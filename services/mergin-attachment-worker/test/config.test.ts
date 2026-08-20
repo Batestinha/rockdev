@@ -22,7 +22,7 @@ async function fixture() {
   await Promise.all([
     writeFile(
       database,
-      "postgresql://topomare_mergin_attachment_worker:attachment-db-password-aaaaaaaaaaaaaaaa@database:5432/topomare",
+      "postgresql://rockdev_mergin_attachment_worker:attachment-db-password-aaaaaaaaaaaaaaaa@database:5432/rockdev",
       { mode: 0o600 },
     ),
     writeFile(
@@ -41,16 +41,16 @@ async function fixture() {
     }),
   ]);
   const environment: NodeJS.ProcessEnv = {
-    TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE: database,
-    TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN: "http://mergin-server:5000",
-    TOPOMARE_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE: "topomare-ce",
-    TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE: reader,
-    TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN: "http://media-gateway:59090",
-    TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE: sourceGateway,
-    TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE: promotionGateway,
-    TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID: "attachment.test-1",
-    TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS: "300",
-    TOPOMARE_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS: "10000",
+    ROCKDEV_MERGIN_ATTACHMENT_DATABASE_URL_FILE: database,
+    ROCKDEV_MERGIN_ATTACHMENT_MERGIN_ORIGIN: "http://mergin-server:5000",
+    ROCKDEV_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE: "topomare-ce",
+    ROCKDEV_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE: reader,
+    ROCKDEV_MERGIN_ATTACHMENT_GATEWAY_ORIGIN: "http://media-gateway:59090",
+    ROCKDEV_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE: sourceGateway,
+    ROCKDEV_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE: promotionGateway,
+    ROCKDEV_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID: "attachment.test-1",
+    ROCKDEV_MERGIN_ATTACHMENT_LEASE_SECONDS: "300",
+    ROCKDEV_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS: "10000",
   };
   return { directory, database, reader, sourceGateway, promotionGateway, environment };
 }
@@ -60,7 +60,7 @@ describe("Mergin attachment worker private configuration", () => {
     const input = await fixture();
     const config = await loadMerginAttachmentWorkerConfig(input.environment);
     const database = new URL(config.databaseUrl);
-    expect(database.username).toBe("topomare_mergin_attachment_worker");
+    expect(database.username).toBe("rockdev_mergin_attachment_worker");
     expect(database.hostname).toBe("database");
     expect(database.port).toBe("5432");
     expect(database.search).toBe("");
@@ -95,7 +95,7 @@ describe("Mergin attachment worker private configuration", () => {
     const shared = await fixture();
     await writeFile(
       shared.database,
-      "postgresql://topomare_mergin_worker:shared-db-password-dddddddddddddd@database:5432/topomare",
+      "postgresql://rockdev_mergin_worker:shared-db-password-dddddddddddddd@database:5432/rockdev",
       { mode: 0o600 },
     );
     await expect(loadMerginAttachmentWorkerConfig(shared.environment)).rejects.toThrow(
@@ -107,7 +107,7 @@ describe("Mergin attachment worker private configuration", () => {
     const tls = await fixture();
     await writeFile(
       tls.database,
-      "postgresql://topomare_mergin_attachment_worker:attachment-db-password-aaaaaaaaaaaaaaaa@database:5432/topomare?sslmode=require",
+      "postgresql://rockdev_mergin_attachment_worker:attachment-db-password-aaaaaaaaaaaaaaaa@database:5432/rockdev?sslmode=require",
       { mode: 0o600 },
     );
     await expect(loadMerginAttachmentWorkerConfig(tls.environment)).rejects.toThrow(
@@ -117,7 +117,7 @@ describe("Mergin attachment worker private configuration", () => {
     const loopback = await fixture();
     await writeFile(
       loopback.database,
-      "postgresql://topomare_mergin_attachment_worker:attachment-db-password-aaaaaaaaaaaaaaaa@127.0.0.1:5432/topomare",
+      "postgresql://rockdev_mergin_attachment_worker:attachment-db-password-aaaaaaaaaaaaaaaa@127.0.0.1:5432/rockdev",
       { mode: 0o600 },
     );
     await expect(loadMerginAttachmentWorkerConfig(loopback.environment)).rejects.toThrow(
@@ -127,7 +127,7 @@ describe("Mergin attachment worker private configuration", () => {
     const wrongPort = await fixture();
     await writeFile(
       wrongPort.database,
-      "postgresql://topomare_mergin_attachment_worker:attachment-db-password-aaaaaaaaaaaaaaaa@database:5433/topomare",
+      "postgresql://rockdev_mergin_attachment_worker:attachment-db-password-aaaaaaaaaaaaaaaa@database:5433/rockdev",
       { mode: 0o600 },
     );
     await expect(loadMerginAttachmentWorkerConfig(wrongPort.environment)).rejects.toThrow(
@@ -137,7 +137,7 @@ describe("Mergin attachment worker private configuration", () => {
     const shortPassword = await fixture();
     await writeFile(
       shortPassword.database,
-      "postgresql://topomare_mergin_attachment_worker:too-short@database:5432/topomare",
+      "postgresql://rockdev_mergin_attachment_worker:too-short@database:5432/rockdev",
       { mode: 0o600 },
     );
     await expect(loadMerginAttachmentWorkerConfig(shortPassword.environment)).rejects.toThrow(
@@ -179,8 +179,8 @@ describe("Mergin attachment worker private configuration", () => {
     await expect(loaded.readCredential()).rejects.toThrow(/credential is invalid/u);
 
     const shortLease = await fixture();
-    shortLease.environment.TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS = "30";
-    shortLease.environment.TOPOMARE_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS = "10000";
+    shortLease.environment.ROCKDEV_MERGIN_ATTACHMENT_LEASE_SECONDS = "30";
+    shortLease.environment.ROCKDEV_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS = "10000";
     await expect(loadMerginAttachmentWorkerConfig(shortLease.environment)).rejects.toThrow(
       /lease must cover/u,
     );
@@ -188,22 +188,22 @@ describe("Mergin attachment worker private configuration", () => {
 
   it("accepts only the two exact internal control origins", async () => {
     const publicMergin = await fixture();
-    publicMergin.environment.TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN =
+    publicMergin.environment.ROCKDEV_MERGIN_ATTACHMENT_MERGIN_ORIGIN =
       "https://rockdevmap.topomare.de";
     await expect(loadMerginAttachmentWorkerConfig(publicMergin.environment)).rejects.toThrow();
 
     const arbitraryMergin = await fixture();
-    arbitraryMergin.environment.TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN =
+    arbitraryMergin.environment.ROCKDEV_MERGIN_ATTACHMENT_MERGIN_ORIGIN =
       "http://server:5000";
     await expect(loadMerginAttachmentWorkerConfig(arbitraryMergin.environment)).rejects.toThrow();
 
     const publicGateway = await fixture();
-    publicGateway.environment.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN =
+    publicGateway.environment.ROCKDEV_MERGIN_ATTACHMENT_GATEWAY_ORIGIN =
       "https://rockdevphotos.topomare.de";
     await expect(loadMerginAttachmentWorkerConfig(publicGateway.environment)).rejects.toThrow();
 
     const arbitraryGateway = await fixture();
-    arbitraryGateway.environment.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN =
+    arbitraryGateway.environment.ROCKDEV_MERGIN_ATTACHMENT_GATEWAY_ORIGIN =
       "http://media-gateway:59091";
     await expect(loadMerginAttachmentWorkerConfig(arbitraryGateway.environment)).rejects.toThrow();
   });

@@ -13,7 +13,7 @@ import {
   type RockdevSiteMutationResponse,
   type RockdevSiteRecord,
   type RockdevSiteTransitionRequest,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { AccessService } from "../access-service.js";
 import type { DatabasePool } from "../database.js";
@@ -582,7 +582,7 @@ export class RockdevSiteService {
   ): Promise<void> {
     await client.query(
       `
-        INSERT INTO audit.events (
+        INSERT INTO rockdev.audit_events (
           actor_user_id, action, target_type, target_id, detail
         ) VALUES ($1, $2, 'rockdev.development_site', $3, $4::jsonb)
       `,

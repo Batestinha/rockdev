@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { z } from "zod";
 
-const EXPECTED_ROLE = "topomare_drawpile_worker";
+const EXPECTED_ROLE = "rockdev_drawpile_worker";
 const EXPECTED_TABLE_PRIVILEGES = [
   "rockdev.boulders:SELECT",
   "rockdev.development_sites:SELECT",
@@ -44,7 +44,7 @@ const RoleContractSchema = z
 
 const SchemaPrivilegeSchema = z
   .object({
-    schema_name: z.enum(["iam", "catalog", "rockdev", "audit", "platform"]),
+    schema_name: z.literal("rockdev"),
     can_use: z.boolean(),
     can_create: z.literal(false),
   })
@@ -119,12 +119,12 @@ export async function assertDrawpileWorkerDatabaseContract(pool: Pool): Promise<
            has_schema_privilege(current_user, namespace.oid, 'USAGE') AS can_use,
            has_schema_privilege(current_user, namespace.oid, 'CREATE') AS can_create
     FROM pg_catalog.pg_namespace AS namespace
-    WHERE namespace.nspname IN ('iam', 'catalog', 'rockdev', 'audit', 'platform')
+    WHERE namespace.nspname = 'rockdev'
     ORDER BY namespace.nspname
   `);
-  const schemaPrivileges = z.array(SchemaPrivilegeSchema).length(5).parse(schemaResult.rows);
+  const schemaPrivileges = z.array(SchemaPrivilegeSchema).length(1).parse(schemaResult.rows);
   for (const privilege of schemaPrivileges) {
-    if (privilege.can_use !== (privilege.schema_name === "rockdev")) {
+    if (!privilege.can_use) {
       throw new Error("Drawpile worker database schema privileges do not match the contract");
     }
   }
@@ -137,7 +137,7 @@ export async function assertDrawpileWorkerDatabaseContract(pool: Pool): Promise<
     CROSS JOIN unnest(ARRAY[
       'SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'
     ]::text[]) AS privilege(name)
-    WHERE namespace.nspname IN ('iam', 'catalog', 'rockdev', 'audit', 'platform')
+    WHERE namespace.nspname = 'rockdev'
       AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')
       AND has_table_privilege(current_user, relation.oid, privilege.name)
     ORDER BY object_name, privilege.name
@@ -158,7 +158,7 @@ export async function assertDrawpileWorkerDatabaseContract(pool: Pool): Promise<
       CROSS JOIN unnest(ARRAY[
         'SELECT', 'INSERT', 'UPDATE', 'REFERENCES'
       ]::text[]) AS privilege(name)
-      WHERE namespace.nspname IN ('iam', 'catalog', 'rockdev', 'audit', 'platform')
+      WHERE namespace.nspname = 'rockdev'
         AND relation.relkind IN ('r', 'p', 'v', 'm', 'f')
         AND attribute.attnum > 0
         AND NOT attribute.attisdropped
@@ -189,7 +189,7 @@ export async function assertDrawpileWorkerDatabaseContract(pool: Pool): Promise<
     FROM pg_catalog.pg_class AS sequence
     JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = sequence.relnamespace
     CROSS JOIN unnest(ARRAY['SELECT', 'USAGE', 'UPDATE']::text[]) AS privilege(name)
-    WHERE namespace.nspname IN ('iam', 'catalog', 'rockdev', 'audit', 'platform')
+    WHERE namespace.nspname = 'rockdev'
       AND CASE WHEN sequence.relkind = 'S' THEN
         has_sequence_privilege(current_user, sequence.oid, privilege.name)
       ELSE false END
@@ -206,7 +206,7 @@ export async function assertDrawpileWorkerDatabaseContract(pool: Pool): Promise<
     SELECT procedure.oid::regprocedure::text AS signature
     FROM pg_catalog.pg_proc AS procedure
     JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = procedure.pronamespace
-    WHERE namespace.nspname IN ('iam', 'catalog', 'rockdev', 'audit', 'platform')
+    WHERE namespace.nspname = 'rockdev'
       AND has_function_privilege(current_user, procedure.oid, 'EXECUTE')
     ORDER BY signature
   `);

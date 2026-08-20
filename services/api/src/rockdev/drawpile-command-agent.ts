@@ -13,7 +13,7 @@ import {
   type DrawpileDocumentProvisionAgentResponse,
   type DrawpileRouteLayerAgentRequest,
   type DrawpileRouteLayerAgentResponse,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import { z } from "zod";
 
 const MAXIMUM_JSON_BYTES = 65_536;

@@ -13,7 +13,7 @@ import {
   UuidSchema,
   type SourceImageReceiptV1,
   type SourceImageWriteRequestV1,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import { z } from "zod";
 
 const Sha1Schema = z.string().regex(/^[a-f0-9]{40}$/u);

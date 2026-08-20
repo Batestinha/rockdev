@@ -1,22 +1,42 @@
-import { OidcIdentityVerifier, OidcServiceIdentityVerifier } from "./auth.js";
-import { loadConfig } from "./config.js";
-import { HttpCatalogMediaObjectImporter } from "./catalog-media-object-importer.js";
+import { AccessService } from "./access-service.js";
+import { loadConfig, readPlatformClientSecret } from "./config.js";
 import { createDatabasePool } from "./database.js";
-import {
-  DrawpileExternalAuthService,
-  DrawpileTokenSigner,
-} from "./drawpile-auth-service.js";
-import { createServer } from "./server.js";
+import { DrawpileExternalAuthService, DrawpileTokenSigner } from "./drawpile-auth-service.js";
+import { HttpPlatformRockdevAuthorizationProvider } from "./platform-rockdev-authorization-provider.js";
+import { PlatformClientCredentialsTokenProvider } from "./platform-service-token-provider.js";
+import { HttpRockdbCatalogProposalBoundary } from "./rockdev/catalog-proposal-boundary.js";
 import { HttpRockdevMediaGateway } from "./rockdev/media-gateway.js";
+import { createServer } from "./server.js";
 
 const config = await loadConfig();
 const pool = createDatabasePool(config.databaseUrl);
-const catalogPool = createDatabasePool(config.catalogDatabaseUrl);
-const identityVerifier = new OidcIdentityVerifier(config.oidcIssuer, config.oidcAudience);
-const galleryServiceIdentityVerifier = new OidcServiceIdentityVerifier(
-  config.oidcIssuer,
-  config.wabpGalleryService.oidcClientId,
+const platformServiceToken = new PlatformClientCredentialsTokenProvider({
+  issuer: config.platformAuthorization.issuer,
+  tokenEndpoint: config.platformAuthorization.tokenEndpoint,
+  clientId: config.platformAuthorization.clientId,
+  readClientSecret: () => readPlatformClientSecret(
+    config.platformAuthorization.clientSecretFile,
+  ),
+  timeoutMs: config.platformAuthorization.timeoutMs,
+});
+const platformAuthorization = new HttpPlatformRockdevAuthorizationProvider(
+  config.platformAuthorization.origin,
+  () => platformServiceToken.token(),
+  config.platformAuthorization.timeoutMs,
 );
+const access = new AccessService(platformAuthorization);
+const catalogProposals = new HttpRockdbCatalogProposalBoundary(
+  config.rockdb.origin,
+  config.rockdb.timeoutMs,
+);
+const mediaGateway = config.mediaGateway
+  ? new HttpRockdevMediaGateway(
+      config.mediaGateway.controlOrigin,
+      config.mediaGateway.publicOrigin,
+      config.mediaGateway.token,
+      config.mediaGateway.timeoutMs,
+    )
+  : undefined;
 const drawpileExternalAuth = config.drawpileExternalAuth
   ? new DrawpileExternalAuthService(
       pool,
@@ -30,40 +50,19 @@ const drawpileExternalAuth = config.drawpileExternalAuth
       },
     )
   : undefined;
-const rockdevMediaGateway = config.rockdevMediaGateway
-  ? new HttpRockdevMediaGateway(
-      config.rockdevMediaGateway.controlOrigin,
-      config.rockdevMediaGateway.publicOrigin,
-      config.rockdevMediaGateway.serviceToken,
-      config.rockdevMediaGateway.timeoutMs,
-    )
-  : undefined;
-const catalogMediaObjectImporter = config.catalogMediaImportEnabled
-  ? new HttpCatalogMediaObjectImporter(
-      config.catalogMediaGateway.controlOrigin,
-      config.catalogMediaGateway.copyToken,
-      config.catalogMediaGateway.timeoutMs,
-    )
-  : undefined;
 const server = createServer({
   pool,
-  catalogPool,
-  identityVerifier,
-  oidcIssuer: config.oidcIssuer,
-  webApplications: config.webApplications,
-  sessionIdleSeconds: config.sessionIdleSeconds,
-  sessionAbsoluteSeconds: config.sessionAbsoluteSeconds,
-  piwigoProviderNamespace: config.piwigoProviderNamespace,
-  wabpProviderNamespace: config.wabpGalleryService.providerNamespace,
-  galleryServiceIdentityVerifier,
+  access,
+  catalogProposals,
+  catalogEvidenceToken: config.catalogEvidence.token,
+  catalogEvidenceTtlMs: config.catalogEvidence.ttlMs,
+  ...(mediaGateway ? { rockdevMediaGateway: mediaGateway } : {}),
   ...(drawpileExternalAuth ? { drawpileExternalAuth } : {}),
-  ...(rockdevMediaGateway ? { rockdevMediaGateway } : {}),
-  ...(catalogMediaObjectImporter ? { catalogMediaObjectImporter } : {}),
 });
 
 const shutdown = async (): Promise<void> => {
   await server.close();
-  await Promise.all([pool.end(), catalogPool.end()]);
+  await pool.end();
 };
 
 process.on("SIGINT", () => void shutdown());

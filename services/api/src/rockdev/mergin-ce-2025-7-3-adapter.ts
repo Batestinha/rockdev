@@ -5,7 +5,7 @@ import {
   NonEmptyIdentifierSchema,
   Sha256Schema,
   UuidSchema,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import { z } from "zod";
 
 export const MERGIN_CE_IMAGE_TARGET_TAG = "2025.7.3" as const;

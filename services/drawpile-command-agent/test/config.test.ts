@@ -2,7 +2,7 @@ import { chmod, link, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { pixelDecoderSha256 } from "@topomare/pixel-decoder";
+import { pixelDecoderSha256 } from "@topomare/rockdev-pixel-decoder";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadDrawpileCommandAgentConfig } from "../src/config.js";
 
@@ -26,43 +26,43 @@ describe("Drawpile command-agent private configuration", () => {
   it("rejects symlink, public-mode, duplicate, and decoder-drift inputs", async () => {
     const symlinkFixture = await createConfigFixture();
     const linkPath = join(symlinkFixture.root, "token-link");
-    await symlink(symlinkFixture.environment.TOPOMARE_DRAWPILE_AGENT_SERVICE_TOKEN_FILE!, linkPath);
+    await symlink(symlinkFixture.environment.ROCKDEV_DRAWPILE_AGENT_SERVICE_TOKEN_FILE!, linkPath);
     await expect(
       loadDrawpileCommandAgentConfig({
         ...symlinkFixture.environment,
-        TOPOMARE_DRAWPILE_AGENT_SERVICE_TOKEN_FILE: linkPath,
+        ROCKDEV_DRAWPILE_AGENT_SERVICE_TOKEN_FILE: linkPath,
       }),
     ).rejects.toThrow(/safely/u);
 
     const modeFixture = await createConfigFixture();
-    await chmod(modeFixture.environment.TOPOMARE_DRAWPILE_AGENT_ACCOUNT_PASSWORD_FILE!, 0o644);
+    await chmod(modeFixture.environment.ROCKDEV_DRAWPILE_AGENT_ACCOUNT_PASSWORD_FILE!, 0o644);
     await expect(loadDrawpileCommandAgentConfig(modeFixture.environment)).rejects.toThrow(/safely/u);
 
     const duplicateFixture = await createConfigFixture();
     await expect(
       loadDrawpileCommandAgentConfig({
         ...duplicateFixture.environment,
-        TOPOMARE_DRAWPILE_AGENT_SERVER_CERTIFICATE_FILE:
-          duplicateFixture.environment.TOPOMARE_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE,
+        ROCKDEV_DRAWPILE_AGENT_SERVER_CERTIFICATE_FILE:
+          duplicateFixture.environment.ROCKDEV_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE,
       }),
     ).rejects.toThrow(/distinct/u);
 
     const hardlinkFixture = await createConfigFixture();
     const hardlinkPath = join(hardlinkFixture.root, "server-certificate-hardlink");
     await link(
-      hardlinkFixture.environment.TOPOMARE_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE!,
+      hardlinkFixture.environment.ROCKDEV_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE!,
       hardlinkPath,
     );
     await expect(
       loadDrawpileCommandAgentConfig({
         ...hardlinkFixture.environment,
-        TOPOMARE_DRAWPILE_AGENT_SERVER_CERTIFICATE_FILE: hardlinkPath,
+        ROCKDEV_DRAWPILE_AGENT_SERVER_CERTIFICATE_FILE: hardlinkPath,
       }),
     ).rejects.toThrow(/distinct inodes/u);
 
     const executableModeFixture = await createConfigFixture();
     await chmod(
-      executableModeFixture.environment.TOPOMARE_DRAWPILE_AGENT_OPERATOR_ROOT_FILE!,
+      executableModeFixture.environment.ROCKDEV_DRAWPILE_AGENT_OPERATOR_ROOT_FILE!,
       0o700,
     );
     await expect(
@@ -73,7 +73,7 @@ describe("Drawpile command-agent private configuration", () => {
     await expect(
       loadDrawpileCommandAgentConfig({
         ...digestFixture.environment,
-        TOPOMARE_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256: "f".repeat(64),
+        ROCKDEV_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256: "f".repeat(64),
       }),
     ).rejects.toThrow(/reviewed release/u);
 
@@ -81,7 +81,7 @@ describe("Drawpile command-agent private configuration", () => {
     await expect(
       loadDrawpileCommandAgentConfig({
         ...wildcardFixture.environment,
-        TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST: "0.0.0.0",
+        ROCKDEV_DRAWPILE_AGENT_HTTPS_HOST: "0.0.0.0",
       }),
     ).rejects.toThrow(/private IPv4/u);
   });
@@ -119,17 +119,17 @@ async function createConfigFixture(): Promise<{
     root,
     executable,
     environment: {
-      TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST: "172.31.0.2",
-      TOPOMARE_DRAWPILE_AGENT_STATE_ROOT: join(root, "state"),
-      TOPOMARE_DRAWPILE_AGENT_SERVICE_TOKEN_FILE: join(root, "token"),
-      TOPOMARE_DRAWPILE_AGENT_TLS_KEY_FILE: join(root, "tls-key"),
-      TOPOMARE_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE: join(root, "tls-certificate"),
-      TOPOMARE_DRAWPILE_AGENT_ACCOUNT_PASSWORD_FILE: join(root, "account-password"),
-      TOPOMARE_DRAWPILE_AGENT_OPERATOR_ROOT_FILE: join(root, "operator-root"),
-      TOPOMARE_DRAWPILE_AGENT_SERVER_CERTIFICATE_FILE: join(root, "server-certificate"),
-      TOPOMARE_DRAWPILE_AGENT_NATIVE_EXECUTABLE: executable,
-      TOPOMARE_DRAWPILE_AGENT_PROTECTED_MEDIA_ORIGIN: "https://media.test",
-      TOPOMARE_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256: pixelDecoderSha256(),
+      ROCKDEV_DRAWPILE_AGENT_HTTPS_HOST: "172.31.0.2",
+      ROCKDEV_DRAWPILE_AGENT_STATE_ROOT: join(root, "state"),
+      ROCKDEV_DRAWPILE_AGENT_SERVICE_TOKEN_FILE: join(root, "token"),
+      ROCKDEV_DRAWPILE_AGENT_TLS_KEY_FILE: join(root, "tls-key"),
+      ROCKDEV_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE: join(root, "tls-certificate"),
+      ROCKDEV_DRAWPILE_AGENT_ACCOUNT_PASSWORD_FILE: join(root, "account-password"),
+      ROCKDEV_DRAWPILE_AGENT_OPERATOR_ROOT_FILE: join(root, "operator-root"),
+      ROCKDEV_DRAWPILE_AGENT_SERVER_CERTIFICATE_FILE: join(root, "server-certificate"),
+      ROCKDEV_DRAWPILE_AGENT_NATIVE_EXECUTABLE: executable,
+      ROCKDEV_DRAWPILE_AGENT_PROTECTED_MEDIA_ORIGIN: "https://media.test",
+      ROCKDEV_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256: pixelDecoderSha256(),
     },
   };
 }

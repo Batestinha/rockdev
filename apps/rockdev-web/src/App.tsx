@@ -1,4 +1,4 @@
-import { AppShell, AuthGate } from "@topomare/web-ui";
+import { AppShell, AuthGate } from "@topomare/rockdev-web-ui";
 import { DrawpileAuthPage } from "./DrawpileAuthPage.js";
 import {
   configuredCatalogReviewUrl,

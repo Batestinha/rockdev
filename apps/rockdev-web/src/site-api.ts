@@ -5,8 +5,8 @@ import {
   type RockdevSiteListResponse,
   type RockdevSiteState,
   type RockdevSiteTransitionRequest,
-} from "@topomare/contracts";
-import { apiRequest } from "@topomare/web-ui";
+} from "@topomare/rockdev-contracts";
+import { apiRequest } from "@topomare/rockdev-web-ui";
 
 export interface SiteListFilters {
   query: string;

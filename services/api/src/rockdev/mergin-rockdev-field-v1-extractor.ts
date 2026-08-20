@@ -8,7 +8,7 @@ import {
   MerginFeatureChangeSchema,
   UuidSchema,
   type MerginFeatureChange,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import {
   MerginGeoPackageExtractionError,
   type MerginGeoPackageExtractionInput,

@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute, normalize } from "node:path";
-import { NonEmptyIdentifierSchema } from "@topomare/contracts";
+import { NonEmptyIdentifierSchema } from "@topomare/rockdev-contracts";
 import { z } from "zod";
 
 const ServiceTokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,512}$/u);
@@ -17,27 +17,27 @@ const InternalGatewayOriginSchema = z.literal("http://media-gateway:59090");
 
 const EnvironmentSchema = z
   .object({
-    TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE: z.string().min(1),
-    TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN: InternalMerginOriginSchema,
-    TOPOMARE_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE: NonEmptyIdentifierSchema,
-    TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE: z.string().min(1),
-    TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN: InternalGatewayOriginSchema,
-    TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE: z.string().min(1),
-    TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE: z.string().min(1),
-    TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID: z
+    ROCKDEV_MERGIN_ATTACHMENT_DATABASE_URL_FILE: z.string().min(1),
+    ROCKDEV_MERGIN_ATTACHMENT_MERGIN_ORIGIN: InternalMerginOriginSchema,
+    ROCKDEV_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE: NonEmptyIdentifierSchema,
+    ROCKDEV_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE: z.string().min(1),
+    ROCKDEV_MERGIN_ATTACHMENT_GATEWAY_ORIGIN: InternalGatewayOriginSchema,
+    ROCKDEV_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE: z.string().min(1),
+    ROCKDEV_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE: z.string().min(1),
+    ROCKDEV_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID: z
       .string()
       .regex(/^[a-z0-9][a-z0-9._-]{0,127}$/u),
-    TOPOMARE_MERGIN_ATTACHMENT_POLL_MS: z.coerce
+    ROCKDEV_MERGIN_ATTACHMENT_POLL_MS: z.coerce
       .number().int().min(250).max(60_000).default(5_000),
-    TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS: z.coerce
+    ROCKDEV_MERGIN_ATTACHMENT_LEASE_SECONDS: z.coerce
       .number().int().min(30).max(900).default(300),
-    TOPOMARE_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS: z.coerce
+    ROCKDEV_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS: z.coerce
       .number().int().min(250).max(30_000).default(10_000),
-    TOPOMARE_MERGIN_ATTACHMENT_METADATA_MAX_BYTES: z.coerce
+    ROCKDEV_MERGIN_ATTACHMENT_METADATA_MAX_BYTES: z.coerce
       .number().int().min(256).max(33_554_432).default(8_388_608),
-    TOPOMARE_MERGIN_ATTACHMENT_MAX_BYTES: z.coerce
+    ROCKDEV_MERGIN_ATTACHMENT_MAX_BYTES: z.coerce
       .number().int().min(256).max(25_000_000).default(25_000_000),
-    TOPOMARE_MERGIN_ATTACHMENT_MAX_PIXELS: z.coerce
+    ROCKDEV_MERGIN_ATTACHMENT_MAX_PIXELS: z.coerce
       .number().int().min(1).max(20_000_000).default(20_000_000),
   })
   .strict();
@@ -107,41 +107,41 @@ export async function loadMerginAttachmentWorkerConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): Promise<MerginAttachmentWorkerConfig> {
   const parsed = EnvironmentSchema.parse({
-    TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE,
-    TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN,
-    TOPOMARE_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE,
-    TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE,
-    TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN,
-    TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE,
-    TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE,
-    TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID,
-    TOPOMARE_MERGIN_ATTACHMENT_POLL_MS:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_POLL_MS,
-    TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS,
-    TOPOMARE_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS,
-    TOPOMARE_MERGIN_ATTACHMENT_METADATA_MAX_BYTES:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_METADATA_MAX_BYTES,
-    TOPOMARE_MERGIN_ATTACHMENT_MAX_BYTES:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_MAX_BYTES,
-    TOPOMARE_MERGIN_ATTACHMENT_MAX_PIXELS:
-      environment.TOPOMARE_MERGIN_ATTACHMENT_MAX_PIXELS,
+    ROCKDEV_MERGIN_ATTACHMENT_DATABASE_URL_FILE:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_DATABASE_URL_FILE,
+    ROCKDEV_MERGIN_ATTACHMENT_MERGIN_ORIGIN:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_MERGIN_ORIGIN,
+    ROCKDEV_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE,
+    ROCKDEV_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE,
+    ROCKDEV_MERGIN_ATTACHMENT_GATEWAY_ORIGIN:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_GATEWAY_ORIGIN,
+    ROCKDEV_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE,
+    ROCKDEV_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE,
+    ROCKDEV_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID,
+    ROCKDEV_MERGIN_ATTACHMENT_POLL_MS:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_POLL_MS,
+    ROCKDEV_MERGIN_ATTACHMENT_LEASE_SECONDS:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_LEASE_SECONDS,
+    ROCKDEV_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS,
+    ROCKDEV_MERGIN_ATTACHMENT_METADATA_MAX_BYTES:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_METADATA_MAX_BYTES,
+    ROCKDEV_MERGIN_ATTACHMENT_MAX_BYTES:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_MAX_BYTES,
+    ROCKDEV_MERGIN_ATTACHMENT_MAX_PIXELS:
+      environment.ROCKDEV_MERGIN_ATTACHMENT_MAX_PIXELS,
   });
 
   const [databaseFile, credentialFile, sourceTokenFile, promotionTokenFile] = await Promise.all([
-    readPrivateFile(parsed.TOPOMARE_MERGIN_ATTACHMENT_DATABASE_URL_FILE, 4_096),
-    readPrivateFile(parsed.TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE, 16_384),
-    readPrivateFile(parsed.TOPOMARE_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE, 1_024),
-    readPrivateFile(parsed.TOPOMARE_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE, 1_024),
+    readPrivateFile(parsed.ROCKDEV_MERGIN_ATTACHMENT_DATABASE_URL_FILE, 4_096),
+    readPrivateFile(parsed.ROCKDEV_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE, 16_384),
+    readPrivateFile(parsed.ROCKDEV_MERGIN_ATTACHMENT_SOURCE_GATEWAY_TOKEN_FILE, 1_024),
+    readPrivateFile(parsed.ROCKDEV_MERGIN_ATTACHMENT_PROMOTION_GATEWAY_TOKEN_FILE, 1_024),
   ]);
   if (new Set([
     databaseFile.identity,
@@ -160,11 +160,11 @@ export async function loadMerginAttachmentWorkerConfig(
   }
   if (
     database.protocol !== "postgresql:" ||
-    database.username !== "topomare_mergin_attachment_worker" ||
+    database.username !== "rockdev_mergin_attachment_worker" ||
     !/^[A-Za-z0-9._~-]{32,255}$/u.test(database.password) ||
     database.hostname !== "database" ||
     database.port !== "5432" ||
-    database.pathname !== "/topomare" ||
+    database.pathname !== "/rockdev" ||
     database.search ||
     database.hash ||
     database.searchParams.size !== 0
@@ -197,8 +197,8 @@ export async function loadMerginAttachmentWorkerConfig(
     // Worst-case recovery performs source-receipt reconciliation; CE config,
     // login, current, vN, version-detail, vN-1, and raw reads; source PUT; and
     // protected promotion: ten independently bounded HTTP operations.
-    parsed.TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS * 1_000 <
-      parsed.TOPOMARE_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS * 10 + 30_000
+    parsed.ROCKDEV_MERGIN_ATTACHMENT_LEASE_SECONDS * 1_000 <
+      parsed.ROCKDEV_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS * 10 + 30_000
   ) {
     throw new Error(
       "Mergin attachment lease must cover the bounded historical and gateway sequence plus 30 seconds",
@@ -208,11 +208,11 @@ export async function loadMerginAttachmentWorkerConfig(
   const credentialIdentity = credentialFile.identity;
   return {
     databaseUrl: database.toString(),
-    merginOrigin: parsed.TOPOMARE_MERGIN_ATTACHMENT_MERGIN_ORIGIN,
-    providerNamespace: parsed.TOPOMARE_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE,
+    merginOrigin: parsed.ROCKDEV_MERGIN_ATTACHMENT_MERGIN_ORIGIN,
+    providerNamespace: parsed.ROCKDEV_MERGIN_ATTACHMENT_PROVIDER_NAMESPACE,
     readCredential: async () => {
       const current = await readPrivateFile(
-        parsed.TOPOMARE_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE,
+        parsed.ROCKDEV_MERGIN_ATTACHMENT_READER_CREDENTIAL_FILE,
         16_384,
       );
       if (current.identity !== credentialIdentity) {
@@ -234,16 +234,16 @@ export async function loadMerginAttachmentWorkerConfig(
         throw new Error("Mergin attachment reader credential is invalid");
       }
     },
-    gatewayOrigin: parsed.TOPOMARE_MERGIN_ATTACHMENT_GATEWAY_ORIGIN,
+    gatewayOrigin: parsed.ROCKDEV_MERGIN_ATTACHMENT_GATEWAY_ORIGIN,
     sourceGatewayToken,
     promotionGatewayToken,
-    workerInstanceId: parsed.TOPOMARE_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID,
-    pollMilliseconds: parsed.TOPOMARE_MERGIN_ATTACHMENT_POLL_MS,
-    leaseSeconds: parsed.TOPOMARE_MERGIN_ATTACHMENT_LEASE_SECONDS,
+    workerInstanceId: parsed.ROCKDEV_MERGIN_ATTACHMENT_WORKER_INSTANCE_ID,
+    pollMilliseconds: parsed.ROCKDEV_MERGIN_ATTACHMENT_POLL_MS,
+    leaseSeconds: parsed.ROCKDEV_MERGIN_ATTACHMENT_LEASE_SECONDS,
     requestTimeoutMilliseconds:
-      parsed.TOPOMARE_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS,
-    metadataMaxBytes: parsed.TOPOMARE_MERGIN_ATTACHMENT_METADATA_MAX_BYTES,
-    attachmentMaxBytes: parsed.TOPOMARE_MERGIN_ATTACHMENT_MAX_BYTES,
-    maximumPixels: parsed.TOPOMARE_MERGIN_ATTACHMENT_MAX_PIXELS,
+      parsed.ROCKDEV_MERGIN_ATTACHMENT_REQUEST_TIMEOUT_MS,
+    metadataMaxBytes: parsed.ROCKDEV_MERGIN_ATTACHMENT_METADATA_MAX_BYTES,
+    attachmentMaxBytes: parsed.ROCKDEV_MERGIN_ATTACHMENT_MAX_BYTES,
+    maximumPixels: parsed.ROCKDEV_MERGIN_ATTACHMENT_MAX_PIXELS,
   };
 }

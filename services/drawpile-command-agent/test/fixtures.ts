@@ -5,8 +5,8 @@ import {
   type DrawpileDocumentProvisionAgentResponse,
   type DrawpileRouteLayerAgentRequest,
   type DrawpileRouteLayerAgentResponse,
-} from "@topomare/contracts";
-import { decodeCanonicalImage } from "@topomare/pixel-decoder";
+} from "@topomare/rockdev-contracts";
+import { decodeCanonicalImage } from "@topomare/rockdev-pixel-decoder";
 import { postgresJsonbText, sha256Hex } from "../src/identity.js";
 
 export const OPAQUE_PNG = Buffer.from(

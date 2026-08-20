@@ -7,47 +7,47 @@ const MAXIMUM_SECRET_BYTES = 16 * 1024;
 
 const EnvironmentSchema = z
   .object({
-    TOPOMARE_DRAWPILE_WORKER_DATABASE_URL_FILE: z.string().min(1).refine(isAbsolute),
-    TOPOMARE_DRAWPILE_COMMAND_AGENT_ORIGIN: z.string().url(),
-    TOPOMARE_DRAWPILE_COMMAND_AGENT_TOKEN_FILE: z.string().min(1).refine(isAbsolute),
-    TOPOMARE_DRAWPILE_MEDIA_GATEWAY_ORIGIN: z.string().url(),
-    TOPOMARE_DRAWPILE_MEDIA_READ_ORIGIN: z.string().url(),
-    TOPOMARE_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE: z.string().min(1).refine(isAbsolute),
-    TOPOMARE_DRAWPILE_WORKER_INSTANCE_ID: z
+    ROCKDEV_DRAWPILE_WORKER_DATABASE_URL_FILE: z.string().min(1).refine(isAbsolute),
+    ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN: z.string().url(),
+    ROCKDEV_DRAWPILE_COMMAND_AGENT_TOKEN_FILE: z.string().min(1).refine(isAbsolute),
+    ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN: z.string().url(),
+    ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN: z.string().url(),
+    ROCKDEV_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE: z.string().min(1).refine(isAbsolute),
+    ROCKDEV_DRAWPILE_WORKER_INSTANCE_ID: z
       .string()
       .regex(/^[a-z0-9][a-z0-9._-]{0,127}$/u),
-    TOPOMARE_DRAWPILE_POLL_INTERVAL_MS: z.coerce
+    ROCKDEV_DRAWPILE_POLL_INTERVAL_MS: z.coerce
       .number()
       .int()
       .min(1_000)
       .max(300_000)
       .default(5_000),
-    TOPOMARE_DRAWPILE_RECOVERY_AFTER_SECONDS: z.coerce
+    ROCKDEV_DRAWPILE_RECOVERY_AFTER_SECONDS: z.coerce
       .number()
       .int()
       .min(30)
       .max(86_400)
       .default(300),
-    TOPOMARE_DRAWPILE_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(8),
-    TOPOMARE_DRAWPILE_RETRY_BASE_SECONDS: z.coerce
+    ROCKDEV_DRAWPILE_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(8),
+    ROCKDEV_DRAWPILE_RETRY_BASE_SECONDS: z.coerce
       .number()
       .int()
       .min(1)
       .max(86_400)
       .default(15),
-    TOPOMARE_DRAWPILE_RETRY_MAX_SECONDS: z.coerce
+    ROCKDEV_DRAWPILE_RETRY_MAX_SECONDS: z.coerce
       .number()
       .int()
       .min(1)
       .max(604_800)
       .default(3_600),
-    TOPOMARE_DRAWPILE_REQUEST_TIMEOUT_MS: z.coerce
+    ROCKDEV_DRAWPILE_REQUEST_TIMEOUT_MS: z.coerce
       .number()
       .int()
       .min(250)
       .max(60_000)
       .default(15_000),
-    TOPOMARE_DRAWPILE_MINIMUM_READ_AUTHORIZATION_LIFETIME_MS: z.coerce
+    ROCKDEV_DRAWPILE_MINIMUM_READ_AUTHORIZATION_LIFETIME_MS: z.coerce
       .number()
       .int()
       .min(5_000)
@@ -81,63 +81,63 @@ export async function loadDrawpileOutboxWorkerConfig(
   }
   const expectedSecretUid = process.getuid();
   const parsed = EnvironmentSchema.parse({
-    TOPOMARE_DRAWPILE_WORKER_DATABASE_URL_FILE:
-      environment.TOPOMARE_DRAWPILE_WORKER_DATABASE_URL_FILE,
-    TOPOMARE_DRAWPILE_COMMAND_AGENT_ORIGIN:
-      environment.TOPOMARE_DRAWPILE_COMMAND_AGENT_ORIGIN,
-    TOPOMARE_DRAWPILE_COMMAND_AGENT_TOKEN_FILE:
-      environment.TOPOMARE_DRAWPILE_COMMAND_AGENT_TOKEN_FILE,
-    TOPOMARE_DRAWPILE_MEDIA_GATEWAY_ORIGIN:
-      environment.TOPOMARE_DRAWPILE_MEDIA_GATEWAY_ORIGIN,
-    TOPOMARE_DRAWPILE_MEDIA_READ_ORIGIN:
-      environment.TOPOMARE_DRAWPILE_MEDIA_READ_ORIGIN,
-    TOPOMARE_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE:
-      environment.TOPOMARE_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE,
-    TOPOMARE_DRAWPILE_WORKER_INSTANCE_ID:
-      environment.TOPOMARE_DRAWPILE_WORKER_INSTANCE_ID,
-    TOPOMARE_DRAWPILE_POLL_INTERVAL_MS: environment.TOPOMARE_DRAWPILE_POLL_INTERVAL_MS,
-    TOPOMARE_DRAWPILE_RECOVERY_AFTER_SECONDS:
-      environment.TOPOMARE_DRAWPILE_RECOVERY_AFTER_SECONDS,
-    TOPOMARE_DRAWPILE_MAX_ATTEMPTS: environment.TOPOMARE_DRAWPILE_MAX_ATTEMPTS,
-    TOPOMARE_DRAWPILE_RETRY_BASE_SECONDS:
-      environment.TOPOMARE_DRAWPILE_RETRY_BASE_SECONDS,
-    TOPOMARE_DRAWPILE_RETRY_MAX_SECONDS:
-      environment.TOPOMARE_DRAWPILE_RETRY_MAX_SECONDS,
-    TOPOMARE_DRAWPILE_REQUEST_TIMEOUT_MS:
-      environment.TOPOMARE_DRAWPILE_REQUEST_TIMEOUT_MS,
-    TOPOMARE_DRAWPILE_MINIMUM_READ_AUTHORIZATION_LIFETIME_MS:
-      environment.TOPOMARE_DRAWPILE_MINIMUM_READ_AUTHORIZATION_LIFETIME_MS,
+    ROCKDEV_DRAWPILE_WORKER_DATABASE_URL_FILE:
+      environment.ROCKDEV_DRAWPILE_WORKER_DATABASE_URL_FILE,
+    ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN:
+      environment.ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN,
+    ROCKDEV_DRAWPILE_COMMAND_AGENT_TOKEN_FILE:
+      environment.ROCKDEV_DRAWPILE_COMMAND_AGENT_TOKEN_FILE,
+    ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN:
+      environment.ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN,
+    ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN:
+      environment.ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN,
+    ROCKDEV_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE:
+      environment.ROCKDEV_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE,
+    ROCKDEV_DRAWPILE_WORKER_INSTANCE_ID:
+      environment.ROCKDEV_DRAWPILE_WORKER_INSTANCE_ID,
+    ROCKDEV_DRAWPILE_POLL_INTERVAL_MS: environment.ROCKDEV_DRAWPILE_POLL_INTERVAL_MS,
+    ROCKDEV_DRAWPILE_RECOVERY_AFTER_SECONDS:
+      environment.ROCKDEV_DRAWPILE_RECOVERY_AFTER_SECONDS,
+    ROCKDEV_DRAWPILE_MAX_ATTEMPTS: environment.ROCKDEV_DRAWPILE_MAX_ATTEMPTS,
+    ROCKDEV_DRAWPILE_RETRY_BASE_SECONDS:
+      environment.ROCKDEV_DRAWPILE_RETRY_BASE_SECONDS,
+    ROCKDEV_DRAWPILE_RETRY_MAX_SECONDS:
+      environment.ROCKDEV_DRAWPILE_RETRY_MAX_SECONDS,
+    ROCKDEV_DRAWPILE_REQUEST_TIMEOUT_MS:
+      environment.ROCKDEV_DRAWPILE_REQUEST_TIMEOUT_MS,
+    ROCKDEV_DRAWPILE_MINIMUM_READ_AUTHORIZATION_LIFETIME_MS:
+      environment.ROCKDEV_DRAWPILE_MINIMUM_READ_AUTHORIZATION_LIFETIME_MS,
   });
   if (
-    parsed.TOPOMARE_DRAWPILE_RETRY_BASE_SECONDS >
-    parsed.TOPOMARE_DRAWPILE_RETRY_MAX_SECONDS
+    parsed.ROCKDEV_DRAWPILE_RETRY_BASE_SECONDS >
+    parsed.ROCKDEV_DRAWPILE_RETRY_MAX_SECONDS
   ) {
     throw new Error("Drawpile retry base cannot exceed retry maximum");
   }
   if (
-    parsed.TOPOMARE_DRAWPILE_RECOVERY_AFTER_SECONDS * 1_000 <
-    parsed.TOPOMARE_DRAWPILE_REQUEST_TIMEOUT_MS + 15_000
+    parsed.ROCKDEV_DRAWPILE_RECOVERY_AFTER_SECONDS * 1_000 <
+    parsed.ROCKDEV_DRAWPILE_REQUEST_TIMEOUT_MS + 15_000
   ) {
     throw new Error("Drawpile recovery interval must exceed the request lease margin");
   }
   if (
-    parsed.TOPOMARE_DRAWPILE_MINIMUM_READ_AUTHORIZATION_LIFETIME_MS <
-    parsed.TOPOMARE_DRAWPILE_REQUEST_TIMEOUT_MS + 5_000
+    parsed.ROCKDEV_DRAWPILE_MINIMUM_READ_AUTHORIZATION_LIFETIME_MS <
+    parsed.ROCKDEV_DRAWPILE_REQUEST_TIMEOUT_MS + 5_000
   ) {
     throw new Error("Drawpile read authorization must outlive the request timeout");
   }
   if (
     new Set([
-      parsed.TOPOMARE_DRAWPILE_WORKER_DATABASE_URL_FILE,
-      parsed.TOPOMARE_DRAWPILE_COMMAND_AGENT_TOKEN_FILE,
-      parsed.TOPOMARE_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE,
+      parsed.ROCKDEV_DRAWPILE_WORKER_DATABASE_URL_FILE,
+      parsed.ROCKDEV_DRAWPILE_COMMAND_AGENT_TOKEN_FILE,
+      parsed.ROCKDEV_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE,
     ]).size !== 3
   ) {
     throw new Error("Drawpile worker credential files must be distinct");
   }
 
   const databaseUrl = await readSecret(
-    parsed.TOPOMARE_DRAWPILE_WORKER_DATABASE_URL_FILE,
+    parsed.ROCKDEV_DRAWPILE_WORKER_DATABASE_URL_FILE,
     "database URL",
     expectedSecretUid,
   );
@@ -155,11 +155,11 @@ export async function loadDrawpileOutboxWorkerConfig(
   }
   if (
     !["postgres:", "postgresql:"].includes(database.protocol) ||
-    database.username !== "topomare_drawpile_worker" ||
+    database.username !== "rockdev_drawpile_worker" ||
     !/^[A-Za-z0-9._~-]{32,255}$/u.test(database.password) ||
     databasePassword !== database.password ||
     !database.hostname ||
-    database.pathname !== "/topomare" ||
+    database.pathname !== "/rockdev" ||
     database.search ||
     database.hash ||
     database.toString() !== databaseUrl
@@ -168,27 +168,27 @@ export async function loadDrawpileOutboxWorkerConfig(
   }
 
   const commandAgentOrigin = productionHttpsOrigin(
-    parsed.TOPOMARE_DRAWPILE_COMMAND_AGENT_ORIGIN,
+    parsed.ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN,
     "Drawpile command-agent origin",
   );
   const mediaGatewayOrigin = productionHttpsOrigin(
-    parsed.TOPOMARE_DRAWPILE_MEDIA_GATEWAY_ORIGIN,
+    parsed.ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN,
     "Drawpile media-gateway origin",
   );
   const mediaReadOrigin = productionHttpsOrigin(
-    parsed.TOPOMARE_DRAWPILE_MEDIA_READ_ORIGIN,
+    parsed.ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN,
     "Drawpile media-read origin",
   );
   if (new Set([commandAgentOrigin, mediaGatewayOrigin, mediaReadOrigin]).size !== 3) {
     throw new Error("Drawpile command-agent and media origins must be distinct");
   }
   const commandAgentToken = await readServiceToken(
-    parsed.TOPOMARE_DRAWPILE_COMMAND_AGENT_TOKEN_FILE,
+    parsed.ROCKDEV_DRAWPILE_COMMAND_AGENT_TOKEN_FILE,
     "Drawpile command-agent token",
     expectedSecretUid,
   );
   const mediaGatewayToken = await readServiceToken(
-    parsed.TOPOMARE_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE,
+    parsed.ROCKDEV_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE,
     "Drawpile media-gateway token",
     expectedSecretUid,
   );
@@ -207,15 +207,15 @@ export async function loadDrawpileOutboxWorkerConfig(
     mediaGatewayOrigin,
     mediaReadOrigin,
     mediaGatewayToken,
-    workerInstanceId: parsed.TOPOMARE_DRAWPILE_WORKER_INSTANCE_ID,
-    pollIntervalMs: parsed.TOPOMARE_DRAWPILE_POLL_INTERVAL_MS,
-    recoveryAfterSeconds: parsed.TOPOMARE_DRAWPILE_RECOVERY_AFTER_SECONDS,
-    maxAttempts: parsed.TOPOMARE_DRAWPILE_MAX_ATTEMPTS,
-    retryBaseSeconds: parsed.TOPOMARE_DRAWPILE_RETRY_BASE_SECONDS,
-    retryMaxSeconds: parsed.TOPOMARE_DRAWPILE_RETRY_MAX_SECONDS,
-    requestTimeoutMs: parsed.TOPOMARE_DRAWPILE_REQUEST_TIMEOUT_MS,
+    workerInstanceId: parsed.ROCKDEV_DRAWPILE_WORKER_INSTANCE_ID,
+    pollIntervalMs: parsed.ROCKDEV_DRAWPILE_POLL_INTERVAL_MS,
+    recoveryAfterSeconds: parsed.ROCKDEV_DRAWPILE_RECOVERY_AFTER_SECONDS,
+    maxAttempts: parsed.ROCKDEV_DRAWPILE_MAX_ATTEMPTS,
+    retryBaseSeconds: parsed.ROCKDEV_DRAWPILE_RETRY_BASE_SECONDS,
+    retryMaxSeconds: parsed.ROCKDEV_DRAWPILE_RETRY_MAX_SECONDS,
+    requestTimeoutMs: parsed.ROCKDEV_DRAWPILE_REQUEST_TIMEOUT_MS,
     minimumReadAuthorizationLifetimeMs:
-      parsed.TOPOMARE_DRAWPILE_MINIMUM_READ_AUTHORIZATION_LIFETIME_MS,
+      parsed.ROCKDEV_DRAWPILE_MINIMUM_READ_AUTHORIZATION_LIFETIME_MS,
   };
 }
 

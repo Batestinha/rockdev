@@ -19,7 +19,7 @@ import {
   type SourceImageReceiptV1,
   type SourceImageWriteRequestV1,
   type SourceImageWriterAuthority,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import { z } from "zod";
 import { MediaStoreError } from "./store.js";
 

@@ -6,7 +6,7 @@ import {
   Sha256Schema,
   UploadGatewayRejectionReceiptSchema,
   UuidSchema,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import { z } from "zod";
 import {
   RockdevMediaGatewayRejection,

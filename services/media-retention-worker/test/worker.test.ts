@@ -1,7 +1,7 @@
 import type {
   MediaCleanupClaim,
   MediaCleanupGatewayReceipt,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import { describe, expect, it, vi } from "vitest";
 import { MediaRetentionGatewayError } from "../src/gateway.js";
 import { MediaRetentionWorker } from "../src/worker.js";

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { canonicalJson, NonEmptyIdentifierSchema, UuidSchema } from "@topomare/contracts";
+import { canonicalJson, NonEmptyIdentifierSchema, UuidSchema } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 import { MerginCeAdapterError } from "./mergin-ce-2025-7-3-adapter.js";

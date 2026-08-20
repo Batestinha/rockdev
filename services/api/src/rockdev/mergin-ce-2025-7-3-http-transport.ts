@@ -5,7 +5,7 @@ import {
   ProjectRelativeAttachmentPathSchema,
   Sha256Schema,
   UuidSchema,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import { z } from "zod";
 import {
   AddressableMerginChangeSchema,

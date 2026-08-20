@@ -7,9 +7,9 @@ import type {
   DrawpileDocumentProvisionAgentResponse,
   DrawpileRouteLayerAgentRequest,
   DrawpileRouteLayerAgentResponse,
-} from "@topomare/contracts";
-import { canonicalJson } from "@topomare/contracts";
-import type { DecodedCanonicalImage } from "@topomare/pixel-decoder";
+} from "@topomare/rockdev-contracts";
+import { canonicalJson } from "@topomare/rockdev-contracts";
+import type { DecodedCanonicalImage } from "@topomare/rockdev-pixel-decoder";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BackgroundReader } from "../src/background.js";
 import { postgresJsonbText, sha256Hex } from "../src/identity.js";

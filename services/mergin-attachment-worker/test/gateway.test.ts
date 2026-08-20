@@ -4,7 +4,7 @@ import {
   type MerginProtectedPromotionIntentV1,
   type MerginProtectedPromotionReceiptV1,
   type SourceImageReceiptV1,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
   buildMerginSourceImageRequest,

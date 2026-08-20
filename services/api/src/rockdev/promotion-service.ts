@@ -22,13 +22,14 @@ import {
   type RockdevPromotionSnapshotResponse,
   type RockdevPromotionSnapshotStatusResponse,
   type RockdevPromotionSiteStatusResponse,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { AccessService } from "../access-service.js";
 import type { DatabasePool } from "../database.js";
 import {
-  RockdevCatalogProposalBoundary,
   RockdevCatalogProposalConflictError,
+  RockdevCatalogProposalUnavailableError,
+  type RockdbRequestCredential,
   type RockdevCatalogProposalSubmitter,
 } from "./catalog-proposal-boundary.js";
 
@@ -44,7 +45,8 @@ export type RockdevPromotionErrorCode =
   | "snapshot_reviewer_mismatch"
   | "aggregate_revision_conflict"
   | "snapshot_review_mismatch"
-  | "idempotency_conflict";
+  | "idempotency_conflict"
+  | "rockdb_unavailable";
 
 export class RockdevPromotionError extends Error {
   constructor(
@@ -180,7 +182,6 @@ interface SubmissionRow {
   proposal_id: string;
   submitted_at: Date;
   state: string;
-  receipt_result: unknown | null;
 }
 
 function safeInteger(value: string | number, label: string): number {
@@ -543,17 +544,11 @@ export function derivePromotionSnapshot(input: {
 }
 
 export class RockdevPromotionService {
-  readonly #access: AccessService;
-  readonly #catalogProposals: RockdevCatalogProposalSubmitter;
-
   constructor(
     private readonly pool: DatabasePool,
-    access?: AccessService,
-    catalogProposals?: RockdevCatalogProposalSubmitter,
-  ) {
-    this.#access = access ?? new AccessService(pool);
-    this.#catalogProposals = catalogProposals ?? new RockdevCatalogProposalBoundary();
-  }
+    private readonly access: AccessService,
+    private readonly catalogProposals: RockdevCatalogProposalSubmitter,
+  ) {}
 
   async readiness(
     actorUserIdInput: string,
@@ -719,6 +714,7 @@ export class RockdevPromotionService {
     actorUserIdInput: string,
     snapshotIdInput: string,
     requestInput: RockdevCatalogProposalRequest,
+    credential: RockdbRequestCredential = {},
   ): Promise<RockdevCatalogProposalResponse> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const snapshotId = UuidSchema.parse(snapshotIdInput);
@@ -776,16 +772,23 @@ export class RockdevPromotionService {
 
       let stored;
       try {
-        stored = await this.#catalogProposals.submitSealedSnapshot(
+        stored = await this.catalogProposals.submitSealedSnapshot(
           client,
           snapshotId,
           digest(snapshot.envelope),
+          credential,
         );
       } catch (error) {
         if (error instanceof RockdevCatalogProposalConflictError) {
           throw new RockdevPromotionError(
             "idempotency_conflict",
             "Catalog proposal identity conflicts with another payload",
+          );
+        }
+        if (error instanceof RockdevCatalogProposalUnavailableError) {
+          throw new RockdevPromotionError(
+            "rockdb_unavailable",
+            "RockDB proposal submission is unavailable",
           );
         }
         throw error;
@@ -861,9 +864,7 @@ export class RockdevPromotionService {
     const result = await this.pool.query<SnapshotRow & {
       latest_state: PromotionState;
       proposal_id: string | null;
-      proposal_state: string | null;
       submitted_at: Date | null;
-      receipt_result: unknown | null;
     }>(
       `
         SELECT snapshot.id, snapshot.site_id, snapshot.site_aggregate_revision,
@@ -871,9 +872,7 @@ export class RockdevPromotionService {
                snapshot.created_by, snapshot.visibility, snapshot.created_at,
                latest.to_state AS latest_state,
                submission.proposal_id,
-               proposal.state AS proposal_state,
-               submission.submitted_at,
-               receipt.result AS receipt_result
+               submission.submitted_at
         FROM rockdev.promotion_snapshots AS snapshot
         JOIN LATERAL (
           SELECT event.to_state
@@ -884,10 +883,6 @@ export class RockdevPromotionService {
         ) AS latest ON true
         LEFT JOIN rockdev.catalog_submissions AS submission
           ON submission.snapshot_id = snapshot.id
-        LEFT JOIN catalog.publication_proposals AS proposal
-          ON proposal.id = submission.proposal_id
-        LEFT JOIN catalog.publication_receipts AS receipt
-          ON receipt.proposal_id = submission.proposal_id
         WHERE snapshot.id = $1
       `,
       [snapshotId],
@@ -897,15 +892,8 @@ export class RockdevPromotionService {
       throw new RockdevPromotionError("snapshot_not_found", "Promotion snapshot was not found");
     }
     const snapshot = this.parseSnapshot(row);
-    const proposalState = row.proposal_state
-      ? CatalogProposalStateSchema.parse(row.proposal_state)
-      : undefined;
-    const promotionState: PromotionState =
-      proposalState === "ACCEPTED"
-        ? "PUBLISHED"
-        : proposalState === "CHANGES_REQUESTED"
-          ? "CHANGES_REQUESTED"
-          : row.latest_state;
+    const proposalState = row.proposal_id ? "SUBMITTED" as const : undefined;
+    const promotionState: PromotionState = row.latest_state;
     return RockdevPromotionSnapshotStatusResponseSchema.parse({
       snapshotId,
       siteId: snapshot.siteId,
@@ -921,7 +909,7 @@ export class RockdevPromotionService {
               id: row.proposal_id,
               state: proposalState,
               submittedAt: row.submitted_at.toISOString(),
-              publishedEntityIds: this.publishedEntityIds(row.receipt_result),
+              publishedEntityIds: [],
             },
           }
         : {}),
@@ -1157,12 +1145,8 @@ export class RockdevPromotionService {
     const result = await client.query<SubmissionRow>(
       `
         SELECT submission.proposal_id, submission.submitted_at,
-               proposal.state, receipt.result AS receipt_result
+               'SUBMITTED'::text AS state
         FROM rockdev.catalog_submissions AS submission
-        JOIN catalog.publication_proposals AS proposal
-          ON proposal.id = submission.proposal_id
-        LEFT JOIN catalog.publication_receipts AS receipt
-          ON receipt.proposal_id = submission.proposal_id
         WHERE submission.snapshot_id = $1
       `,
       [snapshotId],
@@ -1188,19 +1172,8 @@ export class RockdevPromotionService {
     });
   }
 
-  private publishedEntityIds(value: unknown): string[] {
-    if (!value || typeof value !== "object" || !("entities" in value)) return [];
-    const entities = (value as { entities?: unknown }).entities;
-    if (!Array.isArray(entities)) return [];
-    return entities.flatMap((entity) => {
-      if (!entity || typeof entity !== "object" || !("entityId" in entity)) return [];
-      const parsed = UuidSchema.safeParse((entity as { entityId?: unknown }).entityId);
-      return parsed.success ? [parsed.data] : [];
-    });
-  }
-
   private async requireCurate(actorUserId: string): Promise<void> {
-    const decision = await this.#access.check({
+    const decision = await this.access.check({
       userId: actorUserId,
       applicationKey: "rockdev",
       permissionKey: "rockdev.curate",
@@ -1223,7 +1196,7 @@ export class RockdevPromotionService {
   ): Promise<void> {
     await client.query(
       `
-        INSERT INTO audit.events (
+        INSERT INTO rockdev.audit_events (
           actor_user_id, action, target_type, target_id, detail
         ) VALUES ($1, $2, 'rockdev.promotion_snapshot', $3, $4::jsonb)
       `,

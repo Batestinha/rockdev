@@ -3,7 +3,7 @@ import {
   MediaCleanupPurgeRequestSchema,
   type MediaCleanupClaim,
   type MediaCleanupGatewayReceipt,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 
 export type MediaRetentionGatewayFailureCode =
   | "gateway_unavailable"

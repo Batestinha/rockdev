@@ -3,7 +3,7 @@ import {
   MediaCleanupGatewayReceiptSchema,
   type MediaCleanupClaim,
   type MediaCleanupGatewayReceipt,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import type { Pool } from "pg";
 import { z } from "zod";
 

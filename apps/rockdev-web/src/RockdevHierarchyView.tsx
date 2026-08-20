@@ -1,4 +1,4 @@
-import type { RockdevSiteRecord } from "@topomare/contracts";
+import type { RockdevSiteRecord } from "@topomare/rockdev-contracts";
 import {
   Alert,
   Button,

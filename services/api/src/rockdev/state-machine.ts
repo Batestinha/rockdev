@@ -1,4 +1,4 @@
-import { RockdevSiteStateSchema } from "@topomare/contracts";
+import { RockdevSiteStateSchema } from "@topomare/rockdev-contracts";
 import type { z } from "zod";
 
 export type RockdevSiteState = z.infer<typeof RockdevSiteStateSchema>;

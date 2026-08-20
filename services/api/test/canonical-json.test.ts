@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canonicalJson } from "@topomare/contracts";
+import { canonicalJson } from "@topomare/rockdev-contracts";
 
 describe("canonicalJson", () => {
   it("sorts object keys recursively without reordering arrays", () => {

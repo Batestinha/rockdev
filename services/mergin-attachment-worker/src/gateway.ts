@@ -9,7 +9,7 @@ import {
   type MerginProtectedPromotionOutcomeV1,
   type SourceImageReceiptV1,
   type SourceImageWriteRequestV1,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import type {
   MerginAttachmentDerivedEvidence,
   MerginAttachmentImportClaim,

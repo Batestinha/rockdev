@@ -1,558 +1,206 @@
 import { constants } from "node:fs";
-import { open, readFile } from "node:fs/promises";
+import { open } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
 import {
-  CLIMBING_INGEST_CANONICAL_ORIGIN,
-  CLIMBING_INGEST_SESSION_REQUIRED_PERMISSIONS,
-  ClimbingIngestOriginSchema,
   DrawpileGroupSchema,
   DrawpileKeyIdSchema,
   MediaGatewayControlOriginSchema,
   MediaGatewayPublicOriginSchema,
-  NonEmptyIdentifierSchema,
-  OPERATOR_CONSOLE_REQUIRED_PERMISSIONS,
-  OperatorConsoleOriginSchema,
-  ROCKDEV_DRAWPILE_CANONICAL_ORIGIN,
-  UuidSchema,
-  WABP_CONSOLE_CANONICAL_ORIGIN,
-} from "@topomare/contracts";
+  RockdbServiceOriginSchema,
+} from "@topomare/rockdev-contracts";
 import { z } from "zod";
 
-const ServiceTokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,512}$/u);
-
-function isLoopbackDevelopmentUrl(url: URL): boolean {
-  const hostname = url.hostname.toLowerCase();
-  return (
-    hostname === "localhost" ||
-    hostname.endsWith(".localhost") ||
-    hostname === "127.0.0.1" ||
-    hostname === "[::1]"
-  );
-}
-
-const HttpOriginSchema = z.string().url().superRefine((value, context) => {
+const DatabaseUrlSchema = z.string().url().superRefine((value, context) => {
   const url = new URL(value);
-  if (!["http:", "https:"].includes(url.protocol)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "origin must use HTTP or HTTPS" });
-  }
-  if (url.protocol === "http:" && !isLoopbackDevelopmentUrl(url)) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "origin must use HTTPS except on loopback development hosts",
-    });
-  }
-  if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "origin must not contain credentials, a path, query, or fragment",
-    });
+  if (url.protocol !== "postgresql:" || !url.username || !url.password || url.pathname === "/") {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "database URL is incomplete" });
   }
 });
-
-const OidcIssuerSchema = z.string().url().superRefine((value, context) => {
-  const url = new URL(value);
-  if (!["http:", "https:"].includes(url.protocol)) {
-    context.addIssue({ code: z.ZodIssueCode.custom, message: "issuer must use HTTP or HTTPS" });
-  }
-  if (url.protocol === "http:" && !isLoopbackDevelopmentUrl(url)) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "issuer must use HTTPS except on loopback development hosts",
-    });
-  }
-  if (url.username || url.password || url.search || url.hash) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "issuer must not contain credentials, a query, or a fragment",
-    });
-  }
-});
-
-const OperatorConsoleTailscaleOriginSchema = OperatorConsoleOriginSchema.superRefine(
-  (value, context) => {
-    const hostname = new URL(value).hostname.toLowerCase();
-    const labels = hostname.split(".");
-    if (
-      labels.length < 4 ||
-      labels.at(-2) !== "ts" ||
-      labels.at(-1) !== "net" ||
-      labels.slice(0, -2).some((label) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/u.test(label))
-    ) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: "operator-console alternate origin must use one exact Tailscale HTTPS hostname",
-      });
-    }
-  },
-);
-
-const PostgresDatabaseUrlSchema = z.string().url().superRefine((value, context) => {
+const OpaqueServiceTokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,512}$/u);
+const PlatformClientSecretSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,4096}$/u);
+const ServiceClientIdSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$/u);
+const OidcUrlSchema = z.string().url().superRefine((value, context) => {
   const url = new URL(value);
   if (
-    url.protocol !== "postgresql:" ||
-    !url.username ||
-    !url.password ||
-    !url.hostname ||
-    url.pathname === "/" ||
-    url.hash
+    !["http:", "https:"].includes(url.protocol) ||
+    url.username.length > 0 ||
+    url.password.length > 0 ||
+    url.search.length > 0 ||
+    url.hash.length > 0
   ) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
-      message: "database URL must be one complete canonical PostgreSQL credential",
+      message: "OIDC URL must be credential-free HTTP(S) without query or fragment",
     });
   }
 });
 
-const ConfigSchema = z
+const EnvironmentSchema = z
   .object({
-    TOPOMARE_DATABASE_URL: PostgresDatabaseUrlSchema,
-    TOPOMARE_CATALOG_DATABASE_URL: PostgresDatabaseUrlSchema,
-    TOPOMARE_HTTP_HOST: z.string().min(1).default("127.0.0.1"),
-    TOPOMARE_HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3200),
-    TOPOMARE_OIDC_ISSUER: OidcIssuerSchema,
-    TOPOMARE_OIDC_AUDIENCE: z.literal("topomare-api"),
-    TOPOMARE_HUB_ORIGIN: HttpOriginSchema,
-    TOPOMARE_HUB_OIDC_CLIENT_ID: z.string().min(1),
-    TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
-    TOPOMARE_GALLERY_ORIGIN: HttpOriginSchema,
-    TOPOMARE_GALLERY_OIDC_CLIENT_ID: z.string().min(1),
-    TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
-    TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: NonEmptyIdentifierSchema,
-    TOPOMARE_WABP_PROVIDER_NAMESPACE: NonEmptyIdentifierSchema,
-    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID: NonEmptyIdentifierSchema,
-    TOPOMARE_CATALOG_ORIGIN: HttpOriginSchema,
-    TOPOMARE_CATALOG_OIDC_CLIENT_ID: z.string().min(1),
-    TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
-    TOPOMARE_ROCKDEV_ORIGIN: HttpOriginSchema,
-    TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL: z.literal(
-      ROCKDEV_DRAWPILE_CANONICAL_ORIGIN,
-    ),
-    TOPOMARE_ROCKDEV_OIDC_CLIENT_ID: z.string().min(1),
-    TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
-    TOPOMARE_OPERATOR_CONSOLE_ORIGIN: z.literal(WABP_CONSOLE_CANONICAL_ORIGIN),
-    TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN: OperatorConsoleTailscaleOriginSchema,
-    TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID: UuidSchema,
-    TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID: NonEmptyIdentifierSchema,
-    TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
-    TOPOMARE_CLIMBING_INGEST_ORIGIN: ClimbingIngestOriginSchema,
-    TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID: NonEmptyIdentifierSchema,
-    TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
-    TOPOMARE_DRAWPILE_EXTAUTH_GROUP: DrawpileGroupSchema.optional(),
-    TOPOMARE_DRAWPILE_SIGNING_KEY_ID: DrawpileKeyIdSchema.optional(),
-    TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: z.string().min(1).optional(),
-    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: MediaGatewayControlOriginSchema.optional(),
-    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: MediaGatewayPublicOriginSchema.optional(),
-    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: z.string().min(1).optional(),
-    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS: z.coerce
-      .number()
-      .int()
-      .min(250)
-      .max(30_000)
-      .default(10_000),
-    TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN: MediaGatewayControlOriginSchema,
-    TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE: z.string().min(1),
-    TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS: z.coerce
-      .number()
-      .int()
-      .min(250)
-      .max(30_000)
-      .default(10_000),
-    TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED: z
-      .enum(["0", "1"])
-      .default("0")
-      .transform((value) => value === "1"),
-    TOPOMARE_SESSION_IDLE_SECONDS: z.coerce.number().int().min(60).max(86_400).default(1_800),
-    TOPOMARE_SESSION_ABSOLUTE_SECONDS: z.coerce
-      .number()
-      .int()
-      .min(300)
-      .max(604_800)
-      .default(43_200),
+    ROCKDEV_DEPLOYMENT_MODE: z.enum(["development", "production"]).default("production"),
+    ROCKDEV_DATABASE_URL_FILE: z.string().min(1),
+    ROCKDEV_HTTP_HOST: z.string().min(1).default("127.0.0.1"),
+    ROCKDEV_HTTP_PORT: z.coerce.number().int().min(1).max(65_535).default(3300),
+    ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN: RockdbServiceOriginSchema,
+    ROCKDEV_PLATFORM_OIDC_ISSUER: OidcUrlSchema,
+    ROCKDEV_PLATFORM_OIDC_TOKEN_ENDPOINT: OidcUrlSchema,
+    ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_ID: ServiceClientIdSchema,
+    ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_SECRET_FILE: z.string().min(1),
+    ROCKDEV_PLATFORM_AUTHORIZATION_TIMEOUT_MS: z.coerce.number().int().min(250).max(30_000).default(5_000),
+    ROCKDEV_ROCKDB_ORIGIN: RockdbServiceOriginSchema,
+    ROCKDEV_ROCKDB_TIMEOUT_MS: z.coerce.number().int().min(250).max(30_000).default(10_000),
+    ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE: z.string().min(1),
+    ROCKDEV_CATALOG_EVIDENCE_TTL_MS: z.coerce.number().int().min(1_000).max(300_000).default(60_000),
+    ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: MediaGatewayControlOriginSchema.optional(),
+    ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: MediaGatewayPublicOriginSchema.optional(),
+    ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: z.string().min(1).optional(),
+    ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS: z.coerce.number().int().min(250).max(30_000).default(10_000),
+    ROCKDEV_DRAWPILE_ORIGIN: z.string().url().optional(),
+    ROCKDEV_DRAWPILE_EXTAUTH_GROUP: DrawpileGroupSchema.optional(),
+    ROCKDEV_DRAWPILE_SIGNING_KEY_ID: DrawpileKeyIdSchema.optional(),
+    ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: z.string().min(1).optional(),
   })
   .strict();
 
 export interface ApiConfig {
   databaseUrl: string;
-  catalogDatabaseUrl: string;
   httpHost: string;
   httpPort: number;
-  oidcIssuer: string;
-  oidcAudience: string;
-  webApplications: WebApplicationConfig[];
-  piwigoProviderNamespace: string;
-  wabpGalleryService: {
-    providerNamespace: string;
-    oidcClientId: string;
-  };
-  drawpileExternalAuth?: {
+  platformAuthorization: {
     origin: string;
-    group: string;
-    keyId: string;
-    privateKey: string;
-  };
-  rockdevMediaGateway?: {
-    controlOrigin: string;
-    publicOrigin: string;
-    serviceToken: string;
+    issuer: string;
+    tokenEndpoint: string;
+    clientId: string;
+    clientSecretFile: string;
     timeoutMs: number;
   };
-  catalogMediaGateway: {
-    controlOrigin: string;
-    copyToken: string;
-    timeoutMs: number;
-  };
-  catalogMediaImportEnabled: boolean;
-  sessionIdleSeconds: number;
-  sessionAbsoluteSeconds: number;
+  rockdb: { origin: string; timeoutMs: number };
+  catalogEvidence: { token: string; ttlMs: number };
+  mediaGateway?: { controlOrigin: string; publicOrigin: string; token: string; timeoutMs: number };
+  drawpileExternalAuth?: { origin: string; group: string; keyId: string; privateKey: string };
 }
 
-export interface WebApplicationConfig {
-  applicationKey:
-    | "hub"
-    | "gallery"
-    | "catalog"
-    | "rockdev"
-    | "operator-console"
-    | "climbing-ingest";
-  origin: string;
-  oidcClientId: string;
-  oidcClientSecret: string;
-  sessionAuthorization?: {
-    exactUserId?: string;
-    requiredPermissions: readonly string[];
-  };
-}
-
-async function readSecret(path: string): Promise<string> {
-  const value = (await readFile(path, "utf8")).trim();
-  if (!value) {
-    throw new Error(`secret file is empty: ${path}`);
-  }
-  return value;
-}
-
-async function readPrivateServiceToken(path: string): Promise<string> {
+async function readSecret(path: string, label: string): Promise<string> {
   let handle;
   try {
+    if (!isAbsolute(path) || resolve(path) !== path) throw new Error("invalid secret path");
     handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
     const stat = await handle.stat();
-    const currentUid = process.getuid?.();
-    if (
-      !stat.isFile() ||
-      stat.size <= 0 ||
-      stat.size > 1_024 ||
-      (stat.mode & 0o077) !== 0 ||
-      (currentUid !== undefined && stat.uid !== currentUid)
-    ) {
-      throw new Error("invalid private token file");
+    if (!stat.isFile() || stat.size < 32 || stat.size > 16_384 || (stat.mode & 0o077) !== 0) {
+      throw new Error("invalid secret metadata");
     }
-    const bytes = await handle.readFile({ encoding: "utf8" });
-    if (/\0|\r(?!\n$)|\n.+/su.test(bytes)) throw new Error("invalid private token file");
-    const value = bytes.endsWith("\r\n")
-      ? bytes.slice(0, -2)
-      : bytes.endsWith("\n")
-        ? bytes.slice(0, -1)
-        : bytes;
-    return ServiceTokenSchema.parse(value);
+    const text = await handle.readFile("utf8");
+    const value = text.endsWith("\r\n") ? text.slice(0, -2)
+      : text.endsWith("\n") ? text.slice(0, -1) : text;
+    if (!value || value !== value.trim() || /[\r\n\0]/u.test(value)) throw new Error("invalid secret");
+    return value;
   } catch {
-    throw new Error("Catalog media gateway copy-token file could not be read");
+    throw new Error(`${label} secret file could not be read`);
   } finally {
     await handle?.close().catch(() => undefined);
   }
 }
 
+export async function readPlatformClientSecret(path: string): Promise<string> {
+  return PlatformClientSecretSchema.parse(await readSecret(path, "Platform OAuth client"));
+}
+
 export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): Promise<ApiConfig> {
-  const parsed = ConfigSchema.parse({
-    TOPOMARE_DATABASE_URL: environment.TOPOMARE_DATABASE_URL,
-    TOPOMARE_CATALOG_DATABASE_URL: environment.TOPOMARE_CATALOG_DATABASE_URL,
-    TOPOMARE_HTTP_HOST: environment.TOPOMARE_HTTP_HOST,
-    TOPOMARE_HTTP_PORT: environment.TOPOMARE_HTTP_PORT,
-    TOPOMARE_OIDC_ISSUER: environment.TOPOMARE_OIDC_ISSUER,
-    TOPOMARE_OIDC_AUDIENCE: environment.TOPOMARE_OIDC_AUDIENCE,
-    TOPOMARE_HUB_ORIGIN: environment.TOPOMARE_HUB_ORIGIN,
-    TOPOMARE_HUB_OIDC_CLIENT_ID: environment.TOPOMARE_HUB_OIDC_CLIENT_ID,
-    TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE,
-    TOPOMARE_GALLERY_ORIGIN: environment.TOPOMARE_GALLERY_ORIGIN,
-    TOPOMARE_GALLERY_OIDC_CLIENT_ID: environment.TOPOMARE_GALLERY_OIDC_CLIENT_ID,
-    TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE:
-      environment.TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE,
-    TOPOMARE_PIWIGO_PROVIDER_NAMESPACE: environment.TOPOMARE_PIWIGO_PROVIDER_NAMESPACE,
-    TOPOMARE_WABP_PROVIDER_NAMESPACE: environment.TOPOMARE_WABP_PROVIDER_NAMESPACE,
-    TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID:
-      environment.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID,
-    TOPOMARE_CATALOG_ORIGIN: environment.TOPOMARE_CATALOG_ORIGIN,
-    TOPOMARE_CATALOG_OIDC_CLIENT_ID: environment.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
-    TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE,
-    TOPOMARE_ROCKDEV_ORIGIN: environment.TOPOMARE_ROCKDEV_ORIGIN,
-    TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL:
-      environment.TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL,
-    TOPOMARE_ROCKDEV_OIDC_CLIENT_ID: environment.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
-    TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE: environment.TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE,
-    TOPOMARE_OPERATOR_CONSOLE_ORIGIN: environment.TOPOMARE_OPERATOR_CONSOLE_ORIGIN,
-    TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN:
-      environment.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN,
-    TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID:
-      environment.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID,
-    TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID:
-      environment.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID,
-    TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE:
-      environment.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE,
-    TOPOMARE_CLIMBING_INGEST_ORIGIN: environment.TOPOMARE_CLIMBING_INGEST_ORIGIN,
-    TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID:
-      environment.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID,
-    TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE:
-      environment.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE,
-    TOPOMARE_DRAWPILE_EXTAUTH_GROUP: environment.TOPOMARE_DRAWPILE_EXTAUTH_GROUP,
-    TOPOMARE_DRAWPILE_SIGNING_KEY_ID: environment.TOPOMARE_DRAWPILE_SIGNING_KEY_ID,
-    TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE:
-      environment.TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE,
-    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN:
-      environment.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN,
-    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN:
-      environment.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN,
-    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE:
-      environment.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE,
-    TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS:
-      environment.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS,
-    TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN:
-      environment.TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN,
-    TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE:
-      environment.TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE,
-    TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS:
-      environment.TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS,
-    TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED:
-      environment.TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED,
-    TOPOMARE_SESSION_IDLE_SECONDS: environment.TOPOMARE_SESSION_IDLE_SECONDS,
-    TOPOMARE_SESSION_ABSOLUTE_SECONDS: environment.TOPOMARE_SESSION_ABSOLUTE_SECONDS,
+  const parsed = EnvironmentSchema.parse({
+    ROCKDEV_DEPLOYMENT_MODE: environment.ROCKDEV_DEPLOYMENT_MODE,
+    ROCKDEV_DATABASE_URL_FILE: environment.ROCKDEV_DATABASE_URL_FILE,
+    ROCKDEV_HTTP_HOST: environment.ROCKDEV_HTTP_HOST,
+    ROCKDEV_HTTP_PORT: environment.ROCKDEV_HTTP_PORT,
+    ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN: environment.ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN,
+    ROCKDEV_PLATFORM_OIDC_ISSUER: environment.ROCKDEV_PLATFORM_OIDC_ISSUER,
+    ROCKDEV_PLATFORM_OIDC_TOKEN_ENDPOINT: environment.ROCKDEV_PLATFORM_OIDC_TOKEN_ENDPOINT,
+    ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_ID: environment.ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_ID,
+    ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_SECRET_FILE: environment.ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_SECRET_FILE,
+    ROCKDEV_PLATFORM_AUTHORIZATION_TIMEOUT_MS: environment.ROCKDEV_PLATFORM_AUTHORIZATION_TIMEOUT_MS,
+    ROCKDEV_ROCKDB_ORIGIN: environment.ROCKDEV_ROCKDB_ORIGIN,
+    ROCKDEV_ROCKDB_TIMEOUT_MS: environment.ROCKDEV_ROCKDB_TIMEOUT_MS,
+    ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE: environment.ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE,
+    ROCKDEV_CATALOG_EVIDENCE_TTL_MS: environment.ROCKDEV_CATALOG_EVIDENCE_TTL_MS,
+    ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: environment.ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN,
+    ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: environment.ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN,
+    ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: environment.ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE,
+    ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS: environment.ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS,
+    ROCKDEV_DRAWPILE_ORIGIN: environment.ROCKDEV_DRAWPILE_ORIGIN,
+    ROCKDEV_DRAWPILE_EXTAUTH_GROUP: environment.ROCKDEV_DRAWPILE_EXTAUTH_GROUP,
+    ROCKDEV_DRAWPILE_SIGNING_KEY_ID: environment.ROCKDEV_DRAWPILE_SIGNING_KEY_ID,
+    ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: environment.ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE,
   });
-  const runtimeDatabaseUrl = new URL(parsed.TOPOMARE_DATABASE_URL);
-  const catalogDatabaseUrl = new URL(parsed.TOPOMARE_CATALOG_DATABASE_URL);
-  if (
-    runtimeDatabaseUrl.username !== "topomare_runtime" ||
-    catalogDatabaseUrl.username !== "topomare_catalog_publisher"
-  ) {
-    throw new Error(
-      "API database URLs must use the exact runtime and Catalog publisher roles",
-    );
+  if (parsed.ROCKDEV_DEPLOYMENT_MODE === "production") {
+    for (const [label, value] of [
+      ["Platform authorization", parsed.ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN],
+      ["Platform OIDC issuer", parsed.ROCKDEV_PLATFORM_OIDC_ISSUER],
+      ["Platform OIDC token endpoint", parsed.ROCKDEV_PLATFORM_OIDC_TOKEN_ENDPOINT],
+      ["RockDB", parsed.ROCKDEV_ROCKDB_ORIGIN],
+    ] as const) {
+      if (new URL(value).protocol !== "https:") {
+        throw new Error(`${label} requires HTTPS in production`);
+      }
+    }
   }
-  if (
-    decodeURIComponent(runtimeDatabaseUrl.password) ===
-      decodeURIComponent(catalogDatabaseUrl.password) ||
-    runtimeDatabaseUrl.hostname !== catalogDatabaseUrl.hostname ||
-    runtimeDatabaseUrl.port !== catalogDatabaseUrl.port ||
-    runtimeDatabaseUrl.pathname !== catalogDatabaseUrl.pathname ||
-    runtimeDatabaseUrl.search !== catalogDatabaseUrl.search
-  ) {
-    throw new Error(
-      "API runtime and Catalog publisher URLs must use distinct credentials on one exact database endpoint",
-    );
+  const mediaConfigured = [
+    parsed.ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN,
+    parsed.ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN,
+    parsed.ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE,
+  ].filter(Boolean).length;
+  if (mediaConfigured !== 0 && mediaConfigured !== 3) {
+    throw new Error("all Rockdev media-gateway settings must be configured together");
   }
-
-  if (parsed.TOPOMARE_SESSION_IDLE_SECONDS > parsed.TOPOMARE_SESSION_ABSOLUTE_SECONDS) {
-    throw new Error("TOPOMARE_SESSION_IDLE_SECONDS cannot exceed the absolute session lifetime");
+  const drawpileConfigured = [
+    parsed.ROCKDEV_DRAWPILE_ORIGIN,
+    parsed.ROCKDEV_DRAWPILE_EXTAUTH_GROUP,
+    parsed.ROCKDEV_DRAWPILE_SIGNING_KEY_ID,
+    parsed.ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE,
+  ].filter(Boolean).length;
+  if (drawpileConfigured !== 0 && drawpileConfigured !== 4) {
+    throw new Error("all Drawpile external-auth settings must be configured together");
   }
-  const hubOrigin = new URL(parsed.TOPOMARE_HUB_ORIGIN).origin;
-  const galleryOrigin = new URL(parsed.TOPOMARE_GALLERY_ORIGIN).origin;
-  const catalogOrigin = new URL(parsed.TOPOMARE_CATALOG_ORIGIN).origin;
-  const rockdevOrigin = new URL(parsed.TOPOMARE_ROCKDEV_ORIGIN).origin;
-  const rockdevDrawpileOrigin = parsed.TOPOMARE_ROCKDEV_DRAWPILE_CLIENT_URL;
-  const operatorConsoleOrigin = parsed.TOPOMARE_OPERATOR_CONSOLE_ORIGIN;
-  const operatorConsoleTailscaleOrigin = parsed.TOPOMARE_OPERATOR_CONSOLE_TAILSCALE_ORIGIN;
-  const climbingIngestOrigin = parsed.TOPOMARE_CLIMBING_INGEST_ORIGIN;
-  const applicationOrigins = [
-    hubOrigin,
-    galleryOrigin,
-    catalogOrigin,
-    rockdevOrigin,
-    rockdevDrawpileOrigin,
-    operatorConsoleOrigin,
-    operatorConsoleTailscaleOrigin,
-    climbingIngestOrigin,
-  ];
-  if (
-    new Set(applicationOrigins.map((origin) => new URL(origin).hostname)).size !==
-    applicationOrigins.length
-  ) {
-    throw new Error("Topomare web applications must use distinct cookie hostnames");
-  }
-  const applicationClientIds = [
-    parsed.TOPOMARE_HUB_OIDC_CLIENT_ID,
-    parsed.TOPOMARE_GALLERY_OIDC_CLIENT_ID,
-    parsed.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
-    parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
-    parsed.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID,
-    parsed.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID,
-  ];
-  if (new Set(applicationClientIds).size !== applicationClientIds.length) {
-    throw new Error("Topomare web applications must use distinct OIDC client IDs");
-  }
-  if (
-    parsed.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID === parsed.TOPOMARE_OIDC_AUDIENCE ||
-    applicationClientIds.includes(parsed.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID)
-  ) {
-    throw new Error(
-      "The WABP Gallery service must use an OIDC client ID distinct from browser clients and the API audience",
-    );
-  }
-  const drawpileConfiguration = [
-    parsed.TOPOMARE_DRAWPILE_EXTAUTH_GROUP,
-    parsed.TOPOMARE_DRAWPILE_SIGNING_KEY_ID,
-    parsed.TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE,
-  ];
-  const configuredDrawpileValues = drawpileConfiguration.filter((value) => value !== undefined);
-  if (
-    configuredDrawpileValues.length !== 0 &&
-    configuredDrawpileValues.length !== drawpileConfiguration.length
-  ) {
-    throw new Error("Drawpile external authentication configuration must be provided as a complete set");
-  }
-  const rockdevMediaConfiguration = [
-    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN,
-    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN,
-    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE,
-  ];
-  const configuredRockdevMediaValues = rockdevMediaConfiguration.filter(
-    (value) => value !== undefined,
-  );
-  if (
-    configuredRockdevMediaValues.length !== 0 &&
-    configuredRockdevMediaValues.length !== rockdevMediaConfiguration.length
-  ) {
-    throw new Error(
-      "Rockdev protected-media control origin, public origin, and token file must be provided together",
-    );
-  }
-  if (
-    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN !== undefined &&
-    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN !==
-      parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN
-  ) {
-    throw new Error(
-      "protected-media and Catalog-copy clients must use one exact media gateway control origin",
-    );
-  }
-  if (
-    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE ===
-      parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE
-  ) {
-    throw new Error("protected-media and Catalog-copy clients require distinct token files");
-  }
-  const catalogCopyToken = await readPrivateServiceToken(
-    parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_COPY_TOKEN_FILE,
-  );
-  const operatorConsoleClientSecret = await readSecret(
-    parsed.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_SECRET_FILE,
-  );
-  const operatorConsoleSessionAuthorization = {
-    exactUserId: parsed.TOPOMARE_OPERATOR_CONSOLE_OWNER_USER_ID,
-    requiredPermissions: OPERATOR_CONSOLE_REQUIRED_PERMISSIONS,
-  } as const;
-  const climbingIngestClientSecret = await readSecret(
-    parsed.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_SECRET_FILE,
-  );
-  const climbingIngestSessionAuthorization = {
-    requiredPermissions: CLIMBING_INGEST_SESSION_REQUIRED_PERMISSIONS,
-  } as const;
-
+  const [databaseUrl, platformClientSecret, evidenceToken] = await Promise.all([
+    readSecret(parsed.ROCKDEV_DATABASE_URL_FILE, "database URL").then((value) => DatabaseUrlSchema.parse(value)),
+    readPlatformClientSecret(parsed.ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_SECRET_FILE),
+    readSecret(parsed.ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE, "Catalog evidence"),
+  ]);
+  OpaqueServiceTokenSchema.parse(evidenceToken);
+  if (platformClientSecret === evidenceToken) throw new Error("provider credentials must be distinct");
+  const mediaToken = parsed.ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE
+    ? OpaqueServiceTokenSchema.parse(await readSecret(parsed.ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE, "media gateway"))
+    : undefined;
+  const signingKey = parsed.ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE
+    ? await readSecret(parsed.ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE, "Drawpile signing")
+    : undefined;
   return {
-    databaseUrl: runtimeDatabaseUrl.href,
-    catalogDatabaseUrl: catalogDatabaseUrl.href,
-    httpHost: parsed.TOPOMARE_HTTP_HOST,
-    httpPort: parsed.TOPOMARE_HTTP_PORT,
-    oidcIssuer: new URL(parsed.TOPOMARE_OIDC_ISSUER).href.replace(/\/$/u, ""),
-    oidcAudience: parsed.TOPOMARE_OIDC_AUDIENCE,
-    piwigoProviderNamespace: parsed.TOPOMARE_PIWIGO_PROVIDER_NAMESPACE,
-    wabpGalleryService: {
-      providerNamespace: parsed.TOPOMARE_WABP_PROVIDER_NAMESPACE,
-      oidcClientId: parsed.TOPOMARE_WABP_GALLERY_SERVICE_OIDC_CLIENT_ID,
+    databaseUrl,
+    httpHost: parsed.ROCKDEV_HTTP_HOST,
+    httpPort: parsed.ROCKDEV_HTTP_PORT,
+    platformAuthorization: {
+      origin: parsed.ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN,
+      issuer: parsed.ROCKDEV_PLATFORM_OIDC_ISSUER,
+      tokenEndpoint: parsed.ROCKDEV_PLATFORM_OIDC_TOKEN_ENDPOINT,
+      clientId: parsed.ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_ID,
+      clientSecretFile: parsed.ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_SECRET_FILE,
+      timeoutMs: parsed.ROCKDEV_PLATFORM_AUTHORIZATION_TIMEOUT_MS,
     },
-    webApplications: [
-      {
-        applicationKey: "hub",
-        origin: hubOrigin,
-        oidcClientId: parsed.TOPOMARE_HUB_OIDC_CLIENT_ID,
-        oidcClientSecret: await readSecret(parsed.TOPOMARE_HUB_OIDC_CLIENT_SECRET_FILE),
+    rockdb: { origin: parsed.ROCKDEV_ROCKDB_ORIGIN, timeoutMs: parsed.ROCKDEV_ROCKDB_TIMEOUT_MS },
+    catalogEvidence: { token: evidenceToken, ttlMs: parsed.ROCKDEV_CATALOG_EVIDENCE_TTL_MS },
+    ...(mediaToken ? {
+      mediaGateway: {
+        controlOrigin: parsed.ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN!,
+        publicOrigin: parsed.ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN!,
+        token: mediaToken,
+        timeoutMs: parsed.ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS,
       },
-      {
-        applicationKey: "gallery",
-        origin: galleryOrigin,
-        oidcClientId: parsed.TOPOMARE_GALLERY_OIDC_CLIENT_ID,
-        oidcClientSecret: await readSecret(
-          parsed.TOPOMARE_GALLERY_OIDC_CLIENT_SECRET_FILE,
-        ),
+    } : {}),
+    ...(signingKey ? {
+      drawpileExternalAuth: {
+        origin: parsed.ROCKDEV_DRAWPILE_ORIGIN!,
+        group: parsed.ROCKDEV_DRAWPILE_EXTAUTH_GROUP!,
+        keyId: parsed.ROCKDEV_DRAWPILE_SIGNING_KEY_ID!,
+        privateKey: signingKey,
       },
-      {
-        applicationKey: "catalog",
-        origin: catalogOrigin,
-        oidcClientId: parsed.TOPOMARE_CATALOG_OIDC_CLIENT_ID,
-        oidcClientSecret: await readSecret(parsed.TOPOMARE_CATALOG_OIDC_CLIENT_SECRET_FILE),
-      },
-      {
-        applicationKey: "rockdev",
-        origin: rockdevOrigin,
-        oidcClientId: parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
-        oidcClientSecret: await readSecret(parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE),
-      },
-      {
-        applicationKey: "rockdev",
-        origin: rockdevDrawpileOrigin,
-        oidcClientId: parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_ID,
-        oidcClientSecret: await readSecret(parsed.TOPOMARE_ROCKDEV_OIDC_CLIENT_SECRET_FILE),
-      },
-      {
-        applicationKey: "operator-console",
-        origin: operatorConsoleOrigin,
-        oidcClientId: parsed.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID,
-        oidcClientSecret: operatorConsoleClientSecret,
-        sessionAuthorization: operatorConsoleSessionAuthorization,
-      },
-      {
-        applicationKey: "operator-console",
-        origin: operatorConsoleTailscaleOrigin,
-        oidcClientId: parsed.TOPOMARE_OPERATOR_CONSOLE_OIDC_CLIENT_ID,
-        oidcClientSecret: operatorConsoleClientSecret,
-        sessionAuthorization: operatorConsoleSessionAuthorization,
-      },
-      {
-        applicationKey: "climbing-ingest",
-        origin: climbingIngestOrigin,
-        oidcClientId: parsed.TOPOMARE_CLIMBING_INGEST_OIDC_CLIENT_ID,
-        oidcClientSecret: climbingIngestClientSecret,
-        sessionAuthorization: climbingIngestSessionAuthorization,
-      },
-    ],
-    ...(parsed.TOPOMARE_DRAWPILE_EXTAUTH_GROUP &&
-    parsed.TOPOMARE_DRAWPILE_SIGNING_KEY_ID &&
-    parsed.TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE
-      ? {
-          drawpileExternalAuth: {
-            origin: rockdevDrawpileOrigin,
-            group: parsed.TOPOMARE_DRAWPILE_EXTAUTH_GROUP,
-            keyId: parsed.TOPOMARE_DRAWPILE_SIGNING_KEY_ID,
-            privateKey: await readSecret(parsed.TOPOMARE_DRAWPILE_SIGNING_PRIVATE_KEY_FILE),
-          },
-        }
-      : {}),
-    ...(parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN &&
-    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN &&
-    parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE
-      ? {
-          rockdevMediaGateway: {
-            controlOrigin: parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN,
-            publicOrigin: parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN,
-            serviceToken: await readSecret(
-              parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE,
-            ),
-            timeoutMs: parsed.TOPOMARE_ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS,
-          },
-        }
-      : {}),
-    catalogMediaGateway: {
-      controlOrigin: parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_CONTROL_ORIGIN,
-      copyToken: catalogCopyToken,
-      timeoutMs: parsed.TOPOMARE_CATALOG_MEDIA_GATEWAY_TIMEOUT_MS,
-    },
-    catalogMediaImportEnabled: parsed.TOPOMARE_CATALOG_MEDIA_IMPORT_ENABLED,
-    sessionIdleSeconds: parsed.TOPOMARE_SESSION_IDLE_SECONDS,
-    sessionAbsoluteSeconds: parsed.TOPOMARE_SESSION_ABSOLUTE_SECONDS,
+    } : {}),
   };
 }

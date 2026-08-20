@@ -1,4 +1,4 @@
-import type { RockdevBoulderRecord } from "@topomare/contracts";
+import type { RockdevBoulderRecord } from "@topomare/rockdev-contracts";
 import { describe, expect, it } from "vitest";
 import { arrangeBoulders } from "../src/hierarchy-model.js";
 

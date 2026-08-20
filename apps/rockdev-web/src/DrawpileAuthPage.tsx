@@ -3,8 +3,8 @@ import {
   DrawpileIdentifiedMessageSchema,
   DrawpileIdentityResponseSchema,
   DrawpileUsernameSelectedMessageSchema,
-} from "@topomare/contracts";
-import { apiRequest, type BrowserSession } from "@topomare/web-ui";
+} from "@topomare/rockdev-contracts";
+import { apiRequest, type BrowserSession } from "@topomare/rockdev-web-ui";
 import { Alert, Spin, Typography } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {

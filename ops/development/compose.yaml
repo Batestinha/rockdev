@@ -1,0 +1,201 @@
+name: rockdev-development
+
+x-node-build: &node-build
+  context: ../..
+  dockerfile: ops/images/Dockerfile
+  args:
+    ROCKDEV_NODE_IMAGE: ${ROCKDEV_DEV_NODE_IMAGE:-node:22.19.0-alpine3.22}
+    ROCKDEV_NGINX_IMAGE: ${ROCKDEV_DEV_NGINX_IMAGE:-nginx:1.29.1-alpine}
+    ROCKDEV_DRAWPILE_NATIVE_IMAGE: ${ROCKDEV_DEV_DRAWPILE_NATIVE_IMAGE:-drawpile/drawpile-srv:2.3.0}
+
+x-node-secret: &node-secret
+  uid: "10001"
+  gid: "10001"
+  mode: 0400
+
+services:
+  database:
+    image: ${ROCKDEV_DEV_POSTGRES_IMAGE:-postgis/postgis:17-3.5-alpine}
+    environment:
+      POSTGRES_DB: rockdev
+      POSTGRES_USER: rockdev_owner
+      POSTGRES_PASSWORD: rockdev-development-password-only
+    ports: ["127.0.0.1:55432:5432"]
+    volumes: [database-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U rockdev_owner -d rockdev"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  operator:
+    build:
+      <<: *node-build
+      target: operator
+    profiles: [operator]
+    command: ["scripts/migrate.ts"]
+    environment:
+      ROCKDEV_DATABASE_URL_FILE: /run/secrets/database-url
+    secrets:
+      - source: owner_database_url
+        target: database-url
+        uid: "0"
+        gid: "0"
+        mode: 0600
+    depends_on:
+      database: { condition: service_healthy }
+
+  api:
+    build:
+      <<: *node-build
+      target: api
+    environment:
+      ROCKDEV_DEPLOYMENT_MODE: development
+      ROCKDEV_DATABASE_URL_FILE: /run/secrets/database-url
+      ROCKDEV_HTTP_HOST: 0.0.0.0
+      ROCKDEV_HTTP_PORT: "3300"
+      ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN: ${ROCKDEV_DEV_PLATFORM_ORIGIN:-http://platform:3200}
+      ROCKDEV_PLATFORM_OIDC_ISSUER: ${ROCKDEV_DEV_OIDC_ISSUER:-http://identity:8080/realms/topomare}
+      ROCKDEV_PLATFORM_OIDC_TOKEN_ENDPOINT: ${ROCKDEV_DEV_OIDC_TOKEN_ENDPOINT:-http://identity:8080/realms/topomare/protocol/openid-connect/token}
+      ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_ID: ${ROCKDEV_DEV_PLATFORM_CLIENT_ID:-topomare-rockdev-api-service}
+      ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_SECRET_FILE: /run/secrets/platform-client-secret
+      ROCKDEV_ROCKDB_ORIGIN: ${ROCKDEV_DEV_ROCKDB_ORIGIN:-http://rockdb-api:3000}
+      ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE: /run/secrets/rockdb-evidence-token
+      ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN: http://media-gateway:59090
+      ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: https://rockdevphotos.topomare.de
+      ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: /run/secrets/media-control-token
+    secrets:
+      - <<: *node-secret
+        source: api_database_url
+        target: database-url
+      - <<: *node-secret
+        source: platform_client_secret
+        target: platform-client-secret
+      - <<: *node-secret
+        source: rockdb_evidence_token
+        target: rockdb-evidence-token
+      - <<: *node-secret
+        source: api_media_token
+        target: media-control-token
+    ports: ["127.0.0.1:3300:3300"]
+    depends_on:
+      database: { condition: service_healthy }
+      media-gateway: { condition: service_healthy }
+
+  web:
+    build:
+      <<: *node-build
+      target: web
+    ports: ["127.0.0.1:5175:8080"]
+    depends_on: [api]
+
+  media-gateway:
+    build:
+      <<: *node-build
+      target: media-gateway
+    environment:
+      ROCKDEV_DEPLOYMENT_MODE: development
+      ROCKDEV_MEDIA_GATEWAY_HTTP_HOST: 0.0.0.0
+      ROCKDEV_MEDIA_GATEWAY_HTTP_PORT: "59090"
+      ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: http://localhost:59090
+      ROCKDEV_MEDIA_GATEWAY_ROCKDEV_ORIGIN: http://api:3300
+      ROCKDEV_MEDIA_GATEWAY_DATA_ROOT: /var/lib/rockdev-media
+      ROCKDEV_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: /run/secrets/service-token
+      ROCKDEV_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: /run/secrets/retention-token
+      ROCKDEV_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: /run/secrets/mergin-import-token
+      ROCKDEV_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE: /run/secrets/mergin-promotion-token
+      ROCKDEV_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: /run/secrets/drawpile-export-token
+      ROCKDEV_MEDIA_GATEWAY_ROCKDB_SOURCE_TOKEN_FILE: /run/secrets/rockdb-source-token
+      ROCKDEV_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE: /run/secrets/capability-hmac
+      ROCKDEV_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: ${ROCKDEV_PIXEL_DECODER_SHA256:?set decoder digest}
+    secrets:
+      - <<: *node-secret
+        source: media_service_token
+        target: service-token
+      - <<: *node-secret
+        source: media_retention_token
+        target: retention-token
+      - <<: *node-secret
+        source: media_mergin_import_token
+        target: mergin-import-token
+      - <<: *node-secret
+        source: media_mergin_promotion_token
+        target: mergin-promotion-token
+      - <<: *node-secret
+        source: media_drawpile_export_token
+        target: drawpile-export-token
+      - <<: *node-secret
+        source: rockdb_source_token
+        target: rockdb-source-token
+      - <<: *node-secret
+        source: media_capability_hmac
+        target: capability-hmac
+    ports: ["127.0.0.1:59090:59090"]
+    volumes: [media-data:/var/lib/rockdev-media]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:59090/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+
+  mergin-intake-worker:
+    build:
+      <<: *node-build
+      target: mergin-intake-worker
+    profiles: [mergin]
+    environment:
+      ROCKDEV_MERGIN_WORKER_DATABASE_URL_FILE: /run/secrets/database-url
+      ROCKDEV_MERGIN_ORIGIN: http://mergin-server:5000
+      ROCKDEV_MERGIN_PROVIDER_NAMESPACE: ${ROCKDEV_MERGIN_PROVIDER_NAMESPACE:-mergin-development}
+      ROCKDEV_MERGIN_READER_CREDENTIAL_FILE: /run/secrets/reader-credential
+      ROCKDEV_MERGIN_WORKER_INSTANCE_ID: rockdev-mergin-development
+    secrets:
+      - <<: *node-secret
+        source: mergin_worker_database_url
+        target: database-url
+      - <<: *node-secret
+        source: mergin_reader_credential
+        target: reader-credential
+
+  drawpile-outbox-worker:
+    build:
+      <<: *node-build
+      target: drawpile-outbox-worker
+    profiles: [drawpile]
+    environment:
+      ROCKDEV_DRAWPILE_WORKER_DATABASE_URL_FILE: /run/secrets/database-url
+      ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN: https://drawpile-command-agent:59443
+      ROCKDEV_DRAWPILE_COMMAND_AGENT_TOKEN_FILE: /run/secrets/command-token
+      ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN: https://media.localhost:59090
+      ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN: https://rockdevphotos.localhost
+      ROCKDEV_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE: /run/secrets/media-token
+      ROCKDEV_DRAWPILE_WORKER_INSTANCE_ID: rockdev-drawpile-development
+    secrets:
+      - <<: *node-secret
+        source: drawpile_worker_database_url
+        target: database-url
+      - <<: *node-secret
+        source: drawpile_command_token
+        target: command-token
+      - <<: *node-secret
+        source: media_drawpile_export_token
+        target: media-token
+
+volumes:
+  database-data: {}
+  media-data: {}
+
+secrets:
+  owner_database_url: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/owner-database-url }
+  api_database_url: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/api-database-url }
+  platform_client_secret: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/platform-client-secret }
+  rockdb_evidence_token: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/rockdb-evidence-token }
+  api_media_token: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/api-media-token }
+  media_service_token: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/media-service-token }
+  media_retention_token: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/media-retention-token }
+  media_mergin_import_token: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/media-mergin-import-token }
+  media_mergin_promotion_token: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/media-mergin-promotion-token }
+  media_drawpile_export_token: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/media-drawpile-token }
+  rockdb_source_token: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/rockdb-source-token }
+  media_capability_hmac: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/media-capability-hmac }
+  mergin_worker_database_url: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/mergin-database-url }
+  mergin_reader_credential: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/mergin-reader-credential }
+  drawpile_worker_database_url: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/drawpile-database-url }
+  drawpile_command_token: { file: ${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/drawpile-command-token }

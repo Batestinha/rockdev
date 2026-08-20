@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { postgresJsonbText } from "../src/identity.js";
 import { provisionFixture, routeFixture } from "./fixtures.js";
 
-const databaseUrl = process.env.TOPOMARE_DRAWPILE_AGENT_TEST_DATABASE_URL;
+const databaseUrl = process.env.ROCKDEV_DRAWPILE_AGENT_TEST_DATABASE_URL;
 const describePostgres = databaseUrl ? describe : describe.skip;
 
 describePostgres("PostgreSQL jsonb command digest parity", () => {

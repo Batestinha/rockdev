@@ -3,8 +3,8 @@ import {
   MerginAttachmentWorker,
   MerginSourceImageGatewayClient,
   loadMerginAttachmentWorkerConfig,
-} from "@topomare/mergin-attachment-worker";
-import { verifyPixelDecoderKnownAnswer } from "@topomare/pixel-decoder";
+} from "@topomare/rockdev-mergin-attachment-worker";
+import { verifyPixelDecoderKnownAnswer } from "@topomare/rockdev-pixel-decoder";
 import { createDatabasePool } from "../database.js";
 import { MerginCe2025_7_3HttpTransport } from "./mergin-ce-2025-7-3-http-transport.js";
 

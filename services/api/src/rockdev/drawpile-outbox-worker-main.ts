@@ -9,7 +9,7 @@ import { loadDrawpileOutboxWorkerConfig } from "./drawpile-outbox-worker-config.
 import { DrawpileOutboxWorker } from "./drawpile-outbox-worker.js";
 import { assertDrawpileWorkerDatabaseContract } from "./drawpile-worker-database-contract.js";
 
-const READINESS_PATH = "/tmp/topomare-drawpile-worker-ready";
+const READINESS_PATH = "/tmp/rockdev-drawpile-worker-ready";
 
 async function main(): Promise<void> {
   const config = await loadDrawpileOutboxWorkerConfig();
@@ -42,7 +42,7 @@ async function main(): Promise<void> {
       `${JSON.stringify({
         event: "topomare.drawpile.worker.ready",
         workerInstanceId: config.workerInstanceId,
-        databaseRole: "topomare_drawpile_worker",
+        databaseRole: "rockdev_drawpile_worker",
         drawpileRelease: "2.3.0",
         protocolVersion: "25.1",
       })}\n`,

@@ -7,7 +7,7 @@ import { loadMediaRetentionWorkerConfig } from "../src/config.js";
 const temporaryDirectories: string[] = [];
 const databasePassword = "retention-db-password-aaaaaaaaaaaaaaaa";
 const databaseUrl =
-  `postgresql://topomare_media_retention_worker:${databasePassword}@database:5432/topomare`;
+  `postgresql://rockdev_media_retention_worker:${databasePassword}@database:5432/rockdev`;
 
 async function privateFile(directory: string, name: string, value: string): Promise<string> {
   const path = join(directory, name);
@@ -30,9 +30,9 @@ describe("media retention worker configuration", () => {
     );
     const tokenFile = await privateFile(directory, "gateway-token", "R".repeat(48));
     await expect(loadMediaRetentionWorkerConfig({
-      TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
+      ROCKDEV_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
     })).resolves.toMatchObject({
       gatewayControlOrigin: "http://media-gateway:59090",
       databaseUrl,
@@ -51,13 +51,13 @@ describe("media retention worker configuration", () => {
     );
     const tokenFile = await privateFile(directory, "gateway-token", "R".repeat(48));
     const base = {
-      TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
+      ROCKDEV_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
     };
     await expect(loadMediaRetentionWorkerConfig({
       ...base,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-internal.test.invalid",
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-internal.test.invalid",
     })).rejects.toThrow(/dedicated service/u);
     await chmod(tokenFile, 0o644);
     await expect(loadMediaRetentionWorkerConfig(base)).rejects.toThrow(/could not be read/u);
@@ -66,7 +66,7 @@ describe("media retention worker configuration", () => {
     await symlink(tokenFile, link);
     await expect(loadMediaRetentionWorkerConfig({
       ...base,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: link,
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: link,
     })).rejects.toThrow(/could not be read/u);
   });
 
@@ -77,22 +77,22 @@ describe("media retention worker configuration", () => {
     const databaseFile = await privateFile(
       directory,
       "database-url",
-      `postgresql://topomare_runtime:${databasePassword}@database:5432/topomare`,
+      `postgresql://topomare_runtime:${databasePassword}@database:5432/rockdev`,
     );
     const base = {
-      TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
+      ROCKDEV_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
     };
     await expect(loadMediaRetentionWorkerConfig(base)).rejects.toThrow(/database URL/u);
     await writeFile(
       databaseFile,
-      `postgresql://topomare_owner:${databasePassword}@database:5432/topomare`,
+      `postgresql://rockdev_owner:${databasePassword}@database:5432/rockdev`,
     );
     await expect(loadMediaRetentionWorkerConfig(base)).rejects.toThrow(/database URL/u);
     await writeFile(
       databaseFile,
-      `postgresql://topomare_media_retention_worker:${databasePassword}@database:5432/another`,
+      `postgresql://rockdev_media_retention_worker:${databasePassword}@database:5432/another`,
     );
     await expect(loadMediaRetentionWorkerConfig(base)).rejects.toThrow(/database URL/u);
     await writeFile(
@@ -102,17 +102,17 @@ describe("media retention worker configuration", () => {
     await expect(loadMediaRetentionWorkerConfig(base)).rejects.toThrow(/exact internal/u);
     await writeFile(
       databaseFile,
-      `postgresql://topomare_media_retention_worker:${databasePassword}@127.0.0.1:5432/topomare`,
+      `postgresql://rockdev_media_retention_worker:${databasePassword}@127.0.0.1:5432/rockdev`,
     );
     await expect(loadMediaRetentionWorkerConfig(base)).rejects.toThrow(/exact internal/u);
     await writeFile(
       databaseFile,
-      `postgresql://topomare_media_retention_worker:${databasePassword}@database:5433/topomare`,
+      `postgresql://rockdev_media_retention_worker:${databasePassword}@database:5433/topomare`,
     );
     await expect(loadMediaRetentionWorkerConfig(base)).rejects.toThrow(/exact internal/u);
     await writeFile(
       databaseFile,
-      "postgresql://topomare_media_retention_worker:too-short@database:5432/topomare",
+      "postgresql://rockdev_media_retention_worker:too-short@database:5432/rockdev",
     );
     await expect(loadMediaRetentionWorkerConfig(base)).rejects.toThrow(/exact internal/u);
     await writeFile(databaseFile, `${databaseUrl}\n\n`);
@@ -120,12 +120,12 @@ describe("media retention worker configuration", () => {
     await writeFile(databaseFile, databaseUrl);
     await expect(loadMediaRetentionWorkerConfig({
       ...base,
-      TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: "database-url",
+      ROCKDEV_MEDIA_RETENTION_DATABASE_URL_FILE: "database-url",
     })).rejects.toThrow(/could not be read/u);
     await expect(loadMediaRetentionWorkerConfig({
       ...base,
-      TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS: "30",
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS: "30000",
+      ROCKDEV_MEDIA_RETENTION_LEASE_SECONDS: "30",
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS: "30000",
     })).rejects.toThrow(/exceed the gateway timeout/u);
   });
 
@@ -140,9 +140,9 @@ describe("media retention worker configuration", () => {
     const tokenFile = join(directory, "gateway-token-hardlink");
     await link(databaseFile, tokenFile);
     const base = {
-      TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
+      ROCKDEV_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
     };
     await expect(loadMediaRetentionWorkerConfig(base)).rejects.toThrow(/must be distinct/u);
 
@@ -154,7 +154,7 @@ describe("media retention worker configuration", () => {
       const ownerSpy = vi.spyOn(process, "getuid").mockReturnValue(owner + 1);
       await expect(loadMediaRetentionWorkerConfig({
         ...base,
-        TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: independentToken,
+        ROCKDEV_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: independentToken,
       })).rejects.toThrow(/could not be read/u);
       ownerSpy.mockRestore();
     }
@@ -166,9 +166,9 @@ describe("media retention worker configuration", () => {
     const databaseFile = await privateFile(directory, "database-url", databaseUrl);
     const tokenFile = await privateFile(directory, "gateway-token", databasePassword);
     await expect(loadMediaRetentionWorkerConfig({
-      TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
+      ROCKDEV_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
     })).rejects.toThrow(/credentials must differ/u);
   });
 
@@ -178,9 +178,9 @@ describe("media retention worker configuration", () => {
     const databaseFile = await privateFile(directory, "database-url", databaseUrl);
     const tokenFile = await privateFile(directory, "gateway-token", `${"R".repeat(48)}\n\n`);
     await expect(loadMediaRetentionWorkerConfig({
-      TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
-      TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
+      ROCKDEV_MEDIA_RETENTION_DATABASE_URL_FILE: databaseFile,
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: "http://media-gateway:59090",
+      ROCKDEV_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: tokenFile,
     })).rejects.toThrow(/could not be read/u);
   });
 });

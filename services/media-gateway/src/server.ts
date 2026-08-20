@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import {
   MediaCleanupPurgeRequestSchema,
   RockdevProtectedPhotoMimeTypeSchema,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import Fastify, {
   type FastifyInstance,
   type FastifyReply,
@@ -11,8 +11,7 @@ import Fastify, {
 } from "fastify";
 import { z, ZodError } from "zod";
 import { capabilityMac, constantTimeTextEqual } from "./capability.js";
-import { registerCatalogMediaRoutes } from "./catalog-media-routes.js";
-import { CatalogMediaStore } from "./catalog-media-store.js";
+import { registerCatalogSourceRoutes } from "./catalog-source-routes.js";
 import type { MediaGatewayConfig } from "./config.js";
 import { GatewayHttpError } from "./http-error.js";
 import {
@@ -156,7 +155,6 @@ export interface MediaGatewayServerOptions {
   config: MediaGatewayConfig;
   store?: MediaStore;
   sourceImageStore?: SourceImageStore;
-  catalogMediaStore?: CatalogMediaStore;
   now?: () => Date;
   reportOperationalError?: (code: string) => void;
 }
@@ -168,12 +166,6 @@ export async function createMediaGatewayServer(
   const store = options.store ?? new MediaStore(config.dataRoot, config.maxUploadBytes);
   const sourceImageStore =
     options.sourceImageStore ?? new SourceImageStore(config.dataRoot, config.maxUploadBytes);
-  const catalogMediaStore =
-    options.catalogMediaStore ?? new CatalogMediaStore(
-      config.dataRoot,
-      config.maxUploadBytes,
-      config.maxPixels,
-    );
   const now = options.now ?? (() => new Date());
   const reportOperationalError = options.reportOperationalError ?? ((code: string) => {
     process.stderr.write(`media-gateway operational error: ${code}\n`);
@@ -193,7 +185,6 @@ export async function createMediaGatewayServer(
   await verifyPixelDecoderKnownAnswer();
   await store.initialize();
   await sourceImageStore.initialize();
-  await catalogMediaStore.initialize();
 
   const server = Fastify({
     logger: false,
@@ -230,7 +221,6 @@ export async function createMediaGatewayServer(
     try {
       await store.assertReady();
       await sourceImageStore.assertReady();
-      await catalogMediaStore.assertReady();
       if (pixelDecoderSha256() !== config.pixelDecoderSha256) throw new Error("decoder drift");
       return { status: "ready", pixelDecoderSha256: config.pixelDecoderSha256 };
     } catch {
@@ -252,12 +242,11 @@ export async function createMediaGatewayServer(
     protectedStore: store,
     now,
   });
-  await registerCatalogMediaRoutes({
+  registerCatalogSourceRoutes({
     server,
     config,
     protectedStore: store,
     sourceStore: sourceImageStore,
-    catalogStore: catalogMediaStore,
     now,
   });
 

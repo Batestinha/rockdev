@@ -4,7 +4,7 @@ import {
   DrawpileGroupSchema,
   type DrawpileAuthenticateMessage,
   type DrawpileExternalAuthRequest,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 
 export interface DrawpileMessageEventLike {
   origin: string;

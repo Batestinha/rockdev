@@ -1,12 +1,4 @@
-const legacyFileTransactionVersions = new Set([
-  "009_drawpile_authenticated_layer_policy.sql",
-  "010_drawpile_identity_aliases.sql",
-  "012_drawpile_native_session_identifiers.sql",
-  "013_audit_event_immutability.sql",
-  "017_rockdev_direct_site_workflow.sql",
-  "018_rockdev_media_and_topo_lifecycle.sql",
-  "019_rockdev_promotion_snapshot_sealing.sql",
-]);
+const legacyFileTransactionVersions = new Set<string>();
 
 const transactionStatementPatterns = [
   /^\s*(?:BEGIN|COMMIT|ROLLBACK)(?:\s+(?:WORK|TRANSACTION))?\s*;\s*$/imu,
@@ -23,10 +15,7 @@ function containsTransactionControl(sql: string): boolean {
 /**
  * Returns SQL that is safe to execute inside the migration runner's transaction.
  *
- * A fixed set of historical migration files shipped with their own transaction
- * wrapper. Their on-disk bytes must stay unchanged because the applied-migration
- * ledger pins their SHA-256 digests. Strip only those exact wrappers at runtime;
- * all new migrations must leave transaction ownership to scripts/migrate.ts.
+ * Fresh Rockdev migrations leave transaction ownership to scripts/migrate.ts.
  */
 export function sqlForRunnerTransaction(version: string, sql: string): string {
   if (legacyFileTransactionVersions.has(version)) {

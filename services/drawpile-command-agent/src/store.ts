@@ -3,7 +3,7 @@ import { join } from "node:path";
 import {
   DrawpileDocumentProvisionAgentResponseSchema,
   canonicalJson,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import { z } from "zod";
 import { sha256Hex, type VerifiedCommandIdentity } from "./identity.js";
 import { NativeProvisionRequestSchema } from "./native-contract.js";

@@ -30,7 +30,7 @@ import {
   type RockdevSiteMediaResponse,
   type RockdevTopoStartRequest,
   type RockdevTopoStartResponse,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { AccessService } from "../access-service.js";
 import type { DatabasePool } from "../database.js";
@@ -214,16 +214,12 @@ type UploadExpiryResolution =
   | { state: "NOT_EXPIRED" };
 
 export class RockdevPhotoService {
-  readonly #access: AccessService;
-
   constructor(
     private readonly pool: DatabasePool,
-    access?: AccessService,
+    private readonly access: AccessService,
     private readonly gateway?: RockdevMediaGateway,
     private readonly now: () => Date = () => new Date(),
-  ) {
-    this.#access = access ?? new AccessService(pool);
-  }
+  ) {}
 
   async listSiteMedia(actorUserIdInput: string, siteIdInput: string): Promise<RockdevSiteMediaResponse> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
@@ -1195,12 +1191,12 @@ export class RockdevPhotoService {
     const actorUserId = UuidSchema.parse(inputValue.actorUserId);
     const { reason } = RockdevPhotoDeleteRequestSchema.parse({ reason: inputValue.reason });
     const [adminDecision, ownDecision] = await Promise.all([
-      this.#access.check({
+      this.access.check({
         userId: actorUserId,
         applicationKey: "rockdev",
         permissionKey: "rockdev.admin",
       }),
-      this.#access.check({
+      this.access.check({
         userId: actorUserId,
         applicationKey: "rockdev",
         permissionKey: "rockdev.photo.delete-own-unfrozen",
@@ -1620,7 +1616,7 @@ export class RockdevPhotoService {
   }
 
   private async decision(actorUserId: string, permission: RockdevMediaPermission): Promise<boolean> {
-    const decision = await this.#access.check({
+    const decision = await this.access.check({
       userId: actorUserId,
       applicationKey: "rockdev",
       permissionKey: permission,
@@ -1629,7 +1625,7 @@ export class RockdevPhotoService {
   }
 
   private async requirePermission(actorUserId: string, permission: RockdevMediaPermission): Promise<void> {
-    const decision = await this.#access.check({
+    const decision = await this.access.check({
       userId: actorUserId,
       applicationKey: "rockdev",
       permissionKey: permission,
@@ -1691,7 +1687,7 @@ export class RockdevPhotoService {
   ): Promise<void> {
     await client.query(
       `
-        INSERT INTO audit.events (actor_user_id, action, target_type, target_id, detail)
+        INSERT INTO rockdev.audit_events (actor_user_id, action, target_type, target_id, detail)
         VALUES ($1, $2, 'rockdev.media_workflow', $3, $4::jsonb)
       `,
       [actorUserId, action, targetId, JSON.stringify(detail)],

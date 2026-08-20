@@ -1,4 +1,4 @@
-import { drawpileRouteLayerName } from "@topomare/contracts";
+import { drawpileRouteLayerName } from "@topomare/rockdev-contracts";
 import { describe, expect, it } from "vitest";
 
 describe("Drawpile route-layer naming", () => {

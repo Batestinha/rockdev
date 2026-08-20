@@ -1,7 +1,7 @@
 import {
   NonEmptyIdentifierSchema,
   UuidSchema,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import { z } from "zod";
 import type { DatabasePool } from "../database.js";
 

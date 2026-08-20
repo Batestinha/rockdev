@@ -22,7 +22,7 @@ import {
   type MediaCleanupTarget,
   type MerginProtectedPromotionOutcomeV1,
   type UploadGatewayRejectionReceipt,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import { z } from "zod";
 
 const UuidSchema = z.string().uuid();

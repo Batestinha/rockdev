@@ -1,8 +1,8 @@
 import type {
   RockdevBoulderRecord,
   RockdevPhotoRecord,
-} from "@topomare/contracts";
-import { RockdevProtectedPhotoMimeTypeSchema } from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
+import { RockdevProtectedPhotoMimeTypeSchema } from "@topomare/rockdev-contracts";
 import {
   Alert,
   Button,

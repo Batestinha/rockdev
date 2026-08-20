@@ -1,21 +1,21 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute, normalize } from "node:path";
-import { MediaGatewayControlOriginSchema } from "@topomare/contracts";
+import { MediaGatewayControlOriginSchema } from "@topomare/rockdev-contracts";
 import { z } from "zod";
 
 const ServiceTokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,512}$/u);
 const DatabasePasswordSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,255}$/u);
 const EnvironmentSchema = z
   .object({
-    TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE: z.string().min(1),
-    TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: MediaGatewayControlOriginSchema,
-    TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: z.string().min(1),
-    TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS: z.coerce
+    ROCKDEV_MEDIA_RETENTION_DATABASE_URL_FILE: z.string().min(1),
+    ROCKDEV_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN: MediaGatewayControlOriginSchema,
+    ROCKDEV_MEDIA_RETENTION_GATEWAY_TOKEN_FILE: z.string().min(1),
+    ROCKDEV_MEDIA_RETENTION_POLL_MILLISECONDS: z.coerce
       .number().int().min(250).max(60_000).default(5_000),
-    TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS: z.coerce
+    ROCKDEV_MEDIA_RETENTION_LEASE_SECONDS: z.coerce
       .number().int().min(30).max(900).default(300),
-    TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS: z.coerce
+    ROCKDEV_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS: z.coerce
       .number().int().min(250).max(30_000).default(10_000),
   })
   .strict();
@@ -65,22 +65,22 @@ export async function loadMediaRetentionWorkerConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): Promise<MediaRetentionWorkerConfig> {
   const parsed = EnvironmentSchema.parse({
-    TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE:
-      environment.TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE,
-    TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN:
-      environment.TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN,
-    TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE:
-      environment.TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE,
-    TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS:
-      environment.TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS,
-    TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS:
-      environment.TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS,
-    TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS:
-      environment.TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS,
+    ROCKDEV_MEDIA_RETENTION_DATABASE_URL_FILE:
+      environment.ROCKDEV_MEDIA_RETENTION_DATABASE_URL_FILE,
+    ROCKDEV_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN:
+      environment.ROCKDEV_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN,
+    ROCKDEV_MEDIA_RETENTION_GATEWAY_TOKEN_FILE:
+      environment.ROCKDEV_MEDIA_RETENTION_GATEWAY_TOKEN_FILE,
+    ROCKDEV_MEDIA_RETENTION_POLL_MILLISECONDS:
+      environment.ROCKDEV_MEDIA_RETENTION_POLL_MILLISECONDS,
+    ROCKDEV_MEDIA_RETENTION_LEASE_SECONDS:
+      environment.ROCKDEV_MEDIA_RETENTION_LEASE_SECONDS,
+    ROCKDEV_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS:
+      environment.ROCKDEV_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS,
   });
   const [databaseUrlFile, gatewayTokenFile] = await Promise.all([
-    readPrivateFile(parsed.TOPOMARE_MEDIA_RETENTION_DATABASE_URL_FILE, 4_096),
-    readPrivateFile(parsed.TOPOMARE_MEDIA_RETENTION_GATEWAY_TOKEN_FILE, 1_024),
+    readPrivateFile(parsed.ROCKDEV_MEDIA_RETENTION_DATABASE_URL_FILE, 4_096),
+    readPrivateFile(parsed.ROCKDEV_MEDIA_RETENTION_GATEWAY_TOKEN_FILE, 1_024),
   ]);
   if (databaseUrlFile.identity === gatewayTokenFile.identity) {
     throw new Error("media retention private configuration files must be distinct");
@@ -95,11 +95,11 @@ export async function loadMediaRetentionWorkerConfig(
   }
   if (
     databaseUrl.protocol !== "postgresql:" ||
-    databaseUrl.username !== "topomare_media_retention_worker" ||
+    databaseUrl.username !== "rockdev_media_retention_worker" ||
     !DatabasePasswordSchema.safeParse(databaseUrl.password).success ||
     databaseUrl.hostname !== "database" ||
     databaseUrl.port !== "5432" ||
-    databaseUrl.pathname !== "/topomare" ||
+    databaseUrl.pathname !== "/rockdev" ||
     databaseUrl.search ||
     databaseUrl.hash ||
     databaseUrl.searchParams.size !== 0
@@ -112,18 +112,18 @@ export async function loadMediaRetentionWorkerConfig(
     throw new Error("media retention database and gateway credentials must differ");
   }
   if (
-    parsed.TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS * 1_000 <
-      parsed.TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS + 30_000
+    parsed.ROCKDEV_MEDIA_RETENTION_LEASE_SECONDS * 1_000 <
+      parsed.ROCKDEV_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS + 30_000
   ) {
     throw new Error("media retention lease must exceed the gateway timeout by 30 seconds");
   }
   return {
     databaseUrl: databaseUrl.toString(),
-    gatewayControlOrigin: parsed.TOPOMARE_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN,
+    gatewayControlOrigin: parsed.ROCKDEV_MEDIA_RETENTION_GATEWAY_CONTROL_ORIGIN,
     gatewayToken,
-    pollMilliseconds: parsed.TOPOMARE_MEDIA_RETENTION_POLL_MILLISECONDS,
-    leaseSeconds: parsed.TOPOMARE_MEDIA_RETENTION_LEASE_SECONDS,
+    pollMilliseconds: parsed.ROCKDEV_MEDIA_RETENTION_POLL_MILLISECONDS,
+    leaseSeconds: parsed.ROCKDEV_MEDIA_RETENTION_LEASE_SECONDS,
     gatewayTimeoutMilliseconds:
-      parsed.TOPOMARE_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS,
+      parsed.ROCKDEV_MEDIA_RETENTION_GATEWAY_TIMEOUT_MILLISECONDS,
   };
 }

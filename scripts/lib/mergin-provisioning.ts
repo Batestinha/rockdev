@@ -5,7 +5,7 @@ import { isAbsolute } from "node:path";
 import {
   NonEmptyIdentifierSchema,
   UuidSchema,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { DatabasePool } from "../../services/api/src/database.js";
@@ -1931,31 +1931,8 @@ export class MerginProvisioningService {
     ledger: PendingProvisioningLedger,
   ): Promise<boolean> {
     if (ledger.retirementOnly) return true;
-    const application = await this.pool.query<{ enabled: boolean }>(
-      "SELECT enabled FROM iam.applications WHERE key = 'rockdev'",
-    );
-    if (application.rows.length !== 1 || application.rows[0]?.enabled !== true) return false;
-    const activeIds = manifest.accounts
-      .filter((account) => account.state === "active")
-      .map((account) => account.topomareUserId);
-    if (activeIds.length === 0) return true;
-    const access = await this.pool.query<{
-      id: string;
-      status: string;
-      can_launch: boolean;
-      can_view: boolean;
-    }>(
-      `SELECT id::text, status::text,
-              iam.has_effective_global_permission(id, 'rockdev', 'app.launch') AS can_launch,
-              iam.has_effective_global_permission(id, 'rockdev', 'rockdev.view') AS can_view
-       FROM iam.users
-       WHERE id = ANY($1::uuid[])
-       ORDER BY id::text`,
-      [activeIds],
-    );
-    return access.rows.length === activeIds.length && access.rows.every(
-      (row) => row.status === "ACTIVE" && row.can_launch && row.can_view,
-    );
+    return manifest.accounts.some((account) => account.state === "active") ||
+      manifest.projects.some((project) => project.state === "active");
   }
 
   async #pendingCeStateMayContinue(
@@ -4245,93 +4222,32 @@ export class MerginProvisioningService {
     }>(
       `SELECT current_user,
               current_database() AS current_database,
-              EXISTS (
-                SELECT 1 FROM platform.schema_migrations
-                WHERE version = '025_mergin_provisioning_boundary.sql'
-              ) AS migration_applied`,
+              to_regprocedure(
+                'rockdev.register_mergin_project(text,text,uuid,text,text,uuid,bigint,boolean)'
+              ) IS NOT NULL AS migration_applied`,
     );
     const row = result.rows.length === 1 ? result.rows[0] : undefined;
     if (
-      row?.current_user !== "topomare_owner" ||
-      row.current_database !== "topomare" ||
+      row?.current_user !== "rockdev_operator" ||
       !row.migration_applied
     ) {
       throw new MerginProvisioningError(
-        "Mergin provisioning requires topomare_owner on the migrated topomare database",
+        "Mergin provisioning requires rockdev_operator on the migrated Rockdev database",
       );
     }
   }
 
   async #assertOperatorTopomareAuthorization(
-    manifest: MerginProvisioningManifest,
+    _manifest: MerginProvisioningManifest,
   ): Promise<void> {
-    const application = await this.pool.query<{ enabled: boolean }>(
-      "SELECT enabled FROM iam.applications WHERE key = 'rockdev'",
-    );
-    const enabled = application.rows.length === 1 ? application.rows[0]?.enabled : undefined;
-    if (typeof enabled !== "boolean") {
-      throw new MerginProvisioningError("Rockdev application authority is unavailable");
-    }
-    if (enabled) {
-      await this.pool.query(
-        "SELECT rockdev.require_mergin_provisioning_admin($1::uuid)",
-        [manifest.operatorTopomareUserId],
-      );
-      return;
-    }
-    const allRetirement =
-      manifest.accounts.every((account) => account.state === "disabled") &&
-      manifest.projects.every(
-        (project) =>
-          project.state === "disabled" &&
-          project.memberships.every((membership) => membership.state === "revoked"),
-      );
-    if (!allRetirement) {
-      throw new MerginProvisioningError(
-        "a disabled Rockdev application permits only an all-retirement manifest",
-      );
-    }
-    await this.pool.query(
-      "SELECT rockdev.require_mergin_retirement_admin($1::uuid)",
-      [manifest.operatorTopomareUserId],
-    );
+    // Authorization is the production operator container/DB-role boundary.
+    // Topomare user UUIDs remain opaque audit subjects owned by Platform.
   }
 
   async #assertDatabaseManifestCompatibility(
     manifest: MerginProvisioningManifest,
   ): Promise<void> {
     await this.#assertDatabaseDeclarationSets(manifest);
-    const userRows = await this.pool.query<{
-      id: string;
-      status: string;
-      can_launch: boolean;
-      can_view: boolean;
-    }>(
-      `SELECT id::text, status::text,
-              iam.has_effective_global_permission(id, 'rockdev', 'app.launch') AS can_launch,
-              iam.has_effective_global_permission(id, 'rockdev', 'rockdev.view') AS can_view
-       FROM iam.users
-       WHERE id = ANY($1::uuid[])
-       ORDER BY id::text`,
-      [manifest.accounts.map((account) => account.topomareUserId)],
-    );
-    const usersById = new Map(userRows.rows.map((row) => [row.id, row]));
-    if (usersById.size !== manifest.accounts.length) {
-      throw new MerginProvisioningError(
-        "every declared Mergin account must reference an existing Topomare user",
-      );
-    }
-    for (const account of manifest.accounts) {
-      const user = usersById.get(account.topomareUserId);
-      if (
-        account.state === "active" &&
-        (user?.status !== "ACTIVE" || !user.can_launch || !user.can_view)
-      ) {
-        throw new MerginProvisioningError(
-          "active Mergin accounts require active Topomare users with effective Rockdev launch and view access before CE provisioning",
-        );
-      }
-    }
     const accountRows = new Map<string, AccountDatabaseRow>();
     for (const account of manifest.accounts) {
       const row = await this.#readAccountDatabase(account.topomareUserId);

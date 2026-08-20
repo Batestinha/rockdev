@@ -4,28 +4,28 @@ import { readStablePrivateFile } from "./private-files.js";
 
 const HealthEnvironmentSchema = z
   .object({
-    TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST: z.string().min(1),
-    TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT: z.coerce.number().int().min(1).max(65_535),
-    TOPOMARE_DRAWPILE_AGENT_TLS_SERVER_NAME: z
+    ROCKDEV_DRAWPILE_AGENT_HTTPS_HOST: z.string().min(1),
+    ROCKDEV_DRAWPILE_AGENT_HTTPS_PORT: z.coerce.number().int().min(1).max(65_535),
+    ROCKDEV_DRAWPILE_AGENT_TLS_SERVER_NAME: z
       .string()
       .regex(/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/u),
-    TOPOMARE_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE: z.string().min(1),
+    ROCKDEV_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE: z.string().min(1),
   })
   .strict();
 
 async function main(): Promise<void> {
   const environment = HealthEnvironmentSchema.parse({
-    TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST:
-      process.env.TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST,
-    TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT:
-      process.env.TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT,
-    TOPOMARE_DRAWPILE_AGENT_TLS_SERVER_NAME:
-      process.env.TOPOMARE_DRAWPILE_AGENT_TLS_SERVER_NAME,
-    TOPOMARE_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE:
-      process.env.TOPOMARE_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE,
+    ROCKDEV_DRAWPILE_AGENT_HTTPS_HOST:
+      process.env.ROCKDEV_DRAWPILE_AGENT_HTTPS_HOST,
+    ROCKDEV_DRAWPILE_AGENT_HTTPS_PORT:
+      process.env.ROCKDEV_DRAWPILE_AGENT_HTTPS_PORT,
+    ROCKDEV_DRAWPILE_AGENT_TLS_SERVER_NAME:
+      process.env.ROCKDEV_DRAWPILE_AGENT_TLS_SERVER_NAME,
+    ROCKDEV_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE:
+      process.env.ROCKDEV_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE,
   });
   const certificate = await readStablePrivateFile(
-    environment.TOPOMARE_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE,
+    environment.ROCKDEV_DRAWPILE_AGENT_TLS_CERTIFICATE_FILE,
     64 * 1_024,
     "health-check TLS certificate",
   );
@@ -33,12 +33,12 @@ async function main(): Promise<void> {
     const body = await new Promise<Buffer>((resolve, reject) => {
       const healthRequest = request(
         {
-          host: environment.TOPOMARE_DRAWPILE_AGENT_HTTPS_HOST,
-          port: environment.TOPOMARE_DRAWPILE_AGENT_HTTPS_PORT,
+          host: environment.ROCKDEV_DRAWPILE_AGENT_HTTPS_HOST,
+          port: environment.ROCKDEV_DRAWPILE_AGENT_HTTPS_PORT,
           path: "/healthz",
           method: "GET",
           ca: certificate,
-          servername: environment.TOPOMARE_DRAWPILE_AGENT_TLS_SERVER_NAME,
+          servername: environment.ROCKDEV_DRAWPILE_AGENT_TLS_SERVER_NAME,
           minVersion: "TLSv1.3",
           timeout: 2_000,
           agent: false,

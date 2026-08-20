@@ -1,0 +1,73 @@
+import { describe, expect, it, vi } from "vitest";
+import { PlatformClientCredentialsTokenProvider } from "../src/platform-service-token-provider.js";
+
+const NOW = new Date("2026-08-20T12:00:00.000Z");
+const CLIENT_ID = "topomare-rockdev-api-service";
+
+function token(overrides: Record<string, unknown> = {}): string {
+  const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return [
+    encode({ alg: "RS256", typ: "JWT" }),
+    encode({
+      iss: "https://identity.topomare.test/realms/topomare",
+      aud: "topomare-api",
+      azp: CLIENT_ID,
+      iat: Math.floor(NOW.getTime() / 1_000),
+      exp: Math.floor(NOW.getTime() / 1_000) + 600,
+      ...overrides,
+    }),
+    "signature-placeholder-that-is-long-enough",
+  ].join(".");
+}
+
+describe("Platform client-credentials token provider", () => {
+  it("requests the sole API audience and caches only within a bounded refresh window", async () => {
+    const accessToken = token();
+    const fetchImplementation = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const parameters = new URLSearchParams(String(init?.body));
+      expect(parameters.get("grant_type")).toBe("client_credentials");
+      expect(parameters.get("client_id")).toBe(CLIENT_ID);
+      expect(parameters.get("client_secret")).toBe("s".repeat(32));
+      expect(parameters.get("audience")).toBe("topomare-api");
+      const body = JSON.stringify({
+        access_token: accessToken,
+        token_type: "Bearer",
+        expires_in: 600,
+      });
+      return new Response(body, {
+        status: 200,
+        headers: { "content-type": "application/json", "content-length": String(body.length) },
+      });
+    });
+    const provider = new PlatformClientCredentialsTokenProvider({
+      issuer: "https://identity.topomare.test/realms/topomare",
+      tokenEndpoint: "https://identity.topomare.test/realms/topomare/protocol/openid-connect/token",
+      clientId: CLIENT_ID,
+      readClientSecret: async () => "s".repeat(32),
+      fetchImplementation: fetchImplementation as typeof fetch,
+      now: () => NOW,
+    });
+
+    await expect(provider.token()).resolves.toBe(accessToken);
+    await expect(provider.token()).resolves.toBe(accessToken);
+    expect(fetchImplementation).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects a token with any audience besides topomare-api", async () => {
+    const accessToken = token({ aud: ["topomare-api", "another-api"] });
+    const provider = new PlatformClientCredentialsTokenProvider({
+      issuer: "https://identity.topomare.test/realms/topomare",
+      tokenEndpoint: "https://identity.topomare.test/realms/topomare/protocol/openid-connect/token",
+      clientId: CLIENT_ID,
+      readClientSecret: async () => "s".repeat(32),
+      fetchImplementation: (async () => new Response(JSON.stringify({
+        access_token: accessToken,
+        token_type: "Bearer",
+        expires_in: 600,
+      }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch,
+      now: () => NOW,
+    });
+
+    await expect(provider.token()).rejects.toThrow(/issuer or audience/u);
+  });
+});

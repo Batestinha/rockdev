@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import type { DrawpileDocumentProvisionAgentRequest } from "@topomare/contracts";
+import type { DrawpileDocumentProvisionAgentRequest } from "@topomare/rockdev-contracts";
 import {
   decodeCanonicalImage,
   type DecodedCanonicalImage,
-} from "@topomare/pixel-decoder";
+} from "@topomare/rockdev-pixel-decoder";
 
 export class BackgroundUnavailableError extends Error {
   constructor() {

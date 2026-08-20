@@ -10,7 +10,7 @@ import {
   type MerginPhotoUpsert,
   type MerginSiteUpsert,
   type MerginUpsertChange,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 import {
@@ -28,7 +28,6 @@ import {
 } from "./state-machine.js";
 
 const RECONCILER_SERVICE_ID = "mergin-ce-2025.7.3-reconciler";
-const ROCKDEV_PROJECT_RESOURCE_TYPE = "rockdev.mergin_project";
 const MUTATION_PERMISSION_KEYS = [
   "rockdev.location.create",
   "rockdev.location.transition",
@@ -58,9 +57,8 @@ interface ReplayBatchRow {
   quarantined_count: number;
 }
 
-interface PermissionEffectRow {
-  permission_key: MutationPermissionKey;
-  effect: "ALLOW" | "DENY";
+interface MembershipRoleRow {
+  role: "writer" | "editor" | "reader";
 }
 
 interface QuarantineCandidate {
@@ -167,7 +165,6 @@ export class MerginReconciliationService {
   async reconcileNext(projectIdInput: string): Promise<MerginReconciliationResult> {
     const projectId = NonEmptyIdentifierSchema.parse(projectIdInput);
     const registration = await this.readProject(projectId);
-    await this.assertRockdevApplicationEnabled();
     const requestedNextVersion = this.dbVersion(registration.last_reconciled_version) + 1;
     const finalVersion = await this.adapter.readFinalVersion({
       id: registration.id,
@@ -193,7 +190,6 @@ export class MerginReconciliationService {
     try {
       await client.query("BEGIN");
       const lockedProject = await this.lockProject(client, projectId);
-      await this.assertRockdevApplicationEnabled(client);
       this.assertFinalVersionBelongsToProject(finalVersion, lockedProject);
 
       const currentVersion = this.dbVersion(lockedProject.last_reconciled_version);
@@ -336,7 +332,7 @@ export class MerginReconciliationService {
       );
       await client.query(
         `
-          INSERT INTO audit.events (
+          INSERT INTO rockdev.audit_events (
             actor_user_id, actor_service, action, target_type, target_id, detail
           ) VALUES (
             $1, $2, $3,
@@ -466,80 +462,32 @@ export class MerginReconciliationService {
     return project;
   }
 
-  private async assertRockdevApplicationEnabled(client?: PoolClient): Promise<void> {
-    const executor = client ?? this.pool;
-    const result = await executor.query<{ enabled: boolean }>(
-      `SELECT iam.rockdev_mergin_intake_is_enabled() AS enabled`,
-    );
-    if (result.rows[0]?.enabled !== true) {
-      throw new MerginReconciliationError(
-        "rockdev_application_disabled",
-        "Rockdev is globally disabled",
-      );
-    }
-  }
-
   private async resolveMutationPermissions(
     client: PoolClient,
     userId: string,
     projectId: string,
   ): Promise<EffectiveMutationPermissions> {
-    const result = await client.query<PermissionEffectRow>(
+    const result = await client.query<MembershipRoleRow>(
       `
-        WITH requested_permissions(permission_key) AS (
-          SELECT unnest($3::text[])
-        ), effective_principals(id) AS (
-          SELECT $1::uuid
-          UNION
-          SELECT membership.group_id
-          FROM iam.group_memberships AS membership
-          WHERE membership.user_id = $1
-        ), matching_effects AS (
-          SELECT permission.permission_key, grant_row.effect
-          FROM iam.role_grants AS grant_row
-          JOIN effective_principals AS principal ON principal.id = grant_row.principal_id
-          JOIN iam.roles AS role_row ON role_row.id = grant_row.role_id
-          JOIN iam.role_permissions AS permission ON permission.role_id = role_row.id
-          JOIN requested_permissions AS requested
-            ON requested.permission_key = permission.permission_key
-          WHERE role_row.application_key = 'rockdev'
-            AND (grant_row.expires_at IS NULL OR grant_row.expires_at > clock_timestamp())
-            AND (
-              grant_row.resource_type IS NULL
-              OR (
-                grant_row.resource_type = $4
-                AND grant_row.resource_id = $2
-              )
-            )
-          UNION ALL
-          SELECT override_row.permission_key, override_row.effect
-          FROM iam.permission_overrides AS override_row
-          JOIN effective_principals AS principal ON principal.id = override_row.principal_id
-          JOIN requested_permissions AS requested
-            ON requested.permission_key = override_row.permission_key
-          WHERE override_row.application_key = 'rockdev'
-            AND (override_row.expires_at IS NULL OR override_row.expires_at > clock_timestamp())
-            AND (
-              override_row.resource_type IS NULL
-              OR (
-                override_row.resource_type = $4
-                AND override_row.resource_id = $2
-              )
-            )
-        )
-        SELECT permission_key, effect
-        FROM matching_effects
+        SELECT membership.role
+        FROM rockdev.mergin_project_memberships AS membership
+        JOIN rockdev.mergin_account_projections AS account
+          ON account.user_id = membership.user_id
+         AND account.mergin_username = membership.mergin_username
+        WHERE membership.project_id = $2
+          AND membership.user_id = $1
+          AND membership.active
+          AND account.active
       `,
-      [userId, projectId, MUTATION_PERMISSION_KEYS, ROCKDEV_PROJECT_RESOURCE_TYPE],
+      [userId, projectId],
     );
-
-    const allowed = new Set<MutationPermissionKey>();
-    const denied = new Set<MutationPermissionKey>();
-    for (const row of result.rows) {
-      if (row.effect === "DENY") denied.add(row.permission_key);
-      else allowed.add(row.permission_key);
+    const role = result.rows[0]?.role;
+    if (result.rows.length !== 1 || role === undefined) return new Set();
+    if (role === "reader") return new Set();
+    if (role === "writer") {
+      return new Set(["rockdev.location.create", "rockdev.photo.add"]);
     }
-    return new Set([...allowed].filter((permission) => !denied.has(permission)));
+    return new Set(MUTATION_PERMISSION_KEYS);
   }
 
   private requirePermission(
@@ -640,22 +588,10 @@ export class MerginReconciliationService {
         JOIN rockdev.mergin_account_projections AS account
           ON account.mergin_username = membership.mergin_username
          AND account.user_id = membership.user_id
-        JOIN iam.users AS users ON users.id = membership.user_id
         WHERE membership.project_id = $1
           AND membership.mergin_username = $2
           AND membership.active
           AND account.active
-          AND users.status = 'ACTIVE'
-          AND iam.has_effective_global_permission(
-            membership.user_id,
-            'rockdev',
-            'app.launch'
-          )
-          AND iam.has_effective_global_permission(
-            membership.user_id,
-            'rockdev',
-            'rockdev.view'
-          )
       `,
       [project.id, finalVersion.merginAuthor],
     );
@@ -1439,7 +1375,7 @@ export class MerginReconciliationService {
 
     await client.query(
       `
-        INSERT INTO audit.events (
+        INSERT INTO rockdev.audit_events (
           actor_user_id, actor_service, action, target_type, target_id, detail
         ) VALUES (
           $1, $2, 'rockdev.mergin.change.accepted', $3, $4, $5::jsonb
@@ -1558,7 +1494,7 @@ export class MerginReconciliationService {
 
     await client.query(
       `
-        INSERT INTO audit.events (
+        INSERT INTO rockdev.audit_events (
           actor_user_id, actor_service, action, target_type, target_id, detail
         ) VALUES (
           $1, $2, 'rockdev.mergin.change.quarantined',

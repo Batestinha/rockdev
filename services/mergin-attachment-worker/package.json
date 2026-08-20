@@ -1,5 +1,5 @@
 {
-  "name": "@topomare/mergin-attachment-worker",
+  "name": "@topomare/rockdev-mergin-attachment-worker",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -15,8 +15,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@topomare/contracts": "0.1.0",
-    "@topomare/pixel-decoder": "0.1.0",
+    "@topomare/rockdev-contracts": "0.1.0",
+    "@topomare/rockdev-pixel-decoder": "0.1.0",
     "pg": "^8.22.0",
     "zod": "^3.25.76"
   },

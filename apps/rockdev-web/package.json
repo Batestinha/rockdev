@@ -10,8 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@topomare/contracts": "0.1.0",
-    "@topomare/web-ui": "0.1.0",
+    "@topomare/rockdev-contracts": "0.1.0",
+    "@topomare/rockdev-web-ui": "0.1.0",
     "antd": "^5.29.3",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.21.0",

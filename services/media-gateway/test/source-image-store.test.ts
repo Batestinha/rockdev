@@ -11,7 +11,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
-import { canonicalJson, type SourceImageWriteRequestV1 } from "@topomare/contracts";
+import { canonicalJson, type SourceImageWriteRequestV1 } from "@topomare/rockdev-contracts";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import { decodeImageEvidence } from "../src/decoder.js";

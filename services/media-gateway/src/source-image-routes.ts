@@ -15,7 +15,7 @@ import {
   type SourceImageReceiptV1,
   type SourceImageWriteRequestV1,
   type SourceImageWriterAuthority,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { MediaGatewayConfig } from "./config.js";
@@ -91,10 +91,6 @@ export async function registerSourceImageRoutes(options: SourceImageRouteOptions
     config.maxConcurrentSourceWrites,
     "source_write_capacity_exhausted",
   );
-  const readCapacity = new SourceCapacityGate(
-    config.maxConcurrentSourceReads,
-    "source_read_capacity_exhausted",
-  );
 
   registerWriteRoute(
     server,
@@ -162,56 +158,6 @@ export async function registerSourceImageRoutes(options: SourceImageRouteOptions
     now,
   );
 
-  server.post("/v1/source-images/read", {
-    onRequest: async (request) => {
-      requireToken(request, config.catalogSourceReadToken);
-    },
-  }, async (request, reply) => {
-    const input = SourceImageReadRequestV1Schema.parse(request.body);
-    const verified = await readCapacity.run(() =>
-      readReceiptBoundSourceImage(store, input, config.maxPixels),
-    );
-    reply.header("content-type", verified.receipt.object.mimeType);
-    reply.header("content-length", String(verified.bytes.length));
-    reply.header("etag", `\"sha256-${verified.receipt.object.sha256}\"`);
-    reply.header("content-disposition", `attachment; filename=\"${verified.receipt.object.sha256}\"`);
-    reply.header("x-topomare-source-receipt-sha256", verified.receipt.receiptSha256);
-    return reply.send(verified.bytes);
-  });
-
-  server.post("/v1/source-images/inventory", {
-    onRequest: async (request) => {
-      requireToken(request, config.catalogSourceReadToken);
-    },
-  }, async (request) => {
-    const input = SourceImageInventoryRequestV1Schema.parse(request.body);
-    return readCapacity.run(async () => {
-      const results = [];
-      for (const check of input.checks) {
-        if (check.kind === "REQUEST") {
-          const record = await store.readRequest(check.authority, check.requestId);
-          results.push({
-            ...check,
-            state: record ? "PRESENT" as const : "ABSENT" as const,
-            request: record ?? null,
-          });
-          continue;
-        }
-        if (check.kind === "RECEIPT") {
-          const receipt = await store.readReceipt(check.authority, check.requestId);
-          results.push({
-            ...check,
-            state: receipt ? "PRESENT" as const : "ABSENT" as const,
-            receipt: receipt ?? null,
-          });
-          continue;
-        }
-        const state = await store.inspectObject(check.sha256);
-        results.push(inventoryObjectResult(check.sha256, state));
-      }
-      return SourceImageInventoryResponseV1Schema.parse({ schemaVersion: 1, results });
-    });
-  });
 }
 
 function registerWriteRoute(

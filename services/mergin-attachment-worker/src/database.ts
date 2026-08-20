@@ -5,7 +5,7 @@ import {
   type MerginProtectedPromotionRejectionV1,
   type SourceImageReceiptV1,
   type SourceImageWriteRequestV1,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import type { Pool } from "pg";
 import { z } from "zod";
 import {

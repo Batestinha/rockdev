@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import {
   DrawpileCommandAgentContractSchema,
   DrawpileCommandIdempotencyKeySchema,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import Fastify, {
   LogController,
   type FastifyInstance,

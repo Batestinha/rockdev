@@ -11,8 +11,8 @@ import {
   type RockdevLineCreateRequest,
   type RockdevPhotoUploadIntentRequest,
   type RockdevTopoStartRequest,
-} from "@topomare/contracts";
-import { apiRequest } from "@topomare/web-ui";
+} from "@topomare/rockdev-contracts";
+import { apiRequest } from "@topomare/rockdev-web-ui";
 
 async function responseError(response: Response): Promise<Error> {
   let message = `request failed (${response.status})`;

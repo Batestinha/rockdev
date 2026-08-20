@@ -4,14 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   canonicalJson,
+  type CatalogMediaCopyRequestV1,
   type MediaCleanupPurgeRequest,
   type MerginProtectedPromotionIntentV1,
   type MerginProtectedPromotionOutcomeV1,
   type MerginProtectedPromotionRejectionV1,
   type MerginProtectedPromotionReceiptV1,
+  RockdevCatalogSourceReceiptV1Schema,
   type SourceImageReceiptV1,
   type SourceImageWriteRequestV1,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import sharp from "sharp";
 import { afterEach, describe, expect, it } from "vitest";
 import type { MediaGatewayConfig } from "../src/config.js";
@@ -35,8 +37,7 @@ const tokens = {
   mergin: "mergin-import-token-that-is-at-least-thirty-two-bytes",
   promotion: "mergin-promotion-token-that-is-at-least-thirty-two-bytes",
   drawpile: "drawpile-export-token-that-is-at-least-thirty-two-bytes",
-  catalog: "catalog-source-read-token-that-is-at-least-thirty-two-bytes",
-  catalogCopy: "catalog-copy-token-that-is-at-least-thirty-two-bytes",
+  rockdb: "rockdb-source-read-token-that-is-at-least-thirty-two-bytes",
 } as const;
 
 afterEach(async () => {
@@ -84,9 +85,7 @@ async function fixture(options?: {
     merginImportToken: tokens.mergin,
     merginProtectedPromotionToken: tokens.promotion,
     drawpileExportWriteToken: tokens.drawpile,
-    catalogSourceReadToken: tokens.catalog,
-    catalogCopyToken: tokens.catalogCopy,
-    catalogCopyVerifierId: "media-gateway-catalog-copy-test-v1",
+    rockdbSourceToken: tokens.rockdb,
     capabilityHmacKey: Buffer.alloc(32, 7),
     pixelDecoderSha256: pixelDecoderSha256(),
     maxUploadBytes: 1_000_000,
@@ -97,8 +96,6 @@ async function fixture(options?: {
     maxConcurrentUploads: 4,
     maxConcurrentReads: 8,
     maxConcurrentSourceWrites: 2,
-    maxConcurrentSourceReads: 4,
-    maxConcurrentCatalogCopies: 2,
   };
   const operationalErrors: string[] = [];
   const protectedStore = options?.protectedStoreFactory?.(dataRoot) ??
@@ -305,17 +302,11 @@ class SyntheticTombstoneStore extends MediaStore {
   }
 }
 
-function readRequest(receipt: SourceImageReceiptV1) {
-  return {
-    schemaVersion: 1 as const,
-    authority: receipt.authority,
-    requestId: receipt.requestId,
-    requestSha256: receipt.requestSha256,
-    sourceBindingSha256: receipt.sourceBindingSha256,
-    objectKey: receipt.object.objectKey,
-    sha256: receipt.object.sha256,
-    receiptSha256: receipt.receiptSha256,
-  };
+function decodeCatalogSourceReceipt(encodedReceipt: string | string[] | undefined) {
+  if (typeof encodedReceipt !== "string") throw new Error("missing source receipt header");
+  return RockdevCatalogSourceReceiptV1Schema.parse(
+    JSON.parse(Buffer.from(encodedReceipt, "base64url").toString("utf8")),
+  );
 }
 
 describe("private source image routes", () => {
@@ -397,64 +388,54 @@ describe("private source image routes", () => {
     expect(protectedRead.statusCode).toBe(200);
     expect(protectedRead.rawPayload).toEqual(bytes);
 
-    const drawpileRequest: SourceImageWriteRequestV1 = {
-      ...request,
-      authority: "DRAWPILE_EXPORT_WRITE",
-      sourceBinding: {
-        schemaVersion: 1,
-        kind: "DRAWPILE_EXPORT",
-        drawingDocumentId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c",
-        drawingExportBundleId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d",
-        exportArtifactId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2e",
-        artifactRole: "TOPO_PNG",
-        sessionUlid: "01hzy3n8w4x6m2j7q9v5t0k1bc",
-        resetStartId: 4,
-        historyPosition: 88,
-        exportBundleSha256: "b".repeat(64),
-        exportManifestSha256: "c".repeat(64),
-        lineMappingSha256: "d".repeat(64),
+    const copyRequest: CatalogMediaCopyRequestV1 = {
+      schemaVersion: 1,
+      requestId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c",
+      proposalId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d",
+      topoLocalRef: "west-wall",
+      source: {
+        kind: "ROCKDEV_PHOTO",
+        protectedPhotoId: requestId,
+        blobId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2e",
+        sourceLocator: { kind: "MERGIN_IMPORT", requestId },
+        objectKey: receipt.object.objectKey,
+        sha256: receipt.object.sha256,
+        byteSize: receipt.object.byteSize,
+        mimeType: receipt.object.mimeType,
+        width: receipt.object.width,
+        height: receipt.object.height,
+        canonicalPixelSha256: receipt.object.canonicalPixelSha256,
+        pixelDecoderSha256: receipt.object.pixelDecoderSha256,
       },
     };
-    const drawpile = await server.inject({
-      method: "PUT",
-      url: `/v1/source-images/drawpile-export/${requestId}`,
-      headers: writeHeaders(tokens.drawpile, drawpileRequest),
-      payload: bytes,
-    });
-    expect(drawpile.statusCode).toBe(200);
-    expect(drawpile.json<SourceImageReceiptV1>()).toMatchObject({
-      authority: "DRAWPILE_EXPORT_WRITE",
-      requestId,
-      object: receipt.object,
-    });
-
     const read = await server.inject({
       method: "POST",
-      url: "/v1/source-images/read",
-      headers: { authorization: `Bearer ${tokens.catalog}` },
-      payload: readRequest(receipt),
+      url: `/internal/v1/catalog-source/${copyRequest.requestId}`,
+      headers: { authorization: `Bearer ${tokens.rockdb}` },
+      payload: {
+        schemaVersion: 1,
+        contract: "topomare.rockdev.catalog-source.v1",
+        copyRequest,
+      },
     });
     expect(read.statusCode).toBe(200);
     expect(read.rawPayload).toEqual(bytes);
-    expect(read.headers["x-topomare-source-receipt-sha256"]).toBe(receipt.receiptSha256);
-
-    const inventory = await server.inject({
-      method: "POST",
-      url: "/v1/source-images/inventory",
-      headers: { authorization: `Bearer ${tokens.catalog}` },
-      payload: {
-        schemaVersion: 1,
-        checks: [
-          { kind: "REQUEST", authority: "MERGIN_IMPORT", requestId },
-          { kind: "RECEIPT", authority: "MERGIN_IMPORT", requestId },
-          { kind: "OBJECT", sha256 },
-          { kind: "OBJECT", sha256: "f".repeat(64) },
-        ],
-      },
+    expect(read.headers["content-length"]).toBe(String(bytes.length));
+    const sourceReceipt = decodeCatalogSourceReceipt(
+      read.headers["x-topomare-rockdev-source-receipt"],
+    );
+    expect(sourceReceipt).toMatchObject({
+      requestId: copyRequest.requestId,
+      copyRequestSha256: canonicalSha256(copyRequest),
+      sourceObjectKey: receipt.object.objectKey,
+      sha256,
+      byteSize: bytes.length,
+      mimeType: "image/png",
+      width: 6,
+      height: 4,
     });
-    expect(inventory.statusCode).toBe(200);
-    expect(inventory.json<{ results: Array<{ state: string }> }>().results.map(({ state }) => state))
-      .toEqual(["PRESENT", "PRESENT", "VERIFIED", "ABSENT"]);
+    const { receiptSha256, ...receiptBody } = sourceReceipt;
+    expect(receiptSha256).toBe(canonicalSha256(receiptBody));
     await server.close();
   });
 
@@ -470,7 +451,7 @@ describe("private source image routes", () => {
         kind: "DRAWPILE_EXPORT",
         drawingDocumentId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d3c",
         drawingExportBundleId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d3d",
-        exportArtifactId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d3e",
+        exportArtifactId: drawpileRequestId,
         artifactRole: "TOPO_PNG",
         sessionUlid: "01hzy3n8w4x6m2j7q9v5t0k1bc",
         resetStartId: 4,
@@ -487,6 +468,7 @@ describe("private source image routes", () => {
       payload: bytes,
     });
     expect(write.statusCode).toBe(200);
+    const sourceReceipt = write.json<SourceImageReceiptV1>();
     await expect(protectedStore.readFinalized(drawpileRequestId)).resolves.toBeUndefined();
     await expect(protectedStore.readVerifiedObject(sha256))
       .rejects.toMatchObject({ code: "not_found" });
@@ -503,6 +485,50 @@ describe("private source image routes", () => {
       },
     });
     expect(protectedRead.statusCode).toBe(404);
+
+    const drawpileBinding = drawpileRequest.sourceBinding;
+    if (drawpileBinding.kind !== "DRAWPILE_EXPORT") {
+      throw new Error("expected Drawpile source binding fixture");
+    }
+    const copyRequest: CatalogMediaCopyRequestV1 = {
+      schemaVersion: 1,
+      requestId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d3f",
+      proposalId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d40",
+      topoLocalRef: "drawpile-topo",
+      source: {
+        kind: "DRAWPILE_TOPO_PNG",
+        drawingDocumentId: drawpileBinding.drawingDocumentId,
+        drawingExportBundleId: drawpileBinding.drawingExportBundleId,
+        exportArtifactId: drawpileRequestId,
+        objectKey: sourceReceipt.object.objectKey,
+        sha256: sourceReceipt.object.sha256,
+        byteSize: sourceReceipt.object.byteSize,
+        mimeType: "image/png",
+        exportBundleSha256: drawpileBinding.exportBundleSha256,
+        exportManifestSha256: drawpileBinding.exportManifestSha256,
+        lineMappingSha256: drawpileBinding.lineMappingSha256,
+      },
+    };
+    const rockdbRead = await server.inject({
+      method: "POST",
+      url: `/internal/v1/catalog-source/${copyRequest.requestId}`,
+      headers: { authorization: `Bearer ${tokens.rockdb}` },
+      payload: {
+        schemaVersion: 1,
+        contract: "topomare.rockdev.catalog-source.v1",
+        copyRequest,
+      },
+    });
+    expect(rockdbRead.statusCode).toBe(200);
+    expect(rockdbRead.rawPayload).toEqual(bytes);
+    expect(decodeCatalogSourceReceipt(
+      rockdbRead.headers["x-topomare-rockdev-source-receipt"],
+    )).toMatchObject({
+      requestId: copyRequest.requestId,
+      copyRequestSha256: canonicalSha256(copyRequest),
+      sourceObjectKey: sourceReceipt.object.objectKey,
+      sha256,
+    });
     await server.close();
   });
 
@@ -1367,12 +1393,12 @@ describe("private source image routes", () => {
     await restarted.close();
   });
 
-  it("keeps Mergin write, Drawpile write, and Catalog read credentials disjoint", async () => {
+  it("keeps Mergin write, Drawpile write, and RockDB read credentials disjoint", async () => {
     const { server, bytes, request } = await fixture();
     for (const token of [
       tokens.promotion,
       tokens.drawpile,
-      tokens.catalog,
+      tokens.rockdb,
       tokens.api,
       tokens.retention,
     ]) {
@@ -1394,12 +1420,9 @@ describe("private source image routes", () => {
     ]) {
       expect((await server.inject({
         method: "POST",
-        url: "/v1/source-images/inventory",
+        url: "/internal/v1/catalog-source/018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c",
         headers: { authorization: `Bearer ${token}` },
-        payload: {
-          schemaVersion: 1,
-          checks: [{ kind: "OBJECT", sha256: "f".repeat(64) }],
-        },
+        payload: {},
       })).statusCode).toBe(401);
     }
     const receipt = (await server.inject({
@@ -1412,7 +1435,7 @@ describe("private source image routes", () => {
     for (const token of [
       tokens.mergin,
       tokens.drawpile,
-      tokens.catalog,
+      tokens.rockdb,
       tokens.api,
       tokens.retention,
     ]) {

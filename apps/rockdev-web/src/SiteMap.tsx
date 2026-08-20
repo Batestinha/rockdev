@@ -1,4 +1,4 @@
-import type { RockdevSiteRecord, RockdevSiteState } from "@topomare/contracts";
+import type { RockdevSiteRecord, RockdevSiteState } from "@topomare/rockdev-contracts";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef } from "react";

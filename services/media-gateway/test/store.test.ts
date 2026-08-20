@@ -7,7 +7,7 @@ import {
   canonicalJson,
   type MediaCleanupGatewayReceipt,
   type MediaCleanupPurgeRequest,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import {
   MediaStore,
   type ObjectMetadata,

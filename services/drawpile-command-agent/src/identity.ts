@@ -5,7 +5,7 @@ import {
   canonicalJson,
   type DrawpileDocumentProvisionAgentRequest,
   type DrawpileRouteLayerAgentRequest,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 
 export type DrawpileAgentRequest =
   | DrawpileDocumentProvisionAgentRequest

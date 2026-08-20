@@ -1,12 +1,22 @@
 import pg from "pg";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { isAbsolute } from "node:path";
 import { readMigrationFiles } from "./migration-files.js";
 
 const { Client } = pg;
-const databaseUrl = process.env.TOPOMARE_DATABASE_URL;
-
-if (!databaseUrl) {
-  throw new Error("TOPOMARE_DATABASE_URL is required");
+const databaseUrlFile = process.env.ROCKDEV_DATABASE_URL_FILE;
+if (!databaseUrlFile || !isAbsolute(databaseUrlFile)) {
+  throw new Error("ROCKDEV_DATABASE_URL_FILE is required");
 }
+const databaseUrlHandle = await open(databaseUrlFile, constants.O_RDONLY | constants.O_NOFOLLOW);
+const databaseUrlStat = await databaseUrlHandle.stat();
+if (!databaseUrlStat.isFile() || databaseUrlStat.size < 32 || databaseUrlStat.size > 4096 || (databaseUrlStat.mode & 0o077) !== 0) {
+  await databaseUrlHandle.close();
+  throw new Error("ROCKDEV_DATABASE_URL_FILE is not a private bounded file");
+}
+const databaseUrl = (await databaseUrlHandle.readFile("utf8")).trim();
+await databaseUrlHandle.close();
 
 const client = new Client({ connectionString: databaseUrl });
 
@@ -14,7 +24,7 @@ try {
   await client.connect();
   const expected = await readMigrationFiles();
   const result = await client.query<{ version: string; sha256: string }>(
-    "SELECT version, sha256 FROM platform.schema_migrations ORDER BY version",
+    "SELECT version, sha256 FROM rockdev.schema_migrations ORDER BY version",
   );
   const actual = new Map(result.rows.map((row) => [row.version, row.sha256]));
 
@@ -37,4 +47,3 @@ try {
 } finally {
   await client.end().catch(() => undefined);
 }
-

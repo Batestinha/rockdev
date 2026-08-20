@@ -7,7 +7,7 @@ import {
   Sha256Schema,
   UuidSchema,
   drawpileRouteLayerName,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import type { Pool } from "pg";
 import { z } from "zod";
 import {

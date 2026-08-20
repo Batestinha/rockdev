@@ -1,4 +1,4 @@
-import type { RockdevBoulderRecord } from "@topomare/contracts";
+import type { RockdevBoulderRecord } from "@topomare/rockdev-contracts";
 
 export type RockdevHierarchyFilter = "ALL" | "BOULDER" | "PHOTO" | "LINE";
 export type RockdevHierarchySort = "NAME" | "NEWEST" | "CONTENT";

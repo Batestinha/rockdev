@@ -1,7 +1,7 @@
 import type {
   RockdevPromotionSnapshotResponse,
   RockdevPromotionSnapshotStatusResponse,
-} from "@topomare/contracts";
+} from "@topomare/rockdev-contracts";
 import {
   Alert,
   Button,

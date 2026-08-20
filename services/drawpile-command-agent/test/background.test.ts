@@ -1,6 +1,6 @@
 import {
   pixelDecoderSha256,
-} from "@topomare/pixel-decoder";
+} from "@topomare/rockdev-pixel-decoder";
 import { describe, expect, it, vi } from "vitest";
 import {
   BackgroundRejectedError,

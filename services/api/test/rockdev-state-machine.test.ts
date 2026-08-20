@@ -1,4 +1,4 @@
-import { RockdevSiteStateSchema } from "@topomare/contracts";
+import { RockdevSiteStateSchema } from "@topomare/rockdev-contracts";
 import { describe, expect, it } from "vitest";
 import {
   evaluateSiteChange,

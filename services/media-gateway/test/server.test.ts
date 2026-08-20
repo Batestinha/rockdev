@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { canonicalJson } from "@topomare/contracts";
+import { canonicalJson } from "@topomare/rockdev-contracts";
 import { access, mkdtemp, rm, unlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,9 +38,7 @@ async function fixture() {
     merginProtectedPromotionToken:
       "mergin-promotion-token-that-is-at-least-thirty-two-bytes",
     drawpileExportWriteToken: "drawpile-export-token-that-is-at-least-thirty-two-bytes",
-    catalogSourceReadToken: "catalog-source-token-that-is-at-least-thirty-two-bytes",
-    catalogCopyToken: "catalog-copy-token-that-is-at-least-thirty-two-bytes",
-    catalogCopyVerifierId: "media-gateway-catalog-copy-test-v1",
+    rockdbSourceToken: "rockdb-source-token-that-is-at-least-thirty-two-bytes",
     capabilityHmacKey: Buffer.alloc(32, 7),
     pixelDecoderSha256: pixelDecoderSha256(),
     maxUploadBytes: 1_000_000,
@@ -51,8 +49,6 @@ async function fixture() {
     maxConcurrentUploads: 4,
     maxConcurrentReads: 8,
     maxConcurrentSourceWrites: 2,
-    maxConcurrentSourceReads: 4,
-    maxConcurrentCatalogCopies: 2,
   };
   const server = await createMediaGatewayServer({ config, now: () => now });
   return { server, config, bytes, sha256, dataRoot };

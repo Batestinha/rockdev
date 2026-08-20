@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { canonicalJson } from "@topomare/contracts";
-import { decodeImageEvidence } from "@topomare/pixel-decoder";
+import { canonicalJson } from "@topomare/rockdev-contracts";
+import { decodeImageEvidence } from "@topomare/rockdev-pixel-decoder";
 import type { MerginAttachmentDatabase } from "./database.js";
 import {
   MerginAttachmentDerivedEvidenceSchema,

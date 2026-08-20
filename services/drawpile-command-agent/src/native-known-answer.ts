@@ -5,8 +5,8 @@ import {
   DrawpileRouteLayerAgentRequestSchema,
   DrawpileSessionUlidSchema,
   drawpileRouteLayerName,
-} from "@topomare/contracts";
-import { decodeCanonicalImage } from "@topomare/pixel-decoder";
+} from "@topomare/rockdev-contracts";
+import { decodeCanonicalImage } from "@topomare/rockdev-pixel-decoder";
 import { postgresJsonbText, sha256Hex, verifyCommandIdentity } from "./identity.js";
 import {
   NativeProbeEnvelopeSchema,

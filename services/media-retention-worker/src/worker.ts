@@ -1,4 +1,4 @@
-import type { MediaCleanupClaim, MediaCleanupGatewayReceipt } from "@topomare/contracts";
+import type { MediaCleanupClaim, MediaCleanupGatewayReceipt } from "@topomare/rockdev-contracts";
 import type { MediaRetentionDatabase } from "./database.js";
 import {
   MediaRetentionGatewayError,
