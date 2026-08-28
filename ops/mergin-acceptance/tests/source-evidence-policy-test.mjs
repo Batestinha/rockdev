@@ -1,8 +1,19 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { publishReportExclusive } from "../scripts/publish-report.mjs";
 
 const wrapperPath = new URL("../run.sh", import.meta.url);
 const exercisePath = new URL("../scripts/exercise.mjs", import.meta.url);
@@ -82,4 +93,36 @@ test("the exercise rejects an unbound source identity before network work", () =
     /MERGIN_ACCEPTANCE_SOURCE_COMMIT must be 40 lowercase hexadecimal characters/u,
   );
   assert.doesNotMatch(result.stderr, /ECONNREFUSED/u);
+});
+
+test("retained reports are created once with mode 0600 and never overwrite", async () => {
+  const workspace = await mkdtemp(join(tmpdir(), "mergin-acceptance-report-test."));
+  try {
+    const source = join(workspace, "source.json");
+    const replacement = join(workspace, "replacement.json");
+    const destination = join(workspace, "report.json");
+    const symlinkDestination = join(workspace, "report-link.json");
+    const symlinkTarget = join(workspace, "symlink-target.json");
+    await Promise.all([
+      writeFile(source, '{"first":true}\n', { mode: 0o600 }),
+      writeFile(replacement, '{"second":true}\n', { mode: 0o600 }),
+      writeFile(symlinkTarget, "preserve\n", { mode: 0o600 }),
+    ]);
+    await Promise.all([chmod(source, 0o600), chmod(replacement, 0o600)]);
+
+    publishReportExclusive(source, destination);
+    assert.equal(await readFile(destination, "utf8"), '{"first":true}\n');
+    assert.equal((await stat(destination)).mode & 0o777, 0o600);
+    assert.throws(() => publishReportExclusive(replacement, destination), /publication failed/u);
+    assert.equal(await readFile(destination, "utf8"), '{"first":true}\n');
+
+    await symlink(symlinkTarget, symlinkDestination);
+    assert.throws(
+      () => publishReportExclusive(replacement, symlinkDestination),
+      /publication failed/u,
+    );
+    assert.equal(await readFile(symlinkTarget, "utf8"), "preserve\n");
+  } finally {
+    await rm(workspace, { recursive: true, force: true });
+  }
 });

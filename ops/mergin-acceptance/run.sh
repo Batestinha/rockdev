@@ -181,7 +181,7 @@ SOURCE_SNAPSHOT="${stage_root}/source"
   die 'the archived acceptance package-lock identity changed'
 
 COMPOSE_FILE="${SCRIPT_DIR}/compose.yaml"
-REPORT_PUBLISHER="${SOURCE_SNAPSHOT}/ops/mergin-production/provisioning-gate/publish-report.mjs"
+REPORT_PUBLISHER="${SOURCE_SNAPSHOT}/ops/mergin-acceptance/scripts/publish-report.mjs"
 
 assert_checkout_unchanged() {
   local repository_object_directory source_git_index source_git_objects current_tree
