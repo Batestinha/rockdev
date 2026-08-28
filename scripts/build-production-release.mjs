@@ -219,12 +219,22 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   };
 }
 
-function validateToolchainInventory(inventory, environment, source, commit, tree) {
+function validateToolchainInventory(inventory, environment, source) {
   if (inventory?.schemaVersion !== "rockdev.drawpile-toolchain-inventory.v1" ||
-      inventory.source?.commit !== commit || inventory.source?.tree !== tree ||
+      !/^[a-f0-9]{40}$/u.test(inventory.source?.commit ?? "") ||
+      !/^[a-f0-9]{40}$/u.test(inventory.source?.tree ?? "") ||
       !Array.isArray(inventory.artifacts) || inventory.artifacts.length !== TOOLCHAIN_ARTIFACTS.length) {
-    fail("toolchain inventory contract or source binding is invalid");
+    fail("toolchain inventory contract or recorded source identity is invalid");
   }
+  const recordedTree = run("git", ["rev-parse", `${inventory.source.commit}^{tree}`], { capture: true });
+  if (recordedTree !== inventory.source.tree) {
+    fail("toolchain inventory source commit does not resolve to its recorded tree");
+  }
+  run("git", [
+    "diff", "--quiet", inventory.source.commit, "--",
+    "vendor/drawpile/toolchains/Containerfile",
+    "vendor/drawpile/upstream",
+  ]);
   for (const key of ["upstreamTag", "upstreamTagObject", "upstreamCommit", "upstreamTree"]) {
     if (inventory.drawpileSource?.[key] !== source[key]) {
       fail(`toolchain inventory Drawpile ${key} differs from the official source identity`);
@@ -232,8 +242,8 @@ function validateToolchainInventory(inventory, environment, source, commit, tree
   }
   const toolchainBaseEnvironment = new Map([
     ...Object.entries(inventory.baseImages ?? {}),
-    ["ROCKDEV_SOURCE_COMMIT", commit],
-    ["ROCKDEV_SOURCE_TREE", tree],
+    ["ROCKDEV_SOURCE_COMMIT", inventory.source.commit],
+    ["ROCKDEV_SOURCE_TREE", inventory.source.tree],
   ]);
   validateToolchainBuildEnvironment(toolchainBaseEnvironment);
   for (let index = 0; index < TOOLCHAIN_ARTIFACTS.length; index += 1) {
@@ -404,8 +414,6 @@ async function main() {
     toolchainInventoryRead.value,
     environment,
     drawpileIdentity,
-    commit,
-    tree,
   );
   const vendorContainerfile = join(ROOT, "vendor/drawpile/release/Containerfile");
   await open(vendorContainerfile, constants.O_RDONLY | constants.O_NOFOLLOW)

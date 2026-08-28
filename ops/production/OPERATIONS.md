@@ -9,10 +9,13 @@ container mounts repository source and no production operator script runs direct
 
 Use a reviewed source snapshot. Publication tags bind both the commit and exact source tree, so a
 release assembled from reviewed uncommitted changes cannot collide with another tree at the same
-commit. Build the three Drawpile toolchain images from
-`drawpile-toolchain-build.env.example`, publish them with a new receipt directory, and copy the
-generated `drawpile-toolchains.env` into `release-build.env`. Build the 18 release images, including
-the image-backed geospatial acquisition service, retain
+commit. Build and publish the three Drawpile toolchain images from
+`drawpile-toolchain-build.env.example` when their exact Containerfile, vendored Drawpile source, or
+base images change. Otherwise, reuse an already-published immutable toolchain inventory: the
+release builder verifies its recorded Git commit/tree, compares all functional toolchain inputs,
+and revalidates its upstream identity, base images, artifact hashes, and registry digests. Copy the
+selected inventory's `drawpile-toolchains.env` values into `release-build.env`. Build the 18 release
+images, including the image-backed geospatial acquisition service, retain
 the OCI inventories, SBOMs, provenance, and no-overwrite publication receipts outside this
 checkout, and copy the generated `runtime-images.env` and `runtime-integrity.env` values into the
 owner-private production environment.
