@@ -5,12 +5,69 @@ import {
   parseEnvironment,
   renderCompose,
   validateImageReference,
+  validateGeospatialDeploymentManifest,
   validateReleaseEnvironment,
   validateRenderedCompose,
 } from "./validate-deployment.mjs";
 
 const environmentPath = new URL("./release.env.example", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
+
+function geospatialDeploymentManifest() {
+  const archiveSources = [
+    ["portugal-vector", "VECTOR_PMTILES"],
+    ["arrabida-lidar-dem", "RASTER_DEM_PMTILES"],
+    ["arrabida-lidar-slope", "RASTER_PMTILES"],
+    ["arrabida-lidar-contours", "VECTOR_PMTILES"],
+  ].map(([sourceId, kind], index) => ({
+    sourceId,
+    kind,
+    archiveUrl: `https://rockdev.topomare.de/maps/${sourceId}.pmtiles`,
+    archiveSha256: `${index + 1}`.repeat(64),
+    archiveByteSize: index + 1,
+  }));
+  return {
+    schemaVersion: 1,
+    contract: "topomare.rockdev.geospatial-deployment.v1",
+    publicMapOrigin: "https://rockdev.topomare.de",
+    catalog: {
+      contract: "topomare.rockdev.map-catalog.v1",
+      sources: [
+        archiveSources[0],
+        { sourceId: "dgt-ortosat2023-rgb", kind: "WMS_RASTER" },
+        ...archiveSources.slice(1),
+      ],
+    },
+    artifacts: archiveSources.map((source) => ({
+      sourceId: source.sourceId,
+      acquisitionUrl: `https://artifacts.example.test/${source.sourceId}.pmtiles`,
+      fileName: `${source.sourceId}.pmtiles`,
+      sha256: source.archiveSha256,
+      byteSize: source.archiveByteSize,
+    })),
+  };
+}
+
+test("online-only satellite sources do not require a fictitious PMTiles artifact", () => {
+  const manifest = geospatialDeploymentManifest();
+  assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest));
+
+  const missingArchive = structuredClone(manifest);
+  missingArchive.artifacts.pop();
+  assert.throws(() => validateGeospatialDeploymentManifest(missingArchive),
+    /geospatial_deployment_manifest_invalid/u);
+
+  const fictitiousWmsArchive = structuredClone(manifest);
+  fictitiousWmsArchive.artifacts.push({
+    sourceId: "dgt-ortosat2023-rgb",
+    acquisitionUrl: "https://artifacts.example.test/dgt-ortosat2023-rgb.pmtiles",
+    fileName: "dgt-ortosat2023-rgb.pmtiles",
+    sha256: "f".repeat(64),
+    byteSize: 1,
+  });
+  assert.throws(() => validateGeospatialDeploymentManifest(fictitiousWmsArchive),
+    /geospatial_deployment_manifest_invalid/u);
+});
 
 test("documentation release renders only in explicit example mode", () => {
   const model = renderCompose(environmentPath.pathname);

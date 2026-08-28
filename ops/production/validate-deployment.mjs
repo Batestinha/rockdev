@@ -380,6 +380,39 @@ function parseJsonSecret(secretFiles, name) {
   }
 }
 
+const hostedMapSourceKinds = new Set([
+  "VECTOR_PMTILES",
+  "RASTER_PMTILES",
+  "RASTER_DEM_PMTILES",
+]);
+
+export function validateGeospatialDeploymentManifest(geospatial) {
+  const sources = geospatial?.catalog?.sources;
+  const artifacts = geospatial?.artifacts;
+  const hostedSources = Array.isArray(sources)
+    ? sources.filter((source) => hostedMapSourceKinds.has(source?.kind))
+    : [];
+  const artifactsBySource = Array.isArray(artifacts)
+    ? new Map(artifacts.map((artifact) => [artifact?.sourceId, artifact]))
+    : new Map();
+  invariant(
+    geospatial?.schemaVersion === 1 &&
+    geospatial.contract === "topomare.rockdev.geospatial-deployment.v1" &&
+    geospatial.publicMapOrigin === "https://rockdev.topomare.de" &&
+    geospatial.catalog?.contract === "topomare.rockdev.map-catalog.v1" &&
+    Array.isArray(sources) && sources.length >= 5 && hostedSources.length >= 4 &&
+    Array.isArray(artifacts) && artifacts.length === hostedSources.length &&
+    artifactsBySource.size === artifacts.length &&
+    hostedSources.every((source) => {
+      const artifact = artifactsBySource.get(source.sourceId);
+      return artifact !== undefined && artifact.sha256 === source.archiveSha256 &&
+        artifact.byteSize === source.archiveByteSize &&
+        source.archiveUrl === `${geospatial.publicMapOrigin}/maps/${artifact.fileName}`;
+    }),
+    "geospatial_deployment_manifest_invalid",
+  );
+}
+
 function validateTlsPair(secretFiles, certificateName, keyName, hostname) {
   try {
     const certificate = new X509Certificate(secretFiles.get(certificateName));
@@ -545,15 +578,8 @@ export async function validateHostSecretFiles(model, environment) {
     readerCredential.password === activeCredential?.password,
     "mergin_reader_credential_subject_mismatch",
   );
-  const geospatial = parseJsonSecret(secretFiles, "geospatial_deployment_manifest");
-  invariant(
-    geospatial?.schemaVersion === 1 &&
-    geospatial.contract === "topomare.rockdev.geospatial-deployment.v1" &&
-    geospatial.publicMapOrigin === "https://rockdev.topomare.de" &&
-    geospatial.catalog?.contract === "topomare.rockdev.map-catalog.v1" &&
-    Array.isArray(geospatial.catalog?.sources) && geospatial.catalog.sources.length >= 5 &&
-    Array.isArray(geospatial.artifacts) && geospatial.artifacts.length >= 5,
-    "geospatial_deployment_manifest_invalid",
+  validateGeospatialDeploymentManifest(
+    parseJsonSecret(secretFiles, "geospatial_deployment_manifest"),
   );
   validateTlsPair(secretFiles, "drawpile_agent_tls_certificate", "drawpile_agent_tls_key",
     "drawpile-command-agent");
