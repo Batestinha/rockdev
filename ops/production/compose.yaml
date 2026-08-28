@@ -200,9 +200,44 @@ services:
       - "127.0.0.1:${ROCKDEV_WEB_LOOPBACK_PORT:?set Rockdev web loopback port}:8080"
     volumes:
       - map-data:/usr/share/nginx/html/maps:ro
-    networks: [backend, ingress]
+    networks: [backend, ingress, map-acquisition]
     depends_on:
       api: { condition: service_healthy }
+      map-acquisition: { condition: service_healthy }
+
+  map-acquisition:
+    <<: *runtime
+    image: ${ROCKDEV_MAP_ACQUISITION_IMAGE:?set a digest-pinned map acquisition image}
+    mem_limit: 128m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777
+      - /var/cache/nginx:rw,noexec,nosuid,nodev,size=16m,uid=101,gid=101,mode=0750
+      - /var/run:rw,noexec,nosuid,nodev,size=1m,uid=101,gid=101,mode=0750
+    networks: [map-acquisition]
+    healthcheck:
+      test: [CMD-SHELL, "test -r /usr/share/nginx/html/portugal.pmtiles && nginx -t"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
+
+  map-acquisition-bootstrap:
+    <<: *runtime
+    image: ${ROCKDEV_MAP_ACQUISITION_IMAGE:?set a digest-pinned map acquisition image}
+    profiles: [operator]
+    restart: "no"
+    mem_limit: 128m
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=8m,mode=1777
+      - /var/cache/nginx:rw,noexec,nosuid,nodev,size=16m,uid=101,gid=101,mode=0750
+      - /var/run:rw,noexec,nosuid,nodev,size=1m,uid=101,gid=101,mode=0750
+    ports:
+      - "127.0.0.1:${ROCKDEV_WEB_LOOPBACK_PORT:?set Rockdev web loopback port}:8080"
+    networks: [ingress]
+    healthcheck:
+      test: [CMD-SHELL, "test -r /usr/share/nginx/html/portugal.pmtiles && nginx -t"]
+      interval: 5s
+      timeout: 3s
+      retries: 30
 
   map-data-init:
     image: ${ROCKDEV_OPERATOR_IMAGE:?set a digest-pinned operator image}
@@ -1023,6 +1058,7 @@ networks:
   backend: { internal: true }
   ingress: {}
   egress: {}
+  map-acquisition: { internal: true }
   mergin-backend: { internal: true }
   mergin-http: { internal: true }
   drawpile-browser: {}

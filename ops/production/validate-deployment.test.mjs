@@ -40,7 +40,7 @@ function geospatialDeploymentManifest() {
     },
     artifacts: archiveSources.map((source) => ({
       sourceId: source.sourceId,
-      acquisitionUrl: `https://artifacts.example.test/${source.sourceId}.pmtiles`,
+      acquisitionUrl: `https://rockdev.topomare.de/acquisition/${source.sourceId}.pmtiles`,
       fileName: `${source.sourceId}.pmtiles`,
       sha256: source.archiveSha256,
       byteSize: source.archiveByteSize,
@@ -66,6 +66,12 @@ test("online-only satellite sources do not require a fictitious PMTiles artifact
     byteSize: 1,
   });
   assert.throws(() => validateGeospatialDeploymentManifest(fictitiousWmsArchive),
+    /geospatial_deployment_manifest_invalid/u);
+
+  const selfReferentialAcquisition = structuredClone(manifest);
+  selfReferentialAcquisition.artifacts[0].acquisitionUrl =
+    selfReferentialAcquisition.catalog.sources[0].archiveUrl;
+  assert.throws(() => validateGeospatialDeploymentManifest(selfReferentialAcquisition),
     /geospatial_deployment_manifest_invalid/u);
 });
 
@@ -115,6 +121,28 @@ test("every loopback-published service has a host-reachable network", () => {
   isolatedWeb.services.web.networks = { backend: {} };
   assert.throws(() => validateRenderedCompose(isolatedWeb, environment, { allowExample: true }),
     /published_service_has_only_internal_networks:web/u);
+});
+
+test("map acquisition is image-backed and reachable only through the web tier", () => {
+  const model = renderCompose(environmentPath.pathname);
+  const acquisition = model.services["map-acquisition"];
+  assert.deepEqual(Object.keys(acquisition.networks), ["map-acquisition"]);
+  assert.deepEqual(acquisition.volumes, undefined);
+  assert.equal(model.networks["map-acquisition"].internal, true);
+  assert.equal(model.services.web.depends_on["map-acquisition"].condition, "service_healthy");
+  assert.deepEqual(Object.keys(model.services["map-acquisition-bootstrap"].networks), ["ingress"]);
+  assert.equal(model.services["map-acquisition-bootstrap"].ports[0].host_ip, "127.0.0.1");
+  assert.equal(model.services["map-acquisition-bootstrap"].ports[0].published, "3330");
+  assert.equal(model.services["map-acquisition-bootstrap"].restart, "no");
+
+  const mountedHostData = structuredClone(model);
+  mountedHostData.services["map-acquisition"].volumes = [{
+    type: "bind",
+    source: "/tmp/maps",
+    target: "/usr/share/nginx/html",
+  }];
+  assert.throws(() => validateRenderedCompose(mountedHostData, environment, { allowExample: true }),
+    /compose_source_bind:map-acquisition/u);
 });
 
 test("deployment validation does not impose an aggregate host-memory prerequisite", () => {

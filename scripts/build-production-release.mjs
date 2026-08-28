@@ -2,7 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +23,7 @@ const ROCKDEV_TARGETS = Object.freeze([
   ["api", "ROCKDEV_API_IMAGE", "api", "ghcr.io/batestinha/rockdev-api"],
   ["recording-provider", "ROCKDEV_RECORDING_PROVIDER_IMAGE", "recording-provider", "ghcr.io/batestinha/rockdev-recording-provider"],
   ["rockdev-web", "ROCKDEV_WEB_IMAGE", "web", "ghcr.io/batestinha/rockdev-web"],
+  ["map-acquisition", "ROCKDEV_MAP_ACQUISITION_IMAGE", "map-acquisition", "ghcr.io/batestinha/rockdev-map-acquisition", true],
   ["media-gateway", "ROCKDEV_MEDIA_GATEWAY_IMAGE", "media-gateway", "ghcr.io/batestinha/rockdev-media-gateway"],
   ["media-retention-worker", "ROCKDEV_MEDIA_RETENTION_IMAGE", "media-retention-worker", "ghcr.io/batestinha/rockdev-media-retention"],
   ["operator", "ROCKDEV_OPERATOR_IMAGE", "operator", "ghcr.io/batestinha/rockdev-operator"],
@@ -76,18 +77,28 @@ async function sha256File(path) {
 
 function parseArguments() {
   const args = process.argv.slice(2);
-  if (args.length !== 6 || args[0] !== "--env" ||
-      args[2] !== "--toolchain-inventory" || args[4] !== "--output") {
-    fail("usage: build-production-release.mjs --env /absolute/release-build.env --toolchain-inventory /absolute/toolchain-inventory.json --output /absolute/new-directory");
+  if (args.length !== 10 || args[0] !== "--env" ||
+      args[2] !== "--toolchain-inventory" || args[4] !== "--geospatial-manifest" ||
+      args[6] !== "--geospatial-input" || args[8] !== "--output") {
+    fail("usage: build-production-release.mjs --env /absolute/release-build.env --toolchain-inventory /absolute/toolchain-inventory.json --geospatial-manifest /absolute/deployment-manifest.json --geospatial-input /absolute/input-directory --output /absolute/new-directory");
   }
   const environmentPath = resolve(args[1]);
   const toolchainInventoryPath = resolve(args[3]);
-  const outputPath = resolve(args[5]);
+  const geospatialManifestPath = resolve(args[5]);
+  const geospatialInputPath = resolve(args[7]);
+  const outputPath = resolve(args[9]);
   if (!isAbsolute(args[1]) || !isAbsolute(args[3]) || !isAbsolute(args[5]) ||
-      outputPath === "/") {
-    fail("environment, toolchain inventory, and output paths must be absolute normalized paths");
+      !isAbsolute(args[7]) || !isAbsolute(args[9]) || outputPath === "/" ||
+      geospatialInputPath === "/") {
+    fail("environment, inventories, geospatial input, and output paths must be absolute normalized paths");
   }
-  return { environmentPath, toolchainInventoryPath, outputPath };
+  return {
+    environmentPath,
+    toolchainInventoryPath,
+    geospatialManifestPath,
+    geospatialInputPath,
+    outputPath,
+  };
 }
 
 async function readStablePrivateJson(path) {
@@ -107,10 +118,105 @@ async function readStablePrivateJson(path) {
     return {
       value: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
       sha256: createHash("sha256").update(bytes).digest("hex"),
+      sizeBytes: bytes.byteLength,
     };
   } finally {
     await handle.close().catch(() => undefined);
   }
+}
+
+const GEOSPATIAL_ARTIFACTS = Object.freeze([
+  ["portugal-vector", "portugal.pmtiles", "ROCKDEV_MAP_PORTUGAL"],
+  ["arrabida-lidar-dem", "arrabida-lidar-dem.pmtiles", "ROCKDEV_MAP_LIDAR_DEM"],
+  ["arrabida-lidar-slope", "arrabida-lidar-slope.pmtiles", "ROCKDEV_MAP_LIDAR_SLOPE"],
+  ["arrabida-lidar-contours", "arrabida-lidar-contours.pmtiles", "ROCKDEV_MAP_LIDAR_CONTOURS"],
+]);
+
+async function stableGeospatialArtifact(path, expectedSize, expectedSha256) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const before = await handle.stat();
+    if (!before.isFile() || before.size !== expectedSize || before.size < 1 ||
+        before.size > 8 * 1024 * 1024 * 1024) {
+      fail("geospatial artifact size differs from its deployment manifest");
+    }
+    const digest = createHash("sha256");
+    for await (const chunk of handle.createReadStream({ autoClose: false })) digest.update(chunk);
+    const after = await handle.stat();
+    if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size ||
+        before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) {
+      fail("geospatial artifact changed while it was read");
+    }
+    if (digest.digest("hex") !== expectedSha256) {
+      fail("geospatial artifact digest differs from its deployment manifest");
+    }
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+async function validateGeospatialBuildInput(manifestRead, inputRoot) {
+  const root = await open(inputRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const metadata = await root.stat();
+    if (!metadata.isDirectory() || (metadata.mode & 0o077) !== 0) {
+      fail("geospatial input must be one owner-private directory");
+    }
+  } finally {
+    await root.close().catch(() => undefined);
+  }
+  const entries = await readdir(inputRoot, { withFileTypes: true });
+  const expectedFileNames = GEOSPATIAL_ARTIFACTS.map(([, fileName]) => fileName).sort();
+  if (entries.some((entry) => !entry.isFile()) ||
+      JSON.stringify(entries.map((entry) => entry.name).sort()) !==
+        JSON.stringify(expectedFileNames)) {
+    fail("geospatial input contains missing, extra, or non-regular entries");
+  }
+  const manifest = manifestRead.value;
+  if (manifest?.schemaVersion !== 1 ||
+      manifest.contract !== "topomare.rockdev.geospatial-deployment.v1" ||
+      manifest.publicMapOrigin !== "https://rockdev.topomare.de" ||
+      manifest.catalog?.contract !== "topomare.rockdev.map-catalog.v1" ||
+      typeof manifest.catalog.catalogVersion !== "string" ||
+      manifest.catalog.catalogVersion.length < 1 ||
+      !Array.isArray(manifest.catalog.sources) || manifest.catalog.sources.length !== 5 ||
+      !Array.isArray(manifest.artifacts) ||
+      manifest.artifacts.length !== GEOSPATIAL_ARTIFACTS.length) {
+    fail("geospatial deployment manifest is not the production acquisition contract");
+  }
+  const sources = new Map(manifest.catalog.sources.map((source) => [source?.sourceId, source]));
+  if (sources.size !== manifest.catalog.sources.length ||
+      sources.get("dgt-ortosat2023-rgb")?.kind !== "WMS_RASTER") {
+    fail("geospatial source catalog is missing the online-only satellite source");
+  }
+  const buildArgs = [["ROCKDEV_MAP_CATALOG_VERSION", manifest.catalog.catalogVersion]];
+  const artifacts = [];
+  for (let index = 0; index < GEOSPATIAL_ARTIFACTS.length; index += 1) {
+    const [sourceId, fileName, buildPrefix] = GEOSPATIAL_ARTIFACTS[index];
+    const artifact = manifest.artifacts[index];
+    const source = sources.get(sourceId);
+    if (artifact?.sourceId !== sourceId || artifact.fileName !== fileName ||
+        artifact.acquisitionUrl !== `${manifest.publicMapOrigin}/acquisition/${fileName}` ||
+        !/^[a-f0-9]{64}$/u.test(artifact.sha256 ?? "") ||
+        !Number.isSafeInteger(artifact.byteSize) || artifact.byteSize < 1 ||
+        source?.archiveUrl !== `${manifest.publicMapOrigin}/maps/${fileName}` ||
+        source.archiveSha256 !== artifact.sha256 || source.archiveByteSize !== artifact.byteSize) {
+      fail(`geospatial artifact binding for ${sourceId} is invalid`);
+    }
+    await stableGeospatialArtifact(join(inputRoot, fileName), artifact.byteSize, artifact.sha256);
+    buildArgs.push([`${buildPrefix}_SHA256`, artifact.sha256]);
+    buildArgs.push([`${buildPrefix}_BYTE_SIZE`, String(artifact.byteSize)]);
+    artifacts.push({ sourceId, fileName, sha256: artifact.sha256, byteSize: artifact.byteSize });
+  }
+  return {
+    inventory: {
+      manifestSha256: manifestRead.sha256,
+      manifestSizeBytes: manifestRead.sizeBytes,
+      catalogVersion: manifest.catalog.catalogVersion,
+      artifacts,
+    },
+    buildArgs,
+  };
 }
 
 function validateToolchainInventory(inventory, environment, source, commit, tree) {
@@ -156,6 +262,7 @@ async function buildTarget({
   dockerfile,
   outputPath,
   buildArgs,
+  buildContexts = [],
 }) {
   const archivePath = join(outputPath, `${role}.oci.tar`);
   const metadataPath = join(outputPath, `${role}.metadata.json`);
@@ -165,6 +272,9 @@ async function buildTarget({
     "--metadata-file", metadataPath,
     "--output", `type=oci,dest=${archivePath}`,
   ];
+  for (const [name, path] of buildContexts) {
+    argumentsList.push("--build-context", `${name}=${path}`);
+  }
   for (const [key, value] of buildArgs) argumentsList.push("--build-arg", `${key}=${value}`);
   argumentsList.push(".");
   run("docker", argumentsList);
@@ -249,7 +359,13 @@ async function buildDrawpileExportRuntimeIntegrity(outputPath, buildArgs) {
 }
 
 async function main() {
-  const { environmentPath, toolchainInventoryPath, outputPath } = parseArguments();
+  const {
+    environmentPath,
+    toolchainInventoryPath,
+    geospatialManifestPath,
+    geospatialInputPath,
+    outputPath,
+  } = parseArguments();
   run("docker", ["buildx", "version"], { capture: true });
   const [
     environmentText,
@@ -279,6 +395,11 @@ async function main() {
     fail("release environment is not bound to the current source snapshot");
   }
   const toolchainInventoryRead = await readStablePrivateJson(toolchainInventoryPath);
+  const geospatialManifestRead = await readStablePrivateJson(geospatialManifestPath);
+  const geospatial = await validateGeospatialBuildInput(
+    geospatialManifestRead,
+    geospatialInputPath,
+  );
   validateToolchainInventory(
     toolchainInventoryRead.value,
     environment,
@@ -295,7 +416,7 @@ async function main() {
   const buildArgs = [...environment.entries()];
   const runtimeIntegrity = await buildDrawpileExportRuntimeIntegrity(outputPath, buildArgs);
   const artifacts = [];
-  for (const [role, key, target, repository] of ROCKDEV_TARGETS) {
+  for (const [role, key, target, repository, usesGeospatialContext = false] of ROCKDEV_TARGETS) {
     artifacts.push(await buildTarget({
       role,
       runtimeImageKey: key,
@@ -303,7 +424,8 @@ async function main() {
       target,
       dockerfile: "ops/images/Dockerfile",
       outputPath,
-      buildArgs,
+      buildArgs: usesGeospatialContext ? [...buildArgs, ...geospatial.buildArgs] : buildArgs,
+      buildContexts: usesGeospatialContext ? [["geospatial", geospatialInputPath]] : [],
     }));
   }
   for (const [role, key, target, repository] of VENDORED_TARGETS) {
@@ -333,6 +455,7 @@ async function main() {
     },
     toolchainInventorySha256: toolchainInventoryRead.sha256,
     runtimeIntegrity,
+    geospatialAcquisition: geospatial.inventory,
     buildImages: Object.fromEntries(
       [...environment.entries()].filter(([key]) =>
         [

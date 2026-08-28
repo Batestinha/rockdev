@@ -11,7 +11,7 @@ export const schemaVersion = "topomare.deployment-validation.v1";
 const productionDirectory = fileURLToPath(new URL(".", import.meta.url));
 const composePath = resolve(productionDirectory, "compose.yaml");
 const steadyServices = [
-  "database", "api", "web", "media-gateway", "media-retention-worker",
+  "database", "api", "web", "map-acquisition", "media-gateway", "media-retention-worker",
   "mergin-database", "mergin-redis", "mergin-server", "mergin-web", "mergin-celery-worker",
   "mergin-celery-beat", "mergin-intake-worker", "mergin-attachment-worker",
   "mergin-offline-publisher",
@@ -22,12 +22,13 @@ const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
   "media-data-init", "map-data-init", "drawpile-data-init", "bootstrap-roles", "migrate", "provision-mergin",
-  "release-readiness",
+  "map-acquisition-bootstrap", "release-readiness",
 ];
 const writableRootServices = new Set(["database", "mergin-database", "mergin-redis"]);
 const privilegedInitializer = "mergin-data-init";
 const imageKeys = [
   "ROCKDEV_POSTGRES_IMAGE", "ROCKDEV_API_IMAGE", "ROCKDEV_WEB_IMAGE",
+  "ROCKDEV_MAP_ACQUISITION_IMAGE",
   "ROCKDEV_RECORDING_PROVIDER_IMAGE",
   "ROCKDEV_MEDIA_GATEWAY_IMAGE", "ROCKDEV_MEDIA_RETENTION_IMAGE",
   "ROCKDEV_MERGIN_SERVER_IMAGE", "ROCKDEV_MERGIN_WEB_IMAGE", "ROCKDEV_MERGIN_POSTGRES_IMAGE",
@@ -205,7 +206,7 @@ export function validateRenderedCompose(
   }
   const expectedPorts = new Map([
     ["web", "3330"], ["media-gateway", "3331"], ["mergin-web", "3332"],
-    ["drawpile-web", "3333"],
+    ["drawpile-web", "3333"], ["map-acquisition-bootstrap", "3330"],
   ]);
   for (const [serviceName, service] of Object.entries(model.services)) {
     const ports = service.ports ?? [];
@@ -303,6 +304,26 @@ export function validateRenderedCompose(
       secret.target === "geospatial-deployment-manifest"),
     "offline_map_initializer_invalid",
   );
+  const mapAcquisition = model.services["map-acquisition"];
+  const mapAcquisitionBootstrap = model.services["map-acquisition-bootstrap"];
+  invariant(
+    mapAcquisition.image === requireEnvironment(environment, "ROCKDEV_MAP_ACQUISITION_IMAGE") &&
+    JSON.stringify(serviceNetworks(mapAcquisition)) === JSON.stringify(["map-acquisition"]) &&
+    (mapAcquisition.volumes ?? []).length === 0 &&
+    model.networks?.["map-acquisition"]?.internal === true &&
+    serviceNetworks(model.services.web).includes("map-acquisition") &&
+    model.services.web.depends_on?.["map-acquisition"]?.condition === "service_healthy",
+    "map_acquisition_service_invalid",
+  );
+  invariant(
+    mapAcquisitionBootstrap.image ===
+      requireEnvironment(environment, "ROCKDEV_MAP_ACQUISITION_IMAGE") &&
+    mapAcquisitionBootstrap.profiles?.includes("operator") &&
+    JSON.stringify(serviceNetworks(mapAcquisitionBootstrap)) === JSON.stringify(["ingress"]) &&
+    (mapAcquisitionBootstrap.volumes ?? []).length === 0 &&
+    mapAcquisitionBootstrap.restart === "no",
+    "map_acquisition_bootstrap_invalid",
+  );
   invariant((model.services.web.volumes ?? []).some((mount) =>
     mount.source === "map-data" && mount.target === "/usr/share/nginx/html/maps" &&
     mount.read_only === true), "offline_map_web_mount_invalid");
@@ -314,12 +335,12 @@ export function validateRenderedCompose(
     drawpileCommand.includes("/run/secrets/server-key"), "drawpile_server_tls_missing");
   invariant(serviceNetworks(model.services["provision-mergin"]).includes("mergin-backend"),
     "mergin_provisioning_audit_network_missing");
-  for (const name of ["backend", "mergin-backend", "mergin-http", "drawpile-auth",
+  for (const name of ["backend", "map-acquisition", "mergin-backend", "mergin-http", "drawpile-auth",
     "drawpile-native-control", "drawpile-command-control", "drawpile-export-publication",
     "drawpile-export-database", "drawpile-recording-control",
     "drawpile-recording-database"]) invariant(model.networks?.[name]?.internal === true,
     `network_not_internal:${name}`);
-  invariant(Object.keys(model.networks ?? {}).length === 13, "network_count_invalid");
+  invariant(Object.keys(model.networks ?? {}).length === 14, "network_count_invalid");
   for (const volume of ["database-data", "media-data", "mergin-database-data", "mergin-redis-data",
     "mergin-projects", "drawpile-data", "drawpile-agent-data", "drawpile-export-artifacts",
     "map-data"]) {
@@ -407,7 +428,9 @@ export function validateGeospatialDeploymentManifest(geospatial) {
       const artifact = artifactsBySource.get(source.sourceId);
       return artifact !== undefined && artifact.sha256 === source.archiveSha256 &&
         artifact.byteSize === source.archiveByteSize &&
-        source.archiveUrl === `${geospatial.publicMapOrigin}/maps/${artifact.fileName}`;
+        source.archiveUrl === `${geospatial.publicMapOrigin}/maps/${artifact.fileName}` &&
+        artifact.acquisitionUrl ===
+          `${geospatial.publicMapOrigin}/acquisition/${artifact.fileName}`;
     }),
     "geospatial_deployment_manifest_invalid",
   );

@@ -18,6 +18,7 @@ const EXPECTED_ARTIFACTS = Object.freeze([
   ["api", "ROCKDEV_API_IMAGE", "ghcr.io/batestinha/rockdev-api"],
   ["recording-provider", "ROCKDEV_RECORDING_PROVIDER_IMAGE", "ghcr.io/batestinha/rockdev-recording-provider"],
   ["rockdev-web", "ROCKDEV_WEB_IMAGE", "ghcr.io/batestinha/rockdev-web"],
+  ["map-acquisition", "ROCKDEV_MAP_ACQUISITION_IMAGE", "ghcr.io/batestinha/rockdev-map-acquisition"],
   ["media-gateway", "ROCKDEV_MEDIA_GATEWAY_IMAGE", "ghcr.io/batestinha/rockdev-media-gateway"],
   ["media-retention-worker", "ROCKDEV_MEDIA_RETENTION_IMAGE", "ghcr.io/batestinha/rockdev-media-retention"],
   ["operator", "ROCKDEV_OPERATOR_IMAGE", "ghcr.io/batestinha/rockdev-operator"],
@@ -210,6 +211,43 @@ async function validateReleaseRuntimeIntegrity(inventory, inventoryPath) {
   }
 }
 
+function validateGeospatialAcquisitionInventory(inventory) {
+  const geospatial = inventory.geospatialAcquisition;
+  const expected = [
+    ["portugal-vector", "portugal.pmtiles"],
+    ["arrabida-lidar-dem", "arrabida-lidar-dem.pmtiles"],
+    ["arrabida-lidar-slope", "arrabida-lidar-slope.pmtiles"],
+    ["arrabida-lidar-contours", "arrabida-lidar-contours.pmtiles"],
+  ];
+  requireExactObjectKeys(
+    geospatial,
+    ["manifestSha256", "manifestSizeBytes", "catalogVersion", "artifacts"],
+    "geospatial acquisition inventory",
+  );
+  if (!/^[a-f0-9]{64}$/u.test(geospatial.manifestSha256 ?? "") ||
+      !Number.isSafeInteger(geospatial.manifestSizeBytes) ||
+      geospatial.manifestSizeBytes < 2 || geospatial.manifestSizeBytes > 1_048_576 ||
+      typeof geospatial.catalogVersion !== "string" || geospatial.catalogVersion.length < 1 ||
+      !Array.isArray(geospatial.artifacts) || geospatial.artifacts.length !== expected.length) {
+    fail("geospatial acquisition inventory is invalid");
+  }
+  for (let index = 0; index < expected.length; index += 1) {
+    const artifact = geospatial.artifacts[index];
+    const [sourceId, fileName] = expected[index];
+    requireExactObjectKeys(
+      artifact,
+      ["sourceId", "fileName", "sha256", "byteSize"],
+      `geospatial acquisition artifact ${sourceId}`,
+    );
+    if (artifact.sourceId !== sourceId || artifact.fileName !== fileName ||
+        !/^[a-f0-9]{64}$/u.test(artifact.sha256 ?? "") ||
+        !Number.isSafeInteger(artifact.byteSize) || artifact.byteSize < 1 ||
+        artifact.byteSize > 8 * 1024 * 1024 * 1024) {
+      fail(`geospatial acquisition artifact ${sourceId} is invalid`);
+    }
+  }
+}
+
 function requireExactObjectKeys(value, expectedKeys, label) {
   if (!value || typeof value !== "object" || Array.isArray(value) ||
       JSON.stringify(Object.keys(value).sort()) !== JSON.stringify([...expectedKeys].sort())) {
@@ -292,7 +330,7 @@ async function main() {
     requireExactObjectKeys(
       inventory,
       inventory.schemaVersion === "rockdev.oci-release-inventory.v1"
-        ? ["schemaVersion", "createdAt", "source", "drawpileSource", "toolchainInventorySha256", "runtimeIntegrity", "buildImages", "artifacts"]
+        ? ["schemaVersion", "createdAt", "source", "drawpileSource", "toolchainInventorySha256", "runtimeIntegrity", "geospatialAcquisition", "buildImages", "artifacts"]
         : ["schemaVersion", "createdAt", "source", "drawpileSource", "baseImages", "artifacts"],
       "inventory",
     );
@@ -313,6 +351,7 @@ async function main() {
   }
   if (inventory.schemaVersion === "rockdev.oci-release-inventory.v1") {
     await validateReleaseRuntimeIntegrity(inventory, inventoryPath);
+    validateGeospatialAcquisitionInventory(inventory);
   }
   await validateInventoryProvenance(inventory);
   const actualRoles = inventory.artifacts.map((artifact) => artifact?.role);

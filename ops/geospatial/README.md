@@ -73,12 +73,16 @@ npm run assemble:map-catalog -- \
   --output /absolute/protected-release/catalog.json
 ```
 
-Before preparing the production deployment manifest, place all three archives at independent,
-credential-free HTTPS acquisition URLs. The final `https://rockdev.topomare.de/maps/*.pmtiles`
-URLs cannot bootstrap their own empty map-data volume and therefore are not valid acquisition
-locations for a recoverable release. Run `map-data-init` only after bounded range probes at the
-acquisition URLs return the matching PMTiles headers rather than the web application's HTML
-fallback.
+Before preparing the production deployment manifest, place the Portugal vector archive and all
+three LiDAR archives in an owner-private build context using the exact manifest file names. The
+production release builder verifies every byte length and SHA-256 before embedding them in the
+pinned `rockdev-map-acquisition` image. During closed-ingress bootstrap, the operator-profile
+acquisition service exposes those image-backed bytes at
+`https://rockdev.topomare.de/acquisition/*.pmtiles`; the steady web tier later proxies the same
+internal-only service. The final `https://rockdev.topomare.de/maps/*.pmtiles` URLs remain backed by
+the separate writable map-data volume and cannot bootstrap themselves. Run `map-data-init` only
+after a bounded range probe at the acquisition URL returns the PMTiles header rather than the web
+application's HTML fallback.
 
 ## Reproducible artifact flow
 
@@ -94,7 +98,7 @@ The flow is:
 3. Create the catalog/deployment manifest from the emitted SHA-256 inventory. Hosted catalog
    sources must match acquisition URL, file name, byte length, and digest exactly.
 4. Run `scripts/publish-geospatial-map-data.ts` through the production `map-data-init` operator.
-   It downloads bounded immutable archives, verifies them before publication, and publishes
+   It downloads the four bounded immutable archives, verifies them before publication, and publishes
    `catalog.json` only after all archives are present.
 5. Produce normalized 16×16 terrain patches from the same source release. Run
    `scripts/build-terrain-detector-run.ts` with an immutable compact-CNN model and immutable manual

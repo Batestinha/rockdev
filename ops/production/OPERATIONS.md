@@ -11,7 +11,8 @@ Use a reviewed source snapshot. Publication tags bind both the commit and exact 
 release assembled from reviewed uncommitted changes cannot collide with another tree at the same
 commit. Build the three Drawpile toolchain images from
 `drawpile-toolchain-build.env.example`, publish them with a new receipt directory, and copy the
-generated `drawpile-toolchains.env` into `release-build.env`. Build the 17 release images, retain
+generated `drawpile-toolchains.env` into `release-build.env`. Build the 18 release images, including
+the image-backed geospatial acquisition service, retain
 the OCI inventories, SBOMs, provenance, and no-overwrite publication receipts outside this
 checkout, and copy the generated `runtime-images.env` and `runtime-integrity.env` values into the
 owner-private production environment.
@@ -26,6 +27,8 @@ npm run publish:production-release -- \
 npm run build:production-release -- \
   --env /absolute/release-build.env \
   --toolchain-inventory /absolute/new-toolchain-output/toolchain-inventory.json \
+  --geospatial-manifest /absolute/geospatial-deployment-manifest \
+  --geospatial-input /absolute/owner-private-geospatial-input \
   --output /absolute/new-release-output
 npm run publish:production-release -- \
   --inventory /absolute/new-release-output/inventory.json \
@@ -128,8 +131,11 @@ npm run production:validate -- release --env /run/rockdev/release.env
 ```
 
 `map-data-init` runs the image-contained geospatial publisher against that strict deployment
-manifest. It acquires every credential-free immutable vector, satellite, LiDAR DEM, slope, and
-contour archive with declared size bounds; verifies SHA-256 before publication; then atomically
+manifest. The source-bound release builder verifies and embeds the four hosted archives in the
+separate `rockdev-map-acquisition` image. The short-lived bootstrap service and steady web proxy
+expose those bytes only at `https://rockdev.topomare.de/acquisition/*.pmtiles`; `/maps` remains a
+distinct writable publication volume. The initializer acquires every credential-free immutable
+vector, LiDAR DEM, slope, and contour archive with declared size bounds; verifies SHA-256; then atomically
 publishes `catalog.json`. Existing archive names with different bytes are rejected. The live
 validator requires a valid 127-byte HTTP range response from the vector fallback, while the API
 loads the complete catalog from the same read-only `map-data` volume at startup.
@@ -144,7 +150,7 @@ daemon identities, so the production loopback ports can be reused safely while b
 The disposable daemon replaces the former macOS/device dependency; browser acceptance remains the
 supported RockDev client boundary.
 
-Create and verify all nine empty rehearsal volumes and thirteen networks, then follow the closed-ingress deployment
+Create and verify all nine empty rehearsal volumes and fourteen networks, then follow the closed-ingress deployment
 sequence in section 4 against the disposable daemon with `--project-name rockdev-restore-rehearsal`. Run the automated field
 observation → attachment → topo → browser authoring → verified Drawpile export → source receipt →
 promotion snapshot → RockDB-stub copy journey. Physical browser, QGIS, and mobile-device exercises
@@ -208,7 +214,7 @@ rockdev_compose() {
 ```
 
 Create the model without starting it. Resolve the project-prefixed resource names from
-`rockdev_compose config --format json`; verify exactly nine new volumes and thirteen networks, every
+`rockdev_compose config --format json`; verify exactly nine new volumes and fourteen networks, every
 durable volume is empty, internal networks remain internal, and only `127.0.0.1:3330-3333` is
 published. Stop if any volume already contains bytes in this greenfield deployment.
 
@@ -216,8 +222,14 @@ Run one-shot jobs individually. `run --rm --no-deps` is intentional: it prevents
 restarting an already completed bootstrap when a later one-shot exits.
 
 ```sh
-rockdev_compose up --detach database mergin-database mergin-redis
+rockdev_compose up --detach map-acquisition-bootstrap
+curl --fail --silent --show-error \
+  --range 0-126 https://rockdev.topomare.de/acquisition/portugal.pmtiles \
+  --output /dev/null
 rockdev_compose run --rm --no-deps map-data-init
+rockdev_compose stop map-acquisition-bootstrap
+rockdev_compose rm --force map-acquisition-bootstrap
+rockdev_compose up --detach database mergin-database mergin-redis
 rockdev_compose run --rm --no-deps bootstrap-roles
 rockdev_compose run --rm --no-deps migrate
 rockdev_compose run --rm --no-deps mergin-data-init

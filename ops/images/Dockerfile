@@ -199,3 +199,41 @@ LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
 COPY ops/images/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/apps/rockdev-web/dist /usr/share/nginx/html
 USER 101:101
+
+FROM ${ROCKDEV_NGINX_IMAGE} AS map-acquisition
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+ARG ROCKDEV_MAP_CATALOG_VERSION
+ARG ROCKDEV_MAP_PORTUGAL_SHA256
+ARG ROCKDEV_MAP_PORTUGAL_BYTE_SIZE
+ARG ROCKDEV_MAP_LIDAR_DEM_SHA256
+ARG ROCKDEV_MAP_LIDAR_DEM_BYTE_SIZE
+ARG ROCKDEV_MAP_LIDAR_SLOPE_SHA256
+ARG ROCKDEV_MAP_LIDAR_SLOPE_BYTE_SIZE
+ARG ROCKDEV_MAP_LIDAR_CONTOURS_SHA256
+ARG ROCKDEV_MAP_LIDAR_CONTOURS_BYTE_SIZE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.map-catalog-version=${ROCKDEV_MAP_CATALOG_VERSION} \
+      de.topomare.rockdev.map-portugal-sha256=${ROCKDEV_MAP_PORTUGAL_SHA256} \
+      de.topomare.rockdev.map-lidar-dem-sha256=${ROCKDEV_MAP_LIDAR_DEM_SHA256} \
+      de.topomare.rockdev.map-lidar-slope-sha256=${ROCKDEV_MAP_LIDAR_SLOPE_SHA256} \
+      de.topomare.rockdev.map-lidar-contours-sha256=${ROCKDEV_MAP_LIDAR_CONTOURS_SHA256} \
+      de.topomare.rockdev.map-acquisition-contract=topomare.rockdev.map-acquisition-image.v1
+COPY ops/images/map-acquisition-nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=geospatial --chown=101:101 --chmod=0444 /portugal.pmtiles /usr/share/nginx/html/portugal.pmtiles
+COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lidar-dem.pmtiles /usr/share/nginx/html/arrabida-lidar-dem.pmtiles
+COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lidar-slope.pmtiles /usr/share/nginx/html/arrabida-lidar-slope.pmtiles
+COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lidar-contours.pmtiles /usr/share/nginx/html/arrabida-lidar-contours.pmtiles
+RUN set -eu; \
+    test "$(stat -c %s /usr/share/nginx/html/portugal.pmtiles)" = "$ROCKDEV_MAP_PORTUGAL_BYTE_SIZE"; \
+    test "$(stat -c %s /usr/share/nginx/html/arrabida-lidar-dem.pmtiles)" = "$ROCKDEV_MAP_LIDAR_DEM_BYTE_SIZE"; \
+    test "$(stat -c %s /usr/share/nginx/html/arrabida-lidar-slope.pmtiles)" = "$ROCKDEV_MAP_LIDAR_SLOPE_BYTE_SIZE"; \
+    test "$(stat -c %s /usr/share/nginx/html/arrabida-lidar-contours.pmtiles)" = "$ROCKDEV_MAP_LIDAR_CONTOURS_BYTE_SIZE"; \
+    printf '%s  %s\n' \
+      "$ROCKDEV_MAP_PORTUGAL_SHA256" /usr/share/nginx/html/portugal.pmtiles \
+      "$ROCKDEV_MAP_LIDAR_DEM_SHA256" /usr/share/nginx/html/arrabida-lidar-dem.pmtiles \
+      "$ROCKDEV_MAP_LIDAR_SLOPE_SHA256" /usr/share/nginx/html/arrabida-lidar-slope.pmtiles \
+      "$ROCKDEV_MAP_LIDAR_CONTOURS_SHA256" /usr/share/nginx/html/arrabida-lidar-contours.pmtiles \
+      | sha256sum -c -
+USER 101:101
