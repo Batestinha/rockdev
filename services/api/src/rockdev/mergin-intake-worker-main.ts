@@ -5,6 +5,9 @@ import { loadMerginIntakeWorkerConfig } from "./mergin-intake-worker-config.js";
 import { MerginPollerService } from "./mergin-poller-service.js";
 import { MerginReconciliationService } from "./mergin-reconciliation-service.js";
 import { createRockdevFieldV1GeoPackageExtractor } from "./mergin-rockdev-field-v1-extractor.js";
+import { rm, writeFile } from "node:fs/promises";
+
+const READINESS_PATH = "/tmp/rockdev-mergin-intake-ready";
 
 const config = await loadMerginIntakeWorkerConfig();
 const pool = createDatabasePool(config.databaseUrl);
@@ -48,6 +51,7 @@ try {
   while (!stopping) {
     try {
       const result = await poller.runCycle();
+      await writeFile(READINESS_PATH, `${Date.now()}\n`, { mode: 0o600 });
       const statuses = Object.fromEntries(
         [...new Set(result.projectResults.map((project) => project.status))]
           .sort()
@@ -83,5 +87,6 @@ try {
     wake = undefined;
   }
 } finally {
+  await rm(READINESS_PATH, { force: true }).catch(() => undefined);
   await pool.end();
 }

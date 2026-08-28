@@ -164,6 +164,17 @@ interface DrawingRow {
   photo_id: string;
   state: "PENDING_PROVISION" | "ACTIVE" | "ARCHIVED" | "FAILED";
   drawpile_session_ulid: string | null;
+  export_freeze_state: "EDITABLE" | "FREEZING" | "FROZEN";
+}
+
+interface DrawingExportRow {
+  drawing_document_id: string;
+  export_job_id: string;
+  state: "QUEUED" | "RUNNING" | "VERIFYING" | "SUCCEEDED" | "FAILED" | "CANCELLED";
+  requested_at: Date;
+  failure_detail: string | null;
+  png_artifact_id: string | null;
+  source_receipted: boolean;
 }
 
 interface LineRow {
@@ -273,7 +284,7 @@ export class RockdevPhotoService {
       ? { rows: [] as DrawingRow[] }
       : await this.pool.query<DrawingRow>(
           `
-            SELECT id, photo_id, state, drawpile_session_ulid
+            SELECT id, photo_id, state, drawpile_session_ulid, export_freeze_state
             FROM rockdev.drawing_documents
             WHERE photo_id = ANY($1::uuid[])
           `,
@@ -290,6 +301,27 @@ export class RockdevPhotoService {
             FROM rockdev.topo_lines
             WHERE drawing_document_id = ANY($1::uuid[])
             ORDER BY stable_code, id
+          `,
+          [drawingIds],
+        );
+    const exports = drawingIds.length === 0
+      ? { rows: [] as DrawingExportRow[] }
+      : await this.pool.query<DrawingExportRow>(
+          `
+            SELECT DISTINCT ON (job.drawing_document_id)
+                   job.drawing_document_id, job.id AS export_job_id,
+                   job.state, job.requested_at, job.failure_detail,
+                   png.id AS png_artifact_id,
+                   publication.source_receipt IS NOT NULL AS source_receipted
+            FROM rockdev.drawing_export_jobs AS job
+            LEFT JOIN rockdev.drawing_export_bundles AS bundle
+              ON bundle.export_job_id = job.id
+            LEFT JOIN rockdev.drawing_export_artifacts AS png
+              ON png.bundle_id = bundle.id AND png.kind = 'PNG'
+            LEFT JOIN rockdev.drawpile_export_source_publications AS publication
+              ON publication.export_artifact_id = png.id
+            WHERE job.drawing_document_id = ANY($1::uuid[])
+            ORDER BY job.drawing_document_id, job.requested_at DESC, job.id DESC
           `,
           [drawingIds],
         );
@@ -310,6 +342,12 @@ export class RockdevPhotoService {
           .filter((photo) => photo.boulder_id === boulder.id)
           .map((photo) => {
             const drawing = drawings.rows.find((row) => row.photo_id === photo.id);
+            const drawingLines = drawing
+              ? lines.rows.filter((line) => line.drawing_document_id === drawing.id)
+              : [];
+            const latestExport = drawing
+              ? exports.rows.find((row) => row.drawing_document_id === drawing.id)
+              : undefined;
             return {
               id: photo.id,
               source: photo.source_kind,
@@ -332,11 +370,38 @@ export class RockdevPhotoService {
                     drawing: {
                       id: drawing.id,
                       state: drawing.state,
+                      canRequestExport:
+                        canDrawTopo &&
+                        siteAvailable &&
+                        drawing.state === "ACTIVE" &&
+                        drawing.export_freeze_state === "EDITABLE" &&
+                        drawingLines.some((line) => line.state === "ACTIVE") &&
+                        drawingLines
+                          .filter((line) => line.state === "ACTIVE")
+                          .every((line) => line.drawpile_layer_id !== null) &&
+                        latestExport === undefined,
+                      ...(latestExport ? {
+                        latestExport: {
+                          exportJobId: latestExport.export_job_id,
+                          state: latestExport.state,
+                          publicationState: latestExport.png_artifact_id === null
+                            ? "NOT_READY"
+                            : latestExport.source_receipted
+                              ? "RECEIPTED"
+                              : "PENDING",
+                          requestedAt: latestExport.requested_at.toISOString(),
+                          ...(latestExport.state === "FAILED" ? {
+                            failureCode: latestExport.failure_detail &&
+                              /^[a-z0-9_]{1,80}$/u.test(latestExport.failure_detail)
+                              ? latestExport.failure_detail
+                              : "unexpected_failure",
+                          } : {}),
+                        },
+                      } : {}),
                       ...(drawing.drawpile_session_ulid
                         ? { drawpileSessionUlid: drawing.drawpile_session_ulid }
                         : {}),
-                      lines: lines.rows
-                        .filter((line) => line.drawing_document_id === drawing.id)
+                      lines: drawingLines
                         .map((line) => ({
                           id: line.id,
                           stableCode: line.stable_code,

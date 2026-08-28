@@ -4,15 +4,22 @@ import {
   configuredCatalogReviewUrl,
   configuredDrawpileClientUrl,
   configuredMerginProjectUrl,
-  configuredRockdevMapTiles,
 } from "./config.js";
 import { RockdevWorkspace } from "./RockdevWorkspace.js";
+import { RockdevOfflineProvider } from "./RockdevOfflineContext.js";
+import { RockdevOfflineUnlock, type OfflineBootstrap } from "./RockdevOfflineUnlock.js";
+import type { BrowserSession } from "@topomare/rockdev-web-ui";
+import { useState } from "react";
 
-function RockdevHome({ userName }: { userName: string }) {
+function RockdevHome({
+  session,
+  offlineBootstrap,
+}: {
+  session: BrowserSession;
+  offlineBootstrap?: OfflineBootstrap;
+}) {
   let merginUrl: string | undefined;
   let merginConfigurationError: string | undefined;
-  let tileConfig: ReturnType<typeof configuredRockdevMapTiles>;
-  let tileConfigurationError: string | undefined;
   let drawpileClientOrigin: string | undefined;
   let drawpileConfigurationError: string | undefined;
   let catalogReviewUrlTemplate: string | undefined;
@@ -46,46 +53,46 @@ function RockdevHome({ userName }: { userName: string }) {
       ? error.message
       : "Invalid Catalog review URL template.";
   }
-  try {
-    tileConfig = configuredRockdevMapTiles(
-      import.meta.env.VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE,
-      import.meta.env.VITE_ROCKDEV_MAP_TILE_ATTRIBUTION,
-    );
-    if (!tileConfig) {
-      tileConfigurationError = "The map tile URL template and attribution are not configured for this build.";
-    }
-  } catch (error) {
-    tileConfigurationError = error instanceof Error ? error.message : "Invalid map tile configuration.";
-  }
   return (
-    <AppShell
-      title="Rock development"
-      subtitle="Field observations, boulders, photos, and topo drafts"
-      userName={userName}
+    <RockdevOfflineProvider
+      session={session}
+      {...(offlineBootstrap ? {
+        initialStore: offlineBootstrap.store,
+        initialSnapshot: offlineBootstrap.snapshot,
+      } : {})}
     >
-      <RockdevWorkspace
+      <AppShell
+        title="RockDev"
+        subtitle="Field observations, boulders, photos, and topo drafts"
+        userName={session.user.displayName}
+        showSignOut={!offlineBootstrap}
+      >
+        <RockdevWorkspace
         {...(merginUrl ? { merginUrl } : {})}
         {...(merginConfigurationError ? { merginError: merginConfigurationError } : {})}
-        {...(tileConfig ? { tileConfig } : {})}
-        {...(tileConfigurationError ? { tileError: tileConfigurationError } : {})}
         {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
         {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
         {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}
         {...(catalogReviewConfigurationError ? { catalogReviewConfigurationError } : {})}
-      />
-    </AppShell>
+        />
+      </AppShell>
+    </RockdevOfflineProvider>
   );
 }
 
 export function App() {
+  const [offlineBootstrap, setOfflineBootstrap] = useState<OfflineBootstrap>();
   const handoff = window.location.pathname === "/drawpile-auth/";
+  if (offlineBootstrap) {
+    return <RockdevHome session={offlineBootstrap.session} offlineBootstrap={offlineBootstrap} />;
+  }
   return (
-    <AuthGate>
+    <AuthGate offlineFallback={<RockdevOfflineUnlock onUnlocked={setOfflineBootstrap} />}>
       {(session) =>
         handoff ? (
           <DrawpileAuthPage session={session} />
         ) : (
-          <RockdevHome userName={session.user.displayName} />
+          <RockdevHome session={session} />
         )
       }
     </AuthGate>

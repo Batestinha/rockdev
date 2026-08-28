@@ -15,6 +15,8 @@ const StoredRowSchema = z
     command_topic: z.enum([
       "drawpile.document.provision",
       "drawpile.route_layer.create",
+      "drawpile.topo_contribution.replay",
+      "drawpile.export.freeze",
     ]),
     payload_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
     identity_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
@@ -28,7 +30,11 @@ const StoredRowSchema = z
 
 export interface StoredCommand {
   idempotencyKey: string;
-  commandTopic: "drawpile.document.provision" | "drawpile.route_layer.create";
+  commandTopic:
+    | "drawpile.document.provision"
+    | "drawpile.route_layer.create"
+    | "drawpile.topo_contribution.replay"
+    | "drawpile.export.freeze";
   payloadSha256: string;
   identitySha256: string;
   identityJson: string;
@@ -40,6 +46,7 @@ export interface StoredCommand {
 export interface ProvisionEvidence {
   sessionAlias: string;
   photoLayerId: number;
+  backgroundBlobSha256: string;
   backgroundPixelSha256: string;
   adminDescriptionSha256: string;
   bootstrapContractSha256: string;
@@ -97,7 +104,12 @@ export class DurableCommandStore {
         CREATE TABLE IF NOT EXISTS commands (
           idempotency_key TEXT PRIMARY KEY,
           command_topic TEXT NOT NULL CHECK (
-            command_topic IN ('drawpile.document.provision', 'drawpile.route_layer.create')
+            command_topic IN (
+              'drawpile.document.provision',
+              'drawpile.route_layer.create',
+              'drawpile.topo_contribution.replay',
+              'drawpile.export.freeze'
+            )
           ),
           payload_sha256 TEXT NOT NULL CHECK (length(payload_sha256) = 64),
           identity_sha256 TEXT NOT NULL CHECK (length(identity_sha256) = 64),
@@ -122,6 +134,52 @@ export class DurableCommandStore {
           ON commands (drawing_document_id, drawpile_session_ulid)
           WHERE command_topic = 'drawpile.document.provision' AND state = 'COMPLETED';
       `);
+      const schema = database.prepare(
+        "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'commands'",
+      ).get() as { sql?: unknown } | undefined;
+      if (typeof schema?.sql !== "string" ||
+          !schema.sql.includes("drawpile.topo_contribution.replay")) {
+        database.exec(`
+          BEGIN IMMEDIATE;
+          DROP INDEX IF EXISTS commands_provision_evidence;
+          ALTER TABLE commands RENAME TO commands_before_contribution_replay;
+          CREATE TABLE commands (
+            idempotency_key TEXT PRIMARY KEY,
+            command_topic TEXT NOT NULL CHECK (
+              command_topic IN (
+                'drawpile.document.provision',
+                'drawpile.route_layer.create',
+                'drawpile.topo_contribution.replay',
+                'drawpile.export.freeze'
+              )
+            ),
+            payload_sha256 TEXT NOT NULL CHECK (length(payload_sha256) = 64),
+            identity_sha256 TEXT NOT NULL CHECK (length(identity_sha256) = 64),
+            identity_json TEXT NOT NULL,
+            state TEXT NOT NULL CHECK (state IN ('PENDING', 'COMPLETED')),
+            http_status INTEGER CHECK (http_status IN (200, 409)),
+            result_json TEXT,
+            result_sha256 TEXT CHECK (result_sha256 IS NULL OR length(result_sha256) = 64),
+            drawing_document_id TEXT NOT NULL,
+            drawpile_session_ulid TEXT,
+            created_at TEXT NOT NULL,
+            completed_at TEXT,
+            CHECK (
+              (state = 'PENDING' AND http_status IS NULL AND result_json IS NULL
+                AND result_sha256 IS NULL AND completed_at IS NULL)
+              OR
+              (state = 'COMPLETED' AND http_status IS NOT NULL AND result_json IS NOT NULL
+                AND result_sha256 IS NOT NULL AND completed_at IS NOT NULL)
+            )
+          ) STRICT, WITHOUT ROWID;
+          INSERT INTO commands SELECT * FROM commands_before_contribution_replay;
+          DROP TABLE commands_before_contribution_replay;
+          CREATE INDEX commands_provision_evidence
+            ON commands (drawing_document_id, drawpile_session_ulid)
+            WHERE command_topic = 'drawpile.document.provision' AND state = 'COMPLETED';
+          COMMIT;
+        `);
+      }
       return new DurableCommandStore(database, instanceLock);
     } catch (error) {
       database?.close();
@@ -132,6 +190,9 @@ export class DurableCommandStore {
   }
 
   recordOrLoad(identity: VerifiedCommandIdentity): StoredCommand {
+    if (Buffer.byteLength(identity.identityJson, "utf8") > 262_144) {
+      throw new Error("command identity exceeds durable receipt limit");
+    }
     const existing = this.#select(identity.request.idempotencyKey);
     if (existing) {
       this.#assertIdentity(existing, identity);
@@ -157,7 +218,7 @@ export class DurableCommandStore {
           identity.identitySha256,
           identity.identityJson,
           identity.request.drawingDocumentId,
-          identity.request.commandTopic === "drawpile.route_layer.create"
+          identity.request.commandTopic !== "drawpile.document.provision"
             ? identity.request.drawpileSessionUlid
             : null,
           new Date().toISOString(),
@@ -278,6 +339,7 @@ export class DurableCommandStore {
     return {
       sessionAlias: response.sessionAlias,
       photoLayerId: response.photoLayerId,
+      backgroundBlobSha256: response.backgroundBlobSha256,
       backgroundPixelSha256: response.backgroundPixelSha256,
       adminDescriptionSha256: response.adminDescriptionSha256,
       bootstrapContractSha256: response.bootstrapContractSha256,

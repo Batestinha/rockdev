@@ -4,6 +4,8 @@ import {
   CatalogProposalEnvelopeV1Schema,
   RockdevCatalogEvidenceRequestV1Schema,
   RockdevCatalogEvidenceResponseV1Schema,
+  SourceImageReceiptV1Schema,
+  SourceImageWriteRequestV1Schema,
   UuidSchema,
   type CatalogProposalEnvelopeV1,
   type CatalogRockdevPhotoSourceLocator,
@@ -50,6 +52,8 @@ interface TopoRow {
   export_artifact_sha256: string;
   export_byte_size: string;
   export_mime_type: string;
+  export_source_request: unknown;
+  export_source_receipt: unknown;
 }
 
 interface LineRow {
@@ -251,7 +255,9 @@ export class RockdevCatalogEvidenceService {
                artifact.object_key AS export_object_key,
                artifact.sha256 AS export_artifact_sha256,
                artifact.byte_size::text AS export_byte_size,
-               artifact.mime_type AS export_mime_type
+               artifact.mime_type AS export_mime_type,
+               publication.source_request AS export_source_request,
+               publication.source_receipt AS export_source_receipt
         FROM rockdev.promotion_snapshots AS snapshot
         JOIN rockdev.promotion_snapshot_exports AS snapshot_export
           ON snapshot_export.snapshot_id = snapshot.id
@@ -270,6 +276,8 @@ export class RockdevCatalogEvidenceService {
           ON snapshot_blob.snapshot_id = snapshot.id AND snapshot_blob.blob_id = blob.id
         JOIN rockdev.drawing_export_artifacts AS artifact
           ON artifact.bundle_id = bundle.id AND artifact.kind = 'PNG'
+        JOIN rockdev.drawpile_export_source_publications AS publication
+          ON publication.export_artifact_id = artifact.id
         WHERE snapshot.id = $1
           AND document.id = $2
           AND bundle.id = $3
@@ -340,6 +348,51 @@ export class RockdevCatalogEvidenceService {
       );
     }
     const mappingSha256 = lineMappingDigest(lines);
+    const sourceRequest = SourceImageWriteRequestV1Schema.safeParse(
+      source.export_source_request,
+    );
+    const sourceReceipt = SourceImageReceiptV1Schema.safeParse(
+      source.export_source_receipt,
+    );
+    if (!sourceRequest.success || !sourceReceipt.success) {
+      throw new RockdevCatalogEvidenceError(
+        "invalid_evidence",
+        `topo ${change.localRef} has no exact Drawpile source publication`,
+      );
+    }
+    const binding = sourceRequest.data.sourceBinding;
+    const receipt = sourceReceipt.data;
+    const { receiptSha256: _receiptSha256, ...receiptBody } = receipt;
+    if (
+      sourceRequest.data.authority !== "DRAWPILE_EXPORT_WRITE" ||
+      sourceRequest.data.requestId !== source.export_artifact_id ||
+      binding.kind !== "DRAWPILE_EXPORT" ||
+      (binding.kind === "DRAWPILE_EXPORT" && (
+        binding.drawingDocumentId !== source.drawing_document_id ||
+        binding.drawingExportBundleId !== source.drawing_export_bundle_id ||
+        binding.exportArtifactId !== source.export_artifact_id ||
+        binding.exportBundleSha256 !== source.export_bundle_sha256 ||
+        binding.exportManifestSha256 !== source.export_manifest_sha256 ||
+        binding.lineMappingSha256 !== mappingSha256
+      )) ||
+      sourceRequest.data.expectedSha256 !== source.export_artifact_sha256 ||
+      sourceRequest.data.expectedByteSize !==
+        safePositiveInteger(source.export_byte_size, "export byte size") ||
+      receipt.authority !== "DRAWPILE_EXPORT_WRITE" ||
+      receipt.requestId !== source.export_artifact_id ||
+      receipt.requestSha256 !== sha256(canonicalJson(sourceRequest.data)) ||
+      receipt.sourceBindingSha256 !== sha256(canonicalJson(binding)) ||
+      receipt.object.objectKey !== source.export_object_key ||
+      receipt.object.sha256 !== source.export_artifact_sha256 ||
+      receipt.object.byteSize !== sourceRequest.data.expectedByteSize ||
+      receipt.object.mimeType !== "image/png" ||
+      receipt.receiptSha256 !== sha256(canonicalJson(receiptBody))
+    ) {
+      throw new RockdevCatalogEvidenceError(
+        "invalid_evidence",
+        `topo ${change.localRef} Drawpile source publication conflicts with export evidence`,
+      );
+    }
     return {
       localRef: change.localRef,
       sourceSnapshotId: snapshotId,

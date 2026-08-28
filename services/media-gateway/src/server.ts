@@ -234,6 +234,15 @@ export async function createMediaGatewayServer(
       requireServiceAuthorization(request, config.serviceToken);
     },
   };
+  const readAuthorizationRouteOptions = {
+    bodyLimit: JSON_BODY_LIMIT,
+    onRequest: async (request: FastifyRequest) => {
+      requireAnyServiceAuthorization(request, [
+        config.serviceToken,
+        config.drawpileReadAuthorizationToken,
+      ]);
+    },
+  };
 
   await registerSourceImageRoutes({
     server,
@@ -491,38 +500,46 @@ export async function createMediaGatewayServer(
     return reply.send(finalizedResponse(finalized));
   });
 
-  server.post("/v1/photos/:photoId/read-authorizations", serviceRouteOptions, async (request, reply) => {
-    const path = z.object({ photoId: UuidSchema }).strict().parse(request.params);
-    const input = AuthorizeReadRequestSchema.parse(request.body);
-    if (path.photoId !== input.photoId) throw new GatewayHttpError(409, "photo_echo_mismatch");
-    const { metadata } = await readCapacity.run(() => store.readVerifiedObject(input.sha256));
-    if (metadata.objectKey !== input.objectKey) {
-      throw new GatewayHttpError(409, "object_echo_mismatch");
-    }
-    const expiresAt = new Date(now().getTime() + config.readAuthorizationSeconds * 1_000).toISOString();
-    const capabilityPayload = {
-      schemaVersion: 1 as const,
-      photoId: input.photoId,
-      objectKey: input.objectKey,
-      sha256: input.sha256,
-      expiresAt,
-    };
-    const url = new URL(`/v1/objects/${input.sha256}`, config.publicOrigin);
-    url.searchParams.set("photoId", input.photoId);
-    url.searchParams.set("expiresAt", expiresAt);
-    url.searchParams.set(
-      "cap",
-      capabilityMac(config.capabilityHmacKey, READ_CAPABILITY_DOMAIN, capabilityPayload),
-    );
-    return reply.send({
-      schemaVersion: 1,
-      photoId: input.photoId,
-      objectKey: input.objectKey,
-      sha256: input.sha256,
-      url: url.toString(),
-      expiresAt,
-    });
-  });
+  server.post(
+    "/v1/photos/:photoId/read-authorizations",
+    readAuthorizationRouteOptions,
+    async (request, reply) => {
+      const path = z.object({ photoId: UuidSchema }).strict().parse(request.params);
+      const input = AuthorizeReadRequestSchema.parse(request.body);
+      if (path.photoId !== input.photoId) {
+        throw new GatewayHttpError(409, "photo_echo_mismatch");
+      }
+      const { metadata } = await readCapacity.run(() => store.readVerifiedObject(input.sha256));
+      if (metadata.objectKey !== input.objectKey) {
+        throw new GatewayHttpError(409, "object_echo_mismatch");
+      }
+      const expiresAt = new Date(
+        now().getTime() + config.readAuthorizationSeconds * 1_000,
+      ).toISOString();
+      const capabilityPayload = {
+        schemaVersion: 1 as const,
+        photoId: input.photoId,
+        objectKey: input.objectKey,
+        sha256: input.sha256,
+        expiresAt,
+      };
+      const url = new URL(`/v1/objects/${input.sha256}`, config.publicOrigin);
+      url.searchParams.set("photoId", input.photoId);
+      url.searchParams.set("expiresAt", expiresAt);
+      url.searchParams.set(
+        "cap",
+        capabilityMac(config.capabilityHmacKey, READ_CAPABILITY_DOMAIN, capabilityPayload),
+      );
+      return reply.send({
+        schemaVersion: 1,
+        photoId: input.photoId,
+        objectKey: input.objectKey,
+        sha256: input.sha256,
+        url: url.toString(),
+        expiresAt,
+      });
+    },
+  );
 
   server.post("/v1/media-cleanup/:cleanupRequestId/purge", {
     bodyLimit: JSON_BODY_LIMIT,
@@ -620,6 +637,21 @@ function requireServiceAuthorization(request: FastifyRequest, serviceToken: stri
   ) {
     throw new GatewayHttpError(401, "service_authorization_required");
   }
+}
+
+function requireAnyServiceAuthorization(
+  request: FastifyRequest,
+  serviceTokens: readonly string[],
+): void {
+  const authorization = request.headers.authorization;
+  let accepted = false;
+  for (const serviceToken of serviceTokens) {
+    accepted = constantTimeTextEqual(
+      typeof authorization === "string" ? authorization : "",
+      `Bearer ${serviceToken}`,
+    ) || accepted;
+  }
+  if (!accepted) throw new GatewayHttpError(401, "service_authorization_required");
 }
 
 function requireRockdevOrigin(request: FastifyRequest, rockdevOrigin: string): void {

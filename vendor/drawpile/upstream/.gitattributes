@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.png -text
+*.jpg -text
+*.jpeg -text
+*.db -text
+*.diff text !eol
+*.reg text eol=crlf

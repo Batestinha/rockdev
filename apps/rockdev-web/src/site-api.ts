@@ -1,4 +1,5 @@
 import {
+  RockdevDetectionProvenanceResponseSchema,
   RockdevSiteListResponseSchema,
   RockdevSiteMutationResponseSchema,
   type RockdevSiteCreateRequest,
@@ -68,4 +69,14 @@ export async function transitionSite(
   });
   if (!response.ok) throw await responseError(response);
   return RockdevSiteMutationResponseSchema.parse(await response.json());
+}
+
+export async function loadDetectionProvenance(siteId: string, signal?: AbortSignal) {
+  const query = new URLSearchParams({ siteIds: siteId });
+  const response = await apiRequest(
+    `/v1/rockdev/detection-provenance?${query.toString()}`,
+    signal ? { signal } : undefined,
+  );
+  if (!response.ok) throw await responseError(response);
+  return RockdevDetectionProvenanceResponseSchema.parse(await response.json()).detections[0];
 }

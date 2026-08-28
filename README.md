@@ -27,7 +27,34 @@ docker compose --env-file .env -f ops/development/compose.yaml up --build
 ```
 
 The development Compose file is intentionally build-oriented and loopback-published. Platform and
-RockDB must be reachable at the explicitly configured development origins.
+RockDB must be reachable at the explicitly configured development origins. Enabling the `drawpile`
+profile builds its native, runtime, WASM, server, and browser targets from this checkout through
+Compose build contexts; the three toolchain services have zero runtime replicas. It accepts no
+pre-existing Drawpile server, native, or browser image. The reviewed browser intentionally keeps
+its production origin fixed, so local browser work must route `rockdevdraw.topomare.de` through the
+development ingress rather than weakening the Origin contract to `localhost`.
+
+## RockDev offline and mobile
+
+The installable product is named **RockDev**. The browser release is a PWA for Chromium, Gecko, and
+WebKit: its application shell is precached, assigned field state and protected media are encrypted
+at rest behind a device PIN, and edits are queued into immutable Mergin publication batches.
+Offline enablement is based on tested browser capabilities rather than a user-agent allowlist.
+Safari 17/iOS 17 or newer is required for WebKit offline use, and private browsing remains
+unsupported because it cannot guarantee durable protected storage. RockDev has no native mobile
+wrapper, app-store package, or signing identity.
+
+The primary map is MapLibre inside RockDev. A versioned, rights-reviewed catalog selects satellite
+imagery first inside its coverage, retains the immutable Portugal PMTiles vector fallback, and can
+add Arrábida LiDAR slope, contours, Terrarium elevation, 3D terrain, point elevation, and profile
+tools. Users save bounded multi-source PMTiles regions (at most 20,000 tiles and 1 GiB per pack) and
+the encrypted v2 offline workspace retains the exact catalog/source versions. See the
+[geospatial build boundary](ops/geospatial/README.md). The reviewed DGT integration uses the public
+OrtoSat2023 WMS as an online-only satellite basemap and builds offline/analysis terrain products
+from authenticated CC-BY 4.0 DGT LiDAR acquisitions. Mergin remains the sequential offline sync
+and provenance engine, not a competing user-facing map. Drawpile opens inside RockDev for
+collaborative topo authoring while its native command and export boundaries remain independently
+authenticated.
 
 ## Production
 
@@ -36,23 +63,112 @@ Production is image-only:
 ```sh
 docker compose --env-file /run/rockdev/release.env \
   -f ops/production/compose.yaml pull
-docker compose --env-file /run/rockdev/release.env \
-  -f ops/production/compose.yaml up -d
+npm run production:validate -- release --env /run/rockdev/release.env
 ```
 
-Every `ROCKDEV_*_IMAGE` must be digest-pinned. Secrets are external Compose secrets. Database role
+Keep the public Mergin and Drawpile routes closed while roles are bootstrapped, append-only
+migrations are applied, Mergin is initialized, identities/projects are provisioned, and the
+automated release checks run. Open each route after its focused readiness and closed-ingress smoke
+pass; no manually assembled acceptance manifest or historical image inventory is a prerequisite.
+
+Every `ROCKDEV_*_IMAGE` must be digest-pinned. Secrets are mode-0600 host files under the absolute,
+root-owned mode-0700 `ROCKDEV_PRODUCTION_SECRET_ROOT`; ownership matches each container UID, with
+byte-identical copies only where one logical credential crosses UID boundaries. Database role
 bootstrap, migrations, and Mergin provisioning are explicit `operator` profile containers; running
 the TypeScript provisioning scripts directly on a production host is unsupported.
 
-## Source milestone release blockers
+Platform is the sole public gateway. Rockdev publishes only four fixed host-loopback boundaries:
+web `3330`, protected media `3331`, Mergin `3332`, and Drawpile web `3333`. They map to
+`rockdev.topomare.de`, `rockdevphotos.topomare.de`, `rockdevmap.topomare.de`, and
+`rockdevdraw.topomare.de`; no Platform container joins a Rockdev network.
 
-This extraction is not yet a deployable release:
+Start from [the reviewed release environment template](ops/production/release.env.example). The
+dependency-free deployment validator rejects missing or mutable runtime images, Drawpile handoff
+drift, credential-wiring drift, exposed private services, missing hardening, missing durable state,
+and network-authority drift. It does not inspect repository history, prose, old build artifacts, or
+manual evidence. The release build commands separately validate only their actual build inputs,
+including the vendored Drawpile source used to compile the server and browser.
+The API derives the client-credentials endpoint by appending
+`/protocol/openid-connect/token` to the canonical issuer and requires its production database URL
+to be exactly `rockdev_api@database:5432/rockdev` with no query or fragment.
 
-- the development `mergin` and `drawpile` profiles describe retained Rockdev workers but do not yet
-  provide a self-contained Mergin CE server or Drawpile server/command-agent topology; the
-  production vendor-image commands and network/TLS assumptions likewise require a deployment
-  acceptance pass; and
-- no retained export producer currently writes a verified Drawpile PNG to the source-image CAS
-  using the immutable `drawing_export_artifacts.id` as its source-write request ID and persists the
-  matching receipt. The RockDB source provider deliberately returns a conflict until that exact
-  binding exists.
+The Drawpile handoff is exactly `https://rockdevdraw.topomare.de/drawpile-auth/`; the browser page
+posts to the Rockdev signer at `/api/v1/drawpile/auth`. The API uses the media gateway service
+credential for upload/finalization control, while the Drawpile worker has a separate credential
+accepted only by the protected-photo read-authorization route. Export writes retain their distinct
+authority.
+
+Release-built Rockdev and Drawpile images use the `ghcr.io/batestinha` namespace. Drawpile server,
+browser, native command companion, and replay tools are built from the vendored official 2.3.0 tree
+plus Rockdev-owned integration code bound to the same immutable current-source snapshot.
+
+First copy [the Drawpile toolchain input template](ops/production/drawpile-toolchain-build.env.example)
+and bind it to the current base commit and exact tracked-and-untracked worktree tree. Build and then publish its strict
+`toolchain-inventory.json`:
+
+```sh
+npm run build:drawpile-toolchains -- \
+  --env /absolute/toolchain-build.env \
+  --output /absolute/toolchain-dir
+npm run publish:production-release -- \
+  --inventory /absolute/toolchain-dir/toolchain-inventory.json \
+  --receipts /absolute/new-toolchain-receipts-dir
+```
+
+This assembles the native, WASM, and runtime toolchains from digest-pinned public Node and official
+Emscripten bases, the inventoried official Drawpile source, and checksum-verified upstream dependency
+recipes. No historical Drawpile image or artifact is accepted or needed.
+
+Copy the generated `drawpile-toolchains.env` into
+[the release-build input template](ops/production/release-build.env.example), bind it to the same
+immutable current-source snapshot, and run:
+
+```sh
+npm run build:production-release -- \
+  --env /absolute/release-build.env \
+  --toolchain-inventory /absolute/toolchain-dir/toolchain-inventory.json \
+  --output /absolute/release-dir
+```
+
+The build emits Rockdev and Drawpile OCI archives with maximal provenance and SBOMs, derives every
+output digest, records the exact toolchain-inventory hash, and writes `runtime-images.env` plus
+`runtime-integrity.env`. The latter binds the verifier JS, both native replay tools, and the exact
+protocol identity; neither file contains predicted output values. The Drawpile server, native, and
+browser compilation steps run with Docker build networking disabled, using only the dependencies
+captured in those newly assembled toolchains.
+Copy both fragments into the production release environment. The matching publication command
+refuses an existing release tag and writes one owner-private receipt per immutable image.
+
+```sh
+npm run publish:production-release -- \
+  --inventory /absolute/release-dir/inventory.json \
+  --receipts /absolute/new-release-receipts-dir
+```
+
+## Release completion
+
+The official Drawpile 2.3.0 source is tracked under `vendor/drawpile/upstream` with a complete
+SHA-256 inventory. Release validation requires only that official tree and the digest-bound
+Rockdev integration patch; it does not require a separately supplied Drawpile archive, source
+image, or prior build artifact.
+
+Repository completion is determined by reproducible automated gates: strict build/typecheck/tests,
+migration verification, production-policy validation, disposable Mergin integration, Drawpile
+replay/export verification, and coordinated-epoch restore validation. Manual browser, device,
+reviewer, receipt-count, and native-resolution comparison ceremonies are operational confidence
+activities and do not change repository completion or disable core workers.
+
+Publishing and deployment still require real immutable image digests and operator authorization;
+the repository neither predicts those output digests nor treats their absence as a source defect.
+
+The native companion freezes one durable recording cut and returns its hidden filename, byte
+length, SHA-256, policy binding, full history interval, and seal timestamp. The export worker opens
+only that retained sealed file, validates replay and exact line mappings,
+stores seven content-addressed artifacts, signs the bundle, and retries the existing
+`PUT /internal/v1/drawpile-export-source/:exportArtifactId` boundary. It receives neither media-
+control nor RockDB credentials, and Catalog evidence stays unusable until the immutable source
+receipt is bound.
+
+The production operator image also provides `npm run check:production-readiness` (wired as the
+`release-readiness` Compose job) to prove exact migration/role state and drained Mergin source and
+Drawpile publication ledgers before ingress is opened.

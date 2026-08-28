@@ -3,16 +3,24 @@ import {
   DrawpileCommandAgentRejectionSchema,
   DrawpileDocumentProvisionAgentRequestSchema,
   DrawpileDocumentProvisionAgentResponseSchema,
+  DrawpileExportFreezeAgentRequestSchema,
+  DrawpileExportFreezeAgentResponseSchema,
   DrawpileRouteLayerAgentRequestSchema,
   DrawpileRouteLayerAgentResponseSchema,
+  DrawpileTopoContributionAgentRequestSchema,
+  DrawpileTopoContributionAgentResponseSchema,
   IsoDateTimeSchema,
   Sha256Schema,
   UuidSchema,
   type DrawpileCommandAgentRejectionCode,
   type DrawpileDocumentProvisionAgentRequest,
   type DrawpileDocumentProvisionAgentResponse,
+  type DrawpileExportFreezeAgentRequest,
+  type DrawpileExportFreezeAgentResponse,
   type DrawpileRouteLayerAgentRequest,
   type DrawpileRouteLayerAgentResponse,
+  type DrawpileTopoContributionAgentRequest,
+  type DrawpileTopoContributionAgentResponse,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
 
@@ -75,6 +83,17 @@ const ProtectedMediaReadAuthorizationSchema = z
   })
   .strict();
 
+const RecordingReadAuthorizationSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    contributionId: UuidSchema,
+    sha256: Sha256Schema,
+    byteSize: z.number().int().min(1).max(33_554_432),
+    url: z.string().url().max(4_096),
+    expiresAt: IsoDateTimeSchema,
+  })
+  .strict();
+
 export interface ProtectedMediaReadAuthorization {
   photoId: string;
   objectKey: string;
@@ -99,6 +118,28 @@ export interface DrawpileCommandAgent {
   createRouteLayer(
     request: DrawpileRouteLayerAgentRequest,
   ): Promise<DrawpileRouteLayerAgentResponse>;
+  replayTopoContribution(
+    request: DrawpileTopoContributionAgentRequest,
+  ): Promise<DrawpileTopoContributionAgentResponse>;
+  freezeExport(
+    request: DrawpileExportFreezeAgentRequest,
+  ): Promise<DrawpileExportFreezeAgentResponse>;
+}
+
+export interface RecordingReadAuthorization {
+  contributionId: string;
+  sha256: string;
+  byteSize: number;
+  url: string;
+  expiresAt: string;
+}
+
+export interface RecordingReadAuthorizer {
+  authorizeRead(input: {
+    contributionId: string;
+    sha256: string;
+    byteSize: number;
+  }): Promise<RecordingReadAuthorization>;
 }
 
 export class DrawpileCommandAgentUnavailableError extends Error {
@@ -122,6 +163,12 @@ export class DrawpileCommandAgentRejectedError extends Error {
 export class ProtectedMediaReadAuthorizerUnavailableError extends Error {
   constructor() {
     super("Protected-media read authorizer is unavailable");
+  }
+}
+
+export class RecordingReadAuthorizerUnavailableError extends Error {
+  constructor() {
+    super("Drawpile recording read authorizer is unavailable");
   }
 }
 
@@ -220,8 +267,62 @@ export class HttpDrawpileCommandAgent implements DrawpileCommandAgent {
     }
   }
 
+  async replayTopoContribution(
+    input: DrawpileTopoContributionAgentRequest,
+  ): Promise<DrawpileTopoContributionAgentResponse> {
+    const request = DrawpileTopoContributionAgentRequestSchema.parse(input);
+    const result = await this.execute(request);
+    try {
+      const response = DrawpileTopoContributionAgentResponseSchema.parse(result);
+      if (
+        response.idempotencyKey !== request.idempotencyKey ||
+        response.payloadSha256 !== request.payloadSha256 ||
+        response.contributionId !== request.contributionId ||
+        response.drawingDocumentId !== request.drawingDocumentId ||
+        response.drawpileSessionUlid !== request.drawpileSessionUlid ||
+        response.lineId !== request.lineId ||
+        response.actorUserId !== request.actorUserId ||
+        response.recordingSha256 !== request.recordingSha256 ||
+        response.layerName !== request.layerName
+      ) {
+        throw new Error("immutable response echo mismatch");
+      }
+      return response;
+    } catch (error) {
+      if (error instanceof DrawpileCommandAgentRejectedError) throw error;
+      throw new DrawpileCommandAgentContractError();
+    }
+  }
+
+  async freezeExport(
+    input: DrawpileExportFreezeAgentRequest,
+  ): Promise<DrawpileExportFreezeAgentResponse> {
+    const request = DrawpileExportFreezeAgentRequestSchema.parse(input);
+    const result = await this.execute(request);
+    try {
+      const response = DrawpileExportFreezeAgentResponseSchema.parse(result);
+      if (
+        response.idempotencyKey !== request.idempotencyKey ||
+        response.payloadSha256 !== request.payloadSha256 ||
+        response.drawingDocumentId !== request.drawingDocumentId ||
+        response.exportJobId !== request.exportJobId ||
+        response.drawpileSessionUlid !== request.drawpileSessionUlid
+      ) {
+        throw new Error("immutable response echo mismatch");
+      }
+      return response;
+    } catch (error) {
+      if (error instanceof DrawpileCommandAgentRejectedError) throw error;
+      throw new DrawpileCommandAgentContractError();
+    }
+  }
+
   private async execute(
-    request: DrawpileDocumentProvisionAgentRequest | DrawpileRouteLayerAgentRequest,
+    request:
+      | DrawpileDocumentProvisionAgentRequest
+      | DrawpileRouteLayerAgentRequest
+      | DrawpileTopoContributionAgentRequest
+      | DrawpileExportFreezeAgentRequest,
   ): Promise<unknown> {
     let response: Response;
     try {
@@ -351,6 +452,92 @@ export class HttpProtectedMediaReadAuthorizer implements ProtectedMediaReadAutho
       throw new ProtectedMediaReadAuthorizerUnavailableError();
     }
   }
+}
+
+export class HttpRecordingReadAuthorizer implements RecordingReadAuthorizer {
+  readonly #origin: string;
+  readonly #readOrigin: string;
+  readonly #authorization: string;
+
+  constructor(
+    origin: string,
+    readOrigin: string,
+    serviceToken: string,
+    private readonly timeoutMs: number,
+    private readonly fetchImplementation: typeof fetch = fetch,
+  ) {
+    this.#origin = CanonicalHttpsOriginSchema.parse(origin);
+    this.#readOrigin = CanonicalHttpsOriginSchema.parse(readOrigin);
+    this.#authorization = `Bearer ${ServiceTokenSchema.parse(serviceToken)}`;
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 250 || timeoutMs > 60_000) {
+      throw new Error("recording-provider timeout must be 250 to 60000 milliseconds");
+    }
+  }
+
+  async authorizeRead(input: {
+    contributionId: string;
+    sha256: string;
+    byteSize: number;
+  }): Promise<RecordingReadAuthorization> {
+    const exactInput = z.object({
+      contributionId: UuidSchema,
+      sha256: Sha256Schema,
+      byteSize: z.number().int().min(1).max(33_554_432),
+    }).strict().parse(input);
+    let response: Response;
+    try {
+      response = await this.fetchImplementation(
+        `${this.#origin}/v1/contributions/${encodeURIComponent(exactInput.contributionId)}` +
+          "/read-authorizations",
+        {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            authorization: this.#authorization,
+            "content-type": "application/json",
+            accept: "application/json",
+          },
+          body: JSON.stringify({ schemaVersion: 1, ...exactInput }),
+          signal: AbortSignal.timeout(this.timeoutMs),
+        },
+      );
+    } catch {
+      throw new RecordingReadAuthorizerUnavailableError();
+    }
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new RecordingReadAuthorizerUnavailableError();
+    }
+    try {
+      const authorized = RecordingReadAuthorizationSchema.parse(await readBoundedJson(response));
+      if (
+        authorized.contributionId !== exactInput.contributionId ||
+        authorized.sha256 !== exactInput.sha256 ||
+        authorized.byteSize !== exactInput.byteSize ||
+        !isExactRecordingReadUrl(authorized, this.#readOrigin)
+      ) {
+        throw new Error("recording authorization identity differs");
+      }
+      return authorized;
+    } catch {
+      throw new RecordingReadAuthorizerUnavailableError();
+    }
+  }
+}
+
+function isExactRecordingReadUrl(
+  authorization: RecordingReadAuthorization,
+  readOrigin: string,
+): boolean {
+  const supplied = new URL(authorization.url);
+  const capability = supplied.searchParams.get("cap");
+  if (!capability || !/^[A-Za-z0-9_-]{43}$/u.test(capability)) return false;
+  const expected = new URL(`/v1/recordings/${authorization.sha256}`, readOrigin);
+  expected.searchParams.set("contributionId", authorization.contributionId);
+  expected.searchParams.set("byteSize", String(authorization.byteSize));
+  expected.searchParams.set("expiresAt", authorization.expiresAt);
+  expected.searchParams.set("cap", capability);
+  return supplied.toString() === authorization.url && expected.toString() === authorization.url;
 }
 
 function isExactProtectedMediaReadUrl(

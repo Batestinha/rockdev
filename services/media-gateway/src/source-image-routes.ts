@@ -157,6 +157,30 @@ export async function registerSourceImageRoutes(options: SourceImageRouteOptions
     writeCapacity,
     now,
   );
+  server.post("/v1/source-images/drawpile-export/:requestId/reconcile", {
+    onRequest: async (request) => {
+      requireToken(request, config.drawpileExportWriteToken);
+    },
+  }, async (request, reply) => {
+    const path = SourceRequestPathSchema.parse(request.params);
+    const sourceRequest = parseSourceRequestHeader(request);
+    if (
+      sourceRequest.authority !== "DRAWPILE_EXPORT_WRITE" ||
+      sourceRequest.requestId !== path.requestId
+    ) {
+      throw new GatewayHttpError(409, "source_request_echo_mismatch");
+    }
+    const receipt = await writeCapacity.run(() =>
+      store.reconcileDrawpileRequest(
+        sourceRequest,
+        (bytes) => decodeImageEvidence(bytes, config.maxPixels),
+        now,
+      )
+    );
+    if (!receipt) throw new GatewayHttpError(404, "source_receipt_not_found");
+    await verifyStoredReceipt(store, sourceRequest, receipt, config.maxPixels);
+    return reply.send(receipt);
+  });
 
 }
 

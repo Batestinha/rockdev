@@ -92,7 +92,7 @@ describe("Drawpile command-agent HTTPS boundary", () => {
             ...base.headers,
             "idempotency-key": fixture.request.idempotencyKey,
           },
-          payload: { padding: "x".repeat(70_000) },
+          payload: { padding: "x".repeat(270_000) },
         })
       ).statusCode,
     ).toBe(413);

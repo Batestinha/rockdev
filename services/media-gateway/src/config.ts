@@ -29,6 +29,7 @@ const EnvironmentSchema = z
     ROCKDEV_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: z.string().min(1),
     ROCKDEV_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE: z.string().min(1),
     ROCKDEV_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: z.string().min(1),
+    ROCKDEV_MEDIA_GATEWAY_DRAWPILE_READ_AUTHORIZATION_TOKEN_FILE: z.string().min(1),
     ROCKDEV_MEDIA_GATEWAY_ROCKDB_SOURCE_TOKEN_FILE: z.string().min(1),
     ROCKDEV_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE: z.string().min(1),
     ROCKDEV_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: Sha256Schema,
@@ -54,6 +55,7 @@ export interface MediaGatewayConfig {
   merginImportToken: string;
   merginProtectedPromotionToken: string;
   drawpileExportWriteToken: string;
+  drawpileReadAuthorizationToken: string;
   rockdbSourceToken: string;
   capabilityHmacKey: Buffer;
   pixelDecoderSha256: string;
@@ -105,12 +107,13 @@ export async function loadMediaGatewayConfig(environment: NodeJS.ProcessEnv = pr
     throw new Error("media gateway and Rockdev must use distinct hostnames");
   }
 
-  const [serviceTokenText, retentionServiceTokenText, merginImportTokenText, merginProtectedPromotionTokenText, drawpileExportWriteTokenText, rockdbSourceTokenText, hmacKeyText] = await Promise.all([
+  const [serviceTokenText, retentionServiceTokenText, merginImportTokenText, merginProtectedPromotionTokenText, drawpileExportWriteTokenText, drawpileReadAuthorizationTokenText, rockdbSourceTokenText, hmacKeyText] = await Promise.all([
     readPrivateFile(parsed.ROCKDEV_MEDIA_GATEWAY_SERVICE_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.ROCKDEV_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.ROCKDEV_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.ROCKDEV_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.ROCKDEV_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE, 1_024),
+    readPrivateFile(parsed.ROCKDEV_MEDIA_GATEWAY_DRAWPILE_READ_AUTHORIZATION_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.ROCKDEV_MEDIA_GATEWAY_ROCKDB_SOURCE_TOKEN_FILE, 1_024),
     readPrivateFile(parsed.ROCKDEV_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE, 1_024),
   ]);
@@ -119,8 +122,19 @@ export async function loadMediaGatewayConfig(environment: NodeJS.ProcessEnv = pr
   const merginImportToken = ServiceTokenSchema.parse(merginImportTokenText);
   const merginProtectedPromotionToken = ServiceTokenSchema.parse(merginProtectedPromotionTokenText);
   const drawpileExportWriteToken = ServiceTokenSchema.parse(drawpileExportWriteTokenText);
+  const drawpileReadAuthorizationToken = ServiceTokenSchema.parse(
+    drawpileReadAuthorizationTokenText,
+  );
   const rockdbSourceToken = ServiceTokenSchema.parse(rockdbSourceTokenText);
-  if (new Set([serviceToken, retentionServiceToken, merginImportToken, merginProtectedPromotionToken, drawpileExportWriteToken, rockdbSourceToken]).size !== 6) {
+  if (new Set([
+    serviceToken,
+    retentionServiceToken,
+    merginImportToken,
+    merginProtectedPromotionToken,
+    drawpileExportWriteToken,
+    drawpileReadAuthorizationToken,
+    rockdbSourceToken,
+  ]).size !== 7) {
     throw new Error("media gateway authorities require distinct service tokens");
   }
   if (!/^[A-Za-z0-9+/]+={0,2}$/u.test(hmacKeyText)) throw new Error("media gateway capability key must be canonical base64");
@@ -145,6 +159,7 @@ export async function loadMediaGatewayConfig(environment: NodeJS.ProcessEnv = pr
     merginImportToken,
     merginProtectedPromotionToken,
     drawpileExportWriteToken,
+    drawpileReadAuthorizationToken,
     rockdbSourceToken,
     capabilityHmacKey,
     pixelDecoderSha256: decoderDigest,

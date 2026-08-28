@@ -11,6 +11,8 @@ import { createMediaGatewayServer } from "../src/server.js";
 
 const temporaryDirectories: string[] = [];
 const serviceToken = "service-token-that-is-at-least-thirty-two-bytes";
+const drawpileReadAuthorizationToken =
+  "drawpile-read-token-that-is-at-least-thirty-two-bytes";
 const uploadId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
 const photoId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2b";
 const now = new Date("2026-08-17T18:00:00.000Z");
@@ -38,6 +40,7 @@ async function fixture() {
     merginProtectedPromotionToken:
       "mergin-promotion-token-that-is-at-least-thirty-two-bytes",
     drawpileExportWriteToken: "drawpile-export-token-that-is-at-least-thirty-two-bytes",
+    drawpileReadAuthorizationToken,
     rockdbSourceToken: "rockdb-source-token-that-is-at-least-thirty-two-bytes",
     capabilityHmacKey: Buffer.alloc(32, 7),
     pixelDecoderSha256: pixelDecoderSha256(),
@@ -156,6 +159,23 @@ describe("protected media gateway", () => {
       },
     });
     expect(readAuthorization.statusCode).toBe(200);
+    expect((await server.inject({
+      method: "POST",
+      url: `/v1/photos/${photoId}/read-authorizations`,
+      headers: { authorization: `Bearer ${drawpileReadAuthorizationToken}` },
+      payload: {
+        schemaVersion: 1,
+        photoId,
+        objectKey: `sha256/${sha256.slice(0, 2)}/${sha256}`,
+        sha256,
+      },
+    })).statusCode).toBe(200);
+    expect((await server.inject({
+      method: "POST",
+      url: "/v1/upload-authorizations",
+      headers: { authorization: `Bearer ${drawpileReadAuthorizationToken}` },
+      payload: {},
+    })).statusCode).toBe(401);
     const readUrl = new URL(readAuthorization.json<{ url: string }>().url);
     const read = await server.inject({ url: `${readUrl.pathname}${readUrl.search}` });
     expect(read.statusCode).toBe(200);

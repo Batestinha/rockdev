@@ -21,10 +21,9 @@ export function configuredMerginProjectUrl(value: unknown): string | undefined {
   return url.href;
 }
 
-export interface RockdevMapTileConfig {
-  urlTemplate: string;
-  attribution: string;
-}
+export type RockdevMapTileConfig =
+  | { kind: "RASTER"; urlTemplate: string; attribution: string }
+  | { kind: "PMTILES"; pmtilesUrl: string; sourceVersion: string; attribution: string };
 
 export function configuredDrawpileClientUrl(value: unknown): string | undefined {
   if (value === undefined || value === "") return undefined;
@@ -100,7 +99,47 @@ export function configuredCatalogReviewUrl(
 export function configuredRockdevMapTiles(
   urlTemplateValue: unknown,
   attributionValue: unknown,
+  pmtilesUrlValue?: unknown,
+  sourceVersionValue?: unknown,
 ): RockdevMapTileConfig | undefined {
+  const pmtilesMissing = pmtilesUrlValue === undefined || pmtilesUrlValue === "";
+  const sourceVersionMissing = sourceVersionValue === undefined || sourceVersionValue === "";
+  if (pmtilesMissing !== sourceVersionMissing) {
+    throw new Error("The PMTiles URL and source version must be configured together.");
+  }
+  if (!pmtilesMissing) {
+    if (typeof pmtilesUrlValue !== "string" || typeof sourceVersionValue !== "string") {
+      throw new Error("The PMTiles URL and source version must be strings.");
+    }
+    let pmtilesUrl: URL;
+    try {
+      pmtilesUrl = new URL(pmtilesUrlValue);
+    } catch {
+      throw new Error("The PMTiles URL must be an absolute HTTPS URL.");
+    }
+    if (
+      pmtilesUrl.protocol !== "https:" ||
+      pmtilesUrl.username !== "" ||
+      pmtilesUrl.password !== "" ||
+      pmtilesUrl.search !== "" ||
+      pmtilesUrl.hash !== "" ||
+      !pmtilesUrl.pathname.endsWith(".pmtiles")
+    ) {
+      throw new Error("The PMTiles URL must be credential-free HTTPS ending in .pmtiles.");
+    }
+    if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/u.test(sourceVersionValue)) {
+      throw new Error("The PMTiles source version is invalid.");
+    }
+    if (typeof attributionValue !== "string" || attributionValue.trim() === "") {
+      throw new Error("PMTiles attribution is required.");
+    }
+    return {
+      kind: "PMTILES",
+      pmtilesUrl: pmtilesUrl.href,
+      sourceVersion: sourceVersionValue,
+      attribution: validateAttribution(attributionValue),
+    };
+  }
   const urlMissing = urlTemplateValue === undefined || urlTemplateValue === "";
   const attributionMissing = attributionValue === undefined || attributionValue === "";
   if (urlMissing && attributionMissing) {
@@ -139,9 +178,17 @@ export function configuredRockdevMapTiles(
       "The map tile URL template must use HTTPS without credentials, query, or fragment.",
     );
   }
-  const attribution = attributionValue.trim();
+  return {
+    kind: "RASTER",
+    urlTemplate: urlTemplateValue,
+    attribution: validateAttribution(attributionValue),
+  };
+}
+
+function validateAttribution(value: string): string {
+  const attribution = value.trim();
   if (attribution.length > 240 || /[\u0000-\u001f\u007f]/u.test(attribution)) {
     throw new Error("The map tile attribution must be plain text up to 240 characters.");
   }
-  return { urlTemplate: urlTemplateValue, attribution };
+  return attribution;
 }

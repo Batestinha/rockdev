@@ -1,0 +1,415 @@
+#!/usr/bin/env node
+
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { mkdir, open, readFile, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  validateDigestPinnedImage,
+  validateDrawpileUpstreamSource,
+  validateToolchainBuildEnvironment,
+} from "./release-build-contract.mjs";
+import { worktreeSourceIdentity } from "./lib/worktree-source-identity.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const EXPECTED_ARTIFACTS = Object.freeze([
+  ["api", "ROCKDEV_API_IMAGE", "ghcr.io/batestinha/rockdev-api"],
+  ["recording-provider", "ROCKDEV_RECORDING_PROVIDER_IMAGE", "ghcr.io/batestinha/rockdev-recording-provider"],
+  ["rockdev-web", "ROCKDEV_WEB_IMAGE", "ghcr.io/batestinha/rockdev-web"],
+  ["media-gateway", "ROCKDEV_MEDIA_GATEWAY_IMAGE", "ghcr.io/batestinha/rockdev-media-gateway"],
+  ["media-retention-worker", "ROCKDEV_MEDIA_RETENTION_IMAGE", "ghcr.io/batestinha/rockdev-media-retention"],
+  ["operator", "ROCKDEV_OPERATOR_IMAGE", "ghcr.io/batestinha/rockdev-operator"],
+  ["mergin-server", "ROCKDEV_MERGIN_SERVER_IMAGE", "ghcr.io/batestinha/rockdev-mergin-server"],
+  ["mergin-web", "ROCKDEV_MERGIN_WEB_IMAGE", "ghcr.io/batestinha/rockdev-mergin-web"],
+  ["mergin-intake-worker", "ROCKDEV_MERGIN_INTAKE_IMAGE", "ghcr.io/batestinha/rockdev-mergin-intake"],
+  ["mergin-offline-publisher", "ROCKDEV_MERGIN_OFFLINE_PUBLISHER_IMAGE", "ghcr.io/batestinha/rockdev-mergin-offline-publisher"],
+  ["mergin-attachment-worker", "ROCKDEV_MERGIN_ATTACHMENT_IMAGE", "ghcr.io/batestinha/rockdev-mergin-attachment"],
+  ["drawpile-command-agent", "ROCKDEV_DRAWPILE_COMMAND_AGENT_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-command-agent"],
+  ["drawpile-outbox-worker", "ROCKDEV_DRAWPILE_WORKER_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-worker"],
+  ["drawpile-export-worker", "ROCKDEV_DRAWPILE_EXPORT_WORKER_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-export-worker"],
+  ["drawpile-native", "ROCKDEV_DRAWPILE_NATIVE_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-native"],
+  ["drawpile-server", "ROCKDEV_DRAWPILE_SERVER_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-server"],
+  ["drawpile-web", "ROCKDEV_DRAWPILE_WEB_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-web"],
+]);
+const EXPECTED_TOOLCHAIN_ARTIFACTS = Object.freeze([
+  [
+    "drawpile-build-toolchain",
+    "ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE",
+    "ghcr.io/batestinha/rockdev-drawpile-build-toolchain",
+  ],
+  [
+    "drawpile-wasm-toolchain",
+    "ROCKDEV_DRAWPILE_WASM_TOOLCHAIN_IMAGE",
+    "ghcr.io/batestinha/rockdev-drawpile-wasm-toolchain",
+  ],
+  [
+    "drawpile-runtime",
+    "ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE",
+    "ghcr.io/batestinha/rockdev-drawpile-runtime",
+  ],
+]);
+const EXPECTED_RELEASE_BUILD_IMAGES = Object.freeze([
+  ["ROCKDEV_NODE_IMAGE", "node"],
+  ["ROCKDEV_NGINX_IMAGE", "nginx"],
+  ["ROCKDEV_MERGIN_BACKEND_IMAGE", "lutraconsulting/merginmaps-backend"],
+  ["ROCKDEV_MERGIN_FRONTEND_IMAGE", "lutraconsulting/merginmaps-frontend"],
+  ["ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-build-toolchain"],
+  ["ROCKDEV_DRAWPILE_WASM_TOOLCHAIN_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-wasm-toolchain"],
+  ["ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-runtime"],
+]);
+
+function fail(message) {
+  throw new Error(`production release publication failed: ${message}`);
+}
+
+function run(command, args, { allowFailure = false } = {}) {
+  const result = spawnSync(command, args, {
+    cwd: ROOT,
+    encoding: "utf8",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (!allowFailure && (result.error || result.status !== 0)) {
+    fail(`${command} failed${result.stderr ? `: ${result.stderr.trim()}` : ""}`);
+  }
+  return result;
+}
+
+function argumentsFromProcess() {
+  const args = process.argv.slice(2);
+  if (args.length !== 4 || args[0] !== "--inventory" || args[2] !== "--receipts") {
+    fail("usage: publish-production-release.mjs --inventory /absolute/inventory.json --receipts /absolute/new-directory");
+  }
+  if (!isAbsolute(args[1]) || !isAbsolute(args[3])) fail("paths must be absolute");
+  return { inventoryPath: resolve(args[1]), receiptRoot: resolve(args[3]) };
+}
+
+async function stableJson(path) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const before = await handle.stat();
+    if (!before.isFile() || before.size < 2 || before.size > 8 * 1024 * 1024 ||
+        (before.mode & 0o077) !== 0) {
+      fail("inventory is not one bounded owner-private file");
+    }
+    const bytes = await handle.readFile();
+    const after = await handle.stat();
+    if (before.dev !== after.dev || before.ino !== after.ino ||
+        before.size !== after.size || before.mtimeMs !== after.mtimeMs) {
+      fail("inventory changed while it was read");
+    }
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+async function stableArchiveSha256(path, expectedSize) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const before = await handle.stat();
+    if (
+      !before.isFile() || before.size !== expectedSize || before.size < 1 ||
+      before.size > 16 * 1024 * 1024 * 1024
+    ) {
+      fail("OCI archive size differs from its inventory");
+    }
+    const digest = createHash("sha256");
+    for await (const chunk of handle.createReadStream({ autoClose: false })) digest.update(chunk);
+    const after = await handle.stat();
+    if (
+      before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size ||
+      before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs
+    ) {
+      fail("OCI archive changed while it was read");
+    }
+    return digest.digest("hex");
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+async function readStableHashedJson(path, expectedSize, expectedSha256, label) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const before = await handle.stat();
+    if (!before.isFile() || before.size !== expectedSize || before.size < 2 ||
+        before.size > 65_536) {
+      fail(`${label} size differs from its inventory`);
+    }
+    const bytes = await handle.readFile();
+    const after = await handle.stat();
+    if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size ||
+        before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) {
+      fail(`${label} changed while it was read`);
+    }
+    if (createHash("sha256").update(bytes).digest("hex") !== expectedSha256) {
+      fail(`${label} digest differs from its inventory`);
+    }
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+async function validateReleaseRuntimeIntegrity(inventory, inventoryPath) {
+  const integrity = inventory.runtimeIntegrity;
+  const expectedFiles = [
+    ["native-verifier-cli", "native-verifier-cli.js"],
+    ["dprectool", "dprectool"],
+    ["drawpile-cmd", "drawpile-cmd"],
+  ];
+  if (integrity?.schemaVersion !== "rockdev.drawpile-export-runtime-integrity.v1" ||
+      integrity.manifestPath !==
+        "drawpile-export-runtime-integrity/runtime-integrity-v1.json" ||
+      integrity.protocolPath !==
+        "drawpile-export-runtime-integrity/export-protocol-v1.json" ||
+      !Number.isSafeInteger(integrity.manifestSizeBytes) ||
+      !Number.isSafeInteger(integrity.protocolSizeBytes) ||
+      !/^[a-f0-9]{64}$/u.test(integrity.manifestSha256 ?? "") ||
+      !/^[a-f0-9]{64}$/u.test(integrity.protocolSha256 ?? "") ||
+      !Array.isArray(integrity.files) || integrity.files.length !== expectedFiles.length) {
+    fail("release runtime integrity inventory is invalid");
+  }
+  const inventoryRoot = dirname(inventoryPath);
+  const manifest = await readStableHashedJson(
+    resolve(inventoryRoot, integrity.manifestPath),
+    integrity.manifestSizeBytes,
+    integrity.manifestSha256,
+    "Drawpile runtime integrity manifest",
+  );
+  const protocol = await readStableHashedJson(
+    resolve(inventoryRoot, integrity.protocolPath),
+    integrity.protocolSizeBytes,
+    integrity.protocolSha256,
+    "Drawpile export protocol identity",
+  );
+  if (manifest?.schemaVersion !== integrity.schemaVersion ||
+      manifest.protocolSha256 !== integrity.protocolSha256 ||
+      protocol?.schemaVersion !== "rockdev.drawpile-export-protocol.v1" ||
+      protocol.operation !== "verify-export" || protocol.drawpileProtocolVersion !== "25.1" ||
+      protocol.nativePayloadBinding !== "TOPOMARE_DRAWPILE_EXPORT_NATIVE_PAYLOAD_V1" ||
+      !Array.isArray(manifest.files) || manifest.files.length !== expectedFiles.length) {
+    fail("Drawpile runtime or protocol identity is invalid");
+  }
+  for (let index = 0; index < expectedFiles.length; index += 1) {
+    const [name, fileName] = expectedFiles[index];
+    const file = integrity.files[index];
+    if (file?.name !== name || file.fileName !== fileName ||
+        !Number.isSafeInteger(file.byteSize) || file.byteSize < 1 ||
+        !/^[a-f0-9]{64}$/u.test(file.sha256 ?? "") ||
+        manifest.files[index]?.name !== name || manifest.files[index]?.sha256 !== file.sha256) {
+      fail(`Drawpile runtime integrity entry ${name} is invalid`);
+    }
+    const actual = await stableArchiveSha256(
+      resolve(inventoryRoot, "drawpile-export-runtime-integrity", fileName),
+      file.byteSize,
+    );
+    if (actual !== file.sha256) fail(`Drawpile runtime file ${name} differs from its inventory`);
+  }
+}
+
+function requireExactObjectKeys(value, expectedKeys, label) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      JSON.stringify(Object.keys(value).sort()) !== JSON.stringify([...expectedKeys].sort())) {
+    fail(`${label} keys are missing, extra, or invalid`);
+  }
+}
+
+async function validateInventoryProvenance(inventory) {
+  const officialSource = await validateDrawpileUpstreamSource(ROOT);
+  const expectedDrawpileKeys = inventory.schemaVersion === "rockdev.oci-release-inventory.v1"
+    ? ["upstreamTag", "upstreamTagObject", "upstreamCommit", "upstreamTree", "integrationOverlaySha256"]
+    : ["upstreamTag", "upstreamTagObject", "upstreamCommit", "upstreamTree"];
+  requireExactObjectKeys(inventory.drawpileSource, expectedDrawpileKeys, "Drawpile source identity");
+  for (const key of ["upstreamTag", "upstreamTagObject", "upstreamCommit", "upstreamTree"]) {
+    if (inventory.drawpileSource[key] !== officialSource[key]) {
+      fail(`Drawpile source identity ${key} differs from the reviewed tree`);
+    }
+  }
+  if (inventory.schemaVersion === "rockdev.oci-release-inventory.v1") {
+    if (inventory.drawpileSource.integrationOverlaySha256 !== officialSource.overlay.patchSha256) {
+      fail("Drawpile integration overlay differs from the reviewed tree");
+    }
+    requireExactObjectKeys(
+      inventory.buildImages,
+      EXPECTED_RELEASE_BUILD_IMAGES.map(([key]) => key),
+      "release build image",
+    );
+    for (const [key, expectedRepository] of EXPECTED_RELEASE_BUILD_IMAGES) {
+      const repository = validateDigestPinnedImage(key, inventory.buildImages[key]);
+      if (expectedRepository && repository !== expectedRepository) {
+        fail(`${key} differs from its repository-owned toolchain repository`);
+      }
+    }
+    return;
+  }
+  const baseEnvironment = new Map([
+    ...Object.entries(inventory.baseImages ?? {}),
+    ["ROCKDEV_SOURCE_COMMIT", inventory.source.commit],
+    ["ROCKDEV_SOURCE_TREE", inventory.source.tree],
+  ]);
+  validateToolchainBuildEnvironment(baseEnvironment);
+}
+
+async function stableMetadataSha256(path, expectedSize) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const before = await handle.stat();
+    if (!before.isFile() || before.size !== expectedSize || before.size < 2 ||
+        before.size > 64 * 1024 * 1024) {
+      fail("BuildKit metadata size differs from its inventory");
+    }
+    const bytes = await handle.readFile();
+    const after = await handle.stat();
+    if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size ||
+        before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) {
+      fail("BuildKit metadata changed while it was read");
+    }
+    const metadata = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (!/^sha256:[a-f0-9]{64}$/u.test(metadata?.["containerimage.digest"] ?? "")) {
+      fail("BuildKit metadata has no immutable output digest");
+    }
+    return {
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      imageDigest: metadata["containerimage.digest"],
+    };
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+async function main() {
+  const { inventoryPath, receiptRoot } = argumentsFromProcess();
+  const inventory = await stableJson(inventoryPath);
+  const expectedArtifacts = inventory?.schemaVersion === "rockdev.oci-release-inventory.v1"
+    ? EXPECTED_ARTIFACTS
+    : inventory?.schemaVersion === "rockdev.drawpile-toolchain-inventory.v1"
+      ? EXPECTED_TOOLCHAIN_ARTIFACTS
+      : undefined;
+  if (expectedArtifacts) {
+    requireExactObjectKeys(
+      inventory,
+      inventory.schemaVersion === "rockdev.oci-release-inventory.v1"
+        ? ["schemaVersion", "createdAt", "source", "drawpileSource", "toolchainInventorySha256", "runtimeIntegrity", "buildImages", "artifacts"]
+        : ["schemaVersion", "createdAt", "source", "drawpileSource", "baseImages", "artifacts"],
+      "inventory",
+    );
+    requireExactObjectKeys(inventory.source, ["commit", "tree"], "inventory source");
+  }
+  if (!expectedArtifacts ||
+      !Array.isArray(inventory.artifacts) ||
+      !/^[a-f0-9]{40}$/u.test(inventory.source?.commit ?? "") ||
+      !/^[a-f0-9]{40}$/u.test(inventory.source?.tree ?? "") ||
+      typeof inventory.createdAt !== "string" ||
+      !Number.isFinite(Date.parse(inventory.createdAt)) ||
+      new Date(inventory.createdAt).toISOString() !== inventory.createdAt) {
+    fail("inventory contract is invalid");
+  }
+  if (inventory.schemaVersion === "rockdev.oci-release-inventory.v1" &&
+      !/^[a-f0-9]{64}$/u.test(inventory.toolchainInventorySha256 ?? "")) {
+    fail("release inventory is not bound to its Drawpile toolchain inventory");
+  }
+  if (inventory.schemaVersion === "rockdev.oci-release-inventory.v1") {
+    await validateReleaseRuntimeIntegrity(inventory, inventoryPath);
+  }
+  await validateInventoryProvenance(inventory);
+  const actualRoles = inventory.artifacts.map((artifact) => artifact?.role);
+  const expectedRoles = expectedArtifacts.map(([role]) => role);
+  if (JSON.stringify(actualRoles) !== JSON.stringify(expectedRoles)) {
+    fail("inventory artifact roles are missing, extra, duplicated, or out of order");
+  }
+  const sourceIdentity = await worktreeSourceIdentity(ROOT);
+  if (sourceIdentity.commit !== inventory.source.commit ||
+      sourceIdentity.tree !== inventory.source.tree) {
+    fail("inventory is not bound to the current source snapshot");
+  }
+  run("skopeo", ["--version"]);
+  await mkdir(receiptRoot, { mode: 0o700 });
+  const receipts = [];
+  for (let index = 0; index < inventory.artifacts.length; index += 1) {
+    const artifact = inventory.artifacts[index];
+    const [expectedRole, expectedRuntimeKey, expectedRepository] = expectedArtifacts[index];
+    if (
+      artifact?.role !== expectedRole ||
+      artifact.runtimeImageKey !== expectedRuntimeKey ||
+      !artifact.reference?.startsWith(`${expectedRepository}@sha256:`) ||
+      artifact.imageDigest !== artifact.reference.slice(artifact.reference.indexOf("@") + 1) ||
+      !/^sha256:[a-f0-9]{64}$/u.test(artifact.imageDigest ?? "") ||
+      artifact.archive !== `${expectedRole}.oci.tar` ||
+      artifact.metadata !== `${expectedRole}.metadata.json` ||
+      !Number.isSafeInteger(artifact.archiveSizeBytes) || artifact.archiveSizeBytes < 1 ||
+      !/^[a-f0-9]{64}$/u.test(artifact.archiveSha256 ?? "") ||
+      !Number.isSafeInteger(artifact.metadataSizeBytes) || artifact.metadataSizeBytes < 2 ||
+      !/^[a-f0-9]{64}$/u.test(artifact.metadataSha256 ?? "")
+    ) {
+      fail("inventory contains an invalid publication artifact");
+    }
+    const repository = artifact.reference.slice(0, artifact.reference.indexOf("@"));
+    const immutableTag = `rockdev-${inventory.source.commit}-${inventory.source.tree}`;
+    const taggedReference = `${repository}:${immutableTag}`;
+    const preflight = run("skopeo", ["inspect", `docker://${taggedReference}`], {
+      allowFailure: true,
+    });
+    if (preflight.status === 0) fail(`${taggedReference} already exists; refusing overwrite`);
+    if (!/manifest unknown|not found|name unknown/iu.test(preflight.stderr ?? "")) {
+      fail(`could not prove ${taggedReference} is absent`);
+    }
+    const archivePath = resolve(dirname(inventoryPath), artifact.archive);
+    const archiveSha256 = await stableArchiveSha256(archivePath, artifact.archiveSizeBytes);
+    if (archiveSha256 !== artifact.archiveSha256) {
+      fail(`${artifact.role} OCI archive digest differs from its inventory`);
+    }
+    const metadataPath = resolve(dirname(inventoryPath), artifact.metadata);
+    const metadata = await stableMetadataSha256(metadataPath, artifact.metadataSizeBytes);
+    if (metadata.sha256 !== artifact.metadataSha256 ||
+        metadata.imageDigest !== artifact.imageDigest) {
+      fail(`${artifact.role} BuildKit metadata differs from its inventory`);
+    }
+    run("skopeo", [
+      "copy", "--all", "--preserve-digests",
+      `oci-archive:${archivePath}`, `docker://${taggedReference}`,
+    ]);
+    const published = run("skopeo", [
+      "inspect", "--format", "{{.Digest}}", `docker://${taggedReference}`,
+    ]).stdout.trim();
+    if (published !== artifact.imageDigest) {
+      fail(`${artifact.role} registry digest differs after publication`);
+    }
+    const receipt = {
+      schemaVersion: "rockdev.oci-publication-receipt.v1",
+      publishedAt: new Date().toISOString(),
+      role: artifact.role,
+      runtimeImageKey: artifact.runtimeImageKey,
+      sourceCommit: inventory.source.commit,
+      sourceTree: inventory.source.tree,
+      immutableTag: taggedReference,
+      immutableReference: artifact.reference,
+      imageDigest: published,
+      archiveSha256: artifact.archiveSha256,
+      metadataSha256: artifact.metadataSha256,
+      ...(inventory.toolchainInventorySha256
+        ? { toolchainInventorySha256: inventory.toolchainInventorySha256 }
+        : {}),
+    };
+    const receiptName = `${artifact.role}.publication.json`;
+    await writeFile(join(receiptRoot, receiptName), `${JSON.stringify(receipt, null, 2)}\n`, {
+      mode: 0o600,
+      flag: "wx",
+    });
+    receipts.push(receiptName);
+  }
+  await writeFile(join(receiptRoot, "publication-index.json"), `${JSON.stringify({
+    schemaVersion: "rockdev.oci-publication-index.v1",
+    inventorySchemaVersion: inventory.schemaVersion,
+    source: inventory.source,
+    receipts,
+  }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+  process.stdout.write(`${receiptRoot}\n`);
+}
+
+main().catch((error) => {
+  process.stderr.write(`${error instanceof Error ? error.message : "release publication failed"}\n`);
+  process.exitCode = 1;
+});

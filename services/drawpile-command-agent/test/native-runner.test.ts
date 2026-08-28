@@ -1,4 +1,5 @@
 import { readFile, readdir } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
@@ -9,7 +10,7 @@ import {
   buildNativeProvisionEnvelope,
   buildNativeRouteLayerEnvelope,
 } from "../src/native-contract.js";
-import { provisionFixture, routeFixture } from "./fixtures.js";
+import { exportFreezeFixture, provisionFixture, routeFixture } from "./fixtures.js";
 
 const fakeExecutable = fileURLToPath(
   new URL("./fixtures/fake-native-companion.mjs", import.meta.url),
@@ -41,11 +42,26 @@ describe("native Drawpile subprocess boundary", () => {
       runner.createRouteLayer(route.request, {
         sessionAlias: provision.response.sessionAlias,
         photoLayerId: provision.response.photoLayerId,
+        backgroundBlobSha256: provision.response.backgroundBlobSha256,
         backgroundPixelSha256: provision.response.backgroundPixelSha256,
         adminDescriptionSha256: provision.response.adminDescriptionSha256,
         bootstrapContractSha256: provision.response.bootstrapContractSha256,
       }),
     ).resolves.toEqual(route.response);
+  });
+
+  it("binds and freezes the exact line set into one immutable sealed cut", async () => {
+    const provision = await provisionFixture();
+    const fixture = await exportFreezeFixture();
+    const runner = createRunner();
+    await expect(runner.freezeExport(fixture.request, {
+      sessionAlias: provision.response.sessionAlias,
+      photoLayerId: provision.response.photoLayerId,
+      backgroundBlobSha256: provision.response.backgroundBlobSha256,
+      backgroundPixelSha256: provision.response.backgroundPixelSha256,
+      adminDescriptionSha256: provision.response.adminDescriptionSha256,
+      bootstrapContractSha256: provision.response.bootstrapContractSha256,
+    })).resolves.toEqual(fixture.response);
   });
 
   it("enforces its deadline when a descendant inherits native output pipes", async () => {
@@ -76,6 +92,7 @@ describe("native Drawpile subprocess boundary", () => {
     }, {
       sessionAlias: provision.response.sessionAlias,
       photoLayerId: provision.response.photoLayerId,
+      backgroundBlobSha256: provision.response.backgroundBlobSha256,
       backgroundPixelSha256: provision.response.backgroundPixelSha256,
       adminDescriptionSha256: provision.response.adminDescriptionSha256,
       bootstrapContractSha256: provision.response.bootstrapContractSha256,
@@ -88,8 +105,8 @@ function createRunner(executablePath = fakeExecutable, timeoutMs = 2_000): Subpr
     executablePath,
     accountPassword: Buffer.from("fake-account-password-12345"),
     operatorRootSecret: Buffer.from("fake-operator-root-12345678901234567890"),
-    serverCertificate: Buffer.from(
-      "-----BEGIN CERTIFICATE-----\nFAKE-SERVER-CERT\n-----END CERTIFICATE-----\n",
+    serverCertificate: readFileSync(
+      new URL("./fixtures/test-tls-certificate.pem", import.meta.url),
     ),
     timeoutMs,
     readinessTimeoutMs: timeoutMs,

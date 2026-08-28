@@ -292,6 +292,55 @@ export class SourceImageStore {
     });
   }
 
+  async reconcileDrawpileRequest(
+    requestInput: SourceImageWriteRequestV1,
+    decode: (bytes: Buffer) => Promise<DecodedSourceImageEvidence>,
+    now: () => Date = () => new Date(),
+  ): Promise<SourceImageReceiptV1 | undefined> {
+    const request = SourceImageWriteRequestV1Schema.parse(requestInput);
+    if (
+      request.authority !== "DRAWPILE_EXPORT_WRITE" ||
+      request.sourceBinding.kind !== "DRAWPILE_EXPORT"
+    ) {
+      throw new MediaStoreError("conflict");
+    }
+    return this.withRequestLock(request.authority, request.requestId, async () => {
+      const retained = await this.readRequest(request.authority, request.requestId);
+      if (!retained) return undefined;
+      if (canonicalJson(retained) !== canonicalJson(request)) {
+        throw new MediaStoreError("conflict");
+      }
+      const replay = await this.readReceipt(request.authority, request.requestId);
+      if (replay) {
+        this.assertReceiptMatchesRequest(replay, request);
+        const verified = await this.readVerifiedObject(replay.object.sha256);
+        if (!this.sameObjectEvidence(verified.object, replay.object)) {
+          throw new MediaStoreError("corrupt");
+        }
+        return replay;
+      }
+
+      const state = await this.inspectObject(request.expectedSha256);
+      if (state.state === "ABSENT") return undefined;
+      if (
+        state.bytes.length !== request.expectedByteSize ||
+        sha256(state.bytes) !== request.expectedSha256
+      ) {
+        throw new MediaStoreError("corrupt");
+      }
+      let stableObject: SourceImageObjectEvidenceV1;
+      if (state.state === "VERIFIED") {
+        if (state.object.mimeType !== "image/png") throw new MediaStoreError("corrupt");
+        stableObject = state.object;
+      } else {
+        const evidence = this.parseDecodedEvidence(await decode(state.bytes));
+        if (evidence.mimeType !== "image/png") throw new MediaStoreError("corrupt");
+        stableObject = await this.putObject(request, state.bytes, evidence, now);
+      }
+      return this.persistReceipt(request, stableObject);
+    });
+  }
+
   async inspectObject(sha256Input: string): Promise<SourceImageObjectState> {
     const digest = Sha256Schema.parse(sha256Input);
     // Object bytes are durably published before metadata. Preserve that order

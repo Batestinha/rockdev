@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "contract": "topomare.rockdev.geospatial-upstream-validation.v1",
+  "documents": [
+    {
+      "probeId": "dgt-lidar-availability",
+      "url": "https://www.dgterritorio.gov.pt/descarregamento-de-dados-lidar-de-portugal-continental",
+      "maximumBytes": 1048576,
+      "expectedFragments": ["200 km2", "10 pontos/m2", "90% da área", "dados abertos"]
+    },
+    {
+      "probeId": "dgt-open-data-license",
+      "url": "https://www.dgterritorio.gov.pt/dados-abertos",
+      "maximumBytes": 1048576,
+      "expectedFragments": ["CC-BY 4.0", "creativecommons.org/licenses/by/4.0/"]
+    },
+    {
+      "probeId": "dgt-lidar-metadata",
+      "url": "https://snig.dgterritorio.gov.pt/rndg/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=077a8c94-8b46-4a8a-8796-0d7fc4662f0c&elementSetName=full&outputSchema=http%3A%2F%2Fwww.opengis.net%2Fcat%2Fcsw%2F2.0.2",
+      "maximumBytes": 1048576,
+      "expectedFragments": ["077a8c94-8b46-4a8a-8796-0d7fc4662f0c", "Dados LiDAR de Portugal continental", "MDT50cm", "GeoTIFF"]
+    },
+    {
+      "probeId": "dgt-ortosat-collection",
+      "url": "https://ogcapi.dgterritorio.gov.pt/collections/ortos-rgb?f=json",
+      "maximumBytes": 1048576,
+      "expectedFragments": ["ortos-rgb", "Pleiades-Neo", "30 cm"]
+    }
+  ],
+  "wms": {
+    "probeId": "dgt-ortosat2023-rgb",
+    "baseUrl": "https://ortos.dgterritorio.gov.pt/wms/ortosat2023",
+    "version": "1.1.1",
+    "layer": "ortoSat2023-CorVerdadeira",
+    "spatialReference": "EPSG:3857",
+    "format": "image/jpeg",
+    "tileSize": 256,
+    "sampleBbox": [-1005000, 4645000, -995000, 4655000],
+    "maximumCapabilitiesBytes": 1048576,
+    "maximumMapBytes": 4194304,
+    "expectedCorsAllowOrigin": "*"
+  }
+}

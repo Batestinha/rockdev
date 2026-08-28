@@ -49,8 +49,20 @@ describe("Rockdev map tile configuration", () => {
         "Example map data",
       ),
     ).toEqual({
+      kind: "RASTER",
       urlTemplate: "https://tiles.example.invalid/{z}/{x}/{y}.png",
       attribution: "Example map data",
+    });
+    expect(configuredRockdevMapTiles(
+      undefined,
+      "© OpenStreetMap contributors",
+      "https://tiles.example.invalid/portugal-2026-08.pmtiles",
+      "portugal-osm-2026-08",
+    )).toEqual({
+      kind: "PMTILES",
+      pmtilesUrl: "https://tiles.example.invalid/portugal-2026-08.pmtiles",
+      sourceVersion: "portugal-osm-2026-08",
+      attribution: "© OpenStreetMap contributors",
     });
     expect(configuredRockdevMapTiles(undefined, undefined)).toBeUndefined();
     expect(() =>

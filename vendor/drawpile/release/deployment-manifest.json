@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "rockdev.drawpile-browser-deployment.v1",
+  "drawpileVersion": "2.3.0",
+  "upstreamCommit": "ff243e30e25f5ee08b6d5e750a00b33e114ef8b9",
+  "upstreamTree": "25669092bb5794e5226ab13fabdb6a0c48396a28",
+  "clientPath": "/drawpile/",
+  "websocketPath": "/drawpile-web/ws",
+  "authPath": "/drawpile-auth/",
+  "connectSrc": ["'self'"]
+}

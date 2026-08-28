@@ -1,0 +1,120 @@
+# syntax=docker/dockerfile:1.7
+
+ARG ROCKDEV_DRAWPILE_TOOLCHAIN_NODE_IMAGE
+ARG ROCKDEV_DRAWPILE_TOOLCHAIN_WASM_NODE_IMAGE
+ARG ROCKDEV_DRAWPILE_TOOLCHAIN_EMSDK_IMAGE
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+
+FROM ${ROCKDEV_DRAWPILE_TOOLCHAIN_NODE_IMAGE} AS native-build
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.drawpile.toolchain="native-build" \
+      de.topomare.rockdev.drawpile.upstream.commit="ff243e30e25f5ee08b6d5e750a00b33e114ef8b9"
+RUN apk add --no-cache \
+      cargo \
+      cmake \
+      g++ \
+      git \
+      karchive5-dev \
+      libmicrohttpd-dev \
+      libsodium-dev \
+      libwebp-dev \
+      libzip-dev \
+      make \
+      qt5-qtbase-dev \
+      qt5-qtwebsockets-dev \
+      zstd-dev \
+    && cmake --version \
+    && c++ --version \
+    && cargo --version \
+    && node --version
+COPY vendor/drawpile/upstream/ /opt/drawpile-native-dependency-source/
+RUN cargo fetch --locked \
+      --manifest-path /opt/drawpile-native-dependency-source/Cargo.toml \
+    && rm -rf /opt/drawpile-native-dependency-source
+ENV CARGO_NET_OFFLINE=true
+
+FROM ${ROCKDEV_DRAWPILE_TOOLCHAIN_NODE_IMAGE} AS runtime
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.drawpile.toolchain="runtime" \
+      de.topomare.rockdev.drawpile.upstream.commit="ff243e30e25f5ee08b6d5e750a00b33e114ef8b9"
+RUN apk add --no-cache \
+      ca-certificates \
+      karchive5 \
+      libmicrohttpd \
+      libsodium \
+      libwebp \
+      libzip \
+      qt5-qtbase \
+      qt5-qtbase-sqlite \
+      qt5-qtwebsockets \
+      zstd-libs \
+    && node --version \
+    && install -d -o 10001 -g 10001 -m 0750 /app
+
+FROM ${ROCKDEV_DRAWPILE_TOOLCHAIN_WASM_NODE_IMAGE} AS wasm-node
+
+FROM ${ROCKDEV_DRAWPILE_TOOLCHAIN_EMSDK_IMAGE} AS wasm-prerequisites
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.drawpile.toolchain="wasm-build" \
+      de.topomare.rockdev.drawpile.upstream.commit="ff243e30e25f5ee08b6d5e750a00b33e114ef8b9" \
+      de.topomare.rockdev.drawpile.qt="6.7.2" \
+      de.topomare.rockdev.drawpile.emscripten="3.1.50"
+COPY --from=wasm-node /usr/local/ /usr/local/
+ENV PATH="/usr/local/bin:${PATH}"
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends \
+      libfontconfig1-dev \
+      libgl1-mesa-dev \
+      libssl-dev \
+      libx11-dev \
+      libx11-xcb-dev \
+      libxext-dev \
+      libxfixes-dev \
+      libxi-dev \
+      libxkbcommon-dev \
+      libxkbcommon-x11-dev \
+      libxcb-glx0-dev \
+      libxcb-icccm4-dev \
+      libxcb-image0-dev \
+      libxcb-keysyms1-dev \
+      libxcb-randr0-dev \
+      libxcb-render-util0-dev \
+      libxcb-shape0-dev \
+      libxcb-shm0-dev \
+      libxcb-sync-dev \
+      libxcb-util-dev \
+      libxcb-xfixes0-dev \
+      libxcb-xinerama0-dev \
+      libxcb-xinput-dev \
+      libxcb-xkb-dev \
+      ninja-build \
+      patch \
+      perl \
+      pkg-config \
+    && rm -rf /var/lib/apt/lists/* \
+    && node -e 'if (Number(process.versions.node.split(".")[0]) < 22) process.exit(1)' \
+    && emcc --version | grep -F '3.1.50' \
+    && ninja --version
+
+FROM wasm-prerequisites AS wasm-build
+COPY vendor/drawpile/upstream/ /opt/drawpile-toolchain-source/
+ENV SRC_DIR=/opt/drawpile-toolchain-source \
+    BUILD_TYPE=release
+RUN /opt/drawpile-toolchain-source/pkg/emscripten/build.bash hostsetup \
+    && /opt/drawpile-toolchain-source/pkg/emscripten/build.bash emsetup \
+    && npm cache verify \
+    && test -x /opt/drawpile-toolchain-source/pkg/emscripten/buildrelease/prefix/bin/qt-cmake
+ENV PATH="/opt/drawpile-toolchain-source/pkg/emscripten/buildrelease/prefix/bin:/opt/drawpile-toolchain-source/pkg/emscripten/buildhost/prefix/bin:${PATH}" \
+    CMAKE_PREFIX_PATH=/opt/drawpile-toolchain-source/pkg/emscripten/buildrelease/prefix \
+    QT_HOST_PATH=/opt/drawpile-toolchain-source/pkg/emscripten/buildhost/prefix
+WORKDIR /src

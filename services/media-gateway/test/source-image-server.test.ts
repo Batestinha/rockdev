@@ -37,6 +37,7 @@ const tokens = {
   mergin: "mergin-import-token-that-is-at-least-thirty-two-bytes",
   promotion: "mergin-promotion-token-that-is-at-least-thirty-two-bytes",
   drawpile: "drawpile-export-token-that-is-at-least-thirty-two-bytes",
+  drawpileRead: "drawpile-read-token-that-is-at-least-thirty-two-bytes",
   rockdb: "rockdb-source-read-token-that-is-at-least-thirty-two-bytes",
 } as const;
 
@@ -85,6 +86,7 @@ async function fixture(options?: {
     merginImportToken: tokens.mergin,
     merginProtectedPromotionToken: tokens.promotion,
     drawpileExportWriteToken: tokens.drawpile,
+    drawpileReadAuthorizationToken: tokens.drawpileRead,
     rockdbSourceToken: tokens.rockdb,
     capabilityHmacKey: Buffer.alloc(32, 7),
     pixelDecoderSha256: pixelDecoderSha256(),
@@ -469,6 +471,36 @@ describe("private source image routes", () => {
     });
     expect(write.statusCode).toBe(200);
     const sourceReceipt = write.json<SourceImageReceiptV1>();
+    const reconciled = await server.inject({
+      method: "POST",
+      url: `/v1/source-images/drawpile-export/${drawpileRequestId}/reconcile`,
+      headers: {
+        authorization: `Bearer ${tokens.drawpile}`,
+        accept: "application/json",
+        "x-topomare-source-request": Buffer.from(
+          canonicalJson(drawpileRequest),
+          "utf8",
+        ).toString("base64url"),
+      },
+    });
+    expect(reconciled.statusCode).toBe(200);
+    expect(reconciled.json()).toEqual(sourceReceipt);
+    const conflictingReconcile = await server.inject({
+      method: "POST",
+      url: `/v1/source-images/drawpile-export/${drawpileRequestId}/reconcile`,
+      headers: {
+        authorization: `Bearer ${tokens.drawpile}`,
+        accept: "application/json",
+        "x-topomare-source-request": Buffer.from(canonicalJson({
+          ...drawpileRequest,
+          sourceBinding: {
+            ...drawpileRequest.sourceBinding,
+            lineMappingSha256: "0".repeat(64),
+          },
+        }), "utf8").toString("base64url"),
+      },
+    });
+    expect(conflictingReconcile.statusCode).toBe(409);
     await expect(protectedStore.readFinalized(drawpileRequestId)).resolves.toBeUndefined();
     await expect(protectedStore.readVerifiedObject(sha256))
       .rejects.toMatchObject({ code: "not_found" });

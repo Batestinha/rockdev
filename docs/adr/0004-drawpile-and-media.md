@@ -11,3 +11,37 @@ The Drawpile command agent is the only native-control bridge. The outbox worker 
 document/layer commands and records durable receipts. Only verified immutable PNG exports may
 appear in a promotion snapshot. RockDB copies source bytes through the Rockdev source-provider
 contract; published media never points at Rockdev storage.
+
+Verified Drawpile PNG publication crosses a separate private producer boundary. The export
+verifier authenticates to Rockdev with its dedicated ingress token and sends `image/png` bytes to
+`PUT /internal/v1/drawpile-export-source/:exportArtifactId`. Rockdev derives—not the caller—the
+strict `DRAWPILE_EXPORT_WRITE` request from immutable bundle, cutoff, line-map, and artifact rows.
+Its request ID is exactly `drawing_export_artifacts.id`. A disjoint source-writer token reaches the
+media gateway; response loss is reconciled against the gateway ledger before any byte replay.
+
+The database stages the canonical request before the external write and permits only one exact
+receipt transition. Promotion usability and Catalog evidence remain false until that receipt is
+durably bound and revalidated against the artifact, bundle, line mapping, and source object. A
+changed byte stream, request, binding, or receipt is a terminal conflict rather than a fallback.
+
+Drawpile's reviewed public external-auth handoff is
+`https://rockdevdraw.topomare.de/drawpile-auth/`; that browser handoff calls the session-protected
+signer at `/api/v1/drawpile/auth`. Production Compose must receive the handoff as an explicit
+reviewed value, and the release validator rejects any other URL. The signer key is the only API
+secret allowed to contain multiple lines: it must be canonical Ed25519 PKCS#8 PEM in an owner-only
+regular file. All other API secrets remain bounded single-line values.
+
+Media authorities remain disjoint. The API's protected-media lifecycle client uses the gateway
+service credential. Drawpile's outbox worker receives a separate token accepted only for
+protected-photo read authorization, while its command token and the source-CAS export-write token
+remain separate.
+
+An export request is idempotent and snapshots the exact active semantic line set before it queues
+`drawpile.export.freeze`. The native companion must durably synchronize the recording and return the
+session ULID, sealed recording filename and digest, policy binding, reset-start ID, first/final
+history positions, and seal timestamp. Editing is never reopened after an ambiguous or failed
+freeze. The export worker reads only that immutable file and verifies all retained bindings before
+it rejects ACL/annotation/untrusted-image drift,
+stores raw history, filtered history, denial audit, ORA, DPCS, PNG, and signed manifest bytes in its
+own append-only volume, then publishes only the verified PNG. Crash recovery replays the same claim
+and bytes; changed cuts, mappings, bytes, or receipts are terminal conflicts.

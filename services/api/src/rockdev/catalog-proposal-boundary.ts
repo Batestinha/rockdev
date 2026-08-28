@@ -144,7 +144,6 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
         FOR UPDATE OF snapshot, site
       `,
       values: [snapshotId],
-      rowMode: "object" as const,
     });
     const raw = result.rows[0];
     if (!raw) throw new Error("sealed Rockdev promotion snapshot was not found");

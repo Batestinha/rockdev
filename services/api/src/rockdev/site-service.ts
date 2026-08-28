@@ -182,6 +182,9 @@ export class RockdevSiteService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('rockdev:site-spatial-mutation', 0))",
+      );
       await this.lockMutation(client, actorUserId, request.mutationId);
       const replay = await this.readReplay(
         client,
@@ -294,6 +297,9 @@ export class RockdevSiteService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('rockdev:site-spatial-mutation', 0))",
+      );
       await this.lockMutation(client, actorUserId, request.mutationId);
       const replay = await this.readReplay(
         client,

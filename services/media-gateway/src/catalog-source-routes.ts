@@ -156,6 +156,9 @@ async function loadVerifiedSource(
     "DRAWPILE_EXPORT_WRITE",
     source.exportArtifactId,
   );
+  if (request && receipt) {
+    sourceStore.assertReceiptMatchesRequest(receipt, request);
+  }
   if (
     !request ||
     !receipt ||

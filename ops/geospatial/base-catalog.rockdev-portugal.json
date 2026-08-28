@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "contract": "topomare.rockdev.map-catalog.v1",
+  "catalogVersion": "portugal-protomaps-2026-08-26",
+  "generatedAt": "2026-08-27T23:21:33.000Z",
+  "sources": [
+    {
+      "kind": "VECTOR_PMTILES",
+      "sourceId": "portugal-vector",
+      "sourceVersion": "protomaps-v4.15.2-osm-2026-08-26",
+      "title": "Portugal vector map",
+      "role": "VECTOR_BASEMAP",
+      "coverage": {
+        "type": "Polygon",
+        "coordinates": [[
+          [-31.6, 29],
+          [-5.9, 29],
+          [-5.9, 42.4],
+          [-31.6, 42.4],
+          [-31.6, 29]
+        ]]
+      },
+      "minimumZoom": 0,
+      "maximumZoom": 15,
+      "defaultPriority": 1,
+      "attribution": {
+        "text": "© OpenStreetMap contributors",
+        "url": "https://www.openstreetmap.org/copyright"
+      },
+      "rights": {
+        "viewAllowed": true,
+        "offlineAllowed": true,
+        "analysisAllowed": true,
+        "redistributionAllowed": true,
+        "licenseUrl": "https://www.openstreetmap.org/copyright",
+        "reviewedAt": "2026-08-27T23:21:33.000Z",
+        "basisSha256": "f0e7f4021d275da47e7fb7f1ed3093c2d2db6f26b021c1dd4317d8262e041d28"
+      },
+      "archiveUrl": "https://rockdev.topomare.de/maps/portugal.pmtiles",
+      "archiveSha256": "36f97c87319357a5a5e9a510bd37e004043d388443a7a50139757878651baa1f",
+      "archiveByteSize": 970599166,
+      "vectorSchema": "PROTOMAPS"
+    }
+  ]
+}

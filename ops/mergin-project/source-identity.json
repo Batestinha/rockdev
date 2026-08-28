@@ -1,0 +1,14 @@
+{
+  "schemaVersion": "rockdev.mergin-project-source.v1",
+  "project": "rockdev-field-v1",
+  "upstreamCompatibility": {
+    "containerTag": "2025.7.3",
+    "containerDigest": "sha256:1d2982f32e14665814b254cc45caa467ef11b81f66368d0335279878c5263e40",
+    "reportedVersion": "2025.6.2",
+    "buildHash": "8e650d6ba51695ba3071b0a7ed34e864e1773aa8"
+  },
+  "files": {
+    "rockdev-field-v1.qgs": "sha256:a4e95dae94f72dea874162935ce629ecd1c3219c69f2705fc221ac3da0a3db6b",
+    "rockdev-field-v1.sql": "sha256:a9e7eb1f5ce4fb22b30b9fd7fbed9d96b10158a9817f5cfc64575cb70c1a3c97"
+  }
+}

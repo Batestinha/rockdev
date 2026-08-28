@@ -1,0 +1,127 @@
+import {
+  DrawpileCommandAgentContractSchema,
+  DrawpileCommandAgentRejectionSchema,
+  DrawpileExportFreezeAgentRequestSchema,
+  DrawpileExportFreezeAgentResponseSchema,
+  type DrawpileCommandAgentRejectionCode,
+  type DrawpileExportFreezeAgentResponse,
+} from "@topomare/rockdev-contracts";
+import type { DrawpileExportFreezeClaim } from "./database.js";
+
+const MAXIMUM_RESPONSE_BYTES = 65_536;
+
+export class DrawpileExportCommandUnavailableError extends Error {}
+export class DrawpileExportCommandRejectedError extends Error {
+  constructor(readonly code: DrawpileCommandAgentRejectionCode) {
+    super("Drawpile export freeze was rejected");
+  }
+}
+
+export class DrawpileExportCommandClient {
+  readonly #authorization: string;
+
+  constructor(
+    private readonly origin: string,
+    serviceToken: string,
+    private readonly timeoutMs: number,
+    private readonly fetchImplementation: typeof fetch = fetch,
+  ) {
+    this.#authorization = `Bearer ${serviceToken}`;
+  }
+
+  async assertContract(): Promise<void> {
+    const response = await this.request("/v1/contract", { method: "GET" });
+    if (response.status !== 200) throw new DrawpileExportCommandUnavailableError();
+    try {
+      DrawpileCommandAgentContractSchema.parse(await boundedJson(response));
+    } catch {
+      throw new DrawpileExportCommandUnavailableError();
+    }
+  }
+
+  async freeze(claim: DrawpileExportFreezeClaim): Promise<DrawpileExportFreezeAgentResponse> {
+    const request = DrawpileExportFreezeAgentRequestSchema.parse({
+      schemaVersion: 1,
+      commandTopic: "drawpile.export.freeze",
+      idempotencyKey: claim.idempotency_key,
+      payloadSha256: claim.payload_sha256,
+      drawingDocumentId: claim.drawing_document_id,
+      exportJobId: claim.export_job_id,
+      drawpileSessionUlid: claim.drawpile_session_ulid,
+      freezeContract: claim.freeze_contract,
+    });
+    const response = await this.request(
+      `/v1/commands/${encodeURIComponent(request.idempotencyKey)}`,
+      {
+        method: "PUT",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": request.idempotencyKey,
+        },
+        body: JSON.stringify(request),
+      },
+    );
+    if (response.status !== 200 && response.status !== 409) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new DrawpileExportCommandUnavailableError();
+    }
+    let body: unknown;
+    try {
+      body = await boundedJson(response);
+    } catch {
+      throw new DrawpileExportCommandUnavailableError();
+    }
+    if (response.status === 409) {
+      try {
+        const rejection = DrawpileCommandAgentRejectionSchema.parse(body);
+        if (
+          rejection.commandTopic !== request.commandTopic ||
+          rejection.idempotencyKey !== request.idempotencyKey ||
+          rejection.payloadSha256 !== request.payloadSha256
+        ) throw new Error("echo");
+        throw new DrawpileExportCommandRejectedError(rejection.code);
+      } catch (error) {
+        if (error instanceof DrawpileExportCommandRejectedError) throw error;
+        throw new DrawpileExportCommandUnavailableError();
+      }
+    }
+    const result = DrawpileExportFreezeAgentResponseSchema.parse(body);
+    if (
+      result.drawingDocumentId !== request.drawingDocumentId ||
+      result.exportJobId !== request.exportJobId ||
+      result.drawpileSessionUlid !== request.drawpileSessionUlid ||
+      result.recordingFileName !==
+        `.topomare-export-${request.drawpileSessionUlid}-${result.exportNonce}.dprec` ||
+      result.idempotencyKey !== request.idempotencyKey ||
+      result.payloadSha256 !== request.payloadSha256
+    ) {
+      throw new DrawpileExportCommandUnavailableError();
+    }
+    return result;
+  }
+
+  private async request(path: string, init: RequestInit): Promise<Response> {
+    try {
+      const headers = new Headers(init.headers);
+      headers.set("authorization", this.#authorization);
+      headers.set("accept", "application/json");
+      return await this.fetchImplementation(`${this.origin}${path}`, {
+        ...init,
+        redirect: "error",
+        headers,
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch {
+      throw new DrawpileExportCommandUnavailableError();
+    }
+  }
+}
+
+async function boundedJson(response: Response): Promise<unknown> {
+  if (response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json") {
+    throw new Error("content type");
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length === 0 || bytes.length > MAXIMUM_RESPONSE_BYTES) throw new Error("size");
+  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as unknown;
+}

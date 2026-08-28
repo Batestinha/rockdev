@@ -1,0 +1,23 @@
+{
+  "type": "FeatureCollection",
+  "name": "rockdev-arrabida-pilot-aoi",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "regionId": "arrabida",
+        "purpose": "Bounded initial DGT CDD acquisition; approximately 96 km2"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [[
+          [-9.05, 38.45],
+          [-8.94, 38.45],
+          [-8.94, 38.54],
+          [-9.05, 38.54],
+          [-9.05, 38.45]
+        ]]
+      }
+    }
+  ]
+}

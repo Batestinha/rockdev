@@ -52,6 +52,8 @@ describe("Rockdev API client to protected-media gateway contract", () => {
       merginProtectedPromotionToken:
         "mergin-promotion-token-that-is-at-least-thirty-two-bytes",
       drawpileExportWriteToken: "drawpile-export-token-that-is-at-least-thirty-two-bytes",
+      drawpileReadAuthorizationToken:
+        "drawpile-read-token-that-is-at-least-thirty-two-bytes",
       rockdbSourceToken: "rockdb-source-token-that-is-at-least-thirty-two-bytes",
       capabilityHmacKey: Buffer.alloc(32, 7),
       pixelDecoderSha256: pixelDecoderSha256(),

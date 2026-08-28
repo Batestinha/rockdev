@@ -1,10 +1,65 @@
 # syntax=docker/dockerfile:1.7
 
-ARG ROCKDEV_NODE_IMAGE=node:22.19.0-alpine3.22
-ARG ROCKDEV_NGINX_IMAGE=nginx:1.29.1-alpine
-ARG ROCKDEV_DRAWPILE_NATIVE_IMAGE
+ARG ROCKDEV_NODE_IMAGE
+ARG ROCKDEV_NGINX_IMAGE
+ARG ROCKDEV_MERGIN_BACKEND_IMAGE
+ARG ROCKDEV_MERGIN_FRONTEND_IMAGE
+ARG ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE
+ARG ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE
+
+FROM ${ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE} AS drawpile-integration-source
+WORKDIR /src
+ENV CARGO_NET_OFFLINE=true
+COPY vendor/drawpile/upstream/ /src/
+COPY vendor/drawpile/rockdev-overlay/integration.patch /tmp/rockdev-integration.patch
+COPY vendor/drawpile/rockdev-overlay/contribution-replay.patch /tmp/rockdev-contribution-replay.patch
+RUN git apply --check /tmp/rockdev-integration.patch \
+    && git apply /tmp/rockdev-integration.patch \
+    && git apply --check /tmp/rockdev-contribution-replay.patch \
+    && git apply /tmp/rockdev-contribution-replay.patch \
+    && rm /tmp/rockdev-integration.patch /tmp/rockdev-contribution-replay.patch
+
+FROM drawpile-integration-source AS drawpile-native-build
+RUN --network=none cmake --preset linux-release-qt5-client-make \
+      -DBUILTINSERVER=OFF \
+      -DENABLE_ARCH_NATIVE=OFF \
+      -DINSTALL_DOC=OFF \
+      -DSOURCE_ASSETS=OFF \
+      -DTESTS=ON \
+      -DTOOLS=ON \
+      -DCMAKE_INTERPROCEDURAL_OPTIMIZATION=OFF \
+      -DTOPOMARE_COMMAND_AGENT_NATIVE=ON \
+      -DTOPOMARE_COMMAND_AGENT_NATIVE_TEST_HOOKS=OFF \
+    && cmake --build build \
+      --target topomare-drawpile-native dprectool drawpile-cmd \
+        dpengine_player_test test_topomare_command_agent_native_request \
+      --parallel 2 \
+    && ctest --test-dir build --output-on-failure \
+      -R '^(dpengine_player_test|topomare_command_agent_native_request)$' \
+    && install -D -m 0755 build/bin/topomare-drawpile-native \
+      /out/topomare-drawpile-native \
+    && install -D -m 0755 build/bin/dprectool /out/dprectool \
+    && install -D -m 0755 build/bin/drawpile-cmd /out/drawpile-cmd
 
 FROM ${ROCKDEV_NODE_IMAGE} AS build
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+ARG VITE_DRAWPILE_EXTAUTH_GROUP
+ARG VITE_ROCKDEV_MERGIN_URL
+ARG VITE_ROCKDEV_DRAWPILE_CLIENT_URL
+ARG VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE
+ARG VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE
+ARG VITE_ROCKDEV_MAP_TILE_ATTRIBUTION
+ARG VITE_ROCKDEV_MAP_PMTILES_URL
+ARG VITE_ROCKDEV_MAP_SOURCE_VERSION
+ENV VITE_DRAWPILE_EXTAUTH_GROUP=${VITE_DRAWPILE_EXTAUTH_GROUP} \
+    VITE_ROCKDEV_MERGIN_URL=${VITE_ROCKDEV_MERGIN_URL} \
+    VITE_ROCKDEV_DRAWPILE_CLIENT_URL=${VITE_ROCKDEV_DRAWPILE_CLIENT_URL} \
+    VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE=${VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE} \
+    VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE=${VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE} \
+    VITE_ROCKDEV_MAP_TILE_ATTRIBUTION=${VITE_ROCKDEV_MAP_TILE_ATTRIBUTION} \
+    VITE_ROCKDEV_MAP_PMTILES_URL=${VITE_ROCKDEV_MAP_PMTILES_URL} \
+    VITE_ROCKDEV_MAP_SOURCE_VERSION=${VITE_ROCKDEV_MAP_SOURCE_VERSION}
 WORKDIR /src
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/package.json
@@ -12,6 +67,7 @@ COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
 COPY services/api/package.json services/api/package.json
 COPY services/drawpile-command-agent/package.json services/drawpile-command-agent/package.json
+COPY services/drawpile-export-worker/package.json services/drawpile-export-worker/package.json
 COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
 COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
@@ -22,6 +78,7 @@ COPY services services
 COPY apps apps
 COPY scripts scripts
 COPY db db
+RUN node -e 'for (const key of ["VITE_DRAWPILE_EXTAUTH_GROUP","VITE_ROCKDEV_MERGIN_URL","VITE_ROCKDEV_DRAWPILE_CLIENT_URL","VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE","VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE","VITE_ROCKDEV_MAP_TILE_ATTRIBUTION","VITE_ROCKDEV_MAP_PMTILES_URL","VITE_ROCKDEV_MAP_SOURCE_VERSION"]) { if (!process.env[key]) throw new Error(`missing required release build input ${key}`); }'
 RUN npm run build
 
 FROM build AS production-files
@@ -38,6 +95,9 @@ USER 10001:10001
 FROM node-runtime AS api
 CMD ["node", "services/api/dist/main.js"]
 
+FROM node-runtime AS recording-provider
+CMD ["node", "services/api/dist/rockdev/recording-provider-main.js"]
+
 FROM node-runtime AS media-gateway
 CMD ["node", "services/media-gateway/dist/main.js"]
 
@@ -47,18 +107,67 @@ CMD ["node", "services/media-retention-worker/dist/main.js"]
 FROM node-runtime AS mergin-intake-worker
 CMD ["node", "services/api/dist/rockdev/mergin-intake-worker-main.js"]
 
+FROM node-runtime AS mergin-offline-publisher
+CMD ["node", "services/api/dist/rockdev/mergin-offline-publisher-main.js"]
+
 FROM node-runtime AS mergin-attachment-worker
 CMD ["node", "services/api/dist/rockdev/mergin-attachment-worker-main.js"]
 
 FROM node-runtime AS drawpile-outbox-worker
 CMD ["node", "services/api/dist/rockdev/drawpile-outbox-worker-main.js"]
 
-FROM ${ROCKDEV_DRAWPILE_NATIVE_IMAGE} AS drawpile-native
-FROM node-runtime AS drawpile-command-agent
+FROM ${ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE} AS drawpile-node-runtime
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=production-files /src/node_modules node_modules
+COPY --from=production-files /src/packages packages
+COPY --from=production-files /src/services services
+USER 10001:10001
+
+FROM drawpile-node-runtime AS drawpile-command-agent
 USER root
-COPY --from=drawpile-native /usr/local/bin/topomare-drawpile-native /usr/local/bin/topomare-drawpile-native
+COPY --from=drawpile-native-build /out/topomare-drawpile-native /usr/local/bin/topomare-drawpile-native
 USER 10001:10001
 ENTRYPOINT ["node", "services/drawpile-command-agent/dist/main.js"]
+
+FROM drawpile-node-runtime AS drawpile-export-worker
+USER root
+COPY --from=drawpile-native-build /out/dprectool /usr/local/bin/dprectool
+COPY --from=drawpile-native-build /out/drawpile-cmd /usr/local/bin/drawpile-cmd
+COPY --from=build --chmod=0555 /src/services/drawpile-export-worker/dist/native-verifier-cli.js /app/services/drawpile-export-worker/dist/native-verifier-cli.js
+COPY --from=build --chmod=0444 /src/services/drawpile-export-worker/export-protocol-v1.json /app/services/drawpile-export-worker/export-protocol-v1.json
+COPY --from=build --chmod=0555 /src/scripts/create-drawpile-runtime-integrity.mjs /tmp/create-drawpile-runtime-integrity.mjs
+RUN node /tmp/create-drawpile-runtime-integrity.mjs \
+      --output /app/services/drawpile-export-worker/runtime-integrity-v1.json \
+      --native /app/services/drawpile-export-worker/dist/native-verifier-cli.js \
+      --dprectool /usr/local/bin/dprectool \
+      --drawpile-cmd /usr/local/bin/drawpile-cmd \
+      --protocol /app/services/drawpile-export-worker/export-protocol-v1.json \
+    && rm /tmp/create-drawpile-runtime-integrity.mjs
+USER 10001:10001
+ENTRYPOINT ["node", "services/drawpile-export-worker/dist/main.js"]
+
+FROM scratch AS drawpile-export-integrity
+COPY --from=drawpile-export-worker /app/services/drawpile-export-worker/dist/native-verifier-cli.js /native-verifier-cli.js
+COPY --from=drawpile-export-worker /usr/local/bin/dprectool /dprectool
+COPY --from=drawpile-export-worker /usr/local/bin/drawpile-cmd /drawpile-cmd
+COPY --from=drawpile-export-worker /app/services/drawpile-export-worker/export-protocol-v1.json /export-protocol-v1.json
+COPY --from=drawpile-export-worker /app/services/drawpile-export-worker/runtime-integrity-v1.json /runtime-integrity-v1.json
+
+FROM ${ROCKDEV_MERGIN_BACKEND_IMAGE} AS mergin-server
+COPY --chmod=0555 ops/images/mergin-entrypoint.sh /opt/rockdev/mergin-entrypoint.sh
+COPY --chmod=0555 ops/images/mergin-bootstrap-operator.py /opt/rockdev/mergin-bootstrap-operator.py
+COPY ops/mergin-project /opt/rockdev/rockdev-field-v1
+ENTRYPOINT ["/opt/rockdev/mergin-entrypoint.sh"]
+
+FROM ${ROCKDEV_MERGIN_FRONTEND_IMAGE} AS mergin-web
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.mergin-web-version=2025.7.3
+COPY ops/images/mergin-nginx.conf /etc/nginx/conf.d/default.conf
+USER 101:101
 
 FROM build AS operator
 WORKDIR /src
@@ -67,6 +176,26 @@ ENTRYPOINT ["node", "--import", "tsx"]
 CMD ["scripts/verify-migrations.ts"]
 
 FROM ${ROCKDEV_NGINX_IMAGE} AS web
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+ARG VITE_DRAWPILE_EXTAUTH_GROUP
+ARG VITE_ROCKDEV_MERGIN_URL
+ARG VITE_ROCKDEV_DRAWPILE_CLIENT_URL
+ARG VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE
+ARG VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE
+ARG VITE_ROCKDEV_MAP_TILE_ATTRIBUTION
+ARG VITE_ROCKDEV_MAP_PMTILES_URL
+ARG VITE_ROCKDEV_MAP_SOURCE_VERSION
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.frontend.drawpile-extauth-group=${VITE_DRAWPILE_EXTAUTH_GROUP} \
+      de.topomare.rockdev.frontend.mergin-url=${VITE_ROCKDEV_MERGIN_URL} \
+      de.topomare.rockdev.frontend.drawpile-client-url=${VITE_ROCKDEV_DRAWPILE_CLIENT_URL} \
+      de.topomare.rockdev.frontend.catalog-review-url-template=${VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE} \
+      de.topomare.rockdev.frontend.map-tile-url-template=${VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE} \
+      de.topomare.rockdev.frontend.map-tile-attribution=${VITE_ROCKDEV_MAP_TILE_ATTRIBUTION} \
+      de.topomare.rockdev.frontend.map-pmtiles-url=${VITE_ROCKDEV_MAP_PMTILES_URL} \
+      de.topomare.rockdev.frontend.map-source-version=${VITE_ROCKDEV_MAP_SOURCE_VERSION}
 COPY ops/images/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/apps/rockdev-web/dist /usr/share/nginx/html
 USER 101:101

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "contract": "topomare.rockdev.geospatial-build.v1",
+  "sourceReleaseId": "00000000-0000-4000-8000-000000000001",
+  "regionId": "arrabida",
+  "provider": "REPLACE_WITH_REVIEWED_PROVIDER",
+  "dataset": "REPLACE_WITH_REVIEWED_LIDAR_AND_SATELLITE_RELEASE",
+  "mapCatalogVersion": "arrabida-2026-08",
+  "observedAt": "2026-08-27T12:00:00.000Z",
+  "lidarHorizontalCrs": "EPSG:3763",
+  "lidarBounds": [100000, 100000, 130000, 130000],
+  "aoiGeoJsonFile": "/input/arrabida-aoi.geojson",
+  "lidarFiles": ["/input/reviewed-lidar-tile.laz"],
+  "satelliteGeoTiffFile": "/input/reviewed-satellite-mosaic.tif",
+  "tools": {
+    "pdal": "/opt/geospatial/bin/pdal",
+    "gdalwarp": "/opt/geospatial/bin/gdalwarp",
+    "gdaldem": "/opt/geospatial/bin/gdaldem",
+    "gdalContour": "/opt/geospatial/bin/gdal_contour",
+    "gdalTranslate": "/opt/geospatial/bin/gdal_translate",
+    "gdalAddo": "/opt/geospatial/bin/gdaladdo",
+    "ogr2ogr": "/opt/geospatial/bin/ogr2ogr",
+    "rio": "/opt/geospatial/bin/rio",
+    "tippecanoe": "/opt/geospatial/bin/tippecanoe",
+    "pmtiles": "/opt/geospatial/bin/pmtiles"
+  }
+}

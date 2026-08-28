@@ -1,0 +1,263 @@
+# Production release, recovery, and cutover
+
+This runbook is for a greenfield Linux/amd64, single-host Compose deployment. Platform remains the
+only public gateway and RockDB remains the only canonical Catalog. Keep all four Platform routes
+closed, or restricted to the deployment runner, until the staged cutover section. No production
+container mounts repository source and no production operator script runs directly on the host.
+
+## 1. Assemble one immutable release
+
+Use a reviewed source snapshot. Publication tags bind both the commit and exact source tree, so a
+release assembled from reviewed uncommitted changes cannot collide with another tree at the same
+commit. Build the three Drawpile toolchain images from
+`drawpile-toolchain-build.env.example`, publish them with a new receipt directory, and copy the
+generated `drawpile-toolchains.env` into `release-build.env`. Build the 17 release images, retain
+the OCI inventories, SBOMs, provenance, and no-overwrite publication receipts outside this
+checkout, and copy the generated `runtime-images.env` and `runtime-integrity.env` values into the
+owner-private production environment.
+
+```sh
+npm run build:drawpile-toolchains -- \
+  --env /absolute/drawpile-toolchain-build.env \
+  --output /absolute/new-toolchain-output
+npm run publish:production-release -- \
+  --inventory /absolute/new-toolchain-output/toolchain-inventory.json \
+  --receipts /absolute/new-toolchain-receipts
+npm run build:production-release -- \
+  --env /absolute/release-build.env \
+  --toolchain-inventory /absolute/new-toolchain-output/toolchain-inventory.json \
+  --output /absolute/new-release-output
+npm run publish:production-release -- \
+  --inventory /absolute/new-release-output/inventory.json \
+  --receipts /absolute/new-release-receipts
+```
+
+Run the repository build, typecheck, tests, isolated integration, and Mergin restore rehearsal
+against that exact source before accepting the release:
+
+```sh
+npm run build
+npm run typecheck
+npm test
+npm run test:integration:isolated
+MERGIN_ACCEPTANCE_BACKUP_RESTORE_REHEARSAL=1 ops/mergin-acceptance/run.sh
+```
+
+## 2. Install production secret files
+
+Set `ROCKDEV_PRODUCTION_SECRET_ROOT` to an absolute directory outside the checkout. The default
+layout is `/run/rockdev-production-secrets`. The root and its four child directories are
+root-owned mode `0700`; every secret is a regular, non-symlink mode-`0600` file no larger than
+64 KiB. File ownership is:
+
+| Directory | File owner |
+| --- | --- |
+| `node` | `10001:10001` |
+| `operator` | `0:0` |
+| `mergin-backend` | `901:999` |
+| `mergin-data` | `999:999` |
+
+Render the authoritative file inventory without reading secret contents:
+
+```sh
+docker compose --env-file /run/rockdev/release.env \
+  --file ops/production/compose.yaml --profile operator config --format json |
+  jq -r '.secrets | to_entries[] | [.key, .value.file] | @tsv'
+```
+
+The rendered 63 files represent 58 logical inputs; five extra files are cross-UID copies,
+not new authorities. Run release/live validation as root so it can inspect every UID-owned file.
+
+The following cross-UID copies must be byte-identical:
+
+- `rockdev-api-database-url` in `node` and `operator`;
+- the Mergin server database password in `mergin-backend`, `mergin-data`, and `operator`;
+- the Mergin Redis password in `mergin-backend` and `mergin-data`; and
+- the Mergin operator credential in `operator` and `mergin-backend`.
+
+All independent database passwords, URLs, tokens, HMAC keys, signing keys, TLS keys, Mergin salts,
+the Drawpile agent password/operator root, and the Drawpile bootstrap-admin password must be
+distinct. The media capability HMAC is exactly 32 random bytes encoded as canonical base64. The
+Drawpile server certificate must identify `drawpile-srv`; its private key is a new
+logical secret. The command-agent certificate must identify `drawpile-command-agent`, and the
+recording-provider certificate must identify `recording-provider`. All three pairs must be currently
+valid. The export worker trusts the command-agent leaf; the outbox worker receives an exact bundle
+of the command-agent and recording-provider leaves through `NODE_EXTRA_CA_CERTS`. Do not replace
+those trust documents with unrelated certificates. The auth and export Ed25519 keys and key IDs are
+independent.
+
+The node-owned `detector-import-token` is a dedicated service credential and must be distinct from
+every other token. `ROCKDEV_DETECTOR_SUBJECT_UUID` is an opaque Platform subject used for detector
+audit/action attribution; RockDev does not create an identity projection or grant for it. The
+operator-owned `geospatial-deployment-manifest` is non-credential release evidence but uses the
+same protected file boundary: copy and review `ops/geospatial/deployment-manifest.example.json`,
+replace every example acquisition, digest, byte size, license review, and attribution, and keep it
+below 64 KiB.
+
+The Drawpile outbox uses `https://rockdev.topomare.de` for its authenticated media-control POSTs
+and `https://rockdevphotos.topomare.de` for capability-bound object reads. The gateway must route
+only `/v1/photos/*/read-authorizations` on the Rockdev host to the media loopback before the web
+fallback; the two origins must remain distinct.
+
+The Mergin provisioning manifest uses exactly one opaque field-subject UUID plus the distinct
+operator UUID. Start from `ops/mergin-production/provisioning-manifest.example.json`; its credential
+paths already match the container mounts. The CE audit credential has this non-secret identity and
+must not pin a container IP:
+
+```json
+{
+  "databaseUrl": "postgresql://rockdev_mergin_ce_audit:SECRET@mergin-database:5432/mergin",
+  "expectedDatabase": "mergin",
+  "expectedUser": "rockdev_mergin_ce_audit",
+  "expectedServerHostname": "mergin-database",
+  "expectedServerPort": 5432
+}
+```
+
+The operator and reader credentials are strict `{ "login", "password" }` JSON documents; the
+field-account credential is `{ "password" }`; both Rockdev provisioning database credentials are
+`{ "databaseUrl" }`. The validator checks metadata, copy equality, authority separation, TLS pairs,
+the hostname-based audit identity, and the single-field-subject manifest without printing values.
+
+Pull first so every digest is local, then run release validation:
+
+```sh
+docker compose --env-file /run/rockdev/release.env \
+  --file ops/production/compose.yaml --profile operator pull
+npm run production:validate -- release --env /run/rockdev/release.env
+```
+
+`map-data-init` runs the image-contained geospatial publisher against that strict deployment
+manifest. It acquires every credential-free immutable vector, satellite, LiDAR DEM, slope, and
+contour archive with declared size bounds; verifies SHA-256 before publication; then atomically
+publishes `catalog.json`. Existing archive names with different bytes are rejected. The live
+validator requires a valid 127-byte HTTP range response from the vector fallback, while the API
+loads the complete catalog from the same read-only `map-data` volume at startup.
+
+## 3. Rehearse a whole coordinated epoch
+
+Before opening production ingress, start a disposable Docker daemon in its own network namespace
+and deploy the same release there as `rockdev-restore-rehearsal`. Mount the production secret root
+read-only into that daemon host, do not publish the daemon or any nested application port on the
+production host, and record both daemon IDs. The validator requires distinct source and rehearsal
+daemon identities, so the production loopback ports can be reused safely while both stacks exist.
+The disposable daemon replaces the former macOS/device dependency; browser acceptance remains the
+supported RockDev client boundary.
+
+Create and verify all nine empty rehearsal volumes and thirteen networks, then follow the closed-ingress deployment
+sequence in section 4 against the disposable daemon with `--project-name rockdev-restore-rehearsal`. Run the automated field
+observation → attachment → topo → browser authoring → verified Drawpile export → source receipt →
+promotion snapshot → RockDB-stub copy journey. Physical browser, QGIS, and mobile-device exercises
+are explicitly not part of this acceptance.
+
+Validate the running clone with the project allowlist before taking its coordinated backup:
+
+```sh
+npm run production:validate -- live --env /run/rockdev/release.env \
+  --project-name rockdev-restore-rehearsal
+```
+
+Quiesce the API and every media, Mergin, Drawpile, command, export, and outbox writer. A coordinated
+backup must produce these nine new mode-`0600` artifacts from one quiesced instant, using only
+image-contained database/filesystem tools:
+
+1. Rockdev PostgreSQL custom dump;
+2. protected-media archive;
+3. Catalog-source-media archive;
+4. Mergin PostgreSQL custom dump;
+5. Mergin Redis persistence artifact after a successful synchronous save;
+6. Mergin projects archive preserving numeric ownership;
+7. Drawpile recordings and configuration archive;
+8. Drawpile command-agent receipts archive; and
+9. Drawpile export-artifacts archive.
+
+Copy `coordinated-epoch.example.json` outside the checkout and record the exact commit, tree,
+quiescence time, absolute artifact paths, byte lengths, and SHA-256 values. Remove only the exact
+rehearsal project volumes, recreate them, and prove they are empty before restoring every component
+from that epoch. In-place or partial restore is forbidden.
+
+Restart the clone and repeat database privilege checks, worker freshness, Mergin identity, Drawpile
+durable-sync, recording-provider least-privilege checks, attributed contribution replay/export,
+source-CAS reconciliation, empty publication backlog, browser offline acceptance, and one exact
+export/Catalog-copy probe. Retain four new mode-`0600` evidence files in order: isolated daemon
+inspection, empty-volume inspection, restored live validation, and closed-ingress acceptance. Mark
+every restore assertion true and validate the v2 evidence before deleting artifacts:
+
+```sh
+npm run validate:coordinated-epoch -- /absolute/coordinated-epoch.json \
+  --report /absolute/new-coordinated-epoch-validation.json
+```
+
+Retain the mode-`0600` manifest, validation report, and four evidence files. Then remove only the
+explicitly resolved `rockdev-restore-rehearsal` containers, networks, and volumes and destroy the
+disposable daemon. Retain the nine component artifacts with the accepted epoch rather than deleting
+the evidence of the exercise. Production backup retention remains a separate operational policy.
+
+## 4. Deploy production behind closed ingress
+
+Use one command wrapper so every operation has the same exact environment, Compose file, project,
+and operator profile. The `ingress` bridge exists only so Docker can publish loopback frontends
+that otherwise use internal service networks; it does not publish an additional port:
+
+```sh
+rockdev_compose() {
+  docker compose --project-name rockdev \
+    --env-file /run/rockdev/release.env \
+    --file ops/production/compose.yaml --profile operator "$@"
+}
+```
+
+Create the model without starting it. Resolve the project-prefixed resource names from
+`rockdev_compose config --format json`; verify exactly nine new volumes and thirteen networks, every
+durable volume is empty, internal networks remain internal, and only `127.0.0.1:3330-3333` is
+published. Stop if any volume already contains bytes in this greenfield deployment.
+
+Run one-shot jobs individually. `run --rm --no-deps` is intentional: it prevents Compose from
+restarting an already completed bootstrap when a later one-shot exits.
+
+```sh
+rockdev_compose up --detach database mergin-database mergin-redis
+rockdev_compose run --rm --no-deps map-data-init
+rockdev_compose run --rm --no-deps bootstrap-roles
+rockdev_compose run --rm --no-deps migrate
+rockdev_compose run --rm --no-deps mergin-data-init
+rockdev_compose run --rm --no-deps mergin-init
+rockdev_compose run --rm --no-deps mergin-bootstrap-operator
+rockdev_compose run --rm --no-deps mergin-bootstrap-audit-role
+rockdev_compose up --detach mergin-server
+rockdev_compose run --rm --no-deps mergin-compatibility-check
+rockdev_compose run --rm --no-deps provision-mergin
+rockdev_compose run --rm --no-deps media-data-init
+rockdev_compose up --detach media-gateway api
+rockdev_compose run --rm --no-deps drawpile-data-init
+rockdev_compose run --rm --no-deps drawpile-bootstrap
+rockdev_compose up --detach drawpile-server drawpile-command-agent
+rockdev_compose up --detach \
+  media-retention-worker mergin-celery-worker mergin-celery-beat \
+  mergin-intake-worker mergin-attachment-worker drawpile-outbox-worker \
+  drawpile-export-worker
+rockdev_compose up --detach web drawpile-web
+rockdev_compose run --rm --no-deps release-readiness
+npm run production:validate -- live --env /run/rockdev/release.env
+```
+
+Every one-shot must exit zero, every steady container must be running and healthy, worker freshness
+files must be current, and the readiness job must report no Mergin reconciliation or Drawpile
+publication backlog. Run the same automated closed-ingress journey used by the restore clone against
+the production candidate. Do not substitute a manual browser/device report.
+
+## 5. Open routes in stages
+
+For each stage, open only the listed Platform route, run its canonical external probe plus the
+focused automated journey, and then rerun live validation before proceeding:
+
+1. Rockdev web plus API/protected media: `rockdev.topomare.de` and
+   `rockdevphotos.topomare.de`;
+2. Mergin: `rockdevmap.topomare.de`;
+3. Drawpile: `rockdevdraw.topomare.de`.
+
+Completion requires all three route stages, live validation, the automated journey, and the
+coordinated restore report to pass. If a stage fails, close that route and every later route first,
+stop affected writers, and preserve state and immutable evidence. Restore only a complete preceding
+accepted epoch into verified-empty replacement volumes; never delete media inline or roll back an
+append-only migration in place.

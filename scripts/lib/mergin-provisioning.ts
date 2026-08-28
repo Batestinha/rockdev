@@ -1,5 +1,6 @@
 import { constants as fsConstants } from "node:fs";
 import { createHash } from "node:crypto";
+import { lookup } from "node:dns/promises";
 import { open, readFile } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import {
@@ -231,12 +232,16 @@ const OperatorCredentialSchema = z
   .strict();
 const AccountCredentialSchema = z.object({ password: z.string().min(32).max(4096) }).strict();
 const DatabaseCredentialSchema = z.object({ databaseUrl: z.string().min(1).max(4096) }).strict();
-const CeAuditDatabaseCredentialSchema = z
+export const MerginCeAuditDatabaseCredentialSchema = z
   .object({
     databaseUrl: z.string().min(1).max(4096),
     expectedDatabase: z.string().min(1).max(63),
     expectedUser: z.string().min(1).max(63),
-    expectedServerAddress: z.string().ip(),
+    expectedServerHostname: z
+      .string()
+      .min(1)
+      .max(253)
+      .regex(/^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/u),
     expectedServerPort: z.number().int().positive().max(65_535),
   })
   .strict();
@@ -382,7 +387,7 @@ export async function readMerginProvisioningInputs(manifestPath: string): Promis
   operatorCredential: OperatorCredential;
   accountCredentials: ReadonlyMap<string, AccountCredential>;
   databaseUrl: string;
-  ceAuditDatabaseCredential: z.infer<typeof CeAuditDatabaseCredentialSchema>;
+  ceAuditDatabaseCredential: z.infer<typeof MerginCeAuditDatabaseCredentialSchema>;
 }> {
   if (!isAbsolute(manifestPath)) throw new Error("manifest path must be absolute");
   const manifest = MerginProvisioningManifestSchema.parse(
@@ -394,7 +399,7 @@ export async function readMerginProvisioningInputs(manifestPath: string): Promis
     readMode0600Json(manifest.databaseCredentialFile, DatabaseCredentialSchema),
     readMode0600Json(
       manifest.ceAuditDatabaseCredentialFile,
-      CeAuditDatabaseCredentialSchema,
+      MerginCeAuditDatabaseCredentialSchema,
     ),
     Promise.all(
       manifest.accounts.map(async (account) => [
@@ -1122,13 +1127,13 @@ export interface MerginCeAuditInventory {
 }
 
 export class MerginCe2025_7_3AuditDatabaseInventory implements MerginCeAuditInventory {
-  readonly #expected: z.infer<typeof CeAuditDatabaseCredentialSchema>;
+  readonly #expected: z.infer<typeof MerginCeAuditDatabaseCredentialSchema>;
 
   constructor(
     private readonly pool: DatabasePool,
-    input: z.infer<typeof CeAuditDatabaseCredentialSchema>,
+    input: z.infer<typeof MerginCeAuditDatabaseCredentialSchema>,
   ) {
-    this.#expected = CeAuditDatabaseCredentialSchema.parse(input);
+    this.#expected = MerginCeAuditDatabaseCredentialSchema.parse(input);
     let url: URL;
     try {
       url = new URL(this.#expected.databaseUrl);
@@ -1147,7 +1152,7 @@ export class MerginCe2025_7_3AuditDatabaseInventory implements MerginCeAuditInve
       !["postgres:", "postgresql:"].includes(url.protocol) ||
       username !== this.#expected.expectedUser ||
       url.password.length === 0 ||
-      url.hostname.length === 0 ||
+      url.hostname !== this.#expected.expectedServerHostname ||
       database !== this.#expected.expectedDatabase ||
       Number(url.port || "5432") !== this.#expected.expectedServerPort ||
       url.search.length > 0 ||
@@ -1163,9 +1168,16 @@ export class MerginCe2025_7_3AuditDatabaseInventory implements MerginCeAuditInve
     const client = await this.pool.connect();
     let transactionOpen = false;
     try {
+      const resolvedAddresses = new Set((await lookup(
+        this.#expected.expectedServerHostname,
+        { all: true, verbatim: true },
+      )).map((entry) => entry.address));
+      if (resolvedAddresses.size < 1 || resolvedAddresses.size > 16) {
+        throw new MerginProvisioningError("Mergin CE audit database hostname resolution is invalid");
+      }
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
       transactionOpen = true;
-      await this.#assertConnectionAndPrivileges(client);
+      await this.#assertConnectionAndPrivileges(client, resolvedAddresses);
       await this.#assertPinnedSchema(client);
       const allAccounts = CeAuditManagedAccountSchema.array().max(100_000).parse((
         await client.query(
@@ -1226,7 +1238,10 @@ export class MerginCe2025_7_3AuditDatabaseInventory implements MerginCeAuditInve
     }
   }
 
-  async #assertConnectionAndPrivileges(client: PoolClient): Promise<void> {
+  async #assertConnectionAndPrivileges(
+    client: PoolClient,
+    resolvedAddresses: ReadonlySet<string>,
+  ): Promise<void> {
     const result = await client.query<{
       current_user: string;
       current_database: string;
@@ -1310,7 +1325,7 @@ export class MerginCe2025_7_3AuditDatabaseInventory implements MerginCeAuditInve
     if (
       row?.current_user !== this.#expected.expectedUser ||
       row.current_database !== this.#expected.expectedDatabase ||
-      row.server_address !== this.#expected.expectedServerAddress ||
+      !resolvedAddresses.has(row.server_address) ||
       row.server_port !== this.#expected.expectedServerPort ||
       row.transaction_read_only !== "on" ||
       !row.role_exact ||
@@ -1671,7 +1686,9 @@ export class MerginProvisioningService {
         discoveryProjects,
         discoveryActions,
       );
-      if (discoveryActions.length > 0) {
+      if (pendingLedger !== null) {
+        ledger = pendingLedger;
+      } else if (discoveryActions.length > 0) {
         ledger = await this.#prepareProvisioningLedger(
           manifest,
           operator,
@@ -3254,7 +3271,16 @@ export class MerginProvisioningService {
            ) AS exists`,
           [account.topomareUserId],
         );
-        if (existing.rows[0]?.exists === true) continue;
+        if (existing.rows[0]?.exists === true) {
+          await this.#finalizeDatabaseReassertion(
+            client,
+            manifest,
+            ledger,
+            `account:create:${account.topomareUserId}`,
+            "ACCOUNT_CREATE",
+          );
+          continue;
+        }
         if (existing.rows.length !== 1 || existing.rows[0]?.exists !== false) {
           throw new MerginProvisioningError("Mergin account projection lookup is invalid");
         }
@@ -3307,7 +3333,16 @@ export class MerginProvisioningService {
           "SELECT EXISTS (SELECT 1 FROM rockdev.mergin_projects WHERE id = $1::text) AS exists",
           [project.localProjectId],
         );
-        if (existing.rows[0]?.exists === true) continue;
+        if (existing.rows[0]?.exists === true) {
+          await this.#finalizeDatabaseReassertion(
+            client,
+            manifest,
+            ledger,
+            `project:create:${project.localProjectId}`,
+            "PROJECT_CREATE",
+          );
+          continue;
+        }
         if (existing.rows.length !== 1 || existing.rows[0]?.exists !== false) {
           throw new MerginProvisioningError("Mergin project registration lookup is invalid");
         }
@@ -3357,7 +3392,16 @@ export class MerginProvisioningService {
              ) AS exists`,
             [project.localProjectId, membership.topomareUserId],
           );
-          if (existing.rows[0]?.exists === true) continue;
+          if (existing.rows[0]?.exists === true) {
+            await this.#finalizeDatabaseReassertion(
+              client,
+              manifest,
+              ledger,
+              `membership:grant:${project.localProjectId}:${membership.topomareUserId}`,
+              "MEMBERSHIP_GRANT",
+            );
+            continue;
+          }
           if (existing.rows.length !== 1 || existing.rows[0]?.exists !== false) {
             throw new MerginProvisioningError("Mergin membership projection lookup is invalid");
           }
@@ -3399,7 +3443,16 @@ export class MerginProvisioningService {
           );
           if (existing.rows.length === 0) continue;
           if (existing.rows.length !== 1 || existing.rows[0]?.active !== true) {
-            if (existing.rows.length === 1 && existing.rows[0]?.active === false) continue;
+            if (existing.rows.length === 1 && existing.rows[0]?.active === false) {
+              await this.#finalizeDatabaseReassertion(
+                client,
+                manifest,
+                ledger,
+                `membership:revoke:${project.localProjectId}:${membership.topomareUserId}`,
+                "MEMBERSHIP_REVOKE",
+              );
+              continue;
+            }
             throw new MerginProvisioningError("Mergin membership revocation lookup is invalid");
           }
           const operation = this.#requiredLedgerOperation(
@@ -3437,7 +3490,16 @@ export class MerginProvisioningService {
         if (existing.rows.length !== 1 || typeof existing.rows[0]?.active !== "boolean") {
           throw new MerginProvisioningError("Mergin account disablement lookup is invalid");
         }
-        if (!existing.rows[0].active) continue;
+        if (!existing.rows[0].active) {
+          await this.#finalizeDatabaseReassertion(
+            client,
+            manifest,
+            ledger,
+            `account:disable:${account.topomareUserId}`,
+            "ACCOUNT_DISABLE",
+          );
+          continue;
+        }
         const operation = this.#requiredLedgerOperation(
           ledger,
           `account:disable:${account.topomareUserId}`,
@@ -3465,6 +3527,22 @@ export class MerginProvisioningService {
     } finally {
       client.release();
     }
+  }
+
+  async #finalizeDatabaseReassertion(
+    client: PoolClient,
+    manifest: MerginProvisioningManifest,
+    ledger: ProvisioningLedgerContext,
+    operationKey: string,
+    operationType: ProvisioningOperationType,
+  ): Promise<void> {
+    const existing = ledger.operations.get(operationKey);
+    if (existing === undefined || existing.status === "DB_FINALIZED") return;
+    const operation = this.#requiredLedgerOperation(ledger, operationKey, operationType);
+    await client.query(
+      "SELECT rockdev.finalize_mergin_provisioning_reassertion($1::bigint, $2::uuid)",
+      [operation.id, manifest.operatorTopomareUserId],
+    );
   }
 
   async #assertDatabaseExact(

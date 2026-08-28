@@ -177,6 +177,45 @@ export const SourceImageReceiptV1Schema = z
   .strict();
 export type SourceImageReceiptV1 = z.infer<typeof SourceImageReceiptV1Schema>;
 
+export const DrawpileExportSourcePublicationV1Schema = z
+  .object({
+    schemaVersion: z.literal(1),
+    exportArtifactId: CanonicalUuidSchema,
+    sourceRequest: SourceImageWriteRequestV1Schema,
+    sourceReceipt: SourceImageReceiptV1Schema.nullable(),
+  })
+  .strict()
+  .superRefine((publication, context) => {
+    const binding = publication.sourceRequest.sourceBinding;
+    if (
+      publication.sourceRequest.authority !== "DRAWPILE_EXPORT_WRITE" ||
+      publication.sourceRequest.requestId !== publication.exportArtifactId ||
+      binding.kind !== "DRAWPILE_EXPORT" ||
+      (binding.kind === "DRAWPILE_EXPORT" &&
+        binding.exportArtifactId !== publication.exportArtifactId)
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["sourceRequest"],
+        message: "Drawpile publication request must use the export artifact UUID",
+      });
+    }
+    if (
+      publication.sourceReceipt !== null &&
+      (publication.sourceReceipt.authority !== "DRAWPILE_EXPORT_WRITE" ||
+        publication.sourceReceipt.requestId !== publication.exportArtifactId)
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["sourceReceipt"],
+        message: "Drawpile publication receipt must use the export artifact UUID",
+      });
+    }
+  });
+export type DrawpileExportSourcePublicationV1 = z.infer<
+  typeof DrawpileExportSourcePublicationV1Schema
+>;
+
 export const MerginProtectedPromotionIntentV1Schema = z
   .object({
     schemaVersion: z.literal(1),

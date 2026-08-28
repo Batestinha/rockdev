@@ -3,6 +3,8 @@ import {
   drawpileRouteLayerName,
   type DrawpileDocumentProvisionAgentRequest,
   type DrawpileDocumentProvisionAgentResponse,
+  type DrawpileExportFreezeAgentRequest,
+  type DrawpileExportFreezeAgentResponse,
   type DrawpileRouteLayerAgentRequest,
   type DrawpileRouteLayerAgentResponse,
 } from "@topomare/rockdev-contracts";
@@ -20,6 +22,8 @@ export const blobId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d22";
 export const lineId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d23";
 export const semanticLayerId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d24";
 export const sessionUlid = "01j5a7b8c9d0e1f2g3h4jkmnpq";
+export const exportJobId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d25";
+export const exportBundleId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d26";
 
 export async function provisionFixture(
   authorizationSuffix = "one",
@@ -172,4 +176,82 @@ export function routeFixture(): {
     },
   };
   return { request, response, outboxPayload };
+}
+
+export async function exportFreezeFixture(): Promise<{
+  request: DrawpileExportFreezeAgentRequest;
+  response: DrawpileExportFreezeAgentResponse;
+}> {
+  const provision = await provisionFixture();
+  const route = routeFixture();
+  const idempotencyKey = `drawpile-export:${exportJobId}`;
+  const outboxPayload = {
+    drawingDocumentId,
+    exportJobId,
+    drawpileSessionUlid: sessionUlid,
+    idempotencyKey,
+  };
+  const payloadSha256 = sha256Hex(postgresJsonbText(outboxPayload));
+  const exportNonce = sha256Hex(
+    `TOPOMARE_DRAWPILE_EXPORT_CUT_V1\n${exportJobId}\n${drawingDocumentId}\n${sessionUlid}\n`,
+  );
+  const request: DrawpileExportFreezeAgentRequest = {
+    schemaVersion: 1,
+    commandTopic: "drawpile.export.freeze",
+    idempotencyKey,
+    payloadSha256,
+    drawingDocumentId,
+    exportJobId,
+    drawpileSessionUlid: sessionUlid,
+    freezeContract: {
+      drawingExportBundleId: exportBundleId,
+      sessionAlias: provision.response.sessionAlias,
+      photoLayerId: provision.response.photoLayerId,
+      backgroundBlobSha256: provision.response.backgroundBlobSha256,
+      backgroundPixelSha256: provision.response.backgroundPixelSha256,
+      adminDescriptionSha256: provision.response.adminDescriptionSha256,
+      bootstrapContractSha256: provision.response.bootstrapContractSha256,
+      lineMappings: [{
+        lineId,
+        semanticLayerId,
+        stableCode: route.response.stableCode,
+        layerName: route.response.layerName,
+        drawpileLayerId: route.response.drawpileLayerId,
+        brushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY",
+      }],
+      contributionMappings: [],
+      routeBrushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY",
+      annotationPolicy: "REJECT_AT_EXPORT",
+      putImagePolicy: "OPERATOR_ONLY",
+    },
+  };
+  return {
+    request,
+    response: {
+      schemaVersion: 1,
+      status: "succeeded",
+      commandTopic: "drawpile.export.freeze",
+      idempotencyKey,
+      payloadSha256,
+      drawingDocumentId,
+      exportJobId,
+      drawpileSessionUlid: sessionUlid,
+      exportNonce,
+      recordingFileName: `.topomare-export-${sessionUlid}-${exportNonce}.dprec`,
+      recordingByteSize: 4_096,
+      recordingSha256: "a".repeat(64),
+      policyBindingSha256: "b".repeat(64),
+      resetStartId: 1,
+      firstHistoryPosition: 0,
+      historyPosition: 27,
+      sealedAt: "2026-08-25T12:00:00.000Z",
+      verification: {
+        serverRelease: "2.3.0",
+        protocolVersion: "25.1",
+        durableSynchronized: true,
+        editingFrozen: true,
+        automaticHistoryReset: false,
+      },
+    },
+  };
 }

@@ -27,6 +27,11 @@ describe("media gateway configuration", () => {
     const merginTokenFile = await privateFile(directory, "mergin-token", "M".repeat(48));
     const promotionTokenFile = await privateFile(directory, "promotion-token", "O".repeat(48));
     const drawpileTokenFile = await privateFile(directory, "drawpile-token", "D".repeat(48));
+    const drawpileReadTokenFile = await privateFile(
+      directory,
+      "drawpile-read-token",
+      "A".repeat(48),
+    );
     const rockdbTokenFile = await privateFile(directory, "rockdb-token", "C".repeat(48));
     const keyFile = await privateFile(directory, "key", randomBytes(32).toString("base64"));
     await expect(loadMediaGatewayConfig({
@@ -40,6 +45,8 @@ describe("media gateway configuration", () => {
       ROCKDEV_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: merginTokenFile,
       ROCKDEV_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE: promotionTokenFile,
       ROCKDEV_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: drawpileTokenFile,
+      ROCKDEV_MEDIA_GATEWAY_DRAWPILE_READ_AUTHORIZATION_TOKEN_FILE:
+        drawpileReadTokenFile,
       ROCKDEV_MEDIA_GATEWAY_ROCKDB_SOURCE_TOKEN_FILE: rockdbTokenFile,
       ROCKDEV_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE: keyFile,
       ROCKDEV_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: pixelDecoderSha256(),
@@ -60,6 +67,11 @@ describe("media gateway configuration", () => {
     const merginTokenFile = await privateFile(directory, "mergin-token", "M".repeat(48));
     const promotionTokenFile = await privateFile(directory, "promotion-token", "O".repeat(48));
     const drawpileTokenFile = await privateFile(directory, "drawpile-token", "D".repeat(48));
+    const drawpileReadTokenFile = await privateFile(
+      directory,
+      "drawpile-read-token",
+      "A".repeat(48),
+    );
     const rockdbTokenFile = await privateFile(directory, "rockdb-token", "C".repeat(48));
     const keyFile = await privateFile(directory, "key", randomBytes(32).toString("base64"));
     const base = {
@@ -71,6 +83,8 @@ describe("media gateway configuration", () => {
       ROCKDEV_MEDIA_GATEWAY_MERGIN_IMPORT_TOKEN_FILE: merginTokenFile,
       ROCKDEV_MEDIA_GATEWAY_MERGIN_PROTECTED_PROMOTION_TOKEN_FILE: promotionTokenFile,
       ROCKDEV_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: drawpileTokenFile,
+      ROCKDEV_MEDIA_GATEWAY_DRAWPILE_READ_AUTHORIZATION_TOKEN_FILE:
+        drawpileReadTokenFile,
       ROCKDEV_MEDIA_GATEWAY_ROCKDB_SOURCE_TOKEN_FILE: rockdbTokenFile,
       ROCKDEV_MEDIA_GATEWAY_CAPABILITY_HMAC_KEY_FILE: keyFile,
       ROCKDEV_MEDIA_GATEWAY_EXPECTED_PIXEL_DECODER_SHA256: pixelDecoderSha256(),
@@ -94,6 +108,10 @@ describe("media gateway configuration", () => {
     await expect(loadMediaGatewayConfig({
       ...base,
       ROCKDEV_MEDIA_GATEWAY_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: merginTokenFile,
+    })).rejects.toThrow(/distinct service tokens/u);
+    await expect(loadMediaGatewayConfig({
+      ...base,
+      ROCKDEV_MEDIA_GATEWAY_DRAWPILE_READ_AUTHORIZATION_TOKEN_FILE: drawpileTokenFile,
     })).rejects.toThrow(/distinct service tokens/u);
     await expect(loadMediaGatewayConfig({
       ...base,

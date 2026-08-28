@@ -1,0 +1,51 @@
+{
+  "schemaVersion": "rockdev.coordinated-epoch.v2",
+  "epochId": "REPLACE_WITH_REVIEWED_EPOCH_ID",
+  "status": "NOT_RESTORED",
+  "source": {
+    "commit": "MISSING",
+    "tree": "MISSING"
+  },
+  "quiescedAt": "MISSING",
+  "components": [
+    { "name": "rockdev-postgres", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
+    { "name": "protected-media", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
+    { "name": "catalog-source-media", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
+    { "name": "mergin-postgres", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
+    { "name": "mergin-redis", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
+    { "name": "mergin-projects", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
+    { "name": "drawpile-recordings-and-configuration", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
+    { "name": "drawpile-command-receipts", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
+    { "name": "drawpile-export-artifacts", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 }
+  ],
+  "rehearsal": {
+    "targetKind": "disposable-docker-daemon",
+    "projectName": "rockdev-restore-rehearsal",
+    "sourceDaemonId": "MISSING",
+    "targetDaemonId": "MISSING",
+    "targetStartedAt": "MISSING",
+    "networkNamespaceIsolated": false,
+    "productionPortsUnbound": false,
+    "productionSecretsReadOnly": false
+  },
+  "evidence": [
+    { "name": "isolated-daemon-inspection", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
+    { "name": "empty-volume-inspection", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
+    { "name": "restored-live-validation", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
+    { "name": "closed-ingress-acceptance", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 }
+  ],
+  "restore": {
+    "completedAt": "MISSING",
+    "replacementVolumesInitiallyEmpty": false,
+    "wholeEpochOnly": false,
+    "databasePrivilegesVerified": false,
+    "workerFreshnessVerified": false,
+    "merginIdentityVerified": false,
+    "drawpileDurableSyncVerified": false,
+    "sourceCasReconciled": false,
+    "publicationBacklogEmpty": false,
+    "recordingProviderBoundaryVerified": false,
+    "contributionReplayVerified": false,
+    "browserOfflineVerified": false
+  }
+}

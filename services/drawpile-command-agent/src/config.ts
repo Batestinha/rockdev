@@ -15,7 +15,14 @@ import {
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
 const BindHostSchema = z.string().superRefine((value, context) => {
-  if (value === "127.0.0.1") return;
+  if (value === "0.0.0.0" || value === "127.0.0.1") return;
+  if (!/^(?:0|[1-9][0-9]{0,2})(?:\.(?:0|[1-9][0-9]{0,2})){3}$/u.test(value)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "expected wildcard, loopback, or one private IPv4 bind address",
+    });
+    return;
+  }
   const octets = value.split(".").map(Number);
   if (
     octets.length !== 4 ||
@@ -26,7 +33,7 @@ const BindHostSchema = z.string().superRefine((value, context) => {
   ) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
-      message: "expected loopback or one private IPv4 bind address",
+      message: "expected wildcard, loopback, or one private IPv4 bind address",
     });
   }
 });
@@ -70,6 +77,7 @@ const EnvironmentSchema = z
     ROCKDEV_DRAWPILE_AGENT_SERVER_CERTIFICATE_FILE: PathSchema,
     ROCKDEV_DRAWPILE_AGENT_NATIVE_EXECUTABLE: PathSchema,
     ROCKDEV_DRAWPILE_AGENT_PROTECTED_MEDIA_ORIGIN: OriginSchema,
+    ROCKDEV_DRAWPILE_AGENT_RECORDING_ORIGIN: OriginSchema,
     ROCKDEV_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256: Sha256Schema,
     ROCKDEV_DRAWPILE_AGENT_MAXIMUM_BACKGROUND_BYTES: z.coerce
       .number()
@@ -77,6 +85,12 @@ const EnvironmentSchema = z
       .min(1_024)
       .max(100_000_000)
       .default(25_000_000),
+    ROCKDEV_DRAWPILE_AGENT_MAXIMUM_RECORDING_BYTES: z.coerce
+      .number()
+      .int()
+      .min(1_024)
+      .max(33_554_432)
+      .default(33_554_432),
     ROCKDEV_DRAWPILE_AGENT_MAXIMUM_PIXELS: z.coerce
       .number()
       .int()
@@ -140,8 +154,10 @@ export interface DrawpileCommandAgentConfig {
   serverCertificate: Buffer;
   nativeExecutable: string;
   protectedMediaOrigin: string;
+  recordingOrigin: string;
   expectedPixelDecoderSha256: string;
   maximumBackgroundBytes: number;
+  maximumRecordingBytes: number;
   maximumPixels: number;
   mediaTimeoutMs: number;
   nativeTimeoutMs: number;
@@ -178,10 +194,14 @@ export async function loadDrawpileCommandAgentConfig(
       environment.ROCKDEV_DRAWPILE_AGENT_NATIVE_EXECUTABLE,
     ROCKDEV_DRAWPILE_AGENT_PROTECTED_MEDIA_ORIGIN:
       environment.ROCKDEV_DRAWPILE_AGENT_PROTECTED_MEDIA_ORIGIN,
+    ROCKDEV_DRAWPILE_AGENT_RECORDING_ORIGIN:
+      environment.ROCKDEV_DRAWPILE_AGENT_RECORDING_ORIGIN,
     ROCKDEV_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256:
       environment.ROCKDEV_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256,
     ROCKDEV_DRAWPILE_AGENT_MAXIMUM_BACKGROUND_BYTES:
       environment.ROCKDEV_DRAWPILE_AGENT_MAXIMUM_BACKGROUND_BYTES,
+    ROCKDEV_DRAWPILE_AGENT_MAXIMUM_RECORDING_BYTES:
+      environment.ROCKDEV_DRAWPILE_AGENT_MAXIMUM_RECORDING_BYTES,
     ROCKDEV_DRAWPILE_AGENT_MAXIMUM_PIXELS:
       environment.ROCKDEV_DRAWPILE_AGENT_MAXIMUM_PIXELS,
     ROCKDEV_DRAWPILE_AGENT_MEDIA_TIMEOUT_MS:
@@ -303,8 +323,10 @@ export async function loadDrawpileCommandAgentConfig(
       serverCertificate,
       nativeExecutable: parsed.ROCKDEV_DRAWPILE_AGENT_NATIVE_EXECUTABLE,
       protectedMediaOrigin: parsed.ROCKDEV_DRAWPILE_AGENT_PROTECTED_MEDIA_ORIGIN,
+      recordingOrigin: parsed.ROCKDEV_DRAWPILE_AGENT_RECORDING_ORIGIN,
       expectedPixelDecoderSha256: decoderDigest,
       maximumBackgroundBytes: parsed.ROCKDEV_DRAWPILE_AGENT_MAXIMUM_BACKGROUND_BYTES,
+      maximumRecordingBytes: parsed.ROCKDEV_DRAWPILE_AGENT_MAXIMUM_RECORDING_BYTES,
       maximumPixels: parsed.ROCKDEV_DRAWPILE_AGENT_MAXIMUM_PIXELS,
       mediaTimeoutMs: parsed.ROCKDEV_DRAWPILE_AGENT_MEDIA_TIMEOUT_MS,
       nativeTimeoutMs: parsed.ROCKDEV_DRAWPILE_AGENT_NATIVE_TIMEOUT_MS,

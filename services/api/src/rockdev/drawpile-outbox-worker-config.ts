@@ -13,6 +13,9 @@ const EnvironmentSchema = z
     ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN: z.string().url(),
     ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN: z.string().url(),
     ROCKDEV_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE: z.string().min(1).refine(isAbsolute),
+    ROCKDEV_DRAWPILE_RECORDING_PROVIDER_ORIGIN: z.string().url(),
+    ROCKDEV_DRAWPILE_RECORDING_READ_ORIGIN: z.string().url(),
+    ROCKDEV_DRAWPILE_RECORDING_PROVIDER_TOKEN_FILE: z.string().min(1).refine(isAbsolute),
     ROCKDEV_DRAWPILE_WORKER_INSTANCE_ID: z
       .string()
       .regex(/^[a-z0-9][a-z0-9._-]{0,127}$/u),
@@ -63,6 +66,9 @@ export interface DrawpileOutboxWorkerConfig {
   mediaGatewayOrigin: string;
   mediaReadOrigin: string;
   mediaGatewayToken: string;
+  recordingProviderOrigin: string;
+  recordingReadOrigin: string;
+  recordingProviderToken: string;
   workerInstanceId: string;
   pollIntervalMs: number;
   recoveryAfterSeconds: number;
@@ -93,6 +99,12 @@ export async function loadDrawpileOutboxWorkerConfig(
       environment.ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN,
     ROCKDEV_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE:
       environment.ROCKDEV_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE,
+    ROCKDEV_DRAWPILE_RECORDING_PROVIDER_ORIGIN:
+      environment.ROCKDEV_DRAWPILE_RECORDING_PROVIDER_ORIGIN,
+    ROCKDEV_DRAWPILE_RECORDING_READ_ORIGIN:
+      environment.ROCKDEV_DRAWPILE_RECORDING_READ_ORIGIN,
+    ROCKDEV_DRAWPILE_RECORDING_PROVIDER_TOKEN_FILE:
+      environment.ROCKDEV_DRAWPILE_RECORDING_PROVIDER_TOKEN_FILE,
     ROCKDEV_DRAWPILE_WORKER_INSTANCE_ID:
       environment.ROCKDEV_DRAWPILE_WORKER_INSTANCE_ID,
     ROCKDEV_DRAWPILE_POLL_INTERVAL_MS: environment.ROCKDEV_DRAWPILE_POLL_INTERVAL_MS,
@@ -131,7 +143,8 @@ export async function loadDrawpileOutboxWorkerConfig(
       parsed.ROCKDEV_DRAWPILE_WORKER_DATABASE_URL_FILE,
       parsed.ROCKDEV_DRAWPILE_COMMAND_AGENT_TOKEN_FILE,
       parsed.ROCKDEV_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE,
-    ]).size !== 3
+      parsed.ROCKDEV_DRAWPILE_RECORDING_PROVIDER_TOKEN_FILE,
+    ]).size !== 4
   ) {
     throw new Error("Drawpile worker credential files must be distinct");
   }
@@ -179,8 +192,20 @@ export async function loadDrawpileOutboxWorkerConfig(
     parsed.ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN,
     "Drawpile media-read origin",
   );
-  if (new Set([commandAgentOrigin, mediaGatewayOrigin, mediaReadOrigin]).size !== 3) {
-    throw new Error("Drawpile command-agent and media origins must be distinct");
+  const recordingProviderOrigin = productionHttpsOrigin(
+    parsed.ROCKDEV_DRAWPILE_RECORDING_PROVIDER_ORIGIN,
+    "Drawpile recording-provider origin",
+  );
+  const recordingReadOrigin = productionHttpsOrigin(
+    parsed.ROCKDEV_DRAWPILE_RECORDING_READ_ORIGIN,
+    "Drawpile recording-read origin",
+  );
+  if (recordingProviderOrigin !== recordingReadOrigin || new Set([
+    commandAgentOrigin, mediaGatewayOrigin, mediaReadOrigin, recordingProviderOrigin,
+  ]).size !== 4) {
+    throw new Error(
+      "Drawpile recording control/read origins must match and remain distinct from command/media origins",
+    );
   }
   const commandAgentToken = await readServiceToken(
     parsed.ROCKDEV_DRAWPILE_COMMAND_AGENT_TOKEN_FILE,
@@ -192,10 +217,18 @@ export async function loadDrawpileOutboxWorkerConfig(
     "Drawpile media-gateway token",
     expectedSecretUid,
   );
+  const recordingProviderToken = await readServiceToken(
+    parsed.ROCKDEV_DRAWPILE_RECORDING_PROVIDER_TOKEN_FILE,
+    "Drawpile recording-provider token",
+    expectedSecretUid,
+  );
   if (
     commandAgentToken === mediaGatewayToken ||
+    commandAgentToken === recordingProviderToken ||
     commandAgentToken === databasePassword ||
-    mediaGatewayToken === databasePassword
+    mediaGatewayToken === recordingProviderToken ||
+    mediaGatewayToken === databasePassword ||
+    recordingProviderToken === databasePassword
   ) {
     throw new Error("Drawpile command-agent, media, and database credentials must be distinct");
   }
@@ -207,6 +240,9 @@ export async function loadDrawpileOutboxWorkerConfig(
     mediaGatewayOrigin,
     mediaReadOrigin,
     mediaGatewayToken,
+    recordingProviderOrigin,
+    recordingReadOrigin,
+    recordingProviderToken,
     workerInstanceId: parsed.ROCKDEV_DRAWPILE_WORKER_INSTANCE_ID,
     pollIntervalMs: parsed.ROCKDEV_DRAWPILE_POLL_INTERVAL_MS,
     recoveryAfterSeconds: parsed.ROCKDEV_DRAWPILE_RECOVERY_AFTER_SECONDS,

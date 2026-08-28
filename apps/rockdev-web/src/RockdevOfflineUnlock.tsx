@@ -1,0 +1,83 @@
+import type { BrowserSession } from "@topomare/rockdev-web-ui";
+import { Alert, Button, Card, Form, Input, Space, Typography } from "antd";
+import { LockKeyhole } from "lucide-react";
+import { useEffect, useState } from "react";
+import {
+  RockdevEncryptedOfflineStore,
+  probeRockdevOfflineStorage,
+  type RockdevOfflineSnapshot,
+} from "./offline-storage.js";
+
+export interface OfflineBootstrap {
+  store: RockdevEncryptedOfflineStore;
+  snapshot: RockdevOfflineSnapshot;
+  session: BrowserSession;
+}
+
+export function RockdevOfflineUnlock({
+  onUnlocked,
+}: {
+  onUnlocked: (bootstrap: OfflineBootstrap) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [supported, setSupported] = useState<boolean>();
+  useEffect(() => {
+    let active = true;
+    void probeRockdevOfflineStorage().then((available) => {
+      if (active) setSupported(available);
+    });
+    return () => { active = false; };
+  }, []);
+  if (supported === undefined) {
+    return <Alert type="info" showIcon message="Checking protected offline storage…" />;
+  }
+  if (!supported) {
+    return <Alert type="error" showIcon message="RockDev offline storage is unavailable on this device." />;
+  }
+  const unlock = async ({ pin }: { pin: string }) => {
+    setBusy(true);
+    setError(undefined);
+    try {
+      const store = await RockdevEncryptedOfflineStore.unlock(pin);
+      const snapshot = await store.loadSnapshot();
+      if (!snapshot) {
+        store.close();
+        throw new Error("No saved RockDev field workspace was found");
+      }
+      onUnlocked({
+        store,
+        snapshot,
+        session: { authenticated: true, user: snapshot.identity },
+      });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not unlock RockDev");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <main className="offline-unlock-page">
+      <Card className="offline-unlock-card">
+        <Space direction="vertical" size="middle" className="site-detail-stack">
+          <LockKeyhole size={32} />
+          <Typography.Title level={2}>RockDev offline</Typography.Title>
+          <Typography.Paragraph type="secondary">
+            Platform is unreachable. Unlock the encrypted field workspace saved on this device.
+          </Typography.Paragraph>
+          {error ? <Alert type="error" showIcon message={error} /> : null}
+          <Form onFinish={(values) => void unlock(values as { pin: string })} layout="vertical">
+            <Form.Item name="pin" label="Offline PIN" rules={[{
+              required: true,
+              pattern: /^[0-9]{6,12}$/u,
+              message: "Enter the 6–12 digit offline PIN",
+            }]}>
+              <Input.Password inputMode="numeric" autoComplete="current-password" autoFocus />
+            </Form.Item>
+            <Button type="primary" htmlType="submit" loading={busy} block>Unlock RockDev</Button>
+          </Form>
+        </Space>
+      </Card>
+    </main>
+  );
+}

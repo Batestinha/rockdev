@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "exportArtifactId": "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2e",
+  "sourceRequest": {
+    "schemaVersion": 1,
+    "authority": "DRAWPILE_EXPORT_WRITE",
+    "requestId": "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2e",
+    "sourceBinding": {
+      "schemaVersion": 1,
+      "kind": "DRAWPILE_EXPORT",
+      "drawingDocumentId": "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c",
+      "drawingExportBundleId": "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d",
+      "exportArtifactId": "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2e",
+      "artifactRole": "TOPO_PNG",
+      "sessionUlid": "01hzy3n8w4x6m2j7q9v5t0k1bc",
+      "resetStartId": 4,
+      "historyPosition": 88,
+      "exportBundleSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "exportManifestSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "lineMappingSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+    },
+    "expectedSha256": "3cc4f2f72a7cfed0d3dddf8cdd9a175ed5df6fb6379a128ad504585ec9beed59",
+    "expectedByteSize": 95
+  },
+  "sourceReceipt": {
+    "schemaVersion": 1,
+    "authority": "DRAWPILE_EXPORT_WRITE",
+    "requestId": "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2e",
+    "requestSha256": "4de7bd4568f5c60f5e2fb4a6fbb273d9f934071a3e8dfe033e2256ffa75ff4b1",
+    "sourceBindingSha256": "6defa19ee9b700f92f0fe9d0a3ca9f1aa61e7a4d04bd566c93272976eef4f56d",
+    "object": {
+      "schemaVersion": 1,
+      "objectKey": "sha256/3c/3cc4f2f72a7cfed0d3dddf8cdd9a175ed5df6fb6379a128ad504585ec9beed59",
+      "sha256": "3cc4f2f72a7cfed0d3dddf8cdd9a175ed5df6fb6379a128ad504585ec9beed59",
+      "byteSize": 95,
+      "mimeType": "image/png",
+      "width": 2,
+      "height": 2,
+      "canonicalPixelSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "pixelDecoderSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "verifiedAt": "2026-08-20T12:00:00.000Z"
+    },
+    "receiptSha256": "9e077eb8b364481068ca75b2f106fdacb03bc4f01177453273b3ce59a3c0c704"
+  }
+}

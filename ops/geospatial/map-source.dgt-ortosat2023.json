@@ -1,0 +1,41 @@
+{
+  "kind": "WMS_RASTER",
+  "sourceId": "dgt-ortosat2023-rgb",
+  "sourceVersion": "b2a1ca02-2026-04-02",
+  "title": "DGT OrtoSat2023 true colour",
+  "role": "SATELLITE_BASEMAP",
+  "regionId": "portugal-continental",
+  "coverage": {
+    "type": "Polygon",
+    "coordinates": [[
+      [-10.1934, 36.7643],
+      [-5.70954, 36.7643],
+      [-5.70954, 42.2796],
+      [-10.1934, 42.2796],
+      [-10.1934, 36.7643]
+    ]]
+  },
+  "minimumZoom": 7,
+  "maximumZoom": 19,
+  "defaultPriority": 200,
+  "attribution": {
+    "text": "Direção-Geral do Território — OrtoSat2023; Pleiades-Neo/Airbus",
+    "url": "https://smos.dgterritorio.gov.pt/cartografia-de-base"
+  },
+  "rights": {
+    "viewAllowed": true,
+    "offlineAllowed": false,
+    "analysisAllowed": false,
+    "redistributionAllowed": false,
+    "licenseUrl": "https://www.dgterritorio.gov.pt/dados-abertos",
+    "reviewedAt": "2026-08-27T23:08:47.000Z",
+    "basisSha256": "5520a6ab8ac646160b477b89be1513076225dede2c1f1ddb3fe32661d2330ad9"
+  },
+  "baseUrl": "https://ortos.dgterritorio.gov.pt/wms/ortosat2023",
+  "version": "1.1.1",
+  "spatialReference": "EPSG:3857",
+  "layers": "ortoSat2023-CorVerdadeira",
+  "styles": "",
+  "format": "image/jpeg",
+  "tileSize": 256
+}

@@ -1,0 +1,74 @@
+{
+  "schemaVersion": 1,
+  "contract": "topomare.rockdev.map-catalog.v1",
+  "catalogVersion": "arrabida-dgt-2026-08-28",
+  "generatedAt": "2026-08-27T23:21:33.000Z",
+  "sources": [
+    {
+      "kind": "VECTOR_PMTILES",
+      "sourceId": "portugal-vector",
+      "sourceVersion": "protomaps-v4.15.2-osm-2026-08-26",
+      "title": "Portugal vector map",
+      "role": "VECTOR_BASEMAP",
+      "coverage": {
+        "type": "Polygon",
+        "coordinates": [[[-31.6, 29], [-5.9, 29], [-5.9, 42.4], [-31.6, 42.4], [-31.6, 29]]]
+      },
+      "minimumZoom": 0,
+      "maximumZoom": 15,
+      "defaultPriority": 1,
+      "attribution": {
+        "text": "© OpenStreetMap contributors",
+        "url": "https://www.openstreetmap.org/copyright"
+      },
+      "rights": {
+        "viewAllowed": true,
+        "offlineAllowed": true,
+        "analysisAllowed": true,
+        "redistributionAllowed": true,
+        "licenseUrl": "https://www.openstreetmap.org/copyright",
+        "reviewedAt": "2026-08-27T23:21:33.000Z",
+        "basisSha256": "f0e7f4021d275da47e7fb7f1ed3093c2d2db6f26b021c1dd4317d8262e041d28"
+      },
+      "archiveUrl": "https://rockdev.topomare.de/maps/portugal.pmtiles",
+      "archiveSha256": "36f97c87319357a5a5e9a510bd37e004043d388443a7a50139757878651baa1f",
+      "archiveByteSize": 970599166,
+      "vectorSchema": "PROTOMAPS"
+    },
+    {
+      "kind": "WMS_RASTER",
+      "sourceId": "dgt-ortosat2023-rgb",
+      "sourceVersion": "b2a1ca02-2026-04-02",
+      "title": "DGT OrtoSat2023 true colour",
+      "role": "SATELLITE_BASEMAP",
+      "regionId": "portugal-continental",
+      "coverage": {
+        "type": "Polygon",
+        "coordinates": [[[-10.1934, 36.7643], [-5.70954, 36.7643], [-5.70954, 42.2796], [-10.1934, 42.2796], [-10.1934, 36.7643]]]
+      },
+      "minimumZoom": 7,
+      "maximumZoom": 19,
+      "defaultPriority": 200,
+      "attribution": {
+        "text": "Direção-Geral do Território — OrtoSat2023; Pleiades-Neo/Airbus",
+        "url": "https://smos.dgterritorio.gov.pt/cartografia-de-base"
+      },
+      "rights": {
+        "viewAllowed": true,
+        "offlineAllowed": false,
+        "analysisAllowed": false,
+        "redistributionAllowed": false,
+        "licenseUrl": "https://www.dgterritorio.gov.pt/dados-abertos",
+        "reviewedAt": "2026-08-27T23:08:47.000Z",
+        "basisSha256": "5520a6ab8ac646160b477b89be1513076225dede2c1f1ddb3fe32661d2330ad9"
+      },
+      "baseUrl": "https://ortos.dgterritorio.gov.pt/wms/ortosat2023",
+      "version": "1.1.1",
+      "spatialReference": "EPSG:3857",
+      "layers": "ortoSat2023-CorVerdadeira",
+      "styles": "",
+      "format": "image/jpeg",
+      "tileSize": 256
+    }
+  ]
+}

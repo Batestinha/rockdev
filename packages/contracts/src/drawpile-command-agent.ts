@@ -16,7 +16,7 @@ export const DrawpileCommandIdempotencyKeySchema = z
   .min(1)
   .max(255)
   .regex(
-    /^drawpile-(?:provision|layer):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+    /^drawpile-(?:provision|layer|contribution|export):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
   );
 
 export const DrawpileStableCodeSchema = z.string().min(4).max(24).regex(/^R[0-9]{3,}$/u);
@@ -39,6 +39,19 @@ export function drawpileRouteLayerName(stableCodeValue: string, labelValue: stri
     result += codePoint;
   }
   return DrawpileLayerNameSchema.parse(result.trimEnd());
+}
+
+export function drawpileContributionLayerName(
+  stableCodeValue: string,
+  actorUserIdValue: string,
+  contributionIdValue: string,
+): string {
+  const stableCode = DrawpileStableCodeSchema.parse(stableCodeValue);
+  const actorUserId = UuidSchema.parse(actorUserIdValue);
+  const contributionId = UuidSchema.parse(contributionIdValue);
+  return DrawpileLayerNameSchema.parse(
+    `${stableCode} contribution ${actorUserId} ${contributionId.slice(0, 8)}`,
+  );
 }
 
 const HttpsReadUrlSchema = z.string().url().max(4_096).superRefine((value, context) => {
@@ -137,6 +150,24 @@ export const DrawpileRouteLayerOutboxPayloadSchema = z
     }
   });
 
+export const DrawpileTopoContributionOutboxPayloadSchema = z
+  .object({
+    drawingDocumentId: UuidSchema,
+    lineId: UuidSchema,
+    contributionId: UuidSchema,
+    idempotencyKey: DrawpileCommandIdempotencyKeySchema,
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.idempotencyKey !== `drawpile-contribution:${value.contributionId}`) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["idempotencyKey"],
+        message: "contribution idempotency key must be derived from the contribution ID",
+      });
+    }
+  });
+
 const CommandEnvelopeSchema = z.object({
   schemaVersion: z.literal(1),
   idempotencyKey: DrawpileCommandIdempotencyKeySchema,
@@ -204,6 +235,188 @@ export type DrawpileRouteLayerAgentRequest = z.infer<
   typeof DrawpileRouteLayerAgentRequestSchema
 >;
 
+export const DrawpileTopoContributionAgentRequestSchema = CommandEnvelopeSchema.extend({
+  commandTopic: z.literal("drawpile.topo_contribution.replay"),
+  contributionId: UuidSchema,
+  drawingDocumentId: UuidSchema,
+  drawpileSessionUlid: DrawpileSessionUlidSchema,
+  lineId: UuidSchema,
+  semanticLayerId: UuidSchema,
+  stableCode: DrawpileStableCodeSchema,
+  actorUserId: UuidSchema,
+  baseResetStartId: z.number().int().min(0).max(4_294_967_295),
+  baseHistoryPosition: z.number().int().min(0).max(4_294_967_295),
+  backgroundPixelSha256: Sha256Schema,
+  recordingSha256: Sha256Schema,
+  recordingByteSize: z.number().int().min(1).max(33_554_432),
+  layerName: DrawpileLayerNameSchema,
+  replayPolicy: z.literal("ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1"),
+  recordingReadAuthorization: z
+    .object({
+      contributionId: UuidSchema,
+      sha256: Sha256Schema,
+      byteSize: z.number().int().min(1).max(33_554_432),
+      url: HttpsReadUrlSchema,
+      expiresAt: IsoDateTimeSchema,
+    })
+    .strict(),
+})
+  .strict()
+  .superRefine((value, context) => {
+    if (
+      value.idempotencyKey !== `drawpile-contribution:${value.contributionId}` ||
+      value.layerName !== drawpileContributionLayerName(
+        value.stableCode,
+        value.actorUserId,
+        value.contributionId,
+      ) ||
+      value.recordingReadAuthorization.contributionId !== value.contributionId ||
+      value.recordingReadAuthorization.sha256 !== value.recordingSha256 ||
+      value.recordingReadAuthorization.byteSize !== value.recordingByteSize
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "contribution command identity or recording authorization differs",
+      });
+    }
+  });
+export type DrawpileTopoContributionAgentRequest = z.infer<
+  typeof DrawpileTopoContributionAgentRequestSchema
+>;
+
+export const DrawpileExportFreezeOutboxPayloadSchema = z
+  .object({
+    drawingDocumentId: UuidSchema,
+    exportJobId: UuidSchema,
+    drawpileSessionUlid: DrawpileSessionUlidSchema,
+    idempotencyKey: DrawpileCommandIdempotencyKeySchema,
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.idempotencyKey !== `drawpile-export:${value.exportJobId}`) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["idempotencyKey"],
+        message: "export-freeze idempotency key must be derived from the export job ID",
+      });
+    }
+  });
+export type DrawpileExportFreezeOutboxPayload = z.infer<
+  typeof DrawpileExportFreezeOutboxPayloadSchema
+>;
+
+export const DrawpileExportFrozenLineSchema = z
+  .object({
+    lineId: UuidSchema,
+    semanticLayerId: UuidSchema,
+    stableCode: DrawpileStableCodeSchema,
+    layerName: DrawpileLayerNameSchema,
+    drawpileLayerId: DrawpileLayerIdSchema,
+    brushPolicy: z.literal("AUTHENTICATED_ROUTE_BRUSH_ONLY"),
+  })
+  .strict();
+
+export const DrawpileExportFrozenContributionSchema = z
+  .object({
+    contributionId: UuidSchema,
+    lineId: UuidSchema,
+    actorUserId: UuidSchema,
+    recordingSha256: Sha256Schema,
+    layerName: DrawpileLayerNameSchema,
+    drawpileLayerId: DrawpileLayerIdSchema,
+    replayPolicy: z.literal("ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1"),
+  })
+  .strict();
+
+export const DrawpileExportFreezeContractSchema = z
+  .object({
+    drawingExportBundleId: UuidSchema,
+    sessionAlias: DrawpileSessionAliasSchema,
+    photoLayerId: DrawpileLayerIdSchema,
+    backgroundBlobSha256: Sha256Schema,
+    backgroundPixelSha256: Sha256Schema,
+    adminDescriptionSha256: Sha256Schema,
+    bootstrapContractSha256: Sha256Schema,
+    lineMappings: z.array(DrawpileExportFrozenLineSchema).min(1).max(256),
+    contributionMappings: z.array(DrawpileExportFrozenContributionSchema).max(4_096),
+    routeBrushPolicy: z.literal("AUTHENTICATED_ROUTE_BRUSH_ONLY"),
+    annotationPolicy: z.literal("REJECT_AT_EXPORT"),
+    putImagePolicy: z.literal("OPERATOR_ONLY"),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    const unique = (items: readonly unknown[]): boolean => new Set(items).size === items.length;
+    if (
+      value.photoLayerId !== 1 ||
+      !unique(value.lineMappings.map((line) => line.lineId)) ||
+      !unique(value.lineMappings.map((line) => line.semanticLayerId)) ||
+      !unique(value.lineMappings.map((line) => line.stableCode)) ||
+      !unique(value.lineMappings.map((line) => line.drawpileLayerId)) ||
+      value.lineMappings.some((line) => line.drawpileLayerId === value.photoLayerId) ||
+      !unique(value.contributionMappings.map((item) => item.contributionId)) ||
+      !unique(value.contributionMappings.map((item) => item.drawpileLayerId)) ||
+      value.contributionMappings.some((item) =>
+        item.drawpileLayerId === value.photoLayerId ||
+        value.lineMappings.some((line) => line.drawpileLayerId === item.drawpileLayerId) ||
+        !value.lineMappings.some((line) => line.lineId === item.lineId))
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["lineMappings"],
+        message: "frozen export policy contains conflicting layer identities",
+      });
+    }
+    for (let index = 0; index < value.lineMappings.length; index += 1) {
+      const line = value.lineMappings[index]!;
+      if (
+        line.layerName.split(" ", 1)[0] !== line.stableCode ||
+        (index > 0 && line.drawpileLayerId <= value.lineMappings[index - 1]!.drawpileLayerId)
+      ) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["lineMappings", index],
+          message: "frozen export layers must use canonical names and ascending layer IDs",
+        });
+      }
+    }
+    for (let index = 1; index < value.contributionMappings.length; index += 1) {
+      if (
+        value.contributionMappings[index]!.drawpileLayerId <=
+        value.contributionMappings[index - 1]!.drawpileLayerId
+      ) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["contributionMappings", index],
+          message: "frozen contribution layers must use ascending layer IDs",
+        });
+      }
+    }
+  });
+export type DrawpileExportFreezeContract = z.infer<
+  typeof DrawpileExportFreezeContractSchema
+>;
+
+export const DrawpileExportFreezeAgentRequestSchema = CommandEnvelopeSchema.extend({
+  commandTopic: z.literal("drawpile.export.freeze"),
+  drawingDocumentId: UuidSchema,
+  exportJobId: UuidSchema,
+  drawpileSessionUlid: DrawpileSessionUlidSchema,
+  freezeContract: DrawpileExportFreezeContractSchema,
+})
+  .strict()
+  .superRefine((value, context) => {
+    if (value.idempotencyKey !== `drawpile-export:${value.exportJobId}`) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["idempotencyKey"],
+        message: "export-freeze idempotency key must be derived from the export job ID",
+      });
+    }
+  });
+export type DrawpileExportFreezeAgentRequest = z.infer<
+  typeof DrawpileExportFreezeAgentRequestSchema
+>;
+
 const CommandSuccessEnvelopeSchema = CommandEnvelopeSchema.extend({
   status: z.literal("succeeded"),
 });
@@ -263,6 +476,77 @@ export type DrawpileRouteLayerAgentResponse = z.infer<
   typeof DrawpileRouteLayerAgentResponseSchema
 >;
 
+export const DrawpileTopoContributionAgentResponseSchema =
+  CommandSuccessEnvelopeSchema.extend({
+    commandTopic: z.literal("drawpile.topo_contribution.replay"),
+    contributionId: UuidSchema,
+    drawingDocumentId: UuidSchema,
+    drawpileSessionUlid: DrawpileSessionUlidSchema,
+    lineId: UuidSchema,
+    actorUserId: UuidSchema,
+    recordingSha256: Sha256Schema,
+    layerName: DrawpileLayerNameSchema,
+    drawpileLayerId: DrawpileLayerIdSchema,
+    replayedMessageCount: z.number().int().min(1).max(5_000_000),
+    verification: z
+      .object({
+        serverRelease: z.literal("2.3.0"),
+        protocolVersion: z.literal("25.1"),
+        recordingDigestVerified: z.literal(true),
+        baseSessionAndResetMatched: z.literal(true),
+        laterLiveHistoryAccepted: z.literal(true),
+        brushMessagesOnly: z.literal(true),
+        contributionLayerImmutable: z.literal(true),
+        durableSynchronized: z.literal(true),
+      })
+      .strict(),
+  }).strict();
+export type DrawpileTopoContributionAgentResponse = z.infer<
+  typeof DrawpileTopoContributionAgentResponseSchema
+>;
+
+export const DrawpileExportFreezeAgentResponseSchema = CommandSuccessEnvelopeSchema.extend({
+  commandTopic: z.literal("drawpile.export.freeze"),
+  drawingDocumentId: UuidSchema,
+  exportJobId: UuidSchema,
+  drawpileSessionUlid: DrawpileSessionUlidSchema,
+  exportNonce: Sha256Schema,
+  recordingFileName: z.string().regex(/^\.topomare-export-[0-7][0-9a-hjkmnp-tv-z]{25}-[a-f0-9]{64}\.dprec$/u),
+  recordingByteSize: z.number().int().min(1).max(536_870_912),
+  recordingSha256: Sha256Schema,
+  policyBindingSha256: Sha256Schema,
+  resetStartId: z.number().int().min(1).max(4_294_967_295),
+  firstHistoryPosition: z.number().int().min(0).max(4_294_967_295),
+  historyPosition: z.number().int().min(0).max(4_294_967_295),
+  sealedAt: IsoDateTimeSchema,
+  verification: z
+    .object({
+      serverRelease: z.literal("2.3.0"),
+      protocolVersion: z.literal("25.1"),
+      durableSynchronized: z.literal(true),
+      editingFrozen: z.literal(true),
+      automaticHistoryReset: z.literal(false),
+    })
+    .strict(),
+})
+  .strict()
+  .superRefine((value, context) => {
+    if (
+      value.recordingFileName !==
+        `.topomare-export-${value.drawpileSessionUlid}-${value.exportNonce}.dprec` ||
+      value.historyPosition < value.firstHistoryPosition
+    ) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["recordingFileName"],
+        message: "sealed recording identity does not match its export cut",
+      });
+    }
+  });
+export type DrawpileExportFreezeAgentResponse = z.infer<
+  typeof DrawpileExportFreezeAgentResponseSchema
+>;
+
 export const DrawpileCommandAgentRejectionCodeSchema = z.enum([
   "background_unavailable",
   "background_digest_mismatch",
@@ -270,6 +554,12 @@ export const DrawpileCommandAgentRejectionCodeSchema = z.enum([
   "session_contract_mismatch",
   "layer_identity_conflict",
   "document_unavailable",
+  "durable_sync_unavailable",
+  "history_cut_conflict",
+  "session_reset_conflict",
+  "recording_digest_mismatch",
+  "recording_contract_mismatch",
+  "contribution_identity_conflict",
 ]);
 export type DrawpileCommandAgentRejectionCode = z.infer<
   typeof DrawpileCommandAgentRejectionCodeSchema
@@ -289,11 +579,34 @@ export const DrawpileCommandAgentRejectionSchema = z.discriminatedUnion("command
   }).strict(),
   CommandEnvelopeSchema.extend({
     status: z.literal("rejected"),
+    commandTopic: z.literal("drawpile.topo_contribution.replay"),
+    code: z.enum([
+      "session_contract_mismatch",
+      "session_reset_conflict",
+      "recording_digest_mismatch",
+      "recording_contract_mismatch",
+      "contribution_identity_conflict",
+      "document_unavailable",
+      "durable_sync_unavailable",
+    ]),
+  }).strict(),
+  CommandEnvelopeSchema.extend({
+    status: z.literal("rejected"),
     commandTopic: z.literal("drawpile.route_layer.create"),
     code: z.enum([
       "layer_identity_conflict",
       "session_contract_mismatch",
       "document_unavailable",
+    ]),
+  }).strict(),
+  CommandEnvelopeSchema.extend({
+    status: z.literal("rejected"),
+    commandTopic: z.literal("drawpile.export.freeze"),
+    code: z.enum([
+      "session_contract_mismatch",
+      "document_unavailable",
+      "durable_sync_unavailable",
+      "history_cut_conflict",
     ]),
   }).strict(),
 ]);
@@ -307,16 +620,20 @@ export const DrawpileCommandAgentContractSchema = z
     commands: z.tuple([
       z.literal("drawpile.document.provision"),
       z.literal("drawpile.route_layer.create"),
+      z.literal("drawpile.topo_contribution.replay"),
+      z.literal("drawpile.export.freeze"),
     ]),
     commandMethod: z.literal("PUT"),
     commandPathTemplate: z.literal("/v1/commands/{idempotencyKey}"),
     idempotencyMode: z.literal("immutable-key-and-payload-sha256"),
     authorizationPersistence: z.literal("ephemeral-not-command-identity"),
     maximumBackgroundReadAuthorizationSeconds: z.literal(300),
+    maximumRecordingReadAuthorizationSeconds: z.literal(120),
     authenticationMode: z.literal("bearer-service-token"),
     sessionCreationMode: z.literal("native-protocol-companion"),
     automaticHistoryReset: z.literal(false),
     photoLayerWritePolicy: z.literal("OPERATOR_ONLY"),
     routeLayerPolicy: z.literal("AUTHENTICATED_ROUTE_BRUSH_ONLY"),
+    contributionLayerPolicy: z.literal("ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1"),
   })
   .strict();

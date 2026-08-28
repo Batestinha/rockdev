@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
-  "providerNamespace": "topomare-ce",
+  "providerNamespace": "mergin-primary",
   "merginOrigin": "https://rockdevmap.topomare.de",
-  "databaseCredentialFile": "/deployment/secrets/topomare-owner-database.json",
-  "ceAuditDatabaseCredentialFile": "/deployment/secrets/mergin-ce-audit-database.json",
-  "operatorCredentialFile": "/deployment/secrets/mergin-operator.json",
+  "databaseCredentialFile": "/run/secrets/operator-database-credential",
+  "ceAuditDatabaseCredentialFile": "/run/secrets/ce-audit-database",
+  "operatorCredentialFile": "/run/secrets/operator-credential",
   "operatorTopomareUserId": "00000000-0000-4000-8000-000000000001",
   "workspaceName": "topomare",
   "accounts": [
     {
       "topomareUserId": "00000000-0000-4000-8000-000000000002",
-      "credentialFile": "/deployment/secrets/mergin-account-00000000000040008000000000000002.json",
+      "credentialFile": "/run/secrets/account-credential",
       "credentialSecretRef": "secret://deployment/mergin/accounts/00000000-0000-4000-8000-000000000002",
       "state": "active",
       "disableReason": null

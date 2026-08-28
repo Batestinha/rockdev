@@ -1,4 +1,9 @@
-import type { RockdevSiteRecord, RockdevSiteState } from "@topomare/rockdev-contracts";
+import type {
+  RockdevMapCatalogV1,
+  RockdevDetectionProvenanceV1,
+  RockdevSiteRecord,
+  RockdevSiteState,
+} from "@topomare/rockdev-contracts";
 import {
   Alert,
   Button,
@@ -28,13 +33,20 @@ import {
   Search,
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import type { RockdevMapTileConfig } from "./config.js";
 import { MapAttribution } from "./MapAttribution.js";
-import { createSite, loadSites, transitionSite } from "./site-api.js";
-import { SiteMap } from "./SiteMap.js";
+import { MapLayerControl, type TerrainTool } from "./MapLayerControl.js";
+import {
+  loadMapCatalog,
+  mapSourceCoversPoint,
+  selectDefaultBaseSource,
+} from "./map-catalog-api.js";
+import { createSite, loadDetectionProvenance, loadSites, transitionSite } from "./site-api.js";
+import { SiteMap, type TerrainMeasurement } from "./SiteMap.js";
 import { RockdevMediaPanel } from "./RockdevMediaPanel.js";
 import { RockdevHierarchyView } from "./RockdevHierarchyView.js";
 import { RockdevPromotionPanel } from "./RockdevPromotionPanel.js";
+import { useRockdevOffline } from "./RockdevOfflineContext.js";
+import { RockdevOfflinePanel, type RockdevMapViewport } from "./RockdevOfflinePanel.js";
 
 const states: RockdevSiteState[] = [
   "POTENTIAL_UNVISITED",
@@ -75,11 +87,24 @@ function StateTag({ site }: { site: RockdevSiteRecord }) {
   );
 }
 
+function terrainMeasurementText(measurement: TerrainMeasurement): string {
+  if (measurement.kind === "ELEVATION") {
+    const location = `${measurement.coordinate[1].toFixed(6)}, ${measurement.coordinate[0].toFixed(6)}`;
+    return measurement.elevationMetres === undefined
+      ? `LiDAR elevation is not cached at ${location}.`
+      : `LiDAR elevation · ${measurement.elevationMetres.toFixed(1)} m (Cascais height datum) · ${location}`;
+  }
+  const measured = measurement.samples.flatMap((sample) =>
+    sample.elevationMetres === undefined ? [] : [sample.elevationMetres]);
+  const distance = measurement.samples.at(-1)?.distanceMetres ?? 0;
+  return measured.length === 0
+    ? `LiDAR profile · ${distance.toFixed(0)} m · elevation tiles are not cached along this line.`
+    : `LiDAR profile · ${distance.toFixed(0)} m · ${Math.min(...measured).toFixed(1)}–${Math.max(...measured).toFixed(1)} m.`;
+}
+
 export function RockdevWorkspace({
   merginUrl,
   merginError,
-  tileConfig,
-  tileError,
   drawpileClientOrigin,
   drawpileConfigurationError,
   catalogReviewUrlTemplate,
@@ -87,8 +112,6 @@ export function RockdevWorkspace({
 }: {
   merginUrl?: string;
   merginError?: string;
-  tileConfig?: RockdevMapTileConfig;
-  tileError?: string;
   drawpileClientOrigin?: string;
   drawpileConfigurationError?: string;
   catalogReviewUrlTemplate?: string;
@@ -110,10 +133,77 @@ export function RockdevWorkspace({
   const [submitting, setSubmitting] = useState(false);
   const [createForm] = Form.useForm<CreateFields>();
   const [transitionForm] = Form.useForm<TransitionFields>();
+  const [viewport, setViewport] = useState<RockdevMapViewport>();
+  const [mapCatalog, setMapCatalog] = useState<RockdevMapCatalogV1>();
+  const [mapCatalogError, setMapCatalogError] = useState<string>();
+  const [baseSourceId, setBaseSourceId] = useState<string>();
+  const [overlaySourceIds, setOverlaySourceIds] = useState<string[]>([]);
+  const [terrainEnabled, setTerrainEnabled] = useState(false);
+  const [terrainTool, setTerrainTool] = useState<TerrainTool>("NONE");
+  const [terrainMeasurement, setTerrainMeasurement] = useState<TerrainMeasurement>();
+  const [detectionProvenance, setDetectionProvenance] = useState<RockdevDetectionProvenanceV1>();
+  const offline = useRockdevOffline();
   const transitionState = Form.useWatch("state", transitionForm);
   const limit = 100;
 
   useEffect(() => {
+    if (!offline.online && offline.snapshot?.workspace.schemaVersion === 2) {
+      setMapCatalog(offline.snapshot.workspace.mapCatalog);
+      setMapCatalogError(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    void loadMapCatalog(controller.signal)
+      .then((catalog) => {
+        setMapCatalog(catalog);
+        setMapCatalogError(undefined);
+      })
+      .catch((caught) => {
+        if (controller.signal.aborted) return;
+        if (offline.snapshot?.workspace.schemaVersion === 2) {
+          setMapCatalog(offline.snapshot.workspace.mapCatalog);
+          setMapCatalogError("Network unavailable; using the encrypted offline map catalog.");
+        } else {
+          setMapCatalogError(caught instanceof Error ? caught.message : "Could not load map catalog");
+        }
+      });
+    return () => controller.abort();
+  }, [offline.online, offline.snapshot?.workspace.schemaVersion === 2
+    ? offline.snapshot.workspace.mapCatalog.catalogVersion : undefined]);
+
+  useEffect(() => {
+    if (!mapCatalog) return;
+    const current = mapCatalog.sources.find((source) => source.sourceId === baseSourceId);
+    const center: [number, number] | undefined = viewport
+      ? [(viewport.west + viewport.east) / 2, (viewport.south + viewport.north) / 2]
+      : undefined;
+    if (
+      !current ||
+      (!offline.online && current.role !== "VECTOR_BASEMAP") ||
+      (current.role === "SATELLITE_BASEMAP" && center && !mapSourceCoversPoint(current, center))
+    ) {
+      setBaseSourceId(selectDefaultBaseSource(mapCatalog, offline.online, center)?.sourceId);
+    }
+  }, [baseSourceId, mapCatalog, offline.online, viewport]);
+
+  useEffect(() => {
+    if (!offline.online && offline.snapshot) {
+      const normalizedQuery = query.trim().toLocaleLowerCase();
+      const sites = offline.snapshot.sites.sites.filter((site) =>
+        (!state || site.state === state) &&
+        (normalizedQuery === "" || site.name.toLocaleLowerCase().includes(normalizedQuery)),
+      );
+      setPage({
+        ...offline.snapshot.sites,
+        sites,
+        total: sites.length,
+        limit,
+        offset: 0,
+      });
+      setLoading(false);
+      setError(undefined);
+      return;
+    }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setLoading(true);
@@ -124,13 +214,19 @@ export function RockdevWorkspace({
       )
         .then((result) => {
           setPage(result);
+          if (query.trim() === "" && !state && offset === 0) void offline.cacheSites(result);
           setSelectedSiteId((current) =>
             current && result.sites.some((site) => site.id === current) ? current : undefined,
           );
         })
         .catch((caught) => {
           if (!controller.signal.aborted) {
-            setError(caught instanceof Error ? caught.message : "Could not load Rockdev locations");
+            if (offline.snapshot) {
+              setPage(offline.snapshot.sites);
+              setError("Network unavailable; showing the encrypted offline workspace.");
+            } else {
+              setError(caught instanceof Error ? caught.message : "Could not load RockDev locations");
+            }
           }
         })
         .finally(() => {
@@ -141,9 +237,38 @@ export function RockdevWorkspace({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [offset, query, reloadVersion, state]);
+  }, [offset, query, reloadVersion, state, offline.online]);
 
   const selectedSite = page?.sites.find((site) => site.id === selectedSiteId);
+
+  useEffect(() => {
+    if (!selectedSiteId || !offline.online) {
+      setDetectionProvenance(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    void loadDetectionProvenance(selectedSiteId, controller.signal)
+      .then(setDetectionProvenance)
+      .catch(() => {
+        if (!controller.signal.aborted) setDetectionProvenance(undefined);
+      });
+    return () => controller.abort();
+  }, [offline.online, selectedSiteId]);
+  const activeMapSources = useMemo(() => {
+    if (!mapCatalog) return [];
+    const identities = new Set([baseSourceId, ...overlaySourceIds].filter(Boolean));
+    if (terrainEnabled || terrainTool !== "NONE") {
+      const dem = mapCatalog.sources.find((source) => source.role === "LIDAR_DEM");
+      if (dem) identities.add(dem.sourceId);
+    }
+    return mapCatalog.sources.filter((source) => identities.has(source.sourceId));
+  }, [baseSourceId, mapCatalog, overlaySourceIds, terrainEnabled, terrainTool]);
+  const mapAttributions = useMemo(() => Array.from(new Map(
+    activeMapSources.map((source) => [
+      `${source.attribution.url}\0${source.attribution.text}`,
+      source.attribution,
+    ]),
+  ).values()), [activeMapSources]);
   const stateOptions = useMemo(
     () => states.map((value) => ({ value, label: statePresentation[value].label })),
     [],
@@ -155,19 +280,46 @@ export function RockdevWorkspace({
     setSubmitting(true);
     setError(undefined);
     try {
-      const result = await createSite({
+      const mutation = {
         mutationId: createMutationId,
         name: values.name,
-        location: { type: "Point", coordinates: [values.longitude, values.latitude] },
-      });
+        location: { type: "Point" as const, coordinates: [values.longitude, values.latitude] as [number, number] },
+      };
+      const result = offline.online ? await createSite(mutation) : undefined;
+      if (!offline.online) {
+        await offline.queueOperations([{
+          kind: "SITE_CREATE",
+          operationId: mutation.mutationId,
+          featureId: mutation.mutationId,
+          name: mutation.name,
+          location: mutation.location,
+          observedAt: new Date().toISOString(),
+        }]);
+        const now = new Date().toISOString();
+        setPage((current) => current ? {
+          ...current,
+          sites: [{
+            id: mutation.mutationId,
+            name: mutation.name,
+            location: mutation.location,
+            state: "POTENTIAL_UNVISITED",
+            stateVersion: 1,
+            aggregateRevision: 1,
+            source: "MERGIN",
+            acceptsNewBoulderMedia: true,
+            updatedAt: now,
+          }, ...current.sites],
+          total: current.total + 1,
+        } : current);
+      }
       setCreateOpen(false);
       setCreateMutationId(undefined);
       createForm.resetFields();
       setQuery("");
       setState(undefined);
       setOffset(0);
-      setSelectedSiteId(result.site.id);
-      setReloadVersion((current) => current + 1);
+      setSelectedSiteId(result?.site.id ?? mutation.mutationId);
+      if (offline.online) setReloadVersion((current) => current + 1);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not create location");
     } finally {
@@ -186,7 +338,7 @@ export function RockdevWorkspace({
     setSubmitting(true);
     setError(undefined);
     try {
-      const result = await transitionSite(transitionSiteRecord.id, {
+      const mutation = {
         mutationId: transitionMutationId,
         expectedStateVersion: transitionSiteRecord.stateVersion,
         state: values.state,
@@ -195,12 +347,49 @@ export function RockdevWorkspace({
           : {}),
         reason: values.reason,
         observedAt: new Date().toISOString(),
-      });
+      };
+      const result = offline.online
+        ? await transitionSite(transitionSiteRecord.id, mutation)
+        : undefined;
+      if (!offline.online) {
+        const assignment = offline.snapshot?.workspace.assignments.find(
+          (candidate) => candidate.siteId === transitionSiteRecord.id,
+        );
+        if (!assignment) throw new Error("This location is not assigned for offline field work");
+        await offline.queueOperations([{
+          kind: "SITE_TRANSITION",
+          operationId: transitionMutationId,
+          siteId: transitionSiteRecord.id,
+          sourceFeatureId: assignment.siteFeatureId,
+          expectedStateVersion: transitionSiteRecord.stateVersion,
+          state: mutation.state,
+          ...(mutation.potential !== undefined ? { potential: mutation.potential } : {}),
+          reason: mutation.reason,
+          observedAt: mutation.observedAt,
+        }]);
+        setPage((current) => current ? {
+          ...current,
+          sites: current.sites.map((site) => site.id === transitionSiteRecord.id ? {
+            ...site,
+            state: mutation.state,
+            ...(mutation.potential !== undefined ? { potential: mutation.potential } : {}),
+            ...(
+              mutation.potential === undefined && "potential" in site
+                ? { potential: undefined }
+                : {}
+            ),
+            stateVersion: site.stateVersion + 1,
+            aggregateRevision: site.aggregateRevision + 1,
+            acceptsNewBoulderMedia: mutation.state !== "BUSTED",
+            updatedAt: mutation.observedAt,
+          } : site),
+        } : current);
+      }
       setTransitionSiteRecord(undefined);
       setTransitionMutationId(undefined);
       transitionForm.resetFields();
-      setSelectedSiteId(result.site.id);
-      setReloadVersion((current) => current + 1);
+      setSelectedSiteId(result?.site.id ?? transitionSiteRecord.id);
+      if (offline.online) setReloadVersion((current) => current + 1);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not transition location");
     } finally {
@@ -226,7 +415,12 @@ export function RockdevWorkspace({
         </div>
         <Space wrap>
           {merginUrl ? (
-            <Button icon={<ExternalLink size={16} />} href={merginUrl} target="_blank" rel="noopener noreferrer">
+            <Button
+              icon={<ExternalLink size={16} />}
+              href="/api/v1/rockdev/mergin-browser-session"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               Open Mergin field project
             </Button>
           ) : (
@@ -289,9 +483,31 @@ export function RockdevWorkspace({
         />
       </Card>
 
+      <RockdevOfflinePanel
+        {...(mapCatalog ? { mapCatalog } : {})}
+        activeSourceIds={activeMapSources.map((source) => source.sourceId)}
+        {...(viewport ? { viewport } : {})}
+      />
+
       {error ? <Alert className="rockdev-alert" type="error" showIcon message="Rockdev request failed" description={error} /> : null}
-      {tileError && view === "MAP" ? (
-        <Alert className="rockdev-alert" type="warning" showIcon message="Base map is unavailable" description={tileError} />
+      {mapCatalogError && view === "MAP" ? (
+        <Alert className="rockdev-alert" type="warning" showIcon message="Map catalog is unavailable" description={mapCatalogError} />
+      ) : null}
+      {view === "MAP" && mapCatalog ? (
+        <MapLayerControl
+          catalog={mapCatalog}
+          {...(baseSourceId ? { baseSourceId } : {})}
+          overlaySourceIds={overlaySourceIds}
+          terrainEnabled={terrainEnabled}
+          terrainTool={terrainTool}
+          onBaseSourceChange={setBaseSourceId}
+          onOverlaySourceIdsChange={setOverlaySourceIds}
+          onTerrainEnabledChange={setTerrainEnabled}
+          onTerrainToolChange={(tool) => {
+            setTerrainTool(tool);
+            if (tool === "NONE") setTerrainMeasurement(undefined);
+          }}
+        />
       ) : null}
       {createOpen ? (
         <Card className="create-location-card" title="Propose an unvisited potential location">
@@ -331,7 +547,11 @@ export function RockdevWorkspace({
               <SiteMap
                 sites={page.sites}
                 {...(selectedSiteId ? { selectedSiteId } : {})}
-                {...(tileConfig ? { tileConfig } : {})}
+                {...(mapCatalog ? { mapCatalog } : {})}
+                {...(baseSourceId ? { baseSourceId } : {})}
+                overlaySourceIds={overlaySourceIds}
+                terrainEnabled={terrainEnabled}
+                terrainTool={terrainTool}
                 coordinatePicking={createOpen}
                 onSelect={setSelectedSiteId}
                 onCoordinatePick={(longitude, latitude) => {
@@ -340,8 +560,18 @@ export function RockdevWorkspace({
                     latitude: Number(latitude.toFixed(6)),
                   });
                 }}
+                onTerrainMeasurement={setTerrainMeasurement}
+                onViewportChange={setViewport}
               />
-              {tileConfig ? <MapAttribution credit={tileConfig.attribution} /> : null}
+              {terrainMeasurement ? (
+                <Alert
+                  className="terrain-measurement"
+                  type="info"
+                  showIcon
+                  message={terrainMeasurementText(terrainMeasurement)}
+                />
+              ) : null}
+              {mapAttributions.length > 0 ? <MapAttribution attributions={mapAttributions} /> : null}
             </>
           ) : null}
           {page && view === "HIERARCHY" ? (
@@ -372,6 +602,14 @@ export function RockdevWorkspace({
                 <Typography.Text>
                   {selectedSite.location.coordinates[1].toFixed(6)}, {selectedSite.location.coordinates[0].toFixed(6)}
                 </Typography.Text>
+                {detectionProvenance?.siteId === selectedSite.id ? (
+                  <Alert
+                    type="info"
+                    showIcon
+                    message={`Terrain detector · ${(detectionProvenance.confidence * 100).toFixed(1)}% confidence`}
+                    description={`${detectionProvenance.candidateKind.toLowerCase().replaceAll("_", " ")} · ${detectionProvenance.reasonCodes.join(", ")} · model ${detectionProvenance.modelVersion}`}
+                  />
+                ) : null}
                 {!selectedSite.acceptsNewBoulderMedia ? (
                   <Alert type="warning" showIcon message="Busted locations cannot accept new boulders, photos, or topo work." />
                 ) : null}

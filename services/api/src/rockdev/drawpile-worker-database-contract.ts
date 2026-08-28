@@ -7,14 +7,20 @@ const EXPECTED_TABLE_PRIVILEGES = [
   "rockdev.development_sites:SELECT",
   "rockdev.drawing_documents:SELECT",
   "rockdev.media_blobs:SELECT",
+  "rockdev.offline_sync_objects:SELECT",
   "rockdev.photo_submissions:SELECT",
   "rockdev.protected_photos:SELECT",
   "rockdev.topo_lines:SELECT",
+  "rockdev.topo_line_contributions:SELECT",
 ] as const;
 const EXPECTED_FUNCTIONS = [
   "rockdev.claim_next_drawpile_command(text,integer,integer,integer,integer)",
+  "rockdev.claim_next_drawpile_contribution_command(text,integer,integer,integer,integer)",
   "rockdev.complete_drawpile_document_provision(bigint,text,text,integer,text,uuid,text,bigint,jsonb)",
   "rockdev.complete_drawpile_route_layer(bigint,text,text,integer,text,uuid,uuid,text,bigint,jsonb)",
+  "rockdev.complete_drawpile_topo_contribution(bigint,text,text,integer,text,uuid,uuid,bigint,jsonb)",
+  "rockdev.drawpile_contribution_layer_name(text,uuid,uuid)",
+  "rockdev.fail_drawpile_contribution_command(bigint,text,text,integer,text,uuid,rockdev.drawpile_command_failure_code,boolean)",
   "rockdev.fail_drawpile_command(bigint,text,text,integer,text,uuid,rockdev.drawpile_command_failure_code,boolean)",
 ] as const;
 
@@ -171,9 +177,11 @@ export async function assertDrawpileWorkerDatabaseContract(pool: Pool): Promise<
             'rockdev.development_sites',
             'rockdev.drawing_documents',
             'rockdev.media_blobs',
+            'rockdev.offline_sync_objects',
             'rockdev.photo_submissions',
             'rockdev.protected_photos',
             'rockdev.topo_lines'
+            ,'rockdev.topo_line_contributions'
           )
           OR privilege.name <> 'SELECT'
         )

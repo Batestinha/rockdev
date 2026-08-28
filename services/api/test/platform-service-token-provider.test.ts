@@ -23,7 +23,10 @@ function token(overrides: Record<string, unknown> = {}): string {
 describe("Platform client-credentials token provider", () => {
   it("requests the sole API audience and caches only within a bounded refresh window", async () => {
     const accessToken = token();
-    const fetchImplementation = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+    const fetchImplementation = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      expect(String(url)).toBe(
+        "https://identity.topomare.test/realms/topomare/protocol/openid-connect/token",
+      );
       const parameters = new URLSearchParams(String(init?.body));
       expect(parameters.get("grant_type")).toBe("client_credentials");
       expect(parameters.get("client_id")).toBe(CLIENT_ID);
@@ -41,7 +44,6 @@ describe("Platform client-credentials token provider", () => {
     });
     const provider = new PlatformClientCredentialsTokenProvider({
       issuer: "https://identity.topomare.test/realms/topomare",
-      tokenEndpoint: "https://identity.topomare.test/realms/topomare/protocol/openid-connect/token",
       clientId: CLIENT_ID,
       readClientSecret: async () => "s".repeat(32),
       fetchImplementation: fetchImplementation as typeof fetch,
@@ -57,7 +59,6 @@ describe("Platform client-credentials token provider", () => {
     const accessToken = token({ aud: ["topomare-api", "another-api"] });
     const provider = new PlatformClientCredentialsTokenProvider({
       issuer: "https://identity.topomare.test/realms/topomare",
-      tokenEndpoint: "https://identity.topomare.test/realms/topomare/protocol/openid-connect/token",
       clientId: CLIENT_ID,
       readClientSecret: async () => "s".repeat(32),
       fetchImplementation: (async () => new Response(JSON.stringify({
@@ -69,5 +70,13 @@ describe("Platform client-credentials token provider", () => {
     });
 
     await expect(provider.token()).rejects.toThrow(/issuer or audience/u);
+  });
+
+  it("rejects a non-canonical issuer instead of accepting an endpoint override", () => {
+    expect(() => new PlatformClientCredentialsTokenProvider({
+      issuer: "https://identity.topomare.test/realms/topomare/",
+      clientId: CLIENT_ID,
+      readClientSecret: async () => "s".repeat(32),
+    })).toThrow(/exact credential-free HTTPS URL/u);
   });
 });

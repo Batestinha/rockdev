@@ -21,6 +21,12 @@ describe("Drawpile command-agent private configuration", () => {
     expect(config.expectedPixelDecoderSha256).toBe(pixelDecoderSha256());
     expect(config.nativeExecutable).toBe(fixture.executable);
     expect(config.httpsHost).toBe("172.31.0.2");
+
+    const containerFixture = await createConfigFixture();
+    await expect(loadDrawpileCommandAgentConfig({
+      ...containerFixture.environment,
+      ROCKDEV_DRAWPILE_AGENT_HTTPS_HOST: "0.0.0.0",
+    })).resolves.toMatchObject({ httpsHost: "0.0.0.0" });
   });
 
   it("rejects symlink, public-mode, duplicate, and decoder-drift inputs", async () => {
@@ -77,11 +83,19 @@ describe("Drawpile command-agent private configuration", () => {
       }),
     ).rejects.toThrow(/reviewed release/u);
 
-    const wildcardFixture = await createConfigFixture();
+    const publicBindFixture = await createConfigFixture();
     await expect(
       loadDrawpileCommandAgentConfig({
-        ...wildcardFixture.environment,
-        ROCKDEV_DRAWPILE_AGENT_HTTPS_HOST: "0.0.0.0",
+        ...publicBindFixture.environment,
+        ROCKDEV_DRAWPILE_AGENT_HTTPS_HOST: "203.0.113.5",
+      }),
+    ).rejects.toThrow(/private IPv4/u);
+
+    const malformedBindFixture = await createConfigFixture();
+    await expect(
+      loadDrawpileCommandAgentConfig({
+        ...malformedBindFixture.environment,
+        ROCKDEV_DRAWPILE_AGENT_HTTPS_HOST: "10..0.1",
       }),
     ).rejects.toThrow(/private IPv4/u);
   });
@@ -129,6 +143,7 @@ async function createConfigFixture(): Promise<{
       ROCKDEV_DRAWPILE_AGENT_SERVER_CERTIFICATE_FILE: join(root, "server-certificate"),
       ROCKDEV_DRAWPILE_AGENT_NATIVE_EXECUTABLE: executable,
       ROCKDEV_DRAWPILE_AGENT_PROTECTED_MEDIA_ORIGIN: "https://media.test",
+      ROCKDEV_DRAWPILE_AGENT_RECORDING_ORIGIN: "https://recordings.test",
       ROCKDEV_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256: pixelDecoderSha256(),
     },
   };

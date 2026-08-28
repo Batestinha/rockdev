@@ -33,6 +33,36 @@ Protected objects and source artifacts are separate append-only namespaces in th
 The evidence provider describes immutable database evidence; the source provider independently
 rehashes bytes and binds its receipt to RockDB's exact copy request.
 
+Encrypted device workspaces contain only the authenticated subject's current Platform-projected
+field assignments, cached Rockdev records, bounded map ranges, protected media, and immutable
+outbound batches. The server stores no device PIN and recreates no Platform user or grant table.
+Every offline batch is bound to one opaque actor subject, device UUID, monotonic device sequence,
+exact Mergin project/base version, object digest, and operation set. Platform leases the publisher
+a request-bound 120-second Mergin credential; the lease is never returned to the browser or stored
+in Rockdev state.
+
+MapLibre is the single location UI. The API exposes a provider-neutral, versioned map catalog whose
+sources carry coverage, attribution, reviewed rights, immutable release identity, and offline/
+analysis policy. Satellite is preferred inside coverage; the Portugal vector PMTiles layer remains
+the fallback. The reviewed DGT OrtoSat2023 WMS is an online view-only satellite source because its
+download service has source-specific eligibility restrictions. Authenticated DGT CDD LiDAR inputs
+are CC-BY 4.0 and feed attributed Arrábida DEM, slope, and contour PMTiles for terrain/elevation tools and
+share the same bounded byte-range cache. The catalog and archives are read from one reproducible
+map volume by the API/web containers; v2 encrypted workspaces retain the exact catalog version.
+Mergin remains the sequential field-sync/provenance engine beneath that UI. Drawpile remains the
+collaborative topo engine: Rockdev embeds its web client, preserves immutable photo backgrounds and
+semantic route layers, and keeps native control, recording, verification, and publication behind
+separate service boundaries.
+
+Terrain detection is an offline build/import boundary, not a production data crawler. Immutable
+source, model, label-set, run, candidate, decision, and activation records remain in `rockdev`.
+Automatic site creation requires a prior shadow activation for the exact region/source/catalog/
+model tuple, at least 100 reviewed predicted candidates, and at least 75% precision. A shared
+transaction lock serializes spatial site creation with Mergin/direct mutations; every historical
+`BUSTED` event and every existing/promoted candidate within 250 metres suppresses creation. Created
+sites still enter the ordinary `POTENTIAL_UNVISITED` workflow with audit, outbox, and explainable
+candidate provenance.
+
 ## Execution model
 
 Production uses only digest-pinned images from `ops/production/compose.yaml`. Migrations, role
@@ -40,17 +70,34 @@ bootstrap, and Mergin account/project provisioning run as explicit operator-prof
 there is no supported production host runner. `ops/development/compose.yaml` is the explicit local
 build workflow and may use local secret files and loopback ports.
 
+The Platform-owned public ingress consumes Rockdev's four fixed host-loopback publications and
+never joins a Rockdev network. It keeps the two same-origin browser boundaries distinct: `/api/*` is stripped and
+sent to the Rockdev API, while `/platform-api/*` is stripped and sent to Platform's browser-session
+API. Rockdev never implements or proxies Platform login, callback, session, or logout logic through
+its domain API. The Rockdev web image forwards only the exact Catalog evidence provider path to the
+API without stripping it; its service-token check remains the authority for that provider request.
+
 No production service may mount repository source. Persistent Postgres, media, Mergin, and
-Drawpile volumes are independently backed up and restored as one release epoch.
+Drawpile volumes are independently backed up and restored as one release epoch. The public map
+volume is reproducible from its strict acquisition/catalog manifest and exact PMTiles digests, and
+is verified separately from protected epoch state.
 
-## Release blockers after the source extraction milestone
+## Release assembly
 
-The Compose definitions have not had their Mergin CE and Drawpile vendor image commands, TLS
-topology, or persistent-volume behavior exercised. Development profiles are not self-contained:
-they require separately supplied Mergin and Drawpile server/command-agent endpoints.
+Development and production Compose include separate Mergin PostgreSQL, Redis, initialization,
+Gunicorn, Celery worker/beat, immutable-version intake, and attachment workers. Drawpile uses
+separate browser/WebSocket, native-control, command-control, auth, and export-publication networks;
+the outbox worker shares no network with the Drawpile server, and the export worker receives neither
+media-control nor RockDB credentials.
 
-The retained code also has no Drawpile export producer that writes the verified PNG into the
-source-image CAS under a source-write request ID equal to `drawing_export_artifacts.id` and records
-that receipt. Evidence can describe an immutable export, but byte copying fails closed with a
-provider conflict unless the exact source request, receipt, object, bundle, manifest, and line-map
-binding are all present.
+Export requests reserve the eventual bundle identity, snapshot the active semantic line set, and
+queue one durable native freeze. The companion binds that contract into the server-side seal and
+returns the immutable recording filename, digest, policy binding, history interval, and timestamp.
+The verifier opens only that sealed file, atomically binds the signed bundle and seven immutable
+artifacts, and publishes the exact PNG through the existing source CAS boundary. A verifier failure
+leaves editing frozen and exposes only a stable sanitized code.
+
+The release builds server, native, replay, and browser targets from the complete vendored official
+Drawpile 2.3.0 source tree plus Rockdev-owned integration code. Automated source, protocol,
+integration, export, and restore checks are the repository acceptance boundary. Optional physical
+client and browser exercises may be run for deployment confidence but do not gate the source tree.

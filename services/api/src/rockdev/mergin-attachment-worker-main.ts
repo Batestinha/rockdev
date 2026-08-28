@@ -7,6 +7,9 @@ import {
 import { verifyPixelDecoderKnownAnswer } from "@topomare/rockdev-pixel-decoder";
 import { createDatabasePool } from "../database.js";
 import { MerginCe2025_7_3HttpTransport } from "./mergin-ce-2025-7-3-http-transport.js";
+import { rm, writeFile } from "node:fs/promises";
+
+const READINESS_PATH = "/tmp/rockdev-mergin-attachment-ready";
 
 const config = await loadMerginAttachmentWorkerConfig();
 await verifyPixelDecoderKnownAnswer();
@@ -53,6 +56,7 @@ try {
   while (!stopping) {
     try {
       const handled = await worker.runOnce();
+      await writeFile(READINESS_PATH, `${Date.now()}\n`, { mode: 0o600 });
       if (handled) continue;
     } catch (error) {
       process.stderr.write(`${JSON.stringify({
@@ -71,5 +75,6 @@ try {
     wake = undefined;
   }
 } finally {
+  await rm(READINESS_PATH, { force: true }).catch(() => undefined);
   await pool.end();
 }

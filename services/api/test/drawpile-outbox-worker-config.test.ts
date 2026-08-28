@@ -13,6 +13,7 @@ async function fixtureEnvironment(): Promise<NodeJS.ProcessEnv> {
   const database = join(directory, "database-url");
   const agentToken = join(directory, "agent-token");
   const mediaToken = join(directory, "media-token");
+  const recordingToken = join(directory, "recording-token");
   await Promise.all([
     writeFile(
       database,
@@ -20,8 +21,12 @@ async function fixtureEnvironment(): Promise<NodeJS.ProcessEnv> {
     ),
     writeFile(agentToken, "agent-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n"),
     writeFile(mediaToken, "media-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n"),
+    writeFile(recordingToken, "recording-token-xxxxxxxxxxxxxxxxxxxxxxxxxxxx\n"),
   ]);
-  await Promise.all([chmod(database, 0o600), chmod(agentToken, 0o600), chmod(mediaToken, 0o600)]);
+  await Promise.all([
+    chmod(database, 0o600), chmod(agentToken, 0o600), chmod(mediaToken, 0o600),
+    chmod(recordingToken, 0o600),
+  ]);
   return {
     ROCKDEV_DRAWPILE_WORKER_DATABASE_URL_FILE: database,
     ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN: "https://drawpile-agent.topomare.de",
@@ -29,6 +34,9 @@ async function fixtureEnvironment(): Promise<NodeJS.ProcessEnv> {
     ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN: "https://media.topomare.de",
     ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN: "https://objects.topomare.de",
     ROCKDEV_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE: mediaToken,
+    ROCKDEV_DRAWPILE_RECORDING_PROVIDER_ORIGIN: "https://recordings.topomare.de",
+    ROCKDEV_DRAWPILE_RECORDING_READ_ORIGIN: "https://recordings.topomare.de",
+    ROCKDEV_DRAWPILE_RECORDING_PROVIDER_TOKEN_FILE: recordingToken,
     ROCKDEV_DRAWPILE_WORKER_INSTANCE_ID: "drawpile.production-1",
   };
 }
@@ -45,6 +53,8 @@ describe("Drawpile outbox worker configuration", () => {
       commandAgentOrigin: "https://drawpile-agent.topomare.de",
       mediaGatewayOrigin: "https://media.topomare.de",
       mediaReadOrigin: "https://objects.topomare.de",
+      recordingProviderOrigin: "https://recordings.topomare.de",
+      recordingReadOrigin: "https://recordings.topomare.de",
       workerInstanceId: "drawpile.production-1",
       maxAttempts: 8,
       recoveryAfterSeconds: 300,

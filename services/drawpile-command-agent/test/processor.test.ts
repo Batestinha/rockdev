@@ -12,6 +12,7 @@ import { canonicalJson } from "@topomare/rockdev-contracts";
 import type { DecodedCanonicalImage } from "@topomare/rockdev-pixel-decoder";
 import { afterEach, describe, expect, it } from "vitest";
 import type { BackgroundReader } from "../src/background.js";
+import type { RecordingReader } from "../src/recording.js";
 import { postgresJsonbText, sha256Hex } from "../src/identity.js";
 import type {
   DrawpileNativeRunner,
@@ -45,6 +46,12 @@ class FakeBackgroundReader implements BackgroundReader {
     return { ...this.source, pixels: Buffer.from(this.source.pixels) };
   }
 }
+
+const recordingReader: RecordingReader = {
+  async read() {
+    return Buffer.alloc(0);
+  },
+};
 
 class FakeRunner implements DrawpileNativeRunner {
   provisionCalls = 0;
@@ -108,7 +115,8 @@ describe("durable Drawpile command processing", () => {
     const background = new FakeBackgroundReader(fixture.decoded);
     const runner = new FakeRunner(fixture.response, routeFixture().response, 20);
     let failAfterReceipt = true;
-    const crashing = new DrawpileCommandProcessor(store, background, runner, 2, {
+    const crashing = new DrawpileCommandProcessor(
+      store, background, recordingReader, runner, 2, {
       afterReceipt: () => {
         if (failAfterReceipt) {
           failAfterReceipt = false;
@@ -124,7 +132,8 @@ describe("durable Drawpile command processing", () => {
 
     store = await DurableCommandStore.open(root);
     const renewed = await provisionFixture("ephemeral-renewed");
-    const processor = new DrawpileCommandProcessor(store, background, runner, 2);
+    const processor = new DrawpileCommandProcessor(
+      store, background, recordingReader, runner, 2);
     const [first, second] = await Promise.all([
       processor.process(renewed.request),
       processor.process(renewed.request),
@@ -166,6 +175,7 @@ describe("durable Drawpile command processing", () => {
     const processor = new DrawpileCommandProcessor(
       store,
       new FakeBackgroundReader(fixture.decoded),
+      recordingReader,
       runner,
       1,
       {
@@ -218,6 +228,7 @@ describe("durable Drawpile command processing", () => {
     const processor = new DrawpileCommandProcessor(
       store,
       new FakeBackgroundReader(provision.decoded),
+      recordingReader,
       runner,
       3,
     );
@@ -271,6 +282,7 @@ describe("durable Drawpile command processing", () => {
     const processor = new DrawpileCommandProcessor(
       store,
       new FakeBackgroundReader(provision.decoded),
+      recordingReader,
       runner,
       2,
     );
@@ -282,6 +294,7 @@ describe("durable Drawpile command processing", () => {
     expect(runner.lastEvidence).toEqual({
       sessionAlias: provision.response.sessionAlias,
       photoLayerId: provision.response.photoLayerId,
+      backgroundBlobSha256: provision.response.backgroundBlobSha256,
       backgroundPixelSha256: provision.response.backgroundPixelSha256,
       adminDescriptionSha256: provision.response.adminDescriptionSha256,
       bootstrapContractSha256: provision.response.bootstrapContractSha256,
@@ -293,6 +306,7 @@ describe("durable Drawpile command processing", () => {
     const replayProcessor = new DrawpileCommandProcessor(
       store,
       new FakeBackgroundReader(provision.decoded),
+      recordingReader,
       replayRunner,
       2,
     );
@@ -351,6 +365,7 @@ describe("durable Drawpile command processing", () => {
     const mismatchProcessor = new DrawpileCommandProcessor(
       store,
       new FakeBackgroundReader(provision.decoded),
+      recordingReader,
       replayRunner,
       2,
     );
@@ -373,6 +388,7 @@ describe("durable Drawpile command processing", () => {
     const repairedProcessor = new DrawpileCommandProcessor(
       store,
       new FakeBackgroundReader(provision.decoded),
+      recordingReader,
       replayRunner,
       2,
     );

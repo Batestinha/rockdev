@@ -1,0 +1,100 @@
+[
+  {
+    "kind": "RASTER_DEM_PMTILES",
+    "sourceId": "arrabida-lidar-dem",
+    "sourceVersion": "dgt-mdt50cm-d6337dbd-2026-08-28",
+    "title": "Arrábida LiDAR elevation",
+    "role": "LIDAR_DEM",
+    "regionId": "arrabida",
+    "coverage": {
+      "type": "Polygon",
+      "coordinates": [[[-9.05, 38.45], [-8.94, 38.45], [-8.94, 38.54], [-9.05, 38.54], [-9.05, 38.45]]]
+    },
+    "minimumZoom": 8,
+    "maximumZoom": 18,
+    "defaultPriority": 100,
+    "attribution": {
+      "text": "Direção-Geral do Território — Dados LiDAR de Portugal continental",
+      "url": "https://www.dgterritorio.gov.pt/descarregamento-de-dados-lidar-de-portugal-continental"
+    },
+    "rights": {
+      "viewAllowed": true,
+      "offlineAllowed": true,
+      "analysisAllowed": true,
+      "redistributionAllowed": true,
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "reviewedAt": "2026-08-27T23:08:47.000Z",
+      "basisSha256": "5520a6ab8ac646160b477b89be1513076225dede2c1f1ddb3fe32661d2330ad9"
+    },
+    "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-lidar-dem.pmtiles",
+    "archiveSha256": "b939163d0e3fb9141b7d1c2647949368ec0c7d45c6e29a9341ae0b07776823b9",
+    "archiveByteSize": 509557371,
+    "encoding": "terrarium",
+    "tileSize": 256,
+    "verticalDatum": "CASCAIS_HEIGHT"
+  },
+  {
+    "kind": "RASTER_PMTILES",
+    "sourceId": "arrabida-lidar-slope",
+    "sourceVersion": "dgt-mdt50cm-d6337dbd-2026-08-28",
+    "title": "Arrábida LiDAR slope",
+    "role": "LIDAR_SLOPE",
+    "regionId": "arrabida",
+    "coverage": {
+      "type": "Polygon",
+      "coordinates": [[[-9.05, 38.45], [-8.94, 38.45], [-8.94, 38.54], [-9.05, 38.54], [-9.05, 38.45]]]
+    },
+    "minimumZoom": 11,
+    "maximumZoom": 18,
+    "defaultPriority": 90,
+    "attribution": {
+      "text": "Direção-Geral do Território — Dados LiDAR de Portugal continental",
+      "url": "https://www.dgterritorio.gov.pt/descarregamento-de-dados-lidar-de-portugal-continental"
+    },
+    "rights": {
+      "viewAllowed": true,
+      "offlineAllowed": true,
+      "analysisAllowed": true,
+      "redistributionAllowed": true,
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "reviewedAt": "2026-08-27T23:08:47.000Z",
+      "basisSha256": "5520a6ab8ac646160b477b89be1513076225dede2c1f1ddb3fe32661d2330ad9"
+    },
+    "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-lidar-slope.pmtiles",
+    "archiveSha256": "fb1ddf30aea9c9b7c87d1631478b70d075400b5bae911b9c56c1c3f39a4333fa",
+    "archiveByteSize": 217668689,
+    "tileSize": 256
+  },
+  {
+    "kind": "VECTOR_PMTILES",
+    "sourceId": "arrabida-lidar-contours",
+    "sourceVersion": "dgt-mdt50cm-d6337dbd-2026-08-28",
+    "title": "Arrábida LiDAR contours",
+    "role": "LIDAR_CONTOURS",
+    "regionId": "arrabida",
+    "coverage": {
+      "type": "Polygon",
+      "coordinates": [[[-9.05, 38.45], [-8.94, 38.45], [-8.94, 38.54], [-9.05, 38.54], [-9.05, 38.45]]]
+    },
+    "minimumZoom": 10,
+    "maximumZoom": 16,
+    "defaultPriority": 80,
+    "attribution": {
+      "text": "Direção-Geral do Território — Dados LiDAR de Portugal continental",
+      "url": "https://www.dgterritorio.gov.pt/descarregamento-de-dados-lidar-de-portugal-continental"
+    },
+    "rights": {
+      "viewAllowed": true,
+      "offlineAllowed": true,
+      "analysisAllowed": true,
+      "redistributionAllowed": true,
+      "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+      "reviewedAt": "2026-08-27T23:08:47.000Z",
+      "basisSha256": "5520a6ab8ac646160b477b89be1513076225dede2c1f1ddb3fe32661d2330ad9"
+    },
+    "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-lidar-contours.pmtiles",
+    "archiveSha256": "a128e8112ce8eda8bd7d56656126fa74a832cc88ef40cea56564df6a8c6cd62a",
+    "archiveByteSize": 14476172,
+    "sourceLayer": "contours"
+  }
+]

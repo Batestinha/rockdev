@@ -1,0 +1,566 @@
+import { createHash, randomUUID } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import {
+  RockdevOfflineSyncBatchV1Schema,
+  type RockdevOfflineOperationV1,
+  type RockdevOfflineSyncBatchV1,
+} from "@topomare/rockdev-contracts";
+import type { Pool, PoolClient } from "pg";
+import { z } from "zod";
+import type { MerginCredentialLeaseProvider } from "../platform-mergin-credential-lease-provider.js";
+
+const GEOPACKAGE_PATH = "rockdev.gpkg";
+const MAXIMUM_JSON_BYTES = 8 * 1024 * 1024;
+const MAXIMUM_GEOPACKAGE_BYTES = 32 * 1024 * 1024;
+
+const ProjectSnapshotSchema = z.object({
+  id: z.string().uuid(),
+  namespace: z.string().min(1).max(255),
+  name: z.string().min(1).max(255),
+  version: z.string().regex(/^v(?:0|[1-9][0-9]*)$/u),
+  files: z.array(z.object({
+    path: z.string().min(1).max(1_000),
+    checksum: z.string().regex(/^[a-f0-9]{40}$/u),
+    size: z.number().int().nonnegative().safe(),
+  }).passthrough()).max(100_000),
+}).passthrough();
+
+const LoginSchema = z.object({
+  username: z.string().min(1).max(255),
+  session: z.object({ token: z.string().min(1).max(8_192) }).passthrough(),
+}).passthrough();
+
+interface OfflineObjectRow {
+  object_id: string;
+  relative_path: string;
+  sha256: string;
+  byte_size: string;
+  mime_type: string;
+  bytes: Buffer;
+}
+
+interface ClaimedBatch {
+  id: string;
+  actor_user_id: string;
+  project_id: string;
+  project_path: string;
+  upstream_project_id: string;
+  payload: unknown;
+  objects: OfflineObjectRow[];
+}
+
+export interface MerginOfflinePublication {
+  projectVersion: number;
+  author: string;
+}
+
+export interface MerginOfflinePublisherTransport {
+  publish(input: {
+    projectPath: string;
+    upstreamProjectId: string;
+    credential: { login: string; password: string; expiresAt: string };
+    batch: RockdevOfflineSyncBatchV1;
+    objects: OfflineObjectRow[];
+  }): Promise<MerginOfflinePublication>;
+}
+
+export type MerginOfflinePublisherResult =
+  | { status: "IDLE" }
+  | { status: "PUBLISHED"; batchId: string; projectVersion: number }
+  | { status: "RETRY"; batchId: string; failureCode: string }
+  | { status: "FAILED"; batchId: string; failureCode: string };
+
+class TerminalPublicationError extends Error {
+  constructor(readonly code: string, message: string) { super(message); }
+}
+
+export class MerginOfflinePublisherService {
+  constructor(
+    private readonly pool: Pool,
+    private readonly leaseProvider: MerginCredentialLeaseProvider,
+    private readonly transport: MerginOfflinePublisherTransport,
+    private readonly recoverySeconds = 300,
+  ) {}
+
+  async runOnce(): Promise<MerginOfflinePublisherResult> {
+    const client = await this.pool.connect();
+    let claim: ClaimedBatch | undefined;
+    try {
+      claim = await this.claimNext(client);
+      if (!claim) return { status: "IDLE" };
+      let batch: RockdevOfflineSyncBatchV1;
+      try {
+        batch = RockdevOfflineSyncBatchV1Schema.parse(claim.payload);
+      } catch {
+        throw new TerminalPublicationError("contract_invalid", "offline batch payload is invalid");
+      }
+      const lease = await this.leaseProvider.lease(claim.actor_user_id, claim.project_id);
+      const publication = await this.transport.publish({
+        projectPath: claim.project_path,
+        upstreamProjectId: claim.upstream_project_id,
+        credential: {
+          login: lease.login,
+          password: lease.password,
+          expiresAt: lease.expiresAt,
+        },
+        batch,
+        objects: claim.objects,
+      });
+      await this.complete(client, claim, batch, publication);
+      return {
+        status: "PUBLISHED",
+        batchId: claim.id,
+        projectVersion: publication.projectVersion,
+      };
+    } catch (error) {
+      if (!claim) throw error;
+      const terminal = error instanceof TerminalPublicationError;
+      const code = terminal ? error.code : classifyRetryFailure(error);
+      if (terminal) await this.fail(client, claim, code);
+      return { status: terminal ? "FAILED" : "RETRY", batchId: claim.id, failureCode: code };
+    } finally {
+      if (claim) {
+        await client.query("SELECT pg_advisory_unlock(hashtextextended($1::text, 0))", [
+          `rockdev:offline-publish:${claim.project_id}`,
+        ]).catch(() => undefined);
+      }
+      client.release();
+    }
+  }
+
+  private async claimNext(client: PoolClient): Promise<ClaimedBatch | undefined> {
+    await client.query("BEGIN");
+    try {
+      const selected = await client.query<Omit<ClaimedBatch, "objects">>(
+        `
+          SELECT batch.id, batch.actor_user_id, batch.project_id, batch.payload,
+                 project.project_path, project.upstream_project_id
+          FROM rockdev.offline_sync_batches AS batch
+          JOIN rockdev.mergin_projects AS project ON project.id = batch.project_id
+          WHERE (
+              batch.stage = 'QUEUED'
+              OR (batch.stage = 'PUBLISHING'
+                AND batch.publishing_started_at < clock_timestamp() - ($1::text || ' seconds')::interval)
+            )
+            AND project.enabled
+            AND NOT EXISTS (
+              SELECT 1 FROM rockdev.offline_sync_objects AS object
+              WHERE object.batch_id = batch.id AND object.bytes IS NULL
+            )
+          ORDER BY batch.accepted_at, batch.id
+          FOR UPDATE OF batch SKIP LOCKED
+          LIMIT 1
+        `,
+        [this.recoverySeconds],
+      );
+      const candidate = selected.rows[0];
+      if (!candidate) {
+        await client.query("COMMIT");
+        return undefined;
+      }
+      const lock = await client.query<{ locked: boolean }>(
+        "SELECT pg_try_advisory_lock(hashtextextended($1::text, 0)) AS locked",
+        [`rockdev:offline-publish:${candidate.project_id}`],
+      );
+      if (!lock.rows[0]?.locked) {
+        await client.query("ROLLBACK");
+        return undefined;
+      }
+      await client.query(
+        `
+          UPDATE rockdev.offline_sync_batches
+          SET stage = 'PUBLISHING', publishing_started_at = clock_timestamp()
+          WHERE id = $1
+        `,
+        [candidate.id],
+      );
+      const objects = await client.query<OfflineObjectRow>(
+        `
+          SELECT object_id, relative_path, sha256, byte_size::text, mime_type, bytes
+          FROM rockdev.offline_sync_objects
+          WHERE batch_id = $1
+          ORDER BY relative_path, object_id
+        `,
+        [candidate.id],
+      );
+      await client.query("COMMIT");
+      return { ...candidate, objects: objects.rows };
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async complete(
+    client: PoolClient,
+    claim: ClaimedBatch,
+    batch: RockdevOfflineSyncBatchV1,
+    publication: MerginOfflinePublication,
+  ): Promise<void> {
+    await client.query("BEGIN");
+    try {
+      const updated = await client.query(
+        `
+          UPDATE rockdev.offline_sync_batches
+          SET stage = 'MERGIN_COMMITTED', mergin_project_version = $2,
+              mergin_committed_at = clock_timestamp()
+          WHERE id = $1 AND stage = 'PUBLISHING'
+        `,
+        [claim.id, publication.projectVersion],
+      );
+      if (updated.rowCount !== 1) throw new Error("offline publication completion became stale");
+      for (const operation of batch.operations) {
+        if (operation.kind !== "TOPO_CONTRIBUTION") continue;
+        const object = batch.objects.find((candidate) =>
+          candidate.objectId === operation.recordingObjectId);
+        if (!object) throw new Error("topo recording object disappeared from validated batch");
+        await client.query(
+          `
+            INSERT INTO rockdev.topo_line_contributions (
+              id, line_id, offline_batch_id, actor_user_id, device_id,
+              recording_object_id, base_session_ulid, base_reset_start_id,
+              base_history_position, background_pixel_sha256, recording_sha256,
+              state
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'LAYER_PENDING')
+            ON CONFLICT (id) DO NOTHING
+          `,
+          [operation.contributionId, operation.lineId, claim.id, claim.actor_user_id,
+            batch.deviceId, operation.recordingObjectId, operation.baseSessionUlid,
+            operation.baseResetStartId, operation.baseHistoryPosition,
+            operation.backgroundPixelSha256, object.sha256],
+        );
+        await client.query(
+          `
+            INSERT INTO rockdev.outbox (topic, aggregate_id, payload)
+            VALUES ('drawpile.topo_contribution.replay', $1, $2::jsonb)
+          `,
+          [operation.contributionId, JSON.stringify({
+            contributionId: operation.contributionId,
+            lineId: operation.lineId,
+            drawingDocumentId: operation.drawingDocumentId,
+            idempotencyKey: `drawpile-contribution:${operation.contributionId}`,
+          })],
+        );
+      }
+      await client.query(
+        `
+          INSERT INTO rockdev.audit_events (
+            actor_user_id, actor_service, action, target_type, target_id, detail
+          ) VALUES ($1, 'rockdev-mergin-offline-publisher',
+            'rockdev.offline.batch.mergin_committed',
+            'rockdev.offline_sync_batch', $2, $3::jsonb)
+        `,
+        [claim.actor_user_id, claim.id, JSON.stringify({
+          projectId: claim.project_id,
+          projectVersion: publication.projectVersion,
+          merginAuthor: publication.author,
+        })],
+      );
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async fail(client: PoolClient, claim: ClaimedBatch, code: string): Promise<void> {
+    await client.query(
+      `
+        UPDATE rockdev.offline_sync_batches
+        SET stage = 'FAILED', finalized_at = clock_timestamp(), failure_code = $2
+        WHERE id = $1 AND stage = 'PUBLISHING'
+      `,
+      [claim.id, code],
+    );
+  }
+}
+
+export class MerginCeOfflinePublisherTransport implements MerginOfflinePublisherTransport {
+  private readonly origin: string;
+
+  constructor(origin: string, private readonly timeoutMs = 15_000) {
+    const url = new URL(origin);
+    if (url.username || url.password || url.search || url.hash ||
+        !["http:", "https:"].includes(url.protocol) || url.pathname !== "/") {
+      throw new Error("Mergin publisher origin must be one credential-free HTTP(S) origin");
+    }
+    this.origin = url.origin;
+  }
+
+  async publish(input: {
+    projectPath: string;
+    upstreamProjectId: string;
+    credential: { login: string; password: string; expiresAt: string };
+    batch: RockdevOfflineSyncBatchV1;
+    objects: OfflineObjectRow[];
+  }): Promise<MerginOfflinePublication> {
+    if (Date.parse(input.credential.expiresAt) <= Date.now() + 5_000) {
+      throw new Error("Mergin credential lease is too close to expiry");
+    }
+    const [namespace, projectName, extra] = input.projectPath.split("/");
+    if (!namespace || !projectName || extra) {
+      throw new TerminalPublicationError("project_contract_invalid", "Mergin project path is invalid");
+    }
+    const login = LoginSchema.parse(await this.json("v1/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ login: input.credential.login, password: input.credential.password }),
+      headers: { "content-type": "application/json" },
+      maximumBytes: 16_384,
+    }));
+    if (login.username !== input.credential.login) {
+      throw new TerminalPublicationError("lease_identity_mismatch", "Mergin login identity differs from its lease");
+    }
+    const token = login.session.token;
+    const projectUrl = `v1/project/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}`;
+    const snapshot = ProjectSnapshotSchema.parse(await this.json(projectUrl, {
+      token,
+      maximumBytes: MAXIMUM_JSON_BYTES,
+    }));
+    if (snapshot.id !== input.upstreamProjectId || snapshot.namespace !== namespace ||
+        snapshot.name !== projectName) {
+      throw new TerminalPublicationError("project_identity_mismatch", "Mergin project identity differs from RockDev registration");
+    }
+    const markerPath = `offline-batches/${input.batch.batchId}.json`;
+    if (snapshot.files.some((file) => file.path === markerPath)) {
+      return { projectVersion: versionNumber(snapshot.version), author: login.username };
+    }
+    const gpkgManifest = snapshot.files.find((file) => file.path === GEOPACKAGE_PATH);
+    if (!gpkgManifest) {
+      throw new TerminalPublicationError("geopackage_unavailable", "Mergin field GeoPackage is unavailable");
+    }
+    for (const object of input.objects) {
+      if (snapshot.files.some((file) => file.path === object.relative_path)) {
+        throw new TerminalPublicationError("attachment_identity_conflict", "offline attachment path already exists");
+      }
+    }
+    const query = new URLSearchParams({ file: GEOPACKAGE_PATH, version: snapshot.version });
+    const gpkg = await this.bytes(
+      `v1/project/raw/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}?${query.toString()}`,
+      { token, maximumBytes: MAXIMUM_GEOPACKAGE_BYTES },
+    );
+    if (gpkg.byteLength !== gpkgManifest.size || sha1(gpkg) !== gpkgManifest.checksum) {
+      throw new Error("downloaded Mergin GeoPackage differs from its manifest");
+    }
+    const workspace = await mkdtemp(join(tmpdir(), "rockdev-offline-publish-"));
+    try {
+      const path = join(workspace, GEOPACKAGE_PATH);
+      await writeFile(path, gpkg, { mode: 0o600 });
+      const database = new DatabaseSync(path, { allowExtension: false });
+      try { applyOfflineOperations(database, input.batch.operations, input.batch.objects); }
+      finally { database.close(); }
+      const updatedGeoPackage = await readFile(path);
+      const marker = Buffer.from(JSON.stringify({
+        schemaVersion: 1,
+        contract: input.batch.contract,
+        batchId: input.batch.batchId,
+        requestSha256: createHash("sha256").update(JSON.stringify(input.batch)).digest("hex"),
+      }), "utf8");
+      const uploads = [
+        { path: GEOPACKAGE_PATH, bytes: updatedGeoPackage, change: "updated" as const },
+        { path: markerPath, bytes: marker, change: "added" as const },
+        ...input.objects.map((object) => ({
+          path: object.relative_path,
+          bytes: object.bytes,
+          change: "added" as const,
+        })),
+      ].map((upload) => ({ ...upload, chunkId: randomUUID() }));
+      const changes = {
+        added: uploads.filter((upload) => upload.change === "added").map(descriptor),
+        updated: uploads.filter((upload) => upload.change === "updated").map(descriptor),
+        removed: [],
+      };
+      const started = z.object({ transaction: z.string().uuid() }).passthrough().parse(
+        await this.json(`v1/project/push/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}`, {
+          method: "POST",
+          token,
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ version: snapshot.version, changes }),
+          maximumBytes: 16_384,
+        }),
+      );
+      for (const upload of uploads) {
+        await this.json(
+          `v1/project/push/chunk/${encodeURIComponent(started.transaction)}/${encodeURIComponent(upload.chunkId)}`,
+          {
+            method: "POST",
+            token,
+            headers: { "content-type": "application/octet-stream" },
+            body: Buffer.from(upload.bytes),
+            maximumBytes: 16_384,
+          },
+        );
+      }
+      await this.json(`v1/project/push/finish/${encodeURIComponent(started.transaction)}`, {
+        method: "POST",
+        token,
+        maximumBytes: 16_384,
+      });
+      const committed = ProjectSnapshotSchema.parse(await this.json(projectUrl, {
+        token,
+        maximumBytes: MAXIMUM_JSON_BYTES,
+      }));
+      const committedVersion = versionNumber(committed.version);
+      if (committedVersion !== versionNumber(snapshot.version) + 1 ||
+          !committed.files.some((file) => file.path === markerPath)) {
+        throw new Error("Mergin did not expose the committed offline batch version");
+      }
+      return { projectVersion: committedVersion, author: login.username };
+    } finally {
+      await rm(workspace, { recursive: true, force: true });
+    }
+  }
+
+  private async json(path: string, options: RequestOptions): Promise<unknown> {
+    const response = await this.request(path, options);
+    if (response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json") {
+      throw new Error("Mergin response is not JSON");
+    }
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(response.bytes));
+  }
+
+  private async bytes(path: string, options: RequestOptions): Promise<Buffer> {
+    return (await this.request(path, options)).bytes;
+  }
+
+  private async request(path: string, options: RequestOptions): Promise<{ bytes: Buffer; headers: Headers }> {
+    const headers = new Headers({ accept: "application/json", ...(options.headers ?? {}) });
+    if (options.token) headers.set("authorization", `Bearer ${options.token}`);
+    const response = await fetch(new URL(path, `${this.origin}/`), {
+      method: options.method ?? "GET",
+      headers,
+      ...(options.body !== undefined ? { body: options.body } : {}),
+      redirect: "error",
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new Error(`Mergin request returned ${response.status}`);
+    }
+    const declared = Number(response.headers.get("content-length") ?? "0");
+    if (declared > options.maximumBytes) {
+      await response.body?.cancel();
+      throw new Error("Mergin response exceeded its declared byte bound");
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.byteLength > options.maximumBytes) throw new Error("Mergin response exceeded its byte bound");
+    return { bytes, headers: response.headers };
+  }
+}
+
+interface RequestOptions {
+  method?: "GET" | "POST";
+  token?: string;
+  headers?: Record<string, string>;
+  body?: string | Buffer;
+  maximumBytes: number;
+}
+
+function descriptor(upload: { path: string; bytes: Uint8Array; chunkId: string }) {
+  return {
+    path: upload.path,
+    checksum: sha1(upload.bytes),
+    size: upload.bytes.byteLength,
+    chunks: [upload.chunkId],
+  };
+}
+
+function sha1(bytes: Uint8Array): string {
+  return createHash("sha1").update(bytes).digest("hex");
+}
+
+function versionNumber(version: string): number {
+  const value = Number(version.slice(1));
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error("Mergin version is invalid");
+  return value;
+}
+
+export function applyOfflineOperations(
+  database: DatabaseSync,
+  operations: RockdevOfflineOperationV1[],
+  objects: RockdevOfflineSyncBatchV1["objects"] = [],
+): void {
+  database.exec("PRAGMA foreign_keys = ON; BEGIN IMMEDIATE");
+  try {
+    for (const operation of operations) applyOperation(database, operation, objects);
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function applyOperation(
+  database: DatabaseSync,
+  operation: RockdevOfflineOperationV1,
+  objects: RockdevOfflineSyncBatchV1["objects"],
+): void {
+  switch (operation.kind) {
+    case "SITE_CREATE":
+      database.prepare(`
+        INSERT INTO development_sites (
+          id, area_id, name, site_state, potential, transition_reason, observed_at, geom
+        ) VALUES (?, ?, ?, 'POTENTIAL_UNVISITED', NULL, NULL, ?, ?)
+      `).run(operation.featureId, operation.areaFeatureId ?? null, operation.name,
+        operation.observedAt, geoPackagePoint(
+          operation.location.coordinates[0], operation.location.coordinates[1]));
+      return;
+    case "SITE_TRANSITION": {
+      const result = database.prepare(`
+        UPDATE development_sites
+        SET site_state = ?, potential = ?, transition_reason = ?, observed_at = ?
+        WHERE id = ?
+      `).run(operation.state, operation.potential ?? null, operation.reason,
+        operation.observedAt, operation.sourceFeatureId);
+      if (result.changes !== 1) throw new TerminalPublicationError(
+        "site_projection_missing", "assigned site is absent from the Mergin projection");
+      return;
+    }
+    case "BOULDER_CREATE":
+      database.prepare(`
+        INSERT INTO boulders (id, site_id, name, notes, observed_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(operation.featureId, operation.siteFeatureId, operation.name,
+        operation.notes ?? null, operation.observedAt);
+      return;
+    case "PHOTO_SUBMISSION": {
+      const boulder = database.prepare("SELECT id FROM boulders WHERE id = ?")
+        .get(operation.boulderFeatureId);
+      if (!boulder) throw new TerminalPublicationError(
+        "boulder_projection_missing", "photo boulder is absent from the Mergin projection");
+      const object = objects.find((candidate) => candidate.objectId === operation.objectId);
+      if (!object || object.kind !== "PHOTO") throw new TerminalPublicationError(
+        "photo_object_missing", "photo object is absent from the offline manifest");
+      database.prepare(`
+        INSERT INTO photo_submissions (
+          id, boulder_id, relative_path, sha256, byte_size,
+          mime_type, width, height, captured_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(operation.featureId, operation.boulderFeatureId, object.relativePath,
+        object.sha256, object.byteSize, object.mimeType, operation.width,
+        operation.height, operation.capturedAt);
+      return;
+    }
+    case "TOPO_CONTRIBUTION":
+      return;
+  }
+}
+
+function geoPackagePoint(longitude: number, latitude: number): Uint8Array {
+  const bytes = new Uint8Array(29);
+  const view = new DataView(bytes.buffer);
+  bytes.set([0x47, 0x50, 0x00, 0x01], 0);
+  view.setInt32(4, 4326, true);
+  bytes[8] = 1;
+  view.setUint32(9, 1, true);
+  view.setFloat64(13, longitude, true);
+  view.setFloat64(21, latitude, true);
+  return bytes;
+}
+
+function classifyRetryFailure(error: unknown): string {
+  const name = error instanceof Error ? error.constructor.name.toLowerCase() : "unexpected";
+  return `retry_${name.replaceAll(/[^a-z0-9_-]/gu, "_").slice(0, 100)}`;
+}

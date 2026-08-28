@@ -1,0 +1,83 @@
+{
+  "schemaVersion": 1,
+  "contract": "topomare.rockdev.geospatial-source-review.v1",
+  "reviewedAt": "2026-08-27T23:08:47.000Z",
+  "reviewerDisposition": "APPROVED_WITH_SOURCE_SPECIFIC_LIMITS",
+  "provider": "Direção-Geral do Território",
+  "sources": [
+    {
+      "sourceId": "dgt-lidar-portugal-continental-2024",
+      "metadataId": "077a8c94-8b46-4a8a-8796-0d7fc4662f0c",
+      "title": "Dados LiDAR de Portugal continental",
+      "metadataDate": "2026-08-25",
+      "datasetAcquisition": "2024, with northern lot acquisition continuing into 2025",
+      "horizontalCrs": "EPSG:3763",
+      "verticalDatum": "Cascais height (EPSG:5780)",
+      "products": [
+        "LAS 1.4 point-format 8 LAZ at an average 10 points/m2",
+        "DTM GeoTIFF at 0.5 m, 2 m and 10 m",
+        "DSM GeoTIFF at 0.5 m, 2 m and 10 m"
+      ],
+      "accuracy": {
+        "planimetricMetres": 0.3,
+        "altimetricMetres": 0.1
+      },
+      "access": {
+        "mode": "AUTHENTICATED_DGT_CDD_OR_QGIS_PLUGIN",
+        "maximumAreaPerPortalAcquisitionSquareKilometres": 200,
+        "publicApiAvailable": false,
+        "coverageReportedAvailablePercent": 90,
+        "downloadReadyForRockdev": false
+      },
+      "rights": {
+        "viewAllowed": true,
+        "offlineAllowedAfterAcquisition": true,
+        "analysisAllowedAfterAcquisition": true,
+        "redistributionAllowedAfterAcquisition": true,
+        "license": "CC-BY 4.0",
+        "requiredAttribution": "Direção-Geral do Território"
+      },
+      "evidenceUrls": [
+        "https://www.dgterritorio.gov.pt/descarregamento-de-dados-lidar-de-portugal-continental",
+        "https://www.dgterritorio.gov.pt/atividades/cartografia/cartografia-topografica/modelos-digitais",
+        "https://www.dgterritorio.gov.pt/dados-abertos",
+        "https://snig.dgterritorio.gov.pt/rndg/srv/por/catalog.search#/metadata/077a8c94-8b46-4a8a-8796-0d7fc4662f0c",
+        "https://cdd.dgterritorio.gov.pt/dgt-fe/catalogos/colecoes?filter=LiDAR+-+Modelos+Digitais+do+Relevo"
+      ],
+      "decision": "Acquire the 0.5 m DTM for the bounded Arrábida pilot through the supported authenticated flow. Record each delivered file's byte length and SHA-256 before building derived PMTiles. Do not automate the current private portal API."
+    },
+    {
+      "sourceId": "dgt-ortosat2023-rgb",
+      "metadataId": "b2a1ca02-779b-4189-b895-85d10fff610f",
+      "title": "OrtoSat 30 cm - Portugal Continental - 2023 (Cor Verdadeira)",
+      "metadataDate": "2026-04-02",
+      "datasetAcquisition": "Pleiades-Neo 3 and 4 imagery acquired April through October 2023",
+      "spatialResolutionMetres": 0.3,
+      "service": {
+        "kind": "WMS",
+        "baseUrl": "https://ortos.dgterritorio.gov.pt/wms/ortosat2023",
+        "version": "1.1.1",
+        "layer": "ortoSat2023-CorVerdadeira",
+        "spatialReference": "EPSG:3857",
+        "format": "image/jpeg",
+        "corsAllowOrigin": "*"
+      },
+      "coverageWgs84": [-10.1934, 36.7643, -5.70954, 42.2796],
+      "rights": {
+        "viewAllowed": true,
+        "offlineAllowed": false,
+        "analysisAllowed": false,
+        "redistributionAllowed": false,
+        "licenseContext": "DGT open-data publication with source-specific download restrictions",
+        "requiredAttribution": "Direção-Geral do Território — OrtoSat2023; source imagery Pleiades-Neo/Airbus"
+      },
+      "evidenceUrls": [
+        "https://www.dgterritorio.gov.pt/dados-abertos",
+        "https://snig.dgterritorio.gov.pt/rndg/srv/por/catalog.search#/metadata/b2a1ca02-779b-4189-b895-85d10fff610f",
+        "https://ogcapi.dgterritorio.gov.pt/collections/ortos-rgb?f=json",
+        "https://ortos.dgterritorio.gov.pt/wms/ortosat2023?service=WMS&request=GetCapabilities"
+      ],
+      "decision": "Use the public WMS directly as an online basemap. The downloadable COG service is restricted to eligible Portuguese public-administration entities, so Rockdev must not cache, analyze, redistribute or package this source offline."
+    }
+  ]
+}

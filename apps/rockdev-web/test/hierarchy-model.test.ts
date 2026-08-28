@@ -33,6 +33,7 @@ const boulders: RockdevBoulderRecord[] = [
       drawing: {
         id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2e",
         state: "ACTIVE",
+        canRequestExport: false,
         lines: [{
           id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2f",
           stableCode: "R000001",

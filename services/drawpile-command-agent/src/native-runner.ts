@@ -4,22 +4,32 @@ import type { Readable, Writable } from "node:stream";
 import {
   DrawpileCommandAgentRejectionSchema,
   DrawpileDocumentProvisionAgentResponseSchema,
+  DrawpileExportFreezeAgentResponseSchema,
   DrawpileRouteLayerAgentResponseSchema,
+  DrawpileTopoContributionAgentResponseSchema,
   type DrawpileDocumentProvisionAgentRequest,
   type DrawpileDocumentProvisionAgentResponse,
+  type DrawpileExportFreezeAgentRequest,
+  type DrawpileExportFreezeAgentResponse,
   type DrawpileRouteLayerAgentRequest,
   type DrawpileRouteLayerAgentResponse,
+  type DrawpileTopoContributionAgentRequest,
+  type DrawpileTopoContributionAgentResponse,
 } from "@topomare/rockdev-contracts";
 import type { DecodedCanonicalImage } from "@topomare/rockdev-pixel-decoder";
 import { z } from "zod";
 import {
   NativeProbeResultSchema,
+  NativeExportFreezeResultSchema,
   NativeProvisionResultSchema,
   NativeRouteLayerResultSchema,
+  NativeContributionResultSchema,
   REQUIRED_DRAWPILE_SERVER_CAPABILITY,
   buildNativeProbeEnvelope,
+  buildNativeExportFreezeEnvelope,
   buildNativeProvisionEnvelope,
   buildNativeRouteLayerEnvelope,
+  buildNativeContributionEnvelope,
   type ProvisionEvidence,
 } from "./native-contract.js";
 
@@ -34,6 +44,15 @@ export interface DrawpileNativeRunner {
     request: DrawpileRouteLayerAgentRequest,
     provisionEvidence: ProvisionEvidence,
   ): Promise<DrawpileRouteLayerAgentResponse | z.infer<typeof DrawpileCommandAgentRejectionSchema>>;
+  freezeExport(
+    request: DrawpileExportFreezeAgentRequest,
+    provisionEvidence: ProvisionEvidence,
+  ): Promise<DrawpileExportFreezeAgentResponse | z.infer<typeof DrawpileCommandAgentRejectionSchema>>;
+  replayTopoContribution(
+    request: DrawpileTopoContributionAgentRequest,
+    provisionEvidence: ProvisionEvidence,
+    recording: Buffer,
+  ): Promise<DrawpileTopoContributionAgentResponse | z.infer<typeof DrawpileCommandAgentRejectionSchema>>;
 }
 
 export class NativeRunnerUnavailableError extends Error {
@@ -153,8 +172,119 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
     });
   }
 
+  async freezeExport(
+    request: DrawpileExportFreezeAgentRequest,
+    provisionEvidence: ProvisionEvidence,
+  ): Promise<DrawpileExportFreezeAgentResponse | z.infer<typeof DrawpileCommandAgentRejectionSchema>> {
+    const envelope = buildNativeExportFreezeEnvelope(
+      request,
+      provisionEvidence,
+      this.options.serverCertificate,
+    );
+    const evidence = NativeExportFreezeResultSchema.parse(
+      await this.#execute("export-freeze", envelope),
+    );
+    if (evidence.status === "rejected") {
+      const code = evidence.code === "export_cut_conflict"
+        ? "history_cut_conflict"
+        : evidence.code === "document_unavailable"
+          ? "document_unavailable"
+          : "session_contract_mismatch";
+      return DrawpileCommandAgentRejectionSchema.parse({
+        schemaVersion: 1,
+        status: "rejected",
+        commandTopic: request.commandTopic,
+        idempotencyKey: request.idempotencyKey,
+        payloadSha256: request.payloadSha256,
+        code,
+      });
+    }
+    if (
+      evidence.drawpileSessionUlid !== request.drawpileSessionUlid ||
+      evidence.exportNonce !== envelope.request.exportNonce ||
+      evidence.recordingFileName !==
+        `.topomare-export-${request.drawpileSessionUlid}-${envelope.request.exportNonce}.dprec` ||
+      evidence.historyPosition < evidence.firstHistoryPosition
+    ) {
+      throw new NativeRunnerUnavailableError();
+    }
+    return DrawpileExportFreezeAgentResponseSchema.parse({
+      schemaVersion: 1,
+      status: "succeeded",
+      commandTopic: request.commandTopic,
+      idempotencyKey: request.idempotencyKey,
+      payloadSha256: request.payloadSha256,
+      drawingDocumentId: request.drawingDocumentId,
+      exportJobId: request.exportJobId,
+      drawpileSessionUlid: evidence.drawpileSessionUlid,
+      exportNonce: evidence.exportNonce,
+      recordingFileName: evidence.recordingFileName,
+      recordingByteSize: evidence.recordingByteSize,
+      recordingSha256: evidence.recordingSha256,
+      policyBindingSha256: evidence.policyBindingSha256,
+      resetStartId: evidence.resetStartId,
+      firstHistoryPosition: evidence.firstHistoryPosition,
+      historyPosition: evidence.historyPosition,
+      sealedAt: evidence.sealedAt,
+      verification: {
+        serverRelease: "2.3.0",
+        protocolVersion: "25.1",
+        durableSynchronized: true,
+        editingFrozen: true,
+        automaticHistoryReset: false,
+      },
+    });
+  }
+
+  async replayTopoContribution(
+    request: DrawpileTopoContributionAgentRequest,
+    provisionEvidence: ProvisionEvidence,
+    recording: Buffer,
+  ): Promise<DrawpileTopoContributionAgentResponse | z.infer<typeof DrawpileCommandAgentRejectionSchema>> {
+    const envelope = buildNativeContributionEnvelope(request, provisionEvidence, recording);
+    const evidence = NativeContributionResultSchema.parse(
+      await this.#execute("contribution-replay", envelope, recording),
+    );
+    if (evidence.status === "rejected") {
+      return DrawpileCommandAgentRejectionSchema.parse({
+        schemaVersion: 1,
+        status: "rejected",
+        commandTopic: request.commandTopic,
+        idempotencyKey: request.idempotencyKey,
+        payloadSha256: request.payloadSha256,
+        code: evidence.code,
+      });
+    }
+    return DrawpileTopoContributionAgentResponseSchema.parse({
+      schemaVersion: 1,
+      status: "succeeded",
+      commandTopic: request.commandTopic,
+      idempotencyKey: request.idempotencyKey,
+      payloadSha256: request.payloadSha256,
+      contributionId: request.contributionId,
+      drawingDocumentId: request.drawingDocumentId,
+      drawpileSessionUlid: request.drawpileSessionUlid,
+      lineId: request.lineId,
+      actorUserId: request.actorUserId,
+      recordingSha256: request.recordingSha256,
+      layerName: request.layerName,
+      drawpileLayerId: evidence.drawpileLayerId,
+      replayedMessageCount: evidence.replayedMessageCount,
+      verification: {
+        serverRelease: "2.3.0",
+        protocolVersion: "25.1",
+        recordingDigestVerified: true,
+        baseSessionAndResetMatched: true,
+        laterLiveHistoryAccepted: true,
+        brushMessagesOnly: true,
+        contributionLayerImmutable: true,
+        durableSynchronized: true,
+      },
+    });
+  }
+
   async #execute(
-    operation: "probe" | "provision" | "route-layer",
+    operation: "probe" | "provision" | "route-layer" | "contribution-replay" | "export-freeze",
     envelope: unknown,
     pixels?: Buffer,
   ): Promise<unknown> {

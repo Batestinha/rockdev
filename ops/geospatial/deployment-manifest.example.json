@@ -1,0 +1,150 @@
+{
+  "schemaVersion": 1,
+  "contract": "topomare.rockdev.geospatial-deployment.v1",
+  "publicMapOrigin": "https://rockdev.topomare.de",
+  "catalog": {
+    "schemaVersion": 1,
+    "contract": "topomare.rockdev.map-catalog.v1",
+    "catalogVersion": "arrabida-2026-08",
+    "generatedAt": "2026-08-27T12:00:00.000Z",
+    "sources": [
+      {
+        "kind": "VECTOR_PMTILES",
+        "sourceId": "portugal-vector",
+        "sourceVersion": "portugal-protomaps-2026-08-26",
+        "title": "Portugal vector map",
+        "role": "VECTOR_BASEMAP",
+        "coverage": { "type": "Polygon", "coordinates": [[[-31.6,29],[-5.9,29],[-5.9,42.4],[-31.6,42.4],[-31.6,29]]] },
+        "minimumZoom": 0,
+        "maximumZoom": 16,
+        "defaultPriority": 1,
+        "attribution": { "text": "© OpenStreetMap contributors", "url": "https://www.openstreetmap.org/copyright" },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://www.openstreetmap.org/copyright",
+          "reviewedAt": "2026-08-27T12:00:00.000Z",
+          "basisSha256": "1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/portugal.pmtiles",
+        "archiveSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "archiveByteSize": 1024
+      },
+      {
+        "kind": "RASTER_PMTILES",
+        "sourceId": "arrabida-satellite",
+        "sourceVersion": "reviewed-satellite-2026-08",
+        "title": "Arrábida satellite mosaic",
+        "role": "SATELLITE_BASEMAP",
+        "regionId": "arrabida",
+        "coverage": { "type": "Polygon", "coordinates": [[[-9.25,38.35],[-8.7,38.35],[-8.7,38.7],[-9.25,38.7],[-9.25,38.35]]] },
+        "minimumZoom": 8,
+        "maximumZoom": 19,
+        "defaultPriority": 100,
+        "attribution": { "text": "REPLACE_WITH_REVIEWED_SATELLITE_ATTRIBUTION", "url": "https://example.test/reviewed-satellite-attribution" },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://example.test/replace-with-reviewed-satellite-license",
+          "reviewedAt": "2026-08-27T12:00:00.000Z",
+          "basisSha256": "2222222222222222222222222222222222222222222222222222222222222222"
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-satellite.pmtiles",
+        "archiveSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "archiveByteSize": 1024,
+        "tileSize": 256
+      },
+      {
+        "kind": "RASTER_DEM_PMTILES",
+        "sourceId": "arrabida-lidar-dem",
+        "sourceVersion": "reviewed-lidar-2026-08",
+        "title": "Arrábida LiDAR elevation",
+        "role": "LIDAR_DEM",
+        "regionId": "arrabida",
+        "coverage": { "type": "Polygon", "coordinates": [[[-9.25,38.35],[-8.7,38.35],[-8.7,38.7],[-9.25,38.7],[-9.25,38.35]]] },
+        "minimumZoom": 8,
+        "maximumZoom": 18,
+        "defaultPriority": 100,
+        "attribution": { "text": "REPLACE_WITH_REVIEWED_LIDAR_ATTRIBUTION", "url": "https://www.dgterritorio.gov.pt/levantamento-lidar-de-portugal-continental-0" },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://example.test/replace-with-reviewed-lidar-license",
+          "reviewedAt": "2026-08-27T12:00:00.000Z",
+          "basisSha256": "3333333333333333333333333333333333333333333333333333333333333333"
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-lidar-dem.pmtiles",
+        "archiveSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "archiveByteSize": 1024,
+        "encoding": "terrarium",
+        "tileSize": 256,
+        "verticalDatum": "CASCAIS_HEIGHT"
+      },
+      {
+        "kind": "RASTER_PMTILES",
+        "sourceId": "arrabida-lidar-slope",
+        "sourceVersion": "reviewed-lidar-2026-08",
+        "title": "Arrábida LiDAR slope",
+        "role": "LIDAR_SLOPE",
+        "regionId": "arrabida",
+        "coverage": { "type": "Polygon", "coordinates": [[[-9.25,38.35],[-8.7,38.35],[-8.7,38.7],[-9.25,38.7],[-9.25,38.35]]] },
+        "minimumZoom": 11,
+        "maximumZoom": 18,
+        "defaultPriority": 90,
+        "attribution": { "text": "REPLACE_WITH_REVIEWED_LIDAR_ATTRIBUTION", "url": "https://www.dgterritorio.gov.pt/levantamento-lidar-de-portugal-continental-0" },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://example.test/replace-with-reviewed-lidar-license",
+          "reviewedAt": "2026-08-27T12:00:00.000Z",
+          "basisSha256": "3333333333333333333333333333333333333333333333333333333333333333"
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-lidar-slope.pmtiles",
+        "archiveSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "archiveByteSize": 1024,
+        "tileSize": 256
+      },
+      {
+        "kind": "VECTOR_PMTILES",
+        "sourceId": "arrabida-lidar-contours",
+        "sourceVersion": "reviewed-lidar-2026-08",
+        "title": "Arrábida LiDAR contours",
+        "role": "LIDAR_CONTOURS",
+        "regionId": "arrabida",
+        "coverage": { "type": "Polygon", "coordinates": [[[-9.25,38.35],[-8.7,38.35],[-8.7,38.7],[-9.25,38.7],[-9.25,38.35]]] },
+        "minimumZoom": 10,
+        "maximumZoom": 16,
+        "defaultPriority": 80,
+        "attribution": { "text": "REPLACE_WITH_REVIEWED_LIDAR_ATTRIBUTION", "url": "https://www.dgterritorio.gov.pt/levantamento-lidar-de-portugal-continental-0" },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://example.test/replace-with-reviewed-lidar-license",
+          "reviewedAt": "2026-08-27T12:00:00.000Z",
+          "basisSha256": "3333333333333333333333333333333333333333333333333333333333333333"
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-lidar-contours.pmtiles",
+        "archiveSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "archiveByteSize": 1024,
+        "sourceLayer": "contours"
+      }
+    ]
+  },
+  "artifacts": [
+    { "sourceId": "portugal-vector", "acquisitionUrl": "https://artifacts.example.test/portugal.pmtiles", "fileName": "portugal.pmtiles", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "byteSize": 1024 },
+    { "sourceId": "arrabida-satellite", "acquisitionUrl": "https://artifacts.example.test/arrabida-satellite.pmtiles", "fileName": "arrabida-satellite.pmtiles", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "byteSize": 1024 },
+    { "sourceId": "arrabida-lidar-dem", "acquisitionUrl": "https://artifacts.example.test/arrabida-lidar-dem.pmtiles", "fileName": "arrabida-lidar-dem.pmtiles", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "byteSize": 1024 },
+    { "sourceId": "arrabida-lidar-slope", "acquisitionUrl": "https://artifacts.example.test/arrabida-lidar-slope.pmtiles", "fileName": "arrabida-lidar-slope.pmtiles", "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "byteSize": 1024 },
+    { "sourceId": "arrabida-lidar-contours", "acquisitionUrl": "https://artifacts.example.test/arrabida-lidar-contours.pmtiles", "fileName": "arrabida-lidar-contours.pmtiles", "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "byteSize": 1024 }
+  ]
+}

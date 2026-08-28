@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "contract": "topomare.rockdev.geospatial-build.v1",
+  "sourceReleaseId": "d6337dbd-f0a2-5439-9320-1f4933ecee97",
+  "regionId": "arrabida",
+  "provider": "Direção-Geral do Território",
+  "dataset": "Dados LiDAR de Portugal continental — DTM 0.5 m, metadata 077a8c94-8b46-4a8a-8796-0d7fc4662f0c",
+  "mapCatalogVersion": "arrabida-dgt-2026-08-28",
+  "observedAt": "2026-08-27T23:08:47.000Z",
+  "lidarHorizontalCrs": "EPSG:3763",
+  "aoiGeoJsonFile": "/input/arrabida-pilot-aoi.geojson",
+  "lidarDtmGeoTiffFiles": ["/input/REPLACE_WITH_CDD_DTM50CM_GEOTIFF.tif"],
+  "tools": {
+    "pdal": "/opt/geospatial/bin/pdal",
+    "gdalwarp": "/opt/geospatial/bin/gdalwarp",
+    "gdaldem": "/opt/geospatial/bin/gdaldem",
+    "gdalContour": "/opt/geospatial/bin/gdal_contour",
+    "gdalTranslate": "/opt/geospatial/bin/gdal_translate",
+    "gdalAddo": "/opt/geospatial/bin/gdaladdo",
+    "ogr2ogr": "/opt/geospatial/bin/ogr2ogr",
+    "rio": "/opt/geospatial/bin/rio",
+    "tippecanoe": "/opt/geospatial/bin/tippecanoe",
+    "pmtiles": "/opt/geospatial/bin/pmtiles"
+  }
+}

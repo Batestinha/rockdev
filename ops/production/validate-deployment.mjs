@@ -1,0 +1,702 @@
+#!/usr/bin/env node
+
+import { constants } from "node:fs";
+import { createPrivateKey, createPublicKey, X509Certificate } from "node:crypto";
+import { lstat, open, realpath, readFile } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+export const schemaVersion = "topomare.deployment-validation.v1";
+const productionDirectory = fileURLToPath(new URL(".", import.meta.url));
+const composePath = resolve(productionDirectory, "compose.yaml");
+const steadyServices = [
+  "database", "api", "web", "media-gateway", "media-retention-worker",
+  "mergin-database", "mergin-redis", "mergin-server", "mergin-web", "mergin-celery-worker",
+  "mergin-celery-beat", "mergin-intake-worker", "mergin-attachment-worker",
+  "mergin-offline-publisher",
+  "drawpile-web", "drawpile-server", "drawpile-command-agent", "drawpile-outbox-worker",
+  "drawpile-export-worker", "recording-provider",
+];
+const operatorServices = [
+  "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
+  "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
+  "media-data-init", "map-data-init", "drawpile-data-init", "bootstrap-roles", "migrate", "provision-mergin",
+  "release-readiness",
+];
+const writableRootServices = new Set(["database", "mergin-database", "mergin-redis"]);
+const privilegedInitializer = "mergin-data-init";
+const imageKeys = [
+  "ROCKDEV_POSTGRES_IMAGE", "ROCKDEV_API_IMAGE", "ROCKDEV_WEB_IMAGE",
+  "ROCKDEV_RECORDING_PROVIDER_IMAGE",
+  "ROCKDEV_MEDIA_GATEWAY_IMAGE", "ROCKDEV_MEDIA_RETENTION_IMAGE",
+  "ROCKDEV_MERGIN_SERVER_IMAGE", "ROCKDEV_MERGIN_WEB_IMAGE", "ROCKDEV_MERGIN_POSTGRES_IMAGE",
+  "ROCKDEV_MERGIN_REDIS_IMAGE", "ROCKDEV_MERGIN_INTAKE_IMAGE",
+  "ROCKDEV_MERGIN_ATTACHMENT_IMAGE", "ROCKDEV_MERGIN_OFFLINE_PUBLISHER_IMAGE",
+  "ROCKDEV_DRAWPILE_SERVER_IMAGE",
+  "ROCKDEV_DRAWPILE_WEB_IMAGE", "ROCKDEV_DRAWPILE_COMMAND_AGENT_IMAGE",
+  "ROCKDEV_DRAWPILE_WORKER_IMAGE", "ROCKDEV_DRAWPILE_EXPORT_WORKER_IMAGE",
+  "ROCKDEV_OPERATOR_IMAGE",
+];
+const secretCategories = new Map([
+  ["node", { uid: 10001, gid: 10001 }],
+  ["operator", { uid: 0, gid: 0 }],
+  ["mergin-backend", { uid: 901, gid: 999 }],
+  ["mergin-data", { uid: 999, gid: 999 }],
+]);
+const equalSecretGroups = [
+  ["api_database_url", "api_database_url_operator"],
+  ["mergin_server_database_password", "mergin_server_database_password_database",
+    "mergin_server_database_password_operator"],
+  ["mergin_server_redis_password", "mergin_server_redis_password_redis"],
+  ["mergin_operator_credential", "mergin_operator_credential_backend"],
+];
+const distinctSecretGroups = [
+  ["platform_client_secret", "rockdb_evidence_token", "drawpile_export_producer_token",
+    "media_service_token", "media_retention_token", "media_mergin_import_token",
+    "media_mergin_promotion_token", "media_drawpile_export_token", "media_drawpile_read_token",
+    "rockdb_source_token", "media_capability_hmac", "drawpile_command_token",
+    "recording_provider_token", "recording_capability_hmac", "detector_import_token"],
+  ["api_database_password", "operator_database_password", "retention_database_password",
+    "mergin_database_password", "attachment_database_password", "drawpile_database_password",
+    "drawpile_export_database_password", "recording_provider_database_password",
+    "mergin_server_database_password"],
+  ["api_database_url", "owner_database_url", "retention_database_url",
+    "mergin_worker_database_url", "attachment_database_url", "drawpile_worker_database_url",
+    "drawpile_export_worker_database_url", "recording_provider_database_url"],
+  ["drawpile_signing_key", "drawpile_export_signing_key"],
+  ["drawpile_agent_account_password", "drawpile_agent_operator_root",
+    "drawpile_bootstrap_admin_password"],
+  ["drawpile_agent_tls_key", "drawpile_server_tls_key", "recording_provider_tls_key"],
+  ["drawpile_agent_tls_certificate", "drawpile_server_certificate",
+    "recording_provider_tls_certificate"],
+  ["mergin_flask_secret", "mergin_bearer_salt", "mergin_email_salt",
+    "mergin_password_salt", "mergin_server_database_password", "mergin_server_redis_password"],
+  ["mergin_account_credential", "mergin_owner_account_credential"],
+];
+
+function invariant(condition, code) {
+  if (!condition) throw new Error(code);
+}
+
+export function parseEnvironment(text) {
+  const environment = new Map();
+  for (const [index, line] of text.split(/\n/u).entries()) {
+    if (line === "" || line.startsWith("#")) continue;
+    const separator = line.indexOf("=");
+    invariant(separator > 0, `environment_line_invalid:${index + 1}`);
+    const key = line.slice(0, separator);
+    const value = line.slice(separator + 1);
+    invariant(/^[A-Z][A-Z0-9_]*$/u.test(key), `environment_key_invalid:${index + 1}`);
+    invariant(!environment.has(key), `environment_key_duplicate:${key}`);
+    invariant(value.length > 0 && value === value.trim(), `environment_value_invalid:${key}`);
+    environment.set(key, value);
+  }
+  return environment;
+}
+
+function requireEnvironment(environment, key) {
+  const value = environment.get(key);
+  invariant(value !== undefined && value.length > 0, `environment_missing:${key}`);
+  return value;
+}
+
+export function validateImageReference(value, key, allowExample = false) {
+  invariant(typeof value === "string", `image_missing:${key}`);
+  const match = /^([^\s@]+)@sha256:([a-f0-9]{64})$/u.exec(value);
+  if (allowExample && /^([^\s@]+)@sha256:[A-Z0-9_]+$/u.test(value)) return value;
+  invariant(match !== null && !match[1].includes(":"), `image_not_digest_pinned:${key}`);
+  invariant(!match[1].includes(".invalid"), `image_documentation_only:${key}`);
+  return value;
+}
+
+function validateHttps(value, key, issuer = false) {
+  let url;
+  try { url = new URL(value); } catch { throw new Error(`origin_invalid:${key}`); }
+  invariant(url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash,
+    `origin_invalid:${key}`);
+  if (issuer) invariant(url.pathname.endsWith("/realms/topomare"), `origin_path_invalid:${key}`);
+}
+
+export function validateReleaseEnvironment(environment, { allowExample = false } = {}) {
+  for (const key of imageKeys) validateImageReference(requireEnvironment(environment, key), key, allowExample);
+  const secretRoot = requireEnvironment(environment, "ROCKDEV_PRODUCTION_SECRET_ROOT");
+  invariant(isAbsolute(secretRoot) && resolve(secretRoot) === secretRoot && secretRoot !== "/" &&
+    relative(resolve(productionDirectory, "../.."), secretRoot).startsWith(".."),
+  "secret_root_invalid");
+  const ports = new Map([
+    ["ROCKDEV_WEB_LOOPBACK_PORT", "3330"],
+    ["ROCKDEV_MEDIA_LOOPBACK_PORT", "3331"],
+    ["ROCKDEV_MERGIN_LOOPBACK_PORT", "3332"],
+    ["ROCKDEV_DRAWPILE_WEB_LOOPBACK_PORT", "3333"],
+  ]);
+  for (const [key, expected] of ports) invariant(requireEnvironment(environment, key) === expected,
+    `loopback_port_invalid:${key}`);
+  invariant((new Set([...ports.values()])).size === ports.size, "loopback_ports_not_distinct");
+  invariant(requireEnvironment(environment, "ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_ID") ===
+    "topomare-rockdev-api-service", "platform_service_client_invalid");
+  invariant(requireEnvironment(environment, "ROCKDEV_DRAWPILE_ORIGIN") ===
+    "https://rockdevdraw.topomare.de", "drawpile_origin_invalid");
+  invariant(requireEnvironment(environment, "ROCKDEV_DRAWPILE_EXTAUTH_HANDOFF_URL") ===
+    "https://rockdevdraw.topomare.de/drawpile-auth/", "drawpile_handoff_invalid");
+  invariant(requireEnvironment(environment, "ROCKDEV_DRAWPILE_EXTAUTH_GROUP") === "rockdev-drawers",
+    "drawpile_group_invalid");
+  invariant(requireEnvironment(environment, "ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN") ===
+    "https://rockdev.topomare.de", "drawpile_media_control_origin_invalid");
+  invariant(requireEnvironment(environment, "ROCKDEV_MERGIN_WORKSPACE_NAME") === "topomare",
+    "mergin_workspace_invalid");
+  invariant(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
+    .test(requireEnvironment(environment, "ROCKDEV_DETECTOR_SUBJECT_UUID")),
+  "detector_subject_invalid");
+  invariant(requireEnvironment(environment, "ROCKDEV_DRAWPILE_SIGNING_KEY_ID") !==
+    requireEnvironment(environment, "ROCKDEV_DRAWPILE_EXPORT_SIGNING_KEY_ID"),
+  "drawpile_signing_key_ids_not_distinct");
+  for (const key of ["ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN", "ROCKDEV_ROCKDB_ORIGIN",
+    "ROCKDEV_DRAWPILE_ORIGIN", "ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN",
+    "ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN"]) validateHttps(requireEnvironment(environment, key), key);
+  validateHttps(requireEnvironment(environment, "ROCKDEV_PLATFORM_OIDC_ISSUER"),
+    "ROCKDEV_PLATFORM_OIDC_ISSUER", true);
+  for (const key of ["ROCKDEV_PIXEL_DECODER_SHA256", "ROCKDEV_DRAWPILE_EXPORT_NATIVE_SHA256",
+    "ROCKDEV_DRAWPILE_EXPORT_PROTOCOL_SHA256"]) {
+    invariant(allowExample || /^[a-f0-9]{64}$/u.test(requireEnvironment(environment, key)),
+      `digest_invalid:${key}`);
+  }
+  for (const key of ["ROCKDEV_DRAWPILE_AGENT_MAXIMUM_CONCURRENT_COMMANDS",
+    "ROCKDEV_MEDIA_GATEWAY_MAX_CONCURRENT_FINALIZATIONS",
+    "ROCKDEV_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS",
+    "ROCKDEV_MEDIA_GATEWAY_MAX_CONCURRENT_READS",
+    "ROCKDEV_MEDIA_GATEWAY_MAX_CONCURRENT_SOURCE_WRITES"]) {
+    invariant(requireEnvironment(environment, key) === "1", `worker_concurrency_invalid:${key}`);
+  }
+}
+
+function serviceNetworks(service) {
+  if (Array.isArray(service.networks)) return service.networks;
+  return Object.keys(service.networks ?? {});
+}
+
+export function validateRenderedCompose(
+  model,
+  environment,
+  { allowExample = false, projectName = "rockdev" } = {},
+) {
+  invariant(["rockdev", "rockdev-restore-rehearsal"].includes(projectName),
+    "compose_project_invalid");
+  invariant(model?.name === projectName, "compose_project_invalid");
+  for (const serviceName of [...steadyServices, ...operatorServices]) {
+    const service = model.services?.[serviceName];
+    invariant(service !== undefined, `compose_service_missing:${serviceName}`);
+    invariant(service.build === undefined, `compose_build_forbidden:${serviceName}`);
+    validateImageReference(service.image, `${serviceName}.image`, allowExample);
+    invariant(service.privileged !== true, `compose_privileged:${serviceName}`);
+    if (!writableRootServices.has(serviceName)) {
+      invariant(service.read_only === true, `compose_writable_root:${serviceName}`);
+    }
+    if (serviceName !== privilegedInitializer) {
+      invariant((service.cap_drop ?? []).includes("ALL"), `compose_capabilities:${serviceName}`);
+    }
+    invariant((service.security_opt ?? []).includes("no-new-privileges:true"),
+      `compose_security_option:${serviceName}`);
+    for (const mount of service.volumes ?? []) {
+      const source = typeof mount === "string" ? mount : String(mount.source ?? "");
+      invariant(!source.includes("docker.sock"), `compose_docker_socket:${serviceName}`);
+      invariant(typeof mount !== "object" || mount.type !== "bind", `compose_source_bind:${serviceName}`);
+    }
+  }
+  const expectedPorts = new Map([
+    ["web", "3330"], ["media-gateway", "3331"], ["mergin-web", "3332"],
+    ["drawpile-web", "3333"],
+  ]);
+  for (const [serviceName, service] of Object.entries(model.services)) {
+    const ports = service.ports ?? [];
+    if (expectedPorts.has(serviceName)) {
+      invariant(ports.length === 1 && ports[0].host_ip === "127.0.0.1" &&
+        String(ports[0].published) === expectedPorts.get(serviceName),
+      `published_port_invalid:${serviceName}`);
+      invariant(serviceNetworks(service).some((network) => model.networks?.[network]?.internal !== true),
+        `published_service_has_only_internal_networks:${serviceName}`);
+    } else invariant(ports.length === 0, `private_service_published:${serviceName}`);
+  }
+  invariant(JSON.stringify(serviceNetworks(model.services["drawpile-export-worker"]).sort()) ===
+    JSON.stringify(["drawpile-command-control", "drawpile-export-database",
+      "drawpile-export-publication"]), "drawpile_export_networks_invalid");
+  const outboxNetworks = serviceNetworks(model.services["drawpile-outbox-worker"]);
+  invariant(!outboxNetworks.includes("drawpile-browser") &&
+    !outboxNetworks.includes("drawpile-native-control"), "drawpile_outbox_server_reachability");
+  invariant(JSON.stringify(serviceNetworks(model.services["recording-provider"]).sort()) ===
+    JSON.stringify(["drawpile-recording-control", "drawpile-recording-database"]),
+  "recording_provider_networks_invalid");
+  invariant(
+    model.services["recording-provider"].environment?.ROCKDEV_RECORDING_PROVIDER_PUBLIC_ORIGIN ===
+      "https://recording-provider:59643" &&
+    model.services["drawpile-outbox-worker"].environment?.ROCKDEV_DRAWPILE_RECORDING_PROVIDER_ORIGIN ===
+      "https://recording-provider:59643" &&
+    model.services["drawpile-outbox-worker"].environment?.ROCKDEV_DRAWPILE_RECORDING_READ_ORIGIN ===
+      "https://recording-provider:59643" &&
+    model.services["drawpile-command-agent"].environment?.ROCKDEV_DRAWPILE_AGENT_RECORDING_ORIGIN ===
+      "https://recording-provider:59643",
+    "recording_provider_configuration_invalid",
+  );
+  invariant(model.services["drawpile-bootstrap"].network_mode === "none" &&
+    serviceNetworks(model.services["drawpile-bootstrap"]).length === 0,
+  "drawpile_bootstrap_network_invalid");
+  const api = model.services.api;
+  invariant(serviceNetworks(api).includes("mergin-http"),
+    "mergin_browser_session_api_network_missing");
+  invariant(
+    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_INTERNAL_ORIGIN ===
+      "http://mergin-server:5000" &&
+    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN ===
+      "https://rockdevmap.topomare.de" &&
+    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID === "rockdev-field" &&
+    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH === "topomare/rockdev" &&
+    String(api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_HANDOFF_TTL_MS) === "60000",
+    "mergin_browser_session_configuration_invalid",
+  );
+  invariant(
+    (api.secrets ?? []).some((secret) =>
+      secret.source === "mergin_reader_credential" &&
+      secret.target === "mergin-browser-session-credential"),
+    "mergin_browser_session_credential_missing",
+  );
+  const offlinePublisher = model.services["mergin-offline-publisher"];
+  invariant(
+    JSON.stringify(serviceNetworks(offlinePublisher).sort()) ===
+      JSON.stringify(["backend", "egress", "mergin-http"]),
+    "mergin_offline_publisher_networks_invalid",
+  );
+  invariant(
+    offlinePublisher.environment?.ROCKDEV_MERGIN_OFFLINE_ORIGIN ===
+      "http://mergin-server:5000" &&
+    offlinePublisher.environment?.ROCKDEV_MERGIN_OFFLINE_PLATFORM_ORIGIN ===
+      requireEnvironment(environment, "ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN"),
+    "mergin_offline_publisher_configuration_invalid",
+  );
+  invariant(
+    api.environment?.ROCKDEV_OFFLINE_MAP_PMTILES_URL ===
+      "https://rockdev.topomare.de/maps/portugal.pmtiles" &&
+    api.environment?.ROCKDEV_OFFLINE_MAP_SOURCE_VERSION ===
+      "portugal-protomaps-2026-08-26",
+    "offline_map_configuration_invalid",
+  );
+  invariant(
+    api.environment?.ROCKDEV_MAP_CATALOG_FILE === "/map-data/catalog.json" &&
+    api.environment?.ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE ===
+      "/run/secrets/detector-import-token" &&
+    api.environment?.ROCKDEV_DETECTOR_SUBJECT_UUID ===
+      requireEnvironment(environment, "ROCKDEV_DETECTOR_SUBJECT_UUID") &&
+    (api.volumes ?? []).some((mount) => mount.source === "map-data" &&
+      mount.target === "/map-data" && mount.read_only === true) &&
+    (api.secrets ?? []).some((secret) => secret.source === "detector_import_token" &&
+      secret.target === "detector-import-token"),
+    "geospatial_api_configuration_invalid",
+  );
+  const mapInit = model.services["map-data-init"];
+  invariant(
+    mapInit.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
+    JSON.stringify(serviceNetworks(mapInit)) === JSON.stringify(["egress"]) &&
+    (mapInit.command ?? [])[0] === "scripts/publish-geospatial-map-data.ts" &&
+    (mapInit.command ?? []).includes("/run/secrets/geospatial-deployment-manifest") &&
+    (mapInit.command ?? []).includes("/maps") &&
+    (mapInit.secrets ?? []).some((secret) =>
+      secret.source === "geospatial_deployment_manifest" &&
+      secret.target === "geospatial-deployment-manifest"),
+    "offline_map_initializer_invalid",
+  );
+  invariant((model.services.web.volumes ?? []).some((mount) =>
+    mount.source === "map-data" && mount.target === "/usr/share/nginx/html/maps" &&
+    mount.read_only === true), "offline_map_web_mount_invalid");
+  invariant(model.services["mergin-web"].depends_on?.api?.condition === "service_healthy",
+    "mergin_browser_session_proxy_dependency_missing");
+  const drawpileCommand = model.services["drawpile-server"].command ?? [];
+  invariant(drawpileCommand.includes("--ssl-cert") && drawpileCommand.includes("--ssl-key") &&
+    drawpileCommand.includes("/run/secrets/server-certificate") &&
+    drawpileCommand.includes("/run/secrets/server-key"), "drawpile_server_tls_missing");
+  invariant(serviceNetworks(model.services["provision-mergin"]).includes("mergin-backend"),
+    "mergin_provisioning_audit_network_missing");
+  for (const name of ["backend", "mergin-backend", "mergin-http", "drawpile-auth",
+    "drawpile-native-control", "drawpile-command-control", "drawpile-export-publication",
+    "drawpile-export-database", "drawpile-recording-control",
+    "drawpile-recording-database"]) invariant(model.networks?.[name]?.internal === true,
+    `network_not_internal:${name}`);
+  invariant(Object.keys(model.networks ?? {}).length === 13, "network_count_invalid");
+  for (const volume of ["database-data", "media-data", "mergin-database-data", "mergin-redis-data",
+    "mergin-projects", "drawpile-data", "drawpile-agent-data", "drawpile-export-artifacts",
+    "map-data"]) {
+    invariant(model.volumes?.[volume] !== undefined, `durable_volume_missing:${volume}`);
+  }
+  invariant(Object.keys(model.volumes ?? {}).length === 9, "volume_count_invalid");
+  const secretNames = [];
+  const secretFiles = [];
+  const secretRoot = requireEnvironment(environment, "ROCKDEV_PRODUCTION_SECRET_ROOT");
+  for (const [name, secret] of Object.entries(model.secrets ?? {})) {
+    invariant(secret.external !== true, `secret_external_forbidden:${name}`);
+    invariant(typeof secret.name === "string" && secret.name.length > 0, `secret_name_invalid:${name}`);
+    invariant(typeof secret.file === "string" && isAbsolute(secret.file), `secret_file_invalid:${name}`);
+    const secretRelativePath = relative(secretRoot, secret.file);
+    const segments = secretRelativePath.split("/");
+    invariant(segments.length === 2 && !secretRelativePath.startsWith("..") &&
+      secretCategories.has(segments[0]), `secret_file_scope_invalid:${name}`);
+    secretNames.push(secret.name);
+    secretFiles.push(secret.file);
+  }
+  invariant(secretNames.length > 20 && new Set(secretNames).size === secretNames.length &&
+    new Set(secretFiles).size === secretFiles.length, "secret_files_not_distinct");
+  for (const [serviceName, service] of Object.entries(model.services)) {
+    for (const secretMount of service.secrets ?? []) {
+      const definition = model.secrets?.[secretMount.source];
+      invariant(definition !== undefined, `service_secret_missing:${serviceName}`);
+      const category = relative(secretRoot, definition.file).split("/", 1)[0];
+      const ownership = secretCategories.get(category);
+      invariant(ownership !== undefined && String(secretMount.uid ?? "0") === String(ownership.uid) &&
+        String(secretMount.gid ?? "0") === String(ownership.gid) &&
+        String(secretMount.mode ?? "0444") === "0600", `service_secret_identity_invalid:${serviceName}`);
+    }
+  }
+  validateReleaseEnvironment(environment, { allowExample });
+}
+
+function command(commandName, arguments_, options = {}) {
+  const result = spawnSync(commandName, arguments_, { encoding: "utf8", ...options });
+  invariant(result.status === 0, `command_failed:${commandName}:${(result.stderr || "").trim()}`);
+  return result.stdout;
+}
+
+export function renderCompose(environmentPath, projectName = "rockdev") {
+  return JSON.parse(command("docker", ["compose", "--project-name", projectName,
+    "--env-file", environmentPath,
+    "--file", composePath, "--profile", "operator", "config", "--format", "json"]));
+}
+
+function equalBytes(left, right) {
+  return left.byteLength === right.byteLength && left.equals(right);
+}
+
+function parseJsonSecret(secretFiles, name) {
+  try {
+    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(secretFiles.get(name)));
+  } catch {
+    throw new Error(`secret_json_invalid:${name}`);
+  }
+}
+
+function validateTlsPair(secretFiles, certificateName, keyName, hostname) {
+  try {
+    const certificate = new X509Certificate(secretFiles.get(certificateName));
+    const privateKey = createPrivateKey(secretFiles.get(keyName));
+    const certificatePublicKey = certificate.publicKey.export({ type: "spki", format: "der" });
+    const privatePublicKey = createPublicKey(privateKey).export({ type: "spki", format: "der" });
+    invariant(certificatePublicKey.equals(privatePublicKey), `tls_key_mismatch:${certificateName}`);
+    invariant(certificate.checkHost(hostname) !== undefined, `tls_hostname_mismatch:${certificateName}`);
+    const now = Date.now();
+    invariant(now >= Date.parse(certificate.validFrom) && now <= Date.parse(certificate.validTo),
+      `tls_certificate_time_invalid:${certificateName}`);
+  } catch (error) {
+    if (error instanceof Error && /^(?:tls_key_mismatch|tls_hostname_mismatch|tls_certificate_time_invalid):/u
+      .test(error.message)) throw error;
+    throw new Error(`tls_material_invalid:${certificateName}`);
+  }
+}
+
+export async function validateHostSecretFiles(model, environment) {
+  const secretRoot = requireEnvironment(environment, "ROCKDEV_PRODUCTION_SECRET_ROOT");
+  let rootMetadata;
+  try {
+    rootMetadata = await lstat(secretRoot);
+    invariant(await realpath(secretRoot) === secretRoot, "secret_root_symlink_forbidden");
+  } catch (error) {
+    if (error instanceof Error && error.message.startsWith("secret_root_")) throw error;
+    throw new Error("secret_root_unavailable");
+  }
+  invariant(rootMetadata.isDirectory() && rootMetadata.uid === 0 && rootMetadata.gid === 0 &&
+    (rootMetadata.mode & 0o7777) === 0o700, "secret_root_metadata_invalid");
+  for (const category of secretCategories.keys()) {
+    const categoryPath = join(secretRoot, category);
+    let metadata;
+    try {
+      metadata = await lstat(categoryPath);
+      invariant(await realpath(categoryPath) === categoryPath, `secret_category_symlink:${category}`);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("secret_category_")) throw error;
+      throw new Error(`secret_category_unavailable:${category}`);
+    }
+    invariant(metadata.isDirectory() && metadata.uid === 0 && metadata.gid === 0 &&
+      (metadata.mode & 0o7777) === 0o700, `secret_category_metadata_invalid:${category}`);
+  }
+
+  const secretFiles = new Map();
+  for (const [name, secret] of Object.entries(model.secrets ?? {})) {
+    const relativePath = relative(secretRoot, secret.file);
+    const category = relativePath.split("/", 1)[0];
+    const ownership = secretCategories.get(category);
+    invariant(ownership !== undefined, `secret_file_scope_invalid:${name}`);
+    let handle;
+    try {
+      handle = await open(secret.file, constants.O_RDONLY | constants.O_NOFOLLOW);
+      const metadata = await handle.stat();
+      invariant(metadata.isFile() && metadata.uid === ownership.uid && metadata.gid === ownership.gid &&
+        (metadata.mode & 0o7777) === 0o600 && metadata.size > 0 && metadata.size <= 64 * 1024,
+      `secret_file_metadata_invalid:${name}`);
+      secretFiles.set(name, await handle.readFile());
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith("secret_file_")) throw error;
+      throw new Error(`secret_file_unavailable:${name}`);
+    } finally {
+      await handle?.close().catch(() => undefined);
+    }
+  }
+  for (const group of equalSecretGroups) {
+    const expected = secretFiles.get(group[0]);
+    invariant(group.every((name) => equalBytes(expected, secretFiles.get(name))),
+      `secret_copies_not_equal:${group[0]}`);
+  }
+  for (const group of distinctSecretGroups) {
+    for (let left = 0; left < group.length; left += 1) {
+      for (let right = left + 1; right < group.length; right += 1) {
+        invariant(!equalBytes(secretFiles.get(group[left]), secretFiles.get(group[right])),
+          `secret_authorities_not_distinct:${group[left]}:${group[right]}`);
+      }
+    }
+  }
+
+  const hmacText = new TextDecoder("utf-8", { fatal: true })
+    .decode(secretFiles.get("media_capability_hmac")).replace(/\r?\n$/u, "");
+  const hmacBytes = Buffer.from(hmacText, "base64");
+  invariant(/^[A-Za-z0-9+/]+={0,2}$/u.test(hmacText) && hmacBytes.byteLength === 32 &&
+    hmacBytes.toString("base64") === hmacText, "media_capability_hmac_invalid");
+  const recordingHmacText = new TextDecoder("utf-8", { fatal: true })
+    .decode(secretFiles.get("recording_capability_hmac")).replace(/\r?\n$/u, "");
+  const recordingHmacBytes = Buffer.from(recordingHmacText, "base64url");
+  invariant(/^[A-Za-z0-9_-]{43}$/u.test(recordingHmacText) &&
+    recordingHmacBytes.byteLength === 32 &&
+    recordingHmacBytes.toString("base64url") === recordingHmacText,
+  "recording_capability_hmac_invalid");
+
+  const accountCredentials = new Map([
+    ["/run/secrets/account-credential",
+      parseJsonSecret(secretFiles, "mergin_account_credential")],
+    ["/run/secrets/owner-account-credential",
+      parseJsonSecret(secretFiles, "mergin_owner_account_credential")],
+  ]);
+  for (const credential of accountCredentials.values()) {
+    invariant(typeof credential?.password === "string" && credential.password.length >= 48 &&
+      /[a-z]/u.test(credential.password) && /[A-Z]/u.test(credential.password) &&
+      /[0-9]/u.test(credential.password) && /[^A-Za-z0-9]/u.test(credential.password),
+    "mergin_account_password_strength_invalid");
+  }
+
+  const audit = parseJsonSecret(secretFiles, "mergin_ce_audit_database_credential");
+  invariant(audit?.expectedDatabase === "mergin" &&
+    audit.expectedUser === "rockdev_mergin_ce_audit" &&
+    audit.expectedServerHostname === "mergin-database" &&
+    audit.expectedServerAddress === undefined && audit.expectedServerPort === 5432,
+  "mergin_audit_credential_identity_invalid");
+  const manifest = parseJsonSecret(secretFiles, "mergin_provisioning_manifest");
+  const activeAccounts = Array.isArray(manifest?.accounts)
+    ? manifest.accounts.filter((account) => account?.state === "active")
+    : [];
+  const disabledAccounts = Array.isArray(manifest?.accounts)
+    ? manifest.accounts.filter((account) => account?.state === "disabled")
+    : [];
+  const memberships = manifest?.projects?.[0]?.memberships;
+  const activeAccount = activeAccounts[0];
+  const activeMembership = Array.isArray(memberships)
+    ? memberships.filter((membership) => membership?.state === "active")
+    : [];
+  const expectedCredentialFiles = new Set(accountCredentials.keys());
+  invariant(manifest?.schemaVersion === 1 && manifest.providerNamespace ===
+    requireEnvironment(environment, "ROCKDEV_MERGIN_PROVIDER_NAMESPACE") &&
+    manifest.workspaceName === requireEnvironment(environment, "ROCKDEV_MERGIN_WORKSPACE_NAME") &&
+    manifest.merginOrigin === "https://rockdevmap.topomare.de" && manifest.databaseCredentialFile ===
+    "/run/secrets/operator-database-credential" && manifest.ceAuditDatabaseCredentialFile ===
+    "/run/secrets/ce-audit-database" && manifest.operatorCredentialFile ===
+    "/run/secrets/operator-credential" && Array.isArray(manifest.accounts) &&
+    manifest.accounts.length === expectedCredentialFiles.size && activeAccounts.length === 1 &&
+    disabledAccounts.length === manifest.accounts.length - 1 &&
+    manifest.accounts.every((account) =>
+      expectedCredentialFiles.delete(account?.credentialFile) &&
+      typeof account?.topomareUserId === "string" &&
+      typeof account?.credentialSecretRef === "string" &&
+      (account.state === "active" ? account.disableReason === null :
+        typeof account.disableReason === "string" && account.disableReason.length > 0)) &&
+    expectedCredentialFiles.size === 0 && Array.isArray(manifest.projects) &&
+    manifest.projects.length === 1 && Array.isArray(manifest.projects[0]?.memberships) &&
+    memberships.length === manifest.accounts.length && activeMembership.length === 1 &&
+    activeMembership[0]?.topomareUserId === activeAccount?.topomareUserId &&
+    memberships.every((membership) => {
+      const account = manifest.accounts.find(
+        (candidate) => candidate.topomareUserId === membership?.topomareUserId,
+      );
+      return account !== undefined && membership.role === "writer" &&
+        (account.state === "active"
+          ? membership.state === "active" && membership.revokeReason === null
+          : membership.state === "revoked" && typeof membership.revokeReason === "string" &&
+            membership.revokeReason.length > 0);
+    }) && manifest.operatorTopomareUserId !== activeAccount?.topomareUserId,
+  "mergin_manifest_subject_reconciliation_invalid");
+  const readerDocument = new TextDecoder("utf-8", { fatal: true })
+    .decode(secretFiles.get("mergin_reader_credential")).replace(/\n$/u, "");
+  invariant(!/[\0\r\n]/u.test(readerDocument), "mergin_reader_credential_not_single_line");
+  const readerCredential = parseJsonSecret(secretFiles, "mergin_reader_credential");
+  const activeCredential = accountCredentials.get(activeAccount.credentialFile);
+  invariant(
+    Object.keys(readerCredential ?? {}).sort().join(",") === "login,password" &&
+    readerCredential.login === `tm-${activeAccount.topomareUserId.replaceAll("-", "")}` &&
+    readerCredential.password === activeCredential?.password,
+    "mergin_reader_credential_subject_mismatch",
+  );
+  const geospatial = parseJsonSecret(secretFiles, "geospatial_deployment_manifest");
+  invariant(
+    geospatial?.schemaVersion === 1 &&
+    geospatial.contract === "topomare.rockdev.geospatial-deployment.v1" &&
+    geospatial.publicMapOrigin === "https://rockdev.topomare.de" &&
+    geospatial.catalog?.contract === "topomare.rockdev.map-catalog.v1" &&
+    Array.isArray(geospatial.catalog?.sources) && geospatial.catalog.sources.length >= 5 &&
+    Array.isArray(geospatial.artifacts) && geospatial.artifacts.length >= 5,
+    "geospatial_deployment_manifest_invalid",
+  );
+  validateTlsPair(secretFiles, "drawpile_agent_tls_certificate", "drawpile_agent_tls_key",
+    "drawpile-command-agent");
+  validateTlsPair(secretFiles, "drawpile_server_certificate", "drawpile_server_tls_key",
+    "drawpile-srv");
+  validateTlsPair(secretFiles, "recording_provider_tls_certificate",
+    "recording_provider_tls_key", "recording-provider");
+  const expectedBundle = Buffer.from(
+    `${secretFiles.get("drawpile_agent_tls_certificate").toString("utf8").trim()}\n` +
+      `${secretFiles.get("recording_provider_tls_certificate").toString("utf8").trim()}\n`,
+    "utf8",
+  );
+  invariant(equalBytes(secretFiles.get("drawpile_internal_ca_bundle"), expectedBundle),
+    "drawpile_internal_ca_bundle_invalid");
+}
+
+function validateLocalImages(environment) {
+  for (const key of imageKeys) {
+    const reference = requireEnvironment(environment, key);
+    const digests = JSON.parse(command("docker", ["image", "inspect", reference,
+      "--format", "{{json .RepoDigests}}"]));
+    invariant(Array.isArray(digests) && digests.includes(reference), `image_not_local_by_digest:${key}`);
+  }
+}
+
+function parseComposePs(output) {
+  const trimmed = output.trim();
+  if (trimmed.startsWith("[")) return JSON.parse(trimmed);
+  return trimmed === "" ? [] : trimmed.split("\n").map((line) => JSON.parse(line));
+}
+
+async function runLive(environmentPath, environment, model, projectName) {
+  const containers = parseComposePs(command("docker", ["compose", "--project-name", projectName,
+    "--env-file", environmentPath,
+    "--file", composePath, "ps", "--format", "json"]));
+  for (const service of steadyServices) {
+    const container = containers.find((entry) => entry.Service === service);
+    invariant(container?.State === "running", `container_not_running:${service}`);
+    invariant(!container.Health || container.Health === "healthy", `container_unhealthy:${service}`);
+  }
+  if (projectName === "rockdev-restore-rehearsal") {
+    const script = `const probes=[['http://web:8080/',{}],['http://media-gateway:59090/ready',{}],['http://mergin-web:8080/alive',{method:'POST'}]];for(const [url,init] of probes){const response=await fetch(url,{...init,redirect:'manual',signal:AbortSignal.timeout(5000)});if(response.status>=500)throw new Error('rehearsal_health_failed:'+new URL(url).hostname)}const map=await fetch('http://web:8080/maps/portugal.pmtiles',{headers:{range:'bytes=0-126'},redirect:'error',signal:AbortSignal.timeout(5000)});if(map.status!==206||!map.headers.get('content-range')?.startsWith('bytes 0-126/')||(await map.arrayBuffer()).byteLength!==127)throw new Error('offline_map_range_probe_failed')`;
+    const image = requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE");
+    command("docker", ["run", "--rm", "--network", `${projectName}_ingress`, "--read-only",
+      "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+      "--entrypoint", "node", image,
+      "--input-type=module", "--eval", script]);
+    command("docker", ["run", "--rm", "--network", `${projectName}_drawpile-browser`,
+      "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+      "--entrypoint", "node", image, "--input-type=module", "--eval",
+      `const response=await fetch('http://drawpile-web:8080/',{redirect:'manual',signal:AbortSignal.timeout(5000)});if(response.status>=500)throw new Error('rehearsal_health_failed:drawpile-web')`]);
+  } else {
+    for (const probe of [
+      ["http://127.0.0.1:3330/", {}],
+      ["http://127.0.0.1:3331/ready", {}],
+      ["http://127.0.0.1:3332/alive", { method: "POST" }],
+      ["http://127.0.0.1:3333/", {}],
+    ]) {
+      const response = await fetch(probe[0], {
+        ...probe[1],
+        redirect: "manual",
+        signal: AbortSignal.timeout(5000),
+      });
+      invariant(response.status < 500, `loopback_health_failed:${new URL(probe[0]).port}`);
+    }
+    const mapResponse = await fetch("http://127.0.0.1:3330/maps/portugal.pmtiles", {
+      headers: { range: "bytes=0-126" },
+      redirect: "error",
+      signal: AbortSignal.timeout(5000),
+    });
+    invariant(mapResponse.status === 206 &&
+      mapResponse.headers.get("content-range")?.startsWith("bytes 0-126/") === true &&
+      (await mapResponse.arrayBuffer()).byteLength === 127,
+    "offline_map_range_probe_failed");
+  }
+  command("docker", ["compose", "--project-name", projectName, "--env-file", environmentPath,
+    "--file", composePath,
+    "--profile", "operator", "run", "--rm", "--no-deps", "release-readiness"]);
+  validateLocalImages(environment);
+}
+
+function parseArguments(arguments_) {
+  const mode = arguments_[0];
+  invariant(mode === "release" || mode === "live", "usage");
+  let environmentPath;
+  let allowExample = false;
+  let projectName = "rockdev";
+  for (let index = 1; index < arguments_.length; index += 1) {
+    if (arguments_[index] === "--env") environmentPath = arguments_[++index];
+    else if (arguments_[index] === "--allow-example") allowExample = true;
+    else if (arguments_[index] === "--project-name") projectName = arguments_[++index];
+    else throw new Error("usage");
+  }
+  invariant(environmentPath !== undefined && isAbsolute(environmentPath), "environment_path_invalid");
+  invariant(!allowExample || mode === "release", "example_live_forbidden");
+  invariant(["rockdev", "rockdev-restore-rehearsal"].includes(projectName),
+    "compose_project_invalid");
+  return { mode, environmentPath, allowExample, projectName };
+}
+
+export async function validateDeployment({
+  mode,
+  environmentPath,
+  allowExample = false,
+  projectName = "rockdev",
+}) {
+  const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
+  const model = renderCompose(environmentPath, projectName);
+  validateRenderedCompose(model, environment, { allowExample, projectName });
+  if (!allowExample) {
+    await validateHostSecretFiles(model, environment);
+    validateLocalImages(environment);
+  }
+  if (mode === "live") await runLive(environmentPath, environment, model, projectName);
+  return {
+    schemaVersion,
+    repository: "rockdev",
+    mode,
+    status: "passed",
+    checks: mode === "live"
+      ? ["release_configuration", "local_images", "containers", "loopback_health",
+        "database_readiness", "host_secret_files"]
+      : ["release_configuration", ...(allowExample ? [] : ["host_secret_files", "local_images"])],
+    checkedAt: new Date().toISOString(),
+  };
+}
+
+async function main() {
+  let result;
+  try { result = await validateDeployment(parseArguments(process.argv.slice(2))); }
+  catch (error) {
+    result = {
+      schemaVersion,
+      repository: "rockdev",
+      mode: process.argv[2] ?? "unknown",
+      status: "failed",
+      checks: [],
+      failureCode: error instanceof Error ? error.message.split("\n", 1)[0] : "validation_failed",
+      checkedAt: new Date().toISOString(),
+    };
+    process.exitCode = 1;
+  }
+  process.stdout.write(`${JSON.stringify(result)}\n`);
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) await main();

@@ -1,0 +1,19 @@
+{
+  "schemaVersion": "rockdev.drawpile-export-protocol.v1",
+  "operation": "verify-export",
+  "drawpileProtocolVersion": "25.1",
+  "nativePayloadBinding": "TOPOMARE_DRAWPILE_EXPORT_NATIVE_PAYLOAD_V1",
+  "annotationPolicy": "REJECT_AT_EXPORT",
+  "putImagePolicy": "OPERATOR_ONLY",
+  "routeBrushPolicy": "AUTHENTICATED_ROUTE_BRUSH_ONLY",
+  "contributionReplayPolicy": "ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1",
+  "artifactKinds": [
+    "RAW_DPREC",
+    "ACL_FILTERED_DPREC",
+    "DENIED_MESSAGE_AUDIT",
+    "DPCS",
+    "ORA",
+    "PNG",
+    "SIGNED_MANIFEST"
+  ]
+}

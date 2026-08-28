@@ -5,14 +5,20 @@ import { DrawpileExternalAuthService, DrawpileTokenSigner } from "./drawpile-aut
 import { HttpPlatformRockdevAuthorizationProvider } from "./platform-rockdev-authorization-provider.js";
 import { PlatformClientCredentialsTokenProvider } from "./platform-service-token-provider.js";
 import { HttpRockdbCatalogProposalBoundary } from "./rockdev/catalog-proposal-boundary.js";
+import {
+  DrawpileExportSourceProducer,
+  HttpDrawpileExportSourceGateway,
+  PostgresDrawpileExportSourcePublicationDatabase,
+} from "./rockdev/drawpile-export-source-producer.js";
 import { HttpRockdevMediaGateway } from "./rockdev/media-gateway.js";
+import { MerginBrowserSessionService } from "./rockdev/mergin-browser-session-service.js";
+import { loadRockdevMapCatalog } from "./rockdev/map-catalog-service.js";
 import { createServer } from "./server.js";
 
 const config = await loadConfig();
 const pool = createDatabasePool(config.databaseUrl);
 const platformServiceToken = new PlatformClientCredentialsTokenProvider({
   issuer: config.platformAuthorization.issuer,
-  tokenEndpoint: config.platformAuthorization.tokenEndpoint,
   clientId: config.platformAuthorization.clientId,
   readClientSecret: () => readPlatformClientSecret(
     config.platformAuthorization.clientSecretFile,
@@ -37,6 +43,16 @@ const mediaGateway = config.mediaGateway
       config.mediaGateway.timeoutMs,
     )
   : undefined;
+const drawpileExportSource = config.drawpileExportSource && config.mediaGateway
+  ? new DrawpileExportSourceProducer(
+      new PostgresDrawpileExportSourcePublicationDatabase(pool),
+      new HttpDrawpileExportSourceGateway(
+        config.mediaGateway.controlOrigin,
+        config.drawpileExportSource.writeToken,
+        config.drawpileExportSource.timeoutMs,
+      ),
+    )
+  : undefined;
 const drawpileExternalAuth = config.drawpileExternalAuth
   ? new DrawpileExternalAuthService(
       pool,
@@ -50,6 +66,20 @@ const drawpileExternalAuth = config.drawpileExternalAuth
       },
     )
   : undefined;
+const merginBrowserSession = config.merginBrowserSession
+  ? new MerginBrowserSessionService(pool, {
+      credential: config.merginBrowserSession.credential,
+      internalOrigin: config.merginBrowserSession.internalOrigin,
+      publicOrigin: config.merginBrowserSession.publicOrigin,
+      projectId: config.merginBrowserSession.projectId,
+      projectPath: config.merginBrowserSession.projectPath,
+      handoffTtlMs: config.merginBrowserSession.handoffTtlMs,
+      requestTimeoutMs: config.merginBrowserSession.timeoutMs,
+    })
+  : undefined;
+const mapCatalog = config.mapCatalogFile
+  ? await loadRockdevMapCatalog(config.mapCatalogFile)
+  : undefined;
 const server = createServer({
   pool,
   access,
@@ -58,6 +88,17 @@ const server = createServer({
   catalogEvidenceTtlMs: config.catalogEvidence.ttlMs,
   ...(mediaGateway ? { rockdevMediaGateway: mediaGateway } : {}),
   ...(drawpileExternalAuth ? { drawpileExternalAuth } : {}),
+  ...(merginBrowserSession ? { merginBrowserSession } : {}),
+  ...(drawpileExportSource && config.drawpileExportSource ? {
+    drawpileExportSource: {
+      producer: drawpileExportSource,
+      serviceToken: config.drawpileExportSource.producerToken,
+      maximumPngBytes: config.drawpileExportSource.maximumPngBytes,
+    },
+  } : {}),
+  ...(config.offlineMapSource ? { offlineMapSource: config.offlineMapSource } : {}),
+  ...(mapCatalog ? { mapCatalog } : {}),
+  ...(config.detectorImport ? { detectorImport: config.detectorImport } : {}),
 });
 
 const shutdown = async (): Promise<void> => {

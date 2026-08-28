@@ -1,0 +1,374 @@
+#!/usr/bin/env node
+
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { mkdir, open, readFile, stat, writeFile } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  parseReleaseEnvironment,
+  validateBuildEnvironment,
+  validateDrawpileUpstreamSource,
+  validateProductionRepository,
+  validateToolchainBuildEnvironment,
+} from "./release-build-contract.mjs";
+import {
+  sameSourceIdentity,
+  worktreeSourceIdentity,
+} from "./lib/worktree-source-identity.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const ROCKDEV_TARGETS = Object.freeze([
+  ["api", "ROCKDEV_API_IMAGE", "api", "ghcr.io/batestinha/rockdev-api"],
+  ["recording-provider", "ROCKDEV_RECORDING_PROVIDER_IMAGE", "recording-provider", "ghcr.io/batestinha/rockdev-recording-provider"],
+  ["rockdev-web", "ROCKDEV_WEB_IMAGE", "web", "ghcr.io/batestinha/rockdev-web"],
+  ["media-gateway", "ROCKDEV_MEDIA_GATEWAY_IMAGE", "media-gateway", "ghcr.io/batestinha/rockdev-media-gateway"],
+  ["media-retention-worker", "ROCKDEV_MEDIA_RETENTION_IMAGE", "media-retention-worker", "ghcr.io/batestinha/rockdev-media-retention"],
+  ["operator", "ROCKDEV_OPERATOR_IMAGE", "operator", "ghcr.io/batestinha/rockdev-operator"],
+  ["mergin-server", "ROCKDEV_MERGIN_SERVER_IMAGE", "mergin-server", "ghcr.io/batestinha/rockdev-mergin-server"],
+  ["mergin-web", "ROCKDEV_MERGIN_WEB_IMAGE", "mergin-web", "ghcr.io/batestinha/rockdev-mergin-web"],
+  ["mergin-intake-worker", "ROCKDEV_MERGIN_INTAKE_IMAGE", "mergin-intake-worker", "ghcr.io/batestinha/rockdev-mergin-intake"],
+  ["mergin-offline-publisher", "ROCKDEV_MERGIN_OFFLINE_PUBLISHER_IMAGE", "mergin-offline-publisher", "ghcr.io/batestinha/rockdev-mergin-offline-publisher"],
+  ["mergin-attachment-worker", "ROCKDEV_MERGIN_ATTACHMENT_IMAGE", "mergin-attachment-worker", "ghcr.io/batestinha/rockdev-mergin-attachment"],
+  ["drawpile-command-agent", "ROCKDEV_DRAWPILE_COMMAND_AGENT_IMAGE", "drawpile-command-agent", "ghcr.io/batestinha/rockdev-drawpile-command-agent"],
+  ["drawpile-outbox-worker", "ROCKDEV_DRAWPILE_WORKER_IMAGE", "drawpile-outbox-worker", "ghcr.io/batestinha/rockdev-drawpile-worker"],
+  ["drawpile-export-worker", "ROCKDEV_DRAWPILE_EXPORT_WORKER_IMAGE", "drawpile-export-worker", "ghcr.io/batestinha/rockdev-drawpile-export-worker"],
+]);
+const VENDORED_TARGETS = Object.freeze([
+  ["drawpile-native", "ROCKDEV_DRAWPILE_NATIVE_IMAGE", "native", "ghcr.io/batestinha/rockdev-drawpile-native"],
+  ["drawpile-server", "ROCKDEV_DRAWPILE_SERVER_IMAGE", "server", "ghcr.io/batestinha/rockdev-drawpile-server"],
+  ["drawpile-web", "ROCKDEV_DRAWPILE_WEB_IMAGE", "web", "ghcr.io/batestinha/rockdev-drawpile-web"],
+]);
+const TOOLCHAIN_ARTIFACTS = Object.freeze([
+  ["drawpile-build-toolchain", "ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE"],
+  ["drawpile-wasm-toolchain", "ROCKDEV_DRAWPILE_WASM_TOOLCHAIN_IMAGE"],
+  ["drawpile-runtime", "ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE"],
+]);
+
+function fail(message) {
+  throw new Error(`production release build failed: ${message}`);
+}
+
+function run(command, args, options = {}) {
+  const result = spawnSync(command, args, {
+    cwd: ROOT,
+    encoding: "utf8",
+    stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.error || result.status !== 0) {
+    fail(`${command} failed${result.stderr ? `: ${result.stderr.trim()}` : ""}`);
+  }
+  return result.stdout?.trim() ?? "";
+}
+
+async function sha256File(path) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const digest = createHash("sha256");
+    for await (const chunk of handle.createReadStream()) digest.update(chunk);
+    return digest.digest("hex");
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+function parseArguments() {
+  const args = process.argv.slice(2);
+  if (args.length !== 6 || args[0] !== "--env" ||
+      args[2] !== "--toolchain-inventory" || args[4] !== "--output") {
+    fail("usage: build-production-release.mjs --env /absolute/release-build.env --toolchain-inventory /absolute/toolchain-inventory.json --output /absolute/new-directory");
+  }
+  const environmentPath = resolve(args[1]);
+  const toolchainInventoryPath = resolve(args[3]);
+  const outputPath = resolve(args[5]);
+  if (!isAbsolute(args[1]) || !isAbsolute(args[3]) || !isAbsolute(args[5]) ||
+      outputPath === "/") {
+    fail("environment, toolchain inventory, and output paths must be absolute normalized paths");
+  }
+  return { environmentPath, toolchainInventoryPath, outputPath };
+}
+
+async function readStablePrivateJson(path) {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  try {
+    const before = await handle.stat();
+    if (!before.isFile() || before.size < 2 || before.size > 8 * 1024 * 1024 ||
+        (before.mode & 0o077) !== 0) {
+      fail("toolchain inventory must be one bounded owner-private file");
+    }
+    const bytes = await handle.readFile();
+    const after = await handle.stat();
+    if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size ||
+        before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) {
+      fail("toolchain inventory changed while it was read");
+    }
+    return {
+      value: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+    };
+  } finally {
+    await handle.close().catch(() => undefined);
+  }
+}
+
+function validateToolchainInventory(inventory, environment, source, commit, tree) {
+  if (inventory?.schemaVersion !== "rockdev.drawpile-toolchain-inventory.v1" ||
+      inventory.source?.commit !== commit || inventory.source?.tree !== tree ||
+      !Array.isArray(inventory.artifacts) || inventory.artifacts.length !== TOOLCHAIN_ARTIFACTS.length) {
+    fail("toolchain inventory contract or source binding is invalid");
+  }
+  for (const key of ["upstreamTag", "upstreamTagObject", "upstreamCommit", "upstreamTree"]) {
+    if (inventory.drawpileSource?.[key] !== source[key]) {
+      fail(`toolchain inventory Drawpile ${key} differs from the official source identity`);
+    }
+  }
+  const toolchainBaseEnvironment = new Map([
+    ...Object.entries(inventory.baseImages ?? {}),
+    ["ROCKDEV_SOURCE_COMMIT", commit],
+    ["ROCKDEV_SOURCE_TREE", tree],
+  ]);
+  validateToolchainBuildEnvironment(toolchainBaseEnvironment);
+  for (let index = 0; index < TOOLCHAIN_ARTIFACTS.length; index += 1) {
+    const artifact = inventory.artifacts[index];
+    const [role, runtimeImageKey] = TOOLCHAIN_ARTIFACTS[index];
+    if (artifact?.role !== role || artifact.runtimeImageKey !== runtimeImageKey ||
+        artifact.reference !== environment.get(runtimeImageKey) ||
+        artifact.imageDigest !== artifact.reference?.split("@")[1] ||
+        !/^sha256:[a-f0-9]{64}$/u.test(artifact.imageDigest ?? "") ||
+        artifact.archive !== `${role}.oci.tar` ||
+        artifact.metadata !== `${role}.metadata.json` ||
+        !Number.isSafeInteger(artifact.archiveSizeBytes) || artifact.archiveSizeBytes < 1 ||
+        !/^[a-f0-9]{64}$/u.test(artifact.archiveSha256 ?? "") ||
+        !Number.isSafeInteger(artifact.metadataSizeBytes) || artifact.metadataSizeBytes < 2 ||
+        !/^[a-f0-9]{64}$/u.test(artifact.metadataSha256 ?? "")) {
+      fail(`toolchain inventory ${role} artifact is invalid or differs from release-build.env`);
+    }
+  }
+}
+
+async function buildTarget({
+  role,
+  runtimeImageKey,
+  repository,
+  target,
+  dockerfile,
+  outputPath,
+  buildArgs,
+}) {
+  const archivePath = join(outputPath, `${role}.oci.tar`);
+  const metadataPath = join(outputPath, `${role}.metadata.json`);
+  const argumentsList = [
+    "buildx", "build", "--file", dockerfile, "--target", target,
+    "--platform", "linux/amd64", "--provenance=mode=max", "--sbom=true",
+    "--metadata-file", metadataPath,
+    "--output", `type=oci,dest=${archivePath}`,
+  ];
+  for (const [key, value] of buildArgs) argumentsList.push("--build-arg", `${key}=${value}`);
+  argumentsList.push(".");
+  run("docker", argumentsList);
+  const metadata = JSON.parse(await readFile(metadataPath, "utf8"));
+  const digest = metadata["containerimage.digest"];
+  if (!/^sha256:[a-f0-9]{64}$/u.test(digest ?? "")) {
+    fail(`${role} produced no immutable image digest`);
+  }
+  const archiveStat = await stat(archivePath);
+  if (!archiveStat.isFile() || archiveStat.size < 1) fail(`${role} OCI archive is empty`);
+  const metadataStat = await stat(metadataPath);
+  if (!metadataStat.isFile() || metadataStat.size < 2 || metadataStat.size > 64 * 1024 * 1024) {
+    fail(`${role} BuildKit metadata is invalid`);
+  }
+  return {
+    role,
+    runtimeImageKey,
+    reference: `${repository}@${digest}`,
+    imageDigest: digest,
+    archive: `${role}.oci.tar`,
+    archiveSizeBytes: archiveStat.size,
+    archiveSha256: await sha256File(archivePath),
+    metadata: `${role}.metadata.json`,
+    metadataSizeBytes: metadataStat.size,
+    metadataSha256: await sha256File(metadataPath),
+  };
+}
+
+async function buildDrawpileExportRuntimeIntegrity(outputPath, buildArgs) {
+  const integrityRoot = join(outputPath, "drawpile-export-runtime-integrity");
+  const args = [
+    "buildx", "build",
+    "--file", "ops/images/Dockerfile",
+    "--target", "drawpile-export-integrity",
+    "--platform", "linux/amd64",
+    "--output", `type=local,dest=${integrityRoot}`,
+  ];
+  for (const [key, value] of buildArgs) args.push("--build-arg", `${key}=${value}`);
+  args.push(".");
+  run("docker", args);
+  const expectedFiles = [
+    ["native-verifier-cli", "native-verifier-cli.js"],
+    ["dprectool", "dprectool"],
+    ["drawpile-cmd", "drawpile-cmd"],
+  ];
+  const manifestPath = join(integrityRoot, "runtime-integrity-v1.json");
+  const protocolPath = join(integrityRoot, "export-protocol-v1.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  const manifestStat = await stat(manifestPath);
+  const protocolStat = await stat(protocolPath);
+  const manifestSha256 = await sha256File(manifestPath);
+  const protocolSha256 = await sha256File(protocolPath);
+  if (!manifestStat.isFile() || manifestStat.size < 2 || manifestStat.size > 65_536 ||
+      !protocolStat.isFile() || protocolStat.size < 2 || protocolStat.size > 65_536 ||
+      manifest?.schemaVersion !== "rockdev.drawpile-export-runtime-integrity.v1" ||
+      manifest.protocolSha256 !== protocolSha256 || !Array.isArray(manifest.files) ||
+      manifest.files.length !== expectedFiles.length) {
+    fail("Drawpile export runtime integrity manifest is invalid");
+  }
+  const files = [];
+  for (let index = 0; index < expectedFiles.length; index += 1) {
+    const [name, fileName] = expectedFiles[index];
+    const path = join(integrityRoot, fileName);
+    const fileStat = await stat(path);
+    const sha256 = await sha256File(path);
+    if (!fileStat.isFile() || fileStat.size < 1 || fileStat.size > 536_870_912 ||
+        manifest.files[index]?.name !== name || manifest.files[index]?.sha256 !== sha256) {
+      fail(`Drawpile export runtime integrity binding for ${name} is invalid`);
+    }
+    files.push({ name, fileName, byteSize: fileStat.size, sha256 });
+  }
+  return {
+    schemaVersion: manifest.schemaVersion,
+    manifestPath: "drawpile-export-runtime-integrity/runtime-integrity-v1.json",
+    manifestSizeBytes: manifestStat.size,
+    manifestSha256,
+    protocolPath: "drawpile-export-runtime-integrity/export-protocol-v1.json",
+    protocolSizeBytes: protocolStat.size,
+    protocolSha256,
+    files,
+  };
+}
+
+async function main() {
+  const { environmentPath, toolchainInventoryPath, outputPath } = parseArguments();
+  run("docker", ["buildx", "version"], { capture: true });
+  const [
+    environmentText,
+    composeText,
+    dockerfileText,
+    drawpileContainerfileText,
+    drawpileToolchainContainerfileText,
+  ] = await Promise.all([
+    readFile(environmentPath, "utf8"),
+    readFile(join(ROOT, "ops/production/compose.yaml"), "utf8"),
+    readFile(join(ROOT, "ops/images/Dockerfile"), "utf8"),
+    readFile(join(ROOT, "vendor/drawpile/release/Containerfile"), "utf8"),
+    readFile(join(ROOT, "vendor/drawpile/toolchains/Containerfile"), "utf8"),
+  ]);
+  const environment = parseReleaseEnvironment(environmentText);
+  validateProductionRepository({
+    composeText,
+    dockerfileText,
+    drawpileContainerfileText,
+    drawpileToolchainContainerfileText,
+  });
+  validateBuildEnvironment(environment);
+  const drawpileIdentity = await validateDrawpileUpstreamSource(ROOT);
+  const { commit, tree } = await worktreeSourceIdentity(ROOT);
+  if (environment.get("ROCKDEV_SOURCE_COMMIT") !== commit ||
+      environment.get("ROCKDEV_SOURCE_TREE") !== tree) {
+    fail("release environment is not bound to the current source snapshot");
+  }
+  const toolchainInventoryRead = await readStablePrivateJson(toolchainInventoryPath);
+  validateToolchainInventory(
+    toolchainInventoryRead.value,
+    environment,
+    drawpileIdentity,
+    commit,
+    tree,
+  );
+  const vendorContainerfile = join(ROOT, "vendor/drawpile/release/Containerfile");
+  await open(vendorContainerfile, constants.O_RDONLY | constants.O_NOFOLLOW)
+    .then((handle) => handle.close())
+    .catch(() => fail("vendored upstream Drawpile release Containerfile is absent"));
+  await mkdir(outputPath, { mode: 0o700 });
+
+  const buildArgs = [...environment.entries()];
+  const runtimeIntegrity = await buildDrawpileExportRuntimeIntegrity(outputPath, buildArgs);
+  const artifacts = [];
+  for (const [role, key, target, repository] of ROCKDEV_TARGETS) {
+    artifacts.push(await buildTarget({
+      role,
+      runtimeImageKey: key,
+      repository,
+      target,
+      dockerfile: "ops/images/Dockerfile",
+      outputPath,
+      buildArgs,
+    }));
+  }
+  for (const [role, key, target, repository] of VENDORED_TARGETS) {
+    artifacts.push(await buildTarget({
+      role,
+      runtimeImageKey: key,
+      repository,
+      target,
+      dockerfile: vendorContainerfile,
+      outputPath,
+      buildArgs,
+    }));
+  }
+  if (!sameSourceIdentity({ commit, tree }, await worktreeSourceIdentity(ROOT))) {
+    fail("source changed while the release images were built");
+  }
+  const inventory = {
+    schemaVersion: "rockdev.oci-release-inventory.v1",
+    createdAt: new Date().toISOString(),
+    source: { commit, tree },
+    drawpileSource: {
+      upstreamTag: drawpileIdentity.upstreamTag,
+      upstreamTagObject: drawpileIdentity.upstreamTagObject,
+      upstreamCommit: drawpileIdentity.upstreamCommit,
+      upstreamTree: drawpileIdentity.upstreamTree,
+      integrationOverlaySha256: drawpileIdentity.overlay.patchSha256,
+    },
+    toolchainInventorySha256: toolchainInventoryRead.sha256,
+    runtimeIntegrity,
+    buildImages: Object.fromEntries(
+      [...environment.entries()].filter(([key]) =>
+        [
+          "ROCKDEV_NODE_IMAGE",
+          "ROCKDEV_NGINX_IMAGE",
+          "ROCKDEV_MERGIN_BACKEND_IMAGE",
+          "ROCKDEV_MERGIN_FRONTEND_IMAGE",
+          "ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE",
+          "ROCKDEV_DRAWPILE_WASM_TOOLCHAIN_IMAGE",
+          "ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE",
+        ]
+          .includes(key)),
+    ),
+    artifacts,
+  };
+  await writeFile(join(outputPath, "inventory.json"), `${JSON.stringify(inventory, null, 2)}\n`, {
+    mode: 0o600,
+    flag: "wx",
+  });
+  const runtimeImageEnvironment = artifacts
+    .map((artifact) => `${artifact.runtimeImageKey}=${artifact.reference}`)
+    .sort()
+    .join("\n");
+  await writeFile(join(outputPath, "runtime-images.env"), `${runtimeImageEnvironment}\n`, {
+    mode: 0o600,
+    flag: "wx",
+  });
+  await writeFile(join(outputPath, "runtime-integrity.env"), [
+    `ROCKDEV_DRAWPILE_EXPORT_NATIVE_SHA256=${runtimeIntegrity.manifestSha256}`,
+    `ROCKDEV_DRAWPILE_EXPORT_PROTOCOL_SHA256=${runtimeIntegrity.protocolSha256}`,
+    "",
+  ].join("\n"), { mode: 0o600, flag: "wx" });
+  process.stdout.write(`${outputPath}\n`);
+}
+
+main().catch((error) => {
+  process.stderr.write(`${error instanceof Error ? error.message : "release build failed"}\n`);
+  process.exitCode = 1;
+});

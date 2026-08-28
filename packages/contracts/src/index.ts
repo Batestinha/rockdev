@@ -9,3 +9,5 @@ export * from "./media-source.js";
 export * from "./providers.js";
 export * from "./rockdev.js";
 export * from "./rockdev-authorization.js";
+export * from "./rockdev-map.js";
+export * from "./rockdev-offline.js";

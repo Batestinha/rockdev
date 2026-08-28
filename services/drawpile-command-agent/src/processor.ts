@@ -1,7 +1,9 @@
 import {
   DrawpileCommandAgentRejectionSchema,
   DrawpileDocumentProvisionAgentResponseSchema,
+  DrawpileExportFreezeAgentResponseSchema,
   DrawpileRouteLayerAgentResponseSchema,
+  DrawpileTopoContributionAgentResponseSchema,
   type DrawpileCommandAgentRejectionCode,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
@@ -14,6 +16,10 @@ import {
   verifyCommandIdentity,
   type VerifiedCommandIdentity,
 } from "./identity.js";
+import {
+  RecordingRejectedError,
+  type RecordingReader,
+} from "./recording.js";
 import type { DrawpileNativeRunner } from "./native-runner.js";
 import {
   DurableCommandStore,
@@ -23,7 +29,9 @@ import {
 
 const CommandResultSchema = z.union([
   DrawpileDocumentProvisionAgentResponseSchema,
+  DrawpileExportFreezeAgentResponseSchema,
   DrawpileRouteLayerAgentResponseSchema,
+  DrawpileTopoContributionAgentResponseSchema,
   DrawpileCommandAgentRejectionSchema,
 ]);
 
@@ -70,6 +78,7 @@ export class DrawpileCommandProcessor implements CommandProcessor {
   constructor(
     private readonly store: DurableCommandStore,
     private readonly backgroundReader: BackgroundReader,
+    private readonly recordingReader: RecordingReader,
     private readonly runner: DrawpileNativeRunner,
     private readonly maximumConcurrentExecutions: number,
     private readonly hooks: CommandProcessorHooks = {},
@@ -178,7 +187,7 @@ export class DrawpileCommandProcessor implements CommandProcessor {
         } finally {
           background.pixels.fill(0);
         }
-      } else {
+      } else if (identity.request.commandTopic === "drawpile.route_layer.create") {
         const evidence = this.store.findProvisionEvidence(
           identity.request.drawingDocumentId,
           identity.request.drawpileSessionUlid,
@@ -190,6 +199,50 @@ export class DrawpileCommandProcessor implements CommandProcessor {
         try {
           result = CommandResultSchema.parse(
             await this.runner.createRouteLayer(identity.request, evidence),
+          );
+        } catch {
+          throw new CommandExecutionUnavailableError();
+        }
+      } else if (identity.request.commandTopic === "drawpile.topo_contribution.replay") {
+        const evidence = this.store.findProvisionEvidence(
+          identity.request.drawingDocumentId,
+          identity.request.drawpileSessionUlid,
+        );
+        if (!evidence) {
+          result = rejection(identity, "document_unavailable");
+          return await this.#complete(identity, 409, result);
+        }
+        let recording: Buffer;
+        try {
+          recording = await this.recordingReader.read(identity.request);
+        } catch (error) {
+          if (error instanceof RecordingRejectedError) {
+            result = rejection(identity, error.code);
+            return await this.#complete(identity, 409, result);
+          }
+          throw new CommandExecutionUnavailableError();
+        }
+        try {
+          result = CommandResultSchema.parse(
+            await this.runner.replayTopoContribution(identity.request, evidence, recording),
+          );
+        } catch {
+          throw new CommandExecutionUnavailableError();
+        } finally {
+          recording.fill(0);
+        }
+      } else {
+        const evidence = this.store.findProvisionEvidence(
+          identity.request.drawingDocumentId,
+          identity.request.drawpileSessionUlid,
+        );
+        if (!evidence) {
+          result = rejection(identity, "document_unavailable");
+          return await this.#complete(identity, 409, result);
+        }
+        try {
+          result = CommandResultSchema.parse(
+            await this.runner.freezeExport(identity.request, evidence),
           );
         } catch {
           throw new CommandExecutionUnavailableError();
@@ -300,6 +353,26 @@ function assertResultIdentity(
       result.lineId !== request.lineId ||
       result.semanticLayerId !== request.semanticLayerId ||
       result.stableCode !== request.stableCode ||
+      result.layerName !== request.layerName)
+  ) {
+    throw new CommandIdentityError();
+  }
+  if (
+    request.commandTopic === "drawpile.export.freeze" &&
+    (result.commandTopic !== "drawpile.export.freeze" ||
+      result.drawpileSessionUlid !== request.drawpileSessionUlid ||
+      result.exportJobId !== request.exportJobId)
+  ) {
+    throw new CommandIdentityError();
+  }
+  if (
+    request.commandTopic === "drawpile.topo_contribution.replay" &&
+    (result.commandTopic !== "drawpile.topo_contribution.replay" ||
+      result.contributionId !== request.contributionId ||
+      result.drawpileSessionUlid !== request.drawpileSessionUlid ||
+      result.lineId !== request.lineId ||
+      result.actorUserId !== request.actorUserId ||
+      result.recordingSha256 !== request.recordingSha256 ||
       result.layerName !== request.layerName)
   ) {
     throw new CommandIdentityError();

@@ -147,6 +147,7 @@ export async function createNativeContractKnownAnswer(
   const provisionEvidence = {
     sessionAlias: bootstrapContract.sessionAlias,
     photoLayerId,
+    backgroundBlobSha256,
     backgroundPixelSha256: bootstrapContract.backgroundPixelSha256,
     adminDescriptionSha256: bootstrapContract.adminDescriptionSha256,
     bootstrapContractSha256,

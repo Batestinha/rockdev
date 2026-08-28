@@ -1,5 +1,7 @@
 import {
   RockdevBoulderCreateResponseSchema,
+  RockdevDrawingExportJobStatusSchema,
+  RockdevDrawingExportRequestResponseSchema,
   RockdevLineCreateResponseSchema,
   RockdevPhotoDeleteResponseSchema,
   RockdevPhotoReadAuthorizationResponseSchema,
@@ -128,6 +130,28 @@ export async function createTopoLine(
   );
   if (!response.ok) throw await responseError(response);
   return RockdevLineCreateResponseSchema.parse(await response.json());
+}
+
+export async function requestDrawingExport(drawingDocumentId: string) {
+  const response = await apiRequest(
+    `/v1/rockdev/drawing-documents/${encodeURIComponent(drawingDocumentId)}/exports`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    },
+  );
+  if (!response.ok) throw await responseError(response);
+  return RockdevDrawingExportRequestResponseSchema.parse(await response.json());
+}
+
+export async function loadDrawingExportStatus(exportJobId: string, signal?: AbortSignal) {
+  const response = await apiRequest(
+    `/v1/rockdev/drawing-export-jobs/${encodeURIComponent(exportJobId)}`,
+    signal ? { signal } : {},
+  );
+  if (!response.ok) throw await responseError(response);
+  return RockdevDrawingExportJobStatusSchema.parse(await response.json());
 }
 
 export async function photoDeclaration(file: File): Promise<{

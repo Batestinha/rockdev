@@ -1,0 +1,1401 @@
+diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/export.cpp /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/export.cpp
+--- a/src/topomare-command-agent-native/export.cpp	2026-08-27 11:05:49.123549013 +0100
++++ b/src/topomare-command-agent-native/export.cpp	2026-08-27 12:04:09.375264190 +0100
+@@ -478,6 +478,12 @@
+ 	   acl.propsLocked && acl.moveLocked && acl.exclusive.isEmpty();
+ }
+ 
++bool isExactContributionAcl(const canvas::AclState::Layer &acl)
++{
++	return acl.tier == DP_ACCESS_TIER_OPERATOR && acl.contentLocked &&
++	   acl.propsLocked && acl.moveLocked && acl.exclusive.isEmpty();
++}
++
+ bool verifyFinalDocument(
+ 	Document &document, const ExportRequest &request, QImage &flat,
+ 	int timeoutMsec, QString &error)
+@@ -515,12 +521,13 @@
+ 
+ 	const QVector<canvas::LayerListItem> layers =
+ 		canvas->layerlist()->layerItems();
+-	if(layers.size() != request.lineMappings.size() + 1 ||
++	if(layers.size() !=
++		   request.lineMappings.size() + request.contributionMappings.size() + 1 ||
+ 	   layers.isEmpty() || layers.constLast().id != PHOTO_LAYER_ID) {
+ 		error = QStringLiteral("export_layer_set_mismatch");
+ 		return false;
+ 	}
+-	QSet<int> verifiedRouteIds;
++	QSet<int> verifiedLayerIds;
+ 	for(const canvas::LayerListItem &layer : layers) {
+ 		if(!isExactLayerPresentation(layer)) {
+ 			error = QStringLiteral("export_layer_presentation_mismatch");
+@@ -543,16 +550,28 @@
+ 					break;
+ 				}
+ 			}
+-			if(!expected || layer.title != expected->layerName ||
+-			   !isExactRouteAcl(canvas->aclState()->layerAcl(layer.id)) ||
+-			   verifiedRouteIds.contains(layer.id)) {
++			const ExportContributionMapping *contribution = nullptr;
++			for(const ExportContributionMapping &mapping : request.contributionMappings) {
++				if(mapping.drawpileLayerId == layer.id) {
++					contribution = &mapping;
++					break;
++				}
++			}
++			const canvas::AclState::Layer acl =
++				canvas->aclState()->layerAcl(layer.id);
++			const bool routeExact = expected && layer.title == expected->layerName &&
++				isExactRouteAcl(acl);
++			const bool contributionExact = contribution &&
++				layer.title == contribution->layerName && isExactContributionAcl(acl);
++			if(routeExact == contributionExact || verifiedLayerIds.contains(layer.id)) {
+ 				error = QStringLiteral("export_route_layer_mismatch");
+ 				return false;
+ 			}
+-			verifiedRouteIds.insert(layer.id);
++			verifiedLayerIds.insert(layer.id);
+ 		}
+ 	}
+-	if(verifiedRouteIds.size() != request.lineMappings.size()) {
++	if(verifiedLayerIds.size() !=
++	   request.lineMappings.size() + request.contributionMappings.size()) {
+ 		error = QStringLiteral("export_route_layer_mismatch");
+ 		return false;
+ 	}
+diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/main.cpp /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/main.cpp
+--- a/src/topomare-command-agent-native/main.cpp	2026-08-27 11:05:49.123635746 +0100
++++ b/src/topomare-command-agent-native/main.cpp	2026-08-27 11:38:48.287187245 +0100
+@@ -49,6 +49,15 @@
+ 		   code == QStringLiteral("export_route_layer_mismatch") ||
+ 		   code == QStringLiteral("export_photo_pixels_mismatch");
+ 	}
++	if(operation == QStringLiteral("contribution-replay")) {
++		return code == QStringLiteral("session_contract_mismatch") ||
++			code == QStringLiteral("session_reset_conflict") ||
++			code == QStringLiteral("recording_digest_mismatch") ||
++			code == QStringLiteral("recording_contract_mismatch") ||
++			code == QStringLiteral("contribution_identity_conflict") ||
++			code == QStringLiteral("document_unavailable") ||
++			code == QStringLiteral("durable_sync_unavailable");
++	}
+ 	return operation == QStringLiteral("route-layer") &&
+ 		   (code == QStringLiteral("layer_identity_conflict") ||
+ 			code == QStringLiteral("session_contract_mismatch") ||
+@@ -198,6 +207,58 @@
+ 		return 0;
+ 	}
+ 
++	if(argc == 2 && std::strcmp(argv[1], "contribution-replay") == 0) {
++		QString error;
++		const QByteArray command =
++			topomare::readBoundedFd(3, 65536, false, error);
++		const QByteArray accountPassword =
++			topomare::readBoundedFd(4, 255, true, error);
++		const QByteArray operatorPasswordRoot =
++			topomare::readBoundedFd(5, 64, true, error);
++		const QByteArray serverCertificate =
++			topomare::readBoundedFd(7, 16384, false, error);
++		if(!error.isEmpty()) {
++			QTextStream(stderr) << "topomare_drawpile_native: input_failed\n";
++			return 65;
++		}
++		topomare::ContributionRequest request;
++		if(!topomare::parseContributionRequest(command, request, error)) {
++			QTextStream(stderr) << "topomare_drawpile_native: contract_failed\n";
++			return 65;
++		}
++		const QByteArray recording = topomare::readBoundedFd(
++			6, request.recordingByteSize, false, error);
++		if(!error.isEmpty() || recording.size() != request.recordingByteSize) {
++			QTextStream(stderr) << "topomare_drawpile_native: recording_failed\n";
++			return 65;
++		}
++		if(!topomare::installPinnedServerCertificate(
++			   serverCertificate, request.serverUrl, error)) {
++			QTextStream(stderr)
++				<< "topomare_drawpile_native: certificate_failed\n";
++			return 65;
++		}
++		for(int fd : {3, 4, 5, 6, 7}) {
++			::close(fd);
++		}
++		topomare::ContributionResult result;
++		if(!topomare::runContributionReplay(
++			   request, accountPassword, operatorPasswordRoot, recording, result,
++			   error)) {
++			if(isNativeRejection(
++				   QStringLiteral("contribution-replay"), error)) {
++				QTextStream(stdout) << topomare::nativeRejectionJson(
++					QStringLiteral("contribution-replay"), error);
++				return 0;
++			}
++			QTextStream(stderr)
++				<< "topomare_drawpile_native: contribution_replay_failed\n";
++			return 75;
++		}
++		QTextStream(stdout) << topomare::contributionResultJson(result);
++		return 0;
++	}
++
+ 	if(argc == 2 && std::strcmp(argv[1], "export") == 0) {
+ 		QString error;
+ 		const QByteArray command =
+diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/provision.cpp /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/provision.cpp
+--- a/src/topomare-command-agent-native/provision.cpp	2026-08-27 11:05:49.123671143 +0100
++++ b/src/topomare-command-agent-native/provision.cpp	2026-08-27 12:03:41.410539456 +0100
+@@ -1,9 +1,13 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ extern "C" {
++#include <dpcommon/input.h>
+ #include <dpengine/view_mode.h>
+ #include <dpmsg/acl.h>
++#include <dpmsg/binary_reader.h>
+ #include <dpmsg/blend_mode.h>
++#include <dpmsg/message.h>
+ #include <dpmsg/messages.h>
++#include <parson.h>
+ }
+ #include "topomare-command-agent-native/export.h"
+ #include "topomare-command-agent-native/provision.h"
+@@ -34,7 +38,9 @@
+ #include <sodium.h>
+ #include <atomic>
+ #include <climits>
++#include <cstring>
+ #include <functional>
++#include <utility>
+ #include <unistd.h>
+ 
+ namespace topomare {
+@@ -706,6 +712,15 @@
+ 		   pattern.match(value).hasMatch();
+ }
+ 
++bool isCanonicalContributionTitle(const QString &value)
++{
++	static const QRegularExpression pattern{QStringLiteral(
++		"^R[0-9]{3,} contribution [0-9a-f]{8}-[0-9a-f]{4}-"
++		"[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12} [0-9a-f]{8}$")};
++	return value.size() <= 160 && value == value.normalized(
++		QString::NormalizationForm_C) && pattern.match(value).hasMatch();
++}
++
+ bool isExactRouteAcl(const canvas::AclState::Layer &acl)
+ {
+ 	return acl.tier == DP_ACCESS_TIER_AUTHENTICATED && !acl.contentLocked &&
+@@ -724,6 +739,17 @@
+ 		   acl.propsLocked && acl.moveLocked && acl.exclusive.isEmpty();
+ }
+ 
++bool isExactContributionAcl(const canvas::AclState::Layer &acl)
++{
++	return acl.tier == DP_ACCESS_TIER_OPERATOR && acl.contentLocked &&
++		acl.propsLocked && acl.moveLocked && acl.exclusive.isEmpty();
++}
++
++QString pendingContributionTitle(const ContributionRequest &request)
++{
++	return QStringLiteral("pending contribution %1").arg(request.contributionId);
++}
++
+ bool isRepairableRouteLayer(
+ 	Document &document, int layerId, const canvas::AclState::Layer &acl)
+ {
+@@ -748,7 +774,8 @@
+ 	bool requireCompletionMarker = true,
+ 	const QString *backgroundBlobSha256 = nullptr,
+ 	const QString *bootstrapContractSha256 = nullptr,
+-	bool allowActiveExportCut = false)
++	bool allowActiveExportCut = false,
++	const ContributionRequest *repairableContribution = nullptr)
+ {
+ 	if(!document.canvas() || !document.client()->isFullyCaughtUp() ||
+ 	   !document.client()->isAuthenticated()) {
+@@ -862,6 +889,20 @@
+ 			const QString stableCode = layer.title.section(QChar{' '}, 0, 0);
+ 			const canvas::AclState::Layer acl =
+ 				document.canvas()->aclState()->layerAcl(layer.id);
++			if(isCanonicalContributionTitle(layer.title)) {
++				if(!isExactLayerPresentation(layer) ||
++				   !isExactContributionAcl(acl)) {
++					return sessionContractMismatch(
++						error, "contribution layer invariant");
++				}
++				continue;
++			}
++			if(repairableContribution &&
++			   layer.title == pendingContributionTitle(*repairableContribution) &&
++			   isExactLayerPresentation(layer) &&
++			   isExactContributionAcl(acl)) {
++				continue;
++			}
+ 			const bool narrowlyRepairable =
+ 				repairableRoute && layer.title == repairableRoute->layerName &&
+ 				isRepairableRouteLayer(document, layer.id, acl);
+@@ -962,6 +1003,9 @@
+ 		if(layer.id == request.photoLayerId) {
+ 			continue;
+ 		}
++		if(isCanonicalContributionTitle(layer.title)) {
++			continue;
++		}
+ 		const QString layerStableCode =
+ 			layer.title.section(QChar{' '}, 0, 0);
+ 		if(layerStableCode == request.stableCode &&
+@@ -1061,7 +1105,9 @@
+ {
+ 	const QVector<canvas::LayerListItem> layers =
+ 		document.canvas()->layerlist()->layerItems();
+-	if(layers.size() != request.lineMappings.size() + 1 || layers.isEmpty() ||
++	if(layers.size() !=
++		   request.lineMappings.size() + request.contributionMappings.size() + 1 ||
++	   layers.isEmpty() ||
+ 	   layers.constLast().id != request.photoLayerId) {
+ 		error = QStringLiteral("session_contract_mismatch");
+ 		return false;
+@@ -1078,16 +1124,27 @@
+ 				break;
+ 			}
+ 		}
+-		if(!mapping || mapping->layerName != layer.title ||
+-		   !isExactRouteAcl(
+-			   document.canvas()->aclState()->layerAcl(layer.id)) ||
+-		   found.contains(layer.id)) {
++		const ExportContributionMapping *contribution = nullptr;
++		for(const ExportContributionMapping &candidate : request.contributionMappings) {
++			if(candidate.drawpileLayerId == layer.id) {
++				contribution = &candidate;
++				break;
++			}
++		}
++		const canvas::AclState::Layer acl =
++			document.canvas()->aclState()->layerAcl(layer.id);
++		const bool routeExact = mapping && mapping->layerName == layer.title &&
++			isExactRouteAcl(acl);
++		const bool contributionExact = contribution &&
++			contribution->layerName == layer.title && isExactContributionAcl(acl);
++		if(routeExact == contributionExact || found.contains(layer.id)) {
+ 			error = QStringLiteral("session_contract_mismatch");
+ 			return false;
+ 		}
+ 		found.insert(layer.id);
+ 	}
+-	if(found.size() != request.lineMappings.size()) {
++	if(found.size() !=
++	   request.lineMappings.size() + request.contributionMappings.size()) {
+ 		error = QStringLiteral("session_contract_mismatch");
+ 		return false;
+ 	}
+@@ -1422,6 +1479,306 @@
+ 	return true;
+ }
+ 
++bool joinAuthorizedContributionSession(
++	Document &document, const ContributionRequest &request,
++	const QByteArray &accountPassword, const QString &operatorPassword,
++	LoginState &state, QString &error)
++{
++	net::LoginHandler *login = new net::LoginHandler(
++		{}, request.sessionAlias,
++		loginUrl(
++			request.serverUrl, request.accountUsername, request.sessionAlias),
++		0, {}, {}, &document);
++	login->setRedirectsAllowed(false);
++	bindStrictLogin(
++		login, document, request.accountUsername, accountPassword, true, state);
++	document.connectToServer(
++		15, int(net::ProxyMode::Disabled), int(net::ConnectStrategy::Literal),
++		login, false);
++	if(!waitForLogin(state, error)) {
++		if(state.errorCode == QStringLiteral("lookupFailed") ||
++		   state.errorCode == QStringLiteral("notFound")) {
++			error = QStringLiteral("document_unavailable");
++		}
++		return false;
++	}
++	if(state.uniqueSessionId != request.drawpileSessionUlid) {
++		error = QStringLiteral("session_contract_mismatch");
++		return false;
++	}
++	if(!waitUntil(
++		   [&document, &state] {
++			   return !state.failure.isEmpty() ||
++				  (document.client()->isFullyCaughtUp() && document.canvas() &&
++				   !document.canvas()->layerlist()->layerItems().isEmpty());
++		   },
++		   COMMAND_TIMEOUT_MSEC, error,
++		   QStringLiteral("contribution session catch-up timed out")) ||
++	   !state.failure.isEmpty() ||
++	   !gainOperatorAuthority(
++		   document, state, operatorPassword,
++		   QStringLiteral("session_contract_mismatch"), error)) {
++		if(error.isEmpty()) {
++			error = state.failure;
++		}
++		return false;
++	}
++	return waitForPaint(document.canvas()->paintEngine(), error);
++}
++
++void copyClassicDabs(int count, DP_ClassicDab *out, void *user)
++{
++	const DP_ClassicDab *source = static_cast<const DP_ClassicDab *>(user);
++	for(int i = 0; i < count; ++i) {
++		const DP_ClassicDab *dab = DP_classic_dab_at(source, i);
++		DP_classic_dab_init(
++			out, i, DP_classic_dab_x(dab), DP_classic_dab_y(dab),
++			DP_classic_dab_size(dab), DP_classic_dab_hardness(dab),
++			DP_classic_dab_opacity(dab));
++	}
++}
++
++void copyPixelDabs(int count, DP_PixelDab *out, void *user)
++{
++	const DP_PixelDab *source = static_cast<const DP_PixelDab *>(user);
++	for(int i = 0; i < count; ++i) {
++		const DP_PixelDab *dab = DP_pixel_dab_at(source, i);
++		DP_pixel_dab_init(
++			out, i, DP_pixel_dab_x(dab), DP_pixel_dab_y(dab),
++			DP_pixel_dab_size(dab), DP_pixel_dab_opacity(dab));
++	}
++}
++
++void copyMyPaintDabs(int count, DP_MyPaintDab *out, void *user)
++{
++	const DP_MyPaintDab *source = static_cast<const DP_MyPaintDab *>(user);
++	for(int i = 0; i < count; ++i) {
++		const DP_MyPaintDab *dab = DP_mypaint_dab_at(source, i);
++		DP_mypaint_dab_init(
++			out, i, DP_mypaint_dab_x(dab), DP_mypaint_dab_y(dab),
++			DP_mypaint_dab_size(dab), DP_mypaint_dab_hardness(dab),
++			DP_mypaint_dab_opacity(dab), DP_mypaint_dab_angle(dab),
++			DP_mypaint_dab_aspect_ratio(dab));
++	}
++}
++
++void copyMyPaintBlendDabs(
++	int count, DP_MyPaintBlendDab *out, void *user)
++{
++	const DP_MyPaintBlendDab *source =
++		static_cast<const DP_MyPaintBlendDab *>(user);
++	for(int i = 0; i < count; ++i) {
++		const DP_MyPaintBlendDab *dab =
++			DP_mypaint_blend_dab_at(source, i);
++		DP_mypaint_blend_dab_init(
++			out, i, DP_mypaint_blend_dab_x(dab),
++			DP_mypaint_blend_dab_y(dab), DP_mypaint_blend_dab_size(dab),
++			DP_mypaint_blend_dab_hardness(dab),
++			DP_mypaint_blend_dab_opacity(dab),
++			DP_mypaint_blend_dab_angle(dab),
++			DP_mypaint_blend_dab_aspect_ratio(dab));
++	}
++}
++
++bool bindSourceLayer(
++	uint32_t layer, uint32_t &sourceLayer, QString &error)
++{
++	if(layer < 1 || layer > 8388607 ||
++	   (sourceLayer != 0 && sourceLayer != layer)) {
++		error = QStringLiteral("recording_contract_mismatch");
++		return false;
++	}
++	sourceLayer = layer;
++	return true;
++}
++
++bool parseBrushRecording(
++	const QByteArray &recording, net::MessageList &messages, QString &error)
++{
++	DP_Input *input = DP_mem_input_new_keep_on_close(
++		recording.constData(), size_t(recording.size()));
++	DP_BinaryReader *reader = input ? DP_binary_reader_new(input, 0) : nullptr;
++	if(!reader) {
++		error = QStringLiteral("recording_contract_mismatch");
++		return false;
++	}
++	JSON_Object *header =
++		json_value_get_object(DP_binary_reader_header(reader));
++	if(!header || json_object_get_count(header) != 1 ||
++	   std::strcmp(json_object_get_name(header, 0), "version") != 0 ||
++	   !json_object_get_string(header, "version") ||
++	   std::strcmp(json_object_get_string(header, "version"),
++				   DP_PROTOCOL_VERSION) != 0) {
++		DP_binary_reader_free(reader);
++		error = QStringLiteral("recording_contract_mismatch");
++		return false;
++	}
++	uint32_t sourceLayer = 0;
++	int drawMessageCount = 0;
++	while(true) {
++		DP_Message *raw = nullptr;
++		const DP_BinaryReaderResult read =
++			DP_binary_reader_read_message(reader, true, &raw);
++		if(read == DP_BINARY_READER_INPUT_END) {
++			break;
++		}
++		if(read != DP_BINARY_READER_SUCCESS || !raw ||
++		   messages.size() >= 5000000) {
++			DP_message_decref_nullable(raw);
++			DP_binary_reader_free(reader);
++			error = QStringLiteral("recording_contract_mismatch");
++			return false;
++		}
++		bool allowed = false;
++		switch(DP_message_type(raw)) {
++		case DP_MSG_PEN_UP: {
++			DP_MsgPenUp *message = DP_msg_pen_up_cast(raw);
++			allowed = bindSourceLayer(
++				DP_msg_pen_up_layer(message), sourceLayer, error);
++			break;
++		}
++		case DP_MSG_DRAW_DABS_CLASSIC: {
++			DP_MsgDrawDabsClassic *message =
++				DP_msg_draw_dabs_classic_cast(raw);
++			allowed =
++				DP_msg_draw_dabs_classic_mask_selection_id(message) == 0 &&
++				DP_msg_draw_dabs_classic_flood_selection_id(message) == 0 &&
++				bindSourceLayer(
++					DP_msg_draw_dabs_classic_layer(message), sourceLayer, error);
++			break;
++		}
++		case DP_MSG_DRAW_DABS_PIXEL:
++		case DP_MSG_DRAW_DABS_PIXEL_SQUARE: {
++			DP_MsgDrawDabsPixel *message =
++				DP_message_type(raw) == DP_MSG_DRAW_DABS_PIXEL
++					? DP_msg_draw_dabs_pixel_cast(raw)
++					: DP_msg_draw_dabs_pixel_square_cast(raw);
++			allowed = DP_msg_draw_dabs_pixel_mask_selection_id(message) == 0 &&
++				DP_msg_draw_dabs_pixel_flood_selection_id(message) == 0 &&
++				bindSourceLayer(
++					DP_msg_draw_dabs_pixel_layer(message), sourceLayer, error);
++			break;
++		}
++		case DP_MSG_DRAW_DABS_MYPAINT: {
++			DP_MsgDrawDabsMyPaint *message =
++				DP_msg_draw_dabs_mypaint_cast(raw);
++			allowed = DP_msg_draw_dabs_mypaint_mask_selection_id(message) == 0 &&
++				DP_msg_draw_dabs_mypaint_flood_selection_id(message) == 0 &&
++				bindSourceLayer(
++					DP_msg_draw_dabs_mypaint_layer(message), sourceLayer, error);
++			break;
++		}
++		case DP_MSG_DRAW_DABS_MYPAINT_BLEND: {
++			DP_MsgDrawDabsMyPaintBlend *message =
++				DP_msg_draw_dabs_mypaint_blend_cast(raw);
++			allowed =
++				DP_msg_draw_dabs_mypaint_blend_mask_selection_id(message) == 0 &&
++				DP_msg_draw_dabs_mypaint_blend_flood_selection_id(message) == 0 &&
++				bindSourceLayer(
++					DP_msg_draw_dabs_mypaint_blend_layer(message), sourceLayer,
++					error);
++			break;
++		}
++		default:
++			break;
++		}
++		if(!allowed) {
++			DP_message_decref(raw);
++			DP_binary_reader_free(reader);
++			error = QStringLiteral("recording_contract_mismatch");
++			return false;
++		}
++		if(DP_message_type(raw) != DP_MSG_PEN_UP) {
++			++drawMessageCount;
++		}
++		messages.append(net::Message::noinc(raw));
++	}
++	DP_binary_reader_free(reader);
++	if(messages.isEmpty() || drawMessageCount == 0 || sourceLayer == 0) {
++		error = QStringLiteral("recording_contract_mismatch");
++		return false;
++	}
++	return true;
++}
++
++net::Message remapBrushMessage(
++	const net::Message &source, uint8_t contextId, uint32_t layer)
++{
++	DP_Message *raw = source.get();
++	switch(source.type()) {
++	case DP_MSG_PEN_UP:
++		return net::Message::noinc(DP_msg_pen_up_new(contextId, layer));
++	case DP_MSG_DRAW_DABS_CLASSIC: {
++		DP_MsgDrawDabsClassic *message = DP_msg_draw_dabs_classic_cast(raw);
++		int count = 0;
++		const DP_ClassicDab *dabs =
++			DP_msg_draw_dabs_classic_dabs(message, &count);
++		return net::Message::noinc(DP_msg_draw_dabs_classic_new(
++			contextId, DP_msg_draw_dabs_classic_flags(message), layer,
++			DP_msg_draw_dabs_classic_x(message),
++			DP_msg_draw_dabs_classic_y(message),
++			DP_msg_draw_dabs_classic_color(message),
++			DP_msg_draw_dabs_classic_mode(message), copyClassicDabs, count,
++			const_cast<DP_ClassicDab *>(dabs)));
++	}
++	case DP_MSG_DRAW_DABS_PIXEL:
++	case DP_MSG_DRAW_DABS_PIXEL_SQUARE: {
++		DP_MsgDrawDabsPixel *message = source.type() == DP_MSG_DRAW_DABS_PIXEL
++			? DP_msg_draw_dabs_pixel_cast(raw)
++			: DP_msg_draw_dabs_pixel_square_cast(raw);
++		int count = 0;
++		const DP_PixelDab *dabs = DP_msg_draw_dabs_pixel_dabs(message, &count);
++		DP_Message *remapped = source.type() == DP_MSG_DRAW_DABS_PIXEL
++			? DP_msg_draw_dabs_pixel_new(
++				contextId, DP_msg_draw_dabs_pixel_flags(message), layer,
++				DP_msg_draw_dabs_pixel_x(message), DP_msg_draw_dabs_pixel_y(message),
++				DP_msg_draw_dabs_pixel_color(message),
++				DP_msg_draw_dabs_pixel_mode(message), copyPixelDabs, count,
++				const_cast<DP_PixelDab *>(dabs))
++			: DP_msg_draw_dabs_pixel_square_new(
++				contextId, DP_msg_draw_dabs_pixel_flags(message), layer,
++				DP_msg_draw_dabs_pixel_x(message), DP_msg_draw_dabs_pixel_y(message),
++				DP_msg_draw_dabs_pixel_color(message),
++				DP_msg_draw_dabs_pixel_mode(message), copyPixelDabs, count,
++				const_cast<DP_PixelDab *>(dabs));
++		return net::Message::noinc(remapped);
++	}
++	case DP_MSG_DRAW_DABS_MYPAINT: {
++		DP_MsgDrawDabsMyPaint *message = DP_msg_draw_dabs_mypaint_cast(raw);
++		int count = 0;
++		const DP_MyPaintDab *dabs =
++			DP_msg_draw_dabs_mypaint_dabs(message, &count);
++		return net::Message::noinc(DP_msg_draw_dabs_mypaint_new(
++			contextId, DP_msg_draw_dabs_mypaint_flags(message), layer,
++			DP_msg_draw_dabs_mypaint_x(message),
++			DP_msg_draw_dabs_mypaint_y(message),
++			DP_msg_draw_dabs_mypaint_color(message),
++			DP_msg_draw_dabs_mypaint_lock_alpha(message),
++			DP_msg_draw_dabs_mypaint_colorize(message),
++			DP_msg_draw_dabs_mypaint_posterize(message),
++			DP_msg_draw_dabs_mypaint_mode(message), copyMyPaintDabs, count,
++			const_cast<DP_MyPaintDab *>(dabs)));
++	}
++	case DP_MSG_DRAW_DABS_MYPAINT_BLEND: {
++		DP_MsgDrawDabsMyPaintBlend *message =
++			DP_msg_draw_dabs_mypaint_blend_cast(raw);
++		int count = 0;
++		const DP_MyPaintBlendDab *dabs =
++			DP_msg_draw_dabs_mypaint_blend_dabs(message, &count);
++		return net::Message::noinc(DP_msg_draw_dabs_mypaint_blend_new(
++			contextId, DP_msg_draw_dabs_mypaint_blend_flags(message), layer,
++			DP_msg_draw_dabs_mypaint_blend_x(message),
++			DP_msg_draw_dabs_mypaint_blend_y(message),
++			DP_msg_draw_dabs_mypaint_blend_color(message),
++			DP_msg_draw_dabs_mypaint_blend_mode(message),
++			copyMyPaintBlendDabs, count,
++			const_cast<DP_MyPaintBlendDab *>(dabs)));
++	}
++	default:
++		return net::Message::null();
++	}
++}
++
+ }
+ 
+ bool runProbe(
+@@ -2075,6 +2432,246 @@
+ 	return true;
+ }
+ 
++bool runContributionReplay(
++	const ContributionRequest &request, const QByteArray &accountPassword,
++	const QByteArray &operatorPasswordRoot, const QByteArray &recording,
++	ContributionResult &result, QString &error)
++{
++	if(!validPrivateCredentials(accountPassword, operatorPasswordRoot)) {
++		error = QStringLiteral("internal account credential is invalid");
++		return false;
++	}
++	if(recording.size() != request.recordingByteSize ||
++	   sha256Hex(recording) != request.recordingSha256) {
++		error = QStringLiteral("recording_digest_mismatch");
++		return false;
++	}
++	net::MessageList sourceMessages;
++	if(!parseBrushRecording(recording, sourceMessages, error)) {
++		return false;
++	}
++	const QString operatorPassword = deriveOperatorPassword(
++		operatorPasswordRoot, request.drawingDocumentId, error);
++	if(operatorPassword.isEmpty()) {
++		return false;
++	}
++
++	libclient::settings::Settings settings;
++	int createdLayerId = 0;
++	{
++		Document document{
++			int(libclient::settings::CanvasImplementation::Software), settings};
++		LoginState state;
++		if(!joinAuthorizedContributionSession(
++			   document, request, accountPassword, operatorPassword, state,
++			   error) ||
++		   !verifySessionContract(
++			   document, request.sessionAlias, request.photoLayerId,
++			   request.backgroundPixelSha256,
++			   request.adminDescriptionSha256, false, nullptr, error, nullptr,
++			   true, true, nullptr, nullptr, false, &request)) {
++			return false;
++		}
++		const HistoryIndex base = document.client()->historyIndex();
++		if(!base.isValid() || base.sessionId() != request.drawpileSessionUlid) {
++			error = QStringLiteral("session_contract_mismatch");
++			return false;
++		}
++		if(base.startId() != request.baseResetStartId) {
++			error = QStringLiteral("session_reset_conflict");
++			return false;
++		}
++		if(base.historyPos() < request.baseHistoryPosition) {
++			error = QStringLiteral("session_contract_mismatch");
++			return false;
++		}
++
++		int finalLayerId = 0;
++		int pendingLayerId = 0;
++		bool identityConflict = false;
++		const QString pendingTitle = pendingContributionTitle(request);
++		for(const canvas::LayerListItem &layer :
++			document.canvas()->layerlist()->layerItems()) {
++			if(layer.title != request.layerName && layer.title != pendingTitle) {
++				continue;
++			}
++			const canvas::AclState::Layer acl =
++				document.canvas()->aclState()->layerAcl(layer.id);
++			if(!isExactLayerPresentation(layer) ||
++			   !isExactContributionAcl(acl)) {
++				identityConflict = true;
++				continue;
++			}
++			int &target = layer.title == request.layerName
++				? finalLayerId : pendingLayerId;
++			if(target != 0) {
++				identityConflict = true;
++			} else {
++				target = layer.id;
++			}
++		}
++		if(identityConflict || (finalLayerId != 0 && pendingLayerId != 0)) {
++			error = QStringLiteral("contribution_identity_conflict");
++			return false;
++		}
++		if(finalLayerId != 0) {
++			result.drawpileLayerId = finalLayerId;
++			result.replayedMessageCount = sourceMessages.size();
++			return syncSessionDurably(document, state, error) &&
++				disconnect(document, state, error);
++		}
++
++		const uint8_t contextId = document.client()->myId();
++		if(pendingLayerId != 0) {
++			const net::Message deletion = net::makeLayerTreeDeleteMessage(
++				contextId, uint32_t(pendingLayerId), 0);
++			document.client()->sendCommands(1, &deletion);
++			if(!waitUntil(
++				   [&document, &state, pendingLayerId] {
++					   return !state.failure.isEmpty() ||
++						  (document.client()->uploadQueueBytes() == 0 &&
++						   !document.canvas()->layerlist()->layerIndex(
++							   pendingLayerId).isValid());
++				   },
++				   COMMAND_TIMEOUT_MSEC, error,
++				   QStringLiteral("pending contribution cleanup timed out")) ||
++			   !state.failure.isEmpty() ||
++			   !syncSessionDurably(document, state, error)) {
++				if(error.isEmpty()) error = state.failure;
++				return false;
++			}
++		}
++
++		createdLayerId = document.canvas()->layerlist()->getAvailableLayerId();
++		if(createdLayerId < 1 || createdLayerId > 8388607) {
++			error = QStringLiteral("contribution_identity_conflict");
++			return false;
++		}
++		const net::Message quarantine[] = {
++			net::makeLayerAclMessage(
++				contextId, uint32_t(createdLayerId),
++				uint8_t(DP_ACCESS_TIER_OPERATOR | DP_ACL_CONTENT_LOCKED_BIT |
++						DP_ACL_PROPS_LOCKED_BIT | DP_ACL_MOVE_LOCKED_BIT), {}),
++			net::makeLayerTreeCreateMessage(
++				contextId, uint32_t(createdLayerId), 0,
++				uint32_t(request.photoLayerId), 0, 0, pendingTitle),
++		};
++		document.client()->sendCommands(2, quarantine);
++		if(!waitUntil(
++			   [&document, &state, createdLayerId, &pendingTitle] {
++				   if(!state.failure.isEmpty()) return true;
++				   const QModelIndex index =
++					   document.canvas()->layerlist()->layerIndex(createdLayerId);
++				   return document.client()->uploadQueueBytes() == 0 &&
++					  index.isValid() &&
++					  index.data(canvas::LayerListModel::TitleRole).toString() ==
++						  pendingTitle &&
++					  isExactContributionAcl(
++						  document.canvas()->aclState()->layerAcl(createdLayerId)) &&
++					  isByteExactEmptyLayer(document, createdLayerId);
++			   },
++			   COMMAND_TIMEOUT_MSEC, error,
++			   QStringLiteral("contribution quarantine timed out")) ||
++		   !state.failure.isEmpty()) {
++			if(error.isEmpty()) error = state.failure;
++			return false;
++		}
++
++		constexpr int batchSize = 256;
++		for(int offset = 0; offset < sourceMessages.size(); offset += batchSize) {
++			net::MessageList batch;
++			const int count = qMin(batchSize, sourceMessages.size() - offset);
++			batch.reserve(count);
++			for(int index = 0; index < count; ++index) {
++				net::Message message = remapBrushMessage(
++					sourceMessages.at(offset + index), contextId,
++					uint32_t(createdLayerId));
++				if(message.isNull()) {
++					error = QStringLiteral("recording_contract_mismatch");
++					return false;
++				}
++				batch.append(std::move(message));
++			}
++			document.client()->sendCommands(batch.size(), batch.constData());
++			if(!waitUntil(
++				   [&document, &state] {
++					   return !state.failure.isEmpty() ||
++						  document.client()->uploadQueueBytes() == 0;
++				   },
++				   COMMAND_TIMEOUT_MSEC, error,
++				   QStringLiteral("contribution replay upload timed out")) ||
++			   !state.failure.isEmpty()) {
++				if(error.isEmpty()) error = state.failure;
++				return false;
++			}
++		}
++		if(!waitForPaint(document.canvas()->paintEngine(), error)) {
++			return false;
++		}
++		const net::Message retitle = net::makeLayerRetitleMessage(
++			contextId, uint32_t(createdLayerId), request.layerName);
++		document.client()->sendCommands(1, &retitle);
++		if(!waitUntil(
++			   [&document, &state, &request, createdLayerId] {
++				   if(!state.failure.isEmpty()) return true;
++				   const QModelIndex index =
++					   document.canvas()->layerlist()->layerIndex(createdLayerId);
++				   return document.client()->uploadQueueBytes() == 0 &&
++					  index.isValid() &&
++					  index.data(canvas::LayerListModel::TitleRole).toString() ==
++						  request.layerName;
++			   },
++			   COMMAND_TIMEOUT_MSEC, error,
++			   QStringLiteral("contribution commit timed out")) ||
++		   !state.failure.isEmpty() ||
++		   !syncSessionDurably(document, state, error) ||
++		   !disconnect(document, state, error)) {
++			if(error.isEmpty()) error = state.failure;
++			return false;
++		}
++	}
++
++	{
++		Document verifier{
++			int(libclient::settings::CanvasImplementation::Software), settings};
++		LoginState state;
++		if(!joinAuthorizedContributionSession(
++			   verifier, request, accountPassword, operatorPassword, state,
++			   error) ||
++		   !verifySessionContract(
++			   verifier, request.sessionAlias, request.photoLayerId,
++			   request.backgroundPixelSha256,
++			   request.adminDescriptionSha256, false, nullptr, error)) {
++			return false;
++		}
++		int found = 0;
++		for(const canvas::LayerListItem &layer :
++			verifier.canvas()->layerlist()->layerItems()) {
++			if(layer.title == request.layerName &&
++			   isExactContributionAcl(
++				   verifier.canvas()->aclState()->layerAcl(layer.id)) &&
++			   isExactLayerPresentation(layer)) {
++				if(found != 0) {
++					error = QStringLiteral("contribution_identity_conflict");
++					return false;
++				}
++				found = layer.id;
++			}
++		}
++		if(found != createdLayerId ||
++		   !syncSessionDurably(verifier, state, error) ||
++		   !disconnect(verifier, state, error)) {
++			if(error.isEmpty()) {
++				error = QStringLiteral("contribution_identity_conflict");
++			}
++			return false;
++		}
++		result.drawpileLayerId = found;
++		result.replayedMessageCount = sourceMessages.size();
++	}
++	return true;
++}
++
+ bool runExportFreeze(
+ 	const ExportRequest &request, const QByteArray &accountPassword,
+ 	const QByteArray &operatorPasswordRoot, ExportResult &result,
+@@ -2216,6 +2813,17 @@
+ 		   QByteArray::number(result.drawpileLayerId) + QByteArrayLiteral("}\n");
+ }
+ 
++QByteArray contributionResultJson(const ContributionResult &result)
++{
++	return QByteArrayLiteral(
++			   "{\"schemaVersion\":1,\"operation\":\"contribution-replay\","
++			   "\"status\":\"succeeded\",\"drawpileLayerId\":") +
++		   QByteArray::number(result.drawpileLayerId) +
++		   QByteArrayLiteral(",\"replayedMessageCount\":") +
++		   QByteArray::number(result.replayedMessageCount) +
++		   QByteArrayLiteral("}\n");
++}
++
+ QByteArray nativeRejectionJson(
+ 	const QString &operation, const QString &code)
+ {
+diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/provision.h /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/provision.h
+--- a/src/topomare-command-agent-native/provision.h	2026-08-27 11:05:49.123748028 +0100
++++ b/src/topomare-command-agent-native/provision.h	2026-08-27 11:33:59.400940196 +0100
+@@ -21,6 +21,11 @@
+ 	int drawpileLayerId;
+ };
+ 
++struct ContributionResult final {
++	int drawpileLayerId;
++	int replayedMessageCount;
++};
++
+ bool runProvision(
+ 	const ProvisionRequest &request, const QByteArray &accountPassword,
+ 	const QByteArray &operatorPasswordRoot, const QByteArray &rgbaBytes,
+@@ -29,12 +34,17 @@
+ 	const RouteLayerRequest &request, const QByteArray &accountPassword,
+ 	const QByteArray &operatorPasswordRoot, RouteLayerResult &result,
+ 	QString &error);
++bool runContributionReplay(
++	const ContributionRequest &request, const QByteArray &accountPassword,
++	const QByteArray &operatorPasswordRoot, const QByteArray &recording,
++	ContributionResult &result, QString &error);
+ bool runProbe(
+ 	const ProbeRequest &request, ProbeResult &result, QString &error);
+ 
+ QByteArray probeResultJson(const ProbeResult &result);
+ QByteArray provisionResultJson(const ProvisionResult &result);
+ QByteArray routeLayerResultJson(const RouteLayerResult &result);
++QByteArray contributionResultJson(const ContributionResult &result);
+ QByteArray nativeRejectionJson(
+ 	const QString &operation, const QString &code);
+ 
+diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/request.cpp /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/request.cpp
+--- a/src/topomare-command-agent-native/request.cpp	2026-08-27 11:05:49.123776376 +0100
++++ b/src/topomare-command-agent-native/request.cpp	2026-08-27 12:03:11.925829683 +0100
+@@ -24,6 +24,7 @@
+ 	"topomare.drawpile.document-operator-password.v1";
+ constexpr int MAXIMUM_PIXELS = 20000000;
+ constexpr int MAXIMUM_EXPORT_LINE_MAPPINGS = 256;
++constexpr int MAXIMUM_EXPORT_CONTRIBUTION_MAPPINGS = 4096;
+ constexpr int MAXIMUM_EXPORT_RECORDING_BYTES = 536870912;
+ constexpr int PHOTO_LAYER_ID = 1;
+ constexpr auto SERVER_URL = "drawpile://drawpile-srv:27750";
+@@ -492,6 +493,117 @@
+ 	return true;
+ }
+ 
++bool parseContributionRequest(
++	const QByteArray &input, ContributionRequest &out, QString &error)
++{
++	QJsonParseError parseError;
++	const QJsonDocument document = QJsonDocument::fromJson(input, &parseError);
++	if(parseError.error != QJsonParseError::NoError || !document.isObject()) {
++		error = QStringLiteral("command JSON is invalid");
++		return false;
++	}
++	const QJsonObject root = document.object();
++	if(!hasExactKeys(
++		   root,
++		   {"schemaVersion", "operation", "server", "request",
++			"provisionEvidence", "recording"}) ||
++	   root.value(QStringLiteral("schemaVersion")).toInt(-1) != 1 ||
++	   root.value(QStringLiteral("operation")).toString() !=
++		   QStringLiteral("contribution-replay") ||
++	   !parseServer(
++		   root.value(QStringLiteral("server")), out.serverUrl,
++		   out.accountUsername, error)) {
++		if(error.isEmpty()) {
++			error = QStringLiteral("contribution envelope is invalid");
++		}
++		return false;
++	}
++
++	const QJsonObject request = root.value(QStringLiteral("request")).toObject();
++	if(!hasExactKeys(
++		   request,
++		   {"schemaVersion", "commandTopic", "idempotencyKey",
++			"payloadSha256", "contributionId", "drawingDocumentId",
++			"drawpileSessionUlid", "lineId", "semanticLayerId", "stableCode",
++			"actorUserId", "baseResetStartId", "baseHistoryPosition",
++			"backgroundPixelSha256", "recordingSha256", "recordingByteSize",
++			"layerName", "replayPolicy"}) ||
++	   request.value(QStringLiteral("schemaVersion")).toInt(-1) != 1 ||
++	   request.value(QStringLiteral("commandTopic")).toString() !=
++		   QStringLiteral("drawpile.topo_contribution.replay") ||
++	   request.value(QStringLiteral("replayPolicy")).toString() !=
++		   QStringLiteral("ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1")) {
++		error = QStringLiteral("contribution request is invalid");
++		return false;
++	}
++	out.idempotencyKey = request.value(QStringLiteral("idempotencyKey")).toString();
++	out.payloadSha256 = request.value(QStringLiteral("payloadSha256")).toString();
++	out.contributionId = request.value(QStringLiteral("contributionId")).toString();
++	out.drawingDocumentId = request.value(QStringLiteral("drawingDocumentId")).toString();
++	out.drawpileSessionUlid = request.value(QStringLiteral("drawpileSessionUlid")).toString();
++	out.lineId = request.value(QStringLiteral("lineId")).toString();
++	out.semanticLayerId = request.value(QStringLiteral("semanticLayerId")).toString();
++	out.stableCode = request.value(QStringLiteral("stableCode")).toString();
++	out.actorUserId = request.value(QStringLiteral("actorUserId")).toString();
++	out.backgroundPixelSha256 = request.value(QStringLiteral("backgroundPixelSha256")).toString();
++	out.recordingSha256 = request.value(QStringLiteral("recordingSha256")).toString();
++	out.layerName = request.value(QStringLiteral("layerName")).toString();
++	const double reset = request.value(QStringLiteral("baseResetStartId")).toDouble(-1.0);
++	const double history = request.value(QStringLiteral("baseHistoryPosition")).toDouble(-1.0);
++	const double byteSize = request.value(QStringLiteral("recordingByteSize")).toDouble(-1.0);
++	const QString expectedLayerName = QStringLiteral("%1 contribution %2 %3")
++		.arg(out.stableCode, out.actorUserId, out.contributionId.left(8));
++	if(!isUuid(out.contributionId) || !isUuid(out.drawingDocumentId) ||
++	   !isUuid(out.lineId) || !isUuid(out.semanticLayerId) ||
++	   !isUuid(out.actorUserId) || !isSessionUlid(out.drawpileSessionUlid) ||
++	   !isStableCode(out.stableCode) || !isSha256(out.payloadSha256) ||
++	   !isSha256(out.backgroundPixelSha256) || !isSha256(out.recordingSha256) ||
++	   reset < 0.0 || reset > 4294967295.0 || reset != quint32(reset) ||
++	   history < 0.0 || history > 4294967295.0 || history != quint32(history) ||
++	   byteSize < 1.0 || byteSize > 33554432.0 || byteSize != qsizetype(byteSize) ||
++	   out.layerName != expectedLayerName || out.layerName.size() > 160 ||
++	   out.idempotencyKey !=
++		   QStringLiteral("drawpile-contribution:") + out.contributionId) {
++		error = QStringLiteral("contribution request binding is invalid");
++		return false;
++	}
++	out.baseResetStartId = quint32(reset);
++	out.baseHistoryPosition = quint32(history);
++	out.recordingByteSize = qsizetype(byteSize);
++
++	const QJsonObject evidence = root.value(QStringLiteral("provisionEvidence")).toObject();
++	if(!hasExactKeys(
++		   evidence,
++		   {"sessionAlias", "photoLayerId", "backgroundPixelSha256",
++			"adminDescriptionSha256", "bootstrapContractSha256"}) ||
++	   !evidence.value(QStringLiteral("photoLayerId")).isDouble()) {
++		error = QStringLiteral("provision evidence is invalid");
++		return false;
++	}
++	out.sessionAlias = evidence.value(QStringLiteral("sessionAlias")).toString();
++	const double photoLayerId = evidence.value(QStringLiteral("photoLayerId")).toDouble();
++	out.photoLayerId = int(photoLayerId);
++	out.adminDescriptionSha256 = evidence.value(QStringLiteral("adminDescriptionSha256")).toString();
++	out.bootstrapContractSha256 = evidence.value(QStringLiteral("bootstrapContractSha256")).toString();
++	if(!isSessionAlias(out.sessionAlias) || !isLayerId(photoLayerId) ||
++	   out.photoLayerId != PHOTO_LAYER_ID ||
++	   evidence.value(QStringLiteral("backgroundPixelSha256")).toString() !=
++		   out.backgroundPixelSha256 || !isSha256(out.adminDescriptionSha256) ||
++	   !isSha256(out.bootstrapContractSha256)) {
++		error = QStringLiteral("contribution provision evidence binding is invalid");
++		return false;
++	}
++
++	const QJsonObject recording = root.value(QStringLiteral("recording")).toObject();
++	if(!hasExactKeys(recording, {"byteLength", "sha256"}) ||
++	   recording.value(QStringLiteral("byteLength")).toDouble(-1.0) != byteSize ||
++	   recording.value(QStringLiteral("sha256")).toString() != out.recordingSha256) {
++		error = QStringLiteral("contribution recording binding is invalid");
++		return false;
++	}
++	return true;
++}
++
+ QByteArray canonicalExportLineMappings(
+ 	const QVector<ExportLineMapping> &lineMappings)
+ {
+@@ -516,6 +628,33 @@
+ 	return result;
+ }
+ 
++QByteArray canonicalExportContributionMappings(
++	const QVector<ExportContributionMapping> &contributionMappings)
++{
++	QByteArray result =
++		QByteArrayLiteral("TOPOMARE_DRAWPILE_CONTRIBUTION_MAPPINGS_V1\n");
++	auto append = [&result](const QByteArray &value) {
++		result.append(QByteArray::number(value.size()));
++		result.append(':');
++		result.append(value);
++	};
++	for(const ExportContributionMapping &mapping : contributionMappings) {
++		append(mapping.contributionId.toUtf8());
++		result.append('|');
++		append(mapping.lineId.toUtf8());
++		result.append('|');
++		append(mapping.actorUserId.toUtf8());
++		result.append('|');
++		append(mapping.recordingSha256.toUtf8());
++		result.append('|');
++		append(mapping.layerName.toUtf8());
++		result.append('|');
++		append(QByteArray::number(mapping.drawpileLayerId));
++		result.append('\n');
++	}
++	return result;
++}
++
+ QByteArray canonicalExportPayload(const ExportRequest &request)
+ {
+ 	QByteArray result =
+@@ -535,6 +674,7 @@
+ 			QString::number(MAXIMUM_EXPORT_RECORDING_BYTES),
+ 			QString::number(MAXIMUM_PIXELS),
+ 			QString::number(MAXIMUM_EXPORT_LINE_MAPPINGS),
++			QString::number(MAXIMUM_EXPORT_CONTRIBUTION_MAPPINGS),
+ 			request.exportJobId,
+ 			request.drawingExportBundleId,
+ 			request.idempotencyKey,
+@@ -543,6 +683,7 @@
+ 			request.sessionAlias,
+ 			request.exportNonce,
+ 			request.lineMappingSha256,
++			request.contributionMappingSha256,
+ 			QString::number(request.photoLayerId),
+ 			request.backgroundBlobSha256,
+ 			request.backgroundPixelSha256,
+@@ -555,6 +696,7 @@
+ 		append(value.toUtf8());
+ 	}
+ 	append(canonicalExportLineMappings(request.lineMappings));
++	append(canonicalExportContributionMappings(request.contributionMappings));
+ 	return result;
+ }
+ 
+@@ -650,13 +792,15 @@
+ 	if(!hasExactKeys(
+ 		   limits,
+ 		   {"maximumRecordingBytes", "maximumCanvasPixels",
+-			"maximumLineMappings"}) ||
++			"maximumLineMappings", "maximumContributionMappings"}) ||
+ 	   limits.value(QStringLiteral("maximumRecordingBytes")).toDouble(-1) !=
+ 		   double(MAXIMUM_EXPORT_RECORDING_BYTES) ||
+ 	   limits.value(QStringLiteral("maximumCanvasPixels")).toInt(-1) !=
+ 		   MAXIMUM_PIXELS ||
+ 	   limits.value(QStringLiteral("maximumLineMappings")).toInt(-1) !=
+-		   MAXIMUM_EXPORT_LINE_MAPPINGS) {
++		   MAXIMUM_EXPORT_LINE_MAPPINGS ||
++	   limits.value(QStringLiteral("maximumContributionMappings")).toInt(-1) !=
++		   MAXIMUM_EXPORT_CONTRIBUTION_MAPPINGS) {
+ 		error = QStringLiteral("export limits are invalid");
+ 		return false;
+ 	}
+@@ -669,11 +813,13 @@
+ 			"drawingExportBundleId", "idempotencyKey", "payloadSha256",
+ 			"drawingDocumentId", "drawpileSessionUlid", "sessionAlias",
+ 			"exportNonce", "lineMappings", "lineMappingSha256",
++			"contributionMappings", "contributionMappingSha256",
+ 			"expectedPolicy"}) ||
+ 	   request.value(QStringLiteral("schemaVersion")).toInt(-1) != 1 ||
+ 	   request.value(QStringLiteral("commandTopic")).toString() !=
+ 		   commandTopic ||
+-	   !request.value(QStringLiteral("lineMappings")).isArray()) {
++	   !request.value(QStringLiteral("lineMappings")).isArray() ||
++	   !request.value(QStringLiteral("contributionMappings")).isArray()) {
+ 		error = QStringLiteral("export request is invalid");
+ 		return false;
+ 	}
+@@ -695,6 +841,8 @@
+ 		request.value(QStringLiteral("exportNonce")).toString();
+ 	out.lineMappingSha256 =
+ 		request.value(QStringLiteral("lineMappingSha256")).toString();
++	out.contributionMappingSha256 =
++		request.value(QStringLiteral("contributionMappingSha256")).toString();
+ 	const QString expectedNonce = sha256Hex(
+ 		QByteArrayLiteral("TOPOMARE_DRAWPILE_EXPORT_CUT_V1\n") +
+ 		out.exportJobId.toUtf8() + '\n' + out.drawingDocumentId.toUtf8() + '\n' +
+@@ -705,6 +853,7 @@
+ 	   !isSessionAlias(out.sessionAlias) || !isSha256(out.payloadSha256) ||
+ 	   !isSha256(out.exportNonce) || out.exportNonce != expectedNonce ||
+ 	   !isSha256(out.lineMappingSha256) ||
++	   !isSha256(out.contributionMappingSha256) ||
+ 	   out.idempotencyKey !=
+ 		   QStringLiteral("drawpile-export:") + out.exportJobId) {
+ 		error = QStringLiteral("export identity binding is invalid");
+@@ -807,6 +956,68 @@
+ 		error = QStringLiteral("export line mapping digest is invalid");
+ 		return false;
+ 	}
++
++	const QJsonArray contributions =
++		request.value(QStringLiteral("contributionMappings")).toArray();
++	if(contributions.size() > MAXIMUM_EXPORT_CONTRIBUTION_MAPPINGS) {
++		error = QStringLiteral("export contribution mapping limit exceeded");
++		return false;
++	}
++	QSet<QString> contributionIds;
++	int previousContributionLayerId = 0;
++	out.contributionMappings.clear();
++	for(const QJsonValue &value : contributions) {
++		const QJsonObject mapping = value.toObject();
++		if(!value.isObject() ||
++		   !hasExactKeys(
++			   mapping,
++			   {"contributionId", "lineId", "actorUserId", "recordingSha256",
++				"layerName", "drawpileLayerId"}) ||
++		   !mapping.value(QStringLiteral("drawpileLayerId")).isDouble()) {
++			error = QStringLiteral("export contribution mapping is invalid");
++			return false;
++		}
++		ExportContributionMapping parsed;
++		parsed.contributionId =
++			mapping.value(QStringLiteral("contributionId")).toString();
++		parsed.lineId = mapping.value(QStringLiteral("lineId")).toString();
++		parsed.actorUserId =
++			mapping.value(QStringLiteral("actorUserId")).toString();
++		parsed.recordingSha256 =
++			mapping.value(QStringLiteral("recordingSha256")).toString();
++		parsed.layerName = mapping.value(QStringLiteral("layerName")).toString();
++		const double layerId =
++			mapping.value(QStringLiteral("drawpileLayerId")).toDouble();
++		parsed.drawpileLayerId = int(layerId);
++		QString stableCode;
++		for(const ExportLineMapping &line : out.lineMappings) {
++			if(line.lineId == parsed.lineId) {
++				stableCode = line.stableCode;
++				break;
++			}
++		}
++		const QString expectedTitle = QStringLiteral("%1 contribution %2 %3")
++			.arg(stableCode, parsed.actorUserId, parsed.contributionId.left(8));
++		if(!isUuid(parsed.contributionId) || !isUuid(parsed.lineId) ||
++		   !isUuid(parsed.actorUserId) || !isSha256(parsed.recordingSha256) ||
++		   stableCode.isEmpty() || parsed.layerName != expectedTitle ||
++		   !isLayerId(layerId) || parsed.drawpileLayerId == PHOTO_LAYER_ID ||
++		   parsed.drawpileLayerId <= previousContributionLayerId ||
++		   contributionIds.contains(parsed.contributionId) ||
++		   drawpileLayerIds.contains(parsed.drawpileLayerId)) {
++			error = QStringLiteral("export contribution mapping binding is invalid");
++			return false;
++		}
++		previousContributionLayerId = parsed.drawpileLayerId;
++		contributionIds.insert(parsed.contributionId);
++		drawpileLayerIds.insert(parsed.drawpileLayerId);
++		out.contributionMappings.append(parsed);
++	}
++	if(sha256Hex(canonicalExportContributionMappings(out.contributionMappings)) !=
++	   out.contributionMappingSha256) {
++		error = QStringLiteral("export contribution mapping digest is invalid");
++		return false;
++	}
+ 	if(sha256Hex(canonicalExportPayload(out)) != out.payloadSha256) {
+ 		error = QStringLiteral("export payload digest is invalid");
+ 		return false;
+diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/request.h /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/request.h
+--- a/src/topomare-command-agent-native/request.h	2026-08-27 11:05:49.123823867 +0100
++++ b/src/topomare-command-agent-native/request.h	2026-08-27 12:03:11.923829702 +0100
+@@ -53,6 +53,30 @@
+ 	QString bootstrapContractSha256;
+ };
+ 
++struct ContributionRequest final {
++	QUrl serverUrl;
++	QString accountUsername;
++	QString idempotencyKey;
++	QString payloadSha256;
++	QString contributionId;
++	QString drawingDocumentId;
++	QString drawpileSessionUlid;
++	QString lineId;
++	QString semanticLayerId;
++	QString stableCode;
++	QString actorUserId;
++	quint32 baseResetStartId;
++	quint32 baseHistoryPosition;
++	QString backgroundPixelSha256;
++	QString recordingSha256;
++	qsizetype recordingByteSize;
++	QString layerName;
++	QString sessionAlias;
++	int photoLayerId;
++	QString adminDescriptionSha256;
++	QString bootstrapContractSha256;
++};
++
+ struct ExportLineMapping final {
+ 	QString lineId;
+ 	QString semanticLayerId;
+@@ -61,6 +85,15 @@
+ 	int drawpileLayerId;
+ };
+ 
++struct ExportContributionMapping final {
++	QString contributionId;
++	QString lineId;
++	QString actorUserId;
++	QString recordingSha256;
++	QString layerName;
++	int drawpileLayerId;
++};
++
+ struct ExportRequest final {
+ 	QUrl serverUrl;
+ 	QString accountUsername;
+@@ -76,18 +109,22 @@
+ 	QString sessionAlias;
+ 	QString exportNonce;
+ 	QString lineMappingSha256;
++	QString contributionMappingSha256;
+ 	int photoLayerId;
+ 	QString backgroundBlobSha256;
+ 	QString backgroundPixelSha256;
+ 	QString adminDescriptionSha256;
+ 	QString bootstrapContractSha256;
+ 	QVector<ExportLineMapping> lineMappings;
++	QVector<ExportContributionMapping> contributionMappings;
+ };
+ 
+ bool parseProvisionRequest(
+ 	const QByteArray &input, ProvisionRequest &out, QString &error);
+ bool parseRouteLayerRequest(
+ 	const QByteArray &input, RouteLayerRequest &out, QString &error);
++bool parseContributionRequest(
++	const QByteArray &input, ContributionRequest &out, QString &error);
+ bool parseExportRequest(
+ 	const QByteArray &input, ExportRequest &out, QString &error);
+ bool parseExportFreezeRequest(
+@@ -106,6 +143,8 @@
+ 	int width, int height, const QByteArray &rgbaBytes);
+ QByteArray canonicalExportLineMappings(
+ 	const QVector<ExportLineMapping> &lineMappings);
++QByteArray canonicalExportContributionMappings(
++	const QVector<ExportContributionMapping> &contributionMappings);
+ QByteArray canonicalExportPayload(const ExportRequest &request);
+ QString exportServerPolicyBindingSha256(
+ 	const ExportRequest &request, const QString &historyIndex);
+diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/tests/request.cpp /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/tests/request.cpp
+--- a/src/topomare-command-agent-native/tests/request.cpp	2026-08-27 11:05:49.123911909 +0100
++++ b/src/topomare-command-agent-native/tests/request.cpp	2026-08-27 12:11:43.617792943 +0100
+@@ -21,8 +21,10 @@
+ 	"0dd96c1b40c82a23ce6afbf0a180460c257839e84efd068de6015552bba6b004";
+ constexpr auto LINE_MAPPING_SHA256 =
+ 	"473eae26be6224676de872d25fa90b1b15c057261d8c00254c6ef52f495038dd";
++constexpr auto CONTRIBUTION_MAPPING_SHA256 =
++	"c2050e8fb64f6e006d3dcd86c83f0fde810e2c17c9c1cbfe1790f4c4a417aeb3";
+ constexpr auto PAYLOAD_SHA256 =
+-	"e4a1dfd92cf9ff28efe88d6e1ed93e7fa681461ed9356b91dc004f9a68cbb4cf";
++	"e1649bcde4f6c39e61763f1ee9a9ac40e71ebd24ebb3c8cfd98b7c37a25f8cfe";
+ 
+ QByteArray exportEnvelope()
+ {
+@@ -77,12 +79,63 @@
+ 			{QStringLiteral("lineMappings"), lineMappings},
+ 			{QStringLiteral("lineMappingSha256"),
+ 			 QString::fromLatin1(LINE_MAPPING_SHA256)},
++			{QStringLiteral("contributionMappings"), QJsonArray{}},
++			{QStringLiteral("contributionMappingSha256"),
++			 QString::fromLatin1(CONTRIBUTION_MAPPING_SHA256)},
+ 			{QStringLiteral("expectedPolicy"), expectedPolicy},
+ 		}},
+ 		{QStringLiteral("limits"), QJsonObject{
+ 			{QStringLiteral("maximumRecordingBytes"), 536870912},
+ 			{QStringLiteral("maximumCanvasPixels"), 20000000},
+ 			{QStringLiteral("maximumLineMappings"), 256},
++			{QStringLiteral("maximumContributionMappings"), 4096},
++		}},
++	}}.toJson(QJsonDocument::Compact);
++}
++
++QByteArray contributionEnvelope()
++{
++	const QString contributionId =
++		QStringLiteral("018fd3dd-7f55-7c33-b2c7-66c6f7f14d40");
++	const QString actorId =
++		QStringLiteral("018fd3dd-7f55-7c33-b2c7-66c6f7f14d41");
++	return QJsonDocument{QJsonObject{
++		{QStringLiteral("schemaVersion"), 1},
++		{QStringLiteral("operation"), QStringLiteral("contribution-replay")},
++		{QStringLiteral("server"), QJsonObject{
++			{QStringLiteral("url"), QStringLiteral("drawpile://drawpile-srv:27750")},
++			{QStringLiteral("accountUsername"), QStringLiteral("topomare-agent")},
++		}},
++		{QStringLiteral("request"), QJsonObject{
++			{QStringLiteral("schemaVersion"), 1},
++			{QStringLiteral("commandTopic"), QStringLiteral("drawpile.topo_contribution.replay")},
++			{QStringLiteral("idempotencyKey"), QStringLiteral("drawpile-contribution:") + contributionId},
++			{QStringLiteral("payloadSha256"), QString(64, QLatin1Char('a'))},
++			{QStringLiteral("contributionId"), contributionId},
++			{QStringLiteral("drawingDocumentId"), QString::fromLatin1(DOCUMENT_ID)},
++			{QStringLiteral("drawpileSessionUlid"), QString::fromLatin1(SESSION_ID)},
++			{QStringLiteral("lineId"), QStringLiteral("018fd3dd-7f55-7c33-b2c7-66c6f7f14d23")},
++			{QStringLiteral("semanticLayerId"), QStringLiteral("018fd3dd-7f55-7c33-b2c7-66c6f7f14d24")},
++			{QStringLiteral("stableCode"), QStringLiteral("R000001")},
++			{QStringLiteral("actorUserId"), actorId},
++			{QStringLiteral("baseResetStartId"), 7},
++			{QStringLiteral("baseHistoryPosition"), 12},
++			{QStringLiteral("backgroundPixelSha256"), QString(64, QLatin1Char('b'))},
++			{QStringLiteral("recordingSha256"), QString(64, QLatin1Char('c'))},
++			{QStringLiteral("recordingByteSize"), 2048},
++			{QStringLiteral("layerName"), QStringLiteral("R000001 contribution %1 %2").arg(actorId, contributionId.left(8))},
++			{QStringLiteral("replayPolicy"), QStringLiteral("ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1")},
++		}},
++		{QStringLiteral("provisionEvidence"), QJsonObject{
++			{QStringLiteral("sessionAlias"), QStringLiteral("topo-0000000000000000001")},
++			{QStringLiteral("photoLayerId"), 1},
++			{QStringLiteral("backgroundPixelSha256"), QString(64, QLatin1Char('b'))},
++			{QStringLiteral("adminDescriptionSha256"), QString(64, QLatin1Char('d'))},
++			{QStringLiteral("bootstrapContractSha256"), QString(64, QLatin1Char('e'))},
++		}},
++		{QStringLiteral("recording"), QJsonObject{
++			{QStringLiteral("byteLength"), 2048},
++			{QStringLiteral("sha256"), QString(64, QLatin1Char('c'))},
+ 		}},
+ 	}}.toJson(QJsonDocument::Compact);
+ }
+@@ -92,6 +145,29 @@
+ class TestTopomareCommandAgentRequest final : public QObject {
+ 	Q_OBJECT
+ private slots:
++	void contributionEnvelopeIsStrictlyBound()
++	{
++		topomare::ContributionRequest request;
++		QString error;
++		QVERIFY2(
++			topomare::parseContributionRequest(
++				contributionEnvelope(), request, error),
++			qUtf8Printable(error));
++		QCOMPARE(request.baseResetStartId, quint32(7));
++		QCOMPARE(request.baseHistoryPosition, quint32(12));
++		QCOMPARE(request.recordingByteSize, qsizetype(2048));
++
++		QJsonObject root = QJsonDocument::fromJson(contributionEnvelope()).object();
++		QJsonObject recording = root.value(QStringLiteral("recording")).toObject();
++		recording.insert(QStringLiteral("byteLength"), 2049);
++		root.insert(QStringLiteral("recording"), recording);
++		error.clear();
++		QVERIFY(!topomare::parseContributionRequest(
++			QJsonDocument{root}.toJson(QJsonDocument::Compact), request, error));
++		QCOMPARE(
++			error, QStringLiteral("contribution recording binding is invalid"));
++	}
++
+ 	void exportPayloadKnownAnswerIsExact()
+ 	{
+ 		topomare::ExportRequest request;
+@@ -171,7 +247,7 @@
+ 				request,
+ 				QStringLiteral("7:123:01j5a7b8c9d0e1f2g3h4jkmnpq")),
+ 			QStringLiteral(
+-				"669cfb28b438f8de5db5d1cc739bbc9a8c992b19a340b6ae62b435c91cf8994d"));
++				"02d5e0d895512537f187e34aa143136468f4b679c0665882c3a257262c420262"));
+ 	}
+ 
+ 	void outputDescriptorPreflightDoesNotTruncateOnLateRejection()

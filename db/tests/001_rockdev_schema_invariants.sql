@@ -6,13 +6,83 @@ DO $rockdev_schema_invariants$
 DECLARE
   cross_schema_foreign_keys text;
   membership_user_attnum smallint;
+  detector_table_name text;
 BEGIN
   IF to_regnamespace('rockdev') IS NULL
      OR to_regclass('rockdev.development_sites') IS NULL
      OR to_regclass('rockdev.boulders') IS NULL
      OR to_regclass('rockdev.protected_photos') IS NULL
+     OR to_regclass('rockdev.drawpile_export_source_publications') IS NULL
+     OR to_regclass('rockdev.drawing_export_job_lines') IS NULL
+     OR to_regclass('rockdev.drawpile_export_worker_claims') IS NULL
+     OR to_regclass('rockdev.drawpile_export_events') IS NULL
+     OR to_regclass('rockdev.mergin_browser_session_handoffs') IS NULL
+     OR to_regclass('rockdev.field_assignments') IS NULL
+     OR to_regclass('rockdev.offline_sync_batches') IS NULL
+     OR to_regclass('rockdev.offline_sync_objects') IS NULL
+     OR to_regclass('rockdev.geospatial_source_releases') IS NULL
+     OR to_regclass('rockdev.detector_models') IS NULL
+     OR to_regclass('rockdev.detector_runs') IS NULL
+     OR to_regclass('rockdev.detector_activations') IS NULL
+     OR to_regclass('rockdev.detector_candidates') IS NULL
+     OR to_regclass('rockdev.detector_candidate_events') IS NULL
+     OR to_regclass('rockdev.topo_line_contributions') IS NULL
      OR to_regclass('rockdev.audit_events') IS NULL THEN
     RAISE EXCEPTION 'fresh Rockdev core schema is incomplete';
+  END IF;
+
+  FOREACH detector_table_name IN ARRAY ARRAY[
+    'geospatial_source_releases',
+    'detector_models',
+    'detector_runs',
+    'detector_activations',
+    'detector_candidates',
+    'detector_candidate_events'
+  ]
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_trigger
+      WHERE tgrelid = format('rockdev.%I', detector_table_name)::regclass
+        AND tgname = format('rockdev_%s_immutable', detector_table_name)
+        AND NOT tgisinternal
+    ) OR NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_trigger
+      WHERE tgrelid = format('rockdev.%I', detector_table_name)::regclass
+        AND tgname = format('rockdev_%s_reject_truncate', detector_table_name)
+        AND NOT tgisinternal
+    ) THEN
+      RAISE EXCEPTION 'detector retention guards are incomplete for %', detector_table_name;
+    END IF;
+  END LOOP;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_trigger
+    WHERE tgrelid = 'rockdev.offline_sync_batches'::regclass
+      AND tgname = 'rockdev_offline_sync_batch_protected'
+      AND NOT tgisinternal
+  ) OR NOT EXISTS (
+    SELECT 1 FROM pg_catalog.pg_trigger
+    WHERE tgrelid = 'rockdev.offline_sync_objects'::regclass
+      AND tgname = 'rockdev_offline_sync_object_immutable'
+      AND NOT tgisinternal
+  ) THEN
+    RAISE EXCEPTION 'offline field retention guards are incomplete';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_trigger
+    WHERE tgrelid = 'rockdev.mergin_browser_session_handoffs'::regclass
+      AND tgname = 'rockdev_mergin_browser_session_handoff_immutable'
+      AND NOT tgisinternal
+  ) OR NOT EXISTS (
+    SELECT 1
+    FROM pg_catalog.pg_trigger
+    WHERE tgrelid = 'rockdev.mergin_browser_session_handoffs'::regclass
+      AND tgname = 'rockdev_mergin_browser_session_handoff_reject_truncate'
+      AND NOT tgisinternal
+  ) THEN
+    RAISE EXCEPTION 'Mergin browser session handoff retention guards are incomplete';
   END IF;
 
   IF to_regnamespace('platform') IS NOT NULL
@@ -96,6 +166,65 @@ BEGIN
     RAISE EXCEPTION 'required eight-argument Mergin registration function is missing';
   END IF;
 
+  IF to_regprocedure('rockdev.request_drawpile_export(uuid,uuid)') IS NULL
+     OR to_regprocedure(
+       'rockdev.record_drawpile_export_freeze(uuid,text,text,text,bigint,text,text,bigint,bigint,bigint,timestamp with time zone)'
+     ) IS NULL
+     OR to_regprocedure(
+       'rockdev.claim_next_drawpile_export_verification(text,integer)'
+     ) IS NULL
+     OR to_regprocedure(
+       'rockdev.complete_drawpile_export_verification(uuid,jsonb,jsonb)'
+     ) IS NULL THEN
+    RAISE EXCEPTION 'Drawpile export lifecycle boundary is incomplete';
+  END IF;
+
+  IF EXISTS (
+    SELECT required.column_name
+    FROM pg_catalog.unnest(ARRAY[
+      'reserved_bundle_id', 'adapter_cut_contract_version',
+      'adapter_cut_export_nonce', 'adapter_cut_recording_file_name',
+      'adapter_cut_recording_byte_size', 'adapter_cut_recording_sha256',
+      'adapter_cut_policy_binding_sha256',
+      'adapter_cut_first_history_position', 'adapter_cut_sealed_at'
+    ]::text[]) AS required(column_name)
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_attribute AS attribute
+      WHERE attribute.attrelid = 'rockdev.drawing_export_jobs'::regclass
+        AND attribute.attname = required.column_name
+        AND attribute.attnum > 0
+        AND NOT attribute.attisdropped
+    )
+  ) THEN
+    RAISE EXCEPTION 'Drawpile sealed-cut evidence columns are incomplete';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_catalog.unnest(
+      pg_catalog.enum_range(NULL::rockdev.export_artifact_kind)
+    ) AS artifact_kind
+    WHERE artifact_kind::text = 'SIGNED_MANIFEST'
+  ) THEN
+    RAISE EXCEPTION 'signed Drawpile manifest is not an immutable export artifact';
+  END IF;
+
+  IF to_regprocedure(
+    'rockdev.prepare_drawpile_export_source_publication(uuid)'
+  ) IS NULL
+     OR to_regprocedure(
+       'rockdev.bind_drawpile_export_source_receipt(uuid,jsonb)'
+     ) IS NULL
+     OR position(
+       'drawpile_export_source_publications'
+       IN pg_catalog.pg_get_functiondef(
+         'rockdev.export_bundle_is_promotion_usable(uuid)'::regprocedure
+       )
+     ) = 0 THEN
+    RAISE EXCEPTION 'Drawpile source publication boundary is incomplete';
+  END IF;
+
   IF position(
     'current_user <> ''rockdev_operator'''
     IN pg_catalog.pg_get_functiondef(
@@ -163,8 +292,36 @@ BEGIN
     OR NOT pg_catalog.has_table_privilege(
       'rockdev_api', 'rockdev.development_sites', 'SELECT,INSERT,UPDATE'
     )
+    OR NOT pg_catalog.has_table_privilege(
+      'rockdev_api', 'rockdev.detector_runs', 'SELECT,INSERT'
+    )
+    OR NOT pg_catalog.has_table_privilege(
+      'rockdev_api', 'rockdev.detector_candidate_events', 'SELECT,INSERT'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_api', 'rockdev.detector_runs', 'UPDATE,DELETE,TRUNCATE'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_api', 'rockdev.detector_candidate_events', 'UPDATE,DELETE,TRUNCATE'
+    )
     OR NOT pg_catalog.has_function_privilege(
       'rockdev_api', 'rockdev.start_topo(uuid,uuid,text)', 'EXECUTE'
+    )
+    OR NOT pg_catalog.has_function_privilege(
+      'rockdev_api',
+      'rockdev.prepare_drawpile_export_source_publication(uuid)',
+      'EXECUTE'
+    )
+    OR NOT pg_catalog.has_function_privilege(
+      'rockdev_api',
+      'rockdev.bind_drawpile_export_source_receipt(uuid,jsonb)',
+      'EXECUTE'
+    )
+    OR NOT pg_catalog.has_function_privilege(
+      'rockdev_api', 'rockdev.request_drawpile_export(uuid,uuid)', 'EXECUTE'
+    )
+    OR NOT pg_catalog.has_function_privilege(
+      'rockdev_api', 'rockdev.drawpile_route_layer_name(text,text)', 'EXECUTE'
     )
   ) THEN
     RAISE EXCEPTION 'rockdev_api conditional grants are incomplete';
@@ -177,13 +334,113 @@ BEGIN
     OR NOT pg_catalog.has_table_privilege(
       'rockdev_mergin_worker', 'rockdev.intake_batches', 'SELECT,INSERT,UPDATE'
     )
+    OR NOT pg_catalog.has_column_privilege(
+      'rockdev_mergin_worker', 'rockdev.mergin_projects',
+      'last_reconciled_version', 'UPDATE'
+    )
+    OR NOT pg_catalog.has_column_privilege(
+      'rockdev_mergin_worker', 'rockdev.mergin_projects',
+      'last_changeset_sha256', 'UPDATE'
+    )
+    OR NOT pg_catalog.has_column_privilege(
+      'rockdev_mergin_worker', 'rockdev.mergin_projects',
+      'last_reconciled_at', 'UPDATE'
+    )
+    OR NOT pg_catalog.has_column_privilege(
+      'rockdev_mergin_worker', 'rockdev.mergin_projects',
+      'last_reconciled_batch_id', 'UPDATE'
+    )
     OR NOT pg_catalog.has_function_privilege(
       'rockdev_mergin_worker',
       'rockdev.enqueue_mergin_attachment_import(uuid,uuid,bigint)',
       'EXECUTE'
     )
+    OR NOT pg_catalog.has_function_privilege(
+      'rockdev_mergin_worker',
+      'rockdev.drawpile_route_layer_name(text,text)',
+      'EXECUTE'
+    )
   ) THEN
     RAISE EXCEPTION 'rockdev_mergin_worker conditional grants are incomplete';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'rockdev_drawpile_export_worker'
+  ) AND (
+    NOT pg_catalog.has_schema_privilege(
+      'rockdev_drawpile_export_worker', 'rockdev', 'USAGE'
+    )
+    OR NOT pg_catalog.has_function_privilege(
+      'rockdev_drawpile_export_worker',
+      'rockdev.claim_next_drawpile_export_freeze(text,integer)',
+      'EXECUTE'
+    )
+    OR NOT pg_catalog.has_function_privilege(
+      'rockdev_drawpile_export_worker',
+      'rockdev.complete_drawpile_export_verification(uuid,jsonb,jsonb)',
+      'EXECUTE'
+    )
+    OR NOT pg_catalog.has_function_privilege(
+      'rockdev_drawpile_export_worker',
+      'rockdev.drawpile_export_contribution_snapshot(uuid)',
+      'EXECUTE'
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_class AS relation
+      JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+      WHERE namespace.nspname = 'rockdev'
+        AND relation.relkind IN ('r', 'p')
+        AND pg_catalog.has_table_privilege(
+          'rockdev_drawpile_export_worker', relation.oid, 'INSERT,UPDATE,DELETE,TRUNCATE'
+        )
+    )
+  ) THEN
+    RAISE EXCEPTION 'rockdev_drawpile_export_worker grants exceed the function-only boundary';
+  END IF;
+
+  IF to_regclass('rockdev.drawing_export_job_contributions') IS NULL
+     OR to_regclass('rockdev.drawing_export_contribution_mappings') IS NULL
+     OR to_regprocedure(
+       'rockdev.drawpile_export_contribution_snapshot(uuid)'
+     ) IS NULL
+     OR NOT EXISTS (
+       SELECT 1 FROM pg_catalog.pg_trigger
+       WHERE tgrelid = 'rockdev.drawing_export_jobs'::regclass
+         AND tgname = 'rockdev_snapshot_drawpile_export_contributions'
+         AND tgenabled <> 'D'
+     )
+     OR NOT EXISTS (
+       SELECT 1 FROM pg_catalog.pg_trigger
+       WHERE tgrelid = 'rockdev.drawing_export_bundles'::regclass
+         AND tgname = 'rockdev_retain_drawpile_export_contribution_mappings'
+         AND tgenabled <> 'D'
+     ) THEN
+    RAISE EXCEPTION 'Drawpile contribution export attribution is incomplete';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'rockdev_recording_provider'
+  ) AND (
+    NOT pg_catalog.has_schema_privilege(
+      'rockdev_recording_provider', 'rockdev', 'USAGE'
+    )
+    OR NOT pg_catalog.has_table_privilege(
+      'rockdev_recording_provider', 'rockdev.recording_provider_objects', 'SELECT'
+    )
+    OR EXISTS (
+      SELECT 1
+      FROM pg_catalog.pg_class AS relation
+      JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+      WHERE namespace.nspname = 'rockdev'
+        AND relation.relkind IN ('r', 'p', 'v', 'm')
+        AND relation.relname <> 'recording_provider_objects'
+        AND pg_catalog.has_table_privilege(
+          'rockdev_recording_provider', relation.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE'
+        )
+    )
+  ) THEN
+    RAISE EXCEPTION 'rockdev_recording_provider grants exceed the recording view boundary';
   END IF;
 END;
 $rockdev_schema_invariants$;

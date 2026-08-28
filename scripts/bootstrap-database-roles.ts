@@ -13,6 +13,8 @@ const roles = [
   "rockdev_mergin_worker",
   "rockdev_mergin_attachment_worker",
   "rockdev_drawpile_worker",
+  "rockdev_drawpile_export_worker",
+  "rockdev_recording_provider",
 ] as const;
 const roleConnectionLimits: Readonly<Record<(typeof roles)[number], number>> = {
   rockdev_api: 16,
@@ -21,6 +23,8 @@ const roleConnectionLimits: Readonly<Record<(typeof roles)[number], number>> = {
   rockdev_mergin_worker: 4,
   rockdev_mergin_attachment_worker: 4,
   rockdev_drawpile_worker: 4,
+  rockdev_drawpile_export_worker: 4,
+  rockdev_recording_provider: 2,
 };
 
 async function readPrivate(path: string): Promise<string> {
@@ -72,12 +76,12 @@ try {
        END $role$`,
     );
     const statement = await client.query<{ sql: string }>(
-      "SELECT format('ALTER ROLE %I LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT %s VALID UNTIL %L PASSWORD %L', $1, $2, 'infinity', $3) AS sql",
+      "SELECT format('ALTER ROLE %I LOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT %s VALID UNTIL %L PASSWORD %L', $1::text, $2::integer, 'infinity', $3::text) AS sql",
       [role, roleConnectionLimits[role], password],
     );
     await client.query(statement.rows[0]!.sql);
     const reset = await client.query<{ sql: string }>(
-      "SELECT format('ALTER ROLE %I RESET ALL', $1) AS sql",
+      "SELECT format('ALTER ROLE %I RESET ALL', $1::text) AS sql",
       [role],
     );
     await client.query(reset.rows[0]!.sql);

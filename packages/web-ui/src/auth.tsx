@@ -35,18 +35,35 @@ export async function apiRequest(path: string, init: RequestInit = {}): Promise<
   return fetch(`/api${path}`, { ...init, headers, credentials: "same-origin" });
 }
 
-function loginUrl(): string {
-  const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
-  return `/api/v1/auth/login?returnTo=${encodeURIComponent(returnTo)}`;
+async function platformRequest(path: string, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (init.method && !["GET", "HEAD", "OPTIONS"].includes(init.method.toUpperCase())) {
+    const csrf = csrfToken();
+    if (csrf) {
+      headers.set("x-topomare-csrf", csrf);
+    }
+  }
+  return fetch(`/platform-api${path}`, { ...init, headers, credentials: "same-origin" });
 }
 
-export function AuthGate({ children }: { children: (session: BrowserSession) => ReactNode }) {
+function loginUrl(): string {
+  const returnTo = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  return `/platform-api/v1/auth/login?returnTo=${encodeURIComponent(returnTo)}`;
+}
+
+export function AuthGate({
+  children,
+  offlineFallback,
+}: {
+  children: (session: BrowserSession) => ReactNode;
+  offlineFallback?: ReactNode;
+}) {
   const [state, setState] = useState<SessionState>({ kind: "LOADING" });
 
   const load = useCallback(async () => {
     setState({ kind: "LOADING" });
     try {
-      const response = await apiRequest("/v1/auth/session");
+      const response = await platformRequest("/v1/auth/session");
       if (response.status === 401) {
         setState({ kind: "ANONYMOUS" });
         return;
@@ -80,7 +97,8 @@ export function AuthGate({ children }: { children: (session: BrowserSession) => 
     );
   }
   if (state.kind === "ERROR") {
-    return <Alert type="error" showIcon message="Could not check your session" description={state.message} />;
+    return offlineFallback ??
+      <Alert type="error" showIcon message="Could not check your session" description={state.message} />;
   }
   return <>{children(state.session)}</>;
 }
@@ -90,7 +108,7 @@ export function SignOutButton() {
   const logout = async () => {
     setBusy(true);
     try {
-      const response = await apiRequest("/v1/auth/logout", { method: "POST" });
+      const response = await platformRequest("/v1/auth/logout", { method: "POST" });
       if (!response.ok && response.status !== 204) {
         throw new Error(`logout failed (${response.status})`);
       }

@@ -359,13 +359,85 @@ export type RockdevLineCreateResponse = z.infer<typeof RockdevLineCreateResponse
 export const RockdevDrawingExportRequestSchema = z.object({}).strict();
 export type RockdevDrawingExportRequest = z.infer<typeof RockdevDrawingExportRequestSchema>;
 
+export const RockdevDrawingExportStateSchema = z.enum([
+  "QUEUED",
+  "RUNNING",
+  "VERIFYING",
+  "SUCCEEDED",
+  "FAILED",
+  "CANCELLED",
+]);
+export type RockdevDrawingExportState = z.infer<typeof RockdevDrawingExportStateSchema>;
+
+export const RockdevDrawingExportPublicationStateSchema = z.enum([
+  "NOT_READY",
+  "PENDING",
+  "RECEIPTED",
+]);
+export type RockdevDrawingExportPublicationState = z.infer<
+  typeof RockdevDrawingExportPublicationStateSchema
+>;
+
+const RockdevDrawingExportJobStatusFields = {
+  exportJobId: UuidSchema,
+  drawingDocumentId: UuidSchema,
+  state: RockdevDrawingExportStateSchema,
+  publicationState: RockdevDrawingExportPublicationStateSchema,
+  requestedAt: IsoDateTimeSchema,
+  bundleId: UuidSchema.optional(),
+  pngArtifactId: UuidSchema.optional(),
+  failureCode: z.string().regex(/^[a-z0-9_]{1,80}$/u).optional(),
+};
+
+function validateDrawingExportJobStatus(
+  value: {
+    state: RockdevDrawingExportState;
+    publicationState: RockdevDrawingExportPublicationState;
+    bundleId?: string | undefined;
+    pngArtifactId?: string | undefined;
+    failureCode?: string | undefined;
+  },
+  context: z.RefinementCtx,
+): void {
+  if ((value.bundleId === undefined) !== (value.pngArtifactId === undefined)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["pngArtifactId"],
+      message: "bundle and PNG artifact identities must be present together",
+    });
+  }
+  if ((value.state === "FAILED") !== (value.failureCode !== undefined)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["failureCode"],
+      message: "only failed exports expose one sanitized failure code",
+    });
+  }
+  if (value.publicationState !== "NOT_READY" && value.pngArtifactId === undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["publicationState"],
+      message: "source publication requires a verified PNG artifact",
+    });
+  }
+}
+
+export const RockdevDrawingExportJobStatusSchema = z
+  .object(RockdevDrawingExportJobStatusFields)
+  .strict()
+  .superRefine(validateDrawingExportJobStatus);
+export type RockdevDrawingExportJobStatus = z.infer<
+  typeof RockdevDrawingExportJobStatusSchema
+>;
+
 export const RockdevDrawingExportResponseSchema = z
-  .object({
-    exportJobId: UuidSchema,
-    state: z.enum(["QUEUED", "RUNNING", "VERIFYING", "SUCCEEDED", "FAILED", "CANCELLED"]),
-  })
-  .strict();
+  .object({ ...RockdevDrawingExportJobStatusFields, replayed: z.boolean() })
+  .strict()
+  .superRefine(validateDrawingExportJobStatus);
 export type RockdevDrawingExportResponse = z.infer<typeof RockdevDrawingExportResponseSchema>;
+
+export const RockdevDrawingExportRequestResponseSchema = RockdevDrawingExportResponseSchema;
+export type RockdevDrawingExportRequestResponse = RockdevDrawingExportResponse;
 
 export const RockdevPromotionBlockerCodeSchema = z.enum([
   "SITE_BUSTED",
@@ -791,11 +863,33 @@ export const RockdevDrawingDocumentRecordSchema = z
     id: UuidSchema,
     state: z.enum(["PENDING_PROVISION", "ACTIVE", "ARCHIVED", "FAILED"]),
     drawpileSessionUlid: z.string().regex(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/u).optional(),
+    canRequestExport: z.boolean(),
+    latestExport: z
+      .object({
+        exportJobId: UuidSchema,
+        state: z.enum(["QUEUED", "RUNNING", "VERIFYING", "SUCCEEDED", "FAILED", "CANCELLED"]),
+        publicationState: z.enum(["NOT_READY", "PENDING", "RECEIPTED"]),
+        requestedAt: IsoDateTimeSchema,
+        failureCode: z.string().regex(/^[a-z0-9_]{1,80}$/u).optional(),
+      })
+      .strict()
+      .optional(),
     lines: z.array(RockdevTopoLineRecordSchema).max(1_000),
   })
   .strict();
 export type RockdevDrawingDocumentRecord = z.infer<
   typeof RockdevDrawingDocumentRecordSchema
+>;
+
+export const RockdevDrawpileIdentityProvisionResponseSchema = z
+  .object({
+    userId: UuidSchema,
+    alias: z.string().regex(/^[a-z0-9_-]{22}$/u),
+    replayed: z.boolean(),
+  })
+  .strict();
+export type RockdevDrawpileIdentityProvisionResponse = z.infer<
+  typeof RockdevDrawpileIdentityProvisionResponseSchema
 >;
 
 export const RockdevPhotoRecordSchema = z

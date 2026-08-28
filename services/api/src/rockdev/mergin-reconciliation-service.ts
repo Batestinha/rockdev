@@ -189,6 +189,9 @@ export class MerginReconciliationService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('rockdev:site-spatial-mutation', 0))",
+      );
       const lockedProject = await this.lockProject(client, projectId);
       this.assertFinalVersionBelongsToProject(finalVersion, lockedProject);
 
@@ -209,8 +212,15 @@ export class MerginReconciliationService {
         finalVersion.provenanceKind === MERGIN_NATIVE_EMPTY_V0_PROVENANCE;
       const actorUserId = nativeBaseline
         ? lockedProject.registrar_user_id
-        : await this.resolveMerginAuthor(client, lockedProject, finalVersion);
-      const permissions = nativeBaseline
+        : await this.resolveMerginAuthorOrRegistrarBootstrap(
+            client,
+            lockedProject,
+            finalVersion,
+          );
+      const registrarBootstrap =
+        actorUserId === lockedProject.registrar_user_id &&
+        this.isRegistrarProjectBootstrap(finalVersion);
+      const permissions = nativeBaseline || registrarBootstrap
         ? new Set<MutationPermissionKey>()
         : await this.resolveMutationPermissions(client, actorUserId, lockedProject.id);
       const classified = this.classifyChanges(finalVersion);
@@ -332,6 +342,23 @@ export class MerginReconciliationService {
       );
       await client.query(
         `
+          UPDATE rockdev.offline_sync_batches
+          SET stage = $3::rockdev.offline_sync_stage,
+              intake_batch_id = $4,
+              finalized_at = clock_timestamp()
+          WHERE project_id = $1
+            AND mergin_project_version = $2
+            AND stage IN ('MERGIN_COMMITTED', 'INTAKING')
+        `,
+        [
+          projectId,
+          finalVersion.projectVersion,
+          quarantinedCount === 0 ? "APPLIED" : "QUARANTINED",
+          batchId,
+        ],
+      );
+      await client.query(
+        `
           INSERT INTO rockdev.audit_events (
             actor_user_id, actor_service, action, target_type, target_id, detail
           ) VALUES (
@@ -344,6 +371,8 @@ export class MerginReconciliationService {
           RECONCILER_SERVICE_ID,
           nativeBaseline
             ? "rockdev.mergin.native_v0_baseline.reconciled"
+            : registrarBootstrap
+              ? "rockdev.mergin.registrar_v1_bootstrap.reconciled"
             : "rockdev.mergin.version.reconciled",
           `${projectId}:${finalVersion.projectVersion}`,
           JSON.stringify({
@@ -576,7 +605,7 @@ export class MerginReconciliationService {
     };
   }
 
-  private async resolveMerginAuthor(
+  private async resolveMerginAuthorOrRegistrarBootstrap(
     client: PoolClient,
     project: ProjectRow,
     finalVersion: MerginCeFinalVersion,
@@ -596,13 +625,41 @@ export class MerginReconciliationService {
       [project.id, finalVersion.merginAuthor],
     );
     const actor = result.rows[0];
-    if (!actor) {
-      throw new MerginReconciliationError(
-        "mergin_author_not_linked",
-        "Mergin version author has no active project-scoped Topomare account projection",
+    if (actor) return actor.user_id;
+
+    if (this.isRegistrarProjectBootstrap(finalVersion)) {
+      const baseline = await client.query<{ exists: boolean }>(
+        `
+          SELECT EXISTS (
+            SELECT 1
+            FROM rockdev.intake_batches AS batch
+            WHERE batch.project_id = $1
+              AND batch.project_version = 0
+              AND batch.provenance_kind = 'MERGIN_NATIVE_EMPTY_V0'
+              AND batch.outcome = 'APPLIED'
+              AND batch.actor_user_id = $2
+              AND batch.mergin_author = $3
+              AND batch.finalized_at IS NOT NULL
+          ) AS exists
+        `,
+        [project.id, project.registrar_user_id, finalVersion.merginAuthor],
       );
+      if (baseline.rows[0]?.exists === true) return project.registrar_user_id;
     }
-    return actor.user_id;
+
+    throw new MerginReconciliationError(
+      "mergin_author_not_linked",
+      "Mergin version author has no active project-scoped Topomare account projection",
+    );
+  }
+
+  private isRegistrarProjectBootstrap(finalVersion: MerginCeFinalVersion): boolean {
+    return (
+      finalVersion.provenanceKind === MERGIN_NATIVE_GPKG_V1_PROVENANCE &&
+      finalVersion.projectVersion === 1 &&
+      finalVersion.sourceChangeKind === "ADDED" &&
+      finalVersion.changes.length === 0
+    );
   }
 
   private classifyChanges(finalVersion: MerginCeFinalVersion): ClassifiedChanges {

@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "contract": "topomare.rockdev.geospatial-upstream-evidence.v1",
+  "retrievedAt": "2026-08-27T23:18:30.865Z",
+  "probes": [
+    {
+      "probeId": "dgt-lidar-availability",
+      "url": "https://www.dgterritorio.gov.pt/descarregamento-de-dados-lidar-de-portugal-continental",
+      "contentType": "text/html; charset=UTF-8",
+      "byteSize": 63235,
+      "sha256": "24a53b1bb7130ba7113431755eb96530ecd383c36416c5b6a72c472a2ba49a0a"
+    },
+    {
+      "probeId": "dgt-open-data-license",
+      "url": "https://www.dgterritorio.gov.pt/dados-abertos",
+      "contentType": "text/html; charset=UTF-8",
+      "byteSize": 211267,
+      "sha256": "1b3b5ef44cd77711591830df31df1123c1ac782e2a6a3faa8f7b2828b6b9e8bd"
+    },
+    {
+      "probeId": "dgt-lidar-metadata",
+      "url": "https://snig.dgterritorio.gov.pt/rndg/srv/por/csw?service=CSW&version=2.0.2&request=GetRecordById&id=077a8c94-8b46-4a8a-8796-0d7fc4662f0c&elementSetName=full&outputSchema=http%3A%2F%2Fwww.opengis.net%2Fcat%2Fcsw%2F2.0.2",
+      "contentType": "application/xml;charset=UTF-8",
+      "byteSize": 7495,
+      "sha256": "d4878c86529a165c598976bff3da0244b1c5ca495004641b218f23d194b90dec"
+    },
+    {
+      "probeId": "dgt-ortosat-collection",
+      "url": "https://ogcapi.dgterritorio.gov.pt/collections/ortos-rgb?f=json",
+      "contentType": "application/json",
+      "byteSize": 3278,
+      "sha256": "9541fda4551ccfa52d9117c8e618fd36b6e549c22f4da198f858b93d5c06b726"
+    },
+    {
+      "probeId": "dgt-ortosat2023-rgb-capabilities",
+      "url": "https://ortos.dgterritorio.gov.pt/wms/ortosat2023?service=WMS&request=GetCapabilities",
+      "contentType": "text/xml; charset=UTF-8",
+      "byteSize": 10541,
+      "sha256": "a0b28e047b427de7ea67c999f8f5c286e60acdb3ef3fd40f7541e8fbcf43de70"
+    },
+    {
+      "probeId": "dgt-ortosat2023-rgb-map",
+      "url": "https://ortos.dgterritorio.gov.pt/wms/ortosat2023?service=WMS&request=GetMap&version=1.1.1&layers=ortoSat2023-CorVerdadeira&styles=&format=image%2Fjpeg&transparent=false&srs=EPSG%3A3857&bbox=-1005000%2C4645000%2C-995000%2C4655000&width=256&height=256",
+      "contentType": "image/jpeg",
+      "byteSize": 17004,
+      "sha256": "83ec4a7221c45a1c80de7a91d8927d755e15f80e3006449ac412f8673c30ce52"
+    }
+  ]
+}

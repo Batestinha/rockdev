@@ -4,9 +4,12 @@ import {
   DrawpileDocumentProvisionOutboxPayloadSchema,
   DrawpileRouteLayerAgentRequestSchema,
   DrawpileRouteLayerOutboxPayloadSchema,
+  DrawpileTopoContributionAgentRequestSchema,
+  DrawpileTopoContributionOutboxPayloadSchema,
   Sha256Schema,
   UuidSchema,
   drawpileRouteLayerName,
+  drawpileContributionLayerName,
 } from "@topomare/rockdev-contracts";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -15,8 +18,10 @@ import {
   DrawpileCommandAgentRejectedError,
   DrawpileCommandAgentUnavailableError,
   ProtectedMediaReadAuthorizerUnavailableError,
+  RecordingReadAuthorizerUnavailableError,
   type DrawpileCommandAgent,
   type ProtectedMediaReadAuthorizer,
+  type RecordingReadAuthorizer,
 } from "./drawpile-command-agent.js";
 
 const FailureCodeSchema = z.enum([
@@ -28,13 +33,20 @@ const FailureCodeSchema = z.enum([
   "agent_rejected_session_contract_mismatch",
   "agent_rejected_layer_identity_conflict",
   "agent_rejected_document_unavailable",
+  "agent_rejected_session_reset_conflict",
+  "agent_rejected_recording_digest_mismatch",
+  "agent_rejected_recording_contract_mismatch",
+  "agent_rejected_contribution_identity_conflict",
+  "agent_rejected_durable_sync_unavailable",
   "media_gateway_unavailable",
+  "recording_provider_unavailable",
   "command_contract_invalid",
   "command_identity_mismatch",
   "drawing_unavailable",
   "unexpected_failure",
 ]);
 const MAXIMUM_READ_AUTHORIZATION_LIFETIME_MS = 300_000;
+const MAXIMUM_RECORDING_AUTHORIZATION_LIFETIME_MS = 120_000;
 export type DrawpileWorkerFailureCode = z.infer<typeof FailureCodeSchema>;
 
 const CompletionResultSchema = z
@@ -59,6 +71,7 @@ const ClaimedCommandSchema = z
     command_topic: z.enum([
       "drawpile.document.provision",
       "drawpile.route_layer.create",
+      "drawpile.topo_contribution.replay",
     ]),
     aggregate_id: UuidSchema,
     idempotency_key: DrawpileCommandIdempotencyKeySchema,
@@ -113,6 +126,33 @@ const RouteLayerContextSchema = z
   })
   .strict();
 
+const ContributionContextSchema = z.object({
+  contribution_id: UuidSchema,
+  contribution_state: z.enum(["RECEIVED", "LAYER_PENDING", "APPLIED", "REJECTED"]),
+  actor_user_id: UuidSchema,
+  base_session_ulid: z.string().regex(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/u),
+  base_reset_start_id: z.string().regex(/^(?:0|[1-9][0-9]{0,9})$/u),
+  base_history_position: z.string().regex(/^(?:0|[1-9][0-9]{0,9})$/u),
+  recording_sha256: Sha256Schema,
+  recording_byte_size: z.string().regex(/^[1-9][0-9]*$/u),
+  recording_mime_type: z.literal("application/x-drawpile-recording"),
+  recording_available: z.boolean(),
+  drawing_document_id: UuidSchema,
+  document_state: z.enum(["PENDING_PROVISION", "ACTIVE", "ARCHIVED", "FAILED"]),
+  export_freeze_state: z.enum(["EDITABLE", "FREEZING", "FROZEN"]),
+  drawpile_session_ulid: z.string().nullable(),
+  background_pixel_sha256: Sha256Schema,
+  contribution_background_pixel_sha256: Sha256Schema,
+  line_id: UuidSchema,
+  line_state: z.enum(["ACTIVE", "WITHDRAWN"]),
+  semantic_layer_id: UuidSchema,
+  stable_code: z.string().regex(/^R[0-9]{3,}$/u),
+  submission_archived: z.boolean(),
+  site_unavailable: z.boolean(),
+  photo_deleted: z.boolean(),
+  blob_purged: z.boolean(),
+}).strict();
+
 export interface DrawpileOutboxWorkerOptions {
   workerInstanceId: string;
   recoveryAfterSeconds: number;
@@ -152,6 +192,7 @@ export class DrawpileOutboxWorker {
     private readonly pool: Pool,
     private readonly agent: DrawpileCommandAgent,
     private readonly media: ProtectedMediaReadAuthorizer,
+    private readonly recordings: RecordingReadAuthorizer,
     options: DrawpileOutboxWorkerOptions,
   ) {
     this.#options = z
@@ -175,10 +216,11 @@ export class DrawpileOutboxWorker {
     if (!claimed) return { status: "IDLE" };
 
     try {
-      const completion =
-        claimed.command_topic === "drawpile.document.provision"
-          ? await this.provisionDocument(claimed)
-          : await this.createRouteLayer(claimed);
+      const completion = claimed.command_topic === "drawpile.document.provision"
+        ? await this.provisionDocument(claimed)
+        : claimed.command_topic === "drawpile.route_layer.create"
+          ? await this.createRouteLayer(claimed)
+          : await this.replayTopoContribution(claimed);
       if (completion.completion_outcome === "ORPHANED") {
         return {
           status: "FAILED",
@@ -231,7 +273,19 @@ export class DrawpileOutboxWorker {
         this.#options.retryMaxSeconds,
       ],
     );
-    const row = result.rows[0];
+    const contributionResult = result.rows[0] === undefined
+      ? await this.pool.query(
+        `SELECT * FROM rockdev.claim_next_drawpile_contribution_command($1, $2, $3, $4, $5)`,
+        [
+          this.#options.workerInstanceId,
+          this.#options.recoveryAfterSeconds,
+          this.#options.maxAttempts,
+          this.#options.retryBaseSeconds,
+          this.#options.retryMaxSeconds,
+        ],
+      )
+      : undefined;
+    const row = result.rows[0] ?? contributionResult?.rows[0];
     return row === undefined ? undefined : ClaimedCommandSchema.parse(row);
   }
 
@@ -466,11 +520,155 @@ export class DrawpileOutboxWorker {
     return CompletionResultSchema.parse(completion.rows[0]);
   }
 
+  private async replayTopoContribution(claimed: ClaimedCommand): Promise<CompletionResult> {
+    const payload = DrawpileTopoContributionOutboxPayloadSchema.parse(claimed.payload);
+    if (
+      payload.contributionId !== claimed.aggregate_id ||
+      payload.idempotencyKey !== claimed.idempotency_key ||
+      payload.idempotencyKey !== `drawpile-contribution:${payload.contributionId}`
+    ) {
+      throw new DrawpileWorkerPreconditionError("command_identity_mismatch");
+    }
+    const result = await this.pool.query(`
+      SELECT contribution.id AS contribution_id,
+             contribution.state::text AS contribution_state,
+             contribution.actor_user_id,
+             contribution.base_session_ulid,
+             contribution.base_reset_start_id::text,
+             contribution.base_history_position::text,
+             contribution.recording_sha256,
+             contribution.background_pixel_sha256 AS contribution_background_pixel_sha256,
+             object.byte_size::text AS recording_byte_size,
+             object.mime_type AS recording_mime_type,
+             object.bytes IS NOT NULL AS recording_available,
+             document.id AS drawing_document_id,
+             document.state::text AS document_state,
+             document.export_freeze_state::text AS export_freeze_state,
+             document.drawpile_session_ulid,
+             document.background_pixel_sha256,
+             line.id AS line_id,
+             line.state::text AS line_state,
+             line.semantic_layer_id,
+             line.stable_code,
+             submission.archived_at IS NOT NULL AS submission_archived,
+             (site.current_state = 'BUSTED' OR site.archived_at IS NOT NULL
+               OR boulder.archived_at IS NOT NULL) AS site_unavailable,
+             photo.deleted_at IS NOT NULL AS photo_deleted,
+             blob.purged_at IS NOT NULL AS blob_purged
+      FROM rockdev.topo_line_contributions AS contribution
+      JOIN rockdev.offline_sync_objects AS object
+        ON object.batch_id = contribution.offline_batch_id
+       AND object.object_id = contribution.recording_object_id
+      JOIN rockdev.topo_lines AS line ON line.id = contribution.line_id
+      JOIN rockdev.drawing_documents AS document ON document.id = line.drawing_document_id
+      JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
+      JOIN rockdev.media_blobs AS blob ON blob.id = document.background_blob_id
+      JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
+      JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+      JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
+      WHERE contribution.id = $1 AND line.id = $2 AND document.id = $3
+    `, [payload.contributionId, payload.lineId, payload.drawingDocumentId]);
+    if (result.rowCount !== 1) {
+      throw new DrawpileWorkerPreconditionError("drawing_unavailable");
+    }
+    const context = ContributionContextSchema.parse(result.rows[0]);
+    if (
+      context.contribution_state !== "LAYER_PENDING" ||
+      context.document_state !== "ACTIVE" ||
+      context.export_freeze_state !== "EDITABLE" ||
+      context.drawpile_session_ulid === null ||
+      context.line_state !== "ACTIVE" ||
+      !context.recording_available ||
+      context.submission_archived || context.site_unavailable ||
+      context.photo_deleted || context.blob_purged
+    ) {
+      throw new DrawpileWorkerPreconditionError("drawing_unavailable");
+    }
+    if (
+      context.contribution_id !== payload.contributionId ||
+      context.drawing_document_id !== payload.drawingDocumentId ||
+      context.line_id !== payload.lineId ||
+      context.drawpile_session_ulid !== context.base_session_ulid ||
+      context.contribution_background_pixel_sha256 !== context.background_pixel_sha256 ||
+      Number(context.recording_byte_size) > 33_554_432
+    ) {
+      throw new DrawpileWorkerPreconditionError("command_identity_mismatch");
+    }
+    const recordingByteSize = Number(context.recording_byte_size);
+    const authorization = await this.recordings.authorizeRead({
+      contributionId: context.contribution_id,
+      sha256: context.recording_sha256,
+      byteSize: recordingByteSize,
+    });
+    const lifetime = Date.parse(authorization.expiresAt) - Date.now();
+    if (lifetime < this.#options.minimumReadAuthorizationLifetimeMs ||
+        lifetime > MAXIMUM_RECORDING_AUTHORIZATION_LIFETIME_MS) {
+      throw new RecordingReadAuthorizerUnavailableError();
+    }
+    const layerName = drawpileContributionLayerName(
+      context.stable_code,
+      context.actor_user_id,
+      context.contribution_id,
+    );
+    const request = DrawpileTopoContributionAgentRequestSchema.parse({
+      schemaVersion: 1,
+      commandTopic: claimed.command_topic,
+      idempotencyKey: claimed.idempotency_key,
+      payloadSha256: claimed.payload_sha256,
+      contributionId: context.contribution_id,
+      drawingDocumentId: context.drawing_document_id,
+      drawpileSessionUlid: context.drawpile_session_ulid,
+      lineId: context.line_id,
+      semanticLayerId: context.semantic_layer_id,
+      stableCode: context.stable_code,
+      actorUserId: context.actor_user_id,
+      baseResetStartId: Number(context.base_reset_start_id),
+      baseHistoryPosition: Number(context.base_history_position),
+      backgroundPixelSha256: context.background_pixel_sha256,
+      recordingSha256: context.recording_sha256,
+      recordingByteSize,
+      layerName,
+      replayPolicy: "ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1",
+      recordingReadAuthorization: authorization,
+    });
+    const response = await this.agent.replayTopoContribution(request);
+    const completion = await this.pool.query(`
+      SELECT completion_outcome::text, failure_code::text
+      FROM rockdev.complete_drawpile_topo_contribution(
+        $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb
+      )
+    `, [claimed.outbox_id, claimed.idempotency_key, claimed.payload_sha256,
+      claimed.attempt, this.#options.workerInstanceId, claimed.claim_token,
+      payload.contributionId, response.drawpileLayerId, response]);
+    return CompletionResultSchema.parse(completion.rows[0]);
+  }
+
   private async fail(
     claimed: ClaimedCommand,
     failureCode: DrawpileWorkerFailureCode,
     retryable: boolean,
   ): Promise<boolean> {
+    if (claimed.command_topic === "drawpile.topo_contribution.replay") {
+      const result = await this.pool.query<{ recorded: boolean }>(
+        `
+          SELECT rockdev.fail_drawpile_contribution_command(
+            $1, $2, $3, $4, $5, $6,
+            $7::rockdev.drawpile_command_failure_code, $8
+          ) AS recorded
+        `,
+        [
+          claimed.outbox_id,
+          claimed.idempotency_key,
+          claimed.payload_sha256,
+          claimed.attempt,
+          this.#options.workerInstanceId,
+          claimed.claim_token,
+          failureCode,
+          retryable,
+        ],
+      );
+      return result.rows[0]?.recorded === true;
+    }
     const result = await this.pool.query<{ recorded: boolean }>(
       `
         SELECT rockdev.fail_drawpile_command(
@@ -514,6 +712,9 @@ function classifyFailure(error: unknown): {
   }
   if (error instanceof ProtectedMediaReadAuthorizerUnavailableError) {
     return { code: "media_gateway_unavailable", retryable: true };
+  }
+  if (error instanceof RecordingReadAuthorizerUnavailableError) {
+    return { code: "recording_provider_unavailable", retryable: true };
   }
   if (error instanceof z.ZodError) {
     return { code: "command_contract_invalid", retryable: false };

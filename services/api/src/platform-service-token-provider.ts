@@ -54,7 +54,6 @@ async function boundedJson(response: Response): Promise<unknown> {
 
 export interface PlatformServiceTokenProviderOptions {
   issuer: string;
-  tokenEndpoint: string;
   clientId: string;
   readClientSecret: () => Promise<string>;
   timeoutMs?: number;
@@ -72,12 +71,15 @@ export class PlatformClientCredentialsTokenProvider {
   readonly #maximumCacheMs: number;
   readonly #fetch: typeof fetch;
   readonly #now: () => Date;
-  #cached?: { token: string; refreshAt: number };
-  #inflight?: Promise<string>;
+  #cached: { token: string; refreshAt: number } | undefined;
+  #inflight: Promise<string> | undefined;
 
   constructor(options: PlatformServiceTokenProviderOptions) {
     this.#issuer = exactSecureUrl(options.issuer, "Platform OIDC issuer");
-    this.#tokenEndpoint = exactSecureUrl(options.tokenEndpoint, "Platform OIDC token endpoint");
+    this.#tokenEndpoint = exactSecureUrl(
+      `${this.#issuer}/protocol/openid-connect/token`,
+      "derived Platform OIDC token endpoint",
+    );
     this.#clientId = ClientIdSchema.parse(options.clientId);
     this.#readClientSecret = options.readClientSecret;
     this.#timeoutMs = options.timeoutMs ?? 5_000;

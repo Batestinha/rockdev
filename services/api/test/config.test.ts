@@ -1,0 +1,172 @@
+import { generateKeyPairSync } from "node:crypto";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { loadConfig, validateProductionDatabaseUrl } from "../src/config.js";
+
+const temporaryRoots: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(temporaryRoots.splice(0).map((path) => rm(path, { recursive: true })));
+});
+
+describe("Rockdev API startup configuration", () => {
+  it("loads the Mergin browser credential only with the complete bounded bridge configuration", async () => {
+    const fixture = await createFixture();
+    const credentialPath = join(fixture.root, "mergin-browser-credential");
+    const credential = {
+      login: "tm-05dfbe71f76849fab77aacfa39d8e420",
+      password: "projected-password-with-at-least-32-characters",
+    };
+    await writeFile(credentialPath, JSON.stringify(credential), { mode: 0o600 });
+    const environment = {
+      ...fixture.environment,
+      ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE: credentialPath,
+      ROCKDEV_MERGIN_BROWSER_SESSION_INTERNAL_ORIGIN: "http://mergin-server:5000",
+      ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN: "https://rockdevmap.topomare.de",
+      ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID: "rockdev-field",
+      ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH: "topomare/rockdev",
+    };
+    await expect(loadConfig(environment)).resolves.toMatchObject({
+      merginBrowserSession: {
+        credential,
+        internalOrigin: "http://mergin-server:5000",
+        publicOrigin: "https://rockdevmap.topomare.de",
+        projectId: "rockdev-field",
+        projectPath: "topomare/rockdev",
+        handoffTtlMs: 60_000,
+        timeoutMs: 5_000,
+      },
+    });
+    await expect(loadConfig({
+      ...fixture.environment,
+      ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE: credentialPath,
+    })).rejects.toThrow(/configured together/u);
+  });
+
+  it("accepts one canonical multiline Ed25519 PKCS#8 signing key only", async () => {
+    const fixture = await createFixture();
+    const config = await loadConfig(fixture.environment);
+    expect(config.drawpileExternalAuth?.privateKey).toContain("\n");
+    expect(config.platformAuthorization).not.toHaveProperty("tokenEndpoint");
+
+    await writeFile(fixture.signingKeyPath, `${fixture.signingKey}\n`, { mode: 0o600 });
+    await expect(loadConfig(fixture.environment)).rejects.toThrow(/Drawpile signing/u);
+
+    const rsaKey = generateKeyPairSync("rsa", { modulusLength: 2_048 }).privateKey.export({
+      format: "pem",
+      type: "pkcs8",
+    });
+    await writeFile(fixture.signingKeyPath, rsaKey, { mode: 0o600 });
+    await expect(loadConfig(fixture.environment)).rejects.toThrow(/Drawpile signing/u);
+
+    await writeFile(fixture.signingKeyPath, fixture.signingKey, { mode: 0o600 });
+    await chmod(fixture.signingKeyPath, 0o644);
+    await expect(loadConfig(fixture.environment)).rejects.toThrow(/Drawpile signing/u);
+  });
+
+  it("keeps every non-signing secret strictly single-line", async () => {
+    const fixture = await createFixture();
+    await writeFile(
+      fixture.evidenceTokenPath,
+      `${"e".repeat(32)}\nforbidden-second-line`,
+      { mode: 0o600 },
+    );
+    await expect(loadConfig(fixture.environment)).rejects.toThrow(/Catalog evidence/u);
+  });
+
+  it("derives OAuth from the issuer and rejects the retired endpoint setting", async () => {
+    const fixture = await createFixture();
+    await expect(loadConfig({
+      ...fixture.environment,
+      ROCKDEV_PLATFORM_OIDC_TOKEN_ENDPOINT:
+        "https://attacker.invalid/realms/topomare/protocol/openid-connect/token",
+    })).rejects.toThrow(/not supported/u);
+  });
+
+  it("pins the production API database identity and address exactly", () => {
+    expect(validateProductionDatabaseUrl(
+      "postgresql://rockdev_api:private-password@database:5432/rockdev",
+    )).toBe("postgresql://rockdev_api:private-password@database:5432/rockdev");
+    for (const invalid of [
+      "postgresql://rockdev_owner:private-password@database:5432/rockdev",
+      "postgresql://rockdev_api:private-password@127.0.0.1:5432/rockdev",
+      "postgresql://rockdev_api:private-password@database/rockdev",
+      "postgresql://rockdev_api:private-password@database:5432/topomare",
+      "postgresql://rockdev_api:private-password@DATABASE:5432/rockdev",
+      "postgresql://rockdev%5fapi:private-password@database:5432/rockdev",
+      "postgresql://rockdev_api:private-password@database:5432/rockdev?sslmode=disable",
+      "postgresql://rockdev_api:private-password@database:5432/rockdev#fragment",
+    ]) {
+      expect(() => validateProductionDatabaseUrl(invalid)).toThrow(/rockdev_api@database:5432/u);
+    }
+  });
+
+  it("loads the detector identity and import credential only as a complete pair", async () => {
+    const fixture = await createFixture();
+    const tokenPath = join(fixture.root, "detector-import-token");
+    await writeFile(tokenPath, `${"d".repeat(40)}\n`, { mode: 0o600 });
+    const subjectUserId = "00000000-0000-4000-8000-000000000099";
+    await expect(loadConfig({
+      ...fixture.environment,
+      ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: tokenPath,
+      ROCKDEV_DETECTOR_SUBJECT_UUID: subjectUserId,
+    })).resolves.toMatchObject({
+      detectorImport: { token: "d".repeat(40), subjectUserId },
+    });
+    await expect(loadConfig({
+      ...fixture.environment,
+      ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: tokenPath,
+    })).rejects.toThrow(/configured together/u);
+  });
+});
+
+async function createFixture(): Promise<{
+  environment: NodeJS.ProcessEnv;
+  evidenceTokenPath: string;
+  root: string;
+  signingKey: string;
+  signingKeyPath: string;
+}> {
+  const root = await mkdtemp(join(tmpdir(), "rockdev-api-config-"));
+  temporaryRoots.push(root);
+  const signingKey = generateKeyPairSync("ed25519").privateKey.export({
+    format: "pem",
+    type: "pkcs8",
+  }).toString();
+  const databasePath = join(root, "database-url");
+  const clientSecretPath = join(root, "platform-client-secret");
+  const evidenceTokenPath = join(root, "catalog-evidence-token");
+  const signingKeyPath = join(root, "drawpile-signing-key");
+  await Promise.all([
+    writeFile(
+      databasePath,
+      "postgresql://rockdev_api:private-password@database:5432/rockdev\n",
+      { mode: 0o600 },
+    ),
+    writeFile(clientSecretPath, `${"c".repeat(40)}\n`, { mode: 0o600 }),
+    writeFile(evidenceTokenPath, `${"e".repeat(40)}\n`, { mode: 0o600 }),
+    writeFile(signingKeyPath, signingKey, { mode: 0o600 }),
+  ]);
+  return {
+    root,
+    evidenceTokenPath,
+    signingKey,
+    signingKeyPath,
+    environment: {
+      ROCKDEV_DEPLOYMENT_MODE: "development",
+      ROCKDEV_DATABASE_URL_FILE: databasePath,
+      ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN: "http://platform:3200",
+      ROCKDEV_PLATFORM_OIDC_ISSUER: "http://identity:8080/realms/topomare",
+      ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_ID: "topomare-rockdev-api-service",
+      ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_SECRET_FILE: clientSecretPath,
+      ROCKDEV_ROCKDB_ORIGIN: "http://rockdb-api:3000",
+      ROCKDEV_CATALOG_EVIDENCE_TOKEN_FILE: evidenceTokenPath,
+      ROCKDEV_DRAWPILE_ORIGIN: "https://rockdevdraw.topomare.de",
+      ROCKDEV_DRAWPILE_EXTAUTH_GROUP: "rockdev-drawers",
+      ROCKDEV_DRAWPILE_SIGNING_KEY_ID: "rockdev-drawpile-ed25519-2026-08",
+      ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: signingKeyPath,
+    },
+  };
+}

@@ -4,6 +4,7 @@ import { createDatabasePool } from "../database.js";
 import {
   HttpDrawpileCommandAgent,
   HttpProtectedMediaReadAuthorizer,
+  HttpRecordingReadAuthorizer,
 } from "./drawpile-command-agent.js";
 import { loadDrawpileOutboxWorkerConfig } from "./drawpile-outbox-worker-config.js";
 import { DrawpileOutboxWorker } from "./drawpile-outbox-worker.js";
@@ -26,7 +27,13 @@ async function main(): Promise<void> {
       config.mediaGatewayToken,
       config.requestTimeoutMs,
     );
-    const worker = new DrawpileOutboxWorker(pool, agent, media, {
+    const recordings = new HttpRecordingReadAuthorizer(
+      config.recordingProviderOrigin,
+      config.recordingReadOrigin,
+      config.recordingProviderToken,
+      config.requestTimeoutMs,
+    );
+    const worker = new DrawpileOutboxWorker(pool, agent, media, recordings, {
       workerInstanceId: config.workerInstanceId,
       recoveryAfterSeconds: config.recoveryAfterSeconds,
       maxAttempts: config.maxAttempts,

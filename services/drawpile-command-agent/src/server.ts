@@ -28,17 +28,24 @@ export const DRAWPILE_COMMAND_AGENT_CONTRACT = DrawpileCommandAgentContractSchem
   service: "topomare-drawpile-command-agent",
   drawpileRelease: "2.3.0",
   protocolVersion: "25.1",
-  commands: ["drawpile.document.provision", "drawpile.route_layer.create"],
+  commands: [
+    "drawpile.document.provision",
+    "drawpile.route_layer.create",
+    "drawpile.topo_contribution.replay",
+    "drawpile.export.freeze",
+  ],
   commandMethod: "PUT",
   commandPathTemplate: "/v1/commands/{idempotencyKey}",
   idempotencyMode: "immutable-key-and-payload-sha256",
   authorizationPersistence: "ephemeral-not-command-identity",
   maximumBackgroundReadAuthorizationSeconds: 300,
+  maximumRecordingReadAuthorizationSeconds: 120,
   authenticationMode: "bearer-service-token",
   sessionCreationMode: "native-protocol-companion",
   automaticHistoryReset: false,
   photoLayerWritePolicy: "OPERATOR_ONLY",
   routeLayerPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY",
+  contributionLayerPolicy: "ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1",
 });
 
 export interface DrawpileCommandAgentServerOptions {
@@ -60,7 +67,7 @@ export function createDrawpileCommandAgentServer(
   const server = Fastify({
     logger: false,
     logController: new LogController({ disableRequestLogging: true }),
-    bodyLimit: 65_536,
+    bodyLimit: 262_144,
     routerOptions: { maxParamLength: 255 },
     requestTimeout: options.config.requestTimeoutMs,
     connectionTimeout: 0,
@@ -107,7 +114,7 @@ export function createDrawpileCommandAgentServer(
   server.put(
     "/v1/commands/:idempotencyKey",
     {
-      bodyLimit: 65_536,
+      bodyLimit: 262_144,
       onRequest: authorize(options.config.serviceToken),
     },
     async (request, reply) => {

@@ -5,12 +5,14 @@ import {
   DrawpileExternalAuthRequestSchema,
   DrawpileGroupSchema,
   DrawpileIdentityResponseSchema,
+  RockdevDrawpileIdentityProvisionResponseSchema,
   DrawpileKeyIdSchema,
   UuidSchema,
   type DrawpileExternalAuthContract,
   type DrawpileExternalAuthRequest,
   type DrawpileExternalAuthResponse,
   type DrawpileIdentityResponse,
+  type RockdevDrawpileIdentityProvisionResponse,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "./database.js";
@@ -101,6 +103,26 @@ export class DrawpileExternalAuthService {
       );
     }
     return DrawpileIdentityResponseSchema.parse({ username: alias });
+  }
+
+  async provisionIdentity(
+    targetUserIdInput: string,
+    provisionerUserIdInput: string,
+  ): Promise<RockdevDrawpileIdentityProvisionResponse> {
+    const targetUserId = UuidSchema.parse(targetUserIdInput);
+    const provisionerUserId = UuidSchema.parse(provisionerUserIdInput);
+    const result = await this.pool.query<{ alias: string; replayed: boolean }>(
+      `SELECT alias, replayed
+       FROM rockdev.provision_drawpile_identity_alias_v2($1::uuid, $2::uuid)`,
+      [targetUserId, provisionerUserId],
+    );
+    const row = result.rows[0];
+    if (!row) throw new Error("Drawpile identity provisioning returned no alias");
+    return RockdevDrawpileIdentityProvisionResponseSchema.parse({
+      userId: targetUserId,
+      alias: row.alias,
+      replayed: row.replayed,
+    });
   }
 
   async authenticate(userIdInput: string, requestInput: unknown): Promise<DrawpileExternalAuthResponse> {

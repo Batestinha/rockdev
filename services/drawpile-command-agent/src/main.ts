@@ -2,6 +2,7 @@ import { ProtectedBackgroundReader } from "./background.js";
 import { loadDrawpileCommandAgentConfig } from "./config.js";
 import { SubprocessNativeRunner } from "./native-runner.js";
 import { DrawpileCommandProcessor } from "./processor.js";
+import { ProtectedRecordingReader } from "./recording.js";
 import { createDrawpileCommandAgentServer } from "./server.js";
 import { DurableCommandStore } from "./store.js";
 
@@ -26,9 +27,16 @@ async function main(): Promise<void> {
     timeoutMs: config.nativeTimeoutMs,
     readinessTimeoutMs: config.readinessTimeoutMs,
   });
+  const recordingReader = new ProtectedRecordingReader({
+    recordingOrigin: config.recordingOrigin,
+    maximumBytes: config.maximumRecordingBytes,
+    minimumAuthorizationLifetimeMs: config.minimumAuthorizationLifetimeMs,
+    fetchTimeoutMs: config.mediaTimeoutMs,
+  });
   const processor = new DrawpileCommandProcessor(
     store,
     backgroundReader,
+    recordingReader,
     runner,
     config.maximumConcurrentCommands,
   );

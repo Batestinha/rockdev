@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "contract": "topomare.rockdev.geospatial-source-review.v1",
+  "reviewedAt": "2026-08-27T23:21:33.000Z",
+  "reviewerDisposition": "APPROVED",
+  "sourceId": "portugal-vector",
+  "archive": {
+    "url": "https://rockdev.topomare.de/maps/portugal.pmtiles",
+    "byteSize": 970599166,
+    "sha256": "36f97c87319357a5a5e9a510bd37e004043d388443a7a50139757878651baa1f",
+    "etag": "6a8fbf09-39da2afe",
+    "lastModified": "2026-08-27T04:37:29.000Z",
+    "pmtilesSpecVersion": 3,
+    "minimumZoom": 0,
+    "maximumZoom": 15,
+    "boundsWgs84": [-31.6, 29, -5.9, 42.4]
+  },
+  "embeddedMetadata": {
+    "name": "Protomaps Basemap",
+    "description": "Basemap layers derived from OpenStreetMap and Natural Earth",
+    "schemaVersion": "4.15.2",
+    "planetilerVersion": "0.10.2",
+    "planetilerGitSha": "0e5588c4a6e8c29a270a33afe8df62027d889604",
+    "osmReplicationSequence": "122301",
+    "osmReplicationTime": "2026-08-26T04:00:00.000Z"
+  },
+  "rights": {
+    "viewAllowed": true,
+    "offlineAllowed": true,
+    "analysisAllowed": true,
+    "redistributionAllowed": true,
+    "distributionClass": "ODbL Produced Work",
+    "requiredAttribution": "© OpenStreetMap contributors"
+  },
+  "evidenceUrls": [
+    "https://docs.protomaps.com/basemaps/downloads",
+    "https://docs.protomaps.com/basemaps/layers",
+    "https://protomaps.com/legal",
+    "https://www.openstreetmap.org/copyright",
+    "https://www.naturalearthdata.com/about/terms-of-use/"
+  ],
+  "decision": "Retain the self-hosted immutable archive as Rockdev's online and offline vector fallback. Keep OpenStreetMap attribution visible and bind catalogs to the exact archive SHA-256 and byte length."
+}

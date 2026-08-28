@@ -1,5 +1,9 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
+  canonicalJson,
+  DrawpileExportSourcePublicationV1Schema,
   MerginProtectedPromotionIntentV1Schema,
   MerginProtectedPromotionOutcomeV1Schema,
   MerginProtectedPromotionRejectionV1Schema,
@@ -35,6 +39,25 @@ const merginRequest = {
 } as const;
 
 describe("source image contracts", () => {
+  it("pins the exact durable Drawpile artifact/request/receipt fixture", async () => {
+    const fixture = DrawpileExportSourcePublicationV1Schema.parse(JSON.parse(
+      await readFile(
+        new URL("./fixtures/drawpile-export-source-publication-v1.json", import.meta.url),
+        "utf8",
+      ),
+    ) as unknown);
+    const receipt = fixture.sourceReceipt;
+    expect(receipt).not.toBeNull();
+    if (receipt === null) throw new Error("fixture receipt is required");
+    const { receiptSha256, ...receiptBody } = receipt;
+    expect(receipt.requestSha256).toBe(canonicalSha256(fixture.sourceRequest));
+    expect(receipt.sourceBindingSha256).toBe(
+      canonicalSha256(fixture.sourceRequest.sourceBinding),
+    );
+    expect(receiptSha256).toBe(canonicalSha256(receiptBody));
+    expect(fixture.exportArtifactId).toBe(fixture.sourceRequest.requestId);
+  });
+
   it("accepts exact Mergin and Drawpile immutable source bindings", () => {
     expect(SourceImageWriteRequestV1Schema.parse(merginRequest)).toEqual(merginRequest);
     expect(SourceImageWriteRequestV1Schema.safeParse({
@@ -231,3 +254,7 @@ describe("source image contracts", () => {
     }).success).toBe(false);
   });
 });
+
+function canonicalSha256(value: unknown): string {
+  return createHash("sha256").update(canonicalJson(value), "utf8").digest("hex");
+}
