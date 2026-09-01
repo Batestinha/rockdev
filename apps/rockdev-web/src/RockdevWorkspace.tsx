@@ -1,4 +1,8 @@
 import type {
+  RockdevDetectorCandidateKind,
+  RockdevDetectorCandidateMapItem,
+  RockdevDetectorCandidateStatus,
+  RockdevDetectorStatusResponse,
   RockdevMapCatalog,
   RockdevDetectionProvenanceV1,
   RockdevSiteRecord,
@@ -8,6 +12,8 @@ import {
   Alert,
   Button,
   Card,
+  Collapse,
+  Drawer,
   Empty,
   Form,
   Input,
@@ -43,6 +49,7 @@ import {
   loadMapCatalog,
   isImageryRole,
   mapAreaCoversPoint,
+  mapStyleSources,
   mapSourceCoversPoint,
   selectDefaultBaseSource,
 } from "./map-catalog-api.js";
@@ -69,6 +76,7 @@ import {
   type MountedPortableImagery,
 } from "./offline-pmtiles.js";
 import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
+import { loadDetectorCandidates, loadDetectorStatus } from "./detector-review-api.js";
 
 const states: RockdevSiteState[] = [
   "POTENTIAL_UNVISITED",
@@ -159,6 +167,7 @@ export function RockdevWorkspace({
   const [offset, setOffset] = useState(0);
   const [page, setPage] = useState<Awaited<ReturnType<typeof loadSites>>>();
   const [selectedSiteId, setSelectedSiteId] = useState<string>();
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [reloadVersion, setReloadVersion] = useState(0);
@@ -195,6 +204,17 @@ export function RockdevWorkspace({
   const navigationRouteRef = useRef<TrailRouteResult | undefined>(undefined);
   const navigationDestinationRef = useRef<[number, number] | undefined>(undefined);
   const [detectionProvenance, setDetectionProvenance] = useState<RockdevDetectionProvenanceV1>();
+  const [detectorStatus, setDetectorStatus] = useState<RockdevDetectorStatusResponse>();
+  const [detectorCandidates, setDetectorCandidates] = useState<RockdevDetectorCandidateMapItem[]>([]);
+  const [detectorEnabled, setDetectorEnabled] = useState(false);
+  const [detectorKind, setDetectorKind] = useState<RockdevDetectorCandidateKind>();
+  const [detectorCandidateStatus, setDetectorCandidateStatus] = useState<RockdevDetectorCandidateStatus>();
+  const [detectorMinimumScore, setDetectorMinimumScore] = useState(0.35);
+  const [selectedDetectorCandidate, setSelectedDetectorCandidate] = useState<RockdevDetectorCandidateMapItem>();
+  const [detectorDetailsOpen, setDetectorDetailsOpen] = useState(false);
+  const [detectorError, setDetectorError] = useState<string>();
+  const [detectorReloadVersion, setDetectorReloadVersion] = useState(0);
+  const detectorBecameAvailable = useRef(false);
   const offline = useRockdevOffline();
   const transitionState = Form.useWatch("state", transitionForm);
   const limit = 100;
@@ -245,7 +265,7 @@ export function RockdevWorkspace({
         !(current.sourceId === mountedPortableImagery?.sourceId && portableCovered)) ||
       (!offline.online && current.sourceId === mountedPortableImagery?.sourceId && !portableCovered) ||
       (isImageryRole(current.role) && center &&
-        !mapSourceCoversPoint(current, center, offline.online ? "ONLINE" : "OFFLINE"))
+        !mapSourceCoversPoint(current, center))
     ) {
       setBaseSourceId(
         portableCovered && mountedImagery
@@ -344,7 +364,80 @@ export function RockdevWorkspace({
     };
   }, [offset, query, reloadVersion, state, offline.online]);
 
+  useEffect(() => {
+    if (!offline.online) {
+      setDetectorStatus(undefined);
+      setDetectorCandidates([]);
+      setDetectorEnabled(false);
+      detectorBecameAvailable.current = false;
+      return;
+    }
+    const controller = new AbortController();
+    void loadDetectorStatus(controller.signal).then((status) => {
+      setDetectorStatus(status);
+      setDetectorError(undefined);
+      if (status.bootstrapRunId && !detectorBecameAvailable.current) {
+        detectorBecameAvailable.current = true;
+        setDetectorEnabled(true);
+      }
+    }).catch((caught) => {
+      if (!controller.signal.aborted) {
+        setDetectorError(caught instanceof Error ? caught.message : "Could not load detector status");
+      }
+    });
+    return () => controller.abort();
+  }, [detectorReloadVersion, offline.online, reloadVersion]);
+
+  useEffect(() => {
+    if (!offline.online || !detectorEnabled || !detectorStatus?.bootstrapRunId || !viewport) return;
+    if (viewport.east - viewport.west > 5 || viewport.north - viewport.south > 5) {
+      setDetectorCandidates([]);
+      setDetectorError("Zoom into a bounded area to load LiDAR candidates.");
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void loadDetectorCandidates({
+        west: viewport.west,
+        south: viewport.south,
+        east: viewport.east,
+        north: viewport.north,
+        ...(detectorKind ? { kind: detectorKind } : {}),
+        ...(detectorCandidateStatus ? { status: detectorCandidateStatus } : {}),
+        minimumScore: detectorMinimumScore,
+      }, controller.signal).then((result) => {
+        setDetectorCandidates(result.candidates);
+        setDetectorError(undefined);
+        setSelectedDetectorCandidate((selected) => selected
+          ? result.candidates.find((candidate) => candidate.candidateId === selected.candidateId) ?? selected
+          : undefined);
+      }).catch((caught) => {
+        if (!controller.signal.aborted) {
+          setDetectorError(caught instanceof Error ? caught.message : "Could not load detector candidates");
+        }
+      });
+    }, 180);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [
+    detectorCandidateStatus,
+    detectorEnabled,
+    detectorKind,
+    detectorMinimumScore,
+    detectorReloadVersion,
+    detectorStatus?.bootstrapRunId,
+    offline.online,
+    viewport,
+  ]);
+
   const selectedSite = page?.sites.find((site) => site.id === selectedSiteId);
+  const selectSite = useCallback((siteId: string) => {
+    setSelectedSiteId(siteId);
+    setDetectorDetailsOpen(false);
+    setDetailsOpen(true);
+  }, []);
   const nearbyDraftSite = draftMarker ? page?.sites
     .map((site) => ({ site, distance: coordinateDistanceMetres(site.location.coordinates, draftMarker) }))
     .filter(({ distance }) => distance <= 250)
@@ -365,13 +458,12 @@ export function RockdevWorkspace({
   }, [offline.online, selectedSiteId]);
   const activeMapSources = useMemo(() => {
     if (!mapCatalog) return [];
-    const identities = new Set([baseSourceId, ...overlaySourceIds].filter(Boolean));
-    if (terrainEnabled || terrainTool !== "NONE") {
-      for (const dem of mapCatalog.sources.filter((source) => source.role === "LIDAR_DEM")) {
-        identities.add(dem.sourceId);
-      }
-    }
-    return mapCatalog.sources.filter((source) => identities.has(source.sourceId));
+    return mapStyleSources(
+      mapCatalog,
+      baseSourceId,
+      overlaySourceIds,
+      terrainEnabled || terrainTool !== "NONE",
+    );
   }, [baseSourceId, mapCatalog, overlaySourceIds, terrainEnabled, terrainTool]);
   const mapAttributions = useMemo(() => Array.from(new Map(
     activeMapSources.map((source) => [
@@ -562,6 +654,7 @@ export function RockdevWorkspace({
       setState(undefined);
       setOffset(0);
       setSelectedSiteId(result?.site.id ?? mutation.mutationId);
+      setDetailsOpen(true);
       if (offline.online) setReloadVersion((current) => current + 1);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not create location");
@@ -647,51 +740,30 @@ export function RockdevWorkspace({
     transitionForm.setFieldsValue({ state: nextState, reason: "" });
   };
 
+  const openCreate = () => {
+    setCreateMutationId(crypto.randomUUID());
+    if (draftMarker) {
+      createForm.setFieldsValue({
+        longitude: Number(draftMarker[0].toFixed(6)),
+        latitude: Number(draftMarker[1].toFixed(6)),
+      });
+    }
+    setView("MAP");
+    setCreateOpen(true);
+  };
+
   return (
     <>
-      <div className="rockdev-heading">
-        <div>
-          <Typography.Title level={2}>Development locations</Typography.Title>
-          <Typography.Paragraph type="secondary">
-            The online Rockdev ledger is canonical. Mergin remains the offline field-sync satellite.
-          </Typography.Paragraph>
+      <Card size="small" className="rockdev-command-bar">
+        <div className="rockdev-command-context">
+          <Typography.Text strong>Development locations</Typography.Text>
+          <Typography.Text type="secondary">Hosted PMTiles imagery · vector fallback</Typography.Text>
         </div>
-        <Space wrap>
-          {merginUrl ? (
-            <Button
-              icon={<ExternalLink size={16} />}
-              href="/api/v1/rockdev/mergin-browser-session"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Open Mergin field project
-            </Button>
-          ) : (
-            <Popover content={merginError ?? "The Mergin project URL is not configured for this build."}>
-              <Button icon={<Info size={16} />} disabled>Field project unavailable</Button>
-            </Popover>
-          )}
-          {page?.capabilities.canCreate ? (
-            <Button
-              type="primary"
-              icon={<MapPinPlus size={17} />}
-              onClick={() => {
-                setCreateMutationId(crypto.randomUUID());
-                setCreateOpen(true);
-              }}
-            >
-              Propose location
-            </Button>
-          ) : null}
-        </Space>
-      </div>
-
-      <Card className="rockdev-toolbar">
         <Input
           allowClear
           prefix={<Search size={17} />}
           aria-label="Search development locations"
-          placeholder="Search location names"
+          placeholder="Search locations"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -724,206 +796,90 @@ export function RockdevWorkspace({
           loading={loading}
           onClick={() => setReloadVersion((current) => current + 1)}
         />
+        <Space wrap size="small" className="rockdev-command-actions">
+          {merginUrl ? (
+            <Button
+              size="small"
+              icon={<ExternalLink size={16} />}
+              href="/api/v1/rockdev/mergin-browser-session"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Open Mergin field project
+            </Button>
+          ) : (
+            <Popover content={merginError ?? "The Mergin project URL is not configured for this build."}>
+              <Button size="small" icon={<Info size={16} />} disabled>Mergin unavailable</Button>
+            </Popover>
+          )}
+          {page?.capabilities.canCreate ? (
+            <Button
+              size="small"
+              type="primary"
+              icon={<MapPinPlus size={17} />}
+              onClick={openCreate}
+            >
+              Propose
+            </Button>
+          ) : null}
+        </Space>
       </Card>
-
-      <RockdevOfflinePanel
-        {...(mapCatalog ? { mapCatalog } : {})}
-        activeSourceIds={activeMapSources.map((source) => source.sourceId)}
-        {...(viewport ? { viewport } : {})}
-        {...(portablePackBounds ? { portablePackBounds } : {})}
-        onSelectPortablePackBounds={() => {
-          setTerrainTool("NONE");
-          setCanvasTool("PACK_SELECT");
-        }}
-        onPortablePackMounted={(mounted) => {
-          setMountedPortableImagery(mounted);
-          if (viewport && portableImageryCoversViewport(mounted, viewport)) {
-            setBaseSourceId(mounted.sourceId);
-          }
-        }}
-      />
 
       {error ? <Alert className="rockdev-alert" type="error" showIcon message="Rockdev request failed" description={error} /> : null}
       {mapCatalogError && view === "MAP" ? (
         <Alert className="rockdev-alert" type="warning" showIcon message="Map catalog is unavailable" description={mapCatalogError} />
       ) : null}
-      {view === "MAP" && mapCatalog ? (
-        <MapLayerControl
-          catalog={mapCatalog}
-          {...(baseSourceId ? { baseSourceId } : {})}
-          overlaySourceIds={overlaySourceIds}
-          terrainEnabled={terrainEnabled}
-          terrainTool={terrainTool}
-          onBaseSourceChange={setBaseSourceId}
-          onOverlaySourceIdsChange={setOverlaySourceIds}
-          onTerrainEnabledChange={setTerrainEnabled}
-          onTerrainToolChange={(tool) => {
-            setTerrainTool(tool);
-            setCanvasTool(tool === "NONE" ? "BROWSE" : tool);
-            if (tool === "NONE") setTerrainMeasurement(undefined);
-          }}
-        />
-      ) : null}
-      {view === "MAP" && mapCatalog ? (
-        <Card size="small" className="map-action-control" title="Map actions">
-          <Space wrap>
-            <Button
-              icon={<Crosshair size={15} />}
-              type={canvasTool === "PLACE_MARKER" ? "primary" : "default"}
-              onClick={() => {
-                setTerrainTool("NONE");
-                setCanvasTool(canvasTool === "PLACE_MARKER" ? "BROWSE" : "PLACE_MARKER");
-              }}
-            >Place marker</Button>
-            {canvasTool === "NAVIGATING" ? (
-              <Button danger icon={<Square size={14} />} onClick={() => stopNavigation("Navigation stopped.")}>
-                Stop navigation
-              </Button>
-            ) : null}
-            <Tag color={routingReady ? "green" : "default"}>
-              {routingReady ? "Offline navigation ready" : "Navigation unavailable"}
-            </Tag>
-          </Space>
-          {draftMarker ? (
-            <div className="draft-marker-sheet">
-              <Typography.Text strong>Draft marker</Typography.Text>
-              <Typography.Text type="secondary">
-                {draftMarker[1].toFixed(6)}, {draftMarker[0].toFixed(6)}
-              </Typography.Text>
-              {nearbyDraftSite ? (
-                <Alert type="warning" showIcon
-                  message={`Existing location within ${Math.round(nearbyDraftSite.distance)} m`}
-                  description="Open the existing potential instead of creating a duplicate." />
-              ) : null}
-              <Space wrap>
-                <Button type="primary" icon={<Navigation size={15} />}
-                  disabled={!routingReady} onClick={() => beginNavigation(draftMarker)}>
-                  Navigate here
-                </Button>
-                <Button onClick={() => {
-                  setNavigationStart(draftMarker);
-                  setNavigationStatus("Manual navigation start set from the draft marker.");
-                }}>Set as start</Button>
-                {nearbyDraftSite ? (
-                  <Button onClick={() => setSelectedSiteId(nearbyDraftSite.site.id)}>
-                    Open nearby location
-                  </Button>
-                ) : page?.capabilities.canCreate ? (
-                  <Button icon={<MapPinPlus size={15} />} onClick={() => {
-                    setCreateMutationId(crypto.randomUUID());
-                    createForm.setFieldsValue({
-                      longitude: Number(draftMarker[0].toFixed(6)),
-                      latitude: Number(draftMarker[1].toFixed(6)),
-                    });
-                    setCreateOpen(true);
-                  }}>Save as potential location</Button>
-                ) : null}
-                <Button onClick={() => setCanvasTool("PLACE_MARKER")}>Move</Button>
-                <Button danger onClick={() => {
-                  setDraftMarker(undefined);
-                  setCanvasTool("BROWSE");
-                }}>Remove</Button>
-              </Space>
-            </div>
-          ) : (
-            <Typography.Text type="secondary">
-              Choose Place marker and click the map, or long-press the map canvas.
-            </Typography.Text>
-          )}
-          {navigationStart && canvasTool !== "NAVIGATING" ? (
-            <Typography.Text type="secondary">
-              Start · {navigationStart[1].toFixed(6)}, {navigationStart[0].toFixed(6)}
-            </Typography.Text>
-          ) : null}
-          {navigationStatus ? <Alert type="info" showIcon message={navigationStatus} /> : null}
-          {trailFacts ? (
-            <Alert
-              type="info"
-              closable
-              onClose={() => setTrailFacts(undefined)}
-              message={trailFacts.name ?? trailFacts.ref ?? "Mapped trail segment"}
-              description={[
-                trailFacts.trailClass?.toLocaleLowerCase().replaceAll("_", " "),
-                trailFacts.surface,
-                trailFacts.accessClass ? `access: ${trailFacts.accessClass.toLocaleLowerCase()}` : undefined,
-                "Mapped trail segment—not a route recommendation. Unknown access does not imply permission.",
-              ].filter(Boolean).join(" · ")}
-            />
-          ) : null}
-        </Card>
-      ) : null}
-      {view === "MAP" ? (
-        <DetectorReviewPanel
-          online={offline.online}
-          onInspect={(coordinate) => {
-            updateDraftMarker(coordinate);
-            setView("MAP");
-          }}
-        />
-      ) : null}
-      {createOpen ? (
-        <Card className="create-location-card" title="Propose an unvisited potential location">
-          <Typography.Paragraph type="secondary">
-            Click the map to choose coordinates or enter longitude and latitude. New proposals always begin as unvisited potential locations.
-          </Typography.Paragraph>
-          <Form<CreateFields> form={createForm} layout="vertical" onFinish={() => void submitCreate()}>
-            <div className="create-location-grid">
-              <Form.Item name="name" label="Location name" rules={[{ required: true, max: 240, whitespace: true }]}>
-                <Input autoFocus placeholder="Working location name" />
-              </Form.Item>
-              <Form.Item name="longitude" label="Longitude" rules={[{ required: true, type: "number", min: -180, max: 180 }]}>
-                <InputNumber className="coordinate-input" precision={6} />
-              </Form.Item>
-              <Form.Item name="latitude" label="Latitude" rules={[{ required: true, type: "number", min: -90, max: 90 }]}>
-                <InputNumber className="coordinate-input" precision={6} />
-              </Form.Item>
-            </div>
-            <Space>
-              <Button type="primary" htmlType="submit" loading={submitting}>Create proposal</Button>
-              <Button onClick={() => {
-                setCreateOpen(false);
-                setCreateMutationId(undefined);
-                createForm.resetFields();
-              }}>Cancel</Button>
-            </Space>
-          </Form>
-        </Card>
-      ) : null}
-
-      <div className="rockdev-content-grid">
+      <div className="rockdev-map-workspace">
         <section className="rockdev-results" aria-label="Development locations">
           {loading && !page ? <Skeleton active /> : null}
           {!loading && page?.sites.length === 0 ? <Empty description="No development locations match these filters." /> : null}
           {page && view === "MAP" ? (
             <>
-              <SiteMap
-                sites={page.sites}
-                {...(selectedSiteId ? { selectedSiteId } : {})}
-                {...(mapCatalog ? { mapCatalog } : {})}
-                {...(baseSourceId ? { baseSourceId } : {})}
-                overlaySourceIds={overlaySourceIds}
-                terrainEnabled={terrainEnabled}
-                terrainTool={terrainTool}
-                coordinatePicking={createOpen}
-                online={offline.online}
-                markerPlacementEnabled={canvasTool === "PLACE_MARKER"}
-                packSelectionEnabled={canvasTool === "PACK_SELECT"}
-                {...(draftMarker ? { draftMarker } : {})}
-                {...(portablePackBounds ? { packBounds: portablePackBounds } : {})}
-                {...(navigationOverlay ? { navigation: navigationOverlay } : {})}
-                onSelect={setSelectedSiteId}
-                onCoordinatePick={(longitude, latitude) => {
-                  createForm.setFieldsValue({
-                    longitude: Number(longitude.toFixed(6)),
-                    latitude: Number(latitude.toFixed(6)),
-                  });
-                }}
-                onDraftMarkerChange={updateDraftMarker}
-                onPackBoundsChange={updatePortablePackBounds}
-                onTrailSegment={setTrailFacts}
-                onTerrainMeasurement={setTerrainMeasurement}
-                onViewportChange={setViewport}
-              />
+              <div className="rockdev-map-frame">
+                <SiteMap
+                  sites={page.sites}
+                  detectorCandidates={detectorCandidates}
+                  showDetectorCandidates={detectorEnabled}
+                  {...(selectedDetectorCandidate
+                    ? { selectedDetectorCandidateId: selectedDetectorCandidate.candidateId }
+                    : {})}
+                  {...(selectedSiteId ? { selectedSiteId } : {})}
+                  {...(mapCatalog ? { mapCatalog } : {})}
+                  {...(baseSourceId ? { baseSourceId } : {})}
+                  overlaySourceIds={overlaySourceIds}
+                  terrainEnabled={terrainEnabled}
+                  terrainTool={terrainTool}
+                  coordinatePicking={createOpen}
+                  online={offline.online}
+                  markerPlacementEnabled={canvasTool === "PLACE_MARKER"}
+                  packSelectionEnabled={canvasTool === "PACK_SELECT"}
+                  {...(draftMarker ? { draftMarker } : {})}
+                  {...(portablePackBounds ? { packBounds: portablePackBounds } : {})}
+                  {...(navigationOverlay ? { navigation: navigationOverlay } : {})}
+                  onSelect={selectSite}
+                  onDetectorCandidateSelect={(candidateId) => {
+                    const candidate = detectorCandidates.find((item) => item.candidateId === candidateId);
+                    if (!candidate) return;
+                    setSelectedDetectorCandidate(candidate);
+                    setDetailsOpen(false);
+                    setDetectorDetailsOpen(true);
+                  }}
+                  onCoordinatePick={(longitude, latitude) => {
+                    createForm.setFieldsValue({
+                      longitude: Number(longitude.toFixed(6)),
+                      latitude: Number(latitude.toFixed(6)),
+                    });
+                  }}
+                  onDraftMarkerChange={updateDraftMarker}
+                  onPackBoundsChange={updatePortablePackBounds}
+                  onTrailSegment={setTrailFacts}
+                  onTerrainMeasurement={setTerrainMeasurement}
+                  onViewportChange={setViewport}
+                />
+                {mapAttributions.length > 0 ? (
+                  <div className="map-edge-attribution"><MapAttribution attributions={mapAttributions} /></div>
+                ) : null}
+              </div>
               {terrainMeasurement ? (
                 <Alert
                   className="terrain-measurement"
@@ -932,14 +888,13 @@ export function RockdevWorkspace({
                   message={terrainMeasurementText(terrainMeasurement)}
                 />
               ) : null}
-              {mapAttributions.length > 0 ? <MapAttribution attributions={mapAttributions} /> : null}
             </>
           ) : null}
           {page && view === "HIERARCHY" ? (
             <RockdevHierarchyView
               sites={page.sites}
               {...(selectedSiteId ? { selectedSiteId } : {})}
-              onSelectSite={setSelectedSiteId}
+              onSelectSite={selectSite}
             />
           ) : null}
           {page && page.total > 0 ? (
@@ -955,56 +910,341 @@ export function RockdevWorkspace({
           ) : null}
         </section>
 
-        <aside className="site-detail-panel" aria-label="Selected location details">
-          {selectedSite ? (
-            <Card title={selectedSite.name}>
-              <Space direction="vertical" size="middle" className="site-detail-stack">
-                <Space wrap><StateTag site={selectedSite} /><Tag>{selectedSite.source === "DIRECT" ? "Web entry" : "Mergin intake"}</Tag></Space>
-                <Typography.Text>
-                  {selectedSite.location.coordinates[1].toFixed(6)}, {selectedSite.location.coordinates[0].toFixed(6)}
-                </Typography.Text>
-                <Button type="primary" icon={<Navigation size={15} />}
-                  disabled={!routingReady}
-                  onClick={() => beginNavigation(selectedSite.location.coordinates)}>
-                  Navigate here
-                </Button>
-                {detectionProvenance?.siteId === selectedSite.id ? (
-                  <Alert
-                    type="info"
-                    showIcon
-                    message={`Terrain detector · ${(detectionProvenance.confidence * 100).toFixed(1)}% confidence`}
-                    description={`${detectionProvenance.candidateKind.toLowerCase().replaceAll("_", " ")} · ${detectionProvenance.reasonCodes.join(", ")} · model ${detectionProvenance.modelVersion}`}
-                  />
+        <aside className="rockdev-tool-rail" aria-label="Map and location tools">
+          {view === "MAP" && mapCatalog ? (
+            <section className="rockdev-tool-section" aria-labelledby="map-tools-title">
+              <Typography.Title id="map-tools-title" level={5}>Map tools</Typography.Title>
+              <MapLayerControl
+                catalog={mapCatalog}
+                {...(baseSourceId ? { baseSourceId } : {})}
+                overlaySourceIds={overlaySourceIds}
+                terrainEnabled={terrainEnabled}
+                terrainTool={terrainTool}
+                detectorAvailable={detectorStatus?.bootstrapRunId !== undefined}
+                detectorEnabled={detectorEnabled}
+                onBaseSourceChange={setBaseSourceId}
+                onOverlaySourceIdsChange={setOverlaySourceIds}
+                onTerrainEnabledChange={setTerrainEnabled}
+                onDetectorEnabledChange={setDetectorEnabled}
+                onTerrainToolChange={(tool) => {
+                  setTerrainTool(tool);
+                  setCanvasTool(tool === "NONE" ? "BROWSE" : tool);
+                  if (tool === "NONE") setTerrainMeasurement(undefined);
+                }}
+              />
+              <Space wrap size="small" className="map-tool-buttons">
+                <Button
+                  size="small"
+                  icon={<Crosshair size={15} />}
+                  type={canvasTool === "PLACE_MARKER" ? "primary" : "default"}
+                  onClick={() => {
+                    setTerrainTool("NONE");
+                    setCanvasTool(canvasTool === "PLACE_MARKER" ? "BROWSE" : "PLACE_MARKER");
+                  }}
+                >Place marker</Button>
+                {canvasTool === "NAVIGATING" ? (
+                  <Button size="small" danger icon={<Square size={14} />}
+                    onClick={() => stopNavigation("Navigation stopped.")}>Stop navigation</Button>
                 ) : null}
-                {!selectedSite.acceptsNewBoulderMedia ? (
-                  <Alert type="warning" showIcon message="Busted locations cannot accept new boulders, photos, or topo work." />
-                ) : null}
-                {page?.capabilities.canTransition ? (
-                  <Button type="primary" ghost icon={<Replace size={16} />} onClick={() => openTransition(selectedSite)}>
-                    Change state
-                  </Button>
-                ) : null}
-                <RockdevMediaPanel
-                  siteId={selectedSite.id}
-                  {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
-                  {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
-                />
-                {page?.capabilities.canCurate ? (
-                  <RockdevPromotionPanel
-                    siteId={selectedSite.id}
-                    {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}
-                    {...(catalogReviewConfigurationError
-                      ? { catalogReviewConfigurationError }
-                      : {})}
-                  />
-                ) : null}
+                <Tag color={routingReady ? "green" : "default"}>
+                  {routingReady ? "Trail routing ready" : "Routing unavailable"}
+                </Tag>
               </Space>
-            </Card>
-          ) : (
-            <Card><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="Select a pin or list item for details." /></Card>
-          )}
+              {draftMarker ? (
+                <div className="draft-marker-sheet">
+                  <Typography.Text strong>Draft marker</Typography.Text>
+                  <Typography.Text type="secondary">
+                    {draftMarker[1].toFixed(6)}, {draftMarker[0].toFixed(6)}
+                  </Typography.Text>
+                  {nearbyDraftSite ? (
+                    <Alert type="warning" showIcon
+                      message={`Existing location within ${Math.round(nearbyDraftSite.distance)} m`}
+                      description="Open it instead of creating a duplicate." />
+                  ) : null}
+                  <Space wrap size="small">
+                    <Button size="small" type="primary" icon={<Navigation size={15} />}
+                      disabled={!routingReady} onClick={() => beginNavigation(draftMarker)}>
+                      Navigate
+                    </Button>
+                    <Button size="small" onClick={() => {
+                      setNavigationStart(draftMarker);
+                      setNavigationStatus("Manual navigation start set from the draft marker.");
+                    }}>Set start</Button>
+                    {nearbyDraftSite ? (
+                      <Button size="small" onClick={() => selectSite(nearbyDraftSite.site.id)}>Open nearby</Button>
+                    ) : page?.capabilities.canCreate ? (
+                      <Button size="small" icon={<MapPinPlus size={15} />} onClick={openCreate}>Save potential</Button>
+                    ) : null}
+                    <Button size="small" onClick={() => setCanvasTool("PLACE_MARKER")}>Move</Button>
+                    <Button size="small" danger onClick={() => {
+                      setDraftMarker(undefined);
+                      setCanvasTool("BROWSE");
+                    }}>Remove</Button>
+                  </Space>
+                </div>
+              ) : null}
+              {navigationStart && canvasTool !== "NAVIGATING" ? (
+                <Typography.Text type="secondary">
+                  Start · {navigationStart[1].toFixed(6)}, {navigationStart[0].toFixed(6)}
+                </Typography.Text>
+              ) : null}
+              {navigationStatus && (draftMarker || navigationStart || canvasTool === "NAVIGATING") ? (
+                <Alert type="info" showIcon message={navigationStatus} />
+              ) : null}
+              {trailFacts ? (
+                <Alert
+                  type="info"
+                  closable
+                  onClose={() => setTrailFacts(undefined)}
+                  message={trailFacts.name ?? trailFacts.ref ?? "Mapped trail segment"}
+                  description={[
+                    trailFacts.trailClass?.toLocaleLowerCase().replaceAll("_", " "),
+                    trailFacts.surface,
+                    trailFacts.accessClass ? `access: ${trailFacts.accessClass.toLocaleLowerCase()}` : undefined,
+                    "Mapped trail segment—not a route recommendation. Unknown access does not imply permission.",
+                  ].filter(Boolean).join(" · ")}
+                />
+              ) : null}
+            </section>
+          ) : null}
+
+          {selectedSite ? (
+            <section className="rockdev-tool-section selected-site-summary" aria-label="Selected location summary">
+              <div className="selected-site-summary-heading">
+                <Typography.Text strong>{selectedSite.name}</Typography.Text>
+                <StateTag site={selectedSite} />
+              </div>
+              <Typography.Text type="secondary">
+                {selectedSite.location.coordinates[1].toFixed(6)}, {selectedSite.location.coordinates[0].toFixed(6)}
+              </Typography.Text>
+              <Space wrap size="small">
+                <Button size="small" type="primary" onClick={() => setDetailsOpen(true)}>Open details</Button>
+                <Button size="small" icon={<Navigation size={14} />} disabled={!routingReady}
+                  onClick={() => beginNavigation(selectedSite.location.coordinates)}>Navigate</Button>
+              </Space>
+            </section>
+          ) : null}
+
+          {selectedDetectorCandidate ? (
+            <section className="rockdev-tool-section selected-site-summary" aria-label="Selected LiDAR candidate summary">
+              <div className="selected-site-summary-heading">
+                <Typography.Text strong>LiDAR candidate</Typography.Text>
+                <Tag color="blue">{(selectedDetectorCandidate.ensembleScore * 100).toFixed(1)}%</Tag>
+              </div>
+              <Typography.Text type="secondary">
+                {selectedDetectorCandidate.candidateKind.toLowerCase().replaceAll("_", " ")} · {selectedDetectorCandidate.status.toLowerCase().replaceAll("_", " ")}
+              </Typography.Text>
+              <Typography.Text type="secondary">
+                {selectedDetectorCandidate.location.coordinates[1].toFixed(6)}, {selectedDetectorCandidate.location.coordinates[0].toFixed(6)}
+              </Typography.Text>
+              <Space wrap size="small">
+                <Button size="small" type="primary" onClick={() => setDetectorDetailsOpen(true)}>Open field review</Button>
+                <Button size="small" icon={<Navigation size={14} />} disabled={!routingReady}
+                  onClick={() => beginNavigation(selectedDetectorCandidate.location.coordinates)}>Navigate</Button>
+              </Space>
+            </section>
+          ) : null}
+
+          {createOpen ? (
+            <section className="rockdev-tool-section create-location-card" aria-labelledby="create-location-title">
+              <Typography.Title id="create-location-title" level={5}>Propose a potential</Typography.Title>
+              <Typography.Paragraph type="secondary">
+                Click the map or enter coordinates. New proposals begin unvisited.
+              </Typography.Paragraph>
+              <Form<CreateFields> form={createForm} layout="vertical" onFinish={() => void submitCreate()}>
+                <div className="create-location-grid">
+                  <Form.Item name="name" label="Location name" rules={[{ required: true, max: 240, whitespace: true }]}>
+                    <Input autoFocus placeholder="Working location name" />
+                  </Form.Item>
+                  <Form.Item name="longitude" label="Longitude" rules={[{ required: true, type: "number", min: -180, max: 180 }]}>
+                    <InputNumber className="coordinate-input" precision={6} />
+                  </Form.Item>
+                  <Form.Item name="latitude" label="Latitude" rules={[{ required: true, type: "number", min: -90, max: 90 }]}>
+                    <InputNumber className="coordinate-input" precision={6} />
+                  </Form.Item>
+                </div>
+                <Space wrap size="small">
+                  <Button size="small" type="primary" htmlType="submit" loading={submitting}>Create</Button>
+                  <Button size="small" onClick={() => {
+                    setCreateOpen(false);
+                    setCreateMutationId(undefined);
+                    createForm.resetFields();
+                  }}>Cancel</Button>
+                </Space>
+              </Form>
+            </section>
+          ) : null}
+
+          {view === "MAP" ? (
+            <Collapse
+              size="small"
+              className="rockdev-advanced-tools"
+              items={[
+                {
+                  key: "offline",
+                  label: "Offline workspace",
+                  children: (
+                    <RockdevOfflinePanel
+                      {...(mapCatalog ? { mapCatalog } : {})}
+                      activeSourceIds={activeMapSources.map((source) => source.sourceId)}
+                      {...(viewport ? { viewport } : {})}
+                      {...(portablePackBounds ? { portablePackBounds } : {})}
+                      onSelectPortablePackBounds={() => {
+                        setTerrainTool("NONE");
+                        setCanvasTool("PACK_SELECT");
+                      }}
+                      onPortablePackMounted={(mounted) => {
+                        setMountedPortableImagery(mounted);
+                        if (viewport && portableImageryCoversViewport(mounted, viewport)) {
+                          setBaseSourceId(mounted.sourceId);
+                        }
+                      }}
+                    />
+                  ),
+                },
+                ...(offline.online ? [{
+                  key: "terrain-review",
+                  label: detectorStatus
+                    ? `Terrain review · ${detectorStatus.state.toLowerCase().replaceAll("_", " ")}`
+                    : "Terrain review",
+                  children: (
+                    <Space direction="vertical" className="site-detail-stack" size="small">
+                      <DetectorReviewPanel
+                        embedded
+                        online={offline.online}
+                        {...(detectorStatus ? { status: detectorStatus } : {})}
+                        onReviewed={() => {
+                          setDetectorReloadVersion((current) => current + 1);
+                        }}
+                      />
+                      <Typography.Text strong>Candidate map filters</Typography.Text>
+                      <Select<RockdevDetectorCandidateKind>
+                        allowClear
+                        aria-label="Filter detector candidate kind"
+                        placeholder="All terrain kinds"
+                        value={detectorKind ?? null}
+                        options={(["BOULDER_CLUSTER", "CLIFF_OUTCROP", "TALUS"] as const).map((value) => ({
+                          value,
+                          label: value.toLowerCase().replaceAll("_", " "),
+                        }))}
+                        onChange={setDetectorKind}
+                      />
+                      <Select<RockdevDetectorCandidateStatus>
+                        allowClear
+                        aria-label="Filter detector candidate status"
+                        placeholder="All candidate states"
+                        value={detectorCandidateStatus ?? null}
+                        options={(["UNREVIEWED", "CONFIRMED", "NEGATIVE", "MODEL_PREDICTED", "CLIFF_CONTEXT", "TALUS_CONTEXT"] as const).map((value) => ({
+                          value,
+                          label: value.toLowerCase().replaceAll("_", " "),
+                        }))}
+                        onChange={setDetectorCandidateStatus}
+                      />
+                      <label className="detector-field-label">
+                        <Typography.Text>Minimum confidence</Typography.Text>
+                        <InputNumber
+                          aria-label="Minimum detector confidence"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          precision={2}
+                          value={detectorMinimumScore}
+                          onChange={(value) => setDetectorMinimumScore(value ?? 0)}
+                        />
+                      </label>
+                      <Typography.Text type="secondary">
+                        {detectorEnabled
+                          ? `${detectorCandidates.length.toLocaleString()} candidates in this viewport.`
+                          : "Enable LiDAR boulder candidates in Map tools to load the clustered layer."}
+                      </Typography.Text>
+                      {detectorError ? <Alert type="warning" showIcon message={detectorError} /> : null}
+                    </Space>
+                  ),
+                }] : []),
+              ]}
+            />
+          ) : null}
         </aside>
       </div>
+
+      <Drawer
+        className="rockdev-details-drawer"
+        title={selectedSite?.name ?? "Location details"}
+        width={720}
+        open={detailsOpen && selectedSite !== undefined}
+        onClose={() => setDetailsOpen(false)}
+      >
+        {selectedSite ? (
+          <Space direction="vertical" size="middle" className="site-detail-stack">
+            <Space wrap><StateTag site={selectedSite} /><Tag>{selectedSite.source === "DIRECT" ? "Web entry" : "Mergin intake"}</Tag></Space>
+            <Typography.Text>
+              {selectedSite.location.coordinates[1].toFixed(6)}, {selectedSite.location.coordinates[0].toFixed(6)}
+            </Typography.Text>
+            <Button type="primary" icon={<Navigation size={15} />}
+              disabled={!routingReady}
+              onClick={() => beginNavigation(selectedSite.location.coordinates)}>
+              Navigate here
+            </Button>
+            {detectionProvenance?.siteId === selectedSite.id ? (
+              <Alert
+                type="info"
+                showIcon
+                message={`Terrain detector · ${(detectionProvenance.confidence * 100).toFixed(1)}% confidence`}
+                description={`${detectionProvenance.candidateKind.toLowerCase().replaceAll("_", " ")} · ${detectionProvenance.reasonCodes.join(", ")} · model ${detectionProvenance.modelVersion}`}
+              />
+            ) : null}
+            {!selectedSite.acceptsNewBoulderMedia ? (
+              <Alert type="warning" showIcon message="Busted locations cannot accept new boulders, photos, or topo work." />
+            ) : null}
+            {page?.capabilities.canTransition ? (
+              <Button type="primary" ghost icon={<Replace size={16} />} onClick={() => openTransition(selectedSite)}>
+                Change state
+              </Button>
+            ) : null}
+            <RockdevMediaPanel
+              siteId={selectedSite.id}
+              {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
+              {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
+            />
+            {page?.capabilities.canCurate ? (
+              <RockdevPromotionPanel
+                siteId={selectedSite.id}
+                {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}
+                {...(catalogReviewConfigurationError
+                  ? { catalogReviewConfigurationError }
+                  : {})}
+              />
+            ) : null}
+          </Space>
+        ) : null}
+      </Drawer>
+
+      <Drawer
+        className="rockdev-details-drawer"
+        title="LiDAR terrain candidate"
+        width={720}
+        open={detectorDetailsOpen && selectedDetectorCandidate !== undefined}
+        onClose={() => setDetectorDetailsOpen(false)}
+      >
+        {selectedDetectorCandidate ? (
+          <DetectorReviewPanel
+            online={offline.online}
+            candidate={selectedDetectorCandidate}
+            {...(detectorStatus ? { status: detectorStatus } : {})}
+            onInspect={() => {
+              setView("MAP");
+              setDetectorDetailsOpen(false);
+            }}
+            onNavigate={(coordinate) => beginNavigation(coordinate)}
+            onReviewed={() => {
+              setDetectorDetailsOpen(false);
+              setSelectedDetectorCandidate(undefined);
+              setDetectorReloadVersion((current) => current + 1);
+              setReloadVersion((current) => current + 1);
+            }}
+          />
+        ) : null}
+      </Drawer>
 
       <Modal
         title={transitionSiteRecord ? `Change state · ${transitionSiteRecord.name}` : "Change location state"}

@@ -11,6 +11,7 @@ import {
   RockdevDetectorContinuationRequestSchema,
   RockdevDetectorRunImportResponseSchema,
   RockdevDetectorRunImportV1Schema,
+  RockdevDetectorRunImportV2Schema,
   RockdevDetectorReviewQueueResponseSchema,
   RockdevDetectorSourceApprovalRequestSchema,
   RockdevDetectorSourceApprovalResponseSchema,
@@ -22,9 +23,11 @@ import {
   type RockdevDetectorCandidateReviewRequest,
   type RockdevDetectorCandidateReviewResponse,
   type RockdevDetectorCandidateV1,
+  type RockdevDetectorCandidateV2,
   type RockdevDetectorContinuationRequest,
   type RockdevDetectorRunImportResponse,
   type RockdevDetectorRunImportV1,
+  type RockdevDetectorRunImportV2,
   type RockdevDetectorReviewQueueResponse,
   type RockdevDetectorSourceApprovalRequest,
   type RockdevDetectorSourceApprovalResponse,
@@ -42,7 +45,8 @@ interface ExistingRunRow {
 
 interface RunCountRow {
   decision: "SHADOWED" | "SUPPRESSED_BUSTED" | "SUPPRESSED_EXISTING" |
-    "SUPPRESSED_NEAR_CANDIDATE" | "PROMOTED";
+    "SUPPRESSED_NEAR_CANDIDATE" | "SUPPRESSED_FIELD_NEGATIVE" |
+    "SUPPRESSED_PROMOTED" | "CONTEXT_ONLY" | "PROMOTED";
   count: string;
 }
 
@@ -52,7 +56,10 @@ interface ShadowRunRow {
   region_id: string;
   source_release_id: string;
   map_catalog_version: string;
-  model_version: string;
+  model_version: string | null;
+  detector_kind: "HEURISTIC_BOOTSTRAP" | "COMPACT_CNN";
+  training_snapshot_sha256: string | null;
+  training_receipt_sha256: string | null;
   validation_sample_size: number;
   validation_precision: number;
 }
@@ -68,6 +75,19 @@ interface PromotionRun {
   regionId: string;
 }
 
+interface ActivationJobBinding {
+  runId: string;
+  regionId: string;
+  sourceReleaseId: string;
+  mapCatalogVersion: string;
+  modelVersion: string;
+  snapshotSha256: string;
+  trainingReceiptSha256: string;
+}
+
+type DetectorRunImport = RockdevDetectorRunImportV1 | RockdevDetectorRunImportV2;
+type DetectorCandidate = RockdevDetectorCandidateV1 | RockdevDetectorCandidateV2;
+
 export class RockdevDetectorError extends Error {
   constructor(
     readonly code:
@@ -79,6 +99,8 @@ export class RockdevDetectorError extends Error {
       | "activation_required"
       | "shadow_run_not_found"
       | "shadow_run_ineligible"
+      | "heuristic_activation_rejected"
+      | "model_stale"
       | "activation_conflict"
       | "auto_create_run_not_found"
       | "auto_create_run_required"
@@ -193,8 +215,10 @@ export class RockdevDetectorService {
     }
   }
 
-  async importRun(input: RockdevDetectorRunImportV1): Promise<RockdevDetectorRunImportResponse> {
-    const run = RockdevDetectorRunImportV1Schema.parse(input);
+  async importRun(input: DetectorRunImport): Promise<RockdevDetectorRunImportResponse> {
+    const run: DetectorRunImport = input.schemaVersion === 2
+      ? RockdevDetectorRunImportV2Schema.parse(input)
+      : RockdevDetectorRunImportV1Schema.parse(input);
     const { manifestSha256: _declaredManifest, ...manifest } = run;
     const calculatedManifest = createHash("sha256")
       .update(canonicalJson(manifest))
@@ -231,7 +255,7 @@ export class RockdevDetectorService {
 
       await this.bindSourceRelease(client, run);
       await this.requireSourceApproval(client, run.sourceReleaseId);
-      await this.bindModel(client, run);
+      if (detectorKind(run) === "COMPACT_CNN") await this.bindModel(client, run);
       if (run.mode === "AUTO_CREATE") await this.requireActivation(client, run);
 
       await client.query(
@@ -240,10 +264,13 @@ export class RockdevDetectorService {
             id, mode, region_id, source_release_id, map_catalog_version,
             model_version, validation_sample_size, validation_true_positives,
             validation_precision, heuristic_threshold, model_threshold,
-            ensemble_threshold, manifest_sha256, generated_at
+            ensemble_threshold, manifest_sha256, generated_at, detector_kind,
+            job_contract_version, training_snapshot_sha256, training_receipt_sha256,
+            job_id
           ) VALUES (
             $1, $2::rockdev.detector_run_mode, $3, $4, $5, $6,
-            $7, $8, $9, $10, $11, $12, $13, $14
+            $7, $8, $9, $10, $11, $12, $13, $14,
+            $15::rockdev.detector_kind, $16, $17, $18, $19
           )
         `,
         [
@@ -252,8 +279,8 @@ export class RockdevDetectorService {
           run.regionId,
           run.sourceReleaseId,
           run.mapCatalogVersion,
-          run.modelVersion,
-          run.validation.sampleSize,
+          modelVersion(run),
+          validationPredictedPositives(run),
           run.validation.truePositives,
           run.validation.precision,
           run.thresholds.heuristic,
@@ -261,6 +288,13 @@ export class RockdevDetectorService {
           run.thresholds.ensemble,
           run.manifestSha256,
           run.generatedAt,
+          detectorKind(run),
+          run.schemaVersion === 2 ? 3 : 1,
+          run.schemaVersion === 2 && run.detectorKind === "COMPACT_CNN"
+            ? run.snapshotSha256 : null,
+          run.schemaVersion === 2 && run.detectorKind === "COMPACT_CNN"
+            ? run.trainingReceiptSha256 : null,
+          run.schemaVersion === 2 ? run.jobId : null,
         ],
       );
 
@@ -277,8 +311,18 @@ export class RockdevDetectorService {
       for (const candidate of orderedCandidates) {
         await this.insertCandidate(client, run.runId, candidate);
         if (run.mode === "SHADOW") {
-          await this.recordDecision(client, candidate.candidateId, "SHADOWED", {
-            mode: "SHADOW",
+          await this.recordDecision(
+            client,
+            candidate.candidateId,
+            candidate.candidateKind === "BOULDER_CLUSTER" ? "SHADOWED" : "CONTEXT_ONLY",
+            { mode: "SHADOW", promoting: false },
+          );
+          continue;
+        }
+        if (candidate.candidateKind !== "BOULDER_CLUSTER") {
+          await this.recordDecision(client, candidate.candidateId, "CONTEXT_ONLY", {
+            mode: "AUTO_CREATE",
+            promoting: false,
           });
           continue;
         }
@@ -314,7 +358,11 @@ export class RockdevDetectorService {
         id: string;
         mode: "SHADOW" | "AUTO_CREATE";
         region_id: string;
-      }>("SELECT id, mode, region_id FROM rockdev.detector_runs WHERE id = $1", [runId]);
+        model_version: string | null;
+      }>(
+        "SELECT id, mode, region_id, model_version FROM rockdev.detector_runs WHERE id = $1",
+        [runId],
+      );
       const run = result.rows[0];
       if (!run) {
         throw new RockdevDetectorError(
@@ -328,6 +376,13 @@ export class RockdevDetectorService {
           "only automatic detector runs can be continued",
         );
       }
+      if (!run.model_version) {
+        throw new RockdevDetectorError(
+          "activation_required",
+          "automatic detector continuation requires a compact CNN model",
+        );
+      }
+      await this.requireModelCurrent(client, run.model_version);
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtextextended('rockdev:site-spatial-mutation', 0))",
       );
@@ -605,7 +660,8 @@ export class RockdevDetectorService {
       const shadow = await client.query<ShadowRunRow>(
         `
           SELECT id, mode, region_id, source_release_id, map_catalog_version,
-                 model_version, validation_sample_size, validation_precision
+                 model_version, detector_kind, validation_sample_size, validation_precision,
+                 training_snapshot_sha256, training_receipt_sha256
           FROM rockdev.detector_runs
           WHERE id = $1
         `,
@@ -614,6 +670,12 @@ export class RockdevDetectorService {
       const run = shadow.rows[0];
       if (!run) {
         throw new RockdevDetectorError("shadow_run_not_found", "shadow detector run was not found");
+      }
+      if (run.detector_kind !== "COMPACT_CNN" || !run.model_version) {
+        throw new RockdevDetectorError(
+          "heuristic_activation_rejected",
+          "heuristic bootstrap runs can never activate",
+        );
       }
       if (
         run.mode !== "SHADOW" ||
@@ -625,6 +687,7 @@ export class RockdevDetectorService {
           "shadow run does not satisfy the activation quality gate",
         );
       }
+      await this.requireModelCurrent(client, run.model_version);
       const existing = await client.query<{
         id: string;
         activated_by: string;
@@ -666,6 +729,23 @@ export class RockdevDetectorService {
         );
         activation = inserted.rows[0]!;
         replayed = false;
+        await this.recordModelActive(
+          client,
+          run.model_version,
+          run.id,
+          activation.activated_at,
+        );
+        if (run.training_snapshot_sha256 && run.training_receipt_sha256) {
+          await this.publishAutomaticJob(client, activation.id, activation.activated_at, {
+            runId: run.id,
+            regionId: run.region_id,
+            sourceReleaseId: run.source_release_id,
+            mapCatalogVersion: run.map_catalog_version,
+            modelVersion: run.model_version,
+            snapshotSha256: run.training_snapshot_sha256,
+            trainingReceiptSha256: run.training_receipt_sha256,
+          });
+        }
         await client.query(
           `
             INSERT INTO rockdev.audit_events (
@@ -736,7 +816,7 @@ export class RockdevDetectorService {
     });
   }
 
-  private async bindSourceRelease(client: PoolClient, run: RockdevDetectorRunImportV1) {
+  private async bindSourceRelease(client: PoolClient, run: DetectorRunImport) {
     await client.query(
       `
         INSERT INTO rockdev.geospatial_source_releases (
@@ -776,25 +856,122 @@ export class RockdevDetectorService {
         "source release identifier is bound to different provenance",
       );
     }
+    if (run.schemaVersion === 2) {
+      const artifacts = await client.query<{
+        count: string;
+        manifest_matches: boolean;
+        map_catalog_matches: boolean;
+      }>(
+        `SELECT count(DISTINCT artifact_kind)::text AS count,
+                bool_or(
+                  artifact_kind = 'SOURCE_MANIFEST' AND sha256 = $2
+                ) AS manifest_matches,
+                bool_and(registration.map_catalog_version = $3
+                  AND registration.source_manifest_sha256 = $2) AS map_catalog_matches
+         FROM rockdev.detector_source_artifacts AS artifact
+         JOIN rockdev.detector_source_registrations AS registration
+           ON registration.source_release_id = artifact.source_release_id
+         WHERE artifact.source_release_id = $1`,
+        [run.sourceReleaseId, run.sourceManifestSha256, run.mapCatalogVersion],
+      );
+      if (
+        Number(artifacts.rows[0]?.count ?? 0) !== 3 ||
+        artifacts.rows[0]?.manifest_matches !== true ||
+        artifacts.rows[0]?.map_catalog_matches !== true
+      ) {
+        throw new RockdevDetectorError(
+          "source_release_conflict",
+          "v3 detector runs require the separately registered immutable source artifacts",
+        );
+      }
+    }
   }
 
-  private async bindModel(client: PoolClient, run: RockdevDetectorRunImportV1) {
+  private async bindModel(client: PoolClient, run: DetectorRunImport) {
+    const version = modelVersion(run);
+    const sha256 = modelSha256(run);
+    const labelSha256 = modelLabelSha256(run);
+    const snapshotSha256 = run.schemaVersion === 2 && run.detectorKind === "COMPACT_CNN"
+      ? run.snapshotSha256 : null;
+    const receiptSha256 = run.schemaVersion === 2 && run.detectorKind === "COMPACT_CNN"
+      ? run.trainingReceiptSha256 : null;
+    if (!version || !sha256 || !labelSha256) {
+      throw new RockdevDetectorError(
+        "model_version_conflict",
+        "compact CNN run is missing immutable model evidence",
+      );
+    }
+    if (run.schemaVersion === 2) {
+      const published = await client.query<{ ok: boolean }>(
+        `SELECT true AS ok
+         FROM rockdev.detector_models AS model
+         JOIN rockdev.detector_training_receipts AS receipt
+           ON receipt.model_version = model.version
+         WHERE model.version = $1
+           AND model.model_sha256 = $2
+           AND model.detector_kind = 'COMPACT_CNN'
+           AND model.training_snapshot_sha256 = $3
+           AND model.training_receipt_sha256 = $4
+           AND receipt.snapshot_id = (
+             SELECT id FROM rockdev.detector_training_snapshots WHERE snapshot_sha256 = $3
+           )
+           AND receipt.receipt_sha256 = $4
+           AND (receipt.receipt->'holdout'->>'predictedPositives')::integer = $5
+           AND abs(
+             (receipt.receipt->'holdout'->>'precision')::double precision - $6
+           ) <= 0.000000000001`,
+        [
+          version,
+          sha256,
+          snapshotSha256,
+          receiptSha256,
+          run.validation.predictedPositives,
+          run.validation.precision,
+        ],
+      );
+      if (!published.rows[0]) {
+        throw new RockdevDetectorError(
+          "model_version_conflict",
+          "v3 compact CNN runs require a separately published model and training receipt",
+        );
+      }
+      return;
+    }
     await client.query(
       `
         INSERT INTO rockdev.detector_models (
-          version, model_sha256, label_set_sha256, first_observed_at
-        ) VALUES ($1, $2, $3, $4)
+          version, model_sha256, label_set_sha256, first_observed_at,
+          detector_kind, training_snapshot_sha256, training_receipt_sha256
+        ) VALUES ($1, $2, $3, $4, 'COMPACT_CNN', $5, $6)
         ON CONFLICT (version) DO NOTHING
       `,
-      [run.modelVersion, run.modelSha256, run.labelSetSha256, run.generatedAt],
+      [
+        version,
+        sha256,
+        labelSha256,
+        run.generatedAt,
+        snapshotSha256,
+        receiptSha256,
+      ],
     );
-    const bound = await client.query<{ model_sha256: string; label_set_sha256: string }>(
-      "SELECT model_sha256, label_set_sha256 FROM rockdev.detector_models WHERE version = $1",
-      [run.modelVersion],
+    const bound = await client.query<{
+      model_sha256: string;
+      label_set_sha256: string;
+      training_snapshot_sha256: string | null;
+      training_receipt_sha256: string | null;
+    }>(
+      `SELECT model_sha256, label_set_sha256, training_snapshot_sha256,
+              training_receipt_sha256
+       FROM rockdev.detector_models WHERE version = $1`,
+      [version],
     );
     const row = bound.rows[0];
     if (
-      !row || row.model_sha256 !== run.modelSha256 || row.label_set_sha256 !== run.labelSetSha256
+      !row || row.model_sha256 !== sha256 || row.label_set_sha256 !== labelSha256 ||
+      (snapshotSha256 !== null && (
+        row.training_snapshot_sha256 !== snapshotSha256 ||
+        row.training_receipt_sha256 !== receiptSha256
+      ))
     ) {
       throw new RockdevDetectorError(
         "model_version_conflict",
@@ -820,13 +997,16 @@ export class RockdevDetectorService {
     }
   }
 
-  private async ensureAutomaticActivation(client: PoolClient, run: RockdevDetectorRunImportV1) {
+  private async ensureAutomaticActivation(client: PoolClient, run: DetectorRunImport) {
     if (
-      run.validation.sampleSize < 100 || run.validation.precision < 0.75 ||
-      run.mode !== "SHADOW"
+      validationPredictedPositives(run) < 100 || run.validation.precision < 0.75 ||
+      run.mode !== "SHADOW" || detectorKind(run) !== "COMPACT_CNN"
     ) return;
+    const version = modelVersion(run);
+    if (!version) return;
+    await this.requireModelCurrent(client, version);
     const reason = "Rockdev quality gate: at least 100 holdout predictions and 75% precision";
-    const inserted = await client.query<{ id: string }>(
+    const inserted = await client.query<{ id: string; activated_at: Date }>(
       `
         INSERT INTO rockdev.detector_activations (
           shadow_run_id, region_id, source_release_id, map_catalog_version,
@@ -834,19 +1014,36 @@ export class RockdevDetectorService {
         ) VALUES ($1, $2, $3, $4, $5, $6, $7)
         ON CONFLICT (region_id, source_release_id, map_catalog_version, model_version)
           DO NOTHING
-        RETURNING id
+        RETURNING id, activated_at
       `,
       [
         run.runId,
         run.regionId,
         run.sourceReleaseId,
         run.mapCatalogVersion,
-        run.modelVersion,
+        version,
         this.detectorSubjectUserId,
         reason,
       ],
     );
     if (!inserted.rows[0]) return;
+    await this.recordModelActive(client, version, run.runId, inserted.rows[0].activated_at);
+    if (run.schemaVersion === 2 && run.detectorKind === "COMPACT_CNN") {
+      await this.publishAutomaticJob(
+        client,
+        inserted.rows[0].id,
+        inserted.rows[0].activated_at,
+        {
+          runId: run.runId,
+          regionId: run.regionId,
+          sourceReleaseId: run.sourceReleaseId,
+          mapCatalogVersion: run.mapCatalogVersion,
+          modelVersion: run.modelVersion,
+          snapshotSha256: run.snapshotSha256,
+          trainingReceiptSha256: run.trainingReceiptSha256,
+        },
+      );
+    }
     await client.query(
       `
         INSERT INTO rockdev.audit_events (
@@ -862,18 +1059,38 @@ export class RockdevDetectorService {
     );
   }
 
-  private async requireActivation(client: PoolClient, run: RockdevDetectorRunImportV1) {
-    const activation = await client.query<{ ok: boolean }>(
-      `
-        SELECT true AS ok
-        FROM rockdev.detector_activations
-        WHERE region_id = $1
-          AND source_release_id = $2
-          AND map_catalog_version = $3
-          AND model_version = $4
-      `,
-      [run.regionId, run.sourceReleaseId, run.mapCatalogVersion, run.modelVersion],
-    );
+  private async requireActivation(client: PoolClient, run: DetectorRunImport) {
+    const version = modelVersion(run);
+    if (!version || detectorKind(run) !== "COMPACT_CNN") {
+      throw new RockdevDetectorError(
+        "activation_required",
+        "automatic detector runs require a compact CNN model",
+      );
+    }
+    await this.requireModelCurrent(client, version);
+    const activation = run.schemaVersion === 2
+      ? await client.query<{ ok: boolean }>(
+        `SELECT true AS ok
+         FROM rockdev.detector_activations AS activation
+         JOIN rockdev.detector_job_publications AS publication
+           ON publication.activation_id = activation.id
+          AND publication.id = $5
+          AND publication.job ->> 'dependsOnActivationId' = activation.id::text
+         WHERE activation.region_id = $1
+           AND activation.source_release_id = $2
+           AND activation.map_catalog_version = $3
+           AND activation.model_version = $4`,
+        [run.regionId, run.sourceReleaseId, run.mapCatalogVersion, version, run.jobId],
+      )
+      : await client.query<{ ok: boolean }>(
+        `SELECT true AS ok
+         FROM rockdev.detector_activations
+         WHERE region_id = $1
+           AND source_release_id = $2
+           AND map_catalog_version = $3
+           AND model_version = $4`,
+        [run.regionId, run.sourceReleaseId, run.mapCatalogVersion, version],
+      );
     if (!activation.rows[0]) {
       throw new RockdevDetectorError(
         "activation_required",
@@ -882,21 +1099,143 @@ export class RockdevDetectorService {
     }
   }
 
+  private async requireModelCurrent(client: PoolClient, version: string): Promise<void> {
+    const stale = await client.query<{ stale: boolean }>(
+      `
+        SELECT EXISTS (
+          SELECT 1 FROM rockdev.detector_model_status_events
+          WHERE model_version = $1 AND state = 'STALE'
+        ) AS stale
+      `,
+      [version],
+    );
+    if (stale.rows[0]?.stale) {
+      throw new RockdevDetectorError(
+        "model_stale",
+        "model was made stale by a retained field-label correction",
+      );
+    }
+  }
+
+  private async recordModelActive(
+    client: PoolClient,
+    modelVersionValue: string,
+    shadowRunId: string,
+    occurredAt: Date,
+  ): Promise<void> {
+    await client.query(
+      `
+        INSERT INTO rockdev.detector_model_status_events (
+          event_id, model_version, state, shadow_run_id, detail, occurred_at
+        ) VALUES ($1, $2, 'ACTIVE', $3, $4::jsonb, $5)
+        ON CONFLICT (event_id) DO NOTHING
+      `,
+      [
+        deterministicUuid(shadowRunId, "model-active-event"),
+        modelVersionValue,
+        shadowRunId,
+        JSON.stringify({ gate: { predictedPositives: 100, precision: 0.75 } }),
+        occurredAt,
+      ],
+    );
+  }
+
+  private async publishAutomaticJob(
+    client: PoolClient,
+    activationId: string,
+    activatedAt: Date,
+    run: ActivationJobBinding,
+  ): Promise<void> {
+    const artifacts = await client.query<{
+      artifact_kind: "SOURCE_MANIFEST" | "LIDAR_COG" | "LAND_AOI";
+      file_name: string;
+    }>(
+      `
+        SELECT artifact_kind, file_name
+        FROM rockdev.detector_source_artifacts
+        WHERE source_release_id = $1
+      `,
+      [run.sourceReleaseId],
+    );
+    const byKind = new Map(artifacts.rows.map((row) => [row.artifact_kind, row.file_name]));
+    const sourceFile = byKind.get("SOURCE_MANIFEST");
+    const analysisCogFile = byKind.get("LIDAR_COG");
+    const aoiFile = byKind.get("LAND_AOI");
+    if (!sourceFile || !analysisCogFile || !aoiFile) {
+      throw new RockdevDetectorError(
+        "source_release_conflict",
+        "automatic job publication requires all immutable detector source artifacts",
+      );
+    }
+    const model = await client.query<{ model_sha256: string }>(
+      `SELECT model_sha256 FROM rockdev.detector_models
+       WHERE version = $1 AND training_snapshot_sha256 = $2
+         AND training_receipt_sha256 = $3`,
+      [run.modelVersion, run.snapshotSha256, run.trainingReceiptSha256],
+    );
+    if (!model.rows[0]) {
+      throw new RockdevDetectorError(
+        "model_version_conflict",
+        "automatic job publication requires the receipt-bound compact CNN",
+      );
+    }
+    const jobId = deterministicUuid(activationId, "auto-create-job");
+    const job = {
+      schemaVersion: 3 as const,
+      contract: "topomare.rockdev.terrain-detector-job.v3" as const,
+      jobId,
+      sourceReleaseId: run.sourceReleaseId,
+      sourceFile,
+      analysisCogFile,
+      aoiFile,
+      generatedAt: activatedAt.toISOString(),
+      scan: {
+        analysisResolutionMetres: 2,
+        heuristicThreshold: 0.35,
+        minimumSeparationMetres: 12,
+        maximumCandidates: 5_000,
+      },
+      thresholds: { heuristic: 0.35, model: 0.5, ensemble: 0.55 },
+      detectorKind: "COMPACT_CNN" as const,
+      mode: "AUTO_CREATE" as const,
+      modelFile: `model-${model.rows[0].model_sha256}.json`,
+      trainingReceiptFile: `training-${run.trainingReceiptSha256}.json`,
+      snapshotSha256: run.snapshotSha256,
+      dependsOnActivationId: activationId,
+    };
+    const jobSha256 = createHash("sha256").update(canonicalJson(job)).digest("hex");
+    const publication = await client.query<{ id: string }>(
+      `
+        INSERT INTO rockdev.detector_job_publications (id, activation_id, job_sha256, job)
+        VALUES ($1, $2, $3, $4::jsonb)
+        ON CONFLICT (activation_id) DO NOTHING
+        RETURNING id
+      `,
+      [jobId, activationId, jobSha256, JSON.stringify(job)],
+    );
+    if (!publication.rows[0]) return;
+    await client.query(
+      `INSERT INTO rockdev.outbox (topic, aggregate_id, payload)
+       VALUES ('rockdev.detector.job.published', $1, $2::jsonb)`,
+      [jobId, JSON.stringify({ jobId, jobSha256, activationId, sourceRunId: run.runId, job })],
+    );
+  }
+
   private async insertCandidate(
     client: PoolClient,
     runId: string,
-    candidate: RockdevDetectorCandidateV1,
+    candidate: DetectorCandidate,
   ) {
     await client.query(
       `
         INSERT INTO rockdev.detector_candidates (
           id, run_id, location, footprint, candidate_kind, heuristic_score,
-          model_score, ensemble_score, reason_codes
+          model_score, ensemble_score, reason_codes, stable_key
         ) VALUES (
           $1, $2,
           ST_SetSRID(ST_Point($3, $4), 4326),
           ST_SetSRID(ST_GeomFromGeoJSON($5), 4326),
-          $6::rockdev.detector_candidate_kind, $7, $8, $9, $10::text[]
+          $6::rockdev.detector_candidate_kind, $7, $8, $9, $10::text[], $11
         )
       `,
       [
@@ -907,9 +1246,10 @@ export class RockdevDetectorService {
         JSON.stringify(candidate.footprint),
         candidate.candidateKind,
         candidate.heuristicScore,
-        candidate.modelScore,
+        candidate.modelScore ?? null,
         candidate.ensembleScore,
         candidate.reasonCodes,
+        "stableKey" in candidate ? candidate.stableKey : null,
       ],
     );
   }
@@ -919,7 +1259,42 @@ export class RockdevDetectorService {
     run: PromotionRun,
     candidate: PromotionCandidate,
   ): Promise<RunCountRow["decision"]> {
+    if (candidate.candidateKind !== "BOULDER_CLUSTER") {
+      return this.recordDecision(client, candidate.candidateId, "CONTEXT_ONLY", {
+        promoting: false,
+      });
+    }
     const coordinates = candidate.location.coordinates;
+    const fieldNegative = await client.query<{ candidate_id: string }>(
+      `
+        SELECT resolved.candidate_id
+        FROM rockdev.detector_resolved_labels AS resolved
+        JOIN rockdev.detector_candidates AS labelled
+          ON labelled.id = resolved.candidate_id
+        LEFT JOIN LATERAL (
+          SELECT corrected_label
+          FROM rockdev.detector_label_corrections
+          WHERE candidate_id = resolved.candidate_id
+          ORDER BY corrected_at DESC, id DESC
+          LIMIT 1
+        ) AS correction ON true
+        WHERE COALESCE(correction.corrected_label, resolved.label) = 'NEGATIVE'
+          AND ST_DWithin(
+            labelled.location::geography,
+            ST_SetSRID(ST_Point($1, $2), 4326)::geography,
+            $3
+          )
+        ORDER BY resolved.resolved_at, resolved.id
+        LIMIT 1
+      `,
+      [coordinates[0], coordinates[1], SUPPRESSION_RADIUS_METRES],
+    );
+    if (fieldNegative.rows[0]) {
+      return this.recordDecision(client, candidate.candidateId, "SUPPRESSED_FIELD_NEGATIVE", {
+        candidateId: fieldNegative.rows[0].candidate_id,
+        radiusMetres: SUPPRESSION_RADIUS_METRES,
+      });
+    }
     const busted = await client.query<{ site_id: string }>(
       `
         SELECT site.id AS site_id
@@ -962,6 +1337,28 @@ export class RockdevDetectorService {
     if (existing.rows[0]) {
       return this.recordDecision(client, candidate.candidateId, "SUPPRESSED_EXISTING", {
         siteId: existing.rows[0].site_id,
+        radiusMetres: SUPPRESSION_RADIUS_METRES,
+      });
+    }
+    const historicalPromotion = await client.query<{ candidate_id: string }>(
+      `
+        SELECT promoted.id AS candidate_id
+        FROM rockdev.detector_candidates AS promoted
+        JOIN rockdev.detector_candidate_events AS event
+          ON event.candidate_id = promoted.id AND event.decision = 'PROMOTED'
+        WHERE ST_DWithin(
+          promoted.location::geography,
+          ST_SetSRID(ST_Point($1, $2), 4326)::geography,
+          $3
+        )
+        ORDER BY event.recorded_at, promoted.id
+        LIMIT 1
+      `,
+      [coordinates[0], coordinates[1], SUPPRESSION_RADIUS_METRES],
+    );
+    if (historicalPromotion.rows[0]) {
+      return this.recordDecision(client, candidate.candidateId, "SUPPRESSED_PROMOTED", {
+        candidateId: historicalPromotion.rows[0].candidate_id,
         radiusMetres: SUPPRESSION_RADIUS_METRES,
       });
     }
@@ -1147,11 +1544,41 @@ export class RockdevDetectorService {
       shadowed: byDecision.get("SHADOWED") ?? 0,
       suppressed: (byDecision.get("SUPPRESSED_BUSTED") ?? 0) +
         (byDecision.get("SUPPRESSED_EXISTING") ?? 0) +
-        (byDecision.get("SUPPRESSED_NEAR_CANDIDATE") ?? 0),
+        (byDecision.get("SUPPRESSED_NEAR_CANDIDATE") ?? 0) +
+        (byDecision.get("SUPPRESSED_FIELD_NEGATIVE") ?? 0) +
+        (byDecision.get("SUPPRESSED_PROMOTED") ?? 0),
       promoted: byDecision.get("PROMOTED") ?? 0,
       held: Math.max(0, Number(total.rows[0]?.count ?? 0) - decided),
     });
   }
+}
+
+function detectorKind(run: DetectorRunImport): "HEURISTIC_BOOTSTRAP" | "COMPACT_CNN" {
+  return run.schemaVersion === 2 ? run.detectorKind : "COMPACT_CNN";
+}
+
+function modelVersion(run: DetectorRunImport): string | null {
+  return run.schemaVersion === 2
+    ? run.detectorKind === "COMPACT_CNN" ? run.modelVersion : null
+    : run.modelVersion;
+}
+
+function modelSha256(run: DetectorRunImport): string | null {
+  return run.schemaVersion === 2
+    ? run.detectorKind === "COMPACT_CNN" ? run.modelSha256 : null
+    : run.modelSha256;
+}
+
+function modelLabelSha256(run: DetectorRunImport): string | null {
+  return run.schemaVersion === 2
+    ? run.detectorKind === "COMPACT_CNN" ? run.snapshotSha256 : null
+    : run.labelSetSha256;
+}
+
+function validationPredictedPositives(run: DetectorRunImport): number {
+  return run.schemaVersion === 2
+    ? run.validation.predictedPositives
+    : run.validation.sampleSize;
 }
 
 function deterministicUuid(seed: string, purpose: string): string {

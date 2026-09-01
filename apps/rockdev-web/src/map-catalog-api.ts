@@ -45,20 +45,86 @@ export function mapStyleSources(
 export function compositeOnlineZoomRange(
   source: Extract<RockdevMapSource, { kind: "COMPOSITE_IMAGERY" }>,
 ): { minimumZoom: number; maximumZoom: number } {
+  return compositeArchiveZoomRange(source);
+}
+
+export function compositeArchiveZoomRange(
+  source: Extract<RockdevMapSource, { kind: "COMPOSITE_IMAGERY" }>,
+): { minimumZoom: number; maximumZoom: number } {
   return {
-    minimumZoom: Math.max(source.minimumZoom, source.online.minimumZoom),
-    maximumZoom: Math.min(source.maximumZoom, source.online.maximumZoom),
+    minimumZoom: source.minimumZoom,
+    maximumZoom: source.maximumZoom,
+  };
+}
+
+export function wmsTileUrl(source: {
+  baseUrl: string;
+  version: "1.1.1";
+  layers: string;
+  styles: string;
+  format: "image/png" | "image/jpeg";
+  spatialReference: "EPSG:3857";
+  tileSize: 256 | 512;
+}): string {
+  const query = new URLSearchParams({
+    service: "WMS", request: "GetMap", version: source.version,
+    layers: source.layers, styles: source.styles, format: source.format,
+    transparent: source.format === "image/png" ? "true" : "false",
+    srs: source.spatialReference, width: String(source.tileSize), height: String(source.tileSize),
+  });
+  return `${source.baseUrl}?${query.toString()}&bbox={bbox-epsg-3857}`;
+}
+
+export function mapLibreRasterSource(
+  source: Extract<RockdevMapSource, {
+    kind: "RASTER_PMTILES" | "COMPOSITE_IMAGERY" | "XYZ_RASTER" | "WMS_RASTER";
+  }>,
+): Record<string, unknown> {
+  if (source.kind === "RASTER_PMTILES") {
+    return {
+      type: "raster",
+      url: `pmtiles://${source.archiveUrl}`,
+      tileSize: source.tileSize,
+      minzoom: source.minimumZoom,
+      maxzoom: source.maximumZoom,
+    };
+  }
+  if (source.kind === "COMPOSITE_IMAGERY") {
+    return {
+      type: "raster",
+      url: `pmtiles://${source.archiveUrl}`,
+      tileSize: source.tileSize,
+      minzoom: source.minimumZoom,
+      maxzoom: source.maximumZoom,
+    };
+  }
+  if (source.kind === "XYZ_RASTER") {
+    return {
+      type: "raster",
+      tiles: [source.urlTemplate],
+      tileSize: source.tileSize,
+      minzoom: source.minimumZoom,
+      maxzoom: source.maximumZoom,
+    };
+  }
+  return {
+    type: "raster",
+    tiles: [wmsTileUrl(source)],
+    tileSize: source.tileSize,
+    minzoom: source.minimumZoom,
+    maxzoom: source.maximumZoom,
   };
 }
 
 export function mapSourceCoversPoint(
   source: RockdevMapSource,
   point: [number, number],
-  endpoint: "DEFAULT" | "ONLINE" | "OFFLINE" = "DEFAULT",
+  _endpoint: "DEFAULT" | "ONLINE" | "OFFLINE" = "DEFAULT",
 ): boolean {
-  const coverage = source.kind === "COMPOSITE_IMAGERY" && endpoint === "ONLINE"
-    ? source.online.coverage
-    : source.coverage;
+  // Composite imagery is rendered from its reviewed hosted archive in both
+  // connected and offline-capable paths. The nested WMS coverage is retained
+  // only as provenance/backward-compatible metadata.
+  const coverage = source.coverage;
   return areaPolygons(coverage).some((polygon) =>
     pointInRing(point, polygon[0] ?? []) &&
     polygon.slice(1).every((hole) => !pointInRing(point, hole)));
@@ -81,7 +147,7 @@ export function selectDefaultBaseSource(
   const candidates = catalog.sources.filter((source) =>
     isImageryRole(source.role) || source.role === "VECTOR_BASEMAP");
   const usable = online
-    ? candidates.filter((source) => mapSourceCoversPoint(source, point, "ONLINE"))
+    ? candidates.filter((source) => mapSourceCoversPoint(source, point))
     : candidates.filter((source) =>
       source.role === "VECTOR_BASEMAP" &&
       source.kind === "VECTOR_PMTILES" &&

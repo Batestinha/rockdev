@@ -1,6 +1,6 @@
 import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
-import { Button, Card, Checkbox, Select, Space, Switch, Typography } from "antd";
-import { ChartSpline, Mountain, Ruler } from "lucide-react";
+import { Button, Checkbox, Collapse, Select, Space, Switch, Typography } from "antd";
+import { ChartSpline, Mountain, Radar, Ruler } from "lucide-react";
 
 export type TerrainTool = "NONE" | "ELEVATION" | "PROFILE";
 
@@ -10,20 +10,26 @@ export function MapLayerControl({
   overlaySourceIds,
   terrainEnabled,
   terrainTool,
+  detectorAvailable = false,
+  detectorEnabled = false,
   onBaseSourceChange,
   onOverlaySourceIdsChange,
   onTerrainEnabledChange,
   onTerrainToolChange,
+  onDetectorEnabledChange,
 }: {
   catalog: RockdevMapCatalog;
   baseSourceId?: string;
   overlaySourceIds: string[];
   terrainEnabled: boolean;
   terrainTool: TerrainTool;
+  detectorAvailable?: boolean;
+  detectorEnabled?: boolean;
   onBaseSourceChange: (sourceId: string) => void;
   onOverlaySourceIdsChange: (sourceIds: string[]) => void;
   onTerrainEnabledChange: (enabled: boolean) => void;
   onTerrainToolChange: (tool: TerrainTool) => void;
+  onDetectorEnabledChange?: (enabled: boolean) => void;
 }) {
   const bases = catalog.sources.filter((source) =>
     source.role === "VECTOR_BASEMAP" || source.role === "SATELLITE_BASEMAP" ||
@@ -31,11 +37,20 @@ export function MapLayerControl({
   const overlays = catalog.sources.filter((source) =>
     source.role === "LIDAR_SLOPE" || source.role === "LIDAR_CONTOURS" ||
     source.role === "TRAIL_OVERLAY");
+  const trail = overlays.find((source) => source.role === "TRAIL_OVERLAY");
+  const terrainOverlays = overlays.filter((source) => source.role !== "TRAIL_OVERLAY");
   const dem = catalog.sources.find((source) => source.role === "LIDAR_DEM" &&
     source.kind === "RASTER_DEM_PMTILES" && source.resolutionClass === "BASE");
+  const setOverlayEnabled = (sourceId: string, enabled: boolean) => {
+    const next = new Set(overlaySourceIds);
+    if (enabled) next.add(sourceId);
+    else next.delete(sourceId);
+    onOverlaySourceIdsChange([...next]);
+  };
   return (
-    <Card size="small" className="map-layer-control" title="Map layers">
+    <div className="map-layer-control">
       <Space direction="vertical" className="site-detail-stack" size="small">
+        <Typography.Text strong>Basemap</Typography.Text>
         <Select
           aria-label="Basemap"
           value={baseSourceId ?? null}
@@ -45,20 +60,39 @@ export function MapLayerControl({
           }))}
           onChange={onBaseSourceChange}
         />
-        {overlays.length > 0 ? (
-          <Checkbox.Group
-            value={overlaySourceIds}
-            options={overlays.map((source) => ({ label: source.title, value: source.sourceId }))}
-            onChange={(values) => onOverlaySourceIdsChange(values.map(String))}
-          />
+        {trail ? (
+          <div className="map-tool-toggle">
+            <Typography.Text>Trails</Typography.Text>
+            <Switch
+              size="small"
+              aria-label="Show trails"
+              checked={overlaySourceIds.includes(trail.sourceId)}
+              onChange={(enabled) => setOverlayEnabled(trail.sourceId, enabled)}
+            />
+          </div>
         ) : null}
+        <div className="map-tool-toggle">
+          <Typography.Text><Radar size={14} /> LiDAR boulder candidates</Typography.Text>
+          <Switch
+            size="small"
+            aria-label="Show LiDAR boulder candidates"
+            disabled={!detectorAvailable}
+            checked={detectorAvailable && detectorEnabled}
+            onChange={(enabled) => onDetectorEnabledChange?.(enabled)}
+          />
+        </div>
         {dem ? (
           <>
-            <Space>
-              <Switch checked={terrainEnabled} onChange={onTerrainEnabledChange} />
+            <div className="map-tool-toggle">
               <Typography.Text><Mountain size={14} /> 3D terrain</Typography.Text>
-            </Space>
-            <Space wrap>
+              <Switch
+                size="small"
+                aria-label="Enable 3D terrain"
+                checked={terrainEnabled}
+                onChange={onTerrainEnabledChange}
+              />
+            </div>
+            <Space wrap className="map-measure-tools">
               <Button
                 size="small"
                 type={terrainTool === "ELEVATION" ? "primary" : "default"}
@@ -74,7 +108,34 @@ export function MapLayerControl({
             </Space>
           </>
         ) : null}
+        {terrainOverlays.length > 0 ? (
+          <Collapse
+            size="small"
+            ghost
+            className="map-tool-advanced"
+            items={[{
+              key: "terrain-overlays",
+              label: "Slope & contours",
+              children: (
+                <Checkbox.Group
+                  value={overlaySourceIds}
+                  options={terrainOverlays.map((source) => ({
+                    label: source.title,
+                    value: source.sourceId,
+                  }))}
+                  onChange={(values) => {
+                    const terrainIds = new Set(terrainOverlays.map((source) => source.sourceId));
+                    onOverlaySourceIdsChange([
+                      ...overlaySourceIds.filter((sourceId) => !terrainIds.has(sourceId)),
+                      ...values.map(String),
+                    ]);
+                  }}
+                />
+              ),
+            }]}
+          />
+        ) : null}
       </Space>
-    </Card>
+    </div>
   );
 }

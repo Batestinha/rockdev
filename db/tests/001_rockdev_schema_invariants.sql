@@ -26,6 +26,16 @@ BEGIN
      OR to_regclass('rockdev.detector_activations') IS NULL
      OR to_regclass('rockdev.detector_candidates') IS NULL
      OR to_regclass('rockdev.detector_candidate_events') IS NULL
+     OR to_regclass('rockdev.detector_source_registrations') IS NULL
+     OR to_regclass('rockdev.detector_source_artifacts') IS NULL
+     OR to_regclass('rockdev.detector_candidate_features') IS NULL
+     OR to_regclass('rockdev.detector_evidence_retention_ledger') IS NULL
+     OR to_regclass('rockdev.detector_resolved_labels') IS NULL
+     OR to_regclass('rockdev.detector_training_snapshots') IS NULL
+     OR to_regclass('rockdev.detector_training_snapshot_items') IS NULL
+     OR to_regclass('rockdev.detector_job_status_events') IS NULL
+     OR to_regclass('rockdev.detector_model_status_events') IS NULL
+     OR to_regclass('rockdev.detector_job_publications') IS NULL
      OR to_regclass('rockdev.topo_line_contributions') IS NULL
      OR to_regclass('rockdev.audit_events') IS NULL THEN
     RAISE EXCEPTION 'fresh Rockdev core schema is incomplete';
@@ -37,7 +47,25 @@ BEGIN
     'detector_runs',
     'detector_activations',
     'detector_candidates',
-    'detector_candidate_events'
+    'detector_candidate_events',
+    'detector_source_registrations',
+    'detector_source_artifacts',
+    'detector_feature_batches',
+    'detector_candidate_features',
+    'detector_evidence_upload_intents',
+    'detector_evidence_upload_events',
+    'detector_evidence_retention_ledger',
+    'detector_evidence_photos',
+    'detector_resolved_labels',
+    'detector_field_negative_suppressions',
+    'detector_field_confirmations',
+    'detector_label_corrections',
+    'detector_training_snapshots',
+    'detector_training_snapshot_items',
+    'detector_training_receipts',
+    'detector_job_status_events',
+    'detector_model_status_events',
+    'detector_job_publications'
   ]
   LOOP
     IF NOT EXISTS (

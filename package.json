@@ -30,6 +30,8 @@
     "check:geospatial-storage": "tsx scripts/check-geospatial-storage.ts",
     "prepare:geospatial-build": "npm --workspace @topomare/rockdev-contracts run build && tsx scripts/prepare-arrabida-build-manifest.ts",
     "prepare:geospatial-deployment": "npm --workspace @topomare/rockdev-contracts run build && tsx scripts/prepare-arrabida-deployment-manifest.ts",
+    "prepare:detector-source-seed": "npm --workspace @topomare/rockdev-contracts run build && tsx scripts/prepare-detector-source-seed.ts",
+    "validate:detector-rollout": "npm --workspace @topomare/rockdev-contracts run build && tsx scripts/validate-detector-rollout.ts",
     "assemble:map-catalog": "npm --workspace @topomare/rockdev-contracts run build && tsx scripts/assemble-map-catalog.ts",
     "check:production-readiness": "node --import tsx scripts/check-production-readiness.ts",
     "test:production-deployment-validator": "node --test ops/production/validate-deployment.test.mjs",

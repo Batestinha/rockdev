@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { ROCKDEV_MAP_CATALOG_CONTRACT } from "@topomare/rockdev-contracts";
 import {
   compositeOnlineZoomRange,
+  mapLibreRasterSource,
   mapSourceCoversPoint,
   mapStyleSources,
   selectDefaultBaseSource,
@@ -81,7 +82,7 @@ describe("provider-neutral map catalog selection", () => {
     expect(selectDefaultBaseSource(catalog(), true, [-7, 40])?.sourceId).toBe("vector");
   });
 
-  it("uses composite WMS coverage online and buffered archive coverage offline", () => {
+  it("uses hosted composite PMTiles coverage online and retains vector underneath", () => {
     const vector = catalog().sources[0]!;
     if (vector.kind !== "VECTOR_PMTILES") throw new Error("expected vector fixture");
     const fixture: RockdevMapCatalogV2 = {
@@ -145,14 +146,26 @@ describe("provider-neutral map catalog selection", () => {
         nativeResolutionMetres: 10,
       }],
     };
-    expect(selectDefaultBaseSource(fixture, true, [-7, 40])?.sourceId).toBe("ortofotos-2025");
+    expect(selectDefaultBaseSource(fixture, true, [-7, 40])?.sourceId).toBe("vector");
     expect(mapSourceCoversPoint(fixture.sources[1]!, [-7, 40], "OFFLINE")).toBe(false);
-    expect(mapSourceCoversPoint(fixture.sources[1]!, [-7, 40], "ONLINE")).toBe(true);
+    expect(mapSourceCoversPoint(fixture.sources[1]!, [-7, 40], "ONLINE")).toBe(false);
+    expect(selectDefaultBaseSource(fixture, true, [-8.98, 38.5])?.sourceId)
+      .toBe("ortofotos-2025");
     expect(selectDefaultBaseSource(fixture, false, [-8.98, 38.5])?.sourceId).toBe("vector");
     const imagery = fixture.sources[1]!;
     if (imagery.kind !== "COMPOSITE_IMAGERY") throw new Error("expected imagery fixture");
     expect(compositeOnlineZoomRange(imagery)).toEqual({ minimumZoom: 14, maximumZoom: 19 });
     expect(mapStyleSources(fixture, imagery.sourceId, [], false).map((source) => source.sourceId))
       .toEqual(["vector", "ortofotos-2025"]);
+    const styleSource = mapLibreRasterSource(imagery);
+    expect(styleSource).toEqual({
+      type: "raster",
+      url: "pmtiles://https://example.test/ortofotos.pmtiles",
+      tileSize: 256,
+      minzoom: 14,
+      maxzoom: 19,
+    });
+    expect(JSON.stringify(styleSource)).not.toContain("GetMap");
+    expect(JSON.stringify(styleSource)).not.toContain("example.test/wms");
   });
 });

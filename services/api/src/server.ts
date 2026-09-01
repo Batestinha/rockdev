@@ -5,11 +5,23 @@ import {
   RockdevCatalogProposalRequestSchema,
   RockdevDrawingExportRequestSchema,
   RockdevDetectorActivationRequestSchema,
+  RockdevDetectorCandidateKindSchema,
+  RockdevDetectorCandidateReviewV2RequestSchema,
   RockdevDetectorCandidateReviewRequestSchema,
+  RockdevDetectorCandidateStatusSchema,
   RockdevDetectorCandidateAdjudicationRequestSchema,
   RockdevDetectorContinuationRequestSchema,
+  RockdevDetectorCorrectionRequestSchema,
+  RockdevDetectorEvidenceCompletionRequestSchema,
+  RockdevDetectorEvidenceIntentRequestSchema,
+  RockdevDetectorFeatureBatchSchema,
+  RockdevDetectorJobEventSchema,
+  RockdevDetectorModelPublicationSchema,
   RockdevDetectorRunImportV1Schema,
+  RockdevDetectorRunImportV2Schema,
+  RockdevDetectorSourceApprovalV2RequestSchema,
   RockdevDetectorSourceApprovalRequestSchema,
+  RockdevDetectorSourceRegistrationSchema,
   RockdevFieldAssignmentCreateRequestSchema,
   RockdevFieldAssignmentRevokeRequestSchema,
   RockdevLineCreateRequestSchema,
@@ -35,6 +47,10 @@ import {
   RockdevDetectorError,
   RockdevDetectorService,
 } from "./rockdev/detector-service.js";
+import {
+  RockdevOperationalDetectorError,
+  RockdevOperationalDetectorService,
+} from "./rockdev/operational-detector-service.js";
 import {
   DrawpileExternalAuthError,
   type DrawpileExternalAuthService,
@@ -120,6 +136,24 @@ const DetectionProvenanceQuerySchema = z.object({
     return z.NEVER;
   }
   return parsed.data;
+});
+const DetectorCandidateQuerySchema = z.object({
+  west: z.coerce.number().min(-180).max(180),
+  south: z.coerce.number().min(-90).max(90),
+  east: z.coerce.number().min(-180).max(180),
+  north: z.coerce.number().min(-90).max(90),
+  kind: RockdevDetectorCandidateKindSchema.optional(),
+  minimumScore: z.coerce.number().min(0).max(1).optional(),
+  status: RockdevDetectorCandidateStatusSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(1_000).default(500),
+  offset: z.coerce.number().int().min(0).max(100_000).default(0),
+}).strict().superRefine((query, context) => {
+  if (query.west >= query.east || query.south >= query.north) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "detector viewport is inverted" });
+  }
+  if (query.east - query.west > 5 || query.north - query.south > 5) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "detector viewport exceeds its bound" });
+  }
 });
 
 const SiteListQuerySchema = z
@@ -229,6 +263,13 @@ export function createServer(input: {
   const detector = input.detectorImport
     ? new RockdevDetectorService(input.pool, input.detectorImport.subjectUserId)
     : undefined;
+  const operationalDetector = input.detectorImport
+    ? new RockdevOperationalDetectorService(
+        input.pool,
+        input.detectorImport.subjectUserId,
+        input.rockdevMediaGateway,
+      )
+    : undefined;
   const mapPacks = new RockdevMapPackService(input.pool, input.mapCatalog);
 
   server.addHook("onSend", async (_request, reply, payload) => {
@@ -326,6 +367,13 @@ export function createServer(input: {
         : error.code === "manifest_integrity_mismatch" ? 422 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
     }
+    if (error instanceof RockdevOperationalDetectorError) {
+      const status = error.code.endsWith("_not_found") ? 404
+        : error.code === "evidence_gateway_unavailable" ? 503
+          : error.code.endsWith("_mismatch") || error.code.endsWith("_verification_failed")
+            ? 422 : 409;
+      return reply.code(status).send({ error: error.code, message: error.message });
+    }
     if (error instanceof RockdevMapPackError) {
       const status = error.code === "map_pack_not_found" ? 404
         : error.code === "map_pack_unavailable" ? 503
@@ -343,6 +391,9 @@ export function createServer(input: {
          AND to_regclass('rockdev.mergin_browser_session_handoffs') IS NOT NULL
          AND to_regclass('rockdev.geospatial_source_releases') IS NOT NULL
          AND to_regclass('rockdev.detector_runs') IS NOT NULL
+         AND to_regclass('rockdev.detector_source_registrations') IS NOT NULL
+         AND to_regclass('rockdev.detector_evidence_retention_ledger') IS NOT NULL
+         AND to_regclass('rockdev.detector_job_publications') IS NOT NULL
          AND NOT EXISTS (
            SELECT 1
            FROM pg_namespace
@@ -398,6 +449,118 @@ export function createServer(input: {
       if (!detector) return reply.code(503).send({ error: "detector_unavailable" });
       try {
         return await detector.provenance(DetectionProvenanceQuerySchema.parse(request.query));
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v1/rockdev/detector-status", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async () => {
+      if (!operationalDetector) {
+        return reply.code(503).send({ error: "detector_unavailable" });
+      }
+      try { return await operationalDetector.status(); }
+      catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v1/rockdev/detector-candidates", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async () => {
+      if (!operationalDetector) {
+        return reply.code(503).send({ error: "detector_unavailable" });
+      }
+      try {
+        const query = DetectorCandidateQuerySchema.parse(request.query);
+        return await operationalDetector.candidates({
+          west: query.west,
+          south: query.south,
+          east: query.east,
+          north: query.north,
+          limit: query.limit,
+          offset: query.offset,
+          ...(query.kind ? { kind: query.kind } : {}),
+          ...(query.minimumScore === undefined ? {} : { minimumScore: query.minimumScore }),
+          ...(query.status ? { status: query.status } : {}),
+        });
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v1/rockdev/detector-candidates/:candidateId/evidence-uploads", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!operationalDetector) {
+        return reply.code(503).send({ error: "detector_unavailable" });
+      }
+      const params = z.object({ candidateId: UuidSchema }).strict().parse(request.params);
+      try {
+        const result = await operationalDetector.createEvidenceIntent(
+          actor.topomareUserId,
+          params.candidateId,
+          RockdevDetectorEvidenceIntentRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v1/rockdev/detector-evidence-uploads/:uploadId/complete", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!operationalDetector) {
+        return reply.code(503).send({ error: "detector_unavailable" });
+      }
+      const params = UploadParamsSchema.parse(request.params) as { uploadId: string };
+      try {
+        return await operationalDetector.completeEvidence(
+          actor.topomareUserId,
+          params.uploadId,
+          RockdevDetectorEvidenceCompletionRequestSchema.parse(request.body),
+        );
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/detector-reviews", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!operationalDetector) {
+        return reply.code(503).send({ error: "detector_unavailable" });
+      }
+      try {
+        const result = await operationalDetector.reviewCandidate(
+          actor.topomareUserId,
+          RockdevDetectorCandidateReviewV2RequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v1/rockdev/detector-sources", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async () => {
+      if (!operationalDetector) {
+        return reply.code(503).send({ error: "detector_unavailable" });
+      }
+      try { return await operationalDetector.listSources(); }
+      catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/detector-source-approvals", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!operationalDetector) {
+        return reply.code(503).send({ error: "detector_unavailable" });
+      }
+      try {
+        const result = await operationalDetector.approveRegisteredSource(
+          actor.topomareUserId,
+          RockdevDetectorSourceApprovalV2RequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v1/rockdev/detector-corrections", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!operationalDetector) {
+        return reply.code(503).send({ error: "detector_unavailable" });
+      }
+      try {
+        const result = await operationalDetector.correctLabel(
+          actor.topomareUserId,
+          RockdevDetectorCorrectionRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
 
@@ -471,6 +634,128 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
+  server.post("/internal/v1/rockdev/detector-sources", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport || !operationalDetector) {
+      return reply.code(503).send({ error: "detector_unavailable" });
+    }
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    try {
+      const result = await operationalDetector.registerSource(
+        RockdevDetectorSourceRegistrationSchema.parse(request.body),
+      );
+      return reply.code(result.replayed ? 200 : 201).send(result);
+    } catch (error) { return domainError(error, reply); }
+  });
+
+  server.post("/internal/v1/rockdev/detector-feature-batches", {
+    bodyLimit: 8_388_608,
+  }, async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport || !operationalDetector) {
+      return reply.code(503).send({ error: "detector_unavailable" });
+    }
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    try {
+      const result = await operationalDetector.importFeatureBatch(
+        RockdevDetectorFeatureBatchSchema.parse(request.body),
+      );
+      return reply.code(result.replayed ? 200 : 202).send(result);
+    } catch (error) { return domainError(error, reply); }
+  });
+
+  server.post("/internal/v1/rockdev/detector-job-events", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport || !operationalDetector) {
+      return reply.code(503).send({ error: "detector_unavailable" });
+    }
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    try {
+      const result = await operationalDetector.recordJobEvent(
+        RockdevDetectorJobEventSchema.parse(request.body),
+      );
+      return reply.code(result.replayed ? 200 : 201).send(result);
+    } catch (error) { return domainError(error, reply); }
+  });
+
+  server.get("/internal/v1/rockdev/detector-training-snapshots/latest", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport || !operationalDetector) {
+      return reply.code(503).send({ error: "detector_unavailable" });
+    }
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    try {
+      const snapshot = await operationalDetector.latestTrainingSnapshot();
+      return snapshot ?? reply.code(404).send({ error: "snapshot_not_found" });
+    } catch (error) { return domainError(error, reply); }
+  });
+
+  server.get("/internal/v1/rockdev/detector-training-snapshots/:snapshotId", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport || !operationalDetector) {
+      return reply.code(503).send({ error: "detector_unavailable" });
+    }
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    const params = z.object({ snapshotId: UuidSchema }).strict().parse(request.params);
+    const query = z.object({ cursor: z.coerce.number().int().min(0).default(0) })
+      .strict().parse(request.query);
+    try {
+      return await operationalDetector.trainingSnapshot(params.snapshotId, query.cursor);
+    } catch (error) { return domainError(error, reply); }
+  });
+
+  server.get("/internal/v1/rockdev/detector-jobs/next", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport || !operationalDetector) {
+      return reply.code(503).send({ error: "detector_unavailable" });
+    }
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    try {
+      const publication = await operationalDetector.nextPublishedJob();
+      return publication ?? reply.code(204).send();
+    } catch (error) { return domainError(error, reply); }
+  });
+
+  server.get("/internal/v1/rockdev/detector-rollout-evidence", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport || !operationalDetector) {
+      return reply.code(503).send({ error: "detector_unavailable" });
+    }
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    try { return await operationalDetector.rolloutEvidence(); }
+    catch (error) { return domainError(error, reply); }
+  });
+
+  server.post("/internal/v1/rockdev/detector-models", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport || !operationalDetector) {
+      return reply.code(503).send({ error: "detector_unavailable" });
+    }
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    try {
+      const result = await operationalDetector.publishModel(
+        RockdevDetectorModelPublicationSchema.parse(request.body),
+      );
+      return reply.code(result.replayed ? 200 : 201).send(result);
+    } catch (error) { return domainError(error, reply); }
+  });
+
   server.post("/internal/v1/rockdev/detector-runs", {
     bodyLimit: 16_777_216,
   }, async (request, reply) => {
@@ -482,8 +767,12 @@ export function createServer(input: {
       return reply.code(401).send({ error: "invalid_service_credential" });
     }
     try {
+      const version = z.object({ schemaVersion: z.number().int() }).passthrough()
+        .parse(request.body).schemaVersion;
       const result = await detector.importRun(
-        RockdevDetectorRunImportV1Schema.parse(request.body),
+        version === 2
+          ? RockdevDetectorRunImportV2Schema.parse(request.body)
+          : RockdevDetectorRunImportV1Schema.parse(request.body),
       );
       return reply.code(result.replayed ? 200 : 202).send(result);
     } catch (error) { return domainError(error, reply); }

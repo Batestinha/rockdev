@@ -20,6 +20,13 @@ the OCI inventories, SBOMs, provenance, and no-overwrite publication receipts ou
 checkout, and copy the generated `runtime-images.env` and `runtime-integrity.env` values into the
 owner-private production environment.
 
+The reviewed detector-source seed image is a separate protected-artifact build, not one of the
+source-only runtime images. Prepare and publish it on the encrypted development filesystem using
+`ops/detector-seed/README.md`; resolve its registry digest into
+`ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE`. Never place the 4.6 GB COG in the repository build context or
+copy it to the production host outside the immutable seed image. A detector-model seed image is
+created by that same workflow only after genuine field evidence produces an eligible snapshot.
+
 ```sh
 npm run build:drawpile-toolchains -- \
   --env /absolute/drawpile-toolchain-build.env \
@@ -109,14 +116,21 @@ immutable source manifest, reviewed Portugal archive, exact build artifacts, and
 documented in `ops/geospatial/README.md`; do not copy or edit either example manifest into a live
 release. Keep the generated manifest at or below the release contract's 8 MiB bound.
 
-Terrain proposal jobs use `topomare.rockdev.terrain-detector-job.v2`. Put the exact source
-manifest, its `arrabida-lidar-analysis-v2.cog.tif`, the source-bound land AOI, model, and label set
-in the detector `inputs` directory; the job names those files plus a canonical `generatedAt`, mode,
-three scoring thresholds, scan resolution, separation, and candidate cap. Do not supply a
-pre-generated candidate document for v2. The worker hashes the COG and AOI against the source
-manifest before its pinned generator can read either file. It then writes the generated candidate
-set and scored run immutably under `runs`, and records the candidate-set digest in the submission
-receipt.
+New terrain jobs use `topomare.rockdev.terrain-detector-job.v3`; v1/v2 remain read-only historical
+compatibility. The source seed supplies the exact manifest, `arrabida-lidar-analysis-v2.cog.tif`,
+source-bound land AOI, and a `HEURISTIC_BOOTSTRAP`/`SHADOW` job. That job has no model or label file
+and fixes the initial scan at 2 m, 0.35, 12 m, and 5,000 candidates. The worker hashes the 4.6 GB COG
+and AOI sequentially, registers their immutable bindings, and stops before candidate generation
+until a `rockdev.admin` reviewer approves the exact manifest digest. It then writes candidate sets,
+run manifests, bounded 250-item feature batches, job events, and worker receipts immutably.
+
+CNN v3 jobs arrive only through a separately published model seed image containing canonical model
+JSON, training receipt, and dependent shadow job. Training is development-only and reads immutable
+snapshot pages through the dedicated authenticated HTTP endpoint—never through a database
+credential. A shadow result activates automatically only at 100 predicted holdout positives and
+0.75 precision; only activation publishes the dependent automatic job. Do not declare a model or
+`ACTIVE` stage before those genuine field-evidence facts and both shadow/automatic worker receipts
+exist.
 
 Provision the three external Rockdev volumes against dedicated directories on the encrypted
 Topomare data filesystem before rendering Compose. Never bind the general storage root or another
@@ -300,24 +314,49 @@ rockdev_compose run --rm --no-deps provision-mergin
 rockdev_compose run --rm --no-deps media-data-init
 rockdev_compose run --rm --no-deps map-pack-data-init
 rockdev_compose run --rm --no-deps detector-data-init
-rockdev_compose up --detach media-gateway api
+rockdev_compose run --rm --no-deps detector-source-seed
+rockdev_compose up --detach media-gateway api web
+ROCKDEV_DETECTOR_ROLLOUT_STAGE=SEEDED \
+  rockdev_compose run --rm --no-deps detector-rollout-readiness
+rockdev_compose up --detach terrain-detector-worker
+```
+
+The first worker pass verifies the large COG and AOI sequentially, registers their exact source
+bindings, emits `SOURCE_VERIFIED`, and waits without running the candidate generator. Through an
+ingress route restricted to the deployment administrator, open the detector's administrator source
+view. Compare release UUID, manifest digest, all three artifact sizes/digests, and map-catalog
+version to the accepted seed inventory, then submit the v2 approval with a retained review reason.
+Do not approve a partial or conflicting registration. Regular viewers cannot perform this action.
+
+After approval, restart only the idle detector worker to request an immediate pass instead of
+waiting for its one-hour poll. Wait for its immutable bootstrap receipt, nonzero boulder candidates,
+and complete feature rows, then prove `FIELD_REVIEW`. This scan can be I/O intensive; do not run a
+seed, backup, map build, or second detector process concurrently.
+
+```sh
+rockdev_compose restart terrain-detector-worker
+ROCKDEV_DETECTOR_ROLLOUT_STAGE=FIELD_REVIEW \
+  rockdev_compose run --rm --no-deps detector-rollout-readiness
 rockdev_compose run --rm --no-deps drawpile-data-init
 rockdev_compose run --rm --no-deps drawpile-bootstrap
 rockdev_compose up --detach drawpile-server drawpile-command-agent
 rockdev_compose up --detach \
-  media-retention-worker map-pack-worker terrain-detector-worker \
+  media-retention-worker map-pack-worker \
   mergin-celery-worker mergin-celery-beat \
   mergin-intake-worker mergin-attachment-worker drawpile-outbox-worker \
   drawpile-export-worker
-rockdev_compose up --detach web drawpile-web
+rockdev_compose up --detach drawpile-web
 rockdev_compose run --rm --no-deps release-readiness
 npm run production:validate -- live --env /run/rockdev/release.env
 ```
 
 Every one-shot must exit zero, every steady container must be running and healthy, worker freshness
 files must be current, and the readiness job must report no Mergin reconciliation or Drawpile
-publication backlog. Run the same automated closed-ingress journey used by the restore clone against
-the production candidate. Do not substitute a manual browser/device report.
+publication backlog. Set `ROCKDEV_DETECTOR_ROLLOUT_STAGE=FIELD_REVIEW` in the owner-private release
+environment only after its readiness proof passes. Leave it there until genuine field evidence,
+model seeding, eligible shadow validation, activation, and an automatic-run receipt allow the
+`ACTIVE` validator to pass. Run the same automated closed-ingress journey used by the restore clone
+against the production candidate. Do not substitute a manual browser/device report.
 
 ## 5. Open routes in stages
 

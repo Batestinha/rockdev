@@ -271,6 +271,27 @@ test("terrain detector initialization can traverse its post-chown private root",
   );
 });
 
+test("detector source seeding is image-only and rollout declarations use read-only evidence", () => {
+  const model = renderCompose(environmentPath.pathname);
+  const seed = model.services["detector-source-seed"];
+  assert.equal(seed.network_mode, "none");
+  assert.equal(seed.user, "10001:10001");
+  assert.equal(seed.volumes[0].type, "volume");
+  assert.equal(seed.volumes[0].source, "detector-data");
+
+  const readiness = model.services["detector-rollout-readiness"];
+  assert.deepEqual(Object.keys(readiness.networks), ["backend"]);
+  assert.equal(readiness.volumes[0].read_only, true);
+  assert.equal(readiness.command.includes("SEEDED"), true);
+
+  const writableEvidence = structuredClone(model);
+  writableEvidence.services["detector-rollout-readiness"].volumes[0].read_only = false;
+  assert.throws(
+    () => validateRenderedCompose(writableEvidence, environment, { allowExample: true }),
+    /terrain_detector_rollout_readiness_boundary_invalid/u,
+  );
+});
+
 test("Drawpile storage initialization is isolated and capability-bounded", () => {
   const model = renderCompose(environmentPath.pathname);
   const initializer = model.services["drawpile-data-init"];

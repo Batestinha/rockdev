@@ -1,0 +1,584 @@
+#!/usr/bin/env python3
+"""Development-only deterministic trainer for Rockdev's compact terrain CNN."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import stat
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from pathlib import Path
+from typing import Any
+
+# These must be fixed before NumPy loads a BLAS implementation.
+for variable in (
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "MKL_NUM_THREADS",
+    "VECLIB_MAXIMUM_THREADS",
+    "NUMEXPR_NUM_THREADS",
+):
+    os.environ[variable] = "1"
+
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+
+
+CHANNELS = ("slope", "roughness", "localRelief", "curvature")
+FILTERS = 8
+EPOCHS = 200
+BATCH_SIZE = 32
+LEARNING_RATE = 0.001
+L2 = 0.0001
+MAXIMUM_PAGE_BYTES = 16 * 1024 * 1024
+MAXIMUM_LABELS = 100_000
+
+
+def absolute_path(value: str) -> Path:
+    path = Path(value)
+    if not path.is_absolute() or path.resolve() != path or path == Path("/"):
+        raise argparse.ArgumentTypeError("trainer paths must be absolute and normalized")
+    return path
+
+
+def canonical_datetime(value: str) -> str:
+    import datetime as dt
+
+    if not value.endswith("Z"):
+        raise argparse.ArgumentTypeError("trained-at must be canonical UTC")
+    try:
+        parsed = dt.datetime.fromisoformat(value[:-1] + "+00:00")
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("trained-at is invalid") from error
+    canonical = parsed.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    if canonical != value:
+        raise argparse.ArgumentTypeError("trained-at must use millisecond UTC precision")
+    return value
+
+
+def sha256(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def canonical_number(value: float | int) -> str:
+    if isinstance(value, bool):
+        raise TypeError("boolean is not a number")
+    if isinstance(value, int):
+        return str(value)
+    number = float(value)
+    if not math.isfinite(number):
+        raise TypeError("non-finite number is not valid JSON")
+    if number == 0:
+        return "0"
+    text = repr(number).lower()
+    if "e" not in text:
+        return text
+    coefficient, exponent_text = text.split("e", 1)
+    exponent = int(exponent_text)
+    negative = coefficient.startswith("-")
+    unsigned = coefficient[1:] if negative else coefficient
+    integer, dot, fraction = unsigned.partition(".")
+    digits = integer + (fraction if dot else "")
+    decimal_index = len(integer) + exponent
+    if decimal_index <= 0:
+        expanded = "0." + ("0" * -decimal_index) + digits
+    elif decimal_index >= len(digits):
+        expanded = digits + ("0" * (decimal_index - len(digits)))
+    else:
+        expanded = digits[:decimal_index] + "." + digits[decimal_index:]
+    return ("-" if negative else "") + expanded
+
+
+def canonical_json(value: Any) -> str:
+    if value is None:
+        return "null"
+    if value is True:
+        return "true"
+    if value is False:
+        return "false"
+    if isinstance(value, (int, float)):
+        return canonical_number(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    if isinstance(value, list):
+        return "[" + ",".join(canonical_json(item) for item in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ",".join(
+            canonical_json(key) + ":" + canonical_json(value[key])
+            for key in sorted(value)
+        ) + "}"
+    raise TypeError(f"unsupported canonical JSON value: {type(value).__name__}")
+
+
+def read_token(path: Path) -> str:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        metadata = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(metadata.st_mode)
+            or metadata.st_size < 32
+            or metadata.st_size > 4096
+            or metadata.st_mode & 0o077
+        ):
+            raise ValueError("training credential is not one owner-only bounded file")
+        token = os.read(descriptor, metadata.st_size).decode("utf-8").strip()
+    finally:
+        os.close(descriptor)
+    if len(token) < 32 or any(character in token for character in "\r\n\0"):
+        raise ValueError("training credential is invalid")
+    return token
+
+
+def api_json(origin: str, path: str, token: str) -> dict[str, Any]:
+    request = urllib.request.Request(
+        origin + path,
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
+        method="GET",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            declared = int(response.headers.get("Content-Length", "0"))
+            if declared > MAXIMUM_PAGE_BYTES:
+                raise ValueError("training snapshot page exceeds its byte bound")
+            body = response.read(MAXIMUM_PAGE_BYTES + 1)
+    except urllib.error.HTTPError as error:
+        detail = error.read(4096).decode("utf-8", errors="replace")
+        raise RuntimeError(f"training snapshot API returned {error.code}: {detail}") from error
+    if len(body) > MAXIMUM_PAGE_BYTES:
+        raise ValueError("training snapshot page exceeds its byte bound")
+    document = json.loads(body.decode("utf-8"))
+    if not isinstance(document, dict):
+        raise ValueError("training snapshot response must be one object")
+    return document
+
+
+def load_snapshot(origin: str, snapshot_id: str, token: str) -> dict[str, Any]:
+    cursor = 0
+    items: list[dict[str, Any]] = []
+    metadata: dict[str, Any] | None = None
+    while True:
+        page = api_json(
+            origin,
+            "/internal/v1/rockdev/detector-training-snapshots/"
+            + urllib.parse.quote(snapshot_id, safe="")
+            + f"?cursor={cursor}",
+            token,
+        )
+        page_metadata = {key: page.get(key) for key in (
+            "snapshotId",
+            "snapshotSha256",
+            "sequence",
+            "cutoffAt",
+            "labelCount",
+            "positiveCount",
+            "negativeCount",
+            "sourceReleaseIds",
+        )}
+        if metadata is None:
+            metadata = page_metadata
+        elif metadata != page_metadata:
+            raise ValueError("training snapshot metadata changed between pages")
+        page_items = page.get("items")
+        if not isinstance(page_items, list) or len(page_items) > 100:
+            raise ValueError("training snapshot page has an invalid item list")
+        for item in page_items:
+            if not isinstance(item, dict) or item.get("ordinal") != len(items):
+                raise ValueError("training snapshot ordinals are not contiguous")
+            channels = item.get("channels")
+            if not isinstance(channels, dict) or sha256(
+                canonical_json(channels).encode("utf-8")
+            ) != item.get("featureSha256"):
+                raise ValueError("training feature digest differs from its retained channels")
+            items.append(item)
+            if len(items) > MAXIMUM_LABELS:
+                raise ValueError("training snapshot exceeds its label bound")
+        next_cursor = page.get("nextCursor")
+        if next_cursor is None:
+            break
+        if not isinstance(next_cursor, int) or next_cursor != len(items) or next_cursor <= cursor:
+            raise ValueError("training snapshot cursor did not advance deterministically")
+        cursor = next_cursor
+    assert metadata is not None
+    if len(items) != metadata["labelCount"]:
+        raise ValueError("training snapshot item count differs from its declaration")
+    return {**metadata, "items": items}
+
+
+def terrain_heuristic(channels: np.ndarray) -> np.ndarray:
+    slope = np.maximum(0, channels[:, 0].mean(axis=(1, 2)))
+    roughness = np.maximum(0, channels[:, 1].mean(axis=(1, 2)))
+    relief = np.maximum(0, channels[:, 2].mean(axis=(1, 2)))
+    curvature = np.abs(channels[:, 3]).mean(axis=(1, 2))
+    return np.clip(slope * 0.25 + roughness * 0.30 + relief * 0.30 + curvature * 0.15, 0, 1)
+
+
+def forward(
+    inputs: np.ndarray,
+    kernels: np.ndarray,
+    filter_bias: np.ndarray,
+    dense: np.ndarray,
+    dense_bias: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    windows = sliding_window_view(inputs, (3, 3), axis=(2, 3))
+    convolution = np.einsum("bcxyij,fcij->bfxy", windows, kernels, optimize=False)
+    convolution += filter_bias[None, :, None, None]
+    pooled = np.maximum(0, convolution).mean(axis=(2, 3))
+    logits = pooled @ dense + dense_bias[0]
+    probabilities = 1 / (1 + np.exp(-np.clip(logits, -40, 40)))
+    return probabilities, convolution, pooled, windows
+
+
+def train(snapshot: dict[str, Any]) -> tuple[dict[str, Any], dict[str, int | float]]:
+    items = snapshot["items"]
+    inputs = np.asarray([
+        [item["channels"][channel] for channel in CHANNELS]
+        for item in items
+    ], dtype=np.float64).reshape((-1, 4, 16, 16))
+    labels = np.asarray([1.0 if item["truth"] else 0.0 for item in items], dtype=np.float64)
+    training = np.asarray([item["partition"] == "TRAIN" for item in items], dtype=bool)
+    holdout = ~training
+    training_labels = labels[training]
+    if (
+        training_labels.size < 2
+        or np.count_nonzero(training_labels == 1) == 0
+        or np.count_nonzero(training_labels == 0) == 0
+        or np.count_nonzero(holdout) == 0
+    ):
+        raise ValueError("spatial split must contain both training classes and a holdout")
+    seed = int(snapshot["snapshotSha256"][:8], 16)
+    random = np.random.default_rng(seed)
+    kernels = random.normal(0, math.sqrt(2 / 36), size=(FILTERS, 4, 3, 3))
+    filter_bias = np.zeros(FILTERS, dtype=np.float64)
+    dense = random.normal(0, math.sqrt(2 / FILTERS), size=FILTERS)
+    dense_bias = np.zeros(1, dtype=np.float64)
+    parameters = (kernels, filter_bias, dense, dense_bias)
+    first_moment = tuple(np.zeros_like(parameter) for parameter in parameters)
+    second_moment = tuple(np.zeros_like(parameter) for parameter in parameters)
+    positive_weight = training_labels.size / (2 * np.count_nonzero(training_labels == 1))
+    negative_weight = training_labels.size / (2 * np.count_nonzero(training_labels == 0))
+    training_indices = np.flatnonzero(training)
+    step = 0
+    for _epoch in range(EPOCHS):
+        ordered_indices = random.permutation(training_indices)
+        for start in range(0, training_indices.size, BATCH_SIZE):
+            batch_indices = ordered_indices[start:start + BATCH_SIZE]
+            batch_inputs = inputs[batch_indices]
+            batch_labels = labels[batch_indices]
+            probabilities, convolution, pooled, windows = forward(
+                batch_inputs, kernels, filter_bias, dense, dense_bias
+            )
+            weights = np.where(batch_labels == 1, positive_weight, negative_weight)
+            gradient_logits = weights * (probabilities - batch_labels) / batch_labels.size
+            gradient_dense = pooled.T @ gradient_logits + L2 * dense
+            gradient_dense_bias = np.asarray([gradient_logits.sum()])
+            gradient_pooled = gradient_logits[:, None] * dense[None, :]
+            gradient_convolution = (
+                gradient_pooled[:, :, None, None]
+                * (convolution > 0)
+                / (convolution.shape[2] * convolution.shape[3])
+            )
+            gradient_kernels = np.einsum(
+                "bcxyij,bfxy->fcij", windows, gradient_convolution, optimize=False
+            ) + L2 * kernels
+            gradient_filter_bias = gradient_convolution.sum(axis=(0, 2, 3))
+            gradients = (
+                gradient_kernels,
+                gradient_filter_bias,
+                gradient_dense,
+                gradient_dense_bias,
+            )
+            step += 1
+            for index, (parameter, gradient) in enumerate(zip(parameters, gradients, strict=True)):
+                first_moment[index][...] = 0.9 * first_moment[index] + 0.1 * gradient
+                second_moment[index][...] = 0.999 * second_moment[index] + 0.001 * gradient * gradient
+                corrected_first = first_moment[index] / (1 - 0.9**step)
+                corrected_second = second_moment[index] / (1 - 0.999**step)
+                parameter -= LEARNING_RATE * corrected_first / (np.sqrt(corrected_second) + 1e-8)
+    holdout_probabilities, _convolution, _pooled, _windows = forward(
+        inputs[holdout], kernels, filter_bias, dense, dense_bias
+    )
+    holdout_heuristic = terrain_heuristic(inputs[holdout])
+    predicted = (
+        (holdout_heuristic >= 0.35)
+        & (holdout_probabilities >= 0.50)
+        & (holdout_heuristic * 0.45 + holdout_probabilities * 0.55 >= 0.55)
+    )
+    truth = labels[holdout] == 1
+    true_positive = int(np.count_nonzero(predicted & truth))
+    false_positive = int(np.count_nonzero(predicted & ~truth))
+    true_negative = int(np.count_nonzero(~predicted & ~truth))
+    false_negative = int(np.count_nonzero(~predicted & truth))
+    predicted_positives = true_positive + false_positive
+    holdout_receipt: dict[str, int | float] = {
+        "truePositive": true_positive,
+        "falsePositive": false_positive,
+        "trueNegative": true_negative,
+        "falseNegative": false_negative,
+        "predictedPositives": predicted_positives,
+        "precision": 0 if predicted_positives == 0 else true_positive / predicted_positives,
+    }
+    model_parameters = {
+        "kernels": kernels,
+        "filterBias": filter_bias,
+        "dense": dense,
+        "denseBias": dense_bias,
+        "seed": seed,
+    }
+    return model_parameters, holdout_receipt
+
+
+def atomic_write(path: Path, document: dict[str, Any]) -> None:
+    if path.exists():
+        raise FileExistsError(f"immutable trainer output already exists: {path.name}")
+    temporary = path.parent / f".{path.name}.{uuid.uuid4()}.partial"
+    encoded = (canonical_json(document) + "\n").encode("utf-8")
+    descriptor = os.open(
+        temporary,
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+        0o600,
+    )
+    try:
+        remaining = memoryview(encoded)
+        while remaining:
+            written = os.write(descriptor, remaining)
+            if written < 1:
+                raise OSError("trainer output write made no progress")
+            remaining = remaining[written:]
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    try:
+        os.link(temporary, path, follow_symlinks=False)
+    finally:
+        os.unlink(temporary)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
+def deterministic_uuid(seed: str, purpose: str) -> str:
+    value = bytearray(hashlib.sha256((purpose + "\0" + seed).encode("utf-8")).digest()[:16])
+    value[6] = (value[6] & 0x0F) | 0x50
+    value[8] = (value[8] & 0x3F) | 0x80
+    return str(uuid.UUID(bytes=bytes(value)))
+
+
+def seed_binding(path: Path, target_file: str, document: dict[str, Any]) -> dict[str, Any]:
+    encoded = (canonical_json(document) + "\n").encode("utf-8")
+    return {
+        "sourceFile": path.name,
+        "targetFile": target_file,
+        "sha256": sha256(encoded),
+        "byteSize": len(encoded),
+    }
+
+
+def parse_arguments() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--api-origin", required=True)
+    parser.add_argument("--token-file", required=True, type=absolute_path)
+    parser.add_argument("--snapshot-id", required=True)
+    parser.add_argument("--output", required=True, type=absolute_path)
+    parser.add_argument("--tree-sha256", required=True)
+    parser.add_argument("--trainer-image-digest", required=True)
+    parser.add_argument("--trained-at", required=True, type=canonical_datetime)
+    parser.add_argument("--model-version")
+    parser.add_argument("--source-release-id", required=True)
+    parser.add_argument("--source-file", default="arrabida-source-manifest.json")
+    parser.add_argument("--analysis-cog-file", default="arrabida-lidar-analysis-v2.cog.tif")
+    parser.add_argument("--aoi-file", default="arrabida-land.geojson")
+    arguments = parser.parse_args()
+    parsed_origin = urllib.parse.urlparse(arguments.api_origin)
+    if (
+        parsed_origin.scheme not in ("https", "http")
+        or parsed_origin.username
+        or parsed_origin.password
+        or parsed_origin.path not in ("", "/")
+        or parsed_origin.query
+        or parsed_origin.fragment
+        or (parsed_origin.scheme == "http" and parsed_origin.hostname not in (
+            "127.0.0.1", "localhost", "api"
+        ))
+    ):
+        parser.error("API origin must be exact credential-free HTTPS or private development HTTP")
+    arguments.api_origin = arguments.api_origin.rstrip("/")
+    try:
+        uuid.UUID(arguments.snapshot_id)
+    except ValueError:
+        parser.error("snapshot-id must be a UUID")
+    try:
+        uuid.UUID(arguments.source_release_id)
+    except ValueError:
+        parser.error("source-release-id must be a UUID")
+    for name, value, suffix in (
+        ("source-file", arguments.source_file, ".json"),
+        ("analysis-cog-file", arguments.analysis_cog_file, ".cog.tif"),
+        ("aoi-file", arguments.aoi_file, ".geojson"),
+    ):
+        if (
+            not isinstance(value, str)
+            or not value
+            or len(value) > 255
+            or value[0] not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+            or not value.endswith(suffix)
+            or any(character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-" for character in value)
+            or "/" in value
+            or "\\" in value
+        ):
+            parser.error(f"{name} must be one bounded detector input filename")
+    if arguments.model_version is not None and (
+        not arguments.model_version.strip()
+        or len(arguments.model_version) > 255
+        or any(character.isspace() for character in arguments.model_version)
+    ):
+        parser.error("model-version must be one bounded non-whitespace identifier")
+    if not arguments.output.is_dir():
+        parser.error("output must be an existing directory")
+    if not isinstance(arguments.tree_sha256, str) or len(arguments.tree_sha256) != 64 or any(
+        character not in "0123456789abcdef" for character in arguments.tree_sha256
+    ):
+        parser.error("tree-sha256 must be lowercase SHA-256")
+    if (
+        not isinstance(arguments.trainer_image_digest, str)
+        or not arguments.trainer_image_digest.startswith("sha256:")
+        or len(arguments.trainer_image_digest) != 71
+        or any(character not in "0123456789abcdef" for character in arguments.trainer_image_digest[7:])
+    ):
+        parser.error("trainer-image-digest must be a sha256 OCI digest")
+    return arguments
+
+
+def main() -> None:
+    arguments = parse_arguments()
+    token = read_token(arguments.token_file)
+    snapshot = load_snapshot(arguments.api_origin, arguments.snapshot_id, token)
+    if arguments.source_release_id not in snapshot["sourceReleaseIds"]:
+        raise ValueError("shadow-job source release is absent from the immutable snapshot")
+    parameters, holdout = train(snapshot)
+    version = arguments.model_version or (
+        "arrabida-compact-cnn-" + snapshot["snapshotSha256"][:16]
+    )
+    model = {
+        "schemaVersion": 1,
+        "contract": "topomare.rockdev.terrain-cnn.v1",
+        "modelVersion": version,
+        "inputSize": 16,
+        "channelOrder": list(CHANNELS),
+        "filters": [{
+            "bias": float(parameters["filterBias"][index]),
+            "kernels": {
+                channel: [float(value) for value in parameters["kernels"][index, channel_index].reshape(-1)]
+                for channel_index, channel in enumerate(CHANNELS)
+            },
+        } for index in range(FILTERS)],
+        "denseWeights": [float(value) for value in parameters["dense"]],
+        "denseBias": float(parameters["denseBias"][0]),
+    }
+    model_sha256 = sha256(canonical_json(model).encode("utf-8"))
+    training_blocks = sorted({
+        item["spatialBlock"] for item in snapshot["items"] if item["partition"] == "TRAIN"
+    })
+    holdout_blocks = sorted({
+        item["spatialBlock"] for item in snapshot["items"] if item["partition"] == "HOLDOUT"
+    })
+    trainer_sha256 = sha256(Path(__file__).read_bytes())
+    receipt = {
+        "schemaVersion": 1,
+        "contract": "topomare.rockdev.detector-training-receipt.v1",
+        "modelVersion": version,
+        "sourceReleaseIds": snapshot["sourceReleaseIds"],
+        "snapshotId": snapshot["snapshotId"],
+        "snapshotSha256": snapshot["snapshotSha256"],
+        "split": {
+            "algorithm": "sha256-block-mod3-v1",
+            "blockSizeMetres": 2000,
+            "trainingBlocks": training_blocks,
+            "holdoutBlocks": holdout_blocks,
+        },
+        "code": {
+            "treeSha256": arguments.tree_sha256,
+            "trainerSha256": trainer_sha256,
+        },
+        "trainerImageDigest": arguments.trainer_image_digest,
+        "hyperparameters": {
+            "filters": FILTERS,
+            "kernelSize": 3,
+            "epochs": EPOCHS,
+            "batchSize": BATCH_SIZE,
+            "learningRate": LEARNING_RATE,
+            "l2": L2,
+            "loss": "class-balanced-binary-cross-entropy",
+            "optimizer": "adam",
+        },
+        "thresholds": {"heuristic": 0.35, "model": 0.5, "ensemble": 0.55},
+        "holdout": holdout,
+        "seed": parameters["seed"],
+        "modelSha256": model_sha256,
+        "trainedAt": arguments.trained_at,
+    }
+    receipt_sha256 = sha256(canonical_json(receipt).encode("utf-8"))
+    publication = {"model": model, "receipt": receipt, "receiptSha256": receipt_sha256}
+    model_path = arguments.output / f"model-{model_sha256}.json"
+    receipt_path = arguments.output / f"training-{receipt_sha256}.json"
+    publication_path = arguments.output / f"publication-{receipt_sha256}.json"
+    shadow_job = {
+        "schemaVersion": 3,
+        "contract": "topomare.rockdev.terrain-detector-job.v3",
+        "jobId": deterministic_uuid(receipt_sha256, "terrain-cnn-shadow-job"),
+        "sourceReleaseId": arguments.source_release_id,
+        "sourceFile": arguments.source_file,
+        "analysisCogFile": arguments.analysis_cog_file,
+        "aoiFile": arguments.aoi_file,
+        "generatedAt": arguments.trained_at,
+        "scan": {
+            "analysisResolutionMetres": 2,
+            "heuristicThreshold": 0.35,
+            "minimumSeparationMetres": 12,
+            "maximumCandidates": 5000,
+        },
+        "thresholds": {"heuristic": 0.35, "model": 0.5, "ensemble": 0.55},
+        "detectorKind": "COMPACT_CNN",
+        "mode": "SHADOW",
+        "modelFile": model_path.name,
+        "trainingReceiptFile": receipt_path.name,
+        "snapshotSha256": snapshot["snapshotSha256"],
+    }
+    shadow_job_path = arguments.output / f"cnn-shadow-{receipt_sha256}.job.json"
+    seed_manifest_path = arguments.output / "seed-manifest.json"
+    seed_manifest = {
+        "schemaVersion": 1,
+        "contract": "topomare.rockdev.detector-artifact-seed.v1",
+        "kind": "MODEL",
+        "artifacts": [
+            seed_binding(model_path, f"inputs/{model_path.name}", model),
+            seed_binding(receipt_path, f"inputs/{receipt_path.name}", receipt),
+            seed_binding(shadow_job_path, f"jobs/{shadow_job_path.name}", shadow_job),
+        ],
+    }
+    atomic_write(model_path, model)
+    atomic_write(receipt_path, receipt)
+    atomic_write(publication_path, publication)
+    atomic_write(shadow_job_path, shadow_job)
+    atomic_write(seed_manifest_path, seed_manifest)
+    print(canonical_json({
+        "snapshotId": snapshot["snapshotId"],
+        "modelVersion": version,
+        "modelFile": model_path.name,
+        "trainingReceiptFile": receipt_path.name,
+        "publicationFile": publication_path.name,
+        "shadowJobFile": shadow_job_path.name,
+        "seedManifestFile": seed_manifest_path.name,
+        "holdout": holdout,
+    }))
+
+
+if __name__ == "__main__":
+    main()

@@ -201,8 +201,8 @@ export function RockdevOfflinePanel({
                 <Space direction="vertical" className="site-detail-stack">
                   <Typography.Text type="secondary">
                     Draw a regional rectangle. Rockdev extracts a verified portable file from its
-                    reviewed original-derived 25 cm Arrábida master; online viewing uses DGT's
-                    official Ortofotos 2025 WMS.
+                    reviewed original-derived 25 cm Arrábida master. Normal connected and offline-
+                    capable viewing use the same range-served hosted PMTiles archive.
                   </Typography.Text>
                   <Space wrap>
                     <Button icon={<Scan size={15} />} onClick={() => {

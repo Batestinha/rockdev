@@ -1,0 +1,9 @@
+# syntax=docker/dockerfile:1.7
+ARG ROCKDEV_NODE_IMAGE
+FROM ${ROCKDEV_NODE_IMAGE}
+WORKDIR /seed
+COPY ops/detector-seed/seed-artifacts.mjs /usr/local/lib/rockdev/seed-artifacts.mjs
+COPY --from=detector_source_seed / /seed/
+USER 10001:10001
+ENTRYPOINT ["node", "/usr/local/lib/rockdev/seed-artifacts.mjs"]
+CMD ["--manifest", "/seed/seed-manifest.json", "--source", "/seed", "--output", "/var/lib/rockdev-detector"]

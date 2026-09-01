@@ -43,9 +43,14 @@ in Rockdev state.
 
 MapLibre is the single location UI. The API exposes a provider-neutral, versioned map catalog whose
 sources carry coverage, attribution, reviewed rights, immutable release identity, and offline/
-analysis policy. DGT Ortofotos 2025 is the online imagery source; verified user-selected regional
-files come from Rockdev's original-derived 25 cm Arrábida master, and Portugal vector PMTiles is the
-universal fallback. Historical OrtoSat2023 remains readable only through catalog-v1 normalization.
+analysis policy. Normal connected and offline-capable imagery rendering uses the range-served,
+hosted PMTiles archive derived from Rockdev's reviewed 25 cm Arrábida master; nested DGT WMS
+metadata remains provenance rather than a browser tile path. Portugal vector PMTiles renders below
+imagery and remains the universal fallback outside imagery coverage. Historical OrtoSat2023 remains
+readable only through catalog-v1 normalization. The browser is a map-first workspace: interaction
+modes alter the existing MapLibre container and cursor only, preserving its camera and terrain
+state. A compact command bar, 360 px desktop tool rail, 720 px details drawer, responsive map-first
+stack, and continuous map-edge attribution keep controls from displacing or covering the canvas.
 Authenticated CC-BY 4.0 DGT CDD LiDAR inputs feed regional/detail Terrarium DEMs, slope, and 2 m
 contours. A pinned OSM snapshot feeds physical trail ways and an offline routing graph without
 hiking-route relations. The browser supports trail-aware navigation and direct canvas markers.
@@ -56,14 +61,32 @@ collaborative topo engine: Rockdev embeds its web client, preserves immutable ph
 semantic route layers, and keeps native control, recording, verification, and publication behind
 separate service boundaries.
 
-Terrain detection is an offline build/import boundary, not a production data crawler. Immutable
-source, model, label-set, run, candidate, decision, and activation records remain in `rockdev`.
-Automatic site creation requires a prior shadow activation for the exact region/source/catalog/
-model tuple, at least 100 reviewed predicted candidates, and at least 75% precision. A shared
-transaction lock serializes spatial site creation with Mergin/direct mutations; every historical
-`BUSTED` event and every existing/promoted candidate within 250 metres suppresses creation. Created
-sites still enter the ordinary `POTENTIAL_UNVISITED` workflow with audit, outbox, and explainable
-candidate provenance.
+Terrain detection is an offline build/import boundary, not a production data crawler. An immutable
+source seed first runs a `HEURISTIC_BOOTSTRAP` scan in `SHADOW`; it has no model or synthetic label
+input. Every candidate retains normalized 16×16 slope, roughness, local-relief, and curvature
+channels. Boulder clusters enter field review while cliff and talus records remain visible context
+and can never become training labels or sites.
+
+Decisive labels cross the existing protected-media boundary and require pixel-verified evidence,
+browser GPS within 50 m with accuracy no worse than 30 m, a GPS age of at most ten minutes, and a
+photo within thirty minutes of the observation. The first decisive viewer resolves a candidate;
+`UNSURE` does not. A positive transaction creates an ordinary direct `SCOUTED` site, scouting
+visit, boulder, adopted protected photo, actions, audit, provenance, and outbox evidence. A negative
+creates no site and appends a 250 m suppression. Rejected or expired staged evidence is never
+deleted in the API failure path: an immutable seven-day retention-ledger entry binds the target for
+separate physical cleanup. Administrator corrections append effective truth and stale affected
+future model releases without changing original labels, media, snapshots, or created sites.
+
+At 300 resolved labels with at least 60 positive and 60 negative examples, and after every further
+100 labels, Rockdev freezes all resolved boulder examples through an immutable cutoff. A SHA-256
+partition of 2 km spatial blocks assigns two-thirds to training and one-third to untouched holdout.
+The development-only NumPy trainer uses a deterministic eight-filter 3×3 compact CNN; it reads the
+snapshot through a dedicated authenticated HTTP boundary and emits a model, receipt, and CNN shadow
+job for a separate immutable model seed image. A genuine shadow run activates automatically only
+with at least 100 predicted holdout positives and precision of at least 0.75. Only that activation
+publishes an `AUTO_CREATE` job. Automatic runs promote boulder clusters only, honor negative,
+existing, busted, and promoted 250 m suppression, and create at most 100
+`POTENTIAL_UNVISITED` sites per audited batch.
 
 ## Execution model
 

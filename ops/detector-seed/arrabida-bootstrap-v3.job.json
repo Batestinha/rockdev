@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 3,
+  "contract": "topomare.rockdev.terrain-detector-job.v3",
+  "jobId": "73f88b01-b92c-5123-bc58-66e4a370688c",
+  "sourceReleaseId": "d6337dbd-f0a2-5439-9320-1f4933ecee97",
+  "sourceFile": "arrabida-source-manifest.json",
+  "analysisCogFile": "arrabida-lidar-analysis-v2.cog.tif",
+  "aoiFile": "arrabida-land.geojson",
+  "generatedAt": "2026-09-01T00:00:00.000Z",
+  "scan": {
+    "analysisResolutionMetres": 2,
+    "heuristicThreshold": 0.35,
+    "minimumSeparationMetres": 12,
+    "maximumCandidates": 5000
+  },
+  "thresholds": {
+    "heuristic": 0.35,
+    "model": 0.5,
+    "ensemble": 0.55
+  },
+  "detectorKind": "HEURISTIC_BOOTSTRAP",
+  "mode": "SHADOW"
+}

@@ -159,6 +159,37 @@ describeDatabase("terrain detector PostGIS workflow", () => {
         candidateId: automatic.candidates[1]!.candidateId,
         confidence: 0.9,
       });
+
+      const batchCandidates = Array.from({ length: 101 }, (_, index) => candidate(
+        crypto.randomUUID(),
+        [-7.5 + (index % 11) * 0.004, 40 + Math.floor(index / 11) * 0.004],
+        0.9,
+      ));
+      const boundedAutomatic = manifest({
+        ...common,
+        runId: "00000000-0000-4000-8000-000000000100",
+        mode: "AUTO_CREATE",
+        generatedAt: "2026-08-27T15:00:00.000Z",
+        candidates: batchCandidates,
+      });
+      await expect(detector.importRun(boundedAutomatic)).resolves.toMatchObject({
+        promoted: 100,
+        suppressed: 0,
+      });
+      await expect(detector.continueRun(actorUserId, boundedAutomatic.runId, {
+        reason: "Continue the audited bounded promotion batch",
+      })).resolves.toMatchObject({
+        promoted: 101,
+        suppressed: 0,
+      });
+      const unprocessed = await pool.query<{ count: string }>(
+        `SELECT count(*)::text AS count
+         FROM rockdev.detector_candidates AS candidate
+         LEFT JOIN rockdev.detector_candidate_events AS event ON event.candidate_id = candidate.id
+         WHERE candidate.run_id = $1 AND event.id IS NULL`,
+        [boundedAutomatic.runId],
+      );
+      expect(unprocessed.rows[0]?.count).toBe("0");
     } finally {
       await pool.end();
     }

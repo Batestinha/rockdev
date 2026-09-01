@@ -1,4 +1,5 @@
 import type {
+  RockdevDetectorCandidateMapItem,
   RockdevMapCatalog,
   RockdevMapSource,
   RockdevSiteRecord,
@@ -15,7 +16,9 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
 import type { TerrainTool } from "./MapLayerControl.js";
 import { installPersistentPmtilesProtocol } from "./offline-pmtiles.js";
-import { compositeOnlineZoomRange, mapStyleSources } from "./map-catalog-api.js";
+import { siteMapContainerClassName, siteMapStyleIdentity } from "./site-map-policy.js";
+import { detectorCandidatesGeoJson } from "./detector-map-policy.js";
+import { mapLibreRasterSource, mapStyleSources } from "./map-catalog-api.js";
 import {
   terrainSourceForViewport,
   type TerrainDemSource,
@@ -67,34 +70,16 @@ export interface MapSelectionBounds {
   north: number;
 }
 
-function wmsTileUrl(source: {
-  baseUrl: string;
-  version: "1.1.1";
-  layers: string;
-  styles: string;
-  format: "image/png" | "image/jpeg";
-  spatialReference: "EPSG:3857";
-  tileSize: 256 | 512;
-}): string {
-  const query = new URLSearchParams({
-    service: "WMS", request: "GetMap", version: source.version,
-    layers: source.layers, styles: source.styles, format: source.format,
-    transparent: source.format === "image/png" ? "true" : "false",
-    srs: source.spatialReference, width: String(source.tileSize), height: String(source.tileSize),
-  });
-  return `${source.baseUrl}?${query.toString()}&bbox={bbox-epsg-3857}`;
-}
-
 function sourceName(_catalog: RockdevMapCatalog, source: RockdevMapSource): string {
   return `rockdev-map-${source.sourceId}`;
 }
 
-function catalogStyle(
+export function catalogStyle(
   catalog: RockdevMapCatalog | undefined,
   baseSourceId: string | undefined,
   overlaySourceIds: string[],
   terrainActive: boolean,
-  online: boolean,
+  _online: boolean,
 ): StyleSpecification {
   const style: Record<string, unknown> = {
     version: 8,
@@ -104,7 +89,9 @@ function catalogStyle(
   if (!catalog) return style as unknown as StyleSpecification;
   const sources = style.sources as Record<string, unknown>;
   const layers = style.layers as Record<string, unknown>[];
-  const selected = mapStyleSources(catalog, baseSourceId, overlaySourceIds, terrainActive);
+  // Keep DEM sources resident so interaction-mode toggles can change terrain
+  // without replacing the MapLibre instance or resetting its camera.
+  const selected = mapStyleSources(catalog, baseSourceId, overlaySourceIds, true);
   const base = selected.find((source) => source.sourceId === baseSourceId);
   const overlays = selected.filter((source) => overlaySourceIds.includes(source.sourceId));
   const dems = selected.filter((source) => source.role === "LIDAR_DEM" &&
@@ -117,8 +104,7 @@ function catalogStyle(
     if (
       source.kind === "VECTOR_PMTILES" || source.kind === "VECTOR_TRAILS_PMTILES" ||
       source.kind === "RASTER_PMTILES" ||
-      source.kind === "RASTER_DEM_PMTILES" ||
-      (source.kind === "COMPOSITE_IMAGERY" && !online)
+      source.kind === "RASTER_DEM_PMTILES" || source.kind === "COMPOSITE_IMAGERY"
     ) {
       installPersistentPmtilesProtocol(
         (scheme, handler) => maplibregl.addProtocol(scheme, handler),
@@ -128,30 +114,15 @@ function catalogStyle(
     }
     if (source.kind === "VECTOR_PMTILES" || source.kind === "VECTOR_TRAILS_PMTILES") {
       sources[name] = { type: "vector", url: `pmtiles://${source.archiveUrl}` };
-    } else if (source.kind === "RASTER_PMTILES") {
-      sources[name] = { type: "raster", url: `pmtiles://${source.archiveUrl}`, tileSize: source.tileSize };
-    } else if (source.kind === "COMPOSITE_IMAGERY") {
-      const onlineZoom = compositeOnlineZoomRange(source);
-      sources[name] = online ? {
-        type: "raster", tiles: [wmsTileUrl(source.online)], tileSize: source.online.tileSize,
-        minzoom: onlineZoom.minimumZoom, maxzoom: onlineZoom.maximumZoom,
-      } : {
-        type: "raster", url: `pmtiles://${source.archiveUrl}`, tileSize: source.tileSize,
-      };
+    } else if (
+      source.kind === "RASTER_PMTILES" || source.kind === "COMPOSITE_IMAGERY" ||
+      source.kind === "XYZ_RASTER" || source.kind === "WMS_RASTER"
+    ) {
+      sources[name] = mapLibreRasterSource(source);
     } else if (source.kind === "RASTER_DEM_PMTILES") {
       sources[name] = {
         type: "raster-dem", url: `pmtiles://${source.archiveUrl}`,
         tileSize: source.tileSize, encoding: source.encoding,
-      };
-    } else if (source.kind === "XYZ_RASTER") {
-      sources[name] = {
-        type: "raster", tiles: [source.urlTemplate], tileSize: source.tileSize,
-        minzoom: source.minimumZoom, maxzoom: source.maximumZoom,
-      };
-    } else if (source.kind === "WMS_RASTER") {
-      sources[name] = {
-        type: "raster", tiles: [wmsTileUrl(source)], tileSize: source.tileSize,
-        minzoom: source.minimumZoom, maxzoom: source.maximumZoom,
       };
     }
   }
@@ -310,11 +281,64 @@ function emptyLine(): GeoJSON.FeatureCollection {
   return { type: "FeatureCollection", features: [] };
 }
 
-function addInteractiveLayers(instance: MapLibreMap, sites: RockdevSiteRecord[], selectedSiteId?: string) {
+function addInteractiveLayers(
+  instance: MapLibreMap,
+  sites: RockdevSiteRecord[],
+  selectedSiteId: string | undefined,
+  detectorCandidates: RockdevDetectorCandidateMapItem[],
+  selectedDetectorCandidateId: string | undefined,
+  showDetectorCandidates: boolean,
+) {
   instance.addSource("rockdev-profile", { type: "geojson", data: emptyProfile() });
   instance.addLayer({
     id: "rockdev-profile", type: "line", source: "rockdev-profile",
     paint: { "line-color": "#d4380d", "line-width": 3, "line-dasharray": [2, 1] },
+  });
+  instance.addSource("rockdev-detector-candidates", {
+    type: "geojson",
+    data: detectorCandidatesGeoJson(
+      detectorCandidates,
+      selectedDetectorCandidateId,
+      showDetectorCandidates,
+    ),
+    cluster: true,
+    clusterMaxZoom: 15,
+    clusterRadius: 48,
+  });
+  instance.addLayer({
+    id: "rockdev-detector-clusters", type: "circle", source: "rockdev-detector-candidates",
+    filter: ["has", "point_count"],
+    paint: {
+      "circle-radius": ["step", ["get", "point_count"], 16, 25, 21, 100, 27],
+      "circle-color": ["step", ["get", "point_count"], "#4f6f52", 25, "#315c3a", 100, "#173f29"],
+      "circle-stroke-color": "#ffffff",
+      "circle-stroke-width": 2,
+    },
+  });
+  instance.addLayer({
+    id: "rockdev-detector-cluster-count", type: "symbol", source: "rockdev-detector-candidates",
+    filter: ["has", "point_count"],
+    layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11 },
+    paint: { "text-color": "#ffffff" },
+  });
+  instance.addLayer({
+    id: "rockdev-detector-candidate-halo", type: "circle", source: "rockdev-detector-candidates",
+    filter: ["!", ["has", "point_count"]],
+    paint: {
+      "circle-radius": ["case", ["get", "selected"], 11, 8],
+      "circle-color": "#ffffff",
+      "circle-opacity": 0.94,
+    },
+  });
+  instance.addLayer({
+    id: "rockdev-detector-candidates", type: "circle", source: "rockdev-detector-candidates",
+    filter: ["!", ["has", "point_count"]],
+    paint: {
+      "circle-radius": ["case", ["get", "selected"], 7, 5],
+      "circle-color": ["get", "color"],
+      "circle-stroke-color": ["case", ["get", "selected"], "#102a43", "#ffffff"],
+      "circle-stroke-width": ["case", ["get", "selected"], 2.5, 1],
+    },
   });
   instance.addSource("rockdev-sites", { type: "geojson", data: sitesGeoJson(sites, selectedSiteId) });
   instance.addLayer({
@@ -404,12 +428,17 @@ export function SiteMap({
   sites, selectedSiteId, mapCatalog, baseSourceId, overlaySourceIds,
   terrainEnabled, terrainTool, coordinatePicking, onSelect, onCoordinatePick,
   online = true,
+  detectorCandidates = [], showDetectorCandidates = false, selectedDetectorCandidateId,
   markerPlacementEnabled = false, draftMarker, navigation,
   packSelectionEnabled = false, packBounds,
-  onDraftMarkerChange, onPackBoundsChange, onTrailSegment, onTerrainMeasurement, onViewportChange,
+  onDetectorCandidateSelect, onDraftMarkerChange, onPackBoundsChange,
+  onTrailSegment, onTerrainMeasurement, onViewportChange,
 }: {
   sites: RockdevSiteRecord[];
   selectedSiteId?: string;
+  detectorCandidates?: RockdevDetectorCandidateMapItem[];
+  showDetectorCandidates?: boolean;
+  selectedDetectorCandidateId?: string;
   mapCatalog?: RockdevMapCatalog;
   baseSourceId?: string;
   overlaySourceIds: string[];
@@ -423,6 +452,7 @@ export function SiteMap({
   packBounds?: MapSelectionBounds;
   navigation?: MapNavigationOverlay;
   onSelect: (siteId: string) => void;
+  onDetectorCandidateSelect?: (candidateId: string) => void;
   onCoordinatePick: (longitude: number, latitude: number) => void;
   onDraftMarkerChange?: (coordinate: [number, number]) => void;
   onPackBoundsChange?: (bounds: MapSelectionBounds) => void;
@@ -445,6 +475,7 @@ export function SiteMap({
   const packCornerMarkers = useRef<Marker[]>([]);
   const activeTerrainSource = useRef<TerrainDemSource | undefined>(undefined);
   const onSelectRef = useRef(onSelect);
+  const onDetectorCandidateSelectRef = useRef(onDetectorCandidateSelect);
   const onCoordinatePickRef = useRef(onCoordinatePick);
   const onTerrainMeasurementRef = useRef(onTerrainMeasurement);
   const onViewportChangeRef = useRef(onViewportChange);
@@ -455,10 +486,20 @@ export function SiteMap({
   const onPackBoundsChangeRef = useRef(onPackBoundsChange);
   const onTrailSegmentRef = useRef(onTrailSegment);
   const terrainToolRef = useRef(terrainTool);
+  const terrainActiveRef = useRef(terrainEnabled || terrainTool !== "NONE");
   const sitesRef = useRef(sites);
   const selectedRef = useRef(selectedSiteId);
+  const detectorCandidatesRef = useRef(detectorCandidates);
+  const selectedDetectorCandidateRef = useRef(selectedDetectorCandidateId);
+  const showDetectorCandidatesRef = useRef(showDetectorCandidates);
+  const styleIdentity = siteMapStyleIdentity(
+    mapCatalog?.catalogVersion,
+    baseSourceId,
+    overlaySourceIds,
+  );
 
   onSelectRef.current = onSelect;
+  onDetectorCandidateSelectRef.current = onDetectorCandidateSelect;
   onCoordinatePickRef.current = onCoordinatePick;
   onTerrainMeasurementRef.current = onTerrainMeasurement;
   onViewportChangeRef.current = onViewportChange;
@@ -469,12 +510,16 @@ export function SiteMap({
   onPackBoundsChangeRef.current = onPackBoundsChange;
   onTrailSegmentRef.current = onTrailSegment;
   terrainToolRef.current = terrainTool;
+  terrainActiveRef.current = terrainEnabled || terrainTool !== "NONE";
   sitesRef.current = sites;
   selectedRef.current = selectedSiteId;
+  detectorCandidatesRef.current = detectorCandidates;
+  selectedDetectorCandidateRef.current = selectedDetectorCandidateId;
+  showDetectorCandidatesRef.current = showDetectorCandidates;
 
   useEffect(() => {
     if (!container.current) return;
-    const terrainActive = terrainEnabled || terrainTool !== "NONE";
+    const terrainActive = terrainActiveRef.current;
     const initialView = viewState.current;
     const instance = new maplibregl.Map({
       container: container.current,
@@ -499,8 +544,19 @@ export function SiteMap({
     instance.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-left");
     instance.on("load", () => {
       loaded.current = true;
-      addInteractiveLayers(instance, sitesRef.current, selectedRef.current);
-      activeTerrainSource.current = applyTerrainSource(mapCatalog, instance, terrainActive);
+      addInteractiveLayers(
+        instance,
+        sitesRef.current,
+        selectedRef.current,
+        detectorCandidatesRef.current,
+        selectedDetectorCandidateRef.current,
+        showDetectorCandidatesRef.current,
+      );
+      activeTerrainSource.current = applyTerrainSource(
+        mapCatalog,
+        instance,
+        terrainActiveRef.current,
+      );
       reportViewport();
       setMapRevision((current) => current + 1);
     });
@@ -560,6 +616,27 @@ export function SiteMap({
         });
         return;
       }
+      const cluster = instance.queryRenderedFeatures(event.point, {
+        layers: ["rockdev-detector-clusters"],
+      })[0];
+      const clusterId = cluster?.properties?.cluster_id;
+      if (cluster && typeof clusterId === "number") {
+        const source = instance.getSource("rockdev-detector-candidates") as GeoJSONSource;
+        void source.getClusterExpansionZoom(clusterId).then((zoom) => {
+          if (cluster.geometry.type === "Point") {
+            instance.easeTo({ center: cluster.geometry.coordinates as [number, number], zoom });
+          }
+        });
+        return;
+      }
+      const detectorHit = instance.queryRenderedFeatures(event.point, {
+        layers: ["rockdev-detector-candidates"],
+      })[0];
+      const detectorCandidateId = detectorHit?.properties?.id;
+      if (typeof detectorCandidateId === "string") {
+        onDetectorCandidateSelectRef.current?.(detectorCandidateId);
+        return;
+      }
       if (instance.getLayer("trails")) {
         const trail = instance.queryRenderedFeatures(event.point, { layers: ["trails"] })[0];
         if (trail) {
@@ -588,7 +665,9 @@ export function SiteMap({
     });
     instance.on("mousemove", (event) => {
       const hits = loaded.current
-        ? instance.queryRenderedFeatures(event.point, { layers: ["rockdev-sites"] }) : [];
+        ? instance.queryRenderedFeatures(event.point, {
+          layers: ["rockdev-sites", "rockdev-detector-candidates", "rockdev-detector-clusters"],
+        }) : [];
       instance.getCanvas().style.cursor = coordinatePickingRef.current || markerPlacementRef.current ||
         packSelectionRef.current || terrainToolRef.current !== "NONE"
         ? "crosshair" : hits.length > 0 ? "pointer" : "";
@@ -599,7 +678,11 @@ export function SiteMap({
       }
     });
     instance.on("moveend", () => {
-      activeTerrainSource.current = applyTerrainSource(mapCatalog, instance, terrainActive);
+      activeTerrainSource.current = applyTerrainSource(
+        mapCatalog,
+        instance,
+        terrainActiveRef.current,
+      );
       reportViewport();
     });
     map.current = instance;
@@ -612,7 +695,17 @@ export function SiteMap({
       instance.remove();
       map.current = null;
     };
-  }, [baseSourceId, mapCatalog, online, overlaySourceIds.join("\0"), terrainEnabled, terrainTool]);
+  }, [styleIdentity]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!instance || !loaded.current) return;
+    activeTerrainSource.current = applyTerrainSource(
+      mapCatalog,
+      instance,
+      terrainEnabled || terrainTool !== "NONE",
+    );
+  }, [mapCatalog, mapRevision, terrainEnabled, terrainTool]);
 
   useEffect(() => {
     const instance = map.current;
@@ -723,9 +816,27 @@ export function SiteMap({
     }
   }, [selectedSiteId, sites]);
 
+  useEffect(() => {
+    const instance = map.current;
+    if (!instance || !loaded.current) return;
+    const source = instance.getSource("rockdev-detector-candidates") as GeoJSONSource | undefined;
+    source?.setData(detectorCandidatesGeoJson(
+      detectorCandidates,
+      selectedDetectorCandidateId,
+      showDetectorCandidates,
+    ));
+    if (selectedDetectorCandidateId) {
+      const selected = detectorCandidates.find((candidate) =>
+        candidate.candidateId === selectedDetectorCandidateId);
+      if (selected) instance.easeTo({ center: selected.location.coordinates, duration: 300 });
+    }
+  }, [detectorCandidates, mapRevision, selectedDetectorCandidateId, showDetectorCandidates]);
+
   return (
     <div ref={container}
-      className={`site-map${coordinatePicking || markerPlacementEnabled || packSelectionEnabled || terrainTool !== "NONE" ? " site-map--picking" : ""}`}
+      className={siteMapContainerClassName(
+        coordinatePicking || markerPlacementEnabled || packSelectionEnabled || terrainTool !== "NONE",
+      )}
       role="region"
       aria-label={packSelectionEnabled ? "Choose two corners of an offline imagery pack"
         : markerPlacementEnabled ? "Place a draft marker on the map"

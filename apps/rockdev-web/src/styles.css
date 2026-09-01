@@ -8,34 +8,42 @@ body {
   margin: 0;
 }
 
-.rockdev-heading {
+.rockdev-command-bar .ant-card-body {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 24px;
-  margin-bottom: 18px;
-}
-
-.rockdev-heading .ant-typography {
-  margin-top: 0;
-}
-
-.rockdev-toolbar .ant-card-body {
-  display: grid;
-  grid-template-columns: minmax(220px, 1fr) minmax(190px, 260px) auto auto;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 12px;
 }
 
-.rockdev-alert,
-.create-location-card {
+.rockdev-command-context {
+  display: flex;
+  min-width: 180px;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.rockdev-command-bar .ant-input-affix-wrapper {
+  min-width: 190px;
+  flex: 1 1 240px;
+}
+
+.rockdev-command-bar > .ant-card-body > .ant-select {
+  width: 190px;
+}
+
+.rockdev-command-actions {
+  margin-left: auto;
+}
+
+.rockdev-alert {
   margin-top: 16px;
 }
 
 .create-location-grid {
   display: grid;
-  grid-template-columns: minmax(220px, 2fr) minmax(150px, 1fr) minmax(150px, 1fr);
-  gap: 12px;
+  grid-template-columns: 1fr;
+  gap: 0;
 }
 
 .coordinate-input,
@@ -43,12 +51,12 @@ body {
   width: 100%;
 }
 
-.rockdev-content-grid {
+.rockdev-map-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(420px, 1.35fr);
-  gap: 18px;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 16px;
   align-items: start;
-  margin-top: 18px;
+  margin-top: 14px;
 }
 
 .media-panel-title {
@@ -85,20 +93,31 @@ body {
 }
 
 .rockdev-results,
-.site-detail-panel {
+.rockdev-tool-rail {
+  min-width: 0;
+}
+
+.rockdev-map-frame {
+  position: relative;
   min-width: 0;
 }
 
 .site-map {
+  position: relative;
+  contain: layout paint;
   z-index: 0;
   box-sizing: border-box;
   width: 100%;
-  height: min(64vh, 680px);
-  min-height: 440px;
+  height: clamp(560px, 72dvh, 860px);
   overflow: hidden;
   border: 1px solid #d9d9d9;
   border-radius: 10px;
   background-color: #e8ede9;
+}
+
+.site-map > .maplibregl-canvas-container,
+.site-map .maplibregl-canvas {
+  max-width: 100%;
 }
 
 .site-map--picking {
@@ -109,9 +128,22 @@ body {
 
 .map-attribution {
   display: block;
-  padding: 5px 3px 0;
+  padding: 3px 6px;
   font-size: 12px;
-  text-align: right;
+  line-height: 1.25;
+  text-align: left;
+}
+
+.map-edge-attribution {
+  position: absolute;
+  z-index: 4;
+  bottom: 6px;
+  left: 6px;
+  max-width: calc(100% - 12px);
+  border: 1px solid rgb(0 0 0 / 12%);
+  border-radius: 4px;
+  background: rgb(255 255 255 / 90%);
+  backdrop-filter: blur(3px);
 }
 
 .site-list-item {
@@ -135,19 +167,28 @@ body {
   background: #f5f5f0;
 }
 
-.offline-panel {
-  margin-top: 16px;
+.rockdev-tool-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.map-layer-control {
-  margin-top: 16px;
+.rockdev-tool-section {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #d9d9d9;
+  border-radius: 9px;
+  background: #fff;
 }
 
-.map-action-control {
-  margin-top: 16px;
+.rockdev-tool-section > .ant-typography,
+.rockdev-tool-section > .ant-typography.ant-typography-secondary {
+  margin: 0;
 }
 
-.map-action-control .ant-card-body,
 .draft-marker-sheet {
   display: flex;
   flex-direction: column;
@@ -155,13 +196,107 @@ body {
 }
 
 .map-layer-control .ant-select {
-  width: min(100%, 520px);
+  width: 100%;
 }
 
 .map-layer-control .ant-checkbox-group {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 16px;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.map-tool-toggle,
+.selected-site-summary-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.map-tool-toggle .ant-typography {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.map-measure-tools,
+.map-tool-buttons {
+  width: 100%;
+}
+
+.map-tool-advanced {
+  margin-inline: -8px;
+}
+
+.rockdev-advanced-tools {
+  background: #fff;
+}
+
+.rockdev-advanced-tools .offline-panel {
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+.rockdev-advanced-tools .offline-panel > .ant-card-body {
+  padding: 0;
+}
+
+.detector-review-embedded .rockdev-alert {
+  margin-top: 10px;
+}
+
+.detector-gate-row,
+.detector-evidence-control,
+.detector-field-label {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.detector-gate-row .ant-progress,
+.detector-field-label .ant-select,
+.detector-field-label .ant-input-number {
+  width: 100%;
+}
+
+.detector-evidence-control > .ant-typography:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.detector-admin-controls {
+  margin-top: 8px;
+  border-top: 1px solid rgba(23, 56, 45, 0.18);
+  padding-top: 8px;
+}
+
+.detector-admin-controls > summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.detector-admin-controls[open] > summary {
+  margin-bottom: 10px;
+}
+
+.detector-source-review {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+  border: 1px solid rgba(23, 56, 45, 0.18);
+  border-radius: 8px;
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+
+.detector-evidence-control input[type="file"] {
+  box-sizing: border-box;
+  max-width: 100%;
 }
 
 .terrain-measurement {
@@ -187,27 +322,44 @@ body {
   border-radius: 8px;
 }
 
-@media (max-width: 900px) {
-  .rockdev-heading {
-    display: block;
-  }
-
-  .rockdev-toolbar .ant-card-body,
-  .create-location-grid,
-  .rockdev-content-grid,
+@media (max-width: 1100px) {
+  .rockdev-map-workspace,
   .photo-card-grid {
     grid-template-columns: 1fr;
+  }
+
+  .site-map {
+    height: clamp(420px, 65dvh, 680px);
+  }
+}
+
+@media (max-width: 900px) {
+  .rockdev-command-context {
+    flex: 1 1 100%;
+  }
+
+  .rockdev-command-actions {
+    margin-left: 0;
   }
 
   .hierarchy-local-toolbar {
     grid-template-columns: 1fr;
   }
+}
 
-  .rockdev-heading > .ant-space {
-    margin-top: 8px;
+@media (max-width: 720px) {
+  .rockdev-command-bar > .ant-card-body > .ant-select,
+  .rockdev-command-bar .ant-segmented,
+  .rockdev-command-actions {
+    width: 100%;
   }
 
-  .site-map {
-    min-height: 380px;
+  .rockdev-command-actions .ant-btn {
+    flex: 1 1 auto;
+  }
+
+  .rockdev-details-drawer .ant-drawer-content-wrapper {
+    width: 100% !important;
+    max-width: 100vw;
   }
 }

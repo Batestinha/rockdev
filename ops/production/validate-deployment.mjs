@@ -30,6 +30,7 @@ const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
   "media-data-init", "map-data-init", "map-pack-data-init", "detector-data-init", "drawpile-data-init",
+  "detector-source-seed", "detector-rollout-readiness",
   "bootstrap-roles", "migrate", "provision-mergin",
   "map-acquisition-bootstrap", "release-readiness",
 ];
@@ -39,6 +40,7 @@ const imageKeys = [
   "ROCKDEV_POSTGRES_IMAGE", "ROCKDEV_API_IMAGE", "ROCKDEV_WEB_IMAGE",
   "ROCKDEV_MAP_ACQUISITION_IMAGE", "ROCKDEV_MAP_PACK_WORKER_IMAGE",
   "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE",
+  "ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE",
   "ROCKDEV_RECORDING_PROVIDER_IMAGE",
   "ROCKDEV_MEDIA_GATEWAY_IMAGE", "ROCKDEV_MEDIA_RETENTION_IMAGE",
   "ROCKDEV_MERGIN_SERVER_IMAGE", "ROCKDEV_MERGIN_WEB_IMAGE", "ROCKDEV_MERGIN_POSTGRES_IMAGE",
@@ -164,6 +166,9 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   invariant(requireEnvironment(environment, "ROCKDEV_DRAWPILE_SIGNING_KEY_ID") !==
     requireEnvironment(environment, "ROCKDEV_DRAWPILE_EXPORT_SIGNING_KEY_ID"),
   "drawpile_signing_key_ids_not_distinct");
+  invariant(["SEEDED", "FIELD_REVIEW", "ACTIVE"].includes(
+    requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE")),
+  "detector_rollout_stage_invalid");
   for (const key of ["ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN", "ROCKDEV_ROCKDB_ORIGIN",
     "ROCKDEV_DRAWPILE_ORIGIN", "ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN",
     "ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN"]) validateHttps(requireEnvironment(environment, key), key);
@@ -360,6 +365,32 @@ export function validateRenderedCompose(
     JSON.stringify(detectorInitializer.cap_add) ===
       JSON.stringify(["CHOWN", "FOWNER", "DAC_OVERRIDE"]),
     "terrain_detector_initializer_boundary_invalid",
+  );
+  const detectorSourceSeed = model.services["detector-source-seed"];
+  invariant(
+    detectorSourceSeed.image ===
+      requireEnvironment(environment, "ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE") &&
+    detectorSourceSeed.network_mode === "none" &&
+    detectorSourceSeed.user === "10001:10001" &&
+    detectorSourceSeed.restart === "no" &&
+    (detectorSourceSeed.volumes ?? []).some((mount) =>
+      mount.source === "detector-data" && mount.target === "/var/lib/rockdev-detector" &&
+      mount.read_only !== true),
+    "terrain_detector_source_seed_boundary_invalid",
+  );
+  const detectorReadiness = model.services["detector-rollout-readiness"];
+  invariant(
+    detectorReadiness.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
+    detectorReadiness.user === "10001:10001" &&
+    JSON.stringify(serviceNetworks(detectorReadiness)) === JSON.stringify(["backend"]) &&
+    (detectorReadiness.command ?? []).includes(
+      requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE")) &&
+    (detectorReadiness.volumes ?? []).some((mount) =>
+      mount.source === "detector-data" && mount.target === "/var/lib/rockdev-detector" &&
+      mount.read_only === true) &&
+    (detectorReadiness.secrets ?? []).some((secret) =>
+      secret.source === "detector_import_token" && secret.target === "detector-import-token"),
+    "terrain_detector_rollout_readiness_boundary_invalid",
   );
   const mapAcquisition = model.services["map-acquisition"];
   const mapAcquisitionBootstrap = model.services["map-acquisition-bootstrap"];
@@ -764,6 +795,9 @@ async function runLive(environmentPath, environment, model, projectName) {
   command("docker", ["compose", "--project-name", projectName, "--env-file", environmentPath,
     "--file", composePath,
     "--profile", "operator", "run", "--rm", "--no-deps", "release-readiness"]);
+  command("docker", ["compose", "--project-name", projectName, "--env-file", environmentPath,
+    "--file", composePath,
+    "--profile", "operator", "run", "--rm", "--no-deps", "detector-rollout-readiness"]);
   validateLocalImages(environment);
 }
 
@@ -807,7 +841,7 @@ export async function validateDeployment({
     status: "passed",
     checks: mode === "live"
       ? ["release_configuration", "local_images", "containers", "loopback_health",
-        "database_readiness", "host_secret_files"]
+        "database_readiness", "detector_rollout_stage", "host_secret_files"]
       : ["release_configuration", ...(allowExample ? [] : ["host_secret_files", "local_images"])],
     checkedAt: new Date().toISOString(),
   };
