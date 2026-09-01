@@ -200,6 +200,7 @@ services:
       - "127.0.0.1:${ROCKDEV_WEB_LOOPBACK_PORT:?set Rockdev web loopback port}:8080"
     volumes:
       - map-data:/usr/share/nginx/html/maps:ro
+      - map-pack-data:/var/lib/rockdev-map-packs:ro
     networks: [backend, ingress, map-acquisition]
     depends_on:
       api: { condition: service_healthy }
@@ -215,7 +216,7 @@ services:
       - /var/run:rw,noexec,nosuid,nodev,size=1m,uid=101,gid=101,mode=0750
     networks: [map-acquisition]
     healthcheck:
-      test: [CMD-SHELL, "test -r /usr/share/nginx/html/portugal.pmtiles && nginx -t"]
+      test: [CMD-SHELL, "for f in portugal.pmtiles arrabida-ortofotos-2025-v1.pmtiles arrabida-trails-v1.pmtiles arrabida-trail-routing-v1.pbf arrabida-base-dem-v1.pmtiles arrabida-lidar-dem-v2.pmtiles arrabida-lidar-slope-v2.pmtiles arrabida-lidar-contours-v2.pmtiles; do test -r /usr/share/nginx/html/$$f || exit 1; done; nginx -t"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -234,7 +235,7 @@ services:
       - "127.0.0.1:${ROCKDEV_WEB_LOOPBACK_PORT:?set Rockdev web loopback port}:8080"
     networks: [ingress]
     healthcheck:
-      test: [CMD-SHELL, "test -r /usr/share/nginx/html/portugal.pmtiles && nginx -t"]
+      test: [CMD-SHELL, "for f in portugal.pmtiles arrabida-ortofotos-2025-v1.pmtiles arrabida-trails-v1.pmtiles arrabida-trail-routing-v1.pbf arrabida-base-dem-v1.pmtiles arrabida-lidar-dem-v2.pmtiles arrabida-lidar-slope-v2.pmtiles arrabida-lidar-contours-v2.pmtiles; do test -r /usr/share/nginx/html/$$f || exit 1; done; nginx -t"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -261,6 +262,89 @@ services:
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
     cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  map-pack-worker:
+    <<: *runtime
+    image: ${ROCKDEV_MAP_PACK_WORKER_IMAGE:?set a digest-pinned map-pack worker image}
+    mem_limit: 768m
+    environment:
+      ROCKDEV_MAP_PACK_DATABASE_URL_FILE: /run/secrets/database-url
+      ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE: /opt/geospatial/bin/pmtiles
+      ROCKDEV_MAP_PACK_MASTER_ARCHIVE: /map-data/arrabida-ortofotos-2025-v1.pmtiles
+      ROCKDEV_MAP_PACK_DATA_ROOT: /var/lib/rockdev-map-packs
+      ROCKDEV_MAP_PACK_POLL_MILLISECONDS: "5000"
+    secrets:
+      - <<: *node-secret
+        source: map_pack_worker_database_url
+        target: database-url
+    volumes:
+      - map-data:/map-data:ro
+      - map-pack-data:/var/lib/rockdev-map-packs
+    networks: [backend]
+    depends_on:
+      database: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-map-pack-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
+
+  map-pack-data-init:
+    image: ${ROCKDEV_OPERATOR_IMAGE:?set a digest-pinned operator image}
+    pull_policy: always
+    profiles: [operator]
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-euc"]
+    command: ["chown 10001:10001 /var/lib/rockdev-map-packs && chmod 0700 /var/lib/rockdev-map-packs"]
+    volumes:
+      - map-pack-data:/var/lib/rockdev-map-packs
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
+  terrain-detector-worker:
+    <<: *runtime
+    image: ${ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE:?set a digest-pinned terrain-detector worker image}
+    mem_limit: 2g
+    environment:
+      ROCKDEV_TERRAIN_DETECTOR_DATA_ROOT: /var/lib/rockdev-detector
+      ROCKDEV_TERRAIN_DETECTOR_TSX_EXECUTABLE: /opt/geospatial/bin/tsx
+      ROCKDEV_TERRAIN_DETECTOR_BUILD_SCRIPT: /workspace/scripts/build-terrain-detector-run.ts
+      ROCKDEV_TERRAIN_DETECTOR_PYTHON_EXECUTABLE: /opt/geospatial/bin/python
+      ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT: /workspace/scripts/generate-terrain-candidates.py
+      ROCKDEV_TERRAIN_DETECTOR_API_ORIGIN: http://api:3300
+      ROCKDEV_TERRAIN_DETECTOR_IMPORT_TOKEN_FILE: /run/secrets/detector-import-token
+      ROCKDEV_TERRAIN_DETECTOR_POLL_MILLISECONDS: "3600000"
+    secrets:
+      - <<: *node-secret
+        source: detector_import_token
+        target: detector-import-token
+    volumes:
+      - detector-data:/var/lib/rockdev-detector
+    networks: [backend]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-terrain-detector-ready');process.exit(Date.now()-s.mtimeMs<7200000?0:1)"]
+
+  detector-data-init:
+    image: ${ROCKDEV_OPERATOR_IMAGE:?set a digest-pinned operator image}
+    pull_policy: always
+    profiles: [operator]
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-euc"]
+    command: ["mkdir -p /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/jobs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts && chown -R 10001:10001 /var/lib/rockdev-detector && chmod 0700 /var/lib/rockdev-detector /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/jobs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts"]
+    volumes:
+      - detector-data:/var/lib/rockdev-detector
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    # The external HDD directory is already owned by the runtime UID. After
+    # chowning it, root still needs to traverse that mode-0700 parent to make
+    # the four child directories mode-0700 on idempotent reruns.
+    cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
     restart: "no"
 
@@ -917,6 +1001,9 @@ services:
         source: retention_database_password
         target: rockdev_media_retention_worker
       - <<: *operator-secret
+        source: map_pack_database_password
+        target: rockdev_map_pack_worker
+      - <<: *operator-secret
         source: mergin_database_password
         target: rockdev_mergin_worker
       - <<: *operator-secret
@@ -1073,7 +1160,15 @@ networks:
 volumes:
   database-data: {}
   media-data: {}
-  map-data: {}
+  map-data:
+    external: true
+    name: topomare-rockdev-map-data
+  map-pack-data:
+    external: true
+    name: topomare-rockdev-map-pack-data
+  detector-data:
+    external: true
+    name: topomare-rockdev-detector-data
   mergin-database-data: {}
   mergin-redis-data: {}
   mergin-projects: {}
@@ -1118,6 +1213,8 @@ secrets:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/media-capability-hmac"
   retention_database_url:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/retention-database-url"
+  map_pack_worker_database_url:
+    file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/map-pack-worker-database-url"
   mergin_worker_database_url:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/mergin-worker-database-url"
   mergin_reader_credential:
@@ -1166,6 +1263,8 @@ secrets:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/operator/rockdev-operator-database-password"
   retention_database_password:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/operator/retention-database-password"
+  map_pack_database_password:
+    file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/operator/map-pack-worker-database-password"
   mergin_database_password:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/operator/mergin-worker-database-password"
   attachment_database_password:

@@ -6,6 +6,7 @@ FROM ${PDAL_IMAGE}
 ARG PDAL_VERSION=2.10.2
 ARG GDAL_VERSION=3.13.3
 ARG RASTERIO_VERSION=1.5.1
+ARG REQUESTS_VERSION=2.32.5
 ARG NODE_VERSION=22.23.2
 ARG TIPPECANOE_VERSION=2.79.0
 ARG CURL_VERSION=8.21.0
@@ -16,6 +17,7 @@ ARG RIO_RGBIFY_VERSION=0.4.0
 ARG RIO_RGBIFY_SHA256=d8316188fe377b75a7c1fbfbc46937735a3d72d8bfb1a0e0e338d6ce874bf657
 ARG PMTILES_VERSION=1.31.2
 ARG PMTILES_SHA256=3ed7dbf4ec2e6dfe5e25b6f70d1ffc932729f93c86db353bf514dd71010a312f
+ARG OSMIUM_VERSION=1.18.0
 
 ENV PATH=/opt/geospatial/bin:/opt/conda/envs/pdal/bin:/opt/conda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -23,8 +25,10 @@ RUN /opt/conda/bin/mamba install --yes --name pdal --channel conda-forge \
       "pdal=${PDAL_VERSION}" \
       "gdal=${GDAL_VERSION}" \
       "rasterio=${RASTERIO_VERSION}" \
+      "requests=${REQUESTS_VERSION}" \
       "nodejs=${NODE_VERSION}" \
       "tippecanoe=${TIPPECANOE_VERSION}" \
+      "osmium-tool=${OSMIUM_VERSION}" \
       "curl=${CURL_VERSION}" \
       "pillow=${PILLOW_VERSION}" \
       "mercantile=${MERCANTILE_VERSION}" \
@@ -55,12 +59,13 @@ RUN curl --fail --location --silent --show-error \
     && rm /tmp/pmtiles.tar.gz
 
 RUN mkdir -p /opt/geospatial/bin \
-    && for tool in pdal gdalwarp gdaldem gdal_contour gdal_translate gdaladdo ogr2ogr rio tippecanoe pmtiles node; do \
+    && for tool in pdal gdalwarp gdaldem gdal_contour gdal_translate gdaladdo gdalbuildvrt gdalinfo gdallocationinfo ogr2ogr ogrinfo rio tippecanoe pmtiles osmium node python; do \
       printf '#!/bin/sh\nexec /opt/conda/envs/pdal/bin/%s "$@"\n' "${tool}" > "/opt/geospatial/bin/${tool}"; \
       chmod 0555 "/opt/geospatial/bin/${tool}"; \
     done \
     && pdal --version \
     && gdalinfo --version \
+    && osmium --version \
     && node --version \
     && tippecanoe --version \
     && rio rgbify --help >/dev/null \
@@ -77,5 +82,29 @@ LABEL org.opencontainers.image.title="Rockdev geospatial artifact builder" \
       de.topomare.rockdev.pmtiles-version="${PMTILES_VERSION}"
 
 WORKDIR /workspace
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY packages/contracts/package.json packages/contracts/package.json
+COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
+COPY packages/web-ui/package.json packages/web-ui/package.json
+COPY services/api/package.json services/api/package.json
+COPY services/drawpile-command-agent/package.json services/drawpile-command-agent/package.json
+COPY services/drawpile-export-worker/package.json services/drawpile-export-worker/package.json
+COPY services/map-pack-worker/package.json services/map-pack-worker/package.json
+COPY services/terrain-detector-worker/package.json services/terrain-detector-worker/package.json
+COPY services/media-gateway/package.json services/media-gateway/package.json
+COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
+COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
+COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
+RUN npm ci
+COPY packages packages
+COPY scripts scripts
+RUN chmod 0555 /workspace/scripts/build-resumable-dem-mbtiles.py \
+    /workspace/scripts/derive-arrabida-terrestrial-aoi.py
+COPY ops/geospatial/evidence ops/geospatial/evidence
+COPY tsconfig.base.json tsconfig.base.json
+RUN npm --workspace @topomare/rockdev-contracts run build \
+    && npm --workspace @topomare/rockdev-pixel-decoder run build \
+    && printf '#!/bin/sh\nexec /workspace/node_modules/.bin/tsx "$@"\n' > /opt/geospatial/bin/tsx \
+    && chmod 0555 /opt/geospatial/bin/tsx
 ENTRYPOINT ["tini", "--"]
 CMD ["node", "--version"]

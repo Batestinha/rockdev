@@ -1,0 +1,59 @@
+{
+  "schemaVersion": "topomare.rockdev.dgt-cdd-storage-review.v1",
+  "reviewedAt": "2026-08-29T10:51:00Z",
+  "scope": "DEVELOPMENT_SOURCE_ACQUISITION_ONLY",
+  "collection": "ORTOS-2025",
+  "trigger": {
+    "result": "FAIL_CLOSED",
+    "completedItemsBeforeReview": {
+      "MDT-50cm": 412,
+      "ORTOS-2025": 0
+    },
+    "reason": "The first orthophoto redirected outside the previously reviewed LiDAR storage hostname pattern."
+  },
+  "observation": {
+    "requestEndpoint": {
+      "scheme": "https",
+      "hostname": "cdd.dgterritorio.gov.pt",
+      "port": 443,
+      "pathPrefix": "/dgt-be/"
+    },
+    "redirectStatus": 302,
+    "objectEndpoint": {
+      "scheme": "https",
+      "hostname": "stratus.d.incd.pt",
+      "port": 8080,
+      "pathPrefix": "/orto"
+    },
+    "objectResponseStatus": 200,
+    "credentialsOrSignedQueryRecorded": false
+  },
+  "sourceBasis": [
+    {
+      "kind": "AUTHENTICATED_PROVIDER_REDIRECT",
+      "description": "A bounded streaming probe followed the CDD-issued URL and recorded only scheme, hostname, port, path root, and HTTP status."
+    },
+    {
+      "kind": "PROVIDER_INFRASTRUCTURE_DOCUMENTATION",
+      "url": "https://wiki.incd.pt/books/architecture-and-technical-information/page/stratus-technical-overview",
+      "description": "INCD documents Stratus as its OpenStack cloud with Swift and S3 object storage."
+    },
+    {
+      "kind": "PROVIDER_ACTIVITY_REPORT",
+      "url": "https://incd.pt/pages/files/organization/INCD-CNCA-Relatorio-de-Actividades-2024.pdf",
+      "description": "INCD identifies Stratus-D as an operational cloud service and documents associated object storage."
+    }
+  ],
+  "decision": {
+    "status": "APPROVED_NARROWLY",
+    "allowedOnlyWhen": {
+      "collection": "ORTOS-2025",
+      "scheme": "https",
+      "exactHostname": "stratus.d.incd.pt",
+      "exactPort": 8080,
+      "pathPrefix": "/orto"
+    },
+    "redirectLimit": 3,
+    "allOtherHostsPortsPathsOrCollections": "REJECT"
+  }
+}

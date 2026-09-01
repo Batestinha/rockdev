@@ -1,46 +1,95 @@
 import {
-  RockdevMapCatalogV1Schema,
+  RockdevMapCatalogSchema,
   type RockdevGeoJsonArea,
-  type RockdevMapCatalogV1,
-  type RockdevMapSourceV1,
+  type RockdevMapCatalog,
+  type RockdevMapSource,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 
-export async function loadMapCatalog(signal?: AbortSignal): Promise<RockdevMapCatalogV1> {
+export async function loadMapCatalog(signal?: AbortSignal): Promise<RockdevMapCatalog> {
   const response = await apiRequest(
     "/v1/rockdev/map-catalog",
     signal ? { signal } : undefined,
   );
   if (!response.ok) throw new Error(`map catalog request failed (${response.status})`);
-  return RockdevMapCatalogV1Schema.parse(await response.json());
+  return RockdevMapCatalogSchema.parse(await response.json());
+}
+
+export function isImageryRole(role: RockdevMapSource["role"]): boolean {
+  return role === "SATELLITE_BASEMAP" || role === "IMAGERY_BASEMAP";
+}
+
+export function mapStyleSources(
+  catalog: RockdevMapCatalog,
+  baseSourceId: string | undefined,
+  overlaySourceIds: string[],
+  includeDem: boolean,
+): RockdevMapSource[] {
+  const requested = new Set([baseSourceId, ...overlaySourceIds].filter(Boolean));
+  const selectedBase = catalog.sources.find((source) => source.sourceId === baseSourceId);
+  if (selectedBase && isImageryRole(selectedBase.role)) {
+    const vectorFallback = [...catalog.sources]
+      .filter((source) => source.role === "VECTOR_BASEMAP" && source.kind === "VECTOR_PMTILES")
+      .sort((left, right) =>
+        right.defaultPriority - left.defaultPriority || left.sourceId.localeCompare(right.sourceId))[0];
+    if (vectorFallback) requested.add(vectorFallback.sourceId);
+  }
+  if (includeDem) {
+    for (const dem of catalog.sources.filter((source) => source.role === "LIDAR_DEM")) {
+      requested.add(dem.sourceId);
+    }
+  }
+  return catalog.sources.filter((source) => requested.has(source.sourceId));
+}
+
+export function compositeOnlineZoomRange(
+  source: Extract<RockdevMapSource, { kind: "COMPOSITE_IMAGERY" }>,
+): { minimumZoom: number; maximumZoom: number } {
+  return {
+    minimumZoom: Math.max(source.minimumZoom, source.online.minimumZoom),
+    maximumZoom: Math.min(source.maximumZoom, source.online.maximumZoom),
+  };
 }
 
 export function mapSourceCoversPoint(
-  source: RockdevMapSourceV1,
+  source: RockdevMapSource,
+  point: [number, number],
+  endpoint: "DEFAULT" | "ONLINE" | "OFFLINE" = "DEFAULT",
+): boolean {
+  const coverage = source.kind === "COMPOSITE_IMAGERY" && endpoint === "ONLINE"
+    ? source.online.coverage
+    : source.coverage;
+  return areaPolygons(coverage).some((polygon) =>
+    pointInRing(point, polygon[0] ?? []) &&
+    polygon.slice(1).every((hole) => !pointInRing(point, hole)));
+}
+
+export function mapAreaCoversPoint(
+  area: RockdevGeoJsonArea,
   point: [number, number],
 ): boolean {
-  return areaPolygons(source.coverage).some((polygon) =>
+  return areaPolygons(area).some((polygon) =>
     pointInRing(point, polygon[0] ?? []) &&
     polygon.slice(1).every((hole) => !pointInRing(point, hole)));
 }
 
 export function selectDefaultBaseSource(
-  catalog: RockdevMapCatalogV1,
+  catalog: RockdevMapCatalog,
   online: boolean,
   point: [number, number] = [-8.98, 38.5],
-): RockdevMapSourceV1 | undefined {
+): RockdevMapSource | undefined {
   const candidates = catalog.sources.filter((source) =>
-    source.role === "SATELLITE_BASEMAP" || source.role === "VECTOR_BASEMAP");
+    isImageryRole(source.role) || source.role === "VECTOR_BASEMAP");
   const usable = online
-    ? candidates.filter((source) => mapSourceCoversPoint(source, point))
+    ? candidates.filter((source) => mapSourceCoversPoint(source, point, "ONLINE"))
     : candidates.filter((source) =>
       source.role === "VECTOR_BASEMAP" &&
       source.kind === "VECTOR_PMTILES" &&
       source.rights.offlineAllowed);
   return [...usable].sort((left, right) => {
-    const leftSatellite = left.role === "SATELLITE_BASEMAP" ? 1 : 0;
-    const rightSatellite = right.role === "SATELLITE_BASEMAP" ? 1 : 0;
-    return (online ? rightSatellite - leftSatellite : 0) ||
+    const leftImagery = isImageryRole(left.role) ? 1 : 0;
+    const rightImagery = isImageryRole(right.role) ? 1 : 0;
+    return (online ? rightImagery - leftImagery : 0) ||
       right.defaultPriority - left.defaultPriority ||
       left.sourceId.localeCompare(right.sourceId);
   })[0] ?? candidates.find((source) => source.role === "VECTOR_BASEMAP");

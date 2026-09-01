@@ -111,11 +111,20 @@ describeDatabase("terrain detector PostGIS workflow", () => {
         mode: "SHADOW",
         candidates: [],
       });
+      await expect(detector.approveSource(actorUserId, {
+        sourceReleaseId: common.sourceReleaseId,
+        regionId: common.regionId,
+        provider: common.sourceProvider,
+        dataset: common.sourceDataset,
+        manifestSha256: common.sourceManifestSha256,
+        firstObservedAt: common.generatedAt,
+        reason: "DGT LiDAR source receipt and artifact digest reviewed",
+      })).resolves.toMatchObject({ replayed: false });
       await expect(detector.importRun(shadow)).resolves.toMatchObject({ shadowed: 0, promoted: 0 });
       await expect(detector.activate(actorUserId, {
         shadowRunId: shadow.runId,
         reason: "100 reviewed candidates at 75% precision",
-      })).resolves.toMatchObject({ replayed: false });
+      })).resolves.toMatchObject({ replayed: true });
 
       const automatic = manifest({
         ...common,

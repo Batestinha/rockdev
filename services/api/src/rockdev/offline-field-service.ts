@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   canonicalJson,
   ROCKDEV_OFFLINE_V2_CONTRACT,
+  ROCKDEV_OFFLINE_V3_CONTRACT,
   RockdevFieldAssignmentCreateRequestSchema,
   RockdevFieldAssignmentMutationResponseSchema,
   RockdevFieldAssignmentRevokeRequestSchema,
@@ -11,6 +12,7 @@ import {
   RockdevOfflineSyncReceiptV1Schema,
   RockdevOfflineWorkspaceManifestV1Schema,
   RockdevOfflineWorkspaceManifestV2Schema,
+  RockdevOfflineWorkspaceManifestV3Schema,
   type RockdevFieldAssignmentCreateRequest,
   type RockdevFieldAssignmentMutationResponse,
   type RockdevFieldAssignmentV1,
@@ -20,7 +22,8 @@ import {
   type RockdevOfflineSyncReceiptV1,
   type RockdevOfflineWorkspaceManifestV1,
   type RockdevOfflineWorkspaceManifestV2,
-  type RockdevMapCatalogV1,
+  type RockdevOfflineWorkspaceManifestV3,
+  type RockdevMapCatalog,
   type RockdevPermissionKey,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
@@ -98,13 +101,13 @@ export class RockdevOfflineFieldService {
     private readonly pool: DatabasePool,
     private readonly access: AccessService,
     private readonly mapSource?: RockdevOfflineMapSource,
-    private readonly mapCatalog?: RockdevMapCatalogV1,
+    private readonly mapCatalog?: RockdevMapCatalog,
   ) {}
 
   async workspaceManifestV2(
     actorUserId: string,
     projectId: string,
-  ): Promise<RockdevOfflineWorkspaceManifestV2> {
+  ): Promise<RockdevOfflineWorkspaceManifestV2 | RockdevOfflineWorkspaceManifestV3> {
     if (!this.mapCatalog) {
       throw new RockdevOfflineFieldError(
         "project_unavailable",
@@ -112,6 +115,25 @@ export class RockdevOfflineFieldService {
       );
     }
     const legacy = await this.workspaceManifest(actorUserId, projectId);
+    if (this.mapCatalog.schemaVersion === 2) {
+      return RockdevOfflineWorkspaceManifestV3Schema.parse({
+        schemaVersion: 3,
+        contract: ROCKDEV_OFFLINE_V3_CONTRACT,
+        generatedAt: legacy.generatedAt,
+        projectId: legacy.projectId,
+        projectVersion: legacy.projectVersion,
+        assignments: legacy.assignments,
+        mapCatalog: this.mapCatalog,
+        limits: {
+          maximumPortablePackBytes: 8_589_934_592,
+          maximumPortablePackTiles: 100_000,
+          maximumPackZoom: 19,
+          portablePackRetentionDays: 7,
+          routingGraphMaximumBytes: 67_108_864,
+          mobileDataAllowedByDefault: false,
+        },
+      });
+    }
     return RockdevOfflineWorkspaceManifestV2Schema.parse({
       schemaVersion: 2,
       contract: ROCKDEV_OFFLINE_V2_CONTRACT,

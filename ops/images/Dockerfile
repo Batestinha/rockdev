@@ -6,6 +6,7 @@ ARG ROCKDEV_MERGIN_BACKEND_IMAGE
 ARG ROCKDEV_MERGIN_FRONTEND_IMAGE
 ARG ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE
 ARG ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE
+ARG ROCKDEV_GEOSPATIAL_IMAGE
 
 FROM ${ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE} AS drawpile-integration-source
 WORKDIR /src
@@ -70,6 +71,8 @@ COPY services/drawpile-command-agent/package.json services/drawpile-command-agen
 COPY services/drawpile-export-worker/package.json services/drawpile-export-worker/package.json
 COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
+COPY services/map-pack-worker/package.json services/map-pack-worker/package.json
+COPY services/terrain-detector-worker/package.json services/terrain-detector-worker/package.json
 COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
 RUN npm ci
@@ -103,6 +106,23 @@ CMD ["node", "services/media-gateway/dist/main.js"]
 
 FROM node-runtime AS media-retention-worker
 CMD ["node", "services/media-retention-worker/dist/main.js"]
+
+FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS map-pack-worker
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=production-files /src/node_modules node_modules
+COPY --from=production-files /src/services/map-pack-worker services/map-pack-worker
+USER 10001:10001
+ENTRYPOINT ["node", "services/map-pack-worker/dist/main.js"]
+
+FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS terrain-detector-worker
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=production-files /src/node_modules node_modules
+COPY --from=production-files /src/packages packages
+COPY --from=production-files /src/services/terrain-detector-worker services/terrain-detector-worker
+USER 10001:10001
+ENTRYPOINT ["node", "services/terrain-detector-worker/dist/main.js"]
 
 FROM node-runtime AS mergin-intake-worker
 CMD ["node", "services/api/dist/rockdev/mergin-intake-worker-main.js"]
@@ -198,6 +218,14 @@ LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.frontend.map-source-version=${VITE_ROCKDEV_MAP_SOURCE_VERSION}
 COPY ops/images/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /src/apps/rockdev-web/dist /usr/share/nginx/html
+RUN set -eu; \
+    cp /etc/nginx/conf.d/default.conf /tmp/default.conf; \
+    sed -i \
+      -e 's#http://api:3300#http://127.0.0.1:3300#g' \
+      -e 's#http://map-acquisition:8080#http://127.0.0.1:8080#g' \
+      /etc/nginx/conf.d/default.conf; \
+    nginx -t; \
+    mv /tmp/default.conf /etc/nginx/conf.d/default.conf
 USER 101:101
 
 FROM ${ROCKDEV_NGINX_IMAGE} AS map-acquisition
@@ -206,6 +234,14 @@ ARG ROCKDEV_SOURCE_TREE
 ARG ROCKDEV_MAP_CATALOG_VERSION
 ARG ROCKDEV_MAP_PORTUGAL_SHA256
 ARG ROCKDEV_MAP_PORTUGAL_BYTE_SIZE
+ARG ROCKDEV_MAP_IMAGERY_SHA256
+ARG ROCKDEV_MAP_IMAGERY_BYTE_SIZE
+ARG ROCKDEV_MAP_TRAILS_SHA256
+ARG ROCKDEV_MAP_TRAILS_BYTE_SIZE
+ARG ROCKDEV_MAP_TRAIL_ROUTING_SHA256
+ARG ROCKDEV_MAP_TRAIL_ROUTING_BYTE_SIZE
+ARG ROCKDEV_MAP_BASE_DEM_SHA256
+ARG ROCKDEV_MAP_BASE_DEM_BYTE_SIZE
 ARG ROCKDEV_MAP_LIDAR_DEM_SHA256
 ARG ROCKDEV_MAP_LIDAR_DEM_BYTE_SIZE
 ARG ROCKDEV_MAP_LIDAR_SLOPE_SHA256
@@ -216,24 +252,40 @@ LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.map-catalog-version=${ROCKDEV_MAP_CATALOG_VERSION} \
       de.topomare.rockdev.map-portugal-sha256=${ROCKDEV_MAP_PORTUGAL_SHA256} \
+      de.topomare.rockdev.map-imagery-sha256=${ROCKDEV_MAP_IMAGERY_SHA256} \
+      de.topomare.rockdev.map-trails-sha256=${ROCKDEV_MAP_TRAILS_SHA256} \
+      de.topomare.rockdev.map-trail-routing-sha256=${ROCKDEV_MAP_TRAIL_ROUTING_SHA256} \
+      de.topomare.rockdev.map-base-dem-sha256=${ROCKDEV_MAP_BASE_DEM_SHA256} \
       de.topomare.rockdev.map-lidar-dem-sha256=${ROCKDEV_MAP_LIDAR_DEM_SHA256} \
       de.topomare.rockdev.map-lidar-slope-sha256=${ROCKDEV_MAP_LIDAR_SLOPE_SHA256} \
       de.topomare.rockdev.map-lidar-contours-sha256=${ROCKDEV_MAP_LIDAR_CONTOURS_SHA256} \
       de.topomare.rockdev.map-acquisition-contract=topomare.rockdev.map-acquisition-image.v1
 COPY ops/images/map-acquisition-nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=geospatial --chown=101:101 --chmod=0444 /portugal.pmtiles /usr/share/nginx/html/portugal.pmtiles
-COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lidar-dem.pmtiles /usr/share/nginx/html/arrabida-lidar-dem.pmtiles
-COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lidar-slope.pmtiles /usr/share/nginx/html/arrabida-lidar-slope.pmtiles
-COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lidar-contours.pmtiles /usr/share/nginx/html/arrabida-lidar-contours.pmtiles
+COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-ortofotos-2025-v1.pmtiles /usr/share/nginx/html/arrabida-ortofotos-2025-v1.pmtiles
+COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-trails-v1.pmtiles /usr/share/nginx/html/arrabida-trails-v1.pmtiles
+COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-trail-routing-v1.pbf /usr/share/nginx/html/arrabida-trail-routing-v1.pbf
+COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-base-dem-v1.pmtiles /usr/share/nginx/html/arrabida-base-dem-v1.pmtiles
+COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lidar-dem-v2.pmtiles /usr/share/nginx/html/arrabida-lidar-dem-v2.pmtiles
+COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lidar-slope-v2.pmtiles /usr/share/nginx/html/arrabida-lidar-slope-v2.pmtiles
+COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lidar-contours-v2.pmtiles /usr/share/nginx/html/arrabida-lidar-contours-v2.pmtiles
 RUN set -eu; \
     test "$(stat -c %s /usr/share/nginx/html/portugal.pmtiles)" = "$ROCKDEV_MAP_PORTUGAL_BYTE_SIZE"; \
-    test "$(stat -c %s /usr/share/nginx/html/arrabida-lidar-dem.pmtiles)" = "$ROCKDEV_MAP_LIDAR_DEM_BYTE_SIZE"; \
-    test "$(stat -c %s /usr/share/nginx/html/arrabida-lidar-slope.pmtiles)" = "$ROCKDEV_MAP_LIDAR_SLOPE_BYTE_SIZE"; \
-    test "$(stat -c %s /usr/share/nginx/html/arrabida-lidar-contours.pmtiles)" = "$ROCKDEV_MAP_LIDAR_CONTOURS_BYTE_SIZE"; \
+    test "$(stat -c %s /usr/share/nginx/html/arrabida-ortofotos-2025-v1.pmtiles)" = "$ROCKDEV_MAP_IMAGERY_BYTE_SIZE"; \
+    test "$(stat -c %s /usr/share/nginx/html/arrabida-trails-v1.pmtiles)" = "$ROCKDEV_MAP_TRAILS_BYTE_SIZE"; \
+    test "$(stat -c %s /usr/share/nginx/html/arrabida-trail-routing-v1.pbf)" = "$ROCKDEV_MAP_TRAIL_ROUTING_BYTE_SIZE"; \
+    test "$(stat -c %s /usr/share/nginx/html/arrabida-base-dem-v1.pmtiles)" = "$ROCKDEV_MAP_BASE_DEM_BYTE_SIZE"; \
+    test "$(stat -c %s /usr/share/nginx/html/arrabida-lidar-dem-v2.pmtiles)" = "$ROCKDEV_MAP_LIDAR_DEM_BYTE_SIZE"; \
+    test "$(stat -c %s /usr/share/nginx/html/arrabida-lidar-slope-v2.pmtiles)" = "$ROCKDEV_MAP_LIDAR_SLOPE_BYTE_SIZE"; \
+    test "$(stat -c %s /usr/share/nginx/html/arrabida-lidar-contours-v2.pmtiles)" = "$ROCKDEV_MAP_LIDAR_CONTOURS_BYTE_SIZE"; \
     printf '%s  %s\n' \
       "$ROCKDEV_MAP_PORTUGAL_SHA256" /usr/share/nginx/html/portugal.pmtiles \
-      "$ROCKDEV_MAP_LIDAR_DEM_SHA256" /usr/share/nginx/html/arrabida-lidar-dem.pmtiles \
-      "$ROCKDEV_MAP_LIDAR_SLOPE_SHA256" /usr/share/nginx/html/arrabida-lidar-slope.pmtiles \
-      "$ROCKDEV_MAP_LIDAR_CONTOURS_SHA256" /usr/share/nginx/html/arrabida-lidar-contours.pmtiles \
+      "$ROCKDEV_MAP_IMAGERY_SHA256" /usr/share/nginx/html/arrabida-ortofotos-2025-v1.pmtiles \
+      "$ROCKDEV_MAP_TRAILS_SHA256" /usr/share/nginx/html/arrabida-trails-v1.pmtiles \
+      "$ROCKDEV_MAP_TRAIL_ROUTING_SHA256" /usr/share/nginx/html/arrabida-trail-routing-v1.pbf \
+      "$ROCKDEV_MAP_BASE_DEM_SHA256" /usr/share/nginx/html/arrabida-base-dem-v1.pmtiles \
+      "$ROCKDEV_MAP_LIDAR_DEM_SHA256" /usr/share/nginx/html/arrabida-lidar-dem-v2.pmtiles \
+      "$ROCKDEV_MAP_LIDAR_SLOPE_SHA256" /usr/share/nginx/html/arrabida-lidar-slope-v2.pmtiles \
+      "$ROCKDEV_MAP_LIDAR_CONTOURS_SHA256" /usr/share/nginx/html/arrabida-lidar-contours-v2.pmtiles \
       | sha256sum -c -
 USER 101:101

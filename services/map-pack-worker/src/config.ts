@@ -1,0 +1,69 @@
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
+import { z } from "zod";
+
+const AbsolutePathSchema = z.string().min(1).refine(
+  (path) => isAbsolute(path) && resolve(path) === path && path !== "/",
+  "worker paths must be absolute, normalized, and scoped",
+);
+
+const EnvironmentSchema = z.object({
+  ROCKDEV_MAP_PACK_DATABASE_URL_FILE: AbsolutePathSchema,
+  ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE: AbsolutePathSchema,
+  ROCKDEV_MAP_PACK_MASTER_ARCHIVE: AbsolutePathSchema,
+  ROCKDEV_MAP_PACK_DATA_ROOT: AbsolutePathSchema,
+  ROCKDEV_MAP_PACK_POLL_MILLISECONDS: z.coerce.number().int().min(1_000).max(60_000).default(5_000),
+}).passthrough();
+
+export interface MapPackWorkerConfig {
+  databaseUrl: string;
+  pmtilesExecutable: string;
+  masterArchive: string;
+  dataRoot: string;
+  pollMilliseconds: number;
+}
+
+async function regular(path: string, directory: boolean): Promise<void> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW |
+    (directory ? constants.O_DIRECTORY : 0));
+  try {
+    const metadata = await handle.stat();
+    if (directory ? !metadata.isDirectory() : !metadata.isFile()) {
+      throw new Error(`${path} has the wrong filesystem type`);
+    }
+  } finally { await handle.close(); }
+}
+
+export async function loadConfig(environment: NodeJS.ProcessEnv): Promise<MapPackWorkerConfig> {
+  const parsed = EnvironmentSchema.parse(environment);
+  await Promise.all([
+    regular(parsed.ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE, false),
+    regular(parsed.ROCKDEV_MAP_PACK_MASTER_ARCHIVE, false),
+    regular(parsed.ROCKDEV_MAP_PACK_DATA_ROOT, true),
+  ]);
+  const secret = await open(parsed.ROCKDEV_MAP_PACK_DATABASE_URL_FILE,
+    constants.O_RDONLY | constants.O_NOFOLLOW);
+  let databaseUrl: string;
+  try {
+    const metadata = await secret.stat();
+    if (!metadata.isFile() || metadata.size < 32 || metadata.size > 4_096 ||
+        (metadata.mode & 0o077) !== 0) {
+      throw new Error("map-pack database credential is not one owner-only bounded file");
+    }
+    databaseUrl = (await secret.readFile("utf8")).trim();
+    const parsedUrl = new URL(databaseUrl);
+    if (parsedUrl.protocol !== "postgresql:" || parsedUrl.username !== "rockdev_map_pack_worker" ||
+        parsedUrl.hostname !== "database" || parsedUrl.port !== "5432" ||
+        parsedUrl.pathname !== "/rockdev" || parsedUrl.search || parsedUrl.hash || !parsedUrl.password) {
+      throw new Error("map-pack database URL must use only the dedicated production role and database");
+    }
+  } finally { await secret.close(); }
+  return {
+    databaseUrl,
+    pmtilesExecutable: parsed.ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE,
+    masterArchive: parsed.ROCKDEV_MAP_PACK_MASTER_ARCHIVE,
+    dataRoot: parsed.ROCKDEV_MAP_PACK_DATA_ROOT,
+    pollMilliseconds: parsed.ROCKDEV_MAP_PACK_POLL_MILLISECONDS,
+  };
+}

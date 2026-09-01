@@ -3,13 +3,19 @@ import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
+  MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES,
   parseReleaseEnvironment,
+  releaseBuildImageKeys,
   validateDigestPinnedImage,
   validateDrawpileUpstreamSource,
   validateProductionRepository,
 } from "./release-build-contract.mjs";
 
 const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+test("detailed terrestrial AOI manifests retain a bounded publication envelope", () => {
+  assert.equal(MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES, 8 * 1024 * 1024);
+});
 
 test("build environments use strict single-line keys", () => {
   assert.deepEqual([...parseReleaseEnvironment("A=one\nB=two\n")], [["A", "one"], ["B", "two"]]);
@@ -20,6 +26,19 @@ test("build image arguments are digest pinned", () => {
   const digest = "12".repeat(32);
   assert.equal(validateDigestPinnedImage("NODE", `node@sha256:${digest}`), "node");
   assert.throws(() => validateDigestPinnedImage("NODE", "node:22"), /not digest-pinned/u);
+});
+
+test("the recorded release build-image set includes the geospatial tool boundary", () => {
+  assert.deepEqual(releaseBuildImageKeys, [
+    "ROCKDEV_NODE_IMAGE",
+    "ROCKDEV_NGINX_IMAGE",
+    "ROCKDEV_MERGIN_BACKEND_IMAGE",
+    "ROCKDEV_MERGIN_FRONTEND_IMAGE",
+    "ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE",
+    "ROCKDEV_DRAWPILE_WASM_TOOLCHAIN_IMAGE",
+    "ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE",
+    "ROCKDEV_GEOSPATIAL_IMAGE",
+  ]);
 });
 
 test("production build input rejects Compose builds and source mounts", () => {

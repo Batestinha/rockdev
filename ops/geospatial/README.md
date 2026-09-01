@@ -1,9 +1,15 @@
 # RockDev geospatial pipeline
 
-This directory defines the offline, reproducible build boundary for the Arrábida pilot. Raw LiDAR
-and satellite inputs are working data, never canonical Catalog state and never production API
-mounts. Run the build only in a reviewed container image that supplies the absolute PDAL, GDAL,
-rio-rgbify, Tippecanoe, and PMTiles executable paths declared by the build manifest.
+This directory defines the offline, reproducible build boundary for terrestrial Parque Natural da
+Arrábida. Raw Ortofotos, LiDAR, national terrain, and OSM snapshots are protected working data,
+never canonical Catalog state and never production API mounts. Run the v2 build only in the pinned
+geospatial image, using `build-manifest.arrabida-v2.example.json` as the fail-closed template.
+
+The v2 release publishes eight public immutable artifacts: Portugal vector fallback, DGT Ortofotos
+2025 WebP-95 imagery through zoom 19, physical OSM trail segments, the paired offline routing
+graph, regional 10 m terrain, 0.5 m LiDAR terrain, LiDAR slope, and LiDAR 2 m contours. (Portugal
+vector is supplied independently, so the geospatial build itself emits the latter seven.) It also
+emits one private LiDAR analysis COG for the Rockdev-owned detector worker.
 
 ## Reviewed DGT sources
 
@@ -14,16 +20,27 @@ also inspected and fully SHA-256 hashed; its review is in
 `evidence/rockdev-vector-review-2026-08-28.json`. `catalog.dgt-live.json` combines those two exact
 sources into a schema-valid runtime catalog.
 
-- `dgt-ortosat2023-rgb` is the real DGT OrtoSat2023 true-colour WMS. It is 30 cm Pleiades-Neo
-  satellite imagery, covers mainland Portugal, allows anonymous browser viewing, supports
-  EPSG:3857, and returns CORS-enabled JPEG tiles. DGT restricts downloadable COGs to eligible
-  Portuguese public-administration entities. Rockdev therefore marks it view-only: no offline
-  pack, redistribution, or analysis.
+The append-only v2 release reviews are
+`evidence/arrabida-source-review-2026-08-29.json` and
+`evidence/arrabida-source-review-2026-08-30-terrestrial-v2.json`. The first binds all 427 CDD
+originals through the sanitized acquisition receipt, the official regional DEM archive and sole
+TIFF entry, the OSM snapshot, and the predecessor AOIs. The second preserves that evidence and
+binds the corrected physical-terrestrial land AOI, its prepared terrain mask, derivation script,
+thresholds, topology rules, and retained/excluded control points. The v2 build manifest repeats
+those byte lengths and SHA-256 digests and refuses to process a CDD file that is missing from or
+differs from the receipt.
+
+- The historical `dgt-ortosat2023-rgb` WMS evidence is retained for provenance and v1 snapshot
+  compatibility, but it is not part of catalog v2. The release basemap is an immutable derivative
+  of original DGT Ortofotos 2025 GeoTIFF sheets: RGB bands 1–3, Lanczos reprojection, WebP quality
+  95, zooms 14–19, clipped to the reviewed 250 m acquisition area.
 - `dgt-lidar-portugal-continental-2024` supplies LAZ plus 0.5 m, 2 m, and 10 m DTM/DSM GeoTIFFs in
   PT-TM06/ETRS89 with Cascais heights. DGT CDD downloads are CC-BY 4.0, so acquired inputs and
   attributed derivatives may be analyzed, redistributed, and packaged offline. The current
-  supported acquisition is an authenticated CDD session or the DGT CDD Downloader QGIS plugin,
-  in blocks of about 200 km2; DGT has not yet published the promised download API.
+  supported acquisition uses the pinned DGT CDD Downloader code through
+  `scripts/acquire-dgt-cdd.py`, in chunks no larger than 180 km2 and with exact collection
+  allowlisting; DGT has not published a supported automation API, so this remains a protected
+  development-only workflow.
 
 Run the credential-free upstream checks before every source review or release:
 
@@ -51,14 +68,107 @@ npm run assemble:map-catalog -- \
 The assembler refuses source-ID collisions and existing output files. The resulting catalog can
 be loaded through `ROCKDEV_MAP_CATALOG_FILE` or embedded in a deployment manifest.
 
-For the first LiDAR acquisition, import `arrabida-pilot-aoi.geojson` into the CDD portal or QGIS
-plugin and request the 0.5 m DTM. The pilot polygon is approximately 96 km2, below the current
-per-acquisition limit. Copy the delivered GeoTIFFs into protected build input, replace the input
-placeholder in `build-manifest.dgt-arrabida.example.json`, record each file's byte length and
-SHA-256, then run the container build. The DGT manifest intentionally omits a satellite GeoTIFF:
-the public OrtoSat source is independently integrated as an online-only WMS.
+Acquire originals only in the protected development acquisition area. Credentials must be supplied
+as an absolute, non-symlink, owner-only mode-0600 `DGT_CDD_CREDENTIAL_FILE`, mounted read-only into
+the pinned acquisition container. Never put the credential in command arguments, logs, receipts,
+images, catalogs, or repository files. Requests must use exact collection allowlists, at most
+180 km² per chunk, one stream with five-second pacing, `.part` resumability, digest verification,
+and atomic completion. If the provider does not uniquely expose original Ortofotos 2025 RGB+NIR
+GeoTIFF sheets or complete 0.5 m DTM coverage, stop: do not build or modify the live release.
 
-The completed Arrábida release bindings are in
+On a persistent operator host, keep the JSON credential as a root-owned mode-0600 encrypted
+systemd credential outside the repository (the current host uses the canonical credential name
+`/etc/credstore.encrypted/rockdev-dgt-cdd.json`, sealed with `host+tpm2`). Install the reviewed host
+helpers without copying the credential into the repository:
+
+```sh
+sudo install -o root -g root -m 0755 \
+  ops/geospatial/host/rockdev-dgt-cdd-with-credential \
+  /usr/local/libexec/rockdev-dgt-cdd-with-credential
+sudo install -o root -g root -m 0755 \
+  ops/geospatial/host/rockdev-dgt-cdd-run \
+  /usr/local/sbin/rockdev-dgt-cdd-run
+```
+
+Run future protected acquisition launchers through `sudo rockdev-dgt-cdd-run COMMAND ...`. The
+root-managed runner asks systemd to decrypt the credential for a short-lived, unprivileged service.
+The wrapped command receives only `DGT_CDD_CREDENTIAL_FILE`, pointing to an owner-only temporary
+file on `/run`; it must mount that path read-only into the pinned acquisition container. Both the
+temporary file and systemd credential directory are removed when the command finishes. Never print
+the variable's contents, pass credential values as arguments, or copy the file to persistent
+storage. This gives future CDD downloads a reusable authenticated path without placing plaintext in
+persistent NVMe storage, the repository, container images, or logs.
+
+The current host retains one recovery copy only on the LUKS-encrypted development disk. It is
+`root:root` mode 0600 and is not the normal acquisition input; unprivileged Rockdev processes must
+not be able to read it. This recovery copy exists solely to reseal the system credential after a
+TPM or host-key replacement without asking the provider account owner for the credential again.
+
+The acquisition output must remain on a healthy dedicated filesystem with at least 128 GiB free.
+The wrapper caps payload writes at 16 MiB/s, durably syncs every 16 MiB, and fails immediately on
+read-only, I/O, quota, or capacity errors instead of treating them as retryable network failures.
+For the Seagate Basic USB device `0bc2:aa15` used by the current host, Linux must apply
+`usb-storage.quirks=0bc2:aa15:u`: this disables UAS and its deep command queue for that device while
+retaining ordinary single-command USB mass-storage operation. Confirm `ID_USB_DRIVER=usb-storage`,
+queue depth 1, a passing SMART status, zero pending/offline-uncorrectable sectors, and a writable
+non-emergency mount before acquisition. The host SMART daemon must monitor raw reallocation,
+command-timeout, pending, and uncorrectable changes and run periodic self-tests.
+
+Run the current-host preflight immediately before creating the acquisition container. It binds the
+reviewed SMART counters, USB identity and quirk, queue bounds, mount source/options, free-space
+floor, latest self-test, and recent kernel log into one fail-closed check:
+
+```sh
+npm run check:geospatial-storage -- \
+  --path /srv/topomare-data/apps/rockdev-development/sources/dgt-cdd-arrabida-2026-08-29/files
+```
+
+The downloader archive is pinned by both commit and SHA-256. A typical protected invocation is:
+
+```sh
+/opt/geospatial/bin/python /workspace/scripts/acquire-dgt-cdd.py \
+  --downloader /reviewed/downloader/dgtcd_downer.py \
+  --downloader-archive /reviewed/downloader.tar.gz \
+  --credential /run-secrets/dgt-cdd.json \
+  --aoi /aoi/arrabida-acquisition-250m.geojson \
+  --output /acquisition/files \
+  --receipt /acquisition/receipt.json \
+  --gdalinfo /opt/geospatial/bin/gdalinfo \
+  --apply
+```
+
+The receipt contains stable provider item identifiers, sanitized collection URLs, dimensions,
+CRS, byte lengths, and SHA-256 values. Signed object-store query strings and credentials are never
+recorded.
+
+Expand the reviewed receipt into the immutable build manifest without copying source data or
+credential material:
+
+```sh
+npm run prepare:geospatial-build -- \
+  --template /absolute/rockdev/ops/geospatial/build-manifest.arrabida-v2.example.json \
+  --receipt /absolute/protected-acquisition/receipt.json \
+  --output /absolute/protected-build/build-manifest.json
+```
+
+The preparer refuses an existing output and requires the receipt's exact reviewed size and digest.
+The generated manifest lists all original imagery and DTM paths beneath `/input/dgt-cdd`; mount that
+protected acquisition root read-only when running the image. Mount the regional archive, extracted
+TIFF, OSM snapshot, and AOIs at their exact manifest paths. Set `TMPDIR` to a scoped build directory
+on the protected development disk so large intermediate rasters never spill onto the system disk.
+
+The four AOIs are immutable inputs. `park` is the reviewed ICNF PNA boundary. `land` starts with
+the park/CAOP2025-mainland intersection and is further intersected with positive physical terrain
+derived from the receipt-bound DGT 0.5 m DTM: maximum-resample to a 5 m EPSG:3763 grid, retain
+elevations above 0.05 m, remove land components below 25 m², and retain enclosed water holes of at
+least 100 m². This prevents administrative coast polygons that follow outer harbour works from
+classifying marina or offshore water as terrestrial terrain. `acquisition` is the reviewed 250 m
+buffer used to download complete edge coverage; it is not silently recomputed when the publication
+mask is corrected. `terrainSupport` covers every regional/detail terrain tile needed at the
+switching boundary. Record normalized GeoJSON bytes and upstream digests in the append-only source
+review and acquisition evidence.
+
+The historical catalog-v1 Arrábida release bindings are in
 `map-sources.dgt-arrabida-lidar-2026-08-28.json`. They bind the DEM, slope, and contour sources to
 the exact built byte lengths and SHA-256 values, the approved DGT review digest, and the zoom
 ranges observed in the PMTiles headers. Assemble them with `catalog.dgt-live.json` only for the
@@ -73,8 +183,9 @@ npm run assemble:map-catalog -- \
   --output /absolute/protected-release/catalog.json
 ```
 
-Before preparing the production deployment manifest, place the Portugal vector archive and all
-three LiDAR archives in an owner-private build context using the exact manifest file names. The
+For catalog v2, generate the deployment manifest from the new source manifest and place all eight
+public files in an owner-private build context using their exact immutable names: Portugal vector,
+Ortofotos 2025, physical trails, routing graph, regional DEM, detail DEM, slope, and contours. The
 production release builder verifies every byte length and SHA-256 before embedding them in the
 pinned `rockdev-map-acquisition` image. During closed-ingress bootstrap, the operator-profile
 acquisition service exposes those image-backed bytes at
@@ -84,35 +195,68 @@ the separate writable map-data volume and cannot bootstrap themselves. Run `map-
 after a bounded range probe at the acquisition URL returns the PMTiles header rather than the web
 application's HTML fallback.
 
+```sh
+npm run prepare:geospatial-deployment -- \
+  --source-manifest /absolute/protected-build/output/arrabida-source-manifest.json \
+  --base-catalog /absolute/rockdev/ops/geospatial/base-catalog.rockdev-portugal.json \
+  --portugal-archive /absolute/owner-private-geospatial-input/portugal.pmtiles \
+  --artifact-root /absolute/protected-build/output \
+  --aoi-root /absolute/protected-source/aoi/arrabida-2026-08-29 \
+  --generated-at REVIEWED_ISO_TIME \
+  --output /absolute/protected-release/geospatial-deployment-manifest
+```
+
+The generator refuses an existing output, verifies all seven build artifacts plus the reviewed
+Portugal archive byte-for-byte, decodes the routing graph to bind its node and edge counts, and
+copies the exact reviewed AOI geometry into catalog v2. Copy the seven verified build artifacts and
+the same Portugal archive—not newly downloaded equivalents—into the otherwise empty owner-private
+release build context.
+
 ## Reproducible artifact flow
 
 The flow is:
 
 1. Review each provider release, coverage polygon, license, offline/cache right, analysis right,
    redistribution right, and checksum. A source without affirmative reviewed rights is omitted.
-2. Run `scripts/build-geospatial-artifacts.ts` against immutable LAZ/COPC or provider-derived DTM
-   GeoTIFF inputs. Point clouds are ground-classified into a one-metre DTM; reviewed DGT DTM tiles
-   are mosaicked and cropped directly. Both paths emit Terrarium DEM, slope raster, and two-metre
-   contour PMTiles. An independently licensed satellite GeoTIFF may optionally emit a raster
-   PMTiles mosaic; view-only WMS sources are never downloaded by this pipeline.
+2. Run `scripts/build-geospatial-artifacts.ts` against the original Ortofotos sheets, official
+   MDT10m2024 base, 0.5 m DTM tiles, and one pinned Portugal OSM PBF. The base is normalized to
+   0 m outside terrain and emitted at z8–14. The source-specific NoData values are `-9999` for
+   MDT10m2024 and `-999` for the current CDD 0.5 m DTM release; both are converted to 0 before
+   Terrarium encoding. The detail VRT places the base first and sanitized
+   LiDAR last, then emits z14–18. Every Terrarium tile is decoded and scanned; a missing tile,
+   wrong PNG dimensions, out-of-range height, former -9999 sentinel, or flat zero pit over the
+   separately bound positive-terrain raster fails the build. Legitimate shoreline and vertical-
+   datum crossings remain valid. Slope and contours derive only from original LiDAR.
+   Trail extraction admits physical OSM ways only (`path`, `footway`, `track`, `bridleway`,
+   `steps`, and explicitly unpaved minor roads); hiking-route relations and itineraries are never
+   ingested. The pinned Portugal snapshot is filtered to reference-complete physical ways before
+   geometry export; export uses a disk-backed node-location index and preserves numeric OSM way IDs,
+   then Rockdev bounds-rejects and clips each line against the exact land AOI. Private/prohibited
+   geometry remains visible in red but is absent from the routing graph.
 3. Create the catalog/deployment manifest from the emitted SHA-256 inventory. Hosted catalog
    sources must match acquisition URL, file name, byte length, and digest exactly.
 4. Run `scripts/publish-geospatial-map-data.ts` through the production `map-data-init` operator.
-   It downloads the four bounded immutable archives, verifies them before publication, and publishes
+   It downloads the eight bounded immutable release files, verifies them before publication, and publishes
    `catalog.json` only after all archives are present.
-5. Produce normalized 16×16 terrain patches from the same source release. Run
-   `scripts/build-terrain-detector-run.ts` with an immutable compact-CNN model and immutable manual
-   label set. The output is a content-addressed shadow or auto-create import document.
-6. Import a `SHADOW` run, manually review at least 100 predicted candidates, and require at least
-   75% precision. An administrator activates that exact source/catalog/model tuple before an
-   `AUTO_CREATE` run is admitted. The API still suppresses every historical `BUSTED` site, active
-   site, or higher-confidence run candidate within 250 metres.
+5. Place the immutable source manifest, its bound private analysis COG and land AOI, model, label
+   set, and a small v2 `.job.json` in the dedicated detector volume. The Rockdev-owned,
+   network-isolated worker verifies the COG/AOI against that source manifest, derives and
+   non-max-suppresses bounded 16×16 terrain patches itself, scores them, submits the run only to the
+   authenticated internal API, and writes an immutable receipt binding the generated candidate-set
+   digest. Legacy v1 jobs remain readable, but production proposal generation uses v2; no external
+   candidate document is required. An administrator must first approve the exact source release
+   digest.
+6. Eligible shadow runs self-activate only at 100 or more predicted holdout positives and at least
+   75% precision. Field reviewers submit two independent immutable labels; disagreements require
+   curator adjudication. Automatic runs suppress BUSTED/existing/nearer candidates within 250 m,
+   create at most 100 `POTENTIAL_UNVISITED` sites per batch, and hold the remainder until an audited
+   administrator continuation.
 
 `deployment-manifest.example.json` is structural documentation. Its `example.test` acquisitions,
 checksums, byte sizes, review digests, and opaque subject UUID must be replaced with reviewed
 release evidence. Do not deploy the example values.
 
-The runtime remains provider-neutral: adding or replacing satellite/LiDAR providers changes the
+The runtime remains provider-neutral: adding or replacing imagery/LiDAR providers changes the
 versioned catalog manifest, not application code. The public browser sees credential-free map
-URLs only; provider acquisition credentials, if ever required, belong outside RockDev and cannot
-be embedded in the catalog.
+URLs only; provider acquisition credentials are restricted to the protected development boundary
+described above and cannot be embedded in the catalog, repository, release inputs, or runtime.

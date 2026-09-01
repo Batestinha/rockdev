@@ -2,11 +2,13 @@ import {
   RockdevOfflineSyncBatchV1Schema,
   RockdevOfflineWorkspaceManifestV1Schema,
   RockdevOfflineWorkspaceManifestV2Schema,
+  RockdevOfflineWorkspaceManifestV3Schema,
   RockdevSiteListResponseSchema,
   RockdevSiteMediaResponseSchema,
   type RockdevOfflineSyncBatchV1,
   type RockdevOfflineWorkspaceManifestV1,
   type RockdevOfflineWorkspaceManifestV2,
+  type RockdevOfflineWorkspaceManifestV3,
   type RockdevSiteListResponse,
   type RockdevSiteMediaResponse,
 } from "@topomare/rockdev-contracts";
@@ -47,9 +49,12 @@ export interface RockdevOfflineSnapshot {
 
 export type RockdevOfflineWorkspace =
   | RockdevOfflineWorkspaceManifestV1
-  | RockdevOfflineWorkspaceManifestV2;
+  | RockdevOfflineWorkspaceManifestV2
+  | RockdevOfflineWorkspaceManifestV3;
 
 function parseOfflineWorkspace(value: unknown): RockdevOfflineWorkspace {
+  const latest = RockdevOfflineWorkspaceManifestV3Schema.safeParse(value);
+  if (latest.success) return latest.data;
   const current = RockdevOfflineWorkspaceManifestV2Schema.safeParse(value);
   return current.success ? current.data : RockdevOfflineWorkspaceManifestV1Schema.parse(value);
 }

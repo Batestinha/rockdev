@@ -16,7 +16,8 @@
     { "name": "mergin-projects", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
     { "name": "drawpile-recordings-and-configuration", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
     { "name": "drawpile-command-receipts", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
-    { "name": "drawpile-export-artifacts", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 }
+    { "name": "drawpile-export-artifacts", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
+    { "name": "terrain-detector-state", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 }
   ],
   "rehearsal": {
     "targetKind": "disposable-docker-daemon",

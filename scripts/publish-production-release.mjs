@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES,
   validateDigestPinnedImage,
   validateDrawpileUpstreamSource,
   validateToolchainBuildEnvironment,
@@ -21,6 +22,8 @@ const EXPECTED_ARTIFACTS = Object.freeze([
   ["map-acquisition", "ROCKDEV_MAP_ACQUISITION_IMAGE", "ghcr.io/batestinha/rockdev-map-acquisition"],
   ["media-gateway", "ROCKDEV_MEDIA_GATEWAY_IMAGE", "ghcr.io/batestinha/rockdev-media-gateway"],
   ["media-retention-worker", "ROCKDEV_MEDIA_RETENTION_IMAGE", "ghcr.io/batestinha/rockdev-media-retention"],
+  ["map-pack-worker", "ROCKDEV_MAP_PACK_WORKER_IMAGE", "ghcr.io/batestinha/rockdev-map-pack-worker"],
+  ["terrain-detector-worker", "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE", "ghcr.io/batestinha/rockdev-terrain-detector-worker"],
   ["operator", "ROCKDEV_OPERATOR_IMAGE", "ghcr.io/batestinha/rockdev-operator"],
   ["mergin-server", "ROCKDEV_MERGIN_SERVER_IMAGE", "ghcr.io/batestinha/rockdev-mergin-server"],
   ["mergin-web", "ROCKDEV_MERGIN_WEB_IMAGE", "ghcr.io/batestinha/rockdev-mergin-web"],
@@ -59,8 +62,8 @@ const EXPECTED_RELEASE_BUILD_IMAGES = Object.freeze([
   ["ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-build-toolchain"],
   ["ROCKDEV_DRAWPILE_WASM_TOOLCHAIN_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-wasm-toolchain"],
   ["ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-runtime"],
+  ["ROCKDEV_GEOSPATIAL_IMAGE", "ghcr.io/batestinha/rockdev-geospatial"],
 ]);
-
 function fail(message) {
   throw new Error(`production release publication failed: ${message}`);
 }
@@ -112,7 +115,7 @@ async function stableArchiveSha256(path, expectedSize) {
     const before = await handle.stat();
     if (
       !before.isFile() || before.size !== expectedSize || before.size < 1 ||
-      before.size > 16 * 1024 * 1024 * 1024
+      before.size > 80 * 1024 * 1024 * 1024
     ) {
       fail("OCI archive size differs from its inventory");
     }
@@ -215,9 +218,13 @@ function validateGeospatialAcquisitionInventory(inventory) {
   const geospatial = inventory.geospatialAcquisition;
   const expected = [
     ["portugal-vector", "portugal.pmtiles"],
-    ["arrabida-lidar-dem", "arrabida-lidar-dem.pmtiles"],
-    ["arrabida-lidar-slope", "arrabida-lidar-slope.pmtiles"],
-    ["arrabida-lidar-contours", "arrabida-lidar-contours.pmtiles"],
+    ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v1.pmtiles"],
+    ["arrabida-trails", "arrabida-trails-v1.pmtiles"],
+    ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf"],
+    ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles"],
+    ["arrabida-lidar-dem", "arrabida-lidar-dem-v2.pmtiles"],
+    ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles"],
+    ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles"],
   ];
   requireExactObjectKeys(
     geospatial,
@@ -226,7 +233,8 @@ function validateGeospatialAcquisitionInventory(inventory) {
   );
   if (!/^[a-f0-9]{64}$/u.test(geospatial.manifestSha256 ?? "") ||
       !Number.isSafeInteger(geospatial.manifestSizeBytes) ||
-      geospatial.manifestSizeBytes < 2 || geospatial.manifestSizeBytes > 1_048_576 ||
+      geospatial.manifestSizeBytes < 2 ||
+      geospatial.manifestSizeBytes > MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES ||
       typeof geospatial.catalogVersion !== "string" || geospatial.catalogVersion.length < 1 ||
       !Array.isArray(geospatial.artifacts) || geospatial.artifacts.length !== expected.length) {
     fail("geospatial acquisition inventory is invalid");
@@ -242,7 +250,7 @@ function validateGeospatialAcquisitionInventory(inventory) {
     if (artifact.sourceId !== sourceId || artifact.fileName !== fileName ||
         !/^[a-f0-9]{64}$/u.test(artifact.sha256 ?? "") ||
         !Number.isSafeInteger(artifact.byteSize) || artifact.byteSize < 1 ||
-        artifact.byteSize > 8 * 1024 * 1024 * 1024) {
+        artifact.byteSize > 64 * 1024 * 1024 * 1024) {
       fail(`geospatial acquisition artifact ${sourceId} is invalid`);
     }
   }

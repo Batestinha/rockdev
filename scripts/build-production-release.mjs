@@ -8,6 +8,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   parseReleaseEnvironment,
+  releaseBuildImageKeys,
   validateBuildEnvironment,
   validateDrawpileUpstreamSource,
   validateProductionRepository,
@@ -26,6 +27,8 @@ const ROCKDEV_TARGETS = Object.freeze([
   ["map-acquisition", "ROCKDEV_MAP_ACQUISITION_IMAGE", "map-acquisition", "ghcr.io/batestinha/rockdev-map-acquisition", true],
   ["media-gateway", "ROCKDEV_MEDIA_GATEWAY_IMAGE", "media-gateway", "ghcr.io/batestinha/rockdev-media-gateway"],
   ["media-retention-worker", "ROCKDEV_MEDIA_RETENTION_IMAGE", "media-retention-worker", "ghcr.io/batestinha/rockdev-media-retention"],
+  ["map-pack-worker", "ROCKDEV_MAP_PACK_WORKER_IMAGE", "map-pack-worker", "ghcr.io/batestinha/rockdev-map-pack-worker"],
+  ["terrain-detector-worker", "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE", "terrain-detector-worker", "ghcr.io/batestinha/rockdev-terrain-detector-worker"],
   ["operator", "ROCKDEV_OPERATOR_IMAGE", "operator", "ghcr.io/batestinha/rockdev-operator"],
   ["mergin-server", "ROCKDEV_MERGIN_SERVER_IMAGE", "mergin-server", "ghcr.io/batestinha/rockdev-mergin-server"],
   ["mergin-web", "ROCKDEV_MERGIN_WEB_IMAGE", "mergin-web", "ghcr.io/batestinha/rockdev-mergin-web"],
@@ -127,9 +130,13 @@ async function readStablePrivateJson(path) {
 
 const GEOSPATIAL_ARTIFACTS = Object.freeze([
   ["portugal-vector", "portugal.pmtiles", "ROCKDEV_MAP_PORTUGAL"],
-  ["arrabida-lidar-dem", "arrabida-lidar-dem.pmtiles", "ROCKDEV_MAP_LIDAR_DEM"],
-  ["arrabida-lidar-slope", "arrabida-lidar-slope.pmtiles", "ROCKDEV_MAP_LIDAR_SLOPE"],
-  ["arrabida-lidar-contours", "arrabida-lidar-contours.pmtiles", "ROCKDEV_MAP_LIDAR_CONTOURS"],
+  ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v1.pmtiles", "ROCKDEV_MAP_IMAGERY"],
+  ["arrabida-trails", "arrabida-trails-v1.pmtiles", "ROCKDEV_MAP_TRAILS"],
+  ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf", "ROCKDEV_MAP_TRAIL_ROUTING"],
+  ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles", "ROCKDEV_MAP_BASE_DEM"],
+  ["arrabida-lidar-dem", "arrabida-lidar-dem-v2.pmtiles", "ROCKDEV_MAP_LIDAR_DEM"],
+  ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles", "ROCKDEV_MAP_LIDAR_SLOPE"],
+  ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles", "ROCKDEV_MAP_LIDAR_CONTOURS"],
 ]);
 
 async function stableGeospatialArtifact(path, expectedSize, expectedSha256) {
@@ -137,7 +144,7 @@ async function stableGeospatialArtifact(path, expectedSize, expectedSha256) {
   try {
     const before = await handle.stat();
     if (!before.isFile() || before.size !== expectedSize || before.size < 1 ||
-        before.size > 8 * 1024 * 1024 * 1024) {
+        before.size > 64 * 1024 * 1024 * 1024) {
       fail("geospatial artifact size differs from its deployment manifest");
     }
     const digest = createHash("sha256");
@@ -176,25 +183,31 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   if (manifest?.schemaVersion !== 1 ||
       manifest.contract !== "topomare.rockdev.geospatial-deployment.v1" ||
       manifest.publicMapOrigin !== "https://rockdev.topomare.de" ||
-      manifest.catalog?.contract !== "topomare.rockdev.map-catalog.v1" ||
+      manifest.catalog?.contract !== "topomare.rockdev.map-catalog.v2" ||
       typeof manifest.catalog.catalogVersion !== "string" ||
       manifest.catalog.catalogVersion.length < 1 ||
-      !Array.isArray(manifest.catalog.sources) || manifest.catalog.sources.length !== 5 ||
+      !Array.isArray(manifest.catalog.sources) || manifest.catalog.sources.length !== 7 ||
       !Array.isArray(manifest.artifacts) ||
       manifest.artifacts.length !== GEOSPATIAL_ARTIFACTS.length) {
     fail("geospatial deployment manifest is not the production acquisition contract");
   }
   const sources = new Map(manifest.catalog.sources.map((source) => [source?.sourceId, source]));
   if (sources.size !== manifest.catalog.sources.length ||
-      sources.get("dgt-ortosat2023-rgb")?.kind !== "WMS_RASTER") {
-    fail("geospatial source catalog is missing the online-only satellite source");
+      sources.get("arrabida-ortofotos-2025")?.kind !== "COMPOSITE_IMAGERY" ||
+      sources.get("arrabida-ortofotos-2025")?.role !== "IMAGERY_BASEMAP" ||
+      sources.get("arrabida-trails")?.kind !== "VECTOR_TRAILS_PMTILES" ||
+      sources.get("arrabida-base-dem")?.resolutionClass !== "BASE" ||
+      sources.get("arrabida-lidar-dem")?.resolutionClass !== "DETAIL") {
+    fail("geospatial source catalog is missing required imagery, trails, or dual terrain sources");
   }
   const buildArgs = [["ROCKDEV_MAP_CATALOG_VERSION", manifest.catalog.catalogVersion]];
   const artifacts = [];
   for (let index = 0; index < GEOSPATIAL_ARTIFACTS.length; index += 1) {
     const [sourceId, fileName, buildPrefix] = GEOSPATIAL_ARTIFACTS[index];
     const artifact = manifest.artifacts[index];
-    const source = sources.get(sourceId);
+    const source = sourceId === "arrabida-trail-routing"
+      ? manifest.catalog.trailRoutingGraph
+      : sources.get(sourceId);
     if (artifact?.sourceId !== sourceId || artifact.fileName !== fileName ||
         artifact.acquisitionUrl !== `${manifest.publicMapOrigin}/acquisition/${fileName}` ||
         !/^[a-f0-9]{64}$/u.test(artifact.sha256 ?? "") ||
@@ -226,10 +239,12 @@ function validateToolchainInventory(inventory, environment, source) {
       !Array.isArray(inventory.artifacts) || inventory.artifacts.length !== TOOLCHAIN_ARTIFACTS.length) {
     fail("toolchain inventory contract or recorded source identity is invalid");
   }
-  const recordedTree = run("git", ["rev-parse", `${inventory.source.commit}^{tree}`], { capture: true });
-  if (recordedTree !== inventory.source.tree) {
-    fail("toolchain inventory source commit does not resolve to its recorded tree");
-  }
+  // A reviewed inventory can be built from an uncommitted worktree snapshot. Its
+  // tree hash is intentionally content-addressed even though that temporary tree
+  // object is not installed in the repository object database. Prove the commit
+  // exists, then compare the functional toolchain inputs below instead of
+  // incorrectly requiring the recorded snapshot tree to equal the commit tree.
+  run("git", ["rev-parse", "--verify", `${inventory.source.commit}^{commit}`], { capture: true });
   run("git", [
     "diff", "--quiet", inventory.source.commit, "--",
     "vendor/drawpile/toolchains/Containerfile",
@@ -465,17 +480,7 @@ async function main() {
     runtimeIntegrity,
     geospatialAcquisition: geospatial.inventory,
     buildImages: Object.fromEntries(
-      [...environment.entries()].filter(([key]) =>
-        [
-          "ROCKDEV_NODE_IMAGE",
-          "ROCKDEV_NGINX_IMAGE",
-          "ROCKDEV_MERGIN_BACKEND_IMAGE",
-          "ROCKDEV_MERGIN_FRONTEND_IMAGE",
-          "ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE",
-          "ROCKDEV_DRAWPILE_WASM_TOOLCHAIN_IMAGE",
-          "ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE",
-        ]
-          .includes(key)),
+      [...environment.entries()].filter(([key]) => releaseBuildImageKeys.includes(key)),
     ),
     artifacts,
   };

@@ -11,3 +11,4 @@ export * from "./rockdev.js";
 export * from "./rockdev-authorization.js";
 export * from "./rockdev-map.js";
 export * from "./rockdev-offline.js";
+export * from "./trail-routing.js";

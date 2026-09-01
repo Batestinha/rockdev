@@ -14,7 +14,7 @@ commit. Build and publish the three Drawpile toolchain images from
 base images change. Otherwise, reuse an already-published immutable toolchain inventory: the
 release builder verifies its recorded Git commit/tree, compares all functional toolchain inputs,
 and revalidates its upstream identity, base images, artifact hashes, and registry digests. Copy the
-selected inventory's `drawpile-toolchains.env` values into `release-build.env`. Build the 18 release
+selected inventory's `drawpile-toolchains.env` values into `release-build.env`. Build the 20 release
 images, including the image-backed geospatial acquisition service, retain
 the OCI inventories, SBOMs, provenance, and no-overwrite publication receipts outside this
 checkout, and copy the generated `runtime-images.env` and `runtime-integrity.env` values into the
@@ -54,7 +54,15 @@ MERGIN_ACCEPTANCE_BACKUP_RESTORE_REHEARSAL=1 ops/mergin-acceptance/run.sh
 Set `ROCKDEV_PRODUCTION_SECRET_ROOT` to an absolute directory outside the checkout. The default
 layout is `/run/rockdev-production-secrets`. The root and its four child directories are
 root-owned mode `0700`; every secret is a regular, non-symlink mode-`0600` file no larger than
-64 KiB. File ownership is:
+64 KiB. The separately validated, non-credential geospatial deployment manifest may be up to
+8 MiB. File ownership is:
+
+For a persistent host, keep the owner-private source tree at `/etc/topomare/secrets/rockdev` and
+install `systemd/run-rockdev\x2dproduction\x2dsecrets.mount` under the same filename in
+`/etc/systemd/system`. The unit exposes that tree read-only at the runtime path and is a required
+dependency of `topomare-rockdev.service`. Do not add `After=local-fs.target` to this mount unit:
+mount units already precede `local-fs.target`, and the reverse ordering creates a boot cycle that
+causes systemd to skip both the secret mount and Rockdev after a reboot.
 
 | Directory | File owner |
 | --- | --- |
@@ -71,7 +79,7 @@ docker compose --env-file /run/rockdev/release.env \
   jq -r '.secrets | to_entries[] | [.key, .value.file] | @tsv'
 ```
 
-The rendered 63 files represent 58 logical inputs; five extra files are cross-UID copies,
+The rendered 65 files represent 60 logical inputs; five extra files are cross-UID copies,
 not new authorities. Run release/live validation as root so it can inspect every UID-owned file.
 
 The following cross-UID copies must be byte-identical:
@@ -96,9 +104,49 @@ The node-owned `detector-import-token` is a dedicated service credential and mus
 every other token. `ROCKDEV_DETECTOR_SUBJECT_UUID` is an opaque Platform subject used for detector
 audit/action attribution; RockDev does not create an identity projection or grant for it. The
 operator-owned `geospatial-deployment-manifest` is non-credential release evidence but uses the
-same protected file boundary: copy and review `ops/geospatial/deployment-manifest.example.json`,
-replace every example acquisition, digest, byte size, license review, and attribution, and keep it
-below 64 KiB.
+same protected file boundary. Generate it with `npm run prepare:geospatial-deployment` from the
+immutable source manifest, reviewed Portugal archive, exact build artifacts, and reviewed AOIs as
+documented in `ops/geospatial/README.md`; do not copy or edit either example manifest into a live
+release. Keep the generated manifest at or below the release contract's 8 MiB bound.
+
+Terrain proposal jobs use `topomare.rockdev.terrain-detector-job.v2`. Put the exact source
+manifest, its `arrabida-lidar-analysis-v2.cog.tif`, the source-bound land AOI, model, and label set
+in the detector `inputs` directory; the job names those files plus a canonical `generatedAt`, mode,
+three scoring thresholds, scan resolution, separation, and candidate cap. Do not supply a
+pre-generated candidate document for v2. The worker hashes the COG and AOI against the source
+manifest before its pinned generator can read either file. It then writes the generated candidate
+set and scored run immutably under `runs`, and records the candidate-set digest in the submission
+receipt.
+
+Provision the three external Rockdev volumes against dedicated directories on the encrypted
+Topomare data filesystem before rendering Compose. Never bind the general storage root or another
+application's subtree. Resolve and inspect an existing volume before reuse; its local-driver
+`device` must equal the exact directory below.
+
+```sh
+sudo install -d -o root -g root -m 0700 \
+  /srv/topomare-data/apps/rockdev/map-data \
+  /srv/topomare-data/apps/rockdev/map-pack-data \
+  /srv/topomare-data/apps/rockdev/detector-data
+sudo semanage fcontext -a -t container_file_t \
+  '/srv/topomare-data/apps/rockdev(/.*)?'
+sudo restorecon -RF /srv/topomare-data/apps/rockdev
+docker volume create --driver local --opt type=none --opt o=bind \
+  --opt device=/srv/topomare-data/apps/rockdev/map-data \
+  topomare-rockdev-map-data
+docker volume create --driver local --opt type=none --opt o=bind \
+  --opt device=/srv/topomare-data/apps/rockdev/map-pack-data \
+  topomare-rockdev-map-pack-data
+docker volume create --driver local --opt type=none --opt o=bind \
+  --opt device=/srv/topomare-data/apps/rockdev/detector-data \
+  topomare-rockdev-detector-data
+```
+
+Require at least 32 GiB free before map initialization and retain 128 GiB of free working space on
+the protected development filesystem. The map-pack worker runs retention before queued work and
+enforces both the 8 GiB per-file limit and a 100 GiB aggregate store ceiling from regular-file
+metadata. This application ceiling remains mandatory even when the backing ext4 filesystem does
+not support an independently enforceable project quota.
 
 The Drawpile outbox uses `https://rockdev.topomare.de` for its authenticated media-control POSTs
 and `https://rockdevphotos.topomare.de` for capability-bound object reads. The gateway must route
@@ -134,12 +182,14 @@ npm run production:validate -- release --env /run/rockdev/release.env
 ```
 
 `map-data-init` runs the image-contained geospatial publisher against that strict deployment
-manifest. The source-bound release builder verifies and embeds the four hosted archives in the
+manifest. The source-bound release builder verifies and embeds the eight hosted artifacts in the
 separate `rockdev-map-acquisition` image. The short-lived bootstrap service and steady web proxy
 expose those bytes only at `https://rockdev.topomare.de/acquisition/*.pmtiles`; `/maps` remains a
 distinct writable publication volume. The initializer acquires every credential-free immutable
-vector, LiDAR DEM, slope, and contour archive with declared size bounds; verifies SHA-256; then atomically
-publishes `catalog.json`. Existing archive names with different bytes are rejected. The live
+vector, imagery, trail, routing, dual-terrain, slope, and contour artifact in bounded 8 MiB HTTP
+ranges with bounded retries and declared total-size checks; verifies SHA-256; then atomically
+publishes `catalog.json`. Existing archive names with different bytes are rejected. Catalog reads
+remain bounded at 8 MiB so the exact reviewed v2 AOI geometry can be retained. The live
 validator requires a valid 127-byte HTTP range response from the vector fallback, while the API
 loads the complete catalog from the same read-only `map-data` volume at startup.
 
@@ -153,7 +203,7 @@ daemon identities, so the production loopback ports can be reused safely while b
 The disposable daemon replaces the former macOS/device dependency; browser acceptance remains the
 supported RockDev client boundary.
 
-Create and verify all nine empty rehearsal volumes and fourteen networks, then follow the closed-ingress deployment
+Create and verify all eleven empty rehearsal volumes and fourteen networks, then follow the closed-ingress deployment
 sequence in section 4 against the disposable daemon with `--project-name rockdev-restore-rehearsal`. Run the automated field
 observation → attachment → topo → browser authoring → verified Drawpile export → source receipt →
 promotion snapshot → RockDB-stub copy journey. Physical browser, QGIS, and mobile-device exercises
@@ -167,7 +217,7 @@ npm run production:validate -- live --env /run/rockdev/release.env \
 ```
 
 Quiesce the API and every media, Mergin, Drawpile, command, export, and outbox writer. A coordinated
-backup must produce these nine new mode-`0600` artifacts from one quiesced instant, using only
+backup must produce these ten new mode-`0600` artifacts from one quiesced instant, using only
 image-contained database/filesystem tools:
 
 1. Rockdev PostgreSQL custom dump;
@@ -177,8 +227,13 @@ image-contained database/filesystem tools:
 5. Mergin Redis persistence artifact after a successful synchronous save;
 6. Mergin projects archive preserving numeric ownership;
 7. Drawpile recordings and configuration archive;
-8. Drawpile command-agent receipts archive; and
-9. Drawpile export-artifacts archive.
+8. Drawpile command-agent receipts archive;
+9. Drawpile export-artifacts archive; and
+10. terrain-detector immutable inputs, jobs, runs, and receipts archive.
+
+Portable map-pack files are intentionally excluded: they expire after seven days, remain
+reproducible from the immutable imagery master, and their complete lifecycle evidence is already in
+the Rockdev PostgreSQL component.
 
 Copy `coordinated-epoch.example.json` outside the checkout and record the exact commit, tree,
 quiescence time, absolute artifact paths, byte lengths, and SHA-256 values. Remove only the exact
@@ -199,7 +254,7 @@ npm run validate:coordinated-epoch -- /absolute/coordinated-epoch.json \
 
 Retain the mode-`0600` manifest, validation report, and four evidence files. Then remove only the
 explicitly resolved `rockdev-restore-rehearsal` containers, networks, and volumes and destroy the
-disposable daemon. Retain the nine component artifacts with the accepted epoch rather than deleting
+disposable daemon. Retain the ten component artifacts with the accepted epoch rather than deleting
 the evidence of the exercise. Production backup retention remains a separate operational policy.
 
 ## 4. Deploy production behind closed ingress
@@ -217,7 +272,7 @@ rockdev_compose() {
 ```
 
 Create the model without starting it. Resolve the project-prefixed resource names from
-`rockdev_compose config --format json`; verify exactly nine new volumes and fourteen networks, every
+`rockdev_compose config --format json`; verify exactly eleven new volumes and fourteen networks, every
 durable volume is empty, internal networks remain internal, and only `127.0.0.1:3330-3333` is
 published. Stop if any volume already contains bytes in this greenfield deployment.
 
@@ -243,12 +298,15 @@ rockdev_compose up --detach mergin-server
 rockdev_compose run --rm --no-deps mergin-compatibility-check
 rockdev_compose run --rm --no-deps provision-mergin
 rockdev_compose run --rm --no-deps media-data-init
+rockdev_compose run --rm --no-deps map-pack-data-init
+rockdev_compose run --rm --no-deps detector-data-init
 rockdev_compose up --detach media-gateway api
 rockdev_compose run --rm --no-deps drawpile-data-init
 rockdev_compose run --rm --no-deps drawpile-bootstrap
 rockdev_compose up --detach drawpile-server drawpile-command-agent
 rockdev_compose up --detach \
-  media-retention-worker mergin-celery-worker mergin-celery-beat \
+  media-retention-worker map-pack-worker terrain-detector-worker \
+  mergin-celery-worker mergin-celery-beat \
   mergin-intake-worker mergin-attachment-worker drawpile-outbox-worker \
   drawpile-export-worker
 rockdev_compose up --detach web drawpile-web

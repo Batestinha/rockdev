@@ -8,6 +8,7 @@ import {
 } from "./common.js";
 
 export const ROCKDEV_MAP_CATALOG_CONTRACT = "topomare.rockdev.map-catalog.v1" as const;
+export const ROCKDEV_MAP_CATALOG_V2_CONTRACT = "topomare.rockdev.map-catalog.v2" as const;
 export const ROCKDEV_DETECTOR_RUN_CONTRACT = "topomare.rockdev.detector-run.v1" as const;
 
 const LongitudeSchema = z.number().min(-180).max(180);
@@ -169,6 +170,8 @@ const RasterDemPmtilesSourceSchema = z.object({
   encoding: z.literal("terrarium"),
   tileSize: z.union([z.literal(256), z.literal(512)]),
   verticalDatum: z.literal("CASCAIS_HEIGHT"),
+  resolutionClass: z.enum(["BASE", "DETAIL"]).optional(),
+  nativeResolutionMetres: z.number().positive().max(100).optional(),
 }).strict();
 
 const XyzRasterSourceSchema = z.object({
@@ -207,6 +210,14 @@ export const RockdevMapSourceV1Schema = z.discriminatedUnion("kind", [
   XyzRasterSourceSchema,
   WmsRasterSourceSchema,
 ]).superRefine((source, context) => {
+  if (source.kind === "RASTER_DEM_PMTILES" &&
+      (source.resolutionClass === undefined) !== (source.nativeResolutionMetres === undefined)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: [source.resolutionClass === undefined ? "resolutionClass" : "nativeResolutionMetres"],
+      message: "legacy terrain resolution fields must be supplied together",
+    });
+  }
   if (source.minimumZoom > source.maximumZoom) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
@@ -252,6 +263,226 @@ export const RockdevMapCatalogV1Schema = z.object({
 });
 export type RockdevMapCatalogV1 = z.infer<typeof RockdevMapCatalogV1Schema>;
 
+export const RockdevMapSourceRoleV2Schema = z.enum([
+  "VECTOR_BASEMAP",
+  "IMAGERY_BASEMAP",
+  "LIDAR_DEM",
+  "LIDAR_SLOPE",
+  "LIDAR_CONTOURS",
+  "TRAIL_OVERLAY",
+]);
+export type RockdevMapSourceRoleV2 = z.infer<typeof RockdevMapSourceRoleV2Schema>;
+
+const MapSourceCommonV2 = {
+  ...MapSourceCommon,
+  role: RockdevMapSourceRoleV2Schema,
+};
+
+const VectorPmtilesSourceV2Schema = z.object({
+  ...MapSourceCommonV2,
+  ...HostedArchiveCommon,
+  kind: z.literal("VECTOR_PMTILES"),
+  role: z.enum(["VECTOR_BASEMAP", "LIDAR_CONTOURS"]),
+  vectorSchema: z.enum(["OPENMAPTILES", "PROTOMAPS"]).optional(),
+  sourceLayer: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u).optional(),
+}).strict();
+
+const VectorTrailsPmtilesSourceV2Schema = z.object({
+  ...MapSourceCommonV2,
+  ...HostedArchiveCommon,
+  kind: z.literal("VECTOR_TRAILS_PMTILES"),
+  role: z.literal("TRAIL_OVERLAY"),
+  sourceLayer: z.literal("trails"),
+  junctionSourceLayer: z.literal("trail_junctions"),
+  sourceSnapshot: IsoDateTimeSchema,
+}).strict();
+
+const RasterPmtilesSourceV2Schema = z.object({
+  ...MapSourceCommonV2,
+  ...HostedArchiveCommon,
+  kind: z.literal("RASTER_PMTILES"),
+  role: z.enum(["IMAGERY_BASEMAP", "LIDAR_SLOPE"]),
+  tileSize: z.union([z.literal(256), z.literal(512)]),
+  format: z.enum(["WEBP", "PNG", "JPEG"]).optional(),
+}).strict();
+
+const CompositeImageryOnlineV2Schema = z.object({
+  kind: z.literal("WMS_RASTER"),
+  coverage: RockdevGeoJsonAreaSchema,
+  minimumZoom: z.number().int().min(0).max(19),
+  maximumZoom: z.number().int().min(0).max(19),
+  baseUrl: CredentialFreeHttpsBaseUrlSchema,
+  version: z.literal("1.1.1"),
+  spatialReference: z.literal("EPSG:3857"),
+  layers: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._,:-]{0,511}$/u),
+  styles: z.string().regex(/^[A-Za-z0-9._,:-]{0,511}$/u).default(""),
+  format: z.enum(["image/png", "image/jpeg"]),
+  tileSize: z.union([z.literal(256), z.literal(512)]),
+}).strict().refine((online) => online.minimumZoom <= online.maximumZoom, {
+  path: ["maximumZoom"],
+  message: "online imagery maximum zoom must not be lower than minimum zoom",
+});
+
+const CompositeImagerySourceV2Schema = z.object({
+  ...MapSourceCommonV2,
+  ...HostedArchiveCommon,
+  kind: z.literal("COMPOSITE_IMAGERY"),
+  role: z.literal("IMAGERY_BASEMAP"),
+  tileSize: z.literal(256),
+  format: z.literal("WEBP"),
+  online: CompositeImageryOnlineV2Schema,
+}).strict();
+
+const RasterDemPmtilesSourceV2Schema = z.object({
+  ...MapSourceCommonV2,
+  ...HostedArchiveCommon,
+  kind: z.literal("RASTER_DEM_PMTILES"),
+  role: z.literal("LIDAR_DEM"),
+  encoding: z.literal("terrarium"),
+  tileSize: z.union([z.literal(256), z.literal(512)]),
+  verticalDatum: z.literal("CASCAIS_HEIGHT"),
+  resolutionClass: z.enum(["BASE", "DETAIL"]),
+  nativeResolutionMetres: z.number().positive().max(100),
+}).strict();
+
+const XyzRasterSourceV2Schema = z.object({
+  ...MapSourceCommonV2,
+  kind: z.literal("XYZ_RASTER"),
+  role: z.literal("IMAGERY_BASEMAP"),
+  urlTemplate: XyzUrlTemplateSchema,
+  tileSize: z.union([z.literal(256), z.literal(512)]),
+  rights: RockdevMapSourceRightsSchema.refine(
+    (rights) => !rights.offlineAllowed && !rights.redistributionAllowed,
+    "browser-direct XYZ sources must be online-only",
+  ),
+}).strict();
+
+const WmsRasterSourceV2Schema = z.object({
+  ...MapSourceCommonV2,
+  kind: z.literal("WMS_RASTER"),
+  role: z.literal("IMAGERY_BASEMAP"),
+  baseUrl: CredentialFreeHttpsBaseUrlSchema,
+  version: z.literal("1.1.1"),
+  spatialReference: z.literal("EPSG:3857"),
+  layers: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._,:-]{0,511}$/u),
+  styles: z.string().regex(/^[A-Za-z0-9._,:-]{0,511}$/u).default(""),
+  format: z.enum(["image/png", "image/jpeg"]),
+  tileSize: z.union([z.literal(256), z.literal(512)]),
+  rights: RockdevMapSourceRightsSchema.refine(
+    (rights) => !rights.offlineAllowed && !rights.redistributionAllowed,
+    "browser-direct WMS sources must be online-only",
+  ),
+}).strict();
+
+export const RockdevMapSourceV2Schema = z.discriminatedUnion("kind", [
+  VectorPmtilesSourceV2Schema,
+  VectorTrailsPmtilesSourceV2Schema,
+  RasterPmtilesSourceV2Schema,
+  CompositeImagerySourceV2Schema,
+  RasterDemPmtilesSourceV2Schema,
+  XyzRasterSourceV2Schema,
+  WmsRasterSourceV2Schema,
+]).superRefine((source, context) => {
+  if (source.minimumZoom > source.maximumZoom) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["maximumZoom"],
+      message: "maximum zoom must not be lower than minimum zoom",
+    });
+  }
+  if ("archiveUrl" in source && !source.rights.redistributionAllowed) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["rights", "redistributionAllowed"],
+      message: "RockDev-hosted archives require redistribution rights",
+    });
+  }
+  if (source.kind === "COMPOSITE_IMAGERY" &&
+      (!source.rights.offlineAllowed || !source.rights.redistributionAllowed)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["rights"],
+      message: "composite imagery requires a redistributable offline master",
+    });
+  }
+});
+export type RockdevMapSourceV2 = z.infer<typeof RockdevMapSourceV2Schema>;
+
+export const RockdevTrailRoutingGraphV1Schema = z.object({
+  contract: z.literal("topomare.rockdev.trail-routing-graph.v1"),
+  graphVersion: NonEmptyIdentifierSchema,
+  archiveUrl: CredentialFreeHttpsUrlSchema.superRefine((value, context) => {
+    if (!new URL(value).pathname.endsWith(".pbf")) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "routing graph URLs must end in .pbf" });
+    }
+  }),
+  archiveSha256: Sha256Schema,
+  archiveByteSize: z.number().int().positive().max(67_108_864),
+  sourceSnapshot: IsoDateTimeSchema,
+  coverage: RockdevGeoJsonAreaSchema,
+  nodeCount: z.number().int().nonnegative().max(10_000_000),
+  edgeCount: z.number().int().nonnegative().max(20_000_000),
+}).strict();
+export type RockdevTrailRoutingGraphV1 = z.infer<typeof RockdevTrailRoutingGraphV1Schema>;
+
+export const RockdevMapCatalogV2Schema = z.object({
+  schemaVersion: z.literal(2),
+  contract: z.literal(ROCKDEV_MAP_CATALOG_V2_CONTRACT),
+  catalogVersion: NonEmptyIdentifierSchema,
+  generatedAt: IsoDateTimeSchema,
+  areas: z.object({
+    park: RockdevGeoJsonAreaSchema,
+    land: RockdevGeoJsonAreaSchema,
+    acquisition: RockdevGeoJsonAreaSchema,
+    terrainSupport: RockdevGeoJsonAreaSchema,
+  }).strict(),
+  sources: z.array(RockdevMapSourceV2Schema).min(1).max(100),
+  trailRoutingGraph: RockdevTrailRoutingGraphV1Schema.optional(),
+}).strict().superRefine((catalog, context) => {
+  const identities = new Set<string>();
+  for (const [index, source] of catalog.sources.entries()) {
+    if (identities.has(source.sourceId)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["sources", index, "sourceId"],
+        message: "map source IDs must be unique",
+      });
+    }
+    identities.add(source.sourceId);
+  }
+  if (!catalog.sources.some((source) => source.role === "VECTOR_BASEMAP")) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["sources"],
+      message: "the map catalog requires a vector fallback basemap",
+    });
+  }
+  if (!catalog.sources.some((source) =>
+    source.role === "LIDAR_DEM" && source.resolutionClass === "BASE")) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["sources"],
+      message: "catalog v2 requires a BASE terrain source",
+    });
+  }
+  const hasTrails = catalog.sources.some((source) => source.role === "TRAIL_OVERLAY");
+  if (hasTrails !== (catalog.trailRoutingGraph !== undefined)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["trailRoutingGraph"],
+      message: "trail rendering and routing graph bindings must be published together",
+    });
+  }
+});
+export type RockdevMapCatalogV2 = z.infer<typeof RockdevMapCatalogV2Schema>;
+
+export const RockdevMapCatalogSchema = z.union([
+  RockdevMapCatalogV2Schema,
+  RockdevMapCatalogV1Schema,
+]);
+export type RockdevMapCatalog = z.infer<typeof RockdevMapCatalogSchema>;
+export type RockdevMapSource = RockdevMapSourceV1 | RockdevMapSourceV2;
+
 export const RockdevDetectorCandidateV1Schema = z.object({
   candidateId: UuidSchema,
   location: GeoJsonPointSchema,
@@ -289,7 +520,7 @@ export const RockdevDetectorRunImportV1Schema = z.object({
     model: z.number().min(0).max(1),
     ensemble: z.number().min(0).max(1),
   }).strict(),
-  candidates: z.array(RockdevDetectorCandidateV1Schema).max(10_000),
+  candidates: z.array(RockdevDetectorCandidateV1Schema).max(25_000),
   manifestSha256: Sha256Schema,
 }).strict().superRefine((run, context) => {
   if (run.validation.truePositives > run.validation.sampleSize) {
@@ -350,9 +581,98 @@ export const RockdevDetectorRunImportResponseSchema = z.object({
   shadowed: z.number().int().nonnegative(),
   suppressed: z.number().int().nonnegative(),
   promoted: z.number().int().nonnegative(),
+  held: z.number().int().nonnegative().default(0),
 }).strict();
 export type RockdevDetectorRunImportResponse = z.infer<
   typeof RockdevDetectorRunImportResponseSchema
+>;
+
+export const RockdevDetectorSourceApprovalRequestSchema = z.object({
+  sourceReleaseId: UuidSchema,
+  regionId: NonEmptyIdentifierSchema,
+  provider: z.string().trim().min(1).max(120),
+  dataset: z.string().trim().min(1).max(240),
+  manifestSha256: Sha256Schema,
+  firstObservedAt: IsoDateTimeSchema,
+  reason: z.string().trim().min(1).max(2_000),
+}).strict();
+export type RockdevDetectorSourceApprovalRequest = z.infer<
+  typeof RockdevDetectorSourceApprovalRequestSchema
+>;
+
+export const RockdevDetectorSourceApprovalResponseSchema = z.object({
+  approvalId: UuidSchema,
+  sourceReleaseId: UuidSchema,
+  approvedAt: IsoDateTimeSchema,
+  replayed: z.boolean(),
+}).strict();
+export type RockdevDetectorSourceApprovalResponse = z.infer<
+  typeof RockdevDetectorSourceApprovalResponseSchema
+>;
+
+export const RockdevDetectorContinuationRequestSchema = z.object({
+  reason: z.string().trim().min(1).max(2_000),
+}).strict();
+export type RockdevDetectorContinuationRequest = z.infer<
+  typeof RockdevDetectorContinuationRequestSchema
+>;
+
+export const RockdevDetectorReviewLabelSchema = z.enum(["POSITIVE", "NEGATIVE", "UNSURE"]);
+export const RockdevDetectorCandidateReviewRequestSchema = z.object({
+  candidateId: UuidSchema,
+  label: RockdevDetectorReviewLabelSchema,
+  note: z.string().trim().max(2_000).optional(),
+  photoObjectId: UuidSchema.optional(),
+}).strict();
+export type RockdevDetectorCandidateReviewRequest = z.infer<
+  typeof RockdevDetectorCandidateReviewRequestSchema
+>;
+
+export const RockdevDetectorCandidateReviewResponseSchema = z.object({
+  candidateId: UuidSchema,
+  actorUserId: UuidSchema,
+  label: RockdevDetectorReviewLabelSchema,
+  needsAdjudication: z.boolean(),
+  reviewedAt: IsoDateTimeSchema,
+  replayed: z.boolean(),
+}).strict();
+export type RockdevDetectorCandidateReviewResponse = z.infer<
+  typeof RockdevDetectorCandidateReviewResponseSchema
+>;
+
+export const RockdevDetectorReviewQueueItemSchema = z.object({
+  candidateId: UuidSchema,
+  runId: UuidSchema,
+  location: GeoJsonPointSchema,
+  candidateKind: z.enum(["BOULDER_CLUSTER", "CLIFF_OUTCROP", "TALUS"]),
+  ensembleScore: z.number().min(0).max(1),
+  reasonCodes: z.array(z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/u)).min(1).max(32),
+  independentReviewCount: z.number().int().nonnegative(),
+}).strict();
+export const RockdevDetectorReviewQueueResponseSchema = z.object({
+  candidates: z.array(RockdevDetectorReviewQueueItemSchema).max(100),
+}).strict();
+export type RockdevDetectorReviewQueueResponse = z.infer<
+  typeof RockdevDetectorReviewQueueResponseSchema
+>;
+
+export const RockdevDetectorCandidateAdjudicationRequestSchema = z.object({
+  candidateId: UuidSchema,
+  label: RockdevDetectorReviewLabelSchema,
+  reason: z.string().trim().min(1).max(2_000),
+}).strict();
+export const RockdevDetectorCandidateAdjudicationResponseSchema = z.object({
+  candidateId: UuidSchema,
+  actorUserId: UuidSchema,
+  label: RockdevDetectorReviewLabelSchema,
+  adjudicatedAt: IsoDateTimeSchema,
+  replayed: z.boolean(),
+}).strict();
+export type RockdevDetectorCandidateAdjudicationRequest = z.infer<
+  typeof RockdevDetectorCandidateAdjudicationRequestSchema
+>;
+export type RockdevDetectorCandidateAdjudicationResponse = z.infer<
+  typeof RockdevDetectorCandidateAdjudicationResponseSchema
 >;
 
 export const RockdevDetectorActivationRequestSchema = z.object({

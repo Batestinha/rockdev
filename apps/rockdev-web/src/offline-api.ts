@@ -2,6 +2,7 @@ import {
   RockdevOfflineObjectUploadResponseSchema,
   RockdevOfflineSyncReceiptV1Schema,
   RockdevOfflineWorkspaceManifestV2Schema,
+  RockdevOfflineWorkspaceManifestV3Schema,
   type RockdevOfflineSyncBatchV1,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
@@ -21,7 +22,9 @@ export async function loadOfflineWorkspace(projectId = "rockdev-field") {
   const query = new URLSearchParams({ projectId });
   const response = await apiRequest(`/v2/rockdev/offline/workspace?${query.toString()}`);
   if (!response.ok) throw await responseError(response);
-  return RockdevOfflineWorkspaceManifestV2Schema.parse(await response.json());
+  const payload = await response.json();
+  const current = RockdevOfflineWorkspaceManifestV3Schema.safeParse(payload);
+  return current.success ? current.data : RockdevOfflineWorkspaceManifestV2Schema.parse(payload);
 }
 
 export async function submitOfflineBatch(batch: RockdevOfflineSyncBatchV1) {

@@ -16,6 +16,7 @@ export const COORDINATED_EPOCH_COMPONENTS = Object.freeze([
   "drawpile-recordings-and-configuration",
   "drawpile-command-receipts",
   "drawpile-export-artifacts",
+  "terrain-detector-state",
 ]);
 export const COORDINATED_EPOCH_EVIDENCE = Object.freeze([
   "isolated-daemon-inspection",

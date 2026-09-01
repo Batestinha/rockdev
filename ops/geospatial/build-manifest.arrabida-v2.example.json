@@ -1,0 +1,118 @@
+{
+  "schemaVersion": 2,
+  "contract": "topomare.rockdev.geospatial-build.v2",
+  "sourceReleaseId": "81b5b6d3-a4c1-4814-8c68-9457708ae616",
+  "regionId": "arrabida",
+  "provider": "Direção-Geral do Território / OpenStreetMap contributors",
+  "dataset": "Ortofotos 2025, MDT10m2024, DTM LiDAR 0.5 m, and physical OSM ways",
+  "mapCatalogVersion": "arrabida-dgt-ortofotos-lidar-trails-2026-08-30-v2",
+  "observedAt": "2026-08-30T11:50:58.000Z",
+  "aoi": {
+    "park": "/input/aoi/arrabida-icnf-park.geojson",
+    "land": "/input/aoi/arrabida-land.geojson",
+    "acquisition": "/input/aoi/arrabida-acquisition-250m.geojson",
+    "terrainSupport": "/input/aoi/arrabida-terrain-support-z14.geojson",
+    "positiveTerrain": "/input/aoi/arrabida-terrestrial-mask-source-5m.tif"
+  },
+  "imagery": {
+    "geoTiffFiles": ["/input/ortofotos-2025/REPLACE_WITH_ORIGINAL_DGT_SHEET.tif"],
+    "minimumZoom": 14,
+    "maximumZoom": 19,
+    "format": "WEBP",
+    "quality": 95
+  },
+  "terrain": {
+    "baseDtmGeoTiffFile": "/input/terrain/MDT10m2024_PTcontinente.tif",
+    "lidarDtmGeoTiffFiles": ["/input/terrain/REPLACE_WITH_CDD_DTM50CM_GEOTIFF.tif"],
+    "baseNoDataValue": -9999,
+    "lidarNoDataValue": -999,
+    "horizontalCrs": "EPSG:3763",
+    "verticalDatum": "CASCAIS_HEIGHT",
+    "baseResolutionMetres": 10,
+    "detailResolutionMetres": 0.5,
+    "contourIntervalMetres": 2,
+    "landThresholdMetres": 0.05,
+    "allowedElevationMetres": [-100, 1000]
+  },
+  "trails": {
+    "portugalOsmPbf": "/input/osm/portugal-260828.osm.pbf",
+    "sourceSnapshot": "2026-08-28T00:00:00.000Z",
+    "graphVersion": "arrabida-osm-physical-ways-2026-08-28"
+  },
+  "sourceEvidence": {
+    "sourceReview": {
+      "path": "/workspace/ops/geospatial/evidence/arrabida-source-review-2026-08-30-terrestrial-v2.json",
+      "byteSize": 4746,
+      "sha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b"
+    },
+    "cddReceipt": {
+      "path": "/input/dgt-cdd/receipt.json",
+      "byteSize": 201512,
+      "sha256": "3fd5cf55ed90d17e2ea6499115f640ff94c0b4209cc01b3c5b7cb5b3d2bebaab"
+    },
+    "regionalDemArchive": {
+      "path": "/input/terrain/MDT10m2024_PTcontinente.zip",
+      "byteSize": 3545398706,
+      "sha256": "355149142dae80c8fd7a6ce78ca94b97981a5bf3c1f2cdfeccd535c024d44c4d"
+    },
+    "regionalDemTiff": {
+      "path": "/input/terrain/MDT10m2024_PTcontinente.tif",
+      "byteSize": 3722518665,
+      "sha256": "c33bf1071e88aa91094ad0aa796503e88179adfd13fb951bed63be9c16cb848b"
+    },
+    "osmPbf": {
+      "path": "/input/osm/portugal-260828.osm.pbf",
+      "byteSize": 421463735,
+      "sha256": "8a5284dfb95eb004d7410dc9321f9dd1122514a03c5b6641e6430059159631ab"
+    },
+    "aoi": {
+      "park": { "path": "/input/aoi/arrabida-icnf-park.geojson", "byteSize": 30593, "sha256": "b9ebfdf0cc5da1b0d201ab39dd7aaa59e9b753b879d72bfe32cb57578066ff82" },
+      "land": { "path": "/input/aoi/arrabida-land.geojson", "byteSize": 377445, "sha256": "40e16eac6d791519e12c57d40f01346d16dda77be2d431e8734704a95bb7fc92" },
+      "acquisition": { "path": "/input/aoi/arrabida-acquisition-250m.geojson", "byteSize": 146005, "sha256": "a0777b46377035b6a219b0bd78cd00d8f884bfa730a329b70ef39cae0fe3b78b" },
+      "terrainSupport": { "path": "/input/aoi/arrabida-terrain-support-z14.geojson", "byteSize": 498, "sha256": "2f9145c7b39a3c7c01b14c54137fcabe8df48ab209cf65bcbaf5ab41bda04ad4" },
+      "positiveTerrain": { "path": "/input/aoi/arrabida-terrestrial-mask-source-5m.tif", "byteSize": 14881905, "sha256": "368fac7a4d57c347beac98cb5156fc95ac10b43935c9564f32d9053e9168d20a" }
+    }
+  },
+  "release": {
+    "artifacts": {
+      "imagery": "arrabida-ortofotos-2025-v1.pmtiles",
+      "trails": "arrabida-trails-v1.pmtiles",
+      "routing": "arrabida-trail-routing-v1.pbf",
+      "baseDem": "arrabida-base-dem-v1.pmtiles",
+      "detailDem": "arrabida-lidar-dem-v2.pmtiles",
+      "slope": "arrabida-lidar-slope-v2.pmtiles",
+      "contours": "arrabida-lidar-contours-v2.pmtiles",
+      "detectorCog": "arrabida-lidar-analysis-v2.cog.tif"
+    },
+    "zooms": {
+      "imagery": [14, 19],
+      "trails": [12, 19],
+      "baseDem": [8, 14],
+      "detailDem": [14, 18],
+      "terrainSwitch": 15,
+      "slope": [11, 18],
+      "contours": [10, 18]
+    }
+  },
+  "tools": {
+    "gdalwarp": "/opt/geospatial/bin/gdalwarp",
+    "gdaldem": "/opt/geospatial/bin/gdaldem",
+    "gdalContour": "/opt/geospatial/bin/gdal_contour",
+    "gdalTranslate": "/opt/geospatial/bin/gdal_translate",
+    "gdalAddo": "/opt/geospatial/bin/gdaladdo",
+    "gdalBuildVrt": "/opt/geospatial/bin/gdalbuildvrt",
+    "gdalInfo": "/opt/geospatial/bin/gdalinfo",
+    "gdalLocationInfo": "/opt/geospatial/bin/gdallocationinfo",
+    "ogr2ogr": "/opt/geospatial/bin/ogr2ogr",
+    "rio": "/opt/geospatial/bin/rio",
+    "tippecanoe": "/opt/geospatial/bin/tippecanoe",
+    "pmtiles": "/opt/geospatial/bin/pmtiles",
+    "osmium": "/opt/geospatial/bin/osmium",
+    "tsx": "/opt/geospatial/bin/tsx",
+    "trailBuilder": "/workspace/scripts/build-trail-artifacts.ts",
+    "contourBuilder": "/workspace/scripts/build-contours-bounded.ts",
+    "demTiler": "/workspace/scripts/build-resumable-dem-mbtiles.py",
+    "demValidator": "/workspace/scripts/validate-dem-pmtiles.ts",
+    "imageryValidator": "/workspace/scripts/validate-imagery-pmtiles.ts"
+  }
+}

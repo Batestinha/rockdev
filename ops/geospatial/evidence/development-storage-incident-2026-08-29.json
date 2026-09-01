@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "contract": "topomare.rockdev.development-storage-incident.v1",
+  "incidentStartedAt": "2026-08-29T04:02:46.000Z",
+  "device": {
+    "usbId": "0bc2:aa15",
+    "usbProduct": "Seagate Basic",
+    "ataModel": "ST2000LM007-1R8174",
+    "firmware": "EB01",
+    "capacityBytes": 2000398934016,
+    "initialTransport": {
+      "driver": "uas",
+      "usbSpeedMegabitsPerSecond": 480,
+      "usbVersion": "2.10",
+      "declaredMaximumPowerMilliampere": 500,
+      "queueDepth": 30,
+      "queuedRequests": 60
+    }
+  },
+  "observations": {
+    "firstFailure": {
+      "operation": "WRITE",
+      "process": "python",
+      "senseKey": "Hardware Error",
+      "additionalSense": "Internal target failure",
+      "hostResult": "DID_ERROR",
+      "driverResult": "DRIVER_OK"
+    },
+    "kernelErrorCountsBeforeRecovery": {
+      "sdaIoErrors": 74,
+      "internalTargetFailures": 61
+    },
+    "previousSixBoots": {
+      "sdaIoErrors": 0,
+      "internalTargetFailures": 0
+    },
+    "filesystemResponse": [
+      "ext4 aborted the journal",
+      "ext4 remounted the filesystem read-only",
+      "JBD2 could not update its journal superblock while the target was unavailable"
+    ],
+    "ataSmartAfterTransportRecovery": {
+      "overallHealth": "PASSED",
+      "shortSelfTest": "COMPLETED_WITHOUT_ERROR",
+      "powerOnHours": 2192,
+      "reallocatedSectors": 8,
+      "reportedUncorrectable": 0,
+      "currentPendingSectors": 0,
+      "offlineUncorrectable": 0,
+      "udmaCrcErrors": 0,
+      "ataErrorLogCount": 3,
+      "ataErrorLogMostRecentPowerOnHour": 179,
+      "commandTimeoutRaw": 17180131337
+    }
+  },
+  "diagnosis": {
+    "directCause": "The Seagate USB target stopped completing queued commands on the UAS-over-USB-2 path. ext4 corruption was a consequence, not the initiating fault.",
+    "confidence": "HIGH",
+    "basis": [
+      "There were no earlier filesystem errors, disconnects, resets, or autosuspend events.",
+      "The first errors were target hardware failures returned for multiple queued writes.",
+      "A USB protocol reset while retaining UAS did not restore sector reads.",
+      "Changing only the transport from UAS to usb-storage restored the partition table without a physical power cycle.",
+      "The ATA short self-test passed and the current event was absent from the ATA error log, placing the failure above the disk mechanism."
+    ],
+    "remainingRisk": "The disk has eight historical reallocated sectors and must not remain the sole copy of important data. Any increase or any new kernel I/O error requires immediate retirement and replacement."
+  },
+  "recovery": {
+    "transport": {
+      "kernelArgument": "usb-storage.quirks=0bc2:aa15:u",
+      "driver": "usb-storage",
+      "queueDepth": 1,
+      "queuedRequests": 2,
+      "persistentForAllInstalledKernels": true
+    },
+    "filesystem": {
+      "firstE2fsckExit": 1,
+      "firstE2fsckResult": "journal recovered and errors corrected",
+      "secondE2fsckExit": 0,
+      "secondE2fsckResult": "clean full check"
+    },
+    "interruptedStagingFile": {
+      "fileName": "MDT-50cm-119178-06-2024.tif.part",
+      "byteSize": 16012379,
+      "sha256": "beee50df40851bfd8b379c35dba67ab9352e8d5c38a7d3c1795c91e10d0b8cb0",
+      "disposition": "QUARANTINED_AND_MUST_BE_REDOWNLOADED"
+    },
+    "serviceRestoration": {
+      "gallery": "RUNNING",
+      "newKernelStorageErrorsAfterRecovery": 0
+    }
+  },
+  "prevention": {
+    "smartd": {
+      "enabled": true,
+      "explicitSatMonitoring": true,
+      "dailyShortSelfTest": true,
+      "monthlyLongSelfTest": true,
+      "trackedRawAttributes": [5, 188, 197, 198]
+    },
+    "acquisitionWriter": {
+      "maximumBytesPerSecond": 16777216,
+      "durableSyncIntervalBytes": 16777216,
+      "minimumFreeBytes": 137438953472,
+      "fatalStorageErrorsAreNotRetried": true
+    },
+    "credentials": {
+      "persistentPlaintextOnNvme": false,
+      "encryptedStore": "/etc/credstore.encrypted/rockdev-dgt-cdd.json",
+      "keyMode": "host+tpm2",
+      "runtimePlaintextLocation": "/run"
+    },
+    "recommendedHardwareUpgrade": "None assumed: the host's sole SuperSpeed port remains dedicated to Ethernet. Keep this disk on USB 2 with usb-storage, queue depth 1, bounded writers, and monitored SMART health."
+  }
+}

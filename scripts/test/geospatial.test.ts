@@ -1,6 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   ROCKDEV_MAP_CATALOG_CONTRACT,
   RockdevMapCatalogV1Schema,
@@ -11,16 +13,44 @@ import {
   compactCnnProbability,
   terrainHeuristic,
 } from "../build-terrain-detector-run.js";
-import { RockdevGeospatialDeploymentManifestSchema } from "../publish-geospatial-map-data.js";
+import { contourWindows } from "../build-contours-bounded.js";
 import {
+  ACQUISITION_MAX_ATTEMPTS,
+  ACQUISITION_RANGE_BYTES,
+  MAXIMUM_MANIFEST_BYTES,
+  publishGeospatialMapData,
+  RockdevGeospatialDeploymentManifestSchema,
+} from "../publish-geospatial-map-data.js";
+import {
+  geospatialContoursResumePlan,
   geospatialCommandPlan,
+  geospatialDemValidationResumePlan,
+  geospatialDetailTerrainResumePlan,
+  geospatialDetailTilesResumePlan,
+  geospatialLandProductsResumePlan,
+  geospatialTerrainTilesResumePlan,
   RockdevGeospatialBuildManifestSchema,
 } from "../build-geospatial-artifacts.js";
+import {
+  hasNearZeroNeighbourhood,
+  landAreaContainsGuardedTilePixel,
+  landAreaContains,
+  parseLandAreaDocument,
+  positiveTerrainSupportsLand,
+  validateCompleteRectangularPyramid,
+} from "../validate-dem-pmtiles.js";
+import {
+  enumerateArchiveTiles,
+  tilePixelLatitude,
+  tilePixelLongitude,
+} from "../lib/local-pmtiles.js";
+import { tileIdToZxy, zxyToTileId, type Header, type PMTiles } from "pmtiles";
 import { assembleMapCatalog } from "../assemble-map-catalog.js";
 import {
   GeospatialUpstreamValidationManifestSchema,
   validateGeospatialUpstreams,
 } from "../validate-geospatial-upstreams.js";
+import { GeospatialSourceEvidenceKindSchema } from "../lib/geospatial-source-evidence.js";
 
 const coverage = {
   type: "Polygon" as const,
@@ -30,6 +60,13 @@ const coverage = {
     [-9.2, 38.3] as [number, number],
   ]],
 };
+
+const temporaryRoots: string[] = [];
+
+afterEach(async () => {
+  vi.unstubAllGlobals();
+  await Promise.all(temporaryRoots.splice(0).map((path) => rm(path, { recursive: true })));
+});
 
 function patch() {
   return {
@@ -66,6 +103,181 @@ const model = {
 };
 
 describe("Arrábida geospatial build boundary", () => {
+  it("admits the reviewed detailed deployment-manifest envelope", () => {
+    expect(MAXIMUM_MANIFEST_BYTES).toBe(8 * 1024 * 1024);
+    expect(ACQUISITION_RANGE_BYTES).toBe(8 * 1024 * 1024);
+    expect(ACQUISITION_MAX_ATTEMPTS).toBe(5);
+  });
+
+  it("admits reviewed positive-terrain source evidence", () => {
+    expect(GeospatialSourceEvidenceKindSchema.parse("AOI_POSITIVE_TERRAIN"))
+      .toBe("AOI_POSITIVE_TERRAIN");
+  });
+
+  it("partitions contour cells once with one shared raster row per seam", () => {
+    const windows = contourWindows(5_000, 2_048);
+    expect(windows).toEqual([
+      { yOffset: 0, rowCount: 2_049 },
+      { yOffset: 2_048, rowCount: 2_049 },
+      { yOffset: 4_096, rowCount: 904 },
+    ]);
+    const cellRows = windows.flatMap((window) => Array.from(
+      { length: window.rowCount - 1 },
+      (_unused, index) => window.yOffset + index,
+    ));
+    expect(cellRows).toHaveLength(4_999);
+    expect(new Set(cellRows).size).toBe(4_999);
+    expect(cellRows[0]).toBe(0);
+    expect(cellRows.at(-1)).toBe(4_998);
+  });
+
+  it("walks actual PMTiles leaf entries and expands run lengths deterministically", async () => {
+    const firstTileId = zxyToTileId(4, 7, 6);
+    const header = {
+      numAddressedTiles: 2,
+      rootDirectoryOffset: 127,
+      rootDirectoryLength: 10,
+      leafDirectoryOffset: 1_000,
+    } as Header;
+    const archive = {
+      source: {},
+      cache: {
+        getDirectory: async (_source: unknown, offset: number) => offset === 127
+          ? [{ tileId: firstTileId, offset: 20, length: 8, runLength: 0 }]
+          : [{ tileId: firstTileId, offset: 0, length: 10, runLength: 2 }],
+      },
+    } as unknown as PMTiles;
+    const actual = await enumerateArchiveTiles({
+      archive, header, close: async () => undefined,
+    });
+    expect(actual.map(({ z, x, y }) => [z, x, y])).toEqual([
+      tileIdToZxy(firstTileId), tileIdToZxy(firstTileId + 1),
+    ]);
+  });
+
+  it("records the development storage incident and fail-closed mitigation", async () => {
+    const incident = JSON.parse(await readFile(new URL(
+      "../../ops/geospatial/evidence/development-storage-incident-2026-08-29.json",
+      import.meta.url,
+    ), "utf8"));
+    expect(incident).toMatchObject({
+      contract: "topomare.rockdev.development-storage-incident.v1",
+      diagnosis: { confidence: "HIGH" },
+      recovery: {
+        transport: { driver: "usb-storage", queueDepth: 1 },
+        filesystem: { secondE2fsckExit: 0 },
+      },
+      prevention: {
+        smartd: { enabled: true, explicitSatMonitoring: true },
+        acquisitionWriter: {
+          maximumBytesPerSecond: 16 * 1_048_576,
+          durableSyncIntervalBytes: 16 * 1_048_576,
+          minimumFreeBytes: 128 * 1_073_741_824,
+          fatalStorageErrorsAreNotRetried: true,
+        },
+      },
+    });
+  });
+
+  it("accepts the normalized one-feature AOI documents used by the build", () => {
+    expect(parseLandAreaDocument({
+      type: "FeatureCollection",
+      features: [{ type: "Feature", properties: {}, geometry: coverage }],
+    })).toEqual(coverage);
+    expect(() => parseLandAreaDocument({
+      type: "FeatureCollection",
+      features: [],
+    })).toThrow();
+  });
+
+  it("indexes detailed land rings without changing the even-odd containment result", () => {
+    const ring = Array.from({ length: 1_024 }, (_unused, index) => {
+      const angle = index / 1_024 * Math.PI * 2;
+      const radius = 1 + 0.12 * Math.sin(angle * 17);
+      return [Math.cos(angle) * radius, Math.sin(angle) * radius] as [number, number];
+    });
+    ring.push(ring[0]!);
+    const hole: [number, number][] = [
+      [-0.2, -0.2], [0.2, -0.2], [0.2, 0.2], [-0.2, 0.2], [-0.2, -0.2],
+    ];
+    const area = { type: "Polygon" as const, coordinates: [ring, hole] };
+    const referenceRingContains = (point: [number, number], coordinates: [number, number][]) => {
+      let inside = false;
+      for (let current = 0, previous = coordinates.length - 1;
+        current < coordinates.length; previous = current++) {
+        const [x, y] = coordinates[current]!;
+        const [previousX, previousY] = coordinates[previous]!;
+        if ((y > point[1]) !== (previousY > point[1]) &&
+            point[0] < (previousX - x) * (point[1] - y) / (previousY - y) + x) {
+          inside = !inside;
+        }
+      }
+      return inside;
+    };
+    for (let yIndex = 0; yIndex <= 40; yIndex += 1) {
+      for (let xIndex = 0; xIndex <= 40; xIndex += 1) {
+        const point: [number, number] = [-1.25 + xIndex / 16, -1.25 + yIndex / 16];
+        const expected = referenceRingContains(point, ring) &&
+          !referenceRingContains(point, hole);
+        expect(landAreaContains(area, point)).toBe(expected);
+      }
+    }
+  });
+
+  it("distinguishes guarded interior DEM zeros from shoreline quantization", () => {
+    const tile = { z: 15, x: 15_567, y: 12_583 };
+    const area: { type: "Polygon"; coordinates: [number, number][][] } = {
+      type: "Polygon" as const,
+      coordinates: [[
+        [tilePixelLongitude(tile, 50), tilePixelLatitude(tile, 50)],
+        [tilePixelLongitude(tile, 150), tilePixelLatitude(tile, 50)],
+        [tilePixelLongitude(tile, 150), tilePixelLatitude(tile, 150)],
+        [tilePixelLongitude(tile, 50), tilePixelLatitude(tile, 150)],
+        [tilePixelLongitude(tile, 50), tilePixelLatitude(tile, 50)],
+      ]],
+    };
+    expect(landAreaContainsGuardedTilePixel(area, tile, 100, 100)).toBe(true);
+    expect(landAreaContains(area, [
+      tilePixelLongitude(tile, 149.5), tilePixelLatitude(tile, 100.5),
+    ])).toBe(true);
+    expect(landAreaContainsGuardedTilePixel(area, tile, 149, 100)).toBe(false);
+  });
+
+  it("distinguishes a datum crossing from a flat zero-elevation void", () => {
+    const crossing = new Uint8Array(25);
+    crossing[2 * 5 + 2] = 1;
+    expect(hasNearZeroNeighbourhood(crossing, 5, 2, 2)).toBe(false);
+    const voidPatch = new Uint8Array(25);
+    for (let y = 1; y <= 3; y += 1) {
+      for (let x = 1; x <= 3; x += 1) voidPatch[y * 5 + x] = 1;
+    }
+    expect(hasNearZeroNeighbourhood(voidPatch, 5, 2, 2)).toBe(true);
+    expect(hasNearZeroNeighbourhood(voidPatch, 5, 1, 1)).toBe(false);
+    expect(positiveTerrainSupportsLand(Array(9).fill(0.051), 0.05)).toBe(true);
+    expect(positiveTerrainSupportsLand([
+      ...Array(8).fill(10), 0,
+    ], 0.05)).toBe(false);
+  });
+
+  it("rejects holes and whole extra edge rows in an otherwise rectangular DEM pyramid", () => {
+    const tiles = [
+      ...[0, 1].flatMap((x) => [0, 1].map((y) => ({ z: 1, x, y }))),
+      ...[1, 2].flatMap((x) => [1, 2].map((y) => ({ z: 2, x, y }))),
+    ];
+    const bounds = {
+      west: -10, south: -10, east: 10, north: 10, minimumZoom: 1, maximumZoom: 2,
+    };
+    expect(() => validateCompleteRectangularPyramid(tiles, bounds)).not.toThrow();
+    expect(() => validateCompleteRectangularPyramid(
+      tiles.filter((tile) => !(tile.z === 2 && tile.x === 2 && tile.y === 2)), bounds,
+    )).toThrow(/not rectangular|missing tile/u);
+    expect(() => validateCompleteRectangularPyramid([
+      ...tiles, { z: 2, x: 1, y: 3 }, { z: 2, x: 2, y: 3 },
+    ], bounds)).toThrow(/tightly cover/u);
+    expect(() => validateCompleteRectangularPyramid([...tiles, tiles[0]!], bounds))
+      .toThrow(/duplicate/u);
+  });
+
   it("keeps the documented build and deployment manifests schema-valid", async () => {
     const build = JSON.parse(await readFile(new URL(
       "../../ops/geospatial/build-manifest.example.json",
@@ -77,6 +289,289 @@ describe("Arrábida geospatial build boundary", () => {
     ), "utf8"));
     expect(RockdevGeospatialBuildManifestSchema.parse(build).regionId).toBe("arrabida");
     expect(RockdevGeospatialDeploymentManifestSchema.parse(deployment).catalog.sources).toHaveLength(5);
+  });
+
+  it("plans high-quality imagery, regional/detail terrain, and physical trails for catalog v2", async () => {
+    const manifest = RockdevGeospatialBuildManifestSchema.parse(JSON.parse(await readFile(new URL(
+      "../../ops/geospatial/build-manifest.arrabida-v2.example.json",
+      import.meta.url,
+    ), "utf8")));
+    expect(manifest.schemaVersion).toBe(2);
+    if (manifest.schemaVersion !== 2) throw new Error("expected Arrábida v2 build manifest");
+    const plan = geospatialCommandPlan(manifest, "/output", "/work");
+    expect(plan.artifacts).toEqual([
+      "/output/arrabida-ortofotos-2025-v1.pmtiles",
+      "/output/arrabida-trails-v1.pmtiles",
+      "/output/arrabida-trail-routing-v1.pbf",
+      "/output/arrabida-base-dem-v1.pmtiles",
+      "/output/arrabida-lidar-dem-v2.pmtiles",
+      "/output/arrabida-lidar-slope-v2.pmtiles",
+      "/output/arrabida-lidar-contours-v2.pmtiles",
+    ]);
+    const imageryWarp = plan.commands.find((command) => command.command.endsWith("gdalwarp") &&
+      command.arguments.at(-1) === "/work/ortofotos-2025-epsg3857.tif");
+    expect(imageryWarp?.arguments).toEqual(expect.arrayContaining([
+      "-tr", "0.29858214173896974", "0.29858214173896974", "-tap",
+    ]));
+    const imageryTranslate = plan.commands.find((command) =>
+      command.command.endsWith("gdal_translate") &&
+      command.arguments.includes("/work/ortofotos-2025.mbtiles"));
+    expect(imageryTranslate?.arguments).toEqual(expect.arrayContaining([
+      "-co", "TILE_FORMAT=WEBP", "-co", "QUALITY=95",
+      "-co", "ZOOM_LEVEL_STRATEGY=LOWER",
+    ]));
+    const imageryValidation = plan.commands.find((command) =>
+      command.arguments.includes("/workspace/scripts/validate-imagery-pmtiles.ts"));
+    expect(imageryValidation?.arguments).toEqual(expect.arrayContaining([
+      "--source", "/work/ortofotos-2025-epsg3857.tif",
+      "--mean-ssim", "0.99", "--minimum-ssim", "0.98",
+    ]));
+    const largeRasterWriters = plan.commands.filter((command) =>
+      command.command.endsWith("gdalwarp") || command.command.endsWith("gdaldem"));
+    expect(largeRasterWriters).toHaveLength(7);
+    for (const writer of largeRasterWriters) {
+      expect(writer.arguments).toEqual(expect.arrayContaining(["-co", "BIGTIFF=YES"]));
+    }
+    expect(largeRasterWriters.flatMap((writer) => writer.arguments)).not.toContain("-zero_for_flat");
+    const composite = plan.commands.find((command) =>
+      command.command.endsWith("gdalbuildvrt") &&
+      command.arguments.includes("/work/terrain-detail-composite.vrt"));
+    expect(composite?.arguments.slice(-2)).toEqual([
+      "/work/terrain-base-10m-epsg3763.tif",
+      "/work/lidar-detail-zero-masked.vrt",
+    ]);
+    const zeroMask = plan.commands.find((command) =>
+      command.command.endsWith("gdalbuildvrt") &&
+      command.arguments.includes("/work/lidar-detail-zero-masked.vrt"));
+    expect(zeroMask?.arguments).toEqual([
+      "-overwrite", "-srcnodata", "1.401298464324817e-45", "-vrtnodata", "0",
+      "/work/lidar-detail-zero-masked.vrt", "/work/lidar-detail-05m-epsg3763.tif",
+    ]);
+    const lidarVrt = plan.commands.find((command) =>
+      command.command.endsWith("gdalbuildvrt") &&
+      command.arguments.includes("/work/lidar-dtm-05m.vrt"));
+    expect(lidarVrt?.arguments).toEqual(expect.arrayContaining([
+      "-srcnodata", "-999", "-vrtnodata", "-999",
+    ]));
+    const regionalWarp = plan.commands.find((command) =>
+      command.command.endsWith("gdalwarp") &&
+      command.arguments.at(-1) === "/work/terrain-base-10m-epsg3763.tif");
+    expect(regionalWarp?.arguments).toEqual(expect.arrayContaining([
+      "-te_srs", "EPSG:4326", "-te",
+      "-9.84375", "37.7185903", "-8.4375", "38.8225910",
+      "-srcnodata", "-9999", "-dstnodata", "0",
+    ]));
+    const detailWarp = plan.commands.find((command) =>
+      command.command.endsWith("gdalwarp") &&
+      command.arguments.at(-1) === "/work/lidar-detail-05m-epsg3763.tif");
+    expect(detailWarp?.arguments).toEqual(expect.arrayContaining([
+      "-r", "near", "-srcnodata", "-999", "-dstnodata", "0",
+    ]));
+    const demValidators = plan.commands.filter((command) =>
+      command.arguments.includes("/workspace/scripts/validate-dem-pmtiles.ts"));
+    expect(demValidators).toHaveLength(2);
+    for (const validator of demValidators) {
+      expect(validator.arguments).toEqual(expect.arrayContaining([
+        "--positive-terrain", "/input/aoi/arrabida-terrestrial-mask-source-5m.tif",
+        "--positive-terrain-threshold", "0.05",
+        "--gdal-location-info", "/opt/geospatial/bin/gdallocationinfo",
+      ]));
+    }
+    expect(composite?.arguments).toEqual(expect.arrayContaining([
+      "-overwrite", "-srcnodata", "0", "-vrtnodata", "0",
+    ]));
+    const slopeWarp = plan.commands.find((command) =>
+      command.command.endsWith("gdalwarp") &&
+      command.arguments.at(-1) === "/work/lidar-slope-epsg3857.tif");
+    expect(slopeWarp?.arguments).toEqual(expect.arrayContaining([
+      "-srcnodata", "-9999", "-dstnodata", "0",
+    ]));
+    const contours = plan.commands.find((command) =>
+      command.arguments.includes("/workspace/scripts/build-contours-bounded.ts"));
+    expect(contours?.arguments).toEqual(expect.arrayContaining([
+      "--source", "/work/lidar-dtm-05m.vrt",
+      "--output", "/work/lidar-contours-2m.bounded.raw.geojsonseq",
+      "--gdal-contour", "/opt/geospatial/bin/gdal_contour",
+      "--interval", "2", "--nodata", "-999", "--chunk-rows", "2048",
+    ]));
+    expect(plan.commands.flatMap((command) => command.arguments)).not.toContain("GPKG");
+    const recovery = geospatialContoursResumePlan(manifest, "/output", "/work");
+    expect(recovery.allowedOutputFileNames).toEqual(["arrabida-ortofotos-2025-v1.pmtiles"]);
+    expect(recovery.prerequisitePaths).toEqual([
+      "/work/ortofotos-2025-epsg3857.tif",
+      "/work/lidar-dtm-05m.vrt",
+      "/work/terrain-base-10m-epsg3857.tif",
+      "/work/terrain-detail-epsg3857.tif",
+      "/work/lidar-slope-epsg3857.tif",
+    ]);
+    expect(recovery.commands[0]?.arguments).toEqual(expect.arrayContaining([
+      "/workspace/scripts/validate-imagery-pmtiles.ts",
+    ]));
+    expect(recovery.commands.filter((command) =>
+      command.command.endsWith("gdalinfo"))).toHaveLength(5);
+    expect(recovery.commands.some((command) =>
+      command.command.endsWith("gdalwarp") &&
+      command.arguments.includes("/work/ortofotos-2025-epsg3857.tif"))).toBe(false);
+    expect(recovery.commands.some((command) =>
+      command.arguments.includes("/workspace/scripts/build-contours-bounded.ts"))).toBe(true);
+    const demTiles = plan.commands.filter((command) =>
+      command.command === "/workspace/scripts/build-resumable-dem-mbtiles.py");
+    expect(demTiles).toHaveLength(2);
+    expect(demTiles[0]?.arguments).toEqual([
+      "--source", "/work/terrain-base-10m-epsg3857.tif",
+      "--output", "/work/terrain-base.mbtiles",
+      "--minimum-zoom", "8", "--maximum-zoom", "14",
+      "--base-value", "-32768", "--interval", "0.00390625",
+      "--format", "png", "--workers", "2", "--commit-tiles", "256", "--apply",
+    ]);
+    expect(demTiles[1]?.arguments).toEqual([
+      "--source", "/work/terrain-detail-epsg3857.tif",
+      "--output", "/work/terrain-detail.mbtiles",
+      "--minimum-zoom", "14", "--maximum-zoom", "18",
+      "--base-value", "-32768", "--interval", "0.00390625",
+      "--format", "png", "--workers", "2", "--commit-tiles", "256", "--apply",
+    ]);
+    const terrainRecovery = geospatialTerrainTilesResumePlan(manifest, "/output", "/work");
+    expect(terrainRecovery.allowedOutputFileNames).toEqual([
+      "arrabida-ortofotos-2025-v1.pmtiles",
+    ]);
+    expect(terrainRecovery.prerequisitePaths).toEqual([
+      "/work/ortofotos-2025-epsg3857.tif",
+      "/work/lidar-dtm-05m.vrt",
+      "/work/terrain-base-10m-epsg3857.tif",
+      "/work/terrain-detail-epsg3857.tif",
+      "/work/lidar-slope-epsg3857.tif",
+      "/work/lidar-contours-2m.geojsonseq",
+    ]);
+    expect(terrainRecovery.commands.filter((command) =>
+      command.command.endsWith("gdalinfo"))).toHaveLength(5);
+    expect(terrainRecovery.commands.filter((command) =>
+      command.command === "/workspace/scripts/build-resumable-dem-mbtiles.py")).toHaveLength(2);
+    expect(terrainRecovery.commands.some((command) =>
+      command.arguments.includes("/workspace/scripts/build-contours-bounded.ts"))).toBe(false);
+    const detailRecovery = geospatialDetailTerrainResumePlan(manifest, "/output", "/work");
+    expect(detailRecovery.allowedOutputFileNames).toEqual([
+      "arrabida-ortofotos-2025-v1.pmtiles",
+    ]);
+    expect(detailRecovery.prerequisitePaths).toEqual([
+      "/work/ortofotos-2025-epsg3857.tif",
+      "/work/lidar-dtm-05m.vrt",
+      "/work/terrain-base-10m-epsg3763.tif",
+      "/work/terrain-base-10m-epsg3857.tif",
+      "/work/lidar-slope-epsg3857.tif",
+      "/work/terrain-base.mbtiles",
+      "/work/lidar-slope.mbtiles",
+      "/work/lidar-contours.mbtiles",
+    ]);
+    expect(detailRecovery.commands.filter((command) =>
+      command.command === "/workspace/scripts/build-resumable-dem-mbtiles.py")).toHaveLength(1);
+    expect(detailRecovery.commands.some((command) =>
+      command.command.endsWith("gdalwarp") &&
+      command.arguments.at(-1) === "/work/lidar-detail-05m-epsg3763.tif")).toBe(true);
+    expect(detailRecovery.commands.some((command) =>
+      command.command.endsWith("gdalbuildvrt") &&
+      command.arguments.includes("/work/lidar-detail-zero-masked.vrt"))).toBe(true);
+    expect(detailRecovery.commands.filter((command) =>
+      command.arguments[0] === "convert" &&
+      command.arguments.some((argument) => argument.endsWith(".pmtiles")))).toHaveLength(5);
+    const detailTilesRecovery = geospatialDetailTilesResumePlan(manifest, "/output", "/work");
+    expect(detailTilesRecovery.allowedOutputFileNames).toEqual([
+      "arrabida-ortofotos-2025-v1.pmtiles",
+    ]);
+    expect(detailTilesRecovery.prerequisitePaths).toEqual([
+      "/work/ortofotos-2025-epsg3857.tif",
+      "/work/lidar-dtm-05m.vrt",
+      "/work/terrain-detail-epsg3857.tif",
+      "/work/terrain-base.mbtiles",
+      "/work/lidar-slope.mbtiles",
+      "/work/lidar-contours.mbtiles",
+    ]);
+    expect(detailTilesRecovery.commands.filter((command) =>
+      command.command === "/workspace/scripts/build-resumable-dem-mbtiles.py")).toHaveLength(1);
+    expect(detailTilesRecovery.commands.some((command) =>
+      command.command.endsWith("gdalwarp"))).toBe(false);
+    const validationRecovery = geospatialDemValidationResumePlan(manifest, "/output", "/work");
+    expect(validationRecovery.allowedOutputFileNames.sort()).toEqual([
+      "arrabida-base-dem-v1.pmtiles",
+      "arrabida-lidar-contours-v2.pmtiles",
+      "arrabida-lidar-dem-v2.pmtiles",
+      "arrabida-lidar-slope-v2.pmtiles",
+      "arrabida-ortofotos-2025-v1.pmtiles",
+    ]);
+    expect(validationRecovery.prerequisitePaths).toEqual([
+      "/work/ortofotos-2025-epsg3857.tif",
+      "/work/lidar-dtm-05m.vrt",
+    ]);
+    expect(validationRecovery.commands.filter((command) =>
+      command.arguments.includes("/workspace/scripts/validate-dem-pmtiles.ts"))).toHaveLength(2);
+    expect(validationRecovery.commands.some((command) =>
+      command.arguments.includes("/work/lidar-slope.mbtiles"))).toBe(false);
+    const landRecovery = geospatialLandProductsResumePlan(manifest, "/output", "/work");
+    expect(landRecovery.allowedOutputFileNames).toEqual([
+      "arrabida-ortofotos-2025-v1.pmtiles",
+      "arrabida-base-dem-v1.pmtiles",
+      "arrabida-lidar-dem-v2.pmtiles",
+    ]);
+    expect(landRecovery.prerequisitePaths).toEqual([
+      "/work/ortofotos-2025-epsg3857.tif",
+      "/work/lidar-dtm-05m.vrt",
+      "/work/lidar-slope-epsg3763.tif",
+      "/work/lidar-contours-2m.bounded.raw.geojsonseq",
+      "/work/terrain-base.mbtiles",
+      "/work/terrain-detail.mbtiles",
+    ]);
+    expect(landRecovery.commands.filter((command) =>
+      command.command.endsWith("gdalinfo"))).toHaveLength(3);
+    expect(landRecovery.commands.some((command) =>
+      command.command.endsWith("gdalwarp") &&
+      command.arguments.at(-1) === "/work/lidar-slope-epsg3857.tif")).toBe(true);
+    expect(landRecovery.commands.some((command) =>
+      command.arguments.includes("/workspace/scripts/build-contours-bounded.ts"))).toBe(false);
+    expect(landRecovery.commands.some((command) =>
+      command.command === "/workspace/scripts/build-resumable-dem-mbtiles.py")).toBe(false);
+    expect(landRecovery.commands.filter((command) =>
+      command.arguments[0] === "convert" &&
+      command.arguments.some((argument) => argument.endsWith(".pmtiles")))).toHaveLength(3);
+    const imageryOverviews = plan.commands.find((command) =>
+      command.command.endsWith("gdaladdo") &&
+      command.arguments.includes("/work/ortofotos-2025.mbtiles"));
+    expect(imageryOverviews?.arguments.slice(3)).toEqual(["2", "4", "8", "16", "32"]);
+    const slopeOverviews = plan.commands.find((command) =>
+      command.command.endsWith("gdaladdo") &&
+      command.arguments.includes("/work/lidar-slope.mbtiles"));
+    expect(slopeOverviews?.arguments.slice(3)).toEqual([
+      "2", "4", "8", "16", "32", "64", "128",
+    ]);
+    expect(plan.commands.some((command) => command.arguments.includes(
+      "/input/terrain/MDT10m2024_PTcontinente.tif",
+    ))).toBe(true);
+    const osmCommands = plan.commands.filter((command) => command.command.endsWith("osmium"));
+    expect(osmCommands).toHaveLength(2);
+    expect(osmCommands[0]?.arguments).toEqual(expect.arrayContaining([
+      "tags-filter", "--remove-tags", "/input/osm/portugal-260828.osm.pbf",
+    ]));
+    expect(osmCommands[1]?.arguments).toEqual(expect.arrayContaining([
+      "export", "--index-type", "sparse_file_array,/work/arrabida-osm-node-locations.idx",
+      "--geometry-types", "linestring", "--attributes", "id",
+    ]));
+    expect(plan.commands.find((command) => command.command.endsWith("tippecanoe") &&
+      command.arguments.includes("/work/trails.mbtiles"))?.arguments).toContain("--drop-rate=0");
+    const deployment = RockdevGeospatialDeploymentManifestSchema.parse(JSON.parse(await readFile(
+      new URL("../../ops/geospatial/deployment-manifest.arrabida-v2.example.json", import.meta.url),
+      "utf8",
+    )));
+    expect(deployment.catalog.schemaVersion).toBe(2);
+    expect(deployment.artifacts).toHaveLength(8);
+    const imagery = deployment.catalog.sources.find((source) =>
+      source.sourceId === "arrabida-ortofotos-2025");
+    expect(imagery?.kind).toBe("COMPOSITE_IMAGERY");
+    if (imagery?.kind !== "COMPOSITE_IMAGERY") throw new Error("expected composite imagery");
+    expect(imagery.online).toMatchObject({
+      kind: "WMS_RASTER",
+      baseUrl: "https://cartografia.dgterritorio.gov.pt/wms/ortos2025",
+      layers: "Ortos2025-RGB",
+      format: "image/jpeg",
+    });
   });
 
   it("binds the reviewed DGT online source and accepts derived DTM input", async () => {
@@ -341,6 +836,90 @@ describe("Arrábida geospatial build boundary", () => {
       ...manifest,
       artifacts: [{ ...manifest.artifacts[0]!, sha256: "c".repeat(64) }],
     })).toThrow(/exact acquisition/u);
+  });
+
+  it("acquires immutable artifacts with bounded byte ranges and retries", async () => {
+    const root = await mkdtemp(join(tmpdir(), "rockdev-map-publication-"));
+    temporaryRoots.push(root);
+    const bytes = Buffer.alloc(ACQUISITION_RANGE_BYTES + 137, 0x5a);
+    const digest = createHash("sha256").update(bytes).digest("hex");
+    const observedRanges: string[] = [];
+    let terminated = false;
+    vi.stubGlobal("fetch", async (_input: string | URL | Request, init?: RequestInit) => {
+      const range = new Headers(init?.headers).get("range");
+      if (range === null) throw new Error("range header missing");
+      observedRanges.push(range);
+      if (!terminated) {
+        terminated = true;
+        throw new TypeError("terminated");
+      }
+      const match = /^bytes=(\d+)-(\d+)$/u.exec(range);
+      if (match === null) throw new Error("invalid range header");
+      const start = Number(match[1]);
+      const end = Number(match[2]);
+      const body = new Uint8Array(bytes.subarray(start, end + 1));
+      return new Response(body, {
+        status: 206,
+        headers: {
+          "content-length": String(body.byteLength),
+          "content-range": `bytes ${String(start)}-${String(end)}/${String(bytes.byteLength)}`,
+        },
+      });
+    });
+    const source = {
+      kind: "VECTOR_PMTILES" as const,
+      sourceId: "portugal-vector",
+      sourceVersion: "2026-08-26",
+      title: "Portugal vector",
+      role: "VECTOR_BASEMAP" as const,
+      coverage,
+      minimumZoom: 0,
+      maximumZoom: 16,
+      defaultPriority: 1,
+      attribution: { text: "Map", url: "https://example.test/attribution" },
+      rights: {
+        viewAllowed: true as const,
+        offlineAllowed: true,
+        analysisAllowed: true,
+        redistributionAllowed: true,
+        licenseUrl: "https://example.test/license",
+        reviewedAt: "2026-08-27T12:00:00.000Z",
+        basisSha256: "a".repeat(64),
+      },
+      archiveUrl: "https://rockdev.topomare.de/maps/portugal.pmtiles",
+      archiveSha256: digest,
+      archiveByteSize: bytes.byteLength,
+    };
+    const manifest = RockdevGeospatialDeploymentManifestSchema.parse({
+      schemaVersion: 1,
+      contract: "topomare.rockdev.geospatial-deployment.v1",
+      publicMapOrigin: "https://rockdev.topomare.de",
+      catalog: {
+        schemaVersion: 1,
+        contract: ROCKDEV_MAP_CATALOG_CONTRACT,
+        catalogVersion: "arrabida-ranged-acquisition-test",
+        generatedAt: "2026-08-27T12:00:00.000Z",
+        sources: [source],
+      },
+      artifacts: [{
+        sourceId: source.sourceId,
+        acquisitionUrl: "https://acquisition.example.test/portugal.pmtiles",
+        fileName: "portugal.pmtiles",
+        sha256: digest,
+        byteSize: bytes.byteLength,
+      }],
+    });
+
+    await publishGeospatialMapData(manifest, root);
+
+    expect(observedRanges).toEqual([
+      `bytes=0-${String(ACQUISITION_RANGE_BYTES - 1)}`,
+      `bytes=0-${String(ACQUISITION_RANGE_BYTES - 1)}`,
+      `bytes=${String(ACQUISITION_RANGE_BYTES)}-${String(bytes.byteLength - 1)}`,
+    ]);
+    const published = await readFile(join(root, "portugal.pmtiles"));
+    expect(published.byteLength).toBe(bytes.byteLength);
+    expect(createHash("sha256").update(published).digest("hex")).toBe(digest);
   });
 
   it("combines deterministic terrain heuristics and compact CNN evidence", () => {

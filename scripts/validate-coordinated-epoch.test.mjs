@@ -83,7 +83,7 @@ test("accepted coordinated epoch emits a new owner-private validation report", a
     const report = JSON.parse(await readFile(reportPath, "utf8"));
     assert.equal(report.status, "accepted");
     assert.equal(report.epochId, manifest.epochId);
-    assert.equal(report.componentCount, 9);
+    assert.equal(report.componentCount, 10);
     assert.equal(report.evidenceCount, 4);
     assert.equal((await stat(reportPath)).mode & 0o7777, 0o600);
   } finally {

@@ -43,12 +43,14 @@ in Rockdev state.
 
 MapLibre is the single location UI. The API exposes a provider-neutral, versioned map catalog whose
 sources carry coverage, attribution, reviewed rights, immutable release identity, and offline/
-analysis policy. Satellite is preferred inside coverage; the Portugal vector PMTiles layer remains
-the fallback. The reviewed DGT OrtoSat2023 WMS is an online view-only satellite source because its
-download service has source-specific eligibility restrictions. Authenticated DGT CDD LiDAR inputs
-are CC-BY 4.0 and feed attributed Arrábida DEM, slope, and contour PMTiles for terrain/elevation tools and
-share the same bounded byte-range cache. The catalog and archives are read from one reproducible
-map volume by the API/web containers; v2 encrypted workspaces retain the exact catalog version.
+analysis policy. DGT Ortofotos 2025 is the online imagery source; verified user-selected regional
+files come from Rockdev's original-derived 25 cm Arrábida master, and Portugal vector PMTiles is the
+universal fallback. Historical OrtoSat2023 remains readable only through catalog-v1 normalization.
+Authenticated CC-BY 4.0 DGT CDD LiDAR inputs feed regional/detail Terrarium DEMs, slope, and 2 m
+contours. A pinned OSM snapshot feeds physical trail ways and an offline routing graph without
+hiking-route relations. The browser supports trail-aware navigation and direct canvas markers.
+Catalog archives are read from one reproducible map volume; encrypted workspace v3 retains exact
+catalog/source versions while preserving v1/v2 unlock compatibility.
 Mergin remains the sequential field-sync/provenance engine beneath that UI. Drawpile remains the
 collaborative topo engine: Rockdev embeds its web client, preserves immutable photo backgrounds and
 semantic route layers, and keeps native control, recording, verification, and publication behind

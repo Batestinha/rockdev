@@ -1,7 +1,16 @@
-import type { RockdevGeoJsonArea, RockdevMapCatalogV1 } from "@topomare/rockdev-contracts";
+import type {
+  RockdevGeoJsonArea,
+  RockdevMapCatalogV1,
+  RockdevMapCatalogV2,
+} from "@topomare/rockdev-contracts";
 import { describe, expect, it } from "vitest";
 import { ROCKDEV_MAP_CATALOG_CONTRACT } from "@topomare/rockdev-contracts";
-import { mapSourceCoversPoint, selectDefaultBaseSource } from "../src/map-catalog-api.js";
+import {
+  compositeOnlineZoomRange,
+  mapSourceCoversPoint,
+  mapStyleSources,
+  selectDefaultBaseSource,
+} from "../src/map-catalog-api.js";
 
 const coverage: RockdevGeoJsonArea = {
   type: "Polygon",
@@ -70,5 +79,80 @@ describe("provider-neutral map catalog selection", () => {
 
   it("falls back to vector outside satellite coverage", () => {
     expect(selectDefaultBaseSource(catalog(), true, [-7, 40])?.sourceId).toBe("vector");
+  });
+
+  it("uses composite WMS coverage online and buffered archive coverage offline", () => {
+    const vector = catalog().sources[0]!;
+    if (vector.kind !== "VECTOR_PMTILES") throw new Error("expected vector fixture");
+    const fixture: RockdevMapCatalogV2 = {
+      schemaVersion: 2,
+      contract: "topomare.rockdev.map-catalog.v2",
+      catalogVersion: "composite-v2",
+      generatedAt: "2026-08-29T00:00:00.000Z",
+      areas: { park: coverage, land: coverage, acquisition: coverage, terrainSupport: coverage },
+      sources: [{ ...vector, role: "VECTOR_BASEMAP" }, {
+        kind: "COMPOSITE_IMAGERY",
+        sourceId: "ortofotos-2025",
+        sourceVersion: "webp95-v1",
+        title: "Ortofotos 2025",
+        role: "IMAGERY_BASEMAP",
+        coverage,
+        minimumZoom: 14,
+        maximumZoom: 19,
+        defaultPriority: 100,
+        attribution: { text: "DGT", url: "https://example.test/dgt" },
+        rights,
+        archiveUrl: "https://example.test/ortofotos.pmtiles",
+        archiveSha256: "d".repeat(64),
+        archiveByteSize: 4_096,
+        tileSize: 256,
+        format: "WEBP",
+        online: {
+          kind: "WMS_RASTER",
+          coverage: {
+            type: "Polygon",
+            coordinates: [[[-10, 36], [-6, 36], [-6, 43], [-10, 43], [-10, 36]]],
+          },
+          minimumZoom: 0,
+          maximumZoom: 19,
+          baseUrl: "https://example.test/wms",
+          version: "1.1.1",
+          spatialReference: "EPSG:3857",
+          layers: "imagery",
+          styles: "",
+          format: "image/jpeg",
+          tileSize: 256,
+        },
+      }, {
+        kind: "RASTER_DEM_PMTILES",
+        sourceId: "base-dem",
+        sourceVersion: "1",
+        title: "Base terrain",
+        role: "LIDAR_DEM",
+        coverage,
+        minimumZoom: 8,
+        maximumZoom: 14,
+        defaultPriority: 1,
+        attribution: { text: "DGT", url: "https://example.test/dgt" },
+        rights,
+        archiveUrl: "https://example.test/base-dem.pmtiles",
+        archiveSha256: "e".repeat(64),
+        archiveByteSize: 4_096,
+        encoding: "terrarium",
+        tileSize: 256,
+        verticalDatum: "CASCAIS_HEIGHT",
+        resolutionClass: "BASE",
+        nativeResolutionMetres: 10,
+      }],
+    };
+    expect(selectDefaultBaseSource(fixture, true, [-7, 40])?.sourceId).toBe("ortofotos-2025");
+    expect(mapSourceCoversPoint(fixture.sources[1]!, [-7, 40], "OFFLINE")).toBe(false);
+    expect(mapSourceCoversPoint(fixture.sources[1]!, [-7, 40], "ONLINE")).toBe(true);
+    expect(selectDefaultBaseSource(fixture, false, [-8.98, 38.5])?.sourceId).toBe("vector");
+    const imagery = fixture.sources[1]!;
+    if (imagery.kind !== "COMPOSITE_IMAGERY") throw new Error("expected imagery fixture");
+    expect(compositeOnlineZoomRange(imagery)).toEqual({ minimumZoom: 14, maximumZoom: 19 });
+    expect(mapStyleSources(fixture, imagery.sourceId, [], false).map((source) => source.sourceId))
+      .toEqual(["vector", "ortofotos-2025"]);
   });
 });

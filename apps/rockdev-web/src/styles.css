@@ -143,6 +143,17 @@ body {
   margin-top: 16px;
 }
 
+.map-action-control {
+  margin-top: 16px;
+}
+
+.map-action-control .ant-card-body,
+.draft-marker-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .map-layer-control .ant-select {
   width: min(100%, 520px);
 }

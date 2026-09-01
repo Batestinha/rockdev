@@ -1,4 +1,4 @@
-import type { RockdevMapCatalogV1 } from "@topomare/rockdev-contracts";
+import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
 import { Button, Card, Checkbox, Select, Space, Switch, Typography } from "antd";
 import { ChartSpline, Mountain, Ruler } from "lucide-react";
 
@@ -15,7 +15,7 @@ export function MapLayerControl({
   onTerrainEnabledChange,
   onTerrainToolChange,
 }: {
-  catalog: RockdevMapCatalogV1;
+  catalog: RockdevMapCatalog;
   baseSourceId?: string;
   overlaySourceIds: string[];
   terrainEnabled: boolean;
@@ -26,10 +26,13 @@ export function MapLayerControl({
   onTerrainToolChange: (tool: TerrainTool) => void;
 }) {
   const bases = catalog.sources.filter((source) =>
-    source.role === "VECTOR_BASEMAP" || source.role === "SATELLITE_BASEMAP");
+    source.role === "VECTOR_BASEMAP" || source.role === "SATELLITE_BASEMAP" ||
+    source.role === "IMAGERY_BASEMAP");
   const overlays = catalog.sources.filter((source) =>
-    source.role === "LIDAR_SLOPE" || source.role === "LIDAR_CONTOURS");
-  const dem = catalog.sources.find((source) => source.role === "LIDAR_DEM");
+    source.role === "LIDAR_SLOPE" || source.role === "LIDAR_CONTOURS" ||
+    source.role === "TRAIL_OVERLAY");
+  const dem = catalog.sources.find((source) => source.role === "LIDAR_DEM" &&
+    source.kind === "RASTER_DEM_PMTILES" && source.resolutionClass === "BASE");
   return (
     <Card size="small" className="map-layer-control" title="Map layers">
       <Space direction="vertical" className="site-detail-stack" size="small">
@@ -38,7 +41,7 @@ export function MapLayerControl({
           value={baseSourceId ?? null}
           options={bases.map((source) => ({
             value: source.sourceId,
-            label: `${source.role === "SATELLITE_BASEMAP" ? "Satellite" : "Vector"} · ${source.title}`,
+            label: `${source.role === "VECTOR_BASEMAP" ? "Vector" : "Imagery"} · ${source.title}`,
           }))}
           onChange={onBaseSourceChange}
         />
@@ -53,7 +56,7 @@ export function MapLayerControl({
           <>
             <Space>
               <Switch checked={terrainEnabled} onChange={onTerrainEnabledChange} />
-              <Typography.Text><Mountain size={14} /> 3D LiDAR terrain</Typography.Text>
+              <Typography.Text><Mountain size={14} /> 3D terrain</Typography.Text>
             </Space>
             <Space wrap>
               <Button

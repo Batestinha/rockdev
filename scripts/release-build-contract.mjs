@@ -18,6 +18,7 @@ const buildKeys = [
   "ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE",
   "ROCKDEV_DRAWPILE_WASM_TOOLCHAIN_IMAGE",
   "ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE",
+  "ROCKDEV_GEOSPATIAL_IMAGE",
   "ROCKDEV_SOURCE_COMMIT",
   "ROCKDEV_SOURCE_TREE",
   "VITE_DRAWPILE_EXTAUTH_GROUP",
@@ -29,6 +30,10 @@ const buildKeys = [
   "VITE_ROCKDEV_MAP_PMTILES_URL",
   "VITE_ROCKDEV_MAP_SOURCE_VERSION",
 ];
+export const releaseBuildImageKeys = Object.freeze(
+  buildKeys.filter((key) => key.endsWith("_IMAGE")),
+);
+export const MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES = 8 * 1024 * 1024;
 const expectedDrawpileSource = {
   upstreamTag: "2.3.0",
   upstreamTagObject: "b0bc6761514f2d18f532f607898706ed51639a7e",
@@ -85,7 +90,7 @@ export function validateToolchainBuildEnvironment(environment) {
 
 export function validateBuildEnvironment(environment) {
   validateExactKeys(environment, buildKeys, "runtime build environment");
-  for (const key of buildKeys.filter((key) => key.endsWith("_IMAGE"))) {
+  for (const key of releaseBuildImageKeys) {
     validateDigestPinnedImage(key, environment.get(key));
   }
   validateSourceIdentity(environment);

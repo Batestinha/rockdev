@@ -365,6 +365,49 @@ BEGIN
   END IF;
 
   IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'rockdev_map_pack_worker'
+  ) AND (
+    NOT pg_catalog.has_schema_privilege(
+      'rockdev_map_pack_worker', 'rockdev', 'USAGE'
+    )
+    OR pg_catalog.has_schema_privilege(
+      'rockdev_map_pack_worker', 'rockdev', 'CREATE'
+    )
+    OR NOT pg_catalog.has_table_privilege(
+      'rockdev_map_pack_worker', 'rockdev.map_pack_requests', 'SELECT'
+    )
+    OR NOT pg_catalog.has_table_privilege(
+      'rockdev_map_pack_worker', 'rockdev.map_pack_outbox_work', 'SELECT'
+    )
+    OR NOT pg_catalog.has_table_privilege(
+      'rockdev_map_pack_worker', 'rockdev.map_pack_status_events', 'SELECT,INSERT'
+    )
+    OR NOT pg_catalog.has_table_privilege(
+      'rockdev_map_pack_worker', 'rockdev.map_pack_publication_intents', 'SELECT,INSERT'
+    )
+    OR NOT pg_catalog.has_table_privilege(
+      'rockdev_map_pack_worker', 'rockdev.map_pack_retention_evidence', 'INSERT'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_map_pack_worker', 'rockdev.map_pack_requests', 'INSERT,UPDATE,DELETE,TRUNCATE'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_map_pack_worker', 'rockdev.map_pack_outbox_work', 'INSERT,UPDATE,DELETE,TRUNCATE'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_map_pack_worker', 'rockdev.map_pack_status_events', 'UPDATE,DELETE,TRUNCATE'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_map_pack_worker', 'rockdev.map_pack_publication_intents', 'UPDATE,DELETE,TRUNCATE'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_map_pack_worker', 'rockdev.map_pack_retention_evidence', 'UPDATE,DELETE,TRUNCATE'
+    )
+  ) THEN
+    RAISE EXCEPTION 'rockdev_map_pack_worker conditional grants are incomplete or excessive';
+  END IF;
+
+  IF EXISTS (
     SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'rockdev_drawpile_export_worker'
   ) AND (
     NOT pg_catalog.has_schema_privilege(
@@ -444,5 +487,26 @@ BEGIN
   END IF;
 END;
 $rockdev_schema_invariants$;
+
+-- Parse and authorize the exact PostGIS bounds projection used by both the
+-- API and the portable-map worker. PostGIS exposes Box3D(geometry), not the
+-- nonexistent ST_Box3D(geometry) spelling.
+SET LOCAL ROLE rockdev_map_pack_worker;
+SELECT public.ST_XMin(public.Box3D(request.bounds)) AS west,
+       public.ST_YMin(public.Box3D(request.bounds)) AS south,
+       public.ST_XMax(public.Box3D(request.bounds)) AS east,
+       public.ST_YMax(public.Box3D(request.bounds)) AS north
+FROM rockdev.map_pack_requests AS request
+LIMIT 0;
+RESET ROLE;
+
+SET LOCAL ROLE rockdev_api;
+SELECT public.ST_XMin(public.Box3D(request.bounds)) AS west,
+       public.ST_YMin(public.Box3D(request.bounds)) AS south,
+       public.ST_XMax(public.Box3D(request.bounds)) AS east,
+       public.ST_YMax(public.Box3D(request.bounds)) AS north
+FROM rockdev.map_pack_requests AS request
+LIMIT 0;
+RESET ROLE;
 
 ROLLBACK;

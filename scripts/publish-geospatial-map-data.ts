@@ -2,17 +2,26 @@ import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open, rename, unlink } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
-  RockdevMapCatalogV1Schema,
+  RockdevMapCatalogSchema,
   Sha256Schema,
-  type RockdevMapCatalogV1,
-  type RockdevMapSourceV1,
+  type RockdevMapCatalog,
+  type RockdevMapSource,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
 
-const MAXIMUM_MANIFEST_BYTES = 1_048_576;
-const MAXIMUM_ARTIFACT_BYTES = 8 * 1_073_741_824;
+// Keep this equal to MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES in the release
+// build contract. Detailed source/acquisition evidence is intentionally retained
+// in the immutable production manifest and can exceed the former 1 MiB bound.
+export const MAXIMUM_MANIFEST_BYTES = 8 * 1024 * 1024;
+// The immutable full-resolution imagery master may exceed the per-user
+// portable-pack ceiling. Portable packs remain independently capped at 8 GiB.
+const MAXIMUM_ARTIFACT_BYTES = 64 * 1_073_741_824;
+export const ACQUISITION_RANGE_BYTES = 8 * 1024 * 1024;
+export const ACQUISITION_MAX_ATTEMPTS = 5;
+const ACQUISITION_ATTEMPT_TIMEOUT_MILLISECONDS = 120_000;
 
 const HttpsAcquisitionUrlSchema = z.string().url().superRefine((value, context) => {
   const url = new URL(value);
@@ -31,11 +40,11 @@ export const RockdevGeospatialDeploymentManifestSchema = z.object({
     (value) => new URL(value).origin === value,
     "public map origin must be one exact HTTPS origin",
   ),
-  catalog: RockdevMapCatalogV1Schema,
+  catalog: RockdevMapCatalogSchema,
   artifacts: z.array(z.object({
     sourceId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/u),
     acquisitionUrl: HttpsAcquisitionUrlSchema,
-    fileName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.pmtiles$/u),
+    fileName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf)$/u),
     sha256: Sha256Schema,
     byteSize: z.number().int().positive().max(MAXIMUM_ARTIFACT_BYTES),
   }).strict()).min(1).max(20),
@@ -67,6 +76,20 @@ export const RockdevGeospatialDeploymentManifestSchema = z.object({
   }
   const archiveIdentities = new Set(manifest.catalog.sources.filter(isArchiveSource)
     .map((source) => source.sourceId));
+  if (manifest.catalog.schemaVersion === 2 && manifest.catalog.trailRoutingGraph) {
+    const graphArtifact = artifacts.get("arrabida-trail-routing");
+    const graph = manifest.catalog.trailRoutingGraph;
+    if (!graphArtifact || graphArtifact.sha256 !== graph.archiveSha256 ||
+        graphArtifact.byteSize !== graph.archiveByteSize ||
+        new URL(graph.archiveUrl).origin !== manifest.publicMapOrigin ||
+        new URL(graph.archiveUrl).pathname !== `/maps/${graphArtifact.fileName}`) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["catalog", "trailRoutingGraph"],
+        message: "routing graph is not bound to its exact acquisition artifact",
+      });
+    } else archiveIdentities.add("arrabida-trail-routing");
+  }
   for (const [index, artifact] of manifest.artifacts.entries()) {
     if (!archiveIdentities.has(artifact.sourceId)) {
       context.addIssue({
@@ -82,11 +105,13 @@ export type RockdevGeospatialDeploymentManifest = z.infer<
   typeof RockdevGeospatialDeploymentManifestSchema
 >;
 
-function isArchiveSource(source: RockdevMapSourceV1): source is Extract<
-  RockdevMapSourceV1,
-  { kind: "VECTOR_PMTILES" | "RASTER_PMTILES" | "RASTER_DEM_PMTILES" }
+function isArchiveSource(source: RockdevMapSource): source is Extract<
+  RockdevMapSource,
+  { kind: "VECTOR_PMTILES" | "VECTOR_TRAILS_PMTILES" | "RASTER_PMTILES" |
+    "COMPOSITE_IMAGERY" | "RASTER_DEM_PMTILES" }
 > {
-  return source.kind === "VECTOR_PMTILES" || source.kind === "RASTER_PMTILES" ||
+  return source.kind === "VECTOR_PMTILES" || source.kind === "VECTOR_TRAILS_PMTILES" ||
+    source.kind === "RASTER_PMTILES" || source.kind === "COMPOSITE_IMAGERY" ||
     source.kind === "RASTER_DEM_PMTILES";
 }
 
@@ -126,6 +151,80 @@ async function digestFile(path: string, expectedBytes: number): Promise<string |
   }
 }
 
+class PermanentAcquisitionError extends Error {}
+
+async function readArtifactRange(
+  artifact: RockdevGeospatialDeploymentManifest["artifacts"][number],
+  start: number,
+  end: number,
+): Promise<Uint8Array> {
+  const expectedLength = end - start + 1;
+  let lastError: unknown;
+  for (let attempt = 0; attempt < ACQUISITION_MAX_ATTEMPTS; attempt += 1) {
+    try {
+      const response = await fetch(artifact.acquisitionUrl, {
+        redirect: "error",
+        headers: { range: `bytes=${String(start)}-${String(end)}` },
+        signal: AbortSignal.timeout(ACQUISITION_ATTEMPT_TIMEOUT_MILLISECONDS),
+      });
+      if (response.status !== 206) {
+        if (response.status === 429 || response.status >= 500) {
+          throw new Error(`temporary geospatial acquisition response ${String(response.status)}`);
+        }
+        throw new PermanentAcquisitionError(
+          `geospatial acquisition requires byte ranges for ${artifact.sourceId}`,
+        );
+      }
+      const expectedContentRange =
+        `bytes ${String(start)}-${String(end)}/${String(artifact.byteSize)}`;
+      if (response.headers.get("content-range") !== expectedContentRange) {
+        throw new PermanentAcquisitionError(
+          `geospatial acquisition range differs for ${artifact.sourceId}`,
+        );
+      }
+      const declaredLength = response.headers.get("content-length");
+      if (declaredLength !== null && Number(declaredLength) !== expectedLength) {
+        throw new PermanentAcquisitionError(
+          `geospatial acquisition length differs for ${artifact.sourceId}`,
+        );
+      }
+      const bytes = new Uint8Array(await response.arrayBuffer());
+      if (bytes.byteLength !== expectedLength) {
+        throw new Error(`geospatial acquisition range ended early for ${artifact.sourceId}`);
+      }
+      return bytes;
+    } catch (error) {
+      if (error instanceof PermanentAcquisitionError) throw error;
+      lastError = error;
+      if (attempt + 1 < ACQUISITION_MAX_ATTEMPTS) {
+        await delay(250 * (2 ** attempt));
+      }
+    }
+  }
+  throw new Error(
+    `geospatial acquisition exhausted bounded retries for ${artifact.sourceId}`,
+    { cause: lastError },
+  );
+}
+
+async function writeFully(
+  handle: Awaited<ReturnType<typeof open>>,
+  bytes: Uint8Array,
+  position: number,
+): Promise<void> {
+  let offset = 0;
+  while (offset < bytes.byteLength) {
+    const result = await handle.write(
+      bytes,
+      offset,
+      bytes.byteLength - offset,
+      position + offset,
+    );
+    if (result.bytesWritten < 1) throw new Error("geospatial acquisition write made no progress");
+    offset += result.bytesWritten;
+  }
+}
+
 async function acquireArtifact(
   root: string,
   artifact: RockdevGeospatialDeploymentManifest["artifacts"][number],
@@ -136,14 +235,6 @@ async function acquireArtifact(
   if (existingDigest !== undefined) {
     throw new Error(`${artifact.fileName} already exists with different immutable content`);
   }
-  const response = await fetch(artifact.acquisitionUrl, { redirect: "error" });
-  if (!response.ok || !response.body) {
-    throw new Error(`geospatial acquisition failed (${response.status}) for ${artifact.sourceId}`);
-  }
-  const declaredLength = response.headers.get("content-length");
-  if (declaredLength !== null && Number(declaredLength) !== artifact.byteSize) {
-    throw new Error(`geospatial acquisition length differs for ${artifact.sourceId}`);
-  }
   const temporaryPath = join(root, `.${artifact.fileName}.${crypto.randomUUID()}.partial`);
   const handle = await open(
     temporaryPath,
@@ -153,13 +244,15 @@ async function acquireArtifact(
   const digest = createHash("sha256");
   let byteSize = 0;
   try {
-    for await (const chunk of response.body) {
+    while (byteSize < artifact.byteSize) {
+      const end = Math.min(
+        artifact.byteSize - 1,
+        byteSize + ACQUISITION_RANGE_BYTES - 1,
+      );
+      const chunk = await readArtifactRange(artifact, byteSize, end);
+      await writeFully(handle, chunk, byteSize);
       byteSize += chunk.byteLength;
-      if (byteSize > artifact.byteSize || byteSize > MAXIMUM_ARTIFACT_BYTES) {
-        throw new Error(`geospatial acquisition exceeded its bound for ${artifact.sourceId}`);
-      }
       digest.update(chunk);
-      await handle.write(chunk);
     }
     await handle.sync();
   } catch (error) {
@@ -175,7 +268,7 @@ async function acquireArtifact(
   await rename(temporaryPath, finalPath);
 }
 
-async function publishCatalog(root: string, catalog: RockdevMapCatalogV1): Promise<void> {
+async function publishCatalog(root: string, catalog: RockdevMapCatalog): Promise<void> {
   const path = join(root, "catalog.json");
   const temporaryPath = join(root, `.catalog.${crypto.randomUUID()}.partial`);
   const handle = await open(

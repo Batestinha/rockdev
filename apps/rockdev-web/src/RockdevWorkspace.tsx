@@ -1,5 +1,5 @@
 import type {
-  RockdevMapCatalogV1,
+  RockdevMapCatalog,
   RockdevDetectionProvenanceV1,
   RockdevSiteRecord,
   RockdevSiteState,
@@ -24,29 +24,51 @@ import {
 } from "antd";
 import {
   ExternalLink,
+  Crosshair,
   Info,
   ListTree,
   Map as MapIcon,
   MapPinPlus,
+  Navigation,
+  Play,
   RefreshCw,
   Replace,
   Search,
+  Square,
 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MapAttribution } from "./MapAttribution.js";
 import { MapLayerControl, type TerrainTool } from "./MapLayerControl.js";
 import {
   loadMapCatalog,
+  isImageryRole,
+  mapAreaCoversPoint,
   mapSourceCoversPoint,
   selectDefaultBaseSource,
 } from "./map-catalog-api.js";
 import { createSite, loadDetectionProvenance, loadSites, transitionSite } from "./site-api.js";
-import { SiteMap, type TerrainMeasurement } from "./SiteMap.js";
+import {
+  SiteMap,
+  type MapSelectionBounds,
+  type MapNavigationOverlay,
+  type TerrainMeasurement,
+  type TrailSegmentFacts,
+} from "./SiteMap.js";
 import { RockdevMediaPanel } from "./RockdevMediaPanel.js";
 import { RockdevHierarchyView } from "./RockdevHierarchyView.js";
 import { RockdevPromotionPanel } from "./RockdevPromotionPanel.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import { RockdevOfflinePanel, type RockdevMapViewport } from "./RockdevOfflinePanel.js";
+import { TrailRoutingClient } from "./trail-routing-client.js";
+import {
+  distanceFromPolylineMetres,
+  type TrailRouteResult,
+} from "./trail-navigation.js";
+import {
+  portableImageryCoversViewport,
+  type MountedPortableImagery,
+} from "./offline-pmtiles.js";
+import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
 
 const states: RockdevSiteState[] = [
   "POTENTIAL_UNVISITED",
@@ -65,6 +87,7 @@ const statePresentation: Record<RockdevSiteState, { label: string; color: string
 };
 
 type WorkspaceView = "MAP" | "HIERARCHY";
+type CanvasMapTool = "BROWSE" | "PLACE_MARKER" | "PACK_SELECT" | "ELEVATION" | "PROFILE" | "NAVIGATING";
 
 interface CreateFields {
   name: string;
@@ -88,18 +111,31 @@ function StateTag({ site }: { site: RockdevSiteRecord }) {
 }
 
 function terrainMeasurementText(measurement: TerrainMeasurement): string {
+  const source = measurement.sourceId
+    ? ` · ${measurement.sourceId}${measurement.nativeResolutionMetres
+      ? ` (${measurement.nativeResolutionMetres} m native resolution)` : ""}`
+    : "";
   if (measurement.kind === "ELEVATION") {
     const location = `${measurement.coordinate[1].toFixed(6)}, ${measurement.coordinate[0].toFixed(6)}`;
     return measurement.elevationMetres === undefined
-      ? `LiDAR elevation is not cached at ${location}.`
-      : `LiDAR elevation · ${measurement.elevationMetres.toFixed(1)} m (Cascais height datum) · ${location}`;
+      ? `Terrain elevation is not cached at ${location}${source}.`
+      : `Terrain elevation · ${measurement.elevationMetres.toFixed(1)} m (Cascais height datum) · ${location}${source}`;
   }
   const measured = measurement.samples.flatMap((sample) =>
     sample.elevationMetres === undefined ? [] : [sample.elevationMetres]);
   const distance = measurement.samples.at(-1)?.distanceMetres ?? 0;
   return measured.length === 0
-    ? `LiDAR profile · ${distance.toFixed(0)} m · elevation tiles are not cached along this line.`
-    : `LiDAR profile · ${distance.toFixed(0)} m · ${Math.min(...measured).toFixed(1)}–${Math.max(...measured).toFixed(1)} m.`;
+    ? `Terrain profile · ${distance.toFixed(0)} m · elevation tiles are not cached along this line${source}.`
+    : `Terrain profile · ${distance.toFixed(0)} m · ${Math.min(...measured).toFixed(1)}–${Math.max(...measured).toFixed(1)} m${source}.`;
+}
+
+function coordinateDistanceMetres(left: [number, number], right: [number, number]): number {
+  const radians = (value: number) => value * Math.PI / 180;
+  const latitude = radians((left[1] + right[1]) / 2);
+  return Math.hypot(
+    radians(right[0] - left[0]) * Math.cos(latitude),
+    radians(right[1] - left[1]),
+  ) * 6_371_008.8;
 }
 
 export function RockdevWorkspace({
@@ -134,20 +170,40 @@ export function RockdevWorkspace({
   const [createForm] = Form.useForm<CreateFields>();
   const [transitionForm] = Form.useForm<TransitionFields>();
   const [viewport, setViewport] = useState<RockdevMapViewport>();
-  const [mapCatalog, setMapCatalog] = useState<RockdevMapCatalogV1>();
+  const [mapCatalog, setMapCatalog] = useState<RockdevMapCatalog>();
   const [mapCatalogError, setMapCatalogError] = useState<string>();
   const [baseSourceId, setBaseSourceId] = useState<string>();
   const [overlaySourceIds, setOverlaySourceIds] = useState<string[]>([]);
   const [terrainEnabled, setTerrainEnabled] = useState(false);
   const [terrainTool, setTerrainTool] = useState<TerrainTool>("NONE");
   const [terrainMeasurement, setTerrainMeasurement] = useState<TerrainMeasurement>();
+  const [canvasTool, setCanvasTool] = useState<CanvasMapTool>("BROWSE");
+  const [draftMarker, setDraftMarker] = useState<[number, number]>();
+  const [navigationStart, setNavigationStart] = useState<[number, number]>();
+  const [navigationDestination, setNavigationDestination] = useState<[number, number]>();
+  const [navigationPosition, setNavigationPosition] = useState<[number, number]>();
+  const [navigationAccuracy, setNavigationAccuracy] = useState<number>();
+  const [navigationRoute, setNavigationRoute] = useState<TrailRouteResult>();
+  const [navigationStatus, setNavigationStatus] = useState<string>();
+  const [trailFacts, setTrailFacts] = useState<TrailSegmentFacts>();
+  const [portablePackBounds, setPortablePackBounds] = useState<MapSelectionBounds>();
+  const [mountedPortableImagery, setMountedPortableImagery] = useState<MountedPortableImagery>();
+  const [routingReady, setRoutingReady] = useState(false);
+  const routingClient = useRef<TrailRoutingClient | undefined>(undefined);
+  const geolocationWatch = useRef<number | undefined>(undefined);
+  const offRouteFixes = useRef<{ count: number; startedAt: number }>({ count: 0, startedAt: 0 });
+  const navigationRouteRef = useRef<TrailRouteResult | undefined>(undefined);
+  const navigationDestinationRef = useRef<[number, number] | undefined>(undefined);
   const [detectionProvenance, setDetectionProvenance] = useState<RockdevDetectionProvenanceV1>();
   const offline = useRockdevOffline();
   const transitionState = Form.useWatch("state", transitionForm);
   const limit = 100;
 
+  navigationRouteRef.current = navigationRoute;
+  navigationDestinationRef.current = navigationDestination;
+
   useEffect(() => {
-    if (!offline.online && offline.snapshot?.workspace.schemaVersion === 2) {
+    if (!offline.online && offline.snapshot?.workspace.schemaVersion !== 1 && offline.snapshot) {
       setMapCatalog(offline.snapshot.workspace.mapCatalog);
       setMapCatalogError(undefined);
       return;
@@ -160,7 +216,7 @@ export function RockdevWorkspace({
       })
       .catch((caught) => {
         if (controller.signal.aborted) return;
-        if (offline.snapshot?.workspace.schemaVersion === 2) {
+        if (offline.snapshot?.workspace.schemaVersion !== 1 && offline.snapshot) {
           setMapCatalog(offline.snapshot.workspace.mapCatalog);
           setMapCatalogError("Network unavailable; using the encrypted offline map catalog.");
         } else {
@@ -168,7 +224,7 @@ export function RockdevWorkspace({
         }
       });
     return () => controller.abort();
-  }, [offline.online, offline.snapshot?.workspace.schemaVersion === 2
+  }, [offline.online, offline.snapshot?.workspace.schemaVersion !== 1 && offline.snapshot
     ? offline.snapshot.workspace.mapCatalog.catalogVersion : undefined]);
 
   useEffect(() => {
@@ -177,14 +233,63 @@ export function RockdevWorkspace({
     const center: [number, number] | undefined = viewport
       ? [(viewport.west + viewport.east) / 2, (viewport.south + viewport.north) / 2]
       : undefined;
+    const portableCovered = !offline.online && mountedPortableImagery && viewport
+      ? portableImageryCoversViewport(mountedPortableImagery, viewport)
+      : false;
+    const mountedImagery = mountedPortableImagery
+      ? mapCatalog.sources.find((source) => source.sourceId === mountedPortableImagery.sourceId)
+      : undefined;
     if (
       !current ||
-      (!offline.online && current.role !== "VECTOR_BASEMAP") ||
-      (current.role === "SATELLITE_BASEMAP" && center && !mapSourceCoversPoint(current, center))
+      (!offline.online && current.role !== "VECTOR_BASEMAP" &&
+        !(current.sourceId === mountedPortableImagery?.sourceId && portableCovered)) ||
+      (!offline.online && current.sourceId === mountedPortableImagery?.sourceId && !portableCovered) ||
+      (isImageryRole(current.role) && center &&
+        !mapSourceCoversPoint(current, center, offline.online ? "ONLINE" : "OFFLINE"))
     ) {
-      setBaseSourceId(selectDefaultBaseSource(mapCatalog, offline.online, center)?.sourceId);
+      setBaseSourceId(
+        portableCovered && mountedImagery
+          ? mountedImagery.sourceId
+          : selectDefaultBaseSource(mapCatalog, offline.online, center)?.sourceId,
+      );
     }
-  }, [baseSourceId, mapCatalog, offline.online, viewport]);
+  }, [baseSourceId, mapCatalog, mountedPortableImagery, offline.online, viewport]);
+
+  useEffect(() => {
+    if (!mapCatalog) return;
+    const trail = mapCatalog.sources.find((source) => source.role === "TRAIL_OVERLAY");
+    if (trail) {
+      setOverlaySourceIds((current) => current.includes(trail.sourceId)
+        ? current : [...current, trail.sourceId]);
+    }
+    if (mapCatalog.schemaVersion !== 2 || !mapCatalog.trailRoutingGraph) {
+      setRoutingReady(false);
+      routingClient.current?.close();
+      routingClient.current = undefined;
+      return;
+    }
+    const client = new TrailRoutingClient();
+    routingClient.current?.close();
+    routingClient.current = client;
+    setRoutingReady(false);
+    void client.load(mapCatalog.trailRoutingGraph)
+      .then((loaded) => {
+        if (routingClient.current !== client) return;
+        setRoutingReady(true);
+        setNavigationStatus(
+          `Offline trail graph ready · ${loaded.nodes.toLocaleString()} nodes · ${loaded.edges.toLocaleString()} directed edges`,
+        );
+      })
+      .catch((caught) => {
+        if (routingClient.current !== client) return;
+        setRoutingReady(false);
+        setNavigationStatus(caught instanceof Error ? caught.message : "Trail graph could not be loaded");
+      });
+    return () => {
+      if (routingClient.current === client) routingClient.current = undefined;
+      client.close();
+    };
+  }, [mapCatalog]);
 
   useEffect(() => {
     if (!offline.online && offline.snapshot) {
@@ -240,6 +345,10 @@ export function RockdevWorkspace({
   }, [offset, query, reloadVersion, state, offline.online]);
 
   const selectedSite = page?.sites.find((site) => site.id === selectedSiteId);
+  const nearbyDraftSite = draftMarker ? page?.sites
+    .map((site) => ({ site, distance: coordinateDistanceMetres(site.location.coordinates, draftMarker) }))
+    .filter(({ distance }) => distance <= 250)
+    .sort((left, right) => left.distance - right.distance)[0] : undefined;
 
   useEffect(() => {
     if (!selectedSiteId || !offline.online) {
@@ -258,8 +367,9 @@ export function RockdevWorkspace({
     if (!mapCatalog) return [];
     const identities = new Set([baseSourceId, ...overlaySourceIds].filter(Boolean));
     if (terrainEnabled || terrainTool !== "NONE") {
-      const dem = mapCatalog.sources.find((source) => source.role === "LIDAR_DEM");
-      if (dem) identities.add(dem.sourceId);
+      for (const dem of mapCatalog.sources.filter((source) => source.role === "LIDAR_DEM")) {
+        identities.add(dem.sourceId);
+      }
     }
     return mapCatalog.sources.filter((source) => identities.has(source.sourceId));
   }, [baseSourceId, mapCatalog, overlaySourceIds, terrainEnabled, terrainTool]);
@@ -273,6 +383,137 @@ export function RockdevWorkspace({
     () => states.map((value) => ({ value, label: statePresentation[value].label })),
     [],
   );
+
+  const updateDraftMarker = useCallback((coordinate: [number, number]) => {
+    if (mapCatalog?.schemaVersion === 2 && !mapAreaCoversPoint(mapCatalog.areas.land, coordinate)) {
+      setError("Markers and navigation destinations must be inside the terrestrial Parque Natural da Arrábida boundary.");
+      return;
+    }
+    setError(undefined);
+    setDraftMarker(coordinate);
+    setCanvasTool("BROWSE");
+  }, [mapCatalog]);
+
+  const updatePortablePackBounds = useCallback((bounds: MapSelectionBounds) => {
+    const corners: [number, number][] = [
+      [bounds.west, bounds.south], [bounds.west, bounds.north],
+      [bounds.east, bounds.south], [bounds.east, bounds.north],
+    ];
+    if (mapCatalog?.schemaVersion === 2 &&
+        !corners.every((corner) => mapAreaCoversPoint(mapCatalog.areas.acquisition, corner))) {
+      setError("Portable imagery pack rectangles must remain inside the reviewed Arrábida imagery coverage.");
+      return;
+    }
+    setError(undefined);
+    setPortablePackBounds(bounds);
+    setCanvasTool("BROWSE");
+  }, [mapCatalog]);
+
+  const calculateNavigationRoute = useCallback(async (
+    start: [number, number],
+    destination: [number, number],
+  ) => {
+    const client = routingClient.current;
+    if (!client || !routingReady) throw new Error("The offline Arrábida trail graph is not ready");
+    setNavigationStatus("Calculating an offline walking path…");
+    const route = await client.route({ start, destination });
+    setNavigationRoute(route);
+    setNavigationStart(start);
+    setNavigationDestination(destination);
+    setCanvasTool("NAVIGATING");
+    const total = route.trailDistanceMetres + route.offTrailDistanceMetres;
+    setNavigationStatus(
+      `${(total / 1_000).toFixed(2)} km · about ${Math.max(1, Math.round(total / 1.1 / 60))} min` +
+      (route.warnings.length > 0 ? ` · ${route.warnings.join(" ")}` : ""),
+    );
+  }, [routingReady]);
+
+  const stopNavigation = useCallback((reason?: string) => {
+    if (geolocationWatch.current !== undefined) {
+      navigator.geolocation.clearWatch(geolocationWatch.current);
+      geolocationWatch.current = undefined;
+    }
+    setNavigationRoute(undefined);
+    setNavigationDestination(undefined);
+    setNavigationPosition(undefined);
+    setNavigationAccuracy(undefined);
+    setCanvasTool("BROWSE");
+    offRouteFixes.current = { count: 0, startedAt: 0 };
+    setNavigationStatus(reason);
+  }, []);
+
+  const beginNavigation = useCallback((destination: [number, number]) => {
+    if (!routingReady) {
+      setNavigationStatus("The offline Arrábida trail graph is not ready.");
+      return;
+    }
+    setNavigationDestination(destination);
+    if (navigationStart) {
+      void calculateNavigationRoute(navigationStart, destination).catch((caught) => {
+        setNavigationStatus(caught instanceof Error ? caught.message : "Could not calculate navigation");
+      });
+      return;
+    }
+    if (!("geolocation" in navigator)) {
+      setNavigationStatus("This browser does not provide geolocation; set a start marker manually.");
+      return;
+    }
+    if (geolocationWatch.current !== undefined) navigator.geolocation.clearWatch(geolocationWatch.current);
+    setNavigationStatus("Waiting for a GPS fix with 30 m accuracy…");
+    geolocationWatch.current = navigator.geolocation.watchPosition((position) => {
+      const coordinate: [number, number] = [position.coords.longitude, position.coords.latitude];
+      setNavigationPosition(coordinate);
+      setNavigationAccuracy(position.coords.accuracy);
+      const activeDestination = navigationDestinationRef.current ?? destination;
+      if (coordinateDistanceMetres(coordinate, activeDestination) <= 20 && position.coords.accuracy <= 25) {
+        stopNavigation("Destination reached.");
+        return;
+      }
+      const activeRoute = navigationRouteRef.current;
+      if (!activeRoute && position.coords.accuracy <= 30) {
+        void calculateNavigationRoute(coordinate, activeDestination).catch((caught) => {
+          setNavigationStatus(caught instanceof Error ? caught.message : "Could not calculate navigation");
+        });
+        return;
+      }
+      if (activeRoute && position.coords.accuracy <= 25 &&
+          distanceFromPolylineMetres(coordinate, activeRoute.coordinates) > 40) {
+        const now = Date.now();
+        if (offRouteFixes.current.count === 0) offRouteFixes.current.startedAt = now;
+        offRouteFixes.current.count += 1;
+        if (offRouteFixes.current.count >= 3 && now - offRouteFixes.current.startedAt >= 15_000) {
+          offRouteFixes.current = { count: 0, startedAt: 0 };
+          void calculateNavigationRoute(coordinate, activeDestination).catch((caught) => {
+            setNavigationStatus(caught instanceof Error ? caught.message : "Could not recalculate navigation");
+          });
+        }
+      } else offRouteFixes.current = { count: 0, startedAt: 0 };
+    }, (geolocationError) => {
+      setNavigationStatus(`GPS unavailable: ${geolocationError.message}. Set a start marker manually.`);
+    }, { enableHighAccuracy: true, maximumAge: 2_000, timeout: 20_000 });
+  }, [calculateNavigationRoute, navigationStart, routingReady, stopNavigation]);
+
+  useEffect(() => {
+    const visibility = () => {
+      if (document.hidden && geolocationWatch.current !== undefined) {
+        stopNavigation("Navigation stopped because Rockdev left the foreground.");
+      }
+    };
+    document.addEventListener("visibilitychange", visibility);
+    return () => {
+      document.removeEventListener("visibilitychange", visibility);
+      if (geolocationWatch.current !== undefined) navigator.geolocation.clearWatch(geolocationWatch.current);
+    };
+  }, [stopNavigation]);
+
+  const navigationOverlay = useMemo<MapNavigationOverlay | undefined>(() =>
+    navigationRoute && navigationDestination ? {
+      route: navigationRoute.coordinates,
+      destination: navigationDestination,
+      ...(navigationPosition ? { currentPosition: navigationPosition } : {}),
+      ...(navigationAccuracy !== undefined ? { accuracyMetres: navigationAccuracy } : {}),
+    } : undefined,
+  [navigationAccuracy, navigationDestination, navigationPosition, navigationRoute]);
 
   const submitCreate = async () => {
     if (!createMutationId) return;
@@ -314,6 +555,8 @@ export function RockdevWorkspace({
       }
       setCreateOpen(false);
       setCreateMutationId(undefined);
+      setDraftMarker(undefined);
+      setCanvasTool("BROWSE");
       createForm.resetFields();
       setQuery("");
       setState(undefined);
@@ -487,6 +730,17 @@ export function RockdevWorkspace({
         {...(mapCatalog ? { mapCatalog } : {})}
         activeSourceIds={activeMapSources.map((source) => source.sourceId)}
         {...(viewport ? { viewport } : {})}
+        {...(portablePackBounds ? { portablePackBounds } : {})}
+        onSelectPortablePackBounds={() => {
+          setTerrainTool("NONE");
+          setCanvasTool("PACK_SELECT");
+        }}
+        onPortablePackMounted={(mounted) => {
+          setMountedPortableImagery(mounted);
+          if (viewport && portableImageryCoversViewport(mounted, viewport)) {
+            setBaseSourceId(mounted.sourceId);
+          }
+        }}
       />
 
       {error ? <Alert className="rockdev-alert" type="error" showIcon message="Rockdev request failed" description={error} /> : null}
@@ -505,7 +759,105 @@ export function RockdevWorkspace({
           onTerrainEnabledChange={setTerrainEnabled}
           onTerrainToolChange={(tool) => {
             setTerrainTool(tool);
+            setCanvasTool(tool === "NONE" ? "BROWSE" : tool);
             if (tool === "NONE") setTerrainMeasurement(undefined);
+          }}
+        />
+      ) : null}
+      {view === "MAP" && mapCatalog ? (
+        <Card size="small" className="map-action-control" title="Map actions">
+          <Space wrap>
+            <Button
+              icon={<Crosshair size={15} />}
+              type={canvasTool === "PLACE_MARKER" ? "primary" : "default"}
+              onClick={() => {
+                setTerrainTool("NONE");
+                setCanvasTool(canvasTool === "PLACE_MARKER" ? "BROWSE" : "PLACE_MARKER");
+              }}
+            >Place marker</Button>
+            {canvasTool === "NAVIGATING" ? (
+              <Button danger icon={<Square size={14} />} onClick={() => stopNavigation("Navigation stopped.")}>
+                Stop navigation
+              </Button>
+            ) : null}
+            <Tag color={routingReady ? "green" : "default"}>
+              {routingReady ? "Offline navigation ready" : "Navigation unavailable"}
+            </Tag>
+          </Space>
+          {draftMarker ? (
+            <div className="draft-marker-sheet">
+              <Typography.Text strong>Draft marker</Typography.Text>
+              <Typography.Text type="secondary">
+                {draftMarker[1].toFixed(6)}, {draftMarker[0].toFixed(6)}
+              </Typography.Text>
+              {nearbyDraftSite ? (
+                <Alert type="warning" showIcon
+                  message={`Existing location within ${Math.round(nearbyDraftSite.distance)} m`}
+                  description="Open the existing potential instead of creating a duplicate." />
+              ) : null}
+              <Space wrap>
+                <Button type="primary" icon={<Navigation size={15} />}
+                  disabled={!routingReady} onClick={() => beginNavigation(draftMarker)}>
+                  Navigate here
+                </Button>
+                <Button onClick={() => {
+                  setNavigationStart(draftMarker);
+                  setNavigationStatus("Manual navigation start set from the draft marker.");
+                }}>Set as start</Button>
+                {nearbyDraftSite ? (
+                  <Button onClick={() => setSelectedSiteId(nearbyDraftSite.site.id)}>
+                    Open nearby location
+                  </Button>
+                ) : page?.capabilities.canCreate ? (
+                  <Button icon={<MapPinPlus size={15} />} onClick={() => {
+                    setCreateMutationId(crypto.randomUUID());
+                    createForm.setFieldsValue({
+                      longitude: Number(draftMarker[0].toFixed(6)),
+                      latitude: Number(draftMarker[1].toFixed(6)),
+                    });
+                    setCreateOpen(true);
+                  }}>Save as potential location</Button>
+                ) : null}
+                <Button onClick={() => setCanvasTool("PLACE_MARKER")}>Move</Button>
+                <Button danger onClick={() => {
+                  setDraftMarker(undefined);
+                  setCanvasTool("BROWSE");
+                }}>Remove</Button>
+              </Space>
+            </div>
+          ) : (
+            <Typography.Text type="secondary">
+              Choose Place marker and click the map, or long-press the map canvas.
+            </Typography.Text>
+          )}
+          {navigationStart && canvasTool !== "NAVIGATING" ? (
+            <Typography.Text type="secondary">
+              Start · {navigationStart[1].toFixed(6)}, {navigationStart[0].toFixed(6)}
+            </Typography.Text>
+          ) : null}
+          {navigationStatus ? <Alert type="info" showIcon message={navigationStatus} /> : null}
+          {trailFacts ? (
+            <Alert
+              type="info"
+              closable
+              onClose={() => setTrailFacts(undefined)}
+              message={trailFacts.name ?? trailFacts.ref ?? "Mapped trail segment"}
+              description={[
+                trailFacts.trailClass?.toLocaleLowerCase().replaceAll("_", " "),
+                trailFacts.surface,
+                trailFacts.accessClass ? `access: ${trailFacts.accessClass.toLocaleLowerCase()}` : undefined,
+                "Mapped trail segment—not a route recommendation. Unknown access does not imply permission.",
+              ].filter(Boolean).join(" · ")}
+            />
+          ) : null}
+        </Card>
+      ) : null}
+      {view === "MAP" ? (
+        <DetectorReviewPanel
+          online={offline.online}
+          onInspect={(coordinate) => {
+            updateDraftMarker(coordinate);
+            setView("MAP");
           }}
         />
       ) : null}
@@ -553,6 +905,12 @@ export function RockdevWorkspace({
                 terrainEnabled={terrainEnabled}
                 terrainTool={terrainTool}
                 coordinatePicking={createOpen}
+                online={offline.online}
+                markerPlacementEnabled={canvasTool === "PLACE_MARKER"}
+                packSelectionEnabled={canvasTool === "PACK_SELECT"}
+                {...(draftMarker ? { draftMarker } : {})}
+                {...(portablePackBounds ? { packBounds: portablePackBounds } : {})}
+                {...(navigationOverlay ? { navigation: navigationOverlay } : {})}
                 onSelect={setSelectedSiteId}
                 onCoordinatePick={(longitude, latitude) => {
                   createForm.setFieldsValue({
@@ -560,6 +918,9 @@ export function RockdevWorkspace({
                     latitude: Number(latitude.toFixed(6)),
                   });
                 }}
+                onDraftMarkerChange={updateDraftMarker}
+                onPackBoundsChange={updatePortablePackBounds}
+                onTrailSegment={setTrailFacts}
                 onTerrainMeasurement={setTerrainMeasurement}
                 onViewportChange={setViewport}
               />
@@ -602,6 +963,11 @@ export function RockdevWorkspace({
                 <Typography.Text>
                   {selectedSite.location.coordinates[1].toFixed(6)}, {selectedSite.location.coordinates[0].toFixed(6)}
                 </Typography.Text>
+                <Button type="primary" icon={<Navigation size={15} />}
+                  disabled={!routingReady}
+                  onClick={() => beginNavigation(selectedSite.location.coordinates)}>
+                  Navigate here
+                </Button>
                 {detectionProvenance?.siteId === selectedSite.id ? (
                   <Alert
                     type="info"

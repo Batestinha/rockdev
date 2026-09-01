@@ -1,0 +1,160 @@
+{
+  "schemaVersion": 2,
+  "contract": "topomare.rockdev.geospatial-source-review.v2",
+  "reviewedAt": "2026-08-29T11:20:00.000Z",
+  "reviewerDisposition": "APPROVED_FOR_BOUND_ARRABIDA_RELEASE",
+  "releaseId": "d6337dbd-f0a2-5439-9320-1f4933ecee97",
+  "sources": {
+    "dgtCddAcquisition": {
+      "provider": "Direção-Geral do Território",
+      "receipt": {
+        "fileName": "receipt.json",
+        "byteSize": 201512,
+        "sha256": "3fd5cf55ed90d17e2ea6499115f640ff94c0b4209cc01b3c5b7cb5b3d2bebaab",
+        "contract": "topomare.rockdev.dgt-cdd-acquisition.v1",
+        "acquiredAt": "2026-08-29T11:07:44.112602Z"
+      },
+      "tool": {
+        "repository": "https://github.com/qgispt/dgtcd_downer",
+        "commit": "b6c0b349312b66baae66d6772c8e7be5303c2504",
+        "archiveSha256": "7c56c68809e749e2a70c38a11727a5c81a0271a4b58cdb894518c71cba483bd2",
+        "boundary": "DEVELOPMENT_ONLY_UNPUBLISHED_PROVIDER_API"
+      },
+      "request": {
+        "aoiSha256": "a0777b46377035b6a219b0bd78cd00d8f884bfa730a329b70ef39cae0fe3b78b",
+        "bboxWgs84": [-9.22578412, 38.40682288, -8.89447112, 38.57262957],
+        "maximumChunkSquareKilometres": 180,
+        "queryChunkCount": 6,
+        "requestDelaySeconds": 5
+      },
+      "collections": [
+        {
+          "collection": "ORTOS-2025",
+          "title": "Ortofotos 25 cm Portugal Continental 2025",
+          "files": 15,
+          "totalByteSize": 5805531923,
+          "horizontalCrs": "EPSG:3763",
+          "spatialResolutionMetres": 0.25,
+          "dimensions": [32000, 20000],
+          "bands": ["Red", "Green", "Blue", "NIR", "Alpha"],
+          "buildBandSelection": [1, 2, 3],
+          "license": "CC-BY 4.0",
+          "attribution": "Direção-Geral do Território — Ortofotos 2025",
+          "evidenceUrls": [
+            "https://dados.gov.pt/pt/datasets/ortofotos-25-cm-portugal-continental-2025",
+            "https://www.dgterritorio.gov.pt/atividades/cartografia/cartografia-topografica/ortofotos/ortofotos-digitais",
+            "https://cartografia.dgterritorio.gov.pt/wms/ortos2025?service=WMS&request=GetCapabilities"
+          ],
+          "decision": "Use the official WMS online and a WebP quality-95 derivative of the receipt-bound original RGB bands for portable offline use."
+        },
+        {
+          "collection": "MDT-50cm",
+          "title": "Dados LiDAR de Portugal continental — MDT 0.5 m",
+          "files": 412,
+          "totalByteSize": 6352668089,
+          "horizontalCrs": "EPSG:3763",
+          "verticalDatum": "Cascais height (EPSG:5780)",
+          "spatialResolutionMetres": 0.5,
+          "band": "Float32 terrain height",
+          "noDataValue": -999,
+          "license": "CC-BY 4.0",
+          "attribution": "Direção-Geral do Território — LiDAR DTM 2024–2025",
+          "evidenceUrls": [
+            "https://www.dgterritorio.gov.pt/descarregamento-de-dados-lidar-de-portugal-continental",
+            "https://www.dgterritorio.gov.pt/atividades/cartografia/cartografia-topografica/modelos-digitais",
+            "https://snig.dgterritorio.gov.pt/rndg/srv/search?format=LAZ"
+          ],
+          "decision": "Use for 0.5 m detail terrain, slope, 2 m contours, and the private detector analysis COG inside the exact terrestrial Arrábida boundary."
+        }
+      ],
+      "rights": {
+        "viewAllowed": true,
+        "offlineAllowed": true,
+        "analysisAllowed": true,
+        "redistributionAllowed": true,
+        "licenseUrl": "https://creativecommons.org/licenses/by/4.0/"
+      }
+    },
+    "regionalTerrain": {
+      "provider": "Direção-Geral do Território",
+      "title": "MDT10m2024 Portugal continental",
+      "archive": {
+        "sourceUrl": "https://www.dgterritorio.gov.pt/sites/default/files/ficheiros-cartografia/MDT10m2024_PTcontinente.zip",
+        "fileName": "MDT10m2024_PTcontinente.zip",
+        "byteSize": 3545398706,
+        "etag": "\"d3527db2-6570b78aa1d93\"",
+        "lastModified": "Mon, 20 Jul 2026 14:10:40 GMT",
+        "sha256": "355149142dae80c8fd7a6ce78ca94b97981a5bf3c1f2cdfeccd535c024d44c4d",
+        "entries": [
+          {
+            "fileName": "MDT10m2024_PTcontinente.tif",
+            "byteSize": 3722518665,
+            "sha256": "c33bf1071e88aa91094ad0aa796503e88179adfd13fb951bed63be9c16cb848b"
+          }
+        ]
+      },
+      "horizontalCrs": "EPSG:3763",
+      "verticalDatum": "Cascais height (EPSG:5780)",
+      "spatialResolutionMetres": 10,
+      "dataType": "Float32",
+      "noDataValue": -9999,
+      "allowedReleaseElevationMetres": [-100, 1000],
+      "releaseCoverageWgs84": [-9.84375, 37.7185903, -8.4375, 38.822591],
+      "license": "CC-BY 4.0",
+      "attribution": "Direção-Geral do Território — MDT10m2024",
+      "evidenceUrls": [
+        "https://www.dgterritorio.gov.pt/atividades/cartografia/cartografia-topografica/modelos-digitais",
+        "https://www.dgterritorio.gov.pt/dados-abertos"
+      ],
+      "decision": "Use only as the regional z8–14 base and as the fallback beneath the z14–18 LiDAR detail mosaic. Convert source NoData to 0 m before Terrarium encoding."
+    },
+    "parkAndLandBoundaries": {
+      "icnfRnap": {
+        "provider": "Instituto da Conservação da Natureza e das Florestas",
+        "sourceUrl": "https://sigservices.icnf.pt/server/rest/services/BDG/RNAP/MapServer/0",
+        "sourceFileName": "rnap-pna-2026-08-29.geojson",
+        "sourceByteSize": 48974,
+        "sourceSha256": "99bb79b93f07a8445430594842198e397bcc8037b6d6fcfde1473562727902ce",
+        "selectedFeature": { "id": 3, "sigla": "PNA", "nome": "Arrábida" },
+        "requiredAttribution": "ICNF"
+      },
+      "dgtCaop2025": {
+        "provider": "Direção-Geral do Território",
+        "archiveFileName": "CAOP_Continente_2025-gpkg.zip",
+        "archiveByteSize": 111647845,
+        "archiveSha256": "87cd67f4b1fbadf23d9324e6fb231ff05531e4db347af36ccc7c6cbabe3ecd1d",
+        "geoPackageFileName": "Continente_CAOP2025.gpkg",
+        "geoPackageByteSize": 188329984,
+        "geoPackageSha256": "7849fb97c77cac65b54d5047b47ecbce8cdfe7e20118dfae794c45f61158211c",
+        "license": "CC-BY 4.0"
+      },
+      "derivedAois": {
+        "park": { "fileName": "arrabida-icnf-park.geojson", "byteSize": 30593, "sha256": "b9ebfdf0cc5da1b0d201ab39dd7aaa59e9b753b879d72bfe32cb57578066ff82" },
+        "land": { "fileName": "arrabida-land.geojson", "byteSize": 183517, "sha256": "ac9895445ce1419e3c501a1f6bd10c2f641e6aa23456c010163aaba88012d887" },
+        "acquisition": { "fileName": "arrabida-acquisition-250m.geojson", "byteSize": 146005, "sha256": "a0777b46377035b6a219b0bd78cd00d8f884bfa730a329b70ef39cae0fe3b78b" },
+        "terrainSupport": { "fileName": "arrabida-terrain-support-z14.geojson", "byteSize": 498, "sha256": "2f9145c7b39a3c7c01b14c54137fcabe8df48ab209cf65bcbaf5ab41bda04ad4" }
+      },
+      "decision": "Intersect the authoritative PNA footprint with CAOP2025 mainland for the terrestrial release; buffer that land area by 250 m only for source acquisition and imagery edge support."
+    },
+    "openStreetMap": {
+      "provider": "OpenStreetMap contributors via Geofabrik",
+      "sourceUrl": "https://download.geofabrik.de/europe/portugal-260828.osm.pbf",
+      "sourceSnapshot": "2026-08-28T00:00:00.000Z",
+      "fileName": "portugal-260828.osm.pbf",
+      "byteSize": 421463735,
+      "sha256": "8a5284dfb95eb004d7410dc9321f9dd1122514a03c5b6641e6430059159631ab",
+      "license": "ODbL 1.0",
+      "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+      "attribution": "© OpenStreetMap contributors",
+      "decision": "Extract physical way geometry only. Do not ingest hiking route relations or named itineraries. Retain prohibited/private geometry for warning display but exclude it from routing."
+    }
+  },
+  "releasePolicy": {
+    "imagery": { "online": "DGT_WMS", "offline": "ORIGINAL_DERIVED_WEBP_95", "zooms": [14, 19] },
+    "terrain": { "regionalZooms": [8, 14], "detailZooms": [14, 18], "switchAtZoom": 15 },
+    "trailData": "PHYSICAL_WAYS_ONLY",
+    "credentialsInReceiptOrArtifacts": false,
+    "productionSourceMounts": false,
+    "publishCatalogLast": true
+  }
+}

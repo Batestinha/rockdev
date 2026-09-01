@@ -1,7 +1,7 @@
 [Unit]
 Description=Topomare Rockdev application stack
-After=docker.service network-online.target
-Requires=docker.service
+After=docker.service network-online.target run-rockdev\x2dproduction\x2dsecrets.mount
+Requires=docker.service run-rockdev\x2dproduction\x2dsecrets.mount
 Wants=network-online.target
 
 [Service]

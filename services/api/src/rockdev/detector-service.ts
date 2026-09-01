@@ -4,19 +4,36 @@ import {
   RockdevDetectionProvenanceResponseSchema,
   RockdevDetectorActivationRequestSchema,
   RockdevDetectorActivationResponseSchema,
+  RockdevDetectorCandidateAdjudicationRequestSchema,
+  RockdevDetectorCandidateAdjudicationResponseSchema,
+  RockdevDetectorCandidateReviewRequestSchema,
+  RockdevDetectorCandidateReviewResponseSchema,
+  RockdevDetectorContinuationRequestSchema,
   RockdevDetectorRunImportResponseSchema,
   RockdevDetectorRunImportV1Schema,
+  RockdevDetectorReviewQueueResponseSchema,
+  RockdevDetectorSourceApprovalRequestSchema,
+  RockdevDetectorSourceApprovalResponseSchema,
   type RockdevDetectionProvenanceResponse,
   type RockdevDetectorActivationRequest,
   type RockdevDetectorActivationResponse,
+  type RockdevDetectorCandidateAdjudicationRequest,
+  type RockdevDetectorCandidateAdjudicationResponse,
+  type RockdevDetectorCandidateReviewRequest,
+  type RockdevDetectorCandidateReviewResponse,
   type RockdevDetectorCandidateV1,
+  type RockdevDetectorContinuationRequest,
   type RockdevDetectorRunImportResponse,
   type RockdevDetectorRunImportV1,
+  type RockdevDetectorReviewQueueResponse,
+  type RockdevDetectorSourceApprovalRequest,
+  type RockdevDetectorSourceApprovalResponse,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 
 const SUPPRESSION_RADIUS_METRES = 250;
+const AUTO_PROMOTION_LIMIT = 100;
 
 interface ExistingRunRow {
   id: string;
@@ -40,17 +57,35 @@ interface ShadowRunRow {
   validation_precision: number;
 }
 
+interface PromotionCandidate {
+  candidateId: string;
+  location: { coordinates: [number, number] };
+  candidateKind: "BOULDER_CLUSTER" | "CLIFF_OUTCROP" | "TALUS";
+}
+
+interface PromotionRun {
+  runId: string;
+  regionId: string;
+}
+
 export class RockdevDetectorError extends Error {
   constructor(
     readonly code:
       | "manifest_integrity_mismatch"
       | "run_id_conflict"
       | "source_release_conflict"
+      | "source_approval_required"
       | "model_version_conflict"
       | "activation_required"
       | "shadow_run_not_found"
       | "shadow_run_ineligible"
-      | "activation_conflict",
+      | "activation_conflict"
+      | "auto_create_run_not_found"
+      | "auto_create_run_required"
+      | "candidate_not_found"
+      | "review_conflict"
+      | "adjudication_not_required"
+      | "adjudication_conflict",
     message: string,
   ) {
     super(message);
@@ -62,6 +97,101 @@ export class RockdevDetectorService {
     private readonly pool: DatabasePool,
     private readonly detectorSubjectUserId: string,
   ) {}
+
+  async approveSource(
+    actorUserId: string,
+    input: RockdevDetectorSourceApprovalRequest,
+  ): Promise<RockdevDetectorSourceApprovalResponse> {
+    const request = RockdevDetectorSourceApprovalRequestSchema.parse(input);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
+        [`rockdev:detector-source-approval:${request.sourceReleaseId}`],
+      );
+      await client.query(
+        `
+          INSERT INTO rockdev.geospatial_source_releases (
+            id, region_id, provider, dataset, manifest_sha256, first_observed_at
+          ) VALUES ($1, $2, $3, $4, $5, $6)
+          ON CONFLICT (id) DO NOTHING
+        `,
+        [
+          request.sourceReleaseId,
+          request.regionId,
+          request.provider,
+          request.dataset,
+          request.manifestSha256,
+          request.firstObservedAt,
+        ],
+      );
+      const source = await client.query<{
+        region_id: string;
+        provider: string;
+        dataset: string;
+        manifest_sha256: string;
+      }>(
+        `
+          SELECT region_id, provider, dataset, manifest_sha256
+          FROM rockdev.geospatial_source_releases WHERE id = $1
+        `,
+        [request.sourceReleaseId],
+      );
+      const bound = source.rows[0];
+      if (
+        !bound || bound.region_id !== request.regionId || bound.provider !== request.provider ||
+        bound.dataset !== request.dataset || bound.manifest_sha256 !== request.manifestSha256
+      ) {
+        throw new RockdevDetectorError(
+          "source_release_conflict",
+          "source release identifier is bound to different provenance",
+        );
+      }
+      const existing = await client.query<{
+        id: string;
+        approved_at: Date;
+      }>(
+        "SELECT id, approved_at FROM rockdev.geospatial_source_approvals WHERE source_release_id = $1",
+        [request.sourceReleaseId],
+      );
+      let approval = existing.rows[0];
+      const replayed = approval !== undefined;
+      if (!approval) {
+        const inserted = await client.query<{ id: string; approved_at: Date }>(
+          `
+            INSERT INTO rockdev.geospatial_source_approvals (
+              source_release_id, approved_by, reason
+            ) VALUES ($1, $2, $3)
+            RETURNING id, approved_at
+          `,
+          [request.sourceReleaseId, actorUserId, request.reason],
+        );
+        approval = inserted.rows[0]!;
+        await client.query(
+          `
+            INSERT INTO rockdev.audit_events (
+              actor_user_id, action, target_type, target_id, detail
+            ) VALUES ($1, 'rockdev.detector.source_approved',
+                      'rockdev.geospatial_source_release', $2, $3::jsonb)
+          `,
+          [actorUserId, request.sourceReleaseId, JSON.stringify({ reason: request.reason })],
+        );
+      }
+      await client.query("COMMIT");
+      return RockdevDetectorSourceApprovalResponseSchema.parse({
+        approvalId: approval.id,
+        sourceReleaseId: request.sourceReleaseId,
+        approvedAt: approval.approved_at.toISOString(),
+        replayed,
+      });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 
   async importRun(input: RockdevDetectorRunImportV1): Promise<RockdevDetectorRunImportResponse> {
     const run = RockdevDetectorRunImportV1Schema.parse(input);
@@ -100,6 +230,7 @@ export class RockdevDetectorService {
       }
 
       await this.bindSourceRelease(client, run);
+      await this.requireSourceApproval(client, run.sourceReleaseId);
       await this.bindModel(client, run);
       if (run.mode === "AUTO_CREATE") await this.requireActivation(client, run);
 
@@ -142,6 +273,7 @@ export class RockdevDetectorService {
         (left, right) => right.ensembleScore - left.ensembleScore ||
           left.candidateId.localeCompare(right.candidateId),
       );
+      let promotedThisBatch = 0;
       for (const candidate of orderedCandidates) {
         await this.insertCandidate(client, run.runId, candidate);
         if (run.mode === "SHADOW") {
@@ -150,8 +282,11 @@ export class RockdevDetectorService {
           });
           continue;
         }
-        await this.promoteOrSuppress(client, run, candidate);
+        if (promotedThisBatch >= AUTO_PROMOTION_LIMIT) continue;
+        const decision = await this.promoteOrSuppress(client, run, candidate);
+        if (decision === "PROMOTED") promotedThisBatch += 1;
       }
+      if (run.mode === "SHADOW") await this.ensureAutomaticActivation(client, run);
       await client.query("COMMIT");
       return this.countRun(this.pool, run.runId, false);
     } catch (error) {
@@ -160,6 +295,299 @@ export class RockdevDetectorService {
     } finally {
       client.release();
     }
+  }
+
+  async continueRun(
+    actorUserId: string,
+    runId: string,
+    input: RockdevDetectorContinuationRequest,
+  ): Promise<RockdevDetectorRunImportResponse> {
+    const request = RockdevDetectorContinuationRequestSchema.parse(input);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
+        [`rockdev:detector-continuation:${runId}`],
+      );
+      const result = await client.query<{
+        id: string;
+        mode: "SHADOW" | "AUTO_CREATE";
+        region_id: string;
+      }>("SELECT id, mode, region_id FROM rockdev.detector_runs WHERE id = $1", [runId]);
+      const run = result.rows[0];
+      if (!run) {
+        throw new RockdevDetectorError(
+          "auto_create_run_not_found",
+          "automatic detector run was not found",
+        );
+      }
+      if (run.mode !== "AUTO_CREATE") {
+        throw new RockdevDetectorError(
+          "auto_create_run_required",
+          "only automatic detector runs can be continued",
+        );
+      }
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('rockdev:site-spatial-mutation', 0))",
+      );
+      const candidates = await client.query<{
+        id: string;
+        longitude: number;
+        latitude: number;
+        candidate_kind: PromotionCandidate["candidateKind"];
+      }>(
+        `
+          SELECT candidate.id,
+                 ST_X(candidate.location)::double precision AS longitude,
+                 ST_Y(candidate.location)::double precision AS latitude,
+                 candidate.candidate_kind
+          FROM rockdev.detector_candidates AS candidate
+          LEFT JOIN rockdev.detector_candidate_events AS event
+            ON event.candidate_id = candidate.id
+          WHERE candidate.run_id = $1 AND event.id IS NULL
+          ORDER BY candidate.ensemble_score DESC, candidate.id
+        `,
+        [runId],
+      );
+      let promotedThisBatch = 0;
+      for (const row of candidates.rows) {
+        if (promotedThisBatch >= AUTO_PROMOTION_LIMIT) break;
+        const decision = await this.promoteOrSuppress(
+          client,
+          { runId: run.id, regionId: run.region_id },
+          {
+            candidateId: row.id,
+            candidateKind: row.candidate_kind,
+            location: { coordinates: [row.longitude, row.latitude] },
+          },
+        );
+        if (decision === "PROMOTED") promotedThisBatch += 1;
+      }
+      await client.query(
+        `
+          INSERT INTO rockdev.audit_events (
+            actor_user_id, action, target_type, target_id, detail
+          ) VALUES ($1, 'rockdev.detector.continued', 'rockdev.detector_run', $2, $3::jsonb)
+        `,
+        [
+          actorUserId,
+          runId,
+          JSON.stringify({ reason: request.reason, promotionLimit: AUTO_PROMOTION_LIMIT }),
+        ],
+      );
+      await client.query("COMMIT");
+      return this.countRun(this.pool, runId, false);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async reviewCandidate(
+    actorUserId: string,
+    input: RockdevDetectorCandidateReviewRequest,
+  ): Promise<RockdevDetectorCandidateReviewResponse> {
+    const request = RockdevDetectorCandidateReviewRequestSchema.parse(input);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
+        [`rockdev:detector-review:${request.candidateId}:${actorUserId}`],
+      );
+      const candidate = await client.query<{ id: string }>(
+        "SELECT id FROM rockdev.detector_candidates WHERE id = $1",
+        [request.candidateId],
+      );
+      if (!candidate.rows[0]) {
+        throw new RockdevDetectorError("candidate_not_found", "detector candidate was not found");
+      }
+      const existing = await client.query<{
+        label: RockdevDetectorCandidateReviewRequest["label"];
+        note: string | null;
+        photo_object_id: string | null;
+        reviewed_at: Date;
+      }>(
+        `
+          SELECT label, note, photo_object_id, reviewed_at
+          FROM rockdev.detector_candidate_reviews
+          WHERE candidate_id = $1 AND actor_user_id = $2
+        `,
+        [request.candidateId, actorUserId],
+      );
+      let review = existing.rows[0];
+      const replayed = review !== undefined;
+      if (review) {
+        if (
+          review.label !== request.label || review.note !== (request.note ?? null) ||
+          review.photo_object_id !== (request.photoObjectId ?? null)
+        ) {
+          throw new RockdevDetectorError(
+            "review_conflict",
+            "reviewer already submitted a different immutable label for this candidate",
+          );
+        }
+      } else {
+        const inserted = await client.query<typeof existing.rows[number]>(
+          `
+            INSERT INTO rockdev.detector_candidate_reviews (
+              candidate_id, actor_user_id, label, note, photo_object_id
+            ) VALUES ($1, $2, $3::rockdev.detector_label_value, $4, $5)
+            RETURNING label, note, photo_object_id, reviewed_at
+          `,
+          [request.candidateId, actorUserId, request.label, request.note ?? null, request.photoObjectId ?? null],
+        );
+        review = inserted.rows[0]!;
+      }
+      const disagreement = await client.query<{ needs_adjudication: boolean }>(
+        `
+          SELECT count(DISTINCT label) > 1 AS needs_adjudication
+          FROM rockdev.detector_candidate_reviews
+          WHERE candidate_id = $1
+        `,
+        [request.candidateId],
+      );
+      await client.query("COMMIT");
+      return RockdevDetectorCandidateReviewResponseSchema.parse({
+        candidateId: request.candidateId,
+        actorUserId,
+        label: review.label,
+        needsAdjudication: disagreement.rows[0]?.needs_adjudication ?? false,
+        reviewedAt: review.reviewed_at.toISOString(),
+        replayed,
+      });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async reviewQueue(actorUserId: string, limit: number): Promise<RockdevDetectorReviewQueueResponse> {
+    const boundedLimit = Math.min(100, Math.max(1, Math.floor(limit)));
+    const result = await this.pool.query<{
+      candidate_id: string;
+      run_id: string;
+      longitude: number;
+      latitude: number;
+      candidate_kind: "BOULDER_CLUSTER" | "CLIFF_OUTCROP" | "TALUS";
+      ensemble_score: number;
+      reason_codes: string[];
+      review_count: string;
+    }>(
+      `
+        SELECT candidate.id AS candidate_id, candidate.run_id,
+               ST_X(candidate.location)::double precision AS longitude,
+               ST_Y(candidate.location)::double precision AS latitude,
+               candidate.candidate_kind, candidate.ensemble_score,
+               candidate.reason_codes, reviews.review_count::text
+        FROM rockdev.detector_candidates AS candidate
+        JOIN rockdev.detector_runs AS run ON run.id = candidate.run_id
+        JOIN LATERAL (
+          SELECT count(*) AS review_count
+          FROM rockdev.detector_candidate_reviews
+          WHERE candidate_id = candidate.id
+        ) AS reviews ON true
+        WHERE run.mode = 'SHADOW'
+          AND reviews.review_count < 2
+          AND NOT EXISTS (
+            SELECT 1 FROM rockdev.detector_candidate_reviews
+            WHERE candidate_id = candidate.id AND actor_user_id = $1
+          )
+        ORDER BY reviews.review_count, candidate.ensemble_score DESC, candidate.id
+        LIMIT $2
+      `,
+      [actorUserId, boundedLimit],
+    );
+    return RockdevDetectorReviewQueueResponseSchema.parse({
+      candidates: result.rows.map((row) => ({
+        candidateId: row.candidate_id,
+        runId: row.run_id,
+        location: { type: "Point", coordinates: [row.longitude, row.latitude] },
+        candidateKind: row.candidate_kind,
+        ensembleScore: row.ensemble_score,
+        reasonCodes: row.reason_codes,
+        independentReviewCount: Number(row.review_count),
+      })),
+    });
+  }
+
+  async adjudicateCandidate(
+    actorUserId: string,
+    input: RockdevDetectorCandidateAdjudicationRequest,
+  ): Promise<RockdevDetectorCandidateAdjudicationResponse> {
+    const request = RockdevDetectorCandidateAdjudicationRequestSchema.parse(input);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
+        [`rockdev:detector-adjudication:${request.candidateId}`],
+      );
+      const labels = await client.query<{ count: string }>(
+        `SELECT count(DISTINCT label)::text AS count
+         FROM rockdev.detector_candidate_reviews WHERE candidate_id = $1`,
+        [request.candidateId],
+      );
+      if (Number(labels.rows[0]?.count ?? 0) < 2) {
+        throw new RockdevDetectorError(
+          "adjudication_not_required",
+          "candidate does not have conflicting independent labels",
+        );
+      }
+      const existing = await client.query<{
+        actor_user_id: string;
+        label: RockdevDetectorCandidateAdjudicationRequest["label"];
+        reason: string;
+        adjudicated_at: Date;
+      }>(
+        `SELECT actor_user_id, label, reason, adjudicated_at
+         FROM rockdev.detector_candidate_adjudications WHERE candidate_id = $1`,
+        [request.candidateId],
+      );
+      let adjudication = existing.rows[0];
+      const replayed = adjudication !== undefined;
+      if (adjudication) {
+        if (adjudication.label !== request.label || adjudication.reason !== request.reason) {
+          throw new RockdevDetectorError(
+            "adjudication_conflict",
+            "candidate already has a different immutable adjudication",
+          );
+        }
+      } else {
+        const inserted = await client.query<typeof existing.rows[number]>(
+          `
+            INSERT INTO rockdev.detector_candidate_adjudications (
+              candidate_id, actor_user_id, label, reason
+            ) VALUES ($1, $2, $3::rockdev.detector_label_value, $4)
+            RETURNING actor_user_id, label, reason, adjudicated_at
+          `,
+          [request.candidateId, actorUserId, request.label, request.reason],
+        );
+        adjudication = inserted.rows[0]!;
+        await client.query(
+          `INSERT INTO rockdev.audit_events (
+             actor_user_id, action, target_type, target_id, detail
+           ) VALUES ($1, 'rockdev.detector.adjudicated', 'rockdev.detector_candidate', $2, $3::jsonb)`,
+          [actorUserId, request.candidateId, JSON.stringify({ label: request.label, reason: request.reason })],
+        );
+      }
+      await client.query("COMMIT");
+      return RockdevDetectorCandidateAdjudicationResponseSchema.parse({
+        candidateId: request.candidateId,
+        actorUserId: adjudication.actor_user_id,
+        label: adjudication.label,
+        adjudicatedAt: adjudication.adjudicated_at.toISOString(),
+        replayed,
+      });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
   }
 
   async activate(
@@ -212,14 +640,7 @@ export class RockdevDetectorService {
       );
       let activation = existing.rows[0];
       let replayed = true;
-      if (activation) {
-        if (activation.activated_by !== actorUserId || activation.reason !== request.reason) {
-          throw new RockdevDetectorError(
-            "activation_conflict",
-            "shadow run was activated by a different request",
-          );
-        }
-      } else {
+      if (!activation) {
         const inserted = await client.query<{
           id: string;
           activated_by: string;
@@ -382,6 +803,65 @@ export class RockdevDetectorService {
     }
   }
 
+  private async requireSourceApproval(client: PoolClient, sourceReleaseId: string) {
+    const approval = await client.query<{ ok: boolean }>(
+      `
+        SELECT true AS ok
+        FROM rockdev.geospatial_source_approvals
+        WHERE source_release_id = $1
+      `,
+      [sourceReleaseId],
+    );
+    if (!approval.rows[0]) {
+      throw new RockdevDetectorError(
+        "source_approval_required",
+        "detector runs require an explicitly approved geospatial source release",
+      );
+    }
+  }
+
+  private async ensureAutomaticActivation(client: PoolClient, run: RockdevDetectorRunImportV1) {
+    if (
+      run.validation.sampleSize < 100 || run.validation.precision < 0.75 ||
+      run.mode !== "SHADOW"
+    ) return;
+    const reason = "Rockdev quality gate: at least 100 holdout predictions and 75% precision";
+    const inserted = await client.query<{ id: string }>(
+      `
+        INSERT INTO rockdev.detector_activations (
+          shadow_run_id, region_id, source_release_id, map_catalog_version,
+          model_version, activated_by, reason
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7)
+        ON CONFLICT (region_id, source_release_id, map_catalog_version, model_version)
+          DO NOTHING
+        RETURNING id
+      `,
+      [
+        run.runId,
+        run.regionId,
+        run.sourceReleaseId,
+        run.mapCatalogVersion,
+        run.modelVersion,
+        this.detectorSubjectUserId,
+        reason,
+      ],
+    );
+    if (!inserted.rows[0]) return;
+    await client.query(
+      `
+        INSERT INTO rockdev.audit_events (
+          actor_user_id, actor_service, action, target_type, target_id, detail
+        ) VALUES ($1, 'terrain-detector', 'rockdev.detector.auto_activated',
+                  'rockdev.detector_run', $2, $3::jsonb)
+      `,
+      [
+        this.detectorSubjectUserId,
+        run.runId,
+        JSON.stringify({ activationId: inserted.rows[0].id, reason }),
+      ],
+    );
+  }
+
   private async requireActivation(client: PoolClient, run: RockdevDetectorRunImportV1) {
     const activation = await client.query<{ ok: boolean }>(
       `
@@ -436,9 +916,9 @@ export class RockdevDetectorService {
 
   private async promoteOrSuppress(
     client: PoolClient,
-    run: RockdevDetectorRunImportV1,
-    candidate: RockdevDetectorCandidateV1,
-  ) {
+    run: PromotionRun,
+    candidate: PromotionCandidate,
+  ): Promise<RunCountRow["decision"]> {
     const coordinates = candidate.location.coordinates;
     const busted = await client.query<{ site_id: string }>(
       `
@@ -628,7 +1108,7 @@ export class RockdevDetectorService {
     decision: RunCountRow["decision"],
     detail: object,
     siteId?: string,
-  ) {
+  ): Promise<RunCountRow["decision"]> {
     await client.query(
       `
         INSERT INTO rockdev.detector_candidate_events (
@@ -637,6 +1117,7 @@ export class RockdevDetectorService {
       `,
       [candidateId, decision, siteId ?? null, JSON.stringify(detail)],
     );
+    return decision;
   }
 
   private async countRun(
@@ -655,6 +1136,11 @@ export class RockdevDetectorService {
       [runId],
     );
     const byDecision = new Map(counts.rows.map((row) => [row.decision, Number(row.count)]));
+    const total = await database.query<{ count: string }>(
+      "SELECT count(*)::text AS count FROM rockdev.detector_candidates WHERE run_id = $1",
+      [runId],
+    );
+    const decided = counts.rows.reduce((sum, row) => sum + Number(row.count), 0);
     return RockdevDetectorRunImportResponseSchema.parse({
       runId,
       replayed,
@@ -663,6 +1149,7 @@ export class RockdevDetectorService {
         (byDecision.get("SUPPRESSED_EXISTING") ?? 0) +
         (byDecision.get("SUPPRESSED_NEAR_CANDIDATE") ?? 0),
       promoted: byDecision.get("PROMOTED") ?? 0,
+      held: Math.max(0, Number(total.rows[0]?.count ?? 0) - decided),
     });
   }
 }

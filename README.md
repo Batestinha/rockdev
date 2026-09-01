@@ -44,15 +44,16 @@ Safari 17/iOS 17 or newer is required for WebKit offline use, and private browsi
 unsupported because it cannot guarantee durable protected storage. RockDev has no native mobile
 wrapper, app-store package, or signing identity.
 
-The primary map is MapLibre inside RockDev. A versioned, rights-reviewed catalog selects satellite
-imagery first inside its coverage, retains the immutable Portugal PMTiles vector fallback, and can
-add Arrábida LiDAR slope, contours, Terrarium elevation, 3D terrain, point elevation, and profile
-tools. Users save bounded multi-source PMTiles regions (at most 20,000 tiles and 1 GiB per pack) and
-the encrypted v2 offline workspace retains the exact catalog/source versions. See the
-[geospatial build boundary](ops/geospatial/README.md). The reviewed DGT integration uses the public
-OrtoSat2023 WMS as an online-only satellite basemap and builds offline/analysis terrain products
-from authenticated CC-BY 4.0 DGT LiDAR acquisitions. Mergin remains the sequential offline sync
-and provenance engine, not a competing user-facing map. Drawpile opens inside RockDev for
+The primary map is MapLibre inside RockDev. Catalog v2 uses DGT Ortofotos 2025 online, a verified
+original-derived 25 cm portable imagery workflow offline, and the immutable Portugal PMTiles vector
+fallback. It adds physical OSM trail segments (not hiking itineraries), offline trail navigation,
+direct canvas markers, Arrábida LiDAR slope and 2 m contours, and automatically switched regional
+10 m/detail 0.5 m Terrarium terrain for 3D, elevation, and profile tools. Users can also save bounded
+multi-source PMTiles ranges (at most 20,000 tiles and 1 GiB per saved region); encrypted v3 offline
+workspaces retain exact catalog/source versions while continuing to unlock older snapshots. See the
+[geospatial build boundary](ops/geospatial/README.md). Historical OrtoSat2023 evidence remains for
+v1 compatibility but is not in the active production catalog. Mergin remains the sequential offline
+sync and provenance engine, not a competing user-facing map. Drawpile opens inside RockDev for
 collaborative topo authoring while its native command and export boundaries remain independently
 authenticated.
 

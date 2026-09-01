@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import {
   parseEnvironment,
+  protectedFileMaximumBytes,
   renderCompose,
   validateImageReference,
   validateGeospatialDeploymentManifest,
@@ -12,6 +13,12 @@ import {
 
 const environmentPath = new URL("./release.env.example", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
+
+test("protected geospatial evidence has a bounded non-credential size exception", () => {
+  assert.equal(protectedFileMaximumBytes("api_database_url"), 64 * 1024);
+  assert.equal(protectedFileMaximumBytes("geospatial_deployment_manifest"), 8 * 1024 * 1024);
+  assert.equal(protectedFileMaximumBytes("geospatial-deployment-manifest"), 64 * 1024);
+});
 
 function geospatialDeploymentManifest() {
   const archiveSources = [
@@ -72,6 +79,17 @@ test("online-only satellite sources do not require a fictitious PMTiles artifact
   selfReferentialAcquisition.artifacts[0].acquisitionUrl =
     selfReferentialAcquisition.catalog.sources[0].archiveUrl;
   assert.throws(() => validateGeospatialDeploymentManifest(selfReferentialAcquisition),
+    /geospatial_deployment_manifest_invalid/u);
+});
+
+test("catalog v2 binds imagery, trails, routing, and dual terrain to eight artifacts", async () => {
+  const manifest = JSON.parse(await readFile(new URL(
+    "../geospatial/deployment-manifest.arrabida-v2.example.json",
+    import.meta.url,
+  ), "utf8"));
+  assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest));
+  manifest.catalog.trailRoutingGraph.archiveSha256 = "f".repeat(64);
+  assert.throws(() => validateGeospatialDeploymentManifest(manifest),
     /geospatial_deployment_manifest_invalid/u);
 });
 
@@ -181,7 +199,7 @@ test("Mergin browser session handoff stays on the bounded API-to-Mergin network"
 
 test("single-host Compose uses scoped host files instead of Swarm-only external secrets", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(Object.keys(model.secrets).length, 63);
+  assert.equal(Object.keys(model.secrets).length, 65);
   assert.equal(model.secrets.api_database_url.external, undefined);
   assert.equal(
     model.secrets.api_database_url.file,
@@ -235,6 +253,22 @@ test("media initialization is isolated and capability-bounded", () => {
   assert.deepEqual(initializer.cap_add, ["CHOWN", "FOWNER"]);
   assert.deepEqual(initializer.cap_drop, ["ALL"]);
   assert.equal(initializer.user, "0:0");
+});
+
+test("terrain detector initialization can traverse its post-chown private root", () => {
+  const model = renderCompose(environmentPath.pathname);
+  const initializer = model.services["detector-data-init"];
+  assert.equal(initializer.network_mode, "none");
+  assert.deepEqual(initializer.cap_add, ["CHOWN", "FOWNER", "DAC_OVERRIDE"]);
+  assert.deepEqual(initializer.cap_drop, ["ALL"]);
+  assert.equal(initializer.user, "0:0");
+
+  const traversalDenied = structuredClone(model);
+  traversalDenied.services["detector-data-init"].cap_add = ["CHOWN", "FOWNER"];
+  assert.throws(
+    () => validateRenderedCompose(traversalDenied, environment, { allowExample: true }),
+    /terrain_detector_initializer_boundary_invalid/u,
+  );
 });
 
 test("Drawpile storage initialization is isolated and capability-bounded", () => {

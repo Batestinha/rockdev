@@ -11,10 +11,11 @@ import {
   RockdevProtectedPhotoMimeTypeSchema,
   RockdevSiteStateSchema,
 } from "./rockdev.js";
-import { RockdevMapCatalogV1Schema } from "./rockdev-map.js";
+import { RockdevMapCatalogV1Schema, RockdevMapCatalogV2Schema } from "./rockdev-map.js";
 
 export const ROCKDEV_OFFLINE_CONTRACT = "topomare.rockdev.offline.v1" as const;
 export const ROCKDEV_OFFLINE_V2_CONTRACT = "topomare.rockdev.offline.v2" as const;
+export const ROCKDEV_OFFLINE_V3_CONTRACT = "topomare.rockdev.offline.v3" as const;
 export const PLATFORM_MERGIN_CREDENTIAL_LEASE_CONTRACT =
   "topomare.platform.mergin-credential-lease.v1" as const;
 export const PLATFORM_MERGIN_CREDENTIAL_LEASE_ENDPOINT =
@@ -331,6 +332,72 @@ export const RockdevMapPackManifestV2Schema = z.object({
 });
 export type RockdevMapPackManifestV2 = z.infer<typeof RockdevMapPackManifestV2Schema>;
 
+export const RockdevPortableMapPackStateSchema = z.enum([
+  "QUEUED",
+  "BUILDING",
+  "READY",
+  "FAILED",
+  "EXPIRED",
+  "PURGED",
+]);
+export type RockdevPortableMapPackState = z.infer<typeof RockdevPortableMapPackStateSchema>;
+
+const PortablePackBoundsSchema = z.object({
+  west: z.number().min(-180).max(180),
+  south: z.number().min(-90).max(90),
+  east: z.number().min(-180).max(180),
+  north: z.number().min(-90).max(90),
+}).strict().refine(
+  (bounds) => bounds.west < bounds.east && bounds.south < bounds.north,
+  "map pack bounds are invalid",
+);
+
+export const RockdevPortableMapPackCreateRequestSchema = z.object({
+  requestId: UuidSchema,
+  imagerySourceId: NonEmptyIdentifierSchema,
+  bounds: PortablePackBoundsSchema,
+  maximumZoom: z.number().int().min(14).max(19),
+}).strict();
+export type RockdevPortableMapPackCreateRequest = z.infer<
+  typeof RockdevPortableMapPackCreateRequestSchema
+>;
+
+export const RockdevPortableMapPackSchema = z.object({
+  packId: UuidSchema,
+  requestId: UuidSchema,
+  imagerySourceId: NonEmptyIdentifierSchema,
+  sourceVersion: NonEmptyIdentifierSchema,
+  bounds: PortablePackBoundsSchema,
+  maximumZoom: z.number().int().min(14).max(19),
+  state: RockdevPortableMapPackStateSchema,
+  tileCount: z.number().int().nonnegative().max(100_000),
+  byteSize: z.number().int().nonnegative().max(8 * 1_073_741_824),
+  sha256: Sha256Schema.optional(),
+  fileName: z.string().regex(/^rockdev-ortofotos2025-[a-f0-9]{64}\.pmtiles$/u).optional(),
+  failureCode: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/u).optional(),
+  requestedAt: IsoDateTimeSchema,
+  completedAt: IsoDateTimeSchema.optional(),
+  expiresAt: IsoDateTimeSchema.optional(),
+}).strict().superRefine((pack, context) => {
+  if (pack.state === "READY" && (!pack.sha256 || !pack.fileName || !pack.expiresAt)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "ready map packs require a digest, filename, and expiry",
+    });
+  }
+  if (pack.sha256 && pack.fileName && !pack.fileName.includes(pack.sha256)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["fileName"],
+      message: "portable map pack filename must bind its full digest",
+    });
+  }
+}).refine(
+  (pack) => pack.state !== "FAILED" || pack.failureCode !== undefined,
+  { path: ["failureCode"], message: "failed map packs require a failure code" },
+);
+export type RockdevPortableMapPack = z.infer<typeof RockdevPortableMapPackSchema>;
+
 export const RockdevOfflineWorkspaceManifestV1Schema = z
   .object({
     schemaVersion: z.literal(1),
@@ -382,6 +449,27 @@ export const RockdevOfflineWorkspaceManifestV2Schema = z.object({
 }).strict();
 export type RockdevOfflineWorkspaceManifestV2 = z.infer<
   typeof RockdevOfflineWorkspaceManifestV2Schema
+>;
+
+export const RockdevOfflineWorkspaceManifestV3Schema = z.object({
+  schemaVersion: z.literal(3),
+  contract: z.literal(ROCKDEV_OFFLINE_V3_CONTRACT),
+  generatedAt: IsoDateTimeSchema,
+  projectId: NonEmptyIdentifierSchema,
+  projectVersion: z.number().int().nonnegative().safe(),
+  assignments: z.array(RockdevFieldAssignmentV1Schema).max(10_000),
+  mapCatalog: RockdevMapCatalogV2Schema,
+  limits: z.object({
+    maximumPortablePackBytes: z.literal(8_589_934_592),
+    maximumPortablePackTiles: z.literal(100_000),
+    maximumPackZoom: z.literal(19),
+    portablePackRetentionDays: z.literal(7),
+    routingGraphMaximumBytes: z.literal(67_108_864),
+    mobileDataAllowedByDefault: z.literal(false),
+  }).strict(),
+}).strict();
+export type RockdevOfflineWorkspaceManifestV3 = z.infer<
+  typeof RockdevOfflineWorkspaceManifestV3Schema
 >;
 
 export const RockdevOfflineObjectUploadResponseSchema = z

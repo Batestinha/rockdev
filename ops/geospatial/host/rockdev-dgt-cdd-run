@@ -1,0 +1,55 @@
+#!/usr/bin/bash
+set -Eeuo pipefail
+
+if (( EUID != 0 )); then
+  echo "run this host credential launcher through sudo" >&2
+  exit 77
+fi
+
+if (( $# == 0 )); then
+  echo "usage: sudo rockdev-dgt-cdd-run COMMAND [ARGUMENT ...]" >&2
+  exit 64
+fi
+
+operator_user="sidecar"
+operator_group="sidecar"
+helper="/usr/local/libexec/rockdev-dgt-cdd-with-credential"
+credential="/etc/credstore.encrypted/rockdev-dgt-cdd.json"
+
+if [[ ! -x "${helper}" ]]; then
+  echo "the root-managed DGT CDD credential helper is not installed" >&2
+  exit 78
+fi
+if [[ ! -f "${credential}" || -L "${credential}" ]]; then
+  echo "the encrypted DGT CDD credential is not installed" >&2
+  exit 78
+fi
+
+timestamp=$(/usr/bin/date -u +%Y%m%dT%H%M%SZ)
+unit_name="rockdev-dgt-cdd-${timestamp}-$$"
+runtime_name="${unit_name}"
+
+exec /usr/bin/systemd-run \
+  --wait \
+  --pipe \
+  --collect \
+  --expand-environment=no \
+  --unit="${unit_name}" \
+  --uid="${operator_user}" \
+  --gid="${operator_group}" \
+  --working-directory="${PWD}" \
+  --property="LoadCredentialEncrypted=rockdev-dgt-cdd.json" \
+  --property="RuntimeDirectory=${runtime_name}" \
+  --property="RuntimeDirectoryMode=0700" \
+  --property="UMask=0077" \
+  --property="NoNewPrivileges=yes" \
+  --property="PrivateTmp=yes" \
+  --property="PrivateDevices=yes" \
+  --property="ProtectClock=yes" \
+  --property="ProtectControlGroups=yes" \
+  --property="ProtectKernelLogs=yes" \
+  --property="ProtectKernelModules=yes" \
+  --property="ProtectKernelTunables=yes" \
+  --property="RestrictSUIDSGID=yes" \
+  --property="LockPersonality=yes" \
+  "${helper}" "$@"

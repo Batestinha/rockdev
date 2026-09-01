@@ -50,6 +50,37 @@ describe("RockDev map catalog", () => {
     expect(RockdevMapCatalogV1Schema.parse(catalog()).sources).toHaveLength(1);
   });
 
+  it("accepts paired legacy terrain resolution metadata and rejects partial metadata", () => {
+    const terrain = {
+      kind: "RASTER_DEM_PMTILES",
+      sourceId: "regional-dem",
+      sourceVersion: "1",
+      title: "Regional terrain",
+      role: "LIDAR_DEM",
+      coverage,
+      minimumZoom: 8,
+      maximumZoom: 14,
+      defaultPriority: 10,
+      attribution: { text: "DGT", url: "https://example.test/dgt" },
+      rights,
+      archiveUrl: "https://rockdev.example/maps/regional-dem.pmtiles",
+      archiveSha256: "c".repeat(64),
+      archiveByteSize: 2_048,
+      encoding: "terrarium",
+      tileSize: 256,
+      verticalDatum: "CASCAIS_HEIGHT",
+      resolutionClass: "BASE",
+      nativeResolutionMetres: 10,
+    };
+    expect(RockdevMapCatalogV1Schema.parse({
+      ...catalog(), sources: [...catalog().sources, terrain],
+    }).sources).toHaveLength(2);
+    const { nativeResolutionMetres: _omitted, ...partial } = terrain;
+    expect(() => RockdevMapCatalogV1Schema.parse({
+      ...catalog(), sources: [...catalog().sources, partial],
+    })).toThrow(/supplied together/u);
+  });
+
   it("rejects duplicate sources and offline public services", () => {
     const duplicate = catalog();
     duplicate.sources.push({ ...duplicate.sources[0]! });

@@ -1,0 +1,104 @@
+{
+  "schemaVersion": 2,
+  "contract": "topomare.rockdev.geospatial-source-review.v2",
+  "reviewType": "APPEND_ONLY_TERRESTRIAL_BOUNDARY_CORRECTION",
+  "reviewedAt": "2026-08-30T11:50:58.000Z",
+  "reviewerDisposition": "APPROVED_FOR_BOUND_ARRABIDA_RELEASE",
+  "releaseId": "81b5b6d3-a4c1-4814-8c68-9457708ae616",
+  "predecessorReview": {
+    "fileName": "arrabida-source-review-2026-08-29.json",
+    "byteSize": 8178,
+    "sha256": "c432000d9493a926b2fbe238673ab157be94f44c1f1ac2a4d138b3c659acab23",
+    "disposition": "PRESERVED_UNCHANGED_AND_SUPERSEDED_ONLY_FOR_TERRESTRIAL_LAND_GEOMETRY"
+  },
+  "correction": {
+    "reason": "CAOP2025 administrative mainland polygons follow outer harbour works and can legally enclose zero-height marina or coastal water. Intersecting PNA with that administrative polygon alone therefore did not express the intended physical-terrestrial UI and validation boundary.",
+    "unchangedSourcePolicy": "All imagery, LiDAR, regional terrain, OSM, park, acquisition, terrain-support, licensing, credential, and publication decisions remain inherited from the predecessor review.",
+    "physicalLandRule": "Intersect the predecessor ICNF-PNA/CAOP2025 mainland result with positive terrain derived from the receipt-bound DGT 0.5 m DTM on a 5 m maximum-resampled grid.",
+    "thresholdElevationMetres": 0.05,
+    "gridResolutionMetres": 5,
+    "resampling": "MAXIMUM",
+    "minimumLandComponentSquareMetres": 25,
+    "minimumRetainedWaterHoleSquareMetres": 100,
+    "area": {
+      "predecessorSquareKilometres": 123.421381,
+      "correctedSquareKilometres": 123.169201,
+      "removedWaterSquareKilometres": 0.25218,
+      "addedByCoordinateRoundTripSquareMetres": 0.000368
+    }
+  },
+  "sourceBindings": {
+    "dgtCddReceipt": {
+      "fileName": "receipt.json",
+      "byteSize": 201512,
+      "sha256": "3fd5cf55ed90d17e2ea6499115f640ff94c0b4209cc01b3c5b7cb5b3d2bebaab",
+      "contract": "topomare.rockdev.dgt-cdd-acquisition.v1"
+    },
+    "predecessorLand": {
+      "fileName": "arrabida-land.geojson",
+      "byteSize": 183517,
+      "sha256": "ac9895445ce1419e3c501a1f6bd10c2f641e6aa23456c010163aaba88012d887"
+    },
+    "preparedTerrainMaskSource": {
+      "fileName": "arrabida-terrestrial-mask-source-5m.tif",
+      "byteSize": 14881905,
+      "sha256": "368fac7a4d57c347beac98cb5156fc95ac10b43935c9564f32d9053e9168d20a",
+      "horizontalCrs": "EPSG:3763",
+      "pixelSizeMetres": 5,
+      "sourceNoData": -999,
+      "destinationNoData": -999
+    },
+    "derivationScript": {
+      "fileName": "derive-arrabida-terrestrial-aoi.py",
+      "byteSize": 13939,
+      "sha256": "fd18c9581394f1e018ecba117dcf240da6be697ff7a13f1e3d7a4097b245b5dd"
+    },
+    "toolImage": {
+      "reference": "rockdev-geospatial:arrabida-v2-20260830-validator2",
+      "digest": "sha256:190c5e4d97fb1d582b04cedddf50629421c670d67334efd051136496950ffa04"
+    }
+  },
+  "controlPoints": {
+    "retainedLand": [
+      { "longitude": -9.15477618, "latitude": 38.43114454, "preparedElevationMetres": 75.748001 },
+      { "longitude": -8.98639115, "latitude": 38.50256692, "preparedElevationMetres": 57.359001 }
+    ],
+    "excludedWater": [
+      { "longitude": -9.114875793457031, "latitude": 38.43933771010529, "preparedElevationMetres": 0, "context": "Sesimbra marina basin" },
+      { "longitude": -9.094619750976562, "latitude": 38.43906879628628, "preparedElevationMetres": 0, "context": "offshore of Sesimbra beach" }
+    ]
+  },
+  "derivedAois": {
+    "park": {
+      "fileName": "arrabida-icnf-park.geojson",
+      "byteSize": 30593,
+      "sha256": "b9ebfdf0cc5da1b0d201ab39dd7aaa59e9b753b879d72bfe32cb57578066ff82",
+      "status": "UNCHANGED"
+    },
+    "land": {
+      "fileName": "arrabida-land.geojson",
+      "byteSize": 377445,
+      "sha256": "40e16eac6d791519e12c57d40f01346d16dda77be2d431e8734704a95bb7fc92",
+      "status": "CORRECTED_PHYSICAL_TERRESTRIAL_MASK"
+    },
+    "acquisition": {
+      "fileName": "arrabida-acquisition-250m.geojson",
+      "byteSize": 146005,
+      "sha256": "a0777b46377035b6a219b0bd78cd00d8f884bfa730a329b70ef39cae0fe3b78b",
+      "status": "UNCHANGED_CONSERVATIVE_RECEIPT_BOUND_ACQUISITION_EXTENT"
+    },
+    "terrainSupport": {
+      "fileName": "arrabida-terrain-support-z14.geojson",
+      "byteSize": 498,
+      "sha256": "2f9145c7b39a3c7c01b14c54137fcabe8df48ab209cf65bcbaf5ab41bda04ad4",
+      "status": "UNCHANGED"
+    }
+  },
+  "releasePolicy": {
+    "rebuildRequired": ["LIDAR_SLOPE", "LIDAR_CONTOURS", "PHYSICAL_TRAILS", "ROUTING_GRAPH", "PRIVATE_DETECTOR_COG"],
+    "byteIdenticalReuseAllowed": ["ORTOFOTOS_2025_IMAGERY", "REGIONAL_DEM", "DETAIL_DEM"],
+    "publishCatalogLast": true,
+    "productionSourceMounts": false,
+    "credentialsInEvidenceOrArtifacts": false
+  }
+}

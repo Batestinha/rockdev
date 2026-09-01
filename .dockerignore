@@ -7,6 +7,8 @@
 **/coverage
 **/.cache
 **/*.log
+**/__pycache__
+**/*.pyc
 tmp
 storage
 ops/development/secrets

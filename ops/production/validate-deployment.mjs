@@ -6,12 +6,20 @@ import { lstat, open, realpath, readFile } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES } from
+  "../../scripts/release-build-contract.mjs";
 
 export const schemaVersion = "topomare.deployment-validation.v1";
+export function protectedFileMaximumBytes(name) {
+  return name === "geospatial_deployment_manifest"
+    ? MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES
+    : 64 * 1024;
+}
 const productionDirectory = fileURLToPath(new URL(".", import.meta.url));
 const composePath = resolve(productionDirectory, "compose.yaml");
 const steadyServices = [
-  "database", "api", "web", "map-acquisition", "media-gateway", "media-retention-worker",
+  "database", "api", "web", "map-acquisition", "map-pack-worker",
+  "terrain-detector-worker", "media-gateway", "media-retention-worker",
   "mergin-database", "mergin-redis", "mergin-server", "mergin-web", "mergin-celery-worker",
   "mergin-celery-beat", "mergin-intake-worker", "mergin-attachment-worker",
   "mergin-offline-publisher",
@@ -21,14 +29,16 @@ const steadyServices = [
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
-  "media-data-init", "map-data-init", "drawpile-data-init", "bootstrap-roles", "migrate", "provision-mergin",
+  "media-data-init", "map-data-init", "map-pack-data-init", "detector-data-init", "drawpile-data-init",
+  "bootstrap-roles", "migrate", "provision-mergin",
   "map-acquisition-bootstrap", "release-readiness",
 ];
 const writableRootServices = new Set(["database", "mergin-database", "mergin-redis"]);
 const privilegedInitializer = "mergin-data-init";
 const imageKeys = [
   "ROCKDEV_POSTGRES_IMAGE", "ROCKDEV_API_IMAGE", "ROCKDEV_WEB_IMAGE",
-  "ROCKDEV_MAP_ACQUISITION_IMAGE",
+  "ROCKDEV_MAP_ACQUISITION_IMAGE", "ROCKDEV_MAP_PACK_WORKER_IMAGE",
+  "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE",
   "ROCKDEV_RECORDING_PROVIDER_IMAGE",
   "ROCKDEV_MEDIA_GATEWAY_IMAGE", "ROCKDEV_MEDIA_RETENTION_IMAGE",
   "ROCKDEV_MERGIN_SERVER_IMAGE", "ROCKDEV_MERGIN_WEB_IMAGE", "ROCKDEV_MERGIN_POSTGRES_IMAGE",
@@ -59,11 +69,13 @@ const distinctSecretGroups = [
     "rockdb_source_token", "media_capability_hmac", "drawpile_command_token",
     "recording_provider_token", "recording_capability_hmac", "detector_import_token"],
   ["api_database_password", "operator_database_password", "retention_database_password",
+    "map_pack_database_password",
     "mergin_database_password", "attachment_database_password", "drawpile_database_password",
     "drawpile_export_database_password", "recording_provider_database_password",
     "mergin_server_database_password"],
   ["api_database_url", "owner_database_url", "retention_database_url",
-    "mergin_worker_database_url", "attachment_database_url", "drawpile_worker_database_url",
+    "map_pack_worker_database_url", "mergin_worker_database_url", "attachment_database_url",
+    "drawpile_worker_database_url",
     "drawpile_export_worker_database_url", "recording_provider_database_url"],
   ["drawpile_signing_key", "drawpile_export_signing_key"],
   ["drawpile_agent_account_password", "drawpile_agent_operator_root",
@@ -304,6 +316,51 @@ export function validateRenderedCompose(
       secret.target === "geospatial-deployment-manifest"),
     "offline_map_initializer_invalid",
   );
+  const mapPackWorker = model.services["map-pack-worker"];
+  invariant(
+    mapPackWorker.image === requireEnvironment(environment, "ROCKDEV_MAP_PACK_WORKER_IMAGE") &&
+    JSON.stringify(serviceNetworks(mapPackWorker)) === JSON.stringify(["backend"]) &&
+    mapPackWorker.environment?.ROCKDEV_MAP_PACK_DATABASE_URL_FILE ===
+      "/run/secrets/database-url" &&
+    mapPackWorker.environment?.ROCKDEV_MAP_PACK_MASTER_ARCHIVE ===
+      "/map-data/arrabida-ortofotos-2025-v1.pmtiles" &&
+    (mapPackWorker.volumes ?? []).some((mount) => mount.source === "map-data" &&
+      mount.target === "/map-data" && mount.read_only === true) &&
+    (mapPackWorker.volumes ?? []).some((mount) => mount.source === "map-pack-data" &&
+      mount.target === "/var/lib/rockdev-map-packs" && mount.read_only !== true) &&
+    (mapPackWorker.secrets ?? []).some((secret) =>
+      secret.source === "map_pack_worker_database_url" && secret.target === "database-url"),
+    "map_pack_worker_boundary_invalid",
+  );
+  const detectorWorker = model.services["terrain-detector-worker"];
+  invariant(
+    detectorWorker.image ===
+      requireEnvironment(environment, "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE") &&
+    JSON.stringify(serviceNetworks(detectorWorker)) === JSON.stringify(["backend"]) &&
+    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_API_ORIGIN === "http://api:3300" &&
+    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_BUILD_SCRIPT ===
+      "/workspace/scripts/build-terrain-detector-run.ts" &&
+    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_PYTHON_EXECUTABLE ===
+      "/opt/geospatial/bin/python" &&
+    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT ===
+      "/workspace/scripts/generate-terrain-candidates.py" &&
+    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_IMPORT_TOKEN_FILE ===
+      "/run/secrets/detector-import-token" &&
+    (detectorWorker.volumes ?? []).some((mount) => mount.source === "detector-data" &&
+      mount.target === "/var/lib/rockdev-detector" && mount.read_only !== true) &&
+    (detectorWorker.secrets ?? []).some((secret) =>
+      secret.source === "detector_import_token" && secret.target === "detector-import-token"),
+    "terrain_detector_worker_boundary_invalid",
+  );
+  const detectorInitializer = model.services["detector-data-init"];
+  invariant(
+    detectorInitializer.network_mode === "none" &&
+    detectorInitializer.user === "0:0" &&
+    JSON.stringify(detectorInitializer.cap_drop) === JSON.stringify(["ALL"]) &&
+    JSON.stringify(detectorInitializer.cap_add) ===
+      JSON.stringify(["CHOWN", "FOWNER", "DAC_OVERRIDE"]),
+    "terrain_detector_initializer_boundary_invalid",
+  );
   const mapAcquisition = model.services["map-acquisition"];
   const mapAcquisitionBootstrap = model.services["map-acquisition-bootstrap"];
   invariant(
@@ -327,6 +384,9 @@ export function validateRenderedCompose(
   invariant((model.services.web.volumes ?? []).some((mount) =>
     mount.source === "map-data" && mount.target === "/usr/share/nginx/html/maps" &&
     mount.read_only === true), "offline_map_web_mount_invalid");
+  invariant((model.services.web.volumes ?? []).some((mount) =>
+    mount.source === "map-pack-data" && mount.target === "/var/lib/rockdev-map-packs" &&
+    mount.read_only === true), "portable_map_web_mount_invalid");
   invariant(model.services["mergin-web"].depends_on?.api?.condition === "service_healthy",
     "mergin_browser_session_proxy_dependency_missing");
   const drawpileCommand = model.services["drawpile-server"].command ?? [];
@@ -343,10 +403,19 @@ export function validateRenderedCompose(
   invariant(Object.keys(model.networks ?? {}).length === 14, "network_count_invalid");
   for (const volume of ["database-data", "media-data", "mergin-database-data", "mergin-redis-data",
     "mergin-projects", "drawpile-data", "drawpile-agent-data", "drawpile-export-artifacts",
-    "map-data"]) {
+    "map-data", "map-pack-data", "detector-data"]) {
     invariant(model.volumes?.[volume] !== undefined, `durable_volume_missing:${volume}`);
   }
-  invariant(Object.keys(model.volumes ?? {}).length === 9, "volume_count_invalid");
+  invariant(Object.keys(model.volumes ?? {}).length === 11, "volume_count_invalid");
+  for (const [volume, expectedName] of [
+    ["map-data", "topomare-rockdev-map-data"],
+    ["map-pack-data", "topomare-rockdev-map-pack-data"],
+    ["detector-data", "topomare-rockdev-detector-data"],
+  ]) {
+    invariant(model.volumes?.[volume]?.external === true &&
+      model.volumes?.[volume]?.name === expectedName,
+    `external_volume_invalid:${volume}`);
+  }
   const secretNames = [];
   const secretFiles = [];
   const secretRoot = requireEnvironment(environment, "ROCKDEV_PRODUCTION_SECRET_ROOT");
@@ -403,7 +472,9 @@ function parseJsonSecret(secretFiles, name) {
 
 const hostedMapSourceKinds = new Set([
   "VECTOR_PMTILES",
+  "VECTOR_TRAILS_PMTILES",
   "RASTER_PMTILES",
+  "COMPOSITE_IMAGERY",
   "RASTER_DEM_PMTILES",
 ]);
 
@@ -413,6 +484,14 @@ export function validateGeospatialDeploymentManifest(geospatial) {
   const hostedSources = Array.isArray(sources)
     ? sources.filter((source) => hostedMapSourceKinds.has(source?.kind))
     : [];
+  const archiveBindings = [...hostedSources];
+  if (geospatial?.catalog?.contract === "topomare.rockdev.map-catalog.v2" &&
+      geospatial.catalog.trailRoutingGraph) {
+    archiveBindings.push({
+      sourceId: "arrabida-trail-routing",
+      ...geospatial.catalog.trailRoutingGraph,
+    });
+  }
   const artifactsBySource = Array.isArray(artifacts)
     ? new Map(artifacts.map((artifact) => [artifact?.sourceId, artifact]))
     : new Map();
@@ -420,11 +499,14 @@ export function validateGeospatialDeploymentManifest(geospatial) {
     geospatial?.schemaVersion === 1 &&
     geospatial.contract === "topomare.rockdev.geospatial-deployment.v1" &&
     geospatial.publicMapOrigin === "https://rockdev.topomare.de" &&
-    geospatial.catalog?.contract === "topomare.rockdev.map-catalog.v1" &&
+    ["topomare.rockdev.map-catalog.v1", "topomare.rockdev.map-catalog.v2"]
+      .includes(geospatial.catalog?.contract) &&
     Array.isArray(sources) && sources.length >= 5 && hostedSources.length >= 4 &&
-    Array.isArray(artifacts) && artifacts.length === hostedSources.length &&
+    (geospatial.catalog.contract !== "topomare.rockdev.map-catalog.v2" ||
+      (sources.length === 7 && hostedSources.length === 7 && archiveBindings.length === 8)) &&
+    Array.isArray(artifacts) && artifacts.length === archiveBindings.length &&
     artifactsBySource.size === artifacts.length &&
-    hostedSources.every((source) => {
+    archiveBindings.every((source) => {
       const artifact = artifactsBySource.get(source.sourceId);
       return artifact !== undefined && artifact.sha256 === source.archiveSha256 &&
         artifact.byteSize === source.archiveByteSize &&
@@ -491,7 +573,8 @@ export async function validateHostSecretFiles(model, environment) {
       handle = await open(secret.file, constants.O_RDONLY | constants.O_NOFOLLOW);
       const metadata = await handle.stat();
       invariant(metadata.isFile() && metadata.uid === ownership.uid && metadata.gid === ownership.gid &&
-        (metadata.mode & 0o7777) === 0o600 && metadata.size > 0 && metadata.size <= 64 * 1024,
+        (metadata.mode & 0o7777) === 0o600 && metadata.size > 0 &&
+        metadata.size <= protectedFileMaximumBytes(name),
       `secret_file_metadata_invalid:${name}`);
       secretFiles.set(name, await handle.readFile());
     } catch (error) {

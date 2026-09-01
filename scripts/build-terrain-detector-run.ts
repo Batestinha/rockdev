@@ -16,6 +16,7 @@ import {
   type RockdevDetectorRunImportV1,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
+import { GeospatialSourceEvidenceKindSchema } from "./lib/geospatial-source-evidence.js";
 
 const INPUT_SIZE = 16;
 const CHANNEL_SIZE = INPUT_SIZE * INPUT_SIZE;
@@ -45,16 +46,27 @@ const SourceManifestSchema = z.object({
   mapCatalogVersion: NonEmptyIdentifierSchema,
   observedAt: IsoDateTimeSchema,
   inputs: z.array(z.object({
-    kind: z.enum(["AOI", "LIDAR", "LIDAR_DTM", "SATELLITE"]),
+    kind: z.enum(["AOI", "LIDAR", "LIDAR_DTM", "BASE_DTM", "SATELLITE", "IMAGERY", "OSM_PBF"]),
     fileName: z.string().trim().min(1).max(255),
     sha256: z.string().regex(/^[a-f0-9]{64}$/u),
     byteSize: z.number().int().positive().max(64 * 1_073_741_824),
-  }).strict()).min(2).max(2_002),
-  artifacts: z.array(z.object({
-    fileName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.pmtiles$/u),
+  }).strict()).min(2).max(5_000),
+  evidence: z.array(z.object({
+    kind: GeospatialSourceEvidenceKindSchema,
+    fileName: z.string().trim().min(1).max(255),
     sha256: z.string().regex(/^[a-f0-9]{64}$/u),
-    byteSize: z.number().int().positive().max(8 * 1_073_741_824),
-  }).strict()).min(3).max(4),
+    byteSize: z.number().int().positive().max(64 * 1_073_741_824),
+  }).strict()).min(1).max(64).optional(),
+  artifacts: z.array(z.object({
+    fileName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf)$/u),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+    byteSize: z.number().int().positive().max(64 * 1_073_741_824),
+  }).strict()).min(3).max(16),
+  privateArtifacts: z.array(z.object({
+    fileName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:tif|tiff)$/u),
+    sha256: z.string().regex(/^[a-f0-9]{64}$/u),
+    byteSize: z.number().int().positive().max(64 * 1_073_741_824),
+  }).strict()).max(8).optional(),
 }).strict().superRefine((source, context) => {
   if (!source.inputs.some((input) => input.kind === "AOI")) {
     context.addIssue({
