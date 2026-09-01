@@ -9,7 +9,7 @@ const run = {
   succeeded: true,
 };
 const evidence: RockdevDetectorRolloutEvidence = {
-  sourceReleaseId: "d6337dbd-f0a2-5439-9320-1f4933ecee97",
+  sourceReleaseId: "81b5b6d3-a4c1-4814-8c68-9457708ae616",
   sourceRegistered: true,
   sourceArtifactsExact: true,
   sourceApproved: true,

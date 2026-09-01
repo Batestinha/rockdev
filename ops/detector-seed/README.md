@@ -13,11 +13,13 @@ second local copy. Run only one preparation or seed operation at a time.
 
 ```sh
 install -d -m 0700 /absolute/protected/detector-source-context
+install -m 0600 "$PWD/ops/detector-seed/arrabida-bootstrap-v3.job.json" \
+  /absolute/protected/arrabida-bootstrap-v3.job.json
 npm run prepare:detector-source-seed -- \
   --source-manifest /absolute/protected/arrabida-source-manifest.json \
   --lidar-cog /absolute/protected/arrabida-lidar-analysis-v2.cog.tif \
   --land-aoi /absolute/protected/arrabida-land.geojson \
-  --bootstrap-job "$PWD/ops/detector-seed/arrabida-bootstrap-v3.job.json" \
+  --bootstrap-job /absolute/protected/arrabida-bootstrap-v3.job.json \
   --output /absolute/protected/detector-source-context
 docker buildx build --pull --provenance=true --sbom=true \
   --build-context detector_source_seed=/absolute/protected/detector-source-context \
@@ -29,7 +31,7 @@ docker buildx build --pull --provenance=true --sbom=true \
 Record the registry-resolved digest as `ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE`. The context preparer
 accepts only this reviewed release:
 
-- source release `d6337dbd-f0a2-5439-9320-1f4933ecee97`;
+- source release `81b5b6d3-a4c1-4814-8c68-9457708ae616`;
 - source manifest SHA-256 `56ad6f122b1488a603b42ac0c605f8b62a5cfa2405b481700b3bea982f68a051`;
 - LiDAR COG size `4613384025` and SHA-256
   `c3e4b31d2af3c37063aac7a804860d2faf3628df34eb970d2e59aeefe94a8866`;
@@ -66,7 +68,7 @@ python scripts/train-terrain-detector.py \
   --tree-sha256 REVIEWED_64_HEX_TREE_DIGEST \
   --trainer-image-digest sha256:REVIEWED_64_HEX_IMAGE_DIGEST \
   --trained-at 2030-01-01T12:00:00.000Z \
-  --source-release-id d6337dbd-f0a2-5439-9320-1f4933ecee97
+  --source-release-id 81b5b6d3-a4c1-4814-8c68-9457708ae616
 docker buildx build --pull --provenance=true --sbom=true \
   --build-context detector_model_seed=/absolute/protected/model-context \
   --build-arg ROCKDEV_NODE_IMAGE=node@sha256:REVIEWED \

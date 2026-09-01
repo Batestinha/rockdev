@@ -51,7 +51,7 @@ describe("owned terrain-detector queue", () => {
       writeFile(join(root, "inputs", "analysis.cog.tif"), "not-the-reviewed-cog"),
       writeFile(join(root, "inputs", "land.geojson"), aoi),
       writeFile(join(root, "inputs", "source.json"), JSON.stringify({
-        sourceReleaseId: "d6337dbd-f0a2-5439-9320-1f4933ecee97",
+        sourceReleaseId: "81b5b6d3-a4c1-4814-8c68-9457708ae616",
         regionId: "arrabida",
         provider: "DGT",
         dataset: "reviewed-arrabida-lidar",
@@ -103,7 +103,7 @@ describe("terrain-detector v3 bootstrap", () => {
     schemaVersion: 3,
     contract: "topomare.rockdev.terrain-detector-job.v3",
     jobId: "73f88b01-b92c-5123-bc58-66e4a370688c",
-    sourceReleaseId: "d6337dbd-f0a2-5439-9320-1f4933ecee97",
+    sourceReleaseId: "81b5b6d3-a4c1-4814-8c68-9457708ae616",
     sourceFile: "arrabida-source-manifest.json",
     analysisCogFile: "arrabida-lidar-analysis-v2.cog.tif",
     aoiFile: "arrabida-land.geojson",

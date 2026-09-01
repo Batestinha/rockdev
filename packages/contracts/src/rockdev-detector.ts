@@ -23,7 +23,7 @@ export const ROCKDEV_DETECTOR_TRAINING_RECEIPT_CONTRACT =
   "topomare.rockdev.detector-training-receipt.v1" as const;
 
 export const ROCKDEV_ARRABIDA_DETECTOR_SOURCE = Object.freeze({
-  sourceReleaseId: "d6337dbd-f0a2-5439-9320-1f4933ecee97",
+  sourceReleaseId: "81b5b6d3-a4c1-4814-8c68-9457708ae616",
   sourceManifest: {
     fileName: "arrabida-source-manifest.json",
     sha256: "56ad6f122b1488a603b42ac0c605f8b62a5cfa2405b481700b3bea982f68a051",
