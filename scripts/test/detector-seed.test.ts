@@ -33,6 +33,17 @@ async function makeOutput(root: string, name: string): Promise<string> {
 }
 
 describe("immutable detector artifact seeder", () => {
+  it("makes protected seed inputs readable by the non-root runtime user", async () => {
+    const containerfile = await readFile(
+      resolve("ops/detector-seed/Containerfile.source"),
+      "utf8",
+    );
+    expect(containerfile).toContain(
+      "COPY --chown=10001:10001 --from=detector_source_seed / /seed/",
+    );
+    expect(containerfile).toContain("USER 10001:10001");
+  });
+
   it("publishes bounded artifacts idempotently and refuses a conflicting destination", async () => {
     const root = await mkdtemp(join(tmpdir(), "rockdev-detector-seed-"));
     try {
