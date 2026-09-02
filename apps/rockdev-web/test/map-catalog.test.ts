@@ -7,9 +7,11 @@ import { describe, expect, it } from "vitest";
 import { ROCKDEV_MAP_CATALOG_CONTRACT } from "@topomare/rockdev-contracts";
 import {
   compositeOnlineZoomRange,
+  imageryAvailabilityNotice,
   mapLibreRasterSource,
   mapSourceCoversPoint,
   mapStyleSources,
+  retainOrSelectBaseSource,
   selectDefaultBaseSource,
 } from "../src/map-catalog-api.js";
 
@@ -78,11 +80,30 @@ describe("provider-neutral map catalog selection", () => {
     expect(selectDefaultBaseSource(fixture, false)?.sourceId).toBe("vector");
   });
 
-  it("falls back to vector outside satellite coverage", () => {
+  it("uses vector for an initial online load outside satellite coverage", () => {
     expect(selectDefaultBaseSource(catalog(), true, [-7, 40])?.sourceId).toBe("vector");
   });
 
-  it("uses hosted composite PMTiles coverage online and retains vector underneath", () => {
+  it("retains an explicit imagery choice across connectivity and viewport changes", () => {
+    const fixture = catalog();
+    expect(retainOrSelectBaseSource(fixture, "satellite", true)).toBe("satellite");
+    expect(retainOrSelectBaseSource(fixture, "satellite", false)).toBe("satellite");
+    expect(imageryAvailabilityNotice(fixture.sources[1], {
+      west: -7.1, south: 39.9, east: -6.9, north: 40.1, zoom: 12,
+    })).toBe("Ortofotos are unavailable at this position. Vector remains off.");
+    expect(imageryAvailabilityNotice(fixture.sources[1], {
+      west: -9.1, south: 38.4, east: -8.9, north: 38.6, zoom: 7.9,
+    })).toBe("Ortofotos are available from zoom 8. Vector remains off.");
+    expect(imageryAvailabilityNotice(fixture.sources[1], {
+      west: -9.1, south: 38.4, east: -8.9, north: 38.6, zoom: 11,
+    }, 14)).toBe("Ortofotos are available from zoom 14. Vector remains off.");
+    expect(imageryAvailabilityNotice(fixture.sources[1], {
+      west: -9.1, south: 38.4, east: -8.9, north: 38.6, zoom: 15,
+    }, 14, { west: -9.2, south: 38.3, east: -9.15, north: 38.7 }))
+      .toBe("Ortofotos are unavailable at this position. Vector remains off.");
+  });
+
+  it("uses hosted composite PMTiles coverage without adding Vector underneath", () => {
     const vector = catalog().sources[0]!;
     if (vector.kind !== "VECTOR_PMTILES") throw new Error("expected vector fixture");
     const fixture: RockdevMapCatalogV2 = {
@@ -98,7 +119,7 @@ describe("provider-neutral map catalog selection", () => {
         title: "Ortofotos 2025",
         role: "IMAGERY_BASEMAP",
         coverage,
-        minimumZoom: 14,
+        minimumZoom: 8,
         maximumZoom: 19,
         defaultPriority: 100,
         attribution: { text: "DGT", url: "https://example.test/dgt" },
@@ -154,15 +175,17 @@ describe("provider-neutral map catalog selection", () => {
     expect(selectDefaultBaseSource(fixture, false, [-8.98, 38.5])?.sourceId).toBe("vector");
     const imagery = fixture.sources[1]!;
     if (imagery.kind !== "COMPOSITE_IMAGERY") throw new Error("expected imagery fixture");
-    expect(compositeOnlineZoomRange(imagery)).toEqual({ minimumZoom: 14, maximumZoom: 19 });
+    expect(compositeOnlineZoomRange(imagery)).toEqual({ minimumZoom: 8, maximumZoom: 19 });
     expect(mapStyleSources(fixture, imagery.sourceId, [], false).map((source) => source.sourceId))
-      .toEqual(["vector", "ortofotos-2025"]);
+      .toEqual(["ortofotos-2025"]);
+    expect(mapStyleSources(fixture, imagery.sourceId, [], false)
+      .map((source) => source.attribution.text)).toEqual(["DGT"]);
     const styleSource = mapLibreRasterSource(imagery);
     expect(styleSource).toEqual({
       type: "raster",
       url: "pmtiles://https://example.test/ortofotos.pmtiles",
       tileSize: 256,
-      minzoom: 14,
+      minzoom: 8,
       maxzoom: 19,
     });
     expect(JSON.stringify(styleSource)).not.toContain("GetMap");

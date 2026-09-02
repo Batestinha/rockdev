@@ -50,11 +50,16 @@ MapLibre is the single location UI. The API exposes a provider-neutral, versione
 sources carry coverage, attribution, reviewed rights, immutable release identity, and offline/
 analysis policy. Normal connected and offline-capable imagery rendering uses the range-served,
 hosted PMTiles archive derived from Rockdev's reviewed 25 cm Arrábida master; nested DGT WMS
-metadata remains provenance rather than a browser tile path. Portugal vector PMTiles renders below
-imagery and remains the universal fallback outside imagery coverage. Historical OrtoSat2023 remains
-readable only through catalog-v1 normalization. The browser is a map-first workspace: interaction
-modes alter the existing MapLibre container and cursor only, preserving its camera and terrain
-state. A compact command bar, 360 px desktop tool rail, 720 px details drawer, responsive map-first
+metadata remains provenance rather than a browser tile path. Portugal Vector and Ortofotos are
+separate, mutually exclusive basemap stacks. A user's valid selection remains stable across camera
+and connectivity changes; Ortofotos below their minimum zoom or outside Arrábida expose only the
+neutral map background and an availability notice. Historical OrtoSat2023 remains readable only
+through catalog-v1 normalization. Both basemap stacks and independent overlays stay resident;
+selection changes hide every base layer before exposing the chosen namespace. The MapLibre instance
+is reconstructed only for a new catalog version, preserving camera, markers, candidates, and tools
+across ordinary toggles. The browser is a map-first workspace: interaction modes alter the existing
+MapLibre container and cursor only, preserving its camera and terrain state. A compact command bar,
+360 px desktop tool rail, 720 px details drawer, responsive map-first
 stack, and continuous map-edge attribution keep controls from displacing or covering the canvas.
 Authenticated CC-BY 4.0 DGT CDD LiDAR inputs feed regional/detail Terrarium DEMs, slope, and 2 m
 contours. A pinned OSM snapshot feeds physical trail ways and an offline routing graph without

@@ -257,7 +257,7 @@ export const RockdevMapCatalogV1Schema = z.object({
     context.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["sources"],
-      message: "the map catalog requires a vector fallback basemap",
+      message: "the map catalog requires a selectable vector basemap",
     });
   }
 });
@@ -454,7 +454,7 @@ export const RockdevMapCatalogV2Schema = z.object({
     context.addIssue({
       code: z.ZodIssueCode.custom,
       path: ["sources"],
-      message: "the map catalog requires a vector fallback basemap",
+      message: "the map catalog requires a selectable vector basemap",
     });
   }
   if (!catalog.sources.some((source) =>

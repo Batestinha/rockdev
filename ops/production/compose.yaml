@@ -215,8 +215,10 @@ services:
       - /var/cache/nginx:rw,noexec,nosuid,nodev,size=16m,uid=101,gid=101,mode=0750
       - /var/run:rw,noexec,nosuid,nodev,size=1m,uid=101,gid=101,mode=0750
     networks: [map-acquisition]
+    environment:
+      ROCKDEV_MAP_IMAGERY_FILE_NAME: ${ROCKDEV_MAP_IMAGERY_FILE_NAME:?set manifest-derived imagery filename}
     healthcheck:
-      test: [CMD-SHELL, "for f in portugal.pmtiles arrabida-ortofotos-2025-v1.pmtiles arrabida-trails-v1.pmtiles arrabida-trail-routing-v1.pbf arrabida-base-dem-v1.pmtiles arrabida-lidar-dem-v2.pmtiles arrabida-lidar-slope-v2.pmtiles arrabida-lidar-contours-v2.pmtiles; do test -r /usr/share/nginx/html/$$f || exit 1; done; nginx -t"]
+      test: [CMD-SHELL, "for f in portugal.pmtiles $$ROCKDEV_MAP_IMAGERY_FILE_NAME arrabida-trails-v1.pmtiles arrabida-trail-routing-v1.pbf arrabida-base-dem-v1.pmtiles arrabida-lidar-dem-v2.pmtiles arrabida-lidar-slope-v2.pmtiles arrabida-lidar-contours-v2.pmtiles; do test -r /usr/share/nginx/html/$$f || exit 1; done; nginx -t"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -234,8 +236,10 @@ services:
     ports:
       - "127.0.0.1:${ROCKDEV_WEB_LOOPBACK_PORT:?set Rockdev web loopback port}:8080"
     networks: [ingress]
+    environment:
+      ROCKDEV_MAP_IMAGERY_FILE_NAME: ${ROCKDEV_MAP_IMAGERY_FILE_NAME:?set manifest-derived imagery filename}
     healthcheck:
-      test: [CMD-SHELL, "for f in portugal.pmtiles arrabida-ortofotos-2025-v1.pmtiles arrabida-trails-v1.pmtiles arrabida-trail-routing-v1.pbf arrabida-base-dem-v1.pmtiles arrabida-lidar-dem-v2.pmtiles arrabida-lidar-slope-v2.pmtiles arrabida-lidar-contours-v2.pmtiles; do test -r /usr/share/nginx/html/$$f || exit 1; done; nginx -t"]
+      test: [CMD-SHELL, "for f in portugal.pmtiles $$ROCKDEV_MAP_IMAGERY_FILE_NAME arrabida-trails-v1.pmtiles arrabida-trail-routing-v1.pbf arrabida-base-dem-v1.pmtiles arrabida-lidar-dem-v2.pmtiles arrabida-lidar-slope-v2.pmtiles arrabida-lidar-contours-v2.pmtiles; do test -r /usr/share/nginx/html/$$f || exit 1; done; nginx -t"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -244,6 +248,7 @@ services:
     image: ${ROCKDEV_OPERATOR_IMAGE:?set a digest-pinned operator image}
     pull_policy: always
     profiles: [operator]
+    mem_limit: 256m
     user: "0:0"
     command:
       - scripts/publish-geospatial-map-data.ts
@@ -272,7 +277,10 @@ services:
     environment:
       ROCKDEV_MAP_PACK_DATABASE_URL_FILE: /run/secrets/database-url
       ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE: /opt/geospatial/bin/pmtiles
-      ROCKDEV_MAP_PACK_MASTER_ARCHIVE: /map-data/arrabida-ortofotos-2025-v1.pmtiles
+      ROCKDEV_MAP_PACK_MASTER_ARCHIVE: /map-data/${ROCKDEV_MAP_IMAGERY_FILE_NAME:?set manifest-derived imagery filename}
+      ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID: ${ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID:?set expected imagery source ID}
+      ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION: ${ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION:?set expected imagery source version}
+      ROCKDEV_MAP_PACK_MINIMUM_ZOOM: ${ROCKDEV_MAP_PACK_MINIMUM_ZOOM:?set imagery minimum zoom}
       ROCKDEV_MAP_PACK_DATA_ROOT: /var/lib/rockdev-map-packs
       ROCKDEV_MAP_PACK_POLL_MILLISECONDS: "5000"
     secrets:

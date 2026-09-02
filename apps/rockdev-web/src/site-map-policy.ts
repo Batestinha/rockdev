@@ -1,11 +1,76 @@
+import type { RockdevMapCatalog, RockdevMapSource } from "@topomare/rockdev-contracts";
+
 export function siteMapContainerClassName(picking: boolean): string {
   return `maplibregl-map site-map${picking ? " site-map--picking" : ""}`;
 }
 
-export function siteMapStyleIdentity(
-  catalogVersion: string | undefined,
+export type MapLayerVisibility = "visible" | "none";
+
+export function baseLayerPrefix(sourceId: string): string {
+  return `rockdev-base:${sourceId}:`;
+}
+
+export function overlayLayerPrefix(sourceId: string): string {
+  return `rockdev-overlay:${sourceId}:`;
+}
+
+export function baseLayerIds(source: RockdevMapSource): string[] {
+  const prefix = baseLayerPrefix(source.sourceId);
+  if (source.kind !== "VECTOR_PMTILES") {
+    return source.role === "SATELLITE_BASEMAP" || source.role === "IMAGERY_BASEMAP"
+      ? [`${prefix}raster`, `${prefix}coverage-mask`]
+      : [`${prefix}raster`];
+  }
+  if (source.sourceLayer) return [`${prefix}generic`];
+  return source.vectorSchema === "PROTOMAPS"
+    ? ["earth", "landcover", "landuse", "water", "buildings", "boundaries", "roads"]
+      .map((name) => `${prefix}${name}`)
+    : ["landcover", "landuse", "park", "water", "waterway", "buildings", "boundaries", "roads"]
+      .map((name) => `${prefix}${name}`);
+}
+
+export function overlayLayerIds(source: RockdevMapSource): string[] {
+  const prefix = overlayLayerPrefix(source.sourceId);
+  if (source.role === "LIDAR_SLOPE") return [`${prefix}slope`];
+  if (source.role === "LIDAR_CONTOURS") return [`${prefix}contours`];
+  if (source.role === "TRAIL_OVERLAY") {
+    return [`${prefix}casing`, `${prefix}trails`, `${prefix}labels`];
+  }
+  return [];
+}
+
+export function mapSelectionVisibilityOperations(
+  catalog: RockdevMapCatalog,
   baseSourceId: string | undefined,
   overlaySourceIds: readonly string[],
+): Array<{ layerId: string; visibility: MapLayerVisibility }> {
+  const operations: Array<{ layerId: string; visibility: MapLayerVisibility }> = [];
+  const selectedOverlays = new Set(overlaySourceIds);
+  for (const source of catalog.sources) {
+    if (source.role !== "VECTOR_BASEMAP" &&
+        source.role !== "SATELLITE_BASEMAP" && source.role !== "IMAGERY_BASEMAP") continue;
+    for (const layerId of baseLayerIds(source)) operations.push({ layerId, visibility: "none" });
+  }
+  const selected = catalog.sources.find((source) => source.sourceId === baseSourceId);
+  if (selected && (selected.role === "VECTOR_BASEMAP" ||
+      selected.role === "SATELLITE_BASEMAP" || selected.role === "IMAGERY_BASEMAP")) {
+    for (const layerId of baseLayerIds(selected)) operations.push({ layerId, visibility: "visible" });
+  }
+  for (const source of catalog.sources) {
+    if (source.role !== "LIDAR_SLOPE" && source.role !== "LIDAR_CONTOURS" &&
+        source.role !== "TRAIL_OVERLAY") continue;
+    for (const layerId of overlayLayerIds(source)) {
+      operations.push({
+        layerId,
+        visibility: selectedOverlays.has(source.sourceId) ? "visible" : "none",
+      });
+    }
+  }
+  return operations;
+}
+
+export function siteMapStyleIdentity(
+  catalogVersion: string | undefined,
 ): string {
-  return [catalogVersion ?? "", baseSourceId ?? "", ...overlaySourceIds].join("\0");
+  return catalogVersion ?? "";
 }

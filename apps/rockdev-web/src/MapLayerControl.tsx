@@ -56,7 +56,8 @@ export function MapLayerControl({
           value={baseSourceId ?? null}
           options={bases.map((source) => ({
             value: source.sourceId,
-            label: `${source.role === "VECTOR_BASEMAP" ? "Vector" : "Imagery"} · ${source.title}`,
+            label: `${source.role === "VECTOR_BASEMAP" ? "Vector" :
+              source.sourceId === "arrabida-ortofotos-2025" ? "Ortofotos" : "Imagery"} · ${source.title}`,
           }))}
           onChange={onBaseSourceChange}
         />

@@ -24,6 +24,7 @@ export const ProductionReadinessSnapshotSchema = z.object({
   forbidden_authority_schema_present: z.literal(false),
   mergin_source_reconciliation_backlog: z.number().int().nonnegative(),
   drawpile_export_publication_backlog: z.number().int().nonnegative(),
+  map_pack_queued_or_building: z.number().int().nonnegative(),
 }).strict();
 
 export type ProductionReadinessSnapshot = z.infer<
@@ -110,7 +111,19 @@ export const PRODUCTION_READINESS_QUERY = `
           WHERE bundle.export_job_id = export_job.id
             AND publication.source_receipt IS NOT NULL
         )
-    ) AS drawpile_export_publication_backlog
+    ) AS drawpile_export_publication_backlog,
+    (
+      SELECT count(*)::integer
+      FROM rockdev.map_pack_requests AS request
+      JOIN LATERAL (
+        SELECT state
+        FROM rockdev.map_pack_status_events
+        WHERE pack_id = request.id
+        ORDER BY id DESC
+        LIMIT 1
+      ) AS latest ON true
+      WHERE latest.state IN ('QUEUED', 'BUILDING')
+    ) AS map_pack_queued_or_building
   FROM pg_catalog.pg_roles AS role
   WHERE role.rolname = current_user
 `;
@@ -126,6 +139,15 @@ export function productionReadinessBacklogBlockers(
     blockers.push("drawpile_export_publication_backlog");
   }
   return blockers;
+}
+
+export function mapPackCutoverBlockers(
+  snapshot: ProductionReadinessSnapshot,
+  required: boolean,
+): string[] {
+  return required && snapshot.map_pack_queued_or_building > 0
+    ? ["map_pack_queued_or_building"]
+    : [];
 }
 
 export function migrationLedgerBlockers(

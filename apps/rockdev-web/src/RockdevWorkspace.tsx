@@ -47,11 +47,10 @@ import { MapAttribution } from "./MapAttribution.js";
 import { MapLayerControl, type TerrainTool } from "./MapLayerControl.js";
 import {
   loadMapCatalog,
-  isImageryRole,
+  imageryAvailabilityNotice,
   mapAreaCoversPoint,
   mapStyleSources,
-  mapSourceCoversPoint,
-  selectDefaultBaseSource,
+  retainOrSelectBaseSource,
 } from "./map-catalog-api.js";
 import { createSite, loadDetectionProvenance, loadSites, transitionSite } from "./site-api.js";
 import {
@@ -71,10 +70,7 @@ import {
   distanceFromPolylineMetres,
   type TrailRouteResult,
 } from "./trail-navigation.js";
-import {
-  portableImageryCoversViewport,
-  type MountedPortableImagery,
-} from "./offline-pmtiles.js";
+import type { MountedPortableImagery } from "./offline-pmtiles.js";
 import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
 import { loadDetectorCandidates, loadDetectorStatus } from "./detector-review-api.js";
 
@@ -249,31 +245,9 @@ export function RockdevWorkspace({
 
   useEffect(() => {
     if (!mapCatalog) return;
-    const current = mapCatalog.sources.find((source) => source.sourceId === baseSourceId);
-    const center: [number, number] | undefined = viewport
-      ? [(viewport.west + viewport.east) / 2, (viewport.south + viewport.north) / 2]
-      : undefined;
-    const portableCovered = !offline.online && mountedPortableImagery && viewport
-      ? portableImageryCoversViewport(mountedPortableImagery, viewport)
-      : false;
-    const mountedImagery = mountedPortableImagery
-      ? mapCatalog.sources.find((source) => source.sourceId === mountedPortableImagery.sourceId)
-      : undefined;
-    if (
-      !current ||
-      (!offline.online && current.role !== "VECTOR_BASEMAP" &&
-        !(current.sourceId === mountedPortableImagery?.sourceId && portableCovered)) ||
-      (!offline.online && current.sourceId === mountedPortableImagery?.sourceId && !portableCovered) ||
-      (isImageryRole(current.role) && center &&
-        !mapSourceCoversPoint(current, center))
-    ) {
-      setBaseSourceId(
-        portableCovered && mountedImagery
-          ? mountedImagery.sourceId
-          : selectDefaultBaseSource(mapCatalog, offline.online, center)?.sourceId,
-      );
-    }
-  }, [baseSourceId, mapCatalog, mountedPortableImagery, offline.online, viewport]);
+    const selected = retainOrSelectBaseSource(mapCatalog, baseSourceId, offline.online);
+    if (selected !== baseSourceId) setBaseSourceId(selected);
+  }, [baseSourceId, mapCatalog]);
 
   useEffect(() => {
     if (!mapCatalog) return;
@@ -471,6 +445,16 @@ export function RockdevWorkspace({
       source.attribution,
     ]),
   ).values()), [activeMapSources]);
+  const basemapNotice = useMemo(() => imageryAvailabilityNotice(
+    mapCatalog?.sources.find((source) => source.sourceId === baseSourceId),
+    viewport,
+    mountedPortableImagery && mountedPortableImagery.sourceId === baseSourceId
+      ? mountedPortableImagery.minimumZoom
+      : undefined,
+    mountedPortableImagery && mountedPortableImagery.sourceId === baseSourceId
+      ? mountedPortableImagery.bounds
+      : undefined,
+  ), [baseSourceId, mapCatalog, mountedPortableImagery, viewport]);
   const stateOptions = useMemo(
     () => states.map((value) => ({ value, label: statePresentation[value].label })),
     [],
@@ -757,7 +741,7 @@ export function RockdevWorkspace({
       <Card size="small" className="rockdev-command-bar">
         <div className="rockdev-command-context">
           <Typography.Text strong>Development locations</Typography.Text>
-          <Typography.Text type="secondary">Hosted PMTiles imagery · vector fallback</Typography.Text>
+          <Typography.Text type="secondary">Choose one basemap · overlays remain independent</Typography.Text>
         </div>
         <Input
           allowClear
@@ -847,6 +831,9 @@ export function RockdevWorkspace({
                   {...(mapCatalog ? { mapCatalog } : {})}
                   {...(baseSourceId ? { baseSourceId } : {})}
                   overlaySourceIds={overlaySourceIds}
+                  {...(mountedPortableImagery && mountedPortableImagery.sourceId === baseSourceId
+                    ? { imageryArchiveRevision: mountedPortableImagery.sha256 }
+                    : {})}
                   terrainEnabled={terrainEnabled}
                   terrainTool={terrainTool}
                   coordinatePicking={createOpen}
@@ -878,6 +865,9 @@ export function RockdevWorkspace({
                 />
                 {mapAttributions.length > 0 ? (
                   <div className="map-edge-attribution"><MapAttribution attributions={mapAttributions} /></div>
+                ) : null}
+                {basemapNotice ? (
+                  <div className="map-edge-availability" role="status">{basemapNotice}</div>
                 ) : null}
               </div>
               {terrainMeasurement ? (
@@ -1093,12 +1083,7 @@ export function RockdevWorkspace({
                         setTerrainTool("NONE");
                         setCanvasTool("PACK_SELECT");
                       }}
-                      onPortablePackMounted={(mounted) => {
-                        setMountedPortableImagery(mounted);
-                        if (viewport && portableImageryCoversViewport(mounted, viewport)) {
-                          setBaseSourceId(mounted.sourceId);
-                        }
-                      }}
+                      onPortablePackMounted={setMountedPortableImagery}
                     />
                   ),
                 },

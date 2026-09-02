@@ -18,6 +18,8 @@ import {
   sameSourceIdentity,
   worktreeSourceIdentity,
 } from "./lib/worktree-source-identity.mjs";
+import { isValidImageryOverviewTransition } from
+  "./lib/imagery-overview-receipt-validation.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROCKDEV_TARGETS = Object.freeze([
@@ -130,7 +132,7 @@ async function readStablePrivateJson(path) {
 
 const GEOSPATIAL_ARTIFACTS = Object.freeze([
   ["portugal-vector", "portugal.pmtiles", "ROCKDEV_MAP_PORTUGAL"],
-  ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v1.pmtiles", "ROCKDEV_MAP_IMAGERY"],
+  ["arrabida-ortofotos-2025", undefined, "ROCKDEV_MAP_IMAGERY"],
   ["arrabida-trails", "arrabida-trails-v1.pmtiles", "ROCKDEV_MAP_TRAILS"],
   ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf", "ROCKDEV_MAP_TRAIL_ROUTING"],
   ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles", "ROCKDEV_MAP_BASE_DEM"],
@@ -173,15 +175,23 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
     await root.close().catch(() => undefined);
   }
   const entries = await readdir(inputRoot, { withFileTypes: true });
-  const expectedFileNames = GEOSPATIAL_ARTIFACTS.map(([, fileName]) => fileName).sort();
+  const manifest = manifestRead.value;
+  const expectedFileNames = Array.isArray(manifest?.artifacts)
+    ? manifest.artifacts.map((artifact) => artifact?.fileName).sort()
+    : [];
   if (entries.some((entry) => !entry.isFile()) ||
+      expectedFileNames.some((fileName) =>
+        typeof fileName !== "string" ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf)$/u.test(fileName)) ||
       JSON.stringify(entries.map((entry) => entry.name).sort()) !==
         JSON.stringify(expectedFileNames)) {
     fail("geospatial input contains missing, extra, or non-regular entries");
   }
-  const manifest = manifestRead.value;
-  if (manifest?.schemaVersion !== 1 ||
-      manifest.contract !== "topomare.rockdev.geospatial-deployment.v1" ||
+  const validManifestVersion = (manifest?.schemaVersion === 1 &&
+      manifest.contract === "topomare.rockdev.geospatial-deployment.v1") ||
+    (manifest?.schemaVersion === 2 &&
+      manifest.contract === "topomare.rockdev.geospatial-deployment.v2");
+  if (!validManifestVersion ||
       manifest.publicMapOrigin !== "https://rockdev.topomare.de" ||
       manifest.catalog?.contract !== "topomare.rockdev.map-catalog.v2" ||
       typeof manifest.catalog.catalogVersion !== "string" ||
@@ -200,15 +210,29 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
       sources.get("arrabida-lidar-dem")?.resolutionClass !== "DETAIL") {
     fail("geospatial source catalog is missing required imagery, trails, or dual terrain sources");
   }
+  const imagery = sources.get("arrabida-ortofotos-2025");
+  const imageryArtifact = manifest.artifacts.find((artifact) =>
+    artifact?.sourceId === "arrabida-ortofotos-2025");
+  const legacyImagery = imagery?.sourceVersion === "dgt-ortofotos-2025-webp95-v1" &&
+    imagery?.minimumZoom === 14 && imagery?.maximumZoom === 19 &&
+    imageryArtifact?.fileName === "arrabida-ortofotos-2025-v1.pmtiles";
+  if (manifest.schemaVersion === 1 && !legacyImagery) {
+    fail("legacy geospatial deployment manifests may reference only the reviewed v1 imagery");
+  }
+  if (manifest.schemaVersion === 2 && !isValidImageryOverviewTransition(manifest)) {
+    fail("geospatial deployment transition is not bound to the reviewed imagery derivation");
+  }
   const buildArgs = [["ROCKDEV_MAP_CATALOG_VERSION", manifest.catalog.catalogVersion]];
   const artifacts = [];
   for (let index = 0; index < GEOSPATIAL_ARTIFACTS.length; index += 1) {
-    const [sourceId, fileName, buildPrefix] = GEOSPATIAL_ARTIFACTS[index];
+    const [sourceId, expectedFileName, buildPrefix] = GEOSPATIAL_ARTIFACTS[index];
     const artifact = manifest.artifacts[index];
+    const fileName = artifact?.fileName;
     const source = sourceId === "arrabida-trail-routing"
       ? manifest.catalog.trailRoutingGraph
       : sources.get(sourceId);
     if (artifact?.sourceId !== sourceId || artifact.fileName !== fileName ||
+        (expectedFileName !== undefined && fileName !== expectedFileName) ||
         artifact.acquisitionUrl !== `${manifest.publicMapOrigin}/acquisition/${fileName}` ||
         !/^[a-f0-9]{64}$/u.test(artifact.sha256 ?? "") ||
         !Number.isSafeInteger(artifact.byteSize) || artifact.byteSize < 1 ||
@@ -217,6 +241,9 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
       fail(`geospatial artifact binding for ${sourceId} is invalid`);
     }
     await stableGeospatialArtifact(join(inputRoot, fileName), artifact.byteSize, artifact.sha256);
+    if (sourceId === "arrabida-ortofotos-2025") {
+      buildArgs.push([`${buildPrefix}_FILE_NAME`, fileName]);
+    }
     buildArgs.push([`${buildPrefix}_SHA256`, artifact.sha256]);
     buildArgs.push([`${buildPrefix}_BYTE_SIZE`, String(artifact.byteSize)]);
     artifacts.push({ sourceId, fileName, sha256: artifact.sha256, byteSize: artifact.byteSize });
@@ -227,6 +254,12 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
       manifestSizeBytes: manifestRead.sizeBytes,
       catalogVersion: manifest.catalog.catalogVersion,
       artifacts,
+      imagery: {
+        sourceId: imagery.sourceId,
+        sourceVersion: imagery.sourceVersion,
+        minimumZoom: imagery.minimumZoom,
+        fileName: imageryArtifact.fileName,
+      },
     },
     buildArgs,
   };
@@ -499,6 +532,13 @@ async function main() {
   await writeFile(join(outputPath, "runtime-integrity.env"), [
     `ROCKDEV_DRAWPILE_EXPORT_NATIVE_SHA256=${runtimeIntegrity.manifestSha256}`,
     `ROCKDEV_DRAWPILE_EXPORT_PROTOCOL_SHA256=${runtimeIntegrity.protocolSha256}`,
+    "",
+  ].join("\n"), { mode: 0o600, flag: "wx" });
+  await writeFile(join(outputPath, "geospatial-runtime.env"), [
+    `ROCKDEV_MAP_IMAGERY_FILE_NAME=${geospatial.inventory.imagery.fileName}`,
+    `ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID=${geospatial.inventory.imagery.sourceId}`,
+    `ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION=${geospatial.inventory.imagery.sourceVersion}`,
+    `ROCKDEV_MAP_PACK_MINIMUM_ZOOM=${String(geospatial.inventory.imagery.minimumZoom)}`,
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);

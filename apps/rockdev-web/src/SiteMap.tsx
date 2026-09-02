@@ -16,9 +16,18 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
 import type { TerrainTool } from "./MapLayerControl.js";
 import { installPersistentPmtilesProtocol } from "./offline-pmtiles.js";
-import { siteMapContainerClassName, siteMapStyleIdentity } from "./site-map-policy.js";
+import {
+  baseLayerIds,
+  baseLayerPrefix,
+  mapSelectionVisibilityOperations,
+  overlayLayerIds,
+  overlayLayerPrefix,
+  siteMapContainerClassName,
+  siteMapStyleIdentity,
+  type MapLayerVisibility,
+} from "./site-map-policy.js";
 import { detectorCandidatesGeoJson } from "./detector-map-policy.js";
-import { mapLibreRasterSource, mapStyleSources } from "./map-catalog-api.js";
+import { mapLibreRasterSource, residentMapStyleSources } from "./map-catalog-api.js";
 import {
   terrainSourceForViewport,
   type TerrainDemSource,
@@ -74,6 +83,31 @@ function sourceName(_catalog: RockdevMapCatalog, source: RockdevMapSource): stri
   return `rockdev-map-${source.sourceId}`;
 }
 
+function visibility(selected: boolean): { visibility: MapLayerVisibility } {
+  return { visibility: selected ? "visible" : "none" };
+}
+
+function coverageMask(source: RockdevMapSource): GeoJSON.Feature<GeoJSON.MultiPolygon> {
+  const polygons = source.coverage.type === "Polygon"
+    ? [source.coverage.coordinates]
+    : source.coverage.coordinates;
+  const world: [number, number][] = [
+    [-180, -85.05112878], [180, -85.05112878],
+    [180, 85.05112878], [-180, 85.05112878], [-180, -85.05112878],
+  ];
+  return {
+    type: "Feature",
+    properties: {},
+    geometry: {
+      type: "MultiPolygon",
+      coordinates: [
+        [world, ...polygons.map((polygon) => polygon[0]!)],
+        ...polygons.flatMap((polygon) => polygon.slice(1).map((hole) => [hole])),
+      ],
+    },
+  };
+}
+
 export function catalogStyle(
   catalog: RockdevMapCatalog | undefined,
   baseSourceId: string | undefined,
@@ -91,9 +125,8 @@ export function catalogStyle(
   const layers = style.layers as Record<string, unknown>[];
   // Keep DEM sources resident so interaction-mode toggles can change terrain
   // without replacing the MapLibre instance or resetting its camera.
-  const selected = mapStyleSources(catalog, baseSourceId, overlaySourceIds, true);
-  const base = selected.find((source) => source.sourceId === baseSourceId);
-  const overlays = selected.filter((source) => overlaySourceIds.includes(source.sourceId));
+  const selected = residentMapStyleSources(catalog);
+  const selectedOverlays = new Set(overlaySourceIds);
   const dems = selected.filter((source) => source.role === "LIDAR_DEM" &&
     source.kind === "RASTER_DEM_PMTILES");
   const baseDem = dems.find((source) =>
@@ -127,31 +160,33 @@ export function catalogStyle(
     }
   }
 
-  const vectorBase = base?.kind === "VECTOR_PMTILES"
-    ? base
-    : selected.find((source) => source.role === "VECTOR_BASEMAP" && source.kind === "VECTOR_PMTILES");
-  if (vectorBase?.kind === "VECTOR_PMTILES") {
+  const bases = selected.filter((source) => source.role === "VECTOR_BASEMAP" ||
+    source.role === "SATELLITE_BASEMAP" || source.role === "IMAGERY_BASEMAP");
+  for (const vectorBase of bases.filter((source) => source.kind === "VECTOR_PMTILES")) {
     const source = sourceName(catalog, vectorBase);
+    const prefix = baseLayerPrefix(vectorBase.sourceId);
+    const layout = visibility(vectorBase.sourceId === baseSourceId);
     if (vectorBase.sourceLayer) {
       layers.push({
-        id: "vector-base-generic", type: "line", source, "source-layer": vectorBase.sourceLayer,
+        id: `${prefix}generic`, type: "line", source, "source-layer": vectorBase.sourceLayer,
+        layout,
         paint: { "line-color": "#6f746f", "line-width": 1 },
       });
     } else if (vectorBase.vectorSchema === "PROTOMAPS") {
       layers.push(
-        { id: "earth", type: "fill", source, "source-layer": "earth",
+        { id: `${prefix}earth`, type: "fill", source, "source-layer": "earth", layout,
           paint: { "fill-color": "#e8e4d8" } },
-        { id: "landcover", type: "fill", source, "source-layer": "landcover",
+        { id: `${prefix}landcover`, type: "fill", source, "source-layer": "landcover", layout,
           paint: { "fill-color": "#dce8d3", "fill-opacity": 0.72 } },
-        { id: "landuse", type: "fill", source, "source-layer": "landuse",
+        { id: `${prefix}landuse`, type: "fill", source, "source-layer": "landuse", layout,
           paint: { "fill-color": "#e4e2d5", "fill-opacity": 0.58 } },
-        { id: "water", type: "fill", source, "source-layer": "water",
+        { id: `${prefix}water`, type: "fill", source, "source-layer": "water", layout,
           paint: { "fill-color": "#a9cfdf" } },
-        { id: "buildings", type: "fill", source, "source-layer": "buildings", minzoom: 11,
+        { id: `${prefix}buildings`, type: "fill", source, "source-layer": "buildings", minzoom: 11, layout,
           paint: { "fill-color": "#d4ccc1", "fill-outline-color": "#c1b8aa" } },
-        { id: "boundaries", type: "line", source, "source-layer": "boundaries",
+        { id: `${prefix}boundaries`, type: "line", source, "source-layer": "boundaries", layout,
           paint: { "line-color": "#9b968e", "line-width": 0.8, "line-dasharray": [3, 2] } },
-        { id: "roads", type: "line", source, "source-layer": "roads",
+        { id: `${prefix}roads`, type: "line", source, "source-layer": "roads", layout,
           paint: {
             "line-color": ["match", ["get", "kind"], "highway", "#d08f63",
               "major_road", "#d7a16e", "#ffffff"],
@@ -160,21 +195,21 @@ export function catalogStyle(
       );
     } else {
       layers.push(
-        { id: "landcover", type: "fill", source, "source-layer": "landcover",
+        { id: `${prefix}landcover`, type: "fill", source, "source-layer": "landcover", layout,
           paint: { "fill-color": "#dde8d2", "fill-opacity": 0.7 } },
-        { id: "landuse", type: "fill", source, "source-layer": "landuse",
+        { id: `${prefix}landuse`, type: "fill", source, "source-layer": "landuse", layout,
           paint: { "fill-color": "#e7e4d8", "fill-opacity": 0.55 } },
-        { id: "park", type: "fill", source, "source-layer": "park",
+        { id: `${prefix}park`, type: "fill", source, "source-layer": "park", layout,
           paint: { "fill-color": "#d5e8cd", "fill-opacity": 0.75 } },
-        { id: "water", type: "fill", source, "source-layer": "water",
+        { id: `${prefix}water`, type: "fill", source, "source-layer": "water", layout,
           paint: { "fill-color": "#a9cfdf" } },
-        { id: "waterway", type: "line", source, "source-layer": "waterway",
+        { id: `${prefix}waterway`, type: "line", source, "source-layer": "waterway", layout,
           paint: { "line-color": "#8dbdd2", "line-width": 1.2 } },
-        { id: "buildings", type: "fill", source, "source-layer": "building", minzoom: 13,
+        { id: `${prefix}buildings`, type: "fill", source, "source-layer": "building", minzoom: 13, layout,
           paint: { "fill-color": "#d4ccc1", "fill-outline-color": "#c1b8aa" } },
-        { id: "boundaries", type: "line", source, "source-layer": "boundary",
+        { id: `${prefix}boundaries`, type: "line", source, "source-layer": "boundary", layout,
           paint: { "line-color": "#9b968e", "line-width": 0.8, "line-dasharray": [3, 2] } },
-        { id: "roads", type: "line", source, "source-layer": "transportation",
+        { id: `${prefix}roads`, type: "line", source, "source-layer": "transportation", layout,
           paint: {
             "line-color": ["match", ["get", "class"], "motorway", "#d08f63", "trunk", "#d7a16e", "#ffffff"],
             "line-width": ["interpolate", ["linear"], ["zoom"], 7, 0.5, 12, 1.5, 16, 5],
@@ -182,23 +217,37 @@ export function catalogStyle(
       );
     }
   }
-  if (base && base.sourceId !== vectorBase?.sourceId) {
+  for (const base of bases.filter((source) => source.kind !== "VECTOR_PMTILES")) {
+    const prefix = baseLayerPrefix(base.sourceId);
+    const layout = visibility(base.sourceId === baseSourceId);
     layers.push({
-      id: "raster-base", type: "raster", source: sourceName(catalog, base),
+      id: `${prefix}raster`, type: "raster", source: sourceName(catalog, base), layout,
       paint: { "raster-fade-duration": 0 },
     });
+    if (base.role === "SATELLITE_BASEMAP" || base.role === "IMAGERY_BASEMAP") {
+      const maskSource = `rockdev-base-mask:${base.sourceId}`;
+      sources[maskSource] = { type: "geojson", data: coverageMask(base) };
+      layers.push({
+        id: `${prefix}coverage-mask`, type: "fill", source: maskSource, layout,
+        paint: { "fill-color": "#e8ede9", "fill-opacity": 1 },
+      });
+    }
   }
 
+  const overlays = selected.filter((source) => source.role === "LIDAR_SLOPE" ||
+    source.role === "LIDAR_CONTOURS" || source.role === "TRAIL_OVERLAY");
   for (const overlay of overlays) {
     const source = sourceName(catalog, overlay);
+    const prefix = overlayLayerPrefix(overlay.sourceId);
+    const layout = visibility(selectedOverlays.has(overlay.sourceId));
     if (overlay.role === "LIDAR_SLOPE") {
       layers.push({
-        id: `slope-${overlay.sourceId}`, type: "raster", source,
+        id: `${prefix}slope`, type: "raster", source, layout,
         paint: { "raster-opacity": 0.58, "raster-fade-duration": 0 },
       });
     } else if (overlay.role === "LIDAR_CONTOURS" && overlay.kind === "VECTOR_PMTILES") {
       layers.push({
-        id: `contours-${overlay.sourceId}`, type: "line", source,
+        id: `${prefix}contours`, type: "line", source, layout,
         "source-layer": overlay.sourceLayer ?? "contours",
         paint: {
           "line-color": "#5a4631", "line-opacity": 0.72,
@@ -208,7 +257,7 @@ export function catalogStyle(
     } else if (overlay.role === "TRAIL_OVERLAY" && overlay.kind === "VECTOR_TRAILS_PMTILES") {
       layers.push(
         {
-          id: "trails-casing", type: "line", source,
+          id: `${prefix}casing`, type: "line", source, layout,
           "source-layer": overlay.sourceLayer, minzoom: 12,
           paint: {
             "line-color": ["case",
@@ -219,7 +268,7 @@ export function catalogStyle(
           },
         },
         {
-          id: "trails", type: "line", source,
+          id: `${prefix}trails`, type: "line", source, layout,
           "source-layer": overlay.sourceLayer, minzoom: 12,
           paint: {
             "line-color": ["match", ["get", "trailClass"],
@@ -232,10 +281,11 @@ export function catalogStyle(
           },
         },
         {
-          id: "trail-labels", type: "symbol", source,
+          id: `${prefix}labels`, type: "symbol", source,
           "source-layer": overlay.sourceLayer, minzoom: 15,
           filter: ["has", "name"],
           layout: {
+            ...layout,
             "symbol-placement": "line",
             "text-field": ["get", "name"],
             "text-size": 11,
@@ -258,6 +308,24 @@ export function catalogStyle(
     style.terrain = { source: sourceName(catalog, baseDem), exaggeration: 1 };
   }
   return style as unknown as StyleSpecification;
+}
+
+function applyLayerSelection(
+  catalog: RockdevMapCatalog | undefined,
+  instance: MapLibreMap,
+  baseSourceId: string | undefined,
+  overlaySourceIds: readonly string[],
+): void {
+  if (!catalog) return;
+  for (const operation of mapSelectionVisibilityOperations(
+    catalog,
+    baseSourceId,
+    overlaySourceIds,
+  )) {
+    if (instance.getLayer(operation.layerId)) {
+      instance.setLayoutProperty(operation.layerId, "visibility", operation.visibility);
+    }
+  }
 }
 
 function sitesGeoJson(sites: RockdevSiteRecord[], selectedSiteId?: string): GeoJSON.FeatureCollection {
@@ -426,7 +494,8 @@ function applyTerrainSource(
 
 export function SiteMap({
   sites, selectedSiteId, mapCatalog, baseSourceId, overlaySourceIds,
-  terrainEnabled, terrainTool, coordinatePicking, onSelect, onCoordinatePick,
+  terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision,
+  onSelect, onCoordinatePick,
   online = true,
   detectorCandidates = [], showDetectorCandidates = false, selectedDetectorCandidateId,
   markerPlacementEnabled = false, draftMarker, navigation,
@@ -442,6 +511,7 @@ export function SiteMap({
   mapCatalog?: RockdevMapCatalog;
   baseSourceId?: string;
   overlaySourceIds: string[];
+  imageryArchiveRevision?: string;
   terrainEnabled: boolean;
   terrainTool: TerrainTool;
   coordinatePicking: boolean;
@@ -492,11 +562,9 @@ export function SiteMap({
   const detectorCandidatesRef = useRef(detectorCandidates);
   const selectedDetectorCandidateRef = useRef(selectedDetectorCandidateId);
   const showDetectorCandidatesRef = useRef(showDetectorCandidates);
-  const styleIdentity = siteMapStyleIdentity(
-    mapCatalog?.catalogVersion,
-    baseSourceId,
-    overlaySourceIds,
-  );
+  const baseSourceRef = useRef(baseSourceId);
+  const overlaySourceIdsRef = useRef<readonly string[]>(overlaySourceIds);
+  const styleIdentity = siteMapStyleIdentity(mapCatalog?.catalogVersion);
 
   onSelectRef.current = onSelect;
   onDetectorCandidateSelectRef.current = onDetectorCandidateSelect;
@@ -516,6 +584,8 @@ export function SiteMap({
   detectorCandidatesRef.current = detectorCandidates;
   selectedDetectorCandidateRef.current = selectedDetectorCandidateId;
   showDetectorCandidatesRef.current = showDetectorCandidates;
+  baseSourceRef.current = baseSourceId;
+  overlaySourceIdsRef.current = overlaySourceIds;
 
   useEffect(() => {
     if (!container.current) return;
@@ -551,6 +621,12 @@ export function SiteMap({
         detectorCandidatesRef.current,
         selectedDetectorCandidateRef.current,
         showDetectorCandidatesRef.current,
+      );
+      applyLayerSelection(
+        mapCatalog,
+        instance,
+        baseSourceRef.current,
+        overlaySourceIdsRef.current,
       );
       activeTerrainSource.current = applyTerrainSource(
         mapCatalog,
@@ -637,8 +713,12 @@ export function SiteMap({
         onDetectorCandidateSelectRef.current?.(detectorCandidateId);
         return;
       }
-      if (instance.getLayer("trails")) {
-        const trail = instance.queryRenderedFeatures(event.point, { layers: ["trails"] })[0];
+      const trailLayers = (mapCatalog?.sources ?? [])
+        .filter((source) => source.role === "TRAIL_OVERLAY")
+        .map((source) => `${overlayLayerPrefix(source.sourceId)}trails`)
+        .filter((layerId) => instance.getLayer(layerId) !== undefined);
+      if (trailLayers.length > 0) {
+        const trail = instance.queryRenderedFeatures(event.point, { layers: trailLayers })[0];
         if (trail) {
           const property = (name: string) => typeof trail.properties?.[name] === "string"
             ? trail.properties[name] as string : undefined;
@@ -696,6 +776,22 @@ export function SiteMap({
       map.current = null;
     };
   }, [styleIdentity]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!instance || !loaded.current) return;
+    applyLayerSelection(mapCatalog, instance, baseSourceId, overlaySourceIds);
+  }, [baseSourceId, mapCatalog, mapRevision, overlaySourceIds]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!instance || !loaded.current || !imageryArchiveRevision || !mapCatalog) return;
+    const imagery = mapCatalog.sources.find((source) => source.sourceId === baseSourceId);
+    if (!imagery || imagery.kind !== "COMPOSITE_IMAGERY") return;
+    const source = instance.getSource(sourceName(mapCatalog, imagery)) as
+      { setUrl?: (url: string) => unknown } | undefined;
+    source?.setUrl?.(`pmtiles://${imagery.archiveUrl}`);
+  }, [baseSourceId, imageryArchiveRevision, mapCatalog, mapRevision]);
 
   useEffect(() => {
     const instance = map.current;

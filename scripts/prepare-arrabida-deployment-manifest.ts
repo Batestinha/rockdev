@@ -13,8 +13,13 @@ import {
 import { z } from "zod";
 import { RockdevGeospatialDeploymentManifestSchema } from "./publish-geospatial-map-data.js";
 import { GeospatialSourceEvidenceKindSchema } from "./lib/geospatial-source-evidence.js";
+import { RockdevImageryDerivationReceiptSchema } from "./lib/imagery-overview-derivation.js";
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
+const OVERVIEW_CATALOG_VERSION =
+  "arrabida-dgt-ortofotos-lidar-trails-2026-09-02-v3" as const;
+const OVERVIEW_PARENT_CATALOG_VERSION =
+  "arrabida-dgt-ortofotos-lidar-trails-2026-08-30-v2" as const;
 const BindingSchema = z.object({
   fileName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/u),
   byteSize: z.number().int().positive().max(64 * 1_073_741_824),
@@ -68,39 +73,74 @@ interface Arguments {
   portugalArchive: string;
   artifactRoot: string;
   aoiRoot: string;
+  imageryReceipt?: string;
+  catalogVersion?: string;
+  previousCatalogVersion?: string;
   generatedAt: string;
   output: string;
 }
 
 function argumentsFromProcess(): Arguments {
   const values = process.argv.slice(2);
-  const flags = [
+  const legacyFlags = [
     "--source-manifest", "--base-catalog", "--portugal-archive", "--artifact-root",
     "--aoi-root", "--generated-at", "--output",
   ];
-  if (values.length !== flags.length * 2 || flags.some((flag, index) => values[index * 2] !== flag)) {
+  const overviewFlags = [
+    "--source-manifest", "--base-catalog", "--portugal-archive", "--artifact-root",
+    "--aoi-root", "--imagery-receipt", "--catalog-version", "--previous-catalog-version",
+    "--generated-at", "--output",
+  ];
+  const legacy = values.length === legacyFlags.length * 2 &&
+    legacyFlags.every((flag, index) => values[index * 2] === flag);
+  const overview = values.length === overviewFlags.length * 2 &&
+    overviewFlags.every((flag, index) => values[index * 2] === flag);
+  if (!legacy && !overview) {
     throw new Error(
       "usage: prepare-arrabida-deployment-manifest.ts --source-manifest /abs/source.json " +
       "--base-catalog /abs/base.json --portugal-archive /abs/portugal.pmtiles " +
-      "--artifact-root /abs/artifacts --aoi-root /abs/aoi --generated-at ISO_TIME --output /abs/new.json",
+      "--artifact-root /abs/artifacts --aoi-root /abs/aoi " +
+      "[--imagery-receipt /abs/receipt.json --catalog-version VERSION " +
+      "--previous-catalog-version VERSION] --generated-at ISO_TIME --output /abs/new.json",
     );
   }
-  const paths = [values[1]!, values[3]!, values[5]!, values[7]!, values[9]!, values[13]!];
+  const paths = [
+    values[1]!, values[3]!, values[5]!, values[7]!, values[9]!,
+    ...(overview ? [values[11]!, values[19]!] : [values[13]!]),
+  ];
   if (paths.some((path) => !isAbsolute(path) || resolve(path) !== path || path === "/")) {
     throw new Error("deployment manifest paths must be absolute, normalized, and scoped");
   }
-  return {
+  const common = {
     sourceManifest: values[1]!, baseCatalog: values[3]!, portugalArchive: values[5]!,
     artifactRoot: values[7]!, aoiRoot: values[9]!,
+  };
+  if (overview) {
+    return {
+      ...common,
+      imageryReceipt: values[11]!,
+      catalogVersion: z.literal(OVERVIEW_CATALOG_VERSION).parse(values[13]),
+      previousCatalogVersion: z.literal(OVERVIEW_PARENT_CATALOG_VERSION).parse(values[15]),
+      generatedAt: IsoDateTimeSchema.parse(values[17]),
+      output: values[19]!,
+    };
+  }
+  return {
+    ...common,
     generatedAt: IsoDateTimeSchema.parse(values[11]), output: values[13]!,
   };
 }
 
-async function stableBytes(path: string, maximumBytes: number): Promise<Uint8Array> {
+async function stableBytes(
+  path: string,
+  maximumBytes: number,
+  ownerPrivate = false,
+): Promise<Uint8Array> {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const before = await handle.stat();
-    if (!before.isFile() || before.size < 1 || before.size > maximumBytes) {
+    if (!before.isFile() || before.size < 1 || before.size > maximumBytes ||
+        (ownerPrivate && (before.mode & 0o077) !== 0)) {
       throw new Error(`${path} is not one bounded regular file`);
     }
     const bytes = await handle.readFile();
@@ -190,6 +230,39 @@ async function main(): Promise<void> {
     await verifyBinding(join(input.artifactRoot, fileName), binding);
     artifacts[name] = binding;
   }
+  let deployedImagery = artifacts.imagery;
+  let derivationReceipt: ReturnType<typeof RockdevImageryDerivationReceiptSchema.parse> | undefined;
+  let derivationReceiptBinding: { fileName: string; sha256: string; byteSize: number } | undefined;
+  if (input.imageryReceipt) {
+    const receiptBytes = await stableBytes(input.imageryReceipt, 1_048_576, true);
+    derivationReceipt = RockdevImageryDerivationReceiptSchema.parse(JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(receiptBytes),
+    ));
+    if (!input.catalogVersion || !input.previousCatalogVersion ||
+        input.previousCatalogVersion !== source.mapCatalogVersion ||
+        derivationReceipt.parent.sourceReleaseId !== source.sourceReleaseId ||
+        derivationReceipt.parent.catalogVersion !== input.previousCatalogVersion ||
+        derivationReceipt.parent.fileName !== artifacts.imagery.fileName ||
+        derivationReceipt.parent.sha256 !== artifacts.imagery.sha256 ||
+        derivationReceipt.parent.byteSize !== artifacts.imagery.byteSize) {
+      throw new Error("imagery derivation receipt does not bind the reviewed source release");
+    }
+    deployedImagery = {
+      fileName: derivationReceipt.output.fileName,
+      sha256: derivationReceipt.output.sha256,
+      byteSize: derivationReceipt.output.byteSize,
+    };
+    await verifyBinding(join(input.artifactRoot, deployedImagery.fileName), deployedImagery);
+    derivationReceiptBinding = {
+      fileName: basename(input.imageryReceipt),
+      sha256: createHash("sha256").update(receiptBytes).digest("hex"),
+      byteSize: receiptBytes.byteLength,
+    };
+    if (derivationReceiptBinding.fileName !== "arrabida-ortofotos-2025-v2.receipt.json") {
+      throw new Error("imagery derivation receipt has an unexpected immutable filename");
+    }
+  }
+  const deployedArtifacts = { ...artifacts, imagery: deployedImagery };
   const graph = decodeRockdevTrailRoutingGraph(await readBoundBinding(
     join(input.artifactRoot, artifacts.routing.fileName), artifacts.routing, 67_108_864,
   ), 67_108_864);
@@ -219,9 +292,9 @@ async function main(): Promise<void> {
   };
   const mapUrl = (fileName: string) => `https://rockdev.topomare.de/maps/${fileName}`;
   const artifactSource = (name: keyof typeof artifactFiles) => ({
-    archiveUrl: mapUrl(artifacts[name].fileName),
-    archiveSha256: artifacts[name].sha256,
-    archiveByteSize: artifacts[name].byteSize,
+    archiveUrl: mapUrl(deployedArtifacts[name].fileName),
+    archiveSha256: deployedArtifacts[name].sha256,
+    archiveByteSize: deployedArtifacts[name].byteSize,
   });
   const regionalCoverage = {
     type: "Polygon" as const,
@@ -239,15 +312,17 @@ async function main(): Promise<void> {
   const catalog = RockdevMapCatalogV2Schema.parse({
     schemaVersion: 2,
     contract: "topomare.rockdev.map-catalog.v2",
-    catalogVersion: source.mapCatalogVersion,
+    catalogVersion: input.catalogVersion ?? source.mapCatalogVersion,
     generatedAt: input.generatedAt,
     areas: { park, land, acquisition, terrainSupport },
     sources: [
       portugal,
       {
-        sourceId: "arrabida-ortofotos-2025", sourceVersion: "dgt-ortofotos-2025-webp95-v1",
+        sourceId: "arrabida-ortofotos-2025",
+        sourceVersion: derivationReceipt?.output.sourceVersion ?? "dgt-ortofotos-2025-webp95-v1",
         title: "DGT Ortofotos 2025", kind: "COMPOSITE_IMAGERY", role: "IMAGERY_BASEMAP",
-        regionId: "arrabida", coverage: acquisition, minimumZoom: 14, maximumZoom: 19,
+        regionId: "arrabida", coverage: acquisition,
+        minimumZoom: derivationReceipt?.output.minimumZoom ?? 14, maximumZoom: 19,
         defaultPriority: 100,
         attribution: { text: "Direção-Geral do Território — Ortofotos 2025", url: "https://dados.gov.pt/pt/datasets/ortofotos-25-cm-portugal-continental-2025" },
         rights, ...artifactSource("imagery"), tileSize: 256, format: "WEBP",
@@ -314,9 +389,7 @@ async function main(): Promise<void> {
     ["arrabida-lidar-dem", "detailDem"], ["arrabida-lidar-slope", "slope"],
     ["arrabida-lidar-contours", "contours"],
   ];
-  const deployment = RockdevGeospatialDeploymentManifestSchema.parse({
-    schemaVersion: 1,
-    contract: "topomare.rockdev.geospatial-deployment.v1",
+  const baseDeployment = {
     publicMapOrigin: "https://rockdev.topomare.de",
     catalog,
     artifacts: [
@@ -328,13 +401,32 @@ async function main(): Promise<void> {
       },
       ...artifactOrder.map(([sourceId, name]) => ({
         sourceId,
-        acquisitionUrl: `https://rockdev.topomare.de/acquisition/${artifacts[name].fileName}`,
-        fileName: artifacts[name].fileName,
-        sha256: artifacts[name].sha256,
-        byteSize: artifacts[name].byteSize,
+        acquisitionUrl: `https://rockdev.topomare.de/acquisition/${deployedArtifacts[name].fileName}`,
+        fileName: deployedArtifacts[name].fileName,
+        sha256: deployedArtifacts[name].sha256,
+        byteSize: deployedArtifacts[name].byteSize,
       })),
     ],
-  });
+  };
+  const deployment = RockdevGeospatialDeploymentManifestSchema.parse(
+    derivationReceipt && derivationReceiptBinding && input.previousCatalogVersion
+      ? {
+        schemaVersion: 2,
+        contract: "topomare.rockdev.geospatial-deployment.v2",
+        previousCatalogVersion: input.previousCatalogVersion,
+        changedSourceIds: ["arrabida-ortofotos-2025"],
+        ...baseDeployment,
+        imageryDerivationReceipt: {
+          ...derivationReceiptBinding,
+          receipt: derivationReceipt,
+        },
+      }
+      : {
+        schemaVersion: 1,
+        contract: "topomare.rockdev.geospatial-deployment.v1",
+        ...baseDeployment,
+      },
+  );
   const output = await open(
     input.output,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,

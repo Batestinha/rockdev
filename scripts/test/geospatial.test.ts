@@ -287,8 +287,24 @@ describe("Arrábida geospatial build boundary", () => {
       "../../ops/geospatial/deployment-manifest.example.json",
       import.meta.url,
     ), "utf8"));
+    const overviewDeployment = JSON.parse(await readFile(new URL(
+      "../../ops/geospatial/deployment-manifest.arrabida-v3.example.json",
+      import.meta.url,
+    ), "utf8"));
     expect(RockdevGeospatialBuildManifestSchema.parse(build).regionId).toBe("arrabida");
     expect(RockdevGeospatialDeploymentManifestSchema.parse(deployment).catalog.sources).toHaveLength(5);
+    const parsedOverview = RockdevGeospatialDeploymentManifestSchema.parse(overviewDeployment);
+    expect(parsedOverview.schemaVersion).toBe(2);
+    expect(parsedOverview.catalog.catalogVersion)
+      .toBe("arrabida-dgt-ortofotos-lidar-trails-2026-09-02-v3");
+    const receiptless = structuredClone(overviewDeployment) as Record<string, unknown>;
+    receiptless.schemaVersion = 1;
+    receiptless.contract = "topomare.rockdev.geospatial-deployment.v1";
+    delete receiptless.previousCatalogVersion;
+    delete receiptless.changedSourceIds;
+    delete receiptless.imageryDerivationReceipt;
+    expect(() => RockdevGeospatialDeploymentManifestSchema.parse(receiptless))
+      .toThrow(/requires deployment manifest v2/u);
   });
 
   it("plans high-quality imagery, regional/detail terrain, and physical trails for catalog v2", async () => {

@@ -146,6 +146,23 @@ body {
   backdrop-filter: blur(3px);
 }
 
+.map-edge-availability {
+  position: absolute;
+  top: 0.75rem;
+  left: 50%;
+  z-index: 3;
+  max-width: min(90%, 32rem);
+  transform: translateX(-50%);
+  border: 1px solid rgba(126, 86, 0, 0.35);
+  border-radius: 0.4rem;
+  background: rgba(255, 251, 230, 0.94);
+  color: #614700;
+  padding: 0.35rem 0.6rem;
+  font-size: 0.78rem;
+  text-align: center;
+  pointer-events: none;
+}
+
 .site-list-item {
   padding-inline: 12px;
   border-radius: 8px;

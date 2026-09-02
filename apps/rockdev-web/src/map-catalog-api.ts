@@ -26,20 +26,43 @@ export function mapStyleSources(
   includeDem: boolean,
 ): RockdevMapSource[] {
   const requested = new Set([baseSourceId, ...overlaySourceIds].filter(Boolean));
-  const selectedBase = catalog.sources.find((source) => source.sourceId === baseSourceId);
-  if (selectedBase && isImageryRole(selectedBase.role)) {
-    const vectorFallback = [...catalog.sources]
-      .filter((source) => source.role === "VECTOR_BASEMAP" && source.kind === "VECTOR_PMTILES")
-      .sort((left, right) =>
-        right.defaultPriority - left.defaultPriority || left.sourceId.localeCompare(right.sourceId))[0];
-    if (vectorFallback) requested.add(vectorFallback.sourceId);
-  }
   if (includeDem) {
     for (const dem of catalog.sources.filter((source) => source.role === "LIDAR_DEM")) {
       requested.add(dem.sourceId);
     }
   }
   return catalog.sources.filter((source) => requested.has(source.sourceId));
+}
+
+export function residentMapStyleSources(catalog: RockdevMapCatalog): RockdevMapSource[] {
+  return catalog.sources.filter((source) =>
+    source.role === "VECTOR_BASEMAP" || isImageryRole(source.role) ||
+    source.role === "LIDAR_DEM" || source.role === "LIDAR_SLOPE" ||
+    source.role === "LIDAR_CONTOURS" || source.role === "TRAIL_OVERLAY");
+}
+
+export function imageryAvailabilityNotice(
+  source: RockdevMapSource | undefined,
+  viewport: { west: number; south: number; east: number; north: number; zoom: number } | undefined,
+  availableMinimumZoom = source?.minimumZoom,
+  availableBounds?: { west: number; south: number; east: number; north: number },
+): string | undefined {
+  if (!source || !isImageryRole(source.role) || !viewport) return undefined;
+  if (availableMinimumZoom !== undefined && viewport.zoom < availableMinimumZoom) {
+    return `Ortofotos are available from zoom ${availableMinimumZoom}. Vector remains off.`;
+  }
+  const center: [number, number] = [
+    (viewport.west + viewport.east) / 2,
+    (viewport.south + viewport.north) / 2,
+  ];
+  const withinAvailableBounds = !availableBounds || (
+    center[0] >= availableBounds.west && center[0] <= availableBounds.east &&
+    center[1] >= availableBounds.south && center[1] <= availableBounds.north
+  );
+  if (!withinAvailableBounds || !mapSourceCoversPoint(source, center)) {
+    return "Ortofotos are unavailable at this position. Vector remains off.";
+  }
+  return undefined;
 }
 
 export function compositeOnlineZoomRange(
@@ -159,6 +182,18 @@ export function selectDefaultBaseSource(
       right.defaultPriority - left.defaultPriority ||
       left.sourceId.localeCompare(right.sourceId);
   })[0] ?? candidates.find((source) => source.role === "VECTOR_BASEMAP");
+}
+
+export function retainOrSelectBaseSource(
+  catalog: RockdevMapCatalog,
+  selectedSourceId: string | undefined,
+  onlineAtCatalogLoad: boolean,
+): string | undefined {
+  const selected = catalog.sources.find((source) => source.sourceId === selectedSourceId);
+  if (selected && (selected.role === "VECTOR_BASEMAP" || isImageryRole(selected.role))) {
+    return selected.sourceId;
+  }
+  return selectDefaultBaseSource(catalog, onlineAtCatalogLoad)?.sourceId;
 }
 
 type PolygonCoordinates = [number, number][][];

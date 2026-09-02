@@ -8,6 +8,8 @@ import type { MapPackWorkerConfig } from "./config.js";
 
 interface WorkRow {
   id: string;
+  imagery_source_id: string;
+  source_version: string;
   west: number;
   south: number;
   east: number;
@@ -35,6 +37,18 @@ export const MAXIMUM_MAP_PACK_BYTES = 8 * GIBIBYTE;
 export const MAXIMUM_MAP_PACK_STORE_BYTES = 100 * GIBIBYTE;
 const PortableFileName = /^rockdev-ortofotos2025-[a-f0-9]{64}\.pmtiles$/u;
 const StagingFileName = /^staging-[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.part$/u;
+
+export function mapPackExtractionArguments(
+  config: Pick<MapPackWorkerConfig, "masterArchive" | "minimumZoom">,
+  outputPath: string,
+  work: Pick<WorkRow, "west" | "south" | "east" | "north" | "maximum_zoom">,
+): string[] {
+  return [
+    "extract", config.masterArchive, outputPath,
+    `--bbox=${work.west},${work.south},${work.east},${work.north}`,
+    `--minzoom=${config.minimumZoom}`, `--maxzoom=${work.maximum_zoom}`, "--overfetch=0",
+  ];
+}
 
 export function maximumMapPackOutputBytes(currentStoreBytes: number): number {
   if (!Number.isSafeInteger(currentStoreBytes) || currentStoreBytes < 0 ||
@@ -135,7 +149,8 @@ export class MapPackWorker {
       // cannot starve the seven-day retention ledger.
       if (await this.purgeExpired(client)) return true;
       const selected = await client.query<WorkRow>(`
-        SELECT request.id, public.ST_XMin(public.Box3D(request.bounds)) AS west,
+        SELECT request.id, request.imagery_source_id, request.source_version,
+               public.ST_XMin(public.Box3D(request.bounds)) AS west,
                public.ST_YMin(public.Box3D(request.bounds)) AS south,
                public.ST_XMax(public.Box3D(request.bounds)) AS east,
                public.ST_YMax(public.Box3D(request.bounds)) AS north,
@@ -157,6 +172,20 @@ export class MapPackWorker {
         [`rockdev:map-pack:${work.id}`],
       );
       if (!lock.rows[0]?.locked) return false;
+      if (work.imagery_source_id !== this.config.expectedImagerySourceId ||
+          work.source_version !== this.config.expectedImagerySourceVersion) {
+        await client.query(
+          `INSERT INTO rockdev.map_pack_status_events (pack_id, state, failure_code, detail)
+           VALUES ($1, 'FAILED', 'source_version_mismatch', $2::jsonb)`,
+          [work.id, JSON.stringify({
+            requestedSourceId: work.imagery_source_id,
+            requestedSourceVersion: work.source_version,
+            expectedSourceId: this.config.expectedImagerySourceId,
+            expectedSourceVersion: this.config.expectedImagerySourceVersion,
+          })],
+        );
+        return true;
+      }
       await client.query(
         "INSERT INTO rockdev.map_pack_status_events (pack_id, state) VALUES ($1, 'BUILDING')",
         [work.id],
@@ -240,11 +269,11 @@ export class MapPackWorker {
       const maximumOutputBytes = maximumMapPackOutputBytes(
         await mapPackStoreBytes(this.config.dataRoot),
       );
-      await run(this.config.pmtilesExecutable, [
-        "extract", this.config.masterArchive, stagingPath,
-        `--bbox=${work.west},${work.south},${work.east},${work.north}`,
-        "--minzoom=14", `--maxzoom=${work.maximum_zoom}`, "--overfetch=0",
-      ], { path: stagingPath, maximumBytes: maximumOutputBytes });
+      await run(this.config.pmtilesExecutable, mapPackExtractionArguments(
+        this.config,
+        stagingPath,
+        work,
+      ), { path: stagingPath, maximumBytes: maximumOutputBytes });
       await run(this.config.pmtilesExecutable, ["verify", stagingPath]);
       const artifact = await digestFile(stagingPath);
       const fileName = `rockdev-ortofotos2025-${artifact.sha256}.pmtiles`;

@@ -93,6 +93,47 @@ test("catalog v2 binds imagery, trails, routing, and dual terrain to eight artif
     /geospatial_deployment_manifest_invalid/u);
 });
 
+test("deployment v2 binds the z8 imagery transition and complete recovery inventory", async () => {
+  const manifest = JSON.parse(await readFile(new URL(
+    "../geospatial/deployment-manifest.arrabida-v3.example.json",
+    import.meta.url,
+  ), "utf8"));
+  assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest, environment));
+
+  const wrongParent = structuredClone(manifest);
+  wrongParent.imageryDerivationReceipt.receipt.parent.catalogVersion = "unrelated-catalog";
+  assert.throws(() => validateGeospatialDeploymentManifest(wrongParent, environment),
+    /geospatial_deployment_manifest_invalid/u);
+
+  const incompleteInventory = structuredClone(manifest);
+  incompleteInventory.imageryDerivationReceipt.receipt.zoomInventory.pop();
+  assert.throws(() => validateGeospatialDeploymentManifest(incompleteInventory, environment),
+    /geospatial_deployment_manifest_invalid/u);
+
+  const wrongProvenance = structuredClone(manifest);
+  wrongProvenance.catalog.sources.find((source) =>
+    source.sourceId === "arrabida-ortofotos-2025").online.layers = "unreviewed";
+  assert.throws(() => validateGeospatialDeploymentManifest(wrongProvenance, environment),
+    /geospatial_deployment_manifest_invalid/u);
+
+  const wrongRuntime = new Map(environment);
+  wrongRuntime.set("ROCKDEV_MAP_IMAGERY_FILE_NAME", "arrabida-ortofotos-2025-v1.pmtiles");
+  wrongRuntime.set("ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
+    "dgt-ortofotos-2025-webp95-v1");
+  wrongRuntime.set("ROCKDEV_MAP_PACK_MINIMUM_ZOOM", "14");
+  assert.throws(() => validateGeospatialDeploymentManifest(manifest, wrongRuntime),
+    /geospatial_deployment_manifest_invalid/u);
+
+  const receiptless = structuredClone(manifest);
+  receiptless.schemaVersion = 1;
+  receiptless.contract = "topomare.rockdev.geospatial-deployment.v1";
+  delete receiptless.previousCatalogVersion;
+  delete receiptless.changedSourceIds;
+  delete receiptless.imageryDerivationReceipt;
+  assert.throws(() => validateGeospatialDeploymentManifest(receiptless),
+    /geospatial_deployment_manifest_invalid/u);
+});
+
 test("documentation release renders only in explicit example mode", () => {
   const model = renderCompose(environmentPath.pathname);
   assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
@@ -118,6 +159,20 @@ test("runtime images require immutable digests without a clean-tree requirement"
   const candidate = new Map(environment);
   candidate.delete("ROCKDEV_SOURCE_COMMIT");
   assert.doesNotThrow(() => validateReleaseEnvironment(candidate, { allowExample: true }));
+});
+
+test("release imagery settings are manifest-derived coherent v1 or v2 bindings", () => {
+  const legacy = new Map(environment);
+  legacy.set("ROCKDEV_MAP_IMAGERY_FILE_NAME", "arrabida-ortofotos-2025-v1.pmtiles");
+  legacy.set("ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
+    "dgt-ortofotos-2025-webp95-v1");
+  legacy.set("ROCKDEV_MAP_PACK_MINIMUM_ZOOM", "14");
+  assert.doesNotThrow(() => validateReleaseEnvironment(legacy, { allowExample: true }));
+
+  const mixed = new Map(environment);
+  mixed.set("ROCKDEV_MAP_IMAGERY_FILE_NAME", "arrabida-ortofotos-2025-v1.pmtiles");
+  assert.throws(() => validateReleaseEnvironment(mixed, { allowExample: true }),
+    /map_imagery_release_binding_invalid/u);
 });
 
 test("Compose rejects a public private service and export network drift", () => {

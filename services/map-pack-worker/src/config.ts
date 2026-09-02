@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import { isAbsolute, resolve } from "node:path";
+import { basename, isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 
 const AbsolutePathSchema = z.string().min(1).refine(
@@ -12,14 +12,41 @@ const EnvironmentSchema = z.object({
   ROCKDEV_MAP_PACK_DATABASE_URL_FILE: AbsolutePathSchema,
   ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE: AbsolutePathSchema,
   ROCKDEV_MAP_PACK_MASTER_ARCHIVE: AbsolutePathSchema,
+  ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID: z.literal("arrabida-ortofotos-2025"),
+  ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION: z.enum([
+    "dgt-ortofotos-2025-webp95-v1",
+    "dgt-ortofotos-2025-webp95-z8-19-v2",
+  ]),
+  ROCKDEV_MAP_PACK_MINIMUM_ZOOM: z.coerce.number().int().min(0).max(19),
   ROCKDEV_MAP_PACK_DATA_ROOT: AbsolutePathSchema,
   ROCKDEV_MAP_PACK_POLL_MILLISECONDS: z.coerce.number().int().min(1_000).max(60_000).default(5_000),
-}).passthrough();
+}).passthrough().superRefine((environment, context) => {
+  const legacy = environment.ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION ===
+      "dgt-ortofotos-2025-webp95-v1" &&
+    environment.ROCKDEV_MAP_PACK_MINIMUM_ZOOM === 14 &&
+    basename(environment.ROCKDEV_MAP_PACK_MASTER_ARCHIVE) ===
+      "arrabida-ortofotos-2025-v1.pmtiles";
+  const overview = environment.ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION ===
+      "dgt-ortofotos-2025-webp95-z8-19-v2" &&
+    environment.ROCKDEV_MAP_PACK_MINIMUM_ZOOM === 8 &&
+    basename(environment.ROCKDEV_MAP_PACK_MASTER_ARCHIVE) ===
+      "arrabida-ortofotos-2025-v2.pmtiles";
+  if (!legacy && !overview) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION"],
+      message: "map-pack imagery filename, version, and minimum zoom must be one coherent release",
+    });
+  }
+});
 
 export interface MapPackWorkerConfig {
   databaseUrl: string;
   pmtilesExecutable: string;
   masterArchive: string;
+  expectedImagerySourceId: "arrabida-ortofotos-2025";
+  expectedImagerySourceVersion: string;
+  minimumZoom: number;
   dataRoot: string;
   pollMilliseconds: number;
 }
@@ -63,6 +90,9 @@ export async function loadConfig(environment: NodeJS.ProcessEnv): Promise<MapPac
     databaseUrl,
     pmtilesExecutable: parsed.ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE,
     masterArchive: parsed.ROCKDEV_MAP_PACK_MASTER_ARCHIVE,
+    expectedImagerySourceId: parsed.ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID,
+    expectedImagerySourceVersion: parsed.ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION,
+    minimumZoom: parsed.ROCKDEV_MAP_PACK_MINIMUM_ZOOM,
     dataRoot: parsed.ROCKDEV_MAP_PACK_DATA_ROOT,
     pollMilliseconds: parsed.ROCKDEV_MAP_PACK_POLL_MILLISECONDS,
   };

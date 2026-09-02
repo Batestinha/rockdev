@@ -1,0 +1,794 @@
+{
+  "schemaVersion": 2,
+  "contract": "topomare.rockdev.geospatial-deployment.v2",
+  "publicMapOrigin": "https://rockdev.topomare.de",
+  "previousCatalogVersion": "arrabida-dgt-ortofotos-lidar-trails-2026-08-30-v2",
+  "changedSourceIds": [
+    "arrabida-ortofotos-2025"
+  ],
+  "catalog": {
+    "schemaVersion": 2,
+    "contract": "topomare.rockdev.map-catalog.v2",
+    "catalogVersion": "arrabida-dgt-ortofotos-lidar-trails-2026-09-02-v3",
+    "generatedAt": "2026-09-02T12:00:00.000Z",
+    "areas": {
+      "park": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -9.25,
+              38.38
+            ],
+            [
+              -8.82,
+              38.38
+            ],
+            [
+              -8.82,
+              38.62
+            ],
+            [
+              -9.25,
+              38.62
+            ],
+            [
+              -9.25,
+              38.38
+            ]
+          ]
+        ]
+      },
+      "land": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -9.25,
+              38.38
+            ],
+            [
+              -8.82,
+              38.38
+            ],
+            [
+              -8.82,
+              38.62
+            ],
+            [
+              -9.25,
+              38.62
+            ],
+            [
+              -9.25,
+              38.38
+            ]
+          ]
+        ]
+      },
+      "acquisition": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -9.26,
+              38.37
+            ],
+            [
+              -8.81,
+              38.37
+            ],
+            [
+              -8.81,
+              38.63
+            ],
+            [
+              -9.26,
+              38.63
+            ],
+            [
+              -9.26,
+              38.37
+            ]
+          ]
+        ]
+      },
+      "terrainSupport": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -9.27,
+              38.36
+            ],
+            [
+              -8.8,
+              38.36
+            ],
+            [
+              -8.8,
+              38.64
+            ],
+            [
+              -9.27,
+              38.64
+            ],
+            [
+              -9.27,
+              38.36
+            ]
+          ]
+        ]
+      }
+    },
+    "sources": [
+      {
+        "sourceId": "portugal-vector",
+        "sourceVersion": "portugal-protomaps-2026-08-26",
+        "title": "Portugal vector map",
+        "kind": "VECTOR_PMTILES",
+        "role": "VECTOR_BASEMAP",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.6,
+                36.9
+              ],
+              [
+                -6.1,
+                36.9
+              ],
+              [
+                -6.1,
+                42.2
+              ],
+              [
+                -9.6,
+                42.2
+              ],
+              [
+                -9.6,
+                36.9
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 0,
+        "maximumZoom": 14,
+        "defaultPriority": 1,
+        "attribution": {
+          "text": "© OpenStreetMap contributors",
+          "url": "https://www.openstreetmap.org/copyright"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://www.openstreetmap.org/copyright",
+          "reviewedAt": "2026-08-29T00:00:00.000Z",
+          "basisSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/portugal.pmtiles",
+        "archiveSha256": "1111111111111111111111111111111111111111111111111111111111111111",
+        "archiveByteSize": 1,
+        "vectorSchema": "PROTOMAPS"
+      },
+      {
+        "sourceId": "arrabida-ortofotos-2025",
+        "sourceVersion": "dgt-ortofotos-2025-webp95-z8-19-v2",
+        "title": "DGT Ortofotos 2025",
+        "kind": "COMPOSITE_IMAGERY",
+        "role": "IMAGERY_BASEMAP",
+        "regionId": "arrabida",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.26,
+                38.37
+              ],
+              [
+                -8.81,
+                38.37
+              ],
+              [
+                -8.81,
+                38.63
+              ],
+              [
+                -9.26,
+                38.63
+              ],
+              [
+                -9.26,
+                38.37
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 8,
+        "maximumZoom": 19,
+        "defaultPriority": 100,
+        "attribution": {
+          "text": "Direção-Geral do Território — Ortofotos 2025",
+          "url": "https://dados.gov.pt/pt/datasets/ortofotos-25-cm-portugal-continental-2025"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-29T00:00:00.000Z",
+          "basisSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-ortofotos-2025-v2.pmtiles",
+        "archiveSha256": "9999999999999999999999999999999999999999999999999999999999999999",
+        "archiveByteSize": 9,
+        "tileSize": 256,
+        "format": "WEBP",
+        "online": {
+          "kind": "WMS_RASTER",
+          "coverage": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -9.6,
+                  36.9
+                ],
+                [
+                  -6.1,
+                  36.9
+                ],
+                [
+                  -6.1,
+                  42.2
+                ],
+                [
+                  -9.6,
+                  42.2
+                ],
+                [
+                  -9.6,
+                  36.9
+                ]
+              ]
+            ]
+          },
+          "minimumZoom": 14,
+          "maximumZoom": 19,
+          "baseUrl": "https://cartografia.dgterritorio.gov.pt/wms/ortos2025",
+          "version": "1.1.1",
+          "spatialReference": "EPSG:3857",
+          "layers": "Ortos2025-RGB",
+          "styles": "",
+          "format": "image/jpeg",
+          "tileSize": 256
+        }
+      },
+      {
+        "sourceId": "arrabida-trails",
+        "sourceVersion": "arrabida-osm-physical-ways-2026-08-29",
+        "title": "Physical trails",
+        "kind": "VECTOR_TRAILS_PMTILES",
+        "role": "TRAIL_OVERLAY",
+        "regionId": "arrabida",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.25,
+                38.38
+              ],
+              [
+                -8.82,
+                38.38
+              ],
+              [
+                -8.82,
+                38.62
+              ],
+              [
+                -9.25,
+                38.62
+              ],
+              [
+                -9.25,
+                38.38
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 12,
+        "maximumZoom": 19,
+        "defaultPriority": 100,
+        "attribution": {
+          "text": "© OpenStreetMap contributors",
+          "url": "https://www.openstreetmap.org/copyright"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://opendatacommons.org/licenses/odbl/",
+          "reviewedAt": "2026-08-29T00:00:00.000Z",
+          "basisSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-trails-v1.pmtiles",
+        "archiveSha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "archiveByteSize": 3,
+        "sourceLayer": "trails",
+        "junctionSourceLayer": "trail_junctions",
+        "sourceSnapshot": "2026-08-29T00:00:00.000Z"
+      },
+      {
+        "sourceId": "arrabida-base-dem",
+        "sourceVersion": "dgt-mdt10m2024-regional-v1",
+        "title": "Regional terrain 10 m",
+        "kind": "RASTER_DEM_PMTILES",
+        "role": "LIDAR_DEM",
+        "regionId": "arrabida",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.27,
+                38.36
+              ],
+              [
+                -8.8,
+                38.36
+              ],
+              [
+                -8.8,
+                38.64
+              ],
+              [
+                -9.27,
+                38.64
+              ],
+              [
+                -9.27,
+                38.36
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 8,
+        "maximumZoom": 14,
+        "defaultPriority": 10,
+        "attribution": {
+          "text": "Direção-Geral do Território — MDT10m2024",
+          "url": "https://www.dgterritorio.gov.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-29T00:00:00.000Z",
+          "basisSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-base-dem-v1.pmtiles",
+        "archiveSha256": "5555555555555555555555555555555555555555555555555555555555555555",
+        "archiveByteSize": 5,
+        "encoding": "terrarium",
+        "tileSize": 256,
+        "verticalDatum": "CASCAIS_HEIGHT",
+        "resolutionClass": "BASE",
+        "nativeResolutionMetres": 10
+      },
+      {
+        "sourceId": "arrabida-lidar-dem",
+        "sourceVersion": "dgt-lidar-05m-v2",
+        "title": "Arrábida LiDAR terrain 0.5 m",
+        "kind": "RASTER_DEM_PMTILES",
+        "role": "LIDAR_DEM",
+        "regionId": "arrabida",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.27,
+                38.36
+              ],
+              [
+                -8.8,
+                38.36
+              ],
+              [
+                -8.8,
+                38.64
+              ],
+              [
+                -9.27,
+                38.64
+              ],
+              [
+                -9.27,
+                38.36
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 14,
+        "maximumZoom": 18,
+        "defaultPriority": 100,
+        "attribution": {
+          "text": "Direção-Geral do Território — LiDAR DTM",
+          "url": "https://www.dgterritorio.gov.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-29T00:00:00.000Z",
+          "basisSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-lidar-dem-v2.pmtiles",
+        "archiveSha256": "6666666666666666666666666666666666666666666666666666666666666666",
+        "archiveByteSize": 6,
+        "encoding": "terrarium",
+        "tileSize": 256,
+        "verticalDatum": "CASCAIS_HEIGHT",
+        "resolutionClass": "DETAIL",
+        "nativeResolutionMetres": 0.5
+      },
+      {
+        "sourceId": "arrabida-lidar-slope",
+        "sourceVersion": "dgt-lidar-slope-v2",
+        "title": "Arrábida LiDAR slope",
+        "kind": "RASTER_PMTILES",
+        "role": "LIDAR_SLOPE",
+        "regionId": "arrabida",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.25,
+                38.38
+              ],
+              [
+                -8.82,
+                38.38
+              ],
+              [
+                -8.82,
+                38.62
+              ],
+              [
+                -9.25,
+                38.62
+              ],
+              [
+                -9.25,
+                38.38
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 11,
+        "maximumZoom": 18,
+        "defaultPriority": 50,
+        "attribution": {
+          "text": "Direção-Geral do Território — LiDAR-derived slope",
+          "url": "https://www.dgterritorio.gov.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-29T00:00:00.000Z",
+          "basisSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-lidar-slope-v2.pmtiles",
+        "archiveSha256": "7777777777777777777777777777777777777777777777777777777777777777",
+        "archiveByteSize": 7,
+        "tileSize": 256,
+        "format": "PNG"
+      },
+      {
+        "sourceId": "arrabida-lidar-contours",
+        "sourceVersion": "dgt-lidar-contours-v2",
+        "title": "Arrábida 2 m contours",
+        "kind": "VECTOR_PMTILES",
+        "role": "LIDAR_CONTOURS",
+        "regionId": "arrabida",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.25,
+                38.38
+              ],
+              [
+                -8.82,
+                38.38
+              ],
+              [
+                -8.82,
+                38.62
+              ],
+              [
+                -9.25,
+                38.62
+              ],
+              [
+                -9.25,
+                38.38
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 10,
+        "maximumZoom": 18,
+        "defaultPriority": 50,
+        "attribution": {
+          "text": "Direção-Geral do Território — LiDAR-derived contours",
+          "url": "https://www.dgterritorio.gov.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-29T00:00:00.000Z",
+          "basisSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-lidar-contours-v2.pmtiles",
+        "archiveSha256": "8888888888888888888888888888888888888888888888888888888888888888",
+        "archiveByteSize": 8,
+        "sourceLayer": "contours"
+      }
+    ],
+    "trailRoutingGraph": {
+      "contract": "topomare.rockdev.trail-routing-graph.v1",
+      "graphVersion": "arrabida-osm-physical-ways-2026-08-29",
+      "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-trail-routing-v1.pbf",
+      "archiveSha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "archiveByteSize": 4,
+      "sourceSnapshot": "2026-08-29T00:00:00.000Z",
+      "coverage": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -9.25,
+              38.38
+            ],
+            [
+              -8.82,
+              38.38
+            ],
+            [
+              -8.82,
+              38.62
+            ],
+            [
+              -9.25,
+              38.62
+            ],
+            [
+              -9.25,
+              38.38
+            ]
+          ]
+        ]
+      },
+      "nodeCount": 1,
+      "edgeCount": 1
+    }
+  },
+  "artifacts": [
+    {
+      "sourceId": "portugal-vector",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/portugal.pmtiles",
+      "fileName": "portugal.pmtiles",
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+      "byteSize": 1
+    },
+    {
+      "sourceId": "arrabida-ortofotos-2025",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-ortofotos-2025-v2.pmtiles",
+      "fileName": "arrabida-ortofotos-2025-v2.pmtiles",
+      "sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+      "byteSize": 9
+    },
+    {
+      "sourceId": "arrabida-trails",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-trails-v1.pmtiles",
+      "fileName": "arrabida-trails-v1.pmtiles",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "byteSize": 3
+    },
+    {
+      "sourceId": "arrabida-trail-routing",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-trail-routing-v1.pbf",
+      "fileName": "arrabida-trail-routing-v1.pbf",
+      "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+      "byteSize": 4
+    },
+    {
+      "sourceId": "arrabida-base-dem",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-base-dem-v1.pmtiles",
+      "fileName": "arrabida-base-dem-v1.pmtiles",
+      "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "byteSize": 5
+    },
+    {
+      "sourceId": "arrabida-lidar-dem",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-lidar-dem-v2.pmtiles",
+      "fileName": "arrabida-lidar-dem-v2.pmtiles",
+      "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "byteSize": 6
+    },
+    {
+      "sourceId": "arrabida-lidar-slope",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-lidar-slope-v2.pmtiles",
+      "fileName": "arrabida-lidar-slope-v2.pmtiles",
+      "sha256": "7777777777777777777777777777777777777777777777777777777777777777",
+      "byteSize": 7
+    },
+    {
+      "sourceId": "arrabida-lidar-contours",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-lidar-contours-v2.pmtiles",
+      "fileName": "arrabida-lidar-contours-v2.pmtiles",
+      "sha256": "8888888888888888888888888888888888888888888888888888888888888888",
+      "byteSize": 8
+    }
+  ],
+  "imageryDerivationReceipt": {
+    "fileName": "arrabida-ortofotos-2025-v2.receipt.json",
+    "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "byteSize": 4096,
+    "receipt": {
+      "schemaVersion": 1,
+      "contract": "topomare.rockdev.imagery-overview-derivation.v1",
+      "generatedAt": "2026-09-02T12:00:00.000Z",
+      "parent": {
+        "sourceReleaseId": "81b5b6d3-a4c1-4814-8c68-9457708ae616",
+        "catalogVersion": "arrabida-dgt-ortofotos-lidar-trails-2026-08-30-v2",
+        "sourceId": "arrabida-ortofotos-2025",
+        "sourceVersion": "dgt-ortofotos-2025-webp95-v1",
+        "fileName": "arrabida-ortofotos-2025-v1.pmtiles",
+        "byteSize": 2,
+        "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+        "minimumZoom": 14,
+        "maximumZoom": 19,
+        "bounds": [
+          -9.26,
+          38.37,
+          -8.81,
+          38.63
+        ]
+      },
+      "output": {
+        "sourceId": "arrabida-ortofotos-2025",
+        "sourceVersion": "dgt-ortofotos-2025-webp95-z8-19-v2",
+        "fileName": "arrabida-ortofotos-2025-v2.pmtiles",
+        "byteSize": 9,
+        "sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+        "minimumZoom": 8,
+        "maximumZoom": 19,
+        "bounds": [
+          -9.26,
+          38.37,
+          -8.81,
+          38.63
+        ]
+      },
+      "toolchain": {
+        "builderImage": "ghcr.io/batestinha/rockdev-geospatial@sha256:4444444444444444444444444444444444444444444444444444444444444444",
+        "node": "v22.23.2",
+        "gdaladdo": {
+          "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+          "version": "GDAL 3.13.3"
+        },
+        "pmtiles": {
+          "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+          "version": "1.31.2"
+        }
+      },
+      "zoomInventory": [
+        {
+          "zoom": 8,
+          "tileCount": 1,
+          "tileBytes": 1024
+        },
+        {
+          "zoom": 9,
+          "tileCount": 2,
+          "tileBytes": 2048
+        },
+        {
+          "zoom": 10,
+          "tileCount": 3,
+          "tileBytes": 3072
+        },
+        {
+          "zoom": 11,
+          "tileCount": 4,
+          "tileBytes": 4096
+        },
+        {
+          "zoom": 12,
+          "tileCount": 5,
+          "tileBytes": 5120
+        },
+        {
+          "zoom": 13,
+          "tileCount": 6,
+          "tileBytes": 6144
+        },
+        {
+          "zoom": 14,
+          "tileCount": 7,
+          "tileBytes": 7168
+        },
+        {
+          "zoom": 15,
+          "tileCount": 8,
+          "tileBytes": 8192
+        },
+        {
+          "zoom": 16,
+          "tileCount": 9,
+          "tileBytes": 9216
+        },
+        {
+          "zoom": 17,
+          "tileCount": 10,
+          "tileBytes": 10240
+        },
+        {
+          "zoom": 18,
+          "tileCount": 11,
+          "tileBytes": 11264
+        },
+        {
+          "zoom": 19,
+          "tileCount": 12,
+          "tileBytes": 12288
+        }
+      ],
+      "validation": {
+        "inputDigestAndHeaderVerified": true,
+        "boundsUnchanged": true,
+        "highZoomCoordinatesIdentical": true,
+        "highZoomPayloadsByteIdentical": true,
+        "populatedZooms": [
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15,
+          16,
+          17,
+          18,
+          19
+        ],
+        "lowerZoomWebpSamples": 12
+      }
+    }
+  }
+}

@@ -11,6 +11,7 @@ import {
   type RockdevMapSource,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
+import { RockdevImageryDerivationReceiptSchema } from "./lib/imagery-overview-derivation.js";
 
 // Keep this equal to MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES in the release
 // build contract. Detailed source/acquisition evidence is intentionally retained
@@ -33,7 +34,15 @@ const HttpsAcquisitionUrlSchema = z.string().url().superRefine((value, context) 
   }
 });
 
-export const RockdevGeospatialDeploymentManifestSchema = z.object({
+const GeospatialArtifactSchema = z.object({
+  sourceId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/u),
+  acquisitionUrl: HttpsAcquisitionUrlSchema,
+  fileName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf)$/u),
+  sha256: Sha256Schema,
+  byteSize: z.number().int().positive().max(MAXIMUM_ARTIFACT_BYTES),
+}).strict();
+
+export const RockdevGeospatialDeploymentManifestV1Schema = z.object({
   schemaVersion: z.literal(1),
   contract: z.literal("topomare.rockdev.geospatial-deployment.v1"),
   publicMapOrigin: HttpsAcquisitionUrlSchema.refine(
@@ -41,14 +50,90 @@ export const RockdevGeospatialDeploymentManifestSchema = z.object({
     "public map origin must be one exact HTTPS origin",
   ),
   catalog: RockdevMapCatalogSchema,
-  artifacts: z.array(z.object({
-    sourceId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/u),
-    acquisitionUrl: HttpsAcquisitionUrlSchema,
-    fileName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf)$/u),
-    sha256: Sha256Schema,
-    byteSize: z.number().int().positive().max(MAXIMUM_ARTIFACT_BYTES),
-  }).strict()).min(1).max(20),
+  artifacts: z.array(GeospatialArtifactSchema).min(1).max(20),
 }).strict().superRefine((manifest, context) => {
+  validateManifestBindings(manifest, context);
+  const imagery = manifest.catalog.sources.find((source) =>
+    source.sourceId === "arrabida-ortofotos-2025");
+  const artifact = manifest.artifacts.find((candidate) =>
+    candidate.sourceId === "arrabida-ortofotos-2025");
+  if (imagery?.sourceVersion === "dgt-ortofotos-2025-webp95-z8-19-v2" ||
+      artifact?.fileName === "arrabida-ortofotos-2025-v2.pmtiles") {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["schemaVersion"],
+      message: "the z8-19 Ortofotos release requires deployment manifest v2 and its receipt",
+    });
+  }
+});
+
+export const RockdevGeospatialDeploymentManifestV2Schema = z.object({
+  schemaVersion: z.literal(2),
+  contract: z.literal("topomare.rockdev.geospatial-deployment.v2"),
+  publicMapOrigin: HttpsAcquisitionUrlSchema.refine(
+    (value) => new URL(value).origin === value,
+    "public map origin must be one exact HTTPS origin",
+  ),
+  previousCatalogVersion: z.string().trim().min(1).max(255),
+  changedSourceIds: z.array(
+    z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/u),
+  ).min(1).max(20),
+  catalog: RockdevMapCatalogSchema,
+  artifacts: z.array(GeospatialArtifactSchema).min(1).max(20),
+  imageryDerivationReceipt: z.object({
+    fileName: z.literal("arrabida-ortofotos-2025-v2.receipt.json"),
+    sha256: Sha256Schema,
+    byteSize: z.number().int().min(2).max(1_048_576),
+    receipt: RockdevImageryDerivationReceiptSchema,
+  }).strict(),
+}).strict().superRefine((manifest, context) => {
+  validateManifestBindings(manifest, context);
+  const changed = new Set(manifest.changedSourceIds);
+  if (changed.size !== manifest.changedSourceIds.length ||
+      manifest.catalog.catalogVersion === manifest.previousCatalogVersion ||
+      [...changed].some((sourceId) => !manifest.catalog.sources.some((source) =>
+        source.sourceId === sourceId))) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["changedSourceIds"],
+      message: "changed source IDs must be unique current sources in a new catalog version",
+    });
+  }
+  const receipt = manifest.imageryDerivationReceipt.receipt;
+  const source = manifest.catalog.sources.find((candidate) =>
+    candidate.sourceId === receipt.output.sourceId);
+  const artifact = manifest.artifacts.find((candidate) =>
+    candidate.sourceId === receipt.output.sourceId);
+  if (!changed.has(receipt.output.sourceId) ||
+      receipt.parent.catalogVersion !== manifest.previousCatalogVersion ||
+      !source || source.kind !== "COMPOSITE_IMAGERY" ||
+      source.sourceVersion !== receipt.output.sourceVersion ||
+      source.minimumZoom !== receipt.output.minimumZoom ||
+      source.maximumZoom !== receipt.output.maximumZoom ||
+      source.archiveSha256 !== receipt.output.sha256 ||
+      source.archiveByteSize !== receipt.output.byteSize ||
+      !artifact || artifact.fileName !== receipt.output.fileName ||
+      artifact.sha256 !== receipt.output.sha256 || artifact.byteSize !== receipt.output.byteSize) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["imageryDerivationReceipt"],
+      message: "imagery derivation receipt is not bound to the catalog transition and artifact",
+    });
+  }
+});
+
+export const RockdevGeospatialDeploymentManifestSchema = z.union([
+  RockdevGeospatialDeploymentManifestV2Schema,
+  RockdevGeospatialDeploymentManifestV1Schema,
+]);
+
+type ManifestBindingInput = {
+  publicMapOrigin: string;
+  catalog: RockdevMapCatalog;
+  artifacts: Array<z.infer<typeof GeospatialArtifactSchema>>;
+};
+
+function validateManifestBindings(manifest: ManifestBindingInput, context: z.RefinementCtx): void {
   const artifacts = new Map(manifest.artifacts.map((artifact) => [artifact.sourceId, artifact]));
   if (artifacts.size !== manifest.artifacts.length) {
     context.addIssue({
@@ -99,7 +184,7 @@ export const RockdevGeospatialDeploymentManifestSchema = z.object({
       });
     }
   }
-});
+}
 
 export type RockdevGeospatialDeploymentManifest = z.infer<
   typeof RockdevGeospatialDeploymentManifestSchema
@@ -228,8 +313,10 @@ async function writeFully(
 async function acquireArtifact(
   root: string,
   artifact: RockdevGeospatialDeploymentManifest["artifacts"][number],
+  reuseVerifiedMetadata = false,
 ): Promise<void> {
   const finalPath = join(root, artifact.fileName);
+  if (reuseVerifiedMetadata) return;
   const existingDigest = await digestFile(finalPath, artifact.byteSize);
   if (existingDigest === artifact.sha256) return;
   if (existingDigest !== undefined) {
@@ -268,6 +355,73 @@ async function acquireArtifact(
   await rename(temporaryPath, finalPath);
 }
 
+async function readCurrentCatalog(root: string): Promise<RockdevMapCatalog | undefined> {
+  let handle;
+  try {
+    handle = await open(join(root, "catalog.json"), constants.O_RDONLY | constants.O_NOFOLLOW);
+    const before = await handle.stat();
+    if (!before.isFile() || before.nlink !== 1 || before.size < 2 ||
+        before.size > MAXIMUM_MANIFEST_BYTES ||
+        (before.mode & 0o022) !== 0) return undefined;
+    const bytes = await handle.readFile();
+    const after = await handle.stat();
+    if (before.dev !== after.dev || before.ino !== after.ino || before.size !== after.size ||
+        before.mtimeMs !== after.mtimeMs || before.ctimeMs !== after.ctimeMs) return undefined;
+    return RockdevMapCatalogSchema.parse(JSON.parse(
+      new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+    ));
+  } catch {
+    return undefined;
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+}
+
+function catalogArtifactBinding(catalog: RockdevMapCatalog, sourceId: string): unknown {
+  if (sourceId === "arrabida-trail-routing" && catalog.schemaVersion === 2) {
+    return catalog.trailRoutingGraph;
+  }
+  return catalog.sources.find((source) => source.sourceId === sourceId);
+}
+
+async function hasSafeArtifactMetadata(
+  root: string,
+  artifact: RockdevGeospatialDeploymentManifest["artifacts"][number],
+): Promise<boolean> {
+  let handle;
+  try {
+    handle = await open(join(root, artifact.fileName), constants.O_RDONLY | constants.O_NOFOLLOW);
+    const metadata = await handle.stat();
+    return metadata.isFile() && metadata.size === artifact.byteSize && metadata.nlink === 1 &&
+      (metadata.mode & 0o022) === 0;
+  } catch {
+    return false;
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+}
+
+export async function reusableArtifactSourceIds(
+  manifest: RockdevGeospatialDeploymentManifest,
+  root: string,
+): Promise<Set<string>> {
+  if (manifest.schemaVersion !== 2) return new Set();
+  const current = await readCurrentCatalog(root);
+  if (!current || current.catalogVersion !== manifest.previousCatalogVersion) return new Set();
+  const changed = new Set(manifest.changedSourceIds);
+  const reusable = manifest.artifacts.filter((artifact) => !changed.has(artifact.sourceId));
+  for (const artifact of reusable) {
+    const currentBinding = catalogArtifactBinding(current, artifact.sourceId);
+    const incomingBinding = catalogArtifactBinding(manifest.catalog, artifact.sourceId);
+    if (!currentBinding || !incomingBinding ||
+        JSON.stringify(currentBinding) !== JSON.stringify(incomingBinding) ||
+        !await hasSafeArtifactMetadata(root, artifact)) {
+      return new Set();
+    }
+  }
+  return new Set(reusable.map((artifact) => artifact.sourceId));
+}
+
 async function publishCatalog(root: string, catalog: RockdevMapCatalog): Promise<void> {
   const path = join(root, "catalog.json");
   const temporaryPath = join(root, `.catalog.${crypto.randomUUID()}.partial`);
@@ -299,7 +453,10 @@ export async function publishGeospatialMapData(
   } finally {
     await root.close();
   }
-  for (const artifact of manifest.artifacts) await acquireArtifact(outputRoot, artifact);
+  const reusable = await reusableArtifactSourceIds(manifest, outputRoot);
+  for (const artifact of manifest.artifacts) {
+    await acquireArtifact(outputRoot, artifact, reusable.has(artifact.sourceId));
+  }
   await publishCatalog(outputRoot, manifest.catalog);
 }
 

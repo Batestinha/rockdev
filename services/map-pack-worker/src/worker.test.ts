@@ -8,6 +8,7 @@ import {
   MapPackWorker,
   MAXIMUM_MAP_PACK_BYTES,
   MAXIMUM_MAP_PACK_STORE_BYTES,
+  mapPackExtractionArguments,
   maximumMapPackOutputBytes,
 } from "./worker.js";
 
@@ -28,6 +29,9 @@ function workerWithRows(rowsByQuery: unknown[][], dataRoot = "/unused/packs") {
     databaseUrl: "postgresql://unused",
     pmtilesExecutable: "/unused/pmtiles",
     masterArchive: "/unused/master.pmtiles",
+    expectedImagerySourceId: "arrabida-ortofotos-2025",
+    expectedImagerySourceVersion: "dgt-ortofotos-2025-webp95-z8-19-v2",
+    minimumZoom: 8,
     dataRoot,
     pollMilliseconds: 5_000,
   });
@@ -68,6 +72,35 @@ describe("map-pack worker state transitions", () => {
     )).toBe(true);
     expect(statements.every((statement) => !statement.includes("ST_Box3D"))).toBe(true);
     expect(statements.some((statement) => statement.includes("ready.expires_at"))).toBe(true);
+  });
+
+  it("fails a queued request closed when its imagery source version is stale", async () => {
+    const { worker, statements, parameters } = workerWithRows([
+      [],
+      [],
+      [{
+        id: "00000000-0000-4000-8000-000000000003",
+        imagery_source_id: "arrabida-ortofotos-2025",
+        source_version: "dgt-ortofotos-2025-webp95-v1",
+        west: -9.1,
+        south: 38.4,
+        east: -8.9,
+        north: 38.6,
+        maximum_zoom: 19,
+        estimated_tile_count: 100,
+      }],
+      [{ locked: true }],
+      [],
+      [],
+    ]);
+    await expect(worker.runOnce()).resolves.toBe(true);
+    expect(statements.some((statement) => statement.includes("'source_version_mismatch'")))
+      .toBe(true);
+    expect(statements.some((statement) => statement.includes("VALUES ($1, 'BUILDING')")))
+      .toBe(false);
+    expect(parameters.some((values) => values.some((value) =>
+      typeof value === "string" && value.includes("dgt-ortofotos-2025-webp95-z8-19-v2"))))
+      .toBe(true);
   });
 
   it("reconciles a verified final file from an immutable publication intent", async () => {
@@ -123,5 +156,21 @@ describe("map-pack worker state transitions", () => {
     )).toBe(MAXIMUM_MAP_PACK_BYTES);
     expect(maximumMapPackOutputBytes(MAXIMUM_MAP_PACK_STORE_BYTES - 123)).toBe(123);
     expect(() => maximumMapPackOutputBytes(MAXIMUM_MAP_PACK_STORE_BYTES)).toThrow(/100 GiB/u);
+  });
+
+  it("extracts new portable imagery packs from zoom 8", () => {
+    expect(mapPackExtractionArguments(
+      { masterArchive: "/map-data/arrabida-ortofotos-2025-v2.pmtiles", minimumZoom: 8 },
+      "/packs/staging.part",
+      { west: -9.1, south: 38.4, east: -8.9, north: 38.6, maximum_zoom: 17 },
+    )).toEqual([
+      "extract",
+      "/map-data/arrabida-ortofotos-2025-v2.pmtiles",
+      "/packs/staging.part",
+      "--bbox=-9.1,38.4,-8.9,38.6",
+      "--minzoom=8",
+      "--maxzoom=17",
+      "--overfetch=0",
+    ]);
   });
 });

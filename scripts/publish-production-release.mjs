@@ -218,7 +218,7 @@ function validateGeospatialAcquisitionInventory(inventory) {
   const geospatial = inventory.geospatialAcquisition;
   const expected = [
     ["portugal-vector", "portugal.pmtiles"],
-    ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v1.pmtiles"],
+    ["arrabida-ortofotos-2025", undefined],
     ["arrabida-trails", "arrabida-trails-v1.pmtiles"],
     ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf"],
     ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles"],
@@ -228,7 +228,9 @@ function validateGeospatialAcquisitionInventory(inventory) {
   ];
   requireExactObjectKeys(
     geospatial,
-    ["manifestSha256", "manifestSizeBytes", "catalogVersion", "artifacts"],
+    geospatial?.imagery === undefined
+      ? ["manifestSha256", "manifestSizeBytes", "catalogVersion", "artifacts"]
+      : ["manifestSha256", "manifestSizeBytes", "catalogVersion", "artifacts", "imagery"],
     "geospatial acquisition inventory",
   );
   if (!/^[a-f0-9]{64}$/u.test(geospatial.manifestSha256 ?? "") ||
@@ -241,17 +243,40 @@ function validateGeospatialAcquisitionInventory(inventory) {
   }
   for (let index = 0; index < expected.length; index += 1) {
     const artifact = geospatial.artifacts[index];
-    const [sourceId, fileName] = expected[index];
+    const [sourceId, expectedFileName] = expected[index];
     requireExactObjectKeys(
       artifact,
       ["sourceId", "fileName", "sha256", "byteSize"],
       `geospatial acquisition artifact ${sourceId}`,
     );
-    if (artifact.sourceId !== sourceId || artifact.fileName !== fileName ||
+    if (artifact.sourceId !== sourceId ||
+        (expectedFileName !== undefined && artifact.fileName !== expectedFileName) ||
+        !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf)$/u.test(artifact.fileName ?? "") ||
         !/^[a-f0-9]{64}$/u.test(artifact.sha256 ?? "") ||
         !Number.isSafeInteger(artifact.byteSize) || artifact.byteSize < 1 ||
         artifact.byteSize > 64 * 1024 * 1024 * 1024) {
       fail(`geospatial acquisition artifact ${sourceId} is invalid`);
+    }
+  }
+  if (geospatial.imagery !== undefined) {
+    requireExactObjectKeys(
+      geospatial.imagery,
+      ["sourceId", "sourceVersion", "minimumZoom", "fileName"],
+      "geospatial imagery runtime",
+    );
+    const artifact = geospatial.artifacts.find((candidate) =>
+      candidate.sourceId === geospatial.imagery.sourceId);
+    const legacy = geospatial.imagery.sourceVersion === "dgt-ortofotos-2025-webp95-v1" &&
+      geospatial.imagery.minimumZoom === 14 &&
+      geospatial.imagery.fileName === "arrabida-ortofotos-2025-v1.pmtiles";
+    const overview =
+      geospatial.imagery.sourceVersion === "dgt-ortofotos-2025-webp95-z8-19-v2" &&
+      geospatial.imagery.minimumZoom === 8 &&
+      geospatial.imagery.fileName === "arrabida-ortofotos-2025-v2.pmtiles";
+    if (geospatial.imagery.sourceId !== "arrabida-ortofotos-2025" ||
+        (!legacy && !overview) ||
+        geospatial.imagery.fileName !== artifact?.fileName) {
+      fail("geospatial imagery runtime binding is invalid");
     }
   }
 }

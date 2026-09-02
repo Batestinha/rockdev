@@ -44,11 +44,12 @@ Safari 17/iOS 17 or newer is required for WebKit offline use, and private browsi
 unsupported because it cannot guarantee durable protected storage. RockDev has no native mobile
 wrapper, app-store package, or signing identity.
 
-The primary map is MapLibre inside RockDev. Catalog v2 uses DGT Ortofotos 2025 online, a verified
-original-derived 25 cm portable imagery workflow offline, and the immutable Portugal PMTiles vector
-fallback. It adds physical OSM trail segments (not hiking itineraries), offline trail navigation,
-direct canvas markers, Arrábida LiDAR slope and 2 m contours, and automatically switched regional
-10 m/detail 0.5 m Terrarium terrain for 3D, elevation, and profile tools. Users can also save bounded
+The primary map is MapLibre inside RockDev. Catalog v2 exposes DGT Ortofotos 2025 and the immutable
+Portugal PMTiles map as mutually exclusive basemap choices. The selected basemap never changes due
+to zoom, coverage, or connectivity; unavailable Ortofotos leave the neutral background visible.
+Physical OSM trail segments (not hiking itineraries), offline trail navigation, direct canvas
+markers, Arrábida LiDAR slope and 2 m contours, and regional 10 m/detail 0.5 m Terrarium terrain
+remain independent overlays and tools. Users can also save bounded
 multi-source PMTiles ranges (at most 20,000 tiles and 1 GiB per saved region); encrypted v3 offline
 workspaces retain exact catalog/source versions while continuing to unlock older snapshots. See the
 [geospatial build boundary](ops/geospatial/README.md). Historical OrtoSat2023 evidence remains for

@@ -2,14 +2,16 @@
 
 This directory defines the offline, reproducible build boundary for terrestrial Parque Natural da
 Arrábida. Raw Ortofotos, LiDAR, national terrain, and OSM snapshots are protected working data,
-never canonical Catalog state and never production API mounts. Run the v2 build only in the pinned
-geospatial image, using `build-manifest.arrabida-v2.example.json` as the fail-closed template.
+never canonical Catalog state and never production API mounts. Run the v2 source build only in the
+pinned geospatial image, using `build-manifest.arrabida-v2.example.json` as the fail-closed template.
 
-The v2 release publishes eight public immutable artifacts: Portugal vector fallback, DGT Ortofotos
-2025 WebP-95 imagery through zoom 19, physical OSM trail segments, the paired offline routing
+The v3 catalog publishes eight public immutable artifacts: selectable Portugal Vector, DGT
+Ortofotos 2025 WebP-95 imagery at zooms 8–19, physical OSM trail segments, the paired offline routing
 graph, regional 10 m terrain, 0.5 m LiDAR terrain, LiDAR slope, and LiDAR 2 m contours. (Portugal
 vector is supplied independently, so the geospatial build itself emits the latter seven.) It also
-emits one private LiDAR analysis COG for the Rockdev-owned detector worker.
+emits one private LiDAR analysis COG for the Rockdev-owned detector worker. The v3 transition
+derives only imagery overviews from the reviewed v1 Ortofotos archive; it does not rerun source
+acquisition, LiDAR processing, terrain detection, or approval workflows.
 
 ## Reviewed DGT sources
 
@@ -33,7 +35,9 @@ differs from the receipt.
 - The historical `dgt-ortosat2023-rgb` WMS evidence is retained for provenance and v1 snapshot
   compatibility, but it is not part of catalog v2. The release basemap is an immutable derivative
   of original DGT Ortofotos 2025 GeoTIFF sheets: RGB bands 1–3, Lanczos reprojection, WebP quality
-  95, zooms 14–19, clipped to the reviewed 250 m acquisition area.
+  95, with reviewed raw tiles at zooms 14–19, clipped to the reviewed 250 m acquisition area. The
+  v2 imagery archive adds average-resampled zooms 8–13 while retaining every z14–19 coordinate and
+  payload byte-for-byte.
 - `dgt-lidar-portugal-continental-2024` supplies LAZ plus 0.5 m, 2 m, and 10 m DTM/DSM GeoTIFFs in
   PT-TM06/ETRS89 with Cascais heights. DGT CDD downloads are CC-BY 4.0, so acquired inputs and
   attributed derivatives may be analyzed, redistributed, and packaged offline. The current
@@ -54,7 +58,7 @@ OGC collection, WMS capabilities, and one Arrábida JPEG map response. It emits 
 SHA-256 evidence to standard output. It never authenticates to CDD.
 
 `catalog.dgt-live.json` can be loaded directly through `ROCKDEV_MAP_CATALOG_FILE`. To reproduce it,
-merge the DGT source into the reviewed immutable vector fallback:
+merge the DGT source into the reviewed immutable vector source:
 
 ```sh
 npm run assemble:map-catalog -- \
@@ -183,9 +187,33 @@ npm run assemble:map-catalog -- \
   --output /absolute/protected-release/catalog.json
 ```
 
-For catalog v2, generate the deployment manifest from the new source manifest and place all eight
-public files in an owner-private build context using their exact immutable names: Portugal vector,
-Ortofotos 2025, physical trails, routing graph, regional DEM, detail DEM, slope, and contours. The
+## Ortofotos z8–13 overview derivation
+
+Run overview derivation only on a separate protected builder with the digest-pinned geospatial
+image. If that builder is unavailable, stop. Never run this heavy operation on the production host.
+Copy `imagery-overview-request.v2.example.json` to an owner-private release workspace, replace all
+example identities with reviewed values, and keep the v1 input, MBTiles staging, v2 output, and
+receipt on owner-private storage. Then run inside that image:
+
+```sh
+npm run derive:imagery-overviews -- \
+  --request /absolute/owner-private/imagery-overview-request.json \
+  --apply
+```
+
+The command verifies the v1 digest and PMTiles v3/WebP header, streams at most the configured tile
+count into a mode-0600 MBTiles database, and asks the pinned GDAL `gdaladdo` to create only the
+power-of-two average overviews for z13 through z8. It restores the raw z14–19 rows before invoking
+the pinned PMTiles converter. Publication fails unless every zoom 8–19 is populated, archive bounds
+are unchanged, all high-zoom coordinates and payloads match v1, and the requested sample of lower-
+zoom WebP tiles fully decodes to 256×256 pixels. Existing output or receipt paths are never replaced.
+The mode-0400 receipt binds the parent source release, builder image, executable digests and
+versions, output digest, zoom inventory, and validation results. Keep both v1 and v2 archives.
+
+For catalog v3, generate the deployment manifest from the unchanged source manifest plus that
+derivation receipt and place all eight public files in an owner-private build context using their
+exact immutable names: Portugal vector, Ortofotos v2, physical trails, routing graph, regional DEM,
+detail DEM, slope, and contours. The
 production release builder verifies every byte length and SHA-256 before embedding them in the
 pinned `rockdev-map-acquisition` image. During closed-ingress bootstrap, the operator-profile
 acquisition service exposes those image-backed bytes at
@@ -202,15 +230,21 @@ npm run prepare:geospatial-deployment -- \
   --portugal-archive /absolute/owner-private-geospatial-input/portugal.pmtiles \
   --artifact-root /absolute/protected-build/output \
   --aoi-root /absolute/protected-source/aoi/arrabida-2026-08-29 \
+  --imagery-receipt /absolute/protected-release/arrabida-ortofotos-2025-v2.receipt.json \
+  --catalog-version arrabida-dgt-ortofotos-lidar-trails-2026-09-02-v3 \
+  --previous-catalog-version arrabida-dgt-ortofotos-lidar-trails-2026-08-30-v2 \
   --generated-at REVIEWED_ISO_TIME \
   --output /absolute/protected-release/geospatial-deployment-manifest
 ```
 
-The generator refuses an existing output, verifies all seven build artifacts plus the reviewed
-Portugal archive byte-for-byte, decodes the routing graph to bind its node and edge counts, and
-copies the exact reviewed AOI geometry into catalog v2. Copy the seven verified build artifacts and
-the same Portugal archive—not newly downloaded equivalents—into the otherwise empty owner-private
-release build context.
+The generator refuses an existing output, verifies all unchanged source artifacts, the derived
+imagery, receipt, and reviewed Portugal archive byte-for-byte, decodes the routing graph to bind its
+node and edge counts, and copies the exact reviewed AOI geometry into catalog v3. It emits deployment
+manifest v2 with the complete recovery inventory, previous catalog version, the exact changed source
+ID, and embedded derivation receipt. The legacy command without the three overview-transition flags
+continues to emit deployment manifest v1 for full recovery. See
+`deployment-manifest.arrabida-v3.example.json` and
+`deployment-manifest.arrabida-v2.example.json`; neither contains deployable digests.
 
 ## Reproducible artifact flow
 
@@ -236,8 +270,11 @@ The flow is:
 3. Create the catalog/deployment manifest from the emitted SHA-256 inventory. Hosted catalog
    sources must match acquisition URL, file name, byte length, and digest exactly.
 4. Run `scripts/publish-geospatial-map-data.ts` through the production `map-data-init` operator.
-   It downloads the eight bounded immutable release files, verifies them before publication, and publishes
-   `catalog.json` only after all archives are present.
+   For a v2 transition manifest it reuses unchanged files only if the current catalog bindings and
+   safe filesystem metadata match exactly. The normal v3 upgrade therefore range-downloads and
+   hashes only Ortofotos v2. Any mismatch falls back to full digest verification. Legacy deployment
+   manifests retain the full verification path. `catalog.json` is replaced atomically only after
+   every required archive is present and verified.
 5. Place the immutable source manifest, its bound private analysis COG and land AOI, model, label
    set, and a small v2 `.job.json` in the dedicated detector volume. The Rockdev-owned,
    network-isolated worker verifies the COG/AOI against that source manifest, derives and

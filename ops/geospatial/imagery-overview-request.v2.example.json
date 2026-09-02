@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "contract": "topomare.rockdev.imagery-overview-request.v1",
+  "protectedBuilder": true,
+  "generatedAt": "2026-09-02T12:00:00.000Z",
+  "stagingRoot": "/protected-builder/owner-private-staging",
+  "inputPath": "/protected-builder/reviewed-input/arrabida-ortofotos-2025-v1.pmtiles",
+  "outputPath": "/protected-builder/release/arrabida-ortofotos-2025-v2.pmtiles",
+  "receiptPath": "/protected-builder/release/arrabida-ortofotos-2025-v2.receipt.json",
+  "parent": {
+    "sourceReleaseId": "81b5b6d3-a4c1-4814-8c68-9457708ae616",
+    "catalogVersion": "arrabida-dgt-ortofotos-lidar-trails-2026-08-30-v2",
+    "sourceId": "arrabida-ortofotos-2025",
+    "sourceVersion": "dgt-ortofotos-2025-webp95-v1",
+    "fileName": "arrabida-ortofotos-2025-v1.pmtiles",
+    "byteSize": 2,
+    "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+    "minimumZoom": 14,
+    "maximumZoom": 19,
+    "bounds": [-9.26, 38.37, -8.81, 38.63]
+  },
+  "output": {
+    "sourceVersion": "dgt-ortofotos-2025-webp95-z8-19-v2",
+    "fileName": "arrabida-ortofotos-2025-v2.pmtiles",
+    "minimumZoom": 8,
+    "maximumZoom": 19
+  },
+  "builderImage": "ghcr.io/batestinha/rockdev-geospatial@sha256:4444444444444444444444444444444444444444444444444444444444444444",
+  "tools": {
+    "gdaladdo": {
+      "path": "/opt/conda/envs/pdal/bin/gdaladdo",
+      "sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+      "version": "GDAL 3.13.3"
+    },
+    "pmtiles": {
+      "path": "/opt/conda/envs/pdal/bin/pmtiles",
+      "sha256": "6666666666666666666666666666666666666666666666666666666666666666",
+      "version": "1.31.2"
+    }
+  },
+  "limits": {
+    "maximumInputBytes": 68719476736,
+    "maximumStagingBytes": 137438953472,
+    "maximumAddressedTiles": 2000000,
+    "lowerZoomWebpSamples": 12,
+    "transactionTiles": 512,
+    "transactionBytes": 67108864
+  }
+}

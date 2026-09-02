@@ -144,7 +144,9 @@ export async function verifyAndMountPortableImagery(
   if (sha256 !== match[1]) throw new Error("Portable imagery bytes do not match the filename digest");
   const archive = new PMTiles(new PortableFileSource(source.archiveUrl, file));
   const header = await archive.getHeader();
-  if (header.tileType !== TileType.Webp || header.minZoom < 14 || header.maxZoom > 19 ||
+  const supportedMinimumZoom = header.minZoom === 8 || header.minZoom === 14;
+  if (header.tileType !== TileType.Webp || !supportedMinimumZoom ||
+      header.maxZoom > source.maximumZoom ||
       header.minZoom > header.maxZoom || header.minLon >= header.maxLon ||
       header.minLat >= header.maxLat) {
     throw new Error("Portable imagery PMTiles header is incompatible with Ortofotos 2025");

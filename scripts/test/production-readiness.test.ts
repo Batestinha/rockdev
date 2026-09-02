@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   migrationLedgerBlockers,
+  mapPackCutoverBlockers,
   productionReadinessBacklogBlockers,
   type ProductionReadinessSnapshot,
 } from "../lib/production-readiness.js";
@@ -29,6 +30,7 @@ const readySnapshot: ProductionReadinessSnapshot = {
   forbidden_authority_schema_present: false,
   mergin_source_reconciliation_backlog: 0,
   drawpile_export_publication_backlog: 0,
+  map_pack_queued_or_building: 0,
 };
 
 describe("production readiness", () => {
@@ -56,5 +58,12 @@ describe("production readiness", () => {
       "migration_missing:002.sql",
       "migration_unknown:003.sql",
     ]);
+  });
+
+  it("blocks an imagery cutover until queued and building map packs drain", () => {
+    const busy = { ...readySnapshot, map_pack_queued_or_building: 2 };
+    expect(mapPackCutoverBlockers(busy, false)).toEqual([]);
+    expect(mapPackCutoverBlockers(busy, true)).toEqual(["map_pack_queued_or_building"]);
+    expect(mapPackCutoverBlockers(readySnapshot, true)).toEqual([]);
   });
 });

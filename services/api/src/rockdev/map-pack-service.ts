@@ -100,9 +100,10 @@ function rectangleInOfflineImagery(
 export function estimateMapPackTiles(
   bounds: RockdevPortableMapPackCreateRequest["bounds"],
   maximumZoom: number,
+  minimumZoom = 8,
 ): number {
   let count = 0;
-  for (let z = 14; z <= maximumZoom; z += 1) {
+  for (let z = minimumZoom; z <= maximumZoom; z += 1) {
     const scale = 2 ** z;
     const longitude = (value: number) => Math.max(0, Math.min(scale - 1,
       Math.floor((value + 180) / 360 * scale)));
@@ -146,7 +147,11 @@ export class RockdevMapPackService {
         "portable pack bounds must lie inside the reviewed Arrábida imagery coverage",
       );
     }
-    const tileCount = estimateMapPackTiles(request.bounds, request.maximumZoom);
+    const tileCount = estimateMapPackTiles(
+      request.bounds,
+      request.maximumZoom,
+      source.minimumZoom,
+    );
     if (tileCount < 1 || tileCount > 100_000) {
       throw new RockdevMapPackError("tile_limit_exceeded", `portable pack requires ${tileCount} tiles; the limit is 100000`);
     }

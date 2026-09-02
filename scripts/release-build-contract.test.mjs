@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -51,6 +52,21 @@ test("production build input rejects Compose builds and source mounts", () => {
   assert.doesNotThrow(() => validateProductionRepository(input));
   assert.throws(() => validateProductionRepository({ ...input,
     composeText: `${input.composeText}    build: .\n` }), /contains a build/u);
+});
+
+test("release construction derives the imagery filename from the deployment manifest", async () => {
+  const [dockerfile, compose, releaseBuilder] = await Promise.all([
+    readFile(resolve(repositoryRoot, "ops/images/Dockerfile"), "utf8"),
+    readFile(resolve(repositoryRoot, "ops/production/compose.yaml"), "utf8"),
+    readFile(resolve(repositoryRoot, "scripts/build-production-release.mjs"), "utf8"),
+  ]);
+  assert.match(dockerfile,
+    /COPY --from=geospatial[^\n]+\/\$\{ROCKDEV_MAP_IMAGERY_FILE_NAME\}/u);
+  assert.doesNotMatch(dockerfile,
+    /COPY --from=geospatial[^\n]+\/arrabida-ortofotos-2025-v1\.pmtiles/u);
+  assert.match(compose,
+    /ROCKDEV_MAP_PACK_MASTER_ARCHIVE: \/map-data\/\$\{ROCKDEV_MAP_IMAGERY_FILE_NAME:/u);
+  assert.match(releaseBuilder, /geospatial-runtime\.env/u);
 });
 
 test("the vendored official Drawpile source and Rockdev overlay match their exact inventories",

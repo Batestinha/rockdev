@@ -58,21 +58,33 @@ export async function openLocalPmtiles(
 
 export interface TileCoordinate { z: number; x: number; y: number }
 
-export async function enumerateArchiveTiles(
+export async function* iterateArchiveTiles(
   opened: OpenLocalPmtiles,
   maximumTiles = 2_000_000,
-): Promise<TileCoordinate[]> {
+): AsyncGenerator<TileCoordinate> {
   if (!Number.isSafeInteger(maximumTiles) || maximumTiles < 1 ||
       !Number.isSafeInteger(opened.header.numAddressedTiles) ||
       opened.header.numAddressedTiles < 1 || opened.header.numAddressedTiles > maximumTiles) {
     throw new Error("PMTiles addressed tile count exceeds its validation bound");
   }
-  const entries: Array<{ tileId: number; coordinate: TileCoordinate }> = [];
   const visitedDirectories = new Set<string>();
-  const walk = async (offset: number, length: number, depth: number): Promise<void> => {
+  let count = 0;
+  let previousTileId = -1;
+  const walk = async function* (
+    offset: number,
+    length: number,
+    depth: number,
+  ): AsyncGenerator<TileCoordinate> {
     if (depth > 3) throw new Error("PMTiles directory depth exceeds the v3 bound");
+    if (!Number.isSafeInteger(offset) || offset < 0 ||
+        !Number.isSafeInteger(length) || length < 1) {
+      throw new Error("PMTiles directory contains an invalid range");
+    }
     const key = `${offset}:${length}`;
     if (visitedDirectories.has(key)) throw new Error("PMTiles directory graph contains a cycle");
+    if (visitedDirectories.size >= maximumTiles) {
+      throw new Error("PMTiles directory count exceeds its validation bound");
+    }
     visitedDirectories.add(key);
     const directory = await opened.archive.cache.getDirectory(
       opened.archive.source,
@@ -86,26 +98,39 @@ export async function enumerateArchiveTiles(
         throw new Error("PMTiles directory contains an invalid entry");
       }
       if (entry.runLength === 0) {
-        await walk(opened.header.leafDirectoryOffset + entry.offset, entry.length, depth + 1);
+        yield* walk(opened.header.leafDirectoryOffset + entry.offset, entry.length, depth + 1);
         continue;
       }
-      if (entries.length + entry.runLength > maximumTiles) {
+      if (count + entry.runLength > maximumTiles) {
         throw new Error("PMTiles expanded tile entries exceed their validation bound");
       }
       for (let run = 0; run < entry.runLength; run += 1) {
         const tileId = entry.tileId + run;
+        if (tileId <= previousTileId) {
+          throw new Error("PMTiles directory entries are duplicated or out of order");
+        }
+        previousTileId = tileId;
+        count += 1;
         const [z, x, y] = tileIdToZxy(tileId);
-        entries.push({ tileId, coordinate: { z, x, y } });
+        yield { z, x, y };
       }
     }
   };
-  await walk(opened.header.rootDirectoryOffset, opened.header.rootDirectoryLength, 0);
-  entries.sort((left, right) => left.tileId - right.tileId);
-  if (entries.length !== opened.header.numAddressedTiles ||
-      entries.some((entry, index) => index > 0 && entry.tileId === entries[index - 1]!.tileId)) {
+  yield* walk(opened.header.rootDirectoryOffset, opened.header.rootDirectoryLength, 0);
+  if (count !== opened.header.numAddressedTiles) {
     throw new Error("PMTiles directory entries do not match the header tile count");
   }
-  return entries.map((entry) => entry.coordinate);
+}
+
+export async function enumerateArchiveTiles(
+  opened: OpenLocalPmtiles,
+  maximumTiles = 2_000_000,
+): Promise<TileCoordinate[]> {
+  const coordinates: TileCoordinate[] = [];
+  for await (const coordinate of iterateArchiveTiles(opened, maximumTiles)) {
+    coordinates.push(coordinate);
+  }
+  return coordinates;
 }
 
 export function enumerateHeaderTiles(header: Header): TileCoordinate[] {

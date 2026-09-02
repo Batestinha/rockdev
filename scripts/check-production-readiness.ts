@@ -6,6 +6,7 @@ import { z } from "zod";
 import { readMigrationFiles } from "./migration-files.js";
 import {
   migrationLedgerBlockers,
+  mapPackCutoverBlockers,
   PRODUCTION_READINESS_QUERY,
   productionReadinessBacklogBlockers,
   ProductionReadinessSnapshotSchema,
@@ -47,6 +48,9 @@ async function readPrivateDatabaseUrl(path: string): Promise<string> {
 
 const databaseUrlFile = process.env.ROCKDEV_READINESS_DATABASE_URL_FILE;
 if (!databaseUrlFile) throw new Error("ROCKDEV_READINESS_DATABASE_URL_FILE is required");
+const requireMapPackIdle = z.enum(["true", "false"])
+  .default("false")
+  .parse(process.env.ROCKDEV_REQUIRE_MAP_PACK_IDLE) === "true";
 
 const client = new Client({
   connectionString: await readPrivateDatabaseUrl(databaseUrlFile),
@@ -71,6 +75,7 @@ try {
   const blockers = [
     ...migrationLedgerBlockers(expectedMigrations, actualMigrations),
     ...productionReadinessBacklogBlockers(snapshot),
+    ...mapPackCutoverBlockers(snapshot, requireMapPackIdle),
   ];
   process.stdout.write(`${JSON.stringify({
     schemaVersion: 1,
@@ -79,6 +84,8 @@ try {
       migrationCount: actualMigrations.size,
       merginSourceReconciliationBacklog: snapshot.mergin_source_reconciliation_backlog,
       drawpileExportPublicationBacklog: snapshot.drawpile_export_publication_backlog,
+      mapPackQueuedOrBuilding: snapshot.map_pack_queued_or_building,
+      mapPackIdleRequired: requireMapPackIdle,
     },
     blockers,
   })}\n`);

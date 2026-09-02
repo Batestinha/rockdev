@@ -17,8 +17,10 @@ and revalidates its upstream identity, base images, artifact hashes, and registr
 selected inventory's `drawpile-toolchains.env` values into `release-build.env`. Build the 20 release
 images, including the image-backed geospatial acquisition service, retain
 the OCI inventories, SBOMs, provenance, and no-overwrite publication receipts outside this
-checkout, and copy the generated `runtime-images.env` and `runtime-integrity.env` values into the
-owner-private production environment.
+checkout, and copy the generated `runtime-images.env`, `runtime-integrity.env`, and
+`geospatial-runtime.env` values into the owner-private production environment. The last file binds
+the map-acquisition imagery filename and map-pack worker source ID, source version, and minimum zoom
+to the validated deployment manifest.
 
 The reviewed detector-source seed image is a separate protected-artifact build, not one of the
 source-only runtime images. Prepare and publish it on the encrypted development filesystem using
@@ -112,9 +114,10 @@ every other token. `ROCKDEV_DETECTOR_SUBJECT_UUID` is an opaque Platform subject
 audit/action attribution; RockDev does not create an identity projection or grant for it. The
 operator-owned `geospatial-deployment-manifest` is non-credential release evidence but uses the
 same protected file boundary. Generate it with `npm run prepare:geospatial-deployment` from the
-immutable source manifest, reviewed Portugal archive, exact build artifacts, and reviewed AOIs as
-documented in `ops/geospatial/README.md`; do not copy or edit either example manifest into a live
-release. Keep the generated manifest at or below the release contract's 8 MiB bound.
+immutable source manifest, reviewed Portugal archive, exact build artifacts, reviewed AOIs, and—for
+the v3 catalog—the immutable imagery derivation receipt as documented in
+`ops/geospatial/README.md`. Do not copy or edit an example manifest into a live release. Keep the
+generated manifest at or below the release contract's 8 MiB bound.
 
 New terrain jobs use `topomare.rockdev.terrain-detector-job.v3`; v1/v2 remain read-only historical
 compatibility. The source seed supplies the exact manifest, `arrabida-lidar-analysis-v2.cog.tif`,
@@ -199,13 +202,58 @@ npm run production:validate -- release --env /run/rockdev/release.env
 manifest. The source-bound release builder verifies and embeds the eight hosted artifacts in the
 separate `rockdev-map-acquisition` image. The short-lived bootstrap service and steady web proxy
 expose those bytes only at `https://rockdev.topomare.de/acquisition/*.pmtiles`; `/maps` remains a
-distinct writable publication volume. The initializer acquires every credential-free immutable
-vector, imagery, trail, routing, dual-terrain, slope, and contour artifact in bounded 8 MiB HTTP
-ranges with bounded retries and declared total-size checks; verifies SHA-256; then atomically
-publishes `catalog.json`. Existing archive names with different bytes are rejected. Catalog reads
-remain bounded at 8 MiB so the exact reviewed v2 AOI geometry can be retained. The live
-validator requires a valid 127-byte HTTP range response from the vector fallback, while the API
-loads the complete catalog from the same read-only `map-data` volume at startup.
+distinct writable publication volume. For deployment manifest v2, the initializer trusts unchanged
+files only when the current catalog binding, filename, byte size, link count, and write-protection
+match the incoming complete inventory exactly. A normal v3 upgrade therefore downloads and hashes
+only the Ortofotos v2 artifact, streamed in bounded 8 MiB ranges. Any mismatch triggers the legacy full
+verification path. It publishes `catalog.json` atomically only after all files are present; existing
+archive names with different bytes are rejected. Catalog reads remain bounded at 8 MiB. The live
+validator requires valid 127-byte range responses from both Portugal Vector and the manifest-derived
+imagery filename, while the API loads the complete catalog from the same read-only `map-data` volume
+at startup.
+
+### Upgrade the imagery catalog to v3
+
+Create Ortofotos v2, its receipt, the deployment manifest, and all digest-pinned application images
+from the same tested commit on the separate protected builder. Do not mount source data on the
+production host and do not run GDAL, PMTiles conversion, LiDAR processing, candidate detection, or
+approval workflows there. Preserve the v1 archive and every existing portable pack.
+
+Before cutover, close the Rockdev ingress path and stop `api` so no new map-pack request can enter.
+Leave the current map-pack worker running until this fail-closed query reports zero queued/building
+work, then stop the worker and web together:
+
+```sh
+rockdev_compose stop api
+rockdev_compose run --rm --no-deps \
+  -e ROCKDEV_REQUIRE_MAP_PACK_IDLE=true release-readiness
+rockdev_compose stop web map-pack-worker
+```
+
+Stage only one acquisition container at a time, probe both image-contained archives, run the
+resource-limited delta publisher, and remove the bootstrap container before restarting the three
+catalog consumers together:
+
+```sh
+rockdev_compose up --detach --no-deps map-acquisition-bootstrap
+curl --fail --silent --show-error --range 0-126 \
+  https://rockdev.topomare.de/acquisition/portugal.pmtiles --output /dev/null
+rockdev_imagery_file="$(rockdev_compose config --format json | \
+  jq -er '.services["map-acquisition-bootstrap"].environment.ROCKDEV_MAP_IMAGERY_FILE_NAME')"
+curl --fail --silent --show-error --range 0-126 \
+  "https://rockdev.topomare.de/acquisition/${rockdev_imagery_file}" --output /dev/null
+rockdev_compose run --rm --no-deps map-data-init
+rockdev_compose stop map-acquisition-bootstrap
+rockdev_compose rm --force map-acquisition-bootstrap
+rockdev_compose up --detach api web map-pack-worker
+npm run production:validate -- live --env /run/rockdev/release.env
+```
+
+Verify imagery at z8 and z14+, Vector on its own, independent candidate/trail/terrain/site overlays,
+range serving, service health, and host load before reopening ingress. Application images can roll
+back independently while v2 data remains installed. Revert the catalog and worker settings to v1
+only after the same idle-map-pack check proves no v2 request is queued or building; leave the v2
+archive and completed packs in place.
 
 ## 3. Rehearse a whole coordinated epoch
 
@@ -297,6 +345,11 @@ restarting an already completed bootstrap when a later one-shot exits.
 rockdev_compose up --detach map-acquisition-bootstrap
 curl --fail --silent --show-error \
   --range 0-126 https://rockdev.topomare.de/acquisition/portugal.pmtiles \
+  --output /dev/null
+rockdev_imagery_file="$(rockdev_compose config --format json | \
+  jq -er '.services["map-acquisition-bootstrap"].environment.ROCKDEV_MAP_IMAGERY_FILE_NAME')"
+curl --fail --silent --show-error \
+  --range 0-126 "https://rockdev.topomare.de/acquisition/${rockdev_imagery_file}" \
   --output /dev/null
 rockdev_compose run --rm --no-deps map-data-init
 rockdev_compose stop map-acquisition-bootstrap

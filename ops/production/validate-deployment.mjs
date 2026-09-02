@@ -8,6 +8,8 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES } from
   "../../scripts/release-build-contract.mjs";
+import { isValidImageryOverviewTransition } from
+  "../../scripts/lib/imagery-overview-receipt-validation.mjs";
 
 export const schemaVersion = "topomare.deployment-validation.v1";
 export function protectedFileMaximumBytes(name) {
@@ -160,6 +162,19 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "https://rockdev.topomare.de", "drawpile_media_control_origin_invalid");
   invariant(requireEnvironment(environment, "ROCKDEV_MERGIN_WORKSPACE_NAME") === "topomare",
     "mergin_workspace_invalid");
+  const imageryFileName = requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME");
+  const imagerySourceVersion = requireEnvironment(
+    environment,
+    "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
+  );
+  const imageryMinimumZoom = requireEnvironment(environment, "ROCKDEV_MAP_PACK_MINIMUM_ZOOM");
+  const legacyImagery = imageryFileName === "arrabida-ortofotos-2025-v1.pmtiles" &&
+    imagerySourceVersion === "dgt-ortofotos-2025-webp95-v1" && imageryMinimumZoom === "14";
+  const overviewImagery = imageryFileName === "arrabida-ortofotos-2025-v2.pmtiles" &&
+    imagerySourceVersion === "dgt-ortofotos-2025-webp95-z8-19-v2" && imageryMinimumZoom === "8";
+  invariant(legacyImagery || overviewImagery, "map_imagery_release_binding_invalid");
+  invariant(requireEnvironment(environment, "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID") ===
+    "arrabida-ortofotos-2025", "map_pack_source_id_invalid");
   invariant(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
     .test(requireEnvironment(environment, "ROCKDEV_DETECTOR_SUBJECT_UUID")),
   "detector_subject_invalid");
@@ -312,6 +327,7 @@ export function validateRenderedCompose(
   const mapInit = model.services["map-data-init"];
   invariant(
     mapInit.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
+    mapInit.mem_limit === String(256 * 1024 * 1024) &&
     JSON.stringify(serviceNetworks(mapInit)) === JSON.stringify(["egress"]) &&
     (mapInit.command ?? [])[0] === "scripts/publish-geospatial-map-data.ts" &&
     (mapInit.command ?? []).includes("/run/secrets/geospatial-deployment-manifest") &&
@@ -328,7 +344,13 @@ export function validateRenderedCompose(
     mapPackWorker.environment?.ROCKDEV_MAP_PACK_DATABASE_URL_FILE ===
       "/run/secrets/database-url" &&
     mapPackWorker.environment?.ROCKDEV_MAP_PACK_MASTER_ARCHIVE ===
-      "/map-data/arrabida-ortofotos-2025-v1.pmtiles" &&
+      `/map-data/${requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME")}` &&
+    mapPackWorker.environment?.ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID ===
+      requireEnvironment(environment, "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID") &&
+    mapPackWorker.environment?.ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION ===
+      requireEnvironment(environment, "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION") &&
+    String(mapPackWorker.environment?.ROCKDEV_MAP_PACK_MINIMUM_ZOOM) ===
+      requireEnvironment(environment, "ROCKDEV_MAP_PACK_MINIMUM_ZOOM") &&
     (mapPackWorker.volumes ?? []).some((mount) => mount.source === "map-data" &&
       mount.target === "/map-data" && mount.read_only === true) &&
     (mapPackWorker.volumes ?? []).some((mount) => mount.source === "map-pack-data" &&
@@ -397,6 +419,8 @@ export function validateRenderedCompose(
   const mapAcquisitionBootstrap = model.services["map-acquisition-bootstrap"];
   invariant(
     mapAcquisition.image === requireEnvironment(environment, "ROCKDEV_MAP_ACQUISITION_IMAGE") &&
+    mapAcquisition.environment?.ROCKDEV_MAP_IMAGERY_FILE_NAME ===
+      requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME") &&
     JSON.stringify(serviceNetworks(mapAcquisition)) === JSON.stringify(["map-acquisition"]) &&
     (mapAcquisition.volumes ?? []).length === 0 &&
     model.networks?.["map-acquisition"]?.internal === true &&
@@ -407,6 +431,8 @@ export function validateRenderedCompose(
   invariant(
     mapAcquisitionBootstrap.image ===
       requireEnvironment(environment, "ROCKDEV_MAP_ACQUISITION_IMAGE") &&
+    mapAcquisitionBootstrap.environment?.ROCKDEV_MAP_IMAGERY_FILE_NAME ===
+      requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME") &&
     mapAcquisitionBootstrap.profiles?.includes("operator") &&
     JSON.stringify(serviceNetworks(mapAcquisitionBootstrap)) === JSON.stringify(["ingress"]) &&
     (mapAcquisitionBootstrap.volumes ?? []).length === 0 &&
@@ -510,7 +536,7 @@ const hostedMapSourceKinds = new Set([
   "RASTER_DEM_PMTILES",
 ]);
 
-export function validateGeospatialDeploymentManifest(geospatial) {
+export function validateGeospatialDeploymentManifest(geospatial, environment) {
   const sources = geospatial?.catalog?.sources;
   const artifacts = geospatial?.artifacts;
   const hostedSources = Array.isArray(sources)
@@ -527,9 +553,35 @@ export function validateGeospatialDeploymentManifest(geospatial) {
   const artifactsBySource = Array.isArray(artifacts)
     ? new Map(artifacts.map((artifact) => [artifact?.sourceId, artifact]))
     : new Map();
+  const deploymentVersionValid =
+    (geospatial?.schemaVersion === 1 &&
+      geospatial.contract === "topomare.rockdev.geospatial-deployment.v1") ||
+    (geospatial?.schemaVersion === 2 &&
+      geospatial.contract === "topomare.rockdev.geospatial-deployment.v2");
+  const imagery = Array.isArray(sources)
+    ? sources.find((source) => source?.sourceId === "arrabida-ortofotos-2025")
+    : undefined;
+  const imageryArtifact = artifactsBySource.get("arrabida-ortofotos-2025");
+  const legacyImagery = imagery?.sourceVersion === "dgt-ortofotos-2025-webp95-v1" &&
+    imagery?.minimumZoom === 14 && imagery?.maximumZoom === 19 &&
+    imageryArtifact?.fileName === "arrabida-ortofotos-2025-v1.pmtiles";
+  const transitionValid = geospatial?.schemaVersion === 1
+    ? (imagery === undefined ? environment === undefined : legacyImagery)
+    : isValidImageryOverviewTransition(geospatial);
+  const environmentValid = !environment || (
+    imageryArtifact?.fileName === requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME") &&
+    imagery?.sourceId === requireEnvironment(
+      environment,
+      "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID",
+    ) &&
+    imagery?.sourceVersion === requireEnvironment(
+      environment,
+      "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
+    ) &&
+    String(imagery?.minimumZoom) === requireEnvironment(environment, "ROCKDEV_MAP_PACK_MINIMUM_ZOOM")
+  );
   invariant(
-    geospatial?.schemaVersion === 1 &&
-    geospatial.contract === "topomare.rockdev.geospatial-deployment.v1" &&
+    deploymentVersionValid && transitionValid && environmentValid &&
     geospatial.publicMapOrigin === "https://rockdev.topomare.de" &&
     ["topomare.rockdev.map-catalog.v1", "topomare.rockdev.map-catalog.v2"]
       .includes(geospatial.catalog?.contract) &&
@@ -718,6 +770,7 @@ export async function validateHostSecretFiles(model, environment) {
   );
   validateGeospatialDeploymentManifest(
     parseJsonSecret(secretFiles, "geospatial_deployment_manifest"),
+    environment,
   );
   validateTlsPair(secretFiles, "drawpile_agent_tls_certificate", "drawpile_agent_tls_key",
     "drawpile-command-agent");
@@ -758,8 +811,13 @@ async function runLive(environmentPath, environment, model, projectName) {
     invariant(container?.State === "running", `container_not_running:${service}`);
     invariant(!container.Health || container.Health === "healthy", `container_unhealthy:${service}`);
   }
+  const imageryFileName = requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME");
   if (projectName === "rockdev-restore-rehearsal") {
-    const script = `const probes=[['http://web:8080/',{}],['http://media-gateway:59090/ready',{}],['http://mergin-web:8080/alive',{method:'POST'}]];for(const [url,init] of probes){const response=await fetch(url,{...init,redirect:'manual',signal:AbortSignal.timeout(5000)});if(response.status>=500)throw new Error('rehearsal_health_failed:'+new URL(url).hostname)}const map=await fetch('http://web:8080/maps/portugal.pmtiles',{headers:{range:'bytes=0-126'},redirect:'error',signal:AbortSignal.timeout(5000)});if(map.status!==206||!map.headers.get('content-range')?.startsWith('bytes 0-126/')||(await map.arrayBuffer()).byteLength!==127)throw new Error('offline_map_range_probe_failed')`;
+    const mapUrls = [
+      "http://web:8080/maps/portugal.pmtiles",
+      `http://web:8080/maps/${imageryFileName}`,
+    ];
+    const script = `const probes=[['http://web:8080/',{}],['http://media-gateway:59090/ready',{}],['http://mergin-web:8080/alive',{method:'POST'}]];for(const [url,init] of probes){const response=await fetch(url,{...init,redirect:'manual',signal:AbortSignal.timeout(5000)});if(response.status>=500)throw new Error('rehearsal_health_failed:'+new URL(url).hostname)}for(const url of ${JSON.stringify(mapUrls)}){const map=await fetch(url,{headers:{range:'bytes=0-126'},redirect:'error',signal:AbortSignal.timeout(5000)});if(map.status!==206||!map.headers.get('content-range')?.startsWith('bytes 0-126/')||(await map.arrayBuffer()).byteLength!==127)throw new Error('offline_map_range_probe_failed:'+new URL(url).pathname)}`;
     const image = requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE");
     command("docker", ["run", "--rm", "--network", `${projectName}_ingress`, "--read-only",
       "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
@@ -783,15 +841,17 @@ async function runLive(environmentPath, environment, model, projectName) {
       });
       invariant(response.status < 500, `loopback_health_failed:${new URL(probe[0]).port}`);
     }
-    const mapResponse = await fetch("http://127.0.0.1:3330/maps/portugal.pmtiles", {
-      headers: { range: "bytes=0-126" },
-      redirect: "error",
-      signal: AbortSignal.timeout(5000),
-    });
-    invariant(mapResponse.status === 206 &&
-      mapResponse.headers.get("content-range")?.startsWith("bytes 0-126/") === true &&
-      (await mapResponse.arrayBuffer()).byteLength === 127,
-    "offline_map_range_probe_failed");
+    for (const fileName of ["portugal.pmtiles", imageryFileName]) {
+      const mapResponse = await fetch(`http://127.0.0.1:3330/maps/${fileName}`, {
+        headers: { range: "bytes=0-126" },
+        redirect: "error",
+        signal: AbortSignal.timeout(5000),
+      });
+      invariant(mapResponse.status === 206 &&
+        mapResponse.headers.get("content-range")?.startsWith("bytes 0-126/") === true &&
+        (await mapResponse.arrayBuffer()).byteLength === 127,
+      `offline_map_range_probe_failed:${fileName}`);
+    }
   }
   command("docker", ["compose", "--project-name", projectName, "--env-file", environmentPath,
     "--file", composePath,
