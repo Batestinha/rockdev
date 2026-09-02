@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  detectorSelectionNeedsCenter,
   mapSelectionVisibilityOperations,
   siteMapContainerClassName,
   siteMapStyleIdentity,
@@ -60,5 +61,12 @@ describe("MapLibre container ownership", () => {
     expect(operations.filter((operation) =>
       operation.layerId.startsWith("rockdev-overlay:trails:") && operation.visibility === "visible"))
       .toHaveLength(3);
+  });
+
+  it("centers once for a selected detector candidate across viewport refreshes", () => {
+    expect(detectorSelectionNeedsCenter(undefined, "candidate-a")).toBe(true);
+    expect(detectorSelectionNeedsCenter("candidate-a", "candidate-a")).toBe(false);
+    expect(detectorSelectionNeedsCenter("candidate-a", "candidate-b")).toBe(true);
+    expect(detectorSelectionNeedsCenter(undefined, undefined)).toBe(false);
   });
 });

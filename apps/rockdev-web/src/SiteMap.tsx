@@ -24,6 +24,7 @@ import {
   overlayLayerPrefix,
   siteMapContainerClassName,
   siteMapStyleIdentity,
+  detectorSelectionNeedsCenter,
   type MapLayerVisibility,
 } from "./site-map-policy.js";
 import { detectorCandidatesGeoJson } from "./detector-map-policy.js";
@@ -561,6 +562,7 @@ export function SiteMap({
   const selectedRef = useRef(selectedSiteId);
   const detectorCandidatesRef = useRef(detectorCandidates);
   const selectedDetectorCandidateRef = useRef(selectedDetectorCandidateId);
+  const lastCenteredDetectorCandidateRef = useRef<string | undefined>(undefined);
   const showDetectorCandidatesRef = useRef(showDetectorCandidates);
   const baseSourceRef = useRef(baseSourceId);
   const overlaySourceIdsRef = useRef<readonly string[]>(overlaySourceIds);
@@ -921,12 +923,24 @@ export function SiteMap({
       selectedDetectorCandidateId,
       showDetectorCandidates,
     ));
-    if (selectedDetectorCandidateId) {
-      const selected = detectorCandidates.find((candidate) =>
-        candidate.candidateId === selectedDetectorCandidateId);
-      if (selected) instance.easeTo({ center: selected.location.coordinates, duration: 300 });
-    }
   }, [detectorCandidates, mapRevision, selectedDetectorCandidateId, showDetectorCandidates]);
+
+  useEffect(() => {
+    if (!selectedDetectorCandidateId) {
+      lastCenteredDetectorCandidateRef.current = undefined;
+      return;
+    }
+    const instance = map.current;
+    if (!instance || !loaded.current || !detectorSelectionNeedsCenter(
+      lastCenteredDetectorCandidateRef.current,
+      selectedDetectorCandidateId,
+    )) return;
+    const selected = detectorCandidates.find((candidate) =>
+      candidate.candidateId === selectedDetectorCandidateId);
+    if (!selected) return;
+    lastCenteredDetectorCandidateRef.current = selectedDetectorCandidateId;
+    instance.easeTo({ center: selected.location.coordinates, duration: 300 });
+  }, [detectorCandidates, mapRevision, selectedDetectorCandidateId]);
 
   return (
     <div ref={container}

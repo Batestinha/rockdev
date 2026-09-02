@@ -74,3 +74,11 @@ export function siteMapStyleIdentity(
 ): string {
   return catalogVersion ?? "";
 }
+
+export function detectorSelectionNeedsCenter(
+  lastCenteredCandidateId: string | undefined,
+  selectedCandidateId: string | undefined,
+): boolean {
+  return selectedCandidateId !== undefined &&
+    selectedCandidateId !== lastCenteredCandidateId;
+}
