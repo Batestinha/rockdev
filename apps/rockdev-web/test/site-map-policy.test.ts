@@ -4,6 +4,7 @@ import {
   mapSelectionVisibilityOperations,
   siteMapContainerClassName,
   siteMapStyleIdentity,
+  terrainConfigurationNeedsApply,
 } from "../src/site-map-policy.js";
 import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
 
@@ -68,5 +69,26 @@ describe("MapLibre container ownership", () => {
     expect(detectorSelectionNeedsCenter("candidate-a", "candidate-a")).toBe(false);
     expect(detectorSelectionNeedsCenter("candidate-a", "candidate-b")).toBe(true);
     expect(detectorSelectionNeedsCenter(undefined, undefined)).toBe(false);
+  });
+
+  it("does not recreate an unchanged terrain configuration after moveend", () => {
+    expect(terrainConfigurationNeedsApply(
+      { source: "terrain-arrabida", exaggeration: 1 },
+      "terrain-arrabida",
+    )).toBe(false);
+    expect(terrainConfigurationNeedsApply(null, "terrain-arrabida")).toBe(true);
+    expect(terrainConfigurationNeedsApply(
+      { source: "terrain-sintra", exaggeration: 1 },
+      "terrain-arrabida",
+    )).toBe(true);
+    expect(terrainConfigurationNeedsApply(
+      { source: "terrain-arrabida", exaggeration: 2 },
+      "terrain-arrabida",
+    )).toBe(true);
+    expect(terrainConfigurationNeedsApply(
+      { source: "terrain-arrabida", exaggeration: 1 },
+      undefined,
+    )).toBe(true);
+    expect(terrainConfigurationNeedsApply(null, undefined)).toBe(false);
   });
 });

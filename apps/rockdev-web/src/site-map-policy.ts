@@ -82,3 +82,13 @@ export function detectorSelectionNeedsCenter(
   return selectedCandidateId !== undefined &&
     selectedCandidateId !== lastCenteredCandidateId;
 }
+
+export function terrainConfigurationNeedsApply(
+  current: { source: string; exaggeration?: number } | null | undefined,
+  desiredSource: string | undefined,
+  desiredExaggeration = 1,
+): boolean {
+  if (!desiredSource) return current !== null && current !== undefined;
+  return current?.source !== desiredSource ||
+    (current.exaggeration ?? 1) !== desiredExaggeration;
+}

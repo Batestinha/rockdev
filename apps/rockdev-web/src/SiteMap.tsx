@@ -25,6 +25,7 @@ import {
   siteMapContainerClassName,
   siteMapStyleIdentity,
   detectorSelectionNeedsCenter,
+  terrainConfigurationNeedsApply,
   type MapLayerVisibility,
 } from "./site-map-policy.js";
 import { detectorCandidatesGeoJson } from "./detector-map-policy.js";
@@ -481,6 +482,7 @@ function applyTerrainSource(
   active: boolean,
 ): TerrainDemSource | undefined {
   const selected = active ? terrainSourceForMap(catalog, instance) : undefined;
+  const selectedSourceName = selected ? sourceName(catalog!, selected) : undefined;
   for (const source of catalog?.sources ?? []) {
     if (source.kind !== "RASTER_DEM_PMTILES") continue;
     const layerId = `terrain-hillshade-${source.sourceId}`;
@@ -489,7 +491,9 @@ function applyTerrainSource(
         ? "visible" : "none");
     }
   }
-  instance.setTerrain(selected ? { source: sourceName(catalog!, selected), exaggeration: 1 } : null);
+  if (terrainConfigurationNeedsApply(instance.getTerrain(), selectedSourceName)) {
+    instance.setTerrain(selectedSourceName ? { source: selectedSourceName, exaggeration: 1 } : null);
+  }
   return selected;
 }
 
