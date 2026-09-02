@@ -30,6 +30,7 @@ jobs:
       SOURCE_COMMIT: ${{ inputs.source_commit }}
       RELEASE_TAG: ${{ inputs.release_tag }}
       GH_TOKEN: ${{ github.token }}
+      GHCR_TOKEN: ${{ secrets.ROCKDEV_BUILDER_GHCR_TOKEN }}
       IMAGE_REPOSITORY: ghcr.io/batestinha/rockdev-web
       BUILDKIT_IMAGE: moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8
       ROCKDEV_NODE_IMAGE: node@sha256:d2166de198f26e17e5a442f537754dd616ab069c47cc57b889310a717e0abbf9
@@ -73,6 +74,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           test -z "$(git status --porcelain=v1)"
           test "$(node --version)" = 'v22.23.2'
+          test -n "$GHCR_TOKEN"
           release_json="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
             --json isDraft,targetCommitish)"
           test "$(jq -r .isDraft <<<"$release_json")" = true
@@ -88,7 +90,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          printf '%s' "$GH_TOKEN" | \
+          printf '%s' "$GHCR_TOKEN" | \
             docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker buildx create \
             --name rockdev-protected-web-hotfix \
@@ -157,6 +159,7 @@ jobs:
               protectedEnvironment: 'protected-geospatial-builder',
               repository: process.env.GITHUB_REPOSITORY,
               workflow: process.env.GITHUB_WORKFLOW,
+              workflowCommit: process.env.GITHUB_SHA,
               runId: Number(process.env.GITHUB_RUN_ID),
               runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
             },
