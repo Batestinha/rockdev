@@ -244,6 +244,8 @@ jobs:
           set -euo pipefail
           private_root="$RUNNER_TEMP/rockdev-ortofotos-v3"
           generated_at="$(jq -er .generatedAt "$private_root/input/imagery-overview-request.json")"
+          ln "$private_root/release/arrabida-ortofotos-2025-v2.pmtiles" \
+            "$private_root/artifacts/arrabida-ortofotos-2025-v2.pmtiles"
           docker run --rm --network none \
             --user "$(id -u):$(id -g)" \
             --volume "$GITHUB_WORKSPACE:/workspace:rw" \
