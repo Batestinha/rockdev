@@ -67,6 +67,8 @@ test("release construction derives the imagery filename from the deployment mani
   assert.match(compose,
     /ROCKDEV_MAP_PACK_MASTER_ARCHIVE: \/map-data\/\$\{ROCKDEV_MAP_IMAGERY_FILE_NAME:/u);
   assert.match(releaseBuilder, /geospatial-runtime\.env/u);
+  assert.match(releaseBuilder,
+    /:\(exclude\)vendor\/drawpile\/upstream\/test\/tmp\/\.gitkeep/u);
 });
 
 test("the vendored official Drawpile source and Rockdev overlay match their exact inventories",

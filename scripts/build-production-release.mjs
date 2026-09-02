@@ -277,11 +277,14 @@ function validateToolchainInventory(inventory, environment, source) {
   // object is not installed in the repository object database. Prove the commit
   // exists, then compare the functional toolchain inputs below instead of
   // incorrectly requiring the recorded snapshot tree to equal the commit tree.
+  // The pinned zero-byte tmp placeholder is required by the exact source inventory
+  // but is not a functional toolchain input.
   run("git", ["rev-parse", "--verify", `${inventory.source.commit}^{commit}`], { capture: true });
   run("git", [
     "diff", "--quiet", inventory.source.commit, "--",
     "vendor/drawpile/toolchains/Containerfile",
     "vendor/drawpile/upstream",
+    ":(exclude)vendor/drawpile/upstream/test/tmp/.gitkeep",
   ]);
   for (const key of ["upstreamTag", "upstreamTagObject", "upstreamCommit", "upstreamTree"]) {
     if (inventory.drawpileSource?.[key] !== source[key]) {
