@@ -155,6 +155,15 @@ describe("immutable Ortofotos overview derivation", () => {
     expect(fixture.maximumReads()).toBe(1);
 
     const database = new DatabaseSync(stagingPath);
+    expect(database.prepare(
+      "SELECT DISTINCT zoom_level AS zoom FROM tiles ORDER BY zoom_level",
+    ).all()).toEqual([{ zoom: 14 }]);
+    expect(database.prepare(
+      "SELECT name, value FROM metadata WHERE name IN ('minzoom', 'maxzoom') ORDER BY name",
+    ).all()).toEqual([
+      { name: "maxzoom", value: "14" },
+      { name: "minzoom", value: "14" },
+    ]);
     const insert = database.prepare(
       "INSERT INTO tiles (zoom_level, tile_column, tile_row, tile_data) VALUES (?, 0, 0, ?)",
     );
@@ -178,7 +187,7 @@ describe("immutable Ortofotos overview derivation", () => {
   });
 
   it("uses only the power-of-two z8-13 overview factors", () => {
-    expect(overviewFactors()).toEqual([64, 128, 256, 512, 1_024, 2_048]);
+    expect(overviewFactors()).toEqual([2, 4, 8, 16, 32, 64]);
   });
 
   it("rejects a tampered digest or parent header before derivation", async () => {

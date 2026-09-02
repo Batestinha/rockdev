@@ -184,7 +184,10 @@ function metadataRows(
     ["format", "webp"],
     ["bounds", request.parent.bounds.join(",")],
     ["minzoom", "14"],
-    ["maxzoom", "19"],
+    // GDAL builds MBTiles overviews down from the dataset's maximum zoom. Expose
+    // only reviewed z14 in the working tiles table and declare it as the base;
+    // z15-19 remain protected in rockdev_raw_tiles until restoration.
+    ["maxzoom", "14"],
   ];
 }
 
@@ -272,14 +275,16 @@ export async function streamParentTilesToMbtiles(input: {
       const bytes = Buffer.from(tile.data);
       validateWebpTileFrame(bytes);
       const row = toTmsRow(coordinate);
-      insertTile.run(coordinate.z, coordinate.x, row, bytes);
+      if (coordinate.z === 14) {
+        insertTile.run(coordinate.z, coordinate.x, row, bytes);
+      }
       insertRaw.run(coordinate.z, coordinate.x, row, bytes);
       const current = counts.get(coordinate.z) ?? { tileCount: 0, tileBytes: 0 };
       current.tileCount += 1;
       current.tileBytes += bytes.byteLength;
       counts.set(coordinate.z, current);
       batchTiles += 1;
-      batchBytes += bytes.byteLength * 2;
+      batchBytes += bytes.byteLength * (coordinate.z === 14 ? 2 : 1);
       if (batchTiles >= input.request.limits.transactionTiles ||
           batchBytes >= input.request.limits.transactionBytes) {
         database.exec("COMMIT");
@@ -316,7 +321,7 @@ export async function streamParentTilesToMbtiles(input: {
 }
 
 export function overviewFactors(): number[] {
-  return [13, 12, 11, 10, 9, 8].map((zoom) => 2 ** (19 - zoom));
+  return [13, 12, 11, 10, 9, 8].map((zoom) => 2 ** (14 - zoom));
 }
 
 async function runTool(
