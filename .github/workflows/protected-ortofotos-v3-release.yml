@@ -28,6 +28,7 @@ jobs:
     environment: protected-geospatial-builder
     env:
       GEO_IMAGE: ghcr.io/batestinha/rockdev-geospatial@sha256:c173718ae96ab96a1b4e8457e1526f042f0a3dde2e4d69c905ac9aa8eb3eb8f7
+      BUILDKIT_IMAGE: moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8
       MAP_ORIGIN: https://rockdev.topomare.de/maps
       RELEASE_TAG: ${{ inputs.release_tag }}
       SOURCE_COMMIT: ${{ inputs.source_commit }}
@@ -76,6 +77,13 @@ jobs:
           printf '%s' "$GHCR_TOKEN" | \
             docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker buildx imagetools inspect "$GEO_IMAGE" >/dev/null
+          docker buildx imagetools inspect "$BUILDKIT_IMAGE" >/dev/null
+          docker buildx create \
+            --name rockdev-protected-builder \
+            --driver docker-container \
+            --driver-opt "image=$BUILDKIT_IMAGE" \
+            --use
+          docker buildx inspect --bootstrap
           npm ci
 
       - name: Download and verify reviewed release inputs
