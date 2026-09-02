@@ -1,0 +1,193 @@
+name: Protected Rockdev web hotfix
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: Exact tested Rockdev commit to build
+        required: true
+        type: string
+      release_tag:
+        description: Existing private draft release for the immutable build receipt
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: protected-rockdev-web-hotfix-${{ inputs.source_commit }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'Batestinha/rockdev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: protected-geospatial-builder
+    env:
+      SOURCE_COMMIT: ${{ inputs.source_commit }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      GH_TOKEN: ${{ github.token }}
+      IMAGE_REPOSITORY: ghcr.io/batestinha/rockdev-web
+      BUILDKIT_IMAGE: moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8
+      ROCKDEV_NODE_IMAGE: node@sha256:d2166de198f26e17e5a442f537754dd616ab069c47cc57b889310a717e0abbf9
+      ROCKDEV_NGINX_IMAGE: nginx@sha256:42a516af16b852e33b7682d5ef8acbd5d13fe08fecadc7ed98605ba5e3b26ab8
+      ROCKDEV_MERGIN_BACKEND_IMAGE: lutraconsulting/merginmaps-backend@sha256:1d2982f32e14665814b254cc45caa467ef11b81f66368d0335279878c5263e40
+      ROCKDEV_MERGIN_FRONTEND_IMAGE: lutraconsulting/merginmaps-frontend@sha256:6a3811ca0c29d795184401e916dfd317cfbb0f6c1cf5068005636a76eb11c261
+      ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE: ghcr.io/batestinha/rockdev-drawpile-build-toolchain@sha256:ffba865b21088516aaa60ba1dc64d9c6cfb6ec7e81ecc1db6c382b50cc3d5dce
+      ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE: ghcr.io/batestinha/rockdev-drawpile-runtime@sha256:e2f966e93db97494e260cd03b0f6c32b081c531e54b67207aa088a2d394231a3
+      ROCKDEV_GEOSPATIAL_IMAGE: ghcr.io/batestinha/rockdev-geospatial@sha256:c173718ae96ab96a1b4e8457e1526f042f0a3dde2e4d69c905ac9aa8eb3eb8f7
+      VITE_DRAWPILE_EXTAUTH_GROUP: rockdev-drawers
+      VITE_ROCKDEV_MERGIN_URL: https://rockdevmap.topomare.de/projects/topomare/rockdev
+      VITE_ROCKDEV_DRAWPILE_CLIENT_URL: https://rockdevdraw.topomare.de
+      VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE: https://rockdb.topomare.de/review/proposals/{proposalId}
+      VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE: https://tile.openstreetmap.org/{z}/{x}/{y}.png
+      VITE_ROCKDEV_MAP_TILE_ATTRIBUTION: © OpenStreetMap contributors
+      VITE_ROCKDEV_MAP_PMTILES_URL: https://rockdev.topomare.de/maps/portugal.pmtiles
+      VITE_ROCKDEV_MAP_SOURCE_VERSION: portugal-protomaps-2026-08-26
+
+    steps:
+      - name: Check out the exact tested source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.source_commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned Node release
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.2
+          cache: npm
+
+      - name: Validate and test the exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'source_commit must be one full lowercase Git commit' >&2
+            exit 1
+          fi
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test -z "$(git status --porcelain=v1)"
+          test "$(node --version)" = 'v22.23.2'
+          release_json="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,targetCommitish)"
+          test "$(jq -r .isDraft <<<"$release_json")" = true
+          test "$(jq -r .targetCommitish <<<"$release_json")" = "$SOURCE_COMMIT"
+
+          npm ci
+          npm run typecheck
+          npm --workspace @topomare/rockdev-web test -- --maxWorkers=1
+          npm run test:release-policies
+          test -z "$(git status --porcelain=v1)"
+
+      - name: Build and publish the source-bound web image
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | \
+            docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx create \
+            --name rockdev-protected-web-hotfix \
+            --driver docker-container \
+            --driver-opt "image=$BUILDKIT_IMAGE" \
+            --use
+          docker buildx inspect --bootstrap
+
+          source_tree="$(git rev-parse 'HEAD^{tree}')"
+          short_commit="${SOURCE_COMMIT:0:12}"
+          image_tag="$IMAGE_REPOSITORY:hotfix-$short_commit"
+          metadata_path="$RUNNER_TEMP/rockdev-web-build-metadata.json"
+          docker buildx build \
+            --file ops/images/Dockerfile \
+            --target web \
+            --platform linux/amd64 \
+            --provenance=false \
+            --sbom=false \
+            --push \
+            --tag "$image_tag" \
+            --metadata-file "$metadata_path" \
+            --build-arg "ROCKDEV_NODE_IMAGE=$ROCKDEV_NODE_IMAGE" \
+            --build-arg "ROCKDEV_NGINX_IMAGE=$ROCKDEV_NGINX_IMAGE" \
+            --build-arg "ROCKDEV_MERGIN_BACKEND_IMAGE=$ROCKDEV_MERGIN_BACKEND_IMAGE" \
+            --build-arg "ROCKDEV_MERGIN_FRONTEND_IMAGE=$ROCKDEV_MERGIN_FRONTEND_IMAGE" \
+            --build-arg "ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE=$ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE" \
+            --build-arg "ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE=$ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE" \
+            --build-arg "ROCKDEV_GEOSPATIAL_IMAGE=$ROCKDEV_GEOSPATIAL_IMAGE" \
+            --build-arg "ROCKDEV_SOURCE_COMMIT=$SOURCE_COMMIT" \
+            --build-arg "ROCKDEV_SOURCE_TREE=$source_tree" \
+            --build-arg "VITE_DRAWPILE_EXTAUTH_GROUP=$VITE_DRAWPILE_EXTAUTH_GROUP" \
+            --build-arg "VITE_ROCKDEV_MERGIN_URL=$VITE_ROCKDEV_MERGIN_URL" \
+            --build-arg "VITE_ROCKDEV_DRAWPILE_CLIENT_URL=$VITE_ROCKDEV_DRAWPILE_CLIENT_URL" \
+            --build-arg "VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE=$VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE" \
+            --build-arg "VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE=$VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE" \
+            --build-arg "VITE_ROCKDEV_MAP_TILE_ATTRIBUTION=$VITE_ROCKDEV_MAP_TILE_ATTRIBUTION" \
+            --build-arg "VITE_ROCKDEV_MAP_PMTILES_URL=$VITE_ROCKDEV_MAP_PMTILES_URL" \
+            --build-arg "VITE_ROCKDEV_MAP_SOURCE_VERSION=$VITE_ROCKDEV_MAP_SOURCE_VERSION" \
+            .
+
+          image_digest="$(jq -er '.["containerimage.digest"]' "$metadata_path")"
+          test "${image_digest#sha256:}" != "$image_digest"
+          image_reference="$IMAGE_REPOSITORY@$image_digest"
+          docker pull "$image_reference"
+          test "$(docker image inspect "$image_reference" \
+            --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = \
+            "$SOURCE_COMMIT"
+          test "$(docker image inspect "$image_reference" \
+            --format '{{index .Config.Labels "de.topomare.rockdev.source-tree"}}')" = \
+            "$source_tree"
+
+          receipt="$RUNNER_TEMP/rockdev-web-hotfix-$short_commit.receipt.json"
+          export IMAGE_REFERENCE="$image_reference" SOURCE_TREE="$source_tree" RECEIPT="$receipt"
+          node --input-type=module <<'NODE'
+          import { writeFile } from 'node:fs/promises';
+
+          const receipt = {
+            schemaVersion: 1,
+            contract: 'topomare.rockdev.web-hotfix-build.v1',
+            builtAt: new Date().toISOString(),
+            source: {
+              commit: process.env.SOURCE_COMMIT,
+              tree: process.env.SOURCE_TREE,
+            },
+            builder: {
+              protectedEnvironment: 'protected-geospatial-builder',
+              repository: process.env.GITHUB_REPOSITORY,
+              workflow: process.env.GITHUB_WORKFLOW,
+              runId: Number(process.env.GITHUB_RUN_ID),
+              runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+            },
+            image: {
+              repository: process.env.IMAGE_REPOSITORY,
+              reference: process.env.IMAGE_REFERENCE,
+              platform: 'linux/amd64',
+              target: 'web',
+            },
+            validation: {
+              fullTypecheck: true,
+              webTests: true,
+              releasePolicyTests: true,
+              sourceLabelsVerified: true,
+            },
+          };
+          await writeFile(process.env.RECEIPT, `${JSON.stringify(receipt, null, 2)}\n`, {
+            flag: 'wx',
+            mode: 0o600,
+          });
+          NODE
+          checksum="$RUNNER_TEMP/rockdev-web-hotfix-$short_commit.SHA256SUMS"
+          (cd "$RUNNER_TEMP" && sha256sum "$(basename "$receipt")" > "$checksum")
+          chmod 0600 "$checksum"
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" "$receipt" "$checksum"
+
+          {
+            echo '### Protected Rockdev web hotfix'
+            echo
+            echo "Source commit: \`$SOURCE_COMMIT\`"
+            echo "Source tree: \`$source_tree\`"
+            echo "Image: \`$image_reference\`"
+            echo "Draft release: \`$RELEASE_TAG\`"
+          } >> "$GITHUB_STEP_SUMMARY"
