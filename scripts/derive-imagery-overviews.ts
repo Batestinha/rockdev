@@ -30,6 +30,7 @@ import {
 
 const MAXIMUM_TILE_BYTES = 4 * 1_048_576;
 const MAXIMUM_REQUEST_BYTES = 64 * 1_024;
+const MAXIMUM_STAGING_BASE_TILES = 16_384;
 const WEB_MERCATOR_MAX_LATITUDE = 85.0511287798066;
 const POPULATED_ZOOMS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] as const;
 
@@ -178,9 +179,9 @@ function clampTile(value: number, scale: number): number {
   return Math.max(0, Math.min(scale - 1, value));
 }
 
-export function overviewStagingBounds(
+export function overviewStagingTileRange(
   bounds: RockdevImageryOverviewRequest["parent"]["bounds"],
-): [number, number, number, number] {
+): { west: number; east: number; north: number; south: number } {
   const zoom = 8;
   const scale = 2 ** zoom;
   const longitudePosition = (longitude: number) => (longitude + 180) / 360 * scale;
@@ -196,6 +197,15 @@ export function overviewStagingBounds(
   const east = clampTile(Math.ceil(longitudePosition(bounds[2])) - 1, scale);
   const north = clampTile(Math.floor(latitudePosition(bounds[3])), scale);
   const south = clampTile(Math.ceil(latitudePosition(bounds[1])) - 1, scale);
+  return { west, east, north, south };
+}
+
+export function overviewStagingBounds(
+  bounds: RockdevImageryOverviewRequest["parent"]["bounds"],
+): [number, number, number, number] {
+  const zoom = 8;
+  const scale = 2 ** zoom;
+  const { west, east, north, south } = overviewStagingTileRange(bounds);
   const longitude = (tile: number) => tile / scale * 360 - 180;
   const latitude = (tile: number) => {
     const mercator = Math.PI * (1 - 2 * tile / scale);
@@ -252,6 +262,15 @@ export async function streamParentTilesToMbtiles(input: {
   request: RockdevImageryOverviewRequest;
   stagingPath: string;
 }): Promise<ZoomInventoryItem[]> {
+  const transparentTile = await sharp({
+    create: {
+      width: 256,
+      height: 256,
+      channels: 4,
+      background: { r: 0, g: 0, b: 0, alpha: 0 },
+    },
+  }).webp({ lossless: true }).toBuffer();
+  validateWebpTileFrame(transparentTile);
   const exclusive = await open(
     input.stagingPath,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
@@ -333,6 +352,52 @@ export async function streamParentTilesToMbtiles(input: {
         transactionOpen = true;
         batchTiles = 0;
         batchBytes = 0;
+      }
+    }
+    database.exec("COMMIT");
+    transactionOpen = false;
+    await enforceStagingBound(input.stagingPath, input.request.limits.maximumStagingBytes);
+
+    // The reviewed AOI occupies only part of its enclosing z8 tile. Populate
+    // absent z14 cells with transparent WebP so GDAL does not emit thousands of
+    // missing-tile diagnostics while producing its complete z8-13 pyramid.
+    const stagingRange = overviewStagingTileRange(input.request.parent.bounds);
+    const factor = 2 ** (14 - 8);
+    const minimumX = stagingRange.west * factor;
+    const maximumX = (stagingRange.east + 1) * factor - 1;
+    const minimumY = stagingRange.north * factor;
+    const maximumY = (stagingRange.south + 1) * factor - 1;
+    const stagingBaseTiles = (maximumX - minimumX + 1) * (maximumY - minimumY + 1);
+    if (!Number.isSafeInteger(stagingBaseTiles) || stagingBaseTiles < 1 ||
+        stagingBaseTiles > MAXIMUM_STAGING_BASE_TILES) {
+      throw new Error("tile-aligned imagery staging extent exceeds its z14 tile bound");
+    }
+    const insertPadding = database.prepare(`
+      INSERT OR IGNORE INTO tiles (zoom_level, tile_column, tile_row, tile_data)
+      VALUES (14, ?, ?, ?)
+    `);
+    let paddingBatchTiles = 0;
+    let paddingBatchBytes = 0;
+    database.exec("BEGIN IMMEDIATE");
+    transactionOpen = true;
+    for (let x = minimumX; x <= maximumX; x += 1) {
+      for (let y = minimumY; y <= maximumY; y += 1) {
+        insertPadding.run(x, 2 ** 14 - 1 - y, transparentTile);
+        paddingBatchTiles += 1;
+        paddingBatchBytes += transparentTile.byteLength;
+        if (paddingBatchTiles >= input.request.limits.transactionTiles ||
+            paddingBatchBytes >= input.request.limits.transactionBytes) {
+          database.exec("COMMIT");
+          transactionOpen = false;
+          await enforceStagingBound(
+            input.stagingPath,
+            input.request.limits.maximumStagingBytes,
+          );
+          database.exec("BEGIN IMMEDIATE");
+          transactionOpen = true;
+          paddingBatchTiles = 0;
+          paddingBatchBytes = 0;
+        }
       }
     }
     database.exec("COMMIT");

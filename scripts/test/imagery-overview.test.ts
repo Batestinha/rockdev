@@ -10,6 +10,7 @@ import {
   decodeWebpTile,
   overviewFactors,
   overviewStagingBounds,
+  overviewStagingTileRange,
   requireImmutablePathAbsent,
   restoreRawHighZoomTiles,
   streamParentTilesToMbtiles,
@@ -66,7 +67,7 @@ function request(root: string): RockdevImageryOverviewRequest {
       maximumStagingBytes: 128 * 1_073_741_824,
       maximumAddressedTiles: 2_000_000,
       lowerZoomWebpSamples: 6,
-      transactionTiles: 2,
+      transactionTiles: 512,
       transactionBytes: 1_048_576,
     },
   });
@@ -160,6 +161,9 @@ describe("immutable Ortofotos overview derivation", () => {
       "SELECT DISTINCT zoom_level AS zoom FROM tiles ORDER BY zoom_level",
     ).all()).toEqual([{ zoom: 14 }]);
     expect(database.prepare(
+      "SELECT COUNT(*) AS count FROM tiles WHERE zoom_level = 14",
+    ).get()).toEqual({ count: 4_097 });
+    expect(database.prepare(
       "SELECT name, value FROM metadata WHERE name IN ('minzoom', 'maxzoom') ORDER BY name",
     ).all()).toEqual([
       { name: "maxzoom", value: "14" },
@@ -195,7 +199,14 @@ describe("immutable Ortofotos overview derivation", () => {
 
   it("uses only the power-of-two z8-13 overview factors", () => {
     expect(overviewFactors()).toEqual([2, 4, 8, 16, 32, 64]);
-    expect(overviewStagingBounds(request("/tmp/rockdev-overview-bounds").parent.bounds)).toEqual([
+    const bounds = request("/tmp/rockdev-overview-bounds").parent.bounds;
+    expect(overviewStagingTileRange(bounds)).toEqual({
+      west: 121,
+      east: 121,
+      north: 98,
+      south: 98,
+    });
+    expect(overviewStagingBounds(bounds)).toEqual([
       -9.84375,
       37.718590325588146,
       -8.4375,
