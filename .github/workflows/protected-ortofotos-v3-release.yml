@@ -25,12 +25,14 @@ jobs:
     if: github.repository == 'Batestinha/rockdev'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    environment: protected-geospatial-builder
     env:
       GEO_IMAGE: ghcr.io/batestinha/rockdev-geospatial@sha256:c173718ae96ab96a1b4e8457e1526f042f0a3dde2e4d69c905ac9aa8eb3eb8f7
       MAP_ORIGIN: https://rockdev.topomare.de/maps
       RELEASE_TAG: ${{ inputs.release_tag }}
       SOURCE_COMMIT: ${{ inputs.source_commit }}
       GH_TOKEN: ${{ github.token }}
+      GHCR_TOKEN: ${{ secrets.ROCKDEV_BUILDER_GHCR_TOKEN }}
 
     steps:
       - name: Check out the exact tested source
@@ -57,6 +59,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           test -z "$(git status --porcelain=v1)"
           test "$(node --version)" = 'v22.23.2'
+          test -n "$GHCR_TOKEN"
 
           sudo rm -rf \
             /usr/local/lib/android \
@@ -70,7 +73,8 @@ jobs:
           skopeo --version
           df -h /
 
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          printf '%s' "$GHCR_TOKEN" | \
+            docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           docker buildx imagetools inspect "$GEO_IMAGE" >/dev/null
           npm ci
 
