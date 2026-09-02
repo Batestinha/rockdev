@@ -31,6 +31,7 @@ import {
 const MAXIMUM_TILE_BYTES = 4 * 1_048_576;
 const MAXIMUM_REQUEST_BYTES = 64 * 1_024;
 const MAXIMUM_STAGING_BASE_TILES = 16_384;
+const MAXIMUM_TOOL_OUTPUT_BYTES = 4 * 1_048_576;
 const WEB_MERCATOR_MAX_LATITUDE = 85.0511287798066;
 const POPULATED_ZOOMS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] as const;
 
@@ -438,11 +439,12 @@ async function runTool(
     });
     const chunks: Buffer[] = [];
     let outputBytes = 0;
-    let outputExceeded = false;
+    let toolOutputExceeded = false;
+    let boundedFileExceeded = false;
     const collect = (chunk: Buffer) => {
       outputBytes += chunk.byteLength;
-      if (outputBytes > 64 * 1_024) {
-        outputExceeded = true;
+      if (outputBytes > MAXIMUM_TOOL_OUTPUT_BYTES) {
+        toolOutputExceeded = true;
         child.kill("SIGKILL");
       } else chunks.push(chunk);
     };
@@ -451,7 +453,7 @@ async function runTool(
     const monitor = boundedOutput ? setInterval(() => {
       void lstat(boundedOutput.path).then((metadata) => {
         if (!metadata.isFile() || metadata.size > boundedOutput.maximumBytes) {
-          outputExceeded = true;
+          boundedFileExceeded = true;
           child.kill("SIGKILL");
         }
       }).catch((error) => {
@@ -463,8 +465,15 @@ async function runTool(
     child.once("exit", (status, signal) => {
       finish();
       const output = Buffer.concat(chunks).toString("utf8").trim();
-      if (outputExceeded) reject(new Error("derivation tool exceeded a configured bound"));
-      else if (status === 0) resolvePromise(output);
+      if (toolOutputExceeded) {
+        reject(new Error(
+          `derivation tool diagnostics exceeded the configured 4 MiB bound: ${
+            output.slice(-4_096)
+          }`,
+        ));
+      } else if (boundedFileExceeded) {
+        reject(new Error("derivation tool artifact exceeded its configured byte bound"));
+      } else if (status === 0) resolvePromise(output);
       else reject(new Error(`${command} failed (${status ?? signal ?? "unknown"}): ${output}`));
     });
   });
