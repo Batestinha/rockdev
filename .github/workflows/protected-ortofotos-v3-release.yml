@@ -210,8 +210,8 @@ jobs:
               },
             },
             limits: {
-              maximumInputBytes: 1073741824,
-              maximumStagingBytes: 4294967296,
+              maximumInputBytes: 68719476736,
+              maximumStagingBytes: 137438953472,
               maximumAddressedTiles: 60000,
               lowerZoomWebpSamples: 12,
               transactionTiles: 512,
@@ -225,6 +225,8 @@ jobs:
 
           docker run --rm --network none \
             --user "$(id -u):$(id -g)" \
+            --env TMPDIR=/protected-builder/staging \
+            --env SQLITE_TMPDIR=/protected-builder/staging \
             --volume "$GITHUB_WORKSPACE:/workspace:rw" \
             --volume "$private_root:/protected-builder:rw" \
             --workdir /workspace \
