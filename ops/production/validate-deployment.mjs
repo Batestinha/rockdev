@@ -351,6 +351,7 @@ export function validateRenderedCompose(
       "/workspace/scripts/generate-terrain-candidates.py" &&
     detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_IMPORT_TOKEN_FILE ===
       "/run/secrets/detector-import-token" &&
+    detectorWorker.healthcheck?.start_period === "10m0s" &&
     (detectorWorker.volumes ?? []).some((mount) => mount.source === "detector-data" &&
       mount.target === "/var/lib/rockdev-detector" && mount.read_only !== true) &&
     (detectorWorker.secrets ?? []).some((secret) =>

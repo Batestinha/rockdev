@@ -257,7 +257,9 @@ test("media initialization is isolated and capability-bounded", () => {
 
 test("terrain detector initialization can traverse its post-chown private root", () => {
   const model = renderCompose(environmentPath.pathname);
+  const worker = model.services["terrain-detector-worker"];
   const initializer = model.services["detector-data-init"];
+  assert.equal(worker.healthcheck.start_period, "10m0s");
   assert.equal(initializer.network_mode, "none");
   assert.deepEqual(initializer.cap_add, ["CHOWN", "FOWNER", "DAC_OVERRIDE"]);
   assert.deepEqual(initializer.cap_drop, ["ALL"]);
@@ -268,6 +270,13 @@ test("terrain detector initialization can traverse its post-chown private root",
   assert.throws(
     () => validateRenderedCompose(traversalDenied, environment, { allowExample: true }),
     /terrain_detector_initializer_boundary_invalid/u,
+  );
+
+  const prematureHealthFailure = structuredClone(model);
+  delete prematureHealthFailure.services["terrain-detector-worker"].healthcheck.start_period;
+  assert.throws(
+    () => validateRenderedCompose(prematureHealthFailure, environment, { allowExample: true }),
+    /terrain_detector_worker_boundary_invalid/u,
   );
 });
 
