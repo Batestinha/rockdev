@@ -30,6 +30,7 @@ import {
 
 const MAXIMUM_TILE_BYTES = 4 * 1_048_576;
 const MAXIMUM_REQUEST_BYTES = 64 * 1_024;
+const WEB_MERCATOR_MAX_LATITUDE = 85.0511287798066;
 const POPULATED_ZOOMS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19] as const;
 
 interface StableFileIdentity {
@@ -173,16 +174,51 @@ function toTmsRow(coordinate: TileCoordinate): number {
   return 2 ** coordinate.z - 1 - coordinate.y;
 }
 
+function clampTile(value: number, scale: number): number {
+  return Math.max(0, Math.min(scale - 1, value));
+}
+
+export function overviewStagingBounds(
+  bounds: RockdevImageryOverviewRequest["parent"]["bounds"],
+): [number, number, number, number] {
+  const zoom = 8;
+  const scale = 2 ** zoom;
+  const longitudePosition = (longitude: number) => (longitude + 180) / 360 * scale;
+  const latitudePosition = (latitude: number) => {
+    const bounded = Math.max(
+      -WEB_MERCATOR_MAX_LATITUDE,
+      Math.min(WEB_MERCATOR_MAX_LATITUDE, latitude),
+    );
+    const radians = bounded * Math.PI / 180;
+    return (1 - Math.asinh(Math.tan(radians)) / Math.PI) / 2 * scale;
+  };
+  const west = clampTile(Math.floor(longitudePosition(bounds[0])), scale);
+  const east = clampTile(Math.ceil(longitudePosition(bounds[2])) - 1, scale);
+  const north = clampTile(Math.floor(latitudePosition(bounds[3])), scale);
+  const south = clampTile(Math.ceil(latitudePosition(bounds[1])) - 1, scale);
+  const longitude = (tile: number) => tile / scale * 360 - 180;
+  const latitude = (tile: number) => {
+    const mercator = Math.PI * (1 - 2 * tile / scale);
+    return Math.atan(Math.sinh(mercator)) * 180 / Math.PI;
+  };
+  return [longitude(west), latitude(south + 1), longitude(east + 1), latitude(north)];
+}
+
 function metadataRows(
   request: RockdevImageryOverviewRequest,
 ): Array<[string, string]> {
+  const stagingBounds = overviewStagingBounds(request.parent.bounds);
   return [
     ["name", request.output.fileName],
     ["description", "Average-resampled z8-13 overviews with byte-identical reviewed z14-19 tiles"],
     ["type", "baselayer"],
     ["version", "1.0"],
     ["format", "webp"],
-    ["bounds", request.parent.bounds.join(",")],
+    // The reviewed footprint is smaller than one z8 tile. GDAL otherwise stops
+    // once an overview is below its 256 px MBTiles block size and omits z8-9.
+    // Missing pixels in this tile-aligned staging extent remain transparent;
+    // the exact reviewed bounds are restored before PMTiles conversion.
+    ["bounds", stagingBounds.join(",")],
     ["minzoom", "14"],
     // GDAL builds MBTiles overviews down from the dataset's maximum zoom. Expose
     // only reviewed z14 in the working tiles table and declare it as the base;
@@ -385,7 +421,10 @@ async function verifyTool(
   return { sha256: digest.sha256, version: identity.version };
 }
 
-export function restoreRawHighZoomTiles(stagingPath: string): ZoomInventoryItem[] {
+export function restoreRawHighZoomTiles(
+  stagingPath: string,
+  parentBounds: RockdevImageryOverviewRequest["parent"]["bounds"],
+): ZoomInventoryItem[] {
   const database = new DatabaseSync(stagingPath, {
     enableForeignKeyConstraints: true,
     enableDoubleQuotedStringLiterals: false,
@@ -400,9 +439,11 @@ export function restoreRawHighZoomTiles(stagingPath: string): ZoomInventoryItem[
         INSERT INTO tiles (zoom_level, tile_column, tile_row, tile_data)
           SELECT zoom_level, tile_column, tile_row, tile_data FROM rockdev_raw_tiles;
         DROP TABLE rockdev_raw_tiles;
-        UPDATE metadata SET value = '8' WHERE name = 'minzoom';
-        UPDATE metadata SET value = '19' WHERE name = 'maxzoom';
       `);
+      const updateMetadata = database.prepare("UPDATE metadata SET value = ? WHERE name = ?");
+      updateMetadata.run(parentBounds.join(","), "bounds");
+      updateMetadata.run("8", "minzoom");
+      updateMetadata.run("19", "maxzoom");
       database.exec("COMMIT");
     } catch (error) {
       database.exec("ROLLBACK");
@@ -431,7 +472,21 @@ export function restoreRawHighZoomTiles(stagingPath: string): ZoomInventoryItem[
     `).all() as unknown as ZoomInventoryItem[];
     if (rows.length !== POPULATED_ZOOMS.length || rows.some((row, index) =>
       row.zoom !== POPULATED_ZOOMS[index] || row.tileCount < 1 || row.tileBytes < 1)) {
-      throw new Error("overview MBTiles must populate every zoom from 8 through 19");
+      throw new Error(
+        `overview MBTiles must populate every zoom from 8 through 19; found ${
+          rows.map((row) => row.zoom).join(",")
+        }`,
+      );
+    }
+    const metadata = database.prepare(`
+      SELECT name, value FROM metadata WHERE name IN ('bounds', 'minzoom', 'maxzoom') ORDER BY name
+    `).all() as Array<{ name: string; value: string }>;
+    if (JSON.stringify(metadata) !== JSON.stringify([
+      { name: "bounds", value: parentBounds.join(",") },
+      { name: "maxzoom", value: "19" },
+      { name: "minzoom", value: "8" },
+    ])) {
+      throw new Error("overview MBTiles did not restore the reviewed bounds and zoom metadata");
     }
     return rows;
   } finally { database.close(); }
@@ -598,7 +653,7 @@ export async function deriveImageryOverviews(
       ...overviewFactors().map(String),
     ], { path: stagingPath, maximumBytes: request.limits.maximumStagingBytes });
     await enforceStagingBound(stagingPath, request.limits.maximumStagingBytes);
-    const mbtilesInventory = restoreRawHighZoomTiles(stagingPath);
+    const mbtilesInventory = restoreRawHighZoomTiles(stagingPath, request.parent.bounds);
     for (const parentItem of highZoomInventory) {
       const restored = mbtilesInventory.find((item) => item.zoom === parentItem.zoom);
       if (!restored || restored.tileCount !== parentItem.tileCount ||

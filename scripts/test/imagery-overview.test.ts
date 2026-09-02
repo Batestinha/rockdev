@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   decodeWebpTile,
   overviewFactors,
+  overviewStagingBounds,
   requireImmutablePathAbsent,
   restoreRawHighZoomTiles,
   streamParentTilesToMbtiles,
@@ -164,6 +165,9 @@ describe("immutable Ortofotos overview derivation", () => {
       { name: "maxzoom", value: "14" },
       { name: "minzoom", value: "14" },
     ]);
+    expect(database.prepare(
+      "SELECT value FROM metadata WHERE name = 'bounds'",
+    ).get()).toEqual({ value: overviewStagingBounds(parsed.parent.bounds).join(",") });
     const insert = database.prepare(
       "INSERT INTO tiles (zoom_level, tile_column, tile_row, tile_data) VALUES (?, 0, 0, ?)",
     );
@@ -172,7 +176,7 @@ describe("immutable Ortofotos overview derivation", () => {
       .run(Buffer.from("corrupt"));
     database.close();
 
-    const inventory = restoreRawHighZoomTiles(stagingPath);
+    const inventory = restoreRawHighZoomTiles(stagingPath, parsed.parent.bounds);
     expect(inventory.map((item) => item.zoom)).toEqual([8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]);
     const verified = new DatabaseSync(stagingPath, { readOnly: true });
     const high = verified.prepare("SELECT tile_data FROM tiles WHERE zoom_level = 14").get() as {
@@ -183,11 +187,20 @@ describe("immutable Ortofotos overview derivation", () => {
     expect(verified.prepare(
       "SELECT COUNT(*) AS count FROM sqlite_schema WHERE name = 'rockdev_raw_tiles'",
     ).get()).toEqual({ count: 0 });
+    expect(verified.prepare(
+      "SELECT value FROM metadata WHERE name = 'bounds'",
+    ).get()).toEqual({ value: parsed.parent.bounds.join(",") });
     verified.close();
   });
 
   it("uses only the power-of-two z8-13 overview factors", () => {
     expect(overviewFactors()).toEqual([2, 4, 8, 16, 32, 64]);
+    expect(overviewStagingBounds(request("/tmp/rockdev-overview-bounds").parent.bounds)).toEqual([
+      -9.84375,
+      37.718590325588146,
+      -8.4375,
+      38.8225909761771,
+    ]);
   });
 
   it("rejects a tampered digest or parent header before derivation", async () => {
