@@ -1,0 +1,359 @@
+name: Protected Ortofotos v3 release
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: Exact tested Rockdev commit to build
+        required: true
+        type: string
+      release_tag:
+        description: Existing private draft release containing reviewed builder inputs
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: protected-ortofotos-v3-${{ inputs.source_commit }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'Batestinha/rockdev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      GEO_IMAGE: ghcr.io/batestinha/rockdev-geospatial@sha256:c173718ae96ab96a1b4e8457e1526f042f0a3dde2e4d69c905ac9aa8eb3eb8f7
+      MAP_ORIGIN: https://rockdev.topomare.de/maps
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      SOURCE_COMMIT: ${{ inputs.source_commit }}
+      GH_TOKEN: ${{ github.token }}
+
+    steps:
+      - name: Check out the exact tested source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.source_commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned Node release
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.2
+          cache: npm
+
+      - name: Validate source and prepare the ephemeral builder
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'source_commit must be one full lowercase Git commit' >&2
+            exit 1
+          fi
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test -z "$(git status --porcelain=v1)"
+          test "$(node --version)" = 'v22.23.2'
+
+          sudo rm -rf \
+            /usr/local/lib/android \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /usr/local/share/boost
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends skopeo zstd
+          docker buildx version
+          skopeo --version
+          df -h /
+
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx imagetools inspect "$GEO_IMAGE" >/dev/null
+          npm ci
+
+      - name: Download and verify reviewed release inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          private_root="$RUNNER_TEMP/rockdev-ortofotos-v3"
+          install -d -m 0700 \
+            "$private_root" \
+            "$private_root/input" \
+            "$private_root/aoi" \
+            "$private_root/artifacts" \
+            "$private_root/staging" \
+            "$private_root/release" \
+            "$private_root/geospatial-input"
+
+          for asset in \
+            arrabida-source-manifest.json \
+            arrabida-icnf-park.geojson \
+            arrabida-land.geojson \
+            arrabida-acquisition-250m.geojson \
+            arrabida-terrain-support-z14.geojson \
+            release-build.env.template \
+            toolchain-inventory.json; do
+            gh release download "$RELEASE_TAG" \
+              --repo "$GITHUB_REPOSITORY" \
+              --pattern "$asset" \
+              --dir "$private_root/input"
+            chmod 0600 "$private_root/input/$asset"
+          done
+
+          install -m 0600 "$private_root/input/arrabida-icnf-park.geojson" \
+            "$private_root/aoi/arrabida-icnf-park.geojson"
+          install -m 0600 "$private_root/input/arrabida-land.geojson" \
+            "$private_root/aoi/arrabida-land.geojson"
+          install -m 0600 "$private_root/input/arrabida-acquisition-250m.geojson" \
+            "$private_root/aoi/arrabida-acquisition-250m.geojson"
+          install -m 0600 "$private_root/input/arrabida-terrain-support-z14.geojson" \
+            "$private_root/aoi/arrabida-terrain-support-z14.geojson"
+
+          download_and_verify() {
+            local file_name="$1"
+            local byte_size="$2"
+            local sha256="$3"
+            local destination="$private_root/artifacts/$file_name"
+            curl --fail --location --silent --show-error \
+              --retry 5 --retry-all-errors --connect-timeout 20 \
+              --output "$destination" "$MAP_ORIGIN/$file_name"
+            chmod 0600 "$destination"
+            test "$(stat -c %s "$destination")" = "$byte_size"
+            printf '%s  %s\n' "$sha256" "$destination" | sha256sum --check --status
+          }
+
+          download_and_verify arrabida-ortofotos-2025-v1.pmtiles 919215445 \
+            ce4b9b7401cc4efadba0ca1a2e50aaddb50fe61e0f4489cd01e37866add0ea46
+          download_and_verify arrabida-trails-v1.pmtiles 5512693 \
+            057239a4b978abce1b94e1c112af69af3e0250eafbcab843b4c9ae5ae794ab07
+          download_and_verify arrabida-trail-routing-v1.pbf 2770365 \
+            b7284c494b020f4589a370c5900764d862774904553a147a0fcfb708b3a8abaa
+          download_and_verify arrabida-base-dem-v1.pmtiles 192199671 \
+            8676a47560c9f26088950a5dfcd453bec2f4dd8dc9fc8f1f63e3e070e111d90e
+          download_and_verify arrabida-lidar-dem-v2.pmtiles 2165446535 \
+            02081a62dfb0bac64e148db0dc6195fe6a0076a2f59d591f1def3366785e6f96
+          download_and_verify arrabida-lidar-slope-v2.pmtiles 359298883 \
+            968d4eb011eed72096c9b498c06ad856edfe9af3c4c4e2fea6daeabe3606d866
+          download_and_verify arrabida-lidar-contours-v2.pmtiles 204605448 \
+            3649556cc0df2e11b0abf6f6606d91575d030c1f702e86ac2e779b73c31e3bc9
+          download_and_verify portugal.pmtiles 970599166 \
+            36f97c87319357a5a5e9a510bd37e004043d388443a7a50139757878651baa1f
+          df -h /
+
+      - name: Derive and validate z8 through z13 overviews
+        shell: bash
+        run: |
+          set -euo pipefail
+          private_root="$RUNNER_TEMP/rockdev-ortofotos-v3"
+          export PRIVATE_ROOT="$private_root"
+          export REQUEST_PATH="$private_root/input/imagery-overview-request.json"
+          node --input-type=module <<'NODE'
+          import { readFile, writeFile } from 'node:fs/promises';
+
+          const source = JSON.parse(await readFile(
+            `${process.env.PRIVATE_ROOT}/input/arrabida-source-manifest.json`, 'utf8',
+          ));
+          const parent = source.artifacts.find(
+            (artifact) => artifact.fileName === 'arrabida-ortofotos-2025-v1.pmtiles',
+          );
+          if (!parent || source.sourceReleaseId !== '81b5b6d3-a4c1-4814-8c68-9457708ae616' ||
+              source.mapCatalogVersion !==
+                'arrabida-dgt-ortofotos-lidar-trails-2026-08-30-v2') {
+            throw new Error('reviewed source release identity differs');
+          }
+          const request = {
+            schemaVersion: 1,
+            contract: 'topomare.rockdev.imagery-overview-request.v1',
+            protectedBuilder: true,
+            generatedAt: new Date().toISOString(),
+            stagingRoot: '/protected-builder/staging',
+            inputPath: '/protected-builder/artifacts/arrabida-ortofotos-2025-v1.pmtiles',
+            outputPath: '/protected-builder/release/arrabida-ortofotos-2025-v2.pmtiles',
+            receiptPath:
+              '/protected-builder/release/arrabida-ortofotos-2025-v2.receipt.json',
+            parent: {
+              sourceReleaseId: source.sourceReleaseId,
+              catalogVersion: source.mapCatalogVersion,
+              sourceId: 'arrabida-ortofotos-2025',
+              sourceVersion: 'dgt-ortofotos-2025-webp95-v1',
+              fileName: parent.fileName,
+              byteSize: parent.byteSize,
+              sha256: parent.sha256,
+              minimumZoom: 14,
+              maximumZoom: 19,
+              bounds: [-9.2257851, 38.4068212, -8.8944706, 38.572631],
+            },
+            output: {
+              sourceVersion: 'dgt-ortofotos-2025-webp95-z8-19-v2',
+              fileName: 'arrabida-ortofotos-2025-v2.pmtiles',
+              minimumZoom: 8,
+              maximumZoom: 19,
+            },
+            builderImage: process.env.GEO_IMAGE,
+            tools: {
+              gdaladdo: {
+                path: '/opt/conda/envs/pdal/bin/gdaladdo',
+                sha256: 'dafe1c2691521bd60cb0038598820089eee2357cababf4971e37905dd45e4aaa',
+                version: 'GDAL 3.13.3',
+              },
+              pmtiles: {
+                path: '/opt/conda/envs/pdal/bin/pmtiles',
+                sha256: 'a7e9ae10184d109c83f456ccdf6df4f3e2a64ba6cf69d9ed0f9f1840305055c1',
+                version: '1.31.2',
+              },
+            },
+            limits: {
+              maximumInputBytes: 1073741824,
+              maximumStagingBytes: 4294967296,
+              maximumAddressedTiles: 60000,
+              lowerZoomWebpSamples: 12,
+              transactionTiles: 512,
+              transactionBytes: 67108864,
+            },
+          };
+          await writeFile(process.env.REQUEST_PATH,
+            `${JSON.stringify(request, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+          NODE
+          chmod 0600 "$REQUEST_PATH"
+
+          docker run --rm --network none \
+            --user "$(id -u):$(id -g)" \
+            --volume "$GITHUB_WORKSPACE:/workspace:rw" \
+            --volume "$private_root:/protected-builder:rw" \
+            --workdir /workspace \
+            "$GEO_IMAGE" \
+            npm run derive:imagery-overviews -- \
+              --request /protected-builder/input/imagery-overview-request.json \
+              --apply
+          test -r "$private_root/release/arrabida-ortofotos-2025-v2.pmtiles"
+          test -r "$private_root/release/arrabida-ortofotos-2025-v2.receipt.json"
+          df -h /
+
+      - name: Generate the immutable catalog v3 deployment manifest
+        shell: bash
+        run: |
+          set -euo pipefail
+          private_root="$RUNNER_TEMP/rockdev-ortofotos-v3"
+          generated_at="$(jq -er .generatedAt "$private_root/input/imagery-overview-request.json")"
+          docker run --rm --network none \
+            --user "$(id -u):$(id -g)" \
+            --volume "$GITHUB_WORKSPACE:/workspace:rw" \
+            --volume "$private_root:/protected-builder:rw" \
+            --workdir /workspace \
+            "$GEO_IMAGE" \
+            npm run prepare:geospatial-deployment -- \
+              --source-manifest /protected-builder/input/arrabida-source-manifest.json \
+              --base-catalog /workspace/ops/geospatial/base-catalog.rockdev-portugal.json \
+              --portugal-archive /protected-builder/artifacts/portugal.pmtiles \
+              --artifact-root /protected-builder/artifacts \
+              --aoi-root /protected-builder/aoi \
+              --imagery-receipt \
+                /protected-builder/release/arrabida-ortofotos-2025-v2.receipt.json \
+              --catalog-version arrabida-dgt-ortofotos-lidar-trails-2026-09-02-v3 \
+              --previous-catalog-version \
+                arrabida-dgt-ortofotos-lidar-trails-2026-08-30-v2 \
+              --generated-at "$generated_at" \
+              --output /protected-builder/release/geospatial-deployment-manifest.json
+
+          for file_name in \
+            portugal.pmtiles \
+            arrabida-trails-v1.pmtiles \
+            arrabida-trail-routing-v1.pbf \
+            arrabida-base-dem-v1.pmtiles \
+            arrabida-lidar-dem-v2.pmtiles \
+            arrabida-lidar-slope-v2.pmtiles \
+            arrabida-lidar-contours-v2.pmtiles; do
+            ln "$private_root/artifacts/$file_name" \
+              "$private_root/geospatial-input/$file_name"
+          done
+          ln "$private_root/release/arrabida-ortofotos-2025-v2.pmtiles" \
+            "$private_root/geospatial-input/arrabida-ortofotos-2025-v2.pmtiles"
+          test "$(find "$private_root/geospatial-input" -maxdepth 1 -type f | wc -l)" = 8
+
+      - name: Build and publish the source-bound production images
+        shell: bash
+        run: |
+          set -euo pipefail
+          private_root="$RUNNER_TEMP/rockdev-ortofotos-v3"
+          source_tree="$(git rev-parse 'HEAD^{tree}')"
+          export RELEASE_ENV="$private_root/input/release-build.env"
+          export SOURCE_TREE="$source_tree"
+          install -m 0600 "$private_root/input/release-build.env.template" "$RELEASE_ENV"
+          node --input-type=module <<'NODE'
+          import { readFile, writeFile } from 'node:fs/promises';
+          const path = process.env.RELEASE_ENV;
+          let text = await readFile(path, 'utf8');
+          text = text.replace(/^ROCKDEV_SOURCE_COMMIT=.*$/mu,
+            `ROCKDEV_SOURCE_COMMIT=${process.env.SOURCE_COMMIT}`);
+          text = text.replace(/^ROCKDEV_SOURCE_TREE=.*$/mu,
+            `ROCKDEV_SOURCE_TREE=${process.env.SOURCE_TREE}`);
+          await writeFile(path, text, { mode: 0o600 });
+          NODE
+          test -z "$(git status --porcelain=v1)"
+
+          npm run build:production-release -- \
+            --env "$RELEASE_ENV" \
+            --toolchain-inventory "$private_root/input/toolchain-inventory.json" \
+            --geospatial-manifest \
+              "$private_root/release/geospatial-deployment-manifest.json" \
+            --geospatial-input "$private_root/geospatial-input" \
+            --output "$private_root/image-output"
+          npm run publish:production-release -- \
+            --inventory "$private_root/image-output/inventory.json" \
+            --receipts "$private_root/image-receipts"
+          df -h /
+
+      - name: Retain immutable builder outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          private_root="$RUNNER_TEMP/rockdev-ortofotos-v3"
+          evidence_root="$private_root/release-evidence"
+          install -d -m 0700 "$evidence_root"
+          install -m 0600 \
+            "$private_root/input/imagery-overview-request.json" \
+            "$private_root/release/arrabida-ortofotos-2025-v2.receipt.json" \
+            "$private_root/release/geospatial-deployment-manifest.json" \
+            "$private_root/input/release-build.env" \
+            "$private_root/image-output/inventory.json" \
+            "$private_root/image-output/runtime-images.env" \
+            "$private_root/image-output/runtime-integrity.env" \
+            "$private_root/image-output/geospatial-runtime.env" \
+            "$evidence_root/"
+          cp -a "$private_root/image-receipts" "$evidence_root/publication-receipts"
+          cp "$private_root/image-output"/*.metadata.json "$evidence_root/"
+          chmod -R go-rwx "$evidence_root"
+
+          tar --create --gzip \
+            --file "$private_root/release/rockdev-ortofotos-v3-release-evidence.tar.gz" \
+            --directory "$evidence_root" .
+          chmod 0600 "$private_root/release/rockdev-ortofotos-v3-release-evidence.tar.gz"
+          (
+            cd "$private_root/release"
+            sha256sum \
+              arrabida-ortofotos-2025-v2.pmtiles \
+              arrabida-ortofotos-2025-v2.receipt.json \
+              geospatial-deployment-manifest.json \
+              rockdev-ortofotos-v3-release-evidence.tar.gz \
+              > SHA256SUMS
+          )
+          chmod 0600 "$private_root/release/SHA256SUMS"
+
+          gh release upload "$RELEASE_TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            "$private_root/release/arrabida-ortofotos-2025-v2.pmtiles" \
+            "$private_root/release/arrabida-ortofotos-2025-v2.receipt.json" \
+            "$private_root/release/geospatial-deployment-manifest.json" \
+            "$private_root/release/rockdev-ortofotos-v3-release-evidence.tar.gz" \
+            "$private_root/release/SHA256SUMS"
+
+          {
+            echo '### Protected Ortofotos v3 release'
+            echo
+            echo "Source commit: \`$SOURCE_COMMIT\`"
+            echo "Catalog: \`arrabida-dgt-ortofotos-lidar-trails-2026-09-02-v3\`"
+            echo "Draft release: \`$RELEASE_TAG\`"
+          } >> "$GITHUB_STEP_SUMMARY"
