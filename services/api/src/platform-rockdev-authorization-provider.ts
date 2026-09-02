@@ -4,23 +4,24 @@ import {
   PLATFORM_ROCKDEV_AUTHORIZATION_CONTRACT,
   PLATFORM_ROCKDEV_AUTHORIZATION_ENDPOINT,
   PLATFORM_ROCKDEV_AUTHORIZATION_MAXIMUM_RESPONSE_BYTES,
-  PlatformRequestCredentialV1Schema,
+  PlatformRockdevRequestCredentialV1Schema,
   PlatformRockdevAuthorizationRequestV1Schema,
   PlatformRockdevAuthorizationResponseV1Schema,
   RockdbServiceOriginSchema,
   type PlatformRockdevAuthorizationResponseV1,
+  type PlatformRockdevSourceApprovalBindingV1,
   type RockdevPermissionKey,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
 
 const ProviderTokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,8192}$/u);
 export type PlatformServiceTokenProvider = () => Promise<string>;
-export type PlatformCredential = z.infer<typeof PlatformRequestCredentialV1Schema>;
+export type PlatformCredential = z.infer<typeof PlatformRockdevRequestCredentialV1Schema>;
 
 export interface RockdevActor {
   topomareUserId: string;
   displayName: string;
-  credentialKind: "BEARER" | "BROWSER_SESSION";
+  credentialKind: "BEARER" | "BROWSER_SESSION" | "MACHINE_DELEGATION";
   providerDecisionId: string;
   providerDecisionSha256: string;
 }
@@ -30,6 +31,7 @@ export interface RockdevAuthorizationInput {
   method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   permissionKey: RockdevPermissionKey;
+  sourceApproval?: PlatformRockdevSourceApprovalBindingV1;
 }
 
 export class PlatformRockdevAuthorizationError extends Error {

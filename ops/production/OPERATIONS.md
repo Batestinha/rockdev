@@ -328,6 +328,14 @@ view. Compare release UUID, manifest digest, all three artifact sizes/digests, a
 version to the accepted seed inventory, then submit the v2 approval with a retained review reason.
 Do not approve a partial or conflicting registration. Regular viewers cannot perform this action.
 
+For a fully machine-delegated approval, install and validate the separate Platform release first.
+Its delegation must be independently credentialed, expire, and bind the exact source UUID,
+manifest SHA-256, and SHA-256 of the retained review reason. Run only the digest-pinned Platform
+one-shot approver image with that token mounted read-only. Rockdev forwards the credential and
+complete source binding to Platform, accepts only request-bound decision evidence, and records the
+Platform decision ID and digest with its immutable approval audit. Never mount the delegation token
+into Rockdev, reuse the Rockdev API service credential, or allow the delegation on another route.
+
 After approval, restart only the idle detector worker to request an immediate pass instead of
 waiting for its one-hour poll. Wait for its immutable bootstrap receipt, nonzero boulder candidates,
 and complete feature rows, then prove `FIELD_REVIEW`. This scan can be I/O intensive; do not run a

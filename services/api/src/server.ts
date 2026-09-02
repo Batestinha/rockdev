@@ -1,4 +1,4 @@
-import { randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   RockdevBoulderCreateRequestSchema,
   RockdevCatalogEvidenceRequestV1Schema,
@@ -38,6 +38,7 @@ import {
   UuidSchema,
   type RockdevPermissionKey,
   type RockdevMapCatalog,
+  type PlatformRockdevSourceApprovalBindingV1,
 } from "@topomare/rockdev-contracts";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
@@ -183,9 +184,14 @@ const SiteListQuerySchema = z
   });
 
 function credentialFromRequest(request: FastifyRequest): PlatformCredential | undefined {
+  const machineDelegation = request.headers["x-topomare-machine-delegation"];
   const authorization = request.headers.authorization;
-  if (authorization) return { kind: "BEARER", authorization };
   const cookie = request.headers.cookie;
+  if (machineDelegation !== undefined) {
+    if (typeof machineDelegation !== "string" || authorization || cookie) return undefined;
+    return { kind: "MACHINE_DELEGATION", authorization: machineDelegation };
+  }
+  if (authorization) return { kind: "BEARER", authorization };
   const host = request.headers.host;
   if (!cookie || !host) return undefined;
   const origin = request.headers.origin;
@@ -200,6 +206,9 @@ function credentialFromRequest(request: FastifyRequest): PlatformCredential | un
 }
 
 function rockdbCredential(credential: PlatformCredential): RockdbRequestCredential {
+  if (credential.kind === "MACHINE_DELEGATION") {
+    throw new Error("machine delegation cannot cross the RockDB boundary");
+  }
   return credential.kind === "BEARER"
     ? { authorization: credential.authorization }
     : {
@@ -298,6 +307,7 @@ export function createServer(input: {
     reply: FastifyReply,
     permissionKey: RockdevPermissionKey,
     operation: (actor: RockdevActor, credential: PlatformCredential) => Promise<T>,
+    sourceApproval?: PlatformRockdevSourceApprovalBindingV1,
   ): Promise<T | FastifyReply> => {
     reply.header("cache-control", "no-store");
     const credential = credentialFromRequest(request);
@@ -316,6 +326,7 @@ export function createServer(input: {
           method: request.method as "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
           path: request.url,
           permissionKey,
+          ...(sourceApproval ? { sourceApproval } : {}),
         },
         (actor) => operation(actor, credential),
       );
@@ -536,19 +547,30 @@ export function createServer(input: {
       catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v2/rockdev/detector-source-approvals", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async (actor) => {
+  server.post("/v2/rockdev/detector-source-approvals", async (request, reply) => {
+    const approvalRequest = RockdevDetectorSourceApprovalV2RequestSchema.parse(request.body);
+    return authorized(request, reply, "rockdev.admin", async (actor) => {
       if (!operationalDetector) {
         return reply.code(503).send({ error: "detector_unavailable" });
       }
       try {
         const result = await operationalDetector.approveRegisteredSource(
           actor.topomareUserId,
-          RockdevDetectorSourceApprovalV2RequestSchema.parse(request.body),
+          approvalRequest,
+          {
+            credentialKind: actor.credentialKind,
+            providerDecisionId: actor.providerDecisionId,
+            providerDecisionSha256: actor.providerDecisionSha256,
+          },
         );
         return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
-    }));
+    }, {
+      sourceReleaseId: approvalRequest.sourceReleaseId,
+      manifestSha256: approvalRequest.manifestSha256,
+      reasonSha256: createHash("sha256").update(approvalRequest.reason).digest("hex"),
+    });
+  });
 
   server.post("/v1/rockdev/detector-corrections", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {

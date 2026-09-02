@@ -316,6 +316,11 @@ export class RockdevOperationalDetectorService {
   async approveRegisteredSource(
     actorUserId: string,
     input: RockdevDetectorSourceApprovalV2Request,
+    authorizationEvidence?: {
+      credentialKind: "BEARER" | "BROWSER_SESSION" | "MACHINE_DELEGATION";
+      providerDecisionId: string;
+      providerDecisionSha256: string;
+    },
   ) {
     const request = RockdevDetectorSourceApprovalV2RequestSchema.parse(input);
     const client = await this.pool.connect();
@@ -364,6 +369,11 @@ export class RockdevOperationalDetectorService {
           [actorUserId, request.sourceReleaseId, JSON.stringify({
             reason: request.reason,
             manifestSha256: request.manifestSha256,
+            ...(authorizationEvidence ? {
+              authorizationCredentialKind: authorizationEvidence.credentialKind,
+              providerDecisionId: authorizationEvidence.providerDecisionId,
+              providerDecisionSha256: authorizationEvidence.providerDecisionSha256,
+            } : {}),
           })],
         );
       }

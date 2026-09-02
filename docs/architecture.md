@@ -9,6 +9,11 @@ It does not own people, grants, browser sessions, or published climbing data.
 - Platform authorizes each browser or bearer request through
   `topomare.platform.rockdev-request-authorization.v1`. The API obtains its dedicated service
   token with OAuth client credentials for the sole `topomare-api` audience.
+- Detector-source machine approval uses a second, Platform-held delegation credential. Rockdev
+  forwards it only for the exact v2 approval route together with source UUID, manifest digest, and
+  reason digest. Platform checks its release-bound expiry and exact grant, appends its own audit,
+  and returns request-bound evidence; Rockdev retains only the opaque machine subject and decision
+  evidence with its immutable approval. The credential cannot authorize any other Rockdev action.
 - RockDB accepts sealed proposals over HTTP. Rockdev has no RockDB database credential and no
   Catalog tables.
 - RockDB obtains proposal evidence at

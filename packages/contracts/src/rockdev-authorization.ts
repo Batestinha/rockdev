@@ -4,7 +4,6 @@ import {
   Sha256Schema,
   UuidSchema,
 } from "./common.js";
-import { PlatformRequestCredentialV1Schema } from "./providers.js";
 
 export const PLATFORM_ROCKDEV_AUTHORIZATION_CONTRACT =
   "topomare.platform.rockdev-request-authorization.v1" as const;
@@ -25,6 +24,37 @@ export const RockdevPermissionKeySchema = z.enum([
 ]);
 export type RockdevPermissionKey = z.infer<typeof RockdevPermissionKeySchema>;
 
+const BoundedHeaderSchema = z.string().min(1).max(16_384);
+export const PlatformRockdevRequestCredentialV1Schema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("BEARER"),
+    authorization: BoundedHeaderSchema.regex(/^Bearer [!-~]+$/u),
+  }).strict(),
+  z.object({
+    kind: z.literal("BROWSER_SESSION"),
+    cookie: BoundedHeaderSchema,
+    host: z.string().min(1).max(255),
+    origin: z.string().url().max(2_048).optional(),
+    csrf: z.string().min(1).max(1_024).optional(),
+  }).strict(),
+  z.object({
+    kind: z.literal("MACHINE_DELEGATION"),
+    authorization: BoundedHeaderSchema.regex(/^Bearer [A-Za-z0-9_-]{43,128}$/u),
+  }).strict(),
+]);
+export type PlatformRockdevRequestCredentialV1 = z.infer<
+  typeof PlatformRockdevRequestCredentialV1Schema
+>;
+
+export const PlatformRockdevSourceApprovalBindingV1Schema = z.object({
+  sourceReleaseId: UuidSchema,
+  manifestSha256: Sha256Schema,
+  reasonSha256: Sha256Schema,
+}).strict();
+export type PlatformRockdevSourceApprovalBindingV1 = z.infer<
+  typeof PlatformRockdevSourceApprovalBindingV1Schema
+>;
+
 export const PlatformRockdevAuthorizationRequestV1Schema = z
   .object({
     schemaVersion: z.literal(1),
@@ -32,10 +62,30 @@ export const PlatformRockdevAuthorizationRequestV1Schema = z
     requestId: UuidSchema,
     method: z.enum(["GET", "POST", "PUT", "PATCH", "DELETE"]),
     path: z.string().startsWith("/").max(2_048),
-    credential: PlatformRequestCredentialV1Schema,
+    credential: PlatformRockdevRequestCredentialV1Schema,
     permissionKey: RockdevPermissionKeySchema,
+    sourceApproval: PlatformRockdevSourceApprovalBindingV1Schema.optional(),
   })
-  .strict();
+  .strict()
+  .superRefine((request, context) => {
+    const approvalRequest = request.method === "POST" &&
+      request.path === "/v2/rockdev/detector-source-approvals" &&
+      request.permissionKey === "rockdev.admin";
+    if (approvalRequest !== (request.sourceApproval !== undefined)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["sourceApproval"],
+        message: "source approval binding must appear only on the exact detector approval action",
+      });
+    }
+    if (request.credential.kind === "MACHINE_DELEGATION" && !approvalRequest) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["credential", "kind"],
+        message: "machine delegation is limited to detector source approval",
+      });
+    }
+  });
 export type PlatformRockdevAuthorizationRequestV1 = z.infer<
   typeof PlatformRockdevAuthorizationRequestV1Schema
 >;
@@ -85,7 +135,7 @@ export const PlatformRockdevAuthorizationResponseV1Schema = z.discriminatedUnion
         .object({
           topomareUserId: UuidSchema,
           displayName: z.string().trim().min(1).max(240),
-          credentialKind: z.enum(["BEARER", "BROWSER_SESSION"]),
+          credentialKind: z.enum(["BEARER", "BROWSER_SESSION", "MACHINE_DELEGATION"]),
         })
         .strict(),
       evidence: PlatformRockdevDecisionEvidenceV1Schema,

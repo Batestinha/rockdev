@@ -47,8 +47,12 @@ model or fabricated label file.
 Run `detector-data-init` and `detector-source-seed`, then start the compatible API and worker. The
 worker verifies the source artifacts sequentially and registers their exact bindings. It stops at
 `AWAITING_SOURCE_APPROVAL` without running the candidate generator. A `rockdev.admin` reviewer uses
-the source view and v2 approval endpoint to approve the exact registered manifest digest. The next
-worker pass generates/imports the bootstrap run and its bounded feature batches. Do not declare
+the source view and v2 approval endpoint to approve the exact registered manifest digest. A
+Platform release may instead carry one independently authenticated, expiring machine delegation
+bound to the same source UUID, manifest digest, and review-reason digest. The Platform one-shot
+approver calls the same v2 endpoint; both Platform and Rockdev retain request-bound audit evidence,
+and the machine credential is rejected on every other route. The next worker pass
+generates/imports the bootstrap run and its bounded feature batches. Do not declare
 `FIELD_REVIEW` until `detector-rollout-readiness` validates an approved source, a successful local
 worker receipt, at least one boulder candidate, and complete 16×16 feature rows.
 

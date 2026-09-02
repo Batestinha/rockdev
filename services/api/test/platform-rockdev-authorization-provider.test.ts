@@ -64,6 +64,24 @@ describe("Platform Rockdev authorization provider", () => {
       topomareUserId: "77777777-7777-4777-8777-777777777777",
       credentialKind: "BEARER",
     });
-    expect(fetchImplementation).toHaveBeenCalledTimes(1);
+    const delegationToken = Buffer.alloc(32, 4).toString("base64url");
+    await expect(provider.authorize({
+      credential: {
+        kind: "MACHINE_DELEGATION",
+        authorization: `Bearer ${delegationToken}`,
+      },
+      method: "POST",
+      path: "/v2/rockdev/detector-source-approvals",
+      permissionKey: "rockdev.admin",
+      sourceApproval: {
+        sourceReleaseId: "66666666-6666-4666-8666-666666666666",
+        manifestSha256: "6".repeat(64),
+        reasonSha256: "7".repeat(64),
+      },
+    })).resolves.toMatchObject({
+      topomareUserId: "77777777-7777-4777-8777-777777777777",
+      credentialKind: "MACHINE_DELEGATION",
+    });
+    expect(fetchImplementation).toHaveBeenCalledTimes(2);
   });
 });

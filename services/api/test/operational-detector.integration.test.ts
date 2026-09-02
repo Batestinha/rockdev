@@ -217,7 +217,21 @@ describeDatabase("operational boulder detector lifecycle", () => {
         sourceReleaseId: source.sourceReleaseId,
         manifestSha256: source.sourceManifest.sha256,
         reason: "Exact protected source artifacts reviewed",
+      }, {
+        credentialKind: "MACHINE_DELEGATION",
+        providerDecisionId: "90000000-0000-4000-8000-000000000001",
+        providerDecisionSha256: "9".repeat(64),
       })).resolves.toMatchObject({ replayed: false });
+      const approvalAudit = await pool.query<{ detail: Record<string, unknown> }>(
+        `SELECT detail FROM rockdev.audit_events
+         WHERE action = 'rockdev.detector.source_approved' AND target_id = $1`,
+        [source.sourceReleaseId],
+      );
+      expect(approvalAudit.rows[0]?.detail).toMatchObject({
+        authorizationCredentialKind: "MACHINE_DELEGATION",
+        providerDecisionId: "90000000-0000-4000-8000-000000000001",
+        providerDecisionSha256: "9".repeat(64),
+      });
       await expect(detector.registerSource(source)).resolves.toMatchObject({
         replayed: true,
         approved: true,
