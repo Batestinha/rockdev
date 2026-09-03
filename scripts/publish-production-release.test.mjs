@@ -1,0 +1,104 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  EXPECTED_ARTIFACTS,
+  validateGeospatialAcquisitionInventory,
+} from "./publish-production-release.mjs";
+
+const HASH = "a".repeat(64);
+const LEGACY_ARTIFACTS = [
+  ["portugal-vector", "portugal.pmtiles"],
+  ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v2.pmtiles"],
+  ["arrabida-trails", "arrabida-trails-v1.pmtiles"],
+  ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf"],
+  ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles"],
+  ["arrabida-lidar-dem", "arrabida-lidar-dem-v2.pmtiles"],
+  ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles"],
+  ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles"],
+];
+const V3_ARTIFACTS = [
+  ...LEGACY_ARTIFACTS.slice(0, 2),
+  ["arrabida-lneg-cgp50k-38b", "arrabida-lneg-cgp50k-38b-v1.pmtiles"],
+  ...LEGACY_ARTIFACTS.slice(2, 6),
+  ["arrabida-terrain-render", "arrabida-terrain-render-v1.pmtiles"],
+  ...LEGACY_ARTIFACTS.slice(6),
+];
+
+function artifactInventory(entries) {
+  return entries.map(([sourceId, fileName], index) => ({
+    sourceId,
+    fileName,
+    sha256: String((index % 9) + 1).repeat(64),
+    byteSize: index + 1,
+  }));
+}
+
+function imagery() {
+  return {
+    sourceId: "arrabida-ortofotos-2025",
+    sourceVersion: "dgt-ortofotos-2025-webp95-z8-19-v2",
+    minimumZoom: 8,
+    fileName: "arrabida-ortofotos-2025-v2.pmtiles",
+  };
+}
+
+function inventory(schemaVersion, entries = LEGACY_ARTIFACTS) {
+  return {
+    geospatialAcquisition: {
+      schemaVersion,
+      manifestSha256: HASH,
+      manifestSizeBytes: 1024,
+      catalogVersion: `catalog-v${schemaVersion}`,
+      artifacts: artifactInventory(entries),
+      imagery: imagery(),
+      ...(schemaVersion === 3 ? {
+        geology: {
+          sourceId: "arrabida-lneg-cgp50k-38b",
+          fileName: "arrabida-lneg-cgp50k-38b-v1.pmtiles",
+        },
+        terrainRender: {
+          sourceId: "arrabida-terrain-render",
+          fileName: "arrabida-terrain-render-v1.pmtiles",
+        },
+      } : {}),
+    },
+  };
+}
+
+test("production publication role contract includes the DGT acquisition agent", () => {
+  assert.equal(EXPECTED_ARTIFACTS.length, 21);
+  assert.deepEqual(
+    EXPECTED_ARTIFACTS.slice(7, 10).map(([role]) => role),
+    ["terrain-detector-worker", "dgt-acquisition-agent", "operator"],
+  );
+});
+
+test("publisher accepts the builder's versioned v2 geospatial inventory", () => {
+  assert.doesNotThrow(() => validateGeospatialAcquisitionInventory(inventory(2)));
+});
+
+test("publisher accepts strict v3 geology and terrain runtime bindings", () => {
+  assert.doesNotThrow(() => validateGeospatialAcquisitionInventory(inventory(3, V3_ARTIFACTS)));
+});
+
+test("publisher rejects missing or mismatched v3 runtime bindings", () => {
+  const missing = inventory(3, V3_ARTIFACTS);
+  delete missing.geospatialAcquisition.geology;
+  assert.throws(
+    () => validateGeospatialAcquisitionInventory(missing),
+    /geospatial acquisition inventory keys/u,
+  );
+
+  const mismatched = inventory(3, V3_ARTIFACTS);
+  mismatched.geospatialAcquisition.terrainRender.fileName = "wrong.pmtiles";
+  assert.throws(
+    () => validateGeospatialAcquisitionInventory(mismatched),
+    /terrain render runtime binding/u,
+  );
+});
+
+test("publisher preserves unversioned legacy inventory compatibility", () => {
+  const legacy = inventory(2);
+  delete legacy.geospatialAcquisition.schemaVersion;
+  assert.doesNotThrow(() => validateGeospatialAcquisitionInventory(legacy));
+});

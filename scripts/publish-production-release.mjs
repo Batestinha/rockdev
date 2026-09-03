@@ -15,7 +15,7 @@ import {
 import { worktreeSourceIdentity } from "./lib/worktree-source-identity.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const EXPECTED_ARTIFACTS = Object.freeze([
+export const EXPECTED_ARTIFACTS = Object.freeze([
   ["api", "ROCKDEV_API_IMAGE", "ghcr.io/batestinha/rockdev-api"],
   ["recording-provider", "ROCKDEV_RECORDING_PROVIDER_IMAGE", "ghcr.io/batestinha/rockdev-recording-provider"],
   ["rockdev-web", "ROCKDEV_WEB_IMAGE", "ghcr.io/batestinha/rockdev-web"],
@@ -24,6 +24,7 @@ const EXPECTED_ARTIFACTS = Object.freeze([
   ["media-retention-worker", "ROCKDEV_MEDIA_RETENTION_IMAGE", "ghcr.io/batestinha/rockdev-media-retention"],
   ["map-pack-worker", "ROCKDEV_MAP_PACK_WORKER_IMAGE", "ghcr.io/batestinha/rockdev-map-pack-worker"],
   ["terrain-detector-worker", "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE", "ghcr.io/batestinha/rockdev-terrain-detector-worker"],
+  ["dgt-acquisition-agent", "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE", "ghcr.io/batestinha/rockdev-dgt-acquisition-agent"],
   ["operator", "ROCKDEV_OPERATOR_IMAGE", "ghcr.io/batestinha/rockdev-operator"],
   ["mergin-server", "ROCKDEV_MERGIN_SERVER_IMAGE", "ghcr.io/batestinha/rockdev-mergin-server"],
   ["mergin-web", "ROCKDEV_MERGIN_WEB_IMAGE", "ghcr.io/batestinha/rockdev-mergin-web"],
@@ -214,9 +215,9 @@ async function validateReleaseRuntimeIntegrity(inventory, inventoryPath) {
   }
 }
 
-function validateGeospatialAcquisitionInventory(inventory) {
+export function validateGeospatialAcquisitionInventory(inventory) {
   const geospatial = inventory.geospatialAcquisition;
-  const expected = [
+  const legacyExpected = [
     ["portugal-vector", "portugal.pmtiles"],
     ["arrabida-ortofotos-2025", undefined],
     ["arrabida-trails", "arrabida-trails-v1.pmtiles"],
@@ -226,14 +227,31 @@ function validateGeospatialAcquisitionInventory(inventory) {
     ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles"],
     ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles"],
   ];
+  const v3Expected = [
+    ["portugal-vector", "portugal.pmtiles"],
+    ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v2.pmtiles"],
+    ["arrabida-lneg-cgp50k-38b", "arrabida-lneg-cgp50k-38b-v1.pmtiles"],
+    ["arrabida-trails", "arrabida-trails-v1.pmtiles"],
+    ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf"],
+    ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles"],
+    ["arrabida-lidar-dem", "arrabida-lidar-dem-v2.pmtiles"],
+    ["arrabida-terrain-render", "arrabida-terrain-render-v1.pmtiles"],
+    ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles"],
+    ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles"],
+  ];
+  const isVersioned = geospatial?.schemaVersion !== undefined;
+  const isV3 = geospatial?.schemaVersion === 3;
+  const expected = isV3 ? v3Expected : legacyExpected;
+  const baseKeys = ["manifestSha256", "manifestSizeBytes", "catalogVersion", "artifacts"];
   requireExactObjectKeys(
     geospatial,
-    geospatial?.imagery === undefined
-      ? ["manifestSha256", "manifestSizeBytes", "catalogVersion", "artifacts"]
-      : ["manifestSha256", "manifestSizeBytes", "catalogVersion", "artifacts", "imagery"],
+    isVersioned
+      ? [...baseKeys, "schemaVersion", "imagery", ...(isV3 ? ["geology", "terrainRender"] : [])]
+      : geospatial?.imagery === undefined ? baseKeys : [...baseKeys, "imagery"],
     "geospatial acquisition inventory",
   );
-  if (!/^[a-f0-9]{64}$/u.test(geospatial.manifestSha256 ?? "") ||
+  if ((isVersioned && ![1, 2, 3].includes(geospatial.schemaVersion)) ||
+      !/^[a-f0-9]{64}$/u.test(geospatial.manifestSha256 ?? "") ||
       !Number.isSafeInteger(geospatial.manifestSizeBytes) ||
       geospatial.manifestSizeBytes < 2 ||
       geospatial.manifestSizeBytes > MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES ||
@@ -274,9 +292,25 @@ function validateGeospatialAcquisitionInventory(inventory) {
       geospatial.imagery.minimumZoom === 8 &&
       geospatial.imagery.fileName === "arrabida-ortofotos-2025-v2.pmtiles";
     if (geospatial.imagery.sourceId !== "arrabida-ortofotos-2025" ||
-        (!legacy && !overview) ||
+        (geospatial.schemaVersion === 1 ? !legacy
+          : [2, 3].includes(geospatial.schemaVersion) ? !overview
+            : !legacy && !overview) ||
         geospatial.imagery.fileName !== artifact?.fileName) {
       fail("geospatial imagery runtime binding is invalid");
+    }
+  }
+  if (isV3) {
+    for (const [key, sourceId, fileName, label] of [
+      ["geology", "arrabida-lneg-cgp50k-38b", "arrabida-lneg-cgp50k-38b-v1.pmtiles", "geology"],
+      ["terrainRender", "arrabida-terrain-render", "arrabida-terrain-render-v1.pmtiles", "terrain render"],
+    ]) {
+      const binding = geospatial[key];
+      requireExactObjectKeys(binding, ["sourceId", "fileName"], `geospatial ${label} runtime`);
+      const artifact = geospatial.artifacts.find((candidate) => candidate.sourceId === sourceId);
+      if (binding.sourceId !== sourceId || binding.fileName !== fileName ||
+          artifact?.fileName !== fileName) {
+        fail(`geospatial ${label} runtime binding is invalid`);
+      }
     }
   }
 }
@@ -481,7 +515,9 @@ async function main() {
   process.stdout.write(`${receiptRoot}\n`);
 }
 
-main().catch((error) => {
-  process.stderr.write(`${error instanceof Error ? error.message : "release publication failed"}\n`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+  main().catch((error) => {
+    process.stderr.write(`${error instanceof Error ? error.message : "release publication failed"}\n`);
+    process.exitCode = 1;
+  });
+}
