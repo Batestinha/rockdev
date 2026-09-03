@@ -1,4 +1,5 @@
 import importlib.util
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -11,6 +12,33 @@ SPEC.loader.exec_module(MODULE)
 
 
 class VisualizationTerrainTests(unittest.TestCase):
+    def test_valid_request_reads_the_nested_source_path(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            for executable_name in ("gdalwarp", "pmtiles"):
+                executable = root / executable_name
+                executable.write_text("#!/bin/sh\n", encoding="utf-8")
+                executable.chmod(0o700)
+            request = {
+                "schemaVersion": 1,
+                "contract": "topomare.rockdev.visualization-terrain-build.v1",
+                "source": {
+                    "releaseId": "source-release",
+                    "path": str(root / "source.tif"),
+                    "sha256": "a" * 64,
+                    "byteSize": 1,
+                },
+                "coverage": str(root / "coverage.geojson"),
+                "output": str(root / "terrain.pmtiles"),
+                "receipt": str(root / "terrain.receipt.json"),
+                "temporaryDirectory": str(root),
+                "builderImageDigest": f"sha256:{'b' * 64}",
+                "gdalwarp": str(root / "gdalwarp"),
+                "pmtiles": str(root / "pmtiles"),
+            }
+
+            self.assertEqual(MODULE.validate_request(request), request)
+
     def test_gaussian_kernel_is_normalized_and_symmetric(self) -> None:
         kernel = MODULE.gaussian_kernel_values()
         self.assertEqual((len(kernel), len(kernel[0])), (13, 13))

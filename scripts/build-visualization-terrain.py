@@ -269,8 +269,17 @@ def validate_request(document: Any) -> dict[str, Any]:
             or not isinstance(source["sha256"], str)
             or re.fullmatch(r"[0-9a-f]{64}", source["sha256"]) is None):
         raise ValueError("visualization terrain source binding is invalid")
-    for key in ("path", "coverage", "output", "receipt", "temporaryDirectory", "gdalwarp", "pmtiles"):
-        path = Path(document[key])
+    path_values = (
+        source["path"],
+        document["coverage"],
+        document["output"],
+        document["receipt"],
+        document["temporaryDirectory"],
+        document["gdalwarp"],
+        document["pmtiles"],
+    )
+    for path_value in path_values:
+        path = Path(path_value)
         if not path.is_absolute() or path.resolve() != path or path == Path("/"):
             raise ValueError("visualization terrain paths must be absolute and normalized")
     if not isinstance(document["builderImageDigest"], str) or \
