@@ -346,7 +346,11 @@ export function createServer(input: {
     input.mapCatalog,
   );
   const detector = input.detectorImport
-    ? new RockdevDetectorService(input.pool, input.detectorImport.subjectUserId)
+    ? new RockdevDetectorService(
+        input.pool,
+        input.detectorImport.subjectUserId,
+        input.featureFlags?.detectorGeneration === true,
+      )
     : undefined;
   const operationalDetector = input.detectorImport
     ? new RockdevOperationalDetectorService(
@@ -355,6 +359,7 @@ export function createServer(input: {
         input.rockdevMediaGateway,
         undefined,
         input.featureFlags?.lnegExperiment === true,
+        input.featureFlags?.detectorGeneration === true,
       )
     : undefined;
   const mapPacks = new RockdevMapPackService(input.pool, input.mapCatalog);
@@ -835,6 +840,9 @@ export function createServer(input: {
 
   server.get("/v2/rockdev/map-packs/:packId", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
       const params = z.object({ packId: UuidSchema }).strict().parse(request.params);
       try { return await mapPacks.readV2(actor.topomareUserId, params.packId); }
       catch (error) { return domainError(error, reply); }
@@ -842,6 +850,9 @@ export function createServer(input: {
 
   server.get("/v2/rockdev/map-packs/:packId/file", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
       const params = z.object({ packId: UuidSchema }).strict().parse(request.params);
       try {
         const file = await mapPacks.authorizeFileV2(actor.topomareUserId, params.packId);
@@ -1804,6 +1815,9 @@ export function createServer(input: {
 
   server.get("/v2/rockdev/offline/workspace", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
       const query = OfflineWorkspaceQuerySchema.parse(request.query);
       try { return await offline.workspaceManifestV2(actor.topomareUserId, query.projectId); }
       catch (error) { return domainError(error, reply); }
@@ -1836,6 +1850,9 @@ export function createServer(input: {
 
   server.post("/v2/rockdev/offline/batches/:batchId/cancellations", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
       const params = OfflineBatchParamsSchema.parse(request.params) as { batchId: string };
       try {
         const result = await offline.cancelNeverAttemptedCreation(
@@ -1872,6 +1889,9 @@ export function createServer(input: {
     bodyLimit: 33_554_432,
   }, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
       const params = OfflineObjectParamsSchema.parse(request.params) as {
         batchId: string;
         objectId: string;
@@ -1898,6 +1918,9 @@ export function createServer(input: {
 
   server.get("/v2/rockdev/offline/batches/:batchId", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
       const params = OfflineBatchParamsSchema.parse(request.params) as { batchId: string };
       try { return await offline.status(actor.topomareUserId, params.batchId); }
       catch (error) { return domainError(error, reply); }

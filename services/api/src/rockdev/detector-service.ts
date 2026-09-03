@@ -118,6 +118,7 @@ export class RockdevDetectorService {
   constructor(
     private readonly pool: DatabasePool,
     private readonly detectorSubjectUserId: string,
+    private readonly detectorGenerationEnabled = false,
   ) {}
 
   async approveSource(
@@ -1100,17 +1101,20 @@ export class RockdevDetectorService {
   }
 
   private async requireModelCurrent(client: PoolClient, version: string): Promise<void> {
+    const detectorGenerationStaleness = this.detectorGenerationEnabled
+      ? `UNION ALL
+          SELECT 1
+          FROM rockdev.detector_training_receipts_v2 AS receipt
+          JOIN rockdev.detector_training_staleness_events_v2 AS event
+            ON event.snapshot_id = receipt.snapshot_id
+          WHERE receipt.model_version = $1`
+      : "";
     const stale = await client.query<{ stale: boolean }>(
       `
         SELECT EXISTS (
           SELECT 1 FROM rockdev.detector_model_status_events
           WHERE model_version = $1 AND state = 'STALE'
-          UNION ALL
-          SELECT 1
-          FROM rockdev.detector_training_receipts_v2 AS receipt
-          JOIN rockdev.detector_training_staleness_events_v2 AS event
-            ON event.snapshot_id = receipt.snapshot_id
-          WHERE receipt.model_version = $1
+          ${detectorGenerationStaleness}
         ) AS stale
       `,
       [version],
