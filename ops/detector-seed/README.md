@@ -38,8 +38,8 @@ accepts only this reviewed release:
   `c3e4b31d2af3c37063aac7a804860d2faf3628df34eb970d2e59aeefe94a8866`;
 - land AOI size `377445` and SHA-256
   `40e16eac6d791519e12c57d40f01346d16dda77be2d431e8734704a95bb7fc92`.
-- access-way artifact size `2733693` and SHA-256
-  `1bc958d1021ea5307257d096153f4a2e826962db7bf7fad5c5267c77ac0ca7bc`.
+- access-way artifact size `3306382` and SHA-256
+  `3a3423b7c40580bdf7c85100410bad00882628ef226b48bd86a6d9b894d01eae`.
 
 The source seed includes the reviewed bootstrap job: 2 m analysis resolution, 0.35 heuristic
 threshold, 12 m separation, 5,000-candidate cap, `HEURISTIC_BOOTSTRAP`, and `SHADOW`. It contains no

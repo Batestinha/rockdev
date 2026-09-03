@@ -37,8 +37,8 @@ describe("immutable detector artifact seeder", () => {
   it("binds the reviewed access-way artifact into the source-v2 seed path", async () => {
     expect(ROCKDEV_ARRABIDA_DETECTOR_SOURCE.accessWays).toEqual({
       fileName: "arrabida-access-ways-v1.geojson",
-      byteSize: 2_733_693,
-      sha256: "1bc958d1021ea5307257d096153f4a2e826962db7bf7fad5c5267c77ac0ca7bc",
+      byteSize: 3_306_382,
+      sha256: "3a3423b7c40580bdf7c85100410bad00882628ef226b48bd86a6d9b894d01eae",
     });
     const preparer = await readFile(resolve("scripts/prepare-detector-source-seed.ts"), "utf8");
     expect(preparer).toContain('values[6] !== "--access-ways"');

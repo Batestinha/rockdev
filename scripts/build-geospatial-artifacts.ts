@@ -403,9 +403,9 @@ function arrabidaV2CommandPlan(
   const detailMbtiles = join(workingRoot, "terrain-detail.mbtiles");
   const slopeMbtiles = join(workingRoot, "lidar-slope.mbtiles");
   const contoursMbtiles = join(workingRoot, "lidar-contours.mbtiles");
-  const osmTrails = join(workingRoot, "arrabida-physical-trails.osm.pbf");
+  const osmSpatialWays = join(workingRoot, "arrabida-spatial-ways.osm.pbf");
   const osmNodeIndex = join(workingRoot, "arrabida-osm-node-locations.idx");
-  const osmJson = join(workingRoot, "arrabida-physical-trails.geojsonseq");
+  const osmJson = join(workingRoot, "arrabida-spatial-lines.geojsonseq");
   const trailsJson = join(workingRoot, "trails.geojsonseq");
   const junctionsJson = join(workingRoot, "trail-junctions.geojsonseq");
   const accessWaysWgs84 = join(workingRoot, "access-ways-wgs84.geojsonseq");
@@ -602,14 +602,14 @@ function arrabidaV2CommandPlan(
     ] },
 
     { command: manifest.tools.osmium, arguments: [
-      "tags-filter", "--verbose", "--remove-tags", "--fsync", "--output", osmTrails,
-      manifest.trails.portugalOsmPbf,
-      "w/highway",
+      "extract", "--verbose", "--strategy", "complete_ways", "--option", "relations=false",
+      "--polygon", manifest.aoi.terrainSupport, "--set-bounds", "--fsync", "--output",
+      osmSpatialWays, manifest.trails.portugalOsmPbf,
     ] },
     { command: manifest.tools.osmium, arguments: [
       "export", "--verbose", "--index-type", `sparse_file_array,${osmNodeIndex}`,
-      "--geometry-types", "linestring", "--attributes", "id",
-      "--output-format", "geojsonseq", "--fsync", "--output", osmJson, osmTrails,
+      "--geometry-types", "linestring", "--attributes", "id", "--stop-on-error",
+      "--output-format", "geojsonseq", "--fsync", "--output", osmJson, osmSpatialWays,
     ] },
     { command: manifest.tools.tsx, arguments: [
       manifest.tools.trailBuilder, "--input", osmJson, "--land-aoi", manifest.aoi.land,

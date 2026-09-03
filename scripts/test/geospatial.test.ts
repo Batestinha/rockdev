@@ -611,12 +611,17 @@ describe("Arrábida geospatial build boundary", () => {
     const osmCommands = plan.commands.filter((command) => command.command.endsWith("osmium"));
     expect(osmCommands).toHaveLength(2);
     expect(osmCommands[0]?.arguments).toEqual(expect.arrayContaining([
-      "tags-filter", "--remove-tags", "/input/osm/portugal-260828.osm.pbf",
+      "extract", "--strategy", "complete_ways", "--option", "relations=false",
+      "--polygon", "/input/aoi/arrabida-terrain-support-z14.geojson",
+      "--output", "/work/arrabida-spatial-ways.osm.pbf",
+      "/input/osm/portugal-260828.osm.pbf",
     ]));
     expect(osmCommands[1]?.arguments).toEqual(expect.arrayContaining([
       "export", "--index-type", "sparse_file_array,/work/arrabida-osm-node-locations.idx",
-      "--geometry-types", "linestring", "--attributes", "id",
+      "--geometry-types", "linestring", "--attributes", "id", "--stop-on-error",
+      "/work/arrabida-spatial-ways.osm.pbf",
     ]));
+    expect(osmCommands.flatMap((command) => command.arguments)).not.toContain("tags-filter");
     expect(plan.commands.find((command) => command.command.endsWith("tippecanoe") &&
       command.arguments.includes("/work/trails.mbtiles"))?.arguments).toContain("--drop-rate=0");
     const deployment = RockdevGeospatialDeploymentManifestSchema.parse(JSON.parse(await readFile(

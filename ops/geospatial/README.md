@@ -313,12 +313,15 @@ The flow is:
    wrong PNG dimensions, out-of-range height, former -9999 sentinel, or flat zero pit over the
    separately bound positive-terrain raster fails the build. Legitimate shoreline and vertical-
    datum crossings remain valid. Slope and contours derive only from original LiDAR.
-   Trail extraction admits physical OSM ways only (`path`, `footway`, `track`, `bridleway`,
-   `steps`, and explicitly unpaved minor roads); hiking-route relations and itineraries are never
-   ingested. The pinned Portugal snapshot is filtered to reference-complete physical ways before
-   geometry export; export uses a disk-backed node-location index and preserves numeric OSM way IDs,
-   then Rockdev bounds-rejects and clips each line against the exact land AOI. Private/prohibited
-   geometry remains visible in red but is absent from the routing graph.
+   Before geometry export, the pinned Portugal snapshot is restricted by the wider, immutable
+   `terrainSupport` polygon with Osmium's `complete_ways` strategy and relations disabled. Export
+   uses a disk-backed node-location index, stops on incomplete geometry, and preserves numeric OSM
+   way IDs. Trail extraction then admits only physical trails (`path`, `footway`, `track`,
+   `bridleway`, `steps`, and explicitly unpaved minor roads); hiking-route relations and itineraries
+   are never ingested. The separate access derivative retains every physical highway class except
+   motorway/motorway-link and the reviewed non-physical set. Rockdev bounds-rejects and clips both
+   derivatives against the exact land AOI. Private/prohibited trail geometry remains visible in red
+   but is absent from the routing graph.
 3. Create catalog v3/deployment v3 from the emitted SHA-256 inventory plus the imagery, geology,
    and visualization-terrain receipts. All ten hosted artifacts must match acquisition URL, file
    name, byte length, and digest exactly, and any LNEG deployment must be `NON_COMMERCIAL`.
