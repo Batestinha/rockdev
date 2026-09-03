@@ -29,6 +29,8 @@ class VisualizationTerrainTests(unittest.TestCase):
                     "byteSize": 1,
                 },
                 "coverage": str(root / "coverage.geojson"),
+                "coverageSha256": "c" * 64,
+                "coverageByteSize": 1,
                 "output": str(root / "terrain.pmtiles"),
                 "receipt": str(root / "terrain.receipt.json"),
                 "temporaryDirectory": str(root),
@@ -38,6 +40,9 @@ class VisualizationTerrainTests(unittest.TestCase):
             }
 
             self.assertEqual(MODULE.validate_request(request), request)
+            request["coverageSha256"] = "not-a-digest"
+            with self.assertRaisesRegex(ValueError, "coverage binding"):
+                MODULE.validate_request(request)
 
     def test_gaussian_kernel_is_normalized_and_symmetric(self) -> None:
         kernel = MODULE.gaussian_kernel_values()

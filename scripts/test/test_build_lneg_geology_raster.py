@@ -1,5 +1,6 @@
 import importlib.util
 import math
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -12,6 +13,36 @@ SPEC.loader.exec_module(MODULE)
 
 
 class LnegGeologyRasterTests(unittest.TestCase):
+    def test_request_requires_an_exact_land_aoi_binding(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            tools = {}
+            for key in ("gdalinfo", "gdalwarp", "gdalTranslate", "gdalAddo", "pmtiles"):
+                executable = root / key
+                executable.write_text("#!/bin/sh\n", encoding="utf-8")
+                executable.chmod(0o700)
+                tools[key] = str(executable)
+            request = {
+                "schemaVersion": 1,
+                "contract": "topomare.rockdev.lneg-geology-raster-build-request.v1",
+                "sourceReviewPath": str(root / "review.json"),
+                "rasterPath": str(root / "38-B.jpg"),
+                "worldFilePath": str(root / "38-B.jgw"),
+                "landAoiPath": str(root / "land.geojson"),
+                "landAoiSha256": "a" * 64,
+                "landAoiByteSize": 1,
+                "outputPath": str(root / "geology.pmtiles"),
+                "receiptPath": str(root / "geology.receipt.json"),
+                "temporaryDirectory": str(root),
+                "minimumZoom": 12,
+                "builderImageDigest": f"sha256:{'b' * 64}",
+                "tools": tools,
+            }
+            self.assertEqual(MODULE.validate_request(request), request)
+            request["landAoiByteSize"] = 0
+            with self.assertRaisesRegex(MODULE.GeologyBuildError, "AOI binding"):
+                MODULE.validate_request(request)
+
     def test_selects_first_zoom_at_least_as_fine_as_native_pixel(self) -> None:
         self.assertEqual(MODULE.select_maximum_zoom(10.0), 14)
         self.assertEqual(MODULE.select_maximum_zoom(5.0), 15)

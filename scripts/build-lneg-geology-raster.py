@@ -146,8 +146,8 @@ def validate_review(document: Any) -> dict[str, Any]:
 def validate_request(document: Any) -> dict[str, Any]:
     expected = {
         "schemaVersion", "contract", "sourceReviewPath", "rasterPath", "worldFilePath",
-        "landAoiPath", "outputPath", "receiptPath", "temporaryDirectory", "minimumZoom",
-        "builderImageDigest", "tools",
+        "landAoiPath", "landAoiSha256", "landAoiByteSize", "outputPath", "receiptPath",
+        "temporaryDirectory", "minimumZoom", "builderImageDigest", "tools",
     }
     if not isinstance(document, dict) or set(document) != expected:
         raise GeologyBuildError("LNEG geology request has missing or extra fields")
@@ -162,8 +162,14 @@ def validate_request(document: Any) -> dict[str, Any]:
         raise GeologyBuildError("LNEG geology input and output paths must be distinct")
     if not isinstance(document["minimumZoom"], int) or not 0 <= document["minimumZoom"] <= 17:
         raise GeologyBuildError("LNEG geology minimum zoom is invalid")
-    if re.fullmatch(r"sha256:[0-9a-f]{64}", document["builderImageDigest"]) is None:
+    if not isinstance(document["builderImageDigest"], str) or \
+            re.fullmatch(r"sha256:[0-9a-f]{64}", document["builderImageDigest"]) is None:
         raise GeologyBuildError("LNEG geology builder image must be digest-pinned")
+    if (not isinstance(document["landAoiSha256"], str) or
+            SHA256.fullmatch(document["landAoiSha256"]) is None or
+            not isinstance(document["landAoiByteSize"], int) or
+            not 1 <= document["landAoiByteSize"] <= MAXIMUM_JSON_BYTES):
+        raise GeologyBuildError("LNEG land AOI binding is invalid")
     if not isinstance(document["tools"], dict) or set(document["tools"]) != {
             "gdalinfo", "gdalwarp", "gdalTranslate", "gdalAddo", "pmtiles"}:
         raise GeologyBuildError("LNEG geology tool set is invalid")
@@ -309,6 +315,9 @@ def build(request: dict[str, Any]) -> dict[str, Any]:
     land_bytes = read_stable(Path(request["landAoiPath"]), MAXIMUM_JSON_BYTES)
     validate_geojson(json.loads(land_bytes))
     land_sha = hashlib.sha256(land_bytes).hexdigest()
+    if (land_sha != request["landAoiSha256"] or
+            len(land_bytes) != request["landAoiByteSize"]):
+        raise GeologyBuildError("LNEG land AOI differs from its immutable binding")
     output = Path(request["outputPath"])
     receipt_path = Path(request["receiptPath"])
     if output.name != "arrabida-lneg-cgp50k-38b-v1.pmtiles":
@@ -354,6 +363,7 @@ def build(request: dict[str, Any]) -> dict[str, Any]:
         "sourceReviewSha256": review["reviewSha256"],
         "imageSha256": raster_sha, "worldFileSha256": world_sha,
         "clippedCoverageSha256": land_sha,
+        "clippedCoverageByteSize": len(land_bytes),
         "sourceCrs": "EPSG:3763", "targetCrs": "EPSG:3857",
         "sheet": "38-B", "scaleDenominator": 50_000,
         "publicationYear": review["publicationYear"],

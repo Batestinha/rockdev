@@ -52,6 +52,8 @@ import {
 } from "../validate-geospatial-upstreams.js";
 import { GeospatialSourceEvidenceKindSchema } from "../lib/geospatial-source-evidence.js";
 import { normalizePhysicalAccessWay } from "../build-trail-artifacts.js";
+import { validateV3DerivationSourceBindings } from
+  "../prepare-arrabida-deployment-manifest-v3.js";
 
 const coverage = {
   type: "Polygon" as const,
@@ -113,6 +115,40 @@ describe("Arrábida geospatial build boundary", () => {
   it("admits reviewed positive-terrain source evidence", () => {
     expect(GeospatialSourceEvidenceKindSchema.parse("AOI_POSITIVE_TERRAIN"))
       .toBe("AOI_POSITIVE_TERRAIN");
+  });
+
+  it("binds v3 geology and terrain derivations to the source-manifest AOI and raw LiDAR", () => {
+    const landSha256 = "a".repeat(64);
+    const lidarSha256 = "b".repeat(64);
+    const binding = {
+      sourceReleaseId: "00000000-0000-4000-8000-000000000001",
+      sourceEvidence: [{
+        kind: "AOI_LAND",
+        fileName: "arrabida-land.geojson",
+        sha256: landSha256,
+        byteSize: 1,
+      }],
+      sourcePrivateArtifacts: [{
+        fileName: "arrabida-lidar-analysis-v2.cog.tif",
+        sha256: lidarSha256,
+        byteSize: 1,
+      }],
+      geologyCoverageSha256: landSha256,
+      geologyCoverageByteSize: 1,
+      terrainCoverageSha256: landSha256,
+      terrainCoverageByteSize: 1,
+      terrainSourceReleaseId: "00000000-0000-4000-8000-000000000001",
+      terrainSourceSha256: lidarSha256,
+    };
+    expect(() => validateV3DerivationSourceBindings(binding)).not.toThrow();
+    expect(() => validateV3DerivationSourceBindings({
+      ...binding,
+      terrainCoverageSha256: "c".repeat(64),
+    })).toThrow(/source-manifest AOI/u);
+    expect(() => validateV3DerivationSourceBindings({
+      ...binding,
+      geologyCoverageByteSize: 2,
+    })).toThrow(/source-manifest AOI/u);
   });
 
   it("partitions contour cells once with one shared raster row per seam", () => {

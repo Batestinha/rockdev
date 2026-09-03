@@ -264,8 +264,9 @@ def tms_y(y: int, zoom: int) -> int:
 
 
 def validate_request(document: Any) -> dict[str, Any]:
-    required = {"schemaVersion", "contract", "source", "coverage", "output", "receipt",
-                "temporaryDirectory", "builderImageDigest", "gdalwarp", "pmtiles"}
+    required = {"schemaVersion", "contract", "source", "coverage", "coverageSha256",
+                "coverageByteSize", "output", "receipt", "temporaryDirectory",
+                "builderImageDigest", "gdalwarp", "pmtiles"}
     if not isinstance(document, dict) or set(document) != required:
         raise ValueError("visualization terrain request has missing or extra fields")
     if document["schemaVersion"] != 1 or document["contract"] != \
@@ -294,6 +295,11 @@ def validate_request(document: Any) -> dict[str, Any]:
     if not isinstance(document["builderImageDigest"], str) or \
             re.fullmatch(r"sha256:[0-9a-f]{64}", document["builderImageDigest"]) is None:
         raise ValueError("visualization terrain builder image must be digest-pinned")
+    if (not isinstance(document["coverageSha256"], str) or
+            re.fullmatch(r"[0-9a-f]{64}", document["coverageSha256"]) is None or
+            not isinstance(document["coverageByteSize"], int) or
+            not 1 <= document["coverageByteSize"] <= MAXIMUM_REQUEST_BYTES):
+        raise ValueError("visualization terrain coverage binding is invalid")
     for key in ("gdalwarp", "pmtiles"):
         metadata = Path(document[key]).stat(follow_symlinks=False)
         if not stat.S_ISREG(metadata.st_mode) or metadata.st_mode & 0o111 == 0:
@@ -341,6 +347,9 @@ def build(request: dict[str, Any]) -> dict[str, Any]:
     coverage_path = Path(request["coverage"])
     coverage_bytes = read_stable_bytes(coverage_path, MAXIMUM_REQUEST_BYTES)
     coverage_sha = hashlib.sha256(coverage_bytes).hexdigest()
+    if (coverage_sha != request["coverageSha256"] or
+            len(coverage_bytes) != request["coverageByteSize"]):
+        raise ValueError("visualization terrain coverage differs from its immutable binding")
     coverage = json.loads(coverage_bytes)
     west, south, east, north = geometry_bounds(coverage)
     minimum_x, maximum_x = longitude_to_tile_x(west, 16), longitude_to_tile_x(east, 16)
@@ -416,6 +425,8 @@ def build(request: dict[str, Any]) -> dict[str, Any]:
         try:
             subprocess.run([request["pmtiles"], "convert", str(mbtiles), str(temporary_output)],
                            check=True, stdin=subprocess.DEVNULL)
+            subprocess.run([request["pmtiles"], "verify", str(temporary_output)],
+                           check=True, stdin=subprocess.DEVNULL)
             descriptor = os.open(temporary_output, os.O_RDONLY | os.O_NOFOLLOW)
             try:
                 os.fsync(descriptor)
@@ -433,10 +444,11 @@ def build(request: dict[str, Any]) -> dict[str, Any]:
         "sourceReleaseId": request["source"]["releaseId"],
         "sourceSha256": source_sha,
         "coverageSha256": coverage_sha,
+        "coverageByteSize": len(coverage_bytes),
         "builderImageDigest": request["builderImageDigest"],
         "implementationSha256": script_sha,
         "algorithm": "GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1",
-        "sigmaPixels": SIGMA,
+        "sigmaPixels": 2,
         "radiusPixels": RADIUS,
         "archiveBoundaryRule": "CLAMP",
         "internalMissingRule": "PRESERVE",

@@ -40,8 +40,8 @@ export const ROCKDEV_ARRABIDA_DETECTOR_SOURCE = Object.freeze({
   },
   accessWays: {
     fileName: "arrabida-access-ways-v1.geojson",
-    byteSize: 2_734_083,
-    sha256: "fa31a441b147af0f3f9cf19857a7f204e34daa79023745042d1aa6e03dbc88fb",
+    byteSize: 2_733_693,
+    sha256: "1bc958d1021ea5307257d096153f4a2e826962db7bf7fad5c5267c77ac0ca7bc",
   },
   bootstrapJob: { fileName: "arrabida-bootstrap-v3.job.json" },
 } as const);

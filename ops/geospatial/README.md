@@ -217,8 +217,8 @@ Acquire LNEG sheet 38-B manually into owner-private protected storage. Keep the 
 evidence there and commit only its redacted, digest-bound `NON_COMMERCIAL` source review. Validate
 the ZIP inventory, path safety, archive/member digests, JPG/JGW pairing, EPSG:3763 georeference, and
 review digest before extracting or building. Then run the geology builder in the digest-pinned
-geospatial image; its strict request binds the reviewed JPG/JGW, land AOI, executable paths, output,
-and new owner-private receipt:
+geospatial image; its strict request binds the reviewed JPG/JGW, the source-manifest land AOI byte
+size and SHA-256, executable paths, output, and new owner-private receipt:
 
 ```sh
 npm run validate:lneg-38b-source -- --request /absolute/protected/lneg-validation-request.json
@@ -232,16 +232,19 @@ native pixel size. Existing output or receipt paths are never overwritten.
 Build `arrabida-terrain-render-v1.pmtiles` from the immutable raw LiDAR binding, not the analytical
 PMTiles encoding. The builder decodes z16 elevations, applies one Gaussian sigma-2/radius-6 surface
 with cross-tile halos (including valid zero-metre cells and clamping only at archive boundaries),
-re-encodes z16 at 1/256 m, and derives z15 by averaging elevations:
+re-encodes z16 at 1/256 m, and derives z15 by averaging elevations. The request must bind the exact
+source-manifest `AOI_LAND` byte size and SHA-256 as `coverageByteSize` and `coverageSha256`:
 
 ```sh
 npm run build:visualization-terrain -- \
   --request /absolute/protected/visualization-terrain-build-request.json
 ```
 
-Its immutable receipt fixes source/output digests, `GLOBAL_GAUSSIAN_SIGMA_2_RADIUS_6`, z15 elevation
-averaging, zooms 15–16, 2 m native resolution, and display exaggeration 0.75. Analysis tools must
-never sample this display derivative.
+Its immutable receipt fixes source/output digests and coverage byte size,
+`GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1`, z15
+elevation averaging, zooms 15–16, 2 m native resolution, and display exaggeration 0.75. Catalog-v3
+generation independently rejects a coverage digest or raw-LiDAR binding that differs from the
+source manifest. Analysis tools must never sample this display derivative.
 
 The optional 1:1M LNEG context experiment is a separate shadow-only input. Its bounded acquisition
 allows only the reviewed lithology and fault collections, same-origin pagination, 16 MiB responses,

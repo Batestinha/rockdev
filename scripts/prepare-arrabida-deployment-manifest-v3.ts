@@ -63,6 +63,7 @@ const GeologyReceiptSchema = z.object({
   imageSha256: Sha256Schema,
   worldFileSha256: Sha256Schema,
   clippedCoverageSha256: Sha256Schema,
+  clippedCoverageByteSize: z.number().int().positive().max(MAXIMUM_ARTIFACT_BYTES),
   sourceCrs: z.literal("EPSG:3763"),
   targetCrs: z.literal("EPSG:3857"),
   sheet: z.literal("38-B"),
@@ -93,6 +94,7 @@ const TerrainReceiptSchema = z.object({
   sourceReleaseId: z.string().trim().min(1).max(255),
   sourceSha256: Sha256Schema,
   coverageSha256: Sha256Schema,
+  coverageByteSize: z.number().int().positive().max(MAXIMUM_ARTIFACT_BYTES),
   builderImageDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
   implementationSha256: Sha256Schema,
   algorithm: z.literal("GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1"),
@@ -107,6 +109,33 @@ const TerrainReceiptSchema = z.object({
   output: FileBindingSchema.extend({ fileName: z.literal("arrabida-terrain-render-v1.pmtiles") }),
   receiptSha256: Sha256Schema,
 }).strict();
+
+export function validateV3DerivationSourceBindings(input: {
+  sourceReleaseId: string;
+  sourceEvidence: Array<{ kind: string; fileName: string; sha256: string; byteSize: number }>;
+  sourcePrivateArtifacts: Array<{
+    fileName: string; sha256: string; byteSize: number;
+  }> | undefined;
+  geologyCoverageSha256: string;
+  geologyCoverageByteSize: number;
+  terrainCoverageSha256: string;
+  terrainCoverageByteSize: number;
+  terrainSourceReleaseId: string;
+  terrainSourceSha256: string;
+}): void {
+  const land = input.sourceEvidence.find((candidate) =>
+    candidate.kind === "AOI_LAND" && candidate.fileName === "arrabida-land.geojson");
+  const lidar = input.sourcePrivateArtifacts?.find((candidate) =>
+    candidate.fileName === "arrabida-lidar-analysis-v2.cog.tif");
+  if (!land || !lidar || input.geologyCoverageSha256 !== land.sha256 ||
+      input.geologyCoverageByteSize !== land.byteSize ||
+      input.terrainCoverageSha256 !== land.sha256 ||
+      input.terrainCoverageByteSize !== land.byteSize ||
+      input.terrainSourceReleaseId !== input.sourceReleaseId ||
+      input.terrainSourceSha256 !== lidar.sha256) {
+    throw new Error("v3 derivations differ from the source-manifest AOI or raw LiDAR binding");
+  }
+}
 
 const sourceArtifactFiles = {
   imagery: "arrabida-ortofotos-2025-v1.pmtiles",
@@ -248,6 +277,17 @@ export async function prepareV3(input: Arguments) {
   const imageryReceipt = RockdevImageryDerivationReceiptSchema.parse(JSON.parse(imageryReceiptBytes.toString("utf8")));
   const geologyReceipt = GeologyReceiptSchema.parse(JSON.parse(geologyReceiptBytes.toString("utf8")));
   const terrainReceipt = TerrainReceiptSchema.parse(JSON.parse(terrainReceiptBytes.toString("utf8")));
+  validateV3DerivationSourceBindings({
+    sourceReleaseId: source.sourceReleaseId,
+    sourceEvidence: source.evidence,
+    sourcePrivateArtifacts: source.privateArtifacts,
+    geologyCoverageSha256: geologyReceipt.clippedCoverageSha256,
+    geologyCoverageByteSize: geologyReceipt.clippedCoverageByteSize,
+    terrainCoverageSha256: terrainReceipt.coverageSha256,
+    terrainCoverageByteSize: terrainReceipt.coverageByteSize,
+    terrainSourceReleaseId: terrainReceipt.sourceReleaseId,
+    terrainSourceSha256: terrainReceipt.sourceSha256,
+  });
   if (imageryReceipt.parent.sourceReleaseId !== source.sourceReleaseId ||
       imageryReceipt.parent.catalogVersion !== input.previousCatalogVersion ||
       imageryReceipt.parent.sha256 !== sourceArtifacts.get(sourceArtifactFiles.imagery)?.sha256) {
