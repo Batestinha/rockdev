@@ -450,6 +450,8 @@ services:
       - http://api:3300
       - --token-file
       - /run/secrets/detector-import-token
+      - --detector-generation-enabled
+      - ${ROCKDEV_DETECTOR_GENERATION_ENABLED:-false}
     secrets:
       - <<: *node-secret
         source: detector_import_token

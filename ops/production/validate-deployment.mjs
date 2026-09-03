@@ -513,12 +513,19 @@ export function validateRenderedCompose(
     "terrain_detector_source_seed_boundary_invalid",
   );
   const detectorReadiness = model.services["detector-rollout-readiness"];
+  const detectorReadinessCommand = detectorReadiness.command ?? [];
+  const detectorGenerationArgument = detectorReadinessCommand.indexOf(
+    "--detector-generation-enabled",
+  );
   invariant(
     detectorReadiness.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
     detectorReadiness.user === "10001:10001" &&
     JSON.stringify(serviceNetworks(detectorReadiness)) === JSON.stringify(["backend"]) &&
-    (detectorReadiness.command ?? []).includes(
+    detectorReadinessCommand.includes(
       requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE")) &&
+    detectorGenerationArgument >= 0 &&
+    detectorReadinessCommand[detectorGenerationArgument + 1] ===
+      requireEnvironment(environment, "ROCKDEV_DETECTOR_GENERATION_ENABLED") &&
     (detectorReadiness.volumes ?? []).some((mount) =>
       mount.source === "detector-data" && mount.target === "/var/lib/rockdev-detector" &&
       mount.read_only === true) &&

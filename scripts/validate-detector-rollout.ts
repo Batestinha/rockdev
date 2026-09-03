@@ -140,7 +140,23 @@ async function digestFile(
   } finally { await handle.close(); }
 }
 
-async function exactSourceEvidence(dataRoot: string): Promise<{
+export function requiredDetectorSourceTargetFiles(
+  detectorGenerationEnabled: boolean,
+): string[] {
+  const reviewed = ROCKDEV_ARRABIDA_DETECTOR_SOURCE;
+  return [
+    `inputs/${reviewed.sourceManifest.fileName}`,
+    `inputs/${reviewed.lidarCog.fileName}`,
+    `inputs/${reviewed.landAoi.fileName}`,
+    ...(detectorGenerationEnabled ? [`inputs/${reviewed.accessWays.fileName}`] : []),
+    `jobs/${reviewed.bootstrapJob.fileName}`,
+  ];
+}
+
+async function exactSourceEvidence(
+  dataRoot: string,
+  detectorGenerationEnabled: boolean,
+): Promise<{
   exact: boolean;
   bootstrapJobSha256: string;
   bindings: Array<{ targetFile: string; sha256: string; byteSize: number }>;
@@ -160,11 +176,13 @@ async function exactSourceEvidence(dataRoot: string): Promise<{
     join(dataRoot, "inputs", reviewed.landAoi.fileName),
     reviewed.landAoi.byteSize,
   );
-  const accessWays = await digestFile(
-    join(dataRoot, "inputs", reviewed.accessWays.fileName),
-    reviewed.accessWays.byteSize,
-    512 * 1_048_576,
-  );
+  const accessWays = detectorGenerationEnabled
+    ? await digestFile(
+      join(dataRoot, "inputs", reviewed.accessWays.fileName),
+      reviewed.accessWays.byteSize,
+      512 * 1_048_576,
+    )
+    : undefined;
   const jobPath = join(dataRoot, "jobs", reviewed.bootstrapJob.fileName);
   const jobBytes = await readBounded(jobPath, 64 * 1024);
   const job = TerrainDetectorBootstrapJobV3Schema.parse(JSON.parse(
@@ -185,13 +203,15 @@ async function exactSourceEvidence(dataRoot: string): Promise<{
   return {
     exact: manifest.sha256 === reviewed.sourceManifest.sha256 &&
       cog.sha256 === reviewed.lidarCog.sha256 && aoi.sha256 === reviewed.landAoi.sha256 &&
-      accessWays.sha256 === reviewed.accessWays.sha256,
+      (accessWays === undefined || accessWays.sha256 === reviewed.accessWays.sha256),
     bootstrapJobSha256: jobSha256,
     bindings: [
       { targetFile: `inputs/${reviewed.sourceManifest.fileName}`, ...manifest },
       { targetFile: `inputs/${reviewed.lidarCog.fileName}`, ...cog },
       { targetFile: `inputs/${reviewed.landAoi.fileName}`, ...aoi },
-      { targetFile: `inputs/${reviewed.accessWays.fileName}`, ...accessWays },
+      ...(accessWays === undefined
+        ? []
+        : [{ targetFile: `inputs/${reviewed.accessWays.fileName}`, ...accessWays }]),
       { targetFile: `jobs/${reviewed.bootstrapJob.fileName}`, sha256: jobSha256,
         byteSize: jobBytes.byteLength },
     ],
@@ -211,7 +231,10 @@ async function seedReceiptExists(
     const receipt = SeedReceiptSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true })
       .decode(await readBounded(join(dataRoot, "receipts", name), 64 * 1024))));
     if (receipt.kind !== kind) continue;
-    if (kind === "SOURCE" && receipt.artifacts.length !== 5) continue;
+    if (kind === "SOURCE" && (
+      requiredBindings.length < 4 || requiredBindings.length > 5 ||
+      receipt.artifacts.length !== requiredBindings.length
+    )) continue;
     if (kind === "MODEL" && (
       receipt.artifacts.length !== 3 ||
       !receipt.artifacts.some((artifact) => /^inputs\/model-[a-f0-9]{64}\.json$/u
@@ -300,15 +323,22 @@ async function boundedJsonResponse(response: Response): Promise<unknown> {
 async function main(): Promise<void> {
   const values = process.argv.slice(2);
   invariant(
-    values.length === 8 && values[0] === "--stage" && values[2] === "--data-root" &&
-      values[4] === "--api-origin" && values[6] === "--token-file",
+    values.length === 10 && values[0] === "--stage" && values[2] === "--data-root" &&
+      values[4] === "--api-origin" && values[6] === "--token-file" &&
+      values[8] === "--detector-generation-enabled",
     "usage",
   );
   const stage = z.enum(["SEEDED", "FIELD_REVIEW", "ACTIVE"]).parse(values[1]);
   const dataRoot = absoluteScopedPath(values[3]!, "detector_data_root");
   const apiOrigin = exactApiOrigin(values[5]!);
   const tokenPath = absoluteScopedPath(values[7]!, "detector_token_file");
-  const source = await exactSourceEvidence(dataRoot);
+  const detectorGenerationEnabled = z.enum(["true", "false"]).parse(values[9]) === "true";
+  const source = await exactSourceEvidence(dataRoot, detectorGenerationEnabled);
+  invariant(
+    JSON.stringify(source.bindings.map((binding) => binding.targetFile)) ===
+      JSON.stringify(requiredDetectorSourceTargetFiles(detectorGenerationEnabled)),
+    "detector_source_binding_set_invalid",
+  );
   const local: LocalRolloutEvidence = {
     exactSourceArtifacts: source.exact,
     sourceSeedReceipt: await seedReceiptExists(dataRoot, "SOURCE", source.bindings),

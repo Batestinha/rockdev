@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { RockdevDetectorRolloutEvidence } from "@topomare/rockdev-contracts";
-import { validateDetectorRolloutStage } from "../validate-detector-rollout.js";
+import {
+  requiredDetectorSourceTargetFiles,
+  validateDetectorRolloutStage,
+} from "../validate-detector-rollout.js";
 
 const run = {
   runId: "28c89aee-1867-41c7-b529-7832ef9fc9e3",
@@ -38,6 +41,16 @@ const local = {
 };
 
 describe("detector rollout stage declarations", () => {
+  it("keeps access ways outside the phase-37 reader source contract", () => {
+    const phase37Files = requiredDetectorSourceTargetFiles(false);
+    const generationFiles = requiredDetectorSourceTargetFiles(true);
+
+    expect(phase37Files).toHaveLength(4);
+    expect(phase37Files).not.toContain("inputs/arrabida-access-ways-v1.geojson");
+    expect(generationFiles).toHaveLength(5);
+    expect(generationFiles).toContain("inputs/arrabida-access-ways-v1.geojson");
+  });
+
   it("requires progressively stronger evidence", () => {
     expect(validateDetectorRolloutStage("SEEDED", undefined, local)).toHaveLength(2);
     expect(validateDetectorRolloutStage("FIELD_REVIEW", evidence, local)).toContain(
