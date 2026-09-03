@@ -53,6 +53,24 @@ class VisualizationTerrainTests(unittest.TestCase):
         self.assertEqual(right[:6], (250, 251, 252, 253, 254, 255))
         self.assertEqual(right[-7:], (511, 511, 511, 511, 511, 511, 511))
 
+    def test_archive_bounds_span_every_tile_row_and_column(self) -> None:
+        zoom = 16
+        minimum_x, minimum_y = 31_100, 25_140
+        maximum_x, maximum_y = 31_103, 25_142
+        west, south, east, north = MODULE.tile_archive_bounds(
+            minimum_x, minimum_y, maximum_x, maximum_y, zoom)
+        tile_span = MODULE.WEB_MERCATOR_HALF_WORLD * 2 / (1 << zoom)
+
+        self.assertAlmostEqual(east - west, 4 * tile_span)
+        self.assertAlmostEqual(north - south, 3 * tile_span)
+        self.assertEqual(west, MODULE.tile_bounds(minimum_x, maximum_y, zoom)[0])
+        self.assertEqual(south, MODULE.tile_bounds(minimum_x, maximum_y, zoom)[1])
+        self.assertEqual(east, MODULE.tile_bounds(maximum_x, minimum_y, zoom)[2])
+        self.assertEqual(north, MODULE.tile_bounds(maximum_x, minimum_y, zoom)[3])
+
+        with self.assertRaisesRegex(ValueError, "inverted"):
+            MODULE.tile_archive_bounds(maximum_x, minimum_y, minimum_x, maximum_y, zoom)
+
     def test_z15_is_averaged_as_elevation_before_encoding(self) -> None:
         self.assertEqual(MODULE.average_finite((0.0, 4.0, 8.0, 12.0)), 6.0)
         self.assertEqual(MODULE.average_finite((0.0, float("nan"), 0.0, float("nan"))), 0.0)

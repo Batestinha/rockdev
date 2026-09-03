@@ -196,6 +196,15 @@ def tile_bounds(x: int, y: int, zoom: int) -> tuple[float, float, float, float]:
     return west, south, east, north
 
 
+def tile_archive_bounds(minimum_x: int, minimum_y: int, maximum_x: int,
+                        maximum_y: int, zoom: int) -> tuple[float, float, float, float]:
+    if minimum_x > maximum_x or minimum_y > maximum_y:
+        raise ValueError("terrain archive tile range is inverted")
+    archive_west, archive_south, _, _ = tile_bounds(minimum_x, maximum_y, zoom)
+    _, _, archive_east, archive_north = tile_bounds(maximum_x, minimum_y, zoom)
+    return archive_west, archive_south, archive_east, archive_north
+
+
 def geometry_bounds(document: Any) -> tuple[float, float, float, float]:
     if document.get("type") == "Feature":
         document = document["geometry"]
@@ -339,8 +348,8 @@ def build(request: dict[str, Any]) -> dict[str, Any]:
     width_tiles, height_tiles = maximum_x - minimum_x + 1, maximum_y - minimum_y + 1
     if width_tiles * height_tiles * 2 > MAXIMUM_TILES:
         raise ValueError("visualization terrain build exceeds its tile bound")
-    archive_west, archive_south, _, archive_north = tile_bounds(minimum_x, maximum_y, 16)
-    _, _, archive_east, _ = tile_bounds(maximum_x, minimum_y, 16)
+    archive_west, archive_south, archive_east, archive_north = tile_archive_bounds(
+        minimum_x, minimum_y, maximum_x, maximum_y, 16)
     temporary_root = Path(request["temporaryDirectory"])
     if not temporary_root.is_dir():
         raise ValueError("visualization terrain temporary directory must already exist")

@@ -19,6 +19,7 @@ npm run prepare:detector-source-seed -- \
   --source-manifest /absolute/protected/arrabida-source-manifest.json \
   --lidar-cog /absolute/protected/arrabida-lidar-analysis-v2.cog.tif \
   --land-aoi /absolute/protected/arrabida-land.geojson \
+  --access-ways /absolute/protected/arrabida-access-ways-v1.geojson \
   --bootstrap-job /absolute/protected/arrabida-bootstrap-v3.job.json \
   --output /absolute/protected/detector-source-context
 docker buildx build --pull --provenance=true --sbom=true \
@@ -37,10 +38,14 @@ accepts only this reviewed release:
   `c3e4b31d2af3c37063aac7a804860d2faf3628df34eb970d2e59aeefe94a8866`;
 - land AOI size `377445` and SHA-256
   `40e16eac6d791519e12c57d40f01346d16dda77be2d431e8734704a95bb7fc92`.
+- access-way artifact size `2734083` and SHA-256
+  `fa31a441b147af0f3f9cf19857a7f204e34daa79023745042d1aa6e03dbc88fb`.
 
 The source seed includes the reviewed bootstrap job: 2 m analysis resolution, 0.35 heuristic
 threshold, 12 m separation, 5,000-candidate cap, `HEURISTIC_BOOTSTRAP`, and `SHADOW`. It contains no
-model or fabricated label file.
+model or fabricated label file. The same seed carries the reviewed EPSG:3763 access-way artifact
+required by detector source v2 and v4 generation jobs; it remains separate from the legacy v3
+bootstrap source registration.
 
 ## Approval and bootstrap
 

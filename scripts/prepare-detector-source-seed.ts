@@ -153,12 +153,14 @@ export async function prepareDetectorSourceSeed(input: {
   sourceManifestPath: string;
   lidarCogPath: string;
   landAoiPath: string;
+  accessWaysPath: string;
   bootstrapJobPath: string;
   outputRoot: string;
 }): Promise<{ manifestSha256: string; artifactCount: number }> {
   const sourceManifestPath = absoluteScopedPath(input.sourceManifestPath, "source manifest path");
   const lidarCogPath = absoluteScopedPath(input.lidarCogPath, "LiDAR COG path");
   const landAoiPath = absoluteScopedPath(input.landAoiPath, "land AOI path");
+  const accessWaysPath = absoluteScopedPath(input.accessWaysPath, "access ways path");
   const bootstrapJobPath = absoluteScopedPath(input.bootstrapJobPath, "bootstrap job path");
   const outputRoot = absoluteScopedPath(input.outputRoot, "seed context path");
   const outputDirectory = await open(
@@ -175,6 +177,7 @@ export async function prepareDetectorSourceSeed(input: {
     ARRABIDA_DETECTOR_SOURCE.sourceManifest.fileName,
     ARRABIDA_DETECTOR_SOURCE.lidarCog.fileName,
     ARRABIDA_DETECTOR_SOURCE.landAoi.fileName,
+    ARRABIDA_DETECTOR_SOURCE.accessWays.fileName,
     ARRABIDA_DETECTOR_SOURCE.bootstrapJob.fileName,
     "seed-manifest.json",
   ]);
@@ -205,6 +208,14 @@ export async function prepareDetectorSourceSeed(input: {
   );
   if (landAoi.sha256 !== ARRABIDA_DETECTOR_SOURCE.landAoi.sha256) {
     throw new Error("land AOI differs from reviewed SHA-256");
+  }
+  const accessWays = await digestRegularFile(
+    accessWaysPath,
+    512 * 1_048_576,
+    ARRABIDA_DETECTOR_SOURCE.accessWays.byteSize,
+  );
+  if (accessWays.sha256 !== ARRABIDA_DETECTOR_SOURCE.accessWays.sha256) {
+    throw new Error("access ways differ from reviewed SHA-256");
   }
   const bootstrapJob = await digestRegularFile(bootstrapJobPath, MAXIMUM_JOB_BYTES);
 
@@ -251,6 +262,12 @@ export async function prepareDetectorSourceSeed(input: {
       targetFile: `inputs/${ARRABIDA_DETECTOR_SOURCE.landAoi.fileName}`,
     },
     {
+      sourcePath: accessWaysPath,
+      source: accessWays,
+      sourceFile: ARRABIDA_DETECTOR_SOURCE.accessWays.fileName,
+      targetFile: `inputs/${ARRABIDA_DETECTOR_SOURCE.accessWays.fileName}`,
+    },
+    {
       sourcePath: bootstrapJobPath,
       source: bootstrapJob,
       sourceFile: ARRABIDA_DETECTOR_SOURCE.bootstrapJob.fileName,
@@ -291,21 +308,24 @@ export async function prepareDetectorSourceSeed(input: {
 
 async function main(): Promise<void> {
   const values = process.argv.slice(2);
-  if (values.length !== 10 || values[0] !== "--source-manifest" ||
+  if (values.length !== 12 || values[0] !== "--source-manifest" ||
       values[2] !== "--lidar-cog" || values[4] !== "--land-aoi" ||
-      values[6] !== "--bootstrap-job" || values[8] !== "--output") {
+      values[6] !== "--access-ways" || values[8] !== "--bootstrap-job" ||
+      values[10] !== "--output") {
     throw new Error(
       "usage: prepare-detector-source-seed.ts --source-manifest /abs/source.json " +
       "--lidar-cog /abs/analysis.cog.tif --land-aoi /abs/land.geojson " +
-      "--bootstrap-job /abs/bootstrap.job.json --output /abs/existing-context",
+      "--access-ways /abs/access.geojson --bootstrap-job /abs/bootstrap.job.json " +
+      "--output /abs/existing-context",
     );
   }
   const result = await prepareDetectorSourceSeed({
     sourceManifestPath: values[1]!,
     lidarCogPath: values[3]!,
     landAoiPath: values[5]!,
-    bootstrapJobPath: values[7]!,
-    outputRoot: values[9]!,
+    accessWaysPath: values[7]!,
+    bootstrapJobPath: values[9]!,
+    outputRoot: values[11]!,
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }

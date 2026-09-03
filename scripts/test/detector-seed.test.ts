@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
+import { ROCKDEV_ARRABIDA_DETECTOR_SOURCE } from "@topomare/rockdev-contracts";
 
 const seeder = resolve("ops/detector-seed/seed-artifacts.mjs");
 
@@ -33,6 +34,19 @@ async function makeOutput(root: string, name: string): Promise<string> {
 }
 
 describe("immutable detector artifact seeder", () => {
+  it("binds the reviewed access-way artifact into the source-v2 seed path", async () => {
+    expect(ROCKDEV_ARRABIDA_DETECTOR_SOURCE.accessWays).toEqual({
+      fileName: "arrabida-access-ways-v1.geojson",
+      byteSize: 2_734_083,
+      sha256: "fa31a441b147af0f3f9cf19857a7f204e34daa79023745042d1aa6e03dbc88fb",
+    });
+    const preparer = await readFile(resolve("scripts/prepare-detector-source-seed.ts"), "utf8");
+    expect(preparer).toContain('values[6] !== "--access-ways"');
+    expect(preparer).toContain(
+      "targetFile: `inputs/${ARRABIDA_DETECTOR_SOURCE.accessWays.fileName}`",
+    );
+  });
+
   it("makes protected seed inputs readable by the non-root runtime user", async () => {
     const containerfile = await readFile(
       resolve("ops/detector-seed/Containerfile.source"),

@@ -160,6 +160,11 @@ async function exactSourceEvidence(dataRoot: string): Promise<{
     join(dataRoot, "inputs", reviewed.landAoi.fileName),
     reviewed.landAoi.byteSize,
   );
+  const accessWays = await digestFile(
+    join(dataRoot, "inputs", reviewed.accessWays.fileName),
+    reviewed.accessWays.byteSize,
+    512 * 1_048_576,
+  );
   const jobPath = join(dataRoot, "jobs", reviewed.bootstrapJob.fileName);
   const jobBytes = await readBounded(jobPath, 64 * 1024);
   const job = TerrainDetectorBootstrapJobV3Schema.parse(JSON.parse(
@@ -179,12 +184,14 @@ async function exactSourceEvidence(dataRoot: string): Promise<{
   const jobSha256 = createHash("sha256").update(jobBytes).digest("hex");
   return {
     exact: manifest.sha256 === reviewed.sourceManifest.sha256 &&
-      cog.sha256 === reviewed.lidarCog.sha256 && aoi.sha256 === reviewed.landAoi.sha256,
+      cog.sha256 === reviewed.lidarCog.sha256 && aoi.sha256 === reviewed.landAoi.sha256 &&
+      accessWays.sha256 === reviewed.accessWays.sha256,
     bootstrapJobSha256: jobSha256,
     bindings: [
       { targetFile: `inputs/${reviewed.sourceManifest.fileName}`, ...manifest },
       { targetFile: `inputs/${reviewed.lidarCog.fileName}`, ...cog },
       { targetFile: `inputs/${reviewed.landAoi.fileName}`, ...aoi },
+      { targetFile: `inputs/${reviewed.accessWays.fileName}`, ...accessWays },
       { targetFile: `jobs/${reviewed.bootstrapJob.fileName}`, sha256: jobSha256,
         byteSize: jobBytes.byteLength },
     ],
@@ -204,7 +211,7 @@ async function seedReceiptExists(
     const receipt = SeedReceiptSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true })
       .decode(await readBounded(join(dataRoot, "receipts", name), 64 * 1024))));
     if (receipt.kind !== kind) continue;
-    if (kind === "SOURCE" && receipt.artifacts.length !== 4) continue;
+    if (kind === "SOURCE" && receipt.artifacts.length !== 5) continue;
     if (kind === "MODEL" && (
       receipt.artifacts.length !== 3 ||
       !receipt.artifacts.some((artifact) => /^inputs\/model-[a-f0-9]{64}\.json$/u
