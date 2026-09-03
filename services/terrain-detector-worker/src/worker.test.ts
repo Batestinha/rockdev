@@ -40,8 +40,46 @@ describe("owned terrain-detector queue", () => {
       apiOrigin: "http://api:3300",
       importToken: "x".repeat(32),
       pollMilliseconds: 60_000,
+      detectorGenerationEnabled: false,
     });
     await expect(worker.runOnce()).resolves.toBe(false);
+    const requestedUrls = vi.mocked(fetch).mock.calls.map(([input]) => String(input));
+    expect(requestedUrls).toContain("http://api:3300/internal/v1/rockdev/detector-jobs/next");
+    expect(requestedUrls).not.toContain(
+      "http://api:3300/internal/v1/rockdev/detector-generation-jobs/next",
+    );
+    expect(requestedUrls).not.toContain(
+      "http://api:3300/internal/v1/rockdev/manual-boulder-feature-work/next",
+    );
+  });
+
+  it("polls generation work only when its migration-phase flag is enabled", async () => {
+    const root = await mkdtemp(join(tmpdir(), "rockdev-detector-worker-"));
+    temporaryRoots.push(root);
+    await Promise.all(["jobs", "inputs", "runs", "receipts"].map((directory) =>
+      mkdir(join(root, directory), { mode: 0o700 })));
+    const worker = new TerrainDetectorWorker({
+      dataRoot: root,
+      tsxExecutable: "/unused/tsx",
+      buildScript: "/unused/build-terrain-detector-run.ts",
+      pythonExecutable: "/unused/python",
+      generatorScript: "/unused/generate-terrain-candidates.py",
+      cliffGeneratorScript: "/unused/generate-cliff-toe-candidates.py",
+      manualExtractorScript: "/unused/extract-manual-boulder-features.py",
+      extractorImageDigest: `sha256:${"1".repeat(64)}`,
+      apiOrigin: "http://api:3300",
+      importToken: "x".repeat(32),
+      pollMilliseconds: 60_000,
+      detectorGenerationEnabled: true,
+    });
+
+    await expect(worker.runOnce()).resolves.toBe(false);
+    const requestedUrls = vi.mocked(fetch).mock.calls.map(([input]) => String(input));
+    expect(requestedUrls).toEqual([
+      "http://api:3300/internal/v1/rockdev/detector-generation-jobs/next",
+      "http://api:3300/internal/v1/rockdev/manual-boulder-feature-work/next",
+      "http://api:3300/internal/v1/rockdev/detector-jobs/next",
+    ]);
   });
 
   it("refuses a generated-candidate job whose COG is not bound by the source manifest", async () => {
@@ -93,6 +131,7 @@ describe("owned terrain-detector queue", () => {
       apiOrigin: "http://api:3300",
       importToken: "x".repeat(32),
       pollMilliseconds: 60_000,
+      detectorGenerationEnabled: false,
     });
     await expect(worker.runOnce()).rejects.toThrow(/LiDAR analysis COG differs/u);
   });
@@ -307,6 +346,7 @@ writeFileSync(value("--output"), JSON.stringify({
       apiOrigin: "http://api:3300",
       importToken: "x".repeat(32),
       pollMilliseconds: 60_000,
+      detectorGenerationEnabled: false,
     });
     await expect(worker.runOnce()).resolves.toBe(false);
     await expect(access(join(root, "runs"))).resolves.toBeUndefined();

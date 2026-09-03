@@ -1056,6 +1056,9 @@ export function createServer(input: {
 
   server.get("/v2/rockdev/detector-generation-profiles", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async () => {
+      if (!input.featureFlags?.detectorGeneration) {
+        return reply.code(503).send({ error: "detector_generation_disabled" });
+      }
       const query = z.object({ areaPlaceId: UuidSchema.optional() }).strict().parse(request.query);
       try { return await detectorGeneration.list(query.areaPlaceId); }
       catch (error) { return domainError(error, reply); }
@@ -1091,6 +1094,9 @@ export function createServer(input: {
 
   server.get("/v2/rockdev/detector-generation-profiles/:profileId", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async () => {
+      if (!input.featureFlags?.detectorGeneration) {
+        return reply.code(503).send({ error: "detector_generation_disabled" });
+      }
       const params = DetectorGenerationProfileParamsSchema.parse(request.params) as { profileId: string };
       try { return await detectorGeneration.read(params.profileId); }
       catch (error) { return domainError(error, reply); }
@@ -1234,6 +1240,7 @@ export function createServer(input: {
     if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
       return reply.code(401).send({ error: "invalid_service_credential" });
     }
+    if (!input.featureFlags?.detectorGeneration) return reply.code(204).send();
     try {
       const job = await detectorGeneration.nextJob();
       return job ?? reply.code(204).send();
@@ -1246,6 +1253,7 @@ export function createServer(input: {
     if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
       return reply.code(401).send({ error: "invalid_service_credential" });
     }
+    if (!input.featureFlags?.detectorGeneration) return reply.code(204).send();
     try {
       const work = await detectorGeneration.nextManualBoulderWork();
       return work ?? reply.code(204).send();
@@ -1260,6 +1268,9 @@ export function createServer(input: {
     if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
       return reply.code(401).send({ error: "invalid_service_credential" });
     }
+    if (!input.featureFlags?.detectorGeneration) {
+      return reply.code(503).send({ error: "detector_generation_disabled" });
+    }
     try {
       const result = await detectorGeneration.importManualBoulderEvidence(
         RockdevManualBoulderFeatureEvidenceSchema.parse(request.body),
@@ -1273,6 +1284,9 @@ export function createServer(input: {
     if (!input.detectorImport) return reply.code(503).send({ error: "detector_unavailable" });
     if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
       return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    if (!input.featureFlags?.detectorGeneration) {
+      return reply.code(503).send({ error: "detector_generation_disabled" });
     }
     try {
       const result = await detectorGeneration.recordJobEvent(
@@ -1289,6 +1303,9 @@ export function createServer(input: {
     if (!input.detectorImport) return reply.code(503).send({ error: "detector_unavailable" });
     if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
       return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    if (!input.featureFlags?.detectorGeneration) {
+      return reply.code(503).send({ error: "detector_generation_disabled" });
     }
     try {
       const result = await detectorGeneration.importRun(RockdevDetectorRunV4Schema.parse(request.body));
@@ -1366,6 +1383,9 @@ export function createServer(input: {
     if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
       return reply.code(401).send({ error: "invalid_service_credential" });
     }
+    if (!input.featureFlags?.detectorGeneration) {
+      return reply.code(503).send({ error: "detector_generation_disabled" });
+    }
     try {
       const snapshot = await detectorGeneration.latestTrainingSnapshotV2();
       return snapshot ?? reply.code(404).send({ error: "snapshot_not_found" });
@@ -1377,6 +1397,9 @@ export function createServer(input: {
     if (!input.detectorImport) return reply.code(503).send({ error: "detector_unavailable" });
     if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
       return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    if (!input.featureFlags?.detectorGeneration) {
+      return reply.code(503).send({ error: "detector_generation_disabled" });
     }
     const params = z.object({ snapshotId: UuidSchema }).strict().parse(request.params);
     const query = z.object({ cursor: z.coerce.number().int().min(0).default(0) })

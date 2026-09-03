@@ -112,7 +112,9 @@ FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS map-pack-worker
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --from=production-files /src/node_modules node_modules
+COPY --from=production-files /src/packages packages
 COPY --from=production-files /src/services/map-pack-worker services/map-pack-worker
+RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
 USER 10001:10001
 ENTRYPOINT ["node", "services/map-pack-worker/dist/main.js"]
 
@@ -126,6 +128,7 @@ COPY --from=build --chmod=0555 /src/scripts/build-terrain-detector-run.ts /works
 COPY --from=build --chmod=0555 /src/scripts/generate-terrain-candidates.py /workspace/scripts/generate-terrain-candidates.py
 COPY --from=build --chmod=0555 /src/scripts/generate-cliff-toe-candidates.py /workspace/scripts/generate-cliff-toe-candidates.py
 COPY --from=build --chmod=0555 /src/scripts/extract-manual-boulder-features.py /workspace/scripts/extract-manual-boulder-features.py
+RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
 USER 10001:10001
 ENTRYPOINT ["node", "services/terrain-detector-worker/dist/main.js"]
 
@@ -135,6 +138,7 @@ ENV NODE_ENV=production
 COPY --from=production-files /src/node_modules node_modules
 COPY --from=production-files /src/packages packages
 COPY --from=production-files /src/services/dgt-acquisition-agent services/dgt-acquisition-agent
+RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
 USER 10001:10001
 ENTRYPOINT ["node", "services/dgt-acquisition-agent/dist/main.js"]
 

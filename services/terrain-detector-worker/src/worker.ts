@@ -1099,20 +1099,22 @@ export class TerrainDetectorWorker {
   }
 
   async runOnce(): Promise<boolean> {
-    const v4Work = await this.nextV4Work();
-    if (v4Work) {
-      try {
-        return await this.runV4(v4Work);
-      } catch (error) {
-        await this.v4JobEvent(v4Work, "FAILED", {
-          code: "worker_failure",
-          message: (error instanceof Error ? error.message : "unknown worker failure").slice(0, 1_000),
-        }).catch(() => undefined);
-        throw error;
+    if (this.config.detectorGenerationEnabled) {
+      const v4Work = await this.nextV4Work();
+      if (v4Work) {
+        try {
+          return await this.runV4(v4Work);
+        } catch (error) {
+          await this.v4JobEvent(v4Work, "FAILED", {
+            code: "worker_failure",
+            message: (error instanceof Error ? error.message : "unknown worker failure").slice(0, 1_000),
+          }).catch(() => undefined);
+          throw error;
+        }
       }
+      const manualWork = await this.nextManualBoulderWork();
+      if (manualWork) return this.runManualBoulderWork(manualWork);
     }
-    const manualWork = await this.nextManualBoulderWork();
-    if (manualWork) return this.runManualBoulderWork(manualWork);
     const jobsRoot = join(this.config.dataRoot, "jobs");
     await this.synchronizePublishedJob();
     const entries = (await readdir(jobsRoot, { withFileTypes: true }))

@@ -22,6 +22,8 @@ const EnvironmentSchema = z.object({
   ROCKDEV_TERRAIN_DETECTOR_IMPORT_TOKEN_FILE: AbsolutePathSchema,
   ROCKDEV_TERRAIN_DETECTOR_POLL_MILLISECONDS: z.coerce.number().int()
     .min(60_000).max(86_400_000).default(3_600_000),
+  ROCKDEV_DETECTOR_GENERATION_ENABLED: z.enum(["true", "false"]).default("false")
+    .transform((value) => value === "true"),
 }).passthrough();
 
 export interface TerrainDetectorWorkerConfig {
@@ -36,6 +38,7 @@ export interface TerrainDetectorWorkerConfig {
   apiOrigin: string;
   importToken: string;
   pollMilliseconds: number;
+  detectorGenerationEnabled: boolean;
 }
 
 async function requirePath(path: string, directory: boolean): Promise<void> {
@@ -86,5 +89,6 @@ export async function loadConfig(
     apiOrigin: parsed.ROCKDEV_TERRAIN_DETECTOR_API_ORIGIN,
     importToken,
     pollMilliseconds: parsed.ROCKDEV_TERRAIN_DETECTOR_POLL_MILLISECONDS,
+    detectorGenerationEnabled: parsed.ROCKDEV_DETECTOR_GENERATION_ENABLED,
   };
 }
