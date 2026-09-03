@@ -323,6 +323,7 @@ services:
 
   dgt-acquisition-agent:
     <<: *runtime
+    profiles: [dgt-acquisition]
     image: ${ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE:?set a digest-pinned DGT acquisition agent image}
     mem_limit: 768m
     environment:

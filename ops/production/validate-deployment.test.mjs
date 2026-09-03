@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
 import {
   parseEnvironment,
@@ -13,6 +15,21 @@ import {
 
 const environmentPath = new URL("./release.env.example", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
+
+async function withDgtEnabledEnvironment(callback) {
+  const directory = await mkdtemp(join(tmpdir(), "rockdev-dgt-enabled-"));
+  const path = join(directory, "release.env");
+  const contents = (await readFile(environmentPath, "utf8")).replace(
+    "ROCKDEV_DGT_ACQUISITION_ENABLED=false",
+    "ROCKDEV_DGT_ACQUISITION_ENABLED=true",
+  );
+  await writeFile(path, contents, { mode: 0o600 });
+  try {
+    return await callback(path, parseEnvironment(contents));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
 
 test("protected geospatial evidence has a bounded non-credential size exception", () => {
   assert.equal(protectedFileMaximumBytes("api_database_url"), 64 * 1024);
@@ -363,41 +380,74 @@ test("map acquisition is image-backed and reachable only through the web tier", 
     /compose_source_bind:map-acquisition/u);
 });
 
-test("DGT acquisition has no database path and starts behind all locked feature flags", () => {
+test("disabled DGT acquisition omits its service and independently authenticated secrets", () => {
   const model = renderCompose(environmentPath.pathname);
-  const agent = model.services["dgt-acquisition-agent"];
-  const initializer = model.services["dgt-acquisition-data-init"];
-  assert.deepEqual(Object.keys(agent.networks).sort(), ["backend", "egress"]);
-  assert.equal(Object.keys(agent.environment).some((key) => key.includes("DATABASE")), false);
-  assert.deepEqual(agent.secrets.map((secret) => secret.source).sort(), [
-    "dgt_agent_machine_delegation",
-    "dgt_agent_platform_client_secret",
-  ]);
-  assert.equal(agent.volumes.length, 1);
-  assert.equal(agent.volumes[0].source, "dgt-acquisition-data");
-  assert.equal(agent.volumes[0].read_only, undefined);
-  assert.equal(initializer.network_mode, "none");
-  assert.deepEqual(initializer.cap_drop, ["ALL"]);
-  assert.deepEqual(initializer.cap_add, ["CHOWN", "FOWNER"]);
-  assert.equal(environment.get("ROCKDEV_DGT_ACQUISITION_ENABLED"), "false");
-  assert.equal(environment.get("ROCKDEV_SPATIAL_EPOCH_ENABLED"), "false");
-  assert.equal(environment.get("ROCKDEV_DETECTOR_GENERATION_ENABLED"), "false");
-  assert.equal(environment.get("ROCKDEV_LNEG_EXPERIMENT_ENABLED"), "false");
+  assert.equal(model.services["dgt-acquisition-agent"], undefined);
+  assert.equal(model.secrets.dgt_agent_platform_client_secret, undefined);
+  assert.equal(model.secrets.dgt_agent_machine_delegation, undefined);
+  assert.equal(Object.keys(model.secrets).length, 65);
+  assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
+});
 
-  const databaseCredential = structuredClone(model);
-  databaseCredential.services["dgt-acquisition-agent"].environment.DATABASE_URL_FILE =
-    "/run/secrets/api-database-url";
-  assert.throws(
-    () => validateRenderedCompose(databaseCredential, environment, { allowExample: true }),
-    /dgt_acquisition_agent_boundary_invalid/u,
-  );
+test("enabled DGT acquisition retains its isolated two-secret boundary", async () => {
+  await withDgtEnabledEnvironment(async (path, enabledEnvironment) => {
+    const disabledProfileModel = renderCompose(path);
+    assert.throws(
+      () => validateRenderedCompose(disabledProfileModel, enabledEnvironment, {
+        allowExample: true,
+      }),
+      /compose_service_missing:dgt-acquisition-agent/u,
+    );
 
-  const databaseNetwork = structuredClone(model);
-  databaseNetwork.services["dgt-acquisition-agent"].networks["database"] = null;
-  assert.throws(
-    () => validateRenderedCompose(databaseNetwork, environment, { allowExample: true }),
-    /dgt_acquisition_agent_boundary_invalid/u,
-  );
+    const model = renderCompose(path, "rockdev", { dgtEnabled: true });
+    const agent = model.services["dgt-acquisition-agent"];
+    const initializer = model.services["dgt-acquisition-data-init"];
+    assert.deepEqual(agent.profiles, ["dgt-acquisition"]);
+    assert.deepEqual(Object.keys(agent.networks).sort(), ["backend", "egress"]);
+    assert.equal(Object.keys(agent.environment).some((key) => key.includes("DATABASE")), false);
+    assert.deepEqual(agent.secrets.map((secret) => secret.source).sort(), [
+      "dgt_agent_machine_delegation",
+      "dgt_agent_platform_client_secret",
+    ]);
+    assert.equal(agent.volumes.length, 1);
+    assert.equal(agent.volumes[0].source, "dgt-acquisition-data");
+    assert.equal(agent.volumes[0].read_only, undefined);
+    assert.equal(initializer.network_mode, "none");
+    assert.deepEqual(initializer.cap_drop, ["ALL"]);
+    assert.deepEqual(initializer.cap_add, ["CHOWN", "FOWNER"]);
+    assert.equal(enabledEnvironment.get("ROCKDEV_DGT_ACQUISITION_ENABLED"), "true");
+    assert.equal(enabledEnvironment.get("ROCKDEV_SPATIAL_EPOCH_ENABLED"), "false");
+    assert.equal(enabledEnvironment.get("ROCKDEV_DETECTOR_GENERATION_ENABLED"), "false");
+    assert.equal(enabledEnvironment.get("ROCKDEV_LNEG_EXPERIMENT_ENABLED"), "false");
+    assert.equal(Object.keys(model.secrets).length, 67);
+    assert.doesNotThrow(() => validateRenderedCompose(model, enabledEnvironment, {
+      allowExample: true,
+    }));
+    const enabledProfileWithDisabledFlag = structuredClone(model);
+    enabledProfileWithDisabledFlag.services.api.environment.ROCKDEV_DGT_ACQUISITION_ENABLED =
+      "false";
+    assert.throws(
+      () => validateRenderedCompose(enabledProfileWithDisabledFlag, environment, {
+        allowExample: true,
+      }),
+      /dgt_acquisition_agent_disabled_profile_invalid/u,
+    );
+
+    const databaseCredential = structuredClone(model);
+    databaseCredential.services["dgt-acquisition-agent"].environment.DATABASE_URL_FILE =
+      "/run/secrets/api-database-url";
+    assert.throws(
+      () => validateRenderedCompose(databaseCredential, enabledEnvironment, { allowExample: true }),
+      /dgt_acquisition_agent_boundary_invalid/u,
+    );
+
+    const databaseNetwork = structuredClone(model);
+    databaseNetwork.services["dgt-acquisition-agent"].networks["database"] = null;
+    assert.throws(
+      () => validateRenderedCompose(databaseNetwork, enabledEnvironment, { allowExample: true }),
+      /dgt_acquisition_agent_boundary_invalid/u,
+    );
+  });
 });
 
 test("deployment validation does not impose an aggregate host-memory prerequisite", () => {
@@ -436,7 +486,7 @@ test("Mergin browser session handoff stays on the bounded API-to-Mergin network"
 
 test("single-host Compose uses scoped host files instead of Swarm-only external secrets", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(Object.keys(model.secrets).length, 67);
+  assert.equal(Object.keys(model.secrets).length, 65);
   assert.equal(model.secrets.api_database_url.external, undefined);
   assert.equal(
     model.secrets.api_database_url.file,

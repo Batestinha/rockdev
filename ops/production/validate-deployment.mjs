@@ -21,13 +21,19 @@ const productionDirectory = fileURLToPath(new URL(".", import.meta.url));
 const composePath = resolve(productionDirectory, "compose.yaml");
 const steadyServices = [
   "database", "api", "web", "map-acquisition", "map-pack-worker",
-  "dgt-acquisition-agent", "terrain-detector-worker", "media-gateway", "media-retention-worker",
+  "terrain-detector-worker", "media-gateway", "media-retention-worker",
   "mergin-database", "mergin-redis", "mergin-server", "mergin-web", "mergin-celery-worker",
   "mergin-celery-beat", "mergin-intake-worker", "mergin-attachment-worker",
   "mergin-offline-publisher",
   "drawpile-web", "drawpile-server", "drawpile-command-agent", "drawpile-outbox-worker",
   "drawpile-export-worker", "recording-provider",
 ];
+const dgtAcquisitionService = "dgt-acquisition-agent";
+const dgtAcquisitionProfile = "dgt-acquisition";
+const dgtAcquisitionSecretNames = new Set([
+  "dgt_agent_platform_client_secret",
+  "dgt_agent_machine_delegation",
+]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
@@ -119,6 +125,23 @@ function requireEnvironment(environment, key) {
   const value = environment.get(key);
   invariant(value !== undefined && value.length > 0, `environment_missing:${key}`);
   return value;
+}
+
+function dgtAcquisitionEnabled(environment) {
+  return requireEnvironment(environment, "ROCKDEV_DGT_ACQUISITION_ENABLED") === "true";
+}
+
+function activeSteadyServices(environment) {
+  return dgtAcquisitionEnabled(environment)
+    ? [...steadyServices, dgtAcquisitionService]
+    : steadyServices;
+}
+
+function composeProfileArguments(dgtEnabled) {
+  return [
+    "--profile", "operator",
+    ...(dgtEnabled ? ["--profile", dgtAcquisitionProfile] : []),
+  ];
 }
 
 export function validateImageReference(value, key, allowExample = false) {
@@ -259,7 +282,8 @@ export function validateRenderedCompose(
   invariant(["rockdev", "rockdev-restore-rehearsal"].includes(projectName),
     "compose_project_invalid");
   invariant(model?.name === projectName, "compose_project_invalid");
-  for (const serviceName of [...steadyServices, ...operatorServices]) {
+  const dgtEnabled = dgtAcquisitionEnabled(environment);
+  for (const serviceName of [...activeSteadyServices(environment), ...operatorServices]) {
     const service = model.services?.[serviceName];
     invariant(service !== undefined, `compose_service_missing:${serviceName}`);
     invariant(service.build === undefined, `compose_build_forbidden:${serviceName}`);
@@ -480,43 +504,48 @@ export function validateRenderedCompose(
       secret.source === "detector_import_token" && secret.target === "detector-import-token"),
     "terrain_detector_rollout_readiness_boundary_invalid",
   );
-  const dgtAgent = model.services["dgt-acquisition-agent"];
-  invariant(
-    dgtAgent.image === requireEnvironment(environment, "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE") &&
-    JSON.stringify(serviceNetworks(dgtAgent).sort()) === JSON.stringify(["backend", "egress"]) &&
-    dgtAgent.environment?.ROCKDEV_DGT_AGENT_ENABLED ===
-      requireEnvironment(environment, "ROCKDEV_DGT_ACQUISITION_ENABLED") &&
-    dgtAgent.environment?.ROCKDEV_DGT_AGENT_API_ORIGIN === "http://api:3300" &&
-    dgtAgent.environment?.ROCKDEV_DGT_AGENT_PLATFORM_ORIGIN ===
-      requireEnvironment(environment, "ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN") &&
-    dgtAgent.environment?.ROCKDEV_DGT_AGENT_PLATFORM_OIDC_ISSUER ===
-      requireEnvironment(environment, "ROCKDEV_PLATFORM_OIDC_ISSUER") &&
-    dgtAgent.environment?.ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID ===
-      requireEnvironment(environment, "ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID") &&
-    dgtAgent.environment?.ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_SECRET_FILE ===
-      "/run/secrets/platform-client-secret" &&
-    dgtAgent.environment?.ROCKDEV_DGT_AGENT_MACHINE_DELEGATION_FILE ===
-      "/run/secrets/machine-delegation" &&
-    dgtAgent.environment?.ROCKDEV_DGT_AGENT_STORAGE_ROOT ===
-      "/var/lib/rockdev-dgt-acquisition" &&
-    dgtAgent.environment?.ROCKDEV_DGT_AGENT_GDALINFO === "/opt/geospatial/bin/gdalinfo" &&
-    dgtAgent.environment?.ROCKDEV_DGT_AGENT_IMAGE_DIGEST ===
-      requireEnvironment(environment, "ROCKDEV_DGT_AGENT_IMAGE_DIGEST") &&
-    dgtAgent.environment?.ROCKDEV_DGT_AGENT_WORKER_INSTANCE_ID ===
-      requireEnvironment(environment, "ROCKDEV_DGT_AGENT_WORKER_INSTANCE_ID") &&
-    !Object.keys(dgtAgent.environment ?? {}).some((key) => key.includes("DATABASE")) &&
-    (dgtAgent.secrets ?? []).length === 2 &&
-    (dgtAgent.secrets ?? []).some((secret) =>
-      secret.source === "dgt_agent_platform_client_secret" &&
-      secret.target === "platform-client-secret") &&
-    (dgtAgent.secrets ?? []).some((secret) =>
-      secret.source === "dgt_agent_machine_delegation" && secret.target === "machine-delegation") &&
-    (dgtAgent.volumes ?? []).length === 1 &&
-    dgtAgent.volumes[0]?.source === "dgt-acquisition-data" &&
-    dgtAgent.volumes[0]?.target === "/var/lib/rockdev-dgt-acquisition" &&
-    dgtAgent.volumes[0]?.read_only !== true,
-    "dgt_acquisition_agent_boundary_invalid",
-  );
+  const dgtAgent = model.services[dgtAcquisitionService];
+  if (dgtEnabled) {
+    invariant(
+      dgtAgent?.image === requireEnvironment(environment, "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE") &&
+      JSON.stringify(dgtAgent.profiles) === JSON.stringify([dgtAcquisitionProfile]) &&
+      JSON.stringify(serviceNetworks(dgtAgent).sort()) === JSON.stringify(["backend", "egress"]) &&
+      dgtAgent.environment?.ROCKDEV_DGT_AGENT_ENABLED === "true" &&
+      dgtAgent.environment?.ROCKDEV_DGT_AGENT_API_ORIGIN === "http://api:3300" &&
+      dgtAgent.environment?.ROCKDEV_DGT_AGENT_PLATFORM_ORIGIN ===
+        requireEnvironment(environment, "ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN") &&
+      dgtAgent.environment?.ROCKDEV_DGT_AGENT_PLATFORM_OIDC_ISSUER ===
+        requireEnvironment(environment, "ROCKDEV_PLATFORM_OIDC_ISSUER") &&
+      dgtAgent.environment?.ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID ===
+        requireEnvironment(environment, "ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID") &&
+      dgtAgent.environment?.ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_SECRET_FILE ===
+        "/run/secrets/platform-client-secret" &&
+      dgtAgent.environment?.ROCKDEV_DGT_AGENT_MACHINE_DELEGATION_FILE ===
+        "/run/secrets/machine-delegation" &&
+      dgtAgent.environment?.ROCKDEV_DGT_AGENT_STORAGE_ROOT ===
+        "/var/lib/rockdev-dgt-acquisition" &&
+      dgtAgent.environment?.ROCKDEV_DGT_AGENT_GDALINFO === "/opt/geospatial/bin/gdalinfo" &&
+      dgtAgent.environment?.ROCKDEV_DGT_AGENT_IMAGE_DIGEST ===
+        requireEnvironment(environment, "ROCKDEV_DGT_AGENT_IMAGE_DIGEST") &&
+      dgtAgent.environment?.ROCKDEV_DGT_AGENT_WORKER_INSTANCE_ID ===
+        requireEnvironment(environment, "ROCKDEV_DGT_AGENT_WORKER_INSTANCE_ID") &&
+      !Object.keys(dgtAgent.environment ?? {}).some((key) => key.includes("DATABASE")) &&
+      (dgtAgent.secrets ?? []).length === 2 &&
+      (dgtAgent.secrets ?? []).some((secret) =>
+        secret.source === "dgt_agent_platform_client_secret" &&
+        secret.target === "platform-client-secret") &&
+      (dgtAgent.secrets ?? []).some((secret) =>
+        secret.source === "dgt_agent_machine_delegation" &&
+        secret.target === "machine-delegation") &&
+      (dgtAgent.volumes ?? []).length === 1 &&
+      dgtAgent.volumes[0]?.source === "dgt-acquisition-data" &&
+      dgtAgent.volumes[0]?.target === "/var/lib/rockdev-dgt-acquisition" &&
+      dgtAgent.volumes[0]?.read_only !== true,
+      "dgt_acquisition_agent_boundary_invalid",
+    );
+  } else {
+    invariant(dgtAgent === undefined, "dgt_acquisition_agent_disabled_profile_invalid");
+  }
   const dgtInitializer = model.services["dgt-acquisition-data-init"];
   invariant(
     dgtInitializer.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
@@ -611,8 +640,14 @@ export function validateRenderedCompose(
     secretNames.push(secret.name);
     secretFiles.push(secret.file);
   }
-  invariant(secretNames.length > 20 && new Set(secretNames).size === secretNames.length &&
+  const expectedSecretCount = dgtEnabled ? 67 : 65;
+  invariant(secretNames.length === expectedSecretCount &&
+    new Set(secretNames).size === secretNames.length &&
     new Set(secretFiles).size === secretFiles.length, "secret_files_not_distinct");
+  invariant(dgtEnabled === (
+    model.secrets?.dgt_agent_platform_client_secret !== undefined &&
+    model.secrets?.dgt_agent_machine_delegation !== undefined
+  ), "dgt_acquisition_secret_profile_invalid");
   for (const [serviceName, service] of Object.entries(model.services)) {
     for (const secretMount of service.secrets ?? []) {
       const definition = model.secrets?.[secretMount.source];
@@ -633,10 +668,15 @@ function command(commandName, arguments_, options = {}) {
   return result.stdout;
 }
 
-export function renderCompose(environmentPath, projectName = "rockdev") {
+export function renderCompose(
+  environmentPath,
+  projectName = "rockdev",
+  { dgtEnabled = false } = {},
+) {
   return JSON.parse(command("docker", ["compose", "--project-name", projectName,
     "--env-file", environmentPath,
-    "--file", composePath, "--profile", "operator", "config", "--format", "json"]));
+    "--file", composePath, ...composeProfileArguments(dgtEnabled),
+    "config", "--format", "json"]));
 }
 
 function equalBytes(left, right) {
@@ -900,10 +940,13 @@ export async function validateHostSecretFiles(model, environment) {
       `secret_copies_not_equal:${group[0]}`);
   }
   for (const group of distinctSecretGroups) {
-    for (let left = 0; left < group.length; left += 1) {
-      for (let right = left + 1; right < group.length; right += 1) {
-        invariant(!equalBytes(secretFiles.get(group[left]), secretFiles.get(group[right])),
-          `secret_authorities_not_distinct:${group[left]}:${group[right]}`);
+    const activeGroup = dgtAcquisitionEnabled(environment)
+      ? group
+      : group.filter((name) => !dgtAcquisitionSecretNames.has(name));
+    for (let left = 0; left < activeGroup.length; left += 1) {
+      for (let right = left + 1; right < activeGroup.length; right += 1) {
+        invariant(!equalBytes(secretFiles.get(activeGroup[left]), secretFiles.get(activeGroup[right])),
+          `secret_authorities_not_distinct:${activeGroup[left]}:${activeGroup[right]}`);
       }
     }
   }
@@ -1029,13 +1072,22 @@ function parseComposePs(output) {
 }
 
 async function runLive(environmentPath, environment, model, projectName) {
+  const dgtEnabled = dgtAcquisitionEnabled(environment);
+  const profileArguments = composeProfileArguments(dgtEnabled);
   const containers = parseComposePs(command("docker", ["compose", "--project-name", projectName,
     "--env-file", environmentPath,
-    "--file", composePath, "ps", "--format", "json"]));
-  for (const service of steadyServices) {
+    "--file", composePath, ...profileArguments, "ps", "--format", "json"]));
+  for (const service of activeSteadyServices(environment)) {
     const container = containers.find((entry) => entry.Service === service);
     invariant(container?.State === "running", `container_not_running:${service}`);
     invariant(!container.Health || container.Health === "healthy", `container_unhealthy:${service}`);
+  }
+  if (!dgtEnabled) {
+    const disabledAgentContainers = command("docker", ["ps",
+      "--filter", `label=com.docker.compose.project=${projectName}`,
+      "--filter", `label=com.docker.compose.service=${dgtAcquisitionService}`,
+      "--format", "{{.ID}}"]);
+    invariant(disabledAgentContainers.trim() === "", "dgt_acquisition_agent_running_while_disabled");
   }
   const imageryFileName = requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME");
   const releasedMapFileNames = [
@@ -1083,11 +1135,11 @@ async function runLive(environmentPath, environment, model, projectName) {
     }
   }
   command("docker", ["compose", "--project-name", projectName, "--env-file", environmentPath,
-    "--file", composePath,
-    "--profile", "operator", "run", "--rm", "--no-deps", "release-readiness"]);
+    "--file", composePath, ...profileArguments,
+    "run", "--rm", "--no-deps", "release-readiness"]);
   command("docker", ["compose", "--project-name", projectName, "--env-file", environmentPath,
-    "--file", composePath,
-    "--profile", "operator", "run", "--rm", "--no-deps", "detector-rollout-readiness"]);
+    "--file", composePath, ...profileArguments,
+    "run", "--rm", "--no-deps", "detector-rollout-readiness"]);
   validateLocalImages(environment);
 }
 
@@ -1117,7 +1169,9 @@ export async function validateDeployment({
   projectName = "rockdev",
 }) {
   const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
-  const model = renderCompose(environmentPath, projectName);
+  const model = renderCompose(environmentPath, projectName, {
+    dgtEnabled: dgtAcquisitionEnabled(environment),
+  });
   validateRenderedCompose(model, environment, { allowExample, projectName });
   if (!allowExample) {
     await validateHostSecretFiles(model, environment);

@@ -88,8 +88,11 @@ docker compose --env-file /run/rockdev/release.env \
   jq -r '.secrets | to_entries[] | [.key, .value.file] | @tsv'
 ```
 
-The rendered 67 files represent 62 logical inputs; five extra files are cross-UID copies,
-not new authorities. Run release/live validation as root so it can inspect every UID-owned file.
+With DGT acquisition disabled, the rendered reader release contains 65 files representing 60
+logical inputs; its profile omits both DGT authorities and the agent container. Enabling the
+`dgt-acquisition` profile renders 67 files representing 62 logical inputs. Five files in either
+count are cross-UID copies, not new authorities. Run release/live validation as root so it can
+inspect every UID-owned file.
 
 The following cross-UID copies must be byte-identical:
 
@@ -111,7 +114,10 @@ independent.
 
 The node-owned `detector-import-token`, DGT agent Platform client secret, and request-bound DGT
 machine delegation are three distinct service authorities and must be distinct from every other
-token or secret. The DGT agent receives only its two Platform files; it receives no database URL.
+token or secret. A reader release with `ROCKDEV_DGT_ACQUISITION_ENABLED=false` must omit the
+`dgt-acquisition` profile and may leave the two DGT files absent. When the flag is true, the profile
+and both files are mandatory; the DGT agent receives only those two Platform files and no database
+URL.
 `ROCKDEV_DETECTOR_SUBJECT_UUID` is an opaque Platform subject used for detector
 audit/action attribution; RockDev does not create an identity projection or grant for it. The
 operator-owned `geospatial-deployment-manifest` is non-credential release evidence but uses the
@@ -205,6 +211,12 @@ docker compose --env-file /run/rockdev/release.env \
   --file ops/production/compose.yaml --profile operator pull
 npm run production:validate -- release --env /run/rockdev/release.env
 ```
+
+The command above is the disabled reader-release graph. To enable acquisition after Platform has
+installed both authorities, add `--profile dgt-acquisition` to every Compose lifecycle command.
+The validator derives the same profile from `ROCKDEV_DGT_ACQUISITION_ENABLED=true` and fails live
+validation if the agent is absent or unhealthy. The systemd unit must likewise add that profile
+before the flag is changed to true.
 
 `map-data-init` runs the image-contained geospatial publisher against that strict deployment
 manifest. The source-bound release builder verifies and embeds the ten hosted artifacts in the
@@ -365,9 +377,13 @@ that otherwise use internal service networks; it does not publish an additional 
 
 ```sh
 rockdev_compose() {
+  local -a rockdev_profiles=(--profile operator)
+  if grep -qx 'ROCKDEV_DGT_ACQUISITION_ENABLED=true' /run/rockdev/release.env; then
+    rockdev_profiles+=(--profile dgt-acquisition)
+  fi
   docker compose --project-name rockdev \
     --env-file /run/rockdev/release.env \
-    --file ops/production/compose.yaml --profile operator "$@"
+    --file ops/production/compose.yaml "${rockdev_profiles[@]}" "$@"
 }
 ```
 
@@ -405,7 +421,8 @@ rockdev_compose run --rm --no-deps provision-mergin
 rockdev_compose run --rm --no-deps media-data-init
 rockdev_compose run --rm --no-deps map-pack-data-init
 rockdev_compose run --rm --no-deps detector-data-init
-rockdev_compose run --rm --no-deps dgt-acquisition-data-init
+# Run these only after Platform installs both DGT authorities and the release flag is true:
+# rockdev_compose run --rm --no-deps dgt-acquisition-data-init
 rockdev_compose run --rm --no-deps detector-source-seed
 rockdev_compose up --detach media-gateway api web
 ROCKDEV_DETECTOR_ROLLOUT_STAGE=SEEDED \
@@ -441,11 +458,12 @@ rockdev_compose run --rm --no-deps drawpile-data-init
 rockdev_compose run --rm --no-deps drawpile-bootstrap
 rockdev_compose up --detach drawpile-server drawpile-command-agent
 rockdev_compose up --detach \
-  media-retention-worker map-pack-worker dgt-acquisition-agent \
+  media-retention-worker map-pack-worker \
   mergin-celery-worker mergin-celery-beat \
   mergin-intake-worker mergin-attachment-worker drawpile-outbox-worker \
   drawpile-export-worker
 rockdev_compose up --detach drawpile-web
+# When acquisition is enabled, start dgt-acquisition-agent here after its data initializer succeeds.
 rockdev_compose run --rm --no-deps release-readiness
 npm run production:validate -- live --env /run/rockdev/release.env
 ```
