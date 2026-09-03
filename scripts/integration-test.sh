@@ -70,7 +70,21 @@ GRANT CONNECT ON DATABASE rockdev TO
   rockdev_recording_provider;
 SQL
 
+ROCKDEV_DATABASE_URL_FILE="$database_url_file" \
+  ROCKDEV_MIGRATION_TARGET=037_dgt_acquisition.sql npm run db:migrate
+docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+  psql --username rockdev_owner --dbname rockdev --no-psqlrc \
+  --tuples-only --no-align --command \
+  "SELECT count(*) = 37 AND max(version) = '037_dgt_acquisition.sql' FROM rockdev.schema_migrations;" |
+  grep -qx t
+ROCKDEV_DATABASE_URL_FILE="$database_url_file" \
+  ROCKDEV_MIGRATION_TARGET=037_dgt_acquisition.sql npm run db:migrate
 ROCKDEV_DATABASE_URL_FILE="$database_url_file" npm run db:migrate
+if ROCKDEV_DATABASE_URL_FILE="$database_url_file" \
+  ROCKDEV_MIGRATION_TARGET=037_dgt_acquisition.sql npm run db:migrate; then
+  printf '%s\n' 'migration runner accepted a target behind the database ledger' >&2
+  exit 1
+fi
 ROCKDEV_DATABASE_URL_FILE="$database_url_file" npm run db:verify
 docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
   psql --username rockdev_owner --dbname rockdev --no-psqlrc \

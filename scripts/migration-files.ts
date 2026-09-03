@@ -10,6 +10,19 @@ export interface MigrationFile {
   sha256: string;
 }
 
+export function migrationsThroughTarget(
+  migrations: readonly MigrationFile[],
+  target: string | undefined,
+): MigrationFile[] {
+  if (target === undefined) return [...migrations];
+  if (!/^\d{3,}_[a-z0-9_]+\.sql$/u.test(target)) {
+    throw new Error(`invalid migration target: ${target}`);
+  }
+  const targetIndex = migrations.findIndex((migration) => migration.version === target);
+  if (targetIndex === -1) throw new Error(`unknown migration target: ${target}`);
+  return migrations.slice(0, targetIndex + 1);
+}
+
 const currentDirectory = dirname(fileURLToPath(import.meta.url));
 export const migrationsDirectory = resolve(currentDirectory, "../db/migrations");
 
@@ -48,4 +61,3 @@ export async function readMigrationFiles(): Promise<MigrationFile[]> {
 
   return migrations;
 }
-

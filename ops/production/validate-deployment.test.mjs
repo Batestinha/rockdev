@@ -389,6 +389,41 @@ test("disabled DGT acquisition omits its service and independently authenticated
   assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
 });
 
+test("production migration phases are exact and propagated to both operator gates", () => {
+  const model = renderCompose(environmentPath.pathname);
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"), "037_dgt_acquisition.sql");
+  assert.equal(
+    model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,
+    "037_dgt_acquisition.sql",
+  );
+  assert.equal(
+    model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,
+    "037_dgt_acquisition.sql",
+  );
+
+  const unknown = new Map(environment);
+  unknown.set("ROCKDEV_MIGRATION_TARGET", "043_detector_generation_profiles.sql");
+  assert.throws(() => validateReleaseEnvironment(unknown, { allowExample: true }),
+    /migration_target_invalid/u);
+
+  const prematureSpatial = new Map(environment);
+  prematureSpatial.set("ROCKDEV_SPATIAL_EPOCH_ENABLED", "true");
+  assert.throws(() => validateReleaseEnvironment(prematureSpatial, { allowExample: true }),
+    /migration_target_feature_flag_mismatch/u);
+
+  const prematureLneg = new Map(environment);
+  prematureLneg.set("ROCKDEV_MIGRATION_TARGET", "044_hierarchy_cutover.sql");
+  prematureLneg.set("ROCKDEV_LNEG_EXPERIMENT_ENABLED", "true");
+  assert.throws(() => validateReleaseEnvironment(prematureLneg, { allowExample: true }),
+    /migration_target_feature_flag_mismatch/u);
+
+  const drifted = structuredClone(model);
+  drifted.services.migrate.environment.ROCKDEV_MIGRATION_TARGET =
+    "045_lneg_detector_context.sql";
+  assert.throws(() => validateRenderedCompose(drifted, environment, { allowExample: true }),
+    /migration_target_configuration_invalid/u);
+});
+
 test("enabled DGT acquisition retains its isolated two-secret boundary", async () => {
   await withDgtEnabledEnvironment(async (path, enabledEnvironment) => {
     const disabledProfileModel = renderCompose(path);

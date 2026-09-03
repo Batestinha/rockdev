@@ -118,6 +118,15 @@ token or secret. A reader release with `ROCKDEV_DGT_ACQUISITION_ENABLED=false` m
 `dgt-acquisition` profile and may leave the two DGT files absent. When the flag is true, the profile
 and both files are mandatory; the DGT agent receives only those two Platform files and no database
 URL.
+
+Production migration execution is bounded by `ROCKDEV_MIGRATION_TARGET`. Use exactly
+`037_dgt_acquisition.sql` for the initial DGT/API/UI and spatial-reader release,
+`044_hierarchy_cutover.sql` only for the coordinated spatial epoch, and
+`045_lneg_detector_context.sql` only after that epoch is stable. Both `migrate` and
+`release-readiness` receive the same target. The migration runner rejects an unknown target, a
+hash mismatch, or a database ledger already beyond the selected target; the validator rejects
+spatial/detector flags at target 037 and rejects the LNEG experiment before target 045.
+
 `ROCKDEV_DETECTOR_SUBJECT_UUID` is an opaque Platform subject used for detector
 audit/action attribution; RockDev does not create an identity projection or grant for it. The
 operator-owned `geospatial-deployment-manifest` is non-credential release evidence but uses the
@@ -254,7 +263,10 @@ rockdev_compose stop web map-pack-worker
 
 Also pause Mergin authoring and drain every legacy offline/Mergin batch. Take and verify the
 protected coordinated backup, retain canonical evidence reports for both drain checks, and upgrade
-Mergin before activating hierarchy epoch 2. The activation function takes the shared spatial-write
+Mergin before activating hierarchy epoch 2. Install and validate a new immutable release environment
+with `ROCKDEV_MIGRATION_TARGET=044_hierarchy_cutover.sql`, then run the bounded migration job while
+ingress and writers remain closed. Do not select target 045 during this cutover. The activation
+function takes the shared spatial-write
 lock, rejects any still-pending offline batch, snapshots every legacy site and pre-cutover Boulder,
 records audit/outbox evidence, and enables the database guards in one transaction. It is deliberately
 non-replayable and cannot be reversed; do not substitute direct inserts into either cutover table.
@@ -278,6 +290,11 @@ rockdev_compose run --rm --no-deps \
 Only after that result is retained may `ROCKDEV_SPATIAL_EPOCH_ENABLED=true` be installed for the
 joint API/web/worker restart. If activation fails, leave the flag false, keep ingress closed, and
 repair forward without editing the append-only ledgers.
+
+After the spatial epoch is stable, install a separately validated environment with
+`ROCKDEV_MIGRATION_TARGET=045_lneg_detector_context.sql` before running `migrate`. Keep
+`ROCKDEV_LNEG_EXPERIMENT_ENABLED=false` until migration 045, its readiness proof, and the reviewed
+1:1M experiment inputs are all present.
 
 Stage only one acquisition container at a time, probe both image-contained archives, run the
 resource-limited delta publisher, and remove the bootstrap container before restarting the three
@@ -410,6 +427,7 @@ rockdev_compose stop map-acquisition-bootstrap
 rockdev_compose rm --force map-acquisition-bootstrap
 rockdev_compose up --detach database mergin-database mergin-redis
 rockdev_compose run --rm --no-deps bootstrap-roles
+# The initial reader release must retain ROCKDEV_MIGRATION_TARGET=037_dgt_acquisition.sql.
 rockdev_compose run --rm --no-deps migrate
 rockdev_compose run --rm --no-deps mergin-data-init
 rockdev_compose run --rm --no-deps mergin-init

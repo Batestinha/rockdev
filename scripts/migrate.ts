@@ -2,7 +2,7 @@ import pg from "pg";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { readMigrationFiles } from "./migration-files.js";
+import { migrationsThroughTarget, readMigrationFiles } from "./migration-files.js";
 import { sqlForRunnerTransaction } from "./migration-transaction.js";
 
 const { Client } = pg;
@@ -20,10 +20,14 @@ const databaseUrl = (await databaseUrlHandle.readFile("utf8")).trim();
 await databaseUrlHandle.close();
 
 const client = new Client({ connectionString: databaseUrl });
-const migrations = (await readMigrationFiles()).map((migration) => ({
+const migrationTarget = process.env.ROCKDEV_MIGRATION_TARGET;
+const allMigrations = await readMigrationFiles();
+const migrations = migrationsThroughTarget(allMigrations, migrationTarget).map((migration) => ({
   ...migration,
   runnerSql: sqlForRunnerTransaction(migration.version, migration.sql),
 }));
+const knownMigrations = new Map(allMigrations.map((migration) => [migration.version, migration.sha256]));
+const selectedVersions = new Set(migrations.map((migration) => migration.version));
 
 try {
   await client.connect();
@@ -41,6 +45,17 @@ try {
     "SELECT version, sha256 FROM rockdev.schema_migrations ORDER BY version",
   );
   const applied = new Map(appliedResult.rows.map((row) => [row.version, row.sha256]));
+
+  for (const [version, sha256] of applied) {
+    const expectedHash = knownMigrations.get(version);
+    if (expectedHash === undefined) throw new Error(`applied migration ${version} is unknown`);
+    if (expectedHash !== sha256) {
+      throw new Error(`applied migration ${version} has hash ${sha256}, expected ${expectedHash}`);
+    }
+    if (!selectedVersions.has(version)) {
+      throw new Error(`applied migration ${version} exceeds target ${migrationTarget}`);
+    }
+  }
 
   for (const migration of migrations) {
     const recordedHash = applied.get(migration.version);

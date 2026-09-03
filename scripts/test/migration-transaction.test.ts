@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readMigrationFiles } from "../migration-files.js";
+import { migrationsThroughTarget, readMigrationFiles } from "../migration-files.js";
 import { sqlForRunnerTransaction } from "../migration-transaction.js";
 
 describe("migration transaction ownership", () => {
@@ -30,6 +30,22 @@ describe("migration transaction ownership", () => {
     expect(() =>
       sqlForRunnerTransaction("020_example.sql", "SAVEPOINT migration_owned;\nSELECT 1;"),
     ).toThrow(/contains transaction control/u);
+  });
+
+  it("selects only an exact inclusive migration target", async () => {
+    const migrations = await readMigrationFiles();
+    const readerMigrations = migrationsThroughTarget(
+      migrations,
+      "037_dgt_acquisition.sql",
+    );
+
+    expect(readerMigrations).toHaveLength(37);
+    expect(readerMigrations.at(-1)?.version).toBe("037_dgt_acquisition.sql");
+    expect(migrationsThroughTarget(migrations, undefined)).toEqual(migrations);
+    expect(() => migrationsThroughTarget(migrations, "037_unknown.sql"))
+      .toThrow(/unknown migration target/u);
+    expect(() => migrationsThroughTarget(migrations, "latest"))
+      .toThrow(/invalid migration target/u);
   });
 
 });

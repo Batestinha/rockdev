@@ -3,7 +3,7 @@ import { open } from "node:fs/promises";
 import { isAbsolute, normalize } from "node:path";
 import pg from "pg";
 import { z } from "zod";
-import { readMigrationFiles } from "./migration-files.js";
+import { migrationsThroughTarget, readMigrationFiles } from "./migration-files.js";
 import {
   migrationLedgerBlockers,
   mapPackCutoverBlockers,
@@ -51,6 +51,7 @@ if (!databaseUrlFile) throw new Error("ROCKDEV_READINESS_DATABASE_URL_FILE is re
 const requireMapPackIdle = z.enum(["true", "false"])
   .default("false")
   .parse(process.env.ROCKDEV_REQUIRE_MAP_PACK_IDLE) === "true";
+const migrationTarget = process.env.ROCKDEV_MIGRATION_TARGET;
 
 const client = new Client({
   connectionString: await readPrivateDatabaseUrl(databaseUrlFile),
@@ -69,9 +70,12 @@ try {
     z.array(MigrationRowSchema).parse(migrationResult.rows)
       .map((row) => [row.version, row.sha256] as const),
   );
-  const expectedMigrations = new Map(
-    (await readMigrationFiles()).map((migration) => [migration.version, migration.sha256] as const),
+  const expectedMigrationFiles = migrationsThroughTarget(
+    await readMigrationFiles(),
+    migrationTarget,
   );
+  const expectedMigrations = new Map(expectedMigrationFiles
+    .map((migration) => [migration.version, migration.sha256] as const));
   const blockers = [
     ...migrationLedgerBlockers(expectedMigrations, actualMigrations),
     ...productionReadinessBacklogBlockers(snapshot),
@@ -82,6 +86,7 @@ try {
     status: blockers.length === 0 ? "ready" : "not_ready",
     checks: {
       migrationCount: actualMigrations.size,
+      migrationTarget: expectedMigrationFiles.at(-1)?.version,
       merginSourceReconciliationBacklog: snapshot.mergin_source_reconciliation_backlog,
       drawpileExportPublicationBacklog: snapshot.drawpile_export_publication_backlog,
       mapPackQueuedOrBuilding: snapshot.map_pack_queued_or_building,

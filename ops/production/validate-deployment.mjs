@@ -34,6 +34,11 @@ const dgtAcquisitionSecretNames = new Set([
   "dgt_agent_platform_client_secret",
   "dgt_agent_machine_delegation",
 ]);
+const productionMigrationTargets = new Set([
+  "037_dgt_acquisition.sql",
+  "044_hierarchy_cutover.sql",
+  "045_lneg_detector_context.sql",
+]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
@@ -216,6 +221,17 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "ROCKDEV_LNEG_EXPERIMENT_ENABLED"]) {
     invariant(["true", "false"].includes(requireEnvironment(environment, key)),
       `feature_flag_invalid:${key}`);
+  }
+  const migrationTarget = requireEnvironment(environment, "ROCKDEV_MIGRATION_TARGET");
+  invariant(productionMigrationTargets.has(migrationTarget), "migration_target_invalid");
+  if (requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") === "true" ||
+      requireEnvironment(environment, "ROCKDEV_DETECTOR_GENERATION_ENABLED") === "true") {
+    invariant(migrationTarget !== "037_dgt_acquisition.sql",
+      "migration_target_feature_flag_mismatch");
+  }
+  if (requireEnvironment(environment, "ROCKDEV_LNEG_EXPERIMENT_ENABLED") === "true") {
+    invariant(migrationTarget === "045_lneg_detector_context.sql",
+      "migration_target_feature_flag_mismatch");
   }
   invariant(requireEnvironment(environment, "ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID") ===
     "topomare-rockdev-dgt-agent", "dgt_agent_platform_client_invalid");
@@ -401,6 +417,12 @@ export function validateRenderedCompose(
     api.environment?.ROCKDEV_LNEG_EXPERIMENT_ENABLED ===
       requireEnvironment(environment, "ROCKDEV_LNEG_EXPERIMENT_ENABLED"),
     "rockdev_feature_flag_configuration_invalid",
+  );
+  const migrationTarget = requireEnvironment(environment, "ROCKDEV_MIGRATION_TARGET");
+  invariant(
+    model.services.migrate.environment?.ROCKDEV_MIGRATION_TARGET === migrationTarget &&
+    model.services["release-readiness"].environment?.ROCKDEV_MIGRATION_TARGET === migrationTarget,
+    "migration_target_configuration_invalid",
   );
   const mapInit = model.services["map-data-init"];
   invariant(

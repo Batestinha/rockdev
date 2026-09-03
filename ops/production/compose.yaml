@@ -1150,6 +1150,7 @@ services:
     command: ["scripts/migrate.ts"]
     environment:
       ROCKDEV_DATABASE_URL_FILE: /run/secrets/database-url
+      ROCKDEV_MIGRATION_TARGET: ${ROCKDEV_MIGRATION_TARGET:?set an exact reviewed migration target}
     secrets:
       - <<: *operator-secret
         source: owner_database_url
@@ -1233,6 +1234,7 @@ services:
     command: ["scripts/check-production-readiness.ts"]
     environment:
       ROCKDEV_READINESS_DATABASE_URL_FILE: /run/secrets/database-url
+      ROCKDEV_MIGRATION_TARGET: ${ROCKDEV_MIGRATION_TARGET:?set an exact reviewed migration target}
     secrets:
       - <<: *operator-secret
         source: api_database_url_operator
