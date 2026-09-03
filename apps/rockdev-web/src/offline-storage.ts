@@ -1,14 +1,18 @@
 import {
   RockdevOfflineSyncBatchV1Schema,
+  RockdevOfflineSyncBatchV2Schema,
   RockdevOfflineWorkspaceManifestV1Schema,
   RockdevOfflineWorkspaceManifestV2Schema,
   RockdevOfflineWorkspaceManifestV3Schema,
+  RockdevOfflineWorkspaceManifestV4Schema,
   RockdevSiteListResponseSchema,
   RockdevSiteMediaResponseSchema,
   type RockdevOfflineSyncBatchV1,
+  type RockdevOfflineSyncBatchV2,
   type RockdevOfflineWorkspaceManifestV1,
   type RockdevOfflineWorkspaceManifestV2,
   type RockdevOfflineWorkspaceManifestV3,
+  type RockdevOfflineWorkspaceManifestV4,
   type RockdevSiteListResponse,
   type RockdevSiteMediaResponse,
 } from "@topomare/rockdev-contracts";
@@ -37,6 +41,7 @@ interface EncryptedRecord {
 interface QueueIndex {
   id: string;
   createdAt: string;
+  submissionState?: "NEVER_ATTEMPTED" | "SUBMISSION_ATTEMPTED";
 }
 
 export interface RockdevOfflineSnapshot {
@@ -50,9 +55,14 @@ export interface RockdevOfflineSnapshot {
 export type RockdevOfflineWorkspace =
   | RockdevOfflineWorkspaceManifestV1
   | RockdevOfflineWorkspaceManifestV2
-  | RockdevOfflineWorkspaceManifestV3;
+  | RockdevOfflineWorkspaceManifestV3
+  | RockdevOfflineWorkspaceManifestV4;
+
+export type RockdevQueuedOfflineBatch = RockdevOfflineSyncBatchV1 | RockdevOfflineSyncBatchV2;
 
 function parseOfflineWorkspace(value: unknown): RockdevOfflineWorkspace {
+  const v4 = RockdevOfflineWorkspaceManifestV4Schema.safeParse(value);
+  if (v4.success) return v4.data;
   const latest = RockdevOfflineWorkspaceManifestV3Schema.safeParse(value);
   if (latest.success) return latest.data;
   const current = RockdevOfflineWorkspaceManifestV2Schema.safeParse(value);
@@ -290,25 +300,46 @@ export class RockdevEncryptedOfflineStore {
     };
   }
 
-  async enqueue(batchInput: RockdevOfflineSyncBatchV1): Promise<void> {
-    const batch = RockdevOfflineSyncBatchV1Schema.parse(batchInput);
+  async enqueue(batchInput: RockdevQueuedOfflineBatch): Promise<void> {
+    const batch = batchInput.schemaVersion === 2
+      ? RockdevOfflineSyncBatchV2Schema.parse(batchInput)
+      : RockdevOfflineSyncBatchV1Schema.parse(batchInput);
     await this.putEncrypted(`queue:${batch.batchId}`, batch);
     const transaction = this.database.transaction("queue", "readwrite");
-    transaction.objectStore("queue").put({ id: batch.batchId, createdAt: batch.createdAt } satisfies QueueIndex);
+    transaction.objectStore("queue").put({
+      id: batch.batchId,
+      createdAt: batch.createdAt,
+      submissionState: batch.schemaVersion === 2 ? batch.submissionState : "NEVER_ATTEMPTED",
+    } satisfies QueueIndex);
     await transactionPromise(transaction);
   }
 
-  async pendingBatches(): Promise<RockdevOfflineSyncBatchV1[]> {
+  async pendingBatches(): Promise<RockdevQueuedOfflineBatch[]> {
     const transaction = this.database.transaction("queue", "readonly");
     const done = transactionPromise(transaction);
     const indexes = await requestPromise(transaction.objectStore("queue").getAll()) as QueueIndex[];
     await done;
     const batches = await Promise.all(indexes
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
-      .map(async (index) => RockdevOfflineSyncBatchV1Schema.parse(
-        await this.getEncrypted(`queue:${index.id}`),
-      )));
+      .map(async (index) => {
+        const value = await this.getEncrypted(`queue:${index.id}`);
+        const v2 = RockdevOfflineSyncBatchV2Schema.safeParse(value);
+        return v2.success ? v2.data : RockdevOfflineSyncBatchV1Schema.parse(value);
+      }));
     return batches;
+  }
+
+  async markBatchSubmissionAttempted(batchId: string): Promise<void> {
+    const transaction = this.database.transaction("queue", "readwrite");
+    const done = transactionPromise(transaction);
+    const store = transaction.objectStore("queue");
+    const current = await requestPromise(store.get(batchId)) as QueueIndex | undefined;
+    if (!current) {
+      transaction.abort();
+      throw new Error("Offline batch disappeared before submission");
+    }
+    store.put({ ...current, submissionState: "SUBMISSION_ATTEMPTED" } satisfies QueueIndex);
+    await done;
   }
 
   async acknowledgeBatch(batchId: string): Promise<void> {

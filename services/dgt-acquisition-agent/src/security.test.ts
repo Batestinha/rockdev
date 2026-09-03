@@ -1,0 +1,108 @@
+import { createHash } from "node:crypto";
+import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { parseKeycloakLoginForm, splitBbox } from "./provider.js";
+import { isPublicAddress, validateUrl } from "./safe-network.js";
+import {
+  prepareStorage,
+  publishContentAddressed,
+  responseValidator,
+  validateRangeResponse,
+  verifyPublishedObject,
+} from "./storage.js";
+
+describe("DGT provider boundary", () => {
+  it("rejects private, local, documentation, transition, and mapped addresses", () => {
+    for (const address of [
+      "127.0.0.1", "10.2.3.4", "172.20.1.1", "192.168.2.1", "169.254.1.1",
+      "100.64.0.1", "192.0.2.1", "198.51.100.9", "203.0.113.8", "0.0.0.0",
+      "::", "::1", "fc00::1", "fe80::1", "ff02::1", "2001:db8::1",
+      "::ffff:127.0.0.1", "2002:c000:0201::",
+    ]) expect(isPublicAddress(address), address).toBe(false);
+    expect(isPublicAddress("8.8.8.8")).toBe(true);
+    expect(isPublicAddress("2606:4700:4700::1111")).toBe(true);
+  });
+
+  it("requires exact reviewed HTTPS origins and path-prefix boundaries", () => {
+    const policy = { origins: ["https://example.test"], pathPrefixes: ["/download"] };
+    expect(validateUrl("https://example.test/download/a?token=opaque", policy).pathname)
+      .toBe("/download/a");
+    for (const value of [
+      "http://example.test/download/a",
+      "https://user@example.test/download/a",
+      "https://example.test/downloaded/a",
+      "https://example.test/download/a#fragment",
+      "https://other.test/download/a",
+    ]) expect(() => validateUrl(value, policy), value).toThrow();
+  });
+
+  it("parses only the bounded Keycloak login form and hidden inputs", () => {
+    expect(parseKeycloakLoginForm(`
+      <form action="/realms/dgterritorio/login-actions/authenticate?a=1&amp;b=2" id="kc-form-login">
+        <input value="abc" name="session_code" type="hidden">
+        <input name="username" type="text">
+      </form>
+    `)).toEqual({
+      action: "/realms/dgterritorio/login-actions/authenticate?a=1&b=2",
+      hidden: { session_code: "abc" },
+    });
+    expect(parseKeycloakLoginForm("<form id='other'></form>")).toBeUndefined();
+  });
+
+  it("splits large query envelopes while retaining exact outer edges", () => {
+    const source = [-9.5, 37.5, -7.5, 39.5] as const;
+    const chunks = splitBbox(source);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(Math.min(...chunks.map((box) => box[0]))).toBe(source[0]);
+    expect(Math.min(...chunks.map((box) => box[1]))).toBe(source[1]);
+    expect(Math.max(...chunks.map((box) => box[2]))).toBe(source[2]);
+    expect(Math.max(...chunks.map((box) => box[3]))).toBe(source[3]);
+  });
+});
+
+describe("validator-bound Range resume", () => {
+  it("prefers a strong ETag and rejects weak validators", () => {
+    expect(responseValidator({ etag: '"strong"', "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT" }))
+      .toEqual({ kind: "ETAG", value: '"strong"' });
+    expect(responseValidator({ etag: 'W/"weak"', "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT" }))
+      .toEqual({ kind: "LAST_MODIFIED", value: "Wed, 21 Oct 2015 07:28:00 GMT" });
+  });
+
+  it("accepts only a complete exact 206 suffix with the frozen validator", () => {
+    const expected = { totalBytes: 100, validator: { kind: "ETAG" as const, value: '"v1"' } };
+    expect(validateRangeResponse(206, {
+      etag: '"v1"', "content-length": "60", "content-range": "bytes 40-99/100",
+    }, 40, expected)).toMatchObject({ totalBytes: 100, responseBytes: 60 });
+    expect(() => validateRangeResponse(200, {
+      etag: '"v1"', "content-length": "100",
+    }, 40, expected)).toThrow(/range/u);
+    expect(() => validateRangeResponse(206, {
+      etag: '"v2"', "content-length": "60", "content-range": "bytes 40-99/100",
+    }, 40, expected)).toThrow(/validator/u);
+    expect(() => validateRangeResponse(206, {
+      etag: '"v1"', "content-length": "59", "content-range": "bytes 40-99/100",
+    }, 40, expected)).toThrow(/range/u);
+  });
+
+  it("publishes originals under read-only content-addressed names", async () => {
+    const root = await mkdtemp(join(tmpdir(), "rockdev-dgt-storage-"));
+    try {
+      await prepareStorage(root);
+      const jobId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d01";
+      const directory = join(root, "staging", jobId);
+      await mkdir(directory, { mode: 0o700 });
+      const bytes = Buffer.from("immutable DGT fixture");
+      const sha256 = createHash("sha256").update(bytes).digest("hex");
+      const staging = join(directory, "0.part");
+      await writeFile(staging, bytes, { mode: 0o600, flag: "wx" });
+      const published = await publishContentAddressed(root, staging, sha256, bytes.length);
+      expect((await stat(published.objectPath)).mode & 0o222).toBe(0);
+      await expect(verifyPublishedObject(root, published.objectKey, bytes.length, sha256))
+        .resolves.toBe(true);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});

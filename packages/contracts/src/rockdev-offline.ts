@@ -11,11 +11,20 @@ import {
   RockdevProtectedPhotoMimeTypeSchema,
   RockdevSiteStateSchema,
 } from "./rockdev.js";
-import { RockdevMapCatalogV1Schema, RockdevMapCatalogV2Schema } from "./rockdev-map.js";
+import {
+  RockdevMapCatalogV1Schema,
+  RockdevMapCatalogV2Schema,
+  RockdevMapCatalogV3Schema,
+  RockdevGeoJsonAreaSchema,
+} from "./rockdev-map.js";
+import { RockdevPlaceV2Schema } from "./rockdev-places.js";
 
 export const ROCKDEV_OFFLINE_CONTRACT = "topomare.rockdev.offline.v1" as const;
 export const ROCKDEV_OFFLINE_V2_CONTRACT = "topomare.rockdev.offline.v2" as const;
 export const ROCKDEV_OFFLINE_V3_CONTRACT = "topomare.rockdev.offline.v3" as const;
+export const ROCKDEV_OFFLINE_V4_CONTRACT = "topomare.rockdev.offline.v4" as const;
+export const ROCKDEV_OFFLINE_SYNC_V2_CONTRACT = "topomare.rockdev.offline-sync.v2" as const;
+export const ROCKDEV_MAP_PACK_V2_CONTRACT = "topomare.rockdev.map-pack.v2" as const;
 export const PLATFORM_MERGIN_CREDENTIAL_LEASE_CONTRACT =
   "topomare.platform.mergin-credential-lease.v1" as const;
 export const PLATFORM_MERGIN_CREDENTIAL_LEASE_ENDPOINT =
@@ -211,6 +220,98 @@ export const RockdevOfflineSyncBatchV1Schema = z
   });
 export type RockdevOfflineSyncBatchV1 = z.infer<typeof RockdevOfflineSyncBatchV1Schema>;
 
+const OfflinePlaceRenameTargetSchema = z.discriminatedUnion("referenceKind", [
+  z.object({
+    referenceKind: z.literal("ASSIGNED_PLACE"),
+    placeId: UuidSchema,
+    sourceFeatureId: UuidSchema,
+    expectedAggregateRevision: z.number().int().positive().safe(),
+    expectedName: z.string().trim().min(1).max(240),
+  }).strict(),
+  z.object({
+    referenceKind: z.literal("PENDING_CREATION"),
+    creationOperationId: UuidSchema,
+    expectedName: z.string().trim().min(1).max(240),
+  }).strict(),
+]);
+
+const OfflinePlaceRenameSchema = z.object({
+  kind: z.literal("PLACE_RENAME"),
+  operationId: UuidSchema,
+  target: OfflinePlaceRenameTargetSchema,
+  name: z.string().trim().min(1).max(240),
+  observedAt: IsoDateTimeSchema,
+}).strict().refine(
+  (operation) => operation.target.expectedName !== operation.name,
+  { path: ["name"], message: "offline rename must change the expected name" },
+);
+
+export const RockdevOfflineOperationV2Schema = z.union([
+  RockdevOfflineOperationV1Schema,
+  OfflinePlaceRenameSchema,
+]);
+export type RockdevOfflineOperationV2 = z.infer<typeof RockdevOfflineOperationV2Schema>;
+
+export const RockdevOfflineSyncBatchV2Schema = z.object({
+  schemaVersion: z.literal(2),
+  contract: z.literal(ROCKDEV_OFFLINE_SYNC_V2_CONTRACT),
+  batchId: UuidSchema,
+  deviceId: UuidSchema,
+  sequence: z.number().int().positive().safe(),
+  projectId: NonEmptyIdentifierSchema,
+  baseProjectVersion: z.number().int().nonnegative().safe(),
+  createdAt: IsoDateTimeSchema,
+  submissionState: z.literal("NEVER_ATTEMPTED"),
+  operations: z.array(RockdevOfflineOperationV2Schema).min(1).max(1_000),
+  objects: z.array(RockdevOfflineObjectManifestV1Schema).max(1_000),
+}).strict().superRefine((batch, context) => {
+  const operationIds = new Set<string>();
+  const objectIds = new Set(batch.objects.map((object) => object.objectId));
+  if (objectIds.size !== batch.objects.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["objects"], message: "offline object IDs must be unique" });
+  }
+  for (const [index, operation] of batch.operations.entries()) {
+    if (operationIds.has(operation.operationId)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["operations", index, "operationId"], message: "offline operation IDs must be unique" });
+    }
+    if (operation.kind === "PLACE_RENAME" && operation.target.referenceKind === "PENDING_CREATION") {
+      if (!operationIds.has(operation.target.creationOperationId)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["operations", index, "target", "creationOperationId"],
+          message: "pending-place renames must follow their creation in the ordered batch",
+        });
+      }
+    }
+    operationIds.add(operation.operationId);
+    const objectId = operation.kind === "PHOTO_SUBMISSION" ? operation.objectId
+      : operation.kind === "TOPO_CONTRIBUTION" ? operation.recordingObjectId
+        : undefined;
+    if (objectId && !objectIds.has(objectId)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["operations", index], message: "offline operation references an object outside the batch manifest" });
+    }
+  }
+});
+export type RockdevOfflineSyncBatchV2 = z.infer<typeof RockdevOfflineSyncBatchV2Schema>;
+
+export const RockdevOfflineBatchCancellationRequestSchema = z.object({
+  mutationId: UuidSchema,
+  creationOperationId: UuidSchema,
+}).strict();
+export type RockdevOfflineBatchCancellationRequest = z.infer<
+  typeof RockdevOfflineBatchCancellationRequestSchema
+>;
+
+export const RockdevOfflineBatchCancellationResponseSchema = z.object({
+  batchId: UuidSchema,
+  cancelledOperationIds: z.array(UuidSchema).min(1).max(1_001),
+  cancelledAt: IsoDateTimeSchema,
+  replayed: z.boolean(),
+}).strict();
+export type RockdevOfflineBatchCancellationResponse = z.infer<
+  typeof RockdevOfflineBatchCancellationResponseSchema
+>;
+
 export const RockdevOfflineSyncReceiptV1Schema = z
   .object({
     batchId: UuidSchema,
@@ -238,6 +339,40 @@ export const RockdevFieldAssignmentV1Schema = z
   })
   .strict();
 export type RockdevFieldAssignmentV1 = z.infer<typeof RockdevFieldAssignmentV1Schema>;
+
+export const RockdevPlaceFieldAssignmentV2Schema = z.object({
+  assignmentId: UuidSchema,
+  placeId: UuidSchema,
+  placeKind: z.enum(["REGION", "AREA", "SECTOR", "BOULDER"]),
+  projectId: NonEmptyIdentifierSchema,
+  sourceFeatureId: UuidSchema,
+  assignedAt: IsoDateTimeSchema,
+  expiresAt: IsoDateTimeSchema.optional(),
+}).strict();
+export type RockdevPlaceFieldAssignmentV2 = z.infer<
+  typeof RockdevPlaceFieldAssignmentV2Schema
+>;
+
+export const RockdevPlaceFieldAssignmentCreateRequestSchema = z.object({
+  assignmentId: UuidSchema,
+  placeId: UuidSchema,
+  actorUserId: UuidSchema,
+  expiresAt: IsoDateTimeSchema.optional(),
+}).strict();
+export type RockdevPlaceFieldAssignmentCreateRequest = z.infer<
+  typeof RockdevPlaceFieldAssignmentCreateRequestSchema
+>;
+
+export const RockdevPlaceFieldAssignmentMutationResponseSchema = z.object({
+  assignment: RockdevPlaceFieldAssignmentV2Schema.extend({
+    actorUserId: UuidSchema,
+    revokedAt: IsoDateTimeSchema.optional(),
+  }).strict(),
+  replayed: z.boolean(),
+}).strict();
+export type RockdevPlaceFieldAssignmentMutationResponse = z.infer<
+  typeof RockdevPlaceFieldAssignmentMutationResponseSchema
+>;
 
 export const RockdevFieldAssignmentCreateRequestSchema = z
   .object({
@@ -398,6 +533,99 @@ export const RockdevPortableMapPackSchema = z.object({
 );
 export type RockdevPortableMapPack = z.infer<typeof RockdevPortableMapPackSchema>;
 
+const PmtilesHeaderBindingSchema = z.object({
+  specVersion: z.number().int().min(3).max(3),
+  rootOffset: z.number().int().nonnegative().safe(),
+  rootLength: z.number().int().positive().safe(),
+  tileDataOffset: z.number().int().nonnegative().safe(),
+  tileDataLength: z.number().int().nonnegative().safe(),
+  minimumZoom: z.number().int().min(0).max(19),
+  maximumZoom: z.number().int().min(0).max(19),
+}).strict();
+
+const MapPackV2SourceBindingSchema = z.object({
+  sourceId: NonEmptyIdentifierSchema,
+  sourceVersion: NonEmptyIdentifierSchema,
+  role: z.enum(["IMAGERY_BASEMAP", "GEOLOGY_OVERLAY"]),
+  path: z.enum(["maps/imagery.pmtiles", "maps/geology.pmtiles"]),
+  sha256: Sha256Schema,
+  byteSize: z.number().int().positive().max(8_589_934_592),
+  header: PmtilesHeaderBindingSchema,
+  attribution: z.object({ text: z.string().trim().min(1).max(240), url: z.string().url() }).strict(),
+  useRestrictions: z.array(z.literal("NON_COMMERCIAL")).max(1),
+}).strict();
+
+export const RockdevMapPackManifestV2BundleSchema = z.object({
+  schemaVersion: z.literal(2),
+  contract: z.literal(ROCKDEV_MAP_PACK_V2_CONTRACT),
+  catalogVersion: NonEmptyIdentifierSchema,
+  bounds: z.object({
+    west: z.number().min(-180).max(180),
+    south: z.number().min(-90).max(90),
+    east: z.number().min(-180).max(180),
+    north: z.number().min(-90).max(90),
+  }).strict().refine((bounds) => bounds.west < bounds.east && bounds.south < bounds.north),
+  entries: z.tuple([
+    z.literal("manifest.json"),
+    z.literal("maps/imagery.pmtiles"),
+    z.literal("maps/geology.pmtiles"),
+  ]),
+  sources: z.tuple([MapPackV2SourceBindingSchema, MapPackV2SourceBindingSchema]),
+  usageClass: z.literal("NON_COMMERCIAL"),
+  createdAt: IsoDateTimeSchema,
+  manifestSha256: Sha256Schema,
+}).strict().superRefine((manifest, context) => {
+  const [imagery, geology] = manifest.sources;
+  if (imagery.role !== "IMAGERY_BASEMAP" || imagery.path !== "maps/imagery.pmtiles") {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["sources", 0], message: "first v2 map-pack source must be imagery" });
+  }
+  if (geology.role !== "GEOLOGY_OVERLAY" || geology.path !== "maps/geology.pmtiles" ||
+      !geology.useRestrictions.includes("NON_COMMERCIAL")) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["sources", 1], message: "second v2 map-pack source must be non-commercial geology" });
+  }
+});
+export type RockdevMapPackManifestV2Bundle = z.infer<
+  typeof RockdevMapPackManifestV2BundleSchema
+>;
+
+export const RockdevPortableMapPackCreateV2RequestSchema = z.object({
+  requestId: UuidSchema,
+  catalogVersion: NonEmptyIdentifierSchema,
+  imagerySourceId: NonEmptyIdentifierSchema,
+  geologySourceId: NonEmptyIdentifierSchema,
+}).strict();
+export type RockdevPortableMapPackCreateV2Request = z.infer<
+  typeof RockdevPortableMapPackCreateV2RequestSchema
+>;
+
+export const RockdevPortableMapPackV2Schema = z.object({
+  packId: UuidSchema,
+  requestId: UuidSchema,
+  state: RockdevPortableMapPackStateSchema,
+  catalogVersion: NonEmptyIdentifierSchema,
+  imagerySourceId: NonEmptyIdentifierSchema,
+  geologySourceId: NonEmptyIdentifierSchema,
+  outerSha256: Sha256Schema.optional(),
+  byteSize: z.number().int().nonnegative().max(17_179_869_184),
+  fileName: z.string().regex(/^rockdev-arrabida-[a-f0-9]{64}\.rockdev-map-pack$/u).optional(),
+  manifest: RockdevMapPackManifestV2BundleSchema.optional(),
+  failureCode: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/u).optional(),
+  requestedAt: IsoDateTimeSchema,
+  completedAt: IsoDateTimeSchema.optional(),
+}).strict().superRefine((pack, context) => {
+  const complete = pack.outerSha256 !== undefined && pack.fileName !== undefined && pack.manifest !== undefined;
+  if ((pack.state === "READY") !== complete) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "only ready v2 map packs expose their immutable bundle" });
+  }
+  if (pack.outerSha256 && pack.fileName && !pack.fileName.includes(pack.outerSha256)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["fileName"], message: "v2 map-pack filename must bind the outer SHA-256" });
+  }
+  if (pack.state === "FAILED" && !pack.failureCode) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["failureCode"], message: "failed v2 map packs require a sanitized failure code" });
+  }
+});
+export type RockdevPortableMapPackV2 = z.infer<typeof RockdevPortableMapPackV2Schema>;
+
 export const RockdevOfflineWorkspaceManifestV1Schema = z
   .object({
     schemaVersion: z.literal(1),
@@ -470,6 +698,60 @@ export const RockdevOfflineWorkspaceManifestV3Schema = z.object({
 }).strict();
 export type RockdevOfflineWorkspaceManifestV3 = z.infer<
   typeof RockdevOfflineWorkspaceManifestV3Schema
+>;
+
+export const RockdevOfflineWorkspaceManifestV4Schema = z.object({
+  schemaVersion: z.literal(4),
+  contract: z.literal(ROCKDEV_OFFLINE_V4_CONTRACT),
+  generatedAt: IsoDateTimeSchema,
+  projectId: NonEmptyIdentifierSchema,
+  projectVersion: z.number().int().nonnegative().safe(),
+  assignments: z.array(RockdevFieldAssignmentV1Schema).max(10_000),
+  placeAssignments: z.array(RockdevPlaceFieldAssignmentV2Schema).max(10_000),
+  mapCatalog: RockdevMapCatalogV3Schema,
+  placeHierarchy: z.object({
+    rootPlaceIds: z.array(UuidSchema).max(1_000),
+    places: z.array(RockdevPlaceV2Schema).max(50_000),
+    coverage: RockdevGeoJsonAreaSchema,
+    generatedAt: IsoDateTimeSchema,
+  }).strict(),
+  limits: z.object({
+    maximumPortablePackBytes: z.literal(17_179_869_184),
+    maximumPortablePackEntries: z.literal(3),
+    maximumRegionalCacheTiles: z.literal(20_000),
+    maximumPackZoom: z.literal(19),
+    portablePackRetentionDays: z.literal(7),
+    routingGraphMaximumBytes: z.literal(67_108_864),
+    mobileDataAllowedByDefault: z.literal(false),
+  }).strict(),
+}).strict().superRefine((workspace, context) => {
+  const placeById = new Map(
+    workspace.placeHierarchy.places.map((place) => [place.placeId, place] as const),
+  );
+  const ids = new Set(placeById.keys());
+  if (ids.size !== workspace.placeHierarchy.places.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["placeHierarchy", "places"], message: "offline place IDs must be unique" });
+  }
+  for (const [index, rootId] of workspace.placeHierarchy.rootPlaceIds.entries()) {
+    const root = placeById.get(rootId);
+    if (!root || root.kind !== "REGION" || root.parentPlaceId !== null) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["placeHierarchy", "rootPlaceIds", index], message: "offline hierarchy roots must identify Regions" });
+    }
+  }
+  for (const [index, assignment] of workspace.placeAssignments.entries()) {
+    const place = placeById.get(assignment.placeId);
+    if (!place || place.kind !== assignment.placeKind ||
+        place?.source !== "MERGIN") {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["placeAssignments", index, "placeId"],
+        message: "offline place assignments must reference matching Mergin places in the hierarchy",
+      });
+    }
+  }
+});
+export type RockdevOfflineWorkspaceManifestV4 = z.infer<
+  typeof RockdevOfflineWorkspaceManifestV4Schema
 >;
 
 export const RockdevOfflineObjectUploadResponseSchema = z

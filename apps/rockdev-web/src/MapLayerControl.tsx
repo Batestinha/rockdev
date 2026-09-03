@@ -36,9 +36,11 @@ export function MapLayerControl({
     source.role === "IMAGERY_BASEMAP");
   const overlays = catalog.sources.filter((source) =>
     source.role === "LIDAR_SLOPE" || source.role === "LIDAR_CONTOURS" ||
-    source.role === "TRAIL_OVERLAY");
+    source.role === "TRAIL_OVERLAY" || source.role === "GEOLOGY_OVERLAY");
   const trail = overlays.find((source) => source.role === "TRAIL_OVERLAY");
-  const terrainOverlays = overlays.filter((source) => source.role !== "TRAIL_OVERLAY");
+  const geology = overlays.find((source) => source.role === "GEOLOGY_OVERLAY");
+  const terrainOverlays = overlays.filter((source) =>
+    source.role !== "TRAIL_OVERLAY" && source.role !== "GEOLOGY_OVERLAY");
   const dem = catalog.sources.find((source) => source.role === "LIDAR_DEM" &&
     source.kind === "RASTER_DEM_PMTILES" && source.resolutionClass === "BASE");
   const setOverlayEnabled = (sourceId: string, enabled: boolean) => {
@@ -69,6 +71,17 @@ export function MapLayerControl({
               aria-label="Show trails"
               checked={overlaySourceIds.includes(trail.sourceId)}
               onChange={(enabled) => setOverlayEnabled(trail.sourceId, enabled)}
+            />
+          </div>
+        ) : null}
+        {geology ? (
+          <div className="map-tool-toggle">
+            <Typography.Text>Geology · LNEG 38-B</Typography.Text>
+            <Switch
+              size="small"
+              aria-label="Show Geology · LNEG 38-B"
+              checked={overlaySourceIds.includes(geology.sourceId)}
+              onChange={(enabled) => setOverlayEnabled(geology.sourceId, enabled)}
             />
           </div>
         ) : null}

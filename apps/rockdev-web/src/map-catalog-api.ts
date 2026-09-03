@@ -38,7 +38,8 @@ export function residentMapStyleSources(catalog: RockdevMapCatalog): RockdevMapS
   return catalog.sources.filter((source) =>
     source.role === "VECTOR_BASEMAP" || isImageryRole(source.role) ||
     source.role === "LIDAR_DEM" || source.role === "LIDAR_SLOPE" ||
-    source.role === "LIDAR_CONTOURS" || source.role === "TRAIL_OVERLAY");
+    source.role === "LIDAR_CONTOURS" || source.role === "TRAIL_OVERLAY" ||
+    source.role === "GEOLOGY_OVERLAY");
 }
 
 export function imageryAvailabilityNotice(
@@ -100,10 +101,11 @@ export function wmsTileUrl(source: {
 
 export function mapLibreRasterSource(
   source: Extract<RockdevMapSource, {
-    kind: "RASTER_PMTILES" | "COMPOSITE_IMAGERY" | "XYZ_RASTER" | "WMS_RASTER";
+    kind: "RASTER_PMTILES" | "GEOLOGY_RASTER_PMTILES" | "COMPOSITE_IMAGERY" |
+      "XYZ_RASTER" | "WMS_RASTER";
   }>,
 ): Record<string, unknown> {
-  if (source.kind === "RASTER_PMTILES") {
+  if (source.kind === "RASTER_PMTILES" || source.kind === "GEOLOGY_RASTER_PMTILES") {
     return {
       type: "raster",
       url: `pmtiles://${source.archiveUrl}`,

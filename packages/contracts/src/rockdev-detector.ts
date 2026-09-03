@@ -56,6 +56,18 @@ export type RockdevDetectorCandidateKind = z.infer<
   typeof RockdevDetectorCandidateKindSchema
 >;
 
+export const RockdevDetectorMapKindSchema = z.union([
+  RockdevDetectorKindSchema,
+  z.literal("CLIFF_TOE_APRON"),
+]);
+export const RockdevDetectorMapCandidateKindSchema = z.union([
+  RockdevDetectorCandidateKindSchema,
+  z.literal("CLIFF_TOE"),
+]);
+export type RockdevDetectorMapCandidateKind = z.infer<
+  typeof RockdevDetectorMapCandidateKindSchema
+>;
+
 const FileNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/u);
 const JsonFileNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.json$/u);
 const CogFileNameSchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.cog\.tif$/u);
@@ -562,6 +574,7 @@ export const RockdevDetectorGpsObservationSchema = z.object({
 const DetectorReviewV2BaseSchema = z.object({
   schemaVersion: z.literal(2),
   candidateId: UuidSchema,
+  visibleExperimentId: UuidSchema.optional(),
 }).strict();
 export const RockdevDetectorCandidateReviewV2RequestSchema = z.discriminatedUnion("label", [
   DetectorReviewV2BaseSchema.extend({ label: z.literal("UNSURE") }).strict(),
@@ -589,6 +602,8 @@ export const RockdevDetectorCandidateReviewV2ResponseSchema = z.object({
   label: z.enum(["POSITIVE", "NEGATIVE", "UNSURE"]),
   resolved: z.boolean(),
   siteId: UuidSchema.optional(),
+  placeId: UuidSchema.optional(),
+  boulderId: UuidSchema.optional(),
   reviewedAt: IsoDateTimeSchema,
   replayed: z.boolean(),
 }).strict();
@@ -611,17 +626,60 @@ export type RockdevDetectorCandidateStatus = z.infer<
 export const RockdevDetectorCandidateMapItemSchema = z.object({
   candidateId: UuidSchema,
   runId: UuidSchema,
-  detectorKind: RockdevDetectorKindSchema,
+  detectorKind: RockdevDetectorMapKindSchema,
   location: GeoJsonPointSchema,
   footprint: RockdevGeoJsonPolygonSchema,
-  candidateKind: RockdevDetectorCandidateKindSchema,
+  candidateKind: RockdevDetectorMapCandidateKindSchema,
   status: RockdevDetectorCandidateStatusSchema,
   heuristicScore: z.number().min(0).max(1),
   modelScore: z.number().min(0).max(1).optional(),
   ensembleScore: z.number().min(0).max(1),
-  reasonCodes: z.array(z.string()).min(1).max(32),
+  reasonCodes: z.array(z.string()).max(32),
   featureComplete: z.boolean(),
   generatedAt: IsoDateTimeSchema,
+  profileId: UuidSchema.optional(),
+  profileDigest: Sha256Schema.optional(),
+  componentScores: z.record(z.string(), z.number().min(0).max(1)).optional(),
+  sourceCliff: z.object({
+    componentId: NonEmptyIdentifierSchema,
+    areaSquareMetres: z.number().positive(),
+    maximumSlopeDegrees: z.number().min(0).max(90),
+    maximumAbsoluteCurvaturePerMetre: z.number().nonnegative(),
+    seedLocation: GeoJsonPointSchema,
+    cellsSha256: Sha256Schema,
+  }).strict().optional(),
+  descent: z.object({
+    lengthMetres: z.number().nonnegative().max(500),
+    verticalDropMetres: z.number().nonnegative().max(10_000),
+    stepCount: z.number().int().positive().max(10_000),
+    traceSha256: Sha256Schema,
+  }).strict().optional(),
+  landing: z.object({
+    firstQualifyingStep: z.number().int().positive().max(10_000),
+    meanSlopeDegrees: z.number().min(0).max(90),
+    roughnessMetres: z.number().nonnegative(),
+    localReliefMetres: z.number().nonnegative(),
+    qualifyingFraction: z.number().min(0).max(1),
+    patchCellsSha256: Sha256Schema,
+  }).strict().optional(),
+  nearestWay: z.object({
+    wayId: z.string().regex(/^[1-9][0-9]{0,18}$/u),
+    highwayClass: z.string().regex(/^[a-z_]{1,40}$/u),
+    access: z.enum(["ALLOWED", "DESIGNATED", "PERMISSIVE", "UNKNOWN", "PRIVATE", "PROHIBITED"]),
+    distanceMetres: z.number().nonnegative().max(50_000),
+  }).strict().nullable().optional(),
+  experimentalGeology: z.object({
+    experimentId: UuidSchema,
+    baselineScore: z.number().min(0).max(1),
+    score: z.number().min(0).max(1),
+    lithology: z.string().trim().min(1).max(240).nullable(),
+    geologicalSystem: z.string().trim().min(1).max(120).nullable(),
+    contactDistanceBand: z.enum(["ON", "LT_25M", "LT_100M", "LT_500M", "GE_500M", "MISSING"]),
+    faultDistanceBand: z.enum(["ON", "LT_25M", "LT_100M", "LT_500M", "GE_500M", "MISSING"]),
+    ambiguous: z.boolean(),
+    missing: z.boolean(),
+    label: z.literal("Experimental · 1:1,000,000 · not used for site creation."),
+  }).strict().optional(),
 }).strict();
 export type RockdevDetectorCandidateMapItem = z.infer<
   typeof RockdevDetectorCandidateMapItemSchema

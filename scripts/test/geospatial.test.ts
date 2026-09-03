@@ -51,6 +51,7 @@ import {
   validateGeospatialUpstreams,
 } from "../validate-geospatial-upstreams.js";
 import { GeospatialSourceEvidenceKindSchema } from "../lib/geospatial-source-evidence.js";
+import { normalizePhysicalAccessWay } from "../build-trail-artifacts.js";
 
 const coverage = {
   type: "Polygon" as const,
@@ -324,6 +325,16 @@ describe("Arrábida geospatial build boundary", () => {
       "/output/arrabida-lidar-slope-v2.pmtiles",
       "/output/arrabida-lidar-contours-v2.pmtiles",
     ]);
+    expect(plan.privateArtifacts).toEqual([
+      "/output/arrabida-lidar-analysis-v2.cog.tif",
+      "/output/arrabida-access-ways-v1.geojson",
+    ]);
+    const accessProjection = plan.commands.find((command) =>
+      command.command.endsWith("ogr2ogr") &&
+      command.arguments.includes("/output/arrabida-access-ways-v1.geojson"));
+    expect(accessProjection?.arguments).toEqual(expect.arrayContaining([
+      "-s_srs", "EPSG:4326", "-t_srs", "EPSG:3763",
+    ]));
     const imageryWarp = plan.commands.find((command) => command.command.endsWith("gdalwarp") &&
       command.arguments.at(-1) === "/work/ortofotos-2025-epsg3857.tif");
     expect(imageryWarp?.arguments).toEqual(expect.arrayContaining([
@@ -588,6 +599,16 @@ describe("Arrábida geospatial build boundary", () => {
       layers: "Ortos2025-RGB",
       format: "image/jpeg",
     });
+  });
+
+  it("retains physical road access while excluding motorways and pseudo-highways", () => {
+    expect(normalizePhysicalAccessWay({ "@id": "way/1", highway: "path", access: "private" }))
+      .toMatchObject({ highway: "path", accessClass: "PRIVATE" });
+    expect(normalizePhysicalAccessWay({ "@id": "way/2", highway: "primary" }))
+      .toMatchObject({ highway: "primary", accessClass: "UNKNOWN" });
+    for (const highway of ["motorway", "motorway_link", "construction", "proposed", "platform", "abandoned"]) {
+      expect(normalizePhysicalAccessWay({ "@id": "way/3", highway })).toBeUndefined();
+    }
   });
 
   it("binds the reviewed DGT online source and accepts derived DTM input", async () => {

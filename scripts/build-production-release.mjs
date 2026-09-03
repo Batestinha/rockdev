@@ -31,6 +31,7 @@ const ROCKDEV_TARGETS = Object.freeze([
   ["media-retention-worker", "ROCKDEV_MEDIA_RETENTION_IMAGE", "media-retention-worker", "ghcr.io/batestinha/rockdev-media-retention"],
   ["map-pack-worker", "ROCKDEV_MAP_PACK_WORKER_IMAGE", "map-pack-worker", "ghcr.io/batestinha/rockdev-map-pack-worker"],
   ["terrain-detector-worker", "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE", "terrain-detector-worker", "ghcr.io/batestinha/rockdev-terrain-detector-worker"],
+  ["dgt-acquisition-agent", "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE", "dgt-acquisition-agent", "ghcr.io/batestinha/rockdev-dgt-acquisition-agent"],
   ["operator", "ROCKDEV_OPERATOR_IMAGE", "operator", "ghcr.io/batestinha/rockdev-operator"],
   ["mergin-server", "ROCKDEV_MERGIN_SERVER_IMAGE", "mergin-server", "ghcr.io/batestinha/rockdev-mergin-server"],
   ["mergin-web", "ROCKDEV_MERGIN_WEB_IMAGE", "mergin-web", "ghcr.io/batestinha/rockdev-mergin-web"],
@@ -130,13 +131,25 @@ async function readStablePrivateJson(path) {
   }
 }
 
-const GEOSPATIAL_ARTIFACTS = Object.freeze([
+const LEGACY_GEOSPATIAL_ARTIFACTS = Object.freeze([
   ["portugal-vector", "portugal.pmtiles", "ROCKDEV_MAP_PORTUGAL"],
   ["arrabida-ortofotos-2025", undefined, "ROCKDEV_MAP_IMAGERY"],
   ["arrabida-trails", "arrabida-trails-v1.pmtiles", "ROCKDEV_MAP_TRAILS"],
   ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf", "ROCKDEV_MAP_TRAIL_ROUTING"],
   ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles", "ROCKDEV_MAP_BASE_DEM"],
   ["arrabida-lidar-dem", "arrabida-lidar-dem-v2.pmtiles", "ROCKDEV_MAP_LIDAR_DEM"],
+  ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles", "ROCKDEV_MAP_LIDAR_SLOPE"],
+  ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles", "ROCKDEV_MAP_LIDAR_CONTOURS"],
+]);
+const GEOSPATIAL_ARTIFACTS_V3 = Object.freeze([
+  ["portugal-vector", "portugal.pmtiles", "ROCKDEV_MAP_PORTUGAL"],
+  ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v2.pmtiles", "ROCKDEV_MAP_IMAGERY"],
+  ["arrabida-lneg-cgp50k-38b", "arrabida-lneg-cgp50k-38b-v1.pmtiles", "ROCKDEV_MAP_GEOLOGY"],
+  ["arrabida-trails", "arrabida-trails-v1.pmtiles", "ROCKDEV_MAP_TRAILS"],
+  ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf", "ROCKDEV_MAP_TRAIL_ROUTING"],
+  ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles", "ROCKDEV_MAP_BASE_DEM"],
+  ["arrabida-lidar-dem", "arrabida-lidar-dem-v2.pmtiles", "ROCKDEV_MAP_LIDAR_DEM"],
+  ["arrabida-terrain-render", "arrabida-terrain-render-v1.pmtiles", "ROCKDEV_MAP_TERRAIN_RENDER"],
   ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles", "ROCKDEV_MAP_LIDAR_SLOPE"],
   ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles", "ROCKDEV_MAP_LIDAR_CONTOURS"],
 ]);
@@ -176,6 +189,9 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   }
   const entries = await readdir(inputRoot, { withFileTypes: true });
   const manifest = manifestRead.value;
+  const isV3 = manifest?.schemaVersion === 3 &&
+    manifest.contract === "topomare.rockdev.geospatial-deployment.v3";
+  const geospatialArtifacts = isV3 ? GEOSPATIAL_ARTIFACTS_V3 : LEGACY_GEOSPATIAL_ARTIFACTS;
   const expectedFileNames = Array.isArray(manifest?.artifacts)
     ? manifest.artifacts.map((artifact) => artifact?.fileName).sort()
     : [];
@@ -190,15 +206,18 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   const validManifestVersion = (manifest?.schemaVersion === 1 &&
       manifest.contract === "topomare.rockdev.geospatial-deployment.v1") ||
     (manifest?.schemaVersion === 2 &&
-      manifest.contract === "topomare.rockdev.geospatial-deployment.v2");
+      manifest.contract === "topomare.rockdev.geospatial-deployment.v2") || isV3;
   if (!validManifestVersion ||
       manifest.publicMapOrigin !== "https://rockdev.topomare.de" ||
-      manifest.catalog?.contract !== "topomare.rockdev.map-catalog.v2" ||
+      manifest.catalog?.contract !== (isV3
+        ? "topomare.rockdev.map-catalog.v3"
+        : "topomare.rockdev.map-catalog.v2") ||
       typeof manifest.catalog.catalogVersion !== "string" ||
       manifest.catalog.catalogVersion.length < 1 ||
-      !Array.isArray(manifest.catalog.sources) || manifest.catalog.sources.length !== 7 ||
+      !Array.isArray(manifest.catalog.sources) ||
+      manifest.catalog.sources.length !== (isV3 ? 9 : 7) ||
       !Array.isArray(manifest.artifacts) ||
-      manifest.artifacts.length !== GEOSPATIAL_ARTIFACTS.length) {
+      manifest.artifacts.length !== geospatialArtifacts.length) {
     fail("geospatial deployment manifest is not the production acquisition contract");
   }
   const sources = new Map(manifest.catalog.sources.map((source) => [source?.sourceId, source]));
@@ -222,10 +241,24 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   if (manifest.schemaVersion === 2 && !isValidImageryOverviewTransition(manifest)) {
     fail("geospatial deployment transition is not bound to the reviewed imagery derivation");
   }
+  if (isV3 && (manifest.environment !== "PRODUCTION" || manifest.usageClass !== "NON_COMMERCIAL" ||
+      sources.get("arrabida-lneg-cgp50k-38b")?.kind !== "GEOLOGY_RASTER_PMTILES" ||
+      !sources.get("arrabida-lneg-cgp50k-38b")?.rights?.useRestrictions?.includes("NON_COMMERCIAL") ||
+      sources.get("arrabida-terrain-render")?.resolutionClass !== "RENDER" ||
+      sources.get("arrabida-terrain-render")?.terrainPurpose !== "VISUALIZATION" ||
+      sources.get("arrabida-terrain-render")?.derivation?.algorithm !==
+        "GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1" ||
+      !Array.isArray(manifest.derivationReceipts) ||
+      !["IMAGERY_OVERVIEW", "GEOLOGY_RASTER", "TERRAIN_RENDER"].every((kind) =>
+        manifest.derivationReceipts.some((receipt) => receipt?.kind === kind)) ||
+      !manifest.changedCatalogIds?.includes("arrabida-lneg-cgp50k-38b") ||
+      !manifest.changedArtifactIds?.includes("arrabida-terrain-render"))) {
+    fail("v3 geospatial deployment lacks its non-commercial geology or visualization derivations");
+  }
   const buildArgs = [["ROCKDEV_MAP_CATALOG_VERSION", manifest.catalog.catalogVersion]];
   const artifacts = [];
-  for (let index = 0; index < GEOSPATIAL_ARTIFACTS.length; index += 1) {
-    const [sourceId, expectedFileName, buildPrefix] = GEOSPATIAL_ARTIFACTS[index];
+  for (let index = 0; index < geospatialArtifacts.length; index += 1) {
+    const [sourceId, expectedFileName, buildPrefix] = geospatialArtifacts[index];
     const artifact = manifest.artifacts[index];
     const fileName = artifact?.fileName;
     const source = sourceId === "arrabida-trail-routing"
@@ -250,6 +283,7 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   }
   return {
     inventory: {
+      schemaVersion: manifest.schemaVersion,
       manifestSha256: manifestRead.sha256,
       manifestSizeBytes: manifestRead.sizeBytes,
       catalogVersion: manifest.catalog.catalogVersion,
@@ -260,6 +294,16 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
         minimumZoom: imagery.minimumZoom,
         fileName: imageryArtifact.fileName,
       },
+      ...(isV3 ? {
+        geology: {
+          sourceId: "arrabida-lneg-cgp50k-38b",
+          fileName: "arrabida-lneg-cgp50k-38b-v1.pmtiles",
+        },
+        terrainRender: {
+          sourceId: "arrabida-terrain-render",
+          fileName: "arrabida-terrain-render-v1.pmtiles",
+        },
+      } : {}),
     },
     buildArgs,
   };
@@ -480,7 +524,9 @@ async function main() {
       role,
       runtimeImageKey: key,
       repository,
-      target,
+      target: role === "map-acquisition" && geospatial.inventory.schemaVersion === 3
+        ? "map-acquisition-v3"
+        : target,
       dockerfile: "ops/images/Dockerfile",
       outputPath,
       buildArgs: usesGeospatialContext ? [...buildArgs, ...geospatial.buildArgs] : buildArgs,
@@ -524,9 +570,17 @@ async function main() {
     mode: 0o600,
     flag: "wx",
   });
-  const runtimeImageEnvironment = artifacts
+  const dgtAgentImage = artifacts.find((artifact) => artifact.role === "dgt-acquisition-agent");
+  if (!dgtAgentImage) fail("DGT acquisition agent image is absent from the release inventory");
+  const terrainDetectorImage = artifacts.find((artifact) => artifact.role === "terrain-detector-worker");
+  if (!terrainDetectorImage) fail("terrain detector image is absent from the release inventory");
+  const runtimeImageEnvironment = [
+    ...artifacts
     .map((artifact) => `${artifact.runtimeImageKey}=${artifact.reference}`)
-    .sort()
+    .sort(),
+    `ROCKDEV_DGT_AGENT_IMAGE_DIGEST=${dgtAgentImage.imageDigest}`,
+    `ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST=${terrainDetectorImage.imageDigest}`,
+  ]
     .join("\n");
   await writeFile(join(outputPath, "runtime-images.env"), `${runtimeImageEnvironment}\n`, {
     mode: 0o600,
@@ -542,6 +596,15 @@ async function main() {
     `ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID=${geospatial.inventory.imagery.sourceId}`,
     `ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION=${geospatial.inventory.imagery.sourceVersion}`,
     `ROCKDEV_MAP_PACK_MINIMUM_ZOOM=${String(geospatial.inventory.imagery.minimumZoom)}`,
+    ...(geospatial.inventory.geology ? [
+      `ROCKDEV_MAP_GEOLOGY_FILE_NAME=${geospatial.inventory.geology.fileName}`,
+      `ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE=/map-data/${geospatial.inventory.geology.fileName}`,
+      `ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME=${geospatial.inventory.terrainRender.fileName}`,
+    ] : []),
+    "ROCKDEV_DGT_ACQUISITION_ENABLED=false",
+    "ROCKDEV_SPATIAL_EPOCH_ENABLED=false",
+    "ROCKDEV_DETECTOR_GENERATION_ENABLED=false",
+    "ROCKDEV_LNEG_EXPERIMENT_ENABLED=false",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);

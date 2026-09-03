@@ -21,7 +21,7 @@ const productionDirectory = fileURLToPath(new URL(".", import.meta.url));
 const composePath = resolve(productionDirectory, "compose.yaml");
 const steadyServices = [
   "database", "api", "web", "map-acquisition", "map-pack-worker",
-  "terrain-detector-worker", "media-gateway", "media-retention-worker",
+  "dgt-acquisition-agent", "terrain-detector-worker", "media-gateway", "media-retention-worker",
   "mergin-database", "mergin-redis", "mergin-server", "mergin-web", "mergin-celery-worker",
   "mergin-celery-beat", "mergin-intake-worker", "mergin-attachment-worker",
   "mergin-offline-publisher",
@@ -32,6 +32,7 @@ const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
   "media-data-init", "map-data-init", "map-pack-data-init", "detector-data-init", "drawpile-data-init",
+  "dgt-acquisition-data-init",
   "detector-source-seed", "detector-rollout-readiness",
   "bootstrap-roles", "migrate", "provision-mergin",
   "map-acquisition-bootstrap", "release-readiness",
@@ -41,6 +42,7 @@ const privilegedInitializer = "mergin-data-init";
 const imageKeys = [
   "ROCKDEV_POSTGRES_IMAGE", "ROCKDEV_API_IMAGE", "ROCKDEV_WEB_IMAGE",
   "ROCKDEV_MAP_ACQUISITION_IMAGE", "ROCKDEV_MAP_PACK_WORKER_IMAGE",
+  "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE",
   "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE",
   "ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE",
   "ROCKDEV_RECORDING_PROVIDER_IMAGE",
@@ -71,7 +73,8 @@ const distinctSecretGroups = [
     "media_service_token", "media_retention_token", "media_mergin_import_token",
     "media_mergin_promotion_token", "media_drawpile_export_token", "media_drawpile_read_token",
     "rockdb_source_token", "media_capability_hmac", "drawpile_command_token",
-    "recording_provider_token", "recording_capability_hmac", "detector_import_token"],
+    "recording_provider_token", "recording_capability_hmac", "detector_import_token",
+    "dgt_agent_platform_client_secret", "dgt_agent_machine_delegation"],
   ["api_database_password", "operator_database_password", "retention_database_password",
     "map_pack_database_password",
     "mergin_database_password", "attachment_database_password", "drawpile_database_password",
@@ -175,6 +178,40 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   invariant(legacyImagery || overviewImagery, "map_imagery_release_binding_invalid");
   invariant(requireEnvironment(environment, "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID") ===
     "arrabida-ortofotos-2025", "map_pack_source_id_invalid");
+  const geologyFileName = environment.get("ROCKDEV_MAP_GEOLOGY_FILE_NAME");
+  const terrainRenderFileName = environment.get("ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME");
+  const mapPackGeologyArchive = environment.get("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE");
+  const hasV3MapBindings = geologyFileName !== undefined || terrainRenderFileName !== undefined ||
+    mapPackGeologyArchive !== undefined;
+  invariant(!hasV3MapBindings || (
+    geologyFileName === "arrabida-lneg-cgp50k-38b-v1.pmtiles" &&
+    terrainRenderFileName === "arrabida-terrain-render-v1.pmtiles" &&
+    mapPackGeologyArchive === "/map-data/arrabida-lneg-cgp50k-38b-v1.pmtiles"
+  ), "map_v3_release_binding_invalid");
+  for (const key of ["ROCKDEV_DGT_ACQUISITION_ENABLED", "ROCKDEV_SPATIAL_EPOCH_ENABLED",
+    "ROCKDEV_DETECTOR_GENERATION_ENABLED",
+    "ROCKDEV_LNEG_EXPERIMENT_ENABLED"]) {
+    invariant(["true", "false"].includes(requireEnvironment(environment, key)),
+      `feature_flag_invalid:${key}`);
+  }
+  invariant(requireEnvironment(environment, "ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID") ===
+    "topomare-rockdev-dgt-agent", "dgt_agent_platform_client_invalid");
+  invariant(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
+    .test(requireEnvironment(environment, "ROCKDEV_DGT_AGENT_WORKER_INSTANCE_ID")),
+  "dgt_agent_worker_instance_invalid");
+  const dgtAgentImageDigest = requireEnvironment(environment, "ROCKDEV_DGT_AGENT_IMAGE_DIGEST");
+  invariant(dgtAgentImageDigest === requireEnvironment(
+    environment,
+    "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE",
+  ).split("@")[1], "dgt_agent_image_digest_mismatch");
+  const detectorImageDigest = requireEnvironment(
+    environment,
+    "ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST",
+  );
+  invariant(detectorImageDigest === requireEnvironment(
+    environment,
+    "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE",
+  ).split("@")[1], "terrain_detector_image_digest_mismatch");
   invariant(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
     .test(requireEnvironment(environment, "ROCKDEV_DETECTOR_SUBJECT_UUID")),
   "detector_subject_invalid");
@@ -193,6 +230,12 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "ROCKDEV_DRAWPILE_EXPORT_PROTOCOL_SHA256"]) {
     invariant(allowExample || /^[a-f0-9]{64}$/u.test(requireEnvironment(environment, key)),
       `digest_invalid:${key}`);
+  }
+  for (const [key, value] of [
+    ["ROCKDEV_DGT_AGENT_IMAGE_DIGEST", dgtAgentImageDigest],
+    ["ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST", detectorImageDigest],
+  ]) {
+    invariant(allowExample || /^sha256:[a-f0-9]{64}$/u.test(value), `digest_invalid:${key}`);
   }
   for (const key of ["ROCKDEV_DRAWPILE_AGENT_MAXIMUM_CONCURRENT_COMMANDS",
     "ROCKDEV_MEDIA_GATEWAY_MAX_CONCURRENT_FINALIZATIONS",
@@ -324,6 +367,17 @@ export function validateRenderedCompose(
       secret.target === "detector-import-token"),
     "geospatial_api_configuration_invalid",
   );
+  invariant(
+    api.environment?.ROCKDEV_DGT_ACQUISITION_ENABLED ===
+      requireEnvironment(environment, "ROCKDEV_DGT_ACQUISITION_ENABLED") &&
+    api.environment?.ROCKDEV_SPATIAL_EPOCH_ENABLED ===
+      requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") &&
+    api.environment?.ROCKDEV_DETECTOR_GENERATION_ENABLED ===
+      requireEnvironment(environment, "ROCKDEV_DETECTOR_GENERATION_ENABLED") &&
+    api.environment?.ROCKDEV_LNEG_EXPERIMENT_ENABLED ===
+      requireEnvironment(environment, "ROCKDEV_LNEG_EXPERIMENT_ENABLED"),
+    "rockdev_feature_flag_configuration_invalid",
+  );
   const mapInit = model.services["map-data-init"];
   invariant(
     mapInit.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
@@ -351,6 +405,8 @@ export function validateRenderedCompose(
       requireEnvironment(environment, "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION") &&
     String(mapPackWorker.environment?.ROCKDEV_MAP_PACK_MINIMUM_ZOOM) ===
       requireEnvironment(environment, "ROCKDEV_MAP_PACK_MINIMUM_ZOOM") &&
+    (mapPackWorker.environment?.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE ?? "") ===
+      (environment.get("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE") ?? "") &&
     (mapPackWorker.volumes ?? []).some((mount) => mount.source === "map-data" &&
       mount.target === "/map-data" && mount.read_only === true) &&
     (mapPackWorker.volumes ?? []).some((mount) => mount.source === "map-pack-data" &&
@@ -371,6 +427,15 @@ export function validateRenderedCompose(
       "/opt/geospatial/bin/python" &&
     detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT ===
       "/workspace/scripts/generate-terrain-candidates.py" &&
+    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_CLIFF_GENERATOR_SCRIPT ===
+      "/workspace/scripts/generate-cliff-toe-candidates.py" &&
+    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_MANUAL_EXTRACTOR_SCRIPT ===
+      "/workspace/scripts/extract-manual-boulder-features.py" &&
+    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST ===
+      requireEnvironment(environment, "ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST") &&
+    (allowExample || /^sha256:[a-f0-9]{64}$/u.test(
+      detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST ?? "",
+    )) &&
     detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_IMPORT_TOKEN_FILE ===
       "/run/secrets/detector-import-token" &&
     detectorWorker.healthcheck?.start_period === "10m0s" &&
@@ -415,12 +480,65 @@ export function validateRenderedCompose(
       secret.source === "detector_import_token" && secret.target === "detector-import-token"),
     "terrain_detector_rollout_readiness_boundary_invalid",
   );
+  const dgtAgent = model.services["dgt-acquisition-agent"];
+  invariant(
+    dgtAgent.image === requireEnvironment(environment, "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE") &&
+    JSON.stringify(serviceNetworks(dgtAgent).sort()) === JSON.stringify(["backend", "egress"]) &&
+    dgtAgent.environment?.ROCKDEV_DGT_AGENT_ENABLED ===
+      requireEnvironment(environment, "ROCKDEV_DGT_ACQUISITION_ENABLED") &&
+    dgtAgent.environment?.ROCKDEV_DGT_AGENT_API_ORIGIN === "http://api:3300" &&
+    dgtAgent.environment?.ROCKDEV_DGT_AGENT_PLATFORM_ORIGIN ===
+      requireEnvironment(environment, "ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN") &&
+    dgtAgent.environment?.ROCKDEV_DGT_AGENT_PLATFORM_OIDC_ISSUER ===
+      requireEnvironment(environment, "ROCKDEV_PLATFORM_OIDC_ISSUER") &&
+    dgtAgent.environment?.ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID ===
+      requireEnvironment(environment, "ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID") &&
+    dgtAgent.environment?.ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_SECRET_FILE ===
+      "/run/secrets/platform-client-secret" &&
+    dgtAgent.environment?.ROCKDEV_DGT_AGENT_MACHINE_DELEGATION_FILE ===
+      "/run/secrets/machine-delegation" &&
+    dgtAgent.environment?.ROCKDEV_DGT_AGENT_STORAGE_ROOT ===
+      "/var/lib/rockdev-dgt-acquisition" &&
+    dgtAgent.environment?.ROCKDEV_DGT_AGENT_GDALINFO === "/opt/geospatial/bin/gdalinfo" &&
+    dgtAgent.environment?.ROCKDEV_DGT_AGENT_IMAGE_DIGEST ===
+      requireEnvironment(environment, "ROCKDEV_DGT_AGENT_IMAGE_DIGEST") &&
+    dgtAgent.environment?.ROCKDEV_DGT_AGENT_WORKER_INSTANCE_ID ===
+      requireEnvironment(environment, "ROCKDEV_DGT_AGENT_WORKER_INSTANCE_ID") &&
+    !Object.keys(dgtAgent.environment ?? {}).some((key) => key.includes("DATABASE")) &&
+    (dgtAgent.secrets ?? []).length === 2 &&
+    (dgtAgent.secrets ?? []).some((secret) =>
+      secret.source === "dgt_agent_platform_client_secret" &&
+      secret.target === "platform-client-secret") &&
+    (dgtAgent.secrets ?? []).some((secret) =>
+      secret.source === "dgt_agent_machine_delegation" && secret.target === "machine-delegation") &&
+    (dgtAgent.volumes ?? []).length === 1 &&
+    dgtAgent.volumes[0]?.source === "dgt-acquisition-data" &&
+    dgtAgent.volumes[0]?.target === "/var/lib/rockdev-dgt-acquisition" &&
+    dgtAgent.volumes[0]?.read_only !== true,
+    "dgt_acquisition_agent_boundary_invalid",
+  );
+  const dgtInitializer = model.services["dgt-acquisition-data-init"];
+  invariant(
+    dgtInitializer.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
+    dgtInitializer.network_mode === "none" && dgtInitializer.user === "0:0" &&
+    JSON.stringify(dgtInitializer.cap_drop) === JSON.stringify(["ALL"]) &&
+    JSON.stringify(dgtInitializer.cap_add) === JSON.stringify(["CHOWN", "FOWNER"]) &&
+    (dgtInitializer.volumes ?? []).length === 1 &&
+    dgtInitializer.volumes[0]?.source === "dgt-acquisition-data" &&
+    dgtInitializer.volumes[0]?.target === "/var/lib/rockdev-dgt-acquisition" &&
+    dgtInitializer.volumes[0]?.read_only !== true,
+    "dgt_acquisition_initializer_boundary_invalid",
+  );
   const mapAcquisition = model.services["map-acquisition"];
   const mapAcquisitionBootstrap = model.services["map-acquisition-bootstrap"];
   invariant(
     mapAcquisition.image === requireEnvironment(environment, "ROCKDEV_MAP_ACQUISITION_IMAGE") &&
     mapAcquisition.environment?.ROCKDEV_MAP_IMAGERY_FILE_NAME ===
       requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME") &&
+    (mapAcquisition.environment?.ROCKDEV_MAP_GEOLOGY_FILE_NAME ?? "") ===
+      (environment.get("ROCKDEV_MAP_GEOLOGY_FILE_NAME") ?? "") &&
+    (mapAcquisition.environment?.ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME ?? "") ===
+      (environment.get("ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME") ?? "") &&
     JSON.stringify(serviceNetworks(mapAcquisition)) === JSON.stringify(["map-acquisition"]) &&
     (mapAcquisition.volumes ?? []).length === 0 &&
     model.networks?.["map-acquisition"]?.internal === true &&
@@ -433,6 +551,10 @@ export function validateRenderedCompose(
       requireEnvironment(environment, "ROCKDEV_MAP_ACQUISITION_IMAGE") &&
     mapAcquisitionBootstrap.environment?.ROCKDEV_MAP_IMAGERY_FILE_NAME ===
       requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME") &&
+    (mapAcquisitionBootstrap.environment?.ROCKDEV_MAP_GEOLOGY_FILE_NAME ?? "") ===
+      (environment.get("ROCKDEV_MAP_GEOLOGY_FILE_NAME") ?? "") &&
+    (mapAcquisitionBootstrap.environment?.ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME ?? "") ===
+      (environment.get("ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME") ?? "") &&
     mapAcquisitionBootstrap.profiles?.includes("operator") &&
     JSON.stringify(serviceNetworks(mapAcquisitionBootstrap)) === JSON.stringify(["ingress"]) &&
     (mapAcquisitionBootstrap.volumes ?? []).length === 0 &&
@@ -461,14 +583,15 @@ export function validateRenderedCompose(
   invariant(Object.keys(model.networks ?? {}).length === 14, "network_count_invalid");
   for (const volume of ["database-data", "media-data", "mergin-database-data", "mergin-redis-data",
     "mergin-projects", "drawpile-data", "drawpile-agent-data", "drawpile-export-artifacts",
-    "map-data", "map-pack-data", "detector-data"]) {
+    "map-data", "map-pack-data", "detector-data", "dgt-acquisition-data"]) {
     invariant(model.volumes?.[volume] !== undefined, `durable_volume_missing:${volume}`);
   }
-  invariant(Object.keys(model.volumes ?? {}).length === 11, "volume_count_invalid");
+  invariant(Object.keys(model.volumes ?? {}).length === 12, "volume_count_invalid");
   for (const [volume, expectedName] of [
     ["map-data", "topomare-rockdev-map-data"],
     ["map-pack-data", "topomare-rockdev-map-pack-data"],
     ["detector-data", "topomare-rockdev-detector-data"],
+    ["dgt-acquisition-data", "topomare-rockdev-dgt-acquisition-data"],
   ]) {
     invariant(model.volumes?.[volume]?.external === true &&
       model.volumes?.[volume]?.name === expectedName,
@@ -534,16 +657,29 @@ const hostedMapSourceKinds = new Set([
   "RASTER_PMTILES",
   "COMPOSITE_IMAGERY",
   "RASTER_DEM_PMTILES",
+  "GEOLOGY_RASTER_PMTILES",
 ]);
+
+function hasExactValues(values, expected) {
+  return Array.isArray(values) && values.length === expected.length &&
+    new Set(values).size === values.length && expected.every((value) => values.includes(value));
+}
 
 export function validateGeospatialDeploymentManifest(geospatial, environment) {
   const sources = geospatial?.catalog?.sources;
   const artifacts = geospatial?.artifacts;
+  const isV1 = geospatial?.schemaVersion === 1 &&
+    geospatial.contract === "topomare.rockdev.geospatial-deployment.v1";
+  const isV2 = geospatial?.schemaVersion === 2 &&
+    geospatial.contract === "topomare.rockdev.geospatial-deployment.v2";
+  const isV3 = geospatial?.schemaVersion === 3 &&
+    geospatial.contract === "topomare.rockdev.geospatial-deployment.v3";
   const hostedSources = Array.isArray(sources)
     ? sources.filter((source) => hostedMapSourceKinds.has(source?.kind))
     : [];
   const archiveBindings = [...hostedSources];
-  if (geospatial?.catalog?.contract === "topomare.rockdev.map-catalog.v2" &&
+  if (["topomare.rockdev.map-catalog.v2", "topomare.rockdev.map-catalog.v3"]
+    .includes(geospatial?.catalog?.contract) &&
       geospatial.catalog.trailRoutingGraph) {
     archiveBindings.push({
       sourceId: "arrabida-trail-routing",
@@ -553,11 +689,6 @@ export function validateGeospatialDeploymentManifest(geospatial, environment) {
   const artifactsBySource = Array.isArray(artifacts)
     ? new Map(artifacts.map((artifact) => [artifact?.sourceId, artifact]))
     : new Map();
-  const deploymentVersionValid =
-    (geospatial?.schemaVersion === 1 &&
-      geospatial.contract === "topomare.rockdev.geospatial-deployment.v1") ||
-    (geospatial?.schemaVersion === 2 &&
-      geospatial.contract === "topomare.rockdev.geospatial-deployment.v2");
   const imagery = Array.isArray(sources)
     ? sources.find((source) => source?.sourceId === "arrabida-ortofotos-2025")
     : undefined;
@@ -565,9 +696,15 @@ export function validateGeospatialDeploymentManifest(geospatial, environment) {
   const legacyImagery = imagery?.sourceVersion === "dgt-ortofotos-2025-webp95-v1" &&
     imagery?.minimumZoom === 14 && imagery?.maximumZoom === 19 &&
     imageryArtifact?.fileName === "arrabida-ortofotos-2025-v1.pmtiles";
-  const transitionValid = geospatial?.schemaVersion === 1
+  const overviewImagery = imagery?.sourceVersion === "dgt-ortofotos-2025-webp95-z8-19-v2" &&
+    imagery?.minimumZoom === 8 && imagery?.maximumZoom === 19 &&
+    imageryArtifact?.fileName === "arrabida-ortofotos-2025-v2.pmtiles";
+  const transitionValid = isV1
     ? (imagery === undefined ? environment === undefined : legacyImagery)
-    : isValidImageryOverviewTransition(geospatial);
+    : isV2 ? isValidImageryOverviewTransition(geospatial) : isV3 && overviewImagery;
+  const hasEnvironmentV3 = environment && ["ROCKDEV_MAP_GEOLOGY_FILE_NAME",
+    "ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME", "ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE"]
+    .some((key) => environment.has(key));
   const environmentValid = !environment || (
     imageryArtifact?.fileName === requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME") &&
     imagery?.sourceId === requireEnvironment(
@@ -578,22 +715,111 @@ export function validateGeospatialDeploymentManifest(geospatial, environment) {
       environment,
       "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
     ) &&
-    String(imagery?.minimumZoom) === requireEnvironment(environment, "ROCKDEV_MAP_PACK_MINIMUM_ZOOM")
+    String(imagery?.minimumZoom) === requireEnvironment(environment, "ROCKDEV_MAP_PACK_MINIMUM_ZOOM") &&
+    (isV3 === Boolean(hasEnvironmentV3)) &&
+    (!isV3 || (
+      artifactsBySource.get("arrabida-lneg-cgp50k-38b")?.fileName ===
+        requireEnvironment(environment, "ROCKDEV_MAP_GEOLOGY_FILE_NAME") &&
+      artifactsBySource.get("arrabida-terrain-render")?.fileName ===
+        requireEnvironment(environment, "ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME") &&
+      `/map-data/${artifactsBySource.get("arrabida-lneg-cgp50k-38b")?.fileName}` ===
+        requireEnvironment(environment, "ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE")
+    ))
+  );
+  const expectedV3Sources = [
+    "portugal-vector", "arrabida-ortofotos-2025", "arrabida-lneg-cgp50k-38b",
+    "arrabida-trails", "arrabida-base-dem", "arrabida-lidar-dem",
+    "arrabida-terrain-render", "arrabida-lidar-slope", "arrabida-lidar-contours",
+  ];
+  const expectedV3Files = new Map([
+    ["portugal-vector", "portugal.pmtiles"],
+    ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v2.pmtiles"],
+    ["arrabida-lneg-cgp50k-38b", "arrabida-lneg-cgp50k-38b-v1.pmtiles"],
+    ["arrabida-trails", "arrabida-trails-v1.pmtiles"],
+    ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf"],
+    ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles"],
+    ["arrabida-lidar-dem", "arrabida-lidar-dem-v2.pmtiles"],
+    ["arrabida-terrain-render", "arrabida-terrain-render-v1.pmtiles"],
+    ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles"],
+    ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles"],
+  ]);
+  const v3SourcesById = isV3 && Array.isArray(sources)
+    ? new Map(sources.map((source) => [source?.sourceId, source]))
+    : new Map();
+  const geology = v3SourcesById.get("arrabida-lneg-cgp50k-38b");
+  const terrainRender = v3SourcesById.get("arrabida-terrain-render");
+  const analysisTerrain = v3SourcesById.get("arrabida-lidar-dem");
+  const baseTerrain = v3SourcesById.get("arrabida-base-dem");
+  const expectedChangedV3 = [
+    "arrabida-ortofotos-2025", "arrabida-lneg-cgp50k-38b", "arrabida-terrain-render",
+  ];
+  const receipts = isV3 && Array.isArray(geospatial.derivationReceipts)
+    ? geospatial.derivationReceipts : [];
+  const receiptTargets = new Map([
+    ["IMAGERY_OVERVIEW", "arrabida-ortofotos-2025"],
+    ["GEOLOGY_RASTER", "arrabida-lneg-cgp50k-38b"],
+    ["TERRAIN_RENDER", "arrabida-terrain-render"],
+  ]);
+  const v3Valid = !isV3 || (
+    geospatial.environment === "PRODUCTION" && geospatial.usageClass === "NON_COMMERCIAL" &&
+    typeof geospatial.deploymentId === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
+      .test(geospatial.deploymentId) &&
+    typeof geospatial.previousCatalogVersion === "string" &&
+    geospatial.previousCatalogVersion.length > 0 &&
+    geospatial.previousCatalogVersion !== geospatial.catalog?.catalogVersion &&
+    hasExactValues(geospatial.changedCatalogIds, expectedChangedV3) &&
+    hasExactValues(geospatial.changedArtifactIds, expectedChangedV3) &&
+    hasExactValues(sources?.map((source) => source?.sourceId), expectedV3Sources) &&
+    v3SourcesById.size === expectedV3Sources.length &&
+    geology?.kind === "GEOLOGY_RASTER_PMTILES" && geology?.role === "GEOLOGY_OVERLAY" &&
+    geology?.initialOpacity === 0.55 && geology?.initiallyVisible === false &&
+    geology?.rights?.analysisAllowed === false &&
+    hasExactValues(geology?.rights?.useRestrictions, ["NON_COMMERCIAL"]) &&
+    geology?.lneg?.sheet === "38-B" && geology?.lneg?.scaleDenominator === 50_000 &&
+    geology?.lneg?.sourceCrs === "EPSG:3763" &&
+    terrainRender?.kind === "RASTER_DEM_PMTILES" &&
+    terrainRender?.resolutionClass === "RENDER" &&
+    terrainRender?.terrainPurpose === "VISUALIZATION" &&
+    terrainRender?.displayExaggeration === 0.75 &&
+    terrainRender?.derivation?.algorithm === "GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1" &&
+    analysisTerrain?.resolutionClass === "DETAIL" &&
+    analysisTerrain?.terrainPurpose === "ANALYSIS" &&
+    baseTerrain?.resolutionClass === "BASE" && baseTerrain?.terrainPurpose === "BOTH" &&
+    receipts.length === receiptTargets.size &&
+    new Set(receipts.map((receipt) => receipt?.kind)).size === receiptTargets.size &&
+    receipts.every((receipt) => {
+      const artifactId = receiptTargets.get(receipt?.kind);
+      const artifact = artifactsBySource.get(artifactId);
+      return artifactId !== undefined && artifact !== undefined &&
+        /^sha256:[a-f0-9]{64}$/u.test(receipt?.toolImageDigest ?? "") &&
+        /^[a-f0-9]{64}$/u.test(receipt?.parametersSha256 ?? "") &&
+        /^[a-f0-9]{64}$/u.test(receipt?.receiptSha256 ?? "") &&
+        Array.isArray(receipt?.inputs) && receipt.inputs.length > 0 &&
+        Array.isArray(receipt?.outputs) && receipt.outputs.some((output) =>
+          output?.artifactId === artifactId && output?.sha256 === artifact.sha256);
+    }) &&
+    Array.isArray(artifacts) && artifacts.every((artifact) =>
+      artifact?.artifactId === artifact?.sourceId &&
+      artifact?.fileName === expectedV3Files.get(artifact?.sourceId))
   );
   invariant(
-    deploymentVersionValid && transitionValid && environmentValid &&
+    (isV1 || isV2 || isV3) && transitionValid && environmentValid && v3Valid &&
     geospatial.publicMapOrigin === "https://rockdev.topomare.de" &&
-    ["topomare.rockdev.map-catalog.v1", "topomare.rockdev.map-catalog.v2"]
+    ["topomare.rockdev.map-catalog.v1", "topomare.rockdev.map-catalog.v2",
+      "topomare.rockdev.map-catalog.v3"]
       .includes(geospatial.catalog?.contract) &&
     Array.isArray(sources) && sources.length >= 5 && hostedSources.length >= 4 &&
-    (geospatial.catalog.contract !== "topomare.rockdev.map-catalog.v2" ||
-      (sources.length === 7 && hostedSources.length === 7 && archiveBindings.length === 8)) &&
+    (isV1 || (isV2 && sources.length === 7 && hostedSources.length === 7 &&
+      archiveBindings.length === 8) || (isV3 && sources.length === 9 && hostedSources.length === 9 &&
+      archiveBindings.length === 10)) &&
     Array.isArray(artifacts) && artifacts.length === archiveBindings.length &&
     artifactsBySource.size === artifacts.length &&
     archiveBindings.every((source) => {
       const artifact = artifactsBySource.get(source.sourceId);
       return artifact !== undefined && artifact.sha256 === source.archiveSha256 &&
         artifact.byteSize === source.archiveByteSize &&
+        (!isV3 || artifact.artifactId === source.sourceId) &&
         source.archiveUrl === `${geospatial.publicMapOrigin}/maps/${artifact.fileName}` &&
         artifact.acquisitionUrl ===
           `${geospatial.publicMapOrigin}/acquisition/${artifact.fileName}`;
@@ -812,11 +1038,14 @@ async function runLive(environmentPath, environment, model, projectName) {
     invariant(!container.Health || container.Health === "healthy", `container_unhealthy:${service}`);
   }
   const imageryFileName = requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME");
+  const releasedMapFileNames = [
+    "portugal.pmtiles",
+    imageryFileName,
+    ...[environment.get("ROCKDEV_MAP_GEOLOGY_FILE_NAME"),
+      environment.get("ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME")].filter(Boolean),
+  ];
   if (projectName === "rockdev-restore-rehearsal") {
-    const mapUrls = [
-      "http://web:8080/maps/portugal.pmtiles",
-      `http://web:8080/maps/${imageryFileName}`,
-    ];
+    const mapUrls = releasedMapFileNames.map((fileName) => `http://web:8080/maps/${fileName}`);
     const script = `const probes=[['http://web:8080/',{}],['http://media-gateway:59090/ready',{}],['http://mergin-web:8080/alive',{method:'POST'}]];for(const [url,init] of probes){const response=await fetch(url,{...init,redirect:'manual',signal:AbortSignal.timeout(5000)});if(response.status>=500)throw new Error('rehearsal_health_failed:'+new URL(url).hostname)}for(const url of ${JSON.stringify(mapUrls)}){const map=await fetch(url,{headers:{range:'bytes=0-126'},redirect:'error',signal:AbortSignal.timeout(5000)});if(map.status!==206||!map.headers.get('content-range')?.startsWith('bytes 0-126/')||(await map.arrayBuffer()).byteLength!==127)throw new Error('offline_map_range_probe_failed:'+new URL(url).pathname)}`;
     const image = requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE");
     command("docker", ["run", "--rm", "--network", `${projectName}_ingress`, "--read-only",
@@ -841,7 +1070,7 @@ async function runLive(environmentPath, environment, model, projectName) {
       });
       invariant(response.status < 500, `loopback_health_failed:${new URL(probe[0]).port}`);
     }
-    for (const fileName of ["portugal.pmtiles", imageryFileName]) {
+    for (const fileName of releasedMapFileNames) {
       const mapResponse = await fetch(`http://127.0.0.1:3330/maps/${fileName}`, {
         headers: { range: "bytes=0-126" },
         redirect: "error",

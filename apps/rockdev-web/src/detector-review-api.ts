@@ -16,7 +16,7 @@ import {
   RockdevDetectorStatusResponseSchema,
   type RockdevDetectorCandidateReviewRequest,
   type RockdevDetectorCandidateReviewV2Request,
-  type RockdevDetectorCandidateKind,
+  type RockdevDetectorMapCandidateKind,
   type RockdevDetectorCandidateStatus,
   type RockdevDetectorCorrectionRequest,
   type RockdevDetectorEvidenceIntentRequest,
@@ -47,7 +47,7 @@ export async function loadDetectorCandidates(input: {
   south: number;
   east: number;
   north: number;
-  kind?: RockdevDetectorCandidateKind;
+  kind?: RockdevDetectorMapCandidateKind;
   minimumScore?: number;
   status?: RockdevDetectorCandidateStatus;
 }, signal?: AbortSignal) {

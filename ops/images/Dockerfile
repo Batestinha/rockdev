@@ -69,6 +69,7 @@ COPY packages/web-ui/package.json packages/web-ui/package.json
 COPY services/api/package.json services/api/package.json
 COPY services/drawpile-command-agent/package.json services/drawpile-command-agent/package.json
 COPY services/drawpile-export-worker/package.json services/drawpile-export-worker/package.json
+COPY services/dgt-acquisition-agent/package.json services/dgt-acquisition-agent/package.json
 COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
 COPY services/map-pack-worker/package.json services/map-pack-worker/package.json
@@ -121,8 +122,21 @@ ENV NODE_ENV=production
 COPY --from=production-files /src/node_modules node_modules
 COPY --from=production-files /src/packages packages
 COPY --from=production-files /src/services/terrain-detector-worker services/terrain-detector-worker
+COPY --from=build --chmod=0555 /src/scripts/build-terrain-detector-run.ts /workspace/scripts/build-terrain-detector-run.ts
+COPY --from=build --chmod=0555 /src/scripts/generate-terrain-candidates.py /workspace/scripts/generate-terrain-candidates.py
+COPY --from=build --chmod=0555 /src/scripts/generate-cliff-toe-candidates.py /workspace/scripts/generate-cliff-toe-candidates.py
+COPY --from=build --chmod=0555 /src/scripts/extract-manual-boulder-features.py /workspace/scripts/extract-manual-boulder-features.py
 USER 10001:10001
 ENTRYPOINT ["node", "services/terrain-detector-worker/dist/main.js"]
+
+FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS dgt-acquisition-agent
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=production-files /src/node_modules node_modules
+COPY --from=production-files /src/packages packages
+COPY --from=production-files /src/services/dgt-acquisition-agent services/dgt-acquisition-agent
+USER 10001:10001
+ENTRYPOINT ["node", "services/dgt-acquisition-agent/dist/main.js"]
 
 FROM node-runtime AS mergin-intake-worker
 CMD ["node", "services/api/dist/rockdev/mergin-intake-worker-main.js"]
@@ -289,5 +303,24 @@ RUN set -eu; \
       "$ROCKDEV_MAP_LIDAR_DEM_SHA256" /usr/share/nginx/html/arrabida-lidar-dem-v2.pmtiles \
       "$ROCKDEV_MAP_LIDAR_SLOPE_SHA256" /usr/share/nginx/html/arrabida-lidar-slope-v2.pmtiles \
       "$ROCKDEV_MAP_LIDAR_CONTOURS_SHA256" /usr/share/nginx/html/arrabida-lidar-contours-v2.pmtiles \
+      | sha256sum -c -
+USER 101:101
+
+FROM map-acquisition AS map-acquisition-v3
+ARG ROCKDEV_MAP_GEOLOGY_SHA256
+ARG ROCKDEV_MAP_GEOLOGY_BYTE_SIZE
+ARG ROCKDEV_MAP_TERRAIN_RENDER_SHA256
+ARG ROCKDEV_MAP_TERRAIN_RENDER_BYTE_SIZE
+LABEL de.topomare.rockdev.map-geology-sha256=${ROCKDEV_MAP_GEOLOGY_SHA256} \
+      de.topomare.rockdev.map-terrain-render-sha256=${ROCKDEV_MAP_TERRAIN_RENDER_SHA256} \
+      de.topomare.rockdev.map-acquisition-contract=topomare.rockdev.map-acquisition-image.v3
+COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lneg-cgp50k-38b-v1.pmtiles /usr/share/nginx/html/arrabida-lneg-cgp50k-38b-v1.pmtiles
+COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-terrain-render-v1.pmtiles /usr/share/nginx/html/arrabida-terrain-render-v1.pmtiles
+RUN set -eu; \
+    test "$(stat -c %s /usr/share/nginx/html/arrabida-lneg-cgp50k-38b-v1.pmtiles)" = "$ROCKDEV_MAP_GEOLOGY_BYTE_SIZE"; \
+    test "$(stat -c %s /usr/share/nginx/html/arrabida-terrain-render-v1.pmtiles)" = "$ROCKDEV_MAP_TERRAIN_RENDER_BYTE_SIZE"; \
+    printf '%s  %s\n' \
+      "$ROCKDEV_MAP_GEOLOGY_SHA256" /usr/share/nginx/html/arrabida-lneg-cgp50k-38b-v1.pmtiles \
+      "$ROCKDEV_MAP_TERRAIN_RENDER_SHA256" /usr/share/nginx/html/arrabida-terrain-render-v1.pmtiles \
       | sha256sum -c -
 USER 101:101

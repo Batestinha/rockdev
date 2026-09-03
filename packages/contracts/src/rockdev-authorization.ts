@@ -21,6 +21,7 @@ export const RockdevPermissionKeySchema = z.enum([
   "rockdev.photo.delete-own-unfrozen",
   "rockdev.topo.draw",
   "rockdev.admin",
+  "rockdev.dgt.worker",
 ]);
 export type RockdevPermissionKey = z.infer<typeof RockdevPermissionKeySchema>;
 
@@ -78,11 +79,21 @@ export const PlatformRockdevAuthorizationRequestV1Schema = z
         message: "source approval binding must appear only on the exact detector approval action",
       });
     }
-    if (request.credential.kind === "MACHINE_DELEGATION" && !approvalRequest) {
+    const dgtWorkerRequest = request.path.startsWith("/internal/v1/rockdev/dgt-") &&
+      request.permissionKey === "rockdev.dgt.worker";
+    if (request.credential.kind === "MACHINE_DELEGATION" && !approvalRequest && !dgtWorkerRequest) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["credential", "kind"],
-        message: "machine delegation is limited to detector source approval",
+        message: "machine delegation is limited to detector source approval and the DGT worker boundary",
+      });
+    }
+    if (request.permissionKey === "rockdev.dgt.worker" &&
+        request.credential.kind !== "MACHINE_DELEGATION") {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["credential", "kind"],
+        message: "the DGT worker permission requires machine delegation",
       });
     }
   });

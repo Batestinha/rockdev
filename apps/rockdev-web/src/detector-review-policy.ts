@@ -134,7 +134,7 @@ export function decisiveReviewInputError(input: {
 export function detectorCandidateIsReviewable(
   candidate: Pick<RockdevDetectorCandidateMapItem, "candidateKind" | "status">,
 ): boolean {
-  return candidate.candidateKind === "BOULDER_CLUSTER" &&
+  return (candidate.candidateKind === "BOULDER_CLUSTER" || candidate.candidateKind === "CLIFF_TOE") &&
     (candidate.status === "UNREVIEWED" || candidate.status === "MODEL_PREDICTED");
 }
 
@@ -145,6 +145,7 @@ export function decisiveReviewRequest(input: {
   gps: DetectorGpsFix;
   potential: number;
   note: string;
+  visibleExperimentId?: string;
 }): RockdevDetectorCandidateReviewV2Request {
   return RockdevDetectorCandidateReviewV2RequestSchema.parse(input.label === "POSITIVE" ? {
     schemaVersion: 2,
@@ -153,6 +154,7 @@ export function decisiveReviewRequest(input: {
     evidenceId: input.evidenceId,
     observation: input.gps,
     potential: input.potential,
+    ...(input.visibleExperimentId ? { visibleExperimentId: input.visibleExperimentId } : {}),
     ...(input.note.trim() ? { note: input.note.trim() } : {}),
   } : {
     schemaVersion: 2,
@@ -160,6 +162,7 @@ export function decisiveReviewRequest(input: {
     label: input.label,
     evidenceId: input.evidenceId,
     observation: input.gps,
+    ...(input.visibleExperimentId ? { visibleExperimentId: input.visibleExperimentId } : {}),
     note: input.note.trim(),
   });
 }

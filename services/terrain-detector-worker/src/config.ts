@@ -14,6 +14,9 @@ const EnvironmentSchema = z.object({
   ROCKDEV_TERRAIN_DETECTOR_BUILD_SCRIPT: AbsolutePathSchema,
   ROCKDEV_TERRAIN_DETECTOR_PYTHON_EXECUTABLE: AbsolutePathSchema,
   ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT: AbsolutePathSchema,
+  ROCKDEV_TERRAIN_DETECTOR_CLIFF_GENERATOR_SCRIPT: AbsolutePathSchema,
+  ROCKDEV_TERRAIN_DETECTOR_MANUAL_EXTRACTOR_SCRIPT: AbsolutePathSchema,
+  ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
   ROCKDEV_TERRAIN_DETECTOR_API_ORIGIN: z.string().url().refine((value) =>
     value === "http://api:3300", "detector worker may submit only to the internal Rockdev API"),
   ROCKDEV_TERRAIN_DETECTOR_IMPORT_TOKEN_FILE: AbsolutePathSchema,
@@ -27,6 +30,9 @@ export interface TerrainDetectorWorkerConfig {
   buildScript: string;
   pythonExecutable: string;
   generatorScript: string;
+  cliffGeneratorScript: string;
+  manualExtractorScript: string;
+  extractorImageDigest: string;
   apiOrigin: string;
   importToken: string;
   pollMilliseconds: number;
@@ -53,6 +59,8 @@ export async function loadConfig(
     requirePath(parsed.ROCKDEV_TERRAIN_DETECTOR_BUILD_SCRIPT, false),
     requirePath(parsed.ROCKDEV_TERRAIN_DETECTOR_PYTHON_EXECUTABLE, false),
     requirePath(parsed.ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT, false),
+    requirePath(parsed.ROCKDEV_TERRAIN_DETECTOR_CLIFF_GENERATOR_SCRIPT, false),
+    requirePath(parsed.ROCKDEV_TERRAIN_DETECTOR_MANUAL_EXTRACTOR_SCRIPT, false),
   ]);
   const secret = await open(parsed.ROCKDEV_TERRAIN_DETECTOR_IMPORT_TOKEN_FILE,
     constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -72,6 +80,9 @@ export async function loadConfig(
     buildScript: parsed.ROCKDEV_TERRAIN_DETECTOR_BUILD_SCRIPT,
     pythonExecutable: parsed.ROCKDEV_TERRAIN_DETECTOR_PYTHON_EXECUTABLE,
     generatorScript: parsed.ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT,
+    cliffGeneratorScript: parsed.ROCKDEV_TERRAIN_DETECTOR_CLIFF_GENERATOR_SCRIPT,
+    manualExtractorScript: parsed.ROCKDEV_TERRAIN_DETECTOR_MANUAL_EXTRACTOR_SCRIPT,
+    extractorImageDigest: parsed.ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST,
     apiOrigin: parsed.ROCKDEV_TERRAIN_DETECTOR_API_ORIGIN,
     importToken,
     pollMilliseconds: parsed.ROCKDEV_TERRAIN_DETECTOR_POLL_MILLISECONDS,

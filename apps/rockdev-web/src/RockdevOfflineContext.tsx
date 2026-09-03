@@ -1,8 +1,11 @@
 import {
   ROCKDEV_OFFLINE_CONTRACT,
+  ROCKDEV_OFFLINE_SYNC_V2_CONTRACT,
+  RockdevOfflineOperationV1Schema,
   type RockdevOfflineObjectManifestV1,
-  type RockdevOfflineOperationV1,
+  type RockdevOfflineOperationV2,
   type RockdevOfflineSyncBatchV1,
+  type RockdevOfflineSyncBatchV2,
   type RockdevSiteListResponse,
   type RockdevSiteMediaResponse,
 } from "@topomare/rockdev-contracts";
@@ -29,6 +32,7 @@ import {
   probeRockdevOfflineStorage,
   requestRockdevOfflinePersistence,
   type RockdevOfflinePersistence,
+  type RockdevQueuedOfflineBatch,
   type RockdevOfflineSnapshot,
   type RockdevOfflineWorkspace,
 } from "./offline-storage.js";
@@ -57,9 +61,9 @@ interface RockdevOfflineController {
   cacheProtectedObject(objectId: string, bytes: Uint8Array): Promise<void>;
   protectedObject(objectId: string): Promise<Uint8Array | undefined>;
   queueOperations(
-    operations: RockdevOfflineOperationV1[],
+    operations: RockdevOfflineOperationV2[],
     objects?: QueuedObject[],
-  ): Promise<RockdevOfflineSyncBatchV1>;
+  ): Promise<RockdevQueuedOfflineBatch>;
   sync(): Promise<void>;
   setMobileDataAllowed(allowed: boolean): Promise<void>;
 }
@@ -206,24 +210,31 @@ export function RockdevOfflineProvider({
   }, [saveSnapshot, snapshot]);
 
   const queueOperations = useCallback(async (
-    operations: RockdevOfflineOperationV1[],
+    operations: RockdevOfflineOperationV2[],
     objects: QueuedObject[] = [],
   ) => {
     const store = storeRef.current;
     const current = snapshot;
     if (!store || !current) throw new Error("Unlock RockDev offline access before editing without a connection");
     const identity = await store.nextBatchIdentity();
-    const batch: RockdevOfflineSyncBatchV1 = {
-      schemaVersion: 1,
-      contract: ROCKDEV_OFFLINE_CONTRACT,
-      batchId: crypto.randomUUID(),
-      ...identity,
-      projectId: current.workspace.projectId,
-      baseProjectVersion: current.workspace.projectVersion,
-      createdAt: new Date().toISOString(),
-      operations,
+    const shared = {
+      batchId: crypto.randomUUID(), ...identity, projectId: current.workspace.projectId,
+      baseProjectVersion: current.workspace.projectVersion, createdAt: new Date().toISOString(),
       objects: objects.map((object) => object.manifest),
     };
+    const batch: RockdevOfflineSyncBatchV1 | RockdevOfflineSyncBatchV2 =
+      current.workspace.schemaVersion === 4 ? {
+        schemaVersion: 2,
+        contract: ROCKDEV_OFFLINE_SYNC_V2_CONTRACT,
+        ...shared,
+        submissionState: "NEVER_ATTEMPTED",
+        operations,
+      } : {
+        schemaVersion: 1,
+        contract: ROCKDEV_OFFLINE_CONTRACT,
+        ...shared,
+        operations: operations.map((operation) => RockdevOfflineOperationV1Schema.parse(operation)),
+      };
     for (const object of objects) await store.putProtectedObject(object.manifest.objectId, object.bytes);
     await store.enqueue(batch);
     await refreshPending();
@@ -252,13 +263,15 @@ export function RockdevOfflineProvider({
           setStatus("Large media is waiting for Wi-Fi");
           continue;
         }
+        const version = batch.schemaVersion === 2 ? "v2" : "v1";
+        if (batch.schemaVersion === 2) await store.markBatchSubmissionAttempted(batch.batchId);
         await submitOfflineBatch(batch);
         for (const object of batch.objects) {
           const bytes = await store.getProtectedObject(object.objectId);
           if (!bytes) throw new Error(`Protected offline object ${object.objectId} is missing`);
-          await uploadOfflineObject(batch.batchId, object.objectId, bytes);
+          await uploadOfflineObject(batch.batchId, object.objectId, bytes, version);
         }
-        const receipt = await loadOfflineBatchStatus(batch.batchId);
+        const receipt = await loadOfflineBatchStatus(batch.batchId, version);
         if (["APPLIED", "QUARANTINED", "FAILED"].includes(receipt.stage)) {
           await store.acknowledgeBatch(batch.batchId);
         }

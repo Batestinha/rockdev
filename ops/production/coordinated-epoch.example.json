@@ -1,5 +1,5 @@
 {
-  "schemaVersion": "rockdev.coordinated-epoch.v2",
+  "schemaVersion": "rockdev.coordinated-epoch.v3",
   "epochId": "REPLACE_WITH_REVIEWED_EPOCH_ID",
   "status": "NOT_RESTORED",
   "source": {
@@ -17,7 +17,8 @@
     { "name": "drawpile-recordings-and-configuration", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
     { "name": "drawpile-command-receipts", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
     { "name": "drawpile-export-artifacts", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
-    { "name": "terrain-detector-state", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 }
+    { "name": "terrain-detector-state", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 },
+    { "name": "dgt-acquisition-originals-and-receipts", "artifactPath": "MISSING", "sha256": "MISSING", "sizeBytes": 0 }
   ],
   "rehearsal": {
     "targetKind": "disposable-docker-daemon",
@@ -47,6 +48,7 @@
     "publicationBacklogEmpty": false,
     "recordingProviderBoundaryVerified": false,
     "contributionReplayVerified": false,
-    "browserOfflineVerified": false
+    "browserOfflineVerified": false,
+    "dgtAcquisitionStateVerified": false
   }
 }

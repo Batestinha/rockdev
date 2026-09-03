@@ -6,6 +6,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   RockdevMapCatalogSchema,
+  RockdevGeospatialDeploymentV3Schema,
+  type RockdevGeospatialDeploymentV3,
   Sha256Schema,
   type RockdevMapCatalog,
   type RockdevMapSource,
@@ -122,7 +124,18 @@ export const RockdevGeospatialDeploymentManifestV2Schema = z.object({
   }
 });
 
-export const RockdevGeospatialDeploymentManifestSchema = z.union([
+type RockdevGeospatialDeploymentManifestV1 = z.infer<
+  typeof RockdevGeospatialDeploymentManifestV1Schema
+>;
+type RockdevGeospatialDeploymentManifestV2 = z.infer<
+  typeof RockdevGeospatialDeploymentManifestV2Schema
+>;
+export type RockdevGeospatialDeploymentManifest = RockdevGeospatialDeploymentManifestV1 |
+  RockdevGeospatialDeploymentManifestV2 | RockdevGeospatialDeploymentV3;
+
+export const RockdevGeospatialDeploymentManifestSchema:
+z.ZodType<RockdevGeospatialDeploymentManifest, z.ZodTypeDef, unknown> = z.union([
+  RockdevGeospatialDeploymentV3Schema,
   RockdevGeospatialDeploymentManifestV2Schema,
   RockdevGeospatialDeploymentManifestV1Schema,
 ]);
@@ -161,7 +174,8 @@ function validateManifestBindings(manifest: ManifestBindingInput, context: z.Ref
   }
   const archiveIdentities = new Set(manifest.catalog.sources.filter(isArchiveSource)
     .map((source) => source.sourceId));
-  if (manifest.catalog.schemaVersion === 2 && manifest.catalog.trailRoutingGraph) {
+  if ((manifest.catalog.schemaVersion === 2 || manifest.catalog.schemaVersion === 3) &&
+      manifest.catalog.trailRoutingGraph) {
     const graphArtifact = artifacts.get("arrabida-trail-routing");
     const graph = manifest.catalog.trailRoutingGraph;
     if (!graphArtifact || graphArtifact.sha256 !== graph.archiveSha256 ||
@@ -186,18 +200,14 @@ function validateManifestBindings(manifest: ManifestBindingInput, context: z.Ref
   }
 }
 
-export type RockdevGeospatialDeploymentManifest = z.infer<
-  typeof RockdevGeospatialDeploymentManifestSchema
->;
-
 function isArchiveSource(source: RockdevMapSource): source is Extract<
   RockdevMapSource,
   { kind: "VECTOR_PMTILES" | "VECTOR_TRAILS_PMTILES" | "RASTER_PMTILES" |
-    "COMPOSITE_IMAGERY" | "RASTER_DEM_PMTILES" }
+    "COMPOSITE_IMAGERY" | "RASTER_DEM_PMTILES" | "GEOLOGY_RASTER_PMTILES" }
 > {
   return source.kind === "VECTOR_PMTILES" || source.kind === "VECTOR_TRAILS_PMTILES" ||
     source.kind === "RASTER_PMTILES" || source.kind === "COMPOSITE_IMAGERY" ||
-    source.kind === "RASTER_DEM_PMTILES";
+    source.kind === "RASTER_DEM_PMTILES" || source.kind === "GEOLOGY_RASTER_PMTILES";
 }
 
 export async function readGeospatialDeploymentManifest(
@@ -378,7 +388,8 @@ async function readCurrentCatalog(root: string): Promise<RockdevMapCatalog | und
 }
 
 function catalogArtifactBinding(catalog: RockdevMapCatalog, sourceId: string): unknown {
-  if (sourceId === "arrabida-trail-routing" && catalog.schemaVersion === 2) {
+  if (sourceId === "arrabida-trail-routing" &&
+      (catalog.schemaVersion === 2 || catalog.schemaVersion === 3)) {
     return catalog.trailRoutingGraph;
   }
   return catalog.sources.find((source) => source.sourceId === sourceId);
@@ -405,11 +416,15 @@ export async function reusableArtifactSourceIds(
   manifest: RockdevGeospatialDeploymentManifest,
   root: string,
 ): Promise<Set<string>> {
-  if (manifest.schemaVersion !== 2) return new Set();
+  if (manifest.schemaVersion !== 2 && manifest.schemaVersion !== 3) return new Set();
   const current = await readCurrentCatalog(root);
   if (!current || current.catalogVersion !== manifest.previousCatalogVersion) return new Set();
-  const changed = new Set(manifest.changedSourceIds);
-  const reusable = manifest.artifacts.filter((artifact) => !changed.has(artifact.sourceId));
+  const changed = new Set(manifest.schemaVersion === 2
+    ? manifest.changedSourceIds
+    : manifest.changedArtifactIds);
+  const reusable = manifest.schemaVersion === 3
+    ? manifest.artifacts.filter((artifact) => !changed.has(artifact.artifactId))
+    : manifest.artifacts.filter((artifact) => !changed.has(artifact.sourceId));
   for (const artifact of reusable) {
     const currentBinding = catalogArtifactBinding(current, artifact.sourceId);
     const incomingBinding = catalogArtifactBinding(manifest.catalog, artifact.sourceId);

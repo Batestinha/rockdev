@@ -9,6 +9,9 @@ import {
 
 export const ROCKDEV_MAP_CATALOG_CONTRACT = "topomare.rockdev.map-catalog.v1" as const;
 export const ROCKDEV_MAP_CATALOG_V2_CONTRACT = "topomare.rockdev.map-catalog.v2" as const;
+export const ROCKDEV_MAP_CATALOG_V3_CONTRACT = "topomare.rockdev.map-catalog.v3" as const;
+export const ROCKDEV_GEOSPATIAL_DEPLOYMENT_V3_CONTRACT =
+  "topomare.rockdev.geospatial-deployment.v3" as const;
 export const ROCKDEV_DETECTOR_RUN_CONTRACT = "topomare.rockdev.detector-run.v1" as const;
 
 const LongitudeSchema = z.number().min(-180).max(180);
@@ -476,12 +479,382 @@ export const RockdevMapCatalogV2Schema = z.object({
 });
 export type RockdevMapCatalogV2 = z.infer<typeof RockdevMapCatalogV2Schema>;
 
+export const RockdevMapSourceRoleV3Schema = z.enum([
+  "VECTOR_BASEMAP",
+  "IMAGERY_BASEMAP",
+  "LIDAR_DEM",
+  "LIDAR_SLOPE",
+  "LIDAR_CONTOURS",
+  "TRAIL_OVERLAY",
+  "GEOLOGY_OVERLAY",
+]);
+export type RockdevMapSourceRoleV3 = z.infer<typeof RockdevMapSourceRoleV3Schema>;
+
+export const RockdevMapUseRestrictionSchema = z.enum(["NON_COMMERCIAL"]);
+export const RockdevMapSourceRightsV3Schema = z.object({
+  viewAllowed: z.literal(true),
+  offlineAllowed: z.boolean(),
+  analysisAllowed: z.boolean(),
+  redistributionAllowed: z.boolean(),
+  licenseUrl: CredentialFreeHttpsUrlSchema,
+  reviewedAt: IsoDateTimeSchema,
+  basisSha256: Sha256Schema,
+  useRestrictions: z.array(RockdevMapUseRestrictionSchema).max(1),
+}).strict().superRefine((rights, context) => {
+  if (rights.offlineAllowed && !rights.redistributionAllowed) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["offlineAllowed"],
+      message: "offline map packs require redistribution rights",
+    });
+  }
+  if (new Set(rights.useRestrictions).size !== rights.useRestrictions.length) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["useRestrictions"],
+      message: "map use restrictions must be unique",
+    });
+  }
+});
+
+const MapSourceCommonV3 = {
+  sourceId: NonEmptyIdentifierSchema,
+  sourceVersion: NonEmptyIdentifierSchema,
+  title: z.string().trim().min(1).max(120),
+  role: RockdevMapSourceRoleV3Schema,
+  regionId: NonEmptyIdentifierSchema.optional(),
+  coverage: RockdevGeoJsonAreaSchema,
+  minimumZoom: z.number().int().min(0).max(19),
+  maximumZoom: z.number().int().min(0).max(19),
+  defaultPriority: z.number().int().min(0).max(1_000),
+  attribution: AttributionSchema,
+  rights: RockdevMapSourceRightsV3Schema,
+};
+
+const HostedArchiveCommonV3 = {
+  archiveUrl: PmtilesUrlSchema,
+  archiveSha256: Sha256Schema,
+  archiveByteSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+};
+
+const VectorPmtilesSourceV3Schema = z.object({
+  ...MapSourceCommonV3,
+  ...HostedArchiveCommonV3,
+  kind: z.literal("VECTOR_PMTILES"),
+  role: z.enum(["VECTOR_BASEMAP", "LIDAR_CONTOURS"]),
+  vectorSchema: z.enum(["OPENMAPTILES", "PROTOMAPS"]).optional(),
+  sourceLayer: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u).optional(),
+}).strict();
+
+const VectorTrailsPmtilesSourceV3Schema = z.object({
+  ...MapSourceCommonV3,
+  ...HostedArchiveCommonV3,
+  kind: z.literal("VECTOR_TRAILS_PMTILES"),
+  role: z.literal("TRAIL_OVERLAY"),
+  sourceLayer: z.literal("trails"),
+  junctionSourceLayer: z.literal("trail_junctions"),
+  sourceSnapshot: IsoDateTimeSchema,
+}).strict();
+
+const RasterPmtilesSourceV3Schema = z.object({
+  ...MapSourceCommonV3,
+  ...HostedArchiveCommonV3,
+  kind: z.literal("RASTER_PMTILES"),
+  role: z.enum(["IMAGERY_BASEMAP", "LIDAR_SLOPE"]),
+  tileSize: z.union([z.literal(256), z.literal(512)]),
+  format: z.enum(["WEBP", "PNG", "JPEG"]),
+}).strict();
+
+const GeologyPmtilesSourceV3Schema = z.object({
+  ...MapSourceCommonV3,
+  ...HostedArchiveCommonV3,
+  kind: z.literal("GEOLOGY_RASTER_PMTILES"),
+  role: z.literal("GEOLOGY_OVERLAY"),
+  tileSize: z.literal(256),
+  format: z.literal("PNG"),
+  initialOpacity: z.literal(0.55),
+  initiallyVisible: z.literal(false),
+  lneg: z.object({
+    sheet: z.literal("38-B"),
+    scaleDenominator: z.literal(50_000),
+    publicationYear: z.number().int().min(1800).max(2200),
+    sourceCrs: z.literal("EPSG:3763"),
+    georeference: z.object({
+      method: z.literal("JGW_AFFINE"),
+      imageSha256: Sha256Schema,
+      worldFileSha256: Sha256Schema,
+      clippedCoverageSha256: Sha256Schema,
+    }).strict(),
+    officialMetadataUrl: CredentialFreeHttpsUrlSchema,
+  }).strict(),
+}).strict().superRefine((source, context) => {
+  if (!source.rights.useRestrictions.includes("NON_COMMERCIAL")) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["rights", "useRestrictions"],
+      message: "LNEG geology is restricted to non-commercial use",
+    });
+  }
+});
+
+const CompositeImagerySourceV3Schema = z.object({
+  ...MapSourceCommonV3,
+  ...HostedArchiveCommonV3,
+  kind: z.literal("COMPOSITE_IMAGERY"),
+  role: z.literal("IMAGERY_BASEMAP"),
+  tileSize: z.literal(256),
+  format: z.literal("WEBP"),
+  online: CompositeImageryOnlineV2Schema,
+}).strict();
+
+export const RockdevTerrainPurposeSchema = z.enum(["ANALYSIS", "VISUALIZATION", "BOTH"]);
+
+const RasterDemPmtilesSourceV3Schema = z.object({
+  ...MapSourceCommonV3,
+  ...HostedArchiveCommonV3,
+  kind: z.literal("RASTER_DEM_PMTILES"),
+  role: z.literal("LIDAR_DEM"),
+  encoding: z.literal("terrarium"),
+  tileSize: z.union([z.literal(256), z.literal(512)]),
+  verticalDatum: z.literal("CASCAIS_HEIGHT"),
+  resolutionClass: z.enum(["BASE", "DETAIL", "RENDER"]),
+  nativeResolutionMetres: z.number().positive().max(100),
+  terrainPurpose: RockdevTerrainPurposeSchema,
+  displayExaggeration: z.number().min(0.1).max(4).optional(),
+  derivation: z.object({
+    algorithm: z.literal("GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1"),
+    sourceReleaseId: NonEmptyIdentifierSchema,
+    sourceSha256: Sha256Schema,
+    receiptSha256: Sha256Schema,
+  }).strict().optional(),
+}).strict().superRefine((source, context) => {
+  const displayCapable = source.terrainPurpose !== "ANALYSIS";
+  if (displayCapable !== (source.displayExaggeration !== undefined)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["displayExaggeration"],
+      message: "display-capable terrain requires an explicit exaggeration",
+    });
+  }
+  if ((source.resolutionClass === "RENDER") !== (source.derivation !== undefined)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["derivation"],
+      message: "render terrain must bind its immutable smoothing derivation",
+    });
+  }
+});
+
+const XyzRasterSourceV3Schema = z.object({
+  ...MapSourceCommonV3,
+  kind: z.literal("XYZ_RASTER"),
+  role: z.literal("IMAGERY_BASEMAP"),
+  urlTemplate: XyzUrlTemplateSchema,
+  tileSize: z.union([z.literal(256), z.literal(512)]),
+  rights: RockdevMapSourceRightsV3Schema.refine(
+    (rights) => !rights.offlineAllowed && !rights.redistributionAllowed,
+    "browser-direct XYZ sources must be online-only",
+  ),
+}).strict();
+
+const WmsRasterSourceV3Schema = z.object({
+  ...MapSourceCommonV3,
+  kind: z.literal("WMS_RASTER"),
+  role: z.literal("IMAGERY_BASEMAP"),
+  baseUrl: CredentialFreeHttpsBaseUrlSchema,
+  version: z.literal("1.1.1"),
+  spatialReference: z.literal("EPSG:3857"),
+  layers: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._,:-]{0,511}$/u),
+  styles: z.string().regex(/^[A-Za-z0-9._,:-]{0,511}$/u).default(""),
+  format: z.enum(["image/png", "image/jpeg"]),
+  tileSize: z.union([z.literal(256), z.literal(512)]),
+  rights: RockdevMapSourceRightsV3Schema.refine(
+    (rights) => !rights.offlineAllowed && !rights.redistributionAllowed,
+    "browser-direct WMS sources must be online-only",
+  ),
+}).strict();
+
+export const RockdevMapSourceV3Schema = z.union([
+  VectorPmtilesSourceV3Schema,
+  VectorTrailsPmtilesSourceV3Schema,
+  GeologyPmtilesSourceV3Schema,
+  RasterPmtilesSourceV3Schema,
+  CompositeImagerySourceV3Schema,
+  RasterDemPmtilesSourceV3Schema,
+  XyzRasterSourceV3Schema,
+  WmsRasterSourceV3Schema,
+]).superRefine((source, context) => {
+  if (source.minimumZoom > source.maximumZoom) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["maximumZoom"],
+      message: "maximum zoom must not be lower than minimum zoom",
+    });
+  }
+  if ("archiveUrl" in source && !source.rights.redistributionAllowed) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["rights", "redistributionAllowed"],
+      message: "RockDev-hosted archives require redistribution rights",
+    });
+  }
+});
+export type RockdevMapSourceV3 = z.infer<typeof RockdevMapSourceV3Schema>;
+
+export const RockdevMapCatalogV3Schema = z.object({
+  schemaVersion: z.literal(3),
+  contract: z.literal(ROCKDEV_MAP_CATALOG_V3_CONTRACT),
+  catalogVersion: NonEmptyIdentifierSchema,
+  generatedAt: IsoDateTimeSchema,
+  areas: z.object({
+    park: RockdevGeoJsonAreaSchema,
+    land: RockdevGeoJsonAreaSchema,
+    acquisition: RockdevGeoJsonAreaSchema,
+    terrainSupport: RockdevGeoJsonAreaSchema,
+  }).strict(),
+  sources: z.array(RockdevMapSourceV3Schema).min(1).max(100),
+  trailRoutingGraph: RockdevTrailRoutingGraphV1Schema.optional(),
+}).strict().superRefine((catalog, context) => {
+  const identities = new Set<string>();
+  for (const [index, source] of catalog.sources.entries()) {
+    if (identities.has(source.sourceId)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["sources", index, "sourceId"],
+        message: "map source IDs must be unique",
+      });
+    }
+    identities.add(source.sourceId);
+  }
+  const requiredRoles: RockdevMapSourceRoleV3[] = [
+    "VECTOR_BASEMAP", "IMAGERY_BASEMAP", "GEOLOGY_OVERLAY", "TRAIL_OVERLAY",
+  ];
+  for (const role of requiredRoles) {
+    if (!catalog.sources.some((source) => source.role === role)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["sources"], message: `catalog v3 requires ${role}` });
+    }
+  }
+  const terrain = catalog.sources.filter((source) => source.role === "LIDAR_DEM");
+  if (!terrain.some((source) => source.terrainPurpose === "ANALYSIS" || source.terrainPurpose === "BOTH") ||
+      !terrain.some((source) => source.terrainPurpose === "VISUALIZATION" || source.terrainPurpose === "BOTH")) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["sources"],
+      message: "catalog v3 requires both analytical and display-capable terrain",
+    });
+  }
+  const hasTrails = catalog.sources.some((source) => source.role === "TRAIL_OVERLAY");
+  if (hasTrails !== (catalog.trailRoutingGraph !== undefined)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["trailRoutingGraph"],
+      message: "trail rendering and routing graph bindings must be published together",
+    });
+  }
+});
+export type RockdevMapCatalogV3 = z.infer<typeof RockdevMapCatalogV3Schema>;
+
+export const RockdevGeospatialDerivationReceiptV3Schema = z.object({
+  receiptId: UuidSchema,
+  kind: z.enum(["IMAGERY_OVERVIEW", "GEOLOGY_RASTER", "TERRAIN_RENDER", "ACCESS_WAYS", "MAP_PACK"]),
+  toolImageDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
+  inputs: z.array(z.object({ artifactId: NonEmptyIdentifierSchema, sha256: Sha256Schema }).strict()).min(1).max(100),
+  outputs: z.array(z.object({ artifactId: NonEmptyIdentifierSchema, sha256: Sha256Schema }).strict()).min(1).max(100),
+  parametersSha256: Sha256Schema,
+  receiptSha256: Sha256Schema,
+}).strict();
+
+export const RockdevGeospatialDeploymentV3Schema = z.object({
+  schemaVersion: z.literal(3),
+  contract: z.literal(ROCKDEV_GEOSPATIAL_DEPLOYMENT_V3_CONTRACT),
+  deploymentId: UuidSchema,
+  environment: z.enum(["STAGING", "PRODUCTION"]),
+  usageClass: z.enum(["COMMERCIAL", "NON_COMMERCIAL"]),
+  publicMapOrigin: CredentialFreeHttpsUrlSchema.refine(
+    (value) => new URL(value).origin === value,
+    "public map origin must be one exact HTTPS origin",
+  ),
+  previousCatalogVersion: NonEmptyIdentifierSchema,
+  changedCatalogIds: z.array(NonEmptyIdentifierSchema).min(1).max(100),
+  changedArtifactIds: z.array(NonEmptyIdentifierSchema).min(1).max(100),
+  catalog: RockdevMapCatalogV3Schema,
+  artifacts: z.array(z.object({
+    artifactId: NonEmptyIdentifierSchema,
+    sourceId: NonEmptyIdentifierSchema,
+    acquisitionUrl: CredentialFreeHttpsUrlSchema,
+    fileName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/u),
+    sha256: Sha256Schema,
+    byteSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  }).strict()).length(10),
+  derivationReceipts: z.array(RockdevGeospatialDerivationReceiptV3Schema).min(1).max(100),
+  generatedAt: IsoDateTimeSchema,
+}).strict().superRefine((deployment, context) => {
+  const artifactIds = new Set(deployment.artifacts.map((artifact) => artifact.artifactId));
+  const artifactSourceIds = new Set(deployment.artifacts.map((artifact) => artifact.sourceId));
+  if (artifactIds.size !== deployment.artifacts.length ||
+      artifactSourceIds.size !== deployment.artifacts.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["artifacts"], message: "hosted artifact and source IDs must be unique" });
+  }
+  for (const [index, artifactId] of deployment.changedArtifactIds.entries()) {
+    if (!artifactIds.has(artifactId)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["changedArtifactIds", index], message: "changed artifact is absent from deployment inventory" });
+    }
+  }
+  const containsLneg = deployment.catalog.sources.some((source) => source.role === "GEOLOGY_OVERLAY");
+  if (containsLneg && deployment.usageClass !== "NON_COMMERCIAL") {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["usageClass"], message: "deployments containing LNEG data must be non-commercial" });
+  }
+  const catalogIds = new Set(deployment.catalog.sources.map((source) => source.sourceId));
+  if (deployment.catalog.trailRoutingGraph) catalogIds.add("arrabida-trail-routing");
+  if (new Set(deployment.changedCatalogIds).size !== deployment.changedCatalogIds.length ||
+      deployment.changedCatalogIds.some((sourceId) => !catalogIds.has(sourceId)) ||
+      deployment.catalog.catalogVersion === deployment.previousCatalogVersion) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["changedCatalogIds"], message: "changed catalog IDs must be unique current bindings in a new catalog version" });
+  }
+  if (new Set(deployment.changedArtifactIds).size !== deployment.changedArtifactIds.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["changedArtifactIds"], message: "changed artifact IDs must be unique" });
+  }
+  const expectedSourceIds = new Set<string>();
+  for (const [index, source] of deployment.catalog.sources.entries()) {
+    if (!("archiveUrl" in source)) continue;
+    expectedSourceIds.add(source.sourceId);
+    const artifact = deployment.artifacts.find((candidate) => candidate.sourceId === source.sourceId);
+    if (!artifact || artifact.sha256 !== source.archiveSha256 ||
+        artifact.byteSize !== source.archiveByteSize ||
+        new URL(source.archiveUrl).origin !== deployment.publicMapOrigin ||
+        new URL(source.archiveUrl).pathname !== `/maps/${artifact.fileName}` ||
+        artifact.acquisitionUrl !== `${deployment.publicMapOrigin}/acquisition/${artifact.fileName}`) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["catalog", "sources", index], message: "hosted v3 catalog source is not bound to its exact acquisition artifact" });
+    }
+  }
+  if (deployment.catalog.trailRoutingGraph) {
+    expectedSourceIds.add("arrabida-trail-routing");
+    const graph = deployment.catalog.trailRoutingGraph;
+    const artifact = deployment.artifacts.find((candidate) => candidate.sourceId === "arrabida-trail-routing");
+    if (!artifact || artifact.sha256 !== graph.archiveSha256 || artifact.byteSize !== graph.archiveByteSize ||
+        new URL(graph.archiveUrl).origin !== deployment.publicMapOrigin ||
+        new URL(graph.archiveUrl).pathname !== `/maps/${artifact.fileName}` ||
+        artifact.acquisitionUrl !== `${deployment.publicMapOrigin}/acquisition/${artifact.fileName}`) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["catalog", "trailRoutingGraph"], message: "v3 routing graph is not bound to its exact acquisition artifact" });
+    }
+  }
+  for (const [index, artifact] of deployment.artifacts.entries()) {
+    if (!expectedSourceIds.has(artifact.sourceId)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["artifacts", index], message: "v3 acquisition artifact has no hosted catalog binding" });
+    }
+  }
+});
+export type RockdevGeospatialDeploymentV3 = z.infer<
+  typeof RockdevGeospatialDeploymentV3Schema
+>;
+
 export const RockdevMapCatalogSchema = z.union([
+  RockdevMapCatalogV3Schema,
   RockdevMapCatalogV2Schema,
   RockdevMapCatalogV1Schema,
 ]);
 export type RockdevMapCatalog = z.infer<typeof RockdevMapCatalogSchema>;
-export type RockdevMapSource = RockdevMapSourceV1 | RockdevMapSourceV2;
+export type RockdevMapSource = RockdevMapSourceV1 | RockdevMapSourceV2 | RockdevMapSourceV3;
 
 export const RockdevDetectorCandidateV1Schema = z.object({
   candidateId: UuidSchema,

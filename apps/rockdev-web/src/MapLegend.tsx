@@ -1,0 +1,57 @@
+import { Typography } from "antd";
+import {
+  candidatePresentation, candidateStatusPresentation, lifecyclePresentation,
+  mapOverlayPresentation, placeKindPresentation, RESTRICTED_TRAIL_CASING,
+  trailPresentation,
+} from "./presentation-registry.js";
+
+function Swatch({ color, glyph, line, dash }: {
+  color: string; glyph?: string; line?: boolean; dash?: readonly number[];
+}) {
+  return line
+    ? <span className="legend-line" style={{ borderColor: color,
+        borderStyle: dash?.includes(0) ? "solid" : "dashed" }} aria-hidden="true" />
+    : <span className="legend-symbol" style={{ background: color }} aria-hidden="true">{glyph}</span>;
+}
+
+export function MapLegend() {
+  return (
+    <aside className="rockdev-map-legend" aria-label="Complete map legend" tabIndex={0}>
+      <Typography.Text strong>Map legend</Typography.Text>
+      <Typography.Text className="legend-heading">Place lifecycle · primary glyph</Typography.Text>
+      {Object.values(lifecyclePresentation).map((item) => <span className="legend-row" key={item.label}>
+        <Swatch color={item.color} glyph={item.glyph} />{item.label}
+      </span>)}
+      <Typography.Text className="legend-heading">Place kind · compact badge</Typography.Text>
+      {Object.entries(placeKindPresentation).map(([kind, item]) => <span className="legend-row" key={item.label}>
+        {kind === "BOULDER"
+          ? <span className="legend-boulder-symbol" aria-hidden="true">
+              <img src="/icons/boulder.svg" alt="" />
+            </span>
+          : <Swatch color="#102a43" glyph={item.badge} />}
+        {item.label}
+      </span>)}
+      <Typography.Text className="legend-heading">Detector candidate kind</Typography.Text>
+      {Object.values(candidatePresentation).map((item) => <span className="legend-row" key={item.label}>
+        <Swatch color={item.color} glyph={item.glyph} />{item.label}
+      </span>)}
+      <Typography.Text className="legend-heading">Review status</Typography.Text>
+      {Object.values(candidateStatusPresentation).map((item) => <span className="legend-row" key={item.label}>
+        <Swatch color={item.color} />{item.label}
+      </span>)}
+      <Typography.Text className="legend-heading">OSM trail rendering</Typography.Text>
+      {Object.values(trailPresentation).map((item) => <span className="legend-row" key={item.label}>
+        <Swatch color={item.color} line dash={item.dash} />{item.label}
+      </span>)}
+      <span className="legend-row"><Swatch color={RESTRICTED_TRAIL_CASING} line />Private / prohibited casing</span>
+      <Typography.Text className="legend-heading">Map interaction</Typography.Text>
+      {Object.values(mapOverlayPresentation).map((item) => <span className="legend-row" key={item.label}>
+        <Swatch color={item.color} line={item.label.includes("route") || item.label.includes("profile") || item.label.includes("bounds")} />{item.label}
+      </span>)}
+      <Typography.Text type="secondary" className="legend-safety">
+        Trail access is advisory—obey signs and landowner restrictions. Review status describes evidence decisions;
+        analysis and visualization terrain describe DEM purpose and are not review states.
+      </Typography.Text>
+    </aside>
+  );
+}

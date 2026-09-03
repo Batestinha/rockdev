@@ -1,0 +1,51 @@
+import importlib.util
+import math
+import unittest
+from pathlib import Path
+
+
+SCRIPT = Path(__file__).parents[1] / "build-lneg-geology-raster.py"
+SPEC = importlib.util.spec_from_file_location("build_lneg_geology_raster", SCRIPT)
+assert SPEC is not None and SPEC.loader is not None
+MODULE = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(MODULE)
+
+
+class LnegGeologyRasterTests(unittest.TestCase):
+    def test_selects_first_zoom_at_least_as_fine_as_native_pixel(self) -> None:
+        self.assertEqual(MODULE.select_maximum_zoom(10.0), 14)
+        self.assertEqual(MODULE.select_maximum_zoom(5.0), 15)
+        self.assertEqual(MODULE.select_maximum_zoom(2.5), 16)
+        self.assertEqual(MODULE.select_maximum_zoom(1.25), 17)
+        with self.assertRaisesRegex(MODULE.GeologyBuildError, "finer"):
+            MODULE.select_maximum_zoom(0.5)
+
+    def test_world_file_requires_six_finite_square_pixel_values(self) -> None:
+        parsed = MODULE.parse_world_file(b"2\n0\n0\n-2\n123\n456\n")
+        self.assertEqual(parsed["nativePixelMetres"], 2.0)
+        with self.assertRaisesRegex(MODULE.GeologyBuildError, "six finite"):
+            MODULE.parse_world_file(b"2\n0\nnan\n-2\n123\n456\n")
+        with self.assertRaisesRegex(MODULE.GeologyBuildError, "square"):
+            MODULE.parse_world_file(b"2\n0\n0\n-4\n123\n456\n")
+
+    def test_command_plan_clips_to_land_and_uses_png_tiles(self) -> None:
+        request = {
+            "minimumZoom": 12,
+            "landAoiPath": "/input/land.geojson",
+            "rasterPath": "/input/38-B.jpg",
+            "tools": {
+                "gdalwarp": "/bin/gdalwarp", "gdalTranslate": "/bin/gdal_translate",
+                "gdalAddo": "/bin/gdaladdo", "gdalinfo": "/bin/gdalinfo",
+                "pmtiles": "/bin/pmtiles",
+            },
+        }
+        plan = MODULE.command_plan(request, 15, MODULE.WEB_MERCATOR_PIXEL_ZOOM_ZERO / 2**15,
+                                   Path("/tmp/out.tif"), Path("/tmp/out.mbtiles"))
+        self.assertIn("-cutline", plan[0])
+        self.assertIn("-dstalpha", plan[0])
+        self.assertIn("TILE_FORMAT=PNG", plan[1])
+        self.assertEqual(plan[2][-3:], ["2", "4", "8"])
+
+
+if __name__ == "__main__":
+    unittest.main()

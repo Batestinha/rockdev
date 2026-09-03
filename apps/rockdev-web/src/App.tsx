@@ -10,6 +10,8 @@ import { RockdevOfflineProvider } from "./RockdevOfflineContext.js";
 import { RockdevOfflineUnlock, type OfflineBootstrap } from "./RockdevOfflineUnlock.js";
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
 import { useState } from "react";
+import { DgtAcquisitionPanel } from "./DgtAcquisitionPanel.js";
+import { DetectorGenerationPanel } from "./DetectorGenerationPanel.js";
 
 function RockdevHome({
   session,
@@ -67,6 +69,8 @@ function RockdevHome({
         userName={session.user.displayName}
         showSignOut={!offlineBootstrap}
       >
+        <DgtAcquisitionPanel />
+        <DetectorGenerationPanel />
         <RockdevWorkspace
         {...(merginUrl ? { merginUrl } : {})}
         {...(merginConfigurationError ? { merginError: merginConfigurationError } : {})}

@@ -1,17 +1,18 @@
 # RockDev geospatial pipeline
 
 This directory defines the offline, reproducible build boundary for terrestrial Parque Natural da
-Arrábida. Raw Ortofotos, LiDAR, national terrain, and OSM snapshots are protected working data,
-never canonical Catalog state and never production API mounts. Run the v2 source build only in the
+Arrábida. Raw Ortofotos, LiDAR, LNEG source media, national terrain, and OSM snapshots are protected
+working data, never canonical Catalog state and never production API mounts. Run the base v2 source build only in the
 pinned geospatial image, using `build-manifest.arrabida-v2.example.json` as the fail-closed template.
 
-The v3 catalog publishes eight public immutable artifacts: selectable Portugal Vector, DGT
+The v3 catalog publishes ten public immutable artifacts: selectable Portugal Vector, DGT
 Ortofotos 2025 WebP-95 imagery at zooms 8–19, physical OSM trail segments, the paired offline routing
-graph, regional 10 m terrain, 0.5 m LiDAR terrain, LiDAR slope, and LiDAR 2 m contours. (Portugal
-vector is supplied independently, so the geospatial build itself emits the latter seven.) It also
+graph, regional 10 m terrain, 0.5 m analytical LiDAR terrain, LiDAR slope, LiDAR 2 m contours,
+LNEG 38-B geology, and 2 m visualization terrain. (Portugal vector is supplied independently, while
+geology and visualization terrain have their own reviewed derivation receipts.) It also
 emits one private LiDAR analysis COG for the Rockdev-owned detector worker. The v3 transition
-derives only imagery overviews from the reviewed v1 Ortofotos archive; it does not rerun source
-acquisition, LiDAR processing, terrain detection, or approval workflows.
+derives imagery overviews, geology tiles, and smoothed visualization terrain without rerunning DGT
+source acquisition, analytical LiDAR processing, terrain detection, or approval workflows.
 
 ## Reviewed DGT sources
 
@@ -210,10 +211,55 @@ zoom WebP tiles fully decodes to 256×256 pixels. Existing output or receipt pat
 The mode-0400 receipt binds the parent source release, builder image, executable digests and
 versions, output digest, zoom inventory, and validation results. Keep both v1 and v2 archives.
 
-For catalog v3, generate the deployment manifest from the unchanged source manifest plus that
-derivation receipt and place all eight public files in an owner-private build context using their
+## LNEG geology and visualization terrain
+
+Acquire LNEG sheet 38-B manually into owner-private protected storage. Keep the original permission
+evidence there and commit only its redacted, digest-bound `NON_COMMERCIAL` source review. Validate
+the ZIP inventory, path safety, archive/member digests, JPG/JGW pairing, EPSG:3763 georeference, and
+review digest before extracting or building. Then run the geology builder in the digest-pinned
+geospatial image; its strict request binds the reviewed JPG/JGW, land AOI, executable paths, output,
+and new owner-private receipt:
+
+```sh
+npm run validate:lneg-38b-source -- --request /absolute/protected/lneg-validation-request.json
+npm run build:lneg-geology -- --request /absolute/protected/lneg-geology-build-request.json
+```
+
+The builder clips valid sheet coverage to the reviewed land AOI, reprojects to EPSG:3857, emits
+transparent 256 px PNG tiles, and chooses the first maximum zoom from 14–17 at least as fine as the
+native pixel size. Existing output or receipt paths are never overwritten.
+
+Build `arrabida-terrain-render-v1.pmtiles` from the immutable raw LiDAR binding, not the analytical
+PMTiles encoding. The builder decodes z16 elevations, applies one Gaussian sigma-2/radius-6 surface
+with cross-tile halos (including valid zero-metre cells and clamping only at archive boundaries),
+re-encodes z16 at 1/256 m, and derives z15 by averaging elevations:
+
+```sh
+npm run build:visualization-terrain -- \
+  --request /absolute/protected/visualization-terrain-build-request.json
+```
+
+Its immutable receipt fixes source/output digests, `GLOBAL_GAUSSIAN_SIGMA_2_RADIUS_6`, z15 elevation
+averaging, zooms 15–16, 2 m native resolution, and display exaggeration 0.75. Analysis tools must
+never sample this display derivative.
+
+The optional 1:1M LNEG context experiment is a separate shadow-only input. Its bounded acquisition
+allows only the reviewed lithology and fault collections, same-origin pagination, 16 MiB responses,
+100 pages, 100,000 features, and 256 MiB total:
+
+```sh
+npm run acquire:lneg-ogc -- \
+  --request /absolute/protected/lneg-ogc-request.json \
+  --output /absolute/protected/lneg-ogc-receipt.json
+```
+
+It is never a production generation, activation, sorting, suppression, site-creation, or RockDB
+proposal input.
+
+For catalog v3, generate the deployment manifest from the unchanged source manifest plus the three
+derivation receipts and place all ten public files in an owner-private build context using their
 exact immutable names: Portugal vector, Ortofotos v2, physical trails, routing graph, regional DEM,
-detail DEM, slope, and contours. The
+analytical detail DEM, slope, contours, LNEG geology, and visualization terrain. The
 production release builder verifies every byte length and SHA-256 before embedding them in the
 pinned `rockdev-map-acquisition` image. During closed-ingress bootstrap, the operator-profile
 acquisition service exposes those image-backed bytes at
@@ -224,27 +270,30 @@ after a bounded range probe at the acquisition URL returns the PMTiles header ra
 application's HTML fallback.
 
 ```sh
-npm run prepare:geospatial-deployment -- \
+npm run prepare:geospatial-deployment:v3 -- \
   --source-manifest /absolute/protected-build/output/arrabida-source-manifest.json \
   --base-catalog /absolute/rockdev/ops/geospatial/base-catalog.rockdev-portugal.json \
   --portugal-archive /absolute/owner-private-geospatial-input/portugal.pmtiles \
   --artifact-root /absolute/protected-build/output \
   --aoi-root /absolute/protected-source/aoi/arrabida-2026-08-29 \
   --imagery-receipt /absolute/protected-release/arrabida-ortofotos-2025-v2.receipt.json \
+  --geology-receipt /absolute/protected-release/arrabida-lneg-cgp50k-38b-v1.receipt.json \
+  --terrain-receipt /absolute/protected-release/arrabida-terrain-render-v1.receipt.json \
   --catalog-version arrabida-dgt-ortofotos-lidar-trails-2026-09-02-v3 \
   --previous-catalog-version arrabida-dgt-ortofotos-lidar-trails-2026-08-30-v2 \
   --generated-at REVIEWED_ISO_TIME \
+  --deployment-id REVIEWED_UUID \
   --output /absolute/protected-release/geospatial-deployment-manifest
 ```
 
 The generator refuses an existing output, verifies all unchanged source artifacts, the derived
-imagery, receipt, and reviewed Portugal archive byte-for-byte, decodes the routing graph to bind its
-node and edge counts, and copies the exact reviewed AOI geometry into catalog v3. It emits deployment
-manifest v2 with the complete recovery inventory, previous catalog version, the exact changed source
-ID, and embedded derivation receipt. The legacy command without the three overview-transition flags
-continues to emit deployment manifest v1 for full recovery. See
-`deployment-manifest.arrabida-v3.example.json` and
-`deployment-manifest.arrabida-v2.example.json`; neither contains deployable digests.
+imagery, geology, visualization terrain, receipts, and reviewed Portugal archive byte-for-byte,
+decodes the routing graph to bind its node and edge counts, and copies the exact reviewed AOI
+geometry into catalog v3. It emits deployment manifest v3 with `NON_COMMERCIAL` usage, the complete
+ten-artifact recovery inventory, previous catalog version, exact changed catalog/artifact IDs, and
+all generalized derivation receipts. The legacy `prepare:geospatial-deployment` command continues
+to read and emit deployment v1/v2 for historical recovery. Example manifests contain no deployable
+digests.
 
 ## Reproducible artifact flow
 
@@ -267,20 +316,23 @@ The flow is:
    geometry export; export uses a disk-backed node-location index and preserves numeric OSM way IDs,
    then Rockdev bounds-rejects and clips each line against the exact land AOI. Private/prohibited
    geometry remains visible in red but is absent from the routing graph.
-3. Create the catalog/deployment manifest from the emitted SHA-256 inventory. Hosted catalog
-   sources must match acquisition URL, file name, byte length, and digest exactly.
+3. Create catalog v3/deployment v3 from the emitted SHA-256 inventory plus the imagery, geology,
+   and visualization-terrain receipts. All ten hosted artifacts must match acquisition URL, file
+   name, byte length, and digest exactly, and any LNEG deployment must be `NON_COMMERCIAL`.
 4. Run `scripts/publish-geospatial-map-data.ts` through the production `map-data-init` operator.
-   For a v2 transition manifest it reuses unchanged files only if the current catalog bindings and
-   safe filesystem metadata match exactly. The normal v3 upgrade therefore range-downloads and
-   hashes only Ortofotos v2. Any mismatch falls back to full digest verification. Legacy deployment
+   For a v2/v3 transition manifest it reuses unchanged files only if the current catalog bindings
+   and safe filesystem metadata match exactly. The normal v3 upgrade therefore range-downloads and
+   hashes only Ortofotos v2, geology, and visualization terrain. Any mismatch falls back to full digest verification. Legacy deployment
    manifests retain the full verification path. `catalog.json` is replaced atomically only after
    every required archive is present and verified.
 5. Place the immutable source manifest, its bound private analysis COG and land AOI, model, label
-   set, and a small v2 `.job.json` in the dedicated detector volume. The Rockdev-owned,
+   set, ACCESS_WAYS artifact, immutable generation profile, and a small v4 `.job.json` in the
+   dedicated detector volume. The Rockdev-owned,
    network-isolated worker verifies the COG/AOI against that source manifest, derives and
    non-max-suppresses bounded 16×16 terrain patches itself, scores them, submits the run only to the
    authenticated internal API, and writes an immutable receipt binding the generated candidate-set
-   digest. Legacy v1 jobs remain readable, but production proposal generation uses v2; no external
+   digest. Legacy v1–v3 jobs remain readable, but new generation uses v4 and
+   `CLIFF_TOE_APRON_V1`; no external
    candidate document is required. An administrator must first approve the exact source release
    digest.
 6. Eligible shadow runs self-activate only at 100 or more predicted holdout positives and at least

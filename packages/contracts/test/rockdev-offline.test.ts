@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   ROCKDEV_OFFLINE_CONTRACT,
+  ROCKDEV_OFFLINE_SYNC_V2_CONTRACT,
+  RockdevOfflineSyncBatchV2Schema,
+  RockdevPlaceFieldAssignmentV2Schema,
   RockdevOfflineSyncBatchV1Schema,
 } from "../src/index.js";
 
@@ -56,5 +59,65 @@ describe("RockDev offline contract", () => {
     const mime = fixture();
     mime.objects[0]!.mimeType = "application/octet-stream";
     expect(() => RockdevOfflineSyncBatchV1Schema.parse(mime)).toThrow();
+  });
+
+  it("binds v2 place assignments to exact Mergin feature identities", () => {
+    expect(RockdevPlaceFieldAssignmentV2Schema.parse({
+      assignmentId: "00000000-0000-4000-8000-000000000021",
+      placeId: "00000000-0000-4000-8000-000000000022",
+      placeKind: "BOULDER",
+      projectId: "rockdev-field",
+      sourceFeatureId: "00000000-0000-4000-8000-000000000023",
+      assignedAt: "2026-09-03T10:00:00.000Z",
+    }).placeKind).toBe("BOULDER");
+    expect(() => RockdevPlaceFieldAssignmentV2Schema.parse({
+      assignmentId: "00000000-0000-4000-8000-000000000021",
+      placeId: "00000000-0000-4000-8000-000000000022",
+      placeKind: "BOULDER",
+      projectId: "rockdev-field",
+      sourceFeatureId: "00000000-0000-4000-8000-000000000023",
+      assignedAt: "2026-09-03T10:00:00.000Z",
+      credential: "must-never-cross-the-boundary",
+    })).toThrow();
+  });
+
+  it("requires pending-place renames to follow their creation in a v2 batch", () => {
+    const creation = {
+      kind: "SITE_CREATE" as const,
+      operationId: "00000000-0000-4000-8000-000000000031",
+      featureId: "00000000-0000-4000-8000-000000000032",
+      name: "Pending place",
+      location: { type: "Point" as const, coordinates: [-8.9, 38.5] },
+      observedAt: "2026-09-03T10:00:00.000Z",
+    };
+    const rename = {
+      kind: "PLACE_RENAME" as const,
+      operationId: "00000000-0000-4000-8000-000000000033",
+      target: {
+        referenceKind: "PENDING_CREATION" as const,
+        creationOperationId: creation.operationId,
+        expectedName: creation.name,
+      },
+      name: "Renamed pending place",
+      observedAt: "2026-09-03T10:01:00.000Z",
+    };
+    const batch = {
+      schemaVersion: 2 as const,
+      contract: ROCKDEV_OFFLINE_SYNC_V2_CONTRACT,
+      batchId: "00000000-0000-4000-8000-000000000034",
+      deviceId: "00000000-0000-4000-8000-000000000035",
+      sequence: 1,
+      projectId: "rockdev-field",
+      baseProjectVersion: 7,
+      createdAt: "2026-09-03T10:00:00.000Z",
+      submissionState: "NEVER_ATTEMPTED" as const,
+      operations: [creation, rename],
+      objects: [],
+    };
+    expect(RockdevOfflineSyncBatchV2Schema.parse(batch).operations).toHaveLength(2);
+    expect(() => RockdevOfflineSyncBatchV2Schema.parse({
+      ...batch,
+      operations: [rename, creation],
+    })).toThrow();
   });
 });

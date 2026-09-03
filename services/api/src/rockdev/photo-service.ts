@@ -583,17 +583,26 @@ export class RockdevPhotoService {
       } else {
         const availability = await client.query<{
           boulder_archived_at: Date | null;
-          site_state: SiteAvailabilityRow["current_state"];
+          boulder_tombstoned_at: Date | null;
+          place_epoch: number;
+          v2_ancestor_blocked: boolean;
+          site_state: SiteAvailabilityRow["current_state"] | null;
           site_archived_at: Date | null;
         }>(
           `
             SELECT boulder.archived_at AS boulder_archived_at,
+                   boulder.tombstoned_at AS boulder_tombstoned_at,
+                   boulder.place_epoch,
+                   CASE WHEN boulder.place_epoch = 2
+                     THEN rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id)
+                     ELSE false
+                   END AS v2_ancestor_blocked,
                    site.current_state AS site_state,
                    site.archived_at AS site_archived_at
             FROM rockdev.boulders AS boulder
-            JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
+            LEFT JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
             WHERE boulder.id = $1
-            FOR UPDATE OF boulder, site
+            FOR UPDATE OF boulder
           `,
           [boulderId],
         );
@@ -601,7 +610,13 @@ export class RockdevPhotoService {
         if (!target) {
           throw new RockdevPhotoPolicyError("boulder_not_found", "Rockdev boulder was not found");
         }
-        if (target.boulder_archived_at || target.site_archived_at || target.site_state === "BUSTED") {
+        if (
+          target.boulder_archived_at ||
+          target.boulder_tombstoned_at ||
+          target.v2_ancestor_blocked ||
+          (target.place_epoch === 1 &&
+            (target.site_archived_at || !target.site_state || target.site_state === "BUSTED"))
+        ) {
           throw new RockdevPhotoPolicyError(
             "boulder_unavailable",
             "Busted or archived Rockdev records cannot accept photos",
@@ -779,6 +794,35 @@ export class RockdevPhotoService {
         return response;
       }
 
+      const availability = await client.query<{ available: boolean }>(
+        `
+          SELECT (
+            boulder.archived_at IS NULL
+            AND boulder.tombstoned_at IS NULL
+            AND (
+              (boulder.place_epoch = 1
+                AND site.id IS NOT NULL
+                AND site.archived_at IS NULL
+                AND site.current_state <> 'BUSTED')
+              OR
+              (boulder.place_epoch = 2
+                AND NOT rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id))
+            )
+          ) AS available
+          FROM rockdev.boulders AS boulder
+          LEFT JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
+          WHERE boulder.id = $1
+          FOR UPDATE OF boulder
+        `,
+        [intent.boulder_id],
+      );
+      if (!availability.rows[0]?.available) {
+        throw new RockdevPhotoPolicyError(
+          "boulder_unavailable",
+          "Busted, archived, or deleted Rockdev records cannot accept photos",
+        );
+      }
+
       const blobResult = await client.query<{
         id: string;
         object_key: string;
@@ -927,15 +971,24 @@ export class RockdevPhotoService {
           FROM rockdev.protected_photos AS photo
           JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
           JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
-          JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
+          LEFT JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
           JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
           WHERE photo.id = $1
             AND photo.deleted_at IS NULL
             AND submission.archived_at IS NULL
             AND boulder.archived_at IS NULL
-            AND site.archived_at IS NULL
+            AND boulder.tombstoned_at IS NULL
             AND blob.purged_at IS NULL
-          FOR SHARE OF photo, submission, boulder, site, blob
+            AND (
+              (boulder.place_epoch = 1
+                AND site.id IS NOT NULL
+                AND site.archived_at IS NULL
+                AND site.current_state <> 'BUSTED')
+              OR
+              (boulder.place_epoch = 2
+                AND NOT rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id))
+            )
+          FOR SHARE OF photo, submission, boulder, blob
         `,
         [photoId],
       );
@@ -985,21 +1038,30 @@ export class RockdevPhotoService {
         deleted_at: Date | null;
         purged_at: Date | null;
         boulder_archived_at: Date | null;
+        boulder_tombstoned_at: Date | null;
+        place_epoch: number;
+        v2_ancestor_blocked: boolean;
         site_archived_at: Date | null;
-        site_state: SiteAvailabilityRow["current_state"];
+        site_state: SiteAvailabilityRow["current_state"] | null;
       }>(
         `
           SELECT photo.canonical_pixel_sha256, photo.deleted_at, blob.purged_at,
                  boulder.archived_at AS boulder_archived_at,
+                 boulder.tombstoned_at AS boulder_tombstoned_at,
+                 boulder.place_epoch,
+                 CASE WHEN boulder.place_epoch = 2
+                   THEN rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id)
+                   ELSE false
+                 END AS v2_ancestor_blocked,
                  site.archived_at AS site_archived_at,
                  site.current_state AS site_state
           FROM rockdev.protected_photos AS photo
           JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
           JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
           JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
-          JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
+          LEFT JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
           WHERE photo.id = $1
-          FOR UPDATE OF photo, boulder, site
+          FOR UPDATE OF photo, boulder
         `,
         [photoId],
       );
@@ -1013,8 +1075,12 @@ export class RockdevPhotoService {
       if (
         targetPhoto.purged_at ||
         targetPhoto.boulder_archived_at ||
-        targetPhoto.site_archived_at ||
-        targetPhoto.site_state === "BUSTED"
+        targetPhoto.boulder_tombstoned_at ||
+        targetPhoto.v2_ancestor_blocked ||
+        (targetPhoto.place_epoch === 1 &&
+          (targetPhoto.site_archived_at ||
+            !targetPhoto.site_state ||
+            targetPhoto.site_state === "BUSTED"))
       ) {
         throw new RockdevPhotoPolicyError(
           "site_unavailable",
@@ -1147,14 +1213,23 @@ export class RockdevPhotoService {
         photo_deleted_at: Date | null;
         blob_purged_at: Date | null;
         boulder_archived_at: Date | null;
+        boulder_tombstoned_at: Date | null;
+        place_epoch: number;
+        v2_ancestor_blocked: boolean;
         site_archived_at: Date | null;
-        site_state: SiteAvailabilityRow["current_state"];
+        site_state: SiteAvailabilityRow["current_state"] | null;
       }>(
         `
           SELECT document.state, document.export_freeze_state,
                  photo.deleted_at AS photo_deleted_at,
                  blob.purged_at AS blob_purged_at,
                  boulder.archived_at AS boulder_archived_at,
+                 boulder.tombstoned_at AS boulder_tombstoned_at,
+                 boulder.place_epoch,
+                 CASE WHEN boulder.place_epoch = 2
+                   THEN rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id)
+                   ELSE false
+                 END AS v2_ancestor_blocked,
                  site.archived_at AS site_archived_at,
                  site.current_state AS site_state
           FROM rockdev.drawing_documents AS document
@@ -1162,9 +1237,9 @@ export class RockdevPhotoService {
           JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
           JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
           JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
-          JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
+          LEFT JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
           WHERE document.id = $1
-          FOR UPDATE OF document, photo, boulder, site
+          FOR UPDATE OF document, photo, boulder
         `,
         [drawingDocumentId],
       );
@@ -1178,8 +1253,12 @@ export class RockdevPhotoService {
         target.photo_deleted_at !== null ||
         target.blob_purged_at !== null ||
         target.boulder_archived_at !== null ||
-        target.site_archived_at !== null ||
-        target.site_state === "BUSTED"
+        target.boulder_tombstoned_at !== null ||
+        target.v2_ancestor_blocked ||
+        (target.place_epoch === 1 &&
+          (target.site_archived_at !== null ||
+            !target.site_state ||
+            target.site_state === "BUSTED"))
       ) {
         throw new RockdevPhotoPolicyError(
           "drawing_unavailable",

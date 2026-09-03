@@ -33,6 +33,12 @@ export interface RockdevCatalogProposalSubmitter {
     expectedPayloadSha256: string,
     credential: RockdbRequestCredential,
   ): Promise<StoredProposal>;
+  submitSealedPlaceSnapshot(
+    client: PoolClient,
+    snapshotId: string,
+    expectedPayloadSha256: string,
+    credential: RockdbRequestCredential,
+  ): Promise<StoredProposal>;
 }
 
 export class RockdevCatalogProposalConflictError extends Error {}
@@ -165,6 +171,59 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
       throw new Error("sealed Rockdev proposal envelope binding is invalid");
     }
 
+    return this.#submitEnvelope(envelope, expectedPayloadSha256, credential);
+  }
+
+  async submitSealedPlaceSnapshot(
+    client: PoolClient,
+    snapshotIdInput: string,
+    expectedPayloadSha256Input: string,
+    credential: RockdbRequestCredential,
+  ): Promise<StoredProposal> {
+    const snapshotId = UuidSchema.parse(snapshotIdInput);
+    const expectedPayloadSha256 = Sha256Schema.parse(expectedPayloadSha256Input);
+    const result = await client.query({
+      text: `
+        SELECT snapshot.canonical_payload,
+               snapshot.snapshot_sha256 AS payload_sha256,
+               snapshot.actor_user_id AS created_by,
+               snapshot.selected_aggregate_revision::text AS snapshot_revision,
+               coalesce(container.aggregate_revision, boulder.aggregate_revision)::text AS current_revision
+        FROM rockdev.place_promotion_snapshots_v2 snapshot
+        LEFT JOIN rockdev.development_place_containers container
+          ON container.id = snapshot.selected_container_place_id
+        LEFT JOIN rockdev.boulders boulder
+          ON boulder.id = snapshot.selected_boulder_id
+        WHERE snapshot.id = $1
+        FOR UPDATE OF snapshot
+      `,
+      values: [snapshotId],
+    });
+    const raw = result.rows[0];
+    if (!raw) throw new Error("sealed Rockdev place promotion snapshot was not found");
+    const row = SnapshotEnvelopeRowSchema.parse(raw);
+    if (row.current_revision !== row.snapshot_revision) {
+      throw new RockdevCatalogProposalConflictError("sealed Rockdev place snapshot is stale");
+    }
+    if (digest(row.canonical_payload) !== row.payload_sha256) {
+      throw new Error("sealed Rockdev place snapshot digest is invalid");
+    }
+    const payload = z.object({ envelope: CatalogProposalEnvelopeV1Schema }).passthrough()
+      .parse(row.canonical_payload);
+    const envelope: CatalogProposalEnvelopeV1 = payload.envelope;
+    if (envelope.sourceSystem !== "ROCKDEV" ||
+        envelope.submittedByUserId !== row.created_by ||
+        digest(envelope) !== expectedPayloadSha256) {
+      throw new Error("sealed Rockdev place proposal envelope binding is invalid");
+    }
+    return this.#submitEnvelope(envelope, expectedPayloadSha256, credential);
+  }
+
+  async #submitEnvelope(
+    envelope: CatalogProposalEnvelopeV1,
+    expectedPayloadSha256: string,
+    credential: RockdbRequestCredential,
+  ): Promise<StoredProposal> {
     let response: Response;
     try {
       response = await this.fetchImplementation(`${this.#origin}/v1/catalog/proposals`, {

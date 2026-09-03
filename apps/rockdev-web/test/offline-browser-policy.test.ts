@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { supportsRockdevOfflineCapabilities } from "../src/offline-storage.js";
-import { ROCKDEV_NAVIGATION_FALLBACK_DENYLIST } from "../vite.config.js";
+import {
+  ROCKDEV_NAVIGATION_FALLBACK_DENYLIST,
+  ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS,
+} from "../vite.config.js";
 
 describe("RockDev offline browser capability policy", () => {
   const complete = {
@@ -42,5 +45,17 @@ describe("RockDev offline browser capability policy", () => {
     }
     expect(ROCKDEV_NAVIGATION_FALLBACK_DENYLIST.some((pattern) =>
       pattern.test("/locations/018fd3dd"))).toBe(false);
+  });
+
+  it("forces DGT credential and acquisition traffic around service-worker caches", () => {
+    for (const path of [
+      "/platform-api/v1/applications/rockdev/provider-credentials/dgt-cdd",
+      "/api/v1/rockdev/dgt-acquisition/previews/00000000-0000-4000-8000-000000000001",
+    ]) {
+      expect(ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS.some((pattern) => pattern.test(path)))
+        .toBe(true);
+    }
+    expect(ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS.some((pattern) =>
+      pattern.test("/maps/arrabida.pmtiles"))).toBe(false);
   });
 });

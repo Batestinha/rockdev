@@ -55,6 +55,121 @@ function geospatialDeploymentManifest() {
   };
 }
 
+function upgradeFixtureToV3(manifest) {
+  const upgraded = structuredClone(manifest);
+  const digest = (character) => character.repeat(64);
+  upgraded.schemaVersion = 3;
+  upgraded.contract = "topomare.rockdev.geospatial-deployment.v3";
+  upgraded.deploymentId = "00000000-0000-4000-8000-000000000003";
+  upgraded.environment = "PRODUCTION";
+  upgraded.usageClass = "NON_COMMERCIAL";
+  upgraded.previousCatalogVersion = upgraded.catalog.catalogVersion;
+  upgraded.catalog.schemaVersion = 3;
+  upgraded.catalog.contract = "topomare.rockdev.map-catalog.v3";
+  upgraded.catalog.catalogVersion = `${upgraded.catalog.catalogVersion}-spatial-v3`;
+  for (const source of upgraded.catalog.sources) {
+    source.rights = { ...source.rights, useRestrictions: [] };
+    if (source.sourceId === "arrabida-base-dem") {
+      source.terrainPurpose = "BOTH";
+      source.displayExaggeration = 1;
+    } else if (source.sourceId === "arrabida-lidar-dem") {
+      source.terrainPurpose = "ANALYSIS";
+    }
+  }
+  const common = {
+    regionId: "arrabida",
+    coverage: upgraded.catalog.areas.land,
+    minimumZoom: 14,
+    maximumZoom: 17,
+    defaultPriority: 60,
+    attribution: { text: "Reviewed source", url: "https://example.test/review" },
+  };
+  const geology = {
+    ...common,
+    sourceId: "arrabida-lneg-cgp50k-38b",
+    sourceVersion: "lneg-cgp50k-38b-v1",
+    title: "Geology · LNEG 38-B",
+    kind: "GEOLOGY_RASTER_PMTILES",
+    role: "GEOLOGY_OVERLAY",
+    rights: {
+      viewAllowed: true, offlineAllowed: true, analysisAllowed: false,
+      redistributionAllowed: true, licenseUrl: "https://example.test/lneg",
+      reviewedAt: "2026-09-03T00:00:00.000Z", basisSha256: digest("a"),
+      useRestrictions: ["NON_COMMERCIAL"],
+    },
+    archiveUrl: "https://rockdev.topomare.de/maps/arrabida-lneg-cgp50k-38b-v1.pmtiles",
+    archiveSha256: digest("b"), archiveByteSize: 101,
+    tileSize: 256, format: "PNG", initialOpacity: 0.55, initiallyVisible: false,
+    lneg: {
+      sheet: "38-B", scaleDenominator: 50_000, publicationYear: 1994,
+      sourceCrs: "EPSG:3763",
+      georeference: { method: "JGW_AFFINE", imageSha256: digest("c"),
+        worldFileSha256: digest("d"), clippedCoverageSha256: digest("e") },
+      officialMetadataUrl: "https://example.test/lneg",
+    },
+  };
+  const detail = upgraded.catalog.sources.find((source) =>
+    source.sourceId === "arrabida-lidar-dem");
+  const terrainRender = {
+    ...common,
+    coverage: upgraded.catalog.areas.terrainSupport,
+    minimumZoom: 15,
+    maximumZoom: 16,
+    sourceId: "arrabida-terrain-render",
+    sourceVersion: "dgt-lidar-render-2m-gaussian4m-v1",
+    title: "Visualization terrain",
+    kind: "RASTER_DEM_PMTILES",
+    role: "LIDAR_DEM",
+    rights: { ...detail.rights },
+    archiveUrl: "https://rockdev.topomare.de/maps/arrabida-terrain-render-v1.pmtiles",
+    archiveSha256: digest("f"), archiveByteSize: 102,
+    encoding: "terrarium", tileSize: 256, verticalDatum: "CASCAIS_HEIGHT",
+    resolutionClass: "RENDER", nativeResolutionMetres: 2,
+    terrainPurpose: "VISUALIZATION", displayExaggeration: 0.75,
+    derivation: { algorithm: "GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1",
+      sourceReleaseId: "source-release", sourceSha256: digest("1"), receiptSha256: digest("2") },
+  };
+  upgraded.catalog.sources.splice(2, 0, geology);
+  upgraded.catalog.sources.splice(6, 0, terrainRender);
+  upgraded.artifacts = upgraded.artifacts.map((artifact) => ({
+    artifactId: artifact.sourceId,
+    ...artifact,
+  }));
+  upgraded.artifacts.splice(2, 0, {
+    artifactId: geology.sourceId, sourceId: geology.sourceId,
+    acquisitionUrl: "https://rockdev.topomare.de/acquisition/arrabida-lneg-cgp50k-38b-v1.pmtiles",
+    fileName: "arrabida-lneg-cgp50k-38b-v1.pmtiles",
+    sha256: geology.archiveSha256, byteSize: geology.archiveByteSize,
+  });
+  upgraded.artifacts.splice(7, 0, {
+    artifactId: terrainRender.sourceId, sourceId: terrainRender.sourceId,
+    acquisitionUrl: "https://rockdev.topomare.de/acquisition/arrabida-terrain-render-v1.pmtiles",
+    fileName: "arrabida-terrain-render-v1.pmtiles",
+    sha256: terrainRender.archiveSha256, byteSize: terrainRender.archiveByteSize,
+  });
+  const targets = [
+    ["IMAGERY_OVERVIEW", "arrabida-ortofotos-2025", "3"],
+    ["GEOLOGY_RASTER", geology.sourceId, "4"],
+    ["TERRAIN_RENDER", terrainRender.sourceId, "5"],
+  ];
+  upgraded.derivationReceipts = targets.map(([kind, artifactId, character], index) => ({
+    receiptId: `00000000-0000-4000-8000-00000000000${index + 4}`,
+    kind,
+    toolImageDigest: `sha256:${digest(character)}`,
+    inputs: [{ artifactId: `protected:${artifactId}`, sha256: digest("6") }],
+    outputs: [{ artifactId, sha256: upgraded.artifacts.find((artifact) =>
+      artifact.artifactId === artifactId).sha256 }],
+    parametersSha256: digest("7"), receiptSha256: digest("8"),
+  }));
+  upgraded.changedCatalogIds = [
+    "arrabida-ortofotos-2025", geology.sourceId, terrainRender.sourceId,
+  ];
+  upgraded.changedArtifactIds = [...upgraded.changedCatalogIds];
+  delete upgraded.changedSourceIds;
+  delete upgraded.imageryDerivationReceipt;
+  return upgraded;
+}
+
 test("online-only satellite sources do not require a fictitious PMTiles artifact", () => {
   const manifest = geospatialDeploymentManifest();
   assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest));
@@ -98,25 +213,29 @@ test("deployment v2 binds the z8 imagery transition and complete recovery invent
     "../geospatial/deployment-manifest.arrabida-v3.example.json",
     import.meta.url,
   ), "utf8"));
-  assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest, environment));
+  const v2Environment = new Map(environment);
+  v2Environment.delete("ROCKDEV_MAP_GEOLOGY_FILE_NAME");
+  v2Environment.delete("ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME");
+  v2Environment.delete("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE");
+  assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest, v2Environment));
 
   const wrongParent = structuredClone(manifest);
   wrongParent.imageryDerivationReceipt.receipt.parent.catalogVersion = "unrelated-catalog";
-  assert.throws(() => validateGeospatialDeploymentManifest(wrongParent, environment),
+  assert.throws(() => validateGeospatialDeploymentManifest(wrongParent, v2Environment),
     /geospatial_deployment_manifest_invalid/u);
 
   const incompleteInventory = structuredClone(manifest);
   incompleteInventory.imageryDerivationReceipt.receipt.zoomInventory.pop();
-  assert.throws(() => validateGeospatialDeploymentManifest(incompleteInventory, environment),
+  assert.throws(() => validateGeospatialDeploymentManifest(incompleteInventory, v2Environment),
     /geospatial_deployment_manifest_invalid/u);
 
   const wrongProvenance = structuredClone(manifest);
   wrongProvenance.catalog.sources.find((source) =>
     source.sourceId === "arrabida-ortofotos-2025").online.layers = "unreviewed";
-  assert.throws(() => validateGeospatialDeploymentManifest(wrongProvenance, environment),
+  assert.throws(() => validateGeospatialDeploymentManifest(wrongProvenance, v2Environment),
     /geospatial_deployment_manifest_invalid/u);
 
-  const wrongRuntime = new Map(environment);
+  const wrongRuntime = new Map(v2Environment);
   wrongRuntime.set("ROCKDEV_MAP_IMAGERY_FILE_NAME", "arrabida-ortofotos-2025-v1.pmtiles");
   wrongRuntime.set("ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
     "dgt-ortofotos-2025-webp95-v1");
@@ -131,6 +250,32 @@ test("deployment v2 binds the z8 imagery transition and complete recovery invent
   delete receiptless.changedSourceIds;
   delete receiptless.imageryDerivationReceipt;
   assert.throws(() => validateGeospatialDeploymentManifest(receiptless),
+    /geospatial_deployment_manifest_invalid/u);
+});
+
+test("deployment v3 binds the exact ten-artifact non-commercial spatial epoch", async () => {
+  const parent = JSON.parse(await readFile(new URL(
+    "../geospatial/deployment-manifest.arrabida-v3.example.json",
+    import.meta.url,
+  ), "utf8"));
+  const manifest = upgradeFixtureToV3(parent);
+  assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest, environment));
+
+  const commercial = structuredClone(manifest);
+  commercial.usageClass = "COMMERCIAL";
+  assert.throws(() => validateGeospatialDeploymentManifest(commercial, environment),
+    /geospatial_deployment_manifest_invalid/u);
+
+  const scoringLeak = structuredClone(manifest);
+  scoringLeak.catalog.sources.find((source) =>
+    source.sourceId === "arrabida-terrain-render").terrainPurpose = "ANALYSIS";
+  assert.throws(() => validateGeospatialDeploymentManifest(scoringLeak, environment),
+    /geospatial_deployment_manifest_invalid/u);
+
+  const missingGeology = structuredClone(manifest);
+  missingGeology.artifacts = missingGeology.artifacts.filter((artifact) =>
+    artifact.sourceId !== "arrabida-lneg-cgp50k-38b");
+  assert.throws(() => validateGeospatialDeploymentManifest(missingGeology, environment),
     /geospatial_deployment_manifest_invalid/u);
 });
 
@@ -218,6 +363,43 @@ test("map acquisition is image-backed and reachable only through the web tier", 
     /compose_source_bind:map-acquisition/u);
 });
 
+test("DGT acquisition has no database path and starts behind all locked feature flags", () => {
+  const model = renderCompose(environmentPath.pathname);
+  const agent = model.services["dgt-acquisition-agent"];
+  const initializer = model.services["dgt-acquisition-data-init"];
+  assert.deepEqual(Object.keys(agent.networks).sort(), ["backend", "egress"]);
+  assert.equal(Object.keys(agent.environment).some((key) => key.includes("DATABASE")), false);
+  assert.deepEqual(agent.secrets.map((secret) => secret.source).sort(), [
+    "dgt_agent_machine_delegation",
+    "dgt_agent_platform_client_secret",
+  ]);
+  assert.equal(agent.volumes.length, 1);
+  assert.equal(agent.volumes[0].source, "dgt-acquisition-data");
+  assert.equal(agent.volumes[0].read_only, undefined);
+  assert.equal(initializer.network_mode, "none");
+  assert.deepEqual(initializer.cap_drop, ["ALL"]);
+  assert.deepEqual(initializer.cap_add, ["CHOWN", "FOWNER"]);
+  assert.equal(environment.get("ROCKDEV_DGT_ACQUISITION_ENABLED"), "false");
+  assert.equal(environment.get("ROCKDEV_SPATIAL_EPOCH_ENABLED"), "false");
+  assert.equal(environment.get("ROCKDEV_DETECTOR_GENERATION_ENABLED"), "false");
+  assert.equal(environment.get("ROCKDEV_LNEG_EXPERIMENT_ENABLED"), "false");
+
+  const databaseCredential = structuredClone(model);
+  databaseCredential.services["dgt-acquisition-agent"].environment.DATABASE_URL_FILE =
+    "/run/secrets/api-database-url";
+  assert.throws(
+    () => validateRenderedCompose(databaseCredential, environment, { allowExample: true }),
+    /dgt_acquisition_agent_boundary_invalid/u,
+  );
+
+  const databaseNetwork = structuredClone(model);
+  databaseNetwork.services["dgt-acquisition-agent"].networks["database"] = null;
+  assert.throws(
+    () => validateRenderedCompose(databaseNetwork, environment, { allowExample: true }),
+    /dgt_acquisition_agent_boundary_invalid/u,
+  );
+});
+
 test("deployment validation does not impose an aggregate host-memory prerequisite", () => {
   const model = renderCompose(environmentPath.pathname);
   model.services["drawpile-export-worker"].mem_limit = 64 * 1024 ** 3;
@@ -254,7 +436,7 @@ test("Mergin browser session handoff stays on the bounded API-to-Mergin network"
 
 test("single-host Compose uses scoped host files instead of Swarm-only external secrets", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(Object.keys(model.secrets).length, 65);
+  assert.equal(Object.keys(model.secrets).length, 67);
   assert.equal(model.secrets.api_database_url.external, undefined);
   assert.equal(
     model.secrets.api_database_url.file,

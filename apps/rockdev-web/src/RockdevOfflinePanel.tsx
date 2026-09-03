@@ -4,15 +4,26 @@ import { useEffect, useRef, useState } from "react";
 import type {
   RockdevMapCatalog,
   RockdevMapSourceV2,
+  RockdevMapSourceV3,
   RockdevPortableMapPack,
+  RockdevPortableMapPackV2,
 } from "@topomare/rockdev-contracts";
 import {
   saveMapCatalogRegion,
   verifyAndMountPortableImagery,
+  verifyAndMountPortableMapPackV2,
   type MountedPortableImagery,
+  type MountedPortableMapPackV2,
 } from "./offline-pmtiles.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
-import { createPortableMapPack, loadPortableMapPack, portableMapPackDownloadUrl } from "./map-pack-api.js";
+import {
+  createPortableMapPack,
+  createPortableMapPackV2,
+  loadPortableMapPack,
+  loadPortableMapPackV2,
+  portableMapPackDownloadUrl,
+  portableMapPackV2DownloadUrl,
+} from "./map-pack-api.js";
 import type { MapSelectionBounds } from "./SiteMap.js";
 
 export interface RockdevMapViewport {
@@ -36,7 +47,7 @@ export function RockdevOfflinePanel({
   viewport?: RockdevMapViewport;
   portablePackBounds?: MapSelectionBounds;
   onSelectPortablePackBounds: () => void;
-  onPortablePackMounted: (pack: MountedPortableImagery) => void;
+  onPortablePackMounted: (pack: MountedPortableImagery | MountedPortableMapPackV2) => void;
 }) {
   const offline = useRockdevOffline();
   const [modal, setModal] = useState<"SETUP" | "UNLOCK">();
@@ -45,15 +56,21 @@ export function RockdevOfflinePanel({
   const [mapProgress, setMapProgress] = useState<number>();
   const [portableMaximumZoom, setPortableMaximumZoom] = useState(19);
   const [portablePack, setPortablePack] = useState<RockdevPortableMapPack>();
+  const [portablePackV2, setPortablePackV2] = useState<RockdevPortableMapPackV2>();
+  const [portableVerificationPhase, setPortableVerificationPhase] = useState<string>();
   const [portableVerificationProgress, setPortableVerificationProgress] = useState<number>();
-  const [mountedPortable, setMountedPortable] = useState<MountedPortableImagery>();
+  const [mountedPortable, setMountedPortable] = useState<MountedPortableImagery | MountedPortableMapPackV2>();
   const fileInput = useRef<HTMLInputElement>(null);
   const [form] = Form.useForm<{ pin: string; confirmation?: string }>();
-  const imagery = mapCatalog?.schemaVersion === 2
+  const imagery = mapCatalog && mapCatalog.schemaVersion !== 1
     ? mapCatalog.sources.find((source): source is Extract<
-      RockdevMapSourceV2,
+      RockdevMapSourceV2 | RockdevMapSourceV3,
       { kind: "COMPOSITE_IMAGERY" }
     > => source.role === "IMAGERY_BASEMAP" && source.kind === "COMPOSITE_IMAGERY")
+    : undefined;
+  const geology = mapCatalog?.schemaVersion === 3
+    ? mapCatalog.sources.find((source) => source.kind === "GEOLOGY_RASTER_PMTILES" &&
+      source.role === "GEOLOGY_OVERLAY")
     : undefined;
 
   useEffect(() => {
@@ -68,6 +85,19 @@ export function RockdevOfflinePanel({
     }, 2_000);
     return () => { controller.abort(); window.clearInterval(timer); };
   }, [portablePack?.packId, portablePack?.state]);
+
+  useEffect(() => {
+    if (!portablePackV2 || !["QUEUED", "BUILDING"].includes(portablePackV2.state)) return;
+    const controller = new AbortController();
+    const timer = window.setInterval(() => {
+      void loadPortableMapPackV2(portablePackV2.packId, controller.signal)
+        .then(setPortablePackV2)
+        .catch((caught) => {
+          if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : "Map bundle status failed");
+        });
+    }, 2_000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [portablePackV2?.packId, portablePackV2?.state]);
 
   const submit = async () => {
     const values = await form.validateFields();
@@ -130,23 +160,49 @@ export function RockdevOfflinePanel({
     } finally { setBusy(false); }
   };
 
+  const requestPortableBundle = async () => {
+    if (!imagery || !geology || mapCatalog?.schemaVersion !== 3) return;
+    setBusy(true);
+    setError(undefined);
+    try {
+      setPortablePackV2(await createPortableMapPackV2({
+        requestId: crypto.randomUUID(),
+        catalogVersion: mapCatalog.catalogVersion,
+        imagerySourceId: imagery.sourceId,
+        geologySourceId: geology.sourceId,
+      }));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Portable map bundle request failed");
+    } finally { setBusy(false); }
+  };
+
   const mountPortablePack = async (file: File) => {
     if (!imagery) return;
     setBusy(true);
     setError(undefined);
     setPortableVerificationProgress(0);
     try {
-      const mounted = await verifyAndMountPortableImagery(
-        file,
-        imagery,
-        (completed, total) => setPortableVerificationProgress(Math.round(completed / total * 100)),
-      );
+      const mounted = file.name.endsWith(".rockdev-map-pack") && mapCatalog?.schemaVersion === 3
+        ? await verifyAndMountPortableMapPackV2(file, mapCatalog, (phase, completed, total) => {
+          setPortableVerificationPhase(phase === "OUTER" ? "Verifying bundle"
+            : phase === "IMAGERY" ? "Verifying imagery" : "Verifying geology");
+          setPortableVerificationProgress(Math.round(completed / total * 100));
+        })
+        : await verifyAndMountPortableImagery(
+          file,
+          imagery,
+          (completed, total) => {
+            setPortableVerificationPhase("Verifying imagery");
+            setPortableVerificationProgress(Math.round(completed / total * 100));
+          },
+        );
       setMountedPortable(mounted);
       onPortablePackMounted(mounted);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Portable file verification failed");
     } finally {
       setBusy(false);
+      setPortableVerificationPhase(undefined);
       setPortableVerificationProgress(undefined);
       if (fileInput.current) fileInput.current.value = "";
     }
@@ -197,14 +253,47 @@ export function RockdevOfflinePanel({
                 description="Keep RockDev installed or regularly active and synchronize queued work promptly; the browser may evict local data under storage pressure." />
             ) : null}
             {imagery ? (
-              <Card size="small" title="Portable Ortofotos 2025">
+              <Card size="small" title={mapCatalog?.schemaVersion === 3
+                ? "Portable Arrábida imagery + geology" : "Portable Ortofotos 2025"}>
                 <Space direction="vertical" className="site-detail-stack">
-                  <Typography.Text type="secondary">
-                    Draw a regional rectangle. Rockdev extracts a verified portable file from its
-                    reviewed original-derived 25 cm Arrábida master. Normal connected and offline-
-                    capable viewing use the same range-served hosted PMTiles archive.
-                  </Typography.Text>
-                  <Space wrap>
+                  {mapCatalog?.schemaVersion === 3 && geology ? (
+                    <>
+                      <Typography.Text type="secondary">
+                        Build one immutable three-entry bundle containing its canonical manifest,
+                        reviewed Arrábida imagery, and the non-commercial LNEG 38-B geology overlay.
+                        Import verifies the outer digest, both source digests, exact USTAR layout,
+                        and PMTiles headers before either map source is mounted.
+                      </Typography.Text>
+                      <Alert type="warning" showIcon message="LNEG geology is restricted to non-commercial use." />
+                      <Space wrap>
+                        <Button type="primary" loading={busy} disabled={!offline.online}
+                          onClick={() => void requestPortableBundle()}>
+                          Build verified bundle
+                        </Button>
+                        {portablePackV2 ? (
+                          <>
+                            <Tag color={portablePackV2.state === "READY" ? "green"
+                              : portablePackV2.state === "FAILED" ? "red" : "blue"}>
+                              {portablePackV2.state}
+                            </Tag>
+                            {portablePackV2.state === "READY" ? (
+                              <Button icon={<Download size={15} />}
+                                href={portableMapPackV2DownloadUrl(portablePackV2.packId)}>
+                                Download bundle
+                              </Button>
+                            ) : null}
+                          </>
+                        ) : null}
+                      </Space>
+                    </>
+                  ) : (
+                    <>
+                      <Typography.Text type="secondary">
+                        Draw a regional rectangle. Rockdev extracts a verified portable file from its
+                        reviewed original-derived 25 cm Arrábida master. Normal connected and offline-
+                        capable viewing use the same range-served hosted PMTiles archive.
+                      </Typography.Text>
+                      <Space wrap>
                     <Button icon={<Scan size={15} />} onClick={() => {
                       if (viewport) setPortableMaximumZoom(Math.min(19, Math.ceil(viewport.zoom) + 2));
                       onSelectPortablePackBounds();
@@ -221,7 +310,7 @@ export function RockdevOfflinePanel({
                       onClick={() => void requestPortablePack()}>
                       Build portable file
                     </Button>
-                  </Space>
+                      </Space>
                   {portablePackBounds ? (
                     <Typography.Text type="secondary">
                       {portablePackBounds.west.toFixed(5)}, {portablePackBounds.south.toFixed(5)} → {portablePackBounds.east.toFixed(5)}, {portablePackBounds.north.toFixed(5)}
@@ -239,10 +328,12 @@ export function RockdevOfflinePanel({
                       ) : null}
                     </Space>
                   ) : null}
+                    </>
+                  )}
                   <input
                     ref={fileInput}
                     type="file"
-                    accept=".pmtiles,application/vnd.pmtiles"
+                    accept=".pmtiles,.rockdev-map-pack,application/vnd.pmtiles,application/vnd.topomare.rockdev-map-pack"
                     hidden
                     onChange={(event) => {
                       const file = event.currentTarget.files?.[0];
@@ -255,11 +346,16 @@ export function RockdevOfflinePanel({
                       Mount portable file
                     </Button>
                     {mountedPortable ? (
-                      <Tag color="green">Verified · {mountedPortable.sha256.slice(0, 12)}…</Tag>
+                      <Tag color="green">Verified · {"schemaVersion" in mountedPortable
+                        ? mountedPortable.outerSha256.slice(0, 12)
+                        : mountedPortable.sha256.slice(0, 12)}…</Tag>
                     ) : null}
                   </Space>
                   {portableVerificationProgress !== undefined ? (
-                    <Progress percent={portableVerificationProgress} size="small" />
+                    <Space direction="vertical" className="site-detail-stack" size={2}>
+                      {portableVerificationPhase ? <Typography.Text type="secondary">{portableVerificationPhase}</Typography.Text> : null}
+                      <Progress percent={portableVerificationProgress} size="small" />
+                    </Space>
                   ) : null}
                 </Space>
               </Card>

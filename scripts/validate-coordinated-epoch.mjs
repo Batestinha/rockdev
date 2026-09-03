@@ -6,7 +6,7 @@ import { open } from "node:fs/promises";
 import { isAbsolute, normalize } from "node:path";
 import { pathToFileURL } from "node:url";
 
-export const COORDINATED_EPOCH_COMPONENTS = Object.freeze([
+export const COORDINATED_EPOCH_COMPONENTS_V2 = Object.freeze([
   "rockdev-postgres",
   "protected-media",
   "catalog-source-media",
@@ -17,6 +17,10 @@ export const COORDINATED_EPOCH_COMPONENTS = Object.freeze([
   "drawpile-command-receipts",
   "drawpile-export-artifacts",
   "terrain-detector-state",
+]);
+export const COORDINATED_EPOCH_COMPONENTS = Object.freeze([
+  ...COORDINATED_EPOCH_COMPONENTS_V2,
+  "dgt-acquisition-originals-and-receipts",
 ]);
 export const COORDINATED_EPOCH_EVIDENCE = Object.freeze([
   "isolated-daemon-inspection",
@@ -84,7 +88,9 @@ export function validateCoordinatedEpochManifest(manifest) {
     "schemaVersion", "epochId", "status", "source", "quiescedAt", "components",
     "rehearsal", "evidence", "restore",
   ])) return ["coordinated epoch shape is not exact"];
-  if (manifest.schemaVersion !== "rockdev.coordinated-epoch.v2" ||
+  const isV2 = manifest.schemaVersion === "rockdev.coordinated-epoch.v2";
+  const isV3 = manifest.schemaVersion === "rockdev.coordinated-epoch.v3";
+  if ((!isV2 && !isV3) ||
       typeof manifest.epochId !== "string" || !/^[a-z0-9][a-z0-9._-]{7,127}$/u.test(manifest.epochId)) {
     blockers.push("coordinated epoch identity is invalid");
   }
@@ -95,9 +101,10 @@ export function validateCoordinatedEpochManifest(manifest) {
   if (!ISO_DATE.test(manifest.quiescedAt ?? "") || !Number.isFinite(Date.parse(manifest.quiescedAt))) {
     blockers.push("quiescence timestamp is invalid");
   }
+  const expectedComponents = isV2 ? COORDINATED_EPOCH_COMPONENTS_V2 : COORDINATED_EPOCH_COMPONENTS;
   if (!Array.isArray(manifest.components) ||
       manifest.components.map((entry) => entry?.name).join("\0") !==
-        COORDINATED_EPOCH_COMPONENTS.join("\0")) {
+        expectedComponents.join("\0")) {
     blockers.push("epoch components are missing, extra, or out of order");
   } else {
     for (const entry of manifest.components) {
@@ -136,13 +143,16 @@ export function validateCoordinatedEpochManifest(manifest) {
           entry.sizeBytes < 1) blockers.push(`${entry.name} restore evidence is invalid`);
     }
   }
-  if (!exactKeys(manifest.restore, [
+  const restoreKeys = [
     "completedAt", "replacementVolumesInitiallyEmpty", "wholeEpochOnly",
     "databasePrivilegesVerified", "workerFreshnessVerified", "merginIdentityVerified",
     "drawpileDurableSyncVerified", "sourceCasReconciled", "publicationBacklogEmpty",
     "recordingProviderBoundaryVerified", "contributionReplayVerified",
     "browserOfflineVerified",
-  ]) || !ISO_DATE.test(manifest.restore?.completedAt ?? "") ||
+    ...(isV3 ? ["dgtAcquisitionStateVerified"] : []),
+  ];
+  if (!exactKeys(manifest.restore, restoreKeys) ||
+      !ISO_DATE.test(manifest.restore?.completedAt ?? "") ||
       Object.entries(manifest.restore ?? {}).some(([key, value]) =>
         key !== "completedAt" && value !== true)) {
     blockers.push("whole-epoch restore assertions are incomplete");
@@ -201,12 +211,14 @@ async function main() {
     process.exitCode = 1;
   } else {
     const report = {
-      schemaVersion: "rockdev.coordinated-epoch-validation.v2",
+      schemaVersion: manifest.schemaVersion === "rockdev.coordinated-epoch.v3"
+        ? "rockdev.coordinated-epoch-validation.v3"
+        : "rockdev.coordinated-epoch-validation.v2",
       status: "accepted",
       epochId: manifest.epochId,
       manifestPath,
       manifestSha256: createHash("sha256").update(manifestBytes).digest("hex"),
-      componentCount: COORDINATED_EPOCH_COMPONENTS.length,
+      componentCount: manifest.components.length,
       evidenceCount: COORDINATED_EPOCH_EVIDENCE.length,
       checkedAt: new Date().toISOString(),
     };

@@ -27,6 +27,7 @@ import {
   UuidSchema,
   rockdevCompactCnnProbability,
   type RockdevDetectorCandidateKind,
+  type RockdevDetectorMapCandidateKind,
   type RockdevDetectorCandidateReviewV2Request,
   type RockdevDetectorCandidateReviewV2Response,
   type RockdevDetectorCandidatesResponse,
@@ -100,7 +101,7 @@ export interface DetectorCandidateQuery {
   south: number;
   east: number;
   north: number;
-  kind?: RockdevDetectorCandidateKind;
+  kind?: RockdevDetectorMapCandidateKind;
   minimumScore?: number;
   status?: "UNREVIEWED" | "CONFIRMED" | "NEGATIVE" | "MODEL_PREDICTED" |
     "CLIFF_CONTEXT" | "TALUS_CONTEXT";
@@ -110,7 +111,8 @@ export interface DetectorCandidateQuery {
 
 interface EvidenceIntentRow {
   id: string;
-  candidate_id: string;
+  candidate_id: string | null;
+  candidate_v4_id: string | null;
   actor_user_id: string;
   mutation_id: string;
   request_sha256: string;
@@ -128,7 +130,8 @@ interface EvidenceIntentRow {
 interface EvidencePhotoRow {
   id: string;
   upload_intent_id: string;
-  candidate_id: string;
+  candidate_id: string | null;
+  candidate_v4_id: string | null;
   blob_id: string;
   uploader_user_id: string;
   captured_at: Date;
@@ -147,12 +150,23 @@ interface ReviewCandidateRow {
   feature_sha256: string | null;
 }
 
+interface ReviewCandidateV4Row {
+  id: string;
+  run_id: string;
+  area_place_id: string;
+  area_geometry_revision: string;
+  longitude: number;
+  latitude: number;
+  feature_sha256: string | null;
+}
+
 export class RockdevOperationalDetectorService {
   constructor(
     private readonly pool: DatabasePool,
     private readonly detectorSubjectUserId: string,
     private readonly mediaGateway?: RockdevMediaGateway,
     private readonly now: () => Date = () => new Date(),
+    private readonly lnegExperimentEnabled = false,
   ) {}
 
   async registerSource(input: RockdevDetectorSourceRegistration): Promise<{
@@ -587,24 +601,36 @@ export class RockdevOperationalDetectorService {
         "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
         [`rockdev:detector-evidence-intent:${actorUserId}:${request.mutationId}`],
       );
-      const candidate = await client.query<{ candidate_kind: RockdevDetectorCandidateKind }>(
-        `SELECT candidate_kind FROM rockdev.detector_candidates WHERE id = $1`,
+      const candidate = await client.query<{
+        candidate_kind: RockdevDetectorMapCandidateKind;
+        candidate_epoch: 1 | 4;
+      }>(
+        `SELECT candidate_kind::text, 1::smallint AS candidate_epoch
+         FROM rockdev.detector_candidates WHERE id = $1
+         UNION ALL
+         SELECT candidate_kind::text, 4::smallint AS candidate_epoch
+         FROM rockdev.detector_candidates_v4 WHERE id = $1`,
         [candidateId],
       );
-      if (!candidate.rows[0]) {
+      const candidateBinding = candidate.rows[0];
+      if (!candidateBinding) {
         throw new RockdevOperationalDetectorError(
           "candidate_not_found",
           "detector candidate was not found",
         );
       }
-      if (candidate.rows[0].candidate_kind !== "BOULDER_CLUSTER") {
+      if (!(["BOULDER_CLUSTER", "CLIFF_TOE"] as const).includes(
+        candidateBinding.candidate_kind as "BOULDER_CLUSTER" | "CLIFF_TOE",
+      )) {
         throw new RockdevOperationalDetectorError(
           "candidate_not_reviewable",
-          "cliff and talus context records cannot receive field labels",
+          "cliff-face and talus context records cannot receive field labels",
         );
       }
       const resolved = await client.query<{ ok: boolean }>(
-        "SELECT true AS ok FROM rockdev.detector_resolved_labels WHERE candidate_id = $1",
+        candidateBinding.candidate_epoch === 4
+          ? "SELECT true AS ok FROM rockdev.detector_resolved_labels_v4 WHERE candidate_id = $1"
+          : "SELECT true AS ok FROM rockdev.detector_resolved_labels WHERE candidate_id = $1",
         [candidateId],
       );
       if (resolved.rows[0]) {
@@ -614,7 +640,7 @@ export class RockdevOperationalDetectorService {
         );
       }
       const existing = await client.query<EvidenceIntentRow>(
-        `SELECT id, candidate_id, actor_user_id, mutation_id, request_sha256,
+        `SELECT id, candidate_id, candidate_v4_id, actor_user_id, mutation_id, request_sha256,
                 original_file_name, staged_object_key, expected_sha256,
                 expected_byte_size, expected_mime_type, expected_width,
                 expected_height, captured_at, expires_at
@@ -625,7 +651,8 @@ export class RockdevOperationalDetectorService {
       if (existing.rows[0]) {
         intent = existing.rows[0];
         replayed = true;
-        if (intent.request_sha256 !== requestSha256 || intent.candidate_id !== candidateId) {
+        if (intent.request_sha256 !== requestSha256 ||
+            (intent.candidate_id ?? intent.candidate_v4_id) !== candidateId) {
           throw new RockdevOperationalDetectorError(
             "evidence_conflict",
             "evidence mutation ID is bound to another immutable request",
@@ -647,18 +674,19 @@ export class RockdevOperationalDetectorService {
         const expiresAt = new Date(this.now().getTime() + UPLOAD_TTL_MS);
         const inserted = await client.query<EvidenceIntentRow>(
           `INSERT INTO rockdev.detector_evidence_upload_intents (
-             id, candidate_id, actor_user_id, mutation_id, request_sha256,
+             id, candidate_id, candidate_v4_id, actor_user_id, mutation_id, request_sha256,
              original_file_name, staged_object_key, expected_sha256,
              expected_byte_size, expected_mime_type, expected_width,
              expected_height, captured_at, expires_at
-           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-           RETURNING id, candidate_id, actor_user_id, mutation_id, request_sha256,
+           ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+           RETURNING id, candidate_id, candidate_v4_id, actor_user_id, mutation_id, request_sha256,
                      original_file_name, staged_object_key, expected_sha256,
                      expected_byte_size, expected_mime_type, expected_width,
                      expected_height, captured_at, expires_at`,
           [
             intentId,
-            candidateId,
+            candidateBinding.candidate_epoch === 1 ? candidateId : null,
+            candidateBinding.candidate_epoch === 4 ? candidateId : null,
             actorUserId,
             request.mutationId,
             requestSha256,
@@ -858,14 +886,15 @@ export class RockdevOperationalDetectorService {
       const evidenceId = deterministicUuid(uploadId, "detector-evidence-photo");
       const inserted = await client.query<{ created_at: Date }>(
         `INSERT INTO rockdev.detector_evidence_photos (
-           id, upload_intent_id, candidate_id, blob_id, uploader_user_id,
+           id, upload_intent_id, candidate_id, candidate_v4_id, blob_id, uploader_user_id,
            captured_at, canonical_pixel_sha256, pixel_decoder_sha256, verified_at
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          RETURNING created_at`,
         [
           evidenceId,
           uploadId,
           initial.candidate_id,
+          initial.candidate_v4_id,
           blobId,
           actorUserId,
           initial.captured_at,
@@ -882,7 +911,7 @@ export class RockdevOperationalDetectorService {
         [uploadId, JSON.stringify({ evidenceId, blobId, blobSha256: verified.sha256 }), completedAt],
       );
       await this.audit(client, "rockdev.detector.evidence.accepted", evidenceId, {
-        candidateId: initial.candidate_id,
+        candidateId: initial.candidate_id ?? initial.candidate_v4_id,
         uploadId,
         blobId,
         blobSha256: verified.sha256,
@@ -892,7 +921,11 @@ export class RockdevOperationalDetectorService {
       await client.query(
         `INSERT INTO rockdev.outbox (topic, aggregate_id, payload)
          VALUES ('rockdev.detector.evidence.accepted', $1, $2::jsonb)`,
-        [evidenceId, JSON.stringify({ evidenceId, candidateId: initial.candidate_id, uploadId })],
+        [evidenceId, JSON.stringify({
+          evidenceId,
+          candidateId: initial.candidate_id ?? initial.candidate_v4_id,
+          uploadId,
+        })],
       );
       await client.query("COMMIT");
       return RockdevDetectorEvidenceCompletionResponseSchema.parse({
@@ -922,7 +955,7 @@ export class RockdevOperationalDetectorService {
 
   private async readEvidenceIntent(uploadId: string): Promise<EvidenceIntentRow | undefined> {
     const result = await this.pool.query<EvidenceIntentRow>(
-      `SELECT id, candidate_id, actor_user_id, mutation_id, request_sha256,
+      `SELECT id, candidate_id, candidate_v4_id, actor_user_id, mutation_id, request_sha256,
               original_file_name, staged_object_key, expected_sha256,
               expected_byte_size, expected_mime_type, expected_width,
               expected_height, captured_at, expires_at
@@ -1104,6 +1137,17 @@ export class RockdevOperationalDetectorService {
   ): Promise<RockdevDetectorCandidateReviewV2Response> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const request = RockdevDetectorCandidateReviewV2RequestSchema.parse(input);
+    const v4Candidate = await this.pool.query<{ present: boolean }>(
+      "SELECT true AS present FROM rockdev.detector_candidates_v4 WHERE id = $1",
+      [request.candidateId],
+    );
+    if (v4Candidate.rows[0]) return this.reviewCandidateV4(actorUserId, request);
+    if (request.visibleExperimentId) {
+      throw new RockdevOperationalDetectorError(
+        "review_conflict",
+        "geology experiments can be exposed only with a v4 detector review",
+      );
+    }
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -1213,7 +1257,7 @@ export class RockdevOperationalDetectorService {
         );
       }
       const evidenceResult = await client.query<EvidencePhotoRow>(
-        `SELECT id, upload_intent_id, candidate_id, blob_id, uploader_user_id,
+        `SELECT id, upload_intent_id, candidate_id, candidate_v4_id, blob_id, uploader_user_id,
                 captured_at, canonical_pixel_sha256, pixel_decoder_sha256, verified_at
          FROM rockdev.detector_evidence_photos WHERE id = $1`,
         [request.evidenceId],
@@ -1380,6 +1424,635 @@ export class RockdevOperationalDetectorService {
     }
   }
 
+  private async reviewCandidateV4(
+    actorUserId: string,
+    request: RockdevDetectorCandidateReviewV2Request,
+  ): Promise<RockdevDetectorCandidateReviewV2Response> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
+        [`rockdev:detector-decisive-review-v4:${request.candidateId}`],
+      );
+      const candidateResult = await client.query<ReviewCandidateV4Row>(
+        `SELECT candidate.id, candidate.run_id, binding.area_place_id,
+                binding.area_geometry_revision,
+                ST_X(candidate.location)::double precision AS longitude,
+                ST_Y(candidate.location)::double precision AS latitude,
+                feature.feature_sha256
+         FROM rockdev.detector_candidates_v4 AS candidate
+         JOIN rockdev.detector_runs_v4 AS run ON run.id = candidate.run_id
+         JOIN rockdev.detector_jobs_v4 AS job ON job.id = run.job_id
+         JOIN rockdev.detector_area_bindings AS binding ON binding.id = job.area_binding_id
+         LEFT JOIN rockdev.detector_candidate_features_v4 AS feature
+           ON feature.candidate_id = candidate.id
+         WHERE candidate.id = $1`,
+        [request.candidateId],
+      );
+      const candidate = candidateResult.rows[0];
+      if (!candidate) {
+        throw new RockdevOperationalDetectorError("candidate_not_found", "detector candidate was not found");
+      }
+      const existingReview = await client.query<{
+        id: string;
+        label: "POSITIVE" | "NEGATIVE" | "UNSURE";
+        note: string | null;
+        evidence_photo_id: string | null;
+        longitude: number | null;
+        latitude: number | null;
+        observation_accuracy_metres: number | null;
+        observed_at: Date | null;
+        potential: number | null;
+        reviewed_at: Date;
+      }>(
+        `SELECT review.id, review.label, review.note, review.evidence_photo_id,
+                ST_X(review.observation_location)::double precision AS longitude,
+                ST_Y(review.observation_location)::double precision AS latitude,
+                review.observation_accuracy_metres, review.observed_at,
+                review.potential, review.reviewed_at
+         FROM rockdev.detector_candidate_reviews_v4 AS review
+         WHERE candidate_id = $1 AND actor_user_id = $2`,
+        [request.candidateId, actorUserId],
+      );
+      const existingResolution = await client.query<{
+        label: "POSITIVE" | "NEGATIVE";
+        sector_id: string | null;
+        boulder_id: string | null;
+        review_id: string;
+      }>(
+        `SELECT label, sector_id, boulder_id, review_id
+         FROM rockdev.detector_resolved_labels_v4 WHERE candidate_id = $1`,
+        [request.candidateId],
+      );
+      if (existingReview.rows[0]) {
+        this.requireReviewReplay(existingReview.rows[0], request);
+        await this.requireLnegExposureReplay(
+          client,
+          existingReview.rows[0].id,
+          request.visibleExperimentId,
+        );
+        const resolution = existingResolution.rows[0];
+        await client.query("COMMIT");
+        return RockdevDetectorCandidateReviewV2ResponseSchema.parse({
+          candidateId: request.candidateId,
+          actorUserId,
+          label: existingReview.rows[0].label,
+          resolved: resolution?.review_id === existingReview.rows[0].id,
+          ...(resolution?.sector_id ? { placeId: resolution.sector_id } : {}),
+          ...(resolution?.boulder_id ? { boulderId: resolution.boulder_id } : {}),
+          reviewedAt: existingReview.rows[0].reviewed_at.toISOString(),
+          replayed: true,
+        });
+      }
+      if (existingResolution.rows[0]) {
+        throw new RockdevOperationalDetectorError(
+          "candidate_resolved",
+          "another viewer already supplied the candidate's first decisive label",
+        );
+      }
+      const reviewId = deterministicUuid(`${request.candidateId}:${actorUserId}`, "detector-review-v4");
+      if (request.label === "UNSURE") {
+        const inserted = await client.query<{ reviewed_at: Date }>(
+          `INSERT INTO rockdev.detector_candidate_reviews_v4 (
+             id, candidate_id, actor_user_id, label
+           ) VALUES ($1, $2, $3, 'UNSURE') RETURNING reviewed_at`,
+          [reviewId, request.candidateId, actorUserId],
+        );
+        await this.recordLnegExposure(
+          client,
+          candidate.id,
+          actorUserId,
+          reviewId,
+          request.visibleExperimentId,
+        );
+        await this.audit(client, "rockdev.detector.review.unsure", request.candidateId,
+          { candidateEpoch: 4 }, actorUserId);
+        await client.query("COMMIT");
+        return RockdevDetectorCandidateReviewV2ResponseSchema.parse({
+          candidateId: request.candidateId,
+          actorUserId,
+          label: "UNSURE",
+          resolved: false,
+          reviewedAt: inserted.rows[0]!.reviewed_at.toISOString(),
+          replayed: false,
+        });
+      }
+      if (!candidate.feature_sha256) {
+        throw new RockdevOperationalDetectorError(
+          "candidate_features_missing",
+          "decisive review requires the retained 16×16 terrain feature channels",
+        );
+      }
+      const evidenceResult = await client.query<EvidencePhotoRow>(
+        `SELECT id, upload_intent_id, candidate_id, candidate_v4_id, blob_id,
+                uploader_user_id, captured_at, canonical_pixel_sha256,
+                pixel_decoder_sha256, verified_at
+         FROM rockdev.detector_evidence_photos WHERE id = $1`,
+        [request.evidenceId],
+      );
+      const evidence = evidenceResult.rows[0];
+      if (!evidence) {
+        throw new RockdevOperationalDetectorError("evidence_not_found", "pixel-verified candidate evidence was not found");
+      }
+      if (evidence.candidate_v4_id !== request.candidateId ||
+          evidence.uploader_user_id !== actorUserId) {
+        throw new RockdevOperationalDetectorError(
+          "evidence_not_owned",
+          "field evidence must belong to this candidate and reviewer",
+        );
+      }
+      await this.validateFieldObservation(client, candidate, evidence, request.observation);
+      const insertedReview = await client.query<{ reviewed_at: Date }>(
+        `INSERT INTO rockdev.detector_candidate_reviews_v4 (
+           id, candidate_id, actor_user_id, label, note, evidence_photo_id,
+           observation_location, observation_accuracy_metres, observed_at, potential
+         ) VALUES (
+           $1, $2, $3, $4::rockdev.detector_label_value, $5, $6,
+           ST_SetSRID(ST_Point($7, $8), 4326), $9, $10, $11
+         ) RETURNING reviewed_at`,
+        [reviewId, request.candidateId, actorUserId, request.label, request.note ?? null,
+          request.evidenceId, request.observation.location.coordinates[0],
+          request.observation.location.coordinates[1], request.observation.accuracyMetres,
+          request.observation.observedAt,
+          request.label === "POSITIVE" ? request.potential : null],
+      );
+      const reviewedAt = insertedReview.rows[0]!.reviewed_at;
+      const resolvedLabelId = deterministicUuid(request.candidateId, "resolved-field-label-v4");
+      let placeId: string | undefined;
+      let boulderId: string | undefined;
+      if (request.label === "POSITIVE") {
+        const confirmation = await this.createConfirmedV4Place(
+          client,
+          actorUserId,
+          candidate,
+          evidence,
+          request.potential,
+          request.note,
+          request.observation.observedAt,
+        );
+        placeId = confirmation.sectorId;
+        boulderId = confirmation.boulderId;
+        await client.query(
+          `INSERT INTO rockdev.detector_resolved_labels_v4 (
+             id, candidate_id, review_id, label, evidence_photo_id, potential,
+             note, observation_location, observation_accuracy_metres, observed_at,
+             sector_id, boulder_id, resolved_at
+           ) VALUES (
+             $1, $2, $3, 'POSITIVE', $4, $5, $6,
+             ST_SetSRID(ST_Point($7, $8),4326), $9, $10, $11, $12, $13
+           )`,
+          [resolvedLabelId, request.candidateId, reviewId, request.evidenceId,
+            request.potential, request.note ?? null,
+            request.observation.location.coordinates[0], request.observation.location.coordinates[1],
+            request.observation.accuracyMetres, request.observation.observedAt,
+            confirmation.sectorId, confirmation.boulderId, reviewedAt],
+        );
+        await client.query(
+          `INSERT INTO rockdev.detector_field_confirmations_v4 (
+             id, resolved_label_id, candidate_id, sector_id, boulder_id,
+             protected_photo_id, recorded_at
+           ) VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [deterministicUuid(request.candidateId, "field-confirmation-v4"), resolvedLabelId,
+            request.candidateId, confirmation.sectorId, confirmation.boulderId,
+            confirmation.protectedPhotoId, reviewedAt],
+        );
+      } else {
+        await client.query(
+          `INSERT INTO rockdev.detector_resolved_labels_v4 (
+             id, candidate_id, review_id, label, evidence_photo_id, note,
+             observation_location, observation_accuracy_metres, observed_at, resolved_at
+           ) VALUES (
+             $1,$2,$3,'NEGATIVE',$4,$5,ST_SetSRID(ST_Point($6,$7),4326),$8,$9,$10
+           )`,
+          [resolvedLabelId, request.candidateId, reviewId, request.evidenceId, request.note,
+            request.observation.location.coordinates[0], request.observation.location.coordinates[1],
+            request.observation.accuracyMetres, request.observation.observedAt, reviewedAt],
+        );
+        await client.query(
+          `INSERT INTO rockdev.detector_field_negative_suppressions_v4 (
+             id, resolved_label_id, candidate_id, location, recorded_at
+           ) VALUES ($1,$2,$3,ST_SetSRID(ST_Point($4,$5),4326),$6)`,
+          [deterministicUuid(request.candidateId, "field-negative-suppression-v4"),
+            resolvedLabelId, request.candidateId, candidate.longitude, candidate.latitude, reviewedAt],
+        );
+      }
+      await this.recordLnegExposure(
+        client,
+        candidate.id,
+        actorUserId,
+        reviewId,
+        request.visibleExperimentId,
+      );
+      await this.audit(client, "rockdev.detector.label.resolved", request.candidateId, {
+        candidateEpoch: 4,
+        resolvedLabelId,
+        label: request.label,
+        evidenceId: request.evidenceId,
+        ...(placeId ? { placeId, boulderId } : {}),
+      }, actorUserId);
+      await client.query(
+        `INSERT INTO rockdev.outbox (topic, aggregate_id, payload)
+         VALUES ('rockdev.detector.label.resolved', $1, $2::jsonb)`,
+        [resolvedLabelId, JSON.stringify({
+          resolvedLabelId,
+          candidateId: request.candidateId,
+          candidateEpoch: 4,
+          label: request.label,
+          ...(placeId ? { placeId, boulderId } : {}),
+        })],
+      );
+      await client.query("COMMIT");
+      return RockdevDetectorCandidateReviewV2ResponseSchema.parse({
+        candidateId: request.candidateId,
+        actorUserId,
+        label: request.label,
+        resolved: true,
+        ...(placeId ? { placeId, boulderId } : {}),
+        reviewedAt: reviewedAt.toISOString(),
+        replayed: false,
+      });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
+  }
+
+  private async recordLnegExposure(
+    client: PoolClient,
+    candidateId: string,
+    actorUserId: string,
+    reviewId: string,
+    visibleExperimentId: string | undefined,
+  ): Promise<void> {
+    if (!this.lnegExperimentEnabled) {
+      if (visibleExperimentId) {
+        throw new RockdevOperationalDetectorError(
+          "review_conflict",
+          "the declared geology experiment is not enabled",
+        );
+      }
+      return;
+    }
+    const experiment = await client.query<{ experiment_id: string }>(
+      `SELECT score.experiment_id
+       FROM rockdev.lneg_experimental_candidate_scores AS score
+       JOIN rockdev.lneg_shadow_experiments AS experiment ON experiment.id = score.experiment_id
+       WHERE score.candidate_id = $1
+         AND ($2::uuid IS NULL OR score.experiment_id = $2)
+       ORDER BY experiment.published_at DESC, experiment.id DESC LIMIT 1`,
+      [candidateId, visibleExperimentId ?? null],
+    );
+    if (!visibleExperimentId) {
+      if (experiment.rows[0]) {
+        throw new RockdevOperationalDetectorError(
+          "review_conflict",
+          "the review must bind the geology experiment visible to the reviewer",
+        );
+      }
+      return;
+    }
+    if (!experiment.rows[0] || experiment.rows[0].experiment_id !== visibleExperimentId) {
+      throw new RockdevOperationalDetectorError(
+        "review_conflict",
+        "the declared geology experiment is not published for this candidate",
+      );
+    }
+    const exposureId = deterministicUuid(
+      `${experiment.rows[0].experiment_id}:${candidateId}:${actorUserId}:${reviewId}`,
+      "lneg-experiment-exposure",
+    );
+    const inserted = await client.query<{ exposed_at: Date }>(
+      `INSERT INTO rockdev.lneg_experiment_exposure_audit (
+         id, experiment_id, candidate_id, reviewer_user_id, review_id
+       ) VALUES ($1,$2,$3,$4,$5)
+       ON CONFLICT (id) DO NOTHING RETURNING exposed_at`,
+      [exposureId, experiment.rows[0].experiment_id, candidateId, actorUserId, reviewId],
+    );
+    if (!inserted.rows[0]) return;
+    const payload = {
+      exposureId,
+      experimentId: experiment.rows[0].experiment_id,
+      candidateId,
+      reviewerUserId: actorUserId,
+      reviewId,
+      exposedAt: inserted.rows[0].exposed_at.toISOString(),
+    };
+    await client.query(
+      `INSERT INTO rockdev.lneg_experiment_outbox (
+         event_id, experiment_id, event_kind, payload, payload_sha256
+       ) VALUES ($1,$2,'lneg.experiment.exposed',$3::jsonb,$4)`,
+      [deterministicUuid(exposureId, "lneg-exposure-outbox"), experiment.rows[0].experiment_id,
+        JSON.stringify(payload), sha256Canonical(payload)],
+    );
+  }
+
+  private async requireLnegExposureReplay(
+    client: PoolClient,
+    reviewId: string,
+    visibleExperimentId: string | undefined,
+  ): Promise<void> {
+    const retained = await client.query<{ experiment_id: string }>(
+      `SELECT experiment_id
+       FROM rockdev.lneg_experiment_exposure_audit
+       WHERE review_id = $1`,
+      [reviewId],
+    );
+    if ((retained.rows[0]?.experiment_id ?? undefined) !== visibleExperimentId) {
+      throw new RockdevOperationalDetectorError(
+        "review_conflict",
+        "review replay differs from its retained visible geology experiment",
+      );
+    }
+  }
+
+  private async createConfirmedV4Place(
+    client: PoolClient,
+    actorUserId: string,
+    candidate: ReviewCandidateV4Row,
+    evidence: EvidencePhotoRow,
+    potential: number,
+    note: string | undefined,
+    observedAt: string,
+  ): Promise<{ sectorId: string; boulderId: string; protectedPhotoId: string }> {
+    const areaResult = await client.query<{
+      id: string;
+      depth: number;
+      lifecycle: string;
+      aggregate_revision: string;
+      geometry_revision: string;
+    }>(
+      `SELECT id, depth, lifecycle, aggregate_revision, geometry_revision
+       FROM rockdev.development_place_containers
+       WHERE id = $1 AND kind = 'AREA' AND tombstoned_at IS NULL
+       FOR UPDATE`,
+      [candidate.area_place_id],
+    );
+    const area = areaResult.rows[0];
+    if (!area || Number(area.geometry_revision) !== Number(candidate.area_geometry_revision) ||
+        ["BUSTED", "ARCHIVED"].includes(area.lifecycle) || area.depth >= 31) {
+      throw new RockdevOperationalDetectorError(
+        "candidate_not_reviewable",
+        "the candidate's bound Area is no longer a valid parent for a field-confirmed Boulder",
+      );
+    }
+    const existingSector = await client.query<{
+      id: string;
+      lifecycle: string;
+      aggregate_revision: string;
+    }>(
+      `SELECT id, lifecycle, aggregate_revision
+       FROM rockdev.development_place_containers
+       WHERE parent_id = $1 AND kind = 'SECTOR' AND tombstoned_at IS NULL
+         AND lifecycle NOT IN ('BUSTED','ARCHIVED')
+         AND ST_Covers(
+           footprint,
+           ST_SetSRID(ST_Point($2,$3),4326)
+         )
+       ORDER BY ST_Area(footprint::geography), id
+       LIMIT 1 FOR UPDATE`,
+      [area.id, candidate.longitude, candidate.latitude],
+    );
+    let sectorId: string;
+    let sectorRevision: number;
+    let sectorLifecycle: string;
+    if (existingSector.rows[0]) {
+      sectorId = existingSector.rows[0].id;
+      sectorRevision = Number(existingSector.rows[0].aggregate_revision);
+      sectorLifecycle = existingSector.rows[0].lifecycle;
+    } else {
+      sectorId = deterministicUuid(candidate.id, "field-confirmed-sector-v4");
+      const name = `Potential cliff-toe ${candidate.id.slice(0, 8)}`;
+      const inserted = await client.query<{ created_at: Date }>(
+        `INSERT INTO rockdev.development_place_containers (
+           id, kind, parent_id, depth, name, lifecycle, label_point, footprint,
+           footprint_mode, source_kind, created_by
+         ) VALUES (
+           $1,'SECTOR',$2,$3,$4,'POTENTIAL_UNVISITED',
+           ST_SetSRID(ST_Point($5,$6),4326),
+           ST_Buffer(ST_SetSRID(ST_Point($5,$6),4326)::geography,25)::geometry,
+           'PROVISIONAL','DIRECT',$7
+         ) RETURNING created_at`,
+        [sectorId, area.id, area.depth + 1, name, candidate.longitude, candidate.latitude,
+          actorUserId],
+      );
+      const basis = {
+        origin: "DETECTOR_FIELD_CONFIRMATION",
+        candidateId: candidate.id,
+        areaPlaceId: area.id,
+        radiusMetres: 25,
+      };
+      await client.query(
+        `INSERT INTO rockdev.place_geometry_revisions (
+           id, place_id, geometry_revision, label_point, footprint,
+           footprint_mode, basis, basis_sha256, actor_user_id, recorded_at
+         ) SELECT $1,id,1,label_point,footprint,footprint_mode,$2::jsonb,$3,$4,$5
+           FROM rockdev.development_place_containers WHERE id = $6`,
+        [deterministicUuid(sectorId, "field-sector-geometry-v4"), JSON.stringify(basis),
+          sha256Canonical(basis), actorUserId, inserted.rows[0]!.created_at, sectorId],
+      );
+      const createdSnapshot = {
+        placeId: sectorId,
+        kind: "SECTOR",
+        parentId: area.id,
+        name,
+        lifecycle: "POTENTIAL_UNVISITED",
+        aggregateRevision: 1,
+        geometryRevision: 1,
+        source: "DIRECT",
+        candidateId: candidate.id,
+      };
+      await client.query(
+        `INSERT INTO rockdev.place_actions (
+           id, mutation_id, action_kind, target_place_id, actor_user_id,
+           request_sha256, response_snapshot, aggregate_revision, occurred_at
+         ) VALUES ($1,$2,'CONTAINER_CREATED',$3,$4,$5,$6::jsonb,1,$7)`,
+        [deterministicUuid(sectorId, "field-sector-create-action-v4"),
+          deterministicUuid(sectorId, "field-sector-create-mutation-v4"), sectorId,
+          actorUserId, sha256Canonical(basis), JSON.stringify(createdSnapshot),
+          inserted.rows[0]!.created_at],
+      );
+      const parentBefore = Number(area.aggregate_revision);
+      const parentAfter = parentBefore + 1;
+      await client.query(
+        `UPDATE rockdev.development_place_containers
+         SET aggregate_revision = aggregate_revision + 1 WHERE id = $1`,
+        [area.id],
+      );
+      await client.query(
+        `INSERT INTO rockdev.place_actions (
+           id, mutation_id, action_kind, target_place_id, actor_user_id,
+           request_sha256, response_snapshot, previous_aggregate_revision,
+           aggregate_revision, occurred_at
+         ) VALUES ($1,$2,'CHILD_SET_CHANGED',$3,$4,$5,$6::jsonb,$7,$8,$9)`,
+        [deterministicUuid(sectorId, "field-area-child-action-v4"),
+          deterministicUuid(sectorId, "field-area-child-mutation-v4"), area.id,
+          actorUserId, sha256Canonical({ candidateId: candidate.id, sectorId }),
+          JSON.stringify({ placeId: area.id, childId: sectorId, aggregateRevision: parentAfter }),
+          parentBefore, parentAfter, inserted.rows[0]!.created_at],
+      );
+      sectorRevision = 1;
+      sectorLifecycle = "POTENTIAL_UNVISITED";
+    }
+    if (sectorLifecycle === "POTENTIAL_UNVISITED") {
+      const transitioned = await client.query<{ updated_at: Date }>(
+        `UPDATE rockdev.development_place_containers
+         SET lifecycle = 'SCOUTED', aggregate_revision = aggregate_revision + 1
+         WHERE id = $1 RETURNING updated_at`,
+        [sectorId],
+      );
+      const nextRevision = sectorRevision + 1;
+      const transition = {
+        candidateId: candidate.id,
+        from: "POTENTIAL_UNVISITED",
+        to: "SCOUTED",
+        potential,
+        note: note ?? null,
+      };
+      await client.query(
+        `INSERT INTO rockdev.place_actions (
+           id, mutation_id, action_kind, target_place_id, actor_user_id,
+           request_sha256, response_snapshot, previous_aggregate_revision,
+           aggregate_revision, occurred_at
+         ) VALUES ($1,$2,'LIFECYCLE_TRANSITION',$3,$4,$5,$6::jsonb,$7,$8,$9)`,
+        [deterministicUuid(candidate.id, "field-sector-transition-action-v4"),
+          deterministicUuid(candidate.id, "field-sector-transition-mutation-v4"), sectorId,
+          actorUserId, sha256Canonical(transition), JSON.stringify(transition), sectorRevision,
+          nextRevision, transitioned.rows[0]!.updated_at],
+      );
+      sectorRevision = nextRevision;
+    }
+    const boulderId = deterministicUuid(candidate.id, "field-confirmed-boulder-v4");
+    const boulderName = `Field boulder ${candidate.id.slice(0, 8)}`;
+    await client.query(
+      `INSERT INTO rockdev.boulders (
+         id, site_id, name, notes, source_project_id, source_feature_id,
+         current_source_version, created_by, source_kind, place_epoch,
+         parent_place_id, location, position_source, aggregate_revision,
+         geometry_revision, creation_origin, originating_candidate_v4_id
+       ) VALUES (
+         $1,NULL,$2,$3,NULL,NULL,NULL,$4,'DIRECT',2,$5,
+         ST_SetSRID(ST_Point($6,$7),4326),'DETECTOR',1,1,'DETECTOR',$8
+       )`,
+      [boulderId, boulderName, note ?? null, actorUserId, sectorId,
+        candidate.longitude, candidate.latitude, candidate.id],
+    );
+    const boulderSnapshot = {
+      placeId: boulderId,
+      kind: "BOULDER",
+      parentId: sectorId,
+      name: boulderName,
+      aggregateRevision: 1,
+      geometryRevision: 1,
+      location: { type: "Point", coordinates: [candidate.longitude, candidate.latitude] },
+      source: "DETECTOR",
+      originatingCandidateId: candidate.id,
+    };
+    await client.query(
+      `INSERT INTO rockdev.boulder_place_actions (
+         id, mutation_id, action_kind, target_boulder_id, parent_place_id,
+         actor_user_id, request_sha256, response_snapshot,
+         aggregate_revision, geometry_revision, occurred_at
+       ) VALUES ($1,$2,'BOULDER_CREATED',$3,$4,$5,$6,$7::jsonb,1,1,$8)`,
+      [deterministicUuid(candidate.id, "field-boulder-action-v4"),
+        deterministicUuid(candidate.id, "field-boulder-mutation-v4"), boulderId, sectorId,
+        actorUserId, sha256Canonical(boulderSnapshot), JSON.stringify(boulderSnapshot),
+        observedAt],
+    );
+    const protectedPhotoId = await this.adoptDetectorEvidence(
+      client,
+      actorUserId,
+      candidate.id,
+      boulderId,
+      evidence,
+      "v4",
+    );
+    await this.audit(client, "rockdev.place.detector_field_confirmed", sectorId, {
+      candidateId: candidate.id,
+      runId: candidate.run_id,
+      boulderId,
+      protectedPhotoId,
+      sectorRevision,
+    }, actorUserId);
+    for (const [topic, aggregateId, payload] of [
+      ["rockdev.place.detector_field_confirmed", sectorId,
+        { candidateId: candidate.id, sectorId, potential }],
+      ["rockdev.boulder.direct.created", boulderId,
+        { candidateId: candidate.id, parentPlaceId: sectorId, creationOrigin: "DETECTOR" }],
+      ["rockdev.photo.direct.accepted", protectedPhotoId,
+        { photoId: protectedPhotoId, boulderId, evidenceId: evidence.id }],
+    ] as const) {
+      await client.query(
+        `INSERT INTO rockdev.outbox (topic, aggregate_id, payload)
+         VALUES ($1,$2,$3::jsonb)`,
+        [topic, aggregateId, JSON.stringify(payload)],
+      );
+    }
+    return { sectorId, boulderId, protectedPhotoId };
+  }
+
+  private async adoptDetectorEvidence(
+    client: PoolClient,
+    actorUserId: string,
+    candidateId: string,
+    boulderId: string,
+    evidence: EvidencePhotoRow,
+    epoch: "v4",
+  ): Promise<string> {
+    const uploadId = deterministicUuid(evidence.id, `adopted-upload-intent-${epoch}`);
+    const submissionId = deterministicUuid(evidence.id, `adopted-photo-submission-${epoch}`);
+    const protectedPhotoId = deterministicUuid(evidence.id, `adopted-protected-photo-${epoch}`);
+    const intent = await client.query<EvidenceIntentRow>(
+      `SELECT id, candidate_id, candidate_v4_id, actor_user_id, mutation_id, request_sha256,
+              original_file_name, staged_object_key, expected_sha256,
+              expected_byte_size, expected_mime_type, expected_width,
+              expected_height, captured_at, expires_at
+       FROM rockdev.detector_evidence_upload_intents WHERE id = $1`,
+      [evidence.upload_intent_id],
+    );
+    const upload = intent.rows[0];
+    if (!upload || (upload.candidate_id ?? upload.candidate_v4_id) !== candidateId) {
+      throw new RockdevOperationalDetectorError(
+        "evidence_conflict",
+        "verified evidence lost its immutable candidate binding",
+      );
+    }
+    await client.query(
+      `INSERT INTO rockdev.photo_upload_intents (
+         id, boulder_id, uploader_user_id, mutation_id, request_sha256,
+         original_file_name, staged_object_key, expected_sha256,
+         expected_byte_size, expected_mime_type, expected_width,
+         expected_height, captured_at, state, created_at, expires_at, completed_at
+       ) VALUES (
+         $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,
+         'COMPLETED',$14,$15,$14
+       )`,
+      [uploadId, boulderId, actorUserId,
+        deterministicUuid(evidence.id, `adopted-upload-mutation-${epoch}`),
+        sha256Canonical({ candidateId, evidenceId: evidence.id, boulderId, epoch }),
+        upload.original_file_name, upload.staged_object_key, upload.expected_sha256,
+        safeInteger(upload.expected_byte_size, "adopted evidence byte size"),
+        upload.expected_mime_type, upload.expected_width, upload.expected_height,
+        upload.captured_at, evidence.verified_at, upload.expires_at],
+    );
+    await client.query(
+      `INSERT INTO rockdev.photo_submissions (
+         id, boulder_id, submitted_sha256, uploader_user_id,
+         captured_at, source_kind, upload_intent_id
+       ) VALUES ($1,$2,$3,$4,$5,'DIRECT',$6)`,
+      [submissionId, boulderId, upload.expected_sha256, actorUserId, upload.captured_at, uploadId],
+    );
+    await client.query(
+      `INSERT INTO rockdev.protected_photos (
+         id, submission_id, blob_id, uploader_user_id,
+         canonical_pixel_sha256, pixel_decoder_sha256
+       ) VALUES ($1,$2,$3,$4,$5,$6)`,
+      [protectedPhotoId, submissionId, evidence.blob_id, actorUserId,
+        evidence.canonical_pixel_sha256, evidence.pixel_decoder_sha256],
+    );
+    return protectedPhotoId;
+  }
+
   private requireReviewReplay(
     existing: {
       label: "POSITIVE" | "NEGATIVE" | "UNSURE";
@@ -1414,7 +2087,7 @@ export class RockdevOperationalDetectorService {
 
   private async validateFieldObservation(
     client: PoolClient,
-    candidate: ReviewCandidateRow,
+    candidate: Pick<ReviewCandidateRow, "longitude" | "latitude">,
     evidence: EvidencePhotoRow,
     observation: { location: { coordinates: [number, number] }; accuracyMetres: number; observedAt: string },
   ): Promise<void> {
@@ -1610,7 +2283,7 @@ export class RockdevOperationalDetectorService {
       ],
     );
     const intent = await client.query<EvidenceIntentRow>(
-      `SELECT id, candidate_id, actor_user_id, mutation_id, request_sha256,
+      `SELECT id, candidate_id, candidate_v4_id, actor_user_id, mutation_id, request_sha256,
               original_file_name, staged_object_key, expected_sha256,
               expected_byte_size, expected_mime_type, expected_width,
               expected_height, captured_at, expires_at
@@ -1811,17 +2484,29 @@ export class RockdevOperationalDetectorService {
            SELECT 1 FROM rockdev.detector_model_status_events AS event
            WHERE event.model_version = activation.model_version AND event.state = 'STALE'
          )
+         AND NOT EXISTS (
+           SELECT 1
+           FROM rockdev.detector_training_receipts_v2 AS receipt
+           JOIN rockdev.detector_training_staleness_events_v2 AS stale
+             ON stale.snapshot_id = receipt.snapshot_id
+           WHERE receipt.model_version = activation.model_version
+         )
        ORDER BY activation.activated_at DESC, activation.id DESC LIMIT 1`,
       [regionId],
     ) : { rows: [] };
     const activeModelVersion = activeResult.rows[0]?.model_version;
     const publishedModelResult = regionId ? await this.pool.query<{ present: boolean }>(
-      `SELECT EXISTS (
+       `SELECT EXISTS (
          SELECT 1 FROM rockdev.detector_training_receipts AS receipt
          JOIN rockdev.detector_training_snapshots AS snapshot ON snapshot.id = receipt.snapshot_id
          WHERE snapshot.region_id = $1
+         UNION ALL
+         SELECT 1 FROM rockdev.detector_training_receipts_v2 AS receipt
+         JOIN rockdev.detector_training_snapshots_v2 AS snapshot ON snapshot.id = receipt.snapshot_id
+         JOIN rockdev.detector_area_bindings AS binding ON binding.id = snapshot.area_binding_id
+         WHERE binding.source_release_id = $2
        ) AS present`,
-      [regionId],
+      [regionId, source.id],
     ) : { rows: [] };
     const activationPredicted = shadow?.validation_sample_size ?? 0;
     const activationPrecision = shadow?.validation_precision ?? 0;
@@ -1870,10 +2555,10 @@ export class RockdevOperationalDetectorService {
     const result = await this.pool.query<{
       id: string;
       run_id: string;
-      detector_kind: "HEURISTIC_BOOTSTRAP" | "COMPACT_CNN";
+      detector_kind: "HEURISTIC_BOOTSTRAP" | "COMPACT_CNN" | "CLIFF_TOE_APRON";
       location: string;
       footprint: string;
-      candidate_kind: RockdevDetectorCandidateKind;
+      candidate_kind: RockdevDetectorMapCandidateKind;
       status: DetectorCandidateQuery["status"];
       heuristic_score: number;
       model_score: number | null;
@@ -1881,6 +2566,26 @@ export class RockdevOperationalDetectorService {
       reason_codes: string[];
       feature_complete: boolean;
       generated_at: Date;
+      profile_id: string | null;
+      profile_digest: string | null;
+      component_scores: Record<string, number> | null;
+      source_cliff: Record<string, unknown> | null;
+      descent: Record<string, unknown> | null;
+      landing: Record<string, unknown> | null;
+      nearest_way_id: string | null;
+      nearest_way_class: string | null;
+      nearest_way_access: "ALLOWED" | "DESIGNATED" | "PERMISSIVE" | "UNKNOWN" | "PRIVATE" | "PROHIBITED" | null;
+      nearest_way_distance_metres: number | null;
+      experiment_id: string | null;
+      experimental_baseline_score: number | null;
+      experimental_geology_score: number | null;
+      lithology: string | null;
+      geological_system: string | null;
+      contact_distance_band: "ON" | "LT_25M" | "LT_100M" | "LT_500M" | "GE_500M" | "MISSING" | null;
+      fault_distance_band: "ON" | "LT_25M" | "LT_100M" | "LT_500M" | "GE_500M" | "MISSING" | null;
+      geology_ambiguous: boolean | null;
+      geology_missing: boolean | null;
+      reviewer_label: string | null;
     }>(
       `WITH corrected AS (
          SELECT DISTINCT ON (candidate_id) candidate_id, corrected_label
@@ -1901,7 +2606,7 @@ export class RockdevOperationalDetectorService {
          LEFT JOIN corrected ON corrected.candidate_id = candidate.id
          LEFT JOIN rockdev.detector_candidate_features AS feature
            ON feature.candidate_id = candidate.id
-       ), classified AS (
+       ), legacy AS (
          SELECT ranked.*,
                 CASE
                   WHEN candidate_kind = 'CLIFF_OUTCROP' THEN 'CLIFF_CONTEXT'
@@ -1910,18 +2615,114 @@ export class RockdevOperationalDetectorService {
                   WHEN COALESCE(corrected_label, resolved_label) = 'NEGATIVE' THEN 'NEGATIVE'
                   WHEN detector_kind = 'COMPACT_CNN' THEN 'MODEL_PREDICTED'
                   ELSE 'UNREVIEWED'
-                END AS status
+                END AS status,
+                NULL::uuid AS profile_id, NULL::text AS profile_digest,
+                NULL::jsonb AS component_scores, NULL::jsonb AS source_cliff,
+                NULL::jsonb AS descent, NULL::jsonb AS landing,
+                NULL::bigint AS nearest_way_id, NULL::text AS nearest_way_class,
+                NULL::text AS nearest_way_access,
+                NULL::double precision AS nearest_way_distance_metres,
+                NULL::uuid AS experiment_id,
+                NULL::double precision AS experimental_baseline_score,
+                NULL::double precision AS experimental_geology_score,
+                NULL::text AS lithology, NULL::text AS geological_system,
+                NULL::text AS contact_distance_band, NULL::text AS fault_distance_band,
+                NULL::boolean AS geology_ambiguous, NULL::boolean AS geology_missing,
+                NULL::text AS reviewer_label
          FROM ranked
          WHERE freshness = 1
+       ), v4 AS (
+         SELECT candidate.id, candidate.run_id,
+                'CLIFF_TOE_APRON'::text AS detector_kind,
+                run.generated_at, resolved.label AS resolved_label,
+                NULL::rockdev.detector_label_value AS corrected_label,
+                feature.candidate_id IS NOT NULL AS feature_complete,
+                1::bigint AS freshness,
+                candidate.location, candidate.footprint,
+                candidate.candidate_kind::text AS candidate_kind,
+                candidate.weighted_score AS heuristic_score,
+                NULL::double precision AS model_score,
+                candidate.weighted_score AS ensemble_score,
+                candidate.reason_codes,
+                CASE
+                  WHEN resolved.label = 'POSITIVE' THEN 'CONFIRMED'
+                  WHEN resolved.label = 'NEGATIVE' THEN 'NEGATIVE'
+                  WHEN job.mode = 'AUTO_CREATE' THEN 'MODEL_PREDICTED'
+                  ELSE 'UNREVIEWED'
+                END AS status,
+                candidate.profile_id, candidate.profile_digest,
+                candidate.component_scores,
+                candidate.source_cliff_evidence AS source_cliff,
+                candidate.descent_trace_summary AS descent,
+                candidate.landing_evidence AS landing,
+                candidate.nearest_way_id, candidate.nearest_way_class,
+                candidate.nearest_way_access, candidate.nearest_way_distance_metres,
+                experiment.experiment_id, experiment.baseline_score AS experimental_baseline_score,
+                experiment.experimental_geology_score, experiment.lithology,
+                experiment.geological_system, experiment.contact_distance_band,
+                experiment.fault_distance_band, experiment.ambiguous AS geology_ambiguous,
+                experiment.missing AS geology_missing, experiment.reviewer_label
+         FROM rockdev.detector_candidates_v4 AS candidate
+         JOIN rockdev.detector_runs_v4 AS run ON run.id = candidate.run_id
+         JOIN rockdev.detector_jobs_v4 AS job ON job.id = run.job_id
+         LEFT JOIN rockdev.detector_resolved_labels_v4 AS resolved
+           ON resolved.candidate_id = candidate.id
+         LEFT JOIN rockdev.detector_candidate_features_v4 AS feature
+           ON feature.candidate_id = candidate.id
+         LEFT JOIN LATERAL (
+           SELECT score.experiment_id, score.baseline_score,
+                  score.experimental_geology_score, context.lithology,
+                  context.geological_system, context.contact_distance_band,
+                  context.fault_distance_band, context.ambiguous, context.missing,
+                  shadow.reviewer_label
+           FROM rockdev.lneg_experimental_candidate_scores AS score
+           JOIN rockdev.lneg_shadow_experiments AS shadow ON shadow.id = score.experiment_id
+           JOIN rockdev.lneg_candidate_context AS context
+             ON context.candidate_id = score.candidate_id
+            AND context.context_source_id = shadow.context_source_id
+            AND context.feature_batch_id = shadow.context_feature_batch_id
+           WHERE score.candidate_id = candidate.id
+             AND ${this.lnegExperimentEnabled ? "true" : "false"}
+           ORDER BY shadow.published_at DESC, shadow.id DESC
+           LIMIT 1
+         ) AS experiment ON true
+       ), classified AS (
+         SELECT id, run_id, detector_kind::text, location, footprint,
+                candidate_kind::text, status::text, heuristic_score, model_score,
+                ensemble_score, reason_codes, feature_complete, generated_at,
+                profile_id, profile_digest, component_scores, source_cliff,
+                descent, landing, nearest_way_id, nearest_way_class,
+                nearest_way_access, nearest_way_distance_metres, experiment_id,
+                experimental_baseline_score, experimental_geology_score,
+                lithology, geological_system, contact_distance_band,
+                fault_distance_band, geology_ambiguous, geology_missing, reviewer_label
+         FROM legacy
+         UNION ALL
+         SELECT id, run_id, detector_kind, location, footprint,
+                candidate_kind, status, heuristic_score, model_score,
+                ensemble_score, reason_codes, feature_complete, generated_at,
+                profile_id, profile_digest, component_scores, source_cliff,
+                descent, landing, nearest_way_id, nearest_way_class,
+                nearest_way_access, nearest_way_distance_metres, experiment_id,
+                experimental_baseline_score, experimental_geology_score,
+                lithology, geological_system, contact_distance_band,
+                fault_distance_band, geology_ambiguous, geology_missing, reviewer_label
+         FROM v4
        )
        SELECT id, run_id, detector_kind,
               ST_AsGeoJSON(location) AS location,
               ST_AsGeoJSON(footprint) AS footprint,
               candidate_kind, status, heuristic_score, model_score,
-              ensemble_score, reason_codes, feature_complete, generated_at
+              ensemble_score, reason_codes, feature_complete, generated_at,
+              profile_id, profile_digest, component_scores, source_cliff,
+              descent, landing, nearest_way_id, nearest_way_class,
+              nearest_way_access, nearest_way_distance_metres, experiment_id,
+              experimental_baseline_score, experimental_geology_score,
+              lithology, geological_system, contact_distance_band,
+              fault_distance_band, geology_ambiguous, geology_missing, reviewer_label
        FROM classified
        WHERE location && ST_MakeEnvelope($1, $2, $3, $4, 4326)
-         AND ($5::rockdev.detector_candidate_kind IS NULL OR candidate_kind = $5)
+         AND ($5::text IS NULL OR candidate_kind = $5)
          AND ensemble_score >= $6
          AND ($7::text IS NULL OR status = $7)
        ORDER BY ensemble_score DESC, id
@@ -1954,6 +2755,34 @@ export class RockdevOperationalDetectorService {
         reasonCodes: row.reason_codes,
         featureComplete: row.feature_complete,
         generatedAt: row.generated_at.toISOString(),
+        ...(row.profile_id ? {
+          profileId: row.profile_id,
+          profileDigest: row.profile_digest,
+          componentScores: row.component_scores,
+          sourceCliff: row.source_cliff,
+          descent: row.descent,
+          landing: row.landing,
+          nearestWay: row.nearest_way_id === null ? null : {
+            wayId: row.nearest_way_id,
+            highwayClass: row.nearest_way_class,
+            access: row.nearest_way_access,
+            distanceMetres: row.nearest_way_distance_metres,
+          },
+        } : {}),
+        ...(row.experiment_id ? {
+          experimentalGeology: {
+            experimentId: row.experiment_id,
+            baselineScore: row.experimental_baseline_score,
+            score: row.experimental_geology_score,
+            lithology: row.lithology,
+            geologicalSystem: row.geological_system,
+            contactDistanceBand: row.contact_distance_band,
+            faultDistanceBand: row.fault_distance_band,
+            ambiguous: row.geology_ambiguous,
+            missing: row.geology_missing,
+            label: row.reviewer_label,
+          },
+        } : {}),
       })),
       ...(hasNext ? { nextCursor: String(query.offset + query.limit) } : {}),
     });
@@ -2048,12 +2877,21 @@ export class RockdevOperationalDetectorService {
       );
       const correctedAt = inserted.rows[0]!.corrected_at;
       const affected = await client.query<{ model_version: string }>(
-        `SELECT DISTINCT receipt.model_version
-         FROM rockdev.detector_training_snapshot_items AS item
-         JOIN rockdev.detector_training_receipts AS receipt
-           ON receipt.snapshot_id = item.snapshot_id
-         WHERE item.candidate_id = $1
-         ORDER BY receipt.model_version`,
+        `SELECT DISTINCT affected.model_version
+         FROM (
+           SELECT receipt.model_version
+           FROM rockdev.detector_training_snapshot_items AS item
+           JOIN rockdev.detector_training_receipts AS receipt
+             ON receipt.snapshot_id = item.snapshot_id
+           WHERE item.candidate_id = $1
+           UNION ALL
+           SELECT receipt.model_version
+           FROM rockdev.detector_training_snapshot_items_v2 AS item
+           JOIN rockdev.detector_training_receipts_v2 AS receipt
+             ON receipt.snapshot_id = item.snapshot_id
+           WHERE item.candidate_id = $1
+         ) AS affected
+         ORDER BY affected.model_version`,
         [request.candidateId],
       );
       for (const row of affected.rows) {
@@ -2371,6 +3209,13 @@ export class RockdevOperationalDetectorService {
            SELECT 1 FROM rockdev.detector_model_status_events AS event
            WHERE event.model_version = activation.model_version AND event.state = 'STALE'
          )
+         AND NOT EXISTS (
+           SELECT 1
+           FROM rockdev.detector_training_receipts_v2 AS receipt
+           JOIN rockdev.detector_training_staleness_events_v2 AS stale
+             ON stale.snapshot_id = receipt.snapshot_id
+           WHERE receipt.model_version = activation.model_version
+         )
        ORDER BY publication.published_at, publication.id
        LIMIT 1`,
     );
@@ -2427,6 +3272,7 @@ export class RockdevOperationalDetectorService {
         [`rockdev:detector-model:${publication.model.modelVersion}`],
       );
       const snapshot = await client.query<{
+        snapshot_epoch: 1 | 2;
         snapshot_sha256: string;
         cutoff_at: Date;
         label_count: number;
@@ -2442,7 +3288,7 @@ export class RockdevOperationalDetectorService {
         holdout_blocks: string[];
         source_release_ids: string[];
       }>(
-        `SELECT snapshot.snapshot_sha256, snapshot.cutoff_at,
+        `SELECT 1::smallint AS snapshot_epoch, snapshot.snapshot_sha256, snapshot.cutoff_at,
                 snapshot.label_count, snapshot.positive_count, snapshot.negative_count,
                 count(*)::text AS item_count,
                 count(*) FILTER (WHERE item.effective_label = 'POSITIVE')::text
@@ -2461,14 +3307,45 @@ export class RockdevOperationalDetectorService {
                   FILTER (WHERE item.partition = 'TRAIN'), '{}'::text[]) AS training_blocks,
                 COALESCE(array_agg(DISTINCT item.spatial_block ORDER BY item.spatial_block)
                   FILTER (WHERE item.partition = 'HOLDOUT'), '{}'::text[]) AS holdout_blocks,
-                array_agg(DISTINCT run.source_release_id ORDER BY run.source_release_id)
+                array_agg(DISTINCT run.source_release_id::text ORDER BY run.source_release_id::text)
                   AS source_release_ids
          FROM rockdev.detector_training_snapshots AS snapshot
          JOIN rockdev.detector_training_snapshot_items AS item ON item.snapshot_id = snapshot.id
          JOIN rockdev.detector_candidates AS candidate ON candidate.id = item.candidate_id
          JOIN rockdev.detector_runs AS run ON run.id = candidate.run_id
          WHERE snapshot.id = $1
-         GROUP BY snapshot.id`,
+         GROUP BY snapshot.id
+         UNION ALL
+         SELECT 2::smallint AS snapshot_epoch, snapshot.snapshot_sha256, snapshot.cutoff_at,
+                snapshot.candidate_label_count + snapshot.included_manual_boulder_count AS label_count,
+                snapshot.positive_count, snapshot.negative_count,
+                count(*)::text AS item_count,
+                count(*) FILTER (WHERE item.effective_label = 'POSITIVE')::text
+                  AS positive_item_count,
+                count(*) FILTER (WHERE item.effective_label = 'NEGATIVE')::text
+                  AS negative_item_count,
+                count(*) FILTER (WHERE item.partition = 'HOLDOUT')::text
+                  AS holdout_item_count,
+                count(*) FILTER (
+                  WHERE item.partition = 'HOLDOUT' AND item.effective_label = 'POSITIVE'
+                )::text AS holdout_positive_count,
+                count(*) FILTER (
+                  WHERE item.partition = 'HOLDOUT' AND item.effective_label = 'NEGATIVE'
+                )::text AS holdout_negative_count,
+                COALESCE(array_agg(DISTINCT item.spatial_block ORDER BY item.spatial_block)
+                  FILTER (WHERE item.partition = 'TRAIN'), '{}'::text[]) AS training_blocks,
+                COALESCE(array_agg(DISTINCT item.spatial_block ORDER BY item.spatial_block)
+                  FILTER (WHERE item.partition = 'HOLDOUT'), '{}'::text[]) AS holdout_blocks,
+                ARRAY[binding.source_release_id::text] AS source_release_ids
+         FROM rockdev.detector_training_snapshots_v2 AS snapshot
+         JOIN rockdev.detector_training_snapshot_items_v2 AS item ON item.snapshot_id = snapshot.id
+         JOIN rockdev.detector_area_bindings AS binding ON binding.id = snapshot.area_binding_id
+         WHERE snapshot.id = $1
+           AND NOT EXISTS (
+             SELECT 1 FROM rockdev.detector_training_staleness_events_v2 AS stale
+             WHERE stale.snapshot_id = snapshot.id
+           )
+         GROUP BY snapshot.id, binding.source_release_id`,
         [publication.receipt.snapshotId],
       );
       const bound = snapshot.rows[0];
@@ -2537,13 +3414,16 @@ export class RockdevOperationalDetectorService {
             receiptSha256,
           ],
         );
+        const receiptTable = bound.snapshot_epoch === 2
+          ? "rockdev.detector_training_receipts_v2"
+          : "rockdev.detector_training_receipts";
         await client.query(
-          `INSERT INTO rockdev.detector_training_receipts (
+          `INSERT INTO ${receiptTable} (
              id, snapshot_id, model_version, model, receipt,
              receipt_sha256, model_sha256
            ) VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7)`,
           [
-            deterministicUuid(receiptSha256, "training-receipt"),
+            deterministicUuid(receiptSha256, `training-receipt-v${bound.snapshot_epoch}`),
             publication.receipt.snapshotId,
             publication.model.modelVersion,
             JSON.stringify(publication.model),
@@ -2577,6 +3457,9 @@ export class RockdevOperationalDetectorService {
       }
       const receipt = await client.query<{ receipt_sha256: string; model_sha256: string }>(
         `SELECT receipt_sha256, model_sha256 FROM rockdev.detector_training_receipts
+         WHERE model_version = $1
+         UNION ALL
+         SELECT receipt_sha256, model_sha256 FROM rockdev.detector_training_receipts_v2
          WHERE model_version = $1`,
         [publication.model.modelVersion],
       );
@@ -2702,6 +3585,9 @@ export class RockdevOperationalDetectorService {
               EXISTS (
                 SELECT 1 FROM rockdev.detector_training_receipts AS receipt
                 WHERE receipt.model_version = activation.model_version
+                UNION ALL
+                SELECT 1 FROM rockdev.detector_training_receipts_v2 AS receipt
+                WHERE receipt.model_version = activation.model_version
               ) AS training_receipt_present,
               shadow.validation_sample_size >= 100
                 AND shadow.validation_precision >= 0.75 AS shadow_eligible,
@@ -2752,6 +3638,13 @@ export class RockdevOperationalDetectorService {
            SELECT 1 FROM rockdev.detector_model_status_events AS stale_event
            WHERE stale_event.model_version = activation.model_version
              AND stale_event.state = 'STALE'
+         )
+         AND NOT EXISTS (
+           SELECT 1
+           FROM rockdev.detector_training_receipts_v2 AS receipt
+           JOIN rockdev.detector_training_staleness_events_v2 AS stale
+             ON stale.snapshot_id = receipt.snapshot_id
+           WHERE receipt.model_version = activation.model_version
          )
        ORDER BY activation.activated_at DESC, activation.id DESC LIMIT 1`,
       [reviewed.sourceReleaseId],

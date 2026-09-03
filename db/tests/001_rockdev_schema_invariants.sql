@@ -20,6 +20,8 @@ BEGIN
      OR to_regclass('rockdev.field_assignments') IS NULL
      OR to_regclass('rockdev.offline_sync_batches') IS NULL
      OR to_regclass('rockdev.offline_sync_objects') IS NULL
+     OR to_regclass('rockdev.hierarchy_epoch_cutovers') IS NULL
+     OR to_regclass('rockdev.legacy_place_retirement_ledger') IS NULL
      OR to_regclass('rockdev.geospatial_source_releases') IS NULL
      OR to_regclass('rockdev.detector_models') IS NULL
      OR to_regclass('rockdev.detector_runs') IS NULL
@@ -309,6 +311,18 @@ BEGIN
       'rockdev.register_mergin_project(text,text,uuid,text,text,uuid,bigint,boolean)',
       'EXECUTE'
     )
+    OR NOT pg_catalog.has_function_privilege(
+      'rockdev_operator',
+      'rockdev.activate_hierarchy_epoch_v2(text,text,text,text,uuid,text[],smallint[])',
+      'EXECUTE'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_operator', 'rockdev.hierarchy_epoch_cutovers', 'INSERT,UPDATE,DELETE,TRUNCATE'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_operator', 'rockdev.legacy_place_retirement_ledger',
+      'INSERT,UPDATE,DELETE,TRUNCATE'
+    )
   ) THEN
     RAISE EXCEPTION 'rockdev_operator conditional grants are incomplete';
   END IF;
@@ -515,6 +529,35 @@ BEGIN
   END IF;
 END;
 $rockdev_schema_invariants$;
+
+-- The only operator cutover boundary atomically records the cutover and the
+-- complete retirement set.  An empty fresh database is still a valid set and
+-- exercises the SECURITY DEFINER/grant path without manufacturing legacy
+-- provenance.
+SET LOCAL ROLE rockdev_operator;
+SELECT rockdev.activate_hierarchy_epoch_v2(
+  repeat('a', 64), repeat('b', 64), repeat('c', 64), '2025.7.3',
+  '10000000-0000-4000-8000-000000000001'::uuid
+);
+RESET ROLE;
+
+DO $rockdev_hierarchy_cutover_invariants$
+BEGIN
+  IF (SELECT count(*) FROM rockdev.hierarchy_epoch_cutovers WHERE epoch = 2) <> 1
+     OR EXISTS (SELECT 1 FROM rockdev.legacy_place_retirement_ledger) THEN
+    RAISE EXCEPTION 'empty hierarchy cutover evidence is inconsistent';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM rockdev.audit_events
+    WHERE action = 'rockdev.hierarchy.epoch_v2.activated'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM rockdev.outbox
+    WHERE topic = 'rockdev.hierarchy.epoch_v2.activated'
+  ) THEN
+    RAISE EXCEPTION 'hierarchy cutover audit/outbox evidence is incomplete';
+  END IF;
+END;
+$rockdev_hierarchy_cutover_invariants$;
 
 -- Parse and authorize the exact PostGIS bounds projection used by both the
 -- API and the portable-map worker. PostGIS exposes Box3D(geometry), not the

@@ -1,4 +1,4 @@
-import type { RockdevSiteRecord } from "@topomare/rockdev-contracts";
+import type { RockdevPlaceV2, RockdevSiteRecord } from "@topomare/rockdev-contracts";
 import {
   Alert,
   Button,
@@ -29,6 +29,7 @@ import {
   type RockdevHierarchySort,
 } from "./hierarchy-model.js";
 import { loadSiteMedia } from "./media-api.js";
+import { lifecyclePresentation, placeKindPresentation } from "./presentation-registry.js";
 
 function SiteContents({ siteId }: { siteId: string }) {
   const [media, setMedia] = useState<Awaited<ReturnType<typeof loadSiteMedia>>>();
@@ -158,13 +159,53 @@ function SiteContents({ siteId }: { siteId: string }) {
 
 export function RockdevHierarchyView({
   sites,
+  places,
   selectedSiteId,
   onSelectSite,
 }: {
   sites: RockdevSiteRecord[];
+  places?: RockdevPlaceV2[];
   selectedSiteId?: string;
   onSelectSite: (siteId: string) => void;
 }) {
+  const placeTree = useMemo<TreeDataNode[]>(() => {
+    if (!places) return [];
+    const children = new Map<string | null, RockdevPlaceV2[]>();
+    for (const place of places) {
+      const siblings = children.get(place.parentPlaceId) ?? [];
+      siblings.push(place);
+      children.set(place.parentPlaceId, siblings);
+    }
+    const nodes = (parentId: string | null): TreeDataNode[] =>
+      (children.get(parentId) ?? [])
+        .slice()
+        .sort((left, right) => left.name.localeCompare(right.name) ||
+          left.placeId.localeCompare(right.placeId))
+        .map((place) => ({
+          key: place.placeId,
+          title: <Space wrap>
+            {place.kind === "BOULDER"
+              ? <img className="hierarchy-boulder-icon" src="/icons/boulder.svg" alt="" />
+              : <span className="hierarchy-kind-badge">{placeKindPresentation[place.kind].badge}</span>}
+            <Typography.Text strong>{place.name}</Typography.Text>
+            <Tag color={lifecyclePresentation[place.lifecycle].color}>
+              {lifecyclePresentation[place.lifecycle].glyph} {lifecyclePresentation[place.lifecycle].label}
+            </Tag>
+            {place.kind === "BOULDER" && !place.location ? <Tag>Unlocated</Tag> : null}
+          </Space>,
+          children: nodes(place.placeId),
+        }));
+    return nodes(null);
+  }, [places]);
+
+  if (places) {
+    return placeTree.length === 0
+      ? <Empty description="No active places are available in this hierarchy." />
+      : <Tree showLine blockNode virtual height={640} treeData={placeTree}
+          selectedKeys={selectedSiteId ? [selectedSiteId] : []}
+          defaultExpandAll={placeTree.length < 80}
+          onSelect={(keys) => { if (keys[0]) onSelectSite(String(keys[0])); }} />;
+  }
   if (sites.length === 0) {
     return <Empty description="No development locations match these filters." />;
   }

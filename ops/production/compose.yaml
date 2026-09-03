@@ -151,6 +151,10 @@ services:
       ROCKDEV_MAP_CATALOG_FILE: /map-data/catalog.json
       ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: /run/secrets/detector-import-token
       ROCKDEV_DETECTOR_SUBJECT_UUID: ${ROCKDEV_DETECTOR_SUBJECT_UUID:?set opaque Platform detector subject UUID}
+      ROCKDEV_DGT_ACQUISITION_ENABLED: ${ROCKDEV_DGT_ACQUISITION_ENABLED:-false}
+      ROCKDEV_SPATIAL_EPOCH_ENABLED: ${ROCKDEV_SPATIAL_EPOCH_ENABLED:-false}
+      ROCKDEV_DETECTOR_GENERATION_ENABLED: ${ROCKDEV_DETECTOR_GENERATION_ENABLED:-false}
+      ROCKDEV_LNEG_EXPERIMENT_ENABLED: ${ROCKDEV_LNEG_EXPERIMENT_ENABLED:-false}
     secrets:
       - <<: *node-secret
         source: api_database_url
@@ -217,8 +221,10 @@ services:
     networks: [map-acquisition]
     environment:
       ROCKDEV_MAP_IMAGERY_FILE_NAME: ${ROCKDEV_MAP_IMAGERY_FILE_NAME:?set manifest-derived imagery filename}
+      ROCKDEV_MAP_GEOLOGY_FILE_NAME: ${ROCKDEV_MAP_GEOLOGY_FILE_NAME:-}
+      ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME: ${ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME:-}
     healthcheck:
-      test: [CMD-SHELL, "for f in portugal.pmtiles $$ROCKDEV_MAP_IMAGERY_FILE_NAME arrabida-trails-v1.pmtiles arrabida-trail-routing-v1.pbf arrabida-base-dem-v1.pmtiles arrabida-lidar-dem-v2.pmtiles arrabida-lidar-slope-v2.pmtiles arrabida-lidar-contours-v2.pmtiles; do test -r /usr/share/nginx/html/$$f || exit 1; done; nginx -t"]
+      test: [CMD-SHELL, "for f in portugal.pmtiles $$ROCKDEV_MAP_IMAGERY_FILE_NAME arrabida-trails-v1.pmtiles arrabida-trail-routing-v1.pbf arrabida-base-dem-v1.pmtiles arrabida-lidar-dem-v2.pmtiles arrabida-lidar-slope-v2.pmtiles arrabida-lidar-contours-v2.pmtiles; do test -r /usr/share/nginx/html/$$f || exit 1; done; for f in $$ROCKDEV_MAP_GEOLOGY_FILE_NAME $$ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME; do test -z \"$$f\" || test -r /usr/share/nginx/html/$$f || exit 1; done; nginx -t"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -238,8 +244,10 @@ services:
     networks: [ingress]
     environment:
       ROCKDEV_MAP_IMAGERY_FILE_NAME: ${ROCKDEV_MAP_IMAGERY_FILE_NAME:?set manifest-derived imagery filename}
+      ROCKDEV_MAP_GEOLOGY_FILE_NAME: ${ROCKDEV_MAP_GEOLOGY_FILE_NAME:-}
+      ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME: ${ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME:-}
     healthcheck:
-      test: [CMD-SHELL, "for f in portugal.pmtiles $$ROCKDEV_MAP_IMAGERY_FILE_NAME arrabida-trails-v1.pmtiles arrabida-trail-routing-v1.pbf arrabida-base-dem-v1.pmtiles arrabida-lidar-dem-v2.pmtiles arrabida-lidar-slope-v2.pmtiles arrabida-lidar-contours-v2.pmtiles; do test -r /usr/share/nginx/html/$$f || exit 1; done; nginx -t"]
+      test: [CMD-SHELL, "for f in portugal.pmtiles $$ROCKDEV_MAP_IMAGERY_FILE_NAME arrabida-trails-v1.pmtiles arrabida-trail-routing-v1.pbf arrabida-base-dem-v1.pmtiles arrabida-lidar-dem-v2.pmtiles arrabida-lidar-slope-v2.pmtiles arrabida-lidar-contours-v2.pmtiles; do test -r /usr/share/nginx/html/$$f || exit 1; done; for f in $$ROCKDEV_MAP_GEOLOGY_FILE_NAME $$ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME; do test -z \"$$f\" || test -r /usr/share/nginx/html/$$f || exit 1; done; nginx -t"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -281,6 +289,7 @@ services:
       ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID: ${ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID:?set expected imagery source ID}
       ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION: ${ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION:?set expected imagery source version}
       ROCKDEV_MAP_PACK_MINIMUM_ZOOM: ${ROCKDEV_MAP_PACK_MINIMUM_ZOOM:?set imagery minimum zoom}
+      ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE: ${ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE:-}
       ROCKDEV_MAP_PACK_DATA_ROOT: /var/lib/rockdev-map-packs
       ROCKDEV_MAP_PACK_POLL_MILLISECONDS: "5000"
     secrets:
@@ -312,6 +321,58 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: "no"
 
+  dgt-acquisition-agent:
+    <<: *runtime
+    image: ${ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE:?set a digest-pinned DGT acquisition agent image}
+    mem_limit: 768m
+    environment:
+      ROCKDEV_DGT_AGENT_ENABLED: ${ROCKDEV_DGT_ACQUISITION_ENABLED:-false}
+      ROCKDEV_DGT_AGENT_API_ORIGIN: http://api:3300
+      ROCKDEV_DGT_AGENT_PLATFORM_ORIGIN: ${ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN:?set Platform origin}
+      ROCKDEV_DGT_AGENT_PLATFORM_OIDC_ISSUER: ${ROCKDEV_PLATFORM_OIDC_ISSUER:?set canonical issuer}
+      ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID: ${ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID:-topomare-rockdev-dgt-agent}
+      ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_SECRET_FILE: /run/secrets/platform-client-secret
+      ROCKDEV_DGT_AGENT_MACHINE_DELEGATION_FILE: /run/secrets/machine-delegation
+      ROCKDEV_DGT_AGENT_STORAGE_ROOT: /var/lib/rockdev-dgt-acquisition
+      ROCKDEV_DGT_AGENT_GDALINFO: /opt/geospatial/bin/gdalinfo
+      ROCKDEV_DGT_AGENT_IMAGE_DIGEST: ${ROCKDEV_DGT_AGENT_IMAGE_DIGEST:?set the built DGT agent image digest}
+      ROCKDEV_DGT_AGENT_WORKER_INSTANCE_ID: ${ROCKDEV_DGT_AGENT_WORKER_INSTANCE_ID:?set opaque DGT worker UUID}
+      ROCKDEV_DGT_AGENT_POLL_MILLISECONDS: "5000"
+      ROCKDEV_DGT_AGENT_REQUEST_TIMEOUT_MILLISECONDS: "60000"
+    secrets:
+      - <<: *node-secret
+        source: dgt_agent_platform_client_secret
+        target: platform-client-secret
+      - <<: *node-secret
+        source: dgt_agent_machine_delegation
+        target: machine-delegation
+    volumes:
+      - dgt-acquisition-data:/var/lib/rockdev-dgt-acquisition
+    networks: [backend, egress]
+    depends_on:
+      api: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-dgt-acquisition-agent-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
+      interval: 30s
+      timeout: 3s
+      retries: 4
+
+  dgt-acquisition-data-init:
+    image: ${ROCKDEV_OPERATOR_IMAGE:?set a digest-pinned operator image}
+    pull_policy: always
+    profiles: [operator]
+    user: "0:0"
+    entrypoint: ["/bin/sh", "-euc"]
+    command: ["chown 10001:10001 /var/lib/rockdev-dgt-acquisition && chmod 0700 /var/lib/rockdev-dgt-acquisition"]
+    volumes:
+      - dgt-acquisition-data:/var/lib/rockdev-dgt-acquisition
+    network_mode: none
+    read_only: true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, FOWNER]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
   terrain-detector-worker:
     <<: *runtime
     image: ${ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE:?set a digest-pinned terrain-detector worker image}
@@ -322,6 +383,9 @@ services:
       ROCKDEV_TERRAIN_DETECTOR_BUILD_SCRIPT: /workspace/scripts/build-terrain-detector-run.ts
       ROCKDEV_TERRAIN_DETECTOR_PYTHON_EXECUTABLE: /opt/geospatial/bin/python
       ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT: /workspace/scripts/generate-terrain-candidates.py
+      ROCKDEV_TERRAIN_DETECTOR_CLIFF_GENERATOR_SCRIPT: /workspace/scripts/generate-cliff-toe-candidates.py
+      ROCKDEV_TERRAIN_DETECTOR_MANUAL_EXTRACTOR_SCRIPT: /workspace/scripts/extract-manual-boulder-features.py
+      ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST: ${ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST:?set the reviewed terrain detector image digest}
       ROCKDEV_TERRAIN_DETECTOR_API_ORIGIN: http://api:3300
       ROCKDEV_TERRAIN_DETECTOR_IMPORT_TOKEN_FILE: /run/secrets/detector-import-token
       ROCKDEV_TERRAIN_DETECTOR_POLL_MILLISECONDS: "3600000"
@@ -1219,6 +1283,9 @@ volumes:
   detector-data:
     external: true
     name: topomare-rockdev-detector-data
+  dgt-acquisition-data:
+    external: true
+    name: topomare-rockdev-dgt-acquisition-data
   mergin-database-data: {}
   mergin-redis-data: {}
   mergin-projects: {}
@@ -1235,6 +1302,10 @@ secrets:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/operator/rockdev-api-database-url"
   platform_client_secret:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/platform-client-secret"
+  dgt_agent_platform_client_secret:
+    file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/dgt-agent-platform-client-secret"
+  dgt_agent_machine_delegation:
+    file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/dgt-agent-machine-delegation"
   detector_import_token:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/detector-import-token"
   geospatial_deployment_manifest:

@@ -86,6 +86,7 @@ const server = createServer({
   catalogProposals,
   catalogEvidenceToken: config.catalogEvidence.token,
   catalogEvidenceTtlMs: config.catalogEvidence.ttlMs,
+  featureFlags: config.featureFlags,
   ...(mediaGateway ? { rockdevMediaGateway: mediaGateway } : {}),
   ...(drawpileExternalAuth ? { drawpileExternalAuth } : {}),
   ...(merginBrowserSession ? { merginBrowserSession } : {}),

@@ -5,7 +5,7 @@ import {
   RockdevCatalogProposalRequestSchema,
   RockdevDrawingExportRequestSchema,
   RockdevDetectorActivationRequestSchema,
-  RockdevDetectorCandidateKindSchema,
+  RockdevDetectorMapCandidateKindSchema,
   RockdevDetectorCandidateReviewV2RequestSchema,
   RockdevDetectorCandidateReviewRequestSchema,
   RockdevDetectorCandidateStatusSchema,
@@ -24,12 +24,59 @@ import {
   RockdevDetectorSourceRegistrationSchema,
   RockdevFieldAssignmentCreateRequestSchema,
   RockdevFieldAssignmentRevokeRequestSchema,
+  RockdevPlaceFieldAssignmentCreateRequestSchema,
   RockdevLineCreateRequestSchema,
   RockdevOfflineSyncBatchV1Schema,
+  RockdevOfflineSyncBatchV2Schema,
+  RockdevOfflineBatchCancellationRequestSchema,
+  RockdevBoulderCreateV2RequestSchema,
+  RockdevContainerGeometryPreviewRequestSchema,
+  RockdevGeometryPreviewConfirmationRequestSchema,
+  RockdevPlaceDeleteRequestSchema,
+  RockdevPlaceGeometryUpdateRequestSchema,
+  RockdevPlaceRenameRequestSchema,
+  RockdevRegionCreateV2RequestSchema,
+  RockdevPlaceTransitionV2RequestSchema,
+  RockdevBoulderPositionRequestSchema,
+  RockdevPlaceTreeQuerySchema,
+  RockdevPlaceViewportQuerySchema,
+  RockdevPlacePromotionV2RequestSchema,
+  RockdevPlacePromotionSubmitRequestSchema,
+  RockdevDgtCredentialValidationRequestSchema,
+  RockdevDgtCollectionPolicyCreateRequestSchema,
+  RockdevDgtMainlandBoundaryCreateRequestSchema,
+  RockdevDgtPreviewCreateRequestSchema,
+  RockdevDgtPreviewConfirmationRequestSchema,
+  RockdevDgtJobMutationRequestSchema,
+  RockdevDgtAgentSnapshotSubmissionSchema,
+  RockdevDgtCredentialValidationResponseSchema,
+  RockdevDgtPreviewSchema,
+  RockdevDgtAgentJobEventSchema,
+  RockdevDgtClaimHeartbeatRequestSchema,
+  RockdevDgtCredentialBindingEvidenceSchema,
+  RockdevDgtItemValidationEvidenceSchema,
+  RockdevDgtPublicationIntentSchema,
+  RockdevDgtRetentionEventSchema,
+  RockdevDgtWorkerQuerySchema,
+  RockdevDgtAcquisitionReceiptV2Schema,
+  RockdevDetectorGenerationProfileCreateRequestSchema,
+  RockdevDetectorGenerationActivationRequestSchema,
+  RockdevDetectorShadowRunRequestSchema,
+  RockdevDetectorRunCreateRequestSchema,
+  RockdevDetectorGenerationJobEventSchema,
+  RockdevDetectorRunV4Schema,
+  RockdevDetectorSourceV2RegistrationRequestSchema,
+  RockdevDetectorTrainingSnapshotV2CreateRequestSchema,
+  RockdevManualBoulderFeatureEvidenceSchema,
+  RockdevLnegContextDerivationRequestSchema,
+  RockdevLnegContextFeatureBatchImportSchema,
+  RockdevLnegContextSourceRegistrationRequestSchema,
+  RockdevLnegShadowExperimentPublicationSchema,
   RockdevPhotoDeleteRequestSchema,
   RockdevPhotoUploadCompletionRequestSchema,
   RockdevPhotoUploadIntentRequestSchema,
   RockdevPortableMapPackCreateRequestSchema,
+  RockdevPortableMapPackCreateV2RequestSchema,
   RockdevPromotionSnapshotRequestSchema,
   RockdevSiteCreateRequestSchema,
   RockdevSiteStateSchema,
@@ -98,6 +145,19 @@ import {
   RockdevSiteService,
   RockdevSiteWorkflowError,
 } from "./rockdev/site-service.js";
+import { RockdevPlaceError, RockdevPlaceService } from "./rockdev/place-service.js";
+import {
+  RockdevDgtAcquisitionError,
+  RockdevDgtAcquisitionService,
+} from "./rockdev/dgt-acquisition-service.js";
+import {
+  RockdevDetectorGenerationError,
+  RockdevDetectorGenerationService,
+} from "./rockdev/detector-generation-service.js";
+import {
+  RockdevLnegShadowError,
+  RockdevLnegShadowService,
+} from "./rockdev/lneg-shadow-service.js";
 
 const IdParamsSchema = (key: string) => z.object({ [key]: UuidSchema }).strict();
 const SiteParamsSchema = IdParamsSchema("siteId");
@@ -112,6 +172,12 @@ const DrawpileIdentityParamsSchema = IdParamsSchema("userId");
 const OfflineBatchParamsSchema = IdParamsSchema("batchId");
 const OfflineObjectParamsSchema = z.object({ batchId: UuidSchema, objectId: UuidSchema }).strict();
 const FieldAssignmentParamsSchema = IdParamsSchema("assignmentId");
+const PlaceParamsSchema = IdParamsSchema("placeId");
+const ParentPlaceParamsSchema = IdParamsSchema("parentPlaceId");
+const PreviewParamsSchema = IdParamsSchema("previewId");
+const DgtValidationParamsSchema = IdParamsSchema("validationId");
+const DgtJobParamsSchema = IdParamsSchema("jobId");
+const DetectorGenerationProfileParamsSchema = IdParamsSchema("profileId");
 const OfflineWorkspaceQuerySchema = z.object({
   projectId: z.string().trim().min(1).max(255).default("rockdev-field"),
 }).strict();
@@ -143,7 +209,7 @@ const DetectorCandidateQuerySchema = z.object({
   south: z.coerce.number().min(-90).max(90),
   east: z.coerce.number().min(-180).max(180),
   north: z.coerce.number().min(-90).max(90),
-  kind: RockdevDetectorCandidateKindSchema.optional(),
+  kind: RockdevDetectorMapCandidateKindSchema.optional(),
   minimumScore: z.coerce.number().min(0).max(1).optional(),
   status: RockdevDetectorCandidateStatusSchema.optional(),
   limit: z.coerce.number().int().min(1).max(1_000).default(500),
@@ -243,6 +309,12 @@ export function createServer(input: {
   offlineMapSource?: RockdevOfflineMapSource;
   mapCatalog?: RockdevMapCatalog;
   detectorImport?: { token: string; subjectUserId: string };
+  featureFlags?: {
+    spatialEpoch: boolean;
+    dgtAcquisition: boolean;
+    detectorGeneration: boolean;
+    lnegExperiment: boolean;
+  };
 }) {
   const server = Fastify({ logger: true, trustProxy: false, bodyLimit: 2_097_152 });
   server.addContentTypeParser(
@@ -256,6 +328,10 @@ export function createServer(input: {
     (_request, body, done) => done(null, body),
   );
   const sites = new RockdevSiteService(input.pool, input.access);
+  const places = new RockdevPlaceService(input.pool, input.access);
+  const dgtAcquisition = new RockdevDgtAcquisitionService(input.pool);
+  const detectorGeneration = new RockdevDetectorGenerationService(input.pool);
+  const lnegShadow = new RockdevLnegShadowService(input.pool);
   const photos = new RockdevPhotoService(input.pool, input.access, input.rockdevMediaGateway);
   const promotions = new RockdevPromotionService(input.pool, input.access, input.catalogProposals);
   const drawingExports = new RockdevDrawingExportService(input.pool);
@@ -277,6 +353,8 @@ export function createServer(input: {
         input.pool,
         input.detectorImport.subjectUserId,
         input.rockdevMediaGateway,
+        undefined,
+        input.featureFlags?.lnegExperiment === true,
       )
     : undefined;
   const mapPacks = new RockdevMapPackService(input.pool, input.mapCatalog);
@@ -358,7 +436,8 @@ export function createServer(input: {
     }
     if (error instanceof RockdevPromotionError) {
       const status = error.code === "permission_denied" ? 403
-        : error.code === "site_not_found" || error.code === "snapshot_not_found" ? 404
+        : error.code === "site_not_found" || error.code === "place_not_found" ||
+          error.code === "snapshot_not_found" ? 404
           : error.code === "rockdb_unavailable" ? 503 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
     }
@@ -389,6 +468,30 @@ export function createServer(input: {
       const status = error.code === "map_pack_not_found" ? 404
         : error.code === "map_pack_unavailable" ? 503
           : error.code === "map_pack_not_ready" ? 409 : 400;
+      return reply.code(status).send({ error: error.code, message: error.message });
+    }
+    if (error instanceof RockdevPlaceError) {
+      const status = error.code === "permission_denied" || error.code === "relocation_requires_curator" ? 403
+        : error.code.endsWith("_not_found") ? 404
+          : error.code === "invalid_parent" || error.code === "invalid_place_kind" ? 400 : 409;
+      return reply.code(status).send({ error: error.code, message: error.message });
+    }
+    if (error instanceof RockdevDgtAcquisitionError) {
+      const status = error.code.endsWith("_not_found") ? 404
+        : error.code.endsWith("_unavailable") ? 503
+          : error.code.startsWith("invalid_") ? 400
+            : error.code.endsWith("_mismatch") ? 422 : 409;
+      return reply.code(status).send({ error: error.code, message: error.message });
+    }
+    if (error instanceof RockdevDetectorGenerationError) {
+      const status = error.code.endsWith("_not_found") ? 404
+        : error.code.endsWith("_required") || error.code.endsWith("_unapproved") ? 409
+          : error.code.endsWith("_mismatch") ? 422 : 409;
+      return reply.code(status).send({ error: error.code, message: error.message });
+    }
+    if (error instanceof RockdevLnegShadowError) {
+      const status = error.code.endsWith("_not_found") ? 404
+        : error.code.endsWith("_mismatch") ? 422 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
     }
     throw error;
@@ -424,6 +527,267 @@ export function createServer(input: {
       return input.mapCatalog;
     }));
 
+  server.get("/v1/rockdev/dgt-acquisition/configuration", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async () => {
+      const configuration = await dgtAcquisition.configuration();
+      return { ...configuration, enabled: input.featureFlags?.dgtAcquisition === true };
+    }));
+
+  server.post("/v1/rockdev/dgt-acquisition/configuration/policies", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      try {
+        const result = await dgtAcquisition.addCollectionPolicy(
+          actor.topomareUserId,
+          RockdevDgtCollectionPolicyCreateRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v1/rockdev/dgt-acquisition/configuration/mainland-boundaries", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      try {
+        const result = await dgtAcquisition.addMainlandBoundary(
+          actor.topomareUserId,
+          RockdevDgtMainlandBoundaryCreateRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v1/rockdev/dgt-acquisition/credential-validations", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.dgtAcquisition) {
+        return reply.code(503).send({ error: "dgt_acquisition_disabled" });
+      }
+      try {
+        const result = await dgtAcquisition.requestCredentialValidation(
+          actor.topomareUserId,
+          RockdevDgtCredentialValidationRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 202).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v1/rockdev/dgt-acquisition/credential-validations/:validationId", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      const params = DgtValidationParamsSchema.parse(request.params) as { validationId: string };
+      try {
+        return await dgtAcquisition.credentialValidation(actor.topomareUserId, params.validationId);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v1/rockdev/dgt-acquisition/previews", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.dgtAcquisition) {
+        return reply.code(503).send({ error: "dgt_acquisition_disabled" });
+      }
+      try {
+        const result = await dgtAcquisition.requestPreview(
+          actor.topomareUserId,
+          RockdevDgtPreviewCreateRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 202).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v1/rockdev/dgt-acquisition/previews/:previewId", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      const params = PreviewParamsSchema.parse(request.params) as { previewId: string };
+      try { return await dgtAcquisition.preview(actor.topomareUserId, params.previewId); }
+      catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v1/rockdev/dgt-acquisition/previews/:previewId/confirmations", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.dgtAcquisition) {
+        return reply.code(503).send({ error: "dgt_acquisition_disabled" });
+      }
+      const params = PreviewParamsSchema.parse(request.params) as { previewId: string };
+      try {
+        const result = await dgtAcquisition.confirm(
+          actor.topomareUserId,
+          params.previewId,
+          RockdevDgtPreviewConfirmationRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 202).send(result.job);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v1/rockdev/dgt-acquisition/history", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      const query = z.object({
+        limit: z.coerce.number().int().min(1).max(200).default(50),
+        offset: z.coerce.number().int().min(0).max(100_000).default(0),
+      }).strict().parse(request.query);
+      try { return await dgtAcquisition.history(actor.topomareUserId, query.limit, query.offset); }
+      catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v1/rockdev/dgt-acquisition/jobs/:jobId", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      const params = DgtJobParamsSchema.parse(request.params) as { jobId: string };
+      try { return await dgtAcquisition.readJob(actor.topomareUserId, params.jobId); }
+      catch (error) { return domainError(error, reply); }
+    }));
+
+  for (const operation of ["cancel", "resume"] as const) {
+    server.post(`/v1/rockdev/dgt-acquisition/jobs/:jobId/${operation}`, async (request, reply) =>
+      authorized(request, reply, "rockdev.admin", async (actor) => {
+        if (!input.featureFlags?.dgtAcquisition && operation === "resume") {
+          return reply.code(503).send({ error: "dgt_acquisition_disabled" });
+        }
+        const params = DgtJobParamsSchema.parse(request.params) as { jobId: string };
+        try {
+          return await dgtAcquisition.mutateJob(
+            actor.topomareUserId,
+            params.jobId,
+            operation === "cancel" ? "CANCEL" : "RESUME",
+            RockdevDgtJobMutationRequestSchema.parse(request.body),
+          );
+        } catch (error) { return domainError(error, reply); }
+      }));
+  }
+
+  server.get("/v1/rockdev/dgt-acquisition/jobs/:jobId/receipt", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      const params = DgtJobParamsSchema.parse(request.params) as { jobId: string };
+      try {
+        const receipt = await dgtAcquisition.receipt(actor.topomareUserId, params.jobId);
+        return reply
+          .header("content-disposition", `attachment; filename="dgt-acquisition-${params.jobId}.receipt.json"`)
+          .type("application/json")
+          .send(receipt);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/internal/v1/rockdev/dgt-catalog-snapshots", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      try {
+        const result = await dgtAcquisition.submitCatalogSnapshot(
+          RockdevDgtAgentSnapshotSubmissionSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/internal/v1/rockdev/dgt-work/next-validation", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      try {
+        const work = await dgtAcquisition.nextCredentialValidation();
+        return work ?? reply.code(204).send();
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/internal/v1/rockdev/dgt-work/next-preview", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      try {
+        const work = await dgtAcquisition.nextPreviewRequest();
+        return work ?? reply.code(204).send();
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/internal/v1/rockdev/dgt-work/next-acquisition", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      try {
+        const query = RockdevDgtWorkerQuerySchema.parse(request.query);
+        const work = await dgtAcquisition.nextAcquisitionJob(query.workerInstanceId);
+        return work ?? reply.code(204).send();
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/internal/v1/rockdev/dgt-work/next-retention", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      try {
+        const work = await dgtAcquisition.nextRetentionWork();
+        return work ?? reply.code(204).send();
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/internal/v1/rockdev/dgt-credential-validations", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      try {
+        return await dgtAcquisition.completeCredentialValidation(
+          RockdevDgtCredentialValidationResponseSchema.parse(request.body),
+        );
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/internal/v1/rockdev/dgt-previews/:previewId/completion", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      const params = PreviewParamsSchema.parse(request.params) as { previewId: string };
+      const body = RockdevDgtPreviewSchema.parse(request.body);
+      if (params.previewId !== body.previewId) {
+        return reply.code(400).send({ error: "preview_id_mismatch" });
+      }
+      try { return await dgtAcquisition.completePreview(body); }
+      catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/internal/v1/rockdev/dgt-job-events", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      try {
+        return reply.code(201).send(await dgtAcquisition.recordAgentJobEvent(
+          RockdevDgtAgentJobEventSchema.parse(request.body),
+        ));
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/internal/v1/rockdev/dgt-claim-heartbeats", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      try {
+        const result = await dgtAcquisition.heartbeatClaim(
+          RockdevDgtClaimHeartbeatRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/internal/v1/rockdev/dgt-item-validations", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      try {
+        return reply.code(201).send(await dgtAcquisition.recordItemValidation(
+          RockdevDgtItemValidationEvidenceSchema.parse(request.body),
+        ));
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/internal/v1/rockdev/dgt-credential-bindings", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      try {
+        return reply.code(201).send(await dgtAcquisition.recordCredentialBinding(
+          RockdevDgtCredentialBindingEvidenceSchema.parse(request.body),
+        ));
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/internal/v1/rockdev/dgt-publication-intents", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      try {
+        return reply.code(201).send(await dgtAcquisition.recordPublicationIntent(
+          RockdevDgtPublicationIntentSchema.parse(request.body),
+        ));
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/internal/v1/rockdev/dgt-retention-events", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      try {
+        return reply.code(201).send(await dgtAcquisition.recordRetentionEvent(
+          RockdevDgtRetentionEventSchema.parse(request.body),
+        ));
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/internal/v1/rockdev/dgt-receipts", async (request, reply) =>
+    authorized(request, reply, "rockdev.dgt.worker", async () => {
+      try {
+        return reply.code(201).send(await dgtAcquisition.publishReceipt(
+          RockdevDgtAcquisitionReceiptV2Schema.parse(request.body),
+        ));
+      } catch (error) { return domainError(error, reply); }
+    }));
+
   server.post("/v1/rockdev/map-packs", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       try {
@@ -451,6 +815,40 @@ export function createServer(input: {
           .header("content-disposition", `attachment; filename=\"${file.fileName}\"`)
           .header("x-accel-redirect", `/internal-rockdev-map-packs/${file.fileName}`)
           .type("application/vnd.pmtiles");
+        return reply.send();
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/map-packs", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      try {
+        const result = await mapPacks.createV2(
+          actor.topomareUserId,
+          RockdevPortableMapPackCreateV2RequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 202).send(result.pack);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v2/rockdev/map-packs/:packId", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      const params = z.object({ packId: UuidSchema }).strict().parse(request.params);
+      try { return await mapPacks.readV2(actor.topomareUserId, params.packId); }
+      catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v2/rockdev/map-packs/:packId/file", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      const params = z.object({ packId: UuidSchema }).strict().parse(request.params);
+      try {
+        const file = await mapPacks.authorizeFileV2(actor.topomareUserId, params.packId);
+        reply
+          .header("content-disposition", `attachment; filename="${file.fileName}"`)
+          .header("x-accel-redirect", `/internal-rockdev-map-packs/${file.fileName}`)
+          .type("application/vnd.topomare.rockdev-map-pack");
         return reply.send();
       } catch (error) { return domainError(error, reply); }
     }));
@@ -656,6 +1054,248 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
+  server.get("/v2/rockdev/detector-generation-profiles", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async () => {
+      const query = z.object({ areaPlaceId: UuidSchema.optional() }).strict().parse(request.query);
+      try { return await detectorGeneration.list(query.areaPlaceId); }
+      catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/detector-sources", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.detectorGeneration) {
+        return reply.code(503).send({ error: "detector_generation_disabled" });
+      }
+      try {
+        const result = await detectorGeneration.registerSourceV2(
+          actor.topomareUserId,
+          RockdevDetectorSourceV2RegistrationRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/detector-generation-profiles", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.detectorGeneration) {
+        return reply.code(503).send({ error: "detector_generation_disabled" });
+      }
+      try {
+        const result = await detectorGeneration.create(
+          actor.topomareUserId,
+          RockdevDetectorGenerationProfileCreateRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v2/rockdev/detector-generation-profiles/:profileId", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async () => {
+      const params = DetectorGenerationProfileParamsSchema.parse(request.params) as { profileId: string };
+      try { return await detectorGeneration.read(params.profileId); }
+      catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post(
+    "/v2/rockdev/detector-generation-profiles/:profileId/shadow-runs",
+    async (request, reply) => authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.detectorGeneration) {
+        return reply.code(503).send({ error: "detector_generation_disabled" });
+      }
+      const params = DetectorGenerationProfileParamsSchema.parse(request.params) as { profileId: string };
+      const body = RockdevDetectorShadowRunRequestSchema.parse(request.body);
+      try {
+        const profile = await detectorGeneration.read(params.profileId);
+        const result = await detectorGeneration.createJob(actor.topomareUserId, {
+          mutationId: body.mutationId,
+          areaPlaceId: profile.areaPlaceId,
+          mode: "SHADOW",
+          profileId: profile.profileId,
+        }, { reason: body.reason });
+        return reply.code(result.replayed ? 200 : 202).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }),
+  );
+
+  server.post(
+    "/v2/rockdev/detector-generation-profiles/:profileId/activations",
+    async (request, reply) => authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.detectorGeneration) {
+        return reply.code(503).send({ error: "detector_generation_disabled" });
+      }
+      const params = DetectorGenerationProfileParamsSchema.parse(request.params) as { profileId: string };
+      try {
+        const result = await detectorGeneration.activate(
+          actor.topomareUserId,
+          params.profileId,
+          RockdevDetectorGenerationActivationRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }),
+  );
+
+  server.post("/v2/rockdev/detector-runs", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.detectorGeneration) {
+        return reply.code(503).send({ error: "detector_generation_disabled" });
+      }
+      try {
+        const result = await detectorGeneration.createJob(
+          actor.topomareUserId,
+          RockdevDetectorRunCreateRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 202).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/detector-training-snapshots", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.detectorGeneration) {
+        return reply.code(503).send({ error: "detector_generation_disabled" });
+      }
+      try {
+        const result = await detectorGeneration.freezeTrainingSnapshotV2(
+          actor.topomareUserId,
+          RockdevDetectorTrainingSnapshotV2CreateRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/lneg-context-sources", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.lnegExperiment) {
+        return reply.code(503).send({ error: "lneg_experiment_disabled" });
+      }
+      try {
+        const result = await lnegShadow.registerContextSource(
+          actor.topomareUserId,
+          RockdevLnegContextSourceRegistrationRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/lneg-context-feature-batches", {
+    bodyLimit: 256 * 1_048_576,
+  }, async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async () => {
+      if (!input.featureFlags?.lnegExperiment) {
+        return reply.code(503).send({ error: "lneg_experiment_disabled" });
+      }
+      try {
+        const result = await lnegShadow.importFeatureBatch(
+          RockdevLnegContextFeatureBatchImportSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/lneg-candidate-context-derivations", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.lnegExperiment) {
+        return reply.code(503).send({ error: "lneg_experiment_disabled" });
+      }
+      try {
+        const result = await lnegShadow.deriveCandidateContext(
+          actor.topomareUserId,
+          RockdevLnegContextDerivationRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/lneg-shadow-experiments", {
+    bodyLimit: 64 * 1_048_576,
+  }, async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async () => {
+      if (!input.featureFlags?.lnegExperiment) {
+        return reply.code(503).send({ error: "lneg_experiment_disabled" });
+      }
+      try {
+        const result = await lnegShadow.publishExperiment(
+          RockdevLnegShadowExperimentPublicationSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v2/rockdev/lneg-shadow-experiments", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async () => {
+      if (!input.featureFlags?.lnegExperiment) return { experiments: [] };
+      try { return await lnegShadow.listExperiments(); }
+      catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/internal/v1/rockdev/detector-generation-jobs/next", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport) return reply.code(503).send({ error: "detector_unavailable" });
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    try {
+      const job = await detectorGeneration.nextJob();
+      return job ?? reply.code(204).send();
+    } catch (error) { return domainError(error, reply); }
+  });
+
+  server.get("/internal/v1/rockdev/manual-boulder-feature-work/next", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport) return reply.code(503).send({ error: "detector_unavailable" });
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    try {
+      const work = await detectorGeneration.nextManualBoulderWork();
+      return work ?? reply.code(204).send();
+    } catch (error) { return domainError(error, reply); }
+  });
+
+  server.post("/internal/v1/rockdev/manual-boulder-feature-evidence", {
+    bodyLimit: 1_048_576,
+  }, async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport) return reply.code(503).send({ error: "detector_unavailable" });
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    try {
+      const result = await detectorGeneration.importManualBoulderEvidence(
+        RockdevManualBoulderFeatureEvidenceSchema.parse(request.body),
+      );
+      return reply.code(result.replayed ? 200 : 201).send(result);
+    } catch (error) { return domainError(error, reply); }
+  });
+
+  server.post("/internal/v1/rockdev/detector-generation-job-events", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport) return reply.code(503).send({ error: "detector_unavailable" });
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    try {
+      const result = await detectorGeneration.recordJobEvent(
+        RockdevDetectorGenerationJobEventSchema.parse(request.body),
+      );
+      return reply.code(result.replayed ? 200 : 201).send(result);
+    } catch (error) { return domainError(error, reply); }
+  });
+
+  server.post("/internal/v1/rockdev/detector-generation-runs", {
+    bodyLimit: 64 * 1_048_576,
+  }, async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport) return reply.code(503).send({ error: "detector_unavailable" });
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    try {
+      const result = await detectorGeneration.importRun(RockdevDetectorRunV4Schema.parse(request.body));
+      return reply.code(result.replayed ? 200 : 202).send(result);
+    } catch (error) { return domainError(error, reply); }
+  });
+
   server.post("/internal/v1/rockdev/detector-sources", async (request, reply) => {
     reply.header("cache-control", "no-store");
     if (!input.detectorImport || !operationalDetector) {
@@ -717,6 +1357,32 @@ export function createServer(input: {
     try {
       const snapshot = await operationalDetector.latestTrainingSnapshot();
       return snapshot ?? reply.code(404).send({ error: "snapshot_not_found" });
+    } catch (error) { return domainError(error, reply); }
+  });
+
+  server.get("/internal/v2/rockdev/detector-training-snapshots/latest", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport) return reply.code(503).send({ error: "detector_unavailable" });
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    try {
+      const snapshot = await detectorGeneration.latestTrainingSnapshotV2();
+      return snapshot ?? reply.code(404).send({ error: "snapshot_not_found" });
+    } catch (error) { return domainError(error, reply); }
+  });
+
+  server.get("/internal/v2/rockdev/detector-training-snapshots/:snapshotId", async (request, reply) => {
+    reply.header("cache-control", "no-store");
+    if (!input.detectorImport) return reply.code(503).send({ error: "detector_unavailable" });
+    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
+      return reply.code(401).send({ error: "invalid_service_credential" });
+    }
+    const params = z.object({ snapshotId: UuidSchema }).strict().parse(request.params);
+    const query = z.object({ cursor: z.coerce.number().int().min(0).default(0) })
+      .strict().parse(request.query);
+    try {
+      return await detectorGeneration.trainingSnapshotV2(params.snapshotId, query.cursor);
     } catch (error) { return domainError(error, reply); }
   });
 
@@ -896,6 +1562,216 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
+  server.get("/v2/rockdev/places", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      try {
+        const query = RockdevPlaceTreeQuerySchema.parse(request.query);
+        return await places.tree(
+          actor.topomareUserId,
+          {
+            maximumDepth: query.maximumDepth,
+            includeArchived: query.includeArchived,
+            limit: query.limit,
+            ...(query.rootPlaceId ? { rootPlaceId: query.rootPlaceId } : {}),
+          },
+        );
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v2/rockdev/places/viewport", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      try {
+        return await places.viewport(
+          actor.topomareUserId,
+          RockdevPlaceViewportQuerySchema.parse(request.query),
+        );
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/places/regions", async (request, reply) =>
+    authorized(request, reply, "rockdev.curate", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      try {
+        const result = await places.createRegion(
+          actor.topomareUserId,
+          RockdevRegionCreateV2RequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/place-geometry-previews", async (request, reply) =>
+    authorized(request, reply, "rockdev.location.create", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      try {
+        return reply.code(201).send(await places.previewContainer(
+          actor.topomareUserId,
+          RockdevContainerGeometryPreviewRequestSchema.parse(request.body),
+        ));
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/place-geometry-previews/:previewId/confirmations", async (request, reply) =>
+    authorized(request, reply, "rockdev.location.create", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      const params = PreviewParamsSchema.parse(request.params) as { previewId: string };
+      const body = RockdevGeometryPreviewConfirmationRequestSchema.parse(request.body);
+      if (body.previewId !== params.previewId) {
+        return reply.code(400).send({ error: "preview_id_mismatch" });
+      }
+      try {
+        const result = await places.confirmContainer(actor.topomareUserId, body);
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/places/:parentPlaceId/boulders", async (request, reply) =>
+    authorized(request, reply, "rockdev.boulder.add", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      const params = ParentPlaceParamsSchema.parse(request.params) as { parentPlaceId: string };
+      const body = RockdevBoulderCreateV2RequestSchema.parse(request.body);
+      if (body.parentPlaceId !== params.parentPlaceId) {
+        return reply.code(400).send({ error: "parent_place_id_mismatch" });
+      }
+      try {
+        const result = await places.createBoulder(actor.topomareUserId, body);
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/places/:placeId/position", async (request, reply) =>
+    authorized(request, reply, "rockdev.boulder.add", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
+      try {
+        const result = await places.positionBoulder(
+          actor.topomareUserId,
+          params.placeId,
+          RockdevBoulderPositionRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.patch("/v2/rockdev/places/:placeId/geometry", async (request, reply) =>
+    authorized(request, reply, "rockdev.curate", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
+      try {
+        const result = await places.updateGeometry(
+          actor.topomareUserId,
+          params.placeId,
+          RockdevPlaceGeometryUpdateRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/places/:placeId/transitions", async (request, reply) =>
+    authorized(request, reply, "rockdev.location.transition", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
+      try {
+        const result = await places.transition(
+          actor.topomareUserId,
+          params.placeId,
+          RockdevPlaceTransitionV2RequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.patch("/v2/rockdev/places/:placeId/name", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
+      try {
+        const result = await places.rename(
+          actor.topomareUserId,
+          params.placeId,
+          RockdevPlaceRenameRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.delete("/v2/rockdev/places/:placeId", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
+      try {
+        return await places.delete(
+          actor.topomareUserId,
+          params.placeId,
+          RockdevPlaceDeleteRequestSchema.parse(request.body),
+        );
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/place-promotion-snapshots", async (request, reply) =>
+    authorized(request, reply, "rockdev.curate", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      try {
+        return reply.code(201).send(await promotions.createPlaceSnapshot(
+          actor.topomareUserId,
+          RockdevPlacePromotionV2RequestSchema.parse(request.body),
+        ));
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v2/rockdev/place-promotion-snapshots/:snapshotId", async (request, reply) =>
+    authorized(request, reply, "rockdev.curate", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      const params = SnapshotParamsSchema.parse(request.params) as { snapshotId: string };
+      try { return await promotions.readPlaceSnapshot(actor.topomareUserId, params.snapshotId); }
+      catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/place-promotion-snapshots/:snapshotId/catalog-submission", async (request, reply) =>
+    authorized(request, reply, "rockdev.curate", async (actor, credential) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      const params = SnapshotParamsSchema.parse(request.params) as { snapshotId: string };
+      try {
+        const result = await promotions.submitPlaceSnapshot(
+          actor.topomareUserId,
+          params.snapshotId,
+          RockdevPlacePromotionSubmitRequestSchema.parse(request.body),
+          rockdbCredential(credential),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
   server.get("/v1/rockdev/offline/workspace", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       const query = OfflineWorkspaceQuerySchema.parse(request.query);
@@ -921,7 +1797,55 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
+  server.post("/v2/rockdev/offline/batches", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      try {
+        const result = await offline.submitBatchV2(
+          actor.topomareUserId,
+          RockdevOfflineSyncBatchV2Schema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 202).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/offline/batches/:batchId/cancellations", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      const params = OfflineBatchParamsSchema.parse(request.params) as { batchId: string };
+      try {
+        const result = await offline.cancelNeverAttemptedCreation(
+          actor.topomareUserId,
+          params.batchId,
+          RockdevOfflineBatchCancellationRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
   server.put("/v1/rockdev/offline/batches/:batchId/objects/:objectId", {
+    bodyLimit: 33_554_432,
+  }, async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      const params = OfflineObjectParamsSchema.parse(request.params) as {
+        batchId: string;
+        objectId: string;
+      };
+      if (!Buffer.isBuffer(request.body)) {
+        return reply.code(415).send({ error: "binary_body_required" });
+      }
+      try {
+        return await offline.uploadObject(
+          actor.topomareUserId,
+          params.batchId,
+          params.objectId,
+          request.body,
+        );
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.put("/v2/rockdev/offline/batches/:batchId/objects/:objectId", {
     bodyLimit: 33_554_432,
   }, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
@@ -949,6 +1873,13 @@ export function createServer(input: {
       catch (error) { return domainError(error, reply); }
     }));
 
+  server.get("/v2/rockdev/offline/batches/:batchId", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      const params = OfflineBatchParamsSchema.parse(request.params) as { batchId: string };
+      try { return await offline.status(actor.topomareUserId, params.batchId); }
+      catch (error) { return domainError(error, reply); }
+    }));
+
   server.post("/v1/rockdev/field-assignments", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {
       try {
@@ -965,6 +1896,35 @@ export function createServer(input: {
       const params = FieldAssignmentParamsSchema.parse(request.params) as { assignmentId: string };
       try {
         return await offline.revokeAssignment(
+          actor.topomareUserId,
+          params.assignmentId,
+          RockdevFieldAssignmentRevokeRequestSchema.parse(request.body),
+        );
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/place-field-assignments", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      try {
+        const result = await offline.createPlaceAssignment(
+          actor.topomareUserId,
+          RockdevPlaceFieldAssignmentCreateRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v2/rockdev/place-field-assignments/:assignmentId/revoke", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      const params = FieldAssignmentParamsSchema.parse(request.params) as { assignmentId: string };
+      try {
+        return await offline.revokePlaceAssignment(
           actor.topomareUserId,
           params.assignmentId,
           RockdevFieldAssignmentRevokeRequestSchema.parse(request.body),

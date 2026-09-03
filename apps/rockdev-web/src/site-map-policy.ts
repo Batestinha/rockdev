@@ -33,6 +33,7 @@ export function overlayLayerIds(source: RockdevMapSource): string[] {
   const prefix = overlayLayerPrefix(source.sourceId);
   if (source.role === "LIDAR_SLOPE") return [`${prefix}slope`];
   if (source.role === "LIDAR_CONTOURS") return [`${prefix}contours`];
+  if (source.role === "GEOLOGY_OVERLAY") return [`${prefix}geology`];
   if (source.role === "TRAIL_OVERLAY") {
     return [`${prefix}casing`, `${prefix}trails`, `${prefix}labels`];
   }
@@ -58,7 +59,7 @@ export function mapSelectionVisibilityOperations(
   }
   for (const source of catalog.sources) {
     if (source.role !== "LIDAR_SLOPE" && source.role !== "LIDAR_CONTOURS" &&
-        source.role !== "TRAIL_OVERLAY") continue;
+        source.role !== "TRAIL_OVERLAY" && source.role !== "GEOLOGY_OVERLAY") continue;
     for (const layerId of overlayLayerIds(source)) {
       operations.push({
         layerId,

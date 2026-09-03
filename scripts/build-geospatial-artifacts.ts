@@ -135,6 +135,7 @@ export const RockdevGeospatialBuildManifestV2Schema = z.object({
       slope: z.literal("arrabida-lidar-slope-v2.pmtiles"),
       contours: z.literal("arrabida-lidar-contours-v2.pmtiles"),
       detectorCog: z.literal("arrabida-lidar-analysis-v2.cog.tif"),
+      accessWays: z.literal("arrabida-access-ways-v1.geojson").optional(),
     }).strict(),
     zooms: z.object({
       imagery: z.tuple([z.literal(14), z.literal(19)]),
@@ -407,6 +408,7 @@ function arrabidaV2CommandPlan(
   const osmJson = join(workingRoot, "arrabida-physical-trails.geojsonseq");
   const trailsJson = join(workingRoot, "trails.geojsonseq");
   const junctionsJson = join(workingRoot, "trail-junctions.geojsonseq");
+  const accessWaysWgs84 = join(workingRoot, "access-ways-wgs84.geojsonseq");
   const trailsMbtiles = join(workingRoot, "trails.mbtiles");
   const outputs = {
     imagery: join(outputRoot, manifest.release.artifacts.imagery),
@@ -418,6 +420,10 @@ function arrabidaV2CommandPlan(
     contours: join(outputRoot, manifest.release.artifacts.contours),
   };
   const detectorCog = join(outputRoot, manifest.release.artifacts.detectorCog);
+  const accessWays = join(
+    outputRoot,
+    manifest.release.artifacts.accessWays ?? "arrabida-access-ways-v1.geojson",
+  );
   // Keep the shared host responsive while allowing GDAL to use the two CPUs
   // assigned to the immutable geospatial build container. `-multi` separates
   // input/output work from the warp kernel; NUM_THREADS bounds kernel work.
@@ -598,7 +604,7 @@ function arrabidaV2CommandPlan(
     { command: manifest.tools.osmium, arguments: [
       "tags-filter", "--verbose", "--remove-tags", "--fsync", "--output", osmTrails,
       manifest.trails.portugalOsmPbf,
-      "w/highway=path,footway,track,bridleway,steps,service,unclassified,cycleway",
+      "w/highway",
     ] },
     { command: manifest.tools.osmium, arguments: [
       "export", "--verbose", "--index-type", `sparse_file_array,${osmNodeIndex}`,
@@ -608,8 +614,13 @@ function arrabidaV2CommandPlan(
     { command: manifest.tools.tsx, arguments: [
       manifest.tools.trailBuilder, "--input", osmJson, "--land-aoi", manifest.aoi.land,
       "--trails", trailsJson, "--junctions", junctionsJson, "--graph", outputs.routing,
+      "--access-ways", accessWaysWgs84,
       "--graph-version", manifest.trails.graphVersion,
       "--source-snapshot", manifest.trails.sourceSnapshot,
+    ] },
+    { command: manifest.tools.ogr2ogr, arguments: [
+      "-f", "GeoJSON", "-s_srs", "EPSG:4326", "-t_srs", "EPSG:3763",
+      "-lco", "RFC7946=NO", "-nln", "access_ways", accessWays, accessWaysWgs84,
     ] },
     { command: manifest.tools.tippecanoe, arguments: [
       "--force", `--minimum-zoom=${manifest.release.zooms.trails[0]}`,
@@ -624,7 +635,7 @@ function arrabidaV2CommandPlan(
       arguments: ["verify", path],
     })),
   ];
-  return { commands, artifacts: Object.values(outputs), privateArtifacts: [detectorCog] };
+  return { commands, artifacts: Object.values(outputs), privateArtifacts: [detectorCog, accessWays] };
 }
 
 type V2Manifest = z.infer<typeof RockdevGeospatialBuildManifestV2Schema>;

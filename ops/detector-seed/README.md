@@ -68,6 +68,7 @@ python scripts/train-terrain-detector.py \
   --api-origin https://rockdev.internal.example \
   --token-file /absolute/private/detector-import-token \
   --snapshot-id SNAPSHOT_UUID \
+  --snapshot-version 2 \
   --output /absolute/protected/model-context \
   --tree-sha256 REVIEWED_64_HEX_TREE_DIGEST \
   --trainer-image-digest sha256:REVIEWED_64_HEX_IMAGE_DIGEST \

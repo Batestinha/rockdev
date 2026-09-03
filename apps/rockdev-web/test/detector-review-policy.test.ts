@@ -89,6 +89,7 @@ describe("detector mobile field-review browser policy", () => {
   });
 
   it("builds strict positive/negative requests and keeps context records non-reviewable", () => {
+    const visibleExperimentId = "10000000-0000-4000-8000-000000000099";
     expect(decisiveReviewRequest({
       candidateId,
       evidenceId,
@@ -96,11 +97,13 @@ describe("detector mobile field-review browser policy", () => {
       label: "POSITIVE",
       potential: 3,
       note: "  confirmed cluster  ",
+      visibleExperimentId,
     })).toMatchObject({
       label: "POSITIVE",
       potential: 3,
       note: "confirmed cluster",
       observation: gps,
+      visibleExperimentId,
     });
     expect(decisiveReviewRequest({
       candidateId,

@@ -4,9 +4,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  canonicalJson,
   RockdevOfflineSyncBatchV1Schema,
-  type RockdevOfflineOperationV1,
+  RockdevOfflineSyncBatchV2Schema,
+  type RockdevOfflineOperationV2,
   type RockdevOfflineSyncBatchV1,
+  type RockdevOfflineSyncBatchV2,
 } from "@topomare/rockdev-contracts";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -48,9 +51,13 @@ interface ClaimedBatch {
   project_id: string;
   project_path: string;
   upstream_project_id: string;
+  base_project_version: string;
+  sync_schema_version: number;
   payload: unknown;
   objects: OfflineObjectRow[];
 }
+
+type OfflineSyncBatch = RockdevOfflineSyncBatchV1 | RockdevOfflineSyncBatchV2;
 
 export interface MerginOfflinePublication {
   projectVersion: number;
@@ -62,7 +69,7 @@ export interface MerginOfflinePublisherTransport {
     projectPath: string;
     upstreamProjectId: string;
     credential: { login: string; password: string; expiresAt: string };
-    batch: RockdevOfflineSyncBatchV1;
+    batch: OfflineSyncBatch;
     objects: OfflineObjectRow[];
   }): Promise<MerginOfflinePublication>;
 }
@@ -91,9 +98,9 @@ export class MerginOfflinePublisherService {
     try {
       claim = await this.claimNext(client);
       if (!claim) return { status: "IDLE" };
-      let batch: RockdevOfflineSyncBatchV1;
+      let batch: OfflineSyncBatch;
       try {
-        batch = RockdevOfflineSyncBatchV1Schema.parse(claim.payload);
+        batch = parseOfflineBatch(claim.payload);
       } catch {
         throw new TerminalPublicationError("contract_invalid", "offline batch payload is invalid");
       }
@@ -132,17 +139,23 @@ export class MerginOfflinePublisherService {
   }
 
   private async claimNext(client: PoolClient): Promise<ClaimedBatch | undefined> {
+    let lockedProjectId: string | undefined;
     await client.query("BEGIN");
     try {
       const selected = await client.query<Omit<ClaimedBatch, "objects">>(
         `
           SELECT batch.id, batch.actor_user_id, batch.project_id, batch.payload,
+                 batch.base_project_version, batch.sync_schema_version,
                  project.project_path, project.upstream_project_id
           FROM rockdev.offline_sync_batches AS batch
           JOIN rockdev.mergin_projects AS project ON project.id = batch.project_id
           WHERE (
-              batch.stage = 'QUEUED'
+              (batch.stage = 'QUEUED'
+                AND (batch.sync_schema_version = 1
+                  OR batch.submission_state = 'NEVER_ATTEMPTED'))
               OR (batch.stage = 'PUBLISHING'
+                AND (batch.sync_schema_version = 1
+                  OR batch.submission_state = 'SUBMISSION_ATTEMPTED')
                 AND batch.publishing_started_at < clock_timestamp() - ($1::text || ' seconds')::interval)
             )
             AND project.enabled
@@ -169,14 +182,45 @@ export class MerginOfflinePublisherService {
         await client.query("ROLLBACK");
         return undefined;
       }
-      await client.query(
+      lockedProjectId = candidate.project_id;
+      const marked = await client.query<{ submission_attempted_at: Date | null }>(
         `
           UPDATE rockdev.offline_sync_batches
-          SET stage = 'PUBLISHING', publishing_started_at = clock_timestamp()
+          SET stage = 'PUBLISHING', publishing_started_at = clock_timestamp(),
+              submission_state = CASE WHEN sync_schema_version = 2
+                THEN 'SUBMISSION_ATTEMPTED'::rockdev.offline_submission_state
+                ELSE submission_state END,
+              submission_attempted_at = CASE WHEN sync_schema_version = 2
+                THEN COALESCE(submission_attempted_at, clock_timestamp())
+                ELSE submission_attempted_at END
           WHERE id = $1
+          RETURNING submission_attempted_at
         `,
         [candidate.id],
       );
+      if (candidate.sync_schema_version === 2) {
+        const attemptedAt = marked.rows[0]?.submission_attempted_at;
+        if (!attemptedAt) throw new Error("v2 offline attempt timestamp was not recorded");
+        const evidence = {
+          batchId: candidate.id,
+          projectVersionObserved: safeDatabaseInteger(
+            candidate.base_project_version,
+            "offline base project version",
+          ),
+          attemptedAt: attemptedAt.toISOString(),
+        };
+        await client.query(
+          `
+            INSERT INTO rockdev.offline_submission_attempt_evidence (
+              id, batch_id, project_version_observed, attempted_at, evidence_sha256
+            ) VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (batch_id) DO NOTHING
+          `,
+          [randomUUID(), candidate.id, evidence.projectVersionObserved,
+            evidence.attemptedAt,
+            createHash("sha256").update(canonicalJson(evidence)).digest("hex")],
+        );
+      }
       const objects = await client.query<OfflineObjectRow>(
         `
           SELECT object_id, relative_path, sha256, byte_size::text, mime_type, bytes
@@ -190,6 +234,11 @@ export class MerginOfflinePublisherService {
       return { ...candidate, objects: objects.rows };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
+      if (lockedProjectId) {
+        await client.query("SELECT pg_advisory_unlock(hashtextextended($1::text, 0))", [
+          `rockdev:offline-publish:${lockedProjectId}`,
+        ]).catch(() => undefined);
+      }
       throw error;
     }
   }
@@ -197,7 +246,7 @@ export class MerginOfflinePublisherService {
   private async complete(
     client: PoolClient,
     claim: ClaimedBatch,
-    batch: RockdevOfflineSyncBatchV1,
+    batch: OfflineSyncBatch,
     publication: MerginOfflinePublication,
   ): Promise<void> {
     await client.query("BEGIN");
@@ -245,6 +294,13 @@ export class MerginOfflinePublisherService {
           })],
         );
       }
+      if (batch.schemaVersion === 2) {
+        await this.recordV2Receipt(client, claim, batch, {
+          terminalStage: "MERGIN_COMMITTED",
+          merginProjectVersion: publication.projectVersion,
+          publicationAuthor: publication.author,
+        });
+      }
       await client.query(
         `
           INSERT INTO rockdev.audit_events (
@@ -267,13 +323,74 @@ export class MerginOfflinePublisherService {
   }
 
   private async fail(client: PoolClient, claim: ClaimedBatch, code: string): Promise<void> {
+    await client.query("BEGIN");
+    try {
+      const updated = await client.query(
+        `
+          UPDATE rockdev.offline_sync_batches
+          SET stage = 'FAILED', finalized_at = clock_timestamp(), failure_code = $2
+          WHERE id = $1 AND stage = 'PUBLISHING'
+        `,
+        [claim.id, code],
+      );
+      if (updated.rowCount === 1 && claim.sync_schema_version === 2) {
+        const batch = RockdevOfflineSyncBatchV2Schema.parse(claim.payload);
+        await this.recordV2Receipt(client, claim, batch, {
+          terminalStage: "FAILED",
+          failureCode: code,
+        });
+      }
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async recordV2Receipt(
+    client: PoolClient,
+    claim: ClaimedBatch,
+    batch: RockdevOfflineSyncBatchV2,
+    result: {
+      terminalStage: "MERGIN_COMMITTED" | "FAILED";
+      merginProjectVersion?: number;
+      publicationAuthor?: string;
+      failureCode?: string;
+    },
+  ): Promise<void> {
+    const attempt = await client.query<{ id: string }>(
+      "SELECT id FROM rockdev.offline_submission_attempt_evidence WHERE batch_id = $1",
+      [claim.id],
+    );
+    if (!attempt.rows[0]) throw new Error("v2 offline attempt evidence is unavailable");
+    const orderedOperationsSha256 = createHash("sha256")
+      .update(canonicalJson(batch.operations)).digest("hex");
+    const receipt = {
+      schemaVersion: 2,
+      contract: "topomare.rockdev.offline-sync-receipt.v2",
+      batchId: batch.batchId,
+      orderedOperationsSha256,
+      attemptedEvidenceId: attempt.rows[0].id,
+      terminalStage: result.terminalStage,
+      ...(result.merginProjectVersion === undefined ? {} : {
+        merginProjectVersion: result.merginProjectVersion,
+      }),
+      ...(result.publicationAuthor === undefined ? {} : {
+        publicationAuthor: result.publicationAuthor,
+      }),
+      ...(result.failureCode === undefined ? {} : { failureCode: result.failureCode }),
+    };
     await client.query(
       `
-        UPDATE rockdev.offline_sync_batches
-        SET stage = 'FAILED', finalized_at = clock_timestamp(), failure_code = $2
-        WHERE id = $1 AND stage = 'PUBLISHING'
+        INSERT INTO rockdev.offline_sync_receipts_v2 (
+          id, batch_id, ordered_operations_sha256, attempted_evidence_id,
+          terminal_stage, mergin_project_version, receipt, receipt_sha256
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)
+        ON CONFLICT (batch_id) DO NOTHING
       `,
-      [claim.id, code],
+      [randomUUID(), claim.id, orderedOperationsSha256, attempt.rows[0].id,
+        result.terminalStage, result.merginProjectVersion ?? null, JSON.stringify(receipt),
+        createHash("sha256").update(canonicalJson(receipt)).digest("hex")],
     );
   }
 }
@@ -294,7 +411,7 @@ export class MerginCeOfflinePublisherTransport implements MerginOfflinePublisher
     projectPath: string;
     upstreamProjectId: string;
     credential: { login: string; password: string; expiresAt: string };
-    batch: RockdevOfflineSyncBatchV1;
+    batch: OfflineSyncBatch;
     objects: OfflineObjectRow[];
   }): Promise<MerginOfflinePublication> {
     if (Date.parse(input.credential.expiresAt) <= Date.now() + 5_000) {
@@ -353,10 +470,10 @@ export class MerginCeOfflinePublisherTransport implements MerginOfflinePublisher
       finally { database.close(); }
       const updatedGeoPackage = await readFile(path);
       const marker = Buffer.from(JSON.stringify({
-        schemaVersion: 1,
+        schemaVersion: input.batch.schemaVersion,
         contract: input.batch.contract,
         batchId: input.batch.batchId,
-        requestSha256: createHash("sha256").update(JSON.stringify(input.batch)).digest("hex"),
+        requestSha256: createHash("sha256").update(canonicalJson(input.batch)).digest("hex"),
       }), "utf8");
       const uploads = [
         { path: GEOPACKAGE_PATH, bytes: updatedGeoPackage, change: "updated" as const },
@@ -479,12 +596,15 @@ function versionNumber(version: string): number {
 
 export function applyOfflineOperations(
   database: DatabaseSync,
-  operations: RockdevOfflineOperationV1[],
+  operations: RockdevOfflineOperationV2[],
   objects: RockdevOfflineSyncBatchV1["objects"] = [],
 ): void {
   database.exec("PRAGMA foreign_keys = ON; BEGIN IMMEDIATE");
+  const pendingCreationFeatures = new Map<string, string>();
   try {
-    for (const operation of operations) applyOperation(database, operation, objects);
+    for (const operation of operations) {
+      applyOperation(database, operation, objects, pendingCreationFeatures);
+    }
     database.exec("COMMIT");
   } catch (error) {
     database.exec("ROLLBACK");
@@ -494,8 +614,9 @@ export function applyOfflineOperations(
 
 function applyOperation(
   database: DatabaseSync,
-  operation: RockdevOfflineOperationV1,
+  operation: RockdevOfflineOperationV2,
   objects: RockdevOfflineSyncBatchV1["objects"],
+  pendingCreationFeatures: Map<string, string>,
 ): void {
   switch (operation.kind) {
     case "SITE_CREATE":
@@ -506,6 +627,7 @@ function applyOperation(
       `).run(operation.featureId, operation.areaFeatureId ?? null, operation.name,
         operation.observedAt, geoPackagePoint(
           operation.location.coordinates[0], operation.location.coordinates[1]));
+      pendingCreationFeatures.set(operation.operationId, operation.featureId);
       return;
     case "SITE_TRANSITION": {
       const result = database.prepare(`
@@ -524,6 +646,7 @@ function applyOperation(
         VALUES (?, ?, ?, ?, ?)
       `).run(operation.featureId, operation.siteFeatureId, operation.name,
         operation.notes ?? null, operation.observedAt);
+      pendingCreationFeatures.set(operation.operationId, operation.featureId);
       return;
     case "PHOTO_SUBMISSION": {
       const boulder = database.prepare("SELECT id FROM boulders WHERE id = ?")
@@ -545,7 +668,81 @@ function applyOperation(
     }
     case "TOPO_CONTRIBUTION":
       return;
+    case "PLACE_RENAME": {
+      const sourceFeatureId = operation.target.referenceKind === "ASSIGNED_PLACE"
+        ? operation.target.sourceFeatureId
+        : pendingCreationFeatures.get(operation.target.creationOperationId);
+      if (!sourceFeatureId) {
+        throw new TerminalPublicationError(
+          "pending_creation_projection_missing",
+          "pending creation rename could not be resolved",
+        );
+      }
+      renameProjectedPlace(database, sourceFeatureId, operation.target.expectedName, operation.name);
+      return;
+    }
   }
+}
+
+function renameProjectedPlace(
+  database: DatabaseSync,
+  sourceFeatureId: string,
+  expectedName: string,
+  resultingName: string,
+): void {
+  const tables = ["development_places", "areas", "development_sites", "boulders"] as const;
+  const matches: { table: typeof tables[number]; name: string }[] = [];
+  for (const table of tables) {
+    const exists = database.prepare(
+      "SELECT 1 AS present FROM sqlite_master WHERE type = 'table' AND name = ?",
+    ).get(table);
+    if (!exists) continue;
+    const row = database.prepare(`SELECT name FROM ${table} WHERE id = ?`).get(sourceFeatureId) as
+      { name?: unknown } | undefined;
+    if (typeof row?.name === "string") matches.push({ table, name: row.name });
+  }
+  if (matches.length === 0) {
+    throw new TerminalPublicationError(
+      "place_projection_missing",
+      "assigned place is absent from the Mergin projection",
+    );
+  }
+  if (matches.length !== 1) {
+    throw new TerminalPublicationError(
+      "place_projection_ambiguous",
+      "assigned place UUID occurs in more than one Mergin layer",
+    );
+  }
+  const match = matches[0];
+  if (!match || match.name !== expectedName) {
+    throw new TerminalPublicationError(
+      "place_name_conflict",
+      "assigned place name changed after the offline rename was created",
+    );
+  }
+  const updated = database.prepare(
+    `UPDATE ${match.table} SET name = ? WHERE id = ? AND name = ?`,
+  ).run(resultingName, sourceFeatureId, expectedName);
+  if (updated.changes !== 1) {
+    throw new TerminalPublicationError(
+      "place_name_conflict",
+      "assigned place rename lost its optimistic name check",
+    );
+  }
+}
+
+function parseOfflineBatch(input: unknown): OfflineSyncBatch {
+  const discriminator = z.object({ schemaVersion: z.union([z.literal(1), z.literal(2)]) })
+    .passthrough().parse(input);
+  return discriminator.schemaVersion === 2
+    ? RockdevOfflineSyncBatchV2Schema.parse(input)
+    : RockdevOfflineSyncBatchV1Schema.parse(input);
+}
+
+function safeDatabaseInteger(value: string, label: string): number {
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed) || parsed < 0) throw new Error(`${label} is invalid`);
+  return parsed;
 }
 
 function geoPackagePoint(longitude: number, latitude: number): Uint8Array {

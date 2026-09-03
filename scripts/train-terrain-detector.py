@@ -158,28 +158,31 @@ def api_json(origin: str, path: str, token: str) -> dict[str, Any]:
     return document
 
 
-def load_snapshot(origin: str, snapshot_id: str, token: str) -> dict[str, Any]:
+def load_snapshot(
+    origin: str, snapshot_id: str, token: str, snapshot_version: int = 2
+) -> dict[str, Any]:
     cursor = 0
     items: list[dict[str, Any]] = []
     metadata: dict[str, Any] | None = None
     while True:
         page = api_json(
             origin,
-            "/internal/v1/rockdev/detector-training-snapshots/"
+            f"/internal/v{snapshot_version}/rockdev/detector-training-snapshots/"
             + urllib.parse.quote(snapshot_id, safe="")
             + f"?cursor={cursor}",
             token,
         )
         page_metadata = {key: page.get(key) for key in (
-            "snapshotId",
-            "snapshotSha256",
-            "sequence",
-            "cutoffAt",
-            "labelCount",
-            "positiveCount",
-            "negativeCount",
-            "sourceReleaseIds",
+            "snapshotId", "snapshotSha256", "cutoffAt", "labelCount",
+            "positiveCount", "negativeCount",
         )}
+        if snapshot_version == 1:
+            page_metadata["sequence"] = page.get("sequence")
+            page_metadata["sourceReleaseIds"] = page.get("sourceReleaseIds")
+        else:
+            page_metadata["areaPlaceId"] = page.get("areaPlaceId")
+            page_metadata["areaGeometryRevision"] = page.get("areaGeometryRevision")
+            page_metadata["sourceReleaseIds"] = [page.get("sourceReleaseId")]
         if metadata is None:
             metadata = page_metadata
         elif metadata != page_metadata:
@@ -386,6 +389,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--api-origin", required=True)
     parser.add_argument("--token-file", required=True, type=absolute_path)
     parser.add_argument("--snapshot-id", required=True)
+    parser.add_argument("--snapshot-version", type=int, choices=(1, 2), default=2)
     parser.add_argument("--output", required=True, type=absolute_path)
     parser.add_argument("--tree-sha256", required=True)
     parser.add_argument("--trainer-image-digest", required=True)
@@ -459,7 +463,9 @@ def parse_arguments() -> argparse.Namespace:
 def main() -> None:
     arguments = parse_arguments()
     token = read_token(arguments.token_file)
-    snapshot = load_snapshot(arguments.api_origin, arguments.snapshot_id, token)
+    snapshot = load_snapshot(
+        arguments.api_origin, arguments.snapshot_id, token, arguments.snapshot_version
+    )
     if arguments.source_release_id not in snapshot["sourceReleaseIds"]:
         raise ValueError("shadow-job source release is absent from the immutable snapshot")
     parameters, holdout = train(snapshot)

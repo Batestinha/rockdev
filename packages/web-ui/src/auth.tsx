@@ -35,7 +35,7 @@ export async function apiRequest(path: string, init: RequestInit = {}): Promise<
   return fetch(`/api${path}`, { ...init, headers, credentials: "same-origin" });
 }
 
-async function platformRequest(path: string, init: RequestInit = {}): Promise<Response> {
+export async function platformRequest(path: string, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   if (init.method && !["GET", "HEAD", "OPTIONS"].includes(init.method.toUpperCase())) {
     const csrf = csrfToken();

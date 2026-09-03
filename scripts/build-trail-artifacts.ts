@@ -24,6 +24,13 @@ const pavedSurfaces = new Set([
   "asphalt", "concrete", "concrete:lanes", "concrete:plates", "paved", "paving_stones",
   "sett", "cobblestone", "metal", "wood",
 ]);
+const excludedPhysicalHighways = new Set([
+  "motorway", "motorway_link", "construction", "proposed", "platform", "planned",
+  "abandoned", "disused", "razed", "demolished", "bus_stop", "street_lamp",
+  "traffic_signals", "crossing", "elevator", "emergency_bay", "services", "rest_area",
+  "turning_circle", "turning_loop", "give_way", "stop", "milestone", "speed_camera",
+  "toll_gantry",
+]);
 
 const LineFeatureSchema = z.object({
   type: z.literal("Feature"),
@@ -115,7 +122,7 @@ export function normalizePhysicalTrail(properties: Record<string, unknown>): Nor
     : typeof identifierValue === "string" && identifierValue.length <= 64
       ? identifierValue.trim()
       : undefined;
-  const match = identifier?.match(/^(?:way\/|w)?([0-9]{1,20})$/u);
+  const match = identifier?.match(/^(?:way\/|w)?([0-9]{1,19})$/u);
   if (!match) return undefined;
   const foot = stringTag(properties, "foot");
   const access = stringTag(properties, "access");
@@ -150,6 +157,40 @@ export function normalizePhysicalTrail(properties: Record<string, unknown>): Nor
   if (["yes", "true", "1"].includes(oneWay ?? "")) result.oneWayFoot = "FORWARD";
   else if (oneWay === "-1" || oneWay === "reverse") result.oneWayFoot = "REVERSE";
   return result;
+}
+
+export interface NormalizedAccessWay {
+  osmWayId: string;
+  highway: string;
+  accessClass: RockdevTrailAccessClass;
+  access?: string;
+  foot?: string;
+}
+
+export function normalizePhysicalAccessWay(
+  properties: Record<string, unknown>,
+): NormalizedAccessWay | undefined {
+  const highway = stringTag(properties, "highway")?.toLocaleLowerCase();
+  if (!highway || !/^[a-z][a-z0-9_]{0,39}$/u.test(highway) ||
+      excludedPhysicalHighways.has(highway) || stringTag(properties, "area") === "yes") return undefined;
+  const identifierValue = properties["@id"] ?? properties.id;
+  const identifier = typeof identifierValue === "number" && Number.isSafeInteger(identifierValue) &&
+      identifierValue > 0
+    ? String(identifierValue)
+    : typeof identifierValue === "string" && identifierValue.length <= 64
+      ? identifierValue.trim()
+      : undefined;
+  const match = identifier?.match(/^(?:way\/|w)?([0-9]{1,20})$/u);
+  if (!match) return undefined;
+  const access = stringTag(properties, "access")?.toLocaleLowerCase();
+  const foot = stringTag(properties, "foot")?.toLocaleLowerCase();
+  return {
+    osmWayId: match[1]!,
+    highway,
+    accessClass: RockdevTrailAccessClassSchema.parse(deriveTrailAccessClass({ access, foot })),
+    ...(access ? { access: access.slice(0, 80) } : {}),
+    ...(foot ? { foot: foot.slice(0, 80) } : {}),
+  };
 }
 
 function areaPolygons(area: RockdevGeoJsonArea): [number, number][][][] {
@@ -297,9 +338,11 @@ export async function buildTrailArtifacts(input: {
   outputTrailsPath: string;
   outputJunctionsPath: string;
   outputGraphPath: string;
+  outputAccessWaysPath?: string;
   graphVersion: string;
   sourceSnapshot: string;
-}): Promise<{ features: number; nodes: number; edges: number; lengthMetres: number }> {
+}): Promise<{ features: number; nodes: number; edges: number; lengthMetres: number;
+  accessWays: number; accessHighwayClasses: string[] }> {
   const area = await readArea(input.landAreaPath);
   const areaBounds = boundsForArea(area);
   const source = await boundedFile(input.geoJsonSequencePath, MAXIMUM_INPUT_BYTES);
@@ -309,6 +352,10 @@ export async function buildTrailArtifacts(input: {
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
   const graphOutput = await open(input.outputGraphPath,
     constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+  const accessWays = input.outputAccessWaysPath
+    ? await open(input.outputAccessWaysPath,
+      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600)
+    : undefined;
   const nodes: RockdevTrailRoutingNode[] = [];
   const edges: RockdevTrailRoutingEdge[] = [];
   const nodeIds = new Map<string, number>();
@@ -316,6 +363,8 @@ export async function buildTrailArtifacts(input: {
   let features = 0;
   let sourceFeatures = 0;
   let lengthMetres = 0;
+  let accessWayCount = 0;
+  const accessHighwayClasses = new Set<string>();
   const nodeId = (coordinate: [number, number]) => {
     const longitude = Math.round(coordinate[0] * 10_000_000) / 10_000_000;
     const latitude = Math.round(coordinate[1] * 10_000_000) / 10_000_000;
@@ -339,6 +388,32 @@ export async function buildTrailArtifacts(input: {
       }
       const feature = LineFeatureSchema.safeParse(JSON.parse(line));
       if (!feature.success) continue;
+      const normalizedAccess = normalizePhysicalAccessWay(feature.data.properties);
+      if (normalizedAccess && accessWays &&
+          lineIntersectsBounds(feature.data.geometry.coordinates, areaBounds)) {
+        const accessPieces = clipLineToArea(feature.data.geometry.coordinates, area);
+        for (const piece of accessPieces) {
+          if (piece.length < 2) continue;
+          if (accessWayCount >= MAXIMUM_FEATURES) {
+            throw new Error("physical access-way feature count exceeded its bound");
+          }
+          accessWayCount += 1;
+          accessHighwayClasses.add(normalizedAccess.highway);
+          await accessWays.write(`${JSON.stringify({
+            type: "Feature",
+            id: normalizedAccess.osmWayId,
+            properties: {
+              way_id: normalizedAccess.osmWayId,
+              highway: normalizedAccess.highway,
+              access_class: normalizedAccess.accessClass,
+              ...(normalizedAccess.access ? { access: normalizedAccess.access } : {}),
+              ...(normalizedAccess.foot ? { foot: normalizedAccess.foot } : {}),
+              source_snapshot: input.sourceSnapshot,
+            },
+            geometry: { type: "LineString", coordinates: piece },
+          })}\n`);
+        }
+      }
       const normalized = normalizePhysicalTrail(feature.data.properties);
       if (!normalized) continue;
       if (!lineIntersectsBounds(feature.data.geometry.coordinates, areaBounds)) continue;
@@ -391,18 +466,24 @@ export async function buildTrailArtifacts(input: {
     const encoded = encodeRockdevTrailRoutingGraph(graph);
     if (encoded.byteLength > 67_108_864) throw new Error("routing graph exceeds 64 MiB");
     await graphOutput.writeFile(encoded);
-    await Promise.all([trails.sync(), junctions.sync(), graphOutput.sync()]);
-    return { features, nodes: nodes.length, edges: edges.length, lengthMetres };
+    await Promise.all([trails.sync(), junctions.sync(), graphOutput.sync(), accessWays?.sync()]);
+    return {
+      features, nodes: nodes.length, edges: edges.length, lengthMetres,
+      accessWays: accessWayCount,
+      accessHighwayClasses: [...accessHighwayClasses].sort(),
+    };
   } finally {
-    await Promise.all([source.close(), trails.close(), junctions.close(), graphOutput.close()]);
+    await Promise.all([
+      source.close(), trails.close(), junctions.close(), graphOutput.close(), accessWays?.close(),
+    ]);
   }
 }
 
 async function main(): Promise<void> {
   const arguments_ = process.argv.slice(2);
-  const flags = ["--input", "--land-aoi", "--trails", "--junctions", "--graph", "--graph-version", "--source-snapshot"];
+  const flags = ["--input", "--land-aoi", "--trails", "--junctions", "--graph", "--access-ways", "--graph-version", "--source-snapshot"];
   if (arguments_.length !== flags.length * 2 || flags.some((flag, index) => arguments_[index * 2] !== flag)) {
-    throw new Error("usage: build-trail-artifacts.ts --input /abs/trails.geojsonseq --land-aoi /abs/land.geojson --trails /abs/trails.geojsonseq --junctions /abs/junctions.geojsonseq --graph /abs/graph.pbf --graph-version version --source-snapshot ISO_TIME");
+    throw new Error("usage: build-trail-artifacts.ts --input /abs/highways.geojsonseq --land-aoi /abs/land.geojson --trails /abs/trails.geojsonseq --junctions /abs/junctions.geojsonseq --graph /abs/graph.pbf --access-ways /abs/access.geojsonseq --graph-version version --source-snapshot ISO_TIME");
   }
   const result = await buildTrailArtifacts({
     geoJsonSequencePath: arguments_[1]!,
@@ -410,8 +491,9 @@ async function main(): Promise<void> {
     outputTrailsPath: arguments_[5]!,
     outputJunctionsPath: arguments_[7]!,
     outputGraphPath: arguments_[9]!,
-    graphVersion: arguments_[11]!,
-    sourceSnapshot: arguments_[13]!,
+    outputAccessWaysPath: arguments_[11]!,
+    graphVersion: arguments_[13]!,
+    sourceSnapshot: arguments_[15]!,
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }

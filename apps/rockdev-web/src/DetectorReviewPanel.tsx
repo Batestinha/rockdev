@@ -183,6 +183,7 @@ function DetectorCorrectionAdmin({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [message, setMessage] = useState<string>();
+  if (candidate.candidateKind === "CLIFF_TOE") return null;
   if (candidate.status !== "CONFIRMED" && candidate.status !== "NEGATIVE") return null;
   const correctedLabel = candidate.status === "CONFIRMED" ? "NEGATIVE" : "POSITIVE";
 
@@ -310,7 +311,14 @@ export function DetectorReviewPanel({
     setBusy(true);
     setError(undefined);
     try {
-      await submitDetectorReviewV2({ schemaVersion: 2, candidateId: candidate.candidateId, label: "UNSURE" });
+      await submitDetectorReviewV2({
+        schemaVersion: 2,
+        candidateId: candidate.candidateId,
+        label: "UNSURE",
+        ...(candidate.experimentalGeology
+          ? { visibleExperimentId: candidate.experimentalGeology.experimentId }
+          : {}),
+      });
       await onReviewed?.();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not retain the unsure review");
@@ -356,6 +364,9 @@ export function DetectorReviewPanel({
         gps,
         potential,
         note,
+        ...(candidate.experimentalGeology
+          ? { visibleExperimentId: candidate.experimentalGeology.experimentId }
+          : {}),
       }));
       await onReviewed?.();
     } catch (caught) {
@@ -392,15 +403,53 @@ export function DetectorReviewPanel({
         <Typography.Text type="secondary">
           {candidate.location.coordinates[1].toFixed(6)}, {candidate.location.coordinates[0].toFixed(6)} · generated {new Date(candidate.generatedAt).toLocaleString()}
         </Typography.Text>
+        {candidate.profileId ? (
+          <div className="detector-source-review">
+            <Typography.Text strong>Cliff-to-apron evidence</Typography.Text>
+            <Typography.Text type="secondary">
+              Profile {candidate.profileId} · {candidate.profileDigest}
+            </Typography.Text>
+            {candidate.sourceCliff ? <Typography.Text type="secondary">
+              Source face {candidate.sourceCliff.componentId} · {candidate.sourceCliff.areaSquareMetres.toFixed(1)} m² · max {candidate.sourceCliff.maximumSlopeDegrees.toFixed(1)}° slope · {candidate.sourceCliff.maximumAbsoluteCurvaturePerMetre.toFixed(2)} m⁻¹ curvature
+            </Typography.Text> : null}
+            {candidate.descent ? <Typography.Text type="secondary">
+              Descent {candidate.descent.lengthMetres.toFixed(1)} m · {candidate.descent.verticalDropMetres.toFixed(1)} m drop · {candidate.descent.stepCount} cells
+            </Typography.Text> : null}
+            {candidate.landing ? <Typography.Text type="secondary">
+              First apron at step {candidate.landing.firstQualifyingStep} · {candidate.landing.meanSlopeDegrees.toFixed(1)}° mean · {candidate.landing.roughnessMetres.toFixed(2)} m roughness · {candidate.landing.localReliefMetres.toFixed(2)} m relief
+            </Typography.Text> : null}
+            {candidate.nearestWay ? <Alert
+              type={candidate.nearestWay.access === "PRIVATE" || candidate.nearestWay.access === "PROHIBITED" ? "warning" : "info"}
+              showIcon
+              message={`${candidate.nearestWay.highwayClass} way ${candidate.nearestWay.wayId} · ${candidate.nearestWay.distanceMetres.toFixed(0)} m · ${candidate.nearestWay.access.toLowerCase()}`}
+              description={candidate.nearestWay.access === "PRIVATE" || candidate.nearestWay.access === "PROHIBITED"
+                ? "The nearest way is restricted. Navigation searches only allowed, designated, permissive, or unknown-access edges and shows no route if none exists."
+                : candidate.nearestWay.access === "UNKNOWN"
+                  ? "Access is unknown: mapped does not mean permitted."
+                  : undefined}
+            /> : <Alert type="warning" showIcon message="No physical access way was found within 50 km." />}
+          </div>
+        ) : null}
+        {candidate.experimentalGeology ? (
+          <Alert
+            type="info"
+            showIcon
+            message={candidate.experimentalGeology.label}
+            description={`${candidate.experimentalGeology.lithology ?? "Missing lithology"} · ${candidate.experimentalGeology.geologicalSystem ?? "unknown system"} · baseline ${(candidate.experimentalGeology.baselineScore * 100).toFixed(1)}% · experimental ${(candidate.experimentalGeology.score * 100).toFixed(1)}%`}
+          />
+        ) : null}
         <Space wrap>
           {onInspect ? <Button icon={<LocateFixed size={14} />} onClick={() => onInspect(candidate.location.coordinates)}>Center on map</Button> : null}
-          {onNavigate ? <Button icon={<Navigation size={14} />} onClick={() => onNavigate(candidate.location.coordinates)}>Navigate</Button> : null}
+          {onNavigate ? <Button icon={<Navigation size={14} />} onClick={() => onNavigate(candidate.location.coordinates)}>
+            {candidate.nearestWay?.access === "PRIVATE" || candidate.nearestWay?.access === "PROHIBITED"
+              ? "Find safe alternative" : "Navigate"}
+          </Button> : null}
         </Space>
         {!reviewable ? (
           <Alert
             type="info"
             showIcon
-            message={candidate.candidateKind === "BOULDER_CLUSTER"
+            message={candidate.candidateKind === "BOULDER_CLUSTER" || candidate.candidateKind === "CLIFF_TOE"
               ? "This candidate already has a decisive field resolution."
               : "Cliff and talus records are context only and can never be trained or promoted."}
           />
@@ -448,7 +497,10 @@ export function DetectorReviewPanel({
             </label>
             <Space wrap>
               <Button type="primary" loading={busy} disabled={!candidate.featureComplete}
-                onClick={() => void submitDecisive("POSITIVE")}>Confirm boulder · create scouted site</Button>
+                onClick={() => void submitDecisive("POSITIVE")}>
+                {candidate.candidateKind === "CLIFF_TOE"
+                  ? "Confirm boulder · create/transition Sector" : "Confirm boulder · create scouted site"}
+              </Button>
               <Button danger loading={busy} disabled={!candidate.featureComplete}
                 onClick={() => void submitDecisive("NEGATIVE")}>Not a boulder · suppress 250 m</Button>
               <Button loading={busy} onClick={() => void submitUnsure()}>Unsure</Button>

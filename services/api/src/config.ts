@@ -125,6 +125,14 @@ const EnvironmentSchema = z
     ROCKDEV_MAP_CATALOG_FILE: z.string().min(1).optional(),
     ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: z.string().min(1).optional(),
     ROCKDEV_DETECTOR_SUBJECT_UUID: UuidSchema.optional(),
+    ROCKDEV_SPATIAL_EPOCH_ENABLED: z.enum(["true", "false"]).default("false")
+      .transform((value) => value === "true"),
+    ROCKDEV_DGT_ACQUISITION_ENABLED: z.enum(["true", "false"]).default("false")
+      .transform((value) => value === "true"),
+    ROCKDEV_DETECTOR_GENERATION_ENABLED: z.enum(["true", "false"]).default("false")
+      .transform((value) => value === "true"),
+    ROCKDEV_LNEG_EXPERIMENT_ENABLED: z.enum(["true", "false"]).default("false")
+      .transform((value) => value === "true"),
   })
   .strict();
 
@@ -165,6 +173,12 @@ export interface ApiConfig {
   };
   mapCatalogFile?: string;
   detectorImport?: { token: string; subjectUserId: string };
+  featureFlags: {
+    spatialEpoch: boolean;
+    dgtAcquisition: boolean;
+    detectorGeneration: boolean;
+    lnegExperiment: boolean;
+  };
 }
 
 async function readPrivateText(path: string, label: string): Promise<string> {
@@ -295,6 +309,10 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ROCKDEV_MAP_CATALOG_FILE: environment.ROCKDEV_MAP_CATALOG_FILE,
     ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: environment.ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE,
     ROCKDEV_DETECTOR_SUBJECT_UUID: environment.ROCKDEV_DETECTOR_SUBJECT_UUID,
+    ROCKDEV_SPATIAL_EPOCH_ENABLED: environment.ROCKDEV_SPATIAL_EPOCH_ENABLED,
+    ROCKDEV_DGT_ACQUISITION_ENABLED: environment.ROCKDEV_DGT_ACQUISITION_ENABLED,
+    ROCKDEV_DETECTOR_GENERATION_ENABLED: environment.ROCKDEV_DETECTOR_GENERATION_ENABLED,
+    ROCKDEV_LNEG_EXPERIMENT_ENABLED: environment.ROCKDEV_LNEG_EXPERIMENT_ENABLED,
   });
   if (parsed.ROCKDEV_DEPLOYMENT_MODE === "production") {
     for (const [label, value] of [
@@ -440,6 +458,12 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     },
     rockdb: { origin: parsed.ROCKDEV_ROCKDB_ORIGIN, timeoutMs: parsed.ROCKDEV_ROCKDB_TIMEOUT_MS },
     catalogEvidence: { token: evidenceToken, ttlMs: parsed.ROCKDEV_CATALOG_EVIDENCE_TTL_MS },
+    featureFlags: {
+      spatialEpoch: parsed.ROCKDEV_SPATIAL_EPOCH_ENABLED,
+      dgtAcquisition: parsed.ROCKDEV_DGT_ACQUISITION_ENABLED,
+      detectorGeneration: parsed.ROCKDEV_DETECTOR_GENERATION_ENABLED,
+      lnegExperiment: parsed.ROCKDEV_LNEG_EXPERIMENT_ENABLED,
+    },
     ...(mediaToken ? {
       mediaGateway: {
         controlOrigin: parsed.ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN!,

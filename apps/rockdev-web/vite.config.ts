@@ -9,6 +9,13 @@ export const ROCKDEV_NAVIGATION_FALLBACK_DENYLIST = [
   /^\/maps\//u,
 ];
 
+// These credential and acquisition boundaries must bypass every service-worker
+// cache, including future runtime caching rules added for offline UX.
+export const ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS = [
+  /^\/platform-api\/v1\/applications\/rockdev\/provider-credentials\/dgt-cdd(?:[/?]|$)/u,
+  /^\/api\/v1\/rockdev\/dgt-acquisition(?:[/?]|$)/u,
+];
+
 export default defineConfig(({ mode }) => {
   const environment = loadEnv(mode, process.cwd(), "");
   const rockdevTarget = environment.ROCKDEV_DEV_API_PROXY_TARGET ?? "http://127.0.0.1:3300";
@@ -51,6 +58,10 @@ export default defineConfig(({ mode }) => {
           navigateFallbackDenylist: ROCKDEV_NAVIGATION_FALLBACK_DENYLIST,
           globPatterns: ["**/*.{js,css,html,svg,woff2,wasm}"],
           maximumFileSizeToCacheInBytes: 33_554_432,
+          runtimeCaching: ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS.map((urlPattern) => ({
+            urlPattern,
+            handler: "NetworkOnly" as const,
+          })),
         },
       }),
     ],

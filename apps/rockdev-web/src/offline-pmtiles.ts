@@ -1,7 +1,12 @@
 import {
+  canonicalJson,
   RockdevMapPackManifestV2Schema,
+  RockdevMapPackManifestV2BundleSchema,
   type RockdevMapCatalog,
+  type RockdevMapCatalogV3,
+  type RockdevMapPackManifestV2Bundle,
   type RockdevMapSource,
+  type RockdevMapSourceV3,
 } from "@topomare/rockdev-contracts";
 import { PMTiles, Protocol, TileType, type RangeResponse, type Source } from "pmtiles";
 import { mapSourceCoversPoint } from "./map-catalog-api.js";
@@ -12,6 +17,15 @@ const MAXIMUM_RANGE_BYTES = 32 * 1024 * 1024;
 const MAXIMUM_REGION_TILES = 20_000;
 const MAXIMUM_REGION_BYTES = 1_073_741_824;
 const MAXIMUM_WORKSPACE_REGION_BYTES = 3_221_225_472;
+const USTAR_BLOCK_BYTES = 512;
+const MAXIMUM_MANIFEST_BYTES = 1_048_576;
+const MAXIMUM_PORTABLE_V2_BYTES = 17_179_869_184;
+const MAXIMUM_PORTABLE_SOURCE_BYTES = 8_589_934_592;
+const PORTABLE_V2_ENTRIES = [
+  "manifest.json",
+  "maps/imagery.pmtiles",
+  "maps/geology.pmtiles",
+] as const;
 
 interface TileCoordinate { z: number; x: number; y: number }
 
@@ -117,6 +131,30 @@ class PortableFileSource implements Source {
   }
 }
 
+class PortableBundleSource implements Source {
+  constructor(
+    private readonly key: string,
+    private readonly file: File,
+    private readonly start: number,
+    private readonly byteSize: number,
+  ) {}
+
+  getKey(): string { return this.key; }
+
+  async getBytes(offset: number, length: number): Promise<RangeResponse> {
+    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) ||
+        length < 1 || length > MAXIMUM_RANGE_BYTES || offset + length > this.byteSize) {
+      throw new Error("Portable bundle PMTiles requested an invalid byte range");
+    }
+    const data = await this.file.slice(
+      this.start + offset,
+      this.start + offset + length,
+    ).arrayBuffer();
+    if (data.byteLength !== length) throw new Error("Portable bundle PMTiles range was truncated");
+    return { data };
+  }
+}
+
 const protocol = new Protocol({ metadata: true });
 let installed = false;
 const archives = new Map<string, PMTiles>();
@@ -130,6 +168,267 @@ export interface MountedPortableImagery {
   maximumZoom: number;
 }
 
+export interface MountedPortableBundleSource {
+  sourceId: string;
+  sourceVersion: string;
+  sha256: string;
+  byteSize: number;
+  bounds: { west: number; south: number; east: number; north: number };
+  minimumZoom: number;
+  maximumZoom: number;
+}
+
+export interface MountedPortableMapPackV2 {
+  schemaVersion: 2;
+  catalogVersion: string;
+  outerSha256: string;
+  byteSize: number;
+  manifestSha256: string;
+  imagery: MountedPortableBundleSource;
+  geology: MountedPortableBundleSource;
+}
+
+interface PortableEntryRange {
+  name: typeof PORTABLE_V2_ENTRIES[number];
+  dataOffset: number;
+  byteSize: number;
+}
+
+function parsePortableOctal(bytes: Uint8Array): number {
+  const decoded = new TextDecoder("ascii", { fatal: true }).decode(bytes);
+  if (!/^[0-7 ]*[0-7]\0? ?$/u.test(decoded)) {
+    throw new Error("Portable bundle contains a malformed USTAR number");
+  }
+  const digits = decoded.replaceAll("\0", "").trim();
+  const value = digits.length === 0 ? 0 : Number.parseInt(digits, 8);
+  if (!Number.isSafeInteger(value) || value < 0) {
+    throw new Error("Portable bundle USTAR number exceeds browser integer safety");
+  }
+  return value;
+}
+
+export function parseNormalizedUstarHeader(bytes: Uint8Array): { name: string; byteSize: number } {
+  if (bytes.byteLength !== USTAR_BLOCK_BYTES) {
+    throw new Error("Portable bundle USTAR header is truncated");
+  }
+  const ascii = (start: number, end: number) =>
+    new TextDecoder("ascii", { fatal: true }).decode(bytes.subarray(start, end));
+  if (ascii(257, 263) !== "ustar\0" || ascii(263, 265) !== "00" || bytes[156] !== 0x30 ||
+      bytes.subarray(345, 500).some((byte) => byte !== 0)) {
+    throw new Error("Portable bundle is not a normalized USTAR file");
+  }
+  const declaredChecksum = parsePortableOctal(bytes.subarray(148, 156));
+  let checksum = 0;
+  for (let index = 0; index < bytes.byteLength; index += 1) {
+    checksum += index >= 148 && index < 156 ? 0x20 : bytes[index]!;
+  }
+  if (checksum !== declaredChecksum) {
+    throw new Error("Portable bundle USTAR header checksum is invalid");
+  }
+  if (parsePortableOctal(bytes.subarray(100, 108)) !== 0o644 ||
+      parsePortableOctal(bytes.subarray(108, 116)) !== 0 ||
+      parsePortableOctal(bytes.subarray(116, 124)) !== 0 ||
+      parsePortableOctal(bytes.subarray(136, 148)) !== 0) {
+    throw new Error("Portable bundle USTAR metadata is not deterministic");
+  }
+  const nameBytes = bytes.subarray(0, 100);
+  const zero = nameBytes.indexOf(0);
+  const name = ascii(0, zero < 0 ? 100 : zero);
+  if (!/^[A-Za-z0-9./_-]+$/u.test(name) ||
+      nameBytes.subarray(zero < 0 ? 100 : zero).some((byte) => byte !== 0)) {
+    throw new Error("Portable bundle USTAR entry name is invalid");
+  }
+  return { name, byteSize: parsePortableOctal(bytes.subarray(124, 136)) };
+}
+
+function paddedUstarSize(byteSize: number): number {
+  return Math.ceil(byteSize / USTAR_BLOCK_BYTES) * USTAR_BLOCK_BYTES;
+}
+
+async function parsePortableV2Layout(file: File): Promise<{
+  manifest: RockdevMapPackManifestV2Bundle;
+  entries: [PortableEntryRange, PortableEntryRange, PortableEntryRange];
+}> {
+  if (file.size < 4 * USTAR_BLOCK_BYTES || file.size > MAXIMUM_PORTABLE_V2_BYTES) {
+    throw new Error("Portable bundle is outside its 16 GiB content bound");
+  }
+  const entries: PortableEntryRange[] = [];
+  let position = 0;
+  let manifest: RockdevMapPackManifestV2Bundle | undefined;
+  for (const expectedName of PORTABLE_V2_ENTRIES) {
+    const headerBytes = new Uint8Array(await file.slice(position, position + USTAR_BLOCK_BYTES).arrayBuffer());
+    const header = parseNormalizedUstarHeader(headerBytes);
+    if (header.name !== expectedName) {
+      throw new Error("Portable bundle must contain exactly the three ordered contract entries");
+    }
+    const dataOffset = position + USTAR_BLOCK_BYTES;
+    if (dataOffset + header.byteSize > file.size) {
+      throw new Error("Portable bundle entry exceeds the outer file");
+    }
+    if (expectedName === "manifest.json") {
+      if (header.byteSize < 2 || header.byteSize > MAXIMUM_MANIFEST_BYTES) {
+        throw new Error("Portable bundle manifest is outside its 1 MiB bound");
+      }
+      const bytes = await file.slice(dataOffset, dataOffset + header.byteSize).arrayBuffer();
+      const decoded = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      manifest = RockdevMapPackManifestV2BundleSchema.parse(JSON.parse(decoded));
+      if (decoded !== canonicalJson(manifest)) {
+        throw new Error("Portable bundle manifest is not canonical JSON");
+      }
+      const { manifestSha256, ...unsigned } = manifest;
+      if (await sha256Text(canonicalJson(unsigned)) !== manifestSha256) {
+        throw new Error("Portable bundle manifest digest does not bind its content");
+      }
+    } else {
+      if (!manifest) throw new Error("Portable bundle manifest must be first");
+      const binding = manifest.sources[expectedName === PORTABLE_V2_ENTRIES[1] ? 0 : 1];
+      if (binding.path !== expectedName || binding.byteSize !== header.byteSize) {
+        throw new Error("Portable bundle source size differs from its manifest");
+      }
+    }
+    entries.push({ name: expectedName, dataOffset, byteSize: header.byteSize });
+    position = dataOffset + paddedUstarSize(header.byteSize);
+    const paddingStart = dataOffset + header.byteSize;
+    if (position > paddingStart) {
+      const padding = new Uint8Array(await file.slice(paddingStart, position).arrayBuffer());
+      if (padding.some((byte) => byte !== 0)) throw new Error("Portable bundle USTAR padding is nonzero");
+    }
+  }
+  const end = new Uint8Array(await file.slice(position, position + 2 * USTAR_BLOCK_BYTES).arrayBuffer());
+  if (end.byteLength !== 2 * USTAR_BLOCK_BYTES || end.some((byte) => byte !== 0) ||
+      position + end.byteLength !== file.size || !manifest || entries.length !== 3) {
+    throw new Error("Portable bundle must end after exactly two zero blocks");
+  }
+  return {
+    manifest,
+    entries: entries as [PortableEntryRange, PortableEntryRange, PortableEntryRange],
+  };
+}
+
+function catalogSourceForBinding(
+  catalog: RockdevMapCatalogV3,
+  binding: RockdevMapPackManifestV2Bundle["sources"][number],
+): RockdevMapSourceV3 & { archiveUrl: string; archiveSha256: string; archiveByteSize: number } {
+  const source = catalog.sources.find((candidate) => candidate.sourceId === binding.sourceId);
+  if (!source || !("archiveUrl" in source) || !("archiveSha256" in source) ||
+      !("archiveByteSize" in source) || source.sourceVersion !== binding.sourceVersion ||
+      source.role !== binding.role || canonicalJson(source.attribution) !== canonicalJson(binding.attribution) ||
+      canonicalJson(source.rights.useRestrictions) !== canonicalJson(binding.useRestrictions)) {
+    throw new Error(`Portable bundle ${binding.role.toLowerCase()} source differs from the active catalog`);
+  }
+  return source;
+}
+
+function parsePortablePmtilesHeader(bytes: Uint8Array, fileSize: number) {
+  if (bytes.byteLength !== 127 || new TextDecoder("ascii").decode(bytes.subarray(0, 7)) !== "PMTiles" ||
+      bytes[7] !== 3) throw new Error("Portable source does not have an exact PMTiles v3 header");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const integer = (offset: number) => {
+    const value = Number(view.getBigUint64(offset, true));
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error("Portable PMTiles offset is invalid");
+    return value;
+  };
+  const header = {
+    specVersion: 3 as const,
+    rootOffset: integer(8), rootLength: integer(16),
+    tileDataOffset: integer(56), tileDataLength: integer(64),
+    minimumZoom: bytes[100]!, maximumZoom: bytes[101]!,
+  };
+  if (header.rootLength < 1 || header.minimumZoom > header.maximumZoom || header.maximumZoom > 19 ||
+      header.rootOffset + header.rootLength > fileSize ||
+      header.tileDataOffset + header.tileDataLength > fileSize) {
+    throw new Error("Portable PMTiles header offsets or zoom range are invalid");
+  }
+  return header;
+}
+
+export async function verifyAndMountPortableMapPackV2(
+  file: File,
+  catalog: RockdevMapCatalogV3,
+  onProgress?: (phase: "OUTER" | "IMAGERY" | "GEOLOGY", completed: number, total: number) => void,
+): Promise<MountedPortableMapPackV2> {
+  const nameMatch = /^rockdev-arrabida-([a-f0-9]{64})\.rockdev-map-pack$/u.exec(file.name);
+  if (!nameMatch) throw new Error("Portable bundle filename does not contain its full outer SHA-256 digest");
+  const outerSha256 = await hashPortableBlob(file, MAXIMUM_PORTABLE_V2_BYTES,
+    (completed, total) => onProgress?.("OUTER", completed, total));
+  if (outerSha256 !== nameMatch[1]) throw new Error("Portable bundle bytes do not match the filename digest");
+  const { manifest, entries } = await parsePortableV2Layout(file);
+  if (manifest.catalogVersion !== catalog.catalogVersion) {
+    throw new Error("Portable bundle does not bind the active map catalog version");
+  }
+  const imagerySource = catalogSourceForBinding(catalog, manifest.sources[0]);
+  const geologySource = catalogSourceForBinding(catalog, manifest.sources[1]);
+  if (imagerySource.kind !== "COMPOSITE_IMAGERY" ||
+      geologySource.kind !== "GEOLOGY_RASTER_PMTILES") {
+    throw new Error("Portable bundle source kinds are incompatible with imagery and geology mounting");
+  }
+  const coverageCorners: [number, number][] = [
+    [manifest.bounds.west, manifest.bounds.south],
+    [manifest.bounds.west, manifest.bounds.north],
+    [manifest.bounds.east, manifest.bounds.south],
+    [manifest.bounds.east, manifest.bounds.north],
+  ];
+  if (![imagerySource, geologySource].every((source) => coverageCorners.every((corner) =>
+    mapSourceCoversPoint(source, corner, "OFFLINE")))) {
+    throw new Error("Portable bundle bounds exceed the active catalog source coverage");
+  }
+  const sourceEntries = [entries[1], entries[2]] as const;
+  for (let index = 0; index < sourceEntries.length; index += 1) {
+    const entry = sourceEntries[index]!;
+    const binding = manifest.sources[index]!;
+    const phase = index === 0 ? "IMAGERY" as const : "GEOLOGY" as const;
+    const headerBytes = new Uint8Array(await file.slice(entry.dataOffset, entry.dataOffset + 127).arrayBuffer());
+    const header = parsePortablePmtilesHeader(headerBytes, entry.byteSize);
+    if (canonicalJson(header) !== canonicalJson(binding.header)) {
+      throw new Error(`Portable bundle ${phase.toLowerCase()} PMTiles header differs from its manifest`);
+    }
+    const catalogSource = index === 0 ? imagerySource : geologySource;
+    const expectedTileType = index === 0 ? TileType.Webp : TileType.Png;
+    if (headerBytes[99] !== expectedTileType ||
+        header.minimumZoom < catalogSource.minimumZoom ||
+        header.maximumZoom > catalogSource.maximumZoom) {
+      throw new Error(`Portable bundle ${phase.toLowerCase()} PMTiles format or zoom range is incompatible`);
+    }
+    const sha256 = await hashPortableBlob(
+      file.slice(entry.dataOffset, entry.dataOffset + entry.byteSize),
+      MAXIMUM_PORTABLE_SOURCE_BYTES,
+      (completed, total) => onProgress?.(phase, completed, total),
+    );
+    if (sha256 !== binding.sha256) {
+      throw new Error(`Portable bundle ${phase.toLowerCase()} bytes differ from its manifest`);
+    }
+  }
+  const imageryArchive = new PMTiles(new PortableBundleSource(
+    imagerySource.archiveUrl, file, entries[1].dataOffset, entries[1].byteSize,
+  ));
+  const geologyArchive = new PMTiles(new PortableBundleSource(
+    geologySource.archiveUrl, file, entries[2].dataOffset, entries[2].byteSize,
+  ));
+  protocol.add(imageryArchive);
+  protocol.add(geologyArchive);
+  archives.set(`${imagerySource.sourceVersion}\u0000${imagerySource.archiveUrl}`, imageryArchive);
+  archives.set(`${geologySource.sourceVersion}\u0000${geologySource.archiveUrl}`, geologyArchive);
+  const bounds = manifest.bounds;
+  const mounted = (index: 0 | 1): MountedPortableBundleSource => ({
+    sourceId: manifest.sources[index].sourceId,
+    sourceVersion: manifest.sources[index].sourceVersion,
+    sha256: manifest.sources[index].sha256,
+    byteSize: manifest.sources[index].byteSize,
+    bounds,
+    minimumZoom: manifest.sources[index].header.minimumZoom,
+    maximumZoom: manifest.sources[index].header.maximumZoom,
+  });
+  return {
+    schemaVersion: 2,
+    catalogVersion: manifest.catalogVersion,
+    outerSha256,
+    byteSize: file.size,
+    manifestSha256: manifest.manifestSha256,
+    imagery: mounted(0),
+    geology: mounted(1),
+  };
+}
+
 export async function verifyAndMountPortableImagery(
   file: File,
   source: Extract<RockdevMapSource, { kind: "COMPOSITE_IMAGERY" }>,
@@ -140,7 +439,7 @@ export async function verifyAndMountPortableImagery(
   }
   const match = /^rockdev-ortofotos2025-([a-f0-9]{64})\.pmtiles$/u.exec(file.name);
   if (!match) throw new Error("Portable imagery filename does not contain its full SHA-256 digest");
-  const sha256 = await hashPortableFile(file, onProgress);
+  const sha256 = await hashPortableBlob(file, MAXIMUM_PORTABLE_SOURCE_BYTES, onProgress);
   if (sha256 !== match[1]) throw new Error("Portable imagery bytes do not match the filename digest");
   const archive = new PMTiles(new PortableFileSource(source.archiveUrl, file));
   const header = await archive.getHeader();
@@ -179,8 +478,9 @@ export function portableImageryCoversViewport(
     viewport.east <= mounted.bounds.east && viewport.north <= mounted.bounds.north;
 }
 
-async function hashPortableFile(
-  file: File,
+async function hashPortableBlob(
+  blob: Blob,
+  maximumBytes: number,
   onProgress?: (completed: number, total: number) => void,
 ): Promise<string> {
   const worker = new Worker(new URL("./portable-pmtiles-worker.ts", import.meta.url), { type: "module" });
@@ -195,8 +495,8 @@ async function hashPortableFile(
         message?: string;
       }>) => {
         if (event.data.type === "PROGRESS") {
-          onProgress?.(event.data.completed ?? 0, event.data.total ?? file.size);
-        } else if (event.data.type === "COMPLETE" && event.data.byteSize === file.size &&
+          onProgress?.(event.data.completed ?? 0, event.data.total ?? blob.size);
+        } else if (event.data.type === "COMPLETE" && event.data.byteSize === blob.size &&
             /^[a-f0-9]{64}$/u.test(event.data.sha256 ?? "")) {
           resolvePromise(event.data.sha256!);
         } else if (event.data.type === "ERROR") {
@@ -204,9 +504,15 @@ async function hashPortableFile(
         } else reject(new Error("Portable file verifier returned an invalid result"));
       };
       worker.onerror = () => reject(new Error("Portable file verifier failed"));
-      worker.postMessage({ file });
+      worker.postMessage({ blob, maximumBytes });
     });
   } finally { worker.terminate(); }
+}
+
+async function sha256Text(value: string): Promise<string> {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 export function installPersistentPmtilesProtocol(
@@ -223,6 +529,16 @@ export function installPersistentPmtilesProtocol(
   if (!archive) {
     archive = new PMTiles(new PersistentRangeSource(url, sourceVersion));
     protocol.add(archive);
+    archives.set(key, archive);
+  }
+  return archive;
+}
+
+export function openPersistentPmtiles(url: string, sourceVersion: string): PMTiles {
+  const key = `${sourceVersion}\u0000${url}`;
+  let archive = archives.get(key);
+  if (!archive) {
+    archive = new PMTiles(new PersistentRangeSource(url, sourceVersion));
     archives.set(key, archive);
   }
   return archive;

@@ -134,6 +134,7 @@ function RockdevPermissionKeyValue(value: string): RockdevPermissionKey | undefi
     "rockdev.photo.delete-own-unfrozen",
     "rockdev.topo.draw",
     "rockdev.admin",
+    "rockdev.dgt.worker",
   ];
   return values.find((candidate) => candidate === value);
 }

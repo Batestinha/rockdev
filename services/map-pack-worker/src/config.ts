@@ -19,6 +19,10 @@ const EnvironmentSchema = z.object({
   ]),
   ROCKDEV_MAP_PACK_MINIMUM_ZOOM: z.coerce.number().int().min(0).max(19),
   ROCKDEV_MAP_PACK_DATA_ROOT: AbsolutePathSchema,
+  ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE: z.preprocess(
+    (value) => value === "" ? undefined : value,
+    AbsolutePathSchema.optional(),
+  ),
   ROCKDEV_MAP_PACK_POLL_MILLISECONDS: z.coerce.number().int().min(1_000).max(60_000).default(5_000),
 }).passthrough().superRefine((environment, context) => {
   const legacy = environment.ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION ===
@@ -38,6 +42,15 @@ const EnvironmentSchema = z.object({
       message: "map-pack imagery filename, version, and minimum zoom must be one coherent release",
     });
   }
+  if (environment.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE &&
+      basename(environment.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE) !==
+        "arrabida-lneg-cgp50k-38b-v1.pmtiles") {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE"],
+      message: "portable v2 geology must use the reviewed LNEG 38-B archive",
+    });
+  }
 });
 
 export interface MapPackWorkerConfig {
@@ -48,6 +61,7 @@ export interface MapPackWorkerConfig {
   expectedImagerySourceVersion: string;
   minimumZoom: number;
   dataRoot: string;
+  geologyArchive?: string;
   pollMilliseconds: number;
 }
 
@@ -68,6 +82,8 @@ export async function loadConfig(environment: NodeJS.ProcessEnv): Promise<MapPac
     regular(parsed.ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE, false),
     regular(parsed.ROCKDEV_MAP_PACK_MASTER_ARCHIVE, false),
     regular(parsed.ROCKDEV_MAP_PACK_DATA_ROOT, true),
+    ...(parsed.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE
+      ? [regular(parsed.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE, false)] : []),
   ]);
   const secret = await open(parsed.ROCKDEV_MAP_PACK_DATABASE_URL_FILE,
     constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -94,6 +110,8 @@ export async function loadConfig(environment: NodeJS.ProcessEnv): Promise<MapPac
     expectedImagerySourceVersion: parsed.ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION,
     minimumZoom: parsed.ROCKDEV_MAP_PACK_MINIMUM_ZOOM,
     dataRoot: parsed.ROCKDEV_MAP_PACK_DATA_ROOT,
+    ...(parsed.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE
+      ? { geologyArchive: parsed.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE } : {}),
     pollMilliseconds: parsed.ROCKDEV_MAP_PACK_POLL_MILLISECONDS,
   };
 }

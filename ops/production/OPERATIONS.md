@@ -14,7 +14,7 @@ commit. Build and publish the three Drawpile toolchain images from
 base images change. Otherwise, reuse an already-published immutable toolchain inventory: the
 release builder verifies its recorded Git commit/tree, compares all functional toolchain inputs,
 and revalidates its upstream identity, base images, artifact hashes, and registry digests. Copy the
-selected inventory's `drawpile-toolchains.env` values into `release-build.env`. Build the 20 release
+selected inventory's `drawpile-toolchains.env` values into `release-build.env`. Build the 21 release
 images, including the image-backed geospatial acquisition service, retain
 the OCI inventories, SBOMs, provenance, and no-overwrite publication receipts outside this
 checkout, and copy the generated `runtime-images.env`, `runtime-integrity.env`, and
@@ -88,7 +88,7 @@ docker compose --env-file /run/rockdev/release.env \
   jq -r '.secrets | to_entries[] | [.key, .value.file] | @tsv'
 ```
 
-The rendered 65 files represent 60 logical inputs; five extra files are cross-UID copies,
+The rendered 67 files represent 62 logical inputs; five extra files are cross-UID copies,
 not new authorities. Run release/live validation as root so it can inspect every UID-owned file.
 
 The following cross-UID copies must be byte-identical:
@@ -109,13 +109,15 @@ of the command-agent and recording-provider leaves through `NODE_EXTRA_CA_CERTS`
 those trust documents with unrelated certificates. The auth and export Ed25519 keys and key IDs are
 independent.
 
-The node-owned `detector-import-token` is a dedicated service credential and must be distinct from
-every other token. `ROCKDEV_DETECTOR_SUBJECT_UUID` is an opaque Platform subject used for detector
+The node-owned `detector-import-token`, DGT agent Platform client secret, and request-bound DGT
+machine delegation are three distinct service authorities and must be distinct from every other
+token or secret. The DGT agent receives only its two Platform files; it receives no database URL.
+`ROCKDEV_DETECTOR_SUBJECT_UUID` is an opaque Platform subject used for detector
 audit/action attribution; RockDev does not create an identity projection or grant for it. The
 operator-owned `geospatial-deployment-manifest` is non-credential release evidence but uses the
-same protected file boundary. Generate it with `npm run prepare:geospatial-deployment` from the
-immutable source manifest, reviewed Portugal archive, exact build artifacts, reviewed AOIs, and—for
-the v3 catalog—the immutable imagery derivation receipt as documented in
+same protected file boundary. Generate v3 with `npm run prepare:geospatial-deployment:v3` from the
+immutable source manifest, reviewed Portugal archive, exact build artifacts, reviewed AOIs, and
+the immutable imagery, LNEG geology, and visualization-terrain derivation receipts as documented in
 `ops/geospatial/README.md`. Do not copy or edit an example manifest into a live release. Keep the
 generated manifest at or below the release contract's 8 MiB bound.
 
@@ -135,7 +137,7 @@ credential. A shadow result activates automatically only at 100 predicted holdou
 `ACTIVE` stage before those genuine field-evidence facts and both shadow/automatic worker receipts
 exist.
 
-Provision the three external Rockdev volumes against dedicated directories on the encrypted
+Provision the four external Rockdev volumes against dedicated directories on the encrypted
 Topomare data filesystem before rendering Compose. Never bind the general storage root or another
 application's subtree. Resolve and inspect an existing volume before reuse; its local-driver
 `device` must equal the exact directory below.
@@ -144,7 +146,8 @@ application's subtree. Resolve and inspect an existing volume before reuse; its 
 sudo install -d -o root -g root -m 0700 \
   /srv/topomare-data/apps/rockdev/map-data \
   /srv/topomare-data/apps/rockdev/map-pack-data \
-  /srv/topomare-data/apps/rockdev/detector-data
+  /srv/topomare-data/apps/rockdev/detector-data \
+  /srv/topomare-data/apps/rockdev/dgt-acquisition-data
 sudo semanage fcontext -a -t container_file_t \
   '/srv/topomare-data/apps/rockdev(/.*)?'
 sudo restorecon -RF /srv/topomare-data/apps/rockdev
@@ -157,10 +160,15 @@ docker volume create --driver local --opt type=none --opt o=bind \
 docker volume create --driver local --opt type=none --opt o=bind \
   --opt device=/srv/topomare-data/apps/rockdev/detector-data \
   topomare-rockdev-detector-data
+docker volume create --driver local --opt type=none --opt o=bind \
+  --opt device=/srv/topomare-data/apps/rockdev/dgt-acquisition-data \
+  topomare-rockdev-dgt-acquisition-data
 ```
 
 Require at least 32 GiB free before map initialization and retain 128 GiB of free working space on
-the protected development filesystem. The map-pack worker runs retention before queued work and
+the protected development filesystem. The DGT volume must additionally retain free capacity equal
+to every job's remaining bounded bytes plus a permanent 128 GiB reserve; the agent fails closed
+before claiming work when that invariant cannot be met. The map-pack worker runs retention before queued work and
 enforces both the 8 GiB per-file limit and a 100 GiB aggregate store ceiling from regular-file
 metadata. This application ceiling remains mandatory even when the backing ext4 filesystem does
 not support an independently enforceable project quota.
@@ -199,22 +207,24 @@ npm run production:validate -- release --env /run/rockdev/release.env
 ```
 
 `map-data-init` runs the image-contained geospatial publisher against that strict deployment
-manifest. The source-bound release builder verifies and embeds the eight hosted artifacts in the
+manifest. The source-bound release builder verifies and embeds the ten hosted artifacts in the
 separate `rockdev-map-acquisition` image. The short-lived bootstrap service and steady web proxy
 expose those bytes only at `https://rockdev.topomare.de/acquisition/*.pmtiles`; `/maps` remains a
-distinct writable publication volume. For deployment manifest v2, the initializer trusts unchanged
+distinct writable publication volume. For deployment transition manifests v2 and v3, the initializer trusts unchanged
 files only when the current catalog binding, filename, byte size, link count, and write-protection
-match the incoming complete inventory exactly. A normal v3 upgrade therefore downloads and hashes
-only the Ortofotos v2 artifact, streamed in bounded 8 MiB ranges. Any mismatch triggers the legacy full
+match the incoming complete inventory exactly. A normal deployment-v3 upgrade therefore downloads
+and hashes only the changed Ortofotos v2, LNEG geology, and visualization-terrain artifacts,
+streamed in bounded 8 MiB ranges. Any mismatch triggers the legacy full
 verification path. It publishes `catalog.json` atomically only after all files are present; existing
 archive names with different bytes are rejected. Catalog reads remain bounded at 8 MiB. The live
 validator requires valid 127-byte range responses from both Portugal Vector and the manifest-derived
 imagery filename, while the API loads the complete catalog from the same read-only `map-data` volume
 at startup.
 
-### Upgrade the imagery catalog to v3
+### Publish the spatial catalog v3
 
-Create Ortofotos v2, its receipt, the deployment manifest, and all digest-pinned application images
+Create Ortofotos v2, LNEG geology, visualization terrain, their three receipts, the deployment-v3
+manifest, and all digest-pinned application images
 from the same tested commit on the separate protected builder. Do not mount source data on the
 production host and do not run GDAL, PMTiles conversion, LiDAR processing, candidate detection, or
 approval workflows there. Preserve the v1 archive and every existing portable pack.
@@ -229,6 +239,33 @@ rockdev_compose run --rm --no-deps \
   -e ROCKDEV_REQUIRE_MAP_PACK_IDLE=true release-readiness
 rockdev_compose stop web map-pack-worker
 ```
+
+Also pause Mergin authoring and drain every legacy offline/Mergin batch. Take and verify the
+protected coordinated backup, retain canonical evidence reports for both drain checks, and upgrade
+Mergin before activating hierarchy epoch 2. The activation function takes the shared spatial-write
+lock, rejects any still-pending offline batch, snapshots every legacy site and pre-cutover Boulder,
+records audit/outbox evidence, and enables the database guards in one transaction. It is deliberately
+non-replayable and cannot be reversed; do not substitute direct inserts into either cutover table.
+Run the image-contained operator script with the SHA-256 of each retained evidence file and retain
+its JSON result:
+
+```sh
+rockdev_hierarchy_backup_sha256="<sha256>"
+rockdev_hierarchy_offline_sha256="<sha256>"
+rockdev_hierarchy_mergin_sha256="<sha256>"
+rockdev_hierarchy_actor_uuid="<opaque-platform-subject-uuid>"
+rockdev_compose run --rm --no-deps \
+  -e ROCKDEV_HIERARCHY_PROTECTED_BACKUP_SHA256="$rockdev_hierarchy_backup_sha256" \
+  -e ROCKDEV_HIERARCHY_DRAINED_OFFLINE_EVIDENCE_SHA256="$rockdev_hierarchy_offline_sha256" \
+  -e ROCKDEV_HIERARCHY_DRAINED_MERGIN_EVIDENCE_SHA256="$rockdev_hierarchy_mergin_sha256" \
+  -e ROCKDEV_HIERARCHY_MERGIN_VERSION="2025.7.3" \
+  -e ROCKDEV_HIERARCHY_ACTIVATED_BY="$rockdev_hierarchy_actor_uuid" \
+  migrate scripts/activate-hierarchy-epoch.ts
+```
+
+Only after that result is retained may `ROCKDEV_SPATIAL_EPOCH_ENABLED=true` be installed for the
+joint API/web/worker restart. If activation fails, leave the flag false, keep ingress closed, and
+repair forward without editing the append-only ledgers.
 
 Stage only one acquisition container at a time, probe both image-contained archives, run the
 resource-limited delta publisher, and remove the bootstrap container before restarting the three
@@ -265,7 +302,7 @@ daemon identities, so the production loopback ports can be reused safely while b
 The disposable daemon replaces the former macOS/device dependency; browser acceptance remains the
 supported RockDev client boundary.
 
-Create and verify all eleven empty rehearsal volumes and fourteen networks, then follow the closed-ingress deployment
+Create and verify all twelve empty rehearsal volumes and fourteen networks, then follow the closed-ingress deployment
 sequence in section 4 against the disposable daemon with `--project-name rockdev-restore-rehearsal`. Run the automated field
 observation → attachment → topo → browser authoring → verified Drawpile export → source receipt →
 promotion snapshot → RockDB-stub copy journey. Physical browser, QGIS, and mobile-device exercises
@@ -279,7 +316,7 @@ npm run production:validate -- live --env /run/rockdev/release.env \
 ```
 
 Quiesce the API and every media, Mergin, Drawpile, command, export, and outbox writer. A coordinated
-backup must produce these ten new mode-`0600` artifacts from one quiesced instant, using only
+backup must produce these eleven new mode-`0600` artifacts from one quiesced instant, using only
 image-contained database/filesystem tools:
 
 1. Rockdev PostgreSQL custom dump;
@@ -291,7 +328,8 @@ image-contained database/filesystem tools:
 7. Drawpile recordings and configuration archive;
 8. Drawpile command-agent receipts archive;
 9. Drawpile export-artifacts archive; and
-10. terrain-detector immutable inputs, jobs, runs, and receipts archive.
+10. terrain-detector immutable inputs, jobs, runs, and receipts archive; and
+11. DGT acquisition immutable originals, sanitized receipts, resumable staging, and retention evidence archive.
 
 Portable map-pack files are intentionally excluded: they expire after seven days, remain
 reproducible from the immutable imagery master, and their complete lifecycle evidence is already in
@@ -307,16 +345,16 @@ durable-sync, recording-provider least-privilege checks, attributed contribution
 source-CAS reconciliation, empty publication backlog, browser offline acceptance, and one exact
 export/Catalog-copy probe. Retain four new mode-`0600` evidence files in order: isolated daemon
 inspection, empty-volume inspection, restored live validation, and closed-ingress acceptance. Mark
-every restore assertion true and validate the v2 evidence before deleting artifacts:
+every restore assertion true and validate the v3 evidence before deleting artifacts:
 
 ```sh
 npm run validate:coordinated-epoch -- /absolute/coordinated-epoch.json \
   --report /absolute/new-coordinated-epoch-validation.json
 ```
 
-Retain the mode-`0600` manifest, validation report, and four evidence files. Then remove only the
+Retain the mode-`0600` v3 manifest, validation report, and four evidence files. Then remove only the
 explicitly resolved `rockdev-restore-rehearsal` containers, networks, and volumes and destroy the
-disposable daemon. Retain the ten component artifacts with the accepted epoch rather than deleting
+disposable daemon. Retain the eleven component artifacts with the accepted epoch rather than deleting
 the evidence of the exercise. Production backup retention remains a separate operational policy.
 
 ## 4. Deploy production behind closed ingress
@@ -334,7 +372,7 @@ rockdev_compose() {
 ```
 
 Create the model without starting it. Resolve the project-prefixed resource names from
-`rockdev_compose config --format json`; verify exactly eleven new volumes and fourteen networks, every
+`rockdev_compose config --format json`; verify exactly twelve new volumes and fourteen networks, every
 durable volume is empty, internal networks remain internal, and only `127.0.0.1:3330-3333` is
 published. Stop if any volume already contains bytes in this greenfield deployment.
 
@@ -367,6 +405,7 @@ rockdev_compose run --rm --no-deps provision-mergin
 rockdev_compose run --rm --no-deps media-data-init
 rockdev_compose run --rm --no-deps map-pack-data-init
 rockdev_compose run --rm --no-deps detector-data-init
+rockdev_compose run --rm --no-deps dgt-acquisition-data-init
 rockdev_compose run --rm --no-deps detector-source-seed
 rockdev_compose up --detach media-gateway api web
 ROCKDEV_DETECTOR_ROLLOUT_STAGE=SEEDED \
@@ -402,7 +441,7 @@ rockdev_compose run --rm --no-deps drawpile-data-init
 rockdev_compose run --rm --no-deps drawpile-bootstrap
 rockdev_compose up --detach drawpile-server drawpile-command-agent
 rockdev_compose up --detach \
-  media-retention-worker map-pack-worker \
+  media-retention-worker map-pack-worker dgt-acquisition-agent \
   mergin-celery-worker mergin-celery-beat \
   mergin-intake-worker mergin-attachment-worker drawpile-outbox-worker \
   drawpile-export-worker

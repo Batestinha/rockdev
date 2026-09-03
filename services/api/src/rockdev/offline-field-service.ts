@@ -1,34 +1,50 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
   ROCKDEV_OFFLINE_V2_CONTRACT,
   ROCKDEV_OFFLINE_V3_CONTRACT,
+  ROCKDEV_OFFLINE_V4_CONTRACT,
   RockdevFieldAssignmentCreateRequestSchema,
   RockdevFieldAssignmentMutationResponseSchema,
   RockdevFieldAssignmentRevokeRequestSchema,
+  RockdevPlaceFieldAssignmentCreateRequestSchema,
+  RockdevPlaceFieldAssignmentMutationResponseSchema,
   RockdevOfflineObjectManifestV1Schema,
   RockdevOfflineObjectUploadResponseSchema,
   RockdevOfflineSyncBatchV1Schema,
+  RockdevOfflineSyncBatchV2Schema,
+  RockdevOfflineBatchCancellationRequestSchema,
+  RockdevOfflineBatchCancellationResponseSchema,
   RockdevOfflineSyncReceiptV1Schema,
   RockdevOfflineWorkspaceManifestV1Schema,
   RockdevOfflineWorkspaceManifestV2Schema,
   RockdevOfflineWorkspaceManifestV3Schema,
+  RockdevOfflineWorkspaceManifestV4Schema,
   type RockdevFieldAssignmentCreateRequest,
   type RockdevFieldAssignmentMutationResponse,
   type RockdevFieldAssignmentV1,
+  type RockdevPlaceFieldAssignmentCreateRequest,
+  type RockdevPlaceFieldAssignmentMutationResponse,
+  type RockdevPlaceFieldAssignmentV2,
   type RockdevOfflineObjectManifestV1,
   type RockdevOfflineObjectUploadResponse,
   type RockdevOfflineSyncBatchV1,
+  type RockdevOfflineSyncBatchV2,
+  type RockdevOfflineOperationV1,
+  type RockdevOfflineBatchCancellationRequest,
+  type RockdevOfflineBatchCancellationResponse,
   type RockdevOfflineSyncReceiptV1,
   type RockdevOfflineWorkspaceManifestV1,
   type RockdevOfflineWorkspaceManifestV2,
   type RockdevOfflineWorkspaceManifestV3,
+  type RockdevOfflineWorkspaceManifestV4,
   type RockdevMapCatalog,
   type RockdevPermissionKey,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { AccessService } from "../access-service.js";
 import type { DatabasePool } from "../database.js";
+import { RockdevPlaceService } from "./place-service.js";
 
 interface BatchRow {
   id: string;
@@ -45,6 +61,20 @@ interface AssignmentRow {
   site_id: string;
   project_id: string;
   site_feature_id: string;
+  actor_user_id: string;
+  assigned_at: Date;
+  expires_at: Date | null;
+  revoked_at: Date | null;
+}
+
+interface PlaceAssignmentRow {
+  id: string;
+  container_place_id: string | null;
+  boulder_id: string | null;
+  place_id: string;
+  place_kind: "REGION" | "AREA" | "SECTOR" | "BOULDER";
+  project_id: string;
+  source_feature_id: string;
   actor_user_id: string;
   assigned_at: Date;
   expires_at: Date | null;
@@ -83,6 +113,7 @@ export class RockdevOfflineFieldError extends Error {
       | "object_integrity_mismatch"
       | "object_already_bound"
       | "batch_not_uploadable"
+      | "batch_cancellation_blocked"
       | "idempotency_conflict",
     message: string,
   ) {
@@ -107,7 +138,11 @@ export class RockdevOfflineFieldService {
   async workspaceManifestV2(
     actorUserId: string,
     projectId: string,
-  ): Promise<RockdevOfflineWorkspaceManifestV2 | RockdevOfflineWorkspaceManifestV3> {
+  ): Promise<
+    RockdevOfflineWorkspaceManifestV2 |
+    RockdevOfflineWorkspaceManifestV3 |
+    RockdevOfflineWorkspaceManifestV4
+  > {
     if (!this.mapCatalog) {
       throw new RockdevOfflineFieldError(
         "project_unavailable",
@@ -115,6 +150,50 @@ export class RockdevOfflineFieldService {
       );
     }
     const legacy = await this.workspaceManifest(actorUserId, projectId);
+    if (this.mapCatalog.schemaVersion === 3) {
+      const [hierarchy, placeAssignments] = await Promise.all([
+        new RockdevPlaceService(this.pool, this.access).tree(actorUserId, {
+          maximumDepth: 32,
+          includeArchived: false,
+          limit: 5_000,
+        }),
+        this.activePlaceAssignments(actorUserId, projectId),
+      ]);
+      if (hierarchy.truncated) {
+        throw new RockdevOfflineFieldError(
+          "project_unavailable",
+          "active place hierarchy exceeds the bounded offline workspace export",
+        );
+      }
+      const generatedAt = new Date().toISOString();
+      return RockdevOfflineWorkspaceManifestV4Schema.parse({
+        schemaVersion: 4,
+        contract: ROCKDEV_OFFLINE_V4_CONTRACT,
+        generatedAt,
+        projectId: legacy.projectId,
+        projectVersion: legacy.projectVersion,
+        assignments: legacy.assignments,
+        placeAssignments,
+        mapCatalog: this.mapCatalog,
+        placeHierarchy: {
+          rootPlaceIds: hierarchy.places
+            .filter((place) => place.kind === "REGION" && place.parentPlaceId === null)
+            .map((place) => place.placeId),
+          places: hierarchy.places,
+          coverage: this.mapCatalog.areas.acquisition,
+          generatedAt,
+        },
+        limits: {
+          maximumPortablePackBytes: 17_179_869_184,
+          maximumPortablePackEntries: 3,
+          maximumRegionalCacheTiles: 20_000,
+          maximumPackZoom: 19,
+          portablePackRetentionDays: 7,
+          routingGraphMaximumBytes: 67_108_864,
+          mobileDataAllowedByDefault: false,
+        },
+      });
+    }
     if (this.mapCatalog.schemaVersion === 2) {
       return RockdevOfflineWorkspaceManifestV3Schema.parse({
         schemaVersion: 3,
@@ -312,8 +391,9 @@ export class RockdevOfflineFieldService {
         `
           INSERT INTO rockdev.offline_sync_batches (
             id, actor_user_id, device_id, sequence, project_id,
-            base_project_version, request_sha256, payload
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)
+            base_project_version, request_sha256, payload,
+            sync_schema_version, submission_state
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, 1, 'LEGACY')
           RETURNING id, actor_user_id, request_sha256, stage, accepted_at,
                     mergin_project_version, failure_code
         `,
@@ -357,6 +437,204 @@ export class RockdevOfflineFieldService {
     }
   }
 
+  async submitBatchV2(
+    actorUserId: string,
+    input: RockdevOfflineSyncBatchV2,
+  ): Promise<RockdevOfflineSyncReceiptV1> {
+    const batch = RockdevOfflineSyncBatchV2Schema.parse(input);
+    await this.requireBatchV2Permissions(actorUserId, batch);
+    const digest = createHash("sha256").update(canonicalJson(batch)).digest("hex");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
+        `rockdev:offline:${batch.batchId}`,
+      ]);
+      const replay = await client.query<BatchRow>(`
+        SELECT id, actor_user_id, request_sha256, stage, accepted_at,
+               mergin_project_version, failure_code
+        FROM rockdev.offline_sync_batches WHERE id = $1
+      `, [batch.batchId]);
+      if (replay.rows[0]) {
+        if (replay.rows[0].actor_user_id !== actorUserId || replay.rows[0].request_sha256 !== digest) {
+          throw new RockdevOfflineFieldError(
+            "idempotency_conflict",
+            "offline batch identifier was already used for different work",
+          );
+        }
+        await client.query("COMMIT");
+        return this.toReceipt(replay.rows[0], true);
+      }
+      await this.requireActiveMerginAccount(client, actorUserId, batch.projectId);
+      const legacyOperations = batch.operations.filter(
+        (operation): operation is RockdevOfflineOperationV1 => operation.kind !== "PLACE_RENAME",
+      );
+      await this.requireAssignments(client, actorUserId, {
+        projectId: batch.projectId,
+        operations: legacyOperations,
+      });
+      await this.requireV2RenameAssignments(client, actorUserId, batch);
+      const inserted = await client.query<BatchRow>(`
+        INSERT INTO rockdev.offline_sync_batches (
+          id, actor_user_id, device_id, sequence, project_id, base_project_version,
+          request_sha256, payload, sync_schema_version, submission_state
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,2,'NEVER_ATTEMPTED')
+        RETURNING id, actor_user_id, request_sha256, stage, accepted_at,
+                  mergin_project_version, failure_code
+      `, [batch.batchId, actorUserId, batch.deviceId, batch.sequence, batch.projectId,
+        batch.baseProjectVersion, digest, JSON.stringify(batch)]);
+      for (const [ordinal, operation] of batch.operations.entries()) {
+        const target = operation.kind === "PLACE_RENAME" ? operation.target : undefined;
+        await client.query(`
+          INSERT INTO rockdev.offline_sync_operations_v2 (
+            batch_id, ordinal, operation_id, operation_kind, payload,
+            target_place_id, source_feature_id, pending_creation_operation_id,
+            expected_name, resulting_name, operation_sha256
+          ) VALUES ($1,$2,$3,$4,$5::jsonb,$6,$7,$8,$9,$10,$11)
+        `, [batch.batchId, ordinal, operation.operationId, operation.kind,
+          JSON.stringify(operation),
+          target?.referenceKind === "ASSIGNED_PLACE" ? target.placeId : null,
+          target?.referenceKind === "ASSIGNED_PLACE" ? target.sourceFeatureId : null,
+          target?.referenceKind === "PENDING_CREATION" ? target.creationOperationId : null,
+          target?.expectedName ?? null,
+          operation.kind === "PLACE_RENAME" ? operation.name : null,
+          createHash("sha256").update(canonicalJson(operation)).digest("hex")]);
+      }
+      for (const object of batch.objects) await this.insertObjectManifest(client, batch.batchId, object);
+      await client.query(`
+        INSERT INTO rockdev.audit_events (
+          actor_user_id, action, target_type, target_id, detail
+        ) VALUES ($1, 'rockdev.offline.batch_v2.accepted',
+          'rockdev.offline_sync_batch', $2, $3::jsonb)
+      `, [actorUserId, batch.batchId, JSON.stringify({
+        projectId: batch.projectId,
+        operationCount: batch.operations.length,
+        orderedOperationsSha256: createHash("sha256")
+          .update(canonicalJson(batch.operations)).digest("hex"),
+      })]);
+      await client.query("COMMIT");
+      return this.toReceipt(this.requiredBatch(inserted.rows[0]), false);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
+  }
+
+  async cancelNeverAttemptedCreation(
+    actorUserId: string,
+    batchId: string,
+    input: RockdevOfflineBatchCancellationRequest,
+  ): Promise<RockdevOfflineBatchCancellationResponse> {
+    const request = RockdevOfflineBatchCancellationRequestSchema.parse(input);
+    await this.requirePermission(actorUserId, "rockdev.view");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
+        `rockdev:offline:${batchId}`,
+      ]);
+      const replay = await client.query<{
+        batch_id: string; creation_operation_id: string; cancelled_operation_ids: string[];
+        cancelled_at: Date;
+      }>(`
+        SELECT batch_id, creation_operation_id, cancelled_operation_ids, cancelled_at
+        FROM rockdev.offline_operation_cancellation_evidence
+        WHERE actor_user_id = $1 AND mutation_id = $2
+      `, [actorUserId, request.mutationId]);
+      if (replay.rows[0]) {
+        if (replay.rows[0].batch_id !== batchId ||
+            replay.rows[0].creation_operation_id !== request.creationOperationId) {
+          throw new RockdevOfflineFieldError(
+            "idempotency_conflict",
+            "offline cancellation mutation UUID is already bound to different work",
+          );
+        }
+        await client.query("COMMIT");
+        return RockdevOfflineBatchCancellationResponseSchema.parse({
+          batchId,
+          cancelledOperationIds: replay.rows[0].cancelled_operation_ids,
+          cancelledAt: replay.rows[0].cancelled_at.toISOString(),
+          replayed: true,
+        });
+      }
+      const batch = await client.query<{
+        actor_user_id: string; sync_schema_version: number; submission_state: string; stage: string;
+      }>(`
+        SELECT actor_user_id, sync_schema_version, submission_state, stage
+        FROM rockdev.offline_sync_batches WHERE id = $1 FOR UPDATE
+      `, [batchId]);
+      const row = batch.rows[0];
+      if (!row || row.actor_user_id !== actorUserId) {
+        throw new RockdevOfflineFieldError("batch_not_found", "offline batch was not found");
+      }
+      if (row.sync_schema_version !== 2 || row.submission_state !== "NEVER_ATTEMPTED" ||
+          row.stage !== "QUEUED") {
+        throw new RockdevOfflineFieldError(
+          "batch_cancellation_blocked",
+          "only a never-attempted sync-v2 batch can be cancelled locally",
+        );
+      }
+      const operations = await client.query<{
+        operation_id: string; operation_kind: string; pending_creation_operation_id: string | null;
+      }>(`
+        SELECT operation_id, operation_kind, pending_creation_operation_id
+        FROM rockdev.offline_sync_operations_v2 WHERE batch_id = $1 ORDER BY ordinal
+      `, [batchId]);
+      const creation = operations.rows.find((operation) =>
+        operation.operation_id === request.creationOperationId &&
+        ["SITE_CREATE", "BOULDER_CREATE"].includes(operation.operation_kind));
+      const cancelledIds = operations.rows.filter((operation) =>
+        operation.operation_id === request.creationOperationId ||
+        (operation.operation_kind === "PLACE_RENAME" &&
+          operation.pending_creation_operation_id === request.creationOperationId))
+        .map((operation) => operation.operation_id);
+      const objects = await client.query<{ count: string }>(
+        "SELECT count(*)::text AS count FROM rockdev.offline_sync_objects WHERE batch_id = $1",
+        [batchId],
+      );
+      if (!creation || cancelledIds.length !== operations.rows.length ||
+          Number(objects.rows[0]?.count ?? 0) !== 0) {
+        throw new RockdevOfflineFieldError(
+          "batch_cancellation_blocked",
+          "creation has media or other submitted dependencies and cannot be cancelled",
+        );
+      }
+      const cancelledAt = new Date().toISOString();
+      await client.query(`
+        UPDATE rockdev.offline_sync_batches
+        SET submission_state = 'CANCELLED', cancelled_at = $2
+        WHERE id = $1
+      `, [batchId, cancelledAt]);
+      const dependencyEvidence = { objectCount: 0, allOperationsDependent: true };
+      const evidence = {
+        batchId,
+        creationOperationId: request.creationOperationId,
+        cancelledOperationIds: cancelledIds,
+        actorUserId,
+        dependencyEvidence,
+        cancelledAt,
+      };
+      await client.query(`
+        INSERT INTO rockdev.offline_operation_cancellation_evidence (
+          id, mutation_id, batch_id, creation_operation_id, cancelled_operation_ids,
+          actor_user_id, dependency_evidence, evidence_sha256, cancelled_at
+        ) VALUES ($1,$2,$3,$4,$5::uuid[],$6,$7::jsonb,$8,$9)
+      `, [randomUUID(), request.mutationId, batchId, request.creationOperationId,
+        cancelledIds, actorUserId, JSON.stringify(dependencyEvidence),
+        createHash("sha256").update(canonicalJson(evidence)).digest("hex"), cancelledAt]);
+      await client.query("COMMIT");
+      return RockdevOfflineBatchCancellationResponseSchema.parse({
+        batchId,
+        cancelledOperationIds: cancelledIds,
+        cancelledAt,
+        replayed: false,
+      });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
+  }
+
   async uploadObject(
     actorUserId: string,
     batchId: string,
@@ -368,11 +646,11 @@ export class RockdevOfflineFieldService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const found = await client.query<ObjectRow & { stage: string }>(
+      const found = await client.query<ObjectRow & { stage: string; submission_state: string }>(
         `
           SELECT object.batch_id, object.object_id, object.sha256,
                  object.byte_size, object.bytes IS NOT NULL AS bytes_bound,
-                 batch.stage
+                 batch.stage, batch.submission_state
           FROM rockdev.offline_sync_objects AS object
           JOIN rockdev.offline_sync_batches AS batch ON batch.id = object.batch_id
           WHERE object.batch_id = $1 AND object.object_id = $2
@@ -402,7 +680,7 @@ export class RockdevOfflineFieldService {
           replayed: true,
         });
       }
-      if (object.stage !== "QUEUED") {
+      if (object.stage !== "QUEUED" || object.submission_state === "CANCELLED") {
         throw new RockdevOfflineFieldError(
           "batch_not_uploadable",
           "offline object upload closed when Mergin publication started",
@@ -562,6 +840,98 @@ export class RockdevOfflineFieldService {
     return this.assignmentResponse(result.rows[0], false);
   }
 
+  async createPlaceAssignment(
+    administratorId: string,
+    input: RockdevPlaceFieldAssignmentCreateRequest,
+  ): Promise<RockdevPlaceFieldAssignmentMutationResponse> {
+    await this.requirePermission(administratorId, "rockdev.admin");
+    const request = RockdevPlaceFieldAssignmentCreateRequestSchema.parse(input);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
+        [`rockdev:place-assignment:${request.placeId}:${request.actorUserId}`],
+      );
+      const source = await this.resolveAssignablePlace(client, request.placeId);
+      const active = await client.query<{ id: string }>(`
+        SELECT id
+        FROM rockdev.place_field_assignments_v2
+        WHERE actor_user_id = $1 AND revoked_at IS NULL
+          AND (container_place_id = $2 OR boulder_id = $2)
+        FOR SHARE
+      `, [request.actorUserId, request.placeId]);
+      if (active.rows[0] && active.rows[0].id !== request.assignmentId) {
+        throw new RockdevOfflineFieldError(
+          "idempotency_conflict",
+          "the Mergin place already has a different active assignment for this actor",
+        );
+      }
+      const inserted = await client.query<{ id: string }>(`
+        INSERT INTO rockdev.place_field_assignments_v2 (
+          id, container_place_id, boulder_id, project_id, source_feature_id,
+          actor_user_id, assigned_by, expires_at
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        ON CONFLICT (id) DO NOTHING
+        RETURNING id
+      `, [
+        request.assignmentId,
+        source.placeKind === "BOULDER" ? null : source.placeId,
+        source.placeKind === "BOULDER" ? source.placeId : null,
+        source.projectId,
+        source.sourceFeatureId,
+        request.actorUserId,
+        administratorId,
+        request.expiresAt ?? null,
+      ]);
+      const replayed = inserted.rows.length === 0;
+      const existing = await this.readPlaceAssignment(client, request.assignmentId);
+      const row = existing;
+      if (replayed) {
+        if (!row || row.place_id !== request.placeId ||
+            row.actor_user_id !== request.actorUserId ||
+            row.project_id !== source.projectId ||
+            row.source_feature_id !== source.sourceFeatureId ||
+            row.expires_at?.toISOString() !== request.expiresAt) {
+          throw new RockdevOfflineFieldError(
+            "idempotency_conflict",
+            "assignment identifier was already used for a different v2 place assignment",
+          );
+        }
+      }
+      await client.query("COMMIT");
+      return this.placeAssignmentResponse(this.requiredPlaceAssignment(row), replayed);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async revokePlaceAssignment(
+    administratorId: string,
+    assignmentId: string,
+    input: unknown,
+  ): Promise<RockdevPlaceFieldAssignmentMutationResponse> {
+    await this.requirePermission(administratorId, "rockdev.admin");
+    const request = RockdevFieldAssignmentRevokeRequestSchema.parse(input);
+    const result = await this.pool.query<{ id: string }>(`
+      UPDATE rockdev.place_field_assignments_v2
+      SET revoked_at = clock_timestamp(), revoked_by = $2, revocation_reason = $3
+      WHERE id = $1 AND revoked_at IS NULL
+      RETURNING id
+    `, [assignmentId, administratorId, request.reason]);
+    const existing = await this.readPlaceAssignment(this.pool, assignmentId);
+    if (!existing) {
+      throw new RockdevOfflineFieldError(
+        "assignment_not_found",
+        "v2 place assignment was not found",
+      );
+    }
+    return this.placeAssignmentResponse(existing, result.rows.length === 0);
+  }
+
   private async requireBatchPermissions(
     actorUserId: string,
     batch: RockdevOfflineSyncBatchV1,
@@ -576,6 +946,88 @@ export class RockdevOfflineFieldService {
     }
     await Promise.all([...permissions].map((permission) =>
       this.requirePermission(actorUserId, permission)));
+  }
+
+  private async requireBatchV2Permissions(
+    actorUserId: string,
+    batch: RockdevOfflineSyncBatchV2,
+  ): Promise<void> {
+    const permissions = new Set<OfflinePermission>(["rockdev.view"]);
+    for (const operation of batch.operations) {
+      if (operation.kind === "PLACE_RENAME") continue;
+      permissions.add(operation.kind === "SITE_CREATE" ? "rockdev.location.create"
+        : operation.kind === "SITE_TRANSITION" ? "rockdev.location.transition"
+          : operation.kind === "BOULDER_CREATE" ? "rockdev.boulder.add"
+            : operation.kind === "PHOTO_SUBMISSION" ? "rockdev.photo.add"
+              : "rockdev.topo.draw");
+    }
+    await Promise.all([...permissions].map((permission) =>
+      this.requirePermission(actorUserId, permission)));
+  }
+
+  private async requireActiveMerginAccount(
+    client: PoolClient,
+    actorUserId: string,
+    projectId: string,
+  ): Promise<void> {
+    const account = await client.query<{ ok: boolean }>(`
+      SELECT true AS ok
+      FROM rockdev.mergin_projects AS project
+      JOIN rockdev.mergin_project_memberships AS membership
+        ON membership.project_id = project.id
+      JOIN rockdev.mergin_account_projections AS projection
+        ON projection.user_id = membership.user_id
+       AND projection.mergin_username = membership.mergin_username
+      WHERE project.id = $1 AND membership.user_id = $2
+        AND project.enabled AND membership.active AND projection.active
+    `, [projectId, actorUserId]);
+    if (!account.rows[0]) {
+      throw new RockdevOfflineFieldError(
+        "account_unavailable",
+        "the authorized RockDev user has no active projection for this Mergin project",
+      );
+    }
+  }
+
+  private async requireV2RenameAssignments(
+    client: PoolClient,
+    actorUserId: string,
+    batch: RockdevOfflineSyncBatchV2,
+  ): Promise<void> {
+    for (const operation of batch.operations) {
+      if (operation.kind !== "PLACE_RENAME" || operation.target.referenceKind !== "ASSIGNED_PLACE") {
+        continue;
+      }
+      const assigned = await client.query<{
+        name: string; aggregate_revision: string; source_kind: string;
+      }>(`
+        SELECT place.name, place.aggregate_revision, place.source_kind::text
+        FROM rockdev.place_field_assignments_v2 assignment
+        JOIN rockdev.development_place_containers place
+          ON place.id = assignment.container_place_id
+        WHERE assignment.actor_user_id = $1 AND assignment.project_id = $2
+          AND assignment.source_feature_id = $3 AND assignment.container_place_id = $4
+          AND assignment.revoked_at IS NULL
+          AND (assignment.expires_at IS NULL OR assignment.expires_at > clock_timestamp())
+        UNION ALL
+        SELECT boulder.name, boulder.aggregate_revision, boulder.source_kind::text
+        FROM rockdev.place_field_assignments_v2 assignment
+        JOIN rockdev.boulders boulder ON boulder.id = assignment.boulder_id
+        WHERE assignment.actor_user_id = $1 AND assignment.project_id = $2
+          AND assignment.source_feature_id = $3 AND assignment.boulder_id = $4
+          AND assignment.revoked_at IS NULL
+          AND (assignment.expires_at IS NULL OR assignment.expires_at > clock_timestamp())
+      `, [actorUserId, batch.projectId, operation.target.sourceFeatureId,
+        operation.target.placeId]);
+      const row = assigned.rows[0];
+      if (!row || row.source_kind !== "MERGIN" || row.name !== operation.target.expectedName ||
+          Number(row.aggregate_revision) !== operation.target.expectedAggregateRevision) {
+        throw new RockdevOfflineFieldError(
+          "assignment_required",
+          "offline rename does not match its active assigned Mergin place and expected name",
+        );
+      }
+    }
   }
 
   private async requirePermission(actorUserId: string, permission: OfflinePermission): Promise<void> {
@@ -595,7 +1047,9 @@ export class RockdevOfflineFieldService {
   private async requireAssignments(
     client: PoolClient,
     actorUserId: string,
-    batch: RockdevOfflineSyncBatchV1,
+    batch: Pick<RockdevOfflineSyncBatchV1, "projectId"> & {
+      operations: RockdevOfflineOperationV1[];
+    },
   ): Promise<void> {
     const siteIds = [...new Set(batch.operations.flatMap((operation) =>
       operation.kind === "SITE_CREATE" ? [] : [operation.siteId]))];
@@ -722,6 +1176,136 @@ export class RockdevOfflineFieldService {
     );
   }
 
+  private async activePlaceAssignments(
+    actorUserId: string,
+    projectId: string,
+  ): Promise<RockdevPlaceFieldAssignmentV2[]> {
+    const result = await this.pool.query<PlaceAssignmentRow>(`
+      SELECT ${this.placeAssignmentSelectColumns()}
+      FROM rockdev.place_field_assignments_v2 assignment
+      LEFT JOIN rockdev.development_place_containers container
+        ON container.id = assignment.container_place_id
+      LEFT JOIN rockdev.boulders boulder ON boulder.id = assignment.boulder_id
+      WHERE assignment.actor_user_id = $1
+        AND assignment.project_id = $2
+        AND assignment.revoked_at IS NULL
+        AND (assignment.expires_at IS NULL OR assignment.expires_at > clock_timestamp())
+      ORDER BY assignment.assigned_at, assignment.id
+      LIMIT 10001
+    `, [actorUserId, projectId]);
+    if (result.rows.length > 10_000) {
+      throw new RockdevOfflineFieldError(
+        "project_unavailable",
+        "active place assignments exceed the bounded offline workspace export",
+      );
+    }
+    return result.rows.map((row) => this.placeAssignmentRecord(row));
+  }
+
+  private async resolveAssignablePlace(
+    client: PoolClient,
+    placeId: string,
+  ): Promise<{
+    placeId: string;
+    placeKind: "REGION" | "AREA" | "SECTOR" | "BOULDER";
+    projectId: string;
+    sourceFeatureId: string;
+  }> {
+    const containers = await client.query<{
+      place_id: string;
+      place_kind: "REGION" | "AREA" | "SECTOR";
+      project_id: string;
+      source_feature_id: string;
+    }>(`
+      SELECT id AS place_id, kind::text AS place_kind,
+             source_project_id AS project_id, source_feature_id
+      FROM rockdev.development_place_containers
+      WHERE id = $1 AND source_kind = 'MERGIN'
+        AND source_project_id IS NOT NULL AND source_feature_id IS NOT NULL
+        AND tombstoned_at IS NULL
+      FOR SHARE
+    `, [placeId]);
+    const boulders = await client.query<{
+      place_id: string;
+      place_kind: "BOULDER";
+      project_id: string;
+      source_feature_id: string;
+    }>(`
+      SELECT id AS place_id, 'BOULDER'::text AS place_kind,
+             source_project_id AS project_id, source_feature_id
+      FROM rockdev.boulders
+      WHERE id = $1 AND place_epoch = 2 AND creation_origin = 'MERGIN'
+        AND source_kind = 'MERGIN'
+        AND source_project_id IS NOT NULL AND source_feature_id IS NOT NULL
+        AND archived_at IS NULL AND tombstoned_at IS NULL
+      FOR SHARE
+    `, [placeId]);
+    const matches = [...containers.rows, ...boulders.rows];
+    if (matches.length !== 1) {
+      throw new RockdevOfflineFieldError(
+        "assignment_required",
+        "v2 offline assignments require exactly one active place projected through Mergin",
+      );
+    }
+    const match = matches[0]!;
+    return {
+      placeId: match.place_id,
+      placeKind: match.place_kind,
+      projectId: match.project_id,
+      sourceFeatureId: match.source_feature_id,
+    };
+  }
+
+  private async readPlaceAssignment(
+    executor: DatabasePool | PoolClient,
+    assignmentId: string,
+  ): Promise<PlaceAssignmentRow | undefined> {
+    const result = await executor.query<PlaceAssignmentRow>(`
+      SELECT ${this.placeAssignmentSelectColumns()}
+      FROM rockdev.place_field_assignments_v2 assignment
+      LEFT JOIN rockdev.development_place_containers container
+        ON container.id = assignment.container_place_id
+      LEFT JOIN rockdev.boulders boulder ON boulder.id = assignment.boulder_id
+      WHERE assignment.id = $1
+    `, [assignmentId]);
+    return result.rows[0];
+  }
+
+  private placeAssignmentSelectColumns(): string {
+    return `assignment.id, assignment.container_place_id, assignment.boulder_id,
+      COALESCE(assignment.container_place_id, assignment.boulder_id) AS place_id,
+      CASE WHEN assignment.boulder_id IS NOT NULL THEN 'BOULDER'::text
+        ELSE container.kind::text END AS place_kind,
+      assignment.project_id, assignment.source_feature_id, assignment.actor_user_id,
+      assignment.assigned_at, assignment.expires_at, assignment.revoked_at`;
+  }
+
+  private placeAssignmentRecord(row: PlaceAssignmentRow): RockdevPlaceFieldAssignmentV2 {
+    return {
+      assignmentId: row.id,
+      placeId: row.place_id,
+      placeKind: row.place_kind,
+      projectId: row.project_id,
+      sourceFeatureId: row.source_feature_id,
+      assignedAt: row.assigned_at.toISOString(),
+      ...(row.expires_at ? { expiresAt: row.expires_at.toISOString() } : {}),
+    };
+  }
+
+  private placeAssignmentResponse(
+    row: PlaceAssignmentRow,
+    replayed: boolean,
+  ): RockdevPlaceFieldAssignmentMutationResponse {
+    return RockdevPlaceFieldAssignmentMutationResponseSchema.parse({
+      assignment: {
+        ...this.placeAssignmentRecord(row),
+        actorUserId: row.actor_user_id,
+        ...(row.revoked_at ? { revokedAt: row.revoked_at.toISOString() } : {}),
+      },
+      replayed,
+    });
+  }
+
   private toReceipt(row: BatchRow, replayed: boolean): RockdevOfflineSyncReceiptV1 {
     return RockdevOfflineSyncReceiptV1Schema.parse({
       batchId: row.id,
@@ -773,6 +1357,13 @@ export class RockdevOfflineFieldService {
 
   private requiredAssignment(row: AssignmentRow | undefined): AssignmentRow {
     if (!row) throw new Error("field assignment insert returned no row");
+    return row;
+  }
+
+  private requiredPlaceAssignment(
+    row: PlaceAssignmentRow | undefined,
+  ): PlaceAssignmentRow {
+    if (!row) throw new Error("v2 place assignment insert returned no row");
     return row;
   }
 }

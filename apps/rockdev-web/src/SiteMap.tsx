@@ -2,6 +2,7 @@ import type {
   RockdevDetectorCandidateMapItem,
   RockdevMapCatalog,
   RockdevMapSource,
+  RockdevPlaceV2,
   RockdevSiteRecord,
   RockdevSiteState,
 } from "@topomare/rockdev-contracts";
@@ -34,23 +35,26 @@ import {
   terrainSourceForViewport,
   type TerrainDemSource,
 } from "./terrain-selection.js";
+import { AnalyticalTerrainSampler, type TerrainSampleStatus } from "./terrain-sampler.js";
+import {
+  lifecyclePresentation, markerImage, RESTRICTED_TRAIL_CASING, trailPresentation,
+} from "./presentation-registry.js";
 
-const stateColors: Record<RockdevSiteState, string> = {
-  POTENTIAL_UNVISITED: "#1677ff",
-  SCOUTED: "#722ed1",
-  BUSTED: "#8c8c8c",
-  DEVELOPMENT_STARTED: "#d46b08",
-  DEVELOPMENT_ADVANCED: "#237804",
-};
+const stateColors: Record<RockdevSiteState, string> = Object.fromEntries(
+  Object.entries(lifecyclePresentation).filter(([key]) => key !== "ARCHIVED")
+    .map(([key, value]) => [key, value.color]),
+) as Record<RockdevSiteState, string>;
 
 export type TerrainMeasurement = {
   kind: "ELEVATION";
+  status: TerrainSampleStatus;
   coordinate: [number, number];
   elevationMetres?: number;
   sourceId?: string;
   nativeResolutionMetres?: number;
 } | {
   kind: "PROFILE";
+  status: TerrainSampleStatus;
   from: [number, number];
   to: [number, number];
   samples: { distanceMetres: number; elevationMetres?: number }[];
@@ -138,7 +142,7 @@ export function catalogStyle(
     const name = sourceName(catalog, source);
     if (
       source.kind === "VECTOR_PMTILES" || source.kind === "VECTOR_TRAILS_PMTILES" ||
-      source.kind === "RASTER_PMTILES" ||
+      source.kind === "RASTER_PMTILES" || source.kind === "GEOLOGY_RASTER_PMTILES" ||
       source.kind === "RASTER_DEM_PMTILES" || source.kind === "COMPOSITE_IMAGERY"
     ) {
       installPersistentPmtilesProtocol(
@@ -150,7 +154,8 @@ export function catalogStyle(
     if (source.kind === "VECTOR_PMTILES" || source.kind === "VECTOR_TRAILS_PMTILES") {
       sources[name] = { type: "vector", url: `pmtiles://${source.archiveUrl}` };
     } else if (
-      source.kind === "RASTER_PMTILES" || source.kind === "COMPOSITE_IMAGERY" ||
+      source.kind === "RASTER_PMTILES" || source.kind === "GEOLOGY_RASTER_PMTILES" ||
+      source.kind === "COMPOSITE_IMAGERY" ||
       source.kind === "XYZ_RASTER" || source.kind === "WMS_RASTER"
     ) {
       sources[name] = mapLibreRasterSource(source);
@@ -237,7 +242,8 @@ export function catalogStyle(
   }
 
   const overlays = selected.filter((source) => source.role === "LIDAR_SLOPE" ||
-    source.role === "LIDAR_CONTOURS" || source.role === "TRAIL_OVERLAY");
+    source.role === "LIDAR_CONTOURS" || source.role === "TRAIL_OVERLAY" ||
+    source.role === "GEOLOGY_OVERLAY");
   for (const overlay of overlays) {
     const source = sourceName(catalog, overlay);
     const prefix = overlayLayerPrefix(overlay.sourceId);
@@ -246,6 +252,11 @@ export function catalogStyle(
       layers.push({
         id: `${prefix}slope`, type: "raster", source, layout,
         paint: { "raster-opacity": 0.58, "raster-fade-duration": 0 },
+      });
+    } else if (overlay.role === "GEOLOGY_OVERLAY" && overlay.kind === "GEOLOGY_RASTER_PMTILES") {
+      layers.push({
+        id: `${prefix}geology`, type: "raster", source, layout,
+        paint: { "raster-opacity": overlay.initialOpacity, "raster-fade-duration": 0 },
       });
     } else if (overlay.role === "LIDAR_CONTOURS" && overlay.kind === "VECTOR_PMTILES") {
       layers.push({
@@ -264,7 +275,7 @@ export function catalogStyle(
           paint: {
             "line-color": ["case",
               ["in", ["get", "accessClass"], ["literal", ["PRIVATE", "PROHIBITED"]]],
-              "#9d1c1c", "#402c16"],
+              RESTRICTED_TRAIL_CASING, "#402c16"],
             "line-width": ["interpolate", ["linear"], ["zoom"], 12, 1.2, 16, 5.2, 19, 8],
             "line-opacity": 0.88,
           },
@@ -274,12 +285,21 @@ export function catalogStyle(
           "source-layer": overlay.sourceLayer, minzoom: 12,
           paint: {
             "line-color": ["match", ["get", "trailClass"],
-              "TRACK", "#ef8b18", "BRIDLEWAY", "#d8a83c", "STEPS", "#ffffff",
-              "UNPAVED_ROAD", "#9c6838", "#f4cf3a"],
+              "TRACK", trailPresentation.TRACK.color,
+              "BRIDLEWAY", trailPresentation.BRIDLEWAY.color,
+              "STEPS", trailPresentation.STEPS.color,
+              "UNPAVED_ROAD", trailPresentation.UNPAVED_ROAD.color,
+              "FOOTWAY", trailPresentation.FOOTWAY.color,
+              trailPresentation.PATH.color],
             "line-width": ["interpolate", ["linear"], ["zoom"], 12, 0.7, 16, 3.2, 19, 5],
             "line-dasharray": ["match", ["get", "trailClass"],
-              "TRACK", ["literal", [3, 2]], "STEPS", ["literal", [1, 1]],
-              ["literal", [1, 0]]],
+              "PATH", ["literal", [...trailPresentation.PATH.dash]],
+              "FOOTWAY", ["literal", [...trailPresentation.FOOTWAY.dash]],
+              "TRACK", ["literal", [...trailPresentation.TRACK.dash]],
+              "BRIDLEWAY", ["literal", [...trailPresentation.BRIDLEWAY.dash]],
+              "STEPS", ["literal", [...trailPresentation.STEPS.dash]],
+              "UNPAVED_ROAD", ["literal", [...trailPresentation.UNPAVED_ROAD.dash]],
+              ["literal", [...trailPresentation.PATH.dash]]],
           },
         },
         {
@@ -307,7 +327,8 @@ export function catalogStyle(
     });
   }
   if (terrainActive && baseDem) {
-    style.terrain = { source: sourceName(catalog, baseDem), exaggeration: 1 };
+    style.terrain = { source: sourceName(catalog, baseDem),
+      exaggeration: "displayExaggeration" in baseDem ? baseDem.displayExaggeration ?? 1 : 1 };
   }
   return style as unknown as StyleSpecification;
 }
@@ -338,8 +359,51 @@ function sitesGeoJson(sites: RockdevSiteRecord[], selectedSiteId?: string): GeoJ
       properties: {
         id: site.id, name: site.name, state: site.state,
         color: stateColors[site.state], selected: site.id === selectedSiteId,
+        iconId: `rockdev-marker-SECTOR-${site.state}`,
       },
     })),
+  };
+}
+
+function placePointsGeoJson(
+  places: RockdevPlaceV2[],
+  selectedPlaceId: string | undefined,
+  zoom: number,
+): GeoJSON.FeatureCollection {
+  return {
+    type: "FeatureCollection",
+    features: places.flatMap((place) => {
+      const geometry = place.kind === "BOULDER" ? place.location : place.labelPoint;
+      if (!geometry || (place.kind !== "BOULDER" && zoom >= place.revealChildrenAtZoom)) return [];
+      return [{
+        type: "Feature" as const, id: place.placeId, geometry,
+        properties: {
+          id: place.placeId, name: place.name, kind: place.kind, state: place.lifecycle,
+          color: lifecyclePresentation[place.lifecycle].color,
+          iconId: place.kind === "BOULDER"
+            ? "rockdev-marker-BOULDER"
+            : `rockdev-marker-${place.kind}-${place.lifecycle}`,
+          selected: place.placeId === selectedPlaceId,
+        },
+      }];
+    }),
+  };
+}
+
+function placeFootprintsGeoJson(
+  places: RockdevPlaceV2[],
+  selectedPlaceId?: string,
+): GeoJSON.FeatureCollection {
+  return {
+    type: "FeatureCollection",
+    features: places.flatMap((place) => place.kind === "BOULDER" ? [] : [{
+      type: "Feature" as const, id: place.placeId, geometry: place.footprint,
+      properties: {
+        id: place.placeId, name: place.name, kind: place.kind, state: place.lifecycle,
+        color: lifecyclePresentation[place.lifecycle].color,
+        selected: place.placeId === selectedPlaceId,
+      },
+    }]),
   };
 }
 
@@ -351,14 +415,25 @@ function emptyLine(): GeoJSON.FeatureCollection {
   return { type: "FeatureCollection", features: [] };
 }
 
-function addInteractiveLayers(
+async function addInteractiveLayers(
   instance: MapLibreMap,
   sites: RockdevSiteRecord[],
+  hierarchyPlaces: RockdevPlaceV2[] | undefined,
   selectedSiteId: string | undefined,
   detectorCandidates: RockdevDetectorCandidateMapItem[],
   selectedDetectorCandidateId: string | undefined,
   showDetectorCandidates: boolean,
 ) {
+  for (const kind of ["REGION", "AREA", "SECTOR"] as const) {
+    for (const lifecycle of Object.keys(lifecyclePresentation) as Array<keyof typeof lifecyclePresentation>) {
+      const id = `rockdev-marker-${kind}-${lifecycle}`;
+      if (!instance.hasImage(id)) instance.addImage(id, markerImage(kind, lifecycle), { pixelRatio: 2 });
+    }
+  }
+  if (!instance.hasImage("rockdev-marker-BOULDER")) {
+    const boulder = await instance.loadImage("/icons/boulder.svg");
+    instance.addImage("rockdev-marker-BOULDER", boulder.data, { pixelRatio: 2, sdf: true });
+  }
   instance.addSource("rockdev-profile", { type: "geojson", data: emptyProfile() });
   instance.addLayer({
     id: "rockdev-profile", type: "line", source: "rockdev-profile",
@@ -410,20 +485,66 @@ function addInteractiveLayers(
       "circle-stroke-width": ["case", ["get", "selected"], 2.5, 1],
     },
   });
-  instance.addSource("rockdev-sites", { type: "geojson", data: sitesGeoJson(sites, selectedSiteId) });
+  instance.addSource("rockdev-place-footprints", {
+    type: "geojson", data: hierarchyPlaces
+      ? placeFootprintsGeoJson(hierarchyPlaces, selectedSiteId) : emptyLine(),
+  });
+  instance.addLayer({
+    id: "rockdev-place-footprints", type: "fill", source: "rockdev-place-footprints",
+    paint: {
+      "fill-color": ["get", "color"],
+      "fill-opacity": ["case", ["get", "selected"], 0.2, 0.08],
+      "fill-outline-color": ["get", "color"],
+    },
+  });
+  instance.addLayer({
+    id: "rockdev-place-footprint-lines", type: "line", source: "rockdev-place-footprints",
+    paint: {
+      "line-color": ["get", "color"],
+      "line-width": ["case", ["get", "selected"], 3, 1.25],
+    },
+  });
+  instance.addSource("rockdev-sites", {
+    type: "geojson",
+    data: hierarchyPlaces
+      ? placePointsGeoJson(hierarchyPlaces, selectedSiteId, instance.getZoom())
+      : sitesGeoJson(sites, selectedSiteId),
+    cluster: true,
+    clusterMaxZoom: 17,
+    clusterRadius: 44,
+  });
+  instance.addLayer({
+    id: "rockdev-place-clusters", type: "circle", source: "rockdev-sites",
+    filter: ["has", "point_count"],
+    paint: {
+      "circle-radius": ["step", ["get", "point_count"], 16, 25, 21, 100, 27],
+      "circle-color": "#315c3a", "circle-stroke-color": "#ffffff", "circle-stroke-width": 2,
+    },
+  });
+  instance.addLayer({
+    id: "rockdev-place-cluster-count", type: "symbol", source: "rockdev-sites",
+    filter: ["has", "point_count"],
+    layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11 },
+    paint: { "text-color": "#ffffff" },
+  });
   instance.addLayer({
     id: "rockdev-site-halo", type: "circle", source: "rockdev-sites",
+    filter: ["!", ["has", "point_count"]],
     paint: {
       "circle-radius": ["case", ["get", "selected"], 11, 8],
       "circle-color": ["case", ["get", "selected"], "#102a43", "#ffffff"],
     },
   });
   instance.addLayer({
-    id: "rockdev-sites", type: "circle", source: "rockdev-sites",
-    paint: {
-      "circle-radius": ["case", ["get", "selected"], 7, 5],
-      "circle-color": ["get", "color"],
+    id: "rockdev-sites", type: "symbol", source: "rockdev-sites",
+    filter: ["!", ["has", "point_count"]],
+    layout: {
+      "icon-image": ["get", "iconId"], "icon-size": ["case", ["get", "selected"], 1.35, 1],
+      "icon-allow-overlap": ["step", ["zoom"], false, 18, true],
+      "icon-ignore-placement": ["step", ["zoom"], false, 18, true],
+      "icon-rotation-alignment": "viewport",
     },
+    paint: { "icon-color": ["get", "color"] },
   });
   instance.addSource("rockdev-pack-selection", { type: "geojson", data: emptyLine() });
   instance.addLayer({
@@ -491,15 +612,20 @@ function applyTerrainSource(
         ? "visible" : "none");
     }
   }
-  if (terrainConfigurationNeedsApply(instance.getTerrain(), selectedSourceName)) {
-    instance.setTerrain(selectedSourceName ? { source: selectedSourceName, exaggeration: 1 } : null);
+  if (terrainConfigurationNeedsApply(
+    instance.getTerrain(), selectedSourceName, selected?.displayExaggeration ?? 1,
+  )) {
+    instance.setTerrain(selectedSourceName ? {
+      source: selectedSourceName,
+      exaggeration: selected?.displayExaggeration ?? 1,
+    } : null);
   }
   return selected;
 }
 
 export function SiteMap({
-  sites, selectedSiteId, mapCatalog, baseSourceId, overlaySourceIds,
-  terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision,
+  sites, hierarchyPlaces, selectedSiteId, mapCatalog, baseSourceId, overlaySourceIds,
+  terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision, geologyArchiveRevision,
   onSelect, onCoordinatePick,
   online = true,
   detectorCandidates = [], showDetectorCandidates = false, selectedDetectorCandidateId,
@@ -509,6 +635,7 @@ export function SiteMap({
   onTrailSegment, onTerrainMeasurement, onViewportChange,
 }: {
   sites: RockdevSiteRecord[];
+  hierarchyPlaces?: RockdevPlaceV2[];
   selectedSiteId?: string;
   detectorCandidates?: RockdevDetectorCandidateMapItem[];
   showDetectorCandidates?: boolean;
@@ -517,6 +644,7 @@ export function SiteMap({
   baseSourceId?: string;
   overlaySourceIds: string[];
   imageryArchiveRevision?: string;
+  geologyArchiveRevision?: string;
   terrainEnabled: boolean;
   terrainTool: TerrainTool;
   coordinatePicking: boolean;
@@ -561,8 +689,9 @@ export function SiteMap({
   const onPackBoundsChangeRef = useRef(onPackBoundsChange);
   const onTrailSegmentRef = useRef(onTrailSegment);
   const terrainToolRef = useRef(terrainTool);
-  const terrainActiveRef = useRef(terrainEnabled || terrainTool !== "NONE");
+  const terrainActiveRef = useRef(terrainEnabled);
   const sitesRef = useRef(sites);
+  const hierarchyPlacesRef = useRef(hierarchyPlaces);
   const selectedRef = useRef(selectedSiteId);
   const detectorCandidatesRef = useRef(detectorCandidates);
   const selectedDetectorCandidateRef = useRef(selectedDetectorCandidateId);
@@ -584,8 +713,9 @@ export function SiteMap({
   onPackBoundsChangeRef.current = onPackBoundsChange;
   onTrailSegmentRef.current = onTrailSegment;
   terrainToolRef.current = terrainTool;
-  terrainActiveRef.current = terrainEnabled || terrainTool !== "NONE";
+  terrainActiveRef.current = terrainEnabled;
   sitesRef.current = sites;
+  hierarchyPlacesRef.current = hierarchyPlaces;
   selectedRef.current = selectedSiteId;
   detectorCandidatesRef.current = detectorCandidates;
   selectedDetectorCandidateRef.current = selectedDetectorCandidateId;
@@ -597,11 +727,13 @@ export function SiteMap({
     if (!container.current) return;
     const terrainActive = terrainActiveRef.current;
     const initialView = viewState.current;
+    const analyticalSampler = mapCatalog ? new AnalyticalTerrainSampler(mapCatalog) : undefined;
     const instance = new maplibregl.Map({
       container: container.current,
       style: catalogStyle(mapCatalog, baseSourceId, overlaySourceIds, terrainActive, online),
       center: initialView.center, zoom: initialView.zoom,
       bearing: initialView.bearing, pitch: initialView.pitch,
+      maxPitch: 55,
       attributionControl: false,
       maxBounds: [[-32.5, 28.5], [-5.2, 43]] as LngLatBoundsLike,
     });
@@ -618,11 +750,12 @@ export function SiteMap({
       });
     };
     instance.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-left");
-    instance.on("load", () => {
+    instance.on("load", async () => {
       loaded.current = true;
-      addInteractiveLayers(
+      await addInteractiveLayers(
         instance,
         sitesRef.current,
+        hierarchyPlacesRef.current,
         selectedRef.current,
         detectorCandidatesRef.current,
         selectedDetectorCandidateRef.current,
@@ -642,7 +775,7 @@ export function SiteMap({
       reportViewport();
       setMapRevision((current) => current + 1);
     });
-    instance.on("click", (event) => {
+    instance.on("click", async (event) => {
       if (packSelectionRef.current) {
         const coordinate: [number, number] = [event.lngLat.lng, event.lngLat.lat];
         if (!packCornerStart.current) {
@@ -669,14 +802,11 @@ export function SiteMap({
       }
       const coordinate: [number, number] = [event.lngLat.lng, event.lngLat.lat];
       if (terrainToolRef.current === "ELEVATION") {
-        const elevation = instance.queryTerrainElevation(event.lngLat);
+        const sample = analyticalSampler
+          ? await analyticalSampler.point(coordinate)
+          : { status: "UNAVAILABLE" as const, coordinate };
         onTerrainMeasurementRef.current?.({
-          kind: "ELEVATION", coordinate,
-          ...(elevation === null ? {} : { elevationMetres: elevation }),
-          ...(activeTerrainSource.current ? {
-            sourceId: activeTerrainSource.current.sourceId,
-            nativeResolutionMetres: activeTerrainSource.current.nativeResolutionMetres,
-          } : {}),
+          kind: "ELEVATION", ...sample,
         });
         return;
       }
@@ -689,12 +819,11 @@ export function SiteMap({
         const from = profileStart.current;
         profileStart.current = undefined;
         updateProfileLine(instance, from, coordinate);
+        const profile = analyticalSampler
+          ? await analyticalSampler.profile(from, coordinate)
+          : { status: "UNAVAILABLE" as const, samples: sampleProfileFallback(from, coordinate) };
         onTerrainMeasurementRef.current?.({
-          kind: "PROFILE", from, to: coordinate, samples: sampleProfile(instance, from, coordinate),
-          ...(activeTerrainSource.current ? {
-            sourceId: activeTerrainSource.current.sourceId,
-            nativeResolutionMetres: activeTerrainSource.current.nativeResolutionMetres,
-          } : {}),
+          kind: "PROFILE", from, to: coordinate, ...profile,
         });
         return;
       }
@@ -745,14 +874,30 @@ export function SiteMap({
           return;
         }
       }
-      const hit = instance.queryRenderedFeatures(event.point, { layers: ["rockdev-sites"] })[0];
+      const placeCluster = instance.queryRenderedFeatures(event.point, {
+        layers: ["rockdev-place-clusters"],
+      })[0];
+      const placeClusterId = placeCluster?.properties?.cluster_id;
+      if (placeCluster && typeof placeClusterId === "number") {
+        const source = instance.getSource("rockdev-sites") as GeoJSONSource;
+        void source.getClusterExpansionZoom(placeClusterId).then((zoom) => {
+          if (placeCluster.geometry.type === "Point") {
+            instance.easeTo({ center: placeCluster.geometry.coordinates as [number, number], zoom });
+          }
+        });
+        return;
+      }
+      const hit = instance.queryRenderedFeatures(event.point, {
+        layers: ["rockdev-sites", "rockdev-place-footprints"],
+      })[0];
       const siteId = hit?.properties?.id;
       if (typeof siteId === "string") onSelectRef.current(siteId);
     });
     instance.on("mousemove", (event) => {
       const hits = loaded.current
         ? instance.queryRenderedFeatures(event.point, {
-          layers: ["rockdev-sites", "rockdev-detector-candidates", "rockdev-detector-clusters"],
+          layers: ["rockdev-sites", "rockdev-place-footprints", "rockdev-place-clusters",
+            "rockdev-detector-candidates", "rockdev-detector-clusters"],
         }) : [];
       instance.getCanvas().style.cursor = coordinatePickingRef.current || markerPlacementRef.current ||
         packSelectionRef.current || terrainToolRef.current !== "NONE"
@@ -769,6 +914,14 @@ export function SiteMap({
         instance,
         terrainActiveRef.current,
       );
+      const hierarchySource = instance.getSource("rockdev-sites") as GeoJSONSource | undefined;
+      if (hierarchyPlacesRef.current) {
+        hierarchySource?.setData(placePointsGeoJson(
+          hierarchyPlacesRef.current,
+          selectedRef.current,
+          instance.getZoom(),
+        ));
+      }
       reportViewport();
     });
     map.current = instance;
@@ -801,13 +954,23 @@ export function SiteMap({
 
   useEffect(() => {
     const instance = map.current;
+    if (!instance || !loaded.current || !geologyArchiveRevision || mapCatalog?.schemaVersion !== 3) return;
+    const geology = mapCatalog.sources.find((source) => source.kind === "GEOLOGY_RASTER_PMTILES");
+    if (!geology) return;
+    const source = instance.getSource(sourceName(mapCatalog, geology)) as
+      { setUrl?: (url: string) => unknown } | undefined;
+    source?.setUrl?.(`pmtiles://${geology.archiveUrl}`);
+  }, [geologyArchiveRevision, mapCatalog, mapRevision]);
+
+  useEffect(() => {
+    const instance = map.current;
     if (!instance || !loaded.current) return;
     activeTerrainSource.current = applyTerrainSource(
       mapCatalog,
       instance,
-      terrainEnabled || terrainTool !== "NONE",
+      terrainEnabled,
     );
-  }, [mapCatalog, mapRevision, terrainEnabled, terrainTool]);
+  }, [mapCatalog, mapRevision, terrainEnabled]);
 
   useEffect(() => {
     const instance = map.current;
@@ -905,10 +1068,19 @@ export function SiteMap({
     const instance = map.current;
     if (!instance || !loaded.current) return;
     const source = instance.getSource("rockdev-sites") as GeoJSONSource | undefined;
-    source?.setData(sitesGeoJson(sites, selectedSiteId));
+    source?.setData(hierarchyPlaces
+      ? placePointsGeoJson(hierarchyPlaces, selectedSiteId, instance.getZoom())
+      : sitesGeoJson(sites, selectedSiteId));
+    const footprints = instance.getSource("rockdev-place-footprints") as GeoJSONSource | undefined;
+    footprints?.setData(hierarchyPlaces
+      ? placeFootprintsGeoJson(hierarchyPlaces, selectedSiteId) : emptyLine());
     if (selectedSiteId) {
+      const selectedPlace = hierarchyPlaces?.find((place) => place.placeId === selectedSiteId);
       const selected = sites.find((site) => site.id === selectedSiteId);
-      if (selected) instance.easeTo({ center: selected.location.coordinates, duration: 300 });
+      const coordinate = selectedPlace
+        ? selectedPlace.kind === "BOULDER" ? selectedPlace.location?.coordinates : selectedPlace.labelPoint.coordinates
+        : selected?.location.coordinates;
+      if (coordinate) instance.easeTo({ center: coordinate, duration: 300 });
     } else if (sites.length === 1) {
       instance.easeTo({ center: sites[0]!.location.coordinates, zoom: 14, duration: 300 });
     } else if (sites.length > 1) {
@@ -916,7 +1088,7 @@ export function SiteMap({
       for (const site of sites) bounds.extend(site.location.coordinates);
       instance.fitBounds(bounds, { padding: 28, maxZoom: 15, duration: 300 });
     }
-  }, [selectedSiteId, sites]);
+  }, [hierarchyPlaces, selectedSiteId, sites]);
 
   useEffect(() => {
     const instance = map.current;
@@ -973,7 +1145,7 @@ function updateProfileLine(instance: MapLibreMap, from: [number, number], to: [n
   });
 }
 
-function sampleProfile(instance: MapLibreMap, from: [number, number], to: [number, number]) {
+function sampleProfileFallback(from: [number, number], to: [number, number]) {
   const samples: { distanceMetres: number; elevationMetres?: number }[] = [];
   for (let index = 0; index < 64; index += 1) {
     const progress = index / 63;
@@ -981,10 +1153,8 @@ function sampleProfile(instance: MapLibreMap, from: [number, number], to: [numbe
       from[0] + (to[0] - from[0]) * progress,
       from[1] + (to[1] - from[1]) * progress,
     ];
-    const elevation = instance.queryTerrainElevation(coordinate);
     samples.push({
       distanceMetres: haversineMetres(from, coordinate),
-      ...(elevation === null ? {} : { elevationMetres: elevation }),
     });
   }
   return samples;

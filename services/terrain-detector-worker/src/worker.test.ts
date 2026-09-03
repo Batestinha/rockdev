@@ -34,6 +34,9 @@ describe("owned terrain-detector queue", () => {
       buildScript: "/unused/build-terrain-detector-run.ts",
       pythonExecutable: "/unused/python",
       generatorScript: "/unused/generate-terrain-candidates.py",
+      cliffGeneratorScript: "/unused/generate-cliff-toe-candidates.py",
+      manualExtractorScript: "/unused/extract-manual-boulder-features.py",
+      extractorImageDigest: `sha256:${"1".repeat(64)}`,
       apiOrigin: "http://api:3300",
       importToken: "x".repeat(32),
       pollMilliseconds: 60_000,
@@ -84,6 +87,9 @@ describe("owned terrain-detector queue", () => {
       buildScript: "/unused/build-terrain-detector-run.ts",
       pythonExecutable: "/unused/python",
       generatorScript: "/unused/generate-terrain-candidates.py",
+      cliffGeneratorScript: "/unused/generate-cliff-toe-candidates.py",
+      manualExtractorScript: "/unused/extract-manual-boulder-features.py",
+      extractorImageDigest: `sha256:${"1".repeat(64)}`,
       apiOrigin: "http://api:3300",
       importToken: "x".repeat(32),
       pollMilliseconds: 60_000,
@@ -274,7 +280,9 @@ writeFileSync(value("--output"), JSON.stringify({
     vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
       const url = String(input);
       requestedUrls.push(url);
-      if (url.endsWith("/internal/v1/rockdev/detector-jobs/next")) {
+      if (url.endsWith("/internal/v1/rockdev/detector-jobs/next") ||
+          url.endsWith("/internal/v1/rockdev/detector-generation-jobs/next") ||
+          url.endsWith("/internal/v1/rockdev/manual-boulder-feature-work/next")) {
         return new Response(null, { status: 204 });
       }
       if (url.endsWith("/internal/v1/rockdev/detector-sources")) {
@@ -293,6 +301,9 @@ writeFileSync(value("--output"), JSON.stringify({
       buildScript: "/unused/build-terrain-detector-run.ts",
       pythonExecutable: process.execPath,
       generatorScript: generator,
+      cliffGeneratorScript: "/unused/generate-cliff-toe-candidates.py",
+      manualExtractorScript: "/unused/extract-manual-boulder-features.py",
+      extractorImageDigest: `sha256:${"1".repeat(64)}`,
       apiOrigin: "http://api:3300",
       importToken: "x".repeat(32),
       pollMilliseconds: 60_000,

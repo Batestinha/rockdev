@@ -1,0 +1,539 @@
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import {
+  chmod,
+  link,
+  mkdir,
+  open,
+  readdir,
+  readFile,
+  rename,
+  rmdir,
+  stat,
+  statfs,
+  unlink,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
+import { join } from "node:path";
+import { spawn } from "node:child_process";
+import { z } from "zod";
+import type {
+  RockdevDgtCollectionPolicy,
+  RockdevDgtInventoryItem,
+} from "@topomare/rockdev-contracts";
+import type { DgtProviderSession, RefreshedItem } from "./provider.js";
+import { evidenceSha256 } from "./provider.js";
+import { safeOpenStream } from "./safe-network.js";
+
+export const MAXIMUM_DGT_FILE_BYTES = 64 * 1_073_741_824;
+export const MAXIMUM_DGT_JOB_BYTES = 128 * 1_073_741_824;
+export const DGT_STORAGE_RESERVE_BYTES = 128 * 1_073_741_824;
+const SYNC_INTERVAL_BYTES = 16 * 1_048_576;
+const ResumeSchema = z.object({
+  schemaVersion: z.literal(1),
+  validatorKind: z.enum(["ETAG", "LAST_MODIFIED"]),
+  validator: z.string().min(1).max(4_096),
+  totalBytes: z.number().int().positive().max(MAXIMUM_DGT_FILE_BYTES),
+}).strict();
+
+export class DgtStorageError extends Error {
+  constructor(
+    readonly code:
+      | "storage_exhausted"
+      | "unsafe_storage"
+      | "download_failed"
+      | "range_mismatch"
+      | "validator_missing"
+      | "validator_drift"
+      | "file_limit"
+      | "gdal_rejected",
+    message: string,
+  ) { super(message); }
+}
+
+export interface ResponseValidator {
+  kind: "ETAG" | "LAST_MODIFIED";
+  value: string;
+}
+
+function scalarHeader(
+  headers: Readonly<Record<string, string | string[] | undefined>>,
+  name: string,
+): string | undefined {
+  const value = headers[name];
+  return Array.isArray(value) ? (value.length === 1 ? value[0] : undefined) : value;
+}
+
+export function responseValidator(
+  headers: Readonly<Record<string, string | string[] | undefined>>,
+): ResponseValidator {
+  const etag = scalarHeader(headers, "etag");
+  if (etag && etag.length <= 4_096 && !etag.startsWith("W/") && !/[\r\n]/u.test(etag)) {
+    return { kind: "ETAG", value: etag };
+  }
+  const modified = scalarHeader(headers, "last-modified");
+  if (modified && modified.length <= 256 && Number.isFinite(Date.parse(modified)) && !/[\r\n]/u.test(modified)) {
+    return { kind: "LAST_MODIFIED", value: modified };
+  }
+  throw new DgtStorageError("validator_missing", "download response has no strong resume validator");
+}
+
+export function validateRangeResponse(
+  status: number,
+  headers: Readonly<Record<string, string | string[] | undefined>>,
+  offset: number,
+  expected?: { totalBytes: number; validator: ResponseValidator },
+): { totalBytes: number; validator: ResponseValidator; responseBytes: number } {
+  const validator = responseValidator(headers);
+  const contentLength = scalarHeader(headers, "content-length");
+  if (!contentLength || !/^[1-9][0-9]*$/u.test(contentLength)) {
+    throw new DgtStorageError("range_mismatch", "download response has no exact content length");
+  }
+  const responseBytes = Number(contentLength);
+  if (!Number.isSafeInteger(responseBytes)) {
+    throw new DgtStorageError("file_limit", "download response length is not safe");
+  }
+  let totalBytes: number;
+  if (offset === 0 && status === 200) {
+    totalBytes = responseBytes;
+  } else if (offset > 0 && status === 206) {
+    const contentRange = scalarHeader(headers, "content-range");
+    const match = /^bytes ([0-9]+)-([0-9]+)\/([0-9]+)$/u.exec(contentRange ?? "");
+    if (!match || Number(match[1]) !== offset || Number(match[2]) + 1 !== Number(match[3]) ||
+        Number(match[2]) - Number(match[1]) + 1 !== responseBytes) {
+      throw new DgtStorageError("range_mismatch", "download response range is not exact");
+    }
+    totalBytes = Number(match[3]);
+  } else {
+    throw new DgtStorageError("range_mismatch", "download server did not honor the exact range");
+  }
+  if (!Number.isSafeInteger(totalBytes) || totalBytes < 1 || totalBytes > MAXIMUM_DGT_FILE_BYTES) {
+    throw new DgtStorageError("file_limit", "download exceeds 64 GiB");
+  }
+  if (expected && (expected.totalBytes !== totalBytes ||
+      expected.validator.kind !== validator.kind || expected.validator.value !== validator.value)) {
+    throw new DgtStorageError("validator_drift", "download validator changed during resume");
+  }
+  return { totalBytes, validator, responseBytes };
+}
+
+async function validateDirectory(path: string): Promise<void> {
+  const handle = await open(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+  try {
+    const metadata = await handle.stat();
+    if (!metadata.isDirectory() || metadata.uid !== process.getuid?.() || (metadata.mode & 0o077) !== 0) {
+      throw new DgtStorageError("unsafe_storage", "acquisition storage must be owner-private");
+    }
+  } finally { await handle.close(); }
+}
+
+export async function prepareStorage(root: string): Promise<void> {
+  await validateDirectory(root);
+  for (const directory of ["staging", "objects"]) {
+    const path = join(root, directory);
+    await mkdir(path, { mode: 0o700, recursive: true });
+    await validateDirectory(path);
+  }
+}
+
+export async function assertCapacity(root: string, remainingBoundedBytes: number): Promise<void> {
+  if (!Number.isSafeInteger(remainingBoundedBytes) || remainingBoundedBytes < 0 ||
+      remainingBoundedBytes > MAXIMUM_DGT_JOB_BYTES) {
+    throw new DgtStorageError("file_limit", "remaining acquisition bound is invalid");
+  }
+  const filesystem = await statfs(root, { bigint: true });
+  if (filesystem.bavail * filesystem.bsize < BigInt(remainingBoundedBytes + DGT_STORAGE_RESERVE_BYTES)) {
+    throw new DgtStorageError("storage_exhausted", "storage cannot preserve the 128 GiB reserve");
+  }
+}
+
+export interface DownloadResult {
+  path: string;
+  byteSize: number;
+  contentSha256: string;
+  validator: ResponseValidator;
+}
+
+async function readResume(path: string): Promise<z.infer<typeof ResumeSchema> | undefined> {
+  try {
+    const metadata = await stat(path, { bigint: false });
+    if (!metadata.isFile() || metadata.size < 2 || metadata.size > 8_192 ||
+        metadata.uid !== process.getuid?.() || (metadata.mode & 0o077) !== 0) {
+      throw new DgtStorageError("unsafe_storage", "resume evidence is not an owner-private regular file");
+    }
+    return ResumeSchema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(await readFile(path))));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+async function writeResume(path: string, value: z.infer<typeof ResumeSchema>): Promise<void> {
+  const temporary = `${path}.new`;
+  await writeFile(temporary, `${JSON.stringify(value)}\n`, { mode: 0o600, flag: "wx" });
+  await rename(temporary, path);
+}
+
+async function hashPrefix(handle: FileHandle, size: number): Promise<ReturnType<typeof createHash>> {
+  const hash = createHash("sha256");
+  const buffer = Buffer.allocUnsafe(4 * 1_048_576);
+  let offset = 0;
+  while (offset < size) {
+    const length = Math.min(buffer.length, size - offset);
+    const read = await handle.read(buffer, 0, length, offset);
+    if (read.bytesRead !== length) throw new DgtStorageError("unsafe_storage", "staging file changed while hashing");
+    hash.update(buffer.subarray(0, length));
+    offset += length;
+  }
+  return hash;
+}
+
+function itemPaths(root: string, jobId: string, ordinal: number) {
+  if (!/^[a-f0-9-]{36}$/u.test(jobId) || !Number.isInteger(ordinal) || ordinal < 0 || ordinal > 4_999) {
+    throw new DgtStorageError("unsafe_storage", "unsafe staging identity");
+  }
+  const directory = join(root, "staging", jobId);
+  return {
+    directory,
+    part: join(directory, `${ordinal}.part`),
+    resume: join(directory, `${ordinal}.resume.json`),
+  };
+}
+
+export function stagingFilePath(root: string, jobId: string, ordinal: number): string {
+  return itemPaths(root, jobId, ordinal).part;
+}
+
+export async function hasResumableStagingBytes(
+  root: string,
+  jobId: string,
+  ordinal: number,
+): Promise<boolean> {
+  const path = stagingFilePath(root, jobId, ordinal);
+  let handle: FileHandle;
+  try {
+    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw new DgtStorageError("unsafe_storage", "staging item cannot be inspected safely");
+  }
+  try {
+    const metadata = await handle.stat();
+    if (!metadata.isFile() || metadata.uid !== process.getuid?.() ||
+        (metadata.mode & 0o077) !== 0 || metadata.size > MAXIMUM_DGT_FILE_BYTES) {
+      throw new DgtStorageError("unsafe_storage", "staging item is not owner-private and bounded");
+    }
+    return metadata.size > 0;
+  } finally {
+    await handle.close();
+  }
+}
+
+async function verifyFile(
+  path: string,
+  byteSize: number,
+  sha256: string,
+  requireReadOnly = false,
+): Promise<boolean> {
+  let handle: FileHandle;
+  try { handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw new DgtStorageError("unsafe_storage", "stored object cannot be opened safely");
+  }
+  try {
+    const before = await handle.stat();
+    if (!before.isFile() || before.size !== byteSize || before.uid !== process.getuid?.() ||
+        (requireReadOnly && (before.mode & 0o222) !== 0)) return false;
+    const digest = createHash("sha256");
+    for await (const chunk of handle.createReadStream({ autoClose: false })) digest.update(chunk);
+    const after = await handle.stat();
+    return before.dev === after.dev && before.ino === after.ino && before.size === after.size &&
+      before.mtimeMs === after.mtimeMs && digest.digest("hex") === sha256;
+  } finally { await handle.close(); }
+}
+
+export async function verifyPublishedObject(
+  root: string,
+  objectKey: string,
+  byteSize: number,
+  sha256: string,
+): Promise<boolean> {
+  if (objectKey !== `sha256/${sha256.slice(0, 2)}/${sha256}` ||
+      !/^[a-f0-9]{64}$/u.test(sha256)) return false;
+  return verifyFile(join(root, "objects", objectKey), byteSize, sha256, true);
+}
+
+export async function verifyStagingObject(
+  root: string,
+  jobId: string,
+  ordinal: number,
+  byteSize: number,
+  sha256: string,
+): Promise<string> {
+  const path = stagingFilePath(root, jobId, ordinal);
+  if (!await verifyFile(path, byteSize, sha256)) {
+    throw new DgtStorageError("unsafe_storage", "validated staging object is missing or changed");
+  }
+  return path;
+}
+
+export async function purgeRetainedStaging(root: string, jobId: string): Promise<void> {
+  const paths = itemPaths(root, jobId, 0);
+  let names: string[];
+  try {
+    await validateDirectory(paths.directory);
+    names = await readdir(paths.directory);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return;
+    throw error;
+  }
+  for (const name of names.sort()) {
+    if (!/^(?:[0-9]|[1-9][0-9]{1,2}|[1-4][0-9]{3})\.(?:part|resume\.json(?:\.new)?)$/u.test(name)) {
+      throw new DgtStorageError("unsafe_storage", "retained staging directory has an unexpected entry");
+    }
+    const candidate = join(paths.directory, name);
+    const handle = await open(candidate, constants.O_RDONLY | constants.O_NOFOLLOW).catch(() => {
+      throw new DgtStorageError("unsafe_storage", "retained staging entry cannot be opened safely");
+    });
+    try {
+      const metadata = await handle.stat();
+      if (!metadata.isFile() || metadata.uid !== process.getuid?.() || (metadata.mode & 0o077) !== 0 ||
+          metadata.size > MAXIMUM_DGT_FILE_BYTES) {
+        throw new DgtStorageError("unsafe_storage", "retained staging entry is unsafe");
+      }
+    } finally {
+      await handle.close();
+    }
+    await unlink(candidate);
+  }
+  await rmdir(paths.directory);
+}
+
+export async function downloadItem(input: {
+  root: string;
+  jobId: string;
+  item: RockdevDgtInventoryItem;
+  refreshed: RefreshedItem;
+  policy: RockdevDgtCollectionPolicy;
+  session: DgtProviderSession;
+  remainingBoundedBytes: number;
+  onProgress?: () => Promise<void>;
+}): Promise<DownloadResult> {
+  const paths = itemPaths(input.root, input.jobId, input.item.ordinal);
+  await mkdir(paths.directory, { recursive: false, mode: 0o700 }).catch(async (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EEXIST") throw error;
+  });
+  await validateDirectory(paths.directory);
+  await assertCapacity(input.root, input.remainingBoundedBytes);
+  let handle: FileHandle;
+  try {
+    handle = await open(paths.part, constants.O_RDWR | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
+  } catch {
+    throw new DgtStorageError("unsafe_storage", "staging item cannot be opened safely");
+  }
+  try {
+    let metadata = await handle.stat();
+    if (!metadata.isFile() || metadata.uid !== process.getuid?.() || (metadata.mode & 0o077) !== 0 ||
+        metadata.size > MAXIMUM_DGT_FILE_BYTES) {
+      throw new DgtStorageError("unsafe_storage", "staging item is not a bounded owner-private file");
+    }
+    let resume = await readResume(paths.resume);
+    if (metadata.size > 0 && !resume) {
+      throw new DgtStorageError("unsafe_storage", "non-empty staging item has no validator evidence");
+    }
+    if (resume && metadata.size > resume.totalBytes) {
+      throw new DgtStorageError("unsafe_storage", "staging item exceeds its validator-bound length");
+    }
+    const hash = await hashPrefix(handle, metadata.size);
+    for (let attempt = 0; attempt < 5 && (!resume || metadata.size < resume.totalBytes); attempt += 1) {
+      const offset = metadata.size;
+      const resolver = input.session.resolver();
+      let response: Awaited<ReturnType<typeof safeOpenStream>> | undefined;
+      try {
+        response = await safeOpenStream(input.refreshed.href, {
+          method: "GET",
+          headers: offset > 0 && resume
+            ? { range: `bytes=${offset}-`, "if-range": resume.validator }
+            : { accept: "image/tiff,application/octet-stream" },
+          policy: {
+            origins: input.policy.allowedOrigins,
+            pathPrefixes: input.policy.allowedPathPrefixes,
+          },
+          redirectPolicy: {
+            origins: input.policy.allowedOrigins,
+            pathPrefixes: input.policy.allowedPathPrefixes,
+          },
+          cookieJar: input.session.cookieJar(),
+          pacer: input.session.pacer(),
+          ...(resolver ? { resolver } : {}),
+          timeoutMs: 180_000,
+        });
+        const responseFacts = validateRangeResponse(response.status, response.headers, offset,
+          resume ? {
+            totalBytes: resume.totalBytes,
+            validator: { kind: resume.validatorKind, value: resume.validator },
+          } : undefined);
+        if (input.item.estimatedBytes !== MAXIMUM_DGT_FILE_BYTES &&
+            input.item.estimatedBytes !== responseFacts.totalBytes) {
+          throw new DgtStorageError("range_mismatch", "download length differs from frozen inventory");
+        }
+        if (!resume) {
+          resume = ResumeSchema.parse({
+            schemaVersion: 1,
+            validatorKind: responseFacts.validator.kind,
+            validator: responseFacts.validator.value,
+            totalBytes: responseFacts.totalBytes,
+          });
+          await writeResume(paths.resume, resume);
+        }
+        await assertCapacity(input.root,
+          Math.max(0, input.remainingBoundedBytes - offset));
+        await input.onProgress?.();
+        let unsynced = 0;
+        for await (const rawChunk of response.stream) {
+          const chunk = Buffer.from(rawChunk as Uint8Array);
+          if (metadata.size + chunk.length > responseFacts.totalBytes ||
+              metadata.size + chunk.length > MAXIMUM_DGT_FILE_BYTES) {
+            throw new DgtStorageError("file_limit", "provider streamed beyond the exact file length");
+          }
+          let written = 0;
+          while (written < chunk.length) {
+            const result = await handle.write(chunk, written, chunk.length - written, metadata.size);
+            if (result.bytesWritten < 1) throw new DgtStorageError("download_failed", "staging write made no progress");
+            hash.update(chunk.subarray(written, written + result.bytesWritten));
+            written += result.bytesWritten;
+            metadata = { ...metadata, size: metadata.size + result.bytesWritten };
+            unsynced += result.bytesWritten;
+          }
+          if (unsynced >= SYNC_INTERVAL_BYTES) {
+            await handle.datasync();
+            await assertCapacity(input.root, Math.max(0, input.remainingBoundedBytes - metadata.size));
+            await input.onProgress?.();
+            unsynced = 0;
+          }
+        }
+        await handle.datasync();
+      } catch (error) {
+        response?.stream.destroy();
+        if (error instanceof DgtStorageError) throw error;
+        if (attempt === 4) {
+          throw new DgtStorageError("download_failed", "download failed after five attempts");
+        }
+      }
+      metadata = await handle.stat();
+    }
+    if (!resume || metadata.size !== resume.totalBytes) {
+      throw new DgtStorageError("download_failed", "download did not complete after five attempts");
+    }
+    return {
+      path: paths.part,
+      byteSize: metadata.size,
+      contentSha256: hash.digest("hex"),
+      validator: { kind: resume.validatorKind, value: resume.validator },
+    };
+  } finally { await handle.close(); }
+}
+
+const GdalDocumentSchema = z.object({
+  driverShortName: z.literal("GTiff"),
+  size: z.tuple([
+    z.number().int().min(1).max(100_000),
+    z.number().int().min(1).max(100_000),
+  ]),
+  coordinateSystem: z.object({ wkt: z.string().min(1).max(2 * 1_048_576) }).passthrough(),
+  bands: z.array(z.object({
+    band: z.number().int().positive(),
+    type: z.string().min(1).max(64),
+  }).passthrough()).min(1).max(8),
+}).passthrough();
+
+export async function validateGeoTiff(
+  gdalinfo: string,
+  path: string,
+  profile: RockdevDgtCollectionPolicy["gdalProfile"],
+): Promise<string> {
+  const child = spawn(gdalinfo, ["-json", "-noct", path], {
+    stdio: ["ignore", "pipe", "ignore"],
+    env: { PATH: "/usr/bin:/bin", LANG: "C.UTF-8", LC_ALL: "C.UTF-8" },
+  });
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  child.stdout.on("data", (chunk: Buffer) => {
+    bytes += chunk.length;
+    if (bytes > 2 * 1_048_576) child.kill("SIGKILL");
+    else chunks.push(chunk);
+  });
+  const timer = setTimeout(() => child.kill("SIGKILL"), 120_000);
+  const exitCode = await new Promise<number | null>((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", resolve);
+  }).finally(() => clearTimeout(timer));
+  if (exitCode !== 0 || bytes < 2 || bytes > 2 * 1_048_576) {
+    throw new DgtStorageError("gdal_rejected", "GDAL rejected the downloaded object");
+  }
+  let raw: unknown;
+  try { raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
+  catch { throw new DgtStorageError("gdal_rejected", "GDAL produced invalid JSON"); }
+  const document = GdalDocumentSchema.parse(raw);
+  if (!/ID\["EPSG",3763\]/u.test(document.coordinateSystem.wkt) ||
+      document.bands.some((band, index) => band.band !== index + 1)) {
+    throw new DgtStorageError("gdal_rejected", "GeoTIFF does not use the reviewed EPSG:3763 profile");
+  }
+  if (profile === "DGT_MDT_50CM_GEOTIFF_V1" && document.bands.length !== 1) {
+    throw new DgtStorageError("gdal_rejected", "MDT GeoTIFF must have one elevation band");
+  }
+  if (profile === "DGT_ORTOS_2025_GEOTIFF_V1" &&
+      (document.bands.length < 3 || document.bands.length > 4 ||
+       document.bands.some((band) => !["Byte", "UInt16"].includes(band.type)))) {
+    throw new DgtStorageError("gdal_rejected", "orthophoto GeoTIFF has an unreviewed band profile");
+  }
+  return evidenceSha256({ profile, document: {
+    driverShortName: document.driverShortName,
+    size: document.size,
+    crs: "EPSG:3763",
+    bands: document.bands.map((band) => ({ band: band.band, type: band.type })),
+  } });
+}
+
+export async function publishContentAddressed(
+  root: string,
+  stagingPath: string,
+  sha256: string,
+  byteSize: number,
+): Promise<{ objectKey: string; objectPath: string; deduplicated: boolean }> {
+  if (!/^[a-f0-9]{64}$/u.test(sha256)) throw new DgtStorageError("unsafe_storage", "content digest is invalid");
+  const prefixRoot = join(root, "objects", "sha256");
+  const digestRoot = join(prefixRoot, sha256.slice(0, 2));
+  for (const directory of [prefixRoot, digestRoot]) {
+    await mkdir(directory, { mode: 0o700 }).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "EEXIST") throw error;
+    });
+  }
+  await validateDirectory(prefixRoot);
+  await validateDirectory(digestRoot);
+  const objectPath = join(digestRoot, sha256);
+  let deduplicated = false;
+  // Make the inode immutable to the unprivileged agent before publishing its
+  // content-addressed name. The hard link and staging name share this mode.
+  await chmod(stagingPath, 0o400);
+  try { await link(stagingPath, objectPath); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    deduplicated = true;
+    const existing = await stat(objectPath);
+    if (!existing.isFile() || existing.size !== byteSize || existing.uid !== process.getuid?.()) {
+      throw new DgtStorageError("unsafe_storage", "content-addressed object conflicts with publication");
+    }
+    if (!await verifyFile(objectPath, byteSize, sha256, true)) {
+      throw new DgtStorageError("unsafe_storage", "content-addressed object digest conflicts");
+    }
+  }
+  // The hard-linked object remains immutable; removing the staging name does not remove its bytes.
+  await unlink(stagingPath);
+  await unlink(`${stagingPath.slice(0, -".part".length)}.resume.json`).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  return { objectKey: `sha256/${sha256.slice(0, 2)}/${sha256}`, objectPath, deduplicated };
+}

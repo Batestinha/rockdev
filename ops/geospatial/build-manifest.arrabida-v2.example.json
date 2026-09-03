@@ -82,7 +82,8 @@
       "detailDem": "arrabida-lidar-dem-v2.pmtiles",
       "slope": "arrabida-lidar-slope-v2.pmtiles",
       "contours": "arrabida-lidar-contours-v2.pmtiles",
-      "detectorCog": "arrabida-lidar-analysis-v2.cog.tif"
+      "detectorCog": "arrabida-lidar-analysis-v2.cog.tif",
+      "accessWays": "arrabida-access-ways-v1.geojson"
     },
     "zooms": {
       "imagery": [14, 19],

@@ -1,5 +1,5 @@
 import type {
-  RockdevDetectorCandidateKind,
+  RockdevDetectorMapCandidateKind,
   RockdevDetectorCandidateMapItem,
   RockdevDetectorCandidateStatus,
   RockdevDetectorStatusResponse,
@@ -7,6 +7,8 @@ import type {
   RockdevDetectionProvenanceV1,
   RockdevSiteRecord,
   RockdevSiteState,
+  RockdevPlaceFeedResponse,
+  RockdevPlaceV2,
 } from "@topomare/rockdev-contracts";
 import {
   Alert,
@@ -37,10 +39,12 @@ import {
   MapPinPlus,
   Navigation,
   Play,
+  Pencil,
   RefreshCw,
   Replace,
   Search,
   Square,
+  Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MapAttribution } from "./MapAttribution.js";
@@ -70,9 +74,15 @@ import {
   distanceFromPolylineMetres,
   type TrailRouteResult,
 } from "./trail-navigation.js";
-import type { MountedPortableImagery } from "./offline-pmtiles.js";
+import type {
+  MountedPortableImagery,
+  MountedPortableMapPackV2,
+} from "./offline-pmtiles.js";
 import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
 import { loadDetectorCandidates, loadDetectorStatus } from "./detector-review-api.js";
+import { deletePlace, loadPlaceViewport, renamePlace } from "./place-api.js";
+import { MapLegend } from "./MapLegend.js";
+import { lifecyclePresentation } from "./presentation-registry.js";
 
 const states: RockdevSiteState[] = [
   "POTENTIAL_UNVISITED",
@@ -82,13 +92,10 @@ const states: RockdevSiteState[] = [
   "DEVELOPMENT_ADVANCED",
 ];
 
-const statePresentation: Record<RockdevSiteState, { label: string; color: string }> = {
-  POTENTIAL_UNVISITED: { label: "Potential · unvisited", color: "blue" },
-  SCOUTED: { label: "Scouted potential", color: "purple" },
-  BUSTED: { label: "Busted", color: "default" },
-  DEVELOPMENT_STARTED: { label: "Development begun", color: "orange" },
-  DEVELOPMENT_ADVANCED: { label: "Development advanced", color: "green" },
-};
+const statePresentation: Record<RockdevSiteState, { label: string; color: string }> = Object.fromEntries(
+  Object.entries(lifecyclePresentation).filter(([key]) => key !== "ARCHIVED")
+    .map(([key, value]) => [key, { label: value.label, color: value.color }]),
+) as Record<RockdevSiteState, { label: string; color: string }>;
 
 type WorkspaceView = "MAP" | "HIERARCHY";
 type CanvasMapTool = "BROWSE" | "PLACE_MARKER" | "PACK_SELECT" | "ELEVATION" | "PROFILE" | "NAVIGATING";
@@ -115,6 +122,8 @@ function StateTag({ site }: { site: RockdevSiteRecord }) {
 }
 
 function terrainMeasurementText(measurement: TerrainMeasurement): string {
+  const completeness = measurement.status === "COMPLETE" ? "complete"
+    : measurement.status === "PARTIAL" ? "partial" : "unavailable";
   const source = measurement.sourceId
     ? ` · ${measurement.sourceId}${measurement.nativeResolutionMetres
       ? ` (${measurement.nativeResolutionMetres} m native resolution)` : ""}`
@@ -122,15 +131,15 @@ function terrainMeasurementText(measurement: TerrainMeasurement): string {
   if (measurement.kind === "ELEVATION") {
     const location = `${measurement.coordinate[1].toFixed(6)}, ${measurement.coordinate[0].toFixed(6)}`;
     return measurement.elevationMetres === undefined
-      ? `Terrain elevation is not cached at ${location}${source}.`
-      : `Terrain elevation · ${measurement.elevationMetres.toFixed(1)} m (Cascais height datum) · ${location}${source}`;
+      ? `Terrain elevation unavailable at ${location}${source}.`
+      : `Terrain elevation · ${measurement.elevationMetres.toFixed(1)} m (Cascais height datum) · ${location}${source} · ${completeness}`;
   }
   const measured = measurement.samples.flatMap((sample) =>
     sample.elevationMetres === undefined ? [] : [sample.elevationMetres]);
   const distance = measurement.samples.at(-1)?.distanceMetres ?? 0;
   return measured.length === 0
-    ? `Terrain profile · ${distance.toFixed(0)} m · elevation tiles are not cached along this line${source}.`
-    : `Terrain profile · ${distance.toFixed(0)} m · ${Math.min(...measured).toFixed(1)}–${Math.max(...measured).toFixed(1)} m${source}.`;
+    ? `Terrain profile · ${distance.toFixed(0)} m · analytical elevation unavailable${source}.`
+    : `Terrain profile · ${distance.toFixed(0)} m · ${Math.min(...measured).toFixed(1)}–${Math.max(...measured).toFixed(1)} m${source} · ${completeness}.`;
 }
 
 function coordinateDistanceMetres(left: [number, number], right: [number, number]): number {
@@ -175,6 +184,17 @@ export function RockdevWorkspace({
   const [createForm] = Form.useForm<CreateFields>();
   const [transitionForm] = Form.useForm<TransitionFields>();
   const [viewport, setViewport] = useState<RockdevMapViewport>();
+  const [placeFeed, setPlaceFeed] = useState<RockdevPlaceFeedResponse>();
+  const [placeFeedError, setPlaceFeedError] = useState<string>();
+  const [placeReloadVersion, setPlaceReloadVersion] = useState(0);
+  const [selectedPlaceId, setSelectedPlaceId] = useState<string>();
+  const [renamePlaceRecord, setRenamePlaceRecord] = useState<RockdevPlaceV2>();
+  const [renameMutationId, setRenameMutationId] = useState<string>();
+  const [renameName, setRenameName] = useState("");
+  const [renameError, setRenameError] = useState<string>();
+  const [deletePlaceRecord, setDeletePlaceRecord] = useState<RockdevPlaceV2>();
+  const [deleteMutationId, setDeleteMutationId] = useState<string>();
+  const [placeCorrectionBusy, setPlaceCorrectionBusy] = useState(false);
   const [mapCatalog, setMapCatalog] = useState<RockdevMapCatalog>();
   const [mapCatalogError, setMapCatalogError] = useState<string>();
   const [baseSourceId, setBaseSourceId] = useState<string>();
@@ -193,6 +213,7 @@ export function RockdevWorkspace({
   const [trailFacts, setTrailFacts] = useState<TrailSegmentFacts>();
   const [portablePackBounds, setPortablePackBounds] = useState<MapSelectionBounds>();
   const [mountedPortableImagery, setMountedPortableImagery] = useState<MountedPortableImagery>();
+  const [mountedPortableGeology, setMountedPortableGeology] = useState<MountedPortableMapPackV2["geology"]>();
   const [routingReady, setRoutingReady] = useState(false);
   const routingClient = useRef<TrailRoutingClient | undefined>(undefined);
   const geolocationWatch = useRef<number | undefined>(undefined);
@@ -203,7 +224,7 @@ export function RockdevWorkspace({
   const [detectorStatus, setDetectorStatus] = useState<RockdevDetectorStatusResponse>();
   const [detectorCandidates, setDetectorCandidates] = useState<RockdevDetectorCandidateMapItem[]>([]);
   const [detectorEnabled, setDetectorEnabled] = useState(false);
-  const [detectorKind, setDetectorKind] = useState<RockdevDetectorCandidateKind>();
+  const [detectorKind, setDetectorKind] = useState<RockdevDetectorMapCandidateKind>();
   const [detectorCandidateStatus, setDetectorCandidateStatus] = useState<RockdevDetectorCandidateStatus>();
   const [detectorMinimumScore, setDetectorMinimumScore] = useState(0.35);
   const [selectedDetectorCandidate, setSelectedDetectorCandidate] = useState<RockdevDetectorCandidateMapItem>();
@@ -217,6 +238,38 @@ export function RockdevWorkspace({
 
   navigationRouteRef.current = navigationRoute;
   navigationDestinationRef.current = navigationDestination;
+
+  useEffect(() => {
+    if (!offline.online) {
+      const workspace = offline.snapshot?.workspace;
+      setPlaceFeed(workspace?.schemaVersion === 4 ? {
+        schemaVersion: 2,
+        contract: "topomare.rockdev.places.v2",
+        places: workspace.placeHierarchy.places,
+        truncated: false,
+      } : undefined);
+      setPlaceFeedError(undefined);
+      return;
+    }
+    if (!viewport || viewport.east - viewport.west > 10 ||
+        viewport.north - viewport.south > 10) {
+      setPlaceFeed(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void loadPlaceViewport({ ...viewport, limit: 5_000 }, controller.signal)
+        .then((feed) => { setPlaceFeed(feed); setPlaceFeedError(undefined); })
+        .catch((caught: Error & { status?: number }) => {
+          if (controller.signal.aborted) return;
+          if (caught.status === 503 || caught.status === 404) {
+            setPlaceFeed(undefined);
+            setPlaceFeedError(undefined);
+          } else setPlaceFeedError(caught.message);
+        });
+    }, 180);
+    return () => { window.clearTimeout(timer); controller.abort(); };
+  }, [offline.online, offline.snapshot, placeReloadVersion, viewport]);
 
   useEffect(() => {
     if (!offline.online && offline.snapshot?.workspace.schemaVersion !== 1 && offline.snapshot) {
@@ -256,7 +309,7 @@ export function RockdevWorkspace({
       setOverlaySourceIds((current) => current.includes(trail.sourceId)
         ? current : [...current, trail.sourceId]);
     }
-    if (mapCatalog.schemaVersion !== 2 || !mapCatalog.trailRoutingGraph) {
+    if (mapCatalog.schemaVersion === 1 || !mapCatalog.trailRoutingGraph) {
       setRoutingReady(false);
       routingClient.current?.close();
       routingClient.current = undefined;
@@ -407,11 +460,25 @@ export function RockdevWorkspace({
   ]);
 
   const selectedSite = page?.sites.find((site) => site.id === selectedSiteId);
+  const selectedPlace = placeFeed?.places.find((place) => place.placeId === selectedPlaceId);
+  const selectedMapItemId = selectedPlaceId ?? selectedSiteId;
   const selectSite = useCallback((siteId: string) => {
+    setSelectedPlaceId(undefined);
     setSelectedSiteId(siteId);
     setDetectorDetailsOpen(false);
     setDetailsOpen(true);
   }, []);
+  const selectMapPlace = useCallback((placeId: string) => {
+    const place = placeFeed?.places.find((candidate) => candidate.placeId === placeId);
+    if (!place) {
+      selectSite(placeId);
+      return;
+    }
+    setSelectedSiteId(undefined);
+    setSelectedPlaceId(placeId);
+    setDetectorDetailsOpen(false);
+    setDetailsOpen(true);
+  }, [placeFeed?.places, selectSite]);
   const nearbyDraftSite = draftMarker ? page?.sites
     .map((site) => ({ site, distance: coordinateDistanceMetres(site.location.coordinates, draftMarker) }))
     .filter(({ distance }) => distance <= 250)
@@ -461,7 +528,8 @@ export function RockdevWorkspace({
   );
 
   const updateDraftMarker = useCallback((coordinate: [number, number]) => {
-    if (mapCatalog?.schemaVersion === 2 && !mapAreaCoversPoint(mapCatalog.areas.land, coordinate)) {
+    if (mapCatalog && mapCatalog.schemaVersion !== 1 &&
+        !mapAreaCoversPoint(mapCatalog.areas.land, coordinate)) {
       setError("Markers and navigation destinations must be inside the terrestrial Parque Natural da Arrábida boundary.");
       return;
     }
@@ -475,7 +543,7 @@ export function RockdevWorkspace({
       [bounds.west, bounds.south], [bounds.west, bounds.north],
       [bounds.east, bounds.south], [bounds.east, bounds.north],
     ];
-    if (mapCatalog?.schemaVersion === 2 &&
+    if (mapCatalog && mapCatalog.schemaVersion !== 1 &&
         !corners.every((corner) => mapAreaCoversPoint(mapCatalog.areas.acquisition, corner))) {
       setError("Portable imagery pack rectangles must remain inside the reviewed Arrábida imagery coverage.");
       return;
@@ -736,6 +804,110 @@ export function RockdevWorkspace({
     setCreateOpen(true);
   };
 
+  const openRenamePlace = (place: RockdevPlaceV2) => {
+    setRenamePlaceRecord(place);
+    setRenameMutationId(crypto.randomUUID());
+    setRenameName(place.name);
+    setRenameError(undefined);
+  };
+
+  const assignedMerginPlace = (placeId: string) => {
+    const workspace = offline.snapshot?.workspace;
+    return workspace?.schemaVersion === 4
+      ? workspace.placeAssignments.find((candidate) => candidate.placeId === placeId)
+      : undefined;
+  };
+
+  const canRenamePlace = (place: RockdevPlaceV2) => {
+    if (place.management.renameMode === "NONE") return false;
+    if (place.management.renameMode === "DIRECT") return offline.online;
+    return offline.unlocked && assignedMerginPlace(place.placeId) !== undefined;
+  };
+
+  const submitPlaceRename = async () => {
+    const place = renamePlaceRecord;
+    const mutationId = renameMutationId;
+    const name = renameName.trim();
+    if (!place || !mutationId || !name || name === place.name) return;
+    setPlaceCorrectionBusy(true);
+    setRenameError(undefined);
+    try {
+      let renamed: RockdevPlaceV2;
+      if (place.management.renameMode === "MERGIN_SYNC") {
+        const assignment = assignedMerginPlace(place.placeId);
+        if (!offline.unlocked || !assignment) {
+          throw new Error("Unlock an offline workspace containing this Mergin assignment before renaming");
+        }
+        await offline.queueOperations([{
+          kind: "PLACE_RENAME",
+          operationId: mutationId,
+          target: {
+            referenceKind: "ASSIGNED_PLACE",
+            placeId: place.placeId,
+            sourceFeatureId: assignment.sourceFeatureId,
+            expectedAggregateRevision: place.aggregateRevision,
+            expectedName: place.name,
+          },
+          name,
+          observedAt: new Date().toISOString(),
+        }]);
+        renamed = { ...place, name, aggregateRevision: place.aggregateRevision + 1,
+          updatedAt: new Date().toISOString() };
+        if (offline.online) await offline.sync();
+      } else if (offline.online) {
+        renamed = (await renamePlace(place.placeId, {
+          mutationId,
+          expectedAggregateRevision: place.aggregateRevision,
+          name,
+        })).place;
+      } else {
+        throw new Error("Direct places can be renamed only while online");
+      }
+      setPlaceFeed((current) => current ? {
+        ...current,
+        places: current.places.map((candidate) =>
+          candidate.placeId === renamed.placeId ? renamed : candidate),
+      } : current);
+      setRenamePlaceRecord(undefined);
+      setRenameMutationId(undefined);
+      setRenameName("");
+      if (offline.online && place.management.renameMode === "DIRECT") {
+        setPlaceReloadVersion((current) => current + 1);
+      }
+    } catch (caught) {
+      // Deliberately retain the modal, name, and mutation ID so conflicts can be
+      // reviewed or the exact idempotent request retried.
+      setRenameError(caught instanceof Error ? caught.message : "Could not rename place");
+    } finally { setPlaceCorrectionBusy(false); }
+  };
+
+  const submitPlaceDelete = async () => {
+    const place = deletePlaceRecord;
+    const mutationId = deleteMutationId;
+    if (!place || !mutationId) return;
+    setPlaceCorrectionBusy(true);
+    setError(undefined);
+    try {
+      await deletePlace(place.placeId, {
+        mutationId,
+        expectedAggregateRevision: place.aggregateRevision,
+      });
+      setPlaceFeed((current) => current ? {
+        ...current,
+        places: current.places.filter((candidate) => candidate.placeId !== place.placeId),
+      } : current);
+      setSelectedPlaceId(undefined);
+      setDetailsOpen(false);
+      setDeletePlaceRecord(undefined);
+      setDeleteMutationId(undefined);
+      setPlaceReloadVersion((current) => current + 1);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not delete place");
+      setDeletePlaceRecord(undefined);
+      setDeleteMutationId(undefined);
+    } finally { setPlaceCorrectionBusy(false); }
+  };
+
   return (
     <>
       <Card size="small" className="rockdev-command-bar">
@@ -813,6 +985,10 @@ export function RockdevWorkspace({
       {mapCatalogError && view === "MAP" ? (
         <Alert className="rockdev-alert" type="warning" showIcon message="Map catalog is unavailable" description={mapCatalogError} />
       ) : null}
+      {placeFeedError && view === "MAP" ? (
+        <Alert className="rockdev-alert" type="warning" showIcon
+          message="Place hierarchy feed is unavailable" description={placeFeedError} />
+      ) : null}
       <div className="rockdev-map-workspace">
         <section className="rockdev-results" aria-label="Development locations">
           {loading && !page ? <Skeleton active /> : null}
@@ -822,17 +998,21 @@ export function RockdevWorkspace({
               <div className="rockdev-map-frame">
                 <SiteMap
                   sites={page.sites}
+                  {...(placeFeed ? { hierarchyPlaces: placeFeed.places } : {})}
                   detectorCandidates={detectorCandidates}
                   showDetectorCandidates={detectorEnabled}
                   {...(selectedDetectorCandidate
                     ? { selectedDetectorCandidateId: selectedDetectorCandidate.candidateId }
                     : {})}
-                  {...(selectedSiteId ? { selectedSiteId } : {})}
+                  {...(selectedMapItemId ? { selectedSiteId: selectedMapItemId } : {})}
                   {...(mapCatalog ? { mapCatalog } : {})}
                   {...(baseSourceId ? { baseSourceId } : {})}
                   overlaySourceIds={overlaySourceIds}
                   {...(mountedPortableImagery && mountedPortableImagery.sourceId === baseSourceId
                     ? { imageryArchiveRevision: mountedPortableImagery.sha256 }
+                    : {})}
+                  {...(mountedPortableGeology
+                    ? { geologyArchiveRevision: mountedPortableGeology.sha256 }
                     : {})}
                   terrainEnabled={terrainEnabled}
                   terrainTool={terrainTool}
@@ -843,7 +1023,7 @@ export function RockdevWorkspace({
                   {...(draftMarker ? { draftMarker } : {})}
                   {...(portablePackBounds ? { packBounds: portablePackBounds } : {})}
                   {...(navigationOverlay ? { navigation: navigationOverlay } : {})}
-                  onSelect={selectSite}
+                  onSelect={selectMapPlace}
                   onDetectorCandidateSelect={(candidateId) => {
                     const candidate = detectorCandidates.find((item) => item.candidateId === candidateId);
                     if (!candidate) return;
@@ -869,6 +1049,7 @@ export function RockdevWorkspace({
                 {basemapNotice ? (
                   <div className="map-edge-availability" role="status">{basemapNotice}</div>
                 ) : null}
+                <MapLegend />
               </div>
               {terrainMeasurement ? (
                 <Alert
@@ -883,8 +1064,9 @@ export function RockdevWorkspace({
           {page && view === "HIERARCHY" ? (
             <RockdevHierarchyView
               sites={page.sites}
-              {...(selectedSiteId ? { selectedSiteId } : {})}
-              onSelectSite={selectSite}
+              {...(placeFeed ? { places: placeFeed.places } : {})}
+              {...(selectedMapItemId ? { selectedSiteId: selectedMapItemId } : {})}
+              onSelectSite={selectMapPlace}
             />
           ) : null}
           {page && page.total > 0 ? (
@@ -1015,6 +1197,28 @@ export function RockdevWorkspace({
             </section>
           ) : null}
 
+          {selectedPlace ? (
+            <section className="rockdev-tool-section selected-site-summary" aria-label="Selected place summary">
+              <div className="selected-site-summary-heading">
+                <Typography.Text strong>{selectedPlace.name}</Typography.Text>
+                <Tag>{selectedPlace.kind[0]} · {selectedPlace.lifecycle.toLowerCase().replaceAll("_", " ")}</Tag>
+              </div>
+              <Typography.Text type="secondary">
+                {selectedPlace.kind === "BOULDER"
+                  ? selectedPlace.location
+                    ? `${selectedPlace.location.coordinates[1].toFixed(6)}, ${selectedPlace.location.coordinates[0].toFixed(6)}`
+                    : "Unlocated Boulder"
+                  : `${selectedPlace.labelPoint.coordinates[1].toFixed(6)}, ${selectedPlace.labelPoint.coordinates[0].toFixed(6)}`}
+              </Typography.Text>
+              <Space wrap size="small">
+                <Button size="small" type="primary" onClick={() => setDetailsOpen(true)}>Open details</Button>
+                <Button size="small" icon={<Pencil size={14} />}
+                  disabled={!canRenamePlace(selectedPlace)}
+                  onClick={() => openRenamePlace(selectedPlace)}>Rename</Button>
+              </Space>
+            </section>
+          ) : null}
+
           {selectedDetectorCandidate ? (
             <section className="rockdev-tool-section selected-site-summary" aria-label="Selected LiDAR candidate summary">
               <div className="selected-site-summary-heading">
@@ -1083,7 +1287,15 @@ export function RockdevWorkspace({
                         setTerrainTool("NONE");
                         setCanvasTool("PACK_SELECT");
                       }}
-                      onPortablePackMounted={setMountedPortableImagery}
+                      onPortablePackMounted={(pack) => {
+                        if ("schemaVersion" in pack) {
+                          setMountedPortableImagery(pack.imagery);
+                          setMountedPortableGeology(pack.geology);
+                        } else {
+                          setMountedPortableImagery(pack);
+                          setMountedPortableGeology(undefined);
+                        }
+                      }}
                     />
                   ),
                 },
@@ -1103,12 +1315,12 @@ export function RockdevWorkspace({
                         }}
                       />
                       <Typography.Text strong>Candidate map filters</Typography.Text>
-                      <Select<RockdevDetectorCandidateKind>
+                      <Select<RockdevDetectorMapCandidateKind>
                         allowClear
                         aria-label="Filter detector candidate kind"
                         placeholder="All terrain kinds"
                         value={detectorKind ?? null}
-                        options={(["BOULDER_CLUSTER", "CLIFF_OUTCROP", "TALUS"] as const).map((value) => ({
+                        options={(["BOULDER_CLUSTER", "CLIFF_OUTCROP", "TALUS", "CLIFF_TOE"] as const).map((value) => ({
                           value,
                           label: value.toLowerCase().replaceAll("_", " "),
                         }))}
@@ -1154,11 +1366,53 @@ export function RockdevWorkspace({
 
       <Drawer
         className="rockdev-details-drawer"
-        title={selectedSite?.name ?? "Location details"}
+        title={selectedPlace?.name ?? selectedSite?.name ?? "Location details"}
         width={720}
-        open={detailsOpen && selectedSite !== undefined}
+        open={detailsOpen && (selectedPlace !== undefined || selectedSite !== undefined)}
         onClose={() => setDetailsOpen(false)}
       >
+        {selectedPlace ? (
+          <Space direction="vertical" size="middle" className="site-detail-stack">
+            <Space wrap>
+              <Tag color={lifecyclePresentation[selectedPlace.lifecycle].color}>
+                {lifecyclePresentation[selectedPlace.lifecycle].label}
+              </Tag>
+              <Tag>{selectedPlace.kind}</Tag>
+              <Tag>{selectedPlace.source === "DIRECT" ? "Web entry" :
+                selectedPlace.source === "MERGIN" ? "Mergin synchronized" : "Detector created"}</Tag>
+            </Space>
+            <Typography.Text type="secondary">
+              Aggregate revision {selectedPlace.aggregateRevision} · geometry revision {selectedPlace.geometryRevision}
+            </Typography.Text>
+            {selectedPlace.kind === "BOULDER" && !selectedPlace.location ? (
+              <Alert type="info" showIcon message="This Boulder has not been positioned yet. It can still receive protected photos." />
+            ) : null}
+            <Space wrap>
+              <Button icon={<Pencil size={15} />}
+                disabled={!canRenamePlace(selectedPlace)}
+                onClick={() => openRenamePlace(selectedPlace)}>
+                Rename
+              </Button>
+              <Button danger icon={<Trash2 size={15} />}
+                disabled={!offline.online || selectedPlace.management.deletion.status !== "ALLOWED"}
+                onClick={() => {
+                  setDeletePlaceRecord(selectedPlace);
+                  setDeleteMutationId(crypto.randomUUID());
+                }}>
+                Delete mistaken place
+              </Button>
+            </Space>
+            {selectedPlace.management.deletion.status === "BLOCKED" ? (
+              <Alert type="warning" showIcon message="Deletion is blocked"
+                description={selectedPlace.management.deletion.blockers
+                  .map((blocker) => blocker.toLowerCase().replaceAll("_", " ")).join(" · ")} />
+            ) : null}
+            <Typography.Text type="secondary">
+              Deletion is permanent and available only for empty direct places. Mergin-owned,
+              assigned, promoted, and media-bearing records remain immutable evidence.
+            </Typography.Text>
+          </Space>
+        ) : null}
         {selectedSite ? (
           <Space direction="vertical" size="middle" className="site-detail-stack">
             <Space wrap><StateTag site={selectedSite} /><Tag>{selectedSite.source === "DIRECT" ? "Web entry" : "Mergin intake"}</Tag></Space>
@@ -1230,6 +1484,54 @@ export function RockdevWorkspace({
           />
         ) : null}
       </Drawer>
+
+      <Modal
+        title={renamePlaceRecord ? `Rename ${renamePlaceRecord.kind.toLowerCase()}` : "Rename place"}
+        open={renamePlaceRecord !== undefined}
+        okText="Save name"
+        confirmLoading={placeCorrectionBusy}
+        okButtonProps={{ disabled: !renameName.trim() || renameName.trim() === renamePlaceRecord?.name }}
+        onOk={() => void submitPlaceRename()}
+        onCancel={() => {
+          setRenamePlaceRecord(undefined);
+          setRenameMutationId(undefined);
+          setRenameName("");
+          setRenameError(undefined);
+        }}
+        destroyOnHidden
+      >
+        <Space direction="vertical" className="site-detail-stack">
+          <Typography.Text type="secondary">
+            {renamePlaceRecord?.kind === "BOULDER"
+              ? "Use the name climbers use for this individual Boulder."
+              : "Use a geographic container name; do not use an individual Boulder name."}
+          </Typography.Text>
+          {renamePlaceRecord?.management.renameMode === "MERGIN_SYNC" ? (
+            <Alert type="info" showIcon message="This name is synchronized through Mergin"
+              description="The assigned sync-v2 change is queued locally and published through the protected Mergin workflow when a connection is available." />
+          ) : null}
+          <Input autoFocus maxLength={240} value={renameName}
+            {...(renameError ? { status: "error" as const } : {})}
+            onChange={(event) => { setRenameName(event.target.value); setRenameError(undefined); }}
+            onPressEnter={() => void submitPlaceRename()} />
+          {renameError ? <Alert type="error" showIcon message="Rename was not applied"
+            description={renameError} /> : null}
+        </Space>
+      </Modal>
+
+      <Modal
+        title="Delete mistaken place?"
+        open={deletePlaceRecord !== undefined}
+        okText="Delete permanently"
+        okButtonProps={{ danger: true }}
+        confirmLoading={placeCorrectionBusy}
+        onOk={() => void submitPlaceDelete()}
+        onCancel={() => { setDeletePlaceRecord(undefined); setDeleteMutationId(undefined); }}
+        destroyOnHidden
+      >
+        <Alert type="warning" showIcon message="Confirm permanent deletion"
+          description={`This marks ${deletePlaceRecord?.name ?? "the place"} as a permanent user-confirmed mistake. Audit, action, snapshot, and outbox evidence is retained.`} />
+      </Modal>
 
       <Modal
         title={transitionSiteRecord ? `Change state · ${transitionSiteRecord.name}` : "Change location state"}

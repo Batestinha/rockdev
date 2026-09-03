@@ -1105,6 +1105,12 @@ export class RockdevDetectorService {
         SELECT EXISTS (
           SELECT 1 FROM rockdev.detector_model_status_events
           WHERE model_version = $1 AND state = 'STALE'
+          UNION ALL
+          SELECT 1
+          FROM rockdev.detector_training_receipts_v2 AS receipt
+          JOIN rockdev.detector_training_staleness_events_v2 AS event
+            ON event.snapshot_id = receipt.snapshot_id
+          WHERE receipt.model_version = $1
         ) AS stale
       `,
       [version],
@@ -1112,7 +1118,7 @@ export class RockdevDetectorService {
     if (stale.rows[0]?.stale) {
       throw new RockdevDetectorError(
         "model_stale",
-        "model was made stale by a retained field-label correction",
+        "model was made stale by retained label, place, Area, or source evidence",
       );
     }
   }

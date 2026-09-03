@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   CatalogProposalStateSchema,
+  CatalogProposalEnvelopeV1Schema,
   CatalogVisibilitySchema,
   GeoJsonPointSchema,
   RockdevCatalogProposalRequestSchema,
@@ -11,6 +12,11 @@ import {
   RockdevPromotionSnapshotResponseSchema,
   RockdevPromotionSnapshotStatusResponseSchema,
   RockdevPromotionSiteStatusResponseSchema,
+  RockdevPlacePromotionV2RequestSchema,
+  RockdevPlacePromotionSnapshotV2Schema,
+  RockdevPlacePromotionSubmitRequestSchema,
+  RockdevPlacePromotionSubmissionResponseSchema,
+  RockdevPromotionPlaceSchema,
   UuidSchema,
   canonicalJson,
   type CatalogProposalEnvelopeV1,
@@ -22,6 +28,11 @@ import {
   type RockdevPromotionSnapshotResponse,
   type RockdevPromotionSnapshotStatusResponse,
   type RockdevPromotionSiteStatusResponse,
+  type RockdevPlacePromotionSnapshotV2,
+  type RockdevPlacePromotionV2Request,
+  type RockdevPlacePromotionSubmitRequest,
+  type RockdevPlacePromotionSubmissionResponse,
+  type RockdevPromotionPlace,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { AccessService } from "../access-service.js";
@@ -39,6 +50,7 @@ type PromotionState = "READY_FOR_REVIEW" | "SUBMITTED" | "CHANGES_REQUESTED" | "
 export type RockdevPromotionErrorCode =
   | "permission_denied"
   | "site_not_found"
+  | "place_not_found"
   | "snapshot_not_found"
   | "snapshot_not_ready"
   | "snapshot_integrity_failed"
@@ -182,6 +194,46 @@ interface SubmissionRow {
   proposal_id: string;
   submitted_at: Date;
   state: string;
+}
+
+interface PromotionV2ContainerRow {
+  id: string;
+  kind: "REGION" | "AREA" | "SECTOR";
+  parent_id: string | null;
+  depth: number;
+  name: string;
+  lifecycle: RockdevPromotionPlace["lifecycle"];
+  label_point: unknown;
+  footprint: unknown;
+  footprint_mode: "AUTOMATIC" | "CURATED" | "PROVISIONAL";
+  aggregate_revision: string;
+  geometry_revision: string;
+  source_kind: "DIRECT" | "MERGIN";
+  updated_at: Date;
+  tombstoned_at: Date | null;
+}
+
+interface PromotionV2BoulderRow {
+  id: string;
+  parent_place_id: string;
+  depth: number;
+  name: string;
+  lifecycle: RockdevPromotionPlace["lifecycle"];
+  location: unknown | null;
+  position_source: "MANUAL" | "GPS" | "MERGIN" | "DETECTOR" | null;
+  aggregate_revision: string;
+  geometry_revision: string;
+  creation_origin: "DIRECT" | "MERGIN" | "DETECTOR";
+  updated_at: Date;
+  archived_at: Date | null;
+  tombstoned_at: Date | null;
+}
+
+interface PromotionV2Graph {
+  selectedKind: "CONTAINER" | "BOULDER";
+  selectedAggregateRevision: number;
+  ancestors: Array<{ place: RockdevPromotionPlace; updatedAt: Date }>;
+  subtree: Array<{ place: RockdevPromotionPlace; updatedAt: Date }>;
 }
 
 function safeInteger(value: string | number, label: string): number {
@@ -549,6 +601,317 @@ export class RockdevPromotionService {
     private readonly access: AccessService,
     private readonly catalogProposals: RockdevCatalogProposalSubmitter,
   ) {}
+
+  async createPlaceSnapshot(
+    actorUserIdInput: string,
+    requestInput: RockdevPlacePromotionV2Request,
+  ): Promise<RockdevPlacePromotionSnapshotV2> {
+    const actorUserId = UuidSchema.parse(actorUserIdInput);
+    const request = RockdevPlacePromotionV2RequestSchema.parse(requestInput);
+    await this.requireCurate(actorUserId);
+    const requestSha256 = digest(request);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+      const replay = await client.query<{
+        request_sha256: string;
+        canonical_payload: unknown;
+        snapshot_sha256: string;
+      }>(`
+        SELECT request_sha256, canonical_payload, snapshot_sha256
+        FROM rockdev.place_promotion_snapshots_v2
+        WHERE actor_user_id = $1 AND mutation_id = $2
+      `, [actorUserId, request.mutationId]);
+      if (replay.rows[0]) {
+        if (replay.rows[0].request_sha256 !== requestSha256 ||
+            digest(replay.rows[0].canonical_payload) !== replay.rows[0].snapshot_sha256) {
+          throw new RockdevPromotionError(
+            "idempotency_conflict",
+            "place promotion mutation ID already binds different work",
+          );
+        }
+        const response = RockdevPlacePromotionSnapshotV2Schema.parse({
+          ...(replay.rows[0].canonical_payload as object),
+          snapshotSha256: replay.rows[0].snapshot_sha256,
+        });
+        await client.query("COMMIT");
+        return response;
+      }
+
+      const graph = await this.loadPlacePromotionGraph(client, request.selectedPlaceId, true);
+      if (graph.selectedAggregateRevision !== request.expectedAggregateRevision) {
+        throw new RockdevPromotionError(
+          "aggregate_revision_conflict",
+          "selected place changed after promotion review",
+        );
+      }
+      const ordered = [...graph.ancestors, ...graph.subtree];
+      if (ordered.length > 80) {
+        throw new RockdevPromotionError(
+          "snapshot_not_ready",
+          "selected place subtree exceeds the Catalog proposal limit of 80 places",
+        );
+      }
+      const included = new Set(ordered.map((entry) => entry.place.placeId));
+      const changes: CatalogProposalEnvelopeV1["changes"] = ordered.map(({ place }) => ({
+        entityKind: "PLACE" as const,
+        localRef: `place:${place.placeId}`,
+        placeKind: place.kind,
+        ...(place.parentPlaceId && included.has(place.parentPlaceId)
+          ? { parent: { kind: "SOURCE" as const, localRef: `place:${place.parentPlaceId}` } }
+          : {}),
+        name: place.name,
+        aliases: [],
+        ...(place.kind === "BOULDER" && place.location ? { location: place.location } : {}),
+        visibility: request.visibility,
+      }));
+      const snapshotId = randomUUID();
+      const envelope = CatalogProposalEnvelopeV1Schema.parse({
+        schemaVersion: 1,
+        sourceSystem: "ROCKDEV",
+        sourceRecordId: `place:${request.selectedPlaceId}`,
+        sourceVersion: `aggregate:${request.expectedAggregateRevision}:snapshot:${snapshotId}`,
+        idempotencyKey: `rockdev-place-promotion:${snapshotId}`,
+        submittedByUserId: actorUserId,
+        changes,
+        provenance: ordered.map(({ place, updatedAt }) => ({
+          kind: "FIELD_OBSERVATION" as const,
+          reference: `rockdev:place:${place.placeId}:geometry:${place.geometryRevision}`,
+          observedAt: updatedAt.toISOString(),
+        })),
+      });
+      const sealedAt = new Date().toISOString();
+      const canonicalPayload = {
+        schemaVersion: 2 as const,
+        contract: "topomare.rockdev.place-promotion.v2" as const,
+        snapshotId,
+        selectedPlaceId: request.selectedPlaceId,
+        visibility: request.visibility,
+        ancestorChain: graph.ancestors.map((entry) => entry.place),
+        subtree: graph.subtree.map((entry) => entry.place),
+        envelope,
+        sealedAt,
+      };
+      const snapshotSha256 = digest(canonicalPayload);
+      const response = RockdevPlacePromotionSnapshotV2Schema.parse({
+        ...canonicalPayload,
+        snapshotSha256,
+      });
+      await client.query(`
+        INSERT INTO rockdev.place_promotion_snapshots_v2 (
+          id, mutation_id, selected_container_place_id, selected_boulder_id,
+          actor_user_id, request_sha256, selected_aggregate_revision,
+          canonical_payload, snapshot_sha256, sealed_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10)
+      `, [snapshotId, request.mutationId,
+        graph.selectedKind === "CONTAINER" ? request.selectedPlaceId : null,
+        graph.selectedKind === "BOULDER" ? request.selectedPlaceId : null,
+        actorUserId, requestSha256, request.expectedAggregateRevision,
+        canonicalJson(canonicalPayload), snapshotSha256, sealedAt]);
+      for (const [ordinal, entry] of ordered.entries()) {
+        const memberKind = entry.place.placeId === request.selectedPlaceId
+          ? "SELECTED"
+          : ordinal < graph.ancestors.length ? "ANCESTOR" : "DESCENDANT";
+        await client.query(`
+          INSERT INTO rockdev.place_promotion_snapshot_members_v2 (
+            snapshot_id, ordinal, member_kind, container_place_id, boulder_id,
+            aggregate_revision, geometry_revision, member_sha256
+          ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+        `, [snapshotId, ordinal, memberKind,
+          entry.place.kind === "BOULDER" ? null : entry.place.placeId,
+          entry.place.kind === "BOULDER" ? entry.place.placeId : null,
+          entry.place.aggregateRevision, entry.place.geometryRevision,
+          digest(entry.place)]);
+      }
+      await this.audit(client, actorUserId, "rockdev.place_promotion.snapshot.created", snapshotId, {
+        selectedPlaceId: request.selectedPlaceId,
+        snapshotSha256,
+        memberCount: ordered.length,
+      });
+      await this.enqueue(client, "rockdev.place_promotion.snapshot.created", snapshotId, {
+        snapshotId,
+        selectedPlaceId: request.selectedPlaceId,
+        snapshotSha256,
+      });
+      await client.query("COMMIT");
+      return response;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async readPlaceSnapshot(
+    actorUserIdInput: string,
+    snapshotIdInput: string,
+  ): Promise<RockdevPlacePromotionSnapshotV2> {
+    const actorUserId = UuidSchema.parse(actorUserIdInput);
+    const snapshotId = UuidSchema.parse(snapshotIdInput);
+    await this.requireCurate(actorUserId);
+    const result = await this.pool.query<{
+      canonical_payload: unknown;
+      snapshot_sha256: string;
+    }>(`
+      SELECT canonical_payload, snapshot_sha256
+      FROM rockdev.place_promotion_snapshots_v2
+      WHERE id = $1
+    `, [snapshotId]);
+    const row = result.rows[0];
+    if (!row || digest(row.canonical_payload) !== row.snapshot_sha256) {
+      throw new RockdevPromotionError("snapshot_not_found", "place promotion snapshot was not found");
+    }
+    return RockdevPlacePromotionSnapshotV2Schema.parse({
+      ...(row.canonical_payload as object),
+      snapshotSha256: row.snapshot_sha256,
+    });
+  }
+
+  async submitPlaceSnapshot(
+    actorUserIdInput: string,
+    snapshotIdInput: string,
+    requestInput: RockdevPlacePromotionSubmitRequest,
+    credential: RockdbRequestCredential = {},
+  ): Promise<RockdevPlacePromotionSubmissionResponse> {
+    const actorUserId = UuidSchema.parse(actorUserIdInput);
+    const snapshotId = UuidSchema.parse(snapshotIdInput);
+    const request = RockdevPlacePromotionSubmitRequestSchema.parse(requestInput);
+    await this.requireCurate(actorUserId);
+    const requestSha256 = digest({ snapshotId, request });
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+      const result = await client.query<{
+        actor_user_id: string;
+        selected_aggregate_revision: string;
+        canonical_payload: unknown;
+        snapshot_sha256: string;
+      }>(`
+        SELECT actor_user_id, selected_aggregate_revision,
+               canonical_payload, snapshot_sha256
+        FROM rockdev.place_promotion_snapshots_v2
+        WHERE id = $1 FOR UPDATE
+      `, [snapshotId]);
+      const row = result.rows[0];
+      if (!row || digest(row.canonical_payload) !== row.snapshot_sha256) {
+        throw new RockdevPromotionError("snapshot_not_found", "place promotion snapshot was not found");
+      }
+      if (row.actor_user_id !== actorUserId) {
+        throw new RockdevPromotionError(
+          "snapshot_reviewer_mismatch",
+          "only the curator who sealed this place snapshot may submit it",
+        );
+      }
+      if (row.snapshot_sha256 !== request.expectedSnapshotSha256 ||
+          Number(row.selected_aggregate_revision) !== request.expectedAggregateRevision) {
+        throw new RockdevPromotionError(
+          "snapshot_review_mismatch",
+          "submission must echo the exact reviewed place snapshot",
+        );
+      }
+      const snapshot = RockdevPlacePromotionSnapshotV2Schema.parse({
+        ...(row.canonical_payload as object),
+        snapshotSha256: row.snapshot_sha256,
+      });
+      const stale = await client.query<{ stale: boolean }>(`
+        SELECT EXISTS (
+          SELECT 1
+          FROM rockdev.place_promotion_snapshot_members_v2 member
+          LEFT JOIN rockdev.development_place_containers container
+            ON container.id = member.container_place_id
+          LEFT JOIN rockdev.boulders boulder ON boulder.id = member.boulder_id
+          WHERE member.snapshot_id = $1
+            AND (
+              coalesce(container.aggregate_revision, boulder.aggregate_revision) IS DISTINCT FROM member.aggregate_revision
+              OR coalesce(container.geometry_revision, boulder.geometry_revision) IS DISTINCT FROM member.geometry_revision
+              OR container.tombstoned_at IS NOT NULL
+              OR boulder.tombstoned_at IS NOT NULL
+              OR boulder.archived_at IS NOT NULL
+            )
+        ) AS stale
+      `, [snapshotId]);
+      if (stale.rows[0]?.stale !== false) {
+        throw new RockdevPromotionError(
+          "aggregate_revision_conflict",
+          "a place in the sealed subtree changed before Catalog submission",
+        );
+      }
+      const existing = await client.query<{ proposal_id: string; submitted_at: Date }>(`
+        SELECT proposal_id, submitted_at
+        FROM rockdev.place_catalog_submissions_v2
+        WHERE snapshot_id = $1
+      `, [snapshotId]);
+      if (existing.rows[0]) {
+        await client.query("COMMIT");
+        return RockdevPlacePromotionSubmissionResponseSchema.parse({
+          snapshotId,
+          snapshotSha256: row.snapshot_sha256,
+          catalogProposalId: existing.rows[0].proposal_id,
+          catalogState: "SUBMITTED",
+          submittedAt: existing.rows[0].submitted_at.toISOString(),
+          replayed: true,
+        });
+      }
+      let stored;
+      try {
+        stored = await this.catalogProposals.submitSealedPlaceSnapshot(
+          client,
+          snapshotId,
+          digest(snapshot.envelope),
+          credential,
+        );
+      } catch (error) {
+        if (error instanceof RockdevCatalogProposalConflictError) {
+          throw new RockdevPromotionError("idempotency_conflict", "Catalog proposal identity conflicts");
+        }
+        if (error instanceof RockdevCatalogProposalUnavailableError) {
+          throw new RockdevPromotionError("rockdb_unavailable", "RockDB proposal submission is unavailable");
+        }
+        throw error;
+      }
+      if (CatalogProposalStateSchema.parse(stored.state) !== "SUBMITTED") {
+        throw new RockdevPromotionError(
+          "idempotency_conflict",
+          "Catalog proposal already advanced without a place submission receipt",
+        );
+      }
+      const submittedAt = new Date();
+      const responseBinding = {
+        snapshotId,
+        proposalId: stored.id,
+        catalogState: stored.state,
+        submittedAt: submittedAt.toISOString(),
+      };
+      await client.query(`
+        INSERT INTO rockdev.place_catalog_submissions_v2 (
+          id, snapshot_id, request_id, proposal_id, request_sha256,
+          response_sha256, rockdb_endpoint_version, submitted_by, submitted_at
+        ) VALUES ($1,$2,$3,$4,$5,$6,'v1',$7,$8)
+      `, [randomUUID(), snapshotId, request.mutationId, stored.id, requestSha256,
+        digest(responseBinding), actorUserId, submittedAt]);
+      await this.audit(client, actorUserId, "rockdev.place_promotion.catalog.submitted", snapshotId, {
+        snapshotId,
+        snapshotSha256: row.snapshot_sha256,
+        catalogProposalId: stored.id,
+      });
+      await this.enqueue(client, "rockdev.place_promotion.catalog.submitted", snapshotId, responseBinding);
+      await client.query("COMMIT");
+      return RockdevPlacePromotionSubmissionResponseSchema.parse({
+        snapshotId,
+        snapshotSha256: row.snapshot_sha256,
+        catalogProposalId: stored.id,
+        catalogState: "SUBMITTED",
+        submittedAt: submittedAt.toISOString(),
+        replayed: false,
+      });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
 
   async readiness(
     actorUserIdInput: string,
@@ -941,6 +1304,184 @@ export class RockdevPromotionService {
     });
   }
 
+  private async loadPlacePromotionGraph(
+    client: PoolClient,
+    selectedPlaceId: string,
+    lockSelected: boolean,
+  ): Promise<PromotionV2Graph> {
+    const containerResult = await client.query<PromotionV2ContainerRow>(`
+      SELECT place.id, place.kind::text, place.parent_id, place.depth, place.name,
+             place.lifecycle::text, ST_AsGeoJSON(place.label_point)::jsonb AS label_point,
+             ST_AsGeoJSON(place.footprint)::jsonb AS footprint,
+             place.footprint_mode::text, place.aggregate_revision,
+             place.geometry_revision, place.source_kind, place.updated_at,
+             place.tombstoned_at
+      FROM rockdev.development_place_containers place
+      WHERE place.id = $1
+      ${lockSelected ? "FOR UPDATE" : ""}
+    `, [selectedPlaceId]);
+    const selectedContainer = containerResult.rows[0];
+    let selectedBoulder: PromotionV2BoulderRow | undefined;
+    if (!selectedContainer) {
+      selectedBoulder = (await client.query<PromotionV2BoulderRow>(`
+        SELECT boulder.id, boulder.parent_place_id, parent.depth + 1 AS depth,
+               boulder.name, parent.lifecycle::text AS lifecycle,
+               CASE WHEN boulder.location IS NULL THEN NULL
+                 ELSE ST_AsGeoJSON(boulder.location)::jsonb END AS location,
+               boulder.position_source, boulder.aggregate_revision,
+               boulder.geometry_revision, boulder.creation_origin,
+               boulder.updated_at, boulder.archived_at, boulder.tombstoned_at
+        FROM rockdev.boulders boulder
+        JOIN rockdev.development_place_containers parent ON parent.id = boulder.parent_place_id
+        WHERE boulder.id = $1 AND boulder.place_epoch = 2
+        ${lockSelected ? "FOR UPDATE OF boulder" : ""}
+      `, [selectedPlaceId])).rows[0];
+    }
+    if ((!selectedContainer || selectedContainer.tombstoned_at) &&
+        (!selectedBoulder || selectedBoulder.tombstoned_at || selectedBoulder.archived_at)) {
+      throw new RockdevPromotionError("place_not_found", "active v2 place was not found");
+    }
+
+    const ancestorStartId = selectedContainer?.parent_id ?? selectedBoulder!.parent_place_id;
+    const ancestors = ancestorStartId ? await client.query<PromotionV2ContainerRow>(`
+      WITH RECURSIVE chain AS (
+        SELECT place.id
+        FROM rockdev.development_place_containers place
+        WHERE place.id = $1
+        UNION ALL
+        SELECT parent.id
+        FROM rockdev.development_place_containers child
+        JOIN chain ON chain.id = child.id
+        JOIN rockdev.development_place_containers parent ON parent.id = child.parent_id
+      )
+      SELECT place.id, place.kind::text, place.parent_id, place.depth, place.name,
+             place.lifecycle::text, ST_AsGeoJSON(place.label_point)::jsonb AS label_point,
+             ST_AsGeoJSON(place.footprint)::jsonb AS footprint,
+             place.footprint_mode::text, place.aggregate_revision,
+             place.geometry_revision, place.source_kind, place.updated_at,
+             place.tombstoned_at
+      FROM rockdev.development_place_containers place
+      JOIN chain ON chain.id = place.id
+      ORDER BY place.depth, place.id
+    `, [ancestorStartId]) : { rows: [] as PromotionV2ContainerRow[] };
+
+    let subtreeContainers: PromotionV2ContainerRow[] = [];
+    let subtreeBoulders: PromotionV2BoulderRow[] = [];
+    if (selectedContainer) {
+      subtreeContainers = (await client.query<PromotionV2ContainerRow>(`
+        WITH RECURSIVE subtree AS (
+          SELECT place.id
+          FROM rockdev.development_place_containers place
+          WHERE place.id = $1 AND place.tombstoned_at IS NULL
+          UNION ALL
+          SELECT child.id
+          FROM rockdev.development_place_containers child
+          JOIN subtree parent ON child.parent_id = parent.id
+          WHERE child.tombstoned_at IS NULL
+        )
+        SELECT place.id, place.kind::text, place.parent_id, place.depth, place.name,
+               place.lifecycle::text, ST_AsGeoJSON(place.label_point)::jsonb AS label_point,
+               ST_AsGeoJSON(place.footprint)::jsonb AS footprint,
+               place.footprint_mode::text, place.aggregate_revision,
+               place.geometry_revision, place.source_kind, place.updated_at,
+               place.tombstoned_at
+        FROM rockdev.development_place_containers place
+        JOIN subtree ON subtree.id = place.id
+        ORDER BY place.depth, place.name, place.id
+      `, [selectedPlaceId])).rows;
+      subtreeBoulders = (await client.query<PromotionV2BoulderRow>(`
+        WITH RECURSIVE subtree AS (
+          SELECT place.id
+          FROM rockdev.development_place_containers place
+          WHERE place.id = $1 AND place.tombstoned_at IS NULL
+          UNION ALL
+          SELECT child.id
+          FROM rockdev.development_place_containers child
+          JOIN subtree parent ON child.parent_id = parent.id
+          WHERE child.tombstoned_at IS NULL
+        )
+        SELECT boulder.id, boulder.parent_place_id, parent.depth + 1 AS depth,
+               boulder.name, parent.lifecycle::text AS lifecycle,
+               CASE WHEN boulder.location IS NULL THEN NULL
+                 ELSE ST_AsGeoJSON(boulder.location)::jsonb END AS location,
+               boulder.position_source, boulder.aggregate_revision,
+               boulder.geometry_revision, boulder.creation_origin,
+               boulder.updated_at, boulder.archived_at, boulder.tombstoned_at
+        FROM rockdev.boulders boulder
+        JOIN subtree ON subtree.id = boulder.parent_place_id
+        JOIN rockdev.development_place_containers parent ON parent.id = boulder.parent_place_id
+        WHERE boulder.place_epoch = 2
+          AND boulder.archived_at IS NULL AND boulder.tombstoned_at IS NULL
+        ORDER BY parent.depth, boulder.name, boulder.id
+      `, [selectedPlaceId])).rows;
+    } else {
+      subtreeBoulders = [selectedBoulder!];
+    }
+    const allContainers = [...ancestors.rows, ...subtreeContainers];
+    if (allContainers.some((place) => place.tombstoned_at ||
+        !["DEVELOPMENT_STARTED", "DEVELOPMENT_ADVANCED"].includes(place.lifecycle))) {
+      throw new RockdevPromotionError(
+        "snapshot_not_ready",
+        "every active container in the ancestor chain and selected subtree must be development-ready",
+      );
+    }
+    const ancestorEntries = ancestors.rows.map((row) => ({
+      place: this.promotionContainer(row),
+      updatedAt: row.updated_at,
+    }));
+    const subtreeEntries = [
+      ...subtreeContainers.map((row) => ({
+        place: this.promotionContainer(row),
+        updatedAt: row.updated_at,
+      })),
+      ...subtreeBoulders.map((row) => ({
+        place: this.promotionBoulder(row),
+        updatedAt: row.updated_at,
+      })),
+    ];
+    return {
+      selectedKind: selectedContainer ? "CONTAINER" : "BOULDER",
+      selectedAggregateRevision: Number(
+        selectedContainer?.aggregate_revision ?? selectedBoulder!.aggregate_revision,
+      ),
+      ancestors: ancestorEntries,
+      subtree: subtreeEntries,
+    };
+  }
+
+  private promotionContainer(row: PromotionV2ContainerRow): RockdevPromotionPlace {
+    return RockdevPromotionPlaceSchema.parse({
+      placeId: row.id,
+      kind: row.kind,
+      name: row.name,
+      parentPlaceId: row.parent_id,
+      depth: Number(row.depth),
+      lifecycle: row.lifecycle,
+      source: row.source_kind,
+      aggregateRevision: safeInteger(row.aggregate_revision, "place aggregate revision"),
+      geometryRevision: safeInteger(row.geometry_revision, "place geometry revision"),
+      labelPoint: GeoJsonPointSchema.parse(row.label_point),
+      footprint: row.footprint,
+      footprintMode: row.footprint_mode,
+    });
+  }
+
+  private promotionBoulder(row: PromotionV2BoulderRow): RockdevPromotionPlace {
+    return RockdevPromotionPlaceSchema.parse({
+      placeId: row.id,
+      kind: "BOULDER",
+      name: row.name,
+      parentPlaceId: row.parent_place_id,
+      depth: Number(row.depth),
+      lifecycle: row.lifecycle,
+      source: row.creation_origin,
+      aggregateRevision: safeInteger(row.aggregate_revision, "Boulder aggregate revision"),
+      geometryRevision: safeInteger(row.geometry_revision, "Boulder geometry revision"),
+      location: row.location === null ? null : GeoJsonPointSchema.parse(row.location),
+      positionSource: row.position_source,
+    });
+  }
+
   private async loadAggregate(
     client: PoolClient,
     siteId: string,
@@ -1206,7 +1747,11 @@ export class RockdevPromotionService {
 
   private async enqueue(
     client: PoolClient,
-    topic: "rockdev.promotion.snapshot.created" | "rockdev.promotion.catalog.submitted",
+    topic:
+      | "rockdev.promotion.snapshot.created"
+      | "rockdev.promotion.catalog.submitted"
+      | "rockdev.place_promotion.snapshot.created"
+      | "rockdev.place_promotion.catalog.submitted",
     snapshotId: string,
     payload: object,
   ): Promise<void> {

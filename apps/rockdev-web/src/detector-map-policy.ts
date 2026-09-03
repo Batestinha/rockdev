@@ -1,13 +1,8 @@
 import type { RockdevDetectorCandidateMapItem } from "@topomare/rockdev-contracts";
+import { candidateStatusPresentation } from "./presentation-registry.js";
 
-const detectorStatusColors: Record<RockdevDetectorCandidateMapItem["status"], string> = {
-  UNREVIEWED: "#faad14",
-  CONFIRMED: "#389e0d",
-  NEGATIVE: "#737373",
-  MODEL_PREDICTED: "#1677ff",
-  CLIFF_CONTEXT: "#cf1322",
-  TALUS_CONTEXT: "#d46b08",
-};
+const detectorStatusColors = Object.fromEntries(Object.entries(candidateStatusPresentation)
+  .map(([key, value]) => [key, value.color])) as Record<RockdevDetectorCandidateMapItem["status"], string>;
 
 export function detectorCandidatesGeoJson(
   candidates: RockdevDetectorCandidateMapItem[],
