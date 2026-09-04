@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseKeycloakLoginForm, splitBbox } from "./provider.js";
+import { parseCollectionList, parseKeycloakLoginForm, splitBbox } from "./provider.js";
 import { isPublicAddress, validateUrl } from "./safe-network.js";
 import {
   prepareStorage,
@@ -49,6 +49,15 @@ describe("DGT provider boundary", () => {
       hidden: { session_code: "abc" },
     });
     expect(parseKeycloakLoginForm("<form id='other'></form>")).toBeUndefined();
+  });
+
+  it("accepts the provider's direct and envelope collection-list responses", () => {
+    const collections = [{ id: "MDT-50cm" }, { id: "ORTOS-2025" }];
+    expect(parseCollectionList({ collections })).toEqual(collections);
+    expect(parseCollectionList({ status: 200, data: { collections, models: [] } }))
+      .toEqual(collections);
+    expect(() => parseCollectionList({ status: 200, data: { collections: new Array(1_001) } }))
+      .toThrow();
   });
 
   it("splits large query envelopes while retaining exact outer edges", () => {

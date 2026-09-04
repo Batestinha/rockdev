@@ -44,8 +44,10 @@ const HTML_HEADERS = Object.freeze({
   "accept-language": "pt-PT,pt;q=0.9,en;q=0.8",
 });
 
-const CollectionListSchema = z.object({
-  collections: z.array(z.unknown()).max(1_000),
+const CollectionsSchema = z.array(z.unknown()).max(1_000);
+const DirectCollectionListSchema = z.object({ collections: CollectionsSchema }).passthrough();
+const WrappedCollectionListSchema = z.object({
+  data: z.object({ collections: CollectionsSchema }).passthrough(),
 }).passthrough();
 const CollectionShapeSchema = z.object({
   id: z.string().regex(ITEM_ID),
@@ -157,6 +159,12 @@ function bodyText(bytes: Buffer): string {
 function providerJson(bytes: Buffer): unknown {
   try { return JSON.parse(bodyText(bytes)); }
   catch { throw new DgtProviderError("provider_drift", "provider returned invalid JSON"); }
+}
+
+export function parseCollectionList(value: unknown): unknown[] {
+  const direct = DirectCollectionListSchema.safeParse(value);
+  if (direct.success) return direct.data.collections;
+  return WrappedCollectionListSchema.parse(value).data.collections;
 }
 
 function polygonFromExtent(value: unknown): RockdevDgtAcquisitionPolygon | undefined {
@@ -344,9 +352,9 @@ export class DgtProviderSession {
   async catalogSnapshot(): Promise<RockdevDgtAgentSnapshotSubmission> {
     this.#assertAuthenticated();
     const response = await this.#json(DGT_COLLECTIONS_URL, "GET");
-    const document = CollectionListSchema.parse(response);
+    const collections = parseCollectionList(response);
     const observedAt = new Date().toISOString();
-    const normalized = document.collections.map((raw) => {
+    const normalized = collections.map((raw) => {
       const collection = CollectionShapeSchema.parse(raw);
       const extent = polygonFromExtent(collection.extent);
       const value = {

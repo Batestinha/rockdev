@@ -1027,16 +1027,16 @@ export class RockdevDgtAcquisitionService {
         let expectedStatus: "DOWNLOADABLE" | "REVIEW_REQUIRED" | "POLICY_DRIFT" | "OUTSIDE_MAINLAND" =
           sameCollection.length === 0 ? "REVIEW_REQUIRED" : exact ? "DOWNLOADABLE" : "POLICY_DRIFT";
         if (exact) {
-          const mainland = collection.extent ? await client.query<{ covered: boolean }>(`
+          const mainland = collection.extent ? await client.query<{ intersects: boolean }>(`
             SELECT EXISTS (
               SELECT 1 FROM rockdev.dgt_reviewed_mainland_boundaries
-              WHERE ST_Covers(
+              WHERE ST_Intersects(
                 boundary,
                 ST_SetSRID(ST_GeomFromGeoJSON($1::text),4326)::geometry(Polygon,4326)
               )
-            ) AS covered
-          `, [JSON.stringify(collection.extent)]) : { rows: [{ covered: false }] };
-          if (mainland.rows[0]?.covered !== true) expectedStatus = "OUTSIDE_MAINLAND";
+            ) AS intersects
+          `, [JSON.stringify(collection.extent)]) : { rows: [{ intersects: false }] };
+          if (mainland.rows[0]?.intersects !== true) expectedStatus = "OUTSIDE_MAINLAND";
         }
         const expectedPolicyId = expectedStatus === "DOWNLOADABLE" ? exact?.id : undefined;
         reviewBindings.set(collection.providerCollectionId, {

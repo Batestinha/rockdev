@@ -75,3 +75,60 @@ describe("DGT credential validation evidence", () => {
     expect(pool.query).not.toHaveBeenCalled();
   });
 });
+
+describe("DGT catalog mainland review", () => {
+  it("treats a reviewed collection extent as mainland when it intersects the boundary", async () => {
+    const policyId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d03";
+    const mutationId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d04";
+    const snapshotId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d05";
+    const extent = {
+      type: "Polygon" as const,
+      coordinates: [[[-9.84, 36.56], [-5.86, 36.56], [-5.86, 42.34],
+        [-9.84, 42.34], [-9.84, 36.56]]],
+    };
+    const normalized = {
+      providerCollectionId: "MDT-50cm",
+      title: "LiDAR — MDT 50 cm",
+      extent,
+    };
+    const collection = {
+      snapshotId,
+      observedAt: checkedAt,
+      ...normalized,
+      normalizedCollectionSha256: digest(normalized),
+      reviewStatus: "REVIEW_REQUIRED" as const,
+    };
+    const catalogSha256 = digest({
+      collections: [{ ...normalized, normalizedCollectionSha256: collection.normalizedCollectionSha256 }],
+    });
+    const query = vi.fn().mockImplementation((sql: string, parameters?: unknown[]) => {
+      if (sql === "BEGIN" || sql === "COMMIT") return Promise.resolve({ rows: [] });
+      if (sql.includes("SELECT DISTINCT ON")) return Promise.resolve({ rows: [{
+        id: policyId,
+        provider_collection_id: "MDT-50cm",
+        provider_catalog_sha256: catalogSha256,
+      }] });
+      if (sql.includes("ST_Intersects")) return Promise.resolve({ rows: [{ intersects: true }] });
+      if (sql.includes("INSERT INTO rockdev.dgt_catalog_snapshots")) {
+        return Promise.resolve({ rows: [{ id: parameters![0] }] });
+      }
+      if (sql.includes("INSERT INTO rockdev.dgt_collection_snapshots")) {
+        expect(parameters?.[6]).toBe("DOWNLOADABLE");
+        expect(parameters?.[7]).toBe(policyId);
+        return Promise.resolve({ rows: [] });
+      }
+      throw new Error(`unexpected query: ${sql}`);
+    });
+    const client = { query, release: vi.fn() };
+    const pool = { connect: vi.fn().mockResolvedValue(client) };
+    await expect(new RockdevDgtAcquisitionService(pool as never).submitCatalogSnapshot({
+      schemaVersion: 1,
+      contract: "topomare.rockdev.dgt-cdd-agent.v1",
+      mutationId,
+      observedAt: checkedAt,
+      catalogSha256,
+      collections: [collection],
+    })).resolves.toMatchObject({ replayed: false });
+    expect(query.mock.calls.some(([sql]) => String(sql).includes("ST_Covers"))).toBe(false);
+  });
+});
