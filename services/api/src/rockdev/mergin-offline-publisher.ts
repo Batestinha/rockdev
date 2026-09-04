@@ -142,8 +142,15 @@ export class MerginOfflinePublisherService {
     let lockedProjectId: string | undefined;
     await client.query("BEGIN");
     try {
+      const capability = await client.query<{ offline_sync_v2: boolean }>(
+        `SELECT
+           to_regclass('rockdev.offline_submission_attempt_evidence') IS NOT NULL
+           AND to_regclass('rockdev.offline_sync_receipts_v2') IS NOT NULL
+           AS offline_sync_v2`,
+      );
+      const offlineSyncV2 = capability.rows[0]?.offline_sync_v2 === true;
       const selected = await client.query<Omit<ClaimedBatch, "objects">>(
-        `
+        offlineSyncV2 ? `
           SELECT batch.id, batch.actor_user_id, batch.project_id, batch.payload,
                  batch.base_project_version, batch.sync_schema_version,
                  project.project_path, project.upstream_project_id
@@ -156,6 +163,25 @@ export class MerginOfflinePublisherService {
               OR (batch.stage = 'PUBLISHING'
                 AND (batch.sync_schema_version = 1
                   OR batch.submission_state = 'SUBMISSION_ATTEMPTED')
+                AND batch.publishing_started_at < clock_timestamp() - ($1::text || ' seconds')::interval)
+            )
+            AND project.enabled
+            AND NOT EXISTS (
+              SELECT 1 FROM rockdev.offline_sync_objects AS object
+              WHERE object.batch_id = batch.id AND object.bytes IS NULL
+            )
+          ORDER BY batch.accepted_at, batch.id
+          FOR UPDATE OF batch SKIP LOCKED
+          LIMIT 1
+        ` : `
+          SELECT batch.id, batch.actor_user_id, batch.project_id, batch.payload,
+                 batch.base_project_version, 1::smallint AS sync_schema_version,
+                 project.project_path, project.upstream_project_id
+          FROM rockdev.offline_sync_batches AS batch
+          JOIN rockdev.mergin_projects AS project ON project.id = batch.project_id
+          WHERE (
+              batch.stage = 'QUEUED'
+              OR (batch.stage = 'PUBLISHING'
                 AND batch.publishing_started_at < clock_timestamp() - ($1::text || ' seconds')::interval)
             )
             AND project.enabled
@@ -183,8 +209,8 @@ export class MerginOfflinePublisherService {
         return undefined;
       }
       lockedProjectId = candidate.project_id;
-      const marked = await client.query<{ submission_attempted_at: Date | null }>(
-        `
+      const marked = offlineSyncV2
+        ? await client.query<{ submission_attempted_at: Date | null }>(`
           UPDATE rockdev.offline_sync_batches
           SET stage = 'PUBLISHING', publishing_started_at = clock_timestamp(),
               submission_state = CASE WHEN sync_schema_version = 2
@@ -195,9 +221,13 @@ export class MerginOfflinePublisherService {
                 ELSE submission_attempted_at END
           WHERE id = $1
           RETURNING submission_attempted_at
-        `,
-        [candidate.id],
-      );
+        `, [candidate.id])
+        : await client.query<{ submission_attempted_at: Date | null }>(`
+          UPDATE rockdev.offline_sync_batches
+          SET stage = 'PUBLISHING', publishing_started_at = clock_timestamp()
+          WHERE id = $1
+          RETURNING NULL::timestamptz AS submission_attempted_at
+        `, [candidate.id]);
       if (candidate.sync_schema_version === 2) {
         const attemptedAt = marked.rows[0]?.submission_attempted_at;
         if (!attemptedAt) throw new Error("v2 offline attempt timestamp was not recorded");
