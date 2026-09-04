@@ -1958,8 +1958,8 @@ export class RockdevDgtAcquisitionService {
 
   private jobQuery(): string {
     return `SELECT job.id, job.preview_id, job.inventory_sha256, job.queued_at,
-      latest.state, inventory.item_count, coalesce(progress.completed_item_count,0)::text AS completed_item_count,
-      coalesce(progress.actual_bytes,0)::text AS actual_bytes,
+      latest.state, inventory.item_count, progress.completed_item_count,
+      progress.actual_bytes,
       progress.started_at, progress.completed_at, latest.failure_code
       FROM rockdev.dgt_acquisition_jobs job
       JOIN LATERAL (

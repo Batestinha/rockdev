@@ -132,3 +132,28 @@ describe("DGT catalog mainland review", () => {
     expect(query.mock.calls.some(([sql]) => String(sql).includes("ST_Covers"))).toBe(false);
   });
 });
+
+describe("DGT acquisition queue", () => {
+  it("reads an empty queue without mixing text progress values with integer fallbacks", async () => {
+    const query = vi.fn().mockImplementation((sql: string) => {
+      if (sql === "BEGIN" || sql === "COMMIT" || sql.includes("pg_advisory_xact_lock")) {
+        return Promise.resolve({ rows: [] });
+      }
+      if (sql.includes("WHERE latest.state IN")) return Promise.resolve({ rows: [] });
+      if (sql.includes("WHERE job.id = coalesce")) {
+        expect(sql).toContain("progress.completed_item_count");
+        expect(sql).toContain("progress.actual_bytes");
+        expect(sql).not.toMatch(/coalesce\(progress\.(?:completed_item_count|actual_bytes),\s*0\)/iu);
+        return Promise.resolve({ rows: [] });
+      }
+      throw new Error(`unexpected query: ${sql}`);
+    });
+    const client = { query, release: vi.fn() };
+    const pool = { connect: vi.fn().mockResolvedValue(client) };
+
+    await expect(new RockdevDgtAcquisitionService(pool as never)
+      .nextAcquisitionJob("018fd3dd-7f55-7c33-b2c7-66c6f7f14d06"))
+      .resolves.toBeUndefined();
+    expect(client.release).toHaveBeenCalledOnce();
+  });
+});
