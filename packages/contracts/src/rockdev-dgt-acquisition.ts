@@ -56,9 +56,12 @@ export const RockdevDgtCredentialMetadataSchema = z.object({
   updatedAt: IsoDateTimeSchema.optional(),
   reauthenticationExpiresAt: IsoDateTimeSchema.optional(),
 }).strict().superRefine((metadata, context) => {
-  const details = metadata.credentialVersion !== undefined &&
-    metadata.maskedLogin !== undefined && metadata.updatedAt !== undefined;
-  if (metadata.configured !== details) {
+  const detailCount = [
+    metadata.credentialVersion,
+    metadata.maskedLogin,
+    metadata.updatedAt,
+  ].filter((value) => value !== undefined).length;
+  if ((metadata.configured && detailCount !== 3) || (!metadata.configured && detailCount !== 0)) {
     context.addIssue({
       code: z.ZodIssueCode.custom,
       message: "configured credential metadata must be complete and secret-free",

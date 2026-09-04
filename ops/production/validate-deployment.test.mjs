@@ -14,6 +14,7 @@ import {
 } from "./validate-deployment.mjs";
 
 const environmentPath = new URL("./release.env.example", import.meta.url);
+const systemdUnitPath = new URL("./systemd/topomare-rockdev.service", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
 
 async function withDgtEnabledEnvironment(callback) {
@@ -30,6 +31,15 @@ async function withDgtEnabledEnvironment(callback) {
     await rm(directory, { recursive: true, force: true });
   }
 }
+
+test("systemd lifecycle always includes the DGT acquisition profile", async () => {
+  const unit = await readFile(systemdUnitPath, "utf8");
+  const lifecycleCommands = unit.split("\n").filter((line) =>
+    line.startsWith("ExecStart=") || line.startsWith("ExecStop="));
+  assert.equal(lifecycleCommands.length, 2);
+  assert.equal(lifecycleCommands.every((line) =>
+    line.includes(" --profile dgt-acquisition ")), true);
+});
 
 test("protected geospatial evidence has a bounded non-credential size exception", () => {
   assert.equal(protectedFileMaximumBytes("api_database_url"), 64 * 1024);

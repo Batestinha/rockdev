@@ -7,8 +7,8 @@ Wants=network-online.target
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/topomare/rockdev/current
-ExecStart=/usr/bin/docker compose --env-file /etc/topomare/rockdev.env --file ops/production/compose.yaml up -d --no-build --pull never
-ExecStop=/usr/bin/docker compose --env-file /etc/topomare/rockdev.env --file ops/production/compose.yaml stop
+ExecStart=/usr/bin/docker compose --env-file /etc/topomare/rockdev.env --file ops/production/compose.yaml --profile dgt-acquisition up -d --no-build --pull never
+ExecStop=/usr/bin/docker compose --env-file /etc/topomare/rockdev.env --file ops/production/compose.yaml --profile dgt-acquisition stop
 RemainAfterExit=yes
 TimeoutStartSec=20min
 TimeoutStopSec=5min

@@ -224,8 +224,8 @@ npm run production:validate -- release --env /run/rockdev/release.env
 The command above is the disabled reader-release graph. To enable acquisition after Platform has
 installed both authorities, add `--profile dgt-acquisition` to every Compose lifecycle command.
 The validator derives the same profile from `ROCKDEV_DGT_ACQUISITION_ENABLED=true` and fails live
-validation if the agent is absent or unhealthy. The systemd unit must likewise add that profile
-before the flag is changed to true.
+validation if the agent is absent or unhealthy. The checked-in systemd unit includes that profile
+on both start and stop, so service-managed lifecycle operations cannot silently omit the agent.
 
 `map-data-init` runs the image-contained geospatial publisher against that strict deployment
 manifest. The source-bound release builder verifies and embeds the ten hosted artifacts in the
