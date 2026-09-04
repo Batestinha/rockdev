@@ -7,7 +7,8 @@ import { z } from "zod";
 
 const MAXIMUM_HEADER_BYTES = 64 * 1_024;
 const DEFAULT_BODY_BYTES = 4 * 1_024 * 1_024;
-const MAXIMUM_REDIRECTS = 3;
+export const DEFAULT_MAXIMUM_REDIRECTS = 3;
+export const HARD_MAXIMUM_REDIRECTS = 8;
 
 export class SafeNetworkError extends Error {
   constructor(
@@ -256,6 +257,14 @@ export interface SafeRequestOptions {
   pacer?: ProviderPacer;
   cookieJar?: BoundedCookieJar;
   resolver?: AddressResolver;
+  maximumRedirects?: number;
+}
+
+export function validatedRedirectLimit(value = DEFAULT_MAXIMUM_REDIRECTS): number {
+  if (!Number.isSafeInteger(value) || value < 0 || value > HARD_MAXIMUM_REDIRECTS) {
+    throw new Error(`provider redirect limit must be between zero and ${HARD_MAXIMUM_REDIRECTS}`);
+  }
+  return value;
 }
 
 export interface SafeResponse {
@@ -359,7 +368,8 @@ function openOnce(
 export async function safeRequest(urlValue: string | URL, options: SafeRequestOptions): Promise<SafeResponse> {
   let url = validateUrl(urlValue, options.policy);
   const redirectPolicy = options.redirectPolicy ?? options.policy;
-  for (let redirects = 0; redirects <= MAXIMUM_REDIRECTS; redirects += 1) {
+  const maximumRedirects = validatedRedirectLimit(options.maximumRedirects);
+  for (let redirects = 0; redirects <= maximumRedirects; redirects += 1) {
     await options.pacer?.wait();
     const address = await resolvePublicAddress(url.hostname, options.resolver);
     const response = await requestOnce(url, address, options);
@@ -367,8 +377,8 @@ export async function safeRequest(urlValue: string | URL, options: SafeRequestOp
     if (![301, 302, 303, 307, 308].includes(response.status)) {
       return { url, ...response, redirects };
     }
-    if (redirects === MAXIMUM_REDIRECTS) {
-      throw new SafeNetworkError("redirect_limit", "provider exceeded three redirects");
+    if (redirects === maximumRedirects) {
+      throw new SafeNetworkError("redirect_limit", "provider exceeded the configured redirect limit");
     }
     const location = response.headers.location;
     if (typeof location !== "string" || location.length > 4_096) {
@@ -385,7 +395,7 @@ export async function safeRequest(urlValue: string | URL, options: SafeRequestOp
           key.toLowerCase() !== "content-type")) };
     }
   }
-  throw new SafeNetworkError("redirect_limit", "provider exceeded three redirects");
+  throw new SafeNetworkError("redirect_limit", "provider exceeded the configured redirect limit");
 }
 
 /** Open exactly one validated response stream. The caller must consume or destroy it. */
@@ -395,7 +405,8 @@ export async function safeOpenStream(
 ): Promise<SafeStreamResponse> {
   let url = validateUrl(urlValue, options.policy);
   const redirectPolicy = options.redirectPolicy ?? options.policy;
-  for (let redirects = 0; redirects <= MAXIMUM_REDIRECTS; redirects += 1) {
+  const maximumRedirects = validatedRedirectLimit(options.maximumRedirects);
+  for (let redirects = 0; redirects <= maximumRedirects; redirects += 1) {
     await options.pacer?.wait();
     const address = await resolvePublicAddress(url.hostname, options.resolver);
     const response = await openOnce(url, address, options);
@@ -404,8 +415,8 @@ export async function safeOpenStream(
       return { url, ...response, redirects };
     }
     response.stream.destroy();
-    if (redirects === MAXIMUM_REDIRECTS) {
-      throw new SafeNetworkError("redirect_limit", "provider exceeded three redirects");
+    if (redirects === maximumRedirects) {
+      throw new SafeNetworkError("redirect_limit", "provider exceeded the configured redirect limit");
     }
     const location = response.headers.location;
     if (typeof location !== "string" || location.length > 4_096) {
@@ -416,7 +427,7 @@ export async function safeOpenStream(
     catch { throw new SafeNetworkError("redirect_invalid", "provider redirect is malformed"); }
     url = validateUrl(next, redirectPolicy);
   }
-  throw new SafeNetworkError("redirect_limit", "provider exceeded three redirects");
+  throw new SafeNetworkError("redirect_limit", "provider exceeded the configured redirect limit");
 }
 
 export async function safeJson<T extends z.ZodTypeAny>(

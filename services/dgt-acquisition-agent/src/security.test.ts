@@ -4,7 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseCollectionList, parseKeycloakLoginForm, splitBbox } from "./provider.js";
-import { isPublicAddress, validateUrl } from "./safe-network.js";
+import {
+  DEFAULT_MAXIMUM_REDIRECTS,
+  HARD_MAXIMUM_REDIRECTS,
+  isPublicAddress,
+  validatedRedirectLimit,
+  validateUrl,
+} from "./safe-network.js";
 import {
   prepareStorage,
   publishContentAddressed,
@@ -36,6 +42,14 @@ describe("DGT provider boundary", () => {
       "https://example.test/download/a#fragment",
       "https://other.test/download/a",
     ]) expect(() => validateUrl(value, policy), value).toThrow();
+  });
+
+  it("keeps normal requests at three redirects and bounds the reviewed authentication exception", () => {
+    expect(validatedRedirectLimit()).toBe(DEFAULT_MAXIMUM_REDIRECTS);
+    expect(validatedRedirectLimit(HARD_MAXIMUM_REDIRECTS)).toBe(8);
+    for (const value of [-1, 9, 1.5, Number.NaN]) {
+      expect(() => validatedRedirectLimit(value), String(value)).toThrow(/redirect limit/u);
+    }
   });
 
   it("parses only the bounded Keycloak login form and hidden inputs", () => {

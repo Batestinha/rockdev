@@ -12,6 +12,7 @@ import {
 import { z } from "zod";
 import {
   BoundedCookieJar,
+  HARD_MAXIMUM_REDIRECTS,
   ProviderPacer,
   SafeNetworkError,
   safeRequest,
@@ -311,6 +312,7 @@ export class DgtProviderSession {
       const common = {
         policy: policyForSession(), redirectPolicy: policyForSession(),
         cookieJar: this.#cookies, pacer: this.#pacer,
+        maximumRedirects: HARD_MAXIMUM_REDIRECTS,
         ...(this.#resolver ? { resolver: this.#resolver } : {}),
         timeoutMs: 30_000, maximumBodyBytes: 2 * 1_048_576,
       };
