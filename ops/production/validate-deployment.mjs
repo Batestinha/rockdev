@@ -37,6 +37,7 @@ const dgtAcquisitionSecretNames = new Set([
 const productionMigrationTargets = new Set([
   "037_dgt_acquisition.sql",
   "044_hierarchy_cutover.sql",
+  "0441_detector_generation_configuration_validation.sql",
   "045_lneg_detector_context.sql",
 ]);
 const operatorServices = [

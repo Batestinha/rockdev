@@ -41,6 +41,15 @@ describe("migration transaction ownership", () => {
 
     expect(readerMigrations).toHaveLength(37);
     expect(readerMigrations.at(-1)?.version).toBe("037_dgt_acquisition.sql");
+    const target044PatchMigrations = migrationsThroughTarget(
+      migrations,
+      "0441_detector_generation_configuration_validation.sql",
+    );
+    expect(target044PatchMigrations.at(-2)?.version).toBe("044_hierarchy_cutover.sql");
+    expect(target044PatchMigrations.at(-1)?.version)
+      .toBe("0441_detector_generation_configuration_validation.sql");
+    expect(target044PatchMigrations.some((migration) =>
+      migration.version === "045_lneg_detector_context.sql")).toBe(false);
     expect(migrationsThroughTarget(migrations, undefined)).toEqual(migrations);
     expect(() => migrationsThroughTarget(migrations, "037_unknown.sql"))
       .toThrow(/unknown migration target/u);

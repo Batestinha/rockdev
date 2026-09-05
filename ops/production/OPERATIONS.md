@@ -121,7 +121,8 @@ URL.
 
 Production migration execution is bounded by `ROCKDEV_MIGRATION_TARGET`. Use exactly
 `037_dgt_acquisition.sql` for the initial DGT/API/UI and spatial-reader release,
-`044_hierarchy_cutover.sql` only for the coordinated spatial epoch, and
+`044_hierarchy_cutover.sql` plus the append-only
+`0441_detector_generation_configuration_validation.sql` patch for the coordinated spatial epoch, and
 `045_lneg_detector_context.sql` only after that epoch is stable. Both `migrate` and
 `release-readiness` receive the same target. The migration runner rejects an unknown target, a
 hash mismatch, or a database ledger already beyond the selected target; the validator rejects
@@ -264,7 +265,7 @@ rockdev_compose stop web map-pack-worker
 Also pause Mergin authoring and drain every legacy offline/Mergin batch. Take and verify the
 protected coordinated backup, retain canonical evidence reports for both drain checks, and upgrade
 Mergin before activating hierarchy epoch 2. Install and validate a new immutable release environment
-with `ROCKDEV_MIGRATION_TARGET=044_hierarchy_cutover.sql`, then run the bounded migration job while
+with `ROCKDEV_MIGRATION_TARGET=0441_detector_generation_configuration_validation.sql`, then run the bounded migration job while
 ingress and writers remain closed. Do not select target 045 during this cutover. The activation
 function takes the shared spatial-write
 lock, rejects any still-pending offline batch, snapshots every legacy site and pre-cutover Boulder,
