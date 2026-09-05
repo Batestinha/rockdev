@@ -82,9 +82,14 @@ export function isTarget044RolloutAuthorizationRequest(input: {
   path: string;
   permissionKey: string;
 }): boolean {
-  if (input.permissionKey !== "rockdev.admin") return false;
   const path = Target044RolloutPathSchema.safeParse(input.path);
   if (!path.success) return false;
+  const expectedPermissionKey = input.path === "/v2/rockdev/places/regions"
+    ? "rockdev.curate"
+    : input.path.startsWith("/v2/rockdev/place-geometry-previews")
+      ? "rockdev.location.create"
+      : "rockdev.admin";
+  if (input.permissionKey !== expectedPermissionKey) return false;
   const readOnly = input.path === "/v1/rockdev/dgt-acquisition/configuration" ||
     input.path.includes("/credential-validations/") ||
     (/^\/v1\/rockdev\/dgt-acquisition\/previews\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(input.path)) ||

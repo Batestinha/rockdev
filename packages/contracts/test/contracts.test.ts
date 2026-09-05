@@ -84,6 +84,29 @@ describe("Rockdev-owned provider contracts", () => {
     }).success).toBe(true);
     expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
       ...request,
+      method: "POST",
+      path: "/v2/rockdev/places/regions",
+      permissionKey: "rockdev.curate",
+    }).success).toBe(true);
+    expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
+      ...request,
+      method: "POST",
+      path: "/v2/rockdev/place-geometry-previews",
+      permissionKey: "rockdev.location.create",
+    }).success).toBe(true);
+    expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
+      ...request,
+      method: "POST",
+      path: `/v2/rockdev/place-geometry-previews/${ENTITY_ID}/confirmations`,
+      permissionKey: "rockdev.location.create",
+    }).success).toBe(true);
+    expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
+      ...request,
+      method: "POST",
+      path: "/v2/rockdev/places/regions",
+    }).success).toBe(false);
+    expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
+      ...request,
       method: "DELETE",
       path: "/v1/rockdev/dgt-acquisition/credential-validations",
     }).success).toBe(false);
