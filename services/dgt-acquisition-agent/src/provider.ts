@@ -93,6 +93,25 @@ export class DgtProviderError extends Error {
   ) { super(message); }
 }
 
+/**
+ * The reviewed origin and path-prefix arrays are parallel route pairs. Keeping
+ * them paired prevents an origin approved for one store from inheriting a path
+ * approved for another store.
+ */
+export function reviewedDownloadPolicy(
+  policy: Pick<RockdevDgtCollectionPolicy, "allowedOrigins" | "allowedPathPrefixes">,
+): UrlPolicy {
+  if (policy.allowedOrigins.length !== policy.allowedPathPrefixes.length) {
+    throw new DgtProviderError("unsafe_metadata", "reviewed download routes are not paired");
+  }
+  return {
+    routes: policy.allowedOrigins.map((origin, index) => ({
+      origin,
+      pathPrefixes: [policy.allowedPathPrefixes[index]!],
+    })),
+  };
+}
+
 interface Form {
   action: string;
   hidden: Record<string, string>;
@@ -209,7 +228,7 @@ function normalizeFeature(featureInput: unknown, policy: RockdevDgtCollectionPol
   if (!asset.type.toLowerCase().startsWith("image/tiff")) {
     throw new DgtProviderError("unsafe_metadata", "provider item asset is not a GeoTIFF");
   }
-  validateUrl(asset.href, { origins: policy.allowedOrigins, pathPrefixes: policy.allowedPathPrefixes });
+  validateUrl(asset.href, reviewedDownloadPolicy(policy));
   const stable = {
     collectionId: feature.collection,
     itemId: feature.id,

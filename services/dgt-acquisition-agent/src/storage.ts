@@ -23,7 +23,7 @@ import type {
   RockdevDgtInventoryItem,
 } from "@topomare/rockdev-contracts";
 import type { DgtProviderSession, RefreshedItem } from "./provider.js";
-import { evidenceSha256 } from "./provider.js";
+import { evidenceSha256, reviewedDownloadPolicy } from "./provider.js";
 import { safeOpenStream } from "./safe-network.js";
 
 export const MAXIMUM_DGT_FILE_BYTES = 64 * 1_073_741_824;
@@ -363,19 +363,14 @@ export async function downloadItem(input: {
       const resolver = input.session.resolver();
       let response: Awaited<ReturnType<typeof safeOpenStream>> | undefined;
       try {
+        const downloadPolicy = reviewedDownloadPolicy(input.policy);
         response = await safeOpenStream(input.refreshed.href, {
           method: "GET",
           headers: offset > 0 && resume
             ? { range: `bytes=${offset}-`, "if-range": resume.validator }
             : { accept: "image/tiff,application/octet-stream" },
-          policy: {
-            origins: input.policy.allowedOrigins,
-            pathPrefixes: input.policy.allowedPathPrefixes,
-          },
-          redirectPolicy: {
-            origins: input.policy.allowedOrigins,
-            pathPrefixes: input.policy.allowedPathPrefixes,
-          },
+          policy: downloadPolicy,
+          redirectPolicy: downloadPolicy,
           cookieJar: input.session.cookieJar(),
           pacer: input.session.pacer(),
           ...(resolver ? { resolver } : {}),

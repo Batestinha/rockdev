@@ -3,7 +3,13 @@ import { mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { parseCollectionList, parseKeycloakLoginForm, splitBbox } from "./provider.js";
+import {
+  DgtProviderError,
+  parseCollectionList,
+  parseKeycloakLoginForm,
+  reviewedDownloadPolicy,
+  splitBbox,
+} from "./provider.js";
 import {
   BoundedCookieJar,
   DEFAULT_MAXIMUM_REDIRECTS,
@@ -45,6 +51,23 @@ describe("DGT provider boundary", () => {
       "https://example.test/download/a#fragment",
       "https://other.test/download/a",
     ]) expect(() => validateUrl(value, policy), value).toThrow();
+  });
+
+  it("keeps reviewed download origins paired with only their approved paths", () => {
+    const policy = reviewedDownloadPolicy({
+      allowedOrigins: ["https://cdd.example.test", "https://objects.example.test:9000"],
+      allowedPathPrefixes: ["/api/download/", "/lidar/mdt/"],
+    });
+    expect(validateUrl("https://cdd.example.test/api/download/opaque", policy).pathname)
+      .toBe("/api/download/opaque");
+    expect(validateUrl("https://objects.example.test:9000/lidar/mdt/tile.tif", policy).pathname)
+      .toBe("/lidar/mdt/tile.tif");
+    expect(() => validateUrl("https://cdd.example.test/lidar/mdt/tile.tif", policy)).toThrow();
+    expect(() => validateUrl("https://objects.example.test:9000/api/download/opaque", policy)).toThrow();
+    expect(() => reviewedDownloadPolicy({
+      allowedOrigins: ["https://cdd.example.test"],
+      allowedPathPrefixes: ["/api/download/", "/extra/"],
+    })).toThrow(DgtProviderError);
   });
 
   it("keeps normal requests at three redirects and bounds the reviewed authentication exception", () => {

@@ -101,19 +101,25 @@ export function isPublicAddress(address: string): boolean {
   );
 }
 
-export interface UrlPolicy {
-  origins: readonly string[];
+export interface UrlRoute {
+  origin: string;
   pathPrefixes: readonly string[];
 }
+
+export type UrlPolicy =
+  | { origins: readonly string[]; pathPrefixes: readonly string[]; routes?: never }
+  | { routes: readonly UrlRoute[]; origins?: never; pathPrefixes?: never };
 
 export function validateUrl(value: string | URL, policy: UrlPolicy): URL {
   let url: URL;
   try { url = value instanceof URL ? new URL(value.toString()) : new URL(value); }
   catch { throw new SafeNetworkError("unsafe_url", "provider URL is not absolute"); }
-  if (url.protocol !== "https:" || url.username || url.password || url.hash ||
-      !policy.origins.includes(url.origin) ||
-      !policy.pathPrefixes.some((prefix) => url.pathname === prefix ||
-        url.pathname.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`))) {
+  const pathMatches = (prefixes: readonly string[]): boolean => prefixes.some((prefix) =>
+    url.pathname === prefix || url.pathname.startsWith(prefix.endsWith("/") ? prefix : `${prefix}/`));
+  const reviewed = policy.routes
+    ? policy.routes.some((route) => route.origin === url.origin && pathMatches(route.pathPrefixes))
+    : policy.origins.includes(url.origin) && pathMatches(policy.pathPrefixes);
+  if (url.protocol !== "https:" || url.username || url.password || url.hash || !reviewed) {
     throw new SafeNetworkError("unsafe_url", "provider URL is outside its reviewed boundary");
   }
   return url;
