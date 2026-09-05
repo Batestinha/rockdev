@@ -291,6 +291,12 @@ export type RockdevDetectorGenerationJobEvent = z.infer<
   typeof RockdevDetectorGenerationJobEventSchema
 >;
 
+const RockdevDetectorComponentDistributionSchema = z.object({
+  minimum: z.number(),
+  maximum: z.number(),
+  mean: z.number(),
+}).strict();
+
 export const RockdevDetectorShadowComparisonSchema = z.object({
   comparisonId: UuidSchema,
   profileId: UuidSchema,
@@ -298,10 +304,15 @@ export const RockdevDetectorShadowComparisonSchema = z.object({
   candidateCount: z.number().int().nonnegative().max(10_000),
   activeCandidateCount: z.number().int().nonnegative().max(10_000),
   overlapCount: z.number().int().nonnegative().max(10_000),
-  componentDistributions: z.record(
-    z.string().regex(/^[a-z][a-z0-9_]{0,63}$/u),
-    z.object({ minimum: z.number(), maximum: z.number(), mean: z.number() }).strict(),
-  ),
+  componentDistributions: z.object({
+    sourceSlope: RockdevDetectorComponentDistributionSchema,
+    sourceCurvature: RockdevDetectorComponentDistributionSchema,
+    verticalDrop: RockdevDetectorComponentDistributionSchema,
+    landingGentleness: RockdevDetectorComponentDistributionSchema,
+    landingRoughness: RockdevDetectorComponentDistributionSchema,
+    landingRelief: RockdevDetectorComponentDistributionSchema,
+    access: RockdevDetectorComponentDistributionSchema,
+  }).strict(),
   manualPositiveCoverage: z.number().min(0).max(1),
   holdout: z.object({
     precision: z.number().min(0).max(1),
