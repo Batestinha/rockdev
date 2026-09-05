@@ -176,8 +176,31 @@ interface StoredCookie {
   expiresAt?: number;
 }
 
+export interface HostOnlyHttpsCookieWithoutSecureAllowance {
+  origin: string;
+  name: string;
+}
+
 export class BoundedCookieJar {
   #cookies = new Map<string, StoredCookie>();
+  readonly #hostOnlyHttpsCookiesWithoutSecure = new Set<string>();
+
+  constructor(options: {
+    allowedHostOnlyHttpsCookiesWithoutSecure?: readonly HostOnlyHttpsCookieWithoutSecureAllowance[];
+  } = {}) {
+    const allowances = options.allowedHostOnlyHttpsCookiesWithoutSecure ?? [];
+    if (allowances.length > 16) throw new Error("too many cookie security allowances");
+    for (const allowance of allowances) {
+      let origin: URL;
+      try { origin = new URL(allowance.origin); }
+      catch { throw new Error("cookie security allowance origin is invalid"); }
+      if (origin.protocol !== "https:" || allowance.origin !== origin.origin ||
+          !/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/u.test(allowance.name)) {
+        throw new Error("cookie security allowance must name an exact HTTPS origin and cookie");
+      }
+      this.#hostOnlyHttpsCookiesWithoutSecure.add(`${origin.origin}\0${allowance.name}`);
+    }
+  }
 
   ingest(url: URL, setCookie: string | readonly string[] | undefined): void {
     const values = typeof setCookie === "string" ? [setCookie] : setCookie ?? [];
@@ -195,6 +218,8 @@ export class BoundedCookieJar {
       let path = url.pathname.slice(0, url.pathname.lastIndexOf("/") + 1) || "/";
       let expiresAt: number | undefined;
       let secure = false;
+      let httpOnly = false;
+      let sameSite: string | undefined;
       for (const attribute of parts.slice(1)) {
         const [rawKey, ...rawValue] = attribute.split("=");
         const key = rawKey?.toLowerCase();
@@ -213,8 +238,11 @@ export class BoundedCookieJar {
           const parsed = Date.parse(attributeValue);
           if (Number.isFinite(parsed)) expiresAt = parsed;
         } else if (key === "secure") secure = true;
+        else if (key === "httponly") httpOnly = true;
+        else if (key === "samesite") sameSite = attributeValue.toLowerCase();
       }
-      if (!secure) continue;
+      if (!secure && !(url.protocol === "https:" && hostOnly && httpOnly && sameSite === "lax" &&
+          this.#hostOnlyHttpsCookiesWithoutSecure.has(`${url.origin}\0${name}`))) continue;
       const key = `${domain}\0${path}\0${name}`;
       if (value.length === 0 || (expiresAt !== undefined && expiresAt <= Date.now())) this.#cookies.delete(key);
       else this.#cookies.set(key, { name, value, domain, hostOnly, path, ...(expiresAt ? { expiresAt } : {}) });

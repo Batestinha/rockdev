@@ -25,13 +25,7 @@ export const DGT_MAIN_ORIGIN = "https://cdd.dgterritorio.gov.pt";
 export const DGT_AUTH_ORIGIN = "https://auth.cdd.dgterritorio.gov.pt";
 export const DGT_COLLECTIONS_URL = `${DGT_MAIN_ORIGIN}/dgt-be/v1/collections`;
 export const DGT_SEARCH_URL = `${DGT_MAIN_ORIGIN}/dgt-be/v1/search`;
-export const DGT_AUTH_URL = `${DGT_AUTH_ORIGIN}/realms/dgterritorio/protocol/openid-connect/auth?${
-  new URLSearchParams({
-    client_id: "aai-oidc-dgt",
-    response_type: "code",
-    redirect_uri: `${DGT_MAIN_ORIGIN}/auth/callback`,
-    scope: "openid profile email",
-  }).toString()}`;
+export const DGT_LOGIN_URL = `${DGT_MAIN_ORIGIN}/auth/login`;
 
 const MAXIMUM_SEARCH_ITEMS = 1_000;
 const MAXIMUM_PREVIEW_ITEMS = 5_000;
@@ -295,7 +289,12 @@ export function splitBbox(bbox: Bbox, maximumArea = MAXIMUM_CHUNK_SQUARE_METRES)
 }
 
 export class DgtProviderSession {
-  readonly #cookies = new BoundedCookieJar();
+  readonly #cookies = new BoundedCookieJar({
+    allowedHostOnlyHttpsCookiesWithoutSecure: [{
+      origin: DGT_MAIN_ORIGIN,
+      name: "connect.sid",
+    }],
+  });
   readonly #pacer: ProviderPacer;
   readonly #resolver: AddressResolver | undefined;
   #authenticated = false;
@@ -318,7 +317,7 @@ export class DgtProviderSession {
       };
       const main = await safeRequest(DGT_MAIN_ORIGIN, { ...common, headers: HTML_HEADERS });
       if (main.status < 200 || main.status > 399) return "PROVIDER_DRIFT";
-      const loginPage = await safeRequest(DGT_AUTH_URL, { ...common, headers: HTML_HEADERS });
+      const loginPage = await safeRequest(DGT_LOGIN_URL, { ...common, headers: HTML_HEADERS });
       if (loginPage.status !== 200) return "PROVIDER_DRIFT";
       const form = parseKeycloakLoginForm(bodyText(loginPage.body));
       if (!form) return this.#classifyAuthenticationPage(bodyText(loginPage.body));

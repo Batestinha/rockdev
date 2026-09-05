@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseCollectionList, parseKeycloakLoginForm, splitBbox } from "./provider.js";
 import {
+  BoundedCookieJar,
   DEFAULT_MAXIMUM_REDIRECTS,
   HARD_MAXIMUM_REDIRECTS,
   isPublicAddress,
@@ -49,6 +50,34 @@ describe("DGT provider boundary", () => {
     expect(validatedRedirectLimit(HARD_MAXIMUM_REDIRECTS)).toBe(8);
     for (const value of [-1, 9, 1.5, Number.NaN]) {
       expect(() => validatedRedirectLimit(value), String(value)).toThrow(/redirect limit/u);
+    }
+  });
+
+  it("accepts only the reviewed host-only DGT session cookie without a Secure attribute", () => {
+    const origin = "https://cdd.dgterritorio.gov.pt";
+    const callback = new URL(`${origin}/auth/callback`);
+    const strict = new BoundedCookieJar();
+    strict.ingest(callback, "connect.sid=ignored; Path=/; HttpOnly; SameSite=Lax");
+    expect(strict.header(callback)).toBeUndefined();
+
+    const reviewed = new BoundedCookieJar({
+      allowedHostOnlyHttpsCookiesWithoutSecure: [{ origin, name: "connect.sid" }],
+    });
+    reviewed.ingest(callback, "connect.sid=opaque; Path=/; HttpOnly; SameSite=Lax");
+    expect(reviewed.header(callback)).toBe("connect.sid=opaque");
+    expect(reviewed.header(new URL("https://auth.cdd.dgterritorio.gov.pt/"))).toBeUndefined();
+
+    for (const cookie of [
+      "other=opaque; Path=/; HttpOnly; SameSite=Lax",
+      "connect.sid=opaque; Domain=dgterritorio.gov.pt; Path=/; HttpOnly; SameSite=Lax",
+      "connect.sid=opaque; Path=/; SameSite=Lax",
+      "connect.sid=opaque; Path=/; HttpOnly; SameSite=None",
+    ]) {
+      const isolated = new BoundedCookieJar({
+        allowedHostOnlyHttpsCookiesWithoutSecure: [{ origin, name: "connect.sid" }],
+      });
+      isolated.ingest(callback, cookie);
+      expect(isolated.header(callback), cookie).toBeUndefined();
     }
   });
 
