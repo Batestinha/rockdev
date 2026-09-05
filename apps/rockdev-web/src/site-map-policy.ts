@@ -91,6 +91,28 @@ export function initialMapCollectionNeedsFrame(
   return !collectionFramed && selectedItemId === undefined && itemCount > 0;
 }
 
+export interface MapViewportSnapshot {
+  west: number;
+  south: number;
+  east: number;
+  north: number;
+  zoom: number;
+}
+
+export function mapViewportNeedsUpdate(
+  current: MapViewportSnapshot | undefined,
+  next: MapViewportSnapshot,
+): boolean {
+  if (!current) return true;
+  const coordinateTolerance = 1e-7;
+  const zoomTolerance = 1e-4;
+  return Math.abs(current.west - next.west) > coordinateTolerance ||
+    Math.abs(current.south - next.south) > coordinateTolerance ||
+    Math.abs(current.east - next.east) > coordinateTolerance ||
+    Math.abs(current.north - next.north) > coordinateTolerance ||
+    Math.abs(current.zoom - next.zoom) > zoomTolerance;
+}
+
 export function terrainConfigurationNeedsApply(
   current: { source: string; exaggeration?: number } | null | undefined,
   desiredSource: string | undefined,

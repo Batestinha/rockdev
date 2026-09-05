@@ -83,6 +83,7 @@ import { loadDetectorCandidates, loadDetectorStatus } from "./detector-review-ap
 import { deletePlace, loadPlaceViewport, renamePlace } from "./place-api.js";
 import { MapLegend } from "./MapLegend.js";
 import { lifecyclePresentation } from "./presentation-registry.js";
+import { mapViewportNeedsUpdate } from "./site-map-policy.js";
 
 const states: RockdevSiteState[] = [
   "POTENTIAL_UNVISITED",
@@ -238,6 +239,10 @@ export function RockdevWorkspace({
 
   navigationRouteRef.current = navigationRoute;
   navigationDestinationRef.current = navigationDestination;
+
+  const updateViewport = useCallback((next: RockdevMapViewport) => {
+    setViewport((current) => mapViewportNeedsUpdate(current, next) ? next : current);
+  }, []);
 
   useEffect(() => {
     if (!offline.online) {
@@ -1041,7 +1046,7 @@ export function RockdevWorkspace({
                   onPackBoundsChange={updatePortablePackBounds}
                   onTrailSegment={setTrailFacts}
                   onTerrainMeasurement={setTerrainMeasurement}
-                  onViewportChange={setViewport}
+                  onViewportChange={updateViewport}
                 />
                 {mapAttributions.length > 0 ? (
                   <div className="map-edge-attribution"><MapAttribution attributions={mapAttributions} /></div>

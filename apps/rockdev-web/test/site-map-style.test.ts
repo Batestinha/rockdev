@@ -1,6 +1,10 @@
-import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
+import type {
+  RockdevMapCatalog,
+  RockdevPlaceV2,
+  RockdevSiteRecord,
+} from "@topomare/rockdev-contracts";
 import { describe, expect, it } from "vitest";
-import { catalogStyle } from "../src/SiteMap.js";
+import { catalogStyle, mapPointsGeoJson } from "../src/SiteMap.js";
 
 describe("resident MapLibre basemap stacks", () => {
   it("loads both sources but exposes only the selected namespaced basemap", () => {
@@ -50,5 +54,49 @@ describe("resident MapLibre basemap stacks", () => {
         expect.objectContaining({ id: "rockdev-base:ortofotos:coverage-mask",
           layout: { visibility: "visible" } }),
       ]);
+  });
+});
+
+describe("development location map points", () => {
+  it("keeps legacy human-created sites visible when the hierarchy feed is present", () => {
+    const site = {
+      id: "human-site",
+      name: "Blocos dos Amores",
+      state: "POTENTIAL_UNVISITED",
+      location: { type: "Point", coordinates: [-9.090703, 38.440216] },
+    } as RockdevSiteRecord;
+    const region = {
+      placeId: "arrabida-region",
+      name: "Arrabida",
+      kind: "REGION",
+      lifecycle: "SCOUTED",
+      revealChildrenAtZoom: 10,
+      labelPoint: { type: "Point", coordinates: [-9.006649244, 38.48231067] },
+    } as RockdevPlaceV2;
+
+    const points = mapPointsGeoJson([site], [region], undefined, 14);
+
+    expect(points.features.map((feature) => feature.id)).toEqual(["human-site"]);
+    expect(points.features[0]?.properties?.name).toBe("Blocos dos Amores");
+  });
+
+  it("renders visible hierarchy points alongside human-created sites", () => {
+    const site = {
+      id: "human-site",
+      name: "Human site",
+      state: "POTENTIAL_UNVISITED",
+      location: { type: "Point", coordinates: [-9.09, 38.44] },
+    } as RockdevSiteRecord;
+    const region = {
+      placeId: "region",
+      name: "Region",
+      kind: "REGION",
+      lifecycle: "SCOUTED",
+      revealChildrenAtZoom: 10,
+      labelPoint: { type: "Point", coordinates: [-9, 38.48] },
+    } as RockdevPlaceV2;
+
+    expect(mapPointsGeoJson([site], [region], undefined, 9).features
+      .map((feature) => feature.id)).toEqual(["region", "human-site"]);
   });
 });

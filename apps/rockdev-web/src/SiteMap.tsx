@@ -391,6 +391,25 @@ function placePointsGeoJson(
   };
 }
 
+export function mapPointsGeoJson(
+  sites: RockdevSiteRecord[],
+  places: RockdevPlaceV2[] | undefined,
+  selectedItemId: string | undefined,
+  zoom: number,
+): GeoJSON.FeatureCollection {
+  const siteFeatures = sitesGeoJson(sites, selectedItemId);
+  if (!places) return siteFeatures;
+  const placeFeatures = placePointsGeoJson(places, selectedItemId, zoom);
+  const renderedPlaceIds = new Set(placeFeatures.features.map((feature) => feature.id));
+  return {
+    type: "FeatureCollection",
+    features: [
+      ...placeFeatures.features,
+      ...siteFeatures.features.filter((feature) => !renderedPlaceIds.has(feature.id)),
+    ],
+  };
+}
+
 function placeFootprintsGeoJson(
   places: RockdevPlaceV2[],
   selectedPlaceId?: string,
@@ -507,9 +526,7 @@ async function addInteractiveLayers(
   });
   instance.addSource("rockdev-sites", {
     type: "geojson",
-    data: hierarchyPlaces
-      ? placePointsGeoJson(hierarchyPlaces, selectedSiteId, instance.getZoom())
-      : sitesGeoJson(sites, selectedSiteId),
+    data: mapPointsGeoJson(sites, hierarchyPlaces, selectedSiteId, instance.getZoom()),
     cluster: true,
     clusterMaxZoom: 17,
     clusterRadius: 44,
@@ -918,13 +935,12 @@ export function SiteMap({
         terrainActiveRef.current,
       );
       const hierarchySource = instance.getSource("rockdev-sites") as GeoJSONSource | undefined;
-      if (hierarchyPlacesRef.current) {
-        hierarchySource?.setData(placePointsGeoJson(
-          hierarchyPlacesRef.current,
-          selectedRef.current,
-          instance.getZoom(),
-        ));
-      }
+      hierarchySource?.setData(mapPointsGeoJson(
+        sitesRef.current,
+        hierarchyPlacesRef.current,
+        selectedRef.current,
+        instance.getZoom(),
+      ));
       reportViewport();
     });
     map.current = instance;
@@ -1071,9 +1087,12 @@ export function SiteMap({
     const instance = map.current;
     if (!instance || !loaded.current) return;
     const source = instance.getSource("rockdev-sites") as GeoJSONSource | undefined;
-    source?.setData(hierarchyPlaces
-      ? placePointsGeoJson(hierarchyPlaces, selectedSiteId, instance.getZoom())
-      : sitesGeoJson(sites, selectedSiteId));
+    source?.setData(mapPointsGeoJson(
+      sites,
+      hierarchyPlaces,
+      selectedSiteId,
+      instance.getZoom(),
+    ));
     const footprints = instance.getSource("rockdev-place-footprints") as GeoJSONSource | undefined;
     footprints?.setData(hierarchyPlaces
       ? placeFootprintsGeoJson(hierarchyPlaces, selectedSiteId) : emptyLine());

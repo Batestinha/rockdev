@@ -3,6 +3,7 @@ import {
   initialMapCollectionNeedsFrame,
   mapSelectionNeedsCenter,
   mapSelectionVisibilityOperations,
+  mapViewportNeedsUpdate,
   siteMapContainerClassName,
   siteMapStyleIdentity,
   terrainConfigurationNeedsApply,
@@ -77,6 +78,27 @@ describe("MapLibre container ownership", () => {
     expect(initialMapCollectionNeedsFrame(false, undefined, 12)).toBe(true);
     expect(initialMapCollectionNeedsFrame(true, undefined, 12)).toBe(false);
     expect(initialMapCollectionNeedsFrame(false, "place-a", 12)).toBe(false);
+  });
+
+  it("does not reload viewport data for duplicate MapLibre moveend reports", () => {
+    const viewport = {
+      west: -9.140994,
+      south: 38.425385,
+      east: -9.040412,
+      north: 38.48198,
+      zoom: 14,
+    };
+    expect(mapViewportNeedsUpdate(undefined, viewport)).toBe(true);
+    expect(mapViewportNeedsUpdate(viewport, { ...viewport })).toBe(false);
+    expect(mapViewportNeedsUpdate(viewport, {
+      ...viewport,
+      west: viewport.west + 1e-8,
+      zoom: viewport.zoom + 1e-5,
+    })).toBe(false);
+    expect(mapViewportNeedsUpdate(viewport, {
+      ...viewport,
+      west: viewport.west + 0.001,
+    })).toBe(true);
   });
 
   it("does not recreate an unchanged terrain configuration after moveend", () => {
