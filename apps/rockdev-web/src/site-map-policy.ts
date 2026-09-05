@@ -76,12 +76,19 @@ export function siteMapStyleIdentity(
   return catalogVersion ?? "";
 }
 
-export function detectorSelectionNeedsCenter(
-  lastCenteredCandidateId: string | undefined,
-  selectedCandidateId: string | undefined,
+export function mapSelectionNeedsCenter(
+  lastCenteredItemId: string | undefined,
+  selectedItemId: string | undefined,
 ): boolean {
-  return selectedCandidateId !== undefined &&
-    selectedCandidateId !== lastCenteredCandidateId;
+  return selectedItemId !== undefined && selectedItemId !== lastCenteredItemId;
+}
+
+export function initialMapCollectionNeedsFrame(
+  collectionFramed: boolean,
+  selectedItemId: string | undefined,
+  itemCount: number,
+): boolean {
+  return !collectionFramed && selectedItemId === undefined && itemCount > 0;
 }
 
 export function terrainConfigurationNeedsApply(

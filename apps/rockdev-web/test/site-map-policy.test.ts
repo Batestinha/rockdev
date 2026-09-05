@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  detectorSelectionNeedsCenter,
+  initialMapCollectionNeedsFrame,
+  mapSelectionNeedsCenter,
   mapSelectionVisibilityOperations,
   siteMapContainerClassName,
   siteMapStyleIdentity,
@@ -64,11 +65,18 @@ describe("MapLibre container ownership", () => {
       .toHaveLength(3);
   });
 
-  it("centers once for a selected detector candidate across viewport refreshes", () => {
-    expect(detectorSelectionNeedsCenter(undefined, "candidate-a")).toBe(true);
-    expect(detectorSelectionNeedsCenter("candidate-a", "candidate-a")).toBe(false);
-    expect(detectorSelectionNeedsCenter("candidate-a", "candidate-b")).toBe(true);
-    expect(detectorSelectionNeedsCenter(undefined, undefined)).toBe(false);
+  it("centers once for a selected map item across viewport refreshes", () => {
+    expect(mapSelectionNeedsCenter(undefined, "place-a")).toBe(true);
+    expect(mapSelectionNeedsCenter("place-a", "place-a")).toBe(false);
+    expect(mapSelectionNeedsCenter("place-a", "place-b")).toBe(true);
+    expect(mapSelectionNeedsCenter(undefined, undefined)).toBe(false);
+  });
+
+  it("frames the unselected collection only once when data becomes available", () => {
+    expect(initialMapCollectionNeedsFrame(false, undefined, 0)).toBe(false);
+    expect(initialMapCollectionNeedsFrame(false, undefined, 12)).toBe(true);
+    expect(initialMapCollectionNeedsFrame(true, undefined, 12)).toBe(false);
+    expect(initialMapCollectionNeedsFrame(false, "place-a", 12)).toBe(false);
   });
 
   it("does not recreate an unchanged terrain configuration after moveend", () => {

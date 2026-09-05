@@ -25,7 +25,8 @@ import {
   overlayLayerPrefix,
   siteMapContainerClassName,
   siteMapStyleIdentity,
-  detectorSelectionNeedsCenter,
+  initialMapCollectionNeedsFrame,
+  mapSelectionNeedsCenter,
   terrainConfigurationNeedsApply,
   type MapLayerVisibility,
 } from "./site-map-policy.js";
@@ -693,6 +694,8 @@ export function SiteMap({
   const sitesRef = useRef(sites);
   const hierarchyPlacesRef = useRef(hierarchyPlaces);
   const selectedRef = useRef(selectedSiteId);
+  const lastCenteredMapItemRef = useRef<string | undefined>(undefined);
+  const initialSiteCollectionFramedRef = useRef(false);
   const detectorCandidatesRef = useRef(detectorCandidates);
   const selectedDetectorCandidateRef = useRef(selectedDetectorCandidateId);
   const lastCenteredDetectorCandidateRef = useRef<string | undefined>(undefined);
@@ -1074,21 +1077,37 @@ export function SiteMap({
     const footprints = instance.getSource("rockdev-place-footprints") as GeoJSONSource | undefined;
     footprints?.setData(hierarchyPlaces
       ? placeFootprintsGeoJson(hierarchyPlaces, selectedSiteId) : emptyLine());
-    if (selectedSiteId) {
+    if (selectedSiteId && mapSelectionNeedsCenter(
+      lastCenteredMapItemRef.current,
+      selectedSiteId,
+    )) {
       const selectedPlace = hierarchyPlaces?.find((place) => place.placeId === selectedSiteId);
       const selected = sites.find((site) => site.id === selectedSiteId);
       const coordinate = selectedPlace
         ? selectedPlace.kind === "BOULDER" ? selectedPlace.location?.coordinates : selectedPlace.labelPoint.coordinates
         : selected?.location.coordinates;
-      if (coordinate) instance.easeTo({ center: coordinate, duration: 300 });
-    } else if (sites.length === 1) {
-      instance.easeTo({ center: sites[0]!.location.coordinates, zoom: 14, duration: 300 });
-    } else if (sites.length > 1) {
-      const bounds = new maplibregl.LngLatBounds();
-      for (const site of sites) bounds.extend(site.location.coordinates);
-      instance.fitBounds(bounds, { padding: 28, maxZoom: 15, duration: 300 });
+      if (coordinate) {
+        lastCenteredMapItemRef.current = selectedSiteId;
+        instance.easeTo({ center: coordinate, duration: 300 });
+      }
+    } else if (!selectedSiteId) {
+      lastCenteredMapItemRef.current = undefined;
+      if (initialMapCollectionNeedsFrame(
+        initialSiteCollectionFramedRef.current,
+        selectedSiteId,
+        sites.length,
+      )) {
+        initialSiteCollectionFramedRef.current = true;
+        if (sites.length === 1) {
+          instance.easeTo({ center: sites[0]!.location.coordinates, zoom: 14, duration: 300 });
+        } else {
+          const bounds = new maplibregl.LngLatBounds();
+          for (const site of sites) bounds.extend(site.location.coordinates);
+          instance.fitBounds(bounds, { padding: 28, maxZoom: 15, duration: 300 });
+        }
+      }
     }
-  }, [hierarchyPlaces, selectedSiteId, sites]);
+  }, [hierarchyPlaces, mapRevision, selectedSiteId, sites]);
 
   useEffect(() => {
     const instance = map.current;
@@ -1107,7 +1126,7 @@ export function SiteMap({
       return;
     }
     const instance = map.current;
-    if (!instance || !loaded.current || !detectorSelectionNeedsCenter(
+    if (!instance || !loaded.current || !mapSelectionNeedsCenter(
       lastCenteredDetectorCandidateRef.current,
       selectedDetectorCandidateId,
     )) return;
