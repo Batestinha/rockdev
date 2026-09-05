@@ -56,6 +56,43 @@ export type PlatformRockdevSourceApprovalBindingV1 = z.infer<
   typeof PlatformRockdevSourceApprovalBindingV1Schema
 >;
 
+const Target044RolloutPathSchema = z.union([
+  z.literal("/v1/rockdev/dgt-acquisition/configuration"),
+  z.literal("/v1/rockdev/dgt-acquisition/configuration/policies"),
+  z.literal("/v1/rockdev/dgt-acquisition/configuration/mainland-boundaries"),
+  z.literal("/v1/rockdev/dgt-acquisition/credential-validations"),
+  z.string().regex(/^\/v1\/rockdev\/dgt-acquisition\/credential-validations\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u),
+  z.literal("/v1/rockdev/dgt-acquisition/previews"),
+  z.string().regex(/^\/v1\/rockdev\/dgt-acquisition\/previews\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u),
+  z.string().regex(/^\/v1\/rockdev\/dgt-acquisition\/previews\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/confirmations$/u),
+  z.string().regex(/^\/v1\/rockdev\/dgt-acquisition\/jobs\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u),
+  z.string().regex(/^\/v1\/rockdev\/dgt-acquisition\/jobs\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/receipt$/u),
+  z.literal("/v2/rockdev/places/regions"),
+  z.literal("/v2/rockdev/place-geometry-previews"),
+  z.string().regex(/^\/v2\/rockdev\/place-geometry-previews\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/confirmations$/u),
+  z.literal("/v2/rockdev/detector-sources"),
+  z.literal("/v2/rockdev/detector-generation-profiles"),
+  z.string().regex(/^\/v2\/rockdev\/detector-generation-profiles\?areaPlaceId=[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u),
+  z.string().regex(/^\/v2\/rockdev\/detector-generation-profiles\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/activations$/u),
+  z.string().regex(/^\/v2\/rockdev\/detector-generation-profiles\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/shadow-runs$/u),
+]);
+
+export function isTarget044RolloutAuthorizationRequest(input: {
+  method: string;
+  path: string;
+  permissionKey: string;
+}): boolean {
+  if (input.permissionKey !== "rockdev.admin") return false;
+  const path = Target044RolloutPathSchema.safeParse(input.path);
+  if (!path.success) return false;
+  const readOnly = input.path === "/v1/rockdev/dgt-acquisition/configuration" ||
+    input.path.includes("/credential-validations/") ||
+    (/^\/v1\/rockdev\/dgt-acquisition\/previews\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(input.path)) ||
+    input.path.includes("/jobs/") ||
+    input.path.startsWith("/v2/rockdev/detector-generation-profiles?");
+  return input.method === (readOnly ? "GET" : "POST");
+}
+
 export const PlatformRockdevAuthorizationRequestV1Schema = z
   .object({
     schemaVersion: z.literal(1),
@@ -81,11 +118,15 @@ export const PlatformRockdevAuthorizationRequestV1Schema = z
     }
     const dgtWorkerRequest = request.path.startsWith("/internal/v1/rockdev/dgt-") &&
       request.permissionKey === "rockdev.dgt.worker";
-    if (request.credential.kind === "MACHINE_DELEGATION" && !approvalRequest && !dgtWorkerRequest) {
+    const target044RolloutRequest = isTarget044RolloutAuthorizationRequest(request);
+    if (
+      request.credential.kind === "MACHINE_DELEGATION" &&
+      !approvalRequest && !dgtWorkerRequest && !target044RolloutRequest
+    ) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ["credential", "kind"],
-        message: "machine delegation is limited to detector source approval and the DGT worker boundary",
+        message: "machine delegation is limited to reviewed source approval, target-044 rollout, and the DGT worker boundary",
       });
     }
     if (request.permissionKey === "rockdev.dgt.worker" &&

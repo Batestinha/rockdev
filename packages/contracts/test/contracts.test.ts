@@ -60,6 +60,40 @@ describe("Rockdev-owned provider contracts", () => {
     }).success).toBe(false);
   });
 
+  it("limits the target-044 machine delegation to the reviewed rollout routes", () => {
+    const credential = {
+      kind: "MACHINE_DELEGATION" as const,
+      authorization: `Bearer ${Buffer.alloc(32, 3).toString("base64url")}`,
+    };
+    const request = {
+      schemaVersion: 1 as const,
+      contract: "topomare.platform.rockdev-request-authorization.v1" as const,
+      requestId: REQUEST_ID,
+      permissionKey: "rockdev.admin" as const,
+      credential,
+    };
+    expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
+      ...request,
+      method: "POST",
+      path: "/v1/rockdev/dgt-acquisition/credential-validations",
+    }).success).toBe(true);
+    expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
+      ...request,
+      method: "GET",
+      path: `/v2/rockdev/detector-generation-profiles?areaPlaceId=${ENTITY_ID}`,
+    }).success).toBe(true);
+    expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
+      ...request,
+      method: "DELETE",
+      path: "/v1/rockdev/dgt-acquisition/credential-validations",
+    }).success).toBe(false);
+    expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
+      ...request,
+      method: "POST",
+      path: "/v1/rockdev/detector-corrections",
+    }).success).toBe(false);
+  });
+
   it("matches Platform's published Rockdev decision fixture digest", () => {
     const request = PlatformRockdevAuthorizationRequestV1Schema.parse({
       schemaVersion: 1,
