@@ -1,9 +1,23 @@
 from __future__ import annotations
 
+import argparse
 import importlib.util
+import json
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+
+try:
+    import numpy as np
+    import rasterio
+    from rasterio.transform import from_origin
+    from rasterio.warp import transform
+except ModuleNotFoundError:
+    np = None
+    rasterio = None
+    from_origin = None
+    transform = None
 
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "generate-cliff-toe-candidates.py"
@@ -87,6 +101,69 @@ class CliffToeCoreTests(unittest.TestCase):
         )
         self.assertIsNone(landing)
 
+    def test_component_seed_buckets_preserve_sorted_separation(self) -> None:
+        class Matrix:
+            def __init__(self, values: list[list[float | bool]]) -> None:
+                self.values = values
+                self.shape = (len(values), len(values[0]))
+
+            def __getitem__(self, location: tuple[int, int]) -> float | bool:
+                return self.values[location[0]][location[1]]
+
+        elevations = Matrix([
+            [10.0] * 20,
+            [10.0] * 20,
+            [9.0] * 20,
+            [10.0] * 20,
+        ])
+        valid = Matrix([[True] * 20 for _ in range(4)])
+        component = tuple((1, column) for column in range(1, 19))
+        self.assertEqual(
+            GENERATOR.component_seeds(component, elevations, valid, 1.0, 4.0),
+            [(1, 1), (1, 5), (1, 9), (1, 13), (1, 17)],
+        )
+
+    def test_nms_buckets_match_the_global_distance_rule(self) -> None:
+        def proposal(row: int, column: int, score: float) -> object:
+            landing = GENERATOR.Landing(row, column, 1, 1.0, 1.0, 1.0, 1.0)
+            return GENERATOR.Proposal(
+                row,
+                column,
+                f"component-{row}-{column}",
+                ((row, column),),
+                (row, column),
+                ((row, column),),
+                landing,
+                1.0,
+                1.0,
+                {},
+                score,
+                {},
+                None,
+                (),
+            )
+
+        proposals = [
+            proposal(4, 4, 0.9),
+            proposal(8, 8, 0.8),
+            proposal(4, 9, 0.7),
+            proposal(15, 4, 0.6),
+            proposal(0, 0, 0.5),
+        ]
+        expected = []
+        for candidate in sorted(
+            proposals,
+            key=lambda item: (-item.weighted_score, item.row, item.column,
+                              item.component_id, item.seed),
+        ):
+            if all(
+                ((candidate.row - retained.row) ** 2 +
+                 (candidate.column - retained.column) ** 2) ** 0.5 >= 6
+                for retained in expected
+            ):
+                expected.append(candidate)
+        self.assertEqual(GENERATOR.deterministic_nms(proposals, 6, 1, 100), expected)
+
     def test_access_score_ignores_restriction_classification(self) -> None:
         access = {"fullScoreThroughMetres": 25, "zeroScoreAtMetres": 1000, "hardMaximumMetres": None}
         private = GENERATOR.classify_access({"access": "private"})
@@ -128,6 +205,106 @@ class CliffToeCoreTests(unittest.TestCase):
         self.assertEqual(segments[0]["wayId"], "9223372036854775807")
         self.assertEqual(segments[0]["highwayClass"], "future_road_class")
         self.assertEqual(segments[0]["access"], "PRIVATE")
+
+    @unittest.skipUnless(rasterio is not None and np is not None, "geospatial runtime is unavailable")
+    def test_disk_backed_tiles_match_a_single_numerical_tile(self) -> None:
+        assert rasterio is not None and np is not None and from_origin is not None and transform is not None
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            analysis = root / "analysis.tif"
+            aoi = root / "aoi.geojson"
+            access = root / "access.geojson"
+            raster_transform = from_origin(-90_000, -120_000, 1, 1)
+            values = np.fromfunction(lambda row, column: 100 + row * 0.05 + column * 0.02,
+                                     (24, 32), dtype=np.float32).astype(np.float32)
+            with rasterio.open(
+                analysis,
+                "w",
+                driver="GTiff",
+                width=values.shape[1],
+                height=values.shape[0],
+                count=1,
+                dtype="float32",
+                crs="EPSG:3763",
+                transform=raster_transform,
+                nodata=-9999,
+            ) as dataset:
+                dataset.write(values, 1)
+            projected_x = [-89_999, -89_969, -89_969, -89_999, -89_999]
+            projected_y = [-120_001, -120_001, -120_023, -120_023, -120_001]
+            longitudes, latitudes = transform("EPSG:3763", "EPSG:4326", projected_x, projected_y)
+            aoi.write_text(json.dumps({
+                "type": "Polygon",
+                "coordinates": [[list(point) for point in zip(longitudes, latitudes, strict=True)]],
+            }), encoding="utf-8")
+            access.write_text(json.dumps({"type": "FeatureCollection", "features": []}), encoding="utf-8")
+            detector_configuration = {
+                "algorithm": "CLIFF_TOE_APRON_V1",
+                "analysisResolutionMetres": 2,
+                "minimumCandidateSeparationMetres": 12,
+                "maximumCandidates": 5_000,
+                "sourceFace": {
+                    "minimumSlopeDegrees": 33,
+                    "minimumAbsoluteCurvaturePerMetre": 0.4,
+                    "minimumConnectedAreaSquareMetres": 16,
+                    "seedSpacingMetres": 16,
+                    "slopeSaturationDegrees": 60,
+                    "curvatureSaturationPerMetre": 2,
+                },
+                "descent": {
+                    "minimumTraceMetres": 8,
+                    "maximumTraceMetres": 180,
+                    "minimumVerticalDropMetres": 4,
+                    "corridorHalfWidthMetres": 8,
+                    "dropSaturationMetres": 30,
+                },
+                "landing": {
+                    "maximumMeanSlopeDegrees": 18,
+                    "minimumRoughnessMetres": 0.3,
+                    "minimumLocalReliefMetres": 0.7,
+                    "patchRadiusMetres": 8,
+                    "minimumQualifyingFraction": 0.5,
+                    "slopeSaturationDegrees": 0,
+                    "roughnessSaturationMetres": 1.5,
+                    "reliefSaturationMetres": 2,
+                },
+                "access": {
+                    "fullScoreThroughMetres": 25,
+                    "zeroScoreAtMetres": 1_000,
+                    "hardMaximumMetres": None,
+                },
+                "weights": {
+                    "sourceSlope": 10,
+                    "sourceCurvature": 10,
+                    "verticalDrop": 15,
+                    "landingGentleness": 15,
+                    "landingRoughness": 20,
+                    "landingRelief": 20,
+                    "access": 10,
+                },
+                "acceptanceScore": 0.35,
+                "reasonThresholds": {
+                    "strongSourceFace": 0.7,
+                    "strongLanding": 0.7,
+                    "accessible": 0.5,
+                },
+            }
+            arguments = argparse.Namespace(
+                analysis=str(analysis),
+                aoi=str(aoi),
+                access=str(access),
+                output=str(root / "unused-output.json"),
+            )
+            original_tile_cells = GENERATOR.MAXIMUM_ANALYSIS_TILE_CELLS
+            try:
+                GENERATOR.MAXIMUM_ANALYSIS_TILE_CELLS = 40
+                tiled = GENERATOR.build_runtime_candidates(arguments, detector_configuration)
+                GENERATOR.MAXIMUM_ANALYSIS_TILE_CELLS = 4_000_000
+                single_tile = GENERATOR.build_runtime_candidates(arguments, detector_configuration)
+            finally:
+                GENERATOR.MAXIMUM_ANALYSIS_TILE_CELLS = original_tile_cells
+            self.assertEqual(tiled, single_tile)
+            self.assertEqual(tiled["resolutionMetres"], 2)
 
 
 if __name__ == "__main__":

@@ -15,7 +15,10 @@ import math
 import os
 import stat
 from collections import deque
+from contextlib import ExitStack
 from dataclasses import dataclass
+from functools import lru_cache
+from tempfile import TemporaryFile
 from typing import Any, Iterable
 
 
@@ -24,7 +27,10 @@ MAXIMUM_AOI_BYTES = 32 * 1_048_576
 MAXIMUM_ACCESS_BYTES = 512 * 1_048_576
 MAXIMUM_CONFIGURATION_BYTES = 64 * 1_024
 MAXIMUM_OUTPUT_BYTES = 256 * 1_048_576
-MAXIMUM_ANALYSIS_CELLS = 40_000_000
+# The complete analysis grid is backed by anonymous files in the detector
+# volume. Numerical work remains bounded to one in-memory tile at a time.
+MAXIMUM_ANALYSIS_CELLS = 160_000_000
+MAXIMUM_ANALYSIS_TILE_CELLS = 4_000_000
 MAXIMUM_FACE_CELLS = 5_000_000
 D8 = ((-1, -1), (-1, 0), (-1, 1), (0, -1), (0, 1), (1, -1), (1, 0), (1, 1))
 EXCLUDED_HIGHWAYS = {
@@ -351,14 +357,24 @@ def deterministic_nms(
     maximum_candidates: int,
 ) -> list[Proposal]:
     selected: list[Proposal] = []
+    bucket_size = max(1, math.ceil(separation_metres / resolution_metres))
+    buckets: dict[tuple[int, int], list[Proposal]] = {}
     for proposal in sorted(
         proposals,
         key=lambda item: (-item.weighted_score, item.row, item.column, item.component_id, item.seed),
     ):
+        bucket = (proposal.row // bucket_size, proposal.column // bucket_size)
+        nearby = (
+            retained
+            for row_delta in (-1, 0, 1)
+            for column_delta in (-1, 0, 1)
+            for retained in buckets.get((bucket[0] + row_delta, bucket[1] + column_delta), [])
+        )
         if any(math.hypot(proposal.row - retained.row, proposal.column - retained.column) *
-               resolution_metres < separation_metres for retained in selected):
+               resolution_metres < separation_metres for retained in nearby):
             continue
         selected.append(proposal)
+        buckets.setdefault(bucket, []).append(proposal)
         if len(selected) >= maximum_candidates:
             break
     return selected
@@ -405,6 +421,7 @@ def _window_values(values: Any, valid: Any, row: int, column: int, radius: int) 
 def landing_metrics(
     elevation: Any, slope: Any, valid: Any, row: int, column: int,
     radius_cells: int, configuration: dict[str, Any],
+    qualifying_reader: Any | None = None,
 ) -> tuple[float, float, float, float] | None:
     import numpy as np
 
@@ -422,13 +439,19 @@ def landing_metrics(
     roughness = float(np.std(elevations))
     relief = float(np.max(elevations) - np.min(elevations))
     landing = configuration["landing"]
+
+    def qualifies(candidate_row: int, candidate_column: int) -> bool:
+        if float(slope[candidate_row, candidate_column]) > landing["maximumMeanSlopeDegrees"]:
+            return False
+        if qualifying_reader is not None:
+            return bool(qualifying_reader(candidate_row, candidate_column))
+        local = _window_values(elevation, valid, candidate_row, candidate_column, 1)
+        return (len(local) >= 4 and float(np.std(local)) >= landing["minimumRoughnessMetres"]
+                and max(local) - min(local) >= landing["minimumLocalReliefMetres"])
+
     qualifying = sum(
         1 for candidate_row, candidate_column in included
-        if float(slope[candidate_row, candidate_column]) <= landing["maximumMeanSlopeDegrees"]
-        and (lambda local: len(local) >= 4 and float(np.std(local)) >= landing["minimumRoughnessMetres"]
-             and max(local) - min(local) >= landing["minimumLocalReliefMetres"])(
-                 _window_values(elevation, valid, candidate_row, candidate_column, 1)
-             )
+        if qualifies(candidate_row, candidate_column)
     )
     return float(np.mean(slopes)), roughness, relief, qualifying / len(included)
 
@@ -512,10 +535,20 @@ def component_seeds(
         ):
             boundary.append((row, column))
     selected = []
+    bucket_size = max(1, math.ceil(spacing_metres / resolution_metres))
+    buckets: dict[tuple[int, int], list[tuple[int, int]]] = {}
     for seed in sorted(boundary):
+        bucket = (seed[0] // bucket_size, seed[1] // bucket_size)
+        nearby = (
+            old
+            for row_delta in (-1, 0, 1)
+            for column_delta in (-1, 0, 1)
+            for old in buckets.get((bucket[0] + row_delta, bucket[1] + column_delta), [])
+        )
         if all(math.hypot(seed[0] - old[0], seed[1] - old[1]) * resolution_metres >= spacing_metres
-               for old in selected):
+               for old in nearby):
             selected.append(seed)
+            buckets.setdefault(bucket, []).append(seed)
     return selected
 
 
@@ -526,7 +559,7 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
     from rasterio.features import geometry_mask
     from rasterio.transform import xy
     from rasterio.warp import transform, transform_geom
-    from rasterio.windows import Window, bounds as window_bounds, from_bounds
+    from rasterio.windows import Window, bounds as window_bounds, from_bounds, transform as window_transform
 
     aoi_document = load_json(arguments.aoi, MAXIMUM_AOI_BYTES)
     if isinstance(aoi_document, dict) and aoi_document.get("type") == "FeatureCollection":
@@ -540,7 +573,7 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
         raise ValueError("detector AOI must contain polygon geometry")
     access_segments = parse_access_ways(load_json(arguments.access, MAXIMUM_ACCESS_BYTES))
     require_regular_file(arguments.analysis, MAXIMUM_COG_BYTES)
-    with rasterio.open(arguments.analysis) as dataset:
+    with rasterio.open(arguments.analysis) as dataset, ExitStack() as temporary_arrays:
         if (dataset.driver != "GTiff" or dataset.count != 1 or dataset.crs is None or
                 dataset.crs.to_epsg() != 3763 or dataset.nodata is None):
             raise ValueError("analysis input is not the reviewed one-band EPSG:3763 DTM")
@@ -565,39 +598,165 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
         output_height = max(1, math.ceil(raw.height / factor))
         output_width = max(1, math.ceil(raw.width / factor))
         if output_height * output_width > MAXIMUM_ANALYSIS_CELLS:
-            raise ValueError("detector Area exceeds the bounded in-memory analysis grid")
-        masked = dataset.read(1, window=raw, out_shape=(output_height, output_width),
-                              resampling=Resampling.average, masked=True)
-        elevations = np.asarray(masked.filled(np.nan), dtype=np.float32)
+            raise ValueError("detector Area exceeds the bounded analysis grid")
+        if output_width > MAXIMUM_ANALYSIS_TILE_CELLS:
+            raise ValueError("detector analysis row exceeds the in-memory tile bound")
+
+        def temporary_memmap(dtype: Any) -> Any:
+            stream = temporary_arrays.enter_context(TemporaryFile(
+                mode="w+b", dir=os.path.dirname(arguments.output),
+            ))
+            stream.truncate(output_height * output_width * np.dtype(dtype).itemsize)
+            return np.memmap(stream, dtype=dtype, mode="r+", shape=(output_height, output_width))
+
+        elevations = temporary_memmap(np.float32)
+        valid = temporary_memmap(np.bool_)
+        slope = temporary_memmap(np.float32)
+        curvature = temporary_memmap(np.float32)
+        face_mask = temporary_memmap(np.bool_)
         west, south, east, north = window_bounds(raw, dataset.transform)
         analysis_transform = rasterio.transform.from_bounds(west, south, east, north, output_width, output_height)
-        inside = geometry_mask(projected_aoi, out_shape=elevations.shape, transform=analysis_transform,
-                               invert=True, all_touched=False)
-        valid = np.isfinite(elevations) & inside
-        if np.count_nonzero(valid) < 16:
+        tile_rows = max(1, MAXIMUM_ANALYSIS_TILE_CELLS // output_width)
+        source_rows_per_output_row = raw.height / output_height
+        for row_start in range(0, output_height, tile_rows):
+            row_end = min(output_height, row_start + tile_rows)
+            rows = row_end - row_start
+            source_window = Window(
+                raw.col_off,
+                raw.row_off + row_start * source_rows_per_output_row,
+                raw.width,
+                rows * source_rows_per_output_row,
+            )
+            masked = dataset.read(
+                1,
+                window=source_window,
+                out_shape=(rows, output_width),
+                resampling=Resampling.average,
+                masked=True,
+            )
+            tile_elevations = np.asarray(masked.filled(np.nan), dtype=np.float32)
+            tile_transform = window_transform(
+                Window(0, row_start, output_width, rows), analysis_transform,
+            )
+            inside = geometry_mask(
+                projected_aoi,
+                out_shape=tile_elevations.shape,
+                transform=tile_transform,
+                invert=True,
+                all_touched=False,
+            )
+            elevations[row_start:row_end, :] = tile_elevations
+            valid[row_start:row_end, :] = np.isfinite(tile_elevations) & inside
+        valid_count = int(np.count_nonzero(valid))
+        if valid_count < 16:
             return {"resolutionMetres": configuration["analysisResolutionMetres"], "proposals": []}
-        fill_value = float(np.nanmedian(elevations[valid]))
-        filled = np.where(valid, elevations, fill_value).astype(np.float32)
+        valid_elevations = np.asarray(elevations[valid], dtype=np.float32)
+        fill_value = float(np.median(valid_elevations))
+        del valid_elevations
         resolution = (abs(analysis_transform.a) + abs(analysis_transform.e)) / 2
-        gradient_y, gradient_x = np.gradient(filled, resolution)
-        slope = np.degrees(np.arctan(np.hypot(gradient_x, gradient_y))).astype(np.float32)
-        padded = np.pad(filled, 1, mode="edge")
-        curvature = ((padded[:-2, 1:-1] + padded[2:, 1:-1] + padded[1:-1, :-2] +
-                      padded[1:-1, 2:] - 4 * filled) / (resolution * resolution)).astype(np.float32)
-        core_valid = valid.copy()
-        for delta_row, delta_column in D8:
-            core_valid &= np.roll(np.roll(valid, delta_row, axis=0), delta_column, axis=1)
-        core_valid[[0, -1], :] = False
-        core_valid[:, [0, -1]] = False
+
+        # A one-cell halo makes the tiled gradient and curvature calculations
+        # identical to their global-grid definitions at every retained row.
+        for row_start in range(0, output_height, tile_rows):
+            row_end = min(output_height, row_start + tile_rows)
+            halo_start = max(0, row_start - 1)
+            halo_end = min(output_height, row_end + 1)
+            local_valid = np.asarray(valid[halo_start:halo_end, :])
+            local_elevations = np.asarray(elevations[halo_start:halo_end, :])
+            filled = np.where(local_valid, local_elevations, fill_value).astype(np.float32)
+            gradient_y, gradient_x = np.gradient(filled, resolution)
+            local_slope = np.degrees(np.arctan(np.hypot(gradient_x, gradient_y))).astype(np.float32)
+            padded = np.pad(filled, 1, mode="edge")
+            local_curvature = ((
+                padded[:-2, 1:-1] + padded[2:, 1:-1] + padded[1:-1, :-2] +
+                padded[1:-1, 2:] - 4 * filled
+            ) / (resolution * resolution)).astype(np.float32)
+            retained_start = row_start - halo_start
+            retained_end = retained_start + row_end - row_start
+            slope[row_start:row_end, :] = local_slope[retained_start:retained_end, :]
+            curvature[row_start:row_end, :] = local_curvature[retained_start:retained_end, :]
+
         source = configuration["sourceFace"]
-        face_mask = core_valid & (slope >= source["minimumSlopeDegrees"]) & (
-            np.abs(curvature) >= source["minimumAbsoluteCurvaturePerMetre"])
-        if int(np.count_nonzero(face_mask)) > MAXIMUM_FACE_CELLS:
+        face_count = 0
+        for row_start in range(0, output_height, tile_rows):
+            row_end = min(output_height, row_start + tile_rows)
+            halo_start = max(0, row_start - 1)
+            halo_end = min(output_height, row_end + 1)
+            local_valid = np.asarray(valid[halo_start:halo_end, :])
+            padded_valid = np.pad(local_valid, 1, mode="constant", constant_values=False)
+            retained_start = row_start - halo_start
+            rows = row_end - row_start
+            core_valid = local_valid[retained_start:retained_start + rows, :].copy()
+            for delta_row, delta_column in D8:
+                core_valid &= padded_valid[
+                    1 + retained_start + delta_row:1 + retained_start + rows + delta_row,
+                    1 + delta_column:1 + output_width + delta_column,
+                ]
+            local_face_mask = core_valid & (
+                slope[row_start:row_end, :] >= source["minimumSlopeDegrees"]
+            ) & (
+                np.abs(curvature[row_start:row_end, :]) >=
+                source["minimumAbsoluteCurvaturePerMetre"]
+            )
+            face_mask[row_start:row_end, :] = local_face_mask
+            face_count += int(np.count_nonzero(local_face_mask))
+        if face_count > MAXIMUM_FACE_CELLS:
             raise ValueError("source-face mask exceeds its deterministic component bound")
         components = connected_components(face_mask)
         proposals: list[Proposal] = []
         radius_cells = max(1, int(math.ceil(configuration["landing"]["patchRadiusMetres"] / resolution)))
         corridor_cells = max(0, int(math.floor(configuration["descent"]["corridorHalfWidthMetres"] / resolution)))
+        corridor_offsets = sorted(
+            (row_delta, column_delta)
+            for row_delta in range(-corridor_cells, corridor_cells + 1)
+            for column_delta in range(-corridor_cells, corridor_cells + 1)
+            if row_delta * row_delta + column_delta * column_delta <= corridor_cells * corridor_cells
+        )
+
+        def corridor(center: tuple[int, int]) -> list[tuple[int, int]]:
+            center_row, center_column = center
+            return [
+                (center_row + row_delta, center_column + column_delta)
+                for row_delta, column_delta in corridor_offsets
+                if 0 <= center_row + row_delta < elevations.shape[0]
+                and 0 <= center_column + column_delta < elevations.shape[1]
+            ] or [(center_row, center_column)]
+
+        @lru_cache(maxsize=250_000)
+        def metrics(candidate_row: int, candidate_column: int) -> tuple[float, float, float, float] | None:
+            if not bool(valid[candidate_row, candidate_column]):
+                return None
+            return landing_metrics(
+                elevations,
+                slope,
+                valid,
+                candidate_row,
+                candidate_column,
+                radius_cells,
+                configuration,
+                qualifying_cell,
+            )
+
+        @lru_cache(maxsize=500_000)
+        def qualifying_cell(candidate_row: int, candidate_column: int) -> bool:
+            if (not bool(valid[candidate_row, candidate_column]) or
+                    float(slope[candidate_row, candidate_column]) >
+                    configuration["landing"]["maximumMeanSlopeDegrees"]):
+                return False
+            local = _window_values(elevations, valid, candidate_row, candidate_column, 1)
+            return (
+                len(local) >= 4 and
+                float(np.std(local)) >= configuration["landing"]["minimumRoughnessMetres"] and
+                max(local) - min(local) >= configuration["landing"]["minimumLocalReliefMetres"]
+            )
+
+        @lru_cache(maxsize=100_000)
+        def channels(candidate_row: int, candidate_column: int) -> dict[str, list[float]] | None:
+            return terrain_channels(
+                elevations, slope, curvature, valid, candidate_row, candidate_column,
+            )
+
+        ways_by_cell: dict[tuple[int, int], dict[str, Any] | None] = {}
         for component_index, component in enumerate(components):
             area = len(component) * resolution * resolution
             if area < source["minimumConnectedAreaSquareMetres"]:
@@ -610,33 +769,21 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
                 trace = d8_trace(elevations, valid, seed, resolution, configuration["descent"]["maximumTraceMetres"])
                 if len(trace) < 2:
                     continue
-                def corridor(center: tuple[int, int]) -> list[tuple[int, int]]:
-                    center_row, center_column = center
-                    return sorted(
-                        (center_row + row_delta, center_column + column_delta)
-                        for row_delta in range(-corridor_cells, corridor_cells + 1)
-                        for column_delta in range(-corridor_cells, corridor_cells + 1)
-                        if row_delta * row_delta + column_delta * column_delta <= corridor_cells * corridor_cells
-                        and 0 <= center_row + row_delta < elevations.shape[0]
-                        and 0 <= center_column + column_delta < elevations.shape[1]
-                    ) or [(center_row, center_column)]
-                def metrics(candidate_row: int, candidate_column: int) -> tuple[float, float, float, float] | None:
-                    if not bool(valid[candidate_row, candidate_column]):
-                        return None
-                    return landing_metrics(elevations, slope, valid, candidate_row, candidate_column,
-                                           radius_cells, configuration)
                 landing_result = first_qualifying_landing(
                     trace, elevations, members, resolution, configuration, corridor, metrics,
                 )
                 if landing_result is None:
                     continue
-                channels = terrain_channels(
-                    elevations, slope, curvature, valid, landing_result.row, landing_result.column,
-                )
-                if channels is None:
+                terrain = channels(landing_result.row, landing_result.column)
+                if terrain is None:
                     continue
                 projected_x, projected_y = xy(analysis_transform, landing_result.row, landing_result.column, offset="center")
-                way = nearest_way(float(projected_x), float(projected_y), access_segments)
+                landing_cell = (landing_result.row, landing_result.column)
+                if landing_cell not in ways_by_cell:
+                    ways_by_cell[landing_cell] = nearest_way(
+                        float(projected_x), float(projected_y), access_segments,
+                    )
+                way = ways_by_cell[landing_cell]
                 proximity = access_score(way["distanceMetres"] if way else None, configuration["access"])
                 if proximity < 0:
                     continue
@@ -649,7 +796,7 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
                 proposals.append(Proposal(
                     landing_result.row, landing_result.column, component_id, component, seed, trace[:landing_result.trace_step + 1],
                     landing_result, maximum_slope, maximum_curvature, components_score, weighted,
-                    channels, way, reasons,
+                    terrain, way, reasons,
                 ))
         selected = deterministic_nms(proposals, configuration["minimumCandidateSeparationMetres"],
                                      resolution, configuration["maximumCandidates"])

@@ -335,7 +335,8 @@ The flow is:
    set, ACCESS_WAYS artifact, immutable generation profile, and a small v4 `.job.json` in the
    dedicated detector volume. The Rockdev-owned,
    network-isolated worker verifies the COG/AOI against that source manifest, derives and
-   non-max-suppresses bounded 16×16 terrain patches itself, scores them, submits the run only to the
+   non-max-suppresses bounded 16×16 terrain patches itself, using anonymous disk-backed global
+   arrays and bounded in-memory numerical tiles for park-scale grids. It scores them, submits the run only to the
    authenticated internal API, and writes an immutable receipt binding the generated candidate-set
    digest. Legacy v1–v3 jobs remain readable, but new generation uses v4 and
    `CLIFF_TOE_APRON_V1`; no external
