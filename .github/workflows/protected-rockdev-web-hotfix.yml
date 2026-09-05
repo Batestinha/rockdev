@@ -30,7 +30,7 @@ jobs:
       SOURCE_COMMIT: ${{ inputs.source_commit }}
       RELEASE_TAG: ${{ inputs.release_tag }}
       GH_TOKEN: ${{ github.token }}
-      IMAGE_REPOSITORY: ghcr.io/batestinha/rockdev-web
+      IMAGE_REPOSITORY: ghcr.io/batestinha/rockdev-web-protected
       BUILDKIT_IMAGE: moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8
       ROCKDEV_NODE_IMAGE: node@sha256:d2166de198f26e17e5a442f537754dd616ab069c47cc57b889310a717e0abbf9
       ROCKDEV_NGINX_IMAGE: nginx@sha256:42a516af16b852e33b7682d5ef8acbd5d13fe08fecadc7ed98605ba5e3b26ab8
@@ -109,6 +109,7 @@ jobs:
             --sbom=false \
             --push \
             --tag "$image_tag" \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --metadata-file "$metadata_path" \
             --build-arg "ROCKDEV_NODE_IMAGE=$ROCKDEV_NODE_IMAGE" \
             --build-arg "ROCKDEV_NGINX_IMAGE=$ROCKDEV_NGINX_IMAGE" \
