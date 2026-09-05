@@ -43,6 +43,7 @@ export class DgtStorageError extends Error {
       | "storage_exhausted"
       | "unsafe_storage"
       | "download_failed"
+      | "provider_unavailable"
       | "range_mismatch"
       | "validator_missing"
       | "validator_drift"
@@ -85,6 +86,9 @@ export function validateRangeResponse(
   offset: number,
   expected?: { totalBytes: number; validator: ResponseValidator },
 ): { totalBytes: number; validator: ResponseValidator; responseBytes: number } {
+  if (status >= 500 && status <= 599) {
+    throw new DgtStorageError("provider_unavailable", "download provider is temporarily unavailable");
+  }
   const validator = responseValidator(headers);
   const contentLength = scalarHeader(headers, "content-length");
   if (!contentLength || !/^[1-9][0-9]*$/u.test(contentLength)) {
@@ -116,6 +120,13 @@ export function validateRangeResponse(
     throw new DgtStorageError("validator_drift", "download validator changed during resume");
   }
   return { totalBytes, validator, responseBytes };
+}
+
+export function providerRetryDelayMilliseconds(attempt: number): number {
+  if (!Number.isInteger(attempt) || attempt < 0 || attempt > 3) {
+    throw new DgtStorageError("download_failed", "download retry attempt is outside its bound");
+  }
+  return [5_000, 10_000, 30_000, 60_000][attempt]!;
 }
 
 async function validateDirectory(path: string): Promise<void> {
@@ -417,7 +428,12 @@ export async function downloadItem(input: {
         await handle.datasync();
       } catch (error) {
         response?.stream.destroy();
-        if (error instanceof DgtStorageError) throw error;
+        if (error instanceof DgtStorageError) {
+          if (error.code !== "provider_unavailable" || attempt === 4) throw error;
+          await input.onProgress?.();
+          await new Promise((resolve) => setTimeout(resolve, providerRetryDelayMilliseconds(attempt)));
+          await input.onProgress?.();
+        }
         if (attempt === 4) {
           throw new DgtStorageError("download_failed", "download failed after five attempts");
         }

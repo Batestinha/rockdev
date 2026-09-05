@@ -13,7 +13,9 @@ import {
   validateUrl,
 } from "./safe-network.js";
 import {
+  DgtStorageError,
   prepareStorage,
+  providerRetryDelayMilliseconds,
   publishContentAddressed,
   responseValidator,
   validateRangeResponse,
@@ -136,6 +138,28 @@ describe("validator-bound Range resume", () => {
     expect(() => validateRangeResponse(206, {
       etag: '"v1"', "content-length": "59", "content-range": "bytes 40-99/100",
     }, 40, expected)).toThrow(/range/u);
+  });
+
+  it("classifies provider 5xx before inspecting file validators", () => {
+    for (const status of [500, 502, 503, 504]) {
+      try {
+        validateRangeResponse(status, {
+          etag: 'W/"provider-error"',
+          "content-length": "48",
+          "content-type": "application/json",
+        }, 0);
+        throw new Error("expected provider response validation to fail");
+      } catch (error) {
+        expect(error).toBeInstanceOf(DgtStorageError);
+        expect((error as DgtStorageError).code).toBe("provider_unavailable");
+      }
+    }
+  });
+
+  it("uses a bounded provider retry schedule", () => {
+    expect([0, 1, 2, 3].map(providerRetryDelayMilliseconds))
+      .toEqual([5_000, 10_000, 30_000, 60_000]);
+    expect(() => providerRetryDelayMilliseconds(4)).toThrow(/outside its bound/u);
   });
 
   it("publishes originals under read-only content-addressed names", async () => {
