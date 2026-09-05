@@ -566,7 +566,9 @@ export class RockdevPlaceService {
                ST_AsGeoJSON(computed_label_point)::text AS computed_label_point,
                ST_AsGeoJSON(computed_footprint)::text AS computed_footprint,
                direct_sibling_subtree_ids, basis, basis_sha256, created_at, expires_at
-        FROM rockdev.place_geometry_previews WHERE id = $1 FOR SHARE
+        -- Preview rows are immutable. A row lock adds no serialization here and
+        -- would require UPDATE authority on this append-only evidence table.
+        FROM rockdev.place_geometry_previews WHERE id = $1
       `, [request.previewId]);
       const preview = previewResult.rows[0];
       if (!preview || preview.actor_user_id !== actorUserId || preview.request_sha256 !== request.requestSha256) {
