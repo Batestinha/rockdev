@@ -1,5 +1,26 @@
 import type { RockdevMapCatalog, RockdevMapSource } from "@topomare/rockdev-contracts";
 
+export interface MapStyleReadyTarget {
+  once(event: "style.load", listener: () => void): unknown;
+  isStyleLoaded(): boolean | void;
+}
+
+export function initializeWhenMapStyleReady(
+  target: MapStyleReadyTarget,
+  initialize: () => void,
+  enqueue: (callback: () => void) => void = queueMicrotask,
+): void {
+  let initialized = false;
+  const initializeOnce = () => {
+    if (initialized) return;
+    initialize();
+    initialized = true;
+  };
+
+  target.once("style.load", initializeOnce);
+  if (target.isStyleLoaded()) enqueue(initializeOnce);
+}
+
 export function siteMapContainerClassName(picking: boolean): string {
   return `maplibregl-map site-map${picking ? " site-map--picking" : ""}`;
 }

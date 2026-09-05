@@ -16,6 +16,10 @@ export const ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS = [
   /^\/api\/v1\/rockdev\/dgt-acquisition(?:[/?]|$)/u,
 ];
 
+export const ROCKDEV_SERVICE_WORKER_IMPORTS = [
+  "/rockdev-sw-overlay-recovery-2.js",
+] as const;
+
 export default defineConfig(({ mode }) => {
   const environment = loadEnv(mode, process.cwd(), "");
   const rockdevTarget = environment.ROCKDEV_DEV_API_PROXY_TARGET ?? "http://127.0.0.1:3300";
@@ -54,6 +58,7 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           cleanupOutdatedCaches: true,
+          importScripts: [...ROCKDEV_SERVICE_WORKER_IMPORTS],
           navigateFallback: "/index.html",
           navigateFallbackDenylist: ROCKDEV_NAVIGATION_FALLBACK_DENYLIST,
           globPatterns: ["**/*.{js,css,html,svg,woff2,wasm}"],

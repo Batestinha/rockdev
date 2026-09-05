@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   initialMapCollectionNeedsFrame,
+  initializeWhenMapStyleReady,
   mapSelectionNeedsCenter,
   mapSelectionVisibilityOperations,
   mapViewportNeedsUpdate,
@@ -11,6 +12,48 @@ import {
 import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
 
 describe("MapLibre container ownership", () => {
+  it("initializes interactive layers from style readiness without waiting for full map load", () => {
+    let styleLoad: (() => void) | undefined;
+    let initialized = 0;
+    const target = {
+      once(event: "style.load", listener: () => void) {
+        expect(event).toBe("style.load");
+        styleLoad = listener;
+      },
+      isStyleLoaded: () => false,
+    };
+
+    initializeWhenMapStyleReady(target, () => {
+      initialized += 1;
+    });
+    expect(initialized).toBe(0);
+    styleLoad?.();
+    styleLoad?.();
+    expect(initialized).toBe(1);
+  });
+
+  it("closes the already-loaded style race and still initializes only once", () => {
+    let styleLoad: (() => void) | undefined;
+    let queued: (() => void) | undefined;
+    let initialized = 0;
+    const target = {
+      once(_event: "style.load", listener: () => void) {
+        styleLoad = listener;
+      },
+      isStyleLoaded: () => true,
+    };
+
+    initializeWhenMapStyleReady(target, () => {
+      initialized += 1;
+    }, (callback) => {
+      queued = callback;
+    });
+    expect(initialized).toBe(0);
+    queued?.();
+    styleLoad?.();
+    expect(initialized).toBe(1);
+  });
+
   it("retains both React and MapLibre containment classes through interaction toggles", () => {
     const modes = [false, true, false, true, true, false];
     const classes = modes.map(siteMapContainerClassName);

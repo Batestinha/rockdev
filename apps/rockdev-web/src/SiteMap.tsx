@@ -26,6 +26,7 @@ import {
   siteMapContainerClassName,
   siteMapStyleIdentity,
   initialMapCollectionNeedsFrame,
+  initializeWhenMapStyleReady,
   mapSelectionNeedsCenter,
   terrainConfigurationNeedsApply,
   type MapLayerVisibility,
@@ -764,8 +765,8 @@ export function SiteMap({
       });
     };
     instance.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-left");
-    instance.on("load", () => {
-      loaded.current = true;
+    const initializeInteractiveMap = () => {
+      if (loaded.current) return;
       addInteractiveLayers(
         instance,
         sitesRef.current,
@@ -775,6 +776,7 @@ export function SiteMap({
         selectedDetectorCandidateRef.current,
         showDetectorCandidatesRef.current,
       );
+      loaded.current = true;
       applyLayerSelection(
         mapCatalog,
         instance,
@@ -788,7 +790,8 @@ export function SiteMap({
       );
       reportViewport();
       setMapRevision((current) => current + 1);
-    });
+    };
+    initializeWhenMapStyleReady(instance, initializeInteractiveMap);
     instance.on("click", async (event) => {
       if (packSelectionRef.current) {
         const coordinate: [number, number] = [event.lngLat.lng, event.lngLat.lat];

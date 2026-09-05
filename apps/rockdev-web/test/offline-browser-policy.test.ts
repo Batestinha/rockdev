@@ -1,8 +1,10 @@
+import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import { supportsRockdevOfflineCapabilities } from "../src/offline-storage.js";
 import {
   ROCKDEV_NAVIGATION_FALLBACK_DENYLIST,
   ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS,
+  ROCKDEV_SERVICE_WORKER_IMPORTS,
 } from "../vite.config.js";
 
 describe("RockDev offline browser capability policy", () => {
@@ -57,5 +59,19 @@ describe("RockDev offline browser capability policy", () => {
     }
     expect(ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS.some((pattern) =>
       pattern.test("/maps/arrabida.pmtiles"))).toBe(false);
+  });
+
+  it("refreshes controlled windows once when the repaired worker activates", async () => {
+    expect(ROCKDEV_SERVICE_WORKER_IMPORTS).toEqual([
+      "/rockdev-sw-overlay-recovery-2.js",
+    ]);
+    const recovery = await readFile(
+      new URL("../public/rockdev-sw-overlay-recovery-2.js", import.meta.url),
+      "utf8",
+    );
+    expect(recovery).toContain('addEventListener("activate"');
+    expect(recovery).toContain("clients.claim()");
+    expect(recovery).toContain("setTimeout");
+    expect(recovery).toContain("client.navigate(client.url)");
   });
 });
