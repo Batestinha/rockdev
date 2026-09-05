@@ -340,11 +340,29 @@ BEGIN
     OR NOT pg_catalog.has_table_privilege(
       'rockdev_api', 'rockdev.detector_candidate_events', 'SELECT,INSERT'
     )
+    OR NOT pg_catalog.has_table_privilege(
+      'rockdev_api', 'rockdev.dgt_catalog_snapshots', 'SELECT,INSERT'
+    )
+    OR NOT pg_catalog.has_table_privilege(
+      'rockdev_api', 'rockdev.dgt_collection_snapshots', 'SELECT,INSERT'
+    )
+    OR NOT pg_catalog.has_table_privilege(
+      'rockdev_api', 'rockdev.dgt_acquisition_claims', 'SELECT,INSERT'
+    )
     OR pg_catalog.has_table_privilege(
       'rockdev_api', 'rockdev.detector_runs', 'UPDATE,DELETE,TRUNCATE'
     )
     OR pg_catalog.has_table_privilege(
       'rockdev_api', 'rockdev.detector_candidate_events', 'UPDATE,DELETE,TRUNCATE'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_api', 'rockdev.dgt_catalog_snapshots', 'UPDATE,DELETE,TRUNCATE'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_api', 'rockdev.dgt_collection_snapshots', 'UPDATE,DELETE,TRUNCATE'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_api', 'rockdev.dgt_acquisition_claims', 'UPDATE,DELETE,TRUNCATE'
     )
     OR NOT pg_catalog.has_function_privilege(
       'rockdev_api', 'rockdev.start_topo(uuid,uuid,text)', 'EXECUTE'

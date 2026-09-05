@@ -344,6 +344,15 @@ $immutable_triggers$;
 DO $conditional_grants$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'rockdev_api') THEN
+    -- DGT workers authenticate only at the API boundary and never receive a
+    -- database credential. Reassert the three append-only writes omitted by
+    -- migration 037 so the API can persist worker evidence without UPDATE,
+    -- DELETE, or TRUNCATE authority.
+    GRANT INSERT ON TABLE
+      rockdev.dgt_catalog_snapshots,
+      rockdev.dgt_collection_snapshots,
+      rockdev.dgt_acquisition_claims
+    TO rockdev_api;
     GRANT SELECT, INSERT, UPDATE ON TABLE
       rockdev.development_place_containers,
       rockdev.boulders
