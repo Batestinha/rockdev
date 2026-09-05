@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { canonicalJson } from "@topomare/rockdev-contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -155,5 +156,63 @@ describe("DGT acquisition queue", () => {
       .nextAcquisitionJob("018fd3dd-7f55-7c33-b2c7-66c6f7f14d06"))
       .resolves.toBeUndefined();
     expect(client.release).toHaveBeenCalledOnce();
+  });
+});
+
+describe("DGT immutable evidence locking", () => {
+  it("serializes confirmation without requesting mutation privileges", async () => {
+    const previewId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d07";
+    const mutationId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d08";
+    const inventorySha256 = "1".repeat(64);
+    const policySetSha256 = "2".repeat(64);
+    const query = vi.fn().mockImplementation((sql: string, parameters?: unknown[]) => {
+      if (sql === "BEGIN" || sql === "COMMIT") return Promise.resolve({ rows: [] });
+      if (sql.includes("pg_advisory_xact_lock")) {
+        expect(parameters).toEqual([`rockdev:dgt:preview:${previewId}`]);
+        return Promise.resolve({ rows: [] });
+      }
+      if (sql.includes("SELECT actor_user_id")) {
+        return Promise.resolve({ rows: [{ actor_user_id: actorId }] });
+      }
+      if (sql.includes("SELECT id, request_sha256 FROM rockdev.dgt_acquisition_jobs")) {
+        return Promise.resolve({ rows: [] });
+      }
+      if (sql.includes("SELECT DISTINCT policy.agent_image_digest")) {
+        return Promise.resolve({ rows: [{ agent_image_digest: `sha256:${"3".repeat(64)}` }] });
+      }
+      if (sql.includes("INSERT INTO rockdev.dgt_acquisition_")) {
+        return Promise.resolve({ rows: [] });
+      }
+      throw new Error(`unexpected query: ${sql}`);
+    });
+    const client = { query, release: vi.fn() };
+    const service = new RockdevDgtAcquisitionService({
+      connect: vi.fn().mockResolvedValue(client),
+    } as never);
+    Object.defineProperty(service, "loadPreview", { value: vi.fn().mockResolvedValue({
+      expiresAt: "2099-01-01T00:00:00.000Z",
+      inventory: [{ ordinal: 0 }],
+      inventorySha256,
+      policySetSha256,
+    }) });
+    Object.defineProperty(service, "readJob", { value: vi.fn().mockResolvedValue({
+      jobId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d09",
+    }) });
+
+    await expect(service.confirm(actorId, previewId, {
+      mutationId,
+      inventorySha256,
+    })).resolves.toMatchObject({ replayed: false });
+    expect(query.mock.calls.map(([sql]) => String(sql)).join("\n"))
+      .not.toMatch(/\bFOR\s+(?:NO\s+KEY\s+)?UPDATE\b|\bFOR\s+(?:KEY\s+)?SHARE\b/iu);
+  });
+
+  it("contains no row lock that would require UPDATE on immutable DGT tables", async () => {
+    const source = await readFile(
+      new URL("../src/rockdev/dgt-acquisition-service.ts", import.meta.url),
+      "utf8",
+    );
+    expect(source)
+      .not.toMatch(/\bFOR\s+(?:NO\s+KEY\s+)?UPDATE\b|\bFOR\s+(?:KEY\s+)?SHARE\b/iu);
   });
 });

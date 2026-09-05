@@ -470,7 +470,8 @@ export class RockdevDgtAcquisitionService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const preview = await this.loadPreview(client, previewId, true);
+      await this.lockDgtEntity(client, "preview", previewId);
+      const preview = await this.loadPreview(client, previewId);
       if (!preview) throw new RockdevDgtAcquisitionError("preview_not_ready", "DGT preview is still building");
       const ownership = await client.query<{ actor_user_id: string }>(
         "SELECT actor_user_id FROM rockdev.dgt_acquisition_preview_requests WHERE id = $1",
@@ -561,10 +562,10 @@ export class RockdevDgtAcquisitionService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await this.lockDgtEntity(client, "job", jobId);
       const locked = await client.query<{ id: string }>(`
         SELECT id FROM rockdev.dgt_acquisition_jobs
         WHERE id = $1 AND actor_user_id = $2
-        FOR UPDATE
       `, [jobId, actorUserId]);
       if (!locked.rows[0]) {
         throw new RockdevDgtAcquisitionError("job_not_found", "DGT acquisition job was not found");
@@ -1243,7 +1244,7 @@ export class RockdevDgtAcquisitionService {
         preview.catalogSha256, preview.policySetSha256, preview.inventorySha256,
         preview.estimatedBytes, preview.createdAt, preview.expiresAt]);
       if (inserted.rows.length === 0) {
-        const retained = await this.loadPreview(client, preview.previewId, true);
+        const retained = await this.loadPreview(client, preview.previewId);
         if (!retained || canonicalJson(retained) !== canonicalJson(preview)) {
           throw new RockdevDgtAcquisitionError(
             "agent_submission_mismatch",
@@ -1420,8 +1421,9 @@ export class RockdevDgtAcquisitionService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await this.lockDgtEntity(client, "job", event.jobId);
       const job = await client.query<{ id: string }>(
-        "SELECT id FROM rockdev.dgt_acquisition_jobs WHERE id = $1 FOR UPDATE",
+        "SELECT id FROM rockdev.dgt_acquisition_jobs WHERE id = $1",
         [event.jobId],
       );
       if (!job.rows[0]) {
@@ -1621,9 +1623,10 @@ export class RockdevDgtAcquisitionService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await this.lockDgtEntity(client, "job", event.jobId);
       const lockedJob = await client.query<{ queued_at: Date }>(`
         SELECT queued_at FROM rockdev.dgt_acquisition_jobs
-        WHERE id = $1 FOR UPDATE
+        WHERE id = $1
       `, [event.jobId]);
       if (!lockedJob.rows[0]) {
         throw new RockdevDgtAcquisitionError("job_not_found", "DGT acquisition job was not found");
@@ -1782,6 +1785,7 @@ export class RockdevDgtAcquisitionService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await this.lockDgtEntity(client, "job", receipt.jobId);
       const job = await client.query<{
         preview_id: string; inventory_sha256: string; policy_set_sha256: string;
         agent_image_digest: string; catalog_sha256: string; credential_version: string;
@@ -1793,7 +1797,6 @@ export class RockdevDgtAcquisitionService {
         JOIN rockdev.dgt_acquisition_previews preview ON preview.id = job.preview_id
         JOIN rockdev.dgt_acquisition_credential_bindings credential ON credential.job_id = job.id
         WHERE job.id = $1
-        FOR UPDATE OF job
       `, [receipt.jobId]);
       const binding = job.rows[0];
       if (!binding || binding.preview_id !== receipt.previewId ||
@@ -1890,10 +1893,20 @@ export class RockdevDgtAcquisitionService {
     }
   }
 
+  private async lockDgtEntity(
+    client: PoolClient,
+    entity: "job" | "preview",
+    id: string,
+  ): Promise<void> {
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+      [`rockdev:dgt:${entity}:${id}`],
+    );
+  }
+
   private async loadPreview(
     queryable: Pick<DatabasePool, "query"> | PoolClient,
     previewId: string,
-    lock = false,
   ): Promise<RockdevDgtPreview | undefined> {
     const result = await queryable.query<PreviewDbRow>(`
       SELECT preview.id, preview.actor_user_id, preview.request_sha256,
@@ -1902,7 +1915,6 @@ export class RockdevDgtAcquisitionService {
              preview.collection_keys, preview.catalog_sha256, preview.policy_set_sha256,
              preview.inventory_sha256, preview.estimated_bytes, preview.created_at, preview.expires_at
       FROM rockdev.dgt_acquisition_previews preview WHERE preview.id = $1
-      ${lock ? "FOR SHARE" : ""}
     `, [previewId]);
     const row = result.rows[0];
     if (!row) return undefined;
