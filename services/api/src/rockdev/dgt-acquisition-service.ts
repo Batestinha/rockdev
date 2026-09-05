@@ -668,6 +668,13 @@ export class RockdevDgtAcquisitionService {
       WHERE NOT EXISTS (
         SELECT 1 FROM rockdev.dgt_acquisition_previews preview WHERE preview.id = request.id
       )
+        AND NOT EXISTS (
+          SELECT 1
+          FROM rockdev.audit_events event
+          WHERE event.action = 'rockdev.dgt_preview_request.superseded'
+            AND event.target_type = 'dgt_acquisition_preview_request'
+            AND event.target_id = request.id::text
+        )
       ORDER BY request.requested_at, request.id LIMIT 1
     `);
     const row = result.rows[0];
