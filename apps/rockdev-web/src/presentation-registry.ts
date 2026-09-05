@@ -53,6 +53,16 @@ export const trailPresentation: Record<RockdevTrailClass, {
 export const restrictedAccess = new Set<RockdevTrailAccessClass>(["PRIVATE", "PROHIBITED"]);
 export const RESTRICTED_TRAIL_CASING = "#9d1c1c";
 
+export const mapMarkerKinds = ["REGION", "AREA", "SECTOR", "BOULDER"] as const satisfies
+  readonly RockdevPlaceKind[];
+
+export function mapMarkerImageId(
+  kind: RockdevPlaceKind,
+  lifecycle: RockdevPlaceLifecycle,
+): string {
+  return `rockdev-marker-${kind}-${lifecycle}`;
+}
+
 export function markerImage(
   kind: RockdevPlaceKind,
   lifecycle: RockdevPlaceLifecycle,

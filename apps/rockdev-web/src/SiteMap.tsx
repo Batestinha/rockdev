@@ -38,7 +38,8 @@ import {
 } from "./terrain-selection.js";
 import { AnalyticalTerrainSampler, type TerrainSampleStatus } from "./terrain-sampler.js";
 import {
-  lifecyclePresentation, markerImage, RESTRICTED_TRAIL_CASING, trailPresentation,
+  lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage,
+  RESTRICTED_TRAIL_CASING, trailPresentation,
 } from "./presentation-registry.js";
 
 const stateColors: Record<RockdevSiteState, string> = Object.fromEntries(
@@ -360,7 +361,7 @@ function sitesGeoJson(sites: RockdevSiteRecord[], selectedSiteId?: string): GeoJ
       properties: {
         id: site.id, name: site.name, state: site.state,
         color: stateColors[site.state], selected: site.id === selectedSiteId,
-        iconId: `rockdev-marker-SECTOR-${site.state}`,
+        iconId: mapMarkerImageId("SECTOR", site.state),
       },
     })),
   };
@@ -381,9 +382,7 @@ function placePointsGeoJson(
         properties: {
           id: place.placeId, name: place.name, kind: place.kind, state: place.lifecycle,
           color: lifecyclePresentation[place.lifecycle].color,
-          iconId: place.kind === "BOULDER"
-            ? "rockdev-marker-BOULDER"
-            : `rockdev-marker-${place.kind}-${place.lifecycle}`,
+          iconId: mapMarkerImageId(place.kind, place.lifecycle),
           selected: place.placeId === selectedPlaceId,
         },
       }];
@@ -435,7 +434,7 @@ function emptyLine(): GeoJSON.FeatureCollection {
   return { type: "FeatureCollection", features: [] };
 }
 
-async function addInteractiveLayers(
+function addInteractiveLayers(
   instance: MapLibreMap,
   sites: RockdevSiteRecord[],
   hierarchyPlaces: RockdevPlaceV2[] | undefined,
@@ -444,15 +443,11 @@ async function addInteractiveLayers(
   selectedDetectorCandidateId: string | undefined,
   showDetectorCandidates: boolean,
 ) {
-  for (const kind of ["REGION", "AREA", "SECTOR"] as const) {
+  for (const kind of mapMarkerKinds) {
     for (const lifecycle of Object.keys(lifecyclePresentation) as Array<keyof typeof lifecyclePresentation>) {
-      const id = `rockdev-marker-${kind}-${lifecycle}`;
+      const id = mapMarkerImageId(kind, lifecycle);
       if (!instance.hasImage(id)) instance.addImage(id, markerImage(kind, lifecycle), { pixelRatio: 2 });
     }
-  }
-  if (!instance.hasImage("rockdev-marker-BOULDER")) {
-    const boulder = await instance.loadImage("/icons/boulder.svg");
-    instance.addImage("rockdev-marker-BOULDER", boulder.data, { pixelRatio: 2, sdf: true });
   }
   instance.addSource("rockdev-profile", { type: "geojson", data: emptyProfile() });
   instance.addLayer({
@@ -562,7 +557,6 @@ async function addInteractiveLayers(
       "icon-ignore-placement": ["step", ["zoom"], false, 18, true],
       "icon-rotation-alignment": "viewport",
     },
-    paint: { "icon-color": ["get", "color"] },
   });
   instance.addSource("rockdev-pack-selection", { type: "geojson", data: emptyLine() });
   instance.addLayer({
@@ -770,9 +764,9 @@ export function SiteMap({
       });
     };
     instance.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-left");
-    instance.on("load", async () => {
+    instance.on("load", () => {
       loaded.current = true;
-      await addInteractiveLayers(
+      addInteractiveLayers(
         instance,
         sitesRef.current,
         hierarchyPlacesRef.current,

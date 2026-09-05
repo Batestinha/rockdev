@@ -5,6 +5,7 @@ import type {
 } from "@topomare/rockdev-contracts";
 import { describe, expect, it } from "vitest";
 import { catalogStyle, mapPointsGeoJson } from "../src/SiteMap.js";
+import { mapMarkerImageId, mapMarkerKinds } from "../src/presentation-registry.js";
 
 describe("resident MapLibre basemap stacks", () => {
   it("loads both sources but exposes only the selected namespaced basemap", () => {
@@ -58,6 +59,12 @@ describe("resident MapLibre basemap stacks", () => {
 });
 
 describe("development location map points", () => {
+  it("registers boulders through the browser-generated marker path", () => {
+    expect(mapMarkerKinds).toContain("BOULDER");
+    expect(mapMarkerImageId("BOULDER", "POTENTIAL_UNVISITED"))
+      .toBe("rockdev-marker-BOULDER-POTENTIAL_UNVISITED");
+  });
+
   it("keeps legacy human-created sites visible when the hierarchy feed is present", () => {
     const site = {
       id: "human-site",
