@@ -13,6 +13,7 @@ import {
   RockdevPlaceGeometryUpdateRequestSchema,
   RockdevPlaceRenameRequestSchema,
   RockdevRegionCreateV2RequestSchema,
+  RockdevSiteCreateRequestSchema,
   RockdevPlaceTransitionV2RequestSchema,
   type RockdevBoulderCreateV2Request,
   type RockdevContainerGeometryPreviewRequest,
@@ -24,6 +25,7 @@ import {
   type RockdevPlaceMutationResponse,
   type RockdevPlaceRenameRequest,
   type RockdevRegionCreateV2Request,
+  type RockdevSiteCreateRequest,
   type RockdevPlaceV2,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
@@ -102,6 +104,8 @@ type PlacePermission =
   | "rockdev.location.transition"
   | "rockdev.boulder.add"
   | "rockdev.curate";
+
+const MARKER_PROPOSAL_RADIUS_METRES = 5;
 
 export class RockdevPlaceError extends Error {
   constructor(
@@ -415,6 +419,94 @@ export class RockdevPlaceService {
           request_sha256, response_snapshot, aggregate_revision, occurred_at
         ) VALUES ($1,$2,'CONTAINER_CREATED',$3,$4,$5,$6::jsonb,1,clock_timestamp())
       `, [randomUUID(), request.mutationId, regionId, actorUserId,
+        requestSha256, JSON.stringify(place)]);
+      await client.query("COMMIT");
+      return RockdevPlaceMutationResponseSchema.parse({ place, replayed: false });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  async createMarkerProposal(
+    actorUserId: string,
+    input: RockdevSiteCreateRequest,
+  ): Promise<RockdevPlaceMutationResponse> {
+    const request = RockdevSiteCreateRequestSchema.parse(input);
+    await this.requirePermission(actorUserId, "rockdev.location.create");
+    const canCurate = await this.mayCurate(actorUserId);
+    const basis = {
+      kind: "MARKER_PROPOSAL",
+      request,
+      footprintRadiusMetres: MARKER_PROPOSAL_RADIUS_METRES,
+    };
+    const requestSha256 = this.digest(basis);
+    const basisSha256 = this.digest(basis);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
+        [`rockdev:place-marker-proposal:${actorUserId}:${request.mutationId}`],
+      );
+      const replay = await this.actionReplay(client, actorUserId, request.mutationId);
+      if (replay) {
+        if (replay.requestSha256 !== requestSha256) {
+          throw new RockdevPlaceError(
+            "idempotency_conflict",
+            "mutation ID already created different marker work",
+          );
+        }
+        await client.query("COMMIT");
+        return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
+      }
+      const placeId = randomUUID();
+      const inserted = await client.query<ContainerRow>(`
+        INSERT INTO rockdev.development_place_containers (
+          id, kind, parent_id, depth, name, lifecycle, label_point, footprint,
+          footprint_mode, source_kind, created_by
+        ) VALUES (
+          $1, 'REGION', NULL, 0, $2, 'POTENTIAL_UNVISITED',
+          ST_SetSRID(ST_Point($3, $4), 4326)::geometry(Point,4326),
+          ST_Buffer(
+            ST_SetSRID(ST_Point($3, $4), 4326)::geography,
+            $5::double precision
+          )::geometry(Polygon,4326),
+          'PROVISIONAL', 'DIRECT', $6
+        )
+        RETURNING ${this.containerReturning()}
+      `, [
+        placeId,
+        request.name,
+        request.location.coordinates[0],
+        request.location.coordinates[1],
+        MARKER_PROPOSAL_RADIUS_METRES,
+        actorUserId,
+      ]);
+      const row = inserted.rows[0];
+      if (!row) throw new RockdevPlaceError("place_not_found", "marker proposal was not created");
+      await client.query(`
+        INSERT INTO rockdev.place_geometry_revisions (
+          id, place_id, geometry_revision, label_point, footprint, footprint_mode,
+          basis, basis_sha256, actor_user_id
+        )
+        SELECT $1, id, 1, label_point, footprint, footprint_mode, $3::jsonb, $4, $5
+        FROM rockdev.development_place_containers
+        WHERE id = $2
+      `, [randomUUID(), placeId, JSON.stringify(basis), basisSha256, actorUserId]);
+      const place = this.containerRecord(
+        this.withEmptyContainerBlockers(row),
+        actorUserId,
+        canCurate,
+      );
+      await client.query(`
+        INSERT INTO rockdev.place_actions (
+          id, mutation_id, action_kind, target_place_id, actor_user_id,
+          request_sha256, response_snapshot, aggregate_revision, occurred_at
+        ) VALUES ($1,$2,'CONTAINER_CREATED',$3,$4,$5,$6::jsonb,1,clock_timestamp())
+      `, [randomUUID(), request.mutationId, placeId, actorUserId,
         requestSha256, JSON.stringify(place)]);
       await client.query("COMMIT");
       return RockdevPlaceMutationResponseSchema.parse({ place, replayed: false });

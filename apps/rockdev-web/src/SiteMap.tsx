@@ -375,11 +375,16 @@ function placePointsGeoJson(
   selectedPlaceId: string | undefined,
   zoom: number,
 ): GeoJSON.FeatureCollection {
+  const visibleParentIds = new Set(
+    places.flatMap((place) => place.parentPlaceId ? [place.parentPlaceId] : []),
+  );
   return {
     type: "FeatureCollection",
     features: places.flatMap((place) => {
       const geometry = place.kind === "BOULDER" ? place.location : place.labelPoint;
-      if (!geometry || (place.kind !== "BOULDER" && zoom >= place.revealChildrenAtZoom)) return [];
+      const replacedByVisibleChildren = place.kind !== "BOULDER" &&
+        visibleParentIds.has(place.placeId) && zoom >= place.revealChildrenAtZoom;
+      if (!geometry || replacedByVisibleChildren) return [];
       return [{
         type: "Feature" as const, id: place.placeId, geometry,
         properties: {

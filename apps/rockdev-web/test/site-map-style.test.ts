@@ -65,7 +65,7 @@ describe("development location map points", () => {
       .toBe("rockdev-marker-BOULDER-POTENTIAL_UNVISITED");
   });
 
-  it("keeps legacy human-created sites visible when the hierarchy feed is present", () => {
+  it("keeps leaf hierarchy markers and legacy human-created sites visible at high zoom", () => {
     const site = {
       id: "human-site",
       name: "Blocos dos Amores",
@@ -83,8 +83,35 @@ describe("development location map points", () => {
 
     const points = mapPointsGeoJson([site], [region], undefined, 14);
 
-    expect(points.features.map((feature) => feature.id)).toEqual(["human-site"]);
-    expect(points.features[0]?.properties?.name).toBe("Blocos dos Amores");
+    expect(points.features.map((feature) => feature.id)).toEqual([
+      "arrabida-region",
+      "human-site",
+    ]);
+    expect(points.features[1]?.properties?.name).toBe("Blocos dos Amores");
+  });
+
+  it("replaces a hierarchy parent only when a visible child can take its place", () => {
+    const region = {
+      placeId: "region",
+      parentPlaceId: null,
+      name: "Region",
+      kind: "REGION",
+      lifecycle: "SCOUTED",
+      revealChildrenAtZoom: 10,
+      labelPoint: { type: "Point", coordinates: [-9, 38.48] },
+    } as RockdevPlaceV2;
+    const area = {
+      placeId: "area",
+      parentPlaceId: "region",
+      name: "Area",
+      kind: "AREA",
+      lifecycle: "POTENTIAL_UNVISITED",
+      revealChildrenAtZoom: 16,
+      labelPoint: { type: "Point", coordinates: [-9.01, 38.47] },
+    } as RockdevPlaceV2;
+
+    expect(mapPointsGeoJson([], [region, area], undefined, 14).features
+      .map((feature) => feature.id)).toEqual(["area"]);
   });
 
   it("renders visible hierarchy points alongside human-created sites", () => {

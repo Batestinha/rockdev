@@ -134,3 +134,12 @@ ROCKDEV_DETECTOR_TEST_DATABASE_URL="$database_url" \
   npm --workspace @topomare/rockdev-api run test:integration
 ROCKDEV_DRAWPILE_AGENT_TEST_DATABASE_URL="$database_url" \
   npm --workspace @topomare/rockdev-drawpile-command-agent run test:integration
+docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+  psql --username rockdev_owner --dbname rockdev --no-psqlrc <<'SQL'
+SELECT rockdev.activate_hierarchy_epoch_v2(
+  repeat('a', 64), repeat('b', 64), repeat('c', 64), '2025.7.3',
+  '10000000-0000-4000-8000-000000000001'::uuid
+);
+SQL
+ROCKDEV_DETECTOR_TEST_DATABASE_URL="$database_url" \
+  npm --workspace @topomare/rockdev-api run test:integration:marker-proposal

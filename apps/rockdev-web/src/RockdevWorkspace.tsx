@@ -55,7 +55,7 @@ import {
   mapStyleSources,
   retainOrSelectBaseSource,
 } from "./map-catalog-api.js";
-import { createSite, loadDetectionProvenance, loadSites, transitionSite } from "./site-api.js";
+import { loadDetectionProvenance, loadSites, transitionSite } from "./site-api.js";
 import {
   SiteMap,
   type MapSelectionBounds,
@@ -79,7 +79,7 @@ import type {
 } from "./offline-pmtiles.js";
 import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
 import { loadDetectorCandidates, loadDetectorStatus } from "./detector-review-api.js";
-import { deletePlace, loadPlaceViewport, renamePlace } from "./place-api.js";
+import { createMarkerProposal, deletePlace, loadPlaceViewport, renamePlace } from "./place-api.js";
 import { MapLegend } from "./MapLegend.js";
 import { lifecyclePresentation } from "./presentation-registry.js";
 import {
@@ -669,7 +669,7 @@ export function RockdevWorkspace({
         name: values.name,
         location: { type: "Point" as const, coordinates: [values.longitude, values.latitude] as [number, number] },
       };
-      const result = offline.online ? await createSite(mutation) : undefined;
+      const result = offline.online ? await createMarkerProposal(mutation) : undefined;
       if (!offline.online) {
         await offline.queueOperations([{
           kind: "SITE_CREATE",
@@ -704,9 +704,21 @@ export function RockdevWorkspace({
       setQuery("");
       setState(undefined);
       setOffset(0);
-      setSelectedSiteId(result?.site.id ?? mutation.mutationId);
+      setSelectedSiteId(result ? undefined : mutation.mutationId);
+      setSelectedPlaceId(result?.place.placeId);
       setDetailsOpen(true);
-      if (offline.online) setReloadVersion((current) => current + 1);
+      if (result) {
+        setPlaceFeed((current) => current ? {
+          ...current,
+          places: [result.place, ...current.places.filter(
+            (place) => place.placeId !== result.place.placeId,
+          )],
+        } : current);
+      }
+      if (offline.online) {
+        setReloadVersion((current) => current + 1);
+        setPlaceReloadVersion((current) => current + 1);
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not create location");
     } finally {

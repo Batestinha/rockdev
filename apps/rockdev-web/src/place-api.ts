@@ -14,6 +14,7 @@ import {
   RockdevPlaceTreeQuerySchema,
   RockdevPlaceViewportQuerySchema,
   RockdevRegionCreateV2RequestSchema,
+  RockdevSiteCreateRequestSchema,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import type { z } from "zod";
@@ -61,6 +62,15 @@ async function jsonMutation(path: string, method: "POST" | "PATCH" | "DELETE", b
 export async function createRegion(input: z.input<typeof RockdevRegionCreateV2RequestSchema>) {
   const response = await jsonMutation("/v2/rockdev/places/regions", "POST",
     RockdevRegionCreateV2RequestSchema.parse(input));
+  return RockdevPlaceMutationResponseSchema.parse(await response.json());
+}
+
+export async function createMarkerProposal(input: z.input<typeof RockdevSiteCreateRequestSchema>) {
+  const response = await jsonMutation(
+    "/v2/rockdev/places/marker-proposals",
+    "POST",
+    RockdevSiteCreateRequestSchema.parse(input),
+  );
   return RockdevPlaceMutationResponseSchema.parse(await response.json());
 }
 

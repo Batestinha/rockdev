@@ -36,6 +36,7 @@ describe("spatial-epoch migration-phase boundary", () => {
       { method: "GET", url: "/v2/rockdev/places" },
       { method: "GET", url: "/v2/rockdev/places/viewport" },
       { method: "POST", url: "/v2/rockdev/places/regions", payload: {} },
+      { method: "POST", url: "/v2/rockdev/places/marker-proposals", payload: {} },
       { method: "POST", url: "/v2/rockdev/place-geometry-previews", payload: {} },
       {
         method: "POST",

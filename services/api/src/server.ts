@@ -79,6 +79,7 @@ import {
   RockdevPortableMapPackCreateV2RequestSchema,
   RockdevPromotionSnapshotRequestSchema,
   RockdevSiteCreateRequestSchema,
+  RockdevSiteMutationResponseSchema,
   RockdevSiteStateSchema,
   RockdevSiteTransitionRequestSchema,
   RockdevTopoStartRequestSchema,
@@ -1642,6 +1643,20 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
+  server.post("/v2/rockdev/places/marker-proposals", async (request, reply) =>
+    authorized(request, reply, "rockdev.location.create", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      try {
+        const result = await places.createMarkerProposal(
+          actor.topomareUserId,
+          RockdevSiteCreateRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
   server.post("/v2/rockdev/place-geometry-previews", async (request, reply) =>
     authorized(request, reply, "rockdev.location.create", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
@@ -1981,10 +1996,29 @@ export function createServer(input: {
   server.post("/v1/rockdev/sites", async (request, reply) =>
     authorized(request, reply, "rockdev.location.create", async (actor) => {
       try {
-        const result = await sites.create(
-          actor.topomareUserId,
-          RockdevSiteCreateRequestSchema.parse(request.body),
-        );
+        const body = RockdevSiteCreateRequestSchema.parse(request.body);
+        if (input.featureFlags?.spatialEpoch) {
+          const result = await places.createMarkerProposal(actor.topomareUserId, body);
+          if (result.place.kind === "BOULDER") {
+            throw new Error("marker proposal unexpectedly created a Boulder");
+          }
+          const compatibility = RockdevSiteMutationResponseSchema.parse({
+            site: {
+              id: result.place.placeId,
+              name: result.place.name,
+              location: result.place.labelPoint,
+              state: result.place.lifecycle,
+              stateVersion: result.place.aggregateRevision,
+              aggregateRevision: result.place.aggregateRevision,
+              source: result.place.source,
+              acceptsNewBoulderMedia: result.place.lifecycle !== "BUSTED",
+              updatedAt: result.place.updatedAt,
+            },
+            replayed: result.replayed,
+          });
+          return reply.code(result.replayed ? 200 : 201).send(compatibility);
+        }
+        const result = await sites.create(actor.topomareUserId, body);
         return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
