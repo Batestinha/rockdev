@@ -7,7 +7,6 @@ import { describe, expect, it } from "vitest";
 import { ROCKDEV_MAP_CATALOG_CONTRACT } from "@topomare/rockdev-contracts";
 import {
   compositeOnlineZoomRange,
-  imageryAvailabilityNotice,
   mapLibreRasterSource,
   mapSourceCoversPoint,
   mapStyleSources,
@@ -88,19 +87,6 @@ describe("provider-neutral map catalog selection", () => {
     const fixture = catalog();
     expect(retainOrSelectBaseSource(fixture, "satellite", true)).toBe("satellite");
     expect(retainOrSelectBaseSource(fixture, "satellite", false)).toBe("satellite");
-    expect(imageryAvailabilityNotice(fixture.sources[1], {
-      west: -7.1, south: 39.9, east: -6.9, north: 40.1, zoom: 12,
-    })).toBe("Ortofotos are unavailable at this position. Vector remains off.");
-    expect(imageryAvailabilityNotice(fixture.sources[1], {
-      west: -9.1, south: 38.4, east: -8.9, north: 38.6, zoom: 7.9,
-    })).toBe("Ortofotos are available from zoom 8. Vector remains off.");
-    expect(imageryAvailabilityNotice(fixture.sources[1], {
-      west: -9.1, south: 38.4, east: -8.9, north: 38.6, zoom: 11,
-    }, 14)).toBe("Ortofotos are available from zoom 14. Vector remains off.");
-    expect(imageryAvailabilityNotice(fixture.sources[1], {
-      west: -9.1, south: 38.4, east: -8.9, north: 38.6, zoom: 15,
-    }, 14, { west: -9.2, south: 38.3, east: -9.15, north: 38.7 }))
-      .toBe("Ortofotos are unavailable at this position. Vector remains off.");
   });
 
   it("uses hosted composite PMTiles coverage without adding Vector underneath", () => {

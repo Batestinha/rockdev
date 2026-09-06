@@ -19,3 +19,9 @@ services:
       timeout: 3s
       retries: 30
     restart: "no"
+
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${ROCKDEV_TEST_DATABASE_SUBNET:-10.253.250.0/28}

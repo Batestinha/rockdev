@@ -42,30 +42,6 @@ export function residentMapStyleSources(catalog: RockdevMapCatalog): RockdevMapS
     source.role === "GEOLOGY_OVERLAY");
 }
 
-export function imageryAvailabilityNotice(
-  source: RockdevMapSource | undefined,
-  viewport: { west: number; south: number; east: number; north: number; zoom: number } | undefined,
-  availableMinimumZoom = source?.minimumZoom,
-  availableBounds?: { west: number; south: number; east: number; north: number },
-): string | undefined {
-  if (!source || !isImageryRole(source.role) || !viewport) return undefined;
-  if (availableMinimumZoom !== undefined && viewport.zoom < availableMinimumZoom) {
-    return `Ortofotos are available from zoom ${availableMinimumZoom}. Vector remains off.`;
-  }
-  const center: [number, number] = [
-    (viewport.west + viewport.east) / 2,
-    (viewport.south + viewport.north) / 2,
-  ];
-  const withinAvailableBounds = !availableBounds || (
-    center[0] >= availableBounds.west && center[0] <= availableBounds.east &&
-    center[1] >= availableBounds.south && center[1] <= availableBounds.north
-  );
-  if (!withinAvailableBounds || !mapSourceCoversPoint(source, center)) {
-    return "Ortofotos are unavailable at this position. Vector remains off.";
-  }
-  return undefined;
-}
-
 export function compositeOnlineZoomRange(
   source: Extract<RockdevMapSource, { kind: "COMPOSITE_IMAGERY" }>,
 ): { minimumZoom: number; maximumZoom: number } {

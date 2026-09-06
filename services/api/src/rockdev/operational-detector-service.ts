@@ -2785,6 +2785,12 @@ export class RockdevOperationalDetectorService {
          LEFT JOIN corrected ON corrected.candidate_id = candidate.id
          LEFT JOIN rockdev.detector_candidate_features AS feature
            ON feature.candidate_id = candidate.id
+         WHERE NOT EXISTS (
+           SELECT 1 FROM rockdev.audit_events AS retirement
+           WHERE retirement.action = 'rockdev.detector.legacy_epoch.retired'
+             AND retirement.target_type = 'rockdev.detector_candidate_epoch'
+             AND retirement.target_id = '1'
+         )
        ), legacy AS (
          SELECT ranked.*,
                 CASE

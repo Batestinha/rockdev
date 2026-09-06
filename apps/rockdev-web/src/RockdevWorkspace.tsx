@@ -51,7 +51,6 @@ import { MapAttribution } from "./MapAttribution.js";
 import { MapLayerControl, type TerrainTool } from "./MapLayerControl.js";
 import {
   loadMapCatalog,
-  imageryAvailabilityNotice,
   mapAreaCoversPoint,
   mapStyleSources,
   retainOrSelectBaseSource,
@@ -523,16 +522,6 @@ export function RockdevWorkspace({
       source.attribution,
     ]),
   ).values()), [activeMapSources]);
-  const basemapNotice = useMemo(() => imageryAvailabilityNotice(
-    mapCatalog?.sources.find((source) => source.sourceId === baseSourceId),
-    viewport,
-    mountedPortableImagery && mountedPortableImagery.sourceId === baseSourceId
-      ? mountedPortableImagery.minimumZoom
-      : undefined,
-    mountedPortableImagery && mountedPortableImagery.sourceId === baseSourceId
-      ? mountedPortableImagery.bounds
-      : undefined,
-  ), [baseSourceId, mapCatalog, mountedPortableImagery, viewport]);
   const stateOptions = useMemo(
     () => states.map((value) => ({ value, label: statePresentation[value].label })),
     [],
@@ -1057,9 +1046,6 @@ export function RockdevWorkspace({
                 />
                 {mapAttributions.length > 0 ? (
                   <div className="map-edge-attribution"><MapAttribution attributions={mapAttributions} /></div>
-                ) : null}
-                {basemapNotice ? (
-                  <div className="map-edge-availability" role="status">{basemapNotice}</div>
                 ) : null}
                 <MapLegend />
               </div>

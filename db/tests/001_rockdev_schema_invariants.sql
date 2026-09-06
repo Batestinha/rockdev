@@ -28,6 +28,7 @@ BEGIN
      OR to_regclass('rockdev.detector_activations') IS NULL
      OR to_regclass('rockdev.detector_candidates') IS NULL
      OR to_regclass('rockdev.detector_candidate_events') IS NULL
+     OR to_regclass('rockdev.legacy_detector_epoch_retirements') IS NULL
      OR to_regclass('rockdev.detector_source_registrations') IS NULL
      OR to_regclass('rockdev.detector_source_artifacts') IS NULL
      OR to_regclass('rockdev.detector_candidate_features') IS NULL
@@ -67,7 +68,8 @@ BEGIN
     'detector_training_receipts',
     'detector_job_status_events',
     'detector_model_status_events',
-    'detector_job_publications'
+    'detector_job_publications',
+    'legacy_detector_epoch_retirements'
   ]
   LOOP
     IF NOT EXISTS (
@@ -82,6 +84,28 @@ BEGIN
         AND NOT tgisinternal
     ) THEN
       RAISE EXCEPTION 'detector retention guards are incomplete for %', detector_table_name;
+    END IF;
+  END LOOP;
+
+  FOREACH detector_table_name IN ARRAY ARRAY[
+    'detector_runs', 'detector_activations', 'detector_candidates',
+    'detector_candidate_events', 'detector_feature_batches',
+    'detector_candidate_features', 'detector_candidate_reviews',
+    'detector_candidate_adjudications', 'detector_resolved_labels',
+    'detector_field_negative_suppressions', 'detector_field_confirmations',
+    'detector_label_corrections', 'detector_training_snapshots',
+    'detector_training_snapshot_items', 'detector_training_receipts',
+    'detector_training_events', 'detector_job_status_events',
+    'detector_job_publications'
+  ]
+  LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_trigger
+      WHERE tgrelid = format('rockdev.%I', detector_table_name)::regclass
+        AND tgname = format('rockdev_%s_epoch_guard', detector_table_name)
+        AND NOT tgisinternal
+    ) THEN
+      RAISE EXCEPTION 'legacy detector write guard is missing for %', detector_table_name;
     END IF;
   END LOOP;
 
@@ -316,11 +340,20 @@ BEGIN
       'rockdev.activate_hierarchy_epoch_v2(text,text,text,text,uuid,text[],smallint[])',
       'EXECUTE'
     )
+    OR NOT pg_catalog.has_function_privilege(
+      'rockdev_operator',
+      'rockdev.retire_legacy_detector_epoch(integer,integer,uuid,text)',
+      'EXECUTE'
+    )
     OR pg_catalog.has_table_privilege(
       'rockdev_operator', 'rockdev.hierarchy_epoch_cutovers', 'INSERT,UPDATE,DELETE,TRUNCATE'
     )
     OR pg_catalog.has_table_privilege(
       'rockdev_operator', 'rockdev.legacy_place_retirement_ledger',
+      'INSERT,UPDATE,DELETE,TRUNCATE'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_operator', 'rockdev.legacy_detector_epoch_retirements',
       'INSERT,UPDATE,DELETE,TRUNCATE'
     )
   ) THEN
@@ -341,6 +374,9 @@ BEGIN
       'rockdev_api', 'rockdev.detector_candidate_events', 'SELECT,INSERT'
     )
     OR NOT pg_catalog.has_table_privilege(
+      'rockdev_api', 'rockdev.legacy_detector_epoch_retirements', 'SELECT'
+    )
+    OR NOT pg_catalog.has_table_privilege(
       'rockdev_api', 'rockdev.dgt_catalog_snapshots', 'SELECT,INSERT'
     )
     OR NOT pg_catalog.has_table_privilege(
@@ -354,6 +390,10 @@ BEGIN
     )
     OR pg_catalog.has_table_privilege(
       'rockdev_api', 'rockdev.detector_candidate_events', 'UPDATE,DELETE,TRUNCATE'
+    )
+    OR pg_catalog.has_table_privilege(
+      'rockdev_api', 'rockdev.legacy_detector_epoch_retirements',
+      'INSERT,UPDATE,DELETE,TRUNCATE'
     )
     OR pg_catalog.has_table_privilege(
       'rockdev_api', 'rockdev.dgt_catalog_snapshots', 'UPDATE,DELETE,TRUNCATE'
@@ -576,6 +616,35 @@ BEGIN
   END IF;
 END;
 $rockdev_hierarchy_cutover_invariants$;
+
+-- Legacy detector retirement records an exact empty inventory on a fresh
+-- database and closes every epoch-1 append path without deleting provenance.
+SET LOCAL ROLE rockdev_operator;
+SELECT rockdev.retire_legacy_detector_epoch(
+  0, 0, '10000000-0000-4000-8000-000000000001'::uuid,
+  'schema invariant retirement'
+);
+RESET ROLE;
+
+DO $rockdev_legacy_detector_retirement_invariants$
+BEGIN
+  IF (SELECT count(*) FROM rockdev.legacy_detector_epoch_retirements
+      WHERE candidate_epoch = 1 AND run_count = 0 AND candidate_count = 0) <> 1 THEN
+    RAISE EXCEPTION 'empty legacy detector retirement evidence is inconsistent';
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1 FROM rockdev.audit_events
+    WHERE action = 'rockdev.detector.legacy_epoch.retired'
+      AND target_type = 'rockdev.detector_candidate_epoch'
+      AND target_id = '1'
+  ) OR NOT EXISTS (
+    SELECT 1 FROM rockdev.outbox
+    WHERE topic = 'rockdev.detector.legacy_epoch.retired'
+  ) THEN
+    RAISE EXCEPTION 'legacy detector retirement audit/outbox evidence is incomplete';
+  END IF;
+END;
+$rockdev_legacy_detector_retirement_invariants$;
 
 -- Parse and authorize the exact PostGIS bounds projection used by both the
 -- API and the portable-map worker. PostGIS exposes Box3D(geometry), not the
