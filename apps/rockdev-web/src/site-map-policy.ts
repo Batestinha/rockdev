@@ -7,7 +7,6 @@ export const DETECTOR_CANDIDATE_HIT_LAYER_IDS = [
 ] as const;
 export const PLACE_HIT_LAYER_IDS = [
   "rockdev-sites",
-  "rockdev-place-footprint-lines",
 ] as const;
 
 export function isValidDraftMarkerCoordinate(

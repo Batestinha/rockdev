@@ -412,23 +412,6 @@ export function mapPointsGeoJson(
   };
 }
 
-function placeFootprintsGeoJson(
-  places: RockdevPlaceV2[],
-  selectedPlaceId?: string,
-): GeoJSON.FeatureCollection {
-  return {
-    type: "FeatureCollection",
-    features: places.flatMap((place) => place.kind === "BOULDER" ? [] : [{
-      type: "Feature" as const, id: place.placeId, geometry: place.footprint,
-      properties: {
-        id: place.placeId, name: place.name, kind: place.kind, state: place.lifecycle,
-        color: lifecyclePresentation[place.lifecycle].color,
-        selected: place.placeId === selectedPlaceId,
-      },
-    }]),
-  };
-}
-
 function emptyProfile(): GeoJSON.FeatureCollection {
   return { type: "FeatureCollection", features: [] };
 }
@@ -501,17 +484,6 @@ function addInteractiveLayers(
       "circle-color": ["get", "color"],
       "circle-stroke-color": ["case", ["get", "selected"], "#102a43", "#ffffff"],
       "circle-stroke-width": ["case", ["get", "selected"], 2.5, 1],
-    },
-  });
-  instance.addSource("rockdev-place-footprints", {
-    type: "geojson", data: hierarchyPlaces
-      ? placeFootprintsGeoJson(hierarchyPlaces, selectedSiteId) : emptyLine(),
-  });
-  instance.addLayer({
-    id: "rockdev-place-footprint-lines", type: "line", source: "rockdev-place-footprints",
-    paint: {
-      "line-color": ["get", "color"],
-      "line-width": ["case", ["get", "selected"], 3, 1.25],
     },
   });
   instance.addSource("rockdev-sites", {
@@ -1088,9 +1060,6 @@ export function SiteMap({
       selectedSiteId,
       instance.getZoom(),
     ));
-    const footprints = instance.getSource("rockdev-place-footprints") as GeoJSONSource | undefined;
-    footprints?.setData(hierarchyPlaces
-      ? placeFootprintsGeoJson(hierarchyPlaces, selectedSiteId) : emptyLine());
     if (selectedSiteId && mapSelectionNeedsCenter(
       lastCenteredMapItemRef.current,
       selectedSiteId,

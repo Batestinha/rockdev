@@ -20,8 +20,9 @@ describe("MapLibre container ownership", () => {
     expect(DEFAULT_TERRAIN_ENABLED).toBe(true);
   });
 
-  it("uses hierarchy outlines instead of area interiors for pointer hits", () => {
-    expect(PLACE_HIT_LAYER_IDS).toContain("rockdev-place-footprint-lines");
+  it("uses only visible point markers for place pointer hits", () => {
+    expect(PLACE_HIT_LAYER_IDS).toEqual(["rockdev-sites"]);
+    expect(PLACE_HIT_LAYER_IDS).not.toContain("rockdev-place-footprint-lines");
     expect(PLACE_HIT_LAYER_IDS).not.toContain("rockdev-place-footprints");
   });
 
