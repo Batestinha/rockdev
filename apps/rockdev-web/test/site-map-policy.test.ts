@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_TERRAIN_ENABLED,
+  DETECTOR_CANDIDATE_HIT_LAYER_IDS,
   initialMapCollectionNeedsFrame,
   initializeWhenMapStyleReady,
+  isValidDraftMarkerCoordinate,
   mapSelectionNeedsCenter,
   mapSelectionVisibilityOperations,
   mapViewportNeedsUpdate,
+  PLACE_HIT_LAYER_IDS,
   siteMapContainerClassName,
   siteMapStyleIdentity,
   terrainConfigurationNeedsApply,
@@ -12,6 +16,25 @@ import {
 import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
 
 describe("MapLibre container ownership", () => {
+  it("enables 3D terrain by default", () => {
+    expect(DEFAULT_TERRAIN_ENABLED).toBe(true);
+  });
+
+  it("uses hierarchy outlines instead of area interiors for pointer hits", () => {
+    expect(PLACE_HIT_LAYER_IDS).toContain("rockdev-place-footprint-lines");
+    expect(PLACE_HIT_LAYER_IDS).not.toContain("rockdev-place-footprints");
+  });
+
+  it("makes the visible detector-candidate halo part of its click target", () => {
+    expect(DETECTOR_CANDIDATE_HIT_LAYER_IDS).toContain("rockdev-detector-candidate-halo");
+  });
+
+  it("allows draft markers outside Arrabida while rejecting invalid world coordinates", () => {
+    expect(isValidDraftMarkerCoordinate([-9.2, 38.4])).toBe(true);
+    expect(isValidDraftMarkerCoordinate([181, 38.4])).toBe(false);
+    expect(isValidDraftMarkerCoordinate([-9.2, Number.NaN])).toBe(false);
+  });
+
   it("initializes interactive layers from style readiness without waiting for full map load", () => {
     let styleLoad: (() => void) | undefined;
     let initialized = 0;

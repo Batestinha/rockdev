@@ -1,5 +1,23 @@
 import type { RockdevMapCatalog, RockdevMapSource } from "@topomare/rockdev-contracts";
 
+export const DEFAULT_TERRAIN_ENABLED = true;
+export const DETECTOR_CANDIDATE_HIT_LAYER_IDS = [
+  "rockdev-detector-candidates",
+  "rockdev-detector-candidate-halo",
+] as const;
+export const PLACE_HIT_LAYER_IDS = [
+  "rockdev-sites",
+  "rockdev-place-footprint-lines",
+] as const;
+
+export function isValidDraftMarkerCoordinate(
+  coordinate: readonly [number, number],
+): boolean {
+  const [longitude, latitude] = coordinate;
+  return Number.isFinite(longitude) && Number.isFinite(latitude) &&
+    longitude >= -180 && longitude <= 180 && latitude >= -90 && latitude <= 90;
+}
+
 export interface MapStyleReadyTarget {
   once(event: "style.load", listener: () => void): unknown;
   isStyleLoaded(): boolean | void;

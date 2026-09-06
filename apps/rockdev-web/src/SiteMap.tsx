@@ -20,9 +20,11 @@ import { installPersistentPmtilesProtocol } from "./offline-pmtiles.js";
 import {
   baseLayerIds,
   baseLayerPrefix,
+  DETECTOR_CANDIDATE_HIT_LAYER_IDS,
   mapSelectionVisibilityOperations,
   overlayLayerIds,
   overlayLayerPrefix,
+  PLACE_HIT_LAYER_IDS,
   siteMapContainerClassName,
   siteMapStyleIdentity,
   initialMapCollectionNeedsFrame,
@@ -506,14 +508,6 @@ function addInteractiveLayers(
       ? placeFootprintsGeoJson(hierarchyPlaces, selectedSiteId) : emptyLine(),
   });
   instance.addLayer({
-    id: "rockdev-place-footprints", type: "fill", source: "rockdev-place-footprints",
-    paint: {
-      "fill-color": ["get", "color"],
-      "fill-opacity": ["case", ["get", "selected"], 0.2, 0.08],
-      "fill-outline-color": ["get", "color"],
-    },
-  });
-  instance.addLayer({
     id: "rockdev-place-footprint-lines", type: "line", source: "rockdev-place-footprints",
     paint: {
       "line-color": ["get", "color"],
@@ -858,10 +852,11 @@ export function SiteMap({
         return;
       }
       const detectorHit = instance.queryRenderedFeatures(event.point, {
-        layers: ["rockdev-detector-candidates"],
+        layers: [...DETECTOR_CANDIDATE_HIT_LAYER_IDS],
       })[0];
       const detectorCandidateId = detectorHit?.properties?.id;
       if (typeof detectorCandidateId === "string") {
+        lastCenteredDetectorCandidateRef.current = detectorCandidateId;
         onDetectorCandidateSelectRef.current?.(detectorCandidateId);
         return;
       }
@@ -905,16 +900,19 @@ export function SiteMap({
         return;
       }
       const hit = instance.queryRenderedFeatures(event.point, {
-        layers: ["rockdev-sites", "rockdev-place-footprints"],
+        layers: [...PLACE_HIT_LAYER_IDS],
       })[0];
       const siteId = hit?.properties?.id;
-      if (typeof siteId === "string") onSelectRef.current(siteId);
+      if (typeof siteId === "string") {
+        lastCenteredMapItemRef.current = siteId;
+        onSelectRef.current(siteId);
+      }
     });
     instance.on("mousemove", (event) => {
       const hits = loaded.current
         ? instance.queryRenderedFeatures(event.point, {
-          layers: ["rockdev-sites", "rockdev-place-footprints", "rockdev-place-clusters",
-            "rockdev-detector-candidates", "rockdev-detector-clusters"],
+          layers: [...PLACE_HIT_LAYER_IDS, "rockdev-place-clusters",
+            ...DETECTOR_CANDIDATE_HIT_LAYER_IDS, "rockdev-detector-clusters"],
         }) : [];
       instance.getCanvas().style.cursor = coordinatePickingRef.current || markerPlacementRef.current ||
         packSelectionRef.current || terrainToolRef.current !== "NONE"

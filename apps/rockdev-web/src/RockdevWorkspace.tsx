@@ -83,7 +83,11 @@ import { loadDetectorCandidates, loadDetectorStatus } from "./detector-review-ap
 import { deletePlace, loadPlaceViewport, renamePlace } from "./place-api.js";
 import { MapLegend } from "./MapLegend.js";
 import { lifecyclePresentation } from "./presentation-registry.js";
-import { mapViewportNeedsUpdate } from "./site-map-policy.js";
+import {
+  DEFAULT_TERRAIN_ENABLED,
+  isValidDraftMarkerCoordinate,
+  mapViewportNeedsUpdate,
+} from "./site-map-policy.js";
 
 const states: RockdevSiteState[] = [
   "POTENTIAL_UNVISITED",
@@ -200,7 +204,7 @@ export function RockdevWorkspace({
   const [mapCatalogError, setMapCatalogError] = useState<string>();
   const [baseSourceId, setBaseSourceId] = useState<string>();
   const [overlaySourceIds, setOverlaySourceIds] = useState<string[]>([]);
-  const [terrainEnabled, setTerrainEnabled] = useState(false);
+  const [terrainEnabled, setTerrainEnabled] = useState(DEFAULT_TERRAIN_ENABLED);
   const [terrainTool, setTerrainTool] = useState<TerrainTool>("NONE");
   const [terrainMeasurement, setTerrainMeasurement] = useState<TerrainMeasurement>();
   const [canvasTool, setCanvasTool] = useState<CanvasMapTool>("BROWSE");
@@ -470,6 +474,7 @@ export function RockdevWorkspace({
   const selectSite = useCallback((siteId: string) => {
     setSelectedPlaceId(undefined);
     setSelectedSiteId(siteId);
+    setSelectedDetectorCandidate(undefined);
     setDetectorDetailsOpen(false);
     setDetailsOpen(true);
   }, []);
@@ -481,6 +486,7 @@ export function RockdevWorkspace({
     }
     setSelectedSiteId(undefined);
     setSelectedPlaceId(placeId);
+    setSelectedDetectorCandidate(undefined);
     setDetectorDetailsOpen(false);
     setDetailsOpen(true);
   }, [placeFeed?.places, selectSite]);
@@ -533,15 +539,14 @@ export function RockdevWorkspace({
   );
 
   const updateDraftMarker = useCallback((coordinate: [number, number]) => {
-    if (mapCatalog && mapCatalog.schemaVersion !== 1 &&
-        !mapAreaCoversPoint(mapCatalog.areas.land, coordinate)) {
-      setError("Markers and navigation destinations must be inside the terrestrial Parque Natural da Arrábida boundary.");
+    if (!isValidDraftMarkerCoordinate(coordinate)) {
+      setError("Marker coordinates must be inside the world map.");
       return;
     }
     setError(undefined);
     setDraftMarker(coordinate);
     setCanvasTool("BROWSE");
-  }, [mapCatalog]);
+  }, []);
 
   const updatePortablePackBounds = useCallback((bounds: MapSelectionBounds) => {
     const corners: [number, number][] = [
@@ -1032,6 +1037,8 @@ export function RockdevWorkspace({
                   onDetectorCandidateSelect={(candidateId) => {
                     const candidate = detectorCandidates.find((item) => item.candidateId === candidateId);
                     if (!candidate) return;
+                    setSelectedSiteId(undefined);
+                    setSelectedPlaceId(undefined);
                     setSelectedDetectorCandidate(candidate);
                     setDetailsOpen(false);
                     setDetectorDetailsOpen(true);

@@ -1216,7 +1216,7 @@ export class RockdevPlaceService {
       WHERE boulder.place_epoch = 2 AND boulder.archived_at IS NULL
         AND boulder.tombstoned_at IS NULL AND boulder.location IS NOT NULL
         AND ST_Intersects(boulder.location, ST_MakeEnvelope($1,$2,$3,$4,4326))
-        AND ($5 >= 18 OR boulder.parent_place_id = ANY($6::uuid[]))
+        AND ($5::double precision >= 18 OR boulder.parent_place_id = ANY($6::uuid[]))
       ORDER BY boulder.name, boulder.id LIMIT $7
     `, [input.west, input.south, input.east, input.north, input.zoom, visibleSectors, input.limit + 1]);
   }
