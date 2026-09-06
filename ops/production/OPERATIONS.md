@@ -127,6 +127,10 @@ Production migration execution is bounded by `ROCKDEV_MIGRATION_TARGET`. Use exa
 `release-readiness` receive the same target. The migration runner rejects an unknown target, a
 hash mismatch, or a database ledger already beyond the selected target; the validator rejects
 spatial/detector flags at target 037 and rejects the LNEG experiment before target 045.
+Use `046_legacy_detector_retirement.sql` only for the append-only retirement of detector candidate
+epoch 1 after migration 045 is stable. The retirement keeps immutable run, candidate, feature,
+event, and provenance rows while excluding that epoch from operational reads and blocking new
+legacy writes.
 
 `ROCKDEV_DETECTOR_SUBJECT_UUID` is an opaque Platform subject used for detector
 audit/action attribution; RockDev does not create an identity projection or grant for it. The
@@ -296,6 +300,13 @@ After the spatial epoch is stable, install a separately validated environment wi
 `ROCKDEV_MIGRATION_TARGET=045_lneg_detector_context.sql` before running `migrate`. Keep
 `ROCKDEV_LNEG_EXPERIMENT_ENABLED=false` until migration 045, its readiness proof, and the reviewed
 1:1M experiment inputs are all present.
+
+To retire legacy detector candidate epoch 1, first install and validate an environment with
+`ROCKDEV_MIGRATION_TARGET=046_legacy_detector_retirement.sql` and run `migrate`. Record exact legacy
+run and candidate counts, then invoke `scripts/retire-legacy-detector-epoch.ts` through the migrate
+service with the expected counts, opaque Platform subject, and retirement reason. Preserve its
+bounded JSON output as deployment evidence. Never delete the immutable detector source, feature,
+event, or provenance rows directly.
 
 Stage only one acquisition container at a time, probe both image-contained archives, run the
 resource-limited delta publisher, and remove the bootstrap container before restarting the three

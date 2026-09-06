@@ -427,6 +427,16 @@ test("production migration phases are exact and propagated to both operator gate
   assert.throws(() => validateReleaseEnvironment(prematureLneg, { allowExample: true }),
     /migration_target_feature_flag_mismatch/u);
 
+  const legacyDetectorRetirement = new Map(environment);
+  legacyDetectorRetirement.set(
+    "ROCKDEV_MIGRATION_TARGET",
+    "046_legacy_detector_retirement.sql",
+  );
+  assert.doesNotThrow(() => validateReleaseEnvironment(
+    legacyDetectorRetirement,
+    { allowExample: true },
+  ));
+
   const drifted = structuredClone(model);
   drifted.services.migrate.environment.ROCKDEV_MIGRATION_TARGET =
     "045_lneg_detector_context.sql";

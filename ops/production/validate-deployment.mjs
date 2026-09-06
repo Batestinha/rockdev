@@ -39,6 +39,7 @@ const productionMigrationTargets = new Set([
   "044_hierarchy_cutover.sql",
   "0441_detector_generation_configuration_validation.sql",
   "045_lneg_detector_context.sql",
+  "046_legacy_detector_retirement.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
