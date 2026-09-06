@@ -382,9 +382,12 @@ function placePointsGeoJson(
     type: "FeatureCollection",
     features: places.flatMap((place) => {
       const geometry = place.kind === "BOULDER" ? place.location : place.labelPoint;
-      const replacedByVisibleChildren = place.kind !== "BOULDER" &&
-        visibleParentIds.has(place.placeId) && zoom >= place.revealChildrenAtZoom;
-      if (!geometry || replacedByVisibleChildren) return [];
+      const standaloneMarkerProposal = place.kind === "REGION" &&
+        place.parentPlaceId === null && place.source === "DIRECT" &&
+        place.footprintMode === "PROVISIONAL" && !visibleParentIds.has(place.placeId);
+      const replacedByDetailedPlaces = place.kind !== "BOULDER" &&
+        zoom >= place.revealChildrenAtZoom && !standaloneMarkerProposal;
+      if (!geometry || replacedByDetailedPlaces) return [];
       return [{
         type: "Feature" as const, id: place.placeId, geometry,
         properties: {

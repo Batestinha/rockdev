@@ -65,7 +65,7 @@ describe("development location map points", () => {
       .toBe("rockdev-marker-BOULDER-POTENTIAL_UNVISITED");
   });
 
-  it("keeps leaf hierarchy markers and legacy human-created sites visible at high zoom", () => {
+  it("keeps standalone marker proposals and legacy human-created sites visible at high zoom", () => {
     const site = {
       id: "human-site",
       name: "Blocos dos Amores",
@@ -74,9 +74,12 @@ describe("development location map points", () => {
     } as RockdevSiteRecord;
     const region = {
       placeId: "arrabida-region",
+      parentPlaceId: null,
       name: "Arrabida",
       kind: "REGION",
       lifecycle: "SCOUTED",
+      source: "DIRECT",
+      footprintMode: "PROVISIONAL",
       revealChildrenAtZoom: 10,
       labelPoint: { type: "Point", coordinates: [-9.006649244, 38.48231067] },
     } as RockdevPlaceV2;
@@ -97,6 +100,8 @@ describe("development location map points", () => {
       name: "Region",
       kind: "REGION",
       lifecycle: "SCOUTED",
+      source: "DIRECT",
+      footprintMode: "CURATED",
       revealChildrenAtZoom: 10,
       labelPoint: { type: "Point", coordinates: [-9, 38.48] },
     } as RockdevPlaceV2;
@@ -106,12 +111,30 @@ describe("development location map points", () => {
       name: "Area",
       kind: "AREA",
       lifecycle: "POTENTIAL_UNVISITED",
+      source: "DIRECT",
+      footprintMode: "PROVISIONAL",
       revealChildrenAtZoom: 16,
       labelPoint: { type: "Point", coordinates: [-9.01, 38.47] },
     } as RockdevPlaceV2;
 
     expect(mapPointsGeoJson([], [region, area], undefined, 14).features
       .map((feature) => feature.id)).toEqual(["area"]);
+  });
+
+  it("does not expose a hierarchy Area label point as a random high-zoom marker", () => {
+    const area = {
+      placeId: "park-area",
+      parentPlaceId: "region",
+      name: "Parque Natural da Arrábida",
+      kind: "AREA",
+      lifecycle: "POTENTIAL_UNVISITED",
+      source: "DIRECT",
+      footprintMode: "PROVISIONAL",
+      revealChildrenAtZoom: 10,
+      labelPoint: { type: "Point", coordinates: [-9.006649244, 38.48231067] },
+    } as RockdevPlaceV2;
+
+    expect(mapPointsGeoJson([], [area], undefined, 14).features).toEqual([]);
   });
 
   it("renders visible hierarchy points alongside human-created sites", () => {
