@@ -1,0 +1,248 @@
+name: Protected Rockdev field-v2 release
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_commit:
+        description: Exact tested Rockdev commit to build
+        required: true
+        type: string
+      release_tag:
+        description: Existing private draft release for immutable build evidence
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: protected-rockdev-field-v2-${{ inputs.source_commit }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'Batestinha/rockdev'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    environment: protected-geospatial-builder
+    env:
+      SOURCE_COMMIT: ${{ inputs.source_commit }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
+      GH_TOKEN: ${{ github.token }}
+      BUILDKIT_IMAGE: moby/buildkit@sha256:28a898719c18a33f4e8000685287fa36fd0dd9560c6440227d3a732d79bb41d8
+      ROCKDEV_NODE_IMAGE: node@sha256:d2166de198f26e17e5a442f537754dd616ab069c47cc57b889310a717e0abbf9
+      ROCKDEV_NGINX_IMAGE: nginx@sha256:42a516af16b852e33b7682d5ef8acbd5d13fe08fecadc7ed98605ba5e3b26ab8
+      ROCKDEV_MERGIN_BACKEND_IMAGE: lutraconsulting/merginmaps-backend@sha256:1d2982f32e14665814b254cc45caa467ef11b81f66368d0335279878c5263e40
+      ROCKDEV_MERGIN_FRONTEND_IMAGE: lutraconsulting/merginmaps-frontend@sha256:6a3811ca0c29d795184401e916dfd317cfbb0f6c1cf5068005636a76eb11c261
+      ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE: ghcr.io/batestinha/rockdev-drawpile-build-toolchain@sha256:ffba865b21088516aaa60ba1dc64d9c6cfb6ec7e81ecc1db6c382b50cc3d5dce
+      ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE: ghcr.io/batestinha/rockdev-drawpile-runtime@sha256:e2f966e93db97494e260cd03b0f6c32b081c531e54b67207aa088a2d394231a3
+      ROCKDEV_GEOSPATIAL_IMAGE: ghcr.io/batestinha/rockdev-geospatial@sha256:c173718ae96ab96a1b4e8457e1526f042f0a3dde2e4d69c905ac9aa8eb3eb8f7
+      VITE_DRAWPILE_EXTAUTH_GROUP: rockdev-drawers
+      VITE_ROCKDEV_MERGIN_URL: https://rockdevmap.topomare.de/projects/topomare/rockdev
+      VITE_ROCKDEV_DRAWPILE_CLIENT_URL: https://rockdevdraw.topomare.de
+      VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE: https://rockdb.topomare.de/review/proposals/{proposalId}
+      VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE: https://tile.openstreetmap.org/{z}/{x}/{y}.png
+      VITE_ROCKDEV_MAP_TILE_ATTRIBUTION: © OpenStreetMap contributors
+      VITE_ROCKDEV_MAP_PMTILES_URL: https://rockdev.topomare.de/maps/portugal.pmtiles
+      VITE_ROCKDEV_MAP_SOURCE_VERSION: portugal-protomaps-2026-08-26
+
+    steps:
+      - name: Check out the exact tested source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ inputs.source_commit }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install the pinned Node release
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.2
+          cache: npm
+
+      - name: Validate the exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! "$SOURCE_COMMIT" =~ ^[a-f0-9]{40}$ ]]; then
+            echo 'source_commit must be one full lowercase Git commit' >&2
+            exit 1
+          fi
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test -z "$(git status --porcelain=v1)"
+          test "$(node --version)" = 'v22.23.2'
+          release_json="$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json isDraft,targetCommitish)"
+          test "$(jq -r .isDraft <<<"$release_json")" = true
+          test "$(jq -r .targetCommitish <<<"$release_json")" = "$SOURCE_COMMIT"
+
+          npm ci
+          npm run typecheck
+          npm --workspace @topomare/rockdev-contracts test -- --maxWorkers=1
+          npm --workspace @topomare/rockdev-api test -- --maxWorkers=1
+          npm --workspace @topomare/rockdev-web test -- --maxWorkers=1
+          npm run test:release-policies
+          test -z "$(git status --porcelain=v1)"
+
+      - name: Build and publish affected runtime images
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | \
+            docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker buildx create \
+            --name rockdev-protected-field-v2 \
+            --driver docker-container \
+            --driver-opt "image=$BUILDKIT_IMAGE" \
+            --use
+          docker buildx inspect --bootstrap
+
+          evidence_root="$RUNNER_TEMP/rockdev-field-v2-release"
+          install -d -m 0700 "$evidence_root" "$evidence_root/metadata"
+          runtime_env="$evidence_root/runtime-images.field-v2.env"
+          : > "$runtime_env"
+          chmod 0600 "$runtime_env"
+
+          source_tree="$(git rev-parse 'HEAD^{tree}')"
+          short_commit="${SOURCE_COMMIT:0:12}"
+          targets=(
+            api
+            operator
+            mergin-server
+            mergin-intake-worker
+            mergin-offline-publisher
+            mergin-attachment-worker
+            web
+          )
+          repositories=(
+            ghcr.io/batestinha/rockdev-api
+            ghcr.io/batestinha/rockdev-operator
+            ghcr.io/batestinha/rockdev-mergin-server
+            ghcr.io/batestinha/rockdev-mergin-intake
+            ghcr.io/batestinha/rockdev-mergin-offline-publisher
+            ghcr.io/batestinha/rockdev-mergin-attachment
+            ghcr.io/batestinha/rockdev-web-protected
+          )
+          runtime_keys=(
+            ROCKDEV_API_IMAGE
+            ROCKDEV_OPERATOR_IMAGE
+            ROCKDEV_MERGIN_SERVER_IMAGE
+            ROCKDEV_MERGIN_INTAKE_IMAGE
+            ROCKDEV_MERGIN_OFFLINE_PUBLISHER_IMAGE
+            ROCKDEV_MERGIN_ATTACHMENT_IMAGE
+            ROCKDEV_WEB_IMAGE
+          )
+
+          for index in "${!targets[@]}"; do
+            target="${targets[$index]}"
+            repository="${repositories[$index]}"
+            runtime_key="${runtime_keys[$index]}"
+            image_tag="$repository:field-v2-$short_commit"
+            metadata_path="$evidence_root/metadata/$target.metadata.json"
+            docker buildx build \
+              --file ops/images/Dockerfile \
+              --target "$target" \
+              --platform linux/amd64 \
+              --provenance=false \
+              --sbom=false \
+              --push \
+              --tag "$image_tag" \
+              --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              --metadata-file "$metadata_path" \
+              --build-arg "ROCKDEV_NODE_IMAGE=$ROCKDEV_NODE_IMAGE" \
+              --build-arg "ROCKDEV_NGINX_IMAGE=$ROCKDEV_NGINX_IMAGE" \
+              --build-arg "ROCKDEV_MERGIN_BACKEND_IMAGE=$ROCKDEV_MERGIN_BACKEND_IMAGE" \
+              --build-arg "ROCKDEV_MERGIN_FRONTEND_IMAGE=$ROCKDEV_MERGIN_FRONTEND_IMAGE" \
+              --build-arg "ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE=$ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE" \
+              --build-arg "ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE=$ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE" \
+              --build-arg "ROCKDEV_GEOSPATIAL_IMAGE=$ROCKDEV_GEOSPATIAL_IMAGE" \
+              --build-arg "ROCKDEV_SOURCE_COMMIT=$SOURCE_COMMIT" \
+              --build-arg "ROCKDEV_SOURCE_TREE=$source_tree" \
+              --build-arg "VITE_DRAWPILE_EXTAUTH_GROUP=$VITE_DRAWPILE_EXTAUTH_GROUP" \
+              --build-arg "VITE_ROCKDEV_MERGIN_URL=$VITE_ROCKDEV_MERGIN_URL" \
+              --build-arg "VITE_ROCKDEV_DRAWPILE_CLIENT_URL=$VITE_ROCKDEV_DRAWPILE_CLIENT_URL" \
+              --build-arg "VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE=$VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE" \
+              --build-arg "VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE=$VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE" \
+              --build-arg "VITE_ROCKDEV_MAP_TILE_ATTRIBUTION=$VITE_ROCKDEV_MAP_TILE_ATTRIBUTION" \
+              --build-arg "VITE_ROCKDEV_MAP_PMTILES_URL=$VITE_ROCKDEV_MAP_PMTILES_URL" \
+              --build-arg "VITE_ROCKDEV_MAP_SOURCE_VERSION=$VITE_ROCKDEV_MAP_SOURCE_VERSION" \
+              .
+
+            image_digest="$(jq -er '.["containerimage.digest"]' "$metadata_path")"
+            test "${image_digest#sha256:}" != "$image_digest"
+            image_reference="$repository@$image_digest"
+            docker pull "$image_reference"
+            test "$(docker image inspect "$image_reference" \
+              --format '{{index .Config.Labels "org.opencontainers.image.revision"}}')" = \
+              "$SOURCE_COMMIT"
+            test "$(docker image inspect "$image_reference" \
+              --format '{{index .Config.Labels "de.topomare.rockdev.source-tree"}}')" = \
+              "$source_tree"
+            printf '%s=%s\n' "$runtime_key" "$image_reference" >> "$runtime_env"
+          done
+
+          receipt="$evidence_root/rockdev-field-v2-$short_commit.receipt.json"
+          export RECEIPT="$receipt" RUNTIME_ENV="$runtime_env" SOURCE_TREE="$source_tree"
+          node --input-type=module <<'NODE'
+          import { readFile, writeFile } from 'node:fs/promises';
+
+          const bindings = Object.fromEntries(
+            (await readFile(process.env.RUNTIME_ENV, 'utf8')).trim().split('\n')
+              .map((line) => {
+                const separator = line.indexOf('=');
+                return [line.slice(0, separator), line.slice(separator + 1)];
+              }),
+          );
+          const receipt = {
+            schemaVersion: 1,
+            contract: 'topomare.rockdev.field-v2-code-release.v1',
+            builtAt: new Date().toISOString(),
+            source: {
+              commit: process.env.SOURCE_COMMIT,
+              tree: process.env.SOURCE_TREE,
+            },
+            builder: {
+              protectedEnvironment: 'protected-geospatial-builder',
+              repository: process.env.GITHUB_REPOSITORY,
+              workflow: process.env.GITHUB_WORKFLOW,
+              workflowCommit: process.env.GITHUB_SHA,
+              runId: Number(process.env.GITHUB_RUN_ID),
+              runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT),
+            },
+            images: bindings,
+            validation: {
+              strictTypecheck: true,
+              contractTests: true,
+              apiTests: true,
+              webTests: true,
+              releasePolicyTests: true,
+              sourceLabelsVerified: true,
+              sequentialBuilds: true,
+            },
+          };
+          await writeFile(process.env.RECEIPT, `${JSON.stringify(receipt, null, 2)}\n`, {
+            flag: 'wx',
+            mode: 0o600,
+          });
+          NODE
+
+          checksum="$evidence_root/SHA256SUMS.field-v2"
+          (
+            cd "$evidence_root"
+            sha256sum \
+              "$(basename "$runtime_env")" \
+              "$(basename "$receipt")" \
+              metadata/*.metadata.json > "$checksum"
+          )
+          chmod -R go-rwx "$evidence_root"
+          gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            "$runtime_env" "$receipt" "$checksum" "$evidence_root"/metadata/*.metadata.json
+
+          {
+            echo '### Protected Rockdev field-v2 release'
+            echo
+            echo "Source commit: \`$SOURCE_COMMIT\`"
+            echo "Source tree: \`$source_tree\`"
+            echo "Draft release: \`$RELEASE_TAG\`"
+          } >> "$GITHUB_STEP_SUMMARY"
