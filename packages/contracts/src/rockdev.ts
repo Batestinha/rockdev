@@ -33,6 +33,7 @@ export type RockdevProtectedPhotoMimeType = z.infer<
 export const MerginEntityKindSchema = z.enum([
   "AREA",
   "SITE",
+  "DEVELOPMENT_PLACE",
   "BOULDER",
   "PHOTO_SUBMISSION",
 ]);
@@ -75,6 +76,51 @@ export const MerginSitePayloadSchema = z
     }
   });
 export type MerginSitePayload = z.infer<typeof MerginSitePayloadSchema>;
+
+export const MerginDevelopmentPlacePayloadSchema = z.object({
+  kind: z.enum(["REGION", "AREA", "SECTOR", "BOULDER"]),
+  parentFeatureId: UuidSchema.nullable(),
+  name: z.string().trim().min(1).max(240),
+  lifecycle: z.enum([
+    "POTENTIAL_UNVISITED",
+    "SCOUTED",
+    "BUSTED",
+    "DEVELOPMENT_STARTED",
+    "DEVELOPMENT_ADVANCED",
+    "ARCHIVED",
+  ]),
+  aggregateRevision: z.number().int().positive().safe(),
+  geometryRevision: z.number().int().positive().safe(),
+  notes: z.string().trim().max(10_000).optional(),
+  location: GeoJsonPointSchema.nullable(),
+  observedAt: IsoDateTimeSchema,
+  projectionIntentId: UuidSchema.optional(),
+}).strict().superRefine((place, context) => {
+  if ((place.kind === "REGION") !== (place.parentFeatureId === null)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["parentFeatureId"],
+      message: "only Regions omit a parent in field-v2",
+    });
+  }
+  if (place.kind !== "BOULDER" && place.notes !== undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["notes"],
+      message: "field-v2 notes apply only to Boulders",
+    });
+  }
+  if (place.kind !== "BOULDER" && place.location === null) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["location"],
+      message: "field-v2 container label points are required",
+    });
+  }
+});
+export type MerginDevelopmentPlacePayload = z.infer<
+  typeof MerginDevelopmentPlacePayloadSchema
+>;
 
 export const MerginBoulderPayloadSchema = z
   .object({
@@ -145,6 +191,15 @@ export const MerginSiteUpsertSchema = z
   })
   .strict();
 export type MerginSiteUpsert = z.infer<typeof MerginSiteUpsertSchema>;
+export const MerginDevelopmentPlaceUpsertSchema = z.object({
+  operation: z.literal("UPSERT"),
+  entityKind: z.literal("DEVELOPMENT_PLACE"),
+  featureId: UuidSchema,
+  payload: MerginDevelopmentPlacePayloadSchema,
+}).strict();
+export type MerginDevelopmentPlaceUpsert = z.infer<
+  typeof MerginDevelopmentPlaceUpsertSchema
+>;
 export const MerginBoulderUpsertSchema = z
   .object({
     operation: z.literal("UPSERT"),
@@ -167,6 +222,7 @@ export type MerginPhotoUpsert = z.infer<typeof MerginPhotoUpsertSchema>;
 export const MerginUpsertChangeSchema = z.union([
   MerginAreaUpsertSchema,
   MerginSiteUpsertSchema,
+  MerginDevelopmentPlaceUpsertSchema,
   MerginBoulderUpsertSchema,
   MerginPhotoUpsertSchema,
 ]);

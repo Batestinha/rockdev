@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   ROCKDEV_OFFLINE_CONTRACT,
   ROCKDEV_OFFLINE_SYNC_V2_CONTRACT,
+  ROCKDEV_OFFLINE_SYNC_V3_CONTRACT,
   RockdevOfflineSyncBatchV2Schema,
+  RockdevOfflineSyncBatchV3Schema,
   RockdevPlaceFieldAssignmentV2Schema,
   RockdevOfflineSyncBatchV1Schema,
 } from "../src/index.js";
@@ -119,5 +121,98 @@ describe("RockDev offline contract", () => {
       ...batch,
       operations: [rename, creation],
     })).toThrow();
+  });
+
+  it("accepts one ordered field-v2 Area, Sector, Boulder, and photo batch", () => {
+    const areaOperationId = "00000000-0000-4000-8000-000000000041";
+    const sectorOperationId = "00000000-0000-4000-8000-000000000042";
+    const boulderOperationId = "00000000-0000-4000-8000-000000000043";
+    const photoObjectId = "00000000-0000-4000-8000-000000000044";
+    const parent = {
+      referenceKind: "ASSIGNED_PLACE" as const,
+      placeId: "00000000-0000-4000-8000-000000000045",
+      sourceFeatureId: "00000000-0000-4000-8000-000000000045",
+      expectedAggregateRevision: 7,
+      expectedGeometryRevision: 4,
+    };
+    const operations = [
+      {
+        kind: "PLACE_CREATE" as const,
+        operationId: areaOperationId,
+        featureId: "00000000-0000-4000-8000-000000000046",
+        placeKind: "AREA" as const,
+        parent,
+        name: "Praia west",
+        lifecycle: "POTENTIAL_UNVISITED" as const,
+        location: { type: "Point" as const, coordinates: [-9.102, 38.443] },
+        observedAt: "2026-09-07T10:00:00.000Z",
+      },
+      {
+        kind: "PLACE_CREATE" as const,
+        operationId: sectorOperationId,
+        featureId: "00000000-0000-4000-8000-000000000047",
+        placeKind: "SECTOR" as const,
+        parent: { referenceKind: "EARLIER_IN_BATCH" as const, creationOperationId: areaOperationId },
+        name: "Sea wall",
+        lifecycle: "POTENTIAL_UNVISITED" as const,
+        location: { type: "Point" as const, coordinates: [-9.103, 38.444] },
+        observedAt: "2026-09-07T10:01:00.000Z",
+      },
+      {
+        kind: "PLACE_CREATE" as const,
+        operationId: boulderOperationId,
+        featureId: "00000000-0000-4000-8000-000000000048",
+        placeKind: "BOULDER" as const,
+        parent: { referenceKind: "EARLIER_IN_BATCH" as const, creationOperationId: sectorOperationId },
+        name: "Wave",
+        lifecycle: "POTENTIAL_UNVISITED" as const,
+        notes: "Dry landing",
+        location: { type: "Point" as const, coordinates: [-9.104, 38.445] },
+        observedAt: "2026-09-07T10:02:00.000Z",
+      },
+      {
+        kind: "BOULDER_PHOTO_SUBMISSION" as const,
+        operationId: "00000000-0000-4000-8000-000000000049",
+        featureId: "00000000-0000-4000-8000-000000000050",
+        boulder: {
+          referenceKind: "EARLIER_IN_BATCH" as const,
+          creationOperationId: boulderOperationId,
+        },
+        objectId: photoObjectId,
+        capturedAt: "2026-09-07T10:03:00.000Z",
+        width: 1600,
+        height: 1200,
+      },
+    ];
+    const batch = {
+      schemaVersion: 3 as const,
+      contract: ROCKDEV_OFFLINE_SYNC_V3_CONTRACT,
+      batchId: "00000000-0000-4000-8000-000000000051",
+      deviceId: "00000000-0000-4000-8000-000000000052",
+      sequence: 1,
+      projectId: "rockdev-field-v2",
+      baseProjectVersion: 2,
+      createdAt: "2026-09-07T10:00:00.000Z",
+      submissionState: "NEVER_ATTEMPTED" as const,
+      operations,
+      objects: [{
+        objectId: photoObjectId,
+        kind: "PHOTO" as const,
+        relativePath: `photos/${photoObjectId}.jpg`,
+        sha256: "b".repeat(64),
+        byteSize: 2048,
+        mimeType: "image/jpeg",
+      }],
+    };
+
+    expect(RockdevOfflineSyncBatchV3Schema.parse(batch).operations).toHaveLength(4);
+    expect(() => RockdevOfflineSyncBatchV3Schema.parse({
+      ...batch,
+      operations: operations.map((operation) => operation.operationId === boulderOperationId
+        ? { ...operation, parent: {
+          referenceKind: "EARLIER_IN_BATCH" as const,
+          creationOperationId: areaOperationId,
+        } } : operation),
+    })).toThrow(/parent kind/u);
   });
 });

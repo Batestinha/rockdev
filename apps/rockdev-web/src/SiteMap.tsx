@@ -29,6 +29,7 @@ import {
   siteMapStyleIdentity,
   initialMapCollectionNeedsFrame,
   initializeWhenMapStyleReady,
+  mapItemSelectionCoordinate,
   mapSelectionNeedsCenter,
   terrainConfigurationNeedsApply,
   type MapLayerVisibility,
@@ -36,6 +37,8 @@ import {
 import { detectorCandidatesGeoJson } from "./detector-map-policy.js";
 import { mapLibreRasterSource, residentMapStyleSources } from "./map-catalog-api.js";
 import {
+  isDisplayTerrainSource,
+  isTerrainDemSource,
   terrainSourceForViewport,
   type TerrainDemSource,
 } from "./terrain-selection.js";
@@ -138,10 +141,9 @@ export function catalogStyle(
   // without replacing the MapLibre instance or resetting its camera.
   const selected = residentMapStyleSources(catalog);
   const selectedOverlays = new Set(overlaySourceIds);
-  const dems = selected.filter((source) => source.role === "LIDAR_DEM" &&
-    source.kind === "RASTER_DEM_PMTILES");
-  const baseDem = dems.find((source) =>
-    "resolutionClass" in source && source.resolutionClass === "BASE");
+  const dems = selected.filter(isTerrainDemSource);
+  const baseCandidate = dems.find((source) => source.resolutionClass === "BASE");
+  const baseDem = isDisplayTerrainSource(baseCandidate) ? baseCandidate : undefined;
 
   for (const source of selected) {
     const name = sourceName(catalog, source);
@@ -589,7 +591,10 @@ function applyTerrainSource(
   instance: MapLibreMap,
   active: boolean,
 ): TerrainDemSource | undefined {
-  const selected = active ? terrainSourceForMap(catalog, instance) : undefined;
+  const candidate = active ? terrainSourceForMap(catalog, instance) : undefined;
+  // Keep this invariant immediately adjacent to setTerrain.  Selection policy
+  // changes cannot accidentally turn an ANALYSIS/DETAIL source into terrain.
+  const selected = isDisplayTerrainSource(candidate) ? candidate : undefined;
   const selectedSourceName = selected ? sourceName(catalog!, selected) : undefined;
   for (const source of catalog?.sources ?? []) {
     if (source.kind !== "RASTER_DEM_PMTILES") continue;
@@ -1072,11 +1077,7 @@ export function SiteMap({
       lastCenteredMapItemRef.current,
       selectedSiteId,
     )) {
-      const selectedPlace = hierarchyPlaces?.find((place) => place.placeId === selectedSiteId);
-      const selected = sites.find((site) => site.id === selectedSiteId);
-      const coordinate = selectedPlace
-        ? selectedPlace.kind === "BOULDER" ? selectedPlace.location?.coordinates : selectedPlace.labelPoint.coordinates
-        : selected?.location.coordinates;
+      const coordinate = mapItemSelectionCoordinate(sites, hierarchyPlaces, selectedSiteId);
       if (coordinate) {
         lastCenteredMapItemRef.current = selectedSiteId;
         instance.easeTo({ center: coordinate, duration: 300 });

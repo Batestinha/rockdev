@@ -4,14 +4,14 @@ import { MerginCe2025_7_3HttpTransport } from "./mergin-ce-2025-7-3-http-transpo
 import { loadMerginIntakeWorkerConfig } from "./mergin-intake-worker-config.js";
 import { MerginPollerService } from "./mergin-poller-service.js";
 import { MerginReconciliationService } from "./mergin-reconciliation-service.js";
-import { createRockdevFieldV1GeoPackageExtractor } from "./mergin-rockdev-field-v1-extractor.js";
+import { createRockdevFieldGeoPackageExtractor } from "./mergin-rockdev-field-extractor.js";
 import { rm, writeFile } from "node:fs/promises";
 
 const READINESS_PATH = "/tmp/rockdev-mergin-intake-ready";
 
 const config = await loadMerginIntakeWorkerConfig();
 const pool = createDatabasePool(config.databaseUrl);
-const extractor = createRockdevFieldV1GeoPackageExtractor({
+const extractor = createRockdevFieldGeoPackageExtractor({
   maxFeatureRows: config.maxFeatureRows,
   temporaryDirectory: config.temporaryDirectory,
 });

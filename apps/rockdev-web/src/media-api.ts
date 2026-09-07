@@ -7,6 +7,7 @@ import {
   RockdevPhotoReadAuthorizationResponseSchema,
   RockdevPhotoUploadCompletionResponseSchema,
   RockdevPhotoUploadIntentResponseSchema,
+  RockdevPlaceMediaResponseSchema,
   RockdevSiteMediaResponseSchema,
   RockdevTopoStartResponseSchema,
   type RockdevBoulderCreateRequest,
@@ -38,6 +39,15 @@ export async function loadSiteMedia(siteId: string, signal?: AbortSignal) {
   );
   if (!response.ok) throw await responseError(response);
   return RockdevSiteMediaResponseSchema.parse(await response.json());
+}
+
+export async function loadPlaceMedia(placeId: string, signal?: AbortSignal) {
+  const response = await apiRequest(
+    `/v2/rockdev/places/${encodeURIComponent(placeId)}/media`,
+    signal ? { signal } : {},
+  );
+  if (!response.ok) throw await responseError(response);
+  return RockdevPlaceMediaResponseSchema.parse(await response.json());
 }
 
 export async function createBoulder(siteId: string, request: RockdevBoulderCreateRequest) {

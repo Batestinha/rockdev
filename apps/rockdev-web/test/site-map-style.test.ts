@@ -8,6 +8,39 @@ import { catalogStyle, mapPointsGeoJson } from "../src/SiteMap.js";
 import { mapMarkerImageId, mapMarkerKinds } from "../src/presentation-registry.js";
 
 describe("resident MapLibre basemap stacks", () => {
+  it("does not install an ANALYSIS DEM as initial style terrain", () => {
+    const catalog = {
+      schemaVersion: 3,
+      catalogVersion: "catalog-v3",
+      sources: [{
+        sourceId: "analysis-base",
+        sourceVersion: "analysis-base-v1",
+        role: "LIDAR_DEM",
+        kind: "RASTER_DEM_PMTILES",
+        archiveUrl: "https://example.test/analysis-base.pmtiles",
+        minimumZoom: 8,
+        maximumZoom: 16,
+        tileSize: 256,
+        encoding: "terrarium",
+        resolutionClass: "BASE",
+        nativeResolutionMetres: 10,
+        terrainPurpose: "ANALYSIS",
+        coverage: {
+          type: "Polygon",
+          coordinates: [[
+            [-9.25, 38.4], [-8.85, 38.4], [-8.85, 38.65],
+            [-9.25, 38.65], [-9.25, 38.4],
+          ]],
+        },
+      }],
+    } as unknown as RockdevMapCatalog;
+
+    const style = catalogStyle(catalog, undefined, [], true, true);
+    expect(style.terrain).toBeUndefined();
+    expect(style.layers.find((layer) => layer.id === "terrain-hillshade-analysis-base")
+      ?.layout?.visibility).toBe("none");
+  });
+
   it("loads both sources but exposes only the selected namespaced basemap", () => {
     const catalog = {
       catalogVersion: "catalog-v3",

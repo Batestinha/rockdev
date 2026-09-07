@@ -24,6 +24,29 @@ const Sha1Schema = z
   .string()
   .regex(/^[a-f0-9]{40}$/u, "expected lowercase SHA-1 hex");
 
+export const MerginPublicationMarkerSchema = z
+  .object({
+    kind: z.enum(["OFFLINE_BATCH", "FIELD_PROJECTION"]),
+    ledgerId: UuidSchema,
+    path: z.string().min(1).max(1_000),
+    size: z.number().int().positive().safe(),
+    sha1: Sha1Schema,
+  })
+  .strict()
+  .superRefine((marker, context) => {
+    const prefix = marker.kind === "OFFLINE_BATCH"
+      ? "offline-batches"
+      : "projection-intents";
+    if (marker.path !== `${prefix}/${marker.ledgerId}.json`) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["path"],
+        message: "publication marker path does not match its ledger identity",
+      });
+    }
+  });
+export type MerginPublicationMarker = z.infer<typeof MerginPublicationMarkerSchema>;
+
 const ProjectPathSchema = z
   .string()
   .trim()
@@ -82,6 +105,7 @@ const NativeGpkgV1Schema = z
     sourceGeoPackageSha256: Sha256Schema,
     sourceChangeKind: MerginSourceChangeKindSchema,
     nativeChangesetSha256: Sha256Schema.nullable(),
+    publicationMarkers: z.array(MerginPublicationMarkerSchema).max(10_000).default([]),
     changes: z.array(AddressableMerginChangeSchema).max(10_000),
   })
   .strict();
@@ -97,6 +121,7 @@ const NativeEmptyV0BaselineSchema = z
     projectVersion: z.literal(0),
     versionManifestSha256: Sha256Schema,
     merginAuthor: NonEmptyIdentifierSchema,
+    publicationMarkers: z.array(MerginPublicationMarkerSchema).length(0).default([]),
     changes: z.array(AddressableMerginChangeSchema).length(0),
   })
   .strict();
@@ -163,6 +188,7 @@ interface MerginCeFinalVersionCommon {
   versionManifestSha256: string;
   fieldSchemaVersion: string;
   merginAuthor: string;
+  publicationMarkers: MerginPublicationMarker[];
   changes: AddressableMerginChange[];
   changesetSha256: string;
   canonicalPayload: string;
@@ -295,6 +321,7 @@ export class MerginCe2025_7_3Adapter {
           ? finalVersion.fieldSchemaVersion
           : project.fieldSchemaVersion,
       merginAuthor: finalVersion.merginAuthor,
+      publicationMarkers: finalVersion.publicationMarkers,
       changes: finalVersion.changes,
       changesetSha256,
       canonicalPayload,

@@ -10,6 +10,8 @@ import {
   RockdevPlaceDeleteResponseSchema,
   RockdevPlaceFeedResponseSchema,
   RockdevPlaceMutationResponseSchema,
+  RockdevParentCandidatesResponseSchema,
+  RockdevPointPlaceProposalRequestSchema,
   RockdevPlaceGeometryUpdateRequestSchema,
   RockdevPlaceRenameRequestSchema,
   RockdevRegionCreateV2RequestSchema,
@@ -23,6 +25,9 @@ import {
   type RockdevPlaceManagement,
   type RockdevPlaceGeometryUpdateRequest,
   type RockdevPlaceMutationResponse,
+  type RockdevParentCandidateQuery,
+  type RockdevParentCandidatesResponse,
+  type RockdevPointPlaceProposalRequest,
   type RockdevPlaceRenameRequest,
   type RockdevRegionCreateV2Request,
   type RockdevSiteCreateRequest,
@@ -61,6 +66,7 @@ interface BoulderRow {
   parent_place_id: string;
   parent_depth: number;
   name: string;
+  notes: string | null;
   parent_lifecycle: RockdevPlaceV2["lifecycle"];
   location: string | null;
   position_source: "MANUAL" | "GPS" | "MERGIN" | "DETECTOR" | null;
@@ -103,7 +109,8 @@ type PlacePermission =
   | "rockdev.location.create"
   | "rockdev.location.transition"
   | "rockdev.boulder.add"
-  | "rockdev.curate";
+  | "rockdev.curate"
+  | "rockdev.admin";
 
 const MARKER_PROPOSAL_RADIUS_METRES = 5;
 
@@ -257,6 +264,239 @@ export class RockdevPlaceService {
     }
   }
 
+  async parentCandidates(
+    actorUserId: string,
+    input: RockdevParentCandidateQuery,
+  ): Promise<RockdevParentCandidatesResponse> {
+    const requiredPermission = input.kind === "BOULDER"
+      ? "rockdev.boulder.add" as const
+      : "rockdev.location.create" as const;
+    await this.requirePermission(actorUserId, requiredPermission);
+    const location = {
+      type: "Point" as const,
+      coordinates: [input.longitude, input.latitude] as [number, number],
+    };
+    if (input.kind === "REGION") {
+      return RockdevParentCandidatesResponseSchema.parse({
+        schemaVersion: 2,
+        contract: "topomare.rockdev.parent-candidates.v2",
+        childKind: input.kind,
+        location,
+        candidates: [],
+      });
+    }
+    const validKinds = input.kind === "AREA" ? ["REGION", "AREA"]
+      : input.kind === "SECTOR" ? ["AREA", "SECTOR"]
+        : ["SECTOR"];
+    const client = await this.pool.connect();
+    try {
+      const result = await client.query<{
+        id: string;
+        kind: "REGION" | "AREA" | "SECTOR";
+        name: string;
+        depth: number;
+        aggregate_revision: string;
+        covers: boolean;
+        distance_metres: number;
+        breadcrumbs: unknown;
+      }>(`
+        SELECT candidate.id, candidate.kind, candidate.name, candidate.depth,
+               candidate.aggregate_revision,
+               spatial.covers,
+               spatial.distance_metres,
+               breadcrumb.items AS breadcrumbs
+        FROM rockdev.development_place_containers AS candidate
+        CROSS JOIN LATERAL (
+          WITH RECURSIVE ancestors AS (
+            SELECT place.id, place.kind, place.name, place.parent_id,
+                   place.aggregate_revision, place.depth
+            FROM rockdev.development_place_containers AS place
+            WHERE place.id = candidate.id
+            UNION ALL
+            SELECT parent.id, parent.kind, parent.name, parent.parent_id,
+                   parent.aggregate_revision, parent.depth
+            FROM rockdev.development_place_containers AS parent
+            JOIN ancestors AS child ON child.parent_id = parent.id
+            WHERE parent.tombstoned_at IS NULL
+          )
+          SELECT jsonb_agg(jsonb_build_object(
+            'placeId', id,
+            'kind', kind,
+            'name', name,
+            'aggregateRevision', aggregate_revision
+          ) ORDER BY depth) AS items
+          FROM ancestors
+        ) AS breadcrumb
+        CROSS JOIN LATERAL (
+          SELECT
+            ST_Covers(
+              candidate.footprint,
+              ST_SetSRID(ST_Point($1, $2), 4326)
+            ) AS covers,
+            ST_Distance(
+              candidate.footprint::geography,
+              ST_SetSRID(ST_Point($1, $2), 4326)::geography
+            ) AS distance_metres
+        ) AS spatial
+        WHERE candidate.kind = ANY($3::rockdev.place_kind[])
+          AND candidate.depth < 32
+          AND candidate.tombstoned_at IS NULL
+          AND candidate.lifecycle NOT IN ('BUSTED', 'ARCHIVED')
+          AND NOT rockdev.v2_place_has_blocked_ancestor(candidate.id)
+        ORDER BY
+          (candidate.id = $4::uuid) DESC,
+          spatial.covers DESC,
+          CASE WHEN spatial.covers THEN candidate.depth END DESC NULLS LAST,
+          CASE WHEN NOT spatial.covers THEN spatial.distance_metres END ASC NULLS LAST,
+          candidate.depth DESC,
+          candidate.name,
+          candidate.id
+        LIMIT $5
+      `, [input.longitude, input.latitude, validKinds,
+        input.selectedParentPlaceId ?? null, input.limit]);
+      const candidates = result.rows.map((row) => ({
+        placeId: row.id,
+        kind: row.kind,
+        name: row.name,
+        depth: Number(row.depth),
+        aggregateRevision: Number(row.aggregate_revision),
+        containmentStatus: row.covers ? "COVERS" as const : "OUTSIDE" as const,
+        distanceMetres: Number(row.distance_metres),
+        breadcrumbs: row.breadcrumbs,
+      }));
+      const selected = input.selectedParentPlaceId
+        ? candidates.find((candidate) => candidate.placeId === input.selectedParentPlaceId)
+        : undefined;
+      const recommended = selected ?? candidates.find((candidate) =>
+        candidate.containmentStatus === "COVERS") ?? candidates[0];
+      const basis = selected ? "SELECTED_CONTEXT" as const
+        : recommended?.containmentStatus === "COVERS" ? "DEEPEST_COVERING" as const
+          : "NEAREST" as const;
+      return RockdevParentCandidatesResponseSchema.parse({
+        schemaVersion: 2,
+        contract: "topomare.rockdev.parent-candidates.v2",
+        childKind: input.kind,
+        location,
+        candidates,
+        ...(recommended ? {
+          recommendation: {
+            parentPlaceId: recommended.placeId,
+            basis,
+            outsideFootprint: recommended.containmentStatus === "OUTSIDE",
+          },
+        } : {}),
+      });
+    } finally {
+      client.release();
+    }
+  }
+
+  async createPointProposal(
+    actorUserId: string,
+    input: RockdevPointPlaceProposalRequest,
+  ): Promise<RockdevPlaceMutationResponse> {
+    const request = RockdevPointPlaceProposalRequestSchema.parse(input);
+    if (request.kind === "REGION") {
+      return this.createMarkerProposal(actorUserId, {
+        mutationId: request.mutationId,
+        name: request.name,
+        location: request.location,
+      });
+    }
+    if (request.kind === "BOULDER") {
+      return this.createBoulder(actorUserId, {
+        mutationId: request.mutationId,
+        parentPlaceId: request.parentPlaceId,
+        expectedParentAggregateRevision: request.expectedParentAggregateRevision,
+        name: request.name,
+        ...(request.notes === undefined ? {} : { notes: request.notes }),
+        location: request.location,
+        positionSource: request.positionSource,
+      });
+    }
+    await this.requirePermission(actorUserId, "rockdev.location.create");
+    const canCurate = await this.mayCurate(actorUserId);
+    const requestSha256 = this.digest(request);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
+        [`rockdev:point-place-proposal:${actorUserId}:${request.mutationId}`],
+      );
+      const replay = await this.actionReplay(client, actorUserId, request.mutationId);
+      if (replay) {
+        if (replay.requestSha256 !== requestSha256) {
+          throw new RockdevPlaceError(
+            "idempotency_conflict",
+            "mutation ID already created different point-place work",
+          );
+        }
+        await client.query("COMMIT");
+        return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
+      }
+      const parent = await this.lockContainer(client, request.parentPlaceId);
+      this.requireChildKind(parent.kind, request.kind);
+      if (parent.depth >= 32) {
+        throw new RockdevPlaceError("invalid_parent", "place hierarchy has reached its depth limit");
+      }
+      if (Number(parent.aggregate_revision) !== request.expectedParentAggregateRevision) {
+        throw new RockdevPlaceError("revision_conflict", "parent changed before point-place creation");
+      }
+      await this.assertAncestorAvailable(client, parent.id);
+      const placeId = randomUUID();
+      const inserted = await client.query<ContainerRow>(`
+        INSERT INTO rockdev.development_place_containers (
+          id, kind, parent_id, depth, name, lifecycle, label_point, footprint,
+          footprint_mode, source_kind, created_by
+        ) VALUES (
+          $1, $2::rockdev.place_kind, $3, $4, $5, 'POTENTIAL_UNVISITED',
+          ST_SetSRID(ST_GeomFromGeoJSON($6),4326)::geometry(Point,4326),
+          ST_Buffer(
+            ST_SetSRID(ST_GeomFromGeoJSON($6),4326)::geography,
+            $7::double precision
+          )::geometry(Polygon,4326),
+          'PROVISIONAL', 'DIRECT', $8
+        )
+        RETURNING ${this.containerReturning()}
+      `, [placeId, request.kind, parent.id, parent.depth + 1, request.name,
+        JSON.stringify(request.location), MARKER_PROPOSAL_RADIUS_METRES, actorUserId]);
+      const row = inserted.rows[0];
+      if (!row) throw new RockdevPlaceError("place_not_found", "point-place proposal was not created");
+      const basis = {
+        kind: "POINT_PLACE_PROPOSAL",
+        request,
+        footprintRadiusMetres: MARKER_PROPOSAL_RADIUS_METRES,
+      };
+      await client.query(`
+        INSERT INTO rockdev.place_geometry_revisions (
+          id, place_id, geometry_revision, label_point, footprint, footprint_mode,
+          basis, basis_sha256, actor_user_id
+        )
+        SELECT $1, id, 1, label_point, footprint, footprint_mode, $3::jsonb, $4, $5
+        FROM rockdev.development_place_containers WHERE id = $2
+      `, [randomUUID(), placeId, JSON.stringify(basis), this.digest(basis), actorUserId]);
+      await this.bumpContainerStructure(client, parent.id, actorUserId, request.mutationId);
+      const place = this.containerRecord(
+        this.withEmptyContainerBlockers(row), actorUserId, canCurate,
+      );
+      await client.query(`
+        INSERT INTO rockdev.place_actions (
+          id, mutation_id, action_kind, target_place_id, actor_user_id,
+          request_sha256, response_snapshot, aggregate_revision, occurred_at
+        ) VALUES ($1,$2,'CONTAINER_CREATED',$3,$4,$5,$6::jsonb,1,clock_timestamp())
+      `, [randomUUID(), request.mutationId, placeId, actorUserId,
+        requestSha256, JSON.stringify(place)]);
+      await client.query("COMMIT");
+      return RockdevPlaceMutationResponseSchema.parse({ place, replayed: false });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   async previewContainer(
     actorUserId: string,
     input: RockdevContainerGeometryPreviewRequest,
@@ -369,7 +609,7 @@ export class RockdevPlaceService {
     input: RockdevRegionCreateV2Request,
   ): Promise<RockdevPlaceMutationResponse> {
     const request = RockdevRegionCreateV2RequestSchema.parse(input);
-    await this.requirePermission(actorUserId, "rockdev.curate");
+    await this.requirePermission(actorUserId, "rockdev.admin");
     const requestSha256 = this.digest(request);
     const client = await this.pool.connect();
     try {
@@ -785,6 +1025,10 @@ export class RockdevPlaceService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query(
+        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
+        [`rockdev:boulder-place:${actorUserId}:${request.mutationId}`],
+      );
       const replay = await this.boulderActionReplay(client, actorUserId, request.mutationId);
       if (replay) {
         if (replay.requestSha256 !== requestSha256) throw new RockdevPlaceError("idempotency_conflict", "mutation ID already created different Boulder work");
@@ -793,6 +1037,9 @@ export class RockdevPlaceService {
       }
       const parent = await this.lockContainer(client, request.parentPlaceId);
       if (parent.kind !== "SECTOR") throw new RockdevPlaceError("invalid_parent", "Boulder parent must be a Sector");
+      if (parent.depth >= 32) {
+        throw new RockdevPlaceError("invalid_parent", "place hierarchy has reached its depth limit");
+      }
       if (Number(parent.aggregate_revision) !== request.expectedParentAggregateRevision) {
         throw new RockdevPlaceError("revision_conflict", "Sector changed before Boulder creation");
       }
@@ -805,14 +1052,15 @@ export class RockdevPlaceService {
           parent_place_id, location, position_source, aggregate_revision,
           geometry_revision, creation_origin
         ) VALUES (
-          $1, NULL, $2, NULL, NULL, NULL, NULL, $3, 'DIRECT', 2, $4,
+          $1, NULL, $2, $7, NULL, NULL, NULL, $3, 'DIRECT', 2, $4,
           CASE WHEN $5::jsonb IS NULL THEN NULL ELSE
             ST_SetSRID(ST_GeomFromGeoJSON($5::text),4326)::geometry(Point,4326) END,
           $6, 1, 1, 'DIRECT'
         )
         RETURNING ${this.boulderReturningWithoutFacts(parent.depth, parent.lifecycle)}
       `, [boulderId, request.name, actorUserId, parent.id,
-        request.location ? JSON.stringify(request.location) : null, request.positionSource ?? null]);
+        request.location ? JSON.stringify(request.location) : null, request.positionSource ?? null,
+        request.notes ?? null]);
       const row = this.withEmptyBoulderBlockers(inserted.rows[0]!);
       const place = this.boulderRecord(row, actorUserId, canCurate);
       await this.bumpContainerStructure(client, parent.id, actorUserId, request.mutationId);
@@ -1229,7 +1477,7 @@ export class RockdevPlaceService {
 
   private boulderSelect(): string {
     return `SELECT boulder.id, boulder.parent_place_id, parent.depth AS parent_depth,
-      boulder.name, parent.lifecycle AS parent_lifecycle,
+      boulder.name, boulder.notes, parent.lifecycle AS parent_lifecycle,
       CASE WHEN boulder.location IS NULL THEN NULL ELSE ST_AsGeoJSON(boulder.location)::text END AS location,
       boulder.position_source, boulder.aggregate_revision, boulder.geometry_revision,
       boulder.creation_origin, boulder.originating_candidate_id, boulder.created_by,
@@ -1257,7 +1505,7 @@ export class RockdevPlaceService {
   }
 
   private boulderReturningWithoutFacts(parentDepth: number, lifecycle: RockdevPlaceV2["lifecycle"]): string {
-    return `id, parent_place_id, ${parentDepth}::smallint AS parent_depth, name,
+    return `id, parent_place_id, ${parentDepth}::smallint AS parent_depth, name, notes,
       '${lifecycle}'::rockdev.place_lifecycle AS parent_lifecycle,
       CASE WHEN location IS NULL THEN NULL ELSE ST_AsGeoJSON(location)::text END AS location,
       position_source, aggregate_revision, geometry_revision, creation_origin,
@@ -1373,6 +1621,7 @@ export class RockdevPlaceService {
       placeId: row.id,
       kind: "BOULDER",
       name: row.name,
+      ...(row.notes ? { notes: row.notes } : {}),
       parentPlaceId: row.parent_place_id,
       depth: Number(row.parent_depth) + 1,
       lifecycle: row.archived_at ? "ARCHIVED" : row.parent_lifecycle,
@@ -1753,7 +2002,7 @@ export class RockdevPlaceService {
           SELECT NOT ST_Equals(
             ST_SetSRID(ST_GeomFromGeoJSON($1),4326),
             ST_SetSRID(ST_GeomFromGeoJSON($2),4326)::geometry(Polygon,4326)
-          ) OR $3::text <> 'AUTOMATIC'
+          ) OR $3::text <> 'AUTOMATIC' AS changed
         `, [before.footprint, footprint, before.footprint_mode]);
         if (changed.rows[0]?.changed !== true) continue;
         action = "AUTOMATIC_HULL_RECOMPUTED";

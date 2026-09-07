@@ -1,8 +1,13 @@
 import type {
-  RockdevBoulderRecord,
+  RockdevPlaceMediaResponse,
   RockdevPhotoRecord,
+  RockdevSiteMediaResponse,
 } from "@topomare/rockdev-contracts";
-import { RockdevProtectedPhotoMimeTypeSchema } from "@topomare/rockdev-contracts";
+import {
+  RockdevPlaceMediaResponseSchema,
+  RockdevProtectedPhotoMimeTypeSchema,
+  RockdevSiteMediaResponseSchema,
+} from "@topomare/rockdev-contracts";
 import {
   Alert,
   Button,
@@ -37,6 +42,7 @@ import {
   createBoulder,
   createTopoLine,
   deletePhoto,
+  loadPlaceMedia,
   loadSiteMedia,
   photoDeclaration,
   requestDrawingExport,
@@ -61,16 +67,25 @@ interface DeleteFields {
   reason: string;
 }
 
+type MediaResponse = RockdevSiteMediaResponse | RockdevPlaceMediaResponse;
+type MediaBoulder = MediaResponse["boulders"][number];
+
 export function RockdevMediaPanel({
   siteId,
+  placeId,
   drawpileClientOrigin,
   drawpileConfigurationError,
 }: {
-  siteId: string;
+  siteId?: string;
+  placeId?: string;
   drawpileClientOrigin?: string;
   drawpileConfigurationError?: string;
 }) {
-  const [media, setMedia] = useState<Awaited<ReturnType<typeof loadSiteMedia>>>();
+  if ((siteId === undefined) === (placeId === undefined)) {
+    throw new Error("Rockdev media requires exactly one site or place scope");
+  }
+  const scopeId = placeId ?? siteId!;
+  const [media, setMedia] = useState<MediaResponse>();
   const [photoUrls, setPhotoUrls] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -78,7 +93,7 @@ export function RockdevMediaPanel({
   const [mediaQuery, setMediaQuery] = useState("");
   const [reloadVersion, setReloadVersion] = useState(0);
   const [boulderOpen, setBoulderOpen] = useState(false);
-  const [uploadTarget, setUploadTarget] = useState<RockdevBoulderRecord>();
+  const [uploadTarget, setUploadTarget] = useState<MediaBoulder>();
   const [uploadFile, setUploadFile] = useState<File>();
   const [deleteTarget, setDeleteTarget] = useState<RockdevPhotoRecord>();
   const [lineDocumentId, setLineDocumentId] = useState<string>();
@@ -87,17 +102,29 @@ export function RockdevMediaPanel({
   const [lineForm] = Form.useForm<LineFields>();
   const [deleteForm] = Form.useForm<DeleteFields>();
   const offline = useRockdevOffline();
+  const legacySiteOfflineReadOnly = !offline.online && siteId !== undefined &&
+    offline.snapshot?.workspace.schemaVersion === 5;
 
   const reload = useCallback(() => setReloadVersion((value) => value + 1), []);
 
-  useEffect(() => setMediaQuery(""), [siteId]);
+  useEffect(() => setMediaQuery(""), [scopeId]);
+
+  const cacheSelectedMedia = useCallback(async (next: MediaResponse) => {
+    if (placeId !== undefined) {
+      await offline.cachePlaceMedia(placeId, RockdevPlaceMediaResponseSchema.parse(next));
+    } else {
+      await offline.cacheMedia(siteId!, RockdevSiteMediaResponseSchema.parse(next));
+    }
+  }, [offline, placeId, siteId]);
 
   useEffect(() => {
     if (!offline.online) {
-      const cached = offline.snapshot?.mediaBySite[siteId];
+      const cached = placeId === undefined
+        ? offline.snapshot?.mediaBySite[siteId!]
+        : offline.snapshot?.mediaByPlace[placeId];
       setMedia(cached);
       setLoading(false);
-      setError(cached ? undefined : "This assigned site's media was not saved before going offline.");
+      setError(cached ? undefined : "This assigned place's media was not saved before going offline.");
       if (cached) {
         void Promise.all(cached.boulders.flatMap((boulder) => boulder.photos).map(async (photo) => {
           const bytes = await offline.protectedObject(photo.id);
@@ -116,11 +143,14 @@ export function RockdevMediaPanel({
     setLoading(true);
     setError(undefined);
     setPhotoUrls({});
-    void loadSiteMedia(siteId, controller.signal)
+    const load = placeId === undefined
+      ? loadSiteMedia(siteId!, controller.signal)
+      : loadPlaceMedia(placeId, controller.signal);
+    void load
       .then(async (result) => {
         if (controller.signal.aborted) return;
         setMedia(result);
-        void offline.cacheMedia(siteId, result).catch(() => undefined);
+        void cacheSelectedMedia(result).catch(() => undefined);
         const photos = result.boulders.flatMap((boulder) => boulder.photos);
         const authorizations = await Promise.allSettled(
           photos.map(async (photo) => [photo.id, (await authorizePhotoRead(photo.id)).url] as const),
@@ -151,7 +181,7 @@ export function RockdevMediaPanel({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [reloadVersion, siteId, offline.online]);
+  }, [offline.online, placeId, reloadVersion, scopeId, siteId]);
 
   useEffect(() => () => {
     for (const url of Object.values(photoUrls)) {
@@ -175,6 +205,14 @@ export function RockdevMediaPanel({
   }, [media, reload]);
 
   const submitBoulder = async () => {
+    if (siteId === undefined) {
+      setError("Use the selected Sector's point action to add a located Boulder.");
+      return;
+    }
+    if (legacySiteOfflineReadOnly) {
+      setError("Legacy site media is read-only in a field-v2 offline workspace.");
+      return;
+    }
     const values = await boulderForm.validateFields();
     setBusy(true);
     setError(undefined);
@@ -202,7 +240,7 @@ export function RockdevMediaPanel({
           ...(values.notes ? { notes: values.notes } : {}),
           observedAt: new Date().toISOString(),
         }]);
-        const next = media ? {
+        const next: RockdevSiteMediaResponse | undefined = media && "siteId" in media ? {
           ...media,
           boulders: [...media.boulders, {
             id: mutationId,
@@ -216,7 +254,7 @@ export function RockdevMediaPanel({
         } : undefined;
         if (next) {
           setMedia(next);
-          await offline.cacheMedia(siteId, next);
+          await cacheSelectedMedia(next);
         }
       }
       setBoulderOpen(false);
@@ -231,6 +269,10 @@ export function RockdevMediaPanel({
 
   const submitUpload = async () => {
     if (!uploadTarget || !uploadFile) return;
+    if (legacySiteOfflineReadOnly) {
+      setError("Legacy site media is read-only in a field-v2 offline workspace.");
+      return;
+    }
     setBusy(true);
     setError(undefined);
     try {
@@ -250,26 +292,9 @@ export function RockdevMediaPanel({
         capturedAt: new Date(uploadFile.lastModified).toISOString(),
       });
       else {
-        const assignment = offline.snapshot?.workspace.assignments.find(
-          (candidate) => candidate.siteId === siteId,
-        );
-        const boulder = assignment?.boulders.find(
-          (candidate) => candidate.boulderId === uploadTarget.id,
-        );
-        if (!boulder) throw new Error("This boulder is not projected into the assigned Mergin field project");
         const extension = uploadFile.type === "image/png" ? "png"
           : uploadFile.type === "image/webp" ? "webp" : "jpg";
-        await offline.queueOperations([{
-          kind: "PHOTO_SUBMISSION",
-          operationId: mutationId,
-          featureId: mutationId,
-          siteId,
-          boulderFeatureId: boulder.boulderFeatureId,
-          objectId: mutationId,
-          capturedAt: new Date(uploadFile.lastModified).toISOString(),
-          width: declared.width,
-          height: declared.height,
-        }], [{
+        const object = {
           manifest: {
             objectId: mutationId,
             kind: "PHOTO",
@@ -279,30 +304,86 @@ export function RockdevMediaPanel({
             mimeType: RockdevProtectedPhotoMimeTypeSchema.parse(uploadFile.type),
           },
           bytes: new Uint8Array(await uploadFile.arrayBuffer()),
-        }]);
-        const next = media ? {
+        } as const;
+        const workspace = offline.snapshot?.workspace;
+        if (placeId !== undefined && workspace?.schemaVersion === 5) {
+          const boulderPlace = workspace.placeHierarchy.places.find(
+            (candidate) => candidate.placeId === uploadTarget.id && candidate.kind === "BOULDER",
+          );
+          const assignment = workspace.placeAssignments.find(
+            (candidate) => candidate.placeId === uploadTarget.id,
+          );
+          if (!boulderPlace || boulderPlace.kind !== "BOULDER" || !assignment) {
+            throw new Error("This Boulder is not assigned in the current field-v2 project");
+          }
+          await offline.queueOperations([{
+            kind: "BOULDER_PHOTO_SUBMISSION",
+            operationId: mutationId,
+            featureId: mutationId,
+            boulder: {
+              referenceKind: "ASSIGNED_PLACE",
+              placeId: boulderPlace.placeId,
+              sourceFeatureId: assignment.sourceFeatureId,
+              expectedAggregateRevision: boulderPlace.aggregateRevision,
+              expectedGeometryRevision: boulderPlace.geometryRevision,
+            },
+            objectId: mutationId,
+            capturedAt: new Date(uploadFile.lastModified).toISOString(),
+            width: declared.width,
+            height: declared.height,
+          }], [object]);
+        } else if (siteId !== undefined) {
+          const assignment = workspace?.assignments.find(
+            (candidate) => candidate.siteId === siteId,
+          );
+          const boulder = assignment?.boulders.find(
+            (candidate) => candidate.boulderId === uploadTarget.id,
+          );
+          if (!boulder) {
+            throw new Error("This boulder is not projected into the assigned Mergin field project");
+          }
+          await offline.queueOperations([{
+            kind: "PHOTO_SUBMISSION",
+            operationId: mutationId,
+            featureId: mutationId,
+            siteId,
+            boulderFeatureId: boulder.boulderFeatureId,
+            objectId: mutationId,
+            capturedAt: new Date(uploadFile.lastModified).toISOString(),
+            width: declared.width,
+            height: declared.height,
+          }], [object]);
+        } else {
+          throw new Error("Offline Boulder photos require a field-v2 workspace assignment");
+        }
+        const photo = {
+          id: mutationId,
+          source: "MERGIN" as const,
+          blobSha256: declared.sha256,
+          canonicalPixelSha256: declared.sha256,
+          mimeType: RockdevProtectedPhotoMimeTypeSchema.parse(uploadFile.type),
+          width: declared.width,
+          height: declared.height,
+          capturedAt: new Date(uploadFile.lastModified).toISOString(),
+          frozen: false,
+          uploadedByCurrentUser: true,
+          canDelete: false,
+          canStartTopo: false,
+        };
+        const next: MediaResponse | undefined = media && "siteId" in media ? {
           ...media,
-          boulders: media.boulders.map((candidate) => candidate.id === uploadTarget.id ? {
-            ...candidate,
-            photos: [...candidate.photos, {
-              id: mutationId,
-              source: "MERGIN" as const,
-              blobSha256: declared.sha256,
-              canonicalPixelSha256: declared.sha256,
-              mimeType: RockdevProtectedPhotoMimeTypeSchema.parse(uploadFile.type),
-              width: declared.width,
-              height: declared.height,
-              capturedAt: new Date(uploadFile.lastModified).toISOString(),
-              frozen: false,
-              uploadedByCurrentUser: true,
-              canDelete: false,
-              canStartTopo: false,
-            }],
-          } : candidate),
+          boulders: media.boulders.map((candidate) => candidate.id === uploadTarget.id
+            ? { ...candidate, photos: [...candidate.photos, photo] }
+            : candidate),
+        } : media ? {
+          ...media,
+          boulders: media.boulders.map((candidate) => candidate.id === uploadTarget.id
+            ? { ...candidate, photos: [...candidate.photos, photo] }
+            : candidate),
         } : undefined;
         if (next) {
           setMedia(next);
-          await offline.cacheMedia(siteId, next);
+          await cacheSelectedMedia(next);
           setPhotoUrls((current) => ({
             ...current,
             [mutationId]: URL.createObjectURL(uploadFile),
@@ -420,11 +501,23 @@ export function RockdevMediaPanel({
       {media && !media.acceptsNewBoulderMedia ? (
         <Alert type="warning" showIcon message="This busted location cannot accept new boulders, photos, or topo work." />
       ) : null}
+      {legacySiteOfflineReadOnly ? (
+        <Alert type="info" showIcon
+          message="Legacy media is read-only while offline"
+          description="Reconnect to edit this site, or use its retained field-v1 offline project." />
+      ) : null}
       <Space wrap>
         <Typography.Title level={4} className="media-panel-title">Boulders and topo drafts</Typography.Title>
-        {media?.capabilities.canAddBoulder ? (
+        {siteId !== undefined && media?.capabilities.canAddBoulder && !legacySiteOfflineReadOnly ? (
           <Button icon={<Plus size={16} />} onClick={() => setBoulderOpen(true)}>
             Add boulder
+          </Button>
+        ) : null}
+        {media && "scopeKind" in media && media.scopeKind === "BOULDER" &&
+            media.capabilities.canAddPhoto && media.boulders[0] && !legacySiteOfflineReadOnly ? (
+          <Button type="primary" icon={<ImagePlus size={16} />}
+            onClick={() => setUploadTarget(media.boulders[0])}>
+            Add photo
           </Button>
         ) : null}
       </Space>
@@ -457,7 +550,8 @@ export function RockdevMediaPanel({
             children: (
               <Space direction="vertical" size="middle" className="site-detail-stack">
                 {boulder.notes ? <Typography.Paragraph>{boulder.notes}</Typography.Paragraph> : null}
-                {media.capabilities.canAddPhoto ? (
+                {media.capabilities.canAddPhoto && !legacySiteOfflineReadOnly &&
+                    !("scopeKind" in media && media.scopeKind === "BOULDER") ? (
                   <Button icon={<ImagePlus size={16} />} onClick={() => setUploadTarget(boulder)}>
                     Add boulder photo
                   </Button>

@@ -34,6 +34,7 @@ interface IssuedHandoffRow {
 interface ConsumedHandoffRow {
   id: string;
   mergin_username: string;
+  project_path: string;
 }
 
 function handoffSha256(code: string): string {
@@ -120,12 +121,49 @@ export class MerginBrowserSessionService {
   }
 
   get projectUrl(): string {
-    return `${this.#publicOrigin}/projects/${this.#projectPath}`;
+    return this.projectUrlFor(this.#projectPath);
   }
 
   async issue(actor: RockdevActor): Promise<string> {
     const code = randomBytes(HANDOFF_BYTES).toString("base64url");
-    const result = await this.pool.query<IssuedHandoffRow>(`
+    const routeCapability = await this.pool.query<{ available: boolean }>(`
+      SELECT to_regclass('rockdev.field_project_route_events') IS NOT NULL
+        AND to_regclass('rockdev.current_field_project_route') IS NOT NULL AS available
+    `);
+    const target = routeCapability.rows[0]?.available === true ? `
+      WITH routed AS (
+        SELECT project.id, project.project_path, route.occurred_at, route.id AS route_id
+        FROM rockdev.current_field_project_route AS route
+        JOIN rockdev.mergin_projects AS project ON project.id = route.project_id
+        WHERE route.accepts_new_work AND project.enabled
+        ORDER BY route.occurred_at DESC, route.id DESC
+        LIMIT 1
+      ), legacy_fallback AS (
+        SELECT project.id, project.project_path,
+               NULL::timestamptz AS occurred_at, NULL::uuid AS route_id
+        FROM rockdev.mergin_projects AS project
+        WHERE project.id = $4 AND project.project_path = $8 AND project.enabled
+          AND NOT EXISTS (SELECT 1 FROM routed)
+          AND NOT EXISTS (
+            SELECT 1 FROM rockdev.current_field_project_route AS configured_legacy
+            WHERE configured_legacy.field_schema_version = 'rockdev-field-v1'
+          )
+      ), target AS (
+        SELECT * FROM routed
+        UNION ALL
+        SELECT * FROM legacy_fallback
+        ORDER BY occurred_at DESC NULLS LAST, route_id DESC NULLS LAST
+        LIMIT 1
+      )
+    ` : `
+      WITH target AS (
+        SELECT project.id, project.project_path
+        FROM rockdev.mergin_projects AS project
+        WHERE project.id = $4 AND project.project_path = $8 AND project.enabled
+        LIMIT 1
+      )
+    `;
+    const result = await this.pool.query<IssuedHandoffRow>(`${target}
       INSERT INTO rockdev.mergin_browser_session_handoffs (
         code_sha256,
         actor_user_id,
@@ -151,12 +189,11 @@ export class MerginBrowserSessionService {
        AND membership.mergin_username = account.mergin_username
       JOIN rockdev.mergin_projects AS project
         ON project.id = membership.project_id
+      JOIN target ON target.id = project.id AND target.project_path = project.project_path
       WHERE account.user_id = $2
         AND account.mergin_username = $3
         AND account.active
         AND membership.active
-        AND project.id = $4
-        AND project.project_path = $8
         AND project.enabled
       RETURNING id
     `, [
@@ -207,7 +244,7 @@ export class MerginBrowserSessionService {
         AND project.id = handoff.project_id
         AND project.project_path = handoff.project_path
         AND project.enabled
-      RETURNING handoff.id, handoff.mergin_username
+      RETURNING handoff.id, handoff.mergin_username, handoff.project_path
     `, [handoffSha256(parsedCode)]);
     const handoff = result.rows[0];
     if (!handoff || result.rows.length !== 1) {
@@ -222,7 +259,7 @@ export class MerginBrowserSessionService {
       }
       const sessionCookie = await this.login();
       await this.recordOutcome(handoff.id, { succeeded: true });
-      return { sessionCookie, projectUrl: this.projectUrl };
+      return { sessionCookie, projectUrl: this.projectUrlFor(handoff.project_path) };
     } catch {
       await this.recordOutcome(handoff.id, { succeeded: false }).catch(() => undefined);
       throw new MerginBrowserSessionError(
@@ -230,6 +267,13 @@ export class MerginBrowserSessionService {
         "Mergin could not establish the projected browser session",
       );
     }
+  }
+
+  private projectUrlFor(projectPath: string): string {
+    const [namespace, projectName, extra] = projectPath.split("/");
+    if (!namespace || !projectName || extra) throw new Error("Mergin project path is invalid");
+    return `${this.#publicOrigin}/projects/${encodeURIComponent(namespace)}/${
+      encodeURIComponent(projectName)}`;
   }
 
   private async recordOutcome(id: string, outcome: { succeeded: boolean }): Promise<void> {

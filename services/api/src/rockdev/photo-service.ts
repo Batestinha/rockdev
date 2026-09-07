@@ -13,6 +13,7 @@ import {
   RockdevPhotoUploadCompletionResponseSchema,
   RockdevPhotoUploadIntentRequestSchema,
   RockdevPhotoUploadIntentResponseSchema,
+  RockdevPlaceMediaResponseSchema,
   RockdevSiteMediaResponseSchema,
   RockdevTopoStartRequestSchema,
   RockdevTopoStartResponseSchema,
@@ -27,6 +28,7 @@ import {
   type RockdevPhotoUploadCompletionResponse,
   type RockdevPhotoUploadIntentRequest,
   type RockdevPhotoUploadIntentResponse,
+  type RockdevPlaceMediaResponse,
   type RockdevSiteMediaResponse,
   type RockdevTopoStartRequest,
   type RockdevTopoStartResponse,
@@ -138,6 +140,16 @@ interface SiteAvailabilityRow {
 interface BoulderRow {
   id: string;
   site_id: string;
+  name: string;
+  notes: string | null;
+  source_kind: "DIRECT" | "MERGIN";
+  created_at: Date;
+  archived_at: Date | null;
+}
+
+interface PlaceMediaBoulderRow {
+  id: string;
+  parent_place_id: string;
   name: string;
   notes: string | null;
   source_kind: "DIRECT" | "MERGIN";
@@ -426,6 +438,212 @@ export class RockdevPhotoService {
         canAddBoulder: canAddBoulder && siteAvailable,
         canAddPhoto: canAddPhoto && siteAvailable,
         canDrawTopo: canDrawTopo && siteAvailable,
+        isAdmin,
+      },
+    });
+  }
+
+  async listPlaceMedia(
+    actorUserIdInput: string,
+    placeIdInput: string,
+  ): Promise<RockdevPlaceMediaResponse> {
+    const actorUserId = UuidSchema.parse(actorUserIdInput);
+    const placeId = UuidSchema.parse(placeIdInput);
+    await this.requirePermission(actorUserId, "rockdev.view");
+    const scope = await this.pool.query<{
+      scope_kind: "SECTOR" | "BOULDER";
+      available: boolean;
+    }>(`
+      SELECT container.kind::text AS scope_kind,
+             NOT rockdev.v2_place_has_blocked_ancestor(container.id) AS available
+      FROM rockdev.development_place_containers AS container
+      WHERE container.id = $1 AND container.kind = 'SECTOR'
+        AND container.tombstoned_at IS NULL
+      UNION ALL
+      SELECT 'BOULDER' AS scope_kind,
+             boulder.archived_at IS NULL
+               AND boulder.tombstoned_at IS NULL
+               AND NOT rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id) AS available
+      FROM rockdev.boulders AS boulder
+      WHERE boulder.id = $1 AND boulder.place_epoch = 2
+        AND boulder.archived_at IS NULL AND boulder.tombstoned_at IS NULL
+    `, [placeId]);
+    const target = scope.rows[0];
+    if (!target) {
+      throw new RockdevPhotoPolicyError(
+        "site_not_found",
+        "place media is available only for an active Sector or Boulder",
+      );
+    }
+    const [boulders, decisions] = await Promise.all([
+      this.pool.query<PlaceMediaBoulderRow>(`
+        SELECT boulder.id, boulder.parent_place_id, boulder.name, boulder.notes,
+               boulder.source_kind, boulder.created_at, boulder.archived_at
+        FROM rockdev.boulders AS boulder
+        WHERE boulder.place_epoch = 2
+          AND boulder.tombstoned_at IS NULL
+          AND boulder.archived_at IS NULL
+          AND (
+            ($2::text = 'SECTOR' AND boulder.parent_place_id = $1)
+            OR ($2::text = 'BOULDER' AND boulder.id = $1)
+          )
+        ORDER BY boulder.name, boulder.id
+        LIMIT 2001
+      `, [placeId, target.scope_kind]),
+      Promise.all([
+        this.decision(actorUserId, "rockdev.boulder.add"),
+        this.decision(actorUserId, "rockdev.photo.add"),
+        this.decision(actorUserId, "rockdev.photo.delete-own-unfrozen"),
+        this.decision(actorUserId, "rockdev.topo.draw"),
+        this.decision(actorUserId, "rockdev.admin"),
+      ]),
+    ]);
+    if (boulders.rows.length > 2_000) {
+      throw new RockdevPhotoPolicyError(
+        "site_unavailable",
+        "place media exceeds the bounded response",
+      );
+    }
+    const boulderIds = boulders.rows.map((row) => row.id);
+    const photos = boulderIds.length === 0
+      ? { rows: [] as PhotoListRow[] }
+      : await this.pool.query<PhotoListRow>(`
+          SELECT photo.id, submission.boulder_id, submission.source_kind,
+                 photo.uploader_user_id, photo.freeze_state,
+                 photo.canonical_pixel_sha256, submission.captured_at,
+                 blob.sha256 AS blob_sha256, blob.mime_type, blob.width, blob.height
+          FROM rockdev.photo_submissions AS submission
+          JOIN rockdev.protected_photos AS photo ON photo.submission_id = submission.id
+          JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
+          WHERE submission.boulder_id = ANY($1::uuid[])
+            AND submission.archived_at IS NULL
+            AND photo.deleted_at IS NULL
+            AND blob.purged_at IS NULL
+          ORDER BY submission.captured_at DESC, photo.id
+        `, [boulderIds]);
+    const photoIds = photos.rows.map((row) => row.id);
+    const drawings = photoIds.length === 0
+      ? { rows: [] as DrawingRow[] }
+      : await this.pool.query<DrawingRow>(`
+          SELECT id, photo_id, state, drawpile_session_ulid, export_freeze_state
+          FROM rockdev.drawing_documents WHERE photo_id = ANY($1::uuid[])
+        `, [photoIds]);
+    const drawingIds = drawings.rows.map((row) => row.id);
+    const lines = drawingIds.length === 0
+      ? { rows: [] as LineRow[] }
+      : await this.pool.query<LineRow>(`
+          SELECT id, drawing_document_id, stable_code, semantic_layer_id,
+                 drawpile_layer_id, label, problem_name, grade_system,
+                 grade_value, description, state
+          FROM rockdev.topo_lines
+          WHERE drawing_document_id = ANY($1::uuid[])
+          ORDER BY stable_code, id
+        `, [drawingIds]);
+    const exports = drawingIds.length === 0
+      ? { rows: [] as DrawingExportRow[] }
+      : await this.pool.query<DrawingExportRow>(`
+          SELECT DISTINCT ON (job.drawing_document_id)
+                 job.drawing_document_id, job.id AS export_job_id,
+                 job.state, job.requested_at, job.failure_detail,
+                 png.id AS png_artifact_id,
+                 publication.source_receipt IS NOT NULL AS source_receipted
+          FROM rockdev.drawing_export_jobs AS job
+          LEFT JOIN rockdev.drawing_export_bundles AS bundle ON bundle.export_job_id = job.id
+          LEFT JOIN rockdev.drawing_export_artifacts AS png
+            ON png.bundle_id = bundle.id AND png.kind = 'PNG'
+          LEFT JOIN rockdev.drawpile_export_source_publications AS publication
+            ON publication.export_artifact_id = png.id
+          WHERE job.drawing_document_id = ANY($1::uuid[])
+          ORDER BY job.drawing_document_id, job.requested_at DESC, job.id DESC
+        `, [drawingIds]);
+    const [canAddBoulder, canAddPhoto, canDeleteOwn, canDrawTopo, isAdmin] = decisions;
+    return RockdevPlaceMediaResponseSchema.parse({
+      schemaVersion: 2,
+      contract: "topomare.rockdev.place-media.v2",
+      placeId,
+      scopeKind: target.scope_kind,
+      acceptsNewBoulderMedia: target.available,
+      boulders: boulders.rows.map((boulder) => ({
+        id: boulder.id,
+        parentPlaceId: boulder.parent_place_id,
+        name: boulder.name,
+        ...(boulder.notes ? { notes: boulder.notes } : {}),
+        source: boulder.source_kind,
+        createdAt: boulder.created_at.toISOString(),
+        photos: photos.rows.filter((photo) => photo.boulder_id === boulder.id)
+          .map((photo) => {
+            const drawing = drawings.rows.find((row) => row.photo_id === photo.id);
+            const drawingLines = drawing
+              ? lines.rows.filter((line) => line.drawing_document_id === drawing.id)
+              : [];
+            const latestExport = drawing
+              ? exports.rows.find((row) => row.drawing_document_id === drawing.id)
+              : undefined;
+            return {
+              id: photo.id,
+              source: photo.source_kind,
+              blobSha256: photo.blob_sha256,
+              canonicalPixelSha256: photo.canonical_pixel_sha256,
+              mimeType: photo.mime_type,
+              width: photo.width,
+              height: photo.height,
+              capturedAt: photo.captured_at.toISOString(),
+              frozen: photo.freeze_state === "FROZEN",
+              uploadedByCurrentUser: photo.uploader_user_id === actorUserId,
+              canDelete: isAdmin || (canDeleteOwn &&
+                photo.uploader_user_id === actorUserId && photo.freeze_state === "AVAILABLE"),
+              canStartTopo: canDrawTopo && target.available && drawing === undefined,
+              ...(drawing ? {
+                drawing: {
+                  id: drawing.id,
+                  state: drawing.state,
+                  canRequestExport: canDrawTopo && target.available &&
+                    drawing.state === "ACTIVE" &&
+                    drawing.export_freeze_state === "EDITABLE" &&
+                    drawingLines.some((line) => line.state === "ACTIVE") &&
+                    drawingLines.filter((line) => line.state === "ACTIVE")
+                      .every((line) => line.drawpile_layer_id !== null) &&
+                    latestExport === undefined,
+                  ...(latestExport ? {
+                    latestExport: {
+                      exportJobId: latestExport.export_job_id,
+                      state: latestExport.state,
+                      publicationState: latestExport.png_artifact_id === null
+                        ? "NOT_READY" as const
+                        : latestExport.source_receipted ? "RECEIPTED" as const : "PENDING" as const,
+                      requestedAt: latestExport.requested_at.toISOString(),
+                      ...(latestExport.state === "FAILED" ? {
+                        failureCode: latestExport.failure_detail &&
+                          /^[a-z0-9_]{1,80}$/u.test(latestExport.failure_detail)
+                          ? latestExport.failure_detail : "unexpected_failure",
+                      } : {}),
+                    },
+                  } : {}),
+                  ...(drawing.drawpile_session_ulid
+                    ? { drawpileSessionUlid: drawing.drawpile_session_ulid } : {}),
+                  lines: drawingLines.map((line) => ({
+                    id: line.id,
+                    stableCode: line.stable_code,
+                    semanticLayerId: line.semantic_layer_id,
+                    ...(line.drawpile_layer_id
+                      ? { drawpileLayerId: this.safeInteger(line.drawpile_layer_id, "Drawpile layer ID") }
+                      : {}),
+                    label: line.label,
+                    problemName: line.problem_name,
+                    ...(line.grade_system ? { gradeSystem: line.grade_system } : {}),
+                    ...(line.grade_value ? { gradeValue: line.grade_value } : {}),
+                    ...(line.description ? { description: line.description } : {}),
+                    state: line.state,
+                  })),
+                },
+              } : {}),
+            };
+          }),
+      })),
+      capabilities: {
+        canAddBoulder: canAddBoulder && target.available && target.scope_kind === "SECTOR",
+        canAddPhoto: canAddPhoto && target.available,
+        canDrawTopo: canDrawTopo && target.available,
         isAdmin,
       },
     });

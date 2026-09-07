@@ -1,18 +1,24 @@
 import {
   RockdevOfflineSyncBatchV1Schema,
   RockdevOfflineSyncBatchV2Schema,
+  RockdevOfflineSyncBatchV3Schema,
   RockdevOfflineWorkspaceManifestV1Schema,
   RockdevOfflineWorkspaceManifestV2Schema,
   RockdevOfflineWorkspaceManifestV3Schema,
   RockdevOfflineWorkspaceManifestV4Schema,
+  RockdevOfflineWorkspaceManifestV5Schema,
+  RockdevPlaceMediaResponseSchema,
   RockdevSiteListResponseSchema,
   RockdevSiteMediaResponseSchema,
   type RockdevOfflineSyncBatchV1,
   type RockdevOfflineSyncBatchV2,
+  type RockdevOfflineSyncBatchV3,
   type RockdevOfflineWorkspaceManifestV1,
   type RockdevOfflineWorkspaceManifestV2,
   type RockdevOfflineWorkspaceManifestV3,
   type RockdevOfflineWorkspaceManifestV4,
+  type RockdevOfflineWorkspaceManifestV5,
+  type RockdevPlaceMediaResponse,
   type RockdevSiteListResponse,
   type RockdevSiteMediaResponse,
 } from "@topomare/rockdev-contracts";
@@ -49,6 +55,7 @@ export interface RockdevOfflineSnapshot {
   workspace: RockdevOfflineWorkspace;
   sites: RockdevSiteListResponse;
   mediaBySite: Record<string, RockdevSiteMediaResponse>;
+  mediaByPlace: Record<string, RockdevPlaceMediaResponse>;
   cachedAt: string;
 }
 
@@ -56,11 +63,17 @@ export type RockdevOfflineWorkspace =
   | RockdevOfflineWorkspaceManifestV1
   | RockdevOfflineWorkspaceManifestV2
   | RockdevOfflineWorkspaceManifestV3
-  | RockdevOfflineWorkspaceManifestV4;
+  | RockdevOfflineWorkspaceManifestV4
+  | RockdevOfflineWorkspaceManifestV5;
 
-export type RockdevQueuedOfflineBatch = RockdevOfflineSyncBatchV1 | RockdevOfflineSyncBatchV2;
+export type RockdevQueuedOfflineBatch =
+  | RockdevOfflineSyncBatchV1
+  | RockdevOfflineSyncBatchV2
+  | RockdevOfflineSyncBatchV3;
 
 function parseOfflineWorkspace(value: unknown): RockdevOfflineWorkspace {
+  const v5 = RockdevOfflineWorkspaceManifestV5Schema.safeParse(value);
+  if (v5.success) return v5.data;
   const v4 = RockdevOfflineWorkspaceManifestV4Schema.safeParse(value);
   if (v4.success) return v4.data;
   const latest = RockdevOfflineWorkspaceManifestV3Schema.safeParse(value);
@@ -277,6 +290,9 @@ export class RockdevEncryptedOfflineStore {
       mediaBySite: Object.fromEntries(Object.entries(snapshot.mediaBySite).map(
         ([siteId, media]) => [siteId, RockdevSiteMediaResponseSchema.parse(media)],
       )),
+      mediaByPlace: Object.fromEntries(Object.entries(snapshot.mediaByPlace).map(
+        ([placeId, media]) => [placeId, RockdevPlaceMediaResponseSchema.parse(media)],
+      )),
       cachedAt: snapshot.cachedAt,
     };
     await this.putEncrypted("snapshot", validated);
@@ -296,20 +312,25 @@ export class RockdevEncryptedOfflineStore {
       mediaBySite: Object.fromEntries(Object.entries(candidate.mediaBySite ?? {}).map(
         ([siteId, media]) => [siteId, RockdevSiteMediaResponseSchema.parse(media)],
       )),
+      mediaByPlace: Object.fromEntries(Object.entries(candidate.mediaByPlace ?? {}).map(
+        ([placeId, media]) => [placeId, RockdevPlaceMediaResponseSchema.parse(media)],
+      )),
       cachedAt: String(candidate.cachedAt),
     };
   }
 
   async enqueue(batchInput: RockdevQueuedOfflineBatch): Promise<void> {
-    const batch = batchInput.schemaVersion === 2
-      ? RockdevOfflineSyncBatchV2Schema.parse(batchInput)
-      : RockdevOfflineSyncBatchV1Schema.parse(batchInput);
+    const batch = batchInput.schemaVersion === 3
+      ? RockdevOfflineSyncBatchV3Schema.parse(batchInput)
+      : batchInput.schemaVersion === 2
+        ? RockdevOfflineSyncBatchV2Schema.parse(batchInput)
+        : RockdevOfflineSyncBatchV1Schema.parse(batchInput);
     await this.putEncrypted(`queue:${batch.batchId}`, batch);
     const transaction = this.database.transaction("queue", "readwrite");
     transaction.objectStore("queue").put({
       id: batch.batchId,
       createdAt: batch.createdAt,
-      submissionState: batch.schemaVersion === 2 ? batch.submissionState : "NEVER_ATTEMPTED",
+      submissionState: batch.schemaVersion === 1 ? "NEVER_ATTEMPTED" : batch.submissionState,
     } satisfies QueueIndex);
     await transactionPromise(transaction);
   }
@@ -323,6 +344,8 @@ export class RockdevEncryptedOfflineStore {
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
       .map(async (index) => {
         const value = await this.getEncrypted(`queue:${index.id}`);
+        const v3 = RockdevOfflineSyncBatchV3Schema.safeParse(value);
+        if (v3.success) return v3.data;
         const v2 = RockdevOfflineSyncBatchV2Schema.safeParse(value);
         return v2.success ? v2.data : RockdevOfflineSyncBatchV1Schema.parse(value);
       }));

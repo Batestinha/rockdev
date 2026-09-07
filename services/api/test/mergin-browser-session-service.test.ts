@@ -40,12 +40,14 @@ function service(pool: unknown, fetchImplementation: typeof fetch) {
 
 describe("Mergin browser session handoff", () => {
   it("issues only for the actor's exact active projected account", async () => {
-    const pool = { query: vi.fn().mockResolvedValue({ rows: [{ id: crypto.randomUUID() }] }) };
+    const pool = { query: vi.fn()
+      .mockResolvedValueOnce({ rows: [{ available: false }] })
+      .mockResolvedValueOnce({ rows: [{ id: crypto.randomUUID() }] }) };
     const bridge = service(pool, vi.fn() as never);
     const code = await bridge.issue(actor);
     expect(code).toMatch(/^[A-Za-z0-9_-]{43}$/u);
-    expect(pool.query).toHaveBeenCalledOnce();
-    const parameters = pool.query.mock.calls[0]?.[1] as unknown[];
+    expect(pool.query).toHaveBeenCalledTimes(2);
+    const parameters = pool.query.mock.calls[1]?.[1] as unknown[];
     expect(parameters).toEqual([
       expect.stringMatching(/^[a-f0-9]{64}$/u),
       actor.topomareUserId,
@@ -59,11 +61,24 @@ describe("Mergin browser session handoff", () => {
     expect(parameters[0]).not.toBe(code);
   });
 
+  it("selects the retained current-project route after the field-v2 ledger is available", async () => {
+    const pool = { query: vi.fn()
+      .mockResolvedValueOnce({ rows: [{ available: true }] })
+      .mockResolvedValueOnce({ rows: [{ id: crypto.randomUUID() }] }) };
+    const bridge = service(pool, vi.fn() as never);
+
+    await expect(bridge.issue(actor)).resolves.toMatch(/^[A-Za-z0-9_-]{43}$/u);
+    const statement = String(pool.query.mock.calls[1]?.[0]);
+    expect(statement).toContain("FROM rockdev.current_field_project_route AS route");
+    expect(statement).toContain("JOIN target ON target.id = project.id");
+  });
+
   it("atomically consumes the handoff and forwards only the Mergin session cookie value", async () => {
     const pool = {
       query: vi.fn()
         .mockResolvedValueOnce({
-          rows: [{ id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d01", mergin_username: credential.login }],
+          rows: [{ id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d01",
+            mergin_username: credential.login, project_path: "topomare/rockdev-field-v2" }],
         })
         .mockResolvedValueOnce({ rows: [], rowCount: 1 }),
     };
@@ -74,7 +89,7 @@ describe("Mergin browser session handoff", () => {
     const result = await bridge.consume("a".repeat(43));
     expect(result).toEqual({
       sessionCookie: "final-cookie",
-      projectUrl: "https://rockdevmap.topomare.de/projects/topomare/rockdev",
+      projectUrl: "https://rockdevmap.topomare.de/projects/topomare/rockdev-field-v2",
     });
     expect(fetchImplementation.mock.calls[0]?.[0]).toBe("http://mergin-server:5000/app/init");
     expect(fetchImplementation.mock.calls[1]?.[1]).toMatchObject({
@@ -108,7 +123,8 @@ describe("Mergin browser session handoff", () => {
     const pool = {
       query: vi.fn()
         .mockResolvedValueOnce({
-          rows: [{ id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d01", mergin_username: credential.login }],
+          rows: [{ id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d01",
+            mergin_username: credential.login, project_path: "topomare/rockdev-field-v2" }],
         })
         .mockResolvedValueOnce({ rows: [], rowCount: 1 }),
     };

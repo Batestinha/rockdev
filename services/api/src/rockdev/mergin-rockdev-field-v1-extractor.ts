@@ -627,7 +627,13 @@ function isDomainTable(value: string): value is DomainTableName {
 
 function compareChanges(left: MerginFeatureChange, right: MerginFeatureChange): number {
   const priority = { AREA: 0, SITE: 1, BOULDER: 2, PHOTO_SUBMISSION: 3 } as const;
-  return priority[left.entityKind] - priority[right.entityKind] ||
+  const leftPriority = left.entityKind === "DEVELOPMENT_PLACE"
+    ? Number.MAX_SAFE_INTEGER
+    : priority[left.entityKind];
+  const rightPriority = right.entityKind === "DEVELOPMENT_PLACE"
+    ? Number.MAX_SAFE_INTEGER
+    : priority[right.entityKind];
+  return leftPriority - rightPriority ||
     (left.featureId < right.featureId ? -1 : left.featureId > right.featureId ? 1 : 0);
 }
 

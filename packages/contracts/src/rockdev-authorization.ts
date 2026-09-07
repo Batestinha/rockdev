@@ -84,9 +84,7 @@ export function isTarget044RolloutAuthorizationRequest(input: {
 }): boolean {
   const path = Target044RolloutPathSchema.safeParse(input.path);
   if (!path.success) return false;
-  const expectedPermissionKey = input.path === "/v2/rockdev/places/regions"
-    ? "rockdev.curate"
-    : input.path.startsWith("/v2/rockdev/place-geometry-previews")
+  const expectedPermissionKey = input.path.startsWith("/v2/rockdev/place-geometry-previews")
       ? "rockdev.location.create"
       : "rockdev.admin";
   if (input.permissionKey !== expectedPermissionKey) return false;

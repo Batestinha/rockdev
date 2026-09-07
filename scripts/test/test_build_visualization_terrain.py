@@ -9,6 +9,8 @@ SPEC = importlib.util.spec_from_file_location("build_visualization_terrain", SCR
 assert SPEC is not None and SPEC.loader is not None
 MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
+NUMPY_AVAILABLE = importlib.util.find_spec("numpy") is not None
+PIL_AVAILABLE = importlib.util.find_spec("PIL") is not None
 
 
 class VisualizationTerrainTests(unittest.TestCase):
@@ -86,6 +88,97 @@ class VisualizationTerrainTests(unittest.TestCase):
         for value in (0.0, 123.456, -12.25):
             decoded = MODULE.elevation_from_terrarium_integer(MODULE.terrarium_integer(value))
             self.assertLessEqual(abs(decoded - value), 1 / 512)
+
+    @unittest.skipUnless(NUMPY_AVAILABLE and PIL_AVAILABLE,
+                         "builder-runtime NumPy and Pillow are unavailable")
+    def test_smoothing_preserves_nodata_and_encodes_finite_pixels_deterministically(self) -> None:
+        import numpy as np
+
+        extent = MODULE.TILE_SIZE + MODULE.RADIUS * 2
+        values = np.full((extent, extent), 37.25, dtype=np.float64)
+        valid = np.ones(values.shape, dtype=bool)
+        missing = (MODULE.RADIUS + 71, MODULE.RADIUS + 83)
+        values[missing] = np.nan
+        valid[missing] = False
+
+        smoothed = MODULE.smooth_halo(values, valid)
+        self.assertTrue(np.isnan(smoothed[71, 83]))
+        self.assertTrue(np.isfinite(smoothed[np.isfinite(smoothed)]).all())
+        self.assertAlmostEqual(float(smoothed[71, 82]), 37.25, places=12)
+
+        first = MODULE.encode_terrarium(smoothed)
+        second = MODULE.encode_terrarium(smoothed.copy())
+        self.assertEqual(first, second)
+        decoded = MODULE.decode_terrarium(first)
+        self.assertTrue(np.isnan(decoded[71, 83]))
+        self.assertTrue(np.isfinite(decoded[np.isfinite(decoded)]).all())
+
+    @unittest.skipUnless(NUMPY_AVAILABLE, "builder-runtime NumPy is unavailable")
+    def test_adjacent_tiles_match_one_cross_boundary_gaussian_surface(self) -> None:
+        import numpy as np
+
+        rows = np.arange(MODULE.TILE_SIZE, dtype=np.float64)[:, None]
+        columns = np.arange(MODULE.TILE_SIZE * 2, dtype=np.float64)[None, :]
+        values = 80.0 + np.sin(columns / 17.0) * 4.0 + np.cos(rows / 23.0) * 3.0
+        valid = np.ones(values.shape, dtype=bool)
+        valid[101:109, 252:260] = False
+        values[~valid] = np.nan
+        row_indices = np.asarray(MODULE.archive_halo_indices(
+            0, MODULE.TILE_SIZE, MODULE.TILE_SIZE), dtype=np.int64)
+
+        outputs = []
+        for start in (0, MODULE.TILE_SIZE):
+            column_indices = np.asarray(MODULE.archive_halo_indices(
+                start, MODULE.TILE_SIZE, MODULE.TILE_SIZE * 2), dtype=np.int64)
+            outputs.append(MODULE.smooth_halo(
+                values[np.ix_(row_indices, column_indices)],
+                valid[np.ix_(row_indices, column_indices)],
+            ))
+        seam = np.concatenate((outputs[0][:, -6:], outputs[1][:, :6]), axis=1)
+
+        kernel = np.asarray(MODULE.gaussian_kernel_values(), dtype=np.float64)
+        expected = np.full(seam.shape, np.nan, dtype=np.float64)
+        for row in range(MODULE.TILE_SIZE):
+            source_rows = np.clip(
+                np.arange(row - MODULE.RADIUS, row + MODULE.RADIUS + 1),
+                0,
+                MODULE.TILE_SIZE - 1,
+            )
+            for local_column, column in enumerate(range(250, 262)):
+                if not valid[row, column]:
+                    continue
+                source_columns = np.arange(
+                    column - MODULE.RADIUS,
+                    column + MODULE.RADIUS + 1,
+                )
+                mask = valid[np.ix_(source_rows, source_columns)]
+                weights = np.where(mask, kernel, 0.0)
+                expected[row, local_column] = np.sum(
+                    np.where(mask, values[np.ix_(source_rows, source_columns)], 0.0) * kernel,
+                ) / np.sum(weights)
+
+        np.testing.assert_allclose(seam, expected, rtol=0, atol=1e-12, equal_nan=True)
+
+    def test_receipt_digest_is_canonical_and_stable(self) -> None:
+        basis = {
+            "zooms": [15, 16],
+            "output": {"sha256": "a" * 64, "byteSize": 123},
+            "algorithm": "GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1",
+        }
+        reordered = {
+            "algorithm": basis["algorithm"],
+            "output": {"byteSize": 123, "sha256": "a" * 64},
+            "zooms": [15, 16],
+        }
+        first = MODULE.finalize_receipt(basis)
+        second = MODULE.finalize_receipt(reordered)
+        self.assertEqual(first, second)
+        self.assertEqual(
+            first["receiptSha256"],
+            "8648f0717fd0caadbe79545d7a33f3110e00a709731ea837691f95d7926cc368",
+        )
+        with self.assertRaisesRegex(ValueError, "already finalized"):
+            MODULE.finalize_receipt(first)
 
 
 if __name__ == "__main__":

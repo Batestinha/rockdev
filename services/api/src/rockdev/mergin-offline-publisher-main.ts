@@ -8,6 +8,7 @@ import {
   MerginCeOfflinePublisherTransport,
   MerginOfflinePublisherService,
 } from "./mergin-offline-publisher.js";
+import { MerginFieldProjectionPublisherService } from "./mergin-field-projection-publisher.js";
 
 const READINESS_PATH = "/tmp/rockdev-mergin-offline-publisher-ready";
 const config = await loadMerginOfflinePublisherConfig();
@@ -23,15 +24,29 @@ const leases = new HttpPlatformMerginCredentialLeaseProvider(
   () => platformToken.token(),
   config.requestTimeoutMs,
 );
+const transport = new MerginCeOfflinePublisherTransport(
+  config.merginOrigin,
+  config.requestTimeoutMs,
+);
+const projectionPublisher = new MerginFieldProjectionPublisherService(
+  pool,
+  leases,
+  transport,
+  {
+    workerInstanceId: config.workerInstanceId,
+    recoverySeconds: config.recoverySeconds,
+  },
+);
 const publisher = new MerginOfflinePublisherService(
   pool,
   leases,
-  new MerginCeOfflinePublisherTransport(config.merginOrigin, config.requestTimeoutMs),
+  transport,
   config.recoverySeconds,
 );
 
 let stopping = false;
 let wake: (() => void) | undefined;
+let preferProjection = true;
 const stop = () => { stopping = true; wake?.(); };
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
@@ -39,11 +54,39 @@ process.once("SIGTERM", stop);
 try {
   while (!stopping) {
     try {
-      const result = await publisher.runOnce();
+      let source: "FIELD_PROJECTION" | "OFFLINE_BATCH";
+      let result:
+        | Awaited<ReturnType<typeof projectionPublisher.runOnce>>
+        | Awaited<ReturnType<typeof publisher.runOnce>>;
+      if (preferProjection) {
+        const projectionResult = await projectionPublisher.runOnce();
+        if (projectionResult.status === "IDLE") {
+          source = "OFFLINE_BATCH";
+          result = await publisher.runOnce();
+        } else {
+          source = "FIELD_PROJECTION";
+          result = projectionResult;
+        }
+      } else {
+        const offlineResult = await publisher.runOnce();
+        if (offlineResult.status === "IDLE") {
+          source = "FIELD_PROJECTION";
+          result = await projectionPublisher.runOnce();
+        } else {
+          source = "OFFLINE_BATCH";
+          result = offlineResult;
+        }
+      }
       await writeFile(READINESS_PATH, `${Date.now()}\n`, { mode: 0o600 });
       if (result.status !== "IDLE") {
+        // Alternate successful claims so a sustained projection backfill cannot
+        // starve accepted offline work (or vice versa). Both publishers still
+        // serialize the actual Mergin write with the same per-project lock.
+        preferProjection = source !== "FIELD_PROJECTION";
         process.stdout.write(`${JSON.stringify({
-          event: "topomare.rockdev.mergin_offline_publish.completed",
+          event: source === "OFFLINE_BATCH"
+            ? "topomare.rockdev.mergin_offline_publish.completed"
+            : "topomare.rockdev.field_projection_publish.completed",
           ...result,
         })}\n`);
       }

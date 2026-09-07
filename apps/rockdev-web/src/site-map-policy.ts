@@ -1,4 +1,9 @@
-import type { RockdevMapCatalog, RockdevMapSource } from "@topomare/rockdev-contracts";
+import type {
+  RockdevMapCatalog,
+  RockdevMapSource,
+  RockdevPlaceV2,
+  RockdevSiteRecord,
+} from "@topomare/rockdev-contracts";
 
 export const DEFAULT_TERRAIN_ENABLED = true;
 export const DETECTOR_CANDIDATE_HIT_LAYER_IDS = [
@@ -119,6 +124,20 @@ export function mapSelectionNeedsCenter(
   selectedItemId: string | undefined,
 ): boolean {
   return selectedItemId !== undefined && selectedItemId !== lastCenteredItemId;
+}
+
+export function mapItemSelectionCoordinate(
+  sites: readonly RockdevSiteRecord[],
+  places: readonly RockdevPlaceV2[] | undefined,
+  selectedItemId: string,
+): [number, number] | undefined {
+  const place = places?.find((candidate) => candidate.placeId === selectedItemId);
+  if (place) {
+    return place.kind === "BOULDER"
+      ? place.location?.coordinates
+      : place.labelPoint.coordinates;
+  }
+  return sites.find((candidate) => candidate.id === selectedItemId)?.location.coordinates;
 }
 
 export function initialMapCollectionNeedsFrame(

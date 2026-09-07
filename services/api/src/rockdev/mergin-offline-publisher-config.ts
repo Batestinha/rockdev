@@ -17,6 +17,8 @@ const EnvironmentSchema = z.object({
     .min(30).max(3_600).default(300),
   ROCKDEV_MERGIN_OFFLINE_REQUEST_TIMEOUT_MS: z.coerce.number().int()
     .min(1_000).max(60_000).default(15_000),
+  ROCKDEV_MERGIN_OFFLINE_WORKER_INSTANCE_ID: z.string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,254}$/u),
 }).strict();
 
 export interface MerginOfflinePublisherConfig {
@@ -29,6 +31,7 @@ export interface MerginOfflinePublisherConfig {
   pollIntervalMs: number;
   recoverySeconds: number;
   requestTimeoutMs: number;
+  workerInstanceId: string;
 }
 
 export async function loadMerginOfflinePublisherConfig(
@@ -52,6 +55,9 @@ export async function loadMerginOfflinePublisherConfig(
       environment.ROCKDEV_MERGIN_OFFLINE_RECOVERY_SECONDS,
     ROCKDEV_MERGIN_OFFLINE_REQUEST_TIMEOUT_MS:
       environment.ROCKDEV_MERGIN_OFFLINE_REQUEST_TIMEOUT_MS,
+    ROCKDEV_MERGIN_OFFLINE_WORKER_INSTANCE_ID:
+      environment.ROCKDEV_MERGIN_OFFLINE_WORKER_INSTANCE_ID ?? environment.HOSTNAME ??
+      "rockdev-mergin-publisher",
   });
   const databaseUrl = (await readFile(
     parsed.ROCKDEV_MERGIN_OFFLINE_DATABASE_URL_FILE,
@@ -76,5 +82,6 @@ export async function loadMerginOfflinePublisherConfig(
     pollIntervalMs: parsed.ROCKDEV_MERGIN_OFFLINE_POLL_INTERVAL_MS,
     recoverySeconds: parsed.ROCKDEV_MERGIN_OFFLINE_RECOVERY_SECONDS,
     requestTimeoutMs: parsed.ROCKDEV_MERGIN_OFFLINE_REQUEST_TIMEOUT_MS,
+    workerInstanceId: parsed.ROCKDEV_MERGIN_OFFLINE_WORKER_INSTANCE_ID,
   };
 }

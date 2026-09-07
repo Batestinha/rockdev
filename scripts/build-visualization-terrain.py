@@ -32,6 +32,15 @@ def canonical_json(value: Any) -> str:
                       separators=(",", ":"))
 
 
+def finalize_receipt(basis: dict[str, Any]) -> dict[str, Any]:
+    if "receiptSha256" in basis:
+        raise ValueError("visualization terrain receipt basis is already finalized")
+    return {
+        **basis,
+        "receiptSha256": hashlib.sha256(canonical_json(basis).encode()).hexdigest(),
+    }
+
+
 def sha256_file(path: Path, maximum: int) -> tuple[str, int]:
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     digest = hashlib.sha256()
@@ -462,7 +471,7 @@ def build(request: dict[str, Any]) -> dict[str, Any]:
         "displayExaggeration": 0.75,
         "output": {"fileName": output.name, "sha256": output_sha, "byteSize": output_size},
     }
-    receipt = {**basis, "receiptSha256": hashlib.sha256(canonical_json(basis).encode()).hexdigest()}
+    receipt = finalize_receipt(basis)
     atomic_json(receipt_path, receipt)
     return receipt
 

@@ -35,8 +35,10 @@ describe("spatial-epoch migration-phase boundary", () => {
       { method: "GET", url: `/v2/rockdev/map-packs/${resourceId}/file` },
       { method: "GET", url: "/v2/rockdev/places" },
       { method: "GET", url: "/v2/rockdev/places/viewport" },
+      { method: "GET", url: "/v2/rockdev/places/parent-candidates" },
       { method: "POST", url: "/v2/rockdev/places/regions", payload: {} },
       { method: "POST", url: "/v2/rockdev/places/marker-proposals", payload: {} },
+      { method: "POST", url: "/v2/rockdev/places/point-proposals", payload: {} },
       { method: "POST", url: "/v2/rockdev/place-geometry-previews", payload: {} },
       {
         method: "POST",
@@ -49,6 +51,13 @@ describe("spatial-epoch migration-phase boundary", () => {
       { method: "POST", url: `/v2/rockdev/places/${resourceId}/transitions`, payload: {} },
       { method: "PATCH", url: `/v2/rockdev/places/${resourceId}/name`, payload: {} },
       { method: "DELETE", url: `/v2/rockdev/places/${resourceId}`, payload: {} },
+      { method: "GET", url: `/v2/rockdev/places/${resourceId}/media` },
+      { method: "GET", url: `/v2/rockdev/places/${resourceId}/field-projections` },
+      {
+        method: "POST",
+        url: `/v2/rockdev/places/${resourceId}/field-projections/retries`,
+        payload: {},
+      },
       { method: "POST", url: "/v2/rockdev/place-promotion-snapshots", payload: {} },
       { method: "GET", url: `/v2/rockdev/place-promotion-snapshots/${resourceId}` },
       {
@@ -64,6 +73,7 @@ describe("spatial-epoch migration-phase boundary", () => {
         payload: {},
       },
       { method: "GET", url: `/v2/rockdev/offline/batches/${resourceId}` },
+      { method: "GET", url: "/v2/rockdev/offline/field-project" },
       { method: "POST", url: "/v2/rockdev/place-field-assignments", payload: {} },
       {
         method: "POST",

@@ -40,6 +40,7 @@ const productionMigrationTargets = new Set([
   "0441_detector_generation_configuration_validation.sql",
   "045_lneg_detector_context.sql",
   "046_legacy_detector_retirement.sql",
+  "047_field_v2_projection_and_offline_sync_v3.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -232,7 +233,10 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
       "migration_target_feature_flag_mismatch");
   }
   if (requireEnvironment(environment, "ROCKDEV_LNEG_EXPERIMENT_ENABLED") === "true") {
-    invariant(migrationTarget === "045_lneg_detector_context.sql",
+    invariant([
+      "045_lneg_detector_context.sql",
+      "047_field_v2_projection_and_offline_sync_v3.sql",
+    ].includes(migrationTarget),
       "migration_target_feature_flag_mismatch");
   }
   invariant(requireEnvironment(environment, "ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID") ===

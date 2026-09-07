@@ -35,6 +35,9 @@ case "${1:-}" in
     if [ ! -e /data/project-templates/rockdev-field-v1 ]; then
       cp -R /opt/rockdev/rockdev-field-v1 /data/project-templates/rockdev-field-v1
     fi
+    if [ ! -e /data/project-templates/rockdev-field-v2 ]; then
+      cp -R /opt/rockdev/rockdev-field-v2 /data/project-templates/rockdev-field-v2
+    fi
     chown 901:999 /data
     chown -R 901:999 /data/geodiff /data/tmp /data/projects_archives \
       /data/diagnostic_logs /data/project-templates

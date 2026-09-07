@@ -131,6 +131,47 @@ Use `046_legacy_detector_retirement.sql` only for the append-only retirement of 
 epoch 1 after migration 045 is stable. The retirement keeps immutable run, candidate, feature,
 event, and provenance rows while excluding that epoch from operational reads and blocking new
 legacy writes.
+Use `047_field_v2_projection_and_offline_sync_v3.sql` for the subsequent field-v2 rollout. Deploy
+the dual-version reader and publisher image first, apply migration 047, provision and grant
+`topomare/rockdev-field-v2`, verify the retained active-place projection backfill, and only then
+record the field-v2 route as accepting new work. Keep the field-v1 project and all of its evidence
+available until every accepted batch is terminal.
+
+Record that cutover through the database-owned boundary below while running as `rockdev_operator`;
+it rejects a disabled or mismatched registration and refuses activation while any current direct
+place lacks an applied field-v2 projection. Use fresh UUIDs and the opaque Platform operator subject:
+
+```sql
+SELECT rockdev.record_field_project_route(
+  '<new-event-uuid>'::uuid,
+  'rockdev-field-v2',
+  'rockdev-field-v2',
+  true,
+  '<platform-operator-subject-uuid>'::uuid,
+  'Active-place projection backfill and field-v2 acceptance checks passed'
+);
+```
+
+After every accepted field-v1 batch is `APPLIED`, `QUARANTINED`, or `FAILED`, record a second
+route event for `rockdev-field` / `rockdev-field-v1` with `accepts_new_work = false`. The boundary
+rejects that event while any accepted field-v1 batch remains non-terminal. Do not disable or remove
+the v1 project: its immutable project versions, intake, reconciliation, and evidence stay available.
+
+Keep the hierarchy, field, and terrain release in this guarded order; do not combine or reorder the
+gates:
+
+1. deploy the web image containing the legacy schema-v1/v2 BASE-only terrain safeguard;
+2. deploy the dual-version contracts, migration 047, publisher/reconciliation workers, and
+   field-v2 server support while the new UI remains disabled;
+3. provision and grant `topomare/rockdev-field-v2`, complete and verify the active-place backfill,
+   then record the field-v2 route above as the current project;
+4. enable the point-place/media UI and offline-sync v3 only after the current-project and projection
+   readiness checks pass; and
+5. publish the validated catalog-v3 visualization terrain and complete the production smoke checks
+   below.
+
+A failed gate leaves all later gates disabled. Repair forward without rewriting migration,
+projection, offline-batch, source-version, or route-event history.
 
 `ROCKDEV_DETECTOR_SUBJECT_UUID` is an opaque Platform subject used for detector
 audit/action attribution; RockDev does not create an identity projection or grant for it. The
@@ -332,6 +373,16 @@ range serving, service health, and host load before reopening ingress. Applicati
 back independently while v2 data remains installed. Revert the catalog and worker settings to v1
 only after the same idle-map-pack check proves no v2 request is queued or building; leave the v2
 archive and completed packs in place.
+
+For catalog v3, also repeat the retained fixed-camera capture at the reported Praia da Califórnia
+view with exactly the same center, zoom, bearing, pitch, viewport, pixel ratio, browser image, and
+3D exaggeration as the accepted baseline. At zoom 15 or above, confirm that the 2 m RENDER source is
+selected only while it covers the complete viewport; pan across its coverage and no-data boundaries
+and confirm an immediate fallback to the 10 m BASE source with no wall, spike, or blank tile. Confirm
+that the 0.5 m DETAIL/ANALYSIS source is never attached to MapLibre terrain, then turn 3D off and on
+once to verify the user toggle. Retain the before/after captures, catalog digest, camera fixture, and
+smoke result as release evidence. This check requires the protected render artifact and production
+browser stack and must not be replaced by a source-only host test.
 
 ## 3. Rehearse a whole coordinated epoch
 

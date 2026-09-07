@@ -277,6 +277,39 @@ async function readV4(instance: MerginCe2025_7_3HttpTransport): Promise<unknown 
 }
 
 describe("Mergin CE 2025.7.3 HTTP transport", () => {
+  it("retains exact immutable Rockdev publication-marker metadata", async () => {
+    const ledgerId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d31";
+    const markerBytes = Buffer.from("retained marker", "utf8");
+    const marker = attachmentFile(createHash("sha1").update(markerBytes).digest("hex"), {
+      path: `offline-batches/${ledgerId}.json`,
+      size: markerBytes.byteLength,
+    });
+    const fixture = attachmentHistoryFixture({ snapshotFile: marker, added: [marker] });
+
+    await expect(readV4(transport(fixture.fetch))).resolves.toMatchObject({
+      publicationMarkers: [{
+        kind: "OFFLINE_BATCH",
+        ledgerId,
+        path: marker.path,
+        size: marker.size,
+        sha1: marker.checksum,
+      }],
+    });
+  });
+
+  it("rejects updates to retained Rockdev publication markers", async () => {
+    const ledgerId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d32";
+    const marker = attachmentFile("b".repeat(40), {
+      path: `projection-intents/${ledgerId}.json`,
+      size: 128,
+    });
+    const fixture = attachmentHistoryFixture({ snapshotFile: marker, updated: [marker] });
+
+    await expect(readV4(transport(fixture.fetch))).rejects.toMatchObject({
+      code: "publication_marker_mutated",
+    });
+  });
+
   it("re-fetches one exact historical manifest entry and verifies its bytes", async () => {
     const fixture = fixtureFetch();
     const instance = transport(fixture.fetch);

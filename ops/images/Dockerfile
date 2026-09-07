@@ -196,6 +196,7 @@ FROM ${ROCKDEV_MERGIN_BACKEND_IMAGE} AS mergin-server
 COPY --chmod=0555 ops/images/mergin-entrypoint.sh /opt/rockdev/mergin-entrypoint.sh
 COPY --chmod=0555 ops/images/mergin-bootstrap-operator.py /opt/rockdev/mergin-bootstrap-operator.py
 COPY ops/mergin-project /opt/rockdev/rockdev-field-v1
+COPY ops/mergin-project-v2 /opt/rockdev/rockdev-field-v2
 ENTRYPOINT ["/opt/rockdev/mergin-entrypoint.sh"]
 
 FROM ${ROCKDEV_MERGIN_FRONTEND_IMAGE} AS mergin-web

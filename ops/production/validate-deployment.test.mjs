@@ -437,6 +437,20 @@ test("production migration phases are exact and propagated to both operator gate
     { allowExample: true },
   ));
 
+  const fieldV2 = new Map(environment);
+  fieldV2.set(
+    "ROCKDEV_MIGRATION_TARGET",
+    "047_field_v2_projection_and_offline_sync_v3.sql",
+  );
+  assert.doesNotThrow(() => validateReleaseEnvironment(fieldV2, { allowExample: true }));
+
+  const fieldV2WithLneg = new Map(fieldV2);
+  fieldV2WithLneg.set("ROCKDEV_LNEG_EXPERIMENT_ENABLED", "true");
+  assert.doesNotThrow(() => validateReleaseEnvironment(
+    fieldV2WithLneg,
+    { allowExample: true },
+  ));
+
   const drifted = structuredClone(model);
   drifted.services.migrate.environment.ROCKDEV_MIGRATION_TARGET =
     "045_lneg_detector_context.sql";

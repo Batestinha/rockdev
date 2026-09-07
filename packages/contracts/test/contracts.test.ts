@@ -86,7 +86,7 @@ describe("Rockdev-owned provider contracts", () => {
       ...request,
       method: "POST",
       path: "/v2/rockdev/places/regions",
-      permissionKey: "rockdev.curate",
+      permissionKey: "rockdev.admin",
     }).success).toBe(true);
     expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
       ...request,
@@ -104,6 +104,7 @@ describe("Rockdev-owned provider contracts", () => {
       ...request,
       method: "POST",
       path: "/v2/rockdev/places/regions",
+      permissionKey: "rockdev.curate",
     }).success).toBe(false);
     expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
       ...request,

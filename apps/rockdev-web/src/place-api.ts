@@ -2,6 +2,9 @@ import {
   RockdevBoulderCreateV2RequestSchema,
   RockdevBoulderPositionRequestSchema,
   RockdevContainerGeometryPreviewRequestSchema,
+  RockdevFieldProjectionListResponseSchema,
+  RockdevFieldProjectionRetryRequestSchema,
+  RockdevFieldProjectionRetryResponseSchema,
   RockdevGeometryPreviewConfirmationRequestSchema,
   RockdevGeometryPreviewV2Schema,
   RockdevPlaceDeleteRequestSchema,
@@ -9,6 +12,9 @@ import {
   RockdevPlaceFeedResponseSchema,
   RockdevPlaceGeometryUpdateRequestSchema,
   RockdevPlaceMutationResponseSchema,
+  RockdevParentCandidateQuerySchema,
+  RockdevParentCandidatesResponseSchema,
+  RockdevPointPlaceProposalRequestSchema,
   RockdevPlaceRenameRequestSchema,
   RockdevPlaceTransitionV2RequestSchema,
   RockdevPlaceTreeQuerySchema,
@@ -55,6 +61,22 @@ export async function loadPlaceTree(
   return RockdevPlaceFeedResponseSchema.parse(await response.json());
 }
 
+export async function loadParentCandidates(
+  input: z.input<typeof RockdevParentCandidateQuerySchema>,
+  signal?: AbortSignal,
+) {
+  const query = RockdevParentCandidateQuerySchema.parse(input);
+  const parameters = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined) parameters.set(key, String(value));
+  }
+  const response = await request(
+    `/v2/rockdev/places/parent-candidates?${parameters.toString()}`,
+    signal ? { signal } : {},
+  );
+  return RockdevParentCandidatesResponseSchema.parse(await response.json());
+}
+
 async function jsonMutation(path: string, method: "POST" | "PATCH" | "DELETE", body: unknown) {
   return request(path, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
 }
@@ -70,6 +92,17 @@ export async function createMarkerProposal(input: z.input<typeof RockdevSiteCrea
     "/v2/rockdev/places/marker-proposals",
     "POST",
     RockdevSiteCreateRequestSchema.parse(input),
+  );
+  return RockdevPlaceMutationResponseSchema.parse(await response.json());
+}
+
+export async function createPointProposal(
+  input: z.input<typeof RockdevPointPlaceProposalRequestSchema>,
+) {
+  const response = await jsonMutation(
+    "/v2/rockdev/places/point-proposals",
+    "POST",
+    RockdevPointPlaceProposalRequestSchema.parse(input),
   );
   return RockdevPlaceMutationResponseSchema.parse(await response.json());
 }
@@ -135,4 +168,24 @@ export async function deletePlace(
   const response = await jsonMutation(`/v2/rockdev/places/${encodeURIComponent(placeId)}`,
     "DELETE", RockdevPlaceDeleteRequestSchema.parse(input));
   return RockdevPlaceDeleteResponseSchema.parse(await response.json());
+}
+
+export async function loadFieldProjections(placeId: string, signal?: AbortSignal) {
+  const response = await request(
+    `/v2/rockdev/places/${encodeURIComponent(placeId)}/field-projections`,
+    signal ? { signal } : {},
+  );
+  return RockdevFieldProjectionListResponseSchema.parse(await response.json());
+}
+
+export async function retryFieldProjection(
+  placeId: string,
+  input: z.input<typeof RockdevFieldProjectionRetryRequestSchema>,
+) {
+  const response = await jsonMutation(
+    `/v2/rockdev/places/${encodeURIComponent(placeId)}/field-projections/retries`,
+    "POST",
+    RockdevFieldProjectionRetryRequestSchema.parse(input),
+  );
+  return RockdevFieldProjectionRetryResponseSchema.parse(await response.json());
 }

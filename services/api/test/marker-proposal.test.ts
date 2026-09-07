@@ -64,6 +64,33 @@ function markerAccess() {
 }
 
 describe("v2 marker proposals", () => {
+  it("keeps curated polygon Region creation behind the administrator permission", async () => {
+    const connect = vi.fn(() => {
+      throw new Error("permission check must happen before database access");
+    });
+    const check = vi.fn(async () => ({ allowed: false }));
+    const service = new RockdevPlaceService({ connect } as never, { check } as never);
+
+    await expect(service.createRegion(actorId, {
+      mutationId,
+      name: "Curated Praia boundary",
+      labelPoint: { type: "Point", coordinates: [-9.101, 38.44] },
+      footprint: {
+        type: "Polygon",
+        coordinates: [[
+          [-9.102, 38.439], [-9.1, 38.439], [-9.1, 38.441],
+          [-9.102, 38.441], [-9.102, 38.439],
+        ]],
+      },
+    })).rejects.toMatchObject({ code: "permission_denied" });
+    expect(check).toHaveBeenCalledWith({
+      userId: actorId,
+      applicationKey: "rockdev",
+      permissionKey: "rockdev.admin",
+    });
+    expect(connect).not.toHaveBeenCalled();
+  });
+
   it("persists a point as a provisional hierarchy root instead of a retired legacy site", async () => {
     const statements: string[] = [];
     const client = markerClient(statements);

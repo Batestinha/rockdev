@@ -5,6 +5,7 @@ import {
   initialMapCollectionNeedsFrame,
   initializeWhenMapStyleReady,
   isValidDraftMarkerCoordinate,
+  mapItemSelectionCoordinate,
   mapSelectionNeedsCenter,
   mapSelectionVisibilityOperations,
   mapViewportNeedsUpdate,
@@ -13,7 +14,7 @@ import {
   siteMapStyleIdentity,
   terrainConfigurationNeedsApply,
 } from "../src/site-map-policy.js";
-import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
+import type { RockdevMapCatalog, RockdevPlaceV2 } from "@topomare/rockdev-contracts";
 
 describe("MapLibre container ownership", () => {
   it("enables 3D terrain by default", () => {
@@ -138,6 +139,23 @@ describe("MapLibre container ownership", () => {
     expect(mapSelectionNeedsCenter("place-a", "place-a")).toBe(false);
     expect(mapSelectionNeedsCenter("place-a", "place-b")).toBe(true);
     expect(mapSelectionNeedsCenter(undefined, undefined)).toBe(false);
+  });
+
+  it("centers a selected Boulder on its coordinate rather than an ancestor label point", () => {
+    const boulder = {
+      placeId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d40",
+      kind: "BOULDER",
+      parentPlaceId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d41",
+      location: { type: "Point", coordinates: [-9.104, 38.443] },
+    } as RockdevPlaceV2;
+    const ancestor = {
+      placeId: boulder.parentPlaceId,
+      kind: "SECTOR",
+      labelPoint: { type: "Point", coordinates: [-8.5, 39] },
+    } as RockdevPlaceV2;
+
+    expect(mapItemSelectionCoordinate([], [ancestor, boulder], boulder.placeId))
+      .toEqual([-9.104, 38.443]);
   });
 
   it("frames the unselected collection only once when data becomes available", () => {

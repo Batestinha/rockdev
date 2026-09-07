@@ -1,5 +1,5 @@
 import type { RockdevMapCatalog, RockdevMapSource } from "@topomare/rockdev-contracts";
-import { mapSourceCoversPoint } from "./map-catalog-api.js";
+import { mapSourceCoversPoint, mapSourceCoversViewport } from "./map-catalog-api.js";
 
 export type TerrainDemSource = Extract<RockdevMapSource, { kind: "RASTER_DEM_PMTILES" }> & {
   resolutionClass: "BASE" | "DETAIL" | "RENDER";
@@ -21,11 +21,12 @@ export function isTerrainDemSource(source: RockdevMapSource): source is TerrainD
     source.resolutionClass !== undefined && source.nativeResolutionMetres !== undefined;
 }
 
-function viewportCorners(viewport: TerrainViewport): [number, number][] {
-  return [
-    [viewport.west, viewport.south], [viewport.west, viewport.north],
-    [viewport.east, viewport.south], [viewport.east, viewport.north],
-  ];
+/** Final safety gate before a source may be handed to MapLibre setTerrain. */
+export function isDisplayTerrainSource(
+  source: TerrainDemSource | undefined,
+): source is TerrainDemSource {
+  return source !== undefined && source.terrainPurpose !== "ANALYSIS" &&
+    source.resolutionClass !== "DETAIL";
 }
 
 function coversAll(source: TerrainDemSource, points: readonly [number, number][]): boolean {
@@ -42,16 +43,13 @@ export function terrainSourceForViewport(
     const render = dems.find((source) => source.resolutionClass === "RENDER" &&
       (source.terrainPurpose === "VISUALIZATION" || source.terrainPurpose === "BOTH"));
     const regional = dems.find((source) => source.resolutionClass === "BASE" &&
-      source.terrainPurpose === "BOTH") ?? dems.find((source) =>
-        source.terrainPurpose === "VISUALIZATION" || source.terrainPurpose === "BOTH");
-    if (render && viewport.zoom >= 15 && coversAll(render, viewportCorners(viewport))) return render;
+      isDisplayTerrainSource(source));
+    if (render && viewport.zoom >= 15 && mapSourceCoversViewport(render, viewport)) return render;
     return regional;
   }
-  const base = dems.find((source) => source.resolutionClass === "BASE");
-  const detail = dems.find((source) => source.resolutionClass === "DETAIL");
-  if (!base) return undefined;
-  if (!detail || viewport.zoom < 15) return base;
-  return coversAll(detail, viewportCorners(viewport)) ? detail : base;
+  // Catalog v1/v2 did not distinguish analytical and visual terrain.  DETAIL
+  // is the raw 0.5 m LiDAR and must remain sampling-only for those schemas.
+  return dems.find((source) => source.resolutionClass === "BASE");
 }
 
 /** Highest-resolution analytical DEM, provided that it covers the entire request. */

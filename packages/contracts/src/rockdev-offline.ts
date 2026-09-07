@@ -17,13 +17,21 @@ import {
   RockdevMapCatalogV3Schema,
   RockdevGeoJsonAreaSchema,
 } from "./rockdev-map.js";
-import { RockdevPlaceV2Schema } from "./rockdev-places.js";
+import {
+  RockdevPlaceKindSchema,
+  RockdevPlaceLifecycleSchema,
+  RockdevPlaceV2Schema,
+} from "./rockdev-places.js";
 
 export const ROCKDEV_OFFLINE_CONTRACT = "topomare.rockdev.offline.v1" as const;
 export const ROCKDEV_OFFLINE_V2_CONTRACT = "topomare.rockdev.offline.v2" as const;
 export const ROCKDEV_OFFLINE_V3_CONTRACT = "topomare.rockdev.offline.v3" as const;
 export const ROCKDEV_OFFLINE_V4_CONTRACT = "topomare.rockdev.offline.v4" as const;
+export const ROCKDEV_OFFLINE_V5_CONTRACT = "topomare.rockdev.offline.v5" as const;
 export const ROCKDEV_OFFLINE_SYNC_V2_CONTRACT = "topomare.rockdev.offline-sync.v2" as const;
+export const ROCKDEV_OFFLINE_SYNC_V3_CONTRACT = "topomare.rockdev.offline-sync.v3" as const;
+export const ROCKDEV_FIELD_PROJECT_CONFIG_V1_CONTRACT =
+  "topomare.rockdev.field-project-config.v1" as const;
 export const ROCKDEV_MAP_PACK_V2_CONTRACT = "topomare.rockdev.map-pack.v2" as const;
 export const PLATFORM_MERGIN_CREDENTIAL_LEASE_CONTRACT =
   "topomare.platform.mergin-credential-lease.v1" as const;
@@ -294,6 +302,224 @@ export const RockdevOfflineSyncBatchV2Schema = z.object({
 });
 export type RockdevOfflineSyncBatchV2 = z.infer<typeof RockdevOfflineSyncBatchV2Schema>;
 
+const OfflinePlaceReferenceV3Schema = z.discriminatedUnion("referenceKind", [
+  z.object({
+    referenceKind: z.literal("ASSIGNED_PLACE"),
+    placeId: UuidSchema,
+    sourceFeatureId: UuidSchema,
+    expectedAggregateRevision: z.number().int().positive().safe(),
+    expectedGeometryRevision: z.number().int().positive().safe(),
+  }).strict(),
+  z.object({
+    referenceKind: z.literal("EARLIER_IN_BATCH"),
+    creationOperationId: UuidSchema,
+  }).strict(),
+]);
+export type RockdevOfflinePlaceReferenceV3 = z.infer<
+  typeof OfflinePlaceReferenceV3Schema
+>;
+
+const OfflinePlaceCreateV3Schema = z.object({
+  kind: z.literal("PLACE_CREATE"),
+  operationId: UuidSchema,
+  featureId: UuidSchema,
+  placeKind: RockdevPlaceKindSchema,
+  parent: OfflinePlaceReferenceV3Schema.nullable(),
+  name: z.string().trim().min(1).max(240),
+  lifecycle: RockdevPlaceLifecycleSchema.default("POTENTIAL_UNVISITED"),
+  notes: z.string().trim().max(10_000).optional(),
+  location: GeoJsonPointSchema,
+  observedAt: IsoDateTimeSchema,
+}).strict().superRefine((operation, context) => {
+  if ((operation.placeKind === "REGION") !== (operation.parent === null)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["parent"],
+      message: "offline Regions have no parent and every other place requires one",
+    });
+  }
+  if (operation.placeKind !== "BOULDER" && operation.notes !== undefined) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["notes"],
+      message: "offline notes apply only to Boulders",
+    });
+  }
+});
+
+const OfflinePlaceMutationV3TargetSchema = OfflinePlaceReferenceV3Schema;
+
+const OfflinePlaceRenameV3Schema = z.object({
+  kind: z.literal("PLACE_RENAME"),
+  operationId: UuidSchema,
+  target: OfflinePlaceMutationV3TargetSchema,
+  expectedName: z.string().trim().min(1).max(240),
+  name: z.string().trim().min(1).max(240),
+  observedAt: IsoDateTimeSchema,
+}).strict().refine((operation) => operation.expectedName !== operation.name, {
+  path: ["name"],
+  message: "offline rename must change the expected name",
+});
+
+const OfflinePlaceTransitionV3Schema = z.object({
+  kind: z.literal("PLACE_TRANSITION"),
+  operationId: UuidSchema,
+  target: OfflinePlaceMutationV3TargetSchema,
+  lifecycle: RockdevPlaceLifecycleSchema,
+  reason: z.string().trim().min(1).max(2_000),
+  observedAt: IsoDateTimeSchema,
+}).strict();
+
+const OfflineBoulderPositionV3Schema = z.object({
+  kind: z.literal("BOULDER_POSITION"),
+  operationId: UuidSchema,
+  target: OfflinePlaceMutationV3TargetSchema,
+  location: GeoJsonPointSchema,
+  positionSource: z.enum(["MANUAL", "GPS"]),
+  accuracyMetres: z.number().min(0).max(100).optional(),
+  observedAt: IsoDateTimeSchema,
+}).strict();
+
+const OfflineBoulderPhotoV3Schema = z.object({
+  kind: z.literal("BOULDER_PHOTO_SUBMISSION"),
+  operationId: UuidSchema,
+  featureId: UuidSchema,
+  boulder: OfflinePlaceReferenceV3Schema,
+  objectId: UuidSchema,
+  capturedAt: IsoDateTimeSchema,
+  width: z.number().int().positive().max(2_147_483_647),
+  height: z.number().int().positive().max(2_147_483_647),
+}).strict();
+
+const OfflineTopoContributionV3Schema = OfflineTopoContributionSchema.omit({ siteId: true }).extend({
+  kind: z.literal("TOPO_CONTRIBUTION"),
+  place: OfflinePlaceReferenceV3Schema,
+}).strict();
+
+// Several operation schemas carry operation-local refinements. Zod wraps those
+// objects in effects, so a plain union preserves the refinements while the
+// literal `kind` members still provide a discriminated TypeScript union.
+export const RockdevOfflineOperationV3Schema = z.union([
+  OfflinePlaceCreateV3Schema,
+  OfflinePlaceRenameV3Schema,
+  OfflinePlaceTransitionV3Schema,
+  OfflineBoulderPositionV3Schema,
+  OfflineBoulderPhotoV3Schema,
+  OfflineTopoContributionV3Schema,
+]);
+export type RockdevOfflineOperationV3 = z.infer<typeof RockdevOfflineOperationV3Schema>;
+
+export const RockdevOfflineSyncBatchV3Schema = z.object({
+  schemaVersion: z.literal(3),
+  contract: z.literal(ROCKDEV_OFFLINE_SYNC_V3_CONTRACT),
+  batchId: UuidSchema,
+  deviceId: UuidSchema,
+  sequence: z.number().int().positive().safe(),
+  projectId: NonEmptyIdentifierSchema,
+  baseProjectVersion: z.number().int().nonnegative().safe(),
+  createdAt: IsoDateTimeSchema,
+  submissionState: z.literal("NEVER_ATTEMPTED"),
+  operations: z.array(RockdevOfflineOperationV3Schema).min(1).max(1_000),
+  objects: z.array(RockdevOfflineObjectManifestV1Schema).max(1_000),
+}).strict().superRefine((batch, context) => {
+  const operationIds = new Set<string>();
+  const creationKinds = new Map<string, z.infer<typeof RockdevPlaceKindSchema>>();
+  const objectIds = new Set(batch.objects.map((object) => object.objectId));
+  if (objectIds.size !== batch.objects.length) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["objects"],
+      message: "offline object IDs must be unique",
+    });
+  }
+  for (const [index, operation] of batch.operations.entries()) {
+    if (operationIds.has(operation.operationId)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["operations", index, "operationId"],
+        message: "offline operation IDs must be unique",
+      });
+    }
+    const references = operation.kind === "PLACE_CREATE"
+      ? operation.parent ? [operation.parent] : []
+      : operation.kind === "BOULDER_PHOTO_SUBMISSION" ? [operation.boulder]
+        : operation.kind === "TOPO_CONTRIBUTION" ? [operation.place]
+          : [operation.target];
+    for (const reference of references) {
+      if (reference.referenceKind === "EARLIER_IN_BATCH" &&
+          !creationKinds.has(reference.creationOperationId)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["operations", index],
+          message: "earlier-in-batch references must follow their place creation",
+        });
+      }
+    }
+    if (operation.kind === "PLACE_CREATE") {
+      if (operation.parent?.referenceKind === "EARLIER_IN_BATCH") {
+        const parentKind = creationKinds.get(operation.parent.creationOperationId);
+        const validParent = operation.placeKind === "AREA"
+          ? parentKind === "REGION" || parentKind === "AREA"
+          : operation.placeKind === "SECTOR"
+            ? parentKind === "AREA" || parentKind === "SECTOR"
+            : operation.placeKind === "BOULDER" && parentKind === "SECTOR";
+        if (!validParent) {
+          context.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["operations", index, "parent"],
+            message: "earlier-in-batch parent kind is invalid for the created place",
+          });
+        }
+      }
+      creationKinds.set(operation.operationId, operation.placeKind);
+    }
+    if (operation.kind === "BOULDER_POSITION" &&
+        operation.target.referenceKind === "EARLIER_IN_BATCH" &&
+        creationKinds.get(operation.target.creationOperationId) !== "BOULDER") {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["operations", index, "target"],
+        message: "offline Boulder positioning requires an earlier Boulder creation",
+      });
+    }
+    if (operation.kind === "BOULDER_PHOTO_SUBMISSION") {
+      if (!objectIds.has(operation.objectId)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["operations", index, "objectId"],
+          message: "offline photo references an object outside the batch manifest",
+        });
+      }
+      if (operation.boulder.referenceKind === "EARLIER_IN_BATCH" &&
+          creationKinds.get(operation.boulder.creationOperationId) !== "BOULDER") {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["operations", index, "boulder"],
+          message: "offline photos require an earlier Boulder creation",
+        });
+      }
+    }
+    if (operation.kind === "TOPO_CONTRIBUTION" && !objectIds.has(operation.recordingObjectId)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["operations", index, "recordingObjectId"],
+        message: "offline topo references an object outside the batch manifest",
+      });
+    }
+    if (operation.kind === "TOPO_CONTRIBUTION" &&
+        operation.place.referenceKind === "EARLIER_IN_BATCH" &&
+        creationKinds.get(operation.place.creationOperationId) !== "BOULDER") {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["operations", index, "place"],
+        message: "offline topo work requires an earlier Boulder creation",
+      });
+    }
+    operationIds.add(operation.operationId);
+  }
+});
+export type RockdevOfflineSyncBatchV3 = z.infer<typeof RockdevOfflineSyncBatchV3Schema>;
+
 export const RockdevOfflineBatchCancellationRequestSchema = z.object({
   mutationId: UuidSchema,
   creationOperationId: UuidSchema,
@@ -346,11 +572,24 @@ export const RockdevPlaceFieldAssignmentV2Schema = z.object({
   placeKind: z.enum(["REGION", "AREA", "SECTOR", "BOULDER"]),
   projectId: NonEmptyIdentifierSchema,
   sourceFeatureId: UuidSchema,
+  projectionId: UuidSchema.optional(),
   assignedAt: IsoDateTimeSchema,
   expiresAt: IsoDateTimeSchema.optional(),
 }).strict();
 export type RockdevPlaceFieldAssignmentV2 = z.infer<
   typeof RockdevPlaceFieldAssignmentV2Schema
+>;
+
+export const RockdevFieldProjectConfigV1Schema = z.object({
+  schemaVersion: z.literal(1),
+  contract: z.literal(ROCKDEV_FIELD_PROJECT_CONFIG_V1_CONTRACT),
+  projectId: NonEmptyIdentifierSchema,
+  projectPath: z.string().trim().regex(/^[^/\s]+\/[^/\s]+$/u),
+  fieldSchemaVersion: z.enum(["rockdev-field-v1", "rockdev-field-v2"]),
+  acceptsNewWork: z.literal(true),
+}).strict();
+export type RockdevFieldProjectConfigV1 = z.infer<
+  typeof RockdevFieldProjectConfigV1Schema
 >;
 
 export const RockdevPlaceFieldAssignmentCreateRequestSchema = z.object({
@@ -752,6 +991,72 @@ export const RockdevOfflineWorkspaceManifestV4Schema = z.object({
 });
 export type RockdevOfflineWorkspaceManifestV4 = z.infer<
   typeof RockdevOfflineWorkspaceManifestV4Schema
+>;
+
+export const RockdevOfflineWorkspaceManifestV5Schema = z.object({
+  schemaVersion: z.literal(5),
+  contract: z.literal(ROCKDEV_OFFLINE_V5_CONTRACT),
+  fieldSchemaVersion: z.literal("rockdev-field-v2"),
+  generatedAt: IsoDateTimeSchema,
+  projectId: NonEmptyIdentifierSchema,
+  projectVersion: z.number().int().nonnegative().safe(),
+  assignments: z.array(RockdevFieldAssignmentV1Schema).max(10_000),
+  placeAssignments: z.array(RockdevPlaceFieldAssignmentV2Schema).max(10_000),
+  mapCatalog: z.union([
+    RockdevMapCatalogV1Schema,
+    RockdevMapCatalogV2Schema,
+    RockdevMapCatalogV3Schema,
+  ]),
+  placeHierarchy: z.object({
+    rootPlaceIds: z.array(UuidSchema).max(1_000),
+    places: z.array(RockdevPlaceV2Schema).max(50_000),
+    coverage: RockdevGeoJsonAreaSchema.optional(),
+    generatedAt: IsoDateTimeSchema,
+  }).strict(),
+  limits: z.object({
+    maximumPortablePackBytes: z.literal(17_179_869_184),
+    maximumPortablePackEntries: z.literal(3),
+    maximumRegionalCacheTiles: z.literal(20_000),
+    maximumPackZoom: z.literal(19),
+    portablePackRetentionDays: z.literal(7),
+    routingGraphMaximumBytes: z.literal(67_108_864),
+    mobileDataAllowedByDefault: z.literal(false),
+  }).strict(),
+}).strict().superRefine((workspace, context) => {
+  const placeById = new Map(
+    workspace.placeHierarchy.places.map((place) => [place.placeId, place] as const),
+  );
+  if (placeById.size !== workspace.placeHierarchy.places.length) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["placeHierarchy", "places"],
+      message: "offline place IDs must be unique",
+    });
+  }
+  for (const [index, rootId] of workspace.placeHierarchy.rootPlaceIds.entries()) {
+    const root = placeById.get(rootId);
+    if (!root || root.kind !== "REGION" || root.parentPlaceId !== null) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["placeHierarchy", "rootPlaceIds", index],
+        message: "offline hierarchy roots must identify Regions",
+      });
+    }
+  }
+  for (const [index, assignment] of workspace.placeAssignments.entries()) {
+    const place = placeById.get(assignment.placeId);
+    if (!place || place.kind !== assignment.placeKind ||
+        (place.source === "DIRECT" && assignment.projectionId === undefined)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["placeAssignments", index, "placeId"],
+        message: "direct place assignments require a matching retained field projection",
+      });
+    }
+  }
+});
+export type RockdevOfflineWorkspaceManifestV5 = z.infer<
+  typeof RockdevOfflineWorkspaceManifestV5Schema
 >;
 
 export const RockdevOfflineObjectUploadResponseSchema = z

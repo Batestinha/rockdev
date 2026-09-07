@@ -7,12 +7,19 @@ import {
 } from "./common.js";
 import { RockdevGeoJsonPolygonSchema } from "./rockdev-map.js";
 import { CatalogProposalEnvelopeV1Schema, CatalogVisibilitySchema } from "./catalog.js";
+import { RockdevPhotoRecordSchema } from "./rockdev.js";
 
 export const ROCKDEV_PLACES_V2_CONTRACT = "topomare.rockdev.places.v2" as const;
 export const ROCKDEV_PLACE_GEOMETRY_PREVIEW_V2_CONTRACT =
   "topomare.rockdev.place-geometry-preview.v2" as const;
 export const ROCKDEV_PLACE_PROMOTION_V2_CONTRACT =
   "topomare.rockdev.place-promotion.v2" as const;
+export const ROCKDEV_PARENT_CANDIDATES_V2_CONTRACT =
+  "topomare.rockdev.parent-candidates.v2" as const;
+export const ROCKDEV_PLACE_MEDIA_V2_CONTRACT =
+  "topomare.rockdev.place-media.v2" as const;
+export const ROCKDEV_FIELD_PROJECTION_V1_CONTRACT =
+  "topomare.rockdev.field-projection.v1" as const;
 
 export const RockdevPlaceKindSchema = z.enum(["REGION", "AREA", "SECTOR", "BOULDER"]);
 export type RockdevPlaceKind = z.infer<typeof RockdevPlaceKindSchema>;
@@ -91,6 +98,7 @@ export type RockdevPlaceManagement = z.infer<typeof RockdevPlaceManagementSchema
 
 const PlaceNameSchema = z.string().trim().min(1).max(240);
 const RevisionSchema = z.number().int().positive().safe();
+const PlaceNotesSchema = z.string().trim().max(10_000);
 const ExteriorPolygonSchema = RockdevGeoJsonPolygonSchema.refine(
   (polygon) => polygon.coordinates.length === 1,
   "place footprints accept exactly one exterior ring and no holes",
@@ -151,6 +159,7 @@ const RockdevBoulderPlaceV2Schema = z.object({
   geometryRevision: RevisionSchema,
   positionSource: z.enum(["MANUAL", "GPS", "MERGIN", "DETECTOR"]).nullable(),
   originatingCandidateId: UuidSchema.nullable(),
+  notes: PlaceNotesSchema.optional(),
 }).strict().superRefine((place, context) => {
   if ((place.location === null) !== (place.positionSource === null)) {
     context.addIssue({
@@ -197,6 +206,97 @@ export const RockdevPlaceFeedResponseSchema = z.object({
   truncated: z.boolean(),
 }).strict();
 export type RockdevPlaceFeedResponse = z.infer<typeof RockdevPlaceFeedResponseSchema>;
+
+const PointProposalCommon = {
+  mutationId: UuidSchema,
+  name: PlaceNameSchema,
+  location: GeoJsonPointSchema,
+};
+
+const ParentBoundPointProposalCommon = {
+  ...PointProposalCommon,
+  parentPlaceId: UuidSchema,
+  expectedParentAggregateRevision: RevisionSchema,
+};
+
+export const RockdevPointPlaceProposalRequestSchema = z.discriminatedUnion("kind", [
+  z.object({ ...PointProposalCommon, kind: z.literal("REGION") }).strict(),
+  z.object({ ...ParentBoundPointProposalCommon, kind: z.literal("AREA") }).strict(),
+  z.object({ ...ParentBoundPointProposalCommon, kind: z.literal("SECTOR") }).strict(),
+  z.object({
+    ...ParentBoundPointProposalCommon,
+    kind: z.literal("BOULDER"),
+    notes: PlaceNotesSchema.optional(),
+    positionSource: z.enum(["MANUAL", "GPS"]).default("MANUAL"),
+  }).strict(),
+]);
+export type RockdevPointPlaceProposalRequest = z.infer<
+  typeof RockdevPointPlaceProposalRequestSchema
+>;
+
+export const RockdevParentCandidateQuerySchema = z.object({
+  kind: RockdevPlaceKindSchema,
+  longitude: z.coerce.number().min(-180).max(180),
+  latitude: z.coerce.number().min(-90).max(90),
+  selectedParentPlaceId: UuidSchema.optional(),
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+}).strict();
+export type RockdevParentCandidateQuery = z.infer<typeof RockdevParentCandidateQuerySchema>;
+
+export const RockdevParentCandidateBreadcrumbSchema = z.object({
+  placeId: UuidSchema,
+  kind: z.enum(["REGION", "AREA", "SECTOR"]),
+  name: PlaceNameSchema,
+  aggregateRevision: RevisionSchema,
+}).strict();
+
+export const RockdevParentCandidateSchema = z.object({
+  placeId: UuidSchema,
+  kind: z.enum(["REGION", "AREA", "SECTOR"]),
+  name: PlaceNameSchema,
+  depth: z.number().int().min(0).max(31),
+  aggregateRevision: RevisionSchema,
+  containmentStatus: z.enum(["COVERS", "OUTSIDE"]),
+  distanceMetres: z.number().nonnegative().finite(),
+  breadcrumbs: z.array(RockdevParentCandidateBreadcrumbSchema).min(1).max(32),
+}).strict();
+export type RockdevParentCandidate = z.infer<typeof RockdevParentCandidateSchema>;
+
+export const RockdevParentCandidatesResponseSchema = z.object({
+  schemaVersion: z.literal(2),
+  contract: z.literal(ROCKDEV_PARENT_CANDIDATES_V2_CONTRACT),
+  childKind: RockdevPlaceKindSchema,
+  location: GeoJsonPointSchema,
+  candidates: z.array(RockdevParentCandidateSchema).max(500),
+  recommendation: z.object({
+    parentPlaceId: UuidSchema,
+    basis: z.enum(["SELECTED_CONTEXT", "DEEPEST_COVERING", "NEAREST"]),
+    outsideFootprint: z.boolean(),
+  }).strict().optional(),
+}).strict().superRefine((response, context) => {
+  if (response.childKind === "REGION") {
+    if (response.candidates.length !== 0 || response.recommendation !== undefined) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["candidates"],
+        message: "Regions have no parent candidates or recommendation",
+      });
+    }
+    return;
+  }
+  if (!response.recommendation ||
+      !response.candidates.some((candidate) =>
+        candidate.placeId === response.recommendation?.parentPlaceId)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["recommendation"],
+      message: "a non-Region recommendation must identify one returned candidate",
+    });
+  }
+});
+export type RockdevParentCandidatesResponse = z.infer<
+  typeof RockdevParentCandidatesResponseSchema
+>;
 
 const KnownBoulderContainerBasisSchema = z.object({
   mode: z.literal("KNOWN_BOULDERS"),
@@ -279,6 +379,7 @@ export const RockdevBoulderCreateV2RequestSchema = z.object({
   parentPlaceId: UuidSchema,
   expectedParentAggregateRevision: RevisionSchema,
   name: PlaceNameSchema,
+  notes: PlaceNotesSchema.optional(),
   location: GeoJsonPointSchema.optional(),
   positionSource: z.enum(["MANUAL", "GPS"]).optional(),
 }).strict().refine(
@@ -286,6 +387,97 @@ export const RockdevBoulderCreateV2RequestSchema = z.object({
   { path: ["positionSource"], message: "location and position source must be supplied together" },
 );
 export type RockdevBoulderCreateV2Request = z.infer<typeof RockdevBoulderCreateV2RequestSchema>;
+
+export const RockdevPlaceMediaBoulderSchema = z.object({
+  id: UuidSchema,
+  parentPlaceId: UuidSchema,
+  name: PlaceNameSchema,
+  notes: PlaceNotesSchema.optional(),
+  source: z.enum(["DIRECT", "MERGIN"]),
+  createdAt: IsoDateTimeSchema,
+  photos: z.array(RockdevPhotoRecordSchema).max(1_000),
+}).strict();
+
+export const RockdevPlaceMediaResponseSchema = z.object({
+  schemaVersion: z.literal(2),
+  contract: z.literal(ROCKDEV_PLACE_MEDIA_V2_CONTRACT),
+  placeId: UuidSchema,
+  scopeKind: z.enum(["SECTOR", "BOULDER"]),
+  acceptsNewBoulderMedia: z.boolean(),
+  boulders: z.array(RockdevPlaceMediaBoulderSchema).max(2_000),
+  capabilities: z.object({
+    canAddBoulder: z.boolean(),
+    canAddPhoto: z.boolean(),
+    canDrawTopo: z.boolean(),
+    isAdmin: z.boolean(),
+  }).strict(),
+}).strict().superRefine((response, context) => {
+  if (response.scopeKind === "BOULDER" &&
+      (response.boulders.length !== 1 || response.boulders[0]?.id !== response.placeId)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["boulders"],
+      message: "a Boulder media response contains only its selected Boulder",
+    });
+  }
+});
+export type RockdevPlaceMediaResponse = z.infer<typeof RockdevPlaceMediaResponseSchema>;
+
+export const RockdevFieldProjectionStatusSchema = z.enum([
+  "PENDING",
+  "PUBLISHING",
+  "MERGIN_COMMITTED",
+  "APPLIED",
+  "BLOCKED",
+]);
+export type RockdevFieldProjectionStatus = z.infer<typeof RockdevFieldProjectionStatusSchema>;
+
+export const RockdevFieldProjectionRecordSchema = z.object({
+  projectionId: UuidSchema,
+  placeId: UuidSchema,
+  placeKind: RockdevPlaceKindSchema,
+  placeAggregateRevision: RevisionSchema,
+  projectId: z.string().trim().min(1).max(255),
+  fieldSchemaVersion: z.literal("rockdev-field-v2"),
+  sourceFeatureId: UuidSchema,
+  status: RockdevFieldProjectionStatusSchema,
+  attemptCount: z.number().int().nonnegative().safe(),
+  retryAt: IsoDateTimeSchema.optional(),
+  blockedReason: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/u).optional(),
+  merginProjectVersion: z.number().int().nonnegative().safe().optional(),
+  updatedAt: IsoDateTimeSchema,
+}).strict().superRefine((projection, context) => {
+  if ((projection.status === "BLOCKED") !== (projection.blockedReason !== undefined)) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["blockedReason"],
+      message: "only blocked field projections expose a sanitized reason",
+    });
+  }
+});
+
+export const RockdevFieldProjectionListResponseSchema = z.object({
+  schemaVersion: z.literal(1),
+  contract: z.literal(ROCKDEV_FIELD_PROJECTION_V1_CONTRACT),
+  placeId: UuidSchema,
+  projections: z.array(RockdevFieldProjectionRecordSchema).max(1_000),
+}).strict();
+export type RockdevFieldProjectionListResponse = z.infer<
+  typeof RockdevFieldProjectionListResponseSchema
+>;
+
+export const RockdevFieldProjectionRetryRequestSchema = z.object({
+  mutationId: UuidSchema,
+  projectionId: UuidSchema,
+}).strict();
+export type RockdevFieldProjectionRetryRequest = z.infer<
+  typeof RockdevFieldProjectionRetryRequestSchema
+>;
+
+export const RockdevFieldProjectionRetryResponseSchema = z.object({
+  projection: RockdevFieldProjectionRecordSchema,
+  replayed: z.boolean(),
+}).strict();
 
 export const RockdevBoulderPositionRequestSchema = z.object({
   mutationId: UuidSchema,

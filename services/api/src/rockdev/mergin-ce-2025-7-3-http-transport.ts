@@ -14,6 +14,7 @@ import {
   MERGIN_CE_REPORTED_VERSION,
   MERGIN_NATIVE_EMPTY_V0_PROVENANCE,
   MERGIN_NATIVE_GPKG_V1_PROVENANCE,
+  MerginPublicationMarkerSchema,
   MerginSourceChangeKindSchema,
   ROCKDEV_GEOPACKAGE_PATH,
   type AddressableMerginChange,
@@ -285,6 +286,7 @@ const FinalTransportValueSchema = z
     sourceGeoPackageSha256: Sha256Schema,
     sourceChangeKind: MerginSourceChangeKindSchema,
     nativeChangesetSha256: Sha256Schema.nullable(),
+    publicationMarkers: z.array(MerginPublicationMarkerSchema).max(10_000),
     changes: z.array(AddressableMerginChangeSchema).max(10_000),
   })
   .strict();
@@ -300,6 +302,7 @@ const NativeEmptyV0TransportValueSchema = z
     projectVersion: z.literal(0),
     versionManifestSha256: Sha256Schema,
     merginAuthor: NonEmptyIdentifierSchema,
+    publicationMarkers: z.array(MerginPublicationMarkerSchema).length(0),
     changes: z.array(AddressableMerginChangeSchema).length(0),
   })
   .strict();
@@ -590,6 +593,7 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
         projectVersion: 0,
         versionManifestSha256,
         merginAuthor: version.author,
+        publicationMarkers: [],
         changes: [],
       });
     }
@@ -610,6 +614,7 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
       );
     }
     const sourceChangeKind = classifySourceChange(version.changes, sourceMetadata);
+    const publicationMarkers = extractPublicationMarkers(snapshot.files, version.changes);
     if (sourceMetadata.size > this.geoPackageMaxBytes) {
       throw new MerginCeHttpTransportError(
         "response_too_large",
@@ -743,6 +748,7 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
       sourceGeoPackageSha256,
       sourceChangeKind,
       nativeChangesetSha256,
+      publicationMarkers,
       changes,
     });
   }
@@ -1349,6 +1355,38 @@ function classifySourceChange(
     );
   }
   return addedChanges.length === 1 ? "ADDED" : "UPDATED";
+}
+
+function extractPublicationMarkers(
+  snapshotFiles: z.infer<typeof MerginFileResponseSchema>[],
+  changes: z.infer<typeof VersionChangesResponseSchema>,
+): z.infer<typeof MerginPublicationMarkerSchema>[] {
+  const markerPattern = /^(offline-batches|projection-intents)\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/u;
+  if ([...changes.updated, ...changes.removed].some((file) => markerPattern.test(file.path))) {
+    throw new MerginCeHttpTransportError(
+      "publication_marker_mutated",
+      "a retained Rockdev publication marker was updated or removed",
+    );
+  }
+  return changes.added.flatMap((file) => {
+    const match = markerPattern.exec(file.path);
+    if (!match) return [];
+    const snapshotFile = snapshotFiles.find((candidate) => candidate.path === file.path);
+    if (!snapshotFile || snapshotFile.size !== file.size ||
+        snapshotFile.checksum !== file.checksum) {
+      throw new MerginCeHttpTransportError(
+        "publication_marker_integrity_failure",
+        "a Rockdev publication marker differs from the immutable version manifest",
+      );
+    }
+    return [MerginPublicationMarkerSchema.parse({
+      kind: match[1] === "offline-batches" ? "OFFLINE_BATCH" : "FIELD_PROJECTION",
+      ledgerId: match[2],
+      path: file.path,
+      size: file.size,
+      sha1: file.checksum,
+    })];
+  });
 }
 
 function versionGapError(): MerginCeHttpTransportError {

@@ -1,11 +1,17 @@
 import {
   ROCKDEV_OFFLINE_CONTRACT,
   ROCKDEV_OFFLINE_SYNC_V2_CONTRACT,
+  ROCKDEV_OFFLINE_SYNC_V3_CONTRACT,
   RockdevOfflineOperationV1Schema,
+  RockdevOfflineOperationV2Schema,
+  RockdevOfflineOperationV3Schema,
   type RockdevOfflineObjectManifestV1,
   type RockdevOfflineOperationV2,
+  type RockdevOfflineOperationV3,
   type RockdevOfflineSyncBatchV1,
   type RockdevOfflineSyncBatchV2,
+  type RockdevOfflineSyncBatchV3,
+  type RockdevPlaceMediaResponse,
   type RockdevSiteListResponse,
   type RockdevSiteMediaResponse,
 } from "@topomare/rockdev-contracts";
@@ -58,10 +64,11 @@ interface RockdevOfflineController {
   lock(): void;
   cacheSites(sites: RockdevSiteListResponse): Promise<void>;
   cacheMedia(siteId: string, media: RockdevSiteMediaResponse): Promise<void>;
+  cachePlaceMedia(placeId: string, media: RockdevPlaceMediaResponse): Promise<void>;
   cacheProtectedObject(objectId: string, bytes: Uint8Array): Promise<void>;
   protectedObject(objectId: string): Promise<Uint8Array | undefined>;
   queueOperations(
-    operations: RockdevOfflineOperationV2[],
+    operations: Array<RockdevOfflineOperationV2 | RockdevOfflineOperationV3>,
     objects?: QueuedObject[],
   ): Promise<RockdevQueuedOfflineBatch>;
   sync(): Promise<void>;
@@ -142,12 +149,14 @@ export function RockdevOfflineProvider({
     workspace: RockdevOfflineWorkspace,
     sites: RockdevSiteListResponse,
     mediaBySite: Record<string, RockdevSiteMediaResponse>,
+    mediaByPlace: Record<string, RockdevPlaceMediaResponse>,
   ) => {
     const next: RockdevOfflineSnapshot = {
       identity: session.user,
       workspace,
       sites,
       mediaBySite,
+      mediaByPlace,
       cachedAt: new Date().toISOString(),
     };
     await storeRef.current?.saveSnapshot(next);
@@ -165,7 +174,7 @@ export function RockdevOfflineProvider({
     storeRef.current = store;
     setConfigured(true);
     setUnlocked(true);
-    await saveSnapshot(workspace, latestSites.current, {});
+    await saveSnapshot(workspace, latestSites.current, {}, {});
     setStatus(storagePersistence === "PERSISTENT"
       ? "Offline workspace saved in persistent browser storage"
       : "Offline workspace saved; this browser may evict it under storage pressure");
@@ -198,19 +207,35 @@ export function RockdevOfflineProvider({
     const store = storeRef.current;
     if (!store || !navigator.onLine) return;
     const workspace = await loadOfflineWorkspace();
-    await saveSnapshot(workspace, sites, snapshot?.mediaBySite ?? {});
-  }, [saveSnapshot, snapshot?.mediaBySite]);
+    await saveSnapshot(
+      workspace,
+      sites,
+      snapshot?.mediaBySite ?? {},
+      snapshot?.mediaByPlace ?? {},
+    );
+  }, [saveSnapshot, snapshot?.mediaByPlace, snapshot?.mediaBySite]);
 
   const cacheMedia = useCallback(async (siteId: string, media: RockdevSiteMediaResponse) => {
     if (!snapshot || !storeRef.current) return;
     await saveSnapshot(snapshot.workspace, latestSites.current, {
       ...snapshot.mediaBySite,
       [siteId]: media,
+    }, snapshot.mediaByPlace);
+  }, [saveSnapshot, snapshot]);
+
+  const cachePlaceMedia = useCallback(async (
+    placeId: string,
+    media: RockdevPlaceMediaResponse,
+  ) => {
+    if (!snapshot || !storeRef.current) return;
+    await saveSnapshot(snapshot.workspace, latestSites.current, snapshot.mediaBySite, {
+      ...snapshot.mediaByPlace,
+      [placeId]: media,
     });
   }, [saveSnapshot, snapshot]);
 
   const queueOperations = useCallback(async (
-    operations: RockdevOfflineOperationV2[],
+    operations: Array<RockdevOfflineOperationV2 | RockdevOfflineOperationV3>,
     objects: QueuedObject[] = [],
   ) => {
     const store = storeRef.current;
@@ -222,13 +247,19 @@ export function RockdevOfflineProvider({
       baseProjectVersion: current.workspace.projectVersion, createdAt: new Date().toISOString(),
       objects: objects.map((object) => object.manifest),
     };
-    const batch: RockdevOfflineSyncBatchV1 | RockdevOfflineSyncBatchV2 =
-      current.workspace.schemaVersion === 4 ? {
+    const batch: RockdevOfflineSyncBatchV1 | RockdevOfflineSyncBatchV2 | RockdevOfflineSyncBatchV3 =
+      current.workspace.schemaVersion === 5 ? {
+        schemaVersion: 3,
+        contract: ROCKDEV_OFFLINE_SYNC_V3_CONTRACT,
+        ...shared,
+        submissionState: "NEVER_ATTEMPTED",
+        operations: operations.map((operation) => RockdevOfflineOperationV3Schema.parse(operation)),
+      } : current.workspace.schemaVersion === 4 ? {
         schemaVersion: 2,
         contract: ROCKDEV_OFFLINE_SYNC_V2_CONTRACT,
         ...shared,
         submissionState: "NEVER_ATTEMPTED",
-        operations,
+        operations: operations.map((operation) => RockdevOfflineOperationV2Schema.parse(operation)),
       } : {
         schemaVersion: 1,
         contract: ROCKDEV_OFFLINE_CONTRACT,
@@ -263,8 +294,8 @@ export function RockdevOfflineProvider({
           setStatus("Large media is waiting for Wi-Fi");
           continue;
         }
-        const version = batch.schemaVersion === 2 ? "v2" : "v1";
-        if (batch.schemaVersion === 2) await store.markBatchSubmissionAttempted(batch.batchId);
+        const version = `v${batch.schemaVersion}` as "v1" | "v2" | "v3";
+        if (batch.schemaVersion >= 2) await store.markBatchSubmissionAttempted(batch.batchId);
         await submitOfflineBatch(batch);
         for (const object of batch.objects) {
           const bytes = await store.getProtectedObject(object.objectId);
@@ -313,12 +344,13 @@ export function RockdevOfflineProvider({
     lock,
     cacheSites,
     cacheMedia,
+    cachePlaceMedia,
     cacheProtectedObject,
     protectedObject,
     queueOperations,
     sync,
     setMobileDataAllowed,
-  }), [cacheMedia, cacheProtectedObject, cacheSites, checkingSupport, configured, lock, online,
+  }), [cacheMedia, cachePlaceMedia, cacheProtectedObject, cacheSites, checkingSupport, configured, lock, online,
     pendingCount, persistence, protectedObject, queueOperations,
     setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed]);
 
