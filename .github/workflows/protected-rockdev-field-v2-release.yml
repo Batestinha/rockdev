@@ -149,6 +149,8 @@ jobs:
               --push \
               --tag "$image_tag" \
               --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+              --label "org.opencontainers.image.revision=$SOURCE_COMMIT" \
+              --label "de.topomare.rockdev.source-tree=$source_tree" \
               --metadata-file "$metadata_path" \
               --build-arg "ROCKDEV_NODE_IMAGE=$ROCKDEV_NODE_IMAGE" \
               --build-arg "ROCKDEV_NGINX_IMAGE=$ROCKDEV_NGINX_IMAGE" \
