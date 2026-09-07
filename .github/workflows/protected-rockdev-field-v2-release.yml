@@ -116,12 +116,12 @@ jobs:
             web
           )
           repositories=(
-            ghcr.io/batestinha/rockdev-api
-            ghcr.io/batestinha/rockdev-operator
-            ghcr.io/batestinha/rockdev-mergin-server
-            ghcr.io/batestinha/rockdev-mergin-intake
-            ghcr.io/batestinha/rockdev-mergin-offline-publisher
-            ghcr.io/batestinha/rockdev-mergin-attachment
+            ghcr.io/batestinha/rockdev-api-field-v2
+            ghcr.io/batestinha/rockdev-operator-field-v2
+            ghcr.io/batestinha/rockdev-mergin-server-field-v2
+            ghcr.io/batestinha/rockdev-mergin-intake-field-v2
+            ghcr.io/batestinha/rockdev-mergin-offline-publisher-field-v2
+            ghcr.io/batestinha/rockdev-mergin-attachment-field-v2
             ghcr.io/batestinha/rockdev-web-protected
           )
           runtime_keys=(
