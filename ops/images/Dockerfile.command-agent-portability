@@ -1,0 +1,10 @@
+ARG ROCKDEV_RETAINED_COMMAND_AGENT_IMAGE
+FROM ${ROCKDEV_RETAINED_COMMAND_AGENT_IMAGE}
+
+# Preserve the reviewed JS/native bytes while allowing the reserved runtime
+# identity to read code copied by the older image's private build account.
+USER 0:0
+RUN find /app -type d -exec chmod 0755 {} + \
+    && find /app -type f -exec chmod a+r {} + \
+    && chmod 0755 /usr/local/bin/topomare-drawpile-native
+USER 62004:62004
