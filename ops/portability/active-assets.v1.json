@@ -1,0 +1,15 @@
+{
+  "schemaVersion": "topomare.portability-assets.v1",
+  "repository": "rockdev",
+  "activeAssets": [
+    "ops/images/Dockerfile",
+    "ops/production/compose.yaml",
+    "ops/production/compose.heavy.yaml",
+    "ops/production/release.env.example",
+    "ops/production/systemd/topomare-rockdev.service",
+    "ops/production/validate-deployment.mjs",
+    "ops/portability/volume-bindings.v1.json",
+    "ops/portability/runtime-configuration.v1.json"
+  ],
+  "allowedFindings": {}
+}

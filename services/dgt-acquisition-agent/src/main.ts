@@ -4,6 +4,11 @@ import { writeFile } from "node:fs/promises";
 
 const config = await loadConfig();
 const agent = new DgtAcquisitionAgent(config);
+const runOnceValue = process.env.ROCKDEV_HEAVY_RUN_ONCE ?? "false";
+if (runOnceValue !== "true" && runOnceValue !== "false") {
+  throw new Error("ROCKDEV_HEAVY_RUN_ONCE must be exactly true or false");
+}
+const runOnce = runOnceValue === "true";
 await agent.initialize();
 const readinessPath = "/tmp/rockdev-dgt-acquisition-agent-ready";
 await writeFile(readinessPath, "ready\n", { mode: 0o600 });
@@ -19,8 +24,10 @@ while (!stopping) {
   catch (error) {
     // Never log provider bodies, URLs, credentials, cookies, grants, leases, or filesystem paths.
     console.error(JSON.stringify({ event: "dgt_agent_tick_failed", code: sanitizedFailureCode(error) }));
+    if (runOnce) throw error;
   }
   await writeFile(readinessPath, "ready\n", { mode: 0o600 });
+  if (runOnce) break;
   if (!worked && !stopping) {
     await new Promise((resolve) => setTimeout(resolve, config.pollMilliseconds));
   }

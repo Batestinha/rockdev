@@ -128,10 +128,10 @@ index 0000000000000000000000000000000000000000..05edf9bfc2a1cf63173ed04eaa0b64c5
 +    qt5-qtbase-sqlite \
 +    qt5-qtwebsockets \
 +    zstd \
-+    && addgroup -g 10001 topomare \
-+    && adduser -D -H -u 10001 -G topomare topomare
++    && addgroup -g 62004 topomare \
++    && adduser -D -H -u 62004 -G topomare topomare
 +COPY --from=builder /out/topomare-drawpile-native /usr/local/bin/
-+USER 10001:10001
++USER 62004:62004
 +ENTRYPOINT ["/usr/local/bin/topomare-drawpile-native"]
 diff --git a/pkg/topomare-command-agent/Dockerfile.native-build.dockerignore b/pkg/topomare-command-agent/Dockerfile.native-build.dockerignore
 new file mode 100644
@@ -200,11 +200,11 @@ index 0000000000000000000000000000000000000000..870e6188f9d143edd5845b9cb9faca81
 +    qt5-qtbase-sqlite \
 +    qt5-qtwebsockets \
 +    zstd \
-+    && addgroup -g 10001 topomare \
-+    && adduser -D -H -u 10001 -G topomare topomare \
-+    && install -d -m 0700 -o 10001 -g 10001 /home/drawpile
++    && addgroup -g 62004 topomare \
++    && adduser -D -H -u 62004 -G topomare topomare \
++    && install -d -m 0700 -o 62004 -g 62004 /home/drawpile
 +COPY --from=builder /out/drawpile-srv /usr/local/bin/
-+USER 10001:10001
++USER 62004:62004
 +ENTRYPOINT ["/usr/local/bin/drawpile-srv"]
 diff --git a/pkg/topomare-command-agent/Dockerfile.server-build.dockerignore b/pkg/topomare-command-agent/Dockerfile.server-build.dockerignore
 new file mode 100644
@@ -290,7 +290,7 @@ index 0000000000000000000000000000000000000000..96c95dd9a66e773f594af9da39b011f9
 +exact encrypted response before client info, lookup, identity, host, or join.
 +The separate probe exercises this same attestation and is readiness evidence,
 +not the mutation guard. Runtime storage is `/home/drawpile`, owned by the
-+packaged `10001:10001` identity. Deployment must precreate
++packaged `62004:62004` identity. Deployment must precreate
 +`/home/drawpile/sessions` as a canonical non-symlink directory owned by that
 +identity with exact mode `0700`; the server rejects symlinks, canonical escapes,
 +ownership drift, and mode drift. The image user must not be overridden.
@@ -549,13 +549,13 @@ index 0000000000000000000000000000000000000000..fa76a79413c3b369ab76da8474aaec02
 +	"${PRODUCTION_IMAGE}")"
 +
 +[[ "$(docker image inspect --format '{{.Config.User}}' \
-+	"${PRODUCTION_IMAGE_ID}")" == '10001:10001' ]] || {
-+	printf 'production native image user is not 10001:10001\n' >&2
++	"${PRODUCTION_IMAGE_ID}")" == '62004:62004' ]] || {
++	printf 'production native image user is not 62004:62004\n' >&2
 +	exit 70
 +}
 +[[ "$(docker image inspect --format '{{.Config.User}}' \
-+	"${TEST_SERVER_IMAGE_ID}")" == '10001:10001' ]] || {
-+	printf 'production Drawpile server image user is not 10001:10001\n' >&2
++	"${TEST_SERVER_IMAGE_ID}")" == '62004:62004' ]] || {
++	printf 'production Drawpile server image user is not 62004:62004\n' >&2
 +	exit 70
 +}
 +[[ "$(docker image inspect --format '{{json .Config.Entrypoint}}' \
@@ -748,12 +748,12 @@ index 0000000000000000000000000000000000000000..684f1d1ccd1dc30b6c31533d69a34958
 +
 +# Exercise the packaged UID, not a host-user override. This root-only helper
 +# models the deployment's one-shot storage preparation; the server itself
-+# remains UID/GID 10001 and cannot repair ownership at runtime.
++# remains UID/GID 62004 and cannot repair ownership at runtime.
 +docker run --rm --pull never --user 0:0 --network none --cap-drop ALL \
 +	--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
 +	--security-opt no-new-privileges:true \
 +	--volume "${state_dir}:/state:Z" --entrypoint /bin/sh "${DRAWPILE_IMAGE}" \
-+	-c 'mkdir -p /state/sessions && chown -R 10001:10001 /state && chmod 0700 /state /state/sessions && chmod 0400 /state/*.pem'
++	-c 'mkdir -p /state/sessions && chown -R 62004:62004 /state && chmod 0700 /state /state/sessions && chmod 0400 /state/*.pem'
 +
 +admin_user='topomare-native-test-admin'
 +admin_password="$(openssl rand -hex 32)"

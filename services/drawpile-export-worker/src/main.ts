@@ -8,6 +8,11 @@ import { DrawpileExportWorker } from "./worker.js";
 import { rm, writeFile } from "node:fs/promises";
 
 const READINESS_PATH = "/tmp/rockdev-drawpile-export-ready";
+const runOnceValue = process.env.ROCKDEV_HEAVY_RUN_ONCE ?? "false";
+if (runOnceValue !== "true" && runOnceValue !== "false") {
+  throw new Error("ROCKDEV_HEAVY_RUN_ONCE must be exactly true or false");
+}
+const runOnce = runOnceValue === "true";
 
 const { Pool } = pg;
 const config = await loadDrawpileExportWorkerConfig();
@@ -58,12 +63,14 @@ try {
     try {
       const handled = await worker.runOnce();
       await writeFile(READINESS_PATH, `${Date.now()}\n`, { mode: 0o600 });
+      if (runOnce) break;
       if (handled) continue;
     } catch (error) {
       process.stderr.write(`${JSON.stringify({
         event: "topomare.drawpile_export.cycle_failed",
         errorKind: error instanceof Error ? error.constructor.name : "UnexpectedError",
       })}\n`);
+      if (runOnce) throw error;
     }
     if (stopping) break;
     await new Promise<void>((resolve) => {

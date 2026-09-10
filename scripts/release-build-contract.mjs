@@ -48,7 +48,7 @@ function invariant(condition, message) {
 
 export function parseReleaseEnvironment(text) {
   const environment = new Map();
-  for (const [index, line] of text.split(/\n/u).entries()) {
+  for (const [index, line] of text.split(/\r?\n/u).entries()) {
     if (line === "" || line.startsWith("#")) continue;
     const separator = line.indexOf("=");
     invariant(separator > 0, `line ${index + 1} is not KEY=value`);

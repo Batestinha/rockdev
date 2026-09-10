@@ -61,21 +61,22 @@ MERGIN_ACCEPTANCE_BACKUP_RESTORE_REHEARSAL=1 ops/mergin-acceptance/run.sh
 ## 2. Install production secret files
 
 Set `ROCKDEV_PRODUCTION_SECRET_ROOT` to an absolute directory outside the checkout. The default
-layout is `/run/rockdev-production-secrets`. The root and its four child directories are
+layout is `/etc/topomare/rockdev/secrets`. The root and its four child directories are
 root-owned mode `0700`; every secret is a regular, non-symlink mode-`0600` file no larger than
 64 KiB. The separately validated, non-credential geospatial deployment manifest may be up to
-8 MiB. File ownership is:
+8 MiB.
 
-For a persistent host, keep the owner-private source tree at `/etc/topomare/secrets/rockdev` and
-install `systemd/run-rockdev\x2dproduction\x2dsecrets.mount` under the same filename in
-`/etc/systemd/system`. The unit exposes that tree read-only at the runtime path and is a required
-dependency of `topomare-rockdev.service`. Do not add `After=local-fs.target` to this mount unit:
-mount units already precede `local-fs.target`, and the reverse ordering creates a boot cycle that
-causes systemd to skip both the secret mount and Rockdev after a reboot.
+On a portable host, install the owner-private tree directly at
+`/etc/topomare/rockdev/secrets`; that exact path is the runtime contract and is validated before
+Compose runs. Do not introduce a second source tree or an undocumented bind-mount unit. The host
+bootstrap creates the service root, while the operator provisions the four owner-specific
+subdirectories and files below it with the modes described here.
+
+File ownership is:
 
 | Directory | File owner |
 | --- | --- |
-| `node` | `10001:10001` |
+| `node` | `62004:62004` |
 | `operator` | `0:0` |
 | `mergin-backend` | `901:999` |
 | `mergin-data` | `999:999` |
@@ -267,11 +268,14 @@ docker compose --env-file /run/rockdev/release.env \
 npm run production:validate -- release --env /run/rockdev/release.env
 ```
 
-The command above is the disabled reader-release graph. To enable acquisition after Platform has
-installed both authorities, add `--profile dgt-acquisition` to every Compose lifecycle command.
-The validator derives the same profile from `ROCKDEV_DGT_ACQUISITION_ENABLED=true` and fails live
-validation if the agent is absent or unhealthy. The checked-in systemd unit includes that profile
-on both start and stop, so service-managed lifecycle operations cannot silently omit the agent.
+The command above is the disabled reader-release graph. For standalone release validation, enable
+acquisition only after Platform has installed both authorities by adding
+`--profile dgt-acquisition` to the matching validation lifecycle commands. The validator derives
+the same profile from `ROCKDEV_DGT_ACQUISITION_ENABLED=true` and fails live validation if the agent
+is absent or unhealthy. On the portable host, the checked-in application unit deliberately starts
+only the long-running `core` profile. DGT acquisition is a bounded, one-shot job admitted through
+the Platform heavy-work queue with `ops/production/compose.heavy.yaml`; do not add it to the
+always-on application unit.
 
 `map-data-init` runs the image-contained geospatial publisher against that strict deployment
 manifest. The source-bound release builder verifies and embeds the ten hosted artifacts in the

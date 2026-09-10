@@ -20,6 +20,7 @@ test("detailed terrestrial AOI manifests retain a bounded publication envelope",
 
 test("build environments use strict single-line keys", () => {
   assert.deepEqual([...parseReleaseEnvironment("A=one\nB=two\n")], [["A", "one"], ["B", "two"]]);
+  assert.deepEqual([...parseReleaseEnvironment("A=one\r\nB=two\r\n")], [["A", "one"], ["B", "two"]]);
   assert.throws(() => parseReleaseEnvironment("A=one\nA=two\n"), /duplicate key/u);
 });
 
@@ -72,7 +73,8 @@ test("release construction derives the imagery filename from the deployment mani
 });
 
 test("geospatial Node targets retain and resolve workspace runtime packages", async () => {
-  const dockerfile = await readFile(resolve(repositoryRoot, "ops/images/Dockerfile"), "utf8");
+  const dockerfile = (await readFile(resolve(repositoryRoot, "ops/images/Dockerfile"), "utf8"))
+    .replace(/\r\n?/gu, "\n");
   for (const target of ["map-pack-worker", "terrain-detector-worker", "dgt-acquisition-agent"]) {
     const start = dockerfile.indexOf(` AS ${target}\n`);
     assert.notEqual(start, -1, `missing ${target} image target`);

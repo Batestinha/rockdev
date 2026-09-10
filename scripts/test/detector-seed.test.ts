@@ -53,9 +53,9 @@ describe("immutable detector artifact seeder", () => {
       "utf8",
     );
     expect(containerfile).toContain(
-      "COPY --chown=10001:10001 --from=detector_source_seed / /seed/",
+      "COPY --chown=62004:62004 --from=detector_source_seed / /seed/",
     );
-    expect(containerfile).toContain("USER 10001:10001");
+    expect(containerfile).toContain("USER 62004:62004");
   });
 
   it("publishes bounded artifacts idempotently and refuses a conflicting destination", async () => {

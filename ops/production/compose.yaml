@@ -10,8 +10,8 @@ x-runtime: &runtime
   tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
 
 x-node-secret: &node-secret
-  uid: "10001"
-  gid: "10001"
+  uid: "62004"
+  gid: "62004"
   mode: 0600
 
 x-operator-secret: &operator-secret
@@ -311,7 +311,7 @@ services:
     profiles: [operator]
     user: "0:0"
     entrypoint: ["/bin/sh", "-euc"]
-    command: ["chown 10001:10001 /var/lib/rockdev-map-packs && chmod 0700 /var/lib/rockdev-map-packs"]
+    command: ["chown 62004:62004 /var/lib/rockdev-map-packs && chmod 0700 /var/lib/rockdev-map-packs"]
     volumes:
       - map-pack-data:/var/lib/rockdev-map-packs
     network_mode: none
@@ -324,6 +324,7 @@ services:
   dgt-acquisition-agent:
     <<: *runtime
     profiles: [dgt-acquisition]
+    restart: "no"
     image: ${ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE:?set a digest-pinned DGT acquisition agent image}
     mem_limit: 768m
     environment:
@@ -364,7 +365,7 @@ services:
     profiles: [operator]
     user: "0:0"
     entrypoint: ["/bin/sh", "-euc"]
-    command: ["chown 10001:10001 /var/lib/rockdev-dgt-acquisition && chmod 0700 /var/lib/rockdev-dgt-acquisition"]
+    command: ["chown 62004:62004 /var/lib/rockdev-dgt-acquisition && chmod 0700 /var/lib/rockdev-dgt-acquisition"]
     volumes:
       - dgt-acquisition-data:/var/lib/rockdev-dgt-acquisition
     network_mode: none
@@ -376,6 +377,8 @@ services:
 
   terrain-detector-worker:
     <<: *runtime
+    profiles: [heavy]
+    restart: "no"
     image: ${ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE:?set a digest-pinned terrain-detector worker image}
     mem_limit: 2g
     environment:
@@ -410,7 +413,7 @@ services:
     profiles: [operator]
     user: "0:0"
     entrypoint: ["/bin/sh", "-euc"]
-    command: ["mkdir -p /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/jobs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts && chown -R 10001:10001 /var/lib/rockdev-detector && chmod 0700 /var/lib/rockdev-detector /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/jobs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts"]
+    command: ["mkdir -p /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/jobs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts && chown -R 62004:62004 /var/lib/rockdev-detector && chmod 0700 /var/lib/rockdev-detector /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/jobs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts"]
     volumes:
       - detector-data:/var/lib/rockdev-detector
     network_mode: none
@@ -427,7 +430,7 @@ services:
     <<: *runtime
     image: ${ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE:?set the reviewed detector source seed image}
     profiles: [operator]
-    user: "10001:10001"
+    user: "62004:62004"
     mem_limit: 128m
     volumes:
       - detector-data:/var/lib/rockdev-detector
@@ -438,7 +441,7 @@ services:
     <<: *runtime
     image: ${ROCKDEV_OPERATOR_IMAGE:?set a digest-pinned operator image}
     profiles: [operator]
-    user: "10001:10001"
+    user: "62004:62004"
     mem_limit: 192m
     command:
       - scripts/validate-detector-rollout.ts
@@ -472,7 +475,7 @@ services:
     profiles: [operator]
     user: "0:0"
     entrypoint: ["/bin/sh", "-euc"]
-    command: ["chown 10001:10001 /var/lib/rockdev-media && chmod 0700 /var/lib/rockdev-media"]
+    command: ["chown 62004:62004 /var/lib/rockdev-media && chmod 0700 /var/lib/rockdev-media"]
     volumes:
       - media-data:/var/lib/rockdev-media
     network_mode: none
@@ -876,7 +879,7 @@ services:
     entrypoint: ["/bin/sh", "-euc"]
     command:
       - >-
-        chown 10001:10001 /var/lib/drawpile /var/lib/rockdev-drawpile-agent
+        chown 62004:62004 /var/lib/drawpile /var/lib/rockdev-drawpile-agent
         /var/lib/rockdev-drawpile-exports && chmod 0700 /var/lib/drawpile
         /var/lib/rockdev-drawpile-agent /var/lib/rockdev-drawpile-exports
     volumes:
@@ -1048,6 +1051,8 @@ services:
 
   drawpile-export-worker:
     <<: *runtime
+    profiles: [heavy]
+    restart: "no"
     image: ${ROCKDEV_DRAWPILE_EXPORT_WORKER_IMAGE:?set a digest-pinned export verifier image}
     mem_limit: 1536m
     environment:
@@ -1278,26 +1283,42 @@ networks:
   drawpile-recording-database: { internal: true }
 
 volumes:
-  database-data: {}
-  media-data: {}
+  database-data:
+    external: true
+    name: topomare-rockdev-postgres-v1
+  media-data:
+    external: true
+    name: topomare-rockdev-protected-media-v1
   map-data:
     external: true
-    name: topomare-rockdev-map-data
+    name: topomare-rockdev-map-data-v1
   map-pack-data:
     external: true
-    name: topomare-rockdev-map-pack-data
+    name: topomare-rockdev-map-pack-data-v1
   detector-data:
     external: true
-    name: topomare-rockdev-detector-data
+    name: topomare-rockdev-detector-data-v1
   dgt-acquisition-data:
     external: true
-    name: topomare-rockdev-dgt-acquisition-data
-  mergin-database-data: {}
-  mergin-redis-data: {}
-  mergin-projects: {}
-  drawpile-data: {}
-  drawpile-agent-data: {}
-  drawpile-export-artifacts: {}
+    name: topomare-rockdev-dgt-acquisition-data-v1
+  mergin-database-data:
+    external: true
+    name: topomare-rockdev-mergin-postgres-v1
+  mergin-redis-data:
+    external: true
+    name: topomare-rockdev-mergin-redis-v1
+  mergin-projects:
+    external: true
+    name: topomare-rockdev-mergin-projects-v1
+  drawpile-data:
+    external: true
+    name: topomare-rockdev-drawpile-v1
+  drawpile-agent-data:
+    external: true
+    name: topomare-rockdev-drawpile-agent-v1
+  drawpile-export-artifacts:
+    external: true
+    name: topomare-rockdev-drawpile-exports-v1
 
 secrets:
   postgres_password:

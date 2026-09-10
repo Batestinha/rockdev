@@ -1,0 +1,18 @@
+services:
+  dgt-acquisition-agent:
+    profiles: [dgt-acquisition]
+    restart: "no"
+    environment:
+      ROCKDEV_HEAVY_RUN_ONCE: "true"
+
+  terrain-detector-worker:
+    profiles: [heavy]
+    restart: "no"
+    environment:
+      ROCKDEV_HEAVY_RUN_ONCE: "true"
+
+  drawpile-export-worker:
+    profiles: [heavy]
+    restart: "no"
+    environment:
+      ROCKDEV_HEAVY_RUN_ONCE: "true"

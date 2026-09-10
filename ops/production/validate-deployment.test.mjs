@@ -32,13 +32,21 @@ async function withDgtEnabledEnvironment(callback) {
   }
 }
 
-test("systemd lifecycle always includes the DGT acquisition profile", async () => {
+test("systemd lifecycle starts only the portable core profile behind release and storage guards", async () => {
   const unit = await readFile(systemdUnitPath, "utf8");
   const lifecycleCommands = unit.split("\n").filter((line) =>
     line.startsWith("ExecStart=") || line.startsWith("ExecStop="));
   assert.equal(lifecycleCommands.length, 2);
-  assert.equal(lifecycleCommands.every((line) =>
-    line.includes(" --profile dgt-acquisition ")), true);
+  assert.equal(lifecycleCommands.every((line) => line.includes(" --profile core ")), true);
+  assert.equal(lifecycleCommands.some((line) => line.includes("dgt-acquisition")), false);
+  assert.match(unit, /ConditionPathExists=\/etc\/topomare\/enabled-release-set\.json/u);
+  assert.match(unit, /ConditionPathIsMountPoint=\/srv\/topomare-data/u);
+  assert.match(unit, /BindsTo=srv-topomare\\x2ddata\.mount/u);
+  assert.match(unit, /Requires=docker\.service topomare-storage-guard\.service/u);
+  assert.doesNotMatch(unit, /topomare-storage\.target/u);
+  assert.match(unit, /verify-volumes --service rockdev/u);
+  assert.match(unit, /\/etc\/topomare\/rockdev\/compose\.security\.yaml/u);
+  assert.match(unit, /\[Install\]\nWantedBy=multi-user\.target/u);
 });
 
 test("protected geospatial evidence has a bounded non-credential size exception", () => {
@@ -357,7 +365,7 @@ test("Compose rejects a public private service and export network drift", () => 
   const broadExport = structuredClone(model);
   broadExport.services["drawpile-export-worker"].networks.egress = {};
   assert.throws(() => validateRenderedCompose(broadExport, environment, { allowExample: true }),
-    /drawpile_export_networks_invalid/u);
+    /drawpile_export_boundary_invalid/u);
 });
 
 test("every loopback-published service has a host-reachable network", () => {
@@ -465,7 +473,7 @@ test("enabled DGT acquisition retains its isolated two-secret boundary", async (
       () => validateRenderedCompose(disabledProfileModel, enabledEnvironment, {
         allowExample: true,
       }),
-      /compose_service_missing:dgt-acquisition-agent/u,
+      /dgt_acquisition_agent_boundary_invalid/u,
     );
 
     const model = renderCompose(path, "rockdev", { dgtEnabled: true });
@@ -559,15 +567,15 @@ test("single-host Compose uses scoped host files instead of Swarm-only external 
   assert.equal(model.secrets.api_database_url.external, undefined);
   assert.equal(
     model.secrets.api_database_url.file,
-    "/run/rockdev-production-secrets/node/rockdev-api-database-url",
+    "/etc/topomare/rockdev/secrets/node/rockdev-api-database-url",
   );
   assert.equal(
     model.secrets.api_database_url_operator.file,
-    "/run/rockdev-production-secrets/operator/rockdev-api-database-url",
+    "/etc/topomare/rockdev/secrets/operator/rockdev-api-database-url",
   );
   assert.equal(
     model.secrets.mergin_owner_account_credential.file,
-    "/run/rockdev-production-secrets/operator/mergin-owner-account-credential",
+    "/etc/topomare/rockdev/secrets/operator/mergin-owner-account-credential",
   );
   assert.equal(
     model.services["provision-mergin"].secrets.some((secret) =>
@@ -640,7 +648,7 @@ test("detector source seeding is image-only and rollout declarations use read-on
   const model = renderCompose(environmentPath.pathname);
   const seed = model.services["detector-source-seed"];
   assert.equal(seed.network_mode, "none");
-  assert.equal(seed.user, "10001:10001");
+  assert.equal(seed.user, "62004:62004");
   assert.equal(seed.volumes[0].type, "volume");
   assert.equal(seed.volumes[0].source, "detector-data");
 

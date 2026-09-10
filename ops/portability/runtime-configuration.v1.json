@@ -1,0 +1,10 @@
+{
+  "schemaVersion": "topomare.runtime-configuration.v1",
+  "service": "rockdev",
+  "runtimeEnvironment": "/etc/topomare/rockdev/runtime.env",
+  "secretRoot": "/etc/topomare/rockdev/secrets",
+  "composeFiles": ["ops/production/compose.yaml"],
+  "composeProfiles": ["core"],
+  "dataPolicy": "clean-start",
+  "volumeBindingsFile": "ops/portability/volume-bindings.v1.json"
+}

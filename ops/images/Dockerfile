@@ -94,7 +94,7 @@ ENV NODE_ENV=production
 COPY --from=production-files /src/node_modules node_modules
 COPY --from=production-files /src/packages packages
 COPY --from=production-files /src/services services
-USER 10001:10001
+USER 62004:62004
 
 FROM node-runtime AS api
 CMD ["node", "services/api/dist/main.js"]
@@ -115,7 +115,7 @@ COPY --from=production-files /src/node_modules node_modules
 COPY --from=production-files /src/packages packages
 COPY --from=production-files /src/services/map-pack-worker services/map-pack-worker
 RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
-USER 10001:10001
+USER 62004:62004
 ENTRYPOINT ["node", "services/map-pack-worker/dist/main.js"]
 
 FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS terrain-detector-worker
@@ -129,7 +129,7 @@ COPY --from=build --chmod=0555 /src/scripts/generate-terrain-candidates.py /work
 COPY --from=build --chmod=0555 /src/scripts/generate-cliff-toe-candidates.py /workspace/scripts/generate-cliff-toe-candidates.py
 COPY --from=build --chmod=0555 /src/scripts/extract-manual-boulder-features.py /workspace/scripts/extract-manual-boulder-features.py
 RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
-USER 10001:10001
+USER 62004:62004
 ENTRYPOINT ["node", "services/terrain-detector-worker/dist/main.js"]
 
 FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS dgt-acquisition-agent
@@ -139,7 +139,7 @@ COPY --from=production-files /src/node_modules node_modules
 COPY --from=production-files /src/packages packages
 COPY --from=production-files /src/services/dgt-acquisition-agent services/dgt-acquisition-agent
 RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
-USER 10001:10001
+USER 62004:62004
 ENTRYPOINT ["node", "services/dgt-acquisition-agent/dist/main.js"]
 
 FROM node-runtime AS mergin-intake-worker
@@ -160,12 +160,12 @@ ENV NODE_ENV=production
 COPY --from=production-files /src/node_modules node_modules
 COPY --from=production-files /src/packages packages
 COPY --from=production-files /src/services services
-USER 10001:10001
+USER 62004:62004
 
 FROM drawpile-node-runtime AS drawpile-command-agent
 USER root
 COPY --from=drawpile-native-build /out/topomare-drawpile-native /usr/local/bin/topomare-drawpile-native
-USER 10001:10001
+USER 62004:62004
 ENTRYPOINT ["node", "services/drawpile-command-agent/dist/main.js"]
 
 FROM drawpile-node-runtime AS drawpile-export-worker
@@ -182,7 +182,7 @@ RUN node /tmp/create-drawpile-runtime-integrity.mjs \
       --drawpile-cmd /usr/local/bin/drawpile-cmd \
       --protocol /app/services/drawpile-export-worker/export-protocol-v1.json \
     && rm /tmp/create-drawpile-runtime-integrity.mjs
-USER 10001:10001
+USER 62004:62004
 ENTRYPOINT ["node", "services/drawpile-export-worker/dist/main.js"]
 
 FROM scratch AS drawpile-export-integrity

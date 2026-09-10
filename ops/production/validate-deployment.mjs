@@ -3,7 +3,7 @@
 import { constants } from "node:fs";
 import { createPrivateKey, createPublicKey, X509Certificate } from "node:crypto";
 import { lstat, open, realpath, readFile } from "node:fs/promises";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { isAbsolute, join, posix, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES } from
@@ -19,14 +19,15 @@ export function protectedFileMaximumBytes(name) {
 }
 const productionDirectory = fileURLToPath(new URL(".", import.meta.url));
 const composePath = resolve(productionDirectory, "compose.yaml");
+const heavyComposePath = resolve(productionDirectory, "compose.heavy.yaml");
 const steadyServices = [
   "database", "api", "web", "map-acquisition", "map-pack-worker",
-  "terrain-detector-worker", "media-gateway", "media-retention-worker",
+  "media-gateway", "media-retention-worker",
   "mergin-database", "mergin-redis", "mergin-server", "mergin-web", "mergin-celery-worker",
   "mergin-celery-beat", "mergin-intake-worker", "mergin-attachment-worker",
   "mergin-offline-publisher",
   "drawpile-web", "drawpile-server", "drawpile-command-agent", "drawpile-outbox-worker",
-  "drawpile-export-worker", "recording-provider",
+  "recording-provider",
 ];
 const dgtAcquisitionService = "dgt-acquisition-agent";
 const dgtAcquisitionProfile = "dgt-acquisition";
@@ -70,7 +71,7 @@ const imageKeys = [
   "ROCKDEV_OPERATOR_IMAGE",
 ];
 const secretCategories = new Map([
-  ["node", { uid: 10001, gid: 10001 }],
+  ["node", { uid: 62004, gid: 62004 }],
   ["operator", { uid: 0, gid: 0 }],
   ["mergin-backend", { uid: 901, gid: 999 }],
   ["mergin-data", { uid: 999, gid: 999 }],
@@ -115,7 +116,7 @@ function invariant(condition, code) {
 
 export function parseEnvironment(text) {
   const environment = new Map();
-  for (const [index, line] of text.split(/\n/u).entries()) {
+  for (const [index, line] of text.split(/\r?\n/u).entries()) {
     if (line === "" || line.startsWith("#")) continue;
     const separator = line.indexOf("=");
     invariant(separator > 0, `environment_line_invalid:${index + 1}`);
@@ -140,14 +141,13 @@ function dgtAcquisitionEnabled(environment) {
 }
 
 function activeSteadyServices(environment) {
-  return dgtAcquisitionEnabled(environment)
-    ? [...steadyServices, dgtAcquisitionService]
-    : steadyServices;
+  return steadyServices;
 }
 
 function composeProfileArguments(dgtEnabled) {
   return [
     "--profile", "operator",
+    "--profile", "heavy",
     ...(dgtEnabled ? ["--profile", dgtAcquisitionProfile] : []),
   ];
 }
@@ -172,9 +172,7 @@ function validateHttps(value, key, issuer = false) {
 export function validateReleaseEnvironment(environment, { allowExample = false } = {}) {
   for (const key of imageKeys) validateImageReference(requireEnvironment(environment, key), key, allowExample);
   const secretRoot = requireEnvironment(environment, "ROCKDEV_PRODUCTION_SECRET_ROOT");
-  invariant(isAbsolute(secretRoot) && resolve(secretRoot) === secretRoot && secretRoot !== "/" &&
-    relative(resolve(productionDirectory, "../.."), secretRoot).startsWith(".."),
-  "secret_root_invalid");
+  invariant(secretRoot === "/etc/topomare/rockdev/secrets", "secret_root_invalid");
   const ports = new Map([
     ["ROCKDEV_WEB_LOOPBACK_PORT", "3330"],
     ["ROCKDEV_MEDIA_LOOPBACK_PORT", "3331"],
@@ -339,9 +337,14 @@ export function validateRenderedCompose(
         `published_service_has_only_internal_networks:${serviceName}`);
     } else invariant(ports.length === 0, `private_service_published:${serviceName}`);
   }
-  invariant(JSON.stringify(serviceNetworks(model.services["drawpile-export-worker"]).sort()) ===
+  const drawpileExportWorker = model.services["drawpile-export-worker"];
+  invariant(JSON.stringify(serviceNetworks(drawpileExportWorker).sort()) ===
     JSON.stringify(["drawpile-command-control", "drawpile-export-database",
-      "drawpile-export-publication"]), "drawpile_export_networks_invalid");
+      "drawpile-export-publication"]) &&
+    JSON.stringify(drawpileExportWorker.profiles) === JSON.stringify(["heavy"]) &&
+    drawpileExportWorker.restart === "no" &&
+    drawpileExportWorker.environment?.ROCKDEV_HEAVY_RUN_ONCE === "true",
+  "drawpile_export_boundary_invalid");
   const outboxNetworks = serviceNetworks(model.services["drawpile-outbox-worker"]);
   invariant(!outboxNetworks.includes("drawpile-browser") &&
     !outboxNetworks.includes("drawpile-native-control"), "drawpile_outbox_server_reachability");
@@ -490,6 +493,9 @@ export function validateRenderedCompose(
     )) &&
     detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_IMPORT_TOKEN_FILE ===
       "/run/secrets/detector-import-token" &&
+    detectorWorker.environment?.ROCKDEV_HEAVY_RUN_ONCE === "true" &&
+    JSON.stringify(detectorWorker.profiles) === JSON.stringify(["heavy"]) &&
+    detectorWorker.restart === "no" &&
     detectorWorker.healthcheck?.start_period === "10m0s" &&
     (detectorWorker.volumes ?? []).some((mount) => mount.source === "detector-data" &&
       mount.target === "/var/lib/rockdev-detector" && mount.read_only !== true) &&
@@ -511,7 +517,7 @@ export function validateRenderedCompose(
     detectorSourceSeed.image ===
       requireEnvironment(environment, "ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE") &&
     detectorSourceSeed.network_mode === "none" &&
-    detectorSourceSeed.user === "10001:10001" &&
+    detectorSourceSeed.user === "62004:62004" &&
     detectorSourceSeed.restart === "no" &&
     (detectorSourceSeed.volumes ?? []).some((mount) =>
       mount.source === "detector-data" && mount.target === "/var/lib/rockdev-detector" &&
@@ -525,7 +531,7 @@ export function validateRenderedCompose(
   );
   invariant(
     detectorReadiness.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
-    detectorReadiness.user === "10001:10001" &&
+    detectorReadiness.user === "62004:62004" &&
     JSON.stringify(serviceNetworks(detectorReadiness)) === JSON.stringify(["backend"]) &&
     detectorReadinessCommand.includes(
       requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE")) &&
@@ -564,6 +570,8 @@ export function validateRenderedCompose(
         requireEnvironment(environment, "ROCKDEV_DGT_AGENT_IMAGE_DIGEST") &&
       dgtAgent.environment?.ROCKDEV_DGT_AGENT_WORKER_INSTANCE_ID ===
         requireEnvironment(environment, "ROCKDEV_DGT_AGENT_WORKER_INSTANCE_ID") &&
+      dgtAgent.environment?.ROCKDEV_HEAVY_RUN_ONCE === "true" &&
+      dgtAgent.restart === "no" &&
       !Object.keys(dgtAgent.environment ?? {}).some((key) => key.includes("DATABASE")) &&
       (dgtAgent.secrets ?? []).length === 2 &&
       (dgtAgent.secrets ?? []).some((secret) =>
@@ -652,10 +660,18 @@ export function validateRenderedCompose(
   }
   invariant(Object.keys(model.volumes ?? {}).length === 12, "volume_count_invalid");
   for (const [volume, expectedName] of [
-    ["map-data", "topomare-rockdev-map-data"],
-    ["map-pack-data", "topomare-rockdev-map-pack-data"],
-    ["detector-data", "topomare-rockdev-detector-data"],
-    ["dgt-acquisition-data", "topomare-rockdev-dgt-acquisition-data"],
+    ["database-data", "topomare-rockdev-postgres-v1"],
+    ["media-data", "topomare-rockdev-protected-media-v1"],
+    ["map-data", "topomare-rockdev-map-data-v1"],
+    ["map-pack-data", "topomare-rockdev-map-pack-data-v1"],
+    ["detector-data", "topomare-rockdev-detector-data-v1"],
+    ["dgt-acquisition-data", "topomare-rockdev-dgt-acquisition-data-v1"],
+    ["mergin-database-data", "topomare-rockdev-mergin-postgres-v1"],
+    ["mergin-redis-data", "topomare-rockdev-mergin-redis-v1"],
+    ["mergin-projects", "topomare-rockdev-mergin-projects-v1"],
+    ["drawpile-data", "topomare-rockdev-drawpile-v1"],
+    ["drawpile-agent-data", "topomare-rockdev-drawpile-agent-v1"],
+    ["drawpile-export-artifacts", "topomare-rockdev-drawpile-exports-v1"],
   ]) {
     invariant(model.volumes?.[volume]?.external === true &&
       model.volumes?.[volume]?.name === expectedName,
@@ -667,8 +683,8 @@ export function validateRenderedCompose(
   for (const [name, secret] of Object.entries(model.secrets ?? {})) {
     invariant(secret.external !== true, `secret_external_forbidden:${name}`);
     invariant(typeof secret.name === "string" && secret.name.length > 0, `secret_name_invalid:${name}`);
-    invariant(typeof secret.file === "string" && isAbsolute(secret.file), `secret_file_invalid:${name}`);
-    const secretRelativePath = relative(secretRoot, secret.file);
+    invariant(typeof secret.file === "string" && posix.isAbsolute(secret.file), `secret_file_invalid:${name}`);
+    const secretRelativePath = posix.relative(secretRoot, secret.file);
     const segments = secretRelativePath.split("/");
     invariant(segments.length === 2 && !secretRelativePath.startsWith("..") &&
       secretCategories.has(segments[0]), `secret_file_scope_invalid:${name}`);
@@ -687,7 +703,7 @@ export function validateRenderedCompose(
     for (const secretMount of service.secrets ?? []) {
       const definition = model.secrets?.[secretMount.source];
       invariant(definition !== undefined, `service_secret_missing:${serviceName}`);
-      const category = relative(secretRoot, definition.file).split("/", 1)[0];
+      const category = posix.relative(secretRoot, definition.file).split("/", 1)[0];
       const ownership = secretCategories.get(category);
       invariant(ownership !== undefined && String(secretMount.uid ?? "0") === String(ownership.uid) &&
         String(secretMount.gid ?? "0") === String(ownership.gid) &&
@@ -710,7 +726,8 @@ export function renderCompose(
 ) {
   return JSON.parse(command("docker", ["compose", "--project-name", projectName,
     "--env-file", environmentPath,
-    "--file", composePath, ...composeProfileArguments(dgtEnabled),
+    "--file", composePath, "--file", heavyComposePath,
+    ...composeProfileArguments(dgtEnabled),
     "config", "--format", "json"]));
 }
 
@@ -949,7 +966,7 @@ export async function validateHostSecretFiles(model, environment) {
 
   const secretFiles = new Map();
   for (const [name, secret] of Object.entries(model.secrets ?? {})) {
-    const relativePath = relative(secretRoot, secret.file);
+    const relativePath = posix.relative(secretRoot, secret.file);
     const category = relativePath.split("/", 1)[0];
     const ownership = secretCategories.get(category);
     invariant(ownership !== undefined, `secret_file_scope_invalid:${name}`);
