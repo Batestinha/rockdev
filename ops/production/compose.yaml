@@ -1,6 +1,7 @@
 name: rockdev
 
 x-runtime: &runtime
+  user: "62004:62004"
   pull_policy: always
   restart: on-failure
   init: true
@@ -54,7 +55,7 @@ x-mergin-backend: &mergin-backend
   user: "901:999"
   environment: *mergin-environment
   volumes:
-    - mergin-projects:/data
+    - { type: volume, source: mergin-projects, target: /data, volume: { nocopy: true } }
   secrets:
     - source: mergin_server_database_password
       target: mergin-database-password
@@ -101,7 +102,7 @@ services:
         source: postgres_password
         target: postgres-password
     volumes:
-      - database-data:/var/lib/postgresql/data
+      - { type: volume, source: database-data, target: /var/lib/postgresql/data, volume: { nocopy: true } }
     networks: [backend, drawpile-export-database, drawpile-recording-database]
     healthcheck:
       test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U rockdev_owner -d rockdev"]
@@ -184,7 +185,7 @@ services:
         source: detector_import_token
         target: detector-import-token
     volumes:
-      - map-data:/map-data:ro
+      - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
     networks: [backend, egress, mergin-http, drawpile-auth, drawpile-export-publication]
     depends_on:
       database: { condition: service_healthy }
@@ -194,6 +195,7 @@ services:
 
   web:
     <<: *runtime
+    user: "101:101"
     image: ${ROCKDEV_WEB_IMAGE:?set a digest-pinned Rockdev web image}
     mem_limit: 128m
     tmpfs:
@@ -203,8 +205,8 @@ services:
     ports:
       - "127.0.0.1:${ROCKDEV_WEB_LOOPBACK_PORT:?set Rockdev web loopback port}:8080"
     volumes:
-      - map-data:/usr/share/nginx/html/maps:ro
-      - map-pack-data:/var/lib/rockdev-map-packs:ro
+      - { type: volume, source: map-data, target: /usr/share/nginx/html/maps, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: map-pack-data, target: /var/lib/rockdev-map-packs, read_only: true, volume: { nocopy: true } }
     networks: [backend, ingress, map-acquisition]
     depends_on:
       api: { condition: service_healthy }
@@ -212,6 +214,7 @@ services:
 
   map-acquisition:
     <<: *runtime
+    user: "101:101"
     image: ${ROCKDEV_MAP_ACQUISITION_IMAGE:?set a digest-pinned map acquisition image}
     mem_limit: 128m
     tmpfs:
@@ -231,6 +234,7 @@ services:
 
   map-acquisition-bootstrap:
     <<: *runtime
+    user: "101:101"
     image: ${ROCKDEV_MAP_ACQUISITION_IMAGE:?set a digest-pinned map acquisition image}
     profiles: [operator]
     restart: "no"
@@ -270,7 +274,7 @@ services:
         source: geospatial_deployment_manifest
         target: geospatial-deployment-manifest
     volumes:
-      - map-data:/maps
+      - { type: volume, source: map-data, target: /maps, volume: { nocopy: true } }
     networks: [egress]
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
@@ -297,8 +301,8 @@ services:
         source: map_pack_worker_database_url
         target: database-url
     volumes:
-      - map-data:/map-data:ro
-      - map-pack-data:/var/lib/rockdev-map-packs
+      - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: map-pack-data, target: /var/lib/rockdev-map-packs, volume: { nocopy: true } }
     networks: [backend]
     depends_on:
       database: { condition: service_healthy }
@@ -313,7 +317,7 @@ services:
     entrypoint: ["/bin/sh", "-euc"]
     command: ["chown 62004:62004 /var/lib/rockdev-map-packs && chmod 0700 /var/lib/rockdev-map-packs"]
     volumes:
-      - map-pack-data:/var/lib/rockdev-map-packs
+      - { type: volume, source: map-pack-data, target: /var/lib/rockdev-map-packs, volume: { nocopy: true } }
     network_mode: none
     read_only: true
     cap_drop: [ALL]
@@ -349,7 +353,7 @@ services:
         source: dgt_agent_machine_delegation
         target: machine-delegation
     volumes:
-      - dgt-acquisition-data:/var/lib/rockdev-dgt-acquisition
+      - { type: volume, source: dgt-acquisition-data, target: /var/lib/rockdev-dgt-acquisition, volume: { nocopy: true } }
     networks: [backend, egress]
     depends_on:
       api: { condition: service_healthy }
@@ -367,7 +371,7 @@ services:
     entrypoint: ["/bin/sh", "-euc"]
     command: ["chown 62004:62004 /var/lib/rockdev-dgt-acquisition && chmod 0700 /var/lib/rockdev-dgt-acquisition"]
     volumes:
-      - dgt-acquisition-data:/var/lib/rockdev-dgt-acquisition
+      - { type: volume, source: dgt-acquisition-data, target: /var/lib/rockdev-dgt-acquisition, volume: { nocopy: true } }
     network_mode: none
     read_only: true
     cap_drop: [ALL]
@@ -399,7 +403,7 @@ services:
         source: detector_import_token
         target: detector-import-token
     volumes:
-      - detector-data:/var/lib/rockdev-detector
+      - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, volume: { nocopy: true } }
     networks: [backend]
     depends_on:
       api: { condition: service_healthy }
@@ -415,7 +419,7 @@ services:
     entrypoint: ["/bin/sh", "-euc"]
     command: ["mkdir -p /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/jobs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts && chown -R 62004:62004 /var/lib/rockdev-detector && chmod 0700 /var/lib/rockdev-detector /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/jobs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts"]
     volumes:
-      - detector-data:/var/lib/rockdev-detector
+      - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, volume: { nocopy: true } }
     network_mode: none
     read_only: true
     cap_drop: [ALL]
@@ -433,7 +437,7 @@ services:
     user: "62004:62004"
     mem_limit: 128m
     volumes:
-      - detector-data:/var/lib/rockdev-detector
+      - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, volume: { nocopy: true } }
     network_mode: none
     restart: "no"
 
@@ -477,7 +481,7 @@ services:
     entrypoint: ["/bin/sh", "-euc"]
     command: ["chown 62004:62004 /var/lib/rockdev-media && chmod 0700 /var/lib/rockdev-media"]
     volumes:
-      - media-data:/var/lib/rockdev-media
+      - { type: volume, source: media-data, target: /var/lib/rockdev-media, volume: { nocopy: true } }
     network_mode: none
     read_only: true
     cap_drop: [ALL]
@@ -535,7 +539,7 @@ services:
         source: media_capability_hmac
         target: capability-hmac
     volumes:
-      - media-data:/var/lib/rockdev-media
+      - { type: volume, source: media-data, target: /var/lib/rockdev-media, volume: { nocopy: true } }
     networks: [backend, ingress]
     ports:
       - "127.0.0.1:${ROCKDEV_MEDIA_LOOPBACK_PORT:?set Rockdev media loopback port}:59090"
@@ -582,7 +586,7 @@ services:
         uid: "999"
         gid: "999"
         mode: 0600
-    volumes: [mergin-database-data:/var/lib/postgresql/data]
+    volumes: [{ type: volume, source: mergin-database-data, target: /var/lib/postgresql/data, volume: { nocopy: true } }]
     networks: [mergin-backend]
     healthcheck:
       test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U mergin -d mergin"]
@@ -607,7 +611,7 @@ services:
         uid: "999"
         gid: "999"
         mode: 0600
-    volumes: [mergin-redis-data:/data]
+    volumes: [{ type: volume, source: mergin-redis-data, target: /data, volume: { nocopy: true } }]
     networks: [mergin-backend]
     healthcheck:
       test: [CMD-SHELL, "REDISCLI_AUTH=$$(cat /run/secrets/mergin-redis-password) redis-cli ping | grep -qx PONG"]
@@ -839,6 +843,7 @@ services:
 
   drawpile-web:
     <<: *runtime
+    user: "101:101"
     image: ${ROCKDEV_DRAWPILE_WEB_IMAGE:?set a digest-pinned reviewed Drawpile browser image}
     mem_limit: 128m
     tmpfs:
@@ -865,7 +870,7 @@ services:
         source: drawpile_server_tls_key
         target: server-key
     volumes:
-      - drawpile-data:/var/lib/drawpile
+      - { type: volume, source: drawpile-data, target: /var/lib/drawpile, volume: { nocopy: true } }
     networks:
       drawpile-browser: {}
       drawpile-native-control:
@@ -883,9 +888,9 @@ services:
         /var/lib/rockdev-drawpile-exports && chmod 0700 /var/lib/drawpile
         /var/lib/rockdev-drawpile-agent /var/lib/rockdev-drawpile-exports
     volumes:
-      - drawpile-data:/var/lib/drawpile
-      - drawpile-agent-data:/var/lib/rockdev-drawpile-agent
-      - drawpile-export-artifacts:/var/lib/rockdev-drawpile-exports
+      - { type: volume, source: drawpile-data, target: /var/lib/drawpile, volume: { nocopy: true } }
+      - { type: volume, source: drawpile-agent-data, target: /var/lib/rockdev-drawpile-agent, volume: { nocopy: true } }
+      - { type: volume, source: drawpile-export-artifacts, target: /var/lib/rockdev-drawpile-exports, volume: { nocopy: true } }
     network_mode: none
     read_only: true
     cap_drop: [ALL]
@@ -910,7 +915,7 @@ services:
         source: drawpile_agent_account_password
         target: account-password
     volumes:
-      - drawpile-data:/var/lib/drawpile
+      - { type: volume, source: drawpile-data, target: /var/lib/drawpile, volume: { nocopy: true } }
     network_mode: none
     restart: "no"
 
@@ -958,7 +963,7 @@ services:
         source: recording_provider_tls_certificate
         target: recording-provider-certificate
     volumes:
-      - drawpile-agent-data:/var/lib/rockdev-drawpile-agent
+      - { type: volume, source: drawpile-agent-data, target: /var/lib/rockdev-drawpile-agent, volume: { nocopy: true } }
     networks: [drawpile-native-control, drawpile-command-control, drawpile-recording-control, egress]
     depends_on:
       drawpile-server: { condition: service_started }
@@ -1088,8 +1093,8 @@ services:
         source: drawpile_agent_tls_certificate
         target: command-agent-certificate
     volumes:
-      - drawpile-data:/var/lib/drawpile:ro
-      - drawpile-export-artifacts:/var/lib/rockdev-drawpile-exports
+      - { type: volume, source: drawpile-data, target: /var/lib/drawpile, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: drawpile-export-artifacts, target: /var/lib/rockdev-drawpile-exports, volume: { nocopy: true } }
     networks: [drawpile-export-database, drawpile-command-control, drawpile-export-publication]
     depends_on:
       database: { condition: service_healthy }
