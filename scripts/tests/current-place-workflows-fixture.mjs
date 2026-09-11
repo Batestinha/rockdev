@@ -331,14 +331,14 @@ export async function verifyCurrentWorkflows(client, fixture, checks, connect) {
   const nativePayload={schemaVersion:1,provenanceKind:"MERGIN_NATIVE_GPKG_V1",providerNamespace:"workflow-test",
     upstreamProjectId:fixture.upstream,projectPath:"topomare/rockdev-field-v2",projectVersion:1,versionManifestSha256:fake,
     fieldSchemaVersion:"rockdev-field-v2",sourceGeoPackagePath:"rockdev.gpkg",sourceGeoPackageSize:100,
-    sourceGeoPackageSha1:"a".repeat(40),sourceGeoPackageSha256:fake,sourceChangeKind:"ADDED",nativeChangesetSha256:null,
+    sourceGeoPackageSha1:"a".repeat(40),sourceGeoPackageSha256:fake,sourceChangeKind:"UPDATED",nativeChangesetSha256:fake,
     merginAuthor:fixture.username,changes:[change],publicationMarkers:[nativeMarker]};
   const insertIntake=async(markers)=>{
     const payload={...nativePayload,publicationMarkers:markers};
     return (await client.query(`INSERT INTO rockdev.intake_batches(id,project_id,project_version,field_schema_version,changeset_sha256,
       version_manifest_sha256,source_geopackage_path,source_geopackage_size,source_geopackage_sha1,source_geopackage_sha256,
-      source_change_kind,mergin_author,actor_user_id,payload,outcome,provenance_kind,change_count,applied_count,quarantined_count)
-      VALUES ($1,$2,1,'rockdev-field-v2',$3,$4,'rockdev.gpkg',100,$5,$4,'ADDED',$6,$7,$8,'APPLIED','MERGIN_NATIVE_GPKG_V1',1,1,0)
+      source_change_kind,native_changeset_sha256,mergin_author,actor_user_id,payload,outcome,provenance_kind,change_count,applied_count,quarantined_count)
+      VALUES ($1,$2,1,'rockdev-field-v2',$3,$4,'rockdev.gpkg',100,$5,$4,'UPDATED',$4,$6,$7,$8,'APPLIED','MERGIN_NATIVE_GPKG_V1',1,1,0)
       RETURNING id`,[randomUUID(),fixture.project,hash(payload),fake,"a".repeat(40),fixture.username,actor,payload])).rows[0].id;
   };
   const receiptSql=`INSERT INTO rockdev.place_mergin_command_receipts(id,command_id,event_id,stage,source_project_version,

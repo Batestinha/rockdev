@@ -414,7 +414,8 @@ BEGIN
     IF current_user NOT IN ('rockdev_mergin_worker', 'rockdev_owner') THEN
       RAISE EXCEPTION 'only the Mergin worker may advance command execution';
     END IF;
-    IF (NEW.status IN ('publishing','committed','failed') AND NEW.actor_service IS DISTINCT FROM 'mergin-command-publisher')
+    IF (NEW.status IN ('publishing','failed') AND NEW.actor_service IS DISTINCT FROM 'mergin-command-publisher')
+      OR (NEW.status = 'committed' AND NEW.actor_service NOT IN ('mergin-command-publisher','mergin-intake'))
       OR (NEW.status = 'applied' AND NEW.actor_service IS DISTINCT FROM 'mergin-intake') THEN
       RAISE EXCEPTION 'command execution has the wrong authenticated service actor';
     END IF;
@@ -487,7 +488,8 @@ BEGIN
   END IF;
   expected_result := rockdev.place_mergin_command_expected_result(command);
   marker_bytes := convert_to(rockdev.canonical_json(rockdev.place_mergin_command_marker(command)),'UTF8');
-  IF NEW.marker_sha256 IS DISTINCT FROM encode(digest(marker_bytes,'sha256'),'hex')
+  IF NEW.source_project_version IS DISTINCT FROM command.expected_source_project_version+1
+    OR NEW.marker_sha256 IS DISTINCT FROM encode(digest(marker_bytes,'sha256'),'hex')
     OR (event.status IN ('committed','applied') AND NEW.observed_state IS DISTINCT FROM expected_result) THEN
     RAISE EXCEPTION 'command receipt must retain the exact requested result and immutable marker';
   END IF;
@@ -508,6 +510,12 @@ BEGIN
         'sha256',encode(digest(marker_bytes,'sha256'),'hex')))) IS NOT TRUE THEN
       RAISE EXCEPTION 'command marker is absent from the retained native version';
     END IF;
+    IF (intake.provenance_kind='MERGIN_NATIVE_GPKG_V1' AND intake.field_schema_version='rockdev-field-v2'
+      AND intake.source_change_kind='UPDATED' AND intake.change_count=1
+      AND jsonb_typeof(intake.payload->'changes')='array' AND jsonb_array_length(intake.payload->'changes')=1
+      AND intake.payload->'changes'->0 @> jsonb_build_object('operation','UPSERT','entityKind','DEVELOPMENT_PLACE','featureId',command.source_feature_id)) IS NOT TRUE THEN
+      RAISE EXCEPTION 'command reconciliation requires its one actual native place update';
+    END IF;
     IF event.status = 'applied' THEN
       accepted_payload := jsonb_build_object('sourceProjectId',command.source_project_id,
         'sourceProjectVersion',NEW.source_project_version,'change',jsonb_build_object(
@@ -519,11 +527,18 @@ BEGIN
       IF NOT EXISTS (SELECT 1 FROM rockdev.accepted_events
         WHERE intake_batch_id = intake.id AND entity_id = coalesce(command.container_place_id, command.boulder_id)
           AND entity_type = CASE WHEN command.boulder_id IS NULL THEN 'development_place' ELSE 'boulder' END
-          AND actor_user_id = command.actor_user_id AND payload @> accepted_payload
+          AND actor_user_id = command.actor_user_id AND payload->'change'=intake.payload->'changes'->0
+          AND jsonb_set(payload,'{change,payload,location}',CASE WHEN payload#>'{change,payload,location}'='null'::jsonb THEN 'null'::jsonb ELSE
+            ST_AsGeoJSON(rockdev.place_command_geometry(payload#>'{change,payload,location}','Point'),9,0)::jsonb END) @> accepted_payload
           AND payload_sha256 = rockdev.canonical_json_sha256(payload))
         OR rockdev.place_mergin_command_basis(command.container_place_id,command.boulder_id) IS DISTINCT FROM expected_result THEN
         RAISE EXCEPTION 'applied command has no exact accepted and reconciled place change';
       END IF;
+    ELSIF NOT EXISTS(SELECT 1 FROM rockdev.quarantined_changes
+      WHERE intake_batch_id=intake.id AND entity_kind='DEVELOPMENT_PLACE' AND operation='UPSERT'
+        AND feature_id=command.source_feature_id AND payload=intake.payload->'changes'->0
+        AND reason_code=event.failure_code) THEN
+      RAISE EXCEPTION 'quarantined command has no exact retained native change and reason';
     END IF;
   END IF;
   RETURN NEW;
@@ -538,6 +553,10 @@ BEGIN
   IF (NEW.status IN ('committed','applied') OR (NEW.status = 'quarantined' AND NEW.source_project_version IS NOT NULL))
     AND NOT EXISTS (SELECT 1 FROM rockdev.place_mergin_command_receipts WHERE event_id = NEW.id) THEN
     RAISE EXCEPTION 'place command status and native receipt must commit atomically';
+  END IF;
+  IF NEW.status='committed' AND NEW.actor_service='mergin-intake'
+    AND NOT EXISTS(SELECT 1 FROM rockdev.place_mergin_command_receipts WHERE command_id=NEW.command_id AND stage='RECONCILIATION') THEN
+    RAISE EXCEPTION 'intake-recovered publication requires reconciliation in the same transaction';
   END IF;
   RETURN NULL;
 END;
@@ -633,6 +652,8 @@ BEGIN
     GRANT SELECT,INSERT ON rockdev.place_mergin_command_events,rockdev.place_mergin_command_receipts,rockdev.place_action_details TO rockdev_mergin_worker;
     GRANT EXECUTE ON FUNCTION rockdev.place_mergin_command_basis(uuid,uuid) TO rockdev_mergin_worker;
     GRANT EXECUTE ON FUNCTION rockdev.lock_place_command_source(text,uuid,bigint) TO rockdev_mergin_worker;
+    -- Existing Boulder cutover triggers read this one column on every update.
+    GRANT SELECT (epoch) ON rockdev.hierarchy_epoch_cutovers TO rockdev_mergin_worker;
     GRANT EXECUTE ON FUNCTION rockdev.place_command_geometry(jsonb,text),
       rockdev.place_mergin_command_expected_result(rockdev.place_mergin_commands),
       rockdev.place_mergin_command_marker(rockdev.place_mergin_commands) TO rockdev_mergin_worker;
@@ -648,3 +669,109 @@ $workflow_grants$;
 ALTER TABLE rockdev.quarantined_changes DROP CONSTRAINT quarantined_changes_entity_kind_check;
 ALTER TABLE rockdev.quarantined_changes ADD CONSTRAINT quarantined_changes_entity_kind_check
   CHECK (entity_kind IN ('AREA','SITE','BOULDER','PHOTO_SUBMISSION','DEVELOPMENT_PLACE'));
+
+-- An original author may lose membership after committing a command. Only its
+-- exact retained native publication may bypass active membership for intake;
+-- the final disposition is constrained below and cannot apply revoked work.
+CREATE FUNCTION rockdev.is_retained_place_command_intake(intake rockdev.intake_batches)
+RETURNS boolean LANGUAGE sql STABLE SET search_path=pg_catalog,rockdev,public AS $$
+  SELECT EXISTS(SELECT 1 FROM rockdev.place_mergin_commands command
+    JOIN rockdev.place_mergin_command_receipts receipt ON receipt.command_id=command.id AND receipt.stage='PUBLICATION'
+    JOIN rockdev.mergin_account_projections account ON account.user_id=command.actor_user_id
+    WHERE intake.provenance_kind='MERGIN_NATIVE_GPKG_V1' AND intake.field_schema_version='rockdev-field-v2'
+      AND intake.source_change_kind='UPDATED' AND intake.change_count=1
+      AND command.source_project_id=intake.project_id AND command.actor_user_id=intake.actor_user_id
+      AND account.mergin_username=intake.mergin_author
+      AND intake.project_version=command.expected_source_project_version+1 AND receipt.source_project_version=intake.project_version
+      AND receipt.source_geopackage_sha256=intake.source_geopackage_sha256
+      AND intake.payload->'publicationMarkers'=jsonb_build_array(jsonb_build_object('kind','PLACE_COMMAND','ledgerId',command.id,
+        'path','place-commands/'||command.id::text||'.json',
+        'size',octet_length(convert_to(rockdev.canonical_json(rockdev.place_mergin_command_marker(command)),'UTF8')),
+        'sha1',encode(digest(convert_to(rockdev.canonical_json(rockdev.place_mergin_command_marker(command)),'UTF8'),'sha1'),'hex'),
+        'sha256',receipt.marker_sha256))
+      AND jsonb_typeof(intake.payload->'changes')='array' AND jsonb_array_length(intake.payload->'changes')=1
+      AND intake.payload->'changes'->0 @> jsonb_build_object('operation','UPSERT','entityKind','DEVELOPMENT_PLACE','featureId',command.source_feature_id))
+$$;
+
+CREATE OR REPLACE FUNCTION rockdev.advance_mergin_project_cursor()
+RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE registered_project rockdev.mergin_projects%ROWTYPE;
+BEGIN
+  SELECT * INTO registered_project FROM rockdev.mergin_projects WHERE id=NEW.project_id FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'unknown Mergin project %',NEW.project_id; END IF;
+  IF NOT registered_project.enabled THEN RAISE EXCEPTION 'Mergin project % is disabled',NEW.project_id; END IF;
+  IF NEW.field_schema_version<>registered_project.field_schema_version THEN RAISE EXCEPTION 'field schema version does not match registered project'; END IF;
+  IF NEW.payload->>'providerNamespace' IS DISTINCT FROM registered_project.provider_namespace
+    OR NEW.payload->>'upstreamProjectId' IS DISTINCT FROM registered_project.upstream_project_id::text
+    OR NEW.payload->>'projectPath' IS DISTINCT FROM registered_project.project_path
+    OR NEW.payload->>'projectVersion' IS DISTINCT FROM NEW.project_version::text
+    OR NEW.payload->>'versionManifestSha256' IS DISTINCT FROM NEW.version_manifest_sha256
+    OR NEW.payload->>'merginAuthor' IS DISTINCT FROM NEW.mergin_author THEN
+    RAISE EXCEPTION 'Mergin intake payload does not match registered project provenance';
+  END IF;
+  IF NEW.provenance_kind='MERGIN_NATIVE_GPKG_V1'
+    AND NEW.payload->>'fieldSchemaVersion' IS DISTINCT FROM registered_project.field_schema_version THEN
+    RAISE EXCEPTION 'Mergin native GeoPackage field schema does not match registration';
+  END IF;
+  IF NEW.project_version<>registered_project.last_reconciled_version+1 THEN
+    RAISE EXCEPTION 'Mergin project version gap: expected %, received %',registered_project.last_reconciled_version+1,NEW.project_version;
+  END IF;
+  IF NEW.provenance_kind='MERGIN_NATIVE_EMPTY_V0' THEN
+    IF NEW.actor_user_id<>registered_project.registrar_user_id THEN RAISE EXCEPTION 'native Mergin v0 baseline actor must be the Topomare project registrar'; END IF;
+  ELSIF NEW.provenance_kind='MERGIN_NATIVE_GPKG_V1' THEN
+    IF NOT (NEW.project_version=1 AND NEW.source_change_kind='ADDED' AND NEW.change_count=0 AND NEW.applied_count=0 AND NEW.quarantined_count=0
+      AND NEW.actor_user_id=registered_project.registrar_user_id AND EXISTS(SELECT 1 FROM rockdev.intake_batches baseline
+        WHERE baseline.project_id=NEW.project_id AND baseline.project_version=0 AND baseline.provenance_kind='MERGIN_NATIVE_EMPTY_V0'
+          AND baseline.outcome='APPLIED' AND baseline.actor_user_id=registered_project.registrar_user_id
+          AND baseline.mergin_author=NEW.mergin_author AND baseline.finalized_at IS NOT NULL))
+      AND NOT EXISTS(SELECT 1 FROM rockdev.mergin_project_memberships membership
+        JOIN rockdev.mergin_account_projections account ON account.mergin_username=membership.mergin_username AND account.user_id=membership.user_id
+        WHERE membership.project_id=NEW.project_id AND membership.mergin_username=NEW.mergin_author AND membership.user_id=NEW.actor_user_id
+          AND membership.active AND account.active)
+      AND NOT rockdev.is_retained_place_command_intake(NEW) THEN
+      RAISE EXCEPTION 'Mergin author has no active project account projection';
+    END IF;
+  ELSE RAISE EXCEPTION 'unsupported Mergin intake provenance kind %',NEW.provenance_kind;
+  END IF;
+  UPDATE rockdev.mergin_projects SET last_reconciled_version=NEW.project_version,last_changeset_sha256=NEW.changeset_sha256,
+    last_reconciled_at=NEW.reconciled_at,last_reconciled_batch_id=NEW.id WHERE id=NEW.project_id;
+  RETURN NEW;
+END;
+$$;
+
+CREATE FUNCTION rockdev.require_place_command_intake_disposition()
+RETURNS trigger LANGUAGE plpgsql SET search_path=pg_catalog,rockdev,public AS $$
+DECLARE intake rockdev.intake_batches%ROWTYPE; final_status text;
+BEGIN
+  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(CASE WHEN jsonb_typeof(NEW.payload->'publicationMarkers')='array'
+    THEN NEW.payload->'publicationMarkers' ELSE '[]'::jsonb END) marker WHERE marker->>'kind'='PLACE_COMMAND') THEN RETURN NULL; END IF;
+  SELECT * INTO STRICT intake FROM rockdev.intake_batches WHERE id=NEW.id;
+  SELECT event.status INTO final_status FROM rockdev.place_mergin_command_receipts receipt
+    JOIN rockdev.place_mergin_command_events event ON event.id=receipt.event_id
+    WHERE receipt.intake_batch_id=intake.id AND receipt.stage='RECONCILIATION';
+  IF intake.finalized_at IS NULL OR final_status IS NULL OR NOT rockdev.is_retained_place_command_intake(intake)
+    OR (final_status='applied' AND (intake.outcome<>'APPLIED' OR intake.applied_count<>1 OR intake.quarantined_count<>0))
+    OR (final_status='quarantined' AND (intake.outcome<>'APPLIED_WITH_QUARANTINE' OR intake.applied_count<>0 OR intake.quarantined_count<>1)) THEN
+    RAISE EXCEPTION 'native command intake requires its exact atomic final reconciliation disposition';
+  END IF;
+  IF final_status='applied' AND NOT EXISTS(SELECT 1 FROM rockdev.mergin_project_memberships membership
+    JOIN rockdev.mergin_account_projections account ON account.user_id=membership.user_id AND account.mergin_username=membership.mergin_username
+    WHERE membership.project_id=intake.project_id AND membership.user_id=intake.actor_user_id AND membership.mergin_username=intake.mergin_author
+      AND membership.active AND membership.role IN ('writer','editor') AND account.active) THEN
+    RAISE EXCEPTION 'revoked native command may be quarantined but never applied';
+  END IF;
+  RETURN NULL;
+END;
+$$;
+CREATE CONSTRAINT TRIGGER rockdev_place_command_intake_disposition_required
+AFTER INSERT ON rockdev.intake_batches DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION rockdev.require_place_command_intake_disposition();
+REVOKE ALL ON FUNCTION rockdev.is_retained_place_command_intake(rockdev.intake_batches),rockdev.require_place_command_intake_disposition() FROM PUBLIC;
+DO $$ BEGIN
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='rockdev_mergin_worker') THEN
+    GRANT EXECUTE ON FUNCTION rockdev.is_retained_place_command_intake(rockdev.intake_batches) TO rockdev_mergin_worker;
+  END IF;
+  IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='rockdev_operator') THEN
+    GRANT EXECUTE ON FUNCTION rockdev.is_retained_place_command_intake(rockdev.intake_batches) TO rockdev_operator;
+  END IF;
+END $$;

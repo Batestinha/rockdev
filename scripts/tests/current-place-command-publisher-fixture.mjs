@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash,randomUUID } from "node:crypto";
 import { canonicalJson } from "../../packages/contracts/src/index.ts";
-import { prepareMerginAccessRetirementLedgerFixture,finalizeMerginLedgerFixture } from "../../services/api/test/mergin-provisioning-ledger-fixture.ts";
 import { enqueue } from "./current-place-workflows-fixture.mjs";
 import { MerginPlaceCommandPublisherService } from "../../services/api/src/rockdev/mergin-place-command-publisher.ts";
 import { hasUnresolvedPlaceCommand } from "../../services/api/src/rockdev/mergin-publication-guards.ts";
@@ -12,7 +11,7 @@ const hash=value=>createHash("sha256").update(canonicalJson(value)).digest("hex"
 const point={type:"Point",coordinates:[-9,38]},moved={type:"Point",coordinates:[-9.01,38.01]};
 const polygon={type:"Polygon",coordinates:[[[-9.1,37.9],[-8.9,37.9],[-8.9,38.1],[-9.1,38.1],[-9.1,37.9]]]};
 const poolFor=(client,intercept)=>({query:(...args)=>client.query(...args),connect:async()=>({query:(sql,args)=>intercept?.(sql,args)??client.query(sql,args),release(){}})});
-async function seed(owner,base,operation="RENAME") {
+export async function seed(owner,base,operation="RENAME",options={}) {
   const f={...base,region:randomUUID(),area:randomUUID(),sector:randomUUID(),boulder:randomUUID()};
   for(const [key,kind,parent,depth] of [["region","REGION",null,0],["area","AREA",f.region,1],["sector","SECTOR",f.area,2]]) {
     await owner.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,
@@ -23,10 +22,11 @@ async function seed(owner,base,operation="RENAME") {
   await owner.query(`INSERT INTO rockdev.boulders(id,name,source_feature_id,current_source_version,created_by,source_project_id,source_kind,
     place_epoch,parent_place_id,location,position_source,creation_origin)
     VALUES($1,'Publisher Boulder',$2,0,$3,$4,'MERGIN',2,$5,ST_GeomFromGeoJSON($6),'MERGIN','MERGIN')`,[f.boulder,randomUUID(),f.actor,f.project,f.sector,point]);
-  const fields=operation==="RENAME"?{name:"Published rename"}:operation==="LIFECYCLE"?{lifecycle:"ARCHIVED"}:
-    operation==="CONTAINER_GEOMETRY"?{labelPoint:moved,footprint:polygon}:{location:moved,positionSource:"GPS",accuracyMetres:3.5};
+  const fields={...(operation==="RENAME"?{name:"Published rename"}:operation==="LIFECYCLE"?{lifecycle:"ARCHIVED"}:
+    operation==="CONTAINER_GEOMETRY"?{labelPoint:moved,footprint:polygon}:{location:moved,positionSource:"GPS",accuracyMetres:3.5}),...options.fields};
+  await options.beforeEnqueue?.(f);
   await owner.query("SET ROLE rockdev_api");
-  try {f.command=await enqueue(owner,f,operation==="BOULDER_POSITION"?f.boulder:f.sector,operation,fields);}
+  try {f.command=await enqueue(owner,f,operation==="BOULDER_POSITION"||options.targetKind==="BOULDER"?f.boulder:f.sector,operation,fields);}
   finally {await owner.query("RESET ROLE");}
   return f;
 }
@@ -206,19 +206,4 @@ export async function verifyPlaceCommandPublisher(owner,base,checks,connect,{sch
   }
   checks.push("a publication receipt failure rolls back the committed event, receipt, audit and outbox together while preserving the uncertain publishing claim");
   await settleNativeFixture(owner,receiptFailure);
-  const revoked=await seed(owner,base),revokedAuthority=authority(revoked),revokedTransport=nativeTransport();
-  await owner.query("SET ROLE rockdev_operator");
-  const membershipReason="Publisher fixture revocation",accountReason="Publisher fixture account retirement";
-  const retirement=await prepareMerginAccessRetirementLedgerFixture(poolFor(owner),{providerNamespace:"workflow-test",workspaceName:"topomare",
-    actorUserId:base.actor,userId:base.actor,upstreamUserId:101,credentialSecretRef:"secret://workflow-test/account",accountReason,
-    projectId:base.project,projectName:"rockdev-field-v2",fieldSchemaVersion:"rockdev-field-v2",membershipRole:"writer",membershipReason,upstreamProjectId:base.upstream});
-  await owner.query("SELECT rockdev.revoke_mergin_project_membership($1,$2,$2,$3,$4)",[base.project,base.actor,membershipReason,retirement.membershipRevokeOperationId]);
-  await owner.query("RESET ROLE");
-  const revokedResult=await service(revoked,revokedAuthority,revokedTransport).runOnce(revoked.command.id);
-  assert.equal(revokedResult.status,"QUARANTINED");assert.equal(revokedResult.failureCode,"mergin_source_unavailable");
-  assert.equal(revokedAuthority.calls.length,0);assert.equal(revokedTransport.calls.length,0);
-  await owner.query("SET ROLE rockdev_operator");
-  await owner.query("SELECT rockdev.disable_mergin_account_projection($1,$1,$2,$3)",[base.actor,accountReason,retirement.accountDisableOperationId]);
-  await finalizeMerginLedgerFixture(poolFor(owner),retirement.runId,base.actor);await owner.query("RESET ROLE");
-  checks.push("publisher rejects membership revoked through the actual audited provisioning/retirement ledger before requesting execution authority or native credentials");
 }

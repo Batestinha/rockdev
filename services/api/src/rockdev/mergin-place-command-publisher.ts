@@ -1,12 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { canonicalJson, IsoDateTimeSchema, RockdevPlaceMerginCommandSchema, Sha256Schema, UuidSchema } from "@topomare/rockdev-contracts";
+import { canonicalJson, IsoDateTimeSchema, Sha256Schema, UuidSchema } from "@topomare/rockdev-contracts";
 import type { DatabasePool } from "../database.js";
 import { merginProjectPublishLock, PublicationCommitUncertainError, TerminalPublicationError } from "./mergin-offline-publisher.js";
 import { hasUnresolvedPlaceCommand } from "./mergin-publication-guards.js";
-import { placeCommandMarkerBytes, validatePlaceCommandPublication, type MerginPlaceCommandTransport,
+import { placeCommandMarkerBytes, type MerginPlaceCommandTransport,
   type PlaceCommandPublication, type PlaceCommandPublicationInput } from "./mergin-place-command-transport.js";
+import { placeCommandSelect as select, placeCommandPublicationInput, type PlaceCommandRow as Row } from "./mergin-place-command-record.js";
+import { hasCurrentPlaceCommandAssignment, placeCommandPermissionAllowed, recheckPlaceCommandSource } from "./mergin-place-command-preconditions.js";
 
 const PermissionsSchema=z.object({view:z.boolean(),curate:z.boolean(),transition:z.boolean(),position:z.boolean()}).strict();
 export const PlaceCommandPublicationAuthoritySchema=z.object({
@@ -23,26 +25,7 @@ export interface PlaceCommandExecutionAuthority {
 export class PlaceCommandExecutionDenied extends Error {}
 export type PlaceCommandPublisherResult={status:"IDLE"}|{status:"PUBLISHED";commandId:string;projectVersion:number}|
   {status:"RETRY"|"QUARANTINED"|"FAILED";commandId:string;failureCode:string};
-interface Row {
-  id:string;actor_user_id:string;container_place_id:string|null;boulder_id:string|null;place_kind:string;
-  source_project_id:string;source_feature_id:string;request:unknown;request_sha256:string;basis:unknown;basis_sha256:string;result:unknown;
-  created_at:Date;event_id:string;status:string;revision:string;recorded_at:Date;lease_expired:boolean;
-  source_project_version:string|null;failure_code:string|null;project_path:string;upstream_project_id:string;
-  parent_feature_id:string|null;
-}
 const hash=(value:unknown)=>createHash("sha256").update(canonicalJson(value)).digest("hex");
-const terminal=(code:string,message:string):never=>{throw new TerminalPublicationError(code,message);};
-const select=`SELECT c.*,s.id AS event_id,s.status,s.revision,s.recorded_at,s.source_project_version,s.failure_code,
-  s.lease_expires_at<=clock_timestamp() AS lease_expired,p.project_path,p.upstream_project_id,
-  rockdev.place_mergin_command_expected_result(c) AS result,
-  coalesce((SELECT parent.source_feature_id FROM rockdev.development_place_containers parent
-    WHERE parent.id=(c.basis->>'parentId')::uuid AND parent.source_project_id=c.source_project_id),
-    (SELECT intent.source_feature_id FROM rockdev.field_projection_intents intent
-      JOIN rockdev.field_projection_work work ON work.intent_id=intent.id
-      WHERE intent.container_place_id=(c.basis->>'parentId')::uuid AND intent.target_project_id=c.source_project_id
-        AND work.status IN ('MERGIN_COMMITTED','APPLIED') ORDER BY intent.enqueue_order DESC LIMIT 1)) AS parent_feature_id
-  FROM rockdev.place_mergin_commands c JOIN rockdev.current_place_mergin_command_status s ON s.command_id=c.id
-  JOIN rockdev.mergin_projects p ON p.id=c.source_project_id`;
 
 /** Durable command execution. Canonical places change only in the separate intake transaction. */
 export class MerginPlaceCommandPublisherService {
@@ -84,13 +67,12 @@ export class MerginPlaceCommandPublisherService {
         row=selected;recovering=row.status==="publishing";
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:site-spatial-mutation',0))");
         const input=this.input(row);
-        const expectedNativeLogin=await this.preflight(client,row,input);
+        const expectedNativeLogin=await recheckPlaceCommandSource(client,input);
         const authorized=await this.authorize(input);
         if(authorized.credential.login!==expectedNativeLogin)throw new Error("Command credential belongs to a different native actor");
-        this.permissions(input,authorized,(await client.query<{assigned:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.place_field_assignments_v2
-          WHERE coalesce(container_place_id,boulder_id)=$1 AND actor_user_id=$2 AND project_id=$3 AND source_feature_id=$4
-            AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>clock_timestamp())) AS assigned`,
-          [input.command.placeId,row.actor_user_id,projectId,row.source_feature_id])).rows[0]?.assigned===true);
+        if(!placeCommandPermissionAllowed(input,authorized.permissions,await hasCurrentPlaceCommandAssignment(client,input))) {
+          throw new PlaceCommandExecutionDenied("Current command execution permission was denied");
+        }
         const detail={requestSha256:row.request_sha256,basisSha256:row.basis_sha256,recovery:recovering,
           authorization:{decisionId:authorized.decisionId,actorUserId:authorized.actorUserId,issuedAt:authorized.issuedAt,
             expiresAt:authorized.expiresAt,permissions:authorized.permissions},credentialLeaseId:authorized.credential.leaseId};
@@ -127,45 +109,7 @@ export class MerginPlaceCommandPublisherService {
     }
   }
   private input(row:Row):PlaceCommandPublicationInput {
-    return validatePlaceCommandPublication({command:RockdevPlaceMerginCommandSchema.parse({schemaVersion:1,contract:"topomare.rockdev.place-mergin-command.v1",
-      commandId:row.id,placeId:row.container_place_id??row.boulder_id,placeKind:row.place_kind,
-      actor:{kind:"PLATFORM_USER",subject:row.actor_user_id},source:{projectId:row.source_project_id,featureId:row.source_feature_id,fieldSchemaVersion:"rockdev-field-v2"},
-      request:row.request,requestSha256:row.request_sha256,status:row.status,statusRevision:Number(row.revision),
-      createdAt:row.created_at.toISOString(),statusAt:row.recorded_at.toISOString(),
-      ...(row.failure_code===null?{}:{failureCode:row.failure_code}),...(row.source_project_version===null?{}:{sourceProjectVersion:Number(row.source_project_version)})}),
-      basis:row.basis,basisSha256:row.basis_sha256,result:row.result,parentFeatureId:row.parent_feature_id});
-  }
-  private async preflight(client:PoolClient,row:Row,input:PlaceCommandPublicationInput) {
-    const current=await client.query<{allowed:boolean}>("SELECT rockdev.lock_place_command_source($1,$2,$3) AS allowed",
-      [row.source_project_id,row.actor_user_id,input.command.request.expectedSourceProjectVersion]);
-    if(!current.rows[0]?.allowed)terminal("mergin_source_unavailable","Current accepted source, membership or source version changed");
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`rockdev:place-mergin-command:${input.command.placeId}`]);
-    await client.query(`SELECT id FROM rockdev.${row.boulder_id?"boulders":"development_place_containers"} WHERE id=$1 FOR UPDATE`,[input.command.placeId]);
-    const basis=(await client.query<{basis:unknown}>("SELECT rockdev.place_mergin_command_basis($1,$2) AS basis",[row.container_place_id,row.boulder_id])).rows[0]?.basis;
-    if(hash(basis)!==row.basis_sha256)terminal("command_basis_stale","Canonical source or revisions changed since command admission");
-    const request=input.command.request;
-    if(request.operation==="CONTAINER_GEOMETRY"||request.operation==="BOULDER_POSITION") {
-      const blocked=(await client.query<{blocked:boolean}>("SELECT rockdev.v2_place_has_blocked_ancestor($1) AS blocked",
-        [request.operation==="CONTAINER_GEOMETRY"?input.command.placeId:input.basis.parentId])).rows[0]?.blocked;
-      if(blocked!==false)terminal("blocked_ancestor","Place ancestry no longer allows geometry changes");
-    }
-    if(request.operation==="CONTAINER_GEOMETRY") {
-      const coverage=await client.query<{count:number;covers:boolean}>(`WITH RECURSIVE hierarchy(id,depth) AS (
-        SELECT $1::uuid,0 UNION ALL SELECT c.id,h.depth+1 FROM rockdev.development_place_containers c JOIN hierarchy h ON c.parent_id=h.id
-        WHERE c.tombstoned_at IS NULL AND h.depth<32), descendants AS MATERIALIZED(SELECT id FROM hierarchy LIMIT 5001),
-        locations AS MATERIALIZED(SELECT b.location FROM rockdev.boulders b WHERE b.place_epoch=2 AND b.parent_place_id IN(SELECT id FROM descendants)
-          AND b.tombstoned_at IS NULL AND b.archived_at IS NULL AND b.location IS NOT NULL LIMIT 5001)
-        SELECT ((SELECT count(*) FROM descendants)+(SELECT count(*) FROM locations))::int AS count,
-          coalesce((SELECT bool_and(ST_Covers(rockdev.place_command_geometry($2,'Polygon'),location)) FROM locations),true)
-          AND ST_Covers(rockdev.place_command_geometry($2,'Polygon'),rockdev.place_command_geometry($3,'Point')) AS covers`,
-        [input.command.placeId,request.footprint,request.labelPoint]);
-      const row=coverage.rows[0];
-      if(!row||row.count>5000)return terminal("geometry_scope_too_large","Current geometry scope exceeds its complete validation bound");
-      if(!row.covers)terminal("invalid_geometry","Requested footprint no longer covers current descendants");
-    }
-    const account=await client.query<{mergin_username:string}>("SELECT mergin_username FROM rockdev.mergin_account_projections WHERE user_id=$1 AND active",[row.actor_user_id]);
-    if(account.rows.length!==1)terminal("mergin_source_unavailable","Native command actor is no longer available");
-    return account.rows[0]!.mergin_username;
+    return placeCommandPublicationInput(row);
   }
   private async authorize(input:PlaceCommandPublicationInput):Promise<PlaceCommandPublicationAuthority> {
     const signal=AbortSignal.timeout(this.options.authorityTimeoutMs);
@@ -182,13 +126,6 @@ export class MerginPlaceCommandPublisherService {
       throw new Error("Command execution authority is stale or belongs to different work");
     }
     return result;
-  }
-  private permissions(input:PlaceCommandPublicationInput,authority:PlaceCommandPublicationAuthority,assigned:boolean) {
-    const p=authority.permissions,op=input.command.request.operation;
-    if(!p.view||(op==="RENAME"&&!p.curate&&!assigned)||(op==="LIFECYCLE"&&!p.transition)||(op==="CONTAINER_GEOMETRY"&&!p.curate)||
-      (op==="BOULDER_POSITION"&&(!p.position||(input.basis.kind==="BOULDER"&&input.basis.location!==null&&!p.curate)))) {
-      throw new PlaceCommandExecutionDenied("Current command execution permission was denied");
-    }
   }
   private publication(input:PlaceCommandPublicationInput,authority:PlaceCommandPublicationAuthority,result:PlaceCommandPublication) {
     if(result.projectVersion!==input.command.request.expectedSourceProjectVersion+1||result.author!==authority.credential.login||

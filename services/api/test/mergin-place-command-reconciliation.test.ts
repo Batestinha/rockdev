@@ -11,7 +11,7 @@ describe("place command reconciliation admission",()=>{
     const client={release:vi.fn(),query:vi.fn(async(sqlInput:string)=>{
       const sql=sqlInput.replaceAll(/\s+/gu," ").trim();queries.push(sql);
       if(sql.includes("FROM rockdev.mergin_projects")&&sql.endsWith("FOR UPDATE"))return {rows:[project]};
-      if(["BEGIN","ROLLBACK"].includes(sql)||sql.startsWith("SELECT pg_advisory_xact_lock"))return {rows:[]};
+      if(["BEGIN","ROLLBACK"].includes(sql)||sql.startsWith("SELECT pg_advisory_xact_lock")||sql.startsWith("SET LOCAL"))return {rows:[]};
       throw new Error(`Unhandled command reached a mutation or actor lookup: ${sql}`);
     })};
     const pool={query:vi.fn(async()=>({rows:[project]})),connect:vi.fn(async()=>client)};

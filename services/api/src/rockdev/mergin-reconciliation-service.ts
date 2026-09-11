@@ -39,6 +39,7 @@ import {
   projectionIntentMarkerPath,
   type OfflineSyncBatch,
 } from "./mergin-offline-publisher.js";
+import { MerginPlaceCommandReconciliation,type AdmittedPlaceCommand,type PlaceCommandReconciliationOptions } from "./mergin-place-command-reconciliation.js";
 
 const RECONCILER_SERVICE_ID = "mergin-ce-2025.7.3-reconciler";
 const MUTATION_PERMISSION_KEYS = [
@@ -253,10 +254,12 @@ class ChangeQuarantineError extends Error {
 }
 
 export class MerginReconciliationService {
+  private readonly commandReconciliation:MerginPlaceCommandReconciliation|undefined;
   constructor(
     private readonly pool: DatabasePool,
     private readonly adapter: MerginCe2025_7_3Adapter,
-  ) {}
+    placeCommands?:PlaceCommandReconciliationOptions,
+  ) {this.commandReconciliation=placeCommands?new MerginPlaceCommandReconciliation(pool,placeCommands):undefined;}
 
   async reconcileNext(projectIdInput: string): Promise<MerginReconciliationResult> {
     const projectId = NonEmptyIdentifierSchema.parse(projectIdInput);
@@ -282,9 +285,16 @@ export class MerginReconciliationService {
       };
     }
 
+    const commandMarked=finalVersion.publicationMarkers.some(marker=>marker.kind==="PLACE_COMMAND");
+    const commandProof=commandMarked&&this.commandReconciliation
+      ?await this.commandReconciliation.prepare(projectId,finalVersion):undefined;
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      if(commandMarked) {
+        await client.query("SET LOCAL statement_timeout='15s'");
+        await client.query("SET LOCAL lock_timeout='5s'");
+      }
       // Serialize intake with both outbound writers. In particular, an intake
       // read may observe a just-committed Mergin version before the projection
       // publisher has durably advanced its local work row.
@@ -295,6 +305,7 @@ export class MerginReconciliationService {
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtextextended('rockdev:site-spatial-mutation', 0))",
       );
+      if(commandProof)await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('rockdev:field-project-route',0))");
       const lockedProject = await this.lockProject(client, projectId);
       this.assertFinalVersionBelongsToProject(finalVersion, lockedProject);
 
@@ -313,14 +324,13 @@ export class MerginReconciliationService {
 
       const nativeBaseline =
         finalVersion.provenanceKind === MERGIN_NATIVE_EMPTY_V0_PROVENANCE;
-      if(finalVersion.publicationMarkers.some(marker=>marker.kind==="PLACE_COMMAND")) {
-        // The command-specific reconciler must bind the retained receipt and
-        // apply footprint/GPS semantics before this version can be admitted.
-        // Never let an unhandled command fall through to ordinary field edits.
+      if(commandMarked&&(!commandProof||!this.commandReconciliation)) {
+        // No ordinary field-edit fallback when command proof/authority is unavailable.
         throw new MerginReconciliationError("place_command_reconciliation_unavailable",
           "native place commands require their verified reconciliation handler");
       }
-      const actorUserId = nativeBaseline
+      const command=commandProof?await this.commandReconciliation!.admit(client,commandProof):undefined;
+      const actorUserId = command?command.input.command.actor.subject:nativeBaseline
         ? lockedProject.registrar_user_id
         : await this.resolveMerginAuthorOrRegistrarBootstrap(
             client,
@@ -330,11 +340,14 @@ export class MerginReconciliationService {
       const registrarBootstrap =
         actorUserId === lockedProject.registrar_user_id &&
         this.isRegistrarProjectBootstrap(finalVersion);
-      const permissions = nativeBaseline || registrarBootstrap
+      const permissions = nativeBaseline || registrarBootstrap || command
         ? new Set<MutationPermissionKey>()
         : await this.resolveMutationPermissions(client, actorUserId, lockedProject.id);
-      const classified = this.classifyChanges(finalVersion);
-      if (!nativeBaseline) {
+      const classified:ClassifiedChanges = command?{applicable:[],quarantine:command.failureCode?[{
+        change:command.change,payload:command.change,reasonCode:command.failureCode,
+        reasonDetail:command.failureDetail!,sourceChangeCount:1,
+      }]:[]}:this.classifyChanges(finalVersion);
+      if (!nativeBaseline&&!command) {
         this.validateAcceptedContractSubset(projectId, finalVersion, classified.applicable);
         await this.recoverOfflinePublicationCommit(
           client,
@@ -343,7 +356,7 @@ export class MerginReconciliationService {
           actorUserId,
         );
       }
-      const offlineV3PlaceDeltas = nativeBaseline
+      const offlineV3PlaceDeltas = nativeBaseline || command
         ? undefined
         : await this.readOfflineV3PlaceDeltas(
             client,
@@ -415,6 +428,10 @@ export class MerginReconciliationService {
       }
 
       let appliedCount = 0;
+      if(command&&!command.failureCode) {
+        await this.applyVerifiedPlaceCommand(client,batchId,lockedProject,command);
+        appliedCount=1;
+      }
       const areas = classified.applicable.filter(
         (change): change is MerginAreaUpsert => change.entityKind === "AREA",
       );
@@ -475,6 +492,7 @@ export class MerginReconciliationService {
       }
 
       const outcome = quarantinedCount === 0 ? "APPLIED" : "APPLIED_WITH_QUARANTINE";
+      if(command)await this.commandReconciliation!.finish(client,command,batchId);
       await client.query(
         `
           UPDATE rockdev.intake_batches
@@ -486,7 +504,7 @@ export class MerginReconciliationService {
         `,
         [batchId, outcome, appliedCount, quarantinedCount],
       );
-      await client.query(
+      if(!command)await client.query(
         `
           UPDATE rockdev.offline_sync_batches
           SET stage = $3::rockdev.offline_sync_stage,
@@ -580,6 +598,40 @@ export class MerginReconciliationService {
     } finally {
       client.release();
     }
+  }
+
+  private async applyVerifiedPlaceCommand(client:PoolClient,batchId:string,project:ProjectRow,command:AdmittedPlaceCommand):Promise<void> {
+    const {input,change,version}=command,{request,placeId,actor,source}=input.command;
+    const boulder=input.basis.kind==="BOULDER",table=boulder?"boulders":"development_place_containers";
+    const where="WHERE id=$1 AND aggregate_revision=$2 AND geometry_revision=$3 AND source_project_id=$4 AND source_feature_id=$5 AND source_kind='MERGIN'";
+    const params:unknown[]=[placeId,input.basis.aggregateRevision,input.basis.geometryRevision,source.projectId,source.featureId];
+    let updated;
+    if(request.operation==="RENAME") {
+      updated=await client.query(`UPDATE rockdev.${table} SET name=$6,aggregate_revision=aggregate_revision+1
+        ${boulder?",current_source_version=$7":""} ${where}`,[...params,request.name,...(boulder?[version.projectVersion]:[])]);
+    } else if(request.operation==="LIFECYCLE") {
+      updated=await client.query(`UPDATE rockdev.development_place_containers SET lifecycle=$6::rockdev.place_lifecycle,
+        aggregate_revision=aggregate_revision+1 ${where}`,[...params,request.lifecycle]);
+    } else if(request.operation==="BOULDER_POSITION") {
+      updated=await client.query(`UPDATE rockdev.boulders SET location=rockdev.place_command_geometry($6,'Point'),position_source=$7,
+        aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1,current_source_version=$8 ${where}`,
+        [...params,request.location,request.positionSource,version.projectVersion]);
+    } else {
+      updated=await client.query(`UPDATE rockdev.development_place_containers SET label_point=rockdev.place_command_geometry($6,'Point'),
+        footprint=rockdev.place_command_geometry($7,'Polygon'),footprint_mode='CURATED',
+        aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1 ${where}`,[...params,request.labelPoint,request.footprint]);
+    }
+    if(updated.rowCount!==1)throw new Error("Verified command lost its exact canonical place preconditions");
+    const evidence={commandId:input.command.commandId,intakeBatchId:batchId,sourceProjectId:project.id,sourceFeatureId:source.featureId,
+      projectVersion:version.projectVersion,sourceGeoPackageSha256:version.sourceGeoPackageSha256,requestSha256:input.command.requestSha256,
+      basisSha256:input.basisSha256,action:request.operation};
+    if(request.operation==="CONTAINER_GEOMETRY") {
+      await this.recordCurrentV2Geometry(client,placeId,actor.subject,evidence);
+      if(input.basis.kind==="AREA")await this.markAreaTrainingSnapshotsStale(client,placeId);
+    }
+    await this.recordAcceptedChange(client,batchId,project.id,version,actor.subject,change,boulder?"boulder":"development_place",
+      placeId,change.payload.observedAt,boulder?"mergin.development_boulder.updated":"mergin.development_place.updated");
+    if(request.operation==="BOULDER_POSITION")await this.refreshV2AncestorFootprints(client,input.basis.parentId!,actor.subject,batchId,source.featureId);
   }
 
   private async readProject(projectId: string): Promise<ProjectRow> {

@@ -3,10 +3,10 @@
 Migration `048_current_place_workflows.sql` is additive and **unreleased**. It does
 not activate the client cutoff, start a publisher, or change canonical places
 when a command is queued. The API now connects command admission, status reads
-and action details. A native command transport, exact-version marker intake and
-durable publisher service are implemented. Migrations through 047 are unchanged.
-The dedicated Platform execution-authority provider, worker loop, command
-reconciliation, browser integration and full cutoff/tuning plan remain in
+and action details. The native command transport, durable publisher, independent
+native proof and command-specific reconciliation are implemented. Migrations
+through 047 are unchanged. The dedicated Platform execution/application-authority
+provider, worker loop, browser integration and full cutoff/tuning plan remain in
 progress; this branch is not ready for a production rollout.
 
 ## Retained command and action evidence
@@ -74,17 +74,39 @@ unrelated file changes even when the version's change list omits them. Publisher
 recovery shares the same manifest and logical-database verification. The reader
 uses its own credential and can prove a retained publishing/committed command
 after the original actor loses access; it makes no project write requests.
-Its authenticated login must return the configured reader identity. This proof
-method is not yet connected to command receipt recovery or canonical application.
+Its authenticated login must return the configured reader identity. Reconciliation
+obtains this proof before opening the canonical mutation transaction.
 
-The existing
-field-v2 GeoPackage remains point-only: verified command reconciliation must
-apply a container's requested footprint from the immutable command, and retain
-the requested GPS/manual position attribution for Boulder commands. The
-command-specific reconciliation handler is still pending. Until it is connected, the
-reconciler explicitly rolls back a command-marked version before intake insertion
-or cursor advancement; it cannot fall through to ordinary field edits. No worker
-loop invokes the new transport and no production command workflow is enabled.
+The existing field-v2 GeoPackage remains point-only. The command reconciler applies
+the exact retained container footprint and GPS/manual Boulder attribution, with
+one aggregate increment and the operation's geometry increment. Rename preserves
+physical point precision, position attribution, notes and creation origin. An
+accepted event retains the actual extracted change; nine-decimal comparisons do
+not rewrite native evidence. Boulder source-version provenance advances in the
+same canonical update. Container geometry retains a revision with the command's
+native/request basis; applicable derived footprints and Area snapshot staleness
+are updated through the existing helpers.
+
+Intake locks the project, spatial mutation scope and current source route before
+rechecking exact source/basis, active account/membership, ancestry, coverage and
+assignment. Fresh application authority binds the actor, command, request/basis,
+intake digest and exact native version, without requesting an actor credential.
+Permission or current-state denial quarantines the proven native change without
+changing the canonical place. A malformed, crossed, timed-out or unavailable
+authority response rolls back intake for retry. A lost publisher completion can
+be recovered by the real intake service actor with a publication receipt and final
+reconciliation in the same transaction. Cursor, canonical state, accepted or
+quarantined evidence, receipts, audit and outbox commit together; concurrent intake
+returns one application and one exact replay.
+
+Migration 048 permits inactive original authors only for the exact retained native
+command publication, with a final reconciliation receipt. Deferred guards prevent
+revoked work from applying or an incompletely disposed command from advancing the
+cursor. Existing enabled-project, registration, schema, sequence and ordinary
+membership rules remain. Worker cutover access is limited to the `epoch` column.
+Without the injected command proof/authority handler, intake still rolls back
+before insertion or cursor advance; it cannot fall through to ordinary field edits.
+No production worker loop enables this workflow yet.
 
 `MerginPlaceCommandPublisherService` claims queued commands and expired publication
 leases under the existing project publication lock. It rechecks current source,
@@ -102,8 +124,10 @@ field-projection publishers exclude unresolved publishing/committed commands and
 recheck under the same lock before making a claim. Phase-047 compatibility probes
 avoid querying the absent command ledger. Uncertain commits and recovering claims
 remain unresolved until exact native evidence is available; permission revocation
-or provider outages cannot fabricate a failed publication. Resolving recovered
-commands after source/permission drift and final intake reconciliation remain required.
+or provider outages cannot fabricate a failed publication. Marked native commits
+can now be reconciled after permission or canonical-basis drift. Resolution when
+an uncertain attempt's exact N+1 belongs to unrelated, unmarked native work remains
+required; conservative publisher retries are not a final disposition.
 Migration 048 also permits the actual `DEVELOPMENT_PLACE` quarantine kind while
 preserving every historical field-v1 kind.
 
@@ -164,8 +188,8 @@ Current v3 route integration and policy-1 retirement at cutoff are pending.
 All 44 contract tests pass, including ten workflow/actor/review tests. The
 contracts and API builds and API typecheck pass with the existing prerequisites.
 The focused viewport, preview-locking and spatial-phase route tests also pass.
-The native transport/adapter/HTTP/publisher and reconciliation suites pass 111
-focused tests across eight files. These include all four real SQLite operations, native push and
+The native transport/adapter/HTTP/publisher, reconciliation and extractor suites
+pass 123 focused tests across ten files. These include all four real SQLite operations, native push and
 uncertain-response recovery with a fake Mergin server, exact preceding-version
 reconstruction, crossed author/marker/result and unrelated-content rejection,
 stream bounds, historical payload compatibility, unhandled-command rollback and
@@ -173,9 +197,10 @@ the existing publishers' fresh command checks after acquiring the project lock.
 The latest reader tests prove all four operations after actor revocation and a
 later native head, reject crossed proof bindings, detect unrelated database/file
 changes, require the exact preceding version, and reject a different login identity.
-They use real SQLite files and fake native HTTP; extraction is explicitly stubbed
-and the proof independently compares the actual files. Log:
-`verification/rockdev-place-command-reader-tests-01.log` in the plan workspace.
+The reader unit fixtures use real SQLite files and fake native HTTP, with extraction
+stubbed while proof independently compares the actual files. Separate extractor
+tests and the database integration below execute real extraction. Final local log:
+`verification/rockdev-place-command-intake-tests-01.log` in the plan workspace.
 The broader Windows API run passed 160 tests and failed 11 tests in unchanged
 configuration/private-file/symlink checks that require POSIX identity, mode bits
 or `O_NOFOLLOW`. Its log is `verification/rockdev-place-api-tests-01.log` in the
@@ -204,8 +229,8 @@ $env:ROCKDEV_TEST_REPORT = '<new absolute JSON report path>'
 npm run test:current-place-workflows:postgres
 ```
 
-The successful `rockdev-current-workflows-postgres-24.json` report completed at
-`2026-09-11T21:28:11.566Z`: clean migration, populated 047→048 upgrade, 32 check groups,
+The successful `rockdev-current-workflows-postgres-29.json` report completed at
+`2026-09-11T22:21:32.524Z`: clean migration, populated 047→048 upgrade, 39 check groups,
 real role restrictions and concurrent connections, and full backup/restore of
 all 180 Rockdev tables pass. Historical evidence includes a positive potential
 of 2 and a null admitted by the previous policy. The suite rejects invented
@@ -227,21 +252,36 @@ The actual worker-role publisher fixture covers all four claims and receipts,
 current permission denial, source/basis drift, newly uncovered descendants,
 expired assignments, crossed or timed-out authority, native login binding,
 competing worker connections, uncertain-commit recovery and atomic receipt-failure
-rollback. It revokes membership through the actual audited retirement ledger and
-proves that publication stops before requesting authority or native credentials.
-Native responses and authority are simulated. Explicit SQL fixture dispositions
-free the shared project between cases; these are not tests of a real command
-reconciler. Report 24 records migration 048 LF SHA-256
-`c2ea3d5deaec646bee9ea406eceed3261890b3180589b6d65486ecabbbf98c61`
-and verifies removal of both owned containers and their network.
+rollback. Its native responses and authority are simulated, and explicit SQL
+fixture dispositions free its shared project between publisher-only cases.
+
+The additional worker-role integration uses the actual publisher, HTTP transport,
+adapter, field-v2 SQLite extractor, independent proof and command reconciler against
+a fake native server and fake Platform authorities. All four operations, footprint-
+only geometry, precise container/Boulder renames and original actor attribution
+pass. Permission denial, stale basis, newly uncovered descendants and missing live
+assignments produce actual quarantine. Crossed/timed-out application authority
+does not consume the cursor. An injected final reconciliation-receipt failure
+rolls back canonical application and recovered publication evidence; retry recovers
+the original native N+1 after a later head without a second push. Two actual intake
+connections serialize into one application and one replay. Audited membership and
+account retirement before intake allows only the proven command's quarantine;
+crossed authors, markers or GeoPackage digests, and a missing final command receipt
+are rejected by the database. Column privileges exclude cutover backup evidence.
+
+Report 29 records migration 048 LF SHA-256
+`3c1a1770f1c3d3a8b86beeac3fd33eacf45ca2ac9e5b74b0bd68c756e46b006f`
+and verifies removal of both owned containers and their network. Native preceding
+snapshots are seeded from each case's SQL fixture; this does not verify an entire
+historical native project chain or bind N to a prior retained intake receipt.
 
 The tests use explicit simulated native/model/media records. They do not call
-real Mergin or Platform, publish a native project, verify actual media bytes, execute
+real Mergin or Platform, publish to a real native project, verify actual media bytes, execute
 a detector, or verify browser flows. The harness runs recorded source overlays;
 final release images and the complete rollout gates remain required.
-Report 24 predates the subsequent native-reader proof method, which has passed
-the focused Windows Node 24 suite and API build/typecheck. The reader addition
-does not change migration 048; its Linux image verification remains required.
+The integrated source now runs under pinned Linux Node 22/PostGIS, and the final
+Windows Node 24 API build/typecheck passes. Final release-image verification and
+the complete Linux suite remain required.
 
 The shared 2026-09-11 plan amendment also requires access maps, QR/coordinate
 evidence, legends, guidebook attributes, georeferencing, interpretation approval
