@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createRequire } from "node:module";
+import { readFile } from "node:fs/promises";
+import { seedHistoricalEvidence, historicalEvidence, verifyCurrentWorkflows } from "./current-place-workflows-fixture.mjs";
+
+// This bundled worker executes only in the harness-owned disposable API image.
+const pg = createRequire("/app/package.json")("pg");
+const migrations = JSON.parse(await readFile("/tmp/workflows/migrations.json","utf8"));
+const nonce = process.env.ROCKDEV_TEST_NONCE;
+const clients = [];
+const report = { migrations: [], checks: [], passed: false };
+async function database(name) {
+  const client = new pg.Client({ host:process.env.ROCKDEV_TEST_DATABASE_HOST, database:name, user:"rockdev_owner",
+    password:process.env.ROCKDEV_TEST_DATABASE_PASSWORD, connectionTimeoutMillis:5000, statement_timeout:25000, query_timeout:30000 });
+  await client.connect(); clients.push(client); return client;
+}
+async function migrate(client, inputs, databaseName) {
+  for (const item of inputs) {
+    try {
+      await client.query("BEGIN");
+      await client.query(item.text);
+      await client.query("INSERT INTO rockdev.schema_migrations(version,sha256) VALUES ($1,$2)",[item.name,item.sha256]);
+      await client.query("COMMIT");
+    } catch (error) {
+      await client.query("ROLLBACK");
+      const position=Number(error.position??1);
+      const line=item.text.slice(0,position).split("\n").length;
+      throw new Error(`${databaseName} migration ${item.name}: ${error.message}; line ${line}; ${error.where??""}; ${error.internalQuery??""}`,{cause:error});
+    }
+    report.migrations.push({database:databaseName,name:item.name,sha256:item.sha256});
+  }
+}
+try {
+  const upgrade = await database("rockdev_upgrade");
+  assert.equal((await upgrade.query("SELECT shobj_description(oid,'pg_database') AS identity FROM pg_database WHERE datname=current_database()")).rows[0].identity,nonce);
+  const roles = ["rockdev_api","rockdev_operator","rockdev_media_retention_worker","rockdev_map_pack_worker","rockdev_mergin_worker",
+    "rockdev_mergin_attachment_worker","rockdev_drawpile_worker","rockdev_drawpile_export_worker","rockdev_recording_provider"];
+  for (const role of roles) await upgrade.query(`CREATE ROLE ${role} NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`);
+  await upgrade.query("CREATE DATABASE rockdev_clean");
+  await migrate(await database("rockdev_clean"),migrations,"clean");
+  await migrate(upgrade,migrations.slice(0,-1),"upgrade");
+  const fixture = await seedHistoricalEvidence(upgrade);
+  const before = await historicalEvidence(upgrade);
+  await migrate(upgrade,migrations.slice(-1),"upgrade");
+  assert.deepEqual(await historicalEvidence(upgrade),before);
+  report.historicalEvidenceSha256 = createHash("sha256").update(JSON.stringify(before)).digest("hex");
+  report.checks.push("historic evidence is byte-for-byte unchanged across 047 to 048");
+  await verifyCurrentWorkflows(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
+  report.passed = true;
+} catch(error) {
+  report.error = error.stack;
+  process.exitCode = 1;
+} finally {
+  await Promise.allSettled(clients.map((client)=>client.end()));
+  process.stdout.write(`ROCKDEV_TEST_RESULT=${JSON.stringify(report)}\n`);
+}

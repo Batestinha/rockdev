@@ -23,6 +23,7 @@
     "test:scripts": "npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-pixel-decoder run build && vitest run scripts/test",
     "test:integration": "npm --workspace @topomare/rockdev-drawpile-command-agent run test:integration",
     "test:integration:isolated": "./scripts/integration-test.sh",
+    "test:current-place-workflows:postgres": "node scripts/tests/current-place-workflows-postgres.mjs",
     "production:validate": "node ops/production/validate-deployment.mjs",
     "build:drawpile-toolchains": "node scripts/build-drawpile-toolchains.mjs",
     "build:production-release": "node scripts/build-production-release.mjs",
@@ -58,6 +59,7 @@
   "devDependencies": {
     "@types/node": "^22.18.0",
     "@types/pg": "^8.15.5",
+    "esbuild": "0.28.2",
     "pmtiles": "^4.4.0",
     "tsx": "^4.20.6",
     "typescript": "^5.9.2",

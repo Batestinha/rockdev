@@ -1,0 +1,117 @@
+import { z } from "zod";
+import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
+import { RockdevActorSchema, RockdevPlatformUserActorSchema } from "./rockdev-actor.js";
+import {
+  RockdevPlaceGeometryUpdateRequestSchema,
+  RockdevPlaceKindSchema,
+  RockdevPlaceLifecycleSchema,
+} from "./rockdev-places.js";
+
+export const ROCKDEV_PLACE_MERGIN_COMMAND_V1_CONTRACT = "topomare.rockdev.place-mergin-command.v1" as const;
+export const ROCKDEV_PLACE_ACTION_DETAIL_V1_CONTRACT = "topomare.rockdev.place-action-detail.v1" as const;
+const Revision = z.number().int().positive().safe();
+const Reason = z.string().trim().min(1).max(2_000);
+const CommandBase = {
+  mutationId: UuidSchema,
+  expectedAggregateRevision: Revision,
+  expectedGeometryRevision: Revision,
+  expectedSourceProjectVersion: z.number().int().nonnegative().safe(),
+  reason: Reason,
+};
+
+export const RockdevPlaceMerginCommandRequestSchema = z.discriminatedUnion("operation", [
+  z.object({ ...CommandBase, operation: z.literal("RENAME"), name: z.string().trim().min(1).max(240) }).strict(),
+  z.object({ ...CommandBase, operation: z.literal("LIFECYCLE"), lifecycle: RockdevPlaceLifecycleSchema }).strict(),
+  z.object({ ...CommandBase, operation: z.literal("BOULDER_POSITION"), location: GeoJsonPointSchema,
+    positionSource: z.enum(["MANUAL", "GPS"]) }).strict(),
+  z.object({ ...CommandBase, operation: z.literal("CONTAINER_GEOMETRY"),
+    labelPoint: GeoJsonPointSchema, footprint: RockdevPlaceGeometryUpdateRequestSchema.shape.footprint }).strict(),
+]);
+export type RockdevPlaceMerginCommandRequest = z.infer<typeof RockdevPlaceMerginCommandRequestSchema>;
+
+export const RockdevPlaceMerginCommandStatusSchema = z.enum([
+  "queued", "publishing", "committed", "applied", "quarantined", "failed",
+]);
+export type RockdevPlaceMerginCommandStatus = z.infer<typeof RockdevPlaceMerginCommandStatusSchema>;
+
+export const RockdevPlaceMerginCommandSchema = z.object({
+  schemaVersion: z.literal(1),
+  contract: z.literal(ROCKDEV_PLACE_MERGIN_COMMAND_V1_CONTRACT),
+  commandId: UuidSchema,
+  placeId: UuidSchema,
+  placeKind: RockdevPlaceKindSchema,
+  source: z.object({
+    projectId: z.string().min(1).max(255),
+    featureId: UuidSchema,
+    fieldSchemaVersion: z.literal("rockdev-field-v2"),
+  }).strict(),
+  actor: RockdevPlatformUserActorSchema,
+  request: RockdevPlaceMerginCommandRequestSchema,
+  requestSha256: Sha256Schema,
+  status: RockdevPlaceMerginCommandStatusSchema,
+  statusRevision: Revision.max(10_000),
+  createdAt: IsoDateTimeSchema,
+  statusAt: IsoDateTimeSchema,
+  sourceProjectVersion: z.number().int().nonnegative().safe().optional(),
+  failureCode: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/u).optional(),
+}).strict().superRefine((command, context) => {
+  if ((command.request.operation === "BOULDER_POSITION" && command.placeKind !== "BOULDER") ||
+      (["LIFECYCLE", "CONTAINER_GEOMETRY"].includes(command.request.operation) && command.placeKind === "BOULDER")) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["request", "operation"], message: "command does not apply to this place kind" });
+  }
+  if ((["quarantined", "failed"].includes(command.status)) !== (command.failureCode !== undefined)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["failureCode"], message: "terminal failures require a stable failure code" });
+  }
+  if (["committed", "applied"].includes(command.status) && command.sourceProjectVersion === undefined) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["sourceProjectVersion"], message: "committed commands require a retained source version" });
+  }
+  if (command.sourceProjectVersion !== undefined &&
+      (command.sourceProjectVersion <= command.request.expectedSourceProjectVersion ||
+        !["committed", "applied", "quarantined"].includes(command.status))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["sourceProjectVersion"], message: "native publication must advance the frozen source version" });
+  }
+});
+export type RockdevPlaceMerginCommand = z.infer<typeof RockdevPlaceMerginCommandSchema>;
+
+export const RockdevPlaceMerginCommandResponseSchema = z.object({
+  command: RockdevPlaceMerginCommandSchema,
+  replayed: z.boolean(),
+}).strict();
+
+export const RockdevPlaceActionDetailSchema = z.object({
+  schemaVersion: z.literal(1),
+  contract: z.literal(ROCKDEV_PLACE_ACTION_DETAIL_V1_CONTRACT),
+  detailId: UuidSchema,
+  actionId: UuidSchema,
+  actionSource: z.enum(["PLACE", "BOULDER", "CORRECTION", "MERGIN_COMMAND"]),
+  placeId: UuidSchema,
+  actor: RockdevActorSchema,
+  reason: Reason,
+  beforeAggregateRevision: Revision.nullable(),
+  afterAggregateRevision: Revision.nullable(),
+  requestSha256: Sha256Schema,
+  sourceEvidenceSha256: Sha256Schema.nullable(),
+  occurredAt: IsoDateTimeSchema,
+}).strict().superRefine((detail, context) => {
+  if ((detail.beforeAggregateRevision === null && detail.afterAggregateRevision !== 1) ||
+      (detail.beforeAggregateRevision !== null && detail.afterAggregateRevision !== null &&
+        detail.afterAggregateRevision !== detail.beforeAggregateRevision + 1)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["afterAggregateRevision"], message: "an applied action must advance the retained revision" });
+  }
+  if ((detail.actionSource === "MERGIN_COMMAND") !== (detail.afterAggregateRevision === null) ||
+      detail.actor.kind !== "PLATFORM_USER") {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "action evidence must match its retained human action or pending command" });
+  }
+});
+
+/** The state graph is shared by status import and UI retry explanations. */
+export function placeMerginCommandTransitionAllowed(
+  previous: RockdevPlaceMerginCommandStatus | null,
+  next: RockdevPlaceMerginCommandStatus,
+): boolean {
+  if (previous === null) return next === "queued";
+  if (previous === "queued") return ["publishing", "failed", "quarantined"].includes(next);
+  if (previous === "publishing") return ["publishing", "committed", "failed", "quarantined"].includes(next);
+  if (previous === "committed") return ["applied", "quarantined"].includes(next);
+  return false;
+}

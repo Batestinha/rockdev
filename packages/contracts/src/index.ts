@@ -15,4 +15,7 @@ export * from "./rockdev-dgt-acquisition.js";
 export * from "./rockdev-map.js";
 export * from "./rockdev-offline.js";
 export * from "./rockdev-places.js";
+export * from "./rockdev-actor.js";
+export * from "./rockdev-place-workflows.js";
+export * from "./rockdev-detector-review-v3.js";
 export * from "./trail-routing.js";

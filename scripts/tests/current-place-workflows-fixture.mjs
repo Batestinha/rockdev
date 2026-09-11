@@ -1,0 +1,363 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION, canonicalJson } from "../../packages/contracts/src/index.ts";
+import { prepareActiveMerginLedgerFixture, finalizeMerginLedgerFixture } from "../../services/api/test/mergin-provisioning-ledger-fixture.ts";
+
+const hash = (value) => createHash("sha256").update(typeof value === "string" ? value : canonicalJson(value)).digest("hex");
+const point = { type: "Point", coordinates: [-9,38] };
+const polygon = { type: "Polygon", coordinates: [[[-9.1,37.9],[-8.9,37.9],[-8.9,38.1],[-9.1,38.1],[-9.1,37.9]]] };
+const now = "2026-09-11T18:00:00.000Z";
+const fake = hash("current-place-workflow-isolated-fixture");
+const poolFor = (client) => ({ query: (...args) => client.query(...args), connect: async () => ({ query: (...args) => client.query(...args), release() {} }) });
+
+export async function seedHistoricalEvidence(client) {
+  const fixture = { actor: randomUUID(), otherActor: randomUUID(), project: "rockdev-field-v2", upstream: randomUUID(),
+    region: randomUUID(), area: randomUUID(), sector: randomUUID(), boulder: randomUUID(), action: randomUUID(),
+    candidates: [], photos: [], reviews: [] };
+  const { actor, otherActor, project } = fixture;
+  fixture.username = `tm-${actor.replaceAll("-", "")}`;
+  await client.query("SET ROLE rockdev_operator");
+  const ledger = await prepareActiveMerginLedgerFixture(poolFor(client), {
+    providerNamespace: "workflow-test", workspaceName: "topomare", actorUserId: actor,
+    accounts: [{ userId: actor, upstreamUserId: 101, credentialSecretRef: "secret://workflow-test/account" }],
+    projects: [{ projectId: project, upstreamProjectId: fixture.upstream, projectPath: "topomare/rockdev-field-v2",
+      fieldSchemaVersion: "rockdev-field-v2", creatorUpstreamUserId: 101, memberships: [{ userId: actor, upstreamUserId: 101, role: "writer" }] }],
+  });
+  await client.query("SELECT rockdev.apply_mergin_account_projection($1,'workflow-test',101,'secret://workflow-test/account',$1,$2)", [actor,ledger.accountCreateOperations.get(actor)]);
+  await client.query("SELECT rockdev.register_mergin_project($1,'workflow-test',$2,'topomare/rockdev-field-v2','rockdev-field-v2',$3,$4,false)",
+    [project,fixture.upstream,actor,ledger.projectCreateOperations.get(project)]);
+  await client.query("SELECT rockdev.apply_mergin_project_membership($1,$2,101,'writer',$2,$3)", [project,actor,ledger.membershipGrantOperations.get(`${project}:${actor}`)]);
+  await client.query("SELECT rockdev.activate_mergin_project($1,$2)", [project,actor]);
+  await finalizeMerginLedgerFixture(poolFor(client), ledger.runId, actor);
+  await client.query("SELECT rockdev.record_field_project_route($1,$2,'rockdev-field-v2',true,$3,'Isolated workflow fixture')", [randomUUID(),project,actor]);
+  await client.query("RESET ROLE");
+  const payload = { schemaVersion: 1, provenanceKind: "MERGIN_NATIVE_EMPTY_V0", providerNamespace: "workflow-test",
+    upstreamProjectId: fixture.upstream, projectPath: "topomare/rockdev-field-v2", projectVersion: 0,
+    versionManifestSha256: fake, merginAuthor: fixture.username, changes: [] };
+  await client.query("BEGIN");
+  await client.query(`INSERT INTO rockdev.intake_batches(project_id,project_version,field_schema_version,changeset_sha256,
+    version_manifest_sha256,mergin_author,actor_user_id,payload,outcome,provenance_kind,change_count,applied_count,quarantined_count)
+    VALUES ($1,0,'rockdev-field-v2',$2,$3,$4,$5,$6,'APPLIED','MERGIN_NATIVE_EMPTY_V0',0,0,0)`,
+    [project,hash(payload),fake,fixture.username,actor,payload]);
+  await client.query("UPDATE rockdev.intake_batches SET finalized_at=clock_timestamp() WHERE project_id=$1 AND project_version=0",[project]);
+  await client.query("COMMIT");
+  await client.query("SET ROLE rockdev_operator");
+  await client.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'2025.7.3',$2)",[fake,actor]);
+  await client.query("RESET ROLE");
+  for (const [key,kind,parent,depth] of [["region","REGION",null,0],["area","AREA",fixture.region,1],["sector","SECTOR",fixture.area,2]]) {
+    await client.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,lifecycle,label_point,footprint,
+      footprint_mode,source_kind,source_project_id,source_feature_id,created_by)
+      VALUES ($1,$2,$3,$4,$5,'SCOUTED',ST_GeomFromGeoJSON($6),ST_GeomFromGeoJSON($7),'CURATED','MERGIN',$8,$9,$10)`,
+      [fixture[key],kind,parent,depth,`Fixture ${kind}`,point,polygon,project,randomUUID(),actor]);
+  }
+  await client.query(`INSERT INTO rockdev.boulders(id,name,source_feature_id,current_source_version,created_by,
+    source_project_id,source_kind,place_epoch,parent_place_id,location,position_source,creation_origin)
+    VALUES ($1,'Fixture Boulder',$2,0,$3,$4,'MERGIN',2,$5,ST_GeomFromGeoJSON($6),'MERGIN','MERGIN')`,
+    [fixture.boulder,randomUUID(),actor,project,fixture.sector,point]);
+  await client.query(`INSERT INTO rockdev.place_actions(id,mutation_id,action_kind,target_place_id,actor_user_id,
+    request_sha256,response_snapshot,previous_aggregate_revision,aggregate_revision,occurred_at)
+    VALUES ($1,$2,'CONTAINER_CREATED',$3,$4,$5,'{}',NULL,1,$6)`, [fixture.action,randomUUID(),fixture.region,actor,fake,now]);
+
+  const release = randomUUID(), binding = randomUUID(), source = randomUUID(), profile = randomUUID(), job = randomUUID(), run = randomUUID();
+  const config = CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION;
+  await client.query(`INSERT INTO rockdev.geospatial_source_releases(id,region_id,provider,dataset,manifest_sha256,first_observed_at)
+    VALUES ($1,'fixture','Fixture provider','Fixture terrain',$2,$3)`, [release,fake,now]);
+  await client.query(`INSERT INTO rockdev.detector_area_bindings(id,area_place_id,area_geometry_revision,source_release_id,binding_sha256,bound_by)
+    VALUES ($1,$2,1,$3,$4,$5)`, [binding,fixture.area,release,fake,actor]);
+  await client.query(`INSERT INTO rockdev.detector_source_registrations_v2(id,area_binding_id,source_manifest_sha256,registered_by)
+    VALUES ($1,$2,$3,$4)`, [source,binding,fake,actor]);
+  await client.query(`INSERT INTO rockdev.detector_generation_profiles(id,mutation_id,area_binding_id,source_registration_id,name,
+    algorithm,configuration,configuration_sha256,change_reason,created_by)
+    VALUES ($1,$2,$3,$4,'Fixture profile','CLIFF_TOE_APRON_V1',$5,$6,'Historic review preservation fixture',$7)`,
+    [profile,randomUUID(),binding,source,config,hash(config),actor]);
+  await client.query(`INSERT INTO rockdev.detector_jobs_v4(id,mutation_id,request_sha256,mode,area_binding_id,source_registration_id,
+    profile_id,profile_digest,source_artifact_digests,algorithm,job,job_sha256,queued_by)
+    VALUES ($1,$2,$3,'SHADOW',$4,$5,$6,$3,'{}','CLIFF_TOE_APRON_V1','{}',$3,$7)`, [job,randomUUID(),fake,binding,source,profile,actor]);
+  await client.query(`INSERT INTO rockdev.detector_runs_v4(id,job_id,profile_id,profile_digest,algorithm,candidate_count,candidates_sha256,
+    receipt,receipt_sha256,generated_at) VALUES ($1,$2,$3,$4,'CLIFF_TOE_APRON_V1',6,$4,'{}',$4,$5)`, [run,job,profile,fake,now]);
+  const blob = randomUUID();
+  await client.query(`INSERT INTO rockdev.media_blobs(id,object_key,sha256,byte_size,mime_type,width,height,verified_at)
+    VALUES ($1,$2,$3,100,'image/png',10,10,$4)`, [blob,`sha256/${fake.slice(0,2)}/${fake}`,fake,now]);
+  for (let index = 0; index < 6; index++) {
+    const candidate = randomUUID(), upload = randomUUID(), photo = randomUUID();
+    fixture.candidates.push(candidate); fixture.photos.push(photo);
+    await client.query(`INSERT INTO rockdev.detector_candidates_v4(id,run_id,candidate_kind,location,footprint,profile_id,
+      profile_digest,component_scores,weighted_score,source_cliff_evidence,descent_trace_summary,descent_trace_sha256,
+      landing_evidence,reason_codes,candidate_evidence_sha256)
+      VALUES ($1,$2,'CLIFF_TOE',ST_GeomFromGeoJSON($3),ST_GeomFromGeoJSON($4),$5,$6,'{}',0.5,'{}','{}',$6,'{}','{}',$7)`,
+      [candidate,run,point,polygon,profile,fake,hash(`candidate-${index}`)]);
+    await client.query(`INSERT INTO rockdev.detector_evidence_upload_intents(id,candidate_v4_id,actor_user_id,mutation_id,request_sha256,
+      original_file_name,staged_object_key,expected_sha256,expected_byte_size,expected_mime_type,expected_width,expected_height,captured_at,expires_at)
+      VALUES ($1,$2,$3,$4,$5,'fixture.png',$6,$5,100,'image/png',10,10,$7,clock_timestamp()+interval '1 hour')`,
+      [upload,candidate,actor,randomUUID(),fake,`staged/rockdev/${upload}`,now]);
+    await client.query(`INSERT INTO rockdev.detector_evidence_photos(id,upload_intent_id,candidate_v4_id,blob_id,uploader_user_id,
+      captured_at,canonical_pixel_sha256,pixel_decoder_sha256,verified_at) VALUES ($1,$2,$3,$4,$5,$6,$7,$7,$6)`,
+      [photo,upload,candidate,blob,actor,now,fake]);
+    if (index < 2) {
+      const review = randomUUID(); fixture.reviews.push(review);
+      // One explicit historical potential and one null admitted by the old SQL
+      // CHECK. Neither is inferred, cleared or silently repaired by migration.
+      await client.query(`INSERT INTO rockdev.detector_candidate_reviews_v4(id,candidate_id,actor_user_id,label,evidence_photo_id,
+        observation_location,observation_accuracy_metres,observed_at,potential,reviewed_at)
+        VALUES ($1,$2,$3,'POSITIVE',$4,ST_GeomFromGeoJSON($5),5,$6,$7,$6)`,
+        [review,candidate,actor,photo,point,now,index === 0 ? 2 : null]);
+      await client.query(`INSERT INTO rockdev.detector_resolved_labels_v4(id,candidate_id,review_id,label,evidence_photo_id,potential,
+        observation_location,observation_accuracy_metres,observed_at,sector_id,boulder_id,resolved_at)
+        VALUES ($1,$2,$3,'POSITIVE',$4,$5,ST_GeomFromGeoJSON($6),5,$7,$8,$9,$7)`,
+        [randomUUID(),candidate,review,photo,index === 0 ? 2 : null,point,now,fixture.sector,fixture.boulder]);
+    }
+  }
+  return fixture;
+}
+
+export async function historicalEvidence(client) {
+  const result = {};
+  for (const table of ["detector_candidate_reviews_v4","detector_resolved_labels_v4","place_actions","media_blobs",
+    "detector_evidence_photos","intake_batches","audit_events","outbox"]) {
+    result[table] = (await client.query(`SELECT coalesce(jsonb_agg(to_jsonb(row)-'review_policy_version' ORDER BY id),'[]')::text AS evidence FROM rockdev.${table} row`)).rows[0].evidence;
+  }
+  return result;
+}
+
+async function rejected(client, sql, params = [], pattern = /./u) {
+  await client.query("SAVEPOINT reject_probe");
+  try { await assert.rejects(client.query(sql,params), pattern); }
+  finally { await client.query("ROLLBACK TO SAVEPOINT reject_probe"); await client.query("RELEASE SAVEPOINT reject_probe"); }
+}
+async function transaction(client, role, action) {
+  await client.query("BEGIN");
+  try {
+    if (role) await client.query(`SET LOCAL ROLE ${role}`);
+    const value = await action();
+    await client.query("COMMIT");
+    return value;
+  } catch (error) { await client.query("ROLLBACK"); throw error; }
+}
+async function rejectedAction(client, action, pattern) {
+  await client.query("SAVEPOINT reject_action");
+  try { await assert.rejects(action(),pattern); }
+  finally { await client.query("ROLLBACK TO SAVEPOINT reject_action"); await client.query("RELEASE SAVEPOINT reject_action"); }
+}
+async function enqueue(client, fixture, placeId, operation, fields, overrides = {}) {
+  const boulder = placeId === fixture.boulder;
+  const basis = (await client.query("SELECT rockdev.place_mergin_command_basis($1,$2) AS basis", [boulder?null:placeId,boulder?placeId:null])).rows[0].basis;
+  const request = { mutationId: randomUUID(), expectedAggregateRevision: basis.aggregateRevision, expectedGeometryRevision: basis.geometryRevision,
+    expectedSourceProjectVersion: Number((await client.query("SELECT last_reconciled_version FROM rockdev.mergin_projects WHERE id=$1",[fixture.project])).rows[0].last_reconciled_version),
+    operation, reason: "Verified field correction", ...fields, ...overrides };
+  const commandId = randomUUID();
+  const result = await client.query(`INSERT INTO rockdev.place_mergin_commands(id,mutation_id,actor_user_id,container_place_id,boulder_id,place_kind,
+    source_project_id,source_feature_id,field_schema_version,expected_aggregate_revision,expected_geometry_revision,expected_source_project_version,
+    operation,request,request_sha256,basis,basis_sha256) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'rockdev-field-v2',$9,$10,$11,$12,$13,$14,$15,$16) RETURNING *`,
+    [commandId,request.mutationId,fixture.actor,boulder?null:placeId,boulder?placeId:null,basis.kind,fixture.project,basis.sourceFeatureId,
+      request.expectedAggregateRevision,request.expectedGeometryRevision,request.expectedSourceProjectVersion,operation,request,hash(request),basis,hash(basis)]);
+  return result.rows[0];
+}
+async function event(client, command, status, extras = {}) {
+  const previous = (await client.query("SELECT * FROM rockdev.current_place_mergin_command_status WHERE command_id=$1",[command.id])).rows[0];
+  const { service = ["applied"].includes(status)||previous.status==="committed" ? "mergin-intake":"mergin-command-publisher",
+    version = null, failure = null, predecessor = previous.id, leaseOwner = status==="publishing"?"fixture-publisher":null,
+    leaseMilliseconds = 30000 } = extras;
+  return (await client.query(`INSERT INTO rockdev.place_mergin_command_events(id,command_id,revision,previous_event_id,status,actor_service,
+    lease_owner,lease_expires_at,source_project_version,failure_code,detail,detail_sha256)
+    VALUES ($1,$2,$3,$4,$5,$6,$7,CASE WHEN $7::text IS NULL THEN NULL ELSE clock_timestamp()+($8::text||' milliseconds')::interval END,
+      $9,$10,'{}',rockdev.canonical_json_sha256('{}')) RETURNING *`,
+    [randomUUID(),command.id,Number(previous.revision)+1,predecessor,status,service,leaseOwner,leaseMilliseconds,version,failure])).rows[0];
+}
+
+export async function verifyCurrentWorkflows(client, fixture, checks, connect) {
+  const { actor } = fixture;
+  await transaction(client,"rockdev_api",async () => {
+    assert.deepEqual((await client.query("SELECT version FROM rockdev.detector_review_policy_versions ORDER BY version")).rows.map((row)=>row.version),[1,2]);
+    const insert = `INSERT INTO rockdev.detector_candidate_reviews_v4(id,candidate_id,actor_user_id,label,evidence_photo_id,
+      observation_location,observation_accuracy_metres,observed_at,potential,review_policy_version,note)
+      VALUES ($1,$2,$3,$4,$5,ST_GeomFromGeoJSON($6),$7,$8,$9,$10,$11)`;
+    const parameters = [randomUUID(),fixture.candidates[2],actor,"POSITIVE",fixture.photos[2],point,5,now,null,2,null];
+    await rejected(client,insert,parameters.map((value,index)=>index===8?2:value),/policy_evidence/u);
+    await rejected(client,insert,parameters.map((value,index)=>index===9?1:value),/policy_evidence/u);
+    await rejected(client,insert,parameters.map((value,index)=>index===6?null:value),/policy_evidence/u);
+    await client.query(insert,parameters);
+    const resolve = `INSERT INTO rockdev.detector_resolved_labels_v4(id,candidate_id,review_id,label,evidence_photo_id,potential,
+      observation_location,observation_accuracy_metres,observed_at,sector_id,boulder_id,review_policy_version)
+      VALUES ($1,$2,$3,'POSITIVE',$4,NULL,ST_GeomFromGeoJSON($5),$6,$7,$8,$9,$10)`;
+    const resolved = [randomUUID(),fixture.candidates[2],parameters[0],fixture.photos[2],point,5,now,fixture.sector,fixture.boulder,2];
+    await rejected(client,resolve,resolved.map((value,index)=>index===5?6:value),/exact human review/u);
+    await rejected(client,resolve,resolved.map((value,index)=>index===9?1:value),/exact human review/u);
+    await client.query(resolve,resolved);
+    await rejected(client,"UPDATE rockdev.detector_candidate_reviews_v4 SET potential=3 WHERE id=$1",[fixture.reviews[0]],/permission denied|immutable/u);
+    await rejected(client,"INSERT INTO rockdev.detector_review_policy_versions SELECT * FROM rockdev.detector_review_policy_versions LIMIT 1",[],/permission denied/u);
+  });
+  checks.push("new review policy forbids potential, requires evidence, binds exact resolution and preserves immutable history");
+  await transaction(client,"rockdev_api",async () => {
+    for (const invalid of [null,{...point,coordinates:[-9,38,7]},{...point,coordinates:["-9",38]},{...point,coordinates:[181,38]},
+      {...point,crs:"EPSG:4326"},{type:"Point",coordinates:[]}]) {
+      await rejected(client,"SELECT rockdev.place_command_geometry($1,'Point')",[invalid],/place/u);
+    }
+    for (const invalid of [{...polygon,coordinates:[...polygon.coordinates,...polygon.coordinates]},
+      {type:"Polygon",coordinates:[[[0,0],[1,1],[1,0],[0,1],[0,0]]]},
+      {type:"Polygon",coordinates:[[[0,0],[1,0],[1,1],[0,1]]]}]) {
+      await rejected(client,"SELECT rockdev.place_command_geometry($1,'Polygon')",[invalid],/place/u);
+    }
+  });
+  checks.push("SQL rejects null, extra dimensions, nonnumeric/out-of-bounds coordinates, extensions, holes, open and self-crossing polygons");
+
+  const before = (await client.query("SELECT rockdev.place_mergin_command_basis($1,NULL) AS basis",[fixture.sector])).rows[0].basis;
+  const command = await transaction(client,"rockdev_api",()=>enqueue(client,fixture,fixture.sector,"RENAME",{name:"Corrected Sector"}));
+  assert.deepEqual((await client.query("SELECT rockdev.place_mergin_command_basis($1,NULL) AS basis",[fixture.sector])).rows[0].basis,before);
+  const queued = (await client.query("SELECT * FROM rockdev.current_place_mergin_command_status WHERE command_id=$1",[command.id])).rows[0];
+  assert.equal(queued.status,"queued");
+  assert.equal(queued.actor_user_id,actor);
+  assert.equal(Number((await client.query("SELECT count(*) FROM rockdev.audit_events WHERE target_id=$1",[command.id])).rows[0].count),1);
+  assert.equal(Number((await client.query("SELECT count(*) FROM rockdev.outbox WHERE aggregate_id=$1",[command.id])).rows[0].count),1);
+  await transaction(client,"rockdev_api",async()=>{
+    await client.query("SAVEPOINT competing_command");
+    await assert.rejects(enqueue(client,fixture,fixture.sector,"RENAME",{name:"Competing name"}),/non-terminal/u);
+    await client.query("ROLLBACK TO SAVEPOINT competing_command");
+  });
+  await transaction(client,"rockdev_api",async()=>{
+    await rejected(client,"UPDATE rockdev.place_mergin_commands SET request='{}' WHERE id=$1",[command.id],/permission denied|immutable/u);
+    await client.query("SAVEPOINT api_advance");
+    await assert.rejects(event(client,command,"publishing"),/only the Mergin worker/u);
+    await client.query("ROLLBACK TO SAVEPOINT api_advance");
+  });
+  checks.push("queue admission is immutable, atomically audited and leaves canonical geometry/name/revision unchanged; API cannot publish");
+  await transaction(client,"rockdev_mergin_worker",()=>event(client,command,"publishing"));
+  await transaction(client,"rockdev_mergin_worker",async()=>{
+    await client.query("SAVEPOINT lease_probe");
+    await assert.rejects(event(client,command,"publishing"),/unexpired lease/u);
+    await client.query("ROLLBACK TO SAVEPOINT lease_probe");
+    await client.query("SAVEPOINT predecessor_probe");
+    await assert.rejects(event(client,command,"committed",{version:1,predecessor:queued.id}),/stale predecessor/u);
+    await client.query("ROLLBACK TO SAVEPOINT predecessor_probe");
+  });
+  await assert.rejects(transaction(client,"rockdev_mergin_worker",()=>event(client,command,"committed",{version:1})),/receipt must commit atomically/u);
+  assert.equal((await client.query("SELECT status FROM rockdev.current_place_mergin_command_status WHERE command_id=$1",[command.id])).rows[0].status,"publishing");
+  checks.push("unexpired leases and stale predecessors reject duplicate publishers; committed status requires an atomic native receipt");
+  const expected = (await client.query("SELECT rockdev.place_mergin_command_expected_result(c) AS result, rockdev.place_mergin_command_marker(c) AS marker FROM rockdev.place_mergin_commands c WHERE id=$1",[command.id])).rows[0];
+  await transaction(client,"rockdev_mergin_worker",async()=>{
+    const committed = await event(client,command,"committed",{version:1});
+    const sql = `INSERT INTO rockdev.place_mergin_command_receipts(id,command_id,event_id,stage,source_project_version,
+      source_geopackage_sha256,marker_sha256,observed_state,observed_state_sha256) VALUES ($1,$2,$3,'PUBLICATION',1,$4,$5,$6,$7)`;
+    const values = [randomUUID(),command.id,committed.id,fake,hash(expected.marker),expected.result,hash(expected.result)];
+    await rejected(client,sql,values.map((value,index)=>index===5?{...expected.result,name:"Wrong"}:index===6?hash({...expected.result,name:"Wrong"}):value),/exact requested result/u);
+    await rejected(client,sql,values.map((value,index)=>index===4?fake:value),/immutable marker/u);
+    await client.query(sql,values);
+  });
+  assert.deepEqual((await client.query("SELECT rockdev.place_mergin_command_basis($1,NULL) AS basis",[fixture.sector])).rows[0].basis,before);
+  await assert.rejects(transaction(client,"rockdev_mergin_worker",()=>event(client,command,"applied",{version:1})),/receipt must commit atomically/u);
+  checks.push("publication receipt binds the exact requested result and marker; native commit alone cannot mark a canonical application");
+  const detailId = randomUUID();
+  const detail = { schemaVersion:1,contract:"topomare.rockdev.place-action-detail.v1",detailId,actionId:command.id,
+    actionSource:"MERGIN_COMMAND",placeId:fixture.sector,actor:{kind:"PLATFORM_USER",subject:actor},reason:command.request.reason,
+    beforeAggregateRevision:1,afterAggregateRevision:null,requestSha256:command.request_sha256,sourceEvidenceSha256:command.basis_sha256,
+    occurredAt:command.created_at.toISOString() };
+  await transaction(client,"rockdev_api",async()=>{
+    const insert = "INSERT INTO rockdev.place_action_details(id,mergin_command_id,detail,detail_sha256) VALUES ($1,$2,$3,$4)";
+    for (const invalid of [{...detail,actor:{kind:"SERVICE",name:"mergin-intake"}}, {...detail,placeId:fixture.area},
+      {...detail,afterAggregateRevision:2}, {...detail,reason:"Invented reason"}, {...detail,requestSha256:fake}]) {
+      await rejected(client,insert,[detailId,command.id,invalid,hash(invalid)],/action detail|retained reason/u);
+    }
+    await client.query(insert,[detailId,command.id,detail,hash(detail)]);
+  });
+  checks.push("action detail cannot change command attribution, target, revision, request digest or reason");
+  for (const table of ["detector_review_policy_versions","place_mergin_commands","place_mergin_command_events","place_mergin_command_receipts","place_action_details"]) {
+    await transaction(client,null,async()=>{
+      const key=table==="detector_review_policy_versions"?"version":"id";
+      await rejected(client,`UPDATE rockdev.${table} SET ${key}=${key}`,[],/immutable/u);
+      await rejected(client,`DELETE FROM rockdev.${table}`,[],/immutable/u);
+      await rejected(client,`TRUNCATE rockdev.${table}`,[],/immutable|foreign key/u);
+    });
+  }
+  checks.push("all new ledgers reject update/delete/truncate, including owner-side deletion attempts");
+  await transaction(client,"rockdev_api",async()=>{
+    await rejectedAction(client,()=>enqueue(client,fixture,fixture.region,"LIFECYCLE",{lifecycle:"SCOUTED"}),/different supported state/u);
+    await rejectedAction(client,()=>enqueue(client,fixture,fixture.region,"CONTAINER_GEOMETRY",{labelPoint:point,footprint:polygon}),/different bounded/u);
+    await rejectedAction(client,()=>enqueue(client,fixture,fixture.region,"RENAME",{name:"Revised"},{expectedAggregateRevision:2}),/revisions are stale/u);
+    await rejectedAction(client,()=>enqueue(client,fixture,fixture.region,"RENAME",{name:"Revised"},{expectedGeometryRevision:2}),/revisions are stale/u);
+    await rejectedAction(client,()=>enqueue(client,fixture,fixture.region,"RENAME",{name:"Revised"},{expectedSourceProjectVersion:1}),/membership and source version/u);
+    await rejectedAction(client,()=>enqueue(client,{...fixture,actor:fixture.otherActor},fixture.region,"RENAME",{name:"Revised"}),/membership and source version/u);
+    await enqueue(client,fixture,fixture.region,"CONTAINER_GEOMETRY",{labelPoint:{type:"Point",coordinates:[-9.01,38]},footprint:polygon});
+    await rejectedAction(client,()=>enqueue(client,fixture,fixture.boulder,"BOULDER_POSITION",{location:point,positionSource:"GPS"}),/different bounded point/u);
+    await rejectedAction(client,()=>enqueue(client,fixture,fixture.boulder,"BOULDER_POSITION",{location:{type:"Point",coordinates:[-9.01,38]},positionSource:null}),/invalid position source/u);
+  });
+  const positionCommand=await transaction(client,"rockdev_api",()=>enqueue(client,fixture,fixture.boulder,"BOULDER_POSITION",
+    {location:{type:"Point",coordinates:[-9.01,38]},positionSource:"GPS"}));
+  assert.deepEqual((await client.query("SELECT ST_AsGeoJSON(location)::jsonb AS location FROM rockdev.boulders WHERE id=$1",[fixture.boulder])).rows[0].location,point);
+  await transaction(client,"rockdev_mergin_worker",()=>event(client,positionCommand,"publishing",{leaseMilliseconds:100}));
+  const firstLease=(await client.query("SELECT id FROM rockdev.current_place_mergin_command_status WHERE command_id=$1",[positionCommand.id])).rows[0].id;
+  await new Promise((resolve)=>setTimeout(resolve,125));
+  await transaction(client,"rockdev_mergin_worker",()=>event(client,positionCommand,"publishing",{leaseOwner:"recovery-publisher"}));
+  await transaction(client,"rockdev_mergin_worker",async()=>{
+    await rejectedAction(client,()=>event(client,positionCommand,"failed",{failure:"late_failure",predecessor:firstLease}),/stale predecessor/u);
+    await event(client,positionCommand,"failed",{failure:"retained_recovery_failure"});
+    await rejectedAction(client,()=>event(client,positionCommand,"publishing"),/invalid place command status/u);
+  });
+  checks.push("all four operations validate fresh revisions and membership; no-ops fail; geometry/position commands leave canonical state unchanged");
+  checks.push("expired publication leases append a recovery claim, reject stale completion and retain terminal failures without resetting history");
+  // Independent connections demonstrate real target serialization, rather than
+  // a mocked SELECT/FOR UPDATE ordering assertion.
+  const first = await connect(), second = await connect();
+  await first.query("BEGIN"); await first.query("SET LOCAL ROLE rockdev_api");
+  const winner = await enqueue(first,fixture,fixture.area,"LIFECYCLE",{lifecycle:"ARCHIVED"});
+  await second.query("BEGIN"); await second.query("SET LOCAL ROLE rockdev_api");
+  let settled = false;
+  const competing = enqueue(second,fixture,fixture.area,"RENAME",{name:"Concurrent Area"}).then(
+    ()=>{ settled=true; throw new Error("Concurrent command incorrectly admitted"); },
+    (error)=>{ settled=true; assert.match(error.message,/non-terminal/u); });
+  await new Promise((resolve)=>setTimeout(resolve,100));
+  assert.equal(settled,false);
+  await first.query("COMMIT"); await competing; await second.query("ROLLBACK");
+  assert.equal((await client.query("SELECT count(*)::int AS count FROM rockdev.place_mergin_commands WHERE container_place_id=$1",[fixture.area])).rows[0].count,1);
+  await transaction(client,"rockdev_mergin_worker",()=>event(client,winner,"failed",{failure:"fixture_failure"}));
+  await transaction(client,"rockdev_api",()=>enqueue(client,fixture,fixture.area,"RENAME",{name:"Retry after retained failure"}));
+  checks.push("two concurrent API connections admit only one command; a new command is allowed after a retained terminal failure");
+  const markerText=canonicalJson(expected.marker);
+  const nativeMarker={kind:"PLACE_COMMAND",ledgerId:command.id,path:`place-commands/${command.id}.json`,
+    size:Buffer.byteLength(markerText),sha1:createHash("sha1").update(markerText).digest("hex")};
+  const parentFeature=(await client.query("SELECT source_feature_id FROM rockdev.development_place_containers WHERE id=$1",[fixture.area])).rows[0].source_feature_id;
+  const change={operation:"UPSERT",entityKind:"DEVELOPMENT_PLACE",featureId:command.source_feature_id,payload:{
+    kind:"SECTOR",parentFeatureId:parentFeature,name:expected.result.name,lifecycle:expected.result.lifecycle,
+    aggregateRevision:2,geometryRevision:1,location:point,observedAt:now}};
+  const nativePayload={schemaVersion:1,provenanceKind:"MERGIN_NATIVE_GPKG_V1",providerNamespace:"workflow-test",
+    upstreamProjectId:fixture.upstream,projectPath:"topomare/rockdev-field-v2",projectVersion:1,versionManifestSha256:fake,
+    fieldSchemaVersion:"rockdev-field-v2",sourceGeoPackagePath:"rockdev.gpkg",sourceGeoPackageSize:100,
+    sourceGeoPackageSha1:"a".repeat(40),sourceGeoPackageSha256:fake,sourceChangeKind:"ADDED",nativeChangesetSha256:null,
+    merginAuthor:fixture.username,changes:[change],publicationMarkers:[nativeMarker]};
+  const insertIntake=async(markers)=>{
+    const payload={...nativePayload,publicationMarkers:markers};
+    return (await client.query(`INSERT INTO rockdev.intake_batches(id,project_id,project_version,field_schema_version,changeset_sha256,
+      version_manifest_sha256,source_geopackage_path,source_geopackage_size,source_geopackage_sha1,source_geopackage_sha256,
+      source_change_kind,mergin_author,actor_user_id,payload,outcome,provenance_kind,change_count,applied_count,quarantined_count)
+      VALUES ($1,$2,1,'rockdev-field-v2',$3,$4,'rockdev.gpkg',100,$5,$4,'ADDED',$6,$7,$8,'APPLIED','MERGIN_NATIVE_GPKG_V1',1,1,0)
+      RETURNING id`,[randomUUID(),fixture.project,hash(payload),fake,"a".repeat(40),fixture.username,actor,payload])).rows[0].id;
+  };
+  const receiptSql=`INSERT INTO rockdev.place_mergin_command_receipts(id,command_id,event_id,stage,source_project_version,
+    intake_batch_id,source_geopackage_sha256,marker_sha256,observed_state,observed_state_sha256)
+    VALUES ($1,$2,$3,'RECONCILIATION',1,$4,$5,$6,$7,$8)`;
+  const receiptValues=(intake,applied)=>[randomUUID(),command.id,applied.id,intake,fake,hash(expected.marker),expected.result,hash(expected.result)];
+  await transaction(client,"rockdev_mergin_worker",async()=>{
+    await client.query("SAVEPOINT missing_native_marker");
+    const wrongIntake=await insertIntake([]);
+    const wrongApplied=await event(client,command,"applied",{version:1});
+    await rejected(client,receiptSql,receiptValues(wrongIntake,wrongApplied),/marker is absent/u);
+    await client.query("ROLLBACK TO SAVEPOINT missing_native_marker");
+    const intake=await insertIntake([nativeMarker]);
+    const applied=await event(client,command,"applied",{version:1});
+    await rejected(client,receiptSql,receiptValues(intake,applied),/no exact accepted/u);
+    const acceptedSql=`INSERT INTO rockdev.accepted_events(intake_batch_id,entity_type,entity_id,event_type,event_version,
+      payload,payload_sha256,actor_user_id,occurred_at) VALUES ($1,'development_place',$2,'mergin.development_place.updated',1,$3,$4,$5,$6)`;
+    const acceptedPayload={sourceProjectId:fixture.project,sourceProjectVersion:1,change};
+    const wrongPayload={...acceptedPayload,change:{...change,payload:{...change.payload,name:"Wrong accepted name"}}};
+    await client.query("SAVEPOINT wrong_accepted_result");
+    await client.query(acceptedSql,[intake,fixture.sector,wrongPayload,hash(wrongPayload),actor,now]);
+    await client.query("UPDATE rockdev.development_place_containers SET name=$2,aggregate_revision=2 WHERE id=$1",[fixture.sector,expected.result.name]);
+    await rejected(client,receiptSql,receiptValues(intake,applied),/no exact accepted/u);
+    await client.query("ROLLBACK TO SAVEPOINT wrong_accepted_result");
+    await client.query(acceptedSql,[intake,fixture.sector,acceptedPayload,hash(acceptedPayload),actor,now]);
+    await rejected(client,receiptSql,receiptValues(intake,applied),/no exact accepted/u);
+    await client.query("UPDATE rockdev.development_place_containers SET name=$2,aggregate_revision=2 WHERE id=$1",[fixture.sector,expected.result.name]);
+    await client.query(receiptSql,receiptValues(intake,applied));
+    await client.query("UPDATE rockdev.intake_batches SET finalized_at=clock_timestamp() WHERE id=$1",[intake]);
+  });
+  assert.equal((await client.query("SELECT status FROM rockdev.current_place_mergin_command_status WHERE command_id=$1",[command.id])).rows[0].status,"applied");
+  checks.push("applied receipts reject missing native markers, missing or different accepted changes, and unchanged canonical state; exact atomic reconciliation succeeds");
+}
