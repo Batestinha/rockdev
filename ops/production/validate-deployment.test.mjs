@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
 import {
   parseEnvironment,
@@ -16,6 +17,104 @@ import {
 const environmentPath = new URL("./release.env.example", import.meta.url);
 const systemdUnitPath = new URL("./systemd/topomare-rockdev.service", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
+
+test("DGT bounded entrypoint reaches one queue cycle after refresh without changing stop or error boundaries", async (t) => {
+  // Execute the actual entrypoint control flow, replacing only external effects.
+  // Provider/download correctness is covered separately; this checks scheduling.
+  const source = await readFile(new URL("../../services/dgt-acquisition-agent/src/main.ts", import.meta.url), "utf8");
+  const body = stripTypeScriptTypes(source, { mode: "strip" })
+    .replace(/^import [^\n]+;\r?$/gmu, "");
+  assert.doesNotMatch(body, /^import /mu);
+  const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
+  const execute = new AsyncFunction("loadConfig", "DgtAcquisitionAgent", "sanitizedFailureCode", "writeFile", "process", "console", "setTimeout", body);
+
+  async function scenario({ enabled = true, runOnce = "true", failAt, signalDuring } = {}) {
+    const events = [];
+    const listeners = new Map();
+    const config = { enabled };
+    const failure = new Error("bounded fixture failure");
+    let fresh = false;
+    let ticks = 0;
+    class Agent {
+      constructor(actual) { assert.equal(actual, config); }
+      async initialize() { events.push("initialize"); }
+      async refreshCatalog() {
+        events.push("refresh");
+        if (failAt === "refresh") throw failure;
+        fresh = true;
+        if (signalDuring === "refresh") listeners.get("SIGTERM")();
+      }
+      async tick() {
+        assert.ok(++ticks <= 2, "entrypoint must not drain the queue");
+        if (!enabled) { events.push("disabled"); return false; }
+        // Match the preserved agent's initial catalog branch before its queue.
+        if (!fresh) { await this.refreshCatalog(); return true; }
+        events.push("claim-one");
+        if (failAt === "claim") throw failure;
+        return true;
+      }
+    }
+    const processFixture = {
+      env: { ROCKDEV_HEAVY_RUN_ONCE: runOnce },
+      once(signal, callback) { listeners.set(signal, callback); },
+    };
+    let rejection;
+    try {
+      await execute(async () => config, Agent, (error) => {
+        assert.equal(error, failure);
+        return "fixture_failure";
+      }, async (path, value, options) => {
+        assert.equal(path, "/tmp/rockdev-dgt-acquisition-agent-ready");
+        assert.equal(value, "ready\n");
+        assert.equal(options.mode, 0o600);
+        events.push("ready");
+        assert.ok(events.length < 12, "entrypoint must exit within its single cycle");
+      }, processFixture, { error(value) {
+        assert.deepEqual(JSON.parse(value), { event: "dgt_agent_tick_failed", code: "fixture_failure" });
+        events.push("sanitized-error");
+      } }, () => {
+        throw new Error("one-shot or stopped entrypoint must not sleep");
+      });
+    } catch (error) { rejection = error; }
+    return { events, rejection, failure };
+  }
+
+  await t.test("enabled one-shot refreshes then claims exactly once", async () => {
+    const result = await scenario();
+    assert.equal(result.rejection, undefined);
+    assert.deepEqual(result.events, ["initialize", "ready", "refresh", "claim-one", "ready"]);
+  });
+  await t.test("disabled one-shot makes no provider or queue call", async () => {
+    const result = await scenario({ enabled: false });
+    assert.equal(result.rejection, undefined);
+    assert.deepEqual(result.events, ["initialize", "ready", "disabled", "ready"]);
+  });
+  for (const failAt of ["refresh", "claim"]) {
+    await t.test(`${failAt} failure remains terminal and sanitized`, async () => {
+      const result = await scenario({ failAt });
+      assert.equal(result.rejection, result.failure);
+      assert.equal(result.events.at(-1), "sanitized-error");
+      assert.equal(result.events.filter((event) => event === "claim-one").length, failAt === "claim" ? 1 : 0);
+    });
+  }
+  await t.test("stop during refresh does not start a queued item", async () => {
+    const result = await scenario({ signalDuring: "refresh" });
+    assert.equal(result.rejection, undefined);
+    assert.deepEqual(result.events, ["initialize", "ready", "refresh", "ready"]);
+  });
+  await t.test("continuous mode keeps its existing tick and graceful stop", async () => {
+    const result = await scenario({ runOnce: "false", signalDuring: "refresh" });
+    assert.equal(result.rejection, undefined);
+    assert.deepEqual(result.events, ["initialize", "ready", "refresh", "ready"]);
+  });
+  await t.test("invalid run-once value still rejects before initialization", async () => {
+    const result = await scenario({ runOnce: "yes" });
+    assert.match(result.rejection.message, /must be exactly true or false/u);
+    assert.deepEqual(result.events, []);
+  });
+});
+
+
 
 async function withDgtEnabledEnvironment(callback) {
   const directory = await mkdtemp(join(tmpdir(), "rockdev-dgt-enabled-"));

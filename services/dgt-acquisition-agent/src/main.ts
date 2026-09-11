@@ -20,7 +20,12 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 
 while (!stopping) {
   let worked = false;
-  try { worked = await agent.tick(); }
+  try {
+    // A fresh agent's first tick only refreshes its catalog. In one-shot mode,
+    // finish that preflight before the single queued-work cycle.
+    if (runOnce && config.enabled) await agent.refreshCatalog();
+    if (!stopping) worked = await agent.tick();
+  }
   catch (error) {
     // Never log provider bodies, URLs, credentials, cookies, grants, leases, or filesystem paths.
     console.error(JSON.stringify({ event: "dgt_agent_tick_failed", code: sanitizedFailureCode(error) }));
