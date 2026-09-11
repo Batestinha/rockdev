@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { constants } from "node:fs";
+import { open } from "node:fs/promises";
+import { pathToFileURL } from "node:url";
+
+// App-owned, read-only admission hints. No claims, commands, subjects, paths or
+// credentials cross the host boundary; the normal workers retain final checks.
+export async function pendingHeavyWork(database, { dgt, generation, operational, dgtEnabled, detectorEnabled }) {
+  const exists = async (sql) => (await database.query(`SELECT EXISTS (${sql}) AS pending`)).rows[0].pending;
+  const acquisition = dgtEnabled && (
+    await exists(`SELECT 1 WHERE NOT EXISTS (
+      SELECT 1 FROM rockdev.dgt_catalog_snapshots
+      WHERE submitted_at > clock_timestamp() - interval '15 minutes')`)
+    || Boolean(await dgt.nextCredentialValidation())
+    || Boolean(await dgt.nextPreviewRequest())
+    || await exists(`SELECT 1 FROM rockdev.dgt_acquisition_jobs job
+      JOIN LATERAL (SELECT state FROM rockdev.dgt_acquisition_job_events
+        WHERE job_id = job.id ORDER BY occurred_at DESC, recorded_at DESC, id DESC LIMIT 1) latest ON true
+      WHERE latest.state IN ('QUEUED','DOWNLOADING','VALIDATING','PUBLISHING','CANCEL_REQUESTED')`)
+    || Boolean(await dgt.nextRetentionWork())
+  );
+  const detector = (detectorEnabled && (
+    Boolean(await generation.nextJob()) || Boolean(await generation.nextManualBoulderWork())
+  )) || Boolean(await operational.nextPublishedJob());
+  const exportWork = await exists(`SELECT 1 FROM rockdev.drawing_export_jobs job
+    JOIN rockdev.drawing_documents document ON document.id = job.drawing_document_id
+    WHERE (
+      (job.state IN ('QUEUED','RUNNING') AND job.adapter_cut_session_ulid IS NULL
+        AND document.export_freeze_state = 'FREEZING' AND document.export_lease_job_id = job.id
+        AND NOT EXISTS (SELECT 1 FROM rockdev.drawpile_export_worker_claims claim
+          WHERE claim.export_job_id = job.id AND claim.phase = 'FREEZE'
+            AND claim.outcome IS NULL AND claim.lease_expires_at > clock_timestamp()))
+      OR (job.state = 'VERIFYING' AND document.export_freeze_state = 'FROZEN'
+        AND job.adapter_cut_contract_version = 1 AND document.export_lease_job_id = job.id
+        AND NOT EXISTS (SELECT 1 FROM rockdev.drawing_export_bundles bundle WHERE bundle.export_job_id = job.id)
+        AND NOT EXISTS (SELECT 1 FROM rockdev.drawpile_export_worker_claims claim
+          WHERE claim.export_job_id = job.id AND claim.phase = 'VERIFY'
+            AND claim.outcome IS NULL AND claim.lease_expires_at > clock_timestamp()))
+      OR (job.state = 'SUCCEEDED'
+        AND EXISTS (SELECT 1 FROM rockdev.drawing_export_bundles bundle
+          JOIN rockdev.drawing_export_artifacts artifact ON artifact.bundle_id = bundle.id
+          WHERE bundle.export_job_id = job.id AND artifact.kind = 'PNG')
+        AND NOT EXISTS (SELECT 1 FROM rockdev.drawpile_export_worker_claims claim
+          WHERE claim.export_job_id = job.id AND claim.phase = 'PUBLISH'
+            AND (claim.outcome = 'COMPLETED' OR (claim.outcome IS NULL AND claim.lease_expires_at > clock_timestamp()))))
+    )`);
+  return { "rockdev-acquisition": acquisition, "rockdev-detector": detector, "rockdev-export": exportWork };
+}
+
+async function main() {
+  assert.equal(process.argv.length, 2, "pending-work probe takes no arguments");
+  assert.equal(process.env.NODE_ENV, "production");
+  const handle = await open(process.env.ROCKDEV_DATABASE_URL_FILE, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  let databaseUrl;
+  try {
+    const before = await handle.stat();
+    assert.ok(before.isFile() && before.nlink === 1 && before.uid === process.getuid()
+      && (before.mode & 0o077) === 0 && before.size > 0 && before.size <= 65536);
+    databaseUrl = (await handle.readFile("utf8")).trim();
+    const after = await handle.stat();
+    assert.ok(before.ino === after.ino && before.size === after.size && before.mtimeMs === after.mtimeMs);
+  } finally { await handle.close(); }
+  const { default: pg } = await import("pg");
+  const { RockdevDgtAcquisitionService } = await import("../../services/api/dist/rockdev/dgt-acquisition-service.js");
+  const { RockdevDetectorGenerationService } = await import("../../services/api/dist/rockdev/detector-generation-service.js");
+  const { RockdevOperationalDetectorService } = await import("../../services/api/dist/rockdev/operational-detector-service.js");
+  const database = new pg.Client({ connectionString: databaseUrl, application_name: "rockdev-pending-heavy-work",
+    connectionTimeoutMillis: 3000, statement_timeout: 1500, query_timeout: 2000 });
+  await database.connect();
+  try {
+    await database.query("BEGIN READ ONLY");
+    const detectorEnabled = process.env.ROCKDEV_DETECTOR_GENERATION_ENABLED === "true";
+    const jobs = await pendingHeavyWork(database, {
+      dgt: new RockdevDgtAcquisitionService(database),
+      generation: new RockdevDetectorGenerationService(database),
+      operational: new RockdevOperationalDetectorService(database, process.env.ROCKDEV_DETECTOR_SUBJECT_UUID,
+        undefined, undefined, process.env.ROCKDEV_LNEG_EXPERIMENT_ENABLED === "true", detectorEnabled),
+      dgtEnabled: process.env.ROCKDEV_DGT_ACQUISITION_ENABLED === "true", detectorEnabled,
+    });
+    console.log(JSON.stringify({ schemaVersion: "topomare.pending-heavy-work.v1", app: "rockdev", jobs }));
+  } finally {
+    await database.query("ROLLBACK").catch(() => {});
+    await database.end();
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch(() => { console.error("RockDev pending-work probe failed"); process.exitCode = 1; });
+}

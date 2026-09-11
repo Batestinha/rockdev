@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
+import { pendingHeavyWork } from "./pending-heavy-work.mjs";
 import {
   parseEnvironment,
   protectedFileMaximumBytes,
@@ -783,4 +784,29 @@ test("Mergin provisioning can reach only the dedicated audit database network", 
   delete disconnected.services["provision-mergin"].networks["mergin-backend"];
   assert.throws(() => validateRenderedCompose(disconnected, environment, { allowExample: true }),
     /mergin_provisioning_audit_network_missing/u);
+});
+
+test("pending heavy work preserves app feature gates and uses only read-only native eligibility methods", async () => {
+  let dgtCalls = 0, detectorCalls = 0;
+  const options = {
+    dgtEnabled: false, detectorEnabled: false,
+    dgt: { nextCredentialValidation: async () => { dgtCalls += 1; return {}; },
+      nextPreviewRequest: async () => null, nextRetentionWork: async () => null },
+    generation: { nextJob: async () => { detectorCalls += 1; return {}; }, nextManualBoulderWork: async () => null },
+    operational: { nextPublishedJob: async () => null },
+  };
+  const database = { query: async (sql) => {
+    assert.match(sql, /^SELECT EXISTS /u);
+    assert.doesNotMatch(sql, /\b(INSERT|UPDATE|DELETE|FOR UPDATE|SKIP LOCKED)\b/u);
+    return { rows: [{ pending: false }] };
+  } };
+  assert.deepEqual(await pendingHeavyWork(database, options), {
+    "rockdev-acquisition": false, "rockdev-detector": false, "rockdev-export": false });
+  assert.equal(dgtCalls + detectorCalls, 0);
+  assert.deepEqual(await pendingHeavyWork(database, { ...options, dgtEnabled: true, detectorEnabled: true }), {
+    "rockdev-acquisition": true, "rockdev-detector": true, "rockdev-export": false });
+  assert.equal(dgtCalls, 1); assert.equal(detectorCalls, 1);
+  const due = await pendingHeavyWork({ query: async () => ({ rows: [{ pending: true }] }) },
+    { ...options, dgtEnabled: true });
+  assert.equal(due["rockdev-acquisition"], true); assert.equal(due["rockdev-export"], true);
 });
