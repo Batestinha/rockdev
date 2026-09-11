@@ -27,7 +27,7 @@ export function merginProjectPublishLock(projectId: string): string {
   return `rockdev:mergin-project-publish:${projectId}`;
 }
 
-const ProjectSnapshotSchema = z.object({
+export const ProjectSnapshotSchema = z.object({
   id: z.string().uuid(),
   namespace: z.string().min(1).max(255),
   name: z.string().min(1).max(255),
@@ -39,7 +39,7 @@ const ProjectSnapshotSchema = z.object({
   }).passthrough()).max(100_000),
 }).passthrough();
 
-const LoginSchema = z.object({
+export const LoginSchema = z.object({
   username: z.string().min(1).max(255),
   session: z.object({ token: z.string().min(1).max(8_192) }).passthrough(),
 }).passthrough();
@@ -601,7 +601,7 @@ export class MerginCeOfflinePublisherTransport implements
   MerginOfflinePublisherTransport, MerginFieldProjectionTransport {
   private readonly origin: string;
 
-  constructor(origin: string, private readonly timeoutMs = 15_000) {
+  constructor(origin: string, private readonly timeoutMs = 15_000, private readonly fetchImplementation: typeof fetch = fetch) {
     const url = new URL(origin);
     if (url.username || url.password || url.search || url.hash ||
         !["http:", "https:"].includes(url.protocol) || url.pathname !== "/") {
@@ -923,7 +923,7 @@ export class MerginCeOfflinePublisherTransport implements
     }
   }
 
-  private async json(path: string, options: RequestOptions): Promise<unknown> {
+  protected async json(path: string, options: RequestOptions): Promise<unknown> {
     const response = await this.request(path, options);
     if (response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json") {
       throw new Error("Mergin response is not JSON");
@@ -931,14 +931,14 @@ export class MerginCeOfflinePublisherTransport implements
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(response.bytes));
   }
 
-  private async bytes(path: string, options: RequestOptions): Promise<Buffer> {
+  protected async bytes(path: string, options: RequestOptions): Promise<Buffer> {
     return (await this.request(path, options)).bytes;
   }
 
   private async request(path: string, options: RequestOptions): Promise<{ bytes: Buffer; headers: Headers }> {
     const headers = new Headers({ accept: "application/json", ...(options.headers ?? {}) });
     if (options.token) headers.set("authorization", `Bearer ${options.token}`);
-    const response = await fetch(new URL(path, `${this.origin}/`), {
+    const response = await this.fetchImplementation(new URL(path, `${this.origin}/`), {
       method: options.method ?? "GET",
       headers,
       ...(options.body !== undefined ? { body: options.body } : {}),
@@ -949,13 +949,30 @@ export class MerginCeOfflinePublisherTransport implements
       await response.body?.cancel();
       throw new Error(`Mergin request returned ${response.status}`);
     }
-    const declared = Number(response.headers.get("content-length") ?? "0");
-    if (declared > options.maximumBytes) {
+    const declared = response.headers.get("content-length");
+    if (declared !== null && (!/^(?:0|[1-9][0-9]*)$/u.test(declared) || Number(declared) > options.maximumBytes)) {
       await response.body?.cancel();
       throw new Error("Mergin response exceeded its declared byte bound");
     }
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.byteLength > options.maximumBytes) throw new Error("Mergin response exceeded its byte bound");
+    if (!response.body) return { bytes: Buffer.alloc(0), headers: response.headers };
+    const reader = response.body.getReader();
+    const chunks: Buffer[] = [];
+    let size = 0;
+    try {
+      while (true) {
+        const next = await reader.read();
+        if (next.done) break;
+        size += next.value.byteLength;
+        if (size > options.maximumBytes) throw new Error("Mergin response exceeded its byte bound");
+        chunks.push(Buffer.from(next.value));
+      }
+    } catch (error) { await reader.cancel().catch(() => undefined); throw error; }
+    finally { reader.releaseLock(); }
+    const encoding = response.headers.get("content-encoding");
+    if (declared !== null && (!encoding || encoding === "identity") && Number(declared) !== size) {
+      throw new Error("Mergin response length differs from its declared bound");
+    }
+    const bytes = Buffer.concat(chunks, size);
     return { bytes, headers: response.headers };
   }
 }
@@ -1401,7 +1418,7 @@ function safeDatabaseInteger(value: string, label: string): number {
   return parsed;
 }
 
-function geoPackagePoint(longitude: number, latitude: number): Uint8Array {
+export function geoPackagePoint(longitude: number, latitude: number): Uint8Array {
   const bytes = new Uint8Array(29);
   const view = new DataView(bytes.buffer);
   bytes.set([0x47, 0x50, 0x00, 0x01], 0);

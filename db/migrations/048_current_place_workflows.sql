@@ -504,7 +504,8 @@ BEGIN
     IF (jsonb_typeof(intake.payload->'publicationMarkers') = 'array'
       AND intake.payload->'publicationMarkers' = jsonb_build_array(jsonb_build_object(
         'kind','PLACE_COMMAND','ledgerId',command.id,'path','place-commands/'||command.id::text||'.json',
-        'size',octet_length(marker_bytes),'sha1',encode(digest(marker_bytes,'sha1'),'hex')))) IS NOT TRUE THEN
+        'size',octet_length(marker_bytes),'sha1',encode(digest(marker_bytes,'sha1'),'hex'),
+        'sha256',encode(digest(marker_bytes,'sha256'),'hex')))) IS NOT TRUE THEN
       RAISE EXCEPTION 'command marker is absent from the retained native version';
     END IF;
     IF event.status = 'applied' THEN

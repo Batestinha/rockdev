@@ -313,6 +313,13 @@ export class MerginReconciliationService {
 
       const nativeBaseline =
         finalVersion.provenanceKind === MERGIN_NATIVE_EMPTY_V0_PROVENANCE;
+      if(finalVersion.publicationMarkers.some(marker=>marker.kind==="PLACE_COMMAND")) {
+        // The command-specific reconciler must bind the retained receipt and
+        // apply footprint/GPS semantics before this version can be admitted.
+        // Never let an unhandled command fall through to ordinary field edits.
+        throw new MerginReconciliationError("place_command_reconciliation_unavailable",
+          "native place commands require their verified reconciliation handler");
+      }
       const actorUserId = nativeBaseline
         ? lockedProject.registrar_user_id
         : await this.resolveMerginAuthorOrRegistrarBootstrap(

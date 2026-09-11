@@ -614,7 +614,14 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
       );
     }
     const sourceChangeKind = classifySourceChange(version.changes, sourceMetadata);
-    const publicationMarkers = extractPublicationMarkers(snapshot.files, version.changes);
+    const publicationMarkers = await extractPublicationMarkers(snapshot.files, version.changes, async (path) => {
+      const markerUrl = this.url(`v1/project/raw/${encodeURIComponent(projectPath.namespace)}/${encodeURIComponent(projectPath.projectName)}`);
+      markerUrl.searchParams.set("file",path);
+      markerUrl.searchParams.set("version",versionName);
+      const result = await this.authenticatedRequest("place command marker",markerUrl,4096);
+      requireStatus(result,200,"place command marker");
+      return result.bytes ?? new Uint8Array();
+    });
     if (sourceMetadata.size > this.geoPackageMaxBytes) {
       throw new MerginCeHttpTransportError(
         "response_too_large",
@@ -1357,20 +1364,26 @@ function classifySourceChange(
   return addedChanges.length === 1 ? "ADDED" : "UPDATED";
 }
 
-function extractPublicationMarkers(
+async function extractPublicationMarkers(
   snapshotFiles: z.infer<typeof MerginFileResponseSchema>[],
   changes: z.infer<typeof VersionChangesResponseSchema>,
-): z.infer<typeof MerginPublicationMarkerSchema>[] {
-  const markerPattern = /^(offline-batches|projection-intents)\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/u;
+  readCommandMarker:(path:string)=>Promise<Uint8Array>,
+): Promise<z.infer<typeof MerginPublicationMarkerSchema>[]> {
+  const markerPattern = /^(offline-batches|projection-intents|place-commands)\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/u;
   if ([...changes.updated, ...changes.removed].some((file) => markerPattern.test(file.path))) {
     throw new MerginCeHttpTransportError(
       "publication_marker_mutated",
       "a retained Rockdev publication marker was updated or removed",
     );
   }
-  return changes.added.flatMap((file) => {
+  const added=changes.added.filter(file=>markerPattern.test(file.path));
+  if(added.some(file=>file.path.startsWith("place-commands/"))&&added.length!==1) {
+    throw new MerginCeHttpTransportError("publication_marker_ambiguous","one native command version must contain exactly one publication marker");
+  }
+  const markers:z.infer<typeof MerginPublicationMarkerSchema>[]=[];
+  for(const file of added) {
     const match = markerPattern.exec(file.path);
-    if (!match) return [];
+    if (!match) continue;
     const snapshotFile = snapshotFiles.find((candidate) => candidate.path === file.path);
     if (!snapshotFile || snapshotFile.size !== file.size ||
         snapshotFile.checksum !== file.checksum) {
@@ -1379,14 +1392,25 @@ function extractPublicationMarkers(
         "a Rockdev publication marker differs from the immutable version manifest",
       );
     }
-    return [MerginPublicationMarkerSchema.parse({
-      kind: match[1] === "offline-batches" ? "OFFLINE_BATCH" : "FIELD_PROJECTION",
+    let markerSha256:string|undefined;
+    if(match[1]==="place-commands") {
+      if(file.size<1||file.size>4096) throw new MerginCeHttpTransportError("publication_marker_integrity_failure","command marker exceeds its byte bound");
+      const bytes=await readCommandMarker(file.path);
+      if(bytes.byteLength!==file.size||createHash("sha1").update(bytes).digest("hex")!==file.checksum) {
+        throw new MerginCeHttpTransportError("publication_marker_integrity_failure","command marker bytes differ from their immutable manifest");
+      }
+      markerSha256=createHash("sha256").update(bytes).digest("hex");
+    }
+    markers.push(MerginPublicationMarkerSchema.parse({
+      kind: match[1] === "offline-batches" ? "OFFLINE_BATCH" : match[1] === "projection-intents" ? "FIELD_PROJECTION" : "PLACE_COMMAND",
       ledgerId: match[2],
       path: file.path,
       size: file.size,
       sha1: file.checksum,
-    })];
-  });
+      ...(markerSha256?{sha256:markerSha256}:{}),
+    }));
+  }
+  return markers;
 }
 
 function versionGapError(): MerginCeHttpTransportError {

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { MerginPublicationMarkerSchema } from "../src/rockdev/mergin-ce-2025-7-3-adapter.js";
 import {
   MERGIN_CE_IMAGE_TARGET_TAG,
   MERGIN_CE_REPORTED_BUILD_HASH,
@@ -75,6 +76,23 @@ function transport(input?: {
 }
 
 describe("Mergin CE 2025.7.3 adapter", () => {
+  it("preserves historical intake hashes and only adds command marker evidence for the new field-v2 workflow",async()=>{
+    const legacy={kind:"OFFLINE_BATCH",ledgerId:project.upstreamProjectId,path:`offline-batches/${project.upstreamProjectId}.json`,size:128,sha1:"a".repeat(40)};
+    const before=await new MerginCe2025_7_3Adapter(transport()).readFinalVersion(project);
+    const after=await new MerginCe2025_7_3Adapter(transport({version:{...finalVersion,publicationMarkers:[legacy]}})).readFinalVersion(project);
+    expect(after?.canonicalPayload).toBe(before?.canonicalPayload);expect(after?.changesetSha256).toBe(before?.changesetSha256);
+    const marker={...legacy,kind:"PLACE_COMMAND",path:`place-commands/${legacy.ledgerId}.json`,sha256:"b".repeat(64)};
+    const reader=(sha256:string)=>new MerginCe2025_7_3Adapter({async readCompatibilityDocument(){return compatibility;},
+      async readFinalProjectVersion(){return {...finalVersion,fieldSchemaVersion:"rockdev-field-v2",publicationMarkers:[{...marker,sha256}]};}})
+      .readFinalVersion({...project,fieldSchemaVersion:"rockdev-field-v2"});
+    const command=await reader(marker.sha256);
+    expect(JSON.parse(command!.canonicalPayload).publicationMarkers).toEqual([marker]);
+    expect((await reader("c".repeat(64)))?.changesetSha256).not.toBe(command?.changesetSha256);
+    await expect(new MerginCe2025_7_3Adapter(transport({version:{...finalVersion,publicationMarkers:[marker]}})).readFinalVersion(project))
+      .rejects.toMatchObject({code:"field_schema_version_mismatch"});
+    expect(MerginPublicationMarkerSchema.safeParse({...marker,sha256:undefined}).success).toBe(false);
+    expect(MerginPublicationMarkerSchema.safeParse({...legacy,sha256:marker.sha256}).success).toBe(false);
+  });
   it("normalizes exact native GeoPackage provenance and derives a deterministic envelope digest", async () => {
     const first = await new MerginCe2025_7_3Adapter(transport()).readFinalVersion(project);
     const second = await new MerginCe2025_7_3Adapter(transport()).readFinalVersion(project);

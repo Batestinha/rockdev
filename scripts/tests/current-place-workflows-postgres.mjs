@@ -87,7 +87,8 @@ const bundle=await build({entryPoints:[path.join(root,"scripts/tests/current-pla
     build.onResolve({filter:/^fastify$/},()=>({path:"fastify",namespace:"pinned-runtime"}));
     build.onLoad({filter:/.*/,namespace:"pinned-runtime"},()=>({contents:'import { createRequire } from "node:module"; export default createRequire("/app/package.json")("fastify");',loader:"js"}));
   }}]});
-const inputs=archive([["run.mjs",bundle.outputFiles[0].contents],["migrations.json",JSON.stringify(migrations)]]);
+const inputs=archive([["run.mjs",bundle.outputFiles[0].contents],["migrations.json",JSON.stringify(migrations)],
+  ["field-v2.sql",await readFile(path.join(root,"ops/mergin-project-v2/rockdev-field-v2.sql"))]]);
 report.sourceArchiveSha256=createHash("sha256").update(inputs).digest("hex");
 try {
   for(const digest of [image,apiImage]) await docker(["image","inspect",digest]);

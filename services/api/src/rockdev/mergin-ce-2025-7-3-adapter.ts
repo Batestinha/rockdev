@@ -26,17 +26,22 @@ const Sha1Schema = z
 
 export const MerginPublicationMarkerSchema = z
   .object({
-    kind: z.enum(["OFFLINE_BATCH", "FIELD_PROJECTION"]),
+    kind: z.enum(["OFFLINE_BATCH", "FIELD_PROJECTION", "PLACE_COMMAND"]),
     ledgerId: UuidSchema,
     path: z.string().min(1).max(1_000),
     size: z.number().int().positive().safe(),
     sha1: Sha1Schema,
+    sha256: Sha256Schema.optional(),
   })
   .strict()
   .superRefine((marker, context) => {
     const prefix = marker.kind === "OFFLINE_BATCH"
       ? "offline-batches"
-      : "projection-intents";
+      : marker.kind === "FIELD_PROJECTION" ? "projection-intents" : "place-commands";
+    if ((marker.kind === "PLACE_COMMAND") !== (marker.sha256 !== undefined)) {
+      context.addIssue({ code:z.ZodIssueCode.custom,path:["sha256"],
+        message:"place commands require the SHA-256 of downloaded marker bytes; historic marker shapes are unchanged" });
+    }
     if (marker.path !== `${prefix}/${marker.ledgerId}.json`) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
@@ -295,6 +300,10 @@ export class MerginCe2025_7_3Adapter {
             nativeChangesetSha256: finalVersion.nativeChangesetSha256,
           }
         : {};
+    if(finalVersion.publicationMarkers.some(marker=>marker.kind==="PLACE_COMMAND")&&
+      (finalVersion.provenanceKind!==MERGIN_NATIVE_GPKG_V1_PROVENANCE||finalVersion.fieldSchemaVersion!=="rockdev-field-v2")) {
+      throw new MerginCeAdapterError("field_schema_version_mismatch","place command markers require the current field-v2 schema");
+    }
     const canonicalPayload = canonicalJson({
       schemaVersion: finalVersion.schemaVersion,
       provenanceKind: finalVersion.provenanceKind,
@@ -306,6 +315,10 @@ export class MerginCe2025_7_3Adapter {
       ...positiveVersionFields,
       merginAuthor: finalVersion.merginAuthor,
       changes: finalVersion.changes,
+      // Preserve historical native intake bytes/digests. PLACE_COMMAND did not
+      // exist before this workflow and alone introduces the retained marker proof.
+      ...(finalVersion.publicationMarkers.some(marker=>marker.kind==="PLACE_COMMAND")
+        ? {publicationMarkers:finalVersion.publicationMarkers} : {}),
     });
     const changesetSha256 = createHash("sha256").update(canonicalPayload).digest("hex");
 

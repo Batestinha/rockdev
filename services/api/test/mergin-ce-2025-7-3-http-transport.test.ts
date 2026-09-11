@@ -91,6 +91,7 @@ interface MerginFileFixture {
 }
 
 interface AttachmentHistoryFixtureInput {
+  markerBytes?: Uint8Array;
   added?: MerginFileFixture[];
   updated?: MerginFileFixture[];
   removed?: MerginFileFixture[];
@@ -152,6 +153,8 @@ function attachmentHistoryFixture(input: AttachmentHistoryFixtureInput): {
     files: [...previousProject.files, ...(input.previousFiles ?? [])],
   });
   return fixtureFetch((request) => {
+    if(input.markerBytes&&request.url.pathname==="/v1/project/raw/field/rockdev"&&
+      request.url.searchParams.get("file")===input.snapshotFile?.path) return binaryResponse(input.markerBytes);
     if (request.url.pathname === "/v1/project/field/rockdev") {
       const requestedVersion = request.url.searchParams.get("version");
       if (requestedVersion === "v4") return jsonResponse(currentProjectBody);
@@ -277,6 +280,31 @@ async function readV4(instance: MerginCe2025_7_3HttpTransport): Promise<unknown 
 }
 
 describe("Mergin CE 2025.7.3 HTTP transport", () => {
+  it("downloads exact native command marker bytes and retains SHA-256 evidence",async()=>{
+    const ledgerId="018fd3dd-7f55-7c33-b2c7-66c6f7f14d31",bytes=Buffer.from('{"immutable":"command"}');
+    const marker=attachmentFile(createHash("sha1").update(bytes).digest("hex"),{path:`place-commands/${ledgerId}.json`,size:bytes.length});
+    const fixture=attachmentHistoryFixture({snapshotFile:marker,added:[marker],markerBytes:bytes});
+    await expect(readV4(transport(fixture.fetch))).resolves.toMatchObject({publicationMarkers:[{
+      kind:"PLACE_COMMAND",ledgerId,path:marker.path,size:bytes.length,sha1:marker.checksum,
+      sha256:createHash("sha256").update(bytes).digest("hex"),
+    }]});
+    const read=fixture.requests.find(request=>request.url.searchParams.get("file")===marker.path);
+    expect(read?.url.searchParams.get("version")).toBe("v4");
+  });
+  it("rejects mismatching command marker bytes and bounds marker downloads",async()=>{
+    const marker=attachmentFile("a".repeat(40),{path:"place-commands/018fd3dd-7f55-7c33-b2c7-66c6f7f14d31.json",size:4});
+    for(const size of [4,4097]) {
+      const changed={...marker,size};
+      const fixture=attachmentHistoryFixture({snapshotFile:changed,added:[changed],markerBytes:Buffer.from("fake")});
+      await expect(readV4(transport(fixture.fetch))).rejects.toMatchObject({code:"publication_marker_integrity_failure"});
+      if(size>4096)expect(fixture.requests.some(request=>request.url.searchParams.get("file")===marker.path)).toBe(false);
+    }
+  });
+  it("rejects mutation of a command marker before extracting feature changes",async()=>{
+    const marker=attachmentFile("a".repeat(40),{path:"place-commands/018fd3dd-7f55-7c33-b2c7-66c6f7f14d31.json",size:128});
+    const fixture=attachmentHistoryFixture({snapshotFile:marker,updated:[marker]});
+    await expect(readV4(transport(fixture.fetch))).rejects.toMatchObject({code:"publication_marker_mutated"});
+  });
   it("retains exact immutable Rockdev publication-marker metadata", async () => {
     const ledgerId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d31";
     const markerBytes = Buffer.from("retained marker", "utf8");

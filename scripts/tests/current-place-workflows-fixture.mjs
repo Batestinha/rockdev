@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { DatabaseSync } from "node:sqlite";
 import { CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION, canonicalJson } from "../../packages/contracts/src/index.ts";
 import { prepareActiveMerginLedgerFixture, finalizeMerginLedgerFixture } from "../../services/api/test/mergin-provisioning-ledger-fixture.ts";
+import { applyPlaceCommand, placeCommandMarkerBytes, validatePlaceCommandPublication } from "../../services/api/src/rockdev/mergin-place-command-transport.ts";
+import { geoPackagePoint } from "../../services/api/src/rockdev/mergin-offline-publisher.ts";
 
 const hash = (value) => createHash("sha256").update(typeof value === "string" ? value : canonicalJson(value)).digest("hex");
 const point = { type: "Point", coordinates: [-9,38] };
@@ -285,7 +289,7 @@ export async function verifyCurrentWorkflows(client, fixture, checks, connect) {
     }
   });
   const positionCommand=await transaction(client,"rockdev_api",()=>enqueue(client,fixture,fixture.boulder,"BOULDER_POSITION",
-    {location:{type:"Point",coordinates:[-9.01,38]},positionSource:"GPS",accuracyMetres:4.25,observedAt:now}));
+    {location:{type:"Point",coordinates:[-9.0123456789123,38.0123456789123]},positionSource:"GPS",accuracyMetres:4.25,observedAt:now}));
   assert.equal(positionCommand.request.accuracyMetres,4.25);
   assert.equal(positionCommand.request.observedAt,now);
   assert.deepEqual((await client.query("SELECT ST_AsGeoJSON(location)::jsonb AS location FROM rockdev.boulders WHERE id=$1",[fixture.boulder])).rows[0].location,point);
@@ -319,7 +323,7 @@ export async function verifyCurrentWorkflows(client, fixture, checks, connect) {
   checks.push("two concurrent API connections admit only one command; a new command is allowed after a retained terminal failure");
   const markerText=canonicalJson(expected.marker);
   const nativeMarker={kind:"PLACE_COMMAND",ledgerId:command.id,path:`place-commands/${command.id}.json`,
-    size:Buffer.byteLength(markerText),sha1:createHash("sha1").update(markerText).digest("hex")};
+    size:Buffer.byteLength(markerText),sha1:createHash("sha1").update(markerText).digest("hex"),sha256:hash(expected.marker)};
   const parentFeature=(await client.query("SELECT source_feature_id FROM rockdev.development_place_containers WHERE id=$1",[fixture.area])).rows[0].source_feature_id;
   const change={operation:"UPSERT",entityKind:"DEVELOPMENT_PLACE",featureId:command.source_feature_id,payload:{
     kind:"SECTOR",parentFeatureId:parentFeature,name:expected.result.name,lifecycle:expected.result.lifecycle,
@@ -342,11 +346,14 @@ export async function verifyCurrentWorkflows(client, fixture, checks, connect) {
     VALUES ($1,$2,$3,'RECONCILIATION',1,$4,$5,$6,$7,$8)`;
   const receiptValues=(intake,applied)=>[randomUUID(),command.id,applied.id,intake,fake,hash(expected.marker),expected.result,hash(expected.result)];
   await transaction(client,"rockdev_mergin_worker",async()=>{
-    await client.query("SAVEPOINT missing_native_marker");
-    const wrongIntake=await insertIntake([]);
-    const wrongApplied=await event(client,command,"applied",{version:1});
-    await rejected(client,receiptSql,receiptValues(wrongIntake,wrongApplied),/marker is absent/u);
-    await client.query("ROLLBACK TO SAVEPOINT missing_native_marker");
+    for(const invalidMarkers of [[],[{...nativeMarker,sha256:fake}],
+      [Object.fromEntries(Object.entries(nativeMarker).filter(([key])=>key!=="sha256"))]]) {
+      await client.query("SAVEPOINT missing_native_marker");
+      const wrongIntake=await insertIntake(invalidMarkers);
+      const wrongApplied=await event(client,command,"applied",{version:1});
+      await rejected(client,receiptSql,receiptValues(wrongIntake,wrongApplied),/marker is absent/u);
+      await client.query("ROLLBACK TO SAVEPOINT missing_native_marker");
+    }
     const intake=await insertIntake([nativeMarker]);
     const applied=await event(client,command,"applied",{version:1});
     await rejected(client,receiptSql,receiptValues(intake,applied),/no exact accepted/u);
@@ -367,4 +374,58 @@ export async function verifyCurrentWorkflows(client, fixture, checks, connect) {
   });
   assert.equal((await client.query("SELECT status FROM rockdev.current_place_mergin_command_status WHERE command_id=$1",[command.id])).rows[0].status,"applied");
   checks.push("applied receipts reject missing native markers, missing or different accepted changes, and unchanged canonical state; exact atomic reconciliation succeeds");
+  await verifyNativeMaterialization(client,fixture,checks);
+}
+
+async function verifyNativeMaterialization(client,fixture,checks) {
+  const schema=await readFile("/tmp/workflows/field-v2.sql","utf8");
+  const rows=(await client.query(`SELECT id,source_feature_id,kind::text,parent_id,name,lifecycle::text,
+    aggregate_revision,geometry_revision,ST_AsGeoJSON(label_point,9,0)::jsonb AS location,NULL::text AS notes
+    FROM rockdev.development_place_containers WHERE id=ANY($1::uuid[])
+    UNION ALL SELECT b.id,b.source_feature_id,'BOULDER',b.parent_place_id,b.name,p.lifecycle::text,
+    b.aggregate_revision,b.geometry_revision,ST_AsGeoJSON(b.location,9,0)::jsonb,b.notes
+    FROM rockdev.boulders b JOIN rockdev.development_place_containers p ON p.id=b.parent_place_id WHERE b.id=$2`,
+    [[fixture.region,fixture.area,fixture.sector],fixture.boulder])).rows;
+  const retained=(await client.query(`SELECT DISTINCT ON(c.operation) c.*,s.status,s.revision AS status_revision,
+    s.recorded_at AS status_at,s.failure_code,s.source_project_version,
+    rockdev.place_mergin_command_expected_result(c) AS result,rockdev.place_mergin_command_marker(c) AS marker
+    FROM rockdev.place_mergin_commands c JOIN rockdev.current_place_mergin_command_status s ON s.command_id=c.id
+    WHERE coalesce(c.container_place_id,c.boulder_id)=ANY($1::uuid[]) ORDER BY c.operation,c.created_at,c.id`,
+    [[fixture.region,fixture.area,fixture.sector,fixture.boulder]])).rows;
+  assert.equal(retained.length,4);
+  for(const command of retained) {
+    const parent=rows.find(row=>row.id===command.basis.parentId);
+    const input=validatePlaceCommandPublication({command:{schemaVersion:1,contract:"topomare.rockdev.place-mergin-command.v1",
+      commandId:command.id,placeId:command.basis.placeId,placeKind:command.place_kind,
+      source:{projectId:command.source_project_id,featureId:command.source_feature_id,fieldSchemaVersion:"rockdev-field-v2"},
+      actor:{kind:"PLATFORM_USER",subject:command.actor_user_id},request:command.request,requestSha256:command.request_sha256,
+      status:command.status,statusRevision:Number(command.status_revision),createdAt:command.created_at.toISOString(),statusAt:command.status_at.toISOString(),
+      ...(command.failure_code===null?{}:{failureCode:command.failure_code}),
+      ...(command.source_project_version===null?{}:{sourceProjectVersion:Number(command.source_project_version)})},
+      basis:command.basis,basisSha256:command.basis_sha256,result:command.result,parentFeatureId:parent?.source_feature_id??null});
+    assert.equal(placeCommandMarkerBytes(input).toString("utf8"),canonicalJson(command.marker));
+    const database=new DatabaseSync(":memory:",{allowExtension:false});
+    try {
+      database.exec(schema);
+      for(const id of [fixture.region,fixture.area,fixture.sector,fixture.boulder]) {
+        const current=rows.find(row=>row.id===id),target=id===command.basis.placeId,basis=target?command.basis:null;
+        const parentRow=rows.find(row=>row.id===current.parent_id);
+        const location=target?(basis.kind==="BOULDER"?basis.location:basis.labelPoint):current.location;
+        database.prepare(`INSERT INTO development_places(id,kind,parent_id,name,lifecycle,aggregate_revision,geometry_revision,notes,observed_at,geom)
+          VALUES (?,?,?,?,?,?,?,?,?,?)`).run(current.source_feature_id,current.kind,parentRow?.source_feature_id??null,
+          basis?.name??current.name,basis?.lifecycle??current.lifecycle,basis?.aggregateRevision??Number(current.aggregate_revision),
+          basis?.geometryRevision??Number(current.geometry_revision),current.notes,now,location===null?null:geoPackagePoint(...location.coordinates));
+      }
+      applyPlaceCommand(database,input);
+      const actual=database.prepare("SELECT * FROM development_places WHERE id=?").get(command.source_feature_id);
+      assert.equal(actual.name,command.result.name);assert.equal(actual.aggregate_revision,command.result.aggregateRevision);
+      assert.equal(actual.geometry_revision,command.result.geometryRevision);
+      if(command.result.kind!=="BOULDER")assert.equal(actual.lifecycle,command.result.lifecycle);
+      const expectedPoint=command.result.kind==="BOULDER"?command.result.location:command.result.labelPoint;
+      const pointBytes=actual.geom===null?null:Buffer.from(actual.geom);
+      assert.deepEqual(pointBytes===null?null:[pointBytes.readDoubleLE(13),pointBytes.readDoubleLE(21)],expectedPoint?.coordinates??null);
+      assert.equal(database.prepare("SELECT count(*) AS n FROM development_places").get().n,4);
+    } finally {database.close();}
+  }
+  checks.push("Linux Node/SQLite materializes all four retained SQL command results, including precise GPS rounding; canonical marker bytes exactly match the PostgreSQL marker function");
 }

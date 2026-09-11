@@ -3,8 +3,9 @@
 Migration `048_current_place_workflows.sql` is additive and **unreleased**. It does
 not activate the client cutoff, start a publisher, or change canonical places
 when a command is queued. The API now connects command admission, status reads
-and action details. Migrations through 047 are unchanged. Native publication,
-reconciliation, browser integration and the full cutoff/tuning plan remain in
+and action details. A native command transport and exact-version marker intake
+are implemented. Migrations through 047 are unchanged. Publisher orchestration,
+command reconciliation, browser integration and the full cutoff/tuning plan remain in
 progress; this branch is not ready for a production rollout.
 
 ## Retained command and action evidence
@@ -35,17 +36,44 @@ also requires the canonical place to equal the requested result. The accepted
 event sequence is independent of the place aggregate revision. A committed or
 applied status without its receipt rolls back at commit.
 
-The future publisher must write the canonical JSON returned by
+The native command transport writes the canonical JSON returned by
 `place_mergin_command_marker(command)` as UTF-8 **without a trailing newline** to
 `place-commands/<command UUID>.json`. The marker binds command/source identity,
-actor and request/basis/result digests. The future transport must recognize a
-`PLACE_COMMAND` publication marker and retain its path, size and SHA-1 in the
-native intake's `publicationMarkers` array. The current adapter does not yet
-retain those command markers in its canonical intake payload. The existing
+actor and request/basis/result digests. Intake downloads that exact version's
+marker within a 4096-byte limit, checks its manifest size/SHA-1, and retains the
+actual SHA-256 with its path, size and SHA-1. SQL reconciliation receipts require
+all of those fields. Command versions retain `publicationMarkers` in the hashed
+canonical payload; historical offline/projection payload bytes and hashes remain
+unchanged. Updated/deleted markers and mixed or multiple command markers fail.
+
+`MerginCePlaceCommandTransport` checks the exact source version and frozen native
+basis, updates one existing field-v2 feature and preserves unrelated fields,
+features and tables. Only the requested operation changes name, lifecycle or
+point geometry, with exact aggregate/geometry increments. Rename and lifecycle
+preserve the original geometry bytes, including precision beyond canonical
+PostGIS serialization. No parent, notes or projection proof is rewritten.
+The writer checks the full unrelated database content before committing SQLite.
+Native uploads contain exactly the updated GeoPackage and one new marker.
+Actual native author, version, manifest, marker and GeoPackage bytes must match.
+
+A lost response after attempting native commit remains uncertain. Recovery reads
+the original N+1 version even if the project head has advanced; it never relabels
+a later version or starts a duplicate push. It also reads the frozen preceding
+version N, applies only the retained command in a private SQLite copy, and
+compares every logical row and schema object to N+1. Matching the target and marker
+alone cannot conceal unrelated changes. GeoPackages are bounded to 32 MiB, and
+verification to 200 schema objects, 20,000 rows and 64 MiB of encoded row content.
+HTTP reads stop at their byte bounds. Private temporary copies are removed.
+
+The existing
 field-v2 GeoPackage remains point-only: verified command reconciliation must
 apply a container's requested footprint from the immutable command, and retain
-the requested GPS/manual position attribution for Boulder commands. Those worker
-connections and native publication/reconciliation acceptance tests are pending.
+the requested GPS/manual position attribution for Boulder commands. Publisher
+claiming/serialization, permission revalidation and the command-specific
+reconciliation handler are still pending. Until that handler is connected, the
+reconciler explicitly rolls back a command-marked version before intake insertion
+or cursor advancement; it cannot fall through to ordinary field edits. No worker
+loop invokes the new transport and no production command workflow is enabled.
 
 `place_action_details` is optional evidence bound to one existing place,
 Boulder, correction or Mergin-command action. Actor, target, revisions, request
@@ -104,6 +132,11 @@ Current v3 route integration and policy-1 retirement at cutoff are pending.
 All 44 contract tests pass, including ten workflow/actor/review tests. The
 contracts and API builds and API typecheck pass with the existing prerequisites.
 The focused viewport, preview-locking and spatial-phase route tests also pass.
+The native transport/adapter/HTTP/publisher and reconciliation suites pass 88
+focused tests. These include all four real SQLite operations, native push and
+uncertain-response recovery with a fake Mergin server, exact preceding-version
+reconstruction, crossed author/marker/result and unrelated-content rejection,
+stream bounds, historical payload compatibility and unhandled-command rollback.
 The broader Windows API run passed 160 tests and failed 11 tests in unchanged
 configuration/private-file/symlink checks that require POSIX identity, mode bits
 or `O_NOFOLLOW`. Its log is `verification/rockdev-place-api-tests-01.log` in the
@@ -132,8 +165,8 @@ $env:ROCKDEV_TEST_REPORT = '<new absolute JSON report path>'
 npm run test:current-place-workflows:postgres
 ```
 
-The successful `rockdev-current-workflows-postgres-16.json` report completed at
-`2026-09-11T20:17:39Z`: clean migration, populated 047→048 upgrade, 22 check groups,
+The successful `rockdev-current-workflows-postgres-18.json` report completed at
+`2026-09-11T20:55:31Z`: clean migration, populated 047→048 upgrade, 23 check groups,
 real role restrictions and concurrent connections, and full backup/restore of
 all 180 Rockdev tables pass. Historical evidence includes a positive potential
 of 2 and a null admitted by the previous policy. The suite rejects invented
@@ -146,8 +179,17 @@ GPS evidence, 90 distinct lifecycle transitions across all container kinds,
 drift, and concurrent idempotent admission on independent connections. An injected
 detail-write failure rolls back the command, queued event, audit and outbox together.
 The phase-047 API test proves that unavailable commands cannot cause direct writes.
+The Linux Node/SQLite fixture materializes all four actual PostgreSQL command
+results, including precise GPS rounding, and proves TypeScript marker bytes equal
+the SQL function's canonical bytes. Missing or incorrect downloaded marker
+SHA-256 fails the reconciliation receipt. The full backup still covers 180 tables.
 
 The tests use explicit simulated native/model/media records. They do not call
 real Mergin or Platform, publish a native project, verify actual media bytes, execute
 a detector, or verify browser flows. The harness runs recorded source overlays;
 final release images and the complete rollout gates remain required.
+
+The shared 2026-09-11 plan amendment also requires access maps, QR/coordinate
+evidence, legends, guidebook attributes, georeferencing, interpretation approval
+and coordinated versioned RockDB publication. Those requirements remain pending;
+this command checkpoint does not complete that scope or either full plan.
