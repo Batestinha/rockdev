@@ -6,12 +6,14 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { canonicalJson, type RockdevPlaceMerginCommandRequest } from "@topomare/rockdev-contracts";
 import { geoPackagePoint, MerginCeOfflinePublisherTransport, PublicationCommitUncertainError } from "../src/rockdev/mergin-offline-publisher.js";
+import { MerginCe2025_7_3HttpTransport } from "../src/rockdev/mergin-ce-2025-7-3-http-transport.js";
 import {
   applyPlaceCommand, MerginCePlaceCommandTransport, placeCommandMarkerBytes, placeCommandMarkerPath,
-  validatePlaceCommandPublication, type PlaceCommandPublicationInput,
+  validatePlaceCommandPublication, type PlaceCommandPublicationInput, type PlaceCommandNativeProofRequest,
 } from "../src/rockdev/mergin-place-command-transport.js";
 
 const schema=await readFile(new URL("../../../ops/mergin-project-v2/rockdev-field-v2.sql",import.meta.url),"utf8");
+const config=await readFile(new URL("./fixtures/mergin-ce-2025-7-3/config.json",import.meta.url),"utf8");
 const point={type:"Point" as const,coordinates:[-9,38] as [number,number]};
 const moved={type:"Point" as const,coordinates:[-9.01,38.01] as [number,number]};
 const polygon={type:"Polygon" as const,coordinates:[[[-9.1,37.9],[-8.9,37.9],[-8.9,38.1],[-9.1,38.1],[-9.1,37.9]] as [number,number][]]};
@@ -50,20 +52,26 @@ function database() {
 }
 
 interface NativeFile {path:string;size:number;checksum:string;chunks?:string[]}
-interface NativeVersion {files:Map<string,Buffer>;metadata:{name:string;namespace:string;project_name:string;author:string;
+interface NativeVersion {files:Map<string,Buffer>;metadata:{name:string;namespace:string;project_name:string;author:string;created:string;
   changes:{added:NativeFile[];updated:NativeFile[];removed:NativeFile[]}}}
 async function fakeMergin(options:{dropFinish?:boolean}={}) {
   const seeded=database();seeded.db.close();
   const base=await readFile(seeded.path),versions=new Map<number,NativeVersion>();
-  versions.set(3,{files:new Map([["rockdev.gpkg",base]]),metadata:{name:"v3",namespace:"field",project_name:"rockdev",author:`tm-${actorId.replaceAll("-","")}`,
+  versions.set(3,{files:new Map([["rockdev.gpkg",base]]),metadata:{name:"v3",namespace:"field",project_name:"rockdev",author:`tm-${actorId.replaceAll("-","")}`,created:instant,
     changes:{added:[],updated:[],removed:[]}}});
-  const state={head:3,pushes:0,finishes:0,dropFinish:options.dropFinish??false};
+  const state={head:3,pushes:0,finishes:0,dropFinish:options.dropFinish??false,actorAccessRevoked:false};
+  const requestDetails:{url:URL;method:string;login?:string}[]=[];
   const requests:URL[]=[];let transaction:{id:string;version:number;changes:NativeVersion["metadata"]["changes"]}|undefined;
   const uploads=new Map<string,Buffer>();
   const json=(value:unknown)=>new Response(JSON.stringify(value),{status:200,headers:{"content-type":"application/json"}});
   const fetcher:typeof fetch=async(raw,init)=>{
-    const url=new URL(String(raw));requests.push(url);
-    if(url.pathname==="/v1/auth/login") return json({username:`tm-${actorId.replaceAll("-","")}`,session:{token:"native-session-token"}});
+    const url=new URL(String(raw));requests.push(url);requestDetails.push({url,method:init?.method??"GET"});
+    if(url.pathname==="/config")return json(JSON.parse(config));
+    if(url.pathname==="/v1/auth/login") {
+      const login=(JSON.parse(String(init?.body)) as {login:string}).login;requestDetails.at(-1)!.login=login;
+      if(state.actorAccessRevoked&&login!=="fixture-native-reader")return new Response(null,{status:403});
+      return json({username:login,session:{token:"native-session-token",expire:new Date(Date.now()+90_000).toISOString()}});
+    }
     if(url.pathname==="/v1/project/field/rockdev") {
       const number=url.searchParams.has("version")?Number(url.searchParams.get("version")!.slice(1)):state.head;
       const item=versions.get(number);if(!item)return new Response(null,{status:404});
@@ -77,6 +85,7 @@ async function fakeMergin(options:{dropFinish?:boolean}={}) {
       const bytes=versions.get(Number(url.searchParams.get("version")!.slice(1)))?.files.get(url.searchParams.get("file")!);
       return bytes?new Response(new Uint8Array(bytes),{status:200,headers:{"content-type":"application/octet-stream","content-length":String(bytes.length)}}):new Response(null,{status:404});
     }
+    if(url.pathname.startsWith("/v1/resource/changesets/field/rockdev/"))return json([]);
     if(url.pathname==="/v1/project/push/field/rockdev") {
       const request=JSON.parse(String(init?.body)) as {version:string;changes:NativeVersion["metadata"]["changes"]};
       expect(request.version).toBe(`v${state.head}`);state.pushes++;
@@ -91,13 +100,13 @@ async function fakeMergin(options:{dropFinish?:boolean}={}) {
         const bytes=uploads.get(file.chunks![0]!)!;expect(sha1(bytes)).toBe(file.checksum);expect(bytes.length).toBe(file.size);next.set(file.path,bytes);
       }
       state.head=transaction.version;state.finishes++;
-      versions.set(state.head,{files:next,metadata:{name:`v${state.head}`,namespace:"field",project_name:"rockdev",author:`tm-${actorId.replaceAll("-","")}`,changes:transaction.changes}});
+      versions.set(state.head,{files:next,metadata:{name:`v${state.head}`,namespace:"field",project_name:"rockdev",author:`tm-${actorId.replaceAll("-","")}`,created:instant,changes:transaction.changes}});
       if(state.dropFinish){state.dropFinish=false;throw new Error("response lost after native commit");}
       return json({ok:true});
     }
     throw new Error(`unexpected fake Mergin request: ${url.pathname}`);
   };
-  return {state,versions,requests,transport:new MerginCePlaceCommandTransport("https://mergin.example.test",15000,fetcher),fetcher};
+  return {state,versions,requests,requestDetails,transport:new MerginCePlaceCommandTransport("https://mergin.example.test",15000,fetcher),fetcher};
 }
 const runtime=()=>({projectPath:"field/rockdev",upstreamProjectId:upstream,
   credential:{login:`tm-${actorId.replaceAll("-","")}`,password:"isolated-lease-password",expiresAt:new Date(Date.now()+90_000).toISOString()}});
@@ -217,6 +226,92 @@ describe("native command publication and uncertain-commit recovery",()=>{
     const bytes=await readFile(path);native.files.set("rockdev.gpkg",bytes);
     native.metadata.changes.updated[0]={path:"rockdev.gpkg",size:bytes.length,checksum:sha1(bytes)};
     await expect(fake.transport.publishCommand({...command,...runtime()})).rejects.toMatchObject({code:"publication_unrequested_change"});
+    expect(fake.state.pushes).toBe(1);
+  });
+});
+
+async function readerProof(fake:Awaited<ReturnType<typeof fakeMergin>>,command:PlaceCommandPublicationInput) {
+  const reader=new MerginCe2025_7_3HttpTransport({baseUrl:"https://mergin.example.test",providerNamespace:"fixture-mergin",
+    readCredential:async()=>({login:"fixture-native-reader",password:"isolated-reader-password"}),fetch:fake.fetcher,
+    extractGeoPackage:async()=>({fieldSchemaVersion:"rockdev-field-v2",changes:[{operation:"UPSERT",entityKind:"DEVELOPMENT_PLACE",
+      featureId:command.command.source.featureId,payload:{name:command.result.name}}]})});
+  // Native extraction is an explicit stub; the proof itself reads and compares
+  // both real SQLite GeoPackages independently of this extractor result.
+  const intake=await reader.readFinalProjectVersion({providerNamespace:"fixture-mergin",expectedProjectId:upstream,
+    projectPath:"field/rockdev",expectedVersion:4,fieldSchemaVersion:"rockdev-field-v2"}) as {
+      versionManifestSha256:string;merginAuthor:string;sourceGeoPackageSha256:string};
+  const request:PlaceCommandNativeProofRequest={publication:command,providerNamespace:"fixture-mergin",expectedProjectId:upstream,
+    projectPath:"field/rockdev",expectedVersionManifestSha256:intake.versionManifestSha256,
+    expectedMerginAuthor:intake.merginAuthor,expectedGeoPackageSha256:intake.sourceGeoPackageSha256};
+  return {reader,request};
+}
+
+describe("independent native reader command proof",()=>{
+  it.each(["RENAME","LIFECYCLE","BOULDER_POSITION","CONTAINER_GEOMETRY"] as const)("proves %s after actor revocation and a later native version without publishing again",async(operation)=>{
+    const fake=await fakeMergin({dropFinish:true}),command=input(operation);
+    await expect(fake.transport.publishCommand({...command,...runtime()})).rejects.toBeInstanceOf(PublicationCommitUncertainError);
+    fake.state.actorAccessRevoked=true;fake.state.head=7;
+    fake.versions.set(7,{...fake.versions.get(4)!,files:new Map([["rockdev.gpkg",Buffer.from("later native bytes")]])});
+    const firstRead=fake.requestDetails.length,{reader,request}=await readerProof(fake,command);
+    await expect(reader.readPlaceCommandPublication(request)).resolves.toEqual({projectVersion:4,
+      author:runtime().credential.login,sourceGeoPackageSha256:request.expectedGeoPackageSha256,
+      markerSha256:createHash("sha256").update(placeCommandMarkerBytes(command)).digest("hex"),observedState:command.result,recovered:true});
+    await expect(reader.readPlaceCommandPublication({...request,publication:{...command,
+      command:{...command.command,status:"committed",statusRevision:3,sourceProjectVersion:4}}}))
+      .resolves.toMatchObject({projectVersion:4,author:runtime().credential.login,recovered:true});
+    const reads=fake.requestDetails.slice(firstRead);
+    expect(reads.filter(request=>request.method!=="GET").map(request=>({path:request.url.pathname,login:request.login})))
+      .toEqual([{path:"/v1/auth/login",login:"fixture-native-reader"}]);
+    expect(reads.filter(request=>request.url.pathname.includes("/raw/")).every(request=>["v3","v4"].includes(request.url.searchParams.get("version")!))).toBe(true);
+    expect(fake.state.pushes).toBe(1);expect(fake.state.finishes).toBe(1);
+  });
+  it.each(["provider","project","author","manifest","GeoPackage","command state","source version","basis"] as const)("rejects crossed %s evidence without a native write",async(crossed)=>{
+    const fake=await fakeMergin(),command=input();await fake.transport.publishCommand({...command,...runtime()});
+    const {reader,request}=await readerProof(fake,command);
+    if(crossed==="provider")request.providerNamespace="unrelated-provider";
+    if(crossed==="project")request.expectedProjectId=randomUUID();
+    if(crossed==="author")request.expectedMerginAuthor="unrelated-author";
+    if(crossed==="manifest")request.expectedVersionManifestSha256="0".repeat(64);
+    if(crossed==="GeoPackage")request.expectedGeoPackageSha256="0".repeat(64);
+    if(crossed==="command state")request.publication={...command,command:{...command.command,status:"queued",statusRevision:1}};
+    if(crossed==="source version")request.publication={...command,command:{...command.command,status:"committed",statusRevision:3,sourceProjectVersion:5}};
+    if(crossed==="basis")request.publication={...command,basisSha256:"0".repeat(64)};
+    const before=fake.requestDetails.length;
+    await expect(reader.readPlaceCommandPublication(request)).rejects.toThrow();
+    if(["provider","command state","source version","basis"].includes(crossed))expect(fake.requestDetails).toHaveLength(before);
+    expect(fake.requestDetails.slice(before).every(request=>request.method==="GET")).toBe(true);expect(fake.state.pushes).toBe(1);
+  });
+  it.each(["target notes","another feature","metadata","schema"] as const)("rejects matching intake/marker digests when %s changes outside the command",async(corruption)=>{
+    const fake=await fakeMergin(),command=input("BOULDER_POSITION");await fake.transport.publishCommand({...command,...runtime()});
+    const native=fake.versions.get(4)!,path=join(tmpdir(),`rockdev-command-reader-${randomUUID()}.gpkg`);files.push(path);
+    await writeFile(path,native.files.get("rockdev.gpkg")!);const db=new DatabaseSync(path,{allowExtension:false});
+    try {
+      if(corruption==="target notes")db.prepare("UPDATE development_places SET notes='Different notes' WHERE id=?").run(command.basis.sourceFeatureId);
+      if(corruption==="another feature")db.prepare("UPDATE development_places SET name='Different name' WHERE id=?").run(nativeIds[0]!);
+      if(corruption==="metadata")db.exec("UPDATE gpkg_contents SET description='Different description'");
+      if(corruption==="schema")db.exec("CREATE TABLE unexpected(value TEXT)");
+    } finally {db.close();}
+    const bytes=await readFile(path);native.files.set("rockdev.gpkg",bytes);
+    native.metadata.changes.updated[0]={path:"rockdev.gpkg",size:bytes.length,checksum:sha1(bytes)};
+    const {reader,request}=await readerProof(fake,command);
+    await expect(reader.readPlaceCommandPublication(request)).rejects.toMatchObject({code:"publication_unrequested_change"});
+    expect(fake.state.pushes).toBe(1);
+  });
+  it.each(["added","changed","removed"] as const)("rejects an unrelated native file that was %s despite an incomplete version delta",async(corruption)=>{
+    const fake=await fakeMergin(),command=input();
+    if(corruption!=="added")fake.versions.get(3)!.files.set("photos/retained.png",Buffer.from("retained protected fixture"));
+    await fake.transport.publishCommand({...command,...runtime()});
+    if(corruption==="removed")fake.versions.get(4)!.files.delete("photos/retained.png");
+    else fake.versions.get(4)!.files.set("photos/retained.png",Buffer.from("unexpected different bytes"));
+    const {reader,request}=await readerProof(fake,command);
+    await expect(reader.readPlaceCommandPublication(request)).rejects.toMatchObject({code:"publication_unrequested_change"});
+    await expect(fake.transport.publishCommand({...command,...runtime()})).rejects.toMatchObject({code:"publication_unrequested_change"});
+    expect(fake.state.pushes).toBe(1);
+  });
+  it("requires the exact preceding version instead of falling back to the current head",async()=>{
+    const fake=await fakeMergin(),command=input();await fake.transport.publishCommand({...command,...runtime()});
+    const {reader,request}=await readerProof(fake,command);fake.versions.delete(3);
+    await expect(reader.readPlaceCommandPublication(request)).rejects.toMatchObject({code:"project_version_gap"});
     expect(fake.state.pushes).toBe(1);
   });
 });

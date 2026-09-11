@@ -42,6 +42,17 @@ export interface MerginPlaceCommandTransport {
     credential:{login:string;password:string;expiresAt:string};
   }):Promise<PlaceCommandPublication>;
 }
+export const PlaceCommandNativeProofRequestSchema=z.object({
+  publication:PlaceCommandPublicationInputSchema,
+  providerNamespace:z.string().min(1).max(255),expectedProjectId:UuidSchema,projectPath:z.string().min(3).max(511),
+  expectedVersionManifestSha256:Sha256Schema,expectedMerginAuthor:z.string().min(1).max(255),
+  expectedGeoPackageSha256:Sha256Schema,
+}).strict();
+export type PlaceCommandNativeProofRequest=z.infer<typeof PlaceCommandNativeProofRequestSchema>;
+export interface MerginPlaceCommandProofReader {
+  /** Uses the dedicated reader; never leases or impersonates the command's original actor. */
+  readPlaceCommandPublication(input:PlaceCommandNativeProofRequest):Promise<PlaceCommandPublication>;
+}
 
 const hash=(value:unknown)=>createHash("sha256").update(canonicalJson(value)).digest("hex");
 const sha1=(bytes:Uint8Array)=>createHash("sha1").update(bytes).digest("hex");
@@ -198,6 +209,48 @@ export function applyPlaceCommand(database:DatabaseSync,value:unknown):void {
   } catch(error) {database.exec("ROLLBACK");throw error;}
 }
 
+interface ManifestFile {path:string;size:number;checksum:string}
+/** The command adds its marker and updates only the GeoPackage, including across full snapshots. */
+export function assertPlaceCommandManifestDelta(previous:readonly ManifestFile[],current:readonly ManifestFile[],markerPath:string):void {
+  if(previous.length>100_000||current.length>100_000||new Set(previous.map(file=>file.path)).size!==previous.length||
+    new Set(current.map(file=>file.path)).size!==current.length||previous.some(file=>file.path===markerPath)||
+    !previous.some(file=>file.path==="rockdev.gpkg")||!current.some(file=>file.path==="rockdev.gpkg")||!current.some(file=>file.path===markerPath)) {
+    return failure("publication_base_mismatch","Command requires consistent marked and unmarked native snapshots");
+  }
+  const unchanged=(files:readonly ManifestFile[],excludeMarker:boolean)=>files.filter(file=>file.path!=="rockdev.gpkg"&&(!excludeMarker||file.path!==markerPath))
+    .map(file=>({path:file.path,size:file.size,checksum:file.checksum})).sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+  if(!same(unchanged(previous,false),unchanged(current,true))) {
+    return failure("publication_unrequested_change","Command version changed an unrelated native file");
+  }
+}
+
+/** Reconstructs the exact expected logical database in a private copy of N and compares it to N+1. */
+export async function verifyPlaceCommandGeoPackages(value:unknown,previousBytes:Uint8Array,currentBytes:Uint8Array):Promise<void> {
+  const input=validatePlaceCommandPublication(value);
+  if([previousBytes,currentBytes].some(bytes=>bytes.byteLength<1||bytes.byteLength>32*1024*1024)) {
+    return failure("native_file_size_invalid","Command proof GeoPackages exceed their byte bounds");
+  }
+  const workspace=await mkdtemp(join(tmpdir(),"rockdev-place-proof-"));
+  try {
+    const basePath=join(workspace,"base.gpkg"),resultPath=join(workspace,"result.gpkg");
+    await writeFile(basePath,previousBytes,{mode:0o600});await writeFile(resultPath,currentBytes,{mode:0o600});
+    const base=new DatabaseSync(basePath,{allowExtension:false});
+    let expected:string;
+    try {applyPlaceCommand(base,input);expected=nativeStateDigest(base);} finally {base.close();}
+    const observed=new DatabaseSync(resultPath,{readOnly:true,allowExtension:false});
+    try {
+      readNative(observed,input,input.result);
+      if(nativeStateDigest(observed)!==expected) {
+        return failure("publication_unrequested_change","Recovered native version differs from applying only the retained command to its preceding version");
+      }
+    } finally {observed.close();}
+  } finally {
+    const target=resolve(workspace);
+    if(dirname(target)!==resolve(tmpdir())||!basename(target).startsWith("rockdev-place-proof-")) throw new Error("Unexpected command proof temporary directory");
+    await rm(target,{recursive:true,force:true});
+  }
+}
+
 const FileSchema=z.object({path:z.string(),size:z.number().int().nonnegative().safe(),checksum:z.string().regex(/^[a-f0-9]{40}$/u)}).passthrough();
 const VersionSchema=z.object({name:z.string(),author:z.string(),namespace:z.string(),project_name:z.string(),
   changes:z.object({added:z.array(FileSchema).max(100_000),updated:z.array(FileSchema).max(100_000),removed:z.array(FileSchema).max(100_000)}).passthrough()}).passthrough();
@@ -254,26 +307,16 @@ export class MerginCePlaceCommandTransport extends MerginCeOfflinePublisherTrans
         if(!source||!changed||changed.path!==source.path||changed.size!==source.size||changed.checksum!==source.checksum) return failure("publication_geopackage_mismatch","Native version does not bind the exact updated GeoPackage");
         const bytes=await readFileAt(source,targetVersion,MAX_GPKG),digest=sha256(bytes);
         if(expectedGeoPackageSha256&&digest!==expectedGeoPackageSha256) return failure("publication_geopackage_mismatch","Committed native GeoPackage differs from the published bytes");
-        let recoveredStateSha256:string|undefined;
         if(recovered) {
           const base=await readSnapshot(expectedVersion),baseSource=base.files.find(file=>file.path==="rockdev.gpkg");
           if(!baseSource||base.files.some(file=>file.path===markerPath)) return failure("publication_base_mismatch","Command recovery requires its unmarked preceding native version");
-          const basePath=join(workspace,"recovery-base.gpkg");
-          await writeFile(basePath,await readFileAt(baseSource,expectedVersion,MAX_GPKG),{mode:0o600});
-          const baseDatabase=new DatabaseSync(basePath,{allowExtension:false});
-          try {
-            applyPlaceCommand(baseDatabase,input);
-            recoveredStateSha256=nativeStateDigest(baseDatabase);
-          } finally {baseDatabase.close();}
+          assertPlaceCommandManifestDelta(base.files,snapshot.files,markerPath);
+          await verifyPlaceCommandGeoPackages(input,await readFileAt(baseSource,expectedVersion,MAX_GPKG),bytes);
+        } else {
+          const path=join(workspace,"proof.gpkg");await writeFile(path,bytes,{mode:0o600});
+          const database=new DatabaseSync(path,{readOnly:true,allowExtension:false});
+          try {readNative(database,input,input.result);} finally {database.close();}
         }
-        const path=join(workspace,"proof.gpkg");await writeFile(path,bytes,{mode:0o600});
-        const database=new DatabaseSync(path,{readOnly:true,allowExtension:false});
-        try {
-          readNative(database,input,input.result);
-          if(recoveredStateSha256!==undefined&&nativeStateDigest(database)!==recoveredStateSha256) {
-            return failure("publication_unrequested_change","Recovered native version differs from applying only the retained command to its preceding version");
-          }
-        } finally {database.close();}
         return {projectVersion:targetVersion,author:metadata.author,sourceGeoPackageSha256:digest,markerSha256:sha256(marker),observedState:input.result,recovered};
       };
       const current=await readSnapshot(),currentVersion=version(current.version);

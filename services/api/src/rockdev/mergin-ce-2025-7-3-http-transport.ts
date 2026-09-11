@@ -21,6 +21,11 @@ import {
   type MerginCeNetworkTransport,
   type MerginSourceChangeKind,
 } from "./mergin-ce-2025-7-3-adapter.js";
+import {
+  assertPlaceCommandManifestDelta, placeCommandMarkerBytes, placeCommandMarkerPath,
+  PlaceCommandNativeProofRequestSchema, validatePlaceCommandPublication, verifyPlaceCommandGeoPackages,
+  type MerginPlaceCommandProofReader, type PlaceCommandNativeProofRequest, type PlaceCommandPublication,
+} from "./mergin-place-command-transport.js";
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 const DEFAULT_METADATA_MAX_BYTES = 8 * 1024 * 1024;
@@ -374,7 +379,7 @@ interface CachedToken {
   expiresAt: number;
 }
 
-export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
+export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport, MerginPlaceCommandProofReader {
   private readonly baseUrl: URL;
   private readonly providerNamespace: string;
   private readonly readCredential: () => Promise<unknown>;
@@ -1030,6 +1035,79 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
     };
   }
 
+  /** Verify original-actor evidence with the dedicated reader, even after that actor loses access. */
+  async readPlaceCommandPublication(raw:PlaceCommandNativeProofRequest):Promise<PlaceCommandPublication> {
+    const request=PlaceCommandNativeProofRequestSchema.parse(raw),input=validatePlaceCommandPublication(request.publication);
+    const targetVersion=input.command.request.expectedSourceProjectVersion+1;
+    if(!Number.isSafeInteger(targetVersion)||!["publishing","committed"].includes(input.command.status)||
+      (input.command.sourceProjectVersion!==undefined&&input.command.sourceProjectVersion!==targetVersion)) {
+      throw new MerginCeHttpTransportError("command_proof_not_admitted","Command proof requires an unresolved native publication");
+    }
+    if(request.providerNamespace!==this.providerNamespace) {
+      throw new MerginCeHttpTransportError("provider_namespace_mismatch","The command source belongs to another configured Mergin provider");
+    }
+    const projectPath=MerginProjectPathSchema.parse(request.projectPath);
+    await this.ensureCompatibility();
+    const projectEndpoint=`v1/project/${encodeURIComponent(projectPath.namespace)}/${encodeURIComponent(projectPath.projectName)}`;
+    const snapshotAt=async(number:number)=>{
+      const url=this.url(projectEndpoint);url.searchParams.set("version",`v${number}`);
+      const response=await this.authenticatedRequest("command proof snapshot",url,this.metadataMaxBytes);
+      if(response.status===404)throw versionGapError();
+      requireStatus(response,200,"command proof snapshot");
+      const snapshot=parseJsonResponse(response,ProjectSnapshotResponseSchema,"command proof snapshot");
+      assertProjectIdentity(snapshot,projectPath.namespace,projectPath.projectName);
+      if(snapshot.id!==request.expectedProjectId||snapshot.version!==`v${number}`) {
+        throw new MerginCeHttpTransportError("project_version_identity_mismatch","Command proof snapshot identity or version changed");
+      }
+      assertUniqueFilePaths(snapshot.files);return snapshot;
+    };
+    const snapshot=await snapshotAt(targetVersion);
+    const response=await this.authenticatedRequest("command proof version",
+      this.url(`v1/project/version/${encodeURIComponent(request.expectedProjectId)}/v${targetVersion}`),this.metadataMaxBytes);
+    if(response.status===404)throw versionGapError();
+    requireStatus(response,200,"command proof version");
+    const version=parseJsonResponse(response,ProjectVersionResponseSchema,"command proof version");
+    if(version.name!==`v${targetVersion}`||version.namespace!==projectPath.namespace||version.project_name!==projectPath.projectName||
+      version.author!==request.expectedMerginAuthor||projectVersionManifestSha256(snapshot,version)!==request.expectedVersionManifestSha256) {
+      throw new MerginCeHttpTransportError("command_proof_identity_mismatch","Command proof differs from the exact native intake version and author");
+    }
+    const markerPath=placeCommandMarkerPath(input.command.commandId),expectedMarker=placeCommandMarkerBytes(input);
+    const marker=snapshot.files.find(file=>file.path===markerPath),source=snapshot.files.find(file=>file.path===ROCKDEV_GEOPACKAGE_PATH);
+    if(!marker||!source||version.changes.added.length!==1||version.changes.updated.length!==1||version.changes.removed.length!==0||
+      canonicalJson(version.changes.added[0])!==canonicalJson(marker)||canonicalJson(version.changes.updated[0])!==canonicalJson(source)||
+      marker.size!==expectedMarker.length||marker.checksum!==createHash("sha1").update(expectedMarker).digest("hex")) {
+      throw new MerginCeHttpTransportError("command_proof_delta_mismatch","Command version must add its exact marker and update only the GeoPackage");
+    }
+    const previous=await snapshotAt(targetVersion-1);
+    assertPlaceCommandManifestDelta(previous.files,snapshot.files,markerPath);
+    const previousSource=previous.files.find(file=>file.path===ROCKDEV_GEOPACKAGE_PATH)!;
+    const fileAt=async(file:z.infer<typeof MerginFileResponseSchema>,number:number,limit:number)=>{
+      if(file.size<1||file.size>limit) {
+        throw new MerginCeHttpTransportError("response_too_large","Command proof file exceeds its byte boundary");
+      }
+      const url=this.url(`v1/project/raw/${encodeURIComponent(projectPath.namespace)}/${encodeURIComponent(projectPath.projectName)}`);
+      url.searchParams.set("file",file.path);url.searchParams.set("version",`v${number}`);
+      const result=await this.authenticatedRequest("command proof file",url,limit);requireStatus(result,200,"command proof file");
+      const bytes=result.bytes??new Uint8Array();
+      if(bytes.length!==file.size||createHash("sha1").update(bytes).digest("hex")!==file.checksum) {
+        throw new MerginCeHttpTransportError("command_proof_integrity_failure","Command proof file bytes differ from their immutable manifest");
+      }
+      return bytes;
+    };
+    const markerBytes=await fileAt(marker,targetVersion,4096);
+    if(!Buffer.from(markerBytes).equals(expectedMarker)) {
+      throw new MerginCeHttpTransportError("command_proof_integrity_failure","Downloaded command marker differs from its retained command");
+    }
+    const bytes=await fileAt(source,targetVersion,this.geoPackageMaxBytes);
+    const sourceGeoPackageSha256=createHash("sha256").update(bytes).digest("hex");
+    if(sourceGeoPackageSha256!==request.expectedGeoPackageSha256) {
+      throw new MerginCeHttpTransportError("command_proof_integrity_failure","Command GeoPackage differs from the exact native intake bytes");
+    }
+    await verifyPlaceCommandGeoPackages(input,await fileAt(previousSource,targetVersion-1,this.geoPackageMaxBytes),bytes);
+    return {projectVersion:targetVersion,author:version.author,sourceGeoPackageSha256,
+      markerSha256:createHash("sha256").update(markerBytes).digest("hex"),observedState:input.result,recovered:true};
+  }
+
   private async ensureCompatibility(): Promise<void> {
     const compatibilityAge =
       this.compatibilityVerifiedAt === null
@@ -1127,6 +1205,9 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport {
     }
     requireStatus(result, 200, "reader login");
     const response = parseJsonResponse(result, LoginResponseSchema, "reader login");
+    if(response.username!==credential.login) {
+      throw new MerginCeHttpTransportError("authentication_failed","Mergin returned a different reader identity");
+    }
     const expiresAt = Date.parse(response.session.expire);
     if (!Number.isFinite(expiresAt) || expiresAt <= this.now()) {
       throw new MerginCeHttpTransportError(

@@ -912,6 +912,13 @@ describe("Mergin CE 2025.7.3 HTTP transport", () => {
     expect(loginCount).toBe(2);
   });
 
+  it("rejects a login response for a different reader before accessing the native project",async()=>{
+    const fixture=fixtureFetch(request=>request.url.pathname==="/v1/auth/login"
+      ?jsonResponse(JSON.stringify({...JSON.parse(loginFixture),username:"unrelated-reader"})):undefined);
+    await expect(readV4(transport(fixture.fetch))).rejects.toMatchObject({code:"authentication_failed"});
+    expect(fixture.requests.map(request=>request.url.pathname)).toEqual(["/config","/v1/auth/login"]);
+  });
+
   it("times out requests and never exposes credentials or upstream error bodies", async () => {
     const hangingFetch: MerginCeFetch = async (_input, init) =>
       new Promise<Response>((_resolve, reject) => {

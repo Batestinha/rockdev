@@ -66,6 +66,17 @@ alone cannot conceal unrelated changes. GeoPackages are bounded to 32 MiB, and
 verification to 200 schema objects, 20,000 rows and 64 MiB of encoded row content.
 HTTP reads stop at their byte bounds. Private temporary copies are removed.
 
+The existing dedicated native reader now exposes `readPlaceCommandPublication`.
+It verifies the exact version-manifest digest, original native author, downloaded
+marker and intake GeoPackage digest, then compares the full preceding/current
+file manifests and reconstructs the expected SQLite database. This detects
+unrelated file changes even when the version's change list omits them. Publisher
+recovery shares the same manifest and logical-database verification. The reader
+uses its own credential and can prove a retained publishing/committed command
+after the original actor loses access; it makes no project write requests.
+Its authenticated login must return the configured reader identity. This proof
+method is not yet connected to command receipt recovery or canonical application.
+
 The existing
 field-v2 GeoPackage remains point-only: verified command reconciliation must
 apply a container's requested footprint from the immutable command, and retain
@@ -91,8 +102,8 @@ field-projection publishers exclude unresolved publishing/committed commands and
 recheck under the same lock before making a claim. Phase-047 compatibility probes
 avoid querying the absent command ledger. Uncertain commits and recovering claims
 remain unresolved until exact native evidence is available; permission revocation
-or provider outages cannot fabricate a failed publication. Read-only recovery
-after source/permission drift and final intake reconciliation remain required.
+or provider outages cannot fabricate a failed publication. Resolving recovered
+commands after source/permission drift and final intake reconciliation remain required.
 Migration 048 also permits the actual `DEVELOPMENT_PLACE` quarantine kind while
 preserving every historical field-v1 kind.
 
@@ -153,12 +164,18 @@ Current v3 route integration and policy-1 retirement at cutoff are pending.
 All 44 contract tests pass, including ten workflow/actor/review tests. The
 contracts and API builds and API typecheck pass with the existing prerequisites.
 The focused viewport, preview-locking and spatial-phase route tests also pass.
-The native transport/adapter/HTTP/publisher and reconciliation suites pass 90
+The native transport/adapter/HTTP/publisher and reconciliation suites pass 111
 focused tests across eight files. These include all four real SQLite operations, native push and
 uncertain-response recovery with a fake Mergin server, exact preceding-version
 reconstruction, crossed author/marker/result and unrelated-content rejection,
 stream bounds, historical payload compatibility, unhandled-command rollback and
 the existing publishers' fresh command checks after acquiring the project lock.
+The latest reader tests prove all four operations after actor revocation and a
+later native head, reject crossed proof bindings, detect unrelated database/file
+changes, require the exact preceding version, and reject a different login identity.
+They use real SQLite files and fake native HTTP; extraction is explicitly stubbed
+and the proof independently compares the actual files. Log:
+`verification/rockdev-place-command-reader-tests-01.log` in the plan workspace.
 The broader Windows API run passed 160 tests and failed 11 tests in unchanged
 configuration/private-file/symlink checks that require POSIX identity, mode bits
 or `O_NOFOLLOW`. Its log is `verification/rockdev-place-api-tests-01.log` in the
@@ -222,6 +239,9 @@ The tests use explicit simulated native/model/media records. They do not call
 real Mergin or Platform, publish a native project, verify actual media bytes, execute
 a detector, or verify browser flows. The harness runs recorded source overlays;
 final release images and the complete rollout gates remain required.
+Report 24 predates the subsequent native-reader proof method, which has passed
+the focused Windows Node 24 suite and API build/typecheck. The reader addition
+does not change migration 048; its Linux image verification remains required.
 
 The shared 2026-09-11 plan amendment also requires access maps, QR/coordinate
 evidence, legends, guidebook attributes, georeferencing, interpretation approval
