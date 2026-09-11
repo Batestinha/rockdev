@@ -164,6 +164,19 @@ CREATE TABLE rockdev.place_mergin_command_receipts (
   CHECK ((stage = 'RECONCILIATION') = (intake_batch_id IS NOT NULL))
 );
 
+-- A conflicting native version is not a publication by the command's actor.
+-- Keep the full reader proof private to the worker/operator and the failure detail small.
+CREATE TABLE rockdev.place_mergin_command_nonpublication_receipts (
+  id uuid PRIMARY KEY,
+  command_id uuid NOT NULL UNIQUE REFERENCES rockdev.place_mergin_commands(id) ON DELETE RESTRICT,
+  event_id uuid NOT NULL UNIQUE,
+  conflicting_project_version bigint NOT NULL CHECK (conflicting_project_version BETWEEN 1 AND 9007199254740991),
+  proof jsonb NOT NULL CHECK (jsonb_typeof(proof)='object' AND octet_length(proof::text)<=32*1024*1024),
+  proof_sha256 text NOT NULL CHECK (proof_sha256 ~ '^[a-f0-9]{64}$' AND proof_sha256=rockdev.canonical_json_sha256(proof)),
+  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  FOREIGN KEY (command_id,event_id) REFERENCES rockdev.place_mergin_command_events(command_id,id) ON DELETE RESTRICT
+);
+
 CREATE TABLE rockdev.place_action_details (
   id uuid PRIMARY KEY,
   place_action_id uuid UNIQUE REFERENCES rockdev.place_actions(id) ON DELETE RESTRICT,
@@ -414,11 +427,17 @@ BEGIN
     IF current_user NOT IN ('rockdev_mergin_worker', 'rockdev_owner') THEN
       RAISE EXCEPTION 'only the Mergin worker may advance command execution';
     END IF;
-    IF (NEW.status IN ('publishing','failed') AND NEW.actor_service IS DISTINCT FROM 'mergin-command-publisher')
+    IF (NEW.status = 'publishing' AND NEW.actor_service IS DISTINCT FROM 'mergin-command-publisher')
+      OR (NEW.status = 'failed' AND NEW.actor_service NOT IN ('mergin-command-publisher','mergin-intake'))
       OR (NEW.status = 'committed' AND NEW.actor_service NOT IN ('mergin-command-publisher','mergin-intake'))
       OR (NEW.status = 'applied' AND NEW.actor_service IS DISTINCT FROM 'mergin-intake') THEN
       RAISE EXCEPTION 'command execution has the wrong authenticated service actor';
     END IF;
+  END IF;
+  IF NEW.status='failed' AND ((NEW.actor_service='mergin-intake' AND
+      (previous.status IS DISTINCT FROM 'publishing' OR NEW.failure_code IS DISTINCT FROM 'native_version_consumed'))
+    OR (NEW.failure_code='native_version_consumed' AND NEW.actor_service IS DISTINCT FROM 'mergin-intake')) THEN
+    RAISE EXCEPTION 'native nonpublication failure requires the intake service and a publishing predecessor';
   END IF;
   IF previous.status = 'publishing' AND NEW.status = 'publishing' AND previous.lease_expires_at > clock_timestamp() THEN
     RAISE EXCEPTION 'place command publisher still owns an unexpired lease';
@@ -547,6 +566,97 @@ $$;
 CREATE TRIGGER rockdev_place_mergin_command_receipt_valid BEFORE INSERT ON rockdev.place_mergin_command_receipts
 FOR EACH ROW EXECUTE FUNCTION rockdev.validate_place_mergin_command_receipt();
 
+CREATE FUNCTION rockdev.validate_place_mergin_command_nonpublication_receipt()
+RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, rockdev, public AS $$
+DECLARE command rockdev.place_mergin_commands%ROWTYPE; event rockdev.place_mergin_command_events%ROWTYPE;
+  project rockdev.mergin_projects%ROWTYPE; previous_event rockdev.place_mergin_command_events%ROWTYPE;
+  evidence jsonb:=NEW.proof; files jsonb; file jsonb; file_path text; last_path text; marker_path text;
+BEGIN
+  SELECT * INTO STRICT command FROM rockdev.place_mergin_commands WHERE id=NEW.command_id;
+  SELECT * INTO STRICT event FROM rockdev.place_mergin_command_events WHERE id=NEW.event_id AND command_id=NEW.command_id;
+  SELECT * INTO STRICT previous_event FROM rockdev.place_mergin_command_events WHERE id=event.previous_event_id;
+  SELECT * INTO STRICT project FROM rockdev.mergin_projects WHERE id=command.source_project_id;
+  IF current_user NOT IN ('rockdev_mergin_worker','rockdev_owner') OR event.status<>'failed' OR event.actor_service IS DISTINCT FROM 'mergin-intake'
+    OR previous_event.status<>'publishing' OR event.source_project_version IS NOT NULL OR event.failure_code IS DISTINCT FROM 'native_version_consumed'
+    OR NEW.conflicting_project_version IS DISTINCT FROM command.expected_source_project_version+1
+    OR event.detail IS DISTINCT FROM jsonb_build_object('failureCode','native_version_consumed',
+      'nonpublicationProofSha256',NEW.proof_sha256,'conflictingProjectVersion',NEW.conflicting_project_version)
+    OR EXISTS(SELECT 1 FROM rockdev.place_mergin_command_receipts WHERE command_id=command.id) THEN
+    RAISE EXCEPTION 'nonpublication receipt must resolve only its exact unpublished attempt';
+  END IF;
+  IF (evidence-'request'-'previous'-'manifest'-'changes') IS DISTINCT FROM jsonb_build_object('schemaVersion',1,
+      'contract','topomare.rockdev.place-command-nonpublication.v1','nativeProtocol','mergin-ce-2025.7.3',
+      'versionManifestSha256',evidence->'versionManifestSha256','sourceGeoPackageSha256',evidence->'sourceGeoPackageSha256')
+    OR jsonb_typeof(evidence->'sourceGeoPackageSha256') IS DISTINCT FROM 'string'
+    OR (evidence->>'sourceGeoPackageSha256' ~ '^[a-f0-9]{64}$') IS NOT TRUE
+    OR jsonb_typeof(evidence->'versionManifestSha256') IS DISTINCT FROM 'string'
+    OR evidence->>'versionManifestSha256' IS DISTINCT FROM rockdev.canonical_json_sha256(evidence->'manifest')
+    OR octet_length(convert_to(rockdev.canonical_json(evidence),'UTF8'))>16*1024*1024
+    OR evidence->'request' IS DISTINCT FROM jsonb_build_object('commandId',command.id,'sourceProjectId',command.source_project_id,
+      'sourceFeatureId',command.source_feature_id,'expectedSourceProjectVersion',command.expected_source_project_version,
+      'requestSha256',command.request_sha256,'basisSha256',command.basis_sha256,'providerNamespace',project.provider_namespace,
+      'expectedProjectId',project.upstream_project_id,'projectPath',project.project_path)
+    OR ((evidence->'previous')-'files') IS DISTINCT FROM jsonb_build_object('projectId',project.upstream_project_id,
+      'namespace',split_part(project.project_path,'/',1),'projectName',split_part(project.project_path,'/',2),'version','v'||command.expected_source_project_version::text)
+    OR ((evidence->'manifest')-'files'-'author'-'created') IS DISTINCT FROM jsonb_build_object('schemaVersion',1,'projectId',project.upstream_project_id,
+      'namespace',split_part(project.project_path,'/',1),'projectName',split_part(project.project_path,'/',2),'version','v'||NEW.conflicting_project_version::text)
+    OR jsonb_typeof(evidence#>'{manifest,author}') IS DISTINCT FROM 'string' OR length(evidence#>>'{manifest,author}') NOT BETWEEN 1 AND 255
+    OR (evidence#>>'{manifest,author}' ~ '^[A-Za-z0-9][A-Za-z0-9._:/-]*$') IS NOT TRUE
+    OR jsonb_typeof(evidence#>'{manifest,created}') IS DISTINCT FROM 'string' OR length(evidence#>>'{manifest,created}') NOT BETWEEN 1 AND 128
+    OR evidence->'changes' IS DISTINCT FROM jsonb_build_object('added',evidence#>'{changes,added}',
+      'updated',evidence#>'{changes,updated}','removed',evidence#>'{changes,removed}') THEN
+    RAISE EXCEPTION 'native nonpublication proof identity or manifest digest differs';
+  END IF;
+  PERFORM (evidence#>>'{manifest,created}')::timestamptz;
+  marker_path:='place-commands/'||command.id::text||'.json';
+  FOREACH files IN ARRAY ARRAY[evidence#>'{previous,files}',evidence#>'{manifest,files}',
+      evidence#>'{changes,added}',evidence#>'{changes,updated}',evidence#>'{changes,removed}'] LOOP
+    IF jsonb_typeof(files) IS DISTINCT FROM 'array' OR jsonb_array_length(files)>100000 THEN
+      RAISE EXCEPTION 'native nonpublication proof requires bounded complete file lists';
+    END IF;
+    last_path:=NULL;
+    FOR file IN SELECT value FROM jsonb_array_elements(files) LOOP
+      file_path:=file->>'path';
+      IF file IS DISTINCT FROM jsonb_build_object('path',file->'path','size',file->'size','checksum',file->'checksum')
+        OR jsonb_typeof(file->'path') IS DISTINCT FROM 'string' OR length(file_path) NOT BETWEEN 1 AND 4096
+        OR file_path=marker_path OR position(chr(92) in file_path)>0 OR file_path ~ '[[:cntrl:]]'
+        OR string_to_array(file_path,'/') && ARRAY['','.','..']
+        OR (last_path IS NOT NULL AND file_path COLLATE "C"<=last_path COLLATE "C")
+        OR jsonb_typeof(file->'size') IS DISTINCT FROM 'number' OR (file->>'size')::numeric NOT BETWEEN 0 AND 9007199254740991
+        OR trunc((file->>'size')::numeric)<>(file->>'size')::numeric
+        OR jsonb_typeof(file->'checksum') IS DISTINCT FROM 'string' OR (file->>'checksum' ~ '^[a-f0-9]{40}$') IS NOT TRUE THEN
+        RAISE EXCEPTION 'nonpublication proof contains a marker, duplicate, unsorted or invalid file';
+      END IF;
+      last_path:=file_path;
+    END LOOP;
+  END LOOP;
+  IF NOT EXISTS(SELECT 1 FROM jsonb_array_elements(evidence#>'{previous,files}') f WHERE f->>'path'='rockdev.gpkg')
+    OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(evidence#>'{manifest,files}') f
+      WHERE f->>'path'='rockdev.gpkg' AND (f->>'size')::bigint BETWEEN 1 AND 32*1024*1024)
+    OR jsonb_array_length(evidence#>'{changes,added}')+jsonb_array_length(evidence#>'{changes,updated}')+jsonb_array_length(evidence#>'{changes,removed}')=0 THEN
+    RAISE EXCEPTION 'nonpublication proof has no bounded source or finalized change';
+  END IF;
+  IF EXISTS(WITH old_files AS (SELECT f->>'path' AS path,f FROM jsonb_array_elements(evidence#>'{previous,files}') f),
+    new_files AS (SELECT f->>'path' AS path,f FROM jsonb_array_elements(evidence#>'{manifest,files}') f),
+    deltas AS (SELECT f->>'path' AS path,f,'ADDED' AS kind FROM jsonb_array_elements(evidence#>'{changes,added}') f
+      UNION ALL SELECT f->>'path',f,'UPDATED' FROM jsonb_array_elements(evidence#>'{changes,updated}') f
+      UNION ALL SELECT f->>'path',f,'REMOVED' FROM jsonb_array_elements(evidence#>'{changes,removed}') f)
+    SELECT 1 FROM deltas GROUP BY path HAVING count(*)>1
+    UNION ALL SELECT 1 FROM deltas d LEFT JOIN old_files o USING(path) LEFT JOIN new_files n USING(path)
+      WHERE (d.kind='ADDED' AND (o.path IS NOT NULL OR d.f IS DISTINCT FROM n.f))
+        OR (d.kind='UPDATED' AND (o.path IS NULL OR d.f IS DISTINCT FROM n.f))
+        OR (d.kind='REMOVED' AND (n.path IS NOT NULL OR d.f IS DISTINCT FROM o.f))
+    UNION ALL SELECT 1 FROM old_files o FULL JOIN new_files n USING(path) LEFT JOIN deltas d ON d.path=coalesce(o.path,n.path)
+      WHERE (o.path IS NULL AND d.kind IS DISTINCT FROM 'ADDED') OR (n.path IS NULL AND d.kind IS DISTINCT FROM 'REMOVED')
+        OR (o.path IS NOT NULL AND n.path IS NOT NULL AND o.f<>n.f AND d.kind IS DISTINCT FROM 'UPDATED')) THEN
+    RAISE EXCEPTION 'native nonpublication snapshots and complete delta disagree';
+  END IF;
+  RETURN NEW;
+END;
+$$;
+CREATE TRIGGER rockdev_place_mergin_command_nonpublication_valid BEFORE INSERT ON rockdev.place_mergin_command_nonpublication_receipts
+FOR EACH ROW EXECUTE FUNCTION rockdev.validate_place_mergin_command_nonpublication_receipt();
+
 CREATE FUNCTION rockdev.require_place_mergin_command_receipt()
 RETURNS trigger LANGUAGE plpgsql SET search_path = pg_catalog, rockdev, public AS $$
 BEGIN
@@ -557,6 +667,11 @@ BEGIN
   IF NEW.status='committed' AND NEW.actor_service='mergin-intake'
     AND NOT EXISTS(SELECT 1 FROM rockdev.place_mergin_command_receipts WHERE command_id=NEW.command_id AND stage='RECONCILIATION') THEN
     RAISE EXCEPTION 'intake-recovered publication requires reconciliation in the same transaction';
+  END IF;
+  IF NEW.status='failed' AND NEW.actor_service='mergin-intake' THEN
+    IF NOT EXISTS(SELECT 1 FROM rockdev.place_mergin_command_nonpublication_receipts WHERE event_id=NEW.id) THEN
+      RAISE EXCEPTION 'native nonpublication failure and complete reader proof must commit atomically';
+    END IF;
   END IF;
   RETURN NULL;
 END;
@@ -622,7 +737,7 @@ DO $immutable_workflows$
 DECLARE table_name text;
 BEGIN
   FOREACH table_name IN ARRAY ARRAY['detector_review_policy_versions','place_mergin_commands',
-    'place_mergin_command_events','place_mergin_command_receipts','place_action_details'] LOOP
+    'place_mergin_command_events','place_mergin_command_receipts','place_mergin_command_nonpublication_receipts','place_action_details'] LOOP
     EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE OR DELETE ON rockdev.%I FOR EACH ROW EXECUTE FUNCTION rockdev.reject_immutable_row_change()',
       'rockdev_'||table_name||'_immutable',table_name);
     EXECUTE format('CREATE TRIGGER %I BEFORE TRUNCATE ON rockdev.%I FOR EACH STATEMENT EXECUTE FUNCTION rockdev.reject_immutable_row_change()',
@@ -633,6 +748,7 @@ $immutable_workflows$;
 REVOKE ALL ON FUNCTION rockdev.validate_detector_resolved_review_policy(), rockdev.place_mergin_command_basis(uuid,uuid),
   rockdev.validate_place_mergin_command(), rockdev.validate_place_mergin_command_event(), rockdev.initialize_place_mergin_command(),
   rockdev.audit_place_mergin_command_event(), rockdev.validate_place_mergin_command_receipt(), rockdev.require_place_mergin_command_receipt(),
+  rockdev.validate_place_mergin_command_nonpublication_receipt(),
   rockdev.place_command_geometry(jsonb,text), rockdev.place_mergin_command_expected_result(rockdev.place_mergin_commands),
   rockdev.place_mergin_command_marker(rockdev.place_mergin_commands), rockdev.validate_place_action_detail(),
   rockdev.lock_place_command_source(text,uuid,bigint)
@@ -650,6 +766,7 @@ BEGIN
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='rockdev_mergin_worker') THEN
     GRANT SELECT ON rockdev.place_mergin_commands,rockdev.current_place_mergin_command_status TO rockdev_mergin_worker;
     GRANT SELECT,INSERT ON rockdev.place_mergin_command_events,rockdev.place_mergin_command_receipts,rockdev.place_action_details TO rockdev_mergin_worker;
+    GRANT SELECT,INSERT ON rockdev.place_mergin_command_nonpublication_receipts TO rockdev_mergin_worker;
     GRANT EXECUTE ON FUNCTION rockdev.place_mergin_command_basis(uuid,uuid) TO rockdev_mergin_worker;
     GRANT EXECUTE ON FUNCTION rockdev.lock_place_command_source(text,uuid,bigint) TO rockdev_mergin_worker;
     -- Existing Boulder cutover triggers read this one column on every update.
@@ -660,7 +777,8 @@ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname='rockdev_operator') THEN
     GRANT SELECT ON rockdev.detector_review_policy_versions,rockdev.place_mergin_commands,rockdev.place_mergin_command_events,
-      rockdev.place_mergin_command_receipts,rockdev.place_action_details,rockdev.current_place_mergin_command_status TO rockdev_operator;
+      rockdev.place_mergin_command_receipts,rockdev.place_mergin_command_nonpublication_receipts,
+      rockdev.place_action_details,rockdev.current_place_mergin_command_status TO rockdev_operator;
   END IF;
 END;
 $workflow_grants$;

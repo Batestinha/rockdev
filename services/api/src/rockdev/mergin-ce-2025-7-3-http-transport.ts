@@ -7,6 +7,11 @@ import {
   UuidSchema,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
+import { compareMerginManifestPaths } from "./mergin-manifest.js";
+import { PlaceCommandNonpublicationRequestSchema, validatePlaceCommandNonpublicationProof,
+  type MerginPlaceCommandNonpublicationReader, type PlaceCommandNonpublicationRequest,
+  type PlaceCommandNonpublicationProof } from "./mergin-place-command-nonpublication.js";
+export { compareMerginManifestPaths } from "./mergin-manifest.js";
 import {
   AddressableMerginChangeSchema,
   MERGIN_CE_IMAGE_TARGET_TAG,
@@ -379,7 +384,7 @@ interface CachedToken {
   expiresAt: number;
 }
 
-export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport, MerginPlaceCommandProofReader {
+export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport, MerginPlaceCommandProofReader, MerginPlaceCommandNonpublicationReader {
   private readonly baseUrl: URL;
   private readonly providerNamespace: string;
   private readonly readCredential: () => Promise<unknown>;
@@ -1108,6 +1113,59 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport, 
       markerSha256:createHash("sha256").update(markerBytes).digest("hex"),observedState:input.result,recovered:true};
   }
 
+  /** A finalized, unmarked N+1 consumes the original upload's only possible version. */
+  async readPlaceCommandNonpublication(raw:PlaceCommandNonpublicationRequest):Promise<PlaceCommandNonpublicationProof|null> {
+    const request=PlaceCommandNonpublicationRequestSchema.parse(raw),target=request.expectedSourceProjectVersion+1;
+    if(request.providerNamespace!==this.providerNamespace) {
+      throw new MerginCeHttpTransportError("provider_namespace_mismatch","Command belongs to another native provider");
+    }
+    const path=MerginProjectPathSchema.parse(request.projectPath),marker=`place-commands/${request.commandId}.json`;
+    await this.ensureCompatibility();
+    const snapshotAt=async(number:number)=>{
+      const url=this.url(`v1/project/${encodeURIComponent(path.namespace)}/${encodeURIComponent(path.projectName)}`);
+      url.searchParams.set("version",`v${number}`);
+      const response=await this.authenticatedRequest("command nonpublication snapshot",url,this.metadataMaxBytes);
+      if(response.status===404)throw versionGapError();
+      requireStatus(response,200,"command nonpublication snapshot");
+      const snapshot=parseJsonResponse(response,ProjectSnapshotResponseSchema,"command nonpublication snapshot");
+      assertProjectIdentity(snapshot,path.namespace,path.projectName);
+      if(snapshot.id!==request.expectedProjectId||snapshot.version!==`v${number}`) {
+        throw new MerginCeHttpTransportError("project_version_identity_mismatch","Native nonpublication snapshot identity changed");
+      }
+      assertUniqueFilePaths(snapshot.files);return snapshot;
+    };
+    const snapshot=await snapshotAt(target);
+    if(snapshot.files.some(file=>file.path===marker))return null;
+    const response=await this.authenticatedRequest("command nonpublication version",
+      this.url(`v1/project/version/${encodeURIComponent(request.expectedProjectId)}/v${target}`),this.metadataMaxBytes);
+    if(response.status===404)throw versionGapError();
+    requireStatus(response,200,"command nonpublication version");
+    const version=parseJsonResponse(response,ProjectVersionResponseSchema,"command nonpublication version");
+    if(version.name!==`v${target}`||version.namespace!==path.namespace||version.project_name!==path.projectName) {
+      throw new MerginCeHttpTransportError("project_version_identity_mismatch","Native nonpublication version identity changed");
+    }
+    const previous=await snapshotAt(target-1);
+    if(previous.files.some(file=>file.path===marker)||Object.values(version.changes).some(files=>files.some(file=>file.path===marker)))return null;
+    const source=snapshot.files.find(file=>file.path===ROCKDEV_GEOPACKAGE_PATH);
+    if(!source||source.size<1||source.size>this.geoPackageMaxBytes) {
+      throw new MerginCeHttpTransportError("command_nonpublication_incomplete","Native nonpublication proof requires a bounded source file");
+    }
+    const url=this.url(`v1/project/raw/${encodeURIComponent(path.namespace)}/${encodeURIComponent(path.projectName)}`);
+    url.searchParams.set("file",source.path);url.searchParams.set("version",`v${target}`);
+    const fileResponse=await this.authenticatedRequest("command nonpublication source",url,this.geoPackageMaxBytes);
+    requireStatus(fileResponse,200,"command nonpublication source");
+    const bytes=fileResponse.bytes??new Uint8Array();
+    if(bytes.length!==source.size||createHash("sha1").update(bytes).digest("hex")!==source.checksum) {
+      throw new MerginCeHttpTransportError("command_proof_integrity_failure","Native nonpublication source differs from its manifest");
+    }
+    const sorted=(files:z.infer<typeof MerginFileResponseSchema>[])=>[...files].sort((a,b)=>compareMerginManifestPaths(a.path,b.path));
+    return validatePlaceCommandNonpublicationProof({schemaVersion:1,contract:"topomare.rockdev.place-command-nonpublication.v1",
+      nativeProtocol:"mergin-ce-2025.7.3",request,
+      previous:{projectId:previous.id,namespace:previous.namespace,projectName:previous.name,version:previous.version,files:sorted(previous.files)},
+      manifest:projectVersionManifest(snapshot,version),changes:{added:sorted(version.changes.added),updated:sorted(version.changes.updated),removed:sorted(version.changes.removed)},
+      versionManifestSha256:projectVersionManifestSha256(snapshot,version),sourceGeoPackageSha256:createHash("sha256").update(bytes).digest("hex")},request);
+  }
+
   private async ensureCompatibility(): Promise<void> {
     const compatibilityAge =
       this.compatibilityVerifiedAt === null
@@ -1331,32 +1389,6 @@ function parseVersionNumber(versionName: string): number {
   return parsed;
 }
 
-/**
- * Orders manifest paths by Unicode scalar value without consulting the host's
- * locale or ICU data. Unpaired UTF-16 surrogates are compared by their code
- * unit value, which also remains deterministic for malformed-but-parseable
- * JSON strings.
- */
-export function compareMerginManifestPaths(left: string, right: string): number {
-  const leftIterator = left[Symbol.iterator]();
-  const rightIterator = right[Symbol.iterator]();
-  while (true) {
-    const leftPart = leftIterator.next();
-    const rightPart = rightIterator.next();
-    if (leftPart.done || rightPart.done) {
-      if (leftPart.done && rightPart.done) return 0;
-      return leftPart.done ? -1 : 1;
-    }
-    const leftCodePoint = leftPart.value.codePointAt(0);
-    const rightCodePoint = rightPart.value.codePointAt(0);
-    if (leftCodePoint === undefined || rightCodePoint === undefined) {
-      throw new Error("unreachable empty Unicode iterator value");
-    }
-    if (leftCodePoint < rightCodePoint) return -1;
-    if (leftCodePoint > rightCodePoint) return 1;
-  }
-}
-
 function assertProjectIdentity(
   project: { namespace: string; name: string },
   namespace: string,
@@ -1387,23 +1419,26 @@ function projectVersionManifestSha256(
   snapshot: z.infer<typeof ProjectSnapshotResponseSchema>,
   version: z.infer<typeof ProjectVersionResponseSchema>,
 ): string {
+  return createHash("sha256").update(canonicalJson(projectVersionManifest(snapshot,version))).digest("hex");
+}
+
+function projectVersionManifest(
+  snapshot: z.infer<typeof ProjectSnapshotResponseSchema>,
+  version: z.infer<typeof ProjectVersionResponseSchema>,
+) {
   const files = snapshot.files
     .map((file) => ({ path: file.path, size: file.size, checksum: file.checksum }))
     .sort((left, right) => compareMerginManifestPaths(left.path, right.path));
-  return createHash("sha256")
-    .update(
-      canonicalJson({
-        schemaVersion: 1,
-        projectId: snapshot.id,
-        namespace: snapshot.namespace,
-        projectName: snapshot.name,
-        version: snapshot.version,
-        author: version.author,
-        created: version.created,
-        files,
-      }),
-    )
-    .digest("hex");
+  return {
+    schemaVersion: 1 as const,
+    projectId: snapshot.id,
+    namespace: snapshot.namespace,
+    projectName: snapshot.name,
+    version: snapshot.version,
+    author: version.author,
+    created: version.created,
+    files,
+  };
 }
 
 function classifySourceChange(

@@ -6,6 +6,7 @@ import { seedHistoricalEvidence, historicalEvidence, verifyCurrentWorkflows } fr
 import { verifyPlaceCommandApi } from "./current-place-command-api-fixture.mjs";
 import { verifyPlaceCommandPublisher } from "./current-place-command-publisher-fixture.mjs";
 import { verifyPlaceCommandReconciliation } from "./current-place-command-reconciliation-fixture.mjs";
+import { verifyPlaceCommandRecovery } from "./current-place-command-recovery-fixture.mjs";
 
 // This bundled worker executes only in the harness-owned disposable API image.
 const pg = createRequire("/app/package.json")("pg");
@@ -46,6 +47,7 @@ try {
   const fixture = await seedHistoricalEvidence(upgrade);
   await verifyPlaceCommandApi(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"),{schemaAvailable:false});
   await verifyPlaceCommandPublisher(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"),{schemaAvailable:false});
+  await verifyPlaceCommandRecovery(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"),{schemaAvailable:false});
   const before = await historicalEvidence(upgrade);
   await migrate(upgrade,migrations.slice(-1),"upgrade");
   assert.deepEqual(await historicalEvidence(upgrade),before);
@@ -54,6 +56,7 @@ try {
   await verifyCurrentWorkflows(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
   await verifyPlaceCommandApi(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
   await verifyPlaceCommandPublisher(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
+  await verifyPlaceCommandRecovery(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
   await verifyPlaceCommandReconciliation(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
   report.passed = true;
 } catch(error) {

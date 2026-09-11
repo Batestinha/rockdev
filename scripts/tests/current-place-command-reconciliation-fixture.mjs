@@ -24,7 +24,7 @@ const poolFor=(client,intercept)=>({query:(sql,args)=>intercept?.(sql,args)??cli
 const status=async(owner,id)=>(await owner.query("SELECT * FROM rockdev.current_place_mergin_command_status WHERE command_id=$1",[id])).rows[0];
 const basis=async(owner,f)=>(await owner.query("SELECT rockdev.place_mergin_command_basis($1,$2) AS basis",[f.command.container_place_id,f.command.boulder_id])).rows[0].basis;
 
-function authority(f,options={}) {
+export function authority(f,options={}) {
   const calls={publication:[],application:[]};
   const decision=input=>({commandId:input.command.commandId,actorUserId:f.actor,projectId:f.project,
     requestSha256:input.command.requestSha256,basisSha256:input.basisSha256,decisionId:randomUUID(),issuedAt:new Date().toISOString(),
@@ -42,7 +42,7 @@ function authority(f,options={}) {
 }
 
 /** Native HTTP and GeoDiff are simulated; all SQLite changes, extraction and proof use production code. */
-async function nativeFixture(owner,f,options={}) {
+export async function nativeFixture(owner,f,options={}) {
   const rows=(await owner.query(`SELECT id,source_feature_id,parent_id,name,kind::text,lifecycle::text,aggregate_revision,geometry_revision,
     ST_X(label_point) AS longitude,ST_Y(label_point) AS latitude,NULL::text AS notes
     FROM rockdev.development_place_containers WHERE id=ANY($1::uuid[])
@@ -105,6 +105,13 @@ async function nativeFixture(owner,f,options={}) {
       uploads.set(url.pathname.split("/").at(-1),Buffer.from(init.body));return json({ok:true});
     }
     if(transaction&&url.pathname===`/v1/project/push/finish/${transaction.id}`) {
+      if(options.competingFinish) {
+        const bytes=Buffer.from("A separate native upload consumed this version"),path="notes/other-work.txt";
+        const files=new Map(versions.get(state.head).files);files.set(path,bytes);state.head++;
+        versions.set(state.head,{files,metadata:{name:`v${state.head}`,namespace:"topomare",project_name:"rockdev-field-v2",
+          author:options.competingAuthor??f.username,created:instant,changes:{added:[{path,size:bytes.length,checksum:sha1(bytes)}],updated:[],removed:[]}}});
+        throw new Error("Isolated lost finish while a competing upload finalized the original N+1");
+      }
       const files=new Map(versions.get(state.head).files);
       for(const file of [...transaction.changes.added,...transaction.changes.updated]) {
         const bytes=uploads.get(file.chunks[0]);assert.equal(bytes.length,file.size);assert.equal(sha1(bytes),file.checksum);files.set(file.path,bytes);

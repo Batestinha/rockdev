@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { canonicalJson, type RockdevPlaceMerginCommandRequest } from "@topomare/rockdev-contracts";
 import { geoPackagePoint, MerginCeOfflinePublisherTransport, PublicationCommitUncertainError } from "../src/rockdev/mergin-offline-publisher.js";
 import { MerginCe2025_7_3HttpTransport } from "../src/rockdev/mergin-ce-2025-7-3-http-transport.js";
+import { validatePlaceCommandNonpublicationProof, type PlaceCommandNonpublicationRequest } from "../src/rockdev/mergin-place-command-nonpublication.js";
 import {
   applyPlaceCommand, MerginCePlaceCommandTransport, placeCommandMarkerBytes, placeCommandMarkerPath,
   validatePlaceCommandPublication, type PlaceCommandPublicationInput, type PlaceCommandNativeProofRequest,
@@ -313,6 +314,76 @@ describe("independent native reader command proof",()=>{
     const {reader,request}=await readerProof(fake,command);fake.versions.delete(3);
     await expect(reader.readPlaceCommandPublication(request)).rejects.toMatchObject({code:"project_version_gap"});
     expect(fake.state.pushes).toBe(1);
+  });
+});
+
+describe("independent reader proof of command nonpublication",()=>{
+  const requestFor=(command:PlaceCommandPublicationInput):PlaceCommandNonpublicationRequest=>({commandId:command.command.commandId,
+    sourceProjectId:command.command.source.projectId,sourceFeatureId:command.command.source.featureId,
+    expectedSourceProjectVersion:command.command.request.expectedSourceProjectVersion,requestSha256:command.command.requestSha256,
+    basisSha256:command.basisSha256,providerNamespace:"fixture-mergin",expectedProjectId:upstream,projectPath:"field/rockdev"});
+  const readerFor=(fetcher:typeof fetch)=>new MerginCe2025_7_3HttpTransport({baseUrl:"https://mergin.example.test",providerNamespace:"fixture-mergin",
+    readCredential:async()=>({login:"fixture-native-reader",password:"isolated-reader-password"}),fetch:fetcher,
+    extractGeoPackage:async()=>{throw new Error("Negative proof must not extract or apply native features");}});
+  async function fixture() {
+    const fake=await fakeMergin(),command=input(),bytes=Buffer.from("unrelated field note"),previous=fake.versions.get(3)!;
+    const next:NativeVersion={files:new Map([...previous.files,["notes/readme.txt",bytes]]),metadata:{...previous.metadata,name:"v4",author:"another-native-author",
+      changes:{added:[{path:"notes/readme.txt",size:bytes.length,checksum:sha1(bytes)}],updated:[],removed:[]}}};
+    fake.versions.set(4,next);fake.state.head=7;fake.state.actorAccessRevoked=true;
+    fake.versions.set(7,{...next,files:new Map([["rockdev.gpkg",Buffer.from("later native bytes")]])});
+    return {fake,command,next,previous,request:requestFor(command),reader:readerFor(fake.fetcher)};
+  }
+  it("proves only the frozen unmarked N+1 after later work and actor revocation",async()=>{
+    const {fake,reader,request}=await fixture(),proof=await reader.readPlaceCommandNonpublication(request);
+    expect(proof).toMatchObject({request,manifest:{version:"v4",author:"another-native-author"},previous:{version:"v3"}});
+    expect(proof!.sourceGeoPackageSha256).toBe(createHash("sha256").update(fake.versions.get(4)!.files.get("rockdev.gpkg")!).digest("hex"));
+    expect(validatePlaceCommandNonpublicationProof(proof,request)).toEqual(proof);
+    expect(fake.requestDetails.filter(r=>r.method!=="GET").map(r=>({path:r.url.pathname,login:r.login})))
+      .toEqual([{path:"/v1/auth/login",login:"fixture-native-reader"}]);
+    expect(fake.requests.filter(url=>url.pathname.includes("/raw/")).map(url=>url.searchParams.get("version"))).toEqual(["v4"]);
+    expect(fake.state.pushes).toBe(0);
+  });
+  it.each(["previous","current","added","updated","removed"] as const)("leaves %s marker evidence unresolved",async(where)=>{
+    const {reader,request,previous,next}=await fixture(),path=`place-commands/${request.commandId}.json`,bytes=Buffer.from("any marker evidence");
+    if(where==="previous")previous.files.set(path,bytes);
+    else if(where==="current")next.files.set(path,bytes);
+    else next.metadata.changes[where].push({path,size:bytes.length,checksum:sha1(bytes)});
+    await expect(reader.readPlaceCommandNonpublication(request)).resolves.toBeNull();
+  });
+  it.each(["missing N","missing N+1","missing source","undeclared add","undeclared update","undeclared removal","false descriptor","duplicate change","alias path"] as const)(
+    "rejects %s instead of inferring a terminal outcome",async(kind)=>{
+      const {reader,request,fake,previous,next}=await fixture();
+      if(kind==="missing N")fake.versions.delete(3);
+      if(kind==="missing N+1")fake.versions.delete(4);
+      if(kind==="missing source")next.files.delete("rockdev.gpkg");
+      if(kind==="undeclared add")next.files.set("unknown.txt",Buffer.from("unknown"));
+      if(kind==="undeclared update")next.files.set("rockdev.gpkg",Buffer.from("newer bytes"));
+      if(kind==="undeclared removal")previous.files.set("old.txt",Buffer.from("removed"));
+      if(kind==="false descriptor")next.metadata.changes.added[0]!.checksum="0".repeat(40);
+      if(kind==="duplicate change")next.metadata.changes.updated.push(next.metadata.changes.added[0]!);
+      if(kind==="alias path")next.files.set("place-commands/../unknown.json",Buffer.from("alias"));
+      await expect(reader.readPlaceCommandNonpublication(request)).rejects.toThrow();expect(fake.state.pushes).toBe(0);
+    });
+  it.each(["commandId","sourceProjectId","sourceFeatureId","requestSha256","basisSha256","providerNamespace","expectedProjectId","expectedSourceProjectVersion","projectPath"] as const)(
+    "rejects proof rebound to another %s",async(key)=>{
+      const {reader,request}=await fixture(),proof=await reader.readPlaceCommandNonpublication(request);
+      const changed={...request,[key]:key.endsWith("Sha256")?"0".repeat(64):key==="expectedSourceProjectVersion"?4:
+        ["commandId","expectedProjectId"].includes(key)?randomUUID():"another/project"};
+      expect(()=>validatePlaceCommandNonpublicationProof(proof,changed)).toThrow();
+    });
+  it("rejects corrupted historical bytes even when metadata was consistent",async()=>{
+    const {fake,request}=await fixture(),reader=readerFor(async(raw,init)=>new URL(String(raw)).pathname.includes("/raw/")?
+      new Response("wrong historical bytes",{status:200}):fake.fetcher(raw,init));
+    await expect(reader.readPlaceCommandNonpublication(request)).rejects.toMatchObject({code:"command_proof_integrity_failure"});
+  });
+  it("accepts fully declared unrelated changes, including rewriting identical bytes",async()=>{
+    const {reader,request,previous,next}=await fixture(),old=Buffer.from("old"),updated=Buffer.from("updated");
+    previous.files.set("removed.txt",old);previous.files.set("updated.txt",old);next.files.set("updated.txt",updated);
+    next.metadata.changes.removed.push({path:"removed.txt",size:old.length,checksum:sha1(old)});
+    for(const path of ["updated.txt","rockdev.gpkg"]) {
+      const bytes=next.files.get(path)!;next.metadata.changes.updated.push({path,size:bytes.length,checksum:sha1(bytes)});
+    }
+    await expect(reader.readPlaceCommandNonpublication(request)).resolves.toMatchObject({manifest:{version:"v4"}});
   });
 });
 

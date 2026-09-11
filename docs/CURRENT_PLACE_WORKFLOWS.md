@@ -142,9 +142,40 @@ recheck under the same lock before making a claim. Phase-047 compatibility probe
 avoid querying the absent command ledger. Uncertain commits and recovering claims
 remain unresolved until exact native evidence is available; permission revocation
 or provider outages cannot fabricate a failed publication. Marked native commits
-can now be reconciled after permission or canonical-basis drift. Resolution when
-an uncertain attempt's exact N+1 belongs to unrelated, unmarked native work remains
-required; conservative publisher retries are not a final disposition.
+can now be reconciled after permission or canonical-basis drift.
+
+`MerginPlaceCommandRecoveryService.recover(commandId)` independently resolves a
+retained publishing attempt when unrelated, unmarked native work consumed its
+exact N+1. It takes the same project publication lock and rechecks the current
+event. The dedicated reader fetches complete N and N+1 snapshots, the finalized
+N+1 metadata/delta and integrity-checked source bytes. It requires exact provider,
+project, path, command, request and basis bindings; sorted unique canonical paths;
+a complete consistent file delta; and no command marker in either snapshot or
+any delta list. The full proof is bounded to 16 MiB of canonical JSON. Missing,
+oversized, unavailable, crossed or contradictory evidence stays unresolved. The
+reader requires no fresh actor lease or current membership and never publishes,
+extracts features or changes the intake cursor.
+
+The pinned native server finalizes at `upload.version + 1` and declares a unique
+`(project_id, name)` version constraint. These source semantics make an occupied,
+unmarked N+1 terminal for that original upload, even after later head versions.
+Read-only source evidence is retained in the plan workspace at
+`verification/mergin-command-fixed-version-source-01.json`, including the image
+digest, source hashes and line references. This is source inspection, not a live
+native concurrency test.
+
+Recovery writes a `failed` event with service actor `mergin-intake`, reason
+`native_version_consumed`, and an immutable
+`place_mergin_command_nonpublication_receipts` proof in one SQL transaction.
+The event has no `sourceProjectVersion`: the conflicting native version is not
+this command's publication. Its detail exposes only the failure code, conflicting
+version and proof digest; the full proof is readable only by worker/operator
+roles. SQL independently checks the binding, manifest digest, absent marker,
+complete delta and exact publishing predecessor. Deferred receipt constraints,
+audit and outbox all commit atomically. Canonical state and intake remain
+unchanged, including when ordinary intake already consumed the conflicting
+version. Replay is idle. The helper is not yet wired into the production worker;
+fair scheduling, configuration and final runtime/release gates remain required.
 Migration 048 also permits the actual `DEVELOPMENT_PLACE` quarantine kind while
 preserving every historical field-v1 kind.
 
@@ -206,7 +237,7 @@ All 44 contract tests pass, including ten workflow/actor/review tests. The
 contracts and API builds and API typecheck pass with the existing prerequisites.
 The focused viewport, preview-locking and spatial-phase route tests also pass.
 The native transport/adapter/HTTP/publisher, reconciliation and extractor suites
-pass 123 focused tests across ten files. These include all four real SQLite operations, native push and
+pass 149 focused tests across ten files. These include all four real SQLite operations, native push and
 uncertain-response recovery with a fake Mergin server, exact preceding-version
 reconstruction, crossed author/marker/result and unrelated-content rejection,
 stream bounds, historical payload compatibility, unhandled-command rollback and
@@ -217,7 +248,7 @@ changes, require the exact preceding version, and reject a different login ident
 The reader unit fixtures use real SQLite files and fake native HTTP, with extraction
 stubbed while proof independently compares the actual files. Separate extractor
 tests and the database integration below execute real extraction. Final local log:
-`verification/rockdev-place-command-intake-tests-01.log` in the plan workspace.
+`verification/rockdev-place-command-recovery-tests-01.log` in the plan workspace.
 The broader Windows API run passed 160 tests and failed 11 tests in unchanged
 configuration/private-file/symlink checks that require POSIX identity, mode bits
 or `O_NOFOLLOW`. Its log is `verification/rockdev-place-api-tests-01.log` in the
@@ -291,6 +322,23 @@ Report 29 records migration 048 LF SHA-256
 and verifies removal of both owned containers and their network. Native preceding
 snapshots are seeded from each case's SQL fixture; this does not verify an entire
 historical native project chain or bind N to a prior retained intake receipt.
+
+The latest `verification/rockdev-current-workflows-postgres-32.json` completed at
+`2026-09-11T23:39:31.573Z` with 45 check groups and backup/restore of all 181 tables.
+It adds actual publisher uncertainty followed by an independently proven,
+unmarked competing native version using fake HTTP and real SQLite/PostgreSQL.
+It verifies no mutation on unavailable/crossed/marked evidence or an active
+publisher lock; SQL rejection of missing/forged receipts and malformed deltas;
+Unicode scalar file ordering; actual receipt-trigger failure rollback; two
+concurrent worker connections producing one terminal event; proof immutability
+and browser-role exclusion; and recovery after ordinary intake already advanced.
+Source archive SHA-256 is
+`2a95270ec9569aa84b274bd6295b6807727d89f132689e87c9552df54e338f0b`;
+migration 048 LF SHA-256 is
+`75cc4e2c285b3ac45b5e386f168f2cadd34df50e228a64a9f8efb91dad900aa1`.
+The report confirms both owned containers and the internal network were removed.
+Report 30 is a failed SQL-operator-precedence diagnostic, fixed in passing reports
+31–32; no failed report is counted as successful verification.
 
 The tests use explicit simulated native/model/media records. They do not call
 real Mergin or Platform, publish to a real native project, verify actual media bytes, execute
