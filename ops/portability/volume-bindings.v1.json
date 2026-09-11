@@ -8,7 +8,7 @@
     { "volume": "topomare-rockdev-map-data-v1", "path": "/srv/topomare-data/apps/rockdev/map-data", "class": "bulk", "uid": 62004, "gid": 62004, "mode": "0750" },
     { "volume": "topomare-rockdev-map-pack-data-v1", "path": "/srv/topomare-data/apps/rockdev/map-pack-data", "class": "bulk", "uid": 62004, "gid": 62004, "mode": "0750" },
     { "volume": "topomare-rockdev-detector-data-v1", "path": "/srv/topomare-data/apps/rockdev/detector-data", "class": "bulk", "uid": 62004, "gid": 62004, "mode": "0750" },
-    { "volume": "topomare-rockdev-dgt-acquisition-data-v1", "path": "/srv/topomare-data/apps/rockdev/dgt-acquisition-data", "class": "bulk", "uid": 62004, "gid": 62004, "mode": "0750" },
+    { "volume": "topomare-rockdev-dgt-acquisition-data-v1", "path": "/srv/topomare-data/apps/rockdev/dgt-acquisition-data", "class": "bulk", "uid": 62004, "gid": 62004, "mode": "0700" },
     { "volume": "topomare-rockdev-mergin-postgres-v1", "path": "/var/lib/topomare/rockdev/mergin-postgres", "class": "state", "uid": 999, "gid": 999, "mode": "0700" },
     { "volume": "topomare-rockdev-mergin-redis-v1", "path": "/var/lib/topomare/rockdev/mergin-redis", "class": "state", "uid": 999, "gid": 999, "mode": "0750" },
     { "volume": "topomare-rockdev-mergin-projects-v1", "path": "/srv/topomare-data/apps/rockdev/mergin-projects", "class": "bulk", "uid": 901, "gid": 999, "mode": "0750" },
