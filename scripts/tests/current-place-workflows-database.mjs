@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
 import { seedHistoricalEvidence, historicalEvidence, verifyCurrentWorkflows } from "./current-place-workflows-fixture.mjs";
 import { verifyPlaceCommandApi } from "./current-place-command-api-fixture.mjs";
+import { verifyPlaceCommandPublisher } from "./current-place-command-publisher-fixture.mjs";
 
 // This bundled worker executes only in the harness-owned disposable API image.
 const pg = createRequire("/app/package.json")("pg");
@@ -43,6 +44,7 @@ try {
   await migrate(upgrade,migrations.slice(0,-1),"upgrade");
   const fixture = await seedHistoricalEvidence(upgrade);
   await verifyPlaceCommandApi(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"),{schemaAvailable:false});
+  await verifyPlaceCommandPublisher(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"),{schemaAvailable:false});
   const before = await historicalEvidence(upgrade);
   await migrate(upgrade,migrations.slice(-1),"upgrade");
   assert.deepEqual(await historicalEvidence(upgrade),before);
@@ -50,6 +52,7 @@ try {
   report.checks.push("historic evidence is byte-for-byte unchanged across 047 to 048");
   await verifyCurrentWorkflows(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
   await verifyPlaceCommandApi(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
+  await verifyPlaceCommandPublisher(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
   report.passed = true;
 } catch(error) {
   report.error = error.stack;

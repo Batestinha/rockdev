@@ -142,7 +142,7 @@ async function rejectedAction(client, action, pattern) {
   try { await assert.rejects(action(),pattern); }
   finally { await client.query("ROLLBACK TO SAVEPOINT reject_action"); await client.query("RELEASE SAVEPOINT reject_action"); }
 }
-async function enqueue(client, fixture, placeId, operation, fields, overrides = {}) {
+export async function enqueue(client, fixture, placeId, operation, fields, overrides = {}) {
   const boulder = placeId === fixture.boulder;
   const basis = (await client.query("SELECT rockdev.place_mergin_command_basis($1,$2) AS basis", [boulder?null:placeId,boulder?placeId:null])).rows[0].basis;
   const request = { mutationId: randomUUID(), expectedAggregateRevision: basis.aggregateRevision, expectedGeometryRevision: basis.geometryRevision,

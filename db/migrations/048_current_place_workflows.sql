@@ -632,6 +632,7 @@ BEGIN
     GRANT SELECT ON rockdev.place_mergin_commands,rockdev.current_place_mergin_command_status TO rockdev_mergin_worker;
     GRANT SELECT,INSERT ON rockdev.place_mergin_command_events,rockdev.place_mergin_command_receipts,rockdev.place_action_details TO rockdev_mergin_worker;
     GRANT EXECUTE ON FUNCTION rockdev.place_mergin_command_basis(uuid,uuid) TO rockdev_mergin_worker;
+    GRANT EXECUTE ON FUNCTION rockdev.lock_place_command_source(text,uuid,bigint) TO rockdev_mergin_worker;
     GRANT EXECUTE ON FUNCTION rockdev.place_command_geometry(jsonb,text),
       rockdev.place_mergin_command_expected_result(rockdev.place_mergin_commands),
       rockdev.place_mergin_command_marker(rockdev.place_mergin_commands) TO rockdev_mergin_worker;
@@ -642,3 +643,8 @@ BEGIN
   END IF;
 END;
 $workflow_grants$;
+-- Field-v2 intake must retain rejected unified places using their real source
+-- kind. Preserve every historical field-v1 quarantine kind.
+ALTER TABLE rockdev.quarantined_changes DROP CONSTRAINT quarantined_changes_entity_kind_check;
+ALTER TABLE rockdev.quarantined_changes ADD CONSTRAINT quarantined_changes_entity_kind_check
+  CHECK (entity_kind IN ('AREA','SITE','BOULDER','PHOTO_SUBMISSION','DEVELOPMENT_PLACE'));

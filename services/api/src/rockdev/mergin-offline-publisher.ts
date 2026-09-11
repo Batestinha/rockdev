@@ -18,6 +18,7 @@ import {
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import type { MerginCredentialLeaseProvider } from "../platform-mergin-credential-lease-provider.js";
+import { hasUnresolvedPlaceCommand } from "./mergin-publication-guards.js";
 
 const GEOPACKAGE_PATH = "rockdev.gpkg";
 const MAXIMUM_JSON_BYTES = 8 * 1024 * 1024;
@@ -233,6 +234,7 @@ export class MerginOfflinePublisherService {
       const capability = await client.query<{
         offline_sync_v2: boolean;
         field_projection_v1: boolean;
+        place_commands: boolean;
       }>(
         `SELECT
            to_regclass('rockdev.offline_submission_attempt_evidence') IS NOT NULL
@@ -240,9 +242,14 @@ export class MerginOfflinePublisherService {
            AS offline_sync_v2,
            to_regclass('rockdev.field_projection_intents') IS NOT NULL
            AND to_regclass('rockdev.field_projection_work') IS NOT NULL
-           AS field_projection_v1`,
+           AS field_projection_v1,
+           to_regclass('rockdev.place_mergin_commands') IS NOT NULL AS place_commands`,
       );
       const offlineSyncV2 = capability.rows[0]?.offline_sync_v2 === true;
+      const commandPublishingGuard=capability.rows[0]?.place_commands===true?`AND NOT EXISTS(
+        SELECT 1 FROM rockdev.place_mergin_commands command
+        JOIN rockdev.current_place_mergin_command_status state ON state.command_id=command.id
+        WHERE command.source_project_id=batch.project_id AND state.status IN ('publishing','committed'))`:"";
       const projectionPublishingGuard = capability.rows[0]?.field_projection_v1 === true
         ? `AND NOT EXISTS (
               SELECT 1
@@ -277,6 +284,7 @@ export class MerginOfflinePublisherService {
                 AND publishing_batch.id <> batch.id
             )
             ${projectionPublishingGuard}
+            ${commandPublishingGuard}
             AND NOT EXISTS (
               SELECT 1 FROM rockdev.offline_sync_objects AS object
               WHERE object.batch_id = batch.id AND object.bytes IS NULL
@@ -303,6 +311,7 @@ export class MerginOfflinePublisherService {
                 AND publishing_batch.id <> batch.id
             )
             ${projectionPublishingGuard}
+            ${commandPublishingGuard}
             AND NOT EXISTS (
               SELECT 1 FROM rockdev.offline_sync_objects AS object
               WHERE object.batch_id = batch.id AND object.bytes IS NULL
@@ -327,6 +336,12 @@ export class MerginOfflinePublisherService {
         return undefined;
       }
       lockedProjectId = candidate.project_id;
+      if(await hasUnresolvedPlaceCommand(client,candidate.project_id)) {
+        await client.query("ROLLBACK");
+        await client.query("SELECT pg_advisory_unlock(hashtextextended($1::text,0))",[merginProjectPublishLock(candidate.project_id)]);
+        lockedProjectId=undefined;
+        return undefined;
+      }
       const marked = offlineSyncV2
         ? await client.query<{ submission_attempted_at: Date | null }>(`
           UPDATE rockdev.offline_sync_batches

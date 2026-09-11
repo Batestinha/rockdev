@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { canonicalJson } from "@topomare/rockdev-contracts";
 import type { Pool, PoolClient } from "pg";
 import type { MerginCredentialLeaseProvider } from "../platform-mergin-credential-lease-provider.js";
+import { hasUnresolvedPlaceCommand } from "./mergin-publication-guards.js";
 import {
   FieldProjectionSnapshotSchema,
   PublicationCommitUncertainError,
@@ -78,13 +79,14 @@ export class MerginFieldProjectionPublisherService {
     let claim: ProjectionClaim | undefined;
     let publicationReturned = false;
     try {
-      const capability = await client.query<{ field_projection_v1: boolean }>(`
+      const capability = await client.query<{ field_projection_v1: boolean; place_commands:boolean }>(`
         SELECT to_regclass('rockdev.field_projection_intents') IS NOT NULL
           AND to_regclass('rockdev.field_projection_work') IS NOT NULL
-          AS field_projection_v1
+          AS field_projection_v1,
+          to_regclass('rockdev.place_mergin_commands') IS NOT NULL AS place_commands
       `);
       if (capability.rows[0]?.field_projection_v1 !== true) return { status: "IDLE" };
-      const claimed = await this.claimNext(client);
+      const claimed = await this.claimNext(client,capability.rows[0]?.place_commands===true);
       if (!claimed) return { status: "IDLE" };
       if ("status" in claimed) return claimed;
       claim = claimed;
@@ -144,6 +146,7 @@ export class MerginFieldProjectionPublisherService {
 
   private async claimNext(
     client: PoolClient,
+    placeCommandsAvailable:boolean,
   ): Promise<ProjectionClaim | ProjectionClaimBlocked | undefined> {
     let lockedProjectId: string | undefined;
     await client.query("BEGIN");
@@ -179,6 +182,10 @@ export class MerginFieldProjectionPublisherService {
           AND work.next_attempt_at <= clock_timestamp()
           AND project.enabled
           AND project.field_schema_version = intent.field_schema_version
+          ${placeCommandsAvailable?`AND NOT EXISTS(
+            SELECT 1 FROM rockdev.place_mergin_commands command
+            JOIN rockdev.current_place_mergin_command_status state ON state.command_id=command.id
+            WHERE command.source_project_id=intent.target_project_id AND state.status IN ('publishing','committed'))`:""}
           AND NOT EXISTS (
             SELECT 1
             FROM rockdev.field_projection_work AS publishing_work
@@ -247,6 +254,12 @@ export class MerginFieldProjectionPublisherService {
         return undefined;
       }
       lockedProjectId = candidate.target_project_id;
+      if(await hasUnresolvedPlaceCommand(client,candidate.target_project_id)) {
+        await client.query("ROLLBACK");
+        await client.query("SELECT pg_advisory_unlock(hashtextextended($1::text,0))",[merginProjectPublishLock(candidate.target_project_id)]);
+        lockedProjectId=undefined;
+        return undefined;
+      }
       const attemptNumber = candidate.attempt_count + 1;
       if (attemptNumber > 1_000) {
         await this.blockCandidateDuringClaim(

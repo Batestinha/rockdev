@@ -3,9 +3,10 @@
 Migration `048_current_place_workflows.sql` is additive and **unreleased**. It does
 not activate the client cutoff, start a publisher, or change canonical places
 when a command is queued. The API now connects command admission, status reads
-and action details. A native command transport and exact-version marker intake
-are implemented. Migrations through 047 are unchanged. Publisher orchestration,
-command reconciliation, browser integration and the full cutoff/tuning plan remain in
+and action details. A native command transport, exact-version marker intake and
+durable publisher service are implemented. Migrations through 047 are unchanged.
+The dedicated Platform execution-authority provider, worker loop, command
+reconciliation, browser integration and full cutoff/tuning plan remain in
 progress; this branch is not ready for a production rollout.
 
 ## Retained command and action evidence
@@ -68,12 +69,32 @@ HTTP reads stop at their byte bounds. Private temporary copies are removed.
 The existing
 field-v2 GeoPackage remains point-only: verified command reconciliation must
 apply a container's requested footprint from the immutable command, and retain
-the requested GPS/manual position attribution for Boulder commands. Publisher
-claiming/serialization, permission revalidation and the command-specific
-reconciliation handler are still pending. Until that handler is connected, the
+the requested GPS/manual position attribution for Boulder commands. The
+command-specific reconciliation handler is still pending. Until it is connected, the
 reconciler explicitly rolls back a command-marked version before intake insertion
 or cursor advancement; it cannot fall through to ordinary field edits. No worker
 loop invokes the new transport and no production command workflow is enabled.
+
+`MerginPlaceCommandPublisherService` claims queued commands and expired publication
+leases under the existing project publication lock. It rechecks current source,
+membership, canonical basis, ancestry, descendant coverage and exact live rename
+assignments. Execution requires a fresh, bounded authority response for the exact
+actor, command, project and request/basis digests, with a native credential for
+that actor. The publishing event retains the decision and lease identifiers,
+permission flags and times, without retaining a password. The dedicated Platform
+provider is not implemented; tests inject explicit fake authority. Browser
+authorization and the existing offline-sync lease purpose are not substitutes.
+
+The native call keeps the project lock, and committed event plus publication
+receipt are atomic. Canonical places remain unchanged. Both existing offline and
+field-projection publishers exclude unresolved publishing/committed commands and
+recheck under the same lock before making a claim. Phase-047 compatibility probes
+avoid querying the absent command ledger. Uncertain commits and recovering claims
+remain unresolved until exact native evidence is available; permission revocation
+or provider outages cannot fabricate a failed publication. Read-only recovery
+after source/permission drift and final intake reconciliation remain required.
+Migration 048 also permits the actual `DEVELOPMENT_PLACE` quarantine kind while
+preserving every historical field-v1 kind.
 
 `place_action_details` is optional evidence bound to one existing place,
 Boulder, correction or Mergin-command action. Actor, target, revisions, request
@@ -132,11 +153,12 @@ Current v3 route integration and policy-1 retirement at cutoff are pending.
 All 44 contract tests pass, including ten workflow/actor/review tests. The
 contracts and API builds and API typecheck pass with the existing prerequisites.
 The focused viewport, preview-locking and spatial-phase route tests also pass.
-The native transport/adapter/HTTP/publisher and reconciliation suites pass 88
-focused tests. These include all four real SQLite operations, native push and
+The native transport/adapter/HTTP/publisher and reconciliation suites pass 90
+focused tests across eight files. These include all four real SQLite operations, native push and
 uncertain-response recovery with a fake Mergin server, exact preceding-version
 reconstruction, crossed author/marker/result and unrelated-content rejection,
-stream bounds, historical payload compatibility and unhandled-command rollback.
+stream bounds, historical payload compatibility, unhandled-command rollback and
+the existing publishers' fresh command checks after acquiring the project lock.
 The broader Windows API run passed 160 tests and failed 11 tests in unchanged
 configuration/private-file/symlink checks that require POSIX identity, mode bits
 or `O_NOFOLLOW`. Its log is `verification/rockdev-place-api-tests-01.log` in the
@@ -165,8 +187,8 @@ $env:ROCKDEV_TEST_REPORT = '<new absolute JSON report path>'
 npm run test:current-place-workflows:postgres
 ```
 
-The successful `rockdev-current-workflows-postgres-18.json` report completed at
-`2026-09-11T20:55:31Z`: clean migration, populated 047→048 upgrade, 23 check groups,
+The successful `rockdev-current-workflows-postgres-24.json` report completed at
+`2026-09-11T21:28:11.566Z`: clean migration, populated 047→048 upgrade, 32 check groups,
 real role restrictions and concurrent connections, and full backup/restore of
 all 180 Rockdev tables pass. Historical evidence includes a positive potential
 of 2 and a null admitted by the previous policy. The suite rejects invented
@@ -183,6 +205,18 @@ The Linux Node/SQLite fixture materializes all four actual PostgreSQL command
 results, including precise GPS rounding, and proves TypeScript marker bytes equal
 the SQL function's canonical bytes. Missing or incorrect downloaded marker
 SHA-256 fails the reconciliation receipt. The full backup still covers 180 tables.
+
+The actual worker-role publisher fixture covers all four claims and receipts,
+current permission denial, source/basis drift, newly uncovered descendants,
+expired assignments, crossed or timed-out authority, native login binding,
+competing worker connections, uncertain-commit recovery and atomic receipt-failure
+rollback. It revokes membership through the actual audited retirement ledger and
+proves that publication stops before requesting authority or native credentials.
+Native responses and authority are simulated. Explicit SQL fixture dispositions
+free the shared project between cases; these are not tests of a real command
+reconciler. Report 24 records migration 048 LF SHA-256
+`c2ea3d5deaec646bee9ea406eceed3261890b3180589b6d65486ecabbbf98c61`
+and verifies removal of both owned containers and their network.
 
 The tests use explicit simulated native/model/media records. They do not call
 real Mergin or Platform, publish a native project, verify actual media bytes, execute
