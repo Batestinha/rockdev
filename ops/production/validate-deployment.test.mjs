@@ -798,6 +798,8 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
   const database = { query: async (sql) => {
     assert.match(sql, /^SELECT EXISTS /u);
     assert.doesNotMatch(sql, /\b(INSERT|UPDATE|DELETE|FOR UPDATE|SKIP LOCKED)\b/u);
+    assert.doesNotMatch(sql, /drawpile_export_worker_claims/u);
+    if (sql.includes('drawing_export_jobs')) assert.match(sql, /PUBLICATION_RECEIPTED/u);
     return { rows: [{ pending: false }] };
   } };
   assert.deepEqual(await pendingHeavyWork(database, options), {

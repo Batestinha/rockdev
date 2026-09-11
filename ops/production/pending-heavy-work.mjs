@@ -26,24 +26,20 @@ export async function pendingHeavyWork(database, { dgt, generation, operational,
     JOIN rockdev.drawing_documents document ON document.id = job.drawing_document_id
     WHERE (
       (job.state IN ('QUEUED','RUNNING') AND job.adapter_cut_session_ulid IS NULL
-        AND document.export_freeze_state = 'FREEZING' AND document.export_lease_job_id = job.id
-        AND NOT EXISTS (SELECT 1 FROM rockdev.drawpile_export_worker_claims claim
-          WHERE claim.export_job_id = job.id AND claim.phase = 'FREEZE'
-            AND claim.outcome IS NULL AND claim.lease_expires_at > clock_timestamp()))
+        AND document.export_freeze_state = 'FREEZING' AND document.export_lease_job_id = job.id)
       OR (job.state = 'VERIFYING' AND document.export_freeze_state = 'FROZEN'
         AND job.adapter_cut_contract_version = 1 AND document.export_lease_job_id = job.id
-        AND NOT EXISTS (SELECT 1 FROM rockdev.drawing_export_bundles bundle WHERE bundle.export_job_id = job.id)
-        AND NOT EXISTS (SELECT 1 FROM rockdev.drawpile_export_worker_claims claim
-          WHERE claim.export_job_id = job.id AND claim.phase = 'VERIFY'
-            AND claim.outcome IS NULL AND claim.lease_expires_at > clock_timestamp()))
+        AND NOT EXISTS (SELECT 1 FROM rockdev.drawing_export_bundles bundle WHERE bundle.export_job_id = job.id))
       OR (job.state = 'SUCCEEDED'
         AND EXISTS (SELECT 1 FROM rockdev.drawing_export_bundles bundle
           JOIN rockdev.drawing_export_artifacts artifact ON artifact.bundle_id = bundle.id
           WHERE bundle.export_job_id = job.id AND artifact.kind = 'PNG')
-        AND NOT EXISTS (SELECT 1 FROM rockdev.drawpile_export_worker_claims claim
-          WHERE claim.export_job_id = job.id AND claim.phase = 'PUBLISH'
-            AND (claim.outcome = 'COMPLETED' OR (claim.outcome IS NULL AND claim.lease_expires_at > clock_timestamp()))))
+        AND NOT EXISTS (SELECT 1 FROM rockdev.drawpile_export_events event
+          WHERE event.export_job_id = job.id AND event.event_type = 'PUBLICATION_RECEIPTED'))
     )`);
+  // Claim rows are intentionally unreadable by the API. The owning worker's
+  // security-definer functions enforce leases; public app events let this hint
+  // exclude completed publication without granting access to private claims.
   return { "rockdev-acquisition": acquisition, "rockdev-detector": detector, "rockdev-export": exportWork };
 }
 
