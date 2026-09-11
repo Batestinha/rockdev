@@ -17,4 +17,7 @@ RUN ROCKDEV_HEAVY_SERVICE=${ROCKDEV_HEAVY_SERVICE} node --input-type=module -e '
   writeFileSync(target, stripTypeScriptTypes(source, { mode: "strip" }), { mode: 0o444 }); \
   chmodSync(target, 0o444); \
   unlinkSync("/tmp/topomare-heavy-main.ts");'
+# The retained export base owns /app as 10001:10001/0750. Only this public code
+# root needs traversal by the reserved runtime identity; retain all file bytes.
+RUN if [ "${ROCKDEV_HEAVY_SERVICE}" = "drawpile-export-worker" ]; then chmod 0755 /app; fi
 USER 62004:62004
