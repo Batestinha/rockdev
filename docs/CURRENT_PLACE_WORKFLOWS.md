@@ -5,9 +5,10 @@ not activate the client cutoff, start a publisher, or change canonical places
 when a command is queued. The API now connects command admission, status reads
 and action details. The native command transport, durable publisher, independent
 native proof and command-specific reconciliation are implemented. Migrations
-through 047 are unchanged. The dedicated Platform execution/application-authority
-provider, worker loop, browser integration and full cutoff/tuning plan remain in
-progress; this branch is not ready for a production rollout.
+through 047 are unchanged. The dedicated Platform authority contract and HTTP
+client are implemented, with an undeployed matching endpoint in the separate
+Platform checkout. Worker configuration/loop wiring, browser integration and the
+full cutoff/tuning plan remain in progress; this branch is not ready for rollout.
 
 ## Retained command and action evidence
 
@@ -114,9 +115,25 @@ membership, canonical basis, ancestry, descendant coverage and exact live rename
 assignments. Execution requires a fresh, bounded authority response for the exact
 actor, command, project and request/basis digests, with a native credential for
 that actor. The publishing event retains the decision and lease identifiers,
-permission flags and times, without retaining a password. The dedicated Platform
-provider is not implemented; tests inject explicit fake authority. Browser
-authorization and the existing offline-sync lease purpose are not substitutes.
+permission flags and times, without retaining a password. The publisher/intake
+database fixture injects fake authority. `HttpPlatformPlaceCommandAuthority` now
+provides a separate versioned Platform boundary for each stage. Publication uses
+the `topomare-rockdev-command-publisher` service; reconciliation uses
+`topomare-rockdev-command-intake`. Stage, actor, command, place, native feature,
+request/basis digests and source version must match even on a denial. Only a
+granted publication response can carry a `ROCKDEV_PLACE_COMMAND` credential.
+Reconciliation additionally binds the intake digest and exact N+1, and cannot
+carry a credential. Browser authorization and the offline-sync lease purpose
+remain separate. A fresh request ID prevents reuse of an earlier allow decision.
+
+The client bounds token acquisition, HTTP and streamed response reads, rejects
+redirects and non-no-store responses, and sanitizes upstream errors. Only a valid,
+current, fully bound denial becomes a permission denial; malformed, crossed,
+stale, timed-out or unavailable decisions remain retryable provider failures.
+The matching Platform endpoint uses current central account/application/group/
+grant/deny rules and retains immutable decision/lease metadata plus audit, without
+passwords. It defaults off and requires unreleased Platform migration 059 and
+separately commissioned service identities. No production worker uses it yet.
 
 The native call keeps the project lock, and committed event plus publication
 receipt are atomic. Canonical places remain unchanged. Both existing offline and
@@ -282,6 +299,23 @@ final release images and the complete rollout gates remain required.
 The integrated source now runs under pinned Linux Node 22/PostGIS, and the final
 Windows Node 24 API build/typecheck passes. Final release-image verification and
 the complete Linux suite remain required.
+
+The subsequent authority client passes 19 contract/provider checks; the separate
+Platform checkout passes 37 focused contract, service, OIDC-verifier, route and
+migration-profile checks. Both API builds pass. Its isolated
+`platform-place-command-authority-postgres-03.json` completed
+`2026-09-11T23:00:21.933Z` with seven check groups: minimal clean IAM foundation,
+populated 058→059 upgrade, exact old offline lease preservation, actual Rockdev
+client → injected Fastify HTTP → Platform service/IAM under a narrow runtime role,
+real group grants/denials/expiry/account suspension, concurrent request reuse,
+audit-failure rollback, immutable/credential-free SQL evidence, Linux private-file
+configuration and full backup/restore of all 14 IAM/audit tables in that fixture.
+Owned containers and network were removed. OIDC identities and commands are
+synthetic; this is not the full Platform schema, native workflow, deployed service
+identity or complete runtime provisioning/release suite. The original Windows
+configuration test stops at its POSIX private-file check; the Linux harness uses
+its existing synthetic builders to test the actual configuration loader and new
+flag without weakening file protections.
 
 The shared 2026-09-11 plan amendment also requires access maps, QR/coordinate
 evidence, legends, guidebook attributes, georeferencing, interpretation approval
