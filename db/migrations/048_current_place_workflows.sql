@@ -310,6 +310,10 @@ BEGIN
   request_keys := request_keys || CASE NEW.operation
     WHEN 'RENAME' THEN ARRAY['name'] WHEN 'LIFECYCLE' THEN ARRAY['lifecycle']
     WHEN 'BOULDER_POSITION' THEN ARRAY['location','positionSource'] ELSE ARRAY['labelPoint','footprint'] END;
+  IF NEW.operation = 'BOULDER_POSITION' THEN
+    IF NEW.request ? 'accuracyMetres' THEN request_keys := request_keys || ARRAY['accuracyMetres']; END IF;
+    IF NEW.request ? 'observedAt' THEN request_keys := request_keys || ARRAY['observedAt']; END IF;
+  END IF;
   IF NOT (NEW.request ?& request_keys) OR NEW.request - request_keys <> '{}'::jsonb
     OR NEW.request->>'mutationId' IS DISTINCT FROM NEW.mutation_id::text
     OR NEW.request->'expectedAggregateRevision' IS DISTINCT FROM to_jsonb(NEW.expected_aggregate_revision)
@@ -336,6 +340,16 @@ BEGIN
     END IF;
   ELSIF NEW.operation = 'BOULDER_POSITION' THEN
     IF (NEW.request->>'positionSource' IN ('MANUAL','GPS')) IS NOT TRUE THEN RAISE EXCEPTION 'invalid position source'; END IF;
+    IF NEW.request ? 'accuracyMetres' AND (jsonb_typeof(NEW.request->'accuracyMetres') = 'number'
+      AND (NEW.request->>'accuracyMetres')::numeric BETWEEN 0 AND 100) IS NOT TRUE THEN
+      RAISE EXCEPTION 'invalid position accuracy';
+    END IF;
+    IF NEW.request ? 'observedAt' THEN
+      IF jsonb_typeof(NEW.request->'observedAt') IS DISTINCT FROM 'string'
+        OR (NEW.request->>'observedAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9]([.][0-9]+)?)?(Z|[+-][0-9]{2}:?[0-9]{2})$') IS NOT TRUE
+        THEN RAISE EXCEPTION 'invalid position observation timestamp'; END IF;
+      IF NOT isfinite((NEW.request->>'observedAt')::timestamptz) THEN RAISE EXCEPTION 'invalid position observation timestamp'; END IF;
+    END IF;
     target_point := rockdev.place_command_geometry(NEW.request->'location','Point');
     IF ST_AsGeoJSON(target_point,9,0)::jsonb = expected_basis->'location' THEN
       RAISE EXCEPTION 'position requires a different bounded point';

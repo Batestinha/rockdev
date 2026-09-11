@@ -35,6 +35,7 @@ import {
   RockdevGeometryPreviewConfirmationRequestSchema,
   RockdevPlaceDeleteRequestSchema,
   RockdevPlaceGeometryUpdateRequestSchema,
+  RockdevPlaceMerginCommandListQuerySchema,
   RockdevPlaceRenameRequestSchema,
   RockdevRegionCreateV2RequestSchema,
   RockdevPlaceTransitionV2RequestSchema,
@@ -151,6 +152,7 @@ import {
   RockdevSiteWorkflowError,
 } from "./rockdev/site-service.js";
 import { RockdevPlaceError, RockdevPlaceService } from "./rockdev/place-service.js";
+import { RockdevPlaceCommandError, RockdevPlaceCommandService } from "./rockdev/place-command-service.js";
 import {
   RockdevFieldProjectionError,
   RockdevFieldProjectionService,
@@ -182,6 +184,7 @@ const OfflineBatchParamsSchema = IdParamsSchema("batchId");
 const OfflineObjectParamsSchema = z.object({ batchId: UuidSchema, objectId: UuidSchema }).strict();
 const FieldAssignmentParamsSchema = IdParamsSchema("assignmentId");
 const PlaceParamsSchema = IdParamsSchema("placeId");
+const PlaceCommandParamsSchema = z.object({ placeId: UuidSchema, commandId: UuidSchema }).strict();
 const ParentPlaceParamsSchema = IdParamsSchema("parentPlaceId");
 const PreviewParamsSchema = IdParamsSchema("previewId");
 const DgtValidationParamsSchema = IdParamsSchema("validationId");
@@ -340,7 +343,8 @@ export function createServer(input: {
     (_request, body, done) => done(null, body),
   );
   const sites = new RockdevSiteService(input.pool, input.access);
-  const places = new RockdevPlaceService(input.pool, input.access);
+  const placeCommands = new RockdevPlaceCommandService(input.pool, input.access);
+  const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
   const fieldProjections = new RockdevFieldProjectionService(input.pool, input.access);
   const dgtAcquisition = new RockdevDgtAcquisitionService(input.pool);
   const detectorGeneration = new RockdevDetectorGenerationService(input.pool);
@@ -491,6 +495,14 @@ export function createServer(input: {
       const status = error.code === "map_pack_not_found" ? 404
         : error.code === "map_pack_unavailable" ? 503
           : error.code === "map_pack_not_ready" ? 409 : 400;
+      return reply.code(status).send({ error: error.code, message: error.message });
+    }
+    if (error instanceof RockdevPlaceCommandError) {
+      const status = ["permission_denied", "mergin_assignment_required", "relocation_requires_curator"].includes(error.code) ? 403
+        : error.code.endsWith("_not_found") ? 404
+          : error.code === "command_workflows_unavailable" ? 503
+            : ["invalid_geometry", "geometry_scope_too_large"].includes(error.code) ? 422
+              : ["invalid_cursor", "invalid_place_kind", "command_preconditions_required"].includes(error.code) ? 400 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
     }
     if (error instanceof RockdevPlaceError) {
@@ -1659,6 +1671,36 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
+  server.get("/v2/rockdev/places/:placeId", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      reply.header("cache-control", "no-store");
+      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      try {
+        const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
+        return await places.detail(actor.topomareUserId, params.placeId);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v2/rockdev/places/:placeId/mergin-commands", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      reply.header("cache-control", "no-store");
+      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      try {
+        const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
+        return await placeCommands.list(actor.topomareUserId, params.placeId, RockdevPlaceMerginCommandListQuerySchema.parse(request.query));
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v2/rockdev/places/:placeId/mergin-commands/:commandId", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      reply.header("cache-control", "no-store");
+      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      try {
+        const params = PlaceCommandParamsSchema.parse(request.params);
+        return await placeCommands.get(actor.topomareUserId, params.placeId, params.commandId);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
   server.post("/v2/rockdev/places/regions", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
@@ -1758,7 +1800,7 @@ export function createServer(input: {
           params.placeId,
           RockdevBoulderPositionRequestSchema.parse(request.body),
         );
-        return reply.code(result.replayed ? 200 : 201).send(result);
+        return reply.code("command" in result ? 202 : result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
 
@@ -1774,7 +1816,7 @@ export function createServer(input: {
           params.placeId,
           RockdevPlaceGeometryUpdateRequestSchema.parse(request.body),
         );
-        return reply.code(result.replayed ? 200 : 201).send(result);
+        return reply.code("command" in result ? 202 : result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
 
@@ -1790,7 +1832,7 @@ export function createServer(input: {
           params.placeId,
           RockdevPlaceTransitionV2RequestSchema.parse(request.body),
         );
-        return reply.code(result.replayed ? 200 : 201).send(result);
+        return reply.code("command" in result ? 202 : result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
 
@@ -1806,7 +1848,7 @@ export function createServer(input: {
           params.placeId,
           RockdevPlaceRenameRequestSchema.parse(request.body),
         );
-        return reply.code(result.replayed ? 200 : 201).send(result);
+        return reply.code("command" in result ? 202 : result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
 

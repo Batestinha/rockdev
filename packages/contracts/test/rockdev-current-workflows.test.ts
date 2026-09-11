@@ -5,6 +5,8 @@ import {
   RockdevDetectorCandidateReviewV3RequestSchema,
   RockdevDetectorCandidateReviewV3ResponseSchema,
   RockdevPlaceActionDetailSchema,
+  RockdevPlaceActionCapabilitySchema,
+  RockdevPlaceMerginCommandListQuerySchema,
   RockdevPlaceMerginCommandRequestSchema,
   RockdevPlaceMerginCommandSchema,
 } from "../src/index.js";
@@ -58,6 +60,26 @@ describe("current actor and review policy boundaries", () => {
 });
 
 describe("Mergin command and action evidence boundaries", () => {
+  it("retains bounded GPS evidence and forbids non-finite or informal observation timestamps", () => {
+    const { name: _name, ...base } = request;
+    const position = { ...base, operation:"BOULDER_POSITION",location:point,positionSource:"GPS",accuracyMetres:4.25,observedAt:instant };
+    expect(RockdevPlaceMerginCommandRequestSchema.parse(position)).toEqual(position);
+    for(const invalid of [{accuracyMetres:-1},{accuracyMetres:101},{accuracyMetres:Infinity},{observedAt:"infinity"},{observedAt:"2026-09-11"}]) {
+      expect(RockdevPlaceMerginCommandRequestSchema.safeParse({...position,...invalid}).success).toBe(false);
+    }
+  });
+  it("keeps action transports exclusive and bounds command list cursors", () => {
+    const native={transport:"MERGIN_COMMAND",sourceProjectId:"rockdev-field-v2",sourceFeatureId:id,expectedSourceProjectVersion:0};
+    expect(RockdevPlaceActionCapabilitySchema.parse(native)).toEqual(native);
+    for(const invalid of [{...native,transport:"DIRECT"},{...native,expectedSourceProjectVersion:-1},
+      {transport:"BLOCKED",reason:"invented"},{transport:"OFFLINE_SYNC_V3"}]) {
+      expect(RockdevPlaceActionCapabilitySchema.safeParse(invalid).success).toBe(false);
+    }
+    expect(RockdevPlaceMerginCommandListQuerySchema.parse({limit:"25"})).toEqual({limit:25});
+    for(const invalid of [{limit:101},{limit:0},{cursor:"x".repeat(513)},{actorUserId:id}]) {
+      expect(RockdevPlaceMerginCommandListQuerySchema.safeParse(invalid).success).toBe(false);
+    }
+  });
   it("rejects client-supplied authority and incomplete revision/source preconditions", () => {
     expect(RockdevPlaceMerginCommandRequestSchema.parse(request)).toEqual(request);
     for (const bad of [{ ...request, actor }, { ...request, sourceProjectId: "other" },

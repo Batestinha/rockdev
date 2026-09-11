@@ -1,0 +1,258 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { AccessService } from "../../services/api/src/access-service.ts";
+import { PlatformRockdevAuthorizationError } from "../../services/api/src/platform-rockdev-authorization-provider.ts";
+import { RockdevPlaceCommandService } from "../../services/api/src/rockdev/place-command-service.ts";
+import { RockdevPlaceService } from "../../services/api/src/rockdev/place-service.ts";
+import { createServer } from "../../services/api/src/server.ts";
+import { canonicalJson, RockdevPlaceLifecycleSchema } from "../../packages/contracts/src/index.ts";
+
+const point = {type:"Point",coordinates:[-9,38]};
+const moved = {type:"Point",coordinates:[-9.01,38]};
+const polygon = {type:"Polygon",coordinates:[[[-9.1,37.9],[-8.9,37.9],[-8.9,38.1],[-9.1,38.1],[-9.1,37.9]]]};
+const hash = (value)=>createHash("sha256").update(canonicalJson(value)).digest("hex");
+const poolFor = (client)=>({
+  query:(...args)=>client.query(...args),
+  connect:async()=>({query:(...args)=>client.query(...args),release(){}}),
+});
+
+/** Actual API, AccessService and SQL runtime grants; every identity/provider is a local fixture. */
+export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {schemaAvailable=true}={}) {
+  const api = await connect(); await api.query("SET ROLE rockdev_api");
+  const pool = poolFor(api);
+  const permissions = new Set(["rockdev.view","rockdev.curate","rockdev.location.transition","rockdev.boulder.add","rockdev.location.create","rockdev.admin"]);
+  const decisions=[];
+  const access = new AccessService({async authorize(input) {
+    decisions.push({permission:input.permissionKey,path:input.path,method:input.method});
+    if (!permissions.has(input.permissionKey)) throw new PlatformRockdevAuthorizationError("denied","fixture permission revoked","EXPLICIT_DENY");
+    const token=input.credential.authorization;
+    return {topomareUserId:token?.endsWith("other")?fixture.otherActor:fixture.actor,displayName:"Isolated actor",
+      credentialKind:token?.endsWith("machine")?"MACHINE_DELEGATION":"BEARER",providerDecisionId:randomUUID(),providerDecisionSha256:"a".repeat(64)};
+  }});
+  const commands = new RockdevPlaceCommandService(pool,access);
+  const server=createServer({pool,access,catalogProposals:{async submit(){throw new Error("fixture must not submit to Catalog");}},
+    catalogEvidenceToken:"isolated-catalog-token-0000000000000001",
+    featureFlags:{spatialEpoch:true,dgtAcquisition:false,detectorGeneration:false,lnegExperiment:false}});
+  server.log.level="silent";
+  const url=(id,suffix="")=>`/v2/rockdev/places/${id}${suffix}`;
+  const authorized=(callback,credential="user")=>access.runAuthorized({credential:{kind:"BEARER",authorization:`Bearer fixture-${credential}`},
+    method:"POST",path:"/isolated-place-workflow",permissionKey:"rockdev.view"},()=>callback());
+  async function http(method,path,payload,status,code,credential="user") {
+    const response=await server.inject({method,url:path,headers:{authorization:`Bearer fixture-${credential}`},...(payload===undefined?{}:{payload})});
+    assert.equal(response.statusCode,status,`${method} ${path}: ${response.body}`);
+    assert.equal(response.headers["cache-control"],"no-store");
+    const body=response.json(); if(code) assert.equal(body.error,code); return body;
+  }
+  const version=Number((await owner.query("SELECT last_reconciled_version FROM rockdev.mergin_projects WHERE id=$1",[fixture.project])).rows[0].last_reconciled_version);
+  const request=(fields={})=>({mutationId:randomUUID(),expectedAggregateRevision:1,expectedGeometryRevision:1,
+    expectedSourceProjectVersion:version,reason:"Verified isolated field correction",...fields});
+  async function seed(source="MERGIN",lifecycle="SCOUTED") {
+    const result={region:randomUUID(),area:randomUUID(),sector:randomUUID(),boulder:randomUUID()};
+    for(const [key,kind,parent,depth] of [["region","REGION",null,0],["area","AREA",result.region,1],["sector","SECTOR",result.area,2]]) {
+      await owner.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,lifecycle,label_point,footprint,
+        footprint_mode,source_kind,source_project_id,source_feature_id,created_by)
+        VALUES ($1,$2,$3,$4,$5,$6,ST_GeomFromGeoJSON($7),ST_GeomFromGeoJSON($8),'CURATED',$9,$10,$11,$12)`,
+        [result[key],kind,parent,depth,`API fixture ${kind}`,"SCOUTED",point,polygon,source,source==="MERGIN"?fixture.project:null,
+          source==="MERGIN"?randomUUID():null,fixture.actor]);
+    }
+    await owner.query(`INSERT INTO rockdev.boulders(id,name,source_feature_id,current_source_version,created_by,
+      source_project_id,source_kind,place_epoch,parent_place_id,location,position_source,creation_origin)
+      VALUES ($1,'API fixture Boulder',$2,$3,$4,$5,$6::text::rockdev.boulder_source_kind,2,$7,ST_GeomFromGeoJSON($8),$9,$6::text)`,
+      [result.boulder,source==="MERGIN"?randomUUID():null,source==="MERGIN"?version:null,fixture.actor,
+        source==="MERGIN"?fixture.project:null,source,result.sector,point,source==="MERGIN"?"MERGIN":"MANUAL"]);
+    if(lifecycle!=="SCOUTED") await owner.query("UPDATE rockdev.development_place_containers SET lifecycle=$2,aggregate_revision=aggregate_revision+1 WHERE id=ANY($1::uuid[])",
+      [[result.region,result.area,result.sector],lifecycle]);
+    return result;
+  }
+  async function fail(commandId) {
+    await owner.query("BEGIN");
+    try {
+      await owner.query("SET LOCAL ROLE rockdev_mergin_worker");
+      await owner.query(`INSERT INTO rockdev.place_mergin_command_events(id,command_id,revision,previous_event_id,status,actor_service,
+        failure_code,detail,detail_sha256) SELECT $1,$2,revision+1,id,'failed','mergin-command-publisher','isolated_fixture_complete',
+        '{}',rockdev.canonical_json_sha256('{}') FROM rockdev.current_place_mergin_command_status WHERE command_id=$2`,[randomUUID(),commandId]);
+      await owner.query("COMMIT");
+    } catch(error){await owner.query("ROLLBACK");throw error;}
+  }
+  async function commandInvariant(id,before,command) {
+    assert.equal(command.status,"queued"); assert.equal(command.statusRevision,1);
+    assert.deepEqual(command.actor,{kind:"PLATFORM_USER",subject:fixture.actor});
+    assert.equal(command.requestSha256,hash(command.request));
+    assert.deepEqual((await http("GET",url(id),undefined,200)).place,before);
+    const detail=(await owner.query("SELECT detail,detail_sha256 FROM rockdev.place_action_details WHERE mergin_command_id=$1",[command.commandId])).rows[0];
+    assert.equal(detail.detail.reason,command.request.reason); assert.equal(detail.detail_sha256,hash(detail.detail));
+    for(const [table,column] of [["audit_events","target_id"],["outbox","aggregate_id"]]) {
+      assert.equal((await owner.query(`SELECT count(*)::int AS count FROM rockdev.${table} WHERE ${column}=$1`,[command.commandId])).rows[0].count,1);
+    }
+  }
+  try {
+    if(!schemaAvailable) {
+      const before=await http("GET",url(fixture.region),undefined,200);
+      assert.deepEqual(before.capabilities.rename,{transport:"BLOCKED",reason:"command_workflows_unavailable"});
+      await http("PATCH",url(fixture.region,"/name"),request({name:"Premature command"}),503,"command_workflows_unavailable");
+      await http("GET",url(fixture.region,"/mergin-commands"),undefined,503,"command_workflows_unavailable");
+      await http("GET",url(fixture.region,`/mergin-commands/${randomUUID()}`),undefined,503,"command_workflows_unavailable");
+      assert.deepEqual((await http("GET",url(fixture.region),undefined,200)).place,before.place);
+      checks.push("the new API reads existing places at phase 047 but refuses Mergin commands/status before 048 without falling back to direct canonical writes");
+      return;
+    }
+    const places=await seed();
+    const cases=[{id:places.region,method:"PATCH",suffix:"/name",body:request({name:"Native corrected Region"}),operation:"RENAME"},
+      {id:places.area,method:"POST",suffix:"/transitions",body:request({lifecycle:"ARCHIVED"}),operation:"LIFECYCLE"},
+      {id:places.sector,method:"PATCH",suffix:"/geometry",body:request({labelPoint:moved,footprint:polygon}),operation:"CONTAINER_GEOMETRY"},
+      {id:places.boulder,method:"POST",suffix:"/position",body:request({location:moved,positionSource:"GPS",accuracyMetres:4.25,observedAt:"2026-09-11T18:00:00.123Z"}),operation:"BOULDER_POSITION"}];
+    for(const item of cases) {
+      const before=(await http("GET",url(item.id),undefined,200)).place;
+      const result=await http(item.method,url(item.id,item.suffix),item.body,202);
+      assert.equal(result.replayed,false); assert.equal(result.command.request.operation,item.operation);
+      assert.deepEqual(result.command.request,{...item.body,operation:item.operation});
+      await commandInvariant(item.id,before,result.command);
+      const replay=await http(item.method,url(item.id,item.suffix),item.body,202);
+      assert.equal(replay.replayed,true); assert.deepEqual(replay.command,result.command);
+      const changed={...item.body,reason:"Different evidence under the same UUID"};
+      await http(item.method,url(item.id,item.suffix),changed,409,"idempotency_conflict");
+      await http(item.method,url(item.id,item.suffix),{...item.body,mutationId:randomUUID()},409,"command_pending");
+      assert.deepEqual(await http("GET",url(item.id,`/mergin-commands/${result.command.commandId}`),undefined,200),result.command);
+      await http("GET",url(item.id===places.region?places.area:places.region,`/mergin-commands/${result.command.commandId}`),undefined,404,"command_not_found");
+      const detail=await http("GET",url(item.id),undefined,200);
+      const capability=detail.capabilities[{RENAME:"rename",LIFECYCLE:"lifecycle",CONTAINER_GEOMETRY:"geometry",BOULDER_POSITION:"position"}[item.operation]];
+      assert.deepEqual(capability,{transport:"BLOCKED",reason:"command_pending",pendingCommandId:result.command.commandId});
+      await fail(result.command.commandId);
+      assert.equal((await http("GET",url(item.id,`/mergin-commands/${result.command.commandId}`),undefined,200)).status,"failed");
+    }
+    checks.push("actual HTTP mutations return 202 for all four Mergin operations, retain GPS/reason/actor/digests and atomic audit/outbox/detail, preserve canonical places and expose current status");
+
+    const noChange=await http("GET",url(places.area),undefined,200);
+    await http("POST",url(places.area,"/transitions"),request({lifecycle:noChange.place.lifecycle}),409,"no_change");
+    await http("PATCH",url(places.region,"/name"),request({name:"API fixture REGION"}),409,"no_change");
+    await http("PATCH",url(places.region,"/name"),request({name:"Stale",expectedAggregateRevision:2}),409,"revision_conflict");
+    await http("PATCH",url(places.region,"/name"),request({name:"Stale",expectedGeometryRevision:2}),409,"revision_conflict");
+    await http("PATCH",url(places.region,"/name"),request({name:"Stale",expectedSourceProjectVersion:version+1}),409,"mergin_source_unavailable");
+    await http("PATCH",url(places.region,"/name"),{mutationId:randomUUID(),expectedAggregateRevision:1,name:"Missing source revision"},400,"command_preconditions_required");
+    await http("POST",url(places.boulder,"/transitions"),request({lifecycle:"ARCHIVED"}),400,"invalid_place_kind");
+    await http("PATCH",url(places.region,"/geometry"),request({labelPoint:{type:"Point",coordinates:[-8,38]},footprint:polygon}),422,"invalid_geometry");
+    await http("PATCH",url(places.region,"/geometry"),request({labelPoint:point,footprint:{type:"Polygon",coordinates:[[[-9.1,37.9],[-8.9,38.1],[-8.9,37.9],[-9.1,38.1],[-9.1,37.9]]]}}),422,"invalid_geometry");
+    await http("PATCH",url(places.region,"/name"),{...request({name:"Forged actor"}),actor:{kind:"PLATFORM_USER",subject:fixture.otherActor}},400,"invalid_request");
+    await http("PATCH",url(places.region,"/name"),request({name:"Machine command"}),403,"permission_denied","machine");
+    await http("PATCH",url(places.region,"/name"),request({name:"Unregistered actor"}),409,"mergin_source_unavailable","other");
+    await assert.rejects(authorized(()=>commands.queue(fixture.otherActor,places.region,{...request({name:"Forged callback"}),operation:"RENAME"})),error=>error.code==="permission_denied");
+    for(const invalid of [{accuracyMetres:-1},{observedAt:"infinity"},{observedAt:null}]) {
+      await http("POST",url(places.boulder,"/position"),request({location:moved,positionSource:"GPS",...invalid}),400,"invalid_request");
+    }
+    checks.push("API rejects stale revisions/source, missing command preconditions, wrong kinds, invalid/non-covering geometry, machine or forged actors, absent membership and invalid GPS metadata");
+
+    permissions.delete("rockdev.curate");
+    assert.equal((await http("GET",url(places.region),undefined,200)).capabilities.rename.reason,"mergin_assignment_required");
+    await http("PATCH",url(places.region,"/name"),request({name:"No assignment"}),403,"mergin_assignment_required");
+    await http("POST",url(places.boulder,"/position"),request({location:moved,positionSource:"MANUAL"}),403,"relocation_requires_curator");
+    const feature=(await owner.query("SELECT source_feature_id FROM rockdev.development_place_containers WHERE id=$1",[places.region])).rows[0].source_feature_id;
+    const expired=randomUUID();
+    await owner.query(`INSERT INTO rockdev.place_field_assignments_v2(id,container_place_id,project_id,source_feature_id,actor_user_id,assigned_by,assigned_at,expires_at)
+      VALUES ($1,$2,$3,$4,$5,$5,clock_timestamp()-interval '2 hours',clock_timestamp()-interval '1 hour')`,[expired,places.region,fixture.project,feature,fixture.actor]);
+    assert.equal((await http("GET",url(places.region),undefined,200)).capabilities.rename.reason,"mergin_assignment_required");
+    await owner.query("UPDATE rockdev.place_field_assignments_v2 SET revoked_at=clock_timestamp(),revoked_by=$2,revocation_reason='Expired fixture' WHERE id=$1",[expired,fixture.actor]);
+    const assignment=randomUUID();
+    await owner.query(`INSERT INTO rockdev.place_field_assignments_v2(id,container_place_id,project_id,source_feature_id,actor_user_id,assigned_by)
+      VALUES ($1,$2,$3,$4,$5,$5)`,[assignment,places.region,fixture.project,feature,fixture.actor]);
+    assert.equal((await http("GET",url(places.region),undefined,200)).capabilities.rename.transport,"MERGIN_COMMAND");
+    const assigned=await http("PATCH",url(places.region,"/name"),request({name:"Assigned correction"}),202); await fail(assigned.command.commandId);
+    await owner.query("UPDATE rockdev.place_field_assignments_v2 SET revoked_at=clock_timestamp(),revoked_by=$2,revocation_reason='Revoked fixture' WHERE id=$1",[assignment,fixture.actor]);
+    await http("PATCH",url(places.region,"/name"),request({name:"Revoked assignment"}),403,"mergin_assignment_required");
+    permissions.add("rockdev.curate"); permissions.delete("rockdev.view");
+    await http("GET",url(places.region),undefined,403,"permission_denied");
+    await http("GET",url(places.region,"/mergin-commands"),undefined,403,"permission_denied");
+    permissions.add("rockdev.view");
+    checks.push("fresh Platform decisions and exact live assignments control capabilities/admission; expired or revoked assignments and viewer revocation are enforced on the next request");
+
+    const list=await http("GET",url(places.region,"/mergin-commands?limit=1"),undefined,200);
+    assert.equal(list.commands.length,1); assert.ok(list.nextCursor);
+    const next=await http("GET",url(places.region,`/mergin-commands?limit=1&cursor=${list.nextCursor}`),undefined,200);
+    assert.equal(next.commands.length,1); assert.notEqual(next.commands[0].commandId,list.commands[0].commandId); assert.equal(next.nextCursor,null);
+    await http("GET",url(places.area,`/mergin-commands?cursor=${list.nextCursor}`),undefined,400,"invalid_cursor");
+    await http("GET",url(places.region,"/mergin-commands?cursor=bad"),undefined,400,"invalid_cursor");
+    await http("GET",url(places.region,"/mergin-commands?limit=101"),undefined,400,"invalid_request");
+    checks.push("no-store detail/status/list routes use bounded keyset pages and reject malformed or cross-place cursors");
+
+    const direct=await seed("DIRECT");
+    const directBefore=(await http("GET",url(direct.region),undefined,200)).place;
+    const directName={mutationId:randomUUID(),expectedAggregateRevision:1,name:"Direct corrected Region",reason:"Direct reason retained"};
+    const renamed=await http("PATCH",url(direct.region,"/name"),directName,201);
+    assert.equal(renamed.place.name,directName.name); assert.equal(renamed.place.aggregateRevision,2);
+    assert.equal((await http("PATCH",url(direct.region,"/name"),directName,200)).replayed,true);
+    assert.notDeepEqual(renamed.place,directBefore);
+    const positioned=await http("POST",url(direct.boulder,"/position"),{mutationId:randomUUID(),expectedAggregateRevision:1,
+      expectedGeometryRevision:1,location:moved,positionSource:"MANUAL",reason:"Direct position retained"},201);
+    assert.deepEqual(positioned.place.location,moved);
+    const geometry=await http("PATCH",url(direct.sector,"/geometry"),{mutationId:randomUUID(),expectedAggregateRevision:1,
+      expectedGeometryRevision:1,labelPoint:moved,footprint:polygon,reason:"Direct geometry retained"},201);
+    assert.deepEqual(geometry.place.labelPoint,moved);
+    for(const target of [direct.region,direct.area,direct.sector]) for(const from of RockdevPlaceLifecycleSchema.options) {
+      const current=(await http("GET",url(target),undefined,200)).place;
+      if(current.lifecycle!==from) await http("POST",url(target,"/transitions"),{mutationId:randomUUID(),expectedAggregateRevision:current.aggregateRevision,lifecycle:from,reason:"Prepare lifecycle case"},201);
+      for(const to of RockdevPlaceLifecycleSchema.options) {
+        const before=(await http("GET",url(target),undefined,200)).place;
+        if(before.lifecycle!==from) await http("POST",url(target,"/transitions"),{mutationId:randomUUID(),expectedAggregateRevision:before.aggregateRevision,lifecycle:from,reason:"Restore lifecycle case"},201);
+        const ready=(await http("GET",url(target),undefined,200)).place;
+        const body={mutationId:randomUUID(),expectedAggregateRevision:ready.aggregateRevision,lifecycle:to,reason:`Lifecycle ${from} to ${to}`};
+        const changed=await http("POST",url(target,"/transitions"),body,from===to?409:201,from===to?"no_change":undefined);
+        if(from!==to) {
+          assert.equal(changed.place.lifecycle,to);
+          if(target===direct.sector) assert.equal((await http("GET",url(direct.boulder),undefined,200)).place.lifecycle,to);
+        }
+      }
+    }
+    const details=(await owner.query("SELECT detail,detail_sha256 FROM rockdev.place_action_details WHERE detail->>'placeId'=ANY($1::text[])",[Object.values(direct)])).rows;
+    assert.ok(details.length>=93);
+    for(const item of details) {assert.equal(item.detail_sha256,hash(item.detail));assert.equal(item.detail.afterAggregateRevision,item.detail.beforeAggregateRevision+1);}
+    for(const source of ["PLACE","BOULDER","CORRECTION"]) assert.ok(details.some(item=>item.detail.actionSource===source));
+    checks.push("direct rename/position/geometry apply synchronously with retained action details; all 90 distinct transitions across Region/Area/Sector work, 18 no-ops fail and Boulders inherit their Sector state");
+
+    const archived=await seed("MERGIN","ARCHIVED");
+    const archivedDetail=await http("GET",url(archived.sector),undefined,200);
+    assert.equal(archivedDetail.capabilities.geometry.reason,"blocked_ancestor");
+    assert.equal(archivedDetail.capabilities.lifecycle.transport,"MERGIN_COMMAND");
+    const restore=await http("POST",url(archived.sector,"/transitions"),request({lifecycle:"SCOUTED",expectedAggregateRevision:archivedDetail.place.aggregateRevision}),202); await fail(restore.command.commandId);
+    for(const target of [places.region,places.boulder]) {
+      let changed=false;
+      const racingPool={...pool,async query(sql,args) {
+        const result=await pool.query(sql,args);
+        if(!changed&&sql.includes("UNION ALL")&&sql.includes("source_kind AS origin")) {
+          changed=true; return {...result,rows:result.rows.map(row=>({...row,source_kind:"DIRECT",origin:"DIRECT"}))};
+        }
+        return result;
+      }};
+      const service=new RockdevPlaceService(racingPool,access);
+      const input=target===places.boulder?request({location:moved,positionSource:"MANUAL"}):request({lifecycle:"ARCHIVED"});
+      await assert.rejects(authorized(()=>target===places.boulder?service.positionBoulder(fixture.actor,target,input):service.transition(fixture.actor,target,input)),error=>error.code==="revision_conflict");
+      assert.equal(changed,true);
+    }
+    checks.push("Mergin restoration is available under archived ancestry; locked source checks reject direct writes after source-dispatch drift for both containers and Boulders");
+
+    const rollbackPlace=(await seed()).sector;
+    let rolledBackCommand;
+    const failingPool={...pool,async connect(){return {async query(sql,args) {
+      if(sql.includes("INSERT INTO rockdev.place_mergin_commands")) rolledBackCommand=args[0];
+      if(sql.includes("INSERT INTO rockdev.place_action_details")) throw new Error("isolated action detail write failure");
+      return api.query(sql,args);
+    },release(){}};}};
+    const failingCommands=new RockdevPlaceCommandService(failingPool,access);
+    await assert.rejects(authorized(()=>failingCommands.queue(fixture.actor,rollbackPlace,{...request({name:"Atomic admission"}),operation:"RENAME"})),/isolated action detail write failure/u);
+    assert.ok(rolledBackCommand);
+    for(const [table,column] of [["place_mergin_commands","id"],["place_mergin_command_events","command_id"],["audit_events","target_id"],["outbox","aggregate_id"]]) {
+      assert.equal((await owner.query(`SELECT count(*)::int AS count FROM rockdev.${table} WHERE ${column}=$1`,[rolledBackCommand])).rows[0].count,0);
+    }
+    assert.equal((await http("GET",url(rollbackPlace),undefined,200)).place.name,"API fixture SECTOR");
+    checks.push("an action-detail write failure rolls back the command, queued event, audit and outbox together without changing the canonical place");
+
+    const concurrentPlace=(await seed()).sector;
+    const first=await connect(),second=await connect(); await first.query("SET ROLE rockdev_api");await second.query("SET ROLE rockdev_api");
+    const firstService=new RockdevPlaceCommandService(poolFor(first),access),secondService=new RockdevPlaceCommandService(poolFor(second),access);
+    const same={...request({name:"One concurrent mutation"}),operation:"RENAME"};
+    const results=await Promise.all([authorized(()=>firstService.queue(fixture.actor,concurrentPlace,same)),authorized(()=>secondService.queue(fixture.actor,concurrentPlace,same))]);
+    assert.equal(results[0].command.commandId,results[1].command.commandId);
+    assert.deepEqual(results.map(item=>item.replayed).sort(),[false,true]);
+    assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.place_action_details WHERE mergin_command_id=$1",[results[0].command.commandId])).rows[0].count,1);
+    assert.ok(decisions.some(item=>item.method==="PATCH"&&item.permission==="rockdev.curate"&&item.path.endsWith("/name")));
+    checks.push("two actual API connections serialize a repeated mutation into one command and one detail, with a replay response for the other request");
+  } finally {await server.close();}
+}

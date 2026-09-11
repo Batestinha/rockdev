@@ -5,6 +5,7 @@ import {
   RockdevPlaceGeometryUpdateRequestSchema,
   RockdevPlaceKindSchema,
   RockdevPlaceLifecycleSchema,
+  RockdevPlaceV2Schema,
 } from "./rockdev-places.js";
 
 export const ROCKDEV_PLACE_MERGIN_COMMAND_V1_CONTRACT = "topomare.rockdev.place-mergin-command.v1" as const;
@@ -23,7 +24,8 @@ export const RockdevPlaceMerginCommandRequestSchema = z.discriminatedUnion("oper
   z.object({ ...CommandBase, operation: z.literal("RENAME"), name: z.string().trim().min(1).max(240) }).strict(),
   z.object({ ...CommandBase, operation: z.literal("LIFECYCLE"), lifecycle: RockdevPlaceLifecycleSchema }).strict(),
   z.object({ ...CommandBase, operation: z.literal("BOULDER_POSITION"), location: GeoJsonPointSchema,
-    positionSource: z.enum(["MANUAL", "GPS"]) }).strict(),
+    positionSource: z.enum(["MANUAL", "GPS"]), accuracyMetres: z.number().min(0).max(100).optional(),
+    observedAt: IsoDateTimeSchema.optional() }).strict(),
   z.object({ ...CommandBase, operation: z.literal("CONTAINER_GEOMETRY"),
     labelPoint: GeoJsonPointSchema, footprint: RockdevPlaceGeometryUpdateRequestSchema.shape.footprint }).strict(),
 ]);
@@ -76,6 +78,40 @@ export type RockdevPlaceMerginCommand = z.infer<typeof RockdevPlaceMerginCommand
 export const RockdevPlaceMerginCommandResponseSchema = z.object({
   command: RockdevPlaceMerginCommandSchema,
   replayed: z.boolean(),
+}).strict();
+export type RockdevPlaceMerginCommandResponse = z.infer<typeof RockdevPlaceMerginCommandResponseSchema>;
+
+export const RockdevPlaceCommandBlockReasonSchema = z.enum([
+  "permission_denied", "invalid_place_kind", "place_deleted", "blocked_ancestor", "source_not_mergin",
+  "mergin_source_unavailable", "mergin_assignment_required", "command_pending", "relocation_requires_curator",
+  "command_workflows_unavailable",
+]);
+export type RockdevPlaceCommandBlockReason = z.infer<typeof RockdevPlaceCommandBlockReasonSchema>;
+export const RockdevPlaceActionCapabilitySchema = z.discriminatedUnion("transport", [
+  z.object({ transport: z.literal("DIRECT") }).strict(),
+  z.object({ transport: z.literal("MERGIN_COMMAND"), sourceProjectId: z.string().min(1).max(255),
+    sourceFeatureId: UuidSchema, expectedSourceProjectVersion: z.number().int().nonnegative().safe() }).strict(),
+  z.object({ transport: z.literal("OFFLINE_SYNC_V3"), assignmentId: UuidSchema }).strict(),
+  z.object({ transport: z.literal("BLOCKED"), reason: RockdevPlaceCommandBlockReasonSchema,
+    pendingCommandId: UuidSchema.optional() }).strict(),
+]);
+export type RockdevPlaceActionCapability = z.infer<typeof RockdevPlaceActionCapabilitySchema>;
+export const RockdevPlaceActionCapabilitiesSchema = z.object({
+  rename: RockdevPlaceActionCapabilitySchema, lifecycle: RockdevPlaceActionCapabilitySchema,
+  position: RockdevPlaceActionCapabilitySchema, geometry: RockdevPlaceActionCapabilitySchema,
+}).strict();
+export type RockdevPlaceActionCapabilities = z.infer<typeof RockdevPlaceActionCapabilitiesSchema>;
+export const RockdevPlaceDetailV2Schema = z.object({
+  schemaVersion: z.literal(2), contract: z.literal("topomare.rockdev.place-detail.v2"),
+  place: RockdevPlaceV2Schema, capabilities: RockdevPlaceActionCapabilitiesSchema,
+}).strict();
+export const RockdevPlaceMerginCommandListQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).default(50), cursor: z.string().min(1).max(512).optional(),
+}).strict();
+export const RockdevPlaceMerginCommandListResponseSchema = z.object({
+  schemaVersion: z.literal(1), contract: z.literal("topomare.rockdev.place-mergin-command-list.v1"),
+  placeId: UuidSchema, commands: z.array(RockdevPlaceMerginCommandSchema).max(100),
+  nextCursor: z.string().min(1).max(512).nullable(),
 }).strict();
 
 export const RockdevPlaceActionDetailSchema = z.object({

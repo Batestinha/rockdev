@@ -80,7 +80,13 @@ const migrations=await Promise.all((await readdir(path.join(root,"db/migrations"
 }));
 assert.equal(migrations.at(-1).name,"048_current_place_workflows.sql");
 const bundle=await build({entryPoints:[path.join(root,"scripts/tests/current-place-workflows-database.mjs")],
-  bundle:true,format:"esm",platform:"node",target:"node22",write:false});
+  bundle:true,format:"esm",platform:"node",target:"node22",write:false,
+  // Run the current route/domain sources against the pinned image's Fastify;
+  // its CJS runtime must resolve from /app, not from the tmpfs source overlay.
+  plugins:[{name:"pinned-fastify",setup(build) {
+    build.onResolve({filter:/^fastify$/},()=>({path:"fastify",namespace:"pinned-runtime"}));
+    build.onLoad({filter:/.*/,namespace:"pinned-runtime"},()=>({contents:'import { createRequire } from "node:module"; export default createRequire("/app/package.json")("fastify");',loader:"js"}));
+  }}]});
 const inputs=archive([["run.mjs",bundle.outputFiles[0].contents],["migrations.json",JSON.stringify(migrations)]]);
 report.sourceArchiveSha256=createHash("sha256").update(inputs).digest("hex");
 try {

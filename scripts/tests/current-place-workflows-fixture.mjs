@@ -278,9 +278,16 @@ export async function verifyCurrentWorkflows(client, fixture, checks, connect) {
     await enqueue(client,fixture,fixture.region,"CONTAINER_GEOMETRY",{labelPoint:{type:"Point",coordinates:[-9.01,38]},footprint:polygon});
     await rejectedAction(client,()=>enqueue(client,fixture,fixture.boulder,"BOULDER_POSITION",{location:point,positionSource:"GPS"}),/different bounded point/u);
     await rejectedAction(client,()=>enqueue(client,fixture,fixture.boulder,"BOULDER_POSITION",{location:{type:"Point",coordinates:[-9.01,38]},positionSource:null}),/invalid position source/u);
+    for (const invalid of [{accuracyMetres:-1},{accuracyMetres:101},{accuracyMetres:"5"},{accuracyMetres:null},
+      {observedAt:"infinity"},{observedAt:null},{observedAt:"2026-09-11"},{observedAt:"2026-09-11T24:00:00Z"}]) {
+      await rejectedAction(client,()=>enqueue(client,fixture,fixture.boulder,"BOULDER_POSITION",
+        {location:{type:"Point",coordinates:[-9.01,38]},positionSource:"GPS",...invalid}),/invalid position/u);
+    }
   });
   const positionCommand=await transaction(client,"rockdev_api",()=>enqueue(client,fixture,fixture.boulder,"BOULDER_POSITION",
-    {location:{type:"Point",coordinates:[-9.01,38]},positionSource:"GPS"}));
+    {location:{type:"Point",coordinates:[-9.01,38]},positionSource:"GPS",accuracyMetres:4.25,observedAt:now}));
+  assert.equal(positionCommand.request.accuracyMetres,4.25);
+  assert.equal(positionCommand.request.observedAt,now);
   assert.deepEqual((await client.query("SELECT ST_AsGeoJSON(location)::jsonb AS location FROM rockdev.boulders WHERE id=$1",[fixture.boulder])).rows[0].location,point);
   await transaction(client,"rockdev_mergin_worker",()=>event(client,positionCommand,"publishing",{leaseMilliseconds:100}));
   const firstLease=(await client.query("SELECT id FROM rockdev.current_place_mergin_command_status WHERE command_id=$1",[positionCommand.id])).rows[0].id;

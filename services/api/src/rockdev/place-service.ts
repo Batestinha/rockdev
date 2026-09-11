@@ -8,6 +8,8 @@ import {
   RockdevGeometryPreviewV2Schema,
   RockdevPlaceDeleteRequestSchema,
   RockdevPlaceDeleteResponseSchema,
+  RockdevPlaceActionDetailSchema,
+  RockdevPlaceDetailV2Schema,
   RockdevPlaceFeedResponseSchema,
   RockdevPlaceMutationResponseSchema,
   RockdevParentCandidatesResponseSchema,
@@ -25,6 +27,7 @@ import {
   type RockdevPlaceManagement,
   type RockdevPlaceGeometryUpdateRequest,
   type RockdevPlaceMutationResponse,
+  type RockdevPlaceMerginCommandResponse,
   type RockdevParentCandidateQuery,
   type RockdevParentCandidatesResponse,
   type RockdevPointPlaceProposalRequest,
@@ -36,6 +39,7 @@ import {
 import type { PoolClient } from "pg";
 import { AccessService } from "../access-service.js";
 import type { DatabasePool } from "../database.js";
+import { RockdevPlaceCommandService } from "./place-command-service.js";
 
 interface ContainerRow {
   id: string;
@@ -73,6 +77,7 @@ interface BoulderRow {
   aggregate_revision: string;
   geometry_revision: string;
   creation_origin: "DIRECT" | "MERGIN" | "DETECTOR";
+  source_kind: "DIRECT" | "MERGIN";
   originating_candidate_id: string | null;
   created_by: string;
   created_at: Date;
@@ -124,6 +129,7 @@ export class RockdevPlaceError extends Error {
       | "invalid_place_kind"
       | "blocked_ancestor"
       | "revision_conflict"
+      | "no_change"
       | "idempotency_conflict"
       | "preview_expired"
       | "preview_drift"
@@ -156,7 +162,25 @@ export class RockdevPlaceService {
   constructor(
     private readonly pool: DatabasePool,
     private readonly access: AccessService,
+    private readonly commands = new RockdevPlaceCommandService(pool,access),
   ) {}
+
+  async detail(actorUserId: string, placeId: string) {
+    await this.requirePermission(actorUserId,"rockdev.view");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      const canCurate = await this.mayCurate(actorUserId);
+      const containers = await client.query<ContainerRow>(`${this.containerSelect()} WHERE place.id=$1`,[placeId]);
+      const place = containers.rows[0] ? this.containerRecord(containers.rows[0],actorUserId,canCurate)
+        : this.boulderRecord(await this.loadBoulder(client,placeId),actorUserId,canCurate);
+      const capabilities = await this.commands.capabilities(actorUserId,placeId,client);
+      const response = RockdevPlaceDetailV2Schema.parse({schemaVersion:2,contract:"topomare.rockdev.place-detail.v2",place,capabilities});
+      await client.query("COMMIT");
+      return response;
+    } catch(error) { await client.query("ROLLBACK").catch(()=>undefined); throw error; }
+    finally { client.release(); }
+  }
 
   async tree(
     actorUserId: string,
@@ -762,9 +786,11 @@ export class RockdevPlaceService {
     actorUserId: string,
     placeId: string,
     input: RockdevPlaceGeometryUpdateRequest,
-  ): Promise<RockdevPlaceMutationResponse> {
+  ): Promise<RockdevPlaceMutationResponse | RockdevPlaceMerginCommandResponse> {
     const request = RockdevPlaceGeometryUpdateRequestSchema.parse(input);
     await this.requirePermission(actorUserId, "rockdev.curate");
+    const command = await this.commands.tryQueue(actorUserId,placeId,{...request,operation:"CONTAINER_GEOMETRY"});
+    if (command) return command;
     const requestSha256 = this.digest({ placeId, request });
     const client = await this.pool.connect();
     try {
@@ -778,6 +804,7 @@ export class RockdevPlaceService {
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
       const before = await this.lockContainer(client, placeId);
+      this.assertDirectSource(before.source_kind);
       if (Number(before.aggregate_revision) !== request.expectedAggregateRevision ||
           Number(before.geometry_revision) !== request.expectedGeometryRevision) {
         throw new RockdevPlaceError("revision_conflict", "place geometry changed before confirmation");
@@ -855,15 +882,18 @@ export class RockdevPlaceService {
         );
       }
       const place = this.containerRecord(await this.loadContainer(client, placeId), actorUserId, true);
+      const actionId = randomUUID(), occurredAt = new Date().toISOString();
       await client.query(`
         INSERT INTO rockdev.place_actions (
           id, mutation_id, action_kind, target_place_id, actor_user_id,
           request_sha256, response_snapshot, previous_aggregate_revision,
           aggregate_revision, occurred_at
-        ) VALUES ($1,$2,'GEOMETRY_CONFIRMED',$3,$4,$5,$6::jsonb,$7,$8,clock_timestamp())
-      `, [randomUUID(), request.mutationId, placeId, actorUserId, requestSha256,
+        ) VALUES ($1,$2,'GEOMETRY_CONFIRMED',$3,$4,$5,$6::jsonb,$7,$8,$9)
+      `, [actionId, request.mutationId, placeId, actorUserId, requestSha256,
         JSON.stringify(place), request.expectedAggregateRevision,
-        request.expectedAggregateRevision + 1]);
+        request.expectedAggregateRevision + 1, occurredAt]);
+      await this.retainActionDetail(client, {actionId, actionSource:"PLACE", placeId, actorUserId,
+        reason:request.reason, beforeAggregateRevision:request.expectedAggregateRevision, requestSha256, occurredAt});
       await client.query("COMMIT");
       return RockdevPlaceMutationResponseSchema.parse({ place, replayed: false });
     } catch (error) {
@@ -1089,6 +1119,8 @@ export class RockdevPlaceService {
     const request = RockdevBoulderPositionRequestSchema.parse(input);
     const requestSha256 = this.digest({ boulderId, request });
     await this.requirePermission(actorUserId, "rockdev.boulder.add");
+    const command = await this.commands.tryQueue(actorUserId,boulderId,{...request,operation:"BOULDER_POSITION"});
+    if (command) return command;
     const canCurate = await this.mayCurate(actorUserId);
     const client = await this.pool.connect();
     try {
@@ -1100,6 +1132,7 @@ export class RockdevPlaceService {
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
       const current = await this.lockBoulder(client, boulderId);
+      this.assertDirectSource(current.source_kind);
       if (Number(current.aggregate_revision) !== request.expectedAggregateRevision ||
           Number(current.geometry_revision) !== request.expectedGeometryRevision) {
         throw new RockdevPlaceError("revision_conflict", "Boulder changed before positioning");
@@ -1123,15 +1156,18 @@ export class RockdevPlaceService {
       const row = await this.loadBoulder(client, boulderId);
       const place = this.boulderRecord(row, actorUserId, canCurate);
       await this.refreshAncestorFootprints(client, row.parent_place_id, actorUserId, request.mutationId);
+      const actionId = randomUUID(), occurredAt = new Date().toISOString();
       await client.query(`
         INSERT INTO rockdev.boulder_place_actions (
           id, mutation_id, action_kind, target_boulder_id, parent_place_id,
           actor_user_id, request_sha256, response_snapshot,
           previous_aggregate_revision, aggregate_revision, geometry_revision, occurred_at
-        ) VALUES ($1,$2,$3::rockdev.place_action_kind,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,clock_timestamp())
-      `, [randomUUID(), request.mutationId, actionKind, boulderId, row.parent_place_id,
+        ) VALUES ($1,$2,$3::rockdev.place_action_kind,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12)
+      `, [actionId, request.mutationId, actionKind, boulderId, row.parent_place_id,
         actorUserId, requestSha256, JSON.stringify(place), request.expectedAggregateRevision,
-        place.aggregateRevision, place.geometryRevision]);
+        place.aggregateRevision, place.geometryRevision, occurredAt]);
+      await this.retainActionDetail(client, {actionId, actionSource:"BOULDER", placeId:boulderId, actorUserId,
+        reason:request.reason, beforeAggregateRevision:request.expectedAggregateRevision, requestSha256, occurredAt});
       await client.query("COMMIT");
       return RockdevPlaceMutationResponseSchema.parse({ place, replayed: false });
     } catch (error) {
@@ -1143,6 +1179,8 @@ export class RockdevPlaceService {
   async rename(actorUserId: string, placeId: string, input: RockdevPlaceRenameRequest) {
     const request = RockdevPlaceRenameRequestSchema.parse(input);
     await this.requirePermission(actorUserId, "rockdev.view");
+    const command = await this.commands.tryQueue(actorUserId,placeId,{...request,operation:"RENAME"});
+    if (command) return command;
     return this.correct(actorUserId, placeId, "RENAME", request);
   }
 
@@ -1156,6 +1194,8 @@ export class RockdevPlaceService {
     const request = RockdevPlaceTransitionV2RequestSchema.parse(input);
     const requestSha256 = this.digest({ placeId, request });
     await this.requirePermission(actorUserId, "rockdev.location.transition");
+    const command = await this.commands.tryQueue(actorUserId,placeId,{...request,operation:"LIFECYCLE"});
+    if (command) return command;
     const canCurate = await this.mayCurate(actorUserId);
     const client = await this.pool.connect();
     try {
@@ -1169,9 +1209,11 @@ export class RockdevPlaceService {
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
       const current = await this.lockContainer(client, placeId);
+      this.assertDirectSource(current.source_kind);
       if (Number(current.aggregate_revision) !== request.expectedAggregateRevision) {
         throw new RockdevPlaceError("revision_conflict", "place changed before lifecycle transition");
       }
+      if (current.lifecycle === request.lifecycle) throw new RockdevPlaceError("no_change","place already has the requested lifecycle");
       await client.query(`
         UPDATE rockdev.development_place_containers
         SET lifecycle = $2::rockdev.place_lifecycle,
@@ -1200,14 +1242,17 @@ export class RockdevPlaceService {
       }
       const row = await this.loadContainer(client, placeId);
       const place = this.containerRecord(row, actorUserId, canCurate);
+      const actionId = randomUUID(), occurredAt = new Date().toISOString();
       await client.query(`
         INSERT INTO rockdev.place_actions (
           id, mutation_id, action_kind, target_place_id, actor_user_id,
           request_sha256, response_snapshot, previous_aggregate_revision,
           aggregate_revision, occurred_at
-        ) VALUES ($1,$2,'LIFECYCLE_TRANSITION',$3,$4,$5,$6::jsonb,$7,$8,clock_timestamp())
-      `, [randomUUID(), request.mutationId, placeId, actorUserId, requestSha256,
-        JSON.stringify(place), request.expectedAggregateRevision, place.aggregateRevision]);
+        ) VALUES ($1,$2,'LIFECYCLE_TRANSITION',$3,$4,$5,$6::jsonb,$7,$8,$9)
+      `, [actionId, request.mutationId, placeId, actorUserId, requestSha256,
+        JSON.stringify(place), request.expectedAggregateRevision, place.aggregateRevision, occurredAt]);
+      await this.retainActionDetail(client, {actionId, actionSource:"PLACE", placeId, actorUserId,
+        reason:request.reason, beforeAggregateRevision:request.expectedAggregateRevision, requestSha256, occurredAt});
       await client.query("COMMIT");
       return RockdevPlaceMutationResponseSchema.parse({ place, replayed: false });
     } catch (error) {
@@ -1289,6 +1334,7 @@ export class RockdevPlaceService {
         throw error;
       });
       if (!container && !boulder) throw new RockdevPlaceError("place_not_found", "active v2 place was not found");
+      if (kind === "RENAME") this.assertDirectSource((container ?? boulder)!.source_kind);
       const revision = Number((container ?? boulder)!.aggregate_revision);
       if (revision !== request.expectedAggregateRevision) {
         throw new RockdevPlaceError("revision_conflict", "place aggregate revision changed");
@@ -1396,16 +1442,19 @@ export class RockdevPlaceService {
           client, boulder!.parent_place_id, actorUserId, request.mutationId,
         );
       }
+      const actionId = randomUUID(), occurredAt = new Date().toISOString();
       await client.query(`
         INSERT INTO rockdev.place_correction_actions (
           id, mutation_id, correction_kind, container_place_id, boulder_id,
           actor_user_id, request_sha256, expected_aggregate_revision,
           previous_name, resulting_name, response_snapshot, occurred_at
-        ) VALUES ($1,$2,$3::rockdev.place_correction_kind,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,clock_timestamp())
-      `, [randomUUID(), request.mutationId, kind, container ? placeId : null,
+        ) VALUES ($1,$2,$3::rockdev.place_correction_kind,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12)
+      `, [actionId, request.mutationId, kind, container ? placeId : null,
         boulder ? placeId : null, actorUserId, requestSha256, request.expectedAggregateRevision,
         previousName, kind === "RENAME" ? (request as RockdevPlaceRenameRequest).name : null,
-        JSON.stringify(response)]);
+        JSON.stringify(response), occurredAt]);
+      if (kind === "RENAME") await this.retainActionDetail(client, {actionId, actionSource:"CORRECTION", placeId, actorUserId,
+        reason:(request as RockdevPlaceRenameRequest).reason, beforeAggregateRevision:request.expectedAggregateRevision, requestSha256, occurredAt});
       await client.query("COMMIT");
       transactionOpen = false;
       return kind === "RENAME"
@@ -1415,6 +1464,24 @@ export class RockdevPlaceService {
       if (transactionOpen) await client.query("ROLLBACK").catch(() => undefined);
       throw error;
     } finally { client.release(); }
+  }
+
+  private async retainActionDetail(client: PoolClient, input: {
+    actionId:string; actionSource:"PLACE"|"BOULDER"|"CORRECTION"; placeId:string; actorUserId:string;
+    reason:string|undefined; beforeAggregateRevision:number; requestSha256:string; occurredAt:string;
+  }) {
+    if (input.reason === undefined) return;
+    const available = await client.query<{available:boolean}>("SELECT to_regclass('rockdev.place_action_details') IS NOT NULL AS available");
+    if (!available.rows[0]?.available) return;
+    const detailId = randomUUID();
+    const detail = RockdevPlaceActionDetailSchema.parse({schemaVersion:1,contract:"topomare.rockdev.place-action-detail.v1",
+      detailId,actionId:input.actionId,actionSource:input.actionSource,placeId:input.placeId,
+      actor:{kind:"PLATFORM_USER",subject:input.actorUserId},reason:input.reason,
+      beforeAggregateRevision:input.beforeAggregateRevision,afterAggregateRevision:input.beforeAggregateRevision+1,
+      requestSha256:input.requestSha256,sourceEvidenceSha256:null,occurredAt:input.occurredAt});
+    const column = {PLACE:"place_action_id",BOULDER:"boulder_action_id",CORRECTION:"correction_action_id"}[input.actionSource];
+    await client.query(`INSERT INTO rockdev.place_action_details(id,${column},detail,detail_sha256) VALUES ($1,$2,$3,$4)`,
+      [detailId,input.actionId,detail,this.digest(detail)]);
   }
 
   private managementDecisionError(
@@ -1480,7 +1547,7 @@ export class RockdevPlaceService {
       boulder.name, boulder.notes, parent.lifecycle AS parent_lifecycle,
       CASE WHEN boulder.location IS NULL THEN NULL ELSE ST_AsGeoJSON(boulder.location)::text END AS location,
       boulder.position_source, boulder.aggregate_revision, boulder.geometry_revision,
-      boulder.creation_origin, boulder.originating_candidate_id, boulder.created_by,
+      boulder.creation_origin, boulder.source_kind, boulder.originating_candidate_id, boulder.created_by,
       boulder.created_at, boulder.updated_at, boulder.archived_at, boulder.tombstoned_at,
       EXISTS (SELECT 1 FROM rockdev.photo_submissions submission
         WHERE submission.boulder_id = boulder.id AND submission.archived_at IS NULL) AS has_media,
@@ -1508,7 +1575,7 @@ export class RockdevPlaceService {
     return `id, parent_place_id, ${parentDepth}::smallint AS parent_depth, name, notes,
       '${lifecycle}'::rockdev.place_lifecycle AS parent_lifecycle,
       CASE WHEN location IS NULL THEN NULL ELSE ST_AsGeoJSON(location)::text END AS location,
-      position_source, aggregate_revision, geometry_revision, creation_origin,
+      position_source, aggregate_revision, geometry_revision, creation_origin, source_kind,
       originating_candidate_id, created_by, created_at, updated_at, archived_at,
       tombstoned_at`;
   }
@@ -1559,6 +1626,10 @@ export class RockdevPlaceService {
         AND ($5::double precision >= 18 OR boulder.parent_place_id = ANY($6::uuid[]))
       ORDER BY boulder.name, boulder.id LIMIT $7
     `, [input.west, input.south, input.east, input.north, input.zoom, visibleSectors, input.limit + 1]);
+  }
+
+  private assertDirectSource(source: "DIRECT" | "MERGIN") {
+    if (source === "MERGIN") throw new RockdevPlaceError("revision_conflict", "place became Mergin-owned; refresh its command preconditions");
   }
 
   private async loadContainer(client: PoolClient, placeId: string): Promise<ContainerRow> {
@@ -1625,7 +1696,7 @@ export class RockdevPlaceService {
       parentPlaceId: row.parent_place_id,
       depth: Number(row.parent_depth) + 1,
       lifecycle: row.archived_at ? "ARCHIVED" : row.parent_lifecycle,
-      source: row.creation_origin,
+      source: row.source_kind === "MERGIN" ? "MERGIN" : row.creation_origin,
       aggregateRevision: Number(row.aggregate_revision),
       management: this.management(row, actorUserId, canCurate, true),
       createdAt: row.created_at.toISOString(),
@@ -1643,7 +1714,7 @@ export class RockdevPlaceService {
     canCurate: boolean,
     boulder: boolean,
   ): RockdevPlaceManagement {
-    const source = "source_kind" in row ? row.source_kind : row.creation_origin;
+    const source = row.source_kind === "MERGIN" ? "MERGIN" : "creation_origin" in row ? row.creation_origin : "DIRECT";
     const ownsDirect = source === "DIRECT" && row.created_by === actorUserId;
     const canManage = ownsDirect || canCurate ||
       (source === "MERGIN" && row.assigned_actor_ids.includes(actorUserId));

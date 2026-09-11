@@ -339,6 +339,7 @@ export const RockdevPlaceGeometryUpdateRequestSchema = z.object({
   mutationId: UuidSchema,
   expectedAggregateRevision: RevisionSchema,
   expectedGeometryRevision: RevisionSchema,
+  expectedSourceProjectVersion: z.number().int().nonnegative().safe().optional(),
   labelPoint: GeoJsonPointSchema,
   footprint: ExteriorPolygonSchema,
   reason: z.string().trim().min(1).max(2_000),
@@ -483,6 +484,8 @@ export const RockdevBoulderPositionRequestSchema = z.object({
   mutationId: UuidSchema,
   expectedAggregateRevision: RevisionSchema,
   expectedGeometryRevision: RevisionSchema,
+  expectedSourceProjectVersion: z.number().int().nonnegative().safe().optional(),
+  reason: z.string().trim().min(1).max(2_000).optional(),
   location: GeoJsonPointSchema,
   positionSource: z.enum(["MANUAL", "GPS"]),
   accuracyMetres: z.number().min(0).max(100).optional(),
@@ -492,6 +495,8 @@ export const RockdevBoulderPositionRequestSchema = z.object({
 export const RockdevPlaceTransitionV2RequestSchema = z.object({
   mutationId: UuidSchema,
   expectedAggregateRevision: RevisionSchema,
+  expectedGeometryRevision: RevisionSchema.optional(),
+  expectedSourceProjectVersion: z.number().int().nonnegative().safe().optional(),
   lifecycle: RockdevPlaceLifecycleSchema,
   reason: z.string().trim().min(1).max(2_000),
 }).strict();
@@ -499,6 +504,9 @@ export const RockdevPlaceTransitionV2RequestSchema = z.object({
 export const RockdevPlaceRenameRequestSchema = z.object({
   mutationId: UuidSchema,
   expectedAggregateRevision: RevisionSchema,
+  expectedGeometryRevision: RevisionSchema.optional(),
+  expectedSourceProjectVersion: z.number().int().nonnegative().safe().optional(),
+  reason: z.string().trim().min(1).max(2_000).optional(),
   name: PlaceNameSchema,
 }).strict();
 export type RockdevPlaceRenameRequest = z.infer<typeof RockdevPlaceRenameRequestSchema>;
