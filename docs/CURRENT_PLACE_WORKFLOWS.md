@@ -1,5 +1,12 @@
 # Current place workflows
 
+The 2026-09-12 user instruction is to keep no legacy runtime paths. The field-v1
+extractor and its acceptance suite have been removed; the worker's extraction
+entry point uses field-v2 only and rejects other registered schemas before
+accessing source bytes. Immutable historical evidence remains retained. The
+remaining old route/offline/reconciliation branches must be retired as the rest
+of the cutoff plan is completed; permanent dual-mode compatibility is excluded.
+
 Migration `048_current_place_workflows.sql` is additive and **unreleased**. It does
 not activate the client cutoff, start a publisher, or change canonical places
 when a command is queued. The API now connects command admission, status reads
@@ -236,8 +243,9 @@ Current v3 route integration and policy-1 retirement at cutoff are pending.
 All 44 contract tests pass, including ten workflow/actor/review tests. The
 contracts and API builds and API typecheck pass with the existing prerequisites.
 The focused viewport, preview-locking and spatial-phase route tests also pass.
-The native transport/adapter/HTTP/publisher, reconciliation and extractor suites
-pass 149 focused tests across ten files. These include all four real SQLite operations, native push and
+At recovery checkpoint `75bf6c0`, the native transport/adapter/HTTP/publisher,
+reconciliation and extractor suites passed 149 focused tests across ten files.
+These included all four real SQLite operations, native push and
 uncertain-response recovery with a fake Mergin server, exact preceding-version
 reconstruction, crossed author/marker/result and unrelated-content rejection,
 stream bounds, historical payload compatibility, unhandled-command rollback and
@@ -249,6 +257,15 @@ The reader unit fixtures use real SQLite files and fake native HTTP, with extrac
 stubbed while proof independently compares the actual files. Separate extractor
 tests and the database integration below execute real extraction. Final local log:
 `verification/rockdev-place-command-recovery-tests-01.log` in the plan workspace.
+
+After removing the field-v1 implementation and its nine acceptance tests, the
+current field-v2 extractor, command transport and sync-v3 delta suites pass 83
+tests, followed by the API build. Eight new current-schema cases verify the
+actual worker entry point, early rejection of retired/unknown schemas, retired
+headers and Site tables/deltas, invalid point bytes, source integrity and feature
+count bounds. This preserves the relevant security checks on the current parser.
+Log: `verification/rockdev-retired-field-parser-tests-01.log`, SHA-256
+`bba27c7f4f8f2cd532e50b337f71c9b69da48889e67fbc6c452157f5434713c3`.
 The broader Windows API run passed 160 tests and failed 11 tests in unchanged
 configuration/private-file/symlink checks that require POSIX identity, mode bits
 or `O_NOFOLLOW`. Its log is `verification/rockdev-place-api-tests-01.log` in the

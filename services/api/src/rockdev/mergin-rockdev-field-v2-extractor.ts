@@ -158,10 +158,10 @@ async function extract(
   maxFeatureRows: number,
   temporaryDirectory: string,
 ): Promise<{ fieldSchemaVersion: typeof ROCKDEV_FIELD_SCHEMA_V2; changes: MerginFeatureChange[] }> {
-  verifyInputEvidence(input);
   if (input.expectedFieldSchemaVersion !== ROCKDEV_FIELD_SCHEMA_V2) {
     fail("unsupported_field_schema");
   }
+  verifyInputEvidence(input);
   const workspace = await mkdtemp(join(temporaryDirectory, "topomare-mergin-v2-extract-"));
   const databasePath = join(workspace, "rockdev.gpkg");
   let database: DatabaseSync | undefined;

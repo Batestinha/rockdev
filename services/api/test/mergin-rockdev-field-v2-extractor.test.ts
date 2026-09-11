@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import { canonicalJson } from "@topomare/rockdev-contracts";
+import { createRockdevFieldGeoPackageExtractor } from "../src/rockdev/mergin-rockdev-field-extractor.js";
 import {
   createRockdevFieldV2GeoPackageExtractor,
   ROCKDEV_FIELD_SCHEMA_V2,
@@ -85,6 +87,39 @@ function input(bytes: Uint8Array): MerginGeoPackageExtractionInput {
 }
 
 describe("Rockdev field-v2 GeoPackage extractor", () => {
+  it("uses the current extractor through the actual worker entry point",async()=>{
+    const value=input(await geoPackage());
+    expect(await createRockdevFieldGeoPackageExtractor()(value)).toEqual(await createRockdevFieldV2GeoPackageExtractor()(value));
+  });
+
+  it.each(["rockdev-field-v1","future-field-schema"])("rejects registered schema %s before accessing native bytes",async(version)=>{
+    const value=input(new Uint8Array());value.expectedFieldSchemaVersion=version;
+    Object.defineProperty(value,"sourceGeoPackage",{get(){throw new Error("Unsupported schema accessed native bytes");}});
+    await expect(createRockdevFieldGeoPackageExtractor()(value)).rejects.toMatchObject({code:"unsupported_field_schema"});
+  });
+
+  it.each([
+    {label:"retired GeoPackage header",sql:"PRAGMA user_version = 10300",code:"geopackage_header_mismatch"},
+    {label:"old Site table",sql:"CREATE TABLE development_sites(id TEXT)",code:"geopackage_schema_drift"},
+    {label:"invalid point bytes",sql:"UPDATE development_places SET geom=x'00'",code:"invalid_geopackage_point"},
+  ])("rejects $label under the current field schema",async({sql,code})=>{
+    const bytes=await geoPackage(database=>database.exec(sql));
+    await expect(createRockdevFieldGeoPackageExtractor()(input(bytes))).rejects.toMatchObject({code});
+  });
+
+  it("rejects source corruption and bounds the extracted feature count",async()=>{
+    const bytes=await geoPackage(),corrupt=input(bytes);corrupt.sourceGeoPackage.sha256="0".repeat(64);
+    await expect(createRockdevFieldGeoPackageExtractor()(corrupt)).rejects.toMatchObject({code:"geopackage_integrity_failure"});
+    await expect(createRockdevFieldGeoPackageExtractor({maxFeatureRows:3})(input(bytes))).rejects.toMatchObject({code:"geopackage_feature_limit_exceeded"});
+  });
+
+  it("rejects a GeoDiff update that targets a retired Site table",async()=>{
+    const value=input(await geoPackage());value.sourceGeoPackage.changeKind="UPDATED";
+    value.nativeChangeset=[{table:"development_sites",type:"update",changes:[{column:1,name:"id",type:"text",old:SECTOR_ID,new:SECTOR_ID}]}];
+    value.nativeChangesetSha256=createHash("sha256").update(canonicalJson(value.nativeChangeset)).digest("hex");
+    await expect(createRockdevFieldGeoPackageExtractor()(value)).rejects.toMatchObject({code:"unexpected_changeset_table"});
+  });
+
   it("extracts the unified hierarchy and protected photo metadata deterministically", async () => {
     const result = await createRockdevFieldV2GeoPackageExtractor()(input(await geoPackage()));
 
