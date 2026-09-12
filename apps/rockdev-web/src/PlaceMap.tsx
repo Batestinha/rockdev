@@ -33,6 +33,7 @@ import {
   type MapLayerVisibility,
 } from "./site-map-policy.js";
 import { detectorCandidatesGeoJson } from "./detector-map-policy.js";
+import { geometryDraftGeoJson, type PlaceGeometryDraft, type BoundaryCoordinate } from "./place-geometry-map.js";
 import { mapLibreRasterSource, residentMapStyleSources } from "./map-catalog-api.js";
 import {
   isDisplayTerrainSource,
@@ -565,6 +566,7 @@ export function PlaceMap({
   online = true,
   detectorCandidates = [], showDetectorCandidates = false, selectedDetectorCandidateId,
   markerPlacementEnabled = false, draftMarker, navigation,
+  geometryDraft, geometryFrame,
   onDetectorCandidateSelect, onDraftMarkerChange,
   onTrailSegment, onTerrainMeasurement, onViewportChange,
 }: {
@@ -585,7 +587,9 @@ export function PlaceMap({
   markerPlacementEnabled?: boolean;
   draftMarker?: [number, number];
   navigation?: MapNavigationOverlay;
-  onSelect: (siteId: string) => void;
+  geometryDraft?: PlaceGeometryDraft;
+  geometryFrame?: {key:number;coordinates:BoundaryCoordinate[]};
+  onSelect: (placeId: string) => void;
   onDetectorCandidateSelect?: (candidateId: string) => void;
   onCoordinatePick: (longitude: number, latitude: number) => void;
   onDraftMarkerChange?: (coordinate: [number, number]) => void;
@@ -623,6 +627,7 @@ export function PlaceMap({
   const detectorCandidatesRef = useRef(detectorCandidates);
   const selectedDetectorCandidateRef = useRef(selectedDetectorCandidateId);
   const lastCenteredDetectorCandidateRef = useRef<string | undefined>(undefined);
+  const lastGeometryFrame=useRef<number|undefined>(undefined);
   const showDetectorCandidatesRef = useRef(showDetectorCandidates);
   const baseSourceRef = useRef(baseSourceId);
   const overlaySourceIdsRef = useRef<readonly string[]>(overlaySourceIds);
@@ -865,6 +870,28 @@ export function PlaceMap({
       { setUrl?: (url: string) => unknown } | undefined;
     source?.setUrl?.(`pmtiles://${imagery.archiveUrl}`);
   }, [baseSourceId, imageryArchiveRevision, mapCatalog, mapRevision]);
+
+  useEffect(()=>{
+    const instance=map.current;if(!instance||!loaded.current)return;
+    let source=instance.getSource("rockdev-geometry-draft") as GeoJSONSource|undefined;
+    if(!source&&geometryDraft){
+      instance.addSource("rockdev-geometry-draft",{type:"geojson",data:geometryDraftGeoJson()});
+      instance.addLayer({id:"rockdev-geometry-area",source:"rockdev-geometry-draft",type:"fill",filter:["==",["get","kind"],"area"],paint:{"fill-color":"#fa8c16","fill-opacity":0.17}});
+      instance.addLayer({id:"rockdev-geometry-boundary",source:"rockdev-geometry-draft",type:"line",filter:["==",["get","kind"],"boundary"],paint:{"line-color":"#d46b08","line-width":3}});
+      instance.addLayer({id:"rockdev-geometry-points",source:"rockdev-geometry-draft",type:"circle",filter:["==",["geometry-type"],"Point"],paint:{
+        "circle-radius":["case",["==",["get","kind"],"label"],8,["==",["get","selected"],true],7,4],
+        "circle-color":["match",["get","kind"],"label","#722ed1","seed","#389e0d","#fa8c16"],"circle-stroke-color":"#fff","circle-stroke-width":2}});
+      source=instance.getSource("rockdev-geometry-draft") as GeoJSONSource;
+    }
+    source?.setData(geometryDraftGeoJson(geometryDraft));
+  },[geometryDraft,mapRevision]);
+
+  useEffect(()=>{
+    const instance=map.current;if(!instance||!loaded.current||!geometryFrame||lastGeometryFrame.current===geometryFrame.key)return;
+    if(!geometryFrame.coordinates.length)return;
+    const bounds=new maplibregl.LngLatBounds();for(const coordinate of geometryFrame.coordinates)bounds.extend(coordinate);
+    instance.fitBounds(bounds,{padding:40,maxZoom:18,duration:250});lastGeometryFrame.current=geometryFrame.key;
+  },[geometryFrame,mapRevision]);
 
   useEffect(() => {
     const instance = map.current;

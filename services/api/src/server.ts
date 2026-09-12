@@ -437,7 +437,7 @@ export function createServer(input: {
     if (error instanceof RockdevPlaceError) {
       const status = error.code === "permission_denied" || error.code === "relocation_requires_curator" ? 403
         : error.code.endsWith("_not_found") ? 404
-          : error.code === "invalid_parent" || error.code === "invalid_place_kind" ? 400 : 409;
+          : ["invalid_parent","invalid_place_kind","invalid_geometry"].includes(error.code) ? 400 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
     }
     if (error instanceof RockdevDgtAcquisitionError) {

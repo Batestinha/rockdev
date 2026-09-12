@@ -5,8 +5,19 @@ import type {
 import { describe, expect, it } from "vitest";
 import { catalogStyle, mapPointsGeoJson } from "../src/PlaceMap.js";
 import { mapMarkerImageId, mapMarkerKinds } from "../src/presentation-registry.js";
+import { boundaryFootprint, geometryDraftGeoJson } from "../src/place-geometry-map.js";
 
 describe("resident MapLibre basemap stacks", () => {
+  it("closes a drawn boundary without mutating its vertices or inventing a label point", () => {
+    const vertices:[number,number][]=[[-9,38],[-8.99,38],[-9,38.01]];
+    const footprint=boundaryFootprint(vertices);
+    expect(footprint.coordinates[0]).toEqual([...vertices,vertices[0]]);
+    footprint.coordinates[0]![0]![0]=-8.5;
+    expect(vertices[0]).toEqual([-9,38]);
+    expect(geometryDraftGeoJson({vertices}).features.some(feature=>feature.properties?.kind==="label")).toBe(false);
+    expect(()=>boundaryFootprint(vertices.slice(0,2))).toThrow(/three/u);
+    expect(()=>boundaryFootprint([[181,38],[-8.99,38],[-9,38.01]])).toThrow();
+  });
   it("does not install an ANALYSIS DEM as initial style terrain", () => {
     const catalog = {
       schemaVersion: 3,

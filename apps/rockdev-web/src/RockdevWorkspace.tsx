@@ -67,6 +67,7 @@ import { RockdevMediaPanel } from "./RockdevMediaPanel.js";
 import { RockdevFieldProjectionPanel } from "./RockdevFieldProjectionPanel.js";
 import { RockdevPlaceCommandsPanel } from "./RockdevPlaceCommandsPanel.js";
 import { BoulderPositionEditor } from "./BoulderPositionEditor.js";
+import { ContainerGeometryEditor, type ContainerGeometryIntent } from "./ContainerGeometryEditor.js";
 import { RockdevOfflineHierarchyBatch } from "./RockdevOfflineHierarchyBatch.js";
 import { PlaceSearchResults } from "./PlaceSearchResults.js";
 import { placeSearchText, visibleOfflinePlaces } from "./hierarchy-model.js";
@@ -85,6 +86,7 @@ import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
 import { loadDetectorCandidates, loadDetectorStatus } from "./detector-review-api.js";
 import {
   createPointProposal,
+  createBoulder,
   deletePlace,
   loadParentCandidates,
   loadPlaceViewport,
@@ -123,6 +125,7 @@ interface CreateFields {
   name: string;
   parentPlaceId?: string;
   notes?: string;
+  unlocated?: boolean;
   longitude: number;
   latitude: number;
 }
@@ -194,6 +197,8 @@ export function RockdevWorkspace({
   const [selectedPlaceError,setSelectedPlaceError]=useState<string>();
   const [positionTarget,setPositionTarget]=useState<Extract<RockdevPlaceV2,{kind:"BOULDER"}>>();
   const [positionOpen,setPositionOpen]=useState(false);
+  const [geometryIntent,setGeometryIntent]=useState<ContainerGeometryIntent>();
+  const [geometryOpen,setGeometryOpen]=useState(false);
   const [state, setState] = useState<RockdevPlaceLifecycle>();
   const [view, setView] = useState<WorkspaceView>("MAP");
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -267,6 +272,8 @@ export function RockdevWorkspace({
   const createKind = Form.useWatch("kind", createForm);
   const createLongitude = Form.useWatch("longitude", createForm);
   const createLatitude = Form.useWatch("latitude", createForm);
+  const createUnlocated = Form.useWatch("unlocated", createForm);
+  const isUnlocatedCreation=createKind==="BOULDER"&&createUnlocated===true&&offline.online&&createParentContextId!==undefined;
   const createParentPlaceId = Form.useWatch("parentPlaceId", createForm);
 
   navigationRouteRef.current = navigationRoute;
@@ -789,7 +796,10 @@ export function RockdevWorkspace({
         ? values.kind === "REGION"
           ? await createPointProposal({ ...common, kind: "REGION" })
           : values.kind === "BOULDER"
-            ? await createPointProposal({
+            ? isUnlocatedCreation ? await createBoulder({mutationId:createMutationId,name:values.name,
+              parentPlaceId:selectedParent!.placeId,expectedParentAggregateRevision:selectedParent!.aggregateRevision,
+              ...(values.notes?.trim()?{notes:values.notes.trim()}:{}),
+            }) : await createPointProposal({
               ...common,
               kind: "BOULDER",
               parentPlaceId: selectedParent!.placeId,
@@ -1125,6 +1135,9 @@ export function RockdevWorkspace({
               <Button size="small" icon={<Info size={16} />} disabled>Mergin unavailable</Button>
             </Popover>
           )}
+          {offline.online&&bootstrap?.capabilities.canAdmin?<Button size="small" icon={<Pencil size={16}/>} onClick={()=>{
+            if(!geometryIntent)setGeometryIntent({mode:"REGION",...(draftMarker?{initialPoint:draftMarker}:{})});setGeometryOpen(true);
+          }}>{geometryIntent?"Resume boundary draft":"Draw a Region"}</Button>:null}
           {canCreate ? (
             <Button
               size="small"
@@ -1141,6 +1154,8 @@ export function RockdevWorkspace({
       {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={actionStatus} /> : null}
       {positionTarget&&!positionOpen?<Alert className="rockdev-alert" type="info" message={`Position draft for ${positionTarget.name}`}
         action={<Button onClick={()=>setPositionOpen(true)}>Resume position</Button>}/>:null}
+      {geometryIntent&&!geometryOpen?<Alert className="rockdev-alert" type="info" message="A boundary draft is retained in Work"
+        action={<Button onClick={()=>setGeometryOpen(true)}>Resume boundary</Button>}/>:null}
       {bootstrap && (bootstrap.epochs.hierarchy !== 2 || bootstrap.epochs.activeClients !== 2)
         ? <Alert className="rockdev-alert" type="info" showIcon message="Workspace update in progress"
             description="Editing will become available when the update finishes." /> : null}
@@ -1375,10 +1390,12 @@ export function RockdevWorkspace({
                 Add {createKind?.toLocaleLowerCase() ?? "place"}
               </Typography.Title>
               <Typography.Paragraph type="secondary">
-                Click the map or enter coordinates. Containers receive a provisional 5 m footprint;
-                Boulder coordinates update their ancestor footprints automatically.
+                {isUnlocatedCreation?"This Boulder will remain unlocated until you record its position. It can receive protected photos in the meantime."
+                  :"Click the map or enter coordinates. Containers receive a provisional 5 m footprint; Boulder coordinates update their ancestor footprints automatically."}
               </Typography.Paragraph>
-              <Form<CreateFields> form={createForm} layout="vertical" onFinish={() => void submitCreate()}>
+              <Form<CreateFields> form={createForm} layout="vertical" disabled={submitting} onFinish={() => void submitCreate()}>
+                {createKind==="BOULDER"&&offline.online&&createParentContextId?<Form.Item name="unlocated" valuePropName="checked">
+                  <Checkbox>Leave this Boulder unlocated</Checkbox></Form.Item>:null}
                 <div className="create-location-grid">
                   <Form.Item name="kind" label="Place kind" rules={[{ required: true }]}>
                     <Select options={creatableKinds.map((kind) => ({
@@ -1389,10 +1406,10 @@ export function RockdevWorkspace({
                   <Form.Item name="name" label="Location name" rules={[{ required: true, max: 240, whitespace: true }]}>
                     <Input autoFocus placeholder="Working location name" />
                   </Form.Item>
-                  <Form.Item name="longitude" label="Longitude" rules={[{ required: true, type: "number", min: -180, max: 180 }]}>
+                  <Form.Item name="longitude" label="Longitude" hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -180, max: 180 }]}>
                     <InputNumber className="coordinate-input" precision={6} />
                   </Form.Item>
-                  <Form.Item name="latitude" label="Latitude" rules={[{ required: true, type: "number", min: -90, max: 90 }]}>
+                  <Form.Item name="latitude" label="Latitude" hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -90, max: 90 }]}>
                     <InputNumber className="coordinate-input" precision={6} />
                   </Form.Item>
                 </div>
@@ -1405,7 +1422,7 @@ export function RockdevWorkspace({
                       placeholder="Choose an active parent"
                       options={parentCandidates?.candidates.map((candidate) => ({
                         value: candidate.placeId,
-                        label: `${candidate.breadcrumbs.map((part) => part.name).join(" › ")} · ${
+                        label: isUnlocatedCreation?candidate.breadcrumbs.map(part=>part.name).join(" › "):`${candidate.breadcrumbs.map((part) => part.name).join(" › ")} · ${
                           candidate.containmentStatus === "COVERS"
                             ? "covers point" : `${Math.round(candidate.distanceMetres)} m outside`
                         }`,
@@ -1418,7 +1435,7 @@ export function RockdevWorkspace({
                     <Input.TextArea rows={3} />
                   </Form.Item>
                 ) : null}
-                {selectedCreateParent?.containmentStatus === "OUTSIDE" ? (
+                {!isUnlocatedCreation&&selectedCreateParent?.containmentStatus === "OUTSIDE" ? (
                   <Alert
                     type="warning"
                     showIcon
@@ -1586,6 +1603,14 @@ export function RockdevWorkspace({
                 ) : null}
               </Space>
             ) : null}
+            {selectedPlace.kind!=="BOULDER"&&offline.online?<Space wrap>
+              {bootstrap?.capabilities.canCreate?contextualChildKinds(selectedPlace.kind).filter((kind):kind is "AREA"|"SECTOR"=>kind==="AREA"||kind==="SECTOR").map(kind=><Button key={kind}
+                onClick={()=>{if(!geometryIntent)setGeometryIntent({mode:"CREATE",kind,parent:selectedPlace});setGeometryOpen(true);}}>
+                {geometryIntent?"Resume boundary draft":`Create ${kind.toLowerCase()} from a boundary`}</Button>):null}
+              {bootstrap?.capabilities.canCurate?<Button icon={<Pencil size={16}/>} onClick={()=>{
+                if(!geometryIntent)setGeometryIntent({mode:"EDIT",place:selectedPlace});setGeometryOpen(true);
+              }}>{geometryIntent?"Resume boundary draft":"Edit boundary"}</Button>:null}
+            </Space>:null}
             {selectedPlace.kind === "REGION" || selectedPlace.kind === "AREA" ? (
               <Alert
                 type="info"
@@ -1646,6 +1671,13 @@ export function RockdevWorkspace({
         onClose={()=>setPositionOpen(false)} onDone={notice=>{
           setPositionOpen(false);setPositionTarget(undefined);
           if(notice){setActionStatus(notice);refreshPlaces();}
+        }}/>:null}
+      {geometryIntent?<ContainerGeometryEditor intent={geometryIntent} open={geometryOpen} online={offline.online}
+        mapCatalog={mapCatalog} baseSourceId={baseSourceId} overlaySourceIds={overlaySourceIds}
+        onClose={()=>setGeometryOpen(false)} onDone={result=>{
+          setGeometryOpen(false);setGeometryIntent(undefined);
+          if(result){setActionStatus(result.notice);refreshPlaces();
+            if(result.place){setSelectedPlaceId(result.place.placeId);setSelectedPlaceRecord(result.place);setDetailsOpen(true);setView("MAP");}}
         }}/>:null}
 
       <Drawer

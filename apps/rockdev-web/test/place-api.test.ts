@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { rockdevPlacePageScope } from "@topomare/rockdev-contracts";
-import { loadPlaceCommands, loadPlaceDetail, loadPlacePage, positionBoulder } from "../src/place-api.js";
+import { canonicalJson, rockdevPlacePageScope } from "@topomare/rockdev-contracts";
+import { createHash } from "node:crypto";
+import { confirmContainer, createBoulder, loadPlaceCommands, loadPlaceDetail, loadPlacePage, positionBoulder, previewContainer, updatePlaceGeometry } from "../src/place-api.js";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("@topomare/rockdev-web-ui", () => ({ apiRequest: api }));
@@ -50,6 +51,36 @@ describe("current place browsing transport", () => {
     await expect(loadPlaceDetail(id)).rejects.toThrow(/different place/u);
     api.mockResolvedValueOnce(new Response(JSON.stringify({ message: "View permission withdrawn" }), { status: 403 }));
     await expect(loadPlaceDetail(id)).rejects.toMatchObject({ status: 403, message: "View permission withdrawn" });
+    api.mockResolvedValueOnce(response({place,replayed:true}));
+    expect((await createBoulder({mutationId:id,parentPlaceId:other,expectedParentAggregateRevision:1,name:place.name})).place).toEqual(place);
+    expect(JSON.parse(api.mock.calls.at(-1)![1].body)).not.toHaveProperty("location");
+  });
+
+  it("binds retained geometry previews and Mergin confirmations to the exact reviewed request", async () => {
+    const footprint={type:"Polygon" as const,coordinates:[[[-9,38],[-8.99,38],[-9,38.01],[-9,38]] as [number,number][]]};
+    const labelPoint={type:"Point" as const,coordinates:[-8.999,38.001] as [number,number]};
+    const request={mutationId:id,parentPlaceId:other,expectedParentAggregateRevision:2,kind:"SECTOR" as const,name:"Shelf",
+      basis:{mode:"PROVISIONAL" as const,labelPoint,footprint}};
+    const preview={schemaVersion:2,contract:"topomare.rockdev.place-geometry-preview.v2",previewId:id,actorUserId:other,
+      requestSha256:createHash("sha256").update(canonicalJson(request)).digest("hex"),expiresAt:date,
+      parentPlaceId:other,parentAggregateRevision:2,childRevisionBindings:[],assignmentIds:[],computedFootprint:footprint,computedLabelPoint:labelPoint,directSiblingSubtreeIds:[]};
+    api.mockResolvedValueOnce(response(preview));expect(await previewContainer(request)).toEqual(preview);
+    api.mockResolvedValueOnce(response({...preview,requestSha256:"a".repeat(64)}));
+    await expect(previewContainer(request)).rejects.toThrow(/reviewed parent and request/u);
+    const confirm={mutationId:other,previewId:id,requestSha256:preview.requestSha256};
+    api.mockRejectedValueOnce(new TypeError("Response lost")).mockRejectedValueOnce(new TypeError("Still offline"));
+    await expect(confirmContainer(confirm)).rejects.toThrow("Response lost");
+    await expect(confirmContainer(confirm)).rejects.toThrow("Still offline");
+    expect(api.mock.calls.at(-1)![1].body).toBe(api.mock.calls.at(-2)![1].body);
+    expect(JSON.parse(api.mock.calls.at(-1)![1].body)).toEqual(confirm);
+    const edit={mutationId:id,expectedAggregateRevision:2,expectedGeometryRevision:1,expectedSourceProjectVersion:7,reason:"Reviewed field boundary",labelPoint,footprint};
+    const command={schemaVersion:1,contract:"topomare.rockdev.place-mergin-command.v1",commandId:id,placeId:other,placeKind:"SECTOR",
+      source:{projectId:"field",featureId:other,fieldSchemaVersion:"rockdev-field-v2"},actor:{kind:"PLATFORM_USER",subject:id},request:{...edit,operation:"CONTAINER_GEOMETRY"},
+      requestSha256:"a".repeat(64),status:"queued",statusRevision:1,createdAt:date,statusAt:date};
+    api.mockResolvedValueOnce(response({command,replayed:false}));
+    expect(await updatePlaceGeometry(other,edit)).toEqual({command,replayed:false});
+    api.mockResolvedValueOnce(response({command:{...command,request:{...command.request,expectedGeometryRevision:2}},replayed:true}));
+    await expect(updatePlaceGeometry(other,edit)).rejects.toThrow(/reviewed place change/u);
   });
 
   it("keeps Mergin command history tied to its selected place, cursor and maximum count", async () => {

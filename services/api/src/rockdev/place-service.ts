@@ -122,7 +122,8 @@ export class RockdevPlaceError extends Error {
     readonly code:
       | "permission_denied"
       | "invalid_cursor"
-  | "place_not_found"
+      | "invalid_geometry"
+      | "place_not_found"
       | "place_deleted"
       | "invalid_parent"
       | "invalid_place_kind"
@@ -191,7 +192,7 @@ export class RockdevPlaceService {
       const row = (await client.query<{ parent_valid: boolean; cursor_valid: boolean; places: unknown[] }>(`
         WITH RECURSIVE visible AS (
           SELECT root.id FROM rockdev.development_place_containers root
-          WHERE (($2::text='SEARCH' AND root.parent_id IS NULL) OR
+          WHERE (($2::text='SEARCH' AND (($9::uuid IS NULL AND root.parent_id IS NULL) OR root.id=$9)) OR
             ($2='CHILDREN' AND (($3::uuid IS NULL AND root.parent_id IS NULL) OR root.id=$3)))
             AND root.tombstoned_at IS NULL AND ($1::boolean OR root.lifecycle<>'ARCHIVED')
             AND NOT EXISTS (WITH RECURSIVE ancestors AS (
@@ -216,7 +217,8 @@ export class RockdevPlaceService {
         ), cursor_row AS (SELECT id,name FROM filtered WHERE id=$7::uuid), picked AS (
           SELECT * FROM filtered WHERE $7::uuid IS NULL OR (name COLLATE "C",id)>(SELECT name COLLATE "C",id FROM cursor_row)
           ORDER BY name COLLATE "C",id LIMIT $8
-        ) SELECT ($2='SEARCH' OR $3::uuid IS NULL OR EXISTS(SELECT 1 FROM visible WHERE id=$3)) AS parent_valid,
+        ) SELECT (CASE WHEN $2='SEARCH' THEN $9::uuid IS NULL OR EXISTS(SELECT 1 FROM visible WHERE id=$9)
+          ELSE $3::uuid IS NULL OR EXISTS(SELECT 1 FROM visible WHERE id=$3) END) AS parent_valid,
           ($7::uuid IS NULL OR EXISTS(SELECT 1 FROM cursor_row)) AS cursor_valid,
           coalesce((SELECT jsonb_agg(jsonb_build_object('placeId',place.id,'name',place.name,'kind',place.kind,'source',place.source,
             'parentPlaceId',place.parent_id,'depth',place.depth,'lifecycle',place.lifecycle,
@@ -231,7 +233,7 @@ export class RockdevPlaceService {
                 FROM rockdev.development_place_containers parent JOIN ancestors child ON child.parent_id=parent.id WHERE child.level<32)
               SELECT jsonb_agg(jsonb_build_object('placeId',id,'name',name,'kind',kind) ORDER BY depth) FROM ancestors),'[]'::jsonb)
             ) ORDER BY place.name COLLATE "C",place.id) FROM picked place),'[]'::jsonb) AS places`,
-        [scope.includeArchived,scope.mode,scope.parentPlaceId,scope.q,scope.kind,scope.lifecycle,scope.cursor,scope.limit+1])).rows[0]!;
+        [scope.includeArchived,scope.mode,scope.parentPlaceId,scope.q,scope.kind,scope.lifecycle,scope.cursor,scope.limit+1,scope.ancestorPlaceId])).rows[0]!;
       if (!row.parent_valid) throw new RockdevPlaceError("place_not_found","Parent place is unavailable in this hierarchy view");
       if (!row.cursor_valid) throw new RockdevPlaceError("invalid_cursor","The place cursor no longer belongs to this view; refresh the results");
       const places = row.places.slice(0,scope.limit);
@@ -583,6 +585,7 @@ export class RockdevPlaceService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))",[`rockdev:place-preview:${actorUserId}:${request.mutationId}`]);
       const replay = await client.query<PreviewRow>(`
         SELECT id, actor_user_id, request_sha256, parent_place_id,
                parent_aggregate_revision, child_revision_bindings, assignment_ids,
@@ -608,6 +611,7 @@ export class RockdevPlaceService {
 
       let geometry: { labelPoint: unknown; footprint: unknown; siblingIds: string[]; boulderIds: string[] };
       if (request.basis.mode === "PROVISIONAL") {
+        await this.assertContainerGeometry(client,request.basis.footprint,request.basis.labelPoint);
         geometry = {
           labelPoint: request.basis.labelPoint,
           footprint: request.basis.footprint,
@@ -643,12 +647,12 @@ export class RockdevPlaceService {
           id, mutation_id, actor_user_id, request_sha256, parent_place_id,
           parent_aggregate_revision, child_revision_bindings, assignment_ids,
           computed_label_point, computed_footprint, direct_sibling_subtree_ids,
-          basis, basis_sha256, expires_at
+          basis, basis_sha256, created_at, expires_at
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7::jsonb, $8::uuid[],
           ST_SetSRID(ST_GeomFromGeoJSON($9), 4326)::geometry(Point,4326),
           ST_SetSRID(ST_GeomFromGeoJSON($10), 4326)::geometry(Polygon,4326),
-          $11::uuid[], $12::jsonb, $13, clock_timestamp() + interval '15 minutes'
+          $11::uuid[], $12::jsonb, $13, statement_timestamp(), statement_timestamp() + interval '15 minutes'
         )
         RETURNING id, actor_user_id, request_sha256, parent_place_id,
                   parent_aggregate_revision, child_revision_bindings, assignment_ids,
@@ -698,6 +702,7 @@ export class RockdevPlaceService {
         await client.query("COMMIT");
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
+      await this.assertContainerGeometry(client,request.footprint,request.labelPoint);
       const regionId = randomUUID();
       const inserted = await client.query<ContainerRow>(`
         INSERT INTO rockdev.development_place_containers (
@@ -842,6 +847,7 @@ export class RockdevPlaceService {
   ): Promise<RockdevPlaceMutationResponse | RockdevPlaceMerginCommandResponse> {
     const request = RockdevPlaceGeometryUpdateRequestSchema.parse(input);
     await this.requirePermission(actorUserId, "rockdev.curate");
+    await this.assertContainerGeometry(this.pool,request.footprint,request.labelPoint);
     const command = await this.commands.tryQueue(actorUserId,placeId,{...request,operation:"CONTAINER_GEOMETRY"});
     if (command) return command;
     const requestSha256 = this.digest({ placeId, request });
@@ -1832,6 +1838,14 @@ export class RockdevPlaceService {
       computedLabelPoint: JSON.parse(row.computed_label_point),
       directSiblingSubtreeIds: row.direct_sibling_subtree_ids,
     });
+  }
+
+  private async assertContainerGeometry(db: DatabasePool | PoolClient, footprint: unknown, labelPoint: unknown) {
+    const result=await db.query<{valid:boolean}>(`WITH shape AS (
+      SELECT ST_SetSRID(ST_GeomFromGeoJSON($1),4326) AS footprint,ST_SetSRID(ST_GeomFromGeoJSON($2),4326) AS label_point)
+      SELECT CASE WHEN ST_IsValid(footprint) AND NOT ST_IsEmpty(footprint)
+        THEN ST_Covers(footprint,label_point) ELSE false END AS valid FROM shape`,[JSON.stringify(footprint),JSON.stringify(labelPoint)]);
+    if(result.rows[0]?.valid!==true)throw new RockdevPlaceError("invalid_geometry","The boundary must be a valid polygon without crossings and must contain its label point");
   }
 
   private async knownBoulderGeometry(client: PoolClient, parentId: string, seedIds: string[]) {

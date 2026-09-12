@@ -61,6 +61,7 @@ export async function loadPlacePage(mode:"CHILDREN"|"SEARCH",input:unknown,signa
   if(scope.cursor)parameters.set("cursor",scope.cursor);
   if(mode==="CHILDREN"){if(scope.parentPlaceId)parameters.set("parentPlaceId",scope.parentPlaceId);}
   else {parameters.set("q",scope.q);if(scope.kind)parameters.set("kind",scope.kind);if(scope.lifecycle)parameters.set("lifecycle",scope.lifecycle);}
+  if(scope.ancestorPlaceId)parameters.set("ancestorPlaceId",scope.ancestorPlaceId);
   const response=await request(`/v2/rockdev/places/${mode==="CHILDREN"?"children":"search"}?${parameters}`,signal?{signal}:{});
   const result=RockdevPlacePageResponseSchema.parse(await placeResponseJson(response));
   if(canonicalJson(result.scope)!==canonicalJson(scope))throw new Error("The place page belongs to a different view");
@@ -110,9 +111,12 @@ async function jsonMutation(path: string, method: "POST" | "PATCH" | "DELETE", b
 }
 
 export async function createRegion(input: z.input<typeof RockdevRegionCreateV2RequestSchema>) {
+  const body = RockdevRegionCreateV2RequestSchema.parse(input);
   const response = await jsonMutation("/v2/rockdev/places/regions", "POST",
-    RockdevRegionCreateV2RequestSchema.parse(input));
-  return RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
+    body);
+  const result = RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response));
+  if(result.place.kind!=="REGION"||result.place.name!==body.name)throw new Error("Region acknowledgement does not match the reviewed creation");
+  return result;
 }
 
 export async function createPointProposal(
@@ -127,9 +131,16 @@ export async function createPointProposal(
 }
 
 export async function previewContainer(input: z.input<typeof RockdevContainerGeometryPreviewRequestSchema>) {
+  const body = RockdevContainerGeometryPreviewRequestSchema.parse(input);
   const response = await jsonMutation("/v2/rockdev/place-geometry-previews", "POST",
-    RockdevContainerGeometryPreviewRequestSchema.parse(input));
-  return RockdevGeometryPreviewV2Schema.parse(await placeResponseJson(response,64*1_048_576));
+    body);
+  const result = RockdevGeometryPreviewV2Schema.parse(await placeResponseJson(response));
+  const digest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonicalJson(body)));
+  const expected = Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");
+  if(result.parentPlaceId!==body.parentPlaceId||result.parentAggregateRevision!==body.expectedParentAggregateRevision||result.requestSha256!==expected) {
+    throw new Error("Geometry preview does not match the reviewed parent and request");
+  }
+  return result;
 }
 
 export async function confirmContainer(input: z.input<typeof RockdevGeometryPreviewConfirmationRequestSchema>) {
@@ -146,7 +157,10 @@ export async function createBoulder(input: z.input<typeof RockdevBoulderCreateV2
   const response = await jsonMutation(
     `/v2/rockdev/places/${encodeURIComponent(body.parentPlaceId)}/boulders`, "POST", body,
   );
-  return RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
+  const result = RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response));
+  if(result.place.kind!=="BOULDER"||result.place.parentPlaceId!==body.parentPlaceId||result.place.name!==body.name||
+    (body.location===undefined&&result.place.location!==null))throw new Error("Boulder acknowledgement does not match the reviewed creation");
+  return result;
 }
 
 export async function positionBoulder(
@@ -169,9 +183,14 @@ export async function positionBoulder(
 export async function updatePlaceGeometry(
   placeId: string, input: z.input<typeof RockdevPlaceGeometryUpdateRequestSchema>,
 ) {
+  UuidSchema.parse(placeId);
+  const body = RockdevPlaceGeometryUpdateRequestSchema.parse(input);
   const response = await jsonMutation(`/v2/rockdev/places/${encodeURIComponent(placeId)}/geometry`,
-    "PATCH", RockdevPlaceGeometryUpdateRequestSchema.parse(input));
-  return RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
+    "PATCH", body);
+  const result = z.union([RockdevPlaceMutationResponseSchema,RockdevPlaceMerginCommandResponseSchema]).parse(await placeResponseJson(response));
+  if("command" in result?result.command.placeId!==placeId||canonicalJson(result.command.request)!==canonicalJson({...body,operation:"CONTAINER_GEOMETRY"})
+    :result.place.placeId!==placeId||result.place.kind==="BOULDER")throw new Error("Boundary acknowledgement does not match the reviewed place change");
+  return result;
 }
 
 export async function transitionPlace(

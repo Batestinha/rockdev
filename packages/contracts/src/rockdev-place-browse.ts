@@ -7,21 +7,23 @@ export const RockdevPlaceChildrenQuerySchema = z.object({ ...Page, parentPlaceId
 export const RockdevPlaceSearchQuerySchema = z.object({ ...Page,
   q: z.string().trim().max(240).default("").transform(value=>value.normalize("NFKC").toLowerCase()).pipe(z.string().max(240)),
   kind: RockdevPlaceKindSchema.optional(), lifecycle: RockdevPlaceLifecycleSchema.optional(),
+  ancestorPlaceId: UuidSchema.optional(),
 }).strict();
 export const RockdevPlacePageScopeSchema = z.object({
   mode: z.enum(["CHILDREN","SEARCH"]), parentPlaceId: UuidSchema.nullable(), q: z.string().max(240),
   kind: RockdevPlaceKindSchema.nullable(), lifecycle: RockdevPlaceLifecycleSchema.nullable(), includeArchived: z.boolean(),
   cursor: UuidSchema.nullable(), limit: z.number().int().min(1).max(100),
+  ancestorPlaceId: UuidSchema.nullable(),
 }).strict();
 export type RockdevPlacePageScope = z.infer<typeof RockdevPlacePageScopeSchema>;
 export function rockdevPlacePageScope(mode: RockdevPlacePageScope["mode"], raw: unknown): RockdevPlacePageScope {
   if (mode === "CHILDREN") {
     const query = RockdevPlaceChildrenQuerySchema.parse(raw);
-    return { mode,parentPlaceId: query.parentPlaceId?.toLowerCase() ?? null,q:"",kind:null,lifecycle:null,
+    return { mode,parentPlaceId: query.parentPlaceId?.toLowerCase() ?? null,ancestorPlaceId:null,q:"",kind:null,lifecycle:null,
       includeArchived:query.includeArchived,cursor:query.cursor?.toLowerCase() ?? null,limit:query.limit };
   }
   const query=RockdevPlaceSearchQuerySchema.parse(raw);
-  return { mode,parentPlaceId:null,q:query.q,kind:query.kind ?? null,lifecycle:query.lifecycle ?? null,
+  return { mode,parentPlaceId:null,ancestorPlaceId:query.ancestorPlaceId?.toLowerCase() ?? null,q:query.q,kind:query.kind ?? null,lifecycle:query.lifecycle ?? null,
     includeArchived:query.includeArchived,cursor:query.cursor?.toLowerCase() ?? null,limit:query.limit };
 }
 export const RockdevPlaceBrowseEntrySchema = z.object({
@@ -43,6 +45,7 @@ export const RockdevPlacePageResponseSchema = z.object({
     (page.nextCursor!==null && page.nextCursor!==page.places.at(-1)?.placeId) || page.places.some(place=>
       place.placeId===page.scope.cursor || (page.scope.mode==="CHILDREN" && place.parentPlaceId!==page.scope.parentPlaceId) ||
       (!page.scope.includeArchived && place.lifecycle==="ARCHIVED") ||
+      (page.scope.ancestorPlaceId!==null && place.placeId!==page.scope.ancestorPlaceId && !place.breadcrumbs.some(parent=>parent.placeId===page.scope.ancestorPlaceId)) ||
       (page.scope.mode==="SEARCH" && !place.name.normalize("NFKC").toLowerCase().includes(page.scope.q)) ||
       (page.scope.kind!==null && place.kind!==page.scope.kind) || (page.scope.lifecycle!==null && place.lifecycle!==page.scope.lifecycle))) {
     context.addIssue({code:z.ZodIssueCode.custom,message:"Place page does not match its scope, size or cursor"});

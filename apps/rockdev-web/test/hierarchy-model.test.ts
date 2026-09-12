@@ -26,6 +26,9 @@ describe("current offline place browsing",()=>{
     expect(offlinePlacePage(places,"SEARCH",{q:"hidden"}).places).toHaveLength(0);
     expect(offlinePlacePage(places,"SEARCH",{q:"hidden",includeArchived:true}).places).toHaveLength(3);
     expect(found.places.find(row=>row.placeId===id(5))!.location).toBeNull();
+    expect(offlinePlacePage(places,"SEARCH",{ancestorPlaceId:id(2),kind:"BOULDER"}).places).toHaveLength(2);
+    expect(offlinePlacePage(places,"SEARCH",{ancestorPlaceId:id(11),includeArchived:true,kind:"BOULDER"}).places.map(row=>row.placeId)).toEqual([id(13)]);
+    expect(()=>offlinePlacePage(places,"SEARCH",{ancestorPlaceId:id(11)})).toThrow(/ancestor/u);
   });
   it("parses false as an archived-visibility flag and rejects ambiguous URL values",()=>{
     expect(RockdevPlaceTreeQuerySchema.parse({includeArchived:"false"}).includeArchived).toBe(false);

@@ -148,6 +148,10 @@ body {
   min-width: 0;
 }
 
+.rockdev-boundary-map .site-map {
+  height: clamp(320px, 48dvh, 520px);
+}
+
 .site-map {
   position: relative;
   contain: layout paint;

@@ -280,6 +280,56 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
     permissions.delete("rockdev.view");await http("GET",`/v2/rockdev/places/search?q=${prefix}`,undefined,403);permissions.add("rockdev.view");
     checks.push("current place search and immediate-child pages use compact scoped cursors; literal text, global pagination, ancestor archive visibility, independent detail and fresh authorization pass, including zoomed Boulder exclusion");
     }
+    {
+      const geometry=await seed("DIRECT");
+      const scoped=await http("GET",`/v2/rockdev/places/search?ancestorPlaceId=${geometry.area}&kind=BOULDER`,undefined,200);
+      assert.deepEqual(scoped.places.map(row=>row.placeId),[geometry.boulder]);
+      await http("GET",`/v2/rockdev/places/search?ancestorPlaceId=${geometry.boulder}`,undefined,404,"place_not_found");
+      const crossed={type:"Polygon",coordinates:[[[-9.1,37.9],[-8.9,38.1],[-8.9,37.9],[-9.1,38.1],[-9.1,37.9]]]};
+      const regionRequest={mutationId:randomUUID(),name:"Reviewed boundary Region",labelPoint:point,footprint:polygon};
+      await http("POST","/v2/rockdev/places/regions",{...regionRequest,footprint:crossed},400,"invalid_geometry");
+      const region=await http("POST","/v2/rockdev/places/regions",regionRequest,201);
+      assert.equal((await http("POST","/v2/rockdev/places/regions",regionRequest,200)).place.placeId,region.place.placeId);
+      permissions.delete("rockdev.admin");await http("POST","/v2/rockdev/places/regions",{...regionRequest,mutationId:randomUUID()},403);permissions.add("rockdev.admin");
+      const previewPath="/v2/rockdev/place-geometry-previews";
+      const previewRequest={mutationId:randomUUID(),parentPlaceId:geometry.area,expectedParentAggregateRevision:1,
+        kind:"SECTOR",name:"Reviewed provisional Sector",basis:{mode:"PROVISIONAL",labelPoint:point,footprint:polygon}};
+      await http("POST",previewPath,{...previewRequest,basis:{...previewRequest.basis,labelPoint:{type:"Point",coordinates:[-8,38]}}},400,"invalid_geometry");
+      const before=await http("POST",previewPath,previewRequest,201);
+      assert.equal(before.requestSha256,hash(previewRequest));
+      assert.deepEqual(await http("POST",previewPath,previewRequest,201),before);
+      const confirmation={mutationId:randomUUID(),previewId:before.previewId,requestSha256:before.requestSha256};
+      const realNow=Date.now;
+      try {Date.now=()=>Date.parse(before.expiresAt)+1;await http("POST",`${previewPath}/${before.previewId}/confirmations`,confirmation,409,"preview_expired");}
+      finally {Date.now=realNow;}
+      await owner.query("UPDATE rockdev.development_place_containers SET aggregate_revision=aggregate_revision+1 WHERE id=$1",[geometry.area]);
+      await http("POST",`${previewPath}/${before.previewId}/confirmations`,confirmation,409,"preview_drift");
+      const fresh=await http("POST",previewPath,{...previewRequest,mutationId:randomUUID(),expectedParentAggregateRevision:2},201);
+      const currentConfirmation={mutationId:randomUUID(),previewId:fresh.previewId,requestSha256:fresh.requestSha256};
+      const provisional=await http("POST",`${previewPath}/${fresh.previewId}/confirmations`,currentConfirmation,201);
+      assert.equal(provisional.place.footprintMode,"PROVISIONAL");
+      try {Date.now=()=>Date.parse(fresh.expiresAt)+1;
+        assert.equal((await http("POST",`${previewPath}/${fresh.previewId}/confirmations`,currentConfirmation,200)).place.placeId,provisional.place.placeId);
+      } finally {Date.now=realNow;}
+      const parent=(await http("GET",url(geometry.area),undefined,200)).place;
+      const known=await http("POST",previewPath,{...previewRequest,mutationId:randomUUID(),expectedParentAggregateRevision:parent.aggregateRevision,
+        name:"Reviewed known-Boulder Sector",basis:{mode:"KNOWN_BOULDERS",boulderPlaceIds:[geometry.boulder]}},201);
+      assert.deepEqual(known.directSiblingSubtreeIds,[geometry.sector]);assert.equal(known.childRevisionBindings.length,2);
+      const grouped=await http("POST",`${previewPath}/${known.previewId}/confirmations`,{mutationId:randomUUID(),previewId:known.previewId,requestSha256:known.requestSha256},201);
+      assert.equal((await http("GET",url(geometry.sector),undefined,200)).place.parentPlaceId,grouped.place.placeId);
+      const boulderRequest={mutationId:randomUUID(),parentPlaceId:grouped.place.placeId,expectedParentAggregateRevision:grouped.place.aggregateRevision,name:"Unlocated field Boulder"};
+      const unlocated=await http("POST",url(grouped.place.placeId,"/boulders"),boulderRequest,201);
+      assert.equal(unlocated.place.location,null);assert.equal(unlocated.place.positionSource,null);
+      assert.equal((await http("POST",url(grouped.place.placeId,"/boulders"),boulderRequest,200)).place.placeId,unlocated.place.placeId);
+      const current=(await http("GET",url(grouped.place.placeId),undefined,200)).place;
+      const edit={mutationId:randomUUID(),expectedAggregateRevision:current.aggregateRevision,expectedGeometryRevision:current.geometryRevision,
+        labelPoint:point,footprint:polygon,reason:"Reviewed descendant coverage"};
+      await http("PATCH",url(current.placeId,"/geometry"),{...edit,footprint:crossed},400,"invalid_geometry");
+      const edited=await http("PATCH",url(current.placeId,"/geometry"),edit,201);
+      assert.equal(edited.place.footprintMode,"CURATED");
+      assert.equal((await http("PATCH",url(current.placeId,"/geometry"),edit,200)).place.geometryRevision,edited.place.geometryRevision);
+      checks.push("current boundary workflows create Regions, validate polygons/labels, scope Boulder search, retain preview/confirmation replay through expiry, reject parent drift, move reviewed sibling subtrees, create unlocated Boulders and apply reviewed direct geometry under fresh authority");
+    }
     if (assignmentsOnly) return;
     const places=await seed();
     const cases=[{id:places.region,method:"PATCH",suffix:"/name",body:request({name:"Native corrected Region"}),operation:"RENAME"},
