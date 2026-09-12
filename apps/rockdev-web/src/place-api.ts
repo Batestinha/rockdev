@@ -184,7 +184,7 @@ export async function retryFieldProjection(
 }
 
 export async function loadRockdevBootstrap(signal?: AbortSignal) {
-  const response = await request("/v3/rockdev/workspace-bootstrap", signal ? { signal } : undefined);
+  const response = await request("/v3/rockdev/workspace-bootstrap", { cache: "no-store", ...(signal ? { signal } : {}) });
   return RockdevBootstrapV3Schema.parse(await response.json());
 }
 

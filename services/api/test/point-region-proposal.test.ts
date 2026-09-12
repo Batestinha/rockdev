@@ -63,7 +63,7 @@ function markerAccess() {
   };
 }
 
-describe("v2 marker proposals", () => {
+describe("current point Region proposals", () => {
   it("keeps curated polygon Region creation behind the administrator permission", async () => {
     const connect = vi.fn(() => {
       throw new Error("permission check must happen before database access");
@@ -100,7 +100,8 @@ describe("v2 marker proposals", () => {
       access as never,
     );
 
-    await expect(service.createMarkerProposal(actorId, {
+    await expect(service.createPointProposal(actorId, {
+      kind: "REGION",
       mutationId,
       name: "Praia da Califórnia",
       location: { type: "Point", coordinates: [-9.101, 38.44] },
@@ -119,7 +120,7 @@ describe("v2 marker proposals", () => {
     expect(client.release).toHaveBeenCalledOnce();
   });
 
-  it("serves the v2 endpoint and redirects cached v1 saves into the active hierarchy", async () => {
+  it("serves current point proposals and rejects retired marker and Site saves without database access", async () => {
     const statements: string[] = [];
     const client = markerClient(statements);
     const access = markerAccess();
@@ -137,13 +138,14 @@ describe("v2 marker proposals", () => {
     });
     try {
       const payload = {
+        kind: "REGION",
         mutationId,
         name: "Praia da Califórnia",
         location: { type: "Point", coordinates: [-9.101, 38.44] },
       };
       const response = await server.inject({
         method: "POST",
-        url: "/v2/rockdev/places/marker-proposals",
+        url: "/v2/rockdev/places/point-proposals",
         headers: { authorization: "Bearer opaque-platform-access-token" },
         payload,
       });
@@ -153,20 +155,13 @@ describe("v2 marker proposals", () => {
         place: { name: payload.name, kind: "REGION", labelPoint: payload.location },
       });
 
-      const compatibilityResponse = await server.inject({
-        method: "POST",
-        url: "/v1/rockdev/sites",
-        headers: { authorization: "Bearer opaque-platform-access-token" },
-        payload: {
-          ...payload,
-          mutationId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d03",
-        },
-      });
-      expect(compatibilityResponse.statusCode).toBe(201);
-      expect(compatibilityResponse.json()).toMatchObject({
-        replayed: false,
-        site: { name: payload.name, location: payload.location },
-      });
+      const count = statements.length;
+      for (const url of ["/v1/rockdev/sites", "/v2/rockdev/places/marker-proposals"]) {
+        const retired = await server.inject({ method: "POST", url,
+          headers: { authorization: "Bearer opaque-platform-access-token" }, payload });
+        expect(retired.statusCode).toBe(404);
+      }
+      expect(statements).toHaveLength(count);
       expect(statements.some((statement) =>
         statement.includes("INSERT INTO rockdev.development_sites"))).toBe(false);
     } finally {

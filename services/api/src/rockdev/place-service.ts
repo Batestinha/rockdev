@@ -17,7 +17,6 @@ import {
   RockdevPlaceGeometryUpdateRequestSchema,
   RockdevPlaceRenameRequestSchema,
   RockdevRegionCreateV2RequestSchema,
-  RockdevSiteCreateRequestSchema,
   RockdevPlaceTransitionV2RequestSchema,
   type RockdevBoulderCreateV2Request,
   type RockdevContainerGeometryPreviewRequest,
@@ -33,7 +32,6 @@ import {
   type RockdevPointPlaceProposalRequest,
   type RockdevPlaceRenameRequest,
   type RockdevRegionCreateV2Request,
-  type RockdevSiteCreateRequest,
   type RockdevPlaceV2,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
@@ -117,7 +115,7 @@ type PlacePermission =
   | "rockdev.curate"
   | "rockdev.admin";
 
-const MARKER_PROPOSAL_RADIUS_METRES = 5;
+const POINT_PROPOSAL_RADIUS_METRES = 5;
 
 export class RockdevPlaceError extends Error {
   constructor(
@@ -421,11 +419,7 @@ export class RockdevPlaceService {
   ): Promise<RockdevPlaceMutationResponse> {
     const request = RockdevPointPlaceProposalRequestSchema.parse(input);
     if (request.kind === "REGION") {
-      return this.createMarkerProposal(actorUserId, {
-        mutationId: request.mutationId,
-        name: request.name,
-        location: request.location,
-      });
+      return this.createPointRegion(actorUserId, request);
     }
     if (request.kind === "BOULDER") {
       return this.createBoulder(actorUserId, {
@@ -484,13 +478,13 @@ export class RockdevPlaceService {
         )
         RETURNING ${this.containerReturning()}
       `, [placeId, request.kind, parent.id, parent.depth + 1, request.name,
-        JSON.stringify(request.location), MARKER_PROPOSAL_RADIUS_METRES, actorUserId]);
+        JSON.stringify(request.location), POINT_PROPOSAL_RADIUS_METRES, actorUserId]);
       const row = inserted.rows[0];
       if (!row) throw new RockdevPlaceError("place_not_found", "point-place proposal was not created");
       const basis = {
         kind: "POINT_PLACE_PROPOSAL",
         request,
-        footprintRadiusMetres: MARKER_PROPOSAL_RADIUS_METRES,
+        footprintRadiusMetres: POINT_PROPOSAL_RADIUS_METRES,
       };
       await client.query(`
         INSERT INTO rockdev.place_geometry_revisions (
@@ -694,17 +688,18 @@ export class RockdevPlaceService {
     }
   }
 
-  async createMarkerProposal(
+  private async createPointRegion(
     actorUserId: string,
-    input: RockdevSiteCreateRequest,
+    input: Extract<RockdevPointPlaceProposalRequest, { kind: "REGION" }>,
   ): Promise<RockdevPlaceMutationResponse> {
-    const request = RockdevSiteCreateRequestSchema.parse(input);
+    // Keep the existing immutable action binding so accepted point requests still replay.
+    const request = { mutationId: input.mutationId, name: input.name, location: input.location };
     await this.requirePermission(actorUserId, "rockdev.location.create");
     const canCurate = await this.mayCurate(actorUserId);
     const basis = {
       kind: "MARKER_PROPOSAL",
       request,
-      footprintRadiusMetres: MARKER_PROPOSAL_RADIUS_METRES,
+      footprintRadiusMetres: POINT_PROPOSAL_RADIUS_METRES,
     };
     const requestSha256 = this.digest(basis);
     const basisSha256 = this.digest(basis);
@@ -720,7 +715,7 @@ export class RockdevPlaceService {
         if (replay.requestSha256 !== requestSha256) {
           throw new RockdevPlaceError(
             "idempotency_conflict",
-            "mutation ID already created different marker work",
+            "mutation ID already created different point Region work",
           );
         }
         await client.query("COMMIT");
@@ -746,11 +741,11 @@ export class RockdevPlaceService {
         request.name,
         request.location.coordinates[0],
         request.location.coordinates[1],
-        MARKER_PROPOSAL_RADIUS_METRES,
+        POINT_PROPOSAL_RADIUS_METRES,
         actorUserId,
       ]);
       const row = inserted.rows[0];
-      if (!row) throw new RockdevPlaceError("place_not_found", "marker proposal was not created");
+      if (!row) throw new RockdevPlaceError("place_not_found", "point Region was not created");
       await client.query(`
         INSERT INTO rockdev.place_geometry_revisions (
           id, place_id, geometry_revision, label_point, footprint, footprint_mode,

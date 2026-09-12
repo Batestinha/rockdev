@@ -612,8 +612,13 @@ export type RockdevPlacePromotionSubmissionResponse = z.infer<
 export const RockdevBootstrapV3Schema = z.object({
   schemaVersion: z.literal(3),
   contract: z.literal("topomare.rockdev.bootstrap.v3"),
+  epochs: z.object({
+    hierarchy: z.union([z.literal(1), z.literal(2)]),
+    activeClients: z.union([z.literal(1), z.literal(2)]),
+  }).strict(),
   capabilities: z.object({
     canCreate: z.boolean(), canTransition: z.boolean(), canCurate: z.boolean(), canAdmin: z.boolean(),
+    canAddBoulder: z.boolean(), canAddPhoto: z.boolean(), canDeleteOwnUnfrozenPhoto: z.boolean(), canDrawTopo: z.boolean(),
   }).strict(),
   formats: z.object({ workspace: z.literal(6), sync: z.literal(3), mapCatalog: z.literal(3), mapPack: z.literal(2) }).strict(),
 }).strict();

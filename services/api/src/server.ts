@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
+  RockdevBootstrapV3Schema,
   RockdevBoulderCreateRequestSchema,
   RockdevCatalogEvidenceRequestV1Schema,
   RockdevCatalogProposalRequestSchema,
@@ -78,8 +79,6 @@ import {
   RockdevPhotoUploadIntentRequestSchema,
   RockdevPortableMapPackCreateV2RequestSchema,
   RockdevPromotionSnapshotRequestSchema,
-  RockdevSiteCreateRequestSchema,
-  RockdevSiteMutationResponseSchema,
   RockdevSiteStateSchema,
   RockdevSiteTransitionRequestSchema,
   RockdevTopoStartRequestSchema,
@@ -548,17 +547,28 @@ export function createServer(input: {
 
   server.get("/v3/rockdev/workspace-bootstrap", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
-      const permissions = ["rockdev.location.create", "rockdev.location.transition", "rockdev.curate", "rockdev.admin"];
-      const decisions = await Promise.all(permissions.map((permissionKey) => input.access.check({
-        userId: actor.topomareUserId, applicationKey: "rockdev", permissionKey,
+      const result = await input.pool.query<{ hierarchy_epoch: 1 | 2; client_epoch: 1 | 2 }>(`
+        SELECT coalesce((SELECT epoch FROM rockdev.hierarchy_epoch_cutovers WHERE epoch = 2), 1) AS hierarchy_epoch,
+               coalesce((SELECT client_epoch FROM rockdev.active_client_retirements WHERE client_epoch = 2), 1) AS client_epoch
+      `).catch(() => null);
+      const state = result?.rows[0];
+      if (!state) return reply.code(503).send({ error: "workspace_epochs_unavailable" });
+      const enabled = input.featureFlags?.spatialEpoch === true && state.hierarchy_epoch === 2 && state.client_epoch === 2;
+      const permissions = {
+        canCreate: "rockdev.location.create", canTransition: "rockdev.location.transition",
+        canCurate: "rockdev.curate", canAdmin: "rockdev.admin", canAddBoulder: "rockdev.boulder.add",
+        canAddPhoto: "rockdev.photo.add", canDeleteOwnUnfrozenPhoto: "rockdev.photo.delete-own-unfrozen", canDrawTopo: "rockdev.topo.draw",
+      } as const;
+      const capabilities = Object.fromEntries(await Promise.all(Object.entries(permissions).map(async ([key, permissionKey]) => {
+        const decision = await input.access.check({ userId: actor.topomareUserId, applicationKey: "rockdev", permissionKey });
+        return [key, decision.allowed && (key === "canAdmin" || enabled)];
       })));
-      const enabled = input.featureFlags?.spatialEpoch === true;
-      return {
+      return RockdevBootstrapV3Schema.parse({
         schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3",
+        epochs: { hierarchy: state.hierarchy_epoch, activeClients: state.client_epoch },
         formats: { workspace: 6, sync: 3, mapCatalog: 3, mapPack: 2 },
-        capabilities: { canCreate: enabled && decisions[0]!.allowed, canTransition: enabled && decisions[1]!.allowed,
-          canCurate: enabled && decisions[2]!.allowed, canAdmin: decisions[3]!.allowed },
-      };
+        capabilities,
+      });
     }));
 
   server.get("/v3/rockdev/map-catalog", async (request, reply) =>
@@ -1691,20 +1701,6 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v2/rockdev/places/marker-proposals", async (request, reply) =>
-    authorized(request, reply, "rockdev.location.create", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) {
-        return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      }
-      try {
-        const result = await places.createMarkerProposal(
-          actor.topomareUserId,
-          RockdevSiteCreateRequestSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
   server.post("/v2/rockdev/places/point-proposals", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
@@ -2020,36 +2016,6 @@ export function createServer(input: {
           params.assignmentId,
           RockdevFieldAssignmentRevokeRequestSchema.parse(request.body),
         );
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v1/rockdev/sites", async (request, reply) =>
-    authorized(request, reply, "rockdev.location.create", async (actor) => {
-      try {
-        const body = RockdevSiteCreateRequestSchema.parse(request.body);
-        if (input.featureFlags?.spatialEpoch) {
-          const result = await places.createMarkerProposal(actor.topomareUserId, body);
-          if (result.place.kind === "BOULDER") {
-            throw new Error("marker proposal unexpectedly created a Boulder");
-          }
-          const compatibility = RockdevSiteMutationResponseSchema.parse({
-            site: {
-              id: result.place.placeId,
-              name: result.place.name,
-              location: result.place.labelPoint,
-              state: result.place.lifecycle,
-              stateVersion: result.place.aggregateRevision,
-              aggregateRevision: result.place.aggregateRevision,
-              source: result.place.source,
-              acceptsNewBoulderMedia: result.place.lifecycle !== "BUSTED",
-              updatedAt: result.place.updatedAt,
-            },
-            replayed: result.replayed,
-          });
-          return reply.code(result.replayed ? 200 : 201).send(compatibility);
-        }
-        const result = await sites.create(actor.topomareUserId, body);
-        return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
 

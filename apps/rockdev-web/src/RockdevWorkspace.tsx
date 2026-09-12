@@ -582,11 +582,14 @@ export function RockdevWorkspace({
   }).filter(({ distance }) => distance <= 250).sort((a, b) => a.distance - b.distance)[0] : undefined;
   const filteredPlaces = placeFeed?.places.filter((place) => (!state || place.lifecycle === state) &&
     (!query.trim() || place.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))) ?? [];
-  const canCreate = offline.online ? bootstrap?.capabilities.canCreate === true
-    : (offline.snapshot?.workspace.placeAssignments.length ?? 0) > 0;
+  const creatableKinds = (["REGION", "AREA", "SECTOR", "BOULDER"] as const).filter((kind) => offline.online
+    ? (kind === "BOULDER" ? bootstrap?.capabilities.canAddBoulder : bootstrap?.capabilities.canCreate) === true
+    : (offline.snapshot?.workspace.placeAssignments.length ?? 0) > 0);
+  const canCreate = creatableKinds.length > 0;
 
   useEffect(() => {
-    if (!offline.online) { setBootstrap(undefined); return; }
+    setBootstrap(undefined);
+    if (!offline.online) return;
     const controller = new AbortController();
     void loadRockdevBootstrap(controller.signal).then(setBootstrap).catch((error: unknown) => {
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Could not load workspace capabilities");
@@ -736,6 +739,7 @@ export function RockdevWorkspace({
     setSubmitting(true);
     setError(undefined);
     try {
+      if (!creatableKinds.includes(values.kind)) throw new Error("This place kind is not available with your current access");
       const location = {
         type: "Point" as const,
         coordinates: [values.longitude, values.latitude] as [number, number],
@@ -891,6 +895,8 @@ export function RockdevWorkspace({
   };
 
   const openCreate = (kind: RockdevPlaceKind = "REGION", parent?: RockdevPlaceV2) => {
+    const allowedKind = creatableKinds.includes(kind) ? kind : creatableKinds[0];
+    if (!allowedKind) return;
     setCreateMutationId(crypto.randomUUID());
     setCreateParentContextId(parent?.placeId);
     setParentCandidates(undefined);
@@ -901,7 +907,7 @@ export function RockdevWorkspace({
     const coordinate = draftMarker ?? parentCoordinate;
     createForm.resetFields();
     createForm.setFieldsValue({
-      kind,
+      kind: allowedKind,
       ...(parent ? { parentPlaceId: parent.placeId } : {}),
       ...(coordinate ? {
         longitude: Number(coordinate[0].toFixed(6)),
@@ -1099,6 +1105,9 @@ export function RockdevWorkspace({
       </Card>
 
       {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={actionStatus} /> : null}
+      {bootstrap && (bootstrap.epochs.hierarchy !== 2 || bootstrap.epochs.activeClients !== 2)
+        ? <Alert className="rockdev-alert" type="info" showIcon message="Workspace update in progress"
+            description="Editing will become available when the update finishes." /> : null}
       {error ? <Alert className="rockdev-alert" type="error" showIcon message="Rockdev request failed" description={error} /> : null}
       {mapCatalogError && view === "MAP" ? (
         <Alert className="rockdev-alert" type="warning" showIcon message="Map catalog is unavailable" description={mapCatalogError} />
@@ -1335,7 +1344,7 @@ export function RockdevWorkspace({
               <Form<CreateFields> form={createForm} layout="vertical" onFinish={() => void submitCreate()}>
                 <div className="create-location-grid">
                   <Form.Item name="kind" label="Place kind" rules={[{ required: true }]}>
-                    <Select options={(["REGION", "AREA", "SECTOR", "BOULDER"] as const).map((kind) => ({
+                    <Select options={creatableKinds.map((kind) => ({
                       value: kind,
                       label: kind[0] + kind.slice(1).toLocaleLowerCase(),
                     }))} />
@@ -1386,8 +1395,8 @@ export function RockdevWorkspace({
                 ) : null}
                 <Space wrap size="small">
                   <Button size="small" type="primary" htmlType="submit" loading={submitting}
-                    disabled={createKind !== "REGION" &&
-                      (parentCandidatesLoading || selectedCreateParent === undefined)}>
+                    disabled={!creatableKinds.includes(createKind) || (createKind !== "REGION" &&
+                      (parentCandidatesLoading || selectedCreateParent === undefined))}>
                     Create
                   </Button>
                   <Button size="small" onClick={() => {
@@ -1516,7 +1525,7 @@ export function RockdevWorkspace({
             ) : null}
             {contextualChildKinds(selectedPlace.kind).length > 0 ? (
               <Space wrap>
-                {contextualChildKinds(selectedPlace.kind).map((childKind) => (
+                {contextualChildKinds(selectedPlace.kind).filter((kind) => creatableKinds.includes(kind)).map((childKind) => (
                   <Button key={childKind} type="primary" ghost icon={<MapPinPlus size={15} />}
                     onClick={() => {
                       setDetailsOpen(false);

@@ -7,7 +7,7 @@ import { RockdevPlaceService } from "../src/rockdev/place-service.js";
 const databaseUrl = process.env.ROCKDEV_DETECTOR_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
 
-describeDatabase("v2 marker proposal persistence", () => {
+describeDatabase("current point Region persistence", () => {
   it("commits an exact label point with immutable geometry/action evidence and replays safely", async () => {
     const client = new pg.Client({ connectionString: databaseUrl });
     await client.connect();
@@ -26,12 +26,13 @@ describeDatabase("v2 marker proposal persistence", () => {
     const actorUserId = randomUUID();
     const mutationId = randomUUID();
     const request = {
+      kind: "REGION" as const,
       mutationId,
       name: "Praia da Califórnia integration marker",
       location: { type: "Point" as const, coordinates: [-9.101, 38.44] as [number, number] },
     };
     try {
-      const created = await service.createMarkerProposal(actorUserId, request);
+      const created = await service.createPointProposal(actorUserId, request);
       expect(created).toMatchObject({
         replayed: false,
         place: {
@@ -41,11 +42,11 @@ describeDatabase("v2 marker proposal persistence", () => {
           footprintMode: "PROVISIONAL",
         },
       });
-      await expect(service.createMarkerProposal(actorUserId, request)).resolves.toMatchObject({
+      await expect(service.createPointProposal(actorUserId, request)).resolves.toMatchObject({
         replayed: true,
         place: { placeId: created.place.placeId },
       });
-      await expect(service.createMarkerProposal(actorUserId, {
+      await expect(service.createPointProposal(actorUserId, {
         ...request,
         name: `${request.name} conflict`,
       })).rejects.toMatchObject({ code: "idempotency_conflict" });
