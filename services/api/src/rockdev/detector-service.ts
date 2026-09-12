@@ -4,31 +4,21 @@ import {
   RockdevDetectionProvenanceResponseSchema,
   RockdevDetectorActivationRequestSchema,
   RockdevDetectorActivationResponseSchema,
-  RockdevDetectorCandidateAdjudicationRequestSchema,
-  RockdevDetectorCandidateAdjudicationResponseSchema,
-  RockdevDetectorCandidateReviewRequestSchema,
-  RockdevDetectorCandidateReviewResponseSchema,
   RockdevDetectorContinuationRequestSchema,
   RockdevDetectorRunImportResponseSchema,
   RockdevDetectorRunImportV1Schema,
   RockdevDetectorRunImportV2Schema,
-  RockdevDetectorReviewQueueResponseSchema,
   RockdevDetectorSourceApprovalRequestSchema,
   RockdevDetectorSourceApprovalResponseSchema,
   type RockdevDetectionProvenanceResponse,
   type RockdevDetectorActivationRequest,
   type RockdevDetectorActivationResponse,
-  type RockdevDetectorCandidateAdjudicationRequest,
-  type RockdevDetectorCandidateAdjudicationResponse,
-  type RockdevDetectorCandidateReviewRequest,
-  type RockdevDetectorCandidateReviewResponse,
   type RockdevDetectorCandidateV1,
   type RockdevDetectorCandidateV2,
   type RockdevDetectorContinuationRequest,
   type RockdevDetectorRunImportResponse,
   type RockdevDetectorRunImportV1,
   type RockdevDetectorRunImportV2,
-  type RockdevDetectorReviewQueueResponse,
   type RockdevDetectorSourceApprovalRequest,
   type RockdevDetectorSourceApprovalResponse,
 } from "@topomare/rockdev-contracts";
@@ -440,210 +430,6 @@ export class RockdevDetectorService {
     } finally {
       client.release();
     }
-  }
-
-  async reviewCandidate(
-    actorUserId: string,
-    input: RockdevDetectorCandidateReviewRequest,
-  ): Promise<RockdevDetectorCandidateReviewResponse> {
-    const request = RockdevDetectorCandidateReviewRequestSchema.parse(input);
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
-        [`rockdev:detector-review:${request.candidateId}:${actorUserId}`],
-      );
-      const candidate = await client.query<{ id: string }>(
-        "SELECT id FROM rockdev.detector_candidates WHERE id = $1",
-        [request.candidateId],
-      );
-      if (!candidate.rows[0]) {
-        throw new RockdevDetectorError("candidate_not_found", "detector candidate was not found");
-      }
-      const existing = await client.query<{
-        label: RockdevDetectorCandidateReviewRequest["label"];
-        note: string | null;
-        photo_object_id: string | null;
-        reviewed_at: Date;
-      }>(
-        `
-          SELECT label, note, photo_object_id, reviewed_at
-          FROM rockdev.detector_candidate_reviews
-          WHERE candidate_id = $1 AND actor_user_id = $2
-        `,
-        [request.candidateId, actorUserId],
-      );
-      let review = existing.rows[0];
-      const replayed = review !== undefined;
-      if (review) {
-        if (
-          review.label !== request.label || review.note !== (request.note ?? null) ||
-          review.photo_object_id !== (request.photoObjectId ?? null)
-        ) {
-          throw new RockdevDetectorError(
-            "review_conflict",
-            "reviewer already submitted a different immutable label for this candidate",
-          );
-        }
-      } else {
-        const inserted = await client.query<typeof existing.rows[number]>(
-          `
-            INSERT INTO rockdev.detector_candidate_reviews (
-              candidate_id, actor_user_id, label, note, photo_object_id
-            ) VALUES ($1, $2, $3::rockdev.detector_label_value, $4, $5)
-            RETURNING label, note, photo_object_id, reviewed_at
-          `,
-          [request.candidateId, actorUserId, request.label, request.note ?? null, request.photoObjectId ?? null],
-        );
-        review = inserted.rows[0]!;
-      }
-      const disagreement = await client.query<{ needs_adjudication: boolean }>(
-        `
-          SELECT count(DISTINCT label) > 1 AS needs_adjudication
-          FROM rockdev.detector_candidate_reviews
-          WHERE candidate_id = $1
-        `,
-        [request.candidateId],
-      );
-      await client.query("COMMIT");
-      return RockdevDetectorCandidateReviewResponseSchema.parse({
-        candidateId: request.candidateId,
-        actorUserId,
-        label: review.label,
-        needsAdjudication: disagreement.rows[0]?.needs_adjudication ?? false,
-        reviewedAt: review.reviewed_at.toISOString(),
-        replayed,
-      });
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
-  async reviewQueue(actorUserId: string, limit: number): Promise<RockdevDetectorReviewQueueResponse> {
-    const boundedLimit = Math.min(100, Math.max(1, Math.floor(limit)));
-    const result = await this.pool.query<{
-      candidate_id: string;
-      run_id: string;
-      longitude: number;
-      latitude: number;
-      candidate_kind: "BOULDER_CLUSTER" | "CLIFF_OUTCROP" | "TALUS";
-      ensemble_score: number;
-      reason_codes: string[];
-      review_count: string;
-    }>(
-      `
-        SELECT candidate.id AS candidate_id, candidate.run_id,
-               ST_X(candidate.location)::double precision AS longitude,
-               ST_Y(candidate.location)::double precision AS latitude,
-               candidate.candidate_kind, candidate.ensemble_score,
-               candidate.reason_codes, reviews.review_count::text
-        FROM rockdev.detector_candidates AS candidate
-        JOIN rockdev.detector_runs AS run ON run.id = candidate.run_id
-        JOIN LATERAL (
-          SELECT count(*) AS review_count
-          FROM rockdev.detector_candidate_reviews
-          WHERE candidate_id = candidate.id
-        ) AS reviews ON true
-        WHERE run.mode = 'SHADOW'
-          AND reviews.review_count < 2
-          AND NOT EXISTS (
-            SELECT 1 FROM rockdev.detector_candidate_reviews
-            WHERE candidate_id = candidate.id AND actor_user_id = $1
-          )
-        ORDER BY reviews.review_count, candidate.ensemble_score DESC, candidate.id
-        LIMIT $2
-      `,
-      [actorUserId, boundedLimit],
-    );
-    return RockdevDetectorReviewQueueResponseSchema.parse({
-      candidates: result.rows.map((row) => ({
-        candidateId: row.candidate_id,
-        runId: row.run_id,
-        location: { type: "Point", coordinates: [row.longitude, row.latitude] },
-        candidateKind: row.candidate_kind,
-        ensembleScore: row.ensemble_score,
-        reasonCodes: row.reason_codes,
-        independentReviewCount: Number(row.review_count),
-      })),
-    });
-  }
-
-  async adjudicateCandidate(
-    actorUserId: string,
-    input: RockdevDetectorCandidateAdjudicationRequest,
-  ): Promise<RockdevDetectorCandidateAdjudicationResponse> {
-    const request = RockdevDetectorCandidateAdjudicationRequestSchema.parse(input);
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
-        [`rockdev:detector-adjudication:${request.candidateId}`],
-      );
-      const labels = await client.query<{ count: string }>(
-        `SELECT count(DISTINCT label)::text AS count
-         FROM rockdev.detector_candidate_reviews WHERE candidate_id = $1`,
-        [request.candidateId],
-      );
-      if (Number(labels.rows[0]?.count ?? 0) < 2) {
-        throw new RockdevDetectorError(
-          "adjudication_not_required",
-          "candidate does not have conflicting independent labels",
-        );
-      }
-      const existing = await client.query<{
-        actor_user_id: string;
-        label: RockdevDetectorCandidateAdjudicationRequest["label"];
-        reason: string;
-        adjudicated_at: Date;
-      }>(
-        `SELECT actor_user_id, label, reason, adjudicated_at
-         FROM rockdev.detector_candidate_adjudications WHERE candidate_id = $1`,
-        [request.candidateId],
-      );
-      let adjudication = existing.rows[0];
-      const replayed = adjudication !== undefined;
-      if (adjudication) {
-        if (adjudication.label !== request.label || adjudication.reason !== request.reason) {
-          throw new RockdevDetectorError(
-            "adjudication_conflict",
-            "candidate already has a different immutable adjudication",
-          );
-        }
-      } else {
-        const inserted = await client.query<typeof existing.rows[number]>(
-          `
-            INSERT INTO rockdev.detector_candidate_adjudications (
-              candidate_id, actor_user_id, label, reason
-            ) VALUES ($1, $2, $3::rockdev.detector_label_value, $4)
-            RETURNING actor_user_id, label, reason, adjudicated_at
-          `,
-          [request.candidateId, actorUserId, request.label, request.reason],
-        );
-        adjudication = inserted.rows[0]!;
-        await client.query(
-          `INSERT INTO rockdev.audit_events (
-             actor_user_id, action, target_type, target_id, detail
-           ) VALUES ($1, 'rockdev.detector.adjudicated', 'rockdev.detector_candidate', $2, $3::jsonb)`,
-          [actorUserId, request.candidateId, JSON.stringify({ label: request.label, reason: request.reason })],
-        );
-      }
-      await client.query("COMMIT");
-      return RockdevDetectorCandidateAdjudicationResponseSchema.parse({
-        candidateId: request.candidateId,
-        actorUserId: adjudication.actor_user_id,
-        label: adjudication.label,
-        adjudicatedAt: adjudication.adjudicated_at.toISOString(),
-        replayed,
-      });
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally { client.release(); }
   }
 
   async activate(

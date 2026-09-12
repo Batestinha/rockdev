@@ -1,7 +1,7 @@
 import {
-  RockdevDetectorCandidateReviewV2RequestSchema,
+  RockdevDetectorCandidateReviewV3RequestSchema,
   type RockdevDetectorCandidateMapItem,
-  type RockdevDetectorCandidateReviewV2Request,
+  type RockdevDetectorCandidateReviewV3Request,
   type RockdevDetectorStatusResponse,
 } from "@topomare/rockdev-contracts";
 
@@ -143,21 +143,19 @@ export function decisiveReviewRequest(input: {
   label: "POSITIVE" | "NEGATIVE";
   evidenceId: string;
   gps: DetectorGpsFix;
-  potential: number;
   note: string;
   visibleExperimentId?: string;
-}): RockdevDetectorCandidateReviewV2Request {
-  return RockdevDetectorCandidateReviewV2RequestSchema.parse(input.label === "POSITIVE" ? {
-    schemaVersion: 2,
+}): RockdevDetectorCandidateReviewV3Request {
+  return RockdevDetectorCandidateReviewV3RequestSchema.parse(input.label === "POSITIVE" ? {
+    schemaVersion: 3,
     candidateId: input.candidateId,
     label: input.label,
     evidenceId: input.evidenceId,
     observation: input.gps,
-    potential: input.potential,
     ...(input.visibleExperimentId ? { visibleExperimentId: input.visibleExperimentId } : {}),
     ...(input.note.trim() ? { note: input.note.trim() } : {}),
   } : {
-    schemaVersion: 2,
+    schemaVersion: 3,
     candidateId: input.candidateId,
     label: input.label,
     evidenceId: input.evidenceId,

@@ -11,7 +11,7 @@ import {
   loadDetectorSources,
   loadDetectorStatus,
   submitDetectorCorrection,
-  submitDetectorReviewV2,
+  submitDetectorReview,
   uploadDetectorEvidence,
 } from "./detector-review-api.js";
 import {
@@ -256,7 +256,6 @@ export function DetectorReviewPanel({
   const [photo, setPhoto] = useState<File>();
   const [evidenceId, setEvidenceId] = useState<string>();
   const [gps, setGps] = useState<DetectorGpsFix>();
-  const [potential, setPotential] = useState(2);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
@@ -267,7 +266,6 @@ export function DetectorReviewPanel({
     setPhoto(undefined);
     setEvidenceId(undefined);
     setGps(undefined);
-    setPotential(2);
     setNote("");
     setError(undefined);
   }, [candidate?.candidateId]);
@@ -311,8 +309,8 @@ export function DetectorReviewPanel({
     setBusy(true);
     setError(undefined);
     try {
-      await submitDetectorReviewV2({
-        schemaVersion: 2,
+      await submitDetectorReview({
+        schemaVersion: 3,
         candidateId: candidate.candidateId,
         label: "UNSURE",
         ...(candidate.experimentalGeology
@@ -357,12 +355,11 @@ export function DetectorReviewPanel({
         retainedEvidenceId = completion.evidenceId;
         setEvidenceId(retainedEvidenceId);
       }
-      await submitDetectorReviewV2(decisiveReviewRequest({
+      await submitDetectorReview(decisiveReviewRequest({
         candidateId: candidate.candidateId,
         label,
         evidenceId: retainedEvidenceId,
         gps,
-        potential,
         note,
         ...(candidate.experimentalGeology
           ? { visibleExperimentId: candidate.experimentalGeology.experimentId }
@@ -476,15 +473,6 @@ export function DetectorReviewPanel({
               <Button loading={gpsBusy} icon={<Crosshair size={14} />} onClick={captureGps}>Acquire live GPS</Button>
               {gps ? <Tag color="green">±{Math.round(gps.accuracyMetres)} m · {new Date(gps.observedAt).toLocaleTimeString()}</Tag> : null}
             </Space>
-            <label className="detector-field-label">
-              <Typography.Text strong>Positive potential</Typography.Text>
-              <Select
-                aria-label="Positive potential rating"
-                value={potential}
-                options={[1, 2, 3].map((value) => ({ value, label: `${value}/3` }))}
-                onChange={setPotential}
-              />
-            </label>
             <label className="detector-field-label">
               <Typography.Text strong>Field note (required for negative)</Typography.Text>
               <Input.TextArea

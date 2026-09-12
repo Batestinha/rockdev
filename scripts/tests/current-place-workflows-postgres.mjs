@@ -15,6 +15,8 @@ const image = process.env.ROCKDEV_TEST_POSTGRES_IMAGE;
 const apiImage = process.env.ROCKDEV_TEST_API_IMAGE;
 const output = process.env.ROCKDEV_TEST_REPORT;
 const subnet = process.env.ROCKDEV_TEST_SUBNET;
+const focus = process.env.ROCKDEV_TEST_FOCUS ?? "full";
+assert.ok(["full","detector-review"].includes(focus),"Unknown workflow focus");
 assert.match(host??"",/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,254}$/u);
 for (const digest of [image,apiImage]) assert.match(digest??"",/^(?:[^\s]+@)?sha256:[a-f0-9]{64}$/u);
 assert.ok(output && path.isAbsolute(output),"An absolute, new report path is required");
@@ -27,7 +29,7 @@ const label = `com.topomare.test.owner=${nonce}`;
 const network = `${name}-network`;
 const api = `${name}-api`;
 const password = randomUUID();
-const report = {name,image,apiImage,startedAt:new Date().toISOString(),checks:[],passed:false};
+const report = {name,image,apiImage,focus,startedAt:new Date().toISOString(),checks:[],passed:false};
 const created = new Map();
 let networkCreated = false;
 const quote = (value)=>`'${value.replaceAll("'",`'"'"'`)}'`;
@@ -111,7 +113,7 @@ try {
   const apiCreated=await docker(["run","--detach","--pull=never","--name",api,"--label",label,"--network",network,
     "--cpus=0.5","--memory=384m","--memory-swap=384m","--pids-limit=64","--read-only","--cap-drop=ALL",
     "--security-opt","no-new-privileges=true","--user","65534:65534","--tmpfs","/tmp:rw,noexec,nosuid,size=64m,mode=1777",
-    "-e",`ROCKDEV_TEST_NONCE=${nonce}`,"-e",`ROCKDEV_TEST_DATABASE_HOST=${name}`,"-e",`ROCKDEV_TEST_DATABASE_PASSWORD=${password}`,
+    "-e",`ROCKDEV_TEST_FOCUS=${focus}`,"-e",`ROCKDEV_TEST_NONCE=${nonce}`,"-e",`ROCKDEV_TEST_DATABASE_HOST=${name}`,"-e",`ROCKDEV_TEST_DATABASE_PASSWORD=${password}`,
     "--entrypoint","node",apiImage,"-e","setTimeout(()=>{},300000)"]);
   created.set(api,apiCreated.stdout.trim());
   for(const [container,id] of created) {
@@ -127,6 +129,7 @@ try {
   if(!line) throw new Error(`Isolated database worker returned no result: ${result.stderr}`);
   Object.assign(report,JSON.parse(line.slice("ROCKDEV_TEST_RESULT=".length)));
   if(result.status!==0 || !report.passed) throw new Error(report.error??"Isolated database checks failed");
+  if (focus === "full") {
   const before=await evidence("rockdev");
   // Paired native receipts repeat real terrain channels and increase this
   // fixture's full SQL backup. Keep the ordinary command output bound small.
@@ -139,6 +142,7 @@ try {
   report.backupEvidenceSha256=createHash("sha256").update(before).digest("hex");
   report.backupTableCount=Object.keys(JSON.parse(before)).length;
   report.checks.push("full SQL backup and restore preserves every Rockdev table including historic nullable review evidence and new command ledgers");
+  }
 } catch(error) {
   report.passed=false; report.error=error.stack; process.exitCode=1; process.stderr.write(`${error.stack}\n`);
 } finally {

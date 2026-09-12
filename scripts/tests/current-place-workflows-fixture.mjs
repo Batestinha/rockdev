@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
+import { RockdevOperationalDetectorService } from "../../services/api/src/rockdev/operational-detector-service.ts";
 import { CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION, canonicalJson } from "../../packages/contracts/src/index.ts";
 import { prepareActiveMerginLedgerFixture, finalizeMerginLedgerFixture } from "../../services/api/test/mergin-provisioning-ledger-fixture.ts";
 import { applyPlaceCommand, placeCommandMarkerBytes, validatePlaceCommandPublication } from "../../services/api/src/rockdev/mergin-place-command-transport.ts";
@@ -88,8 +89,11 @@ export async function seedHistoricalEvidence(client) {
     await client.query(`INSERT INTO rockdev.detector_candidates_v4(id,run_id,candidate_kind,location,footprint,profile_id,
       profile_digest,component_scores,weighted_score,source_cliff_evidence,descent_trace_summary,descent_trace_sha256,
       landing_evidence,reason_codes,candidate_evidence_sha256)
-      VALUES ($1,$2,'CLIFF_TOE',ST_GeomFromGeoJSON($3),ST_GeomFromGeoJSON($4),$5,$6,'{}',0.5,'{}','{}',$6,'{}','{}',$7)`,
-      [candidate,run,point,polygon,profile,fake,hash(`candidate-${index}`)]);
+      VALUES ($1,$2,'CLIFF_TOE',ST_GeomFromGeoJSON($3),ST_GeomFromGeoJSON($4),$5,$6,'{}',0.5,$8,$9,$6,$10,'{}',$7)`,
+      [candidate,run,point,polygon,profile,fake,hash(`candidate-${index}`),
+        {componentId:"fixture-cliff",areaSquareMetres:25,maximumSlopeDegrees:70,maximumAbsoluteCurvaturePerMetre:0.2,seedLocation:point,cellsSha256:fake},
+        {lengthMetres:15,verticalDropMetres:10,stepCount:3,traceSha256:fake},
+        {firstQualifyingStep:3,meanSlopeDegrees:10,roughnessMetres:0.1,localReliefMetres:1,qualifyingFraction:1,patchCellsSha256:fake}]);
     await client.query(`INSERT INTO rockdev.detector_evidence_upload_intents(id,candidate_v4_id,actor_user_id,mutation_id,request_sha256,
       original_file_name,staged_object_key,expected_sha256,expected_byte_size,expected_mime_type,expected_width,expected_height,captured_at,expires_at)
       VALUES ($1,$2,$3,$4,$5,'fixture.png',$6,$5,100,'image/png',10,10,$7,clock_timestamp()+interval '1 hour')`,
@@ -428,4 +432,71 @@ async function verifyNativeMaterialization(client,fixture,checks) {
     } finally {database.close();}
   }
   checks.push("Linux Node/SQLite materializes all four retained SQL command results, including precise GPS rounding; canonical marker bytes exactly match the PostgreSQL marker function");
+}
+
+export async function verifyCurrentDetectorReview(owner, fixture, checks, connect) {
+  // Reuse the two untouched v4 candidates and their protected photos from the
+  // historical fixture; this exercises the current writer after the real cutoff.
+  const features = Array(256).fill(0);
+  for (const candidate of fixture.candidates.slice(4, 6)) {
+    await owner.query(`INSERT INTO rockdev.detector_candidate_features_v4(candidate_id,slope,roughness,local_relief,curvature,feature_sha256)
+      VALUES($1,$2,$2,$2,$2,$3)`, [candidate,features,hash(features)]);
+  }
+  const client = await connect(); await client.query("SET ROLE rockdev_api");
+  let currentNow = new Date(now), finalized = 0;
+  const uploadSha256 = hash("current-detector-review-upload");
+  const gateway = {
+    async authorizeUpload({uploadId}) { return {uploadUrl:`https://media.example.test/uploads/${uploadId}`,uploadMethod:"PUT",requiredHeaders:{}}; },
+    async finalizeUpload() {
+      finalized++;
+      return {objectKey:`sha256/${uploadSha256.slice(0,2)}/${uploadSha256}`,sha256:uploadSha256,byteSize:100,mimeType:"image/png",
+        width:10,height:10,canonicalPixelSha256:fake,pixelDecoderSha256:fake,verifiedAt:currentNow.toISOString()};
+    },
+  };
+  const service = new RockdevOperationalDetectorService(poolFor(client),fixture.actor,gateway,()=>currentNow,false,true);
+  const request = (index,label) => ({ schemaVersion:3,candidateId:fixture.candidates[index],label,
+    evidenceId:fixture.photos[index],observation:{location:point,accuracyMetres:5,observedAt:now},
+    ...(label === "NEGATIVE" ? {note:"Observed bare ground at the candidate"} : {}) });
+  try {
+    await assert.rejects(service.reviewCandidate(fixture.actor,{...request(4,"POSITIVE"),potential:2}));
+    await assert.rejects(service.reviewCandidate(fixture.actor,{...request(4,"POSITIVE"),schemaVersion:2,potential:2}));
+    await assert.rejects(service.reviewCandidate(fixture.actor,request(0,"POSITIVE")), { code:"review_conflict" });
+    const unsure = await service.reviewCandidate(fixture.otherActor,{schemaVersion:3,candidateId:fixture.candidates[4],label:"UNSURE"});
+    assert.equal(unsure.resolved,false);
+    const positive = await service.reviewCandidate(fixture.actor,request(4,"POSITIVE"));
+    assert.deepEqual(positive.actor,{kind:"PLATFORM_USER",subject:fixture.actor});
+    assert.equal(positive.schemaVersion,3); assert.equal(positive.reviewPolicyVersion,2);
+    assert.equal(positive.resolved,true); assert.ok(positive.placeId && positive.boulderId);
+    assert.deepEqual(await service.reviewCandidate(fixture.actor,request(4,"POSITIVE")),{...positive,replayed:true});
+    assert.deepEqual(await service.reviewCandidate(fixture.otherActor,{schemaVersion:3,candidateId:fixture.candidates[4],label:"UNSURE"}),
+      {...unsure,replayed:true});
+    await assert.rejects(service.reviewCandidate(fixture.actor,{...request(4,"POSITIVE"),note:"Changed reviewed evidence"}), {code:"review_conflict"});
+    currentNow = new Date();
+    const uploadRequest = {mutationId:randomUUID(),fileName:"field.png",sha256:uploadSha256,byteSize:100,
+      mimeType:"image/png",width:10,height:10,capturedAt:currentNow.toISOString()};
+    const upload = await service.createEvidenceIntent(fixture.actor,fixture.candidates[5],uploadRequest);
+    assert.deepEqual(await service.createEvidenceIntent(fixture.actor,fixture.candidates[5],uploadRequest),{...upload,replayed:true});
+    await assert.rejects(service.completeEvidence(fixture.otherActor,upload.evidenceUploadId,{}),{code:"evidence_not_owned"});
+    const evidence = await service.completeEvidence(fixture.actor,upload.evidenceUploadId,{});
+    assert.deepEqual(await service.completeEvidence(fixture.actor,upload.evidenceUploadId,{}),{...evidence,replayed:true});
+    assert.equal(finalized,1);
+    const negativeRequest = {...request(5,"NEGATIVE"),evidenceId:evidence.evidenceId,
+      observation:{location:point,accuracyMetres:5,observedAt:currentNow.toISOString()}};
+    const negative = await service.reviewCandidate(fixture.actor,negativeRequest);
+    assert.equal(negative.resolved,true); assert.equal(negative.boulderId,undefined);
+    assert.deepEqual(await service.reviewCandidate(fixture.actor,negativeRequest),{...negative,replayed:true});
+    const listed = await service.candidates({west:-9.1,south:37.9,east:-8.9,north:38.1,status:"NEGATIVE",limit:10,offset:0});
+    assert.deepEqual(listed.candidates.map(row=>row.candidateId),[fixture.candidates[5]]);
+    const stored=(await owner.query(`SELECT r.label,r.review_policy_version,r.potential,l.review_policy_version AS resolved_policy,
+      l.potential AS resolved_potential,b.creation_origin,b.site_id,b.parent_place_id
+      FROM rockdev.detector_candidate_reviews_v4 r JOIN rockdev.detector_resolved_labels_v4 l ON l.review_id=r.id
+      LEFT JOIN rockdev.boulders b ON b.id=l.boulder_id WHERE r.candidate_id=ANY($1::uuid[]) ORDER BY r.label`,[fixture.candidates.slice(4,6)])).rows;
+    assert.equal(stored.length,2);
+    for (const row of stored) {assert.equal(row.review_policy_version,2);assert.equal(row.resolved_policy,2);assert.equal(row.potential,null);assert.equal(row.resolved_potential,null);}
+    const confirmed = stored.find(row=>row.label === "POSITIVE");
+    assert.equal(confirmed.creation_origin,"DETECTOR");assert.equal(confirmed.site_id,null);assert.equal(confirmed.parent_place_id,positive.placeId);
+    assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_field_confirmations_v4 WHERE candidate_id=$1",[fixture.candidates[4]])).rows[0].count,1);
+    assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_field_negative_suppressions_v4 WHERE candidate_id=$1",[fixture.candidates[5]])).rows[0].count,1);
+    checks.push("current positive/negative/unsure field reviews bind policy 2, actor and protected evidence without numeric potential or Site writes; replay and conflicts preserve immutable decisions");
+  } finally { await client.query("RESET ROLE"); await client.end(); }
 }

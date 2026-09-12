@@ -79,6 +79,16 @@ describe("detector-generation migration-phase boundary", () => {
         expect(response.statusCode).toBe(503);
         expect(response.json()).toEqual({ error: "detector_generation_disabled" });
       }
+      for (const url of [
+        "/v3/rockdev/detector/reviews",
+        `/v3/rockdev/detector/candidates/${profileId}/evidence-uploads`,
+        `/v3/rockdev/detector/evidence-uploads/${snapshotId}/complete`,
+      ]) {
+        const response = await server.inject({ method: "POST", url,
+          headers: { authorization: "Bearer opaque-platform-access-token" }, payload: {} });
+        expect(response.statusCode).toBe(503);
+        expect(response.json()).toEqual({ error: "detector_unavailable" });
+      }
       expect(query).not.toHaveBeenCalled();
     } finally {
       await server.close();
@@ -141,6 +151,30 @@ describe("detector-generation migration-phase boundary", () => {
     } finally { await disabled.close(); }
     const enabled = createServer({ ...options,featureFlags:{ ...options.featureFlags,detectorTuning:true } });
     try {
+      for (const [method, retired] of [
+        ["GET", "/v1/rockdev/detector-review-queue"],
+        ["GET", "/v1/rockdev/detector-candidates"],
+        ["POST", "/v1/rockdev/detector-reviews"],
+        ["POST", "/v1/rockdev/detector-adjudications"],
+        ["POST", "/v2/rockdev/detector-reviews"],
+        ["POST", `/v1/rockdev/detector-candidates/${profileId}/evidence-uploads`],
+        ["POST", `/v1/rockdev/detector-evidence-uploads/${snapshotId}/complete`],
+      ] as const) {
+        expect((await enabled.inject({ method, url: retired, headers,
+          ...(method === "POST" ? { payload: {} } : {}) })).statusCode).toBe(404);
+      }
+      const review = { schemaVersion: 3, candidateId: profileId, label: "UNSURE" };
+      const reviewUrl = "/v3/rockdev/detector/reviews";
+      expect((await enabled.inject({ method: "POST", url: reviewUrl, payload: review })).statusCode).toBe(401);
+      for (const payload of [
+        { ...review, schemaVersion: 2 },
+        { ...review, potential: 2 },
+        { ...review, actor: { kind: "PLATFORM_USER", subject: snapshotId } },
+      ]) {
+        const response = await enabled.inject({ method: "POST", url: reviewUrl, headers, payload });
+        expect(response.statusCode).toBe(400);
+        expect(response.headers["cache-control"]).toBe("no-store");
+      }
       expect((await enabled.inject({ method:"GET",url })).statusCode).toBe(401);
       expect((await enabled.inject({ method:"GET",url:`${url}?holdout=true`,headers })).statusCode).toBe(400);
       expect((await enabled.inject({ method:"GET",url:`${prefix}/tuning-history?beforeActivationRevision=0`,headers })).statusCode).toBe(400);

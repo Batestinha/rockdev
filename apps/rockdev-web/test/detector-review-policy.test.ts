@@ -95,12 +95,10 @@ describe("detector mobile field-review browser policy", () => {
       evidenceId,
       gps,
       label: "POSITIVE",
-      potential: 3,
       note: "  confirmed cluster  ",
       visibleExperimentId,
-    })).toMatchObject({
-      label: "POSITIVE",
-      potential: 3,
+    })).toEqual({
+      schemaVersion: 3, candidateId, evidenceId, label: "POSITIVE",
       note: "confirmed cluster",
       observation: gps,
       visibleExperimentId,
@@ -110,10 +108,9 @@ describe("detector mobile field-review browser policy", () => {
       evidenceId,
       gps,
       label: "NEGATIVE",
-      potential: 2,
       note: "  exposed bedrock only  ",
     })).toEqual({
-      schemaVersion: 2,
+      schemaVersion: 3,
       candidateId,
       evidenceId,
       label: "NEGATIVE",

@@ -1,21 +1,17 @@
 import {
-  RockdevDetectorCandidateReviewRequestSchema,
-  RockdevDetectorCandidateReviewResponseSchema,
-  RockdevDetectorCandidateReviewV2RequestSchema,
-  RockdevDetectorCandidateReviewV2ResponseSchema,
+  RockdevDetectorCandidateReviewV3RequestSchema,
+  RockdevDetectorCandidateReviewV3ResponseSchema,
   RockdevDetectorCandidatesResponseSchema,
   RockdevDetectorCorrectionRequestSchema,
   RockdevDetectorCorrectionResponseSchema,
   RockdevDetectorEvidenceCompletionResponseSchema,
   RockdevDetectorEvidenceIntentRequestSchema,
   RockdevDetectorEvidenceIntentResponseSchema,
-  RockdevDetectorReviewQueueResponseSchema,
   RockdevDetectorSourceApprovalResponseSchema,
   RockdevDetectorSourceApprovalV2RequestSchema,
   RockdevDetectorSourcesResponseSchema,
   RockdevDetectorStatusResponseSchema,
-  type RockdevDetectorCandidateReviewRequest,
-  type RockdevDetectorCandidateReviewV2Request,
+  type RockdevDetectorCandidateReviewV3Request,
   type RockdevDetectorMapCandidateKind,
   type RockdevDetectorCandidateStatus,
   type RockdevDetectorCorrectionRequest,
@@ -62,7 +58,7 @@ export async function loadDetectorCandidates(input: {
     if (input.kind) query.set("kind", input.kind);
     if (input.minimumScore !== undefined) query.set("minimumScore", String(input.minimumScore));
     if (input.status) query.set("status", input.status);
-    const response = await apiRequest(`/v1/rockdev/detector-candidates?${query}`, signal ? { signal } : {});
+    const response = await apiRequest(`/v3/rockdev/detector/candidates?${query}`, signal ? { signal } : {});
     if (!response.ok) throw await responseError(response, "detector candidates failed");
     const page = RockdevDetectorCandidatesResponseSchema.parse(await response.json());
     candidates.push(...page.candidates);
@@ -83,7 +79,7 @@ export async function uploadDetectorEvidence(
 ) {
   const request = RockdevDetectorEvidenceIntentRequestSchema.parse(input);
   const intentResponse = await apiRequest(
-    `/v1/rockdev/detector-candidates/${encodeURIComponent(candidateId)}/evidence-uploads`,
+    `/v3/rockdev/detector/candidates/${encodeURIComponent(candidateId)}/evidence-uploads`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -100,7 +96,7 @@ export async function uploadDetectorEvidence(
   });
   if (!upload.ok) throw new Error(`protected detector evidence upload failed (${upload.status})`);
   const completionResponse = await apiRequest(
-    `/v1/rockdev/detector-evidence-uploads/${encodeURIComponent(intent.evidenceUploadId)}/complete`,
+    `/v3/rockdev/detector/evidence-uploads/${encodeURIComponent(intent.evidenceUploadId)}/complete`,
     { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
   );
   if (!completionResponse.ok) {
@@ -109,15 +105,15 @@ export async function uploadDetectorEvidence(
   return RockdevDetectorEvidenceCompletionResponseSchema.parse(await completionResponse.json());
 }
 
-export async function submitDetectorReviewV2(input: RockdevDetectorCandidateReviewV2Request) {
-  const request = RockdevDetectorCandidateReviewV2RequestSchema.parse(input);
-  const response = await apiRequest("/v2/rockdev/detector-reviews", {
+export async function submitDetectorReview(input: RockdevDetectorCandidateReviewV3Request) {
+  const request = RockdevDetectorCandidateReviewV3RequestSchema.parse(input);
+  const response = await apiRequest("/v3/rockdev/detector/reviews", {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(request),
   });
   if (!response.ok) throw await responseError(response, "field review failed");
-  return RockdevDetectorCandidateReviewV2ResponseSchema.parse(await response.json());
+  return RockdevDetectorCandidateReviewV3ResponseSchema.parse(await response.json());
 }
 
 export async function loadDetectorSources(signal?: AbortSignal) {
@@ -149,22 +145,4 @@ export async function submitDetectorCorrection(input: RockdevDetectorCorrectionR
   });
   if (!response.ok) throw await responseError(response, "detector correction failed");
   return RockdevDetectorCorrectionResponseSchema.parse(await response.json());
-}
-
-export async function loadDetectorReviewQueue(signal?: AbortSignal) {
-  const response = await apiRequest("/v1/rockdev/detector-review-queue?limit=25",
-    signal ? { signal } : undefined);
-  if (!response.ok) throw new Error(`detector review queue failed (${response.status})`);
-  return RockdevDetectorReviewQueueResponseSchema.parse(await response.json());
-}
-
-export async function submitDetectorReview(input: RockdevDetectorCandidateReviewRequest) {
-  const request = RockdevDetectorCandidateReviewRequestSchema.parse(input);
-  const response = await apiRequest("/v1/rockdev/detector-reviews", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(request),
-  });
-  if (!response.ok) throw new Error(`detector review failed (${response.status})`);
-  return RockdevDetectorCandidateReviewResponseSchema.parse(await response.json());
 }

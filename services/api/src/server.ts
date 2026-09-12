@@ -5,10 +5,8 @@ import {
   RockdevDrawingExportRequestSchema,
   RockdevDetectorActivationRequestSchema,
   RockdevDetectorMapCandidateKindSchema,
-  RockdevDetectorCandidateReviewV2RequestSchema,
-  RockdevDetectorCandidateReviewRequestSchema,
+  RockdevDetectorCandidateReviewV3RequestSchema,
   RockdevDetectorCandidateStatusSchema,
-  RockdevDetectorCandidateAdjudicationRequestSchema,
   RockdevDetectorContinuationRequestSchema,
   RockdevDetectorCorrectionRequestSchema,
   RockdevDetectorEvidenceCompletionRequestSchema,
@@ -871,7 +869,7 @@ export function createServer(input: {
       catch (error) { return domainError(error, reply); }
     }));
 
-  server.get("/v1/rockdev/detector-candidates", async (request, reply) =>
+  server.get("/v3/rockdev/detector/candidates", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async () => {
       if (!operationalDetector) {
         return reply.code(503).send({ error: "detector_unavailable" });
@@ -892,9 +890,9 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v1/rockdev/detector-candidates/:candidateId/evidence-uploads", async (request, reply) =>
+  server.post("/v3/rockdev/detector/candidates/:candidateId/evidence-uploads", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!operationalDetector) {
+      if (!operationalDetector || !input.featureFlags?.detectorGeneration || !input.featureFlags.spatialEpoch) {
         return reply.code(503).send({ error: "detector_unavailable" });
       }
       const params = z.object({ candidateId: UuidSchema }).strict().parse(request.params);
@@ -908,9 +906,9 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v1/rockdev/detector-evidence-uploads/:uploadId/complete", async (request, reply) =>
+  server.post("/v3/rockdev/detector/evidence-uploads/:uploadId/complete", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!operationalDetector) {
+      if (!operationalDetector || !input.featureFlags?.detectorGeneration || !input.featureFlags.spatialEpoch) {
         return reply.code(503).send({ error: "detector_unavailable" });
       }
       const params = UploadParamsSchema.parse(request.params) as { uploadId: string };
@@ -923,15 +921,15 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v2/rockdev/detector-reviews", async (request, reply) =>
+  server.post("/v3/rockdev/detector/reviews", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!operationalDetector) {
+      if (!operationalDetector || !input.featureFlags?.detectorGeneration || !input.featureFlags.spatialEpoch) {
         return reply.code(503).send({ error: "detector_unavailable" });
       }
       try {
         const result = await operationalDetector.reviewCandidate(
           actor.topomareUserId,
-          RockdevDetectorCandidateReviewV2RequestSchema.parse(request.body),
+          RockdevDetectorCandidateReviewV3RequestSchema.parse(request.body),
         );
         return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
@@ -1019,39 +1017,6 @@ export function createServer(input: {
           params.runId,
           RockdevDetectorContinuationRequestSchema.parse(request.body),
         );
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v1/rockdev/detector-reviews", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!detector) return reply.code(503).send({ error: "detector_unavailable" });
-      try {
-        const result = await detector.reviewCandidate(
-          actor.topomareUserId,
-          RockdevDetectorCandidateReviewRequestSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get("/v1/rockdev/detector-review-queue", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!detector) return reply.code(503).send({ error: "detector_unavailable" });
-      const query = z.object({ limit: z.coerce.number().int().min(1).max(100).default(25) })
-        .strict().parse(request.query);
-      try { return await detector.reviewQueue(actor.topomareUserId, query.limit); }
-      catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v1/rockdev/detector-adjudications", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async (actor) => {
-      if (!detector) return reply.code(503).send({ error: "detector_unavailable" });
-      try {
-        const result = await detector.adjudicateCandidate(
-          actor.topomareUserId,
-          RockdevDetectorCandidateAdjudicationRequestSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
 
