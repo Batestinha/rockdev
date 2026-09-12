@@ -286,8 +286,19 @@ the existing Mergin lease/grant checks. Parent recovery retains the same actor.
 `POST /v3/rockdev/detector/runs/:runId/continuations` takes a mutation UUID and
 reason. Concurrent/retried mutations return the same batch; altered input conflicts.
 Stale models block new jobs/batches while exact recorded retries remain readable.
-The retired activation and continuation URLs return 404. Current source/monitoring
-administration and native/image/release acceptance remain open.
+The retired activation and continuation URLs return 404.
+
+The capability-gated Admin view lists current-format sources, jobs, training
+snapshots and CNN receipts through bounded `/v3/rockdev/detector/**` pages. Select
+a source's Area to inspect its history, then use its current source binding to
+create a profile. A reviewed registration JSON file is bounded to 64 KiB and
+previewed before submission; artifact preparation remains an operator workflow.
+The independent machine-delegated v2 DGT approval contract retains its exact scope.
+Run history shows scores, decisions, service/user attribution and next-batch
+availability. Profile, shadow, activation, snapshot and batch retries reuse their
+prepared request after an uncertain response. Current map availability and CNN
+scores no longer depend on the retired bootstrap/status/source/provenance paths.
+Native/image/release and browser visual acceptance remain pending.
 
 ## Verification
 

@@ -836,7 +836,12 @@ export function PlaceMap({
       reportViewport();
     });
     map.current = instance;
+    const resize = new ResizeObserver(entries => {
+      if (entries.some(entry => entry.contentRect.width > 0 && entry.contentRect.height > 0)) instance.resize();
+    });
+    resize.observe(container.current);
     return () => {
+      resize.disconnect();
       loaded.current = false;
       draftMarkerInstance.current?.remove();
       draftMarkerInstance.current = undefined;

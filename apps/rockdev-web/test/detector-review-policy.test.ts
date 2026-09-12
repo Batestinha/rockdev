@@ -28,6 +28,7 @@ describe("detector mobile field-review browser policy", () => {
     expect(Object.keys(DETECTOR_STATE_PRESENTATION)).toEqual([
       "UNSEEDED",
       "AWAITING_SOURCE_APPROVAL",
+      "READY_FOR_SCAN",
       "SCANNING",
       "FIELD_REVIEW",
       "TRAINING_READY",

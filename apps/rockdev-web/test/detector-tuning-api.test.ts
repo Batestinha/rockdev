@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { loadTuningStatus, loadTuningHistory, reviseTuningPolicy } from "../src/detector-generation-api.js";
+import { continueDetectorRun, listDetectorSources } from "../src/detector-administration-api.js";
 
 vi.mock("@topomare/rockdev-web-ui", () => ({ apiRequest: vi.fn() }));
 const profileId = "00000000-0000-4000-8000-000000000001", areaId = "00000000-0000-4000-8000-000000000002";
@@ -54,5 +55,32 @@ describe("profile-scoped tuning transport", () => {
     expect(api.mock.calls.at(-1)![0]).toBe(`/v3/rockdev/detector/generation-profiles/${profileId}/tuning-history?beforeJobId=${mutationId}&beforeActivationRevision=7`);
     api.mockResolvedValueOnce(new Response("x".repeat(1_048_577)));
     await expect(loadTuningStatus(profileId)).rejects.toThrow(/size limit/u);
+  });
+
+  it("keeps current creation retries identical and rejects a crossed run acknowledgement", async () => {
+    const request={mutationId,reason:"Complete the retained run"};
+    const batch={batchId:mutationId,runId:profileId,actor:policy.actor,createdSectorIds:[areaId],suppressedCount:0,remainingCount:0,replayed:true};
+    api.mockRejectedValueOnce(new TypeError("Lost response")).mockResolvedValueOnce(response(batch));
+    await expect(continueDetectorRun(profileId,request)).rejects.toThrow("Lost response");
+    expect(await continueDetectorRun(profileId,request)).toEqual(batch);
+    expect(api.mock.calls[0]![1]!.body).toBe(api.mock.calls[1]![1]!.body);
+    expect(api.mock.calls[0]![0]).toBe(`/v3/rockdev/detector/runs/${profileId}/continuations`);
+    api.mockResolvedValueOnce(response({...batch,runId:areaId}));
+    await expect(continueDetectorRun(profileId,request)).rejects.toThrow(/another run/u);
+    await expect(continueDetectorRun(profileId,{...request,actor:policy.actor} as never)).rejects.toThrow();
+    expect(api).toHaveBeenCalledTimes(3);
+  });
+
+  it("binds source pages to the requested Area and cursor without sending undefined query values", async () => {
+    const source={sourceRegistrationId:mutationId,sourceReleaseId:profileId,areaPlaceId:areaId,areaName:"Test Area",
+      areaGeometryRevision:1,provider:"fixture",dataset:"terrain",manifestSha256:"a".repeat(64),registeredBy:policy.actor,
+      registeredAt:policy.createdAt,approvedAt:policy.createdAt,current:true,artifacts:[]};
+    api.mockResolvedValueOnce(response({sources:[source],nextSourceId:null}));
+    expect((await listDetectorSources({areaPlaceId:areaId,beforeSourceId:undefined})).sources).toEqual([source]);
+    expect(api.mock.calls[0]![0]).toBe(`/v3/rockdev/detector/sources?areaPlaceId=${areaId}`);
+    for (const query of [{areaPlaceId:profileId},{areaPlaceId:areaId,beforeSourceId:mutationId}]) {
+      api.mockResolvedValueOnce(response({sources:[source],nextSourceId:null}));
+      await expect(listDetectorSources(query)).rejects.toThrow(/Area or cursor/u);
+    }
   });
 });

@@ -2,7 +2,7 @@ import type {
   RockdevDetectorMapCandidateKind,
   RockdevDetectorCandidateMapItem,
   RockdevDetectorCandidateStatus,
-  RockdevDetectorStatusResponse,
+  RockdevDetectorStatusV3Response,
   RockdevMapCatalogV3,
   RockdevPlaceLifecycle,
   RockdevBootstrapV3,
@@ -173,6 +173,7 @@ export function RockdevWorkspace({
   drawpileConfigurationError,
   catalogReviewUrlTemplate,
   catalogReviewConfigurationError,
+  onBootstrap,
 }: {
   merginUrl?: string;
   merginError?: string;
@@ -180,6 +181,7 @@ export function RockdevWorkspace({
   drawpileConfigurationError?: string;
   catalogReviewUrlTemplate?: string;
   catalogReviewConfigurationError?: string;
+  onBootstrap?: (bootstrap: RockdevBootstrapV3 | undefined) => void;
 }) {
   const [query, setQuery] = useState("");
   const [state, setState] = useState<RockdevPlaceLifecycle>();
@@ -239,7 +241,7 @@ export function RockdevWorkspace({
   const offRouteFixes = useRef<{ count: number; startedAt: number }>({ count: 0, startedAt: 0 });
   const navigationRouteRef = useRef<TrailRouteResult | undefined>(undefined);
   const navigationDestinationRef = useRef<[number, number] | undefined>(undefined);
-  const [detectorStatus, setDetectorStatus] = useState<RockdevDetectorStatusResponse>();
+  const [detectorStatus, setDetectorStatus] = useState<RockdevDetectorStatusV3Response>();
   const [detectorCandidates, setDetectorCandidates] = useState<RockdevDetectorCandidateMapItem[]>([]);
   const [detectorEnabled, setDetectorEnabled] = useState(false);
   const [detectorKind, setDetectorKind] = useState<RockdevDetectorMapCandidateKind>();
@@ -512,7 +514,7 @@ export function RockdevWorkspace({
     void loadDetectorStatus(controller.signal).then((status) => {
       setDetectorStatus(status);
       setDetectorError(undefined);
-      if (status.bootstrapRunId && !detectorBecameAvailable.current) {
+      if (status.hasCandidates && !detectorBecameAvailable.current) {
         detectorBecameAvailable.current = true;
         setDetectorEnabled(true);
       }
@@ -525,7 +527,7 @@ export function RockdevWorkspace({
   }, [detectorReloadVersion, offline.online, reloadVersion]);
 
   useEffect(() => {
-    if (!offline.online || !detectorEnabled || !detectorStatus?.bootstrapRunId || !viewport) return;
+    if (!offline.online || !detectorEnabled || !detectorStatus?.hasCandidates || !viewport) return;
     if (viewport.east - viewport.west > 5 || viewport.north - viewport.south > 5) {
       setDetectorCandidates([]);
       setDetectorError("Zoom into a bounded area to load LiDAR candidates.");
@@ -563,7 +565,7 @@ export function RockdevWorkspace({
     detectorKind,
     detectorMinimumScore,
     detectorReloadVersion,
-    detectorStatus?.bootstrapRunId,
+    detectorStatus?.hasCandidates,
     offline.online,
     viewport,
   ]);
@@ -589,13 +591,16 @@ export function RockdevWorkspace({
 
   useEffect(() => {
     setBootstrap(undefined);
+    onBootstrap?.(undefined);
     if (!offline.online) return;
     const controller = new AbortController();
-    void loadRockdevBootstrap(controller.signal).then(setBootstrap).catch((error: unknown) => {
+    void loadRockdevBootstrap(controller.signal).then(result => {
+      if (!controller.signal.aborted) { setBootstrap(result); onBootstrap?.(result); }
+    }).catch((error: unknown) => {
       if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Could not load workspace capabilities");
     });
     return () => controller.abort();
-  }, [offline.online]);
+  }, [offline.online, onBootstrap]);
 
   const activeMapSources = useMemo(() => {
     if (!mapCatalog) return [];
@@ -1201,7 +1206,7 @@ export function RockdevWorkspace({
                 overlaySourceIds={overlaySourceIds}
                 terrainEnabled={terrainEnabled}
                 terrainTool={terrainTool}
-                detectorAvailable={detectorStatus?.bootstrapRunId !== undefined}
+                detectorAvailable={detectorStatus?.hasCandidates === true}
                 detectorEnabled={detectorEnabled}
                 onBaseSourceChange={setBaseSourceId}
                 onOverlaySourceIdsChange={setOverlaySourceIds}

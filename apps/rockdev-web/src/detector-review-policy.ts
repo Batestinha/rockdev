@@ -2,11 +2,11 @@ import {
   RockdevDetectorCandidateReviewV3RequestSchema,
   type RockdevDetectorCandidateMapItem,
   type RockdevDetectorCandidateReviewV3Request,
-  type RockdevDetectorStatusResponse,
+  type RockdevDetectorStatusV3Response,
 } from "@topomare/rockdev-contracts";
 
 export const DETECTOR_STATE_PRESENTATION: Record<
-  RockdevDetectorStatusResponse["state"],
+  RockdevDetectorStatusV3Response["state"],
   { color: string; label: string; detail: string }
 > = {
   UNSEEDED: {
@@ -19,6 +19,7 @@ export const DETECTOR_STATE_PRESENTATION: Record<
     label: "Awaiting source approval",
     detail: "An administrator must approve the exact registered source digest.",
   },
+  READY_FOR_SCAN: {color:"default",label:"Ready to scan",detail:"An approved Area source is ready for a detector run."},
   SCANNING: {
     color: "processing",
     label: "Scanning",
@@ -27,7 +28,7 @@ export const DETECTOR_STATE_PRESENTATION: Record<
   FIELD_REVIEW: {
     color: "blue",
     label: "Field review",
-    detail: "Boulder candidates are ready for protected photo and live-GPS review.",
+    detail: "Cliff-toe candidates are ready for protected photo and live-GPS review.",
   },
   TRAINING_READY: {
     color: "cyan",
@@ -42,7 +43,7 @@ export const DETECTOR_STATE_PRESENTATION: Record<
   ACTIVE: {
     color: "green",
     label: "Active",
-    detail: "An eligible compact CNN may create bounded boulder-cluster proposals.",
+    detail: "An eligible compact CNN may create bounded unvisited Sector proposals.",
   },
   FAILED: {
     color: "red",

@@ -5,16 +5,13 @@ import {
   RockdevDetectorEvidenceCompletionResponseSchema,
   RockdevDetectorEvidenceIntentRequestSchema,
   RockdevDetectorEvidenceIntentResponseSchema,
-  RockdevDetectorSourceApprovalResponseSchema,
-  RockdevDetectorSourceApprovalV2RequestSchema,
-  RockdevDetectorSourcesResponseSchema,
-  RockdevDetectorStatusResponseSchema,
+  RockdevDetectorStatusV3ResponseSchema,
   type RockdevDetectorCandidateReviewV3Request,
   type RockdevDetectorMapCandidateKind,
   type RockdevDetectorCandidateStatus,
   type RockdevDetectorEvidenceIntentRequest,
-  type RockdevDetectorSourceApprovalV2Request,
 } from "@topomare/rockdev-contracts";
+import { detectorJson } from "./detector-generation-api.js";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 
 async function responseError(response: Response, fallback: string): Promise<Error> {
@@ -29,10 +26,9 @@ async function responseError(response: Response, fallback: string): Promise<Erro
   return new Error(`${fallback} (${response.status})`);
 }
 
-export async function loadDetectorStatus(signal?: AbortSignal) {
-  const response = await apiRequest("/v1/rockdev/detector-status", signal ? { signal } : {});
-  if (!response.ok) throw await responseError(response, "detector status failed");
-  return RockdevDetectorStatusResponseSchema.parse(await response.json());
+export async function loadDetectorStatus(signal?: AbortSignal, areaPlaceId?: string) {
+  const query = areaPlaceId ? `?${new URLSearchParams({areaPlaceId})}` : "";
+  return RockdevDetectorStatusV3ResponseSchema.parse(await detectorJson(`/v3/rockdev/detector/status${query}`,signal ? {signal} : undefined));
 }
 
 export async function loadDetectorCandidates(input: {
@@ -111,24 +107,4 @@ export async function submitDetectorReview(input: RockdevDetectorCandidateReview
   });
   if (!response.ok) throw await responseError(response, "field review failed");
   return RockdevDetectorCandidateReviewV3ResponseSchema.parse(await response.json());
-}
-
-export async function loadDetectorSources(signal?: AbortSignal) {
-  const response = await apiRequest(
-    "/v1/rockdev/detector-sources",
-    signal ? { signal } : undefined,
-  );
-  if (!response.ok) throw await responseError(response, "detector source review failed");
-  return RockdevDetectorSourcesResponseSchema.parse(await response.json());
-}
-
-export async function approveDetectorSource(input: RockdevDetectorSourceApprovalV2Request) {
-  const request = RockdevDetectorSourceApprovalV2RequestSchema.parse(input);
-  const response = await apiRequest("/v2/rockdev/detector-source-approvals", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(request),
-  });
-  if (!response.ok) throw await responseError(response, "detector source approval failed");
-  return RockdevDetectorSourceApprovalResponseSchema.parse(await response.json());
 }

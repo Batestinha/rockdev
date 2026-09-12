@@ -1,8 +1,11 @@
 import {
+  canonicalJson,
   CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION,
   CLIFF_TOE_APRON_V1_PARAMETERS,
   type RockdevCliffToeApronConfiguration,
   type RockdevDetectorGenerationProfile,
+  type RockdevDetectorGenerationProfileCreateRequest, type RockdevDetectorTrainingSnapshotV2CreateRequest,
+  type RockdevDetectorSourceV3View,
 } from "@topomare/rockdev-contracts";
 import {
   Alert, Button, Card, Checkbox, Collapse, Drawer, Form, Input, InputNumber, List, Modal,
@@ -20,6 +23,7 @@ import {
   loadGenerationProfile,
   runGenerationShadow,
 } from "./detector-generation-api.js";
+import { DetectorAdministrationPanel, type DetectorAreaSelection } from "./DetectorAdministrationPanel.js";
 import { DetectorTuningPanel } from "./DetectorTuningPanel.js";
 
 interface ProfileFormValues {
@@ -44,6 +48,13 @@ function NumberField({ name, label, min, max, step = 1 }: {
 }
 
 export function DetectorGenerationPanel() {
+  const [area, setArea] = useState<DetectorAreaSelection>();
+  const [selectedSource, setSelectedSource] = useState<RockdevDetectorSourceV3View>();
+  const [monitorVersion, setMonitorVersion] = useState(0);
+  const profileRequest = useRef<RockdevDetectorGenerationProfileCreateRequest | undefined>(undefined);
+  const snapshotRequests = useRef(new Map<string, RockdevDetectorTrainingSnapshotV2CreateRequest>());
+  const profileLoad = useRef(0);
+  const [actionSubmitted, setActionSubmitted] = useState(false);
   const [visible, setVisible] = useState(false);
   const [profiles, setProfiles] = useState<RockdevDetectorGenerationProfile[]>([]);
   const [activeProfileId, setActiveProfileId] = useState<string | null>(null);
@@ -54,21 +65,24 @@ export function DetectorGenerationPanel() {
   const [tuningProfile, setTuningProfile] = useState<RockdevDetectorGenerationProfile>();
   const tuningSelection = useRef(0);
   const [action, setAction] = useState<{
-    kind: "SHADOW" | "ACTIVATE"; profile: RockdevDetectorGenerationProfile; expectedActivationRevision: number;
+    kind: "SHADOW" | "ACTIVATE"; profile: RockdevDetectorGenerationProfile; expectedActivationRevision: number; mutationId: string;
   }>();
   const [actionReason, setActionReason] = useState("");
   const [acknowledge, setAcknowledge] = useState(false);
   const [form] = Form.useForm<ProfileFormValues>();
 
   const refresh = async (areaPlaceId?: string) => {
+    const sequence = ++profileLoad.current;
     try {
       const result = await listGenerationProfiles(areaPlaceId);
+      if (sequence !== profileLoad.current) return;
       setProfiles(result.profiles);
       setActiveProfileId(result.activeProfileId);
       setActivationRevision(result.activationRevision);
       setVisible(true);
       setError(undefined);
     } catch (caught) {
+      if (sequence !== profileLoad.current) return;
       if (caught instanceof DetectorGenerationApiError && [401, 403].includes(caught.status)) {
         setVisible(false);
         return;
@@ -78,15 +92,15 @@ export function DetectorGenerationPanel() {
     }
   };
 
-  useEffect(() => { void refresh(); }, []);
+  useEffect(() => { void refresh(area?.placeId); return () => { profileLoad.current++; }; }, [area?.placeId]);
   if (!visible) return null;
 
   const openAction = async (kind: "SHADOW" | "ACTIVATE", profile: RockdevDetectorGenerationProfile) => {
     setBusy(true); setError(undefined);
     try {
       const current = kind === "ACTIVATE" ? await listGenerationProfiles(profile.areaPlaceId) : null;
-      setActionReason(""); setAcknowledge(false);
-      setAction({ kind, profile, expectedActivationRevision: current?.activationRevision ?? 0 });
+      setActionReason(""); setAcknowledge(false); setActionSubmitted(false);
+      setAction({ kind, profile, expectedActivationRevision: current?.activationRevision ?? 0, mutationId: crypto.randomUUID() });
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not load the current activation"); }
     finally { setBusy(false); }
   };
@@ -95,43 +109,45 @@ export function DetectorGenerationPanel() {
     setBusy(true);
     setError(undefined);
     try {
-      const result = await createGenerationProfile({
-        mutationId: crypto.randomUUID(),
-        baseProfileId: values.baseProfileId,
-        areaPlaceId: values.areaPlaceId,
-        areaGeometryRevision: values.areaGeometryRevision,
-        sourceReleaseId: values.sourceReleaseId,
-        name: values.name,
-        changeReason: values.changeReason,
-        configuration: values.configuration,
-      });
+      const body = { baseProfileId: values.baseProfileId ?? null, areaPlaceId: values.areaPlaceId,
+        areaGeometryRevision: values.areaGeometryRevision, sourceReleaseId: values.sourceReleaseId,
+        name: values.name, changeReason: values.changeReason, configuration: values.configuration };
+      const previous = profileRequest.current;
+      if (!previous || canonicalJson({ ...previous, mutationId: null }) !== canonicalJson({ ...body, mutationId: null })) {
+        profileRequest.current = { ...body, mutationId: crypto.randomUUID() };
+      }
+      const result = await createGenerationProfile(profileRequest.current!);
+      profileRequest.current = undefined;
       setStatus(`${result.replayed ? "Reused" : "Created"} immutable profile ${result.profile.name}.`);
-      await refresh(values.areaPlaceId);
+      await refresh(area?.placeId);
+      setMonitorVersion(value => value + 1);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not create generation profile");
     } finally { setBusy(false); }
   };
 
   const submitAction = async () => {
-    if (!action || !actionReason.trim()) return;
+    if (!action || !actionReason.trim() || busy) return;
+    setActionSubmitted(true);
     setBusy(true);
     setError(undefined);
     try {
       if (action.kind === "SHADOW") {
         const job = await runGenerationShadow(action.profile.profileId, {
-          mutationId: crypto.randomUUID(), reason: actionReason.trim(),
+          mutationId: action.mutationId, reason: actionReason.trim(),
         });
         setStatus(`Shadow job ${job.jobId} is ${job.state.toLowerCase()}.`);
       } else {
         const activation = await activateGenerationProfile(action.profile.profileId, {
-          mutationId: crypto.randomUUID(),
+          mutationId: action.mutationId,
           expectedActivationRevision: action.expectedActivationRevision,
           reason: actionReason.trim(),
           acknowledgeNoShadowComparison: acknowledge,
         });
         setStatus(`Activated ${action.profile.name} at revision ${activation.activationRevision}.`);
-        await refresh(action.profile.areaPlaceId);
+        await refresh(area?.placeId);
       }
+      setMonitorVersion(value => value + 1);
       setAction(undefined);
       setActionReason("");
       setAcknowledge(false);
@@ -166,7 +182,15 @@ export function DetectorGenerationPanel() {
     <NumberField name={["configuration", "landing", "reliefSaturationMetres"]} label="Relief saturation (m)" min={0.01} max={40} step={0.05} />
   </Space>;
 
-  return <Card size="small" title={<Space><Settings2 size={17} />Detector generation profiles</Space>}
+  const chooseSource = (source: RockdevDetectorSourceV3View) => {
+    setSelectedSource(source);
+    form.setFieldsValue({ areaPlaceId: source.areaPlaceId, areaGeometryRevision: source.areaGeometryRevision,
+      sourceReleaseId: source.sourceReleaseId, baseProfileId: null });
+  };
+  return <Space direction="vertical" className="site-detail-stack">
+    <DetectorAdministrationPanel area={area} onArea={setArea} onSource={chooseSource} reloadVersion={monitorVersion}
+      onChanged={() => setMonitorVersion(value => value + 1)} />
+    <Card size="small" title={<Space><Settings2 size={17} />Detector generation profiles</Space>}
     className="detector-generation-panel">
     <Space direction="vertical" className="site-detail-stack">
       <Typography.Text type="secondary">
@@ -177,27 +201,26 @@ export function DetectorGenerationPanel() {
       {status ? <Alert type="success" showIcon message={status} closable onClose={() => setStatus(undefined)} /> : null}
       <Collapse size="small" items={[{
         key: "editor", label: "Create an immutable profile", children:
-        <Form<ProfileFormValues> form={form} layout="vertical"
+        <Form<ProfileFormValues> form={form} layout="vertical" disabled={busy}
           initialValues={{ baseProfileId: null, configuration: CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION }}
           onFinish={(values) => void submitProfile(values)}>
           <Space wrap align="start">
             <Form.Item name="baseProfileId" label="Base profile">
               <Select allowClear className="detector-wide-input"
-                options={profiles.map((profile) => ({ value: profile.profileId, label: profile.name }))}
+                options={profiles.filter(profile => profile.areaPlaceId === selectedSource?.areaPlaceId && profile.areaGeometryRevision === selectedSource.areaGeometryRevision && profile.sourceReleaseId === selectedSource.sourceReleaseId).map((profile) => ({ value: profile.profileId, label: profile.name }))}
                 onChange={(profileId: string | undefined) => {
                   const profile = profiles.find((candidate) => candidate.profileId === profileId);
                   if (profile) form.setFieldsValue({
                     baseProfileId: profile.profileId,
-                    areaPlaceId: profile.areaPlaceId,
-                    areaGeometryRevision: profile.areaGeometryRevision,
-                    sourceReleaseId: profile.sourceReleaseId,
                     configuration: profile.configuration,
                   });
+                  else form.setFieldValue("baseProfileId", null);
                 }} />
             </Form.Item>
-            <Form.Item name="areaPlaceId" label="Detector Area UUID" rules={requiredRule}><Input /></Form.Item>
-            <NumberField name={["areaGeometryRevision"]} label="Area geometry revision" min={1} max={Number.MAX_SAFE_INTEGER} />
-            <Form.Item name="sourceReleaseId" label="Approved source release UUID" rules={requiredRule}><Input /></Form.Item>
+            <Form.Item name="areaPlaceId" hidden rules={requiredRule}><Input /></Form.Item>
+            <Form.Item name="areaGeometryRevision" hidden rules={requiredRule}><InputNumber /></Form.Item>
+            <Form.Item name="sourceReleaseId" hidden rules={requiredRule}><Input /></Form.Item>
+            <Typography.Paragraph>{selectedSource ? `${selectedSource.areaName} · ${selectedSource.dataset} · geometry revision ${selectedSource.areaGeometryRevision}` : "Choose a current source above with Use for profile."}</Typography.Paragraph>
             <Form.Item name="name" label="Profile name" rules={requiredRule}><Input maxLength={120} /></Form.Item>
             <Form.Item name="changeReason" label="Change reason" rules={requiredRule}><Input.TextArea maxLength={2000} /></Form.Item>
           </Space>
@@ -227,7 +250,7 @@ export function DetectorGenerationPanel() {
               <NumberField name={["configuration", "reasonThresholds", "accessible"]} label="Accessible" min={0} max={1} step={0.05} />
             </Space> },
           ]} />
-          <Button type="primary" htmlType="submit" loading={busy}>Create immutable profile</Button>
+          <Button type="primary" htmlType="submit" loading={busy} disabled={!selectedSource}>Create immutable profile</Button>
         </Form>,
       }]} />
       <List size="small" dataSource={profiles} locale={{ emptyText: "No generation profiles registered" }}
@@ -236,45 +259,59 @@ export function DetectorGenerationPanel() {
             disabled={busy} onClick={() => void openAction("SHADOW", profile)}>Shadow</Button>,
           <Button key="activate" size="small" disabled={busy} onClick={() => void openAction("ACTIVATE", profile)}>Activate</Button>,
           <Button key="tuning" size="small" icon={<SlidersHorizontal size={14} />} onClick={() => { tuningSelection.current++; setTuningProfile(profile); }}>Tuning</Button>,
-          <Button key="snapshot" size="small" onClick={() => {
+          <Button key="snapshot" size="small" disabled={busy} onClick={() => {
             void (async () => {
               setBusy(true);
               setError(undefined);
               try {
-                const result = await freezeDetectorTrainingSnapshotV2({
-                  mutationId: crypto.randomUUID(),
-                  areaPlaceId: profile.areaPlaceId,
-                  areaGeometryRevision: profile.areaGeometryRevision,
-                  sourceReleaseId: profile.sourceReleaseId,
-                  cutoffAt: new Date().toISOString(),
-                });
+                let request = snapshotRequests.current.get(profile.profileId);
+                if (!request) {
+                  request = { mutationId: crypto.randomUUID(), areaPlaceId: profile.areaPlaceId,
+                    areaGeometryRevision: profile.areaGeometryRevision, sourceReleaseId: profile.sourceReleaseId,
+                    cutoffAt: new Date().toISOString() };
+                  snapshotRequests.current.set(profile.profileId, request);
+                }
+                const result = await freezeDetectorTrainingSnapshotV2(request);
+                snapshotRequests.current.delete(profile.profileId);
+                setMonitorVersion(value => value + 1);
                 setStatus(`Frozen training snapshot ${result.snapshot.snapshotId} with ${result.snapshot.candidateLabels.length} candidate labels and ${result.snapshot.manualBoulders.length} manual Boulder records.`);
               } catch (caught) {
                 setError(caught instanceof Error ? caught.message : "Could not freeze training snapshot v2");
               } finally { setBusy(false); }
             })();
-          }}>Freeze training v2</Button>,
-          <Button key="auto" size="small" danger icon={<Play size={14} />} onClick={() => {
-            Modal.confirm({
+          }}>Freeze training snapshot</Button>,
+          <Button key="auto" size="small" disabled={busy} danger icon={<Play size={14} />} onClick={() => {
+            const request = { mutationId: crypto.randomUUID(), areaPlaceId: profile.areaPlaceId,
+              mode: "AUTO_CREATE" as const, profileId: profile.profileId };
+            setBusy(true);
+            const dialog = Modal.confirm({
               title: "Queue automatic generation?",
               content: "This succeeds only for the active profile with an independently eligible compact-CNN model.",
               okText: "Queue AUTO_CREATE",
+              onCancel: () => setBusy(false),
               onOk: async () => {
-                const job = await createGenerationRun({ mutationId: crypto.randomUUID(),
-                  areaPlaceId: profile.areaPlaceId, mode: "AUTO_CREATE", profileId: profile.profileId });
-                setStatus(`Automatic job ${job.jobId} is ${job.state.toLowerCase()}.`);
+                try {
+                  const job = await createGenerationRun(request);
+                  setBusy(false);
+                  setMonitorVersion(value => value + 1);
+                  setStatus(`Automatic job ${job.jobId} is ${job.state.toLowerCase()}.`);
+                } catch (caught) {
+                  dialog.update({ okText: "Retry the same request", content: <Alert type="error" showIcon
+                    message={caught instanceof Error ? caught.message : "Automatic generation could not be queued"} /> });
+                  throw caught;
+                }
               },
             });
           }}>Auto-create</Button>,
         ]}>
           <List.Item.Meta title={<Space>{profile.name}
             {activeProfileId === profile.profileId ? <Tag color="green">Active r{activationRevision}</Tag> : null}
-          </Space>} description={`${profile.configuration.algorithm} · ${profile.configurationSha256.slice(0, 12)}… · Area ${profile.areaPlaceId}`} />
+          </Space>} description={`${profile.configuration.algorithm} · ${profile.configurationSha256.slice(0, 12)}… · ${area?.name ?? "Area " + profile.areaPlaceId}`} />
         </List.Item>} />
     </Space>
     <Drawer title="Detector tuning" rootClassName="detector-tuning-drawer" open={Boolean(tuningProfile)} width={960} destroyOnHidden onClose={() => { tuningSelection.current++; setTuningProfile(undefined); }}>
       {tuningProfile ? <DetectorTuningPanel key={tuningProfile.profileId} profile={tuningProfile}
-        onPolicyChanged={() => void refresh(tuningProfile.areaPlaceId)} onProfile={profileId => {
+        onPolicyChanged={() => { void refresh(area?.placeId); setMonitorVersion(value => value + 1); }} onProfile={profileId => {
           const selection = ++tuningSelection.current;
           void loadGenerationProfile(profileId).then(selected => {
             if (selection === tuningSelection.current) setTuningProfile(selected);
@@ -285,16 +322,18 @@ export function DetectorGenerationPanel() {
       title={action?.kind === "ACTIVATE" ? "Activate immutable profile" : "Queue shadow comparison"}
       okText={action?.kind === "ACTIVATE" ? "Activate" : "Queue shadow run"} confirmLoading={busy}
       okButtonProps={{ disabled: !actionReason.trim() }} onOk={() => void submitAction()}
-      onCancel={() => { setAction(undefined); setActionReason(""); setAcknowledge(false); }}>
+      cancelButtonProps={{ disabled: busy }}
+      onCancel={() => { if (!busy) { setAction(undefined); setActionReason(""); setAcknowledge(false); } }}>
       <Space direction="vertical" className="site-detail-stack">
         {action?.kind === "ACTIVATE" ? <Typography.Paragraph>Activate {action.profile.name} after revision {action.expectedActivationRevision}. This pauses Area tuning.</Typography.Paragraph> : null}
-        <Input.TextArea value={actionReason} maxLength={2000} placeholder="Required reason"
+        <Input.TextArea disabled={busy || actionSubmitted} value={actionReason} maxLength={2000} placeholder="Required reason"
           onChange={(event) => setActionReason(event.target.value)} />
-        {action?.kind === "ACTIVATE" ? <Checkbox checked={acknowledge}
+        {action?.kind === "ACTIVATE" ? <Checkbox disabled={busy || actionSubmitted} checked={acknowledge}
           onChange={(event) => setAcknowledge(event.target.checked)}>
           I acknowledge activation may proceed without a completed shadow comparison.
         </Checkbox> : null}
+        {error ? <Alert type="error" showIcon message={error} /> : null}
       </Space>
     </Modal>
-  </Card>;
+  </Card></Space>;
 }

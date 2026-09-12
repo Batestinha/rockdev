@@ -9,6 +9,8 @@ import { RockdevWorkspace } from "./RockdevWorkspace.js";
 import { RockdevOfflineProvider } from "./RockdevOfflineContext.js";
 import { RockdevOfflineUnlock, type OfflineBootstrap } from "./RockdevOfflineUnlock.js";
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
+import type { RockdevBootstrapV3 } from "@topomare/rockdev-contracts";
+import { Tabs } from "antd";
 import { useState } from "react";
 import { DgtAcquisitionPanel } from "./DgtAcquisitionPanel.js";
 import { DetectorGenerationPanel } from "./DetectorGenerationPanel.js";
@@ -20,6 +22,9 @@ function RockdevHome({
   session: BrowserSession;
   offlineBootstrap?: OfflineBootstrap;
 }) {
+  const [bootstrap, setBootstrap] = useState<RockdevBootstrapV3>();
+  const [tab, setTab] = useState("work");
+  const activeTab = bootstrap?.capabilities.canAdmin ? tab : "work";
   let merginUrl: string | undefined;
   let merginConfigurationError: string | undefined;
   let drawpileClientOrigin: string | undefined;
@@ -69,9 +74,13 @@ function RockdevHome({
         userName={session.user.displayName}
         showSignOut={!offlineBootstrap}
       >
-        <DgtAcquisitionPanel />
-        <DetectorGenerationPanel />
+        <Tabs activeKey={activeTab} onChange={setTab} items={[
+          { key: "work", label: "Work" },
+          ...(bootstrap?.capabilities.canAdmin ? [{ key: "admin", label: "Admin" }] : []),
+        ]} />
+        <div hidden={activeTab !== "work"}>
         <RockdevWorkspace
+        onBootstrap={setBootstrap}
         {...(merginUrl ? { merginUrl } : {})}
         {...(merginConfigurationError ? { merginError: merginConfigurationError } : {})}
         {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
@@ -79,6 +88,11 @@ function RockdevHome({
         {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}
         {...(catalogReviewConfigurationError ? { catalogReviewConfigurationError } : {})}
         />
+        </div>
+        {activeTab === "admin" ? <>
+          <DgtAcquisitionPanel />
+          <DetectorGenerationPanel />
+        </> : null}
       </AppShell>
     </RockdevOfflineProvider>
   );

@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { RockdevOperationalDetectorService } from "../../services/api/src/rockdev/operational-detector-service.ts";
 import { RockdevDetectorGenerationService } from "../../services/api/src/rockdev/detector-generation-service.ts";
+import { RockdevDetectorAdministrationService } from "../../services/api/src/rockdev/detector-administration-service.ts";
 import { CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION, canonicalJson } from "../../packages/contracts/src/index.ts";
 import { prepareActiveMerginLedgerFixture, finalizeMerginLedgerFixture } from "../../services/api/test/mergin-provisioning-ledger-fixture.ts";
 import { applyPlaceCommand, placeCommandMarkerBytes, validatePlaceCommandPublication } from "../../services/api/src/rockdev/mergin-place-command-transport.ts";
@@ -538,6 +539,7 @@ export async function verifyCurrentDetectorReview(owner, fixture, checks, connec
 export async function verifyCurrentDetectorModels(owner, fixture, checks, connect) {
   const api = await connect(); await api.query("SET ROLE rockdev_api");
   const generation = new RockdevDetectorGenerationService(poolFor(api));
+  const administration = new RockdevDetectorAdministrationService(poolFor(api));
   const detector = new RockdevOperationalDetectorService(poolFor(api),fixture.actor,undefined,()=>new Date(),false,true);
   const region=randomUUID(),area=randomUUID(),release=randomUUID(),sourceSha=hash(release);
   const areaGeometry={type:"Polygon",coordinates:[[[-7.1,38.9],[-6.9,38.9],[-6.9,39.1],[-7.1,39.1],[-7.1,38.9]]]};
@@ -639,6 +641,22 @@ export async function verifyCurrentDetectorModels(owner, fixture, checks, connec
     assert.equal(autoJobs.length,1);
     assert.equal(autoJobs[0].job.binding.modelVersion,strong.model.modelVersion);
     assert.equal((await owner.query(`SELECT count(*)::int AS count FROM rockdev.detector_model_activations_v4 WHERE shadow_run_id=$1`,[strongRun.runId])).rows[0].count,1);
+    const sources=await administration.sources({areaPlaceId:area});
+    assert.equal(sources.sources.length,1);assert.equal(sources.sources[0].current,true);
+    assert.equal(sources.sources[0].sourceReleaseId,release);assert.equal(sources.sources[0].artifacts.length,4);
+    assert.deepEqual(sources.sources[0].registeredBy,{kind:"PLATFORM_USER",subject:fixture.actor});
+    assert.equal(JSON.stringify(sources).includes("objectKey"),false);
+    assert.equal((await administration.sources({areaPlaceId:area,beforeSourceId:sources.sources[0].sourceRegistrationId})).sources.length,0);
+    await assert.rejects(administration.sources({areaPlaceId:fixture.area,beforeSourceId:sources.sources[0].sourceRegistrationId}),{code:"job_not_found"});
+    const modelViews=await administration.models({areaPlaceId:area});
+    const activeView=modelViews.models.find(model=>model.modelVersion===strong.model.modelVersion);
+    assert.equal(activeView.state,"ACTIVE");assert.equal(activeView.shadowGatePassed,true);
+    assert.deepEqual(activeView.activation.actor,{kind:"SERVICE",name:"rockdev.terrain-detector-worker"});
+    const status=await administration.status(area);
+    assert.equal(status.hasCandidates,true);assert.equal(status.activeModelVersion,strong.model.modelVersion);
+    assert.equal(status.activationGate.ready,true);assert.equal(status.trainingSnapshot.examples,300);
+    const snapshotViews=await administration.snapshots({areaPlaceId:area});
+    assert.equal(snapshotViews.snapshots.find(snapshot=>snapshot.snapshotId===strongSnapshot.snapshot.snapshotId).modelVersion,strong.model.modelVersion);
     checks.push("current 300-label publication and replay pass; 99-prediction shadow cannot activate; 100 predictions at 75% precision activate once and queue one current automatic job without legacy activation rows");
     const existing=[-6.92,39.02],busted=[-6.94,39.02];
     for(const [position,lifecycle] of [[existing,"SCOUTED"],[busted,"BUSTED"]]) {
@@ -654,6 +672,10 @@ export async function verifyCurrentDetectorModels(owner, fixture, checks, connec
     const {receiptSha256:_digest,...body}=automatic;automatic.receiptSha256=hash(body);
     const result=await complete(automatic);
     assert.equal(result.automaticBatch.createdSectorIds.length,100);assert.ok(result.automaticBatch.remainingCount>0);
+    const pendingView=(await administration.runs({areaPlaceId:area})).runs.find(run=>run.runId===automatic.runId);
+    assert.equal(pendingView.canContinue,true);assert.equal(pendingView.counts.created,100);
+    assert.equal(pendingView.counts.remaining,result.automaticBatch.remainingCount);
+    assert.deepEqual(pendingView.queuedBy,{kind:"SERVICE",name:"rockdev.terrain-detector-worker"});
     assert.deepEqual((await generation.importRun(automatic)).automaticBatch,{...result.automaticBatch,replayed:true});
     const continuation={mutationId:randomUUID(),reason:"Finish the bounded current run"};
     const second=await connect();await second.query("SET ROLE rockdev_api");
@@ -661,6 +683,12 @@ export async function verifyCurrentDetectorModels(owner, fixture, checks, connec
     const resumed=await Promise.all([generation.continueAutomaticRun(fixture.actor,automatic.runId,continuation),otherGeneration.continueAutomaticRun(fixture.actor,automatic.runId,continuation)]);
     assert.deepEqual(resumed[0].createdSectorIds,resumed[1].createdSectorIds);assert.equal(resumed[0].createdSectorIds.length,1);
     assert.equal(resumed[0].remainingCount,0);assert.notEqual(resumed[0].replayed,resumed[1].replayed);await second.end();
+    const completedView=(await administration.runs({areaPlaceId:area})).runs.find(run=>run.runId===automatic.runId);
+    assert.equal(completedView.canContinue,false);assert.equal(completedView.counts.created,101);
+    assert.equal(completedView.counts.remaining,0);assert.equal(completedView.counts.suppressed,5);
+    const mapCandidates=await detector.candidates({west:-7.1,south:38.9,east:-6.9,north:39.1,limit:1000,offset:0});
+    const filtered=mapCandidates.candidates.find(candidate=>candidate.candidateId===automatic.candidates.at(-1).candidateId);
+    assert.equal(filtered.modelScore!==null,true);assert.equal(filtered.status,"UNREVIEWED");
     await assert.rejects(generation.continueAutomaticRun(fixture.actor,automatic.runId,{...continuation,reason:"Changed input"}),{code:"run_conflict"});
     const decisions=(await owner.query(`SELECT decision,count(*)::int AS count FROM rockdev.detector_candidate_decisions_v4 decision
       JOIN rockdev.detector_candidates_v4 candidate ON candidate.id=decision.candidate_id WHERE candidate.run_id=$1 GROUP BY decision`,[automatic.runId])).rows;
@@ -683,6 +711,9 @@ export async function verifyCurrentDetectorModels(owner, fixture, checks, connec
     await owner.query(`INSERT INTO rockdev.detector_training_staleness_events_v2(id,snapshot_id,reason,target_id,evidence_sha256)
       VALUES($1,$2,'SOURCE_REVISION_CHANGED',$3,$4)`,[randomUUID(),strongSnapshot.snapshot.snapshotId,release,hash(randomUUID())]);
     assert.equal((await detector.publishModel(strong)).replayed,true);
+    assert.equal((await administration.models({areaPlaceId:area})).models.find(model=>model.modelVersion===strong.model.modelVersion).state,"STALE");
+    assert.equal((await administration.status(area)).activeModelVersion,null);
+    checks.push("current administration reads expose bounded source/model/snapshot/run headers and service actors, reject crossed cursors, show exact batch progress and actual map scores, and stop reporting a stale CNN as active");
     assert.equal((await generation.continueAutomaticRun(fixture.actor,automatic.runId,continuation)).replayed,true);
     await assert.rejects(generation.continueAutomaticRun(fixture.actor,automatic.runId,{...continuation,mutationId:randomUUID()}),{code:"eligible_model_required"});
     await assert.rejects(generation.createJob(fixture.actor,{mutationId:randomUUID(),areaPlaceId:area,mode:"AUTO_CREATE"}),{code:"eligible_model_required"});

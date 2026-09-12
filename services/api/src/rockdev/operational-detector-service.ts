@@ -14,8 +14,6 @@ import {
   RockdevDetectorRolloutEvidenceSchema,
   RockdevDetectorSourceApprovalResponseSchema,
   RockdevDetectorSourceApprovalV2RequestSchema,
-  RockdevDetectorSourcesResponseSchema,
-  RockdevDetectorStatusResponseSchema,
   UuidSchema,
   rockdevCompactCnnProbability,
   type RockdevDetectorMapCandidateKind,
@@ -28,8 +26,6 @@ import {
   type RockdevDetectorModelPublication,
   type RockdevDetectorRolloutEvidence,
   type RockdevDetectorSourceApprovalV2Request,
-  type RockdevDetectorSourcesResponse,
-  type RockdevDetectorStatusResponse,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
@@ -1497,208 +1493,6 @@ export class RockdevOperationalDetectorService {
     }
   }
 
-  async status(): Promise<RockdevDetectorStatusResponse> {
-    const sourceResult = await this.pool.query<{
-      id: string;
-      approved_at: Date | null;
-    }>(
-      `SELECT source.id, approval.approved_at
-       FROM rockdev.geospatial_source_releases AS source
-       JOIN rockdev.detector_source_registrations AS registration
-         ON registration.source_release_id = source.id
-       JOIN rockdev.detector_source_artifacts AS artifact
-         ON artifact.source_release_id = source.id
-       LEFT JOIN rockdev.geospatial_source_approvals AS approval
-         ON approval.source_release_id = source.id
-       GROUP BY source.id, source.first_observed_at, approval.approved_at
-       HAVING count(DISTINCT artifact.artifact_kind) = 3
-       ORDER BY source.first_observed_at DESC, source.id
-       LIMIT 1`,
-    );
-    const source = sourceResult.rows[0];
-    if (!source) return emptyDetectorStatus("UNSEEDED");
-
-    const bootstrapResult = await this.pool.query<{ id: string; region_id: string }>(
-      `SELECT id, region_id FROM rockdev.detector_runs
-       WHERE source_release_id = $1 AND detector_kind = 'HEURISTIC_BOOTSTRAP'
-       ORDER BY generated_at DESC, id DESC LIMIT 1`,
-      [source.id],
-    );
-    const bootstrap = bootstrapResult.rows[0];
-    const latestJobResult = await this.pool.query<{
-      state: string;
-      occurred_at: Date;
-      detail: Record<string, unknown>;
-    }>(
-      `SELECT state, occurred_at, detail
-       FROM rockdev.detector_job_status_events
-       ORDER BY occurred_at DESC, id DESC LIMIT 1`,
-    );
-    const latestJob = latestJobResult.rows[0];
-    const regionId = bootstrap?.region_id;
-    const countResult = regionId ? await this.pool.query<{
-      candidates: string;
-      feature_complete: string;
-      resolved: string;
-      positive: string;
-      negative: string;
-    }>(
-      `WITH effective AS (
-         SELECT resolved.candidate_id,
-                COALESCE(correction.corrected_label, resolved.label) AS label
-         FROM rockdev.detector_resolved_labels AS resolved
-         JOIN rockdev.detector_candidates AS candidate ON candidate.id = resolved.candidate_id
-         JOIN rockdev.detector_runs AS run ON run.id = candidate.run_id
-         LEFT JOIN LATERAL (
-           SELECT corrected_label
-           FROM rockdev.detector_label_corrections
-           WHERE candidate_id = resolved.candidate_id
-           ORDER BY corrected_at DESC, id DESC LIMIT 1
-         ) AS correction ON true
-         WHERE run.region_id = $1
-       )
-       SELECT
-         (SELECT count(*) FROM rockdev.detector_candidates AS candidate
-          JOIN rockdev.detector_runs AS run ON run.id = candidate.run_id
-          WHERE run.region_id = $1)::text AS candidates,
-         (SELECT count(*) FROM rockdev.detector_candidate_features AS feature
-          JOIN rockdev.detector_candidates AS candidate ON candidate.id = feature.candidate_id
-          JOIN rockdev.detector_runs AS run ON run.id = candidate.run_id
-          WHERE run.region_id = $1)::text AS feature_complete,
-         count(*)::text AS resolved,
-         count(*) FILTER (WHERE label = 'POSITIVE')::text AS positive,
-         count(*) FILTER (WHERE label = 'NEGATIVE')::text AS negative
-       FROM effective`,
-      [regionId],
-    ) : { rows: [] };
-    const countRow = countResult.rows[0];
-    const counts = {
-      candidates: Number(countRow?.candidates ?? 0),
-      featureComplete: Number(countRow?.feature_complete ?? 0),
-      resolved: Number(countRow?.resolved ?? 0),
-      positive: Number(countRow?.positive ?? 0),
-      negative: Number(countRow?.negative ?? 0),
-    };
-    const snapshotResult = regionId ? await this.pool.query<{
-      id: string;
-      label_count: number;
-      trained: boolean;
-    }>(
-      `SELECT snapshot.id, snapshot.label_count,
-              receipt.id IS NOT NULL AS trained
-       FROM rockdev.detector_training_snapshots AS snapshot
-       LEFT JOIN rockdev.detector_training_receipts AS receipt
-         ON receipt.snapshot_id = snapshot.id
-       WHERE snapshot.region_id = $1
-       ORDER BY snapshot.sequence DESC LIMIT 1`,
-      [regionId],
-    ) : { rows: [] };
-    const snapshot = snapshotResult.rows[0];
-    const nextSnapshotAt = snapshot ? snapshot.label_count + 100 : 300;
-    const untrainedSnapshot = snapshot !== undefined && !snapshot.trained;
-    const trainingReady = untrainedSnapshot || (
-      counts.resolved >= nextSnapshotAt && counts.positive >= 60 && counts.negative >= 60
-    );
-    const shadowResult = regionId ? await this.pool.query<{
-      model_version: string;
-      validation_sample_size: number;
-      validation_precision: number;
-    }>(
-      `SELECT model_version, validation_sample_size, validation_precision
-       FROM rockdev.detector_runs
-       WHERE region_id = $1 AND detector_kind = 'COMPACT_CNN' AND mode = 'SHADOW'
-       ORDER BY generated_at DESC, id DESC LIMIT 1`,
-      [regionId],
-    ) : { rows: [] };
-    const shadow = shadowResult.rows[0];
-    const detectorGenerationStaleness = this.detectorGenerationEnabled
-      ? `AND NOT EXISTS (
-           SELECT 1
-           FROM rockdev.detector_training_receipts_v2 AS receipt
-           JOIN rockdev.detector_training_staleness_events_v2 AS stale
-             ON stale.snapshot_id = receipt.snapshot_id
-           WHERE receipt.model_version = activation.model_version
-         )`
-      : "";
-    const activeResult = regionId ? await this.pool.query<{ model_version: string }>(
-      `SELECT activation.model_version
-       FROM rockdev.detector_activations AS activation
-       WHERE activation.region_id = $1
-         AND NOT EXISTS (
-           SELECT 1 FROM rockdev.detector_model_status_events AS event
-           WHERE event.model_version = activation.model_version AND event.state = 'STALE'
-         )
-         ${detectorGenerationStaleness}
-       ORDER BY activation.activated_at DESC, activation.id DESC LIMIT 1`,
-      [regionId],
-    ) : { rows: [] };
-    const activeModelVersion = activeResult.rows[0]?.model_version;
-    const publishedModelResult = regionId ? await this.pool.query<{ present: boolean }>(
-      this.detectorGenerationEnabled
-        ? `SELECT EXISTS (
-             SELECT 1 FROM rockdev.detector_training_receipts AS receipt
-             JOIN rockdev.detector_training_snapshots AS snapshot
-               ON snapshot.id = receipt.snapshot_id
-             WHERE snapshot.region_id = $1
-             UNION ALL
-             SELECT 1 FROM rockdev.detector_training_receipts_v2 AS receipt
-             JOIN rockdev.detector_training_snapshots_v2 AS snapshot
-               ON snapshot.id = receipt.snapshot_id
-             JOIN rockdev.detector_area_bindings AS binding
-               ON binding.id = snapshot.area_binding_id
-             WHERE binding.source_release_id = $2
-           ) AS present`
-        : `SELECT EXISTS (
-             SELECT 1 FROM rockdev.detector_training_receipts AS receipt
-             JOIN rockdev.detector_training_snapshots AS snapshot
-               ON snapshot.id = receipt.snapshot_id
-             WHERE snapshot.region_id = $1
-           ) AS present`,
-      this.detectorGenerationEnabled ? [regionId, source.id] : [regionId],
-    ) : { rows: [] };
-    const activationPredicted = shadow?.validation_sample_size ?? 0;
-    const activationPrecision = shadow?.validation_precision ?? 0;
-    const activationReady = activationPredicted >= 100 && activationPrecision >= 0.75;
-    const running = latestJob && [
-      "QUEUED", "STARTED", "SOURCE_VERIFIED", "CANDIDATES_GENERATED",
-      "RUN_IMPORTED", "FEATURES_IMPORTED",
-    ].includes(latestJob.state);
-    let state: RockdevDetectorStatusResponse["state"];
-    if (!source.approved_at) state = "AWAITING_SOURCE_APPROVAL";
-    else if (latestJob?.state === "FAILED") state = "FAILED";
-    else if (activeModelVersion) state = "ACTIVE";
-    else if (shadow || publishedModelResult.rows[0]?.present) state = "MODEL_VALIDATING";
-    else if (trainingReady) state = "TRAINING_READY";
-    else if (!bootstrap || running) state = "SCANNING";
-    else state = "FIELD_REVIEW";
-    const failureCode = typeof latestJob?.detail.code === "string"
-      ? latestJob.detail.code.slice(0, 128) : "detector_job_failed";
-    return RockdevDetectorStatusResponseSchema.parse({
-      state,
-      sourceReleaseId: source.id,
-      ...(bootstrap ? { bootstrapRunId: bootstrap.id } : {}),
-      ...(activeModelVersion ? { activeModelVersion } : {}),
-      counts,
-      trainingGate: {
-        requiredResolved: 300,
-        requiredPositive: 60,
-        requiredNegative: 60,
-        nextSnapshotAt,
-        ready: trainingReady,
-      },
-      activationGate: {
-        requiredPredictedPositives: 100,
-        requiredPrecision: 0.75,
-        predictedPositives: activationPredicted,
-        precision: activationPrecision,
-        ready: activationReady,
-      },
-      ...(state === "FAILED" && latestJob ? {
-        failure: { code: failureCode, occurredAt: latestJob.occurred_at.toISOString() },
-      } : {}),
-    });
-  }
-
   async candidates(query: DetectorCandidateQuery): Promise<RockdevDetectorCandidatesResponse> {
     if (!this.detectorGenerationEnabled) return { candidates: [] };
     const experimentalCandidateColumns = this.lnegExperimentEnabled
@@ -1742,14 +1536,14 @@ export class RockdevOperationalDetectorService {
                 1::bigint AS freshness,
                 candidate.location, candidate.footprint,
                 candidate.candidate_kind::text AS candidate_kind,
-                candidate.weighted_score AS heuristic_score,
-                NULL::double precision AS model_score,
-                candidate.weighted_score AS ensemble_score,
+                coalesce(model.heuristic_score,candidate.weighted_score) AS heuristic_score,
+                model.model_score,
+                coalesce(model.ensemble_score,candidate.weighted_score) AS ensemble_score,
                 candidate.reason_codes,
                 CASE
                   WHEN resolved.label = 'POSITIVE' THEN 'CONFIRMED'
                   WHEN resolved.label = 'NEGATIVE' THEN 'NEGATIVE'
-                  WHEN job.mode = 'AUTO_CREATE' THEN 'MODEL_PREDICTED'
+                  WHEN job.mode = 'AUTO_CREATE' AND model.passes_gate THEN 'MODEL_PREDICTED'
                   ELSE 'UNREVIEWED'
                 END AS status,
                 candidate.profile_id, candidate.profile_digest,
@@ -1764,10 +1558,13 @@ export class RockdevOperationalDetectorService {
          JOIN rockdev.detector_runs_v4 AS run ON run.id = candidate.run_id
          JOIN rockdev.detector_jobs_v4 AS job ON job.id = run.job_id
          LEFT JOIN rockdev.detector_resolved_labels_v4 AS resolved
-           ON resolved.candidate_id = candidate.id
+           ON resolved.candidate_id = candidate.id AND resolved.review_policy_version=2
          LEFT JOIN rockdev.detector_candidate_features_v4 AS feature
            ON feature.candidate_id = candidate.id
+         LEFT JOIN rockdev.detector_candidate_model_scores_v4 AS model ON model.candidate_id=candidate.id
          ${experimentalCandidateJoin}
+         WHERE NOT EXISTS(SELECT 1 FROM rockdev.detector_resolved_labels_v4 historic
+           WHERE historic.candidate_id=candidate.id AND historic.review_policy_version<>2)
        )`;
     const result = await this.pool.query<{
       id: string;
@@ -2320,57 +2117,6 @@ export class RockdevOperationalDetectorService {
     });
   }
 
-  async listSources(): Promise<RockdevDetectorSourcesResponse> {
-    const result = await this.pool.query<{
-      id: string;
-      region_id: string;
-      provider: string;
-      dataset: string;
-      manifest_sha256: string;
-      map_catalog_version: string;
-      first_observed_at: Date;
-      approved_at: Date | null;
-      artifacts: unknown;
-    }>(
-      `
-        SELECT source.id, source.region_id, source.provider, source.dataset,
-               source.manifest_sha256, source.first_observed_at,
-               registration.map_catalog_version,
-               approval.approved_at,
-               COALESCE(jsonb_agg(jsonb_build_object(
-                 'kind', artifact.artifact_kind,
-                 'fileName', artifact.file_name,
-                 'sha256', artifact.sha256,
-                 'byteSize', artifact.byte_size
-               ) ORDER BY artifact.artifact_kind)
-               FILTER (WHERE artifact.id IS NOT NULL), '[]'::jsonb) AS artifacts
-        FROM rockdev.geospatial_source_releases AS source
-        JOIN rockdev.detector_source_registrations AS registration
-          ON registration.source_release_id = source.id
-        LEFT JOIN rockdev.geospatial_source_approvals AS approval
-          ON approval.source_release_id = source.id
-        LEFT JOIN rockdev.detector_source_artifacts AS artifact
-          ON artifact.source_release_id = source.id
-        GROUP BY source.id, registration.map_catalog_version, approval.approved_at
-        ORDER BY source.first_observed_at DESC, source.id
-        LIMIT 100
-      `,
-    );
-    return RockdevDetectorSourcesResponseSchema.parse({
-      sources: result.rows.map((row) => ({
-        sourceReleaseId: row.id,
-        regionId: row.region_id,
-        provider: row.provider,
-        dataset: row.dataset,
-        manifestSha256: row.manifest_sha256,
-        mapCatalogVersion: row.map_catalog_version,
-        firstObservedAt: row.first_observed_at.toISOString(),
-        ...(row.approved_at ? { approvedAt: row.approved_at.toISOString() } : {}),
-        artifacts: row.artifacts,
-      })),
-    });
-  }
-
   private async audit(
     client: PoolClient,
     action: string,
@@ -2421,29 +2167,6 @@ export function detectorFieldTimeViolation(
     return "photo_time_mismatch";
   }
   return undefined;
-}
-
-function emptyDetectorStatus(
-  state: RockdevDetectorStatusResponse["state"],
-): RockdevDetectorStatusResponse {
-  return RockdevDetectorStatusResponseSchema.parse({
-    state,
-    counts: { candidates: 0, featureComplete: 0, resolved: 0, positive: 0, negative: 0 },
-    trainingGate: {
-      requiredResolved: 300,
-      requiredPositive: 60,
-      requiredNegative: 60,
-      nextSnapshotAt: 300,
-      ready: false,
-    },
-    activationGate: {
-      requiredPredictedPositives: 100,
-      requiredPrecision: 0.75,
-      predictedPositives: 0,
-      precision: 0,
-      ready: false,
-    },
-  });
 }
 
 function deterministicUuid(seed: string, purpose: string): string {

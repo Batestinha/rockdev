@@ -25,46 +25,35 @@ export class DetectorGenerationApiError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-async function responseError(response: Response): Promise<DetectorGenerationApiError> {
-  const body = await response.json().catch(() => ({})) as { message?: unknown; error?: unknown };
-  const message = typeof body.message === "string" ? body.message
-    : typeof body.error === "string" ? body.error : `detector generation request failed (${response.status})`;
-  return new DetectorGenerationApiError(response.status, message);
-}
-
-async function requestJson(path: string, init?: RequestInit): Promise<unknown> {
-  const response = await apiRequest(path, { cache: "no-store", ...init });
-  if (!response.ok) throw await responseError(response);
-  return await response.json();
-}
-
-// Tuning summaries never include truth records or native receipt bodies.
-// Bound even error responses and cancel a stalled read when the panel closes.
-async function tuningJson(profileId: string, suffix: string, init?: RequestInit): Promise<unknown> {
-  UuidSchema.parse(profileId);
+export async function detectorJson(path: string, init?: RequestInit, limit = 4_194_304): Promise<unknown> {
   const deadline = AbortSignal.timeout(30_000);
-  const response = await apiRequest(`/v3/rockdev/detector/generation-profiles/${encodeURIComponent(profileId)}/${suffix}`, {
-    ...init, cache: "no-store", signal: init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline,
-  });
-  const limit = 1_048_576, reader = response.body?.getReader();
-  if (!reader) throw new DetectorGenerationApiError(response.status, "Empty tuning response");
-  let size = 0, text = ""; const decoder = new TextDecoder("utf-8", { fatal: true });
+  const response = await apiRequest(path, { ...init, cache:"no-store",redirect:"error",
+    signal:init?.signal ? AbortSignal.any([init.signal,deadline]) : deadline });
+  const reader=response.body?.getReader();
+  if (!reader) throw new DetectorGenerationApiError(response.status,"Empty detector response");
+  let size=0,text="";const decoder=new TextDecoder("utf-8",{fatal:true});
   try {
     for (;;) {
-      const part = await reader.read(); if (part.done) break;
-      size += part.value.byteLength;
-      if (size > limit) throw new Error("Tuning response exceeds its size limit");
-      text += decoder.decode(part.value, { stream: true });
+      const part=await reader.read();if(part.done) break;
+      size+=part.value.byteLength;if(size>limit) throw new Error("Detector response exceeds its size limit");
+      text+=decoder.decode(part.value,{stream:true});
     }
-    text += decoder.decode();
-  } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
+    text+=decoder.decode();
+  } finally { await reader.cancel().catch(()=>undefined);reader.releaseLock(); }
   let body: unknown;
-  try { body = JSON.parse(text); } catch { throw new DetectorGenerationApiError(response.status, "Invalid tuning response"); }
+  try { body=JSON.parse(text); } catch { throw new DetectorGenerationApiError(response.status,"Invalid detector response"); }
   if (!response.ok) {
-    const error = body as { error?: unknown };
-    throw new DetectorGenerationApiError(response.status, typeof error?.error === "string" ? error.error : "Tuning request failed");
+    const error=body as {message?:unknown;error?:unknown};
+    throw new DetectorGenerationApiError(response.status,typeof error?.message==="string" ? error.message.slice(0,2000)
+      : typeof error?.error==="string" ? error.error.slice(0,2000) : "Detector request failed");
   }
   return body;
+}
+const requestJson = detectorJson;
+
+async function tuningJson(profileId: string, suffix: string, init?: RequestInit): Promise<unknown> {
+  UuidSchema.parse(profileId);
+  return detectorJson(`/v3/rockdev/detector/generation-profiles/${encodeURIComponent(profileId)}/${suffix}`,init,1_048_576);
 }
 
 export async function loadTuningStatus(profileId: string, signal?: AbortSignal) {

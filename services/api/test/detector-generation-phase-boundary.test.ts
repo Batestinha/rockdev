@@ -69,6 +69,7 @@ describe("detector-generation migration-phase boundary", () => {
       }
 
       for (const url of [
+        ...["status","sources","runs","models","training-snapshots"].map(name => `/v3/rockdev/detector/${name}`),
         "/v3/rockdev/detector/generation-profiles",
         `/v3/rockdev/detector/generation-profiles/${profileId}`,
       ]) {
@@ -153,6 +154,11 @@ describe("detector-generation migration-phase boundary", () => {
     const enabled = createServer({ ...options,featureFlags:{ ...options.featureFlags,detectorTuning:true } });
     try {
       for (const [method, retired] of [
+        ["GET", "/v1/rockdev/detector-status"],
+        ["GET", "/v1/rockdev/detector-sources"],
+        ["GET", `/v1/rockdev/detection-provenance?siteIds=${profileId}`],
+        ["GET", `/v1/rockdev/detector-candidates/${profileId}/provenance`],
+        ["POST", "/v1/rockdev/detector-source-approvals"],
         ["GET", "/v1/rockdev/detector-review-queue"],
         ["GET", "/v1/rockdev/detector-candidates"],
         ["POST", "/v1/rockdev/detector-reviews"],
@@ -174,6 +180,14 @@ describe("detector-generation migration-phase boundary", () => {
       ] as const) {
         expect((await enabled.inject({ method, url: retired, headers,
           ...(method === "POST" ? { payload: {} } : {}) })).statusCode).toBe(404);
+      }
+      for (const name of ["status","sources","runs","models","training-snapshots"]) {
+        const url = `/v3/rockdev/detector/${name}`;
+        expect((await enabled.inject({method:"GET",url})).statusCode).toBe(401);
+        const response=await enabled.inject({method:"GET",url:`${url}?areaPlaceId=${profileId}&holdout=true`,headers});
+        expect(response.statusCode).toBe(400);expect(response.headers["cache-control"]).toBe("no-store");
+        const authorizationCall=vi.mocked(options.access.runAuthorized).mock.calls.at(-1)!;
+        expect(authorizationCall[0].permissionKey).toBe(name === "status" ? "rockdev.view" : "rockdev.admin");
       }
       const continuation = `/v3/rockdev/detector/runs/${profileId}/continuations`;
       expect((await enabled.inject({ method:"POST", url:continuation, payload:{} })).statusCode).toBe(401);

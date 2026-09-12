@@ -1,14 +1,11 @@
 import type {
   RockdevDetectorCandidateMapItem,
-  RockdevDetectorSourceView,
-  RockdevDetectorStatusResponse,
+  RockdevDetectorStatusV3Response,
 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Input, Progress, Select, Space, Tag, Typography } from "antd";
 import { Camera, Crosshair, LocateFixed, Navigation } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
-  approveDetectorSource,
-  loadDetectorSources,
   loadDetectorStatus,
   submitDetectorReview,
   uploadDetectorEvidence,
@@ -37,7 +34,7 @@ function progressPercent(value: number, target: number): number {
   return Math.min(100, Math.round(value / target * 100));
 }
 
-function StatusSummary({ status }: { status: RockdevDetectorStatusResponse }) {
+function StatusSummary({ status }: { status: RockdevDetectorStatusV3Response }) {
   const presentation = DETECTOR_STATE_PRESENTATION[status.state];
   return (
     <Space direction="vertical" size={4} className="site-detail-stack">
@@ -49,20 +46,16 @@ function StatusSummary({ status }: { status: RockdevDetectorStatusResponse }) {
       {status.state === "FAILED" && status.failure ? (
         <Alert type="error" showIcon message={status.failure.code} />
       ) : null}
-      <div className="detector-gate-row">
-        <Typography.Text>
-          Labels · {status.counts.resolved}/300 · {status.counts.positive}/60 positive · {status.counts.negative}/60 negative
-        </Typography.Text>
-        <Progress
-          size="small"
-          showInfo={false}
-          percent={Math.min(
-            progressPercent(status.counts.resolved, 300),
-            progressPercent(status.counts.positive, 60),
-            progressPercent(status.counts.negative, 60),
-          )}
-        />
-      </div>
+      {status.area ? <Typography.Text strong>{status.area.name}</Typography.Text> : null}
+      <Typography.Text>{status.counts.resolved} field decisions · {status.counts.positive} positive · {status.counts.negative} negative</Typography.Text>
+      {status.trainingSnapshot ? <div className="detector-gate-row">
+        <Typography.Text>Frozen training evidence · {status.trainingSnapshot.examples}/300 examples · {status.trainingSnapshot.positive}/60 positive · {status.trainingSnapshot.negative}/60 negative · {status.trainingSnapshot.manualBoulders} manual Boulders</Typography.Text>
+        <Progress size="small" showInfo={false} percent={Math.min(progressPercent(status.trainingSnapshot.examples,300),
+          progressPercent(status.trainingSnapshot.positive,60),progressPercent(status.trainingSnapshot.negative,60))} />
+        <Tag color={status.trainingSnapshot.stale ? "red" : status.trainingSnapshot.ready ? "cyan" : "default"}>
+          {status.trainingSnapshot.stale ? "Stale snapshot" : status.trainingSnapshot.trained ? "Model published" : status.trainingSnapshot.ready ? "Ready for training" : "More evidence needed"}
+        </Tag>
+      </div> : <Typography.Text type="secondary">No current training snapshot has been frozen for this source.</Typography.Text>}
       <div className="detector-gate-row">
         <Typography.Text>
           Activation · {status.activationGate.predictedPositives}/100 predictions · {(status.activationGate.precision * 100).toFixed(1)}/75% precision
@@ -80,97 +73,6 @@ function StatusSummary({ status }: { status: RockdevDetectorStatusResponse }) {
   );
 }
 
-function DetectorSourceAdmin({ onChanged }: { onChanged?: () => void | Promise<void> }) {
-  const [sources, setSources] = useState<RockdevDetectorSourceView[]>();
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<string>();
-  const [error, setError] = useState<string>();
-
-  const load = async () => {
-    setBusy(true);
-    setError(undefined);
-    try {
-      setSources((await loadDetectorSources()).sources);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Administrator source view failed");
-    } finally { setBusy(false); }
-  };
-
-  const approve = async (source: RockdevDetectorSourceView) => {
-    if (!reason.trim()) {
-      setError("Source approval requires a review reason.");
-      return;
-    }
-    setBusy(true);
-    setError(undefined);
-    setMessage(undefined);
-    try {
-      const result = await approveDetectorSource({
-        schemaVersion: 2,
-        sourceReleaseId: source.sourceReleaseId,
-        manifestSha256: source.manifestSha256,
-        reason: reason.trim(),
-      });
-      setSources((current) => current?.map((item) => item.sourceReleaseId === source.sourceReleaseId
-        ? { ...item, approvedAt: result.approvedAt } : item));
-      setMessage(`Approved exact source ${source.sourceReleaseId}.`);
-      setReason("");
-      await onChanged?.();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Source approval failed");
-    } finally { setBusy(false); }
-  };
-
-  return (
-    <details className="detector-admin-controls">
-      <summary>Administrator source review</summary>
-      <Space direction="vertical" size="small" className="site-detail-stack">
-        <Typography.Text type="secondary">
-          This view requires rockdev.admin and approves only the registered immutable digest.
-        </Typography.Text>
-        <Button loading={busy} onClick={() => void load()}>Load registered sources</Button>
-        {sources?.map((source) => (
-          <div className="detector-source-review" key={source.sourceReleaseId}>
-            <Space wrap size="small">
-              <Tag color={source.approvedAt ? "green" : "gold"}>
-                {source.approvedAt ? "Approved" : "Awaiting approval"}
-              </Tag>
-              <Typography.Text strong>{source.dataset}</Typography.Text>
-            </Space>
-            <Typography.Text type="secondary">
-              {source.provider} · {source.regionId} · catalog {source.mapCatalogVersion}
-            </Typography.Text>
-            <Typography.Text code copyable>{source.manifestSha256}</Typography.Text>
-            {source.artifacts.map((artifact) => (
-              <Typography.Text type="secondary" key={artifact.kind}>
-                {artifact.kind.toLowerCase().replaceAll("_", " ")} · {artifact.fileName} · {artifact.byteSize.toLocaleString()} bytes · {artifact.sha256}
-              </Typography.Text>
-            ))}
-            {!source.approvedAt ? (
-              <>
-                <Input.TextArea
-                  aria-label="Detector source approval reason"
-                  value={reason}
-                  maxLength={2_000}
-                  rows={2}
-                  placeholder="Independent digest and provenance review reason"
-                  onChange={(event) => setReason(event.target.value)}
-                />
-                <Button type="primary" loading={busy} onClick={() => void approve(source)}>
-                  Approve this exact manifest digest
-                </Button>
-              </>
-            ) : null}
-          </div>
-        ))}
-        {message ? <Alert type="success" showIcon message={message} /> : null}
-        {error ? <Alert type="warning" showIcon message={error} /> : null}
-      </Space>
-    </details>
-  );
-}
-
 export function DetectorReviewPanel({
   online,
   status: suppliedStatus,
@@ -181,14 +83,14 @@ export function DetectorReviewPanel({
   embedded = false,
 }: {
   online: boolean;
-  status?: RockdevDetectorStatusResponse;
+  status?: RockdevDetectorStatusV3Response;
   candidate?: RockdevDetectorCandidateMapItem;
   onInspect?: (coordinate: [number, number]) => void;
   onNavigate?: (coordinate: [number, number]) => void;
   onReviewed?: () => void | Promise<void>;
   embedded?: boolean;
 }) {
-  const [loadedStatus, setLoadedStatus] = useState<RockdevDetectorStatusResponse>();
+  const [loadedStatus, setLoadedStatus] = useState<RockdevDetectorStatusV3Response>();
   const [photo, setPhoto] = useState<File>();
   const [evidenceId, setEvidenceId] = useState<string>();
   const [gps, setGps] = useState<DetectorGpsFix>();
@@ -312,7 +214,6 @@ export function DetectorReviewPanel({
   if (!candidate) return (
     <div className={embedded ? "detector-review-embedded" : undefined}>
       <StatusSummary status={status} />
-      <DetectorSourceAdmin {...(onReviewed ? { onChanged: onReviewed } : {})} />
       {error ? <Alert className="rockdev-alert" type="warning" showIcon message={error} /> : null}
     </div>
   );

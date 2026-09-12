@@ -97,6 +97,12 @@ attribution and the authenticated job requester's separate field-publication
 identity. Existing Mergin authorization and recovery checks apply. Stale model
 evidence blocks further automatic work without altering completed batches.
 
+Work is the default browser view. Fresh workspace capabilities expose Admin for
+source registration, profile actions, tuning and bounded source/run/model/snapshot
+history. These browser reads use `/v3/rockdev/detector/**`; map availability comes
+from current candidates and never requires an epoch-1 bootstrap run. Retired status,
+source-list, source-approval and Site-provenance browser URLs have no aliases.
+
 ## Execution model
 
 Production uses only digest-pinned images from `ops/production/compose.yaml`. Migrations, role

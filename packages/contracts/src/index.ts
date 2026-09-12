@@ -22,3 +22,4 @@ export * from "./rockdev-place-workflows.js";
 export * from "./rockdev-detector-review-v3.js";
 export * from "./trail-routing.js";
 export * from "./rockdev-place-command-authority.js";
+export * from "./rockdev-detector-administration.js";
