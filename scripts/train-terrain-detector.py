@@ -135,22 +135,30 @@ def read_token(path: Path) -> str:
     return token
 
 
-def api_json(origin: str, path: str, token: str) -> dict[str, Any]:
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, new_url):
+        raise ValueError("authenticated detector requests cannot redirect")
+
+
+def api_json(origin: str, path: str, token: str,
+             publication: dict[str, Any] | None = None) -> dict[str, Any]:
+    maximum_bytes = MAXIMUM_PAGE_BYTES if publication is None else 16_384
     request = urllib.request.Request(
         origin + path,
-        headers={"Authorization": f"Bearer {token}", "Accept": "application/json"},
-        method="GET",
+        data=None if publication is None else canonical_json(publication).encode("utf-8"),
+        headers={"Authorization": f"Bearer {token}", "Accept": "application/json", "Content-Type": "application/json"},
+        method="GET" if publication is None else "POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with urllib.request.build_opener(NoRedirect()).open(request, timeout=60) as response:
             declared = int(response.headers.get("Content-Length", "0"))
-            if declared > MAXIMUM_PAGE_BYTES:
+            if declared > maximum_bytes:
                 raise ValueError("training snapshot page exceeds its byte bound")
-            body = response.read(MAXIMUM_PAGE_BYTES + 1)
+            body = response.read(maximum_bytes + 1)
     except urllib.error.HTTPError as error:
         detail = error.read(4096).decode("utf-8", errors="replace")
         raise RuntimeError(f"training snapshot API returned {error.code}: {detail}") from error
-    if len(body) > MAXIMUM_PAGE_BYTES:
+    if len(body) > maximum_bytes:
         raise ValueError("training snapshot page exceeds its byte bound")
     document = json.loads(body.decode("utf-8"))
     if not isinstance(document, dict):
@@ -159,7 +167,7 @@ def api_json(origin: str, path: str, token: str) -> dict[str, Any]:
 
 
 def load_snapshot(
-    origin: str, snapshot_id: str, token: str, snapshot_version: int = 2
+    origin: str, snapshot_id: str, token: str
 ) -> dict[str, Any]:
     cursor = 0
     items: list[dict[str, Any]] = []
@@ -167,7 +175,7 @@ def load_snapshot(
     while True:
         page = api_json(
             origin,
-            f"/internal/v{snapshot_version}/rockdev/detector-training-snapshots/"
+            "/internal/v2/rockdev/detector-training-snapshots/"
             + urllib.parse.quote(snapshot_id, safe="")
             + f"?cursor={cursor}",
             token,
@@ -176,13 +184,9 @@ def load_snapshot(
             "snapshotId", "snapshotSha256", "cutoffAt", "labelCount",
             "positiveCount", "negativeCount",
         )}
-        if snapshot_version == 1:
-            page_metadata["sequence"] = page.get("sequence")
-            page_metadata["sourceReleaseIds"] = page.get("sourceReleaseIds")
-        else:
-            page_metadata["areaPlaceId"] = page.get("areaPlaceId")
-            page_metadata["areaGeometryRevision"] = page.get("areaGeometryRevision")
-            page_metadata["sourceReleaseIds"] = [page.get("sourceReleaseId")]
+        page_metadata["areaPlaceId"] = page.get("areaPlaceId")
+        page_metadata["areaGeometryRevision"] = page.get("areaGeometryRevision")
+        page_metadata["sourceReleaseIds"] = [page.get("sourceReleaseId")]
         if metadata is None:
             metadata = page_metadata
         elif metadata != page_metadata:
@@ -193,6 +197,10 @@ def load_snapshot(
         for item in page_items:
             if not isinstance(item, dict) or item.get("ordinal") != len(items):
                 raise ValueError("training snapshot ordinals are not contiguous")
+            if item.get("sourceKind") not in ("CANDIDATE_LABEL", "MANUAL_BOULDER") or (
+                item["sourceKind"] == "CANDIDATE_LABEL" and item.get("candidateEpoch") != 4
+            ):
+                raise ValueError("retired examples cannot enter current CNN training")
             channels = item.get("channels")
             if not isinstance(channels, dict) or sha256(
                 canonical_json(channels).encode("utf-8")
@@ -208,6 +216,8 @@ def load_snapshot(
             raise ValueError("training snapshot cursor did not advance deterministically")
         cursor = next_cursor
     assert metadata is not None
+    if metadata["snapshotId"] != snapshot_id:
+        raise ValueError("training response belongs to another snapshot")
     if len(items) != metadata["labelCount"]:
         raise ValueError("training snapshot item count differs from its declaration")
     return {**metadata, "items": items}
@@ -367,38 +377,20 @@ def atomic_write(path: Path, document: dict[str, Any]) -> None:
         os.close(directory)
 
 
-def deterministic_uuid(seed: str, purpose: str) -> str:
-    value = bytearray(hashlib.sha256((purpose + "\0" + seed).encode("utf-8")).digest()[:16])
-    value[6] = (value[6] & 0x0F) | 0x50
-    value[8] = (value[8] & 0x3F) | 0x80
-    return str(uuid.UUID(bytes=bytes(value)))
-
-
-def seed_binding(path: Path, target_file: str, document: dict[str, Any]) -> dict[str, Any]:
-    encoded = (canonical_json(document) + "\n").encode("utf-8")
-    return {
-        "sourceFile": path.name,
-        "targetFile": target_file,
-        "sha256": sha256(encoded),
-        "byteSize": len(encoded),
-    }
-
-
 def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser()
     parser.add_argument("--api-origin", required=True)
     parser.add_argument("--token-file", required=True, type=absolute_path)
-    parser.add_argument("--snapshot-id", required=True)
-    parser.add_argument("--snapshot-version", type=int, choices=(1, 2), default=2)
-    parser.add_argument("--output", required=True, type=absolute_path)
-    parser.add_argument("--tree-sha256", required=True)
-    parser.add_argument("--trainer-image-digest", required=True)
-    parser.add_argument("--trained-at", required=True, type=canonical_datetime)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--snapshot-id")
+    mode.add_argument("--publication-file", type=absolute_path,
+                      help="Publish retained output without repeating training")
+    parser.add_argument("--output", type=absolute_path)
+    parser.add_argument("--tree-sha256")
+    parser.add_argument("--trainer-image-digest")
+    parser.add_argument("--trained-at", type=canonical_datetime)
     parser.add_argument("--model-version")
-    parser.add_argument("--source-release-id", required=True)
-    parser.add_argument("--source-file", default="arrabida-source-manifest.json")
-    parser.add_argument("--analysis-cog-file", default="arrabida-lidar-analysis-v2.cog.tif")
-    parser.add_argument("--aoi-file", default="arrabida-land.geojson")
+    parser.add_argument("--publish", action="store_true", help="Publish the current snapshot-bound model through the authenticated API")
     arguments = parser.parse_args()
     parsed_origin = urllib.parse.urlparse(arguments.api_origin)
     if (
@@ -414,30 +406,19 @@ def parse_arguments() -> argparse.Namespace:
     ):
         parser.error("API origin must be exact credential-free HTTPS or private development HTTP")
     arguments.api_origin = arguments.api_origin.rstrip("/")
+    if arguments.publication_file is not None:
+        if any(value is not None for value in (arguments.output, arguments.tree_sha256,
+                                               arguments.trainer_image_digest, arguments.trained_at,
+                                               arguments.model_version)) or arguments.publish:
+            parser.error("retained publication cannot include training options")
+        return arguments
+    if any(value is None for value in (arguments.output, arguments.tree_sha256,
+                                      arguments.trainer_image_digest, arguments.trained_at)):
+        parser.error("training requires output, tree-sha256, trainer-image-digest and trained-at")
     try:
         uuid.UUID(arguments.snapshot_id)
     except ValueError:
         parser.error("snapshot-id must be a UUID")
-    try:
-        uuid.UUID(arguments.source_release_id)
-    except ValueError:
-        parser.error("source-release-id must be a UUID")
-    for name, value, suffix in (
-        ("source-file", arguments.source_file, ".json"),
-        ("analysis-cog-file", arguments.analysis_cog_file, ".cog.tif"),
-        ("aoi-file", arguments.aoi_file, ".geojson"),
-    ):
-        if (
-            not isinstance(value, str)
-            or not value
-            or len(value) > 255
-            or value[0] not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-            or not value.endswith(suffix)
-            or any(character not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-" for character in value)
-            or "/" in value
-            or "\\" in value
-        ):
-            parser.error(f"{name} must be one bounded detector input filename")
     if arguments.model_version is not None and (
         not arguments.model_version.strip()
         or len(arguments.model_version) > 255
@@ -460,17 +441,45 @@ def parse_arguments() -> argparse.Namespace:
     return arguments
 
 
+def publish_model(origin: str, token: str, publication: dict[str, Any]) -> None:
+    if (not isinstance(publication, dict) or set(publication) != {"model", "receipt", "receiptSha256"}
+            or not isinstance(publication["model"], dict) or not isinstance(publication["receipt"], dict)):
+        raise ValueError("invalid retained model publication")
+    model_sha256 = sha256(canonical_json(publication["model"]).encode("utf-8"))
+    receipt_sha256 = sha256(canonical_json(publication["receipt"]).encode("utf-8"))
+    version = publication["model"].get("modelVersion")
+    if (not isinstance(version, str) or not version or publication["receipt"].get("modelVersion") != version
+            or publication["receipt"].get("modelSha256") != model_sha256
+            or publication["receiptSha256"] != receipt_sha256):
+        raise ValueError("retained publication does not match its canonical digests")
+    result = api_json(origin, "/internal/v2/rockdev/detector-models", token, publication)
+    if (result.get("modelVersion") != version or result.get("modelSha256") != model_sha256
+            or result.get("receiptSha256") != receipt_sha256):
+        raise ValueError("model publication acknowledgement differs from retained artifacts")
+
+
 def main() -> None:
     arguments = parse_arguments()
     token = read_token(arguments.token_file)
+    if arguments.publication_file is not None:
+        with os.fdopen(os.open(arguments.publication_file, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+            metadata = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(metadata.st_mode) or not 2 <= metadata.st_size <= 4_194_304
+                    or metadata.st_mode & 0o077):
+                raise ValueError("publication must be one bounded owner-only regular file")
+            encoded = stream.read(4_194_305)
+        if len(encoded) > 4_194_304:
+            raise ValueError("publication exceeds its byte bound")
+        publication = json.loads(encoded.decode("utf-8"))
+        publish_model(arguments.api_origin, token, publication)
+        print(canonical_json({"modelVersion": publication["model"]["modelVersion"], "published": True}))
+        return
     snapshot = load_snapshot(
-        arguments.api_origin, arguments.snapshot_id, token, arguments.snapshot_version
+        arguments.api_origin, arguments.snapshot_id, token
     )
-    if arguments.source_release_id not in snapshot["sourceReleaseIds"]:
-        raise ValueError("shadow-job source release is absent from the immutable snapshot")
     parameters, holdout = train(snapshot)
     version = arguments.model_version or (
-        "arrabida-compact-cnn-" + snapshot["snapshotSha256"][:16]
+        "rockdev-compact-cnn-" + snapshot["snapshotSha256"][:16]
     )
     model = {
         "schemaVersion": 1,
@@ -535,53 +544,18 @@ def main() -> None:
     model_path = arguments.output / f"model-{model_sha256}.json"
     receipt_path = arguments.output / f"training-{receipt_sha256}.json"
     publication_path = arguments.output / f"publication-{receipt_sha256}.json"
-    shadow_job = {
-        "schemaVersion": 3,
-        "contract": "topomare.rockdev.terrain-detector-job.v3",
-        "jobId": deterministic_uuid(receipt_sha256, "terrain-cnn-shadow-job"),
-        "sourceReleaseId": arguments.source_release_id,
-        "sourceFile": arguments.source_file,
-        "analysisCogFile": arguments.analysis_cog_file,
-        "aoiFile": arguments.aoi_file,
-        "generatedAt": arguments.trained_at,
-        "scan": {
-            "analysisResolutionMetres": 2,
-            "heuristicThreshold": 0.35,
-            "minimumSeparationMetres": 12,
-            "maximumCandidates": 5000,
-        },
-        "thresholds": {"heuristic": 0.35, "model": 0.5, "ensemble": 0.55},
-        "detectorKind": "COMPACT_CNN",
-        "mode": "SHADOW",
-        "modelFile": model_path.name,
-        "trainingReceiptFile": receipt_path.name,
-        "snapshotSha256": snapshot["snapshotSha256"],
-    }
-    shadow_job_path = arguments.output / f"cnn-shadow-{receipt_sha256}.job.json"
-    seed_manifest_path = arguments.output / "seed-manifest.json"
-    seed_manifest = {
-        "schemaVersion": 1,
-        "contract": "topomare.rockdev.detector-artifact-seed.v1",
-        "kind": "MODEL",
-        "artifacts": [
-            seed_binding(model_path, f"inputs/{model_path.name}", model),
-            seed_binding(receipt_path, f"inputs/{receipt_path.name}", receipt),
-            seed_binding(shadow_job_path, f"jobs/{shadow_job_path.name}", shadow_job),
-        ],
-    }
     atomic_write(model_path, model)
     atomic_write(receipt_path, receipt)
     atomic_write(publication_path, publication)
-    atomic_write(shadow_job_path, shadow_job)
-    atomic_write(seed_manifest_path, seed_manifest)
+    if arguments.publish:
+        publish_model(arguments.api_origin, token, publication)
     print(canonical_json({
         "snapshotId": snapshot["snapshotId"],
         "modelVersion": version,
         "modelFile": model_path.name,
         "trainingReceiptFile": receipt_path.name,
         "publicationFile": publication_path.name,
-        "shadowJobFile": shadow_job_path.name,
-        "seedManifestFile": seed_manifest_path.name,
+        "published": arguments.publish,
         "holdout": holdout,
     }))
 

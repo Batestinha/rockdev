@@ -8,17 +8,11 @@ import {
   RockdevDetectorCandidateReviewV3RequestSchema,
   RockdevDetectorCandidateStatusSchema,
   RockdevDetectorContinuationRequestSchema,
-  RockdevDetectorCorrectionRequestSchema,
   RockdevDetectorEvidenceCompletionRequestSchema,
   RockdevDetectorEvidenceIntentRequestSchema,
-  RockdevDetectorFeatureBatchSchema,
-  RockdevDetectorJobEventSchema,
   RockdevDetectorModelPublicationSchema,
-  RockdevDetectorRunImportV1Schema,
-  RockdevDetectorRunImportV2Schema,
   RockdevDetectorSourceApprovalV2RequestSchema,
   RockdevDetectorSourceApprovalRequestSchema,
-  RockdevDetectorSourceRegistrationSchema,
   RockdevFieldAssignmentRevokeRequestSchema,
   RockdevPlaceFieldAssignmentCreateRequestSchema,
   RockdevLineCreateRequestSchema,
@@ -969,20 +963,6 @@ export function createServer(input: {
     });
   });
 
-  server.post("/v1/rockdev/detector-corrections", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async (actor) => {
-      if (!operationalDetector) {
-        return reply.code(503).send({ error: "detector_unavailable" });
-      }
-      try {
-        const result = await operationalDetector.correctLabel(
-          actor.topomareUserId,
-          RockdevDetectorCorrectionRequestSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
   server.post("/v1/rockdev/detector-activations", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {
       if (!detector) return reply.code(503).send({ error: "detector_unavailable" });
@@ -1310,70 +1290,6 @@ export function createServer(input: {
     } catch (error) { return domainError(error, reply); }
   });
 
-  server.post("/internal/v1/rockdev/detector-sources", async (request, reply) => {
-    reply.header("cache-control", "no-store");
-    if (!input.detectorImport || !operationalDetector) {
-      return reply.code(503).send({ error: "detector_unavailable" });
-    }
-    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
-      return reply.code(401).send({ error: "invalid_service_credential" });
-    }
-    try {
-      const result = await operationalDetector.registerSource(
-        RockdevDetectorSourceRegistrationSchema.parse(request.body),
-      );
-      return reply.code(result.replayed ? 200 : 201).send(result);
-    } catch (error) { return domainError(error, reply); }
-  });
-
-  server.post("/internal/v1/rockdev/detector-feature-batches", {
-    bodyLimit: 8_388_608,
-  }, async (request, reply) => {
-    reply.header("cache-control", "no-store");
-    if (!input.detectorImport || !operationalDetector) {
-      return reply.code(503).send({ error: "detector_unavailable" });
-    }
-    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
-      return reply.code(401).send({ error: "invalid_service_credential" });
-    }
-    try {
-      const result = await operationalDetector.importFeatureBatch(
-        RockdevDetectorFeatureBatchSchema.parse(request.body),
-      );
-      return reply.code(result.replayed ? 200 : 202).send(result);
-    } catch (error) { return domainError(error, reply); }
-  });
-
-  server.post("/internal/v1/rockdev/detector-job-events", async (request, reply) => {
-    reply.header("cache-control", "no-store");
-    if (!input.detectorImport || !operationalDetector) {
-      return reply.code(503).send({ error: "detector_unavailable" });
-    }
-    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
-      return reply.code(401).send({ error: "invalid_service_credential" });
-    }
-    try {
-      const result = await operationalDetector.recordJobEvent(
-        RockdevDetectorJobEventSchema.parse(request.body),
-      );
-      return reply.code(result.replayed ? 200 : 201).send(result);
-    } catch (error) { return domainError(error, reply); }
-  });
-
-  server.get("/internal/v1/rockdev/detector-training-snapshots/latest", async (request, reply) => {
-    reply.header("cache-control", "no-store");
-    if (!input.detectorImport || !operationalDetector) {
-      return reply.code(503).send({ error: "detector_unavailable" });
-    }
-    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
-      return reply.code(401).send({ error: "invalid_service_credential" });
-    }
-    try {
-      const snapshot = await operationalDetector.latestTrainingSnapshot();
-      return snapshot ?? reply.code(404).send({ error: "snapshot_not_found" });
-    } catch (error) { return domainError(error, reply); }
-  });
-
   server.get("/internal/v2/rockdev/detector-training-snapshots/latest", async (request, reply) => {
     reply.header("cache-control", "no-store");
     if (!input.detectorImport) return reply.code(503).send({ error: "detector_unavailable" });
@@ -1406,36 +1322,6 @@ export function createServer(input: {
     } catch (error) { return domainError(error, reply); }
   });
 
-  server.get("/internal/v1/rockdev/detector-training-snapshots/:snapshotId", async (request, reply) => {
-    reply.header("cache-control", "no-store");
-    if (!input.detectorImport || !operationalDetector) {
-      return reply.code(503).send({ error: "detector_unavailable" });
-    }
-    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
-      return reply.code(401).send({ error: "invalid_service_credential" });
-    }
-    const params = z.object({ snapshotId: UuidSchema }).strict().parse(request.params);
-    const query = z.object({ cursor: z.coerce.number().int().min(0).default(0) })
-      .strict().parse(request.query);
-    try {
-      return await operationalDetector.trainingSnapshot(params.snapshotId, query.cursor);
-    } catch (error) { return domainError(error, reply); }
-  });
-
-  server.get("/internal/v1/rockdev/detector-jobs/next", async (request, reply) => {
-    reply.header("cache-control", "no-store");
-    if (!input.detectorImport || !operationalDetector) {
-      return reply.code(503).send({ error: "detector_unavailable" });
-    }
-    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
-      return reply.code(401).send({ error: "invalid_service_credential" });
-    }
-    try {
-      const publication = await operationalDetector.nextPublishedJob();
-      return publication ?? reply.code(204).send();
-    } catch (error) { return domainError(error, reply); }
-  });
-
   server.get("/internal/v1/rockdev/detector-rollout-evidence", async (request, reply) => {
     reply.header("cache-control", "no-store");
     if (!input.detectorImport || !operationalDetector) {
@@ -1448,7 +1334,7 @@ export function createServer(input: {
     catch (error) { return domainError(error, reply); }
   });
 
-  server.post("/internal/v1/rockdev/detector-models", async (request, reply) => {
+  server.post("/internal/v2/rockdev/detector-models", { bodyLimit: 4_194_304 }, async (request, reply) => {
     reply.header("cache-control", "no-store");
     if (!input.detectorImport || !operationalDetector) {
       return reply.code(503).send({ error: "detector_unavailable" });
@@ -1456,33 +1342,14 @@ export function createServer(input: {
     if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
       return reply.code(401).send({ error: "invalid_service_credential" });
     }
+    if (!input.featureFlags?.detectorGeneration || !input.featureFlags.spatialEpoch) {
+      return reply.code(503).send({ error: "detector_generation_disabled" });
+    }
     try {
       const result = await operationalDetector.publishModel(
         RockdevDetectorModelPublicationSchema.parse(request.body),
       );
       return reply.code(result.replayed ? 200 : 201).send(result);
-    } catch (error) { return domainError(error, reply); }
-  });
-
-  server.post("/internal/v1/rockdev/detector-runs", {
-    bodyLimit: 16_777_216,
-  }, async (request, reply) => {
-    reply.header("cache-control", "no-store");
-    if (!input.detectorImport || !detector) {
-      return reply.code(503).send({ error: "detector_unavailable" });
-    }
-    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
-      return reply.code(401).send({ error: "invalid_service_credential" });
-    }
-    try {
-      const version = z.object({ schemaVersion: z.number().int() }).passthrough()
-        .parse(request.body).schemaVersion;
-      const result = await detector.importRun(
-        version === 2
-          ? RockdevDetectorRunImportV2Schema.parse(request.body)
-          : RockdevDetectorRunImportV1Schema.parse(request.body),
-      );
-      return reply.code(result.replayed ? 200 : 202).send(result);
     } catch (error) { return domainError(error, reply); }
   });
 

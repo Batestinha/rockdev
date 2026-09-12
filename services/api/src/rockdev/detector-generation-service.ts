@@ -1011,31 +1011,6 @@ export class RockdevDetectorGenerationService {
           "training snapshot requires the current approved Area/source binding",
         );
       }
-      const legacyLabels = await client.query<{
-        candidate_id: string; resolved_label_id: string; effective_label: "POSITIVE" | "NEGATIVE";
-        feature_sha256: string; spatial_block: string;
-      }>(
-        `SELECT candidate.id AS candidate_id, resolved.id AS resolved_label_id,
-                COALESCE(correction.corrected_label,resolved.label)::text AS effective_label,
-                feature.feature_sha256,
-                floor(ST_X(ST_Transform(candidate.location,3763))/2000)::integer::text || ':' ||
-                floor(ST_Y(ST_Transform(candidate.location,3763))/2000)::integer::text AS spatial_block
-         FROM rockdev.detector_resolved_labels AS resolved
-         JOIN rockdev.detector_candidates AS candidate ON candidate.id = resolved.candidate_id
-         JOIN rockdev.detector_runs AS run ON run.id = candidate.run_id
-         JOIN rockdev.detector_candidate_features AS feature ON feature.candidate_id = candidate.id
-         JOIN rockdev.development_place_containers AS area ON area.id = $1
-         LEFT JOIN LATERAL (
-           SELECT corrected_label FROM rockdev.detector_label_corrections
-           WHERE candidate_id = candidate.id AND corrected_at <= $4
-           ORDER BY corrected_at DESC,id DESC LIMIT 1
-         ) AS correction ON true
-         WHERE run.source_release_id = $3 AND resolved.resolved_at <= $4
-           AND candidate.candidate_kind = 'BOULDER_CLUSTER'
-           AND ST_Covers(area.footprint,candidate.location)
-         ORDER BY candidate.id`,
-        [request.areaPlaceId, request.areaGeometryRevision, request.sourceReleaseId, cutoffAt],
-      );
       const v4Labels = await client.query<{
         candidate_id: string; resolved_label_id: string; effective_label: "POSITIVE" | "NEGATIVE";
         feature_sha256: string; spatial_block: string;
@@ -1049,7 +1024,7 @@ export class RockdevDetectorGenerationService {
          JOIN rockdev.detector_runs_v4 AS run ON run.id = candidate.run_id
          JOIN rockdev.detector_jobs_v4 AS job ON job.id = run.job_id
          JOIN rockdev.detector_candidate_features_v4 AS feature ON feature.candidate_id = candidate.id
-         WHERE job.area_binding_id = $1 AND resolved.resolved_at <= $2
+         WHERE job.area_binding_id = $1 AND resolved.resolved_at <= $2 AND resolved.review_policy_version = 2
          ORDER BY candidate.id`,
         [binding.id, cutoffAt],
       );
@@ -1090,12 +1065,8 @@ export class RockdevDetectorGenerationService {
           "every current v2 Boulder requires included or exclusion extraction evidence before snapshot freeze",
         );
       }
-      const candidateLabels = [
-        ...legacyLabels.rows.map((row) => ({ candidateEpoch: 1 as const, row })),
-        ...v4Labels.rows.map((row) => ({ candidateEpoch: 4 as const, row })),
-      ].sort((left, right) => left.candidateEpoch - right.candidateEpoch ||
-        left.row.candidate_id.localeCompare(right.row.candidate_id)).map(({ candidateEpoch, row }) => ({
-          candidateEpoch,
+      const candidateLabels = v4Labels.rows.map((row) => ({
+          candidateEpoch: 4 as const,
           candidateId: row.candidate_id,
           resolvedLabelId: row.resolved_label_id,
           effectiveLabel: row.effective_label,
@@ -1188,10 +1159,7 @@ export class RockdevDetectorGenerationService {
              spatial_block, partition, feature_sha256
            ) VALUES ($1,$2,'CANDIDATE_LABEL',$3,$4,$5,$6,
              $7::rockdev.detector_label_value,$8,$9::rockdev.detector_snapshot_partition,$10)`,
-          [snapshot.snapshotId, ordinal++, item.candidateEpoch === 1 ? item.candidateId : null,
-            item.candidateEpoch === 1 ? item.resolvedLabelId : null,
-            item.candidateEpoch === 4 ? item.candidateId : null,
-            item.candidateEpoch === 4 ? item.resolvedLabelId : null,
+          [snapshot.snapshotId, ordinal++, null, null, item.candidateId, item.resolvedLabelId,
             item.effectiveLabel, item.spatialBlock, item.partition, item.featureSha256],
         );
       }
@@ -1247,6 +1215,12 @@ export class RockdevDetectorGenerationService {
            SELECT 1 FROM rockdev.detector_training_staleness_events_v2 AS stale
            WHERE stale.snapshot_id = snapshot.id
          )
+         AND NOT EXISTS (
+           SELECT 1 FROM rockdev.detector_training_snapshot_items_v2 AS item
+           LEFT JOIN rockdev.detector_resolved_labels_v4 AS label ON label.id = item.resolved_label_v4_id
+           WHERE item.snapshot_id = snapshot.id
+             AND (item.candidate_id IS NOT NULL OR label.review_policy_version <> 2)
+         )
          AND snapshot.positive_count >= 60 AND snapshot.negative_count >= 60
          AND snapshot.positive_count + snapshot.negative_count >= 300
        ORDER BY snapshot.created_at, snapshot.id LIMIT 1`,
@@ -1282,6 +1256,12 @@ export class RockdevDetectorGenerationService {
          AND NOT EXISTS (
            SELECT 1 FROM rockdev.detector_training_staleness_events_v2 AS stale
            WHERE stale.snapshot_id = snapshot.id
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM rockdev.detector_training_snapshot_items_v2 AS item
+           LEFT JOIN rockdev.detector_resolved_labels_v4 AS label ON label.id = item.resolved_label_v4_id
+           WHERE item.snapshot_id = snapshot.id
+             AND (item.candidate_id IS NOT NULL OR label.review_policy_version <> 2)
          )`,
       [snapshotId],
     );
@@ -1293,24 +1273,21 @@ export class RockdevDetectorGenerationService {
     }
     const items = await this.pool.query<{
       ordinal: number; source_kind: "CANDIDATE_LABEL" | "MANUAL_BOULDER";
-      example_id: string; candidate_epoch: 1 | 4 | null;
+      example_id: string; candidate_epoch: 4 | null;
       effective_label: "POSITIVE" | "NEGATIVE"; spatial_block: string;
       partition: "TRAIN" | "HOLDOUT"; feature_sha256: string;
       slope: number[]; roughness: number[]; local_relief: number[]; curvature: number[];
     }>(
       `SELECT item.ordinal, item.source_kind,
-              COALESCE(item.candidate_id,item.candidate_v4_id,manual.boulder_id) AS example_id,
-              CASE WHEN item.candidate_id IS NOT NULL THEN 1
-                   WHEN item.candidate_v4_id IS NOT NULL THEN 4 ELSE NULL END AS candidate_epoch,
+              COALESCE(item.candidate_v4_id,manual.boulder_id) AS example_id,
+              CASE WHEN item.candidate_v4_id IS NOT NULL THEN 4 ELSE NULL END AS candidate_epoch,
               item.effective_label::text, item.spatial_block, item.partition::text,
               item.feature_sha256,
-              COALESCE(legacy.slope,v4.slope,manual.slope) AS slope,
-              COALESCE(legacy.roughness,v4.roughness,manual.roughness) AS roughness,
-              COALESCE(legacy.local_relief,v4.local_relief,manual.local_relief) AS local_relief,
-              COALESCE(legacy.curvature,v4.curvature,manual.curvature) AS curvature
+              COALESCE(v4.slope,manual.slope) AS slope,
+              COALESCE(v4.roughness,manual.roughness) AS roughness,
+              COALESCE(v4.local_relief,manual.local_relief) AS local_relief,
+              COALESCE(v4.curvature,manual.curvature) AS curvature
        FROM rockdev.detector_training_snapshot_items_v2 AS item
-       LEFT JOIN rockdev.detector_candidate_features AS legacy
-         ON legacy.candidate_id = item.candidate_id
        LEFT JOIN rockdev.detector_candidate_features_v4 AS v4
          ON v4.candidate_id = item.candidate_v4_id
        LEFT JOIN rockdev.manual_boulder_feature_evidence AS manual

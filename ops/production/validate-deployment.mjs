@@ -580,12 +580,10 @@ export function validateRenderedCompose(
       requireEnvironment(environment, "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE") &&
     JSON.stringify(serviceNetworks(detectorWorker)) === JSON.stringify(["backend"]) &&
     detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_API_ORIGIN === "http://api:3300" &&
-    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_BUILD_SCRIPT ===
-      "/workspace/scripts/build-terrain-detector-run.ts" &&
+    ["ROCKDEV_TERRAIN_DETECTOR_BUILD_SCRIPT", "ROCKDEV_TERRAIN_DETECTOR_TSX_EXECUTABLE",
+      "ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT"].every(key => detectorWorker.environment?.[key] === undefined) &&
     detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_PYTHON_EXECUTABLE ===
       "/opt/geospatial/bin/python" &&
-    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT ===
-      "/workspace/scripts/generate-terrain-candidates.py" &&
     detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_CLIFF_GENERATOR_SCRIPT ===
       "/workspace/scripts/generate-cliff-toe-candidates.py" &&
     detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_MANUAL_EXTRACTOR_SCRIPT ===

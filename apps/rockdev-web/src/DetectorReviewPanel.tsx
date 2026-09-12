@@ -10,7 +10,6 @@ import {
   approveDetectorSource,
   loadDetectorSources,
   loadDetectorStatus,
-  submitDetectorCorrection,
   submitDetectorReview,
   uploadDetectorEvidence,
 } from "./detector-review-api.js";
@@ -165,69 +164,6 @@ function DetectorSourceAdmin({ onChanged }: { onChanged?: () => void | Promise<v
             ) : null}
           </div>
         ))}
-        {message ? <Alert type="success" showIcon message={message} /> : null}
-        {error ? <Alert type="warning" showIcon message={error} /> : null}
-      </Space>
-    </details>
-  );
-}
-
-function DetectorCorrectionAdmin({
-  candidate,
-  onChanged,
-}: {
-  candidate: RockdevDetectorCandidateMapItem;
-  onChanged?: () => void | Promise<void>;
-}) {
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const [message, setMessage] = useState<string>();
-  if (candidate.candidateKind === "CLIFF_TOE") return null;
-  if (candidate.status !== "CONFIRMED" && candidate.status !== "NEGATIVE") return null;
-  const correctedLabel = candidate.status === "CONFIRMED" ? "NEGATIVE" : "POSITIVE";
-
-  const submit = async () => {
-    if (!reason.trim()) {
-      setError("An administrator correction requires a reason.");
-      return;
-    }
-    setBusy(true);
-    setError(undefined);
-    setMessage(undefined);
-    try {
-      const result = await submitDetectorCorrection({
-        candidateId: candidate.candidateId,
-        correctedLabel,
-        reason: reason.trim(),
-      });
-      setMessage(
-        `Appended ${result.correctedLabel.toLowerCase()} correction; original field evidence remains immutable.`,
-      );
-      setReason("");
-      await onChanged?.();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Detector correction failed");
-    } finally { setBusy(false); }
-  };
-
-  return (
-    <details className="detector-admin-controls">
-      <summary>Administrator label correction</summary>
-      <Space direction="vertical" size="small" className="site-detail-stack">
-        <Typography.Text type="secondary">
-          Append an effective {correctedLabel.toLowerCase()} label. Historical media, snapshots, and created sites are not rewritten.
-        </Typography.Text>
-        <Input.TextArea
-          aria-label="Detector correction reason"
-          value={reason}
-          maxLength={2_000}
-          rows={2}
-          onChange={(event) => setReason(event.target.value)}
-        />
-        <Button danger loading={busy} onClick={() => void submit()}>
-          Append {correctedLabel.toLowerCase()} correction
-        </Button>
         {message ? <Alert type="success" showIcon message={message} /> : null}
         {error ? <Alert type="warning" showIcon message={error} /> : null}
       </Space>
@@ -486,8 +422,7 @@ export function DetectorReviewPanel({
             <Space wrap>
               <Button type="primary" loading={busy} disabled={!candidate.featureComplete}
                 onClick={() => void submitDecisive("POSITIVE")}>
-                {candidate.candidateKind === "CLIFF_TOE"
-                  ? "Confirm boulder · create/transition Sector" : "Confirm boulder · create scouted site"}
+                Confirm boulder · create/transition Sector
               </Button>
               <Button danger loading={busy} disabled={!candidate.featureComplete}
                 onClick={() => void submitDecisive("NEGATIVE")}>Not a boulder · suppress 250 m</Button>
@@ -495,10 +430,6 @@ export function DetectorReviewPanel({
             </Space>
           </>
         )}
-        <DetectorCorrectionAdmin
-          candidate={candidate}
-          {...(onReviewed ? { onChanged: onReviewed } : {})}
-        />
         {error ? <Alert className="rockdev-alert" type="warning" showIcon message={error} /> : null}
       </Space>
     </div>

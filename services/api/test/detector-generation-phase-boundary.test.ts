@@ -47,6 +47,7 @@ describe("detector-generation migration-phase boundary", () => {
         "/internal/v1/rockdev/manual-boulder-feature-evidence",
         "/internal/v1/rockdev/detector-generation-job-events",
         "/internal/v1/rockdev/detector-generation-runs",
+        "/internal/v2/rockdev/detector-models",
       ]) {
         const response = await server.inject({
           method: "POST",
@@ -156,9 +157,18 @@ describe("detector-generation migration-phase boundary", () => {
         ["GET", "/v1/rockdev/detector-candidates"],
         ["POST", "/v1/rockdev/detector-reviews"],
         ["POST", "/v1/rockdev/detector-adjudications"],
+        ["POST", "/v1/rockdev/detector-corrections"],
         ["POST", "/v2/rockdev/detector-reviews"],
         ["POST", `/v1/rockdev/detector-candidates/${profileId}/evidence-uploads`],
         ["POST", `/v1/rockdev/detector-evidence-uploads/${snapshotId}/complete`],
+        ["GET", "/internal/v1/rockdev/detector-jobs/next"],
+        ["GET", "/internal/v1/rockdev/detector-training-snapshots/latest"],
+        ["GET", `/internal/v1/rockdev/detector-training-snapshots/${snapshotId}`],
+        ["POST", "/internal/v1/rockdev/detector-sources"],
+        ["POST", "/internal/v1/rockdev/detector-feature-batches"],
+        ["POST", "/internal/v1/rockdev/detector-job-events"],
+        ["POST", "/internal/v1/rockdev/detector-runs"],
+        ["POST", "/internal/v1/rockdev/detector-models"],
       ] as const) {
         expect((await enabled.inject({ method, url: retired, headers,
           ...(method === "POST" ? { payload: {} } : {}) })).statusCode).toBe(404);

@@ -10,10 +10,7 @@ const AbsolutePathSchema = z.string().min(1).refine(
 
 const EnvironmentSchema = z.object({
   ROCKDEV_TERRAIN_DETECTOR_DATA_ROOT: AbsolutePathSchema,
-  ROCKDEV_TERRAIN_DETECTOR_TSX_EXECUTABLE: AbsolutePathSchema,
-  ROCKDEV_TERRAIN_DETECTOR_BUILD_SCRIPT: AbsolutePathSchema,
   ROCKDEV_TERRAIN_DETECTOR_PYTHON_EXECUTABLE: AbsolutePathSchema,
-  ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT: AbsolutePathSchema,
   ROCKDEV_TERRAIN_DETECTOR_CLIFF_GENERATOR_SCRIPT: AbsolutePathSchema,
   ROCKDEV_TERRAIN_DETECTOR_MANUAL_EXTRACTOR_SCRIPT: AbsolutePathSchema,
   ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
@@ -24,14 +21,16 @@ const EnvironmentSchema = z.object({
     .min(60_000).max(86_400_000).default(3_600_000),
   ROCKDEV_DETECTOR_GENERATION_ENABLED: z.enum(["true", "false"]).default("false")
     .transform((value) => value === "true"),
-}).passthrough();
+}).passthrough().superRefine((environment, context) => {
+  for (const key of ["ROCKDEV_TERRAIN_DETECTOR_TSX_EXECUTABLE", "ROCKDEV_TERRAIN_DETECTOR_BUILD_SCRIPT",
+    "ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT"]) {
+    if (environment[key] !== undefined) context.addIssue({ code: "custom", path: [key], message: "Retired detector setting" });
+  }
+});
 
 export interface TerrainDetectorWorkerConfig {
   dataRoot: string;
-  tsxExecutable: string;
-  buildScript: string;
   pythonExecutable: string;
-  generatorScript: string;
   cliffGeneratorScript: string;
   manualExtractorScript: string;
   extractorImageDigest: string;
@@ -58,10 +57,7 @@ export async function loadConfig(
   const parsed = EnvironmentSchema.parse(environment);
   await Promise.all([
     requirePath(parsed.ROCKDEV_TERRAIN_DETECTOR_DATA_ROOT, true),
-    requirePath(parsed.ROCKDEV_TERRAIN_DETECTOR_TSX_EXECUTABLE, false),
-    requirePath(parsed.ROCKDEV_TERRAIN_DETECTOR_BUILD_SCRIPT, false),
     requirePath(parsed.ROCKDEV_TERRAIN_DETECTOR_PYTHON_EXECUTABLE, false),
-    requirePath(parsed.ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT, false),
     requirePath(parsed.ROCKDEV_TERRAIN_DETECTOR_CLIFF_GENERATOR_SCRIPT, false),
     requirePath(parsed.ROCKDEV_TERRAIN_DETECTOR_MANUAL_EXTRACTOR_SCRIPT, false),
   ]);
@@ -79,10 +75,7 @@ export async function loadConfig(
   } finally { await secret.close(); }
   return {
     dataRoot: parsed.ROCKDEV_TERRAIN_DETECTOR_DATA_ROOT,
-    tsxExecutable: parsed.ROCKDEV_TERRAIN_DETECTOR_TSX_EXECUTABLE,
-    buildScript: parsed.ROCKDEV_TERRAIN_DETECTOR_BUILD_SCRIPT,
     pythonExecutable: parsed.ROCKDEV_TERRAIN_DETECTOR_PYTHON_EXECUTABLE,
-    generatorScript: parsed.ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT,
     cliffGeneratorScript: parsed.ROCKDEV_TERRAIN_DETECTOR_CLIFF_GENERATOR_SCRIPT,
     manualExtractorScript: parsed.ROCKDEV_TERRAIN_DETECTOR_MANUAL_EXTRACTOR_SCRIPT,
     extractorImageDigest: parsed.ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST,

@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import { RockdevOperationalDetectorService } from "../../services/api/src/rockdev/operational-detector-service.ts";
+import { RockdevDetectorGenerationService } from "../../services/api/src/rockdev/detector-generation-service.ts";
 import { CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION, canonicalJson } from "../../packages/contracts/src/index.ts";
 import { prepareActiveMerginLedgerFixture, finalizeMerginLedgerFixture } from "../../services/api/test/mergin-provisioning-ledger-fixture.ts";
 import { applyPlaceCommand, placeCommandMarkerBytes, validatePlaceCommandPublication } from "../../services/api/src/rockdev/mergin-place-command-transport.ts";
@@ -69,8 +70,12 @@ export async function seedHistoricalEvidence(client) {
     VALUES ($1,'fixture','Fixture provider','Fixture terrain',$2,$3)`, [release,fake,now]);
   await client.query(`INSERT INTO rockdev.detector_area_bindings(id,area_place_id,area_geometry_revision,source_release_id,binding_sha256,bound_by)
     VALUES ($1,$2,1,$3,$4,$5)`, [binding,fixture.area,release,fake,actor]);
-  await client.query(`INSERT INTO rockdev.detector_source_registrations_v2(id,area_binding_id,source_manifest_sha256,registered_by)
-    VALUES ($1,$2,$3,$4)`, [source,binding,fake,actor]);
+  await client.query(`INSERT INTO rockdev.detector_source_registrations_v2(id,area_binding_id,source_manifest_sha256,registered_by,approved_at,approval_evidence_sha256)
+    VALUES ($1,$2,$3,$4,$5,$3)`, [source,binding,fake,actor,now]);
+  for (const kind of ["SOURCE_MANIFEST","LIDAR_COG","LAND_AOI","ACCESS_WAYS"]) {
+    await client.query(`INSERT INTO rockdev.detector_source_artifacts_v2(source_registration_id,kind,file_name,sha256,byte_size,object_key,metadata)
+      VALUES($1,$2,$3,$4,100,$5,'{}')`,[source,kind,`${kind}.fixture`,kind === "SOURCE_MANIFEST" ? fake : hash(kind),`inputs/${kind}.fixture`]);
+  }
   await client.query(`INSERT INTO rockdev.detector_generation_profiles(id,mutation_id,area_binding_id,source_registration_id,name,
     algorithm,configuration,configuration_sha256,change_reason,created_by)
     VALUES ($1,$2,$3,$4,'Fixture profile','CLIFF_TOE_APRON_V1',$5,$6,'Historic review preservation fixture',$7)`,
@@ -438,9 +443,10 @@ export async function verifyCurrentDetectorReview(owner, fixture, checks, connec
   // Reuse the two untouched v4 candidates and their protected photos from the
   // historical fixture; this exercises the current writer after the real cutoff.
   const features = Array(256).fill(0);
-  for (const candidate of fixture.candidates.slice(4, 6)) {
+  const channels = {slope:features,roughness:features,localRelief:features,curvature:features};
+  for (const candidate of [fixture.candidates[0],fixture.candidates[1],...fixture.candidates.slice(4, 6)]) {
     await owner.query(`INSERT INTO rockdev.detector_candidate_features_v4(candidate_id,slope,roughness,local_relief,curvature,feature_sha256)
-      VALUES($1,$2,$2,$2,$2,$3)`, [candidate,features,hash(features)]);
+      VALUES($1,$2,$2,$2,$2,$3)`, [candidate,features,hash(channels)]);
   }
   const client = await connect(); await client.query("SET ROLE rockdev_api");
   let currentNow = new Date(now), finalized = 0;
@@ -497,6 +503,32 @@ export async function verifyCurrentDetectorReview(owner, fixture, checks, connec
     assert.equal(confirmed.creation_origin,"DETECTOR");assert.equal(confirmed.site_id,null);assert.equal(confirmed.parent_place_id,positive.placeId);
     assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_field_confirmations_v4 WHERE candidate_id=$1",[fixture.candidates[4]])).rows[0].count,1);
     assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_field_negative_suppressions_v4 WHERE candidate_id=$1",[fixture.candidates[5]])).rows[0].count,1);
+    assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.audit_events WHERE action LIKE 'rockdev.detector.%' AND actor_user_id IS NOT NULL AND actor_service IS NOT NULL")).rows[0].count,0);
     checks.push("current positive/negative/unsure field reviews bind policy 2, actor and protected evidence without numeric potential or Site writes; replay and conflicts preserve immutable decisions");
+    const generation = new RockdevDetectorGenerationService(poolFor(client));
+    let binding;
+    for (let index=0;index<2;index++) {
+      const work = await generation.nextManualBoulderWork(); assert.ok(work);
+      binding = work;
+      const included = work.creationOrigin !== "DETECTOR";
+      const spatialBlock = (await owner.query(`SELECT floor(ST_X(ST_Transform(location,3763))/2000)::int::text || ':' ||
+        floor(ST_Y(ST_Transform(location,3763))/2000)::int::text AS block FROM rockdev.boulders WHERE id=$1`,[work.boulderId])).rows[0].block;
+      const item = {schemaVersion:1,contract:"topomare.rockdev.manual-boulder-feature-evidence.v1",evidenceId:randomUUID(),
+        workId:work.workId,boulderId:work.boulderId,geometryRevision:work.geometryRevision,areaBindingId:work.areaBindingId,
+        sourceReleaseId:work.sourceReleaseId,extractorImageDigest:`sha256:${fake}`,extractedAt:new Date().toISOString(),
+        ...(included?{eligibility:"INCLUDED",channels,featureSha256:hash(channels),spatialBlock}:
+          {eligibility:"DETECTOR_ORIGIN_DEDUPLICATED",exclusionEvidence:{creationOrigin:"DETECTOR"}})};
+      await generation.importManualBoulderEvidence({...item,evidenceSha256:hash(item)});
+    }
+    const snapshotRequest = {mutationId:randomUUID(),areaPlaceId:fixture.area,areaGeometryRevision:binding.areaGeometryRevision,
+      sourceReleaseId:binding.sourceReleaseId,cutoffAt:new Date().toISOString()};
+    const frozen = await generation.freezeTrainingSnapshotV2(fixture.actor,snapshotRequest);
+    assert.deepEqual(new Set(frozen.snapshot.candidateLabels.map(row=>row.candidateId)),new Set(fixture.candidates.slice(4,6)));
+    assert.ok(frozen.snapshot.candidateLabels.every(row=>row.candidateEpoch === 4));
+    const page = await generation.trainingSnapshotV2(frozen.snapshot.snapshotId,0);
+    assert.equal(page.labelCount,3);assert.equal(page.items.length,3);
+    assert.ok(page.items.every(row=>row.sourceKind === "MANUAL_BOULDER" || row.candidateEpoch === 4));
+    assert.equal(await generation.latestTrainingSnapshotV2(),undefined);
+    checks.push("current CNN snapshot and training page contain current policy-2 reviews plus manual evidence; historical policy-1 labels are excluded and undersized snapshots are not offered for training");
   } finally { await client.query("RESET ROLE"); await client.end(); }
 }

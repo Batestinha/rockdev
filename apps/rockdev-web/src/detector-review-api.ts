@@ -2,8 +2,6 @@ import {
   RockdevDetectorCandidateReviewV3RequestSchema,
   RockdevDetectorCandidateReviewV3ResponseSchema,
   RockdevDetectorCandidatesResponseSchema,
-  RockdevDetectorCorrectionRequestSchema,
-  RockdevDetectorCorrectionResponseSchema,
   RockdevDetectorEvidenceCompletionResponseSchema,
   RockdevDetectorEvidenceIntentRequestSchema,
   RockdevDetectorEvidenceIntentResponseSchema,
@@ -14,7 +12,6 @@ import {
   type RockdevDetectorCandidateReviewV3Request,
   type RockdevDetectorMapCandidateKind,
   type RockdevDetectorCandidateStatus,
-  type RockdevDetectorCorrectionRequest,
   type RockdevDetectorEvidenceIntentRequest,
   type RockdevDetectorSourceApprovalV2Request,
 } from "@topomare/rockdev-contracts";
@@ -134,15 +131,4 @@ export async function approveDetectorSource(input: RockdevDetectorSourceApproval
   });
   if (!response.ok) throw await responseError(response, "detector source approval failed");
   return RockdevDetectorSourceApprovalResponseSchema.parse(await response.json());
-}
-
-export async function submitDetectorCorrection(input: RockdevDetectorCorrectionRequest) {
-  const request = RockdevDetectorCorrectionRequestSchema.parse(input);
-  const response = await apiRequest("/v1/rockdev/detector-corrections", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(request),
-  });
-  if (!response.ok) throw await responseError(response, "detector correction failed");
-  return RockdevDetectorCorrectionResponseSchema.parse(await response.json());
 }

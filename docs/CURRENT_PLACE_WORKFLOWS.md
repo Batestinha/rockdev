@@ -255,7 +255,21 @@ labels must bind the exact raw review and policy. Existing rows receive policy
 1 without changing their evidence fields. The new constraints are `NOT VALID`
 to preserve historical null values admitted by the former nullable SQL checks;
 new writes are strict. Normal full backup/restore preserves those historic rows.
-Current v3 route integration and policy-1 retirement at cutoff are pending.
+The current browser uses `/v3/rockdev/detector/reviews` and current candidate/photo
+routes. Retired review/queue/adjudication/correction routes return 404. Policy-1
+values remain available to archive readers; active review writes use policy 2.
+
+The terrain worker consumes only API-owned v4 jobs and current manual Boulder
+extraction work. It does not read the retained epoch-1 job inbox or poll retired
+worker endpoints. Disabling generation makes the worker idle.
+
+Current compact-CNN training snapshots exclude epoch-1 and policy-1 labels.
+Training pages and `/internal/v2/rockdev/detector-models` reject mixed historical
+snapshots. The development trainer reads only the current v2 snapshot boundary;
+`--publish` submits its canonical publication directly after retaining the model,
+receipt and publication files. It no longer emits a legacy shadow job or seed
+manifest. Model activation and current source/monitoring administration still
+require completion before release; publication alone does not claim activation.
 
 ## Verification
 

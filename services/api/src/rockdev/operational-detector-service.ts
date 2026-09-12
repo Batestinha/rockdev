@@ -6,46 +6,30 @@ import {
   RockdevDetectorCandidateReviewV3RequestSchema,
   RockdevDetectorCandidateReviewV3ResponseSchema,
   RockdevDetectorCandidatesResponseSchema,
-  RockdevDetectorCorrectionRequestSchema,
-  RockdevDetectorCorrectionResponseSchema,
   RockdevDetectorEvidenceCompletionRequestSchema,
   RockdevDetectorEvidenceCompletionResponseSchema,
   RockdevDetectorEvidenceIntentRequestSchema,
   RockdevDetectorEvidenceIntentResponseSchema,
-  RockdevDetectorFeatureBatchSchema,
-  RockdevDetectorJobEventSchema,
   RockdevDetectorModelPublicationSchema,
-  RockdevDetectorPublishedJobSchema,
   RockdevDetectorRolloutEvidenceSchema,
   RockdevDetectorSourceApprovalResponseSchema,
   RockdevDetectorSourceApprovalV2RequestSchema,
-  RockdevDetectorSourceRegistrationSchema,
   RockdevDetectorSourcesResponseSchema,
   RockdevDetectorStatusResponseSchema,
-  RockdevDetectorTrainingSnapshotPageSchema,
-  TerrainDetectorJobV3Schema,
   UuidSchema,
   rockdevCompactCnnProbability,
-  type RockdevDetectorCandidateKind,
   type RockdevDetectorMapCandidateKind,
   type RockdevDetectorCandidateReviewV3Request,
   type RockdevDetectorCandidateReviewV3Response,
   type RockdevDetectorCandidatesResponse,
-  type RockdevDetectorCorrectionRequest,
-  type RockdevDetectorCorrectionResponse,
   type RockdevDetectorEvidenceCompletionResponse,
   type RockdevDetectorEvidenceIntentRequest,
   type RockdevDetectorEvidenceIntentResponse,
-  type RockdevDetectorFeatureBatch,
-  type RockdevDetectorJobEvent,
   type RockdevDetectorModelPublication,
-  type RockdevDetectorPublishedJob,
   type RockdevDetectorRolloutEvidence,
   type RockdevDetectorSourceApprovalV2Request,
-  type RockdevDetectorSourceRegistration,
   type RockdevDetectorSourcesResponse,
   type RockdevDetectorStatusResponse,
-  type RockdevDetectorTrainingSnapshotPage,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
@@ -58,7 +42,6 @@ const FIELD_DISTANCE_METRES = 50;
 const MAXIMUM_GPS_AGE_MS = 10 * 60 * 1_000;
 const MAXIMUM_CAPTURE_DISTANCE_MS = 30 * 60 * 1_000;
 const UPLOAD_TTL_MS = 15 * 60 * 1_000;
-const TRAINING_PAGE_SIZE = 100;
 
 export type OperationalDetectorErrorCode =
   | "source_not_found"
@@ -162,164 +145,6 @@ export class RockdevOperationalDetectorService {
     private readonly detectorGenerationEnabled = false,
   ) {}
 
-  async registerSource(input: RockdevDetectorSourceRegistration): Promise<{
-    sourceReleaseId: string;
-    replayed: boolean;
-    approved: boolean;
-    registeredAt: string;
-  }> {
-    const source = RockdevDetectorSourceRegistrationSchema.parse(input);
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
-        [`rockdev:detector-source:${source.sourceReleaseId}`],
-      );
-      const existing = await client.query<{
-        region_id: string;
-        provider: string;
-        dataset: string;
-        manifest_sha256: string;
-        first_observed_at: Date;
-        recorded_at: Date;
-      }>(
-        `SELECT region_id, provider, dataset, manifest_sha256,
-                first_observed_at, recorded_at
-         FROM rockdev.geospatial_source_releases WHERE id = $1`,
-        [source.sourceReleaseId],
-      );
-      if (!existing.rows[0]) {
-        await client.query(
-          `INSERT INTO rockdev.geospatial_source_releases (
-             id, region_id, provider, dataset, manifest_sha256, first_observed_at
-           ) VALUES ($1, $2, $3, $4, $5, $6)`,
-          [
-            source.sourceReleaseId,
-            source.regionId,
-            source.provider,
-            source.dataset,
-            source.sourceManifest.sha256,
-            source.firstObservedAt,
-          ],
-        );
-      } else if (
-        existing.rows[0].region_id !== source.regionId ||
-        existing.rows[0].provider !== source.provider ||
-        existing.rows[0].dataset !== source.dataset ||
-        existing.rows[0].manifest_sha256 !== source.sourceManifest.sha256 ||
-        existing.rows[0].first_observed_at.getTime() !== new Date(source.firstObservedAt).getTime()
-      ) {
-        throw new RockdevOperationalDetectorError(
-          "source_registration_conflict",
-          "source release is already bound to different immutable provenance",
-        );
-      }
-
-      const existingRegistration = await client.query<{
-        map_catalog_version: string;
-        source_manifest_sha256: string;
-        registered_at: Date;
-      }>(
-        `SELECT map_catalog_version, source_manifest_sha256, registered_at
-         FROM rockdev.detector_source_registrations
-         WHERE source_release_id = $1`,
-        [source.sourceReleaseId],
-      );
-      const replayed = existingRegistration.rows[0] !== undefined;
-      if (!existingRegistration.rows[0]) {
-        await client.query(
-          `INSERT INTO rockdev.detector_source_registrations (
-             source_release_id, map_catalog_version, source_manifest_sha256
-           ) VALUES ($1, $2, $3)`,
-          [source.sourceReleaseId, source.mapCatalogVersion, source.sourceManifest.sha256],
-        );
-      } else if (
-        existingRegistration.rows[0].map_catalog_version !== source.mapCatalogVersion ||
-        existingRegistration.rows[0].source_manifest_sha256 !== source.sourceManifest.sha256
-      ) {
-        throw new RockdevOperationalDetectorError(
-          "source_registration_conflict",
-          "detector source is already bound to another map catalog or manifest",
-        );
-      }
-
-      const bindings = [
-        { kind: "SOURCE_MANIFEST", value: source.sourceManifest },
-        { kind: "LIDAR_COG", value: source.lidarCog },
-        { kind: "LAND_AOI", value: source.landAoi },
-      ] as const;
-      for (const binding of bindings) {
-        await client.query(
-          `INSERT INTO rockdev.detector_source_artifacts (
-             source_release_id, artifact_kind, file_name, sha256, byte_size
-           ) VALUES ($1, $2::rockdev.detector_source_artifact_kind, $3, $4, $5)
-           ON CONFLICT (source_release_id, artifact_kind) DO NOTHING`,
-          [
-            source.sourceReleaseId,
-            binding.kind,
-            binding.value.fileName,
-            binding.value.sha256,
-            binding.value.byteSize,
-          ],
-        );
-      }
-      const stored = await client.query<{
-        artifact_kind: string;
-        file_name: string;
-        sha256: string;
-        byte_size: string;
-        registered_at: Date;
-      }>(
-        `SELECT artifact_kind, file_name, sha256, byte_size, registered_at
-         FROM rockdev.detector_source_artifacts
-         WHERE source_release_id = $1 ORDER BY artifact_kind`,
-        [source.sourceReleaseId],
-      );
-      if (stored.rows.length !== 3 || bindings.some((binding) => {
-        const row = stored.rows.find((candidate) => candidate.artifact_kind === binding.kind);
-        return !row || row.file_name !== binding.value.fileName ||
-          row.sha256 !== binding.value.sha256 || Number(row.byte_size) !== binding.value.byteSize;
-      })) {
-        throw new RockdevOperationalDetectorError(
-          "source_registration_conflict",
-          "source artifact binding conflicts with retained evidence",
-        );
-      }
-      if (!replayed) {
-        await this.audit(client, "rockdev.detector.source_registered", source.sourceReleaseId, {
-          manifestSha256: source.sourceManifest.sha256,
-          lidarCogSha256: source.lidarCog.sha256,
-          landAoiSha256: source.landAoi.sha256,
-          mapCatalogVersion: source.mapCatalogVersion,
-        });
-      }
-      const approval = await client.query<{ approved: boolean }>(
-        `SELECT EXISTS (
-           SELECT 1 FROM rockdev.geospatial_source_approvals
-           WHERE source_release_id = $1
-         ) AS approved`,
-        [source.sourceReleaseId],
-      );
-      await client.query("COMMIT");
-      return {
-        sourceReleaseId: source.sourceReleaseId,
-        replayed,
-        approved: approval.rows[0]?.approved === true,
-        registeredAt: (
-          existingRegistration.rows[0]?.registered_at ??
-          stored.rows[0]?.registered_at ??
-          this.now()
-        ).toISOString(),
-      };
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
   async approveRegisteredSource(
     actorUserId: string,
     input: RockdevDetectorSourceApprovalV2Request,
@@ -391,182 +216,6 @@ export class RockdevOperationalDetectorService {
         approvedAt: approval.approved_at.toISOString(),
         replayed,
       });
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
-  async importFeatureBatch(input: RockdevDetectorFeatureBatch): Promise<{
-    batchId: string;
-    imported: number;
-    replayed: boolean;
-  }> {
-    const batch = RockdevDetectorFeatureBatchSchema.parse(input);
-    const { payloadSha256: _declared, ...payload } = batch;
-    const actualPayloadSha256 = sha256Canonical(payload);
-    if (actualPayloadSha256 !== batch.payloadSha256) {
-      throw new RockdevOperationalDetectorError(
-        "feature_integrity_mismatch",
-        "feature batch digest differs from its canonical payload",
-      );
-    }
-    for (const item of batch.items) {
-      if (sha256Canonical(item.channels) !== item.featureSha256) {
-        throw new RockdevOperationalDetectorError(
-          "feature_integrity_mismatch",
-          `feature digest differs for candidate ${item.candidateId}`,
-        );
-      }
-    }
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
-        [`rockdev:detector-feature-batch:${batch.runId}:${batch.batchIndex}`],
-      );
-      const run = await client.query<{ id: string }>(
-        "SELECT id FROM rockdev.detector_runs WHERE id = $1",
-        [batch.runId],
-      );
-      if (!run.rows[0]) {
-        throw new RockdevOperationalDetectorError("run_not_found", "detector run was not found");
-      }
-      const existing = await client.query<{
-        id: string;
-        item_count: number;
-        payload_sha256: string;
-      }>(
-        `SELECT id, item_count, payload_sha256 FROM rockdev.detector_feature_batches
-         WHERE run_id = $1 AND batch_index = $2`,
-        [batch.runId, batch.batchIndex],
-      );
-      if (existing.rows[0]) {
-        if (
-          existing.rows[0].id !== batch.batchId ||
-          existing.rows[0].payload_sha256 !== batch.payloadSha256 ||
-          existing.rows[0].item_count !== batch.items.length
-        ) {
-          throw new RockdevOperationalDetectorError(
-            "feature_batch_conflict",
-            "feature batch index is already bound to another payload",
-          );
-        }
-        await client.query("COMMIT");
-        return { batchId: batch.batchId, imported: batch.items.length, replayed: true };
-      }
-      const candidates = await client.query<{ id: string }>(
-        `SELECT id FROM rockdev.detector_candidates
-         WHERE run_id = $1 AND id = ANY($2::uuid[])`,
-        [batch.runId, batch.items.map((item) => item.candidateId)],
-      );
-      if (candidates.rows.length !== batch.items.length) {
-        throw new RockdevOperationalDetectorError(
-          "feature_integrity_mismatch",
-          "feature batch contains a candidate outside the bound run",
-        );
-      }
-      await client.query(
-        `INSERT INTO rockdev.detector_feature_batches (
-           id, run_id, batch_index, item_count, payload_sha256
-         ) VALUES ($1, $2, $3, $4, $5)`,
-        [batch.batchId, batch.runId, batch.batchIndex, batch.items.length, batch.payloadSha256],
-      );
-      for (const [position, item] of batch.items.entries()) {
-        await client.query(
-          `INSERT INTO rockdev.detector_candidate_features (
-             candidate_id, batch_id, batch_position, slope, roughness,
-             local_relief, curvature, feature_sha256
-           ) VALUES (
-             $1, $2, $3, $4::double precision[], $5::double precision[],
-             $6::double precision[], $7::double precision[], $8
-           )`,
-          [
-            item.candidateId,
-            batch.batchId,
-            position,
-            item.channels.slope,
-            item.channels.roughness,
-            item.channels.localRelief,
-            item.channels.curvature,
-            item.featureSha256,
-          ],
-        );
-      }
-      await client.query("COMMIT");
-      return { batchId: batch.batchId, imported: batch.items.length, replayed: false };
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
-  async recordJobEvent(input: RockdevDetectorJobEvent): Promise<{ replayed: boolean }> {
-    const event = RockdevDetectorJobEventSchema.parse(input);
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
-        [`rockdev:detector-job-events:${event.jobId}`],
-      );
-      const existing = await client.query<{
-        job_id: string;
-        job_sha256: string;
-        state: string;
-        occurred_at: Date;
-        detail: unknown;
-      }>(
-        `SELECT job_id, job_sha256, state, occurred_at, detail
-         FROM rockdev.detector_job_status_events WHERE event_id = $1`,
-        [event.eventId],
-      );
-      if (existing.rows[0]) {
-        const row = existing.rows[0];
-        if (
-          row.job_id !== event.jobId || row.job_sha256 !== event.jobSha256 ||
-          row.state !== event.state || row.occurred_at.toISOString() !== event.occurredAt ||
-          canonicalJson(row.detail) !== canonicalJson(event.detail)
-        ) {
-          throw new RockdevOperationalDetectorError(
-            "job_event_conflict",
-            "job event identifier is bound to different immutable evidence",
-          );
-        }
-        await client.query("COMMIT");
-        return { replayed: true };
-      }
-      const jobBinding = await client.query<{ job_sha256: string }>(
-        `SELECT job_sha256 FROM rockdev.detector_job_status_events
-         WHERE job_id = $1 ORDER BY id LIMIT 1`,
-        [event.jobId],
-      );
-      if (jobBinding.rows[0] && jobBinding.rows[0].job_sha256 !== event.jobSha256) {
-        throw new RockdevOperationalDetectorError(
-          "job_event_conflict",
-          "job identifier is already bound to another immutable job digest",
-        );
-      }
-      await client.query(
-        `INSERT INTO rockdev.detector_job_status_events (
-           event_id, job_id, job_sha256, state, detail, occurred_at
-         ) VALUES ($1, $2, $3, $4::rockdev.detector_job_state, $5::jsonb, $6)`,
-        [
-          event.eventId,
-          event.jobId,
-          event.jobSha256,
-          event.state,
-          JSON.stringify(event.detail),
-          event.occurredAt,
-        ],
-      );
-      await client.query("COMMIT");
-      return { replayed: false };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;
@@ -2235,462 +1884,6 @@ export class RockdevOperationalDetectorService {
     });
   }
 
-  async correctLabel(
-    actorUserIdInput: string,
-    input: RockdevDetectorCorrectionRequest,
-  ): Promise<RockdevDetectorCorrectionResponse> {
-    const actorUserId = UuidSchema.parse(actorUserIdInput);
-    const request = RockdevDetectorCorrectionRequestSchema.parse(input);
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query(
-        "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
-        [`rockdev:detector-correction:${request.candidateId}`],
-      );
-      const resolvedResult = await client.query<{
-        id: string;
-        label: "POSITIVE" | "NEGATIVE";
-        region_id: string;
-      }>(
-        `SELECT resolved.id, resolved.label, run.region_id
-         FROM rockdev.detector_resolved_labels AS resolved
-         JOIN rockdev.detector_candidates AS candidate ON candidate.id = resolved.candidate_id
-         JOIN rockdev.detector_runs AS run ON run.id = candidate.run_id
-         WHERE resolved.candidate_id = $1`,
-        [request.candidateId],
-      );
-      const resolved = resolvedResult.rows[0];
-      if (!resolved) {
-        throw new RockdevOperationalDetectorError(
-          "correction_not_found",
-          "resolved candidate label was not found",
-        );
-      }
-      const latestResult = await client.query<{
-        id: string;
-        previous_label: "POSITIVE" | "NEGATIVE";
-        corrected_label: "POSITIVE" | "NEGATIVE";
-        actor_user_id: string;
-        reason: string;
-        corrected_at: Date;
-      }>(
-        `SELECT id, previous_label, corrected_label, actor_user_id, reason, corrected_at
-         FROM rockdev.detector_label_corrections
-         WHERE candidate_id = $1
-         ORDER BY corrected_at DESC, id DESC LIMIT 1`,
-        [request.candidateId],
-      );
-      const latest = latestResult.rows[0];
-      if (
-        latest && latest.corrected_label === request.correctedLabel &&
-        latest.actor_user_id === actorUserId && latest.reason === request.reason
-      ) {
-        const stale = await this.staleModelsForCorrection(client, latest.id);
-        await client.query("COMMIT");
-        return RockdevDetectorCorrectionResponseSchema.parse({
-          correctionId: latest.id,
-          candidateId: request.candidateId,
-          previousLabel: latest.previous_label,
-          correctedLabel: latest.corrected_label,
-          staleModelVersions: stale,
-          correctedAt: latest.corrected_at.toISOString(),
-          replayed: true,
-        });
-      }
-      const effective = latest?.corrected_label ?? resolved.label;
-      if (effective === request.correctedLabel) {
-        throw new RockdevOperationalDetectorError(
-          "correction_conflict",
-          "corrected label must differ from the current effective label",
-        );
-      }
-      const correctionId = randomUUID();
-      const inserted = await client.query<{ corrected_at: Date }>(
-        `INSERT INTO rockdev.detector_label_corrections (
-           id, candidate_id, resolved_label_id, previous_label,
-           corrected_label, actor_user_id, reason
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING corrected_at`,
-        [
-          correctionId,
-          request.candidateId,
-          resolved.id,
-          effective,
-          request.correctedLabel,
-          actorUserId,
-          request.reason,
-        ],
-      );
-      const correctedAt = inserted.rows[0]!.corrected_at;
-      const affected = await client.query<{ model_version: string }>(
-        this.detectorGenerationEnabled
-          ? `SELECT DISTINCT affected.model_version
-             FROM (
-               SELECT receipt.model_version
-               FROM rockdev.detector_training_snapshot_items AS item
-               JOIN rockdev.detector_training_receipts AS receipt
-                 ON receipt.snapshot_id = item.snapshot_id
-               WHERE item.candidate_id = $1
-               UNION ALL
-               SELECT receipt.model_version
-               FROM rockdev.detector_training_snapshot_items_v2 AS item
-               JOIN rockdev.detector_training_receipts_v2 AS receipt
-                 ON receipt.snapshot_id = item.snapshot_id
-               WHERE item.candidate_id = $1
-             ) AS affected
-             ORDER BY affected.model_version`
-          : `SELECT DISTINCT receipt.model_version
-             FROM rockdev.detector_training_snapshot_items AS item
-             JOIN rockdev.detector_training_receipts AS receipt
-               ON receipt.snapshot_id = item.snapshot_id
-             WHERE item.candidate_id = $1
-             ORDER BY receipt.model_version`,
-        [request.candidateId],
-      );
-      for (const row of affected.rows) {
-        await client.query(
-          `INSERT INTO rockdev.detector_model_status_events (
-             event_id, model_version, state, correction_id, detail, occurred_at
-           ) VALUES ($1, $2, 'STALE', $3, $4::jsonb, $5)
-           ON CONFLICT (event_id) DO NOTHING`,
-          [
-            deterministicUuid(correctionId, `model-stale:${row.model_version}`),
-            row.model_version,
-            correctionId,
-            JSON.stringify({ candidateId: request.candidateId, reason: request.reason }),
-            correctedAt,
-          ],
-        );
-      }
-      await this.audit(client, "rockdev.detector.label.corrected", correctionId, {
-        candidateId: request.candidateId,
-        previousLabel: effective,
-        correctedLabel: request.correctedLabel,
-        staleModelVersions: affected.rows.map((row) => row.model_version),
-        reason: request.reason,
-      }, actorUserId);
-      await client.query(
-        `INSERT INTO rockdev.outbox (topic, aggregate_id, payload)
-         VALUES ('rockdev.detector.label.corrected', $1, $2::jsonb)`,
-        [correctionId, JSON.stringify({
-          correctionId,
-          candidateId: request.candidateId,
-          previousLabel: effective,
-          correctedLabel: request.correctedLabel,
-          staleModelVersions: affected.rows.map((row) => row.model_version),
-        })],
-      );
-      await this.freezeEligibleSnapshot(client, resolved.region_id, correctedAt);
-      await client.query("COMMIT");
-      return RockdevDetectorCorrectionResponseSchema.parse({
-        correctionId,
-        candidateId: request.candidateId,
-        previousLabel: effective,
-        correctedLabel: request.correctedLabel,
-        staleModelVersions: affected.rows.map((row) => row.model_version),
-        correctedAt: correctedAt.toISOString(),
-        replayed: false,
-      });
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
-  private async staleModelsForCorrection(
-    client: PoolClient,
-    correctionId: string,
-  ): Promise<string[]> {
-    const result = await client.query<{ model_version: string }>(
-      `SELECT model_version FROM rockdev.detector_model_status_events
-       WHERE correction_id = $1 AND state = 'STALE'
-       ORDER BY model_version`,
-      [correctionId],
-    );
-    return result.rows.map((row) => row.model_version);
-  }
-
-  private async freezeEligibleSnapshot(
-    client: PoolClient,
-    regionId: string,
-    cutoffAt: Date,
-  ): Promise<string | undefined> {
-    await client.query(
-      "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
-      [`rockdev:detector-training-snapshot:${regionId}`],
-    );
-    const latestResult = await client.query<{ sequence: number; label_count: number }>(
-      `SELECT sequence, label_count FROM rockdev.detector_training_snapshots
-       WHERE region_id = $1 ORDER BY sequence DESC LIMIT 1`,
-      [regionId],
-    );
-    const latest = latestResult.rows[0];
-    const nextRequired = latest ? latest.label_count + 100 : 300;
-    const labels = await client.query<{
-      resolved_label_id: string;
-      candidate_id: string;
-      effective_label: "POSITIVE" | "NEGATIVE";
-      feature_sha256: string;
-      spatial_block: string;
-      source_release_id: string;
-    }>(
-      `SELECT resolved.id AS resolved_label_id, candidate.id AS candidate_id,
-              COALESCE(correction.corrected_label, resolved.label) AS effective_label,
-              feature.feature_sha256,
-              floor(ST_X(ST_Transform(candidate.location, 3857)) / 2000)::integer::text
-                || ':' ||
-              floor(ST_Y(ST_Transform(candidate.location, 3857)) / 2000)::integer::text
-                AS spatial_block,
-              run.source_release_id
-       FROM rockdev.detector_resolved_labels AS resolved
-       JOIN rockdev.detector_candidates AS candidate ON candidate.id = resolved.candidate_id
-       JOIN rockdev.detector_runs AS run ON run.id = candidate.run_id
-       JOIN rockdev.detector_candidate_features AS feature ON feature.candidate_id = candidate.id
-       LEFT JOIN LATERAL (
-         SELECT corrected_label
-         FROM rockdev.detector_label_corrections
-         WHERE candidate_id = resolved.candidate_id AND corrected_at <= $2
-         ORDER BY corrected_at DESC, id DESC LIMIT 1
-       ) AS correction ON true
-       WHERE run.region_id = $1 AND candidate.candidate_kind = 'BOULDER_CLUSTER'
-         AND resolved.resolved_at <= $2
-       ORDER BY resolved.resolved_at, candidate.id`,
-      [regionId, cutoffAt],
-    );
-    if (labels.rows.length < nextRequired) return undefined;
-    const positiveCount = labels.rows.filter((row) => row.effective_label === "POSITIVE").length;
-    const negativeCount = labels.rows.length - positiveCount;
-    if (positiveCount < 60 || negativeCount < 60) return undefined;
-    const sequence = (latest?.sequence ?? 0) + 1;
-    const items = labels.rows.map((row, ordinal) => ({
-      ordinal,
-      candidateId: row.candidate_id,
-      resolvedLabelId: row.resolved_label_id,
-      effectiveLabel: row.effective_label,
-      spatialBlock: row.spatial_block,
-      partition: detectorSpatialPartition(row.spatial_block),
-      featureSha256: row.feature_sha256,
-    }));
-    const sourceReleaseIds = [...new Set(labels.rows.map((row) => row.source_release_id))].sort();
-    const manifest = {
-      schemaVersion: 1,
-      contract: "topomare.rockdev.detector-training-snapshot.v1",
-      regionId,
-      sequence,
-      cutoffAt: cutoffAt.toISOString(),
-      labelCount: items.length,
-      positiveCount,
-      negativeCount,
-      sourceReleaseIds,
-      split: { algorithm: "sha256-block-mod3-v1", blockSizeMetres: 2_000 },
-      items,
-    };
-    const snapshotSha256 = sha256Canonical(manifest);
-    const snapshotId = deterministicUuid(snapshotSha256, "training-snapshot");
-    await client.query(
-      `INSERT INTO rockdev.detector_training_snapshots (
-         id, region_id, sequence, cutoff_at, label_count,
-         positive_count, negative_count, snapshot_sha256
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-      [
-        snapshotId,
-        regionId,
-        sequence,
-        cutoffAt,
-        items.length,
-        positiveCount,
-        negativeCount,
-        snapshotSha256,
-      ],
-    );
-    for (const item of items) {
-      await client.query(
-        `INSERT INTO rockdev.detector_training_snapshot_items (
-           snapshot_id, ordinal, candidate_id, resolved_label_id,
-           effective_label, spatial_block, partition, feature_sha256
-         ) VALUES ($1, $2, $3, $4, $5, $6, $7::rockdev.detector_snapshot_partition, $8)`,
-        [
-          snapshotId,
-          item.ordinal,
-          item.candidateId,
-          item.resolvedLabelId,
-          item.effectiveLabel,
-          item.spatialBlock,
-          item.partition,
-          item.featureSha256,
-        ],
-      );
-    }
-    await this.audit(client, "rockdev.detector.training_snapshot.frozen", snapshotId, {
-      snapshotSha256,
-      labelCount: items.length,
-      positiveCount,
-      negativeCount,
-      sourceReleaseIds,
-    });
-    await client.query(
-      `INSERT INTO rockdev.outbox (topic, aggregate_id, payload)
-       VALUES ('rockdev.detector.training_snapshot.frozen', $1, $2::jsonb)`,
-      [snapshotId, JSON.stringify({ snapshotId, snapshotSha256, labelCount: items.length })],
-    );
-    return snapshotId;
-  }
-
-  async latestTrainingSnapshot(): Promise<{
-    snapshotId: string;
-    snapshotSha256: string;
-    labelCount: number;
-  } | undefined> {
-    const result = await this.pool.query<{
-      id: string;
-      snapshot_sha256: string;
-      label_count: number;
-    }>(
-      `SELECT snapshot.id, snapshot.snapshot_sha256, snapshot.label_count
-       FROM rockdev.detector_training_snapshots AS snapshot
-       LEFT JOIN rockdev.detector_training_receipts AS receipt ON receipt.snapshot_id = snapshot.id
-       WHERE receipt.id IS NULL
-       ORDER BY snapshot.created_at, snapshot.id LIMIT 1`,
-    );
-    const row = result.rows[0];
-    return row ? {
-      snapshotId: row.id,
-      snapshotSha256: row.snapshot_sha256,
-      labelCount: row.label_count,
-    } : undefined;
-  }
-
-  async trainingSnapshot(
-    snapshotIdInput: string,
-    cursorInput = 0,
-  ): Promise<RockdevDetectorTrainingSnapshotPage> {
-    const snapshotId = UuidSchema.parse(snapshotIdInput);
-    const cursor = Number.isSafeInteger(cursorInput) && cursorInput >= 0 ? cursorInput : -1;
-    if (cursor < 0) {
-      throw new RockdevOperationalDetectorError("snapshot_not_found", "snapshot cursor is invalid");
-    }
-    const snapshotResult = await this.pool.query<{
-      snapshot_sha256: string;
-      sequence: number;
-      cutoff_at: Date;
-      label_count: number;
-      positive_count: number;
-      negative_count: number;
-    }>(
-      `SELECT snapshot_sha256, sequence, cutoff_at, label_count,
-              positive_count, negative_count
-       FROM rockdev.detector_training_snapshots WHERE id = $1`,
-      [snapshotId],
-    );
-    const snapshot = snapshotResult.rows[0];
-    if (!snapshot || cursor > snapshot.label_count) {
-      throw new RockdevOperationalDetectorError("snapshot_not_found", "training snapshot was not found");
-    }
-    const [items, sources] = await Promise.all([
-      this.pool.query<{
-        ordinal: number;
-        candidate_id: string;
-        effective_label: "POSITIVE" | "NEGATIVE";
-        spatial_block: string;
-        partition: "TRAIN" | "HOLDOUT";
-        feature_sha256: string;
-        slope: number[];
-        roughness: number[];
-        local_relief: number[];
-        curvature: number[];
-      }>(
-        `SELECT item.ordinal, item.candidate_id, item.effective_label,
-                item.spatial_block, item.partition, item.feature_sha256,
-                feature.slope, feature.roughness, feature.local_relief, feature.curvature
-         FROM rockdev.detector_training_snapshot_items AS item
-         JOIN rockdev.detector_candidate_features AS feature
-           ON feature.candidate_id = item.candidate_id
-         WHERE item.snapshot_id = $1 AND item.ordinal >= $2
-         ORDER BY item.ordinal LIMIT $3`,
-        [snapshotId, cursor, TRAINING_PAGE_SIZE],
-      ),
-      this.pool.query<{ source_release_id: string }>(
-        `SELECT DISTINCT run.source_release_id
-         FROM rockdev.detector_training_snapshot_items AS item
-         JOIN rockdev.detector_candidates AS candidate ON candidate.id = item.candidate_id
-         JOIN rockdev.detector_runs AS run ON run.id = candidate.run_id
-         WHERE item.snapshot_id = $1 ORDER BY run.source_release_id`,
-        [snapshotId],
-      ),
-    ]);
-    const next = cursor + items.rows.length;
-    return RockdevDetectorTrainingSnapshotPageSchema.parse({
-      snapshotId,
-      snapshotSha256: snapshot.snapshot_sha256,
-      sequence: snapshot.sequence,
-      cutoffAt: snapshot.cutoff_at.toISOString(),
-      labelCount: snapshot.label_count,
-      positiveCount: snapshot.positive_count,
-      negativeCount: snapshot.negative_count,
-      sourceReleaseIds: sources.rows.map((row) => row.source_release_id),
-      items: items.rows.map((row) => ({
-        ordinal: row.ordinal,
-        candidateId: row.candidate_id,
-        truth: row.effective_label === "POSITIVE",
-        spatialBlock: row.spatial_block,
-        partition: row.partition,
-        featureSha256: row.feature_sha256,
-        channels: {
-          slope: row.slope,
-          roughness: row.roughness,
-          localRelief: row.local_relief,
-          curvature: row.curvature,
-        },
-      })),
-      ...(next < snapshot.label_count ? { nextCursor: next } : {}),
-    });
-  }
-
-  async nextPublishedJob(): Promise<RockdevDetectorPublishedJob | undefined> {
-    const detectorGenerationStaleness = this.detectorGenerationEnabled
-      ? `AND NOT EXISTS (
-           SELECT 1
-           FROM rockdev.detector_training_receipts_v2 AS receipt
-           JOIN rockdev.detector_training_staleness_events_v2 AS stale
-             ON stale.snapshot_id = receipt.snapshot_id
-           WHERE receipt.model_version = activation.model_version
-         )`
-      : "";
-    const result = await this.pool.query<{ job_sha256: string; job: unknown }>(
-      `SELECT publication.job_sha256, publication.job
-       FROM rockdev.detector_job_publications AS publication
-       JOIN rockdev.detector_activations AS activation
-         ON activation.id = publication.activation_id
-       WHERE NOT EXISTS (
-           SELECT 1 FROM rockdev.detector_job_status_events AS event
-           WHERE event.job_id = publication.id AND event.state = 'SUCCEEDED'
-         )
-         AND NOT EXISTS (
-           SELECT 1 FROM rockdev.detector_model_status_events AS event
-           WHERE event.model_version = activation.model_version AND event.state = 'STALE'
-         )
-         ${detectorGenerationStaleness}
-       ORDER BY publication.published_at, publication.id
-       LIMIT 1`,
-    );
-    const row = result.rows[0];
-    if (!row) return undefined;
-    const publication = RockdevDetectorPublishedJobSchema.parse({
-      jobSha256: row.job_sha256,
-      job: row.job,
-    });
-    if (sha256Canonical(publication.job) !== publication.jobSha256) {
-      throw new RockdevOperationalDetectorError(
-        "model_integrity_mismatch",
-        "published automatic job differs from its immutable digest",
-      );
-    }
-    return publication;
-  }
-
   async publishModel(input: RockdevDetectorModelPublication): Promise<{
     modelVersion: string;
     modelSha256: string;
@@ -2698,6 +1891,8 @@ export class RockdevOperationalDetectorService {
     replayed: boolean;
   }> {
     const publication = RockdevDetectorModelPublicationSchema.parse(input);
+    if (!this.detectorGenerationEnabled) throw new RockdevOperationalDetectorError(
+      "snapshot_not_found", "current detector training is disabled");
     const modelSha256 = sha256Canonical(publication.model);
     const receiptSha256 = sha256Canonical(publication.receipt);
     if (
@@ -2728,9 +1923,23 @@ export class RockdevOperationalDetectorService {
         "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
         [`rockdev:detector-model:${publication.model.modelVersion}`],
       );
-      const detectorGenerationSnapshotUnion = this.detectorGenerationEnabled
-        ? `UNION ALL
-           SELECT 2::smallint AS snapshot_epoch, snapshot.snapshot_sha256, snapshot.cutoff_at,
+      const snapshot = await client.query<{
+        snapshot_sha256: string;
+        cutoff_at: Date;
+        label_count: number;
+        positive_count: number;
+        negative_count: number;
+        item_count: string;
+        positive_item_count: string;
+        negative_item_count: string;
+        holdout_item_count: string;
+        holdout_positive_count: string;
+        holdout_negative_count: string;
+        training_blocks: string[];
+        holdout_blocks: string[];
+        source_release_ids: string[];
+      }>(
+        `           SELECT snapshot.snapshot_sha256, snapshot.cutoff_at,
                   snapshot.candidate_label_count + snapshot.included_manual_boulder_count
                     AS label_count,
                   snapshot.positive_count, snapshot.negative_count,
@@ -2761,60 +1970,21 @@ export class RockdevOperationalDetectorService {
                SELECT 1 FROM rockdev.detector_training_staleness_events_v2 AS stale
                WHERE stale.snapshot_id = snapshot.id
              )
-           GROUP BY snapshot.id, binding.source_release_id`
-        : "";
-      const snapshot = await client.query<{
-        snapshot_epoch: 1 | 2;
-        snapshot_sha256: string;
-        cutoff_at: Date;
-        label_count: number;
-        positive_count: number;
-        negative_count: number;
-        item_count: string;
-        positive_item_count: string;
-        negative_item_count: string;
-        holdout_item_count: string;
-        holdout_positive_count: string;
-        holdout_negative_count: string;
-        training_blocks: string[];
-        holdout_blocks: string[];
-        source_release_ids: string[];
-      }>(
-        `SELECT 1::smallint AS snapshot_epoch, snapshot.snapshot_sha256, snapshot.cutoff_at,
-                snapshot.label_count, snapshot.positive_count, snapshot.negative_count,
-                count(*)::text AS item_count,
-                count(*) FILTER (WHERE item.effective_label = 'POSITIVE')::text
-                  AS positive_item_count,
-                count(*) FILTER (WHERE item.effective_label = 'NEGATIVE')::text
-                  AS negative_item_count,
-                count(*) FILTER (WHERE item.partition = 'HOLDOUT')::text
-                  AS holdout_item_count,
-                count(*) FILTER (
-                  WHERE item.partition = 'HOLDOUT' AND item.effective_label = 'POSITIVE'
-                )::text AS holdout_positive_count,
-                count(*) FILTER (
-                  WHERE item.partition = 'HOLDOUT' AND item.effective_label = 'NEGATIVE'
-                )::text AS holdout_negative_count,
-                COALESCE(array_agg(DISTINCT item.spatial_block ORDER BY item.spatial_block)
-                  FILTER (WHERE item.partition = 'TRAIN'), '{}'::text[]) AS training_blocks,
-                COALESCE(array_agg(DISTINCT item.spatial_block ORDER BY item.spatial_block)
-                  FILTER (WHERE item.partition = 'HOLDOUT'), '{}'::text[]) AS holdout_blocks,
-                array_agg(DISTINCT run.source_release_id::text ORDER BY run.source_release_id::text)
-                  AS source_release_ids
-         FROM rockdev.detector_training_snapshots AS snapshot
-         JOIN rockdev.detector_training_snapshot_items AS item ON item.snapshot_id = snapshot.id
-         JOIN rockdev.detector_candidates AS candidate ON candidate.id = item.candidate_id
-         JOIN rockdev.detector_runs AS run ON run.id = candidate.run_id
-         WHERE snapshot.id = $1
-         GROUP BY snapshot.id
-         ${detectorGenerationSnapshotUnion}`,
+             AND NOT EXISTS (
+               SELECT 1 FROM rockdev.detector_training_snapshot_items_v2 AS retired
+               LEFT JOIN rockdev.detector_resolved_labels_v4 AS label ON label.id = retired.resolved_label_v4_id
+               WHERE retired.snapshot_id = snapshot.id
+                 AND (retired.candidate_id IS NOT NULL OR label.review_policy_version <> 2)
+             )
+           GROUP BY snapshot.id, binding.source_release_id`,
         [publication.receipt.snapshotId],
       );
       const bound = snapshot.rows[0];
       const confusionCount = holdout.truePositive + holdout.falsePositive +
         holdout.trueNegative + holdout.falseNegative;
       if (
-        !bound || bound.snapshot_sha256 !== publication.receipt.snapshotSha256 ||
+        !bound || bound.label_count < 300 || bound.positive_count < 60 || bound.negative_count < 60 ||
+        bound.snapshot_sha256 !== publication.receipt.snapshotSha256 ||
         safeInteger(bound.item_count, "training snapshot item count") !== bound.label_count ||
         safeInteger(bound.positive_item_count, "training snapshot positive count") !==
           bound.positive_count ||
@@ -2876,16 +2046,13 @@ export class RockdevOperationalDetectorService {
             receiptSha256,
           ],
         );
-        const receiptTable = bound.snapshot_epoch === 2
-          ? "rockdev.detector_training_receipts_v2"
-          : "rockdev.detector_training_receipts";
         await client.query(
-          `INSERT INTO ${receiptTable} (
+          `INSERT INTO rockdev.detector_training_receipts_v2 (
              id, snapshot_id, model_version, model, receipt,
              receipt_sha256, model_sha256
            ) VALUES ($1, $2, $3, $4::jsonb, $5::jsonb, $6, $7)`,
           [
-            deterministicUuid(receiptSha256, `training-receipt-v${bound.snapshot_epoch}`),
+            deterministicUuid(receiptSha256, "training-receipt-v2"),
             publication.receipt.snapshotId,
             publication.model.modelVersion,
             JSON.stringify(publication.model),
@@ -2918,13 +2085,8 @@ export class RockdevOperationalDetectorService {
         });
       }
       const receipt = await client.query<{ receipt_sha256: string; model_sha256: string }>(
-        `SELECT receipt_sha256, model_sha256 FROM rockdev.detector_training_receipts
-         WHERE model_version = $1
-         ${this.detectorGenerationEnabled
-           ? `UNION ALL
-              SELECT receipt_sha256, model_sha256 FROM rockdev.detector_training_receipts_v2
-              WHERE model_version = $1`
-           : ""}`,
+        `SELECT receipt_sha256, model_sha256 FROM rockdev.detector_training_receipts_v2
+         WHERE model_version = $1`,
         [publication.model.modelVersion],
       );
       if (
@@ -3218,13 +2380,14 @@ export class RockdevOperationalDetectorService {
     action: string,
     targetId: string,
     detail: object,
-    actorUserId = this.detectorSubjectUserId,
+    actorUserId?: string,
   ): Promise<void> {
     await client.query(
       `INSERT INTO rockdev.audit_events (
          actor_user_id, actor_service, action, target_type, target_id, detail
-       ) VALUES ($1, 'terrain-detector', $2, 'rockdev.detector', $3, $4::jsonb)`,
-      [actorUserId, action, targetId, JSON.stringify(detail)],
+       ) VALUES ($1, CASE WHEN $1::uuid IS NULL THEN 'rockdev.terrain-detector-worker' ELSE NULL END,
+                 $2, 'rockdev.detector', $3, $4::jsonb)`,
+      [actorUserId ?? null, action, targetId, JSON.stringify(detail)],
     );
   }
 }

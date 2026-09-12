@@ -1,4 +1,10 @@
-# Detector artifact seeding and model lifecycle
+# Historical detector artifact seeding and model lifecycle
+
+The bootstrap and model-seed procedures below describe the retired detector epoch.
+The current worker no longer executes these jobs. See
+[the current detector workflow](../../docs/CURRENT_PLACE_WORKFLOWS.md#detector-review-policies)
+for active review/training boundaries. Source-seed and model-activation release
+procedures are being migrated with the remaining detector administration work.
 
 Detector source and model bytes enter production only through separate immutable seed images. The
 seed process has no network, reads and writes sequentially with an 8 MiB buffer, verifies exact
@@ -61,39 +67,32 @@ generates/imports the bootstrap run and its bounded feature batches. Do not decl
 `FIELD_REVIEW` until `detector-rollout-readiness` validates an approved source, a successful local
 worker receipt, at least one boulder candidate, and complete 16×16 feature rows.
 
-## Development-only training and model image
+## Current development-only training
 
-Training starts only when the API exposes an immutable eligible snapshot. The trainer reads pages
-through the independently authenticated HTTP boundary; it never receives a database credential.
-Run it in the reviewed geospatial development image with a private token file and an empty
-mode-0700 output directory:
+Run the deterministic trainer in the reviewed geospatial development image against
+an eligible current snapshot. It uses a scoped API credential and preserves its
+canonical output files. Add `--publish` to submit through the current model boundary:
 
 ```sh
 python scripts/train-terrain-detector.py \
   --api-origin https://rockdev.internal.example \
   --token-file /absolute/private/detector-import-token \
   --snapshot-id SNAPSHOT_UUID \
-  --snapshot-version 2 \
-  --output /absolute/protected/model-context \
+  --output /absolute/protected/model-output \
   --tree-sha256 REVIEWED_64_HEX_TREE_DIGEST \
   --trainer-image-digest sha256:REVIEWED_64_HEX_IMAGE_DIGEST \
   --trained-at 2030-01-01T12:00:00.000Z \
-  --source-release-id 81b5b6d3-a4c1-4814-8c68-9457708ae616
-docker buildx build --pull --provenance=true --sbom=true \
-  --build-context detector_model_seed=/absolute/protected/model-context \
-  --build-arg ROCKDEV_NODE_IMAGE=node@sha256:REVIEWED \
-  --file ops/detector-seed/Containerfile.model \
-  --tag registry.example/rockdev-detector-model-seed:REVIEWED --push .
+  --publish
 ```
 
-The trainer emits canonical model and training-receipt JSON, a publication envelope, a dependent
-CNN shadow job, and a model seed manifest. Run the model seed image once against the detector
-volume, then let the worker publish and validate the shadow run. Activation is automatic only at
-100 or more predicted holdout positives and precision of at least 0.75. Activation publishes the
-dependent `AUTO_CREATE` job; it does not rewrite the shadow job or historical snapshots.
+The output directory must already exist and be private. The trainer emits model,
+training-receipt and publication JSON. Publication verifies the retained snapshot,
+spatial split, counts and digests. It does not create an epoch-1 job, seed manifest,
+or activation. The current model-activation workflow remains a release prerequisite.
 
-There is intentionally no model image or `ACTIVE` claim in a source-only rollout. Genuine field
-evidence must reach the snapshot and activation gates first.
+If publication needs retrying, use `--publication-file /absolute/private/publication-RECEIPT_SHA.json`
+with `--api-origin` and `--token-file`. This resubmits the retained publication without
+training again or changing its files. Do not include the training options in a retry.
 
 ## Stage validation
 
