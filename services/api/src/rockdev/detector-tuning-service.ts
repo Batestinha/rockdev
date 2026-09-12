@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
   canonicalJson, RockdevCliffToeApronConfigurationSchema, RockdevTuningImageDigestSchema,
+  RockdevTuningCoverageReceiptSchema, RockdevTuningSourceWorkSchema,
   RockdevTuningPolicyRequestSchema, RockdevTuningPolicySchema, RockdevTuningStatusSchema, UuidSchema,
-  type RockdevTuningPolicy, type RockdevTuningPolicyRequest, type RockdevTuningStatus,
+  type RockdevTuningPolicy, type RockdevTuningPolicyRequest, type RockdevTuningStatus, type RockdevTuningSourceWork,
 } from "@topomare/rockdev-contracts";
 import { prepareTuningEvidence, tuningDigest, TuningEvidenceSchema, TuningHierarchyNodeSchema } from "@topomare/rockdev-detector-tuning";
 import type { PoolClient } from "pg";
@@ -26,6 +27,83 @@ export class RockdevDetectorTuningService {
   readonly imageDigest: string;
   constructor(private readonly pool: DatabasePool, options: { imageDigest: string }) {
     this.imageDigest = RockdevTuningImageDigestSchema.parse(options.imageDigest);
+  }
+
+  async nextSourceWork(): Promise<RockdevTuningSourceWork | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      let work: RockdevTuningSourceWork | null = null;
+      if (await this.cutoffComplete(client)) {
+        const candidate = (await client.query<{ id: string }>(`
+          SELECT r.id FROM rockdev.current_detector_tuning_policy policy
+          JOIN LATERAL (SELECT a.profile_id FROM rockdev.detector_generation_activations a
+            JOIN rockdev.detector_area_bindings b ON b.id=a.area_binding_id WHERE b.area_place_id=policy.area_place_id
+            ORDER BY a.activation_revision DESC LIMIT 1) active ON true
+          JOIN rockdev.detector_generation_profiles profile ON profile.id=active.profile_id
+          JOIN rockdev.detector_source_registrations_v2 r ON r.id=profile.source_registration_id AND r.approved_at IS NOT NULL
+          JOIN rockdev.detector_area_bindings binding ON binding.id=r.area_binding_id AND binding.id=profile.area_binding_id
+          JOIN rockdev.development_place_containers area ON area.id=binding.area_place_id
+            AND area.geometry_revision=binding.area_geometry_revision AND NOT rockdev.v2_place_has_blocked_ancestor(area.id)
+          WHERE policy.enabled AND NOT EXISTS(SELECT 1 FROM rockdev.detector_tuning_source_coverage coverage WHERE coverage.source_registration_id=r.id)
+          AND NOT EXISTS(SELECT 1 FROM rockdev.detector_source_registrations_v2 newer
+            JOIN rockdev.detector_area_bindings nb ON nb.id=newer.area_binding_id
+            WHERE nb.area_place_id=binding.area_place_id AND newer.approved_at IS NOT NULL
+              AND (nb.bound_at,nb.id)>(binding.bound_at,binding.id))
+          ORDER BY binding.bound_at,binding.id LIMIT 1`)).rows[0];
+        if (candidate) work = await this.sourceWork(client, candidate.id);
+      }
+      await client.query("COMMIT"); return work;
+    } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
+    finally { client.release(); }
+  }
+
+  async importSourceCoverage(canonicalReceipt: string): Promise<{ sourceRegistrationId: string; receiptSha256: string; replayed: boolean }> {
+    if (typeof canonicalReceipt !== "string" || Buffer.byteLength(canonicalReceipt) > 12 * 1_048_576) throw new RockdevDetectorTuningError("tuning_coverage_size_invalid");
+    let input: unknown;
+    try { input = JSON.parse(canonicalReceipt); } catch { throw new RockdevDetectorTuningError("tuning_coverage_json_invalid"); }
+    if (canonicalJson(input) !== canonicalReceipt) throw new RockdevDetectorTuningError("tuning_coverage_not_canonical");
+    const receipt = RockdevTuningCoverageReceiptSchema.parse(input), receiptSha256 = tuningDigest(receipt);
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))", [`rockdev:detector-tuning-source:${receipt.sourceRegistrationId}`]);
+      const existing = (await client.query<{ receipt_sha256: string }>("SELECT receipt_sha256 FROM rockdev.detector_tuning_source_coverage WHERE source_registration_id=$1", [receipt.sourceRegistrationId])).rows[0];
+      if (existing) {
+        if (existing.receipt_sha256 !== receiptSha256) throw new RockdevDetectorTuningError("tuning_coverage_conflict");
+        await client.query("COMMIT"); return { sourceRegistrationId: receipt.sourceRegistrationId, receiptSha256, replayed: true };
+      }
+      const work = await this.sourceWork(client, receipt.sourceRegistrationId);
+      if (work.sourceWorkSha256 !== receipt.sourceWorkSha256 || receipt.readerImageDigest !== this.imageDigest ||
+          canonicalJson(receipt.sourceArtifactDigests) !== canonicalJson(Object.fromEntries(work.artifacts.map(artifact => [artifact.kind, artifact.sha256])))) {
+        throw new RockdevDetectorTuningError("tuning_coverage_binding_mismatch");
+      }
+      await client.query(`INSERT INTO rockdev.detector_tuning_source_coverage(source_registration_id,source_artifact_digests,coverage_json,
+        coverage,reader_image_digest,receipt,receipt_sha256,actor_service)
+        VALUES($1,$2::jsonb,$3::jsonb,ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($3::jsonb),3763)),$4,$5::jsonb,$6,'rockdev.detector-tuning')`,
+      [receipt.sourceRegistrationId, canonicalJson(receipt.sourceArtifactDigests), canonicalJson(receipt.coverage), this.imageDigest, canonicalReceipt, receiptSha256]);
+      const eventId = randomUUID(), detail = { sourceRegistrationId: receipt.sourceRegistrationId, receiptSha256, imageDigest: this.imageDigest };
+      await client.query(`INSERT INTO rockdev.detector_tuning_audit(id,actor_service,action,target_id,detail)
+        VALUES($1,'rockdev.detector-tuning','detector.tuning.source_indexed',$2,$3::jsonb)`, [eventId, receipt.sourceRegistrationId, canonicalJson(detail)]);
+      await client.query(`INSERT INTO rockdev.detector_tuning_outbox(event_id,aggregate_id,event_kind,payload)
+        VALUES($1,$2,'detector.tuning.source_indexed',$3::jsonb)`, [eventId, receipt.sourceRegistrationId, canonicalJson(detail)]);
+      await client.query("COMMIT"); return { sourceRegistrationId: receipt.sourceRegistrationId, receiptSha256, replayed: false };
+    } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
+    finally { client.release(); }
+  }
+
+  private async sourceWork(client: PoolClient, sourceRegistrationId: string): Promise<RockdevTuningSourceWork> {
+    const source = (await client.query<{ source_release_id: string }>(`SELECT b.source_release_id
+      FROM rockdev.detector_source_registrations_v2 r JOIN rockdev.detector_area_bindings b ON b.id=r.area_binding_id
+      WHERE r.id=$1 AND r.approved_at IS NOT NULL`, [sourceRegistrationId])).rows[0];
+    if (!source) throw new RockdevDetectorTuningError("tuning_source_not_found");
+    const artifacts = (await client.query<{ kind: string; file_name: string; object_key: string; sha256: string; byte_size: string }>(`
+      SELECT kind::text,file_name,object_key,sha256,byte_size::text FROM rockdev.detector_source_artifacts_v2
+      WHERE source_registration_id=$1 ORDER BY kind`, [sourceRegistrationId])).rows.map(row => ({
+        kind: row.kind, fileName: row.file_name, objectKey: row.object_key, sha256: row.sha256, byteSize: Number(row.byte_size),
+      }));
+    const work = { sourceRegistrationId, sourceReleaseId: source.source_release_id, imageDigest: this.imageDigest, artifacts };
+    return RockdevTuningSourceWorkSchema.parse({ ...work, sourceWorkSha256: tuningDigest(work) });
   }
 
   async setPolicy(actorUserId: string, areaId: string, input: RockdevTuningPolicyRequest): Promise<{ policy: RockdevTuningPolicy; replayed: boolean }> {
@@ -114,7 +192,7 @@ export class RockdevDetectorTuningService {
         ORDER BY current.activation_revision DESC LIMIT 1)
       AND NOT EXISTS(SELECT 1 FROM rockdev.detector_source_registrations_v2 newer
         JOIN rockdev.detector_area_bindings nb ON nb.id=newer.area_binding_id
-        WHERE nb.area_place_id=$1 AND nb.id<>b.id AND newer.approved_at>r.approved_at)
+        WHERE nb.area_place_id=$1 AND newer.approved_at IS NOT NULL AND (nb.bound_at,nb.id)>(b.bound_at,b.id))
       LIMIT 1`, [areaId])).rows[0];
     if (!source) throw new RockdevDetectorTuningError("CURRENT_PROFILE_SOURCE_REQUIRED");
     if (!source.coverage_receipt_sha256) throw new RockdevDetectorTuningError("SOURCE_COVERAGE_REQUIRED");

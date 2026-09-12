@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION } from "../../packages/contracts/src/index.ts";
+import { canonicalJson, CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION } from "../../packages/contracts/src/index.ts";
 import { tuningDigest } from "../../packages/detector-tuning/src/index.ts";
 import { RockdevDetectorGenerationService } from "../../services/api/src/rockdev/detector-generation-service.ts";
 import { RockdevDetectorTuningService } from "../../services/api/src/rockdev/detector-tuning-service.ts";
@@ -59,6 +59,7 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
       checks.push("manual activation retains Platform attribution and appends its initial pause once, including activation replay");
     }
     const { area,sector,profile,source } = fixture.tuning;
+    assert.equal(await tuning.nextSourceWork(),null);
     const update = { mutationId: randomUUID(), expectedRevision: 1, enabled: true, reason: "Explicit fixture enablement" };
     const changed = await tuning.setPolicy(fixture.actor,area,update);
     assert.equal(changed.policy.revision, 2); assert.equal(changed.replayed,false);
@@ -67,17 +68,35 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
     assert.deepEqual((await tuning.status(area)).blockedReasons,["SOURCE_COVERAGE_REQUIRED"]);
     const sourceRow = (await owner.query(`SELECT r.id,b.id AS binding FROM rockdev.detector_source_registrations_v2 r
       JOIN rockdev.detector_area_bindings b ON b.id=r.area_binding_id WHERE b.area_place_id=$1`,[area])).rows[0];
+    const sourceWork = await tuning.nextSourceWork();
+    assert.equal(sourceWork.sourceRegistrationId,sourceRow.id);
+    const { sourceWorkSha256,...workBody } = sourceWork;
+    assert.equal(sourceWorkSha256,tuningDigest(workBody));
     const artifacts = Object.fromEntries(source.artifacts.map(item=>[item.kind,item.sha256]));
-    const coverage = (await owner.query(`SELECT ST_AsGeoJSON(ST_Multi(ST_Transform(footprint,3763)),15)::jsonb AS geometry
+    const coverage = (await owner.query(`SELECT ST_AsGeoJSON(ST_Multi(ST_Transform(footprint,3763)),15,0)::jsonb AS geometry
       FROM rockdev.development_place_containers WHERE id=$1`,[area])).rows[0].geometry;
     const coverageReceipt = { schemaVersion:1,contract:"topomare.rockdev.detector-tuning-coverage.v1",sourceRegistrationId:sourceRow.id,
-      sourceArtifactDigests:artifacts,coverage,readerImageDigest:imageDigest };
+      sourceArtifactDigests:artifacts,sourceWorkSha256,coverage,readerImageDigest:imageDigest };
     const coverageSql = `INSERT INTO rockdev.detector_tuning_source_coverage(source_registration_id,source_artifact_digests,coverage_json,
       coverage,reader_image_digest,receipt,receipt_sha256,actor_service) VALUES($1,$2,$3::jsonb,ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($3::jsonb),3763)),$4,$5,$6,'fixture.source-reader')`;
     await transaction(owner,null,async()=>{
       await rejected(owner,coverageSql,[sourceRow.id,{ ...artifacts,LAND_AOI:"e".repeat(64) },coverage,imageDigest,coverageReceipt,tuningDigest(coverageReceipt)],/exact approved artifacts/u);
-      await owner.query(coverageSql,[sourceRow.id,artifacts,coverage,imageDigest,coverageReceipt,tuningDigest(coverageReceipt)]);
+      const crossed = { ...coverageReceipt,sourceWorkSha256:"e".repeat(64) };
+      await rejected(owner,coverageSql,[sourceRow.id,artifacts,coverage,imageDigest,crossed,tuningDigest(crossed)],/exact approved artifacts/u);
     });
+    for (const difference of [{ sourceWorkSha256:"e".repeat(64) },{ readerImageDigest:`sha256:${"e".repeat(64)}` },
+      { sourceArtifactDigests:{ ...artifacts,LAND_AOI:"e".repeat(64) } }]) {
+      await assert.rejects(tuning.importSourceCoverage(canonicalJson({ ...coverageReceipt,...difference })),/tuning_coverage_binding_mismatch/u);
+    }
+    await assert.rejects(tuning.importSourceCoverage(JSON.stringify(coverageReceipt)),/tuning_coverage_not_canonical/u);
+    const imported = await tuning.importSourceCoverage(canonicalJson(coverageReceipt));
+    assert.deepEqual(imported,{ sourceRegistrationId:sourceRow.id,receiptSha256:tuningDigest(coverageReceipt),replayed:false });
+    assert.deepEqual(await tuning.importSourceCoverage(canonicalJson(coverageReceipt)),{ ...imported,replayed:true });
+    assert.equal(await tuning.nextSourceWork(),null);
+    await assert.rejects(tuning.importSourceCoverage(canonicalJson({ ...coverageReceipt,sourceWorkSha256:"e".repeat(64) })),/tuning_coverage_conflict/u);
+    assert.equal((await owner.query(`SELECT count(*)::int AS count FROM rockdev.detector_tuning_audit a
+      JOIN rockdev.detector_tuning_outbox o ON o.event_id=a.id WHERE a.target_id=$1 AND a.actor_service='rockdev.detector-tuning'`,[sourceRow.id])).rows[0].count,1);
+    checks.push("source indexing uses the restricted API, verifies canonical artifact/work/image bindings and imports once with atomic audit/outbox");
     const boulder = randomUUID();
     await owner.query(`INSERT INTO rockdev.boulders(id,name,source_feature_id,current_source_version,created_by,source_kind,
       place_epoch,parent_place_id,location,position_source,creation_origin)
@@ -128,5 +147,18 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
     });
     assert.deepEqual((await generation.read(serviceProfile)).createdBy,{kind:"SERVICE",name:"rockdev.detector-tuning"});
     checks.push("tuning history remains immutable; actors are exclusive, service mutations are idempotent and automatic activation cannot bypass paired validation");
+    await tuning.setPolicy(fixture.actor,area,{ mutationId:randomUUID(),expectedRevision:5,enabled:true,reason:"Check source supersession" });
+    const newerRelease = randomUUID(), newerManifest = tuningDigest(newerRelease);
+    await owner.query(`INSERT INTO rockdev.geospatial_source_releases(id,region_id,provider,dataset,manifest_sha256,first_observed_at)
+      VALUES($1,'tuning-fixture','Fixture provider','New fixture terrain',$2,clock_timestamp())`,[newerRelease,newerManifest]);
+    await generation.registerSourceV2(fixture.actor,{ source:{ ...source,sourceReleaseId:newerRelease,sourceManifestSha256:newerManifest,
+      approvedAt:new Date(Date.parse(source.approvedAt)-86_400_000).toISOString(),
+      artifacts:source.artifacts.map(artifact=>({ ...artifact,fileName:`${newerRelease}-${artifact.kind}.fixture`,
+        sha256:artifact.kind==="SOURCE_MANIFEST"?newerManifest:artifact.sha256 })) },
+      accessEvidence:{ osmSnapshotAt:new Date(Date.parse(source.approvedAt)-86_400_000).toISOString(),coordinateReferenceSystem:"EPSG:3763",includedHighwayClasses:["path"],
+        excludedHighwayClasses:["motorway","motorway_link","construction","proposed","platform"],wayCount:1 } });
+    assert.equal(await tuning.nextSourceWork(),null);
+    assert.deepEqual((await tuning.status(area)).blockedReasons,["CURRENT_PROFILE_SOURCE_REQUIRED"]);
+    checks.push("source supersession follows database binding order even when the new release has an earlier supplied approval date");
   } finally { await api.end(); }
 }

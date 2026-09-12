@@ -151,6 +151,7 @@ import {
   RockdevDetectorGenerationService,
 } from "./rockdev/detector-generation-service.js";
 import { RockdevDetectorTuningService, RockdevDetectorTuningError } from "./rockdev/detector-tuning-service.js";
+import { registerDetectorTuningRoutes } from "./rockdev/detector-tuning-routes.js";
 import {
   RockdevLnegShadowError,
   RockdevLnegShadowService,
@@ -312,6 +313,9 @@ export function createServer(input: {
     throw new Error("detector tuning must have an independent credential");
   }
   const detectorTuning = input.detectorTuning ? new RockdevDetectorTuningService(input.pool, input.detectorTuning) : undefined;
+  if (detectorTuning && input.detectorTuning) registerDetectorTuningRoutes({ server, service: detectorTuning,
+    token: input.detectorTuning.token, enabled: input.featureFlags?.detectorTuning === true &&
+      input.featureFlags.spatialEpoch && input.featureFlags.detectorGeneration });
   const lnegShadow = new RockdevLnegShadowService(input.pool);
   const photos = new RockdevPhotoService(input.pool, input.access, input.rockdevMediaGateway);
   const promotions = new RockdevPromotionService(input.pool, input.access, input.catalogProposals);

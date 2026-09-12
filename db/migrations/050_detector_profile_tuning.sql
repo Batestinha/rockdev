@@ -236,10 +236,16 @@ CREATE TRIGGER detector_tuning_policy_valid BEFORE INSERT ON rockdev.detector_tu
 
 CREATE FUNCTION rockdev.validate_detector_tuning_coverage() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog,rockdev AS $$
-DECLARE expected_artifacts jsonb; artifact_count integer;
+DECLARE expected_artifacts jsonb; artifact_count integer; expected_work jsonb;
 BEGIN
   SELECT jsonb_object_agg(kind::text,sha256),count(*) INTO expected_artifacts,artifact_count
     FROM rockdev.detector_source_artifacts_v2 WHERE source_registration_id=NEW.source_registration_id;
+  SELECT jsonb_build_object('sourceRegistrationId',r.id,'sourceReleaseId',b.source_release_id,
+    'imageDigest',NEW.reader_image_digest,'artifacts',(SELECT jsonb_agg(jsonb_build_object(
+      'kind',a.kind::text,'fileName',a.file_name,'objectKey',a.object_key,'sha256',a.sha256,'byteSize',a.byte_size)
+      ORDER BY a.kind::text COLLATE "C") FROM rockdev.detector_source_artifacts_v2 a WHERE a.source_registration_id=r.id))
+    INTO expected_work FROM rockdev.detector_source_registrations_v2 r
+    JOIN rockdev.detector_area_bindings b ON b.id=r.area_binding_id WHERE r.id=NEW.source_registration_id;
   IF artifact_count<>4 OR NEW.source_artifact_digests IS DISTINCT FROM expected_artifacts
     OR NEW.receipt->>'sourceRegistrationId' IS DISTINCT FROM NEW.source_registration_id::text
     OR NEW.receipt->'sourceArtifactDigests' IS DISTINCT FROM expected_artifacts
@@ -247,6 +253,10 @@ BEGIN
     OR NEW.receipt->>'readerImageDigest' IS DISTINCT FROM NEW.reader_image_digest
     OR NEW.receipt->>'contract' IS DISTINCT FROM 'topomare.rockdev.detector-tuning-coverage.v1'
     OR NEW.receipt->'schemaVersion' IS DISTINCT FROM '1'::jsonb
+    OR NEW.receipt->>'sourceWorkSha256' IS DISTINCT FROM
+      encode(public.digest(convert_to(rockdev.canonical_json(expected_work),'UTF8'),'sha256'),'hex')
+    OR (NEW.receipt - ARRAY['schemaVersion','contract','sourceRegistrationId','sourceArtifactDigests',
+      'sourceWorkSha256','coverage','readerImageDigest']) <> '{}'::jsonb
     OR NOT EXISTS(SELECT 1 FROM rockdev.detector_source_registrations_v2 WHERE id=NEW.source_registration_id AND approved_at IS NOT NULL) THEN
     RAISE EXCEPTION 'tuning coverage must bind the exact approved artifacts and reader receipt';
   END IF;

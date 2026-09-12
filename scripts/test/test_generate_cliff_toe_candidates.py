@@ -27,6 +27,11 @@ if SPEC is None or SPEC.loader is None:
 GENERATOR = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = GENERATOR
 SPEC.loader.exec_module(GENERATOR)
+TUNING_SPEC = importlib.util.spec_from_file_location("rockdev_tuning_terrain", MODULE_PATH.with_name("detector-tuning-terrain.py"))
+if TUNING_SPEC is None or TUNING_SPEC.loader is None:
+    raise RuntimeError("could not load tuning terrain reader")
+TUNING = importlib.util.module_from_spec(TUNING_SPEC)
+TUNING_SPEC.loader.exec_module(TUNING)
 
 
 def configuration() -> dict:
@@ -217,6 +222,7 @@ class CliffToeCoreTests(unittest.TestCase):
             raster_transform = from_origin(-90_000, -120_000, 1, 1)
             values = np.fromfunction(lambda row, column: 100 + row * 0.05 + column * 0.02,
                                      (24, 32), dtype=np.float32).astype(np.float32)
+            values[5:7, 7:9] = -9999
             with rasterio.open(
                 analysis,
                 "w",
@@ -305,6 +311,21 @@ class CliffToeCoreTests(unittest.TestCase):
                 GENERATOR.MAXIMUM_ANALYSIS_TILE_CELLS = original_tile_cells
             self.assertEqual(tiled, single_tile)
             self.assertEqual(tiled["resolutionMetres"], 2)
+            # Reuse the raster to verify actual covered cells, including the
+            # nodata hole, and the tuning adapter's source-clipped window path.
+            from osgeo import ogr
+            coverage = TUNING.index_source(str(analysis), str(aoi))
+            expected = ogr.CreateGeometryFromWkt("POLYGON((-89999 -120023,-89969 -120023,-89969 -120001,-89999 -120001,-89999 -120023),(-89993 -120007,-89993 -120005,-89991 -120005,-89991 -120007,-89993 -120007))")
+            self.assertLess(ogr.CreateGeometryFromJson(json.dumps(coverage)).SymDifference(expected).GetArea(), 0.0001)
+            windows = root / "windows.json"
+            configuration_path = root / "configuration.json"
+            windows.write_text(json.dumps([coverage]), encoding="utf8")
+            configuration_path.write_text(json.dumps(detector_configuration), encoding="utf8")
+            evaluated = TUNING.evaluate_windows(argparse.Namespace(analysis=str(analysis), access=str(access),
+                windows=str(windows), configuration=str(configuration_path), output=str(root / "tuning.json")))
+            self.assertEqual(evaluated["fullWindowCandidateCount"], len(single_tile["proposals"]))
+            self.assertEqual([prediction["id"] for prediction in evaluated["predictions"]],
+                [proposal["stableGridKey"] for proposal in single_tile["proposals"]])
 
 
 if __name__ == "__main__":

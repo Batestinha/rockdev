@@ -75,6 +75,7 @@ COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
 COPY services/map-pack-worker/package.json services/map-pack-worker/package.json
 COPY services/terrain-detector-worker/package.json services/terrain-detector-worker/package.json
+COPY services/detector-tuning-worker/package.json services/detector-tuning-worker/package.json
 COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
 RUN npm ci
@@ -142,6 +143,20 @@ COPY --from=production-files /src/services/dgt-acquisition-agent services/dgt-ac
 RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
 USER 62004:62004
 ENTRYPOINT ["node", "services/dgt-acquisition-agent/dist/main.js"]
+
+FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS detector-tuning-worker
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=production-files /src/node_modules node_modules
+COPY --from=production-files /src/packages packages
+COPY --from=production-files /src/services/detector-tuning-worker services/detector-tuning-worker
+COPY --from=build --chmod=0555 /src/scripts/detector-tuning-terrain.py /workspace/scripts/detector-tuning-terrain.py
+COPY --from=build --chmod=0555 /src/scripts/generate-cliff-toe-candidates.py /workspace/scripts/generate-cliff-toe-candidates.py
+RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
+RUN node --input-type=module -e 'await import("@topomare/rockdev-detector-tuning")'
+RUN /opt/geospatial/bin/python -c 'import rasterio, numpy; from osgeo import ogr'
+USER 62004:62004
+ENTRYPOINT ["node", "services/detector-tuning-worker/dist/main.js"]
 
 FROM node-runtime AS mergin-intake-worker
 CMD ["node", "services/api/dist/rockdev/mergin-intake-worker-main.js"]

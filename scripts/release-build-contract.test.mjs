@@ -75,7 +75,7 @@ test("release construction derives the imagery filename from the deployment mani
 test("geospatial Node targets retain and resolve workspace runtime packages", async () => {
   const dockerfile = (await readFile(resolve(repositoryRoot, "ops/images/Dockerfile"), "utf8"))
     .replace(/\r\n?/gu, "\n");
-  for (const target of ["map-pack-worker", "terrain-detector-worker", "dgt-acquisition-agent"]) {
+  for (const target of ["map-pack-worker", "terrain-detector-worker", "dgt-acquisition-agent", "detector-tuning-worker"]) {
     const start = dockerfile.indexOf(` AS ${target}\n`);
     assert.notEqual(start, -1, `missing ${target} image target`);
     const remainder = dockerfile.slice(start);

@@ -1,10 +1,50 @@
 import { z } from "zod";
 import { IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
-import { RockdevCliffToeApronConfigurationSchema } from "./rockdev-detector-generation.js";
+import { RockdevCliffToeApronConfigurationSchema, RockdevDetectorSourceArtifactKindV2Schema } from "./rockdev-detector-generation.js";
 import { RockdevActorSchema } from "./rockdev-actor.js";
 
 export const ROCKDEV_TUNING_SEARCH_CONTRACT = "topomare.rockdev.detector-tuning-search.v1" as const;
 export const RockdevTuningImageDigestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/u);
+export const RockdevTuningPointSchema = z.tuple([z.number().finite().min(-10_000_000).max(10_000_000), z.number().finite().min(-10_000_000).max(10_000_000)]);
+export const RockdevTuningTruthSchema = z.object({
+  id: z.string().min(1).max(200), label: z.enum(["POSITIVE", "NEGATIVE"]), point: RockdevTuningPointSchema,
+  localeId: z.string().min(1).max(200), block: z.string().min(1).max(200),
+}).strict();
+const Ring = z.array(RockdevTuningPointSchema).min(4).max(100_000).refine(points =>
+  points[0]![0] === points.at(-1)![0] && points[0]![1] === points.at(-1)![1], "coverage rings must be closed");
+export const RockdevTuningCoverageGeometrySchema = z.object({ type: z.literal("MultiPolygon"),
+  coordinates: z.array(z.array(Ring).min(1).max(10_000)).min(1).max(10_000),
+}).strict().superRefine((geometry, context) => {
+  if (geometry.coordinates.reduce((sum, polygon) => sum + polygon.reduce((count, ring) => count + ring.length, 0), 0) > 100_000) {
+    context.addIssue({ code:z.ZodIssueCode.custom,message:"coverage exceeds its vertex bound" });
+  }
+});
+export const RockdevTuningSourceArtifactSchema = z.object({ kind: RockdevDetectorSourceArtifactKindV2Schema,
+  fileName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/u),
+  objectKey: z.string().regex(/^inputs\/[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/u), sha256: Sha256Schema,
+  byteSize: z.number().int().positive().safe(),
+}).strict().superRefine((artifact, context) => {
+  const maximum = artifact.kind === "LIDAR_COG" ? 64 * 1_073_741_824 : artifact.kind === "ACCESS_WAYS" ? 512 * 1_048_576
+    : artifact.kind === "SOURCE_MANIFEST" ? 16 * 1_048_576 : 32 * 1_048_576;
+  if (artifact.objectKey !== `inputs/${artifact.fileName}` || artifact.byteSize > maximum) {
+    context.addIssue({ code:z.ZodIssueCode.custom,message:"source artifact path or size is invalid" });
+  }
+});
+export const RockdevTuningSourceWorkSchema = z.object({ sourceRegistrationId: UuidSchema, sourceReleaseId: UuidSchema,
+  imageDigest: RockdevTuningImageDigestSchema, artifacts: z.array(RockdevTuningSourceArtifactSchema).length(4), sourceWorkSha256: Sha256Schema,
+}).strict().refine(work => new Set(work.artifacts.map(artifact => artifact.kind)).size === 4 &&
+  new Set(work.artifacts.map(artifact => artifact.objectKey)).size === 4, "source work requires four distinct artifacts");
+export type RockdevTuningSourceWork = z.infer<typeof RockdevTuningSourceWorkSchema>;
+export const RockdevTuningArtifactDigestsSchema = z.object({ SOURCE_MANIFEST: Sha256Schema, LIDAR_COG: Sha256Schema,
+  LAND_AOI: Sha256Schema, ACCESS_WAYS: Sha256Schema }).strict();
+export const RockdevTuningCoverageReceiptSchema = z.object({ schemaVersion: z.literal(1),
+  contract: z.literal("topomare.rockdev.detector-tuning-coverage.v1"), sourceRegistrationId: UuidSchema,
+  sourceArtifactDigests: RockdevTuningArtifactDigestsSchema, sourceWorkSha256: Sha256Schema,
+  coverage: RockdevTuningCoverageGeometrySchema, readerImageDigest: RockdevTuningImageDigestSchema,
+}).strict();
+export type RockdevTuningCoverageReceipt = z.infer<typeof RockdevTuningCoverageReceiptSchema>;
+export const RockdevTuningCoverageImportResponseSchema = z.object({ sourceRegistrationId: UuidSchema,
+  receiptSha256: Sha256Schema, replayed: z.boolean() }).strict();
 const Count = z.number().int().nonnegative().max(10_000);
 export const RockdevTuningCountsSchema = z.object({ tp: Count, fp: Count, fn: Count, tn: Count }).strict();
 export const RockdevTuningMetricsSchema = RockdevTuningCountsSchema.extend({

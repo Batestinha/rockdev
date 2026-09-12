@@ -1,13 +1,10 @@
 import { z } from "zod";
+import { RockdevTuningTruthSchema, RockdevTuningPointSchema } from "@topomare/rockdev-contracts";
 import { tuningDigest } from "./random.js";
 
 const Id = z.string().min(1).max(200);
-const Metres = z.number().finite().min(-10_000_000).max(10_000_000);
-const Point = z.tuple([Metres, Metres]);
-export const TuningTruthSchema = z.object({
-  id: Id, label: z.enum(["POSITIVE", "NEGATIVE"]), point: Point, localeId: Id, block: Id,
-}).strict();
-export const TuningPredictionSchema = z.object({ id: Id, point: Point }).strict();
+export const TuningTruthSchema = RockdevTuningTruthSchema;
+export const TuningPredictionSchema = z.object({ id: Id, point: RockdevTuningPointSchema }).strict();
 export type TuningTruth = z.infer<typeof TuningTruthSchema>;
 export type TuningPrediction = z.infer<typeof TuningPredictionSchema>;
 export interface TuningMatch { truthId: string; predictionId: string; distanceMetres: number }

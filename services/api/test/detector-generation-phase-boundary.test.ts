@@ -106,6 +106,19 @@ describe("detector-generation migration-phase boundary", () => {
         expect(result.statusCode).toBe(503); expect(result.headers["cache-control"]).toBe("no-store");
       }
       expect((await disabled.inject({ method:"GET",url:`/v2/rockdev/detector/areas/${profileId}/tuning`,headers })).statusCode).toBe(404);
+      const internal = "/internal/v1/rockdev/detector-tuning/source-work";
+      for (const credential of [undefined, "opaque-platform-access-token", token, options.catalogEvidenceToken]) {
+        const response = await disabled.inject({ method: "GET", url: internal,
+          ...(credential ? { headers: { authorization: `Bearer ${credential}` } } : {}) });
+        expect(response.statusCode).toBe(401); expect(response.headers["cache-control"]).toBe("no-store");
+      }
+      const serviceHeaders = { authorization: `Bearer ${options.detectorTuning.token}` };
+      expect((await disabled.inject({ method: "GET", url: internal, headers: serviceHeaders })).statusCode).toBe(204);
+      expect((await disabled.inject({ method: "GET", url: `${internal}?holdout=true`, headers: serviceHeaders })).statusCode).toBe(400);
+      expect((await disabled.inject({ method: "POST", url: internal.replace("source-work", "source-coverage"), headers: serviceHeaders,
+        payload: { canonicalReceipt: "{}", actor: { kind: "SERVICE", name: "forged" } } })).statusCode).toBe(400);
+      expect((await disabled.inject({ method: "POST", url: internal.replace("source-work", "source-coverage"), headers,
+        payload: { canonicalReceipt: "{}" } })).statusCode).toBe(401);
     } finally { await disabled.close(); }
     const enabled = createServer({ ...options,featureFlags:{ ...options.featureFlags,detectorTuning:true } });
     try {
