@@ -24,3 +24,9 @@ credentials, browser sessions, and grants. RockDB owns canonical Catalog state.
 - Production execution is container-only and image-only. Source mounts and host-run operator
   scripts belong only to explicit development workflows.
 - Tests must not require production services or live accounts.
+
+## Brand wording
+
+User-facing Portuguese uses “Topo & Maré” without an article: “de Topo & Maré”,
+“em Topo & Maré”, and “para Topo & Maré”. Use “Hub” as the Hub header subtitle.
+Presentation names do not change stable application identifiers.

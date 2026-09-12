@@ -87,11 +87,10 @@ function RockdevHome({
 export function App() {
   const [offlineBootstrap, setOfflineBootstrap] = useState<OfflineBootstrap>();
   const handoff = window.location.pathname === "/drawpile-auth/";
-  if (offlineBootstrap) {
-    return <RockdevHome session={offlineBootstrap.session} offlineBootstrap={offlineBootstrap} />;
-  }
   return (
-    <AuthGate offlineFallback={<RockdevOfflineUnlock onUnlocked={setOfflineBootstrap} />}>
+    <AuthGate offlineFallback={offlineBootstrap
+      ? <RockdevHome session={offlineBootstrap.session} offlineBootstrap={offlineBootstrap} />
+      : <RockdevOfflineUnlock onUnlocked={setOfflineBootstrap} />}>
       {(session) =>
         handoff ? (
           <DrawpileAuthPage session={session} />
