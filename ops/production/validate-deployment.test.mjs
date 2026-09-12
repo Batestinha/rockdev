@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
+import { z } from "zod";
 import { pendingHeavyWork } from "./pending-heavy-work.mjs";
 import {
   parseEnvironment,
@@ -46,6 +47,54 @@ test("command workers require separate stage identities, secrets and matching en
   assert.throws(()=>validateReleaseEnvironment(enabled,{allowExample:true}),/migration_target_command_flag_mismatch/u);
   enabled.set("ROCKDEV_SPATIAL_EPOCH_ENABLED","true");
   assert.doesNotThrow(()=>validateReleaseEnvironment(enabled,{allowExample:true}));
+  enabled.set("ROCKDEV_MIGRATION_TARGET","049_active_client_retirement.sql");
+  enabled.set("ROCKDEV_LNEG_EXPERIMENT_ENABLED","true");
+  assert.doesNotThrow(()=>validateReleaseEnvironment(enabled,{allowExample:true}));
+});
+
+test("active client cutoff operator defaults to inspection and requires acknowledged bounded input", async () => {
+  const source=stripTypeScriptTypes(await readFile(new URL("../../scripts/retire-active-clients.ts",import.meta.url),"utf8"),{mode:"strip"})
+    .replace(/^import [^\n]+;\r?$/gmu,"");
+  const execute=new (Object.getPrototypeOf(async function () {}).constructor)("constants","open","isAbsolute","normalize","pg","z","process",source);
+  const digest="a".repeat(64), id="09acd329-5e40-4f15-8085-3a790c10765e";
+  const manifest={retirementId:id,activatedBy:"b4ca4986-6c7e-499d-8fc9-41f56fef3797",reason:"Reviewed fixture cutoff",
+    evidence:{schemaVersion:1,contract:"topomare.rockdev.active-client-retirement.v1",ingressClosed:true,browserQueuesAcknowledged:true,
+      backupManifestSha256:digest,drainedWorkEvidenceSha256:digest,acceptedFieldV2EvidenceSha256:digest,
+      rejectedFieldV1EvidenceSha256:digest,releaseManifestSha256:digest}};
+  async function run(mode,input=manifest) {
+    const queries=[],opened=[];
+    const files=new Map([["/authority","postgresql://rockdev_owner:fixture-only@database:5432/rockdev\n"],
+      ["/manifest",JSON.stringify(input)]]);
+    class Client {
+      async connect() {}
+      async end() {}
+      async query(sql,parameters) {
+        queries.push({sql,parameters});
+        return {rows:sql.includes("active_client_retirement_readiness()")?[{value:{hierarchyEpoch2:true}}]
+          :sql.includes("active_client_retirements WHERE")||sql.includes("activate_active_client_retirement(")?[{id}]:[]};
+      }
+    }
+    const open=async (file,flags)=>{
+      assert.equal(flags,8);opened.push(file);
+      const bytes=Buffer.from(files.get(file));
+      return {stat:async ()=>({isFile:()=>true,size:bytes.length,mode:0o600,mtimeMs:1,ctimeMs:1}),close:async ()=>{},
+        read:async (target,offset,length,position)=>({bytesRead:bytes.copy(target,offset,position,position+length)})};
+    };
+    const promise=execute({O_RDONLY:0,O_NOFOLLOW:8},open,p=>p.startsWith("/"),p=>p,{Client},z,
+      {argv:["node","operator",...(mode?[mode]:[])],env:{ROCKDEV_DATABASE_URL_FILE:"/authority",ROCKDEV_ACTIVE_CLIENT_RETIREMENT_FILE:"/manifest"},stdout:{write(){}}});
+    return {promise,queries,opened};
+  }
+  const inspect=await run();await inspect.promise;
+  assert.deepEqual(inspect.opened,["/authority"]);
+  assert.ok(inspect.queries.every(({sql})=>!sql.includes("activate_active_client_retirement(")));
+  const activate=await run("activate");await activate.promise;
+  assert.deepEqual(activate.queries.find(({sql})=>sql.includes("activate_active_client_retirement(")).parameters,
+    [manifest.retirementId,manifest.activatedBy,manifest.reason,manifest.evidence]);
+  for(const input of [{...manifest,evidence:{...manifest.evidence,browserQueuesAcknowledged:false}},
+    {...manifest,reason:"x".repeat(17000)}]) {
+    const denied=await run("activate",input);await assert.rejects(denied.promise);
+    assert.deepEqual(denied.opened,["/manifest"]);assert.deepEqual(denied.queries,[]);
+  }
 });
 
 test("DGT bounded entrypoint reaches one queue cycle after refresh without changing stop or error boundaries", async (t) => {

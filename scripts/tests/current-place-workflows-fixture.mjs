@@ -123,12 +123,12 @@ export async function historicalEvidence(client) {
   return result;
 }
 
-async function rejected(client, sql, params = [], pattern = /./u) {
+export async function rejected(client, sql, params = [], pattern = /./u) {
   await client.query("SAVEPOINT reject_probe");
   try { await assert.rejects(client.query(sql,params), pattern); }
   finally { await client.query("ROLLBACK TO SAVEPOINT reject_probe"); await client.query("RELEASE SAVEPOINT reject_probe"); }
 }
-async function transaction(client, role, action) {
+export async function transaction(client, role, action) {
   await client.query("BEGIN");
   try {
     if (role) await client.query(`SET LOCAL ROLE ${role}`);

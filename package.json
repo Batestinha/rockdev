@@ -49,6 +49,7 @@
     "db:verify": "tsx scripts/verify-migrations.ts",
     "activate:hierarchy-epoch": "tsx scripts/activate-hierarchy-epoch.ts",
     "retire:legacy-detector": "tsx scripts/retire-legacy-detector-epoch.ts",
+    "retire:active-clients": "tsx scripts/retire-active-clients.ts",
     "dev:api": "npm --workspace @topomare/rockdev-api run dev",
     "dev:web": "npm --workspace @topomare/rockdev-web run dev"
   },

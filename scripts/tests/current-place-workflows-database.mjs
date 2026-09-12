@@ -7,6 +7,7 @@ import { verifyPlaceCommandApi } from "./current-place-command-api-fixture.mjs";
 import { verifyPlaceCommandPublisher } from "./current-place-command-publisher-fixture.mjs";
 import { verifyPlaceCommandReconciliation } from "./current-place-command-reconciliation-fixture.mjs";
 import { verifyPlaceCommandRecovery } from "./current-place-command-recovery-fixture.mjs";
+import { verifyActiveClientRetirement } from "./active-client-retirement-fixture.mjs";
 
 // This bundled worker executes only in the harness-owned disposable API image.
 const pg = createRequire("/app/package.json")("pg");
@@ -43,17 +44,24 @@ try {
   for (const role of roles) await upgrade.query(`CREATE ROLE ${role} NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS`);
   await upgrade.query("CREATE DATABASE rockdev_clean");
   await migrate(await database("rockdev_clean"),migrations,"clean");
-  await migrate(upgrade,migrations.slice(0,-1),"upgrade");
+  const workflowsIndex = migrations.findIndex((item)=>item.name==="048_current_place_workflows.sql");
+  assert.ok(workflowsIndex>0);
+  await migrate(upgrade,migrations.slice(0,workflowsIndex),"upgrade");
   const fixture = await seedHistoricalEvidence(upgrade);
   await verifyPlaceCommandApi(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"),{schemaAvailable:false});
   await verifyPlaceCommandPublisher(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"),{schemaAvailable:false});
   await verifyPlaceCommandRecovery(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"),{schemaAvailable:false});
   const before = await historicalEvidence(upgrade);
-  await migrate(upgrade,migrations.slice(-1),"upgrade");
+  await migrate(upgrade,migrations.slice(workflowsIndex,workflowsIndex+1),"upgrade");
   assert.deepEqual(await historicalEvidence(upgrade),before);
   report.historicalEvidenceSha256 = createHash("sha256").update(JSON.stringify(before)).digest("hex");
   report.checks.push("historic evidence is byte-for-byte unchanged across 047 to 048");
   await verifyCurrentWorkflows(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
+  const beforeRetirement = await historicalEvidence(upgrade);
+  await migrate(upgrade,migrations.slice(workflowsIndex+1),"upgrade");
+  assert.deepEqual(await historicalEvidence(upgrade),beforeRetirement);
+  report.checks.push("migration 049 is additive and preserves existing policy-1 reviews and current command evidence");
+  await verifyActiveClientRetirement(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
   await verifyPlaceCommandApi(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
   await verifyPlaceCommandPublisher(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
   await verifyPlaceCommandRecovery(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));

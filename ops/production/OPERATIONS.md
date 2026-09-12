@@ -365,6 +365,39 @@ service with the expected counts, opaque Platform subject, and retirement reason
 bounded JSON output as deployment evidence. Never delete the immutable detector source, feature,
 event, or provenance rows directly.
 
+For the coordinated place-only client cutoff, apply `049_active_client_retirement.sql`
+additively. The migration does not activate the cutoff. Inspect readiness through the
+digest-pinned operator image:
+
+```sh
+rockdev_compose run --rm --no-deps migrate scripts/retire-active-clients.ts inspect
+```
+
+At the approved release milestone, close ingress and drain legacy work before activation.
+Prepare an operator-readable, owner-private JSON file containing `retirementId` (a stable
+UUID for retries), `activatedBy` (the responsible opaque Platform subject), `reason`, and
+`evidence`. Evidence has exactly these fields: `schemaVersion: 1`,
+`contract: "topomare.rockdev.active-client-retirement.v1"`, `ingressClosed: true`,
+`browserQueuesAcknowledged: true`, and the five lowercase SHA-256 references
+`backupManifestSha256`, `drainedWorkEvidenceSha256`, `acceptedFieldV2EvidenceSha256`,
+`rejectedFieldV1EvidenceSha256`, `releaseManifestSha256`. These reference the reviewed
+backup, drain, field acceptance/rejection and release records. The browser acknowledgement
+must come from the operator; the server cannot observe every browser's local queue.
+
+```sh
+rockdev_compose run --rm --no-deps \
+  --volume /run/rockdev/active-client-retirement.json:/run/rockdev/active-client-retirement.json:ro \
+  --env ROCKDEV_ACTIVE_CLIENT_RETIREMENT_FILE=/run/rockdev/active-client-retirement.json \
+  migrate scripts/retire-active-clients.ts activate
+```
+
+Activation uses restricted operator privileges, refuses competing work after a short lock
+timeout, and records the immutable cutoff, audit event and outbox event atomically. Retry
+with the same manifest after an uncertain response. Preserve the resulting JSON with the
+release record, deploy the complete coordinated images, smoke-test, then reopen ingress.
+The cutoff cannot be reset and does not enable detector tuning. Current v4/field-v2/sync-v3
+work remains supported; legacy records remain archive evidence.
+
 Stage only one acquisition container at a time, probe both image-contained archives, run the
 resource-limited delta publisher, and remove the bootstrap container before restarting the three
 catalog consumers together:
