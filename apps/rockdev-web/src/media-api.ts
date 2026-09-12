@@ -1,5 +1,4 @@
 import {
-  RockdevBoulderCreateResponseSchema,
   RockdevDrawingExportJobStatusSchema,
   RockdevDrawingExportRequestResponseSchema,
   RockdevLineCreateResponseSchema,
@@ -8,9 +7,7 @@ import {
   RockdevPhotoUploadCompletionResponseSchema,
   RockdevPhotoUploadIntentResponseSchema,
   RockdevPlaceMediaResponseSchema,
-  RockdevSiteMediaResponseSchema,
   RockdevTopoStartResponseSchema,
-  type RockdevBoulderCreateRequest,
   type RockdevLineCreateRequest,
   type RockdevPhotoUploadIntentRequest,
   type RockdevTopoStartRequest,
@@ -32,15 +29,6 @@ async function responseError(response: Response): Promise<Error> {
   return new Error(message);
 }
 
-export async function loadSiteMedia(siteId: string, signal?: AbortSignal) {
-  const response = await apiRequest(
-    `/v1/rockdev/sites/${encodeURIComponent(siteId)}/media`,
-    signal ? { signal } : {},
-  );
-  if (!response.ok) throw await responseError(response);
-  return RockdevSiteMediaResponseSchema.parse(await response.json());
-}
-
 export async function loadPlaceMedia(placeId: string, signal?: AbortSignal) {
   const response = await apiRequest(
     `/v2/rockdev/places/${encodeURIComponent(placeId)}/media`,
@@ -48,19 +36,6 @@ export async function loadPlaceMedia(placeId: string, signal?: AbortSignal) {
   );
   if (!response.ok) throw await responseError(response);
   return RockdevPlaceMediaResponseSchema.parse(await response.json());
-}
-
-export async function createBoulder(siteId: string, request: RockdevBoulderCreateRequest) {
-  const response = await apiRequest(
-    `/v1/rockdev/sites/${encodeURIComponent(siteId)}/boulders`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(request),
-    },
-  );
-  if (!response.ok) throw await responseError(response);
-  return RockdevBoulderCreateResponseSchema.parse(await response.json());
 }
 
 export async function uploadPhoto(

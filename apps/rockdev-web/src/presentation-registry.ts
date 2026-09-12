@@ -9,7 +9,7 @@ export const lifecyclePresentation: Record<RockdevPlaceLifecycle, {
   label: string; color: string; glyph: string;
 }> = {
   POTENTIAL_UNVISITED: { label: "Potential · unvisited", color: "#1677ff", glyph: "?" },
-  SCOUTED: { label: "Scouted potential", color: "#722ed1", glyph: "◉" },
+  SCOUTED: { label: "Scouted", color: "#722ed1", glyph: "◉" },
   BUSTED: { label: "Busted", color: "#737373", glyph: "×" },
   DEVELOPMENT_STARTED: { label: "Development begun", color: "#d46b08", glyph: "◆" },
   DEVELOPMENT_ADVANCED: { label: "Development advanced", color: "#237804", glyph: "★" },

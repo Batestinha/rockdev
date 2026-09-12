@@ -1,74 +1,42 @@
 import {
-  RockdevCatalogProposalResponseSchema,
-  RockdevPromotionReadinessResponseSchema,
-  RockdevPromotionSiteStatusResponseSchema,
-  RockdevPromotionSnapshotResponseSchema,
-  type RockdevCatalogProposalRequest,
-  type RockdevPromotionSnapshotRequest,
+  RockdevPlacePromotionV2RequestSchema, RockdevPlacePromotionSubmitRequestSchema,
+  RockdevPlacePromotionSnapshotV2Schema, RockdevPlacePromotionSubmissionResponseSchema, UuidSchema,
+  type RockdevPlacePromotionV2Request, type RockdevPlacePromotionSubmitRequest,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 
-async function responseError(response: Response): Promise<Error> {
-  let message = `request failed (${response.status})`;
-  try {
-    const body = (await response.json()) as { message?: unknown; error?: unknown };
-    if (typeof body.message === "string" && body.message.trim() !== "") {
-      message = body.message;
-    } else if (typeof body.error === "string" && body.error.trim() !== "") {
-      message = body.error;
-    }
-  } catch {
-    // Preserve the status-derived message for non-JSON failures.
+async function result(response: Response): Promise<unknown> {
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({})) as { message?: unknown; error?: unknown };
+    throw new Error(typeof body.message === "string" ? body.message : typeof body.error === "string"
+      ? body.error : `Catalog promotion request failed (${response.status})`);
   }
-  return new Error(message);
+  return response.json();
 }
-
-export async function loadPromotionReadiness(siteId: string, signal?: AbortSignal) {
-  const response = await apiRequest(
-    `/v1/rockdev/sites/${encodeURIComponent(siteId)}/promotion-readiness`,
-    signal ? { signal } : {},
-  );
-  if (!response.ok) throw await responseError(response);
-  return RockdevPromotionReadinessResponseSchema.parse(await response.json());
+export async function createPromotionSnapshot(input: RockdevPlacePromotionV2Request) {
+  const request = RockdevPlacePromotionV2RequestSchema.parse(input);
+  return RockdevPlacePromotionSnapshotV2Schema.parse(await result(await apiRequest("/v2/rockdev/place-promotion-snapshots", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
+  })));
 }
-
-export async function loadPromotionStatus(siteId: string, signal?: AbortSignal) {
-  const response = await apiRequest(
-    `/v1/rockdev/sites/${encodeURIComponent(siteId)}/promotion-status`,
-    signal ? { signal } : {},
-  );
-  if (!response.ok) throw await responseError(response);
-  return RockdevPromotionSiteStatusResponseSchema.parse(await response.json());
+export async function loadPromotionSnapshot(snapshotId: string) {
+  const id = UuidSchema.parse(snapshotId);
+  const snapshot = RockdevPlacePromotionSnapshotV2Schema.parse(await result(await apiRequest(
+    `/v2/rockdev/place-promotion-snapshots/${encodeURIComponent(id)}`,
+  )));
+  if (snapshot.snapshotId !== id) throw new Error("Promotion snapshot identity mismatch");
+  return snapshot;
 }
-
-export async function createPromotionSnapshot(
-  siteId: string,
-  request: RockdevPromotionSnapshotRequest,
-) {
-  const response = await apiRequest(
-    `/v1/rockdev/sites/${encodeURIComponent(siteId)}/promotion-snapshots`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(request),
+export async function submitPromotionSnapshot(snapshotId: string, input: RockdevPlacePromotionSubmitRequest) {
+  const id = UuidSchema.parse(snapshotId);
+  const request = RockdevPlacePromotionSubmitRequestSchema.parse(input);
+  const receipt = RockdevPlacePromotionSubmissionResponseSchema.parse(await result(await apiRequest(
+    `/v2/rockdev/place-promotion-snapshots/${encodeURIComponent(id)}/catalog-submission`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
     },
-  );
-  if (!response.ok) throw await responseError(response);
-  return RockdevPromotionSnapshotResponseSchema.parse(await response.json());
-}
-
-export async function submitPromotionSnapshot(
-  snapshotId: string,
-  request: RockdevCatalogProposalRequest,
-) {
-  const response = await apiRequest(
-    `/v1/rockdev/promotion-snapshots/${encodeURIComponent(snapshotId)}/catalog-submission`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(request),
-    },
-  );
-  if (!response.ok) throw await responseError(response);
-  return RockdevCatalogProposalResponseSchema.parse(await response.json());
+  )));
+  if (receipt.snapshotId !== id || receipt.snapshotSha256 !== request.expectedSnapshotSha256) {
+    throw new Error("Catalog submission receipt does not match the reviewed snapshot");
+  }
+  return receipt;
 }

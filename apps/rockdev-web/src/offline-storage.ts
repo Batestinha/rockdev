@@ -1,26 +1,15 @@
+import { z } from "zod";
 import {
-  RockdevOfflineSyncBatchV1Schema,
-  RockdevOfflineSyncBatchV2Schema,
+  IsoDateTimeSchema, UuidSchema,
+  ROCKDEV_OFFLINE_V6_CONTRACT,
   RockdevOfflineSyncBatchV3Schema,
-  RockdevOfflineWorkspaceManifestV1Schema,
-  RockdevOfflineWorkspaceManifestV2Schema,
-  RockdevOfflineWorkspaceManifestV3Schema,
-  RockdevOfflineWorkspaceManifestV4Schema,
+  RockdevOfflineSyncReceiptV1Schema,
   RockdevOfflineWorkspaceManifestV5Schema,
+  RockdevOfflineWorkspaceManifestV6Schema,
   RockdevPlaceMediaResponseSchema,
-  RockdevSiteListResponseSchema,
-  RockdevSiteMediaResponseSchema,
-  type RockdevOfflineSyncBatchV1,
-  type RockdevOfflineSyncBatchV2,
   type RockdevOfflineSyncBatchV3,
-  type RockdevOfflineWorkspaceManifestV1,
-  type RockdevOfflineWorkspaceManifestV2,
-  type RockdevOfflineWorkspaceManifestV3,
-  type RockdevOfflineWorkspaceManifestV4,
-  type RockdevOfflineWorkspaceManifestV5,
-  type RockdevPlaceMediaResponse,
-  type RockdevSiteListResponse,
-  type RockdevSiteMediaResponse,
+  type RockdevOfflineSyncReceiptV1,
+  type RockdevOfflineWorkspaceManifestV6,
 } from "@topomare/rockdev-contracts";
 
 const DATABASE_NAME = "topomare-rockdev-offline-v1";
@@ -50,36 +39,65 @@ interface QueueIndex {
   submissionState?: "NEVER_ATTEMPTED" | "SUBMISSION_ATTEMPTED";
 }
 
-export interface RockdevOfflineSnapshot {
-  identity: { id: string; displayName: string };
-  workspace: RockdevOfflineWorkspace;
-  sites: RockdevSiteListResponse;
-  mediaBySite: Record<string, RockdevSiteMediaResponse>;
-  mediaByPlace: Record<string, RockdevPlaceMediaResponse>;
-  cachedAt: string;
+const SnapshotSchema = z.object({
+  identity: z.object({ id: UuidSchema, displayName: z.string().min(1).max(1_000) }).strict(),
+  workspace: RockdevOfflineWorkspaceManifestV6Schema,
+  mediaByPlace: z.record(UuidSchema, RockdevPlaceMediaResponseSchema),
+  cachedAt: IsoDateTimeSchema,
+}).strict();
+
+export type RockdevOfflineSnapshot = z.infer<typeof SnapshotSchema>;
+export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6;
+export type RockdevQueuedOfflineBatch = RockdevOfflineSyncBatchV3;
+
+// This is the sole retired workspace reader. Its output is persisted once; the
+// original encrypted snapshot is archived atomically, including old Site caches.
+export function upgradeRockdevOfflineSnapshot(value: unknown): {
+  snapshot: RockdevOfflineSnapshot; migrated: boolean;
+} {
+  const candidate = z.object({ workspace: z.object({ schemaVersion: z.number() }).passthrough() })
+    .passthrough().parse(value);
+  if (candidate.workspace.schemaVersion === 6) {
+    return { snapshot: SnapshotSchema.parse(value), migrated: false };
+  }
+  if (candidate.workspace.schemaVersion !== 5) {
+    throw new Error("This saved workspace format is retired. Its encrypted data has been preserved.");
+  }
+  const old = RockdevOfflineWorkspaceManifestV5Schema.parse(candidate.workspace);
+  const { assignments: _retiredAssignments, ...places } = old;
+  const snapshot = SnapshotSchema.parse({
+    identity: candidate.identity,
+    workspace: {
+      ...places, schemaVersion: 6, contract: ROCKDEV_OFFLINE_V6_CONTRACT,
+      mapCatalog: old.mapCatalog.schemaVersion === 3 ? old.mapCatalog : null,
+    },
+    mediaByPlace: candidate.mediaByPlace ?? {},
+    cachedAt: candidate.cachedAt,
+  });
+  return { snapshot, migrated: true };
 }
 
-export type RockdevOfflineWorkspace =
-  | RockdevOfflineWorkspaceManifestV1
-  | RockdevOfflineWorkspaceManifestV2
-  | RockdevOfflineWorkspaceManifestV3
-  | RockdevOfflineWorkspaceManifestV4
-  | RockdevOfflineWorkspaceManifestV5;
+const QueueStateSchema = z.object({
+  attempts: z.number().int().nonnegative().safe(),
+  earlierAttemptsUnknown: z.boolean(),
+  lastAttemptAt: IsoDateTimeSchema.optional(),
+  receipt: RockdevOfflineSyncReceiptV1Schema.optional(),
+  error: z.string().max(2_000).optional(),
+}).strict();
+type QueueState = z.infer<typeof QueueStateSchema>;
+export interface RockdevOfflineQueueEntry extends QueueState {
+  batch: RockdevQueuedOfflineBatch;
+  submissionState: "NEVER_ATTEMPTED" | "SUBMISSION_ATTEMPTED";
+}
+export function isTerminalOfflineReceipt(receipt?: RockdevOfflineSyncReceiptV1): boolean {
+  return receipt !== undefined && ["APPLIED", "QUARANTINED", "FAILED"].includes(receipt.stage);
+}
 
-export type RockdevQueuedOfflineBatch =
-  | RockdevOfflineSyncBatchV1
-  | RockdevOfflineSyncBatchV2
-  | RockdevOfflineSyncBatchV3;
-
-function parseOfflineWorkspace(value: unknown): RockdevOfflineWorkspace {
-  const v5 = RockdevOfflineWorkspaceManifestV5Schema.safeParse(value);
-  if (v5.success) return v5.data;
-  const v4 = RockdevOfflineWorkspaceManifestV4Schema.safeParse(value);
-  if (v4.success) return v4.data;
-  const latest = RockdevOfflineWorkspaceManifestV3Schema.safeParse(value);
-  if (latest.success) return latest.data;
-  const current = RockdevOfflineWorkspaceManifestV2Schema.safeParse(value);
-  return current.success ? current.data : RockdevOfflineWorkspaceManifestV1Schema.parse(value);
+function sameRecord(left?: EncryptedRecord, right?: EncryptedRecord): boolean {
+  if (!left || !right) return left === right;
+  const a = new Uint8Array(left.iv);
+  const b = new Uint8Array(right.iv);
+  return left.updatedAt === right.updatedAt && a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
 export interface RockdevOfflineStorageCapabilities {
@@ -280,96 +298,153 @@ export class RockdevEncryptedOfflineStore {
   }
 
   async saveSnapshot(snapshot: RockdevOfflineSnapshot): Promise<void> {
-    const validated: RockdevOfflineSnapshot = {
-      identity: {
-        id: snapshot.identity.id,
-        displayName: snapshot.identity.displayName,
-      },
-      workspace: parseOfflineWorkspace(snapshot.workspace),
-      sites: RockdevSiteListResponseSchema.parse(snapshot.sites),
-      mediaBySite: Object.fromEntries(Object.entries(snapshot.mediaBySite).map(
-        ([siteId, media]) => [siteId, RockdevSiteMediaResponseSchema.parse(media)],
-      )),
-      mediaByPlace: Object.fromEntries(Object.entries(snapshot.mediaByPlace).map(
-        ([placeId, media]) => [placeId, RockdevPlaceMediaResponseSchema.parse(media)],
-      )),
-      cachedAt: snapshot.cachedAt,
-    };
-    await this.putEncrypted("snapshot", validated);
+    await this.putEncrypted("snapshot", SnapshotSchema.parse(snapshot));
   }
 
   async loadSnapshot(): Promise<RockdevOfflineSnapshot | undefined> {
-    const value = await this.getEncrypted("snapshot");
-    if (value === undefined) return undefined;
-    const candidate = value as RockdevOfflineSnapshot;
-    return {
-      identity: {
-        id: String(candidate.identity.id),
-        displayName: String(candidate.identity.displayName),
-      },
-      workspace: parseOfflineWorkspace(candidate.workspace),
-      sites: RockdevSiteListResponseSchema.parse(candidate.sites),
-      mediaBySite: Object.fromEntries(Object.entries(candidate.mediaBySite ?? {}).map(
-        ([siteId, media]) => [siteId, RockdevSiteMediaResponseSchema.parse(media)],
-      )),
-      mediaByPlace: Object.fromEntries(Object.entries(candidate.mediaByPlace ?? {}).map(
-        ([placeId, media]) => [placeId, RockdevPlaceMediaResponseSchema.parse(media)],
-      )),
-      cachedAt: String(candidate.cachedAt),
-    };
+    const source = await this.getRecord("snapshot");
+    if (!source) return undefined;
+    const { snapshot, migrated } = upgradeRockdevOfflineSnapshot(await this.decryptRecord(source));
+    // Retired sync formats fail before migration; neither queue nor snapshot is destroyed.
+    await this.queueEntries();
+    if (migrated) {
+      const replacement = await this.encryptRecord("snapshot", snapshot);
+      const transaction = this.database.transaction("records", "readwrite");
+      const done = transactionPromise(transaction);
+      const records = transaction.objectStore("records");
+      const current = await requestPromise(records.get("snapshot")) as EncryptedRecord | undefined;
+      if (!sameRecord(current, source)) {
+        transaction.abort();
+        await done.catch(() => undefined);
+        throw new Error("The saved workspace changed in another window. Unlock it again to finish upgrading.");
+      }
+      records.add({ ...source, id: "snapshot:v5" } satisfies EncryptedRecord);
+      records.put(replacement);
+      await done;
+    }
+    return snapshot;
   }
 
   async enqueue(batchInput: RockdevQueuedOfflineBatch): Promise<void> {
-    const batch = batchInput.schemaVersion === 3
-      ? RockdevOfflineSyncBatchV3Schema.parse(batchInput)
-      : batchInput.schemaVersion === 2
-        ? RockdevOfflineSyncBatchV2Schema.parse(batchInput)
-        : RockdevOfflineSyncBatchV1Schema.parse(batchInput);
-    await this.putEncrypted(`queue:${batch.batchId}`, batch);
-    const transaction = this.database.transaction("queue", "readwrite");
-    transaction.objectStore("queue").put({
-      id: batch.batchId,
-      createdAt: batch.createdAt,
-      submissionState: batch.schemaVersion === 1 ? "NEVER_ATTEMPTED" : batch.submissionState,
+    const batch = RockdevOfflineSyncBatchV3Schema.parse(batchInput);
+    if (batch.submissionState !== "NEVER_ATTEMPTED") throw new Error("New local work must be unsubmitted");
+    const record = await this.encryptRecord(`queue:${batch.batchId}`, batch);
+    const transaction = this.database.transaction(["queue", "records"], "readwrite");
+    transaction.objectStore("records").add(record);
+    transaction.objectStore("queue").add({
+      id: batch.batchId, createdAt: batch.createdAt, submissionState: batch.submissionState,
     } satisfies QueueIndex);
     await transactionPromise(transaction);
   }
 
-  async pendingBatches(): Promise<RockdevQueuedOfflineBatch[]> {
+  private async readQueue(batchId: string) {
+    const transaction = this.database.transaction(["queue", "records"], "readonly");
+    const done = transactionPromise(transaction);
+    const [index, batchRecord, stateRecord] = await Promise.all([
+      requestPromise(transaction.objectStore("queue").get(batchId)) as Promise<QueueIndex | undefined>,
+      requestPromise(transaction.objectStore("records").get(`queue:${batchId}`)) as Promise<EncryptedRecord | undefined>,
+      requestPromise(transaction.objectStore("records").get(`queue-state:${batchId}`)) as Promise<EncryptedRecord | undefined>,
+    ]);
+    await done;
+    if (!index || !batchRecord) throw new Error("The encrypted offline queue is incomplete; its data has been preserved");
+    const raw = await this.decryptRecord(batchRecord);
+    RockdevOfflineSyncBatchV3Schema.parse(raw);
+    // Validation must never rewrite the saved request used for idempotent retries.
+    const batch = raw as RockdevQueuedOfflineBatch;
+    if (batch.batchId !== batchId) throw new Error("Offline queue identity mismatch");
+    const state = stateRecord ? QueueStateSchema.parse(await this.decryptRecord(stateRecord)) : {
+      attempts: 0, earlierAttemptsUnknown: index.submissionState !== "NEVER_ATTEMPTED" ||
+        batch.submissionState !== "NEVER_ATTEMPTED",
+    };
+    if (state.receipt && state.receipt.batchId !== batchId) throw new Error("Offline receipt identity mismatch");
+    const submissionState = index.submissionState === "NEVER_ATTEMPTED" &&
+      batch.submissionState === "NEVER_ATTEMPTED" && state.attempts === 0 && !state.earlierAttemptsUnknown && !state.receipt
+      ? "NEVER_ATTEMPTED" as const : "SUBMISSION_ATTEMPTED" as const;
+    return { index, stateRecord, entry: { ...state, batch, submissionState } };
+  }
+
+  async queueEntries(): Promise<RockdevOfflineQueueEntry[]> {
     const transaction = this.database.transaction("queue", "readonly");
     const done = transactionPromise(transaction);
     const indexes = await requestPromise(transaction.objectStore("queue").getAll()) as QueueIndex[];
     await done;
-    const batches = await Promise.all(indexes
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
-      .map(async (index) => {
-        const value = await this.getEncrypted(`queue:${index.id}`);
-        const v3 = RockdevOfflineSyncBatchV3Schema.safeParse(value);
-        if (v3.success) return v3.data;
-        const v2 = RockdevOfflineSyncBatchV2Schema.safeParse(value);
-        return v2.success ? v2.data : RockdevOfflineSyncBatchV1Schema.parse(value);
-      }));
-    return batches;
+    return Promise.all(indexes.sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+      .map(async (index) => (await this.readQueue(index.id)).entry));
+  }
+
+  async pendingBatches(): Promise<RockdevQueuedOfflineBatch[]> {
+    return (await this.queueEntries()).filter((entry) => !isTerminalOfflineReceipt(entry.receipt))
+      .map((entry) => entry.batch);
+  }
+
+  private async updateQueueState(batchId: string, update: (state: QueueState) => QueueState): Promise<void> {
+    for (let retry = 0; retry < 3; retry += 1) {
+      const prior = await this.readQueue(batchId);
+      const { batch: _batch, submissionState: _submission, ...state } = prior.entry;
+      const next = QueueStateSchema.parse(update(state));
+      const record = await this.encryptRecord(`queue-state:${batchId}`, next);
+      const transaction = this.database.transaction(["queue", "records"], "readwrite");
+      const done = transactionPromise(transaction);
+      const records = transaction.objectStore("records");
+      const queue = transaction.objectStore("queue");
+      const [currentIndex, currentState] = await Promise.all([
+        requestPromise(queue.get(batchId)) as Promise<QueueIndex | undefined>,
+        requestPromise(records.get(`queue-state:${batchId}`)) as Promise<EncryptedRecord | undefined>,
+      ]);
+      if (!currentIndex || currentIndex.submissionState !== prior.index.submissionState ||
+          !sameRecord(currentState, prior.stateRecord)) {
+        transaction.abort();
+        await done.catch(() => undefined);
+        if (!currentIndex) throw new Error("Offline batch disappeared before submission");
+        continue;
+      }
+      records.put(record);
+      queue.put({ ...currentIndex, submissionState: "SUBMISSION_ATTEMPTED" } satisfies QueueIndex);
+      await done;
+      return;
+    }
+    throw new Error("Offline work changed in another window; retry synchronization");
   }
 
   async markBatchSubmissionAttempted(batchId: string): Promise<void> {
-    const transaction = this.database.transaction("queue", "readwrite");
-    const done = transactionPromise(transaction);
-    const store = transaction.objectStore("queue");
-    const current = await requestPromise(store.get(batchId)) as QueueIndex | undefined;
-    if (!current) {
-      transaction.abort();
-      throw new Error("Offline batch disappeared before submission");
-    }
-    store.put({ ...current, submissionState: "SUBMISSION_ATTEMPTED" } satisfies QueueIndex);
-    await done;
+    await this.updateQueueState(batchId, (state) => {
+      if (isTerminalOfflineReceipt(state.receipt)) throw new Error("This batch already has a terminal receipt");
+      const { error: _error, ...previous } = state;
+      return { ...previous, attempts: state.attempts + 1, lastAttemptAt: new Date().toISOString() };
+    });
   }
 
-  async acknowledgeBatch(batchId: string): Promise<void> {
+  async recordBatchReceipt(batchId: string, input: RockdevOfflineSyncReceiptV1): Promise<void> {
+    const receipt = RockdevOfflineSyncReceiptV1Schema.parse(input);
+    if (receipt.batchId !== batchId) throw new Error("Offline receipt identity mismatch");
+    await this.updateQueueState(batchId, (state) => isTerminalOfflineReceipt(state.receipt)
+      ? state : { ...state, receipt });
+  }
+
+  async recordBatchError(batchId: string, error: string): Promise<void> {
+    await this.updateQueueState(batchId, (state) => ({ ...state, error: error.slice(0, 2_000) }));
+  }
+
+  async discardBatch(batchId: string): Promise<void> {
+    const prior = await this.readQueue(batchId);
+    if (prior.entry.submissionState !== "NEVER_ATTEMPTED") throw new Error("Only never-submitted local work can be discarded");
     const transaction = this.database.transaction(["queue", "records"], "readwrite");
-    transaction.objectStore("queue").delete(batchId);
-    transaction.objectStore("records").delete(`queue:${batchId}`);
-    await transactionPromise(transaction);
+    const done = transactionPromise(transaction);
+    const queue = transaction.objectStore("queue");
+    const records = transaction.objectStore("records");
+    const [current, state] = await Promise.all([
+      requestPromise(queue.get(batchId)) as Promise<QueueIndex | undefined>,
+      requestPromise(records.get(`queue-state:${batchId}`)) as Promise<EncryptedRecord | undefined>,
+    ]);
+    if (!current || current.submissionState !== "NEVER_ATTEMPTED" || !sameRecord(state, prior.stateRecord)) {
+      transaction.abort();
+      await done.catch(() => undefined);
+      throw new Error("Offline work changed before discard; refresh the queue");
+    }
+    queue.delete(batchId);
+    records.delete(`queue:${batchId}`);
+    records.delete(`queue-state:${batchId}`);
+    await done;
   }
 
   async setMobileDataAllowed(allowed: boolean): Promise<void> {
@@ -444,35 +519,33 @@ export class RockdevEncryptedOfflineStore {
     }
   }
 
-  private async putEncrypted(id: string, value: unknown): Promise<void> {
+  private async encryptRecord(id: string, value: unknown): Promise<EncryptedRecord> {
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const plaintext = new TextEncoder().encode(JSON.stringify(value));
     const ciphertext = await crypto.subtle.encrypt(
-      { name: "AES-GCM", iv },
-      this.encryptionKey,
-      plaintext,
+      { name: "AES-GCM", iv }, this.encryptionKey,
+      new TextEncoder().encode(JSON.stringify(value)),
     );
+    return { id, iv: iv.buffer, ciphertext, updatedAt: new Date().toISOString() };
+  }
+
+  private async putEncrypted(id: string, value: unknown): Promise<void> {
+    const record = await this.encryptRecord(id, value);
     const transaction = this.database.transaction("records", "readwrite");
-    transaction.objectStore("records").put({
-      id,
-      iv: iv.buffer,
-      ciphertext,
-      updatedAt: new Date().toISOString(),
-    } satisfies EncryptedRecord);
+    transaction.objectStore("records").put(record);
     await transactionPromise(transaction);
   }
 
-  private async getEncrypted(id: string): Promise<unknown | undefined> {
+  private async getRecord(id: string): Promise<EncryptedRecord | undefined> {
     const transaction = this.database.transaction("records", "readonly");
     const done = transactionPromise(transaction);
-    const record = await requestPromise(transaction.objectStore("records").get(id)) as
-      EncryptedRecord | undefined;
+    const record = await requestPromise(transaction.objectStore("records").get(id)) as EncryptedRecord | undefined;
     await done;
-    if (!record) return undefined;
+    return record;
+  }
+
+  private async decryptRecord(record: EncryptedRecord): Promise<unknown> {
     const plaintext = await crypto.subtle.decrypt(
-      { name: "AES-GCM", iv: record.iv },
-      this.encryptionKey,
-      record.ciphertext,
+      { name: "AES-GCM", iv: record.iv }, this.encryptionKey, record.ciphertext,
     );
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(plaintext));
   }

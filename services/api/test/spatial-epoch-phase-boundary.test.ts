@@ -11,6 +11,7 @@ describe("spatial-epoch migration-phase boundary", () => {
       throw new Error("disabled spatial-epoch route reached the database");
     });
     const access = {
+      check: vi.fn(async () => ({ allowed: true })),
       runAuthorized: vi.fn(async (_request, operation) => operation({
         topomareUserId: actorId,
         permissionKey: "rockdev.admin",
@@ -68,15 +69,10 @@ describe("spatial-epoch migration-phase boundary", () => {
         url: `/v2/rockdev/place-promotion-snapshots/${resourceId}/catalog-submission`,
         payload: {},
       },
-      { method: "GET", url: `/v2/rockdev/offline/workspace?projectId=${resourceId}` },
-      { method: "POST", url: "/v2/rockdev/offline/batches", payload: {} },
-      {
-        method: "POST",
-        url: `/v2/rockdev/offline/batches/${resourceId}/cancellations`,
-        payload: {},
-      },
-      { method: "GET", url: `/v2/rockdev/offline/batches/${resourceId}` },
-      { method: "GET", url: "/v2/rockdev/offline/field-project" },
+      { method: "GET", url: `/v3/rockdev/offline/workspace?projectId=${resourceId}` },
+      { method: "POST", url: "/v3/rockdev/offline/batches", payload: {} },
+      { method: "GET", url: `/v3/rockdev/offline/batches/${resourceId}` },
+      { method: "GET", url: "/v3/rockdev/offline/field-project" },
       { method: "POST", url: "/v2/rockdev/place-field-assignments", payload: {} },
       {
         method: "POST",
@@ -94,12 +90,27 @@ describe("spatial-epoch migration-phase boundary", () => {
 
       const uploadResponse = await server.inject({
         method: "PUT",
-        url: `/v2/rockdev/offline/batches/${resourceId}/objects/${resourceId}`,
+        url: `/v3/rockdev/offline/batches/${resourceId}/objects/${resourceId}`,
         headers: { ...authorization, "content-type": "application/octet-stream" },
         payload: Buffer.from("disabled"),
       });
       expect(uploadResponse.statusCode).toBe(503);
       expect(uploadResponse.json()).toEqual({ error: "spatial_epoch_disabled" });
+      const bootstrap = await server.inject({ method: "GET", url: "/v3/rockdev/workspace-bootstrap", headers: authorization });
+      expect(bootstrap.statusCode).toBe(200);
+      expect(bootstrap.headers["cache-control"]).toBe("no-store");
+      expect(bootstrap.json()).toMatchObject({ schemaVersion: 3,
+        formats: { workspace: 6, sync: 3, mapCatalog: 3, mapPack: 2 },
+        capabilities: { canCreate: false, canTransition: false, canCurate: false } });
+      expect((await server.inject({ method: "GET", url: "/v1/rockdev/map-catalog", headers: authorization })).statusCode).toBe(404);
+      for (const version of [1, 2]) {
+        for (const [method, suffix] of [["GET", "workspace"], ["POST", "batches"],
+          ["GET", `batches/${resourceId}`], ["PUT", `batches/${resourceId}/objects/${resourceId}`]] as const) {
+          const retired = await server.inject({ method, url: `/v${version}/rockdev/offline/${suffix}`,
+            headers: authorization });
+          expect(retired.statusCode).toBe(404);
+        }
+      }
       expect(query).not.toHaveBeenCalled();
     } finally {
       await server.close();

@@ -97,7 +97,6 @@ const server = createServer({
       maximumPngBytes: config.drawpileExportSource.maximumPngBytes,
     },
   } : {}),
-  ...(config.offlineMapSource ? { offlineMapSource: config.offlineMapSource } : {}),
   ...(mapCatalog ? { mapCatalog } : {}),
   ...(config.detectorImport ? { detectorImport: config.detectorImport } : {}),
 });

@@ -1,10 +1,9 @@
 import type {
   RockdevMapCatalog,
   RockdevPlaceV2,
-  RockdevSiteRecord,
 } from "@topomare/rockdev-contracts";
 import { describe, expect, it } from "vitest";
-import { catalogStyle, mapPointsGeoJson } from "../src/SiteMap.js";
+import { catalogStyle, mapPointsGeoJson } from "../src/PlaceMap.js";
 import { mapMarkerImageId, mapMarkerKinds } from "../src/presentation-registry.js";
 
 describe("resident MapLibre basemap stacks", () => {
@@ -98,13 +97,7 @@ describe("development location map points", () => {
       .toBe("rockdev-marker-BOULDER-POTENTIAL_UNVISITED");
   });
 
-  it("keeps standalone marker proposals and legacy human-created sites visible at high zoom", () => {
-    const site = {
-      id: "human-site",
-      name: "Blocos dos Amores",
-      state: "POTENTIAL_UNVISITED",
-      location: { type: "Point", coordinates: [-9.090703, 38.440216] },
-    } as RockdevSiteRecord;
+  it("keeps standalone place proposals visible at high zoom", () => {
     const region = {
       placeId: "arrabida-region",
       parentPlaceId: null,
@@ -117,13 +110,11 @@ describe("development location map points", () => {
       labelPoint: { type: "Point", coordinates: [-9.006649244, 38.48231067] },
     } as RockdevPlaceV2;
 
-    const points = mapPointsGeoJson([site], [region], undefined, 14);
+    const points = mapPointsGeoJson([region], undefined, 14);
 
     expect(points.features.map((feature) => feature.id)).toEqual([
       "arrabida-region",
-      "human-site",
     ]);
-    expect(points.features[1]?.properties?.name).toBe("Blocos dos Amores");
   });
 
   it("replaces a hierarchy parent only when a visible child can take its place", () => {
@@ -150,7 +141,7 @@ describe("development location map points", () => {
       labelPoint: { type: "Point", coordinates: [-9.01, 38.47] },
     } as RockdevPlaceV2;
 
-    expect(mapPointsGeoJson([], [region, area], undefined, 14).features
+    expect(mapPointsGeoJson([region, area], undefined, 14).features
       .map((feature) => feature.id)).toEqual(["area"]);
   });
 
@@ -167,26 +158,7 @@ describe("development location map points", () => {
       labelPoint: { type: "Point", coordinates: [-9.006649244, 38.48231067] },
     } as RockdevPlaceV2;
 
-    expect(mapPointsGeoJson([], [area], undefined, 14).features).toEqual([]);
+    expect(mapPointsGeoJson([area], undefined, 14).features).toEqual([]);
   });
 
-  it("renders visible hierarchy points alongside human-created sites", () => {
-    const site = {
-      id: "human-site",
-      name: "Human site",
-      state: "POTENTIAL_UNVISITED",
-      location: { type: "Point", coordinates: [-9.09, 38.44] },
-    } as RockdevSiteRecord;
-    const region = {
-      placeId: "region",
-      name: "Region",
-      kind: "REGION",
-      lifecycle: "SCOUTED",
-      revealChildrenAtZoom: 10,
-      labelPoint: { type: "Point", coordinates: [-9, 38.48] },
-    } as RockdevPlaceV2;
-
-    expect(mapPointsGeoJson([site], [region], undefined, 9).features
-      .map((feature) => feature.id)).toEqual(["region", "human-site"]);
-  });
 });

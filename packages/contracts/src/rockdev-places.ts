@@ -608,3 +608,13 @@ export const RockdevPlacePromotionSubmissionResponseSchema = z.object({
 export type RockdevPlacePromotionSubmissionResponse = z.infer<
   typeof RockdevPlacePromotionSubmissionResponseSchema
 >;
+
+export const RockdevBootstrapV3Schema = z.object({
+  schemaVersion: z.literal(3),
+  contract: z.literal("topomare.rockdev.bootstrap.v3"),
+  capabilities: z.object({
+    canCreate: z.boolean(), canTransition: z.boolean(), canCurate: z.boolean(), canAdmin: z.boolean(),
+  }).strict(),
+  formats: z.object({ workspace: z.literal(6), sync: z.literal(3), mapCatalog: z.literal(3), mapPack: z.literal(2) }).strict(),
+}).strict();
+export type RockdevBootstrapV3 = z.infer<typeof RockdevBootstrapV3Schema>;

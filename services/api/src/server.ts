@@ -22,14 +22,10 @@ import {
   RockdevDetectorSourceApprovalV2RequestSchema,
   RockdevDetectorSourceApprovalRequestSchema,
   RockdevDetectorSourceRegistrationSchema,
-  RockdevFieldAssignmentCreateRequestSchema,
   RockdevFieldAssignmentRevokeRequestSchema,
   RockdevPlaceFieldAssignmentCreateRequestSchema,
   RockdevLineCreateRequestSchema,
-  RockdevOfflineSyncBatchV1Schema,
-  RockdevOfflineSyncBatchV2Schema,
   RockdevOfflineSyncBatchV3Schema,
-  RockdevOfflineBatchCancellationRequestSchema,
   RockdevBoulderCreateV2RequestSchema,
   RockdevContainerGeometryPreviewRequestSchema,
   RockdevGeometryPreviewConfirmationRequestSchema,
@@ -135,7 +131,6 @@ import {
 import {
   RockdevOfflineFieldError,
   RockdevOfflineFieldService,
-  type RockdevOfflineMapSource,
 } from "./rockdev/offline-field-service.js";
 import { RockdevMapPackError, RockdevMapPackService } from "./rockdev/map-pack-service.js";
 import {
@@ -190,9 +185,6 @@ const PreviewParamsSchema = IdParamsSchema("previewId");
 const DgtValidationParamsSchema = IdParamsSchema("validationId");
 const DgtJobParamsSchema = IdParamsSchema("jobId");
 const DetectorGenerationProfileParamsSchema = IdParamsSchema("profileId");
-const LegacyOfflineWorkspaceQuerySchema = z.object({
-  projectId: z.string().trim().min(1).max(255).default("rockdev-field"),
-}).strict();
 const OfflineWorkspaceQuerySchema = z.object({
   projectId: z.string().trim().min(1).max(255).optional(),
 }).strict();
@@ -321,7 +313,6 @@ export function createServer(input: {
     serviceToken: string;
     maximumPngBytes: number;
   };
-  offlineMapSource?: RockdevOfflineMapSource;
   mapCatalog?: RockdevMapCatalog;
   detectorImport?: { token: string; subjectUserId: string };
   featureFlags?: {
@@ -362,7 +353,6 @@ export function createServer(input: {
   const offline = new RockdevOfflineFieldService(
     input.pool,
     input.access,
-    input.offlineMapSource,
     input.mapCatalog,
   );
   const detector = input.detectorImport
@@ -557,9 +547,24 @@ export function createServer(input: {
       : reply.code(503).send({ status: "not_ready" });
   });
 
-  server.get("/v1/rockdev/map-catalog", async (request, reply) =>
+  server.get("/v3/rockdev/workspace-bootstrap", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      const permissions = ["rockdev.location.create", "rockdev.location.transition", "rockdev.curate", "rockdev.admin"];
+      const decisions = await Promise.all(permissions.map((permissionKey) => input.access.check({
+        userId: actor.topomareUserId, applicationKey: "rockdev", permissionKey,
+      })));
+      const enabled = input.featureFlags?.spatialEpoch === true;
+      return {
+        schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3",
+        formats: { workspace: 6, sync: 3, mapCatalog: 3, mapPack: 2 },
+        capabilities: { canCreate: enabled && decisions[0]!.allowed, canTransition: enabled && decisions[1]!.allowed,
+          canCurate: enabled && decisions[2]!.allowed, canAdmin: decisions[3]!.allowed },
+      };
+    }));
+
+  server.get("/v3/rockdev/map-catalog", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async () => {
-      if (!input.mapCatalog) {
+      if (!input.featureFlags?.spatialEpoch || input.mapCatalog?.schemaVersion !== 3) {
         return reply.code(503).send({ error: "map_catalog_unavailable" });
       }
       return input.mapCatalog;
@@ -1946,55 +1951,24 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.get("/v1/rockdev/offline/workspace", async (request, reply) =>
+
+
+
+
+
+  server.get("/v3/rockdev/offline/workspace", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
-      const query = LegacyOfflineWorkspaceQuerySchema.parse(request.query);
+      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      const query = OfflineWorkspaceQuerySchema.parse(request.query);
       try { return await offline.workspaceManifest(actor.topomareUserId, query.projectId); }
       catch (error) { return domainError(error, reply); }
     }));
 
-  server.get("/v2/rockdev/offline/workspace", async (request, reply) =>
+  server.get("/v3/rockdev/offline/field-project", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) {
-        return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      }
-      const query = OfflineWorkspaceQuerySchema.parse(request.query);
-      try { return await offline.workspaceManifestV2(actor.topomareUserId, query.projectId); }
-      catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get("/v2/rockdev/offline/field-project", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) {
-        return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      }
+      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try { return await offline.currentFieldProject(actor.topomareUserId); }
       catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v1/rockdev/offline/batches", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      try {
-        const result = await offline.submitBatch(
-          actor.topomareUserId,
-          RockdevOfflineSyncBatchV1Schema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 202).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v2/rockdev/offline/batches", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) {
-        return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      }
-      try {
-        const result = await offline.submitBatchV2(
-          actor.topomareUserId,
-          RockdevOfflineSyncBatchV2Schema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 202).send(result);
-      } catch (error) { return domainError(error, reply); }
     }));
 
   server.post("/v3/rockdev/offline/batches", async (request, reply) =>
@@ -2011,66 +1985,8 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v2/rockdev/offline/batches/:batchId/cancellations", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) {
-        return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      }
-      const params = OfflineBatchParamsSchema.parse(request.params) as { batchId: string };
-      try {
-        const result = await offline.cancelNeverAttemptedCreation(
-          actor.topomareUserId,
-          params.batchId,
-          RockdevOfflineBatchCancellationRequestSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
 
-  server.put("/v1/rockdev/offline/batches/:batchId/objects/:objectId", {
-    bodyLimit: 33_554_432,
-  }, async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      const params = OfflineObjectParamsSchema.parse(request.params) as {
-        batchId: string;
-        objectId: string;
-      };
-      if (!Buffer.isBuffer(request.body)) {
-        return reply.code(415).send({ error: "binary_body_required" });
-      }
-      try {
-        return await offline.uploadObject(
-          actor.topomareUserId,
-          params.batchId,
-          params.objectId,
-          request.body,
-        );
-      } catch (error) { return domainError(error, reply); }
-    }));
 
-  server.put("/v2/rockdev/offline/batches/:batchId/objects/:objectId", {
-    bodyLimit: 33_554_432,
-  }, async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) {
-        return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      }
-      const params = OfflineObjectParamsSchema.parse(request.params) as {
-        batchId: string;
-        objectId: string;
-      };
-      if (!Buffer.isBuffer(request.body)) {
-        return reply.code(415).send({ error: "binary_body_required" });
-      }
-      try {
-        return await offline.uploadObject(
-          actor.topomareUserId,
-          params.batchId,
-          params.objectId,
-          request.body,
-        );
-      } catch (error) { return domainError(error, reply); }
-    }));
 
   server.put("/v3/rockdev/offline/batches/:batchId/objects/:objectId", {
     bodyLimit: 33_554_432,
@@ -2096,22 +2012,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.get("/v1/rockdev/offline/batches/:batchId", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      const params = OfflineBatchParamsSchema.parse(request.params) as { batchId: string };
-      try { return await offline.status(actor.topomareUserId, params.batchId); }
-      catch (error) { return domainError(error, reply); }
-    }));
 
-  server.get("/v2/rockdev/offline/batches/:batchId", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) {
-        return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      }
-      const params = OfflineBatchParamsSchema.parse(request.params) as { batchId: string };
-      try { return await offline.status(actor.topomareUserId, params.batchId); }
-      catch (error) { return domainError(error, reply); }
-    }));
 
   server.get("/v3/rockdev/offline/batches/:batchId", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
@@ -2123,28 +2024,7 @@ export function createServer(input: {
       catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v1/rockdev/field-assignments", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async (actor) => {
-      try {
-        const result = await offline.createAssignment(
-          actor.topomareUserId,
-          RockdevFieldAssignmentCreateRequestSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
 
-  server.post("/v1/rockdev/field-assignments/:assignmentId/revoke", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async (actor) => {
-      const params = FieldAssignmentParamsSchema.parse(request.params) as { assignmentId: string };
-      try {
-        return await offline.revokeAssignment(
-          actor.topomareUserId,
-          params.assignmentId,
-          RockdevFieldAssignmentRevokeRequestSchema.parse(request.body),
-        );
-      } catch (error) { return domainError(error, reply); }
-    }));
 
   server.post("/v2/rockdev/place-field-assignments", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {

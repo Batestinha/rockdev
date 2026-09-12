@@ -2,7 +2,6 @@ import type {
   RockdevMapCatalog,
   RockdevMapSource,
   RockdevPlaceV2,
-  RockdevSiteRecord,
 } from "@topomare/rockdev-contracts";
 
 export const DEFAULT_TERRAIN_ENABLED = true;
@@ -11,7 +10,7 @@ export const DETECTOR_CANDIDATE_HIT_LAYER_IDS = [
   "rockdev-detector-candidate-halo",
 ] as const;
 export const PLACE_HIT_LAYER_IDS = [
-  "rockdev-sites",
+  "rockdev-places",
 ] as const;
 
 export function isValidDraftMarkerCoordinate(
@@ -127,8 +126,7 @@ export function mapSelectionNeedsCenter(
 }
 
 export function mapItemSelectionCoordinate(
-  sites: readonly RockdevSiteRecord[],
-  places: readonly RockdevPlaceV2[] | undefined,
+  places: readonly RockdevPlaceV2[],
   selectedItemId: string,
 ): [number, number] | undefined {
   const place = places?.find((candidate) => candidate.placeId === selectedItemId);
@@ -137,7 +135,7 @@ export function mapItemSelectionCoordinate(
       ? place.location?.coordinates
       : place.labelPoint.coordinates;
   }
-  return sites.find((candidate) => candidate.id === selectedItemId)?.location.coordinates;
+  return undefined;
 }
 
 export function initialMapCollectionNeedsFrame(

@@ -3,8 +3,6 @@ import type {
   RockdevMapCatalog,
   RockdevMapSource,
   RockdevPlaceV2,
-  RockdevSiteRecord,
-  RockdevSiteState,
 } from "@topomare/rockdev-contracts";
 import maplibregl, {
   type GeoJSONSource,
@@ -47,11 +45,6 @@ import {
   lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage,
   RESTRICTED_TRAIL_CASING, trailPresentation,
 } from "./presentation-registry.js";
-
-const stateColors: Record<RockdevSiteState, string> = Object.fromEntries(
-  Object.entries(lifecyclePresentation).filter(([key]) => key !== "ARCHIVED")
-    .map(([key, value]) => [key, value.color]),
-) as Record<RockdevSiteState, string>;
 
 export type TerrainMeasurement = {
   kind: "ELEVATION";
@@ -358,21 +351,7 @@ function applyLayerSelection(
   }
 }
 
-function sitesGeoJson(sites: RockdevSiteRecord[], selectedSiteId?: string): GeoJSON.FeatureCollection {
-  return {
-    type: "FeatureCollection",
-    features: sites.map((site) => ({
-      type: "Feature", id: site.id, geometry: site.location,
-      properties: {
-        id: site.id, name: site.name, state: site.state,
-        color: stateColors[site.state], selected: site.id === selectedSiteId,
-        iconId: mapMarkerImageId("SECTOR", site.state),
-      },
-    })),
-  };
-}
-
-function placePointsGeoJson(
+export function mapPointsGeoJson(
   places: RockdevPlaceV2[],
   selectedPlaceId: string | undefined,
   zoom: number,
@@ -403,25 +382,6 @@ function placePointsGeoJson(
   };
 }
 
-export function mapPointsGeoJson(
-  sites: RockdevSiteRecord[],
-  places: RockdevPlaceV2[] | undefined,
-  selectedItemId: string | undefined,
-  zoom: number,
-): GeoJSON.FeatureCollection {
-  const siteFeatures = sitesGeoJson(sites, selectedItemId);
-  if (!places) return siteFeatures;
-  const placeFeatures = placePointsGeoJson(places, selectedItemId, zoom);
-  const renderedPlaceIds = new Set(placeFeatures.features.map((feature) => feature.id));
-  return {
-    type: "FeatureCollection",
-    features: [
-      ...placeFeatures.features,
-      ...siteFeatures.features.filter((feature) => !renderedPlaceIds.has(feature.id)),
-    ],
-  };
-}
-
 function emptyProfile(): GeoJSON.FeatureCollection {
   return { type: "FeatureCollection", features: [] };
 }
@@ -432,9 +392,8 @@ function emptyLine(): GeoJSON.FeatureCollection {
 
 function addInteractiveLayers(
   instance: MapLibreMap,
-  sites: RockdevSiteRecord[],
-  hierarchyPlaces: RockdevPlaceV2[] | undefined,
-  selectedSiteId: string | undefined,
+  hierarchyPlaces: RockdevPlaceV2[],
+  selectedPlaceId: string | undefined,
   detectorCandidates: RockdevDetectorCandidateMapItem[],
   selectedDetectorCandidateId: string | undefined,
   showDetectorCandidates: boolean,
@@ -496,15 +455,15 @@ function addInteractiveLayers(
       "circle-stroke-width": ["case", ["get", "selected"], 2.5, 1],
     },
   });
-  instance.addSource("rockdev-sites", {
+  instance.addSource("rockdev-places", {
     type: "geojson",
-    data: mapPointsGeoJson(sites, hierarchyPlaces, selectedSiteId, instance.getZoom()),
+    data: mapPointsGeoJson(hierarchyPlaces, selectedPlaceId, instance.getZoom()),
     cluster: true,
     clusterMaxZoom: 17,
     clusterRadius: 44,
   });
   instance.addLayer({
-    id: "rockdev-place-clusters", type: "circle", source: "rockdev-sites",
+    id: "rockdev-place-clusters", type: "circle", source: "rockdev-places",
     filter: ["has", "point_count"],
     paint: {
       "circle-radius": ["step", ["get", "point_count"], 16, 25, 21, 100, 27],
@@ -512,13 +471,13 @@ function addInteractiveLayers(
     },
   });
   instance.addLayer({
-    id: "rockdev-place-cluster-count", type: "symbol", source: "rockdev-sites",
+    id: "rockdev-place-cluster-count", type: "symbol", source: "rockdev-places",
     filter: ["has", "point_count"],
     layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11 },
     paint: { "text-color": "#ffffff" },
   });
   instance.addLayer({
-    id: "rockdev-site-halo", type: "circle", source: "rockdev-sites",
+    id: "rockdev-place-halo", type: "circle", source: "rockdev-places",
     filter: ["!", ["has", "point_count"]],
     paint: {
       "circle-radius": ["case", ["get", "selected"], 11, 8],
@@ -526,7 +485,7 @@ function addInteractiveLayers(
     },
   });
   instance.addLayer({
-    id: "rockdev-sites", type: "symbol", source: "rockdev-sites",
+    id: "rockdev-places", type: "symbol", source: "rockdev-places",
     filter: ["!", ["has", "point_count"]],
     layout: {
       "icon-image": ["get", "iconId"], "icon-size": ["case", ["get", "selected"], 1.35, 1],
@@ -615,8 +574,8 @@ function applyTerrainSource(
   return selected;
 }
 
-export function SiteMap({
-  sites, hierarchyPlaces, selectedSiteId, mapCatalog, baseSourceId, overlaySourceIds,
+export function PlaceMap({
+  hierarchyPlaces, selectedPlaceId, mapCatalog, baseSourceId, overlaySourceIds,
   terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision, geologyArchiveRevision,
   onSelect, onCoordinatePick,
   online = true,
@@ -626,9 +585,8 @@ export function SiteMap({
   onDetectorCandidateSelect, onDraftMarkerChange, onPackBoundsChange,
   onTrailSegment, onTerrainMeasurement, onViewportChange,
 }: {
-  sites: RockdevSiteRecord[];
-  hierarchyPlaces?: RockdevPlaceV2[];
-  selectedSiteId?: string;
+  hierarchyPlaces: RockdevPlaceV2[];
+  selectedPlaceId?: string;
   detectorCandidates?: RockdevDetectorCandidateMapItem[];
   showDetectorCandidates?: boolean;
   selectedDetectorCandidateId?: string;
@@ -682,11 +640,10 @@ export function SiteMap({
   const onTrailSegmentRef = useRef(onTrailSegment);
   const terrainToolRef = useRef(terrainTool);
   const terrainActiveRef = useRef(terrainEnabled);
-  const sitesRef = useRef(sites);
   const hierarchyPlacesRef = useRef(hierarchyPlaces);
-  const selectedRef = useRef(selectedSiteId);
+  const selectedRef = useRef(selectedPlaceId);
   const lastCenteredMapItemRef = useRef<string | undefined>(undefined);
-  const initialSiteCollectionFramedRef = useRef(false);
+  const initialPlaceCollectionFramedRef = useRef(false);
   const detectorCandidatesRef = useRef(detectorCandidates);
   const selectedDetectorCandidateRef = useRef(selectedDetectorCandidateId);
   const lastCenteredDetectorCandidateRef = useRef<string | undefined>(undefined);
@@ -708,9 +665,8 @@ export function SiteMap({
   onTrailSegmentRef.current = onTrailSegment;
   terrainToolRef.current = terrainTool;
   terrainActiveRef.current = terrainEnabled;
-  sitesRef.current = sites;
   hierarchyPlacesRef.current = hierarchyPlaces;
-  selectedRef.current = selectedSiteId;
+  selectedRef.current = selectedPlaceId;
   detectorCandidatesRef.current = detectorCandidates;
   selectedDetectorCandidateRef.current = selectedDetectorCandidateId;
   showDetectorCandidatesRef.current = showDetectorCandidates;
@@ -748,7 +704,6 @@ export function SiteMap({
       if (loaded.current) return;
       addInteractiveLayers(
         instance,
-        sitesRef.current,
         hierarchyPlacesRef.current,
         selectedRef.current,
         detectorCandidatesRef.current,
@@ -876,7 +831,7 @@ export function SiteMap({
       })[0];
       const placeClusterId = placeCluster?.properties?.cluster_id;
       if (placeCluster && typeof placeClusterId === "number") {
-        const source = instance.getSource("rockdev-sites") as GeoJSONSource;
+        const source = instance.getSource("rockdev-places") as GeoJSONSource;
         void source.getClusterExpansionZoom(placeClusterId).then((zoom) => {
           if (placeCluster.geometry.type === "Point") {
             instance.easeTo({ center: placeCluster.geometry.coordinates as [number, number], zoom });
@@ -914,9 +869,8 @@ export function SiteMap({
         instance,
         terrainActiveRef.current,
       );
-      const hierarchySource = instance.getSource("rockdev-sites") as GeoJSONSource | undefined;
+      const hierarchySource = instance.getSource("rockdev-places") as GeoJSONSource | undefined;
       hierarchySource?.setData(mapPointsGeoJson(
-        sitesRef.current,
         hierarchyPlacesRef.current,
         selectedRef.current,
         instance.getZoom(),
@@ -1066,40 +1020,43 @@ export function SiteMap({
   useEffect(() => {
     const instance = map.current;
     if (!instance || !loaded.current) return;
-    const source = instance.getSource("rockdev-sites") as GeoJSONSource | undefined;
+    const source = instance.getSource("rockdev-places") as GeoJSONSource | undefined;
     source?.setData(mapPointsGeoJson(
-      sites,
       hierarchyPlaces,
-      selectedSiteId,
+      selectedPlaceId,
       instance.getZoom(),
     ));
-    if (selectedSiteId && mapSelectionNeedsCenter(
+    if (selectedPlaceId && mapSelectionNeedsCenter(
       lastCenteredMapItemRef.current,
-      selectedSiteId,
+      selectedPlaceId,
     )) {
-      const coordinate = mapItemSelectionCoordinate(sites, hierarchyPlaces, selectedSiteId);
+      const coordinate = mapItemSelectionCoordinate(hierarchyPlaces, selectedPlaceId);
       if (coordinate) {
-        lastCenteredMapItemRef.current = selectedSiteId;
+        lastCenteredMapItemRef.current = selectedPlaceId;
         instance.easeTo({ center: coordinate, duration: 300 });
       }
-    } else if (!selectedSiteId) {
+    } else if (!selectedPlaceId) {
       lastCenteredMapItemRef.current = undefined;
       if (initialMapCollectionNeedsFrame(
-        initialSiteCollectionFramedRef.current,
-        selectedSiteId,
-        sites.length,
+        initialPlaceCollectionFramedRef.current,
+        selectedPlaceId,
+        hierarchyPlaces.length,
       )) {
-        initialSiteCollectionFramedRef.current = true;
-        if (sites.length === 1) {
-          instance.easeTo({ center: sites[0]!.location.coordinates, zoom: 14, duration: 300 });
-        } else {
+        initialPlaceCollectionFramedRef.current = true;
+        const coordinates = hierarchyPlaces.flatMap((place) => {
+          const point = place.kind === "BOULDER" ? place.location : place.labelPoint;
+          return point ? [point.coordinates] : [];
+        });
+        if (coordinates.length === 1) {
+          instance.easeTo({ center: coordinates[0]!, zoom: 14, duration: 300 });
+        } else if (coordinates.length > 1) {
           const bounds = new maplibregl.LngLatBounds();
-          for (const site of sites) bounds.extend(site.location.coordinates);
+          for (const coordinate of coordinates) bounds.extend(coordinate);
           instance.fitBounds(bounds, { padding: 28, maxZoom: 15, duration: 300 });
         }
       }
     }
-  }, [hierarchyPlaces, mapRevision, selectedSiteId, sites]);
+  }, [hierarchyPlaces, mapRevision, selectedPlaceId]);
 
   useEffect(() => {
     const instance = map.current;

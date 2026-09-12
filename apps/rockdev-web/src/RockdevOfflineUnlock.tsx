@@ -40,7 +40,9 @@ export function RockdevOfflineUnlock({
     setError(undefined);
     try {
       const store = await RockdevEncryptedOfflineStore.unlock(pin);
-      const snapshot = await store.loadSnapshot();
+      let snapshot;
+      try { snapshot = await store.loadSnapshot(); }
+      catch (error) { store.close(); throw error; }
       if (!snapshot) {
         store.close();
         throw new Error("No saved RockDev field workspace was found");

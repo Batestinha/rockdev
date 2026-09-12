@@ -61,22 +61,6 @@ const MerginBrowserCredentialSchema = z.object({
   login: z.string().min(1).max(255),
   password: z.string().min(32).max(4096),
 }).strict();
-const PmtilesUrlSchema = z.string().url().superRefine((value, context) => {
-  const url = new URL(value);
-  if (
-    !["http:", "https:"].includes(url.protocol) ||
-    url.username !== "" ||
-    url.password !== "" ||
-    url.search !== "" ||
-    url.hash !== "" ||
-    !url.pathname.endsWith(".pmtiles")
-  ) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "offline map URL must be a credential-free PMTiles HTTP(S) URL",
-    });
-  }
-});
 
 const EnvironmentSchema = z
   .object({
@@ -118,10 +102,6 @@ const EnvironmentSchema = z
       .int().min(10_000).max(300_000).default(60_000),
     ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS: z.coerce.number()
       .int().min(250).max(30_000).default(5_000),
-    ROCKDEV_OFFLINE_MAP_SOURCE_VERSION: z.string()
-      .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,254}$/u).optional(),
-    ROCKDEV_OFFLINE_MAP_PMTILES_URL: PmtilesUrlSchema.optional(),
-    ROCKDEV_OFFLINE_MAP_ATTRIBUTION: z.string().trim().min(1).max(240).optional(),
     ROCKDEV_MAP_CATALOG_FILE: z.string().min(1).optional(),
     ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: z.string().min(1).optional(),
     ROCKDEV_DETECTOR_SUBJECT_UUID: UuidSchema.optional(),
@@ -167,11 +147,6 @@ export interface ApiConfig {
     projectPath: string;
     handoffTtlMs: number;
     timeoutMs: number;
-  };
-  offlineMapSource?: {
-    sourceVersion: string;
-    pmtilesUrl: string;
-    attribution: string;
   };
   mapCatalogFile?: string;
   detectorImport?: { token: string; subjectUserId: string };
@@ -306,9 +281,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       environment.ROCKDEV_MERGIN_BROWSER_SESSION_HANDOFF_TTL_MS,
     ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS:
       environment.ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS,
-    ROCKDEV_OFFLINE_MAP_SOURCE_VERSION: environment.ROCKDEV_OFFLINE_MAP_SOURCE_VERSION,
-    ROCKDEV_OFFLINE_MAP_PMTILES_URL: environment.ROCKDEV_OFFLINE_MAP_PMTILES_URL,
-    ROCKDEV_OFFLINE_MAP_ATTRIBUTION: environment.ROCKDEV_OFFLINE_MAP_ATTRIBUTION,
     ROCKDEV_MAP_CATALOG_FILE: environment.ROCKDEV_MAP_CATALOG_FILE,
     ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: environment.ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE,
     ROCKDEV_DETECTOR_SUBJECT_UUID: environment.ROCKDEV_DETECTOR_SUBJECT_UUID,
@@ -365,21 +337,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   ].filter(Boolean).length;
   if (merginBrowserSessionConfigured !== 0 && merginBrowserSessionConfigured !== 5) {
     throw new Error("all Mergin browser-session settings must be configured together");
-  }
-  const offlineMapConfigured = [
-    parsed.ROCKDEV_OFFLINE_MAP_SOURCE_VERSION,
-    parsed.ROCKDEV_OFFLINE_MAP_PMTILES_URL,
-    parsed.ROCKDEV_OFFLINE_MAP_ATTRIBUTION,
-  ].filter(Boolean).length;
-  if (offlineMapConfigured !== 0 && offlineMapConfigured !== 3) {
-    throw new Error("all RockDev offline-map settings must be configured together");
-  }
-  if (
-    parsed.ROCKDEV_DEPLOYMENT_MODE === "production" &&
-    parsed.ROCKDEV_OFFLINE_MAP_PMTILES_URL &&
-    new URL(parsed.ROCKDEV_OFFLINE_MAP_PMTILES_URL).protocol !== "https:"
-  ) {
-    throw new Error("RockDev offline map requires HTTPS in production");
   }
   const detectorConfigured = [
     parsed.ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE,
@@ -502,13 +459,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         projectPath: parsed.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH!,
         handoffTtlMs: parsed.ROCKDEV_MERGIN_BROWSER_SESSION_HANDOFF_TTL_MS,
         timeoutMs: parsed.ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS,
-      },
-    } : {}),
-    ...(parsed.ROCKDEV_OFFLINE_MAP_SOURCE_VERSION ? {
-      offlineMapSource: {
-        sourceVersion: parsed.ROCKDEV_OFFLINE_MAP_SOURCE_VERSION,
-        pmtilesUrl: parsed.ROCKDEV_OFFLINE_MAP_PMTILES_URL!,
-        attribution: parsed.ROCKDEV_OFFLINE_MAP_ATTRIBUTION!,
       },
     } : {}),
     ...(parsed.ROCKDEV_MAP_CATALOG_FILE ? {

@@ -28,6 +28,7 @@ export const ROCKDEV_OFFLINE_V2_CONTRACT = "topomare.rockdev.offline.v2" as cons
 export const ROCKDEV_OFFLINE_V3_CONTRACT = "topomare.rockdev.offline.v3" as const;
 export const ROCKDEV_OFFLINE_V4_CONTRACT = "topomare.rockdev.offline.v4" as const;
 export const ROCKDEV_OFFLINE_V5_CONTRACT = "topomare.rockdev.offline.v5" as const;
+export const ROCKDEV_OFFLINE_V6_CONTRACT = "topomare.rockdev.offline.v6" as const;
 export const ROCKDEV_OFFLINE_SYNC_V2_CONTRACT = "topomare.rockdev.offline-sync.v2" as const;
 export const ROCKDEV_OFFLINE_SYNC_V3_CONTRACT = "topomare.rockdev.offline-sync.v3" as const;
 export const ROCKDEV_FIELD_PROJECT_CONFIG_V1_CONTRACT =
@@ -585,7 +586,7 @@ export const RockdevFieldProjectConfigV1Schema = z.object({
   contract: z.literal(ROCKDEV_FIELD_PROJECT_CONFIG_V1_CONTRACT),
   projectId: NonEmptyIdentifierSchema,
   projectPath: z.string().trim().regex(/^[^/\s]+\/[^/\s]+$/u),
-  fieldSchemaVersion: z.enum(["rockdev-field-v1", "rockdev-field-v2"]),
+  fieldSchemaVersion: z.literal("rockdev-field-v2"),
   acceptsNewWork: z.literal(true),
 }).strict();
 export type RockdevFieldProjectConfigV1 = z.infer<
@@ -1057,6 +1058,59 @@ export const RockdevOfflineWorkspaceManifestV5Schema = z.object({
 });
 export type RockdevOfflineWorkspaceManifestV5 = z.infer<
   typeof RockdevOfflineWorkspaceManifestV5Schema
+>;
+
+// A migrated device may have no current map catalog until its next online refresh.
+// It can still inspect and synchronize retained place work; older map codecs never run.
+export const RockdevOfflineWorkspaceManifestV6Schema = RockdevOfflineWorkspaceManifestV5Schema
+  .innerType().omit({ assignments: true }).extend({
+    schemaVersion: z.literal(6),
+    contract: z.literal(ROCKDEV_OFFLINE_V6_CONTRACT),
+    mapCatalog: RockdevMapCatalogV3Schema.nullable(),
+  }).strict().superRefine((workspace, context) => {
+  const placeById = new Map(
+    workspace.placeHierarchy.places.map((place) => [place.placeId, place] as const),
+  );
+  if (placeById.size !== workspace.placeHierarchy.places.length) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["placeHierarchy", "places"],
+      message: "offline place IDs must be unique",
+    });
+  }
+  for (const [index, rootId] of workspace.placeHierarchy.rootPlaceIds.entries()) {
+    const root = placeById.get(rootId);
+    if (!root || root.kind !== "REGION" || root.parentPlaceId !== null) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["placeHierarchy", "rootPlaceIds", index],
+        message: "offline hierarchy roots must identify Regions",
+      });
+    }
+  }
+  for (const [index, assignment] of workspace.placeAssignments.entries()) {
+    const place = placeById.get(assignment.placeId);
+    if (!place || place.kind !== assignment.placeKind ||
+        (place.source === "DIRECT" && assignment.projectionId === undefined)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["placeAssignments", index, "placeId"],
+        message: "direct place assignments require a matching retained field projection",
+      });
+    }
+  }
+  for (const [index, assignment] of workspace.placeAssignments.entries()) {
+    if (assignment.projectId !== workspace.projectId) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["placeAssignments", index, "projectId"],
+        message: "offline assignments must belong to this workspace project",
+      });
+    }
+  }
+});
+export type RockdevOfflineWorkspaceManifestV6 = z.infer<
+  typeof RockdevOfflineWorkspaceManifestV6Schema
 >;
 
 export const RockdevOfflineObjectUploadResponseSchema = z

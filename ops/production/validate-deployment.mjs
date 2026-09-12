@@ -429,11 +429,9 @@ export function validateRenderedCompose(
     "mergin_offline_publisher_configuration_invalid",
   );
   invariant(
-    api.environment?.ROCKDEV_OFFLINE_MAP_PMTILES_URL ===
-      "https://rockdev.topomare.de/maps/portugal.pmtiles" &&
-    api.environment?.ROCKDEV_OFFLINE_MAP_SOURCE_VERSION ===
-      "portugal-protomaps-2026-08-26",
-    "offline_map_configuration_invalid",
+    ["ROCKDEV_OFFLINE_MAP_PMTILES_URL", "ROCKDEV_OFFLINE_MAP_SOURCE_VERSION", "ROCKDEV_OFFLINE_MAP_ATTRIBUTION"]
+      .every((key) => api.environment?.[key] === undefined),
+    "retired_offline_map_configuration",
   );
   invariant(
     api.environment?.ROCKDEV_MAP_CATALOG_FILE === "/map-data/catalog.json" &&

@@ -15,6 +15,7 @@ import {
   type MountedPortableImagery,
   type MountedPortableMapPackV2,
 } from "./offline-pmtiles.js";
+import { RockdevOfflineQueue } from "./RockdevOfflineQueue.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import {
   createPortableMapPack,
@@ -24,7 +25,7 @@ import {
   portableMapPackDownloadUrl,
   portableMapPackV2DownloadUrl,
 } from "./map-pack-api.js";
-import type { MapSelectionBounds } from "./SiteMap.js";
+import type { MapSelectionBounds } from "./PlaceMap.js";
 
 export interface RockdevMapViewport {
   west: number;
@@ -241,6 +242,9 @@ export function RockdevOfflinePanel({
                 onClick={() => void saveMap()}>
                 Save visible map offline
               </Button>
+              <Button disabled={!offline.online} onClick={() => void offline.cacheWorkspace().catch((error: unknown) =>
+                setError(error instanceof Error ? error.message : "Could not refresh saved places"))}>Refresh saved places</Button>
+              <RockdevOfflineQueue />
               <Button onClick={offline.lock}>Lock</Button>
             </Space>
             <Space>

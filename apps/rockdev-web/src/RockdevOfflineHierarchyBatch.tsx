@@ -47,12 +47,12 @@ export function RockdevOfflineHierarchyBatch({
   const [busy, setBusy] = useState(false);
   const [fileInputKey, setFileInputKey] = useState(0);
   const workspace = offline.snapshot?.workspace;
-  const assignment = workspace?.schemaVersion === 5
+  const assignment = workspace?.schemaVersion === 6
     ? workspace.placeAssignments.find((candidate) =>
       candidate.placeId === region.placeId && candidate.placeKind === "REGION")
     : undefined;
 
-  if (region.kind !== "REGION" || offline.online || workspace?.schemaVersion !== 5) return null;
+  if (region.kind !== "REGION" || offline.online || workspace?.schemaVersion !== 6) return null;
 
   const close = () => {
     setOpen(false);

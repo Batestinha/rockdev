@@ -1,18 +1,18 @@
 import {
-  RockdevMapCatalogSchema,
+  RockdevMapCatalogV3Schema,
   type RockdevGeoJsonArea,
   type RockdevMapCatalog,
   type RockdevMapSource,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 
-export async function loadMapCatalog(signal?: AbortSignal): Promise<RockdevMapCatalog> {
+export async function loadMapCatalog(signal?: AbortSignal): Promise<import("@topomare/rockdev-contracts").RockdevMapCatalogV3> {
   const response = await apiRequest(
-    "/v1/rockdev/map-catalog",
+    "/v3/rockdev/map-catalog",
     signal ? { signal } : undefined,
   );
   if (!response.ok) throw new Error(`map catalog request failed (${response.status})`);
-  return RockdevMapCatalogSchema.parse(await response.json());
+  return RockdevMapCatalogV3Schema.parse(await response.json());
 }
 
 export function isImageryRole(role: RockdevMapSource["role"]): boolean {

@@ -22,7 +22,7 @@ describe("MapLibre container ownership", () => {
   });
 
   it("uses only visible point markers for place pointer hits", () => {
-    expect(PLACE_HIT_LAYER_IDS).toEqual(["rockdev-sites"]);
+    expect(PLACE_HIT_LAYER_IDS).toEqual(["rockdev-places"]);
     expect(PLACE_HIT_LAYER_IDS).not.toContain("rockdev-place-footprint-lines");
     expect(PLACE_HIT_LAYER_IDS).not.toContain("rockdev-place-footprints");
   });
@@ -154,7 +154,7 @@ describe("MapLibre container ownership", () => {
       labelPoint: { type: "Point", coordinates: [-8.5, 39] },
     } as RockdevPlaceV2;
 
-    expect(mapItemSelectionCoordinate([], [ancestor, boulder], boulder.placeId))
+    expect(mapItemSelectionCoordinate([ancestor, boulder], boulder.placeId))
       .toEqual([-9.104, 38.443]);
   });
 
