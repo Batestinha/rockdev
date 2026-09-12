@@ -76,6 +76,10 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
   }, {}, { workerInstanceId: "place-media-test", recoveryAfterSeconds: 300, maxAttempts: 8,
     retryBaseSeconds: 5, retryMaxSeconds: 300, minimumReadAuthorizationLifetimeMs: 30000 });
   try {
+    // Attachment resolution runs through its existing definer functions; a new
+    // direct grant would violate that worker's exact startup privilege allowlist.
+    assert.equal((await owner.query(`SELECT has_function_privilege('rockdev_mergin_attachment_worker',
+      'rockdev.lock_current_media_boulder(uuid)','EXECUTE') AS allowed`)).rows[0].allowed,false);
     await api.query("SET ROLE rockdev_api");
     await worker.query("SET ROLE rockdev_drawpile_worker");
     const request = uploadRequest();

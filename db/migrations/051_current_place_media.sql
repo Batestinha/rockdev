@@ -1351,8 +1351,7 @@ $$;
 DO $grants$
 DECLARE target_role text;
 BEGIN
-  FOREACH target_role IN ARRAY ARRAY['rockdev_api','rockdev_operator',
-      'rockdev_mergin_worker','rockdev_mergin_attachment_worker','rockdev_drawpile_worker'] LOOP
+  FOREACH target_role IN ARRAY ARRAY['rockdev_api','rockdev_mergin_worker','rockdev_drawpile_worker'] LOOP
     IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = target_role) THEN
       EXECUTE format('GRANT EXECUTE ON FUNCTION rockdev.lock_current_media_boulder(uuid) TO %I',target_role);
     END IF;
