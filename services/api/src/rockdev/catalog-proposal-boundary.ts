@@ -2,11 +2,13 @@ import { createHash } from "node:crypto";
 import {
   canonicalJson,
   CatalogProposalStateSchema,
+  CatalogProposalEnvelopeV2Schema,
+  requireCatalogCapabilitiesV2,
   RockdbServiceOriginSchema,
   RockdevPlacePromotionSnapshotV2Schema,
   Sha256Schema,
   UuidSchema,
-  type CatalogProposalEnvelopeV1,
+  type CatalogProposalEnvelopeV2,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { z } from "zod";
@@ -64,6 +66,7 @@ function digest(value: unknown): string {
 function requestHeaders(credential: RockdbRequestCredential): Record<string, string> {
   const headers: Record<string, string> = {
     accept: "application/json",
+    "cache-control": "no-store",
     "content-type": "application/json",
   };
   if (credential.authorization) {
@@ -171,7 +174,10 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
     if (!payload.media) {
       throw new RockdevCatalogProposalConflictError("a new Catalog submission requires a current media-bound snapshot");
     }
-    const envelope: CatalogProposalEnvelopeV1 = payload.envelope;
+    if (payload.envelope.schemaVersion !== 2) {
+      throw new RockdevCatalogProposalConflictError("Historical Catalog proposals are read-only; seal a current snapshot before submitting");
+    }
+    const envelope = CatalogProposalEnvelopeV2Schema.parse(payload.envelope);
     if (envelope.sourceSystem !== "ROCKDEV" ||
         envelope.submittedByUserId !== row.created_by ||
         digest(envelope) !== expectedPayloadSha256) {
@@ -181,29 +187,46 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
   }
 
   async #submitEnvelope(
-    envelope: CatalogProposalEnvelopeV1,
+    envelope: CatalogProposalEnvelopeV2,
     expectedPayloadSha256: string,
     credential: RockdbRequestCredential,
   ): Promise<StoredProposal> {
+    const headers = requestHeaders(credential);
+    const signal = AbortSignal.timeout(this.timeoutMs);
     let response: Response;
     try {
-      response = await this.fetchImplementation(`${this.#origin}/v1/catalog/proposals`, {
+      const advertised = await this.fetchImplementation(`${this.#origin}/v2/catalog/capabilities`, {
+        method: "GET", redirect: "error", headers, signal,
+      });
+      if (!advertised.ok) {
+        await advertised.body?.cancel().catch(() => undefined);
+        throw new RockdevCatalogProposalUnavailableError(`RockDB capability check returned ${advertised.status}`);
+      }
+      try { requireCatalogCapabilitiesV2(envelope, await boundedJsonResponse(advertised)); }
+      catch (error) {
+        throw new RockdevCatalogProposalUnavailableError(error instanceof z.ZodError
+          ? "RockDB does not advertise the exact Catalog V2 contract"
+          : error instanceof Error ? error.message : "RockDB capability contract is invalid");
+      }
+      response = await this.fetchImplementation(`${this.#origin}/v2/catalog/proposals`, {
         method: "POST",
         redirect: "error",
-        headers: requestHeaders(credential),
+        headers,
         body: JSON.stringify(envelope),
-        signal: AbortSignal.timeout(this.timeoutMs),
+        signal,
       });
     } catch (error) {
-      if (error instanceof RockdevCatalogProposalConflictError) throw error;
+      if (error instanceof RockdevCatalogProposalConflictError || error instanceof RockdevCatalogProposalUnavailableError) throw error;
       throw new RockdevCatalogProposalUnavailableError("RockDB proposal submission failed");
     }
     if (response.status === 409) {
+      await response.body?.cancel().catch(() => undefined);
       throw new RockdevCatalogProposalConflictError(
         "RockDB rejected a reused proposal idempotency key",
       );
     }
     if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
       throw new RockdevCatalogProposalUnavailableError(
         `RockDB proposal submission returned ${response.status}`,
       );

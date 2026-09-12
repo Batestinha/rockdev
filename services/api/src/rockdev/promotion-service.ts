@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   CatalogProposalStateSchema,
-  CatalogProposalEnvelopeV1Schema,
+  CatalogProposalEnvelopeV2Schema,
+  CATALOG_PROPOSAL_V2_CONTRACT,
   GeoJsonPointSchema,
   RockdevPlacePromotionV2RequestSchema,
   RockdevPlacePromotionSnapshotV2Schema,
@@ -10,7 +11,7 @@ import {
   RockdevPromotionPlaceSchema,
   UuidSchema,
   canonicalJson,
-  type CatalogProposalEnvelopeV1,
+  type CatalogProposalEnvelopeV2,
   type RockdevPlacePromotionSnapshotV2,
   type RockdevPlacePromotionV2Request,
   type RockdevPlacePromotionSubmitRequest,
@@ -161,7 +162,7 @@ export class RockdevPromotionService {
         );
       }
       const included = new Set(ordered.map((entry) => entry.place.placeId));
-      const changes: CatalogProposalEnvelopeV1["changes"] = ordered.map(({ place }) => ({
+      const changes: CatalogProposalEnvelopeV2["changes"] = ordered.map(({ place }) => ({
         entityKind: "PLACE" as const,
         localRef: `place:${place.placeId}`,
         placeKind: place.kind,
@@ -180,8 +181,9 @@ export class RockdevPromotionService {
         throw new RockdevPromotionError("snapshot_not_ready","selected hierarchy and media exceed the Catalog proposal limit");
       }
       const snapshotId = randomUUID();
-      const envelope = CatalogProposalEnvelopeV1Schema.parse({
-        schemaVersion: 1,
+      const envelope = CatalogProposalEnvelopeV2Schema.parse({
+        schemaVersion: 2,
+        contract: CATALOG_PROPOSAL_V2_CONTRACT,
         sourceSystem: "ROCKDEV",
         sourceRecordId: `place:${request.selectedPlaceId}`,
         sourceVersion: `aggregate:${request.expectedAggregateRevision}:snapshot:${snapshotId}`,
@@ -362,6 +364,9 @@ export class RockdevPromotionService {
           replayed: true,
         });
       }
+      if (snapshot.envelope.schemaVersion !== 2) {
+        throw new RockdevPromotionError("snapshot_not_ready", "Historical Catalog proposals are read-only; seal and review a current snapshot before submitting.");
+      }
       if (!snapshot.media) {
         throw new RockdevPromotionError("snapshot_not_ready","create a current snapshot that binds its media before submitting");
       }
@@ -389,7 +394,7 @@ export class RockdevPromotionService {
           throw new RockdevPromotionError("idempotency_conflict", "Catalog proposal identity conflicts");
         }
         if (error instanceof RockdevCatalogProposalUnavailableError) {
-          throw new RockdevPromotionError("rockdb_unavailable", "RockDB proposal submission is unavailable");
+          throw new RockdevPromotionError("rockdb_unavailable", error.message);
         }
         throw error;
       }
@@ -410,7 +415,7 @@ export class RockdevPromotionService {
         INSERT INTO rockdev.place_catalog_submissions_v2 (
           id, snapshot_id, request_id, proposal_id, request_sha256,
           response_sha256, rockdb_endpoint_version, submitted_by, submitted_at
-        ) VALUES ($1,$2,$3,$4,$5,$6,'v1',$7,$8)
+        ) VALUES ($1,$2,$3,$4,$5,$6,'v2',$7,$8)
       `, [randomUUID(), snapshotId, request.mutationId, stored.id, requestSha256,
         digest(responseBinding), actorUserId, submittedAt]);
       await this.audit(client, actorUserId, "rockdev.place_promotion.catalog.submitted", snapshotId, {

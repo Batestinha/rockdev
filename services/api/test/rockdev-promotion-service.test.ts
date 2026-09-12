@@ -84,6 +84,7 @@ describe("Rockdev promotion snapshot derivation", () => {
       }),
       expect.objectContaining({
         entityKind: "TOPO",
+        origin: "ROCKDEV_DRAWPILE",
         drawingDocumentId: ids.drawing,
         drawingExportBundleId: ids.bundle,
         lines: [{
@@ -108,6 +109,7 @@ describe("Rockdev promotion snapshot derivation", () => {
       (value: ReturnType<typeof aggregate>) => { value.exports[0]!.usable=false; },
       (value: ReturnType<typeof aggregate>) => { value.exports[0]!.background_pixel_sha256="5".repeat(64); },
       (value: ReturnType<typeof aggregate>) => { value.lines=[]; },
+      (value: ReturnType<typeof aggregate>) => { Object.assign(value.lines[0]!,{grade_value:null}); },
     ]) {
       const invalid=aggregate(); mutate(invalid);
       expect(() => derivePlacePromotionMedia(invalid,"MEMBERS")).toThrowError(RockdevPromotionError);

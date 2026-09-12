@@ -54,7 +54,7 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
     finally { setBusy(false); }
   };
   const submit = async () => {
-    if (!snapshot?.media || !reviewed || stale || selectedRevision === undefined) return;
+    if (!snapshot?.media || snapshot.envelope.schemaVersion !== 2 || !reviewed || stale || selectedRevision === undefined) return;
     setBusy(true); setError(undefined);
     try {
       setReceipt(await submitPromotionSnapshot(snapshot.snapshotId, { mutationId: submissionId,
@@ -90,10 +90,11 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
           children: <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(change, null, 2)}</pre>,
         }))} />
         {stale ? <Alert type="warning" showIcon message="This place changed after the snapshot. Freeze and review its current revision." /> : null}
+        {snapshot.envelope.schemaVersion !== 2 ? <Alert type="info" showIcon message="Historical proposal: create and review a new snapshot to submit current changes." /> : null}
         {!snapshot.media ? <Alert type="info" showIcon message="Create a new snapshot to include and review its protected media." /> : null}
-        <Checkbox checked={reviewed} disabled={busy || stale || !snapshot.media || receipt !== undefined}
+        <Checkbox checked={reviewed} disabled={busy || stale || !snapshot.media || snapshot.envelope.schemaVersion !== 2 || receipt !== undefined}
           onChange={(event) => setReviewed(event.target.checked)}>I have reviewed this snapshot for Catalog submission.</Checkbox>
-        <Button type="primary" icon={<Send size={16} />} loading={busy} disabled={!reviewed || stale || !snapshot.media || receipt !== undefined}
+        <Button type="primary" icon={<Send size={16} />} loading={busy} disabled={!reviewed || stale || !snapshot.media || snapshot.envelope.schemaVersion !== 2 || receipt !== undefined}
           onClick={() => void submit()}>Submit reviewed snapshot</Button>
       </> : null}
       {receipt ? <Alert type="success" showIcon message="Snapshot submitted to Catalog review"

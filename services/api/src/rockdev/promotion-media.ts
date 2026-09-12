@@ -1,4 +1,4 @@
-import { RockdevPlacePromotionMediaSchema, type CatalogProposalEnvelopeV1 } from "@topomare/rockdev-contracts";
+import { RockdevPlacePromotionMediaSchema, type CatalogProposalEnvelopeV2 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { RockdevPromotionError } from "./promotion-service.js";
 
@@ -82,6 +82,11 @@ function analyzeMedia(aggregate: PromotionMediaAggregate) {
     entityId?: string,
   ) => blockers.push({ code, detail, ...(entityId ? { entityId } : {}) });
 
+  for (const line of aggregate.lines.filter(item => item.state === "ACTIVE")) {
+    if ((line.grade_system === null) !== (line.grade_value === null)) {
+      add("TOPO_METADATA_INCOMPLETE", "A climbing line must specify both the grade system and grade value, or neither", line.id);
+    }
+  }
   const drawingByPhoto = new Map(aggregate.drawings.map((drawing) => [drawing.photo_id, drawing]));
   const exportByDrawing = selectedExports(aggregate);
   for (const photo of aggregate.photos) {
@@ -163,7 +168,7 @@ export function derivePlacePromotionMedia(aggregate: PromotionMediaAggregate, vi
   if (blockers.length > 0) throw new RockdevPromotionError("snapshot_not_ready",blockers[0]!.detail);
   const { photos, drawings, lines } = aggregate;
   const exportByDrawing = selectedExports(aggregate);
-  const changes: CatalogProposalEnvelopeV1["changes"] = [];
+  const changes: CatalogProposalEnvelopeV2["changes"] = [];
   for (const line of lines.filter((candidate) => candidate.state === "ACTIVE")) {
     const drawing = drawings.find((candidate) => candidate.id === line.drawing_document_id)!;
     const photo = photos.find((candidate) => candidate.protected_photo_id === drawing.photo_id)!;
@@ -194,6 +199,7 @@ export function derivePlacePromotionMedia(aggregate: PromotionMediaAggregate, vi
     );
     changes.push({
       entityKind: "TOPO",
+      origin: "ROCKDEV_DRAWPILE",
       localRef: `drawing:${drawing.id}:topo`,
       photoBlobSha256: photo.blob_sha256!,
       backgroundPixelSha256: photo.canonical_pixel_sha256!,
@@ -212,7 +218,7 @@ export function derivePlacePromotionMedia(aggregate: PromotionMediaAggregate, vi
   const acceptedPhotos = photos.filter((photo) => photo.protected_photo_id !== null && photo.blob_id !== null
     && photo.blob_sha256 !== null && photo.canonical_pixel_sha256 !== null
     && photo.deleted_at === null && photo.purged_at === null);
-  const provenance: CatalogProposalEnvelopeV1["provenance"] = [
+  const provenance: CatalogProposalEnvelopeV2["provenance"] = [
     ...acceptedPhotos.map((photo) => ({
       kind: "FIELD_OBSERVATION" as const,
       reference: `rockdev:photo:${photo.submission_id}`,

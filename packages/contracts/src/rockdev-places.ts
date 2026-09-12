@@ -6,7 +6,7 @@ import {
   UuidSchema,
 } from "./common.js";
 import { RockdevGeoJsonPolygonSchema } from "./rockdev-map.js";
-import { CatalogProposalEnvelopeV1Schema, CatalogVisibilitySchema } from "./catalog.js";
+import { CatalogStoredProposalEnvelopeSchema, CatalogVisibilitySchema } from "./catalog.js";
 import { RockdevPhotoRecordSchema } from "./rockdev.js";
 
 export const ROCKDEV_PLACES_V2_CONTRACT = "topomare.rockdev.places.v2" as const;
@@ -616,7 +616,7 @@ export const RockdevPlacePromotionSnapshotV2Schema = z.object({
   // Older sealed snapshots remain readable without changing their digest. New
   // seals always bind media; an older seal cannot start a new submission.
   media: RockdevPlacePromotionMediaSchema.optional(),
-  envelope: CatalogProposalEnvelopeV1Schema,
+  envelope: CatalogStoredProposalEnvelopeSchema,
   snapshotSha256: Sha256Schema,
   sealedAt: IsoDateTimeSchema,
 }).strict();

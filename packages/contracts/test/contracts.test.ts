@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import {
   canonicalPlatformRockdevAuthorizationDecisionV1,
   CatalogProposalEnvelopeV1Schema,
+  CatalogProposalEnvelopeV2Schema,
+  requireCatalogCapabilitiesV2,
+  CATALOG_PROPOSAL_V2_CONTRACT,
+  CATALOG_V2_FAMILY_CONTRACTS,
   PlatformRockdevAuthorizationRequestV1Schema,
   PlatformRockdevAuthorizationResponseV1Schema,
   RockdevCatalogEvidenceRequestV1Schema,
@@ -17,6 +21,16 @@ const PROPOSAL_ID = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c";
 const REQUEST_ID = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d";
 
 describe("Rockdev-owned provider contracts", () => {
+  it("requires every exact V2 family before sending a current proposal", () => {
+    const envelope = CatalogProposalEnvelopeV2Schema.parse({ ...baseProposal(), schemaVersion: 2, contract: CATALOG_PROPOSAL_V2_CONTRACT });
+    const capabilities = { schemaVersion: 2, contract: "topomare.rockdb.catalog-capabilities.v2", proposalContract: CATALOG_PROPOSAL_V2_CONTRACT,
+      families: [{ family: "PLACE", contract: CATALOG_V2_FAMILY_CONTRACTS.PLACE }] };
+    expect(requireCatalogCapabilitiesV2(envelope, capabilities)).toEqual(capabilities);
+    expect(() => requireCatalogCapabilitiesV2(envelope, { ...capabilities, families: [] })).toThrow(/required PLACE/);
+    expect(() => requireCatalogCapabilitiesV2(envelope, { ...capabilities, schemaVersion: 1 })).toThrow();
+    expect(() => requireCatalogCapabilitiesV2(envelope, { ...capabilities, families: [{ family: "PLACE", contract: "unknown" }] })).toThrow();
+  });
+
   it("pins the separate Platform authorization contract and exact permission enum", () => {
     const request = {
       schemaVersion: 1,

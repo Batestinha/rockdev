@@ -15,7 +15,7 @@ import { verifyDetectorTuning } from "./detector-tuning-fixture.mjs";
 const pg = createRequire("/app/package.json")("pg");
 const migrations = JSON.parse(await readFile("/tmp/workflows/migrations.json","utf8"));
 const nonce = process.env.ROCKDEV_TEST_NONCE;
-const focusedReview = ["detector-review","detector-models","place-admin"].includes(process.env.ROCKDEV_TEST_FOCUS);
+const focusedReview = ["detector-review","detector-models","place-admin","catalog-v2"].includes(process.env.ROCKDEV_TEST_FOCUS);
 const clients = [];
 const attachmentPassword = createHash("sha256").update(`${nonce}:attachment-test`).digest("hex");
 const report = { migrations: [], checks: [], passed: false };
@@ -56,7 +56,9 @@ try {
     const fixture = await seedHistoricalEvidence(upgrade);
     await migrate(upgrade,migrations.slice(index),"fixture");
     await verifyActiveClientRetirement(upgrade,fixture,report.checks,()=>database("rockdev"));
-    if (process.env.ROCKDEV_TEST_FOCUS === "place-admin") {
+    if (process.env.ROCKDEV_TEST_FOCUS === "catalog-v2") {
+      await verifyCurrentPlaceMedia(upgrade,fixture,report.checks,(user)=>database("rockdev",user));
+    } else if (process.env.ROCKDEV_TEST_FOCUS === "place-admin") {
       await verifyPlaceCommandApi(upgrade,fixture,report.checks,()=>database("rockdev"),{assignmentsOnly:true});
     } else await verifyCurrentDetectorReview(upgrade,fixture,report.checks,()=>database("rockdev"));
     if (process.env.ROCKDEV_TEST_FOCUS === "detector-models") await verifyCurrentDetectorModels(upgrade,fixture,report.checks,()=>database("rockdev"));

@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
 import {
   canonicalJson,
-  CatalogProposalEnvelopeV1Schema,
+  catalogMediaReferenceIdentity,
+  CatalogStoredProposalEnvelopeSchema,
   RockdevCatalogEvidenceRequestV1Schema,
   RockdevCatalogEvidenceResponseV1Schema,
   SourceImageReceiptV1Schema,
   SourceImageWriteRequestV1Schema,
   UuidSchema,
-  type CatalogProposalEnvelopeV1,
+  type CatalogStoredProposalEnvelope,
   type CatalogRockdevPhotoSourceLocator,
   type RockdevCatalogEvidenceRequestV1,
   type RockdevCatalogEvidenceResponseV1,
@@ -16,7 +17,7 @@ import type { DatabasePool } from "../database.js";
 import { z } from "zod";
 
 type TopoChange = Extract<
-  CatalogProposalEnvelopeV1["changes"][number],
+  CatalogStoredProposalEnvelope["changes"][number],
   { entityKind: "TOPO" }
 >;
 
@@ -226,7 +227,7 @@ export class RockdevCatalogEvidenceService {
 
   private async loadTopo(
     snapshotId: string,
-    envelope: CatalogProposalEnvelopeV1,
+    envelope: CatalogStoredProposalEnvelope,
     change: TopoChange,
   ): Promise<RockdevCatalogEvidenceResponseV1["topos"][number]> {
     const result = await this.pool.query<TopoRow>(
@@ -335,7 +336,7 @@ export class RockdevCatalogEvidenceService {
         rockdevLineId: line.line_id,
         semanticLayerId: line.semantic_layer_id,
         drawpileLayerId: safePositiveInteger(line.drawpile_layer_id, "Drawpile layer ID"),
-        problem: proposed.problem,
+        problem: catalogMediaReferenceIdentity(proposed.problem),
         label: line.label,
         sortOrder,
       };
@@ -429,5 +430,5 @@ export class RockdevCatalogEvidenceService {
 }
 
 const RockdevSnapshotSchema = z
-  .object({ envelope: CatalogProposalEnvelopeV1Schema })
+  .object({ envelope: CatalogStoredProposalEnvelopeSchema })
   .passthrough();

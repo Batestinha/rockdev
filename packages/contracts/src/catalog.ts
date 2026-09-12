@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CatalogProposalEnvelopeV2Schema } from "./catalog-v2.js";
 import {
   GeoJsonPointSchema,
   IsoDateTimeSchema,
@@ -247,6 +248,10 @@ export const CatalogProposalEnvelopeV1Schema = z
     });
   });
 export type CatalogProposalEnvelopeV1 = z.infer<typeof CatalogProposalEnvelopeV1Schema>;
+
+// Retained history only; all new seals and HTTP submissions use V2.
+export const CatalogStoredProposalEnvelopeSchema = z.union([CatalogProposalEnvelopeV2Schema, CatalogProposalEnvelopeV1Schema]);
+export type CatalogStoredProposalEnvelope = z.infer<typeof CatalogStoredProposalEnvelopeSchema>;
 
 const RightsStatementSchema = z.string().trim().min(1).max(2_000);
 const CatalogObjectKeySchema = z
