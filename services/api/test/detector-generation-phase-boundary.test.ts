@@ -68,8 +68,8 @@ describe("detector-generation migration-phase boundary", () => {
       }
 
       for (const url of [
-        "/v2/rockdev/detector-generation-profiles",
-        `/v2/rockdev/detector-generation-profiles/${profileId}`,
+        "/v3/rockdev/detector/generation-profiles",
+        `/v3/rockdev/detector/generation-profiles/${profileId}`,
       ]) {
         const response = await server.inject({
           method: "GET",
@@ -99,13 +99,18 @@ describe("detector-generation migration-phase boundary", () => {
     expect(() => createServer({ ...options, detectorTuning: { ...options.detectorTuning, token } })).toThrow("independent credential");
     const disabled = createServer(options);
     const headers = { authorization: "Bearer opaque-platform-access-token" };
-    const url = `/v3/rockdev/detector/areas/${profileId}/tuning`;
+    const prefix = `/v3/rockdev/detector/generation-profiles/${profileId}`;
+    const url = `${prefix}/tuning-status`, policyUrl = `${prefix}/tuning-policy-revisions`;
     try {
-      for (const request of [{ method: "GET" as const,url }, { method:"POST" as const,url:`${url}/policies`,payload:{} }]) {
+      for (const request of [{ method: "GET" as const,url }, { method: "GET" as const,url:`${prefix}/tuning-history` }, { method:"POST" as const,url:policyUrl,payload:{} }]) {
         const result = await disabled.inject({ ...request,headers });
         expect(result.statusCode).toBe(503); expect(result.headers["cache-control"]).toBe("no-store");
       }
       expect((await disabled.inject({ method:"GET",url:`/v2/rockdev/detector/areas/${profileId}/tuning`,headers })).statusCode).toBe(404);
+      for (const retired of [`/v3/rockdev/detector/areas/${profileId}/tuning`, "/v2/rockdev/detector-generation-profiles",
+        `/v2/rockdev/detector-generation-profiles/${profileId}`]) {
+        expect((await disabled.inject({ method:"GET",url:retired,headers })).statusCode).toBe(404);
+      }
       const internal = "/internal/v1/rockdev/detector-tuning/source-work";
       for (const credential of [undefined, "opaque-platform-access-token", token, options.catalogEvidenceToken]) {
         const response = await disabled.inject({ method: "GET", url: internal,
@@ -138,8 +143,12 @@ describe("detector-generation migration-phase boundary", () => {
     try {
       expect((await enabled.inject({ method:"GET",url })).statusCode).toBe(401);
       expect((await enabled.inject({ method:"GET",url:`${url}?holdout=true`,headers })).statusCode).toBe(400);
-      expect((await enabled.inject({ method:"POST",url:`${url}/policies`,headers,payload:{
-        mutationId:snapshotId,expectedRevision:0,enabled:true,reason:"Enable",actor:{ kind:"SERVICE",name:"forged" },
+      expect((await enabled.inject({ method:"GET",url:`${prefix}/tuning-history?beforeActivationRevision=0`,headers })).statusCode).toBe(400);
+      expect((await enabled.inject({ method:"POST",url:policyUrl,headers,payload:{
+        mutationId:snapshotId,expectedRevision:0,enabled:true,reason:"Missing activation revision",
+      } })).statusCode).toBe(400);
+      expect((await enabled.inject({ method:"POST",url:policyUrl,headers,payload:{
+        mutationId:snapshotId,expectedRevision:0,expectedActivationRevision:0,enabled:true,reason:"Enable",actor:{ kind:"SERVICE",name:"forged" },
       } })).statusCode).toBe(400);
       expect(query).not.toHaveBeenCalled();
     } finally { await enabled.close(); }

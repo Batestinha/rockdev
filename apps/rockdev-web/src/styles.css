@@ -16,6 +16,20 @@ body {
   margin-bottom: 14px;
 }
 
+.detector-tuning-stack {
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.detector-tuning-drawer .ant-drawer-content-wrapper {
+  max-width: 100vw;
+}
+
+.detector-tuning-stack .ant-table-wrapper,
+.detector-tuning-stack .ant-collapse {
+  margin-bottom: 12px;
+}
+
 .detector-number-input,
 .detector-wide-input {
   width: 220px;

@@ -81,6 +81,13 @@ describe("Rockdev-owned provider contracts", () => {
       ...request,
       method: "GET",
       path: `/v2/rockdev/detector-generation-profiles?areaPlaceId=${ENTITY_ID}`,
+    }).success).toBe(false);
+    expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
+      ...request, method: "GET", path: `/v3/rockdev/detector/generation-profiles?areaPlaceId=${ENTITY_ID}`,
+    }).success).toBe(false);
+    expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
+      ...request, credential: { kind: "BEARER", authorization: "Bearer opaque-current-platform-credential" },
+      method: "GET", path: `/v3/rockdev/detector/generation-profiles?areaPlaceId=${ENTITY_ID}`,
     }).success).toBe(true);
     expect(PlatformRockdevAuthorizationRequestV1Schema.safeParse({
       ...request,

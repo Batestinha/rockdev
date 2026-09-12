@@ -5,11 +5,11 @@ import {
   type RockdevDetectorGenerationProfile,
 } from "@topomare/rockdev-contracts";
 import {
-  Alert, Button, Card, Checkbox, Collapse, Form, Input, InputNumber, List, Modal,
+  Alert, Button, Card, Checkbox, Collapse, Drawer, Form, Input, InputNumber, List, Modal,
   Select, Space, Tag, Typography,
 } from "antd";
-import { FlaskConical, Play, Settings2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { FlaskConical, Play, Settings2, SlidersHorizontal } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import {
   DetectorGenerationApiError,
   activateGenerationProfile,
@@ -17,8 +17,10 @@ import {
   createGenerationRun,
   freezeDetectorTrainingSnapshotV2,
   listGenerationProfiles,
+  loadGenerationProfile,
   runGenerationShadow,
 } from "./detector-generation-api.js";
+import { DetectorTuningPanel } from "./DetectorTuningPanel.js";
 
 interface ProfileFormValues {
   baseProfileId: string | null;
@@ -49,8 +51,10 @@ export function DetectorGenerationPanel() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [status, setStatus] = useState<string>();
+  const [tuningProfile, setTuningProfile] = useState<RockdevDetectorGenerationProfile>();
+  const tuningSelection = useRef(0);
   const [action, setAction] = useState<{
-    kind: "SHADOW" | "ACTIVATE"; profile: RockdevDetectorGenerationProfile;
+    kind: "SHADOW" | "ACTIVATE"; profile: RockdevDetectorGenerationProfile; expectedActivationRevision: number;
   }>();
   const [actionReason, setActionReason] = useState("");
   const [acknowledge, setAcknowledge] = useState(false);
@@ -76,6 +80,16 @@ export function DetectorGenerationPanel() {
 
   useEffect(() => { void refresh(); }, []);
   if (!visible) return null;
+
+  const openAction = async (kind: "SHADOW" | "ACTIVATE", profile: RockdevDetectorGenerationProfile) => {
+    setBusy(true); setError(undefined);
+    try {
+      const current = kind === "ACTIVATE" ? await listGenerationProfiles(profile.areaPlaceId) : null;
+      setActionReason(""); setAcknowledge(false);
+      setAction({ kind, profile, expectedActivationRevision: current?.activationRevision ?? 0 });
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not load the current activation"); }
+    finally { setBusy(false); }
+  };
 
   const submitProfile = async (values: ProfileFormValues) => {
     setBusy(true);
@@ -109,10 +123,9 @@ export function DetectorGenerationPanel() {
         });
         setStatus(`Shadow job ${job.jobId} is ${job.state.toLowerCase()}.`);
       } else {
-        const current = await listGenerationProfiles(action.profile.areaPlaceId);
         const activation = await activateGenerationProfile(action.profile.profileId, {
           mutationId: crypto.randomUUID(),
-          expectedActivationRevision: current.activationRevision,
+          expectedActivationRevision: action.expectedActivationRevision,
           reason: actionReason.trim(),
           acknowledgeNoShadowComparison: acknowledge,
         });
@@ -220,8 +233,9 @@ export function DetectorGenerationPanel() {
       <List size="small" dataSource={profiles} locale={{ emptyText: "No generation profiles registered" }}
         renderItem={(profile) => <List.Item actions={[
           <Button key="shadow" size="small" icon={<FlaskConical size={14} />}
-            onClick={() => setAction({ kind: "SHADOW", profile })}>Shadow</Button>,
-          <Button key="activate" size="small" onClick={() => setAction({ kind: "ACTIVATE", profile })}>Activate</Button>,
+            disabled={busy} onClick={() => void openAction("SHADOW", profile)}>Shadow</Button>,
+          <Button key="activate" size="small" disabled={busy} onClick={() => void openAction("ACTIVATE", profile)}>Activate</Button>,
+          <Button key="tuning" size="small" icon={<SlidersHorizontal size={14} />} onClick={() => { tuningSelection.current++; setTuningProfile(profile); }}>Tuning</Button>,
           <Button key="snapshot" size="small" onClick={() => {
             void (async () => {
               setBusy(true);
@@ -258,12 +272,22 @@ export function DetectorGenerationPanel() {
           </Space>} description={`${profile.configuration.algorithm} · ${profile.configurationSha256.slice(0, 12)}… · Area ${profile.areaPlaceId}`} />
         </List.Item>} />
     </Space>
+    <Drawer title="Detector tuning" rootClassName="detector-tuning-drawer" open={Boolean(tuningProfile)} width={960} destroyOnHidden onClose={() => { tuningSelection.current++; setTuningProfile(undefined); }}>
+      {tuningProfile ? <DetectorTuningPanel key={tuningProfile.profileId} profile={tuningProfile}
+        onPolicyChanged={() => void refresh(tuningProfile.areaPlaceId)} onProfile={profileId => {
+          const selection = ++tuningSelection.current;
+          void loadGenerationProfile(profileId).then(selected => {
+            if (selection === tuningSelection.current) setTuningProfile(selected);
+          }).catch(caught => { if (selection === tuningSelection.current) setError(caught instanceof Error ? caught.message : "Profile is unavailable"); });
+        }} /> : null}
+    </Drawer>
     <Modal open={action !== undefined}
       title={action?.kind === "ACTIVATE" ? "Activate immutable profile" : "Queue shadow comparison"}
       okText={action?.kind === "ACTIVATE" ? "Activate" : "Queue shadow run"} confirmLoading={busy}
       okButtonProps={{ disabled: !actionReason.trim() }} onOk={() => void submitAction()}
       onCancel={() => { setAction(undefined); setActionReason(""); setAcknowledge(false); }}>
       <Space direction="vertical" className="site-detail-stack">
+        {action?.kind === "ACTIVATE" ? <Typography.Paragraph>Activate {action.profile.name} after revision {action.expectedActivationRevision}. This pauses Area tuning.</Typography.Paragraph> : null}
         <Input.TextArea value={actionReason} maxLength={2000} placeholder="Required reason"
           onChange={(event) => setActionReason(event.target.value)} />
         {action?.kind === "ACTIVATE" ? <Checkbox checked={acknowledge}

@@ -66,6 +66,7 @@ import {
   RockdevDetectorGenerationJobEventSchema,
   RockdevDetectorRunV4Schema,
   RockdevTuningPolicyRequestSchema,
+  RockdevTuningHistoryQuerySchema,
   RockdevDetectorSourceV2RegistrationRequestSchema,
   RockdevDetectorTrainingSnapshotV2CreateRequestSchema,
   RockdevManualBoulderFeatureEvidenceSchema,
@@ -1054,28 +1055,38 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.get("/v3/rockdev/detector/areas/:areaId/tuning", async (request, reply) =>
+  server.get("/v3/rockdev/detector/generation-profiles/:profileId/tuning-status", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async () => {
       if (!input.featureFlags?.detectorTuning || !input.featureFlags.spatialEpoch || !input.featureFlags.detectorGeneration || !detectorTuning) {
         return reply.code(503).send({ error: "detector_tuning_disabled" });
       }
-      const { areaId } = z.object({ areaId: UuidSchema }).strict().parse(request.params);
+      const { profileId } = z.object({ profileId: UuidSchema }).strict().parse(request.params);
       z.object({}).strict().parse(request.query);
-      try { return await detectorTuning.status(areaId); } catch (error) { return domainError(error, reply); }
+      try { return await detectorTuning.status(profileId); } catch (error) { return domainError(error, reply); }
     }));
-  server.post("/v3/rockdev/detector/areas/:areaId/tuning/policies", async (request, reply) =>
+  server.get("/v3/rockdev/detector/generation-profiles/:profileId/tuning-history", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async () => {
+      if (!input.featureFlags?.detectorTuning || !input.featureFlags.spatialEpoch || !input.featureFlags.detectorGeneration || !detectorTuning) {
+        return reply.code(503).send({ error: "detector_tuning_disabled" });
+      }
+      const { profileId } = z.object({ profileId: UuidSchema }).strict().parse(request.params);
+      try { return await detectorTuning.history(profileId, RockdevTuningHistoryQuerySchema.parse(request.query)); }
+      catch (error) { return domainError(error, reply); }
+    }));
+  server.post("/v3/rockdev/detector/generation-profiles/:profileId/tuning-policy-revisions", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async actor => {
       if (!input.featureFlags?.detectorTuning || !input.featureFlags.spatialEpoch || !input.featureFlags.detectorGeneration || !detectorTuning) {
         return reply.code(503).send({ error: "detector_tuning_disabled" });
       }
-      const { areaId } = z.object({ areaId: UuidSchema }).strict().parse(request.params);
+      const { profileId } = z.object({ profileId: UuidSchema }).strict().parse(request.params);
       try {
-        const result = await detectorTuning.setPolicy(actor.topomareUserId, areaId, RockdevTuningPolicyRequestSchema.parse(request.body));
+        z.object({}).strict().parse(request.query);
+        const result = await detectorTuning.setPolicy(actor.topomareUserId, profileId, RockdevTuningPolicyRequestSchema.parse(request.body));
         return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.get("/v2/rockdev/detector-generation-profiles", async (request, reply) =>
+  server.get("/v3/rockdev/detector/generation-profiles", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async () => {
       if (!input.featureFlags?.detectorGeneration) {
         return reply.code(503).send({ error: "detector_generation_disabled" });
@@ -1085,7 +1096,7 @@ export function createServer(input: {
       catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v2/rockdev/detector-sources", async (request, reply) =>
+  server.post("/v3/rockdev/detector/sources", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {
       if (!input.featureFlags?.detectorGeneration) {
         return reply.code(503).send({ error: "detector_generation_disabled" });
@@ -1099,7 +1110,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v2/rockdev/detector-generation-profiles", async (request, reply) =>
+  server.post("/v3/rockdev/detector/generation-profiles", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {
       if (!input.featureFlags?.detectorGeneration) {
         return reply.code(503).send({ error: "detector_generation_disabled" });
@@ -1113,7 +1124,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.get("/v2/rockdev/detector-generation-profiles/:profileId", async (request, reply) =>
+  server.get("/v3/rockdev/detector/generation-profiles/:profileId", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async () => {
       if (!input.featureFlags?.detectorGeneration) {
         return reply.code(503).send({ error: "detector_generation_disabled" });
@@ -1124,7 +1135,7 @@ export function createServer(input: {
     }));
 
   server.post(
-    "/v2/rockdev/detector-generation-profiles/:profileId/shadow-runs",
+    "/v3/rockdev/detector/generation-profiles/:profileId/shadow-runs",
     async (request, reply) => authorized(request, reply, "rockdev.admin", async (actor) => {
       if (!input.featureFlags?.detectorGeneration) {
         return reply.code(503).send({ error: "detector_generation_disabled" });
@@ -1145,7 +1156,7 @@ export function createServer(input: {
   );
 
   server.post(
-    "/v2/rockdev/detector-generation-profiles/:profileId/activations",
+    "/v3/rockdev/detector/generation-profiles/:profileId/activations",
     async (request, reply) => authorized(request, reply, "rockdev.admin", async (actor) => {
       if (!input.featureFlags?.detectorGeneration) {
         return reply.code(503).send({ error: "detector_generation_disabled" });
@@ -1162,7 +1173,7 @@ export function createServer(input: {
     }),
   );
 
-  server.post("/v2/rockdev/detector-runs", async (request, reply) =>
+  server.post("/v3/rockdev/detector/runs", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {
       if (!input.featureFlags?.detectorGeneration) {
         return reply.code(503).send({ error: "detector_generation_disabled" });
@@ -1176,7 +1187,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v2/rockdev/detector-training-snapshots", async (request, reply) =>
+  server.post("/v3/rockdev/detector/training-snapshots", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {
       if (!input.featureFlags?.detectorGeneration) {
         return reply.code(503).send({ error: "detector_generation_disabled" });
@@ -1190,7 +1201,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v2/rockdev/lneg-context-sources", async (request, reply) =>
+  server.post("/v3/rockdev/detector/lneg-context-sources", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {
       if (!input.featureFlags?.lnegExperiment) {
         return reply.code(503).send({ error: "lneg_experiment_disabled" });
@@ -1204,7 +1215,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v2/rockdev/lneg-context-feature-batches", {
+  server.post("/v3/rockdev/detector/lneg-context-feature-batches", {
     bodyLimit: 256 * 1_048_576,
   }, async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async () => {
@@ -1219,7 +1230,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v2/rockdev/lneg-candidate-context-derivations", async (request, reply) =>
+  server.post("/v3/rockdev/detector/lneg-candidate-context-derivations", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {
       if (!input.featureFlags?.lnegExperiment) {
         return reply.code(503).send({ error: "lneg_experiment_disabled" });
@@ -1233,7 +1244,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v2/rockdev/lneg-shadow-experiments", {
+  server.post("/v3/rockdev/detector/lneg-shadow-experiments", {
     bodyLimit: 64 * 1_048_576,
   }, async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async () => {
@@ -1248,7 +1259,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.get("/v2/rockdev/lneg-shadow-experiments", async (request, reply) =>
+  server.get("/v3/rockdev/detector/lneg-shadow-experiments", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async () => {
       if (!input.featureFlags?.lnegExperiment) return { experiments: [] };
       try { return await lnegShadow.listExperiments(); }

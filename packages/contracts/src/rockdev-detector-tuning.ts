@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
-import { RockdevCliffToeApronConfigurationSchema, RockdevDetectorSourceArtifactKindV2Schema } from "./rockdev-detector-generation.js";
+import { RockdevCliffToeApronConfigurationSchema, RockdevDetectorSourceArtifactKindV2Schema,
+  RockdevDetectorGenerationActivationSchema } from "./rockdev-detector-generation.js";
 import { RockdevActorSchema } from "./rockdev-actor.js";
 
 export const ROCKDEV_TUNING_SEARCH_CONTRACT = "topomare.rockdev.detector-tuning-search.v1" as const;
@@ -158,6 +159,7 @@ export type RockdevTuningReceiptImportRequest = z.infer<typeof RockdevTuningRece
 
 export const RockdevTuningPolicyRequestSchema = z.object({
   mutationId: UuidSchema, expectedRevision: z.number().int().nonnegative().safe(), enabled: z.boolean(),
+  expectedActivationRevision: z.number().int().nonnegative().safe(),
   reason: z.string().trim().min(1).max(2_000),
 }).strict();
 export type RockdevTuningPolicyRequest = z.infer<typeof RockdevTuningPolicyRequestSchema>;
@@ -167,6 +169,10 @@ export const RockdevTuningPolicySchema = z.object({
   manualActivationId: UuidSchema.nullable(),
 }).strict();
 export type RockdevTuningPolicy = z.infer<typeof RockdevTuningPolicySchema>;
+export const RockdevTuningPolicyResponseSchema = z.object({ profileId: UuidSchema,
+  activationRevision: z.number().int().nonnegative().safe(), policy: RockdevTuningPolicySchema, replayed: z.boolean(),
+}).strict();
+export type RockdevTuningPolicyResponse = z.infer<typeof RockdevTuningPolicyResponseSchema>;
 export const RockdevTuningReadinessSchema = z.object({
   ready: z.boolean(), reasons: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/u)).max(30),
   eligible: Count, positive: Count, negative: Count, trainingPositive: Count, trainingNegative: Count,
@@ -177,11 +183,38 @@ export const RockdevTuningJobStateSchema = z.enum(["RUNNING", "VALIDATING", "NO_
 export const RockdevTuningReceiptImportResponseSchema = z.object({ jobId: UuidSchema, receiptSha256: Sha256Schema,
   accepted: z.boolean(), replayed: z.boolean(), state: RockdevTuningJobStateSchema }).strict();
 export type RockdevTuningReceiptImportResponse = z.infer<typeof RockdevTuningReceiptImportResponseSchema>;
-export const RockdevTuningStatusSchema = z.object({
-  policy: RockdevTuningPolicySchema.nullable(), readiness: RockdevTuningReadinessSchema.nullable(),
-  blockedReasons: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/u)).max(30),
-  currentCycle: z.object({ jobId: UuidSchema, snapshotSha256: Sha256Schema, state: RockdevTuningJobStateSchema,
-    createdAt: IsoDateTimeSchema, updatedAt: IsoDateTimeSchema, imageDigest: RockdevTuningImageDigestSchema,
+const DecisionOutcome = z.enum(["NO_CHANGE", "ACTIVATED", "REJECTED", "STALE", "FAILED"]);
+export const RockdevTuningCycleSummarySchema = z.object({
+  jobId: UuidSchema, snapshotSha256: Sha256Schema, state: RockdevTuningJobStateSchema,
+  createdAt: IsoDateTimeSchema, updatedAt: IsoDateTimeSchema, imageDigest: RockdevTuningImageDigestSchema,
+  actor: RockdevActorSchema, incumbentProfileId: UuidSchema, challengerProfileId: UuidSchema.nullable(),
+  completedTrials: z.number().int().min(0).max(64),
+  parameterChanges: z.array(z.object({ path: z.string().min(1).max(100), baseline: z.number().finite().nullable(), challenger: z.number().finite().nullable() }).strict()).max(33),
+  holdout: z.object({ incumbent: RockdevTuningMetricsSchema, challenger: RockdevTuningMetricsSchema,
+    incumbentCandidateCount: Count, challengerCandidateCount: Count, candidateLimit: z.number().int().min(0).max(11_000),
+    confidenceLowerBound95: z.number().min(-1).max(1), bootstrapSamples: z.literal(10_000),
+  }).strict().nullable(),
+  decision: z.object({ decisionId: UuidSchema, outcome: DecisionOutcome, decidedAt: IsoDateTimeSchema,
+    actor: RockdevActorSchema, reasons: z.array(z.string().min(1).max(200)).max(30), activationId: UuidSchema.nullable(),
   }).strict().nullable(),
 }).strict();
+export type RockdevTuningCycleSummary = z.infer<typeof RockdevTuningCycleSummarySchema>;
+export const RockdevTuningStatusSchema = z.object({
+  schemaVersion: z.literal(1), contract: z.literal("topomare.rockdev.detector-tuning-status.v1"),
+  profileId: UuidSchema, areaPlaceId: UuidSchema, activeProfileId: UuidSchema.nullable(), activationRevision: z.number().int().nonnegative().safe(),
+  policy: RockdevTuningPolicySchema.nullable(), readiness: RockdevTuningReadinessSchema.nullable(),
+  blockedReasons: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/u)).max(30),
+  currentCycle: RockdevTuningCycleSummarySchema.nullable(),
+}).strict();
 export type RockdevTuningStatus = z.infer<typeof RockdevTuningStatusSchema>;
+export const RockdevTuningHistoryQuerySchema = z.object({ beforeJobId: UuidSchema.optional(),
+  beforeActivationRevision: z.coerce.number().int().positive().safe().optional(),
+}).strict();
+export type RockdevTuningHistoryQuery = z.infer<typeof RockdevTuningHistoryQuerySchema>;
+export const RockdevTuningHistorySchema = z.object({
+  schemaVersion: z.literal(1), contract: z.literal("topomare.rockdev.detector-tuning-history.v1"),
+  profileId: UuidSchema, areaPlaceId: UuidSchema,
+  cycles: z.array(RockdevTuningCycleSummarySchema).max(20), nextJobId: UuidSchema.nullable(),
+  activations: z.array(RockdevDetectorGenerationActivationSchema).max(25), nextActivationRevision: z.number().int().positive().safe().nullable(),
+}).strict();
+export type RockdevTuningHistory = z.infer<typeof RockdevTuningHistorySchema>;

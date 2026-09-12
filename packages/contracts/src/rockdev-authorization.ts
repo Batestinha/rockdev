@@ -70,11 +70,6 @@ const Target044RolloutPathSchema = z.union([
   z.literal("/v2/rockdev/places/regions"),
   z.literal("/v2/rockdev/place-geometry-previews"),
   z.string().regex(/^\/v2\/rockdev\/place-geometry-previews\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/confirmations$/u),
-  z.literal("/v2/rockdev/detector-sources"),
-  z.literal("/v2/rockdev/detector-generation-profiles"),
-  z.string().regex(/^\/v2\/rockdev\/detector-generation-profiles\?areaPlaceId=[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u),
-  z.string().regex(/^\/v2\/rockdev\/detector-generation-profiles\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/activations$/u),
-  z.string().regex(/^\/v2\/rockdev\/detector-generation-profiles\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/shadow-runs$/u),
 ]);
 
 export function isTarget044RolloutAuthorizationRequest(input: {
@@ -91,8 +86,7 @@ export function isTarget044RolloutAuthorizationRequest(input: {
   const readOnly = input.path === "/v1/rockdev/dgt-acquisition/configuration" ||
     input.path.includes("/credential-validations/") ||
     (/^\/v1\/rockdev\/dgt-acquisition\/previews\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u.test(input.path)) ||
-    input.path.includes("/jobs/") ||
-    input.path.startsWith("/v2/rockdev/detector-generation-profiles?");
+    input.path.includes("/jobs/");
   return input.method === (readOnly ? "GET" : "POST");
 }
 

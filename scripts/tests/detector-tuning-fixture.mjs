@@ -24,9 +24,7 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
   const tuning = new RockdevDetectorTuningService(poolFor(api), { imageDigest,token:tuningToken });
   try {
     if (!cutoffReady) {
-      await tuning.setPolicy(fixture.actor,fixture.area,{ mutationId:randomUUID(),expectedRevision:0,enabled:false,reason:"Pre-cutoff pause" });
-      await assert.rejects(tuning.setPolicy(fixture.actor,fixture.area,{ mutationId:randomUUID(),expectedRevision:1,enabled:true,reason:"Too early" }),/tuning_cutoff_required/u);
-      assert.deepEqual((await tuning.status(fixture.area)).blockedReasons,["POLICY_PAUSED","CUTOFF_REQUIRED"]);
+      await assert.rejects(tuning.setPolicy(fixture.actor,fixture.area,{ mutationId:randomUUID(),expectedRevision:0,expectedActivationRevision:0,enabled:true,reason:"Too early" }),/tuning_cutoff_required/u);
       assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_jobs")).rows[0].count,0);
       assert.equal(await tuning.claim({claimId:randomUUID(),imageDigest}),null);
       checks.push("tuning policies remain paused before cutoff and rejected enablement creates no work");
@@ -57,7 +55,7 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
       const activation = await generation.activate(fixture.actor, created.profile.profileId, activationRequest);
       assert.deepEqual(activation.activatedBy, { kind: "PLATFORM_USER", subject: fixture.actor });
       assert.equal((await generation.activate(fixture.actor, created.profile.profileId, activationRequest)).replayed, true);
-      const paused = await tuning.status(area);
+      const paused = await tuning.status(created.profile.profileId);
       assert.equal(paused.policy.revision, 1); assert.equal(paused.policy.enabled, false);
       assert.equal(paused.policy.manualActivationId, activation.activationId);
       assert.deepEqual(paused.blockedReasons, ["POLICY_PAUSED","SOURCE_COVERAGE_REQUIRED"]);
@@ -67,12 +65,13 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
     }
     const { area,sector,profile,source } = fixture.tuning;
     assert.equal(await tuning.nextSourceWork(),null);
-    const update = { mutationId: randomUUID(), expectedRevision: 1, enabled: true, reason: "Explicit fixture enablement" };
-    const changed = await tuning.setPolicy(fixture.actor,area,update);
+    const update = { mutationId: randomUUID(), expectedRevision: 1, expectedActivationRevision: 1, enabled: true, reason: "Explicit fixture enablement" };
+    await assert.rejects(tuning.setPolicy(fixture.actor,profile,{...update,expectedActivationRevision:0}),/tuning_activation_conflict/u);
+    const changed = await tuning.setPolicy(fixture.actor,profile,update);
     assert.equal(changed.policy.revision, 2); assert.equal(changed.replayed,false);
-    assert.deepEqual(await tuning.setPolicy(fixture.actor,area,update),{ ...changed,replayed:true });
-    await assert.rejects(tuning.setPolicy(fixture.actor,area,{ ...update,reason:"Crossed replay" }),/tuning_policy_conflict/u);
-    assert.deepEqual((await tuning.status(area)).blockedReasons,["SOURCE_COVERAGE_REQUIRED"]);
+    assert.deepEqual(await tuning.setPolicy(fixture.actor,profile,update),{ ...changed,replayed:true });
+    await assert.rejects(tuning.setPolicy(fixture.actor,profile,{ ...update,reason:"Crossed replay" }),/tuning_policy_conflict/u);
+    assert.deepEqual((await tuning.status(profile)).blockedReasons,["SOURCE_COVERAGE_REQUIRED"]);
     const sourceRow = (await owner.query(`SELECT r.id,b.id AS binding FROM rockdev.detector_source_registrations_v2 r
       JOIN rockdev.detector_area_bindings b ON b.id=r.area_binding_id WHERE b.area_place_id=$1`,[area])).rows[0];
     const sourceWork = await tuning.nextSourceWork();
@@ -109,21 +108,25 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
       place_epoch,parent_place_id,location,position_source,creation_origin)
       VALUES($1,'Current human tuning positive',NULL,NULL,$2,'DIRECT',2,$3,ST_SetSRID(ST_MakePoint(-9,38),4326),'MANUAL','DIRECT')`,
     [boulder,fixture.actor,sector]);
-    const insufficient = await tuning.status(area);
+    const insufficient = await tuning.status(profile);
     assert.equal(insufficient.readiness.positive,1); assert.equal(insufficient.readiness.negative,0); assert.equal(insufficient.readiness.ready,false);
     assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_snapshots")).rows[0].count,0);
     assert.equal(await tuning.claim({claimId:randomUUID(),imageDigest}),null);
     checks.push("real tuning readiness requires exact source coverage and current human evidence; insufficient evidence creates no snapshot or job");
 
     await seedReadyEvidence(owner,fixture,generation,sourceRow.id);
-    assert.equal((await tuning.status(area)).readiness.ready,true);
+    assert.equal((await tuning.status(profile)).readiness.ready,true);
     // More than one admission page of opted-in Areas lacks source/evidence.
     // They must not indefinitely hide the ready Area later in the ordering.
     const unreadyAreas=Array.from({length:33},()=>`00000000-${randomUUID().slice(9)}`);
     await owner.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by)
       SELECT incoming.id::uuid,'AREA',parent_id,depth,'Unready admission fixture','SCOUTED',label_point,footprint,footprint_mode,'DIRECT',created_by
       FROM rockdev.development_place_containers basis CROSS JOIN unnest($2::text[]) incoming(id) WHERE basis.id=$1`,[area,unreadyAreas]);
-    for(const unreadyArea of unreadyAreas) await tuning.setPolicy(fixture.actor,unreadyArea,{mutationId:randomUUID(),expectedRevision:0,enabled:true,reason:"Admission pagination fixture"});
+    // Owner fixtures emulate opted-in Areas whose current profile/source basis
+    // is no longer available. The browser cannot enable a missing baseline.
+    await owner.query(`INSERT INTO rockdev.detector_tuning_policies(id,area_place_id,revision,enabled,mutation_id,request_sha256,reason,actor_user_id)
+      SELECT gen_random_uuid(),id::uuid,1,true,gen_random_uuid(),repeat('a',64),'Unavailable admission basis',$2
+      FROM unnest($1::text[]) id`,[unreadyAreas,fixture.actor]);
     assert.equal(await tuning.claim({claimId:randomUUID(),imageDigest}),null);
     let claimRequest,claimed;
     const competingClaim=await connect(); await competingClaim.query("SET ROLE rockdev_api");
@@ -214,20 +217,22 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
     const competitor = await connect(); await competitor.query("SET ROLE rockdev_api");
     try {
       const second = new RockdevDetectorTuningService(poolFor(competitor),{imageDigest,token:tuningToken});
-      const responses = await Promise.allSettled([tuning,second].map(service=>service.setPolicy(fixture.actor,area,
-        { mutationId:randomUUID(),expectedRevision:2,enabled:false,reason:"Concurrent pause" })));
+      const responses = await Promise.allSettled([tuning,second].map(service=>service.setPolicy(fixture.actor,profile,
+        { mutationId:randomUUID(),expectedRevision:2,expectedActivationRevision:1,enabled:false,reason:"Concurrent pause" })));
       assert.equal(responses.filter(result=>result.status==="fulfilled").length,1);
       assert.match(responses.find(result=>result.status==="rejected").reason.message,/tuning_policy_conflict/u);
     } finally { await competitor.end(); }
-    const resume = await tuning.setPolicy(fixture.actor,area,{mutationId:randomUUID(),expectedRevision:3,enabled:true,reason:"Explicit resume"});
+    const resume = await tuning.setPolicy(fixture.actor,profile,{mutationId:randomUUID(),expectedRevision:3,expectedActivationRevision:1,enabled:true,reason:"Explicit resume"});
     assert.equal(resume.policy.revision,4);
     const nextActivation = await generation.activate(fixture.actor,profile,{mutationId:randomUUID(),expectedActivationRevision:1,
       acknowledgeNoShadowComparison:true,reason:"Manual reversion pauses tuning"});
-    const manualPause = await tuning.status(area);
+    const manualPause = await tuning.status(profile);
     assert.equal(manualPause.policy.enabled,false); assert.equal(manualPause.policy.revision,5);
     assert.equal(manualPause.policy.manualActivationId,nextActivation.activationId);
+    await assert.rejects(tuning.setPolicy(fixture.actor,profile,{mutationId:randomUUID(),expectedRevision:5,expectedActivationRevision:1,
+      enabled:false,reason:"Stale pause"}),/tuning_activation_conflict/u);
     await assert.rejects(tuning.trainingPage(fixture.tuning.work.jobId,{claimId:fixture.tuning.work.claimId}),/tuning_cycle_stale/u);
-    assert.equal((await tuning.status(area)).currentCycle.state,"STALE");
+    assert.equal((await tuning.status(profile)).currentCycle.state,"STALE");
     assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_decisions WHERE job_id=$1 AND outcome='STALE'",[fixture.tuning.work.jobId])).rows[0].count,1);
     const events = await owner.query(`SELECT count(*)::int AS count FROM rockdev.detector_tuning_audit a
       JOIN rockdev.detector_tuning_outbox o ON o.event_id=a.id WHERE a.target_id=$1`,[area]);
@@ -261,7 +266,10 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
     });
     assert.deepEqual((await generation.read(serviceProfile)).createdBy,{kind:"SERVICE",name:"rockdev.detector-tuning"});
     checks.push("tuning history remains immutable; actors are exclusive, service mutations are idempotent and automatic activation cannot bypass paired validation");
-    await tuning.setPolicy(fixture.actor,area,{ mutationId:randomUUID(),expectedRevision:5,enabled:true,reason:"Check source supersession" });
+    await assert.rejects(tuning.setPolicy(fixture.actor,serviceProfile,{ mutationId:randomUUID(),expectedRevision:5,expectedActivationRevision:2,
+      enabled:true,reason:"Inactive baseline" }),/tuning_baseline_not_active/u);
+    assert.ok((await tuning.status(serviceProfile)).blockedReasons.includes("BASELINE_NOT_ACTIVE"));
+    await tuning.setPolicy(fixture.actor,profile,{ mutationId:randomUUID(),expectedRevision:5,expectedActivationRevision:2,enabled:true,reason:"Check source supersession" });
     const newerRelease = randomUUID(), newerManifest = tuningDigest(newerRelease);
     await owner.query(`INSERT INTO rockdev.geospatial_source_releases(id,region_id,provider,dataset,manifest_sha256,first_observed_at)
       VALUES($1,'tuning-fixture','Fixture provider','New fixture terrain',$2,clock_timestamp())`,[newerRelease,newerManifest]);
@@ -272,7 +280,7 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
       accessEvidence:{ osmSnapshotAt:new Date(Date.parse(source.approvedAt)-86_400_000).toISOString(),coordinateReferenceSystem:"EPSG:3763",includedHighwayClasses:["path"],
         excludedHighwayClasses:["motorway","motorway_link","construction","proposed","platform"],wayCount:1 } });
     assert.equal(await tuning.nextSourceWork(),null);
-    assert.deepEqual((await tuning.status(area)).blockedReasons,["CURRENT_PROFILE_SOURCE_REQUIRED"]);
+    assert.deepEqual((await tuning.status(profile)).blockedReasons,["CURRENT_PROFILE_SOURCE_REQUIRED"]);
     checks.push("source supersession follows database binding order even when the new release has an earlier supplied approval date");
     for (const outcome of ["FAILED","NO_CHANGE","CHALLENGER","REUSE","SHADOW_FAILED","STALE","INTEGRITY"]) {
       await verifyReceiptOutcome(owner,fixture,tuning,generation,checks,outcome);
@@ -299,7 +307,7 @@ async function verifyReceiptOutcome(owner,fixture,tuning,generation,checks,outco
   const profile=(await generation.create(fixture.actor,{mutationId:randomUUID(),baseProfileId:null,areaPlaceId:area,areaGeometryRevision:1,
     sourceReleaseId:release,name:"Receipt incumbent",changeReason:"Receipt workflow fixture",configuration:CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION})).profile.profileId;
   await generation.activate(fixture.actor,profile,{mutationId:randomUUID(),expectedActivationRevision:0,acknowledgeNoShadowComparison:true,reason:"Receipt baseline"});
-  await tuning.setPolicy(fixture.actor,area,{mutationId:randomUUID(),expectedRevision:1,enabled:true,reason:"Receipt fixture"});
+  await tuning.setPolicy(fixture.actor,profile,{mutationId:randomUUID(),expectedRevision:1,expectedActivationRevision:1,enabled:true,reason:"Receipt fixture"});
   const sourceWork=await tuning.nextSourceWork(); assert.equal(sourceWork.sourceReleaseId,release);
   const coverage=(await owner.query("SELECT coverage_json FROM rockdev.detector_tuning_source_coverage LIMIT 1")).rows[0].coverage_json;
   await tuning.importSourceCoverage(canonicalJson({schemaVersion:1,contract:"topomare.rockdev.detector-tuning-coverage.v1",
@@ -324,7 +332,7 @@ async function verifyReceiptOutcome(owner,fixture,tuning,generation,checks,outco
     try {
       let worked=false; for(let page=0;page<3&&!worked;page++) worked=await worker.runOnce();
       assert.equal(worked,true); assert.equal(nativeCalls,64); assert.ok(work);
-      assert.equal((await tuning.status(area)).currentCycle.state,"NO_CHANGE");
+      assert.equal((await tuning.status(profile)).currentCycle.state,"NO_CHANGE");
       assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_trial_receipts WHERE job_id=$1",[work.jobId])).rows[0].count,64);
       assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_profile_associations WHERE job_id=$1",[work.jobId])).rows[0].count,0);
       assert.ok((await owner.query("SELECT 1 FROM rockdev.detector_tuning_job_events WHERE job_id=$1 AND detail->>'kind'='HEARTBEAT'",[work.jobId])).rowCount);
@@ -432,7 +440,22 @@ async function verifyPairedValidation(owner,fixture,tuning,generation,checks,{ou
     FROM rockdev.detector_tuning_decisions d JOIN rockdev.detector_tuning_validation_receipts v ON v.paired_validation_id=d.paired_validation_id WHERE d.job_id=$1`,[work.jobId])).rows[0];
   const expected=outcome==="CHALLENGER"?"ACTIVATED":outcome==="REUSE"?"REJECTED":outcome==="STALE"?"STALE":"FAILED";
   assert.equal(record.outcome,expected); assert.equal(record.validation_sha256,tuningDigest(record.validation));
-  assert.equal((await tuning.status(area)).currentCycle.state,expected);
+  const publicStatus=await tuning.status(profile),history=await tuning.history(profile,{});
+  assert.equal(publicStatus.currentCycle.state,expected);
+  assert.equal(publicStatus.areaPlaceId,area); assert.equal(publicStatus.profileId,profile);
+  assert.equal(publicStatus.currentCycle.completedTrials,64);
+  assert.deepEqual(history.cycles[0],publicStatus.currentCycle);
+  assert.equal(history.cycles[0].decision.decisionId,record.decision_id);
+  assert.equal(history.activations[0].activationRevision,outcome==="CHALLENGER"||outcome==="STALE"?2:1);
+  const older=await tuning.history(profile,{beforeJobId:work.jobId,beforeActivationRevision:history.activations[0].activationRevision});
+  assert.equal(older.cycles.length,0); assert.ok(older.activations.every(row=>row.activationRevision<history.activations[0].activationRevision));
+  await assert.rejects(tuning.history(profile,{beforeJobId:randomUUID()}),/tuning_history_cursor_invalid/u);
+  for(const item of truth) assert.equal(JSON.stringify({publicStatus,history}).includes(item.id),false);
+  if(expected==="ACTIVATED"||expected==="REJECTED") {
+    assert.deepEqual(publicStatus.currentCycle.holdout.incumbent,record.validation.metrics.incumbent.overall);
+    assert.deepEqual(publicStatus.currentCycle.holdout.challenger,record.validation.metrics.challenger.overall);
+    assert.ok(publicStatus.currentCycle.parameterChanges.length>0);
+  }
   assert.equal(await tuning.processPendingValidation(),false,"terminal decisions are not evaluated again");
   if(expected==="ACTIVATED"||expected==="REJECTED") {
     const comparison=(await owner.query("SELECT * FROM rockdev.detector_generation_shadow_comparisons WHERE id=$1",[record.comparison_id])).rows[0];
@@ -448,7 +471,7 @@ async function verifyPairedValidation(owner,fixture,tuning,generation,checks,{ou
     assert.equal(activation.activated_by,null); assert.equal(activation.activated_by_service,"rockdev.detector-tuning");
     assert.equal(activation.acknowledged_no_shadow_comparison,false);
     assert.ok(record.validation.metrics.confidence.lowerBound95>0);
-    assert.equal((await tuning.status(area)).policy.enabled,true);
+    assert.equal((await tuning.status(profile)).policy.enabled,true);
     assert.equal((await generation.createJob(fixture.actor,{mutationId:randomUUID(),areaPlaceId:area,mode:"SHADOW"})).job.binding.profileId,pair.profile_id);
   } else {
     assert.equal(record.activation_id,null);
