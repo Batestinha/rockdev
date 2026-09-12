@@ -13,6 +13,7 @@ import {
   RockdevDetectorSourceApprovalV2RequestSchema,
   RockdevFieldAssignmentRevokeRequestSchema,
   RockdevPlaceFieldAssignmentCreateRequestSchema,
+  RockdevPlaceAssignmentQuerySchema,
   RockdevLineCreateRequestSchema,
   RockdevOfflineSyncBatchV3Schema,
   RockdevBoulderCreateV2RequestSchema,
@@ -398,6 +399,7 @@ export function createServer(input: {
     if (error instanceof RockdevOfflineFieldError) {
       const status = error.code === "permission_denied" ? 403
         : error.code.endsWith("_not_found") ? 404
+          : error.code === "invalid_cursor" || error.code === "invalid_assignment_expiry" ? 400
           : error.code === "account_unavailable" || error.code === "project_unavailable" ? 503
             : error.code === "object_integrity_mismatch" ? 422 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
@@ -1744,6 +1746,15 @@ export function createServer(input: {
     }));
 
 
+
+  server.get("/v2/rockdev/place-field-assignments", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      try {
+        return await offline.listPlaceAssignments(actor.topomareUserId,
+          RockdevPlaceAssignmentQuerySchema.parse(request.query));
+      } catch (error) { return domainError(error, reply); }
+    }));
 
   server.post("/v2/rockdev/place-field-assignments", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {

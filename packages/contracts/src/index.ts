@@ -24,3 +24,4 @@ export * from "./trail-routing.js";
 export * from "./rockdev-place-command-authority.js";
 export * from "./rockdev-detector-administration.js";
 export * from "./rockdev-detector-release.js";
+export * from "./rockdev-assignment-administration.js";

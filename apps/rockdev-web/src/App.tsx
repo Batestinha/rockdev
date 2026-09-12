@@ -14,6 +14,7 @@ import { Tabs } from "antd";
 import { useState } from "react";
 import { DgtAcquisitionPanel } from "./DgtAcquisitionPanel.js";
 import { DetectorGenerationPanel } from "./DetectorGenerationPanel.js";
+import { AssignmentsPanel } from "./AssignmentsPanel.js";
 
 function RockdevHome({
   session,
@@ -24,6 +25,7 @@ function RockdevHome({
 }) {
   const [bootstrap, setBootstrap] = useState<RockdevBootstrapV3>();
   const [tab, setTab] = useState("work");
+  const [adminOpened, setAdminOpened] = useState(false);
   const activeTab = bootstrap?.capabilities.canAdmin ? tab : "work";
   let merginUrl: string | undefined;
   let merginConfigurationError: string | undefined;
@@ -74,7 +76,7 @@ function RockdevHome({
         userName={session.user.displayName}
         showSignOut={!offlineBootstrap}
       >
-        <Tabs activeKey={activeTab} onChange={setTab} items={[
+        <Tabs activeKey={activeTab} onChange={key => { setTab(key); if (key === "admin") setAdminOpened(true); }} items={[
           { key: "work", label: "Work" },
           ...(bootstrap?.capabilities.canAdmin ? [{ key: "admin", label: "Admin" }] : []),
         ]} />
@@ -89,10 +91,11 @@ function RockdevHome({
         {...(catalogReviewConfigurationError ? { catalogReviewConfigurationError } : {})}
         />
         </div>
-        {activeTab === "admin" ? <>
+        {bootstrap?.capabilities.canAdmin && adminOpened ? <div hidden={activeTab !== "admin"}>
+          <AssignmentsPanel />
           <DgtAcquisitionPanel />
           <DetectorGenerationPanel />
-        </> : null}
+        </div> : null}
       </AppShell>
     </RockdevOfflineProvider>
   );

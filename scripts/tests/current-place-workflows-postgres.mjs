@@ -16,7 +16,7 @@ const apiImage = process.env.ROCKDEV_TEST_API_IMAGE;
 const output = process.env.ROCKDEV_TEST_REPORT;
 const subnet = process.env.ROCKDEV_TEST_SUBNET;
 const focus = process.env.ROCKDEV_TEST_FOCUS ?? "full";
-assert.ok(["full","detector-review","detector-models"].includes(focus),"Unknown workflow focus");
+assert.ok(["full","detector-review","detector-models","place-admin"].includes(focus),"Unknown workflow focus");
 assert.match(host??"",/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,254}$/u);
 for (const digest of [image,apiImage]) assert.match(digest??"",/^(?:[^\s]+@)?sha256:[a-f0-9]{64}$/u);
 assert.ok(output && path.isAbsolute(output),"An absolute, new report path is required");

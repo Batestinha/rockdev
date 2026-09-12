@@ -17,7 +17,7 @@ const poolFor = (client)=>({
 });
 
 /** Actual API, AccessService and SQL runtime grants; every identity/provider is a local fixture. */
-export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {schemaAvailable=true}={}) {
+export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {schemaAvailable=true,assignmentsOnly=false}={}) {
   const api = await connect(); await api.query("SET ROLE rockdev_api");
   const pool = poolFor(api);
   const permissions = new Set(["rockdev.view","rockdev.curate","rockdev.location.transition","rockdev.boulder.add","rockdev.location.create","rockdev.admin"]);
@@ -35,12 +35,14 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
     featureFlags:{spatialEpoch:true,dgtAcquisition:false,detectorGeneration:false,lnegExperiment:false,merginPlaceCommands:true}};
   const server=createServer(serverOptions);
   server.log.level="silent";
+  let apiError;
+  server.addHook("onError",async (_request,_reply,error)=>{apiError=error;});
   const url=(id,suffix="")=>`/v2/rockdev/places/${id}${suffix}`;
   const authorized=(callback,credential="user")=>access.runAuthorized({credential:{kind:"BEARER",authorization:`Bearer fixture-${credential}`},
     method:"POST",path:"/isolated-place-workflow",permissionKey:"rockdev.view"},()=>callback());
   async function http(method,path,payload,status,code,credential="user",targetServer=server) {
     const response=await targetServer.inject({method,url:path,headers:{authorization:`Bearer fixture-${credential}`},...(payload===undefined?{}:{payload})});
-    assert.equal(response.statusCode,status,`${method} ${path}: ${response.body}`);
+    assert.equal(response.statusCode,status,`${method} ${path}: ${response.body}${response.statusCode>=500 ? `; ${apiError?.stack??""}` : ""}`);
     assert.equal(response.headers["cache-control"],"no-store");
     const body=response.json(); if(code) assert.equal(body.error,code); return body;
   }
@@ -97,6 +99,53 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
       checks.push("the new API reads existing places at phase 047 but refuses Mergin commands/status before 048 without falling back to direct canonical writes");
       return;
     }
+    const assignedPlaces=await seed();
+    const assignmentPath="/v2/rockdev/place-field-assignments";
+    const assignmentRequests=Object.values(assignedPlaces).map(placeId=>({assignmentId:randomUUID(),placeId,actorUserId:fixture.actor}));
+    const firstAssignment=assignmentRequests[0];
+    await http("POST",assignmentPath,{...firstAssignment,actorUserId:fixture.otherActor},503,"account_unavailable");
+    await http("POST",assignmentPath,{...firstAssignment,expiresAt:"2020-01-01T00:00:00.000Z"},400,"invalid_assignment_expiry");
+    for (const item of assignmentRequests) {
+      const created=await http("POST",assignmentPath,item,201);
+      assert.equal(created.assignment.placeId,item.placeId);assert.equal(created.assignment.actorUserId,fixture.actor);
+      assert.equal((await http("POST",assignmentPath,item,200)).replayed,true);
+    }
+    await http("POST",assignmentPath,{...firstAssignment,actorUserId:fixture.otherActor},409,"idempotency_conflict");
+    const firstPage=await http("GET",`${assignmentPath}?actorUserId=${fixture.actor}&limit=2`,undefined,200);
+    const secondPage=await http("GET",`${assignmentPath}?actorUserId=${fixture.actor}&limit=2&beforeAssignmentId=${firstPage.nextAssignmentId}`,undefined,200);
+    assert.deepEqual(new Set([...firstPage.assignments,...secondPage.assignments].map(row=>row.assignmentId)),new Set(assignmentRequests.map(row=>row.assignmentId)));
+    assert.ok(firstPage.assignments.every(row=>row.status==="ACTIVE"&&row.assignedBy===fixture.actor&&row.revocation===null));
+    await http("GET",`${assignmentPath}?placeId=${assignedPlaces.boulder}&beforeAssignmentId=${firstAssignment.assignmentId}`,undefined,400,"invalid_cursor");
+    await http("GET",`${assignmentPath}?limit=101`,undefined,400);
+    permissions.delete("rockdev.admin");
+    await http("GET",assignmentPath,undefined,403);
+    await http("POST",assignmentPath,{...firstAssignment,assignmentId:randomUUID()},403);
+    permissions.add("rockdev.admin");
+    const revokePath=`${assignmentPath}/${firstAssignment.assignmentId}/revoke`, revocation={reason:"Field work reassigned"};
+    assert.equal((await http("POST",revokePath,revocation,200)).replayed,false);
+    assert.equal((await http("POST",revokePath,revocation,200)).replayed,true);
+    await http("POST",revokePath,{reason:"Changed revocation evidence"},409,"idempotency_conflict");
+    await owner.query("SELECT rockdev.record_field_project_route($1,$2,'rockdev-field-v2',false,$3,'Isolated assignment recovery')",[randomUUID(),fixture.project,fixture.actor]);
+    const recovered=await http("POST",assignmentPath,firstAssignment,200);
+    assert.equal(recovered.replayed,true);assert.ok(recovered.assignment.revokedAt);
+    await http("POST",assignmentPath,{...firstAssignment,assignmentId:randomUUID()},503,"project_unavailable");
+    await owner.query("SELECT rockdev.record_field_project_route($1,$2,'rockdev-field-v2',true,$3,'Resume isolated field work')",[randomUUID(),fixture.project,fixture.actor]);
+    const revokedList=await http("GET",`${assignmentPath}?placeId=${assignedPlaces.region}&status=REVOKED`,undefined,200);
+    assert.equal(revokedList.assignments[0].revocation.reason,revocation.reason);
+    const audit=(await owner.query("SELECT action,actor_user_id,actor_service,detail FROM rockdev.audit_events WHERE target_id=$1 ORDER BY action",[firstAssignment.assignmentId])).rows;
+    assert.deepEqual(audit.map(row=>row.action),["rockdev.place_assignment.created","rockdev.place_assignment.revoked"]);
+    assert.ok(audit.every(row=>row.actor_user_id===fixture.actor&&row.actor_service===null));
+    assert.equal(audit[1].detail.reason,revocation.reason);
+    for (const item of assignmentRequests.slice(1)) await http("POST",`${assignmentPath}/${item.assignmentId}/revoke`,revocation,200);
+    const expiredId=randomUUID();
+    await owner.query(`INSERT INTO rockdev.place_field_assignments_v2(id,container_place_id,project_id,source_feature_id,actor_user_id,assigned_by,assigned_at,expires_at)
+      SELECT $1,id,source_project_id,source_feature_id,$2,$2,clock_timestamp()-interval '2 days',clock_timestamp()-interval '1 day'
+      FROM rockdev.development_place_containers WHERE id=$3`,[expiredId,fixture.actor,assignedPlaces.region]);
+    const expiredList=await http("GET",`${assignmentPath}?placeId=${assignedPlaces.region}&status=EXPIRED`,undefined,200);
+    assert.deepEqual(expiredList.assignments.map(row=>row.assignmentId),[expiredId]);
+    await http("POST",`${assignmentPath}/${expiredId}/revoke`,revocation,200);
+    checks.push("assignment administration uses fresh admin authority, current field membership, bounded filtered cursor pages and retained expiry/revocation history; exact create/revoke retries survive project closure and append one authenticated audit each");
+    if (assignmentsOnly) return;
     const places=await seed();
     const cases=[{id:places.region,method:"PATCH",suffix:"/name",body:request({name:"Native corrected Region"}),operation:"RENAME"},
       {id:places.area,method:"POST",suffix:"/transitions",body:request({lifecycle:"ARCHIVED"}),operation:"LIFECYCLE"},

@@ -72,6 +72,7 @@ describe("spatial-epoch migration-phase boundary", () => {
       { method: "POST", url: "/v3/rockdev/offline/batches", payload: {} },
       { method: "GET", url: `/v3/rockdev/offline/batches/${resourceId}` },
       { method: "GET", url: "/v3/rockdev/offline/field-project" },
+      { method: "GET", url: "/v2/rockdev/place-field-assignments" },
       { method: "POST", url: "/v2/rockdev/place-field-assignments", payload: {} },
       {
         method: "POST",

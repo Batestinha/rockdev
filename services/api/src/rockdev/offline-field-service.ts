@@ -6,6 +6,8 @@ import {
   RockdevFieldAssignmentRevokeRequestSchema,
   RockdevPlaceFieldAssignmentCreateRequestSchema,
   RockdevPlaceFieldAssignmentMutationResponseSchema,
+  RockdevPlaceAssignmentQuerySchema,
+  RockdevPlaceAssignmentListResponseSchema,
   RockdevOfflineObjectManifestV1Schema,
   RockdevOfflineObjectUploadResponseSchema,
   RockdevOfflineSyncBatchV3Schema,
@@ -14,6 +16,8 @@ import {
   type RockdevPlaceFieldAssignmentCreateRequest,
   type RockdevPlaceFieldAssignmentMutationResponse,
   type RockdevPlaceFieldAssignmentV2,
+  type RockdevPlaceAssignmentQuery,
+  type RockdevPlaceAssignmentListResponse,
   type RockdevOfflineObjectManifestV1,
   type RockdevOfflineObjectUploadResponse,
   type RockdevOfflineSyncBatchV3,
@@ -50,6 +54,9 @@ interface PlaceAssignmentRow {
   project_id: string;
   source_feature_id: string;
   actor_user_id: string;
+  assigned_by: string;
+  revoked_by: string | null;
+  revocation_reason: string | null;
   assigned_at: Date;
   expires_at: Date | null;
   revoked_at: Date | null;
@@ -83,6 +90,8 @@ export class RockdevOfflineFieldError extends Error {
       | "permission_denied"
       | "assignment_required"
       | "assignment_not_found"
+      | "invalid_cursor"
+      | "invalid_assignment_expiry"
       | "batch_not_found"
       | "object_not_found"
       | "object_integrity_mismatch"
@@ -373,6 +382,65 @@ export class RockdevOfflineFieldService {
     return this.toReceipt(result.rows[0], true);
   }
 
+  async listPlaceAssignments(
+    administratorId: string,
+    input: RockdevPlaceAssignmentQuery,
+  ): Promise<RockdevPlaceAssignmentListResponse> {
+    await this.requirePermission(administratorId, "rockdev.admin");
+    const query = RockdevPlaceAssignmentQuerySchema.parse(input);
+    type ListedRow = Omit<PlaceAssignmentRow, "assigned_at" | "expires_at" | "revoked_at"> & {
+      assigned_at: string; expires_at: string | null; revoked_at: string | null;
+      place_name: string; status: "ACTIVE" | "EXPIRED" | "REVOKED";
+    };
+    const result = await this.pool.query<{ cursor_valid: boolean; assignments: ListedRow[] }>(`
+      WITH eligible AS (
+        SELECT ${this.placeAssignmentSelectColumns()},
+          coalesce(container.name, boulder.name) AS place_name,
+          CASE WHEN assignment.revoked_at IS NOT NULL THEN 'REVOKED'
+            WHEN assignment.expires_at <= statement_timestamp() THEN 'EXPIRED'
+            ELSE 'ACTIVE' END AS status
+        FROM rockdev.place_field_assignments_v2 assignment
+        JOIN rockdev.mergin_projects project ON project.id = assignment.project_id
+          AND project.field_schema_version = 'rockdev-field-v2'
+        LEFT JOIN rockdev.development_place_containers container ON container.id = assignment.container_place_id
+        LEFT JOIN rockdev.boulders boulder ON boulder.id = assignment.boulder_id
+        WHERE (container.id IS NOT NULL OR boulder.place_epoch = 2)
+          AND ($1::uuid IS NULL OR coalesce(container.id, boulder.id) = $1)
+          AND ($2::uuid IS NULL OR assignment.actor_user_id = $2)
+      ), filtered AS (
+        SELECT * FROM eligible WHERE $3 = 'ALL' OR status = $3
+      ), page AS (
+        SELECT * FROM filtered WHERE $4::uuid IS NULL OR (assigned_at, id) < (
+          SELECT assigned_at, id FROM filtered WHERE id = $4
+        ) ORDER BY assigned_at DESC, id DESC LIMIT $5
+      )
+      SELECT ($4::uuid IS NULL OR EXISTS (SELECT 1 FROM filtered WHERE id = $4)) AS cursor_valid,
+        coalesce((SELECT jsonb_agg(page ORDER BY page.assigned_at DESC, page.id DESC) FROM page), '[]') AS assignments
+    `, [query.placeId ?? null, query.actorUserId ?? null, query.status,
+      query.beforeAssignmentId ?? null, query.limit + 1]);
+    const resultRow = result.rows[0];
+    if (!resultRow?.cursor_valid) {
+      throw new RockdevOfflineFieldError("invalid_cursor", "assignment cursor does not match the selected filters; refresh the list");
+    }
+    const rows = resultRow.assignments.slice(0, query.limit);
+    return RockdevPlaceAssignmentListResponseSchema.parse({
+      assignments: rows.map((row) => {
+        const revokedAt = row.revoked_at ? new Date(row.revoked_at).toISOString() : undefined;
+        return {
+          ...this.placeAssignmentRecord({ ...row, assigned_at: new Date(row.assigned_at),
+            expires_at: row.expires_at ? new Date(row.expires_at) : null,
+            revoked_at: row.revoked_at ? new Date(row.revoked_at) : null }),
+          actorUserId: row.actor_user_id, assignedBy: row.assigned_by,
+          placeName: row.place_name, status: row.status,
+          ...(revokedAt ? { revokedAt } : {}),
+          revocation: revokedAt ? { actorUserId: row.revoked_by, reason: row.revocation_reason,
+            occurredAt: revokedAt } : null,
+        };
+      }),
+      nextAssignmentId: resultRow.assignments.length > query.limit ? rows.at(-1)!.id : null,
+    });
+  }
+
   async createPlaceAssignment(
     administratorId: string,
     input: RockdevPlaceFieldAssignmentCreateRequest,
@@ -386,11 +454,32 @@ export class RockdevOfflineFieldService {
         "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
         [`rockdev:place-assignment:${request.placeId}:${request.actorUserId}`],
       );
+      const retained = await this.readPlaceAssignment(client, request.assignmentId);
+      if (retained) {
+        this.assertAssignmentReplay(retained, administratorId, request);
+        await client.query("COMMIT");
+        return this.placeAssignmentResponse(retained, true);
+      }
+      if (request.expiresAt && new Date(request.expiresAt).getTime() <= Date.now()) {
+        throw new RockdevOfflineFieldError("invalid_assignment_expiry", "a new assignment must expire in the future");
+      }
       const source = await this.resolveAssignablePlace(
         client,
         request.placeId,
       );
       await this.requireProjectAcceptsNewWork(client, source.projectId, "rockdev-field-v2");
+      const member = await client.query(`
+        SELECT membership.user_id FROM rockdev.mergin_project_memberships membership
+        JOIN rockdev.mergin_account_projections account ON account.user_id = membership.user_id
+          AND account.mergin_username = membership.mergin_username
+        JOIN rockdev.mergin_projects project ON project.id = membership.project_id
+        WHERE membership.project_id = $1 AND membership.user_id = $2
+          AND membership.active AND account.active AND membership.role IN ('writer','editor')
+          AND project.enabled AND project.field_schema_version = 'rockdev-field-v2'
+      `, [source.projectId, request.actorUserId]);
+      if (member.rows.length !== 1) {
+        throw new RockdevOfflineFieldError("account_unavailable", "the assignee needs an active writer or editor membership in this field project");
+      }
       const active = await client.query<{ id: string }>(`
         SELECT id
         FROM rockdev.place_field_assignments_v2
@@ -429,16 +518,13 @@ export class RockdevOfflineFieldService {
       );
       const row = existing;
       if (replayed) {
-        if (!row || row.place_id !== request.placeId ||
-            row.actor_user_id !== request.actorUserId ||
-            row.project_id !== source.projectId ||
-            row.source_feature_id !== source.sourceFeatureId ||
-            row.expires_at?.toISOString() !== request.expiresAt) {
-          throw new RockdevOfflineFieldError(
-            "idempotency_conflict",
-            "assignment identifier was already used for a different v2 place assignment",
-          );
-        }
+        this.assertAssignmentReplay(this.requiredPlaceAssignment(row), administratorId, request);
+      } else {
+        await client.query(`INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail)
+          VALUES ($1,'rockdev.place_assignment.created','rockdev.place_assignment',$2,$3::jsonb)`,
+        [administratorId, request.assignmentId, JSON.stringify({ placeId: request.placeId,
+          actorUserId: request.actorUserId, projectId: source.projectId, sourceFeatureId: source.sourceFeatureId,
+          expiresAt: request.expiresAt ? new Date(request.expiresAt).toISOString() : null })]);
       }
       await client.query("COMMIT");
       return this.placeAssignmentResponse(this.requiredPlaceAssignment(row), replayed);
@@ -457,20 +543,44 @@ export class RockdevOfflineFieldService {
   ): Promise<RockdevPlaceFieldAssignmentMutationResponse> {
     await this.requirePermission(administratorId, "rockdev.admin");
     const request = RockdevFieldAssignmentRevokeRequestSchema.parse(input);
-    const result = await this.pool.query<{ id: string }>(`
-      UPDATE rockdev.place_field_assignments_v2
-      SET revoked_at = clock_timestamp(), revoked_by = $2, revocation_reason = $3
-      WHERE id = $1 AND revoked_at IS NULL
-      RETURNING id
-    `, [assignmentId, administratorId, request.reason]);
-    const existing = await this.readPlaceAssignment(this.pool, assignmentId);
-    if (!existing) {
-      throw new RockdevOfflineFieldError(
-        "assignment_not_found",
-        "v2 place assignment was not found",
-      );
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT id FROM rockdev.place_field_assignments_v2 WHERE id=$1 FOR UPDATE", [assignmentId]);
+      const existing = await this.readPlaceAssignment(client, assignmentId);
+      if (!existing) throw new RockdevOfflineFieldError("assignment_not_found", "v2 place assignment was not found");
+      if (existing.revoked_at) {
+        if (existing.revoked_by !== administratorId || existing.revocation_reason !== request.reason) {
+          throw new RockdevOfflineFieldError("idempotency_conflict", "assignment was revoked with a different actor or reason");
+        }
+        await client.query("COMMIT");
+        return this.placeAssignmentResponse(existing, true);
+      }
+      await client.query(`UPDATE rockdev.place_field_assignments_v2
+        SET revoked_at=clock_timestamp(), revoked_by=$2, revocation_reason=$3 WHERE id=$1`,
+      [assignmentId, administratorId, request.reason]);
+      await client.query(`INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail)
+        VALUES ($1,'rockdev.place_assignment.revoked','rockdev.place_assignment',$2,$3::jsonb)`,
+      [administratorId, assignmentId, JSON.stringify({ placeId: existing.place_id,
+        actorUserId: existing.actor_user_id, reason: request.reason })]);
+      const revoked = this.requiredPlaceAssignment(await this.readPlaceAssignment(client, assignmentId));
+      await client.query("COMMIT");
+      return this.placeAssignmentResponse(revoked, false);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
     }
-    return this.placeAssignmentResponse(existing, result.rows.length === 0);
+  }
+
+  private assertAssignmentReplay(row: PlaceAssignmentRow, administratorId: string,
+    request: RockdevPlaceFieldAssignmentCreateRequest): void {
+    if (row.place_id !== request.placeId || row.actor_user_id !== request.actorUserId ||
+        row.assigned_by !== administratorId || row.expires_at?.toISOString() !==
+          (request.expiresAt ? new Date(request.expiresAt).toISOString() : undefined)) {
+      throw new RockdevOfflineFieldError("idempotency_conflict", "assignment identifier was already used for different work");
+    }
   }
 
   private async requireBatchV3Permissions(
@@ -966,6 +1076,7 @@ export class RockdevOfflineFieldService {
       CASE WHEN assignment.boulder_id IS NOT NULL THEN 'BOULDER'::text
         ELSE container.kind::text END AS place_kind,
       assignment.project_id, assignment.source_feature_id, assignment.actor_user_id,
+      assignment.assigned_by, assignment.revoked_by, assignment.revocation_reason,
       assignment.assigned_at, assignment.expires_at, assignment.revoked_at,
       COALESCE(assignment.projection_intent_id, (
         SELECT intent.id
