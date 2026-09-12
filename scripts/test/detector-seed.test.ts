@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { ROCKDEV_ARRABIDA_DETECTOR_SOURCE } from "@topomare/rockdev-contracts";
 
 const seeder = resolve("ops/detector-seed/seed-artifacts.mjs");
 
@@ -28,25 +27,11 @@ function runSeeder(manifest: string, source: string, output: string) {
 async function makeOutput(root: string, name: string): Promise<string> {
   const output = join(root, name);
   await mkdir(join(output, "inputs"), { recursive: true, mode: 0o700 });
-  await mkdir(join(output, "jobs"), { mode: 0o700 });
   await mkdir(join(output, "receipts"), { mode: 0o700 });
   return output;
 }
 
 describe("immutable detector artifact seeder", () => {
-  it("binds the reviewed access-way artifact into the source-v2 seed path", async () => {
-    expect(ROCKDEV_ARRABIDA_DETECTOR_SOURCE.accessWays).toEqual({
-      fileName: "arrabida-access-ways-v1.geojson",
-      byteSize: 3_306_382,
-      sha256: "3a3423b7c40580bdf7c85100410bad00882628ef226b48bd86a6d9b894d01eae",
-    });
-    const preparer = await readFile(resolve("scripts/prepare-detector-source-seed.ts"), "utf8");
-    expect(preparer).toContain('values[6] !== "--access-ways"');
-    expect(preparer).toContain(
-      "targetFile: `inputs/${ARRABIDA_DETECTOR_SOURCE.accessWays.fileName}`",
-    );
-  });
-
   it("makes protected seed inputs readable by the non-root runtime user", async () => {
     const containerfile = await readFile(
       resolve("ops/detector-seed/Containerfile.source"),
@@ -64,24 +49,24 @@ describe("immutable detector artifact seeder", () => {
       const source = join(root, "source");
       await mkdir(source, { mode: 0o700 });
       const sourceBytes = Buffer.from("reviewed detector source\n");
-      const jobBytes = Buffer.from('{"schemaVersion":3}\n');
+      const registrationSha256="a".repeat(64);
+      const registrationFile=`registration-${registrationSha256}.json`;
+      const registrationBytes=Buffer.from("reviewed current registration");
       await writeFile(join(source, "source.json"), sourceBytes, { mode: 0o600 });
-      await writeFile(join(source, "bootstrap.job.json"), jobBytes, { mode: 0o600 });
+      await writeFile(join(source,registrationFile),registrationBytes,{mode:0o600});
+      for (const name of ["terrain.tif","land.json","access.json"]) await writeFile(join(source,name),sourceBytes,{mode:0o600});
       const manifestDocument = {
-        schemaVersion: 1,
-        contract: "topomare.rockdev.detector-artifact-seed.v1",
-        kind: "SOURCE",
+        schemaVersion: 2,
+        contract: "topomare.rockdev.detector-artifact-seed.v2",
+        kind: "SOURCE", registrationSha256,
         artifacts: [{
           sourceFile: "source.json",
           targetFile: "inputs/source.json",
           sha256: sha256(sourceBytes),
           byteSize: sourceBytes.byteLength,
         }, {
-          sourceFile: "bootstrap.job.json",
-          targetFile: "jobs/bootstrap.job.json",
-          sha256: sha256(jobBytes),
-          byteSize: jobBytes.byteLength,
-        }],
+          sourceFile:registrationFile,targetFile:`inputs/${registrationFile}`,sha256:sha256(registrationBytes),byteSize:registrationBytes.byteLength,
+        }, ...["terrain.tif","land.json","access.json"].map(name=>({sourceFile:name,targetFile:`inputs/${name}`,sha256:sha256(sourceBytes),byteSize:sourceBytes.byteLength}))],
       } as const;
       const manifest = join(source, "seed-manifest.json");
       await writeFile(manifest, `${JSON.stringify(manifestDocument)}\n`, { mode: 0o600 });
@@ -91,18 +76,18 @@ describe("immutable detector artifact seeder", () => {
       expect(first.status, first.stderr).toBe(0);
       expect(JSON.parse(first.stdout)).toMatchObject({
         kind: "SOURCE",
-        results: [{ result: "COPIED" }, { result: "COPIED" }],
+        results: Array.from({length:5},()=>({result:"COPIED"})),
         receiptResult: "WRITTEN",
       });
       expect(await readFile(join(output, "inputs/source.json"))).toEqual(sourceBytes);
-      expect(await readFile(join(output, "jobs/bootstrap.job.json"))).toEqual(jobBytes);
+      expect(await readFile(join(output,`inputs/${registrationFile}`))).toEqual(registrationBytes);
       expect((await readdir(join(output, "receipts"))).filter((name) =>
-        name.startsWith("source-seed-") && name.endsWith(".json"))).toHaveLength(1);
+        name.startsWith("source-seed-v2-") && name.endsWith(".json"))).toHaveLength(1);
 
       const replay = runSeeder(manifest, source, output);
       expect(replay.status, replay.stderr).toBe(0);
       expect(JSON.parse(replay.stdout)).toMatchObject({
-        results: [{ result: "RETAINED" }, { result: "RETAINED" }],
+        results: Array.from({length:5},()=>({result:"RETAINED"})),
         receiptResult: "RETAINED",
       });
 

@@ -47,7 +47,7 @@ test("tuning release keeps its image, flags, sources and credential isolated", (
   const enabled = new Map(environment);
   enabled.set("ROCKDEV_DETECTOR_TUNING_ENABLED", "true");
   assert.throws(() => validateReleaseEnvironment(enabled, { allowExample: true }), /tuning_prerequisites_invalid/u);
-  enabled.set("ROCKDEV_MIGRATION_TARGET", "054_current_mergin_attachments.sql");
+  enabled.set("ROCKDEV_MIGRATION_TARGET", "055_current_detector_models.sql");
   enabled.set("ROCKDEV_SPATIAL_EPOCH_ENABLED", "true");
   enabled.set("ROCKDEV_DETECTOR_GENERATION_ENABLED", "true");
   validateReleaseEnvironment(enabled, { allowExample: true });
@@ -111,20 +111,9 @@ test("command workers require separate stage identities, secrets and matching en
   const enabled=new Map(environment);
   enabled.set("ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED","true");
   assert.throws(()=>validateReleaseEnvironment(enabled,{allowExample:true}),/migration_target_command_flag_mismatch/u);
-  enabled.set("ROCKDEV_MIGRATION_TARGET","048_current_place_workflows.sql");
-  assert.throws(()=>validateReleaseEnvironment(enabled,{allowExample:true}),/migration_target_command_flag_mismatch/u);
   enabled.set("ROCKDEV_SPATIAL_EPOCH_ENABLED","true");
   assert.doesNotThrow(()=>validateReleaseEnvironment(enabled,{allowExample:true}));
-  enabled.set("ROCKDEV_MIGRATION_TARGET","049_active_client_retirement.sql");
   enabled.set("ROCKDEV_LNEG_EXPERIMENT_ENABLED","true");
-  assert.doesNotThrow(()=>validateReleaseEnvironment(enabled,{allowExample:true}));
-  enabled.set("ROCKDEV_MIGRATION_TARGET","051_current_place_media.sql");
-  assert.doesNotThrow(()=>validateReleaseEnvironment(enabled,{allowExample:true}));
-  enabled.set("ROCKDEV_MIGRATION_TARGET","052_place_promotion_media.sql");
-  assert.doesNotThrow(()=>validateReleaseEnvironment(enabled,{allowExample:true}));
-  enabled.set("ROCKDEV_MIGRATION_TARGET","053_drawpile_export_claims.sql");
-  assert.doesNotThrow(()=>validateReleaseEnvironment(enabled,{allowExample:true}));
-  enabled.set("ROCKDEV_MIGRATION_TARGET","054_current_mergin_attachments.sql");
   assert.doesNotThrow(()=>validateReleaseEnvironment(enabled,{allowExample:true}));
 });
 
@@ -665,63 +654,20 @@ test("disabled DGT acquisition omits its service and independently authenticated
   assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
 });
 
-test("production migration phases are exact and propagated to both operator gates", () => {
-  const model = renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"), "037_dgt_acquisition.sql");
-  assert.equal(
-    model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,
-    "037_dgt_acquisition.sql",
-  );
-  assert.equal(
-    model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,
-    "037_dgt_acquisition.sql",
-  );
-
-  const unknown = new Map(environment);
-  unknown.set("ROCKDEV_MIGRATION_TARGET", "043_detector_generation_profiles.sql");
-  assert.throws(() => validateReleaseEnvironment(unknown, { allowExample: true }),
-    /migration_target_invalid/u);
-
-  const prematureSpatial = new Map(environment);
-  prematureSpatial.set("ROCKDEV_SPATIAL_EPOCH_ENABLED", "true");
-  assert.throws(() => validateReleaseEnvironment(prematureSpatial, { allowExample: true }),
-    /migration_target_feature_flag_mismatch/u);
-
-  const prematureLneg = new Map(environment);
-  prematureLneg.set("ROCKDEV_MIGRATION_TARGET", "044_hierarchy_cutover.sql");
-  prematureLneg.set("ROCKDEV_LNEG_EXPERIMENT_ENABLED", "true");
-  assert.throws(() => validateReleaseEnvironment(prematureLneg, { allowExample: true }),
-    /migration_target_feature_flag_mismatch/u);
-
-  const legacyDetectorRetirement = new Map(environment);
-  legacyDetectorRetirement.set(
-    "ROCKDEV_MIGRATION_TARGET",
-    "046_legacy_detector_retirement.sql",
-  );
-  assert.doesNotThrow(() => validateReleaseEnvironment(
-    legacyDetectorRetirement,
-    { allowExample: true },
-  ));
-
-  const fieldV2 = new Map(environment);
-  fieldV2.set(
-    "ROCKDEV_MIGRATION_TARGET",
-    "047_field_v2_projection_and_offline_sync_v3.sql",
-  );
-  assert.doesNotThrow(() => validateReleaseEnvironment(fieldV2, { allowExample: true }));
-
-  const fieldV2WithLneg = new Map(fieldV2);
-  fieldV2WithLneg.set("ROCKDEV_LNEG_EXPERIMENT_ENABLED", "true");
-  assert.doesNotThrow(() => validateReleaseEnvironment(
-    fieldV2WithLneg,
-    { allowExample: true },
-  ));
-
-  const drifted = structuredClone(model);
-  drifted.services.migrate.environment.ROCKDEV_MIGRATION_TARGET =
-    "045_lneg_detector_context.sql";
-  assert.throws(() => validateRenderedCompose(drifted, environment, { allowExample: true }),
-    /migration_target_configuration_invalid/u);
+test("current images require the current schema in both operator gates", () => {
+  const model=renderCompose(environmentPath.pathname);
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"055_current_detector_models.sql");
+  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"055_current_detector_models.sql");
+  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"055_current_detector_models.sql");
+  for (const target of ["037_dgt_acquisition.sql","043_detector_generation_profiles.sql","046_legacy_detector_retirement.sql","047_field_v2_projection_and_offline_sync_v3.sql","054_current_mergin_attachments.sql"]) {
+    const retired=new Map(environment);retired.set("ROCKDEV_MIGRATION_TARGET",target);
+    assert.throws(()=>validateReleaseEnvironment(retired,{allowExample:true}),/migration_target_invalid/u);
+  }
+  const generation=new Map(environment);generation.set("ROCKDEV_DETECTOR_GENERATION_ENABLED","true");
+  assert.throws(()=>validateReleaseEnvironment(generation,{allowExample:true}),/migration_target_feature_flag_mismatch/u);
+  generation.set("ROCKDEV_SPATIAL_EPOCH_ENABLED","true");validateReleaseEnvironment(generation,{allowExample:true});
+  const drifted=structuredClone(model);drifted.services.migrate.environment.ROCKDEV_MIGRATION_TARGET="054_current_mergin_attachments.sql";
+  assert.throws(()=>validateRenderedCompose(drifted,environment,{allowExample:true}),/migration_target_configuration_invalid/u);
 });
 
 test("enabled DGT acquisition retains its isolated two-secret boundary", async () => {
@@ -914,6 +860,10 @@ test("detector source seeding is image-only and rollout declarations use read-on
   assert.deepEqual(Object.keys(readiness.networks), ["backend"]);
   assert.equal(readiness.volumes[0].read_only, true);
   assert.equal(readiness.command.includes("SEEDED"), true);
+  assert.equal(readiness.command[readiness.command.indexOf("--registration")+1],environment.get("ROCKDEV_DETECTOR_SOURCE_REGISTRATION"));
+  assert.equal(readiness.command.includes("--detector-generation-enabled"),false);
+  const crossed=structuredClone(model);crossed.services["detector-rollout-readiness"].command[crossed.services["detector-rollout-readiness"].command.indexOf("--registration")+1]="registration-"+"f".repeat(64)+".json";
+  assert.throws(()=>validateRenderedCompose(crossed,environment,{allowExample:true}),/terrain_detector_rollout_readiness_boundary_invalid/u);
 
   const writableEvidence = structuredClone(model);
   writableEvidence.services["detector-rollout-readiness"].volumes[0].read_only = false;

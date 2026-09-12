@@ -452,7 +452,7 @@ services:
     profiles: [operator]
     user: "0:0"
     entrypoint: ["/bin/sh", "-euc"]
-    command: ["mkdir -p /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/jobs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts && chown -R 62004:62004 /var/lib/rockdev-detector && chmod 0700 /var/lib/rockdev-detector /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/jobs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts"]
+    command: ["mkdir -p /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts && chown -R 62004:62004 /var/lib/rockdev-detector && chmod 0700 /var/lib/rockdev-detector /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts"]
     volumes:
       - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, volume: { nocopy: true } }
     network_mode: none
@@ -460,7 +460,7 @@ services:
     cap_drop: [ALL]
     # The external HDD directory is already owned by the runtime UID. After
     # chowning it, root still needs to traverse that mode-0700 parent to make
-    # the four child directories mode-0700 on idempotent reruns.
+    # the current child directories mode-0700 on idempotent reruns.
     cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
     restart: "no"
@@ -488,12 +488,12 @@ services:
       - ${ROCKDEV_DETECTOR_ROLLOUT_STAGE:-SEEDED}
       - --data-root
       - /var/lib/rockdev-detector
+      - --registration
+      - ${ROCKDEV_DETECTOR_SOURCE_REGISTRATION:?set the reviewed source registration filename}
       - --api-origin
       - http://api:3300
       - --token-file
       - /run/secrets/detector-import-token
-      - --detector-generation-enabled
-      - ${ROCKDEV_DETECTOR_GENERATION_ENABLED:-false}
     secrets:
       - <<: *node-secret
         source: detector_import_token

@@ -138,6 +138,7 @@ import {
   RockdevDetectorGenerationService,
 } from "./rockdev/detector-generation-service.js";
 import { RockdevDetectorTuningService, RockdevDetectorTuningError } from "./rockdev/detector-tuning-service.js";
+import { RockdevDetectorReleaseService } from "./rockdev/detector-release-service.js";
 import { RockdevDetectorAdministrationService } from "./rockdev/detector-administration-service.js";
 import { RockdevDetectorAreaQuerySchema, RockdevDetectorSourcesV3QuerySchema, RockdevDetectorRunsV3QuerySchema, RockdevDetectorModelsV3QuerySchema, RockdevDetectorSnapshotsV3QuerySchema } from "@topomare/rockdev-contracts";
 import { registerDetectorTuningRoutes } from "./rockdev/detector-tuning-routes.js";
@@ -295,6 +296,7 @@ export function createServer(input: {
     input.access,
     input.mapCatalog,
   );
+  const detectorRelease = new RockdevDetectorReleaseService(input.pool);
   const detectorAdministration = new RockdevDetectorAdministrationService(input.pool);
   const operationalDetector = input.detectorImport
     ? new RockdevOperationalDetectorService(
@@ -1254,16 +1256,16 @@ export function createServer(input: {
     } catch (error) { return domainError(error, reply); }
   });
 
-  server.get("/internal/v1/rockdev/detector-rollout-evidence", async (request, reply) => {
-    reply.header("cache-control", "no-store");
-    if (!input.detectorImport || !operationalDetector) {
-      return reply.code(503).send({ error: "detector_unavailable" });
+  server.post("/internal/v3/rockdev/detector-rollout-evidence", { bodyLimit:65_536 }, async (request,reply) => {
+    reply.header("cache-control","no-store");
+    if (!input.detectorImport || !tokenMatches(request.headers.authorization,input.detectorImport.token)) {
+      return reply.code(401).send({error:"invalid_service_credential"});
     }
-    if (!tokenMatches(request.headers.authorization, input.detectorImport.token)) {
-      return reply.code(401).send({ error: "invalid_service_credential" });
+    if (!input.featureFlags?.spatialEpoch || !input.featureFlags.detectorGeneration) {
+      return reply.code(503).send({error:"detector_generation_disabled"});
     }
-    try { return await operationalDetector.rolloutEvidence(); }
-    catch (error) { return domainError(error, reply); }
+    try { return await detectorRelease.evidence(RockdevDetectorSourceV2RegistrationRequestSchema.parse(request.body)); }
+    catch (error) { return domainError(error,reply); }
   });
 
   server.post("/internal/v2/rockdev/detector-models", { bodyLimit: 4_194_304 }, async (request, reply) => {

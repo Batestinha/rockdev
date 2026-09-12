@@ -35,21 +35,7 @@ const dgtAcquisitionSecretNames = new Set([
   "dgt_agent_platform_client_secret",
   "dgt_agent_machine_delegation",
 ]);
-const productionMigrationTargets = new Set([
-  "037_dgt_acquisition.sql",
-  "044_hierarchy_cutover.sql",
-  "0441_detector_generation_configuration_validation.sql",
-  "045_lneg_detector_context.sql",
-  "046_legacy_detector_retirement.sql",
-  "047_field_v2_projection_and_offline_sync_v3.sql",
-  "048_current_place_workflows.sql",
-  "049_active_client_retirement.sql",
-  "050_detector_profile_tuning.sql",
-  "051_current_place_media.sql",
-  "052_place_promotion_media.sql",
-  "053_drawpile_export_claims.sql",
-  "054_current_mergin_attachments.sql",
-]);
+const productionMigrationTargets = new Set(["055_current_detector_models.sql"]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
@@ -229,34 +215,15 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   }
   const migrationTarget = requireEnvironment(environment, "ROCKDEV_MIGRATION_TARGET");
   invariant(productionMigrationTargets.has(migrationTarget), "migration_target_invalid");
-  if (requireEnvironment(environment, "ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED") === "true") {
-    invariant(["048_current_place_workflows.sql", "049_active_client_retirement.sql", "050_detector_profile_tuning.sql", "051_current_place_media.sql", "052_place_promotion_media.sql", "053_drawpile_export_claims.sql", "054_current_mergin_attachments.sql"].includes(migrationTarget) &&
-      requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") === "true", "migration_target_command_flag_mismatch");
+  if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
+    invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");
   }
-  if (requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") === "true" ||
-      requireEnvironment(environment, "ROCKDEV_DETECTOR_GENERATION_ENABLED") === "true") {
-    invariant(migrationTarget !== "037_dgt_acquisition.sql",
-      "migration_target_feature_flag_mismatch");
+  if (requireEnvironment(environment,"ROCKDEV_DETECTOR_GENERATION_ENABLED")==="true") {
+    invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_feature_flag_mismatch");
   }
-  if (requireEnvironment(environment, "ROCKDEV_LNEG_EXPERIMENT_ENABLED") === "true") {
-    invariant([
-      "045_lneg_detector_context.sql",
-      "047_field_v2_projection_and_offline_sync_v3.sql",
-      "048_current_place_workflows.sql",
-      "049_active_client_retirement.sql",
-      "050_detector_profile_tuning.sql",
-      "051_current_place_media.sql",
-      "052_place_promotion_media.sql",
-      "053_drawpile_export_claims.sql",
-      "054_current_mergin_attachments.sql",
-    ].includes(migrationTarget),
-      "migration_target_feature_flag_mismatch");
-  }
-  if (requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_ENABLED") === "true") {
-    invariant(["050_detector_profile_tuning.sql", "051_current_place_media.sql", "052_place_promotion_media.sql",
-      "053_drawpile_export_claims.sql", "054_current_mergin_attachments.sql"].includes(migrationTarget) &&
-      requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") === "true" &&
-      requireEnvironment(environment, "ROCKDEV_DETECTOR_GENERATION_ENABLED") === "true", "tuning_prerequisites_invalid");
+  if (requireEnvironment(environment,"ROCKDEV_DETECTOR_TUNING_ENABLED")==="true") {
+    invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true" &&
+      requireEnvironment(environment,"ROCKDEV_DETECTOR_GENERATION_ENABLED")==="true","tuning_prerequisites_invalid");
   }
   invariant(requireEnvironment(environment, "ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID") ===
     "topomare-rockdev-dgt-agent", "dgt_agent_platform_client_invalid");
@@ -288,6 +255,8 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   invariant(["SEEDED", "FIELD_REVIEW", "ACTIVE"].includes(
     requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE")),
   "detector_rollout_stage_invalid");
+  invariant(/^registration-[a-f0-9]{64}\.json$/u.test(requireEnvironment(environment,"ROCKDEV_DETECTOR_SOURCE_REGISTRATION")),
+    "detector_source_registration_invalid");
   for (const key of ["ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN", "ROCKDEV_ROCKDB_ORIGIN",
     "ROCKDEV_DRAWPILE_ORIGIN", "ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN",
     "ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN"]) validateHttps(requireEnvironment(environment, key), key);
@@ -628,18 +597,16 @@ export function validateRenderedCompose(
   );
   const detectorReadiness = model.services["detector-rollout-readiness"];
   const detectorReadinessCommand = detectorReadiness.command ?? [];
-  const detectorGenerationArgument = detectorReadinessCommand.indexOf(
-    "--detector-generation-enabled",
-  );
+  const registrationArgument = detectorReadinessCommand.indexOf("--registration");
   invariant(
     detectorReadiness.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
     detectorReadiness.user === "62004:62004" &&
     JSON.stringify(serviceNetworks(detectorReadiness)) === JSON.stringify(["backend"]) &&
     detectorReadinessCommand.includes(
       requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE")) &&
-    detectorGenerationArgument >= 0 &&
-    detectorReadinessCommand[detectorGenerationArgument + 1] ===
-      requireEnvironment(environment, "ROCKDEV_DETECTOR_GENERATION_ENABLED") &&
+    registrationArgument >= 0 &&
+    detectorReadinessCommand[registrationArgument + 1] === requireEnvironment(environment,"ROCKDEV_DETECTOR_SOURCE_REGISTRATION") &&
+    !detectorReadinessCommand.includes("--detector-generation-enabled") &&
     (detectorReadiness.volumes ?? []).some((mount) =>
       mount.source === "detector-data" && mount.target === "/var/lib/rockdev-detector" &&
       mount.read_only === true) &&

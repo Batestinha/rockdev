@@ -1,32 +1,30 @@
-# Historical detector artifact seeding and model lifecycle
+# Current detector source seeding and model lifecycle
 
-The bootstrap and model-seed procedures below describe the retired detector epoch.
-The current worker no longer executes these jobs. See
-[the current detector workflow](../../docs/CURRENT_PLACE_WORKFLOWS.md#detector-review-policies)
-for active review/training boundaries. Source-seed and model-activation release
-procedures are being migrated with the remaining detector administration work.
+Production source bytes enter through a reviewed immutable seed image. Current
+jobs are queued through the API; the worker has no disk job inbox. Models and
+canonical training receipts are published through the authenticated current
+model boundary and retained in Rockdev. Model-seed images and epoch-1 bootstrap
+jobs are retired.
 
-Detector source and model bytes enter production only through separate immutable seed images. The
-seed process has no network, reads and writes sequentially with an 8 MiB buffer, verifies exact
-byte sizes and SHA-256 digests, fsyncs files and parent directories, and refuses a conflicting
-destination. Production never mounts a development source directory.
+## Prepare a reviewed source image
 
-## Reviewed source image
+Use a strict `RockdevDetectorSourceV2RegistrationRequest` JSON file containing the
+reviewed Area UUID, geometry revision, source release, all four artifact names,
+sizes and digests, approval time, and physical access evidence. The same file can
+be submitted in the Admin source view. The geospatial release must already exist
+and the Area/source binding must remain current.
 
-Prepare the image context on the same encrypted development filesystem as the protected source
-artifacts. The preparer uses hard links so validating the 4,613,384,025-byte COG does not create a
-second local copy. Run only one preparation or seed operation at a time.
+Prepare the context beside the protected source artifacts on the same encrypted
+filesystem. The preparer validates the source manifest's release/COG/AOI bindings,
+reads each artifact sequentially and hard-links it into the context. It emits a
+content-bound registration file and a source-only v2 seed manifest. Run one
+preparation or seed operation at a time.
 
 ```sh
 install -d -m 0700 /absolute/protected/detector-source-context
-install -m 0600 "$PWD/ops/detector-seed/arrabida-bootstrap-v3.job.json" \
-  /absolute/protected/arrabida-bootstrap-v3.job.json
 npm run prepare:detector-source-seed -- \
-  --source-manifest /absolute/protected/arrabida-source-manifest.json \
-  --lidar-cog /absolute/protected/arrabida-lidar-analysis-v2.cog.tif \
-  --land-aoi /absolute/protected/arrabida-land.geojson \
-  --access-ways /absolute/protected/arrabida-access-ways-v1.geojson \
-  --bootstrap-job /absolute/protected/arrabida-bootstrap-v3.job.json \
+  --registration /absolute/protected/reviewed-registration.json \
+  --source /absolute/protected/detector-artifacts \
   --output /absolute/protected/detector-source-context
 docker buildx build --pull --provenance=true --sbom=true \
   --build-context detector_source_seed=/absolute/protected/detector-source-context \
@@ -35,37 +33,17 @@ docker buildx build --pull --provenance=true --sbom=true \
   --tag registry.example/rockdev-detector-source-seed:REVIEWED --push .
 ```
 
-Record the registry-resolved digest as `ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE`. The context preparer
-accepts only this reviewed release:
+Set `ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE` to the registry-resolved image digest and
+`ROCKDEV_DETECTOR_SOURCE_REGISTRATION` to the preparer's `registrationFile` value.
+The image runs without a network as UID 62004, verifies sizes and SHA-256 values
+using an 8 MiB buffer, fsyncs files/directories, and publishes without overwriting
+an existing destination. Exact retries retain the same files and receipt.
 
-- source release `81b5b6d3-a4c1-4814-8c68-9457708ae616`;
-- source manifest SHA-256 `56ad6f122b1488a603b42ac0c605f8b62a5cfa2405b481700b3bea982f68a051`;
-- LiDAR COG size `4613384025` and SHA-256
-  `c3e4b31d2af3c37063aac7a804860d2faf3628df34eb970d2e59aeefe94a8866`;
-- land AOI size `377445` and SHA-256
-  `40e16eac6d791519e12c57d40f01346d16dda77be2d431e8734704a95bb7fc92`.
-- access-way artifact size `3306382` and SHA-256
-  `3a3423b7c40580bdf7c85100410bad00882628ef226b48bd86a6d9b894d01eae`.
-
-The source seed includes the reviewed bootstrap job: 2 m analysis resolution, 0.35 heuristic
-threshold, 12 m separation, 5,000-candidate cap, `HEURISTIC_BOOTSTRAP`, and `SHADOW`. It contains no
-model or fabricated label file. The same seed carries the reviewed EPSG:3763 access-way artifact
-required by detector source v2 and v4 generation jobs; it remains separate from the legacy v3
-bootstrap source registration.
-
-## Approval and bootstrap
-
-Run `detector-data-init` and `detector-source-seed`, then start the compatible API and worker. The
-worker verifies the source artifacts sequentially and registers their exact bindings. It stops at
-`AWAITING_SOURCE_APPROVAL` without running the candidate generator. A `rockdev.admin` reviewer uses
-the source view and v2 approval endpoint to approve the exact registered manifest digest. A
-Platform release may instead carry one independently authenticated, expiring machine delegation
-bound to the same source UUID, manifest digest, and review-reason digest. The Platform one-shot
-approver calls the same v2 endpoint; both Platform and Rockdev retain request-bound audit evidence,
-and the machine credential is rejected on every other route. The next worker pass
-generates/imports the bootstrap run and its bounded feature batches. Do not declare
-`FIELD_REVIEW` until `detector-rollout-readiness` validates an approved source, a successful local
-worker receipt, at least one boulder candidate, and complete 16×16 feature rows.
+Run `detector-data-init` and `detector-source-seed`. The current release requires
+migration 055; applying it does not activate the client cutoff or feature flags.
+After the coordinated current-client cutoff, register the reviewed source in
+Admin, choose it for a generation profile, and queue a current shadow scan.
+The independent machine-delegated DGT approval contract keeps its exact v2 scope.
 
 ## Current development-only training
 
@@ -100,7 +78,7 @@ training again or changing its files. Do not include the training options in a r
 
 ## Stage validation
 
-Run the operator-profile readiness container with the strongest stage actually proven:
+Run the read-only operator container at the strongest stage actually proven:
 
 ```sh
 ROCKDEV_DETECTOR_ROLLOUT_STAGE=SEEDED rockdev_compose run --rm --no-deps detector-rollout-readiness
@@ -108,7 +86,18 @@ ROCKDEV_DETECTOR_ROLLOUT_STAGE=FIELD_REVIEW rockdev_compose run --rm detector-ro
 ROCKDEV_DETECTOR_ROLLOUT_STAGE=ACTIVE rockdev_compose run --rm detector-rollout-readiness
 ```
 
-`SEEDED` checks exact source files and the immutable seed receipt. `FIELD_REVIEW` additionally
-checks database registration/approval, bootstrap job and worker receipts, boulder candidates, and
-feature completeness. `ACTIVE` additionally requires a model seed receipt, eligible training
-receipt, active model, successful shadow receipt, and successful automatic-run receipt.
+`SEEDED` verifies the exact registration, four source files and v2 seed receipt.
+`FIELD_REVIEW` also requires a matching current approved Area/source binding,
+a completed v4 shadow scan with candidates and complete features, and its exact
+local worker receipt, run and native output. `ACTIVE` adds a current eligible CNN
+publication, its independent activation shadow and a completed automatic run
+with matching local receipts. The report includes remaining batch candidates;
+Admin can continue them in batches of up to 100 Sectors.
+
+Readiness uses the dedicated detector credential at
+`POST /internal/v3/rockdev/detector-rollout-evidence`. It binds the request to the
+complete reviewed registration and reads one consistent database snapshot. Old
+rollout URLs, artifact manifests and epoch-1 receipts cannot establish readiness.
+Historical files remain retained. Run these full artifact checks at source/release
+integration milestones; focused implementation tests use the existing simulated
+service and small artifact fixtures.

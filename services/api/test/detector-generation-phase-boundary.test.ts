@@ -154,6 +154,7 @@ describe("detector-generation migration-phase boundary", () => {
     const enabled = createServer({ ...options,featureFlags:{ ...options.featureFlags,detectorTuning:true } });
     try {
       for (const [method, retired] of [
+        ["GET", "/internal/v1/rockdev/detector-rollout-evidence"],
         ["GET", "/v1/rockdev/detector-status"],
         ["GET", "/v1/rockdev/detector-sources"],
         ["GET", `/v1/rockdev/detection-provenance?siteIds=${profileId}`],
@@ -189,6 +190,9 @@ describe("detector-generation migration-phase boundary", () => {
         const authorizationCall=vi.mocked(options.access.runAuthorized).mock.calls.at(-1)!;
         expect(authorizationCall[0].permissionKey).toBe(name === "status" ? "rockdev.view" : "rockdev.admin");
       }
+      const rollout="/internal/v3/rockdev/detector-rollout-evidence";
+      expect((await enabled.inject({method:"POST",url:rollout,headers,payload:{}})).statusCode).toBe(401);
+      expect((await enabled.inject({method:"POST",url:rollout,headers:{authorization:`Bearer ${token}`},payload:{}})).statusCode).toBe(400);
       const continuation = `/v3/rockdev/detector/runs/${profileId}/continuations`;
       expect((await enabled.inject({ method:"POST", url:continuation, payload:{} })).statusCode).toBe(401);
       for (const payload of [{ reason:"Missing mutation" }, { mutationId:snapshotId,reason:"Forged actor",actor:{kind:"SERVICE",name:"forged"} }]) {

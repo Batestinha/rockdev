@@ -1,7 +1,8 @@
+import { fileURLToPath } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { open, rename, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, join, resolve } from "node:path";
+import { open, link, lstat, unlink } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 const MAXIMUM_MANIFEST_BYTES = 64 * 1024;
 const MAXIMUM_ARTIFACT_BYTES = 64 * 1_073_741_824;
@@ -24,21 +25,22 @@ async function readManifest(path) {
     const bytes = await handle.readFile();
     const document = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     if (
-      !document || document.schemaVersion !== 1 ||
-      document.contract !== "topomare.rockdev.detector-artifact-seed.v1" ||
-      !["SOURCE", "MODEL"].includes(document.kind) ||
-      !Array.isArray(document.artifacts) || document.artifacts.length < 1 ||
-      document.artifacts.length > 16
+      !document || document.schemaVersion !== 2 ||
+      document.contract !== "topomare.rockdev.detector-artifact-seed.v2" ||
+      document.kind !== "SOURCE" ||
+      !/^[a-f0-9]{64}$/u.test(document.registrationSha256 ?? "") ||
+      Object.keys(document).sort().join(",") !== "artifacts,contract,kind,registrationSha256,schemaVersion" ||
+      !Array.isArray(document.artifacts) || document.artifacts.length !== 5
     ) {
       throw new Error("detector seed manifest has an invalid envelope");
     }
     const targets = new Set();
     for (const artifact of document.artifacts) {
       if (
-        !artifact || typeof artifact.sourceFile !== "string" ||
+        !artifact || Object.keys(artifact).sort().join(",") !== "byteSize,sha256,sourceFile,targetFile" || typeof artifact.sourceFile !== "string" ||
         !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/u.test(artifact.sourceFile) ||
         typeof artifact.targetFile !== "string" ||
-        !/^(?:inputs|jobs)\/[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/u.test(artifact.targetFile) ||
+        artifact.targetFile !== `inputs/${artifact.sourceFile}` ||
         typeof artifact.sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(artifact.sha256) ||
         !Number.isSafeInteger(artifact.byteSize) || artifact.byteSize < 1 ||
         artifact.byteSize > MAXIMUM_ARTIFACT_BYTES || targets.has(artifact.targetFile)
@@ -47,6 +49,7 @@ async function readManifest(path) {
       }
       targets.add(artifact.targetFile);
     }
+    if (!targets.has(`inputs/registration-${document.registrationSha256}.json`)) throw new Error("source seed must retain its current registration");
     return {
       document,
       manifestSha256: createHash("sha256").update(bytes).digest("hex"),
@@ -144,13 +147,16 @@ async function copyArtifact(sourceRoot, outputRoot, artifact) {
     await unlink(temporaryPath).catch(() => undefined);
     throw error;
   }
-  await rename(temporaryPath, targetPath);
+  try { await link(temporaryPath, targetPath); }
+  catch (error) {
+    if (error?.code !== "EEXIST" || await digestIfPresent(targetPath, artifact.byteSize) !== artifact.sha256) throw error;
+  } finally { await unlink(temporaryPath); }
   await syncDirectory(dirname(targetPath));
   return "COPIED";
 }
 
 async function writeReceipt(outputRoot, kind, manifestSha256, receipt) {
-  const path = join(outputRoot, "receipts", `${kind.toLowerCase()}-seed-${manifestSha256}.json`);
+  const path = join(outputRoot, "receipts", `${kind.toLowerCase()}-seed-v2-${manifestSha256}.json`);
   const encoded = Buffer.from(`${JSON.stringify(receipt)}\n`);
   const expectedSha256 = createHash("sha256").update(encoded).digest("hex");
   const existing = await digestIfPresent(path, encoded.byteLength);
@@ -181,22 +187,19 @@ async function writeReceipt(outputRoot, kind, manifestSha256, receipt) {
     await unlink(temporaryPath).catch(() => undefined);
     throw error;
   }
-  await rename(temporaryPath, path);
+  try { await link(temporaryPath, path); }
+  catch (error) {
+    if (error?.code !== "EEXIST" || await digestIfPresent(path, encoded.byteLength) !== expectedSha256) throw error;
+  } finally { await unlink(temporaryPath); }
   await syncDirectory(dirname(path));
   return "WRITTEN";
 }
 
-async function main() {
-  const arguments_ = process.argv.slice(2);
-  if (
-    arguments_.length !== 6 || arguments_[0] !== "--manifest" ||
-    arguments_[2] !== "--source" || arguments_[4] !== "--output"
-  ) {
-    throw new Error("usage: seed-artifacts.mjs --manifest /abs/manifest.json --source /abs/source --output /abs/output");
+export async function seedDetectorArtifacts({ manifestPath, sourceRoot, outputRoot }) {
+  absoluteScopedPath(manifestPath,"manifest path"); absoluteScopedPath(sourceRoot,"source root"); absoluteScopedPath(outputRoot,"output root");
+  for (const directory of [sourceRoot, outputRoot, join(outputRoot,"inputs"), join(outputRoot,"receipts")]) {
+    if (!(await lstat(directory)).isDirectory()) throw new Error("seed roots and target directories must not be symlinks");
   }
-  const manifestPath = absoluteScopedPath(arguments_[1], "manifest path");
-  const sourceRoot = absoluteScopedPath(arguments_[3], "source root");
-  const outputRoot = absoluteScopedPath(arguments_[5], "output root");
   const manifest = await readManifest(manifestPath);
   const results = [];
   for (const artifact of manifest.document.artifacts) {
@@ -208,8 +211,9 @@ async function main() {
     });
   }
   const receipt = {
-    schemaVersion: 1,
-    contract: "topomare.rockdev.detector-artifact-seed-receipt.v1",
+    schemaVersion: 2,
+    contract: "topomare.rockdev.detector-artifact-seed-receipt.v2",
+    registrationSha256: manifest.document.registrationSha256,
     kind: manifest.document.kind,
     manifestSha256: manifest.manifestSha256,
     artifacts: manifest.document.artifacts.map((artifact) => ({
@@ -224,7 +228,13 @@ async function main() {
     manifest.manifestSha256,
     receipt,
   );
-  process.stdout.write(`${JSON.stringify({ ...receipt, results, receiptResult })}\n`);
+  return { ...receipt, results, receiptResult };
 }
 
-await main();
+async function main() {
+  const args=process.argv.slice(2);
+  if (args.length!==6 || args[0]!=="--manifest" || args[2]!=="--source" || args[4]!=="--output") throw new Error("usage: seed-artifacts.mjs --manifest /abs/manifest.json --source /abs/source --output /abs/output");
+  const result=await seedDetectorArtifacts({manifestPath:args[1],sourceRoot:args[3],outputRoot:args[5]});
+  process.stdout.write(`${JSON.stringify(result)}\n`);
+}
+if (process.argv[1] && basename(process.argv[1])==="seed-artifacts.mjs" && fileURLToPath(import.meta.url)===resolve(process.argv[1])) await main();

@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { RockdevOperationalDetectorService } from "../../services/api/src/rockdev/operational-detector-service.ts";
 import { RockdevDetectorGenerationService } from "../../services/api/src/rockdev/detector-generation-service.ts";
+import { prepareDetectorSourceSeed } from "../prepare-detector-source-seed.ts";
+import { seedDetectorArtifacts } from "../../ops/detector-seed/seed-artifacts.mjs";
+import { exactSourceEvidence, workerReceiptExists, validateDetectorRolloutStage } from "../validate-detector-rollout.ts";
+import { RockdevDetectorReleaseService } from "../../services/api/src/rockdev/detector-release-service.ts";
 import { RockdevDetectorAdministrationService } from "../../services/api/src/rockdev/detector-administration-service.ts";
 import { CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION, canonicalJson } from "../../packages/contracts/src/index.ts";
 import { prepareActiveMerginLedgerFixture, finalizeMerginLedgerFixture } from "../../services/api/test/mergin-provisioning-ledger-fixture.ts";
@@ -540,8 +546,14 @@ export async function verifyCurrentDetectorModels(owner, fixture, checks, connec
   const api = await connect(); await api.query("SET ROLE rockdev_api");
   const generation = new RockdevDetectorGenerationService(poolFor(api));
   const administration = new RockdevDetectorAdministrationService(poolFor(api));
+  const readiness = new RockdevDetectorReleaseService(poolFor(api));
+  const seedRoot = await mkdtemp(join(tmpdir(),"detector-seed-current-"));
   const detector = new RockdevOperationalDetectorService(poolFor(api),fixture.actor,undefined,()=>new Date(),false,true);
-  const region=randomUUID(),area=randomUUID(),release=randomUUID(),sourceSha=hash(release);
+  const region=randomUUID(),area=randomUUID(),release=randomUUID();
+  const bytes={LIDAR_COG:Buffer.from("simulated terrain bytes"),LAND_AOI:Buffer.from("simulated AOI bytes"),ACCESS_WAYS:Buffer.from("simulated access bytes")};
+  const file=kind=>({kind,fileName:`${release}-${kind}.fixture`,sha256:hash(bytes[kind].toString()),byteSize:bytes[kind].length});
+  bytes.SOURCE_MANIFEST=Buffer.from(JSON.stringify({sourceReleaseId:release,inputs:[{...file("LAND_AOI"),kind:"AOI"}],privateArtifacts:[file("LIDAR_COG")]}));
+  const sourceSha=hash(bytes.SOURCE_MANIFEST.toString());
   const areaGeometry={type:"Polygon",coordinates:[[[-7.1,38.9],[-6.9,38.9],[-6.9,39.1],[-7.1,39.1],[-7.1,38.9]]]};
   const at = coordinates=>({type:"Point",coordinates});
   const footprint = ([x,y])=>({type:"Polygon",coordinates:[[[x-.0001,y-.0001],[x+.0001,y-.0001],[x+.0001,y+.0001],[x-.0001,y+.0001],[x-.0001,y-.0001]]]});
@@ -572,10 +584,28 @@ export async function verifyCurrentDetectorModels(owner, fixture, checks, connec
     }
     await owner.query(`INSERT INTO rockdev.geospatial_source_releases(id,region_id,provider,dataset,manifest_sha256,first_observed_at)
       VALUES($1,'cnn-fixture','Fixture provider','Fixture terrain',$2,clock_timestamp())`,[release,sourceSha]);
-    await generation.registerSourceV2(fixture.actor,{source:{schemaVersion:2,contract:"topomare.rockdev.detector-source.v2",sourceReleaseId:release,
+    const sourceRegistration={source:{schemaVersion:2,contract:"topomare.rockdev.detector-source.v2",sourceReleaseId:release,
       areaPlaceId:area,areaGeometryRevision:1,sourceManifestSha256:sourceSha,approvedAt:new Date().toISOString(),
-      artifacts:["SOURCE_MANIFEST","LIDAR_COG","LAND_AOI","ACCESS_WAYS"].map(kind=>({kind,fileName:`${release}-${kind}.fixture`,sha256:kind==="SOURCE_MANIFEST"?sourceSha:hash(`${release}:${kind}`),byteSize:100}))},
-      accessEvidence:{osmSnapshotAt:new Date().toISOString(),coordinateReferenceSystem:"EPSG:3763",includedHighwayClasses:["path"],excludedHighwayClasses:["motorway","motorway_link","construction","proposed","platform"],wayCount:1}});
+      artifacts:["SOURCE_MANIFEST","LIDAR_COG","LAND_AOI","ACCESS_WAYS"].map(file)},
+      accessEvidence:{osmSnapshotAt:new Date().toISOString(),coordinateReferenceSystem:"EPSG:3763",includedHighwayClasses:["path"],excludedHighwayClasses:["motorway","motorway_link","construction","proposed","platform"],wayCount:1}};
+    const sourceRoot=join(seedRoot,"source"),contextRoot=join(seedRoot,"context"),dataRoot=join(seedRoot,"data");
+    for (const directory of [sourceRoot,contextRoot,dataRoot,join(dataRoot,"inputs"),join(dataRoot,"receipts"),join(dataRoot,"runs")]) await mkdir(directory,{mode:0o700});
+    for (const artifact of sourceRegistration.source.artifacts) await writeFile(join(sourceRoot,artifact.fileName),bytes[artifact.kind],{mode:0o600});
+    const registrationPath=join(sourceRoot,"reviewed-registration.json");await writeFile(registrationPath,JSON.stringify(sourceRegistration),{mode:0o600});
+    const prepared=await prepareDetectorSourceSeed({registrationPath,sourceRoot,outputRoot:contextRoot});
+    const seeding={manifestPath:join(contextRoot,"seed-manifest.json"),sourceRoot:contextRoot,outputRoot:dataRoot};
+    assert.equal((await seedDetectorArtifacts(seeding)).results.every(row=>row.result==="COPIED"),true);
+    assert.equal((await seedDetectorArtifacts(seeding)).receiptResult,"RETAINED");
+    const localSource=await exactSourceEvidence(dataRoot,prepared.registrationFile);
+    assert.equal(localSource.exact,true);assert.equal(localSource.sourceSeedReceipt,true);
+    const oldManifest=join(contextRoot,"retired.json");await writeFile(oldManifest,JSON.stringify({schemaVersion:1,contract:"topomare.rockdev.detector-artifact-seed.v1",kind:"SOURCE",artifacts:[]}),{mode:0o600});
+    await assert.rejects(seedDetectorArtifacts({...seeding,manifestPath:oldManifest}),/invalid envelope/u);
+    await generation.registerSourceV2(fixture.actor,sourceRegistration);
+    const sourceEvidence=await readiness.evidence(sourceRegistration);
+    assert.equal(sourceEvidence.sourceApproved,true);assert.equal(sourceEvidence.sourceArtifactsExact,true);assert.equal(sourceEvidence.sourceCurrent,true);
+    assert.equal(sourceEvidence.scan,null);assert.equal(sourceEvidence.active,null);
+    assert.equal((await readiness.evidence({...sourceRegistration,source:{...sourceRegistration.source,areaPlaceId:fixture.area}})).sourceRegistered,false);
+    assert.equal((await readiness.evidence({...sourceRegistration,accessEvidence:{...sourceRegistration.accessEvidence,wayCount:2}})).sourceApproved,false);
     const created=await generation.create(fixture.actor,{mutationId:randomUUID(),baseProfileId:null,areaPlaceId:area,areaGeometryRevision:1,sourceReleaseId:release,
       name:"CNN fixture profile",changeReason:"Current model execution check",configuration:CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION});
     await generation.activate(fixture.actor,created.profile.profileId,{mutationId:randomUUID(),expectedActivationRevision:0,acknowledgeNoShadowComparison:true,reason:"Current fixture"});
@@ -686,6 +716,26 @@ export async function verifyCurrentDetectorModels(owner, fixture, checks, connec
     const completedView=(await administration.runs({areaPlaceId:area})).runs.find(run=>run.runId===automatic.runId);
     assert.equal(completedView.canContinue,false);assert.equal(completedView.counts.created,101);
     assert.equal(completedView.counts.remaining,0);assert.equal(completedView.counts.suppressed,5);
+    const releaseEvidence=await readiness.evidence(sourceRegistration);
+    assert.equal(releaseEvidence.active.createdSectorCount,101);assert.equal(releaseEvidence.active.remainingCount,0);
+    const workerProof=async run=>{
+      const job=(await owner.query("SELECT job_sha256 FROM rockdev.detector_jobs_v4 WHERE id=$1",[run.jobId])).rows[0];
+      const generated=Buffer.from("simulated native output");
+      await writeFile(join(dataRoot,"runs",`${job.job_sha256}.v4-run.json`),canonicalJson(run));
+      await writeFile(join(dataRoot,"runs",`${job.job_sha256}.cliff-toe.json`),generated);
+      await writeFile(join(dataRoot,"receipts",`${job.job_sha256}.v4.json`),JSON.stringify({schemaVersion:4,contract:"topomare.rockdev.terrain-detector-receipt.v4",
+        jobSha256:job.job_sha256,runId:run.runId,receiptSha256:run.receiptSha256,generatedCandidateSetSha256:hash(generated.toString()),submittedAt:new Date().toISOString()}));
+    };
+    await workerProof(strongRun);await workerProof(automatic);
+    const proof={exactSourceArtifacts:localSource.exact,sourceSeedReceipt:localSource.sourceSeedReceipt,
+      scanReceipt:await workerReceiptExists(dataRoot,releaseEvidence.scan),shadowReceipt:await workerReceiptExists(dataRoot,releaseEvidence.active.shadow),
+      automaticReceipt:await workerReceiptExists(dataRoot,releaseEvidence.active.automatic)};
+    assert.equal(validateDetectorRolloutStage("ACTIVE",releaseEvidence,proof).includes("active_model"),true);
+    await writeFile(join(dataRoot,"runs",`${releaseEvidence.active.automatic.jobSha256}.v4-run.json`),"altered");
+    assert.equal(await workerReceiptExists(dataRoot,releaseEvidence.active.automatic),false);
+    await writeFile(join(dataRoot,"inputs",sourceRegistration.source.artifacts[1].fileName),"altered");
+    await assert.rejects(seedDetectorArtifacts(seeding),/conflicts with immutable detector content/u);
+    checks.push("current source context/seeder/readiness preserves exact replay, rejects retired manifests/crossed source approval/conflicting bytes, and binds ACTIVE to exact current v4 API and retained worker run bytes");
     const mapCandidates=await detector.candidates({west:-7.1,south:38.9,east:-6.9,north:39.1,limit:1000,offset:0});
     const filtered=mapCandidates.candidates.find(candidate=>candidate.candidateId===automatic.candidates.at(-1).candidateId);
     assert.equal(filtered.modelScore!==null,true);assert.equal(filtered.status,"UNREVIEWED");
@@ -713,10 +763,11 @@ export async function verifyCurrentDetectorModels(owner, fixture, checks, connec
     assert.equal((await detector.publishModel(strong)).replayed,true);
     assert.equal((await administration.models({areaPlaceId:area})).models.find(model=>model.modelVersion===strong.model.modelVersion).state,"STALE");
     assert.equal((await administration.status(area)).activeModelVersion,null);
+    assert.equal((await readiness.evidence(sourceRegistration)).active,null);
     checks.push("current administration reads expose bounded source/model/snapshot/run headers and service actors, reject crossed cursors, show exact batch progress and actual map scores, and stop reporting a stale CNN as active");
     assert.equal((await generation.continueAutomaticRun(fixture.actor,automatic.runId,continuation)).replayed,true);
     await assert.rejects(generation.continueAutomaticRun(fixture.actor,automatic.runId,{...continuation,mutationId:randomUUID()}),{code:"eligible_model_required"});
     await assert.rejects(generation.createJob(fixture.actor,{mutationId:randomUUID(),areaPlaceId:area,mode:"AUTO_CREATE"}),{code:"eligible_model_required"});
     checks.push("stale current CNN evidence prevents new automatic batches/jobs while exact retained batch retries remain recoverable");
-  } finally { await api.query("RESET ROLE");await api.end(); }
+  } finally { await api.query("RESET ROLE");await api.end(); await rm(seedRoot,{recursive:true,force:true}); }
 }

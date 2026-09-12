@@ -1,19 +1,16 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { link, lstat, open, readdir } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  ROCKDEV_ARRABIDA_DETECTOR_SOURCE,
-  TerrainDetectorBootstrapJobV3Schema,
+  canonicalJson, RockdevDetectorSourceV2RegistrationRequestSchema,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
 
 const COPY_BUFFER_BYTES = 8 * 1024 * 1024;
 const MAXIMUM_SOURCE_MANIFEST_BYTES = 16 * 1024 * 1024;
-const MAXIMUM_JOB_BYTES = 64 * 1024;
-
-export const ARRABIDA_DETECTOR_SOURCE = ROCKDEV_ARRABIDA_DETECTOR_SOURCE;
+const MAXIMUM_REGISTRATION_BYTES = 64 * 1024;
 
 const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
 const SourceManifestSchema = z.object({
@@ -150,184 +147,66 @@ function exactBinding(
 }
 
 export async function prepareDetectorSourceSeed(input: {
-  sourceManifestPath: string;
-  lidarCogPath: string;
-  landAoiPath: string;
-  accessWaysPath: string;
-  bootstrapJobPath: string;
-  outputRoot: string;
-}): Promise<{ manifestSha256: string; artifactCount: number }> {
-  const sourceManifestPath = absoluteScopedPath(input.sourceManifestPath, "source manifest path");
-  const lidarCogPath = absoluteScopedPath(input.lidarCogPath, "LiDAR COG path");
-  const landAoiPath = absoluteScopedPath(input.landAoiPath, "land AOI path");
-  const accessWaysPath = absoluteScopedPath(input.accessWaysPath, "access ways path");
-  const bootstrapJobPath = absoluteScopedPath(input.bootstrapJobPath, "bootstrap job path");
+  registrationPath: string; sourceRoot: string; outputRoot: string;
+}): Promise<{ manifestSha256: string; registrationFile: string; artifactCount: number }> {
+  const registrationPath = absoluteScopedPath(input.registrationPath, "registration path");
+  const sourceRoot = absoluteScopedPath(input.sourceRoot, "source root");
   const outputRoot = absoluteScopedPath(input.outputRoot, "seed context path");
-  const outputDirectory = await open(
-    outputRoot,
-    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-  );
-  try {
-    if (!(await outputDirectory.stat()).isDirectory()) {
-      throw new Error("seed context is not one regular directory");
-    }
-  } finally { await outputDirectory.close(); }
-
-  const allowedNames = new Set([
-    ARRABIDA_DETECTOR_SOURCE.sourceManifest.fileName,
-    ARRABIDA_DETECTOR_SOURCE.lidarCog.fileName,
-    ARRABIDA_DETECTOR_SOURCE.landAoi.fileName,
-    ARRABIDA_DETECTOR_SOURCE.accessWays.fileName,
-    ARRABIDA_DETECTOR_SOURCE.bootstrapJob.fileName,
-    "seed-manifest.json",
-  ]);
+  const request = RockdevDetectorSourceV2RegistrationRequestSchema.parse(
+    await readBoundedJson(registrationPath, MAXIMUM_REGISTRATION_BYTES));
+  const registrationBytes = canonicalJson(request);
+  const registrationSha256 = createHash("sha256").update(registrationBytes).digest("hex");
+  const registrationFile = `registration-${registrationSha256}.json`;
+  const files = request.source.artifacts;
+  const allowedNames = new Set([...files.map(file => file.fileName), registrationFile, "seed-manifest.json"]);
+  if (allowedNames.size !== 6) throw new Error("source artifacts must have distinct, non-reserved file names");
+  for (const directoryPath of [sourceRoot, outputRoot]) {
+    const directory = await open(directoryPath, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+    try {
+      if (!(await directory.stat()).isDirectory()) throw new Error("source and context roots must be regular directories");
+    } finally { await directory.close(); }
+  }
   for (const entry of await readdir(outputRoot)) {
     if (!allowedNames.has(entry)) throw new Error(`unexpected seed-context entry: ${entry}`);
   }
-
-  // Hash sequentially: the reviewed COG is 4.6 GB and must never compete with another bulk read.
-  const sourceManifest = await digestRegularFile(
-    sourceManifestPath,
-    MAXIMUM_SOURCE_MANIFEST_BYTES,
-  );
-  if (sourceManifest.sha256 !== ARRABIDA_DETECTOR_SOURCE.sourceManifest.sha256) {
-    throw new Error("source manifest differs from reviewed SHA-256");
+  const manifestArtifact = files.find(file => file.kind === "SOURCE_MANIFEST")!;
+  const sourceDocument = SourceManifestSchema.parse(await readBoundedJson(
+    join(sourceRoot, manifestArtifact.fileName), MAXIMUM_SOURCE_MANIFEST_BYTES));
+  if (sourceDocument.sourceReleaseId !== request.source.sourceReleaseId ||
+      !exactBinding(sourceDocument.privateArtifacts, files.find(file => file.kind === "LIDAR_COG")!) ||
+      !exactBinding(sourceDocument.inputs.filter(file => file.kind === "AOI"), files.find(file => file.kind === "LAND_AOI")!)) {
+    throw new Error("source manifest does not bind the reviewed release, COG and land AOI");
   }
-  const lidarCog = await digestRegularFile(
-    lidarCogPath,
-    64 * 1_073_741_824,
-    ARRABIDA_DETECTOR_SOURCE.lidarCog.byteSize,
-  );
-  if (lidarCog.sha256 !== ARRABIDA_DETECTOR_SOURCE.lidarCog.sha256) {
-    throw new Error("LiDAR detector COG differs from reviewed SHA-256");
+  const artifacts: Array<{ sourceFile: string; targetFile: string; sha256: string; byteSize: number }> = [];
+  // Read large protected files sequentially; reuse hard links on the same encrypted filesystem.
+  for (const file of files) {
+    const maximum = file.kind === "SOURCE_MANIFEST" ? MAXIMUM_SOURCE_MANIFEST_BYTES
+      : file.kind === "LAND_AOI" ? 32 * 1_048_576 : file.kind === "ACCESS_WAYS" ? 512 * 1_048_576 : 64 * 1_073_741_824;
+    const sourcePath = join(sourceRoot, file.fileName);
+    const digest = await digestRegularFile(sourcePath, maximum, file.byteSize);
+    if (digest.sha256 !== file.sha256) throw new Error(`${file.fileName} differs from its reviewed SHA-256`);
+    if (sourceRoot !== outputRoot) await ensureHardLink(sourcePath, join(outputRoot, file.fileName), digest);
+    artifacts.push({ sourceFile: file.fileName, targetFile: `inputs/${file.fileName}`, sha256: file.sha256, byteSize: file.byteSize });
   }
-  const landAoi = await digestRegularFile(
-    landAoiPath,
-    32 * 1_048_576,
-    ARRABIDA_DETECTOR_SOURCE.landAoi.byteSize,
-  );
-  if (landAoi.sha256 !== ARRABIDA_DETECTOR_SOURCE.landAoi.sha256) {
-    throw new Error("land AOI differs from reviewed SHA-256");
-  }
-  const accessWays = await digestRegularFile(
-    accessWaysPath,
-    512 * 1_048_576,
-    ARRABIDA_DETECTOR_SOURCE.accessWays.byteSize,
-  );
-  if (accessWays.sha256 !== ARRABIDA_DETECTOR_SOURCE.accessWays.sha256) {
-    throw new Error("access ways differ from reviewed SHA-256");
-  }
-  const bootstrapJob = await digestRegularFile(bootstrapJobPath, MAXIMUM_JOB_BYTES);
-
-  const sourceDocument = SourceManifestSchema.parse(
-    await readBoundedJson(sourceManifestPath, MAXIMUM_SOURCE_MANIFEST_BYTES),
-  );
-  if (sourceDocument.sourceReleaseId !== ARRABIDA_DETECTOR_SOURCE.sourceReleaseId ||
-      !exactBinding(sourceDocument.privateArtifacts, ARRABIDA_DETECTOR_SOURCE.lidarCog) ||
-      !exactBinding(
-        sourceDocument.inputs.filter((value) => value.kind === "AOI"),
-        ARRABIDA_DETECTOR_SOURCE.landAoi,
-      )) {
-    throw new Error("source manifest does not bind the reviewed release, COG, and land AOI");
-  }
-  const job = TerrainDetectorBootstrapJobV3Schema.parse(
-    await readBoundedJson(bootstrapJobPath, MAXIMUM_JOB_BYTES),
-  );
-  if (job.sourceReleaseId !== ARRABIDA_DETECTOR_SOURCE.sourceReleaseId ||
-      job.sourceFile !== ARRABIDA_DETECTOR_SOURCE.sourceManifest.fileName ||
-      job.analysisCogFile !== ARRABIDA_DETECTOR_SOURCE.lidarCog.fileName ||
-      job.aoiFile !== ARRABIDA_DETECTOR_SOURCE.landAoi.fileName ||
-      job.scan.analysisResolutionMetres !== 2 || job.scan.heuristicThreshold !== 0.35 ||
-      job.scan.minimumSeparationMetres !== 12 || job.scan.maximumCandidates !== 5_000) {
-    throw new Error("bootstrap job differs from the reviewed initial scan");
-  }
-
-  const artifacts = [
-    {
-      sourcePath: sourceManifestPath,
-      source: sourceManifest,
-      sourceFile: ARRABIDA_DETECTOR_SOURCE.sourceManifest.fileName,
-      targetFile: `inputs/${ARRABIDA_DETECTOR_SOURCE.sourceManifest.fileName}`,
-    },
-    {
-      sourcePath: lidarCogPath,
-      source: lidarCog,
-      sourceFile: ARRABIDA_DETECTOR_SOURCE.lidarCog.fileName,
-      targetFile: `inputs/${ARRABIDA_DETECTOR_SOURCE.lidarCog.fileName}`,
-    },
-    {
-      sourcePath: landAoiPath,
-      source: landAoi,
-      sourceFile: ARRABIDA_DETECTOR_SOURCE.landAoi.fileName,
-      targetFile: `inputs/${ARRABIDA_DETECTOR_SOURCE.landAoi.fileName}`,
-    },
-    {
-      sourcePath: accessWaysPath,
-      source: accessWays,
-      sourceFile: ARRABIDA_DETECTOR_SOURCE.accessWays.fileName,
-      targetFile: `inputs/${ARRABIDA_DETECTOR_SOURCE.accessWays.fileName}`,
-    },
-    {
-      sourcePath: bootstrapJobPath,
-      source: bootstrapJob,
-      sourceFile: ARRABIDA_DETECTOR_SOURCE.bootstrapJob.fileName,
-      targetFile: `jobs/${ARRABIDA_DETECTOR_SOURCE.bootstrapJob.fileName}`,
-    },
-  ];
-  for (const artifact of artifacts) {
-    if (dirname(artifact.sourcePath) === outputRoot &&
-        basename(artifact.sourcePath) === artifact.sourceFile) continue;
-    await ensureHardLink(
-      artifact.sourcePath,
-      join(outputRoot, artifact.sourceFile),
-      artifact.source,
-    );
-  }
-  const seedManifest = {
-    schemaVersion: 1,
-    contract: "topomare.rockdev.detector-artifact-seed.v1",
-    kind: "SOURCE",
-    artifacts: artifacts.map((artifact) => ({
-      sourceFile: artifact.sourceFile,
-      targetFile: artifact.targetFile,
-      sha256: artifact.source.sha256,
-      byteSize: artifact.source.byteSize,
-    })),
-  };
+  await writeImmutableJson(join(outputRoot, registrationFile), request);
+  const registrationDigest = await digestRegularFile(join(outputRoot, registrationFile), MAXIMUM_REGISTRATION_BYTES);
+  artifacts.push({ sourceFile: registrationFile, targetFile: `inputs/${registrationFile}`,
+    sha256: registrationDigest.sha256, byteSize: registrationDigest.byteSize });
+  const seedManifest = { schemaVersion: 2, contract: "topomare.rockdev.detector-artifact-seed.v2",
+    kind: "SOURCE", registrationSha256, artifacts };
   await writeImmutableJson(join(outputRoot, "seed-manifest.json"), seedManifest);
-  const directory = await open(
-    outputRoot,
-    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
-  );
+  const directory = await open(outputRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try { await directory.sync(); } finally { await directory.close(); }
-  return {
-    manifestSha256: createHash("sha256").update(`${JSON.stringify(seedManifest)}\n`).digest("hex"),
-    artifactCount: artifacts.length,
-  };
+  return { manifestSha256: createHash("sha256").update(`${JSON.stringify(seedManifest)}\n`).digest("hex"),
+    registrationFile, artifactCount: artifacts.length };
 }
 
 async function main(): Promise<void> {
   const values = process.argv.slice(2);
-  if (values.length !== 12 || values[0] !== "--source-manifest" ||
-      values[2] !== "--lidar-cog" || values[4] !== "--land-aoi" ||
-      values[6] !== "--access-ways" || values[8] !== "--bootstrap-job" ||
-      values[10] !== "--output") {
-    throw new Error(
-      "usage: prepare-detector-source-seed.ts --source-manifest /abs/source.json " +
-      "--lidar-cog /abs/analysis.cog.tif --land-aoi /abs/land.geojson " +
-      "--access-ways /abs/access.geojson --bootstrap-job /abs/bootstrap.job.json " +
-      "--output /abs/existing-context",
-    );
+  if (values.length !== 6 || values[0] !== "--registration" || values[2] !== "--source" || values[4] !== "--output") {
+    throw new Error("usage: prepare-detector-source-seed.ts --registration /abs/reviewed-registration.json --source /abs/protected-artifacts --output /abs/existing-context");
   }
-  const result = await prepareDetectorSourceSeed({
-    sourceManifestPath: values[1]!,
-    lidarCogPath: values[3]!,
-    landAoiPath: values[5]!,
-    accessWaysPath: values[7]!,
-    bootstrapJobPath: values[9]!,
-    outputRoot: values[11]!,
-  });
-  process.stdout.write(`${JSON.stringify(result)}\n`);
+  process.stdout.write(`${JSON.stringify(await prepareDetectorSourceSeed({ registrationPath: values[1]!, sourceRoot: values[3]!, outputRoot: values[5]! }))}\n`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) await main();
+if (process.argv[1] && /^prepare-detector-source-seed\.[tj]s$/u.test(basename(process.argv[1])) && fileURLToPath(import.meta.url) === resolve(process.argv[1])) await main();

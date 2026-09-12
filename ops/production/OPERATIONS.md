@@ -26,8 +26,9 @@ The reviewed detector-source seed image is a separate protected-artifact build, 
 source-only runtime images. Prepare and publish it on the encrypted development filesystem using
 `ops/detector-seed/README.md`; resolve its registry digest into
 `ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE`. Never place the 4.6 GB COG in the repository build context or
-copy it to the production host outside the immutable seed image. A detector-model seed image is
-created by that same workflow only after genuine field evidence produces an eligible snapshot.
+copy it to the production host outside the immutable seed image. Set `ROCKDEV_DETECTOR_SOURCE_REGISTRATION` to the prepared registration filename.
+Current CNN models and training receipts enter through the authenticated publication endpoint;
+independent current shadow and automatic receipts establish readiness.
 
 ```sh
 npm run build:drawpile-toolchains -- \
@@ -143,23 +144,13 @@ Enable `ROCKDEV_DETECTOR_TUNING_ENABLED` in both services only after migration 0
 individual Areas. The existing terrain worker executes paired SHADOW jobs through its normal
 queue; manual activation pauses the Area policy.
 
-Production migration execution is bounded by `ROCKDEV_MIGRATION_TARGET`. Use exactly
-`037_dgt_acquisition.sql` for the initial DGT/API/UI and spatial-reader release,
-`044_hierarchy_cutover.sql` plus the append-only
-`0441_detector_generation_configuration_validation.sql` patch for the coordinated spatial epoch, and
-`045_lneg_detector_context.sql` only after that epoch is stable. Both `migrate` and
-`release-readiness` receive the same target. The migration runner rejects an unknown target, a
-hash mismatch, or a database ledger already beyond the selected target; the validator rejects
-spatial/detector flags at target 037 and rejects the LNEG experiment before target 045.
-Use `046_legacy_detector_retirement.sql` only for the append-only retirement of detector candidate
-epoch 1 after migration 045 is stable. The retirement keeps immutable run, candidate, feature,
-event, and provenance rows while excluding that epoch from operational reads and blocking new
-legacy writes.
-Use `047_field_v2_projection_and_offline_sync_v3.sql` for the subsequent field-v2 rollout. Deploy
-the dual-version reader and publisher image first, apply migration 047, provision and grant
-`topomare/rockdev-field-v2`, verify the retained active-place projection backfill, and only then
-record the field-v2 route as accepting new work. Keep the field-v1 project and all of its evidence
-available until every accepted batch is terminal.
+Current production images require `ROCKDEV_MIGRATION_TARGET=055_current_detector_models.sql`.
+Both `migrate` and `release-readiness` receive that exact target. The migration runner retains
+all historical migrations and verifies their ledger digests; the deployment validator rejects
+older runtime targets. Applying the schema does not activate the hierarchy/client cutoff or
+feature flags. Drain accepted legacy work and retain its immutable evidence under the coordinated
+cutoff procedure before enabling current clients. The field-v2 route, assigned project and current
+publisher are the only supported active field path; no dual-version runtime is deployed.
 
 Record that cutover through the database-owned boundary below while running as `rockdev_operator`;
 it rejects a disabled or mismatched registration and refuses activation while any current direct
@@ -206,21 +197,17 @@ the immutable imagery, LNEG geology, and visualization-terrain derivation receip
 `ops/geospatial/README.md`. Do not copy or edit an example manifest into a live release. Keep the
 generated manifest at or below the release contract's 8 MiB bound.
 
-New terrain jobs use `topomare.rockdev.terrain-detector-job.v3`; v1/v2 remain read-only historical
-compatibility. The source seed supplies the exact manifest, `arrabida-lidar-analysis-v2.cog.tif`,
-source-bound land AOI, and a `HEURISTIC_BOOTSTRAP`/`SHADOW` job. That job has no model or label file
-and fixes the initial scan at 2 m, 0.35, 12 m, and 5,000 candidates. The worker hashes the 4.6 GB COG
-and AOI sequentially, registers their immutable bindings, and stops before candidate generation
-until a `rockdev.admin` reviewer approves the exact manifest digest. It then writes candidate sets,
-run manifests, bounded 250-item feature batches, job events, and worker receipts immutably.
+Current terrain jobs use the API-issued v4 generation contract and immutable Area/profile/source
+bindings. The source seed supplies a reviewed registration, manifest, terrain COG, land AOI and
+physical access artifact. The worker verifies these files sequentially before generation; current
+run, native output and worker receipts remain immutable. No disk bootstrap or model job is read.
 
-CNN v3 jobs arrive only through a separately published model seed image containing canonical model
-JSON, training receipt, and dependent shadow job. Training is development-only and reads immutable
-snapshot pages through the dedicated authenticated HTTP endpoint—never through a database
-credential. A shadow result activates automatically only at 100 predicted holdout positives and
-0.75 precision; only activation publishes the dependent automatic job. Do not declare a model or
-`ACTIVE` stage before those genuine field-evidence facts and both shadow/automatic worker receipts
-exist.
+Training remains development-only and reads current immutable snapshot pages over the dedicated
+HTTP boundary. Canonical model/receipt publication enters through the current model endpoint.
+An independent current shadow activates the bound CNN at 100 predicted holdout positives and
+0.75 precision, then queues automatic work for the active profile. The current rollout validator
+binds source approval and exact local/API run receipts before accepting FIELD_REVIEW or ACTIVE.
+See `ops/detector-seed/README.md` for the complete preparation and registration commands.
 
 Provision the four external Rockdev volumes against dedicated directories on the encrypted
 Topomare data filesystem before rendering Compose. Never bind the general storage root or another
@@ -337,8 +324,8 @@ rockdev_compose stop web map-pack-worker
 Also pause Mergin authoring and drain every legacy offline/Mergin batch. Take and verify the
 protected coordinated backup, retain canonical evidence reports for both drain checks, and upgrade
 Mergin before activating hierarchy epoch 2. Install and validate a new immutable release environment
-with `ROCKDEV_MIGRATION_TARGET=0441_detector_generation_configuration_validation.sql`, then run the bounded migration job while
-ingress and writers remain closed. Do not select target 045 during this cutover. The activation
+with `ROCKDEV_MIGRATION_TARGET=055_current_detector_models.sql`, then run the bounded migration job while
+ingress and writers remain closed. The activation
 function takes the shared spatial-write
 lock, rejects any still-pending offline batch, snapshots every legacy site and pre-cutover Boulder,
 records audit/outbox evidence, and enables the database guards in one transaction. It is deliberately
@@ -550,7 +537,7 @@ rockdev_compose stop map-acquisition-bootstrap
 rockdev_compose rm --force map-acquisition-bootstrap
 rockdev_compose up --detach database mergin-database mergin-redis
 rockdev_compose run --rm --no-deps bootstrap-roles
-# The initial reader release must retain ROCKDEV_MIGRATION_TARGET=037_dgt_acquisition.sql.
+# Current images require ROCKDEV_MIGRATION_TARGET=055_current_detector_models.sql.
 rockdev_compose run --rm --no-deps migrate
 rockdev_compose run --rm --no-deps mergin-data-init
 rockdev_compose run --rm --no-deps mergin-init
@@ -613,7 +600,7 @@ Every one-shot must exit zero, every steady container must be running and health
 files must be current, and the readiness job must report no Mergin reconciliation or Drawpile
 publication backlog. Set `ROCKDEV_DETECTOR_ROLLOUT_STAGE=FIELD_REVIEW` in the owner-private release
 environment only after its readiness proof passes. Leave it there until genuine field evidence,
-model seeding, eligible shadow validation, activation, and an automatic-run receipt allow the
+current model publication, eligible shadow validation, activation, and an automatic-run receipt allow the
 `ACTIVE` validator to pass. Run the same automated closed-ingress journey used by the restore clone
 against the production candidate. Do not substitute a manual browser/device report.
 

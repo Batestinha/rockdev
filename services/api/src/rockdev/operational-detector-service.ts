@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
-  ROCKDEV_ARRABIDA_DETECTOR_SOURCE,
   RockdevCompactCnnModelSchema,
   RockdevDetectorCandidateReviewV3RequestSchema,
   RockdevDetectorCandidateReviewV3ResponseSchema,
@@ -11,7 +10,6 @@ import {
   RockdevDetectorEvidenceIntentRequestSchema,
   RockdevDetectorEvidenceIntentResponseSchema,
   RockdevDetectorModelPublicationSchema,
-  RockdevDetectorRolloutEvidenceSchema,
   RockdevDetectorSourceApprovalResponseSchema,
   RockdevDetectorSourceApprovalV2RequestSchema,
   UuidSchema,
@@ -24,7 +22,6 @@ import {
   type RockdevDetectorEvidenceIntentRequest,
   type RockdevDetectorEvidenceIntentResponse,
   type RockdevDetectorModelPublication,
-  type RockdevDetectorRolloutEvidence,
   type RockdevDetectorSourceApprovalV2Request,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
@@ -1904,217 +1901,6 @@ export class RockdevOperationalDetectorService {
     } finally {
       client.release();
     }
-  }
-
-  async rolloutEvidence(): Promise<RockdevDetectorRolloutEvidence> {
-    const reviewed = ROCKDEV_ARRABIDA_DETECTOR_SOURCE;
-    const source = await this.pool.query<{
-      source_registered: boolean;
-      source_artifacts_exact: boolean;
-      source_approved: boolean;
-    }>(
-      `SELECT
-         EXISTS (
-           SELECT 1
-           FROM rockdev.geospatial_source_releases AS source
-           JOIN rockdev.detector_source_registrations AS registration
-             ON registration.source_release_id = source.id
-           WHERE source.id = $1
-             AND source.manifest_sha256 = $2
-             AND registration.source_manifest_sha256 = $2
-         ) AS source_registered,
-         (
-           SELECT count(*) = 3
-             AND count(*) FILTER (WHERE
-               (artifact_kind = 'SOURCE_MANIFEST' AND sha256 = $2)
-               OR (artifact_kind = 'LIDAR_COG' AND file_name = $3
-                   AND sha256 = $4 AND byte_size = $5)
-               OR (artifact_kind = 'LAND_AOI' AND file_name = $6
-                   AND sha256 = $7 AND byte_size = $8)
-             ) = 3
-           FROM rockdev.detector_source_artifacts
-           WHERE source_release_id = $1
-         ) AS source_artifacts_exact,
-         EXISTS (
-           SELECT 1 FROM rockdev.geospatial_source_approvals
-           WHERE source_release_id = $1
-         ) AS source_approved`,
-      [
-        reviewed.sourceReleaseId,
-        reviewed.sourceManifest.sha256,
-        reviewed.lidarCog.fileName,
-        reviewed.lidarCog.sha256,
-        reviewed.lidarCog.byteSize,
-        reviewed.landAoi.fileName,
-        reviewed.landAoi.sha256,
-        reviewed.landAoi.byteSize,
-      ],
-    );
-    const bootstrap = await this.pool.query<{
-      run_id: string;
-      job_id: string;
-      job_sha256: string;
-      succeeded: boolean;
-      candidate_count: string;
-      boulder_candidate_count: string;
-      feature_count: string;
-    }>(
-      `SELECT run.id AS run_id, run.job_id, latest_event.job_sha256,
-              EXISTS (
-                SELECT 1 FROM rockdev.detector_job_status_events AS success
-                WHERE success.job_id = run.job_id AND success.state = 'SUCCEEDED'
-              ) AS succeeded,
-              count(candidate.id)::text AS candidate_count,
-              count(candidate.id) FILTER (
-                WHERE candidate.candidate_kind = 'BOULDER_CLUSTER'
-              )::text AS boulder_candidate_count,
-              count(feature.candidate_id)::text AS feature_count
-       FROM rockdev.detector_runs AS run
-       JOIN LATERAL (
-         SELECT event.job_sha256
-         FROM rockdev.detector_job_status_events AS event
-         WHERE event.job_id = run.job_id
-         ORDER BY event.occurred_at DESC, event.id DESC LIMIT 1
-       ) AS latest_event ON true
-       LEFT JOIN rockdev.detector_candidates AS candidate ON candidate.run_id = run.id
-       LEFT JOIN rockdev.detector_candidate_features AS feature
-         ON feature.candidate_id = candidate.id
-       WHERE run.source_release_id = $1
-         AND run.detector_kind = 'HEURISTIC_BOOTSTRAP'
-         AND run.mode = 'SHADOW'
-         AND run.job_contract_version = 3
-       GROUP BY run.id, run.job_id, latest_event.job_sha256, run.generated_at
-       ORDER BY run.generated_at DESC, run.id DESC LIMIT 1`,
-      [reviewed.sourceReleaseId],
-    );
-    const detectorGenerationReceiptUnion = this.detectorGenerationEnabled
-      ? `UNION ALL
-         SELECT 1 FROM rockdev.detector_training_receipts_v2 AS receipt
-         WHERE receipt.model_version = activation.model_version`
-      : "";
-    const detectorGenerationStaleness = this.detectorGenerationEnabled
-      ? `AND NOT EXISTS (
-           SELECT 1
-           FROM rockdev.detector_training_receipts_v2 AS receipt
-           JOIN rockdev.detector_training_staleness_events_v2 AS stale
-             ON stale.snapshot_id = receipt.snapshot_id
-           WHERE receipt.model_version = activation.model_version
-         )`
-      : "";
-    const active = await this.pool.query<{
-      model_version: string;
-      training_receipt_present: boolean;
-      shadow_eligible: boolean;
-      shadow_run_id: string;
-      shadow_job_id: string;
-      shadow_job_sha256: string;
-      shadow_succeeded: boolean;
-      automatic_run_id: string;
-      automatic_job_id: string;
-      automatic_job_sha256: string;
-      automatic_succeeded: boolean;
-    }>(
-      `SELECT activation.model_version,
-              EXISTS (
-                SELECT 1 FROM rockdev.detector_training_receipts AS receipt
-                WHERE receipt.model_version = activation.model_version
-                ${detectorGenerationReceiptUnion}
-              ) AS training_receipt_present,
-              shadow.validation_sample_size >= 100
-                AND shadow.validation_precision >= 0.75 AS shadow_eligible,
-              shadow.id AS shadow_run_id, shadow.job_id AS shadow_job_id,
-              shadow_event.job_sha256 AS shadow_job_sha256,
-              EXISTS (
-                SELECT 1 FROM rockdev.detector_job_status_events AS success
-                WHERE success.job_id = shadow.job_id AND success.state = 'SUCCEEDED'
-              ) AS shadow_succeeded,
-              automatic.id AS automatic_run_id, automatic.job_id AS automatic_job_id,
-              automatic_event.job_sha256 AS automatic_job_sha256,
-              EXISTS (
-                SELECT 1 FROM rockdev.detector_job_status_events AS success
-                WHERE success.job_id = automatic.job_id AND success.state = 'SUCCEEDED'
-              ) AS automatic_succeeded
-       FROM rockdev.detector_activations AS activation
-       JOIN rockdev.detector_runs AS shadow ON shadow.id = activation.shadow_run_id
-       JOIN LATERAL (
-         SELECT event.job_sha256
-         FROM rockdev.detector_job_status_events AS event
-         WHERE event.job_id = shadow.job_id
-         ORDER BY event.occurred_at DESC, event.id DESC LIMIT 1
-       ) AS shadow_event ON true
-       JOIN LATERAL (
-         SELECT run.id, run.job_id, run.generated_at
-         FROM rockdev.detector_runs AS run
-         WHERE run.mode = 'AUTO_CREATE'
-           AND run.detector_kind = 'COMPACT_CNN'
-           AND run.model_version = activation.model_version
-           AND run.source_release_id = activation.source_release_id
-           AND run.map_catalog_version = activation.map_catalog_version
-         ORDER BY run.generated_at DESC, run.id DESC LIMIT 1
-       ) AS automatic ON true
-       JOIN LATERAL (
-         SELECT event.job_sha256
-         FROM rockdev.detector_job_status_events AS event
-         WHERE event.job_id = automatic.job_id
-         ORDER BY event.occurred_at DESC, event.id DESC LIMIT 1
-       ) AS automatic_event ON true
-       WHERE activation.source_release_id = $1
-         AND EXISTS (
-           SELECT 1 FROM rockdev.detector_model_status_events AS active_event
-           WHERE active_event.model_version = activation.model_version
-             AND active_event.state = 'ACTIVE'
-             AND active_event.shadow_run_id = activation.shadow_run_id
-         )
-         AND NOT EXISTS (
-           SELECT 1 FROM rockdev.detector_model_status_events AS stale_event
-           WHERE stale_event.model_version = activation.model_version
-             AND stale_event.state = 'STALE'
-         )
-         ${detectorGenerationStaleness}
-       ORDER BY activation.activated_at DESC, activation.id DESC LIMIT 1`,
-      [reviewed.sourceReleaseId],
-    );
-    const sourceRow = source.rows[0]!;
-    const bootstrapRow = bootstrap.rows[0];
-    const activeRow = active.rows[0];
-    return RockdevDetectorRolloutEvidenceSchema.parse({
-      sourceReleaseId: reviewed.sourceReleaseId,
-      sourceRegistered: sourceRow.source_registered,
-      sourceArtifactsExact: sourceRow.source_artifacts_exact,
-      sourceApproved: sourceRow.source_approved,
-      ...(bootstrapRow ? {
-        bootstrap: {
-          runId: bootstrapRow.run_id,
-          jobId: bootstrapRow.job_id,
-          jobSha256: bootstrapRow.job_sha256,
-          succeeded: bootstrapRow.succeeded,
-          candidateCount: Number(bootstrapRow.candidate_count),
-          boulderCandidateCount: Number(bootstrapRow.boulder_candidate_count),
-          featureCount: Number(bootstrapRow.feature_count),
-          featureComplete: Number(bootstrapRow.candidate_count) > 0 &&
-            Number(bootstrapRow.feature_count) === Number(bootstrapRow.candidate_count),
-        },
-      } : {}),
-      ...(activeRow ? {
-        active: {
-          modelVersion: activeRow.model_version,
-          trainingReceiptPresent: activeRow.training_receipt_present,
-          shadowEligible: activeRow.shadow_eligible,
-          shadow: {
-            runId: activeRow.shadow_run_id,
-            jobId: activeRow.shadow_job_id,
-            jobSha256: activeRow.shadow_job_sha256,
-            succeeded: activeRow.shadow_succeeded,
-          },
-          automatic: {
-            runId: activeRow.automatic_run_id,
-            jobId: activeRow.automatic_job_id,
-            jobSha256: activeRow.automatic_job_sha256,
-            succeeded: activeRow.automatic_succeeded,
-          },
-        },
-      } : {}),
-    });
   }
 
   private async audit(
