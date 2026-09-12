@@ -79,13 +79,6 @@ export interface TrailSegmentFacts {
   accessClass?: string;
 }
 
-export interface MapSelectionBounds {
-  west: number;
-  south: number;
-  east: number;
-  north: number;
-}
-
 function sourceName(_catalog: RockdevMapCatalog, source: RockdevMapSource): string {
   return `rockdev-map-${source.sourceId}`;
 }
@@ -494,15 +487,6 @@ function addInteractiveLayers(
       "icon-rotation-alignment": "viewport",
     },
   });
-  instance.addSource("rockdev-pack-selection", { type: "geojson", data: emptyLine() });
-  instance.addLayer({
-    id: "rockdev-pack-selection-fill", type: "fill", source: "rockdev-pack-selection",
-    paint: { "fill-color": "#52c41a", "fill-opacity": 0.12 },
-  });
-  instance.addLayer({
-    id: "rockdev-pack-selection", type: "line", source: "rockdev-pack-selection",
-    paint: { "line-color": "#389e0d", "line-width": 2, "line-dasharray": [3, 2] },
-  });
   instance.addSource("rockdev-navigation", { type: "geojson", data: emptyLine() });
   instance.addLayer({
     id: "rockdev-navigation", type: "line", source: "rockdev-navigation",
@@ -581,8 +565,7 @@ export function PlaceMap({
   online = true,
   detectorCandidates = [], showDetectorCandidates = false, selectedDetectorCandidateId,
   markerPlacementEnabled = false, draftMarker, navigation,
-  packSelectionEnabled = false, packBounds,
-  onDetectorCandidateSelect, onDraftMarkerChange, onPackBoundsChange,
+  onDetectorCandidateSelect, onDraftMarkerChange,
   onTrailSegment, onTerrainMeasurement, onViewportChange,
 }: {
   hierarchyPlaces: RockdevPlaceV2[];
@@ -600,15 +583,12 @@ export function PlaceMap({
   coordinatePicking: boolean;
   online?: boolean;
   markerPlacementEnabled?: boolean;
-  packSelectionEnabled?: boolean;
   draftMarker?: [number, number];
-  packBounds?: MapSelectionBounds;
   navigation?: MapNavigationOverlay;
   onSelect: (siteId: string) => void;
   onDetectorCandidateSelect?: (candidateId: string) => void;
   onCoordinatePick: (longitude: number, latitude: number) => void;
   onDraftMarkerChange?: (coordinate: [number, number]) => void;
-  onPackBoundsChange?: (bounds: MapSelectionBounds) => void;
   onTrailSegment?: (facts: TrailSegmentFacts) => void;
   onTerrainMeasurement?: (measurement: TerrainMeasurement) => void;
   onViewportChange?: (viewport: {
@@ -624,8 +604,6 @@ export function PlaceMap({
   });
   const profileStart = useRef<[number, number] | undefined>(undefined);
   const draftMarkerInstance = useRef<Marker | undefined>(undefined);
-  const packCornerStart = useRef<[number, number] | undefined>(undefined);
-  const packCornerMarkers = useRef<Marker[]>([]);
   const activeTerrainSource = useRef<TerrainDemSource | undefined>(undefined);
   const onSelectRef = useRef(onSelect);
   const onDetectorCandidateSelectRef = useRef(onDetectorCandidateSelect);
@@ -634,9 +612,7 @@ export function PlaceMap({
   const onViewportChangeRef = useRef(onViewportChange);
   const coordinatePickingRef = useRef(coordinatePicking);
   const markerPlacementRef = useRef(markerPlacementEnabled);
-  const packSelectionRef = useRef(packSelectionEnabled);
   const onDraftMarkerChangeRef = useRef(onDraftMarkerChange);
-  const onPackBoundsChangeRef = useRef(onPackBoundsChange);
   const onTrailSegmentRef = useRef(onTrailSegment);
   const terrainToolRef = useRef(terrainTool);
   const terrainActiveRef = useRef(terrainEnabled);
@@ -659,9 +635,7 @@ export function PlaceMap({
   onViewportChangeRef.current = onViewportChange;
   coordinatePickingRef.current = coordinatePicking;
   markerPlacementRef.current = markerPlacementEnabled;
-  packSelectionRef.current = packSelectionEnabled;
   onDraftMarkerChangeRef.current = onDraftMarkerChange;
-  onPackBoundsChangeRef.current = onPackBoundsChange;
   onTrailSegmentRef.current = onTrailSegment;
   terrainToolRef.current = terrainTool;
   terrainActiveRef.current = terrainEnabled;
@@ -727,22 +701,6 @@ export function PlaceMap({
     };
     initializeWhenMapStyleReady(instance, initializeInteractiveMap);
     instance.on("click", async (event) => {
-      if (packSelectionRef.current) {
-        const coordinate: [number, number] = [event.lngLat.lng, event.lngLat.lat];
-        if (!packCornerStart.current) {
-          packCornerStart.current = coordinate;
-          return;
-        }
-        const start = packCornerStart.current;
-        packCornerStart.current = undefined;
-        onPackBoundsChangeRef.current?.({
-          west: Math.min(start[0], coordinate[0]),
-          south: Math.min(start[1], coordinate[1]),
-          east: Math.max(start[0], coordinate[0]),
-          north: Math.max(start[1], coordinate[1]),
-        });
-        return;
-      }
       if (markerPlacementRef.current) {
         onDraftMarkerChangeRef.current?.([event.lngLat.lng, event.lngLat.lat]);
         return;
@@ -855,7 +813,7 @@ export function PlaceMap({
             ...DETECTOR_CANDIDATE_HIT_LAYER_IDS, "rockdev-detector-clusters"],
         }) : [];
       instance.getCanvas().style.cursor = coordinatePickingRef.current || markerPlacementRef.current ||
-        packSelectionRef.current || terrainToolRef.current !== "NONE"
+        terrainToolRef.current !== "NONE"
         ? "crosshair" : hits.length > 0 ? "pointer" : "";
     });
     instance.on("contextmenu", (event) => {
@@ -882,8 +840,6 @@ export function PlaceMap({
       loaded.current = false;
       draftMarkerInstance.current?.remove();
       draftMarkerInstance.current = undefined;
-      for (const marker of packCornerMarkers.current) marker.remove();
-      packCornerMarkers.current = [];
       instance.remove();
       map.current = null;
     };
@@ -949,41 +905,6 @@ export function PlaceMap({
   useEffect(() => {
     const instance = map.current;
     if (!instance || !loaded.current) return;
-    const source = instance.getSource("rockdev-pack-selection") as GeoJSONSource | undefined;
-    source?.setData(packBounds ? {
-      type: "FeatureCollection",
-      features: [{ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [[
-        [packBounds.west, packBounds.south], [packBounds.east, packBounds.south],
-        [packBounds.east, packBounds.north], [packBounds.west, packBounds.north],
-        [packBounds.west, packBounds.south],
-      ]] } }],
-    } : emptyLine());
-    for (const marker of packCornerMarkers.current) marker.remove();
-    packCornerMarkers.current = [];
-    if (!packBounds) return;
-    const corners: [number, number][] = [
-      [packBounds.west, packBounds.south], [packBounds.east, packBounds.south],
-      [packBounds.east, packBounds.north], [packBounds.west, packBounds.north],
-    ];
-    packCornerMarkers.current = corners.map((coordinate) => {
-      const marker = new maplibregl.Marker({ color: "#389e0d", draggable: true })
-        .setLngLat(coordinate).addTo(instance);
-      marker.on("dragend", () => {
-        const points = packCornerMarkers.current.map((candidate) => candidate.getLngLat());
-        onPackBoundsChangeRef.current?.({
-          west: Math.min(...points.map((point) => point.lng)),
-          south: Math.min(...points.map((point) => point.lat)),
-          east: Math.max(...points.map((point) => point.lng)),
-          north: Math.max(...points.map((point) => point.lat)),
-        });
-      });
-      return marker;
-    });
-  }, [packBounds?.west, packBounds?.south, packBounds?.east, packBounds?.north, mapRevision]);
-
-  useEffect(() => {
-    const instance = map.current;
-    if (!instance || !loaded.current) return;
     const routeSource = instance.getSource("rockdev-navigation") as GeoJSONSource | undefined;
     routeSource?.setData(navigation && navigation.route.length >= 2 ? {
       type: "FeatureCollection",
@@ -1007,9 +928,6 @@ export function PlaceMap({
     } : emptyLine());
   }, [navigation, mapRevision]);
 
-  useEffect(() => {
-    if (!packSelectionEnabled) packCornerStart.current = undefined;
-  }, [packSelectionEnabled]);
 
   useEffect(() => {
     if (terrainTool !== "PROFILE") profileStart.current = undefined;
@@ -1089,11 +1007,10 @@ export function PlaceMap({
   return (
     <div ref={container}
       className={siteMapContainerClassName(
-        coordinatePicking || markerPlacementEnabled || packSelectionEnabled || terrainTool !== "NONE",
+        coordinatePicking || markerPlacementEnabled || terrainTool !== "NONE",
       )}
       role="region"
-      aria-label={packSelectionEnabled ? "Choose two corners of an offline imagery pack"
-        : markerPlacementEnabled ? "Place a draft marker on the map"
+      aria-label={markerPlacementEnabled ? "Place a draft marker on the map"
         : coordinatePicking ? "Choose coordinates for the new location"
         : terrainTool === "PROFILE" ? "Choose two points for a LiDAR elevation profile"
           : terrainTool === "ELEVATION" ? "Choose a point to sample LiDAR elevation"

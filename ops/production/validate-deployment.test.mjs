@@ -470,13 +470,17 @@ test("runtime images require immutable digests without a clean-tree requirement"
   assert.doesNotThrow(() => validateReleaseEnvironment(candidate, { allowExample: true }));
 });
 
-test("release imagery settings are manifest-derived coherent v1 or v2 bindings", () => {
+test("release imagery settings require current imagery and geology bindings", () => {
+  assert.doesNotThrow(() => validateReleaseEnvironment(environment, { allowExample: true }));
+  const missingGeology = new Map(environment);
+  missingGeology.delete("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE");
+  assert.throws(() => validateReleaseEnvironment(missingGeology, { allowExample: true }), /map_v3_release_binding_invalid/u);
   const legacy = new Map(environment);
   legacy.set("ROCKDEV_MAP_IMAGERY_FILE_NAME", "arrabida-ortofotos-2025-v1.pmtiles");
   legacy.set("ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
     "dgt-ortofotos-2025-webp95-v1");
   legacy.set("ROCKDEV_MAP_PACK_MINIMUM_ZOOM", "14");
-  assert.doesNotThrow(() => validateReleaseEnvironment(legacy, { allowExample: true }));
+  assert.throws(() => validateReleaseEnvironment(legacy, { allowExample: true }), /map_imagery_release_binding_invalid/u);
 
   const mixed = new Map(environment);
   mixed.set("ROCKDEV_MAP_IMAGERY_FILE_NAME", "arrabida-ortofotos-2025-v1.pmtiles");

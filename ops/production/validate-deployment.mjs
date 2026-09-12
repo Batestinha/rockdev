@@ -202,23 +202,18 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
   );
   const imageryMinimumZoom = requireEnvironment(environment, "ROCKDEV_MAP_PACK_MINIMUM_ZOOM");
-  const legacyImagery = imageryFileName === "arrabida-ortofotos-2025-v1.pmtiles" &&
-    imagerySourceVersion === "dgt-ortofotos-2025-webp95-v1" && imageryMinimumZoom === "14";
   const overviewImagery = imageryFileName === "arrabida-ortofotos-2025-v2.pmtiles" &&
     imagerySourceVersion === "dgt-ortofotos-2025-webp95-z8-19-v2" && imageryMinimumZoom === "8";
-  invariant(legacyImagery || overviewImagery, "map_imagery_release_binding_invalid");
+  invariant(overviewImagery, "map_imagery_release_binding_invalid");
   invariant(requireEnvironment(environment, "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID") ===
     "arrabida-ortofotos-2025", "map_pack_source_id_invalid");
   const geologyFileName = environment.get("ROCKDEV_MAP_GEOLOGY_FILE_NAME");
   const terrainRenderFileName = environment.get("ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME");
   const mapPackGeologyArchive = environment.get("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE");
-  const hasV3MapBindings = geologyFileName !== undefined || terrainRenderFileName !== undefined ||
-    mapPackGeologyArchive !== undefined;
-  invariant(!hasV3MapBindings || (
+  invariant(
     geologyFileName === "arrabida-lneg-cgp50k-38b-v1.pmtiles" &&
     terrainRenderFileName === "arrabida-terrain-render-v1.pmtiles" &&
-    mapPackGeologyArchive === "/map-data/arrabida-lneg-cgp50k-38b-v1.pmtiles"
-  ), "map_v3_release_binding_invalid");
+    mapPackGeologyArchive === "/map-data/arrabida-lneg-cgp50k-38b-v1.pmtiles", "map_v3_release_binding_invalid");
   for (const key of ["ROCKDEV_DGT_ACQUISITION_ENABLED", "ROCKDEV_SPATIAL_EPOCH_ENABLED",
     "ROCKDEV_DETECTOR_GENERATION_ENABLED",
     "ROCKDEV_LNEG_EXPERIMENT_ENABLED", "ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED"]) {

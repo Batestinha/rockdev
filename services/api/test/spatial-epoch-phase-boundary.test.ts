@@ -103,6 +103,9 @@ describe("spatial-epoch migration-phase boundary", () => {
         formats: { workspace: 6, sync: 3, mapCatalog: 3, mapPack: 2 },
         capabilities: { canCreate: false, canTransition: false, canCurate: false } });
       expect((await server.inject({ method: "GET", url: "/v1/rockdev/map-catalog", headers: authorization })).statusCode).toBe(404);
+      for (const [method, suffix] of [["POST", ""], ["GET", `/${resourceId}`], ["GET", `/${resourceId}/file`]] as const) {
+        expect((await server.inject({ method, url: `/v1/rockdev/map-packs${suffix}`, headers: authorization })).statusCode).toBe(404);
+      }
       for (const version of [1, 2]) {
         for (const [method, suffix] of [["GET", "workspace"], ["POST", "batches"],
           ["GET", `batches/${resourceId}`], ["PUT", `batches/${resourceId}/objects/${resourceId}`]] as const) {

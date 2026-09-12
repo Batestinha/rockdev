@@ -76,7 +76,6 @@ import {
   RockdevPhotoDeleteRequestSchema,
   RockdevPhotoUploadCompletionRequestSchema,
   RockdevPhotoUploadIntentRequestSchema,
-  RockdevPortableMapPackCreateRequestSchema,
   RockdevPortableMapPackCreateV2RequestSchema,
   RockdevPromotionSnapshotRequestSchema,
   RockdevSiteCreateRequestSchema,
@@ -828,37 +827,6 @@ export function createServer(input: {
         return reply.code(201).send(await dgtAcquisition.publishReceipt(
           RockdevDgtAcquisitionReceiptV2Schema.parse(request.body),
         ));
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v1/rockdev/map-packs", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      try {
-        const result = await mapPacks.create(
-          actor.topomareUserId,
-          RockdevPortableMapPackCreateRequestSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 202).send(result.pack);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get("/v1/rockdev/map-packs/:packId", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      const params = z.object({ packId: UuidSchema }).strict().parse(request.params);
-      try { return await mapPacks.read(actor.topomareUserId, params.packId); }
-      catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get("/v1/rockdev/map-packs/:packId/file", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      const params = z.object({ packId: UuidSchema }).strict().parse(request.params);
-      try {
-        const file = await mapPacks.authorizeFile(actor.topomareUserId, params.packId);
-        reply
-          .header("content-disposition", `attachment; filename=\"${file.fileName}\"`)
-          .header("x-accel-redirect", `/internal-rockdev-map-packs/${file.fileName}`)
-          .type("application/vnd.pmtiles");
-        return reply.send();
       } catch (error) { return domainError(error, reply); }
     }));
 

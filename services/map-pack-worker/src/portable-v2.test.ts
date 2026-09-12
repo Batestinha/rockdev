@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, rename, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import type { Pool } from "pg";
+import { MapPackWorker } from "./worker.js";
 import { buildPortableV2, verifyPortableV2 } from "./portable-v2.js";
 
 const roots: string[] = [];
@@ -34,10 +36,11 @@ function pmtiles(minimumZoom: number, maximumZoom: number, value: number): Buffe
   return bytes;
 }
 
-async function build(root: string, imagery: string, geology: string, name: string) {
+async function build(root: string, imagery: string, geology: string, name: string, maximumOutputBytes?: number) {
   const outputPath = join(root, name);
   await buildPortableV2({
     outputPath,
+    ...(maximumOutputBytes !== undefined ? { maximumOutputBytes } : {}),
     catalogVersion: "arrabida-map-v3",
     bounds: { west: -9.1, south: 38.4, east: -8.8, north: 38.7 },
     createdAt: "2026-09-03T00:00:00.000Z",
@@ -88,4 +91,39 @@ describe("portable map-pack v2", () => {
     await writeFile(output, bytes);
     await expect(verifyPortableV2(output)).rejects.toThrow(/digest differs/u);
   });
+});
+
+// Reuse the same bounded bundle and PMTiles fixture for publication recovery.
+it("recovers an immutable v2 publication and retains the verified file", async () => {
+  const { root, imagery, geology } = await fixture();
+  const output = await build(root, imagery, geology, "retained.part");
+  const verified = await verifyPortableV2(output);
+  const fileName = `rockdev-arrabida-${verified.outerSha256}.rockdev-map-pack`;
+  const finalPath = join(root, fileName);
+  await rename(output, finalPath);
+  const statements: string[] = [];
+  const rows: unknown[][] = [[{ locked: true }], [], [{ id: "00000000-0000-4000-8000-000000000001" }],
+    [{ locked: true }], [{ state: "BUILDING", stale: true }], [{ file_name: fileName,
+      outer_sha256: verified.outerSha256, outer_byte_size: String(verified.outerByteSize),
+      manifest_sha256: verified.manifestSha256 }]];
+  const client = { query: async (statement: string) => {
+    statements.push(statement); return { rows: rows.shift() ?? [] };
+  }, release: () => undefined };
+  const worker = new MapPackWorker({ connect: async () => client } as unknown as Pool, {
+    databaseUrl: "postgresql://unused", pmtilesExecutable: "/unused/pmtiles",
+    masterArchive: imagery, geologyArchive: geology, dataRoot: root,
+    expectedImagerySourceId: "arrabida-ortofotos-2025",
+    expectedImagerySourceVersion: "dgt-ortofotos-2025-webp95-z8-19-v2", minimumZoom: 8,
+    pollMilliseconds: 5_000,
+  });
+  await expect(worker.runOnce()).resolves.toBe(true);
+  expect(statements.some((statement) => statement.includes("map_pack_status_events_v2") &&
+    statement.includes("VALUES ($1,'READY'"))).toBe(true);
+  expect((await verifyPortableV2(finalPath)).outerSha256).toBe(verified.outerSha256);
+});
+
+it("refuses a v2 bundle before writing when the shared store budget is insufficient", async () => {
+  const { root, imagery, geology } = await fixture();
+  await expect(build(root, imagery, geology, "too-large.part", 1024)).rejects.toThrow(/available store capacity/);
+  await expect(readFile(join(root, "too-large.part"))).rejects.toMatchObject({ code: "ENOENT" });
 });

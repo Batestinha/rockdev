@@ -40,6 +40,7 @@ export interface PortableV2SourceInput {
 }
 
 export interface PortableV2BuildInput {
+  maximumOutputBytes?: number;
   outputPath: string;
   catalogVersion: string;
   bounds: { west: number; south: number; east: number; north: number };
@@ -137,6 +138,10 @@ export async function buildPortableV2(input: PortableV2BuildInput): Promise<{
   );
   if (expectedSize > MAXIMUM_BUNDLE_BYTES) {
     throw new Error("portable v2 bundle exceeded its 16 GiB content bound");
+  }
+  const maximumOutputBytes = input.maximumOutputBytes ?? MAXIMUM_BUNDLE_BYTES;
+  if (!Number.isSafeInteger(maximumOutputBytes) || maximumOutputBytes < 1 || expectedSize > maximumOutputBytes) {
+    throw new Error("portable v2 bundle exceeds available store capacity");
   }
   const output = await open(
     input.outputPath,

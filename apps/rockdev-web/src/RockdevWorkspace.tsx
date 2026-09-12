@@ -3,7 +3,7 @@ import type {
   RockdevDetectorCandidateMapItem,
   RockdevDetectorCandidateStatus,
   RockdevDetectorStatusResponse,
-  RockdevMapCatalog,
+  RockdevMapCatalogV3,
   RockdevPlaceLifecycle,
   RockdevBootstrapV3,
   RockdevPlaceActionCapability,
@@ -58,7 +58,6 @@ import {
 } from "./map-catalog-api.js";
 import {
   PlaceMap,
-  type MapSelectionBounds,
   type MapNavigationOverlay,
   type TerrainMeasurement,
   type TrailSegmentFacts,
@@ -76,7 +75,6 @@ import {
   type TrailRouteResult,
 } from "./trail-navigation.js";
 import type {
-  MountedPortableImagery,
   MountedPortableMapPackV2,
 } from "./offline-pmtiles.js";
 import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
@@ -115,7 +113,7 @@ const statePresentation: Record<RockdevPlaceLifecycle, { label: string; color: s
 ) as Record<RockdevPlaceLifecycle, { label: string; color: string }>;
 
 type WorkspaceView = "MAP" | "HIERARCHY";
-type CanvasMapTool = "BROWSE" | "PLACE_MARKER" | "PACK_SELECT" | "ELEVATION" | "PROFILE" | "NAVIGATING";
+type CanvasMapTool = "BROWSE" | "PLACE_MARKER" | "ELEVATION" | "PROFILE" | "NAVIGATING";
 
 interface CreateFields {
   kind: RockdevPlaceKind;
@@ -217,7 +215,7 @@ export function RockdevWorkspace({
   const [deletePlaceRecord, setDeletePlaceRecord] = useState<RockdevPlaceV2>();
   const [deleteMutationId, setDeleteMutationId] = useState<string>();
   const [placeCorrectionBusy, setPlaceCorrectionBusy] = useState(false);
-  const [mapCatalog, setMapCatalog] = useState<RockdevMapCatalog>();
+  const [mapCatalog, setMapCatalog] = useState<RockdevMapCatalogV3>();
   const [mapCatalogError, setMapCatalogError] = useState<string>();
   const [baseSourceId, setBaseSourceId] = useState<string>();
   const [overlaySourceIds, setOverlaySourceIds] = useState<string[]>([]);
@@ -233,8 +231,7 @@ export function RockdevWorkspace({
   const [navigationRoute, setNavigationRoute] = useState<TrailRouteResult>();
   const [navigationStatus, setNavigationStatus] = useState<string>();
   const [trailFacts, setTrailFacts] = useState<TrailSegmentFacts>();
-  const [portablePackBounds, setPortablePackBounds] = useState<MapSelectionBounds>();
-  const [mountedPortableImagery, setMountedPortableImagery] = useState<MountedPortableImagery>();
+  const [mountedPortableImagery, setMountedPortableImagery] = useState<MountedPortableMapPackV2["imagery"]>();
   const [mountedPortableGeology, setMountedPortableGeology] = useState<MountedPortableMapPackV2["geology"]>();
   const [routingReady, setRoutingReady] = useState(false);
   const routingClient = useRef<TrailRoutingClient | undefined>(undefined);
@@ -474,7 +471,7 @@ export function RockdevWorkspace({
       setOverlaySourceIds((current) => current.includes(trail.sourceId)
         ? current : [...current, trail.sourceId]);
     }
-    if (mapCatalog.schemaVersion === 1 || !mapCatalog.trailRoutingGraph) {
+    if (!mapCatalog.trailRoutingGraph) {
       setRoutingReady(false);
       routingClient.current?.close();
       routingClient.current = undefined;
@@ -626,21 +623,6 @@ export function RockdevWorkspace({
     setDraftMarker(coordinate);
     setCanvasTool("BROWSE");
   }, []);
-
-  const updatePortablePackBounds = useCallback((bounds: MapSelectionBounds) => {
-    const corners: [number, number][] = [
-      [bounds.west, bounds.south], [bounds.west, bounds.north],
-      [bounds.east, bounds.south], [bounds.east, bounds.north],
-    ];
-    if (mapCatalog && mapCatalog.schemaVersion !== 1 &&
-        !corners.every((corner) => mapAreaCoversPoint(mapCatalog.areas.acquisition, corner))) {
-      setError("Portable imagery pack rectangles must remain inside the reviewed Arrábida imagery coverage.");
-      return;
-    }
-    setError(undefined);
-    setPortablePackBounds(bounds);
-    setCanvasTool("BROWSE");
-  }, [mapCatalog]);
 
   const calculateNavigationRoute = useCallback(async (
     start: [number, number],
@@ -1154,9 +1136,7 @@ export function RockdevWorkspace({
                   coordinatePicking={createOpen}
                   online={offline.online}
                   markerPlacementEnabled={canvasTool === "PLACE_MARKER"}
-                  packSelectionEnabled={canvasTool === "PACK_SELECT"}
                   {...(draftMarker ? { draftMarker } : {})}
-                  {...(portablePackBounds ? { packBounds: portablePackBounds } : {})}
                   {...(navigationOverlay ? { navigation: navigationOverlay } : {})}
                   onSelect={selectMapPlace}
                   onDetectorCandidateSelect={(candidateId) => {
@@ -1174,7 +1154,6 @@ export function RockdevWorkspace({
                     });
                   }}
                   onDraftMarkerChange={updateDraftMarker}
-                  onPackBoundsChange={updatePortablePackBounds}
                   onTrailSegment={setTrailFacts}
                   onTerrainMeasurement={setTerrainMeasurement}
                   onViewportChange={updateViewport}
@@ -1437,19 +1416,9 @@ export function RockdevWorkspace({
                       {...(mapCatalog ? { mapCatalog } : {})}
                       activeSourceIds={activeMapSources.map((source) => source.sourceId)}
                       {...(viewport ? { viewport } : {})}
-                      {...(portablePackBounds ? { portablePackBounds } : {})}
-                      onSelectPortablePackBounds={() => {
-                        setTerrainTool("NONE");
-                        setCanvasTool("PACK_SELECT");
-                      }}
                       onPortablePackMounted={(pack) => {
-                        if ("schemaVersion" in pack) {
-                          setMountedPortableImagery(pack.imagery);
-                          setMountedPortableGeology(pack.geology);
-                        } else {
-                          setMountedPortableImagery(pack);
-                          setMountedPortableGeology(undefined);
-                        }
+                        setMountedPortableImagery(pack.imagery);
+                        setMountedPortableGeology(pack.geology);
                       }}
                     />
                   ),

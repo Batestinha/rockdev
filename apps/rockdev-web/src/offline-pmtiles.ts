@@ -115,22 +115,6 @@ class PersistentRangeSource implements Source {
   }
 }
 
-class PortableFileSource implements Source {
-  constructor(private readonly key: string, private readonly file: File) {}
-
-  getKey(): string { return this.key; }
-
-  async getBytes(offset: number, length: number): Promise<RangeResponse> {
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) ||
-        length < 1 || length > MAXIMUM_RANGE_BYTES || offset + length > this.file.size) {
-      throw new Error("Portable PMTiles requested an invalid byte range");
-    }
-    const data = await this.file.slice(offset, offset + length).arrayBuffer();
-    if (data.byteLength !== length) throw new Error("Portable PMTiles range was truncated");
-    return { data };
-  }
-}
-
 class PortableBundleSource implements Source {
   constructor(
     private readonly key: string,
@@ -158,15 +142,6 @@ class PortableBundleSource implements Source {
 const protocol = new Protocol({ metadata: true });
 let installed = false;
 const archives = new Map<string, PMTiles>();
-
-export interface MountedPortableImagery {
-  sourceId: string;
-  sha256: string;
-  byteSize: number;
-  bounds: { west: number; south: number; east: number; north: number };
-  minimumZoom: number;
-  maximumZoom: number;
-}
 
 export interface MountedPortableBundleSource {
   sourceId: string;
@@ -427,55 +402,6 @@ export async function verifyAndMountPortableMapPackV2(
     imagery: mounted(0),
     geology: mounted(1),
   };
-}
-
-export async function verifyAndMountPortableImagery(
-  file: File,
-  source: Extract<RockdevMapSource, { kind: "COMPOSITE_IMAGERY" }>,
-  onProgress?: (completed: number, total: number) => void,
-): Promise<MountedPortableImagery> {
-  if (source.role !== "IMAGERY_BASEMAP") {
-    throw new Error("Portable files can replace only the reviewed imagery basemap");
-  }
-  const match = /^rockdev-ortofotos2025-([a-f0-9]{64})\.pmtiles$/u.exec(file.name);
-  if (!match) throw new Error("Portable imagery filename does not contain its full SHA-256 digest");
-  const sha256 = await hashPortableBlob(file, MAXIMUM_PORTABLE_SOURCE_BYTES, onProgress);
-  if (sha256 !== match[1]) throw new Error("Portable imagery bytes do not match the filename digest");
-  const archive = new PMTiles(new PortableFileSource(source.archiveUrl, file));
-  const header = await archive.getHeader();
-  const supportedMinimumZoom = header.minZoom === 8 || header.minZoom === 14;
-  if (header.tileType !== TileType.Webp || !supportedMinimumZoom ||
-      header.maxZoom > source.maximumZoom ||
-      header.minZoom > header.maxZoom || header.minLon >= header.maxLon ||
-      header.minLat >= header.maxLat) {
-    throw new Error("Portable imagery PMTiles header is incompatible with Ortofotos 2025");
-  }
-  const corners: [number, number][] = [
-    [header.minLon, header.minLat], [header.minLon, header.maxLat],
-    [header.maxLon, header.minLat], [header.maxLon, header.maxLat],
-  ];
-  if (!corners.every((corner) => mapSourceCoversPoint(source, corner, "OFFLINE"))) {
-    throw new Error("Portable imagery bounds exceed the reviewed Arrábida source coverage");
-  }
-  protocol.add(archive);
-  archives.set(`${source.sourceVersion}\u0000${source.archiveUrl}`, archive);
-  return {
-    sourceId: source.sourceId,
-    sha256,
-    byteSize: file.size,
-    bounds: { west: header.minLon, south: header.minLat, east: header.maxLon, north: header.maxLat },
-    minimumZoom: header.minZoom,
-    maximumZoom: header.maxZoom,
-  };
-}
-
-export function portableImageryCoversViewport(
-  mounted: MountedPortableImagery,
-  viewport: { west: number; south: number; east: number; north: number; zoom: number },
-): boolean {
-  return viewport.zoom >= mounted.minimumZoom && viewport.zoom <= mounted.maximumZoom &&
-    viewport.west >= mounted.bounds.west && viewport.south >= mounted.bounds.south &&
-    viewport.east <= mounted.bounds.east && viewport.north <= mounted.bounds.north;
 }
 
 async function hashPortableBlob(
