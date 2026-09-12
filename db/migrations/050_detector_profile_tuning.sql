@@ -19,6 +19,32 @@ ALTER TABLE rockdev.detector_generation_activations
 CREATE UNIQUE INDEX detector_activation_service_mutation
   ON rockdev.detector_generation_activations(activated_by_service, mutation_id) WHERE activated_by_service IS NOT NULL;
 
+-- Separate candidates/runs can legitimately describe the same terrain patch.
+-- Candidate identity stays unique; its immutable content digest is not an ID.
+ALTER TABLE rockdev.detector_candidate_features_v4 DROP CONSTRAINT detector_candidate_features_v4_feature_sha256_key;
+CREATE INDEX detector_candidate_features_v4_content ON rockdev.detector_candidate_features_v4(feature_sha256);
+
+-- Final tuning admission/activation uses the exclusive counterpart. Statement
+-- triggers take this shared lock before row changes, including direct writers.
+CREATE FUNCTION rockdev.lock_detector_tuning_basis_write() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog AS $$
+BEGIN
+  PERFORM pg_advisory_xact_lock_shared(hashtextextended('rockdev:detector-tuning-basis',0));
+  RETURN NULL;
+END $$;
+REVOKE ALL ON FUNCTION rockdev.lock_detector_tuning_basis_write() FROM PUBLIC;
+DO $basis_locks$ DECLARE target text;
+BEGIN
+  FOREACH target IN ARRAY ARRAY['development_place_containers','boulders','media_blobs',
+    'detector_area_bindings','detector_source_registrations_v2','detector_source_artifacts_v2',
+    'detector_evidence_photos','detector_candidate_reviews_v4','detector_resolved_labels_v4',
+    'detector_job_status_events_v4','detector_runs_v4','detector_candidates_v4',
+    'detector_candidate_generation_evidence','detector_candidate_features_v4'] LOOP
+    EXECUTE format('CREATE TRIGGER detector_tuning_basis_write BEFORE INSERT OR UPDATE OR DELETE ON rockdev.%I '
+      ||'FOR EACH STATEMENT EXECUTE FUNCTION rockdev.lock_detector_tuning_basis_write()',target);
+  END LOOP;
+END $basis_locks$;
+
 CREATE TABLE rockdev.detector_tuning_policies (
   id uuid PRIMARY KEY,
   area_place_id uuid NOT NULL REFERENCES rockdev.development_place_containers(id) ON DELETE RESTRICT,
@@ -177,14 +203,18 @@ CREATE TABLE rockdev.detector_tuning_validation_receipts (
   paired_validation_id uuid PRIMARY KEY REFERENCES rockdev.detector_tuning_paired_validations(id) ON DELETE RESTRICT,
   incumbent_run_id uuid REFERENCES rockdev.detector_runs_v4(id) ON DELETE RESTRICT,
   challenger_run_id uuid REFERENCES rockdev.detector_runs_v4(id) ON DELETE RESTRICT,
+  comparison_id uuid UNIQUE REFERENCES rockdev.detector_generation_shadow_comparisons(id) ON DELETE RESTRICT,
   passed boolean NOT NULL,
   validation jsonb NOT NULL CHECK (jsonb_typeof(validation) = 'object' AND pg_column_size(validation) <= 16777216),
   validation_sha256 text NOT NULL UNIQUE CHECK (validation_sha256 ~ '^[a-f0-9]{64}$'),
   recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
-  CHECK (NOT passed OR (incumbent_run_id IS NOT NULL AND challenger_run_id IS NOT NULL)),
+  CHECK (NOT passed OR (incumbent_run_id IS NOT NULL AND challenger_run_id IS NOT NULL AND comparison_id IS NOT NULL)),
   CHECK (validation_sha256 = encode(public.digest(convert_to(rockdev.canonical_json(validation),'UTF8'),'sha256'),'hex')),
   CHECK (validation->'passed' = to_jsonb(passed))
 );
+ALTER TABLE rockdev.detector_generation_shadow_comparisons
+  ADD COLUMN active_run_id uuid REFERENCES rockdev.detector_runs_v4(id) ON DELETE RESTRICT,
+  ADD COLUMN tuning_paired_validation_id uuid UNIQUE REFERENCES rockdev.detector_tuning_paired_validations(id) ON DELETE RESTRICT;
 CREATE TABLE rockdev.detector_tuning_decisions (
   id uuid PRIMARY KEY,
   job_id uuid NOT NULL UNIQUE REFERENCES rockdev.detector_tuning_jobs(id) ON DELETE RESTRICT,
@@ -277,17 +307,58 @@ END $$;
 CREATE TRIGGER detector_tuning_coverage_valid BEFORE INSERT ON rockdev.detector_tuning_source_coverage
   FOR EACH ROW EXECUTE FUNCTION rockdev.validate_detector_tuning_coverage();
 
-CREATE FUNCTION rockdev.validate_detector_tuning_snapshot() RETURNS trigger
+CREATE FUNCTION rockdev.detector_tuning_evidence_documents(uuid,timestamptz,bigint,uuid,jsonb) RETURNS TABLE(document jsonb)
+LANGUAGE sql STABLE SET search_path = pg_catalog,rockdev AS $$
+      WITH RECURSIVE descendants AS (
+        SELECT id FROM rockdev.development_place_containers WHERE id=$1
+        UNION ALL SELECT child.id FROM rockdev.development_place_containers child JOIN descendants parent ON child.parent_id=parent.id
+      ), evidence AS (
+        SELECT 'boulder:'||b.id::text AS id,b.location AS point,jsonb_build_object(
+          'kind','BOULDER','epoch',b.place_epoch,'creationOrigin',b.creation_origin,'parentId',b.parent_place_id,
+          'archived',b.archived_at IS NOT NULL,'tombstoned',b.tombstoned_at IS NOT NULL,
+          'recordedAt',b.created_at,'observedAt',b.updated_at,'geometryCurrent',b.updated_at<=$2,
+          'sourceCurrent',true,'identity',jsonb_build_object('id',b.id,'geometryRevision',b.geometry_revision,
+            'aggregateRevision',b.aggregate_revision,'parentId',b.parent_place_id,'origin',b.creation_origin)) AS detail
+        FROM rockdev.boulders b WHERE b.parent_place_id IN(SELECT id FROM descendants) AND b.created_at<=$2
+        UNION ALL
+        SELECT 'resolved:'||r.id::text,r.observation_location,jsonb_build_object(
+          'kind','NEGATIVE_REVIEW','candidateEpoch',4,'human',review.actor_user_id IS NOT NULL,
+          'decisive',review.label='NEGATIVE' AND r.label='NEGATIVE' AND review.candidate_id=r.candidate_id,
+          'recordedAt',r.resolved_at,'observedAt',r.observed_at,
+          'geometryCurrent',binding.area_geometry_revision=$3 AND candidate.profile_id=job.profile_id AND candidate.profile_digest=job.profile_digest,
+          'sourceCurrent',job.source_registration_id=$4 AND job.source_artifact_digests=$5::jsonb,
+          'identity',jsonb_build_object('id',r.id,'reviewId',review.id,'candidateId',candidate.id,'runId',run.id,'runReceiptSha256',run.receipt_sha256))
+        FROM rockdev.detector_resolved_labels_v4 r JOIN rockdev.detector_candidate_reviews_v4 review ON review.id=r.review_id
+        JOIN rockdev.detector_candidates_v4 candidate ON candidate.id=r.candidate_id
+        JOIN rockdev.detector_runs_v4 run ON run.id=candidate.run_id
+        JOIN rockdev.detector_jobs_v4 job ON job.id=run.job_id JOIN rockdev.detector_area_bindings binding ON binding.id=job.area_binding_id
+        WHERE binding.area_place_id=$1 AND r.label='NEGATIVE' AND r.resolved_at<=$2
+      ) SELECT evidence.detail || jsonb_build_object('id',evidence.id,
+        'point',CASE WHEN evidence.point IS NULL THEN NULL ELSE jsonb_build_array(public.ST_X(public.ST_Transform(evidence.point,3763)),public.ST_Y(public.ST_Transform(evidence.point,3763))) END,
+        'coveredBySource',coalesce(public.ST_Covers(coverage.coverage,public.ST_Transform(evidence.point,3763)) AND public.ST_Covers(area.footprint,evidence.point),false),
+        'coveringSectorIds',coalesce((SELECT jsonb_agg(sector.id ORDER BY sector.id)
+          FROM rockdev.development_place_containers sector WHERE sector.id IN(SELECT id FROM descendants)
+            AND sector.kind='SECTOR' AND public.ST_Covers(sector.footprint,evidence.point)),'[]'::jsonb)) AS document
+      FROM evidence CROSS JOIN rockdev.detector_tuning_source_coverage coverage
+      JOIN rockdev.development_place_containers area ON area.id=$1
+      WHERE coverage.source_registration_id=$4 ORDER BY evidence.id LIMIT 10001;
+$$;
+REVOKE ALL ON FUNCTION rockdev.detector_tuning_evidence_documents(uuid,timestamptz,bigint,uuid,jsonb) FROM PUBLIC;
+
+CREATE FUNCTION rockdev.assert_detector_tuning_snapshot_current(frozen rockdev.detector_tuning_snapshots) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog,rockdev AS $$
-DECLARE expected_hierarchy jsonb; expected_artifacts jsonb;
+DECLARE expected_hierarchy jsonb; expected_artifacts jsonb; current_evidence jsonb; frozen_evidence jsonb;
 BEGIN
-  PERFORM pg_advisory_xact_lock(hashtextextended('rockdev:detector-generation-activation:'||NEW.area_place_id::text,0));
-  PERFORM pg_advisory_xact_lock(hashtextextended('rockdev:detector-tuning-snapshot:'||NEW.id::text,0));
+  PERFORM pg_advisory_xact_lock(hashtextextended('rockdev:detector-generation-activation:'||frozen.area_place_id::text,0));
+  PERFORM pg_advisory_xact_lock(hashtextextended('rockdev:detector-tuning-snapshot:'||frozen.id::text,0));
+  IF NOT pg_try_advisory_xact_lock(hashtextextended('rockdev:detector-tuning-basis',0)) THEN
+    RAISE EXCEPTION 'tuning basis is changing' USING ERRCODE='55P03';
+  END IF;
   WITH RECURSIVE descendants AS (
-    SELECT id,parent_id FROM rockdev.development_place_containers WHERE id=NEW.area_place_id
+    SELECT id,parent_id FROM rockdev.development_place_containers WHERE id=frozen.area_place_id
     UNION ALL SELECT p.id,p.parent_id FROM rockdev.development_place_containers p JOIN descendants d ON p.parent_id=d.id
   ), ancestors AS (
-    SELECT id,parent_id FROM rockdev.development_place_containers WHERE id=NEW.area_place_id
+    SELECT id,parent_id FROM rockdev.development_place_containers WHERE id=frozen.area_place_id
     UNION ALL SELECT p.id,p.parent_id FROM rockdev.development_place_containers p JOIN ancestors a ON p.id=a.parent_id
   ) SELECT jsonb_agg(jsonb_build_object('id',p.id,'parentId',p.parent_id,'kind',p.kind,'depth',p.depth,
       'aggregateRevision',p.aggregate_revision,'geometryRevision',p.geometry_revision,'lifecycle',p.lifecycle,
@@ -295,51 +366,63 @@ BEGIN
     INTO expected_hierarchy FROM rockdev.development_place_containers p WHERE p.id IN(SELECT id FROM descendants UNION SELECT id FROM ancestors);
   SELECT jsonb_agg(jsonb_build_object('kind',a.kind::text,'fileName',a.file_name,'objectKey',a.object_key,
     'sha256',a.sha256,'byteSize',a.byte_size) ORDER BY a.kind::text COLLATE "C") INTO expected_artifacts
-    FROM rockdev.detector_source_artifacts_v2 a WHERE a.source_registration_id=NEW.source_registration_id;
+    FROM rockdev.detector_source_artifacts_v2 a WHERE a.source_registration_id=frozen.source_registration_id;
+  SELECT jsonb_object_agg(document->>'id',rockdev.canonical_json_sha256(document)) INTO current_evidence
+    FROM rockdev.detector_tuning_evidence_documents(frozen.area_place_id,frozen.cutoff_at,
+      (frozen.basis->>'areaGeometryRevision')::bigint,frozen.source_registration_id,frozen.basis->'sourceArtifactDigests');
+  SELECT jsonb_object_agg(item->>'id',item->>'evidenceSha256') INTO frozen_evidence
+    FROM jsonb_array_elements((frozen.snapshot->'evidence'->'items')||(frozen.snapshot->'evidence'->'exclusions')) item;
   IF NOT EXISTS(SELECT 1 FROM rockdev.active_client_retirements WHERE client_epoch=2)
-    OR NOT EXISTS(SELECT 1 FROM rockdev.current_detector_tuning_policy WHERE id=NEW.policy_id AND enabled AND area_place_id=NEW.area_place_id)
-    OR NEW.snapshot->'schemaVersion' IS DISTINCT FROM '1'::jsonb
-    OR NEW.snapshot->>'contract' IS DISTINCT FROM 'topomare.rockdev.detector-tuning-snapshot.v1'
-    OR NEW.snapshot->'basis' IS DISTINCT FROM NEW.basis OR NEW.snapshot->>'basisSha256' IS DISTINCT FROM NEW.basis_sha256
-    OR (NEW.snapshot->>'cutoffAt')::timestamptz IS DISTINCT FROM NEW.cutoff_at
-    OR NEW.snapshot->>'imageDigest' IS DISTINCT FROM NEW.image_digest
-    OR NEW.snapshot->>'optimizerVersion' IS DISTINCT FROM NEW.optimizer_version
-    OR NEW.basis->>'areaId' IS DISTINCT FROM NEW.area_place_id::text
-    OR NEW.basis->>'policyId' IS DISTINCT FROM NEW.policy_id::text
-    OR NEW.basis->>'areaBindingId' IS DISTINCT FROM NEW.area_binding_id::text
-    OR NEW.basis->>'sourceRegistrationId' IS DISTINCT FROM NEW.source_registration_id::text
-    OR NEW.basis->>'incumbentProfileId' IS DISTINCT FROM NEW.incumbent_profile_id::text
-    OR NEW.basis->>'activationId' IS DISTINCT FROM NEW.activation_id::text
-    OR NEW.basis->'hierarchy' IS DISTINCT FROM expected_hierarchy
-    OR NEW.snapshot->'evidence'->'hierarchy' IS DISTINCT FROM expected_hierarchy
-    OR NEW.snapshot->'evidence'->>'evidenceSha256' IS DISTINCT FROM NEW.evidence_sha256
-    OR NEW.evidence_sha256 IS DISTINCT FROM encode(public.digest(convert_to(rockdev.canonical_json(
-      (NEW.snapshot->'evidence')-'readiness'-'evidenceSha256'),'UTF8'),'sha256'),'hex')
-    OR NEW.snapshot->'sourceWork'->'artifacts' IS DISTINCT FROM expected_artifacts
-    OR NEW.snapshot->'sourceWork'->>'sourceRegistrationId' IS DISTINCT FROM NEW.source_registration_id::text
-    OR NEW.snapshot->'sourceWork'->>'imageDigest' IS DISTINCT FROM NEW.image_digest
-    OR NEW.snapshot->'sourceWork'->>'sourceWorkSha256' IS DISTINCT FROM encode(public.digest(convert_to(
-      rockdev.canonical_json((NEW.snapshot->'sourceWork')-'sourceWorkSha256'),'UTF8'),'sha256'),'hex')
+    OR NOT EXISTS(SELECT 1 FROM rockdev.current_detector_tuning_policy WHERE id=frozen.policy_id AND enabled AND area_place_id=frozen.area_place_id)
+    OR frozen.snapshot->'schemaVersion' IS DISTINCT FROM '1'::jsonb
+    OR frozen.snapshot->>'contract' IS DISTINCT FROM 'topomare.rockdev.detector-tuning-snapshot.v1'
+    OR frozen.snapshot->'basis' IS DISTINCT FROM frozen.basis OR frozen.snapshot->>'basisSha256' IS DISTINCT FROM frozen.basis_sha256
+    OR (frozen.snapshot->>'cutoffAt')::timestamptz IS DISTINCT FROM frozen.cutoff_at
+    OR frozen.snapshot->>'imageDigest' IS DISTINCT FROM frozen.image_digest
+    OR frozen.snapshot->>'optimizerVersion' IS DISTINCT FROM frozen.optimizer_version
+    OR frozen.basis->>'areaId' IS DISTINCT FROM frozen.area_place_id::text
+    OR frozen.basis->>'policyId' IS DISTINCT FROM frozen.policy_id::text
+    OR frozen.basis->>'areaBindingId' IS DISTINCT FROM frozen.area_binding_id::text
+    OR frozen.basis->>'sourceRegistrationId' IS DISTINCT FROM frozen.source_registration_id::text
+    OR frozen.basis->>'incumbentProfileId' IS DISTINCT FROM frozen.incumbent_profile_id::text
+    OR frozen.basis->>'activationId' IS DISTINCT FROM frozen.activation_id::text
+    OR frozen.basis->'hierarchy' IS DISTINCT FROM expected_hierarchy
+    OR frozen.snapshot->'evidence'->'hierarchy' IS DISTINCT FROM expected_hierarchy
+    OR frozen_evidence IS DISTINCT FROM current_evidence
+    OR frozen.snapshot->'evidence'->>'evidenceSha256' IS DISTINCT FROM frozen.evidence_sha256
+    OR frozen.evidence_sha256 IS DISTINCT FROM encode(public.digest(convert_to(rockdev.canonical_json(
+      (frozen.snapshot->'evidence')-'readiness'-'evidenceSha256'),'UTF8'),'sha256'),'hex')
+    OR frozen.snapshot->'sourceWork'->'artifacts' IS DISTINCT FROM expected_artifacts
+    OR frozen.snapshot->'sourceWork'->>'sourceRegistrationId' IS DISTINCT FROM frozen.source_registration_id::text
+    OR frozen.snapshot->'sourceWork'->>'imageDigest' IS DISTINCT FROM frozen.image_digest
+    OR frozen.snapshot->'sourceWork'->>'sourceWorkSha256' IS DISTINCT FROM encode(public.digest(convert_to(
+      rockdev.canonical_json((frozen.snapshot->'sourceWork')-'sourceWorkSha256'),'UTF8'),'sha256'),'hex')
     OR NOT EXISTS(SELECT 1 FROM rockdev.detector_generation_activations a
-      JOIN rockdev.detector_generation_profiles p ON p.id=a.profile_id AND p.id=NEW.incumbent_profile_id
-      JOIN rockdev.detector_area_bindings b ON b.id=p.area_binding_id AND b.id=NEW.area_binding_id AND b.id=a.area_binding_id
+      JOIN rockdev.detector_generation_profiles p ON p.id=a.profile_id AND p.id=frozen.incumbent_profile_id
+      JOIN rockdev.detector_area_bindings b ON b.id=p.area_binding_id AND b.id=frozen.area_binding_id AND b.id=a.area_binding_id
       JOIN rockdev.development_place_containers area ON area.id=b.area_place_id AND area.geometry_revision=b.area_geometry_revision
       JOIN rockdev.detector_tuning_source_coverage coverage ON coverage.source_registration_id=p.source_registration_id
       JOIN rockdev.detector_source_registrations_v2 source ON source.id=coverage.source_registration_id AND source.area_binding_id=b.id AND source.approved_at IS NOT NULL
-      WHERE a.id=NEW.activation_id AND b.area_place_id=NEW.area_place_id AND coverage.source_registration_id=NEW.source_registration_id
+      WHERE a.id=frozen.activation_id AND b.area_place_id=frozen.area_place_id AND coverage.source_registration_id=frozen.source_registration_id
         AND NOT rockdev.v2_place_has_blocked_ancestor(area.id)
         AND a.activation_revision=(SELECT max(current.activation_revision) FROM rockdev.detector_generation_activations current
-          JOIN rockdev.detector_area_bindings cb ON cb.id=current.area_binding_id WHERE cb.area_place_id=NEW.area_place_id)
+          JOIN rockdev.detector_area_bindings cb ON cb.id=current.area_binding_id WHERE cb.area_place_id=frozen.area_place_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.detector_source_registrations_v2 newer JOIN rockdev.detector_area_bindings nb ON nb.id=newer.area_binding_id
-          WHERE nb.area_place_id=NEW.area_place_id AND newer.approved_at IS NOT NULL AND (nb.bound_at,nb.id)>(b.bound_at,b.id))
-        AND p.configuration=NEW.snapshot->'incumbent' AND p.configuration_sha256=NEW.basis->>'configurationSha256'
-        AND a.profile_digest=p.configuration_sha256 AND to_jsonb(a.activation_revision)=NEW.basis->'activationRevision'
-        AND to_jsonb(b.area_geometry_revision)=NEW.basis->'areaGeometryRevision'
-        AND b.source_release_id::text=NEW.basis->>'sourceReleaseId' AND b.source_release_id::text=NEW.snapshot->'sourceWork'->>'sourceReleaseId'
-        AND coverage.source_artifact_digests=NEW.basis->'sourceArtifactDigests' AND coverage.receipt_sha256=NEW.basis->>'coverageReceiptSha256'
-        AND coverage.reader_image_digest=NEW.basis->>'readerImageDigest') THEN
+          WHERE nb.area_place_id=frozen.area_place_id AND newer.approved_at IS NOT NULL AND (nb.bound_at,nb.id)>(b.bound_at,b.id))
+        AND p.configuration=frozen.snapshot->'incumbent' AND p.configuration_sha256=frozen.basis->>'configurationSha256'
+        AND a.profile_digest=p.configuration_sha256 AND to_jsonb(a.activation_revision)=frozen.basis->'activationRevision'
+        AND to_jsonb(b.area_geometry_revision)=frozen.basis->'areaGeometryRevision'
+        AND b.source_release_id::text=frozen.basis->>'sourceReleaseId' AND b.source_release_id::text=frozen.snapshot->'sourceWork'->>'sourceReleaseId'
+        AND coverage.source_artifact_digests=frozen.basis->'sourceArtifactDigests' AND coverage.receipt_sha256=frozen.basis->>'coverageReceiptSha256'
+        AND coverage.reader_image_digest=frozen.basis->>'readerImageDigest') THEN
     RAISE EXCEPTION 'tuning snapshot must freeze the current policy, hierarchy, activation and exact source';
   END IF;
+  RETURN;
+END $$;
+CREATE FUNCTION rockdev.validate_detector_tuning_snapshot() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog,rockdev AS $$
+BEGIN
+  PERFORM rockdev.assert_detector_tuning_snapshot_current(NEW);
   RETURN NEW;
 END $$;
 CREATE TRIGGER detector_tuning_snapshot_valid BEFORE INSERT ON rockdev.detector_tuning_snapshots
@@ -568,9 +651,240 @@ CREATE TRIGGER detector_tuning_association_valid BEFORE INSERT ON rockdev.detect
 CREATE TRIGGER detector_tuning_pair_valid BEFORE INSERT ON rockdev.detector_tuning_paired_validations
   FOR EACH ROW EXECUTE FUNCTION rockdev.validate_detector_tuning_shadow_binding();
 
+CREATE FUNCTION rockdev.detector_tuning_run_integrity(target_run_id uuid) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog,rockdev AS $$
+  SELECT coalesce(r.receipt->'schemaVersion'='4'::jsonb AND r.receipt->>'contract'='topomare.rockdev.detector-run.v4'
+    AND r.receipt-ARRAY['schemaVersion','contract','runId','jobId','mode','binding','candidates','generatedAt','candidatesSha256','receiptSha256']='{}'::jsonb
+    AND r.receipt_sha256=rockdev.canonical_json_sha256(r.receipt-'receiptSha256')
+    AND r.receipt->>'receiptSha256'=r.receipt_sha256
+    AND r.candidates_sha256=rockdev.canonical_json_sha256(r.receipt->'candidates')
+    AND r.receipt->>'candidatesSha256'=r.candidates_sha256
+    AND r.receipt->>'runId'=r.id::text AND r.receipt->>'jobId'=j.id::text
+    AND r.receipt->'binding'=j.job->'binding' AND r.receipt->>'mode'='SHADOW' AND j.mode='SHADOW'
+    AND r.profile_id=j.profile_id AND r.profile_digest=j.profile_digest
+    AND j.job_sha256=rockdev.canonical_json_sha256(j.job)
+    AND (r.receipt->>'generatedAt')::timestamptz=r.generated_at
+    AND r.candidate_count=jsonb_array_length(r.receipt->'candidates')
+    AND r.candidate_count=(SELECT count(*) FROM rockdev.detector_candidates_v4 WHERE run_id=r.id)
+    AND NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements(r.receipt->'candidates') WITH ORDINALITY expected(candidate,ordinal)
+      LEFT JOIN rockdev.detector_candidates_v4 c ON c.id=(candidate->>'candidateId')::uuid AND c.run_id=r.id
+      LEFT JOIN rockdev.detector_candidate_generation_evidence e ON e.candidate_id=c.id
+      LEFT JOIN rockdev.detector_candidate_features_v4 f ON f.candidate_id=c.id
+      WHERE c.id IS NULL OR e.candidate_id IS NULL OR f.candidate_id IS NULL
+        OR c.profile_id<>r.profile_id OR c.profile_digest<>r.profile_digest
+        OR c.candidate_evidence_sha256<>rockdev.canonical_json_sha256(candidate)
+        OR e.nms_rank<>ordinal OR e.nms_evidence_sha256<>rockdev.canonical_json_sha256(jsonb_build_object(
+          'rank',ordinal,'candidateId',c.id,'minimumSeparationMetres',profile.configuration->'minimumCandidateSeparationMetres'))
+        OR e.source_component_cells_sha256 IS DISTINCT FROM candidate#>>'{sourceCliff,cellsSha256}'
+        OR e.d8_trace_cells_sha256 IS DISTINCT FROM candidate#>>'{descent,traceSha256}'
+        OR e.landing_patch_cells_sha256 IS DISTINCT FROM candidate#>>'{landing,patchCellsSha256}'
+        OR c.descent_trace_sha256 IS DISTINCT FROM candidate#>>'{descent,traceSha256}'
+        OR f.feature_sha256<>rockdev.canonical_json_sha256(candidate->'terrainChannels')
+        OR jsonb_build_object('slope',f.slope,'roughness',f.roughness,'localRelief',f.local_relief,'curvature',f.curvature)
+          IS DISTINCT FROM candidate->'terrainChannels'
+        OR jsonb_build_object('candidateId',c.id,'location',public.ST_AsGeoJSON(c.location,15,0)::jsonb,
+          'footprint',public.ST_AsGeoJSON(c.footprint,15,0)::jsonb,'candidateKind',c.candidate_kind,
+          'profileId',c.profile_id,'profileDigest',c.profile_digest,'componentScores',c.component_scores,
+          'weightedScore',c.weighted_score,'sourceCliff',c.source_cliff_evidence,'descent',c.descent_trace_summary,
+          'landing',c.landing_evidence,'terrainChannels',candidate->'terrainChannels',
+          'nearestWay',CASE WHEN c.nearest_way_id IS NULL THEN 'null'::jsonb ELSE jsonb_build_object(
+            'wayId',c.nearest_way_id::text,'highwayClass',c.nearest_way_class,'access',c.nearest_way_access,'distanceMetres',c.nearest_way_distance_metres) END,
+          'reasonCodes',c.reason_codes,'nms',jsonb_build_object('rank',e.nms_rank,'evidenceSha256',e.nms_evidence_sha256)) IS DISTINCT FROM candidate
+    ),false)
+  FROM rockdev.detector_runs_v4 r JOIN rockdev.detector_jobs_v4 j ON j.id=r.job_id
+  JOIN rockdev.detector_generation_profiles profile ON profile.id=j.profile_id WHERE r.id=target_run_id;
+$$;
+REVOKE ALL ON FUNCTION rockdev.detector_tuning_run_integrity(uuid) FROM PUBLIC;
+
+CREATE FUNCTION rockdev.validate_detector_tuning_comparison() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog,rockdev AS $$
+BEGIN
+  IF NEW.tuning_paired_validation_id IS NULL THEN RETURN NEW; END IF;
+  IF NOT EXISTS(SELECT 1 FROM rockdev.detector_tuning_paired_validations p
+    JOIN rockdev.detector_tuning_profile_associations a ON a.job_id=p.job_id
+    JOIN rockdev.detector_tuning_jobs j ON j.id=p.job_id JOIN rockdev.detector_tuning_snapshots s ON s.id=j.snapshot_id
+    JOIN rockdev.detector_runs_v4 incumbent ON incumbent.job_id=p.incumbent_job_id
+    JOIN rockdev.detector_runs_v4 challenger ON challenger.job_id=p.challenger_job_id
+    JOIN rockdev.current_detector_tuning_job_state state ON state.job_id=p.job_id AND state.state='VALIDATING'
+    WHERE p.id=NEW.tuning_paired_validation_id AND incumbent.id=NEW.active_run_id AND challenger.id=NEW.shadow_run_id
+      AND NEW.profile_id=a.profile_id AND NEW.active_profile_id=s.incumbent_profile_id
+      AND NEW.candidate_count=challenger.candidate_count AND NEW.active_candidate_count=incumbent.candidate_count) THEN
+    RAISE EXCEPTION 'tuning comparison requires the exact paired shadow runs';
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER detector_tuning_comparison_valid BEFORE INSERT ON rockdev.detector_generation_shadow_comparisons
+  FOR EACH ROW EXECUTE FUNCTION rockdev.validate_detector_tuning_comparison();
+
+CREATE FUNCTION rockdev.validate_detector_tuning_validation() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog,rockdev AS $$
+DECLARE frozen rockdev.detector_tuning_snapshots; pair rockdev.detector_tuning_paired_validations;
+  observation record; expected jsonb; counts jsonb; a jsonb; b jsonb; positives bigint; negatives bigint;
+  incumbent_count integer; challenger_count integer; candidate_digest text;
+BEGIN
+  SELECT * INTO pair FROM rockdev.detector_tuning_paired_validations WHERE id=NEW.paired_validation_id;
+  SELECT s.* INTO frozen FROM rockdev.detector_tuning_jobs j JOIN rockdev.detector_tuning_snapshots s ON s.id=j.snapshot_id WHERE j.id=pair.job_id;
+  PERFORM pg_advisory_xact_lock(hashtextextended('rockdev:detector-generation-activation:'||frozen.area_place_id::text,0));
+  IF NOT pg_try_advisory_xact_lock(hashtextextended('rockdev:detector-tuning-basis',0)) THEN
+    RAISE EXCEPTION 'tuning basis is changing' USING ERRCODE='55P03';
+  END IF;
+  IF NOT EXISTS(SELECT 1 FROM rockdev.current_detector_tuning_job_state WHERE job_id=pair.job_id AND state='VALIDATING')
+    OR NEW.validation->'schemaVersion' IS DISTINCT FROM '1'::jsonb
+    OR NEW.validation->>'contract' IS DISTINCT FROM 'topomare.rockdev.detector-tuning-validation.v1'
+    OR NEW.validation->>'snapshotSha256' IS DISTINCT FROM frozen.snapshot_sha256
+    OR NEW.validation->>'basisSha256' IS DISTINCT FROM frozen.basis_sha256
+    OR NEW.validation->'comparisonId' IS DISTINCT FROM coalesce(to_jsonb(NEW.comparison_id),'null'::jsonb)
+    OR jsonb_typeof(NEW.validation->'fresh') IS DISTINCT FROM 'boolean'
+    OR NEW.validation->'passed' IS DISTINCT FROM to_jsonb(NEW.passed)
+    OR NOT coalesce(jsonb_typeof(NEW.validation->'metrics') IN ('object','null'),false)
+    OR (NEW.comparison_id IS NOT NULL) IS DISTINCT FROM (jsonb_typeof(NEW.validation->'metrics')='object')
+    OR jsonb_typeof(NEW.validation->'reasons') IS DISTINCT FROM 'array'
+    OR NEW.validation-ARRAY['schemaVersion','contract','snapshotSha256','basisSha256','fresh','incumbent','challenger','comparisonId','passed','reasons','metrics']<>'{}'::jsonb
+    OR (NOT NEW.passed AND NEW.validation->'reasons'='[]'::jsonb) THEN
+    RAISE EXCEPTION 'tuning validation must bind its current cycle and frozen evidence';
+  END IF;
+  IF NEW.validation->'fresh'='true'::jsonb THEN PERFORM rockdev.assert_detector_tuning_snapshot_current(frozen); END IF;
+  FOR observation IN SELECT j.id,j.job_sha256,run.id AS run_id,run.receipt_sha256,run.candidates_sha256,run.candidate_count,state.state,
+      CASE WHEN j.id=pair.incumbent_job_id THEN 'incumbent' ELSE 'challenger' END AS side
+    FROM rockdev.detector_jobs_v4 j LEFT JOIN rockdev.detector_runs_v4 run ON run.job_id=j.id
+    JOIN LATERAL (SELECT state FROM rockdev.detector_job_status_events_v4 WHERE job_id=j.id ORDER BY occurred_at DESC,id DESC LIMIT 1) state ON true
+    WHERE j.id IN(pair.incumbent_job_id,pair.challenger_job_id) LOOP
+    expected:=jsonb_build_object('jobId',observation.id,'jobSha256',observation.job_sha256,'state',observation.state,
+      'runId',observation.run_id,'receiptSha256',observation.receipt_sha256,'candidatesSha256',observation.candidates_sha256,'candidateCount',observation.candidate_count);
+    IF NEW.validation->observation.side IS DISTINCT FROM expected
+      OR observation.run_id IS DISTINCT FROM (CASE WHEN observation.side='incumbent' THEN NEW.incumbent_run_id ELSE NEW.challenger_run_id END) THEN
+      RAISE EXCEPTION 'tuning validation must retain the exact paired native result';
+    END IF;
+    IF observation.side='incumbent' THEN incumbent_count:=observation.candidate_count; ELSE challenger_count:=observation.candidate_count; END IF;
+    IF NEW.passed AND (observation.state<>'COMPLETED' OR NOT coalesce(rockdev.detector_tuning_run_integrity(observation.run_id),false)) THEN
+      RAISE EXCEPTION 'tuning activation requires both complete native receipts and every candidate digest';
+    END IF;
+    IF NEW.passed THEN
+      SELECT rockdev.canonical_json_sha256(coalesce(jsonb_agg(jsonb_build_object('id',id,'point',
+        jsonb_build_array(public.ST_X(public.ST_Transform(location,3763)),public.ST_Y(public.ST_Transform(location,3763)))) ORDER BY id),'[]'::jsonb))
+        INTO candidate_digest FROM rockdev.detector_candidates_v4 WHERE run_id=observation.run_id;
+      IF NEW.validation->'metrics'->>(observation.side||'CandidatesSha256') IS DISTINCT FROM candidate_digest THEN
+        RAISE EXCEPTION 'tuning holdout metrics must bind the full-Area predictions';
+      END IF;
+    END IF;
+  END LOOP;
+  IF NEW.comparison_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM rockdev.detector_generation_shadow_comparisons
+    WHERE id=NEW.comparison_id AND tuning_paired_validation_id=pair.id AND active_run_id=NEW.incumbent_run_id AND shadow_run_id=NEW.challenger_run_id) THEN
+    RAISE EXCEPTION 'tuning validation comparison must bind the exact pair';
+  END IF;
+  IF NEW.passed THEN
+    SELECT count(*) FILTER(WHERE label='POSITIVE'),count(*) FILTER(WHERE label='NEGATIVE') INTO positives,negatives
+      FROM rockdev.detector_tuning_snapshot_items WHERE snapshot_id=frozen.id AND partition='HOLDOUT';
+    a:=NEW.validation#>'{metrics,incumbent,overall}'; b:=NEW.validation#>'{metrics,challenger,overall}';
+    FOREACH counts IN ARRAY ARRAY[a,b] LOOP
+      IF NOT coalesce((counts->>'tp')::integer>=0 AND (counts->>'fp')::integer>=0 AND (counts->>'fn')::integer>=0 AND (counts->>'tn')::integer>=0
+        AND (counts->>'tp')::integer+(counts->>'fn')::integer=positives AND (counts->>'tn')::integer+(counts->>'fp')::integer=negatives
+        AND (counts->>'precision')::double precision=CASE WHEN (counts->>'tp')::integer+(counts->>'fp')::integer=0 THEN 1::double precision
+          ELSE (counts->>'tp')::double precision/((counts->>'tp')::integer+(counts->>'fp')::integer) END
+        AND (counts->>'balancedAccuracy')::double precision=0.5*((counts->>'tp')::double precision/positives+(counts->>'tn')::double precision/negatives),false) THEN
+        RAISE EXCEPTION 'tuning holdout counts and metrics must describe the frozen truth';
+      END IF;
+    END LOOP;
+    IF NOT coalesce(NEW.validation->'fresh'='true'::jsonb AND NEW.validation->'reasons'='[]'::jsonb
+      AND (b->>'tp')::integer>=(a->>'tp')::integer AND (b->>'fp')::integer<=(a->>'fp')::integer AND (b->>'fn')::integer<=(a->>'fn')::integer
+      AND ((b->>'tp')::integer>(a->>'tp')::integer OR (b->>'fp')::integer<(a->>'fp')::integer OR (b->>'fn')::integer<(a->>'fn')::integer)
+      AND (b->>'precision')::double precision>=(a->>'precision')::double precision
+      AND (NEW.validation#>>'{metrics,incumbentCandidateCount}')::integer=incumbent_count
+      AND (NEW.validation#>>'{metrics,challengerCandidateCount}')::integer=challenger_count
+      AND (NEW.validation#>>'{metrics,candidateLimit}')::integer=ceil(incumbent_count*11.0/10)
+      AND challenger_count<=ceil(incumbent_count*11.0/10)
+      AND NEW.validation#>'{metrics,confidence,samples}'='10000'::jsonb
+      AND (NEW.validation#>>'{metrics,confidence,lowerBound95}')::double precision>0
+      AND (NEW.validation#>>'{metrics,confidence,lowerBound95}')::double precision<=1
+      AND NEW.validation#>>'{metrics,confidence,seed}'=rockdev.canonical_json_sha256(jsonb_build_object(
+        'purpose','PAIRED_SPATIAL_HOLDOUT_V1','snapshotSha256',frozen.snapshot_sha256)),false) THEN
+      RAISE EXCEPTION 'automatic tuning requires every paired count, precision, confidence and candidate-count gate';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER detector_tuning_validation_valid BEFORE INSERT ON rockdev.detector_tuning_validation_receipts
+  FOR EACH ROW EXECUTE FUNCTION rockdev.validate_detector_tuning_validation();
+
+CREATE FUNCTION rockdev.validate_detector_tuning_decision() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog,rockdev AS $$
+DECLARE frozen rockdev.detector_tuning_snapshots; state text; receipt_outcome text;
+  validation rockdev.detector_tuning_validation_receipts; expected_outcome text;
+BEGIN
+  SELECT s.* INTO frozen FROM rockdev.detector_tuning_jobs j JOIN rockdev.detector_tuning_snapshots s ON s.id=j.snapshot_id WHERE j.id=NEW.job_id;
+  PERFORM pg_advisory_xact_lock(hashtextextended('rockdev:detector-generation-activation:'||frozen.area_place_id::text,0));
+  SELECT current.state INTO state FROM rockdev.current_detector_tuning_job_state current WHERE job_id=NEW.job_id;
+  IF NEW.detail->>'snapshotSha256' IS DISTINCT FROM frozen.snapshot_sha256 OR state NOT IN ('RUNNING','VALIDATING') THEN
+    RAISE EXCEPTION 'tuning decision requires its unfinished frozen cycle';
+  END IF;
+  IF NEW.paired_validation_id IS NULL THEN
+    SELECT outcome INTO receipt_outcome FROM rockdev.detector_tuning_search_receipts WHERE job_id=NEW.job_id;
+    IF state<>'RUNNING' OR (NEW.outcome<>'STALE' AND NOT coalesce(NEW.outcome IN ('NO_CHANGE','FAILED') AND NEW.outcome=receipt_outcome,false)) THEN
+      RAISE EXCEPTION 'tuning search decision requires its accepted outcome or stale basis';
+    END IF;
+  ELSE
+    SELECT v.* INTO validation FROM rockdev.detector_tuning_validation_receipts v
+      JOIN rockdev.detector_tuning_paired_validations p ON p.id=v.paired_validation_id
+      WHERE p.id=NEW.paired_validation_id AND p.job_id=NEW.job_id;
+    expected_outcome:=CASE WHEN validation.validation->'fresh'='false'::jsonb THEN 'STALE'
+      WHEN validation.validation->'metrics'='null'::jsonb THEN 'FAILED' WHEN validation.passed THEN 'ACTIVATED' ELSE 'REJECTED' END;
+    IF validation.paired_validation_id IS NULL OR state<>'VALIDATING' OR NEW.outcome<>expected_outcome
+      OR NEW.detail->>'validationSha256' IS DISTINCT FROM validation.validation_sha256
+      OR NEW.detail->'reasons' IS DISTINCT FROM validation.validation->'reasons' THEN
+      RAISE EXCEPTION 'tuning decision must preserve the exact paired validation outcome';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER detector_tuning_decision_valid BEFORE INSERT ON rockdev.detector_tuning_decisions
+  FOR EACH ROW EXECUTE FUNCTION rockdev.validate_detector_tuning_decision();
+
+CREATE FUNCTION rockdev.require_complete_detector_tuning_decision() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog,rockdev AS $$
+DECLARE target_job uuid; decision rockdev.detector_tuning_decisions;
+BEGIN
+  IF TG_TABLE_NAME='detector_tuning_validation_receipts' THEN
+    SELECT job_id INTO target_job FROM rockdev.detector_tuning_paired_validations WHERE id=NEW.paired_validation_id;
+  ELSE
+    IF TG_TABLE_NAME='detector_tuning_job_events' THEN
+      IF NEW.state IN ('RUNNING','VALIDATING') THEN RETURN NULL; END IF;
+    END IF;
+    target_job:=NEW.job_id;
+  END IF;
+  SELECT * INTO decision FROM rockdev.detector_tuning_decisions WHERE job_id=target_job;
+  IF decision.id IS NULL OR NOT EXISTS(SELECT 1 FROM rockdev.current_detector_tuning_job_state
+      WHERE job_id=target_job AND state=decision.outcome AND detail->>'decisionId'=decision.id::text)
+    OR NOT EXISTS(SELECT 1 FROM rockdev.detector_tuning_audit a JOIN rockdev.detector_tuning_outbox o ON o.event_id=a.id
+      WHERE a.target_id=target_job AND a.action='detector.tuning.decided' AND a.actor_service='rockdev.detector-tuning'
+        AND a.detail->>'decisionId'=decision.id::text AND a.detail->>'outcome'=decision.outcome
+        AND o.aggregate_id=target_job AND o.event_kind=a.action AND o.payload=a.detail)
+    OR (decision.outcome='ACTIVATED' AND NOT EXISTS(SELECT 1 FROM rockdev.detector_generation_activations a
+      JOIN rockdev.detector_generation_audit audit ON audit.target_id=a.profile_id AND audit.action='detector.generation.profile_activated'
+        AND audit.actor_service='rockdev.detector-tuning' AND audit.detail->>'activationId'=a.id::text
+        AND audit.detail->>'tuningDecisionId'=decision.id::text
+      JOIN rockdev.detector_generation_outbox o ON o.aggregate_id=a.profile_id AND o.event_kind=audit.action
+        AND o.payload->>'detailSha256'=audit.detail_sha256
+      WHERE a.id=decision.activation_id AND a.tuning_decision_id=decision.id)) THEN
+    RAISE EXCEPTION 'tuning validation, terminal decision, activation and audit must commit together';
+  END IF;
+  IF TG_TABLE_NAME='detector_tuning_validation_receipts' THEN
+    IF decision.paired_validation_id IS DISTINCT FROM NEW.paired_validation_id THEN
+      RAISE EXCEPTION 'tuning validation must have its own atomic decision';
+    END IF;
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER detector_tuning_validation_complete AFTER INSERT ON rockdev.detector_tuning_validation_receipts
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION rockdev.require_complete_detector_tuning_decision();
+CREATE CONSTRAINT TRIGGER detector_tuning_decision_complete AFTER INSERT ON rockdev.detector_tuning_decisions
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION rockdev.require_complete_detector_tuning_decision();
+CREATE CONSTRAINT TRIGGER detector_tuning_terminal_complete AFTER INSERT ON rockdev.detector_tuning_job_events
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION rockdev.require_complete_detector_tuning_decision();
+
 CREATE FUNCTION rockdev.guard_detector_tuning_activation() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,rockdev AS $$
-DECLARE area_id uuid; current_revision bigint; policy rockdev.detector_tuning_policies; binding record;
+DECLARE area_id uuid; current_revision bigint; policy rockdev.detector_tuning_policies; binding record; frozen rockdev.detector_tuning_snapshots;
 BEGIN
   SELECT area_place_id INTO area_id FROM rockdev.detector_area_bindings WHERE id=NEW.area_binding_id;
   PERFORM pg_advisory_xact_lock(hashtextextended('rockdev:detector-generation-activation:' || area_id::text,0));
@@ -581,7 +895,7 @@ BEGIN
   SELECT * INTO policy FROM rockdev.current_detector_tuning_policy WHERE area_place_id=area_id;
   SELECT s.policy_id,s.incumbent_profile_id,s.area_binding_id,s.source_registration_id,s.activation_id,
     association.profile_id,v.passed,d.activation_id AS decision_activation_id,d.outcome,pair.challenger_job_id,
-    v.challenger_run_id,validation
+    v.challenger_run_id,v.incumbent_run_id,v.comparison_id,pair.id AS pair_id,s.id AS snapshot_id,validation
     INTO binding FROM rockdev.detector_tuning_decisions d
     JOIN rockdev.detector_tuning_jobs j ON j.id=d.job_id
     JOIN rockdev.detector_tuning_snapshots s ON s.id=j.snapshot_id
@@ -596,7 +910,8 @@ BEGIN
     OR NOT EXISTS (SELECT 1 FROM rockdev.detector_generation_activations
       WHERE id=binding.activation_id AND activation_revision=coalesce(current_revision,0))
     OR NOT EXISTS (SELECT 1 FROM rockdev.detector_generation_shadow_comparisons
-      WHERE id=NEW.shadow_comparison_id AND profile_id=NEW.profile_id AND shadow_run_id=binding.challenger_run_id)
+      WHERE id=NEW.shadow_comparison_id AND id=binding.comparison_id AND profile_id=NEW.profile_id
+        AND shadow_run_id=binding.challenger_run_id AND active_run_id=binding.incumbent_run_id AND tuning_paired_validation_id=binding.pair_id)
     OR NOT EXISTS (SELECT 1 FROM rockdev.detector_generation_profiles
       WHERE id=NEW.profile_id AND configuration_sha256=NEW.profile_digest
         AND source_registration_id=binding.source_registration_id)
@@ -607,6 +922,8 @@ BEGIN
     OR (binding.validation#>>'{metrics,confidence,lowerBound95}')::double precision<=0 THEN
     RAISE EXCEPTION 'automatic tuning activation requires the current paired validation and policy';
   END IF;
+  SELECT * INTO frozen FROM rockdev.detector_tuning_snapshots WHERE id=binding.snapshot_id;
+  PERFORM rockdev.assert_detector_tuning_snapshot_current(frozen);
   RETURN NEW;
 END $$;
 CREATE TRIGGER detector_tuning_activation_guard BEFORE INSERT ON rockdev.detector_generation_activations
@@ -636,8 +953,11 @@ CREATE TRIGGER detector_tuning_manual_pause AFTER INSERT ON rockdev.detector_gen
 
 REVOKE ALL ON FUNCTION rockdev.validate_detector_tuning_policy(),rockdev.validate_detector_tuning_event(),
   rockdev.validate_detector_tuning_snapshot(),rockdev.guard_detector_tuning_snapshot_child(),rockdev.validate_detector_tuning_job(),
+  rockdev.assert_detector_tuning_snapshot_current(rockdev.detector_tuning_snapshots),
   rockdev.require_complete_detector_tuning_snapshot(),
   rockdev.validate_detector_tuning_receipt_row(),rockdev.require_complete_detector_tuning_receipt(),rockdev.validate_detector_tuning_shadow_binding(),
+  rockdev.validate_detector_tuning_comparison(),rockdev.validate_detector_tuning_validation(),
+  rockdev.validate_detector_tuning_decision(),rockdev.require_complete_detector_tuning_decision(),
   rockdev.validate_detector_tuning_coverage(),rockdev.guard_detector_tuning_activation(),rockdev.pause_detector_tuning_after_manual_activation() FROM PUBLIC;
 DO $immutable$
 DECLARE table_name text;
@@ -655,6 +975,9 @@ BEGIN
   END LOOP;
   IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='rockdev_api') THEN
     GRANT SELECT ON rockdev.current_detector_tuning_policy,rockdev.current_detector_tuning_job_state TO rockdev_api;
+    GRANT EXECUTE ON FUNCTION rockdev.detector_tuning_run_integrity(uuid) TO rockdev_api;
+    GRANT EXECUTE ON FUNCTION rockdev.detector_tuning_evidence_documents(uuid,timestamptz,bigint,uuid,jsonb),
+      rockdev.assert_detector_tuning_snapshot_current(rockdev.detector_tuning_snapshots) TO rockdev_api;
     GRANT USAGE,SELECT ON SEQUENCE rockdev.detector_tuning_outbox_id_seq TO rockdev_api;
   END IF;
 END $immutable$;

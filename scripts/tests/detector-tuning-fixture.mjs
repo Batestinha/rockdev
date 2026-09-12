@@ -155,7 +155,8 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
         const responseBytes=JSON.stringify({claimed,page});
         for (const id of holdoutIds) assert.equal(responseBytes.includes(id),false);
         await assert.rejects(tuning.trainingPage(claimed.jobId,{claimId:randomUUID(),cursor:page.nextCursor}),/tuning_cursor_invalid/u);
-        await assert.rejects(tuning.trainingPage(claimed.jobId,{claimId:claimed.claimId,cursor:`${page.nextCursor.slice(0,-2)}AA`}),/tuning_cursor_invalid/u);
+        const alteredCursor=(page.nextCursor[0]==="A"?"B":"A")+page.nextCursor.slice(1);
+        await assert.rejects(tuning.trainingPage(claimed.jobId,{claimId:claimed.claimId,cursor:alteredCursor}),/tuning_cursor_invalid/u);
         await assert.rejects(tuning.trainingPage(randomUUID(),{claimId:claimed.claimId,cursor:page.nextCursor}),/tuning_cursor_invalid/u);
       }
       cursor=page.nextCursor;
@@ -273,7 +274,9 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
     assert.equal(await tuning.nextSourceWork(),null);
     assert.deepEqual((await tuning.status(area)).blockedReasons,["CURRENT_PROFILE_SOURCE_REQUIRED"]);
     checks.push("source supersession follows database binding order even when the new release has an earlier supplied approval date");
-    for (const outcome of ["FAILED","NO_CHANGE","CHALLENGER","REUSE"]) await verifyReceiptOutcome(owner,fixture,tuning,generation,checks,outcome);
+    for (const outcome of ["FAILED","NO_CHANGE","CHALLENGER","REUSE","SHADOW_FAILED","STALE","INTEGRITY"]) {
+      await verifyReceiptOutcome(owner,fixture,tuning,generation,checks,outcome);
+    }
   } finally { await api.end(); }
 }
 
@@ -352,13 +355,14 @@ async function verifyReceiptOutcome(owner,fixture,tuning,generation,checks,outco
   const {receiptSha256:_digest,...badBody}=bad; bad.receiptSha256=tuningDigest(badBody);
   await assert.rejects(tuning.importReceipt(work.jobId,{...request,canonicalReceipt:canonicalJson(bad)}),/tuning_receipt_invalid/u);
   const ack=await tuning.importReceipt(work.jobId,request);
-  assert.equal(ack.accepted,true); assert.equal(ack.state,["CHALLENGER","REUSE"].includes(outcome)?"VALIDATING":outcome);
+  const paired=outcome!=="FAILED";
+  assert.equal(ack.accepted,true); assert.equal(ack.state,paired?"VALIDATING":outcome);
   assert.deepEqual(await tuning.importReceipt(work.jobId,request),{...ack,replayed:true});
   assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_trial_receipts WHERE job_id=$1",[work.jobId])).rows[0].count,receipt.trials.length);
-  const pair=(await owner.query(`SELECT association.profile_id,association.reused,pair.incumbent_job_id,pair.challenger_job_id
+  const pair=(await owner.query(`SELECT pair.id,association.profile_id,association.reused,pair.incumbent_job_id,pair.challenger_job_id
     FROM rockdev.detector_tuning_profile_associations association JOIN rockdev.detector_tuning_paired_validations pair ON pair.job_id=association.job_id
     WHERE association.job_id=$1`,[work.jobId])).rows[0];
-  if(["CHALLENGER","REUSE"].includes(outcome)) {
+  if(paired) {
     assert.ok(pair); assert.equal(pair.reused,outcome==="REUSE");
     if(existingProfile) assert.equal(pair.profile_id,existingProfile);
     else { const child=await generation.read(pair.profile_id); assert.equal(child.baseProfileId,profile);
@@ -378,6 +382,109 @@ async function verifyReceiptOutcome(owner,fixture,tuning,generation,checks,outco
       VALUES($1,0,$2)`,[work.jobId,receipt.trials[1].configurationSha256],/accepted trial index/u);
   });
   checks.push(`tuning ${outcome} receipt imports once with exact trials and guarded selection${pair?", matched full-Area service shadows and no activation":", terminal decision and no draft"}`);
+  if(pair) await verifyPairedValidation(owner,fixture,tuning,generation,checks,{outcome,area,profile,work,pair});
+}
+
+async function verifyPairedValidation(owner,fixture,tuning,generation,checks,{outcome,area,profile,work,pair}) {
+  assert.equal(await tuning.processPendingValidation(),false,"queued paired work must remain pending");
+  const frozen=(await owner.query("SELECT snapshot FROM rockdev.detector_tuning_snapshots WHERE snapshot_sha256=$1",[work.snapshotSha256])).rows[0].snapshot;
+  const truth=frozen.evidence.items.filter(item=>item.partition==="HOLDOUT");
+  const positives=truth.filter(item=>item.label==="POSITIVE");
+  const baseline=[...new Set(truth.map(item=>item.block))].flatMap(block=>[
+    ...truth.filter(item=>item.block===block&&item.label==="POSITIVE").slice(0,5),
+    ...truth.filter(item=>item.block===block&&item.label==="NEGATIVE").slice(0,5)]);
+  if(outcome==="SHADOW_FAILED") {
+    await generation.recordJobEvent({eventId:randomUUID(),jobId:pair.challenger_job_id,state:"FAILED",occurredAt:new Date().toISOString(),detail:{reason:"Fixture native failure"}});
+  } else if(outcome==="STALE") {
+    await generation.activate(fixture.actor,profile,{mutationId:randomUUID(),expectedActivationRevision:1,acknowledgeNoShadowComparison:true,reason:"Manual activation wins"});
+  } else {
+    await importShadow(owner,generation,pair.incumbent_job_id,outcome==="REUSE"?positives:baseline);
+    assert.equal(await tuning.processPendingValidation(),false,"one completed shadow is insufficient");
+    if(outcome==="INTEGRITY") {
+      // Deliberate corrupt receipt through the owner role; API import itself
+      // refuses this. Final validation must independently detect stored damage.
+      const job=(await owner.query("SELECT job FROM rockdev.detector_jobs_v4 WHERE id=$1",[pair.challenger_job_id])).rows[0].job;
+      await owner.query(`INSERT INTO rockdev.detector_runs_v4(id,job_id,profile_id,profile_digest,algorithm,candidate_count,candidates_sha256,receipt,receipt_sha256,generated_at)
+        VALUES($1,$2,$3,$4,'CLIFF_TOE_APRON_V1',0,$5,'{}',$6,clock_timestamp())`,
+      [randomUUID(),job.jobId,job.binding.profileId,job.binding.profileDigest,tuningDigest([]),tuningDigest(randomUUID())]);
+      await owner.query("INSERT INTO rockdev.detector_job_status_events_v4(event_id,job_id,state,detail,occurred_at) VALUES($1,$2,'COMPLETED','{}',clock_timestamp())",[randomUUID(),job.jobId]);
+    } else await importShadow(owner,generation,pair.challenger_job_id,positives);
+  }
+  if(outcome==="CHALLENGER") {
+    await owner.query("BEGIN");
+    try {
+      await owner.query("UPDATE rockdev.boulders SET name=name WHERE false");
+      assert.equal(await tuning.processPendingValidation(),false,"validation defers while a basis writer is active");
+    } finally { await owner.query("ROLLBACK"); }
+    await owner.query("BEGIN");
+    try {
+      await owner.query("SET LOCAL ROLE rockdev_api");
+      await owner.query(`INSERT INTO rockdev.detector_tuning_job_events(id,job_id,revision,previous_event_id,state,claim_id,lease_until,detail,actor_service)
+        SELECT $2,job_id,revision+1,id,'FAILED',claim_id,clock_timestamp()+interval '1 minute',
+          jsonb_build_object('kind','FAILED','decisionId',$3::text),'rockdev.detector-tuning'
+        FROM rockdev.current_detector_tuning_job_state WHERE job_id=$1`,[work.jobId,randomUUID(),randomUUID()]);
+      await assert.rejects(owner.query("SET CONSTRAINTS ALL IMMEDIATE"),/must commit together/u);
+    } finally { await owner.query("ROLLBACK"); }
+    checks.push("paired validation defers behind a concurrent basis writer; SQL rejects a terminal event without its atomic decision and audit");
+  }
+  assert.equal(await tuning.processPendingValidation(),true);
+  const record=(await owner.query(`SELECT d.outcome,d.activation_id,d.id AS decision_id,v.validation,v.validation_sha256,v.comparison_id
+    FROM rockdev.detector_tuning_decisions d JOIN rockdev.detector_tuning_validation_receipts v ON v.paired_validation_id=d.paired_validation_id WHERE d.job_id=$1`,[work.jobId])).rows[0];
+  const expected=outcome==="CHALLENGER"?"ACTIVATED":outcome==="REUSE"?"REJECTED":outcome==="STALE"?"STALE":"FAILED";
+  assert.equal(record.outcome,expected); assert.equal(record.validation_sha256,tuningDigest(record.validation));
+  assert.equal((await tuning.status(area)).currentCycle.state,expected);
+  assert.equal(await tuning.processPendingValidation(),false,"terminal decisions are not evaluated again");
+  if(expected==="ACTIVATED"||expected==="REJECTED") {
+    const comparison=(await owner.query("SELECT * FROM rockdev.detector_generation_shadow_comparisons WHERE id=$1",[record.comparison_id])).rows[0];
+    assert.equal(comparison.tuning_paired_validation_id,pair.id);
+    assert.equal(comparison.active_run_id,record.validation.incumbent.runId); assert.equal(comparison.shadow_run_id,record.validation.challenger.runId);
+    assert.equal(record.validation.metrics.confidence.samples,10000);
+    assert.equal(record.validation.metrics.incumbentCandidateCount,30); assert.equal(record.validation.metrics.challengerCandidateCount,30);
+  }
+  if(expected==="ACTIVATED") {
+    const activation=(await owner.query("SELECT * FROM rockdev.detector_generation_activations WHERE id=$1",[record.activation_id])).rows[0];
+    assert.equal(activation.profile_id,pair.profile_id); assert.equal(activation.previous_profile_id,profile);
+    assert.equal(Number(activation.activation_revision),2); assert.equal(activation.shadow_comparison_id,record.comparison_id);
+    assert.equal(activation.activated_by,null); assert.equal(activation.activated_by_service,"rockdev.detector-tuning");
+    assert.equal(activation.acknowledged_no_shadow_comparison,false);
+    assert.ok(record.validation.metrics.confidence.lowerBound95>0);
+    assert.equal((await tuning.status(area)).policy.enabled,true);
+    assert.equal((await generation.createJob(fixture.actor,{mutationId:randomUUID(),areaPlaceId:area,mode:"SHADOW"})).job.binding.profileId,pair.profile_id);
+  } else {
+    assert.equal(record.activation_id,null);
+    assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_generation_activations WHERE profile_id=$1",[pair.profile_id])).rows[0].count,0);
+    assert.ok(record.validation.reasons.includes(expected==="REJECTED"?"NO_STRICT_IMPROVEMENT":expected==="STALE"?"STALE_BASIS":outcome==="INTEGRITY"?"SHADOW_INTEGRITY_FAILED":"SHADOW_FAILED"));
+  }
+  await transaction(owner,"rockdev_api",async()=>{
+    await rejected(owner,"UPDATE rockdev.detector_tuning_validation_receipts SET passed=false WHERE paired_validation_id=$1",[pair.id],/immutable|permission denied/u);
+    await rejected(owner,"DELETE FROM rockdev.detector_tuning_decisions WHERE job_id=$1",[work.jobId],/immutable|permission denied/u);
+  });
+  checks.push(`paired tuning ${expected} (${outcome}): exact runs and retained validation, atomic service decision/audit, activation only after every gate; shadow predictions are fixtures`);
+}
+
+async function importShadow(owner,generation,jobId,truth) {
+  const job=(await owner.query("SELECT job FROM rockdev.detector_jobs_v4 WHERE id=$1",[jobId])).rows[0].job;
+  const profile=await generation.read(job.binding.profileId);
+  const points=(await owner.query(`SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_MakePoint((p->>0)::double precision,(p->>1)::double precision),3763),4326),8,0)::jsonb AS location
+    FROM jsonb_array_elements($1::jsonb) p`,[JSON.stringify(truth.map(item=>item.point))])).rows;
+  const terrainChannels=Object.fromEntries(["slope","roughness","localRelief","curvature"].map(key=>[key,Array(256).fill(0.5)]));
+  const candidates=points.map(({location},index)=>{
+    const candidateId=randomUUID(),[x,y]=location.coordinates,round=value=>Number(value.toFixed(8));
+    return {candidateId,location,footprint:{type:"Polygon",coordinates:[[[x,y],[round(x+0.00001),y],[x,round(y+0.00001)],[x,y]]]},
+      candidateKind:"CLIFF_TOE",profileId:job.binding.profileId,profileDigest:job.binding.profileDigest,
+      componentScores:Object.fromEntries(["sourceSlope","sourceCurvature","verticalDrop","landingGentleness","landingRoughness","landingRelief","access"].map(key=>[key,0.5])),weightedScore:0.5,
+      sourceCliff:{componentId:"fixture",areaSquareMetres:100,maximumSlopeDegrees:60,maximumAbsoluteCurvaturePerMetre:1,seedLocation:location,cellsSha256:"1".repeat(64)},
+      descent:{lengthMetres:20,verticalDropMetres:10,stepCount:20,traceSha256:"2".repeat(64)},
+      landing:{firstQualifyingStep:20,meanSlopeDegrees:5,roughnessMetres:0.2,localReliefMetres:0.3,qualifyingFraction:1,patchCellsSha256:"3".repeat(64)},
+      terrainChannels,nearestWay:null,reasonCodes:[],nms:{rank:index+1,evidenceSha256:tuningDigest({rank:index+1,candidateId,minimumSeparationMetres:profile.configuration.minimumCandidateSeparationMetres})}};
+  });
+  await generation.recordJobEvent({eventId:randomUUID(),jobId,state:"RUNNING",occurredAt:new Date().toISOString(),detail:{}});
+  const body={schemaVersion:4,contract:"topomare.rockdev.detector-run.v4",runId:randomUUID(),jobId,mode:"SHADOW",binding:job.binding,
+    candidates,generatedAt:new Date().toISOString(),candidatesSha256:tuningDigest(candidates)};
+  const imported=await generation.importRun({...body,receiptSha256:tuningDigest(body)});
+  assert.equal(imported.comparison,undefined,"paired comparisons wait for both results");
+  assert.equal((await owner.query("SELECT rockdev.detector_tuning_run_integrity($1) AS valid",[body.runId])).rows[0].valid,true);
+  return body.runId;
 }
 
 async function seedReadyEvidence(owner,fixture,generation,sourceRegistrationId) {

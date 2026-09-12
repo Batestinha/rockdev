@@ -545,6 +545,29 @@ export class RockdevDetectorGenerationService {
     } finally { client.release(); }
   }
 
+  /** Called only by the API's locked paired-validation transaction. SQL also
+   * requires the current policy, frozen basis, passed receipt and activation CAS. */
+  async activateTuningProfile(client: PoolClient, decisionId: string, activationId: string): Promise<void> {
+    const row = (await client.query<{ profile_id: string; activation_revision: string; shadow_comparison_id: string }>(`
+      INSERT INTO rockdev.detector_generation_activations(id,mutation_id,request_sha256,area_binding_id,profile_id,
+        profile_digest,previous_profile_id,activation_revision,shadow_comparison_id,acknowledged_no_shadow_comparison,reason,
+        activated_by_service,tuning_decision_id)
+      SELECT $2,d.job_id,rockdev.canonical_json_sha256(jsonb_build_object('decisionId',d.id,'validationSha256',v.validation_sha256)),
+        s.area_binding_id,p.id,p.configuration_sha256,s.incumbent_profile_id,(s.basis->>'activationRevision')::bigint+1,
+        v.comparison_id,false,'Paired spatial holdout gates passed','rockdev.detector-tuning',d.id
+      FROM rockdev.detector_tuning_decisions d JOIN rockdev.detector_tuning_jobs j ON j.id=d.job_id
+      JOIN rockdev.detector_tuning_snapshots s ON s.id=j.snapshot_id
+      JOIN rockdev.detector_tuning_profile_associations a ON a.job_id=j.id
+      JOIN rockdev.detector_generation_profiles p ON p.id=a.profile_id
+      JOIN rockdev.detector_tuning_validation_receipts v ON v.paired_validation_id=d.paired_validation_id
+      WHERE d.id=$1 AND d.activation_id=$2 AND d.outcome='ACTIVATED'
+      RETURNING profile_id,activation_revision,shadow_comparison_id`, [decisionId, activationId])).rows[0];
+    if (!row) throw new RockdevDetectorGenerationError("activation_conflict", "a passed tuning decision is required");
+    await this.audit(client, { actorService: "rockdev.detector-tuning", action: "detector.generation.profile_activated",
+      targetId: row.profile_id, detail: { activationId, activationRevision: Number(row.activation_revision),
+        comparisonId: row.shadow_comparison_id, tuningDecisionId: decisionId } });
+  }
+
   async createJob(
     actorUserId: string,
     input: RockdevDetectorRunCreateRequest,
@@ -1589,7 +1612,11 @@ export class RockdevDetectorGenerationService {
         [randomUUID(), run.jobId, JSON.stringify({ runId: run.runId, candidateCount: run.candidates.length }),
           run.generatedAt],
       );
-      const comparison = run.mode === "SHADOW" ? await this.createComparison(client, run) : undefined;
+      const tuningPair = (await client.query(`SELECT 1 FROM rockdev.detector_tuning_paired_validations
+        WHERE incumbent_job_id=$1 OR challenger_job_id=$1 LIMIT 1`, [run.jobId])).rowCount;
+      // Paired comparisons are recorded only after both exact runs are checked.
+      const comparison = run.mode === "SHADOW" && !tuningPair ? await this.createComparison(client,
+        { runId: run.runId, binding: run.binding, candidateCount: run.candidates.length }) : undefined;
       await this.audit(client, {
         actorService: "rockdev.terrain-detector-worker",
         action: "detector.generation.run_imported",
@@ -1759,12 +1786,26 @@ export class RockdevDetectorGenerationService {
     return result.rows[0]!.separation;
   }
 
+  async createPairedTuningComparison(client: PoolClient, pairId: string, holdout: { precision: number; recall: number; sampleSize: number }): Promise<RockdevDetectorShadowComparison> {
+    const pair = (await client.query<{ active_run_id: string; active_profile_id: string; header: Record<string, unknown>; candidate_count: number }>(`
+      SELECT incumbent.id AS active_run_id,incumbent.profile_id AS active_profile_id,
+        challenger.receipt-'candidates' AS header,challenger.candidate_count
+      FROM rockdev.detector_tuning_paired_validations pair
+      JOIN rockdev.detector_runs_v4 incumbent ON incumbent.job_id=pair.incumbent_job_id
+      JOIN rockdev.detector_runs_v4 challenger ON challenger.job_id=pair.challenger_job_id WHERE pair.id=$1`, [pairId])).rows[0];
+    if (!pair) throw new RockdevDetectorGenerationError("run_conflict", "paired shadow results are missing");
+    const header = RockdevDetectorRunV4Schema.parse({ ...pair.header, candidates: [] });
+    return this.createComparison(client, { runId: header.runId, binding: header.binding, candidateCount: pair.candidate_count },
+      { pairId, activeRunId: pair.active_run_id, activeProfileId: pair.active_profile_id, holdout });
+  }
+
   private async createComparison(
     client: PoolClient,
-    run: RockdevDetectorRunV4,
+    run: Pick<RockdevDetectorRunV4, "runId" | "binding"> & { candidateCount: number },
+    paired?: { pairId: string; activeRunId: string; activeProfileId: string; holdout: { precision: number; recall: number; sampleSize: number } },
   ): Promise<RockdevDetectorShadowComparison> {
-    const active = await this.activeForArea(client, run.binding.areaPlaceId);
-    const activeRun = active ? (await client.query<{ id: string }>(
+    const active = paired ? { profile_id: paired.activeProfileId } : await this.activeForArea(client, run.binding.areaPlaceId);
+    const activeRun = paired ? { id: paired.activeRunId } : active ? (await client.query<{ id: string }>(
       `SELECT incumbent.id
        FROM rockdev.detector_runs_v4 AS incumbent
        JOIN rockdev.detector_jobs_v4 AS job ON job.id = incumbent.job_id
@@ -1777,6 +1818,11 @@ export class RockdevDetectorGenerationService {
        LIMIT 1`,
       [active.profile_id, run.runId],
     )).rows[0] : undefined;
+    const currentCandidates = (await client.query<{ id: string; component_scores: RockdevDetectorRunV4["candidates"][number]["componentScores"] }>(`
+      SELECT candidate.id,candidate.component_scores FROM rockdev.detector_candidates_v4 candidate
+      JOIN rockdev.detector_candidate_generation_evidence evidence ON evidence.candidate_id=candidate.id
+      WHERE candidate.run_id=$1 ORDER BY evidence.nms_rank,candidate.id LIMIT 10001`, [run.runId])).rows;
+    if (currentCandidates.length !== run.candidateCount) throw new RockdevDetectorGenerationError("run_integrity_mismatch", "shadow candidate evidence is incomplete");
     const activeCandidates = activeRun ? await client.query<{ id: string }>(
       `SELECT candidate.id
        FROM rockdev.detector_candidates_v4 AS candidate
@@ -1827,7 +1873,7 @@ export class RockdevDetectorGenerationService {
                             ST_Transform(incumbent.location,3763),12)
          )) AS active_overlap_count
     `, [run.runId, activeRun.id]) : { rows: [{
-      added_candidate_ids: run.candidates.map((candidate) => candidate.candidateId),
+      added_candidate_ids: currentCandidates.map(candidate => candidate.id),
       removed_candidate_ids: [],
       shadow_overlap_count: "0",
       active_overlap_count: "0",
@@ -1836,7 +1882,7 @@ export class RockdevDetectorGenerationService {
     const componentDistributions: Record<string, { minimum: number; maximum: number; mean: number }> = {};
     for (const key of ["sourceSlope", "sourceCurvature", "verticalDrop", "landingGentleness",
       "landingRoughness", "landingRelief", "access"] as const) {
-      const values = run.candidates.map((candidate) => candidate.componentScores[key]);
+      const values = currentCandidates.map(candidate => candidate.component_scores[key]);
       componentDistributions[key] = values.length === 0
         ? { minimum: 0, maximum: 0, mean: 0 }
         : { minimum: Math.min(...values), maximum: Math.max(...values),
@@ -1859,11 +1905,9 @@ export class RockdevDetectorGenerationService {
       [run.runId, run.binding.sourceReleaseId, run.binding.profileId],
     );
     const totalManual = Number(manual.rows[0]?.total ?? 0);
-    const receiptResult = run.binding.modelVersion === null ? { rows: [] as Array<{ receipt: unknown }> }
+    const receiptResult = paired || run.binding.modelVersion === null ? { rows: [] as Array<{ receipt: unknown }> }
       : await client.query<{ receipt: unknown }>(`
           SELECT receipt FROM rockdev.detector_training_receipts_v2 WHERE model_version = $1
-          UNION ALL
-          SELECT receipt FROM rockdev.detector_training_receipts WHERE model_version = $1
           LIMIT 1
         `, [run.binding.modelVersion]);
     const trainingReceipt = receiptResult.rows[0]
@@ -1885,12 +1929,12 @@ export class RockdevDetectorGenerationService {
       comparisonId,
       profileId: run.binding.profileId,
       activeProfileId: active?.profile_id ?? null,
-      candidateCount: run.candidates.length,
+      candidateCount: run.candidateCount,
       activeCandidateCount: activeCandidates.rows.length,
       overlapCount,
       componentDistributions,
       manualPositiveCoverage: totalManual === 0 ? 0 : Number(manual.rows[0]!.covered) / totalManual,
-      holdout: {
+      holdout: paired?.holdout ?? {
         precision: receiptHoldout?.precision ?? 0,
         recall: receiptHoldout && holdoutPositiveCount > 0
           ? receiptHoldout.truePositive / holdoutPositiveCount
@@ -1907,16 +1951,16 @@ export class RockdevDetectorGenerationService {
          id, profile_id, active_profile_id, shadow_run_id, candidate_count,
          active_candidate_count, overlap_count, component_distributions,
          manual_positive_coverage, holdout_metrics, map_differences,
-         comparison_sha256, created_at
+         comparison_sha256, created_at, active_run_id, tuning_paired_validation_id
        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10::jsonb,
-         $11::jsonb, $12, $13)`,
+         $11::jsonb, $12, $13, $14, $15)`,
       [comparisonId, run.binding.profileId, active?.profile_id ?? null, run.runId,
         comparison.candidateCount, comparison.activeCandidateCount, comparison.overlapCount,
         JSON.stringify(comparison.componentDistributions), comparison.manualPositiveCoverage,
         JSON.stringify(comparison.holdout), JSON.stringify({
           addedCandidateIds: comparison.addedCandidateIds,
           removedCandidateIds: comparison.removedCandidateIds,
-        }), sha256Canonical(comparison), comparison.createdAt],
+        }), sha256Canonical(comparison), comparison.createdAt, activeRun?.id ?? null, paired?.pairId ?? null],
     );
     return comparison;
   }

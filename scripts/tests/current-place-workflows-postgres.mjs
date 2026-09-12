@@ -31,19 +31,19 @@ const report = {name,image,apiImage,startedAt:new Date().toISOString(),checks:[]
 const created = new Map();
 let networkCreated = false;
 const quote = (value)=>`'${value.replaceAll("'",`'"'"'`)}'`;
-async function docker(args,input="",tolerate=false) {
+async function docker(args,input="",tolerate=false,maxOutputBytes=8*1024*1024) {
   const child = spawn("ssh",["-o","BatchMode=yes","-o","ConnectTimeout=10",host,
     ["sudo","-n","docker",...args].map(quote).join(" ")],{windowsHide:true,shell:false,stdio:["pipe","pipe","pipe"]});
-  const chunks = {stdout:[],stderr:[]}; let size=0;
+  const chunks = {stdout:[],stderr:[]}; let size=0,stopped;
   for(const stream of ["stdout","stderr"]) child[stream].on("data",(data)=>{
-    size+=data.length; if(size>8*1024*1024) child.kill(); else chunks[stream].push(data);
+    size+=data.length; if(size>maxOutputBytes) { stopped=`output exceeded ${maxOutputBytes} bytes`; child.kill(); } else chunks[stream].push(data);
   });
-  const timer=setTimeout(()=>child.kill(),55_000);
+  const timer=setTimeout(()=>{stopped="timed out after 55 seconds";child.kill();},55_000);
   child.stdin.on("error",()=>undefined); child.stdin.end(input);
   try {
     const [status]=await once(child,"close");
     const result=Object.fromEntries(Object.entries(chunks).map(([key,values])=>[key,Buffer.concat(values).toString("utf8")]));
-    if(!tolerate && status!==0) throw new Error(`Isolated Docker ${args[0]} failed: ${result.stderr}`);
+    if(!tolerate && status!==0) throw new Error(`Isolated Docker ${args[0]} failed: ${stopped??result.stderr}`);
     return {...result,status};
   } finally {clearTimeout(timer);}
 }
@@ -128,7 +128,10 @@ try {
   Object.assign(report,JSON.parse(line.slice("ROCKDEV_TEST_RESULT=".length)));
   if(result.status!==0 || !report.passed) throw new Error(report.error??"Isolated database checks failed");
   const before=await evidence("rockdev");
-  const dump=await docker(["exec",name,"pg_dump","--no-owner","--dbname=rockdev","--username=rockdev_owner"]);
+  // Paired native receipts repeat real terrain channels and increase this
+  // fixture's full SQL backup. Keep the ordinary command output bound small.
+  const dump=await docker(["exec",name,"pg_dump","--no-owner","--dbname=rockdev","--username=rockdev_owner"],"",false,32*1024*1024);
+  report.backupByteSize=Buffer.byteLength(dump.stdout);
   report.backupSha256=createHash("sha256").update(dump.stdout).digest("hex");
   await docker(["exec",name,"createdb","--username=rockdev_owner","rockdev_restore"]);
   await sql("rockdev_restore",dump.stdout);
