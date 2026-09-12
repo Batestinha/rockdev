@@ -15,11 +15,79 @@ import {
   validateReleaseEnvironment,
   validateRenderedCompose,
   validateMerginCommandWorkers,
+  validateDetectorTuning,
+  validateTuningSecret,
 } from "./validate-deployment.mjs";
 
 const environmentPath = new URL("./release.env.example", import.meta.url);
 const systemdUnitPath = new URL("./systemd/topomare-rockdev.service", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
+
+test("tuning release keeps its image, flags, sources and credential isolated", () => {
+  const model = renderCompose(environmentPath.pathname);
+  assert.equal(environment.get("ROCKDEV_DETECTOR_TUNING_ENABLED"), "false");
+  validateRenderedCompose(model, environment, { allowExample: true });
+  for (const mutate of [
+    m => { m.services["detector-tuning-worker"].image = "worker:latest"; },
+    m => { m.services["detector-tuning-worker"].user = "0:0"; },
+    m => { m.services["detector-tuning-worker"].volumes[0].read_only = false; },
+    m => { delete m.services["detector-tuning-worker"].volumes[0].volume.subpath; },
+    m => { m.services["detector-tuning-worker"].volumes.push({ type: "bind", source: "/code", target: "/app" }); },
+    m => { m.services["detector-tuning-worker"].environment.PGDATABASE = "rockdev"; },
+    m => { m.services["detector-tuning-worker"].secrets.push({ source: "api_database_url", target: "database-url" }); },
+    m => { m.services["detector-tuning-worker"].networks.egress = {}; },
+    m => { m.services["detector-tuning-worker"].tmpfs = ["/tmp:rw,size=8g"]; },
+    m => { m.services.api.environment.ROCKDEV_DETECTOR_TUNING_ENABLED = "true"; },
+    m => { m.services.api.environment.ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST = `sha256:${"f".repeat(64)}`; },
+    m => { m.services["terrain-detector-worker"].secrets.push({ source: "detector_tuning_token", target: "stolen" }); },
+  ]) {
+    const changed = structuredClone(model); mutate(changed);
+    assert.throws(() => validateDetectorTuning(changed, environment, { allowExample: true }));
+  }
+  const enabled = new Map(environment);
+  enabled.set("ROCKDEV_DETECTOR_TUNING_ENABLED", "true");
+  assert.throws(() => validateReleaseEnvironment(enabled, { allowExample: true }), /tuning_prerequisites_invalid/u);
+  enabled.set("ROCKDEV_MIGRATION_TARGET", "054_current_mergin_attachments.sql");
+  enabled.set("ROCKDEV_SPATIAL_EPOCH_ENABLED", "true");
+  enabled.set("ROCKDEV_DETECTOR_GENERATION_ENABLED", "true");
+  validateReleaseEnvironment(enabled, { allowExample: true });
+  enabled.set("ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST", `sha256:${"f".repeat(64)}`);
+  assert.throws(() => validateReleaseEnvironment(enabled, { allowExample: true }), /tuning_image_digest_mismatch/u);
+});
+
+test("tuning token rejects missing, malformed and shared authority including newline differences", () => {
+  const token = Buffer.from("t".repeat(48)), files = new Map([["detector_tuning_token", token]]);
+  validateTuningSecret(files);
+  assert.throws(() => validateTuningSecret(new Map()), /tuning_token_invalid/u);
+  assert.throws(() => validateTuningSecret(new Map([["detector_tuning_token", Buffer.from("short")]])), /tuning_token_invalid/u);
+  for (const name of ["detector_import_token", "rockdb_evidence_token", "rockdb_source_token", "media_service_token", "recording_provider_token"]) {
+    assert.throws(() => validateTuningSecret(new Map([...files, [name, Buffer.from(`${token}\n`)]])), /tuning_token_reused/u);
+  }
+});
+
+test("tuning entrypoint keeps liveness through work, sanitizes failures and removes readiness at shutdown", async () => {
+  const source = stripTypeScriptTypes(await readFile(new URL("../../services/detector-tuning-worker/src/main.ts", import.meta.url), "utf8"), { mode: "strip" })
+    .replace(/^import [^\n]+;\r?$/gmu, "");
+  const execute = new (Object.getPrototypeOf(async function () {}).constructor)(
+    "writeFile", "unlink", "loadTuningConfig", "DetectorTuningWorker", "process", "setInterval", "clearInterval", "setTimeout", "clearTimeout", source);
+  const signals = new Map(), events = [], logs = []; let calls = 0, heartbeat;
+  class Worker {
+    async runOnce() {
+      if (++calls === 1) throw new Error("private detail must not reach service logs");
+      heartbeat(); await Promise.resolve(); signals.get("SIGTERM")(); return true;
+    }
+    stop() { events.push("stop"); }
+  }
+  await execute(async (path, bytes, options) => {
+    assert.equal(path, "/tmp/rockdev-detector-tuning/ready"); assert.equal(bytes, "ready\n"); assert.equal(options.mode, 0o600);
+    events.push("ready");
+  }, async () => { events.push("removed"); }, async () => ({ temporaryRoot: "/tmp/rockdev-detector-tuning", pollMilliseconds: 60000 }), Worker,
+  { env: {}, once: (signal, callback) => signals.set(signal, callback), stderr: { write: text => logs.push(JSON.parse(text)) } },
+  callback => { heartbeat = callback; return 1; }, () => { events.push("timer-cleared"); },
+  callback => { queueMicrotask(callback); return 2; }, () => {});
+  assert.deepEqual(events, ["ready", "ready", "stop", "timer-cleared", "removed"]);
+  assert.deepEqual(logs, [{ event: "detector_tuning_failed", code: "tuning_worker_failure" }]);
+});
 
 test("command workers require separate stage identities, secrets and matching enablement",()=>{
   const model={services:{api:{environment:{ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED:environment.get("ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")}}}};
@@ -593,7 +661,7 @@ test("disabled DGT acquisition omits its service and independently authenticated
   assert.equal(model.services["dgt-acquisition-agent"], undefined);
   assert.equal(model.secrets.dgt_agent_platform_client_secret, undefined);
   assert.equal(model.secrets.dgt_agent_machine_delegation, undefined);
-  assert.equal(Object.keys(model.secrets).length, 67);
+  assert.equal(Object.keys(model.secrets).length, 68);
   assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
 });
 
@@ -686,7 +754,7 @@ test("enabled DGT acquisition retains its isolated two-secret boundary", async (
     assert.equal(enabledEnvironment.get("ROCKDEV_SPATIAL_EPOCH_ENABLED"), "false");
     assert.equal(enabledEnvironment.get("ROCKDEV_DETECTOR_GENERATION_ENABLED"), "false");
     assert.equal(enabledEnvironment.get("ROCKDEV_LNEG_EXPERIMENT_ENABLED"), "false");
-    assert.equal(Object.keys(model.secrets).length, 69);
+    assert.equal(Object.keys(model.secrets).length, 70);
     assert.doesNotThrow(() => validateRenderedCompose(model, enabledEnvironment, {
       allowExample: true,
     }));
@@ -753,7 +821,7 @@ test("Mergin browser session handoff stays on the bounded API-to-Mergin network"
 
 test("single-host Compose uses scoped host files instead of Swarm-only external secrets", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(Object.keys(model.secrets).length, 67);
+  assert.equal(Object.keys(model.secrets).length, 68);
   assert.equal(model.secrets.api_database_url.external, undefined);
   assert.equal(
     model.secrets.api_database_url.file,

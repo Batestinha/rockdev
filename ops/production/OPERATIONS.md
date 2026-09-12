@@ -14,7 +14,7 @@ commit. Build and publish the three Drawpile toolchain images from
 base images change. Otherwise, reuse an already-published immutable toolchain inventory: the
 release builder verifies its recorded Git commit/tree, compares all functional toolchain inputs,
 and revalidates its upstream identity, base images, artifact hashes, and registry digests. Copy the
-selected inventory's `drawpile-toolchains.env` values into `release-build.env`. Build the 21 release
+selected inventory's `drawpile-toolchains.env` values into `release-build.env`. Build the 22 release
 images, including the image-backed geospatial acquisition service, retain
 the OCI inventories, SBOMs, provenance, and no-overwrite publication receipts outside this
 checkout, and copy the generated `runtime-images.env`, `runtime-integrity.env`, and
@@ -89,9 +89,9 @@ docker compose --env-file /run/rockdev/release.env \
   jq -r '.secrets | to_entries[] | [.key, .value.file] | @tsv'
 ```
 
-With DGT acquisition disabled, the rendered reader release contains 67 files representing 62
+With DGT acquisition disabled, the rendered reader release contains 68 files representing 63
 logical inputs; its profile omits both DGT authorities and the agent container. Enabling the
-`dgt-acquisition` profile renders 69 files representing 64 logical inputs. Five files in either
+`dgt-acquisition` profile renders 70 files representing 65 logical inputs. Five files in either
 count are cross-UID copies, not new authorities. Run release/live validation as root so it can
 inspect every UID-owned file.
 
@@ -131,6 +131,17 @@ native credential leases only to publication; intake uses its independent native
 application decisions. Keep the flag false until the coordinated integration and release gates pass.
 The API consumes the same flag: disabled admission returns a blocked capability and refuses new
 commands, while retained command history and exact idempotent retry receipts remain available.
+
+The tuner requires a new random node-owned `detector-tuning-token` (32–512 URL-safe characters,
+mode `0600`), distinct from every detector-import/provider authority. Only the API and tuner receive
+it. Copy `ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE` and `ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST` together
+from `runtime-images.env`. The steady worker defaults off and exposes only the read-only `inputs`
+subdirectory of detector storage; jobs, training files and run receipts remain outside its mount.
+Its health check reports process liveness; API leases and native deadlines govern work progress.
+Enable `ROCKDEV_DETECTOR_TUNING_ENABLED` in both services only after migration 050, the recorded
+049 client cutoff, spatial/detector enablement and release acceptance. Administrators then enable
+individual Areas. The existing terrain worker executes paired SHADOW jobs through its normal
+queue; manual activation pauses the Area policy.
 
 Production migration execution is bounded by `ROCKDEV_MIGRATION_TARGET`. Use exactly
 `037_dgt_acquisition.sql` for the initial DGT/API/UI and spatial-reader release,
@@ -554,7 +565,7 @@ rockdev_compose run --rm --no-deps detector-data-init
 # Run these only after Platform installs both DGT authorities and the release flag is true:
 # rockdev_compose run --rm --no-deps dgt-acquisition-data-init
 rockdev_compose run --rm --no-deps detector-source-seed
-rockdev_compose up --detach media-gateway api web
+rockdev_compose up --detach media-gateway api web detector-tuning-worker
 ROCKDEV_DETECTOR_ROLLOUT_STAGE=SEEDED \
   rockdev_compose run --rm --no-deps detector-rollout-readiness
 rockdev_compose up --detach terrain-detector-worker

@@ -65,11 +65,11 @@ function inventory(schemaVersion, entries = LEGACY_ARTIFACTS) {
   };
 }
 
-test("production publication role contract includes the DGT acquisition agent", () => {
-  assert.equal(EXPECTED_ARTIFACTS.length, 21);
+test("production publication role contract includes the tuning and DGT workers", () => {
+  assert.equal(EXPECTED_ARTIFACTS.length, 22);
   assert.deepEqual(
-    EXPECTED_ARTIFACTS.slice(7, 10).map(([role]) => role),
-    ["terrain-detector-worker", "dgt-acquisition-agent", "operator"],
+    EXPECTED_ARTIFACTS.slice(7, 11).map(([role]) => role),
+    ["terrain-detector-worker", "detector-tuning-worker", "dgt-acquisition-agent", "operator"],
   );
 });
 

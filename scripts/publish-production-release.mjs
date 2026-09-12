@@ -24,6 +24,7 @@ export const EXPECTED_ARTIFACTS = Object.freeze([
   ["media-retention-worker", "ROCKDEV_MEDIA_RETENTION_IMAGE", "ghcr.io/batestinha/rockdev-media-retention"],
   ["map-pack-worker", "ROCKDEV_MAP_PACK_WORKER_IMAGE", "ghcr.io/batestinha/rockdev-map-pack-worker"],
   ["terrain-detector-worker", "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE", "ghcr.io/batestinha/rockdev-terrain-detector-worker"],
+  ["detector-tuning-worker", "ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE", "ghcr.io/batestinha/rockdev-detector-tuning-worker"],
   ["dgt-acquisition-agent", "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE", "ghcr.io/batestinha/rockdev-dgt-acquisition-agent"],
   ["operator", "ROCKDEV_OPERATOR_IMAGE", "ghcr.io/batestinha/rockdev-operator"],
   ["mergin-server", "ROCKDEV_MERGIN_SERVER_IMAGE", "ghcr.io/batestinha/rockdev-mergin-server"],

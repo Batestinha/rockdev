@@ -31,6 +31,7 @@ const ROCKDEV_TARGETS = Object.freeze([
   ["media-retention-worker", "ROCKDEV_MEDIA_RETENTION_IMAGE", "media-retention-worker", "ghcr.io/batestinha/rockdev-media-retention"],
   ["map-pack-worker", "ROCKDEV_MAP_PACK_WORKER_IMAGE", "map-pack-worker", "ghcr.io/batestinha/rockdev-map-pack-worker"],
   ["terrain-detector-worker", "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE", "terrain-detector-worker", "ghcr.io/batestinha/rockdev-terrain-detector-worker"],
+  ["detector-tuning-worker", "ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE", "detector-tuning-worker", "ghcr.io/batestinha/rockdev-detector-tuning-worker"],
   ["dgt-acquisition-agent", "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE", "dgt-acquisition-agent", "ghcr.io/batestinha/rockdev-dgt-acquisition-agent"],
   ["operator", "ROCKDEV_OPERATOR_IMAGE", "operator", "ghcr.io/batestinha/rockdev-operator"],
   ["mergin-server", "ROCKDEV_MERGIN_SERVER_IMAGE", "mergin-server", "ghcr.io/batestinha/rockdev-mergin-server"],
@@ -574,12 +575,15 @@ async function main() {
   if (!dgtAgentImage) fail("DGT acquisition agent image is absent from the release inventory");
   const terrainDetectorImage = artifacts.find((artifact) => artifact.role === "terrain-detector-worker");
   if (!terrainDetectorImage) fail("terrain detector image is absent from the release inventory");
+  const tuningImage = artifacts.find((artifact) => artifact.role === "detector-tuning-worker");
+  if (!tuningImage) fail("detector tuning image is absent from the release inventory");
   const runtimeImageEnvironment = [
     ...artifacts
     .map((artifact) => `${artifact.runtimeImageKey}=${artifact.reference}`)
     .sort(),
     `ROCKDEV_DGT_AGENT_IMAGE_DIGEST=${dgtAgentImage.imageDigest}`,
     `ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST=${terrainDetectorImage.imageDigest}`,
+    `ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST=${tuningImage.imageDigest}`,
   ]
     .join("\n");
   await writeFile(join(outputPath, "runtime-images.env"), `${runtimeImageEnvironment}\n`, {
@@ -604,6 +608,7 @@ async function main() {
     "ROCKDEV_DGT_ACQUISITION_ENABLED=false",
     "ROCKDEV_SPATIAL_EPOCH_ENABLED=false",
     "ROCKDEV_DETECTOR_GENERATION_ENABLED=false",
+    "ROCKDEV_DETECTOR_TUNING_ENABLED=false",
     "ROCKDEV_LNEG_EXPERIMENT_ENABLED=false",
     "ROCKDEV_MIGRATION_TARGET=037_dgt_acquisition.sql",
     "",

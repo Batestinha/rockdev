@@ -22,7 +22,7 @@ const composePath = resolve(productionDirectory, "compose.yaml");
 const heavyComposePath = resolve(productionDirectory, "compose.heavy.yaml");
 const steadyServices = [
   "database", "api", "web", "map-acquisition", "map-pack-worker",
-  "media-gateway", "media-retention-worker",
+  "media-gateway", "media-retention-worker", "detector-tuning-worker",
   "mergin-database", "mergin-redis", "mergin-server", "mergin-web", "mergin-celery-worker",
   "mergin-celery-beat", "mergin-intake-worker", "mergin-attachment-worker",
   "mergin-offline-publisher",
@@ -44,6 +44,7 @@ const productionMigrationTargets = new Set([
   "047_field_v2_projection_and_offline_sync_v3.sql",
   "048_current_place_workflows.sql",
   "049_active_client_retirement.sql",
+  "050_detector_profile_tuning.sql",
   "051_current_place_media.sql",
   "052_place_promotion_media.sql",
   "053_drawpile_export_claims.sql",
@@ -65,6 +66,7 @@ const imageKeys = [
   "ROCKDEV_MAP_ACQUISITION_IMAGE", "ROCKDEV_MAP_PACK_WORKER_IMAGE",
   "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE",
   "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE",
+  "ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE",
   "ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE",
   "ROCKDEV_RECORDING_PROVIDER_IMAGE",
   "ROCKDEV_MEDIA_GATEWAY_IMAGE", "ROCKDEV_MEDIA_RETENTION_IMAGE",
@@ -95,7 +97,7 @@ const distinctSecretGroups = [
     "media_service_token", "media_retention_token", "media_mergin_import_token",
     "media_mergin_promotion_token", "media_drawpile_export_token", "media_drawpile_read_token",
     "rockdb_source_token", "media_capability_hmac", "drawpile_command_token",
-    "recording_provider_token", "recording_capability_hmac", "detector_import_token",
+    "recording_provider_token", "recording_capability_hmac", "detector_import_token", "detector_tuning_token",
     "dgt_agent_platform_client_secret", "dgt_agent_machine_delegation"],
   ["api_database_password", "operator_database_password", "retention_database_password",
     "map_pack_database_password",
@@ -220,7 +222,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     terrainRenderFileName === "arrabida-terrain-render-v1.pmtiles" &&
     mapPackGeologyArchive === "/map-data/arrabida-lneg-cgp50k-38b-v1.pmtiles", "map_v3_release_binding_invalid");
   for (const key of ["ROCKDEV_DGT_ACQUISITION_ENABLED", "ROCKDEV_SPATIAL_EPOCH_ENABLED",
-    "ROCKDEV_DETECTOR_GENERATION_ENABLED",
+    "ROCKDEV_DETECTOR_GENERATION_ENABLED", "ROCKDEV_DETECTOR_TUNING_ENABLED",
     "ROCKDEV_LNEG_EXPERIMENT_ENABLED", "ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED"]) {
     invariant(["true", "false"].includes(requireEnvironment(environment, key)),
       `feature_flag_invalid:${key}`);
@@ -228,7 +230,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   const migrationTarget = requireEnvironment(environment, "ROCKDEV_MIGRATION_TARGET");
   invariant(productionMigrationTargets.has(migrationTarget), "migration_target_invalid");
   if (requireEnvironment(environment, "ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED") === "true") {
-    invariant(["048_current_place_workflows.sql", "049_active_client_retirement.sql", "051_current_place_media.sql", "052_place_promotion_media.sql", "053_drawpile_export_claims.sql", "054_current_mergin_attachments.sql"].includes(migrationTarget) &&
+    invariant(["048_current_place_workflows.sql", "049_active_client_retirement.sql", "050_detector_profile_tuning.sql", "051_current_place_media.sql", "052_place_promotion_media.sql", "053_drawpile_export_claims.sql", "054_current_mergin_attachments.sql"].includes(migrationTarget) &&
       requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") === "true", "migration_target_command_flag_mismatch");
   }
   if (requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") === "true" ||
@@ -242,12 +244,19 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
       "047_field_v2_projection_and_offline_sync_v3.sql",
       "048_current_place_workflows.sql",
       "049_active_client_retirement.sql",
+      "050_detector_profile_tuning.sql",
       "051_current_place_media.sql",
       "052_place_promotion_media.sql",
       "053_drawpile_export_claims.sql",
       "054_current_mergin_attachments.sql",
     ].includes(migrationTarget),
       "migration_target_feature_flag_mismatch");
+  }
+  if (requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_ENABLED") === "true") {
+    invariant(["050_detector_profile_tuning.sql", "051_current_place_media.sql", "052_place_promotion_media.sql",
+      "053_drawpile_export_claims.sql", "054_current_mergin_attachments.sql"].includes(migrationTarget) &&
+      requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") === "true" &&
+      requireEnvironment(environment, "ROCKDEV_DETECTOR_GENERATION_ENABLED") === "true", "tuning_prerequisites_invalid");
   }
   invariant(requireEnvironment(environment, "ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID") ===
     "topomare-rockdev-dgt-agent", "dgt_agent_platform_client_invalid");
@@ -267,6 +276,9 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     environment,
     "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE",
   ).split("@")[1], "terrain_detector_image_digest_mismatch");
+  const tuningImageDigest = requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST");
+  invariant(tuningImageDigest === requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE").split("@")[1],
+    "tuning_image_digest_mismatch");
   invariant(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
     .test(requireEnvironment(environment, "ROCKDEV_DETECTOR_SUBJECT_UUID")),
   "detector_subject_invalid");
@@ -289,6 +301,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   for (const [key, value] of [
     ["ROCKDEV_DGT_AGENT_IMAGE_DIGEST", dgtAgentImageDigest],
     ["ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST", detectorImageDigest],
+    ["ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST", tuningImageDigest],
   ]) {
     invariant(allowExample || /^sha256:[a-f0-9]{64}$/u.test(value), `digest_invalid:${key}`);
   }
@@ -326,6 +339,63 @@ export function validateMerginCommandWorkers(model,environment) {
     invariant(mounts.length===1&&mounts[0].source===secret,`mergin_command_authority_secret_invalid:${name}`);
     for(const [otherName,other] of Object.entries(model.services)) {
       invariant(otherName===name||!(other.secrets??[]).some(mount=>mount.source===secret),`mergin_command_authority_secret_exposed:${otherName}`);
+    }
+  }
+}
+
+export function validateDetectorTuning(model, environment, { allowExample = false } = {}) {
+  const worker = model.services?.["detector-tuning-worker"], api = model.services?.api;
+  invariant(worker && api, "tuning_service_missing");
+  validateImageReference(worker.image, "detector-tuning-worker.image", allowExample);
+  invariant(worker.image === requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE") &&
+    worker.user === "62004:62004" && worker.read_only === true && worker.privileged !== true &&
+    (worker.cap_drop ?? []).includes("ALL") && (worker.cap_add ?? []).length === 0 &&
+    (worker.security_opt ?? []).includes("no-new-privileges:true") && worker.build === undefined &&
+    worker.command == null && worker.entrypoint == null && worker.env_file == null &&
+    worker.environment?.ROCKDEV_DETECTOR_TUNING_ENABLED === requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_ENABLED"),
+    "tuning_runtime_invalid");
+  const expected = {
+    ROCKDEV_DETECTOR_TUNING_ENABLED: requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_ENABLED"),
+    ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST: requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST"),
+    ROCKDEV_DETECTOR_TUNING_API_ORIGIN: "http://api:3300",
+    ROCKDEV_DETECTOR_TUNING_SOURCE_ROOT: "/var/lib/rockdev-detector",
+    ROCKDEV_DETECTOR_TUNING_TEMP_ROOT: "/tmp/rockdev-detector-tuning",
+    ROCKDEV_DETECTOR_TUNING_TOKEN_FILE: "/run/secrets/detector_tuning_token",
+    ROCKDEV_DETECTOR_TUNING_POLL_MS: "60000",
+    ROCKDEV_DETECTOR_TUNING_NATIVE_TIMEOUT_MS: "900000",
+  };
+  invariant(Object.keys(worker.environment ?? {}).length === Object.keys(expected).length &&
+    Object.entries(expected).every(([key, value]) => worker.environment[key] === value), "tuning_environment_invalid");
+  invariant(Number(worker.mem_limit) > 0 && Number(worker.mem_limit) <= 2 * 1024 ** 3 &&
+    Number(worker.cpus) > 0 && Number(worker.cpus) <= 1 && Number(worker.pids_limit) > 0 && Number(worker.pids_limit) <= 128 &&
+    JSON.stringify(worker.tmpfs) === JSON.stringify(["/tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777"]) &&
+    worker.healthcheck?.test?.join(" ").includes("/tmp/rockdev-detector-tuning/ready"), "tuning_limits_invalid");
+  const mounts = worker.volumes ?? [], secrets = worker.secrets ?? [];
+  invariant(JSON.stringify(serviceNetworks(worker)) === JSON.stringify(["backend"]) && model.networks?.backend?.internal === true &&
+    worker.network_mode === undefined && (worker.ports ?? []).length === 0 && (worker.devices ?? []).length === 0 &&
+    (worker.configs ?? []).length === 0 && (worker.volumes_from ?? []).length === 0 && mounts.length === 1 &&
+    mounts[0].type === "volume" && mounts[0].source === "detector-data" &&
+    mounts[0].target === "/var/lib/rockdev-detector/inputs" && mounts[0].read_only === true &&
+    mounts[0].volume?.nocopy === true && mounts[0].volume?.subpath === "inputs" &&
+    secrets.length === 1 && secrets[0].source === "detector_tuning_token" && secrets[0].target === "detector_tuning_token",
+    "tuning_authority_boundary_invalid");
+  invariant(api.environment?.ROCKDEV_DETECTOR_TUNING_ENABLED === expected.ROCKDEV_DETECTOR_TUNING_ENABLED &&
+    api.environment?.ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST === expected.ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST &&
+    api.environment?.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE === expected.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE &&
+    (api.secrets ?? []).filter(secret => secret.source === "detector_tuning_token" && secret.target === "detector_tuning_token").length === 1,
+    "tuning_api_binding_invalid");
+  for (const [name, service] of Object.entries(model.services)) {
+    invariant(["api", "detector-tuning-worker"].includes(name) ||
+      !(service.secrets ?? []).some(secret => secret.source === "detector_tuning_token"), `tuning_token_exposed:${name}`);
+  }
+}
+
+export function validateTuningSecret(secretFiles) {
+  const token = secretFiles.get("detector_tuning_token")?.toString("utf8").trim();
+  invariant(/^[A-Za-z0-9._~-]{32,512}$/u.test(token ?? ""), "tuning_token_invalid");
+  for (const name of distinctSecretGroups[0]) {
+    if (name !== "detector_tuning_token" && secretFiles.has(name)) {
+      invariant(token !== secretFiles.get(name).toString("utf8").trim(), `tuning_token_reused:${name}`);
     }
   }
 }
@@ -725,7 +795,7 @@ export function validateRenderedCompose(
     secretNames.push(secret.name);
     secretFiles.push(secret.file);
   }
-  const expectedSecretCount = dgtEnabled ? 69 : 67;
+  const expectedSecretCount = dgtEnabled ? 70 : 68;
   invariant(secretNames.length === expectedSecretCount &&
     new Set(secretNames).size === secretNames.length &&
     new Set(secretFiles).size === secretFiles.length, "secret_files_not_distinct");
@@ -745,6 +815,7 @@ export function validateRenderedCompose(
     }
   }
   validateMerginCommandWorkers(model,environment);
+  validateDetectorTuning(model, environment, { allowExample });
   validateReleaseEnvironment(environment, { allowExample });
 }
 
@@ -1021,6 +1092,7 @@ export async function validateHostSecretFiles(model, environment) {
       await handle?.close().catch(() => undefined);
     }
   }
+  validateTuningSecret(secretFiles);
   for (const group of equalSecretGroups) {
     const expected = secretFiles.get(group[0]);
     invariant(group.every((name) => equalBytes(expected, secretFiles.get(name))),
