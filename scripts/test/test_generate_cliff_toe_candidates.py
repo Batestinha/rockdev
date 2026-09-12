@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -355,6 +357,19 @@ class CliffToeCoreTests(unittest.TestCase):
             combined = TUNING.evaluate_windows(tuning_arguments)
             windows.write_text(json.dumps([overlap, context]), encoding="utf8")
             self.assertEqual(TUNING.evaluate_windows(tuning_arguments), combined)
+            # Native integration reuses these exact raster/vector inputs and
+            # expected results; ordinary numerical tests need no Node runtime.
+            bridge = os.environ.get("ROCKDEV_TEST_TUNING_NATIVE_BRIDGE")
+            if bridge:
+                completed = subprocess.run(["node", bridge], input=json.dumps({
+                    "root": str(root), "python": sys.executable,
+                    "terrainScript": str(MODULE_PATH.with_name("detector-tuning-terrain.py")),
+                    "imageDigest": os.environ["ROCKDEV_TEST_NATIVE_IMAGE_DIGEST"],
+                    "configuration": detector_configuration, "windows": [overlap, context],
+                    "coverage": TUNING.index_source(str(analysis), str(aoi)), "expected": combined,
+                }), text=True, capture_output=True, check=False, timeout=50)
+                self.assertEqual(completed.returncode, 0, completed.stderr)
+                self.assertEqual(completed.stdout, "TUNING_NATIVE_BRIDGE_OK\n")
             detector_configuration["maximumCandidates"] = 1
             configuration_path.write_text(json.dumps(detector_configuration), encoding="utf8")
             self.assertEqual(TUNING.evaluate_windows(tuning_arguments)["fullWindowCandidateCount"], 1)
