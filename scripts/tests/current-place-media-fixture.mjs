@@ -5,7 +5,10 @@ import { RockdevPhotoService } from "../../services/api/src/rockdev/photo-servic
 import { RockdevDrawingExportService } from "../../services/api/src/rockdev/drawing-export-service.ts";
 import { RockdevPromotionService } from "../../services/api/src/rockdev/promotion-service.ts";
 import { HttpRockdbCatalogProposalBoundary } from "../../services/api/src/rockdev/catalog-proposal-boundary.ts";
+import { RockdevCatalogEvidenceService } from "../../services/api/src/rockdev/catalog-evidence-service.ts";
+import { DrawpileExportSourceProducer, PostgresDrawpileExportSourcePublicationDatabase } from "../../services/api/src/rockdev/drawpile-export-source-producer.ts";
 import { DrawpileOutboxWorker } from "../../services/api/src/rockdev/drawpile-outbox-worker.ts";
+import { DrawpileExportDatabase } from "../../services/drawpile-export-worker/src/database.ts";
 import { rejected, transaction } from "./current-place-workflows-fixture.mjs";
 
 // Extend the existing place/PostgreSQL harness with its existing current Boulder.
@@ -99,7 +102,7 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
     await owner.query(`UPDATE rockdev.development_place_containers SET lifecycle='DEVELOPMENT_ADVANCED',
       aggregate_revision=aggregate_revision+1 WHERE id=ANY($1::uuid[])`,[[fixture.region,fixture.area,fixture.sector]]);
     let submissions = 0, oversizedCancelled = false;
-    const catalogProposalId=randomUUID();
+    let catalogProposalId=randomUUID();
     const boundary = new HttpRockdbCatalogProposalBoundary("https://rockdb.topomare.test",1000,async (url,init) => {
       assert.equal(url,"https://rockdb.topomare.test/v1/catalog/proposals");
       assert.equal(init.headers.authorization,"Bearer isolated-curator-fixture");
@@ -192,6 +195,105 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
     await assert.rejects(photos.createUploadIntent(fixture.actor,fixture.boulder,uploadRequest()),{code:"boulder_unavailable"});
     await setLifecycle("SCOUTED");
     checks.push("ancestry locks serialize media admission with lifecycle changes; blocked retries make no gateway calls and retained export receipts remain readable");
+
+    // Run the existing export database adapter with a fake native result, then
+    // the real source producer and evidence provider under their runtime roles.
+    await worker.query("SET ROLE rockdev_drawpile_export_worker");
+    const exportDatabase = new DrawpileExportDatabase(poolFor(worker),"place-media-test",300);
+    await exportDatabase.assertAccessBoundary();
+    const freeze = await exportDatabase.claimFreeze();
+    assert.equal(freeze.export_job_id,exported.exportJobId);
+    const digest = (value) => createHash("sha256").update(value).digest("hex");
+    const jsonDigest = (value) => digest(canonicalJson(value));
+    const cut = {sessionUlid:freeze.drawpile_session_ulid,exportNonce:sha256,
+      recordingFileName:`.topomare-export-${freeze.drawpile_session_ulid}-${sha256}.dprec`,
+      recordingByteSize:4096,recordingSha256:digest("fixture native recording"),policyBindingSha256:pixelSha256,
+      resetStartId:1,firstHistoryPosition:0,historyPosition:27,sealedAt:new Date().toISOString()};
+    await exportDatabase.recordFreeze(freeze.claim_token,cut);
+    await exportDatabase.recordFreeze(freeze.claim_token,cut);
+    assert.deepEqual((await owner.query(`SELECT cut_assignment_claim_token,cut_assignment_execution_key
+      FROM rockdev.drawing_export_jobs WHERE id=$1`,[exported.exportJobId])).rows[0],
+      {cut_assignment_claim_token:freeze.claim_token,cut_assignment_execution_key:null});
+    await transaction(owner,null,async () => {
+      await rejected(owner,"UPDATE rockdev.drawing_export_jobs SET cut_assignment_claim_token=$2 WHERE id=$1",
+        [exported.exportJobId,randomUUID()],/immutable/u);
+    });
+    const verification = await exportDatabase.claimVerification();
+    const manifest = {historyIndex:{sessionUlid:cut.sessionUlid,resetStartId:cut.resetStartId,
+      firstHistoryPosition:cut.firstHistoryPosition,historyPosition:cut.historyPosition},
+      rawHistorySha256:cut.recordingSha256,filteredHistorySha256:digest("fixture filtered recording"),
+      backgroundPixelSha256:pixelSha256};
+    const bundle = {id:verification.drawing_export_bundle_id,manifest,manifestSha256:jsonDigest(manifest),
+      bundleSha256:jsonDigest({manifest,document:topo.drawingDocumentId}),backgroundBlobSha256:sha256,
+      backgroundPixelSha256:pixelSha256,replayedBackgroundPixelSha256:pixelSha256,
+      rawHistorySha256:cut.recordingSha256,filteredHistorySha256:manifest.filteredHistorySha256,
+      deniedMessageCount:0,deniedMessageAuditSha256:digest("fixture denied audit"),annotationMessageCount:0,
+      operatorPutImageCount:1,untrustedPutImageCount:0,photoDrawpileLayerId:1,photoLayerBottomVerified:true,
+      activeLineMappingVerified:true,routeBrushPolicyVerified:true,caughtUpIndexEchoVerified:true,
+      observedAdminDescriptionSha256:verification.expected_admin_description_sha256,
+      rawRecordingSealSha256:cut.recordingSha256,rawRecordingSealedAt:cut.sealedAt,
+      replayToolDigestSha256:sha256,protocolDigestSha256:sha256,aclVerified:true,replayVerified:true,
+      verifierServiceId:"isolated-fake-native",verifierKeyId:"isolated-key",verificationSignature:"a".repeat(86),
+      verifiedAt:new Date().toISOString()};
+    // Reuse the tiny PNG from the existing source-producer/native fixtures.
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWMQ1Y38D8IMMAYAM+YGaW/gw7sAAAAASUVORK5CYII=","base64");
+    const signed = Buffer.from(canonicalJson({schemaVersion:1,manifest,manifestSha256:bundle.manifestSha256,
+      verifierKeyId:bundle.verifierKeyId,verificationSignature:bundle.verificationSignature}));
+    const artifacts = ["RAW_DPREC","ACL_FILTERED_DPREC","DENIED_MESSAGE_AUDIT","DPCS","ORA","PNG","SIGNED_MANIFEST"].map((kind) => {
+      const bytes = kind === "PNG" ? png : kind === "SIGNED_MANIFEST" ? signed : Buffer.from(`fixture ${kind}`);
+      const sha = kind === "RAW_DPREC" ? bundle.rawHistorySha256 : kind === "ACL_FILTERED_DPREC" ? bundle.filteredHistorySha256
+        : kind === "DENIED_MESSAGE_AUDIT" ? bundle.deniedMessageAuditSha256 : digest(bytes);
+      return {id:randomUUID(),kind,object_key:`sha256/${sha.slice(0,2)}/${sha}`,sha256:sha,byte_size:bytes.length,
+        mime_type:kind === "PNG" ? "image/png" : kind === "SIGNED_MANIFEST" ? "application/json" : "application/octet-stream"};
+    });
+    assert.equal(await exportDatabase.completeVerification(verification.claim_token,bundle,artifacts),bundle.id);
+    assert.equal(await exportDatabase.completeVerification(verification.claim_token,bundle,artifacts),bundle.id);
+    const publication = await exportDatabase.claimPublication();
+    await assert.rejects(exportDatabase.completePublication(publication.claim_token),/receipt is not bound/u);
+    await owner.query(`UPDATE rockdev.development_place_containers SET lifecycle='DEVELOPMENT_ADVANCED',
+      aggregate_revision=aggregate_revision+1 WHERE id=ANY($1::uuid[])`,[[fixture.region,fixture.area,fixture.sector]]);
+    await assert.rejects(seal(fixture.boulder),{code:"snapshot_not_ready"});
+    let sourceReceipt, sourceWrites=0;
+    const producer = new DrawpileExportSourceProducer(new PostgresDrawpileExportSourcePublicationDatabase(pool),{
+      reconcile:async () => sourceReceipt,
+      publish:async (request,bytes) => {
+        sourceWrites++; assert.deepEqual(bytes,png);
+        const body={schemaVersion:1,authority:"DRAWPILE_EXPORT_WRITE",requestId:request.requestId,
+          requestSha256:jsonDigest(request),sourceBindingSha256:jsonDigest(request.sourceBinding),
+          object:{schemaVersion:1,objectKey:publication.object_key,sha256:digest(png),byteSize:png.length,
+            mimeType:"image/png",width:2,height:2,canonicalPixelSha256:pixelSha256,pixelDecoderSha256:sha256,
+            verifiedAt:new Date().toISOString()}};
+        sourceReceipt={...body,receiptSha256:jsonDigest(body)};
+        return sourceReceipt;
+      },
+    });
+    await producer.publish(publication.export_artifact_id,png);
+    await producer.publish(publication.export_artifact_id,png);
+    assert.equal(sourceWrites,1);
+    await exportDatabase.completePublication(publication.claim_token);
+    const topoSnapshot=await seal(fixture.boulder);
+    assert.equal(topoSnapshot.media.exports[0].id,bundle.id);
+    catalogProposalId=randomUUID();
+    await submit(topoSnapshot.snapshotId,{mutationId:randomUUID(),expectedSnapshotSha256:topoSnapshot.snapshotSha256,
+      expectedAggregateRevision:topoSnapshot.subtree[0].aggregateRevision});
+    const topoChange=topoSnapshot.envelope.changes.find((change)=>change.entityKind==="TOPO");
+    const evidenceRequest={schemaVersion:1,contract:"topomare.rockdev.catalog-evidence.v1",requestId:randomUUID(),
+      proposalId:catalogProposalId,proposalPayloadSha256:jsonDigest(topoSnapshot.envelope),
+      importRequest:{schemaVersion:1,idempotencyKey:randomUUID(),topos:[{localRef:topoChange.localRef,
+        photoRightsStatement:"Isolated fixture photo permission",exportRightsStatement:"Isolated fixture export permission"}]}};
+    const evidenceService=new RockdevCatalogEvidenceService(pool);
+    const evidence=await evidenceService.load(catalogProposalId,evidenceRequest);
+    assert.equal(evidence.topos[0].sourceSnapshotId,topoSnapshot.snapshotId);
+    assert.equal(evidence.topos[0].photoSource.protectedPhotoId,completed.photoId);
+    assert.equal(evidence.topos[0].exportSource.exportArtifactId,publication.export_artifact_id);
+    assert.deepEqual(evidence.topos[0].lines.map((row)=>row.rockdevLineId),[line.lineId]);
+    assert.equal(evidence.topos[0].lineMappingSha256,(await api.query(
+      "SELECT rockdev.drawpile_export_line_mapping_sha256($1) AS digest",[bundle.id])).rows[0].digest);
+    await assert.rejects(evidenceService.load(catalogProposalId,{...evidenceRequest,proposalPayloadSha256:sha256}),{code:"conflict"});
+    await owner.query(`UPDATE rockdev.development_place_containers SET lifecycle='SCOUTED',
+      aggregate_revision=aggregate_revision+1 WHERE id=ANY($1::uuid[])`,[[fixture.region,fixture.area,fixture.sector]]);
+    await worker.query("SET ROLE rockdev_drawpile_worker");
+    checks.push("current topo export requires a durable PNG source receipt; current promotion pins and provider evidence preserve its exact photo, artifact and semantic line mapping");
 
     const second = await photos.completeUpload(fixture.actor,pending.uploadId,{});
     const secondTopo = await photos.startTopo(fixture.actor,second.photoId,{expectedBackgroundPixelSha256:pixelSha256});
