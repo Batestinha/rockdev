@@ -2,8 +2,6 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
   drawpileRouteLayerName,
-  RockdevBoulderCreateRequestSchema,
-  RockdevBoulderCreateResponseSchema,
   RockdevLineCreateRequestSchema,
   RockdevLineCreateResponseSchema,
   RockdevPhotoDeleteRequestSchema,
@@ -14,13 +12,10 @@ import {
   RockdevPhotoUploadIntentRequestSchema,
   RockdevPhotoUploadIntentResponseSchema,
   RockdevPlaceMediaResponseSchema,
-  RockdevSiteMediaResponseSchema,
   RockdevTopoStartRequestSchema,
   RockdevTopoStartResponseSchema,
   type UploadGatewayRejectionReceipt,
   UuidSchema,
-  type RockdevBoulderCreateRequest,
-  type RockdevBoulderCreateResponse,
   type RockdevLineCreateRequest,
   type RockdevLineCreateResponse,
   type RockdevPhotoDeleteResponse,
@@ -29,7 +24,6 @@ import {
   type RockdevPhotoUploadIntentRequest,
   type RockdevPhotoUploadIntentResponse,
   type RockdevPlaceMediaResponse,
-  type RockdevSiteMediaResponse,
   type RockdevTopoStartRequest,
   type RockdevTopoStartResponse,
 } from "@topomare/rockdev-contracts";
@@ -101,8 +95,8 @@ type RockdevMediaPermission =
 
 type MediaErrorCode =
   | "permission_denied"
-  | "site_not_found"
-  | "site_unavailable"
+  | "place_not_found"
+  | "place_unavailable"
   | "boulder_not_found"
   | "boulder_unavailable"
   | "photo_not_found"
@@ -129,22 +123,6 @@ export class RockdevPhotoPolicyError extends Error {
   ) {
     super(message);
   }
-}
-
-interface SiteAvailabilityRow {
-  id: string;
-  current_state: "POTENTIAL_UNVISITED" | "SCOUTED" | "BUSTED" | "DEVELOPMENT_STARTED" | "DEVELOPMENT_ADVANCED";
-  archived_at: Date | null;
-}
-
-interface BoulderRow {
-  id: string;
-  site_id: string;
-  name: string;
-  notes: string | null;
-  source_kind: "DIRECT" | "MERGIN";
-  created_at: Date;
-  archived_at: Date | null;
 }
 
 interface PlaceMediaBoulderRow {
@@ -244,205 +222,6 @@ export class RockdevPhotoService {
     private readonly now: () => Date = () => new Date(),
   ) {}
 
-  async listSiteMedia(actorUserIdInput: string, siteIdInput: string): Promise<RockdevSiteMediaResponse> {
-    const actorUserId = UuidSchema.parse(actorUserIdInput);
-    const siteId = UuidSchema.parse(siteIdInput);
-    await this.requirePermission(actorUserId, "rockdev.view");
-    const [site, boulders, decisions] = await Promise.all([
-      this.siteAvailability(this.pool, siteId),
-      this.pool.query<BoulderRow>(
-        `
-          SELECT id, site_id, name, notes, source_kind, created_at, archived_at
-          FROM rockdev.boulders
-          WHERE site_id = $1 AND archived_at IS NULL
-          ORDER BY name, id
-        `,
-        [siteId],
-      ),
-      Promise.all([
-        this.decision(actorUserId, "rockdev.boulder.add"),
-        this.decision(actorUserId, "rockdev.photo.add"),
-        this.decision(actorUserId, "rockdev.photo.delete-own-unfrozen"),
-        this.decision(actorUserId, "rockdev.topo.draw"),
-        this.decision(actorUserId, "rockdev.admin"),
-      ]),
-    ]);
-    if (!site || site.archived_at) {
-      throw new RockdevPhotoPolicyError("site_not_found", "Rockdev site was not found");
-    }
-
-    const boulderIds = boulders.rows.map((row) => row.id);
-    const photos = boulderIds.length === 0
-      ? { rows: [] as PhotoListRow[] }
-      : await this.pool.query<PhotoListRow>(
-          `
-            SELECT photo.id, submission.boulder_id, submission.source_kind,
-                   photo.uploader_user_id, photo.freeze_state,
-                   photo.canonical_pixel_sha256, submission.captured_at,
-                   blob.sha256 AS blob_sha256, blob.mime_type, blob.width, blob.height
-            FROM rockdev.photo_submissions AS submission
-            JOIN rockdev.protected_photos AS photo ON photo.submission_id = submission.id
-            JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
-            WHERE submission.boulder_id = ANY($1::uuid[])
-              AND submission.archived_at IS NULL
-              AND photo.deleted_at IS NULL
-              AND blob.purged_at IS NULL
-            ORDER BY submission.captured_at DESC, photo.id
-          `,
-          [boulderIds],
-        );
-    const photoIds = photos.rows.map((row) => row.id);
-    const drawings = photoIds.length === 0
-      ? { rows: [] as DrawingRow[] }
-      : await this.pool.query<DrawingRow>(
-          `
-            SELECT id, photo_id, state, drawpile_session_ulid, export_freeze_state
-            FROM rockdev.drawing_documents
-            WHERE photo_id = ANY($1::uuid[])
-          `,
-          [photoIds],
-        );
-    const drawingIds = drawings.rows.map((row) => row.id);
-    const lines = drawingIds.length === 0
-      ? { rows: [] as LineRow[] }
-      : await this.pool.query<LineRow>(
-          `
-            SELECT id, drawing_document_id, stable_code, semantic_layer_id,
-                   drawpile_layer_id, label, problem_name, grade_system,
-                   grade_value, description, state
-            FROM rockdev.topo_lines
-            WHERE drawing_document_id = ANY($1::uuid[])
-            ORDER BY stable_code, id
-          `,
-          [drawingIds],
-        );
-    const exports = drawingIds.length === 0
-      ? { rows: [] as DrawingExportRow[] }
-      : await this.pool.query<DrawingExportRow>(
-          `
-            SELECT DISTINCT ON (job.drawing_document_id)
-                   job.drawing_document_id, job.id AS export_job_id,
-                   job.state, job.requested_at, job.failure_detail,
-                   png.id AS png_artifact_id,
-                   publication.source_receipt IS NOT NULL AS source_receipted
-            FROM rockdev.drawing_export_jobs AS job
-            LEFT JOIN rockdev.drawing_export_bundles AS bundle
-              ON bundle.export_job_id = job.id
-            LEFT JOIN rockdev.drawing_export_artifacts AS png
-              ON png.bundle_id = bundle.id AND png.kind = 'PNG'
-            LEFT JOIN rockdev.drawpile_export_source_publications AS publication
-              ON publication.export_artifact_id = png.id
-            WHERE job.drawing_document_id = ANY($1::uuid[])
-            ORDER BY job.drawing_document_id, job.requested_at DESC, job.id DESC
-          `,
-          [drawingIds],
-        );
-
-    const [canAddBoulder, canAddPhoto, canDeleteOwn, canDrawTopo, isAdmin] = decisions;
-    const siteAvailable = site.current_state !== "BUSTED";
-    return RockdevSiteMediaResponseSchema.parse({
-      siteId,
-      acceptsNewBoulderMedia: siteAvailable,
-      boulders: boulders.rows.map((boulder) => ({
-        id: boulder.id,
-        siteId: boulder.site_id,
-        name: boulder.name,
-        ...(boulder.notes ? { notes: boulder.notes } : {}),
-        source: boulder.source_kind,
-        createdAt: boulder.created_at.toISOString(),
-        photos: photos.rows
-          .filter((photo) => photo.boulder_id === boulder.id)
-          .map((photo) => {
-            const drawing = drawings.rows.find((row) => row.photo_id === photo.id);
-            const drawingLines = drawing
-              ? lines.rows.filter((line) => line.drawing_document_id === drawing.id)
-              : [];
-            const latestExport = drawing
-              ? exports.rows.find((row) => row.drawing_document_id === drawing.id)
-              : undefined;
-            return {
-              id: photo.id,
-              source: photo.source_kind,
-              blobSha256: photo.blob_sha256,
-              canonicalPixelSha256: photo.canonical_pixel_sha256,
-              mimeType: photo.mime_type,
-              width: photo.width,
-              height: photo.height,
-              capturedAt: photo.captured_at.toISOString(),
-              frozen: photo.freeze_state === "FROZEN",
-              uploadedByCurrentUser: photo.uploader_user_id === actorUserId,
-              canDelete:
-                isAdmin ||
-                (canDeleteOwn &&
-                  photo.uploader_user_id === actorUserId &&
-                  photo.freeze_state === "AVAILABLE"),
-              canStartTopo: canDrawTopo && siteAvailable && drawing === undefined,
-              ...(drawing
-                ? {
-                    drawing: {
-                      id: drawing.id,
-                      state: drawing.state,
-                      canRequestExport:
-                        canDrawTopo &&
-                        siteAvailable &&
-                        drawing.state === "ACTIVE" &&
-                        drawing.export_freeze_state === "EDITABLE" &&
-                        drawingLines.some((line) => line.state === "ACTIVE") &&
-                        drawingLines
-                          .filter((line) => line.state === "ACTIVE")
-                          .every((line) => line.drawpile_layer_id !== null) &&
-                        latestExport === undefined,
-                      ...(latestExport ? {
-                        latestExport: {
-                          exportJobId: latestExport.export_job_id,
-                          state: latestExport.state,
-                          publicationState: latestExport.png_artifact_id === null
-                            ? "NOT_READY"
-                            : latestExport.source_receipted
-                              ? "RECEIPTED"
-                              : "PENDING",
-                          requestedAt: latestExport.requested_at.toISOString(),
-                          ...(latestExport.state === "FAILED" ? {
-                            failureCode: latestExport.failure_detail &&
-                              /^[a-z0-9_]{1,80}$/u.test(latestExport.failure_detail)
-                              ? latestExport.failure_detail
-                              : "unexpected_failure",
-                          } : {}),
-                        },
-                      } : {}),
-                      ...(drawing.drawpile_session_ulid
-                        ? { drawpileSessionUlid: drawing.drawpile_session_ulid }
-                        : {}),
-                      lines: drawingLines
-                        .map((line) => ({
-                          id: line.id,
-                          stableCode: line.stable_code,
-                          semanticLayerId: line.semantic_layer_id,
-                          ...(line.drawpile_layer_id
-                            ? { drawpileLayerId: this.safeInteger(line.drawpile_layer_id, "Drawpile layer ID") }
-                            : {}),
-                          label: line.label,
-                          problemName: line.problem_name,
-                          ...(line.grade_system ? { gradeSystem: line.grade_system } : {}),
-                          ...(line.grade_value ? { gradeValue: line.grade_value } : {}),
-                          ...(line.description ? { description: line.description } : {}),
-                          state: line.state,
-                        })),
-                    },
-                  }
-                : {}),
-            };
-          }),
-      })),
-      capabilities: {
-        canAddBoulder: canAddBoulder && siteAvailable,
-        canAddPhoto: canAddPhoto && siteAvailable,
-        canDrawTopo: canDrawTopo && siteAvailable,
-        isAdmin,
-      },
-    });
-  }
-
   async listPlaceMedia(
     actorUserIdInput: string,
     placeIdInput: string,
@@ -471,7 +250,7 @@ export class RockdevPhotoService {
     const target = scope.rows[0];
     if (!target) {
       throw new RockdevPhotoPolicyError(
-        "site_not_found",
+        "place_not_found",
         "place media is available only for an active Sector or Boulder",
       );
     }
@@ -500,7 +279,7 @@ export class RockdevPhotoService {
     ]);
     if (boulders.rows.length > 2_000) {
       throw new RockdevPhotoPolicyError(
-        "site_unavailable",
+        "place_unavailable",
         "place media exceeds the bounded response",
       );
     }
@@ -649,108 +428,6 @@ export class RockdevPhotoService {
     });
   }
 
-  async createBoulder(
-    actorUserIdInput: string,
-    siteIdInput: string,
-    requestInput: RockdevBoulderCreateRequest,
-  ): Promise<RockdevBoulderCreateResponse> {
-    const actorUserId = UuidSchema.parse(actorUserIdInput);
-    const siteId = UuidSchema.parse(siteIdInput);
-    const request = RockdevBoulderCreateRequestSchema.parse(requestInput);
-    await this.requirePermission(actorUserId, "rockdev.boulder.add");
-    const requestSha256 = this.requestDigest("BOULDER_CREATED", { siteId, ...request });
-    const client = await this.pool.connect();
-    try {
-      await client.query("BEGIN");
-      await this.lockMutation(client, actorUserId, request.mutationId);
-      const replay = await client.query<{ request_sha256: string; response_snapshot: unknown }>(
-        `
-          SELECT request_sha256, response_snapshot
-          FROM rockdev.boulder_actions
-          WHERE actor_user_id = $1 AND mutation_id = $2
-        `,
-        [actorUserId, request.mutationId],
-      );
-      const existing = replay.rows[0];
-      if (existing) {
-        if (existing.request_sha256 !== requestSha256) {
-          throw new RockdevPhotoPolicyError(
-            "idempotency_conflict",
-            "Boulder mutation ID was already used for a different request",
-          );
-        }
-        const response = RockdevBoulderCreateResponseSchema.parse(existing.response_snapshot);
-        await client.query("COMMIT");
-        return { ...response, replayed: true };
-      }
-
-      const site = await this.siteAvailability(client, siteId, true);
-      if (!site || site.archived_at) {
-        throw new RockdevPhotoPolicyError("site_not_found", "Rockdev site was not found");
-      }
-      if (site.current_state === "BUSTED") {
-        throw new RockdevPhotoPolicyError(
-          "site_unavailable",
-          "Busted locations cannot accept boulders",
-        );
-      }
-
-      const boulderId = randomUUID();
-      const actionId = randomUUID();
-      const inserted = await client.query<BoulderRow>(
-        `
-          INSERT INTO rockdev.boulders (
-            id, site_id, name, notes, source_kind, created_by
-          ) VALUES ($1, $2, $3, $4, 'DIRECT', $5)
-          RETURNING id, site_id, name, notes, source_kind, created_at, archived_at
-        `,
-        [boulderId, siteId, request.name, request.notes ?? null, actorUserId],
-      );
-      const row = inserted.rows[0];
-      if (!row) throw new Error("direct boulder insert returned no row");
-      const response = RockdevBoulderCreateResponseSchema.parse({
-        boulder: {
-          id: row.id,
-          siteId: row.site_id,
-          name: row.name,
-          ...(row.notes ? { notes: row.notes } : {}),
-          source: row.source_kind,
-          createdAt: row.created_at.toISOString(),
-          photos: [],
-        },
-        replayed: false,
-      });
-      await client.query(
-        `
-          INSERT INTO rockdev.boulder_actions (
-            id, mutation_id, action_kind, target_boulder_id, target_site_id,
-            actor_user_id, request_sha256, response_snapshot, occurred_at
-          ) VALUES ($1, $2, 'BOULDER_CREATED', $3, $4, $5, $6, $7::jsonb, clock_timestamp())
-        `,
-        [actionId, request.mutationId, boulderId, siteId, actorUserId, requestSha256, JSON.stringify(response)],
-      );
-      await this.audit(client, actorUserId, "rockdev.boulder.direct.created", boulderId, {
-        actionId,
-        mutationId: request.mutationId,
-        siteId,
-      });
-      await this.enqueue(client, "rockdev.boulder.direct.created", boulderId, {
-        actionId,
-        mutationId: request.mutationId,
-        actorUserId,
-        siteId,
-        boulder: response.boulder,
-      });
-      await client.query("COMMIT");
-      return response;
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally {
-      client.release();
-    }
-  }
-
   async createUploadIntent(
     actorUserIdInput: string,
     boulderIdInput: string,
@@ -797,49 +474,11 @@ export class RockdevPhotoService {
         if (this.uploadIntentExpired(intent)) {
           await this.recordUploadIntentExpired(client, intent, actorUserId);
           expired = true;
+        } else {
+          await this.assertCurrentPhotoTarget(client, boulderId);
         }
       } else {
-        const availability = await client.query<{
-          boulder_archived_at: Date | null;
-          boulder_tombstoned_at: Date | null;
-          place_epoch: number;
-          v2_ancestor_blocked: boolean;
-          site_state: SiteAvailabilityRow["current_state"] | null;
-          site_archived_at: Date | null;
-        }>(
-          `
-            SELECT boulder.archived_at AS boulder_archived_at,
-                   boulder.tombstoned_at AS boulder_tombstoned_at,
-                   boulder.place_epoch,
-                   CASE WHEN boulder.place_epoch = 2
-                     THEN rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id)
-                     ELSE false
-                   END AS v2_ancestor_blocked,
-                   site.current_state AS site_state,
-                   site.archived_at AS site_archived_at
-            FROM rockdev.boulders AS boulder
-            LEFT JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
-            WHERE boulder.id = $1
-            FOR UPDATE OF boulder
-          `,
-          [boulderId],
-        );
-        const target = availability.rows[0];
-        if (!target) {
-          throw new RockdevPhotoPolicyError("boulder_not_found", "Rockdev boulder was not found");
-        }
-        if (
-          target.boulder_archived_at ||
-          target.boulder_tombstoned_at ||
-          target.v2_ancestor_blocked ||
-          (target.place_epoch === 1 &&
-            (target.site_archived_at || !target.site_state || target.site_state === "BUSTED"))
-        ) {
-          throw new RockdevPhotoPolicyError(
-            "boulder_unavailable",
-            "Busted or archived Rockdev records cannot accept photos",
-          );
-        }
+        await this.assertCurrentPhotoTarget(client, boulderId);
         const uploadId = randomUUID();
         const expiresAt = new Date(this.now().getTime() + 15 * 60 * 1_000);
         const inserted = await client.query<UploadIntentRow>(
@@ -939,6 +578,7 @@ export class RockdevPhotoService {
     const initial = await this.readUploadIntent(uploadId);
     this.assertUploadFinalizeEligible(initial, actorUserId);
     if (initial.state === "COMPLETED") return this.completedUploadResponse(initial);
+    await this.assertCurrentPhotoTarget(this.pool, initial.boulder_id);
 
     let verified: Awaited<ReturnType<RockdevMediaGateway["finalizeUpload"]>>;
     try {
@@ -1012,34 +652,7 @@ export class RockdevPhotoService {
         return response;
       }
 
-      const availability = await client.query<{ available: boolean }>(
-        `
-          SELECT (
-            boulder.archived_at IS NULL
-            AND boulder.tombstoned_at IS NULL
-            AND (
-              (boulder.place_epoch = 1
-                AND site.id IS NOT NULL
-                AND site.archived_at IS NULL
-                AND site.current_state <> 'BUSTED')
-              OR
-              (boulder.place_epoch = 2
-                AND NOT rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id))
-            )
-          ) AS available
-          FROM rockdev.boulders AS boulder
-          LEFT JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
-          WHERE boulder.id = $1
-          FOR UPDATE OF boulder
-        `,
-        [intent.boulder_id],
-      );
-      if (!availability.rows[0]?.available) {
-        throw new RockdevPhotoPolicyError(
-          "boulder_unavailable",
-          "Busted, archived, or deleted Rockdev records cannot accept photos",
-        );
-      }
+      await this.assertCurrentPhotoTarget(client, intent.boulder_id);
 
       const blobResult = await client.query<{
         id: string;
@@ -1253,31 +866,25 @@ export class RockdevPhotoService {
       await client.query("BEGIN");
       const available = await client.query<{
         canonical_pixel_sha256: string;
+        submission_archived_at: Date | null;
         deleted_at: Date | null;
         purged_at: Date | null;
         boulder_archived_at: Date | null;
         boulder_tombstoned_at: Date | null;
         place_epoch: number;
         v2_ancestor_blocked: boolean;
-        site_archived_at: Date | null;
-        site_state: SiteAvailabilityRow["current_state"] | null;
       }>(
         `
           SELECT photo.canonical_pixel_sha256, photo.deleted_at, blob.purged_at,
+                 submission.archived_at AS submission_archived_at,
                  boulder.archived_at AS boulder_archived_at,
                  boulder.tombstoned_at AS boulder_tombstoned_at,
                  boulder.place_epoch,
-                 CASE WHEN boulder.place_epoch = 2
-                   THEN rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id)
-                   ELSE false
-                 END AS v2_ancestor_blocked,
-                 site.archived_at AS site_archived_at,
-                 site.current_state AS site_state
+                 NOT rockdev.lock_current_media_boulder(boulder.id) AS v2_ancestor_blocked
           FROM rockdev.protected_photos AS photo
           JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
           JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
           JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
-          LEFT JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
           WHERE photo.id = $1
           FOR UPDATE OF photo, boulder
         `,
@@ -1292,17 +899,15 @@ export class RockdevPhotoService {
       }
       if (
         targetPhoto.purged_at ||
+        targetPhoto.submission_archived_at ||
         targetPhoto.boulder_archived_at ||
         targetPhoto.boulder_tombstoned_at ||
         targetPhoto.v2_ancestor_blocked ||
-        (targetPhoto.place_epoch === 1 &&
-          (targetPhoto.site_archived_at ||
-            !targetPhoto.site_state ||
-            targetPhoto.site_state === "BUSTED"))
+        targetPhoto.place_epoch !== 2
       ) {
         throw new RockdevPhotoPolicyError(
-          "site_unavailable",
-          "Unavailable sites or boulders cannot start topo work",
+          "boulder_unavailable",
+          "Retired or unavailable Boulders cannot start topo work",
         );
       }
       if (targetPhoto.canonical_pixel_sha256 !== request.expectedBackgroundPixelSha256) {
@@ -1429,33 +1034,27 @@ export class RockdevPhotoService {
         state: "PENDING_PROVISION" | "ACTIVE" | "ARCHIVED" | "FAILED";
         export_freeze_state: "EDITABLE" | "FREEZING" | "FROZEN";
         photo_deleted_at: Date | null;
+        submission_archived_at: Date | null;
         blob_purged_at: Date | null;
         boulder_archived_at: Date | null;
         boulder_tombstoned_at: Date | null;
         place_epoch: number;
         v2_ancestor_blocked: boolean;
-        site_archived_at: Date | null;
-        site_state: SiteAvailabilityRow["current_state"] | null;
       }>(
         `
           SELECT document.state, document.export_freeze_state,
                  photo.deleted_at AS photo_deleted_at,
+                 submission.archived_at AS submission_archived_at,
                  blob.purged_at AS blob_purged_at,
                  boulder.archived_at AS boulder_archived_at,
                  boulder.tombstoned_at AS boulder_tombstoned_at,
                  boulder.place_epoch,
-                 CASE WHEN boulder.place_epoch = 2
-                   THEN rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id)
-                   ELSE false
-                 END AS v2_ancestor_blocked,
-                 site.archived_at AS site_archived_at,
-                 site.current_state AS site_state
+                 NOT rockdev.lock_current_media_boulder(boulder.id) AS v2_ancestor_blocked
           FROM rockdev.drawing_documents AS document
           JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
           JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
           JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
           JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
-          LEFT JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
           WHERE document.id = $1
           FOR UPDATE OF document, photo, boulder
         `,
@@ -1469,14 +1068,12 @@ export class RockdevPhotoService {
         (target.state !== "PENDING_PROVISION" && target.state !== "ACTIVE") ||
         target.export_freeze_state !== "EDITABLE" ||
         target.photo_deleted_at !== null ||
+        target.submission_archived_at !== null ||
         target.blob_purged_at !== null ||
         target.boulder_archived_at !== null ||
         target.boulder_tombstoned_at !== null ||
         target.v2_ancestor_blocked ||
-        (target.place_epoch === 1 &&
-          (target.site_archived_at !== null ||
-            !target.site_state ||
-            target.site_state === "BUSTED"))
+        target.place_epoch !== 2
       ) {
         throw new RockdevPhotoPolicyError(
           "drawing_unavailable",
@@ -1960,21 +1557,15 @@ export class RockdevPhotoService {
     });
   }
 
-  private async siteAvailability(
-    queryable: Pick<DatabasePool, "query">,
-    siteId: string,
-    lock = false,
-  ): Promise<SiteAvailabilityRow | undefined> {
-    const result = await queryable.query<SiteAvailabilityRow>(
-      `
-        SELECT id, current_state, archived_at
-        FROM rockdev.development_sites
-        WHERE id = $1
-        ${lock ? "FOR UPDATE" : ""}
-      `,
-      [siteId],
-    );
-    return result.rows[0];
+  private async assertCurrentPhotoTarget(queryable: Pick<DatabasePool, "query">, boulderId: string): Promise<void> {
+    const result = await queryable.query<{ available: boolean }>(`
+      SELECT rockdev.lock_current_media_boulder(boulder.id) AS available
+      FROM rockdev.boulders AS boulder WHERE boulder.id = $1
+    `, [boulderId]);
+    if (!result.rows[0]) throw new RockdevPhotoPolicyError("boulder_not_found", "Boulder was not found");
+    if (result.rows[0].available !== true) {
+      throw new RockdevPhotoPolicyError("boulder_unavailable", "Retired or unavailable Boulders cannot accept photos");
+    }
   }
 
   private async decision(actorUserId: string, permission: RockdevMediaPermission): Promise<boolean> {

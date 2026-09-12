@@ -8,6 +8,7 @@ import { verifyPlaceCommandPublisher } from "./current-place-command-publisher-f
 import { verifyPlaceCommandReconciliation } from "./current-place-command-reconciliation-fixture.mjs";
 import { verifyPlaceCommandRecovery } from "./current-place-command-recovery-fixture.mjs";
 import { verifyActiveClientRetirement } from "./active-client-retirement-fixture.mjs";
+import { verifyCurrentPlaceMedia } from "./current-place-media-fixture.mjs";
 
 // This bundled worker executes only in the harness-owned disposable API image.
 const pg = createRequire("/app/package.json")("pg");
@@ -60,8 +61,9 @@ try {
   const beforeRetirement = await historicalEvidence(upgrade);
   await migrate(upgrade,migrations.slice(workflowsIndex+1),"upgrade");
   assert.deepEqual(await historicalEvidence(upgrade),beforeRetirement);
-  report.checks.push("migration 049 is additive and preserves existing policy-1 reviews and current command evidence");
+  report.checks.push("client retirement and current media migrations preserve existing policy-1 reviews and current command evidence");
   await verifyActiveClientRetirement(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
+  await verifyCurrentPlaceMedia(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
   await verifyPlaceCommandApi(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
   await verifyPlaceCommandPublisher(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));
   await verifyPlaceCommandRecovery(upgrade,fixture,report.checks,()=>database("rockdev_upgrade"));

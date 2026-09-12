@@ -44,6 +44,7 @@ const productionMigrationTargets = new Set([
   "047_field_v2_projection_and_offline_sync_v3.sql",
   "048_current_place_workflows.sql",
   "049_active_client_retirement.sql",
+  "051_current_place_media.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -224,7 +225,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   const migrationTarget = requireEnvironment(environment, "ROCKDEV_MIGRATION_TARGET");
   invariant(productionMigrationTargets.has(migrationTarget), "migration_target_invalid");
   if (requireEnvironment(environment, "ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED") === "true") {
-    invariant(["048_current_place_workflows.sql", "049_active_client_retirement.sql"].includes(migrationTarget) &&
+    invariant(["048_current_place_workflows.sql", "049_active_client_retirement.sql", "051_current_place_media.sql"].includes(migrationTarget) &&
       requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") === "true", "migration_target_command_flag_mismatch");
   }
   if (requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") === "true" ||
@@ -238,6 +239,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
       "047_field_v2_projection_and_offline_sync_v3.sql",
       "048_current_place_workflows.sql",
       "049_active_client_retirement.sql",
+      "051_current_place_media.sql",
     ].includes(migrationTarget),
       "migration_target_feature_flag_mismatch");
   }

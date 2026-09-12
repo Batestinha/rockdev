@@ -1,9 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   RockdevBootstrapV3Schema,
-  RockdevBoulderCreateRequestSchema,
   RockdevCatalogEvidenceRequestV1Schema,
-  RockdevCatalogProposalRequestSchema,
   RockdevDrawingExportRequestSchema,
   RockdevDetectorActivationRequestSchema,
   RockdevDetectorMapCandidateKindSchema,
@@ -78,9 +76,6 @@ import {
   RockdevPhotoUploadCompletionRequestSchema,
   RockdevPhotoUploadIntentRequestSchema,
   RockdevPortableMapPackCreateV2RequestSchema,
-  RockdevPromotionSnapshotRequestSchema,
-  RockdevSiteStateSchema,
-  RockdevSiteTransitionRequestSchema,
   RockdevTopoStartRequestSchema,
   UuidSchema,
   type RockdevPermissionKey,
@@ -140,10 +135,6 @@ import {
   RockdevPromotionError,
   RockdevPromotionService,
 } from "./rockdev/promotion-service.js";
-import {
-  RockdevSiteService,
-  RockdevSiteWorkflowError,
-} from "./rockdev/site-service.js";
 import { RockdevPlaceError, RockdevPlaceService } from "./rockdev/place-service.js";
 import { RockdevPlaceCommandError, RockdevPlaceCommandService } from "./rockdev/place-command-service.js";
 import {
@@ -164,7 +155,6 @@ import {
 } from "./rockdev/lneg-shadow-service.js";
 
 const IdParamsSchema = (key: string) => z.object({ [key]: UuidSchema }).strict();
-const SiteParamsSchema = IdParamsSchema("siteId");
 const BoulderParamsSchema = IdParamsSchema("boulderId");
 const PhotoParamsSchema = IdParamsSchema("photoId");
 const UploadParamsSchema = IdParamsSchema("uploadId");
@@ -227,32 +217,6 @@ const DetectorCandidateQuerySchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, message: "detector viewport exceeds its bound" });
   }
 });
-
-const SiteListQuerySchema = z
-  .object({
-    q: z.string().trim().max(240).default(""),
-    state: RockdevSiteStateSchema.optional(),
-    west: z.coerce.number().min(-180).max(180).optional(),
-    south: z.coerce.number().min(-90).max(90).optional(),
-    east: z.coerce.number().min(-180).max(180).optional(),
-    north: z.coerce.number().min(-90).max(90).optional(),
-    limit: z.coerce.number().int().min(1).max(200).default(100),
-    offset: z.coerce.number().int().min(0).max(100_000).default(0),
-  })
-  .strict()
-  .superRefine((query, context) => {
-    const count = [query.west, query.south, query.east, query.north]
-      .filter((value) => value !== undefined).length;
-    if (count !== 0 && count !== 4) {
-      context.addIssue({ code: z.ZodIssueCode.custom, message: "all map bounds are required" });
-    }
-    if (query.west !== undefined && query.east !== undefined && query.west >= query.east) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ["east"], message: "east must exceed west" });
-    }
-    if (query.south !== undefined && query.north !== undefined && query.south >= query.north) {
-      context.addIssue({ code: z.ZodIssueCode.custom, path: ["north"], message: "north must exceed south" });
-    }
-  });
 
 function credentialFromRequest(request: FastifyRequest): PlatformCredential | undefined {
   const machineDelegation = request.headers["x-topomare-machine-delegation"];
@@ -332,7 +296,6 @@ export function createServer(input: {
     { parseAs: "buffer", bodyLimit: 33_554_432 },
     (_request, body, done) => done(null, body),
   );
-  const sites = new RockdevSiteService(input.pool, input.access);
   const placeCommands = new RockdevPlaceCommandService(input.pool, input.access, {
     enabled: input.featureFlags?.merginPlaceCommands === true,
   });
@@ -434,12 +397,6 @@ export function createServer(input: {
   };
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
-    if (error instanceof RockdevSiteWorkflowError) {
-      const status = error.code === "permission_denied" ? 403
-        : error.code === "site_not_found" ? 404
-          : error.code === "invalid_transition" ? 400 : 409;
-      return reply.code(status).send({ error: error.code, message: error.message });
-    }
     if (error instanceof RockdevPhotoPolicyError) {
       const status = error.code === "permission_denied" || error.code === "not_photo_uploader" ||
         error.code === "photo_frozen" || error.code === "upload_not_owned" ? 403
@@ -1596,22 +1553,6 @@ export function createServer(input: {
     }
   });
 
-  server.get("/v1/rockdev/sites", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      const query = SiteListQuerySchema.parse(request.query);
-      try {
-        return await sites.list(actor.topomareUserId, {
-          query: query.q,
-          ...(query.state ? { state: query.state } : {}),
-          ...(query.west !== undefined ? {
-            bounds: { west: query.west, south: query.south!, east: query.east!, north: query.north! },
-          } : {}),
-          limit: query.limit,
-          offset: query.offset,
-        });
-      } catch (error) { return domainError(error, reply); }
-    }));
-
   server.get("/v2/rockdev/places", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
@@ -2019,38 +1960,6 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v1/rockdev/sites/:siteId/transitions", async (request, reply) =>
-    authorized(request, reply, "rockdev.location.transition", async (actor) => {
-      const params = SiteParamsSchema.parse(request.params) as { siteId: string };
-      try {
-        return await sites.transition(
-          actor.topomareUserId,
-          params.siteId,
-          RockdevSiteTransitionRequestSchema.parse(request.body),
-        );
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get("/v1/rockdev/sites/:siteId/media", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      const params = SiteParamsSchema.parse(request.params) as { siteId: string };
-      try { return await photos.listSiteMedia(actor.topomareUserId, params.siteId); }
-      catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v1/rockdev/sites/:siteId/boulders", async (request, reply) =>
-    authorized(request, reply, "rockdev.boulder.add", async (actor) => {
-      const params = SiteParamsSchema.parse(request.params) as { siteId: string };
-      try {
-        const result = await photos.createBoulder(
-          actor.topomareUserId,
-          params.siteId,
-          RockdevBoulderCreateRequestSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
   server.post("/v1/rockdev/boulders/:boulderId/photo-uploads", async (request, reply) =>
     authorized(request, reply, "rockdev.photo.add", async (actor) => {
       const params = BoulderParamsSchema.parse(request.params) as { boulderId: string };
@@ -2140,54 +2049,6 @@ export function createServer(input: {
       const params = ExportJobParamsSchema.parse(request.params) as { exportJobId: string };
       try { return await drawingExports.status(params.exportJobId); }
       catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get("/v1/rockdev/sites/:siteId/promotion-readiness", async (request, reply) =>
-    authorized(request, reply, "rockdev.curate", async (actor) => {
-      const params = SiteParamsSchema.parse(request.params) as { siteId: string };
-      try { return await promotions.readiness(actor.topomareUserId, params.siteId); }
-      catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get("/v1/rockdev/sites/:siteId/promotion-status", async (request, reply) =>
-    authorized(request, reply, "rockdev.curate", async (actor) => {
-      const params = SiteParamsSchema.parse(request.params) as { siteId: string };
-      try { return await promotions.latestStatus(actor.topomareUserId, params.siteId); }
-      catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v1/rockdev/sites/:siteId/promotion-snapshots", async (request, reply) =>
-    authorized(request, reply, "rockdev.curate", async (actor) => {
-      const params = SiteParamsSchema.parse(request.params) as { siteId: string };
-      try {
-        const result = await promotions.createSnapshot(
-          actor.topomareUserId,
-          params.siteId,
-          RockdevPromotionSnapshotRequestSchema.parse(request.body),
-        );
-        return reply.code(result.created ? 201 : 200).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get("/v1/rockdev/promotion-snapshots/:snapshotId", async (request, reply) =>
-    authorized(request, reply, "rockdev.curate", async (actor) => {
-      const params = SnapshotParamsSchema.parse(request.params) as { snapshotId: string };
-      try { return await promotions.status(actor.topomareUserId, params.snapshotId); }
-      catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v1/rockdev/promotion-snapshots/:snapshotId/catalog-submission", async (request, reply) =>
-    authorized(request, reply, "rockdev.curate", async (actor, credential) => {
-      const params = SnapshotParamsSchema.parse(request.params) as { snapshotId: string };
-      try {
-        const result = await promotions.submitSnapshot(
-          actor.topomareUserId,
-          params.snapshotId,
-          RockdevCatalogProposalRequestSchema.parse(request.body),
-          rockdbCredential(credential),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
     }));
 
   if (input.drawpileExternalAuth) {

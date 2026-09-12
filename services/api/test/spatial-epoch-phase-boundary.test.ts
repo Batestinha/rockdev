@@ -107,6 +107,16 @@ describe("spatial-epoch migration-phase boundary", () => {
       for (const url of ["/v2/rockdev/places/marker-proposals", "/v1/rockdev/sites"]) {
         expect((await server.inject({ method: "POST", url, headers: authorization, payload: {} })).statusCode).toBe(404);
       }
+      for (const [method,url] of [
+        ["GET","/v1/rockdev/sites"], ["GET",`/v1/rockdev/sites/${resourceId}/media`],
+        ["POST",`/v1/rockdev/sites/${resourceId}/transitions`], ["POST",`/v1/rockdev/sites/${resourceId}/boulders`],
+        ["GET",`/v1/rockdev/sites/${resourceId}/promotion-readiness`], ["GET",`/v1/rockdev/sites/${resourceId}/promotion-status`],
+        ["POST",`/v1/rockdev/sites/${resourceId}/promotion-snapshots`],
+        ["GET",`/v1/rockdev/promotion-snapshots/${resourceId}`],
+        ["POST",`/v1/rockdev/promotion-snapshots/${resourceId}/catalog-submission`],
+      ] as const) {
+        expect((await server.inject({ method,url,headers:authorization })).statusCode,`${method} ${url}`).toBe(404);
+      }
       expect((await server.inject({ method: "GET", url: "/v1/rockdev/map-catalog", headers: authorization })).statusCode).toBe(404);
       for (const [method, suffix] of [["POST", ""], ["GET", `/${resourceId}`], ["GET", `/${resourceId}/file`]] as const) {
         expect((await server.inject({ method, url: `/v1/rockdev/map-packs${suffix}`, headers: authorization })).statusCode).toBe(404);

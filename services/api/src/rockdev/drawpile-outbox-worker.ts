@@ -102,7 +102,7 @@ const ProvisionContextSchema = z
     bootstrap_contract_sha256: Sha256Schema,
     expected_admin_description_sha256: Sha256Schema,
     submission_archived: z.boolean(),
-    site_unavailable: z.boolean(),
+    boulder_unavailable: z.boolean(),
   })
   .strict();
 
@@ -120,7 +120,7 @@ const RouteLayerContextSchema = z
     brush_policy: z.literal("AUTHENTICATED_ROUTE_BRUSH_ONLY"),
     drawpile_layer_id: z.string().nullable(),
     submission_archived: z.boolean(),
-    site_unavailable: z.boolean(),
+    boulder_unavailable: z.boolean(),
     photo_deleted: z.boolean(),
     blob_purged: z.boolean(),
   })
@@ -148,7 +148,7 @@ const ContributionContextSchema = z.object({
   semantic_layer_id: UuidSchema,
   stable_code: z.string().regex(/^R[0-9]{3,}$/u),
   submission_archived: z.boolean(),
-  site_unavailable: z.boolean(),
+  boulder_unavailable: z.boolean(),
   photo_deleted: z.boolean(),
   blob_purged: z.boolean(),
 }).strict();
@@ -322,17 +322,12 @@ export class DrawpileOutboxWorker {
                document.bootstrap_contract_sha256,
                document.expected_admin_description_sha256,
                submission.archived_at IS NOT NULL AS submission_archived,
-               (
-                 site.current_state = 'BUSTED'
-                 OR site.archived_at IS NOT NULL
-                 OR boulder.archived_at IS NOT NULL
-               ) AS site_unavailable
+               NOT rockdev.lock_current_media_boulder(boulder.id) AS boulder_unavailable
         FROM rockdev.drawing_documents AS document
         JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
         JOIN rockdev.media_blobs AS blob ON blob.id = document.background_blob_id
         JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
         JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
-        JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
         WHERE document.id = $1
       `,
       [claimed.aggregate_id],
@@ -348,7 +343,7 @@ export class DrawpileOutboxWorker {
       context.photo_deleted ||
       context.blob_purged ||
       context.submission_archived ||
-      context.site_unavailable
+      context.boulder_unavailable
     ) {
       throw new DrawpileWorkerPreconditionError("drawing_unavailable");
     }
@@ -436,11 +431,7 @@ export class DrawpileOutboxWorker {
                line.brush_policy,
                line.drawpile_layer_id::text,
                submission.archived_at IS NOT NULL AS submission_archived,
-               (
-                 site.current_state = 'BUSTED'
-                 OR site.archived_at IS NOT NULL
-                 OR boulder.archived_at IS NOT NULL
-               ) AS site_unavailable,
+               NOT rockdev.lock_current_media_boulder(boulder.id) AS boulder_unavailable,
                photo.deleted_at IS NOT NULL AS photo_deleted,
                blob.purged_at IS NOT NULL AS blob_purged
         FROM rockdev.topo_lines AS line
@@ -449,7 +440,6 @@ export class DrawpileOutboxWorker {
         JOIN rockdev.media_blobs AS blob ON blob.id = document.background_blob_id
         JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
         JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
-        JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
         WHERE document.id = $1 AND line.id = $2
       `,
       [claimed.aggregate_id, payload.lineId],
@@ -465,7 +455,7 @@ export class DrawpileOutboxWorker {
       context.line_state !== "ACTIVE" ||
       context.drawpile_layer_id !== null ||
       context.submission_archived ||
-      context.site_unavailable ||
+      context.boulder_unavailable ||
       context.photo_deleted ||
       context.blob_purged
     ) {
@@ -551,8 +541,7 @@ export class DrawpileOutboxWorker {
              line.semantic_layer_id,
              line.stable_code,
              submission.archived_at IS NOT NULL AS submission_archived,
-             (site.current_state = 'BUSTED' OR site.archived_at IS NOT NULL
-               OR boulder.archived_at IS NOT NULL) AS site_unavailable,
+             NOT rockdev.lock_current_media_boulder(boulder.id) AS boulder_unavailable,
              photo.deleted_at IS NOT NULL AS photo_deleted,
              blob.purged_at IS NOT NULL AS blob_purged
       FROM rockdev.topo_line_contributions AS contribution
@@ -565,7 +554,6 @@ export class DrawpileOutboxWorker {
       JOIN rockdev.media_blobs AS blob ON blob.id = document.background_blob_id
       JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
       JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
-      JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
       WHERE contribution.id = $1 AND line.id = $2 AND document.id = $3
     `, [payload.contributionId, payload.lineId, payload.drawingDocumentId]);
     if (result.rowCount !== 1) {
@@ -579,7 +567,7 @@ export class DrawpileOutboxWorker {
       context.drawpile_session_ulid === null ||
       context.line_state !== "ACTIVE" ||
       !context.recording_available ||
-      context.submission_archived || context.site_unavailable ||
+      context.submission_archived || context.boulder_unavailable ||
       context.photo_deleted || context.blob_purged
     ) {
       throw new DrawpileWorkerPreconditionError("drawing_unavailable");
