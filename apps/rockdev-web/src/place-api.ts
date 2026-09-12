@@ -1,7 +1,10 @@
 import {
+  canonicalJson, UuidSchema, rockdevPlacePageScope, RockdevPlacePageResponseSchema,
   RockdevBootstrapV3Schema,
   RockdevPlaceDetailV2Schema,
   RockdevPlaceMerginCommandResponseSchema,
+  RockdevPlaceMerginCommandListQuerySchema,
+  RockdevPlaceMerginCommandListResponseSchema,
   RockdevBoulderCreateV2RequestSchema,
   RockdevBoulderPositionRequestSchema,
   RockdevContainerGeometryPreviewRequestSchema,
@@ -28,17 +31,40 @@ import { apiRequest } from "@topomare/rockdev-web-ui";
 import { z } from "zod";
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
-  const response = await apiRequest(path, { cache: "no-store", ...init });
+  const deadline=AbortSignal.timeout(30_000);
+  const response = await apiRequest(path, { ...init, cache:"no-store",redirect:"error",
+    signal:init.signal?AbortSignal.any([init.signal,deadline]):deadline });
   if (response.ok) return response;
   let message = `place request failed (${response.status})`;
   try {
-    const body = await response.json() as { message?: unknown; error?: unknown };
+    const body = await placeResponseJson(response,16_384) as { message?: unknown; error?: unknown };
     if (typeof body.message === "string" && body.message) message = body.message;
     else if (typeof body.error === "string" && body.error) message = body.error;
   } catch { /* retain HTTP status */ }
   const error = new Error(message) as Error & { status?: number };
   error.status = response.status;
   throw error;
+}
+
+async function placeResponseJson(response:Response,limit=4_194_304):Promise<unknown> {
+  const reader=response.body?.getReader();if(!reader)throw new Error("The place response is empty");
+  const decoder=new TextDecoder("utf-8",{fatal:true});let bytes=0,text="";
+  try { for(;;){const part=await reader.read();if(part.done)break;bytes+=part.value.byteLength;
+    if(bytes>limit)throw new Error("The place response exceeds its size limit; narrow the view");
+    text+=decoder.decode(part.value,{stream:true});}text+=decoder.decode();
+  }finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}
+  return JSON.parse(text) as unknown;
+}
+
+export async function loadPlacePage(mode:"CHILDREN"|"SEARCH",input:unknown,signal?:AbortSignal) {
+  const scope=rockdevPlacePageScope(mode,input),parameters=new URLSearchParams({includeArchived:String(scope.includeArchived),limit:String(scope.limit)});
+  if(scope.cursor)parameters.set("cursor",scope.cursor);
+  if(mode==="CHILDREN"){if(scope.parentPlaceId)parameters.set("parentPlaceId",scope.parentPlaceId);}
+  else {parameters.set("q",scope.q);if(scope.kind)parameters.set("kind",scope.kind);if(scope.lifecycle)parameters.set("lifecycle",scope.lifecycle);}
+  const response=await request(`/v2/rockdev/places/${mode==="CHILDREN"?"children":"search"}?${parameters}`,signal?{signal}:{});
+  const result=RockdevPlacePageResponseSchema.parse(await placeResponseJson(response));
+  if(canonicalJson(result.scope)!==canonicalJson(scope))throw new Error("The place page belongs to a different view");
+  return result;
 }
 
 export async function loadPlaceViewport(
@@ -48,7 +74,7 @@ export async function loadPlaceViewport(
   const response = await request(`/v2/rockdev/places/viewport?${new URLSearchParams(
     Object.fromEntries(Object.entries(query).map(([key, value]) => [key, String(value)])),
   )}`, signal ? { signal } : {});
-  return RockdevPlaceFeedResponseSchema.parse(await response.json());
+  return RockdevPlaceFeedResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function loadPlaceTree(
@@ -60,7 +86,7 @@ export async function loadPlaceTree(
     if (value !== undefined) parameters.set(key, String(value));
   }
   const response = await request(`/v2/rockdev/places?${parameters}`, signal ? { signal } : {});
-  return RockdevPlaceFeedResponseSchema.parse(await response.json());
+  return RockdevPlaceFeedResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function loadParentCandidates(
@@ -76,7 +102,7 @@ export async function loadParentCandidates(
     `/v2/rockdev/places/parent-candidates?${parameters.toString()}`,
     signal ? { signal } : {},
   );
-  return RockdevParentCandidatesResponseSchema.parse(await response.json());
+  return RockdevParentCandidatesResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 async function jsonMutation(path: string, method: "POST" | "PATCH" | "DELETE", body: unknown) {
@@ -86,7 +112,7 @@ async function jsonMutation(path: string, method: "POST" | "PATCH" | "DELETE", b
 export async function createRegion(input: z.input<typeof RockdevRegionCreateV2RequestSchema>) {
   const response = await jsonMutation("/v2/rockdev/places/regions", "POST",
     RockdevRegionCreateV2RequestSchema.parse(input));
-  return RockdevPlaceMutationResponseSchema.parse(await response.json());
+  return RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function createPointProposal(
@@ -97,13 +123,13 @@ export async function createPointProposal(
     "POST",
     RockdevPointPlaceProposalRequestSchema.parse(input),
   );
-  return RockdevPlaceMutationResponseSchema.parse(await response.json());
+  return RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function previewContainer(input: z.input<typeof RockdevContainerGeometryPreviewRequestSchema>) {
   const response = await jsonMutation("/v2/rockdev/place-geometry-previews", "POST",
     RockdevContainerGeometryPreviewRequestSchema.parse(input));
-  return RockdevGeometryPreviewV2Schema.parse(await response.json());
+  return RockdevGeometryPreviewV2Schema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function confirmContainer(input: z.input<typeof RockdevGeometryPreviewConfirmationRequestSchema>) {
@@ -112,7 +138,7 @@ export async function confirmContainer(input: z.input<typeof RockdevGeometryPrev
     `/v2/rockdev/place-geometry-previews/${encodeURIComponent(body.previewId)}/confirmations`,
     "POST", body,
   );
-  return RockdevPlaceMutationResponseSchema.parse(await response.json());
+  return RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function createBoulder(input: z.input<typeof RockdevBoulderCreateV2RequestSchema>) {
@@ -120,7 +146,7 @@ export async function createBoulder(input: z.input<typeof RockdevBoulderCreateV2
   const response = await jsonMutation(
     `/v2/rockdev/places/${encodeURIComponent(body.parentPlaceId)}/boulders`, "POST", body,
   );
-  return RockdevPlaceMutationResponseSchema.parse(await response.json());
+  return RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function positionBoulder(
@@ -128,7 +154,7 @@ export async function positionBoulder(
 ) {
   const response = await jsonMutation(`/v2/rockdev/places/${encodeURIComponent(placeId)}/position`,
     "POST", RockdevBoulderPositionRequestSchema.parse(input));
-  return RockdevPlaceMutationResponseSchema.parse(await response.json());
+  return RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function updatePlaceGeometry(
@@ -136,7 +162,7 @@ export async function updatePlaceGeometry(
 ) {
   const response = await jsonMutation(`/v2/rockdev/places/${encodeURIComponent(placeId)}/geometry`,
     "PATCH", RockdevPlaceGeometryUpdateRequestSchema.parse(input));
-  return RockdevPlaceMutationResponseSchema.parse(await response.json());
+  return RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function transitionPlace(
@@ -144,7 +170,7 @@ export async function transitionPlace(
 ) {
   const response = await jsonMutation(`/v2/rockdev/places/${encodeURIComponent(placeId)}/transitions`,
     "POST", RockdevPlaceTransitionV2RequestSchema.parse(input));
-  return z.union([RockdevPlaceMutationResponseSchema, RockdevPlaceMerginCommandResponseSchema]).parse(await response.json());
+  return z.union([RockdevPlaceMutationResponseSchema, RockdevPlaceMerginCommandResponseSchema]).parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function renamePlace(
@@ -152,7 +178,7 @@ export async function renamePlace(
 ) {
   const response = await jsonMutation(`/v2/rockdev/places/${encodeURIComponent(placeId)}/name`,
     "PATCH", RockdevPlaceRenameRequestSchema.parse(input));
-  return z.union([RockdevPlaceMutationResponseSchema, RockdevPlaceMerginCommandResponseSchema]).parse(await response.json());
+  return z.union([RockdevPlaceMutationResponseSchema, RockdevPlaceMerginCommandResponseSchema]).parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function deletePlace(
@@ -160,7 +186,7 @@ export async function deletePlace(
 ) {
   const response = await jsonMutation(`/v2/rockdev/places/${encodeURIComponent(placeId)}`,
     "DELETE", RockdevPlaceDeleteRequestSchema.parse(input));
-  return RockdevPlaceDeleteResponseSchema.parse(await response.json());
+  return RockdevPlaceDeleteResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function loadFieldProjections(placeId: string, signal?: AbortSignal) {
@@ -168,7 +194,7 @@ export async function loadFieldProjections(placeId: string, signal?: AbortSignal
     `/v2/rockdev/places/${encodeURIComponent(placeId)}/field-projections`,
     signal ? { signal } : {},
   );
-  return RockdevFieldProjectionListResponseSchema.parse(await response.json());
+  return RockdevFieldProjectionListResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function retryFieldProjection(
@@ -180,15 +206,37 @@ export async function retryFieldProjection(
     "POST",
     RockdevFieldProjectionRetryRequestSchema.parse(input),
   );
-  return RockdevFieldProjectionRetryResponseSchema.parse(await response.json());
+  return RockdevFieldProjectionRetryResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function loadRockdevBootstrap(signal?: AbortSignal) {
   const response = await request("/v3/rockdev/workspace-bootstrap", { cache: "no-store", ...(signal ? { signal } : {}) });
-  return RockdevBootstrapV3Schema.parse(await response.json());
+  return RockdevBootstrapV3Schema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function loadPlaceDetail(placeId: string, signal?: AbortSignal) {
+  UuidSchema.parse(placeId);
   const response = await request(`/v2/rockdev/places/${encodeURIComponent(placeId)}`, signal ? { signal } : undefined);
-  return RockdevPlaceDetailV2Schema.parse(await response.json());
+  const result=RockdevPlaceDetailV2Schema.parse(await placeResponseJson(response));
+  if(result.place.placeId!==placeId)throw new Error("Selected detail belongs to a different place");
+  return result;
+}
+
+export async function loadPlaceCommands(
+  placeId: string, input: z.input<typeof RockdevPlaceMerginCommandListQuerySchema> = {}, signal?: AbortSignal,
+) {
+  UuidSchema.parse(placeId);
+  const query = RockdevPlaceMerginCommandListQuerySchema.parse(input);
+  const parameters = new URLSearchParams({ limit: String(query.limit) });
+  if (query.cursor) parameters.set("cursor", query.cursor);
+  const response = await request(`/v2/rockdev/places/${encodeURIComponent(placeId)}/mergin-commands?${parameters}`,
+    signal ? { signal } : {});
+  const result = RockdevPlaceMerginCommandListResponseSchema.parse(await placeResponseJson(response,16*1_048_576));
+  if (result.placeId !== placeId || result.commands.length > query.limit ||
+      result.commands.some(command => command.placeId !== placeId) ||
+      new Set(result.commands.map(command => command.commandId)).size !== result.commands.length ||
+      (result.nextCursor !== null && (result.commands.length === 0 || result.nextCursor === query.cursor))) {
+    throw new Error("Mergin commands do not match the selected place or page");
+  }
+  return result;
 }

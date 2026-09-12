@@ -1,86 +1,35 @@
-import type { RockdevBoulderRecord } from "@topomare/rockdev-contracts";
-import { describe, expect, it } from "vitest";
-import { arrangeBoulders } from "../src/hierarchy-model.js";
-
-const boulders: RockdevBoulderRecord[] = [
-  {
-    id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a",
-    siteId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2b",
-    name: "Quiet Block",
-    source: "DIRECT",
-    createdAt: "2026-08-15T10:00:00.000Z",
-    photos: [],
-  },
-  {
-    id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c",
-    siteId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2b",
-    name: "Sunset Block",
-    source: "MERGIN",
-    createdAt: "2026-08-16T10:00:00.000Z",
-    photos: [{
-      id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d",
-      source: "DIRECT",
-      blobSha256: "a".repeat(64),
-      canonicalPixelSha256: "b".repeat(64),
-      mimeType: "image/jpeg",
-      width: 800,
-      height: 600,
-      capturedAt: "2026-08-17T10:00:00.000Z",
-      frozen: true,
-      uploadedByCurrentUser: true,
-      canDelete: false,
-      canStartTopo: false,
-      drawing: {
-        id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2e",
-        state: "ACTIVE",
-        canRequestExport: false,
-        lines: [{
-          id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2f",
-          stableCode: "R000001",
-          semanticLayerId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d30",
-          drawpileLayerId: 2,
-          label: "Orange arete",
-          problemName: "Evening Light",
-          gradeSystem: "Font",
-          gradeValue: "6B",
-          state: "ACTIVE",
-        }],
-      },
-    }],
-  },
-];
-
-describe("Rockdev local hierarchy model", () => {
-  it("searches line metadata without flattening working records into Catalog entities", () => {
-    expect(
-      arrangeBoulders(boulders, {
-        query: "evening light",
-        filter: "LINE",
-        sort: "NAME",
-        direction: "ASC",
-      }).map((boulder) => boulder.name),
-    ).toEqual(["Sunset Block"]);
+import type { RockdevPlaceV2 } from "@topomare/rockdev-contracts";
+import { RockdevPlaceTreeQuerySchema, RockdevPlaceViewportQuerySchema } from "@topomare/rockdev-contracts";
+import { describe,expect,it } from "vitest";
+import { offlinePlacePage } from "../src/hierarchy-model.js";
+const id=(value:number)=>`10000000-0000-4000-8000-${String(value).padStart(12,"0")}`;
+// Browse uses only these current place fields. Geometry/actions are loaded by the selected-detail boundary.
+const place=(value:number,kind:RockdevPlaceV2["kind"],name:string,parent:number|null,depth:number,lifecycle="SCOUTED",located=true)=>({
+  placeId:id(value),kind,name,parentPlaceId:parent===null?null:id(parent),depth,lifecycle,source:"DIRECT",
+  ...(kind==="BOULDER"?{location:located?{type:"Point",coordinates:[-9,38]}:null}:{labelPoint:{type:"Point",coordinates:[-9,38]}}),
+} as RockdevPlaceV2);
+const places=[place(1,"REGION","Main",null,0),place(2,"AREA","Area",1,1),place(3,"SECTOR","Sector",2,2),
+  place(4,"BOULDER","Ｎｅｅｄｌｅ 100%",3,3),place(5,"BOULDER","Needle two",3,3,"SCOUTED",false),
+  place(10,"REGION","Archived",null,0,"ARCHIVED"),place(11,"AREA","Hidden Area",10,1),place(12,"SECTOR","Hidden Sector",11,2),place(13,"BOULDER","Hidden Boulder",12,3)];
+describe("current offline place browsing",()=>{
+  it("loads immediate branches and bounded pages without promoting filtered descendants to roots",()=>{
+    const roots=offlinePlacePage(places,"CHILDREN",{});expect(roots.places.map(row=>row.placeId)).toEqual([id(1)]);expect(roots.places[0]!.hasChildren).toBe(true);
+    const first=offlinePlacePage(places,"CHILDREN",{parentPlaceId:id(3),limit:1});expect(first.places).toHaveLength(1);expect(first.nextCursor).not.toBeNull();
+    const next=offlinePlacePage(places,"CHILDREN",{parentPlaceId:id(3),limit:1,cursor:first.nextCursor});expect(next.places[0]!.placeId).not.toBe(first.places[0]!.placeId);expect(next.nextCursor).toBeNull();
+    expect(next.places[0]!.hasChildren).toBe(false);
+    expect(()=>offlinePlacePage(places,"CHILDREN",{parentPlaceId:id(2),cursor:first.nextCursor})).toThrow(/cursor/u);
   });
-
-  it("sorts large loaded pages by local content count deterministically", () => {
-    expect(
-      arrangeBoulders(boulders, {
-        query: "",
-        filter: "ALL",
-        sort: "CONTENT",
-        direction: "DESC",
-      }).map((boulder) => boulder.name),
-    ).toEqual(["Sunset Block", "Quiet Block"]);
+  it("searches the whole downloaded hierarchy with literal Unicode text and inherited archive visibility",()=>{
+    const found=offlinePlacePage(places,"SEARCH",{q:"needle",kind:"BOULDER"});expect(found.places).toHaveLength(2);
+    expect(found.places[0]!.breadcrumbs.map(row=>row.placeId)).toEqual([id(1),id(2),id(3)]);
+    expect(offlinePlacePage(places,"SEARCH",{q:"%"}).places.map(row=>row.placeId)).toEqual([id(4)]);
+    expect(offlinePlacePage(places,"SEARCH",{q:"hidden"}).places).toHaveLength(0);
+    expect(offlinePlacePage(places,"SEARCH",{q:"hidden",includeArchived:true}).places).toHaveLength(3);
+    expect(found.places.find(row=>row.placeId===id(5))!.location).toBeNull();
   });
-
-  it("filters loaded branches by content kind even without a search phrase", () => {
-    expect(
-      arrangeBoulders(boulders, {
-        query: "",
-        filter: "PHOTO",
-        sort: "NAME",
-        direction: "ASC",
-      }).map((boulder) => boulder.name),
-    ).toEqual(["Sunset Block"]);
+  it("parses false as an archived-visibility flag and rejects ambiguous URL values",()=>{
+    expect(RockdevPlaceTreeQuerySchema.parse({includeArchived:"false"}).includeArchived).toBe(false);
+    expect(RockdevPlaceViewportQuerySchema.parse({west:-9,south:38,east:-8.9,north:38.1,zoom:19.79,includeArchived:"false"}).includeArchived).toBe(false);
+    expect(()=>RockdevPlaceTreeQuerySchema.parse({includeArchived:"no"})).toThrow();
   });
 });

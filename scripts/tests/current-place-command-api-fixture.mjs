@@ -250,6 +250,36 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
     assert.deepEqual(expiredList.assignments.map(row=>row.assignmentId),[expiredId]);
     await http("POST",`${assignmentPath}/${expiredId}/revoke`,revocation,200);
     checks.push("assignment administration uses fresh admin authority, current field membership, bounded filtered cursor pages and retained expiry/revocation history; exact create/revoke retries survive project closure and append one authenticated audit each");
+    {
+    const browse=await seed("DIRECT"),prefix=`browse-${randomUUID()}`;
+    await owner.query("UPDATE rockdev.development_place_containers SET name=$2||'-'||kind::text,aggregate_revision=aggregate_revision+1 WHERE id=ANY($1::uuid[])",[[browse.region,browse.area,browse.sector],prefix]);
+    await owner.query("UPDATE rockdev.boulders SET name=$2,aggregate_revision=aggregate_revision+1 WHERE id=$1",[browse.boulder,`${prefix}-Ｎｅｅｄｌｅ 100%`]);
+    assert.ok((await http("GET","/v2/rockdev/places/children?limit=100",undefined,200)).places.some(row=>row.placeId===browse.region));
+    const siblings=await http("GET",`/v2/rockdev/places/children?parentPlaceId=${browse.area}&limit=1`,undefined,200);
+    assert.deepEqual(siblings.places.map(row=>row.placeId),[browse.sector]);assert.equal(siblings.places[0].hasChildren,true);
+    const first=await http("GET",`/v2/rockdev/places/search?q=${prefix}&limit=2`,undefined,200);
+    assert.equal(first.places.length,2);assert.ok(first.nextCursor);
+    const second=await http("GET",`/v2/rockdev/places/search?q=${prefix}&limit=2&cursor=${first.nextCursor}`,undefined,200);
+    assert.equal(second.places.length,2);assert.equal(second.nextCursor,null);
+    assert.equal(new Set([...first.places,...second.places].map(row=>row.placeId)).size,4);
+    assert.equal(JSON.stringify(first).includes('"footprint"'),false);
+    const exact=await http("GET",`/v2/rockdev/places/search?q=${prefix}-needle%20100%25&kind=BOULDER`,undefined,200);
+    assert.deepEqual(exact.places.map(row=>row.placeId),[browse.boulder]);assert.equal(exact.places[0].breadcrumbs.length,3);
+    await http("GET",`/v2/rockdev/places/children?parentPlaceId=${browse.region}&cursor=${browse.boulder}`,undefined,409,"invalid_cursor");
+    await http("GET","/v2/rockdev/places/search?limit=101",undefined,400);
+    await http("GET","/v2/rockdev/places/search?includeArchived=no",undefined,400);
+    await owner.query("UPDATE rockdev.development_place_containers SET lifecycle='ARCHIVED',aggregate_revision=aggregate_revision+1 WHERE id=$1",[browse.region]);
+    assert.equal((await http("GET",`/v2/rockdev/places/search?q=${prefix}&includeArchived=false`,undefined,200)).places.length,0);
+    assert.equal((await http("GET",`/v2/rockdev/places/search?q=${prefix}&includeArchived=true`,undefined,200)).places.length,4);
+    await http("GET",`/v2/rockdev/places/children?parentPlaceId=${browse.region}&includeArchived=false`,undefined,404,"place_not_found");
+    assert.equal((await http("GET",`/v2/rockdev/places?rootPlaceId=${browse.area}&includeArchived=false&maximumDepth=32`,undefined,200)).places.length,0);
+    const viewport="/v2/rockdev/places/viewport?west=-9.1&south=37.9&east=-8.9&north=38.1&zoom=19.79&limit=5000";
+    assert.equal((await http("GET",`${viewport}&includeArchived=false`,undefined,200)).places.some(row=>row.placeId===browse.boulder),false);
+    assert.equal((await http("GET",`${viewport}&includeArchived=true`,undefined,200)).places.some(row=>row.placeId===browse.boulder),true);
+    assert.equal((await http("GET",url(browse.boulder),undefined,200)).place.placeId,browse.boulder);
+    permissions.delete("rockdev.view");await http("GET",`/v2/rockdev/places/search?q=${prefix}`,undefined,403);permissions.add("rockdev.view");
+    checks.push("current place search and immediate-child pages use compact scoped cursors; literal text, global pagination, ancestor archive visibility, independent detail and fresh authorization pass, including zoomed Boulder exclusion");
+    }
     if (assignmentsOnly) return;
     const places=await seed();
     const cases=[{id:places.region,method:"PATCH",suffix:"/name",body:request({name:"Native corrected Region"}),operation:"RENAME"},

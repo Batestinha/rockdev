@@ -14,11 +14,11 @@ import type {
 } from "@topomare/rockdev-contracts";
 import {
   Alert,
+  Checkbox,
   Button,
   Card,
   Collapse,
   Drawer,
-  Empty,
   Form,
   Input,
   InputNumber,
@@ -65,7 +65,10 @@ import {
 import { RockdevPromotionPanel } from "./RockdevPromotionPanel.js";
 import { RockdevMediaPanel } from "./RockdevMediaPanel.js";
 import { RockdevFieldProjectionPanel } from "./RockdevFieldProjectionPanel.js";
+import { RockdevPlaceCommandsPanel } from "./RockdevPlaceCommandsPanel.js";
 import { RockdevOfflineHierarchyBatch } from "./RockdevOfflineHierarchyBatch.js";
+import { PlaceSearchResults } from "./PlaceSearchResults.js";
+import { placeSearchText, visibleOfflinePlaces } from "./hierarchy-model.js";
 import { RockdevHierarchyView } from "./RockdevHierarchyView.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import { RockdevOfflinePanel, type RockdevMapViewport } from "./RockdevOfflinePanel.js";
@@ -88,7 +91,6 @@ import {
   transitionPlace,
   loadRockdevBootstrap,
   loadPlaceDetail,
-  loadPlaceTree,
 } from "./place-api.js";
 import { MapLegend } from "./MapLegend.js";
 import { lifecyclePresentation } from "./presentation-registry.js";
@@ -184,12 +186,18 @@ export function RockdevWorkspace({
   onBootstrap?: (bootstrap: RockdevBootstrapV3 | undefined) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [placeKind,setPlaceKind]=useState<RockdevPlaceKind>();
+  const [includeArchived,setIncludeArchived]=useState(false);
+  const [selectedPlaceRecord,setSelectedPlaceRecord]=useState<RockdevPlaceV2>();
+  const [selectedPlaceLoading,setSelectedPlaceLoading]=useState(false);
+  const [selectedPlaceError,setSelectedPlaceError]=useState<string>();
   const [state, setState] = useState<RockdevPlaceLifecycle>();
   const [view, setView] = useState<WorkspaceView>("MAP");
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [reloadVersion, setReloadVersion] = useState(0);
+  const refreshPlaces = useCallback(() => setReloadVersion(current => current + 1), []);
   const [createOpen, setCreateOpen] = useState(false);
   const [createMutationId, setCreateMutationId] = useState<string>();
   const [createParentContextId, setCreateParentContextId] = useState<string>();
@@ -204,7 +212,6 @@ export function RockdevWorkspace({
   const [viewport, setViewport] = useState<RockdevMapViewport>();
   const [placeFeed, setPlaceFeed] = useState<RockdevPlaceFeedResponse>();
   const [placeFeedError, setPlaceFeedError] = useState<string>();
-  const [placeReloadVersion, setPlaceReloadVersion] = useState(0);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string>();
   const [renamePlaceRecord, setRenamePlaceRecord] = useState<RockdevPlaceV2>();
   const [renameMutationId, setRenameMutationId] = useState<string>();
@@ -406,15 +413,15 @@ export function RockdevWorkspace({
       setPlaceFeed(workspace !== undefined ? {
         schemaVersion: 2,
         contract: "topomare.rockdev.places.v2",
-        places: workspace.placeHierarchy.places,
+        places: visibleOfflinePlaces(workspace.placeHierarchy.places,includeArchived),
         truncated: false,
       } : undefined);
       setPlaceFeedError(undefined);
       setLoading(false);
       return;
     }
-    if (view === "MAP" && (!viewport || viewport.east - viewport.west > 10 ||
-        viewport.north - viewport.south > 10)) {
+    if (view !== "MAP") { setLoading(false); return; }
+    if (!viewport || viewport.east - viewport.west > 10 || viewport.north - viewport.south > 10) {
       setPlaceFeed(undefined);
       setLoading(false);
       return;
@@ -422,18 +429,17 @@ export function RockdevWorkspace({
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setLoading(true);
-      const request = view === "HIERARCHY"
-        ? loadPlaceTree({ maximumDepth: 32, includeArchived: true, limit: 5_000 }, controller.signal)
-        : loadPlaceViewport({ ...viewport!, limit: 5_000 }, controller.signal);
+      const request = loadPlaceViewport({ ...viewport!,includeArchived,limit:5_000 },controller.signal);
       void request
-        .then((feed) => { setPlaceFeed(feed); setPlaceFeedError(undefined); })
+        .then((feed) => { if(!controller.signal.aborted){setPlaceFeed(feed);setPlaceFeedError(undefined);} })
         .catch((caught: Error & { status?: number }) => {
           if (controller.signal.aborted) return;
           setPlaceFeedError(caught.message);
+          if ([401,403].includes(caught.status ?? 0)) setPlaceFeed(undefined);
         }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [offline.online, offline.snapshot, placeReloadVersion, reloadVersion, viewport, view]);
+  }, [offline.online, offline.snapshot, reloadVersion, viewport, view,includeArchived]);
 
   useEffect(() => {
     if (!offline.online && offline.snapshot) {
@@ -444,6 +450,7 @@ export function RockdevWorkspace({
     const controller = new AbortController();
     void loadMapCatalog(controller.signal)
       .then((catalog) => {
+        if (controller.signal.aborted) return;
         setMapCatalog(catalog);
         setMapCatalogError(undefined);
       })
@@ -458,7 +465,7 @@ export function RockdevWorkspace({
       });
     return () => controller.abort();
   }, [offline.online, offline.snapshot
-    ? offline.snapshot.workspace.mapCatalog?.catalogVersion : undefined]);
+    ? offline.snapshot.workspace.mapCatalog?.catalogVersion : undefined,reloadVersion]);
 
   useEffect(() => {
     if (!mapCatalog) return;
@@ -566,11 +573,23 @@ export function RockdevWorkspace({
     detectorMinimumScore,
     detectorReloadVersion,
     detectorStatus?.hasCandidates,
+    reloadVersion,
     offline.online,
     viewport,
   ]);
 
-  const selectedPlace = placeFeed?.places.find((place) => place.placeId === selectedPlaceId);
+  const selectedPlace=selectedPlaceRecord?.placeId===selectedPlaceId?selectedPlaceRecord:undefined;
+  useEffect(()=>{
+    if(!selectedPlaceId){setSelectedPlaceRecord(undefined);setSelectedPlaceError(undefined);setSelectedPlaceLoading(false);return;}
+    setSelectedPlaceRecord(current=>current?.placeId===selectedPlaceId?current:undefined);setSelectedPlaceError(undefined);
+    if(!offline.online){setSelectedPlaceRecord(offline.snapshot?.workspace.placeHierarchy.places.find(place=>place.placeId===selectedPlaceId));setSelectedPlaceLoading(false);return;}
+    const controller=new AbortController();setSelectedPlaceLoading(true);
+    void loadPlaceDetail(selectedPlaceId,controller.signal).then(detail=>{if(!controller.signal.aborted)setSelectedPlaceRecord(detail.place);})
+      .catch(error=>{if(!controller.signal.aborted){setSelectedPlaceError(error instanceof Error?error.message:"Selected place is unavailable");
+        if([401,403,404].includes((error as {status?:number}).status??0))setSelectedPlaceRecord(undefined);}})
+      .finally(()=>{if(!controller.signal.aborted)setSelectedPlaceLoading(false);});
+    return()=>controller.abort();
+  },[selectedPlaceId,offline.online,offline.snapshot,reloadVersion]);
   const selectedMapItemId = selectedPlaceId;
   const selectMapPlace = useCallback((placeId: string) => {
     setSelectedPlaceId(placeId);
@@ -582,25 +601,28 @@ export function RockdevWorkspace({
     const coordinate = place.kind === "BOULDER" ? place.location?.coordinates : place.labelPoint.coordinates;
     return coordinate ? [{ place, distance: coordinateDistanceMetres(coordinate, draftMarker) }] : [];
   }).filter(({ distance }) => distance <= 250).sort((a, b) => a.distance - b.distance)[0] : undefined;
-  const filteredPlaces = placeFeed?.places.filter((place) => (!state || place.lifecycle === state) &&
-    (!query.trim() || place.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))) ?? [];
+  const hasSearch=!!query.trim()||!!state||!!placeKind;
+  const filteredPlaces=placeFeed?.places.filter(place=>(includeArchived||place.lifecycle!=="ARCHIVED")&&(!state||place.lifecycle===state)&&
+    (!placeKind||place.kind===placeKind)&&placeSearchText(place.name).includes(placeSearchText(query.trim())))??[];
+  const mapPlaces=selectedPlace?[...filteredPlaces.filter(place=>place.placeId!==selectedPlace.placeId),selectedPlace]:filteredPlaces;
   const creatableKinds = (["REGION", "AREA", "SECTOR", "BOULDER"] as const).filter((kind) => offline.online
     ? (kind === "BOULDER" ? bootstrap?.capabilities.canAddBoulder : bootstrap?.capabilities.canCreate) === true
     : (offline.snapshot?.workspace.placeAssignments.length ?? 0) > 0);
   const canCreate = creatableKinds.length > 0;
 
   useEffect(() => {
-    setBootstrap(undefined);
-    onBootstrap?.(undefined);
-    if (!offline.online) return;
+    if (!offline.online) { setBootstrap(undefined); onBootstrap?.(undefined); return; }
     const controller = new AbortController();
     void loadRockdevBootstrap(controller.signal).then(result => {
       if (!controller.signal.aborted) { setBootstrap(result); onBootstrap?.(result); }
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : "Could not load workspace capabilities");
+      if (!controller.signal.aborted) {
+        setBootstrap(undefined); onBootstrap?.(undefined);
+        setError(error instanceof Error ? error.message : "Could not load workspace capabilities");
+      }
     });
     return () => controller.abort();
-  }, [offline.online, onBootstrap]);
+  }, [offline.online, onBootstrap,reloadVersion]);
 
   const activeMapSources = useMemo(() => {
     if (!mapCatalog) return [];
@@ -826,6 +848,7 @@ export function RockdevWorkspace({
       setQuery("");
       setState(undefined);
       setSelectedPlaceId(createdPlace?.placeId);
+      setSelectedPlaceRecord(createdPlace);
       setDetailsOpen(createdPlace !== undefined);
       if (createdPlace) {
         setPlaceFeed((current) => current ? {
@@ -837,7 +860,6 @@ export function RockdevWorkspace({
       }
       if (offline.online) {
         setReloadVersion((current) => current + 1);
-        setPlaceReloadVersion((current) => current + 1);
       }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not create location");
@@ -867,7 +889,7 @@ export function RockdevWorkspace({
             ? { expectedSourceProjectVersion: transitionCapability.expectedSourceProjectVersion } : {}),
         });
         setActionStatus("command" in result ? `Mergin command ${result.command.commandId}: ${result.command.status}` : "Place state updated");
-        setPlaceReloadVersion((current) => current + 1);
+        setReloadVersion((current) => current + 1);
       } else {
         const assignment = assignedMerginPlace(place.placeId);
         if (!assignment) throw new Error("This place is not assigned for offline field work");
@@ -999,7 +1021,7 @@ export function RockdevWorkspace({
       setRenameMutationId(undefined);
       setRenameName("");
       if (offline.online) {
-        setPlaceReloadVersion((current) => current + 1);
+        setReloadVersion((current) => current + 1);
       }
     } catch (caught) {
       // Deliberately retain the modal, name, and mutation ID so conflicts can be
@@ -1027,7 +1049,7 @@ export function RockdevWorkspace({
       setDetailsOpen(false);
       setDeletePlaceRecord(undefined);
       setDeleteMutationId(undefined);
-      setPlaceReloadVersion((current) => current + 1);
+      setReloadVersion((current) => current + 1);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not delete place");
       setDeletePlaceRecord(undefined);
@@ -1049,7 +1071,8 @@ export function RockdevWorkspace({
           allowClear
           prefix={<Search size={17} />}
           aria-label="Search development locations"
-          placeholder="Search locations"
+          placeholder="Search all locations"
+          maxLength={240}
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
@@ -1062,9 +1085,12 @@ export function RockdevWorkspace({
           value={state ?? null}
           options={stateOptions}
           onChange={(value) => {
-            setState(value);
+            setState(value);if(value==="ARCHIVED")setIncludeArchived(true);
           }}
         />
+        <Select<RockdevPlaceKind> allowClear aria-label="Filter by place kind" placeholder="All place kinds" value={placeKind??null}
+          options={(["REGION","AREA","SECTOR","BOULDER"] as const).map(kind=>({value:kind,label:kind[0]+kind.slice(1).toLowerCase()}))} onChange={setPlaceKind}/>
+        <Checkbox checked={includeArchived} onChange={event=>{setIncludeArchived(event.target.checked);if(!event.target.checked&&state==="ARCHIVED")setState(undefined);}}>Show archived places</Checkbox>
         <Segmented<WorkspaceView>
           aria-label="Choose map or list view"
           value={view}
@@ -1124,12 +1150,16 @@ export function RockdevWorkspace({
       <div className="rockdev-map-workspace">
         <section className="rockdev-results" aria-label="Development locations">
           {loading && !placeFeed ? <Skeleton active /> : null}
-          {!loading && filteredPlaces.length === 0 ? <Empty description="No development locations match these filters." /> : null}
+          {hasSearch?<PlaceSearchResults q={query} kind={placeKind} lifecycle={state} includeArchived={includeArchived} online={offline.online}
+            offlinePlaces={offline.snapshot?.workspace.placeHierarchy.places} refreshVersion={reloadVersion} onSelectPlace={selectMapPlace}/>:null}
+          {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message="More places are in this view than can be displayed. Zoom in, or use search to find a place."/>:null}
+          {view==="MAP"&&offline.online&&viewport&&(viewport.east-viewport.west>10||viewport.north-viewport.south>10)?
+            <Alert type="info" message="Zoom into a smaller area to load places. Search is available across all locations."/>:null}
           {view === "MAP" ? (
             <>
               <div className="rockdev-map-frame">
                 <PlaceMap
-                  hierarchyPlaces={filteredPlaces}
+                  hierarchyPlaces={mapPlaces}
                   detectorCandidates={detectorCandidates}
                   showDetectorCandidates={detectorEnabled}
                   {...(selectedDetectorCandidate
@@ -1187,13 +1217,10 @@ export function RockdevWorkspace({
               ) : null}
             </>
           ) : null}
-          {view === "HIERARCHY" ? (
-            <RockdevHierarchyView
-              places={filteredPlaces}
-              {...(selectedMapItemId ? { selectedPlaceId: selectedMapItemId } : {})}
-              onSelectPlace={selectMapPlace}
-            />
-          ) : null}
+          <RockdevHierarchyView online={offline.online} offlinePlaces={offline.snapshot?.workspace.placeHierarchy.places}
+            includeArchived={includeArchived} refreshVersion={reloadVersion} active={view==="HIERARCHY"&&!hasSearch}
+            {...(selectedMapItemId?{selectedPlaceId:selectedMapItemId}:{})} onSelectPlace={selectMapPlace}/>
+
         </section>
 
         <aside className="rockdev-tool-rail" aria-label="Map and location tools">
@@ -1506,9 +1533,11 @@ export function RockdevWorkspace({
         className="rockdev-details-drawer"
         title={selectedPlace?.name ?? "Location details"}
         width={720}
-        open={detailsOpen && selectedPlace !== undefined}
+        open={detailsOpen && selectedPlaceId !== undefined}
         onClose={() => setDetailsOpen(false)}
       >
+        {selectedPlaceLoading&&!selectedPlace?<Skeleton active/>:null}
+        {selectedPlaceError?<Alert type="warning" message="Could not refresh the selected place" description={selectedPlaceError}/>:null}
         {selectedPlace ? (
           <Space direction="vertical" size="middle" className="site-detail-stack">
             <Space wrap>
@@ -1584,12 +1613,16 @@ export function RockdevWorkspace({
               Deletion is permanent and available only for empty direct places. Mergin-owned,
               assigned, promoted, and media-bearing records remain immutable evidence.
             </Typography.Text>
-            <RockdevFieldProjectionPanel placeId={selectedPlace.placeId} online={offline.online} />
+            <RockdevFieldProjectionPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion}/>
+            {detailsOpen && selectedPlace.source === "MERGIN" ? <RockdevPlaceCommandsPanel key={selectedPlace.placeId}
+              placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion} onSettled={refreshPlaces} /> : null}
             {offline.online && bootstrap?.capabilities.canCurate ? <RockdevPromotionPanel key={selectedPlace.placeId} place={selectedPlace}
               {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}
               {...(catalogReviewConfigurationError ? { catalogReviewConfigurationError } : {})} /> : null}
             {selectedPlace.kind === "SECTOR" || selectedPlace.kind === "BOULDER" ? (
               <RockdevMediaPanel
+                key={selectedPlace.placeId}
+                refreshVersion={reloadVersion}
                 placeId={selectedPlace.placeId}
                 {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
                 {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}

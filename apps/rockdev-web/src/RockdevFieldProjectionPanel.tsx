@@ -6,9 +6,11 @@ import { loadFieldProjections, retryFieldProjection } from "./place-api.js";
 export function RockdevFieldProjectionPanel({
   placeId,
   online,
+  refreshVersion=0,
 }: {
   placeId: string;
   online: boolean;
+  refreshVersion?:number;
 }) {
   const [result, setResult] = useState<Awaited<ReturnType<typeof loadFieldProjections>>>();
   const [error, setError] = useState<string>();
@@ -33,7 +35,7 @@ export function RockdevFieldProjectionPanel({
     const controller = new AbortController();
     void reload(controller.signal);
     return () => controller.abort();
-  }, [online, placeId, reload]);
+  }, [online, placeId, reload,refreshVersion]);
 
   useEffect(() => {
     if (!online || !result?.projections.some((projection) =>

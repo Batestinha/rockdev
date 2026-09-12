@@ -36,6 +36,8 @@ describe("spatial-epoch migration-phase boundary", () => {
       { method: "GET", url: `/v2/rockdev/map-packs/${resourceId}/file` },
       { method: "GET", url: "/v2/rockdev/places" },
       { method: "GET", url: "/v2/rockdev/places/viewport" },
+      { method: "GET", url: "/v2/rockdev/places/search" },
+      { method: "GET", url: "/v2/rockdev/places/children" },
       { method: "GET", url: "/v2/rockdev/places/parent-candidates" },
       { method: "GET", url: `/v2/rockdev/places/${resourceId}` },
       { method: "GET", url: `/v2/rockdev/places/${resourceId}/mergin-commands` },

@@ -176,14 +176,19 @@ export const RockdevPlaceV2Schema = z.union([
 ]);
 export type RockdevPlaceV2 = z.infer<typeof RockdevPlaceV2Schema>;
 
+export const RockdevPlaceArchiveQuerySchema = z.union([
+  z.boolean(), z.enum(["true","false"]).transform(value => value === "true"),
+]).default(false);
+
 export const RockdevPlaceTreeQuerySchema = z.object({
   rootPlaceId: UuidSchema.optional(),
   maximumDepth: z.coerce.number().int().min(0).max(32).default(4),
-  includeArchived: z.coerce.boolean().default(false),
+  includeArchived: RockdevPlaceArchiveQuerySchema,
   limit: z.coerce.number().int().min(1).max(5_000).default(1_000),
 }).strict();
 
 export const RockdevPlaceViewportQuerySchema = z.object({
+  includeArchived: RockdevPlaceArchiveQuerySchema,
   west: z.coerce.number().min(-180).max(180),
   south: z.coerce.number().min(-90).max(90),
   east: z.coerce.number().min(-180).max(180),

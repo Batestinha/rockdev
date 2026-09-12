@@ -1,75 +1,35 @@
-import type { RockdevBoulderRecord } from "@topomare/rockdev-contracts";
+import { rockdevPlacePageScope, RockdevPlacePageResponseSchema,
+  type RockdevPlaceV2, type RockdevPlaceBrowseEntry } from "@topomare/rockdev-contracts";
+export const placeSearchText=(value:string)=>value.normalize("NFKC").toLowerCase();
 
-export type RockdevHierarchyFilter = "ALL" | "BOULDER" | "PHOTO" | "LINE";
-export type RockdevHierarchySort = "NAME" | "NEWEST" | "CONTENT";
-export type RockdevHierarchyDirection = "ASC" | "DESC";
-
-function includes(value: string | undefined, query: string): boolean {
-  return value?.toLocaleLowerCase().includes(query) ?? false;
+export function visibleOfflinePlaces(places:RockdevPlaceV2[],includeArchived:boolean) {
+  const byId=new Map(places.map(place=>[place.placeId,place]));
+  return places.filter(place=>{
+    const seen=new Set<string>();let item:RockdevPlaceV2|undefined=place;
+    while(item){if(seen.has(item.placeId)||(!includeArchived&&item.lifecycle==="ARCHIVED"))return false;
+      seen.add(item.placeId);item=item.parentPlaceId?byId.get(item.parentPlaceId):undefined;}
+    return true;
+  });
 }
 
-export function arrangeBoulders(
-  boulders: RockdevBoulderRecord[],
-  input: {
-    query: string;
-    filter: RockdevHierarchyFilter;
-    sort: RockdevHierarchySort;
-    direction: RockdevHierarchyDirection;
-  },
-): RockdevBoulderRecord[] {
-  const query = input.query.trim().toLocaleLowerCase();
-  const matches = (boulder: RockdevBoulderRecord): boolean => {
-    if (query === "") {
-      if (input.filter === "PHOTO") return boulder.photos.length > 0;
-      if (input.filter === "LINE") {
-        return boulder.photos.some((photo) => (photo.drawing?.lines.length ?? 0) > 0);
-      }
-      return true;
-    }
-    const boulderMatch = [boulder.name, boulder.notes].some((value) => includes(value, query));
-    const photoMatch = boulder.photos.some((photo) =>
-      [photo.blobSha256, photo.canonicalPixelSha256, photo.mimeType].some((value) =>
-        includes(value, query),
-      ),
-    );
-    const lineMatch = boulder.photos.some((photo) =>
-      photo.drawing?.lines.some((line) =>
-        [
-          line.stableCode,
-          line.label,
-          line.problemName,
-          line.gradeSystem,
-          line.gradeValue,
-          line.description,
-        ].some((value) => includes(value, query)),
-      ) ?? false,
-    );
-    if (input.filter === "BOULDER") return boulderMatch;
-    if (input.filter === "PHOTO") return photoMatch;
-    if (input.filter === "LINE") return lineMatch;
-    return boulderMatch || photoMatch || lineMatch;
-  };
-  const direction = input.direction === "ASC" ? 1 : -1;
-  return [...boulders]
-    .filter(matches)
-    .sort((left, right) => {
-      let comparison: number;
-      if (input.sort === "NEWEST") {
-        comparison =
-          Math.max(0, ...left.photos.map((photo) => Date.parse(photo.capturedAt))) -
-          Math.max(0, ...right.photos.map((photo) => Date.parse(photo.capturedAt)));
-      } else if (input.sort === "CONTENT") {
-        const count = (boulder: RockdevBoulderRecord) =>
-          boulder.photos.length +
-          boulder.photos.reduce(
-            (total, photo) => total + (photo.drawing?.lines.length ?? 0),
-            0,
-          );
-        comparison = count(left) - count(right);
-      } else {
-        comparison = left.name.localeCompare(right.name, undefined, { sensitivity: "base" });
-      }
-      if (comparison !== 0) return comparison * direction;
-      return left.id.localeCompare(right.id);
-    });
+export function offlinePlacePage(places:RockdevPlaceV2[],mode:"CHILDREN"|"SEARCH",raw:unknown) {
+  const scope=rockdevPlacePageScope(mode,raw),byId=new Map(places.map(place=>[place.placeId,place]));
+  const eligible=visibleOfflinePlaces(places,scope.includeArchived);
+  if(scope.parentPlaceId){const parent=eligible.find(place=>place.placeId===scope.parentPlaceId);if(!parent||parent.kind==="BOULDER")throw new Error("This parent is unavailable in the offline workspace");}
+  const matched=eligible.filter(place=>mode==="CHILDREN"?place.parentPlaceId===scope.parentPlaceId:
+    placeSearchText(place.name).includes(scope.q)&&(!scope.kind||place.kind===scope.kind)&&(!scope.lifecycle||place.lifecycle===scope.lifecycle))
+    .sort((a,b)=>a.name.localeCompare(b.name)||a.placeId.localeCompare(b.placeId));
+  const start=scope.cursor?matched.findIndex(place=>place.placeId===scope.cursor)+1:0;
+  if(scope.cursor&&start===0)throw new Error("The place cursor is no longer in this offline view; refresh the results");
+  const selected=matched.slice(start,start+scope.limit);
+  const entries:RockdevPlaceBrowseEntry[]=selected.map(place=>{
+    const breadcrumbs:RockdevPlaceBrowseEntry["breadcrumbs"]=[];const seen=new Set<string>();let parent=place.parentPlaceId?byId.get(place.parentPlaceId):undefined;
+    while(parent&&parent.kind!=="BOULDER"&&!seen.has(parent.placeId)&&breadcrumbs.length<32){seen.add(parent.placeId);
+      breadcrumbs.unshift({placeId:parent.placeId,name:parent.name,kind:parent.kind});parent=parent.parentPlaceId?byId.get(parent.parentPlaceId):undefined;}
+    return {placeId:place.placeId,name:place.name,kind:place.kind,source:place.source,parentPlaceId:place.parentPlaceId,depth:place.depth,
+      lifecycle:place.lifecycle,location:place.kind==="BOULDER"?place.location??null:place.labelPoint,breadcrumbs,
+      hasChildren:place.kind!=="BOULDER"&&eligible.some(child=>child.parentPlaceId===place.placeId)};
+  });
+  return RockdevPlacePageResponseSchema.parse({schemaVersion:2,contract:"topomare.rockdev.place-page.v2",scope,places:entries,
+    nextCursor:start+scope.limit<matched.length?selected.at(-1)!.placeId:null});
 }

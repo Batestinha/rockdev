@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  canonicalJson,
+  canonicalJson, rockdevPlacePageScope, RockdevPlacePageResponseSchema, RockdevPlaceViewportQuerySchema,
   RockdevBoulderCreateV2RequestSchema,
   RockdevBoulderPositionRequestSchema,
   RockdevContainerGeometryPreviewRequestSchema,
@@ -121,7 +121,8 @@ export class RockdevPlaceError extends Error {
   constructor(
     readonly code:
       | "permission_denied"
-      | "place_not_found"
+      | "invalid_cursor"
+  | "place_not_found"
       | "place_deleted"
       | "invalid_parent"
       | "invalid_place_kind"
@@ -180,6 +181,67 @@ export class RockdevPlaceService {
     finally { client.release(); }
   }
 
+  async browse(actorUserId: string, mode: "CHILDREN" | "SEARCH", raw: unknown) {
+    const scope = rockdevPlacePageScope(mode,raw);
+    await this.requirePermission(actorUserId,"rockdev.view");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      await client.query("SET LOCAL statement_timeout='10s'");
+      const row = (await client.query<{ parent_valid: boolean; cursor_valid: boolean; places: unknown[] }>(`
+        WITH RECURSIVE visible AS (
+          SELECT root.id FROM rockdev.development_place_containers root
+          WHERE (($2::text='SEARCH' AND root.parent_id IS NULL) OR
+            ($2='CHILDREN' AND (($3::uuid IS NULL AND root.parent_id IS NULL) OR root.id=$3)))
+            AND root.tombstoned_at IS NULL AND ($1::boolean OR root.lifecycle<>'ARCHIVED')
+            AND NOT EXISTS (WITH RECURSIVE ancestors AS (
+              SELECT id,parent_id,lifecycle,tombstoned_at FROM rockdev.development_place_containers WHERE id=root.parent_id
+              UNION ALL SELECT parent.id,parent.parent_id,parent.lifecycle,parent.tombstoned_at FROM rockdev.development_place_containers parent
+                JOIN ancestors child ON child.parent_id=parent.id)
+              SELECT 1 FROM ancestors WHERE tombstoned_at IS NOT NULL OR (NOT $1 AND lifecycle='ARCHIVED'))
+          UNION ALL SELECT child.id FROM rockdev.development_place_containers child JOIN visible parent ON parent.id=child.parent_id
+            WHERE ($2='SEARCH' OR parent.id=$3) AND child.tombstoned_at IS NULL AND ($1 OR child.lifecycle<>'ARCHIVED')
+        ), available AS (
+          SELECT place.id,place.name,place.kind::text,place.source_kind::text AS source,place.parent_id,place.depth,
+            place.lifecycle::text,place.label_point AS location FROM rockdev.development_place_containers place JOIN visible ON visible.id=place.id
+          UNION ALL SELECT boulder.id,boulder.name,'BOULDER',CASE WHEN boulder.creation_origin='DETECTOR' THEN 'DETECTOR' ELSE boulder.source_kind::text END,
+            boulder.parent_place_id,(parent.depth+1)::smallint,CASE WHEN boulder.archived_at IS NOT NULL THEN 'ARCHIVED' ELSE parent.lifecycle::text END,boulder.location
+          FROM rockdev.boulders boulder JOIN visible ON visible.id=boulder.parent_place_id
+          JOIN rockdev.development_place_containers parent ON parent.id=boulder.parent_place_id
+          WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND ($1 OR boulder.archived_at IS NULL)
+        ), filtered AS (
+          SELECT * FROM available WHERE ($2::text='CHILDREN' AND parent_id IS NOT DISTINCT FROM $3::uuid)
+            OR ($2='SEARCH' AND strpos(lower(normalize(name,NFKC)),$4)>0
+              AND ($5::text IS NULL OR kind=$5) AND ($6::text IS NULL OR lifecycle=$6))
+        ), cursor_row AS (SELECT id,name FROM filtered WHERE id=$7::uuid), picked AS (
+          SELECT * FROM filtered WHERE $7::uuid IS NULL OR (name COLLATE "C",id)>(SELECT name COLLATE "C",id FROM cursor_row)
+          ORDER BY name COLLATE "C",id LIMIT $8
+        ) SELECT ($2='SEARCH' OR $3::uuid IS NULL OR EXISTS(SELECT 1 FROM visible WHERE id=$3)) AS parent_valid,
+          ($7::uuid IS NULL OR EXISTS(SELECT 1 FROM cursor_row)) AS cursor_valid,
+          coalesce((SELECT jsonb_agg(jsonb_build_object('placeId',place.id,'name',place.name,'kind',place.kind,'source',place.source,
+            'parentPlaceId',place.parent_id,'depth',place.depth,'lifecycle',place.lifecycle,
+            'location',CASE WHEN place.location IS NULL THEN NULL ELSE ST_AsGeoJSON(place.location)::jsonb END,
+            'hasChildren',place.kind<>'BOULDER' AND (EXISTS(SELECT 1 FROM rockdev.development_place_containers child
+              WHERE child.parent_id=place.id AND child.tombstoned_at IS NULL AND ($1 OR child.lifecycle<>'ARCHIVED'))
+              OR EXISTS(SELECT 1 FROM rockdev.boulders child WHERE child.parent_place_id=place.id AND child.place_epoch=2
+                AND child.tombstoned_at IS NULL AND ($1 OR child.archived_at IS NULL))),
+            'breadcrumbs',coalesce((WITH RECURSIVE ancestors AS (
+              SELECT id,parent_id,name,kind,depth,1 AS level FROM rockdev.development_place_containers WHERE id=place.parent_id
+              UNION ALL SELECT parent.id,parent.parent_id,parent.name,parent.kind,parent.depth,child.level+1
+                FROM rockdev.development_place_containers parent JOIN ancestors child ON child.parent_id=parent.id WHERE child.level<32)
+              SELECT jsonb_agg(jsonb_build_object('placeId',id,'name',name,'kind',kind) ORDER BY depth) FROM ancestors),'[]'::jsonb)
+            ) ORDER BY place.name COLLATE "C",place.id) FROM picked place),'[]'::jsonb) AS places`,
+        [scope.includeArchived,scope.mode,scope.parentPlaceId,scope.q,scope.kind,scope.lifecycle,scope.cursor,scope.limit+1])).rows[0]!;
+      if (!row.parent_valid) throw new RockdevPlaceError("place_not_found","Parent place is unavailable in this hierarchy view");
+      if (!row.cursor_valid) throw new RockdevPlaceError("invalid_cursor","The place cursor no longer belongs to this view; refresh the results");
+      const places = row.places.slice(0,scope.limit);
+      const response = RockdevPlacePageResponseSchema.parse({schemaVersion:2,contract:"topomare.rockdev.place-page.v2",scope,places,
+        nextCursor:row.places.length>scope.limit ? (places.at(-1) as {placeId:string}).placeId : null});
+      await client.query("COMMIT"); return response;
+    } catch(error) { await client.query("ROLLBACK").catch(()=>undefined); throw error; }
+    finally { client.release(); }
+  }
+
   async tree(
     actorUserId: string,
     input: { rootPlaceId?: string; maximumDepth: number; includeArchived: boolean; limit: number },
@@ -212,17 +274,8 @@ export class RockdevPlaceService {
     }
   }
 
-  async viewport(
-    actorUserId: string,
-    input: {
-      west: number;
-      south: number;
-      east: number;
-      north: number;
-      zoom: number;
-      limit: number;
-    },
-  ): Promise<RockdevPlaceFeedResponse> {
+  async viewport(actorUserId: string, raw: unknown): Promise<RockdevPlaceFeedResponse> {
+    const input = RockdevPlaceViewportQuerySchema.parse(raw);
     await this.requirePermission(actorUserId, "rockdev.view");
     const canCurate = (await this.access.check({
       userId: actorUserId,
@@ -236,7 +289,7 @@ export class RockdevPlaceService {
           SELECT candidate.id
           FROM rockdev.development_place_containers candidate
           WHERE candidate.tombstoned_at IS NULL
-            AND candidate.lifecycle <> 'ARCHIVED'
+            AND ($6::boolean OR candidate.lifecycle <> 'ARCHIVED')
             AND ST_Intersects(candidate.footprint, ST_MakeEnvelope($1, $2, $3, $4, 4326))
           UNION
           SELECT child.parent_id
@@ -247,10 +300,15 @@ export class RockdevPlaceService {
         ${this.containerSelect()}
         JOIN included ON included.id = place.id
         WHERE place.tombstoned_at IS NULL
-          AND place.lifecycle <> 'ARCHIVED'
+          AND ($6::boolean OR place.lifecycle <> 'ARCHIVED')
+          AND NOT EXISTS (WITH RECURSIVE ancestors AS (
+            SELECT id,parent_id,lifecycle,tombstoned_at FROM rockdev.development_place_containers WHERE id=place.id
+            UNION ALL SELECT parent.id,parent.parent_id,parent.lifecycle,parent.tombstoned_at FROM rockdev.development_place_containers parent
+              JOIN ancestors child ON child.parent_id=parent.id)
+            SELECT 1 FROM ancestors WHERE tombstoned_at IS NOT NULL OR (NOT $6 AND lifecycle='ARCHIVED'))
         ORDER BY place.depth, place.name, place.id
         LIMIT $5
-      `, [input.west, input.south, input.east, input.north, input.limit + 1]);
+      `, [input.west, input.south, input.east, input.north, input.limit + 1, input.includeArchived]);
       const byId = new Map(containers.rows.map((row) => [row.id, row]));
       const revealed = new Set<string>();
       const visibleContainers = containers.rows.filter((row) => {
@@ -1584,11 +1642,17 @@ export class RockdevPlaceService {
         SELECT root.id, 0 AS relative_depth
         FROM rockdev.development_place_containers root
         WHERE ($1::uuid IS NULL AND root.parent_id IS NULL OR root.id = $1)
+          AND root.tombstoned_at IS NULL AND ($3::boolean OR root.lifecycle<>'ARCHIVED')
+          AND NOT EXISTS (WITH RECURSIVE ancestors AS (
+            SELECT id,parent_id,lifecycle,tombstoned_at FROM rockdev.development_place_containers WHERE id=root.parent_id
+            UNION ALL SELECT parent.id,parent.parent_id,parent.lifecycle,parent.tombstoned_at FROM rockdev.development_place_containers parent
+              JOIN ancestors child ON child.parent_id=parent.id)
+            SELECT 1 FROM ancestors WHERE tombstoned_at IS NOT NULL OR (NOT $3 AND lifecycle='ARCHIVED'))
         UNION ALL
         SELECT child.id, hierarchy.relative_depth + 1
         FROM rockdev.development_place_containers child
         JOIN hierarchy ON child.parent_id = hierarchy.id
-        WHERE hierarchy.relative_depth < $2
+        WHERE hierarchy.relative_depth < $2 AND child.tombstoned_at IS NULL AND ($3 OR child.lifecycle<>'ARCHIVED')
       )
       ${this.containerSelect()}
       JOIN hierarchy ON hierarchy.id = place.id
@@ -1610,17 +1674,22 @@ export class RockdevPlaceService {
 
   private async viewportBoulderRows(
     client: PoolClient,
-    input: { west: number; south: number; east: number; north: number; zoom: number; limit: number },
+    input: { west: number; south: number; east: number; north: number; zoom: number; limit: number; includeArchived: boolean },
     visibleSectors: string[],
   ) {
     return client.query<BoulderRow>(`
       ${this.boulderSelect()}
-      WHERE boulder.place_epoch = 2 AND boulder.archived_at IS NULL
+      WHERE boulder.place_epoch = 2 AND ($8::boolean OR boulder.archived_at IS NULL)
+        AND NOT EXISTS (WITH RECURSIVE ancestors AS (
+          SELECT id,parent_id,lifecycle,tombstoned_at FROM rockdev.development_place_containers WHERE id=boulder.parent_place_id
+          UNION ALL SELECT parent.id,parent.parent_id,parent.lifecycle,parent.tombstoned_at FROM rockdev.development_place_containers parent
+            JOIN ancestors child ON child.parent_id=parent.id)
+          SELECT 1 FROM ancestors WHERE tombstoned_at IS NOT NULL OR (NOT $8 AND lifecycle='ARCHIVED'))
         AND boulder.tombstoned_at IS NULL AND boulder.location IS NOT NULL
         AND ST_Intersects(boulder.location, ST_MakeEnvelope($1,$2,$3,$4,4326))
         AND ($5::double precision >= 18 OR boulder.parent_place_id = ANY($6::uuid[]))
       ORDER BY boulder.name, boulder.id LIMIT $7
-    `, [input.west, input.south, input.east, input.north, input.zoom, visibleSectors, input.limit + 1]);
+    `, [input.west, input.south, input.east, input.north, input.zoom, visibleSectors, input.limit + 1, input.includeArchived]);
   }
 
   private assertDirectSource(source: "DIRECT" | "MERGIN") {

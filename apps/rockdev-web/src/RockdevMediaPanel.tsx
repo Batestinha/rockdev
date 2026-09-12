@@ -63,10 +63,12 @@ type MediaBoulder = MediaResponse["boulders"][number];
 
 export function RockdevMediaPanel({
   placeId,
+  refreshVersion=0,
   drawpileClientOrigin,
   drawpileConfigurationError,
 }: {
   placeId: string;
+  refreshVersion?:number;
   drawpileClientOrigin?: string;
   drawpileConfigurationError?: string;
 }) {
@@ -155,7 +157,7 @@ export function RockdevMediaPanel({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [offline.online, placeId, reloadVersion, scopeId]);
+  }, [offline.online, placeId, reloadVersion, scopeId,refreshVersion]);
 
   useEffect(() => () => {
     for (const url of Object.values(photoUrls)) {

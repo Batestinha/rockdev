@@ -1448,6 +1448,15 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
+  for (const [name,mode] of [["children","CHILDREN"],["search","SEARCH"]] as const) {
+    server.get(`/v2/rockdev/places/${name}`, async (request, reply) =>
+      authorized(request,reply,"rockdev.view",async actor=>{
+        if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({error:"spatial_epoch_disabled"});
+        try { return await places.browse(actor.topomareUserId,mode,request.query); }
+        catch(error) { return domainError(error,reply); }
+      }));
+  }
+
   server.get("/v2/rockdev/places/viewport", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {

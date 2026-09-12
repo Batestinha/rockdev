@@ -1,0 +1,75 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { rockdevPlacePageScope } from "@topomare/rockdev-contracts";
+import { loadPlaceCommands, loadPlaceDetail, loadPlacePage } from "../src/place-api.js";
+
+const { api } = vi.hoisted(() => ({ api: vi.fn() }));
+vi.mock("@topomare/rockdev-web-ui", () => ({ apiRequest: api }));
+const id = "10000000-0000-4000-8000-000000000001";
+const other = "10000000-0000-4000-8000-000000000002";
+const date = "2026-09-12T12:00:00.000Z";
+const response = (body: unknown) => new Response(JSON.stringify(body));
+
+describe("current place browsing transport", () => {
+  beforeEach(() => api.mockReset());
+
+  it("binds paginated global search to normalized filters with strict bounded responses", async () => {
+    const query = { q: "Ｎｅｅｄｌｅ %", kind: "BOULDER", includeArchived: false, limit: 2 };
+    const scope = rockdevPlacePageScope("SEARCH", query);
+    const row = { placeId: id, name: "Needle %", kind: "BOULDER", source: "DIRECT", lifecycle: "SCOUTED",
+      parentPlaceId: other, depth: 1, location: null, hasChildren: false, breadcrumbs: [] };
+    const page = { schemaVersion: 2, contract: "topomare.rockdev.place-page.v2", scope, places: [row], nextCursor: null };
+    api.mockResolvedValueOnce(response(page));
+    expect(await loadPlacePage("SEARCH", query)).toEqual(page);
+    const url = new URL(api.mock.calls[0]![0], "https://example.invalid");
+    expect(url.pathname).toBe("/v2/rockdev/places/search");
+    expect(url.searchParams.get("q")).toBe("needle %");
+    expect(url.searchParams.get("includeArchived")).toBe("false");
+    expect(api.mock.calls[0]![1]).toMatchObject({ cache: "no-store", redirect: "error", signal: expect.any(AbortSignal) });
+    api.mockResolvedValueOnce(response({ ...page, scope: { ...scope, includeArchived: true } }));
+    await expect(loadPlacePage("SEARCH", query)).rejects.toThrow(/different view/u);
+    api.mockResolvedValueOnce(response({ ...page, places: [{ ...row, sourceCredential: "forbidden" }] }));
+    await expect(loadPlacePage("SEARCH", query)).rejects.toThrow();
+    api.mockResolvedValueOnce(new Response("x".repeat(4_194_305)));
+    await expect(loadPlacePage("SEARCH", query)).rejects.toThrow(/size limit/u);
+    await expect(loadPlacePage("SEARCH", { limit: 101 })).rejects.toThrow();
+    expect(api).toHaveBeenCalledTimes(4);
+  });
+
+  it("loads selected detail independently of a viewport and rejects a crossed place identity", async () => {
+    const place = { placeId: id, name: "Unlocated Boulder", kind: "BOULDER", source: "DIRECT", lifecycle: "SCOUTED",
+      parentPlaceId: other, depth: 1, location: null, positionSource: null, originatingCandidateId: null,
+      aggregateRevision: 1, geometryRevision: 1, createdAt: date, updatedAt: date,
+      management: { renameMode: "DIRECT", deletion: { status: "ALLOWED", blockers: [] } } };
+    const blocked = { transport: "BLOCKED", reason: "permission_denied" };
+    const detail = { schemaVersion: 2, contract: "topomare.rockdev.place-detail.v2", place,
+      capabilities: { rename: blocked, lifecycle: blocked, position: blocked, geometry: blocked } };
+    api.mockResolvedValueOnce(response(detail));
+    expect((await loadPlaceDetail(id)).place.placeId).toBe(id);
+    expect(api.mock.calls[0]![0]).toBe(`/v2/rockdev/places/${id}`);
+    api.mockResolvedValueOnce(response({ ...detail, place: { ...place, placeId: other } }));
+    await expect(loadPlaceDetail(id)).rejects.toThrow(/different place/u);
+    api.mockResolvedValueOnce(new Response(JSON.stringify({ message: "View permission withdrawn" }), { status: 403 }));
+    await expect(loadPlaceDetail(id)).rejects.toMatchObject({ status: 403, message: "View permission withdrawn" });
+  });
+
+  it("keeps Mergin command history tied to its selected place, cursor and maximum count", async () => {
+    const command = { schemaVersion: 1, contract: "topomare.rockdev.place-mergin-command.v1", commandId: other,
+      placeId: id, placeKind: "BOULDER", source: { projectId: "field", featureId: id, fieldSchemaVersion: "rockdev-field-v2" },
+      actor: { kind: "PLATFORM_USER", subject: other }, request: { mutationId: other, operation: "RENAME", name: "Corrected name",
+        expectedAggregateRevision: 1, expectedGeometryRevision: 1, expectedSourceProjectVersion: 1, reason: "Field correction" },
+      requestSha256: "a".repeat(64), status: "queued", statusRevision: 1, createdAt: date, statusAt: date };
+    const page = { schemaVersion: 1, contract: "topomare.rockdev.place-mergin-command-list.v1", placeId: id, commands: [command], nextCursor: "next" };
+    api.mockResolvedValueOnce(response(page));
+    expect(await loadPlaceCommands(id, { limit: 1 })).toEqual(page);
+    expect(api.mock.calls[0]![0]).toBe(`/v2/rockdev/places/${id}/mergin-commands?limit=1`);
+    for (const changed of [
+      { ...page, placeId: other }, { ...page, commands: [{ ...command, placeId: other }] },
+      { ...page, commands: [command, command] },
+    ]) {
+      api.mockResolvedValueOnce(response(changed));
+      await expect(loadPlaceCommands(id, { limit: 1 })).rejects.toThrow(/selected place or page/u);
+    }
+    api.mockResolvedValueOnce(response(page));
+    await expect(loadPlaceCommands(id, { limit: 1, cursor: "next" })).rejects.toThrow(/selected place or page/u);
+  });
+});
