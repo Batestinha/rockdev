@@ -94,7 +94,7 @@ export async function nativeFixture(owner,f,options={}) {
       const bytes=versions.get(Number(url.searchParams.get("version").slice(1)))?.files.get(url.searchParams.get("file"));
       return bytes?new Response(new Uint8Array(bytes),{status:200,headers:{"content-type":"application/octet-stream","content-length":String(bytes.length)}}):new Response(null,{status:404});
     }
-    if(url.pathname.startsWith(`/v1/resource/changesets/${projectPath}/`))return json([{table:"development_places",type:"update",changes:[
+    if(url.pathname.startsWith(`/v1/resource/changesets/${projectPath}/`))return json(options.nativeChangeset??[{table:"development_places",type:"update",changes:[
       {column:1,name:"id",type:"text",old:f.command.source_feature_id,new:f.command.source_feature_id},
       {column:6,name:"aggregate_revision",type:"integer",old:Number(f.command.expected_aggregate_revision),new:Number(f.command.expected_aggregate_revision)+1}]}]);
     if(url.pathname===`/v1/project/push/${projectPath}`) {

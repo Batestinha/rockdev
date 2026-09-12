@@ -9,6 +9,8 @@ import { RockdevCatalogEvidenceService } from "../../services/api/src/rockdev/ca
 import { DrawpileExportSourceProducer, PostgresDrawpileExportSourcePublicationDatabase } from "../../services/api/src/rockdev/drawpile-export-source-producer.ts";
 import { DrawpileOutboxWorker } from "../../services/api/src/rockdev/drawpile-outbox-worker.ts";
 import { DrawpileExportDatabase } from "../../services/drawpile-export-worker/src/database.ts";
+import { MerginAttachmentDatabase } from "../../services/mergin-attachment-worker/src/database.ts";
+import { MerginAttachmentWorker } from "../../services/mergin-attachment-worker/src/worker.ts";
 import { RockdevOfflineFieldService } from "../../services/api/src/rockdev/offline-field-service.ts";
 import { MerginOfflinePublisherService, MerginCeOfflinePublisherTransport } from "../../services/api/src/rockdev/mergin-offline-publisher.ts";
 import { MerginReconciliationService } from "../../services/api/src/rockdev/mergin-reconciliation-service.ts";
@@ -20,11 +22,13 @@ import { rejected, transaction } from "./current-place-workflows-fixture.mjs";
 // in the existing native fixtures. This checks orchestration under runtime roles.
 export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
   const api = await connect(), worker = await connect();
+  let attachmentClient;
   const poolFor = (client) => ({ query: (...args) => client.query(...args),
     connect: async () => ({ query: (...args) => client.query(...args), release() {} }) });
   const pool = poolFor(api);
   const access = { check: async () => ({ allowed: true }) };
   const sha256 = "a".repeat(64), pixelSha256 = "b".repeat(64);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWMQ1Y38D8IMMAYAM+YGaW/gw7sAAAAASUVORK5CYII=","base64");
   const calls = { upload: 0, finalize: 0, provision: 0, line: 0, contribution: 0 };
   const gateway = {
     async authorizeUpload({ uploadId }) {
@@ -203,12 +207,16 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
         sha256:createHash("sha256").update(recording).digest("hex"),byteSize:recording.length,mimeType:"application/x-drawpile-recording"}]};
     assert.equal((await offline.submitBatchV3(fixture.actor,batch)).stage,"QUEUED");
     await offline.uploadObject(fixture.actor,batch.batchId,recordingId,recording);
-    const native=await nativeFixture(owner,{...fixture,command:{expected_source_project_version:batch.baseProjectVersion}});
+    const photoFeatureId=randomUUID(),photoObjectId=randomUUID();
+    const native=await nativeFixture(owner,{...fixture,command:{expected_source_project_version:batch.baseProjectVersion}},
+      {dropFinish:true,nativeChangeset:[{table:"photo_submissions",type:"insert",
+        changes:[{column:1,name:"id",type:"text",new:photoFeatureId}]}]});
     await worker.query("SET ROLE rockdev_mergin_worker");
     const publisher=new MerginOfflinePublisherService(poolFor(worker),{lease:async()=>({login:fixture.username,
       password:"isolated-offline-credential",expiresAt:new Date(Date.now()+120000).toISOString()})},
       new MerginCeOfflinePublisherTransport("https://native.example.test",1000,native.fetch));
-    assert.equal((await publisher.runOnce()).status,"PUBLISHED");
+    assert.equal((await publisher.runOnce()).status,"RETRY");
+    assert.equal((await offline.status(fixture.actor,batch.batchId)).stage,"PUBLISHING");
     assert.equal((await publisher.runOnce()).status,"IDLE");
     assert.equal(native.state.pushes,1);
     const reconciler=new MerginReconciliationService(poolFor(worker),native.adapter);
@@ -223,7 +231,7 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
     assert.equal((await owner.query("SELECT state FROM rockdev.topo_line_contributions WHERE id=$1",[contributionId])).rows[0].state,"APPLIED");
     const [contributionSql,contributionParams]=completions.at(-1);
     assert.equal((await worker.query(contributionSql,contributionParams)).rows[0].completion_outcome,"STALE");
-    checks.push("sync-v3 topo recording runs through current assignment, upload, SQLite/native publication, intake and attributed Drawpile completion with one publication and terminal receipt");
+    checks.push("sync-v3 topo recording recovers a lost native finish response through exact-marker intake and attributed Drawpile completion with one publication and terminal receipt");
 
     await transaction(api,null,async () => {
       assert.equal((await api.query("SELECT rockdev.lock_current_media_boulder($1) AS allowed",[fixture.boulder])).rows[0].allowed,true);
@@ -293,7 +301,6 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
       verifierServiceId:"isolated-fake-native",verifierKeyId:"isolated-key",verificationSignature:"a".repeat(86),
       verifiedAt:new Date().toISOString()};
     // Reuse the tiny PNG from the existing source-producer/native fixtures.
-    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEUlEQVQImWMQ1Y38D8IMMAYAM+YGaW/gw7sAAAAASUVORK5CYII=","base64");
     const signed = Buffer.from(canonicalJson({schemaVersion:1,manifest,manifestSha256:bundle.manifestSha256,
       verifierKeyId:bundle.verifierKeyId,verificationSignature:bundle.verificationSignature}));
     const artifacts = ["RAW_DPREC","ACL_FILTERED_DPREC","DENIED_MESSAGE_AUDIT","DPCS","ORA","PNG","SIGNED_MANIFEST"].map((kind) => {
@@ -367,5 +374,84 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
       await rejected(worker,"UPDATE rockdev.protected_photos SET deleted_at=clock_timestamp() WHERE id=$1",[completed.photoId],/permission denied/u);
     });
     checks.push("Drawpile completion rechecks current ancestry after the native call, retains orphan evidence and has no legacy Site read or direct media-write grants");
-  } finally { await api.end(); await worker.end(); }
+
+    const photoBatch={...batch,batchId:randomUUID(),sequence:2,baseProjectVersion:native.state.head,
+      operations:[{kind:"BOULDER_PHOTO_SUBMISSION",operationId:randomUUID(),featureId:photoFeatureId,
+        boulder:batch.operations[0].place,objectId:photoObjectId,capturedAt:new Date().toISOString(),width:2,height:2}],
+      objects:[{objectId:photoObjectId,kind:"PHOTO",relativePath:`photos/${photoObjectId}.png`,
+        sha256:createHash("sha256").update(png).digest("hex"),byteSize:png.length,mimeType:"image/png"}]};
+    assert.equal((await offline.submitBatchV3(fixture.actor,photoBatch)).stage,"QUEUED");
+    await offline.uploadObject(fixture.actor,photoBatch.batchId,photoObjectId,png);
+    await worker.query("SET ROLE rockdev_mergin_worker");
+    assert.equal((await publisher.runOnce()).status,"PUBLISHED");
+    const imported=await reconciler.reconcileNext(fixture.project);
+    assert.equal(imported.status,"APPLIED");assert.equal(imported.appliedCount,1);
+    const importedPhoto=(await owner.query(`SELECT id,boulder_id,submitted_sha256,source_version
+      FROM rockdev.photo_submissions WHERE source_project_id=$1 AND source_feature_id=$2`,[fixture.project,photoFeatureId])).rows[0];
+    assert.equal(importedPhoto.boulder_id,fixture.boulder);
+    assert.equal(importedPhoto.submitted_sha256,photoBatch.objects[0].sha256);
+    assert.equal((await offline.status(fixture.actor,photoBatch.batchId)).stage,"APPLIED");
+    assert.equal((await publisher.runOnce()).status,"IDLE");
+    assert.equal((await reconciler.reconcileNext(fixture.project)).status,"UP_TO_DATE");
+    assert.equal(native.state.pushes,2);
+    checks.push("sync-v3 photo bytes publish through the current GeoPackage and reconcile to the assigned Boulder under the Mergin worker role without duplicate publication or intake");
+
+    // Reuse the verified current native version to check a later source edit.
+    // Blocking the same Boulder must quarantine an update, including unchanged
+    // target references, without turning the database trigger into a stuck cursor.
+    const photoVersion=await native.adapter.readFinalVersion({id:fixture.project,providerNamespace:"workflow-test",
+      upstreamProjectId:fixture.upstream,projectPath:"topomare/rockdev-field-v2",fieldSchemaVersion:"rockdev-field-v2",
+      nextVersion:native.state.head});
+    const blockedVersion={...photoVersion,projectVersion:native.state.head+1,publicationMarkers:[]};
+    blockedVersion.canonicalPayload=canonicalJson({...JSON.parse(photoVersion.canonicalPayload),
+      projectVersion:blockedVersion.projectVersion,publicationMarkers:[]});
+    blockedVersion.changesetSha256=createHash("sha256").update(blockedVersion.canonicalPayload).digest("hex");
+    await setLifecycle("BUSTED");
+    const blocked=await new MerginReconciliationService(poolFor(worker),{readFinalVersion:async()=>blockedVersion})
+      .reconcileNext(fixture.project);
+    assert.equal(blocked.status,"APPLIED_WITH_QUARANTINE");assert.equal(blocked.appliedCount,0);
+    assert.equal((await owner.query("SELECT reason_code FROM rockdev.quarantined_changes WHERE intake_batch_id=$1",[blocked.batchId])).rows[0].reason_code,"boulder_unavailable");
+    assert.equal((await owner.query("SELECT source_version FROM rockdev.photo_submissions WHERE id=$1",[importedPhoto.id])).rows[0].source_version,importedPhoto.source_version);
+    await setLifecycle("DEVELOPMENT_ADVANCED");
+    await worker.query("SET ROLE rockdev_drawpile_worker");
+    checks.push("a photo source update under newly blocked current ancestry is retained in quarantine and advances intake without changing accepted media");
+
+    attachmentClient=await connect("rockdev_mergin_attachment_worker");
+    const attachments=new MerginAttachmentDatabase(poolFor(attachmentClient));
+    await attachments.assertAccessBoundary();
+    let attachmentReceipt,attachmentWrites=0,attachmentPromotions=0;
+    const attachmentWorker=new MerginAttachmentWorker(attachments,native.reader,{
+      reconcileSourceReceipt:async()=>attachmentReceipt,
+      publish:async(request,bytes,derived)=>{
+        assert.deepEqual(bytes,png);attachmentWrites++;
+        const body={schemaVersion:1,authority:"MERGIN_IMPORT",requestId:request.requestId,
+          requestSha256:jsonDigest(request),sourceBindingSha256:jsonDigest(request.sourceBinding),
+          object:{schemaVersion:1,objectKey:`sha256/${derived.observedSha256.slice(0,2)}/${derived.observedSha256}`,
+            sha256:derived.observedSha256,byteSize:derived.observedByteSize,mimeType:derived.mimeType,
+            width:derived.width,height:derived.height,canonicalPixelSha256:derived.canonicalPixelSha256,
+            pixelDecoderSha256:derived.pixelDecoderSha256,verifiedAt:new Date().toISOString()}};
+        attachmentReceipt={...body,receiptSha256:jsonDigest(body)};
+        return {request,receipt:attachmentReceipt};
+      },
+      promote:async(intent,source)=>{
+        attachmentPromotions++;
+        const body={schemaVersion:1,authority:"MERGIN_PROTECTED_PROMOTION",outcome:"PROMOTED",requestId:intent.requestId,
+          promotionIntentSha256:jsonDigest(intent),sourceRequestSha256:intent.sourceRequestSha256,
+          sourceBindingSha256:intent.sourceBindingSha256,sourceReceiptSha256:intent.sourceReceiptSha256,object:source.object};
+        return {...body,receiptSha256:jsonDigest(body)};
+      },
+    },{workerInstanceId:"current-attachment-test",leaseSeconds:300,maximumPixels:100});
+    assert.equal(await attachmentWorker.runOnce(),true);
+    const attachment=(await owner.query(`SELECT id,state,last_result_lease_token FROM rockdev.mergin_attachment_imports
+      WHERE photo_submission_id=$1`,[importedPhoto.id])).rows[0];
+    assert.equal(attachment.state,"COMPLETED");
+    await attachments.resolve({importId:attachment.id,leaseToken:attachment.last_result_lease_token});
+    assert.equal(await attachmentWorker.runOnce(),false);
+    assert.equal(attachmentWrites,1);assert.equal(attachmentPromotions,1);
+    const protectedImport=(await owner.query(`SELECT photo.id,blob.sha256 FROM rockdev.protected_photos photo
+      JOIN rockdev.media_blobs blob ON blob.id=photo.blob_id WHERE photo.submission_id=$1`,[importedPhoto.id])).rows[0];
+    assert.equal(protectedImport.sha256,photoBatch.objects[0].sha256);
+    assert.match((await photos.authorizePhotoRead(fixture.actor,protectedImport.id)).url,/\/read\//u);
+    checks.push("current Mergin photo import reads its immutable native bytes, decodes the PNG and binds source/protected receipts under the restricted attachment role; completion replay preserves one protected photo");
+  } finally { await attachmentClient?.end(); await api.end(); await worker.end(); }
 }

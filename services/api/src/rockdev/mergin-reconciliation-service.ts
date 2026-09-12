@@ -2,16 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
   MerginChangesetEnvelopeV1Schema,
-  MerginFeatureChangeSchema,
+  MerginDevelopmentPlaceUpsertSchema,
+  MerginPhotoUpsertSchema,
   NonEmptyIdentifierSchema,
   RockdevOfflineSyncBatchV3Schema,
-  type MerginAreaUpsert,
-  type MerginBoulderUpsert,
   type MerginDevelopmentPlaceUpsert,
-  type MerginFeatureChange,
   type MerginPhotoUpsert,
-  type MerginSiteUpsert,
-  type MerginUpsertChange,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
@@ -22,12 +18,6 @@ import {
   MERGIN_NATIVE_GPKG_V1_PROVENANCE,
   MerginCe2025_7_3Adapter,
 } from "./mergin-ce-2025-7-3-adapter.js";
-import {
-  evaluateSiteChange,
-  SiteChangeValidationError,
-  type RockdevSiteState,
-  type SiteChangeEvaluation,
-} from "./state-machine.js";
 import {
   FieldProjectionSnapshotSchema,
   merginProjectPublishLock,
@@ -82,8 +72,10 @@ interface QuarantineCandidate {
   sourceChangeCount: number;
 }
 
+type CurrentMerginUpsertChange = MerginDevelopmentPlaceUpsert | MerginPhotoUpsert;
+
 interface ClassifiedChanges {
-  applicable: MerginUpsertChange[];
+  applicable: CurrentMerginUpsertChange[];
   quarantine: QuarantineCandidate[];
 }
 
@@ -166,41 +158,6 @@ interface ResolvedV2Parent {
   id: string;
   kind: "REGION" | "AREA" | "SECTOR";
   depth: number;
-}
-
-interface AreaRow {
-  id: string;
-  parent_id: string | null;
-  name: string;
-  current_source_version: string;
-  archived_at: Date | null;
-}
-
-interface SiteRow {
-  id: string;
-  area_id: string | null;
-  name: string;
-  longitude: number;
-  latitude: number;
-  current_state:
-    | "POTENTIAL_UNVISITED"
-    | "SCOUTED"
-    | "BUSTED"
-    | "DEVELOPMENT_STARTED"
-    | "DEVELOPMENT_ADVANCED";
-  current_state_version: string;
-  current_potential: number | null;
-  current_source_version: string;
-  archived_at: Date | null;
-}
-
-interface BoulderRow {
-  id: string;
-  site_id: string;
-  name: string;
-  notes: string | null;
-  current_source_version: string;
-  archived_at: Date | null;
 }
 
 interface PhotoSubmissionRow {
@@ -430,33 +387,13 @@ export class MerginReconciliationService {
         await this.applyVerifiedPlaceCommand(client,batchId,lockedProject,command);
         appliedCount=1;
       }
-      const areas = classified.applicable.filter(
-        (change): change is MerginAreaUpsert => change.entityKind === "AREA",
-      );
       const developmentPlaces = classified.applicable.filter(
         (change): change is MerginDevelopmentPlaceUpsert =>
           change.entityKind === "DEVELOPMENT_PLACE",
       );
-      const otherChanges = classified.applicable
-        .filter((change) =>
-          change.entityKind !== "AREA" && change.entityKind !== "DEVELOPMENT_PLACE")
-        .sort((left, right) => {
-          const priority = { SITE: 0, BOULDER: 1, PHOTO_SUBMISSION: 2 } as const;
-          const priorityDifference = priority[left.entityKind] - priority[right.entityKind];
-          return priorityDifference || left.featureId.localeCompare(right.featureId);
-        });
-
-      const areaResult = await this.applyAreas(
-        client,
-        batchId,
-        lockedProject,
-        finalVersion,
-        actorUserId,
-        permissions,
-        areas,
-      );
-      appliedCount += areaResult.applied;
-      quarantinedCount += areaResult.quarantined;
+      const photos = classified.applicable
+        .filter((change): change is MerginPhotoUpsert => change.entityKind === "PHOTO_SUBMISSION")
+        .sort((left, right) => left.featureId.localeCompare(right.featureId));
 
       const developmentPlaceResult = await this.applyDevelopmentPlaces(
         client,
@@ -471,7 +408,7 @@ export class MerginReconciliationService {
       appliedCount += developmentPlaceResult.applied;
       quarantinedCount += developmentPlaceResult.quarantined;
 
-      for (const change of otherChanges) {
+      for (const change of photos) {
         const applied = await this.applyOrQuarantine(
           client,
           batchId,
@@ -644,20 +581,7 @@ export class MerginReconciliationService {
       `,
       [projectId],
     );
-    const project = result.rows[0];
-    if (!project) {
-      throw new MerginReconciliationError(
-        "project_not_registered",
-        "Mergin project is not registered for Rockdev intake",
-      );
-    }
-    if (!project.enabled) {
-      throw new MerginReconciliationError(
-        "project_disabled",
-        "Mergin project is disabled for Rockdev intake",
-      );
-    }
-    return project;
+    return this.requireCurrentProject(result.rows[0]);
   }
 
   private async lockProject(client: PoolClient, projectId: string): Promise<ProjectRow> {
@@ -672,7 +596,10 @@ export class MerginReconciliationService {
       `,
       [projectId],
     );
-    const project = result.rows[0];
+    return this.requireCurrentProject(result.rows[0]);
+  }
+
+  private requireCurrentProject(project: ProjectRow | undefined): ProjectRow {
     if (!project) {
       throw new MerginReconciliationError(
         "project_not_registered",
@@ -683,6 +610,12 @@ export class MerginReconciliationService {
       throw new MerginReconciliationError(
         "project_disabled",
         "Mergin project is disabled for Rockdev intake",
+      );
+    }
+    if (project.field_schema_version !== "rockdev-field-v2") {
+      throw new MerginReconciliationError(
+        "unsupported_field_schema",
+        "Rockdev reconciliation requires rockdev-field-v2",
       );
     }
     return project;
@@ -872,7 +805,7 @@ export class MerginReconciliationService {
       byIdentity.set(key, changes);
     }
 
-    const applicable: MerginUpsertChange[] = [];
+    const applicable: CurrentMerginUpsertChange[] = [];
     const quarantine: QuarantineCandidate[] = [];
     for (const changes of byIdentity.values()) {
       const first = changes[0];
@@ -904,7 +837,19 @@ export class MerginReconciliationService {
         continue;
       }
 
-      const parsed = MerginFeatureChangeSchema.safeParse(first);
+      if (first.entityKind !== "DEVELOPMENT_PLACE" && first.entityKind !== "PHOTO_SUBMISSION") {
+        quarantine.push({
+          change: first,
+          payload: first,
+          reasonCode: "field_schema_entity_mismatch",
+          reasonDetail: "Entity kind is not declared by rockdev-field-v2",
+          sourceChangeCount: 1,
+        });
+        continue;
+      }
+      const parsed = first.entityKind === "DEVELOPMENT_PLACE"
+        ? MerginDevelopmentPlaceUpsertSchema.safeParse(first)
+        : MerginPhotoUpsertSchema.safeParse(first);
       if (!parsed.success) {
         quarantine.push({
           change: first,
@@ -917,20 +862,6 @@ export class MerginReconciliationService {
         });
         continue;
       }
-      if (parsed.data.operation === "DELETE") throw new Error("unreachable DELETE classification");
-      const compatible = finalVersion.fieldSchemaVersion === "rockdev-field-v2"
-        ? ["DEVELOPMENT_PLACE", "PHOTO_SUBMISSION"].includes(parsed.data.entityKind)
-        : parsed.data.entityKind !== "DEVELOPMENT_PLACE";
-      if (!compatible) {
-        quarantine.push({
-          change: parsed.data,
-          payload: parsed.data,
-          reasonCode: "field_schema_entity_mismatch",
-          reasonDetail: "Entity kind is not declared by the registered immutable field schema",
-          sourceChangeCount: 1,
-        });
-        continue;
-      }
       applicable.push(parsed.data);
     }
     return { applicable, quarantine };
@@ -939,7 +870,7 @@ export class MerginReconciliationService {
   private validateAcceptedContractSubset(
     projectId: string,
     finalVersion: MerginCeFinalVersion,
-    changes: MerginFeatureChange[],
+    changes: CurrentMerginUpsertChange[],
   ): void {
     MerginChangesetEnvelopeV1Schema.parse({
       schemaVersion: 1,
@@ -1190,57 +1121,6 @@ export class MerginReconciliationService {
     return deltas;
   }
 
-  private async applyAreas(
-    client: PoolClient,
-    batchId: string,
-    project: ProjectRow,
-    finalVersion: MerginCeFinalVersion,
-    actorUserId: string,
-    permissions: EffectiveMutationPermissions,
-    changes: MerginAreaUpsert[],
-  ): Promise<{ applied: number; quarantined: number }> {
-    const pending = new Map(changes.map((change) => [change.featureId, change]));
-    let applied = 0;
-    let quarantined = 0;
-
-    while (pending.size > 0) {
-      let progressed = false;
-      for (const [featureId, change] of [...pending.entries()].sort(([left], [right]) =>
-        left.localeCompare(right),
-      )) {
-        const parentFeatureId = change.payload.parentAreaFeatureId;
-        if (parentFeatureId && pending.has(parentFeatureId)) continue;
-        const wasApplied = await this.applyOrQuarantine(
-          client,
-          batchId,
-          project,
-          finalVersion,
-          actorUserId,
-          permissions,
-          change,
-        );
-        pending.delete(featureId);
-        if (wasApplied) applied += 1;
-        else quarantined += 1;
-        progressed = true;
-      }
-
-      if (progressed) continue;
-      for (const [featureId, change] of pending) {
-        await this.recordQuarantine(client, batchId, project.id, actorUserId, {
-          change,
-          payload: change,
-          reasonCode: "area_dependency_cycle",
-          reasonDetail: "Area parent references form a cycle within this Mergin project version",
-          sourceChangeCount: 1,
-        });
-        pending.delete(featureId);
-        quarantined += 1;
-      }
-    }
-    return { applied, quarantined };
-  }
-
   private async applyDevelopmentPlaces(
     client: PoolClient,
     batchId: string,
@@ -1298,7 +1178,7 @@ export class MerginReconciliationService {
     finalVersion: MerginCeFinalVersion,
     actorUserId: string,
     permissions: EffectiveMutationPermissions,
-    change: MerginUpsertChange,
+    change: CurrentMerginUpsertChange,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
   ): Promise<boolean> {
     await client.query("SAVEPOINT rockdev_mergin_change");
@@ -1346,32 +1226,10 @@ export class MerginReconciliationService {
     finalVersion: MerginCeFinalVersion,
     actorUserId: string,
     permissions: EffectiveMutationPermissions,
-    change: MerginUpsertChange,
+    change: CurrentMerginUpsertChange,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
   ): Promise<void> {
     switch (change.entityKind) {
-      case "AREA":
-        await this.applyArea(
-          client,
-          batchId,
-          project,
-          finalVersion,
-          actorUserId,
-          permissions,
-          change,
-        );
-        return;
-      case "SITE":
-        await this.applySite(
-          client,
-          batchId,
-          project,
-          finalVersion,
-          actorUserId,
-          permissions,
-          change,
-        );
-        return;
       case "DEVELOPMENT_PLACE":
         await this.applyDevelopmentPlace(
           client,
@@ -1382,17 +1240,6 @@ export class MerginReconciliationService {
           permissions,
           change,
           offlineV3PlaceDelta,
-        );
-        return;
-      case "BOULDER":
-        await this.applyBoulder(
-          client,
-          batchId,
-          project,
-          finalVersion,
-          actorUserId,
-          permissions,
-          change,
         );
         return;
       case "PHOTO_SUBMISSION":
@@ -1407,85 +1254,6 @@ export class MerginReconciliationService {
         );
         return;
     }
-  }
-
-  private async applyArea(
-    client: PoolClient,
-    batchId: string,
-    project: ProjectRow,
-    finalVersion: MerginCeFinalVersion,
-    actorUserId: string,
-    permissions: EffectiveMutationPermissions,
-    change: MerginAreaUpsert,
-  ): Promise<void> {
-    this.requirePermission(permissions, "rockdev.location.create");
-    const existing = await client.query<AreaRow>(
-      `
-        SELECT id, parent_id, name, current_source_version, archived_at
-        FROM rockdev.areas
-        WHERE source_project_id = $1 AND source_feature_id = $2
-        FOR UPDATE
-      `,
-      [project.id, change.featureId],
-    );
-    const area = existing.rows[0];
-    this.assertMutableSourceRecord(area, finalVersion.projectVersion, "area");
-
-    let parentId: string | null = null;
-    if (change.payload.parentAreaFeatureId) {
-      parentId = await this.resolveAreaId(
-        client,
-        project.id,
-        change.payload.parentAreaFeatureId,
-      );
-      if (area && (await this.areaContains(client, area.id, parentId))) {
-        throw new ChangeQuarantineError(
-          "area_parent_cycle",
-          "Area parent would make the accepted hierarchy cyclic",
-        );
-      }
-    }
-
-    const areaId = area?.id ?? randomUUID();
-    if (area) {
-      await client.query(
-        `
-          UPDATE rockdev.areas
-          SET parent_id = $2, name = $3, current_source_version = $4
-          WHERE id = $1
-        `,
-        [areaId, parentId, change.payload.name, finalVersion.projectVersion],
-      );
-    } else {
-      await client.query(
-        `
-          INSERT INTO rockdev.areas (
-            id, parent_id, name, source_project_id, source_feature_id,
-            current_source_version
-          ) VALUES ($1, $2, $3, $4, $5, $6)
-        `,
-        [
-          areaId,
-          parentId,
-          change.payload.name,
-          project.id,
-          change.featureId,
-          finalVersion.projectVersion,
-        ],
-      );
-    }
-    await this.recordAcceptedChange(
-      client,
-      batchId,
-      project.id,
-      finalVersion,
-      actorUserId,
-      change,
-      "area",
-      areaId,
-      change.payload.observedAt,
-      area ? "mergin.area.updated" : "mergin.area.created",
-    );
   }
 
   private async applyDevelopmentPlace(
@@ -2065,280 +1833,6 @@ export class MerginReconciliationService {
     }
   }
 
-  private async applySite(
-    client: PoolClient,
-    batchId: string,
-    project: ProjectRow,
-    finalVersion: MerginCeFinalVersion,
-    actorUserId: string,
-    permissions: EffectiveMutationPermissions,
-    change: MerginSiteUpsert,
-  ): Promise<void> {
-    this.requirePermission(permissions, "rockdev.location.create");
-    const existing = await client.query<SiteRow>(
-      `
-        SELECT id, area_id, name,
-               ST_X(location)::double precision AS longitude,
-               ST_Y(location)::double precision AS latitude,
-               current_state, current_state_version, current_potential,
-               current_source_version, archived_at
-        FROM rockdev.development_sites
-        WHERE source_project_id = $1 AND source_feature_id = $2
-        FOR UPDATE
-      `,
-      [project.id, change.featureId],
-    );
-    const site = existing.rows[0];
-    if (site && site.current_state !== change.payload.state) {
-      this.requirePermission(permissions, "rockdev.location.transition");
-    }
-    this.assertMutableSourceRecord(site, finalVersion.projectVersion, "site");
-
-    const areaId = change.payload.areaFeatureId
-      ? await this.resolveAreaId(client, project.id, change.payload.areaFeatureId)
-      : null;
-    const latestVisit = site
-      ? await client.query<{ potential: number; visited_at: Date }>(
-          `
-            SELECT potential, visited_at
-            FROM rockdev.scouting_visits
-            WHERE site_id = $1
-            ORDER BY source_version DESC, created_at DESC
-            LIMIT 1
-          `,
-          [site.id],
-        )
-      : undefined;
-    const previousVisit = latestVisit?.rows[0];
-    const scoutingObservationChanged =
-      change.payload.state === "SCOUTED" &&
-      (!previousVisit ||
-        previousVisit.potential !== change.payload.potential ||
-        previousVisit.visited_at.getTime() !== new Date(change.payload.observedAt).getTime());
-    const metadataChanged =
-      !site ||
-      site.area_id !== areaId ||
-      site.name !== change.payload.name ||
-      site.longitude !== change.payload.location.coordinates[0] ||
-      site.latitude !== change.payload.location.coordinates[1];
-
-    let evaluation: SiteChangeEvaluation;
-    try {
-      evaluation = evaluateSiteChange({
-        ...(site ? { previousState: site.current_state } : {}),
-        nextState: change.payload.state,
-        ...(change.payload.potential === undefined
-          ? {}
-          : { potential: change.payload.potential }),
-        ...(change.payload.transitionReason === undefined
-          ? {}
-          : { transitionReason: change.payload.transitionReason }),
-        metadataChanged,
-        scoutingObservationChanged,
-      });
-    } catch (error) {
-      if (error instanceof SiteChangeValidationError) {
-        throw new ChangeQuarantineError(error.code, error.message);
-      }
-      throw error;
-    }
-
-    const siteId = site?.id ?? randomUUID();
-    const stateVersion = site
-      ? this.dbVersion(site.current_state_version) +
-        (evaluation.kind === "STATE_TRANSITION" ? 1 : 0)
-      : 1;
-    if (site) {
-      await client.query(
-        `
-          UPDATE rockdev.development_sites
-          SET area_id = $2,
-              name = $3,
-              location = ST_SetSRID(ST_Point($4, $5), 4326),
-              current_state = $6,
-              current_state_version = $7,
-              current_potential = $8,
-              current_source_version = $9
-          WHERE id = $1
-        `,
-        [
-          siteId,
-          areaId,
-          change.payload.name,
-          change.payload.location.coordinates[0],
-          change.payload.location.coordinates[1],
-          change.payload.state,
-          stateVersion,
-          change.payload.potential ?? null,
-          finalVersion.projectVersion,
-        ],
-      );
-    } else {
-      await client.query(
-        `
-          INSERT INTO rockdev.development_sites (
-            id, area_id, name, location, current_state, current_state_version,
-            current_potential, source_kind, source_project_id, source_feature_id,
-            current_source_version, created_by
-          ) VALUES (
-            $1, $2, $3, ST_SetSRID(ST_Point($4, $5), 4326),
-            $6, $7, $8, 'MERGIN', $9, $10, $11, $12
-          )
-        `,
-        [
-          siteId,
-          areaId,
-          change.payload.name,
-          change.payload.location.coordinates[0],
-          change.payload.location.coordinates[1],
-          change.payload.state,
-          stateVersion,
-          change.payload.potential ?? null,
-          project.id,
-          change.featureId,
-          finalVersion.projectVersion,
-          actorUserId,
-        ],
-      );
-    }
-
-    const acceptedEventId = await this.recordAcceptedChange(
-      client,
-      batchId,
-      project.id,
-      finalVersion,
-      actorUserId,
-      change,
-      "site",
-      siteId,
-      change.payload.observedAt,
-      `mergin.site.${evaluation.kind.toLowerCase()}`,
-    );
-    if (evaluation.appendStateEvent) {
-      // event_version orders the complete accepted observation log, while
-      // current_state_version advances only for lifecycle transitions. A
-      // same-state SCOUTED observation therefore has no from_state; its linked
-      // accepted event records the SCOUTING_OBSERVATION classification.
-      const siteEventVersion = await this.allocateNextSiteEventVersion(client, siteId);
-      await client.query(
-        `
-          INSERT INTO rockdev.site_state_events (
-            site_id, event_version, from_state, to_state, potential,
-            transition_reason, actor_user_id, intake_batch_id,
-            accepted_event_id, occurred_at
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
-        `,
-        [
-          siteId,
-          siteEventVersion,
-          evaluation.kind === "STATE_TRANSITION" ? site?.current_state : null,
-          change.payload.state,
-          change.payload.potential ?? null,
-          evaluation.kind === "STATE_TRANSITION" ? change.payload.transitionReason : null,
-          actorUserId,
-          batchId,
-          acceptedEventId,
-          change.payload.observedAt,
-        ],
-      );
-    }
-    if (evaluation.appendScoutingVisit) {
-      await client.query(
-        `
-          INSERT INTO rockdev.scouting_visits (
-            site_id, potential, visited_by, visited_at, source_project_id,
-            source_feature_id, source_version, intake_batch_id
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-        `,
-        [
-          siteId,
-          change.payload.potential,
-          actorUserId,
-          change.payload.observedAt,
-          project.id,
-          change.featureId,
-          finalVersion.projectVersion,
-          batchId,
-        ],
-      );
-    }
-  }
-
-  private async applyBoulder(
-    client: PoolClient,
-    batchId: string,
-    project: ProjectRow,
-    finalVersion: MerginCeFinalVersion,
-    actorUserId: string,
-    permissions: EffectiveMutationPermissions,
-    change: MerginBoulderUpsert,
-  ): Promise<void> {
-    this.requirePermission(permissions, "rockdev.location.create");
-    const existing = await client.query<BoulderRow>(
-      `
-        SELECT id, site_id, name, notes, current_source_version, archived_at
-        FROM rockdev.boulders
-        WHERE source_project_id = $1 AND source_feature_id = $2
-        FOR UPDATE
-      `,
-      [project.id, change.featureId],
-    );
-    const boulder = existing.rows[0];
-    this.assertMutableSourceRecord(boulder, finalVersion.projectVersion, "boulder");
-    const siteId = await this.resolveSiteId(client, project.id, change.payload.siteFeatureId);
-    if (!boulder || boulder.site_id !== siteId) {
-      await this.assertSiteAcceptsNewMedia(client, siteId);
-    }
-    const boulderId = boulder?.id ?? randomUUID();
-    if (boulder) {
-      await client.query(
-        `
-          UPDATE rockdev.boulders
-          SET site_id = $2, name = $3, notes = $4, current_source_version = $5
-          WHERE id = $1
-        `,
-        [
-          boulderId,
-          siteId,
-          change.payload.name,
-          change.payload.notes ?? null,
-          finalVersion.projectVersion,
-        ],
-      );
-    } else {
-      await client.query(
-        `
-          INSERT INTO rockdev.boulders (
-            id, site_id, name, notes, source_kind, source_project_id, source_feature_id,
-            current_source_version, created_by
-          ) VALUES ($1, $2, $3, $4, 'MERGIN', $5, $6, $7, $8)
-        `,
-        [
-          boulderId,
-          siteId,
-          change.payload.name,
-          change.payload.notes ?? null,
-          project.id,
-          change.featureId,
-          finalVersion.projectVersion,
-          actorUserId,
-        ],
-      );
-    }
-    await this.recordAcceptedChange(
-      client,
-      batchId,
-      project.id,
-      finalVersion,
-      actorUserId,
-      change,
-      "boulder",
-      boulderId,
-      change.payload.observedAt,
-      boulder ? "mergin.boulder.updated" : "mergin.boulder.created",
-    );
-  }
-
   private async applyPhoto(
     client: PoolClient,
     batchId: string,
@@ -2383,12 +1877,8 @@ export class MerginReconciliationService {
         "Source photo submission is owned by a different Mergin author and requires curator review",
       );
     }
-    const boulderId = project.field_schema_version === "rockdev-field-v2"
-      ? await this.resolveV2BoulderId(client, project.id, change.payload.boulderFeatureId)
-      : await this.resolveBoulderId(client, project.id, change.payload.boulderFeatureId);
-    if (!photo || photo.boulder_id !== boulderId) {
-      await this.assertBoulderAcceptsNewMedia(client, boulderId);
-    }
+    const boulderId = await this.resolveV2BoulderId(client, project.id, change.payload.boulderFeatureId);
+    await this.assertBoulderAcceptsNewMedia(client, boulderId);
     const protectedContentChanged =
       photo?.protected === true &&
       (photo.boulder_id !== boulderId ||
@@ -2488,7 +1978,7 @@ export class MerginReconciliationService {
     projectId: string,
     finalVersion: MerginCeFinalVersion,
     actorUserId: string,
-    change: MerginUpsertChange,
+    change: CurrentMerginUpsertChange,
     entityType: string,
     entityId: string,
     occurredAt: string,
@@ -2599,29 +2089,6 @@ export class MerginReconciliationService {
     return this.positiveDbVersion(result.rows[0]?.next_version, "accepted event");
   }
 
-  private async allocateNextSiteEventVersion(
-    client: PoolClient,
-    siteId: string,
-  ): Promise<number> {
-    await client.query(
-      `
-        SELECT pg_advisory_xact_lock(
-          hashtextextended('rockdev.site_state_event:' || $1::uuid::text, 0)
-        )
-      `,
-      [siteId],
-    );
-    const result = await client.query<{ next_version: string }>(
-      `
-        SELECT (COALESCE(max(event_version), 0) + 1)::text AS next_version
-        FROM rockdev.site_state_events
-        WHERE site_id = $1
-      `,
-      [siteId],
-    );
-    return this.positiveDbVersion(result.rows[0]?.next_version, "site observation event");
-  }
-
   private async recordQuarantine(
     client: PoolClient,
     batchId: string,
@@ -2718,72 +2185,6 @@ export class MerginReconciliationService {
     }
   }
 
-  private async resolveAreaId(
-    client: PoolClient,
-    projectId: string,
-    featureId: string,
-  ): Promise<string> {
-    const result = await client.query<{ id: string }>(
-      `
-        SELECT id FROM rockdev.areas
-        WHERE source_project_id = $1 AND source_feature_id = $2 AND archived_at IS NULL
-      `,
-      [projectId, featureId],
-    );
-    const row = result.rows[0];
-    if (!row) {
-      throw new ChangeQuarantineError(
-        "unknown_area_reference",
-        "Referenced area is not an accepted active feature in this Mergin project",
-      );
-    }
-    return row.id;
-  }
-
-  private async resolveSiteId(
-    client: PoolClient,
-    projectId: string,
-    featureId: string,
-  ): Promise<string> {
-    const result = await client.query<{ id: string }>(
-      `
-        SELECT id FROM rockdev.development_sites
-        WHERE source_project_id = $1 AND source_feature_id = $2 AND archived_at IS NULL
-      `,
-      [projectId, featureId],
-    );
-    const row = result.rows[0];
-    if (!row) {
-      throw new ChangeQuarantineError(
-        "unknown_site_reference",
-        "Referenced site is not an accepted active feature in this Mergin project",
-      );
-    }
-    return row.id;
-  }
-
-  private async resolveBoulderId(
-    client: PoolClient,
-    projectId: string,
-    featureId: string,
-  ): Promise<string> {
-    const result = await client.query<{ id: string }>(
-      `
-        SELECT id FROM rockdev.boulders
-        WHERE source_project_id = $1 AND source_feature_id = $2 AND archived_at IS NULL
-      `,
-      [projectId, featureId],
-    );
-    const row = result.rows[0];
-    if (!row) {
-      throw new ChangeQuarantineError(
-        "unknown_boulder_reference",
-        "Referenced boulder is not an accepted active feature in this Mergin project",
-      );
-    }
-    return row.id;
-  }
-
   private async resolveV2Parent(
     client: PoolClient,
     projectId: string,
@@ -2853,45 +2254,18 @@ export class MerginReconciliationService {
     return result.rows[0].id;
   }
 
-  private async assertSiteAcceptsNewMedia(
-    client: PoolClient,
-    siteId: string,
-  ): Promise<void> {
-    const result = await client.query<{ current_state: RockdevSiteState }>(
-      `SELECT current_state FROM rockdev.development_sites WHERE id = $1`,
-      [siteId],
-    );
-    if (result.rows[0]?.current_state === "BUSTED") {
-      throw new ChangeQuarantineError(
-        "busted_site_rejects_boulder",
-        "Busted sites cannot accept new boulders",
-      );
-    }
-  }
-
   private async assertBoulderAcceptsNewMedia(
     client: PoolClient,
     boulderId: string,
   ): Promise<void> {
-    const result = await client.query<{
-      current_state: RockdevSiteState | null;
-      blocked_v2: boolean;
-    }>(
-      `
-        SELECT site.current_state,
-               CASE WHEN boulder.place_epoch = 2 THEN
-                 rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id)
-                 ELSE false END AS blocked_v2
-        FROM rockdev.boulders AS boulder
-        LEFT JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
-        WHERE boulder.id = $1
-      `,
+    const result = await client.query<{ available: boolean }>(
+      "SELECT rockdev.lock_current_media_boulder($1) AS available",
       [boulderId],
     );
-    if (result.rows[0]?.current_state === "BUSTED" || result.rows[0]?.blocked_v2) {
+    if (result.rows[0]?.available !== true) {
       throw new ChangeQuarantineError(
-        "busted_site_rejects_photo",
-        "Busted or archived ancestry cannot accept new photos",
+        "boulder_unavailable",
+        "Retired or unavailable Boulder ancestry cannot accept photo changes",
       );
     }
   }
@@ -3344,29 +2718,6 @@ export class MerginReconciliationService {
 
   private digest(value: unknown): string {
     return createHash("sha256").update(canonicalJson(value)).digest("hex");
-  }
-
-  private async areaContains(
-    client: PoolClient,
-    areaId: string,
-    possibleDescendantId: string,
-  ): Promise<boolean> {
-    const result = await client.query<{ contains: boolean }>(
-      `
-        WITH RECURSIVE descendants(id) AS (
-          SELECT id FROM rockdev.areas WHERE id = $1
-          UNION
-          SELECT child.id
-          FROM rockdev.areas AS child
-          JOIN descendants ON child.parent_id = descendants.id
-        )
-        SELECT EXISTS (
-          SELECT 1 FROM descendants WHERE id = $2
-        ) AS contains
-      `,
-      [areaId, possibleDescendantId],
-    );
-    return result.rows[0]?.contains ?? false;
   }
 
   private dbVersion(value: string): number {

@@ -14,6 +14,23 @@ import {
 } from "../src/rockdev/mergin-offline-publisher.js";
 
 describe("offline v3 reconciliation deltas", () => {
+  it("retains retired entity payloads in quarantine while admitting only current changes", () => {
+    const featureId="00000000-0000-4000-8000-000000000301";
+    const retired=["AREA","SITE","BOULDER"].map(entityKind=>({
+      operation:"UPSERT",entityKind,featureId,payload:{retained:"original source evidence"},
+    }));
+    const photo={operation:"UPSERT",entityKind:"PHOTO_SUBMISSION",featureId,
+      payload:{boulderFeatureId:"00000000-0000-4000-8000-000000000302",
+        relativePath:"photos/current.jpg",capturedAt:"2026-09-12T10:00:00.000Z"}};
+    const service=new MerginReconciliationService({} as never,{} as never);
+    const result=(service as unknown as {classifyChanges(version:unknown):{
+      applicable:unknown[];quarantine:{payload:unknown;reasonCode:string;sourceChangeCount:number}[];
+    }}).classifyChanges({fieldSchemaVersion:"rockdev-field-v2",changes:[...retired,photo]});
+    expect(result.applicable).toEqual([photo]);
+    expect(result.quarantine.map(item=>item.payload)).toEqual(retired);
+    expect(result.quarantine.every(item=>item.reasonCode==="field_schema_entity_mismatch"&&item.sourceChangeCount===1)).toBe(true);
+  });
+
   it("quarantines an applied projection echo that changes its immutable place kind", async () => {
     const intentId = "00000000-0000-4000-8000-000000000011";
     const featureId = "00000000-0000-4000-8000-000000000012";

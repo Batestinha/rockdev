@@ -78,14 +78,13 @@ const migrations=await Promise.all((await readdir(path.join(root,"db/migrations"
   const text=(await readFile(path.join(root,"db/migrations",name),"utf8")).replace(/\r\n/gu,"\n");
   return {name,text,sha256:createHash("sha256").update(text).digest("hex")};
 }));
-assert.equal(migrations.at(-1).name,"053_drawpile_export_claims.sql");
+assert.equal(migrations.at(-1).name,"054_current_mergin_attachments.sql");
 const bundle=await build({entryPoints:[path.join(root,"scripts/tests/current-place-workflows-database.mjs")],
   bundle:true,format:"esm",platform:"node",target:"node22",write:false,
-  // Run the current route/domain sources against the pinned image's Fastify;
-  // its CJS runtime must resolve from /app, not from the tmpfs source overlay.
-  plugins:[{name:"pinned-fastify",setup(build) {
-    build.onResolve({filter:/^fastify$/},()=>({path:"fastify",namespace:"pinned-runtime"}));
-    build.onLoad({filter:/.*/,namespace:"pinned-runtime"},()=>({contents:'import { createRequire } from "node:module"; export default createRequire("/app/package.json")("fastify");',loader:"js"}));
+  // Resolve CJS and native image dependencies from the pinned Linux image.
+  plugins:[{name:"pinned-runtime",setup(build) {
+    build.onResolve({filter:/^(fastify|sharp)$/},args=>({path:args.path,namespace:"pinned-runtime"}));
+    build.onLoad({filter:/.*/,namespace:"pinned-runtime"},args=>({contents:`import { createRequire } from "node:module"; export default createRequire("/app/package.json")(${JSON.stringify(args.path)});`,loader:"js"}));
   }}]});
 const inputs=archive([["run.mjs",bundle.outputFiles[0].contents],["migrations.json",JSON.stringify(migrations)],
   ["field-v2.sql",await readFile(path.join(root,"ops/mergin-project-v2/rockdev-field-v2.sql"))],
@@ -98,17 +97,17 @@ try {
   const pgCreated=await docker(["run","--detach","--pull=never","--name",name,"--label",label,"--network",network,
     "--cpus=1","--memory=512m","--memory-swap=512m","--pids-limit=128","--security-opt","no-new-privileges=true",
     "--mount","type=tmpfs,destination=/var/lib/postgresql/data,tmpfs-size=402653184","--shm-size=64m",
-    "-e","POSTGRES_USER=rockdev_owner","-e","POSTGRES_DB=rockdev_upgrade","-e",`POSTGRES_PASSWORD=${password}`,
+    "-e","POSTGRES_USER=rockdev_owner","-e","POSTGRES_DB=rockdev","-e",`POSTGRES_PASSWORD=${password}`,
     image,"postgres","-c","shared_buffers=48MB","-c","max_connections=16"]);
   created.set(name,pgCreated.stdout.trim());
   for(let attempt=0;attempt<40;attempt++) {
-    const ready=await docker(["exec",name,"pg_isready","-h","127.0.0.1","-U","rockdev_owner","-d","rockdev_upgrade"],"",true);
+    const ready=await docker(["exec",name,"pg_isready","-h","127.0.0.1","-U","rockdev_owner","-d","rockdev"],"",true);
     if(ready.status===0) break;
     if(attempt===39) throw new Error("Isolated PostGIS did not become ready");
     await new Promise((resolve)=>setTimeout(resolve,500));
   }
-  await docker(["exec","-i",name,"psql","-X","-q","-v","ON_ERROR_STOP=1","-U","rockdev_owner","-d","rockdev_upgrade","-f","-"],
-    `COMMENT ON DATABASE rockdev_upgrade IS '${nonce}';`);
+  await docker(["exec","-i",name,"psql","-X","-q","-v","ON_ERROR_STOP=1","-U","rockdev_owner","-d","rockdev","-f","-"],
+    `COMMENT ON DATABASE rockdev IS '${nonce}';`);
   const apiCreated=await docker(["run","--detach","--pull=never","--name",api,"--label",label,"--network",network,
     "--cpus=0.5","--memory=384m","--memory-swap=384m","--pids-limit=64","--read-only","--cap-drop=ALL",
     "--security-opt","no-new-privileges=true","--user","65534:65534","--tmpfs","/tmp:rw,noexec,nosuid,size=64m,mode=1777",
@@ -128,8 +127,8 @@ try {
   if(!line) throw new Error(`Isolated database worker returned no result: ${result.stderr}`);
   Object.assign(report,JSON.parse(line.slice("ROCKDEV_TEST_RESULT=".length)));
   if(result.status!==0 || !report.passed) throw new Error(report.error??"Isolated database checks failed");
-  const before=await evidence("rockdev_upgrade");
-  const dump=await docker(["exec",name,"pg_dump","--no-owner","--dbname=rockdev_upgrade","--username=rockdev_owner"]);
+  const before=await evidence("rockdev");
+  const dump=await docker(["exec",name,"pg_dump","--no-owner","--dbname=rockdev","--username=rockdev_owner"]);
   report.backupSha256=createHash("sha256").update(dump.stdout).digest("hex");
   await docker(["exec",name,"createdb","--username=rockdev_owner","rockdev_restore"]);
   await sql("rockdev_restore",dump.stdout);
