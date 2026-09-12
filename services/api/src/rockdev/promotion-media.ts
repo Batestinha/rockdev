@@ -1,0 +1,345 @@
+import { RockdevPlacePromotionMediaSchema, type CatalogProposalEnvelopeV1 } from "@topomare/rockdev-contracts";
+import type { PoolClient } from "pg";
+import { RockdevPromotionError } from "./promotion-service.js";
+
+interface PhotoRow {
+  submission_id: string;
+  boulder_id: string;
+  source_kind: "DIRECT" | "MERGIN";
+  source_project_id: string | null;
+  source_feature_id: string | null;
+  source_version: string | null;
+  captured_at: Date;
+  protected_photo_id: string | null;
+  blob_id: string | null;
+  blob_sha256: string | null;
+  canonical_pixel_sha256: string | null;
+  deleted_at: Date | null;
+  purged_at: Date | null;
+}
+
+interface DrawingRow {
+  id: string;
+  photo_id: string;
+  state: "PENDING_PROVISION" | "ACTIVE" | "ARCHIVED" | "FAILED";
+}
+
+interface LineRow {
+  id: string;
+  drawing_document_id: string;
+  semantic_layer_id: string;
+  drawpile_layer_id: string | null;
+  label: string;
+  problem_name: string;
+  grade_system: string | null;
+  grade_value: string | null;
+  description: string | null;
+  target_catalog_entity_id: string | null;
+  base_catalog_version: number | null;
+  state: "ACTIVE" | "WITHDRAWN";
+}
+
+interface ExportRow {
+  id: string;
+  drawing_document_id: string;
+  manifest_sha256: string;
+  bundle_sha256: string;
+  background_pixel_sha256: string;
+  verified_at: Date;
+  usable: boolean;
+}
+
+interface ExportMappingRow {
+  bundle_id: string;
+  line_id: string;
+  semantic_layer_id: string;
+  drawpile_layer_id: string;
+}
+
+export interface PromotionMediaAggregate {
+  photos: PhotoRow[];
+  drawings: DrawingRow[];
+  lines: LineRow[];
+  exports: ExportRow[];
+  mappings: ExportMappingRow[];
+}
+
+function selectedExports(aggregate: PromotionMediaAggregate): Map<string, ExportRow> {
+  const selected = new Map<string, ExportRow>();
+  for (const candidate of aggregate.exports) {
+    if (candidate.usable && !selected.has(candidate.drawing_document_id)) {
+      selected.set(candidate.drawing_document_id, candidate);
+    }
+  }
+  return selected;
+}
+
+function analyzeMedia(aggregate: PromotionMediaAggregate) {
+  const blockers: {code:string;detail:string;entityId?:string}[] = [];
+  const add = (
+    code: string,
+    detail: string,
+    entityId?: string,
+  ) => blockers.push({ code, detail, ...(entityId ? { entityId } : {}) });
+
+  const drawingByPhoto = new Map(aggregate.drawings.map((drawing) => [drawing.photo_id, drawing]));
+  const exportByDrawing = selectedExports(aggregate);
+  for (const photo of aggregate.photos) {
+    if (photo.protected_photo_id === null || photo.blob_id === null) {
+      add(
+        "PHOTO_NOT_PROTECTED",
+        "An accepted photo submission has not completed immutable media verification",
+        photo.submission_id,
+      );
+      continue;
+    }
+    const drawing = drawingByPhoto.get(photo.protected_photo_id);
+    if ((photo.deleted_at !== null || photo.purged_at !== null) && drawing) {
+      add(
+        "DELETED_MEDIA_INCLUDED",
+        "A topo drawing still depends on deleted or purged media",
+        photo.protected_photo_id,
+      );
+    }
+  }
+
+  for (const drawing of aggregate.drawings) {
+    const photo = aggregate.photos.find(candidate => candidate.protected_photo_id === drawing.photo_id);
+    if (drawing.state !== "ACTIVE" || !photo || photo.deleted_at !== null || photo.purged_at !== null) {
+      add("TOPO_EXPORT_UNVERIFIED","Every proposed topo must have an active drawing and available protected background",drawing.id);
+    }
+    const lines = aggregate.lines.filter(
+      (line) => line.drawing_document_id === drawing.id && line.state === "ACTIVE",
+    );
+    if (
+      lines.length === 0 || lines.length > 256 ||
+      lines.some(
+        (line) =>
+          line.drawpile_layer_id === null ||
+          (line.grade_system === null) !== (line.grade_value === null),
+      )
+    ) {
+      add(
+        "LINE_METADATA_INCOMPLETE",
+        "Every topo needs at least one active line with one provisioned layer and complete grade metadata",
+        drawing.id,
+      );
+    }
+    const selected = exportByDrawing.get(drawing.id);
+    if (!selected || selected.background_pixel_sha256 !== photo?.canonical_pixel_sha256) {
+      add(
+        "TOPO_EXPORT_UNVERIFIED",
+        "The drawing needs a receipted PNG export with verified replay, permissions, background and semantic layers",
+        drawing.id,
+      );
+      continue;
+    }
+    const mappings = aggregate.mappings.filter((mapping) => mapping.bundle_id === selected.id);
+    if (
+      mappings.length !== lines.length ||
+      lines.some(
+        (line) =>
+          !mappings.some(
+            (mapping) =>
+              mapping.line_id === line.id &&
+              mapping.semantic_layer_id === line.semantic_layer_id &&
+              mapping.drawpile_layer_id === line.drawpile_layer_id,
+          ),
+      )
+    ) {
+      add(
+        "TOPO_EXPORT_UNVERIFIED",
+        "The verified export does not contain exactly one mapping for every active semantic line",
+        selected.id,
+      );
+    }
+  }
+
+  return blockers;
+}
+
+export function derivePlacePromotionMedia(aggregate: PromotionMediaAggregate, visibility: "PRIVATE" | "MEMBERS" | "PUBLIC") {
+  const blockers = analyzeMedia(aggregate);
+  if (blockers.length > 0) throw new RockdevPromotionError("snapshot_not_ready",blockers[0]!.detail);
+  const { photos, drawings, lines } = aggregate;
+  const exportByDrawing = selectedExports(aggregate);
+  const changes: CatalogProposalEnvelopeV1["changes"] = [];
+  for (const line of lines.filter((candidate) => candidate.state === "ACTIVE")) {
+    const drawing = drawings.find((candidate) => candidate.id === line.drawing_document_id)!;
+    const photo = photos.find((candidate) => candidate.protected_photo_id === drawing.photo_id)!;
+    changes.push({
+      entityKind: "PROBLEM",
+      localRef: `line:${line.id}:problem`,
+      ...(line.target_catalog_entity_id && line.base_catalog_version
+        ? {
+            targetCatalogEntityId: line.target_catalog_entity_id,
+            baseCatalogVersion: line.base_catalog_version,
+          }
+        : {}),
+      boulder: { kind: "SOURCE", localRef: `place:${photo.boulder_id}` },
+      name: line.problem_name,
+      ...(line.grade_system ? { gradeSystem: line.grade_system } : {}),
+      ...(line.grade_value ? { gradeValue: line.grade_value } : {}),
+      ...(line.description ? { description: line.description } : {}),
+      visibility,
+    });
+  }
+
+  for (const drawing of drawings) {
+    const selected = exportByDrawing.get(drawing.id);
+    if (!selected) continue;
+    const photo = photos.find((candidate) => candidate.protected_photo_id === drawing.photo_id)!;
+    const drawingLines = lines.filter(
+      (line) => line.drawing_document_id === drawing.id && line.state === "ACTIVE",
+    );
+    changes.push({
+      entityKind: "TOPO",
+      localRef: `drawing:${drawing.id}:topo`,
+      photoBlobSha256: photo.blob_sha256!,
+      backgroundPixelSha256: photo.canonical_pixel_sha256!,
+      exportBundleSha256: selected.bundle_sha256,
+      drawingDocumentId: drawing.id,
+      drawingExportBundleId: selected.id,
+      visibility,
+      lines: drawingLines.map((line) => ({
+        problem: { kind: "SOURCE", localRef: `line:${line.id}:problem` },
+        layerId: line.semantic_layer_id,
+        label: line.label,
+      })),
+    });
+  }
+
+  const acceptedPhotos = photos.filter((photo) => photo.protected_photo_id !== null && photo.blob_id !== null
+    && photo.blob_sha256 !== null && photo.canonical_pixel_sha256 !== null
+    && photo.deleted_at === null && photo.purged_at === null);
+  const provenance: CatalogProposalEnvelopeV1["provenance"] = [
+    ...acceptedPhotos.map((photo) => ({
+      kind: "FIELD_OBSERVATION" as const,
+      reference: `rockdev:photo:${photo.submission_id}`,
+      observedAt: photo.captured_at.toISOString(),
+    })),
+    ...[...exportByDrawing.values()].map((bundle) => ({
+      kind: "DRAWING_EXPORT" as const,
+      reference: `rockdev-export:${bundle.id}:${bundle.bundle_sha256}`,
+      observedAt: bundle.verified_at.toISOString(),
+    })),
+  ];
+  return { changes, provenance, media: RockdevPlacePromotionMediaSchema.parse({
+      photos: acceptedPhotos.map((photo) => {
+        const drawing = drawings.find(
+          (candidate) => candidate.photo_id === photo.protected_photo_id,
+        );
+        return {
+          id: photo.protected_photo_id!,
+          blobId: photo.blob_id!,
+          blobSha256: photo.blob_sha256!,
+          canonicalPixelSha256: photo.canonical_pixel_sha256!,
+          ...(drawing ? { drawingDocumentId: drawing.id } : {}),
+        };
+      }),
+      exports: [...exportByDrawing.values()].map((bundle) => ({
+        id: bundle.id,
+        drawingDocumentId: bundle.drawing_document_id,
+        bundleSha256: bundle.bundle_sha256,
+        manifestSha256: bundle.manifest_sha256,
+        lineIds: lines
+          .filter(
+            (line) =>
+              line.drawing_document_id === bundle.drawing_document_id &&
+              line.state === "ACTIVE",
+          )
+          .map((line) => line.id),
+      })),
+    }),
+  };
+}
+
+export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: string[]): Promise<PromotionMediaAggregate> {
+    const photos = boulderIds.length === 0
+      ? { rows: [] as PhotoRow[] }
+      : await client.query<PhotoRow>(
+          `
+            SELECT submission.id AS submission_id, submission.boulder_id,
+                   submission.source_kind, submission.source_project_id,
+                   submission.source_feature_id, submission.source_version,
+                   submission.captured_at,
+                   photo.id AS protected_photo_id, photo.blob_id,
+                   blob.sha256 AS blob_sha256, photo.canonical_pixel_sha256,
+                   photo.deleted_at, blob.purged_at
+            FROM rockdev.photo_submissions AS submission
+            LEFT JOIN rockdev.protected_photos AS photo
+              ON photo.submission_id = submission.id
+            LEFT JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
+            WHERE submission.boulder_id = ANY($1::uuid[])
+              AND submission.archived_at IS NULL
+            ORDER BY submission.id LIMIT 1001 FOR SHARE OF submission
+          `,
+          [boulderIds],
+        );
+    const photoIds = photos.rows.flatMap((photo) =>
+      photo.protected_photo_id ? [photo.protected_photo_id] : [],
+    );
+    if (photoIds.length > 0) await client.query(`SELECT photo.id
+      FROM rockdev.protected_photos photo JOIN rockdev.media_blobs blob ON blob.id=photo.blob_id
+      WHERE photo.id=ANY($1::uuid[]) ORDER BY photo.id FOR SHARE OF photo,blob`,[photoIds]);
+    const drawings = photoIds.length === 0
+      ? { rows: [] as DrawingRow[] }
+      : await client.query<DrawingRow>(
+          `
+            SELECT id, photo_id, state
+            FROM rockdev.drawing_documents
+            WHERE photo_id = ANY($1::uuid[])
+            ORDER BY id LIMIT 1001 FOR SHARE
+          `,
+          [photoIds],
+        );
+    const drawingIds = drawings.rows.map((drawing) => drawing.id);
+    const lines = drawingIds.length === 0
+      ? { rows: [] as LineRow[] }
+      : await client.query<LineRow>(
+          `
+            SELECT id, drawing_document_id, semantic_layer_id,
+                   drawpile_layer_id, label, problem_name, grade_system,
+                   grade_value, description, target_catalog_entity_id,
+                   base_catalog_version, state
+            FROM rockdev.topo_lines
+            WHERE drawing_document_id = ANY($1::uuid[])
+            ORDER BY id LIMIT 1001 FOR SHARE
+          `,
+          [drawingIds],
+        );
+    const exports = drawingIds.length === 0
+      ? { rows: [] as ExportRow[] }
+      : await client.query<ExportRow>(
+          `
+            SELECT bundle.id, bundle.drawing_document_id,
+                   bundle.manifest_sha256, bundle.bundle_sha256,
+                   bundle.background_pixel_sha256, bundle.verified_at,
+                   (rockdev.export_bundle_is_promotion_usable(bundle.id) AND EXISTS (
+                     SELECT 1 FROM rockdev.drawing_export_artifacts png
+                     JOIN rockdev.drawpile_export_source_publications publication ON publication.export_artifact_id=png.id
+                     WHERE png.bundle_id=bundle.id AND png.kind='PNG' AND publication.source_receipt IS NOT NULL
+                   )) AS usable
+            FROM rockdev.drawing_export_bundles AS bundle
+            WHERE bundle.drawing_document_id = ANY($1::uuid[])
+            ORDER BY bundle.drawing_document_id, bundle.verified_at DESC, bundle.id DESC LIMIT 1001
+          `,
+          [drawingIds],
+        );
+    const exportIds = exports.rows.map((bundle) => bundle.id);
+    const mappings = exportIds.length === 0
+      ? { rows: [] as ExportMappingRow[] }
+      : await client.query<ExportMappingRow>(
+          `
+            SELECT bundle_id, line_id, semantic_layer_id, drawpile_layer_id
+            FROM rockdev.drawing_export_line_mappings
+            WHERE bundle_id = ANY($1::uuid[])
+            ORDER BY bundle_id, line_id LIMIT 1001
+          `,
+          [exportIds],
+        );
+  if ([photos.rows,drawings.rows,lines.rows,exports.rows,mappings.rows].some((rows) => rows.length > 1000)) {
+    throw new RockdevPromotionError("snapshot_not_ready","selected media exceeds the bounded Catalog proposal");
+  }
+  return { photos: photos.rows, drawings: drawings.rows, lines: lines.rows, exports: exports.rows, mappings: mappings.rows };
+}

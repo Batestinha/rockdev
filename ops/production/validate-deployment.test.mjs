@@ -52,6 +52,8 @@ test("command workers require separate stage identities, secrets and matching en
   assert.doesNotThrow(()=>validateReleaseEnvironment(enabled,{allowExample:true}));
   enabled.set("ROCKDEV_MIGRATION_TARGET","051_current_place_media.sql");
   assert.doesNotThrow(()=>validateReleaseEnvironment(enabled,{allowExample:true}));
+  enabled.set("ROCKDEV_MIGRATION_TARGET","052_place_promotion_media.sql");
+  assert.doesNotThrow(()=>validateReleaseEnvironment(enabled,{allowExample:true}));
 });
 
 test("active client cutoff operator defaults to inspection and requires acknowledged bounded input", async () => {

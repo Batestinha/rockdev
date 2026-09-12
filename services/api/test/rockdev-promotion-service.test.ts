@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   RockdevPromotionError,
-  derivePromotionSnapshot,
 } from "../src/rockdev/promotion-service.js";
+import { derivePlacePromotionMedia } from "../src/rockdev/promotion-media.js";
 
 const ids = {
   actor: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d01",
@@ -21,31 +21,6 @@ const ids = {
 function aggregate() {
   const observed = new Date("2026-08-17T12:00:00.000Z");
   return {
-    site: {
-      id: ids.site,
-      area_id: null,
-      name: "Verified topo crag",
-      location: { type: "Point", coordinates: [-9.14, 38.72] },
-      current_state: "DEVELOPMENT_ADVANCED" as const,
-      aggregate_revision: "42",
-      source_kind: "DIRECT" as const,
-      source_project_id: null,
-      source_feature_id: null,
-      current_source_version: null,
-      updated_at: observed,
-      archived_at: null,
-    },
-    areas: [],
-    boulders: [{
-      id: ids.boulder,
-      name: "Export Block",
-      notes: null,
-      source_kind: "DIRECT" as const,
-      source_project_id: null,
-      source_feature_id: null,
-      current_source_version: null,
-      updated_at: observed,
-    }],
     photos: [{
       submission_id: ids.submission,
       boulder_id: ids.boulder,
@@ -96,21 +71,16 @@ function aggregate() {
 
 describe("Rockdev promotion snapshot derivation", () => {
   it("derives one Catalog problem and topo from one verified semantic layer", () => {
-    const snapshot = derivePromotionSnapshot({
-      snapshotId: ids.snapshot,
-      actorUserId: ids.actor,
-      visibility: "MEMBERS",
-      aggregate: aggregate(),
-    });
-    expect(snapshot.evidence).toMatchObject({
+    const snapshot = derivePlacePromotionMedia(aggregate(),"MEMBERS");
+    expect(snapshot.media).toMatchObject({
       photos: [{ id: ids.photo, blobId: ids.blob, drawingDocumentId: ids.drawing }],
       exports: [{ id: ids.bundle, lineIds: [ids.line] }],
     });
-    expect(snapshot.envelope.changes).toEqual(expect.arrayContaining([
+    expect(snapshot.changes).toEqual(expect.arrayContaining([
       expect.objectContaining({
         entityKind: "PROBLEM",
         localRef: `line:${ids.line}:problem`,
-        boulder: { kind: "SOURCE", localRef: `boulder:${ids.boulder}` },
+        boulder: { kind: "SOURCE", localRef: `place:${ids.boulder}` },
       }),
       expect.objectContaining({
         entityKind: "TOPO",
@@ -129,12 +99,18 @@ describe("Rockdev promotion snapshot derivation", () => {
     const invalid = aggregate();
     invalid.mappings = [];
     expect(() =>
-      derivePromotionSnapshot({
-        snapshotId: ids.snapshot,
-        actorUserId: ids.actor,
-        visibility: "MEMBERS",
-        aggregate: invalid,
-      }),
+      derivePlacePromotionMedia(invalid,"MEMBERS"),
     ).toThrowError(RockdevPromotionError);
+  });
+
+  it("rejects unavailable media and incomplete or mismatched export evidence", () => {
+    for (const mutate of [
+      (value: ReturnType<typeof aggregate>) => { value.exports[0]!.usable=false; },
+      (value: ReturnType<typeof aggregate>) => { value.exports[0]!.background_pixel_sha256="5".repeat(64); },
+      (value: ReturnType<typeof aggregate>) => { value.lines=[]; },
+    ]) {
+      const invalid=aggregate(); mutate(invalid);
+      expect(() => derivePlacePromotionMedia(invalid,"MEMBERS")).toThrowError(RockdevPromotionError);
+    }
   });
 });

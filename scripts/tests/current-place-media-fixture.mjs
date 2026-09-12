@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { canonicalJson } from "../../packages/contracts/src/index.ts";
 import { RockdevPhotoService } from "../../services/api/src/rockdev/photo-service.ts";
 import { RockdevDrawingExportService } from "../../services/api/src/rockdev/drawing-export-service.ts";
+import { RockdevPromotionService } from "../../services/api/src/rockdev/promotion-service.ts";
+import { HttpRockdbCatalogProposalBoundary } from "../../services/api/src/rockdev/catalog-proposal-boundary.ts";
 import { DrawpileOutboxWorker } from "../../services/api/src/rockdev/drawpile-outbox-worker.ts";
 import { rejected, transaction } from "./current-place-workflows-fixture.mjs";
 
@@ -85,13 +88,66 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
     const request = uploadRequest();
     const upload = await photos.createUploadIntent(fixture.actor,fixture.boulder,request);
     assert.equal((await photos.createUploadIntent(fixture.actor,fixture.boulder,request)).uploadId,upload.uploadId);
-    const completed = await photos.completeUpload(fixture.actor,upload.uploadId,{});
+    let completed = await photos.completeUpload(fixture.actor,upload.uploadId,{});
     assert.equal((await photos.completeUpload(fixture.actor,upload.uploadId,{})).photoId,completed.photoId);
     assert.equal(calls.finalize,1);
     const media = await photos.listPlaceMedia(fixture.actor,fixture.boulder);
     assert.equal(media.boulders[0].photos[0].id,completed.photoId);
     assert.match((await photos.authorizePhotoRead(fixture.actor,completed.photoId)).url,/\/read\//u);
     checks.push("current Boulder photo upload/read completes under the API role and exact completion retries reuse the protected receipt");
+
+    await owner.query(`UPDATE rockdev.development_place_containers SET lifecycle='DEVELOPMENT_ADVANCED',
+      aggregate_revision=aggregate_revision+1 WHERE id=ANY($1::uuid[])`,[[fixture.region,fixture.area,fixture.sector]]);
+    let submissions = 0, oversizedCancelled = false;
+    const catalogProposalId=randomUUID();
+    const boundary = new HttpRockdbCatalogProposalBoundary("https://rockdb.topomare.test",1000,async (url,init) => {
+      assert.equal(url,"https://rockdb.topomare.test/v1/catalog/proposals");
+      assert.equal(init.headers.authorization,"Bearer isolated-curator-fixture");
+      submissions++;
+      const payloadSha256=createHash("sha256").update(canonicalJson(JSON.parse(init.body))).digest("hex");
+      if (submissions === 1) return new Response(new ReadableStream({
+        start(controller) { controller.enqueue(new Uint8Array(65537)); },
+        cancel() { oversizedCancelled=true; },
+      }),{status:201,headers:{"content-type":"application/json"}});
+      return new Response(JSON.stringify({id:catalogProposalId,state:"SUBMITTED",payloadSha256,created:false}),{
+        status:201,headers:{"content-type":"application/json"}});
+    });
+    const promotion = new RockdevPromotionService(pool,access,boundary);
+    const submit = (id,request) => promotion.submitPlaceSnapshot(fixture.actor,id,request,{authorization:"Bearer isolated-curator-fixture"});
+    const seal = async (id) => promotion.createPlaceSnapshot(fixture.actor,{mutationId:randomUUID(),selectedPlaceId:id,
+      expectedAggregateRevision:Number((await owner.query(`SELECT aggregate_revision FROM rockdev.development_place_containers WHERE id=$1
+        UNION ALL SELECT aggregate_revision FROM rockdev.boulders WHERE id=$1`,[id])).rows[0].aggregate_revision),visibility:"MEMBERS"});
+    const rootSnapshot = await seal(fixture.region), staleSnapshot = await seal(fixture.boulder);
+    assert.deepEqual(rootSnapshot.ancestorChain,[]);
+    assert.equal(rootSnapshot.media.photos[0].id,completed.photoId);
+    assert.equal(rootSnapshot.media.exports.length,0);
+    assert.equal((await promotion.readPlaceSnapshot(fixture.actor,rootSnapshot.snapshotId)).snapshotSha256,rootSnapshot.snapshotSha256);
+    const submitRequest={mutationId:randomUUID(),expectedSnapshotSha256:rootSnapshot.snapshotSha256,
+      expectedAggregateRevision:rootSnapshot.subtree[0].aggregateRevision};
+    await assert.rejects(submit(rootSnapshot.snapshotId,submitRequest),{code:"rockdb_unavailable"});
+    assert.equal(oversizedCancelled,true);
+    const submitted = await submit(rootSnapshot.snapshotId,submitRequest);
+    assert.equal(submitted.replayed,false);
+    assert.equal((await submit(rootSnapshot.snapshotId,{...submitRequest,mutationId:randomUUID()})).catalogProposalId,submitted.catalogProposalId);
+    await assert.rejects(submit(staleSnapshot.snapshotId,{mutationId:submitRequest.mutationId,
+      expectedSnapshotSha256:staleSnapshot.snapshotSha256,expectedAggregateRevision:staleSnapshot.subtree[0].aggregateRevision}),{code:"idempotency_conflict"});
+    await photos.deletePhoto({photoId:completed.photoId,actorUserId:fixture.actor,reason:"Fixture retained snapshot reference"});
+    assert.equal((await api.query("SELECT rockdev.media_blob_is_purgeable($1) AS purgeable",[rootSnapshot.media.photos[0].blobId])).rows[0].purgeable,false);
+    assert.equal((await submit(rootSnapshot.snapshotId,submitRequest)).catalogProposalId,submitted.catalogProposalId);
+    await assert.rejects(submit(staleSnapshot.snapshotId,{mutationId:randomUUID(),
+      expectedSnapshotSha256:staleSnapshot.snapshotSha256,expectedAggregateRevision:staleSnapshot.subtree[0].aggregateRevision}),{code:"snapshot_review_mismatch"});
+    assert.equal(submissions,2);
+    await transaction(api,null,async () => {
+      await rejected(api,"UPDATE rockdev.place_promotion_snapshot_photos_v2 SET evidence='{}' WHERE snapshot_id=$1",[rootSnapshot.snapshotId],/permission denied|immutable/u);
+      await rejected(api,`INSERT INTO rockdev.place_promotion_snapshot_photos_v2(snapshot_id,photo_id,blob_id,evidence)
+        VALUES ($1,$2,$3,'{}')`,[rootSnapshot.snapshotId,completed.photoId,rootSnapshot.media.photos[0].blobId],/does not match/u);
+    });
+    assert.equal((await api.query("SELECT count(*)::integer AS count FROM rockdev.catalog_evidence_snapshots WHERE proposal_id=$1",[submitted.catalogProposalId])).rows[0].count,1);
+    await owner.query(`UPDATE rockdev.development_place_containers SET lifecycle='SCOUTED',
+      aggregate_revision=aggregate_revision+1 WHERE id=ANY($1::uuid[])`,[[fixture.region,fixture.area,fixture.sector]]);
+    checks.push("root Region and Boulder promotions seal exact photo pins, block stale first submission, retain exact receipt replay and keep deleted media unpurgeable");
+    const currentUpload = await photos.createUploadIntent(fixture.actor,fixture.boulder,uploadRequest());
+    completed = await photos.completeUpload(fixture.actor,currentUpload.uploadId,{});
 
     await assert.rejects(photos.startTopo(fixture.actor,completed.photoId,{expectedBackgroundPixelSha256:sha256}),{code:"background_digest_mismatch"});
     const topo = await photos.startTopo(fixture.actor,completed.photoId,{expectedBackgroundPixelSha256:pixelSha256});
@@ -127,7 +183,7 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
     await assert.rejects(photos.createLine(fixture.actor,topo.drawingDocumentId,{...lineRequest,mutationId:randomUUID()}),{code:"drawing_unavailable"});
     await assert.rejects(exports.request(fixture.actor,topo.drawingDocumentId,{}),{code:"drawing_not_exportable"});
     assert.deepEqual(calls,beforeGateway);
-    assert.equal((await photos.completeUpload(fixture.actor,upload.uploadId,{})).photoId,completed.photoId);
+    assert.equal((await photos.completeUpload(fixture.actor,currentUpload.uploadId,{})).photoId,completed.photoId);
     await setLifecycle("SCOUTED");
     const exported = await exports.request(fixture.actor,topo.drawingDocumentId,{});
     assert.equal(exported.state,"QUEUED");

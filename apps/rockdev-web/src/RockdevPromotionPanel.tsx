@@ -38,6 +38,7 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
         expectedAggregateRevision: place.aggregateRevision, visibility });
       if (snapshot?.snapshotId !== next.snapshotId) setSubmissionId(crypto.randomUUID());
       setSnapshot(next); setSnapshotId(next.snapshotId); setReviewed(false); setReceipt(undefined);
+      setFreezeId(crypto.randomUUID());
     } catch (error) { setError(error instanceof Error ? error.message : "Could not freeze this place"); }
     finally { setBusy(false); }
   };
@@ -53,7 +54,7 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
     finally { setBusy(false); }
   };
   const submit = async () => {
-    if (!snapshot || !reviewed || stale || selectedRevision === undefined) return;
+    if (!snapshot?.media || !reviewed || stale || selectedRevision === undefined) return;
     setBusy(true); setError(undefined);
     try {
       setReceipt(await submitPromotionSnapshot(snapshot.snapshotId, { mutationId: submissionId,
@@ -81,6 +82,7 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
           { key: "snapshot", label: "Snapshot", children: <Typography.Text copyable>{snapshot.snapshotId}</Typography.Text> },
           { key: "revision", label: "Selected place revision", children: selectedRevision },
           { key: "changes", label: "Proposed changes", children: snapshot.envelope.changes.length },
+          ...(snapshot.media ? [{key:"media",label:"Protected media",children:`${snapshot.media.photos.length} photos · ${snapshot.media.exports.length} verified topos`}] : []),
           { key: "ancestors", label: "Hierarchy", children: snapshot.ancestorChain.map((item) => item.name).join(" / ") },
         ]} />
         <Collapse items={snapshot.envelope.changes.map((change, index) => ({
@@ -88,9 +90,10 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
           children: <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(change, null, 2)}</pre>,
         }))} />
         {stale ? <Alert type="warning" showIcon message="This place changed after the snapshot. Freeze and review its current revision." /> : null}
-        <Checkbox checked={reviewed} disabled={busy || stale || receipt !== undefined}
+        {!snapshot.media ? <Alert type="info" showIcon message="Create a new snapshot to include and review its protected media." /> : null}
+        <Checkbox checked={reviewed} disabled={busy || stale || !snapshot.media || receipt !== undefined}
           onChange={(event) => setReviewed(event.target.checked)}>I have reviewed this snapshot for Catalog submission.</Checkbox>
-        <Button type="primary" icon={<Send size={16} />} loading={busy} disabled={!reviewed || stale || receipt !== undefined}
+        <Button type="primary" icon={<Send size={16} />} loading={busy} disabled={!reviewed || stale || !snapshot.media || receipt !== undefined}
           onClick={() => void submit()}>Submit reviewed snapshot</Button>
       </> : null}
       {receipt ? <Alert type="success" showIcon message="Snapshot submitted to Catalog review"

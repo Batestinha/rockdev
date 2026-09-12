@@ -78,7 +78,7 @@ const migrations=await Promise.all((await readdir(path.join(root,"db/migrations"
   const text=(await readFile(path.join(root,"db/migrations",name),"utf8")).replace(/\r\n/gu,"\n");
   return {name,text,sha256:createHash("sha256").update(text).digest("hex")};
 }));
-assert.equal(migrations.at(-1).name,"051_current_place_media.sql");
+assert.equal(migrations.at(-1).name,"052_place_promotion_media.sql");
 const bundle=await build({entryPoints:[path.join(root,"scripts/tests/current-place-workflows-database.mjs")],
   bundle:true,format:"esm",platform:"node",target:"node22",write:false,
   // Run the current route/domain sources against the pinned image's Fastify;

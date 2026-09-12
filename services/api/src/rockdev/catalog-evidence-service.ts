@@ -158,19 +158,18 @@ export class RockdevCatalogEvidenceService {
     }
     const snapshotResult = await this.pool.query<SnapshotRow>(
       `
-        SELECT snapshot.id AS snapshot_id,
-               snapshot.canonical_payload,
-               snapshot.payload_sha256 AS snapshot_sha256,
-               submission.proposal_id
-        FROM rockdev.catalog_submissions AS submission
-        JOIN rockdev.promotion_snapshots AS snapshot ON snapshot.id = submission.snapshot_id
-        WHERE submission.proposal_id = $1
+        SELECT snapshot_id, canonical_payload, snapshot_sha256, proposal_id
+        FROM rockdev.catalog_evidence_snapshots
+        WHERE proposal_id = $1 LIMIT 2
       `,
       [proposalId],
     );
     const snapshot = snapshotResult.rows[0];
     if (!snapshot) {
       throw new RockdevCatalogEvidenceError("not_found", "proposal evidence was not found");
+    }
+    if (snapshotResult.rows.length !== 1) {
+      throw new RockdevCatalogEvidenceError("invalid_evidence","proposal has ambiguous snapshot evidence");
     }
     if (sha256(canonicalJson(snapshot.canonical_payload)) !== snapshot.snapshot_sha256) {
       throw new RockdevCatalogEvidenceError("invalid_evidence", "snapshot digest is invalid");
@@ -258,9 +257,9 @@ export class RockdevCatalogEvidenceService {
                artifact.mime_type AS export_mime_type,
                publication.source_request AS export_source_request,
                publication.source_receipt AS export_source_receipt
-        FROM rockdev.promotion_snapshots AS snapshot
-        JOIN rockdev.promotion_snapshot_exports AS snapshot_export
-          ON snapshot_export.snapshot_id = snapshot.id
+        FROM rockdev.catalog_evidence_snapshots AS snapshot
+        JOIN rockdev.catalog_evidence_export_links AS snapshot_export
+          ON snapshot_export.snapshot_id = snapshot.snapshot_id
         JOIN rockdev.drawing_export_bundles AS bundle
           ON bundle.id = snapshot_export.drawing_export_bundle_id
         JOIN rockdev.drawing_documents AS document ON document.id = bundle.drawing_document_id
@@ -272,13 +271,13 @@ export class RockdevCatalogEvidenceService {
         LEFT JOIN rockdev.mergin_attachment_imports AS attachment_import
           ON attachment_import.id = photo.id
          AND attachment_import.photo_submission_id = photo_submission.id
-        JOIN rockdev.promotion_snapshot_blobs AS snapshot_blob
-          ON snapshot_blob.snapshot_id = snapshot.id AND snapshot_blob.blob_id = blob.id
+        JOIN rockdev.catalog_evidence_blob_links AS snapshot_blob
+          ON snapshot_blob.snapshot_id = snapshot.snapshot_id AND snapshot_blob.blob_id = blob.id
         JOIN rockdev.drawing_export_artifacts AS artifact
           ON artifact.bundle_id = bundle.id AND artifact.kind = 'PNG'
         JOIN rockdev.drawpile_export_source_publications AS publication
           ON publication.export_artifact_id = artifact.id
-        WHERE snapshot.id = $1
+        WHERE snapshot.snapshot_id = $1
           AND document.id = $2
           AND bundle.id = $3
           AND blob.sha256 = $4

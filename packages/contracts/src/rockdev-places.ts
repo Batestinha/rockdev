@@ -581,6 +581,25 @@ export const RockdevPromotionPlaceSchema = z.discriminatedUnion("kind", [
 ]);
 export type RockdevPromotionPlace = z.infer<typeof RockdevPromotionPlaceSchema>;
 
+export const RockdevPlacePromotionMediaSchema = z.object({
+  photos: z.array(z.object({
+    id: UuidSchema, blobId: UuidSchema, blobSha256: Sha256Schema,
+    canonicalPixelSha256: Sha256Schema, drawingDocumentId: UuidSchema.optional(),
+  }).strict()).max(1000),
+  exports: z.array(z.object({
+    id: UuidSchema, drawingDocumentId: UuidSchema, bundleSha256: Sha256Schema,
+    manifestSha256: Sha256Schema, lineIds: z.array(UuidSchema).min(1).max(256),
+  }).strict()).max(1000),
+}).strict().superRefine((media, context) => {
+  if (new Set(media.photos.map(photo => photo.id)).size !== media.photos.length ||
+      new Set(media.exports.map(bundle => bundle.id)).size !== media.exports.length ||
+      new Set(media.exports.map(bundle => bundle.drawingDocumentId)).size !== media.exports.length ||
+      media.exports.some(bundle => new Set(bundle.lineIds).size !== bundle.lineIds.length)) {
+    context.addIssue({code:z.ZodIssueCode.custom,message:"promotion media identities must be unique"});
+  }
+});
+export type RockdevPlacePromotionMedia = z.infer<typeof RockdevPlacePromotionMediaSchema>;
+
 export const RockdevPlacePromotionSnapshotV2Schema = z.object({
   schemaVersion: z.literal(2),
   contract: z.literal(ROCKDEV_PLACE_PROMOTION_V2_CONTRACT),
@@ -589,6 +608,9 @@ export const RockdevPlacePromotionSnapshotV2Schema = z.object({
   visibility: CatalogVisibilitySchema,
   ancestorChain: z.array(RockdevPromotionPlaceSchema).max(32),
   subtree: z.array(RockdevPromotionPlaceSchema).min(1).max(50_000),
+  // Older sealed snapshots remain readable without changing their digest. New
+  // seals always bind media; an older seal cannot start a new submission.
+  media: RockdevPlacePromotionMediaSchema.optional(),
   envelope: CatalogProposalEnvelopeV1Schema,
   snapshotSha256: Sha256Schema,
   sealedAt: IsoDateTimeSchema,

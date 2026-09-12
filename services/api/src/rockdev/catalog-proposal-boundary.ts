@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 import {
   canonicalJson,
-  CatalogProposalEnvelopeV1Schema,
   CatalogProposalStateSchema,
   RockdbServiceOriginSchema,
+  RockdevPlacePromotionSnapshotV2Schema,
   Sha256Schema,
   UuidSchema,
   type CatalogProposalEnvelopeV1,
@@ -27,12 +27,6 @@ export interface RockdbRequestCredential {
 }
 
 export interface RockdevCatalogProposalSubmitter {
-  submitSealedSnapshot(
-    client: PoolClient,
-    snapshotId: string,
-    expectedPayloadSha256: string,
-    credential: RockdbRequestCredential,
-  ): Promise<StoredProposal>;
   submitSealedPlaceSnapshot(
     client: PoolClient,
     snapshotId: string,
@@ -93,25 +87,33 @@ function requestHeaders(credential: RockdbRequestCredential): Record<string, str
 }
 
 async function boundedJsonResponse(response: Response): Promise<unknown> {
-  const mediaType = response.headers.get("content-type")?.split(";", 1)[0]?.trim();
-  if (mediaType !== "application/json") {
-    throw new RockdevCatalogProposalUnavailableError("RockDB response is not JSON");
-  }
-  const contentLength = response.headers.get("content-length");
-  if (
-    contentLength !== null &&
-    (!/^[1-9][0-9]*$/u.test(contentLength) || Number(contentLength) > 65_536)
-  ) {
-    throw new RockdevCatalogProposalUnavailableError("RockDB response exceeds its bound");
-  }
-  const bytes = Buffer.from(await response.arrayBuffer());
-  if (bytes.length === 0 || bytes.length > 65_536) {
-    throw new RockdevCatalogProposalUnavailableError("RockDB response is empty or oversized");
-  }
+  const reader = response.body?.getReader();
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  } catch {
-    throw new RockdevCatalogProposalUnavailableError("RockDB response is invalid");
+    if (response.headers.get("content-type")?.split(";",1)[0]?.trim() !== "application/json") {
+      throw new RockdevCatalogProposalUnavailableError("RockDB response is not JSON");
+    }
+    const contentLength = response.headers.get("content-length");
+    if (contentLength !== null && (!/^[1-9][0-9]*$/u.test(contentLength) || Number(contentLength) > 65536)) {
+      throw new RockdevCatalogProposalUnavailableError("RockDB response exceeds its bound");
+    }
+    if (!reader) throw new RockdevCatalogProposalUnavailableError("RockDB response is empty");
+    const chunks: Uint8Array[] = [];
+    let length = 0;
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      length += chunk.value.byteLength;
+      if (length > 65536) throw new RockdevCatalogProposalUnavailableError("RockDB response exceeds its bound");
+      chunks.push(chunk.value);
+    }
+    if (length === 0) throw new RockdevCatalogProposalUnavailableError("RockDB response is empty");
+    try {
+      return JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks,length)));
+    } catch {
+      throw new RockdevCatalogProposalUnavailableError("RockDB response is invalid");
+    }
+  } finally {
+    if (reader) { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
   }
 }
 
@@ -129,51 +131,6 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
     }
   }
 
-  async submitSealedSnapshot(
-    client: PoolClient,
-    snapshotIdInput: string,
-    expectedPayloadSha256Input: string,
-    credential: RockdbRequestCredential,
-  ): Promise<StoredProposal> {
-    const snapshotId = UuidSchema.parse(snapshotIdInput);
-    const expectedPayloadSha256 = Sha256Schema.parse(expectedPayloadSha256Input);
-    const result = await client.query({
-      text: `
-        SELECT snapshot.canonical_payload,
-               snapshot.payload_sha256,
-               snapshot.created_by,
-               snapshot.site_aggregate_revision::text AS snapshot_revision,
-               site.aggregate_revision::text AS current_revision
-        FROM rockdev.promotion_snapshots AS snapshot
-        JOIN rockdev.development_sites AS site ON site.id = snapshot.site_id
-        WHERE snapshot.id = $1
-        FOR UPDATE OF snapshot, site
-      `,
-      values: [snapshotId],
-    });
-    const raw = result.rows[0];
-    if (!raw) throw new Error("sealed Rockdev promotion snapshot was not found");
-    const row = SnapshotEnvelopeRowSchema.parse(raw);
-    if (row.current_revision !== row.snapshot_revision) {
-      throw new RockdevCatalogProposalConflictError("sealed Rockdev snapshot is stale");
-    }
-    if (digest(row.canonical_payload) !== row.payload_sha256) {
-      throw new Error("sealed Rockdev snapshot digest is invalid");
-    }
-    const payload = z.object({ envelope: CatalogProposalEnvelopeV1Schema }).passthrough()
-      .parse(row.canonical_payload);
-    const envelope: CatalogProposalEnvelopeV1 = payload.envelope;
-    if (
-      envelope.sourceSystem !== "ROCKDEV" ||
-      envelope.submittedByUserId !== row.created_by ||
-      digest(envelope) !== expectedPayloadSha256
-    ) {
-      throw new Error("sealed Rockdev proposal envelope binding is invalid");
-    }
-
-    return this.#submitEnvelope(envelope, expectedPayloadSha256, credential);
-  }
-
   async submitSealedPlaceSnapshot(
     client: PoolClient,
     snapshotIdInput: string,
@@ -182,6 +139,7 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
   ): Promise<StoredProposal> {
     const snapshotId = UuidSchema.parse(snapshotIdInput);
     const expectedPayloadSha256 = Sha256Schema.parse(expectedPayloadSha256Input);
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))",[`rockdev-place-submission:${snapshotId}`]);
     const result = await client.query({
       text: `
         SELECT snapshot.canonical_payload,
@@ -195,7 +153,6 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
         LEFT JOIN rockdev.boulders boulder
           ON boulder.id = snapshot.selected_boulder_id
         WHERE snapshot.id = $1
-        FOR UPDATE OF snapshot
       `,
       values: [snapshotId],
     });
@@ -208,8 +165,12 @@ export class HttpRockdbCatalogProposalBoundary implements RockdevCatalogProposal
     if (digest(row.canonical_payload) !== row.payload_sha256) {
       throw new Error("sealed Rockdev place snapshot digest is invalid");
     }
-    const payload = z.object({ envelope: CatalogProposalEnvelopeV1Schema }).passthrough()
-      .parse(row.canonical_payload);
+    const payload = RockdevPlacePromotionSnapshotV2Schema.parse({
+      ...(row.canonical_payload as object),snapshotSha256:row.payload_sha256,
+    });
+    if (!payload.media) {
+      throw new RockdevCatalogProposalConflictError("a new Catalog submission requires a current media-bound snapshot");
+    }
     const envelope: CatalogProposalEnvelopeV1 = payload.envelope;
     if (envelope.sourceSystem !== "ROCKDEV" ||
         envelope.submittedByUserId !== row.created_by ||

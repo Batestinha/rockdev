@@ -411,7 +411,7 @@ export function createServer(input: {
     }
     if (error instanceof RockdevPromotionError) {
       const status = error.code === "permission_denied" ? 403
-        : error.code === "site_not_found" || error.code === "place_not_found" ||
+        : error.code === "place_not_found" ||
           error.code === "snapshot_not_found" ? 404
           : error.code === "rockdb_unavailable" ? 503 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
