@@ -6,6 +6,7 @@ import { MerginPlaceCommandPublisherService } from "../../services/api/src/rockd
 import { hasUnresolvedPlaceCommand } from "../../services/api/src/rockdev/mergin-publication-guards.ts";
 import { merginProjectPublishLock,PublicationCommitUncertainError } from "../../services/api/src/rockdev/mergin-offline-publisher.ts";
 import { placeCommandMarkerBytes } from "../../services/api/src/rockdev/mergin-place-command-transport.ts";
+import { assertMerginCommandDatabase } from "../../services/api/src/rockdev/mergin-place-command-record.ts";
 
 const hash=value=>createHash("sha256").update(canonicalJson(value)).digest("hex");
 const point={type:"Point",coordinates:[-9,38]},moved={type:"Point",coordinates:[-9.01,38.01]};
@@ -108,9 +109,12 @@ export async function verifyPlaceCommandPublisher(owner,base,checks,connect,{sch
   const service=(f,a=authority(f),t=nativeTransport(),pool=poolFor(worker))=>new MerginPlaceCommandPublisherService(pool,a,t,{workerInstanceId:"isolated-command-publisher"});
   if(!schemaAvailable) {
     const unavailable=service({},{authorizePublication(){throw new Error("Unexpected authority before 048");}},{publishCommand(){throw new Error("Unexpected native call before 048");}});
-    assert.deepEqual(await unavailable.runOnce(),{status:"IDLE"});
-    checks.push("the command publisher idles on phase 047 without touching absent ledgers or calling execution authority/native services");return;
+    await assert.rejects(assertMerginCommandDatabase(poolFor(worker)),/Current Mergin command database is not ready/u);
+    await assert.rejects(unavailable.runOnce(),{code:"42P01"});
+    checks.push("enabled command startup and publication reject the pre-command schema without calling authority or native services");return;
   }
+  await assertMerginCommandDatabase(poolFor(worker));
+  await assert.rejects(assertMerginCommandDatabase(poolFor(owner)),/Current Mergin command database is not ready/u);
   for(const operation of ["RENAME","LIFECYCLE","BOULDER_POSITION","CONTAINER_GEOMETRY"]) {
     const f=await seed(owner,base,operation),a=authority(f),t=nativeTransport(),publisher=service(f,a,t);
     assert.equal((await publisher.runOnce(f.command.id)).status,"PUBLISHED");
@@ -169,7 +173,7 @@ export async function verifyPlaceCommandPublisher(owner,base,checks,connect,{sch
 
   const concurrent=await seed(owner,base),second=await connect();await second.query("SET ROLE rockdev_mergin_worker");
   await second.query("SELECT pg_advisory_lock(hashtextextended($1::text,0))",[merginProjectPublishLock(concurrent.project)]);
-  assert.deepEqual(await service(concurrent).runOnce(concurrent.command.id),{status:"IDLE"});
+  assert.deepEqual(await service(concurrent).runOnce(),{status:"IDLE"});
   await second.query("SELECT pg_advisory_unlock(hashtextextended($1::text,0))",[merginProjectPublishLock(concurrent.project)]);
   let entered,release;const started=new Promise(resolve=>{entered=resolve;}),pause=new Promise(resolve=>{release=resolve;});
   const pendingTransport=nativeTransport({before:async()=>{entered();await pause;}}),firstRun=service(concurrent,authority(concurrent),pendingTransport).runOnce(concurrent.command.id);

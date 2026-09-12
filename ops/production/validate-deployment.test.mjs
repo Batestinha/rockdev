@@ -13,11 +13,40 @@ import {
   validateGeospatialDeploymentManifest,
   validateReleaseEnvironment,
   validateRenderedCompose,
+  validateMerginCommandWorkers,
 } from "./validate-deployment.mjs";
 
 const environmentPath = new URL("./release.env.example", import.meta.url);
 const systemdUnitPath = new URL("./systemd/topomare-rockdev.service", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
+
+test("command workers require separate stage identities, secrets and matching enablement",()=>{
+  const model={services:{api:{environment:{ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED:environment.get("ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")}}}};
+  for(const [name,id,secret] of [["mergin-intake-worker","topomare-rockdev-command-intake","mergin_command_intake_client_secret"],
+    ["mergin-offline-publisher","topomare-rockdev-command-publisher","mergin_command_publisher_client_secret"]]) {
+    model.services[name]={environment:{ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED:environment.get("ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED"),
+      ROCKDEV_MERGIN_COMMAND_PLATFORM_ORIGIN:environment.get("ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN"),
+      ROCKDEV_MERGIN_COMMAND_PLATFORM_OIDC_ISSUER:environment.get("ROCKDEV_PLATFORM_OIDC_ISSUER"),ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_ID:id,
+      ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_SECRET_FILE:"/run/secrets/command-client-secret"},networks:{egress:{}},
+      secrets:[{source:secret,target:"command-client-secret"}]};
+  }
+  validateMerginCommandWorkers(model,environment);
+  for(const mutate of [
+    m=>{m.services["mergin-intake-worker"].environment.ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_ID="topomare-rockdev-command-publisher";},
+    m=>{m.services["mergin-intake-worker"].environment.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED="true";},
+    m=>{m.services["mergin-intake-worker"].secrets[0].source="platform_client_secret";},
+    m=>{delete m.services["mergin-intake-worker"].networks.egress;},
+    m=>{m.services.api.secrets=[{source:"mergin_command_intake_client_secret",target:"stolen-secret"}];},
+    m=>{m.services.api.environment.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED="true";},
+  ]) {const changed=structuredClone(model);mutate(changed);assert.throws(()=>validateMerginCommandWorkers(changed,environment),/mergin_command_authority_/u);}
+  const enabled=new Map(environment);
+  enabled.set("ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED","true");
+  assert.throws(()=>validateReleaseEnvironment(enabled,{allowExample:true}),/migration_target_command_flag_mismatch/u);
+  enabled.set("ROCKDEV_MIGRATION_TARGET","048_current_place_workflows.sql");
+  assert.throws(()=>validateReleaseEnvironment(enabled,{allowExample:true}),/migration_target_command_flag_mismatch/u);
+  enabled.set("ROCKDEV_SPATIAL_EPOCH_ENABLED","true");
+  assert.doesNotThrow(()=>validateReleaseEnvironment(enabled,{allowExample:true}));
+});
 
 test("DGT bounded entrypoint reaches one queue cycle after refresh without changing stop or error boundaries", async (t) => {
   // Execute the actual entrypoint control flow, replacing only external effects.
@@ -503,7 +532,7 @@ test("disabled DGT acquisition omits its service and independently authenticated
   assert.equal(model.services["dgt-acquisition-agent"], undefined);
   assert.equal(model.secrets.dgt_agent_platform_client_secret, undefined);
   assert.equal(model.secrets.dgt_agent_machine_delegation, undefined);
-  assert.equal(Object.keys(model.secrets).length, 65);
+  assert.equal(Object.keys(model.secrets).length, 67);
   assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
 });
 
@@ -596,7 +625,7 @@ test("enabled DGT acquisition retains its isolated two-secret boundary", async (
     assert.equal(enabledEnvironment.get("ROCKDEV_SPATIAL_EPOCH_ENABLED"), "false");
     assert.equal(enabledEnvironment.get("ROCKDEV_DETECTOR_GENERATION_ENABLED"), "false");
     assert.equal(enabledEnvironment.get("ROCKDEV_LNEG_EXPERIMENT_ENABLED"), "false");
-    assert.equal(Object.keys(model.secrets).length, 67);
+    assert.equal(Object.keys(model.secrets).length, 69);
     assert.doesNotThrow(() => validateRenderedCompose(model, enabledEnvironment, {
       allowExample: true,
     }));
@@ -663,7 +692,7 @@ test("Mergin browser session handoff stays on the bounded API-to-Mergin network"
 
 test("single-host Compose uses scoped host files instead of Swarm-only external secrets", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(Object.keys(model.secrets).length, 65);
+  assert.equal(Object.keys(model.secrets).length, 67);
   assert.equal(model.secrets.api_database_url.external, undefined);
   assert.equal(
     model.secrets.api_database_url.file,

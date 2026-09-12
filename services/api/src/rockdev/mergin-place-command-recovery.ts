@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
-import { UuidSchema } from "@topomare/rockdev-contracts";
+import { NonEmptyIdentifierSchema,UuidSchema } from "@topomare/rockdev-contracts";
 import type { DatabasePool } from "../database.js";
 import { merginProjectPublishLock } from "./mergin-offline-publisher.js";
 import { PlaceCommandNonpublicationRequestSchema, placeCommandProofSha256, validatePlaceCommandNonpublicationProof,
@@ -22,15 +22,26 @@ export type PlaceCommandRecoveryResult={status:"IDLE"}|{status:"PENDING";command
 
 /** Resolve only retained publishing attempts. This service never publishes or applies a native change. */
 export class MerginPlaceCommandRecoveryService {
+  private afterCommandId:string|null=null;
   constructor(private readonly pool:DatabasePool,private readonly reader:MerginPlaceCommandNonpublicationReader) {}
+  /** One bounded recovery per poll cycle; rotate past unresolved work, including disabled projects. */
+  async recoverNext(providerNamespace:string):Promise<PlaceCommandRecoveryResult> {
+    const selection={text:`SELECT c.id FROM rockdev.place_mergin_commands c
+      JOIN rockdev.current_place_mergin_command_status s ON s.command_id=c.id
+      JOIN rockdev.mergin_projects p ON p.id=c.source_project_id
+      WHERE p.provider_namespace=$1 AND p.field_schema_version='rockdev-field-v2' AND s.status='publishing' AND s.revision<10000
+      ORDER BY CASE WHEN $2::uuid IS NULL OR c.id>$2 THEN 0 ELSE 1 END,c.id LIMIT 1`,
+      values:[NonEmptyIdentifierSchema.parse(providerNamespace),this.afterCommandId],query_timeout:15000};
+    const selected=await this.pool.query<{id:string}>(selection);
+    const row=selected.rows[0];if(!row)return {status:"IDLE"};
+    this.afterCommandId=row.id;
+    return this.recover(row.id);
+  }
   async recover(rawCommandId:string):Promise<PlaceCommandRecoveryResult> {
     const commandId=UuidSchema.parse(rawCommandId),client=await this.pool.connect();
     let projectId:string|undefined;
     try {
       await this.begin(client);
-      const available=(await client.query<{available:boolean}>(
-        "SELECT to_regclass('rockdev.place_mergin_command_nonpublication_receipts') IS NOT NULL AS available")).rows[0]?.available;
-      if(!available)return {status:"IDLE"};
       const candidate=(await client.query<RecoveryRow>(select,[commandId])).rows[0];
       await client.query("COMMIT");
       if(!candidate||candidate.status!=="publishing"||Number(candidate.revision)>=10000)return {status:"IDLE"};

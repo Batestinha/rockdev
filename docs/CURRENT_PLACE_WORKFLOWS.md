@@ -14,10 +14,18 @@ and action details. The native command transport, durable publisher, independent
 native proof and command-specific reconciliation are implemented. Migrations
 through 047 are unchanged. The dedicated Platform authority contract and HTTP
 client are implemented, with an undeployed matching endpoint in the separate
-Platform checkout. Worker configuration/loop wiring, browser integration and the
-full cutoff/tuning plan remain in progress; this branch is not ready for rollout.
+Platform checkout. Worker configuration and loop wiring are implemented behind
+the default-false `ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED` flag. Identity commissioning,
+browser integration and the full cutoff/tuning plan remain in progress; this branch
+is not ready for rollout.
 
 ## Retained command and action evidence
+
+Latest worker/admission integration: `verification/rockdev-current-workflows-postgres-34.json`
+passes 46 groups, including current-role startup, disabled admission with retained retries/history,
+and backup/restore; owned cleanup passed. `verification/rockdev-command-worker-compose.json`
+records passing disabled and enabled production configurations. The focused API checks and
+TypeScript build pass. Final images, real identity commissioning and rollout remain pending.
 
 `place_mergin_commands` freezes one Platform actor, mutation UUID, current
 field-v2 source binding, aggregate/geometry/source-version preconditions, strict
@@ -142,11 +150,22 @@ grant/deny rules and retains immutable decision/lease metadata plus audit, witho
 passwords. It defaults off and requires unreleased Platform migration 059 and
 separately commissioned service identities. No production worker uses it yet.
 
+The API and both workers share the command enablement flag. Disabled admission
+blocks new commands while retaining status/history and exact idempotent retries.
+Enabled workers validate their private stage-specific secret and the current
+command schema/worker grants before readiness. The publisher rotates projection,
+offline and command queues after retries or exceptions; command selection rotates
+between projects. Intake attempts one pending nonpublication recovery per cycle,
+rotating past unresolved commands, and recovery errors do not stop ordinary intake.
+Production validation binds all three flags, requires migration 048 and spatial
+epoch 2 when enabled, and rejects shared or cross-mounted command credentials.
+
 The native call keeps the project lock, and committed event plus publication
 receipt are atomic. Canonical places remain unchanged. Both existing offline and
 field-projection publishers exclude unresolved publishing/committed commands and
-recheck under the same lock before making a claim. Phase-047 compatibility probes
-avoid querying the absent command ledger. Uncertain commits and recovering claims
+recheck under the same lock before making a claim. The command publisher and
+recovery service reject an absent current schema; remaining old offline/projection
+schema branches belong to the pending cutoff removal. Uncertain commits and recovering claims
 remain unresolved until exact native evidence is available; permission revocation
 or provider outages cannot fabricate a failed publication. Marked native commits
 can now be reconciled after permission or canonical-basis drift.

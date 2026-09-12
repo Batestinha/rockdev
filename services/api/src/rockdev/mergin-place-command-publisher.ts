@@ -29,6 +29,7 @@ const hash=(value:unknown)=>createHash("sha256").update(canonicalJson(value)).di
 
 /** Durable command execution. Canonical places change only in the separate intake transaction. */
 export class MerginPlaceCommandPublisherService {
+  private afterProjectId:string|null=null;
   private readonly options:{workerInstanceId:string;recoverySeconds:number;authorityTimeoutMs:number};
   constructor(private readonly pool:DatabasePool,private readonly authority:PlaceCommandExecutionAuthority,
     private readonly transport:MerginPlaceCommandTransport,options:{workerInstanceId:string;recoverySeconds?:number;authorityTimeoutMs?:number}) {
@@ -39,8 +40,6 @@ export class MerginPlaceCommandPublisherService {
     const commandId=commandIdInput===undefined?null:UuidSchema.parse(commandIdInput),client=await this.pool.connect();
     let projectId:string|undefined,row:Row|undefined,claim:Row|undefined,publicationReturned=false,recovering=false;
     try {
-      const available=await client.query<{available:boolean}>("SELECT to_regclass('rockdev.place_mergin_commands') IS NOT NULL AS available");
-      if(!available.rows[0]?.available)return {status:"IDLE"};
       await this.begin(client);
       const candidates=await client.query<{id:string;source_project_id:string}>(`SELECT c.id,c.source_project_id
         FROM rockdev.place_mergin_commands c JOIN rockdev.current_place_mergin_command_status s ON s.command_id=c.id
@@ -51,9 +50,11 @@ export class MerginPlaceCommandPublisherService {
           AND NOT EXISTS(SELECT 1 FROM rockdev.offline_sync_batches batch WHERE batch.project_id=c.source_project_id AND batch.stage='PUBLISHING')
           AND NOT EXISTS(SELECT 1 FROM rockdev.field_projection_work work JOIN rockdev.field_projection_intents intent ON intent.id=work.intent_id
             WHERE intent.target_project_id=c.source_project_id AND work.status='PUBLISHING')
-          ORDER BY c.created_at,c.id LIMIT 32`,[commandId]);
+          ORDER BY CASE WHEN $2::text IS NULL OR c.source_project_id>$2 THEN 0 ELSE 1 END,
+            c.source_project_id,c.created_at,c.id LIMIT 32`,[commandId,commandId===null?this.afterProjectId:null]);
       await client.query("COMMIT");
       for(const candidate of candidates.rows) {
+        if(commandId===null)this.afterProjectId=candidate.source_project_id;
         const locked=await client.query<{locked:boolean}>("SELECT pg_try_advisory_lock(hashtextextended($1::text,0)) AS locked",
           [merginProjectPublishLock(candidate.source_project_id)]);
         if(!locked.rows[0]?.locked)continue;

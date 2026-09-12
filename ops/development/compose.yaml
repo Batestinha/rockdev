@@ -105,6 +105,7 @@ services:
       ROCKDEV_DEPLOYMENT_MODE: development
       ROCKDEV_DATABASE_URL_FILE: /run/secrets/database-url
       ROCKDEV_HTTP_HOST: 0.0.0.0
+      ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: ${ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED:-false}
       ROCKDEV_HTTP_PORT: "3300"
       ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN: ${ROCKDEV_DEV_PLATFORM_ORIGIN:-http://platform:3200}
       ROCKDEV_PLATFORM_OIDC_ISSUER: ${ROCKDEV_DEV_OIDC_ISSUER:-http://identity:8080/realms/topomare}
@@ -389,6 +390,11 @@ services:
       ROCKDEV_MERGIN_PROVIDER_NAMESPACE: ${ROCKDEV_MERGIN_PROVIDER_NAMESPACE:-mergin-development}
       ROCKDEV_MERGIN_READER_CREDENTIAL_FILE: /run/secrets/reader-credential
       ROCKDEV_MERGIN_WORKER_INSTANCE_ID: rockdev-mergin-development
+      ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: ${ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED:-false}
+      ROCKDEV_MERGIN_COMMAND_PLATFORM_ORIGIN: ${ROCKDEV_DEV_PLATFORM_ORIGIN:-http://platform:3200}
+      ROCKDEV_MERGIN_COMMAND_PLATFORM_OIDC_ISSUER: ${ROCKDEV_DEV_OIDC_ISSUER:-http://identity:8080/realms/topomare}
+      ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_ID: topomare-rockdev-command-intake
+      ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_SECRET_FILE: /run/secrets/command-client-secret
     secrets:
       - <<: *node-secret
         source: mergin_worker_database_url
@@ -396,6 +402,9 @@ services:
       - <<: *node-secret
         source: mergin_reader_credential
         target: reader-credential
+      - <<: *node-secret
+        source: mergin_command_intake_client_secret
+        target: command-client-secret
     networks: [default, mergin-http]
     depends_on:
       database: { condition: service_healthy }
@@ -446,6 +455,11 @@ services:
       ROCKDEV_MERGIN_OFFLINE_PLATFORM_OIDC_ISSUER: ${ROCKDEV_DEV_OIDC_ISSUER:-http://identity:8080/realms/topomare}
       ROCKDEV_MERGIN_OFFLINE_PLATFORM_CLIENT_ID: ${ROCKDEV_DEV_PLATFORM_CLIENT_ID:-topomare-rockdev-api-service}
       ROCKDEV_MERGIN_OFFLINE_PLATFORM_CLIENT_SECRET_FILE: /run/secrets/platform-client-secret
+      ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: ${ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED:-false}
+      ROCKDEV_MERGIN_COMMAND_PLATFORM_ORIGIN: ${ROCKDEV_DEV_PLATFORM_ORIGIN:-http://platform:3200}
+      ROCKDEV_MERGIN_COMMAND_PLATFORM_OIDC_ISSUER: ${ROCKDEV_DEV_OIDC_ISSUER:-http://identity:8080/realms/topomare}
+      ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_ID: topomare-rockdev-command-publisher
+      ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_SECRET_FILE: /run/secrets/command-client-secret
     secrets:
       - <<: *node-secret
         source: mergin_worker_database_url
@@ -453,6 +467,9 @@ services:
       - <<: *node-secret
         source: platform_client_secret
         target: platform-client-secret
+      - <<: *node-secret
+        source: mergin_command_publisher_client_secret
+        target: command-client-secret
     networks: [default, mergin-http]
     depends_on:
       database: { condition: service_healthy }
@@ -691,6 +708,8 @@ secrets:
   owner_database_url: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/owner-database-url" }
   api_database_url: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/api-database-url" }
   platform_client_secret: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/platform-client-secret" }
+  mergin_command_intake_client_secret: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/mergin-command-intake-client-secret" }
+  mergin_command_publisher_client_secret: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/mergin-command-publisher-client-secret" }
   rockdb_evidence_token: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/rockdb-evidence-token" }
   drawpile_export_producer_token: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/drawpile-export-producer-token" }
   media_service_token: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/media-service-token" }

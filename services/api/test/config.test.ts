@@ -27,8 +27,10 @@ describe("Rockdev API startup configuration", () => {
       ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN: "https://rockdevmap.topomare.de",
       ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID: "rockdev-field",
       ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH: "topomare/rockdev",
+      ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: "true",
     };
     await expect(loadConfig(environment)).resolves.toMatchObject({
+      featureFlags: { merginPlaceCommands: true },
       merginBrowserSession: {
         credential,
         internalOrigin: "http://mergin-server:5000",
@@ -48,6 +50,7 @@ describe("Rockdev API startup configuration", () => {
   it("accepts one canonical multiline Ed25519 PKCS#8 signing key only", async () => {
     const fixture = await createFixture();
     const config = await loadConfig(fixture.environment);
+    expect(config.featureFlags.merginPlaceCommands).toBe(false);
     expect(config.drawpileExternalAuth?.privateKey).toContain("\n");
     expect(config.platformAuthorization).not.toHaveProperty("tokenEndpoint");
 

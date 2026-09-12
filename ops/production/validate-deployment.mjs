@@ -42,6 +42,7 @@ const productionMigrationTargets = new Set([
   "045_lneg_detector_context.sql",
   "046_legacy_detector_retirement.sql",
   "047_field_v2_projection_and_offline_sync_v3.sql",
+  "048_current_place_workflows.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -84,7 +85,8 @@ const equalSecretGroups = [
   ["mergin_operator_credential", "mergin_operator_credential_backend"],
 ];
 const distinctSecretGroups = [
-  ["platform_client_secret", "rockdb_evidence_token", "drawpile_export_producer_token",
+  ["platform_client_secret", "mergin_command_intake_client_secret", "mergin_command_publisher_client_secret",
+    "rockdb_evidence_token", "drawpile_export_producer_token",
     "media_service_token", "media_retention_token", "media_mergin_import_token",
     "media_mergin_promotion_token", "media_drawpile_export_token", "media_drawpile_read_token",
     "rockdb_source_token", "media_capability_hmac", "drawpile_command_token",
@@ -219,12 +221,16 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   ), "map_v3_release_binding_invalid");
   for (const key of ["ROCKDEV_DGT_ACQUISITION_ENABLED", "ROCKDEV_SPATIAL_EPOCH_ENABLED",
     "ROCKDEV_DETECTOR_GENERATION_ENABLED",
-    "ROCKDEV_LNEG_EXPERIMENT_ENABLED"]) {
+    "ROCKDEV_LNEG_EXPERIMENT_ENABLED", "ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED"]) {
     invariant(["true", "false"].includes(requireEnvironment(environment, key)),
       `feature_flag_invalid:${key}`);
   }
   const migrationTarget = requireEnvironment(environment, "ROCKDEV_MIGRATION_TARGET");
   invariant(productionMigrationTargets.has(migrationTarget), "migration_target_invalid");
+  if (requireEnvironment(environment, "ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED") === "true") {
+    invariant(migrationTarget === "048_current_place_workflows.sql" &&
+      requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") === "true", "migration_target_command_flag_mismatch");
+  }
   if (requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") === "true" ||
       requireEnvironment(environment, "ROCKDEV_DETECTOR_GENERATION_ENABLED") === "true") {
     invariant(migrationTarget !== "037_dgt_acquisition.sql",
@@ -234,6 +240,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     invariant([
       "045_lneg_detector_context.sql",
       "047_field_v2_projection_and_offline_sync_v3.sql",
+      "048_current_place_workflows.sql",
     ].includes(migrationTarget),
       "migration_target_feature_flag_mismatch");
   }
@@ -292,6 +299,30 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
 function serviceNetworks(service) {
   if (Array.isArray(service.networks)) return service.networks;
   return Object.keys(service.networks ?? {});
+}
+
+export function validateMerginCommandWorkers(model,environment) {
+  const enabled=requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED");
+  invariant(["true","false"].includes(enabled),"mergin_commands_flag_invalid");
+  invariant(model.services?.api?.environment?.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED===enabled,
+    "mergin_command_authority_api_flag_mismatch");
+  for(const [name,id,secret] of [
+    ["mergin-intake-worker","topomare-rockdev-command-intake","mergin_command_intake_client_secret"],
+    ["mergin-offline-publisher","topomare-rockdev-command-publisher","mergin_command_publisher_client_secret"],
+  ]) {
+    const service=model.services?.[name],config=service?.environment;
+    invariant(config?.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED===enabled&&config.ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_ID===id&&
+      config.ROCKDEV_MERGIN_COMMAND_PLATFORM_ORIGIN===requireEnvironment(environment,"ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN")&&
+      config.ROCKDEV_MERGIN_COMMAND_PLATFORM_OIDC_ISSUER===requireEnvironment(environment,"ROCKDEV_PLATFORM_OIDC_ISSUER")&&
+      config.ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_SECRET_FILE==="/run/secrets/command-client-secret",
+      `mergin_command_authority_configuration_invalid:${name}`);
+    invariant(Object.hasOwn(service.networks??{},"egress"),`mergin_command_authority_network_missing:${name}`);
+    const mounts=(service.secrets??[]).filter(mount=>mount.target==="command-client-secret");
+    invariant(mounts.length===1&&mounts[0].source===secret,`mergin_command_authority_secret_invalid:${name}`);
+    for(const [otherName,other] of Object.entries(model.services)) {
+      invariant(otherName===name||!(other.secrets??[]).some(mount=>mount.source===secret),`mergin_command_authority_secret_exposed:${otherName}`);
+    }
+  }
 }
 
 export function validateRenderedCompose(
@@ -691,7 +722,7 @@ export function validateRenderedCompose(
     secretNames.push(secret.name);
     secretFiles.push(secret.file);
   }
-  const expectedSecretCount = dgtEnabled ? 67 : 65;
+  const expectedSecretCount = dgtEnabled ? 69 : 67;
   invariant(secretNames.length === expectedSecretCount &&
     new Set(secretNames).size === secretNames.length &&
     new Set(secretFiles).size === secretFiles.length, "secret_files_not_distinct");
@@ -710,6 +741,7 @@ export function validateRenderedCompose(
         String(secretMount.mode ?? "0444") === "0600", `service_secret_identity_invalid:${serviceName}`);
     }
   }
+  validateMerginCommandWorkers(model,environment);
   validateReleaseEnvironment(environment, { allowExample });
 }
 

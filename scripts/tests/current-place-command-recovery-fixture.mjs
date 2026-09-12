@@ -27,8 +27,8 @@ const state=async(owner,f)=>(await owner.query(`SELECT
 export async function verifyPlaceCommandRecovery(owner,base,checks,connect,{schemaAvailable=true}={}) {
   const worker=await connect();await worker.query("SET ROLE rockdev_mergin_worker");const pool=poolFor(worker);
   if(!schemaAvailable) {
-    assert.deepEqual(await new MerginPlaceCommandRecoveryService(pool,{readPlaceCommandNonpublication(){throw new Error("unavailable schema must not read native work");}}).recover(randomUUID()),{status:"IDLE"});
-    checks.push("phase-047 worker does not attempt native recovery without the additive nonpublication ledger");return;
+    await assert.rejects(new MerginPlaceCommandRecoveryService(pool,{readPlaceCommandNonpublication(){throw new Error("unavailable schema must not read native work");}}).recover(randomUUID()),{code:"42P01"});
+    checks.push("command recovery rejects the pre-command schema without reading native work");return;
   }
   const prepare=async options=>{
     const f=await seed(owner,base),native=await nativeFixture(owner,f,{competingFinish:true,...options}),a=authority(f);
@@ -47,7 +47,7 @@ export async function verifyPlaceCommandRecovery(owner,base,checks,connect,{sche
   native.versions.set(target+3,{...next,files:new Map([["rockdev.gpkg",Buffer.from("unrelated future data")]])});
   await owner.query("SELECT pg_advisory_lock(hashtextextended($1::text,0))",[merginProjectPublishLock(f.project)]);
   const reads=native.state.requests.length;
-  try {assert.deepEqual(await service.recover(f.command.id),{status:"IDLE"});assert.equal(native.state.requests.length,reads);}
+  try {assert.deepEqual(await service.recoverNext("workflow-test"),{status:"IDLE"});assert.equal(native.state.requests.length,reads);}
   finally {await owner.query("SELECT pg_advisory_unlock(hashtextextended($1::text,0))",[merginProjectPublishLock(f.project)]);}
   for(const [version,item] of [[target,next],[target-1,previous]]) {
     native.versions.delete(version);assert.equal((await service.recover(f.command.id)).status,"PENDING");native.versions.set(version,item);
@@ -124,7 +124,7 @@ export async function verifyPlaceCommandRecovery(owner,base,checks,connect,{sche
   const advanced=await prepare(),ordinary=new MerginReconciliationService(pool,advanced.native.adapter);
   const intake=await ordinary.reconcileNext(advanced.f.project);assert.equal(intake.status,"APPLIED");assert.equal(intake.appliedCount,0);
   const advancedBefore=await state(owner,advanced.f);assert.equal(Number(advancedBefore.cursor),Number(advanced.f.command.expected_source_project_version)+1);
-  assert.equal((await new MerginPlaceCommandRecoveryService(pool,advanced.native.reader).recover(advanced.f.command.id)).status,"FAILED");
+  assert.equal((await new MerginPlaceCommandRecoveryService(pool,advanced.native.reader).recoverNext("workflow-test")).status,"FAILED");
   const advancedAfter=await state(owner,advanced.f);
   for(const key of ["cursor","intakes","accepted","basis"])assert.deepEqual(advancedAfter[key],advancedBefore[key]);
   checks.push("an ordinary unrelated native intake can advance first; standalone command recovery still resolves its frozen N+1 without replaying intake or attributing that version to the command");

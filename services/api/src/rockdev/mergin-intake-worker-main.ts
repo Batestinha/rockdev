@@ -5,11 +5,15 @@ import { loadMerginIntakeWorkerConfig } from "./mergin-intake-worker-config.js";
 import { MerginPollerService } from "./mergin-poller-service.js";
 import { MerginReconciliationService } from "./mergin-reconciliation-service.js";
 import { createRockdevFieldGeoPackageExtractor } from "./mergin-rockdev-field-extractor.js";
+import { loadMerginCommandWorkerAuthority } from "./mergin-command-worker-config.js";
+import { assertMerginCommandDatabase } from "./mergin-place-command-record.js";
+import { MerginPlaceCommandRecoveryService, type PlaceCommandRecoveryResult } from "./mergin-place-command-recovery.js";
 import { rm, writeFile } from "node:fs/promises";
 
 const READINESS_PATH = "/tmp/rockdev-mergin-intake-ready";
 
 const config = await loadMerginIntakeWorkerConfig();
+const commandAuthority = await loadMerginCommandWorkerAuthority("RECONCILIATION");
 const pool = createDatabasePool(config.databaseUrl);
 const extractor = createRockdevFieldGeoPackageExtractor({
   maxFeatureRows: config.maxFeatureRows,
@@ -25,9 +29,11 @@ const transport = new MerginCe2025_7_3HttpTransport({
   geoPackageMaxBytes: config.geoPackageMaxBytes,
   nativeChangesetMaxBytes: config.nativeChangesetMaxBytes,
 });
+const commandRecovery = commandAuthority === null ? null : new MerginPlaceCommandRecoveryService(pool, transport);
 const poller = new MerginPollerService(
   pool,
-  new MerginReconciliationService(pool, new MerginCe2025_7_3Adapter(transport)),
+  new MerginReconciliationService(pool, new MerginCe2025_7_3Adapter(transport),
+    commandAuthority === null ? undefined : { proofReader: transport, authority: commandAuthority }),
   {
     providerNamespace: config.providerNamespace,
     workerInstanceId: config.workerInstanceId,
@@ -48,8 +54,18 @@ process.once("SIGINT", requestStop);
 process.once("SIGTERM", requestStop);
 
 try {
+  if (commandAuthority !== null) await assertMerginCommandDatabase(pool);
   while (!stopping) {
     try {
+      let recovery: PlaceCommandRecoveryResult | undefined;
+      try {
+        recovery = await commandRecovery?.recoverNext(config.providerNamespace);
+      } catch (error) {
+        process.stderr.write(`${JSON.stringify({
+          event: "topomare.rockdev.place_command_recovery.failed",
+          errorKind: error instanceof Error ? error.constructor.name : "UnexpectedError",
+        })}\n`);
+      }
       const result = await poller.runCycle();
       await writeFile(READINESS_PATH, `${Date.now()}\n`, { mode: 0o600 });
       const statuses = Object.fromEntries(
@@ -66,6 +82,7 @@ try {
           cycleId: result.cycleId,
           selectedProjects: result.selectedProjects,
           statuses,
+          ...(recovery === undefined ? {} : { commandRecovery: recovery }),
         })}\n`,
       );
     } catch (error) {

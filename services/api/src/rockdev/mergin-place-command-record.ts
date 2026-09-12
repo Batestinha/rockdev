@@ -1,4 +1,5 @@
 import { RockdevPlaceMerginCommandSchema } from "@topomare/rockdev-contracts";
+import type { DatabasePool } from "../database.js";
 import { validatePlaceCommandPublication, type PlaceCommandPublicationInput } from "./mergin-place-command-transport.js";
 
 export interface PlaceCommandRow {
@@ -21,6 +22,29 @@ export const placeCommandSelect=`SELECT c.*,s.id AS event_id,s.status,s.revision
   FROM rockdev.place_mergin_commands c JOIN rockdev.current_place_mergin_command_status s ON s.command_id=c.id
   JOIN rockdev.mergin_projects p ON p.id=c.source_project_id
   LEFT JOIN rockdev.mergin_account_projections a ON a.user_id=c.actor_user_id`;
+
+/** Enabled command workers require the current ledger and its dedicated role before readiness. */
+export async function assertMerginCommandDatabase(pool: DatabasePool): Promise<void> {
+  const grants = {
+    text: `SELECT current_user='rockdev_mergin_worker' AND bool_and(
+      to_regclass(relation) IS NOT NULL
+      AND has_table_privilege(current_user,to_regclass(relation),'SELECT')
+      AND (NOT writable OR has_table_privilege(current_user,to_regclass(relation),'INSERT'))
+      AND NOT has_table_privilege(current_user,to_regclass(relation),'UPDATE,DELETE,TRUNCATE')
+    ) AS ready FROM (VALUES
+      ('rockdev.place_mergin_commands',false),
+      ('rockdev.current_place_mergin_command_status',false),
+      ('rockdev.place_mergin_command_events',true),
+      ('rockdev.place_mergin_command_receipts',true),
+      ('rockdev.place_mergin_command_nonpublication_receipts',true)
+    ) required(relation,writable)`,
+    query_timeout: 15000,
+  };
+  const result = await pool.query<{ ready: boolean }>(grants);
+  if (result.rows[0]?.ready !== true) throw new Error("Current Mergin command database is not ready");
+  const schema = { text: `${placeCommandSelect} LIMIT 0`, query_timeout: 15000 };
+  await pool.query(schema);
+}
 
 export function placeCommandPublicationInput(row:PlaceCommandRow):PlaceCommandPublicationInput {
   return validatePlaceCommandPublication({command:RockdevPlaceMerginCommandSchema.parse({schemaVersion:1,contract:"topomare.rockdev.place-mergin-command.v1",

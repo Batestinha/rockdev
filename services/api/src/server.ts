@@ -329,6 +329,7 @@ export function createServer(input: {
     dgtAcquisition: boolean;
     detectorGeneration: boolean;
     lnegExperiment: boolean;
+    merginPlaceCommands?: boolean;
   };
 }) {
   const server = Fastify({ logger: true, trustProxy: false, bodyLimit: 2_097_152 });
@@ -343,7 +344,9 @@ export function createServer(input: {
     (_request, body, done) => done(null, body),
   );
   const sites = new RockdevSiteService(input.pool, input.access);
-  const placeCommands = new RockdevPlaceCommandService(input.pool, input.access);
+  const placeCommands = new RockdevPlaceCommandService(input.pool, input.access, {
+    enabled: input.featureFlags?.merginPlaceCommands === true,
+  });
   const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
   const fieldProjections = new RockdevFieldProjectionService(input.pool, input.access);
   const dgtAcquisition = new RockdevDgtAcquisitionService(input.pool);

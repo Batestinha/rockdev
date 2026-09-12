@@ -1,12 +1,15 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as apiConfig from "../src/config.js";
 import { loadMerginIntakeWorkerConfig } from "../src/rockdev/mergin-intake-worker-config.js";
+import { loadMerginCommandWorkerAuthority } from "../src/rockdev/mergin-command-worker-config.js";
 
 const directories: string[] = [];
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   await Promise.all(directories.splice(0).map((path) => rm(path, { recursive: true, force: true })));
 });
 
@@ -35,6 +38,26 @@ async function fixtureEnvironment(): Promise<NodeJS.ProcessEnv> {
 }
 
 describe("Mergin intake worker config", () => {
+  it("keeps command authority off until configured and rejects another worker's identity",async()=>{
+    const readSecret=vi.spyOn(apiConfig,"readPlatformClientSecret").mockResolvedValue("isolated-service-secret-value-1234567890");
+    await expect(loadMerginCommandWorkerAuthority("RECONCILIATION",{})).resolves.toBeNull();
+    expect(readSecret).not.toHaveBeenCalled();
+    await expect(loadMerginCommandWorkerAuthority("RECONCILIATION",{ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED:"true"})).rejects.toThrow();
+    const fixture=await fixtureEnvironment();
+    for(const [stage,clientId] of [["PUBLICATION","topomare-rockdev-command-publisher"],["RECONCILIATION","topomare-rockdev-command-intake"]] as const) {
+      const environment={...fixture,ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED:"true",ROCKDEV_MERGIN_COMMAND_PLATFORM_ORIGIN:"http://platform:3200",
+        ROCKDEV_MERGIN_COMMAND_PLATFORM_OIDC_ISSUER:"http://identity:8080/realms/topomare",ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_ID:clientId,
+        ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_SECRET_FILE:join(tmpdir(),"isolated-command-client-secret")};
+      await expect(loadMerginCommandWorkerAuthority(stage,environment)).resolves.not.toBeNull();
+      expect(readSecret).toHaveBeenLastCalledWith(environment.ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_SECRET_FILE);
+      for(const wrong of ["topomare-rockdev-api-service",stage==="PUBLICATION"?"topomare-rockdev-command-intake":"topomare-rockdev-command-publisher"]) {
+        await expect(loadMerginCommandWorkerAuthority(stage,{...environment,ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_ID:wrong})).rejects.toThrow();
+      }
+      await expect(loadMerginCommandWorkerAuthority(stage,{...environment,ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_SECRET_FILE:"relative-secret"})).rejects.toThrow();
+      readSecret.mockRejectedValueOnce(new Error("Private command secret is unavailable"));
+      await expect(loadMerginCommandWorkerAuthority(stage,environment)).rejects.toThrow("Private command secret is unavailable");
+    }
+  });
   it("loads bounded file-backed secrets and secure defaults", async () => {
     const config = await loadMerginIntakeWorkerConfig(await fixtureEnvironment());
     expect(config).toMatchObject({

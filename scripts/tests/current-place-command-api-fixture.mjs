@@ -29,16 +29,17 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
     return {topomareUserId:token?.endsWith("other")?fixture.otherActor:fixture.actor,displayName:"Isolated actor",
       credentialKind:token?.endsWith("machine")?"MACHINE_DELEGATION":"BEARER",providerDecisionId:randomUUID(),providerDecisionSha256:"a".repeat(64)};
   }});
-  const commands = new RockdevPlaceCommandService(pool,access);
-  const server=createServer({pool,access,catalogProposals:{async submit(){throw new Error("fixture must not submit to Catalog");}},
+  const commands = new RockdevPlaceCommandService(pool,access,{enabled:true});
+  const serverOptions={pool,access,catalogProposals:{async submit(){throw new Error("fixture must not submit to Catalog");}},
     catalogEvidenceToken:"isolated-catalog-token-0000000000000001",
-    featureFlags:{spatialEpoch:true,dgtAcquisition:false,detectorGeneration:false,lnegExperiment:false}});
+    featureFlags:{spatialEpoch:true,dgtAcquisition:false,detectorGeneration:false,lnegExperiment:false,merginPlaceCommands:true}};
+  const server=createServer(serverOptions);
   server.log.level="silent";
   const url=(id,suffix="")=>`/v2/rockdev/places/${id}${suffix}`;
   const authorized=(callback,credential="user")=>access.runAuthorized({credential:{kind:"BEARER",authorization:`Bearer fixture-${credential}`},
     method:"POST",path:"/isolated-place-workflow",permissionKey:"rockdev.view"},()=>callback());
-  async function http(method,path,payload,status,code,credential="user") {
-    const response=await server.inject({method,url:path,headers:{authorization:`Bearer fixture-${credential}`},...(payload===undefined?{}:{payload})});
+  async function http(method,path,payload,status,code,credential="user",targetServer=server) {
+    const response=await targetServer.inject({method,url:path,headers:{authorization:`Bearer fixture-${credential}`},...(payload===undefined?{}:{payload})});
     assert.equal(response.statusCode,status,`${method} ${path}: ${response.body}`);
     assert.equal(response.headers["cache-control"],"no-store");
     const body=response.json(); if(code) assert.equal(body.error,code); return body;
@@ -121,6 +122,24 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
       assert.equal((await http("GET",url(item.id,`/mergin-commands/${result.command.commandId}`),undefined,200)).status,"failed");
     }
     checks.push("actual HTTP mutations return 202 for all four Mergin operations, retain GPS/reason/actor/digests and atomic audit/outbox/detail, preserve canonical places and expose current status");
+
+    const paused=createServer({...serverOptions,featureFlags:{...serverOptions.featureFlags,merginPlaceCommands:false}});
+    paused.log.level="silent";
+    try {
+      const item=cases[0];
+      const before=await http("GET",url(item.id),undefined,200);
+      const pausedDetail=await http("GET",url(item.id),undefined,200,undefined,"user",paused);
+      assert.deepEqual(pausedDetail.capabilities.rename,{transport:"BLOCKED",reason:"command_workflows_unavailable"});
+      await http(item.method,url(item.id,item.suffix),{...item.body,mutationId:randomUUID()},503,"command_workflows_unavailable","user",paused);
+      const replay=await http(item.method,url(item.id,item.suffix),item.body,202,undefined,"user",paused);
+      assert.equal(replay.replayed,true);
+      assert.equal(replay.command.status,"failed");
+      await http(item.method,url(item.id,item.suffix),{...item.body,name:"Crossed paused retry"},409,"idempotency_conflict","user",paused);
+      assert.deepEqual(await http("GET",url(item.id,`/mergin-commands/${replay.command.commandId}`),undefined,200,undefined,"user",paused),replay.command);
+      assert.ok((await http("GET",url(item.id,"/mergin-commands"),undefined,200,undefined,"user",paused)).commands.some(c=>c.commandId===replay.command.commandId));
+      assert.deepEqual((await http("GET",url(item.id),undefined,200)).place,before.place);
+    } finally {await paused.close();}
+    checks.push("disabled command admission advertises BLOCKED and rejects new work while retaining history, exact retry receipts and conflicting-retry rejection");
 
     const noChange=await http("GET",url(places.area),undefined,200);
     await http("POST",url(places.area,"/transitions"),request({lifecycle:noChange.place.lifecycle}),409,"no_change");
@@ -235,7 +254,7 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
       if(sql.includes("INSERT INTO rockdev.place_action_details")) throw new Error("isolated action detail write failure");
       return api.query(sql,args);
     },release(){}};}};
-    const failingCommands=new RockdevPlaceCommandService(failingPool,access);
+    const failingCommands=new RockdevPlaceCommandService(failingPool,access,{enabled:true});
     await assert.rejects(authorized(()=>failingCommands.queue(fixture.actor,rollbackPlace,{...request({name:"Atomic admission"}),operation:"RENAME"})),/isolated action detail write failure/u);
     assert.ok(rolledBackCommand);
     for(const [table,column] of [["place_mergin_commands","id"],["place_mergin_command_events","command_id"],["audit_events","target_id"],["outbox","aggregate_id"]]) {
@@ -246,7 +265,7 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
 
     const concurrentPlace=(await seed()).sector;
     const first=await connect(),second=await connect(); await first.query("SET ROLE rockdev_api");await second.query("SET ROLE rockdev_api");
-    const firstService=new RockdevPlaceCommandService(poolFor(first),access),secondService=new RockdevPlaceCommandService(poolFor(second),access);
+    const firstService=new RockdevPlaceCommandService(poolFor(first),access,{enabled:true}),secondService=new RockdevPlaceCommandService(poolFor(second),access,{enabled:true});
     const same={...request({name:"One concurrent mutation"}),operation:"RENAME"};
     const results=await Promise.all([authorized(()=>firstService.queue(fixture.actor,concurrentPlace,same)),authorized(()=>secondService.queue(fixture.actor,concurrentPlace,same))]);
     assert.equal(results[0].command.commandId,results[1].command.commandId);

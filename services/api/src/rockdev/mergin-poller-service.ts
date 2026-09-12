@@ -4,6 +4,8 @@ import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 import { MerginCeAdapterError } from "./mergin-ce-2025-7-3-adapter.js";
 import { MerginCeHttpTransportError } from "./mergin-ce-2025-7-3-http-transport.js";
+import { PlaceCommandReconciliationError } from "./mergin-place-command-reconciliation.js";
+import { PlatformPlaceCommandAuthorityError } from "../platform-place-command-authority-provider.js";
 import {
   MerginReconciliationError,
   type MerginReconciliationResult,
@@ -453,6 +455,8 @@ export class MerginPollerService {
 }
 
 function classifyFailure(error: unknown): { kind: string; code: string } {
+  if(error instanceof PlaceCommandReconciliationError)return {kind:"PlaceCommandReconciliationError",code:safeCode(error.code)};
+  if(error instanceof PlatformPlaceCommandAuthorityError)return {kind:"PlatformPlaceCommandAuthorityError",code:safeCode(error.code)};
   if (error instanceof MerginCeHttpTransportError) {
     return { kind: "MerginCeHttpTransportError", code: safeCode(error.code) };
   }

@@ -47,7 +47,10 @@ export class RockdevPlaceCommandError extends Error {
 
 /** Browser command admission and evidence reads; only native reconciliation applies a command. */
 export class RockdevPlaceCommandService {
-  constructor(private readonly pool: DatabasePool, private readonly access: AccessService) {}
+  private readonly enabled: boolean;
+  constructor(private readonly pool: DatabasePool, private readonly access: AccessService, options: { enabled?: boolean } = {}) {
+    this.enabled = options.enabled === true;
+  }
 
   async tryQueue(actorId: string, placeIdInput: string, input: unknown): Promise<RockdevPlaceMerginCommandResponse | undefined> {
     await this.requireView(actorId);
@@ -88,6 +91,8 @@ export class RockdevPlaceCommandService {
         await client.query("COMMIT");
         return response;
       }
+      // Pausing admission preserves exact retries and history for already retained work.
+      if (!this.enabled) throw new RockdevPlaceCommandError("command_workflows_unavailable", "place command processing is disabled");
       let target = await this.target(client,placeId);
       if (target.source_kind !== "MERGIN" || !target.source_project_id || !target.source_feature_id) {
         throw new RockdevPlaceCommandError("source_not_mergin","this place does not have an immutable Mergin source binding");
@@ -182,10 +187,11 @@ export class RockdevPlaceCommandService {
     const target = await this.target(db,UuidSchema.parse(placeId)), permissions = await this.permissions(actorId);
     const available = await this.available(db);
     const state = await this.sourceState(db,target,actorId,available);
-    return RockdevPlaceActionCapabilitiesSchema.parse({rename:this.capability(target,state,permissions,actorId,"RENAME",available),
-      lifecycle:this.capability(target,state,permissions,actorId,"LIFECYCLE",available),
-      position:this.capability(target,state,permissions,actorId,"BOULDER_POSITION",available),
-      geometry:this.capability(target,state,permissions,actorId,"CONTAINER_GEOMETRY",available)});
+    const accepting = available && this.enabled;
+    return RockdevPlaceActionCapabilitiesSchema.parse({rename:this.capability(target,state,permissions,actorId,"RENAME",accepting),
+      lifecycle:this.capability(target,state,permissions,actorId,"LIFECYCLE",accepting),
+      position:this.capability(target,state,permissions,actorId,"BOULDER_POSITION",accepting),
+      geometry:this.capability(target,state,permissions,actorId,"CONTAINER_GEOMETRY",accepting)});
   }
 
   private capability(target: Target, state: SourceState, permission: Permissions, actorId: string, operation: Operation, available=true): RockdevPlaceActionCapability {

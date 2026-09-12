@@ -89,9 +89,9 @@ docker compose --env-file /run/rockdev/release.env \
   jq -r '.secrets | to_entries[] | [.key, .value.file] | @tsv'
 ```
 
-With DGT acquisition disabled, the rendered reader release contains 65 files representing 60
+With DGT acquisition disabled, the rendered reader release contains 67 files representing 62
 logical inputs; its profile omits both DGT authorities and the agent container. Enabling the
-`dgt-acquisition` profile renders 67 files representing 62 logical inputs. Five files in either
+`dgt-acquisition` profile renders 69 files representing 64 logical inputs. Five files in either
 count are cross-UID copies, not new authorities. Run release/live validation as root so it can
 inspect every UID-owned file.
 
@@ -119,6 +119,18 @@ token or secret. A reader release with `ROCKDEV_DGT_ACQUISITION_ENABLED=false` m
 `dgt-acquisition` profile and may leave the two DGT files absent. When the flag is true, the profile
 and both files are mandatory; the DGT agent receives only those two Platform files and no database
 URL.
+
+The command workers require distinct node-owned `mergin-command-publisher-client-secret` and
+`mergin-command-intake-client-secret` files. Provision them through Platform for service clients
+`topomare-rockdev-command-publisher` and `topomare-rockdev-command-intake`, respectively. Compose
+mounts each secret only in its matching worker; both files are required even while command
+processing is disabled. Enable `ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED` only with Rockdev migration
+048 and spatial epoch 2 enabled, Platform migration 059, and the Platform command authority enabled. Enabled workers validate
+their private secret and current command database before readiness. Platform issues original-actor
+native credential leases only to publication; intake uses its independent native reader and fresh
+application decisions. Keep the flag false until the coordinated integration and release gates pass.
+The API consumes the same flag: disabled admission returns a blocked capability and refuses new
+commands, while retained command history and exact idempotent retry receipts remain available.
 
 Production migration execution is bounded by `ROCKDEV_MIGRATION_TARGET`. Use exactly
 `037_dgt_acquisition.sql` for the initial DGT/API/UI and spatial-reader release,
