@@ -99,6 +99,7 @@ const server = createServer({
   } : {}),
   ...(mapCatalog ? { mapCatalog } : {}),
   ...(config.detectorImport ? { detectorImport: config.detectorImport } : {}),
+  ...(config.detectorTuning ? { detectorTuning: config.detectorTuning } : {}),
 });
 
 const shutdown = async (): Promise<void> => {

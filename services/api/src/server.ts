@@ -65,6 +65,7 @@ import {
   RockdevDetectorRunCreateRequestSchema,
   RockdevDetectorGenerationJobEventSchema,
   RockdevDetectorRunV4Schema,
+  RockdevTuningPolicyRequestSchema,
   RockdevDetectorSourceV2RegistrationRequestSchema,
   RockdevDetectorTrainingSnapshotV2CreateRequestSchema,
   RockdevManualBoulderFeatureEvidenceSchema,
@@ -149,6 +150,7 @@ import {
   RockdevDetectorGenerationError,
   RockdevDetectorGenerationService,
 } from "./rockdev/detector-generation-service.js";
+import { RockdevDetectorTuningService, RockdevDetectorTuningError } from "./rockdev/detector-tuning-service.js";
 import {
   RockdevLnegShadowError,
   RockdevLnegShadowService,
@@ -277,10 +279,12 @@ export function createServer(input: {
   };
   mapCatalog?: RockdevMapCatalog;
   detectorImport?: { token: string; subjectUserId: string };
+  detectorTuning?: { token: string; imageDigest: string };
   featureFlags?: {
     spatialEpoch: boolean;
     dgtAcquisition: boolean;
     detectorGeneration: boolean;
+    detectorTuning?: boolean;
     lnegExperiment: boolean;
     merginPlaceCommands?: boolean;
   };
@@ -303,6 +307,11 @@ export function createServer(input: {
   const fieldProjections = new RockdevFieldProjectionService(input.pool, input.access);
   const dgtAcquisition = new RockdevDgtAcquisitionService(input.pool);
   const detectorGeneration = new RockdevDetectorGenerationService(input.pool);
+  if (input.detectorTuning && [input.catalogEvidenceToken, input.detectorImport?.token,
+      input.drawpileExportSource?.serviceToken].includes(input.detectorTuning.token)) {
+    throw new Error("detector tuning must have an independent credential");
+  }
+  const detectorTuning = input.detectorTuning ? new RockdevDetectorTuningService(input.pool, input.detectorTuning) : undefined;
   const lnegShadow = new RockdevLnegShadowService(input.pool);
   const photos = new RockdevPhotoService(input.pool, input.access, input.rockdevMediaGateway);
   const promotions = new RockdevPromotionService(input.pool, input.access, input.catalogProposals);
@@ -465,6 +474,9 @@ export function createServer(input: {
           : error.code.startsWith("invalid_") ? 400
             : error.code.endsWith("_mismatch") ? 422 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
+    }
+    if (error instanceof RockdevDetectorTuningError) {
+      return reply.code(error.code.endsWith("_not_found") ? 404 : 409).send({ error: error.code });
     }
     if (error instanceof RockdevDetectorGenerationError) {
       const status = error.code.endsWith("_not_found") ? 404
@@ -1034,6 +1046,27 @@ export function createServer(input: {
           actor.topomareUserId,
           RockdevDetectorCandidateAdjudicationRequestSchema.parse(request.body),
         );
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v3/rockdev/detector/areas/:areaId/tuning", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async () => {
+      if (!input.featureFlags?.detectorTuning || !input.featureFlags.spatialEpoch || !input.featureFlags.detectorGeneration || !detectorTuning) {
+        return reply.code(503).send({ error: "detector_tuning_disabled" });
+      }
+      const { areaId } = z.object({ areaId: UuidSchema }).strict().parse(request.params);
+      z.object({}).strict().parse(request.query);
+      try { return await detectorTuning.status(areaId); } catch (error) { return domainError(error, reply); }
+    }));
+  server.post("/v3/rockdev/detector/areas/:areaId/tuning/policies", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async actor => {
+      if (!input.featureFlags?.detectorTuning || !input.featureFlags.spatialEpoch || !input.featureFlags.detectorGeneration || !detectorTuning) {
+        return reply.code(503).send({ error: "detector_tuning_disabled" });
+      }
+      const { areaId } = z.object({ areaId: UuidSchema }).strict().parse(request.params);
+      try {
+        const result = await detectorTuning.setPolicy(actor.topomareUserId, areaId, RockdevTuningPolicyRequestSchema.parse(request.body));
         return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));

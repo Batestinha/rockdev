@@ -84,4 +84,37 @@ describe("detector-generation migration-phase boundary", () => {
       await server.close();
     }
   });
+
+  it("keeps tuning separately disabled and rejects retired URLs and caller-supplied actors", async () => {
+    const query = vi.fn(() => { throw new Error("invalid tuning route reached the database"); });
+    const options = {
+      pool: { query } as never,
+      access: { runAuthorized: vi.fn(async (_request, operation) => operation({ topomareUserId: profileId, permissionKey: "rockdev.admin" })) } as never,
+      catalogProposals: { submit: vi.fn() } as never,
+      catalogEvidenceToken: "catalog-evidence-service-token-000001",
+      detectorImport: { token, subjectUserId: profileId },
+      detectorTuning: { token: "dedicated-tuning-service-token-000001", imageDigest: `sha256:${"d".repeat(64)}` },
+      featureFlags: { spatialEpoch: true, dgtAcquisition: false, detectorGeneration: true, lnegExperiment: false },
+    };
+    expect(() => createServer({ ...options, detectorTuning: { ...options.detectorTuning, token } })).toThrow("independent credential");
+    const disabled = createServer(options);
+    const headers = { authorization: "Bearer opaque-platform-access-token" };
+    const url = `/v3/rockdev/detector/areas/${profileId}/tuning`;
+    try {
+      for (const request of [{ method: "GET" as const,url }, { method:"POST" as const,url:`${url}/policies`,payload:{} }]) {
+        const result = await disabled.inject({ ...request,headers });
+        expect(result.statusCode).toBe(503); expect(result.headers["cache-control"]).toBe("no-store");
+      }
+      expect((await disabled.inject({ method:"GET",url:`/v2/rockdev/detector/areas/${profileId}/tuning`,headers })).statusCode).toBe(404);
+    } finally { await disabled.close(); }
+    const enabled = createServer({ ...options,featureFlags:{ ...options.featureFlags,detectorTuning:true } });
+    try {
+      expect((await enabled.inject({ method:"GET",url })).statusCode).toBe(401);
+      expect((await enabled.inject({ method:"GET",url:`${url}?holdout=true`,headers })).statusCode).toBe(400);
+      expect((await enabled.inject({ method:"POST",url:`${url}/policies`,headers,payload:{
+        mutationId:snapshotId,expectedRevision:0,enabled:true,reason:"Enable",actor:{ kind:"SERVICE",name:"forged" },
+      } })).statusCode).toBe(400);
+      expect(query).not.toHaveBeenCalled();
+    } finally { await enabled.close(); }
+  });
 });

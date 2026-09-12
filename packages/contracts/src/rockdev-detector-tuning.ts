@@ -1,0 +1,87 @@
+import { z } from "zod";
+import { IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
+import { RockdevCliffToeApronConfigurationSchema } from "./rockdev-detector-generation.js";
+import { RockdevActorSchema } from "./rockdev-actor.js";
+
+export const ROCKDEV_TUNING_SEARCH_CONTRACT = "topomare.rockdev.detector-tuning-search.v1" as const;
+export const RockdevTuningImageDigestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/u);
+const Count = z.number().int().nonnegative().max(10_000);
+export const RockdevTuningCountsSchema = z.object({ tp: Count, fp: Count, fn: Count, tn: Count }).strict();
+export const RockdevTuningMetricsSchema = RockdevTuningCountsSchema.extend({
+  balancedAccuracy: z.number().min(0).max(1), precision: z.number().min(0).max(1),
+}).strict().superRefine((metrics, context) => {
+  if (metrics.tp + metrics.fn === 0 || metrics.tn + metrics.fp === 0 ||
+      metrics.balancedAccuracy !== 0.5 * (metrics.tp / (metrics.tp + metrics.fn) + metrics.tn / (metrics.tn + metrics.fp)) ||
+      metrics.precision !== (metrics.tp + metrics.fp === 0 ? 1 : metrics.tp / (metrics.tp + metrics.fp))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "tuning metrics must exactly describe both truth classes" });
+  }
+});
+const GroupId = z.string().min(1).max(200);
+export const RockdevTuningEvaluationSchema = z.object({
+  overall: RockdevTuningMetricsSchema,
+  locales: z.array(z.object({ localeId: GroupId, metrics: RockdevTuningMetricsSchema }).strict()).min(1).max(5_000),
+  blocks: z.array(z.object({ block: GroupId, counts: RockdevTuningCountsSchema }).strict()).min(1).max(10_000),
+  metricsSha256: Sha256Schema,
+}).strict().superRefine((evaluation, context) => {
+  if (new Set(evaluation.locales.map(locale => locale.localeId)).size !== evaluation.locales.length ||
+      new Set(evaluation.blocks.map(block => block.block)).size !== evaluation.blocks.length ||
+      (["tp", "fp", "fn", "tn"] as const).some(key =>
+        evaluation.locales.reduce((sum, locale) => sum + locale.metrics[key], 0) !== evaluation.overall[key] ||
+        evaluation.blocks.reduce((sum, block) => sum + block.counts[key], 0) !== evaluation.overall[key])) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "tuning groups must partition the exact overall truth" });
+  }
+});
+export const RockdevTuningTrialSchema = z.object({
+  index: z.number().int().min(0).max(63), origin: z.enum(["INCUMBENT", "PREVIOUS_PASS", "SEARCH"]),
+  configuration: RockdevCliffToeApronConfigurationSchema, configurationSha256: Sha256Schema,
+  evaluation: RockdevTuningEvaluationSchema, candidateCount: z.number().int().nonnegative().max(100_000_000),
+  candidateSha256: Sha256Schema, matchingSha256: Sha256Schema,
+  configurationDistance: z.number().min(0).max(1_000_000),
+}).strict().superRefine((trial, context) => {
+  if (trial.evaluation.overall.tp + trial.evaluation.overall.fp > trial.candidateCount ||
+      (trial.index === 0) !== (trial.origin === "INCUMBENT")) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "tuning trial identity/count binding is inconsistent" });
+  }
+});
+export const RockdevTuningSearchReceiptSchema = z.object({
+  schemaVersion: z.literal(1), contract: z.literal(ROCKDEV_TUNING_SEARCH_CONTRACT),
+  snapshotSha256: Sha256Schema, imageDigest: RockdevTuningImageDigestSchema,
+  optimizerVersion: z.literal("CLIFF_TOE_NSGA2_V1"), seed: Sha256Schema,
+  trials: z.array(RockdevTuningTrialSchema).length(64),
+  selectedIndex: z.number().int().min(0).max(63), outcome: z.enum(["NO_CHANGE", "CHALLENGER"]),
+  receiptSha256: Sha256Schema,
+}).strict().superRefine((receipt, context) => {
+  if (receipt.trials.some((trial, index) => trial.index !== index) ||
+      new Set(receipt.trials.map(trial => trial.configurationSha256)).size !== 64 ||
+      (receipt.selectedIndex === 0) !== (receipt.outcome === "NO_CHANGE")) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "a successful tuning search requires 64 unique ordered trials and one selection" });
+  }
+});
+export type RockdevTuningSearchReceipt = z.infer<typeof RockdevTuningSearchReceiptSchema>;
+
+export const RockdevTuningPolicyRequestSchema = z.object({
+  mutationId: UuidSchema, expectedRevision: z.number().int().nonnegative().safe(), enabled: z.boolean(),
+  reason: z.string().trim().min(1).max(2_000),
+}).strict();
+export type RockdevTuningPolicyRequest = z.infer<typeof RockdevTuningPolicyRequestSchema>;
+export const RockdevTuningPolicySchema = z.object({
+  id: UuidSchema, areaPlaceId: UuidSchema, revision: z.number().int().positive().safe(), enabled: z.boolean(),
+  reason: z.string().min(1).max(2_000), actor: RockdevActorSchema, createdAt: IsoDateTimeSchema,
+  manualActivationId: UuidSchema.nullable(),
+}).strict();
+export type RockdevTuningPolicy = z.infer<typeof RockdevTuningPolicySchema>;
+export const RockdevTuningReadinessSchema = z.object({
+  ready: z.boolean(), reasons: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/u)).max(30),
+  eligible: Count, positive: Count, negative: Count, trainingPositive: Count, trainingNegative: Count,
+  holdoutPositive: Count, holdoutNegative: Count, holdoutBlocks: Count, newIdentities: Count,
+  nextEligibleAt: IsoDateTimeSchema.nullable(),
+}).strict();
+export const RockdevTuningJobStateSchema = z.enum(["RUNNING", "VALIDATING", "NO_CHANGE", "ACTIVATED", "REJECTED", "STALE", "FAILED"]);
+export const RockdevTuningStatusSchema = z.object({
+  policy: RockdevTuningPolicySchema.nullable(), readiness: RockdevTuningReadinessSchema.nullable(),
+  blockedReasons: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/u)).max(30),
+  currentCycle: z.object({ jobId: UuidSchema, snapshotSha256: Sha256Schema, state: RockdevTuningJobStateSchema,
+    createdAt: IsoDateTimeSchema, updatedAt: IsoDateTimeSchema, imageDigest: RockdevTuningImageDigestSchema,
+  }).strict().nullable(),
+}).strict();
+export type RockdevTuningStatus = z.infer<typeof RockdevTuningStatusSchema>;

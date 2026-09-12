@@ -8,9 +8,10 @@ import {
 } from "./common.js";
 import { RockdevGeoJsonPolygonSchema } from "./rockdev-map.js";
 import { RockdevTerrainChannelsSchema } from "./rockdev-detector.js";
+import { RockdevActorSchema } from "./rockdev-actor.js";
 
 export const ROCKDEV_DETECTOR_GENERATION_PROFILE_CONTRACT =
-  "topomare.rockdev.detector-generation-profile.v1" as const;
+  "topomare.rockdev.detector-generation-profile.v2" as const;
 export const ROCKDEV_DETECTOR_SOURCE_V2_CONTRACT =
   "topomare.rockdev.detector-source.v2" as const;
 export const ROCKDEV_TERRAIN_DETECTOR_JOB_V4_CONTRACT =
@@ -163,7 +164,7 @@ export const CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION: RockdevCliffToeApronConfi
 };
 
 export const RockdevDetectorGenerationProfileSchema = z.object({
-  schemaVersion: z.literal(1),
+  schemaVersion: z.literal(2),
   contract: z.literal(ROCKDEV_DETECTOR_GENERATION_PROFILE_CONTRACT),
   profileId: UuidSchema,
   name: z.string().trim().min(1).max(120),
@@ -175,7 +176,7 @@ export const RockdevDetectorGenerationProfileSchema = z.object({
   configuration: RockdevCliffToeApronConfigurationSchema,
   configurationSha256: Sha256Schema,
   changeReason: BoundedReasonSchema,
-  createdBy: UuidSchema,
+  createdBy: RockdevActorSchema,
   createdAt: IsoDateTimeSchema,
 }).strict();
 export type RockdevDetectorGenerationProfile = z.infer<
@@ -231,7 +232,7 @@ export const RockdevDetectorGenerationActivationSchema = z.object({
   activationRevision: RevisionSchema,
   shadowComparisonId: UuidSchema.nullable(),
   reason: BoundedReasonSchema,
-  activatedBy: UuidSchema,
+  activatedBy: RockdevActorSchema,
   activatedAt: IsoDateTimeSchema,
   replayed: z.boolean(),
 }).strict();
@@ -271,6 +272,7 @@ export const RockdevDetectorGenerationJobResponseSchema = z.object({
   state: RockdevDetectorGenerationJobStateSchema,
   jobSha256: Sha256Schema,
   job: z.lazy(() => RockdevTerrainDetectorJobV4Schema),
+  queuedBy: RockdevActorSchema,
   replayed: z.boolean(),
 }).strict();
 export type RockdevDetectorGenerationJobResponse = z.infer<

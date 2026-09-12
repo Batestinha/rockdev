@@ -64,6 +64,7 @@ ENV VITE_DRAWPILE_EXTAUTH_GROUP=${VITE_DRAWPILE_EXTAUTH_GROUP} \
 WORKDIR /src
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/package.json
+COPY packages/detector-tuning/package.json packages/detector-tuning/package.json
 COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
 COPY services/api/package.json services/api/package.json

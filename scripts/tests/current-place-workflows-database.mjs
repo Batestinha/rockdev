@@ -9,6 +9,7 @@ import { verifyPlaceCommandReconciliation } from "./current-place-command-reconc
 import { verifyPlaceCommandRecovery } from "./current-place-command-recovery-fixture.mjs";
 import { verifyActiveClientRetirement } from "./active-client-retirement-fixture.mjs";
 import { verifyCurrentPlaceMedia } from "./current-place-media-fixture.mjs";
+import { verifyDetectorTuning } from "./detector-tuning-fixture.mjs";
 
 // This bundled worker executes only in the harness-owned disposable API image.
 const pg = createRequire("/app/package.json")("pg");
@@ -66,12 +67,17 @@ try {
   await migrate(upgrade,migrations.slice(workflowsIndex+1),"upgrade");
   assert.deepEqual(await historicalEvidence(upgrade),beforeRetirement);
   report.checks.push("client retirement and current media migrations preserve existing policy-1 reviews and current command evidence");
+  await verifyDetectorTuning(upgrade,fixture,report.checks,()=>database("rockdev"),{cutoffReady:false});
   await verifyActiveClientRetirement(upgrade,fixture,report.checks,()=>database("rockdev"));
   await verifyCurrentPlaceMedia(upgrade,fixture,report.checks,(user)=>database("rockdev",user));
   await verifyPlaceCommandApi(upgrade,fixture,report.checks,()=>database("rockdev"));
   await verifyPlaceCommandPublisher(upgrade,fixture,report.checks,()=>database("rockdev"));
   await verifyPlaceCommandRecovery(upgrade,fixture,report.checks,()=>database("rockdev"));
   await verifyPlaceCommandReconciliation(upgrade,fixture,report.checks,()=>database("rockdev"));
+  // Earlier fixture groups have finished; release their connections before the
+  // tuning concurrency check instead of increasing the bounded server capacity.
+  for (const client of clients) if (client !== upgrade) await client.end();
+  await verifyDetectorTuning(upgrade,fixture,report.checks,()=>database("rockdev"),{cutoffReady:true});
   report.passed = true;
 } catch(error) {
   report.error = error.stack;

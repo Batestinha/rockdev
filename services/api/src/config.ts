@@ -8,6 +8,7 @@ import {
   MediaGatewayControlOriginSchema,
   MediaGatewayPublicOriginSchema,
   RockdbServiceOriginSchema,
+  RockdevTuningImageDigestSchema,
   UuidSchema,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
@@ -105,6 +106,9 @@ const EnvironmentSchema = z
     ROCKDEV_MAP_CATALOG_FILE: z.string().min(1).optional(),
     ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: z.string().min(1).optional(),
     ROCKDEV_DETECTOR_SUBJECT_UUID: UuidSchema.optional(),
+    ROCKDEV_DETECTOR_TUNING_TOKEN_FILE: z.string().min(1).optional(),
+    ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST: RockdevTuningImageDigestSchema.optional(),
+    ROCKDEV_DETECTOR_TUNING_ENABLED: z.enum(["true", "false"]).default("false").transform(value => value === "true"),
     ROCKDEV_SPATIAL_EPOCH_ENABLED: z.enum(["true", "false"]).default("false")
       .transform((value) => value === "true"),
     ROCKDEV_DGT_ACQUISITION_ENABLED: z.enum(["true", "false"]).default("false")
@@ -150,10 +154,12 @@ export interface ApiConfig {
   };
   mapCatalogFile?: string;
   detectorImport?: { token: string; subjectUserId: string };
+  detectorTuning?: { token: string; imageDigest: string };
   featureFlags: {
     spatialEpoch: boolean;
     dgtAcquisition: boolean;
     detectorGeneration: boolean;
+    detectorTuning: boolean;
     lnegExperiment: boolean;
     merginPlaceCommands: boolean;
   };
@@ -284,6 +290,9 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ROCKDEV_MAP_CATALOG_FILE: environment.ROCKDEV_MAP_CATALOG_FILE,
     ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: environment.ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE,
     ROCKDEV_DETECTOR_SUBJECT_UUID: environment.ROCKDEV_DETECTOR_SUBJECT_UUID,
+    ROCKDEV_DETECTOR_TUNING_TOKEN_FILE: environment.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE,
+    ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST: environment.ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST,
+    ROCKDEV_DETECTOR_TUNING_ENABLED: environment.ROCKDEV_DETECTOR_TUNING_ENABLED,
     ROCKDEV_SPATIAL_EPOCH_ENABLED: environment.ROCKDEV_SPATIAL_EPOCH_ENABLED,
     ROCKDEV_DGT_ACQUISITION_ENABLED: environment.ROCKDEV_DGT_ACQUISITION_ENABLED,
     ROCKDEV_DETECTOR_GENERATION_ENABLED: environment.ROCKDEV_DETECTOR_GENERATION_ENABLED,
@@ -300,6 +309,13 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         throw new Error(`${label} requires HTTPS in production`);
       }
     }
+  }
+  if (Boolean(parsed.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE) !== Boolean(parsed.ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST)) {
+    throw new Error("tuning requires its dedicated token file and pinned image digest together");
+  }
+  if (parsed.ROCKDEV_DETECTOR_TUNING_ENABLED && (!parsed.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE ||
+      !parsed.ROCKDEV_SPATIAL_EPOCH_ENABLED || !parsed.ROCKDEV_DETECTOR_GENERATION_ENABLED)) {
+    throw new Error("tuning requires explicit configuration, spatial epoch and detector generation enablement");
   }
   const mediaConfigured = [
     parsed.ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN,
@@ -394,6 +410,8 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         "detector import",
       ))
     : undefined;
+  const tuningToken = parsed.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE
+    ? OpaqueServiceTokenSchema.parse(await readSecret(parsed.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE, "detector tuning")) : undefined;
   const boundedCredentials = [
     platformClientSecret,
     evidenceToken,
@@ -402,6 +420,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ...(drawpileExportWriteToken ? [drawpileExportWriteToken] : []),
     ...(merginBrowserCredential ? [merginBrowserCredential.password] : []),
     ...(detectorImportToken ? [detectorImportToken] : []),
+    ...(tuningToken ? [tuningToken] : []),
   ];
   if (new Set(boundedCredentials).size !== boundedCredentials.length) {
     throw new Error("Rockdev service credentials must be distinct");
@@ -423,6 +442,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       spatialEpoch: parsed.ROCKDEV_SPATIAL_EPOCH_ENABLED,
       dgtAcquisition: parsed.ROCKDEV_DGT_ACQUISITION_ENABLED,
       detectorGeneration: parsed.ROCKDEV_DETECTOR_GENERATION_ENABLED,
+      detectorTuning: parsed.ROCKDEV_DETECTOR_TUNING_ENABLED,
       lnegExperiment: parsed.ROCKDEV_LNEG_EXPERIMENT_ENABLED,
       merginPlaceCommands: parsed.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED,
     },
@@ -470,5 +490,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         subjectUserId: parsed.ROCKDEV_DETECTOR_SUBJECT_UUID!,
       },
     } : {}),
+    ...(tuningToken ? { detectorTuning: { token: tuningToken, imageDigest: parsed.ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST! } } : {}),
   };
 }

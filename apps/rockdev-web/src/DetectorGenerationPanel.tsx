@@ -1,5 +1,6 @@
 import {
   CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION,
+  CLIFF_TOE_APRON_V1_PARAMETERS,
   type RockdevCliffToeApronConfiguration,
   type RockdevDetectorGenerationProfile,
 } from "@topomare/rockdev-contracts";
@@ -34,8 +35,9 @@ const requiredRule = [{ required: true, message: "Required" }];
 function NumberField({ name, label, min, max, step = 1 }: {
   name: (string | number)[]; label: string; min: number; max: number; step?: number;
 }) {
+  const parameter = CLIFF_TOE_APRON_V1_PARAMETERS.find(item => item.path === name.slice(1).join("."));
   return <Form.Item name={name} label={label} rules={requiredRule}>
-    <InputNumber min={min} max={max} step={step} className="detector-number-input" />
+    <InputNumber min={parameter?.min ?? min} max={parameter?.max ?? max} step={parameter?.step ?? step} className="detector-number-input" />
   </Form.Item>;
 }
 

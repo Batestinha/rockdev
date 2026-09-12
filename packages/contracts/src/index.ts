@@ -11,6 +11,8 @@ export * from "./rockdev.js";
 export * from "./rockdev-authorization.js";
 export * from "./rockdev-detector.js";
 export * from "./rockdev-detector-generation.js";
+export * from "./rockdev-detector-parameters.js";
+export * from "./rockdev-detector-tuning.js";
 export * from "./rockdev-dgt-acquisition.js";
 export * from "./rockdev-map.js";
 export * from "./rockdev-offline.js";

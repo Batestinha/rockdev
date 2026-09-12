@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
+  RockdevActorSchema,
   RockdevDetectorGenerationActivationRequestSchema,
   RockdevDetectorGenerationActivationSchema,
   RockdevDetectorGenerationJobEventSchema,
@@ -61,7 +62,8 @@ interface ProfileRow {
   configuration: unknown;
   configuration_sha256: string;
   change_reason: string;
-  created_by: string;
+  created_by: string | null;
+  created_by_service: string | null;
   created_at: Date;
 }
 
@@ -72,7 +74,8 @@ interface JobRow {
   mode: "SHADOW" | "AUTO_CREATE";
   job: unknown;
   job_sha256: string;
-  queued_by: string;
+  queued_by: string | null;
+  queued_by_service: string | null;
   queued_at: Date;
   state: "QUEUED" | "RUNNING" | "COMPLETED" | "FAILED" | "CANCELLED";
 }
@@ -105,6 +108,11 @@ export class RockdevDetectorGenerationError extends Error {
 
 function sha256Canonical(value: unknown): string {
   return createHash("sha256").update(canonicalJson(value)).digest("hex");
+}
+
+function detectorActor(user: string | null, service: string | null) {
+  if ((user === null) === (service === null)) throw new Error("detector_actor_attribution_invalid");
+  return RockdevActorSchema.parse(user === null ? { kind: "SERVICE", name: service } : { kind: "PLATFORM_USER", subject: user });
 }
 
 function deterministicUuid(seed: string, purpose: string): string {
@@ -1550,7 +1558,7 @@ export class RockdevDetectorGenerationService {
                    binding.area_geometry_revision, binding.source_release_id,
                    registration.source_manifest_sha256, profile.name, profile.configuration,
                    profile.configuration_sha256, profile.change_reason,
-                   profile.created_by, profile.created_at
+                   profile.created_by, profile.created_by_service, profile.created_at
             FROM rockdev.detector_generation_profiles AS profile
             JOIN rockdev.detector_area_bindings AS binding ON binding.id = profile.area_binding_id
             JOIN rockdev.detector_source_registrations_v2 AS registration
@@ -1563,8 +1571,8 @@ export class RockdevDetectorGenerationService {
 
   private presentProfile(row: ProfileRow): RockdevDetectorGenerationProfile {
     return RockdevDetectorGenerationProfileSchema.parse({
-      schemaVersion: 1,
-      contract: "topomare.rockdev.detector-generation-profile.v1",
+      schemaVersion: 2,
+      contract: "topomare.rockdev.detector-generation-profile.v2",
       profileId: row.id,
       name: row.name,
       baseProfileId: row.base_profile_id,
@@ -1575,7 +1583,7 @@ export class RockdevDetectorGenerationService {
       configuration: row.configuration,
       configurationSha256: row.configuration_sha256,
       changeReason: row.change_reason,
-      createdBy: row.created_by,
+      createdBy: detectorActor(row.created_by, row.created_by_service),
       createdAt: row.created_at.toISOString(),
     });
   }
@@ -1604,7 +1612,7 @@ export class RockdevDetectorGenerationService {
   private presentActivation(row: {
     id: string; profile_id: string; profile_digest: string; previous_profile_id: string | null;
     activation_revision: string; shadow_comparison_id: string | null; reason: string;
-    activated_by: string; activated_at: Date;
+    activated_by: string | null; activated_by_service?: string | null; activated_at: Date;
   }, replayed: boolean): RockdevDetectorGenerationActivation {
     return RockdevDetectorGenerationActivationSchema.parse({
       activationId: row.id,
@@ -1614,7 +1622,7 @@ export class RockdevDetectorGenerationService {
       activationRevision: Number(row.activation_revision),
       shadowComparisonId: row.shadow_comparison_id,
       reason: row.reason,
-      activatedBy: row.activated_by,
+      activatedBy: detectorActor(row.activated_by, row.activated_by_service ?? null),
       activatedAt: row.activated_at.toISOString(),
       replayed,
     });
@@ -1623,7 +1631,7 @@ export class RockdevDetectorGenerationService {
   private jobSelect(): string {
     return `SELECT job.id, job.mutation_id, job.request_sha256,
                    job.mode::text, job.job, job.job_sha256,
-                   job.queued_by, job.queued_at,
+                   job.queued_by, job.queued_by_service, job.queued_at,
                    latest.state::text
             FROM rockdev.detector_jobs_v4 AS job
             JOIN LATERAL (
@@ -1650,6 +1658,7 @@ export class RockdevDetectorGenerationService {
       state: row.state,
       jobSha256: row.job_sha256,
       job: row.job,
+      queuedBy: detectorActor(row.queued_by, row.queued_by_service),
       replayed,
     });
   }
