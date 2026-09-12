@@ -79,8 +79,6 @@ docker compose --project-name "$project_name" -f compose.test.yaml exec -T datab
   grep -qx t
 ROCKDEV_DATABASE_URL_FILE="$database_url_file" \
   ROCKDEV_MIGRATION_TARGET=037_dgt_acquisition.sql npm run db:migrate
-ROCKDEV_PHASE37_TEST_DATABASE_URL="$database_url" \
-  npm --workspace @topomare/rockdev-api run test:integration:phase37
 ROCKDEV_DATABASE_URL_FILE="$database_url_file" npm run db:migrate
 if ROCKDEV_DATABASE_URL_FILE="$database_url_file" \
   ROCKDEV_MIGRATION_TARGET=037_dgt_acquisition.sql npm run db:migrate; then
@@ -130,8 +128,6 @@ try {
   await client.end().catch(() => undefined);
 }
 NODE
-ROCKDEV_DETECTOR_TEST_DATABASE_URL="$database_url" \
-  npm --workspace @topomare/rockdev-api run test:integration
 ROCKDEV_DRAWPILE_AGENT_TEST_DATABASE_URL="$database_url" \
   npm --workspace @topomare/rockdev-drawpile-command-agent run test:integration
 docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
@@ -142,4 +138,4 @@ SELECT rockdev.activate_hierarchy_epoch_v2(
 );
 SQL
 ROCKDEV_DETECTOR_TEST_DATABASE_URL="$database_url" \
-  npm --workspace @topomare/rockdev-api run test:integration:marker-proposal
+  npm --workspace @topomare/rockdev-api run test:integration

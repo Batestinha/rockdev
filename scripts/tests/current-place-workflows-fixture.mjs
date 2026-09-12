@@ -471,6 +471,30 @@ export async function verifyCurrentDetectorReview(owner, fixture, checks, connec
     evidenceId:fixture.photos[index],observation:{location:point,accuracyMetres:5,observedAt:now},
     ...(label === "NEGATIVE" ? {note:"Observed bare ground at the candidate"} : {}) });
   try {
+    const source=(await owner.query(`SELECT release.id,release.manifest_sha256 FROM rockdev.geospatial_source_releases release
+      JOIN rockdev.detector_area_bindings binding ON binding.source_release_id=release.id WHERE binding.area_place_id=$1 LIMIT 1`,[fixture.area])).rows[0];
+    const approvalRequest={schemaVersion:2,sourceReleaseId:source.id,manifestSha256:source.manifest_sha256,reason:"Reviewed exact current source"};
+    const authority={credentialKind:"MACHINE_DELEGATION",providerDecisionId:randomUUID(),providerDecisionSha256:fake};
+    await assert.rejects(service.approveRegisteredSource(fixture.actor,{...approvalRequest,manifestSha256:hash("crossed source")},authority),{code:"source_approval_conflict"});
+    const approval=await service.approveRegisteredSource(fixture.actor,approvalRequest,authority);
+    assert.equal(approval.replayed,false);
+    assert.deepEqual(await service.approveRegisteredSource(fixture.actor,approvalRequest,authority),{...approval,replayed:true});
+    const approvalAudit=(await owner.query("SELECT actor_user_id,actor_service,detail FROM rockdev.audit_events WHERE action='rockdev.detector.source_approved' AND target_id=$1",[source.id])).rows;
+    assert.equal(approvalAudit.length,1);assert.equal(approvalAudit[0].actor_user_id,fixture.actor);assert.equal(approvalAudit[0].actor_service,null);
+    assert.deepEqual(approvalAudit[0].detail,{reason:approvalRequest.reason,manifestSha256:source.manifest_sha256,authorizationCredentialKind:authority.credentialKind,
+      providerDecisionId:authority.providerDecisionId,providerDecisionSha256:authority.providerDecisionSha256});
+    currentNow=new Date();
+    const expired=await service.createEvidenceIntent(fixture.actor,fixture.candidates[5],{mutationId:randomUUID(),fileName:"expired.png",
+      sha256:uploadSha256,byteSize:100,mimeType:"image/png",width:10,height:10,capturedAt:currentNow.toISOString()});
+    currentNow=new Date(currentNow.getTime()+16*60_000);
+    await assert.rejects(service.completeEvidence(fixture.actor,expired.evidenceUploadId,{}),{code:"evidence_expired"});
+    assert.equal(finalized,0);
+    const retention=(await owner.query(`SELECT staged_object_key,terminal_kind,extract(epoch from (not_before-requested_at))::int AS retain_seconds
+      FROM rockdev.detector_evidence_retention_ledger WHERE upload_intent_id=$1`,[expired.evidenceUploadId])).rows;
+    assert.deepEqual(retention,[{staged_object_key:expired.stagedObjectKey,terminal_kind:"EXPIRED",retain_seconds:7*24*60*60}]);
+    await transaction(owner,null,()=>rejected(owner,"DELETE FROM rockdev.detector_evidence_retention_ledger WHERE upload_intent_id=$1",[expired.evidenceUploadId],/immutable/u));
+    currentNow=new Date(now);
+    checks.push("independent delegated source approval rejects crossed digests and retains one exact audit; expired current photo uploads retain a seven-day immutable cleanup record without invoking media finalization");
     await assert.rejects(service.reviewCandidate(fixture.actor,{...request(4,"POSITIVE"),potential:2}));
     await assert.rejects(service.reviewCandidate(fixture.actor,{...request(4,"POSITIVE"),schemaVersion:2,potential:2}));
     await assert.rejects(service.reviewCandidate(fixture.actor,request(0,"POSITIVE")), { code:"review_conflict" });

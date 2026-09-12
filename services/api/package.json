@@ -9,9 +9,7 @@
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --exclude '**/*.integration.test.ts'",
-    "test:integration": "vitest run --no-file-parallelism test/*.integration.test.ts --exclude test/detector-phase37.integration.test.ts --exclude test/marker-proposal.integration.test.ts",
-    "test:integration:marker-proposal": "vitest run --no-file-parallelism test/marker-proposal.integration.test.ts",
-    "test:integration:phase37": "vitest run --no-file-parallelism test/detector-phase37.integration.test.ts"
+    "test:integration": "vitest run --no-file-parallelism test/*.integration.test.ts"
   },
   "dependencies": {
     "@topomare/rockdev-contracts": "0.1.0",
