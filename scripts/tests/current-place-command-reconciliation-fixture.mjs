@@ -124,7 +124,7 @@ export async function nativeFixture(owner,f,options={}) {
   };
   const reader=new MerginCe2025_7_3HttpTransport({baseUrl:"https://native.example.test",providerNamespace:"workflow-test",fetch,
     readCredential:async()=>({login:"isolated-native-reader",password:"isolated-reader-password"}),extractGeoPackage:createRockdevFieldGeoPackageExtractor()});
-  return {state,versions,reader,adapter:new MerginCe2025_7_3Adapter(reader),publisher:new MerginCePlaceCommandTransport("https://native.example.test",1000,fetch)};
+  return {state,versions,reader,fetch,adapter:new MerginCe2025_7_3Adapter(reader),publisher:new MerginCePlaceCommandTransport("https://native.example.test",1000,fetch)};
 }
 
 async function rawIntake(client,version,actor,change={}) {

@@ -4,8 +4,6 @@ import {
   MerginChangesetEnvelopeV1Schema,
   MerginFeatureChangeSchema,
   NonEmptyIdentifierSchema,
-  RockdevOfflineSyncBatchV1Schema,
-  RockdevOfflineSyncBatchV2Schema,
   RockdevOfflineSyncBatchV3Schema,
   type MerginAreaUpsert,
   type MerginBoulderUpsert,
@@ -512,6 +510,7 @@ export class MerginReconciliationService {
               finalized_at = clock_timestamp()
           WHERE project_id = $1
             AND mergin_project_version = $2
+            AND sync_schema_version = 3
             AND stage IN ('MERGIN_COMMITTED', 'INTAKING')
         `,
         [
@@ -1018,10 +1017,10 @@ export class MerginReconciliationService {
       }
       return;
     }
-    if (row.sync_schema_version !== 1 && row.submission_state !== "SUBMISSION_ATTEMPTED") {
+    if (row.submission_state !== "SUBMISSION_ATTEMPTED") {
       throw new MerginReconciliationError(
         "offline_publication_attempt_missing",
-        "offline v2/v3 publication has no immutable pre-network attempt evidence",
+        "offline v3 publication has no immutable pre-network attempt evidence",
       );
     }
     const updated = await client.query(`
@@ -1046,21 +1045,15 @@ export class MerginReconciliationService {
   }
 
   private parseRetainedOfflineBatch(row: OfflinePublicationRow): OfflineSyncBatch {
-    const parsed = row.sync_schema_version === 1
-      ? RockdevOfflineSyncBatchV1Schema.parse(row.payload)
-      : row.sync_schema_version === 2
-        ? RockdevOfflineSyncBatchV2Schema.parse(row.payload)
-        : row.sync_schema_version === 3
-          ? RockdevOfflineSyncBatchV3Schema.parse(row.payload)
-          : undefined;
-    if (!parsed || parsed.batchId !== row.id || parsed.projectId !== row.project_id ||
-        parsed.schemaVersion !== row.sync_schema_version) {
+    const parsed = RockdevOfflineSyncBatchV3Schema.safeParse(row.payload);
+    if (!parsed.success || parsed.data.batchId !== row.id || parsed.data.projectId !== row.project_id ||
+        row.sync_schema_version !== 3) {
       throw new MerginReconciliationError(
         "offline_publication_identity_mismatch",
-        "retained offline payload does not match its immutable database identity",
+        "only current offline sync-v3 payloads may enter publication recovery",
       );
     }
-    return parsed;
+    return parsed.data;
   }
 
   private async materializeRecoveredOfflineCommit(
@@ -1121,41 +1114,7 @@ export class MerginReconciliationService {
     batch: OfflineSyncBatch,
     finalVersion: MerginCeFinalVersion,
   ): Promise<void> {
-    if (batch.schemaVersion === 1) return;
     const orderedOperationsSha256 = this.digest(batch.operations);
-    if (batch.schemaVersion === 2) {
-      const attempt = await client.query<{ id: string }>(`
-        SELECT id FROM rockdev.offline_submission_attempt_evidence
-        WHERE batch_id = $1
-      `, [row.id]);
-      if (!attempt.rows[0]) {
-        throw new MerginReconciliationError(
-          "offline_publication_attempt_missing",
-          "offline v2 publication has no immutable attempt evidence",
-        );
-      }
-      const receipt = {
-        schemaVersion: 2,
-        contract: "topomare.rockdev.offline-sync-receipt.v2",
-        batchId: row.id,
-        orderedOperationsSha256,
-        attemptedEvidenceId: attempt.rows[0].id,
-        terminalStage: "MERGIN_COMMITTED",
-        merginProjectVersion: finalVersion.projectVersion,
-        publicationAuthor: finalVersion.merginAuthor,
-        publicationMarker: finalVersion.publicationMarkers[0],
-        recoveredByIntake: true,
-      };
-      await client.query(`
-        INSERT INTO rockdev.offline_sync_receipts_v2 (
-          id, batch_id, ordered_operations_sha256, attempted_evidence_id,
-          terminal_stage, mergin_project_version, receipt, receipt_sha256
-        ) VALUES ($1,$2,$3,$4,'MERGIN_COMMITTED',$5,$6::jsonb,$7)
-        ON CONFLICT (batch_id) DO NOTHING
-      `, [randomUUID(), row.id, orderedOperationsSha256, attempt.rows[0].id,
-        finalVersion.projectVersion, JSON.stringify(receipt), this.digest(receipt)]);
-      return;
-    }
     const receipt = {
       schemaVersion: 3,
       contract: "topomare.rockdev.offline-sync-receipt.v3",

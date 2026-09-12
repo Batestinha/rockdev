@@ -329,6 +329,7 @@ describe("offline v3 reconciliation deltas", () => {
     };
     const actorUserId = "00000000-0000-4000-8000-000000000207";
     const queries: string[] = [];
+    let retainedVersion = 3;
     const client = {
       query: vi.fn(async (sqlInput: string) => {
         const sql = sqlInput.replaceAll(/\s+/gu, " ").trim();
@@ -338,7 +339,7 @@ describe("offline v3 reconciliation deltas", () => {
             id: batch.batchId,
             actor_user_id: actorUserId,
             project_id: batch.projectId,
-            sync_schema_version: 3,
+            sync_schema_version: retainedVersion,
             request_sha256: createHash("sha256").update(canonicalJson(batch)).digest("hex"),
             payload: batch,
             stage: "PUBLISHING",
@@ -372,5 +373,11 @@ describe("offline v3 reconciliation deltas", () => {
       .toBe(true);
     expect(queries.some((sql) =>
       sql.includes("rockdev.offline.batch.mergin_commit_recovered"))).toBe(true);
+    for (retainedVersion of [1,2]) {
+      queries.length = 0;
+      await expect(recover(client, {id:batch.projectId,field_schema_version:"rockdev-field-v2"},
+        finalVersion,actorUserId)).rejects.toMatchObject({code:"offline_publication_identity_mismatch"});
+      expect(queries.some((sql) => /^(UPDATE|INSERT)/u.test(sql))).toBe(false);
+    }
   });
 });

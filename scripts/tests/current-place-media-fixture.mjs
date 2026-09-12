@@ -9,6 +9,10 @@ import { RockdevCatalogEvidenceService } from "../../services/api/src/rockdev/ca
 import { DrawpileExportSourceProducer, PostgresDrawpileExportSourcePublicationDatabase } from "../../services/api/src/rockdev/drawpile-export-source-producer.ts";
 import { DrawpileOutboxWorker } from "../../services/api/src/rockdev/drawpile-outbox-worker.ts";
 import { DrawpileExportDatabase } from "../../services/drawpile-export-worker/src/database.ts";
+import { RockdevOfflineFieldService } from "../../services/api/src/rockdev/offline-field-service.ts";
+import { MerginOfflinePublisherService, MerginCeOfflinePublisherTransport } from "../../services/api/src/rockdev/mergin-offline-publisher.ts";
+import { MerginReconciliationService } from "../../services/api/src/rockdev/mergin-reconciliation-service.ts";
+import { nativeFixture } from "./current-place-command-reconciliation-fixture.mjs";
 import { rejected, transaction } from "./current-place-workflows-fixture.mjs";
 
 // Extend the existing place/PostgreSQL harness with its existing current Boulder.
@@ -21,7 +25,7 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
   const pool = poolFor(api);
   const access = { check: async () => ({ allowed: true }) };
   const sha256 = "a".repeat(64), pixelSha256 = "b".repeat(64);
-  const calls = { upload: 0, finalize: 0, provision: 0, line: 0 };
+  const calls = { upload: 0, finalize: 0, provision: 0, line: 0, contribution: 0 };
   const gateway = {
     async authorizeUpload({ uploadId }) {
       calls.upload++;
@@ -76,10 +80,22 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
           photoLayerUnchanged: true, brushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY",
           structuralWritesOperatorOnly: true, automaticHistoryReset: false } };
     },
+    async replayTopoContribution(request) {
+      calls.contribution++;
+      return {schemaVersion:1,status:"succeeded",commandTopic:request.commandTopic,
+        idempotencyKey:request.idempotencyKey,payloadSha256:request.payloadSha256,
+        contributionId:request.contributionId,drawingDocumentId:request.drawingDocumentId,
+        drawpileSessionUlid:request.drawpileSessionUlid,lineId:request.lineId,actorUserId:request.actorUserId,
+        recordingSha256:request.recordingSha256,layerName:request.layerName,drawpileLayerId:3,replayedMessageCount:1,
+        verification:{serverRelease:"2.3.0",protocolVersion:"25.1",recordingDigestVerified:true,
+          baseSessionAndResetMatched:true,laterLiveHistoryAccepted:true,brushMessagesOnly:true,
+          contributionLayerImmutable:true,durableSynchronized:true}};
+    },
   };
   const outbox = new DrawpileOutboxWorker(workerPool, agent, {
     authorizeRead: async (input) => ({ ...input, ...await gateway.authorizeRead(input) }),
-  }, {}, { workerInstanceId: "place-media-test", recoveryAfterSeconds: 300, maxAttempts: 8,
+  }, {authorizeRead:async input=>({...input,url:`https://media.example.test/recordings/${input.contributionId}`,
+    expiresAt:new Date(Date.now()+120000).toISOString()})}, { workerInstanceId: "place-media-test", recoveryAfterSeconds: 300, maxAttempts: 8,
     retryBaseSeconds: 5, retryMaxSeconds: 300, minimumReadAuthorizationLifetimeMs: 30000 });
   try {
     // Attachment resolution runs through its existing definer functions; a new
@@ -169,6 +185,46 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
     }
     checks.push("current photo freezes atomically and provisions native document/semantic line commands; exact worker receipts replay without new commands");
 
+    const offline = new RockdevOfflineFieldService(pool,access);
+    await offline.createPlaceAssignment(fixture.actor,{assignmentId:randomUUID(),placeId:fixture.boulder,actorUserId:fixture.actor});
+    const basis=(await owner.query(`SELECT source_feature_id,aggregate_revision,geometry_revision,
+      (SELECT last_reconciled_version FROM rockdev.mergin_projects WHERE id=$2) AS project_version
+      FROM rockdev.boulders WHERE id=$1`,[fixture.boulder,fixture.project])).rows[0];
+    const recording=Buffer.from("isolated native contribution recording"),recordingId=randomUUID(),contributionId=randomUUID();
+    const batch={schemaVersion:3,contract:"topomare.rockdev.offline-sync.v3",batchId:randomUUID(),deviceId:randomUUID(),sequence:1,
+      projectId:fixture.project,baseProjectVersion:Number(basis.project_version),createdAt:new Date().toISOString(),submissionState:"NEVER_ATTEMPTED",
+      operations:[{kind:"TOPO_CONTRIBUTION",operationId:randomUUID(),contributionId,
+        place:{referenceKind:"ASSIGNED_PLACE",placeId:fixture.boulder,sourceFeatureId:basis.source_feature_id,
+          expectedAggregateRevision:Number(basis.aggregate_revision),expectedGeometryRevision:Number(basis.geometry_revision)},
+        drawingDocumentId:topo.drawingDocumentId,lineId:line.lineId,recordingObjectId:recordingId,
+        baseSessionUlid:"01j5a7b8c9d0e1f2g3h4jkmnpq",baseResetStartId:1,baseHistoryPosition:0,
+        backgroundPixelSha256:pixelSha256,recordedAt:new Date().toISOString()}],
+      objects:[{objectId:recordingId,kind:"DRAWPILE_RECORDING",relativePath:`recordings/${recordingId}.dprec`,
+        sha256:createHash("sha256").update(recording).digest("hex"),byteSize:recording.length,mimeType:"application/x-drawpile-recording"}]};
+    assert.equal((await offline.submitBatchV3(fixture.actor,batch)).stage,"QUEUED");
+    await offline.uploadObject(fixture.actor,batch.batchId,recordingId,recording);
+    const native=await nativeFixture(owner,{...fixture,command:{expected_source_project_version:batch.baseProjectVersion}});
+    await worker.query("SET ROLE rockdev_mergin_worker");
+    const publisher=new MerginOfflinePublisherService(poolFor(worker),{lease:async()=>({login:fixture.username,
+      password:"isolated-offline-credential",expiresAt:new Date(Date.now()+120000).toISOString()})},
+      new MerginCeOfflinePublisherTransport("https://native.example.test",1000,native.fetch));
+    assert.equal((await publisher.runOnce()).status,"PUBLISHED");
+    assert.equal((await publisher.runOnce()).status,"IDLE");
+    assert.equal(native.state.pushes,1);
+    const reconciler=new MerginReconciliationService(poolFor(worker),native.adapter);
+    assert.equal((await reconciler.reconcileNext(fixture.project)).status,"APPLIED");
+    assert.deepEqual(native.versions.get(native.state.head).metadata.changes.updated,[]);
+    assert.equal(native.state.requests.some(request=>request.path.startsWith("/v1/resource/changesets/")),false);
+    assert.equal((await offline.status(fixture.actor,batch.batchId)).stage,"APPLIED");
+    assert.equal((await owner.query("SELECT count(*)::integer AS count FROM rockdev.offline_sync_receipts_v3 WHERE batch_id=$1",[batch.batchId])).rows[0].count,1);
+    await worker.query("SET ROLE rockdev_drawpile_worker");
+    assert.equal((await outbox.runOnce()).status,"SUCCEEDED");
+    assert.equal(calls.contribution,1);
+    assert.equal((await owner.query("SELECT state FROM rockdev.topo_line_contributions WHERE id=$1",[contributionId])).rows[0].state,"APPLIED");
+    const [contributionSql,contributionParams]=completions.at(-1);
+    assert.equal((await worker.query(contributionSql,contributionParams)).rows[0].completion_outcome,"STALE");
+    checks.push("sync-v3 topo recording runs through current assignment, upload, SQLite/native publication, intake and attributed Drawpile completion with one publication and terminal receipt");
+
     await transaction(api,null,async () => {
       assert.equal((await api.query("SELECT rockdev.lock_current_media_boulder($1) AS allowed",[fixture.boulder])).rows[0].allowed,true);
       await transaction(owner,null,async () => {
@@ -203,6 +259,7 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
     await exportDatabase.assertAccessBoundary();
     const freeze = await exportDatabase.claimFreeze();
     assert.equal(freeze.export_job_id,exported.exportJobId);
+    assert.deepEqual(freeze.freeze_contract.contributionMappings.map(row=>row.contributionId),[contributionId]);
     const digest = (value) => createHash("sha256").update(value).digest("hex");
     const jsonDigest = (value) => digest(canonicalJson(value));
     const cut = {sessionUlid:freeze.drawpile_session_ulid,exportNonce:sha256,

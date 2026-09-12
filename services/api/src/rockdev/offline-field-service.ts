@@ -211,16 +211,18 @@ export class RockdevOfflineFieldService {
         await client.query("COMMIT");
         return this.toReceipt(replay.rows[0], true);
       }
-      await this.requireProjectAcceptsNewWork(client, batch.projectId, "rockdev-field-v2");
-      await this.requireActiveMerginAccount(client, actorUserId, batch.projectId);
-      const project = await client.query<{ field_schema_version: string }>(`
-        SELECT field_schema_version FROM rockdev.mergin_projects
-        WHERE id = $1 AND enabled FOR SHARE
-      `, [batch.projectId]);
-      if (project.rows[0]?.field_schema_version !== "rockdev-field-v2") {
+      // Use the existing restricted lock function: API callers may read these
+      // projections but have no UPDATE privilege for PostgreSQL row locks.
+      // Observe today's source cursor without requiring an offline batch's
+      // original project version to remain the head; place revisions bind edits.
+      const project = await client.query<{ accepted: boolean }>(`
+        SELECT rockdev.lock_place_command_source($1,$2,
+          (SELECT last_reconciled_version FROM rockdev.mergin_projects WHERE id=$1)) AS accepted
+      `, [batch.projectId, actorUserId]);
+      if (project.rows[0]?.accepted !== true) {
         throw new RockdevOfflineFieldError(
-          "project_unavailable",
-          "offline sync v3 requires an active immutable rockdev-field-v2 project",
+          "account_unavailable",
+          "offline sync v3 requires a current field-v2 project, open route and active writer account",
         );
       }
       await this.requireV3References(client, actorUserId, batch);
@@ -737,30 +739,6 @@ export class RockdevOfflineFieldService {
     };
   }
 
-  private async requireActiveMerginAccount(
-    client: PoolClient,
-    actorUserId: string,
-    projectId: string,
-  ): Promise<void> {
-    const account = await client.query<{ ok: boolean }>(`
-      SELECT true AS ok
-      FROM rockdev.mergin_projects AS project
-      JOIN rockdev.mergin_project_memberships AS membership
-        ON membership.project_id = project.id
-      JOIN rockdev.mergin_account_projections AS projection
-        ON projection.user_id = membership.user_id
-       AND projection.mergin_username = membership.mergin_username
-      WHERE project.id = $1 AND membership.user_id = $2
-        AND project.enabled AND membership.active AND projection.active
-    `, [projectId, actorUserId]);
-    if (!account.rows[0]) {
-      throw new RockdevOfflineFieldError(
-        "account_unavailable",
-        "the authorized RockDev user has no active projection for this Mergin project",
-      );
-    }
-  }
-
   private async requireProjectAcceptsNewWork(
     client: PoolClient,
     projectId: string,
@@ -1012,7 +990,8 @@ export class RockdevOfflineFieldService {
     executor: DatabasePool | PoolClient,
   ): Promise<boolean> {
     const capability = await executor.query<{ available: boolean }>(`
-      SELECT to_regclass('rockdev.field_projection_intents') IS NOT NULL
+      SELECT to_regprocedure('rockdev.lock_place_command_source(text,uuid,bigint)') IS NOT NULL
+        AND to_regclass('rockdev.field_projection_intents') IS NOT NULL
         AND to_regclass('rockdev.field_projection_work') IS NOT NULL
         AND EXISTS (
           SELECT 1 FROM pg_catalog.pg_attribute
