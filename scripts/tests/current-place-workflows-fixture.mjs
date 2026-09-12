@@ -54,6 +54,47 @@ export async function seedHistoricalEvidence(client) {
     [project,hash(payload),fake,fixture.username,actor,payload]);
   await client.query("UPDATE rockdev.intake_batches SET finalized_at=clock_timestamp() WHERE project_id=$1 AND project_version=0",[project]);
   await client.query("COMMIT");
+  // Minimal populated retirement history, using the pre-cutover schema already
+  // exercised by this harness. No external provider or new fixture framework.
+  fixture.archive={sites:[randomUUID(),randomUUID()],boulders:[randomUUID(),randomUUID()],photos:[]};
+  const history=fixture.archive;
+  for(let index=0;index<2;index++) {
+    await client.query(`INSERT INTO rockdev.development_sites(id,name,location,current_state,current_state_version,current_potential,
+      source_kind,source_project_id,source_feature_id,current_source_version,created_by)
+      VALUES ($1,$2,ST_GeomFromGeoJSON($3),'SCOUTED',1,2,'MERGIN',$4,$5,0,$6)`,
+      [history.sites[index],`Retired Site ${index}`,point,project,randomUUID(),actor]);
+    await client.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,source_project_id,source_feature_id,current_source_version,created_by)
+      VALUES ($1,$2,$3,'MERGIN',$4,$5,0,$6)`,[history.boulders[index],history.sites[index],`Retired Boulder ${index}`,project,randomUUID(),actor]);
+  }
+  const historicalPayload={schemaVersion:1,privateFixtureSentinel:"archive-private-evidence-must-not-leave"};
+  const batch=(await client.query("SELECT id FROM rockdev.intake_batches WHERE project_id=$1 AND project_version=0",[project])).rows[0].id;
+  await client.query(`INSERT INTO rockdev.site_state_events(site_id,event_version,to_state,potential,actor_user_id,intake_batch_id,occurred_at)
+    VALUES ($1,1,'SCOUTED',2,$2,$3,$4)`,[history.sites[0],actor,batch,now]);
+  await client.query(`INSERT INTO rockdev.scouting_visits(site_id,potential,notes,visited_by,visited_at,source_feature_id,source_version,source_project_id,intake_batch_id)
+    VALUES ($1,2,'Retained visit',$2,$3,$4,0,$5,$6)`,[history.sites[0],actor,now,randomUUID(),project,batch]);
+  await client.query(`INSERT INTO rockdev.accepted_events(intake_batch_id,entity_type,entity_id,event_type,event_version,payload,payload_sha256,actor_user_id,occurred_at)
+    VALUES ($1,'site',$2,'site.scouted',1,$3,$4,$5,$6)`,[batch,history.sites[0],historicalPayload,hash(historicalPayload),actor,now]);
+  for(let index=0;index<2;index++) {
+    const row={id:randomUUID(),submission:randomUUID(),blob:randomUUID(),sha256:hash(`retired-photo-${index}`)};
+    row.objectKey=`sha256/${row.sha256.slice(0,2)}/${row.sha256}`; history.photos.push(row);
+    await client.query(`INSERT INTO rockdev.media_blobs(id,object_key,sha256,byte_size,mime_type,width,height,verified_at)
+      VALUES ($1,$2,$3,100,'image/png',10,10,$4)`,[row.blob,row.objectKey,row.sha256,now]);
+    await client.query(`INSERT INTO rockdev.photo_submissions(id,boulder_id,relative_path,submitted_sha256,uploader_user_id,
+      source_feature_id,source_version,captured_at,source_kind,source_project_id)
+      VALUES ($1,$2,'photos/retired.png',$3,$4,$5,0,$6,'MERGIN',$7)`,[row.submission,history.boulders[0],row.sha256,actor,randomUUID(),now,project]);
+    await client.query(`INSERT INTO rockdev.protected_photos(id,submission_id,blob_id,uploader_user_id,canonical_pixel_sha256,pixel_decoder_sha256,
+      deleted_at,deleted_by,deletion_reason) VALUES ($1,$2,$3,$4,$5,$5,$6,$7,$8)`,
+      [row.id,row.submission,row.blob,actor,row.sha256,index===1?now:null,index===1?actor:null,index===1?"Retained deletion":null]);
+  }
+  history.drawing=(await client.query("SELECT rockdev.start_topo($1,$2,$3) AS id",[history.photos[0].id,actor,history.photos[0].sha256])).rows[0].id;
+  await client.query("UPDATE rockdev.drawing_documents SET state='FAILED',failure_detail='archive-private-evidence-must-not-leave' WHERE id=$1",[history.drawing]);
+  await client.query("UPDATE rockdev.outbox SET delivered_at=clock_timestamp() WHERE aggregate_id=$1",[history.drawing]);
+  await client.query(`INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail)
+    VALUES ($1,'rockdev.archive.fixture','site',$2,$3)`,[actor,history.sites[0],historicalPayload]);
+  await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload,delivered_at)
+    VALUES ('rockdev.archive.fixture',$1,$2,clock_timestamp())`,[history.sites[0],historicalPayload]);
+  await client.query("UPDATE rockdev.development_sites SET archived_at=$2,archived_by=$3,archive_reason='Retained archive fixture' WHERE id=$1",[history.sites[0],now,actor]);
+  await client.query("UPDATE rockdev.boulders SET archived_at=$2,archived_by=$3,archive_reason='Retained archive fixture' WHERE id=$1",[history.boulders[0],now,actor]);
   await client.query("SET ROLE rockdev_operator");
   await client.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'2025.7.3',$2)",[fake,actor]);
   await client.query("RESET ROLE");
@@ -75,6 +116,12 @@ export async function seedHistoricalEvidence(client) {
   const config = CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION;
   await client.query(`INSERT INTO rockdev.geospatial_source_releases(id,region_id,provider,dataset,manifest_sha256,first_observed_at)
     VALUES ($1,'fixture','Fixture provider','Fixture terrain',$2,$3)`, [release,fake,now]);
+  history.detectorRun=randomUUID();
+  await client.query(`INSERT INTO rockdev.detector_runs(id,mode,region_id,source_release_id,map_catalog_version,
+    validation_sample_size,validation_true_positives,validation_precision,heuristic_threshold,model_threshold,ensemble_threshold,
+    manifest_sha256,generated_at,detector_kind,job_contract_version,job_id)
+    VALUES ($1,'SHADOW','fixture',$2,'retired-fixture',0,0,0,0.5,0.5,0.5,$3,$4,'HEURISTIC_BOOTSTRAP',3,$5)`,
+    [history.detectorRun,release,hash("retired-heuristic-run"),now,randomUUID()]);
   await client.query(`INSERT INTO rockdev.detector_area_bindings(id,area_place_id,area_geometry_revision,source_release_id,binding_sha256,bound_by)
     VALUES ($1,$2,1,$3,$4,$5)`, [binding,fixture.area,release,fake,actor]);
   await client.query(`INSERT INTO rockdev.detector_source_registrations_v2(id,area_binding_id,source_manifest_sha256,registered_by,approved_at,approval_evidence_sha256)

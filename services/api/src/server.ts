@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
+  RockdevLegacyArchiveQuerySchema, RockdevLegacyArchiveEvidenceQuerySchema,
   RockdevBootstrapV3Schema,
   RockdevCatalogEvidenceRequestV1Schema,
   RockdevDrawingExportRequestSchema,
@@ -147,6 +148,7 @@ import {
   RockdevLnegShadowError,
   RockdevLnegShadowService,
 } from "./rockdev/lneg-shadow-service.js";
+import { RockdevLegacyArchiveError, RockdevLegacyArchiveService } from "./rockdev/legacy-archive-service.js";
 
 const IdParamsSchema = (key: string) => z.object({ [key]: UuidSchema }).strict();
 const BoulderParamsSchema = IdParamsSchema("boulderId");
@@ -286,6 +288,7 @@ export function createServer(input: {
       input.featureFlags.spatialEpoch && input.featureFlags.detectorGeneration });
   const lnegShadow = new RockdevLnegShadowService(input.pool);
   const photos = new RockdevPhotoService(input.pool, input.access, input.rockdevMediaGateway);
+  const legacyArchive = new RockdevLegacyArchiveService(input.pool, input.rockdevMediaGateway);
   const promotions = new RockdevPromotionService(input.pool, input.access, input.catalogProposals);
   const drawingExports = new RockdevDrawingExportService(input.pool);
   const evidence = new RockdevCatalogEvidenceService(
@@ -373,6 +376,10 @@ export function createServer(input: {
   };
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
+    if (error instanceof RockdevLegacyArchiveError) {
+      return reply.code(error.code === "invalid_cursor" ? 400 : error.code === "archive_integrity_error" ? 500
+        : error.code === "media_gateway_unavailable" ? 503 : 404).send({ error: error.code });
+    }
     if (error instanceof RockdevPhotoPolicyError) {
       const status = error.code === "permission_denied" || error.code === "not_photo_uploader" ||
         error.code === "photo_frozen" || error.code === "upload_not_owned" ? 403
@@ -1288,6 +1295,23 @@ export function createServer(input: {
       return reply.code(result.replayed ? 200 : 201).send(result);
     } catch (error) { return domainError(error, reply); }
   });
+
+  const archiveRead = <T>(request: FastifyRequest, reply: FastifyReply, operation: (actor: RockdevActor) => Promise<T>) =>
+    authorized(request, reply, "rockdev.admin", async actor => {
+      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      try { return await operation(actor); } catch (error) { return domainError(error, reply); }
+    });
+  server.get("/v2/rockdev/legacy-archive", async (request, reply) => archiveRead(request,reply,()=>legacyArchive.overview()));
+  server.get("/v2/rockdev/legacy-archive/retirements", async (request, reply) => archiveRead(request,reply,
+    ()=>legacyArchive.list(RockdevLegacyArchiveQuerySchema.parse(request.query))));
+  server.get("/v2/rockdev/legacy-archive/retirements/:retirementId", async (request, reply) => archiveRead(request,reply,
+    ()=>legacyArchive.retirement(IdParamsSchema("retirementId").parse(request.params).retirementId!)));
+  server.get("/v2/rockdev/legacy-archive/evidence", async (request, reply) => archiveRead(request,reply,
+    ()=>legacyArchive.evidence(RockdevLegacyArchiveEvidenceQuerySchema.parse(request.query))));
+  server.get("/v2/rockdev/legacy-archive/retirements/:retirementId/photos/:photoId/read-authorization", async (request, reply) => archiveRead(request,reply,actor=>{
+    const params=z.object({retirementId:UuidSchema,photoId:UuidSchema}).strict().parse(request.params);
+    return legacyArchive.authorizePhotoRead(actor.topomareUserId,params.retirementId,params.photoId);
+  }));
 
   server.get("/v1/rockdev/mergin-browser-session", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {

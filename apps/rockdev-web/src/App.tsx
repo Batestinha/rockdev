@@ -15,6 +15,7 @@ import { useState } from "react";
 import { DgtAcquisitionPanel } from "./DgtAcquisitionPanel.js";
 import { DetectorGenerationPanel } from "./DetectorGenerationPanel.js";
 import { AssignmentsPanel } from "./AssignmentsPanel.js";
+import { LegacyArchivePanel } from "./LegacyArchivePanel.js";
 
 function RockdevHome({
   session,
@@ -95,6 +96,7 @@ function RockdevHome({
           <AssignmentsPanel />
           <DgtAcquisitionPanel />
           <DetectorGenerationPanel />
+          <LegacyArchivePanel />
         </div> : null}
       </AppShell>
     </RockdevOfflineProvider>

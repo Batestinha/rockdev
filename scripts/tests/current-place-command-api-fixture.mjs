@@ -30,8 +30,10 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
       credentialKind:token?.endsWith("machine")?"MACHINE_DELEGATION":"BEARER",providerDecisionId:randomUUID(),providerDecisionSha256:"a".repeat(64)};
   }});
   const commands = new RockdevPlaceCommandService(pool,access,{enabled:true});
+  const photoReads=[];
   const serverOptions={pool,access,catalogProposals:{async submit(){throw new Error("fixture must not submit to Catalog");}},
     catalogEvidenceToken:"isolated-catalog-token-0000000000000001",
+    rockdevMediaGateway:{async authorizeRead(input) {photoReads.push(input);return {url:`https://media.example.test/v1/objects/${input.sha256}?cap=fixture-ephemeral`,expiresAt:new Date(Date.now()+60_000).toISOString()};}},
     featureFlags:{spatialEpoch:true,dgtAcquisition:false,detectorGeneration:false,lnegExperiment:false,merginPlaceCommands:true}};
   const server=createServer(serverOptions);
   server.log.level="silent";
@@ -99,6 +101,74 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
       checks.push("the new API reads existing places at phase 047 but refuses Mergin commands/status before 048 without falling back to direct canonical writes");
       return;
     }
+    const archivePath="/v2/rockdev/legacy-archive", archive=fixture.archive;
+    const overview=await http("GET",archivePath,undefined,200);
+    assert.equal(overview.cutover.siteCount,2); assert.equal(overview.cutover.boulderCount,2);
+    assert.ok(overview.detectorRetirement.manifestSha256); assert.ok(overview.clientRetirement.evidenceSha256);
+    const page1=await http("GET",`${archivePath}/retirements?limit=2`,undefined,200);
+    const page2=await http("GET",`${archivePath}/retirements?limit=2&beforeRetirementId=${page1.nextRetirementId}`,undefined,200);
+    const retired=[...page1.retirements,...page2.retirements];
+    assert.equal(new Set(retired.map(row=>row.retirementId)).size,4); assert.equal(page2.nextRetirementId,null);
+    const site=retired.find(row=>row.kind==="SITE"&&row.siteId===archive.sites[0]);
+    const otherSite=retired.find(row=>row.kind==="SITE"&&row.siteId===archive.sites[1]);
+    const boulder=retired.find(row=>row.boulderId===archive.boulders[0]);
+    assert.deepEqual(await http("GET",`${archivePath}/retirements/${site.retirementId}`,undefined,200),site);
+    assert.equal(site.snapshot.potential,2); assert.ok(site.snapshot.archivedAt); assert.equal(boulder.snapshot.state,null);
+    const stored=(await owner.query("SELECT aggregate_snapshot,aggregate_sha256 FROM rockdev.legacy_place_retirement_ledger WHERE id=$1",[site.retirementId])).rows[0];
+    assert.equal(hash(stored.aggregate_snapshot),site.aggregateSha256);
+    assert.deepEqual((await http("GET",`${archivePath}/retirements?q=Retired%20Site%200&kind=SITE`,undefined,200)).retirements,[site]);
+    await http("GET",`${archivePath}/retirements?kind=BOULDER&beforeRetirementId=${site.retirementId}`,undefined,400,"invalid_cursor");
+    await http("GET",`${archivePath}/retirements/${randomUUID()}`,undefined,404,"retirement_not_found");
+    await http("GET",`${archivePath}/retirements?limit=101`,undefined,400);
+    const evidence={};
+    for(const category of ["TIMELINE","MERGIN","MEDIA","TOPO","DRAWPILE","PROMOTION","DETECTOR","AUDIT","OUTBOX"]) {
+      evidence[category]=await http("GET",`${archivePath}/evidence?category=${category}&retirementId=${site.retirementId}`,undefined,200);
+      const all=await http("GET",`${archivePath}/evidence?category=${category}`,undefined,200);
+      for(const response of [evidence[category],all]) {
+        assert.doesNotMatch(JSON.stringify(response),/archive-private-evidence-must-not-leave|secret:\/\/|objectKey|object_key|claim_token|cap=|bootstrapContract/u);
+        assert.ok(response.records.every(row=>row.key===`${row.kind}:${row.id}`));
+      }
+      if(category==="DETECTOR") {
+        assert.equal(all.records.filter(row=>row.kind==="DETECTOR_REVIEW_V4").length,2);
+        assert.ok(all.records.some(row=>row.kind==="DETECTOR_RUN"&&row.id===archive.detectorRun&&row.fields.some(field=>field.label==="Model"&&field.value===null)));
+        assert.ok(all.records.some(row=>row.fields.some(field=>field.label==="Potential"&&field.value===2)));
+      }
+      if(category==="AUDIT") assert.ok(all.records.some(row=>row.fields.some(field=>field.value==="rockdev.active_clients.retired")));
+    }
+    assert.equal(evidence.TIMELINE.records.length,2); assert.equal(evidence.MERGIN.records.length,1);
+    assert.equal(evidence.MEDIA.records.length,2); assert.equal(evidence.DRAWPILE.records[0].id,archive.drawing);
+    assert.ok(evidence.AUDIT.records.length); assert.ok(evidence.OUTBOX.records.length);
+    const timeline=await http("GET",`${archivePath}/evidence?category=TIMELINE&retirementId=${site.retirementId}&limit=1`,undefined,200);
+    const continued=await http("GET",`${archivePath}/evidence?category=TIMELINE&retirementId=${site.retirementId}&limit=1&beforeKey=${timeline.nextKey}`,undefined,200);
+    assert.equal(continued.records.length,1); assert.notEqual(continued.records[0].key,timeline.records[0].key);
+    await http("GET",`${archivePath}/evidence?category=TIMELINE&retirementId=${otherSite.retirementId}&beforeKey=${timeline.nextKey}`,undefined,400,"invalid_cursor");
+    await http("GET",`${archivePath}/evidence?category=MEDIA&retirementId=${site.retirementId}&beforeKey=${timeline.nextKey}`,undefined,400,"invalid_cursor");
+    checks.push("read-only archive exposes verified retirement snapshots and bounded scoped history across nine provenance categories, preserves historical potential and rejects crossed cursors without disclosing private evidence");
+    const photoPath=(retirement,id)=>`${archivePath}/retirements/${retirement}/photos/${id}/read-authorization`;
+    const available=archive.photos[0];
+    assert.deepEqual(evidence.MEDIA.records.filter(row=>row.photoId!==null).map(row=>row.photoId),[available.id]);
+    await http("GET",photoPath(otherSite.retirementId,available.id),undefined,404,"archive_photo_unavailable");
+    for(const unavailable of archive.photos.slice(1)) await http("GET",photoPath(site.retirementId,unavailable.id),undefined,404,"archive_photo_unavailable");
+    assert.equal(photoReads.length,0);
+    const read=await http("GET",photoPath(boulder.retirementId,available.id),undefined,200);
+    assert.equal(read.sha256,available.sha256);
+    assert.deepEqual(photoReads,[{photoId:available.id,objectKey:available.objectKey,sha256:available.sha256}]);
+    const readAudit=(await owner.query("SELECT actor_user_id,detail FROM rockdev.audit_events WHERE action='rockdev.legacy_archive.photo_read_authorized' AND target_id=$1",[available.id])).rows;
+    assert.equal(readAudit.length,1);assert.equal(readAudit[0].actor_user_id,fixture.actor);
+    assert.equal(readAudit[0].detail.retirementId,boulder.retirementId);assert.doesNotMatch(JSON.stringify(readAudit),/cap=|https:|objectKey/u);
+    permissions.delete("rockdev.admin");
+    for(const path of [archivePath,`${archivePath}/retirements`,`${archivePath}/retirements/${site.retirementId}`,
+      `${archivePath}/evidence?category=MEDIA`,photoPath(site.retirementId,available.id)]) await http("GET",path,undefined,403);
+    assert.equal(photoReads.length,1);permissions.add("rockdev.admin");
+    assert.equal((await server.inject({method:"GET",url:archivePath})).statusCode,401);
+    for(const path of [archivePath,`${archivePath}/retirements/${site.retirementId}`]) assert.equal((await server.inject({method:"POST",url:path,headers:{authorization:"Bearer fixture-user"},payload:{}})).statusCode,404);
+    const archivedDecisions=decisions.filter(value=>value.path.startsWith(archivePath));
+    assert.ok(archivedDecisions.every(value=>value.permission==="rockdev.admin"&&value.method==="GET"));
+    const archiveDisabled=createServer({...serverOptions,featureFlags:{...serverOptions.featureFlags,spatialEpoch:false}});
+    archiveDisabled.log.level="silent";
+    try { await http("GET",archivePath,undefined,503,"spatial_epoch_disabled","user",archiveDisabled); }
+    finally { await archiveDisabled.close(); }
+    checks.push("every archive request reauthorizes admin access; protected photo reads bind the selected retirement and exact object digest, deny deleted/crossed objects, and audit without retaining capability URLs");
     const assignedPlaces=await seed();
     const assignmentPath="/v2/rockdev/place-field-assignments";
     const assignmentRequests=Object.values(assignedPlaces).map(placeId=>({assignmentId:randomUUID(),placeId,actorUserId:fixture.actor}));
