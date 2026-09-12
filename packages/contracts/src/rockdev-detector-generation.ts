@@ -857,8 +857,7 @@ export type RockdevLnegContextDerivationRequest = z.infer<
   typeof RockdevLnegContextDerivationRequestSchema
 >;
 
-export const RockdevCandidateGeologyContextSchema = z.object({
-  candidateId: UuidSchema,
+const geologyContextShape = {
   lithology: z.string().trim().min(1).max(240).nullable(),
   geologicalSystem: z.string().trim().min(1).max(120).nullable(),
   provenanceFeatureId: z.string().trim().min(1).max(255).nullable(),
@@ -867,15 +866,19 @@ export const RockdevCandidateGeologyContextSchema = z.object({
   contactDistanceBand: z.enum(["ON", "LT_25M", "LT_100M", "LT_500M", "GE_500M", "MISSING"]),
   faultDistanceBand: z.enum(["ON", "LT_25M", "LT_100M", "LT_500M", "GE_500M", "MISSING"]),
   contextFeatureSha256: Sha256Schema,
-}).strict().superRefine((feature, context) => {
+};
+function validateGeologyContext(feature: { missing: boolean; ambiguous: boolean; contactDistanceBand: string; lithology: string | null; geologicalSystem: string | null; provenanceFeatureId: string | null }, context: z.RefinementCtx) {
   const absent = feature.lithology === null && feature.geologicalSystem === null &&
     feature.provenanceFeatureId === null;
-  if (feature.missing !== absent) {
+  const complete = feature.lithology !== null && feature.geologicalSystem !== null && feature.provenanceFeatureId !== null;
+  if (feature.missing ? (!absent || feature.ambiguous || feature.contactDistanceBand !== "MISSING") : (!complete || feature.contactDistanceBand === "MISSING")) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["missing"], message: "missing geology context must contain no source values" });
   }
-});
+}
+export const RockdevGeologyContextSchema = z.object(geologyContextShape).strict().superRefine(validateGeologyContext);
+export const RockdevCandidateGeologyContextSchema = z.object({ candidateId: UuidSchema, ...geologyContextShape }).strict().superRefine(validateGeologyContext);
 
-const ExperimentMetricsSchema = z.object({
+export const RockdevLnegExperimentMetricsSchema = z.object({
   truePositive: z.number().int().nonnegative(),
   falsePositive: z.number().int().nonnegative(),
   trueNegative: z.number().int().nonnegative(),
@@ -905,8 +908,8 @@ export const RockdevLnegShadowExperimentSchema = z.object({
     seed: z.number().int().nonnegative().safe(),
     prohibitedInputs: z.tuple([z.literal("UNIT_NAME"), z.literal("FEATURE_ID")]),
   }).strict(),
-  baseline: ExperimentMetricsSchema,
-  experimental: ExperimentMetricsSchema,
+  baseline: RockdevLnegExperimentMetricsSchema,
+  experimental: RockdevLnegExperimentMetricsSchema,
   deltas: z.object({
     precision: z.number().min(-1).max(1),
     recall: z.number().min(-1).max(1),
@@ -998,10 +1001,10 @@ export type RockdevLnegShadowExperimentPublication = z.infer<
 export function rockdevLnegLogisticProbability(
   modelInput: RockdevLnegLogisticModel,
   baselineScore: number,
-  contextInput: z.infer<typeof RockdevCandidateGeologyContextSchema>,
+  contextInput: z.infer<typeof RockdevGeologyContextSchema>,
 ): number {
   const model = RockdevLnegLogisticModelSchema.parse(modelInput);
-  const geology = RockdevCandidateGeologyContextSchema.parse(contextInput);
+  const geology = RockdevGeologyContextSchema.parse(contextInput);
   const values = model.featureOrder.map((feature) => {
     switch (feature.kind) {
       case "LIDAR_ENSEMBLE": return baselineScore;
@@ -1018,11 +1021,11 @@ export function rockdevLnegLogisticProbability(
 }
 
 export interface RockdevLnegLogisticTrainingExample {
-  candidateId: string;
+  exampleId: string;
   truth: boolean;
   partition: "TRAIN" | "HOLDOUT";
   baselineScore: number;
-  geology: z.infer<typeof RockdevCandidateGeologyContextSchema>;
+  geology: z.infer<typeof RockdevGeologyContextSchema>;
 }
 
 function lnegSeededRandom(seed: number): () => number {
@@ -1069,14 +1072,14 @@ export function rockdevTrainLnegLogisticModel(
     throw new TypeError("LNEG training parameters are invalid");
   }
   const examples = examplesInput.map((example) => ({
-    candidateId: UuidSchema.parse(example.candidateId),
+    exampleId: UuidSchema.parse(example.exampleId),
     truth: z.boolean().parse(example.truth),
     partition: z.enum(["TRAIN", "HOLDOUT"]).parse(example.partition),
     baselineScore: z.number().min(0).max(1).parse(example.baselineScore),
-    geology: RockdevCandidateGeologyContextSchema.parse(example.geology),
-  })).sort((left, right) => left.candidateId.localeCompare(right.candidateId));
-  if (new Set(examples.map((example) => example.candidateId)).size !== examples.length) {
-    throw new TypeError("LNEG training candidate IDs must be unique");
+    geology: RockdevGeologyContextSchema.parse(example.geology),
+  })).sort((left, right) => left.exampleId.localeCompare(right.exampleId));
+  if (new Set(examples.map((example) => example.exampleId)).size !== examples.length) {
+    throw new TypeError("LNEG training example IDs must be unique");
   }
   const training = examples.filter((example) => example.partition === "TRAIN");
   if (!training.some((example) => example.truth) ||
@@ -1111,20 +1114,22 @@ export function rockdevTrainLnegLogisticModel(
     weights: [...weights],
     bias,
   });
+  // Validate once and retain fixed vectors. The optimizer used to reparse the
+  // entire model and construct both vectors for every example in every step.
+  const initial = RockdevLnegLogisticModelSchema.parse(draft());
+  const vectors = training.map(example => lnegModelVector(initial, example));
   for (let iteration = 0; iteration < 1_000; iteration += 1) {
     const gradient = weights.map(() => 0);
     let biasGradient = 0;
-    const model = draft();
-    for (const example of training) {
+    for (let row = 0; row < training.length; row += 1) {
+      const example = training[row]!;
+      const vector = vectors[row]!;
       const truth = example.truth ? 1 : 0;
       const weight = truth === 1 ? positiveWeight : negativeWeight;
-      const probability = rockdevLnegLogisticProbability(
-        model,
-        example.baselineScore,
-        example.geology,
-      );
+      const logit = vector.reduce((sum, value, index) => sum + value * weights[index]!, bias);
+      const probability = 1 / (1 + Math.exp(-Math.max(-40, Math.min(40, logit))));
       const error = weight * (probability - truth) / training.length;
-      lnegModelVector(model, example).forEach((value, index) => {
+      vector.forEach((value, index) => {
         gradient[index] = gradient[index]! + error * value;
       });
       biasGradient += error;
@@ -1135,6 +1140,11 @@ export function rockdevTrainLnegLogisticModel(
     bias -= 0.05 * biasGradient;
   }
   return RockdevLnegLogisticModelSchema.parse(draft());
+}
+
+export function rockdevLnegLogisticImplementationSource(): Record<string,string> {
+  return { train: rockdevTrainLnegLogisticModel.toString(), probability: rockdevLnegLogisticProbability.toString(),
+    vector: lnegModelVector.toString(), random: lnegSeededRandom.toString() };
 }
 
 export const RockdevLnegExperimentExposureSchema = z.object({

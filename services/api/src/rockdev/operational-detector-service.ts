@@ -1045,11 +1045,10 @@ export class RockdevOperationalDetectorService {
     }
     const experiment = await client.query<{ experiment_id: string }>(
       `SELECT score.experiment_id
-       FROM rockdev.lneg_experimental_candidate_scores AS score
-       JOIN rockdev.lneg_shadow_experiments AS experiment ON experiment.id = score.experiment_id
+       FROM rockdev.current_lneg_candidate_scores AS score
        WHERE score.candidate_id = $1
          AND ($2::uuid IS NULL OR score.experiment_id = $2)
-       ORDER BY experiment.published_at DESC, experiment.id DESC LIMIT 1`,
+       ORDER BY score.published_at DESC, score.experiment_id DESC LIMIT 1`,
       [candidateId, visibleExperimentId ?? null],
     );
     if (!visibleExperimentId) {
@@ -1072,7 +1071,7 @@ export class RockdevOperationalDetectorService {
       "lneg-experiment-exposure",
     );
     const inserted = await client.query<{ exposed_at: Date }>(
-      `INSERT INTO rockdev.lneg_experiment_exposure_audit (
+      `INSERT INTO rockdev.lneg_exposure_audit_v2 (
          id, experiment_id, candidate_id, reviewer_user_id, review_id
        ) VALUES ($1,$2,$3,$4,$5)
        ON CONFLICT (id) DO NOTHING RETURNING exposed_at`,
@@ -1088,7 +1087,7 @@ export class RockdevOperationalDetectorService {
       exposedAt: inserted.rows[0].exposed_at.toISOString(),
     };
     await client.query(
-      `INSERT INTO rockdev.lneg_experiment_outbox (
+      `INSERT INTO rockdev.lneg_experiment_outbox_v2 (
          event_id, experiment_id, event_kind, payload, payload_sha256
        ) VALUES ($1,$2,'lneg.experiment.exposed',$3::jsonb,$4)`,
       [deterministicUuid(exposureId, "lneg-exposure-outbox"), experiment.rows[0].experiment_id,
@@ -1112,7 +1111,7 @@ export class RockdevOperationalDetectorService {
     }
     const retained = await client.query<{ experiment_id: string }>(
       `SELECT experiment_id
-       FROM rockdev.lneg_experiment_exposure_audit
+       FROM rockdev.lneg_exposure_audit_v2
        WHERE review_id = $1`,
       [reviewId],
     );
@@ -1508,19 +1507,15 @@ export class RockdevOperationalDetectorService {
          NULL::text AS reviewer_label`;
     const experimentalCandidateJoin = this.lnegExperimentEnabled
       ? `LEFT JOIN LATERAL (
-           SELECT score.experiment_id, score.baseline_score,
-                  score.experimental_geology_score, context.lithology,
-                  context.geological_system, context.contact_distance_band,
-                  context.fault_distance_band, context.ambiguous, context.missing,
-                  shadow.reviewer_label
-           FROM rockdev.lneg_experimental_candidate_scores AS score
-           JOIN rockdev.lneg_shadow_experiments AS shadow ON shadow.id = score.experiment_id
-           JOIN rockdev.lneg_candidate_context AS context
-             ON context.candidate_id = score.candidate_id
-            AND context.context_source_id = shadow.context_source_id
-            AND context.feature_batch_id = shadow.context_feature_batch_id
+           SELECT score.experiment_id, score.baseline_score, score.experimental_geology_score,
+                  score.geology->>'lithology' AS lithology, score.geology->>'geologicalSystem' AS geological_system,
+                  score.geology->>'contactDistanceBand' AS contact_distance_band,
+                  score.geology->>'faultDistanceBand' AS fault_distance_band,
+                  (score.geology->>'ambiguous')::boolean AS ambiguous, (score.geology->>'missing')::boolean AS missing,
+                  score.reviewer_label
+           FROM rockdev.current_lneg_candidate_scores AS score
            WHERE score.candidate_id = candidate.id
-           ORDER BY shadow.published_at DESC, shadow.id DESC
+           ORDER BY score.published_at DESC, score.experiment_id DESC
            LIMIT 1
          ) AS experiment ON true`
       : "";

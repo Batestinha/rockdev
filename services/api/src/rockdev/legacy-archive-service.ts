@@ -164,6 +164,31 @@ const evidenceQueries: Record<RockdevLegacyArchiveEvidenceQuery["category"], str
       FROM rockdev.catalog_submissions submission JOIN promotions ON promotions.id=submission.snapshot_id`,
   ].join(" UNION ALL "),
   DETECTOR: [
+    `${record("LNEG_EXPERIMENT", "experiment.id", "experiment.published_at", "NULL::uuid", fields(
+      field("Snapshot", "experiment.training_snapshot_id"), field("Generation profile", "experiment.generation_profile_id"),
+      field("Context source", "experiment.context_source_id"), field("Feature batch", "experiment.context_feature_batch_id"),
+      field("Model digest", "experiment.model_sha256"), field("Publication digest", "experiment.publication_sha256"),
+      field("Implementation digest", "experiment.implementation_digest"), field("Regularization", "experiment.regularization"),
+      field("Baseline average precision", "experiment.baseline_metrics->>'averagePrecision'"),
+      field("Experimental average precision", "experiment.experimental_metrics->>'averagePrecision'"),
+      field("Reviewer label", "experiment.reviewer_label")))}
+      FROM rockdev.lneg_shadow_experiments experiment WHERE $1::uuid IS NULL`,
+    `${record("LNEG_SCORE", "concat(score.experiment_id,'-',score.candidate_id)", "experiment.published_at", "NULL::uuid", fields(
+      field("Experiment", "score.experiment_id"), field("Candidate", "score.candidate_id"), field("Baseline score", "score.baseline_score"),
+      field("Geology score", "score.experimental_geology_score"), field("Features digest", "score.score_features_sha256")))}
+      FROM rockdev.lneg_experimental_candidate_scores score JOIN rockdev.lneg_shadow_experiments experiment ON experiment.id=score.experiment_id
+      WHERE $1::uuid IS NULL`,
+    `${record("LNEG_CONTEXT", "context.id", "context.derived_at", "NULL::uuid", fields(
+      field("Candidate", "context.candidate_id"), field("Context source", "context.context_source_id"), field("Feature batch", "context.feature_batch_id"),
+      field("Lithology", "context.lithology"), field("System", "context.geological_system"), field("Ambiguous", "context.ambiguous"),
+      field("Missing", "context.missing"), field("Context digest", "context.context_feature_sha256")))}
+      FROM rockdev.lneg_candidate_context context WHERE $1::uuid IS NULL`,
+    `${record("LNEG_EXPOSURE", "exposure.id", "exposure.exposed_at", "exposure.reviewer_user_id", fields(
+      field("Experiment", "exposure.experiment_id"), field("Candidate", "exposure.candidate_id"), field("Review", "exposure.review_id")))}
+      FROM rockdev.lneg_experiment_exposure_audit exposure WHERE $1::uuid IS NULL`,
+    `${record("LNEG_EVENT", "event.id", "event.created_at", "NULL::uuid", fields(
+      field("Experiment", "event.experiment_id"), field("Event", "event.event_id"), field("Kind", "event.event_kind"), field("Payload digest", "event.payload_sha256")))}
+      FROM rockdev.lneg_experiment_outbox event WHERE $1::uuid IS NULL`,
     `${record("DETECTOR_RUN", "run.id", "run.generated_at", "NULL::uuid", fields(
       field("Mode", "run.mode"), field("Region", "run.region_id"), field("Source release", "run.source_release_id"),
       field("Model", "run.model_version"), field("Model digest", "model.model_sha256"), field("Label set digest", "model.label_set_sha256"),

@@ -63,10 +63,11 @@ import {
   RockdevDetectorSourceV2RegistrationRequestSchema,
   RockdevDetectorTrainingSnapshotV2CreateRequestSchema,
   RockdevManualBoulderFeatureEvidenceSchema,
-  RockdevLnegContextDerivationRequestSchema,
+  RockdevLnegPrepareRequestSchema,
+  RockdevLnegHistoryQuerySchema,
   RockdevLnegContextFeatureBatchImportSchema,
   RockdevLnegContextSourceRegistrationRequestSchema,
-  RockdevLnegShadowExperimentPublicationSchema,
+  RockdevLnegCurrentPublicationSchema,
   RockdevPhotoDeleteRequestSchema,
   RockdevPhotoUploadCompletionRequestSchema,
   RockdevPhotoUploadIntentRequestSchema,
@@ -1119,39 +1120,73 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v3/rockdev/detector/lneg-candidate-context-derivations", async (request, reply) =>
+  server.get("/v3/rockdev/detector/lneg-status", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async () => ({ enabled: input.featureFlags?.lnegExperiment ?? false })));
+
+  server.get("/v3/rockdev/detector/lneg-training-inputs", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async () => {
+      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
+      try { return await lnegShadow.listInputs(RockdevLnegHistoryQuerySchema.parse(request.query)); }
+      catch (error) { return domainError(error, reply); }
+    }));
+  server.get("/v3/rockdev/detector/lneg-context-feature-batches", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async () => {
+      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
+      try { return await lnegShadow.listContexts(RockdevLnegHistoryQuerySchema.parse(request.query)); }
+      catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v3/rockdev/detector/lneg-training-inputs", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {
-      if (!input.featureFlags?.lnegExperiment) {
-        return reply.code(503).send({ error: "lneg_experiment_disabled" });
-      }
+      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
       try {
-        const result = await lnegShadow.deriveCandidateContext(
-          actor.topomareUserId,
-          RockdevLnegContextDerivationRequestSchema.parse(request.body),
-        );
+        const result = await lnegShadow.prepareExperiment(actor.topomareUserId,RockdevLnegPrepareRequestSchema.parse(request.body));
         return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v3/rockdev/detector/lneg-shadow-experiments", {
-    bodyLimit: 64 * 1_048_576,
-  }, async (request, reply) =>
+  server.get("/v3/rockdev/detector/lneg-training-inputs/:experimentId", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async () => {
-      if (!input.featureFlags?.lnegExperiment) {
-        return reply.code(503).send({ error: "lneg_experiment_disabled" });
-      }
+      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
       try {
-        const result = await lnegShadow.publishExperiment(
-          RockdevLnegShadowExperimentPublicationSchema.parse(request.body),
-        );
+        const { experimentId } = z.object({ experimentId: UuidSchema }).strict().parse(request.params);
+        return await lnegShadow.preparedInput(experimentId);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v3/rockdev/detector/lneg-training-inputs/:experimentId/run", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
+      try {
+        const { experimentId } = z.object({ experimentId: UuidSchema }).strict().parse(request.params);
+        z.object({}).strict().parse(request.body);
+        const result = await lnegShadow.runExperiment(actor.topomareUserId,experimentId);
         return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v3/rockdev/detector/lneg-shadow-experiments", { bodyLimit: 64 * 1_048_576 }, async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor) => {
+      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
+      try {
+        const result = await lnegShadow.publishExperiment(actor.topomareUserId,RockdevLnegCurrentPublicationSchema.parse(request.body));
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v3/rockdev/detector/lneg-shadow-experiments/:experimentId", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async () => {
+      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
+      try {
+        const { experimentId } = z.object({ experimentId: UuidSchema }).strict().parse(request.params);
+        return await lnegShadow.publication(experimentId);
       } catch (error) { return domainError(error, reply); }
     }));
 
   server.get("/v3/rockdev/detector/lneg-shadow-experiments", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async () => {
-      if (!input.featureFlags?.lnegExperiment) return { experiments: [] };
-      try { return await lnegShadow.listExperiments(); }
+    authorized(request, reply, "rockdev.admin", async () => {
+      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
+      try { return await lnegShadow.listExperiments(RockdevLnegHistoryQuerySchema.parse(request.query)); }
       catch (error) { return domainError(error, reply); }
     }));
 

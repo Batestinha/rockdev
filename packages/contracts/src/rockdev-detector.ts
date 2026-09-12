@@ -683,7 +683,7 @@ export const RockdevDetectorCandidateMapItemSchema = z.object({
     faultDistanceBand: z.enum(["ON", "LT_25M", "LT_100M", "LT_500M", "GE_500M", "MISSING"]),
     ambiguous: z.boolean(),
     missing: z.boolean(),
-    label: z.literal("Experimental · 1:1,000,000 · not used for site creation."),
+    label: z.literal("Experimental · 1:1,000,000 · not used for place creation."),
   }).strict().optional(),
 }).strict();
 export type RockdevDetectorCandidateMapItem = z.infer<

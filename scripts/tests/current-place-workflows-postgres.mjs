@@ -80,7 +80,7 @@ const migrations=await Promise.all((await readdir(path.join(root,"db/migrations"
   const text=(await readFile(path.join(root,"db/migrations",name),"utf8")).replace(/\r\n/gu,"\n");
   return {name,text,sha256:createHash("sha256").update(text).digest("hex")};
 }));
-assert.equal(migrations.at(-1).name,"055_current_detector_models.sql");
+assert.equal(migrations.at(-1).name,"056_current_lneg_training.sql");
 const bundle=await build({entryPoints:[path.join(root,"scripts/tests/current-place-workflows-database.mjs")],
   bundle:true,format:"esm",platform:"node",target:"node22",write:false,
   // Resolve CJS and native image dependencies from the pinned Linux image.

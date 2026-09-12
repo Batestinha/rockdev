@@ -23,6 +23,7 @@ import {
   loadGenerationProfile,
   runGenerationShadow,
 } from "./detector-generation-api.js";
+import { LnegExperimentsPanel } from "./LnegExperimentsPanel.js";
 import { DetectorAdministrationPanel, type DetectorAreaSelection } from "./DetectorAdministrationPanel.js";
 import { DetectorTuningPanel } from "./DetectorTuningPanel.js";
 
@@ -335,5 +336,5 @@ export function DetectorGenerationPanel() {
         {error ? <Alert type="error" showIcon message={error} /> : null}
       </Space>
     </Modal>
-  </Card></Space>;
+  </Card><LnegExperimentsPanel areaId={area?.placeId} profiles={profiles}/></Space>;
 }
