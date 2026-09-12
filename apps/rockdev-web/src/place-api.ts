@@ -23,7 +23,6 @@ import {
   RockdevPointPlaceProposalRequestSchema,
   RockdevPlaceRenameRequestSchema,
   RockdevPlaceTransitionV2RequestSchema,
-  RockdevPlaceTreeQuerySchema,
   RockdevPlaceViewportQuerySchema,
   RockdevRegionCreateV2RequestSchema,
 } from "@topomare/rockdev-contracts";
@@ -75,18 +74,6 @@ export async function loadPlaceViewport(
   const response = await request(`/v2/rockdev/places/viewport?${new URLSearchParams(
     Object.fromEntries(Object.entries(query).map(([key, value]) => [key, String(value)])),
   )}`, signal ? { signal } : {});
-  return RockdevPlaceFeedResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
-}
-
-export async function loadPlaceTree(
-  input: z.input<typeof RockdevPlaceTreeQuerySchema>, signal?: AbortSignal,
-) {
-  const query = RockdevPlaceTreeQuerySchema.parse(input);
-  const parameters = new URLSearchParams();
-  for (const [key, value] of Object.entries(query)) {
-    if (value !== undefined) parameters.set(key, String(value));
-  }
-  const response = await request(`/v2/rockdev/places?${parameters}`, signal ? { signal } : {});
   return RockdevPlaceFeedResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 

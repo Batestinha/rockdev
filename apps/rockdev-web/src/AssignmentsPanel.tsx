@@ -5,9 +5,10 @@ import {
 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Card, Collapse, Descriptions, Input, List, Select, Space, Tag, Typography } from "antd";
 import { RefreshCw, UserPlus, UserMinus } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AssignmentApiError, createPlaceAssignment, listPlaceAssignments, revokePlaceAssignment } from "./assignment-api.js";
-import { loadPlaceDetail, loadPlaceTree } from "./place-api.js";
+import { loadPlaceDetail } from "./place-api.js";
+import { PlaceSearchResults } from "./PlaceSearchResults.js";
 
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : "Assignments are unavailable";
 const date = (value: string) => new Date(value).toLocaleString();
@@ -23,10 +24,12 @@ export function AssignmentsPanel() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [places, setPlaces] = useState<RockdevPlaceV2[]>([]);
-  const [truncated, setTruncated] = useState(false);
+  const [place, setPlace] = useState<RockdevPlaceV2>();
+  const [placeQuery, setPlaceQuery] = useState("");
+  const [placeLoading, setPlaceLoading] = useState(false);
+  const placeRequest = useRef<AbortController|undefined>(undefined);
   const [placeError, setPlaceError] = useState<string>();
-  const [placeId, setPlaceId] = useState<string>();
+  const placeId=place?.placeId;
   const [lookup, setLookup] = useState("");
   const [assignee, setAssignee] = useState("");
   const [expires, setExpires] = useState("");
@@ -49,23 +52,18 @@ export function AssignmentsPanel() {
     return () => controller.abort();
   }, [status, filter, cursor, revision]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void loadPlaceTree({ maximumDepth: 32, limit: 1_000, includeArchived: false }, controller.signal)
-      .then(result => { if (!controller.signal.aborted) { setPlaces(result.places); setTruncated(result.truncated); setPlaceError(undefined); } })
-      .catch(caught => { if (!controller.signal.aborted) setPlaceError(errorMessage(caught)); });
-    return () => controller.abort();
-  }, [revision]);
+  useEffect(() => () => placeRequest.current?.abort(), []);
 
-  const findPlace = async () => {
-    setActionError(undefined);
+  const findPlace = async (value=lookup) => {
+    if(pending)return;
+    placeRequest.current?.abort();const controller=new AbortController();placeRequest.current=controller;
+    setPlaceLoading(true);setPlaceError(undefined);
     try {
-      UuidSchema.parse(lookup.trim());
-      const result = await loadPlaceDetail(lookup.trim());
-      if (result.place.placeId !== lookup.trim()) throw new Error("Place lookup returned another place");
-      setPlaces(values => [...values.filter(value => value.placeId !== result.place.placeId), result.place]);
-      setPlaceId(result.place.placeId);
-    } catch (caught) { setActionError(errorMessage(caught)); }
+      const id=UuidSchema.parse(value.trim()).toLowerCase();
+      const result = await loadPlaceDetail(id,controller.signal);
+      if(!controller.signal.aborted)setPlace(result.place);
+    } catch (caught) { if(!controller.signal.aborted)setPlaceError(errorMessage(caught)); }
+    finally { if(!controller.signal.aborted)setPlaceLoading(false); }
   };
   const review = () => {
     try {
@@ -143,22 +141,26 @@ export function AssignmentsPanel() {
       {actionError ? <Alert type="error" message={actionError} /> : null}
       <Collapse items={[{ key: "new", label: "Create assignment", children: <Space direction="vertical" style={{ width: "100%" }}>
         {placeError ? <Alert type="error" message={placeError} /> : null}
-        {truncated ? <Alert type="warning" message="Showing the first 1,000 places. Use an exact place ID below to find another place." /> : null}
-        <Select showSearch optionFilterProp="label" aria-label="Place to assign" placeholder="Select a place" value={placeId} disabled={Boolean(pending)}
-          style={{ width: "100%" }} onChange={setPlaceId} options={places.map(place => ({ value: place.placeId, label: `${place.name} · ${place.kind}` }))} />
-        <Input.Search aria-label="Find assignment place by UUID" placeholder="Or find an exact place UUID" value={lookup} disabled={Boolean(pending)}
-          onChange={event => setLookup(event.target.value)} onSearch={() => void findPlace()} enterButton="Find place" />
+        {place?<Typography.Text strong>Selected place: {place.name} · {place.kind}</Typography.Text>:null}
+        {!pending?<>
+          <Input allowClear aria-label="Search places to assign" placeholder="Search places by name" maxLength={240} value={placeQuery} onChange={event=>setPlaceQuery(event.target.value)}/>
+          <div style={{maxHeight:320,overflowY:"auto",width:"100%"}}><PlaceSearchResults q={placeQuery} kind={undefined} lifecycle={undefined}
+            includeArchived={false} online offlinePlaces={undefined} refreshVersion={revision} limit={25}
+            description="Search current places and select the place for this assignment." onSelectPlace={id=>void findPlace(id)}/></div>
+          <Input.Search aria-label="Find assignment place by UUID" placeholder="Or find an exact place UUID" value={lookup} loading={placeLoading}
+            onChange={event => setLookup(event.target.value)} onSearch={() => void findPlace()} enterButton="Find place" />
+        </>:null}
         <Input aria-label="Assignee Platform user UUID" placeholder="Assignee Platform user UUID" value={assignee} disabled={Boolean(pending)} onChange={event => setAssignee(event.target.value)} />
         <label>Optional expiry (local time)<Input type="datetime-local" aria-label="Assignment expiry" value={expires} disabled={Boolean(pending)} onChange={event => setExpires(event.target.value)} /></label>
         {pending ? <>
           <Descriptions size="small" column={1} items={[
-            { key: "place", label: "Place", children: places.find(place => place.placeId === pending.placeId)?.name ?? pending.placeId },
+            { key: "place", label: "Place", children: place?.placeId===pending.placeId?place.name:pending.placeId },
             { key: "actor", label: "Assignee", children: pending.actorUserId },
             { key: "expires", label: "Expiry", children: pending.expiresAt ? date(pending.expiresAt) : "No expiry" },
           ]} />
           <Button type="primary" icon={<UserPlus size={16} />} loading={busy} onClick={() => void assign()}>Submit reviewed assignment</Button>
           {!attempted ? <Button onClick={() => setPending(undefined)}>Edit request</Button> : null}
-        </> : <Button icon={<UserPlus size={16} />} disabled={busy} onClick={review}>Review assignment</Button>}
+        </> : <Button icon={<UserPlus size={16} />} disabled={busy||placeLoading||!placeId} onClick={review}>Review assignment</Button>}
       </Space> }]} />
     </Space>
   </Card>;
