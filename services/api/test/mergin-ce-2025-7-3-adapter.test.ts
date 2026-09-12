@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { MerginPublicationMarkerSchema } from "../src/rockdev/mergin-ce-2025-7-3-adapter.js";
 import {
   MERGIN_CE_IMAGE_TARGET_TAG,
@@ -14,13 +14,13 @@ const project: RegisteredMerginProject = {
   providerNamespace: "topomare-ce",
   upstreamProjectId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
   projectPath: "field/rockdev",
-  fieldSchemaVersion: "rockdev-qgis-v1",
+  fieldSchemaVersion: "rockdev-field-v2",
   nextVersion: 4,
 };
 
 const change = {
   operation: "UPSERT" as const,
-  entityKind: "SITE" as const,
+  entityKind: "DEVELOPMENT_PLACE" as const,
   featureId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d",
   payload: { untrusted: "the reconciler validates the extracted feature" },
 };
@@ -76,6 +76,16 @@ function transport(input?: {
 }
 
 describe("Mergin CE 2025.7.3 adapter", () => {
+  it("rejects retired registrations before calling the network transport",async()=>{
+    const network={readCompatibilityDocument:vi.fn(),readFinalProjectVersion:vi.fn()};
+    for(const fieldSchemaVersion of ["rockdev-field-v1","rockdev-qgis-v1"]) {
+      await expect(new MerginCe2025_7_3Adapter(network).readFinalVersion({...project,fieldSchemaVersion}))
+        .rejects.toMatchObject({code:"unsupported_field_schema"});
+    }
+    expect(network.readCompatibilityDocument).not.toHaveBeenCalled();
+    expect(network.readFinalProjectVersion).not.toHaveBeenCalled();
+  });
+
   it("preserves historical intake hashes and only adds command marker evidence for the new field-v2 workflow",async()=>{
     const legacy={kind:"OFFLINE_BATCH",ledgerId:project.upstreamProjectId,path:`offline-batches/${project.upstreamProjectId}.json`,size:128,sha1:"a".repeat(40)};
     const before=await new MerginCe2025_7_3Adapter(transport()).readFinalVersion(project);
@@ -88,7 +98,7 @@ describe("Mergin CE 2025.7.3 adapter", () => {
     const command=await reader(marker.sha256);
     expect(JSON.parse(command!.canonicalPayload).publicationMarkers).toEqual([marker]);
     expect((await reader("c".repeat(64)))?.changesetSha256).not.toBe(command?.changesetSha256);
-    await expect(new MerginCe2025_7_3Adapter(transport({version:{...finalVersion,publicationMarkers:[marker]}})).readFinalVersion(project))
+    await expect(new MerginCe2025_7_3Adapter(transport({version:{...finalVersion,fieldSchemaVersion:"rockdev-field-v1",publicationMarkers:[marker]}})).readFinalVersion(project))
       .rejects.toMatchObject({code:"field_schema_version_mismatch"});
     expect(MerginPublicationMarkerSchema.safeParse({...marker,sha256:undefined}).success).toBe(false);
     expect(MerginPublicationMarkerSchema.safeParse({...legacy,sha256:marker.sha256}).success).toBe(false);

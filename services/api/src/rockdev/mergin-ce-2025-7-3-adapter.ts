@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   canonicalJson,
-  MerginEntityKindSchema,
+  MerginEvidenceEntityKindSchema,
   NonEmptyIdentifierSchema,
   Sha256Schema,
   UuidSchema,
@@ -83,7 +83,7 @@ const CompatibilityDocumentSchema = z
 export const AddressableMerginChangeSchema = z
   .object({
     operation: z.enum(["UPSERT", "DELETE"]),
-    entityKind: MerginEntityKindSchema,
+    entityKind: MerginEvidenceEntityKindSchema,
     featureId: UuidSchema,
   })
   .passthrough();
@@ -232,6 +232,9 @@ export class MerginCe2025_7_3Adapter {
   constructor(private readonly transport: MerginCeNetworkTransport) {}
 
   async readFinalVersion(project: RegisteredMerginProject): Promise<MerginCeFinalVersion | null> {
+    if (project.fieldSchemaVersion !== "rockdev-field-v2") {
+      throw new MerginCeAdapterError("unsupported_field_schema", "Native intake requires rockdev-field-v2");
+    }
     try {
       CompatibilityDocumentSchema.parse(await this.transport.readCompatibilityDocument());
     } catch (error) {

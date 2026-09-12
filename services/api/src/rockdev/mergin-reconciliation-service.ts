@@ -8,6 +8,7 @@ import {
   RockdevOfflineSyncBatchV3Schema,
   type MerginDevelopmentPlaceUpsert,
   type MerginPhotoUpsert,
+  type MerginUpsertChange,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
@@ -72,10 +73,8 @@ interface QuarantineCandidate {
   sourceChangeCount: number;
 }
 
-type CurrentMerginUpsertChange = MerginDevelopmentPlaceUpsert | MerginPhotoUpsert;
-
 interface ClassifiedChanges {
-  applicable: CurrentMerginUpsertChange[];
+  applicable: MerginUpsertChange[];
   quarantine: QuarantineCandidate[];
 }
 
@@ -805,7 +804,7 @@ export class MerginReconciliationService {
       byIdentity.set(key, changes);
     }
 
-    const applicable: CurrentMerginUpsertChange[] = [];
+    const applicable: MerginUpsertChange[] = [];
     const quarantine: QuarantineCandidate[] = [];
     for (const changes of byIdentity.values()) {
       const first = changes[0];
@@ -870,7 +869,7 @@ export class MerginReconciliationService {
   private validateAcceptedContractSubset(
     projectId: string,
     finalVersion: MerginCeFinalVersion,
-    changes: CurrentMerginUpsertChange[],
+    changes: MerginUpsertChange[],
   ): void {
     MerginChangesetEnvelopeV1Schema.parse({
       schemaVersion: 1,
@@ -1178,7 +1177,7 @@ export class MerginReconciliationService {
     finalVersion: MerginCeFinalVersion,
     actorUserId: string,
     permissions: EffectiveMutationPermissions,
-    change: CurrentMerginUpsertChange,
+    change: MerginUpsertChange,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
   ): Promise<boolean> {
     await client.query("SAVEPOINT rockdev_mergin_change");
@@ -1226,7 +1225,7 @@ export class MerginReconciliationService {
     finalVersion: MerginCeFinalVersion,
     actorUserId: string,
     permissions: EffectiveMutationPermissions,
-    change: CurrentMerginUpsertChange,
+    change: MerginUpsertChange,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
   ): Promise<void> {
     switch (change.entityKind) {
@@ -1978,7 +1977,7 @@ export class MerginReconciliationService {
     projectId: string,
     finalVersion: MerginCeFinalVersion,
     actorUserId: string,
-    change: CurrentMerginUpsertChange,
+    change: MerginUpsertChange,
     entityType: string,
     entityId: string,
     occurredAt: string,

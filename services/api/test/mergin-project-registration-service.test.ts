@@ -11,7 +11,7 @@ const request: MerginProjectRegistrationRequest = {
   providerNamespace: "topomare-ce",
   upstreamProjectId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
   projectPath: "field/rockdev",
-  fieldSchemaVersion: "rockdev-qgis-v1",
+  fieldSchemaVersion: "rockdev-field-v2",
   registrarUserId: "91000000-0000-4000-8000-000000000001",
   provisioningOperationId: 41,
   enabled: false,
@@ -56,12 +56,15 @@ describe("MerginProjectRegistrationService", () => {
     ]);
   });
 
-  it("rejects unknown request fields before reaching the database", async () => {
+  it("rejects unknown request fields and retired schemas before reaching the database", async () => {
     const { service, query } = serviceWithRows([{ project_id: request.projectId }]);
 
     await expect(
       service.register({ ...request, legacyProjectPath: request.projectPath }),
     ).rejects.toBeInstanceOf(ZodError);
+    for(const fieldSchemaVersion of ["rockdev-field-v1","rockdev-qgis-v1"]) {
+      await expect(service.register({...request,fieldSchemaVersion})).rejects.toBeInstanceOf(ZodError);
+    }
     expect(query).not.toHaveBeenCalled();
   });
 

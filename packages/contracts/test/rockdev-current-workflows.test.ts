@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  MerginChangesetEnvelopeV1Schema,
+  MerginFeatureChangeSchema,
   RockdevActorSchema,
   RockdevDetectorCandidateReviewV2RequestSchema,
   RockdevDetectorCandidateReviewV3RequestSchema,
@@ -60,6 +62,27 @@ describe("current actor and review policy boundaries", () => {
 });
 
 describe("Mergin command and action evidence boundaries", () => {
+  it("admits only current field changes and rejects the retired semantic payloads", () => {
+    const place={operation:"UPSERT",entityKind:"DEVELOPMENT_PLACE",featureId:id,
+      payload:{kind:"BOULDER",parentFeatureId:secondId,name:"Current Boulder",lifecycle:"POTENTIAL_UNVISITED",
+        aggregateRevision:1,geometryRevision:1,location:point,observedAt:instant}};
+    const photo={operation:"UPSERT",entityKind:"PHOTO_SUBMISSION",featureId:secondId,
+      payload:{boulderFeatureId:id,relativePath:"photos/current.png",capturedAt:instant}};
+    const envelope={schemaVersion:1,projectId:"rockdev-field-v2",projectVersion:4,fieldSchemaVersion:"rockdev-field-v2",
+      changesetSha256:"a".repeat(64),merginAuthor:"fixture-author",changes:[place,photo]};
+    expect(MerginChangesetEnvelopeV1Schema.parse(envelope)).toEqual(envelope);
+    for(const fieldSchemaVersion of ["rockdev-field-v1","rockdev-qgis-v1"])
+      expect(MerginChangesetEnvelopeV1Schema.safeParse({...envelope,fieldSchemaVersion}).success).toBe(false);
+    for(const [entityKind,payload] of [
+      ["AREA",{name:"Old area",observedAt:instant}],
+      ["SITE",{name:"Old site",location:point,state:"SCOUTED",potential:2,observedAt:instant}],
+      ["BOULDER",{name:"Old boulder",siteFeatureId:secondId,observedAt:instant}],
+    ]) {
+      expect(MerginFeatureChangeSchema.safeParse({operation:"UPSERT",entityKind,featureId:id,payload}).success).toBe(false);
+      expect(MerginFeatureChangeSchema.safeParse({operation:"DELETE",entityKind,featureId:id}).success).toBe(false);
+    }
+  });
+
   it("retains bounded GPS evidence and forbids non-finite or informal observation timestamps", () => {
     const { name: _name, ...base } = request;
     const position = { ...base, operation:"BOULDER_POSITION",location:point,positionSource:"GPS",accuracyMetres:4.25,observedAt:instant };

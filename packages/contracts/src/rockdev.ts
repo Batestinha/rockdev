@@ -30,52 +30,16 @@ export type RockdevProtectedPhotoMimeType = z.infer<
   typeof RockdevProtectedPhotoMimeTypeSchema
 >;
 
-export const MerginEntityKindSchema = z.enum([
+// Raw source evidence retains retired kinds for quarantine; active changes use the current enum below.
+export const MerginEvidenceEntityKindSchema = z.enum([
   "AREA",
   "SITE",
   "DEVELOPMENT_PLACE",
   "BOULDER",
   "PHOTO_SUBMISSION",
 ]);
+export const MerginEntityKindSchema = z.enum(["DEVELOPMENT_PLACE", "PHOTO_SUBMISSION"]);
 export type MerginEntityKind = z.infer<typeof MerginEntityKindSchema>;
-
-export const MerginAreaPayloadSchema = z
-  .object({
-    parentAreaFeatureId: UuidSchema.optional(),
-    name: z.string().trim().min(1).max(240),
-    observedAt: IsoDateTimeSchema,
-  })
-  .strict();
-export type MerginAreaPayload = z.infer<typeof MerginAreaPayloadSchema>;
-
-export const MerginSitePayloadSchema = z
-  .object({
-    areaFeatureId: UuidSchema.optional(),
-    name: z.string().trim().min(1).max(240),
-    location: GeoJsonPointSchema,
-    state: RockdevSiteStateSchema,
-    potential: z.number().int().min(1).max(3).optional(),
-    transitionReason: z.string().trim().min(1).max(2_000).optional(),
-    observedAt: IsoDateTimeSchema,
-  })
-  .strict()
-  .superRefine((site, context) => {
-    if (site.state === "SCOUTED" && site.potential === undefined) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["potential"],
-        message: "scouted sites require potential from 1 to 3",
-      });
-    }
-    if (site.state !== "SCOUTED" && site.potential !== undefined) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["potential"],
-        message: "potential is recorded on scouting observations only",
-      });
-    }
-  });
-export type MerginSitePayload = z.infer<typeof MerginSitePayloadSchema>;
 
 export const MerginDevelopmentPlacePayloadSchema = z.object({
   kind: z.enum(["REGION", "AREA", "SECTOR", "BOULDER"]),
@@ -122,16 +86,6 @@ export type MerginDevelopmentPlacePayload = z.infer<
   typeof MerginDevelopmentPlacePayloadSchema
 >;
 
-export const MerginBoulderPayloadSchema = z
-  .object({
-    siteFeatureId: UuidSchema,
-    name: z.string().trim().min(1).max(240),
-    notes: z.string().trim().max(10_000).optional(),
-    observedAt: IsoDateTimeSchema,
-  })
-  .strict();
-export type MerginBoulderPayload = z.infer<typeof MerginBoulderPayloadSchema>;
-
 const PROJECT_RELATIVE_ATTACHMENT_PATH_MESSAGE =
   "expected a normalized project-relative attachment path";
 
@@ -173,24 +127,6 @@ export const MerginPhotoPayloadSchema = z
   .strict();
 export type MerginPhotoPayload = z.infer<typeof MerginPhotoPayloadSchema>;
 
-export const MerginAreaUpsertSchema = z
-  .object({
-    operation: z.literal("UPSERT"),
-    entityKind: z.literal("AREA"),
-    featureId: UuidSchema,
-    payload: MerginAreaPayloadSchema,
-  })
-  .strict();
-export type MerginAreaUpsert = z.infer<typeof MerginAreaUpsertSchema>;
-export const MerginSiteUpsertSchema = z
-  .object({
-    operation: z.literal("UPSERT"),
-    entityKind: z.literal("SITE"),
-    featureId: UuidSchema,
-    payload: MerginSitePayloadSchema,
-  })
-  .strict();
-export type MerginSiteUpsert = z.infer<typeof MerginSiteUpsertSchema>;
 export const MerginDevelopmentPlaceUpsertSchema = z.object({
   operation: z.literal("UPSERT"),
   entityKind: z.literal("DEVELOPMENT_PLACE"),
@@ -200,15 +136,6 @@ export const MerginDevelopmentPlaceUpsertSchema = z.object({
 export type MerginDevelopmentPlaceUpsert = z.infer<
   typeof MerginDevelopmentPlaceUpsertSchema
 >;
-export const MerginBoulderUpsertSchema = z
-  .object({
-    operation: z.literal("UPSERT"),
-    entityKind: z.literal("BOULDER"),
-    featureId: UuidSchema,
-    payload: MerginBoulderPayloadSchema,
-  })
-  .strict();
-export type MerginBoulderUpsert = z.infer<typeof MerginBoulderUpsertSchema>;
 export const MerginPhotoUpsertSchema = z
   .object({
     operation: z.literal("UPSERT"),
@@ -220,10 +147,7 @@ export const MerginPhotoUpsertSchema = z
 export type MerginPhotoUpsert = z.infer<typeof MerginPhotoUpsertSchema>;
 
 export const MerginUpsertChangeSchema = z.union([
-  MerginAreaUpsertSchema,
-  MerginSiteUpsertSchema,
   MerginDevelopmentPlaceUpsertSchema,
-  MerginBoulderUpsertSchema,
   MerginPhotoUpsertSchema,
 ]);
 export type MerginUpsertChange = z.infer<typeof MerginUpsertChangeSchema>;
@@ -248,7 +172,7 @@ export const MerginChangesetEnvelopeV1Schema = z
     schemaVersion: z.literal(1),
     projectId: NonEmptyIdentifierSchema,
     projectVersion: z.number().int().nonnegative(),
-    fieldSchemaVersion: NonEmptyIdentifierSchema,
+    fieldSchemaVersion: z.literal("rockdev-field-v2"),
     changesetSha256: Sha256Schema,
     merginAuthor: NonEmptyIdentifierSchema,
     changes: z.array(MerginFeatureChangeSchema).max(10_000),

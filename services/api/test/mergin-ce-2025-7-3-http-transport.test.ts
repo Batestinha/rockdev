@@ -37,7 +37,7 @@ const FIXED_NOW = Date.parse("2026-08-16T12:00:00Z");
 const PROVIDER_NAMESPACE = "topomare-ce";
 const PROJECT_PATH = "field/rockdev";
 const PROJECT_ID = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d20";
-const FIELD_SCHEMA_VERSION = "rockdev-qgis-v1";
+const FIELD_SCHEMA_VERSION = "rockdev-field-v2";
 const FEATURE_ID = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2d";
 const SOURCE_BYTES = new Uint8Array(2048).fill(0x52);
 const SOURCE_SHA1 = createHash("sha1").update(SOURCE_BYTES).digest("hex");
@@ -55,19 +55,19 @@ const projectV3Fixture = JSON.stringify({
 });
 const NATIVE_CHANGESET = [
   {
-    table: "development_sites",
+    table: "development_places",
     type: "update" as const,
     changes: [
-      { column: 4, name: "site_state", type: "text", old: "POTENTIAL_UNVISITED", new: "SCOUTED" },
+      { column: 4, name: "lifecycle", type: "text", old: "POTENTIAL_UNVISITED", new: "SCOUTED" },
     ],
   },
 ];
 const EXTRACTED_CHANGES = [
   {
     operation: "UPSERT" as const,
-    entityKind: "SITE" as const,
+    entityKind: "DEVELOPMENT_PLACE" as const,
     featureId: FEATURE_ID,
-    payload: { name: "Fixture boulder field", siteState: "SCOUTED", potential: 2 },
+    payload: { name: "Fixture sector", lifecycle: "SCOUTED" },
   },
 ];
 
@@ -280,6 +280,17 @@ async function readV4(instance: MerginCe2025_7_3HttpTransport): Promise<unknown 
 }
 
 describe("Mergin CE 2025.7.3 HTTP transport", () => {
+  it("rejects retired schemas before reading credentials or making HTTP requests",async()=>{
+    const fetch=vi.fn(async()=>{throw new Error("retired schema reached HTTP");});
+    const readCredential=vi.fn(async()=>{throw new Error("retired schema reached credentials");});
+    for(const fieldSchemaVersion of ["rockdev-field-v1","rockdev-qgis-v1"]) {
+      await expect(transport(fetch,{readCredential}).readFinalProjectVersion({providerNamespace:PROVIDER_NAMESPACE,
+        expectedProjectId:PROJECT_ID,projectPath:PROJECT_PATH,expectedVersion:4,fieldSchemaVersion}))
+        .rejects.toMatchObject({code:"unsupported_field_schema"});
+    }
+    expect(fetch).not.toHaveBeenCalled();expect(readCredential).not.toHaveBeenCalled();
+  });
+
   it("downloads exact native command marker bytes and retains SHA-256 evidence",async()=>{
     const ledgerId="018fd3dd-7f55-7c33-b2c7-66c6f7f14d31",bytes=Buffer.from('{"immutable":"command"}');
     const marker=attachmentFile(createHash("sha1").update(bytes).digest("hex"),{path:`place-commands/${ledgerId}.json`,size:bytes.length});
