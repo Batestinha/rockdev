@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { rockdevPlacePageScope } from "@topomare/rockdev-contracts";
-import { loadPlaceCommands, loadPlaceDetail, loadPlacePage } from "../src/place-api.js";
+import { loadPlaceCommands, loadPlaceDetail, loadPlacePage, positionBoulder } from "../src/place-api.js";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("@topomare/rockdev-web-ui", () => ({ apiRequest: api }));
@@ -71,5 +71,18 @@ describe("current place browsing transport", () => {
     }
     api.mockResolvedValueOnce(response(page));
     await expect(loadPlaceCommands(id, { limit: 1, cursor: "next" })).rejects.toThrow(/selected place or page/u);
+
+    const position = { mutationId: other, expectedAggregateRevision: 1, expectedGeometryRevision: 1,
+      expectedSourceProjectVersion: 1, reason: "GPS observation", location: { type: "Point" as const, coordinates: [-9.125, 38.5] as [number,number] },
+      positionSource: "GPS" as const, accuracyMetres: 4.25, observedAt: date };
+    const acknowledgement = { command: { ...command, request: { ...position, operation: "BOULDER_POSITION" } }, replayed: true };
+    api.mockRejectedValueOnce(new TypeError("Response lost")).mockResolvedValueOnce(response(acknowledgement));
+    await expect(positionBoulder(id, position)).rejects.toThrow("Response lost");
+    expect(await positionBoulder(id, position)).toEqual(acknowledgement);
+    expect(api.mock.calls.at(-1)![1].body).toBe(api.mock.calls.at(-2)![1].body);
+    expect(api.mock.calls.at(-1)![0]).toBe(`/v2/rockdev/places/${id}/position`);
+    api.mockResolvedValueOnce(response({ ...acknowledgement,
+      command: { ...acknowledgement.command, request: { ...acknowledgement.command.request, accuracyMetres: 10 } } }));
+    await expect(positionBoulder(id, position)).rejects.toThrow(/reviewed Boulder change/u);
   });
 });

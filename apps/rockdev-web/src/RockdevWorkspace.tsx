@@ -66,6 +66,7 @@ import { RockdevPromotionPanel } from "./RockdevPromotionPanel.js";
 import { RockdevMediaPanel } from "./RockdevMediaPanel.js";
 import { RockdevFieldProjectionPanel } from "./RockdevFieldProjectionPanel.js";
 import { RockdevPlaceCommandsPanel } from "./RockdevPlaceCommandsPanel.js";
+import { BoulderPositionEditor } from "./BoulderPositionEditor.js";
 import { RockdevOfflineHierarchyBatch } from "./RockdevOfflineHierarchyBatch.js";
 import { PlaceSearchResults } from "./PlaceSearchResults.js";
 import { placeSearchText, visibleOfflinePlaces } from "./hierarchy-model.js";
@@ -191,6 +192,8 @@ export function RockdevWorkspace({
   const [selectedPlaceRecord,setSelectedPlaceRecord]=useState<RockdevPlaceV2>();
   const [selectedPlaceLoading,setSelectedPlaceLoading]=useState(false);
   const [selectedPlaceError,setSelectedPlaceError]=useState<string>();
+  const [positionTarget,setPositionTarget]=useState<Extract<RockdevPlaceV2,{kind:"BOULDER"}>>();
+  const [positionOpen,setPositionOpen]=useState(false);
   const [state, setState] = useState<RockdevPlaceLifecycle>();
   const [view, setView] = useState<WorkspaceView>("MAP");
   const [detailsOpen, setDetailsOpen] = useState(false);
@@ -1136,6 +1139,8 @@ export function RockdevWorkspace({
       </Card>
 
       {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={actionStatus} /> : null}
+      {positionTarget&&!positionOpen?<Alert className="rockdev-alert" type="info" message={`Position draft for ${positionTarget.name}`}
+        action={<Button onClick={()=>setPositionOpen(true)}>Resume position</Button>}/>:null}
       {bootstrap && (bootstrap.epochs.hierarchy !== 2 || bootstrap.epochs.activeClients !== 2)
         ? <Alert className="rockdev-alert" type="info" showIcon message="Workspace update in progress"
             description="Editing will become available when the update finishes." /> : null}
@@ -1557,6 +1562,11 @@ export function RockdevWorkspace({
             {selectedPlace.kind === "BOULDER" && !selectedPlace.location ? (
               <Alert type="info" showIcon message="This Boulder has not been positioned yet. It can still receive protected photos." />
             ) : null}
+            {selectedPlace.kind === "BOULDER" ? <Button icon={<Crosshair size={16}/>}
+              disabled={!positionTarget&&(offline.online?!bootstrap?.capabilities.canAddBoulder||Boolean(selectedPlace.location&&!bootstrap?.capabilities.canCurate)
+                :!offline.unlocked||!assignedMerginPlace(selectedPlace.placeId))}
+              onClick={()=>{if(!positionTarget)setPositionTarget(selectedPlace);setPositionOpen(true);}}>
+              {positionTarget?"Resume position draft":selectedPlace.location?"Adjust Boulder position":"Position Boulder"}</Button>:null}
             {contextualChildKinds(selectedPlace.kind).length > 0 ? (
               <Space wrap>
                 {contextualChildKinds(selectedPlace.kind).filter((kind) => creatableKinds.includes(kind)).map((childKind) => (
@@ -1631,6 +1641,12 @@ export function RockdevWorkspace({
           </Space>
         ) : null}
       </Drawer>
+
+      {positionTarget?<BoulderPositionEditor key={positionTarget.placeId} place={positionTarget} open={positionOpen} mapMarker={draftMarker}
+        onClose={()=>setPositionOpen(false)} onDone={notice=>{
+          setPositionOpen(false);setPositionTarget(undefined);
+          if(notice){setActionStatus(notice);refreshPlaces();}
+        }}/>:null}
 
       <Drawer
         className="rockdev-details-drawer"

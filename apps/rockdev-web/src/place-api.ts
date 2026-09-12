@@ -152,9 +152,18 @@ export async function createBoulder(input: z.input<typeof RockdevBoulderCreateV2
 export async function positionBoulder(
   placeId: string, input: z.input<typeof RockdevBoulderPositionRequestSchema>,
 ) {
+  UuidSchema.parse(placeId);
+  const request = RockdevBoulderPositionRequestSchema.parse(input);
   const response = await jsonMutation(`/v2/rockdev/places/${encodeURIComponent(placeId)}/position`,
-    "POST", RockdevBoulderPositionRequestSchema.parse(input));
-  return RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
+    "POST", request);
+  const result = z.union([RockdevPlaceMutationResponseSchema, RockdevPlaceMerginCommandResponseSchema])
+    .parse(await placeResponseJson(response));
+  if ("command" in result ? result.command.placeId !== placeId ||
+      canonicalJson(result.command.request) !== canonicalJson({ ...request, operation: "BOULDER_POSITION" })
+    : result.place.placeId !== placeId || result.place.kind !== "BOULDER") {
+    throw new Error("Position acknowledgement does not match the reviewed Boulder change");
+  }
+  return result;
 }
 
 export async function updatePlaceGeometry(

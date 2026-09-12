@@ -230,8 +230,9 @@ export function RockdevOfflineProvider({
     };
     for (const object of objects) await store.putProtectedObject(object.manifest.objectId, object.bytes);
     await store.enqueue(batch);
-    await refreshPending();
     setStatus(`${operations.length} offline change${operations.length === 1 ? "" : "s"} queued`);
+    // The encrypted batch has committed. A failed display refresh must not invite a duplicate enqueue.
+    await refreshPending().catch(() => setStatus("Your change was saved in the encrypted queue. Its displayed status could not be refreshed."));
     return batch;
   }, [refreshPending, snapshot]);
 
