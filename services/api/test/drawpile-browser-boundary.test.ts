@@ -22,6 +22,7 @@ describe("Drawpile browser-session boundary", () => {
         alias: "rd-opaque",
         replayed: false,
       }),
+      listIdentities: vi.fn().mockResolvedValue({ identities: [], nextUserId: null }),
     };
     const server = createServer({
       pool: { query: vi.fn() } as never,
@@ -39,6 +40,16 @@ describe("Drawpile browser-session boundary", () => {
     expect(bearerIdentity.statusCode).toBe(403);
     expect(bearerIdentity.json()).toEqual({ error: "browser_session_required" });
     expect(drawpileExternalAuth.identity).not.toHaveBeenCalled();
+    const bearerList = await server.inject({ method: "GET", url: "/v1/rockdev/drawpile-identities",
+      headers: { authorization: "Bearer opaque-platform-token" } });
+    expect(bearerList.statusCode).toBe(403);
+    expect(drawpileExternalAuth.listIdentities).not.toHaveBeenCalled();
+    const browserList = await server.inject({ method: "GET", url: "/v1/rockdev/drawpile-identities?q=tm_",
+      headers: { cookie: "platform_session=opaque" } });
+    expect(browserList.statusCode).toBe(200);
+    expect(browserList.headers["cache-control"]).toBe("no-store");
+    expect(drawpileExternalAuth.listIdentities).toHaveBeenCalledWith({ q: "tm_", limit: 50 });
+    expect(access.runAuthorized.mock.calls.at(-1)?.[0]).toMatchObject({ permissionKey: "rockdev.admin" });
 
     const missingCsrf = await server.inject({
       method: "POST",

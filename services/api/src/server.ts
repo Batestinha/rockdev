@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   RockdevLegacyArchiveQuerySchema, RockdevLegacyArchiveEvidenceQuerySchema,
+  RockdevDrawpileIdentityQuerySchema,
   RockdevBootstrapV3Schema,
   RockdevCatalogEvidenceRequestV1Schema,
   RockdevDrawingExportRequestSchema,
@@ -1929,12 +1930,24 @@ export function createServer(input: {
           throw error;
         }
       }));
+    server.get("/v1/rockdev/drawpile-identities", async (request, reply) =>
+      authorized(request, reply, "rockdev.admin", async (_actor, credential) => {
+        if (credential.kind !== "BROWSER_SESSION") {
+          return reply.code(403).send({ error: "browser_session_required" });
+        }
+        try { return await input.drawpileExternalAuth!.listIdentities(RockdevDrawpileIdentityQuerySchema.parse(request.query)); }
+        catch (error) {
+          if (error instanceof DrawpileExternalAuthError) return reply.code(400).send({ error: error.code });
+          throw error;
+        }
+      }));
     server.post("/v1/rockdev/drawpile-identities/:userId", async (request, reply) =>
       authorized(request, reply, "rockdev.admin", async (actor, credential) => {
         if (credential.kind !== "BROWSER_SESSION") {
           return reply.code(403).send({ error: "browser_session_required" });
         }
         const params = DrawpileIdentityParamsSchema.parse(request.params) as { userId: string };
+        z.object({}).strict().parse(request.body ?? {});
         const result = await input.drawpileExternalAuth!.provisionIdentity(
           params.userId,
           actor.topomareUserId,

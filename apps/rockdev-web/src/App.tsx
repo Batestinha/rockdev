@@ -16,6 +16,7 @@ import { DgtAcquisitionPanel } from "./DgtAcquisitionPanel.js";
 import { DetectorGenerationPanel } from "./DetectorGenerationPanel.js";
 import { AssignmentsPanel } from "./AssignmentsPanel.js";
 import { LegacyArchivePanel } from "./LegacyArchivePanel.js";
+import { DrawpileIdentitiesPanel } from "./DrawpileIdentitiesPanel.js";
 
 function RockdevHome({
   session,
@@ -97,6 +98,7 @@ function RockdevHome({
           <DgtAcquisitionPanel />
           <DetectorGenerationPanel />
           <LegacyArchivePanel />
+          <DrawpileIdentitiesPanel />
         </div> : null}
       </AppShell>
     </RockdevOfflineProvider>

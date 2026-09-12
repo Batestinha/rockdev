@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { AccessService } from "../../services/api/src/access-service.ts";
 import { PlatformRockdevAuthorizationError } from "../../services/api/src/platform-rockdev-authorization-provider.ts";
 import { RockdevPlaceCommandService } from "../../services/api/src/rockdev/place-command-service.ts";
 import { RockdevPlaceService } from "../../services/api/src/rockdev/place-service.ts";
 import { createServer } from "../../services/api/src/server.ts";
+import { DrawpileExternalAuthService, DrawpileTokenSigner } from "../../services/api/src/drawpile-auth-service.ts";
 import { canonicalJson, RockdevPlaceLifecycleSchema } from "../../packages/contracts/src/index.ts";
 
 const point = {type:"Point",coordinates:[-9,38]};
@@ -27,12 +28,13 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
     if (!permissions.has(input.permissionKey)) throw new PlatformRockdevAuthorizationError("denied","fixture permission revoked","EXPLICIT_DENY");
     const token=input.credential.authorization;
     return {topomareUserId:token?.endsWith("other")?fixture.otherActor:fixture.actor,displayName:"Isolated actor",
-      credentialKind:token?.endsWith("machine")?"MACHINE_DELEGATION":"BEARER",providerDecisionId:randomUUID(),providerDecisionSha256:"a".repeat(64)};
+      credentialKind:input.credential.kind==="BROWSER_SESSION"?"BROWSER_SESSION":token?.endsWith("machine")?"MACHINE_DELEGATION":"BEARER",providerDecisionId:randomUUID(),providerDecisionSha256:"a".repeat(64)};
   }});
   const commands = new RockdevPlaceCommandService(pool,access,{enabled:true});
   const photoReads=[];
   const serverOptions={pool,access,catalogProposals:{async submit(){throw new Error("fixture must not submit to Catalog");}},
     catalogEvidenceToken:"isolated-catalog-token-0000000000000001",
+    drawpileExternalAuth:new DrawpileExternalAuthService(pool,new DrawpileTokenSigner(generateKeyPairSync("ed25519").privateKey,"fixture"),{group:"topomare",origin:"https://rockdev.example.test"}),
     rockdevMediaGateway:{async authorizeRead(input) {photoReads.push(input);return {url:`https://media.example.test/v1/objects/${input.sha256}?cap=fixture-ephemeral`,expiresAt:new Date(Date.now()+60_000).toISOString()};}},
     featureFlags:{spatialEpoch:true,dgtAcquisition:false,detectorGeneration:false,lnegExperiment:false,merginPlaceCommands:true}};
   const server=createServer(serverOptions);
@@ -43,7 +45,9 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
   const authorized=(callback,credential="user")=>access.runAuthorized({credential:{kind:"BEARER",authorization:`Bearer fixture-${credential}`},
     method:"POST",path:"/isolated-place-workflow",permissionKey:"rockdev.view"},()=>callback());
   async function http(method,path,payload,status,code,credential="user",targetServer=server) {
-    const response=await targetServer.inject({method,url:path,headers:{authorization:`Bearer fixture-${credential}`},...(payload===undefined?{}:{payload})});
+    const headers=credential==="browser"?{cookie:"platform_session=isolated-browser",origin:"https://rockdev.example.test","x-topomare-csrf":"isolated-browser-csrf"}
+      :{authorization:`Bearer fixture-${credential}`};
+    const response=await targetServer.inject({method,url:path,headers,...(payload===undefined?{}:{payload})});
     assert.equal(response.statusCode,status,`${method} ${path}: ${response.body}${response.statusCode>=500 ? `; ${apiError?.stack??""}` : ""}`);
     assert.equal(response.headers["cache-control"],"no-store");
     const body=response.json(); if(code) assert.equal(body.error,code); return body;
@@ -101,6 +105,37 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
       checks.push("the new API reads existing places at phase 047 but refuses Mergin commands/status before 048 without falling back to direct canonical writes");
       return;
     }
+    const identityPath="/v1/rockdev/drawpile-identities";
+    await http("GET",identityPath,undefined,403,"browser_session_required");
+    const identityPrefix=randomUUID().slice(0,8);
+    const users=[identityPrefix+randomUUID().slice(8),identityPrefix+randomUUID().slice(8)];
+    for(const user of users) {
+      const created=await http("POST",`${identityPath}/${user}`,{},201,undefined,"browser");
+      const recovered=await http("POST",`${identityPath}/${user}`,{},200,undefined,"browser");
+      assert.equal(created.userId,user);assert.match(created.alias,/^[a-z0-9_-]{22}$/u);
+      assert.deepEqual(recovered,{...created,replayed:true});
+    }
+    const identityPage=await http("GET",`${identityPath}?q=${identityPrefix}&limit=1`,undefined,200,undefined,"browser");
+    const identityNext=await http("GET",`${identityPath}?q=${identityPrefix}&limit=1&beforeUserId=${identityPage.nextUserId}`,undefined,200,undefined,"browser");
+    const identities=[...identityPage.identities,...identityNext.identities];
+    assert.deepEqual(new Set(identities.map(row=>row.userId)),new Set(users));
+    assert.ok(identities.every(row=>row.provisionedByUserId===fixture.actor&&/^[0-9]+$/u.test(row.provisioningAuditEventId)));
+    for(const row of identities) {
+      const retained=(await owner.query("SELECT actor_user_id,detail FROM rockdev.audit_events WHERE id=$1",[row.provisioningAuditEventId])).rows[0];
+      assert.equal(retained.actor_user_id,fixture.actor);assert.equal(retained.detail.alias,row.alias);
+    }
+    assert.deepEqual((await http("GET",`${identityPath}?q=${identities[0].alias}`,undefined,200,undefined,"browser")).identities,[identities[0]]);
+    await http("GET",`${identityPath}?q=${identities[0].userId}&beforeUserId=${identities[1].userId}`,undefined,400,"invalid_request","browser");
+    await http("GET",`${identityPath}?limit=101`,undefined,400,undefined,"browser");
+    await http("POST",`${identityPath}/${randomUUID()}`,{actorUserId:fixture.otherActor},400,undefined,"browser");
+    permissions.delete("rockdev.admin");
+    await http("GET",identityPath,undefined,403,undefined,"browser");
+    await http("POST",`${identityPath}/${users[0]}`,{},403,undefined,"browser");
+    permissions.add("rockdev.admin");
+    const auditCount=(await owner.query("SELECT count(*)::int AS count FROM rockdev.audit_events WHERE action='drawpile.identity.provisioned' AND target_id=ANY($1::text[])",[users])).rows[0].count;
+    assert.equal(auditCount,2);assert.doesNotMatch(JSON.stringify(identities),/token|secret|privateKey|credential/iu);
+    assert.ok(decisions.filter(row=>row.path.startsWith(identityPath)).every(row=>row.permission==="rockdev.admin"));
+    checks.push("Drawpile identity administration requires current browser/admin authority, preserves one permanent alias and provisioning audit through retries, and returns bounded filter-bound history without credentials");
     const archivePath="/v2/rockdev/legacy-archive", archive=fixture.archive;
     const overview=await http("GET",archivePath,undefined,200);
     assert.equal(overview.cutover.siteCount,2); assert.equal(overview.cutover.boulderCount,2);

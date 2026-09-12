@@ -6,6 +6,8 @@ import {
   DrawpileGroupSchema,
   DrawpileIdentityResponseSchema,
   RockdevDrawpileIdentityProvisionResponseSchema,
+  RockdevDrawpileIdentityQuerySchema,
+  RockdevDrawpileIdentityPageSchema,
   DrawpileKeyIdSchema,
   UuidSchema,
   type DrawpileExternalAuthContract,
@@ -13,6 +15,7 @@ import {
   type DrawpileExternalAuthResponse,
   type DrawpileIdentityResponse,
   type RockdevDrawpileIdentityProvisionResponse,
+  type RockdevDrawpileIdentityQuery,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "./database.js";
@@ -122,6 +125,30 @@ export class DrawpileExternalAuthService {
       userId: targetUserId,
       alias: row.alias,
       replayed: row.replayed,
+    });
+  }
+
+  async listIdentities(input: RockdevDrawpileIdentityQuery) {
+    const query = RockdevDrawpileIdentityQuerySchema.parse(input);
+    const result = await this.pool.query<{ cursor_valid: boolean; identities: unknown[] }>(`
+      WITH filtered AS (
+        SELECT user_id,alias,provisioned_by_user_id,provisioning_audit_event_id,provisioned_at
+        FROM rockdev.drawpile_identity_aliases
+        WHERE $1='' OR strpos(user_id::text,$1)>0 OR strpos(alias,$1)>0
+      ), page AS (
+        SELECT * FROM filtered WHERE $2::uuid IS NULL
+          OR (provisioned_at,user_id)<(SELECT provisioned_at,user_id FROM filtered WHERE user_id=$2)
+        ORDER BY provisioned_at DESC,user_id DESC LIMIT $3
+      ) SELECT ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM filtered WHERE user_id=$2)) AS cursor_valid,
+        coalesce((SELECT jsonb_agg(jsonb_build_object('userId',user_id,'alias',alias,
+          'provisionedByUserId',provisioned_by_user_id,'provisionedAt',provisioned_at,
+          'provisioningAuditEventId',provisioning_audit_event_id::text) ORDER BY provisioned_at DESC,user_id DESC)
+          FROM page),'[]'::jsonb) AS identities`, [query.q, query.beforeUserId ?? null, query.limit + 1]);
+    const row = result.rows[0]!;
+    if (!row.cursor_valid) throw new DrawpileExternalAuthError("invalid_request", "Identity cursor does not match the requested filter");
+    return RockdevDrawpileIdentityPageSchema.parse({
+      identities: row.identities.slice(0, query.limit),
+      nextUserId: row.identities.length > query.limit ? (row.identities[query.limit - 1] as { userId: string }).userId : null,
     });
   }
 

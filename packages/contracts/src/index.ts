@@ -26,3 +26,4 @@ export * from "./rockdev-detector-administration.js";
 export * from "./rockdev-detector-release.js";
 export * from "./rockdev-assignment-administration.js";
 export * from "./rockdev-legacy-archive.js";
+export * from "./rockdev-drawpile-administration.js";
