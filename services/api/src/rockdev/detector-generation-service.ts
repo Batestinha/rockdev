@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
   RockdevActorSchema,
+  RockdevCliffToeApronConfigurationSchema,
   RockdevDetectorGenerationActivationRequestSchema,
   RockdevDetectorGenerationActivationSchema,
   RockdevDetectorGenerationJobEventSchema,
@@ -45,6 +46,7 @@ import {
   type RockdevDetectorSourceV2RegistrationResponse,
   type RockdevDetectorShadowComparison,
   type RockdevTerrainDetectorJobV4,
+  type RockdevActor,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
@@ -636,13 +638,75 @@ export class RockdevDetectorGenerationService {
           "automatic jobs require an independently eligible active compact-CNN model",
         );
       }
-      const queuedAt = new Date().toISOString();
-      const jobId = randomUUID();
+      const jobId = await this.insertJob(client, { actor: { kind: "PLATFORM_USER", subject: actorUserId },
+        mutationId: request.mutationId, requestSha256, mode: request.mode, profile,
+        areaBindingId: binding.rows[0].area_binding_id, sourceRegistrationId: binding.rows[0].source_registration_id,
+        sourceArtifactDigests, model, queuedAt: new Date().toISOString(), reason: context.reason ?? null });
+      const row = await this.jobById(client, jobId);
+      await client.query("COMMIT");
+      return this.presentJob(row!, false);
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
+  }
+
+  /** Caller owns the tuning Area lock and transaction. The pair captures one
+   * model lookup, so a concurrent model activation cannot split its binding. */
+  async queueTuningShadows(client: PoolClient, tuningJobId: string): Promise<{
+    profileId: string; reused: boolean; incumbentJobId: string; challengerJobId: string;
+  }> {
+    const selected = (await client.query<{ area_binding_id: string; source_registration_id: string;
+      incumbent_profile_id: string; configuration: unknown; configuration_sha256: string; source_artifact_digests: Record<string, string> }>(`
+      SELECT s.area_binding_id,s.source_registration_id,s.incumbent_profile_id,
+        trial.trial->'configuration' AS configuration,selection.configuration_sha256,
+        s.basis->'sourceArtifactDigests' AS source_artifact_digests
+      FROM rockdev.detector_tuning_jobs j JOIN rockdev.detector_tuning_snapshots s ON s.id=j.snapshot_id
+      JOIN rockdev.detector_tuning_search_receipts receipt ON receipt.job_id=j.id AND receipt.outcome='CHALLENGER'
+      JOIN rockdev.detector_tuning_selected_configurations selection ON selection.job_id=j.id
+      JOIN rockdev.detector_tuning_trial_receipts trial ON trial.job_id=j.id AND trial.trial_index=selection.trial_index
+      WHERE j.id=$1`, [tuningJobId])).rows[0];
+    if (!selected) throw new RockdevDetectorGenerationError("job_conflict", "tuning challenger selection is missing");
+    const configuration = RockdevCliffToeApronConfigurationSchema.parse(selected.configuration);
+    if (sha256Canonical(configuration) !== selected.configuration_sha256) throw new RockdevDetectorGenerationError("job_conflict", "tuning configuration digest differs");
+    const existing = (await client.query<{ id: string }>(`SELECT id FROM rockdev.detector_generation_profiles
+      WHERE area_binding_id=$1 AND source_registration_id=$2 AND configuration_sha256=$3 AND configuration=$4::jsonb
+      ORDER BY created_at,id LIMIT 1`, [selected.area_binding_id, selected.source_registration_id,
+      selected.configuration_sha256, canonicalJson(configuration)])).rows[0];
+    const profileId = existing?.id ?? randomUUID();
+    if (!existing) {
+      await client.query(`INSERT INTO rockdev.detector_generation_profiles(id,mutation_id,base_profile_id,area_binding_id,
+        source_registration_id,name,algorithm,configuration,configuration_sha256,change_reason,created_by_service)
+        VALUES($1,$2,$3,$4,$5,$6,'CLIFF_TOE_APRON_V1',$7::jsonb,$8,$9,'rockdev.detector-tuning')`,
+      [profileId, tuningJobId, selected.incumbent_profile_id, selected.area_binding_id, selected.source_registration_id,
+        `Tuning ${tuningJobId}`, canonicalJson(configuration), selected.configuration_sha256, "Selected by the frozen Area tuning search"]);
+      await this.audit(client, { actorService: "rockdev.detector-tuning", action: "detector.generation.profile_created",
+        targetId: profileId, detail: { tuningJobId, configurationSha256: selected.configuration_sha256 } });
+    }
+    const incumbent = await this.profileRow(client, selected.incumbent_profile_id), challenger = await this.profileRow(client, profileId);
+    if (!incumbent || !challenger) throw new RockdevDetectorGenerationError("profile_not_found", "tuning profiles are missing");
+    const model = await this.eligibleModel(client, incumbent.source_release_id), queuedAt = new Date().toISOString();
+    const jobs: string[] = [];
+    for (const profile of [incumbent, challenger]) {
+      const mutationId = randomUUID(), reason = `Paired shadow for tuning cycle ${tuningJobId}`;
+      jobs.push(await this.insertJob(client, { actor: { kind: "SERVICE", name: "rockdev.detector-tuning" },
+        mutationId, requestSha256: sha256Canonical({ tuningJobId, profileId: profile.id, mode: "SHADOW" }),
+        mode: "SHADOW", profile, areaBindingId: selected.area_binding_id, sourceRegistrationId: selected.source_registration_id,
+        sourceArtifactDigests: selected.source_artifact_digests, model, queuedAt, reason }));
+    }
+    return { profileId, reused: Boolean(existing), incumbentJobId: jobs[0]!, challengerJobId: jobs[1]! };
+  }
+
+  private async insertJob(client: PoolClient, input: { actor: RockdevActor; mutationId: string; requestSha256: string;
+    mode: "SHADOW" | "AUTO_CREATE"; profile: ProfileRow; areaBindingId: string; sourceRegistrationId: string;
+    sourceArtifactDigests: Record<string, string>; model: { version: string; model_sha256: string } | undefined;
+    queuedAt: string; reason: string | null }): Promise<string> {
+      const { profile, model, queuedAt, sourceArtifactDigests, actor } = input, jobId = randomUUID();
       const job = RockdevTerrainDetectorJobV4Schema.parse({
         schemaVersion: 4,
         contract: "topomare.rockdev.terrain-detector-job.v4",
         jobId,
-        mode: request.mode,
+        mode: input.mode,
         queuedAt,
         binding: {
           areaPlaceId: profile.area_place_id,
@@ -661,13 +725,14 @@ export class RockdevDetectorGenerationService {
         `INSERT INTO rockdev.detector_jobs_v4 (
            id, mutation_id, request_sha256, mode, area_binding_id, source_registration_id,
            profile_id, profile_digest, source_artifact_digests, algorithm,
-           model_version, model_sha256, job, job_sha256, queued_by, queued_at
+           model_version, model_sha256, job, job_sha256, queued_by, queued_by_service, queued_at
          ) VALUES ($1, $2, $3, $4::rockdev.detector_run_mode, $5, $6, $7, $8,
-           $9::jsonb, 'CLIFF_TOE_APRON_V1', $10, $11, $12::jsonb, $13, $14, $15)`,
-        [jobId, request.mutationId, requestSha256, request.mode, binding.rows[0].area_binding_id,
-          binding.rows[0].source_registration_id, profile.id, profile.configuration_sha256,
+           $9::jsonb, 'CLIFF_TOE_APRON_V1', $10, $11, $12::jsonb, $13, $14, $15, $16)`,
+        [jobId, input.mutationId, input.requestSha256, input.mode, input.areaBindingId,
+          input.sourceRegistrationId, profile.id, profile.configuration_sha256,
           JSON.stringify(sourceArtifactDigests), model?.version ?? null, model?.model_sha256 ?? null,
-          JSON.stringify(job), jobSha256, actorUserId, queuedAt],
+          JSON.stringify(job), jobSha256, actor.kind === "PLATFORM_USER" ? actor.subject : null,
+          actor.kind === "SERVICE" ? actor.name : null, queuedAt],
       );
       await client.query(
         `INSERT INTO rockdev.detector_job_status_events_v4
@@ -676,19 +741,12 @@ export class RockdevDetectorGenerationService {
         [randomUUID(), jobId, queuedAt],
       );
       await this.audit(client, {
-        actorUserId,
+        ...(actor.kind === "PLATFORM_USER" ? { actorUserId: actor.subject } : { actorService: actor.name }),
         action: "detector.generation.job_queued",
         targetId: jobId,
-        detail: { mode: request.mode, profileId: profile.id, jobSha256,
-          reason: context.reason ?? null },
+        detail: { mode: input.mode, profileId: profile.id, jobSha256, reason: input.reason },
       });
-      const row = await this.jobById(client, jobId);
-      await client.query("COMMIT");
-      return this.presentJob(row!, false);
-    } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
-      throw error;
-    } finally { client.release(); }
+      return jobId;
   }
 
   async nextJob(): Promise<RockdevDetectorGenerationWork | undefined> {

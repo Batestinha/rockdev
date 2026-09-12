@@ -120,17 +120,28 @@ CREATE TABLE rockdev.detector_tuning_job_events (
 CREATE VIEW rockdev.current_detector_tuning_job_state AS
   SELECT DISTINCT ON (job_id) * FROM rockdev.detector_tuning_job_events ORDER BY job_id,revision DESC;
 CREATE INDEX detector_tuning_claim_history ON rockdev.detector_tuning_job_events(claim_id,job_id,revision);
-CREATE TABLE rockdev.detector_tuning_search_receipts (
-  job_id uuid PRIMARY KEY REFERENCES rockdev.detector_tuning_jobs(id) ON DELETE RESTRICT,
+CREATE TABLE rockdev.detector_tuning_receipt_attempts (
+  job_id uuid NOT NULL REFERENCES rockdev.detector_tuning_jobs(id) ON DELETE RESTRICT,
+  claim_id uuid NOT NULL,
   outcome text NOT NULL CHECK (outcome IN ('NO_CHANGE','CHALLENGER','FAILED')),
   canonical_receipt text NOT NULL CHECK (octet_length(canonical_receipt) <= 16777216),
-  receipt_sha256 text NOT NULL UNIQUE CHECK (receipt_sha256 ~ '^[a-f0-9]{64}$'),
+  receipt_sha256 text NOT NULL CHECK (receipt_sha256 ~ '^[a-f0-9]{64}$'),
   recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY(job_id,claim_id), UNIQUE(job_id,claim_id,receipt_sha256,outcome),
   CHECK (canonical_receipt = rockdev.canonical_json(canonical_receipt::jsonb)),
   CHECK (receipt_sha256 = encode(public.digest(convert_to(
     rockdev.canonical_json(canonical_receipt::jsonb - 'receiptSha256'),'UTF8'),'sha256'),'hex')),
   CHECK ((canonical_receipt::jsonb)->>'receiptSha256' = receipt_sha256),
   CHECK ((canonical_receipt::jsonb)->>'outcome' = outcome)
+);
+CREATE TABLE rockdev.detector_tuning_search_receipts (
+  job_id uuid PRIMARY KEY REFERENCES rockdev.detector_tuning_jobs(id) ON DELETE RESTRICT,
+  claim_id uuid NOT NULL,
+  outcome text NOT NULL CHECK (outcome IN ('NO_CHANGE','CHALLENGER','FAILED')),
+  receipt_sha256 text NOT NULL UNIQUE CHECK (receipt_sha256 ~ '^[a-f0-9]{64}$'),
+  recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  FOREIGN KEY(job_id,claim_id,receipt_sha256,outcome)
+    REFERENCES rockdev.detector_tuning_receipt_attempts(job_id,claim_id,receipt_sha256,outcome) ON DELETE RESTRICT
 );
 CREATE TABLE rockdev.detector_tuning_trial_receipts (
   job_id uuid NOT NULL REFERENCES rockdev.detector_tuning_search_receipts(job_id) ON DELETE RESTRICT,
@@ -426,6 +437,137 @@ END $$;
 CREATE TRIGGER detector_tuning_event_valid BEFORE INSERT ON rockdev.detector_tuning_job_events
   FOR EACH ROW EXECUTE FUNCTION rockdev.validate_detector_tuning_event();
 
+CREATE FUNCTION rockdev.validate_detector_tuning_receipt_row() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog,rockdev AS $$
+DECLARE frozen rockdev.detector_tuning_snapshots; current_state rockdev.detector_tuning_job_events; receipt jsonb;
+BEGIN
+  SELECT s.* INTO frozen FROM rockdev.detector_tuning_jobs j JOIN rockdev.detector_tuning_snapshots s ON s.id=j.snapshot_id WHERE j.id=NEW.job_id;
+  IF TG_TABLE_NAME IN ('detector_tuning_receipt_attempts','detector_tuning_search_receipts') THEN
+    PERFORM pg_advisory_xact_lock(hashtextextended('rockdev:detector-tuning-claim:'||NEW.claim_id::text,0));
+  END IF;
+  PERFORM pg_advisory_xact_lock(hashtextextended('rockdev:detector-generation-activation:'||frozen.area_place_id::text,0));
+  SELECT * INTO current_state FROM rockdev.current_detector_tuning_job_state WHERE job_id=NEW.job_id;
+  IF TG_TABLE_NAME='detector_tuning_receipt_attempts' THEN
+    receipt:=NEW.canonical_receipt::jsonb;
+    IF NOT EXISTS(SELECT 1 FROM rockdev.detector_tuning_job_events WHERE job_id=NEW.job_id AND claim_id=NEW.claim_id)
+      OR receipt->'schemaVersion' IS DISTINCT FROM '1'::jsonb
+      OR receipt->>'contract' IS DISTINCT FROM 'topomare.rockdev.detector-tuning-search.v1'
+      OR receipt->>'snapshotSha256' IS DISTINCT FROM frozen.snapshot_sha256
+      OR receipt->>'imageDigest' IS DISTINCT FROM frozen.image_digest
+      OR receipt->>'optimizerVersion' IS DISTINCT FROM frozen.optimizer_version
+      OR receipt->>'seed' IS DISTINCT FROM encode(public.digest(convert_to(rockdev.canonical_json(jsonb_build_object(
+        'optimizerVersion',frozen.optimizer_version,'snapshotSha256',frozen.snapshot_sha256)),'UTF8'),'sha256'),'hex')
+      OR jsonb_typeof(receipt->'trials') IS DISTINCT FROM 'array'
+      OR jsonb_array_length(receipt->'trials')>64
+      OR (NEW.outcome<>'FAILED' AND jsonb_array_length(receipt->'trials')<>64) THEN
+      RAISE EXCEPTION 'tuning receipt must bind an issued claim and its frozen search';
+    END IF;
+  ELSIF TG_TABLE_NAME='detector_tuning_search_receipts' THEN
+    IF NEW.claim_id IS DISTINCT FROM current_state.claim_id
+      OR NOT ((current_state.state='RUNNING' AND current_state.lease_until>clock_timestamp()) OR current_state.state IN ('STALE','FAILED','REJECTED')) THEN
+      RAISE EXCEPTION 'tuning accepted receipt requires the current live claim or its terminal evidence';
+    END IF;
+  ELSE
+    SELECT a.canonical_receipt::jsonb INTO receipt FROM rockdev.detector_tuning_search_receipts r
+      JOIN rockdev.detector_tuning_receipt_attempts a ON a.job_id=r.job_id AND a.claim_id=r.claim_id WHERE r.job_id=NEW.job_id;
+    IF TG_TABLE_NAME='detector_tuning_trial_receipts' THEN
+      IF NEW.trial IS DISTINCT FROM receipt->'trials'->NEW.trial_index
+        OR NEW.trial->>'configurationSha256' IS DISTINCT FROM NEW.configuration_sha256 THEN
+        RAISE EXCEPTION 'tuning trial must equal the accepted receipt entry';
+      END IF;
+    ELSIF receipt->>'outcome'='FAILED' OR NEW.trial_index IS DISTINCT FROM (receipt->>'selectedIndex')::integer
+      OR NEW.configuration_sha256 IS DISTINCT FROM receipt->'trials'->NEW.trial_index->>'configurationSha256' THEN
+      RAISE EXCEPTION 'tuning selection must bind the accepted trial index and configuration';
+    END IF;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER detector_tuning_attempt_valid BEFORE INSERT ON rockdev.detector_tuning_receipt_attempts
+  FOR EACH ROW EXECUTE FUNCTION rockdev.validate_detector_tuning_receipt_row();
+CREATE TRIGGER detector_tuning_receipt_valid BEFORE INSERT ON rockdev.detector_tuning_search_receipts
+  FOR EACH ROW EXECUTE FUNCTION rockdev.validate_detector_tuning_receipt_row();
+CREATE TRIGGER detector_tuning_trial_valid BEFORE INSERT ON rockdev.detector_tuning_trial_receipts
+  FOR EACH ROW EXECUTE FUNCTION rockdev.validate_detector_tuning_receipt_row();
+CREATE TRIGGER detector_tuning_selection_valid BEFORE INSERT ON rockdev.detector_tuning_selected_configurations
+  FOR EACH ROW EXECUTE FUNCTION rockdev.validate_detector_tuning_receipt_row();
+
+CREATE FUNCTION rockdev.require_complete_detector_tuning_receipt() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog,rockdev AS $$
+DECLARE receipt jsonb; current_state text; selection rockdev.detector_tuning_selected_configurations;
+BEGIN
+  SELECT a.canonical_receipt::jsonb INTO receipt FROM rockdev.detector_tuning_receipt_attempts a WHERE a.job_id=NEW.job_id AND a.claim_id=NEW.claim_id;
+  SELECT state INTO current_state FROM rockdev.current_detector_tuning_job_state WHERE job_id=NEW.job_id;
+  SELECT * INTO selection FROM rockdev.detector_tuning_selected_configurations WHERE job_id=NEW.job_id;
+  IF (SELECT count(*) FROM rockdev.detector_tuning_trial_receipts WHERE job_id=NEW.job_id)<>jsonb_array_length(receipt->'trials')
+    OR (NEW.outcome='FAILED') IS DISTINCT FROM (selection.job_id IS NULL)
+    OR current_state='RUNNING'
+    OR (current_state='VALIDATING' AND (NEW.outcome<>'CHALLENGER'
+      OR NOT EXISTS(SELECT 1 FROM rockdev.detector_tuning_paired_validations WHERE job_id=NEW.job_id)))
+    OR (current_state<>'VALIDATING' AND NOT EXISTS(SELECT 1 FROM rockdev.detector_tuning_decisions WHERE job_id=NEW.job_id AND outcome=current_state)) THEN
+    RAISE EXCEPTION 'tuning receipt requires all reported trials, its exact selection and an atomic cycle transition';
+  END IF;
+  RETURN NULL;
+END $$;
+CREATE CONSTRAINT TRIGGER detector_tuning_receipt_complete AFTER INSERT ON rockdev.detector_tuning_search_receipts
+  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION rockdev.require_complete_detector_tuning_receipt();
+
+CREATE FUNCTION rockdev.validate_detector_tuning_shadow_binding() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog,rockdev AS $$
+DECLARE frozen rockdev.detector_tuning_snapshots; selected jsonb; profile rockdev.detector_generation_profiles;
+  incumbent rockdev.detector_jobs_v4; challenger rockdev.detector_jobs_v4; item rockdev.detector_jobs_v4; expected_job jsonb;
+BEGIN
+  SELECT s.* INTO frozen FROM rockdev.detector_tuning_jobs j JOIN rockdev.detector_tuning_snapshots s ON s.id=j.snapshot_id WHERE j.id=NEW.job_id;
+  PERFORM pg_advisory_xact_lock(hashtextextended('rockdev:detector-generation-activation:'||frozen.area_place_id::text,0));
+  SELECT trial.trial INTO selected FROM rockdev.detector_tuning_selected_configurations selection
+    JOIN rockdev.detector_tuning_trial_receipts trial ON trial.job_id=selection.job_id AND trial.trial_index=selection.trial_index
+    JOIN rockdev.detector_tuning_search_receipts receipt ON receipt.job_id=selection.job_id AND receipt.outcome='CHALLENGER'
+    WHERE selection.job_id=NEW.job_id;
+  IF selected IS NULL OR NOT EXISTS(SELECT 1 FROM rockdev.current_detector_tuning_job_state
+      WHERE job_id=NEW.job_id AND state='RUNNING' AND lease_until>clock_timestamp())
+    OR NOT EXISTS(SELECT 1 FROM rockdev.current_detector_tuning_policy WHERE id=frozen.policy_id AND enabled) THEN
+    RAISE EXCEPTION 'tuning shadows require a live accepted challenger and current policy';
+  END IF;
+  IF TG_TABLE_NAME='detector_tuning_profile_associations' THEN
+    SELECT * INTO profile FROM rockdev.detector_generation_profiles WHERE id=NEW.profile_id;
+    IF profile.area_binding_id IS DISTINCT FROM frozen.area_binding_id OR profile.source_registration_id IS DISTINCT FROM frozen.source_registration_id
+      OR profile.configuration IS DISTINCT FROM selected->'configuration'
+      OR profile.configuration_sha256 IS DISTINCT FROM selected->>'configurationSha256'
+      OR (NOT NEW.reused AND (profile.base_profile_id IS DISTINCT FROM frozen.incumbent_profile_id
+        OR profile.mutation_id IS DISTINCT FROM NEW.job_id OR profile.created_by_service IS DISTINCT FROM 'rockdev.detector-tuning')) THEN
+      RAISE EXCEPTION 'tuning profile association must bind the selected configuration and exact Area source';
+    END IF;
+  ELSE
+    SELECT p.* INTO profile FROM rockdev.detector_tuning_profile_associations a JOIN rockdev.detector_generation_profiles p ON p.id=a.profile_id WHERE a.job_id=NEW.job_id;
+    SELECT * INTO incumbent FROM rockdev.detector_jobs_v4 WHERE id=NEW.incumbent_job_id;
+    SELECT * INTO challenger FROM rockdev.detector_jobs_v4 WHERE id=NEW.challenger_job_id;
+    IF incumbent.profile_id IS DISTINCT FROM frozen.incumbent_profile_id OR challenger.profile_id IS DISTINCT FROM profile.id
+      OR incumbent.model_version IS DISTINCT FROM challenger.model_version OR incumbent.model_sha256 IS DISTINCT FROM challenger.model_sha256 THEN
+      RAISE EXCEPTION 'tuning paired shadows must bind incumbent, selected profile and identical models';
+    END IF;
+    FOR item IN SELECT * FROM rockdev.detector_jobs_v4 WHERE id IN (NEW.incumbent_job_id,NEW.challenger_job_id) LOOP
+      expected_job:=jsonb_build_object('schemaVersion',4,'contract','topomare.rockdev.terrain-detector-job.v4',
+        'jobId',item.id,'mode','SHADOW','queuedAt',item.job->'queuedAt','binding',jsonb_build_object(
+        'areaPlaceId',frozen.area_place_id,'areaGeometryRevision',frozen.basis->'areaGeometryRevision',
+        'sourceReleaseId',frozen.basis->'sourceReleaseId','sourceArtifactDigests',frozen.basis->'sourceArtifactDigests',
+        'profileId',item.profile_id,'profileDigest',item.profile_digest,'algorithm','CLIFF_TOE_APRON_V1',
+        'modelVersion',item.model_version,'modelSha256',item.model_sha256));
+      IF item.mode<>'SHADOW' OR item.queued_by_service IS DISTINCT FROM 'rockdev.detector-tuning'
+        OR item.area_binding_id IS DISTINCT FROM frozen.area_binding_id OR item.source_registration_id IS DISTINCT FROM frozen.source_registration_id
+        OR item.source_artifact_digests IS DISTINCT FROM frozen.basis->'sourceArtifactDigests'
+        OR item.profile_digest IS DISTINCT FROM (SELECT configuration_sha256 FROM rockdev.detector_generation_profiles WHERE id=item.profile_id)
+        OR item.job IS DISTINCT FROM expected_job OR (item.job->>'queuedAt')::timestamptz IS DISTINCT FROM item.queued_at
+        OR item.job_sha256 IS DISTINCT FROM encode(public.digest(convert_to(rockdev.canonical_json(item.job),'UTF8'),'sha256'),'hex') THEN
+        RAISE EXCEPTION 'tuning paired shadow job must preserve the exact frozen native binding';
+      END IF;
+    END LOOP;
+  END IF;
+  RETURN NEW;
+END $$;
+CREATE TRIGGER detector_tuning_association_valid BEFORE INSERT ON rockdev.detector_tuning_profile_associations
+  FOR EACH ROW EXECUTE FUNCTION rockdev.validate_detector_tuning_shadow_binding();
+CREATE TRIGGER detector_tuning_pair_valid BEFORE INSERT ON rockdev.detector_tuning_paired_validations
+  FOR EACH ROW EXECUTE FUNCTION rockdev.validate_detector_tuning_shadow_binding();
+
 CREATE FUNCTION rockdev.guard_detector_tuning_activation() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog,rockdev AS $$
 DECLARE area_id uuid; current_revision bigint; policy rockdev.detector_tuning_policies; binding record;
@@ -495,13 +637,14 @@ CREATE TRIGGER detector_tuning_manual_pause AFTER INSERT ON rockdev.detector_gen
 REVOKE ALL ON FUNCTION rockdev.validate_detector_tuning_policy(),rockdev.validate_detector_tuning_event(),
   rockdev.validate_detector_tuning_snapshot(),rockdev.guard_detector_tuning_snapshot_child(),rockdev.validate_detector_tuning_job(),
   rockdev.require_complete_detector_tuning_snapshot(),
+  rockdev.validate_detector_tuning_receipt_row(),rockdev.require_complete_detector_tuning_receipt(),rockdev.validate_detector_tuning_shadow_binding(),
   rockdev.validate_detector_tuning_coverage(),rockdev.guard_detector_tuning_activation(),rockdev.pause_detector_tuning_after_manual_activation() FROM PUBLIC;
 DO $immutable$
 DECLARE table_name text;
 BEGIN
   FOREACH table_name IN ARRAY ARRAY['detector_tuning_policies','detector_tuning_source_coverage',
     'detector_tuning_snapshots','detector_tuning_snapshot_items','detector_tuning_exclusions','detector_tuning_jobs',
-    'detector_tuning_job_events','detector_tuning_search_receipts','detector_tuning_trial_receipts',
+    'detector_tuning_job_events','detector_tuning_receipt_attempts','detector_tuning_search_receipts','detector_tuning_trial_receipts',
     'detector_tuning_selected_configurations','detector_tuning_profile_associations','detector_tuning_paired_validations',
     'detector_tuning_validation_receipts','detector_tuning_decisions','detector_tuning_audit','detector_tuning_outbox'] LOOP
     EXECUTE format('CREATE TRIGGER %I BEFORE UPDATE OR DELETE ON rockdev.%I FOR EACH ROW EXECUTE FUNCTION rockdev.reject_immutable_row_change()',table_name||'_immutable',table_name);

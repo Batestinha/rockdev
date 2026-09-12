@@ -118,11 +118,13 @@ describe("detector-generation migration-phase boundary", () => {
         payload: claimBody })).statusCode).toBe(204);
       expect((await disabled.inject({ method: "POST", url: "/internal/v1/rockdev/detector-tuning/claims", headers: serviceHeaders,
         payload: { ...claimBody, actor: { kind: "SERVICE", name: "forged" } } })).statusCode).toBe(400);
-      for (const [method, path] of [["POST", "claims"], ["GET", `jobs/${profileId}/training`], ["POST", `jobs/${profileId}/heartbeat`]] as const) {
+      for (const [method, path] of [["POST", "claims"], ["GET", `jobs/${profileId}/training`], ["POST", `jobs/${profileId}/heartbeat`], ["POST", `jobs/${profileId}/receipts`]] as const) {
         expect((await disabled.inject({ method, url: `/internal/v1/rockdev/detector-tuning/${path}`, headers,
           ...(method === "POST" ? { payload: {} } : {}) })).statusCode).toBe(401);
       }
       expect((await disabled.inject({ method: "GET", url: `/internal/v1/rockdev/detector-tuning/jobs/${profileId}/training?claimId=${snapshotId}&partition=HOLDOUT`, headers: serviceHeaders })).statusCode).toBe(400);
+      expect((await disabled.inject({ method: "POST", url: `/internal/v1/rockdev/detector-tuning/jobs/${profileId}/receipts`, headers: serviceHeaders,
+        payload: { claimId: snapshotId, canonicalReceipt: "{}", accepted: true } })).statusCode).toBe(400);
       expect((await disabled.inject({ method: "POST", url: `/internal/v1/rockdev/detector-tuning/jobs/${profileId}/heartbeat`, headers: serviceHeaders,
         payload: { claimId: snapshotId, eventId: profileId, expectedEventId: profileId, expectedRevision: 1, completedTrials: 0, phase: "TRAINING", leaseUntil: "2099-01-01T00:00:00Z" } })).statusCode).toBe(400);
       expect((await disabled.inject({ method: "GET", url: internal, headers: serviceHeaders })).statusCode).toBe(204);

@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { canonicalJson, CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION, RockdevTuningWorkSchema, RockdevTuningTrainingPageSchema } from "../../packages/contracts/src/index.ts";
-import { tuningDigest, tuningSpatialPartition } from "../../packages/detector-tuning/src/index.ts";
+import { tuningDigest, tuningSpatialPartition, runTuningSearch, tuningFailureReceipt } from "../../packages/detector-tuning/src/index.ts";
 import { RockdevDetectorGenerationService } from "../../services/api/src/rockdev/detector-generation-service.ts";
 import { RockdevDetectorTuningService } from "../../services/api/src/rockdev/detector-tuning-service.ts";
 import { rejected, transaction } from "./current-place-workflows-fixture.mjs";
 
 const imageDigest = `sha256:${"d".repeat(64)}`;
 const tuningToken = "dedicated-tuning-fixture-token-000001";
+const failureEvidence = {code:"fixture_native_failed",errorSha256:"a".repeat(64),exitCode:1,signal:null,
+  stdoutSha256:"b".repeat(64),stderrSha256:"c".repeat(64),stderrExcerpt:"Fixture native error"};
 const poolFor = client => ({ query: (...args) => client.query(...args),
   connect: async () => ({ query: (...args) => client.query(...args), release() {} }) });
 
@@ -188,13 +190,22 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
     await quickLease.heartbeat(claimed.jobId,{...beat,eventId:randomUUID(),expectedEventId:renewed.lease.eventId,expectedRevision:renewed.lease.revision});
     await new Promise(resolve=>setTimeout(resolve,1_200));
     await assert.rejects(tuning.trainingPage(claimed.jobId,{claimId:claimed.claimId}),/tuning_claim_conflict/u);
+    const lateFailure = tuningFailureReceipt(claimed,new Error("Fixture interrupted input"),failureEvidence);
+    const lateRequest = {claimId:claimed.claimId,canonicalReceipt:canonicalJson(lateFailure)};
+    const lateAck = await tuning.importReceipt(claimed.jobId,lateRequest);
+    assert.deepEqual(lateAck,{jobId:claimed.jobId,receiptSha256:lateFailure.receiptSha256,accepted:false,replayed:false,state:"RUNNING"});
     const recovered=await tuning.claim({claimId:randomUUID(),imageDigest});
     assert.equal(recovered.jobId,claimed.jobId); assert.equal(recovered.snapshotSha256,claimed.snapshotSha256);
     assert.equal(recovered.trainingSha256,claimed.trainingSha256);
     await assert.rejects(tuning.claim(claimRequest),/tuning_claim_conflict/u);
     assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_snapshots")).rows[0].count,1);
     fixture.tuning.work=recovered;
+    assert.deepEqual(await tuning.importReceipt(claimed.jobId,lateRequest),{...lateAck,replayed:true});
+    await assert.rejects(tuning.importReceipt(claimed.jobId,{...lateRequest,claimId:randomUUID()}),/tuning_claim_conflict/u);
+    await transaction(owner,null,()=>rejected(owner,`INSERT INTO rockdev.detector_tuning_search_receipts(job_id,claim_id,outcome,receipt_sha256)
+      VALUES($1,$2,'FAILED',$3)`,[claimed.jobId,claimed.claimId,lateFailure.receiptSha256],/current live claim/u));
     checks.push("tuning heartbeats enforce CAS and idempotency; expired leases are reclaimed without replacing evidence and old claim holders lose access");
+    checks.push("expired tuning failures remain immutable replayable attempts; replaced claim receipts cannot advance the cycle");
 
     const competitor = await connect(); await competitor.query("SET ROLE rockdev_api");
     try {
@@ -218,6 +229,13 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
       JOIN rockdev.detector_tuning_outbox o ON o.event_id=a.id WHERE a.target_id=$1`,[area]);
     assert.equal(events.rows[0].count,5);
     checks.push("independent API connections enforce tuning policy CAS and replay; manual activation atomically pauses and audits the policy");
+    const staleReceipt = await runTuningSearch({...recovered,training:disclosed.map(item=>item.truth),
+      evaluate:async()=>({predictions:[],fullWindowCandidateCount:0})});
+    const staleAck = await tuning.importReceipt(recovered.jobId,{claimId:recovered.claimId,canonicalReceipt:canonicalJson(staleReceipt)});
+    assert.equal(staleAck.accepted,true); assert.equal(staleAck.state,"STALE");
+    assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_trial_receipts WHERE job_id=$1",[recovered.jobId])).rows[0].count,64);
+    assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_profile_associations WHERE job_id=$1",[recovered.jobId])).rows[0].count,0);
+    checks.push("a completed receipt arriving after manual pause retains all trials without changing the stale decision or queuing shadows");
 
     const serviceProfile = randomUUID();
     await transaction(owner,null,async()=>{
@@ -252,7 +270,85 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
     assert.equal(await tuning.nextSourceWork(),null);
     assert.deepEqual((await tuning.status(area)).blockedReasons,["CURRENT_PROFILE_SOURCE_REQUIRED"]);
     checks.push("source supersession follows database binding order even when the new release has an earlier supplied approval date");
+    for (const outcome of ["FAILED","NO_CHANGE","CHALLENGER","REUSE"]) await verifyReceiptOutcome(owner,fixture,tuning,generation,checks,outcome);
   } finally { await api.end(); }
+}
+
+async function verifyReceiptOutcome(owner,fixture,tuning,generation,checks,outcome) {
+  // Reuse the current Area footprint, source metadata and human-evidence seeder.
+  // Each terminal outcome needs its own Area because real cadence is enforced.
+  const basis=fixture.tuning, area=`f${randomUUID().slice(1)}`,sector=randomUUID(),release=randomUUID(),now=new Date().toISOString();
+  for(const [id,original,parent] of [[area,basis.area,basis.region],[sector,basis.sector,area]]) await owner.query(`
+    INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by)
+    SELECT $1,kind,$2,depth,'Receipt workflow fixture','SCOUTED',label_point,footprint,footprint_mode,'DIRECT',created_by
+    FROM rockdev.development_place_containers WHERE id=$3`,[id,parent,original]);
+  const manifest=tuningDigest(release);
+  await owner.query(`INSERT INTO rockdev.geospatial_source_releases(id,region_id,provider,dataset,manifest_sha256,first_observed_at)
+    VALUES($1,'tuning-fixture','Fixture provider','Receipt fixture',$2,$3)`,[release,manifest,now]);
+  const source={...basis.source,sourceReleaseId:release,areaPlaceId:area,sourceManifestSha256:manifest,approvedAt:now,
+    artifacts:basis.source.artifacts.map(artifact=>({...artifact,fileName:`${release}-${artifact.kind}.fixture`,sha256:
+      artifact.kind==="SOURCE_MANIFEST"?manifest:tuningDigest(`${release}:${artifact.kind}`)}))};
+  await generation.registerSourceV2(fixture.actor,{source,accessEvidence:{osmSnapshotAt:now,coordinateReferenceSystem:"EPSG:3763",
+    includedHighwayClasses:["path"],excludedHighwayClasses:["motorway","motorway_link","construction","proposed","platform"],wayCount:1}});
+  const profile=(await generation.create(fixture.actor,{mutationId:randomUUID(),baseProfileId:null,areaPlaceId:area,areaGeometryRevision:1,
+    sourceReleaseId:release,name:"Receipt incumbent",changeReason:"Receipt workflow fixture",configuration:CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION})).profile.profileId;
+  await generation.activate(fixture.actor,profile,{mutationId:randomUUID(),expectedActivationRevision:0,acknowledgeNoShadowComparison:true,reason:"Receipt baseline"});
+  await tuning.setPolicy(fixture.actor,area,{mutationId:randomUUID(),expectedRevision:1,enabled:true,reason:"Receipt fixture"});
+  const sourceWork=await tuning.nextSourceWork(); assert.equal(sourceWork.sourceReleaseId,release);
+  const coverage=(await owner.query("SELECT coverage_json FROM rockdev.detector_tuning_source_coverage LIMIT 1")).rows[0].coverage_json;
+  await tuning.importSourceCoverage(canonicalJson({schemaVersion:1,contract:"topomare.rockdev.detector-tuning-coverage.v1",
+    sourceRegistrationId:sourceWork.sourceRegistrationId,sourceArtifactDigests:Object.fromEntries(source.artifacts.map(item=>[item.kind,item.sha256])),
+    sourceWorkSha256:sourceWork.sourceWorkSha256,coverage,readerImageDigest:imageDigest}));
+  await seedReadyEvidence(owner,{...fixture,tuning:{...basis,area,sector,profile}},generation,sourceWork.sourceRegistrationId);
+  let work;
+  for(let page=0;page<3&&!work;page++) work=await tuning.claim({claimId:randomUUID(),imageDigest});
+  assert.ok(work); assert.equal(work.incumbent.algorithm,"CLIFF_TOE_APRON_V1");
+  const training=[]; let cursor;
+  do { const page=await tuning.trainingPage(work.jobId,{claimId:work.claimId,...(cursor?{cursor}:{})});
+    training.push(...page.items.map(item=>item.truth)); cursor=page.nextCursor;
+  } while(cursor);
+  const predictions=training.filter(item=>item.label==="POSITIVE").map(item=>({id:`prediction:${item.id}`,point:item.point}));
+  let receipt;
+  try { receipt=await runTuningSearch({...work,training,evaluate:async(_configuration,index)=>{
+    if(outcome==="FAILED"&&index===3) throw new Error("Fixture native error");
+    const selected=index===0||outcome==="NO_CHANGE"?[]:predictions;
+    return {predictions:selected,fullWindowCandidateCount:selected.length};
+  }}); } catch(error) { receipt=tuningFailureReceipt(work,error,failureEvidence); }
+  let existingProfile;
+  if(outcome==="REUSE") existingProfile=(await generation.create(fixture.actor,{mutationId:randomUUID(),baseProfileId:profile,areaPlaceId:area,
+    areaGeometryRevision:1,sourceReleaseId:release,name:"Existing matching draft",changeReason:"Reuse fixture",
+    configuration:receipt.trials[receipt.selectedIndex].configuration})).profile.profileId;
+  const request={claimId:work.claimId,canonicalReceipt:canonicalJson(receipt)};
+  const bad=structuredClone(receipt); bad.imageDigest=`sha256:${"e".repeat(64)}`;
+  const {receiptSha256:_digest,...badBody}=bad; bad.receiptSha256=tuningDigest(badBody);
+  await assert.rejects(tuning.importReceipt(work.jobId,{...request,canonicalReceipt:canonicalJson(bad)}),/tuning_receipt_invalid/u);
+  const ack=await tuning.importReceipt(work.jobId,request);
+  assert.equal(ack.accepted,true); assert.equal(ack.state,["CHALLENGER","REUSE"].includes(outcome)?"VALIDATING":outcome);
+  assert.deepEqual(await tuning.importReceipt(work.jobId,request),{...ack,replayed:true});
+  assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_trial_receipts WHERE job_id=$1",[work.jobId])).rows[0].count,receipt.trials.length);
+  const pair=(await owner.query(`SELECT association.profile_id,association.reused,pair.incumbent_job_id,pair.challenger_job_id
+    FROM rockdev.detector_tuning_profile_associations association JOIN rockdev.detector_tuning_paired_validations pair ON pair.job_id=association.job_id
+    WHERE association.job_id=$1`,[work.jobId])).rows[0];
+  if(["CHALLENGER","REUSE"].includes(outcome)) {
+    assert.ok(pair); assert.equal(pair.reused,outcome==="REUSE");
+    if(existingProfile) assert.equal(pair.profile_id,existingProfile);
+    else { const child=await generation.read(pair.profile_id); assert.equal(child.baseProfileId,profile);
+      assert.deepEqual(child.createdBy,{kind:"SERVICE",name:"rockdev.detector-tuning"}); }
+    const jobs=(await owner.query("SELECT job,queued_by_service FROM rockdev.detector_jobs_v4 WHERE id=ANY($1::uuid[])",[[pair.incumbent_job_id,pair.challenger_job_id]])).rows;
+    assert.equal(jobs.length,2);
+    const bindings=jobs.map(row=>{assert.equal(row.job.mode,"SHADOW");assert.equal(row.queued_by_service,"rockdev.detector-tuning");
+      const {profileId,profileDigest,...binding}=row.job.binding; return binding;});
+    assert.deepEqual(bindings[0],bindings[1]);
+    assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_generation_activations WHERE profile_id=$1",[pair.profile_id])).rows[0].count,0);
+  } else assert.equal(pair,undefined);
+  await transaction(owner,null,async()=>{
+    await rejected(owner,"UPDATE rockdev.detector_tuning_receipt_attempts SET canonical_receipt='{}' WHERE job_id=$1",[work.jobId],/immutable/u);
+    await rejected(owner,`INSERT INTO rockdev.detector_tuning_trial_receipts(job_id,trial_index,configuration_sha256,trial)
+      VALUES($1,63,$2,$3)`,[work.jobId,receipt.trials[0].configurationSha256,receipt.trials[0]],/accepted receipt entry/u);
+    await rejected(owner,`INSERT INTO rockdev.detector_tuning_selected_configurations(job_id,trial_index,configuration_sha256)
+      VALUES($1,0,$2)`,[work.jobId,receipt.trials[1].configurationSha256],/accepted trial index/u);
+  });
+  checks.push(`tuning ${outcome} receipt imports once with exact trials and guarded selection${pair?", matched full-Area service shadows and no activation":", terminal decision and no draft"}`);
 }
 
 async function seedReadyEvidence(owner,fixture,generation,sourceRegistrationId) {

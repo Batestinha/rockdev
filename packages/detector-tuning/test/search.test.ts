@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { canonicalJson, CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION as incumbent,
   CLIFF_TOE_APRON_V1_PARAMETERS, RockdevCliffToeApronConfigurationSchema } from "@topomare/rockdev-contracts";
-import { parameterValue, runTuningSearch, tuningDigest, TuningSearchFailure, validateTuningSearchReceipt,
+import { parameterValue, runTuningSearch, tuningDigest, tuningFailureReceipt, TuningSearchFailure, validateTuningSearchReceipt,
   type TuningSearchInput } from "../src/index.js";
 
 const training: TuningSearchInput["training"] = [0, 60, 200, 260].map((x, index) => ({
@@ -70,5 +70,24 @@ describe("deterministic detector tuning search", () => {
     expect(failure).toBeInstanceOf(TuningSearchFailure);
     expect((failure as TuningSearchFailure).completedTrials).toHaveLength(3);
     expect((failure as TuningSearchFailure).cause).toMatchObject({ message: "native generator failed" });
+    const evidence = { code: "native_failed", errorSha256: "c".repeat(64), exitCode: 1, signal: null,
+      stdoutSha256: "d".repeat(64), stderrSha256: "e".repeat(64), stderrExcerpt: "fixture failure" };
+    const failed = tuningFailureReceipt(context, failure, evidence);
+    expect(failed.failure).toMatchObject({ phase: "EVALUATION", trialIndex: 3 });
+    expect(failed.trials).toHaveLength(3);
+    expect(validateTuningSearchReceipt(canonicalJson(failed), context)).toEqual(failed);
+    const forged = structuredClone(failed); forged.failure.configuration = incumbent;
+    const { receiptSha256: _digest, ...body } = forged; forged.receiptSha256 = tuningDigest(body);
+    expect(() => validateTuningSearchReceipt(canonicalJson(forged), context)).toThrow("failed_configuration_mismatch");
+    const inputFailure = tuningFailureReceipt(context, new Error("source checksum failed"), evidence);
+    expect(inputFailure.trials).toHaveLength(0); expect(inputFailure.failure.phase).toBe("INPUT");
+    expect(validateTuningSearchReceipt(canonicalJson(inputFailure), context)).toEqual(inputFailure);
+    try {
+      await runTuningSearch({ ...context, evaluate: async () => ({ predictions, fullWindowCandidateCount: 2 }),
+        onTrial: async trial => { if (trial.index === 63) throw new Error("heartbeat failed"); } });
+    } catch (error) { failure = error; }
+    const reportFailure = tuningFailureReceipt(context, failure, evidence);
+    expect(reportFailure.trials).toHaveLength(64); expect(reportFailure.failure).toMatchObject({ phase: "REPORTING", trialIndex: 63 });
+    expect(validateTuningSearchReceipt(canonicalJson(reportFailure), context)).toEqual(reportFailure);
   });
 });

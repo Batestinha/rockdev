@@ -124,6 +124,37 @@ export const RockdevTuningSearchReceiptSchema = z.object({
   }
 });
 export type RockdevTuningSearchReceipt = z.infer<typeof RockdevTuningSearchReceiptSchema>;
+export const RockdevTuningFailureEvidenceSchema = z.object({
+  code: z.string().regex(/^[a-z][a-z0-9_]{0,99}$/u), errorSha256: Sha256Schema,
+  exitCode: z.number().int().min(-2_147_483_648).max(2_147_483_647).nullable(),
+  signal: z.string().regex(/^SIG[A-Z0-9]{1,16}$/u).nullable(), stdoutSha256: Sha256Schema, stderrSha256: Sha256Schema,
+  stderrExcerpt: z.string().max(2_000),
+}).strict();
+export type RockdevTuningFailureEvidence = z.infer<typeof RockdevTuningFailureEvidenceSchema>;
+export const RockdevTuningFailureReceiptSchema = z.object({
+  schemaVersion: z.literal(1), contract: z.literal(ROCKDEV_TUNING_SEARCH_CONTRACT),
+  snapshotSha256: Sha256Schema, imageDigest: RockdevTuningImageDigestSchema,
+  optimizerVersion: z.literal("CLIFF_TOE_NSGA2_V1"), seed: Sha256Schema,
+  trials: z.array(RockdevTuningTrialSchema).max(64), outcome: z.literal("FAILED"),
+  failure: RockdevTuningFailureEvidenceSchema.extend({ phase: z.enum(["INPUT", "CONFIGURATION", "EVALUATION", "REPORTING"]),
+    trialIndex: z.number().int().min(0).max(63).nullable(), configuration: RockdevCliffToeApronConfigurationSchema.nullable() }).strict(),
+  receiptSha256: Sha256Schema,
+}).strict().superRefine((receipt, context) => {
+  const { failure, trials } = receipt;
+  if (trials.some((trial, index) => trial.index !== index) || new Set(trials.map(trial => trial.configurationSha256)).size !== trials.length ||
+      (failure.phase === "INPUT" && (trials.length !== 0 || failure.trialIndex !== null || failure.configuration !== null)) ||
+      (failure.phase === "CONFIGURATION" && (trials.length === 64 || failure.trialIndex !== trials.length || failure.configuration !== null)) ||
+      (failure.phase === "EVALUATION" && (trials.length === 64 || failure.trialIndex !== trials.length || failure.configuration === null)) ||
+      (failure.phase === "REPORTING" && (trials.length === 0 || failure.trialIndex !== trials.length - 1 || failure.configuration === null))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "failed tuning receipts must retain the exact completed history and failed stage" });
+  }
+});
+export type RockdevTuningFailureReceipt = z.infer<typeof RockdevTuningFailureReceiptSchema>;
+export const RockdevTuningReceiptSchema = z.union([RockdevTuningSearchReceiptSchema, RockdevTuningFailureReceiptSchema]);
+export type RockdevTuningReceipt = z.infer<typeof RockdevTuningReceiptSchema>;
+export const RockdevTuningReceiptImportRequestSchema = z.object({ claimId: UuidSchema,
+  canonicalReceipt: z.string().min(1).max(16 * 1_048_576) }).strict();
+export type RockdevTuningReceiptImportRequest = z.infer<typeof RockdevTuningReceiptImportRequestSchema>;
 
 export const RockdevTuningPolicyRequestSchema = z.object({
   mutationId: UuidSchema, expectedRevision: z.number().int().nonnegative().safe(), enabled: z.boolean(),
@@ -143,6 +174,9 @@ export const RockdevTuningReadinessSchema = z.object({
   nextEligibleAt: IsoDateTimeSchema.nullable(),
 }).strict();
 export const RockdevTuningJobStateSchema = z.enum(["RUNNING", "VALIDATING", "NO_CHANGE", "ACTIVATED", "REJECTED", "STALE", "FAILED"]);
+export const RockdevTuningReceiptImportResponseSchema = z.object({ jobId: UuidSchema, receiptSha256: Sha256Schema,
+  accepted: z.boolean(), replayed: z.boolean(), state: RockdevTuningJobStateSchema }).strict();
+export type RockdevTuningReceiptImportResponse = z.infer<typeof RockdevTuningReceiptImportResponseSchema>;
 export const RockdevTuningStatusSchema = z.object({
   policy: RockdevTuningPolicySchema.nullable(), readiness: RockdevTuningReadinessSchema.nullable(),
   blockedReasons: z.array(z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/u)).max(30),

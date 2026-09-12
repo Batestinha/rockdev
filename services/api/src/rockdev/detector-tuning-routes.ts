@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
 import { UuidSchema, RockdevTuningClaimRequestSchema, RockdevTuningTrainingPageRequestSchema,
-  RockdevTuningHeartbeatRequestSchema } from "@topomare/rockdev-contracts";
+  RockdevTuningHeartbeatRequestSchema, RockdevTuningReceiptImportRequestSchema } from "@topomare/rockdev-contracts";
 import { RockdevDetectorTuningError, type RockdevDetectorTuningService } from "./detector-tuning-service.js";
 
 export function registerDetectorTuningRoutes(input: {
@@ -64,6 +64,15 @@ export function registerDetectorTuningRoutes(input: {
       z.object({}).strict().parse(request.query);
       const { jobId } = z.object({ jobId: UuidSchema }).strict().parse(request.params);
       return await input.service.heartbeat(jobId, RockdevTuningHeartbeatRequestSchema.parse(request.body));
+    } catch (error) { return failure(error, reply); }
+  });
+  input.server.post("/internal/v1/rockdev/detector-tuning/jobs/:jobId/receipts", { bodyLimit: 32 * 1_048_576 }, async (request, reply) => {
+    if (!authorized(request, reply)) return;
+    try {
+      z.object({}).strict().parse(request.query);
+      const { jobId } = z.object({ jobId: UuidSchema }).strict().parse(request.params);
+      const result = await input.service.importReceipt(jobId, RockdevTuningReceiptImportRequestSchema.parse(request.body));
+      return reply.code(result.replayed ? 200 : 201).send(result);
     } catch (error) { return failure(error, reply); }
   });
 }

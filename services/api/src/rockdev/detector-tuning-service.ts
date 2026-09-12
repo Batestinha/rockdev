@@ -6,15 +6,18 @@ import {
   RockdevTuningClaimRequestSchema, RockdevTuningWorkSchema, RockdevTuningTrainingItemSchema,
   RockdevTuningTrainingPageSchema, RockdevTuningTrainingPageRequestSchema,
   RockdevTuningHeartbeatRequestSchema, RockdevTuningHeartbeatResponseSchema,
+  RockdevTuningReceiptImportRequestSchema, RockdevTuningReceiptImportResponseSchema,
   RockdevTuningPolicyRequestSchema, RockdevTuningPolicySchema, RockdevTuningStatusSchema, UuidSchema,
   type RockdevTuningPolicy, type RockdevTuningPolicyRequest, type RockdevTuningStatus, type RockdevTuningSourceWork,
   type RockdevTuningClaimRequest, type RockdevTuningWork, type RockdevTuningTrainingItem,
   type RockdevTuningTrainingPageRequest, type RockdevTuningTrainingPage, type RockdevTuningHeartbeatRequest,
   type RockdevTuningHeartbeatResponse, type RockdevCliffToeApronConfiguration,
+  type RockdevTuningReceiptImportRequest, type RockdevTuningReceiptImportResponse,
 } from "@topomare/rockdev-contracts";
-import { prepareTuningEvidence, tuningDigest, TuningEvidenceSchema, TuningHierarchyNodeSchema } from "@topomare/rockdev-detector-tuning";
+import { prepareTuningEvidence, tuningDigest, TuningEvidenceSchema, TuningHierarchyNodeSchema, validateTuningSearchReceipt } from "@topomare/rockdev-detector-tuning";
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
+import { RockdevDetectorGenerationService } from "./detector-generation-service.js";
 
 interface PolicyRow {
   id: string; area_place_id: string; revision: string; enabled: boolean; reason: string;
@@ -183,6 +186,85 @@ export class RockdevDetectorTuningService {
         lease: this.lease(current), replayed: false });
     } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
     finally { client.release(); }
+  }
+
+  async importReceipt(jobId: string, input: RockdevTuningReceiptImportRequest): Promise<RockdevTuningReceiptImportResponse> {
+    UuidSchema.parse(jobId); const request = RockdevTuningReceiptImportRequestSchema.parse(input);
+    if (Buffer.byteLength(request.canonicalReceipt) > 16 * 1_048_576) throw new RockdevDetectorTuningError("tuning_receipt_too_large");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN"); await this.lockClaim(client, request.claimId);
+      const job = await this.lockedJob(client, jobId);
+      const issued = (await client.query(`SELECT 1 FROM rockdev.detector_tuning_job_events WHERE job_id=$1 AND claim_id=$2 LIMIT 1`,
+        [jobId, request.claimId])).rowCount;
+      if (!issued) throw new RockdevDetectorTuningError("tuning_claim_conflict");
+      let receipt: ReturnType<typeof validateTuningSearchReceipt>;
+      try {
+        receipt = validateTuningSearchReceipt(request.canonicalReceipt, { snapshotSha256: job.snapshot_sha256,
+          imageDigest: job.snapshot.imageDigest, incumbent: job.snapshot.incumbent, priorConfigurations: job.snapshot.priorConfigurations,
+          training: job.snapshot.evidence.items.filter(item => item.partition === "TRAIN").map(({ id, label, point, localeId, block }) =>
+            ({ id, label, point, localeId, block })) });
+      } catch { throw new RockdevDetectorTuningError("tuning_receipt_invalid"); }
+      const existing = (await client.query<{ canonical_receipt: string }>(`SELECT canonical_receipt FROM rockdev.detector_tuning_receipt_attempts
+        WHERE job_id=$1 AND claim_id=$2`, [jobId, request.claimId])).rows[0];
+      if (existing && existing.canonical_receipt !== request.canonicalReceipt) throw new RockdevDetectorTuningError("tuning_receipt_conflict");
+      const accepted = (await client.query<{ claim_id: string }>("SELECT claim_id FROM rockdev.detector_tuning_search_receipts WHERE job_id=$1", [jobId])).rows[0];
+      if (existing) {
+        await client.query("COMMIT"); return RockdevTuningReceiptImportResponseSchema.parse({ jobId, receiptSha256: receipt.receiptSha256,
+          accepted: accepted?.claim_id === request.claimId, replayed: true, state: job.state });
+      }
+      await client.query(`INSERT INTO rockdev.detector_tuning_receipt_attempts(job_id,claim_id,outcome,canonical_receipt,receipt_sha256)
+        VALUES($1,$2,$3,$4,$5)`, [jobId, request.claimId, receipt.outcome, request.canonicalReceipt, receipt.receiptSha256]);
+      // Late results remain immutable attempts. They cannot replace a newer
+      // claim's accepted search or start shadow work after a terminal decision.
+      const mayAccept = !accepted && job.claim_id === request.claimId &&
+        ((job.state === "RUNNING" && job.live) || ["STALE", "FAILED", "REJECTED"].includes(job.state));
+      await this.workAudit(client, jobId, "detector.tuning.receipt_recorded", { claimId: request.claimId,
+        receiptSha256: receipt.receiptSha256, outcome: receipt.outcome, accepted: mayAccept });
+      if (mayAccept) {
+        await client.query(`INSERT INTO rockdev.detector_tuning_search_receipts(job_id,claim_id,outcome,receipt_sha256)
+          VALUES($1,$2,$3,$4)`, [jobId, request.claimId, receipt.outcome, receipt.receiptSha256]);
+        await client.query(`INSERT INTO rockdev.detector_tuning_trial_receipts(job_id,trial_index,configuration_sha256,trial)
+          SELECT $1,(trial->>'index')::integer,trial->>'configurationSha256',trial FROM jsonb_array_elements($2::jsonb) trial`,
+        [jobId, canonicalJson(receipt.trials)]);
+        if (receipt.outcome !== "FAILED") await client.query(`INSERT INTO rockdev.detector_tuning_selected_configurations(job_id,trial_index,configuration_sha256)
+          VALUES($1,$2,$3)`, [jobId, receipt.selectedIndex, receipt.trials[receipt.selectedIndex]!.configurationSha256]);
+        if (job.state === "RUNNING") {
+          if (!await this.frozenBasisCurrent(client, job)) await this.staleJob(client, job, "FROZEN_BASIS_CHANGED");
+          else if (receipt.outcome !== "CHALLENGER") await this.finishSearch(client, job, receipt.outcome, {
+            receiptSha256: receipt.receiptSha256, completedTrials: receipt.trials.length,
+            ...(receipt.outcome === "FAILED" ? { failureCode: receipt.failure.code } : {}) });
+          else {
+            const pair = await new RockdevDetectorGenerationService(this.pool).queueTuningShadows(client, jobId), pairId = randomUUID();
+            await client.query(`INSERT INTO rockdev.detector_tuning_profile_associations(job_id,profile_id,reused) VALUES($1,$2,$3)`,
+              [jobId, pair.profileId, pair.reused]);
+            await client.query(`INSERT INTO rockdev.detector_tuning_paired_validations(id,job_id,incumbent_job_id,challenger_job_id)
+              VALUES($1,$2,$3,$4)`, [pairId, jobId, pair.incumbentJobId, pair.challengerJobId]);
+            await this.appendEvent(client, jobId, job.claim_id, job, { kind: "SHADOWS_QUEUED", pairedValidationId: pairId,
+              completedTrials: 64 }, randomUUID(), "VALIDATING");
+            await this.workAudit(client, jobId, "detector.tuning.shadows_queued", { pairedValidationId: pairId, ...pair });
+          }
+        }
+      }
+      const current = await this.lockedJob(client, jobId);
+      await client.query("COMMIT"); return RockdevTuningReceiptImportResponseSchema.parse({ jobId, receiptSha256: receipt.receiptSha256,
+        accepted: mayAccept, replayed: false, state: current.state });
+    } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
+    finally { client.release(); }
+  }
+
+  private async frozenBasisCurrent(client: PoolClient, job: JobRow): Promise<boolean> {
+    if (!job.policy_current || job.snapshot.imageDigest !== this.imageDigest) return false;
+    const policy = await this.currentPolicy(client, job.area_place_id);
+    if (!policy) return false;
+    try {
+      const assessment = await this.assess(client, job.area_place_id, job.snapshot.cutoffAt);
+      return tuningDigest(this.basis(assessment, policy)) === job.snapshot.basisSha256 &&
+        assessment.evidence.evidenceSha256 === job.snapshot.evidence.evidenceSha256;
+    } catch (error) {
+      if (error instanceof RockdevDetectorTuningError && /^[A-Z_]+$/u.test(error.code)) return false;
+      throw error;
+    }
   }
 
   async nextSourceWork(): Promise<RockdevTuningSourceWork | null> {
@@ -527,18 +609,20 @@ export class RockdevDetectorTuningService {
     return RockdevTuningWorkSchema.parse({ ...body, workSha256: tuningDigest(body), claimId: job.claim_id, lease: this.lease(job) });
   }
   private async appendEvent(client: PoolClient, jobId: string, claimId: string, previous: JobRow | null,
-    detail: Record<string, unknown>, eventId: string = randomUUID(), state: "RUNNING" | "STALE" = "RUNNING") {
+    detail: Record<string, unknown>, eventId: string = randomUUID(), state: "RUNNING" | "STALE" | "FAILED" | "NO_CHANGE" | "VALIDATING" = "RUNNING") {
     await client.query(`INSERT INTO rockdev.detector_tuning_job_events(id,job_id,revision,previous_event_id,state,claim_id,
       lease_until,detail,actor_service) VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+($7::integer*interval '1 second'),$8::jsonb,'rockdev.detector-tuning')`,
     [eventId, jobId, Number(previous?.revision ?? 0) + 1, previous?.event_id ?? null, state, claimId, this.leaseSeconds, canonicalJson(detail)]);
   }
   private async staleJob(client: PoolClient, job: JobRow, reason: string): Promise<void> {
-    const decisionId = randomUUID(), detail = { reason, snapshotSha256: job.snapshot_sha256 };
+    await this.finishSearch(client, job, "STALE", { reason, completedTrials: job.detail.completedTrials ?? 0 });
+  }
+  private async finishSearch(client: PoolClient, job: JobRow, outcome: "STALE" | "FAILED" | "NO_CHANGE", input: Record<string, unknown>): Promise<void> {
+    const decisionId = randomUUID(), detail = { ...input, snapshotSha256: job.snapshot_sha256 };
     await client.query(`INSERT INTO rockdev.detector_tuning_decisions(id,job_id,outcome,detail,actor_service)
-      VALUES($1,$2,'STALE',$3::jsonb,'rockdev.detector-tuning')`, [decisionId, job.job_id, canonicalJson(detail)]);
-    await this.appendEvent(client, job.job_id, job.claim_id, job, { kind: "STALE", reason, decisionId,
-      completedTrials: job.detail.completedTrials ?? 0 }, randomUUID(), "STALE");
-    await this.workAudit(client, job.job_id, "detector.tuning.decided", { decisionId, outcome: "STALE", ...detail });
+      VALUES($1,$2,$3,$4::jsonb,'rockdev.detector-tuning')`, [decisionId, job.job_id, outcome, canonicalJson(detail)]);
+    await this.appendEvent(client, job.job_id, job.claim_id, job, { kind: outcome, decisionId, ...input }, randomUUID(), outcome);
+    await this.workAudit(client, job.job_id, "detector.tuning.decided", { decisionId, outcome, ...detail });
   }
   private async workAudit(client: PoolClient, jobId: string, action: string, detail: Record<string, unknown>) {
     const eventId = randomUUID();
