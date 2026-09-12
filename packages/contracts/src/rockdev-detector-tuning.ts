@@ -45,6 +45,32 @@ export const RockdevTuningCoverageReceiptSchema = z.object({ schemaVersion: z.li
 export type RockdevTuningCoverageReceipt = z.infer<typeof RockdevTuningCoverageReceiptSchema>;
 export const RockdevTuningCoverageImportResponseSchema = z.object({ sourceRegistrationId: UuidSchema,
   receiptSha256: Sha256Schema, replayed: z.boolean() }).strict();
+export const RockdevTuningClaimRequestSchema = z.object({ claimId: UuidSchema, imageDigest: RockdevTuningImageDigestSchema }).strict();
+export type RockdevTuningClaimRequest = z.infer<typeof RockdevTuningClaimRequestSchema>;
+export const RockdevTuningLeaseSchema = z.object({ eventId: UuidSchema, revision: z.number().int().positive().safe(),
+  expiresAt: IsoDateTimeSchema }).strict();
+export const RockdevTuningTrainingItemSchema = z.object({ ordinal: z.number().int().min(0).max(9_999),
+  truth: RockdevTuningTruthSchema, window: RockdevTuningCoverageGeometrySchema }).strict();
+export type RockdevTuningTrainingItem = z.infer<typeof RockdevTuningTrainingItemSchema>;
+export const RockdevTuningWorkSchema = z.object({ jobId: UuidSchema, claimId: UuidSchema,
+  snapshotSha256: Sha256Schema, imageDigest: RockdevTuningImageDigestSchema, source: RockdevTuningSourceWorkSchema,
+  incumbent: RockdevCliffToeApronConfigurationSchema, priorConfigurations: z.array(RockdevCliffToeApronConfigurationSchema).max(15),
+  trainingItemCount: z.number().int().min(40).max(10_000), trainingSha256: Sha256Schema,
+  workSha256: Sha256Schema, lease: RockdevTuningLeaseSchema }).strict();
+export type RockdevTuningWork = z.infer<typeof RockdevTuningWorkSchema>;
+export const RockdevTuningTrainingPageRequestSchema = z.object({ claimId: UuidSchema,
+  cursor: z.string().regex(/^[A-Za-z0-9_-]{40,512}$/u).optional() }).strict();
+export type RockdevTuningTrainingPageRequest = z.infer<typeof RockdevTuningTrainingPageRequestSchema>;
+export const RockdevTuningTrainingPageSchema = z.object({ jobId: UuidSchema, claimId: UuidSchema, snapshotSha256: Sha256Schema,
+  items: z.array(RockdevTuningTrainingItemSchema).min(1).max(100), nextCursor: z.string().max(512).nullable() }).strict();
+export type RockdevTuningTrainingPage = z.infer<typeof RockdevTuningTrainingPageSchema>;
+export const RockdevTuningHeartbeatRequestSchema = z.object({ claimId: UuidSchema, eventId: UuidSchema,
+  expectedEventId: UuidSchema, expectedRevision: z.number().int().positive().safe(),
+  completedTrials: z.number().int().min(0).max(64), phase: z.enum(["TRAINING", "SEARCH", "RECEIPT"]) }).strict();
+export type RockdevTuningHeartbeatRequest = z.infer<typeof RockdevTuningHeartbeatRequestSchema>;
+export const RockdevTuningHeartbeatResponseSchema = z.object({ jobId: UuidSchema, claimId: UuidSchema,
+  lease: RockdevTuningLeaseSchema, replayed: z.boolean() }).strict();
+export type RockdevTuningHeartbeatResponse = z.infer<typeof RockdevTuningHeartbeatResponseSchema>;
 const Count = z.number().int().nonnegative().max(10_000);
 export const RockdevTuningCountsSchema = z.object({ tp: Count, fp: Count, fn: Count, tn: Count }).strict();
 export const RockdevTuningMetricsSchema = RockdevTuningCountsSchema.extend({

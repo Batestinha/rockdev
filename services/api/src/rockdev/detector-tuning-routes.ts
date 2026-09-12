@@ -1,6 +1,8 @@
 import { timingSafeEqual } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
+import { UuidSchema, RockdevTuningClaimRequestSchema, RockdevTuningTrainingPageRequestSchema,
+  RockdevTuningHeartbeatRequestSchema } from "@topomare/rockdev-contracts";
 import { RockdevDetectorTuningError, type RockdevDetectorTuningService } from "./detector-tuning-service.js";
 
 export function registerDetectorTuningRoutes(input: {
@@ -38,6 +40,30 @@ export function registerDetectorTuningRoutes(input: {
       const body = z.object({ canonicalReceipt: z.string().min(1).max(12 * 1_048_576) }).strict().parse(request.body);
       const result = await input.service.importSourceCoverage(body.canonicalReceipt);
       return reply.code(result.replayed ? 200 : 201).send(result);
+    } catch (error) { return failure(error, reply); }
+  });
+  input.server.post("/internal/v1/rockdev/detector-tuning/claims", { bodyLimit: 4_096 }, async (request, reply) => {
+    if (!authorized(request, reply)) return;
+    try {
+      z.object({}).strict().parse(request.query);
+      const body = RockdevTuningClaimRequestSchema.parse(request.body);
+      if (!input.enabled) return reply.code(204).send();
+      return await input.service.claim(body) ?? reply.code(204).send();
+    } catch (error) { return failure(error, reply); }
+  });
+  input.server.get("/internal/v1/rockdev/detector-tuning/jobs/:jobId/training", async (request, reply) => {
+    if (!authorized(request, reply)) return;
+    try {
+      const { jobId } = z.object({ jobId: UuidSchema }).strict().parse(request.params);
+      return await input.service.trainingPage(jobId, RockdevTuningTrainingPageRequestSchema.parse(request.query));
+    } catch (error) { return failure(error, reply); }
+  });
+  input.server.post("/internal/v1/rockdev/detector-tuning/jobs/:jobId/heartbeat", { bodyLimit: 4_096 }, async (request, reply) => {
+    if (!authorized(request, reply)) return;
+    try {
+      z.object({}).strict().parse(request.query);
+      const { jobId } = z.object({ jobId: UuidSchema }).strict().parse(request.params);
+      return await input.service.heartbeat(jobId, RockdevTuningHeartbeatRequestSchema.parse(request.body));
     } catch (error) { return failure(error, reply); }
   });
 }

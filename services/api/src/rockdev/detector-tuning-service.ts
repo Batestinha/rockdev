@@ -1,9 +1,16 @@
-import { randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
+import { z } from "zod";
 import {
   canonicalJson, RockdevCliffToeApronConfigurationSchema, RockdevTuningImageDigestSchema,
   RockdevTuningCoverageReceiptSchema, RockdevTuningSourceWorkSchema,
+  RockdevTuningClaimRequestSchema, RockdevTuningWorkSchema, RockdevTuningTrainingItemSchema,
+  RockdevTuningTrainingPageSchema, RockdevTuningTrainingPageRequestSchema,
+  RockdevTuningHeartbeatRequestSchema, RockdevTuningHeartbeatResponseSchema,
   RockdevTuningPolicyRequestSchema, RockdevTuningPolicySchema, RockdevTuningStatusSchema, UuidSchema,
   type RockdevTuningPolicy, type RockdevTuningPolicyRequest, type RockdevTuningStatus, type RockdevTuningSourceWork,
+  type RockdevTuningClaimRequest, type RockdevTuningWork, type RockdevTuningTrainingItem,
+  type RockdevTuningTrainingPageRequest, type RockdevTuningTrainingPage, type RockdevTuningHeartbeatRequest,
+  type RockdevTuningHeartbeatResponse, type RockdevCliffToeApronConfiguration,
 } from "@topomare/rockdev-contracts";
 import { prepareTuningEvidence, tuningDigest, TuningEvidenceSchema, TuningHierarchyNodeSchema } from "@topomare/rockdev-detector-tuning";
 import type { PoolClient } from "pg";
@@ -20,13 +27,162 @@ interface SourceRow {
   configuration: unknown; activation_id: string; activation_revision: string;
   coverage_receipt_sha256: string | null; coverage_artifacts: unknown; reader_image_digest: string | null;
 }
+interface FrozenSnapshot {
+  schemaVersion: 1; contract: string; basis: Record<string, unknown>; basisSha256: string; cutoffAt: string;
+  evidence: ReturnType<typeof prepareTuningEvidence>; optimizerVersion: string; imageDigest: string;
+  sourceWork: RockdevTuningSourceWork; incumbent: RockdevCliffToeApronConfiguration;
+  priorConfigurations: RockdevCliffToeApronConfiguration[]; trainingItemCount: number; trainingSha256: string;
+}
+interface JobRow {
+  job_id: string; area_place_id: string; snapshot_id: string; snapshot_sha256: string; snapshot: FrozenSnapshot;
+  event_id: string; revision: string; claim_id: string; state: string; lease_until: Date;
+  live: boolean; policy_current: boolean; detail: { completedTrials?: number; requestSha256?: string };
+}
 export class RockdevDetectorTuningError extends Error {
   constructor(readonly code: string) { super(code); }
 }
 export class RockdevDetectorTuningService {
   readonly imageDigest: string;
-  constructor(private readonly pool: DatabasePool, options: { imageDigest: string }) {
+  private readonly cursorKey: Buffer | undefined;
+  private readonly leaseSeconds: number;
+  // Scheduling hint only: every candidate is rechecked in the database. Keep
+  // bounded polls moving past paused/unready Areas without persisting read work.
+  private admissionAfterAreaId: string | null = null;
+  constructor(private readonly pool: DatabasePool, options: { imageDigest: string; token?: string; leaseSeconds?: number }) {
     this.imageDigest = RockdevTuningImageDigestSchema.parse(options.imageDigest);
+    this.leaseSeconds = z.number().int().min(1).max(300).parse(options.leaseSeconds ?? 300);
+    if (options.token !== undefined) this.cursorKey = createHash("sha256").update("rockdev.detector-tuning.cursor.v1\0")
+      .update(z.string().regex(/^[A-Za-z0-9._~-]{32,512}$/u).parse(options.token)).digest();
+  }
+
+  async claim(input: RockdevTuningClaimRequest): Promise<RockdevTuningWork | null> {
+    const request = RockdevTuningClaimRequestSchema.parse(input);
+    if (!this.cursorKey) throw new RockdevDetectorTuningError("tuning_worker_boundary_unconfigured");
+    if (request.imageDigest !== this.imageDigest) throw new RockdevDetectorTuningError("tuning_image_mismatch");
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN"); await this.lockClaim(client, request.claimId);
+      const replay = (await client.query<{ job_id: string }>("SELECT job_id FROM rockdev.detector_tuning_job_events WHERE claim_id=$1 LIMIT 1", [request.claimId])).rows[0];
+      if (replay) {
+        const job = await this.lockedJob(client, replay.job_id);
+        await this.requireLiveClaim(client, job, request.claimId);
+        const work = this.presentWork(job); await client.query("COMMIT"); return work;
+      }
+      if (!(await this.cutoffComplete(client))) { await client.query("COMMIT"); return null; }
+      const candidateQuery = `
+        SELECT policy.area_place_id,active.claim_id FROM rockdev.current_detector_tuning_policy policy
+        LEFT JOIN LATERAL (SELECT state.claim_id,state.state,state.lease_until,j.created_at
+          FROM rockdev.detector_tuning_jobs j JOIN rockdev.detector_tuning_snapshots s ON s.id=j.snapshot_id
+          JOIN rockdev.current_detector_tuning_job_state state ON state.job_id=j.id
+          WHERE s.area_place_id=policy.area_place_id ORDER BY j.created_at DESC,j.id DESC LIMIT 1) active ON true
+        WHERE ($1::uuid IS NULL OR policy.area_place_id>$1) AND
+          (policy.enabled OR (active.state='RUNNING' AND active.lease_until<=clock_timestamp()))
+          AND (active.state IS NULL OR active.state NOT IN ('RUNNING','VALIDATING')
+          OR (active.state='RUNNING' AND active.lease_until<=clock_timestamp()))
+        ORDER BY policy.area_place_id LIMIT 32`;
+      let candidates = (await client.query<{ area_place_id: string; claim_id: string | null }>(candidateQuery, [this.admissionAfterAreaId])).rows;
+      if (candidates.length === 0 && this.admissionAfterAreaId !== null) {
+        this.admissionAfterAreaId = null;
+        candidates = (await client.query<{ area_place_id: string; claim_id: string | null }>(candidateQuery, [null])).rows;
+      }
+      for (const candidate of candidates) {
+        this.admissionAfterAreaId = candidate.area_place_id;
+        await client.query("SAVEPOINT tuning_candidate");
+        try {
+          if (candidate.claim_id && candidate.claim_id !== request.claimId) {
+            const locked = (await client.query<{ locked: boolean }>("SELECT pg_try_advisory_xact_lock(hashtextextended($1::text,0)) AS locked",
+              [`rockdev:detector-tuning-claim:${candidate.claim_id}`])).rows[0]!.locked;
+            if (!locked) throw new RockdevDetectorTuningError("CANDIDATE_BUSY");
+          }
+          const locked = (await client.query<{ locked: boolean }>("SELECT pg_try_advisory_xact_lock(hashtextextended($1::text,0)) AS locked",
+            [`rockdev:detector-generation-activation:${candidate.area_place_id}`])).rows[0]!.locked;
+          if (!locked) throw new RockdevDetectorTuningError("CANDIDATE_BUSY");
+          const policy = await this.currentPolicy(client, candidate.area_place_id);
+          if (!policy) throw new RockdevDetectorTuningError("POLICY_PAUSED");
+          const current = (await client.query<{ job_id: string }>(`SELECT j.id AS job_id FROM rockdev.detector_tuning_jobs j
+            JOIN rockdev.detector_tuning_snapshots s ON s.id=j.snapshot_id JOIN rockdev.current_detector_tuning_job_state state ON state.job_id=j.id
+            WHERE s.area_place_id=$1 AND state.state IN ('RUNNING','VALIDATING') ORDER BY j.created_at DESC,j.id DESC LIMIT 1`, [candidate.area_place_id])).rows[0];
+          if (current) {
+            const job = await this.lockedJob(client, current.job_id);
+            if (job.live || job.state !== "RUNNING" || job.claim_id !== candidate.claim_id) throw new RockdevDetectorTuningError("CANDIDATE_BUSY");
+            let fresh = false;
+            try {
+              const assessment = await this.assess(client, candidate.area_place_id, job.snapshot.cutoffAt);
+              fresh = job.snapshot.imageDigest === this.imageDigest && job.policy_current &&
+                tuningDigest(this.basis(assessment, policy)) === job.snapshot.basisSha256 &&
+                assessment.evidence.evidenceSha256 === job.snapshot.evidence.evidenceSha256;
+            } catch (error) { if (!(error instanceof RockdevDetectorTuningError) || !/^[A-Z_]+$/u.test(error.code)) throw error; }
+            if (!fresh) {
+              await this.staleJob(client, job, "FROZEN_BASIS_CHANGED");
+              await client.query("RELEASE SAVEPOINT tuning_candidate"); continue;
+            }
+            await this.appendEvent(client, job.job_id, request.claimId, job, { kind: "RECLAIM", completedTrials: 0 });
+            const work = this.presentWork(await this.lockedJob(client, job.job_id));
+            await client.query("COMMIT"); return work;
+          }
+          if (!policy.enabled) throw new RockdevDetectorTuningError("POLICY_PAUSED");
+          const assessment = await this.assess(client, candidate.area_place_id);
+          if (!assessment.evidence.readiness.ready) throw new RockdevDetectorTuningError("EVIDENCE_NOT_READY");
+          const work = await this.freezeAndClaim(client, policy, assessment, request.claimId);
+          await client.query("COMMIT"); return work;
+        } catch (error) {
+          await client.query("ROLLBACK TO SAVEPOINT tuning_candidate"); await client.query("RELEASE SAVEPOINT tuning_candidate");
+          if (!(error instanceof RockdevDetectorTuningError) || !/^[A-Z_]+$/u.test(error.code)) throw error;
+        }
+      }
+      await client.query("COMMIT"); return null;
+    } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
+    finally { client.release(); }
+  }
+
+  async trainingPage(jobId: string, input: RockdevTuningTrainingPageRequest): Promise<RockdevTuningTrainingPage> {
+    UuidSchema.parse(jobId); const request = RockdevTuningTrainingPageRequestSchema.parse(input);
+    const offset = request.cursor ? this.decodeCursor(request.cursor, jobId, request.claimId) : 0;
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN"); await this.lockClaim(client, request.claimId);
+      const job = await this.lockedJob(client, jobId); await this.requireLiveClaim(client, job, request.claimId);
+      const rows = (await client.query<{ ordinal: number; item: unknown; window_json: unknown }>(`
+        SELECT ordinal,item,window_json FROM rockdev.detector_tuning_snapshot_items
+        WHERE snapshot_id=$1 AND partition='TRAIN' AND ordinal>=$2 ORDER BY ordinal LIMIT 51`, [job.snapshot_id, offset])).rows;
+      const items: RockdevTuningTrainingItem[] = []; let bytes = 0;
+      for (const row of rows) {
+        const entry = this.trainingItem(row.ordinal, row.item, row.window_json), size = Buffer.byteLength(canonicalJson(entry));
+        if (items.length === 50 || bytes + size > 1_048_576) break;
+        if (entry.ordinal !== offset + items.length) throw new RockdevDetectorTuningError("tuning_training_integrity");
+        items.push(entry); bytes += size;
+      }
+      if (items.length === 0) throw new RockdevDetectorTuningError("tuning_training_page_unavailable");
+      const next = offset + items.length;
+      const result = RockdevTuningTrainingPageSchema.parse({ jobId, claimId: request.claimId, snapshotSha256: job.snapshot_sha256, items,
+        nextCursor: next < job.snapshot.trainingItemCount ? this.encodeCursor(jobId, request.claimId, next) : null });
+      await client.query("COMMIT"); return result;
+    } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
+    finally { client.release(); }
+  }
+
+  async heartbeat(jobId: string, input: RockdevTuningHeartbeatRequest): Promise<RockdevTuningHeartbeatResponse> {
+    UuidSchema.parse(jobId); const request = RockdevTuningHeartbeatRequestSchema.parse(input);
+    const requestSha256 = tuningDigest({ jobId, request }), client = await this.pool.connect();
+    try {
+      await client.query("BEGIN"); await this.lockClaim(client, request.claimId);
+      const job = await this.lockedJob(client, jobId); await this.requireLiveClaim(client, job, request.claimId);
+      const previous = (await client.query<{ job_id: string; claim_id: string; revision: string; lease_until: Date; detail: { requestSha256?: string } }>(
+        "SELECT job_id,claim_id,revision,lease_until,detail FROM rockdev.detector_tuning_job_events WHERE id=$1", [request.eventId])).rows[0];
+      if (previous) {
+        if (previous.job_id !== jobId || previous.claim_id !== request.claimId || previous.detail.requestSha256 !== requestSha256) throw new RockdevDetectorTuningError("tuning_event_conflict");
+        await client.query("COMMIT"); return RockdevTuningHeartbeatResponseSchema.parse({ jobId, claimId: request.claimId,
+          lease: { eventId: request.eventId, revision: Number(previous.revision), expiresAt: previous.lease_until.toISOString() }, replayed: true });
+      }
+      if (job.event_id !== request.expectedEventId || Number(job.revision) !== request.expectedRevision ||
+          request.completedTrials < (job.detail.completedTrials ?? 0)) throw new RockdevDetectorTuningError("tuning_event_conflict");
+      await this.appendEvent(client, jobId, request.claimId, job, { kind: "HEARTBEAT", requestSha256,
+        phase: request.phase, completedTrials: request.completedTrials }, request.eventId);
+      const current = await this.lockedJob(client, jobId);
+      await client.query("COMMIT"); return RockdevTuningHeartbeatResponseSchema.parse({ jobId, claimId: request.claimId,
+        lease: this.lease(current), replayed: false });
+    } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
+    finally { client.release(); }
   }
 
   async nextSourceWork(): Promise<RockdevTuningSourceWork | null> {
@@ -271,6 +427,145 @@ export class RockdevDetectorTuningService {
     return { source, artifacts, sourceArtifactDigests, configuration, cutoffAt: cutoff, evidence };
   }
 
+  private basis(assessment: Awaited<ReturnType<RockdevDetectorTuningService["assess"]>>, policy: PolicyRow) {
+    const source = assessment.source;
+    return { areaId: policy.area_place_id, policyId: policy.id, areaBindingId: source.area_binding_id,
+      areaGeometryRevision: Number(source.area_geometry_revision), sourceRegistrationId: source.source_registration_id,
+      sourceReleaseId: source.source_release_id, sourceArtifactDigests: assessment.sourceArtifactDigests,
+      coverageReceiptSha256: source.coverage_receipt_sha256, readerImageDigest: source.reader_image_digest,
+      incumbentProfileId: source.profile_id, configurationSha256: source.profile_digest,
+      activationId: source.activation_id, activationRevision: Number(source.activation_revision), hierarchy: assessment.evidence.hierarchy };
+  }
+  private async freezeAndClaim(client: PoolClient, policy: PolicyRow,
+    assessment: Awaited<ReturnType<RockdevDetectorTuningService["assess"]>>, claimId: string): Promise<RockdevTuningWork> {
+    const training = assessment.evidence.items.filter(item => item.partition === "TRAIN");
+    const windows = (await client.query<{ id: string; window: unknown }>(`SELECT item->>'id' AS id,
+      ST_AsGeoJSON(ST_Multi(ST_CollectionExtract(ST_Intersection(coverage.coverage,
+        ST_MakeEnvelope((item->'point'->>0)::double precision-300,(item->'point'->>1)::double precision-300,
+          (item->'point'->>0)::double precision+300,(item->'point'->>1)::double precision+300,3763)),3)),15,0)::jsonb AS window
+      FROM jsonb_array_elements($1::jsonb) item CROSS JOIN rockdev.detector_tuning_source_coverage coverage
+      WHERE coverage.source_registration_id=$2`, [canonicalJson(training), assessment.source.source_registration_id])).rows;
+    const byId = new Map(windows.map(row => [row.id, row.window]));
+    const disclosed = training.map((item, ordinal) => this.trainingItem(ordinal, item, byId.get(item.id)));
+    if (disclosed.some(item => Buffer.byteLength(canonicalJson(item)) > 1_048_576)) throw new RockdevDetectorTuningError("TRAINING_WINDOW_CAPACITY");
+    const previous = (await client.query<{ configuration: unknown }>(`SELECT configuration FROM (
+      SELECT DISTINCT ON (p.configuration_sha256) p.configuration,p.configuration_sha256,v.recorded_at
+      FROM rockdev.detector_tuning_profile_associations association
+      JOIN rockdev.detector_generation_profiles p ON p.id=association.profile_id
+      JOIN rockdev.detector_tuning_jobs j ON j.id=association.job_id JOIN rockdev.detector_tuning_snapshots s ON s.id=j.snapshot_id
+      JOIN rockdev.detector_tuning_decisions d ON d.job_id=j.id AND d.outcome='ACTIVATED'
+      JOIN rockdev.detector_tuning_validation_receipts v ON v.paired_validation_id=d.paired_validation_id AND v.passed
+      WHERE s.area_place_id=$1 AND p.configuration_sha256<>$2 AND p.configuration->'reasonThresholds'=$3::jsonb
+      ORDER BY p.configuration_sha256,v.recorded_at DESC) passed ORDER BY recorded_at DESC,configuration_sha256 LIMIT 15`,
+    [policy.area_place_id, assessment.source.profile_digest, canonicalJson(assessment.configuration.reasonThresholds)])).rows;
+    const basis = this.basis(assessment, policy), snapshotId = randomUUID(), jobId = randomUUID();
+    const snapshot: FrozenSnapshot = { schemaVersion: 1, contract: "topomare.rockdev.detector-tuning-snapshot.v1", basis,
+      basisSha256: tuningDigest(basis), cutoffAt: assessment.cutoffAt, evidence: assessment.evidence,
+      optimizerVersion: "CLIFF_TOE_NSGA2_V1", imageDigest: this.imageDigest,
+      sourceWork: await this.sourceWork(client, assessment.source.source_registration_id), incumbent: assessment.configuration,
+      priorConfigurations: previous.map(row => RockdevCliffToeApronConfigurationSchema.parse(row.configuration)),
+      trainingItemCount: disclosed.length, trainingSha256: tuningDigest(disclosed) };
+    const snapshotSha256 = tuningDigest(snapshot);
+    if (Buffer.byteLength(canonicalJson(snapshot)) > 16 * 1_048_576) throw new RockdevDetectorTuningError("SNAPSHOT_CAPACITY");
+    await client.query(`INSERT INTO rockdev.detector_tuning_snapshots(id,area_place_id,policy_id,area_binding_id,
+      source_registration_id,incumbent_profile_id,activation_id,cutoff_at,basis,basis_sha256,evidence_sha256,snapshot,
+      snapshot_sha256,optimizer_version,image_digest) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12::jsonb,$13,$14,$15)`,
+    [snapshotId, policy.area_place_id, policy.id, assessment.source.area_binding_id, assessment.source.source_registration_id,
+      assessment.source.profile_id, assessment.source.activation_id, assessment.cutoffAt, canonicalJson(basis), snapshot.basisSha256,
+      assessment.evidence.evidenceSha256, canonicalJson(snapshot), snapshotSha256, snapshot.optimizerVersion, this.imageDigest]);
+    const items = [...training, ...assessment.evidence.items.filter(item => item.partition === "HOLDOUT")].map((item, ordinal) => ({
+      ordinal, item, window: item.partition === "TRAIN" ? byId.get(item.id) : {} }));
+    await client.query(`INSERT INTO rockdev.detector_tuning_snapshot_items(snapshot_id,evidence_id,ordinal,label,partition,
+      point,spatial_block,locale_id,item,window_json)
+      SELECT $1,entry->'item'->>'id',(entry->>'ordinal')::integer,entry->'item'->>'label',entry->'item'->>'partition',
+        ST_SetSRID(ST_MakePoint((entry->'item'->'point'->>0)::double precision,(entry->'item'->'point'->>1)::double precision),3763),
+        entry->'item'->>'block',(entry->'item'->>'localeId')::uuid,entry->'item',entry->'window'
+      FROM jsonb_array_elements($2::jsonb) entry`, [snapshotId, canonicalJson(items)]);
+    await client.query(`INSERT INTO rockdev.detector_tuning_exclusions(snapshot_id,evidence_id,exclusion)
+      SELECT $1,entry->>'id',entry FROM jsonb_array_elements($2::jsonb) entry`, [snapshotId, canonicalJson(assessment.evidence.exclusions)]);
+    await client.query(`INSERT INTO rockdev.detector_tuning_jobs(id,snapshot_id,claim_mutation_id,actor_service)
+      VALUES($1,$2,$3,'rockdev.detector-tuning')`, [jobId, snapshotId, claimId]);
+    await this.appendEvent(client, jobId, claimId, null, { kind: "CLAIM", completedTrials: 0 });
+    await this.workAudit(client, jobId, "detector.tuning.claimed", { jobId, snapshotSha256, claimId });
+    return this.presentWork(await this.lockedJob(client, jobId));
+  }
+  private trainingItem(ordinal: number, input: unknown, window: unknown): RockdevTuningTrainingItem {
+    const item = z.object({ id: z.string(), label: z.string(), point: z.unknown(), localeId: z.string(), block: z.string() }).parse(input);
+    return RockdevTuningTrainingItemSchema.parse({ ordinal, truth: item, window });
+  }
+  private async lockClaim(client: PoolClient, claimId: string): Promise<void> {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))", [`rockdev:detector-tuning-claim:${claimId}`]);
+  }
+  private async lockedJob(client: PoolClient, jobId: string): Promise<JobRow> {
+    const area = (await client.query<{ area_place_id: string }>(`SELECT s.area_place_id FROM rockdev.detector_tuning_jobs j
+      JOIN rockdev.detector_tuning_snapshots s ON s.id=j.snapshot_id WHERE j.id=$1`, [jobId])).rows[0];
+    if (!area) throw new RockdevDetectorTuningError("tuning_job_not_found");
+    await this.lockArea(client, area.area_place_id);
+    const job = (await client.query<JobRow>(`SELECT j.id AS job_id,s.id AS snapshot_id,s.area_place_id,s.snapshot_sha256,s.snapshot,
+      state.id AS event_id,state.revision,state.claim_id,state.state,state.lease_until,state.detail,
+      state.lease_until>clock_timestamp() AS live,coalesce(policy.enabled AND policy.id=s.policy_id,false) AS policy_current
+      FROM rockdev.detector_tuning_jobs j JOIN rockdev.detector_tuning_snapshots s ON s.id=j.snapshot_id
+      JOIN rockdev.current_detector_tuning_job_state state ON state.job_id=j.id
+      LEFT JOIN rockdev.current_detector_tuning_policy policy ON policy.area_place_id=s.area_place_id WHERE j.id=$1`, [jobId])).rows[0];
+    if (!job || tuningDigest(job.snapshot) !== job.snapshot_sha256) throw new RockdevDetectorTuningError("tuning_snapshot_integrity");
+    return job;
+  }
+  private async requireLiveClaim(client: PoolClient, job: JobRow, claimId: string): Promise<void> {
+    if (job.claim_id !== claimId || job.state !== "RUNNING" || !job.live) throw new RockdevDetectorTuningError("tuning_claim_conflict");
+    if (!job.policy_current || job.snapshot.imageDigest !== this.imageDigest) {
+      await this.staleJob(client, job, "POLICY_OR_IMAGE_CHANGED");
+      // The rejected read/heartbeat must retain the terminal decision.
+      await client.query("COMMIT"); throw new RockdevDetectorTuningError("tuning_cycle_stale");
+    }
+  }
+  private lease(job: JobRow) { return { eventId: job.event_id, revision: Number(job.revision), expiresAt: job.lease_until.toISOString() }; }
+  private presentWork(job: JobRow): RockdevTuningWork {
+    const snapshot = job.snapshot;
+    const body = { jobId: job.job_id, snapshotSha256: job.snapshot_sha256, imageDigest: snapshot.imageDigest,
+      source: snapshot.sourceWork, incumbent: snapshot.incumbent, priorConfigurations: snapshot.priorConfigurations,
+      trainingItemCount: snapshot.trainingItemCount, trainingSha256: snapshot.trainingSha256 };
+    return RockdevTuningWorkSchema.parse({ ...body, workSha256: tuningDigest(body), claimId: job.claim_id, lease: this.lease(job) });
+  }
+  private async appendEvent(client: PoolClient, jobId: string, claimId: string, previous: JobRow | null,
+    detail: Record<string, unknown>, eventId: string = randomUUID(), state: "RUNNING" | "STALE" = "RUNNING") {
+    await client.query(`INSERT INTO rockdev.detector_tuning_job_events(id,job_id,revision,previous_event_id,state,claim_id,
+      lease_until,detail,actor_service) VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()+($7::integer*interval '1 second'),$8::jsonb,'rockdev.detector-tuning')`,
+    [eventId, jobId, Number(previous?.revision ?? 0) + 1, previous?.event_id ?? null, state, claimId, this.leaseSeconds, canonicalJson(detail)]);
+  }
+  private async staleJob(client: PoolClient, job: JobRow, reason: string): Promise<void> {
+    const decisionId = randomUUID(), detail = { reason, snapshotSha256: job.snapshot_sha256 };
+    await client.query(`INSERT INTO rockdev.detector_tuning_decisions(id,job_id,outcome,detail,actor_service)
+      VALUES($1,$2,'STALE',$3::jsonb,'rockdev.detector-tuning')`, [decisionId, job.job_id, canonicalJson(detail)]);
+    await this.appendEvent(client, job.job_id, job.claim_id, job, { kind: "STALE", reason, decisionId,
+      completedTrials: job.detail.completedTrials ?? 0 }, randomUUID(), "STALE");
+    await this.workAudit(client, job.job_id, "detector.tuning.decided", { decisionId, outcome: "STALE", ...detail });
+  }
+  private async workAudit(client: PoolClient, jobId: string, action: string, detail: Record<string, unknown>) {
+    const eventId = randomUUID();
+    await client.query(`INSERT INTO rockdev.detector_tuning_audit(id,actor_service,action,target_id,detail)
+      VALUES($1,'rockdev.detector-tuning',$2,$3,$4::jsonb)`, [eventId, action, jobId, canonicalJson(detail)]);
+    await client.query(`INSERT INTO rockdev.detector_tuning_outbox(event_id,aggregate_id,event_kind,payload)
+      VALUES($1,$2,$3,$4::jsonb)`, [eventId, jobId, action, canonicalJson(detail)]);
+  }
+  private encodeCursor(jobId: string, claimId: string, ordinal: number): string {
+    if (!this.cursorKey) throw new RockdevDetectorTuningError("tuning_worker_boundary_unconfigured");
+    const nonce = randomBytes(12), cipher = createCipheriv("aes-256-gcm", this.cursorKey, nonce);
+    const encrypted = Buffer.concat([cipher.update(canonicalJson([jobId, claimId, ordinal]), "utf8"), cipher.final()]);
+    return Buffer.concat([nonce, encrypted, cipher.getAuthTag()]).toString("base64url");
+  }
+  private decodeCursor(value: string, jobId: string, claimId: string): number {
+    try {
+      if (!this.cursorKey) throw new Error("unconfigured cursor");
+      const data = Buffer.from(value, "base64url");
+      if (data.length < 29 || data.toString("base64url") !== value) throw new Error("invalid cursor encoding");
+      const decipher = createDecipheriv("aes-256-gcm", this.cursorKey, data.subarray(0, 12));
+      decipher.setAuthTag(data.subarray(-16));
+      const body = z.tuple([UuidSchema, UuidSchema, z.number().int().min(1).max(9_999)]).parse(JSON.parse(
+        new TextDecoder("utf8", { fatal: true }).decode(Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()]))));
+      if (body[0] !== jobId || body[1] !== claimId) throw new Error("crossed cursor");
+      return body[2];
+    } catch { throw new RockdevDetectorTuningError("tuning_cursor_invalid"); }
+  }
   private async cutoffComplete(client: PoolClient): Promise<boolean> {
     return (await client.query<{ complete: boolean }>("SELECT EXISTS(SELECT 1 FROM rockdev.active_client_retirements WHERE client_epoch=2) AS complete")).rows[0]!.complete;
   }

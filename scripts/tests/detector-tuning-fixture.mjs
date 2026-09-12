@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { canonicalJson, CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION } from "../../packages/contracts/src/index.ts";
-import { tuningDigest } from "../../packages/detector-tuning/src/index.ts";
+import { canonicalJson, CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION, RockdevTuningWorkSchema, RockdevTuningTrainingPageSchema } from "../../packages/contracts/src/index.ts";
+import { tuningDigest, tuningSpatialPartition } from "../../packages/detector-tuning/src/index.ts";
 import { RockdevDetectorGenerationService } from "../../services/api/src/rockdev/detector-generation-service.ts";
 import { RockdevDetectorTuningService } from "../../services/api/src/rockdev/detector-tuning-service.ts";
 import { rejected, transaction } from "./current-place-workflows-fixture.mjs";
 
 const imageDigest = `sha256:${"d".repeat(64)}`;
+const tuningToken = "dedicated-tuning-fixture-token-000001";
 const poolFor = client => ({ query: (...args) => client.query(...args),
   connect: async () => ({ query: (...args) => client.query(...args), release() {} }) });
 
@@ -15,18 +16,19 @@ const poolFor = client => ({ query: (...args) => client.query(...args),
 export async function verifyDetectorTuning(owner, fixture, checks, connect, { cutoffReady }) {
   const api = await connect(); await api.query("SET ROLE rockdev_api");
   const generation = new RockdevDetectorGenerationService(poolFor(api));
-  const tuning = new RockdevDetectorTuningService(poolFor(api), { imageDigest });
+  const tuning = new RockdevDetectorTuningService(poolFor(api), { imageDigest,token:tuningToken });
   try {
     if (!cutoffReady) {
       await tuning.setPolicy(fixture.actor,fixture.area,{ mutationId:randomUUID(),expectedRevision:0,enabled:false,reason:"Pre-cutoff pause" });
       await assert.rejects(tuning.setPolicy(fixture.actor,fixture.area,{ mutationId:randomUUID(),expectedRevision:1,enabled:true,reason:"Too early" }),/tuning_cutoff_required/u);
       assert.deepEqual((await tuning.status(fixture.area)).blockedReasons,["POLICY_PAUSED","CUTOFF_REQUIRED"]);
       assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_jobs")).rows[0].count,0);
+      assert.equal(await tuning.claim({claimId:randomUUID(),imageDigest}),null);
       checks.push("tuning policies remain paused before cutoff and rejected enablement creates no work");
       return;
     }
     {
-      const region = randomUUID(), area = randomUUID(), sector = randomUUID();
+      const region = randomUUID(), area = `f${randomUUID().slice(1)}`, sector = randomUUID();
       const geometry = { type: "Polygon", coordinates: [[[-9.1,37.9],[-8.9,37.9],[-8.9,38.1],[-9.1,38.1],[-9.1,37.9]]] };
       for (const [id,kind,parent,depth] of [[region,"REGION",null,0],[area,"AREA",region,1],[sector,"SECTOR",area,2]]) {
         await owner.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by)
@@ -105,11 +107,98 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
     const insufficient = await tuning.status(area);
     assert.equal(insufficient.readiness.positive,1); assert.equal(insufficient.readiness.negative,0); assert.equal(insufficient.readiness.ready,false);
     assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_snapshots")).rows[0].count,0);
+    assert.equal(await tuning.claim({claimId:randomUUID(),imageDigest}),null);
     checks.push("real tuning readiness requires exact source coverage and current human evidence; insufficient evidence creates no snapshot or job");
+
+    await seedReadyEvidence(owner,fixture,generation,sourceRow.id);
+    assert.equal((await tuning.status(area)).readiness.ready,true);
+    // More than one admission page of opted-in Areas lacks source/evidence.
+    // They must not indefinitely hide the ready Area later in the ordering.
+    const unreadyAreas=Array.from({length:33},()=>`00000000-${randomUUID().slice(9)}`);
+    await owner.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by)
+      SELECT incoming.id::uuid,'AREA',parent_id,depth,'Unready admission fixture','SCOUTED',label_point,footprint,footprint_mode,'DIRECT',created_by
+      FROM rockdev.development_place_containers basis CROSS JOIN unnest($2::text[]) incoming(id) WHERE basis.id=$1`,[area,unreadyAreas]);
+    for(const unreadyArea of unreadyAreas) await tuning.setPolicy(fixture.actor,unreadyArea,{mutationId:randomUUID(),expectedRevision:0,enabled:true,reason:"Admission pagination fixture"});
+    assert.equal(await tuning.claim({claimId:randomUUID(),imageDigest}),null);
+    let claimRequest,claimed;
+    const competingClaim=await connect(); await competingClaim.query("SET ROLE rockdev_api");
+    try {
+      const other=new RockdevDetectorTuningService(poolFor(competingClaim),{imageDigest,token:tuningToken});
+      assert.equal(await other.claim({claimId:randomUUID(),imageDigest}),null);
+      const attempts=await Promise.all([tuning,other].map(async service=>{
+        const request={claimId:randomUUID(),imageDigest}; return {request,work:await service.claim(request)};
+      }));
+      const winners=attempts.filter(attempt=>attempt.work!==null); assert.equal(winners.length,1);
+      claimRequest=winners[0].request; claimed=winners[0].work;
+    } finally { await competingClaim.end(); }
+    assert.ok(claimed); RockdevTuningWorkSchema.parse(claimed);
+    assert.deepEqual(await tuning.claim(claimRequest),claimed);
+    assert.equal(await tuning.claim({claimId:randomUUID(),imageDigest}),null);
+    const snapshotRow = (await owner.query("SELECT id,snapshot FROM rockdev.detector_tuning_snapshots WHERE snapshot_sha256=$1",[claimed.snapshotSha256])).rows[0];
+    const holdoutIds = new Set(snapshotRow.snapshot.evidence.items.filter(item=>item.partition==="HOLDOUT").map(item=>item.id));
+    const disclosed = []; let cursor;
+    do {
+      const page = await tuning.trainingPage(claimed.jobId,{claimId:claimed.claimId,...(cursor?{cursor}:{})});
+      RockdevTuningTrainingPageSchema.parse(page);
+      for (const item of page.items) {
+        assert.deepEqual(Object.keys(item.truth).sort(),["block","id","label","localeId","point"]);
+        assert.equal(holdoutIds.has(item.truth.id),false); assert.equal(tuningSpatialPartition(item.truth.block),"TRAIN");
+      }
+      disclosed.push(...page.items);
+      if (!cursor) {
+        assert.ok(page.nextCursor);
+        const responseBytes=JSON.stringify({claimed,page});
+        for (const id of holdoutIds) assert.equal(responseBytes.includes(id),false);
+        await assert.rejects(tuning.trainingPage(claimed.jobId,{claimId:randomUUID(),cursor:page.nextCursor}),/tuning_cursor_invalid/u);
+        await assert.rejects(tuning.trainingPage(claimed.jobId,{claimId:claimed.claimId,cursor:`${page.nextCursor.slice(0,-2)}AA`}),/tuning_cursor_invalid/u);
+        await assert.rejects(tuning.trainingPage(randomUUID(),{claimId:claimed.claimId,cursor:page.nextCursor}),/tuning_cursor_invalid/u);
+      }
+      cursor=page.nextCursor;
+    } while(cursor);
+    assert.equal(disclosed.length,claimed.trainingItemCount); assert.equal(tuningDigest(disclosed),claimed.trainingSha256);
+    assert.deepEqual(disclosed.map(item=>item.ordinal),disclosed.map((_,index)=>index));
+    const insertSnapshot=`INSERT INTO rockdev.detector_tuning_snapshots(id,area_place_id,policy_id,area_binding_id,source_registration_id,
+      incumbent_profile_id,activation_id,cutoff_at,basis,basis_sha256,evidence_sha256,snapshot,snapshot_sha256,optimizer_version,image_digest)
+      SELECT $1,area_place_id,policy_id,area_binding_id,source_registration_id,incumbent_profile_id,activation_id,$2,$3::jsonb,$4,
+        evidence_sha256,$5::jsonb,$6,optimizer_version,image_digest FROM rockdev.detector_tuning_snapshots WHERE id=$7`;
+    for(const crossed of [false,true]) {
+      const copy=structuredClone(snapshotRow.snapshot); copy.cutoffAt=new Date().toISOString();
+      if(crossed) { copy.basis.policyId=randomUUID(); copy.basisSha256=tuningDigest(copy.basis); }
+      await assert.rejects(transaction(owner,null,()=>owner.query(insertSnapshot,[randomUUID(),copy.cutoffAt,
+        canonicalJson(copy.basis),copy.basisSha256,canonicalJson(copy),tuningDigest(copy),snapshotRow.id])),
+      crossed?/current policy, hierarchy/u:/complete eligible partitions/u);
+    }
+    await transaction(owner,null,async()=>{
+      await rejected(owner,`INSERT INTO rockdev.detector_tuning_exclusions(snapshot_id,evidence_id,exclusion)
+        VALUES($1,'extra','{}')`,[snapshotRow.id],/sealed/u);
+      await rejected(owner,`INSERT INTO rockdev.detector_tuning_job_events(id,job_id,revision,previous_event_id,state,claim_id,lease_until,detail,actor_service)
+        VALUES($1,$2,2,$3,'RUNNING',$4,clock_timestamp()+interval '10 minutes','{}','rockdev.detector-tuning')`,
+      [randomUUID(),claimed.jobId,claimed.lease.eventId,claimed.claimId],/lease predecessor/u);
+    });
+    checks.push("bounded admission advances beyond unready Areas; independent connections freeze and claim ready tuning work once");
+    checks.push("SQL rejects crossed snapshot policy bindings and incomplete snapshot commits; claimed items remain sealed and leases are bounded");
+    checks.push("paginated disclosure contains training truth and clipped windows only, with complete digests and claim-bound opaque cursors");
+    const beat={claimId:claimed.claimId,eventId:randomUUID(),expectedEventId:claimed.lease.eventId,
+      expectedRevision:claimed.lease.revision,completedTrials:0,phase:"TRAINING"};
+    const renewed=await tuning.heartbeat(claimed.jobId,beat);
+    assert.deepEqual(await tuning.heartbeat(claimed.jobId,beat),{...renewed,replayed:true});
+    await assert.rejects(tuning.heartbeat(claimed.jobId,{...beat,completedTrials:1}),/tuning_event_conflict/u);
+    await assert.rejects(tuning.heartbeat(claimed.jobId,{...beat,eventId:randomUUID()}),/tuning_event_conflict/u);
+    const quickLease=new RockdevDetectorTuningService(poolFor(api),{imageDigest,token:tuningToken,leaseSeconds:1});
+    await quickLease.heartbeat(claimed.jobId,{...beat,eventId:randomUUID(),expectedEventId:renewed.lease.eventId,expectedRevision:renewed.lease.revision});
+    await new Promise(resolve=>setTimeout(resolve,1_200));
+    await assert.rejects(tuning.trainingPage(claimed.jobId,{claimId:claimed.claimId}),/tuning_claim_conflict/u);
+    const recovered=await tuning.claim({claimId:randomUUID(),imageDigest});
+    assert.equal(recovered.jobId,claimed.jobId); assert.equal(recovered.snapshotSha256,claimed.snapshotSha256);
+    assert.equal(recovered.trainingSha256,claimed.trainingSha256);
+    await assert.rejects(tuning.claim(claimRequest),/tuning_claim_conflict/u);
+    assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_snapshots")).rows[0].count,1);
+    fixture.tuning.work=recovered;
+    checks.push("tuning heartbeats enforce CAS and idempotency; expired leases are reclaimed without replacing evidence and old claim holders lose access");
 
     const competitor = await connect(); await competitor.query("SET ROLE rockdev_api");
     try {
-      const second = new RockdevDetectorTuningService(poolFor(competitor),{imageDigest});
+      const second = new RockdevDetectorTuningService(poolFor(competitor),{imageDigest,token:tuningToken});
       const responses = await Promise.allSettled([tuning,second].map(service=>service.setPolicy(fixture.actor,area,
         { mutationId:randomUUID(),expectedRevision:2,enabled:false,reason:"Concurrent pause" })));
       assert.equal(responses.filter(result=>result.status==="fulfilled").length,1);
@@ -122,6 +211,9 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
     const manualPause = await tuning.status(area);
     assert.equal(manualPause.policy.enabled,false); assert.equal(manualPause.policy.revision,5);
     assert.equal(manualPause.policy.manualActivationId,nextActivation.activationId);
+    await assert.rejects(tuning.trainingPage(fixture.tuning.work.jobId,{claimId:fixture.tuning.work.claimId}),/tuning_cycle_stale/u);
+    assert.equal((await tuning.status(area)).currentCycle.state,"STALE");
+    assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_decisions WHERE job_id=$1 AND outcome='STALE'",[fixture.tuning.work.jobId])).rows[0].count,1);
     const events = await owner.query(`SELECT count(*)::int AS count FROM rockdev.detector_tuning_audit a
       JOIN rockdev.detector_tuning_outbox o ON o.event_id=a.id WHERE a.target_id=$1`,[area]);
     assert.equal(events.rows[0].count,5);
@@ -161,4 +253,54 @@ export async function verifyDetectorTuning(owner, fixture, checks, connect, { cu
     assert.deepEqual((await tuning.status(area)).blockedReasons,["CURRENT_PROFILE_SOURCE_REQUIRED"]);
     checks.push("source supersession follows database binding order even when the new release has an earlier supplied approval date");
   } finally { await api.end(); }
+}
+
+async function seedReadyEvidence(owner,fixture,generation,sourceRegistrationId) {
+  const {area,sector,profile}=fixture.tuning, now=new Date().toISOString();
+  const blocks=(await owner.query(`SELECT x,y FROM rockdev.detector_tuning_source_coverage c,
+    LATERAL generate_series(floor(ST_XMin(c.coverage::box3d)/2000)::integer, floor(ST_XMax(c.coverage::box3d)/2000)::integer) x,
+    LATERAL generate_series(floor(ST_YMin(c.coverage::box3d)/2000)::integer, floor(ST_YMax(c.coverage::box3d)/2000)::integer) y
+    WHERE c.source_registration_id=$1 AND ST_Covers(c.coverage,ST_MakeEnvelope(x*2000+400,y*2000+400,x*2000+1600,y*2000+1600,3763))
+      AND NOT ST_DWithin(ST_Transform(ST_SetSRID(ST_MakePoint(-9,38),4326),3763),ST_SetSRID(ST_MakePoint(x*2000+1000,y*2000+1000),3763),2000)
+    ORDER BY x,y LIMIT 200`,[sourceRegistrationId])).rows;
+  const selected=[...blocks.filter(({x,y})=>tuningSpatialPartition(`${x}:${y}`)==="TRAIN").slice(0,3),
+    ...blocks.filter(({x,y})=>tuningSpatialPartition(`${x}:${y}`)==="HOLDOUT").slice(0,3)];
+  assert.equal(selected.length,6);
+  const job=await generation.createJob(fixture.actor,{mutationId:randomUUID(),areaPlaceId:area,profileId:profile,mode:"SHADOW"});
+  const run=randomUUID(), runDigest=tuningDigest(run);
+  await owner.query(`INSERT INTO rockdev.detector_runs_v4(id,job_id,profile_id,profile_digest,algorithm,candidate_count,candidates_sha256,
+    receipt,receipt_sha256,generated_at) VALUES($1,$2,$3,$4,'CLIFF_TOE_APRON_V1',60,$5,'{}',$5,$6)`,
+  [run,job.jobId,profile,job.job.binding.profileDigest,runDigest,now]);
+  const blob=(await owner.query(`SELECT blob.* FROM rockdev.detector_evidence_photos photo JOIN rockdev.media_blobs blob ON blob.id=photo.blob_id WHERE photo.id=$1`,[fixture.photos[0]])).rows[0];
+  for (const block of selected) for(let index=0;index<20;index++) {
+    const point=(await owner.query(`SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_MakePoint($1,$2),3763),4326),15,0)::jsonb AS point`,
+      [block.x*2000+800+(index%5)*100,block.y*2000+800+Math.floor(index/5)*100])).rows[0].point;
+    if(index<10) {
+      await owner.query(`INSERT INTO rockdev.boulders(id,name,source_feature_id,current_source_version,created_by,source_kind,place_epoch,parent_place_id,location,position_source,creation_origin)
+        VALUES($1,'Current tuning positive',NULL,NULL,$2,'DIRECT',2,$3,ST_GeomFromGeoJSON($4),'MANUAL','DIRECT')`,[randomUUID(),fixture.actor,sector,point]);
+      continue;
+    }
+    // The existing verified fixture blob is reused; each human observation has
+    // its own current candidate, photo, policy-2 review and resolved identity.
+    const candidate=randomUUID(),upload=randomUUID(),photo=randomUUID(),review=randomUUID();
+    await owner.query(`INSERT INTO rockdev.detector_candidates_v4(id,run_id,candidate_kind,location,footprint,profile_id,
+      profile_digest,component_scores,weighted_score,source_cliff_evidence,descent_trace_summary,descent_trace_sha256,
+      landing_evidence,reason_codes,candidate_evidence_sha256)
+      SELECT $1,$2,'CLIFF_TOE',ST_GeomFromGeoJSON($3),footprint,$4,$5,'{}',0.5,'{}','{}',$6,'{}','{}',$6
+      FROM rockdev.development_place_containers WHERE id=$7`,[candidate,run,point,profile,job.job.binding.profileDigest,tuningDigest(candidate),area]);
+    await owner.query(`INSERT INTO rockdev.detector_evidence_upload_intents(id,candidate_v4_id,actor_user_id,mutation_id,request_sha256,
+      original_file_name,staged_object_key,expected_sha256,expected_byte_size,expected_mime_type,expected_width,expected_height,captured_at,expires_at)
+      VALUES($1,$2,$3,$4,$5,'fixture.png',$6,$7,$8,'image/png',$9,$10,$11,clock_timestamp()+interval '1 hour')`,
+    [upload,candidate,fixture.actor,randomUUID(),tuningDigest(upload),`staged/rockdev/${upload}`,blob.sha256,blob.byte_size,blob.width,blob.height,now]);
+    await owner.query(`INSERT INTO rockdev.detector_evidence_photos(id,upload_intent_id,candidate_v4_id,blob_id,uploader_user_id,
+      captured_at,canonical_pixel_sha256,pixel_decoder_sha256,verified_at) VALUES($1,$2,$3,$4,$5,$6,$7,$7,$6)`,
+    [photo,upload,candidate,blob.id,fixture.actor,now,blob.sha256]);
+    await owner.query(`INSERT INTO rockdev.detector_candidate_reviews_v4(id,candidate_id,actor_user_id,label,note,evidence_photo_id,
+      observation_location,observation_accuracy_metres,observed_at,review_policy_version)
+      VALUES($1,$2,$3,'NEGATIVE','Fixture absence review',$4,ST_GeomFromGeoJSON($5),5,$6,2)`,[review,candidate,fixture.actor,photo,point,now]);
+    await owner.query(`INSERT INTO rockdev.detector_resolved_labels_v4(id,candidate_id,review_id,label,note,evidence_photo_id,
+      observation_location,observation_accuracy_metres,observed_at,review_policy_version)
+      SELECT $1,candidate_id,id,label,note,evidence_photo_id,observation_location,observation_accuracy_metres,observed_at,review_policy_version
+      FROM rockdev.detector_candidate_reviews_v4 WHERE id=$2`,[randomUUID(),review]);
+  }
 }

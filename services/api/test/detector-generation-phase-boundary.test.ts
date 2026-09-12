@@ -113,6 +113,18 @@ describe("detector-generation migration-phase boundary", () => {
         expect(response.statusCode).toBe(401); expect(response.headers["cache-control"]).toBe("no-store");
       }
       const serviceHeaders = { authorization: `Bearer ${options.detectorTuning.token}` };
+      const claimBody = { claimId: snapshotId, imageDigest: options.detectorTuning.imageDigest };
+      expect((await disabled.inject({ method: "POST", url: "/internal/v1/rockdev/detector-tuning/claims", headers: serviceHeaders,
+        payload: claimBody })).statusCode).toBe(204);
+      expect((await disabled.inject({ method: "POST", url: "/internal/v1/rockdev/detector-tuning/claims", headers: serviceHeaders,
+        payload: { ...claimBody, actor: { kind: "SERVICE", name: "forged" } } })).statusCode).toBe(400);
+      for (const [method, path] of [["POST", "claims"], ["GET", `jobs/${profileId}/training`], ["POST", `jobs/${profileId}/heartbeat`]] as const) {
+        expect((await disabled.inject({ method, url: `/internal/v1/rockdev/detector-tuning/${path}`, headers,
+          ...(method === "POST" ? { payload: {} } : {}) })).statusCode).toBe(401);
+      }
+      expect((await disabled.inject({ method: "GET", url: `/internal/v1/rockdev/detector-tuning/jobs/${profileId}/training?claimId=${snapshotId}&partition=HOLDOUT`, headers: serviceHeaders })).statusCode).toBe(400);
+      expect((await disabled.inject({ method: "POST", url: `/internal/v1/rockdev/detector-tuning/jobs/${profileId}/heartbeat`, headers: serviceHeaders,
+        payload: { claimId: snapshotId, eventId: profileId, expectedEventId: profileId, expectedRevision: 1, completedTrials: 0, phase: "TRAINING", leaseUntil: "2099-01-01T00:00:00Z" } })).statusCode).toBe(400);
       expect((await disabled.inject({ method: "GET", url: internal, headers: serviceHeaders })).statusCode).toBe(204);
       expect((await disabled.inject({ method: "GET", url: `${internal}?holdout=true`, headers: serviceHeaders })).statusCode).toBe(400);
       expect((await disabled.inject({ method: "POST", url: internal.replace("source-work", "source-coverage"), headers: serviceHeaders,
