@@ -483,9 +483,14 @@ export class MapPackWorker {
     `, [pack.file_name, pack.id]);
     if (Number(references.rows[0]?.count ?? 0) === 0) {
       const path = join(this.config.dataRoot, pack.file_name);
-      await this.removeV2FilesWithEvidence(
-        client, pack.id, [path], "PORTABLE_V2", pack.outer_sha256,
+      const removed = await this.removeV2FilesWithEvidence(
+        client, pack.id, [path], "PORTABLE_V2",
+        { sha256: pack.outer_sha256, byteSize: Number(pack.outer_byte_size) },
       );
+      if (!removed) {
+        await this.failV2(client, pack.id, "retention_missing_before_schedule");
+        return true;
+      }
     }
     await client.query(
       "INSERT INTO rockdev.map_pack_status_events_v2 (pack_id, state) VALUES ($1, 'PURGED')",
@@ -520,13 +525,38 @@ export class MapPackWorker {
     packId: string,
     paths: string[],
     objectKind: "STAGING" | "PORTABLE_V2",
-    outerSha256?: string,
-  ): Promise<void> {
+    expectedArtifact?: { sha256: string; byteSize: number },
+  ): Promise<boolean> {
+    const expectedNames = objectKind === "STAGING" ? this.v2StagingNames(packId)
+      : expectedArtifact ? [`rockdev-arrabida-${expectedArtifact.sha256}.rockdev-map-pack`] : [];
+    if (paths.length < 1 || paths.length > 3 || new Set(paths).size !== paths.length ||
+        paths.some((path) => !expectedNames.includes(basename(path)) ||
+          path !== join(this.config.dataRoot, basename(path)))) {
+      throw new Error("portable v2 retention target is outside the bound pack");
+    }
+    const previous = await client.query<{
+      object_name_sha256: string; outer_sha256: string | null; byte_size: string;
+      detail: { names?: unknown }; acknowledged: boolean; acknowledgement_matches: boolean;
+    }>(`
+      SELECT scheduled.object_name_sha256, scheduled.outer_sha256, scheduled.byte_size,
+             scheduled.detail, acknowledgement.id IS NOT NULL AS acknowledged,
+             acknowledgement.object_name_sha256 = scheduled.object_name_sha256
+               AND acknowledgement.outer_sha256 IS NOT DISTINCT FROM scheduled.outer_sha256
+               AND acknowledgement.byte_size = scheduled.byte_size AS acknowledgement_matches
+      FROM rockdev.map_pack_retention_evidence_v2 AS scheduled
+      LEFT JOIN rockdev.map_pack_retention_evidence_v2 AS acknowledgement
+        ON acknowledgement.pack_id = scheduled.pack_id
+          AND acknowledgement.object_kind = scheduled.object_kind
+          AND acknowledgement.phase = 'ACKNOWLEDGED'
+      WHERE scheduled.pack_id = $1 AND scheduled.object_kind = $2 AND scheduled.phase = 'SCHEDULED'
+    `, [packId, objectKind]);
+    const scheduled = previous.rows[0];
     const present: { path: string; name: string; size: number }[] = [];
     for (const path of paths) {
       try {
         const metadata = await lstat(path);
-        if (!metadata.isFile() || metadata.isSymbolicLink() || !Number.isSafeInteger(metadata.size)) {
+        if (!metadata.isFile() || metadata.isSymbolicLink() || !Number.isSafeInteger(metadata.size) ||
+            metadata.size > 17_179_869_184) {
           throw new Error("portable v2 retention target is not a regular bounded file");
         }
         present.push({ path, name: basename(path), size: metadata.size });
@@ -534,24 +564,70 @@ export class MapPackWorker {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       }
     }
-    if (present.length === 0) return;
-    const names = present.map((entry) => entry.name).sort();
+    const names = scheduled
+      ? z.array(z.string().min(1).max(128)).min(1).max(3).parse(scheduled.detail.names)
+      : present.length > 0 ? present.map((entry) => entry.name).sort() : paths.map((path) => basename(path)).sort();
     const nameDigest = createHash("sha256").update(canonicalJson(names)).digest("hex");
-    const byteSize = present.reduce((total, entry) => total + entry.size, 0);
-    const detail = { names, acknowledgedBy: "map-pack-worker" };
-    await client.query(`
+    const presentBytes = present.reduce((total, entry) => total + entry.size, 0);
+    const byteSize = scheduled ? Number(scheduled.byte_size) : expectedArtifact?.byteSize ?? presentBytes;
+    const outerSha256 = expectedArtifact?.sha256 ?? null;
+    if (!Number.isSafeInteger(byteSize) || byteSize < 0 || byteSize > 34_359_738_368 ||
+        new Set(names).size !== names.length || names.some((name) =>
+          !expectedNames.includes(name) || !paths.includes(join(this.config.dataRoot, name))) ||
+        present.some((entry) => !names.includes(entry.name)) || presentBytes > byteSize ||
+        (expectedArtifact && (byteSize !== expectedArtifact.byteSize ||
+          (present.length > 0 && presentBytes !== expectedArtifact.byteSize))) ||
+        (scheduled && (scheduled.object_name_sha256 !== nameDigest || scheduled.outer_sha256 !== outerSha256))) {
+      throw new Error("portable v2 retention evidence does not match the scheduled objects");
+    }
+    if (scheduled?.acknowledged) {
+      if (!scheduled.acknowledgement_matches) throw new Error("portable v2 acknowledgement differs from its schedule");
+      if (present.length > 0) throw new Error("acknowledged portable v2 retention objects reappeared");
+      return true;
+    }
+    const detail = scheduled?.detail ?? { names, acknowledgedBy: "map-pack-worker" };
+    const binding = [packId, objectKind, nameDigest, outerSha256, byteSize, JSON.stringify(detail)];
+    if (!scheduled && present.length === 0) {
+      if (objectKind === "STAGING") return true;
+      await client.query(`
+        INSERT INTO rockdev.map_pack_retention_evidence_v2 (
+          pack_id, object_kind, phase, object_name_sha256, outer_sha256, byte_size, detail
+        ) VALUES ($1,$2,'FAILED',$3,$4,$5,$6::jsonb)
+        ON CONFLICT (pack_id, object_kind, phase) DO NOTHING
+      `, [packId, objectKind, nameDigest, outerSha256, byteSize,
+        JSON.stringify({ ...detail, failureCode: "missing_before_schedule" })]);
+      return false;
+    }
+    if (!scheduled) {
+      const created = await client.query(`
       INSERT INTO rockdev.map_pack_retention_evidence_v2 (
         pack_id, object_kind, phase, object_name_sha256, outer_sha256, byte_size, detail
       ) VALUES ($1,$2,'SCHEDULED',$3,$4,$5,$6::jsonb)
       ON CONFLICT (pack_id, object_kind, phase) DO NOTHING
-    `, [packId, objectKind, nameDigest, outerSha256 ?? null, byteSize, JSON.stringify(detail)]);
-    for (const entry of present) await unlink(entry.path);
-    await client.query(`
+      `, binding);
+      if (created.rowCount !== 1) throw new Error("portable v2 retention schedule changed before deletion");
+    }
+    // A retry acknowledges the entire original group even if an earlier attempt removed part of it.
+    try {
+      for (const entry of present) await unlink(entry.path);
+    } catch (error) {
+      await client.query(`
+        INSERT INTO rockdev.map_pack_retention_evidence_v2 (
+          pack_id, object_kind, phase, object_name_sha256, outer_sha256, byte_size, detail
+        ) VALUES ($1,$2,'FAILED',$3,$4,$5,$6::jsonb)
+        ON CONFLICT (pack_id, object_kind, phase) DO NOTHING
+      `, [packId, objectKind, nameDigest, outerSha256, byteSize,
+        JSON.stringify({ ...detail, failureCode: "delete_failed" })]).catch(() => undefined);
+      throw error;
+    }
+    const acknowledged = await client.query(`
       INSERT INTO rockdev.map_pack_retention_evidence_v2 (
         pack_id, object_kind, phase, object_name_sha256, outer_sha256, byte_size, detail
       ) VALUES ($1,$2,'ACKNOWLEDGED',$3,$4,$5,$6::jsonb)
       ON CONFLICT (pack_id, object_kind, phase) DO NOTHING
-    `, [packId, objectKind, nameDigest, outerSha256 ?? null, byteSize, JSON.stringify(detail)]);
+    `, binding);
+    if (acknowledged.rowCount !== 1) throw new Error("portable v2 retention acknowledgement changed during deletion");
+    return true;
   }
 
   private async purgeExpired(client: PoolClient): Promise<boolean> {
