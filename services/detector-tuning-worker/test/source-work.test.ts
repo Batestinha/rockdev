@@ -3,10 +3,11 @@ import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
-import { canonicalJson, RockdevTuningCoverageReceiptSchema, RockdevTuningSourceWorkSchema } from "@topomare/rockdev-contracts";
-import { tuningDigest } from "@topomare/rockdev-detector-tuning";
+import { canonicalJson, RockdevTuningCoverageReceiptSchema, RockdevTuningSourceWorkSchema,
+  CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION, RockdevTuningWorkSchema, type RockdevTuningTrainingItem } from "@topomare/rockdev-contracts";
+import { tuningDigest, validateTuningSearchReceipt } from "@topomare/rockdev-detector-tuning";
 import { parseTuningEnvironment, type DetectorTuningWorkerConfig } from "../src/config.js";
-import { DetectorTuningNative } from "../src/native.js";
+import { DetectorTuningNative, TuningNativeFailure } from "../src/native.js";
 import { DetectorTuningWorker } from "../src/worker.js";
 
 const imageDigest = `sha256:${"d".repeat(64)}`;
@@ -46,6 +47,7 @@ it("verifies source bytes across indexing, binds retries to their receipt and cl
     const transport = vi.fn<typeof fetch>(async (input, init) => {
       expect(init?.headers).toMatchObject({ authorization: `Bearer ${config.token}`, "cache-control": "no-store" });
       expect(init?.redirect).toBe("error");
+      if (String(input).endsWith("/claims")) return new Response(null, { status: 204 });
       if (String(input).endsWith("/source-work")) return empty ? new Response(null, { status: 204 }) : Response.json(work);
       expect(String(input)).toBe("http://api:3300/internal/v1/rockdev/detector-tuning/source-coverage");
       expect(init?.method).toBe("POST");
@@ -76,9 +78,102 @@ it("verifies source bytes across indexing, binds retries to their receipt and cl
       await writeFile(join(sourceRoot, artifacts[1]!.objectKey), Buffer.alloc(artifacts[1]!.byteSize)); return coverage;
     });
     await expect(worker.runOnce()).rejects.toThrow("tuning_source_digest_mismatch");
-    expect(transport).toHaveBeenCalledTimes(1); expect(await readdir(temporaryRoot)).toEqual([]);
+    expect(transport).toHaveBeenCalledTimes(2); expect(await readdir(temporaryRoot)).toEqual([]);
+    const script = join(root, "fixture-process.cjs");
+    await writeFile(script, "setInterval(() => {}, 1000);\n");
+    const cancellable = new DetectorTuningNative({ ...config, pythonExecutable: process.execPath, terrainScript: script });
+    await expect(cancellable.workspace(directory => cancellable.index(work, directory, AbortSignal.timeout(50))))
+      .rejects.toMatchObject({ evidence: { code: "tuning_native_cancelled", signal: "SIGKILL" } });
+    expect(await readdir(temporaryRoot)).toEqual([]);
   } finally {
     expect(dirname(root)).toBe(parent); expect(await realpath(root)).toBe(root);
     await rm(root, { recursive: true, force: true });
   }
+});
+
+it("runs claims through search with lease renewal, bounded pages, retained failures and exact receipt retries", async () => {
+  vi.useFakeTimers();
+  try {
+    for (const scenario of ["SUCCESS", "NATIVE_FAILURE", "TRAINING_TAMPER", "LEASE_LOST", "STOPPED"]) {
+      const config: DetectorTuningWorkerConfig = { enabled: true, imageDigest, sourceRoot: "/unused/source", temporaryRoot: "/unused/work",
+        apiOrigin: "http://api:3300", token: "dedicated-tuning-fixture-token-000001", pollMilliseconds: 60_000,
+        nativeTimeoutMilliseconds: 900_000, pythonExecutable: "/unused/python", terrainScript: "/unused/script" };
+      const sourceBody = { sourceRegistrationId: randomUUID(), sourceReleaseId: randomUUID(), imageDigest,
+        artifacts: ["SOURCE_MANIFEST", "LIDAR_COG", "LAND_AOI", "ACCESS_WAYS"].map(kind => ({ kind,
+          fileName: `${kind}.fixture`, objectKey: `inputs/${kind}.fixture`, byteSize: 10, sha256: "a".repeat(64) })) };
+      const source = RockdevTuningSourceWorkSchema.parse({ ...sourceBody, sourceWorkSha256: tuningDigest(sourceBody) });
+      const items: RockdevTuningTrainingItem[] = Array.from({ length: 40 }, (_, ordinal) => ({ ordinal,
+        truth: { id: `truth:${ordinal}`, label: ordinal < 20 ? "POSITIVE" : "NEGATIVE", point: [ordinal * 60, 0], localeId: "sector", block: "0:0" },
+        window: { type: "MultiPolygon", coordinates: [[[[0, 0], [600, 0], [600, 600], [0, 0]]]] } }));
+      const body = { jobId: randomUUID(), snapshotSha256: tuningDigest(scenario), imageDigest, source,
+        incumbent: CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION, priorConfigurations: [], trainingItemCount: items.length, trainingSha256: tuningDigest(items) };
+      let lease = { eventId: randomUUID(), revision: 1, expiresAt: new Date(Date.now() + 300_000).toISOString() };
+      let claimId = "", claimCalls = 0, receiptCalls = 0, canonicalReceipt = "", firstBeat: unknown;
+      const beats: unknown[] = [];
+      const transport = vi.fn<typeof fetch>(async (input, init) => {
+        const url = new URL(String(input)), request = init?.body ? JSON.parse(String(init.body)) : undefined;
+        if (url.pathname.endsWith("/claims")) {
+          claimCalls++;
+          if (claimId) expect(request.claimId).toBe(claimId); else claimId = request.claimId;
+          if (scenario === "SUCCESS" && claimCalls === 1) throw new TypeError("Lost claim response");
+          return Response.json(RockdevTuningWorkSchema.parse({ ...body, workSha256: tuningDigest(body), claimId, lease }));
+        }
+        if (url.pathname.endsWith("/training")) {
+          const offset = url.searchParams.has("cursor") ? 20 : 0, page = structuredClone(items.slice(offset, offset + 20));
+          if (scenario === "TRAINING_TAMPER") page[0]!.truth.point[0] += 1;
+          return Response.json({ jobId: body.jobId, claimId, snapshotSha256: body.snapshotSha256, items: page,
+            nextCursor: offset === 0 ? "opaque-training-cursor" : null });
+        }
+        if (url.pathname.endsWith("/heartbeat")) {
+          beats.push(request);
+          if (scenario === "LEASE_LOST") return new Response(null, { status: 409 });
+          if (scenario === "SUCCESS" && beats.length === 1) { firstBeat = request; throw new TypeError("Lost heartbeat response"); }
+          if (firstBeat && beats.length === 2) expect(request).toEqual(firstBeat);
+          lease = { eventId: request.eventId, revision: request.expectedRevision + 1, expiresAt: new Date(Date.now() + 300_000).toISOString() };
+          return Response.json({ jobId: body.jobId, claimId, lease, replayed: beats.length === 2 });
+        }
+        expect(url.pathname).toBe(`/internal/v1/rockdev/detector-tuning/jobs/${body.jobId}/receipts`);
+        receiptCalls++;
+        if (canonicalReceipt) expect(request.canonicalReceipt).toBe(canonicalReceipt);
+        canonicalReceipt = request.canonicalReceipt;
+        if (scenario === "SUCCESS" && receiptCalls === 1) return new Response(null, { status: 503 });
+        return Response.json({ jobId: body.jobId, receiptSha256: JSON.parse(canonicalReceipt).receiptSha256,
+          accepted: scenario !== "LEASE_LOST", replayed: receiptCalls > 1, state: scenario === "SUCCESS" ? "NO_CHANGE" : scenario === "LEASE_LOST" ? "RUNNING" : "FAILED" });
+      });
+      const native = new DetectorTuningNative(config);
+      vi.spyOn(native, "verifySources").mockResolvedValue();
+      vi.spyOn(native, "workspace").mockImplementation(async operation => operation("/unused/work/job"));
+      let release: (() => void) | undefined, started: () => void = () => undefined;
+      const waiting = new Promise<void>(resolve => { started = resolve; });
+      const evaluate = vi.spyOn(native, "evaluate").mockImplementation(async (_source, _configuration, _windows, _directory, index, signal) => {
+        if (index === 1 && ["SUCCESS", "LEASE_LOST", "STOPPED"].includes(scenario)) await new Promise<void>((resolve, reject) => {
+          release = resolve; signal!.addEventListener("abort", () => reject(signal!.reason), { once: true }); started();
+        });
+        if (scenario === "NATIVE_FAILURE" && index === 3) throw new TuningNativeFailure({ code: "tuning_native_failed", exitCode: 2, signal: null,
+          stdoutSha256: "b".repeat(64), stderrSha256: "c".repeat(64), stderrExcerpt: "Fixture native error" });
+        return { predictions: [], fullWindowCandidateCount: 0 };
+      });
+      const worker = new DetectorTuningWorker(config, native, transport);
+      if (scenario === "SUCCESS") await expect(worker.runOnce()).rejects.toThrow("Lost claim response");
+      const result = worker.runOnce().then(value => ({ value, error: undefined }), error => ({ value: undefined, error }));
+      if (["SUCCESS", "LEASE_LOST", "STOPPED"].includes(scenario)) {
+        await waiting;
+        if (scenario === "STOPPED") worker.stop();
+        else { await vi.advanceTimersByTimeAsync(60_000); if (scenario === "SUCCESS") release!(); }
+      }
+      const completed = await result;
+      if (scenario === "SUCCESS") {
+        expect(completed.error).toMatchObject({ message: "tuning_http_503" });
+        expect(await worker.runOnce()).toBe(true); expect(claimCalls).toBe(2); expect(evaluate).toHaveBeenCalledTimes(64);
+        expect(beats.length).toBeGreaterThanOrEqual(3);
+      } else expect(completed.value).toBe(true);
+      const receipt = validateTuningSearchReceipt(canonicalReceipt, { ...body, training: items.map(item => item.truth) });
+      expect(receipt.trials).toHaveLength(scenario === "SUCCESS" ? 64 : scenario === "NATIVE_FAILURE" ? 3 : scenario === "TRAINING_TAMPER" ? 0 : 1);
+      if (receipt.outcome === "FAILED") {
+        expect(receipt.failure.phase).toBe(scenario === "TRAINING_TAMPER" ? "INPUT" : "EVALUATION");
+        if (scenario === "NATIVE_FAILURE") expect(receipt.failure).toMatchObject({ exitCode: 2, stderrExcerpt: "Fixture native error" });
+      }
+      expect(vi.getTimerCount()).toBe(0); vi.restoreAllMocks();
+    }
+  } finally { vi.useRealTimers(); vi.restoreAllMocks(); }
 });

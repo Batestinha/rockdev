@@ -89,5 +89,10 @@ describe("deterministic detector tuning search", () => {
     const reportFailure = tuningFailureReceipt(context, failure, evidence);
     expect(reportFailure.trials).toHaveLength(64); expect(reportFailure.failure).toMatchObject({ phase: "REPORTING", trialIndex: 63 });
     expect(validateTuningSearchReceipt(canonicalJson(reportFailure), context)).toEqual(reportFailure);
+    const excessivePartitions = Array.from({ length: 5_000 }, (_, index) => ({ ...training[index % training.length]!,
+      id: `capacity:${index}`, localeId: `locale:${Math.floor(index / 4)}`, block: `block:${Math.floor(index / 4)}` }));
+    const unusedNative = vi.fn();
+    await expect(runTuningSearch({ ...context, training: excessivePartitions, evaluate: unusedNative })).rejects.toThrow("tuning_receipt_capacity");
+    expect(unusedNative).not.toHaveBeenCalled();
   });
 });

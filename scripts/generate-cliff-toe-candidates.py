@@ -552,7 +552,9 @@ def component_seeds(
     return selected
 
 
-def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[str, Any]) -> dict[str, Any]:
+def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[str, Any], *,
+                             tuning_window: dict[str, Any] | None = None,
+                             tuning_access_segments: Any = None) -> dict[str, Any]:
     import numpy as np
     import rasterio
     from rasterio.enums import Resampling
@@ -561,7 +563,7 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
     from rasterio.warp import transform, transform_geom
     from rasterio.windows import Window, bounds as window_bounds, from_bounds, transform as window_transform
 
-    aoi_document = load_json(arguments.aoi, MAXIMUM_AOI_BYTES)
+    aoi_document = tuning_window if tuning_window is not None else load_json(arguments.aoi, MAXIMUM_AOI_BYTES)
     if isinstance(aoi_document, dict) and aoi_document.get("type") == "FeatureCollection":
         geometries = [feature.get("geometry") for feature in aoi_document.get("features", [])]
     elif isinstance(aoi_document, dict) and aoi_document.get("type") == "Feature":
@@ -571,13 +573,13 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
     if not geometries or any(not isinstance(geometry, dict) or geometry.get("type") not in {"Polygon", "MultiPolygon"}
                              for geometry in geometries):
         raise ValueError("detector AOI must contain polygon geometry")
-    access_segments = parse_access_ways(load_json(arguments.access, MAXIMUM_ACCESS_BYTES))
+    access_segments = tuning_access_segments if tuning_access_segments is not None else parse_access_ways(load_json(arguments.access, MAXIMUM_ACCESS_BYTES))
     require_regular_file(arguments.analysis, MAXIMUM_COG_BYTES)
     with rasterio.open(arguments.analysis) as dataset, ExitStack() as temporary_arrays:
         if (dataset.driver != "GTiff" or dataset.count != 1 or dataset.crs is None or
                 dataset.crs.to_epsg() != 3763 or dataset.nodata is None):
             raise ValueError("analysis input is not the reviewed one-band EPSG:3763 DTM")
-        projected_aoi = [transform_geom("EPSG:4326", dataset.crs, geometry, precision=-1) for geometry in geometries]
+        projected_aoi = geometries if tuning_window is not None else [transform_geom("EPSG:4326", dataset.crs, geometry, precision=-1) for geometry in geometries]
         all_coordinates = []
         def collect(value: Any) -> None:
             if isinstance(value, (list, tuple)) and len(value) >= 2 and all(isinstance(item, (int, float)) for item in value[:2]):
@@ -591,13 +593,15 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
         east = max(point[0] for point in all_coordinates)
         south = min(point[1] for point in all_coordinates)
         north = max(point[1] for point in all_coordinates)
+        if tuning_window is not None and (east - west > 600.000001 or north - south > 600.000001):
+            raise ValueError("tuning context exceeds its 600 metre bound")
         raw = from_bounds(west, south, east, north, dataset.transform).round_offsets().round_lengths()
         raw = raw.intersection(Window(0, 0, dataset.width, dataset.height))
         source_resolution = (abs(dataset.transform.a) + abs(dataset.transform.e)) / 2
         factor = max(1, round(configuration["analysisResolutionMetres"] / source_resolution))
         output_height = max(1, math.ceil(raw.height / factor))
         output_width = max(1, math.ceil(raw.width / factor))
-        if output_height * output_width > MAXIMUM_ANALYSIS_CELLS:
+        if output_height * output_width > (1_000_000 if tuning_window is not None else MAXIMUM_ANALYSIS_CELLS):
             raise ValueError("detector Area exceeds the bounded analysis grid")
         if output_width > MAXIMUM_ANALYSIS_TILE_CELLS:
             raise ValueError("detector analysis row exceeds the in-memory tile bound")
@@ -793,11 +797,19 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
                 )
                 if weighted < configuration["acceptanceScore"]:
                     continue
+                if tuning_window is not None and len(proposals) >= 50_000:
+                    raise ValueError("tuning context exceeds its raw candidate capacity")
                 proposals.append(Proposal(
                     landing_result.row, landing_result.column, component_id, component, seed, trace[:landing_result.trace_step + 1],
                     landing_result, maximum_slope, maximum_curvature, components_score, weighted,
                     terrain, way, reasons,
                 ))
+        if tuning_window is not None:
+            # The tuner merges all contexts before NMS and candidate limiting.
+            # Relative raster keys cannot identify predictions across windows.
+            return {"proposals": [{"point": list(xy(analysis_transform, proposal.row, proposal.column, offset="center")),
+                    "seed": list(xy(analysis_transform, *proposal.seed, offset="center")), "weight": proposal.weighted_score}
+                    for proposal in proposals]}
         selected = deterministic_nms(proposals, configuration["minimumCandidateSeparationMetres"],
                                      resolution, configuration["maximumCandidates"])
         if not selected:

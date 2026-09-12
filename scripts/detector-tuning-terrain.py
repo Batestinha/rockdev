@@ -123,21 +123,43 @@ def index_source(analysis_path: str, aoi_path: str) -> dict:
 
 def evaluate_windows(arguments: argparse.Namespace) -> dict:
     from rasterio.warp import transform, transform_geom
-    windows = GENERATOR.load_json(arguments.windows, 8 * 1_048_576)
+    windows = GENERATOR.load_json(arguments.windows, 16 * 1_048_576)
     if not isinstance(windows, list) or not 1 <= len(windows) <= 10_000:
         raise ValueError("training context windows are required")
-    combined = polygon_geometry({"type": "FeatureCollection", "features": [{"geometry": window, "type": "Feature"} for window in windows]})
-    aoi_path = str(Path(arguments.output).with_suffix(".aoi.json"))
-    write_json(aoi_path, transform_geom("EPSG:3763", "EPSG:4326", geometry_document(combined), precision=-1), 8 * 1_048_576)
     configuration = GENERATOR.validate_configuration(GENERATOR.load_json(arguments.configuration, GENERATOR.MAXIMUM_CONFIGURATION_BYTES))
-    native = argparse.Namespace(analysis=arguments.analysis, aoi=aoi_path, access=arguments.access, configuration=arguments.configuration, output=arguments.output)
-    generated = GENERATOR.build_runtime_candidates(native, configuration)
-    proposals = generated["proposals"]
-    longitudes = [proposal["location"]["coordinates"][0] for proposal in proposals]
-    latitudes = [proposal["location"]["coordinates"][1] for proposal in proposals]
-    x, y = transform("EPSG:4326", "EPSG:3763", longitudes, latitudes) if proposals else ([], [])
-    return {"predictions": [{"id": proposal["stableGridKey"], "point": [x[index], y[index]]} for index, proposal in enumerate(proposals)],
-            "fullWindowCandidateCount": len(proposals)}
+    native = argparse.Namespace(analysis=arguments.analysis, access=arguments.access, configuration=arguments.configuration, output=arguments.output)
+    access = GENERATOR.parse_access_ways(GENERATOR.load_json(arguments.access, GENERATOR.MAXIMUM_ACCESS_BYTES))
+    unique = {GENERATOR.canonical_sha256(window): window for window in windows}
+    proposals = []
+    for digest, window in sorted(unique.items()):
+        shape = polygon_geometry(window)
+        west, east, south, north = shape.GetEnvelope()
+        if east - west > 600.000001 or north - south > 600.000001:
+            raise ValueError("tuning context exceeds its 600 metre bound")
+        generated = GENERATOR.build_runtime_candidates(native, configuration, tuning_window=geometry_document(shape), tuning_access_segments=access)
+        for proposal in generated["proposals"]:
+            proposals.append({**proposal, "context": digest})
+        if len(proposals) > 200_000:
+            raise ValueError("tuning windows exceed their raw candidate capacity")
+    separation = configuration["minimumCandidateSeparationMetres"]
+    buckets: dict[tuple[int, int], list] = {}
+    selected = []
+    for proposal in sorted(proposals, key=lambda item: (-item["weight"], -item["point"][1], item["point"][0],
+                                                       -item["seed"][1], item["seed"][0], item["context"])):
+        point = proposal["point"]
+        bucket = (math.floor(point[0] / separation), math.floor(point[1] / separation))
+        nearby = (other for dx in (-1, 0, 1) for dy in (-1, 0, 1) for other in buckets.get((bucket[0] + dx, bucket[1] + dy), []))
+        if any(math.dist(point, other) < separation for other in nearby):
+            continue
+        selected.append(point)
+        buckets.setdefault(bucket, []).append(point)
+        if len(selected) == configuration["maximumCandidates"]:
+            break
+    # Match the current native publication's eight-decimal WGS84 precision.
+    longitudes, latitudes = transform("EPSG:3763", "EPSG:4326", [point[0] for point in selected], [point[1] for point in selected]) if selected else ([], [])
+    x, y = transform("EPSG:4326", "EPSG:3763", [round(value, 8) for value in longitudes], [round(value, 8) for value in latitudes]) if selected else ([], [])
+    return {"predictions": [{"id": GENERATOR.canonical_sha256([x[index], y[index]]), "point": [x[index], y[index]]} for index in range(len(selected))],
+            "fullWindowCandidateCount": len(selected)}
 
 
 def write_json(path: str, document: Any, maximum_bytes: int) -> None:

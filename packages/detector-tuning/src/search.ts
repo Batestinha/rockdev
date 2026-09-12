@@ -38,7 +38,12 @@ export async function runTuningSearch(input: TuningSearchInput): Promise<Rockdev
   RockdevTuningImageDigestSchema.parse(input.imageDigest);
   const incumbent = RockdevCliffToeApronConfigurationSchema.parse(input.incumbent);
   const training = orderedTuningTruth(input.training);
-  evaluateTuningMatching(training, matchTuningPredictions(training, []));
+  const partitions = evaluateTuningMatching(training, matchTuningPredictions(training, []));
+  // Reserve bounded room for every configuration, digest, worst-case numeric
+  // metric expansion and failure evidence before paying for native work.
+  const receiptBound = TUNING_TRIAL_COUNT * (Buffer.byteLength(canonicalJson(partitions)) + 4_096 +
+    (partitions.locales.length + partitions.blocks.length) * 128);
+  if (receiptBound > 15 * 1_048_576) throw new Error("tuning_receipt_capacity");
   const seed = tuningDigest({ optimizerVersion: TUNING_OPTIMIZER_VERSION, snapshotSha256: input.snapshotSha256 });
   const random = tuningRandom(seed), seen = new Set<string>();
   const seeds = priorSeeds(incumbent, input.priorConfigurations);

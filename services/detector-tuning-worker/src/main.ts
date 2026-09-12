@@ -4,7 +4,7 @@ import { DetectorTuningWorker } from "./worker.js";
 const config = await loadTuningConfig(process.env), worker = new DetectorTuningWorker(config);
 let stopped = false;
 let wake: (() => void) | undefined;
-for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { stopped = true; wake?.(); });
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { stopped = true; worker.stop(); wake?.(); });
 while (!stopped) {
   let worked = false;
   try { worked = await worker.runOnce(); }

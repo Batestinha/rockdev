@@ -324,8 +324,44 @@ class CliffToeCoreTests(unittest.TestCase):
             evaluated = TUNING.evaluate_windows(argparse.Namespace(analysis=str(analysis), access=str(access),
                 windows=str(windows), configuration=str(configuration_path), output=str(root / "tuning.json")))
             self.assertEqual(evaluated["fullWindowCandidateCount"], len(single_tile["proposals"]))
-            self.assertEqual([prediction["id"] for prediction in evaluated["predictions"]],
-                [proposal["stableGridKey"] for proposal in single_tile["proposals"]])
+            # A real cliff and gentle apron exercise nonempty native predictions,
+            # global NMS, context deduplication and publication precision.
+            cliff = np.fromfunction(lambda row, column: np.where(column < 10, 100, 80) - column * 0.02,
+                                    values.shape, dtype=np.float32).astype(np.float32)
+            with rasterio.open(analysis, "r+") as dataset:
+                dataset.write(cliff, 1)
+            detector_configuration["analysisResolutionMetres"] = 1
+            detector_configuration["minimumCandidateSeparationMetres"] = 4
+            detector_configuration["acceptanceScore"] = 0
+            detector_configuration["sourceFace"].update(minimumSlopeDegrees=15, minimumAbsoluteCurvaturePerMetre=0,
+                minimumConnectedAreaSquareMetres=4, seedSpacingMetres=4)
+            detector_configuration["descent"].update(minimumTraceMetres=1, minimumVerticalDropMetres=0, corridorHalfWidthMetres=2)
+            detector_configuration["landing"].update(patchRadiusMetres=2, minimumRoughnessMetres=0, minimumLocalReliefMetres=0)
+            configuration_path.write_text(json.dumps(detector_configuration), encoding="utf8")
+            context = {"type": "Polygon", "coordinates": [[list(point) for point in zip(projected_x, projected_y, strict=True)]]}
+            windows.write_text(json.dumps([context]), encoding="utf8")
+            tuning_arguments = argparse.Namespace(analysis=str(analysis), access=str(access), windows=str(windows),
+                configuration=str(configuration_path), output=str(root / "nonempty-tuning.json"))
+            nonempty = TUNING.evaluate_windows(tuning_arguments)
+            published = GENERATOR.build_runtime_candidates(arguments, detector_configuration)["proposals"]
+            self.assertGreater(len(published), 0)
+            expected_x, expected_y = transform("EPSG:4326", "EPSG:3763",
+                [proposal["location"]["coordinates"][0] for proposal in published],
+                [proposal["location"]["coordinates"][1] for proposal in published])
+            self.assertEqual([prediction["point"] for prediction in nonempty["predictions"]],
+                [list(point) for point in zip(expected_x, expected_y, strict=True)])
+            overlap = {"type": "Polygon", "coordinates": [[[x + 1, y] for x, y in context["coordinates"][0]]]}
+            windows.write_text(json.dumps([context, overlap, context]), encoding="utf8")
+            combined = TUNING.evaluate_windows(tuning_arguments)
+            windows.write_text(json.dumps([overlap, context]), encoding="utf8")
+            self.assertEqual(TUNING.evaluate_windows(tuning_arguments), combined)
+            detector_configuration["maximumCandidates"] = 1
+            configuration_path.write_text(json.dumps(detector_configuration), encoding="utf8")
+            self.assertEqual(TUNING.evaluate_windows(tuning_arguments)["fullWindowCandidateCount"], 1)
+            context["coordinates"][0][1][0] += 1_000
+            windows.write_text(json.dumps([context]), encoding="utf8")
+            with self.assertRaisesRegex(ValueError, "600 metre"):
+                TUNING.evaluate_windows(tuning_arguments)
 
 
 if __name__ == "__main__":

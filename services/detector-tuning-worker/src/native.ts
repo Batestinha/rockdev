@@ -16,7 +16,8 @@ export class TuningNativeFailure extends Error {
 }
 export class DetectorTuningNative {
   constructor(private readonly config: DetectorTuningWorkerConfig) {}
-  async verifySources(input: RockdevTuningSourceWork): Promise<void> {
+  async verifySources(input: RockdevTuningSourceWork, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     const work = RockdevTuningSourceWorkSchema.parse(input), { sourceWorkSha256, ...body } = work;
     if (work.imageDigest !== this.config.imageDigest || tuningDigest(body) !== sourceWorkSha256) throw new Error("tuning_source_work_integrity");
     if (await realpath(join(this.config.sourceRoot, "inputs")) !== join(this.config.sourceRoot, "inputs")) throw new Error("tuning_source_directory_alias");
@@ -27,6 +28,7 @@ export class DetectorTuningNative {
         if (!before.isFile() || before.size !== BigInt(artifact.byteSize)) throw new Error("tuning_source_size_mismatch");
         const buffer = Buffer.alloc(1_048_576), digest = createHash("sha256"); let bytes = 0;
         while (true) {
+          signal?.throwIfAborted();
           const chunk = await handle.read(buffer, 0, buffer.length, null);
           if (chunk.bytesRead === 0) break;
           bytes += chunk.bytesRead;
@@ -47,20 +49,23 @@ export class DetectorTuningNative {
       await rm(directory, { recursive: true, force: true });
     }
   }
-  async index(work: RockdevTuningSourceWork, directory: string) {
+  async index(work: RockdevTuningSourceWork, directory: string, signal?: AbortSignal) {
     const output = join(directory, "coverage.json");
-    await this.execute(["index", "--analysis", this.artifact(work, "LIDAR_COG"), "--aoi", this.artifact(work, "LAND_AOI"), "--output", output], directory);
+    await this.execute(["index", "--analysis", this.artifact(work, "LIDAR_COG"), "--aoi", this.artifact(work, "LAND_AOI"), "--output", output], directory, signal);
     return RockdevTuningCoverageGeometrySchema.parse(await this.readJson(output, 8 * 1_048_576));
   }
-  async evaluate(work: RockdevTuningSourceWork, configuration: RockdevCliffToeApronConfiguration, windows: unknown[], directory: string, index: number) {
+  async evaluate(work: RockdevTuningSourceWork, configuration: RockdevCliffToeApronConfiguration, windows: unknown[], directory: string, index: number, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const prefix = join(directory, `trial-${index}`), configurationPath = `${prefix}.configuration.json`, windowPath = join(directory, "windows.json");
     if (index === 0) await writeFile(windowPath, canonicalJson(windows), { flag: "wx", mode: 0o600 });
     await writeFile(configurationPath, canonicalJson(configuration), { flag: "wx", mode: 0o600 });
     const output = `${prefix}.json`;
     await this.execute(["evaluate", "--analysis", this.artifact(work, "LIDAR_COG"), "--access", this.artifact(work, "ACCESS_WAYS"),
-      "--configuration", configurationPath, "--windows", windowPath, "--output", output], directory);
-    return z.object({ predictions: z.array(TuningPredictionSchema).max(10_000), fullWindowCandidateCount: z.number().int().min(0).max(10_000) }).strict()
-      .parse(await this.readJson(output, 8 * 1_048_576));
+      "--configuration", configurationPath, "--windows", windowPath, "--output", output], directory, signal);
+    try {
+      return z.object({ predictions: z.array(TuningPredictionSchema).max(10_000), fullWindowCandidateCount: z.number().int().min(0).max(10_000) }).strict()
+        .parse(await this.readJson(output, 8 * 1_048_576));
+    } finally { await rm(output, { force: true }); }
   }
   private artifact(work: RockdevTuningSourceWork, kind: string): string {
     const artifact = work.artifacts.find(item => item.kind === kind);
@@ -81,7 +86,8 @@ export class DetectorTuningNative {
       return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size)));
     } finally { await file.close(); }
   }
-  private async execute(args: string[], directory: string): Promise<void> {
+  private async execute(args: string[], directory: string, signal?: AbortSignal): Promise<void> {
+    signal?.throwIfAborted();
     const environment: NodeJS.ProcessEnv = { PATH: process.env.PATH, LANG: "C.UTF-8", TMPDIR: directory,
       OMP_NUM_THREADS: "1", OPENBLAS_NUM_THREADS: "1", GDAL_CACHEMAX: "32", PROJ_NETWORK: "OFF", PYTHONNOUSERSITE: "1" };
     for (const key of ["GDAL_DATA", "PROJ_DATA", "PROJ_LIB"]) if (process.env[key]) environment[key] = process.env[key];
@@ -91,17 +97,20 @@ export class DetectorTuningNative {
       });
       const stdout = createHash("sha256"), stderr = createHash("sha256");
       let bytes = 0, stderrExcerpt = "", code = "tuning_native_failed";
+      const abort = () => { code = "tuning_native_cancelled"; child.kill("SIGKILL"); };
+      signal?.addEventListener("abort", abort, { once: true });
       const timeout = setTimeout(() => { code = "tuning_native_timeout"; child.kill("SIGKILL"); }, this.config.nativeTimeoutMilliseconds);
       for (const [stream, hash] of [[child.stdout, stdout], [child.stderr, stderr]] as const) stream.on("data", (chunk: Buffer) => {
         hash.update(chunk); bytes += chunk.length;
         if (stream === child.stderr) stderrExcerpt = (stderrExcerpt + chunk.toString("utf8")).slice(-2_000);
         if (bytes > 262_144) { code = "tuning_native_output_limit"; child.kill("SIGKILL"); }
       });
-      child.once("error", error => { clearTimeout(timeout); reject(error); });
-      child.once("close", (exitCode, signal) => {
+      child.once("error", error => { clearTimeout(timeout); signal?.removeEventListener("abort", abort); reject(error); });
+      child.once("close", (exitCode, childSignal) => {
         clearTimeout(timeout);
+        signal?.removeEventListener("abort", abort);
         if (exitCode === 0 && code === "tuning_native_failed") resolveRun();
-        else reject(new TuningNativeFailure({ code, exitCode, signal, stdoutSha256: stdout.digest("hex"), stderrSha256: stderr.digest("hex"), stderrExcerpt }));
+        else reject(new TuningNativeFailure({ code, exitCode, signal: childSignal, stdoutSha256: stdout.digest("hex"), stderrSha256: stderr.digest("hex"), stderrExcerpt }));
       });
     });
   }

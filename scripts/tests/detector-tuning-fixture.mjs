@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import Fastify from "fastify";
 import { canonicalJson, CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION, RockdevTuningWorkSchema, RockdevTuningTrainingPageSchema } from "../../packages/contracts/src/index.ts";
 import { tuningDigest, tuningSpatialPartition, runTuningSearch, tuningFailureReceipt } from "../../packages/detector-tuning/src/index.ts";
 import { RockdevDetectorGenerationService } from "../../services/api/src/rockdev/detector-generation-service.ts";
 import { RockdevDetectorTuningService } from "../../services/api/src/rockdev/detector-tuning-service.ts";
+import { registerDetectorTuningRoutes } from "../../services/api/src/rockdev/detector-tuning-routes.ts";
+import { DetectorTuningWorker } from "../../services/detector-tuning-worker/src/worker.ts";
 import { rejected, transaction } from "./current-place-workflows-fixture.mjs";
 
 const imageDigest = `sha256:${"d".repeat(64)}`;
@@ -300,6 +303,32 @@ async function verifyReceiptOutcome(owner,fixture,tuning,generation,checks,outco
     sourceRegistrationId:sourceWork.sourceRegistrationId,sourceArtifactDigests:Object.fromEntries(source.artifacts.map(item=>[item.kind,item.sha256])),
     sourceWorkSha256:sourceWork.sourceWorkSha256,coverage,readerImageDigest:imageDigest}));
   await seedReadyEvidence(owner,{...fixture,tuning:{...basis,area,sector,profile}},generation,sourceWork.sourceRegistrationId);
+  if(outcome==="NO_CHANGE") {
+    const server=Fastify({logger:false}); let nativeCalls=0,work;
+    registerDetectorTuningRoutes({server,service:tuning,token:tuningToken,enabled:true});
+    const worker=new DetectorTuningWorker({enabled:true,imageDigest,apiOrigin:"http://api:3300",token:tuningToken,
+      sourceRoot:"/unused/source",temporaryRoot:"/unused/work",pollMilliseconds:60_000,nativeTimeoutMilliseconds:900_000,
+      pythonExecutable:"/unused/python",terrainScript:"/unused/script"}, {
+      // Actual source/native execution has its separate pinned-image fixture.
+      verifySources:async()=>undefined,workspace:async operation=>operation("/unused/work/job"),
+      evaluate:async()=>{nativeCalls++;return {predictions:[],fullWindowCandidateCount:0};},
+    },async(input,init)=>{
+      const url=new URL(String(input)),response=await server.inject({method:init.method,url:url.pathname+url.search,
+        headers:init.headers,...(init.body?{payload:init.body}:{})});
+      if(url.pathname.endsWith("/claims")&&response.statusCode===200) work=response.json();
+      return new Response(response.statusCode===204?null:response.body,{status:response.statusCode});
+    });
+    try {
+      let worked=false; for(let page=0;page<3&&!worked;page++) worked=await worker.runOnce();
+      assert.equal(worked,true); assert.equal(nativeCalls,64); assert.ok(work);
+      assert.equal((await tuning.status(area)).currentCycle.state,"NO_CHANGE");
+      assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_trial_receipts WHERE job_id=$1",[work.jobId])).rows[0].count,64);
+      assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.detector_tuning_profile_associations WHERE job_id=$1",[work.jobId])).rows[0].count,0);
+      assert.ok((await owner.query("SELECT 1 FROM rockdev.detector_tuning_job_events WHERE job_id=$1 AND detail->>'kind'='HEARTBEAT'",[work.jobId])).rowCount);
+    } finally { worker.stop(); await server.close(); }
+    checks.push("actual tuning worker uses private HTTP claims, training pages, heartbeat CAS and a complete 64-trial NO_CHANGE receipt; native predictions are fixture data");
+    return;
+  }
   let work;
   for(let page=0;page<3&&!work;page++) work=await tuning.claim({claimId:randomUUID(),imageDigest});
   assert.ok(work); assert.equal(work.incumbent.algorithm,"CLIFF_TOE_APRON_V1");
