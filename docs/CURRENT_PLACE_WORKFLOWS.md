@@ -268,8 +268,26 @@ Training pages and `/internal/v2/rockdev/detector-models` reject mixed historica
 snapshots. The development trainer reads only the current v2 snapshot boundary;
 `--publish` submits its canonical publication directly after retaining the model,
 receipt and publication files. It no longer emits a legacy shadow job or seed
-manifest. Model activation and current source/monitoring administration still
-require completion before release; publication alone does not claim activation.
+manifest. Publication alone does not activate a model. A current SHADOW job selects
+an un-staled current CNN release for its exact Area/source binding. Its retained
+training receipt must contain at least 100 predicted holdout positives with 75%
+precision before the completed independent shadow activates the model. Tuning
+pairs cannot confer CNN eligibility. Activation queues one AUTO_CREATE job when
+an active profile exists for that binding; profile activation itself queues none.
+
+Migration 055 retains current model activations, fixed CNN/heuristic/ensemble
+scores, creation decisions and immutable batches. Passing v4 candidates create
+at most 100 POTENTIAL_UNVISITED Sectors per batch, with 250 m current negative,
+busted, existing-place and prior-promotion suppression. These proposals create no
+Boulder or field-confirmation photo. Creation uses a service actor; field
+publication retains the authenticated explicit-job or shadow requester and uses
+the existing Mergin lease/grant checks. Parent recovery retains the same actor.
+
+`POST /v3/rockdev/detector/runs/:runId/continuations` takes a mutation UUID and
+reason. Concurrent/retried mutations return the same batch; altered input conflicts.
+Stale models block new jobs/batches while exact recorded retries remain readable.
+The retired activation and continuation URLs return 404. Current source/monitoring
+administration and native/image/release acceptance remain open.
 
 ## Verification
 

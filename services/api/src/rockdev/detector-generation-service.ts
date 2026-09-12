@@ -2,6 +2,12 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
   RockdevActorSchema,
+  RockdevCompactCnnModelSchema,
+  rockdevDetectorScores,
+  RockdevDetectorAutoCreationRequestSchema,
+  RockdevDetectorAutoCreationBatchSchema,
+  type RockdevDetectorAutoCreationRequest,
+  type RockdevDetectorAutoCreationBatch,
   RockdevCliffToeApronConfigurationSchema,
   RockdevDetectorGenerationActivationRequestSchema,
   RockdevDetectorGenerationActivationSchema,
@@ -364,7 +370,7 @@ export class RockdevDetectorGenerationService {
            ON area.id = binding.area_place_id
           AND area.kind = 'AREA'
           AND area.geometry_revision = binding.area_geometry_revision
-          AND area.lifecycle <> 'ARCHIVED'
+          AND area.lifecycle NOT IN ('BUSTED','ARCHIVED')
           AND area.tombstoned_at IS NULL
          WHERE binding.area_place_id = $1
            AND binding.area_geometry_revision = $2
@@ -449,6 +455,7 @@ export class RockdevDetectorGenerationService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('rockdev:detector-tuning-basis',0))");
       const profile = await this.profileRow(client, profileId);
       if (!profile) throw new RockdevDetectorGenerationError("profile_not_found", "profile was not found");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
@@ -458,7 +465,7 @@ export class RockdevDetectorGenerationService {
         SELECT true AS current
         FROM rockdev.development_place_containers
         WHERE id = $1 AND kind = 'AREA' AND geometry_revision = $2
-          AND lifecycle <> 'ARCHIVED' AND tombstoned_at IS NULL
+          AND lifecycle NOT IN ('BUSTED','ARCHIVED') AND tombstoned_at IS NULL
       `, [profile.area_place_id, profile.area_geometry_revision]);
       if (!currentArea.rows[0]?.current) {
         throw new RockdevDetectorGenerationError(
@@ -578,6 +585,7 @@ export class RockdevDetectorGenerationService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:detector-tuning-basis',0))");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
         `rockdev:detector-generation-job:${actorUserId}:${request.mutationId}`,
       ]);
@@ -629,7 +637,7 @@ export class RockdevDetectorGenerationService {
            ON area.id = binding.area_place_id
           AND area.kind = 'AREA'
           AND area.geometry_revision = binding.area_geometry_revision
-          AND area.lifecycle <> 'ARCHIVED'
+          AND area.lifecycle NOT IN ('BUSTED','ARCHIVED')
           AND area.tombstoned_at IS NULL
          WHERE binding.area_place_id = $1 AND binding.area_geometry_revision = $2
            AND binding.source_release_id = $3
@@ -654,7 +662,7 @@ export class RockdevDetectorGenerationService {
       const sourceArtifactDigests = Object.fromEntries(
         artifacts.rows.map((artifact) => [artifact.kind, artifact.sha256]),
       );
-      const model = await this.eligibleModel(client, profile.source_release_id);
+      const model = await this.currentModel(client, binding.rows[0].area_binding_id, request.mode === "AUTO_CREATE");
       if (request.mode === "AUTO_CREATE" && !model) {
         throw new RockdevDetectorGenerationError(
           "eligible_model_required",
@@ -708,7 +716,7 @@ export class RockdevDetectorGenerationService {
     }
     const incumbent = await this.profileRow(client, selected.incumbent_profile_id), challenger = await this.profileRow(client, profileId);
     if (!incumbent || !challenger) throw new RockdevDetectorGenerationError("profile_not_found", "tuning profiles are missing");
-    const model = await this.eligibleModel(client, incumbent.source_release_id), queuedAt = new Date().toISOString();
+    const model = await this.currentModel(client, selected.area_binding_id, true), queuedAt = new Date().toISOString();
     const jobs: string[] = [];
     for (const profile of [incumbent, challenger]) {
       const mutationId = randomUUID(), reason = `Paired shadow for tuning cycle ${tuningJobId}`;
@@ -998,7 +1006,7 @@ export class RockdevDetectorGenerationService {
            ON registration.area_binding_id = binding.id AND registration.approved_at IS NOT NULL
          JOIN rockdev.development_place_containers AS area
            ON area.id = binding.area_place_id AND area.tombstoned_at IS NULL
-          AND area.lifecycle <> 'ARCHIVED'
+          AND area.lifecycle NOT IN ('BUSTED','ARCHIVED')
          WHERE binding.area_place_id = $1 AND binding.area_geometry_revision = $2
            AND binding.source_release_id = $3
            AND area.geometry_revision = binding.area_geometry_revision`,
@@ -1347,7 +1355,7 @@ export class RockdevDetectorGenerationService {
             JOIN rockdev.development_place_containers AS area
               ON area.id = binding.area_place_id
              AND area.geometry_revision = binding.area_geometry_revision
-             AND area.tombstoned_at IS NULL AND area.lifecycle <> 'ARCHIVED'
+             AND area.tombstoned_at IS NULL AND area.lifecycle NOT IN ('BUSTED','ARCHIVED')
             JOIN rockdev.detector_source_artifacts_v2 AS analysis
               ON analysis.source_registration_id = registration.id AND analysis.kind = 'LIDAR_COG'
             JOIN rockdev.detector_source_artifacts_v2 AS aoi
@@ -1425,6 +1433,7 @@ export class RockdevDetectorGenerationService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('rockdev:detector-tuning-basis',0))");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
         `rockdev:detector-generation-job:${event.jobId}`,
       ]);
@@ -1476,6 +1485,7 @@ export class RockdevDetectorGenerationService {
     candidateCount: number;
     receiptSha256: string;
     comparison?: RockdevDetectorShadowComparison;
+    automaticBatch?: RockdevDetectorAutoCreationBatch;
     replayed: boolean;
   }> {
     const run = RockdevDetectorRunV4Schema.parse(input);
@@ -1489,6 +1499,7 @@ export class RockdevDetectorGenerationService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:detector-tuning-basis',0))");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))", [
         `rockdev:detector-generation-job:${run.jobId}`,
       ]);
@@ -1501,12 +1512,16 @@ export class RockdevDetectorGenerationService {
           throw new RockdevDetectorGenerationError("run_conflict", "run UUID is bound to another receipt");
         }
         const comparison = await this.comparisonForRun(client, run.runId);
+        const batch = (await client.query<{ response: unknown }>(`SELECT response FROM rockdev.detector_auto_creation_batches_v4
+          WHERE run_id=$1 AND actor_service='rockdev.terrain-detector-worker'`,[run.runId])).rows[0];
+        const automaticBatch = batch ? RockdevDetectorAutoCreationBatchSchema.parse({ ...(batch.response as object), replayed: true }) : undefined;
         await client.query("COMMIT");
         return {
           runId: run.runId,
           candidateCount: existing.rows[0].candidate_count,
           receiptSha256: run.receiptSha256,
           ...(comparison ? { comparison } : {}),
+          ...(automaticBatch ? { automaticBatch } : {}),
           replayed: true,
         };
       }
@@ -1519,6 +1534,13 @@ export class RockdevDetectorGenerationService {
       }
       if (job.state !== "RUNNING") {
         throw new RockdevDetectorGenerationError("job_conflict", "v4 detector run requires a running job");
+      }
+      const areaBinding = (await client.query<{ area_binding_id: string }>(
+        "SELECT area_binding_id FROM rockdev.detector_jobs_v4 WHERE id=$1", [run.jobId])).rows[0]!;
+      const model = run.binding.modelVersion ? await this.currentModel(client, areaBinding.area_binding_id,
+        run.mode === "AUTO_CREATE", run.binding.modelVersion) : undefined;
+      if (run.mode === "AUTO_CREATE" && (!model || model.model_sha256 !== run.binding.modelSha256)) {
+        throw new RockdevDetectorGenerationError("eligible_model_required", "automatic run's frozen CNN release is no longer eligible");
       }
       const separation = await this.profileSeparation(client, run.binding.profileId);
       for (const [index, candidate] of run.candidates.entries()) {
@@ -1582,6 +1604,17 @@ export class RockdevDetectorGenerationService {
             candidate.terrainChannels.curvature, sha256Canonical(candidate.terrainChannels)],
         );
       }
+      if (model && model.model_sha256 === run.binding.modelSha256) {
+        for (const candidate of run.candidates) {
+          const scores = rockdevDetectorScores(model.model, candidate.terrainChannels);
+          await client.query(`INSERT INTO rockdev.detector_candidate_model_scores_v4
+            (candidate_id,training_receipt_id,heuristic_score,model_score,ensemble_score) VALUES($1,$2,$3,$4,$5)`,
+          [candidate.candidateId,model.training_receipt_id,scores.heuristicScore,scores.modelScore,scores.ensembleScore]);
+        }
+      }
+      const automaticBatch = run.mode === "AUTO_CREATE" ? await this.createAutomaticBatch(client, run,
+        { kind: "SERVICE", name: "rockdev.terrain-detector-worker" },
+        { mutationId: deterministicUuid(run.runId, "automatic-initial-batch"), reason: "Initial automatic run batch" }) : undefined;
       await client.query(
         `INSERT INTO rockdev.detector_job_status_events_v4
            (event_id, job_id, state, detail, occurred_at)
@@ -1591,6 +1624,7 @@ export class RockdevDetectorGenerationService {
       );
       const tuningPair = (await client.query(`SELECT 1 FROM rockdev.detector_tuning_paired_validations
         WHERE incumbent_job_id=$1 OR challenger_job_id=$1 LIMIT 1`, [run.jobId])).rowCount;
+      if (!tuningPair) await this.activateRunModel(client, run);
       // Paired comparisons are recorded only after both exact runs are checked.
       const comparison = run.mode === "SHADOW" && !tuningPair ? await this.createComparison(client,
         { runId: run.runId, binding: run.binding, candidateCount: run.candidates.length }) : undefined;
@@ -1607,12 +1641,150 @@ export class RockdevDetectorGenerationService {
         candidateCount: run.candidates.length,
         receiptSha256: run.receiptSha256,
         ...(comparison ? { comparison } : {}),
+        ...(automaticBatch ? { automaticBatch } : {}),
         replayed: false,
       };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;
     } finally { client.release(); }
+  }
+
+  async continueAutomaticRun(actorUserId: string, runId: string, input: RockdevDetectorAutoCreationRequest): Promise<RockdevDetectorAutoCreationBatch> {
+    const request = RockdevDetectorAutoCreationRequestSchema.parse(input);
+    const actor = RockdevActorSchema.parse({ kind: "PLATFORM_USER", subject: actorUserId });
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:detector-tuning-basis',0))");
+      const row = (await client.query<{ header: object }>(`SELECT receipt-'candidates' AS header
+        FROM rockdev.detector_runs_v4 WHERE id=$1`,[runId])).rows[0];
+      if (!row) throw new RockdevDetectorGenerationError("job_not_found", "current automatic run was not found");
+      const run = RockdevDetectorRunV4Schema.parse({ ...row.header, candidates: [] });
+      if (run.mode !== "AUTO_CREATE") throw new RockdevDetectorGenerationError("job_conflict", "only automatic runs can be continued");
+      const result = await this.createAutomaticBatch(client,run,actor,request);
+      await client.query("COMMIT");
+      return result;
+    } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
+    finally { client.release(); }
+  }
+
+  private async createAutomaticBatch(client: PoolClient, run: RockdevDetectorRunV4, actor: RockdevActor,
+    request: RockdevDetectorAutoCreationRequest): Promise<RockdevDetectorAutoCreationBatch> {
+    const requestSha256 = sha256Canonical({ runId: run.runId, request });
+    const user = actor.kind === "PLATFORM_USER" ? actor.subject : null;
+    const service = actor.kind === "SERVICE" ? actor.name : null;
+    const replay = (await client.query<{ request_sha256: string; response: object }>(`
+      SELECT request_sha256,response FROM rockdev.detector_auto_creation_batches_v4
+      WHERE mutation_id=$1 AND (actor_user_id=$2 OR actor_service=$3)`,[request.mutationId,user,service])).rows[0];
+    if (replay) {
+      if (replay.request_sha256 !== requestSha256) throw new RockdevDetectorGenerationError("run_conflict", "automatic batch mutation is bound to different input");
+      return RockdevDetectorAutoCreationBatchSchema.parse({ ...replay.response, replayed: true });
+    }
+    const area = (await client.query<{ id: string; depth: number; area_binding_id: string; projection_actor_user_id: string | null }>(`
+      WITH RECURSIVE ancestors AS (
+        SELECT id,parent_id,lifecycle,tombstoned_at FROM rockdev.development_place_containers WHERE id=$1
+        UNION ALL SELECT parent.id,parent.parent_id,parent.lifecycle,parent.tombstoned_at
+        FROM rockdev.development_place_containers parent JOIN ancestors child ON child.parent_id=parent.id)
+      SELECT area.id,area.depth,job.area_binding_id,coalesce(job.queued_by,shadow.queued_by) AS projection_actor_user_id
+      FROM rockdev.detector_jobs_v4 job
+      JOIN rockdev.detector_training_receipts_v2 receipt ON receipt.model_version=job.model_version
+      JOIN rockdev.detector_model_activations_v4 activation ON activation.area_binding_id=job.area_binding_id AND activation.training_receipt_id=receipt.id
+      JOIN rockdev.detector_runs_v4 shadow_run ON shadow_run.id=activation.shadow_run_id
+      JOIN rockdev.detector_jobs_v4 shadow ON shadow.id=shadow_run.job_id
+      JOIN rockdev.detector_area_bindings binding ON binding.id=job.area_binding_id
+      JOIN rockdev.detector_source_registrations_v2 source ON source.id=job.source_registration_id
+      JOIN rockdev.development_place_containers area ON area.id=binding.area_place_id
+      WHERE job.id=$2 AND source.approved_at IS NOT NULL AND area.geometry_revision=binding.area_geometry_revision
+        AND area.depth<31 AND NOT EXISTS(SELECT 1 FROM ancestors WHERE lifecycle IN ('BUSTED','ARCHIVED') OR tombstoned_at IS NOT NULL)`,
+    [run.binding.areaPlaceId,run.jobId])).rows[0];
+    if (!area || !area.projection_actor_user_id) throw new RockdevDetectorGenerationError("source_binding_unapproved", "automatic run's Area, ancestry or authenticated publication requester is no longer available");
+    const model = run.binding.modelVersion ? await this.currentModel(client,area.area_binding_id,true,run.binding.modelVersion) : undefined;
+    if (!model || model.model_sha256 !== run.binding.modelSha256) {
+      throw new RockdevDetectorGenerationError("eligible_model_required", "automatic run's frozen CNN release is no longer eligible");
+    }
+    const batchId = randomUUID(), createdSectorIds: string[] = [];
+    let suppressedCount = 0;
+    const pending = (await client.query<{ id: string; longitude: number; latitude: number }>(`
+      SELECT candidate.id,ST_X(candidate.location) AS longitude,ST_Y(candidate.location) AS latitude
+      FROM rockdev.detector_candidates_v4 candidate
+      JOIN rockdev.detector_candidate_model_scores_v4 score ON score.candidate_id=candidate.id AND score.passes_gate
+      WHERE candidate.run_id=$1 AND NOT EXISTS (SELECT 1 FROM rockdev.detector_candidate_decisions_v4 decision WHERE decision.candidate_id=candidate.id)
+      ORDER BY score.ensemble_score DESC,candidate.id LIMIT 10000`,[run.runId])).rows;
+    for (const candidate of pending) {
+      if (createdSectorIds.length >= 100) break;
+      const blocked = (await client.query<{ decision: string; target_id: string }>(`
+        WITH point AS (SELECT ST_SetSRID(ST_Point($1,$2),4326) AS geometry), reasons AS (
+          SELECT 0 AS priority,'OUTSIDE_AREA' AS decision,area.id AS target_id FROM rockdev.development_place_containers area,point
+            WHERE area.id=$3 AND NOT ST_Covers(area.footprint,point.geometry)
+          UNION ALL SELECT 1,'SUPPRESSED_FIELD_NEGATIVE',label.candidate_id FROM rockdev.detector_resolved_labels_v4 label
+            JOIN rockdev.detector_candidates_v4 candidate ON candidate.id=label.candidate_id CROSS JOIN point
+            WHERE label.label='NEGATIVE' AND label.review_policy_version=2 AND ST_DWithin(candidate.location::geography,point.geometry::geography,250)
+          UNION ALL SELECT 2,'SUPPRESSED_BUSTED',place.id FROM rockdev.development_place_containers place,point
+            WHERE (place.lifecycle='BUSTED' OR EXISTS (SELECT 1 FROM rockdev.place_actions action WHERE action.target_place_id=place.id
+              AND action.action_kind='LIFECYCLE_TRANSITION' AND (action.response_snapshot->>'lifecycle'='BUSTED' OR action.response_snapshot->>'to'='BUSTED')))
+              AND ST_DWithin(place.footprint::geography,point.geometry::geography,250)
+          UNION ALL SELECT 3,'SUPPRESSED_EXISTING',place.id FROM rockdev.development_place_containers place,point
+            WHERE place.kind='SECTOR' AND place.tombstoned_at IS NULL AND place.lifecycle<>'ARCHIVED'
+              AND ST_DWithin(place.footprint::geography,point.geometry::geography,250)
+          UNION ALL SELECT 3,'SUPPRESSED_EXISTING',boulder.id FROM rockdev.boulders boulder,point
+            WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND ST_DWithin(boulder.location::geography,point.geometry::geography,250)
+          UNION ALL SELECT 4,'SUPPRESSED_PROMOTED',decision.candidate_id FROM rockdev.detector_candidate_decisions_v4 decision
+            JOIN rockdev.detector_candidates_v4 candidate ON candidate.id=decision.candidate_id CROSS JOIN point
+            WHERE decision.decision='CREATED' AND ST_DWithin(candidate.location::geography,point.geometry::geography,250))
+        SELECT decision,target_id FROM reasons ORDER BY priority,target_id LIMIT 1`,[candidate.longitude,candidate.latitude,area.id])).rows[0];
+      let sectorId: string | null = null;
+      if (blocked) suppressedCount++;
+      else {
+        sectorId = await this.createAutomaticSector(client,run,{...area,projection_actor_user_id:area.projection_actor_user_id},candidate);
+        createdSectorIds.push(sectorId);
+      }
+      await client.query(`INSERT INTO rockdev.detector_candidate_decisions_v4(candidate_id,batch_id,decision,sector_id,detail)
+        VALUES($1,$2,$3,$4,$5::jsonb)`,[candidate.id,batchId,blocked?.decision ?? "CREATED",sectorId,
+        JSON.stringify({ radiusMetres: 250, ...(blocked ? { targetId: blocked.target_id } : {}) })]);
+    }
+    const response = RockdevDetectorAutoCreationBatchSchema.parse({ batchId,runId:run.runId,actor,createdSectorIds,
+      suppressedCount,remainingCount:pending.length-createdSectorIds.length-suppressedCount,replayed:false });
+    await client.query(`INSERT INTO rockdev.detector_auto_creation_batches_v4
+      (id,run_id,mutation_id,actor_user_id,actor_service,request_sha256,response,promoted_count) VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`,
+    [batchId,run.runId,request.mutationId,user,service,requestSha256,JSON.stringify(response),createdSectorIds.length]);
+    await this.audit(client,{ ...(user ? { actorUserId:user } : { actorService:service! }), action:"detector.generation.automatic_batch_created",
+      targetId:batchId,detail:{ ...response, reason:request.reason, promotionLimit:100 } });
+    return response;
+  }
+
+  private async createAutomaticSector(client: PoolClient, run: RockdevDetectorRunV4, area: { id: string; depth: number; projection_actor_user_id: string },
+    candidate: { id: string; longitude: number; latitude: number }): Promise<string> {
+    const sectorId = deterministicUuid(candidate.id,"automatic-sector-v4"), name = `Potential cliff-toe ${candidate.id.slice(0,8)}`;
+    const basis = { origin:"DETECTOR",candidateId:candidate.id,runId:run.runId,modelVersion:run.binding.modelVersion,
+      profileId:run.binding.profileId,profileDigest:run.binding.profileDigest,radiusMetres:25,projectionActor:{kind:"PLATFORM_USER",subject:area.projection_actor_user_id} };
+    const createdAt = (await client.query<{ created_at: Date }>(`INSERT INTO rockdev.development_place_containers
+      (id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by_service,projection_actor_user_id)
+      VALUES($1,'SECTOR',$2,$3,$4,'POTENTIAL_UNVISITED',ST_SetSRID(ST_Point($5,$6),4326),
+        ST_Buffer(ST_SetSRID(ST_Point($5,$6),4326)::geography,25)::geometry,'PROVISIONAL','DIRECT','rockdev.terrain-detector-worker',$7) RETURNING created_at`,
+    [sectorId,area.id,area.depth+1,name,candidate.longitude,candidate.latitude,area.projection_actor_user_id])).rows[0]!.created_at;
+    await client.query(`INSERT INTO rockdev.place_geometry_revisions
+      (id,place_id,geometry_revision,label_point,footprint,footprint_mode,basis,basis_sha256,actor_service,recorded_at)
+      SELECT $1,id,1,label_point,footprint,footprint_mode,$2::jsonb,$3,'rockdev.terrain-detector-worker',$4
+      FROM rockdev.development_place_containers WHERE id=$5`,
+    [deterministicUuid(sectorId,"automatic-sector-geometry"),JSON.stringify(basis),sha256Canonical(basis),createdAt,sectorId]);
+    const snapshot = { placeId:sectorId,kind:"SECTOR",parentId:area.id,name,lifecycle:"POTENTIAL_UNVISITED",
+      aggregateRevision:1,geometryRevision:1,source:"DIRECT",candidateId:candidate.id };
+    await client.query(`INSERT INTO rockdev.place_actions(id,mutation_id,action_kind,target_place_id,actor_service,
+      request_sha256,response_snapshot,aggregate_revision,occurred_at)
+      VALUES($1,$2,'CONTAINER_CREATED',$3,'rockdev.terrain-detector-worker',$4,$5::jsonb,1,$6)`,
+    [deterministicUuid(sectorId,"automatic-create-action"),deterministicUuid(sectorId,"automatic-create-mutation"),
+      sectorId,sha256Canonical(basis),JSON.stringify(snapshot),createdAt]);
+    const revision = Number((await client.query<{ aggregate_revision: string }>(`UPDATE rockdev.development_place_containers
+      SET aggregate_revision=aggregate_revision+1 WHERE id=$1 RETURNING aggregate_revision`,[area.id])).rows[0]!.aggregate_revision);
+    await client.query(`INSERT INTO rockdev.place_actions(id,mutation_id,action_kind,target_place_id,actor_service,
+      request_sha256,response_snapshot,previous_aggregate_revision,aggregate_revision,occurred_at)
+      VALUES($1,$2,'CHILD_SET_CHANGED',$3,'rockdev.terrain-detector-worker',$4,$5::jsonb,$6,$7,$8)`,
+    [deterministicUuid(sectorId,"automatic-child-action"),deterministicUuid(sectorId,"automatic-child-mutation"),area.id,
+      sha256Canonical({sectorId,areaPlaceId:area.id}),JSON.stringify({placeId:area.id,childId:sectorId,aggregateRevision:revision}),revision-1,revision,createdAt]);
+    await this.audit(client,{actorService:"rockdev.terrain-detector-worker",action:"detector.generation.sector_created",
+      targetId:sectorId,detail:{...basis,parentId:area.id,lifecycle:"POTENTIAL_UNVISITED"}});
+    return sectorId;
   }
 
   private profileSelect(): string {
@@ -1725,33 +1897,57 @@ export class RockdevDetectorGenerationService {
     });
   }
 
-  private async eligibleModel(client: Queryable, sourceReleaseId: string): Promise<{
-    version: string; model_sha256: string;
-  } | undefined> {
-    return (await client.query<{ version: string; model_sha256: string }>(
-      `SELECT model.version, model.model_sha256
-       FROM rockdev.detector_activations AS activation
-       JOIN rockdev.detector_models AS model ON model.version = activation.model_version
-       WHERE activation.source_release_id = $1
-         AND model.detector_kind = 'COMPACT_CNN'
-         AND EXISTS (
-           SELECT 1 FROM rockdev.detector_model_status_events AS event
-           WHERE event.model_version = model.version AND event.state = 'ACTIVE'
-         )
-         AND NOT EXISTS (
-           SELECT 1 FROM rockdev.detector_model_status_events AS event
-           WHERE event.model_version = model.version AND event.state = 'STALE'
-         )
-         AND NOT EXISTS (
-           SELECT 1
-           FROM rockdev.detector_training_receipts_v2 AS receipt_v2
-           JOIN rockdev.detector_training_staleness_events_v2 AS stale_v2
-             ON stale_v2.snapshot_id = receipt_v2.snapshot_id
-           WHERE receipt_v2.model_version = model.version
-         )
-       ORDER BY activation.activated_at DESC, activation.id DESC LIMIT 1`,
-      [sourceReleaseId],
-    )).rows[0];
+  private async currentModel(client: Queryable, areaBindingId: string, activeOnly: boolean, version?: string) {
+    const row = (await client.query<{ version: string; model_sha256: string; training_receipt_id: string;
+      receipt_sha256: string; model: unknown; receipt: unknown }>(`
+      SELECT model.* FROM rockdev.current_detector_cnn_releases model
+      WHERE model.area_binding_id=$1 AND ($2::text IS NULL OR model.version=$2)
+        AND (NOT $3::boolean OR EXISTS (SELECT 1 FROM rockdev.detector_model_activations_v4 activation
+          WHERE activation.area_binding_id=model.area_binding_id AND activation.training_receipt_id=model.training_receipt_id))
+      ORDER BY model.published_at DESC,model.training_receipt_id DESC LIMIT 1`, [areaBindingId, version ?? null, activeOnly])).rows[0];
+    if (!row) return undefined;
+    const model = RockdevCompactCnnModelSchema.parse(row.model), receipt = RockdevDetectorTrainingReceiptSchema.parse(row.receipt);
+    if (sha256Canonical(model) !== row.model_sha256 || sha256Canonical(receipt) !== row.receipt_sha256 ||
+        receipt.modelSha256 !== row.model_sha256 || receipt.modelVersion !== row.version || model.modelVersion !== row.version) {
+      throw new RockdevDetectorGenerationError("run_integrity_mismatch", "retained CNN release evidence differs from its digest");
+    }
+    return { ...row, model, receipt };
+  }
+
+  private async activateRunModel(client: PoolClient, run: RockdevDetectorRunV4): Promise<void> {
+    if (run.mode !== "SHADOW" || !run.binding.modelVersion) return;
+    const profile = await this.profileRow(client, run.binding.profileId);
+    const bound = (await client.query<{ area_binding_id: string; source_registration_id: string }>(`
+      SELECT job.area_binding_id,job.source_registration_id FROM rockdev.detector_jobs_v4 job
+      JOIN rockdev.detector_area_bindings binding ON binding.id=job.area_binding_id
+      JOIN rockdev.detector_source_registrations_v2 source ON source.id=job.source_registration_id
+      JOIN rockdev.development_place_containers area ON area.id=binding.area_place_id
+      WHERE job.id=$1 AND source.approved_at IS NOT NULL AND area.geometry_revision=binding.area_geometry_revision
+        AND area.lifecycle NOT IN ('BUSTED','ARCHIVED') AND area.tombstoned_at IS NULL`, [run.jobId])).rows[0];
+    if (!profile || !bound) return; // Retain a late shadow as evidence, without authorizing new work.
+    const model = await this.currentModel(client, bound.area_binding_id, false, run.binding.modelVersion);
+    if (!model || model.model_sha256 !== run.binding.modelSha256 ||
+        model.receipt.holdout.predictedPositives < 100 || model.receipt.holdout.precision < 0.75) return;
+    const activationId = deterministicUuid(`${bound.area_binding_id}:${model.training_receipt_id}`, "cnn-activation-v4");
+    const inserted = await client.query(`INSERT INTO rockdev.detector_model_activations_v4
+      (id,area_binding_id,training_receipt_id,shadow_run_id,actor_service)
+      VALUES($1,$2,$3,$4,'rockdev.terrain-detector-worker') ON CONFLICT(area_binding_id,training_receipt_id) DO NOTHING`,
+    [activationId,bound.area_binding_id,model.training_receipt_id,run.runId]);
+    if (!inserted.rowCount) return;
+    const active = await this.activeForArea(client, run.binding.areaPlaceId);
+    const activeProfile = active ? await this.profileRow(client, active.profile_id) : undefined;
+    let automaticJobId: string | null = null;
+    if (activeProfile && activeProfile.area_geometry_revision === profile.area_geometry_revision &&
+        activeProfile.source_release_id === profile.source_release_id && activeProfile.source_manifest_sha256 === profile.source_manifest_sha256) {
+      automaticJobId = await this.insertJob(client, { actor: { kind: "SERVICE", name: "rockdev.terrain-detector-worker" },
+        mutationId: activationId, requestSha256: sha256Canonical({ activationId, profileId: activeProfile.id }), mode: "AUTO_CREATE",
+        profile: activeProfile, areaBindingId: bound.area_binding_id, sourceRegistrationId: bound.source_registration_id,
+        sourceArtifactDigests: run.binding.sourceArtifactDigests, model, queuedAt: new Date().toISOString(),
+        reason: "Independent CNN shadow passed the retained holdout gate" });
+    }
+    await this.audit(client, { actorService: "rockdev.terrain-detector-worker", action: "detector.generation.model_activated",
+      targetId: activationId, detail: { runId: run.runId, modelVersion: model.version, trainingReceiptId: model.training_receipt_id,
+        predictedPositives: model.receipt.holdout.predictedPositives, precision: model.receipt.holdout.precision, automaticJobId } });
   }
 
   private async profileSeparation(client: Queryable, profileId: string): Promise<number> {

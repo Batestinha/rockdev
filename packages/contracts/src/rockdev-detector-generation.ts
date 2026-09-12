@@ -258,6 +258,22 @@ export type RockdevDetectorRunCreateRequest = z.infer<
   typeof RockdevDetectorRunCreateRequestSchema
 >;
 
+export const RockdevDetectorAutoCreationRequestSchema = z.object({
+  mutationId: UuidSchema,
+  reason: BoundedReasonSchema,
+}).strict();
+export type RockdevDetectorAutoCreationRequest = z.infer<typeof RockdevDetectorAutoCreationRequestSchema>;
+export const RockdevDetectorAutoCreationBatchSchema = z.object({
+  batchId: UuidSchema,
+  runId: UuidSchema,
+  actor: RockdevActorSchema,
+  createdSectorIds: z.array(UuidSchema).max(100),
+  suppressedCount: z.number().int().nonnegative().max(10_000),
+  remainingCount: z.number().int().nonnegative().max(10_000),
+  replayed: z.boolean(),
+}).strict();
+export type RockdevDetectorAutoCreationBatch = z.infer<typeof RockdevDetectorAutoCreationBatchSchema>;
+
 export const RockdevDetectorGenerationJobStateSchema = z.enum([
   "QUEUED",
   "RUNNING",

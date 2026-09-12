@@ -158,6 +158,8 @@ describe("detector-generation migration-phase boundary", () => {
         ["POST", "/v1/rockdev/detector-reviews"],
         ["POST", "/v1/rockdev/detector-adjudications"],
         ["POST", "/v1/rockdev/detector-corrections"],
+        ["POST", "/v1/rockdev/detector-activations"],
+        ["POST", `/v1/rockdev/detector-runs/${profileId}/continuations`],
         ["POST", "/v2/rockdev/detector-reviews"],
         ["POST", `/v1/rockdev/detector-candidates/${profileId}/evidence-uploads`],
         ["POST", `/v1/rockdev/detector-evidence-uploads/${snapshotId}/complete`],
@@ -172,6 +174,11 @@ describe("detector-generation migration-phase boundary", () => {
       ] as const) {
         expect((await enabled.inject({ method, url: retired, headers,
           ...(method === "POST" ? { payload: {} } : {}) })).statusCode).toBe(404);
+      }
+      const continuation = `/v3/rockdev/detector/runs/${profileId}/continuations`;
+      expect((await enabled.inject({ method:"POST", url:continuation, payload:{} })).statusCode).toBe(401);
+      for (const payload of [{ reason:"Missing mutation" }, { mutationId:snapshotId,reason:"Forged actor",actor:{kind:"SERVICE",name:"forged"} }]) {
+        expect((await enabled.inject({ method:"POST",url:continuation,headers,payload })).statusCode).toBe(400);
       }
       const review = { schemaVersion: 3, candidateId: profileId, label: "UNSURE" };
       const reviewUrl = "/v3/rockdev/detector/reviews";

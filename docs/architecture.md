@@ -71,32 +71,31 @@ collaborative topo engine: Rockdev embeds its web client, preserves immutable ph
 semantic route layers, and keeps native control, recording, verification, and publication behind
 separate service boundaries.
 
-Terrain detection is an offline build/import boundary, not a production data crawler. An immutable
-source seed first runs a `HEURISTIC_BOOTSTRAP` scan in `SHADOW`; it has no model or synthetic label
-input. Every candidate retains normalized 16×16 slope, roughness, local-relief, and curvature
-channels. Boulder clusters enter field review while cliff and talus records remain visible context
-and can never become training labels or sites.
+Terrain detection consumes approved Area-bound sources and immutable v4
+CLIFF_TOE_APRON_V1 jobs. Every candidate retains generation evidence and normalized
+16×16 slope, roughness, local-relief and curvature channels. Current policy-2 field
+reviews require protected photo and GPS evidence for decisive labels, without
+numeric potential. Positive reviews create or adopt a Sector and a field-confirmed
+Boulder/photo; negative reviews retain a 250 m suppression. Historical evidence
+and physical media remain governed by their immutable and retention ledgers.
 
-Decisive labels cross the existing protected-media boundary and require pixel-verified evidence,
-browser GPS within 50 m with accuracy no worse than 30 m, a GPS age of at most ten minutes, and a
-photo within thirty minutes of the observation. The first decisive viewer resolves a candidate;
-`UNSURE` does not. A positive transaction creates an ordinary direct `SCOUTED` site, scouting
-visit, boulder, adopted protected photo, actions, audit, provenance, and outbox evidence. A negative
-creates no site and appends a 250 m suppression. Rejected or expired staged evidence is never
-deleted in the API failure path: an immutable seven-day retention-ledger entry binds the target for
-separate physical cleanup. Administrator corrections append effective truth and stale affected
-future model releases without changing original labels, media, snapshots, or created sites.
+Compact-CNN training uses current candidate labels and eligible manual Boulder
+evidence, with at least 300 examples and 60 per class. An immutable 2 km spatial
+split separates training and holdout. The development trainer publishes its model
+and canonical receipt through the dedicated current boundary. An independent v4
+shadow can activate the exact Area/source-bound model only at 100 predicted
+holdout positives and 75% precision. Generation-profile tuning cannot establish
+this eligibility, and activating a profile never queues automatic creation.
 
-At 300 resolved labels with at least 60 positive and 60 negative examples, and after every further
-100 labels, Rockdev freezes all resolved boulder examples through an immutable cutoff. A SHA-256
-partition of 2 km spatial blocks assigns two-thirds to training and one-third to untouched holdout.
-The development-only NumPy trainer uses a deterministic eight-filter 3×3 compact CNN; it reads the
-snapshot through a dedicated authenticated HTTP boundary and emits a model, receipt, and CNN shadow
-job for a separate immutable model seed image. A genuine shadow run activates automatically only
-with at least 100 predicted holdout positives and precision of at least 0.75. Only that activation
-publishes an `AUTO_CREATE` job. Automatic runs promote boulder clusters only, honor negative,
-existing, busted, and promoted 250 m suppression, and create at most 100
-`POTENTIAL_UNVISITED` sites per audited batch.
+Eligible CNN activation queues an AUTO_CREATE job for the current active profile.
+The API scores its retained channels with the fixed 0.35 heuristic, 0.5 CNN and
+0.55 ensemble thresholds. Current negative, busted, existing-place and prior
+promotion evidence suppresses targets within 250 m. Each immutable batch creates
+at most 100 POTENTIAL_UNVISITED Sectors; authenticated current continuations finish
+remaining work with exact mutation replay. These proposals retain service creation
+attribution and the authenticated job requester's separate field-publication
+identity. Existing Mergin authorization and recovery checks apply. Stale model
+evidence blocks further automatic work without altering completed batches.
 
 ## Execution model
 

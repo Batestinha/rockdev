@@ -52,7 +52,7 @@ interface ContainerRow {
   aggregate_revision: string;
   geometry_revision: string;
   source_kind: "DIRECT" | "MERGIN";
-  created_by: string;
+  created_by: string | null;
   created_at: Date;
   updated_at: Date;
   tombstoned_at: Date | null;

@@ -88,7 +88,11 @@ python scripts/train-terrain-detector.py \
 The output directory must already exist and be private. The trainer emits model,
 training-receipt and publication JSON. Publication verifies the retained snapshot,
 spatial split, counts and digests. It does not create an epoch-1 job, seed manifest,
-or activation. The current model-activation workflow remains a release prerequisite.
+or activation. Queue a current SHADOW through `/v3/rockdev/detector/runs` after
+publication. A completed independent shadow activates the bound CNN only when its
+retained holdout receipt passes the 100-prediction/75%-precision gate, then queues
+one current automatic job if the Area has an active profile. Native-image and
+release acceptance remain required.
 
 If publication needs retrying, use `--publication-file /absolute/private/publication-RECEIPT_SHA.json`
 with `--api-origin` and `--token-file`. This resubmits the retained publication without

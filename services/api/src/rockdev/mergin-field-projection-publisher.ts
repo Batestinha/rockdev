@@ -420,7 +420,7 @@ export class MerginFieldProjectionPublisherService {
                  AND field_parent.source_project_id = candidate.target_project_id
              ), parent.parent_id) END AS parent_id,
              parent.name, parent.lifecycle, parent.aggregate_revision,
-             parent.geometry_revision, parent.created_by, parent.updated_at,
+             parent.geometry_revision, coalesce(parent.created_by,parent.projection_actor_user_id) AS created_by, parent.updated_at,
              ST_AsGeoJSON(parent.label_point,9,0)::jsonb AS location
       FROM candidate_parents AS candidate
       JOIN rockdev.development_place_containers AS parent ON parent.id = candidate.parent_id

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
-import { seedHistoricalEvidence, historicalEvidence, verifyCurrentWorkflows, verifyCurrentDetectorReview } from "./current-place-workflows-fixture.mjs";
+import { seedHistoricalEvidence, historicalEvidence, verifyCurrentWorkflows, verifyCurrentDetectorReview, verifyCurrentDetectorModels } from "./current-place-workflows-fixture.mjs";
 import { verifyPlaceCommandApi } from "./current-place-command-api-fixture.mjs";
 import { verifyPlaceCommandPublisher } from "./current-place-command-publisher-fixture.mjs";
 import { verifyPlaceCommandReconciliation } from "./current-place-command-reconciliation-fixture.mjs";
@@ -15,7 +15,7 @@ import { verifyDetectorTuning } from "./detector-tuning-fixture.mjs";
 const pg = createRequire("/app/package.json")("pg");
 const migrations = JSON.parse(await readFile("/tmp/workflows/migrations.json","utf8"));
 const nonce = process.env.ROCKDEV_TEST_NONCE;
-const focusedReview = process.env.ROCKDEV_TEST_FOCUS === "detector-review";
+const focusedReview = ["detector-review","detector-models"].includes(process.env.ROCKDEV_TEST_FOCUS);
 const clients = [];
 const attachmentPassword = createHash("sha256").update(`${nonce}:attachment-test`).digest("hex");
 const report = { migrations: [], checks: [], passed: false };
@@ -57,6 +57,7 @@ try {
     await migrate(upgrade,migrations.slice(index),"fixture");
     await verifyActiveClientRetirement(upgrade,fixture,report.checks,()=>database("rockdev"));
     await verifyCurrentDetectorReview(upgrade,fixture,report.checks,()=>database("rockdev"));
+    if (process.env.ROCKDEV_TEST_FOCUS === "detector-models") await verifyCurrentDetectorModels(upgrade,fixture,report.checks,()=>database("rockdev"));
   } else {
   await upgrade.query("CREATE DATABASE rockdev_clean");
   await migrate(await database("rockdev_clean"),migrations,"clean");
@@ -89,6 +90,8 @@ try {
   // tuning concurrency check instead of increasing the bounded server capacity.
   for (const client of clients) if (client !== upgrade) await client.end();
   await verifyDetectorTuning(upgrade,fixture,report.checks,()=>database("rockdev"),{cutoffReady:true});
+  // Run the threshold/batch-volume case after the ordinary publisher queues.
+  await verifyCurrentDetectorModels(upgrade,fixture,report.checks,()=>database("rockdev"));
   }
   report.passed = true;
 } catch(error) {

@@ -1919,10 +1919,27 @@ export class RockdevOperationalDetectorService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:detector-tuning-basis',0))");
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
         [`rockdev:detector-model:${publication.model.modelVersion}`],
       );
+      // A retained publication stays recoverable after later evidence stales it.
+      // This acknowledges existing bytes and does not restore model eligibility.
+      const retained = (await client.query<{ model_sha256: string; training_snapshot_sha256: string | null;
+        training_receipt_sha256: string | null; receipt_sha256: string | null; receipt_model_sha256: string | null }>(`
+        SELECT model.model_sha256,model.training_snapshot_sha256,model.training_receipt_sha256,
+          receipt.receipt_sha256,receipt.model_sha256 AS receipt_model_sha256 FROM rockdev.detector_models model
+        LEFT JOIN rockdev.detector_training_receipts_v2 receipt ON receipt.model_version=model.version
+        WHERE model.version=$1`,[publication.model.modelVersion])).rows[0];
+      if (retained) {
+        if (retained.model_sha256 !== modelSha256 || retained.training_snapshot_sha256 !== publication.receipt.snapshotSha256 ||
+            retained.training_receipt_sha256 !== receiptSha256 || retained.receipt_sha256 !== receiptSha256 || retained.receipt_model_sha256 !== modelSha256) {
+          throw new RockdevOperationalDetectorError("model_publication_conflict", "model version is bound to different immutable training evidence");
+        }
+        await client.query("COMMIT");
+        return { modelVersion:publication.model.modelVersion,modelSha256,receiptSha256,replayed:true };
+      }
       const snapshot = await client.query<{
         snapshot_sha256: string;
         cutoff_at: Date;
@@ -2011,28 +2028,7 @@ export class RockdevOperationalDetectorService {
           "training receipt differs from the immutable snapshot and spatial split",
         );
       }
-      const existing = await client.query<{
-        model_sha256: string;
-        training_snapshot_sha256: string | null;
-        training_receipt_sha256: string | null;
-      }>(
-        `SELECT model_sha256, training_snapshot_sha256, training_receipt_sha256
-         FROM rockdev.detector_models WHERE version = $1`,
-        [publication.model.modelVersion],
-      );
-      const replayed = existing.rows[0] !== undefined;
-      if (existing.rows[0]) {
-        if (
-          existing.rows[0].model_sha256 !== modelSha256 ||
-          existing.rows[0].training_snapshot_sha256 !== publication.receipt.snapshotSha256 ||
-          existing.rows[0].training_receipt_sha256 !== receiptSha256
-        ) {
-          throw new RockdevOperationalDetectorError(
-            "model_publication_conflict",
-            "model version is bound to different immutable training evidence",
-          );
-        }
-      } else {
+      {
         await client.query(
           `INSERT INTO rockdev.detector_models (
              version, model_sha256, label_set_sha256, first_observed_at,
@@ -2103,7 +2099,7 @@ export class RockdevOperationalDetectorService {
         modelVersion: publication.model.modelVersion,
         modelSha256,
         receiptSha256,
-        replayed,
+        replayed: false,
       };
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);

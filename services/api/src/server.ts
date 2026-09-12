@@ -3,11 +3,10 @@ import {
   RockdevBootstrapV3Schema,
   RockdevCatalogEvidenceRequestV1Schema,
   RockdevDrawingExportRequestSchema,
-  RockdevDetectorActivationRequestSchema,
   RockdevDetectorMapCandidateKindSchema,
   RockdevDetectorCandidateReviewV3RequestSchema,
   RockdevDetectorCandidateStatusSchema,
-  RockdevDetectorContinuationRequestSchema,
+  RockdevDetectorAutoCreationRequestSchema,
   RockdevDetectorEvidenceCompletionRequestSchema,
   RockdevDetectorEvidenceIntentRequestSchema,
   RockdevDetectorModelPublicationSchema,
@@ -963,18 +962,6 @@ export function createServer(input: {
     });
   });
 
-  server.post("/v1/rockdev/detector-activations", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async (actor) => {
-      if (!detector) return reply.code(503).send({ error: "detector_unavailable" });
-      try {
-        const result = await detector.activate(
-          actor.topomareUserId,
-          RockdevDetectorActivationRequestSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
   server.post("/v1/rockdev/detector-source-approvals", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {
       if (!detector) return reply.code(503).send({ error: "detector_unavailable" });
@@ -987,16 +974,13 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v1/rockdev/detector-runs/:runId/continuations", async (request, reply) =>
+  server.post("/v3/rockdev/detector/runs/:runId/continuations", async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {
-      if (!detector) return reply.code(503).send({ error: "detector_unavailable" });
+      if (!input.featureFlags?.detectorGeneration || !input.featureFlags.spatialEpoch) return reply.code(503).send({ error: "detector_generation_disabled" });
       const params = z.object({ runId: UuidSchema }).strict().parse(request.params);
       try {
-        return await detector.continueRun(
-          actor.topomareUserId,
-          params.runId,
-          RockdevDetectorContinuationRequestSchema.parse(request.body),
-        );
+        return await detectorGeneration.continueAutomaticRun(actor.topomareUserId,params.runId,
+          RockdevDetectorAutoCreationRequestSchema.parse(request.body));
       } catch (error) { return domainError(error, reply); }
     }));
 

@@ -16,7 +16,7 @@ const apiImage = process.env.ROCKDEV_TEST_API_IMAGE;
 const output = process.env.ROCKDEV_TEST_REPORT;
 const subnet = process.env.ROCKDEV_TEST_SUBNET;
 const focus = process.env.ROCKDEV_TEST_FOCUS ?? "full";
-assert.ok(["full","detector-review"].includes(focus),"Unknown workflow focus");
+assert.ok(["full","detector-review","detector-models"].includes(focus),"Unknown workflow focus");
 assert.match(host??"",/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,254}$/u);
 for (const digest of [image,apiImage]) assert.match(digest??"",/^(?:[^\s]+@)?sha256:[a-f0-9]{64}$/u);
 assert.ok(output && path.isAbsolute(output),"An absolute, new report path is required");
@@ -80,7 +80,7 @@ const migrations=await Promise.all((await readdir(path.join(root,"db/migrations"
   const text=(await readFile(path.join(root,"db/migrations",name),"utf8")).replace(/\r\n/gu,"\n");
   return {name,text,sha256:createHash("sha256").update(text).digest("hex")};
 }));
-assert.equal(migrations.at(-1).name,"054_current_mergin_attachments.sql");
+assert.equal(migrations.at(-1).name,"055_current_detector_models.sql");
 const bundle=await build({entryPoints:[path.join(root,"scripts/tests/current-place-workflows-database.mjs")],
   bundle:true,format:"esm",platform:"node",target:"node22",write:false,
   // Resolve CJS and native image dependencies from the pinned Linux image.
