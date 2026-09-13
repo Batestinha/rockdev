@@ -524,6 +524,7 @@ export function validateRenderedCompose(
   invariant(
     mapInit.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
     mapInit.mem_limit === String(256 * 1024 * 1024) &&
+    JSON.stringify(mapInit.cap_add) === JSON.stringify(["DAC_OVERRIDE"]) &&
     JSON.stringify(serviceNetworks(mapInit)) === JSON.stringify(["egress"]) &&
     (mapInit.command ?? [])[0] === "scripts/publish-geospatial-map-data.ts" &&
     (mapInit.command ?? []).includes("/run/secrets/geospatial-deployment-manifest") &&

@@ -283,6 +283,9 @@ services:
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
     cap_drop: [ALL]
+    # The portable map volume belongs to UID 62004 with mode 0750. The
+    # root operator needs access while retaining its private manifest mount.
+    cap_add: [DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
     restart: "no"
 

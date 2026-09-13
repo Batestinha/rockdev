@@ -462,6 +462,11 @@ test("map acquisition is image-backed and reachable only through the web tier", 
   assert.equal(model.services["map-acquisition-bootstrap"].ports[0].host_ip, "127.0.0.1");
   assert.equal(model.services["map-acquisition-bootstrap"].ports[0].published, "3330");
   assert.equal(model.services["map-acquisition-bootstrap"].restart, "no");
+  assert.deepEqual(model.services["map-data-init"].cap_add, ["DAC_OVERRIDE"]);
+  const inaccessibleMaps = structuredClone(model);
+  delete inaccessibleMaps.services["map-data-init"].cap_add;
+  assert.throws(() => validateRenderedCompose(inaccessibleMaps, environment, { allowExample: true }),
+    /offline_map_initializer_invalid/u);
 
   const mountedHostData = structuredClone(model);
   mountedHostData.services["map-acquisition"].volumes = [{
