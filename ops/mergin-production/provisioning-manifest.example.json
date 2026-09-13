@@ -18,21 +18,6 @@
   ],
   "projects": [
     {
-      "localProjectId": "rockdev-field",
-      "projectName": "rockdev",
-      "fieldSchemaVersion": "rockdev-field-v1",
-      "state": "active",
-      "disableReason": null,
-      "memberships": [
-        {
-          "topomareUserId": "00000000-0000-4000-8000-000000000002",
-          "role": "writer",
-          "state": "active",
-          "revokeReason": null
-        }
-      ]
-    },
-    {
       "localProjectId": "rockdev-field-v2",
       "projectName": "rockdev-field-v2",
       "fieldSchemaVersion": "rockdev-field-v2",

@@ -1013,6 +1013,57 @@ function validateTlsPair(secretFiles, certificateName, keyName, hostname) {
   }
 }
 
+export function validateMerginProvisioningManifest(manifest, environment, credentialFiles) {
+  const activeAccounts = Array.isArray(manifest?.accounts)
+    ? manifest.accounts.filter((account) => account?.state === "active")
+    : [];
+  const disabledAccounts = Array.isArray(manifest?.accounts)
+    ? manifest.accounts.filter((account) => account?.state === "disabled")
+    : [];
+  const memberships = manifest?.projects?.[0]?.memberships;
+  const activeAccount = activeAccounts[0];
+  const activeMembership = Array.isArray(memberships)
+    ? memberships.filter((membership) => membership?.state === "active")
+    : [];
+  const expectedCredentialFiles = new Set(credentialFiles);
+  invariant(manifest?.schemaVersion === 1 && manifest.providerNamespace ===
+    requireEnvironment(environment, "ROCKDEV_MERGIN_PROVIDER_NAMESPACE") &&
+    manifest.workspaceName === requireEnvironment(environment, "ROCKDEV_MERGIN_WORKSPACE_NAME") &&
+    manifest.merginOrigin === "https://rockdevmap.topomare.de" && manifest.databaseCredentialFile ===
+    "/run/secrets/operator-database-credential" && manifest.ceAuditDatabaseCredentialFile ===
+    "/run/secrets/ce-audit-database" && manifest.operatorCredentialFile ===
+    "/run/secrets/operator-credential" && Array.isArray(manifest.accounts) &&
+    manifest.accounts.length >= 1 && manifest.accounts.length <= expectedCredentialFiles.size && activeAccounts.length === 1 &&
+    disabledAccounts.length === manifest.accounts.length - 1 &&
+    manifest.accounts.every((account) =>
+      expectedCredentialFiles.delete(account?.credentialFile) &&
+      typeof account?.topomareUserId === "string" &&
+      typeof account?.credentialSecretRef === "string" &&
+      (account.state === "active" ? account.disableReason === null :
+        typeof account.disableReason === "string" && account.disableReason.length > 0)) &&
+    Array.isArray(manifest.projects) &&
+    manifest.projects.length === 1 &&
+    manifest.projects[0].localProjectId === "rockdev-field-v2" &&
+    manifest.projects[0].projectName === "rockdev-field-v2" &&
+    manifest.projects[0].fieldSchemaVersion === "rockdev-field-v2" &&
+    manifest.projects[0].state === "active" && manifest.projects[0].disableReason === null &&
+    Array.isArray(manifest.projects[0]?.memberships) &&
+    memberships.length === manifest.accounts.length && activeMembership.length === 1 &&
+    activeMembership[0]?.topomareUserId === activeAccount?.topomareUserId &&
+    memberships.every((membership) => {
+      const account = manifest.accounts.find(
+        (candidate) => candidate.topomareUserId === membership?.topomareUserId,
+      );
+      return account !== undefined && membership.role === "writer" &&
+        (account.state === "active"
+          ? membership.state === "active" && membership.revokeReason === null
+          : membership.state === "revoked" && typeof membership.revokeReason === "string" &&
+            membership.revokeReason.length > 0);
+    }) && manifest.operatorTopomareUserId !== activeAccount?.topomareUserId,
+  "mergin_manifest_subject_reconciliation_invalid");
+  return activeAccount;
+}
+
 export async function validateHostSecretFiles(model, environment) {
   const secretRoot = requireEnvironment(environment, "ROCKDEV_PRODUCTION_SECRET_ROOT");
   let rootMetadata;
@@ -1112,48 +1163,7 @@ export async function validateHostSecretFiles(model, environment) {
     audit.expectedServerAddress === undefined && audit.expectedServerPort === 5432,
   "mergin_audit_credential_identity_invalid");
   const manifest = parseJsonSecret(secretFiles, "mergin_provisioning_manifest");
-  const activeAccounts = Array.isArray(manifest?.accounts)
-    ? manifest.accounts.filter((account) => account?.state === "active")
-    : [];
-  const disabledAccounts = Array.isArray(manifest?.accounts)
-    ? manifest.accounts.filter((account) => account?.state === "disabled")
-    : [];
-  const memberships = manifest?.projects?.[0]?.memberships;
-  const activeAccount = activeAccounts[0];
-  const activeMembership = Array.isArray(memberships)
-    ? memberships.filter((membership) => membership?.state === "active")
-    : [];
-  const expectedCredentialFiles = new Set(accountCredentials.keys());
-  invariant(manifest?.schemaVersion === 1 && manifest.providerNamespace ===
-    requireEnvironment(environment, "ROCKDEV_MERGIN_PROVIDER_NAMESPACE") &&
-    manifest.workspaceName === requireEnvironment(environment, "ROCKDEV_MERGIN_WORKSPACE_NAME") &&
-    manifest.merginOrigin === "https://rockdevmap.topomare.de" && manifest.databaseCredentialFile ===
-    "/run/secrets/operator-database-credential" && manifest.ceAuditDatabaseCredentialFile ===
-    "/run/secrets/ce-audit-database" && manifest.operatorCredentialFile ===
-    "/run/secrets/operator-credential" && Array.isArray(manifest.accounts) &&
-    manifest.accounts.length === expectedCredentialFiles.size && activeAccounts.length === 1 &&
-    disabledAccounts.length === manifest.accounts.length - 1 &&
-    manifest.accounts.every((account) =>
-      expectedCredentialFiles.delete(account?.credentialFile) &&
-      typeof account?.topomareUserId === "string" &&
-      typeof account?.credentialSecretRef === "string" &&
-      (account.state === "active" ? account.disableReason === null :
-        typeof account.disableReason === "string" && account.disableReason.length > 0)) &&
-    expectedCredentialFiles.size === 0 && Array.isArray(manifest.projects) &&
-    manifest.projects.length === 1 && Array.isArray(manifest.projects[0]?.memberships) &&
-    memberships.length === manifest.accounts.length && activeMembership.length === 1 &&
-    activeMembership[0]?.topomareUserId === activeAccount?.topomareUserId &&
-    memberships.every((membership) => {
-      const account = manifest.accounts.find(
-        (candidate) => candidate.topomareUserId === membership?.topomareUserId,
-      );
-      return account !== undefined && membership.role === "writer" &&
-        (account.state === "active"
-          ? membership.state === "active" && membership.revokeReason === null
-          : membership.state === "revoked" && typeof membership.revokeReason === "string" &&
-            membership.revokeReason.length > 0);
-    }) && manifest.operatorTopomareUserId !== activeAccount?.topomareUserId,
-  "mergin_manifest_subject_reconciliation_invalid");
+  const activeAccount = validateMerginProvisioningManifest(manifest, environment, accountCredentials.keys());
   const readerDocument = new TextDecoder("utf-8", { fatal: true })
     .decode(secretFiles.get("mergin_reader_credential")).replace(/\n$/u, "");
   invariant(!/[\0\r\n]/u.test(readerDocument), "mergin_reader_credential_not_single_line");

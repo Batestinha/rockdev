@@ -172,8 +172,10 @@ SELECT rockdev.record_field_project_route(
 
 After every accepted field-v1 batch is `APPLIED`, `QUARANTINED`, or `FAILED`, record a second
 route event for `rockdev-field` / `rockdev-field-v1` with `accepts_new_work = false`. The boundary
-rejects that event while any accepted field-v1 batch remains non-terminal. Do not disable or remove
-the v1 project: its immutable project versions, intake, reconciliation, and evidence stay available.
+rejects that event while any accepted field-v1 batch remains non-terminal. At the current-client
+cutoff, disable the old local registration through `rockdev.disable_mergin_project` as
+`rockdev_operator`; retain the upstream project, immutable versions, intake and reconciliation
+evidence. Keep only field-v2 in the current provisioning manifest.
 
 Keep the hierarchy, field, and terrain release in this guarded order; do not combine or reorder the
 gates:

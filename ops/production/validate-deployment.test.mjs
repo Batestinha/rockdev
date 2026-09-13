@@ -17,11 +17,29 @@ import {
   validateMerginCommandWorkers,
   validateDetectorTuning,
   validateTuningSecret,
+  validateMerginProvisioningManifest,
 } from "./validate-deployment.mjs";
 
 const environmentPath = new URL("./release.env.example", import.meta.url);
 const systemdUnitPath = new URL("./systemd/topomare-rockdev.service", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
+
+test("production provisioning accepts the real active cohort without a disabled fixture account", async () => {
+  const manifest = JSON.parse(await readFile(new URL("../mergin-production/provisioning-manifest.example.json", import.meta.url), "utf8"));
+  const credentials = ["/run/secrets/account-credential", "/run/secrets/owner-account-credential"];
+  assert.equal(validateMerginProvisioningManifest(manifest, environment, credentials), manifest.accounts[0]);
+  for (const mutate of [
+    m => { m.accounts[0].credentialFile = "/run/secrets/unrelated"; },
+    m => { m.projects[0].fieldSchemaVersion = "rockdev-field-v1"; },
+    m => { m.projects[0].localProjectId = "rockdev-field"; },
+    m => { m.projects[0].memberships[0].state = "revoked"; },
+    m => { m.operatorTopomareUserId = m.accounts[0].topomareUserId; },
+  ]) {
+    const changed = structuredClone(manifest); mutate(changed);
+    assert.throws(() => validateMerginProvisioningManifest(changed, environment, credentials),
+      /mergin_manifest_subject_reconciliation_invalid/u);
+  }
+});
 
 test("a workspace without a reviewed detector source deploys without a seed or fabricated registration", async () => {
   const unconfigured = new Map(environment);
