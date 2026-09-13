@@ -667,6 +667,7 @@ test("terrain detector initialization can traverse its post-chown private root",
   assert.deepEqual(initializer.cap_add, ["CHOWN", "FOWNER", "DAC_OVERRIDE"]);
   assert.deepEqual(initializer.cap_drop, ["ALL"]);
   assert.equal(initializer.user, "0:0");
+  assert.match(initializer.command[0], /chmod 0750 \/var\/lib\/rockdev-detector && chmod 0700 \/var\/lib\/rockdev-detector\/inputs/u);
 
   const traversalDenied = structuredClone(model);
   traversalDenied.services["detector-data-init"].cap_add = ["CHOWN", "FOWNER"];

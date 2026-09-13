@@ -455,15 +455,15 @@ services:
     profiles: [operator]
     user: "0:0"
     entrypoint: ["/bin/sh", "-euc"]
-    command: ["mkdir -p /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts && chown -R 62004:62004 /var/lib/rockdev-detector && chmod 0700 /var/lib/rockdev-detector /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts"]
+    command: ["mkdir -p /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts && chown -R 62004:62004 /var/lib/rockdev-detector && chmod 0750 /var/lib/rockdev-detector && chmod 0700 /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts"]
     volumes:
       - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, volume: { nocopy: true } }
     network_mode: none
     read_only: true
     cap_drop: [ALL]
     # The external HDD directory is already owned by the runtime UID. After
-    # chowning it, root still needs to traverse that mode-0700 parent to make
-    # the current child directories mode-0700 on idempotent reruns.
+    # chowning it, root still needs to traverse that parent to make the child
+    # directories private. The root retains its declared portable volume mode.
     cap_add: [CHOWN, FOWNER, DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
     restart: "no"
