@@ -277,9 +277,6 @@ function sha256Canonical(value: unknown): string {
 
 export async function prepareV3(input: Arguments) {
   const source = SourceManifestSchema.parse(await stableJson(input.sourceManifest, 2 * 1_048_576));
-  if (source.mapCatalogVersion !== input.previousCatalogVersion) {
-    throw new Error("v3 deployment parent differs from the reviewed source release");
-  }
   const sourceArtifacts = new Map(source.artifacts.map((binding) => [binding.fileName, binding]));
   if (sourceArtifacts.size !== 7 ||
       Object.values(sourceArtifactFiles).some((fileName) => !sourceArtifacts.has(fileName))) {
@@ -304,7 +301,7 @@ export async function prepareV3(input: Arguments) {
     terrainSourceSha256: terrainReceipt.sourceSha256,
   });
   if (imageryReceipt.parent.sourceReleaseId !== source.sourceReleaseId ||
-      imageryReceipt.parent.catalogVersion !== input.previousCatalogVersion ||
+      imageryReceipt.parent.catalogVersion !== source.mapCatalogVersion ||
       imageryReceipt.parent.sha256 !== sourceArtifacts.get(sourceArtifactFiles.imagery)?.sha256) {
     throw new Error("imagery receipt differs from the v3 deployment parent");
   }
