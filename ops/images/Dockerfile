@@ -170,6 +170,9 @@ CMD ["node", "services/api/dist/rockdev/drawpile-outbox-worker-main.js"]
 
 FROM ${ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE} AS drawpile-node-runtime
 WORKDIR /app
+# Apply the application UID at the final runtime boundary so the retained
+# compiler and WebAssembly toolchains remain reusable without a rebuild.
+RUN chown 62004:62004 /app
 ENV NODE_ENV=production
 COPY --from=production-files /src/node_modules node_modules
 COPY --from=production-files /src/packages packages

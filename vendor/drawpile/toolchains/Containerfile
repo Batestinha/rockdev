@@ -56,7 +56,7 @@ RUN apk add --no-cache \
       qt5-qtwebsockets \
       zstd-libs \
     && node --version \
-    && install -d -o 62004 -g 62004 -m 0750 /app
+    && install -d -o 10001 -g 10001 -m 0750 /app
 
 FROM ${ROCKDEV_DRAWPILE_TOOLCHAIN_WASM_NODE_IMAGE} AS wasm-node
 
