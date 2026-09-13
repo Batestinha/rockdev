@@ -461,8 +461,8 @@ export function validateRenderedCompose(
       "http://mergin-server:5000" &&
     api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN ===
       "https://rockdevmap.topomare.de" &&
-    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID === "rockdev-field" &&
-    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH === "topomare/rockdev" &&
+    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID === "rockdev-field-v2" &&
+    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH === "topomare/rockdev-field-v2" &&
     String(api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_HANDOFF_TTL_MS) === "60000",
     "mergin_browser_session_configuration_invalid",
   );

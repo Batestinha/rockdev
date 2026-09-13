@@ -563,6 +563,8 @@ test("Drawpile media control uses the Rockdev origin, distinct from protected re
 
 test("Mergin browser session handoff stays on the bounded API-to-Mergin network", () => {
   const model = renderCompose(environmentPath.pathname);
+  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID, "rockdev-field-v2");
+  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH, "topomare/rockdev-field-v2");
   const disconnected = structuredClone(model);
   delete disconnected.services.api.networks["mergin-http"];
   assert.throws(() => validateRenderedCompose(disconnected, environment, { allowExample: true }),
@@ -570,7 +572,7 @@ test("Mergin browser session handoff stays on the bounded API-to-Mergin network"
 
   const wrongProject = structuredClone(model);
   wrongProject.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH =
-    "attacker/project";
+    "topomare/rockdev";
   assert.throws(() => validateRenderedCompose(wrongProject, environment, { allowExample: true }),
     /mergin_browser_session_configuration_invalid/u);
 });
