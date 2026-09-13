@@ -23,6 +23,26 @@ const environmentPath = new URL("./release.env.example", import.meta.url);
 const systemdUnitPath = new URL("./systemd/topomare-rockdev.service", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
 
+test("a workspace without a reviewed detector source deploys without a seed or fabricated registration", async () => {
+  const unconfigured = new Map(environment);
+  unconfigured.set("ROCKDEV_DETECTOR_ROLLOUT_STAGE", "UNCONFIGURED");
+  unconfigured.delete("ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE");
+  unconfigured.delete("ROCKDEV_DETECTOR_SOURCE_REGISTRATION");
+  validateReleaseEnvironment(unconfigured, { allowExample: true });
+  const directory = await mkdtemp(join(tmpdir(), "rockdev-unconfigured-source-"));
+  try {
+    const file = join(directory, "release.env");
+    await writeFile(file, [...unconfigured].map(([key, value]) => `${key}=${value}`).join("\n") + "\n");
+    const model = renderCompose(file, "rockdev", { detectorSeedEnabled: false });
+    validateRenderedCompose(model, unconfigured, { allowExample: true });
+    assert.equal(model.services["detector-source-seed"], undefined);
+    model.services["detector-source-seed"] = { image: environment.get("ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE") };
+    assert.throws(() => validateRenderedCompose(model, unconfigured, { allowExample: true }), /unconfigured_detector_source_service_present/u);
+    unconfigured.set("ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE", environment.get("ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE"));
+    assert.throws(() => validateReleaseEnvironment(unconfigured, { allowExample: true }), /unconfigured_detector_source_binding_present/u);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("tuning release keeps its image, flags, sources and credential isolated", () => {
   const model = renderCompose(environmentPath.pathname);
   assert.equal(environment.get("ROCKDEV_DETECTOR_TUNING_ENABLED"), "false");

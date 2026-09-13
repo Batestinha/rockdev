@@ -6,6 +6,13 @@ canonical training receipts are published through the authenticated current
 model boundary and retained in Rockdev. Model-seed images and epoch-1 bootstrap
 jobs are retired.
 
+A new workspace may deploy with `ROCKDEV_DETECTOR_ROLLOUT_STAGE=UNCONFIGURED`
+and no seed image or registration setting. Keep the tuner disabled by default.
+Run `detector-data-init` to prepare its empty source directory. After a reviewed
+Area/source binding exists, include `ops/production/compose.detector-seed.yaml`
+with the core Compose file and configure the exact image, registration and
+`SEEDED` stage. Deployment validation then enforces the complete seed boundary.
+
 ## Prepare a reviewed source image
 
 Use a strict `RockdevDetectorSourceV2RegistrationRequest` JSON file containing the

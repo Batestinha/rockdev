@@ -22,8 +22,11 @@ checkout, and copy the generated `runtime-images.env`, `runtime-integrity.env`, 
 the map-acquisition imagery filename and map-pack worker source ID, source version, and minimum zoom
 to the validated deployment manifest.
 
-The reviewed detector-source seed image is a separate protected-artifact build, not one of the
-source-only runtime images. Prepare and publish it on the encrypted development filesystem using
+A workspace with no reviewed Area/source binding uses `ROCKDEV_DETECTOR_ROLLOUT_STAGE=UNCONFIGURED`,
+omits both source-seed environment settings and prepares the empty detector directory with
+`detector-data-init`. Tuning remains disabled by default. When a reviewed binding exists, include
+`compose.detector-seed.yaml` alongside the core Compose file. The reviewed detector-source seed
+image is a separate protected-artifact build. Prepare and publish it on the encrypted development filesystem using
 `ops/detector-seed/README.md`; resolve its registry digest into
 `ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE`. Never place the 4.6 GB COG in the repository build context or
 copy it to the production host outside the immutable seed image. Set `ROCKDEV_DETECTOR_SOURCE_REGISTRATION` to the prepared registration filename.
@@ -126,14 +129,14 @@ The command workers require distinct node-owned `mergin-command-publisher-client
 `topomare-rockdev-command-publisher` and `topomare-rockdev-command-intake`, respectively. Compose
 mounts each secret only in its matching worker; both files are required even while command
 processing is disabled. Enable `ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED` only with Rockdev migration
-048 and spatial epoch 2 enabled, Platform migration 059, and the Platform command authority enabled. Enabled workers validate
+048 and spatial epoch 2 enabled, Platform migration 060, and the Platform command authority enabled. Enabled workers validate
 their private secret and current command database before readiness. Platform issues original-actor
 native credential leases only to publication; intake uses its independent native reader and fresh
 application decisions. Keep the flag false until the coordinated integration and release gates pass.
 The API consumes the same flag: disabled admission returns a blocked capability and refuses new
 commands, while retained command history and exact idempotent retry receipts remain available.
 
-The tuner requires a new random node-owned `detector-tuning-token` (32–512 URL-safe characters,
+The tuner requires a new random node-owned `detector-tuning-token` (32â€“512 URL-safe characters,
 mode `0600`), distinct from every detector-import/provider authority. Only the API and tuner receive
 it. Copy `ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE` and `ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST` together
 from `runtime-images.env`. The steady worker defaults off and exposes only the read-only `inputs`
@@ -144,7 +147,7 @@ Enable `ROCKDEV_DETECTOR_TUNING_ENABLED` in both services only after migration 0
 individual Areas. The existing terrain worker executes paired SHADOW jobs through its normal
 queue; manual activation pauses the Area policy.
 
-Current production images require `ROCKDEV_MIGRATION_TARGET=056_current_lneg_training.sql`.
+Current production images require `ROCKDEV_MIGRATION_TARGET=058_optional_map_geology.sql`.
 Both `migrate` and `release-readiness` receive that exact target. The migration runner retains
 all historical migrations and verifies their ledger digests; the deployment validator rejects
 older runtime targets. Applying the schema does not activate the hierarchy/client cutoff or
@@ -193,7 +196,7 @@ audit/action attribution; RockDev does not create an identity projection or gran
 operator-owned `geospatial-deployment-manifest` is non-credential release evidence but uses the
 same protected file boundary. Generate v3 with `npm run prepare:geospatial-deployment:v3` from the
 immutable source manifest, reviewed Portugal archive, exact build artifacts, reviewed AOIs, and
-the immutable imagery, LNEG geology, and visualization-terrain derivation receipts as documented in
+the immutable imagery and visualization-terrain derivation receipts, plus the LNEG geology receipt when geology is supplied as documented in
 `ops/geospatial/README.md`. Do not copy or edit an example manifest into a live release. Keep the
 generated manifest at or below the release contract's 8 MiB bound.
 
@@ -288,7 +291,7 @@ the Platform heavy-work queue with `ops/production/compose.heavy.yaml`; do not a
 always-on application unit.
 
 `map-data-init` runs the image-contained geospatial publisher against that strict deployment
-manifest. The source-bound release builder verifies and embeds the ten hosted artifacts in the
+manifest. The source-bound release builder verifies and embeds the nine hosted artifacts, or ten when reviewed geology is supplied, in the
 separate `rockdev-map-acquisition` image. The short-lived bootstrap service and steady web proxy
 expose those bytes only at `https://rockdev.topomare.de/acquisition/*.pmtiles`; `/maps` remains a
 distinct writable publication volume. For deployment transition manifests v2 and v3, the initializer trusts unchanged
@@ -324,7 +327,7 @@ rockdev_compose stop web map-pack-worker
 Also pause Mergin authoring and drain every legacy offline/Mergin batch. Take and verify the
 protected coordinated backup, retain canonical evidence reports for both drain checks, and upgrade
 Mergin before activating hierarchy epoch 2. Install and validate a new immutable release environment
-with `ROCKDEV_MIGRATION_TARGET=056_current_lneg_training.sql`, then run the bounded migration job while
+with `ROCKDEV_MIGRATION_TARGET=058_optional_map_geology.sql`, then run the bounded migration job while
 ingress and writers remain closed. The activation
 function takes the shared spatial-write
 lock, rejects any still-pending offline batch, snapshots every legacy site and pre-cutover Boulder,
@@ -351,7 +354,7 @@ Only after that result is retained may `ROCKDEV_SPATIAL_EPOCH_ENABLED=true` be i
 joint API/web/worker restart. If activation fails, leave the flag false, keep ingress closed, and
 repair forward without editing the append-only ledgers.
 
-Current LNEG experiments require migration `056_current_lneg_training.sql`. Keep
+Current LNEG experiments require migration `058_optional_map_geology.sql`. Keep
 `ROCKDEV_LNEG_EXPERIMENT_ENABLED=false` until the migration, current CNN baseline and reviewed
 1:1M context source/batch are present. Migration 056 preserves the previous experiments and
 exposure records and rejects further writes through their retired tables. Current experiments
@@ -375,8 +378,7 @@ policy-2 review. Geology never changes production sorting, suppression, activati
 creation. Current endpoint calls require fresh Platform authority and browser mutations retain
 origin/CSRF checks.
 
-To retire legacy detector candidate epoch 1, first install and validate an environment with
-`ROCKDEV_MIGRATION_TARGET=046_legacy_detector_retirement.sql` and run `migrate`. Record exact legacy
+To retire legacy detector candidate epoch 1, apply the current migration target through `migrate`. Record exact legacy
 run and candidate counts, then invoke `scripts/retire-legacy-detector-epoch.ts` through the migrate
 service with the expected counts, opaque Platform subject, and retirement reason. Preserve its
 bounded JSON output as deployment evidence. Never delete the immutable detector source, feature,
@@ -440,7 +442,7 @@ back independently while v2 data remains installed. Revert the catalog and worke
 only after the same idle-map-pack check proves no v2 request is queued or building; leave the v2
 archive and completed packs in place.
 
-For catalog v3, also repeat the retained fixed-camera capture at the reported Praia da Califórnia
+For catalog v3, also repeat the retained fixed-camera capture at the reported Praia da CalifÃ³rnia
 view with exactly the same center, zoom, bearing, pitch, viewport, pixel ratio, browser image, and
 3D exaggeration as the accepted baseline. At zoom 15 or above, confirm that the 2 m RENDER source is
 selected only while it covers the complete viewport; pan across its coverage and no-data boundaries
@@ -462,8 +464,8 @@ supported RockDev client boundary.
 
 Create and verify all twelve empty rehearsal volumes and fourteen networks, then follow the closed-ingress deployment
 sequence in section 4 against the disposable daemon with `--project-name rockdev-restore-rehearsal`. Run the automated field
-observation → attachment → topo → browser authoring → verified Drawpile export → source receipt →
-promotion snapshot → RockDB-stub copy journey. Physical browser, QGIS, and mobile-device exercises
+observation â†’ attachment â†’ topo â†’ browser authoring â†’ verified Drawpile export â†’ source receipt â†’
+promotion snapshot â†’ RockDB-stub copy journey. Physical browser, QGIS, and mobile-device exercises
 are explicitly not part of this acceptance.
 
 Validate the running clone with the project allowlist before taking its coordinated backup:
@@ -556,7 +558,7 @@ rockdev_compose stop map-acquisition-bootstrap
 rockdev_compose rm --force map-acquisition-bootstrap
 rockdev_compose up --detach database mergin-database mergin-redis
 rockdev_compose run --rm --no-deps bootstrap-roles
-# Current images require ROCKDEV_MIGRATION_TARGET=056_current_lneg_training.sql.
+# Current images require ROCKDEV_MIGRATION_TARGET=058_optional_map_geology.sql.
 rockdev_compose run --rm --no-deps migrate
 rockdev_compose run --rm --no-deps mergin-data-init
 rockdev_compose run --rm --no-deps mergin-init

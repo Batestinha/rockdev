@@ -17,6 +17,7 @@ export function protectedFileMaximumBytes(name) {
 }
 const productionDirectory = fileURLToPath(new URL(".", import.meta.url));
 const composePath = resolve(productionDirectory, "compose.yaml");
+const detectorSeedComposePath = resolve(productionDirectory, "compose.detector-seed.yaml");
 const heavyComposePath = resolve(productionDirectory, "compose.heavy.yaml");
 const steadyServices = [
   "database", "api", "web", "map-acquisition", "map-pack-worker",
@@ -39,7 +40,6 @@ const operatorServices = [
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
   "media-data-init", "map-data-init", "map-pack-data-init", "detector-data-init", "drawpile-data-init",
   "dgt-acquisition-data-init",
-  "detector-source-seed", "detector-rollout-readiness",
   "bootstrap-roles", "migrate", "provision-mergin",
   "map-acquisition-bootstrap", "release-readiness",
 ];
@@ -51,7 +51,6 @@ const imageKeys = [
   "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE",
   "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE",
   "ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE",
-  "ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE",
   "ROCKDEV_RECORDING_PROVIDER_IMAGE",
   "ROCKDEV_MEDIA_GATEWAY_IMAGE", "ROCKDEV_MEDIA_RETENTION_IMAGE",
   "ROCKDEV_MERGIN_SERVER_IMAGE", "ROCKDEV_MERGIN_WEB_IMAGE", "ROCKDEV_MERGIN_POSTGRES_IMAGE",
@@ -137,6 +136,16 @@ function activeSteadyServices(environment) {
   return steadyServices;
 }
 
+function detectorSourceConfigured(environment) {
+  return requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE") !== "UNCONFIGURED";
+}
+function activeImageKeys(environment) {
+  return [...imageKeys, ...(detectorSourceConfigured(environment) ? ["ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE"] : [])];
+}
+function activeOperatorServices(environment) {
+  return [...operatorServices, ...(detectorSourceConfigured(environment) ? ["detector-source-seed", "detector-rollout-readiness"] : [])];
+}
+
 function composeProfileArguments(dgtEnabled) {
   return [
     "--profile", "operator",
@@ -163,7 +172,7 @@ function validateHttps(value, key, issuer = false) {
 }
 
 export function validateReleaseEnvironment(environment, { allowExample = false } = {}) {
-  for (const key of imageKeys) validateImageReference(requireEnvironment(environment, key), key, allowExample);
+  for (const key of activeImageKeys(environment)) validateImageReference(requireEnvironment(environment, key), key, allowExample);
   const secretRoot = requireEnvironment(environment, "ROCKDEV_PRODUCTION_SECRET_ROOT");
   invariant(secretRoot === "/etc/topomare/rockdev/secrets", "secret_root_invalid");
   const ports = new Map([
@@ -251,11 +260,16 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   invariant(requireEnvironment(environment, "ROCKDEV_DRAWPILE_SIGNING_KEY_ID") !==
     requireEnvironment(environment, "ROCKDEV_DRAWPILE_EXPORT_SIGNING_KEY_ID"),
   "drawpile_signing_key_ids_not_distinct");
-  invariant(["SEEDED", "FIELD_REVIEW", "ACTIVE"].includes(
+  invariant(["UNCONFIGURED", "SEEDED", "FIELD_REVIEW", "ACTIVE"].includes(
     requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE")),
   "detector_rollout_stage_invalid");
-  invariant(/^registration-[a-f0-9]{64}\.json$/u.test(requireEnvironment(environment,"ROCKDEV_DETECTOR_SOURCE_REGISTRATION")),
-    "detector_source_registration_invalid");
+  if (detectorSourceConfigured(environment)) {
+    invariant(/^registration-[a-f0-9]{64}\.json$/u.test(requireEnvironment(environment,"ROCKDEV_DETECTOR_SOURCE_REGISTRATION")),
+      "detector_source_registration_invalid");
+  } else {
+    invariant(!environment.get("ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE") && !environment.get("ROCKDEV_DETECTOR_SOURCE_REGISTRATION"),
+      "unconfigured_detector_source_binding_present");
+  }
   for (const key of ["ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN", "ROCKDEV_ROCKDB_ORIGIN",
     "ROCKDEV_DRAWPILE_ORIGIN", "ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN",
     "ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN"]) validateHttps(requireEnvironment(environment, key), key);
@@ -377,7 +391,7 @@ export function validateRenderedCompose(
     "compose_project_invalid");
   invariant(model?.name === projectName, "compose_project_invalid");
   const dgtEnabled = dgtAcquisitionEnabled(environment);
-  for (const serviceName of [...activeSteadyServices(environment), ...operatorServices]) {
+  for (const serviceName of [...activeSteadyServices(environment), ...activeOperatorServices(environment)]) {
     const service = model.services?.[serviceName];
     invariant(service !== undefined, `compose_service_missing:${serviceName}`);
     invariant(service.build === undefined, `compose_build_forbidden:${serviceName}`);
@@ -582,37 +596,41 @@ export function validateRenderedCompose(
       JSON.stringify(["CHOWN", "FOWNER", "DAC_OVERRIDE"]),
     "terrain_detector_initializer_boundary_invalid",
   );
-  const detectorSourceSeed = model.services["detector-source-seed"];
-  invariant(
-    detectorSourceSeed.image ===
-      requireEnvironment(environment, "ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE") &&
-    detectorSourceSeed.network_mode === "none" &&
-    detectorSourceSeed.user === "62004:62004" &&
-    detectorSourceSeed.restart === "no" &&
-    (detectorSourceSeed.volumes ?? []).some((mount) =>
-      mount.source === "detector-data" && mount.target === "/var/lib/rockdev-detector" &&
-      mount.read_only !== true),
-    "terrain_detector_source_seed_boundary_invalid",
-  );
-  const detectorReadiness = model.services["detector-rollout-readiness"];
-  const detectorReadinessCommand = detectorReadiness.command ?? [];
-  const registrationArgument = detectorReadinessCommand.indexOf("--registration");
-  invariant(
-    detectorReadiness.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
-    detectorReadiness.user === "62004:62004" &&
-    JSON.stringify(serviceNetworks(detectorReadiness)) === JSON.stringify(["backend"]) &&
-    detectorReadinessCommand.includes(
-      requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE")) &&
-    registrationArgument >= 0 &&
-    detectorReadinessCommand[registrationArgument + 1] === requireEnvironment(environment,"ROCKDEV_DETECTOR_SOURCE_REGISTRATION") &&
-    !detectorReadinessCommand.includes("--detector-generation-enabled") &&
-    (detectorReadiness.volumes ?? []).some((mount) =>
-      mount.source === "detector-data" && mount.target === "/var/lib/rockdev-detector" &&
-      mount.read_only === true) &&
-    (detectorReadiness.secrets ?? []).some((secret) =>
-      secret.source === "detector_import_token" && secret.target === "detector-import-token"),
-    "terrain_detector_rollout_readiness_boundary_invalid",
-  );
+  if (detectorSourceConfigured(environment)) {
+    const detectorSourceSeed = model.services["detector-source-seed"];
+    invariant(
+      detectorSourceSeed.image ===
+        requireEnvironment(environment, "ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE") &&
+      detectorSourceSeed.network_mode === "none" &&
+      detectorSourceSeed.user === "62004:62004" &&
+      detectorSourceSeed.restart === "no" &&
+      (detectorSourceSeed.volumes ?? []).some((mount) =>
+        mount.source === "detector-data" && mount.target === "/var/lib/rockdev-detector" &&
+        mount.read_only !== true),
+      "terrain_detector_source_seed_boundary_invalid",
+    );
+    const detectorReadiness = model.services["detector-rollout-readiness"];
+    const detectorReadinessCommand = detectorReadiness.command ?? [];
+    const registrationArgument = detectorReadinessCommand.indexOf("--registration");
+    invariant(
+      detectorReadiness.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
+      detectorReadiness.user === "62004:62004" &&
+      JSON.stringify(serviceNetworks(detectorReadiness)) === JSON.stringify(["backend"]) &&
+      detectorReadinessCommand.includes(
+        requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE")) &&
+      registrationArgument >= 0 &&
+      detectorReadinessCommand[registrationArgument + 1] === requireEnvironment(environment,"ROCKDEV_DETECTOR_SOURCE_REGISTRATION") &&
+      !detectorReadinessCommand.includes("--detector-generation-enabled") &&
+      (detectorReadiness.volumes ?? []).some((mount) =>
+        mount.source === "detector-data" && mount.target === "/var/lib/rockdev-detector" &&
+        mount.read_only === true) &&
+      (detectorReadiness.secrets ?? []).some((secret) =>
+        secret.source === "detector_import_token" && secret.target === "detector-import-token"),
+      "terrain_detector_rollout_readiness_boundary_invalid",
+    );
+  } else {
+    invariant(!model.services["detector-source-seed"] && !model.services["detector-rollout-readiness"], "unconfigured_detector_source_service_present");
+  }
   const dgtAgent = model.services[dgtAcquisitionService];
   if (dgtEnabled) {
     invariant(
@@ -792,11 +810,12 @@ function command(commandName, arguments_, options = {}) {
 export function renderCompose(
   environmentPath,
   projectName = "rockdev",
-  { dgtEnabled = false } = {},
+  { dgtEnabled = false, detectorSeedEnabled = true } = {},
 ) {
   return JSON.parse(command("docker", ["compose", "--project-name", projectName,
     "--env-file", environmentPath,
     "--file", composePath, "--file", heavyComposePath,
+    ...(detectorSeedEnabled ? ["--file", detectorSeedComposePath] : []),
     ...composeProfileArguments(dgtEnabled),
     "config", "--format", "json"]));
 }
@@ -1166,7 +1185,7 @@ export async function validateHostSecretFiles(model, environment) {
 }
 
 function validateLocalImages(environment) {
-  for (const key of imageKeys) {
+  for (const key of activeImageKeys(environment)) {
     const reference = requireEnvironment(environment, key);
     const digests = JSON.parse(command("docker", ["image", "inspect", reference,
       "--format", "{{json .RepoDigests}}"]));
@@ -1246,9 +1265,11 @@ async function runLive(environmentPath, environment, model, projectName) {
   command("docker", ["compose", "--project-name", projectName, "--env-file", environmentPath,
     "--file", composePath, ...profileArguments,
     "run", "--rm", "--no-deps", "release-readiness"]);
-  command("docker", ["compose", "--project-name", projectName, "--env-file", environmentPath,
-    "--file", composePath, ...profileArguments,
-    "run", "--rm", "--no-deps", "detector-rollout-readiness"]);
+  if (detectorSourceConfigured(environment)) {
+    command("docker", ["compose", "--project-name", projectName, "--env-file", environmentPath,
+      "--file", composePath, "--file", detectorSeedComposePath, ...profileArguments,
+      "run", "--rm", "--no-deps", "detector-rollout-readiness"]);
+  }
   validateLocalImages(environment);
 }
 
@@ -1280,6 +1301,7 @@ export async function validateDeployment({
   const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
   const model = renderCompose(environmentPath, projectName, {
     dgtEnabled: dgtAcquisitionEnabled(environment),
+    detectorSeedEnabled: detectorSourceConfigured(environment),
   });
   validateRenderedCompose(model, environment, { allowExample, projectName });
   if (!allowExample) {
@@ -1294,7 +1316,7 @@ export async function validateDeployment({
     status: "passed",
     checks: mode === "live"
       ? ["release_configuration", "local_images", "containers", "loopback_health",
-        "database_readiness", "detector_rollout_stage", "host_secret_files"]
+        "database_readiness", ...(detectorSourceConfigured(environment) ? ["detector_rollout_stage"] : ["detector_source_unconfigured"]), "host_secret_files"]
       : ["release_configuration", ...(allowExample ? [] : ["host_secret_files", "local_images"])],
     checkedAt: new Date().toISOString(),
   };
