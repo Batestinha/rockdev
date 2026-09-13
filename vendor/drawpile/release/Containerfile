@@ -101,6 +101,7 @@ USER 62004:62004
 ENTRYPOINT ["/usr/local/bin/topomare-drawpile-native"]
 
 FROM ${ROCKDEV_NGINX_IMAGE} AS web
+USER 0:0
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.version="2.3.0" \
