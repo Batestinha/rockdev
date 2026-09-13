@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "topomare.dependency-adapter.v1",
+  "application": "rockdev",
+  "repository": "https://github.com/Batestinha/rockdev",
+  "channels": {
+    "npm:@babel/plugin-proposal-private-property-in-object": "prerelease",
+    "npm:@babel/preset-modules": "prerelease",
+    "npm:@rolldown/pluginutils": "prerelease",
+    "npm:@trickfilm400/rollup-plugin-off-main-thread": "prerelease",
+    "npm:gensync": "prerelease"
+  },
+  "historicalPaths": [],
+  "validationChecks": [
+    "rockdev:source-build",
+    "rockdev:contract-authentication",
+    "rockdev:offline-acceptance",
+    "rockdev:rebuilt-container"
+  ],
+  "rollbackChecks": [
+    "rockdev:upgrade-accepted-write-rollback",
+    "rockdev:forced-rollback"
+  ],
+  "requiredState": [
+    "application-database",
+    "mergin-database",
+    "mergin-redis",
+    "project-files",
+    "drawpile-recordings",
+    "media",
+    "job-leases",
+    "processing-receipts",
+    "offline-unlock-state",
+    "configuration"
+  ]
+}
