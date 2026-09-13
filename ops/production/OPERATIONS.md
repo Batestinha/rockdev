@@ -309,8 +309,9 @@ at startup.
 
 ### Publish the spatial catalog v3
 
-Create Ortofotos v2, LNEG geology, visualization terrain, their three receipts, the deployment-v3
-manifest, and all digest-pinned application images
+Create Ortofotos v2 and visualization terrain with their receipts, the deployment-v3
+manifest, and all digest-pinned application images. Include LNEG geology only when its reviewed
+source and permission record are available. Build the selected artifacts
 from the same tested commit on the separate protected builder. Do not mount source data on the
 production host and do not run GDAL, PMTiles conversion, LiDAR processing, candidate detection, or
 approval workflows there. Preserve the v1 archive and every existing portable pack.
