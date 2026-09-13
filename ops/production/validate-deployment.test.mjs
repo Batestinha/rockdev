@@ -745,6 +745,16 @@ test("current release permits absent geology while rejecting incomplete bindings
   candidate.set("ROCKDEV_MAP_GEOLOGY_FILE_NAME", "");
   candidate.set("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE", "");
   assert.doesNotThrow(() => validateReleaseEnvironment(candidate, { allowExample: true }));
+  const directory = await mkdtemp(join(tmpdir(), "rockdev-no-geology-"));
+  try {
+    const filename = join(directory, "release.env");
+    await writeFile(filename, [...candidate].map(([key, value]) => `${key}=${value}`).join("\n") + "\n");
+    const model = renderCompose(filename);
+    assert.equal(model.services["map-pack-worker"].environment.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE, "");
+    assert.doesNotThrow(() => validateRenderedCompose(model, candidate, { allowExample: true }));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
   assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest, candidate));
   assert.throws(() => validateGeospatialDeploymentManifest(manifest, environment));
   candidate.set("ROCKDEV_MAP_GEOLOGY_FILE_NAME", "arrabida-lneg-cgp50k-38b-v1.pmtiles");
