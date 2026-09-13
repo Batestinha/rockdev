@@ -472,7 +472,7 @@ export async function prepareV3(input: Arguments) {
   const artifacts = publicBindings.map(([sourceId, file]) => ({
     artifactId: sourceId, sourceId,
     acquisitionUrl: `https://rockdev.topomare.de/acquisition/${file.fileName}`,
-    ...file,
+    fileName: file.fileName, sha256: file.sha256, byteSize: file.byteSize,
   }));
   const receipt = (
     kind: "IMAGERY_OVERVIEW" | "GEOLOGY_RASTER" | "TERRAIN_RENDER",
