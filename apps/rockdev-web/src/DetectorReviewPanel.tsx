@@ -20,15 +20,8 @@ import {
   type DetectorGpsFix,
 } from "./detector-review-policy.js";
 import { photoDeclaration } from "./media-api.js";
-
-const statusColors: Record<RockdevDetectorCandidateMapItem["status"], string> = {
-  UNREVIEWED: "gold",
-  CONFIRMED: "green",
-  NEGATIVE: "default",
-  MODEL_PREDICTED: "blue",
-  CLIFF_CONTEXT: "red",
-  TALUS_CONTEXT: "orange",
-};
+import { isCurrentDetectorCandidate } from "./detector-map-policy.js";
+import { candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
 
 function progressPercent(value: number, target: number): number {
   return Math.min(100, Math.round(value / target * 100));
@@ -218,13 +211,15 @@ export function DetectorReviewPanel({
     </div>
   );
 
+  if (!isCurrentDetectorCandidate(candidate)) return <Alert type="warning" showIcon
+    message="This detector record is retired and cannot be reviewed in the current workspace." />;
   const reviewable = detectorCandidateIsReviewable(candidate);
   return (
     <div className={embedded ? "detector-review-embedded" : "detector-review-detail"}>
       <Space direction="vertical" className="site-detail-stack" size="middle">
         <Space wrap size="small">
-          <Tag color={statusColors[candidate.status]}>{candidate.status.toLowerCase().replaceAll("_", " ")}</Tag>
-          <Tag>{candidate.candidateKind.toLowerCase().replaceAll("_", " ")}</Tag>
+          <Tag color={candidateStatusPresentation[candidate.status].color}>{candidateStatusPresentation[candidate.status].label}</Tag>
+          <Tag>{candidatePresentation[candidate.candidateKind].label}</Tag>
           <Tag color="blue">{(candidate.ensembleScore * 100).toFixed(1)}% confidence</Tag>
           <Tag color={candidate.featureComplete ? "green" : "red"}>
             {candidate.featureComplete ? "LiDAR features retained" : "Features incomplete"}
@@ -283,9 +278,7 @@ export function DetectorReviewPanel({
           <Alert
             type="info"
             showIcon
-            message={candidate.candidateKind === "BOULDER_CLUSTER" || candidate.candidateKind === "CLIFF_TOE"
-              ? "This candidate already has a decisive field resolution."
-              : "Cliff and talus records are context only and can never be trained or promoted."}
+            message="This candidate already has a decisive field resolution."
           />
         ) : (
           <>

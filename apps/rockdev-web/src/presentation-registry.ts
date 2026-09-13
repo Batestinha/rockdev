@@ -24,9 +24,6 @@ export const placeKindPresentation: Record<RockdevPlaceKind, { label: string; ba
 };
 
 export const candidatePresentation = {
-  BOULDER_CLUSTER: { label: "Boulder cluster", color: "#1677ff", glyph: "●" },
-  CLIFF_OUTCROP: { label: "Cliff context (historical)", color: "#cf1322", glyph: "▲" },
-  TALUS: { label: "Talus context (historical)", color: "#d46b08", glyph: "◒" },
   CLIFF_TOE: { label: "Cliff-to-apron candidate", color: "#13a8a8", glyph: "▼" },
 } as const;
 
@@ -35,8 +32,6 @@ export const candidateStatusPresentation = {
   CONFIRMED: { label: "Confirmed", color: "#389e0d" },
   NEGATIVE: { label: "Negative", color: "#737373" },
   MODEL_PREDICTED: { label: "Model-predicted", color: "#1677ff" },
-  CLIFF_CONTEXT: { label: "Cliff context", color: "#cf1322" },
-  TALUS_CONTEXT: { label: "Talus context", color: "#d46b08" },
 } as const;
 
 export const trailPresentation: Record<RockdevTrailClass, {

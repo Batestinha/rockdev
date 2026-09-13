@@ -1,7 +1,5 @@
 import type {
-  RockdevDetectorMapCandidateKind,
   RockdevDetectorCandidateMapItem,
-  RockdevDetectorCandidateStatus,
   RockdevDetectorStatusV3Response,
   RockdevMapCatalogV3,
   RockdevPlaceLifecycle,
@@ -96,7 +94,7 @@ import {
   loadPlaceDetail,
 } from "./place-api.js";
 import { MapLegend } from "./MapLegend.js";
-import { lifecyclePresentation } from "./presentation-registry.js";
+import { candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
 import {
   DEFAULT_TERRAIN_ENABLED,
   isValidDraftMarkerCoordinate,
@@ -259,8 +257,7 @@ export function RockdevWorkspace({
   const [detectorStatus, setDetectorStatus] = useState<RockdevDetectorStatusV3Response>();
   const [detectorCandidates, setDetectorCandidates] = useState<RockdevDetectorCandidateMapItem[]>([]);
   const [detectorEnabled, setDetectorEnabled] = useState(false);
-  const [detectorKind, setDetectorKind] = useState<RockdevDetectorMapCandidateKind>();
-  const [detectorCandidateStatus, setDetectorCandidateStatus] = useState<RockdevDetectorCandidateStatus>();
+  const [detectorCandidateStatus, setDetectorCandidateStatus] = useState<keyof typeof candidateStatusPresentation>();
   const [detectorMinimumScore, setDetectorMinimumScore] = useState(0.35);
   const [selectedDetectorCandidate, setSelectedDetectorCandidate] = useState<RockdevDetectorCandidateMapItem>();
   const [detectorDetailsOpen, setDetectorDetailsOpen] = useState(false);
@@ -557,7 +554,6 @@ export function RockdevWorkspace({
         south: viewport.south,
         east: viewport.east,
         north: viewport.north,
-        ...(detectorKind ? { kind: detectorKind } : {}),
         ...(detectorCandidateStatus ? { status: detectorCandidateStatus } : {}),
         minimumScore: detectorMinimumScore,
       }, controller.signal).then((result) => {
@@ -579,7 +575,6 @@ export function RockdevWorkspace({
   }, [
     detectorCandidateStatus,
     detectorEnabled,
-    detectorKind,
     detectorMinimumScore,
     detectorReloadVersion,
     detectorStatus?.hasCandidates,
@@ -1502,25 +1497,14 @@ export function RockdevWorkspace({
                         }}
                       />
                       <Typography.Text strong>Candidate map filters</Typography.Text>
-                      <Select<RockdevDetectorMapCandidateKind>
-                        allowClear
-                        aria-label="Filter detector candidate kind"
-                        placeholder="All terrain kinds"
-                        value={detectorKind ?? null}
-                        options={(["BOULDER_CLUSTER", "CLIFF_OUTCROP", "TALUS", "CLIFF_TOE"] as const).map((value) => ({
-                          value,
-                          label: value.toLowerCase().replaceAll("_", " "),
-                        }))}
-                        onChange={setDetectorKind}
-                      />
-                      <Select<RockdevDetectorCandidateStatus>
+                      <Select<keyof typeof candidateStatusPresentation>
                         allowClear
                         aria-label="Filter detector candidate status"
                         placeholder="All candidate states"
                         value={detectorCandidateStatus ?? null}
-                        options={(["UNREVIEWED", "CONFIRMED", "NEGATIVE", "MODEL_PREDICTED", "CLIFF_CONTEXT", "TALUS_CONTEXT"] as const).map((value) => ({
+                        options={Object.entries(candidateStatusPresentation).map(([value, presentation]) => ({
                           value,
-                          label: value.toLowerCase().replaceAll("_", " "),
+                          label: presentation.label,
                         }))}
                         onChange={setDetectorCandidateStatus}
                       />

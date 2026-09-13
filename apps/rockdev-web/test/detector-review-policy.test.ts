@@ -119,15 +119,19 @@ describe("detector mobile field-review browser policy", () => {
       observation: gps,
     });
     expect(detectorCandidateIsReviewable({
-      candidateKind: "BOULDER_CLUSTER",
+      candidateKind: "CLIFF_TOE",
       status: "MODEL_PREDICTED",
     })).toBe(true);
+    expect(detectorCandidateIsReviewable({
+      candidateKind: "BOULDER_CLUSTER",
+      status: "MODEL_PREDICTED",
+    })).toBe(false);
     expect(detectorCandidateIsReviewable({
       candidateKind: "CLIFF_OUTCROP",
       status: "CLIFF_CONTEXT",
     })).toBe(false);
     expect(detectorCandidateIsReviewable({
-      candidateKind: "BOULDER_CLUSTER",
+      candidateKind: "CLIFF_TOE",
       status: "CONFIRMED",
     })).toBe(false);
   });

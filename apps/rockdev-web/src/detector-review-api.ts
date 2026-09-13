@@ -7,12 +7,11 @@ import {
   RockdevDetectorEvidenceIntentResponseSchema,
   RockdevDetectorStatusV3ResponseSchema,
   type RockdevDetectorCandidateReviewV3Request,
-  type RockdevDetectorMapCandidateKind,
-  type RockdevDetectorCandidateStatus,
   type RockdevDetectorEvidenceIntentRequest,
 } from "@topomare/rockdev-contracts";
 import { detectorJson } from "./detector-generation-api.js";
 import { apiRequest } from "@topomare/rockdev-web-ui";
+import { isCurrentDetectorCandidate, type CurrentDetectorCandidateMapItem } from "./detector-map-policy.js";
 
 async function responseError(response: Response, fallback: string): Promise<Error> {
   try {
@@ -36,9 +35,9 @@ export async function loadDetectorCandidates(input: {
   south: number;
   east: number;
   north: number;
-  kind?: RockdevDetectorMapCandidateKind;
+  kind?: CurrentDetectorCandidateMapItem["candidateKind"];
   minimumScore?: number;
-  status?: RockdevDetectorCandidateStatus;
+  status?: CurrentDetectorCandidateMapItem["status"];
 }, signal?: AbortSignal) {
   const candidates = [];
   let offset = 0;
@@ -54,6 +53,9 @@ export async function loadDetectorCandidates(input: {
     const response = await apiRequest(`/v3/rockdev/detector/candidates?${query}`, signal ? { signal } : {});
     if (!response.ok) throw await responseError(response, "detector candidates failed");
     const page = RockdevDetectorCandidatesResponseSchema.parse(await response.json());
+    if (!page.candidates.every(isCurrentDetectorCandidate)) {
+      throw new Error("Retired detector candidates are unavailable in the current workspace.");
+    }
     candidates.push(...page.candidates);
     if (!page.nextCursor) break;
     const next = Number(page.nextCursor);

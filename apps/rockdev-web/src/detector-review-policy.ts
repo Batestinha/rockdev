@@ -135,7 +135,7 @@ export function decisiveReviewInputError(input: {
 export function detectorCandidateIsReviewable(
   candidate: Pick<RockdevDetectorCandidateMapItem, "candidateKind" | "status">,
 ): boolean {
-  return (candidate.candidateKind === "BOULDER_CLUSTER" || candidate.candidateKind === "CLIFF_TOE") &&
+  return candidate.candidateKind === "CLIFF_TOE" &&
     (candidate.status === "UNREVIEWED" || candidate.status === "MODEL_PREDICTED");
 }
 
