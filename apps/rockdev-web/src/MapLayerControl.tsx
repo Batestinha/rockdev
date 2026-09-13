@@ -12,6 +12,8 @@ export function MapLayerControl({
   terrainTool,
   detectorAvailable = false,
   detectorEnabled = false,
+  detectorMessage,
+  onDetectorRefresh,
   onBaseSourceChange,
   onOverlaySourceIdsChange,
   onTerrainEnabledChange,
@@ -25,6 +27,8 @@ export function MapLayerControl({
   terrainTool: TerrainTool;
   detectorAvailable?: boolean;
   detectorEnabled?: boolean;
+  detectorMessage?: string;
+  onDetectorRefresh?: () => void;
   onBaseSourceChange: (sourceId: string) => void;
   onOverlaySourceIdsChange: (sourceIds: string[]) => void;
   onTerrainEnabledChange: (enabled: boolean) => void;
@@ -86,15 +90,23 @@ export function MapLayerControl({
           </div>
         ) : null}
         <div className="map-tool-toggle">
-          <Typography.Text><Radar size={14} /> LiDAR boulder candidates</Typography.Text>
+          <Typography.Text><Radar size={14} /> LiDAR candidates</Typography.Text>
           <Switch
             size="small"
-            aria-label="Show LiDAR boulder candidates"
+            aria-label="Show LiDAR candidates"
+            aria-describedby={detectorMessage ? "detector-layer-message" : undefined}
             disabled={!detectorAvailable}
             checked={detectorAvailable && detectorEnabled}
             onChange={(enabled) => onDetectorEnabledChange?.(enabled)}
           />
         </div>
+        {detectorMessage ? (
+          <Typography.Text id="detector-layer-message" role="status" type="secondary">
+            {detectorMessage}
+            {onDetectorRefresh ? <Button type="link" size="small" onClick={onDetectorRefresh}
+              aria-label="Refresh LiDAR candidates">Refresh</Button> : null}
+          </Typography.Text>
+        ) : null}
         {dem ? (
           <>
             <div className="map-tool-toggle">

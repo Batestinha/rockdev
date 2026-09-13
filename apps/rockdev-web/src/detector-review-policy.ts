@@ -11,8 +11,8 @@ export const DETECTOR_STATE_PRESENTATION: Record<
 > = {
   UNSEEDED: {
     color: "default",
-    label: "Unseeded",
-    detail: "The reviewed detector source has not been seeded.",
+    label: "No source configured",
+    detail: "Create an Area in Work, then register and approve its LiDAR source in Admin and run a scan.",
   },
   AWAITING_SOURCE_APPROVAL: {
     color: "gold",

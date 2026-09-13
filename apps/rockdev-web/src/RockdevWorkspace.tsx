@@ -82,6 +82,7 @@ import type {
 } from "./offline-pmtiles.js";
 import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
 import { loadDetectorCandidates, loadDetectorStatus } from "./detector-review-api.js";
+import { DETECTOR_STATE_PRESENTATION } from "./detector-review-policy.js";
 import {
   createPointProposal,
   createBoulder,
@@ -526,14 +527,26 @@ export function RockdevWorkspace({
     }
     const controller = new AbortController();
     void loadDetectorStatus(controller.signal).then((status) => {
+      if (controller.signal.aborted) return;
       setDetectorStatus(status);
       setDetectorError(undefined);
+      if (!status.hasCandidates) {
+        setDetectorCandidates([]);
+        setSelectedDetectorCandidate(undefined);
+        setDetectorEnabled(false);
+        detectorBecameAvailable.current = false;
+      }
       if (status.hasCandidates && !detectorBecameAvailable.current) {
         detectorBecameAvailable.current = true;
         setDetectorEnabled(true);
       }
     }).catch((caught) => {
       if (!controller.signal.aborted) {
+        setDetectorStatus(undefined);
+        setDetectorCandidates([]);
+        setSelectedDetectorCandidate(undefined);
+        setDetectorEnabled(false);
+        detectorBecameAvailable.current = false;
         setDetectorError(caught instanceof Error ? caught.message : "Could not load detector status");
       }
     });
@@ -1248,12 +1261,20 @@ export function RockdevWorkspace({
                 overlaySourceIds={overlaySourceIds}
                 terrainEnabled={terrainEnabled}
                 terrainTool={terrainTool}
-                detectorAvailable={detectorStatus?.hasCandidates === true}
+                detectorAvailable={offline.online && detectorStatus?.hasCandidates === true}
                 detectorEnabled={detectorEnabled}
+                {...(!offline.online ? { detectorMessage: "LiDAR candidates need an online connection." }
+                  : !detectorStatus ? { detectorMessage: detectorError ?? "Checking LiDAR candidates…" }
+                  : !detectorStatus.hasCandidates ? { detectorMessage: `No LiDAR candidates yet. ${DETECTOR_STATE_PRESENTATION[detectorStatus.state].detail}` }
+                  : detectorError ? { detectorMessage: detectorError } : {})}
+                {...(offline.online ? { onDetectorRefresh: () => setDetectorReloadVersion(current => current + 1) } : {})}
                 onBaseSourceChange={setBaseSourceId}
                 onOverlaySourceIdsChange={setOverlaySourceIds}
                 onTerrainEnabledChange={setTerrainEnabled}
-                onDetectorEnabledChange={setDetectorEnabled}
+                onDetectorEnabledChange={(enabled) => {
+                  setDetectorEnabled(enabled);
+                  if (!enabled) setSelectedDetectorCandidate(undefined);
+                }}
                 onTerrainToolChange={(tool) => {
                   setTerrainTool(tool);
                   setCanvasTool(tool === "NONE" ? "BROWSE" : tool);
@@ -1484,7 +1505,7 @@ export function RockdevWorkspace({
                 ...(offline.online ? [{
                   key: "terrain-review",
                   label: detectorStatus
-                    ? `Terrain review · ${detectorStatus.state.toLowerCase().replaceAll("_", " ")}`
+                    ? `Terrain review · ${DETECTOR_STATE_PRESENTATION[detectorStatus.state].label}`
                     : "Terrain review",
                   children: (
                     <Space direction="vertical" className="site-detail-stack" size="small">
@@ -1523,7 +1544,9 @@ export function RockdevWorkspace({
                       <Typography.Text type="secondary">
                         {detectorEnabled
                           ? `${detectorCandidates.length.toLocaleString()} candidates in this viewport.`
-                          : "Enable LiDAR boulder candidates in Map tools to load the clustered layer."}
+                          : detectorStatus?.hasCandidates
+                            ? "Enable LiDAR candidates in Map tools to show them on the map."
+                            : "No LiDAR candidates are available to display."}
                       </Typography.Text>
                       {detectorError ? <Alert type="warning" showIcon message={detectorError} /> : null}
                     </Space>
