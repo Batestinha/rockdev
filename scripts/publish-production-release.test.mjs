@@ -2,10 +2,36 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   EXPECTED_ARTIFACTS,
+  parsePublicationArguments,
+  validateReleaseBuildImages,
   validateGeospatialAcquisitionInventory,
 } from "./publish-production-release.mjs";
 
 const HASH = "a".repeat(64);
+
+test("publication accepts the retained pinned runtime toolchain and rejects unrelated repositories", () => {
+  const repositories = {
+    ROCKDEV_NODE_IMAGE: "node", ROCKDEV_NGINX_IMAGE: "nginxinc/nginx-unprivileged",
+    ROCKDEV_MERGIN_BACKEND_IMAGE: "lutraconsulting/merginmaps-backend",
+    ROCKDEV_MERGIN_FRONTEND_IMAGE: "lutraconsulting/merginmaps-frontend",
+    ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE: "ghcr.io/batestinha/rockdev-drawpile-build-toolchain",
+    ROCKDEV_DRAWPILE_WASM_TOOLCHAIN_IMAGE: "ghcr.io/batestinha/rockdev-drawpile-wasm-toolchain",
+    ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE: "ghcr.io/batestinha/rockdev-drawpile-runtime",
+    ROCKDEV_GEOSPATIAL_IMAGE: "ghcr.io/batestinha/rockdev-terrain-detector-worker",
+  };
+  const images = Object.fromEntries(Object.entries(repositories).map(([key, value]) => [key, `${value}@sha256:${HASH}`]));
+  validateReleaseBuildImages(images);
+  assert.throws(() => validateReleaseBuildImages({ ...images, ROCKDEV_NGINX_IMAGE: `unreviewed/nginx@sha256:${HASH}` }), /approved build repositories/u);
+  assert.throws(() => validateReleaseBuildImages({ ...images, ROCKDEV_GEOSPATIAL_IMAGE: "ghcr.io/batestinha/rockdev-terrain-detector-worker:latest" }), /digest/u);
+});
+
+test("publication can explicitly bind a retained absolute source checkout", () => {
+  const base = process.platform === "win32" ? "C:/reviewed" : "/reviewed";
+  const args = ["--inventory", `${base}/inventory.json`, "--receipts", `${base}/receipts`, "--source-root", base];
+  assert.ok(parsePublicationArguments(args).sourceRoot.endsWith("reviewed"));
+  assert.throws(() => parsePublicationArguments([...args.slice(0, 5), "relative"]), /absolute/u);
+  assert.throws(() => parsePublicationArguments([...args, "--unchecked", "true"]), /usage/u);
+});
 const LEGACY_ARTIFACTS = [
   ["portugal-vector", "portugal.pmtiles"],
   ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v2.pmtiles"],

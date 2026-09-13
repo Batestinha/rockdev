@@ -58,13 +58,13 @@ const EXPECTED_TOOLCHAIN_ARTIFACTS = Object.freeze([
 ]);
 const EXPECTED_RELEASE_BUILD_IMAGES = Object.freeze([
   ["ROCKDEV_NODE_IMAGE", "node"],
-  ["ROCKDEV_NGINX_IMAGE", "nginx"],
+  ["ROCKDEV_NGINX_IMAGE", ["nginx", "nginxinc/nginx-unprivileged"]],
   ["ROCKDEV_MERGIN_BACKEND_IMAGE", "lutraconsulting/merginmaps-backend"],
   ["ROCKDEV_MERGIN_FRONTEND_IMAGE", "lutraconsulting/merginmaps-frontend"],
   ["ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-build-toolchain"],
   ["ROCKDEV_DRAWPILE_WASM_TOOLCHAIN_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-wasm-toolchain"],
   ["ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE", "ghcr.io/batestinha/rockdev-drawpile-runtime"],
-  ["ROCKDEV_GEOSPATIAL_IMAGE", "ghcr.io/batestinha/rockdev-geospatial"],
+  ["ROCKDEV_GEOSPATIAL_IMAGE", ["ghcr.io/batestinha/rockdev-geospatial", "ghcr.io/batestinha/rockdev-terrain-detector-worker"]],
 ]);
 function fail(message) {
   throw new Error(`production release publication failed: ${message}`);
@@ -82,13 +82,13 @@ function run(command, args, { allowFailure = false } = {}) {
   return result;
 }
 
-function argumentsFromProcess() {
-  const args = process.argv.slice(2);
-  if (args.length !== 4 || args[0] !== "--inventory" || args[2] !== "--receipts") {
-    fail("usage: publish-production-release.mjs --inventory /absolute/inventory.json --receipts /absolute/new-directory");
+export function parsePublicationArguments(args) {
+  if (![4, 6].includes(args.length) || args[0] !== "--inventory" || args[2] !== "--receipts" ||
+      (args.length === 6 && args[4] !== "--source-root")) {
+    fail("usage: publish-production-release.mjs --inventory /absolute/inventory.json --receipts /absolute/new-directory [--source-root /absolute/reviewed-checkout]");
   }
-  if (!isAbsolute(args[1]) || !isAbsolute(args[3])) fail("paths must be absolute");
-  return { inventoryPath: resolve(args[1]), receiptRoot: resolve(args[3]) };
+  if (!isAbsolute(args[1]) || !isAbsolute(args[3]) || (args[5] && !isAbsolute(args[5]))) fail("paths must be absolute");
+  return { inventoryPath: resolve(args[1]), receiptRoot: resolve(args[3]), sourceRoot: args[5] ? resolve(args[5]) : ROOT };
 }
 
 async function stableJson(path) {
@@ -323,8 +323,16 @@ function requireExactObjectKeys(value, expectedKeys, label) {
   }
 }
 
-async function validateInventoryProvenance(inventory) {
-  const officialSource = await validateDrawpileUpstreamSource(ROOT);
+export function validateReleaseBuildImages(buildImages) {
+  requireExactObjectKeys(buildImages, EXPECTED_RELEASE_BUILD_IMAGES.map(([key]) => key), "release build image");
+  for (const [key, allowed] of EXPECTED_RELEASE_BUILD_IMAGES) {
+    const repository = validateDigestPinnedImage(key, buildImages[key]);
+    if (![allowed].flat().includes(repository)) fail(`${key} differs from its approved build repositories`);
+  }
+}
+
+async function validateInventoryProvenance(inventory, sourceRoot) {
+  const officialSource = await validateDrawpileUpstreamSource(sourceRoot);
   const expectedDrawpileKeys = inventory.schemaVersion === "rockdev.oci-release-inventory.v1"
     ? ["upstreamTag", "upstreamTagObject", "upstreamCommit", "upstreamTree", "integrationOverlaySha256"]
     : ["upstreamTag", "upstreamTagObject", "upstreamCommit", "upstreamTree"];
@@ -338,17 +346,7 @@ async function validateInventoryProvenance(inventory) {
     if (inventory.drawpileSource.integrationOverlaySha256 !== officialSource.overlay.patchSha256) {
       fail("Drawpile integration overlay differs from the reviewed tree");
     }
-    requireExactObjectKeys(
-      inventory.buildImages,
-      EXPECTED_RELEASE_BUILD_IMAGES.map(([key]) => key),
-      "release build image",
-    );
-    for (const [key, expectedRepository] of EXPECTED_RELEASE_BUILD_IMAGES) {
-      const repository = validateDigestPinnedImage(key, inventory.buildImages[key]);
-      if (expectedRepository && repository !== expectedRepository) {
-        fail(`${key} differs from its repository-owned toolchain repository`);
-      }
-    }
+    validateReleaseBuildImages(inventory.buildImages);
     return;
   }
   const baseEnvironment = new Map([
@@ -387,7 +385,7 @@ async function stableMetadataSha256(path, expectedSize) {
 }
 
 async function main() {
-  const { inventoryPath, receiptRoot } = argumentsFromProcess();
+  const { inventoryPath, receiptRoot, sourceRoot } = parsePublicationArguments(process.argv.slice(2));
   const inventory = await stableJson(inventoryPath);
   const expectedArtifacts = inventory?.schemaVersion === "rockdev.oci-release-inventory.v1"
     ? EXPECTED_ARTIFACTS
@@ -421,16 +419,16 @@ async function main() {
     await validateReleaseRuntimeIntegrity(inventory, inventoryPath);
     validateGeospatialAcquisitionInventory(inventory);
   }
-  await validateInventoryProvenance(inventory);
+  await validateInventoryProvenance(inventory, sourceRoot);
   const actualRoles = inventory.artifacts.map((artifact) => artifact?.role);
   const expectedRoles = expectedArtifacts.map(([role]) => role);
   if (JSON.stringify(actualRoles) !== JSON.stringify(expectedRoles)) {
     fail("inventory artifact roles are missing, extra, duplicated, or out of order");
   }
-  const sourceIdentity = await worktreeSourceIdentity(ROOT);
+  const sourceIdentity = await worktreeSourceIdentity(sourceRoot);
   if (sourceIdentity.commit !== inventory.source.commit ||
       sourceIdentity.tree !== inventory.source.tree) {
-    fail("inventory is not bound to the current source snapshot");
+    fail("inventory is not bound to the reviewed source snapshot");
   }
   run("skopeo", ["--version"]);
   await mkdir(receiptRoot, { mode: 0o700 });
@@ -506,6 +504,10 @@ async function main() {
       flag: "wx",
     });
     receipts.push(receiptName);
+  }
+  const finalSourceIdentity = await worktreeSourceIdentity(sourceRoot);
+  if (finalSourceIdentity.commit !== inventory.source.commit || finalSourceIdentity.tree !== inventory.source.tree) {
+    fail("reviewed source changed during publication");
   }
   await writeFile(join(receiptRoot, "publication-index.json"), `${JSON.stringify({
     schemaVersion: "rockdev.oci-publication-index.v1",
