@@ -47,7 +47,7 @@ test("tuning release keeps its image, flags, sources and credential isolated", (
   const enabled = new Map(environment);
   enabled.set("ROCKDEV_DETECTOR_TUNING_ENABLED", "true");
   assert.throws(() => validateReleaseEnvironment(enabled, { allowExample: true }), /tuning_prerequisites_invalid/u);
-  enabled.set("ROCKDEV_MIGRATION_TARGET", "056_current_lneg_training.sql");
+  enabled.set("ROCKDEV_MIGRATION_TARGET", "057_catalog_v2_submission.sql");
   enabled.set("ROCKDEV_SPATIAL_EPOCH_ENABLED", "true");
   enabled.set("ROCKDEV_DETECTOR_GENERATION_ENABLED", "true");
   validateReleaseEnvironment(enabled, { allowExample: true });
@@ -298,246 +298,36 @@ test("protected geospatial evidence has a bounded non-credential size exception"
   assert.equal(protectedFileMaximumBytes("geospatial-deployment-manifest"), 64 * 1024);
 });
 
-function geospatialDeploymentManifest() {
-  const archiveSources = [
-    ["portugal-vector", "VECTOR_PMTILES"],
-    ["arrabida-lidar-dem", "RASTER_DEM_PMTILES"],
-    ["arrabida-lidar-slope", "RASTER_PMTILES"],
-    ["arrabida-lidar-contours", "VECTOR_PMTILES"],
-  ].map(([sourceId, kind], index) => ({
-    sourceId,
-    kind,
-    archiveUrl: `https://rockdev.topomare.de/maps/${sourceId}.pmtiles`,
-    archiveSha256: `${index + 1}`.repeat(64),
-    archiveByteSize: index + 1,
-  }));
-  return {
-    schemaVersion: 1,
-    contract: "topomare.rockdev.geospatial-deployment.v1",
-    publicMapOrigin: "https://rockdev.topomare.de",
-    catalog: {
-      contract: "topomare.rockdev.map-catalog.v1",
-      sources: [
-        archiveSources[0],
-        { sourceId: "dgt-ortosat2023-rgb", kind: "WMS_RASTER" },
-        ...archiveSources.slice(1),
-      ],
-    },
-    artifacts: archiveSources.map((source) => ({
-      sourceId: source.sourceId,
-      acquisitionUrl: `https://rockdev.topomare.de/acquisition/${source.sourceId}.pmtiles`,
-      fileName: `${source.sourceId}.pmtiles`,
-      sha256: source.archiveSha256,
-      byteSize: source.archiveByteSize,
-    })),
-  };
+async function currentGeospatialFixture() {
+  return JSON.parse(await readFile(new URL("../../scripts/tests/current-geospatial-fixture.json", import.meta.url), "utf8"));
 }
 
-function upgradeFixtureToV3(manifest) {
-  const upgraded = structuredClone(manifest);
-  const digest = (character) => character.repeat(64);
-  upgraded.schemaVersion = 3;
-  upgraded.contract = "topomare.rockdev.geospatial-deployment.v3";
-  upgraded.deploymentId = "00000000-0000-4000-8000-000000000003";
-  upgraded.environment = "PRODUCTION";
-  upgraded.usageClass = "NON_COMMERCIAL";
-  upgraded.previousCatalogVersion = upgraded.catalog.catalogVersion;
-  upgraded.catalog.schemaVersion = 3;
-  upgraded.catalog.contract = "topomare.rockdev.map-catalog.v3";
-  upgraded.catalog.catalogVersion = `${upgraded.catalog.catalogVersion}-spatial-v3`;
-  for (const source of upgraded.catalog.sources) {
-    source.rights = { ...source.rights, useRestrictions: [] };
-    if (source.sourceId === "arrabida-base-dem") {
-      source.terrainPurpose = "BOTH";
-      source.displayExaggeration = 1;
-    } else if (source.sourceId === "arrabida-lidar-dem") {
-      source.terrainPurpose = "ANALYSIS";
-    }
+test("current release rejects every retired deployment and map catalog contract", async () => {
+  const current = await currentGeospatialFixture();
+  assert.doesNotThrow(() => validateGeospatialDeploymentManifest(current, environment));
+  for (const version of [1, 2]) {
+    const retired = structuredClone(current);
+    retired.schemaVersion = version;
+    retired.contract = `topomare.rockdev.geospatial-deployment.v${version}`;
+    assert.throws(() => validateGeospatialDeploymentManifest(retired), /geospatial_deployment_manifest_invalid/u);
+    const crossed = structuredClone(current);
+    crossed.catalog.schemaVersion = version;
+    crossed.catalog.contract = `topomare.rockdev.map-catalog.v${version}`;
+    assert.throws(() => validateGeospatialDeploymentManifest(crossed), /geospatial_deployment_manifest_invalid/u);
   }
-  const common = {
-    regionId: "arrabida",
-    coverage: upgraded.catalog.areas.land,
-    minimumZoom: 14,
-    maximumZoom: 17,
-    defaultPriority: 60,
-    attribution: { text: "Reviewed source", url: "https://example.test/review" },
-  };
-  const geology = {
-    ...common,
-    sourceId: "arrabida-lneg-cgp50k-38b",
-    sourceVersion: "lneg-cgp50k-38b-v1",
-    title: "Geology · LNEG 38-B",
-    kind: "GEOLOGY_RASTER_PMTILES",
-    role: "GEOLOGY_OVERLAY",
-    rights: {
-      viewAllowed: true, offlineAllowed: true, analysisAllowed: false,
-      redistributionAllowed: true, licenseUrl: "https://example.test/lneg",
-      reviewedAt: "2026-09-03T00:00:00.000Z", basisSha256: digest("a"),
-      useRestrictions: ["NON_COMMERCIAL"],
-    },
-    archiveUrl: "https://rockdev.topomare.de/maps/arrabida-lneg-cgp50k-38b-v1.pmtiles",
-    archiveSha256: digest("b"), archiveByteSize: 101,
-    tileSize: 256, format: "PNG", initialOpacity: 0.55, initiallyVisible: false,
-    lneg: {
-      sheet: "38-B", scaleDenominator: 50_000, publicationYear: 1994,
-      sourceCrs: "EPSG:3763",
-      georeference: { method: "JGW_AFFINE", imageSha256: digest("c"),
-        worldFileSha256: digest("d"), clippedCoverageSha256: digest("e") },
-      officialMetadataUrl: "https://example.test/lneg",
-    },
-  };
-  const detail = upgraded.catalog.sources.find((source) =>
-    source.sourceId === "arrabida-lidar-dem");
-  const terrainRender = {
-    ...common,
-    coverage: upgraded.catalog.areas.terrainSupport,
-    minimumZoom: 15,
-    maximumZoom: 16,
-    sourceId: "arrabida-terrain-render",
-    sourceVersion: "dgt-lidar-render-2m-gaussian4m-v1",
-    title: "Visualization terrain",
-    kind: "RASTER_DEM_PMTILES",
-    role: "LIDAR_DEM",
-    rights: { ...detail.rights },
-    archiveUrl: "https://rockdev.topomare.de/maps/arrabida-terrain-render-v1.pmtiles",
-    archiveSha256: digest("f"), archiveByteSize: 102,
-    encoding: "terrarium", tileSize: 256, verticalDatum: "CASCAIS_HEIGHT",
-    resolutionClass: "RENDER", nativeResolutionMetres: 2,
-    terrainPurpose: "VISUALIZATION", displayExaggeration: 0.75,
-    derivation: { algorithm: "GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1",
-      sourceReleaseId: "source-release", sourceSha256: digest("1"), receiptSha256: digest("2") },
-  };
-  upgraded.catalog.sources.splice(2, 0, geology);
-  upgraded.catalog.sources.splice(6, 0, terrainRender);
-  upgraded.artifacts = upgraded.artifacts.map((artifact) => ({
-    artifactId: artifact.sourceId,
-    ...artifact,
-  }));
-  upgraded.artifacts.splice(2, 0, {
-    artifactId: geology.sourceId, sourceId: geology.sourceId,
-    acquisitionUrl: "https://rockdev.topomare.de/acquisition/arrabida-lneg-cgp50k-38b-v1.pmtiles",
-    fileName: "arrabida-lneg-cgp50k-38b-v1.pmtiles",
-    sha256: geology.archiveSha256, byteSize: geology.archiveByteSize,
-  });
-  upgraded.artifacts.splice(7, 0, {
-    artifactId: terrainRender.sourceId, sourceId: terrainRender.sourceId,
-    acquisitionUrl: "https://rockdev.topomare.de/acquisition/arrabida-terrain-render-v1.pmtiles",
-    fileName: "arrabida-terrain-render-v1.pmtiles",
-    sha256: terrainRender.archiveSha256, byteSize: terrainRender.archiveByteSize,
-  });
-  const targets = [
-    ["IMAGERY_OVERVIEW", "arrabida-ortofotos-2025", "3"],
-    ["GEOLOGY_RASTER", geology.sourceId, "4"],
-    ["TERRAIN_RENDER", terrainRender.sourceId, "5"],
-  ];
-  upgraded.derivationReceipts = targets.map(([kind, artifactId, character], index) => ({
-    receiptId: `00000000-0000-4000-8000-00000000000${index + 4}`,
-    kind,
-    toolImageDigest: `sha256:${digest(character)}`,
-    inputs: [{ artifactId: `protected:${artifactId}`, sha256: digest("6") }],
-    outputs: [{ artifactId, sha256: upgraded.artifacts.find((artifact) =>
-      artifact.artifactId === artifactId).sha256 }],
-    parametersSha256: digest("7"), receiptSha256: digest("8"),
-  }));
-  upgraded.changedCatalogIds = [
-    "arrabida-ortofotos-2025", geology.sourceId, terrainRender.sourceId,
-  ];
-  upgraded.changedArtifactIds = [...upgraded.changedCatalogIds];
-  delete upgraded.changedSourceIds;
-  delete upgraded.imageryDerivationReceipt;
-  return upgraded;
-}
-
-test("online-only satellite sources do not require a fictitious PMTiles artifact", () => {
-  const manifest = geospatialDeploymentManifest();
-  assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest));
-
-  const missingArchive = structuredClone(manifest);
-  missingArchive.artifacts.pop();
-  assert.throws(() => validateGeospatialDeploymentManifest(missingArchive),
-    /geospatial_deployment_manifest_invalid/u);
-
-  const fictitiousWmsArchive = structuredClone(manifest);
-  fictitiousWmsArchive.artifacts.push({
-    sourceId: "dgt-ortosat2023-rgb",
-    acquisitionUrl: "https://artifacts.example.test/dgt-ortosat2023-rgb.pmtiles",
-    fileName: "dgt-ortosat2023-rgb.pmtiles",
-    sha256: "f".repeat(64),
-    byteSize: 1,
-  });
-  assert.throws(() => validateGeospatialDeploymentManifest(fictitiousWmsArchive),
-    /geospatial_deployment_manifest_invalid/u);
-
-  const selfReferentialAcquisition = structuredClone(manifest);
-  selfReferentialAcquisition.artifacts[0].acquisitionUrl =
-    selfReferentialAcquisition.catalog.sources[0].archiveUrl;
-  assert.throws(() => validateGeospatialDeploymentManifest(selfReferentialAcquisition),
-    /geospatial_deployment_manifest_invalid/u);
-});
-
-test("catalog v2 binds imagery, trails, routing, and dual terrain to eight artifacts", async () => {
-  const manifest = JSON.parse(await readFile(new URL(
-    "../geospatial/deployment-manifest.arrabida-v2.example.json",
-    import.meta.url,
-  ), "utf8"));
-  assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest));
-  manifest.catalog.trailRoutingGraph.archiveSha256 = "f".repeat(64);
-  assert.throws(() => validateGeospatialDeploymentManifest(manifest),
-    /geospatial_deployment_manifest_invalid/u);
-});
-
-test("deployment v2 binds the z8 imagery transition and complete recovery inventory", async () => {
-  const manifest = JSON.parse(await readFile(new URL(
-    "../geospatial/deployment-manifest.arrabida-v3.example.json",
-    import.meta.url,
-  ), "utf8"));
-  const v2Environment = new Map(environment);
-  v2Environment.delete("ROCKDEV_MAP_GEOLOGY_FILE_NAME");
-  v2Environment.delete("ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME");
-  v2Environment.delete("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE");
-  assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest, v2Environment));
-
-  const wrongParent = structuredClone(manifest);
-  wrongParent.imageryDerivationReceipt.receipt.parent.catalogVersion = "unrelated-catalog";
-  assert.throws(() => validateGeospatialDeploymentManifest(wrongParent, v2Environment),
-    /geospatial_deployment_manifest_invalid/u);
-
-  const incompleteInventory = structuredClone(manifest);
-  incompleteInventory.imageryDerivationReceipt.receipt.zoomInventory.pop();
-  assert.throws(() => validateGeospatialDeploymentManifest(incompleteInventory, v2Environment),
-    /geospatial_deployment_manifest_invalid/u);
-
-  const wrongProvenance = structuredClone(manifest);
-  wrongProvenance.catalog.sources.find((source) =>
-    source.sourceId === "arrabida-ortofotos-2025").online.layers = "unreviewed";
-  assert.throws(() => validateGeospatialDeploymentManifest(wrongProvenance, v2Environment),
-    /geospatial_deployment_manifest_invalid/u);
-
-  const wrongRuntime = new Map(v2Environment);
-  wrongRuntime.set("ROCKDEV_MAP_IMAGERY_FILE_NAME", "arrabida-ortofotos-2025-v1.pmtiles");
-  wrongRuntime.set("ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
-    "dgt-ortofotos-2025-webp95-v1");
-  wrongRuntime.set("ROCKDEV_MAP_PACK_MINIMUM_ZOOM", "14");
-  assert.throws(() => validateGeospatialDeploymentManifest(manifest, wrongRuntime),
-    /geospatial_deployment_manifest_invalid/u);
-
-  const receiptless = structuredClone(manifest);
-  receiptless.schemaVersion = 1;
-  receiptless.contract = "topomare.rockdev.geospatial-deployment.v1";
-  delete receiptless.previousCatalogVersion;
-  delete receiptless.changedSourceIds;
-  delete receiptless.imageryDerivationReceipt;
-  assert.throws(() => validateGeospatialDeploymentManifest(receiptless),
-    /geospatial_deployment_manifest_invalid/u);
 });
 
 test("deployment v3 binds the exact ten-artifact non-commercial spatial epoch", async () => {
-  const parent = JSON.parse(await readFile(new URL(
-    "../geospatial/deployment-manifest.arrabida-v3.example.json",
-    import.meta.url,
-  ), "utf8"));
-  const manifest = upgradeFixtureToV3(parent);
+  const manifest = await currentGeospatialFixture();
   assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest, environment));
+  for (const mutate of [
+    value => { value.catalog.trailRoutingGraph.archiveSha256 = "f".repeat(64); },
+    value => { value.artifacts[0].acquisitionUrl = value.catalog.sources[0].archiveUrl; },
+    value => { value.derivationReceipts.pop(); },
+  ]) {
+    const changed = structuredClone(manifest); mutate(changed);
+    assert.throws(() => validateGeospatialDeploymentManifest(changed, environment), /geospatial_deployment_manifest_invalid/u);
+  }
 
   const commercial = structuredClone(manifest);
   commercial.usageClass = "COMMERCIAL";
@@ -656,10 +446,10 @@ test("disabled DGT acquisition omits its service and independently authenticated
 
 test("current images require the current schema in both operator gates", () => {
   const model=renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"056_current_lneg_training.sql");
-  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"056_current_lneg_training.sql");
-  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"056_current_lneg_training.sql");
-  for (const target of ["037_dgt_acquisition.sql","043_detector_generation_profiles.sql","046_legacy_detector_retirement.sql","047_field_v2_projection_and_offline_sync_v3.sql","054_current_mergin_attachments.sql"]) {
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"057_catalog_v2_submission.sql");
+  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"057_catalog_v2_submission.sql");
+  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"057_catalog_v2_submission.sql");
+  for (const target of ["037_dgt_acquisition.sql","043_detector_generation_profiles.sql","046_legacy_detector_retirement.sql","047_field_v2_projection_and_offline_sync_v3.sql","054_current_mergin_attachments.sql","056_current_lneg_training.sql"]) {
     const retired=new Map(environment);retired.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.throws(()=>validateReleaseEnvironment(retired,{allowExample:true}),/migration_target_invalid/u);
   }

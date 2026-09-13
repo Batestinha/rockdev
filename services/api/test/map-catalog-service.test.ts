@@ -1,8 +1,8 @@
-import { mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { ROCKDEV_MAP_CATALOG_CONTRACT } from "@topomare/rockdev-contracts";
+import { RockdevMapCatalogV3Schema } from "@topomare/rockdev-contracts";
 import {
   loadRockdevMapCatalog,
   MAXIMUM_MAP_CATALOG_BYTES,
@@ -14,47 +14,12 @@ afterEach(async () => {
   await Promise.all(temporaryRoots.splice(0).map((path) => rm(path, { recursive: true })));
 });
 
-function fixtureCatalog() {
-  return {
-    schemaVersion: 1,
-    contract: ROCKDEV_MAP_CATALOG_CONTRACT,
-    catalogVersion: "arrabida-2026-08",
-    generatedAt: "2026-08-27T12:00:00.000Z",
-    sources: [{
-      kind: "VECTOR_PMTILES",
-      sourceId: "portugal-vector",
-      sourceVersion: "2026-08-26",
-      title: "Portugal vector map",
-      role: "VECTOR_BASEMAP",
-      coverage: {
-        type: "Polygon",
-        coordinates: [[[-9, 38], [-8, 38], [-8, 39], [-9, 38]]],
-      },
-      minimumZoom: 0,
-      maximumZoom: 16,
-      defaultPriority: 1,
-      attribution: {
-        text: "OpenStreetMap contributors",
-        url: "https://www.openstreetmap.org/copyright",
-      },
-      rights: {
-        viewAllowed: true,
-        offlineAllowed: true,
-        analysisAllowed: true,
-        redistributionAllowed: true,
-        licenseUrl: "https://www.openstreetmap.org/copyright",
-        reviewedAt: "2026-08-27T12:00:00.000Z",
-        basisSha256: "a".repeat(64),
-      },
-      archiveUrl: "https://rockdev.example/maps/portugal.pmtiles",
-      archiveSha256: "b".repeat(64),
-      archiveByteSize: 1_024,
-    }],
-  };
-}
+const currentCatalog = RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(new URL(
+  "../../../scripts/tests/current-geospatial-fixture.json", import.meta.url), "utf8")).catalog);
+const fixtureCatalog = () => structuredClone(currentCatalog);
 
 describe("RockDev map catalog startup loader", () => {
-  it("keeps the catalog bound large enough for reviewed v2 AOI geometry", () => {
+  it("keeps the catalog bound large enough for reviewed current AOI geometry", () => {
     expect(MAXIMUM_MAP_CATALOG_BYTES).toBe(8 * 1024 * 1024);
   });
 
@@ -65,8 +30,14 @@ describe("RockDev map catalog startup loader", () => {
     await writeFile(path, JSON.stringify(fixtureCatalog()));
 
     await expect(loadRockdevMapCatalog(path)).resolves.toMatchObject({
-      catalogVersion: "arrabida-2026-08",
+      catalogVersion: currentCatalog.catalogVersion,
     });
+    for (const version of [1, 2]) {
+      await writeFile(path, JSON.stringify({ ...fixtureCatalog(), schemaVersion: version,
+        contract: `topomare.rockdev.map-catalog.v${version}` }));
+      await expect(loadRockdevMapCatalog(path)).rejects.toThrow(/could not be loaded/u);
+    }
+
   });
 
   it("loads a valid catalog larger than the former one MiB limit", async () => {
@@ -83,12 +54,12 @@ describe("RockDev map catalog startup loader", () => {
     const baseSource = fixtureCatalog().sources[0]!;
     const catalog = {
       ...fixtureCatalog(),
-      sources: Array.from({ length: 20 }, (_, index) => ({
+      sources: [...fixtureCatalog().sources, ...Array.from({ length: 20 }, (_, index) => ({
         ...baseSource,
         sourceId: `portugal-vector-${String(index)}`,
         archiveUrl: `https://rockdev.example/maps/portugal-${String(index)}.pmtiles`,
         coverage: { type: "Polygon" as const, coordinates: [ring] },
-      })),
+      }))],
     };
     const serialized = JSON.stringify(catalog);
     expect(Buffer.byteLength(serialized)).toBeGreaterThan(1_048_576);
@@ -96,7 +67,7 @@ describe("RockDev map catalog startup loader", () => {
     await writeFile(path, serialized);
 
     await expect(loadRockdevMapCatalog(path)).resolves.toMatchObject({
-      catalogVersion: "arrabida-2026-08",
+      catalogVersion: currentCatalog.catalogVersion,
     });
   });
 

@@ -18,8 +18,7 @@ import {
   sameSourceIdentity,
   worktreeSourceIdentity,
 } from "./lib/worktree-source-identity.mjs";
-import { isValidImageryOverviewTransition } from
-  "./lib/imagery-overview-receipt-validation.mjs";
+import { validateGeospatialDeploymentManifest } from "../ops/production/validate-deployment.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const ROCKDEV_TARGETS = Object.freeze([
@@ -132,16 +131,6 @@ async function readStablePrivateJson(path) {
   }
 }
 
-const LEGACY_GEOSPATIAL_ARTIFACTS = Object.freeze([
-  ["portugal-vector", "portugal.pmtiles", "ROCKDEV_MAP_PORTUGAL"],
-  ["arrabida-ortofotos-2025", undefined, "ROCKDEV_MAP_IMAGERY"],
-  ["arrabida-trails", "arrabida-trails-v1.pmtiles", "ROCKDEV_MAP_TRAILS"],
-  ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf", "ROCKDEV_MAP_TRAIL_ROUTING"],
-  ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles", "ROCKDEV_MAP_BASE_DEM"],
-  ["arrabida-lidar-dem", "arrabida-lidar-dem-v2.pmtiles", "ROCKDEV_MAP_LIDAR_DEM"],
-  ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles", "ROCKDEV_MAP_LIDAR_SLOPE"],
-  ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles", "ROCKDEV_MAP_LIDAR_CONTOURS"],
-]);
 const GEOSPATIAL_ARTIFACTS_V3 = Object.freeze([
   ["portugal-vector", "portugal.pmtiles", "ROCKDEV_MAP_PORTUGAL"],
   ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v2.pmtiles", "ROCKDEV_MAP_IMAGERY"],
@@ -190,9 +179,8 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   }
   const entries = await readdir(inputRoot, { withFileTypes: true });
   const manifest = manifestRead.value;
-  const isV3 = manifest?.schemaVersion === 3 &&
-    manifest.contract === "topomare.rockdev.geospatial-deployment.v3";
-  const geospatialArtifacts = isV3 ? GEOSPATIAL_ARTIFACTS_V3 : LEGACY_GEOSPATIAL_ARTIFACTS;
+  validateGeospatialDeploymentManifest(manifest);
+  const geospatialArtifacts = GEOSPATIAL_ARTIFACTS_V3;
   const expectedFileNames = Array.isArray(manifest?.artifacts)
     ? manifest.artifacts.map((artifact) => artifact?.fileName).sort()
     : [];
@@ -203,23 +191,6 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
       JSON.stringify(entries.map((entry) => entry.name).sort()) !==
         JSON.stringify(expectedFileNames)) {
     fail("geospatial input contains missing, extra, or non-regular entries");
-  }
-  const validManifestVersion = (manifest?.schemaVersion === 1 &&
-      manifest.contract === "topomare.rockdev.geospatial-deployment.v1") ||
-    (manifest?.schemaVersion === 2 &&
-      manifest.contract === "topomare.rockdev.geospatial-deployment.v2") || isV3;
-  if (!validManifestVersion ||
-      manifest.publicMapOrigin !== "https://rockdev.topomare.de" ||
-      manifest.catalog?.contract !== (isV3
-        ? "topomare.rockdev.map-catalog.v3"
-        : "topomare.rockdev.map-catalog.v2") ||
-      typeof manifest.catalog.catalogVersion !== "string" ||
-      manifest.catalog.catalogVersion.length < 1 ||
-      !Array.isArray(manifest.catalog.sources) ||
-      manifest.catalog.sources.length !== (isV3 ? 9 : 7) ||
-      !Array.isArray(manifest.artifacts) ||
-      manifest.artifacts.length !== geospatialArtifacts.length) {
-    fail("geospatial deployment manifest is not the production acquisition contract");
   }
   const sources = new Map(manifest.catalog.sources.map((source) => [source?.sourceId, source]));
   if (sources.size !== manifest.catalog.sources.length ||
@@ -233,29 +204,6 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   const imagery = sources.get("arrabida-ortofotos-2025");
   const imageryArtifact = manifest.artifacts.find((artifact) =>
     artifact?.sourceId === "arrabida-ortofotos-2025");
-  const legacyImagery = imagery?.sourceVersion === "dgt-ortofotos-2025-webp95-v1" &&
-    imagery?.minimumZoom === 14 && imagery?.maximumZoom === 19 &&
-    imageryArtifact?.fileName === "arrabida-ortofotos-2025-v1.pmtiles";
-  if (manifest.schemaVersion === 1 && !legacyImagery) {
-    fail("legacy geospatial deployment manifests may reference only the reviewed v1 imagery");
-  }
-  if (manifest.schemaVersion === 2 && !isValidImageryOverviewTransition(manifest)) {
-    fail("geospatial deployment transition is not bound to the reviewed imagery derivation");
-  }
-  if (isV3 && (manifest.environment !== "PRODUCTION" || manifest.usageClass !== "NON_COMMERCIAL" ||
-      sources.get("arrabida-lneg-cgp50k-38b")?.kind !== "GEOLOGY_RASTER_PMTILES" ||
-      !sources.get("arrabida-lneg-cgp50k-38b")?.rights?.useRestrictions?.includes("NON_COMMERCIAL") ||
-      sources.get("arrabida-terrain-render")?.resolutionClass !== "RENDER" ||
-      sources.get("arrabida-terrain-render")?.terrainPurpose !== "VISUALIZATION" ||
-      sources.get("arrabida-terrain-render")?.derivation?.algorithm !==
-        "GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1" ||
-      !Array.isArray(manifest.derivationReceipts) ||
-      !["IMAGERY_OVERVIEW", "GEOLOGY_RASTER", "TERRAIN_RENDER"].every((kind) =>
-        manifest.derivationReceipts.some((receipt) => receipt?.kind === kind)) ||
-      !manifest.changedCatalogIds?.includes("arrabida-lneg-cgp50k-38b") ||
-      !manifest.changedArtifactIds?.includes("arrabida-terrain-render"))) {
-    fail("v3 geospatial deployment lacks its non-commercial geology or visualization derivations");
-  }
   const buildArgs = [["ROCKDEV_MAP_CATALOG_VERSION", manifest.catalog.catalogVersion]];
   const artifacts = [];
   for (let index = 0; index < geospatialArtifacts.length; index += 1) {
@@ -295,16 +243,14 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
         minimumZoom: imagery.minimumZoom,
         fileName: imageryArtifact.fileName,
       },
-      ...(isV3 ? {
-        geology: {
-          sourceId: "arrabida-lneg-cgp50k-38b",
-          fileName: "arrabida-lneg-cgp50k-38b-v1.pmtiles",
-        },
-        terrainRender: {
-          sourceId: "arrabida-terrain-render",
-          fileName: "arrabida-terrain-render-v1.pmtiles",
-        },
-      } : {}),
+      geology: {
+        sourceId: "arrabida-lneg-cgp50k-38b",
+        fileName: "arrabida-lneg-cgp50k-38b-v1.pmtiles",
+      },
+      terrainRender: {
+        sourceId: "arrabida-terrain-render",
+        fileName: "arrabida-terrain-render-v1.pmtiles",
+      },
     },
     buildArgs,
   };

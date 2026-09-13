@@ -416,15 +416,11 @@ export async function reusableArtifactSourceIds(
   manifest: RockdevGeospatialDeploymentManifest,
   root: string,
 ): Promise<Set<string>> {
-  if (manifest.schemaVersion !== 2 && manifest.schemaVersion !== 3) return new Set();
+  const currentManifest = RockdevGeospatialDeploymentV3Schema.parse(manifest);
   const current = await readCurrentCatalog(root);
-  if (!current || current.catalogVersion !== manifest.previousCatalogVersion) return new Set();
-  const changed = new Set(manifest.schemaVersion === 2
-    ? manifest.changedSourceIds
-    : manifest.changedArtifactIds);
-  const reusable = manifest.schemaVersion === 3
-    ? manifest.artifacts.filter((artifact) => !changed.has(artifact.artifactId))
-    : manifest.artifacts.filter((artifact) => !changed.has(artifact.sourceId));
+  if (!current || current.catalogVersion !== currentManifest.previousCatalogVersion) return new Set();
+  const changed = new Set(currentManifest.changedArtifactIds);
+  const reusable = currentManifest.artifacts.filter((artifact) => !changed.has(artifact.artifactId));
   for (const artifact of reusable) {
     const currentBinding = catalogArtifactBinding(current, artifact.sourceId);
     const incomingBinding = catalogArtifactBinding(manifest.catalog, artifact.sourceId);
@@ -458,6 +454,8 @@ export async function publishGeospatialMapData(
   manifest: RockdevGeospatialDeploymentManifest,
   outputRoot: string,
 ): Promise<void> {
+  // Historical manifests remain readable, but cannot publish active map data.
+  manifest = RockdevGeospatialDeploymentV3Schema.parse(manifest);
   if (!isAbsolute(outputRoot) || resolve(outputRoot) !== outputRoot || outputRoot === "/") {
     throw new Error("geospatial output root must be absolute, normalized, and scoped");
   }

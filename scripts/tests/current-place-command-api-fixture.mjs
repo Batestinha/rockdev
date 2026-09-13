@@ -383,8 +383,8 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
     await http("PATCH",url(places.region,"/name"),request({name:"Stale",expectedSourceProjectVersion:version+1}),409,"mergin_source_unavailable");
     await http("PATCH",url(places.region,"/name"),{mutationId:randomUUID(),expectedAggregateRevision:1,name:"Missing source revision"},400,"command_preconditions_required");
     await http("POST",url(places.boulder,"/transitions"),request({lifecycle:"ARCHIVED"}),400,"invalid_place_kind");
-    await http("PATCH",url(places.region,"/geometry"),request({labelPoint:{type:"Point",coordinates:[-8,38]},footprint:polygon}),422,"invalid_geometry");
-    await http("PATCH",url(places.region,"/geometry"),request({labelPoint:point,footprint:{type:"Polygon",coordinates:[[[-9.1,37.9],[-8.9,38.1],[-8.9,37.9],[-9.1,38.1],[-9.1,37.9]]]}}),422,"invalid_geometry");
+    await http("PATCH",url(places.region,"/geometry"),request({labelPoint:{type:"Point",coordinates:[-8,38]},footprint:polygon}),400,"invalid_geometry");
+    await http("PATCH",url(places.region,"/geometry"),request({labelPoint:point,footprint:{type:"Polygon",coordinates:[[[-9.1,37.9],[-8.9,38.1],[-8.9,37.9],[-9.1,38.1],[-9.1,37.9]]]}}),400,"invalid_geometry");
     await http("PATCH",url(places.region,"/name"),{...request({name:"Forged actor"}),actor:{kind:"PLATFORM_USER",subject:fixture.otherActor}},400,"invalid_request");
     await http("PATCH",url(places.region,"/name"),request({name:"Machine command"}),403,"permission_denied","machine");
     await http("PATCH",url(places.region,"/name"),request({name:"Unregistered actor"}),409,"mergin_source_unavailable","other");

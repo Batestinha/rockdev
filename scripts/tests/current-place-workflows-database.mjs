@@ -93,9 +93,10 @@ try {
   // Earlier fixture groups have finished; release their connections before the
   // tuning concurrency check instead of increasing the bounded server capacity.
   for (const client of clients) if (client !== upgrade) await client.end();
-  await verifyDetectorTuning(upgrade,fixture,report.checks,()=>database("rockdev"),{cutoffReady:true});
-  // Run the threshold/batch-volume case after the ordinary publisher queues.
+  // Complete model/manual-feature work before tuning adds independent Areas to
+  // the shared native feature queue; retain the ordinary publisher checks first.
   await verifyCurrentDetectorModels(upgrade,fixture,report.checks,()=>database("rockdev"));
+  await verifyDetectorTuning(upgrade,fixture,report.checks,()=>database("rockdev"),{cutoffReady:true});
   }
   report.passed = true;
 } catch(error) {

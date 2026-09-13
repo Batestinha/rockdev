@@ -13,7 +13,7 @@ describe("persistent marker proposals", () => {
     expect(placeApi).toContain("/v2/rockdev/places/point-proposals");
     expect(workspace).toContain('await createPointProposal({ ...common, kind: "REGION" })');
     expect(workspace).not.toContain("await createSite(mutation)");
-    expect(workspace).toContain("setPlaceReloadVersion((current) => current + 1)");
+    expect(workspace).toContain("setReloadVersion((current) => current + 1)");
     expect(workspace).toContain("setSelectedPlaceId(createdPlace?.placeId)");
   });
 });

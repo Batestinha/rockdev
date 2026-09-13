@@ -167,7 +167,8 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
           jsonb_set(canonical_payload,'{envelope,schemaVersion}','1'),$4
         FROM rockdev.place_promotion_snapshots_v2 WHERE id=$1`,[rootSnapshot.snapshotId,randomUUID(),randomUUID(),"f".repeat(64)],/current Catalog proposal contract/u);
     });
-    assert.equal(rootSnapshot.media.photos[0].id,completed.photoId);
+    const sealedPhoto = rootSnapshot.media.photos.find(photo => photo.id === completed.photoId);
+    assert.ok(sealedPhoto, "the Region seal retains the uploaded photo alongside earlier review evidence");
     assert.equal(rootSnapshot.media.exports.length,0);
     assert.equal((await promotion.readPlaceSnapshot(fixture.actor,rootSnapshot.snapshotId)).snapshotSha256,rootSnapshot.snapshotSha256);
     const submitRequest={mutationId:randomUUID(),expectedSnapshotSha256:rootSnapshot.snapshotSha256,
@@ -193,7 +194,7 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
     await assert.rejects(submit(staleSnapshot.snapshotId,{mutationId:submitRequest.mutationId,
       expectedSnapshotSha256:staleSnapshot.snapshotSha256,expectedAggregateRevision:staleSnapshot.subtree[0].aggregateRevision}),{code:"idempotency_conflict"});
     await photos.deletePhoto({photoId:completed.photoId,actorUserId:fixture.actor,reason:"Fixture retained snapshot reference"});
-    assert.equal((await api.query("SELECT rockdev.media_blob_is_purgeable($1) AS purgeable",[rootSnapshot.media.photos[0].blobId])).rows[0].purgeable,false);
+    assert.equal((await api.query("SELECT rockdev.media_blob_is_purgeable($1) AS purgeable",[sealedPhoto.blobId])).rows[0].purgeable,false);
     assert.equal((await submit(rootSnapshot.snapshotId,submitRequest)).catalogProposalId,submitted.catalogProposalId);
     await assert.rejects(submit(staleSnapshot.snapshotId,{mutationId:randomUUID(),
       expectedSnapshotSha256:staleSnapshot.snapshotSha256,expectedAggregateRevision:staleSnapshot.subtree[0].aggregateRevision}),{code:"snapshot_review_mismatch"});
@@ -202,7 +203,7 @@ export async function verifyCurrentPlaceMedia(owner, fixture, checks, connect) {
     await transaction(api,null,async () => {
       await rejected(api,"UPDATE rockdev.place_promotion_snapshot_photos_v2 SET evidence='{}' WHERE snapshot_id=$1",[rootSnapshot.snapshotId],/permission denied|immutable/u);
       await rejected(api,`INSERT INTO rockdev.place_promotion_snapshot_photos_v2(snapshot_id,photo_id,blob_id,evidence)
-        VALUES ($1,$2,$3,'{}')`,[rootSnapshot.snapshotId,completed.photoId,rootSnapshot.media.photos[0].blobId],/does not match/u);
+        VALUES ($1,$2,$3,'{}')`,[rootSnapshot.snapshotId,completed.photoId,sealedPhoto.blobId],/does not match/u);
     });
     assert.equal((await api.query("SELECT count(*)::integer AS count FROM rockdev.catalog_evidence_snapshots WHERE proposal_id=$1",[submitted.catalogProposalId])).rows[0].count,1);
     await owner.query(`UPDATE rockdev.development_place_containers SET lifecycle='SCOUTED',

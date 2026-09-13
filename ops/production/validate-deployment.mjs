@@ -8,8 +8,6 @@ import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES } from
   "../../scripts/release-build-contract.mjs";
-import { isValidImageryOverviewTransition } from
-  "../../scripts/lib/imagery-overview-receipt-validation.mjs";
 
 export const schemaVersion = "topomare.deployment-validation.v1";
 export function protectedFileMaximumBytes(name) {
@@ -35,7 +33,7 @@ const dgtAcquisitionSecretNames = new Set([
   "dgt_agent_platform_client_secret",
   "dgt_agent_machine_delegation",
 ]);
-const productionMigrationTargets = new Set(["056_current_lneg_training.sql"]);
+const productionMigrationTargets = new Set(["057_catalog_v2_submission.sql"]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
@@ -831,18 +829,13 @@ function hasExactValues(values, expected) {
 export function validateGeospatialDeploymentManifest(geospatial, environment) {
   const sources = geospatial?.catalog?.sources;
   const artifacts = geospatial?.artifacts;
-  const isV1 = geospatial?.schemaVersion === 1 &&
-    geospatial.contract === "topomare.rockdev.geospatial-deployment.v1";
-  const isV2 = geospatial?.schemaVersion === 2 &&
-    geospatial.contract === "topomare.rockdev.geospatial-deployment.v2";
   const isV3 = geospatial?.schemaVersion === 3 &&
     geospatial.contract === "topomare.rockdev.geospatial-deployment.v3";
   const hostedSources = Array.isArray(sources)
     ? sources.filter((source) => hostedMapSourceKinds.has(source?.kind))
     : [];
   const archiveBindings = [...hostedSources];
-  if (["topomare.rockdev.map-catalog.v2", "topomare.rockdev.map-catalog.v3"]
-    .includes(geospatial?.catalog?.contract) &&
+  if (geospatial?.catalog?.contract === "topomare.rockdev.map-catalog.v3" &&
       geospatial.catalog.trailRoutingGraph) {
     archiveBindings.push({
       sourceId: "arrabida-trail-routing",
@@ -856,15 +849,9 @@ export function validateGeospatialDeploymentManifest(geospatial, environment) {
     ? sources.find((source) => source?.sourceId === "arrabida-ortofotos-2025")
     : undefined;
   const imageryArtifact = artifactsBySource.get("arrabida-ortofotos-2025");
-  const legacyImagery = imagery?.sourceVersion === "dgt-ortofotos-2025-webp95-v1" &&
-    imagery?.minimumZoom === 14 && imagery?.maximumZoom === 19 &&
-    imageryArtifact?.fileName === "arrabida-ortofotos-2025-v1.pmtiles";
   const overviewImagery = imagery?.sourceVersion === "dgt-ortofotos-2025-webp95-z8-19-v2" &&
     imagery?.minimumZoom === 8 && imagery?.maximumZoom === 19 &&
     imageryArtifact?.fileName === "arrabida-ortofotos-2025-v2.pmtiles";
-  const transitionValid = isV1
-    ? (imagery === undefined ? environment === undefined : legacyImagery)
-    : isV2 ? isValidImageryOverviewTransition(geospatial) : isV3 && overviewImagery;
   const hasEnvironmentV3 = environment && ["ROCKDEV_MAP_GEOLOGY_FILE_NAME",
     "ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME", "ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE"]
     .some((key) => environment.has(key));
@@ -879,15 +866,15 @@ export function validateGeospatialDeploymentManifest(geospatial, environment) {
       "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
     ) &&
     String(imagery?.minimumZoom) === requireEnvironment(environment, "ROCKDEV_MAP_PACK_MINIMUM_ZOOM") &&
-    (isV3 === Boolean(hasEnvironmentV3)) &&
-    (!isV3 || (
+    Boolean(hasEnvironmentV3) &&
+    (
       artifactsBySource.get("arrabida-lneg-cgp50k-38b")?.fileName ===
         requireEnvironment(environment, "ROCKDEV_MAP_GEOLOGY_FILE_NAME") &&
       artifactsBySource.get("arrabida-terrain-render")?.fileName ===
         requireEnvironment(environment, "ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME") &&
       `/map-data/${artifactsBySource.get("arrabida-lneg-cgp50k-38b")?.fileName}` ===
         requireEnvironment(environment, "ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE")
-    ))
+    )
   );
   const expectedV3Sources = [
     "portugal-vector", "arrabida-ortofotos-2025", "arrabida-lneg-cgp50k-38b",
@@ -923,7 +910,7 @@ export function validateGeospatialDeploymentManifest(geospatial, environment) {
     ["GEOLOGY_RASTER", "arrabida-lneg-cgp50k-38b"],
     ["TERRAIN_RENDER", "arrabida-terrain-render"],
   ]);
-  const v3Valid = !isV3 || (
+  const v3Valid = (
     geospatial.environment === "PRODUCTION" && geospatial.usageClass === "NON_COMMERCIAL" &&
     typeof geospatial.deploymentId === "string" &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
@@ -967,22 +954,19 @@ export function validateGeospatialDeploymentManifest(geospatial, environment) {
       artifact?.fileName === expectedV3Files.get(artifact?.sourceId))
   );
   invariant(
-    (isV1 || isV2 || isV3) && transitionValid && environmentValid && v3Valid &&
+    isV3 && overviewImagery && environmentValid && v3Valid &&
     geospatial.publicMapOrigin === "https://rockdev.topomare.de" &&
-    ["topomare.rockdev.map-catalog.v1", "topomare.rockdev.map-catalog.v2",
-      "topomare.rockdev.map-catalog.v3"]
-      .includes(geospatial.catalog?.contract) &&
-    Array.isArray(sources) && sources.length >= 5 && hostedSources.length >= 4 &&
-    (isV1 || (isV2 && sources.length === 7 && hostedSources.length === 7 &&
-      archiveBindings.length === 8) || (isV3 && sources.length === 9 && hostedSources.length === 9 &&
-      archiveBindings.length === 10)) &&
+    geospatial.catalog?.schemaVersion === 3 &&
+    geospatial.catalog.contract === "topomare.rockdev.map-catalog.v3" &&
+    Array.isArray(sources) && sources.length === 9 && hostedSources.length === 9 &&
+    archiveBindings.length === 10 &&
     Array.isArray(artifacts) && artifacts.length === archiveBindings.length &&
     artifactsBySource.size === artifacts.length &&
     archiveBindings.every((source) => {
       const artifact = artifactsBySource.get(source.sourceId);
       return artifact !== undefined && artifact.sha256 === source.archiveSha256 &&
         artifact.byteSize === source.archiveByteSize &&
-        (!isV3 || artifact.artifactId === source.sourceId) &&
+        artifact.artifactId === source.sourceId &&
         source.archiveUrl === `${geospatial.publicMapOrigin}/maps/${artifact.fileName}` &&
         artifact.acquisitionUrl ===
           `${geospatial.publicMapOrigin}/acquisition/${artifact.fileName}`;

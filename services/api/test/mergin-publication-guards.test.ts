@@ -24,8 +24,8 @@ describe("outbound writers and unresolved place commands",()=>{
     const statements:string[]=[],projectId="rockdev-field-v2",id="00000000-0000-4000-8000-000000000001";
     const client={release:vi.fn(),query:vi.fn(async(sqlInput:string)=>{
       const sql=sqlInput.replaceAll(/\s+/gu," ").trim();statements.push(sql);
-      if(sql.includes("AS offline_sync_v2")||sql.includes("AS field_projection_v1")) {
-        return {rows:[{offline_sync_v2:true,field_projection_v1:true,place_commands:true}],rowCount:1};
+      if(sql.includes("AS current_offline_sync")||sql.includes("AS field_projection_v1")) {
+        return {rows:[{current_offline_sync:true,field_projection_v1:true,place_commands:true}],rowCount:1};
       }
       if(sql.includes("AS place_commands"))return {rows:[{place_commands:true}],rowCount:1};
       if(sql.includes("AS unresolved"))return {rows:[{unresolved:true}],rowCount:1};

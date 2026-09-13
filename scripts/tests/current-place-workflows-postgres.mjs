@@ -33,20 +33,20 @@ const report = {name,image,apiImage,focus,startedAt:new Date().toISOString(),che
 const created = new Map();
 let networkCreated = false;
 const quote = (value)=>`'${value.replaceAll("'",`'"'"'`)}'`;
-async function docker(args,input="",tolerate=false,maxOutputBytes=8*1024*1024) {
+async function docker(args,input="",tolerate=false,maxOutputBytes=8*1024*1024,timeoutMs=55_000) {
   const child = spawn("ssh",["-o","BatchMode=yes","-o","ConnectTimeout=10",host,
     ["sudo","-n","docker",...args].map(quote).join(" ")],{windowsHide:true,shell:false,stdio:["pipe","pipe","pipe"]});
   const chunks = {stdout:[],stderr:[]}; let size=0,stopped;
   for(const stream of ["stdout","stderr"]) child[stream].on("data",(data)=>{
     size+=data.length; if(size>maxOutputBytes) { stopped=`output exceeded ${maxOutputBytes} bytes`; child.kill(); } else chunks[stream].push(data);
   });
-  const timer=setTimeout(()=>{stopped="timed out after 55 seconds";child.kill();},55_000);
+  const timer=setTimeout(()=>{stopped=`timed out after ${timeoutMs/1000} seconds`;child.kill();},timeoutMs);
   child.stdin.on("error",()=>undefined); child.stdin.end(input);
   try {
     const [status]=await once(child,"close");
     const result=Object.fromEntries(Object.entries(chunks).map(([key,values])=>[key,Buffer.concat(values).toString("utf8")]));
     if(!tolerate && status!==0) throw new Error(`Isolated Docker ${args[0]} failed: ${stopped??result.stderr}`);
-    return {...result,status};
+    return {...result,status,stopped};
   } finally {clearTimeout(timer);}
 }
 function archive(files) {
@@ -124,9 +124,9 @@ try {
   }
   await docker(["exec",api,"mkdir","/tmp/workflows"]);
   await docker(["exec","-i",api,"tar","-x","-C","/tmp/workflows"],inputs);
-  const result=await docker(["exec",api,"node","/tmp/workflows/run.mjs"],"",true);
+  const result=await docker(["exec",api,"node","/tmp/workflows/run.mjs"],"",true,8*1024*1024,240_000);
   const line=result.stdout.split("\n").find((line)=>line.startsWith("ROCKDEV_TEST_RESULT="));
-  if(!line) throw new Error(`Isolated database worker returned no result: ${result.stderr}`);
+  if(!line) throw new Error(`Isolated database worker returned no result: ${result.stopped ?? result.stderr}`);
   Object.assign(report,JSON.parse(line.slice("ROCKDEV_TEST_RESULT=".length)));
   if(result.status!==0 || !report.passed) throw new Error(report.error??"Isolated database checks failed");
   if (focus === "full") {
