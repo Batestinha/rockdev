@@ -115,6 +115,9 @@ test("publisher accepts the builder's versioned v2 geospatial inventory", () => 
 
 test("publisher accepts strict v3 geology and terrain runtime bindings", () => {
   assert.doesNotThrow(() => validateGeospatialAcquisitionInventory(inventory(3, V3_ARTIFACTS)));
+  const withoutGeology = inventory(3, V3_ARTIFACTS.filter(([id]) => id !== "arrabida-lneg-cgp50k-38b"));
+  delete withoutGeology.geospatialAcquisition.geology;
+  assert.doesNotThrow(() => validateGeospatialAcquisitionInventory(withoutGeology));
 });
 
 test("publisher rejects missing or mismatched v3 runtime bindings", () => {

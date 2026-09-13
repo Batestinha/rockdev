@@ -251,12 +251,14 @@ export function validateGeospatialAcquisitionInventory(inventory) {
   ];
   const isVersioned = geospatial?.schemaVersion !== undefined;
   const isV3 = geospatial?.schemaVersion === 3;
-  const expected = isV3 ? v3Expected : legacyExpected;
+  const hasGeology = geospatial?.geology !== undefined || geospatial?.artifacts?.some(
+    artifact => artifact?.sourceId === "arrabida-lneg-cgp50k-38b");
+  const expected = isV3 ? v3Expected.filter(([id]) => hasGeology || id !== "arrabida-lneg-cgp50k-38b") : legacyExpected;
   const baseKeys = ["manifestSha256", "manifestSizeBytes", "catalogVersion", "artifacts"];
   requireExactObjectKeys(
     geospatial,
     isVersioned
-      ? [...baseKeys, "schemaVersion", "imagery", ...(isV3 ? ["geology", "terrainRender"] : [])]
+      ? [...baseKeys, "schemaVersion", "imagery", ...(isV3 ? [...(hasGeology ? ["geology"] : []), "terrainRender"] : [])]
       : geospatial?.imagery === undefined ? baseKeys : [...baseKeys, "imagery"],
     "geospatial acquisition inventory",
   );
@@ -314,6 +316,7 @@ export function validateGeospatialAcquisitionInventory(inventory) {
       ["geology", "arrabida-lneg-cgp50k-38b", "arrabida-lneg-cgp50k-38b-v1.pmtiles", "geology"],
       ["terrainRender", "arrabida-terrain-render", "arrabida-terrain-render-v1.pmtiles", "terrain render"],
     ]) {
+      if (key === "geology" && !hasGeology) continue;
       const binding = geospatial[key];
       requireExactObjectKeys(binding, ["sourceId", "fileName"], `geospatial ${label} runtime`);
       const artifact = geospatial.artifacts.find((candidate) => candidate.sourceId === sourceId);
