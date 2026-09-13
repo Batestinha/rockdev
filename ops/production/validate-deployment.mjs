@@ -116,7 +116,8 @@ export function parseEnvironment(text) {
     const value = line.slice(separator + 1);
     invariant(/^[A-Z][A-Z0-9_]*$/u.test(key), `environment_key_invalid:${index + 1}`);
     invariant(!environment.has(key), `environment_key_duplicate:${key}`);
-    invariant(value.length > 0 && value === value.trim(), `environment_value_invalid:${key}`);
+    const optionalGeology = ["ROCKDEV_MAP_GEOLOGY_FILE_NAME", "ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE"].includes(key);
+    invariant((value.length > 0 || optionalGeology) && value === value.trim(), `environment_value_invalid:${key}`);
     environment.set(key, value);
   }
   return environment;

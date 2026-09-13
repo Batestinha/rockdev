@@ -767,6 +767,8 @@ test("current release permits absent geology while rejecting incomplete bindings
   try {
     const filename = join(directory, "release.env");
     await writeFile(filename, [...candidate].map(([key, value]) => `${key}=${value}`).join("\n") + "\n");
+    assert.deepEqual(parseEnvironment(await readFile(filename, "utf8")), candidate);
+    assert.throws(() => parseEnvironment("ROCKDEV_API_IMAGE=\n"), /environment_value_invalid/u);
     const model = renderCompose(filename);
     assert.equal(model.services["map-pack-worker"].environment.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE, "");
     assert.doesNotThrow(() => validateRenderedCompose(model, candidate, { allowExample: true }));
