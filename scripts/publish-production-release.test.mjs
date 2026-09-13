@@ -5,9 +5,19 @@ import {
   parsePublicationArguments,
   validateReleaseBuildImages,
   validateGeospatialAcquisitionInventory,
+  artifactSourceIdentity,
 } from "./publish-production-release.mjs";
 
 const HASH = "a".repeat(64);
+
+test("a repaired image keeps its own source instead of relabeling retained artifacts", () => {
+  const original = { commit: "a".repeat(40), tree: "b".repeat(40) };
+  const repaired = { commit: "c".repeat(40), tree: "d".repeat(40) };
+  assert.deepEqual(artifactSourceIdentity({ source: original }, {}), original);
+  assert.deepEqual(artifactSourceIdentity({ source: original }, { source: repaired }), repaired);
+  assert.throws(() => artifactSourceIdentity({ source: original }, { source: { ...repaired, tree: "wrong" } }));
+  assert.throws(() => artifactSourceIdentity({ source: original }, { source: { ...repaired, unchecked: true } }));
+});
 
 test("publication accepts the retained pinned runtime toolchain and rejects unrelated repositories", () => {
   const repositories = {

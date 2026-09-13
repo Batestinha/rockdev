@@ -91,6 +91,15 @@ export function parsePublicationArguments(args) {
   return { inventoryPath: resolve(args[1]), receiptRoot: resolve(args[3]), sourceRoot: args[5] ? resolve(args[5]) : ROOT };
 }
 
+export function artifactSourceIdentity(inventory, artifact) {
+  const source = artifact.source ?? inventory.source;
+  requireExactObjectKeys(source, ["commit", "tree"], "artifact source");
+  if (!/^[a-f0-9]{40}$/u.test(source.commit ?? "") || !/^[a-f0-9]{40}$/u.test(source.tree ?? "")) {
+    fail("artifact source identity is invalid");
+  }
+  return source;
+}
+
 async function stableJson(path) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -436,6 +445,12 @@ async function main() {
   for (let index = 0; index < inventory.artifacts.length; index += 1) {
     const artifact = inventory.artifacts[index];
     const [expectedRole, expectedRuntimeKey, expectedRepository] = expectedArtifacts[index];
+    const artifactSource = artifactSourceIdentity(inventory, artifact);
+    const sourceTree = run("git", ["-C", sourceRoot, "rev-parse", `${artifactSource.commit}^{tree}`]).stdout.trim();
+    if (sourceTree !== artifactSource.tree) fail("artifact source tree differs from the retained Git snapshot");
+    // Shared Drawpile provenance remains exact when one packaging image is repaired.
+    if (artifact.source) run("git", ["-C", sourceRoot, "diff", "--quiet",
+      inventory.source.commit, artifactSource.commit, "--", "vendor/drawpile/upstream", "vendor/drawpile/rockdev-overlay"]);
     if (
       artifact?.role !== expectedRole ||
       artifact.runtimeImageKey !== expectedRuntimeKey ||
@@ -452,7 +467,7 @@ async function main() {
       fail("inventory contains an invalid publication artifact");
     }
     const repository = artifact.reference.slice(0, artifact.reference.indexOf("@"));
-    const immutableTag = `rockdev-${inventory.source.commit}-${inventory.source.tree}`;
+    const immutableTag = `rockdev-${artifactSource.commit}-${artifactSource.tree}`;
     const taggedReference = `${repository}:${immutableTag}`;
     const preflight = run("skopeo", ["inspect", `docker://${taggedReference}`], {
       allowFailure: true,
@@ -487,8 +502,8 @@ async function main() {
       publishedAt: new Date().toISOString(),
       role: artifact.role,
       runtimeImageKey: artifact.runtimeImageKey,
-      sourceCommit: inventory.source.commit,
-      sourceTree: inventory.source.tree,
+      sourceCommit: artifactSource.commit,
+      sourceTree: artifactSource.tree,
       immutableTag: taggedReference,
       immutableReference: artifact.reference,
       imageDigest: published,
