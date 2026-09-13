@@ -805,13 +805,14 @@ export const RockdevMapPackManifestV2BundleSchema = z.object({
     east: z.number().min(-180).max(180),
     north: z.number().min(-90).max(90),
   }).strict().refine((bounds) => bounds.west < bounds.east && bounds.south < bounds.north),
-  entries: z.tuple([
+  entries: z.union([z.tuple([
     z.literal("manifest.json"),
     z.literal("maps/imagery.pmtiles"),
     z.literal("maps/geology.pmtiles"),
-  ]),
-  sources: z.tuple([MapPackV2SourceBindingSchema, MapPackV2SourceBindingSchema]),
-  usageClass: z.literal("NON_COMMERCIAL"),
+  ]), z.tuple([z.literal("manifest.json"), z.literal("maps/imagery.pmtiles")])]),
+  sources: z.union([z.tuple([MapPackV2SourceBindingSchema, MapPackV2SourceBindingSchema]),
+    z.tuple([MapPackV2SourceBindingSchema])]),
+  usageClass: z.enum(["COMMERCIAL", "NON_COMMERCIAL"]),
   createdAt: IsoDateTimeSchema,
   manifestSha256: Sha256Schema,
 }).strict().superRefine((manifest, context) => {
@@ -819,9 +820,16 @@ export const RockdevMapPackManifestV2BundleSchema = z.object({
   if (imagery.role !== "IMAGERY_BASEMAP" || imagery.path !== "maps/imagery.pmtiles") {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["sources", 0], message: "first v2 map-pack source must be imagery" });
   }
-  if (geology.role !== "GEOLOGY_OVERLAY" || geology.path !== "maps/geology.pmtiles" ||
-      !geology.useRestrictions.includes("NON_COMMERCIAL")) {
+  if (manifest.entries.length !== manifest.sources.length + 1) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["entries"], message: "map-pack entries must exactly match its sources" });
+  }
+  if (geology && (geology.role !== "GEOLOGY_OVERLAY" || geology.path !== "maps/geology.pmtiles" ||
+      geology.sourceId === imagery.sourceId || !geology.useRestrictions.includes("NON_COMMERCIAL"))) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["sources", 1], message: "second v2 map-pack source must be non-commercial geology" });
+  }
+  if (manifest.sources.some((source) => source.useRestrictions.includes("NON_COMMERCIAL")) &&
+      manifest.usageClass !== "NON_COMMERCIAL") {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["usageClass"], message: "map-pack usage must preserve source restrictions" });
   }
 });
 export type RockdevMapPackManifestV2Bundle = z.infer<
@@ -832,7 +840,7 @@ export const RockdevPortableMapPackCreateV2RequestSchema = z.object({
   requestId: UuidSchema,
   catalogVersion: NonEmptyIdentifierSchema,
   imagerySourceId: NonEmptyIdentifierSchema,
-  geologySourceId: NonEmptyIdentifierSchema,
+  geologySourceId: NonEmptyIdentifierSchema.optional(),
 }).strict();
 export type RockdevPortableMapPackCreateV2Request = z.infer<
   typeof RockdevPortableMapPackCreateV2RequestSchema
@@ -844,7 +852,7 @@ export const RockdevPortableMapPackV2Schema = z.object({
   state: RockdevPortableMapPackStateSchema,
   catalogVersion: NonEmptyIdentifierSchema,
   imagerySourceId: NonEmptyIdentifierSchema,
-  geologySourceId: NonEmptyIdentifierSchema,
+  geologySourceId: NonEmptyIdentifierSchema.optional(),
   outerSha256: Sha256Schema.optional(),
   byteSize: z.number().int().nonnegative().max(17_179_869_184),
   fileName: z.string().regex(/^rockdev-arrabida-[a-f0-9]{64}\.rockdev-map-pack$/u).optional(),

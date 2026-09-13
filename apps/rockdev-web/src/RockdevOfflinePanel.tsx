@@ -121,15 +121,15 @@ export function RockdevOfflinePanel({
   };
 
   const requestPortableBundle = async () => {
-    if (!imagery || !geology || mapCatalog?.schemaVersion !== 3) return;
+    if (!imagery || mapCatalog?.schemaVersion !== 3) return;
     setBusy(true);
     setError(undefined);
     try {
       const previous = portableRequest.current;
       if (!previous || previous.catalogVersion !== mapCatalog.catalogVersion ||
-          previous.imagerySourceId !== imagery.sourceId || previous.geologySourceId !== geology.sourceId) {
+          previous.imagerySourceId !== imagery.sourceId || previous.geologySourceId !== geology?.sourceId) {
         portableRequest.current = { requestId: crypto.randomUUID(), catalogVersion: mapCatalog.catalogVersion,
-          imagerySourceId: imagery.sourceId, geologySourceId: geology.sourceId };
+          imagerySourceId: imagery.sourceId, ...(geology ? { geologySourceId: geology.sourceId } : {}) };
       }
       setPortablePackV2(await createPortableMapPackV2(portableRequest.current!));
       portableRequest.current = undefined;
@@ -209,14 +209,14 @@ export function RockdevOfflinePanel({
                 message="Browser storage is best-effort"
                 description="Keep RockDev installed or regularly active and synchronize queued work promptly; the browser may evict local data under storage pressure." />
             ) : null}
-            {imagery && geology ? (
-              <Card size="small" title="Portable Arrábida imagery + geology">
+            {imagery ? (
+              <Card size="small" title={geology ? "Portable Arrábida imagery + geology" : "Portable Arrábida imagery"}>
                 <Space direction="vertical" className="site-detail-stack">
                   <Typography.Text type="secondary">
-                    Download reviewed Arrábida imagery and LNEG 38-B geology for use offline.
-                    Rockdev verifies both map layers before displaying them.
+                    Download reviewed Arrábida imagery{geology ? " and LNEG 38-B geology" : ""} for use offline.
+                    Rockdev verifies each map layer before displaying it.
                   </Typography.Text>
-                  <Alert type="warning" showIcon message="LNEG geology is restricted to non-commercial use." />
+                  {geology ? <Alert type="warning" showIcon message="LNEG geology is restricted to non-commercial use." /> : null}
                   <Space wrap>
                     <Button type="primary" loading={busy} disabled={!offline.online || portablePackV2?.state === "QUEUED" || portablePackV2?.state === "BUILDING"}
                       onClick={() => void requestPortableBundle()}>

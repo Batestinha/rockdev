@@ -36,7 +36,7 @@ function pmtiles(minimumZoom: number, maximumZoom: number, value: number): Buffe
   return bytes;
 }
 
-async function build(root: string, imagery: string, geology: string, name: string, maximumOutputBytes?: number) {
+async function build(root: string, imagery: string, geology: string | undefined, name: string, maximumOutputBytes?: number) {
   const outputPath = join(root, name);
   await buildPortableV2({
     outputPath,
@@ -53,7 +53,7 @@ async function build(root: string, imagery: string, geology: string, name: strin
       attribution: { text: "DGT", url: "https://www.dgterritorio.gov.pt/" },
       useRestrictions: [],
     },
-    geology: {
+    geology: geology ? {
       sourceId: "arrabida-lneg-cgp50k-38b",
       sourceVersion: "lneg-cgp50k-38b-v1",
       role: "GEOLOGY_OVERLAY",
@@ -61,7 +61,7 @@ async function build(root: string, imagery: string, geology: string, name: strin
       filePath: geology,
       attribution: { text: "LNEG 38-B", url: "https://geoportal.lneg.pt/" },
       useRestrictions: ["NON_COMMERCIAL"],
-    },
+    } : undefined,
   });
   return outputPath;
 }
@@ -126,4 +126,15 @@ it("refuses a v2 bundle before writing when the shared store budget is insuffici
   const { root, imagery, geology } = await fixture();
   await expect(build(root, imagery, geology, "too-large.part", 1024)).rejects.toThrow(/available store capacity/);
   await expect(readFile(join(root, "too-large.part"))).rejects.toMatchObject({ code: "ENOENT" });
+});
+
+it("builds and verifies imagery-only bundles and rejects undeclared trailing entries", async () => {
+  const { root, imagery } = await fixture();
+  const output = await build(root, imagery, undefined, "imagery-only.part");
+  const verified = await verifyPortableV2(output);
+  expect(verified.manifest.entries).toEqual(["manifest.json", "maps/imagery.pmtiles"]);
+  expect(verified.manifest.sources).toHaveLength(1);
+  expect(verified.manifest.usageClass).toBe("COMMERCIAL");
+  await writeFile(output, Buffer.concat([await readFile(output), Buffer.alloc(512)]));
+  await expect(verifyPortableV2(output)).rejects.toThrow(/exactly two zero blocks/);
 });

@@ -4,6 +4,8 @@ import { AccessService } from "../../services/api/src/access-service.ts";
 import { PlatformRockdevAuthorizationError } from "../../services/api/src/platform-rockdev-authorization-provider.ts";
 import { RockdevPlaceCommandService } from "../../services/api/src/rockdev/place-command-service.ts";
 import { RockdevPlaceService } from "../../services/api/src/rockdev/place-service.ts";
+import { RockdevMapPackService } from "../../services/api/src/rockdev/map-pack-service.ts";
+import currentMapDeployment from "./current-geospatial-fixture.json" with { type: "json" };
 import { createServer } from "../../services/api/src/server.ts";
 import { DrawpileExternalAuthService, DrawpileTokenSigner } from "../../services/api/src/drawpile-auth-service.ts";
 import { canonicalJson, RockdevPlaceLifecycleSchema } from "../../packages/contracts/src/index.ts";
@@ -21,6 +23,35 @@ const poolFor = (client)=>({
 export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {schemaAvailable=true,assignmentsOnly=false}={}) {
   const api = await connect(); await api.query("SET ROLE rockdev_api");
   const pool = poolFor(api);
+  if (schemaAvailable && (await owner.query(
+    "SELECT 1 FROM rockdev.schema_migrations WHERE version='058_optional_map_geology.sql'",
+  )).rowCount === 1) {
+    const catalog = structuredClone(currentMapDeployment.catalog);
+    catalog.sources = catalog.sources.filter(source => source.role !== "GEOLOGY_OVERLAY");
+    const packs = new RockdevMapPackService(pool, catalog);
+    const request = { requestId: randomUUID(), catalogVersion: catalog.catalogVersion,
+      imagerySourceId: "arrabida-ortofotos-2025" };
+    const created = await packs.createV2(fixture.actor, request);
+    assert.equal(created.pack.state, "QUEUED");
+    assert.equal(created.pack.geologySourceId, undefined);
+    assert.equal((await packs.createV2(fixture.actor, request)).replayed, true);
+    assert.deepEqual(await packs.readV2(fixture.actor, created.pack.packId), created.pack);
+    await assert.rejects(packs.createV2(fixture.actor, { ...request, requestId: randomUUID(),
+      geologySourceId: "arrabida-lneg-cgp50k-38b" }), error => error.code === "geology_source_not_found");
+    const row = (await owner.query(`SELECT request.geology_source_id, work.payload
+      FROM rockdev.map_pack_requests_v2 request JOIN rockdev.map_pack_outbox_work_v2 work
+      ON work.pack_id=request.id WHERE request.id=$1`, [created.pack.packId])).rows[0];
+    assert.equal(row.geology_source_id, null);
+    assert.equal(row.payload.geology, undefined);
+    await assert.rejects(owner.query(`INSERT INTO rockdev.map_pack_requests_v2
+      (id,request_id,actor_user_id,catalog_version,imagery_source_id,imagery_source_version,
+       imagery_sha256,imagery_byte_size,geology_source_id,bounds,request_sha256)
+      SELECT $1,$2,actor_user_id,catalog_version,imagery_source_id,imagery_source_version,
+       imagery_sha256,imagery_byte_size,'partial-geology',bounds,request_sha256
+      FROM rockdev.map_pack_requests_v2 WHERE id=$3`, [randomUUID(),randomUUID(),created.pack.packId]),
+    error => error.code === "23514");
+    checks.push("current imagery-only portable request, retained retry and partial-geology SQL rejection");
+  }
   const permissions = new Set(["rockdev.view","rockdev.curate","rockdev.location.transition","rockdev.boulder.add","rockdev.location.create","rockdev.admin"]);
   const decisions=[];
   const access = new AccessService({async authorize(input) {

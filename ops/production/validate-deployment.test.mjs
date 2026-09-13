@@ -47,7 +47,7 @@ test("tuning release keeps its image, flags, sources and credential isolated", (
   const enabled = new Map(environment);
   enabled.set("ROCKDEV_DETECTOR_TUNING_ENABLED", "true");
   assert.throws(() => validateReleaseEnvironment(enabled, { allowExample: true }), /tuning_prerequisites_invalid/u);
-  enabled.set("ROCKDEV_MIGRATION_TARGET", "057_catalog_v2_submission.sql");
+  enabled.set("ROCKDEV_MIGRATION_TARGET", "058_optional_map_geology.sql");
   enabled.set("ROCKDEV_SPATIAL_EPOCH_ENABLED", "true");
   enabled.set("ROCKDEV_DETECTOR_GENERATION_ENABLED", "true");
   validateReleaseEnvironment(enabled, { allowExample: true });
@@ -446,9 +446,9 @@ test("disabled DGT acquisition omits its service and independently authenticated
 
 test("current images require the current schema in both operator gates", () => {
   const model=renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"057_catalog_v2_submission.sql");
-  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"057_catalog_v2_submission.sql");
-  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"057_catalog_v2_submission.sql");
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"058_optional_map_geology.sql");
+  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"058_optional_map_geology.sql");
+  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"058_optional_map_geology.sql");
   for (const target of ["037_dgt_acquisition.sql","043_detector_generation_profiles.sql","046_legacy_detector_retirement.sql","047_field_v2_projection_and_offline_sync_v3.sql","054_current_mergin_attachments.sql","056_current_lneg_training.sql"]) {
     const retired=new Map(environment);retired.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.throws(()=>validateReleaseEnvironment(retired,{allowExample:true}),/migration_target_invalid/u);
@@ -709,4 +709,22 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
   const due = await pendingHeavyWork({ query: async () => ({ rows: [{ pending: true }] }) },
     { ...options, dgtEnabled: true });
   assert.equal(due["rockdev-acquisition"], true); assert.equal(due["rockdev-export"], true);
+});
+
+test("current release permits absent geology while rejecting incomplete bindings", async () => {
+  const manifest = await currentGeospatialFixture();
+  const id = "arrabida-lneg-cgp50k-38b";
+  manifest.catalog.sources = manifest.catalog.sources.filter(source => source.sourceId !== id);
+  manifest.artifacts = manifest.artifacts.filter(artifact => artifact.sourceId !== id);
+  manifest.changedCatalogIds = manifest.changedCatalogIds.filter(sourceId => sourceId !== id);
+  manifest.changedArtifactIds = manifest.changedArtifactIds.filter(sourceId => sourceId !== id);
+  manifest.derivationReceipts = manifest.derivationReceipts.filter(receipt => receipt.kind !== "GEOLOGY_RASTER");
+  const candidate = new Map(environment);
+  candidate.set("ROCKDEV_MAP_GEOLOGY_FILE_NAME", "");
+  candidate.set("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE", "");
+  assert.doesNotThrow(() => validateReleaseEnvironment(candidate, { allowExample: true }));
+  assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest, candidate));
+  assert.throws(() => validateGeospatialDeploymentManifest(manifest, environment));
+  candidate.set("ROCKDEV_MAP_GEOLOGY_FILE_NAME", "arrabida-lneg-cgp50k-38b-v1.pmtiles");
+  assert.throws(() => validateReleaseEnvironment(candidate, { allowExample: true }));
 });

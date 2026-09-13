@@ -46,7 +46,7 @@ export interface PortableV2BuildInput {
   bounds: { west: number; south: number; east: number; north: number };
   createdAt: string;
   imagery: PortableV2SourceInput;
-  geology: PortableV2SourceInput;
+  geology?: PortableV2SourceInput | undefined;
 }
 
 export interface VerifiedPortableV2 {
@@ -85,14 +85,14 @@ export async function buildPortableV2(input: PortableV2BuildInput): Promise<{
 }> {
   const [imagery, geology] = await Promise.all([
     inspectPmtiles(input.imagery.filePath),
-    inspectPmtiles(input.geology.filePath),
+    input.geology ? inspectPmtiles(input.geology.filePath) : undefined,
   ]);
   const unsignedManifest = {
     schemaVersion: 2 as const,
     contract: ROCKDEV_MAP_PACK_V2_CONTRACT,
     catalogVersion: input.catalogVersion,
     bounds: input.bounds,
-    entries: ENTRY_NAMES,
+    entries: input.geology ? ENTRY_NAMES : ENTRY_NAMES.slice(0, 2),
     sources: [{
       sourceId: input.imagery.sourceId,
       sourceVersion: input.imagery.sourceVersion,
@@ -103,7 +103,7 @@ export async function buildPortableV2(input: PortableV2BuildInput): Promise<{
       header: imagery.header,
       attribution: input.imagery.attribution,
       useRestrictions: input.imagery.useRestrictions,
-    }, {
+    }, ...(input.geology && geology ? [{
       sourceId: input.geology.sourceId,
       sourceVersion: input.geology.sourceVersion,
       role: input.geology.role,
@@ -113,8 +113,10 @@ export async function buildPortableV2(input: PortableV2BuildInput): Promise<{
       header: geology.header,
       attribution: input.geology.attribution,
       useRestrictions: input.geology.useRestrictions,
-    }] as const,
-    usageClass: "NON_COMMERCIAL" as const,
+    }] : [])],
+    usageClass: [input.imagery, ...(input.geology ? [input.geology] : [])]
+      .some((source) => source.useRestrictions.includes("NON_COMMERCIAL"))
+      ? "NON_COMMERCIAL" : "COMMERCIAL",
     createdAt: input.createdAt,
   };
   const manifestSha256 = createHash("sha256")
@@ -130,7 +132,8 @@ export async function buildPortableV2(input: PortableV2BuildInput): Promise<{
   const entries = [
     { name: ENTRY_NAMES[0], bytes: manifestBytes },
     { name: ENTRY_NAMES[1], path: input.imagery.filePath, size: imagery.byteSize },
-    { name: ENTRY_NAMES[2], path: input.geology.filePath, size: geology.byteSize },
+    ...(input.geology && geology
+      ? [{ name: ENTRY_NAMES[2], path: input.geology.filePath, size: geology.byteSize }] : []),
   ] as const;
   const expectedSize = entries.reduce(
     (total, entry) => total + BLOCK_BYTES + padded("bytes" in entry ? entry.bytes.byteLength : entry.size),
@@ -179,6 +182,7 @@ export async function verifyPortableV2(path: string): Promise<VerifiedPortableV2
     let position = 0;
     let manifest: RockdevMapPackManifestV2Bundle | undefined;
     for (const expectedName of ENTRY_NAMES) {
+      if (manifest && !manifest.entries.some((name) => name === expectedName)) break;
       const headerBytes = Buffer.alloc(BLOCK_BYTES);
       await readFully(handle, headerBytes, position, outer);
       position += BLOCK_BYTES;
@@ -203,7 +207,7 @@ export async function verifyPortableV2(path: string): Promise<VerifiedPortableV2
       } else {
         if (!manifest) throw new Error("portable v2 manifest must be the first entry");
         const source = manifest.sources[expectedName === "maps/imagery.pmtiles" ? 0 : 1];
-        if (entry.size !== source.byteSize || source.path !== expectedName) {
+        if (!source || entry.size !== source.byteSize || source.path !== expectedName) {
           throw new Error("portable v2 PMTiles entry size differs from its manifest");
         }
         const digest = createHash("sha256");

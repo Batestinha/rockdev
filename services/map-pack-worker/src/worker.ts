@@ -25,10 +25,10 @@ interface WorkRowV2 {
   imagery_source_version: string;
   imagery_sha256: string;
   imagery_byte_size: string;
-  geology_source_id: string;
-  geology_source_version: string;
-  geology_sha256: string;
-  geology_byte_size: string;
+  geology_source_id: string | null;
+  geology_source_version: string | null;
+  geology_sha256: string | null;
+  geology_byte_size: string | null;
   west: number;
   south: number;
   east: number;
@@ -63,7 +63,7 @@ const WorkPayloadV2Schema = z.object({
     maximumZoom: z.number().int().min(0).max(19),
     attribution: z.object({ text: z.string().min(1).max(240), url: z.string().url() }).strict(),
     useRestrictions: z.array(z.literal("NON_COMMERCIAL")).min(1).max(1),
-  }).strict(),
+  }).strict().optional(),
 }).strict();
 
 const GIBIBYTE = 1_073_741_824;
@@ -231,10 +231,11 @@ export class MapPackWorker {
           payload.imagery.sourceVersion !== work.imagery_source_version ||
           payload.imagery.archiveSha256 !== work.imagery_sha256 ||
           payload.imagery.archiveByteSize !== Number(work.imagery_byte_size) ||
-          payload.geology.sourceId !== work.geology_source_id ||
-          payload.geology.sourceVersion !== work.geology_source_version ||
-          payload.geology.archiveSha256 !== work.geology_sha256 ||
-          payload.geology.archiveByteSize !== Number(work.geology_byte_size)) {
+          (payload.geology?.sourceId ?? null) !== work.geology_source_id ||
+          (payload.geology?.sourceVersion ?? null) !== work.geology_source_version ||
+          (payload.geology?.archiveSha256 ?? null) !== work.geology_sha256 ||
+          (payload.geology?.archiveByteSize ?? null) !==
+            (work.geology_byte_size === null ? null : Number(work.geology_byte_size))) {
         await this.failV2(client, work.id, "work_binding_mismatch");
         return true;
       }
@@ -264,7 +265,7 @@ export class MapPackWorker {
     client: PoolClient,
     work: WorkRowV2,
     payload: z.infer<typeof WorkPayloadV2Schema>,
-    geologyArchive: string,
+    geologyArchive: string | undefined,
   ): Promise<void> {
     const names = this.v2StagingNames(work.id);
     const paths = names.map((name) => join(this.config.dataRoot, name));
@@ -273,31 +274,32 @@ export class MapPackWorker {
       if ((await Promise.all(paths.map(stagingExists))).some(Boolean)) {
         throw new Error("portable v2 staging exists before a new build");
       }
+      if (payload.geology && !geologyArchive) throw new Error("requested geology archive is unavailable");
       const [imageryMaster, geologyMaster] = await Promise.all([
         inspectPmtiles(this.config.masterArchive),
-        inspectPmtiles(geologyArchive),
+        payload.geology && geologyArchive ? inspectPmtiles(geologyArchive) : undefined,
       ]);
       if (imageryMaster.sha256 !== work.imagery_sha256 ||
           imageryMaster.byteSize !== Number(work.imagery_byte_size) ||
-          geologyMaster.sha256 !== work.geology_sha256 ||
-          geologyMaster.byteSize !== Number(work.geology_byte_size)) {
+          (geologyMaster && (geologyMaster.sha256 !== work.geology_sha256 ||
+            geologyMaster.byteSize !== Number(work.geology_byte_size)))) {
         throw new Error("portable v2 source archive differs from its catalog binding");
       }
       await run(this.config.pmtilesExecutable, ["verify", this.config.masterArchive]);
-      await run(this.config.pmtilesExecutable, ["verify", geologyArchive]);
+      if (payload.geology && geologyArchive) await run(this.config.pmtilesExecutable, ["verify", geologyArchive]);
       const bounds = `${work.west},${work.south},${work.east},${work.north}`;
       await run(this.config.pmtilesExecutable, [
         "extract", this.config.masterArchive, paths[0]!, `--bbox=${bounds}`,
         `--minzoom=${payload.imagery.minimumZoom}`,
         `--maxzoom=${payload.imagery.maximumZoom}`, "--overfetch=0",
       ], { path: paths[0]!, maximumBytes: maximumMapPackOutputBytes(await mapPackStoreBytes(this.config.dataRoot)) });
-      await run(this.config.pmtilesExecutable, [
+      if (payload.geology && geologyArchive) await run(this.config.pmtilesExecutable, [
         "extract", geologyArchive, paths[1]!, `--bbox=${bounds}`,
         `--minzoom=${payload.geology.minimumZoom}`,
         `--maxzoom=${payload.geology.maximumZoom}`, "--overfetch=0",
       ], { path: paths[1]!, maximumBytes: maximumMapPackOutputBytes(await mapPackStoreBytes(this.config.dataRoot)) });
       await run(this.config.pmtilesExecutable, ["verify", paths[0]!]);
-      await run(this.config.pmtilesExecutable, ["verify", paths[1]!]);
+      if (payload.geology) await run(this.config.pmtilesExecutable, ["verify", paths[1]!]);
       const built = await buildPortableV2({
         outputPath: paths[2]!,
         maximumOutputBytes: MAXIMUM_MAP_PACK_STORE_BYTES - await mapPackStoreBytes(this.config.dataRoot),
@@ -313,15 +315,15 @@ export class MapPackWorker {
           attribution: payload.imagery.attribution,
           useRestrictions: payload.imagery.useRestrictions,
         },
-        geology: {
-          sourceId: work.geology_source_id,
-          sourceVersion: work.geology_source_version,
+        geology: payload.geology ? {
+          sourceId: payload.geology.sourceId,
+          sourceVersion: payload.geology.sourceVersion,
           role: "GEOLOGY_OVERLAY",
           path: "maps/geology.pmtiles",
           filePath: paths[1]!,
           attribution: payload.geology.attribution,
           useRestrictions: payload.geology.useRestrictions,
-        },
+        } : undefined,
       });
       const verified = await verifyPortableV2(paths[2]!);
       if (canonicalJson(verified.manifest) !== canonicalJson(built.manifest)) {
@@ -333,11 +335,11 @@ export class MapPackWorker {
           pack_id, contract, canonical_manifest, manifest_sha256, entry_names,
           imagery_header, geology_header, usage_class, verified_at
         ) VALUES ($1, 'topomare.rockdev.map-pack.v2', $2::jsonb, $3,
-          ARRAY['manifest.json','maps/imagery.pmtiles','maps/geology.pmtiles']::text[],
-          $4::jsonb, $5::jsonb, 'NON_COMMERCIAL', clock_timestamp())
+          $6::text[], $4::jsonb, $5::jsonb, $7, clock_timestamp())
       `, [work.id, JSON.stringify(verified.manifest), verified.manifestSha256,
         JSON.stringify(verified.manifest.sources[0].header),
-        JSON.stringify(verified.manifest.sources[1].header)]);
+        verified.manifest.sources[1] ? JSON.stringify(verified.manifest.sources[1].header) : null,
+        verified.manifest.entries, verified.manifest.usageClass]);
       await client.query(`
         INSERT INTO rockdev.map_pack_publication_intents_v2 (
           pack_id, manifest_sha256, file_name, outer_sha256,

@@ -17,7 +17,7 @@ interface PackRowV2 {
   request_sha256: string;
   catalog_version: string;
   imagery_source_id: string;
-  geology_source_id: string;
+  geology_source_id: string | null;
   requested_at: Date;
   state: RockdevPortableMapPackV2["state"];
   outer_byte_size: string;
@@ -60,7 +60,7 @@ export class RockdevMapPackService {
     if (!catalog || catalog.schemaVersion !== 3) {
       throw new RockdevMapPackError(
         "map_pack_unavailable",
-        "portable imagery-and-geology bundles require map catalog v3",
+        "portable bundles require map catalog v3",
       );
     }
     if (request.catalogVersion !== catalog.catalogVersion) {
@@ -79,12 +79,12 @@ export class RockdevMapPackService {
         "portable bundles require the exact hosted offline imagery source",
       );
     }
-    const geology = catalog.sources.find((source) =>
+    const geology = request.geologySourceId ? catalog.sources.find((source) =>
       source.sourceId === request.geologySourceId && source.role === "GEOLOGY_OVERLAY" &&
       "archiveUrl" in source && source.rights.offlineAllowed &&
       source.rights.redistributionAllowed &&
-      source.rights.useRestrictions.includes("NON_COMMERCIAL"));
-    if (!geology || geology.role !== "GEOLOGY_OVERLAY") {
+      source.rights.useRestrictions.includes("NON_COMMERCIAL")) : undefined;
+    if (request.geologySourceId && (!geology || geology.role !== "GEOLOGY_OVERLAY")) {
       throw new RockdevMapPackError(
         "geology_source_not_found",
         "portable bundles require the exact non-commercial hosted geology source",
@@ -103,7 +103,7 @@ export class RockdevMapPackService {
         attribution: imagery.attribution,
         useRestrictions: imagery.rights.useRestrictions,
       },
-      geology: {
+      ...(geology?.role === "GEOLOGY_OVERLAY" ? { geology: {
         sourceId: geology.sourceId,
         sourceVersion: geology.sourceVersion,
         archiveSha256: geology.archiveSha256,
@@ -113,7 +113,7 @@ export class RockdevMapPackService {
         maximumZoom: geology.maximumZoom,
         attribution: geology.attribution,
         useRestrictions: geology.rights.useRestrictions,
-      },
+      } } : {}),
     };
     const requestSha256 = createHash("sha256")
       .update(canonicalJson(resolved)).digest("hex");
@@ -163,14 +163,14 @@ export class RockdevMapPackService {
         RETURNING id
       `, [packId, request.requestId, actorUserId, catalog.catalogVersion,
         imagery.sourceId, imagery.sourceVersion, imagery.archiveSha256,
-        imagery.archiveByteSize, geology.sourceId, geology.sourceVersion,
-        geology.archiveSha256, geology.archiveByteSize,
-        JSON.stringify(imagery.coverage), JSON.stringify(geology.coverage),
+        imagery.archiveByteSize, resolved.geology?.sourceId ?? null, resolved.geology?.sourceVersion ?? null,
+        resolved.geology?.archiveSha256 ?? null, resolved.geology?.archiveByteSize ?? null,
+        JSON.stringify(imagery.coverage), JSON.stringify(geology?.coverage ?? imagery.coverage),
         JSON.stringify(catalog.areas.acquisition), requestSha256]);
       if (!inserted.rows[0]) {
         throw new RockdevMapPackError(
           "bounds_outside_arrabida",
-          "imagery and geology have no packable overlap inside reviewed acquisition coverage",
+          "requested sources have no packable overlap inside reviewed acquisition coverage",
         );
       }
       const payload = {
@@ -179,7 +179,7 @@ export class RockdevMapPackService {
         packId,
         catalogVersion: catalog.catalogVersion,
         imagery: resolved.imagery,
-        geology: resolved.geology,
+        ...(resolved.geology ? { geology: resolved.geology } : {}),
       };
       await client.query(`
         INSERT INTO rockdev.map_pack_outbox_work_v2 (
@@ -261,7 +261,7 @@ export class RockdevMapPackService {
       state: row.state,
       catalogVersion: row.catalog_version,
       imagerySourceId: row.imagery_source_id,
-      geologySourceId: row.geology_source_id,
+      ...(row.geology_source_id ? { geologySourceId: row.geology_source_id } : {}),
       ...(row.outer_sha256 ? { outerSha256: row.outer_sha256 } : {}),
       byteSize: Number(row.outer_byte_size),
       ...(row.file_name ? { fileName: row.file_name } : {}),

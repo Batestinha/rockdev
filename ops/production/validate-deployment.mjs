@@ -33,7 +33,7 @@ const dgtAcquisitionSecretNames = new Set([
   "dgt_agent_platform_client_secret",
   "dgt_agent_machine_delegation",
 ]);
-const productionMigrationTargets = new Set(["057_catalog_v2_submission.sql"]);
+const productionMigrationTargets = new Set(["058_optional_map_geology.sql"]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
@@ -202,9 +202,10 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   const terrainRenderFileName = environment.get("ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME");
   const mapPackGeologyArchive = environment.get("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE");
   invariant(
-    geologyFileName === "arrabida-lneg-cgp50k-38b-v1.pmtiles" &&
     terrainRenderFileName === "arrabida-terrain-render-v1.pmtiles" &&
-    mapPackGeologyArchive === "/map-data/arrabida-lneg-cgp50k-38b-v1.pmtiles", "map_v3_release_binding_invalid");
+    ((!geologyFileName && !mapPackGeologyArchive) ||
+      (geologyFileName === "arrabida-lneg-cgp50k-38b-v1.pmtiles" &&
+       mapPackGeologyArchive === "/map-data/arrabida-lneg-cgp50k-38b-v1.pmtiles")), "map_v3_release_binding_invalid");
   for (const key of ["ROCKDEV_DGT_ACQUISITION_ENABLED", "ROCKDEV_SPATIAL_EPOCH_ENABLED",
     "ROCKDEV_DETECTOR_GENERATION_ENABLED", "ROCKDEV_DETECTOR_TUNING_ENABLED",
     "ROCKDEV_LNEG_EXPERIMENT_ENABLED", "ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED"]) {
@@ -852,9 +853,8 @@ export function validateGeospatialDeploymentManifest(geospatial, environment) {
   const overviewImagery = imagery?.sourceVersion === "dgt-ortofotos-2025-webp95-z8-19-v2" &&
     imagery?.minimumZoom === 8 && imagery?.maximumZoom === 19 &&
     imageryArtifact?.fileName === "arrabida-ortofotos-2025-v2.pmtiles";
-  const hasEnvironmentV3 = environment && ["ROCKDEV_MAP_GEOLOGY_FILE_NAME",
-    "ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME", "ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE"]
-    .some((key) => environment.has(key));
+  const hasGeology = Array.isArray(sources) && sources.some((source) =>
+    source?.sourceId === "arrabida-lneg-cgp50k-38b");
   const environmentValid = !environment || (
     imageryArtifact?.fileName === requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME") &&
     imagery?.sourceId === requireEnvironment(
@@ -866,18 +866,18 @@ export function validateGeospatialDeploymentManifest(geospatial, environment) {
       "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
     ) &&
     String(imagery?.minimumZoom) === requireEnvironment(environment, "ROCKDEV_MAP_PACK_MINIMUM_ZOOM") &&
-    Boolean(hasEnvironmentV3) &&
-    (
+    artifactsBySource.get("arrabida-terrain-render")?.fileName ===
+      requireEnvironment(environment, "ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME") &&
+    (hasGeology ? (
       artifactsBySource.get("arrabida-lneg-cgp50k-38b")?.fileName ===
         requireEnvironment(environment, "ROCKDEV_MAP_GEOLOGY_FILE_NAME") &&
-      artifactsBySource.get("arrabida-terrain-render")?.fileName ===
-        requireEnvironment(environment, "ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME") &&
       `/map-data/${artifactsBySource.get("arrabida-lneg-cgp50k-38b")?.fileName}` ===
         requireEnvironment(environment, "ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE")
-    )
+    ) : !environment.get("ROCKDEV_MAP_GEOLOGY_FILE_NAME") &&
+      !environment.get("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE"))
   );
   const expectedV3Sources = [
-    "portugal-vector", "arrabida-ortofotos-2025", "arrabida-lneg-cgp50k-38b",
+    "portugal-vector", "arrabida-ortofotos-2025", ...(hasGeology ? ["arrabida-lneg-cgp50k-38b"] : []),
     "arrabida-trails", "arrabida-base-dem", "arrabida-lidar-dem",
     "arrabida-terrain-render", "arrabida-lidar-slope", "arrabida-lidar-contours",
   ];
@@ -901,7 +901,7 @@ export function validateGeospatialDeploymentManifest(geospatial, environment) {
   const analysisTerrain = v3SourcesById.get("arrabida-lidar-dem");
   const baseTerrain = v3SourcesById.get("arrabida-base-dem");
   const expectedChangedV3 = [
-    "arrabida-ortofotos-2025", "arrabida-lneg-cgp50k-38b", "arrabida-terrain-render",
+    "arrabida-ortofotos-2025", ...(hasGeology ? ["arrabida-lneg-cgp50k-38b"] : []), "arrabida-terrain-render",
   ];
   const receipts = isV3 && Array.isArray(geospatial.derivationReceipts)
     ? geospatial.derivationReceipts : [];
@@ -910,6 +910,7 @@ export function validateGeospatialDeploymentManifest(geospatial, environment) {
     ["GEOLOGY_RASTER", "arrabida-lneg-cgp50k-38b"],
     ["TERRAIN_RENDER", "arrabida-terrain-render"],
   ]);
+  if (!hasGeology) receiptTargets.delete("GEOLOGY_RASTER");
   const v3Valid = (
     geospatial.environment === "PRODUCTION" && geospatial.usageClass === "NON_COMMERCIAL" &&
     typeof geospatial.deploymentId === "string" &&
@@ -922,12 +923,12 @@ export function validateGeospatialDeploymentManifest(geospatial, environment) {
     hasExactValues(geospatial.changedArtifactIds, expectedChangedV3) &&
     hasExactValues(sources?.map((source) => source?.sourceId), expectedV3Sources) &&
     v3SourcesById.size === expectedV3Sources.length &&
-    geology?.kind === "GEOLOGY_RASTER_PMTILES" && geology?.role === "GEOLOGY_OVERLAY" &&
+    (!hasGeology || (geology?.kind === "GEOLOGY_RASTER_PMTILES" && geology?.role === "GEOLOGY_OVERLAY" &&
     geology?.initialOpacity === 0.55 && geology?.initiallyVisible === false &&
     geology?.rights?.analysisAllowed === false &&
     hasExactValues(geology?.rights?.useRestrictions, ["NON_COMMERCIAL"]) &&
     geology?.lneg?.sheet === "38-B" && geology?.lneg?.scaleDenominator === 50_000 &&
-    geology?.lneg?.sourceCrs === "EPSG:3763" &&
+    geology?.lneg?.sourceCrs === "EPSG:3763")) &&
     terrainRender?.kind === "RASTER_DEM_PMTILES" &&
     terrainRender?.resolutionClass === "RENDER" &&
     terrainRender?.terrainPurpose === "VISUALIZATION" &&
@@ -958,8 +959,8 @@ export function validateGeospatialDeploymentManifest(geospatial, environment) {
     geospatial.publicMapOrigin === "https://rockdev.topomare.de" &&
     geospatial.catalog?.schemaVersion === 3 &&
     geospatial.catalog.contract === "topomare.rockdev.map-catalog.v3" &&
-    Array.isArray(sources) && sources.length === 9 && hostedSources.length === 9 &&
-    archiveBindings.length === 10 &&
+    Array.isArray(sources) && sources.length === expectedV3Sources.length && hostedSources.length === expectedV3Sources.length &&
+    archiveBindings.length === expectedV3Sources.length + 1 &&
     Array.isArray(artifacts) && artifacts.length === archiveBindings.length &&
     artifactsBySource.size === artifacts.length &&
     archiveBindings.every((source) => {

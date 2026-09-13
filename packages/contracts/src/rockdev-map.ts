@@ -727,7 +727,7 @@ export const RockdevMapCatalogV3Schema = z.object({
     identities.add(source.sourceId);
   }
   const requiredRoles: RockdevMapSourceRoleV3[] = [
-    "VECTOR_BASEMAP", "IMAGERY_BASEMAP", "GEOLOGY_OVERLAY", "TRAIL_OVERLAY",
+    "VECTOR_BASEMAP", "IMAGERY_BASEMAP", "TRAIL_OVERLAY",
   ];
   for (const role of requiredRoles) {
     if (!catalog.sources.some((source) => source.role === role)) {
@@ -785,7 +785,7 @@ export const RockdevGeospatialDeploymentV3Schema = z.object({
     fileName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/u),
     sha256: Sha256Schema,
     byteSize: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  }).strict()).length(10),
+  }).strict()).min(9).max(10),
   derivationReceipts: z.array(RockdevGeospatialDerivationReceiptV3Schema).min(1).max(100),
   generatedAt: IsoDateTimeSchema,
 }).strict().superRefine((deployment, context) => {

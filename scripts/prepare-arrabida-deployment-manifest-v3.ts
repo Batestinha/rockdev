@@ -116,8 +116,8 @@ export function validateV3DerivationSourceBindings(input: {
   sourcePrivateArtifacts: Array<{
     fileName: string; sha256: string; byteSize: number;
   }> | undefined;
-  geologyCoverageSha256: string;
-  geologyCoverageByteSize: number;
+  geologyCoverageSha256?: string | undefined;
+  geologyCoverageByteSize?: number | undefined;
   terrainCoverageSha256: string;
   terrainCoverageByteSize: number;
   terrainSourceReleaseId: string;
@@ -127,8 +127,8 @@ export function validateV3DerivationSourceBindings(input: {
     candidate.kind === "AOI_LAND" && candidate.fileName === "arrabida-land.geojson");
   const lidar = input.sourcePrivateArtifacts?.find((candidate) =>
     candidate.fileName === "arrabida-lidar-analysis-v2.cog.tif");
-  if (!land || !lidar || input.geologyCoverageSha256 !== land.sha256 ||
-      input.geologyCoverageByteSize !== land.byteSize ||
+  if (!land || !lidar || ((input.geologyCoverageSha256 !== undefined || input.geologyCoverageByteSize !== undefined) &&
+        (input.geologyCoverageSha256 !== land.sha256 || input.geologyCoverageByteSize !== land.byteSize)) ||
       input.terrainCoverageSha256 !== land.sha256 ||
       input.terrainCoverageByteSize !== land.byteSize ||
       input.terrainSourceReleaseId !== input.sourceReleaseId ||
@@ -154,7 +154,7 @@ interface Arguments {
   artifactRoot: string;
   aoiRoot: string;
   imageryReceipt: string;
-  geologyReceipt: string;
+  geologyReceipt?: string | undefined;
   terrainReceipt: string;
   catalogVersion: string;
   previousCatalogVersion: string;
@@ -170,19 +170,34 @@ function parseArguments(): Arguments {
     "--previous-catalog-version", "--generated-at", "--deployment-id", "--output",
   ];
   const values = process.argv.slice(2);
-  if (values.length !== names.length * 2 || names.some((name, index) => values[index * 2] !== name)) {
-    throw new Error(`usage: prepare-arrabida-deployment-manifest-v3.ts ${names.map((name) => `${name} VALUE`).join(" ")}`);
+  const options = new Map<string, string>();
+  if (values.length % 2 !== 0) throw new Error("v3 deployment options require values");
+  for (let index = 0; index < values.length; index += 2) {
+    const name = values[index]!;
+    if (!names.includes(name) || options.has(name) || !values[index + 1]) {
+      throw new Error("unknown, duplicate, or empty v3 deployment option");
+    }
+    options.set(name, values[index + 1]!);
   }
-  const paths = [1, 3, 5, 7, 9, 11, 13, 15, 25].map((index) => values[index]!);
-  if (paths.some((path) => !isAbsolute(path) || resolve(path) !== path || path === "/")) {
-    throw new Error("v3 deployment paths must be absolute, normalized, and scoped");
+  for (const name of names.filter((name) => name !== "--geology-receipt")) {
+    if (!options.has(name)) throw new Error(`missing ${name}`);
+  }
+  for (const name of names.filter((name) => ![
+    "--catalog-version", "--previous-catalog-version", "--generated-at", "--deployment-id",
+  ].includes(name))) {
+    const path = options.get(name);
+    if (path && (!isAbsolute(path) || resolve(path) !== path || path === "/")) {
+      throw new Error("v3 deployment paths must be absolute, normalized, and scoped");
+    }
   }
   return {
-    sourceManifest: values[1]!, baseCatalog: values[3]!, portugalArchive: values[5]!,
-    artifactRoot: values[7]!, aoiRoot: values[9]!, imageryReceipt: values[11]!,
-    geologyReceipt: values[13]!, terrainReceipt: values[15]!, catalogVersion: values[17]!,
-    previousCatalogVersion: values[19]!, generatedAt: IsoDateTimeSchema.parse(values[21]),
-    deploymentId: UuidSchema.parse(values[23]), output: values[25]!,
+    sourceManifest: options.get("--source-manifest")!, baseCatalog: options.get("--base-catalog")!,
+    portugalArchive: options.get("--portugal-archive")!, artifactRoot: options.get("--artifact-root")!,
+    aoiRoot: options.get("--aoi-root")!, imageryReceipt: options.get("--imagery-receipt")!,
+    geologyReceipt: options.get("--geology-receipt"), terrainReceipt: options.get("--terrain-receipt")!,
+    catalogVersion: options.get("--catalog-version")!, previousCatalogVersion: options.get("--previous-catalog-version")!,
+    generatedAt: IsoDateTimeSchema.parse(options.get("--generated-at")),
+    deploymentId: UuidSchema.parse(options.get("--deployment-id")), output: options.get("--output")!,
   };
 }
 
@@ -272,17 +287,17 @@ export async function prepareV3(input: Arguments) {
   }
   for (const binding of source.artifacts) await verifyBinding(join(input.artifactRoot, binding.fileName), binding);
   const imageryReceiptBytes = await stableBytes(input.imageryReceipt, 1_048_576, true);
-  const geologyReceiptBytes = await stableBytes(input.geologyReceipt, 1_048_576, true);
+  const geologyReceiptBytes = input.geologyReceipt ? await stableBytes(input.geologyReceipt, 1_048_576, true) : undefined;
   const terrainReceiptBytes = await stableBytes(input.terrainReceipt, 1_048_576, true);
   const imageryReceipt = RockdevImageryDerivationReceiptSchema.parse(JSON.parse(imageryReceiptBytes.toString("utf8")));
-  const geologyReceipt = GeologyReceiptSchema.parse(JSON.parse(geologyReceiptBytes.toString("utf8")));
+  const geologyReceipt = geologyReceiptBytes ? GeologyReceiptSchema.parse(JSON.parse(geologyReceiptBytes.toString("utf8"))) : undefined;
   const terrainReceipt = TerrainReceiptSchema.parse(JSON.parse(terrainReceiptBytes.toString("utf8")));
   validateV3DerivationSourceBindings({
     sourceReleaseId: source.sourceReleaseId,
     sourceEvidence: source.evidence,
     sourcePrivateArtifacts: source.privateArtifacts,
-    geologyCoverageSha256: geologyReceipt.clippedCoverageSha256,
-    geologyCoverageByteSize: geologyReceipt.clippedCoverageByteSize,
+    geologyCoverageSha256: geologyReceipt?.clippedCoverageSha256,
+    geologyCoverageByteSize: geologyReceipt?.clippedCoverageByteSize,
     terrainCoverageSha256: terrainReceipt.coverageSha256,
     terrainCoverageByteSize: terrainReceipt.coverageByteSize,
     terrainSourceReleaseId: terrainReceipt.sourceReleaseId,
@@ -295,7 +310,7 @@ export async function prepareV3(input: Arguments) {
   }
   await Promise.all([
     verifyBinding(join(input.artifactRoot, imageryReceipt.output.fileName), imageryReceipt.output),
-    verifyBinding(join(input.artifactRoot, geologyReceipt.output.fileName), geologyReceipt.output),
+    ...(geologyReceipt ? [verifyBinding(join(input.artifactRoot, geologyReceipt.output.fileName), geologyReceipt.output)] : []),
     verifyBinding(join(input.artifactRoot, terrainReceipt.output.fileName), terrainReceipt.output),
   ]);
   const graphBinding = sourceArtifacts.get(sourceArtifactFiles.routing)!;
@@ -327,12 +342,12 @@ export async function prepareV3(input: Arguments) {
     reviewedAt: source.observedAt, basisSha256: sourceReview.sha256, useRestrictions: [],
   };
   const osmRights = { ...rights, licenseUrl: "https://opendatacommons.org/licenses/odbl/1-0/" };
-  const lnegRights = {
+  const lnegRights = geologyReceipt ? {
     viewAllowed: true as const, offlineAllowed: true, analysisAllowed: false,
     redistributionAllowed: true, licenseUrl: geologyReceipt.officialMetadataUrl,
     reviewedAt: input.generatedAt, basisSha256: geologyReceipt.sourceReviewSha256,
     useRestrictions: ["NON_COMMERCIAL" as const],
-  };
+  } : undefined;
   const binding = (name: keyof typeof sourceArtifactFiles) => sourceArtifacts.get(sourceArtifactFiles[name])!;
   const archive = (file: z.infer<typeof FileBindingSchema>) => ({
     archiveUrl: `https://rockdev.topomare.de/maps/${file.fileName}`,
@@ -365,7 +380,7 @@ export async function prepareV3(input: Arguments) {
           spatialReference: "EPSG:3857", layers: "Ortos2025-RGB", styles: "",
           format: "image/jpeg", tileSize: 256 },
       },
-      {
+      ...(geologyReceipt ? [{
         sourceId: geologyReceipt.sourceId, sourceVersion: geologyReceipt.sourceVersion,
         title: "Geology · LNEG 38-B", kind: "GEOLOGY_RASTER_PMTILES", role: "GEOLOGY_OVERLAY",
         regionId: "arrabida", coverage: land, minimumZoom: geologyReceipt.minimumZoom,
@@ -380,7 +395,7 @@ export async function prepareV3(input: Arguments) {
             worldFileSha256: geologyReceipt.worldFileSha256,
             clippedCoverageSha256: geologyReceipt.clippedCoverageSha256 },
           officialMetadataUrl: geologyReceipt.officialMetadataUrl },
-      },
+      }] : []),
       {
         sourceId: "arrabida-trails", sourceVersion: graph.graphVersion, title: "Physical trails",
         kind: "VECTOR_TRAILS_PMTILES", role: "TRAIL_OVERLAY", regionId: "arrabida",
@@ -448,7 +463,7 @@ export async function prepareV3(input: Arguments) {
     ["portugal-vector", { fileName: "portugal.pmtiles", sha256: portugal.archiveSha256,
       byteSize: portugal.archiveByteSize }],
     ["arrabida-ortofotos-2025", imageryReceipt.output],
-    ["arrabida-lneg-cgp50k-38b", geologyReceipt.output],
+    ...(geologyReceipt ? [["arrabida-lneg-cgp50k-38b", geologyReceipt.output] as [string, z.infer<typeof FileBindingSchema>]] : []),
     ["arrabida-trails", binding("trails")], ["arrabida-trail-routing", binding("routing")],
     ["arrabida-base-dem", binding("baseDem")], ["arrabida-lidar-dem", binding("detailDem")],
     ["arrabida-terrain-render", terrainReceipt.output], ["arrabida-lidar-slope", binding("slope")],
@@ -477,14 +492,14 @@ export async function prepareV3(input: Arguments) {
       [{ artifactId: "arrabida-ortofotos-2025-parent", sha256: imageryReceipt.parent.sha256 }],
       [{ artifactId: "arrabida-ortofotos-2025", sha256: imageryReceipt.output.sha256 }],
       imageryReceipt.validation),
-    receipt("GEOLOGY_RASTER", geologyReceiptBytes, geologyReceipt.builderImageDigest,
+    ...(geologyReceipt && geologyReceiptBytes ? [receipt("GEOLOGY_RASTER", geologyReceiptBytes, geologyReceipt.builderImageDigest,
       [
         { artifactId: "protected:lneg-38b-jpg", sha256: geologyReceipt.imageSha256 },
         { artifactId: "protected:lneg-38b-jgw", sha256: geologyReceipt.worldFileSha256 },
         { artifactId: "aoi:arrabida-land", sha256: geologyReceipt.clippedCoverageSha256 },
       ], [{ artifactId: geologyReceipt.sourceId, sha256: geologyReceipt.output.sha256 }],
       { minimumZoom: geologyReceipt.minimumZoom, maximumZoom: geologyReceipt.maximumZoom,
-        nativePixelMetres: geologyReceipt.nativePixelMetres }),
+        nativePixelMetres: geologyReceipt.nativePixelMetres })] : []),
     receipt("TERRAIN_RENDER", terrainReceiptBytes, terrainReceipt.builderImageDigest,
       [{ artifactId: "protected:dgt-lidar-raw", sha256: terrainReceipt.sourceSha256 }],
       [{ artifactId: "arrabida-terrain-render", sha256: terrainReceipt.output.sha256 }],
@@ -496,8 +511,8 @@ export async function prepareV3(input: Arguments) {
     deploymentId: input.deploymentId, environment: "PRODUCTION", usageClass: "NON_COMMERCIAL",
     publicMapOrigin: "https://rockdev.topomare.de",
     previousCatalogVersion: input.previousCatalogVersion,
-    changedCatalogIds: ["arrabida-ortofotos-2025", "arrabida-lneg-cgp50k-38b", "arrabida-terrain-render"],
-    changedArtifactIds: ["arrabida-ortofotos-2025", "arrabida-lneg-cgp50k-38b", "arrabida-terrain-render"],
+    changedCatalogIds: ["arrabida-ortofotos-2025", ...(geologyReceipt ? ["arrabida-lneg-cgp50k-38b"] : []), "arrabida-terrain-render"],
+    changedArtifactIds: ["arrabida-ortofotos-2025", ...(geologyReceipt ? ["arrabida-lneg-cgp50k-38b"] : []), "arrabida-terrain-render"],
     catalog, artifacts, derivationReceipts, generatedAt: input.generatedAt,
   });
 }

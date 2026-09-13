@@ -160,7 +160,7 @@ export interface MountedPortableMapPackV2 {
   byteSize: number;
   manifestSha256: string;
   imagery: MountedPortableBundleSource;
-  geology: MountedPortableBundleSource;
+  geology?: MountedPortableBundleSource;
 }
 
 interface PortableEntryRange {
@@ -222,7 +222,7 @@ function paddedUstarSize(byteSize: number): number {
 
 async function parsePortableV2Layout(file: File): Promise<{
   manifest: RockdevMapPackManifestV2Bundle;
-  entries: [PortableEntryRange, PortableEntryRange, PortableEntryRange];
+  entries: PortableEntryRange[];
 }> {
   if (file.size < 4 * USTAR_BLOCK_BYTES || file.size > MAXIMUM_PORTABLE_V2_BYTES) {
     throw new Error("Portable bundle is outside its 16 GiB content bound");
@@ -231,10 +231,11 @@ async function parsePortableV2Layout(file: File): Promise<{
   let position = 0;
   let manifest: RockdevMapPackManifestV2Bundle | undefined;
   for (const expectedName of PORTABLE_V2_ENTRIES) {
+    if (manifest && !manifest.entries.some((name) => name === expectedName)) break;
     const headerBytes = new Uint8Array(await file.slice(position, position + USTAR_BLOCK_BYTES).arrayBuffer());
     const header = parseNormalizedUstarHeader(headerBytes);
     if (header.name !== expectedName) {
-      throw new Error("Portable bundle must contain exactly the three ordered contract entries");
+      throw new Error("Portable bundle must contain exactly its ordered contract entries");
     }
     const dataOffset = position + USTAR_BLOCK_BYTES;
     if (dataOffset + header.byteSize > file.size) {
@@ -257,7 +258,7 @@ async function parsePortableV2Layout(file: File): Promise<{
     } else {
       if (!manifest) throw new Error("Portable bundle manifest must be first");
       const binding = manifest.sources[expectedName === PORTABLE_V2_ENTRIES[1] ? 0 : 1];
-      if (binding.path !== expectedName || binding.byteSize !== header.byteSize) {
+      if (!binding || binding.path !== expectedName || binding.byteSize !== header.byteSize) {
         throw new Error("Portable bundle source size differs from its manifest");
       }
     }
@@ -271,12 +272,12 @@ async function parsePortableV2Layout(file: File): Promise<{
   }
   const end = new Uint8Array(await file.slice(position, position + 2 * USTAR_BLOCK_BYTES).arrayBuffer());
   if (end.byteLength !== 2 * USTAR_BLOCK_BYTES || end.some((byte) => byte !== 0) ||
-      position + end.byteLength !== file.size || !manifest || entries.length !== 3) {
+      position + end.byteLength !== file.size || !manifest || entries.length !== manifest.entries.length) {
     throw new Error("Portable bundle must end after exactly two zero blocks");
   }
   return {
     manifest,
-    entries: entries as [PortableEntryRange, PortableEntryRange, PortableEntryRange],
+    entries,
   };
 }
 
@@ -332,9 +333,9 @@ export async function verifyAndMountPortableMapPackV2(
     throw new Error("Portable bundle does not bind the active map catalog version");
   }
   const imagerySource = catalogSourceForBinding(catalog, manifest.sources[0]);
-  const geologySource = catalogSourceForBinding(catalog, manifest.sources[1]);
+  const geologySource = manifest.sources[1] ? catalogSourceForBinding(catalog, manifest.sources[1]) : undefined;
   if (imagerySource.kind !== "COMPOSITE_IMAGERY" ||
-      geologySource.kind !== "GEOLOGY_RASTER_PMTILES") {
+      (geologySource && geologySource.kind !== "GEOLOGY_RASTER_PMTILES")) {
     throw new Error("Portable bundle source kinds are incompatible with imagery and geology mounting");
   }
   const coverageCorners: [number, number][] = [
@@ -343,11 +344,12 @@ export async function verifyAndMountPortableMapPackV2(
     [manifest.bounds.east, manifest.bounds.south],
     [manifest.bounds.east, manifest.bounds.north],
   ];
-  if (![imagerySource, geologySource].every((source) => coverageCorners.every((corner) =>
+  const catalogSources = [imagerySource, ...(geologySource ? [geologySource] : [])];
+  if (!catalogSources.every((source) => coverageCorners.every((corner) =>
     mapSourceCoversPoint(source, corner, "OFFLINE")))) {
     throw new Error("Portable bundle bounds exceed the active catalog source coverage");
   }
-  const sourceEntries = [entries[1], entries[2]] as const;
+  const sourceEntries = entries.slice(1);
   for (let index = 0; index < sourceEntries.length; index += 1) {
     const entry = sourceEntries[index]!;
     const binding = manifest.sources[index]!;
@@ -357,7 +359,7 @@ export async function verifyAndMountPortableMapPackV2(
     if (canonicalJson(header) !== canonicalJson(binding.header)) {
       throw new Error(`Portable bundle ${phase.toLowerCase()} PMTiles header differs from its manifest`);
     }
-    const catalogSource = index === 0 ? imagerySource : geologySource;
+    const catalogSource = catalogSources[index]!;
     const expectedTileType = index === 0 ? TileType.Webp : TileType.Png;
     if (headerBytes[99] !== expectedTileType ||
         header.minimumZoom < catalogSource.minimumZoom ||
@@ -373,25 +375,21 @@ export async function verifyAndMountPortableMapPackV2(
       throw new Error(`Portable bundle ${phase.toLowerCase()} bytes differ from its manifest`);
     }
   }
-  const imageryArchive = new PMTiles(new PortableBundleSource(
-    imagerySource.archiveUrl, file, entries[1].dataOffset, entries[1].byteSize,
-  ));
-  const geologyArchive = new PMTiles(new PortableBundleSource(
-    geologySource.archiveUrl, file, entries[2].dataOffset, entries[2].byteSize,
-  ));
-  protocol.add(imageryArchive);
-  protocol.add(geologyArchive);
-  archives.set(`${imagerySource.sourceVersion}\u0000${imagerySource.archiveUrl}`, imageryArchive);
-  archives.set(`${geologySource.sourceVersion}\u0000${geologySource.archiveUrl}`, geologyArchive);
+  for (const [index, source] of catalogSources.entries()) {
+    const entry = sourceEntries[index]!;
+    const archive = new PMTiles(new PortableBundleSource(source.archiveUrl, file, entry.dataOffset, entry.byteSize));
+    protocol.add(archive);
+    archives.set(`${source.sourceVersion}\u0000${source.archiveUrl}`, archive);
+  }
   const bounds = manifest.bounds;
   const mounted = (index: 0 | 1): MountedPortableBundleSource => ({
-    sourceId: manifest.sources[index].sourceId,
-    sourceVersion: manifest.sources[index].sourceVersion,
-    sha256: manifest.sources[index].sha256,
-    byteSize: manifest.sources[index].byteSize,
+    sourceId: manifest.sources[index]!.sourceId,
+    sourceVersion: manifest.sources[index]!.sourceVersion,
+    sha256: manifest.sources[index]!.sha256,
+    byteSize: manifest.sources[index]!.byteSize,
     bounds,
-    minimumZoom: manifest.sources[index].header.minimumZoom,
-    maximumZoom: manifest.sources[index].header.maximumZoom,
+    minimumZoom: manifest.sources[index]!.header.minimumZoom,
+    maximumZoom: manifest.sources[index]!.header.maximumZoom,
   });
   return {
     schemaVersion: 2,
@@ -400,7 +398,7 @@ export async function verifyAndMountPortableMapPackV2(
     byteSize: file.size,
     manifestSha256: manifest.manifestSha256,
     imagery: mounted(0),
-    geology: mounted(1),
+    ...(geologySource ? { geology: mounted(1) } : {}),
   };
 }
 

@@ -333,13 +333,19 @@ ARG ROCKDEV_MAP_TERRAIN_RENDER_BYTE_SIZE
 LABEL de.topomare.rockdev.map-geology-sha256=${ROCKDEV_MAP_GEOLOGY_SHA256} \
       de.topomare.rockdev.map-terrain-render-sha256=${ROCKDEV_MAP_TERRAIN_RENDER_SHA256} \
       de.topomare.rockdev.map-acquisition-contract=topomare.rockdev.map-acquisition-image.v3
-COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lneg-cgp50k-38b-v1.pmtiles /usr/share/nginx/html/arrabida-lneg-cgp50k-38b-v1.pmtiles
+USER 0
+RUN --mount=from=geospatial,target=/geospatial set -eu; \
+    if [ -n "$ROCKDEV_MAP_GEOLOGY_SHA256" ]; then \
+      test "$(stat -c %s /geospatial/arrabida-lneg-cgp50k-38b-v1.pmtiles)" = "$ROCKDEV_MAP_GEOLOGY_BYTE_SIZE"; \
+      printf '%s  %s\n' "$ROCKDEV_MAP_GEOLOGY_SHA256" /geospatial/arrabida-lneg-cgp50k-38b-v1.pmtiles | sha256sum -c -; \
+      cp /geospatial/arrabida-lneg-cgp50k-38b-v1.pmtiles /usr/share/nginx/html/; \
+      chown 101:101 /usr/share/nginx/html/arrabida-lneg-cgp50k-38b-v1.pmtiles; \
+      chmod 0444 /usr/share/nginx/html/arrabida-lneg-cgp50k-38b-v1.pmtiles; \
+    else test ! -e /geospatial/arrabida-lneg-cgp50k-38b-v1.pmtiles; fi
 COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-terrain-render-v1.pmtiles /usr/share/nginx/html/arrabida-terrain-render-v1.pmtiles
 RUN set -eu; \
-    test "$(stat -c %s /usr/share/nginx/html/arrabida-lneg-cgp50k-38b-v1.pmtiles)" = "$ROCKDEV_MAP_GEOLOGY_BYTE_SIZE"; \
     test "$(stat -c %s /usr/share/nginx/html/arrabida-terrain-render-v1.pmtiles)" = "$ROCKDEV_MAP_TERRAIN_RENDER_BYTE_SIZE"; \
     printf '%s  %s\n' \
-      "$ROCKDEV_MAP_GEOLOGY_SHA256" /usr/share/nginx/html/arrabida-lneg-cgp50k-38b-v1.pmtiles \
       "$ROCKDEV_MAP_TERRAIN_RENDER_SHA256" /usr/share/nginx/html/arrabida-terrain-render-v1.pmtiles \
       | sha256sum -c -
 USER 101:101

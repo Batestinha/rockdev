@@ -97,3 +97,15 @@ describe("current geospatial publication", () => {
     expect(JSON.parse(await readFile(join(root, "catalog.json"), "utf8"))).toEqual(current);
   });
 });
+
+it("accepts a current catalog without geology and still requires bound terrain", () => {
+  const manifest = structuredClone(template), id = "arrabida-lneg-cgp50k-38b";
+  manifest.catalog.sources = manifest.catalog.sources.filter(source => source.sourceId !== id);
+  manifest.artifacts = manifest.artifacts.filter(artifact => artifact.sourceId !== id);
+  manifest.changedCatalogIds = manifest.changedCatalogIds.filter(sourceId => sourceId !== id);
+  manifest.changedArtifactIds = manifest.changedArtifactIds.filter(sourceId => sourceId !== id);
+  manifest.derivationReceipts = manifest.derivationReceipts.filter(receipt => receipt.kind !== "GEOLOGY_RASTER");
+  expect(RockdevGeospatialDeploymentV3Schema.safeParse(manifest).success).toBe(true);
+  manifest.artifacts = manifest.artifacts.filter(artifact => artifact.sourceId !== "arrabida-terrain-render");
+  expect(RockdevGeospatialDeploymentV3Schema.safeParse(manifest).success).toBe(false);
+});

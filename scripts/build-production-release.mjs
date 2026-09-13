@@ -180,7 +180,8 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   const entries = await readdir(inputRoot, { withFileTypes: true });
   const manifest = manifestRead.value;
   validateGeospatialDeploymentManifest(manifest);
-  const geospatialArtifacts = GEOSPATIAL_ARTIFACTS_V3;
+  const geospatialArtifacts = GEOSPATIAL_ARTIFACTS_V3.filter(([sourceId]) =>
+    sourceId !== "arrabida-lneg-cgp50k-38b" || manifest.artifacts.some((artifact) => artifact.sourceId === sourceId));
   const expectedFileNames = Array.isArray(manifest?.artifacts)
     ? manifest.artifacts.map((artifact) => artifact?.fileName).sort()
     : [];
@@ -243,10 +244,10 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
         minimumZoom: imagery.minimumZoom,
         fileName: imageryArtifact.fileName,
       },
-      geology: {
+      ...(sources.has("arrabida-lneg-cgp50k-38b") ? { geology: {
         sourceId: "arrabida-lneg-cgp50k-38b",
         fileName: "arrabida-lneg-cgp50k-38b-v1.pmtiles",
-      },
+      } } : {}),
       terrainRender: {
         sourceId: "arrabida-terrain-render",
         fileName: "arrabida-terrain-render-v1.pmtiles",
@@ -549,14 +550,14 @@ async function main() {
     ...(geospatial.inventory.geology ? [
       `ROCKDEV_MAP_GEOLOGY_FILE_NAME=${geospatial.inventory.geology.fileName}`,
       `ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE=/map-data/${geospatial.inventory.geology.fileName}`,
-      `ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME=${geospatial.inventory.terrainRender.fileName}`,
-    ] : []),
+    ] : ["ROCKDEV_MAP_GEOLOGY_FILE_NAME=", "ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE="]),
+    `ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME=${geospatial.inventory.terrainRender.fileName}`,
     "ROCKDEV_DGT_ACQUISITION_ENABLED=false",
     "ROCKDEV_SPATIAL_EPOCH_ENABLED=false",
     "ROCKDEV_DETECTOR_GENERATION_ENABLED=false",
     "ROCKDEV_DETECTOR_TUNING_ENABLED=false",
     "ROCKDEV_LNEG_EXPERIMENT_ENABLED=false",
-    "ROCKDEV_MIGRATION_TARGET=037_dgt_acquisition.sql",
+    "ROCKDEV_MIGRATION_TARGET=058_optional_map_geology.sql",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);
