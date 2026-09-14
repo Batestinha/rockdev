@@ -644,7 +644,10 @@ then pages up to 5,000; selection fetches the full candidate by ID. Both require
 `rockdev.view`. `GET /v4/rockdev/coverage/status` reports lightweight processing
 and provider state; static coverage geometry is fetched separately.
 
-The terrain worker admits 1,280 MiB, one CPU and no swap. Native subprocesses
+The terrain worker admits 1,024 MiB, one CPU and no swap. With the 1,536 MiB
+host reserve, admission requires 2,560 MiB of available memory. The full scan
+and 2,000-item learning qualification both passed within this limit; the scan
+preserved identical candidate evidence. Native subprocesses
 receive a 64 MiB GDAL cache and one library thread; Node's heap is bounded at
 384 MiB. The owning Platform production profile must specify the same worker
 memory, retaining the 1,536 MiB host reserve and one heavy-job lock. Apply the
