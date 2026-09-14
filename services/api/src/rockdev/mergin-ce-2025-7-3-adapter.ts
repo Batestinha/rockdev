@@ -232,7 +232,7 @@ export class MerginCe2025_7_3Adapter {
   constructor(private readonly transport: MerginCeNetworkTransport) {}
 
   async readFinalVersion(project: RegisteredMerginProject): Promise<MerginCeFinalVersion | null> {
-    if (project.fieldSchemaVersion !== "rockdev-field-v2") {
+    if (!["rockdev-field-v2","rockdev-field-v3"].includes(project.fieldSchemaVersion)) {
       throw new MerginCeAdapterError("unsupported_field_schema", "Native intake requires rockdev-field-v2");
     }
     try {
@@ -304,7 +304,7 @@ export class MerginCe2025_7_3Adapter {
           }
         : {};
     if(finalVersion.publicationMarkers.some(marker=>marker.kind==="PLACE_COMMAND")&&
-      (finalVersion.provenanceKind!==MERGIN_NATIVE_GPKG_V1_PROVENANCE||finalVersion.fieldSchemaVersion!=="rockdev-field-v2")) {
+      (finalVersion.provenanceKind!==MERGIN_NATIVE_GPKG_V1_PROVENANCE||!["rockdev-field-v2","rockdev-field-v3"].includes(finalVersion.fieldSchemaVersion))) {
       throw new MerginCeAdapterError("field_schema_version_mismatch","place command markers require the current field-v2 schema");
     }
     const canonicalPayload = canonicalJson({

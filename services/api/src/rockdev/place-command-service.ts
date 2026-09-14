@@ -24,6 +24,7 @@ interface Target {
 interface SourceState { available: boolean; source_version: string | null; assigned: boolean; pending_id: string | null; blocked_ancestor: boolean }
 interface Permissions { curate: boolean; transition: boolean; position: boolean }
 interface CommandRow {
+  field_schema_version: string;
   id: string; place_id: string; place_kind: Target["kind"]; source_project_id: string; source_feature_id: string;
   actor_user_id: string; request: unknown; request_sha256: string; basis_sha256: string;
   created_at: Date; status: RockdevPlaceMerginCommand["status"]; revision: string; recorded_at: Date;
@@ -32,7 +33,7 @@ interface CommandRow {
 const CursorSchema = z.object({ schemaVersion: z.literal(1), placeId: UuidSchema,
   createdAt: IsoDateTimeSchema, commandId: UuidSchema }).strict();
 const commandSelect = `SELECT command.id,coalesce(command.container_place_id,command.boulder_id) AS place_id,
-  command.place_kind,command.source_project_id,command.source_feature_id,command.actor_user_id,command.request,
+  command.field_schema_version,command.place_kind,command.source_project_id,command.source_feature_id,command.actor_user_id,command.request,
   command.request_sha256,command.basis_sha256,command.created_at,
   state.status,state.revision,state.recorded_at,state.source_project_version,state.failure_code
   FROM rockdev.place_mergin_commands command
@@ -126,7 +127,7 @@ export class RockdevPlaceCommandService {
         INSERT INTO rockdev.place_mergin_commands(id,mutation_id,actor_user_id,container_place_id,boulder_id,place_kind,
           source_project_id,source_feature_id,field_schema_version,expected_aggregate_revision,expected_geometry_revision,
           expected_source_project_version,operation,request,request_sha256,basis,basis_sha256)
-        SELECT $1,$2,$3,$4,$5,$6,$7,$8,'rockdev-field-v2',$9,$10,$11,$12,$13,$14,basis,rockdev.canonical_json_sha256(basis)
+        SELECT $1,$2,$3,$4,$5,$6,$7,$8,(SELECT field_schema_version FROM rockdev.mergin_projects WHERE id=$7),$9,$10,$11,$12,$13,$14,basis,rockdev.canonical_json_sha256(basis)
         FROM evidence`,[commandId,request.mutationId,actorId,target.kind === "BOULDER" ? null : placeId,
           target.kind === "BOULDER" ? placeId : null,target.kind,target.source_project_id,target.source_feature_id,
           request.expectedAggregateRevision,request.expectedGeometryRevision,request.expectedSourceProjectVersion,
@@ -197,7 +198,8 @@ export class RockdevPlaceCommandService {
   private capability(target: Target, state: SourceState, permission: Permissions, actorId: string, operation: Operation, available=true): RockdevPlaceActionCapability {
     const blocked = (reason: RockdevPlaceCommandBlockReason): RockdevPlaceActionCapability => ({transport:"BLOCKED",reason});
     if (target.deleted) return blocked("place_deleted");
-    if ((operation === "BOULDER_POSITION") !== (target.kind === "BOULDER") && operation !== "RENAME") return blocked("invalid_place_kind");
+    if (operation === "BOULDER_POSITION" && target.kind !== "BOULDER" || operation === "CONTAINER_GEOMETRY" && target.kind === "BOULDER" ||
+      operation === "LIFECYCLE" && target.kind === "BOULDER" && target.parent_id !== null) return blocked("invalid_place_kind");
     if (operation === "CONTAINER_GEOMETRY" && !permission.curate) return blocked("permission_denied");
     if (operation === "LIFECYCLE" && !permission.transition) return blocked("permission_denied");
     if (operation === "BOULDER_POSITION") {
@@ -224,9 +226,9 @@ export class RockdevPlaceCommandService {
       tombstoned_at IS NOT NULL AS deleted FROM rockdev.development_place_containers WHERE id=$1
       UNION ALL
       SELECT b.id,'BOULDER',b.parent_place_id,b.source_kind::text,b.creation_origin,b.source_project_id,b.source_feature_id,
-      b.name,p.lifecycle::text,b.location IS NOT NULL,b.aggregate_revision::text,b.geometry_revision::text,b.created_by,
-      b.tombstoned_at IS NOT NULL OR b.archived_at IS NOT NULL
-      FROM rockdev.boulders b JOIN rockdev.development_place_containers p ON p.id=b.parent_place_id
+      b.name,coalesce(p.lifecycle,b.standalone_lifecycle)::text,b.location IS NOT NULL,b.aggregate_revision::text,b.geometry_revision::text,b.created_by,
+      b.tombstoned_at IS NOT NULL OR (b.archived_at IS NOT NULL AND b.parent_place_id IS NOT NULL)
+      FROM rockdev.boulders b LEFT JOIN rockdev.development_place_containers p ON p.id=b.parent_place_id
       WHERE b.id=$1 AND b.place_epoch=2 LIMIT 2`,[placeId]);
     if (result.rows.length !== 1) throw new RockdevPlaceCommandError("place_not_found","one current place was not found");
     return result.rows[0]!;
@@ -238,7 +240,7 @@ export class RockdevPlaceCommandService {
         JOIN rockdev.current_field_project_route r ON r.project_id=p.id AND r.field_schema_version=p.field_schema_version AND r.accepts_new_work
         JOIN rockdev.mergin_project_memberships m ON m.project_id=p.id AND m.user_id=$2 AND m.active AND m.role IN ('writer','editor')
         JOIN rockdev.mergin_account_projections a ON a.user_id=m.user_id AND a.mergin_username=m.mergin_username AND a.active
-        WHERE p.id=$3 AND p.field_schema_version='rockdev-field-v2' AND p.enabled AND p.last_reconciled_version>=0) AS available,
+        WHERE p.id=$3 AND p.field_schema_version IN ('rockdev-field-v2','rockdev-field-v3') AND p.enabled AND p.last_reconciled_version>=0) AS available,
       (SELECT last_reconciled_version::text FROM rockdev.mergin_projects WHERE id=$3) AS source_version,
       EXISTS(SELECT 1 FROM rockdev.place_field_assignments_v2 WHERE coalesce(container_place_id,boulder_id)=$1
         AND actor_user_id=$2 AND project_id=$3 AND source_feature_id=$5
@@ -284,7 +286,7 @@ export class RockdevPlaceCommandService {
   private record(row: CommandRow): RockdevPlaceMerginCommand {
     return RockdevPlaceMerginCommandSchema.parse({schemaVersion:1,contract:"topomare.rockdev.place-mergin-command.v1",
       commandId:row.id,placeId:row.place_id,placeKind:row.place_kind,
-      source:{projectId:row.source_project_id,featureId:row.source_feature_id,fieldSchemaVersion:"rockdev-field-v2"},
+      source:{projectId:row.source_project_id,featureId:row.source_feature_id,fieldSchemaVersion:row.field_schema_version},
       actor:{kind:"PLATFORM_USER",subject:row.actor_user_id},request:row.request,requestSha256:row.request_sha256,
       status:row.status,statusRevision:Number(row.revision),createdAt:row.created_at.toISOString(),statusAt:row.recorded_at.toISOString(),
       ...(row.source_project_version === null ? {} : {sourceProjectVersion:Number(row.source_project_version)}),

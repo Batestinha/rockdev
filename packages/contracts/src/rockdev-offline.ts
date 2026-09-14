@@ -15,12 +15,14 @@ import {
   RockdevMapCatalogV1Schema,
   RockdevMapCatalogV2Schema,
   RockdevMapCatalogV3Schema,
+  RockdevMapCatalogV4Schema,
   RockdevGeoJsonAreaSchema,
 } from "./rockdev-map.js";
 import {
   RockdevPlaceKindSchema,
   RockdevPlaceLifecycleSchema,
   RockdevPlaceV2Schema,
+  RockdevPlaceV3Schema,
 } from "./rockdev-places.js";
 
 export const ROCKDEV_OFFLINE_CONTRACT = "topomare.rockdev.offline.v1" as const;
@@ -29,6 +31,9 @@ export const ROCKDEV_OFFLINE_V3_CONTRACT = "topomare.rockdev.offline.v3" as cons
 export const ROCKDEV_OFFLINE_V4_CONTRACT = "topomare.rockdev.offline.v4" as const;
 export const ROCKDEV_OFFLINE_V5_CONTRACT = "topomare.rockdev.offline.v5" as const;
 export const ROCKDEV_OFFLINE_V6_CONTRACT = "topomare.rockdev.offline.v6" as const;
+export const ROCKDEV_OFFLINE_V7_CONTRACT = "topomare.rockdev.offline.v7" as const;
+export const ROCKDEV_OFFLINE_SYNC_V4_CONTRACT = "topomare.rockdev.offline-sync.v4" as const;
+export const ROCKDEV_FIELD_PROJECT_CONFIG_V2_CONTRACT = "topomare.rockdev.field-project-config.v2" as const;
 export const ROCKDEV_OFFLINE_SYNC_V2_CONTRACT = "topomare.rockdev.offline-sync.v2" as const;
 export const ROCKDEV_OFFLINE_SYNC_V3_CONTRACT = "topomare.rockdev.offline-sync.v3" as const;
 export const ROCKDEV_FIELD_PROJECT_CONFIG_V1_CONTRACT =
@@ -422,7 +427,39 @@ export const RockdevOfflineSyncBatchV3Schema = z.object({
   submissionState: z.literal("NEVER_ATTEMPTED"),
   operations: z.array(RockdevOfflineOperationV3Schema).min(1).max(1_000),
   objects: z.array(RockdevOfflineObjectManifestV1Schema).max(1_000),
-}).strict().superRefine((batch, context) => {
+}).strict().superRefine(validateOrderedOfflineBatch);
+export type RockdevOfflineSyncBatchV3 = z.infer<typeof RockdevOfflineSyncBatchV3Schema>;
+
+// New work is explicitly tied to field-v3. Retained v3 batches keep their
+// original bytes and schema; widening their parent semantics would alter proof.
+export const RockdevOfflineOperationV4Schema = z.union([
+  OfflinePlaceCreateV3Schema.innerType().superRefine((operation, context) => {
+    if (operation.placeKind === "REGION" && operation.parent !== null) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["parent"], message: "Regions have no parent" });
+    }
+    if (operation.placeKind !== "BOULDER" && operation.notes !== undefined) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["notes"], message: "Notes apply only to Boulders" });
+    }
+  }),
+  OfflinePlaceRenameV3Schema, OfflinePlaceTransitionV3Schema, OfflineBoulderPositionV3Schema,
+  OfflineBoulderPhotoV3Schema, OfflineTopoContributionV3Schema,
+]);
+export type RockdevOfflineOperationV4 = z.infer<typeof RockdevOfflineOperationV4Schema>;
+export const RockdevOfflineSyncBatchV4Schema = RockdevOfflineSyncBatchV3Schema.innerType().extend({
+  schemaVersion: z.literal(4), contract: z.literal(ROCKDEV_OFFLINE_SYNC_V4_CONTRACT),
+  fieldSchemaVersion: z.literal("rockdev-field-v3"),
+  operations: z.array(RockdevOfflineOperationV4Schema).min(1).max(1_000),
+}).strict().superRefine(validateOrderedOfflineBatch);
+export type RockdevOfflineSyncBatchV4 = z.infer<typeof RockdevOfflineSyncBatchV4Schema>;
+export const RockdevRetainedOfflineSyncBatchSchema = z.union([
+  RockdevOfflineSyncBatchV3Schema, RockdevOfflineSyncBatchV4Schema,
+]);
+export type RockdevRetainedOfflineSyncBatch = z.infer<typeof RockdevRetainedOfflineSyncBatchSchema>;
+
+function validateOrderedOfflineBatch(
+  batch: { operations: RockdevOfflineOperationV3[]; objects: RockdevOfflineObjectManifestV1[] },
+  context: z.RefinementCtx,
+): void {
   const operationIds = new Set<string>();
   const creationKinds = new Map<string, z.infer<typeof RockdevPlaceKindSchema>>();
   const objectIds = new Set(batch.objects.map((object) => object.objectId));
@@ -518,8 +555,8 @@ export const RockdevOfflineSyncBatchV3Schema = z.object({
     }
     operationIds.add(operation.operationId);
   }
-});
-export type RockdevOfflineSyncBatchV3 = z.infer<typeof RockdevOfflineSyncBatchV3Schema>;
+
+}
 
 export const RockdevOfflineBatchCancellationRequestSchema = z.object({
   mutationId: UuidSchema,
@@ -592,6 +629,12 @@ export const RockdevFieldProjectConfigV1Schema = z.object({
 export type RockdevFieldProjectConfigV1 = z.infer<
   typeof RockdevFieldProjectConfigV1Schema
 >;
+
+export const RockdevFieldProjectConfigV2Schema = RockdevFieldProjectConfigV1Schema.extend({
+  schemaVersion: z.literal(2), contract: z.literal(ROCKDEV_FIELD_PROJECT_CONFIG_V2_CONTRACT),
+  fieldSchemaVersion: z.literal("rockdev-field-v3"),
+}).strict();
+export type RockdevFieldProjectConfigV2 = z.infer<typeof RockdevFieldProjectConfigV2Schema>;
 
 export const RockdevPlaceFieldAssignmentCreateRequestSchema = z.object({
   assignmentId: UuidSchema,
@@ -1120,6 +1163,69 @@ export const RockdevOfflineWorkspaceManifestV6Schema = RockdevOfflineWorkspaceMa
 export type RockdevOfflineWorkspaceManifestV6 = z.infer<
   typeof RockdevOfflineWorkspaceManifestV6Schema
 >;
+
+export const RockdevOfflineWorkspaceManifestV7Schema = RockdevOfflineWorkspaceManifestV6Schema.innerType().extend({
+  limits: RockdevOfflineWorkspaceManifestV6Schema.innerType().shape.limits.extend({
+    maximumPortablePackEntries: z.literal(57),
+  }).strict(),
+  schemaVersion: z.literal(7), contract: z.literal(ROCKDEV_OFFLINE_V7_CONTRACT),
+  fieldSchemaVersion: z.literal("rockdev-field-v3"),
+  projectId: NonEmptyIdentifierSchema.nullable(),
+  projectVersion: z.number().int().nonnegative().safe().nullable(),
+  mapCatalog: RockdevMapCatalogV4Schema.nullable(),
+  placeHierarchy: RockdevOfflineWorkspaceManifestV6Schema.innerType().shape.placeHierarchy.extend({
+    rootPlaceIds: z.array(UuidSchema).max(50_000),
+    places: z.array(RockdevPlaceV3Schema).max(50_000),
+    truncated: z.boolean(),
+  }).strict(),
+}).strict().superRefine((workspace, context) => {
+  const placeById = new Map(
+    workspace.placeHierarchy.places.map((place) => [place.placeId, place] as const),
+  );
+  if (placeById.size !== workspace.placeHierarchy.places.length) {
+    context.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["placeHierarchy", "places"],
+      message: "offline place IDs must be unique",
+    });
+  }
+  for (const [index, rootId] of workspace.placeHierarchy.rootPlaceIds.entries()) {
+    const root = placeById.get(rootId);
+    if (!root || root.parentPlaceId !== null) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["placeHierarchy", "rootPlaceIds", index],
+        message: "offline hierarchy roots must identify places without parents",
+      });
+    }
+  }
+  for (const [index, assignment] of workspace.placeAssignments.entries()) {
+    const place = placeById.get(assignment.placeId);
+    if (!place || place.kind !== assignment.placeKind ||
+        (place.source === "DIRECT" && assignment.projectionId === undefined)) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["placeAssignments", index, "placeId"],
+        message: "direct place assignments require a matching retained field projection",
+      });
+    }
+  }
+  for (const [index, assignment] of workspace.placeAssignments.entries()) {
+    if (assignment.projectId !== workspace.projectId) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["placeAssignments", index, "projectId"],
+        message: "offline assignments must belong to this workspace project",
+      });
+    }
+  }
+
+  if ((workspace.projectId === null) !== (workspace.projectVersion === null) ||
+      (workspace.projectId === null && workspace.placeAssignments.length > 0)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["projectId"], message: "Field assignments and project version require a project" });
+  }
+});
+export type RockdevOfflineWorkspaceManifestV7 = z.infer<typeof RockdevOfflineWorkspaceManifestV7Schema>;
 
 export const RockdevOfflineObjectUploadResponseSchema = z
   .object({

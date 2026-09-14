@@ -12,7 +12,8 @@
   "dependencies": {
     "@topomare/rockdev-contracts": "0.1.0",
     "pg": "^8.22.0",
-    "zod": "^3.25.76"
+    "zod": "^3.25.76",
+    "@topomare/rockdev-map-delivery": "0.1.0"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",

@@ -1,4 +1,4 @@
-import type { RockdevPlaceKind, RockdevPlaceLifecycle, RockdevPlacePageResponse, RockdevPlaceV2, RockdevPlaceBrowseEntry } from "@topomare/rockdev-contracts";
+import type { RockdevPlaceKind, RockdevPlaceLifecycle, RockdevPlacePageResponse, RockdevPlaceV3, RockdevPlaceBrowseEntry } from "@topomare/rockdev-contracts";
 import { Alert, Button, List, Space, Tag, Typography } from "antd";
 import { useEffect,useState } from "react";
 import { loadPlacePage } from "./place-api.js";
@@ -6,7 +6,7 @@ import { offlinePlacePage } from "./hierarchy-model.js";
 import { lifecyclePresentation,placeKindPresentation } from "./presentation-registry.js";
 export function PlaceSearchResults({q,kind,lifecycle,includeArchived,online,offlinePlaces,refreshVersion,onSelectPlace,ancestorPlaceId,description,limit=50}: {
   q:string;kind:RockdevPlaceKind|undefined;lifecycle:RockdevPlaceLifecycle|undefined;includeArchived:boolean;
-  online:boolean;offlinePlaces:RockdevPlaceV2[]|undefined;refreshVersion:number;onSelectPlace:(id:string,entry:RockdevPlaceBrowseEntry)=>void;
+  online:boolean;offlinePlaces:RockdevPlaceV3[]|undefined;refreshVersion:number;onSelectPlace:(id:string,entry:RockdevPlaceBrowseEntry)=>void;
   ancestorPlaceId?:string;description?:string;limit?:number;
 }) {
   const [page,setPage]=useState<RockdevPlacePageResponse>(),[loading,setLoading]=useState(false),[error,setError]=useState<string>();

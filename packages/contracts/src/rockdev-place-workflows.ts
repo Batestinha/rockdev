@@ -5,7 +5,7 @@ import {
   RockdevPlaceGeometryUpdateRequestSchema,
   RockdevPlaceKindSchema,
   RockdevPlaceLifecycleSchema,
-  RockdevPlaceV2Schema,
+  RockdevPlaceV2Schema, RockdevPlaceV3Schema,
 } from "./rockdev-places.js";
 
 export const ROCKDEV_PLACE_MERGIN_COMMAND_V1_CONTRACT = "topomare.rockdev.place-mergin-command.v1" as const;
@@ -45,7 +45,7 @@ export const RockdevPlaceMerginCommandSchema = z.object({
   source: z.object({
     projectId: z.string().min(1).max(255),
     featureId: UuidSchema,
-    fieldSchemaVersion: z.literal("rockdev-field-v2"),
+    fieldSchemaVersion: z.enum(["rockdev-field-v2","rockdev-field-v3"]),
   }).strict(),
   actor: RockdevPlatformUserActorSchema,
   request: RockdevPlaceMerginCommandRequestSchema,
@@ -105,6 +105,9 @@ export const RockdevPlaceDetailV2Schema = z.object({
   schemaVersion: z.literal(2), contract: z.literal("topomare.rockdev.place-detail.v2"),
   place: RockdevPlaceV2Schema, capabilities: RockdevPlaceActionCapabilitiesSchema,
 }).strict();
+export const RockdevPlaceDetailV3Schema = RockdevPlaceDetailV2Schema.extend({
+  schemaVersion:z.literal(3),contract:z.literal("topomare.rockdev.place-detail.v3"),place:RockdevPlaceV3Schema,
+});
 export const RockdevPlaceMerginCommandListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50), cursor: z.string().min(1).max(512).optional(),
 }).strict();

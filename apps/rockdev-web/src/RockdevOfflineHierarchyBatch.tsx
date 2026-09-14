@@ -1,8 +1,8 @@
 import {
   RockdevProtectedPhotoMimeTypeSchema,
   type RockdevOfflineObjectManifestV1,
-  type RockdevOfflineOperationV3,
-  type RockdevPlaceV2,
+  type RockdevOfflineOperationV4,
+  type RockdevPlaceV3,
 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Form, Input, InputNumber, Modal, Space, Typography } from "antd";
 import { Camera, ListTree } from "lucide-react";
@@ -36,7 +36,7 @@ export function RockdevOfflineHierarchyBatch({
   region,
   onQueued,
 }: {
-  region: RockdevPlaceV2;
+  region: RockdevPlaceV3;
   onQueued?: () => void;
 }) {
   const offline = useRockdevOffline();
@@ -47,12 +47,12 @@ export function RockdevOfflineHierarchyBatch({
   const [busy, setBusy] = useState(false);
   const [fileInputKey, setFileInputKey] = useState(0);
   const workspace = offline.snapshot?.workspace;
-  const assignment = workspace?.schemaVersion === 6
+  const assignment = workspace?.schemaVersion === 7
     ? workspace.placeAssignments.find((candidate) =>
       candidate.placeId === region.placeId && candidate.placeKind === "REGION")
     : undefined;
 
-  if (region.kind !== "REGION" || offline.online || workspace?.schemaVersion !== 6) return null;
+  if (region.kind !== "REGION" || offline.online || workspace?.schemaVersion !== 7) return null;
 
   const close = () => {
     setOpen(false);
@@ -79,7 +79,7 @@ export function RockdevOfflineHierarchyBatch({
   const submit = async () => {
     if (!assignment || !photo) {
       setError(!assignment
-        ? "This Region is not assigned in the current field-v2 project."
+        ? "This Region is not assigned in the current field project."
         : "Choose one protected Boulder photo for the ordered batch.");
       return;
     }
@@ -98,7 +98,7 @@ export function RockdevOfflineHierarchyBatch({
       const boulderOperationId = crypto.randomUUID();
       const photoOperationId = crypto.randomUUID();
       const photoObjectId = crypto.randomUUID();
-      const operations: RockdevOfflineOperationV3[] = [{
+      const operations: RockdevOfflineOperationV4[] = [{
         kind: "PLACE_CREATE",
         operationId: areaOperationId,
         featureId: crypto.randomUUID(),

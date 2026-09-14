@@ -24,6 +24,20 @@ const environmentPath = new URL("./release.env.example", import.meta.url);
 const systemdUnitPath = new URL("./systemd/topomare-rockdev.service", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
 
+test('national bootstrap admits only its pinned seed and isolated operator authority',async()=>{
+  const env=new Map(environment);env.set('ROCKDEV_NATIONAL_SEED_IMAGE',`ghcr.io/batestinha/rockdev-national-seed@sha256:${'a'.repeat(64)}`);
+  env.set('ROCKDEV_NATIONAL_SEED_SHA256','b'.repeat(64));const directory=await mkdtemp(join(tmpdir(),'national-compose-'));
+  try{const file=join(directory,'release.env');await writeFile(file,[...env].map(([k,v])=>`${k}=${v}`).join('\n')+'\n');
+    const model=renderCompose(file,'rockdev',{nationalSeedEnabled:true});validateRenderedCompose(model,env,{allowExample:true});
+    for(const mutate of [m=>{m.services['national-data-seed'].networks={egress:{}};},m=>{m.services['national-data-seed'].volumes[1].read_only=false;},
+      m=>{m.services['national-detector-bootstrap'].secrets.push({source:'owner_database_url',target:'owner'});}]){
+      const changed=structuredClone(model);mutate(changed);assert.throws(()=>validateRenderedCompose(changed,env,{allowExample:true}),/national_.*boundary_invalid/);
+    }
+    assert.equal(protectedFileMaximumBytes('national_boundary'),8*1024**2);assert.equal(protectedFileMaximumBytes('national_routes'),65536);
+    env.delete('ROCKDEV_NATIONAL_SEED_SHA256');assert.throws(()=>validateReleaseEnvironment(env,{allowExample:true}),/national_seed_pair_invalid/);
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+
 test("production provisioning accepts the real active cohort without a disabled fixture account", async () => {
   const manifest = JSON.parse(await readFile(new URL("../mergin-production/provisioning-manifest.example.json", import.meta.url), "utf8"));
   const credentials = ["/run/secrets/account-credential", "/run/secrets/owner-account-credential"];
@@ -85,7 +99,7 @@ test("tuning release keeps its image, flags, sources and credential isolated", (
   const enabled = new Map(environment);
   enabled.set("ROCKDEV_DETECTOR_TUNING_ENABLED", "true");
   assert.throws(() => validateReleaseEnvironment(enabled, { allowExample: true }), /tuning_prerequisites_invalid/u);
-  enabled.set("ROCKDEV_MIGRATION_TARGET", "058_optional_map_geology.sql");
+  enabled.set("ROCKDEV_MIGRATION_TARGET", "078_national_candidate_place_crs.sql");
   enabled.set("ROCKDEV_SPATIAL_EPOCH_ENABLED", "true");
   enabled.set("ROCKDEV_DETECTOR_GENERATION_ENABLED", "true");
   validateReleaseEnvironment(enabled, { allowExample: true });
@@ -462,7 +476,7 @@ test("map acquisition is image-backed and reachable only through the web tier", 
   assert.equal(model.services["map-acquisition-bootstrap"].ports[0].host_ip, "127.0.0.1");
   assert.equal(model.services["map-acquisition-bootstrap"].ports[0].published, "3330");
   assert.equal(model.services["map-acquisition-bootstrap"].restart, "no");
-  assert.deepEqual(model.services["map-data-init"].cap_add, ["DAC_OVERRIDE"]);
+  assert.deepEqual(model.services["map-data-init"].cap_add, ["DAC_OVERRIDE", "CHOWN"]);
   const inaccessibleMaps = structuredClone(model);
   delete inaccessibleMaps.services["map-data-init"].cap_add;
   assert.throws(() => validateRenderedCompose(inaccessibleMaps, environment, { allowExample: true }),
@@ -489,9 +503,9 @@ test("disabled DGT acquisition omits its service and independently authenticated
 
 test("current images require the current schema in both operator gates", () => {
   const model=renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"058_optional_map_geology.sql");
-  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"058_optional_map_geology.sql");
-  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"058_optional_map_geology.sql");
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"078_national_candidate_place_crs.sql");
+  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"078_national_candidate_place_crs.sql");
+  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"078_national_candidate_place_crs.sql");
   for (const target of ["037_dgt_acquisition.sql","043_detector_generation_profiles.sql","046_legacy_detector_retirement.sql","047_field_v2_projection_and_offline_sync_v3.sql","054_current_mergin_attachments.sql","056_current_lneg_training.sql"]) {
     const retired=new Map(environment);retired.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.throws(()=>validateReleaseEnvironment(retired,{allowExample:true}),/migration_target_invalid/u);
@@ -523,7 +537,8 @@ test("enabled DGT acquisition retains its isolated two-secret boundary", async (
       "dgt_agent_machine_delegation",
       "dgt_agent_platform_client_secret",
     ]);
-    assert.equal(agent.volumes.length, 1);
+    assert.equal(agent.volumes.length, 3);
+    assert.equal(agent.volumes.filter(v=>v.read_only).length,2);
     assert.equal(agent.volumes[0].source, "dgt-acquisition-data");
     assert.equal(agent.volumes[0].read_only, undefined);
     assert.equal(initializer.network_mode, "none");
@@ -586,8 +601,8 @@ test("Drawpile media control uses the Rockdev origin, distinct from protected re
 
 test("Mergin browser session handoff stays on the bounded API-to-Mergin network", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID, "rockdev-field-v2");
-  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH, "topomare/rockdev-field-v2");
+  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID, "rockdev-field-v3");
+  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH, "topomare/rockdev-field-v3");
   const disconnected = structuredClone(model);
   delete disconnected.services.api.networks["mergin-http"];
   assert.throws(() => validateRenderedCompose(disconnected, environment, { allowExample: true }),
@@ -667,7 +682,7 @@ test("terrain detector initialization can traverse its post-chown private root",
   assert.deepEqual(initializer.cap_add, ["CHOWN", "FOWNER", "DAC_OVERRIDE"]);
   assert.deepEqual(initializer.cap_drop, ["ALL"]);
   assert.equal(initializer.user, "0:0");
-  assert.match(initializer.command[0], /chmod 0750 \/var\/lib\/rockdev-detector && chmod 0700 \/var\/lib\/rockdev-detector\/inputs/u);
+  assert.match(initializer.command[0], /chmod 0700 \/var\/lib\/rockdev-detector && chmod 0700 \/var\/lib\/rockdev-detector\/inputs/u);
 
   const traversalDenied = structuredClone(model);
   traversalDenied.services["detector-data-init"].cap_add = ["CHOWN", "FOWNER"];
@@ -737,7 +752,6 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     dgt: { nextCredentialValidation: async () => { dgtCalls += 1; return {}; },
       nextPreviewRequest: async () => null, nextRetentionWork: async () => null },
     generation: { nextJob: async () => { detectorCalls += 1; return {}; }, nextManualBoulderWork: async () => null },
-    operational: { nextPublishedJob: async () => null },
   };
   const database = { query: async (sql) => {
     assert.match(sql, /^SELECT EXISTS /u);
@@ -747,10 +761,10 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     return { rows: [{ pending: false }] };
   } };
   assert.deepEqual(await pendingHeavyWork(database, options), {
-    "rockdev-acquisition": false, "rockdev-detector": false, "rockdev-export": false });
+    "rockdev-acquisition": false, "rockdev-detector": false, "rockdev-export": false, "rockdev-map-pack": false });
   assert.equal(dgtCalls + detectorCalls, 0);
   assert.deepEqual(await pendingHeavyWork(database, { ...options, dgtEnabled: true, detectorEnabled: true }), {
-    "rockdev-acquisition": true, "rockdev-detector": true, "rockdev-export": false });
+    "rockdev-acquisition": true, "rockdev-detector": true, "rockdev-export": false, "rockdev-map-pack": false });
   assert.equal(dgtCalls, 1); assert.equal(detectorCalls, 1);
   const due = await pendingHeavyWork({ query: async () => ({ rows: [{ pending: true }] }) },
     { ...options, dgtEnabled: true });

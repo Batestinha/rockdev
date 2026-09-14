@@ -1,12 +1,18 @@
+import { mountedRoutingResponse } from "./portable-map-registry.js";
 /// <reference lib="webworker" />
 
 import {
   decodeRockdevTrailRoutingGraph,
+  RockdevTrailRoutingGraphV2Schema,
+  type RockdevTrailRoutingGraphV2,
   type RockdevTrailRoutingGraphDocumentV1,
 } from "@topomare/rockdev-contracts";
 import { routeTrailGraph, type TrailRouteRequest } from "./trail-navigation.js";
+import {mergeRoutingGraphs,selectRoutingShards} from "./trail-routing-shards.js";
+import {retainRoutingBytes} from "./routing-cache.js";
 
 let graph: RockdevTrailRoutingGraphDocumentV1 | undefined;
+let shards:RockdevTrailRoutingGraphV2|undefined;
 const ROUTING_CACHE = "topomare-rockdev-public-routing-v1";
 
 async function sha256(bytes: Uint8Array): Promise<string> {
@@ -55,37 +61,32 @@ async function loadVerifiedGraphBytes(input: {
     // online for this session after digest verification.
   }
   let response: Response | undefined;
-  try { response = await cache?.match(input.url); } catch { response = undefined; }
+  try {
+    response = typeof caches === "undefined" ? undefined : await mountedRoutingResponse(input.url);
+    response ??= await cache?.match(input.url);
+  } catch { response = undefined; }
   let fromCache = response !== undefined;
   for (let attempt = 0; attempt < 2; attempt += 1) {
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
     if (!response) {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 30_000);
-      try {
-        response = await fetch(input.url, {
+      timeout = setTimeout(() => controller.abort(), 30_000);
+      response = await fetch(input.url, {
           redirect: "error", cache: "no-store", signal: controller.signal,
         });
-      } finally { clearTimeout(timeout); }
       fromCache = false;
     }
     if (!response.ok) throw new Error(`trail graph request failed (${response.status})`);
     const bytes = await boundedResponseBytes(response, input.maximumBytes);
     if (await sha256(bytes) === input.expectedSha256) {
-      if (!fromCache) {
-        await cache?.put(input.url, new Response(Uint8Array.from(bytes).buffer, {
-          status: 200,
-          headers: {
-            "content-type": "application/x-protobuf",
-            "content-length": String(bytes.byteLength),
-            "cache-control": "public, max-age=31536000, immutable",
-          },
-        })).catch(() => undefined);
-      }
+      if(cache)await retainRoutingBytes(cache,input.url,bytes).catch(()=>undefined);
       return bytes;
     }
     if (!fromCache) throw new Error("trail graph digest does not match the map catalog");
     await cache?.delete(input.url).catch(() => undefined);
     response = undefined;
+    } finally { clearTimeout(timeout); }
   }
   throw new Error("trail graph digest does not match the map catalog");
 }
@@ -97,13 +98,19 @@ self.onmessage = (event: MessageEvent<{
   expectedSha256: string;
   maximumBytes: number;
 } | {
+  id:string;kind:"LOAD_SHARDS";binding:RockdevTrailRoutingGraphV2;
+} | {
   id: string;
   kind: "ROUTE";
   request: TrailRouteRequest;
 }>) => {
   void (async () => {
     try {
-      if (event.data.kind === "LOAD") {
+      if(event.data.kind==="LOAD_SHARDS") {
+        shards=RockdevTrailRoutingGraphV2Schema.parse(event.data.binding);graph=undefined;
+        self.postMessage({id:event.data.id,ok:true,result:{graphVersion:shards.graphVersion,nodes:0,edges:0,partitioned:true}});
+      } else if (event.data.kind === "LOAD") {
+        shards=undefined;
         const bytes = await loadVerifiedGraphBytes(event.data);
         graph = decodeRockdevTrailRoutingGraph(bytes, event.data.maximumBytes);
         self.postMessage({ id: event.data.id, ok: true, result: {
@@ -112,6 +119,18 @@ self.onmessage = (event: MessageEvent<{
           edges: graph.edges.length,
         } });
       } else {
+        if(shards) {
+          const selected=selectRoutingShards(shards,event.data.request),parts:RockdevTrailRoutingGraphDocumentV1[]=[];
+          for(const part of selected) {
+            const bytes=await loadVerifiedGraphBytes({url:part.archiveUrl,expectedSha256:part.archiveSha256,maximumBytes:part.archiveByteSize});
+            const decoded=decodeRockdevTrailRoutingGraph(bytes,part.archiveByteSize);
+            if(decoded.graphVersion!==shards.graphVersion||decoded.sourceSnapshot!==shards.sourceSnapshot)throw new Error("Routing source changed; refresh the map catalog");
+            parts.push(decoded);
+          }
+          const regional=mergeRoutingGraphs(parts);
+          self.postMessage({id:event.data.id,ok:true,result:routeTrailGraph(regional,event.data.request)});
+          return;
+        }
         if (!graph) throw new Error("trail graph is not loaded");
         self.postMessage({ id: event.data.id, ok: true, result: routeTrailGraph(graph, event.data.request) });
       }

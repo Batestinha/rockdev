@@ -1,0 +1,189 @@
+import { constants } from "node:fs";
+import { copyFile, lstat, open, readFile, readdir, rename, statfs, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import type { PoolClient } from "pg";
+import { canonicalJson, NationalMapPackPlanSchema, nationalPackTiles, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
+import { mapDigest, NationalTileError, NationalTileService, planNationalMapPack } from "@topomare/rockdev-map-delivery";
+import type { MapPackWorkerConfig } from "./config.js";
+import { buildPortableV3, digestNationalPackFile, verifyPortableV3 } from "./portable-v3.js";
+
+const GIB=1024**3;
+export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v3-[a-f0-9-]{36}-(?:\d{1,2}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
+async function exists(path:string):Promise<boolean> {
+  try{const s=await lstat(path);if(!s.isFile()||s.isSymbolicLink())throw new Error("Map staging must be a regular file");return true;}
+  catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return false;throw e;}
+}
+async function admit(root:string,required:number):Promise<number> {
+  const entries=await readdir(root);if(entries.length>100_000)throw new Error("Map store has too many files");
+  let total=0;
+  for(const name of entries) {
+    const s=await lstat(join(root,name));if(!s.isFile()||s.isSymbolicLink())throw new Error("Map store contains an unexpected filesystem object");total+=s.size;
+  }
+  const disk=await statfs(root);
+  if(total+required>100*GIB||disk.bavail*disk.bsize-required<disk.blocks*disk.bsize*.2)throw new Error("Map store capacity or bulk reserve reached");
+  return 100*GIB-total;
+}
+async function run(command:string,args:string[],root:string,output?:string):Promise<void> {
+  await new Promise<void>((resolve,reject)=>{
+    const child=spawn(command,args,{shell:false,stdio:["ignore","ignore","pipe"],env:{...process.env,TMPDIR:root}});
+    // Tool diagnostics never include credentials or unbounded upstream payloads.
+    child.stderr.resume();let stopped=false;
+    const stop=()=>{stopped=true;child.kill("SIGKILL");};
+    const timeout=setTimeout(stop,20*60_000);
+    const monitor=setInterval(()=>{void (async()=>{
+      await admit(root,16*1024**2);
+      if(output&&await exists(output)&&(await lstat(output)).size>8*GIB)throw new Error("Map artifact too large");
+    })().catch(stop);},1000);
+    const clear=()=>{clearTimeout(timeout);clearInterval(monitor);};
+    child.once("error",e=>{clear();reject(e);});
+    child.once("exit",code=>{clear();if(code===0&&!stopped)resolve();else reject(new Error("Map artifact command failed or exceeded its bound"));});
+  });
+}
+
+/** Called under the existing map-store advisory lock. One bounded step allows
+ * the host heavy-job dispatcher to admit another workload between invocations. */
+export class NationalMapPackWorker {
+  constructor(private readonly config:MapPackWorkerConfig) {}
+  private path(id:string,part:string|number):string{return join(this.config.dataRoot,`v3-${id}-${part}.part`);}
+  private async event(client:PoolClient,id:string,event:string,detail:unknown={}):Promise<void> {
+    await client.query("INSERT INTO rockdev.national_map_pack_events(pack_id,event,detail) VALUES($1,$2,$3::jsonb)",[id,event,JSON.stringify(detail)]);
+  }
+  private async remove(client:PoolClient,id:string,path:string):Promise<void> {
+    if(!NATIONAL_PACK_FILE.test(basename(path))||dirname(path)!==this.config.dataRoot)throw new Error("Map cleanup path is not scoped");
+    if(!await exists(path)) {
+      const retained=await client.query<{event:string;detail:Record<string,unknown>}>(`SELECT event,detail FROM rockdev.national_map_pack_events
+        WHERE pack_id=$1 AND event IN ('FILE_REMOVAL_AUTHORIZED','FILE_REMOVED') AND detail->>'fileName'=$2 ORDER BY id DESC LIMIT 1`,[id,basename(path)]);
+      if(retained.rows[0]?.event==='FILE_REMOVAL_AUTHORIZED')await this.event(client,id,"FILE_REMOVED",{...retained.rows[0].detail,recoveredMissing:true});
+      return;
+    }
+    const evidence={fileName:basename(path),...((await lstat(path)).size===0?{sha256:createHash("sha256").digest("hex"),byteSize:0}:await digestNationalPackFile(path,17*GIB))};
+    await this.event(client,id,"FILE_REMOVAL_AUTHORIZED",evidence);
+    await unlink(path);await this.event(client,id,"FILE_REMOVED",evidence);
+  }
+  private async cleanup(client:PoolClient,id:string):Promise<void> {
+    for(const name of await readdir(this.config.dataRoot))if(name.startsWith(`v3-${id}-`))await this.remove(client,id,join(this.config.dataRoot,name));
+  }
+  async step(client:PoolClient):Promise<boolean> {
+    const expiry=await client.query<{pack_id:string;file_name:string;state:string}>(`SELECT p.pack_id,p.file_name,w.state FROM rockdev.national_map_pack_publications p
+      JOIN rockdev.national_map_pack_work w ON w.pack_id=p.pack_id WHERE w.state IN ('READY','FAILED','EXPIRED') AND p.expires_at<=clock_timestamp()
+      AND NOT EXISTS(SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=p.pack_id AND e.event='EXPIRED')
+      ORDER BY p.expires_at LIMIT 1`);
+    if(expiry.rows[0]) {
+      const p=expiry.rows[0];await this.remove(client,p.pack_id,join(this.config.dataRoot,p.file_name));
+      await this.cleanup(client,p.pack_id);
+      if(p.state==='READY')await client.query("UPDATE rockdev.national_map_pack_work SET state='EXPIRED' WHERE pack_id=$1",[p.pack_id]);
+      await this.event(client,p.pack_id,"EXPIRED");return true;
+    }
+    const query=await client.query<{id:string;plan:unknown;plan_sha256:string;attempt:number;completed_files:number}>(`SELECT r.id,r.plan,r.plan_sha256,w.attempt,w.completed_files
+      FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id
+      WHERE w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp() ORDER BY w.updated_at,r.id LIMIT 1`);
+    const row=query.rows[0];if(!row)return false;
+    let plan:NationalMapPackPlan;
+    try {
+      plan=NationalMapPackPlanSchema.parse(row.plan);
+      if(mapDigest(plan)!==row.plan_sha256||plan.packId!==row.id||mapDigest(planNationalMapPack(plan.catalog,plan.request,plan.packId,plan.createdAt))!==row.plan_sha256)
+        throw new Error("Map work differs from its immutable plan");
+      await client.query("UPDATE rockdev.national_map_pack_work SET state='BUILDING',failure_code=NULL WHERE pack_id=$1",[row.id]);
+      await this.event(client,row.id,"BUILDING",{completedFiles:row.completed_files});
+      const publication=await client.query<{sha256:string;file_name:string;byte_size:string}>("SELECT sha256,file_name,byte_size FROM rockdev.national_map_pack_publications WHERE pack_id=$1",[row.id]);
+      if(publication.rows[0]) {
+        const p=publication.rows[0],final=join(this.config.dataRoot,p.file_name),staged=this.path(row.id,"bundle");
+        const verified=await verifyPortableV3(await exists(final)?final:staged);
+        if(verified.sha256!==p.sha256||verified.byteSize!==Number(p.byte_size))throw new Error("Retained publication differs from bytes");
+        if(!await exists(final))await rename(staged,final);
+        await this.cleanup(client,row.id);
+        await client.query("UPDATE rockdev.national_map_pack_work SET state='READY' WHERE pack_id=$1",[row.id]);
+        await this.event(client,row.id,"READY");return true;
+      }
+      const receipts=await client.query<{ordinal:number;sha256:string;byte_size:string}>("SELECT ordinal,sha256,byte_size FROM rockdev.national_map_pack_file_receipts WHERE pack_id=$1 ORDER BY ordinal",[row.id]);
+      const completed=new Map(receipts.rows.map(r=>[r.ordinal,r]));
+      if(row.completed_files!==completed.size)await client.query("UPDATE rockdev.national_map_pack_work SET completed_files=$2 WHERE pack_id=$1",[row.id,completed.size]);
+      const index=plan.files.findIndex((_,i)=>!completed.has(i));
+      if(index>=0) {
+        const output=this.path(row.id,index);
+        if(await exists(output))await this.remove(client,row.id,output);
+        if(!await this.buildFile(client,plan,index,output))return true;
+        const digest=await digestNationalPackFile(output);
+        await client.query("INSERT INTO rockdev.national_map_pack_file_receipts(pack_id,ordinal,sha256,byte_size) VALUES($1,$2,$3,$4)",[row.id,index,digest.sha256,digest.byteSize]);
+        await client.query("UPDATE rockdev.national_map_pack_work SET completed_files=completed_files+1 WHERE pack_id=$1",[row.id]);
+        await this.event(client,row.id,"FILE_READY",{ordinal:index,...digest});return true;
+      }
+      const paths=plan.files.map((_,i)=>this.path(row.id,i));
+      for(const [i,path] of paths.entries()) {
+        const actual=await digestNationalPackFile(path),record=completed.get(i)!;
+        if(actual.sha256!==record.sha256||actual.byteSize!==Number(record.byte_size))throw new Error("Retained map artifact digest changed");
+      }
+      const output=this.path(row.id,"bundle");if(await exists(output))await this.remove(client,row.id,output);
+      const reserve=await admit(this.config.dataRoot,16*1024**2);
+      await buildPortableV3(plan,paths,output,reserve);const verified=await verifyPortableV3(output);
+      const fileName=`rockdev-portugal-${verified.sha256}.rockdev-map-pack`;
+      await client.query(`INSERT INTO rockdev.national_map_pack_publications(pack_id,manifest,manifest_sha256,sha256,byte_size,file_name)
+        VALUES($1,$2::jsonb,$3,$4,$5,$6)`,[row.id,JSON.stringify(verified.manifest),verified.manifest.manifestSha256,verified.sha256,verified.byteSize,fileName]);
+      // Publication intent commits before rename. The next step recovers either path.
+      await rename(output,join(this.config.dataRoot,fileName));return true;
+    } catch(error) {
+      const failureCode=error instanceof NationalTileError?error.code:"map_build_failed";
+      console.warn(JSON.stringify({event:"national-map-pack-step-failed",packId:row.id,failureCode,
+        ...(process.env.NODE_ENV==="production"?{}:{message:error instanceof Error?error.message:"Unknown build failure"})}));
+      const terminal=row.attempt>=4;
+      if(terminal)await this.cleanup(client,row.id);
+      await client.query(`UPDATE rockdev.national_map_pack_work SET state=$2,attempt=attempt+1,failure_code=$3,
+        retry_after=clock_timestamp()+interval '1 minute'*least(60,power(2,attempt)) WHERE pack_id=$1`,[row.id,terminal?"FAILED":"QUEUED",failureCode]);
+      await this.event(client,row.id,terminal?"FAILED":"RETRY",{failureCode});
+      return true;
+    }
+  }
+  private async buildFile(client:PoolClient,plan:NationalMapPackPlan,index:number,output:string):Promise<boolean> {
+    const file=plan.files[index]!,b=plan.request.bounds,root=this.config.dataRoot,mapRoot=dirname(this.config.masterArchive);
+    if(file.kind==="ORTHOPHOTO_MOSAIC") {
+      const planPath=this.path(plan.packId,"plan"),tilesPath=this.path(plan.packId,"tiles");
+      if(await exists(planPath)) {
+        if((await lstat(planPath)).size>8*1024**2||await readFile(planPath,"utf8")!==canonicalJson(plan))throw new Error("Staged plan differs from request");
+      } else {await admit(root,8*1024**2);await writeFile(planPath,canonicalJson(plan),{flag:"wx",mode:0o600});}
+      if(await exists(tilesPath)&&(await lstat(tilesPath)).size>8*GIB)throw new Error("Tile staging exceeds its bound");
+      const tiles=nationalPackTiles(b,file.minimumZoom!,file.maximumZoom!),keys=new Set(tiles.map(t=>t.join("/")));
+      const database=new DatabaseSync(tilesPath);
+      try {
+        database.exec("PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS tiles(z INTEGER,x INTEGER,y INTEGER,sha256 TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(z,x,y))");
+        const existing=database.prepare("SELECT z,x,y FROM tiles LIMIT 20001").all() as {z:number;x:number;y:number}[];
+        if(existing.length>20_000||existing.some(t=>!keys.has(`${t.z}/${t.x}/${t.y}`)))throw new Error("Retained tile coordinates differ from selected extent");
+        const done=new Set(existing.map(t=>`${t.z}/${t.x}/${t.y}`));
+        const remaining=tiles.filter(t=>!done.has(t.join("/")));
+        // Raw official imagery is retained in this selected pack, with its exact
+        // output digests; the shared online cache is independently evictable.
+        const service=new NationalTileService(plan.catalog,{get:async()=>undefined,put:async()=>undefined},{archiveRoot:mapRoot});
+        for(const [z,x,y] of remaining.slice(0,64)) {
+          await admit(root,8*1024**2);
+          const bytes=await service.tile("ortofotos",plan.catalog.catalogVersion,z,x,y);
+          database.prepare("INSERT INTO tiles VALUES(?,?,?,?,?)").run(z,x,y,createHash("sha256").update(bytes).digest("hex"),bytes);
+        }
+        if(remaining.length>64)return false;
+      } finally {database.close();}
+      await admit(root,Math.min(8*GIB,(await lstat(tilesPath)).size*2+16*1024**2));
+      await run(this.config.nationalPython??"/opt/geospatial/bin/python",[this.config.nationalImageryScript??"/workspace/scripts/build-national-pack-imagery.py",
+        "--tiles",tilesPath,"--output",output,"--plan",planPath],root,output);
+      await run(this.config.pmtilesExecutable,["verify",output],root);
+      await this.remove(client,plan.packId,tilesPath);await this.remove(client,plan.packId,planPath);return true;
+    }
+    const graph=plan.catalog.trailRoutingGraph;
+    const source=file.kind==="ROUTING"?(graph?.contract==="topomare.rockdev.trail-routing-graph.v2"?graph.shards.find(s=>s.shardId===file.sourceId):graph)
+      :plan.catalog.sources.find(s=>s.sourceId===file.sourceId);
+    if(!source||!("archiveUrl" in source))throw new Error("Source archive binding is absent");
+    const name=basename(new URL(source.archiveUrl).pathname);
+    if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.(pmtiles|pbf)$/u.test(name))throw new Error("Invalid source archive path");
+    const input=join(mapRoot,name),digest=await digestNationalPackFile(input);
+    if(digest.sha256!==file.sourceSha256||digest.byteSize!==file.sourceByteSize)throw new Error("Source archive digest differs from frozen plan");
+    await admit(root,Math.min(8*GIB,digest.byteSize));
+    if(file.kind==="ROUTING")await copyFile(input,output,constants.COPYFILE_EXCL);
+    else {
+      await run(this.config.pmtilesExecutable,["extract",input,output,`--bbox=${b.west},${b.south},${b.east},${b.north}`,
+        `--minzoom=${file.minimumZoom}`,`--maxzoom=${file.maximumZoom}`,"--overfetch=0"],root,output);
+      await run(this.config.pmtilesExecutable,["verify",output],root);
+    }
+    const h=await open(output,constants.O_RDONLY|constants.O_NOFOLLOW);try{await h.sync();}finally{await h.close();}
+    return true;
+  }
+}

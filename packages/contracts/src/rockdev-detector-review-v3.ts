@@ -32,3 +32,10 @@ export const RockdevDetectorCandidateReviewV3ResponseSchema = z.object({
   }
 });
 export type RockdevDetectorCandidateReviewV3Response = z.infer<typeof RockdevDetectorCandidateReviewV3ResponseSchema>;
+
+/** National review records a field label. Place creation remains an explicit separate action. */
+export const RockdevDetectorCandidateReviewV4ResponseSchema = z.object({
+  schemaVersion:z.literal(4),contract:z.literal("topomare.rockdev.detector-review.v4"),reviewPolicyVersion:z.literal(2),
+  candidateId:UuidSchema,actor:RockdevPlatformUserActorSchema,label:z.enum(["POSITIVE","NEGATIVE","UNSURE"]),
+  resolved:z.boolean(),reviewedAt:IsoDateTimeSchema,replayed:z.boolean(),
+}).strict().refine(r=>r.resolved===(r.label!=="UNSURE"),"only a decisive field label resolves a candidate");

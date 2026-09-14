@@ -1,6 +1,10 @@
+import {managedGeodataUsage,managedRoots} from "./managed-geodata.js";
+import {open,unlink} from "node:fs/promises";
+import {constants} from "node:fs";
+import {join} from "node:path";
 import { randomUUID } from "node:crypto";
 import {
-  canonicalJson,
+  canonicalJson, NationalRawEvictionSchema, NationalRawReacquisitionSchema,
   RockdevDgtAcquisitionReceiptV2Schema,
   RockdevDgtAgentJobEventSchema,
   RockdevDgtCredentialValidationResponseSchema,
@@ -16,7 +20,7 @@ import {
   type RockdevDgtAgentJobEvent,
   type RockdevDgtRetentionWork,
 } from "@topomare/rockdev-contracts";
-import type { z } from "zod";
+import { z } from "zod";
 import type { DgtAgentConfig } from "./config.js";
 import { PlatformCredentialClient, RockdevAgentApiClient } from "./api-client.js";
 import {
@@ -81,6 +85,7 @@ export class DgtAcquisitionAgent {
       await this.#credentialValidation(validation.validationId);
       return true;
     }
+    if(await this.#rawAssets())return true;
     const preview = await this.#api.nextPreview();
     if (preview?.kind === "PREVIEW") {
       await this.#preview(preview);
@@ -99,6 +104,42 @@ export class DgtAcquisitionAgent {
     return false;
   }
 
+  async #rawAssets():Promise<boolean> {
+    {
+      const recoverOnly=await managedGeodataUsage(managedRoots(this.config.storageRoot))<480*1024**3;
+      const work=z.object({objects:z.array(NationalRawEvictionSchema).max(16)}).strict().parse(await this.#api.rawAssets("evictions",{recoverOnly}));
+      for(const item of work.objects) {
+        const path=join(this.config.storageRoot,"objects",item.objectKey);
+        if(item.objectKey!==`sha256/${item.sha256.slice(0,2)}/${item.sha256}`)throw new DgtStorageError("unsafe_storage","eviction object key mismatch");
+        try {
+          const h=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);try{const st=await h.stat();
+            if(!st.isFile()||st.size!==item.byteSize||st.uid!==process.getuid?.())throw new DgtStorageError("unsafe_storage","eviction object differs from its receipt");
+          }finally{await h.close();}
+          if(!await verifyPublishedObject(this.config.storageRoot,item.objectKey,item.byteSize,item.sha256))throw new DgtStorageError("unsafe_storage","eviction checksum mismatch");
+          await unlink(path);
+        }catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
+        await this.#api.rawAssets("removed",item);
+      }
+      if(work.objects.length)return true;
+    }
+    const response=await this.#api.rawAssets("claim");if(!response)return false;
+    const work=NationalRawReacquisitionSchema.parse(response);
+    const ack={operationId:work.operationId,sha256:work.sha256,byteSize:work.byteSize,objectKey:work.objectKey};
+    try {
+      if(work.policy.agentImageDigest!==this.config.imageDigest)throw new DgtProviderError("provider_drift","raw source policy targets another agent image");
+      if(!await verifyPublishedObject(this.config.storageRoot,work.objectKey,work.byteSize,work.sha256)) {
+        const lease=await this.#platform.lease("DOWNLOAD",work.acquisitionJobId),provider=this.#providerFactory();
+        if(await provider.authenticate(lease.login,lease.password)!=="VALID")throw new DgtProviderError("authentication","raw reacquisition authentication failed");
+        const refreshed=await provider.refreshItem(work.inventory,work.policy);
+        const downloaded=await downloadItem({root:this.config.storageRoot,jobId:work.acquisitionJobId,item:work.inventory,
+          refreshed,policy:work.policy,session:provider,remainingBoundedBytes:work.byteSize});
+        if(downloaded.contentSha256!==work.sha256||downloaded.byteSize!==work.byteSize)throw new DgtStorageError("unsafe_storage","reacquired source differs from retained content");
+        await validateGeoTiff(this.config.gdalinfo,downloaded.path,work.policy.gdalProfile);
+        await publishContentAddressed(this.config.storageRoot,downloaded.path,work.sha256,work.byteSize);
+      }
+      await this.#api.rawAssets("reacquired",ack);return true;
+    }catch(e){await this.#api.rawAssets("failed",{operationId:work.operationId,sha256:work.sha256}).catch(()=>undefined);throw e;}
+  }
   async #purgeRetention(work: RockdevDgtRetentionWork): Promise<void> {
     const expectedObjectKeySha256 = evidenceSha256({ kind: "STAGING_PREFIX", jobId: work.jobId });
     if (work.objectKeySha256 !== expectedObjectKeySha256 || Date.parse(work.eligibleAt) > Date.now()) {

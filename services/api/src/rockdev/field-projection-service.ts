@@ -19,7 +19,7 @@ interface ProjectionRow {
   place_kind: "REGION" | "AREA" | "SECTOR" | "BOULDER";
   place_aggregate_revision: string;
   target_project_id: string;
-  field_schema_version: "rockdev-field-v2";
+  field_schema_version: "rockdev-field-v2" | "rockdev-field-v3";
   source_feature_id: string;
   status: RockdevFieldProjectionStatus;
   attempt_count: number;

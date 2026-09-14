@@ -32,6 +32,9 @@ interface PackRowV2 {
 export class RockdevMapPackError extends Error {
   constructor(
     readonly code:
+      | "source_unavailable"
+      | "map_pack_capacity"
+      | "idempotency_conflict"
       | "map_pack_unavailable"
       | "imagery_source_not_found"
       | "geology_source_not_found"

@@ -16,3 +16,9 @@ services:
     restart: "no"
     environment:
       ROCKDEV_HEAVY_RUN_ONCE: "true"
+
+  map-pack-worker:
+    profiles: [heavy]
+    restart: "no"
+    environment:
+      ROCKDEV_HEAVY_RUN_ONCE: "true"

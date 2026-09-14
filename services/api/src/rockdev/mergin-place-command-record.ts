@@ -4,7 +4,7 @@ import { validatePlaceCommandPublication, type PlaceCommandPublicationInput } fr
 
 export interface PlaceCommandRow {
   id:string;actor_user_id:string;container_place_id:string|null;boulder_id:string|null;place_kind:string;
-  source_project_id:string;source_feature_id:string;request:unknown;request_sha256:string;basis:unknown;basis_sha256:string;result:unknown;
+  field_schema_version:string;source_project_id:string;source_feature_id:string;request:unknown;request_sha256:string;basis:unknown;basis_sha256:string;result:unknown;
   created_at:Date;event_id:string;status:string;revision:string;recorded_at:Date;lease_expired:boolean;
   source_project_version:string|null;failure_code:string|null;project_path:string;upstream_project_id:string;
   provider_namespace:string;mergin_username:string|null;parent_feature_id:string|null;
@@ -49,7 +49,7 @@ export async function assertMerginCommandDatabase(pool: DatabasePool): Promise<v
 export function placeCommandPublicationInput(row:PlaceCommandRow):PlaceCommandPublicationInput {
   return validatePlaceCommandPublication({command:RockdevPlaceMerginCommandSchema.parse({schemaVersion:1,contract:"topomare.rockdev.place-mergin-command.v1",
     commandId:row.id,placeId:row.container_place_id??row.boulder_id,placeKind:row.place_kind,
-    actor:{kind:"PLATFORM_USER",subject:row.actor_user_id},source:{projectId:row.source_project_id,featureId:row.source_feature_id,fieldSchemaVersion:"rockdev-field-v2"},
+    actor:{kind:"PLATFORM_USER",subject:row.actor_user_id},source:{projectId:row.source_project_id,featureId:row.source_feature_id,fieldSchemaVersion:row.field_schema_version},
     request:row.request,requestSha256:row.request_sha256,status:row.status,statusRevision:Number(row.revision),
     createdAt:row.created_at.toISOString(),statusAt:row.recorded_at.toISOString(),
     ...(row.failure_code===null?{}:{failureCode:row.failure_code}),...(row.source_project_version===null?{}:{sourceProjectVersion:Number(row.source_project_version)})}),

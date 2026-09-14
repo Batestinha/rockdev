@@ -5,11 +5,20 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   DgtProviderError,
+  dgtRangeObjectSize,
   parseCollectionList,
   parseKeycloakLoginForm,
   reviewedDownloadPolicy,
   splitBbox,
 } from "./provider.js";
+
+it('freezes an exact one-byte object range and rejects ignored or malformed ranges',()=>{
+  expect(dgtRangeObjectSize(206,{'content-range':'bytes 0-0/19003121','content-length':'1'})).toBe(19003121);
+  for(const [status,headers] of [[200,{'content-length':'19003121'}],[403,{}],[206,{'content-range':'bytes 1-1/19003121','content-length':'1'}],
+    [206,{'content-range':'bytes 0-0/*','content-length':'1'}],[206,{'content-range':'bytes 0-0/0','content-length':'1'}],
+    [206,{'content-range':'bytes 0-0/19003121','content-length':'2'}]] as const)
+    expect(()=>dgtRangeObjectSize(status,headers)).toThrow(DgtProviderError);
+});
 import {
   BoundedCookieJar,
   DEFAULT_MAXIMUM_REDIRECTS,

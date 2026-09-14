@@ -1,0 +1,53 @@
+import { randomUUID } from "node:crypto";
+import { NationalMapPackRequestSchema, NationalMapPackStatusSchema,
+  type NationalMapPackRequest, type NationalMapPackStatus, type RockdevMapCatalog } from "@topomare/rockdev-contracts";
+import { mapDigest, planNationalMapPack } from "@topomare/rockdev-map-delivery";
+import type { DatabasePool } from "../database.js";
+import { RockdevMapPackError } from "./map-pack-service.js";
+
+export class NationalMapPackService {
+  constructor(private readonly pool:DatabasePool,private readonly catalog?:RockdevMapCatalog) {}
+  async create(actor:string,input:NationalMapPackRequest):Promise<{pack:NationalMapPackStatus;replayed:boolean}> {
+    const request=NationalMapPackRequestSchema.parse(input),digest=mapDigest(request);
+    const client=await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:national-pack-admission',0))");
+      const prior=await client.query<{id:string;actor_user_id:string;request_sha256:string}>(
+        "SELECT id,actor_user_id,request_sha256 FROM rockdev.national_map_pack_requests WHERE request_id=$1",[request.requestId]);
+      if(prior.rows[0]) {
+        if(prior.rows[0].actor_user_id!==actor||prior.rows[0].request_sha256!==digest)throw new RockdevMapPackError("idempotency_conflict","This download request ID already binds different work");
+        await client.query("COMMIT");
+        return {pack:await this.read(actor,prior.rows[0].id),replayed:true};
+      }
+      if(!this.catalog||this.catalog.schemaVersion!==4)throw new RockdevMapPackError("source_unavailable","The national catalog is unavailable");
+      const active=await client.query<{actor_count:string;total:string}>(`SELECT count(*) FILTER(WHERE r.actor_user_id=$1)::text actor_count,count(*)::text total
+        FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id WHERE w.state IN ('QUEUED','BUILDING')`,[actor]);
+      if(Number(active.rows[0]!.actor_count)>=3||Number(active.rows[0]!.total)>=20)throw new RockdevMapPackError("map_pack_capacity","Map downloads are busy; wait for a pending download to finish");
+      const id=randomUUID();let plan;
+      try {plan=planNationalMapPack(this.catalog,request,id,new Date().toISOString());}
+      catch(error) {throw new RockdevMapPackError("source_unavailable",error instanceof Error?error.message:"The selected map download is unavailable");}
+      await client.query(`INSERT INTO rockdev.national_map_pack_requests(id,request_id,actor_user_id,request_sha256,plan,plan_sha256)
+        VALUES($1,$2,$3,$4,$5::jsonb,$6)`,[id,request.requestId,actor,digest,JSON.stringify(plan),mapDigest(plan)]);
+      await client.query("INSERT INTO rockdev.national_map_pack_work(pack_id) VALUES($1)",[id]);
+      await client.query("INSERT INTO rockdev.national_map_pack_events(pack_id,event) VALUES($1,'QUEUED')",[id]);
+      await client.query("COMMIT");
+      return {pack:await this.read(actor,id),replayed:false};
+    } catch(error) {await client.query("ROLLBACK").catch(()=>undefined);throw error;}
+    finally {client.release();}
+  }
+  async read(actor:string,id:string):Promise<NationalMapPackStatus> {
+    const result=await this.pool.query(`SELECT r.id,r.request_id,r.plan->'request' request,r.requested_at,
+      jsonb_array_length(r.plan->'files') total_files,w.state,w.completed_files,w.failure_code,
+      p.file_name,p.sha256,p.byte_size,p.expires_at FROM rockdev.national_map_pack_requests r
+      JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id LEFT JOIN rockdev.national_map_pack_publications p ON p.pack_id=r.id
+      WHERE r.id=$1 AND r.actor_user_id=$2`,[id,actor]);
+    const row=result.rows[0];if(!row)throw new RockdevMapPackError("map_pack_not_found","This map download was not found");
+    const expired=row.expires_at&&new Date(row.expires_at).getTime()<=Date.now();
+    return NationalMapPackStatusSchema.parse({schemaVersion:3,packId:id,requestId:row.request_id,
+      state:expired?"EXPIRED":row.state,catalogVersion:row.request.catalogVersion,bounds:row.request.bounds,
+      completedFiles:row.completed_files,totalFiles:row.total_files,requestedAt:row.requested_at.toISOString(),
+      expiresAt:row.expires_at?.toISOString()??null,fileName:row.state==="READY"&&!expired?row.file_name:null,
+      sha256:row.state==="READY"&&!expired?row.sha256:null,byteSize:Number(row.byte_size??0),failureCode:row.failure_code});
+  }
+}

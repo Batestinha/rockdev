@@ -142,11 +142,12 @@ services:
       ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE: /run/secrets/mergin-browser-session-credential
       ROCKDEV_MERGIN_BROWSER_SESSION_INTERNAL_ORIGIN: http://mergin-server:5000
       ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN: https://rockdevmap.topomare.de
-      ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID: rockdev-field-v2
-      ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH: topomare/rockdev-field-v2
+      ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID: rockdev-field-v3
+      ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH: topomare/rockdev-field-v3
       ROCKDEV_MERGIN_BROWSER_SESSION_HANDOFF_TTL_MS: "60000"
       ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS: "5000"
       ROCKDEV_MAP_CATALOG_FILE: /map-data/catalog.json
+      ROCKDEV_MAP_CACHE_ROOT: /map-cache
       ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: /run/secrets/detector-import-token
       ROCKDEV_DETECTOR_TUNING_TOKEN_FILE: /run/secrets/detector_tuning_token
       ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST: ${ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST:?set the reviewed tuning image digest}
@@ -190,6 +191,7 @@ services:
         target: detector_tuning_token
     volumes:
       - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: map-data, target: /map-cache, volume: { nocopy: true, subpath: national-cache } }
     networks: [backend, egress, mergin-http, drawpile-auth, drawpile-export-publication]
     depends_on:
       database: { condition: service_healthy }
@@ -285,12 +287,13 @@ services:
     cap_drop: [ALL]
     # The portable map volume belongs to UID 62004 with mode 0750. The
     # root operator needs access while retaining its private manifest mount.
-    cap_add: [DAC_OVERRIDE]
+    cap_add: [DAC_OVERRIDE, CHOWN]
     security_opt: ["no-new-privileges:true"]
     restart: "no"
 
   map-pack-worker:
     <<: *runtime
+    profiles: [heavy]
     image: ${ROCKDEV_MAP_PACK_WORKER_IMAGE:?set a digest-pinned map-pack worker image}
     mem_limit: 768m
     environment:
@@ -310,7 +313,7 @@ services:
     volumes:
       - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-pack-data, target: /var/lib/rockdev-map-packs, volume: { nocopy: true } }
-    networks: [backend]
+    networks: [backend, egress]
     depends_on:
       database: { condition: service_healthy }
     healthcheck:
@@ -361,6 +364,8 @@ services:
         target: machine-delegation
     volumes:
       - { type: volume, source: dgt-acquisition-data, target: /var/lib/rockdev-dgt-acquisition, volume: { nocopy: true } }
+      - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
     networks: [backend, egress]
     depends_on:
       api: { condition: service_healthy }
@@ -408,6 +413,8 @@ services:
         target: detector-import-token
     volumes:
       - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, volume: { nocopy: true } }
+      - { type: volume, source: dgt-acquisition-data, target: /var/lib/rockdev-dgt-acquisition, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
     networks: [backend]
     depends_on:
       api: { condition: service_healthy }
@@ -455,7 +462,7 @@ services:
     profiles: [operator]
     user: "0:0"
     entrypoint: ["/bin/sh", "-euc"]
-    command: ["mkdir -p /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts && chown -R 62004:62004 /var/lib/rockdev-detector && chmod 0750 /var/lib/rockdev-detector && chmod 0700 /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts"]
+    command: ["mkdir -p /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts && chown -R 62004:62004 /var/lib/rockdev-detector && chmod 0700 /var/lib/rockdev-detector && chmod 0700 /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts"]
     volumes:
       - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, volume: { nocopy: true } }
     network_mode: none

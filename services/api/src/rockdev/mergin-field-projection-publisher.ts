@@ -32,6 +32,7 @@ interface ProjectionClaimBlocked {
 }
 
 interface MissingAncestorRow {
+  field_schema_version: "rockdev-field-v2" | "rockdev-field-v3";
   target_project_id: string;
   container_place_id: string;
   kind: "REGION" | "AREA" | "SECTOR";
@@ -403,14 +404,14 @@ export class MerginFieldProjectionPublisherService {
   private async ensureMissingAncestorIntent(client: PoolClient): Promise<void> {
     const missing = await client.query<MissingAncestorRow>(`
       WITH candidate_parents AS (
-        SELECT DISTINCT intent.target_project_id,
+        SELECT DISTINCT intent.target_project_id, intent.field_schema_version,
                (intent.place_snapshot->>'parentFeatureId')::uuid AS parent_id
         FROM rockdev.field_projection_intents AS intent
         JOIN rockdev.field_projection_work AS work ON work.intent_id = intent.id
         WHERE work.status IN ('PENDING', 'PUBLISHING')
           AND intent.place_snapshot->>'parentFeatureId' IS NOT NULL
       )
-      SELECT candidate.target_project_id,
+      SELECT candidate.target_project_id, candidate.field_schema_version,
              parent.id AS container_place_id, parent.kind,
              CASE WHEN parent.parent_id IS NULL THEN NULL ELSE coalesce((
                SELECT field_parent.source_feature_id
@@ -444,8 +445,8 @@ export class MerginFieldProjectionPublisherService {
     for (const parent of missing.rows) {
       const intentId = randomUUID();
       const snapshot = FieldProjectionSnapshotSchema.parse({
-        schemaVersion: 2,
-        fieldSchemaVersion: "rockdev-field-v2",
+        schemaVersion: parent.field_schema_version === "rockdev-field-v3" ? 3 : 2,
+        fieldSchemaVersion: parent.field_schema_version,
         projectionIntentId: intentId,
         sourceFeatureId: parent.container_place_id,
         kind: parent.kind,
@@ -463,12 +464,12 @@ export class MerginFieldProjectionPublisherService {
           id, target_project_id, field_schema_version, container_place_id,
           place_kind, place_aggregate_revision, place_geometry_revision,
           source_feature_id, assigned_actor_user_id, place_snapshot, intent_sha256
-        ) VALUES ($1,$2,'rockdev-field-v2',$3,$4,$5,$6,$3,$7,$8::jsonb,$9)
+        ) VALUES ($1,$2,$10,$3,$4,$5,$6,$3,$7,$8::jsonb,$9)
         ON CONFLICT (target_project_id, source_feature_id, place_aggregate_revision)
         DO NOTHING RETURNING id
       `, [intentId, parent.target_project_id, parent.container_place_id, parent.kind,
         snapshot.aggregateRevision, snapshot.geometryRevision, parent.created_by,
-        JSON.stringify(snapshot), digest(snapshot)]);
+        JSON.stringify(snapshot), digest(snapshot), parent.field_schema_version]);
       if (inserted.rows[0]) {
         await client.query(
           "INSERT INTO rockdev.field_projection_work (intent_id) VALUES ($1)",

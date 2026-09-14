@@ -493,7 +493,28 @@ def terrain_channels(
     }
 
 
-def connected_components(mask: Any) -> list[tuple[tuple[int, int], ...]]:
+def bounded_local_nms(proposals: list[Proposal], separation: float, resolution: float) -> list[Proposal]:
+    """Keep local rank maxima, including competition from suppressed neighbours.
+
+    Unlike greedy NMS this has a finite dependency radius: changing a distant
+    proposal cannot propagate a suppression chain into another processing cell.
+    """
+    bucket_size = max(1, math.ceil(separation / resolution))
+    buckets: dict[tuple[int, int], list[Proposal]] = {}
+    ordered = sorted(proposals, key=lambda p: (-p.weighted_score, p.row, p.column, p.component_id, p.seed))
+    selected = []
+    for proposal in ordered:
+        bucket = (proposal.row // bucket_size, proposal.column // bucket_size)
+        competitors = (p for dy in (-1, 0, 1) for dx in (-1, 0, 1)
+                       for p in buckets.get((bucket[0] + dy, bucket[1] + dx), []))
+        if not any(math.hypot(proposal.row - p.row, proposal.column - p.column) * resolution < separation
+                   for p in competitors):
+            selected.append(proposal)
+        buckets.setdefault(bucket, []).append(proposal)
+    return selected
+
+
+def connected_components(mask: Any, block_for_cell: Any = None) -> list[tuple[tuple[int, int], ...]]:
     import numpy as np
 
     eligible = {int(index) for index in np.flatnonzero(mask)}
@@ -511,7 +532,8 @@ def connected_components(mask: Any) -> list[tuple[tuple[int, int], ...]]:
                 candidate_row, candidate_column = row + delta_row, column + delta_column
                 if 0 <= candidate_row < height and 0 <= candidate_column < width:
                     flat = candidate_row * width + candidate_column
-                    if flat in eligible:
+                    if flat in eligible and (block_for_cell is None or
+                            block_for_cell(row, column) == block_for_cell(candidate_row, candidate_column)):
                         eligible.remove(flat)
                         queue.append((candidate_row, candidate_column))
         components.append(tuple(sorted(component)))
@@ -563,6 +585,8 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
     from rasterio.warp import transform, transform_geom
     from rasterio.windows import Window, bounds as window_bounds, from_bounds, transform as window_transform
 
+    national_core = getattr(arguments, "national_core", None)
+    national = national_core is not None
     aoi_document = tuning_window if tuning_window is not None else load_json(arguments.aoi, MAXIMUM_AOI_BYTES)
     if isinstance(aoi_document, dict) and aoi_document.get("type") == "FeatureCollection":
         geometries = [feature.get("geometry") for feature in aoi_document.get("features", [])]
@@ -577,8 +601,8 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
     require_regular_file(arguments.analysis, MAXIMUM_COG_BYTES)
     with rasterio.open(arguments.analysis) as dataset, ExitStack() as temporary_arrays:
         if (dataset.driver != "GTiff" or dataset.count != 1 or dataset.crs is None or
-                dataset.crs.to_epsg() != 3763 or dataset.nodata is None):
-            raise ValueError("analysis input is not the reviewed one-band EPSG:3763 DTM")
+                dataset.crs.to_epsg() not in ({3763, 5014, 5015, 5016} if national else {3763}) or dataset.nodata is None):
+            raise ValueError("analysis input is not a reviewed one-band metric DTM")
         projected_aoi = geometries if tuning_window is not None else [transform_geom("EPSG:4326", dataset.crs, geometry, precision=-1) for geometry in geometries]
         all_coordinates = []
         def collect(value: Any) -> None:
@@ -597,6 +621,8 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
             raise ValueError("tuning context exceeds its 600 metre bound")
         raw = from_bounds(west, south, east, north, dataset.transform).round_offsets().round_lengths()
         raw = raw.intersection(Window(0, 0, dataset.width, dataset.height))
+        if national:
+            raw = Window(0, 0, dataset.width, dataset.height)
         source_resolution = (abs(dataset.transform.a) + abs(dataset.transform.e)) / 2
         factor = max(1, round(configuration["analysisResolutionMetres"] / source_resolution))
         output_height = max(1, math.ceil(raw.height / factor))
@@ -620,6 +646,15 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
         face_mask = temporary_memmap(np.bool_)
         west, south, east, north = window_bounds(raw, dataset.transform)
         analysis_transform = rasterio.transform.from_bounds(west, south, east, north, output_width, output_height)
+        def world_cell(row: int, column: int) -> tuple[int, int]:
+            x, y = xy(analysis_transform, row, column, offset="center")
+            return (math.floor(x / 2), math.floor(y / 2))
+        def face_block(row: int, column: int) -> tuple[int, int]:
+            x, y = world_cell(row, column)
+            return (x // 32, y // 32)
+        if national and (abs(analysis_transform.a - 2) > 1e-8 or abs(analysis_transform.e + 2) > 1e-8 or
+                abs(west / 2 - round(west / 2)) > 1e-8 or abs(north / 2 - round(north / 2)) > 1e-8):
+            raise ValueError("national analysis must use the world-aligned 2 metre grid")
         tile_rows = max(1, MAXIMUM_ANALYSIS_TILE_CELLS // output_width)
         source_rows_per_output_row = raw.height / output_height
         for row_start in range(0, output_height, tile_rows):
@@ -655,7 +690,7 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
         if valid_count < 16:
             return {"resolutionMetres": configuration["analysisResolutionMetres"], "proposals": []}
         valid_elevations = np.asarray(elevations[valid], dtype=np.float32)
-        fill_value = float(np.median(valid_elevations))
+        fill_value = 0.0 if national else float(np.median(valid_elevations))
         del valid_elevations
         resolution = (abs(analysis_transform.a) + abs(analysis_transform.e)) / 2
 
@@ -706,7 +741,10 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
             face_count += int(np.count_nonzero(local_face_mask))
         if face_count > MAXIMUM_FACE_CELLS:
             raise ValueError("source-face mask exceeds its deterministic component bound")
-        components = connected_components(face_mask)
+        # GRID_V2 bounds component statistics and seed selection to stable 64 m
+        # world blocks. This removes whole-cliff dependencies across job edges.
+        # V1 remains unchanged for historical runs and tuning receipts.
+        components = connected_components(face_mask, face_block if national else None)
         proposals: list[Proposal] = []
         radius_cells = max(1, int(math.ceil(configuration["landing"]["patchRadiusMetres"] / resolution)))
         corridor_cells = max(0, int(math.floor(configuration["descent"]["corridorHalfWidthMetres"] / resolution)))
@@ -767,7 +805,8 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
                 continue
             maximum_slope = max(float(slope[row, column]) for row, column in component)
             maximum_curvature = max(abs(float(curvature[row, column])) for row, column in component)
-            component_id = f"component-{component_index:08d}"
+            component_id = ("face-" + canonical_sha256(sorted(world_cell(*cell) for cell in component))
+                            if national else f"component-{component_index:08d}")
             members = set(component)
             for seed in component_seeds(component, elevations, valid, resolution, source["seedSpacingMetres"]):
                 trace = d8_trace(elevations, valid, seed, resolution, configuration["descent"]["maximumTraceMetres"])
@@ -797,8 +836,8 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
                 )
                 if weighted < configuration["acceptanceScore"]:
                     continue
-                if tuning_window is not None and len(proposals) >= 50_000:
-                    raise ValueError("tuning context exceeds its raw candidate capacity")
+                if (tuning_window is not None or national) and len(proposals) >= 50_000:
+                    raise ValueError("context exceeds its raw candidate capacity")
                 proposals.append(Proposal(
                     landing_result.row, landing_result.column, component_id, component, seed, trace[:landing_result.trace_step + 1],
                     landing_result, maximum_slope, maximum_curvature, components_score, weighted,
@@ -810,8 +849,15 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
             return {"proposals": [{"point": list(xy(analysis_transform, proposal.row, proposal.column, offset="center")),
                     "seed": list(xy(analysis_transform, *proposal.seed, offset="center")), "weight": proposal.weighted_score}
                     for proposal in proposals]}
-        selected = deterministic_nms(proposals, configuration["minimumCandidateSeparationMetres"],
-                                     resolution, configuration["maximumCandidates"])
+        if national:
+            selected = bounded_local_nms(proposals, configuration["minimumCandidateSeparationMetres"], resolution)
+            selected = [p for p in selected if national_core[0] <= xy(analysis_transform, p.row, p.column)[0] < national_core[2]
+                        and national_core[1] <= xy(analysis_transform, p.row, p.column)[1] < national_core[3]]
+            if len(selected) > configuration["maximumCandidates"]:
+                raise ValueError("national cell exceeds candidate capacity; no partial cell is published")
+        else:
+            selected = deterministic_nms(proposals, configuration["minimumCandidateSeparationMetres"],
+                                         resolution, configuration["maximumCandidates"])
         if not selected:
             return {"resolutionMetres": round(resolution, 8), "proposals": []}
         projected = [xy(analysis_transform, proposal.row, proposal.column, offset="center") for proposal in selected]
@@ -825,14 +871,17 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
             corner_x = [x - half, x + half, x + half, x - half, x - half]
             corner_y = [y - half, y - half, y + half, y + half, y - half]
             footprint_x, footprint_y = transform(dataset.crs, "EPSG:4326", corner_x, corner_y)
-            trace_cells = [[row, column] for row, column in proposal.trace]
-            component_cells = [[row, column] for row, column in proposal.component_cells]
+            trace_cells = [list(world_cell(row,column)) if national else [row, column] for row, column in proposal.trace]
+            component_cells = [list(world_cell(row,column)) if national else [row, column] for row, column in proposal.component_cells]
             landing_cells = [[proposal.landing.row + row_delta, proposal.landing.column + column_delta]
                              for row_delta in range(-radius_cells, radius_cells + 1)
                              for column_delta in range(-radius_cells, radius_cells + 1)
                              if row_delta * row_delta + column_delta * column_delta <= radius_cells * radius_cells]
+            if national:
+                landing_cells = [list(world_cell(*cell)) for cell in landing_cells]
             output.append({
-                "stableGridKey": f"{proposal.row}:{proposal.column}:{proposal.component_id}:{proposal.seed[0]}:{proposal.seed[1]}",
+                "stableGridKey": (f"EPSG:{dataset.crs.to_epsg()}:{world_cell(proposal.row,proposal.column)[0]}:{world_cell(proposal.row,proposal.column)[1]}:{world_cell(*proposal.seed)[0]}:{world_cell(*proposal.seed)[1]}"
+                                  if national else f"{proposal.row}:{proposal.column}:{proposal.component_id}:{proposal.seed[0]}:{proposal.seed[1]}"),
                 "location": {"type": "Point", "coordinates": [round(longitudes[index], 8), round(latitudes[index], 8)]},
                 "footprint": {"type": "Polygon", "coordinates": [[[round(lon, 8), round(lat, 8)]
                     for lon, lat in zip(footprint_x, footprint_y, strict=True)]]},
@@ -864,6 +913,8 @@ def build_runtime_candidates(arguments: argparse.Namespace, configuration: dict[
                 "reasonCodes": list(proposal.reason_codes),
                 "traceSha256": canonical_sha256(trace_cells),
             })
+            if national:
+                output[-1]["metricLocation"] = [float(x), float(y)]
         return {"resolutionMetres": round(resolution, 8), "proposals": output}
 
 
@@ -874,6 +925,7 @@ def parse_arguments() -> argparse.Namespace:
     parser.add_argument("--access", required=True, type=absolute_path)
     parser.add_argument("--configuration", required=True, type=absolute_path)
     parser.add_argument("--output", required=True, type=absolute_path)
+    parser.add_argument("--national-core", nargs=4, type=float)
     return parser.parse_args()
 
 
@@ -886,7 +938,7 @@ def main() -> None:
     document = {
         "schemaVersion": 1,
         "contract": "topomare.rockdev.cliff-toe-candidates.v1",
-        "algorithm": "CLIFF_TOE_APRON_V1",
+        "algorithm": "CLIFF_TOE_APRON_GRID_V2" if arguments.national_core else "CLIFF_TOE_APRON_V1",
         **generated,
     }
     encoded = (json.dumps(document, ensure_ascii=True, separators=(",", ":")) + "\n").encode("utf-8")

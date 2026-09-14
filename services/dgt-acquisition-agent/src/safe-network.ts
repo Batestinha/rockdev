@@ -433,6 +433,14 @@ export async function safeRequest(urlValue: string | URL, options: SafeRequestOp
 }
 
 /** Open exactly one validated response stream. The caller must consume or destroy it. */
+export async function inspectResponse(urlValue:string|URL,options:SafeRequestOptions) {
+  const url=validateUrl(urlValue,options.policy);
+  await options.pacer?.wait();
+  const response=await openOnce(url,await resolvePublicAddress(url.hostname,options.resolver),options);
+  response.stream.destroy();
+  return {status:response.status,headers:response.headers};
+}
+
 export async function safeOpenStream(
   urlValue: string | URL,
   options: SafeRequestOptions,

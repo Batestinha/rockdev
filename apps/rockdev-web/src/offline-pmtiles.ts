@@ -1,13 +1,17 @@
 import {
-  canonicalJson,
+  canonicalJson, boundsIntersect, polygonBounds, createNationalMapPackPlan,
+  NationalMapPackManifestSchema,
+  type NationalMapPackManifest,
+  type RockdevMapCatalogV4,
   RockdevMapPackManifestV2Schema,
   RockdevMapPackManifestV2BundleSchema,
   type RockdevMapCatalog,
-  type RockdevMapCatalogV3,
+  type RockdevCurrentMapCatalog,
   type RockdevMapPackManifestV2Bundle,
   type RockdevMapSource,
   type RockdevMapSourceV3,
 } from "@topomare/rockdev-contracts";
+import { clearPortableImagery, mountPortableImagery, replacePortableRouting } from "./portable-map-registry.js";
 import { PMTiles, Protocol, TileType, type RangeResponse, type Source } from "pmtiles";
 import { mapSourceCoversPoint } from "./map-catalog-api.js";
 
@@ -142,6 +146,7 @@ class PortableBundleSource implements Source {
 const protocol = new Protocol({ metadata: true });
 let installed = false;
 const archives = new Map<string, PMTiles>();
+const nationalArchiveKeys = new Set<string>();
 
 export interface MountedPortableBundleSource {
   sourceId: string;
@@ -282,7 +287,7 @@ async function parsePortableV2Layout(file: File): Promise<{
 }
 
 function catalogSourceForBinding(
-  catalog: RockdevMapCatalogV3,
+  catalog: RockdevCurrentMapCatalog,
   binding: RockdevMapPackManifestV2Bundle["sources"][number],
 ): RockdevMapSourceV3 & { archiveUrl: string; archiveSha256: string; archiveByteSize: number } {
   const source = catalog.sources.find((candidate) => candidate.sourceId === binding.sourceId);
@@ -320,7 +325,7 @@ function parsePortablePmtilesHeader(bytes: Uint8Array, fileSize: number) {
 
 export async function verifyAndMountPortableMapPackV2(
   file: File,
-  catalog: RockdevMapCatalogV3,
+  catalog: RockdevCurrentMapCatalog,
   onProgress?: (phase: "OUTER" | "IMAGERY" | "GEOLOGY", completed: number, total: number) => void,
 ): Promise<MountedPortableMapPackV2> {
   const nameMatch = /^rockdev-arrabida-([a-f0-9]{64})\.rockdev-map-pack$/u.exec(file.name);
@@ -638,4 +643,97 @@ function latitudeTile(latitude: number, scale: number): number {
   return Math.max(0, Math.min(scale - 1, Math.floor(
     (1 - Math.asinh(Math.tan(radians)) / Math.PI) / 2 * scale,
   )));
+}
+
+
+export interface MountedNationalMapPack {
+  schemaVersion: 3; catalogVersion: string; outerSha256: string; byteSize: number;
+  manifest: NationalMapPackManifest;
+}
+export async function verifyAndMountNationalMapPack(
+  file: File, catalog: RockdevMapCatalogV4,
+  onProgress?: (completed: number, total: number) => void,
+): Promise<MountedNationalMapPack> {
+  const match=/^rockdev-portugal-([a-f0-9]{64})\.rockdev-map-pack$/u.exec(file.name);
+  if(!match||file.size<1536||file.size>17_179_869_184)throw new Error("This is not a bounded national map bundle");
+  const outerSha256=await hashPortableBlob(file,17_179_869_184,onProgress);
+  if(outerSha256!==match[1])throw new Error("Map bundle bytes differ from the filename digest");
+  let offset=0,manifest:NationalMapPackManifest|undefined;
+  const entries:{offset:number;size:number}[]=[];
+  for(let index=-1;index<(manifest?.files.length??0);index++) {
+    const entry=parseNormalizedUstarHeader(new Uint8Array(await file.slice(offset,offset+512).arrayBuffer()));offset+=512;
+    const expected=index===-1?"manifest.json":manifest!.files[index]!.path;
+    if(entry.name!==expected||offset+entry.byteSize>file.size)throw new Error("Map bundle entries differ from their frozen manifest");
+    if(index===-1) {
+      if(entry.byteSize<2||entry.byteSize>8*1024**2)throw new Error("Map manifest exceeds its size bound");
+      const text=new TextDecoder("utf-8",{fatal:true}).decode(await file.slice(offset,offset+entry.byteSize).arrayBuffer());
+      manifest=NationalMapPackManifestSchema.parse(JSON.parse(text));
+      const digest=async(value:unknown)=>{
+        const bytes=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(canonicalJson(value)));
+        return [...new Uint8Array(bytes)].map(b=>b.toString(16).padStart(2,"0")).join("");
+      };
+      const {manifestSha256,...unsigned}=manifest;
+      if(text!==canonicalJson(manifest)||await digest(unsigned)!==manifestSha256||await digest(manifest.plan)!==manifest.planSha256)
+        throw new Error("Map bundle manifest digest differs");
+      if(canonicalJson(manifest.plan.catalog)!==canonicalJson(catalog))
+        throw new Error("Use the saved map catalog that belongs to this bundle before mounting it");
+      const b=manifest.plan.request.bounds;
+      const coverage=catalog.coverage.filter(s=>s.product==="ORTHOPHOTO" &&
+        polygonBounds(s.coverage).some(p=>boundsIntersect(p,[b.west,b.south,b.east,b.north])));
+      const coverageSha=await digest(coverage);
+      const expected=createNationalMapPackPlan(catalog,manifest.plan.request,manifest.plan.packId,manifest.plan.createdAt,()=>coverageSha);
+      if(canonicalJson(expected)!==canonicalJson(manifest.plan))throw new Error("Offline plan differs from the approved map catalog and selection");
+    } else {
+      const binding=manifest!.files[index]!;
+      if(binding.byteSize!==entry.byteSize)throw new Error("Map file size differs from its manifest");
+      if(await hashPortableBlob(file.slice(offset,offset+entry.byteSize),8_589_934_592)!==binding.sha256)
+        throw new Error("Map file digest differs from its manifest");
+      if(binding.kind==="ROUTING") {
+        if(binding.sha256!==binding.sourceSha256||binding.byteSize!==binding.sourceByteSize)throw new Error("Offline routing differs from its frozen graph");
+      } else {
+        const header=parsePortablePmtilesHeader(new Uint8Array(await file.slice(offset,offset+127).arrayBuffer()),entry.byteSize);
+        if(header.minimumZoom<binding.minimumZoom!||header.maximumZoom>binding.maximumZoom!)throw new Error("Offline tile zoom differs from its plan");
+      }
+      entries.push({offset,size:entry.byteSize});
+    }
+    offset+=entry.byteSize;const padding=paddedUstarSize(entry.byteSize)-entry.byteSize;
+    if(new Uint8Array(await file.slice(offset,offset+padding).arrayBuffer()).some(b=>b!==0))throw new Error("Offline bundle padding is invalid");
+    offset+=padding;
+  }
+  if(!manifest||offset+1024!==file.size||new Uint8Array(await file.slice(offset).arrayBuffer()).some(b=>b!==0))
+    throw new Error("Offline bundle has trailing or missing bytes");
+  // Validate all bytes before publishing any source into the map protocol.
+  const graph=catalog.trailRoutingGraph;
+  const routingBindings=graph?.contract==="topomare.rockdev.trail-routing-graph.v2"?graph.shards:graph?[{...graph,shardId:"arrabida-trail-routing"}]:[];
+  const routing=manifest.files.flatMap((binding,index)=>{
+    if(binding.kind!=="ROUTING")return [];
+    const source=routingBindings.find(s=>s.shardId===binding.sourceId);
+    if(!source||source.archiveSha256!==binding.sourceSha256||source.archiveByteSize!==binding.sourceByteSize)throw new Error("Offline routing source differs from the catalog");
+    return [{source,entry:entries[index]!}];
+  });
+  const mapBindings=manifest.files.flatMap((binding,index)=>{
+    if(binding.kind==="ROUTING")return [];
+    const source=catalog.sources.find(s=>s.sourceId===binding.sourceId),entry=entries[index]!;
+    if(!source||source.sourceVersion!==binding.sourceVersion)throw new Error("Offline map source differs from the catalog");
+    const url=binding.kind==="ORTHOPHOTO_MOSAIC"?`https://rockdev.invalid/portable/${outerSha256}/${index}.pmtiles`
+      :"archiveUrl" in source?source.archiveUrl:undefined;
+    if(!url)throw new Error("Offline source has no archive binding");
+    return [{binding,source,url,archive:new PMTiles(new PortableBundleSource(url,file,entry.offset,entry.size))}];
+  });
+  await replacePortableRouting(outerSha256,routing.map(({source,entry})=>({
+    url:source.archiveUrl,body:file.slice(entry.offset,entry.offset+entry.size),
+  })));
+  // All validation and fallible storage work is complete. Publish synchronously.
+  for(const key of nationalArchiveKeys) {
+    const url=key.slice(key.indexOf("\u0000")+1);
+    archives.delete(key);protocol.tiles.delete(url);
+  }
+  nationalArchiveKeys.clear();clearPortableImagery();
+  for(const {binding,source,url,archive} of mapBindings) {
+    const key=`${source.sourceVersion}\u0000${url}`;
+    protocol.add(archive);archives.set(key,archive);nationalArchiveKeys.add(key);
+    if(binding.kind==="ORTHOPHOTO_MOSAIC")mountPortableImagery(source.sourceId,source.sourceVersion,
+      {url,minimumZoom:binding.minimumZoom!,maximumZoom:binding.maximumZoom!});
+  }
+  return {schemaVersion:3,catalogVersion:catalog.catalogVersion,outerSha256,byteSize:file.size,manifest};
 }

@@ -428,6 +428,17 @@ export const RockdevTrailRoutingGraphV1Schema = z.object({
 }).strict();
 export type RockdevTrailRoutingGraphV1 = z.infer<typeof RockdevTrailRoutingGraphV1Schema>;
 
+export const RockdevTrailRoutingGraphV2Schema=z.object({
+  contract:z.literal("topomare.rockdev.trail-routing-graph.v2"),graphVersion:NonEmptyIdentifierSchema,
+  sourceSnapshot:IsoDateTimeSchema,coverage:RockdevGeoJsonAreaSchema,
+  shards:z.array(RockdevTrailRoutingGraphV1Schema.extend({shardId:NonEmptyIdentifierSchema})).min(1).max(4096),
+}).strict().superRefine((graph,context)=>{
+  if(new Set(graph.shards.map(s=>s.shardId)).size!==graph.shards.length)context.addIssue({code:"custom",message:"Routing shard IDs must be unique"});
+  if(graph.shards.some(s=>s.graphVersion!==graph.graphVersion||s.sourceSnapshot!==graph.sourceSnapshot))context.addIssue({code:"custom",message:"Routing shards must share the source snapshot and algorithm"});
+});
+export type RockdevTrailRoutingGraphV2=z.infer<typeof RockdevTrailRoutingGraphV2Schema>;
+export type RockdevCurrentTrailRoutingGraph=RockdevTrailRoutingGraphV1|RockdevTrailRoutingGraphV2;
+
 export const RockdevMapCatalogV2Schema = z.object({
   schemaVersion: z.literal(2),
   contract: z.literal(ROCKDEV_MAP_CATALOG_V2_CONTRACT),
@@ -848,13 +859,160 @@ export type RockdevGeospatialDeploymentV3 = z.infer<
   typeof RockdevGeospatialDeploymentV3Schema
 >;
 
+// Coverage is a data-provider boundary, independent of the optional place tree.
+export const RockdevCoverageStateSchema = z.enum(["UNAVAILABLE", "QUEUED", "PROCESSING", "READY", "FAILED"]);
+export const RockdevTerritorySchema = z.enum(["MAINLAND", "MADEIRA", "AZORES"]);
+export const RockdevCoverageV4Schema = z.object({
+  sourceId: NonEmptyIdentifierSchema,
+  sourceVersion: NonEmptyIdentifierSchema,
+  title: z.string().trim().min(1).max(240),
+  territory: RockdevTerritorySchema,
+  product: z.enum(["ORTHOPHOTO", "DTM", "DSM", "VECTOR", "TRAILS", "ROUTING", "GEOLOGY"]),
+  coverage: RockdevGeoJsonAreaSchema,
+  acquiredAt: IsoDateTimeSchema.nullable(),
+  datePrecision:z.enum(["YEAR","MONTH","DAY","INSTANT","UNKNOWN"]).default("INSTANT"),
+  resolutionMetres: z.number().positive().max(1000).nullable(),
+  horizontalCrs: z.string().regex(/^(EPSG:[0-9]{4,6}|CRS:84)$/u),
+  verticalDatum: z.string().min(1).max(120).nullable(),
+  attribution: AttributionSchema,
+  rights: RockdevMapSourceRightsV3Schema,
+  metadataUrl: CredentialFreeHttpsUrlSchema,
+  minimumZoom: z.number().int().min(0).max(24),
+  maximumZoom: z.number().int().min(0).max(24),
+  state: RockdevCoverageStateSchema,
+  stateReason: z.string().min(1).max(500).nullable(),
+  detectorEligible: z.boolean(),
+  online: z.object({
+    kind: z.literal("WMS_RASTER"),
+    baseUrl: CredentialFreeHttpsBaseUrlSchema,
+    version: z.enum(["1.1.1", "1.3.0"]),
+    spatialReference: z.enum(["EPSG:3857", "CRS:84", "EPSG:4326"]),
+    layers: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._,: -]{0,511}$/u),
+    styles: z.string().regex(/^[A-Za-z0-9._,: -]{0,511}$/u).default(""),
+    format: z.enum(["image/png", "image/jpeg"]),
+    tileSize: z.literal(256),
+  }).strict().optional(),
+  hosted: z.array(z.object({
+    ...HostedArchiveCommonV3,
+    coverage: RockdevGeoJsonAreaSchema,
+    minimumZoom: z.number().int().min(0).max(24),
+    maximumZoom: z.number().int().min(0).max(24),
+  }).strict()).max(100).default([]),
+}).strict().superRefine((source, context) => {
+  if (source.minimumZoom > source.maximumZoom) context.addIssue({ code: "custom", message: "invalid zoom range" });
+  if (source.detectorEligible && (source.product !== "DTM" || !source.verticalDatum ||
+      source.resolutionMetres === null || source.resolutionMetres > 2 || !source.rights.analysisAllowed)) {
+    context.addIssue({ code: "custom", path: ["detectorEligible"], message: "fine terrain detection requires a licensed DTM of at most 2 m with a declared vertical datum" });
+  }
+  if (source.hosted.length && !source.rights.redistributionAllowed) {
+    context.addIssue({ code: "custom", message: "hosted data requires redistribution rights" });
+  }
+});
+export type RockdevCoverageV4 = z.infer<typeof RockdevCoverageV4Schema>;
+export const RockdevCoverageResponseV4Schema=z.object({
+  schemaVersion:z.literal(4),contract:z.literal("topomare.rockdev.coverage.v4"),catalogVersion:NonEmptyIdentifierSchema,
+  coverage:z.array(RockdevCoverageV4Schema).max(10000),
+  controls:z.array(z.object({territory:RockdevTerritorySchema,paused:z.boolean(),priority:z.number().int().min(0).max(100)}).strict()).max(3),
+  health:z.array(z.object({source_id:NonEmptyIdentifierSchema,last_success_at:IsoDateTimeSchema.nullable(),last_failure_at:IsoDateTimeSchema.nullable(),
+    failure_code:z.string().max(120).nullable(),retry_after:IsoDateTimeSchema.nullable()}).strict()).max(10000),
+}).strict();
+export type RockdevCoverageResponseV4=z.infer<typeof RockdevCoverageResponseV4Schema>;
+
+const NationalImagerySourceSchema = z.object({
+  ...MapSourceCommonV3,
+  minimumZoom: z.number().int().min(0).max(24),
+  maximumZoom: z.number().int().min(0).max(24),
+  kind: z.literal("XYZ_RASTER"),
+  role: z.literal("IMAGERY_BASEMAP"),
+  urlTemplate: XyzUrlTemplateSchema,
+  tileSize: z.literal(256),
+  mosaic: z.literal(true),
+}).strict();
+const NationalDemSourceSchema = RasterDemPmtilesSourceV3Schema.innerType().extend({
+  minimumZoom: z.number().int().min(0).max(24),
+  maximumZoom: z.number().int().min(0).max(24),
+  verticalDatum: z.string().min(1).max(120),
+  terrainModel: z.enum(["DTM", "DSM"]),
+}).superRefine((source, context) => {
+  if (source.terrainModel === "DSM" && source.terrainPurpose !== "VISUALIZATION") {
+    context.addIssue({ code: "custom", message: "DSM is visualization-only" });
+  }
+  if (source.terrainPurpose !== "ANALYSIS" && source.displayExaggeration === undefined) {
+    context.addIssue({ code: "custom", message: "display terrain requires an explicit exaggeration" });
+  }
+  if ((source.resolutionClass === "RENDER") !== (source.derivation !== undefined)) {
+    context.addIssue({ code: "custom", message: "render terrain requires its smoothing derivation" });
+  }
+});
+export const RockdevMapSourceV4Schema = z.union([
+  NationalImagerySourceSchema, NationalDemSourceSchema, RockdevMapSourceV3Schema,
+]);
+export type RockdevMapSourceV4 = z.infer<typeof RockdevMapSourceV4Schema>;
+export const RockdevMapCatalogV4Schema = z.object({
+  schemaVersion: z.literal(4),
+  contract: z.literal("topomare.rockdev.map-catalog.v4"),
+  catalogVersion: NonEmptyIdentifierSchema,
+  generatedAt: IsoDateTimeSchema,
+  territory: RockdevGeoJsonAreaSchema,
+  use: z.literal("NON_COMMERCIAL"),
+  coverage: z.array(RockdevCoverageV4Schema).max(10000),
+  sources: z.array(RockdevMapSourceV4Schema).min(1).max(1000),
+  trailRoutingGraph: z.union([RockdevTrailRoutingGraphV1Schema,RockdevTrailRoutingGraphV2Schema]).optional(),
+}).strict().superRefine((catalog, context) => {
+  for (const key of ["coverage", "sources"] as const) {
+    if (new Set(catalog[key].map(s => s.sourceId)).size !== catalog[key].length) {
+      context.addIssue({ code: "custom", path: [key], message: "source IDs must be unique" });
+    }
+  }
+});
+export type RockdevMapCatalogV4 = z.infer<typeof RockdevMapCatalogV4Schema>;
+export type RockdevCurrentMapCatalog = RockdevMapCatalogV3 | RockdevMapCatalogV4;
+
+export const RockdevGeospatialDeploymentV4Schema=RockdevGeospatialDeploymentV3Schema.innerType().extend({
+  schemaVersion:z.literal(4),contract:z.literal("topomare.rockdev.geospatial-deployment.v4"),
+  usageClass:z.literal("NON_COMMERCIAL"),catalog:RockdevMapCatalogV4Schema,
+  changedCatalogIds:z.array(NonEmptyIdentifierSchema).min(1).max(8192),
+  changedArtifactIds:z.array(NonEmptyIdentifierSchema).min(1).max(8192),
+  artifacts:RockdevGeospatialDeploymentV3Schema.innerType().shape.artifacts.min(1).max(8192),
+  derivationReceipts:z.array(RockdevGeospatialDerivationReceiptV3Schema).max(100),
+  nationalDerivations:z.array(z.object({
+    kind:z.enum(["NATIONAL_DSM","NATIONAL_TRAILS"]),receiptSha256:Sha256Schema,
+    receipt:z.record(z.unknown()),outputs:z.array(z.object({artifactId:NonEmptyIdentifierSchema,sha256:Sha256Schema}).strict()).min(1).max(8192),
+  }).strict()).min(1).max(100),
+}).superRefine((deployment,context)=>{
+  const bindings=new Map<string,{archiveUrl:string;archiveSha256:string;archiveByteSize:number}>();
+  for(const source of deployment.catalog.sources)if("archiveUrl" in source)bindings.set(source.sourceId,source);
+  const graph=deployment.catalog.trailRoutingGraph;
+  if(graph?.contract==="topomare.rockdev.trail-routing-graph.v2")for(const shard of graph.shards)bindings.set(shard.shardId,shard);
+  else if(graph)bindings.set("arrabida-trail-routing",graph);
+  const artifacts=new Map(deployment.artifacts.map(a=>[a.sourceId,a]));
+  if(artifacts.size!==deployment.artifacts.length||new Set(deployment.artifacts.map(a=>a.artifactId)).size!==artifacts.size||bindings.size!==artifacts.size)context.addIssue({code:"custom",message:"Hosted bindings and artifact inventory must match exactly"});
+  for(const [id,binding] of bindings) {
+    const artifact=artifacts.get(id);
+    if(!artifact||artifact.sha256!==binding.archiveSha256||artifact.byteSize!==binding.archiveByteSize||
+      !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(pmtiles|pbf)$/u.test(artifact.fileName)||
+      artifact.byteSize>64*1024**3||binding.archiveUrl!==`${deployment.publicMapOrigin}/maps/${artifact.fileName}`||
+      artifact.acquisitionUrl!==`${deployment.publicMapOrigin}/acquisition/${artifact.fileName}`)context.addIssue({code:"custom",message:`Unbound national artifact: ${id}`});
+  }
+  const artifactIds=new Set(deployment.artifacts.map(a=>a.artifactId)),catalogIds=new Set([...bindings.keys(),...deployment.catalog.sources.map(s=>s.sourceId)]);
+  for(const [values,available] of [[deployment.changedArtifactIds,artifactIds],[deployment.changedCatalogIds,catalogIds]] as const) {
+    if(new Set(values).size!==values.length||values.some(id=>!available.has(id)))context.addIssue({code:"custom",message:"Changed IDs must be unique current bindings"});
+  }
+  if(deployment.previousCatalogVersion===deployment.catalog.catalogVersion)context.addIssue({code:"custom",message:"Publication requires a new catalog revision"});
+  for(const derivation of deployment.nationalDerivations)for(const output of derivation.outputs) {
+    if(!deployment.artifacts.some(a=>a.artifactId===output.artifactId&&a.sha256===output.sha256))context.addIssue({code:"custom",message:"National derivation output differs from the artifact inventory"});
+  }
+});
+export type RockdevGeospatialDeploymentV4=z.infer<typeof RockdevGeospatialDeploymentV4Schema>;
+
 export const RockdevMapCatalogSchema = z.union([
+  RockdevMapCatalogV4Schema,
   RockdevMapCatalogV3Schema,
   RockdevMapCatalogV2Schema,
   RockdevMapCatalogV1Schema,
 ]);
 export type RockdevMapCatalog = z.infer<typeof RockdevMapCatalogSchema>;
-export type RockdevMapSource = RockdevMapSourceV1 | RockdevMapSourceV2 | RockdevMapSourceV3;
+export type RockdevMapSource = RockdevMapSourceV1 | RockdevMapSourceV2 | RockdevMapSourceV3 | RockdevMapSourceV4;
 
 export const RockdevDetectorCandidateV1Schema = z.object({
   candidateId: UuidSchema,

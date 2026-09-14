@@ -1,12 +1,13 @@
 import type {
   RockdevDetectorCandidateMapItem,
-  RockdevDetectorStatusV3Response,
+  RockdevCurrentDetectorStatus,
 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Input, Progress, Select, Space, Tag, Typography } from "antd";
 import { Camera, Crosshair, LocateFixed, Navigation } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
   loadDetectorStatus,
+  loadNationalCorrection,submitNationalCorrection,
   submitDetectorReview,
   uploadDetectorEvidence,
 } from "./detector-review-api.js";
@@ -27,7 +28,7 @@ function progressPercent(value: number, target: number): number {
   return Math.min(100, Math.round(value / target * 100));
 }
 
-function StatusSummary({ status }: { status: RockdevDetectorStatusV3Response }) {
+function StatusSummary({ status }: { status: RockdevCurrentDetectorStatus }) {
   const presentation = DETECTOR_STATE_PRESENTATION[status.state];
   return (
     <Space direction="vertical" size={4} className="site-detail-stack">
@@ -72,18 +73,20 @@ export function DetectorReviewPanel({
   candidate,
   onInspect,
   onNavigate,
+  onCreatePlace,
   onReviewed,
   embedded = false,
 }: {
   online: boolean;
-  status?: RockdevDetectorStatusV3Response;
+  status?: RockdevCurrentDetectorStatus;
   candidate?: RockdevDetectorCandidateMapItem;
   onInspect?: (coordinate: [number, number]) => void;
   onNavigate?: (coordinate: [number, number]) => void;
+  onCreatePlace?: (coordinate: [number,number]) => void;
   onReviewed?: () => void | Promise<void>;
   embedded?: boolean;
 }) {
-  const [loadedStatus, setLoadedStatus] = useState<RockdevDetectorStatusV3Response>();
+  const [loadedStatus, setLoadedStatus] = useState<RockdevCurrentDetectorStatus>();
   const [photo, setPhoto] = useState<File>();
   const [evidenceId, setEvidenceId] = useState<string>();
   const [gps, setGps] = useState<DetectorGpsFix>();
@@ -91,7 +94,19 @@ export function DetectorReviewPanel({
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [gpsBusy, setGpsBusy] = useState(false);
+  const [correction,setCorrection]=useState<Awaited<ReturnType<typeof loadNationalCorrection>>>();
+  const [correcting,setCorrecting]=useState(false),[correctionReason,setCorrectionReason]=useState(''),[correctionMutation,setCorrectionMutation]=useState('');
   const status = suppliedStatus ?? loadedStatus;
+  useEffect(()=>{setCorrecting(false);setCorrection(undefined);setCorrectionReason('');setCorrectionMutation(crypto.randomUUID());
+    if(!online||!candidate?.nationalSource)return;
+    const controller=new AbortController();void loadNationalCorrection(candidate.candidateId,controller.signal).then(v=>{if(!controller.signal.aborted)setCorrection(v);}).catch(()=>undefined);
+    return()=>controller.abort();
+  },[online,candidate?.candidateId,candidate?.nationalSource]);
+  const submit=async(review:Parameters<typeof submitDetectorReview>[0])=>{
+    if(correcting&&correction){if(correctionReason.trim().length<10)throw new Error('Explain the correction in at least 10 characters');
+      return submitNationalCorrection({reviewId:correction.reviewId,priorCorrectionId:correction.priorCorrectionId},correctionMutation,correctionReason,review);}
+    return submitDetectorReview(review,Boolean(candidate?.nationalSource));
+  };
 
   useEffect(() => {
     setPhoto(undefined);
@@ -140,7 +155,7 @@ export function DetectorReviewPanel({
     setBusy(true);
     setError(undefined);
     try {
-      await submitDetectorReview({
+      await submit({
         schemaVersion: 3,
         candidateId: candidate.candidateId,
         label: "UNSURE",
@@ -182,11 +197,11 @@ export function DetectorReviewPanel({
           width: declaration.width,
           height: declaration.height,
           capturedAt,
-        });
+        },correcting);
         retainedEvidenceId = completion.evidenceId;
         setEvidenceId(retainedEvidenceId);
       }
-      await submitDetectorReview(decisiveReviewRequest({
+      await submit(decisiveReviewRequest({
         candidateId: candidate.candidateId,
         label,
         evidenceId: retainedEvidenceId,
@@ -213,7 +228,7 @@ export function DetectorReviewPanel({
 
   if (!isCurrentDetectorCandidate(candidate)) return <Alert type="warning" showIcon
     message="This detector record is retired and cannot be reviewed in the current workspace." />;
-  const reviewable = detectorCandidateIsReviewable(candidate);
+  const reviewable = correcting||(!correction&&detectorCandidateIsReviewable(candidate));
   return (
     <div className={embedded ? "detector-review-embedded" : "detector-review-detail"}>
       <Space direction="vertical" className="site-detail-stack" size="middle">
@@ -256,7 +271,7 @@ export function DetectorReviewPanel({
                 : candidate.nearestWay.access === "UNKNOWN"
                   ? "Access is unknown: mapped does not mean permitted."
                   : undefined}
-            /> : <Alert type="warning" showIcon message="No physical access way was found within 50 km." />}
+            /> : <Alert type="warning" showIcon message="No physical access way is available in this source coverage." />}
           </div>
         ) : null}
         {candidate.experimentalGeology ? (
@@ -268,12 +283,18 @@ export function DetectorReviewPanel({
           />
         ) : null}
         <Space wrap>
+          {candidate.nationalSource && candidate.status==="CONFIRMED" && onCreatePlace
+            ? <Button type="primary" onClick={()=>onCreatePlace(candidate.location.coordinates)}>Add a place here</Button>:null}
           {onInspect ? <Button icon={<LocateFixed size={14} />} onClick={() => onInspect(candidate.location.coordinates)}>Center on map</Button> : null}
           {onNavigate ? <Button icon={<Navigation size={14} />} onClick={() => onNavigate(candidate.location.coordinates)}>
             {candidate.nearestWay?.access === "PRIVATE" || candidate.nearestWay?.access === "PROHIBITED"
               ? "Find safe alternative" : "Navigate"}
           </Button> : null}
         </Space>
+        {correction&&!correcting?<Button onClick={()=>setCorrecting(true)}>Correct field decision</Button>:null}
+        {correcting?<Space direction="vertical" style={{width:'100%'}}><Typography.Text>Record a correction to the retained decision. Earlier evidence stays in the history.</Typography.Text>
+          <Input.TextArea aria-label="Reason for field correction" placeholder="Why is this decision changing?" value={correctionReason} maxLength={1000} onChange={e=>setCorrectionReason(e.target.value)}/>
+          <Button onClick={()=>setCorrecting(false)}>Cancel correction</Button></Space>:null}
         {!reviewable ? (
           <Alert
             type="info"
@@ -316,11 +337,11 @@ export function DetectorReviewPanel({
             <Space wrap>
               <Button type="primary" loading={busy} disabled={!candidate.featureComplete}
                 onClick={() => void submitDecisive("POSITIVE")}>
-                Confirm boulder · create/transition Sector
+                {candidate.nationalSource ? "Confirm field observation" : "Confirm boulder · create/transition Sector"}
               </Button>
               <Button danger loading={busy} disabled={!candidate.featureComplete}
                 onClick={() => void submitDecisive("NEGATIVE")}>Not a boulder · suppress 250 m</Button>
-              <Button loading={busy} onClick={() => void submitUnsure()}>Unsure</Button>
+              <Button loading={busy} onClick={() => void submitUnsure()}>{correcting?"Withdraw decision":"Unsure"}</Button>
             </Space>
           </>
         )}

@@ -41,7 +41,7 @@ export const MerginEvidenceEntityKindSchema = z.enum([
 export const MerginEntityKindSchema = z.enum(["DEVELOPMENT_PLACE", "PHOTO_SUBMISSION"]);
 export type MerginEntityKind = z.infer<typeof MerginEntityKindSchema>;
 
-export const MerginDevelopmentPlacePayloadSchema = z.object({
+export const MerginDevelopmentPlacePayloadV2Schema = z.object({
   kind: z.enum(["REGION", "AREA", "SECTOR", "BOULDER"]),
   parentFeatureId: UuidSchema.nullable(),
   name: z.string().trim().min(1).max(240),
@@ -82,6 +82,12 @@ export const MerginDevelopmentPlacePayloadSchema = z.object({
     });
   }
 });
+// Field-v3 permits every place kind to stand alone; field-v2 remains strict.
+export const MerginDevelopmentPlacePayloadV3Schema = MerginDevelopmentPlacePayloadV2Schema.innerType().superRefine((place, context) => {
+  if (place.kind === "REGION" && place.parentFeatureId !== null) context.addIssue({code:z.ZodIssueCode.custom,path:["parentFeatureId"],message:"Regions cannot have parents"});
+  if (place.kind !== "BOULDER" && (place.notes !== undefined || place.location === null)) context.addIssue({code:z.ZodIssueCode.custom,message:"Container points are required; notes belong to Boulders"});
+});
+export const MerginDevelopmentPlacePayloadSchema = MerginDevelopmentPlacePayloadV3Schema;
 export type MerginDevelopmentPlacePayload = z.infer<
   typeof MerginDevelopmentPlacePayloadSchema
 >;
@@ -179,6 +185,9 @@ export const MerginChangesetEnvelopeV1Schema = z
   })
   .strict()
   .superRefine((envelope, context) => {
+    for (const [index, change] of envelope.changes.entries()) {
+      if (change.operation === "UPSERT" && change.entityKind === "DEVELOPMENT_PLACE" && !MerginDevelopmentPlacePayloadV2Schema.safeParse(change.payload).success) context.addIssue({code:z.ZodIssueCode.custom,path:["changes",index],message:"Field-v2 place shape is invalid"});
+    }
     const seen = new Set<string>();
     for (const [index, change] of envelope.changes.entries()) {
       const key = `${change.entityKind}:${change.featureId}`;
@@ -193,6 +202,18 @@ export const MerginChangesetEnvelopeV1Schema = z
     }
   });
 export type MerginChangesetEnvelopeV1 = z.infer<typeof MerginChangesetEnvelopeV1Schema>;
+
+export const MerginChangesetEnvelopeV2Schema = MerginChangesetEnvelopeV1Schema.innerType().extend({
+  schemaVersion:z.literal(2),fieldSchemaVersion:z.literal("rockdev-field-v3"),
+}).superRefine((envelope,context)=>{
+  const seen=new Set<string>();
+  for(const [index,change] of envelope.changes.entries()) {
+    const key=`${change.entityKind}:${change.featureId}`;
+    if(seen.has(key))context.addIssue({code:z.ZodIssueCode.custom,path:["changes",index],message:"Duplicate feature operation"});
+    seen.add(key);
+  }
+});
+export const MerginChangesetEnvelopeSchema = z.union([MerginChangesetEnvelopeV1Schema,MerginChangesetEnvelopeV2Schema]);
 
 export const RockdevPhotoUploadIntentRequestSchema = z
   .object({

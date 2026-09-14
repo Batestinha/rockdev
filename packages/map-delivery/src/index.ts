@@ -1,0 +1,216 @@
+import { createHash } from "node:crypto";
+import { constants } from "node:fs";
+import { mkdir, open, rename, statfs, unlink } from "node:fs/promises";
+import { basename, join } from "node:path";
+import sharp from "sharp";
+import { PMTiles } from "pmtiles";
+import { canonicalJson, coverageAtTile, boundsIntersect, polygonBounds, tileBounds,
+  type RockdevCoverageV4, type RockdevGeoJsonArea, type RockdevMapCatalogV4 } from "@topomare/rockdev-contracts";
+import type { Pool as DatabasePool } from "pg";
+
+const SIZE=256, MAX_BYTES=8*1024*1024, GIB=1024**3;
+const ALLOWED_HOSTS=new Set(["cartografia.dgterritorio.gov.pt","geoportal-irig.madeira.gov.pt","ambiente.azores.gov.pt"]);
+export class NationalTileError extends Error {
+  constructor(readonly code:string, readonly status:number) { super(code); }
+}
+export interface TileCache { get(key:string):Promise<Buffer|undefined>; put(key:string,data:Buffer):Promise<void> }
+export class NationalTileCache implements TileCache {
+  constructor(private readonly pool:DatabasePool, private readonly root:string, private readonly maximumBytes=128*GIB) {}
+  async get(key:string):Promise<Buffer|undefined> {
+    if (!/^[a-f0-9]{64}$/u.test(key)) throw new Error("invalid cache key");
+    let handle;
+    try {
+      handle=await open(join(this.root,key),constants.O_RDONLY|constants.O_NOFOLLOW);
+      const metadata=await handle.stat();
+      if (!metadata.isFile() || metadata.size<1 || metadata.size>MAX_BYTES) throw new Error("invalid cached tile");
+      const data=await handle.readFile();
+      await this.pool.query("UPDATE rockdev.national_tile_cache SET last_used_at=clock_timestamp() WHERE cache_key=$1 AND last_used_at<clock_timestamp()-interval '5 minutes'",[key]);
+      return data;
+    } catch(error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
+    finally { await handle?.close(); }
+  }
+  async put(key:string,data:Buffer):Promise<void> {
+    if (!/^[a-f0-9]{64}$/u.test(key) || !data.length || data.length>MAX_BYTES) throw new Error("invalid cache tile");
+    if (data.length>this.maximumBytes) return;
+    await mkdir(this.root,{recursive:true,mode:0o700});
+    const client=await this.pool.connect();
+    let temporary:string|undefined;
+    try {
+      await client.query("SELECT pg_advisory_lock(hashtextextended('rockdev:national-tile-cache',0))");
+      await client.query("BEGIN");
+      // All writers and eviction serialize. Readers tolerate eviction as a miss.
+      // Remove a prior copy and interrupted stage before reserving replacement
+      // bytes. A crash must not leave two files counted as one cache entry.
+      await client.query("SELECT cache_key FROM rockdev.national_tile_cache WHERE cache_key=$1 FOR UPDATE",[key]);
+      for(const path of [join(this.root,key),join(this.root,`.${key}.partial`)])
+        await unlink(path).catch(e=>{if(e.code!=="ENOENT")throw e;});
+      await client.query("DELETE FROM rockdev.national_tile_cache WHERE cache_key=$1",[key]);
+      const total=Number((await client.query<{bytes:string}>("SELECT coalesce(sum(byte_size),0)::text AS bytes FROM rockdev.national_tile_cache")).rows[0]!.bytes);
+      let disk=await statfs(this.root);
+      let required=Math.max(0,total+data.length-this.maximumBytes,Math.ceil(disk.blocks*disk.bsize*0.2)-disk.bavail*disk.bsize+data.length);
+      if(required>0) {
+        const oldest=await client.query<{cache_key:string;byte_size:string}>(`SELECT cache_key,byte_size FROM rockdev.national_tile_cache
+          WHERE pinned_until IS NULL OR pinned_until<clock_timestamp() ORDER BY last_used_at LIMIT 1000 FOR UPDATE`);
+        for(const row of oldest.rows) {
+          await unlink(join(this.root,row.cache_key)).catch(e=>{if(e.code!=="ENOENT") throw e;});
+          await unlink(join(this.root,`.${row.cache_key}.partial`)).catch(e=>{if(e.code!=="ENOENT")throw e;});
+          await client.query("DELETE FROM rockdev.national_tile_cache WHERE cache_key=$1",[row.cache_key]);
+          required-=Number(row.byte_size); if(required<=0) break;
+        }
+      }
+      disk=await statfs(this.root);
+      if(required>0 || disk.bavail*disk.bsize-data.length<disk.blocks*disk.bsize*0.2) { await client.query("COMMIT"); return; }
+      // Reserve bytes durably before writing. A crash can leave a counted cache
+      // miss; it cannot leave uncounted final tiles outside the storage budget.
+      await client.query(`INSERT INTO rockdev.national_tile_cache(cache_key,byte_size,pinned_until) VALUES($1,$2,clock_timestamp()+interval '1 minute')
+        ON CONFLICT(cache_key) DO UPDATE SET byte_size=excluded.byte_size,last_used_at=clock_timestamp(),pinned_until=excluded.pinned_until`,[key,data.length]);
+      await client.query("COMMIT");
+      temporary=join(this.root,`.${key}.partial`);
+      await unlink(temporary).catch(e=>{if(e.code!=="ENOENT")throw e;});
+      const handle=await open(temporary,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);
+      try {await handle.writeFile(data);await handle.sync();} finally {await handle.close();}
+      await rename(temporary,join(this.root,key)); temporary=undefined;
+      await client.query("UPDATE rockdev.national_tile_cache SET pinned_until=NULL WHERE cache_key=$1",[key]);
+    } catch(error) {await client.query("ROLLBACK").catch(()=>undefined);throw error;}
+    finally {if(temporary) await unlink(temporary).catch(()=>undefined);
+      await client.query("SELECT pg_advisory_unlock(hashtextextended('rockdev:national-tile-cache',0))").catch(()=>undefined);client.release();}
+  }
+}
+
+function mercatorY(latitude:number):number {return Math.log(Math.tan(Math.PI/4+Math.max(-85.05112878,Math.min(85.05112878,latitude))*Math.PI/360));}
+export function wmsRequest(source:NonNullable<RockdevCoverageV4["online"]>,z:number,x:number,y:number):URL {
+  const url=new URL(source.baseUrl);
+  if(url.protocol!=="https:" || !ALLOWED_HOSTS.has(url.hostname) || url.username || url.password || url.port) throw new NationalTileError("provider_not_approved",503);
+  const [w,s,e,n]=tileBounds(z,x,y);
+  const bbox=source.spatialReference==="EPSG:3857" ? [w*Math.PI/180*6378137,mercatorY(s)*6378137,e*Math.PI/180*6378137,mercatorY(n)*6378137]
+    : source.spatialReference==="EPSG:4326" && source.version==="1.3.0" ? [s,w,n,e] : [w,s,e,n];
+  url.search=new URLSearchParams({service:"WMS",request:"GetMap",version:source.version,layers:source.layers,styles:source.styles,
+    format:source.format,transparent:"true",width:String(SIZE),height:String(SIZE),
+    [source.version==="1.3.0"?"crs":"srs"]:source.spatialReference,bbox:bbox.join(",")}).toString();
+  return url;
+}
+async function boundedImage(response:Response):Promise<Buffer> {
+  if(!response.ok) throw new NationalTileError(`provider_http_${response.status}`,503);
+  if(!/^image\/(png|jpeg|webp)(;|$)/iu.test(response.headers.get("content-type")??"")) throw new NationalTileError("provider_image_required",503);
+  if(Number(response.headers.get("content-length"))>MAX_BYTES || !response.body) throw new NationalTileError("provider_response_too_large",503);
+  const chunks:Uint8Array[]=[]; let size=0; const reader=response.body.getReader();
+  try {for(;;) {const item=await reader.read();if(item.done)break;size+=item.value.byteLength;
+    if(size>MAX_BYTES) throw new NationalTileError("provider_response_too_large",503);chunks.push(item.value);}}
+  catch(error) {await reader.cancel().catch(()=>undefined);throw error;}
+  return Buffer.concat(chunks,size);
+}
+export async function reprojectWms(data:Buffer,crs:string,z:number,x:number,y:number):Promise<Buffer> {
+  const decoded=await sharp(data,{limitInputPixels:SIZE*SIZE,failOn:"error"}).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  if(decoded.info.width!==SIZE || decoded.info.height!==SIZE || decoded.info.channels!==4) throw new NationalTileError("provider_dimensions_invalid",503);
+  if(crs==="EPSG:3857") return decoded.data;
+  const [,south,,north]=tileBounds(z,x,y), result=Buffer.alloc(SIZE*SIZE*4);
+  // WMS geographic rows are linear in latitude; Mercator rows are not. Resample
+  // in world coordinates at pixel centers (bilinear), preserving alpha.
+  for(let row=0;row<SIZE;row++) {
+    const latitude=Math.atan(Math.sinh(Math.PI*(1-2*(y+(row+0.5)/SIZE)/2**z)))*180/Math.PI;
+    const sourceRow=Math.max(0,Math.min(SIZE-1,(north-latitude)/(north-south)*SIZE-0.5));
+    const lower=Math.floor(sourceRow), upper=Math.min(SIZE-1,lower+1), fraction=sourceRow-lower;
+    for(let column=0;column<SIZE*4;column++) result[row*SIZE*4+column]=Math.round(decoded.data[lower*SIZE*4+column]!*(1-fraction)+decoded.data[upper*SIZE*4+column]!*fraction);
+  }
+  return result;
+}
+async function mask(area:RockdevGeoJsonArea,z:number,x:number,y:number):Promise<Buffer> {
+  const polygons=area.type==="Polygon"?[area.coordinates]:area.coordinates;
+  const paths=polygons.map(polygon=>polygon.map(ring=>ring.map(([lon,lat],i)=>
+    `${i===0?"M":"L"}${(((lon+180)/360*2**z-x)*SIZE).toFixed(3)},${(((1-mercatorY(lat)/Math.PI)/2*2**z-y)*SIZE).toFixed(3)}`).join(" ")+"Z").join(" "));
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256">${paths.map(d=>`<path d="${d}" fill="white" fill-rule="evenodd"/>`).join("")}</svg>`;
+  return sharp(Buffer.from(svg),{limitInputPixels:SIZE*SIZE}).ensureAlpha().raw().toBuffer();
+}
+
+export class NationalTileService {
+  private readonly pending=new Map<string,Promise<Buffer>>();
+  private readonly archives=new Map<string,PMTiles>();
+  private readonly health=new Map<string,{failure:string;retryAt:number}>();
+  constructor(readonly catalog:RockdevMapCatalogV4,private readonly cache:TileCache,
+    private readonly options:{fetch?:typeof fetch;archiveRoot?:string;health?:(source:RockdevCoverageV4,failure:string|null)=>Promise<void>}={}) {}
+  providerHealth():Record<string,{failure:string;retryAt:number}> {return Object.fromEntries(this.health);}
+  async tile(sourceId:string,revision:string,z:number,x:number,y:number):Promise<Buffer> {
+    tileBounds(z,x,y);
+    if(revision!==this.catalog.catalogVersion) throw new NationalTileError("catalog_revision_unavailable",409);
+    const source=sourceId==="ortofotos"?undefined:this.catalog.coverage.find(s=>s.sourceId===sourceId);
+    if(sourceId!=="ortofotos" && !source) throw new NationalTileError("source_not_found",404);
+    const candidates=coverageAtTile(source?[source]:this.catalog.coverage,z,x,y);
+    const key=createHash("sha256").update(canonicalJson({revision,sourceId,z,x,y,sources:candidates})).digest("hex");
+    const hit=await this.cache.get(key).catch(()=>undefined);if(hit)return hit;
+    const pending=this.pending.get(key);if(pending)return pending;
+    if(this.pending.size>=4) throw new NationalTileError("tile_capacity_busy",429);
+    const work=this.render(candidates,z,x,y).then(async result=>{await this.cache.put(key,result).catch(()=>undefined);return result;}).finally(()=>this.pending.delete(key));
+    this.pending.set(key,work);return work;
+  }
+  private async render(sources:RockdevCoverageV4[],z:number,x:number,y:number):Promise<Buffer> {
+    const result=Buffer.alloc(SIZE*SIZE*4);let failed=false,contributed=false;
+    // Newest/finer sources own each pixel; older approved coverage fills gaps.
+    for(const source of sources) {
+      const coverageMask=await mask(source.coverage,z,x,y);
+      if(!coverageMask.some((n,i)=>i%4===3&&n>0&&result[i]===0))continue;
+      try {
+        const pixels=await this.sourcePixels(source,z,x,y);
+        if(!pixels)continue;
+        for(let i=0;i<result.length;i+=4) if(result[i+3]===0 && coverageMask[i+3]!>0 && pixels[i+3]!>0) {
+          pixels.copy(result,i,i,i+4);result[i+3]=Math.round(pixels[i+3]!*coverageMask[i+3]!/255);contributed=true;
+        }
+      } catch(error) {failed=true;if(sources.length===1)throw error;}
+    }
+    // Do not make an upstream outage into a permanent empty cached tile.
+    if(failed) throw new NationalTileError(contributed?"partial_provider_outage":"provider_unavailable",503);
+    return sharp(result,{raw:{width:SIZE,height:SIZE,channels:4}}).png().toBuffer();
+  }
+  private async sourcePixels(source:RockdevCoverageV4,z:number,x:number,y:number):Promise<Buffer|undefined> {
+    const bounds=tileBounds(z,x,y);
+    for(const hosted of source.hosted) {
+      if(!this.options.archiveRoot || z<hosted.minimumZoom || z>hosted.maximumZoom ||
+        !polygonBounds(hosted.coverage).some(b=>boundsIntersect(b,bounds)))continue;
+      const file=basename(new URL(hosted.archiveUrl).pathname);
+      if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.pmtiles$/u.test(file)) throw new Error("invalid hosted archive name");
+      let archive=this.archives.get(hosted.archiveSha256);
+      if(!archive) {
+        const path=join(this.options.archiveRoot,file);
+        archive=new PMTiles({getKey:()=>hosted.archiveSha256,getBytes:async(offset,length)=>{
+          if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||length<1||length>MAX_BYTES||offset<0||offset+length>hosted.archiveByteSize)throw new Error("invalid archive range");
+          const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
+          try {const stat=await handle.stat();if(!stat.isFile()||stat.size!==hosted.archiveByteSize)throw new Error("archive size mismatch");
+            const data=Buffer.alloc(length);const read=await handle.read(data,0,length,offset);if(read.bytesRead!==length)throw new Error("short archive read");
+            return {data:data.buffer as ArrayBuffer};}finally{await handle.close();}
+        }});this.archives.set(hosted.archiveSha256,archive);
+      }
+      let pixels:Buffer|undefined;
+      try {
+        const tile=await archive.getZxy(z,x,y);
+        if(tile)pixels=await reprojectWms(Buffer.from(tile.data),"EPSG:3857",z,x,y);
+      } catch {
+        // An unavailable retained archive must not prevent official delivery.
+        this.archives.delete(hosted.archiveSha256);
+        continue;
+      }
+      if(pixels) {
+        const hostedMask=await mask(hosted.coverage,z,x,y);
+        const complete=hostedMask.every((n,i)=>i%4!==3||(n===255&&pixels![i]===255));
+        if(complete)return pixels;
+        const fallback=source.online?await this.onlinePixels(source,z,x,y):Buffer.alloc(SIZE*SIZE*4);
+        for(let i=0;i<pixels.length;i+=4) if(hostedMask[i+3]!>0&&pixels[i+3]!>0) pixels.copy(fallback,i,i,i+4);
+        return fallback;
+      }
+    }
+    return source.online?this.onlinePixels(source,z,x,y):undefined;
+  }
+  private async onlinePixels(source:RockdevCoverageV4,z:number,x:number,y:number):Promise<Buffer> {
+    const state=this.health.get(source.sourceId);
+    if(state&&state.retryAt>Date.now())throw new NationalTileError(state.failure,503);
+    try {
+      const response=await (this.options.fetch??fetch)(wmsRequest(source.online!,z,x,y),{redirect:"error",signal:AbortSignal.timeout(15000)});
+      const result=await reprojectWms(await boundedImage(response),source.online!.spatialReference,z,x,y);
+      this.health.delete(source.sourceId);await this.options.health?.(source,null).catch(()=>undefined);return result;
+    }catch(error) {
+      const failure=error instanceof NationalTileError?error.code:"provider_request_failed";
+      this.health.set(source.sourceId,{failure,retryAt:Date.now()+60000});await this.options.health?.(source,failure).catch(()=>undefined);
+      throw new NationalTileError(failure,503);
+    }
+  }
+}
+
+export * from "./pack-plan.js";

@@ -11,15 +11,15 @@ export const DETECTOR_STATE_PRESENTATION: Record<
 > = {
   UNSEEDED: {
     color: "default",
-    label: "No source configured",
-    detail: "Create an Area in Work, then register and approve its LiDAR source in Admin and run a scan.",
+    label: "No processed LiDAR coverage",
+    detail: "Check national coverage for source availability and processing progress. Places are optional.",
   },
   AWAITING_SOURCE_APPROVAL: {
     color: "gold",
     label: "Awaiting source approval",
     detail: "An administrator must approve the exact registered source digest.",
   },
-  READY_FOR_SCAN: {color:"default",label:"Ready to scan",detail:"An approved Area source is ready for a detector run."},
+  READY_FOR_SCAN: {color:"default",label:"Ready to scan",detail:"Approved terrain coverage is ready for a detector run."},
   SCANNING: {
     color: "processing",
     label: "Scanning",
@@ -43,7 +43,7 @@ export const DETECTOR_STATE_PRESENTATION: Record<
   ACTIVE: {
     color: "green",
     label: "Active",
-    detail: "An eligible compact CNN may create bounded unvisited Sector proposals.",
+    detail: "An eligible compact CNN can score candidates for human review.",
   },
   FAILED: {
     color: "red",

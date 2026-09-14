@@ -1,6 +1,6 @@
 import {
   RockdevPlacePromotionV2RequestSchema, RockdevPlacePromotionSubmitRequestSchema,
-  RockdevPlacePromotionSnapshotV2Schema, RockdevPlacePromotionSubmissionResponseSchema, UuidSchema,
+  RockdevRetainedPlacePromotionSnapshotSchema, RockdevPlacePromotionSubmissionResponseSchema, UuidSchema,
   type RockdevPlacePromotionV2Request, type RockdevPlacePromotionSubmitRequest,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
@@ -15,14 +15,14 @@ async function result(response: Response): Promise<unknown> {
 }
 export async function createPromotionSnapshot(input: RockdevPlacePromotionV2Request) {
   const request = RockdevPlacePromotionV2RequestSchema.parse(input);
-  return RockdevPlacePromotionSnapshotV2Schema.parse(await result(await apiRequest("/v2/rockdev/place-promotion-snapshots", {
+  return RockdevRetainedPlacePromotionSnapshotSchema.parse(await result(await apiRequest("/v3/rockdev/place-promotion-snapshots", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
   })));
 }
 export async function loadPromotionSnapshot(snapshotId: string) {
   const id = UuidSchema.parse(snapshotId);
-  const snapshot = RockdevPlacePromotionSnapshotV2Schema.parse(await result(await apiRequest(
-    `/v2/rockdev/place-promotion-snapshots/${encodeURIComponent(id)}`,
+  const snapshot = RockdevRetainedPlacePromotionSnapshotSchema.parse(await result(await apiRequest(
+    `/v3/rockdev/place-promotion-snapshots/${encodeURIComponent(id)}`,
   )));
   if (snapshot.snapshotId !== id) throw new Error("Promotion snapshot identity mismatch");
   return snapshot;
@@ -31,7 +31,7 @@ export async function submitPromotionSnapshot(snapshotId: string, input: Rockdev
   const id = UuidSchema.parse(snapshotId);
   const request = RockdevPlacePromotionSubmitRequestSchema.parse(input);
   const receipt = RockdevPlacePromotionSubmissionResponseSchema.parse(await result(await apiRequest(
-    `/v2/rockdev/place-promotion-snapshots/${encodeURIComponent(id)}/catalog-submission`, {
+    `/v3/rockdev/place-promotion-snapshots/${encodeURIComponent(id)}/catalog-submission`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
     },
   )));

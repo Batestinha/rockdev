@@ -31,6 +31,21 @@
           "revokeReason": null
         }
       ]
+    },
+    {
+      "localProjectId": "rockdev-field-v3",
+      "projectName": "rockdev-field-v3",
+      "fieldSchemaVersion": "rockdev-field-v3",
+      "state": "active",
+      "disableReason": null,
+      "memberships": [
+        {
+          "topomareUserId": "00000000-0000-4000-8000-000000000002",
+          "role": "writer",
+          "state": "active",
+          "revokeReason": null
+        }
+      ]
     }
   ]
 }

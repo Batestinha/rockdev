@@ -2,7 +2,7 @@ import { apiRequest } from "@topomare/rockdev-web-ui";
 import { loadOfflineWorkspace, submitOfflineBatch } from "../src/offline-api.js";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RockdevOfflineSyncBatchV3Schema, RockdevOfflineWorkspaceManifestV6Schema } from "@topomare/rockdev-contracts";
+import { RockdevOfflineSyncBatchV3Schema, RockdevOfflineSyncBatchV4Schema, RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema } from "@topomare/rockdev-contracts";
 import { catalog } from "../../../packages/contracts/test/fixtures/map-catalog-v1.js";
 import { RockdevEncryptedOfflineStore, upgradeRockdevOfflineSnapshot } from "../src/offline-storage.js";
 
@@ -29,6 +29,22 @@ const batch = () => RockdevOfflineSyncBatchV3Schema.parse({
   operations: [{ kind: "PLACE_RENAME", operationId: id, target: { referenceKind: "ASSIGNED_PLACE",
     placeId: id, sourceFeatureId: id, expectedAggregateRevision: 2, expectedGeometryRevision: 1 },
     expectedName: "Old name", name: "New name", observedAt: timestamp }], objects: [],
+});
+const nationalWorkspace = () => {
+  const { snapshot } = upgradeRockdevOfflineSnapshot(workspaceV5());
+  return RockdevOfflineWorkspaceManifestV7Schema.parse({ ...snapshot.workspace,
+    schemaVersion: 7, contract: "topomare.rockdev.offline.v7", fieldSchemaVersion: "rockdev-field-v3",
+    projectId: null, projectVersion: null,
+    limits: { ...snapshot.workspace.limits, maximumPortablePackEntries: 57 },
+    placeHierarchy: { ...snapshot.workspace.placeHierarchy, truncated: false },
+  });
+};
+const nationalBatch = () => RockdevOfflineSyncBatchV4Schema.parse({ ...batch(),
+  batchId: "00000000-0000-4000-8000-000000000002", sequence: 2,
+  schemaVersion: 4, contract: "topomare.rockdev.offline-sync.v4", fieldSchemaVersion: "rockdev-field-v3",
+  projectId: "field-national",
+  operations: [{ kind: "PLACE_CREATE", operationId: id, featureId: id, placeKind: "BOULDER", parent: null,
+    name: "Standalone", location: { type: "Point", coordinates: [-25.5,37.8] }, observedAt: timestamp }],
 });
 const stores: RockdevEncryptedOfflineStore[] = [];
 async function createStore() {
@@ -78,6 +94,21 @@ describe("encrypted current offline workspace", () => {
     expect(await reopened.loadSnapshot()).toEqual(migrated);
     expect(await record("snapshot:v5")).toEqual({ ...original, id: "snapshot:v5" });
     expect((await reopened.queueEntries())[0]?.attempts).toBe(1);
+  });
+
+  it("saves a map-only national workspace and preserves mixed old and new queue versions across unlock", async () => {
+    const store = await createStore();
+    const snapshot = { identity: { id, displayName: "Field tester" }, cachedAt: timestamp,
+      mediaByPlace: {}, workspace: nationalWorkspace() };
+    await store.saveSnapshot(snapshot);
+    await store.enqueue(batch()); await store.enqueue(nationalBatch());
+    await store.markBatchSubmissionAttempted(id);
+    const oldBytes = await record(`queue:${id}`);
+    store.close();
+    const reopened = await RockdevEncryptedOfflineStore.unlock("123456"); stores.push(reopened);
+    expect(await reopened.loadSnapshot()).toEqual(snapshot);
+    expect(await reopened.pendingBatches()).toEqual([batch(), nationalBatch()]);
+    expect(await record(`queue:${id}`)).toEqual(oldBytes);
   });
 
   it.each([1, 2, 3, 4])("rejects workspace v%s without modifying saved bytes", async (version) => {
@@ -148,14 +179,26 @@ describe("current offline HTTP transport", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("accepts workspace v6 and refuses a retired server response without a downgrade request", async () => {
+  it("publishes a retained v4 batch through its own endpoint and rejects a crossed field marker", async () => {
+    const request = vi.mocked(apiRequest); request.mockReset();
+    const saved = nationalBatch();
+    request.mockResolvedValue(new Response(JSON.stringify({ batchId: saved.batchId, stage: "QUEUED",
+      acceptedAt: timestamp, replayed: false }), { status: 202 }));
+    await submitOfflineBatch(saved);
+    expect(request).toHaveBeenCalledWith("/v4/rockdev/offline/batches", expect.objectContaining({ body: JSON.stringify(saved) }));
+    request.mockClear();
+    await expect(submitOfflineBatch({ ...saved, fieldSchemaVersion: "rockdev-field-v2" } as unknown as typeof saved)).rejects.toThrow();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it("accepts workspace v7 and refuses an older server response without a downgrade request", async () => {
     const request = vi.mocked(apiRequest); request.mockReset();
     request.mockResolvedValueOnce(new Response(JSON.stringify(workspaceV5().workspace), { status: 200 }));
     await expect(loadOfflineWorkspace()).rejects.toThrow();
     expect(request).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledWith("/v3/rockdev/offline/workspace");
-    const { snapshot } = upgradeRockdevOfflineSnapshot(workspaceV5());
-    request.mockResolvedValueOnce(new Response(JSON.stringify(snapshot.workspace), { status: 200 }));
-    expect(await loadOfflineWorkspace()).toEqual(snapshot.workspace);
+    expect(request).toHaveBeenCalledWith("/v4/rockdev/offline/workspace");
+    const workspace = nationalWorkspace();
+    request.mockResolvedValueOnce(new Response(JSON.stringify(workspace), { status: 200 }));
+    expect(await loadOfflineWorkspace()).toEqual(workspace);
   });
 });

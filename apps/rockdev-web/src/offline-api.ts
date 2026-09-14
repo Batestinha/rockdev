@@ -1,10 +1,10 @@
 import {
-  RockdevFieldProjectConfigV1Schema,
+  RockdevFieldProjectConfigV2Schema,
   RockdevOfflineObjectUploadResponseSchema,
-  RockdevOfflineSyncBatchV3Schema,
+  RockdevRetainedOfflineSyncBatchSchema,
   RockdevOfflineSyncReceiptV1Schema,
-  RockdevOfflineWorkspaceManifestV6Schema,
-  type RockdevOfflineSyncBatchV3,
+  RockdevOfflineWorkspaceManifestV7Schema,
+  type RockdevRetainedOfflineSyncBatch,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 
@@ -20,25 +20,25 @@ async function responseError(response: Response): Promise<Error> {
 }
 
 export async function loadCurrentFieldProject() {
-  const response = await apiRequest("/v3/rockdev/offline/field-project");
+  const response = await apiRequest("/v4/rockdev/offline/field-project");
   if (!response.ok) throw await responseError(response);
-  return RockdevFieldProjectConfigV1Schema.parse(await response.json());
+  return RockdevFieldProjectConfigV2Schema.parse(await response.json());
 }
 
 export async function loadOfflineWorkspace(projectId?: string) {
   const query = new URLSearchParams();
   if (projectId !== undefined) query.set("projectId", projectId);
   const suffix = query.size === 0 ? "" : `?${query.toString()}`;
-  const response = await apiRequest(`/v3/rockdev/offline/workspace${suffix}`);
+  const response = await apiRequest(`/v4/rockdev/offline/workspace${suffix}`);
   if (!response.ok) throw await responseError(response);
-  return RockdevOfflineWorkspaceManifestV6Schema.parse(await response.json());
+  return RockdevOfflineWorkspaceManifestV7Schema.parse(await response.json());
 }
 
 export async function submitOfflineBatch(
-  batch: RockdevOfflineSyncBatchV3,
+  batch: RockdevRetainedOfflineSyncBatch,
 ) {
-  RockdevOfflineSyncBatchV3Schema.parse(batch);
-  const response = await apiRequest("/v3/rockdev/offline/batches", {
+  RockdevRetainedOfflineSyncBatchSchema.parse(batch);
+  const response = await apiRequest(`/v${batch.schemaVersion}/rockdev/offline/batches`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(batch),

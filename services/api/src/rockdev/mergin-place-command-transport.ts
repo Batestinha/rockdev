@@ -23,7 +23,7 @@ export const PlaceCommandBasisSchema = z.discriminatedUnion("kind",[
   z.object({...BasisBase,kind:z.enum(["REGION","AREA","SECTOR"]),lifecycle:RockdevPlaceLifecycleSchema,
     labelPoint:GeoJsonPointSchema,footprint:RockdevPlaceGeometryUpdateRequestSchema.shape.footprint,
     footprintMode:z.enum(["AUTOMATIC","CURATED","PROVISIONAL"])}).strict(),
-  z.object({...BasisBase,kind:z.literal("BOULDER"),parentId:UuidSchema,location:GeoJsonPointSchema.nullable(),
+  z.object({...BasisBase,kind:z.literal("BOULDER"),parentId:UuidSchema.nullable(),lifecycle:RockdevPlaceLifecycleSchema.optional(),location:GeoJsonPointSchema.nullable(),
     positionSource:z.enum(["MANUAL","GPS","MERGIN","DETECTOR"]).nullable()}).strict(),
 ]);
 export type PlaceCommandBasis = z.infer<typeof PlaceCommandBasisSchema>;
@@ -81,9 +81,10 @@ export function validatePlaceCommandPublication(value:unknown):PlaceCommandPubli
   if(hash(request)!==command.requestSha256||hash(basis)!==input.basisSha256||command.placeId!==basis.placeId||
     command.placeKind!==basis.kind||basis.sourceProjectId!==command.source.projectId||basis.sourceFeatureId!==command.source.featureId||
     request.expectedAggregateRevision!==basis.aggregateRevision||request.expectedGeometryRevision!==basis.geometryRevision||
-    (basis.kind==="REGION")!==(basis.parentId===null)||(basis.parentId===null)!==(input.parentFeatureId===null)) {
+    (basis.kind==="REGION"&&basis.parentId!==null)||(basis.parentId===null)!==(input.parentFeatureId===null)) {
     return failure("command_evidence_mismatch","Command identity, basis, revisions or digests differ");
   }
+  if (basis.kind==="BOULDER" && basis.parentId===null && (basis.lifecycle===undefined || command.source.fieldSchemaVersion!=="rockdev-field-v3")) return failure("command_evidence_mismatch","Standalone Boulder requires field-v3 lifecycle evidence");
   const expected:Record<string,unknown>={...basis,aggregateRevision:basis.aggregateRevision+1,
     geometryRevision:basis.geometryRevision+(["BOULDER_POSITION","CONTAINER_GEOMETRY"].includes(request.operation)?1:0)};
   if(request.operation==="RENAME") expected.name=request.name;
@@ -161,7 +162,7 @@ function nativePoint(value:Uint8Array|null):z.infer<typeof GeoJsonPointSchema>|n
 }
 function readNative(database:DatabaseSync,input:PlaceCommandPublicationInput,state:PlaceCommandBasis):NativeRow {
   const schema=database.prepare("SELECT schema_version FROM topomare_field_schema WHERE singleton=1").get();
-  if(schema?.schema_version!=="rockdev-field-v2") return failure("field_schema_mismatch","Command requires an existing field-v2 GeoPackage");
+  if(schema?.schema_version!==input.command.source.fieldSchemaVersion) return failure("field_schema_mismatch","Command requires an existing field-v2 GeoPackage");
   const geometry=database.prepare("SELECT column_name,geometry_type_name,srs_id,z,m FROM gpkg_geometry_columns WHERE table_name='development_places'").get();
   if(!geometry||geometry.column_name!=="geom"||geometry.geometry_type_name!=="POINT"||geometry.srs_id!==4326||geometry.z!==0||geometry.m!==0) {
     return failure("native_geometry_invalid","Native field geometry declaration changed");
@@ -169,7 +170,7 @@ function readNative(database:DatabaseSync,input:PlaceCommandPublicationInput,sta
   const row=database.prepare("SELECT * FROM development_places WHERE id=?").get(state.sourceFeatureId) as unknown as NativeRow|undefined;
   if(!row||row.kind!==state.kind||row.parent_id!==input.parentFeatureId||row.name!==state.name||
     row.aggregate_revision!==state.aggregateRevision||row.geometry_revision!==state.geometryRevision||
-    (state.kind!=="BOULDER"&&row.lifecycle!==state.lifecycle)||
+    ((state.kind!=="BOULDER"||state.parentId===null)&&row.lifecycle!==state.lifecycle)||
     !serializedGeometryMatches(nativePoint(row.geom),state.kind==="BOULDER"?state.location:state.labelPoint)) {
     return failure("native_basis_mismatch","Native place differs from the exact retained command basis or result");
   }
@@ -192,7 +193,7 @@ export function applyPlaceCommand(database:DatabaseSync,value:unknown):void {
     const geometryChanged=["BOULDER_POSITION","CONTAINER_GEOMETRY"].includes(request.operation);
     const updated=database.prepare(`UPDATE development_places SET name=?,lifecycle=?,aggregate_revision=?,geometry_revision=?,
       observed_at=?,geom=? WHERE id=? AND aggregate_revision=? AND geometry_revision=?`).run(
-      result.name,result.kind==="BOULDER"?before.lifecycle:result.lifecycle,result.aggregateRevision,result.geometryRevision,
+      result.name,result.kind==="BOULDER"&&result.parentId!==null?before.lifecycle:result.lifecycle!,result.aggregateRevision,result.geometryRevision,
       request.operation==="BOULDER_POSITION"?(request.observedAt??before.observed_at):before.observed_at,
       geometryChanged?(location===null?null:geoPackagePoint(location.coordinates[0],location.coordinates[1])):before.geom,
       result.sourceFeatureId,input.basis.aggregateRevision,input.basis.geometryRevision);

@@ -1,0 +1,14 @@
+# syntax=docker/dockerfile:1.7
+ARG ROCKDEV_NODE_IMAGE
+FROM ${ROCKDEV_NODE_IMAGE}
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+ARG ROCKDEV_NATIONAL_SEED_SHA256
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.national-seed-sha256=${ROCKDEV_NATIONAL_SEED_SHA256}
+COPY --chmod=0555 ops/national-detector/seed.mjs /usr/local/lib/rockdev/national-seed.mjs
+COPY --from=national_seed --chown=62004:62004 / /seed/
+RUN find /seed -type d -exec chmod 0500 {} + && find /seed -type f -exec chmod 0400 {} +
+USER 62004:62004
+ENTRYPOINT ["node","/usr/local/lib/rockdev/national-seed.mjs"]

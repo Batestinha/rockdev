@@ -16,6 +16,7 @@ export * from "./rockdev-detector-parameters.js";
 export * from "./rockdev-detector-tuning.js";
 export * from "./rockdev-dgt-acquisition.js";
 export * from "./rockdev-map.js";
+export * from "./national-geography.js";
 export * from "./rockdev-offline.js";
 export * from "./rockdev-places.js";
 export * from "./rockdev-actor.js";
@@ -31,3 +32,8 @@ export * from "./rockdev-drawpile-administration.js";
 export * from "./rockdev-lneg-current.js";
 
 export * from "./rockdev-place-browse.js";
+export * from "./rockdev-national-detector.js";
+
+export * from "./rockdev-national-map-pack.js";
+export * from "./rockdev-national-training.js";
+export * from "./rockdev-national-acquisition.js";

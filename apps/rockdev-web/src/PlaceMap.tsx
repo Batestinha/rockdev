@@ -2,7 +2,7 @@ import type {
   RockdevDetectorCandidateMapItem,
   RockdevMapCatalog,
   RockdevMapSource,
-  RockdevPlaceV2,
+  RockdevPlaceV3,
 } from "@topomare/rockdev-contracts";
 import maplibregl, {
   type GeoJSONSource,
@@ -54,6 +54,9 @@ export type TerrainMeasurement = {
   elevationMetres?: number;
   sourceId?: string;
   nativeResolutionMetres?: number;
+  verticalDatum?:string;
+  surfaceModel?:boolean;
+  sourceTitle?:string;
 } | {
   kind: "PROFILE";
   status: TerrainSampleStatus;
@@ -62,6 +65,9 @@ export type TerrainMeasurement = {
   samples: { distanceMetres: number; elevationMetres?: number }[];
   sourceId?: string;
   nativeResolutionMetres?: number;
+  verticalDatum?:string;
+  surfaceModel?:boolean;
+  sourceTitle?:string;
 };
 
 export interface MapNavigationOverlay {
@@ -265,7 +271,7 @@ export function catalogStyle(
       layers.push(
         {
           id: `${prefix}casing`, type: "line", source, layout,
-          "source-layer": overlay.sourceLayer, minzoom: 12,
+          "source-layer": overlay.sourceLayer, minzoom: overlay.minimumZoom,
           paint: {
             "line-color": ["case",
               ["in", ["get", "accessClass"], ["literal", ["PRIVATE", "PROHIBITED"]]],
@@ -276,7 +282,7 @@ export function catalogStyle(
         },
         {
           id: `${prefix}trails`, type: "line", source, layout,
-          "source-layer": overlay.sourceLayer, minzoom: 12,
+          "source-layer": overlay.sourceLayer, minzoom: overlay.minimumZoom,
           paint: {
             "line-color": ["match", ["get", "trailClass"],
               "TRACK", trailPresentation.TRACK.color,
@@ -346,7 +352,7 @@ function applyLayerSelection(
 }
 
 export function mapPointsGeoJson(
-  places: RockdevPlaceV2[],
+  places: RockdevPlaceV3[],
   selectedPlaceId: string | undefined,
   zoom: number,
 ): GeoJSON.FeatureCollection {
@@ -386,7 +392,7 @@ function emptyLine(): GeoJSON.FeatureCollection {
 
 function addInteractiveLayers(
   instance: MapLibreMap,
-  hierarchyPlaces: RockdevPlaceV2[],
+  hierarchyPlaces: RockdevPlaceV3[],
   selectedPlaceId: string | undefined,
   detectorCandidates: RockdevDetectorCandidateMapItem[],
   selectedDetectorCandidateId: string | undefined,
@@ -561,7 +567,7 @@ function applyTerrainSource(
 
 export function PlaceMap({
   hierarchyPlaces, selectedPlaceId, mapCatalog, baseSourceId, overlaySourceIds,
-  terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision, geologyArchiveRevision,
+  terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision, geologyArchiveRevision, portablePackRevision,
   onSelect, onCoordinatePick,
   online = true,
   detectorCandidates = [], showDetectorCandidates = false, selectedDetectorCandidateId,
@@ -570,7 +576,7 @@ export function PlaceMap({
   onDetectorCandidateSelect, onDraftMarkerChange,
   onTrailSegment, onTerrainMeasurement, onViewportChange,
 }: {
-  hierarchyPlaces: RockdevPlaceV2[];
+  hierarchyPlaces: RockdevPlaceV3[];
   selectedPlaceId?: string;
   detectorCandidates?: RockdevDetectorCandidateMapItem[];
   showDetectorCandidates?: boolean;
@@ -578,6 +584,7 @@ export function PlaceMap({
   mapCatalog?: RockdevMapCatalog;
   baseSourceId?: string;
   overlaySourceIds: string[];
+  portablePackRevision?: string;
   imageryArchiveRevision?: string;
   geologyArchiveRevision?: string;
   terrainEnabled: boolean;
@@ -631,7 +638,7 @@ export function PlaceMap({
   const showDetectorCandidatesRef = useRef(showDetectorCandidates);
   const baseSourceRef = useRef(baseSourceId);
   const overlaySourceIdsRef = useRef<readonly string[]>(overlaySourceIds);
-  const styleIdentity = siteMapStyleIdentity(mapCatalog?.catalogVersion);
+  const styleIdentity = `${siteMapStyleIdentity(mapCatalog?.catalogVersion)}:${portablePackRevision??"online"}`;
 
   onSelectRef.current = onSelect;
   onDetectorCandidateSelectRef.current = onDetectorCandidateSelect;
@@ -656,7 +663,7 @@ export function PlaceMap({
     if (!container.current) return;
     const terrainActive = terrainActiveRef.current;
     const initialView = viewState.current;
-    const analyticalSampler = mapCatalog ? new AnalyticalTerrainSampler(mapCatalog) : undefined;
+    const analyticalSampler = mapCatalog ? new AnalyticalTerrainSampler(mapCatalog,"MAP_MEASUREMENT") : undefined;
     const instance = new maplibregl.Map({
       container: container.current,
       style: catalogStyle(mapCatalog, baseSourceId, overlaySourceIds, terrainActive, online),
@@ -895,9 +902,9 @@ export function PlaceMap({
 
   useEffect(() => {
     const instance = map.current;
-    if (!instance || !loaded.current || !geologyArchiveRevision || mapCatalog?.schemaVersion !== 3) return;
+    if (!instance || !loaded.current || !geologyArchiveRevision || (mapCatalog?.schemaVersion !== 3 && mapCatalog?.schemaVersion !== 4)) return;
     const geology = mapCatalog.sources.find((source) => source.kind === "GEOLOGY_RASTER_PMTILES");
-    if (!geology) return;
+    if (!geology || geology.kind !== "GEOLOGY_RASTER_PMTILES") return;
     const source = instance.getSource(sourceName(mapCatalog, geology)) as
       { setUrl?: (url: string) => unknown } | undefined;
     source?.setUrl?.(`pmtiles://${geology.archiveUrl}`);

@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open, rename, unlink } from "node:fs/promises";
+import { mkdir, open, rename, unlink } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import {
   RockdevMapCatalogSchema,
   RockdevGeospatialDeploymentV3Schema,
+  RockdevGeospatialDeploymentV4Schema,
+  type RockdevGeospatialDeploymentV4,
   type RockdevGeospatialDeploymentV3,
   Sha256Schema,
   type RockdevMapCatalog,
@@ -131,10 +133,11 @@ type RockdevGeospatialDeploymentManifestV2 = z.infer<
   typeof RockdevGeospatialDeploymentManifestV2Schema
 >;
 export type RockdevGeospatialDeploymentManifest = RockdevGeospatialDeploymentManifestV1 |
-  RockdevGeospatialDeploymentManifestV2 | RockdevGeospatialDeploymentV3;
+  RockdevGeospatialDeploymentManifestV2 | RockdevGeospatialDeploymentV3 | RockdevGeospatialDeploymentV4;
 
 export const RockdevGeospatialDeploymentManifestSchema:
 z.ZodType<RockdevGeospatialDeploymentManifest, z.ZodTypeDef, unknown> = z.union([
+  RockdevGeospatialDeploymentV4Schema,
   RockdevGeospatialDeploymentV3Schema,
   RockdevGeospatialDeploymentManifestV2Schema,
   RockdevGeospatialDeploymentManifestV1Schema,
@@ -388,8 +391,11 @@ async function readCurrentCatalog(root: string): Promise<RockdevMapCatalog | und
 }
 
 function catalogArtifactBinding(catalog: RockdevMapCatalog, sourceId: string): unknown {
+  if(catalog.schemaVersion===4&&catalog.trailRoutingGraph?.contract==="topomare.rockdev.trail-routing-graph.v2") {
+    const shard=catalog.trailRoutingGraph.shards.find(s=>s.shardId===sourceId);if(shard)return shard;
+  }
   if (sourceId === "arrabida-trail-routing" &&
-      (catalog.schemaVersion === 2 || catalog.schemaVersion === 3)) {
+      (catalog.schemaVersion === 2 || catalog.schemaVersion === 3 || catalog.schemaVersion===4)) {
     return catalog.trailRoutingGraph;
   }
   return catalog.sources.find((source) => source.sourceId === sourceId);
@@ -416,7 +422,7 @@ export async function reusableArtifactSourceIds(
   manifest: RockdevGeospatialDeploymentManifest,
   root: string,
 ): Promise<Set<string>> {
-  const currentManifest = RockdevGeospatialDeploymentV3Schema.parse(manifest);
+  const currentManifest = RockdevGeospatialDeploymentV4Schema.or(RockdevGeospatialDeploymentV3Schema).parse(manifest);
   const current = await readCurrentCatalog(root);
   if (!current || current.catalogVersion !== currentManifest.previousCatalogVersion) return new Set();
   const changed = new Set(currentManifest.changedArtifactIds);
@@ -455,7 +461,11 @@ export async function publishGeospatialMapData(
   outputRoot: string,
 ): Promise<void> {
   // Historical manifests remain readable, but cannot publish active map data.
-  manifest = RockdevGeospatialDeploymentV3Schema.parse(manifest);
+  manifest = RockdevGeospatialDeploymentV4Schema.or(RockdevGeospatialDeploymentV3Schema).parse(manifest);
+  if(manifest.schemaVersion===4)for(const derivation of manifest.nationalDerivations) {
+    const {canonicalJson}=await import("@topomare/rockdev-contracts");
+    if(createHash("sha256").update(canonicalJson(derivation.receipt)).digest("hex")!==derivation.receiptSha256)throw new Error("national derivation receipt digest mismatch");
+  }
   if (!isAbsolute(outputRoot) || resolve(outputRoot) !== outputRoot || outputRoot === "/") {
     throw new Error("geospatial output root must be absolute, normalized, and scoped");
   }
@@ -467,6 +477,14 @@ export async function publishGeospatialMapData(
     await root.close();
   }
   const reusable = await reusableArtifactSourceIds(manifest, outputRoot);
+  // The API mounts only this subdirectory writable; published archives remain
+  // read-only. It contains evictable delivery tiles, never detector evidence.
+  await mkdir(join(outputRoot,"national-cache"),{recursive:true,mode:0o700});
+  const cacheDirectory=await open(join(outputRoot,"national-cache"),constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+  try {
+    if(((await cacheDirectory.stat()).mode & 0o777)!==0o700)await cacheDirectory.chmod(0o700);
+    if(process.getuid?.()===0)await cacheDirectory.chown(62004,62004);
+  } finally {await cacheDirectory.close();}
   for (const artifact of manifest.artifacts) {
     await acquireArtifact(outputRoot, artifact, reusable.has(artifact.sourceId));
   }

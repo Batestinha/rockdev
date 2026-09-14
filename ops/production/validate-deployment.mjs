@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {validateNationalGeospatialDeployment} from "./national-deployment-contract.mjs";
 
 import { constants } from "node:fs";
 import { createPrivateKey, createPublicKey, X509Certificate } from "node:crypto";
@@ -11,6 +12,7 @@ import { MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES } from
 
 export const schemaVersion = "topomare.deployment-validation.v1";
 export function protectedFileMaximumBytes(name) {
+  if (["national_bootstrap", "national_boundary"].includes(name)) return 8 * 1024 ** 2;
   return name === "geospatial_deployment_manifest"
     ? MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES
     : 64 * 1024;
@@ -19,6 +21,7 @@ const productionDirectory = fileURLToPath(new URL(".", import.meta.url));
 const composePath = resolve(productionDirectory, "compose.yaml");
 const detectorSeedComposePath = resolve(productionDirectory, "compose.detector-seed.yaml");
 const heavyComposePath = resolve(productionDirectory, "compose.heavy.yaml");
+const nationalComposePath = resolve(productionDirectory, "compose.national.yaml");
 const steadyServices = [
   "database", "api", "web", "map-acquisition", "map-pack-worker",
   "media-gateway", "media-retention-worker", "detector-tuning-worker",
@@ -34,7 +37,7 @@ const dgtAcquisitionSecretNames = new Set([
   "dgt_agent_platform_client_secret",
   "dgt_agent_machine_delegation",
 ]);
-const productionMigrationTargets = new Set(["058_optional_map_geology.sql"]);
+const productionMigrationTargets = new Set(["078_national_candidate_place_crs.sql"]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
@@ -141,10 +144,12 @@ function detectorSourceConfigured(environment) {
   return requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE") !== "UNCONFIGURED";
 }
 function activeImageKeys(environment) {
-  return [...imageKeys, ...(detectorSourceConfigured(environment) ? ["ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE"] : [])];
+  return [...imageKeys, ...(detectorSourceConfigured(environment) ? ["ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE"] : []),
+    ...(environment.has("ROCKDEV_NATIONAL_SEED_IMAGE") ? ["ROCKDEV_NATIONAL_SEED_IMAGE"] : [])];
 }
 function activeOperatorServices(environment) {
-  return [...operatorServices, ...(detectorSourceConfigured(environment) ? ["detector-source-seed", "detector-rollout-readiness"] : [])];
+  return [...operatorServices, ...(detectorSourceConfigured(environment) ? ["detector-source-seed", "detector-rollout-readiness"] : []),
+    ...(environment.has("ROCKDEV_NATIONAL_SEED_IMAGE") ? ["national-data-seed", "national-detector-bootstrap"] : [])];
 }
 
 function composeProfileArguments(dgtEnabled) {
@@ -173,6 +178,8 @@ function validateHttps(value, key, issuer = false) {
 }
 
 export function validateReleaseEnvironment(environment, { allowExample = false } = {}) {
+  invariant(environment.has("ROCKDEV_NATIONAL_SEED_IMAGE") === environment.has("ROCKDEV_NATIONAL_SEED_SHA256"), "national_seed_pair_invalid");
+  if(environment.has("ROCKDEV_NATIONAL_SEED_IMAGE"))invariant(/^[a-f0-9]{64}$/.test(environment.get("ROCKDEV_NATIONAL_SEED_SHA256")), "national_seed_digest_invalid");
   for (const key of activeImageKeys(environment)) validateImageReference(requireEnvironment(environment, key), key, allowExample);
   const secretRoot = requireEnvironment(environment, "ROCKDEV_PRODUCTION_SECRET_ROOT");
   invariant(secretRoot === "/etc/topomare/rockdev/secrets", "secret_root_invalid");
@@ -392,6 +399,23 @@ export function validateRenderedCompose(
     "compose_project_invalid");
   invariant(model?.name === projectName, "compose_project_invalid");
   const dgtEnabled = dgtAcquisitionEnabled(environment);
+  if(environment.has("ROCKDEV_NATIONAL_SEED_IMAGE")) {
+    const seed=model.services?.["national-data-seed"], bootstrap=model.services?.["national-detector-bootstrap"];
+    invariant(seed?.image===environment.get("ROCKDEV_NATIONAL_SEED_IMAGE") && seed.user==="62004:62004" &&
+      seed.network_mode==="none" && serviceNetworks(seed).length===0 && Number(seed.mem_limit)===192*1024**2 &&
+      JSON.stringify(seed.command)===JSON.stringify(["/seed","/var/lib/rockdev-detector",environment.get("ROCKDEV_NATIONAL_SEED_SHA256")]) &&
+      (seed.cap_add??[]).length===0 && (seed.secrets??[]).length===0 && seed.volumes?.length===3 &&
+      [["detector-data","/var/lib/rockdev-detector",false],["map-data","/map-data",true],["dgt-acquisition-data","/var/lib/rockdev-dgt-acquisition",true]].every(([source,target,ro])=>
+        seed.volumes.some(v=>v.type==="volume"&&v.source===source&&v.target===target&&(v.read_only===true)===ro)), "national_seed_boundary_invalid");
+    invariant(bootstrap?.image===environment.get("ROCKDEV_OPERATOR_IMAGE") &&
+      JSON.stringify(serviceNetworks(bootstrap))===JSON.stringify(["backend"]) &&
+      Number(bootstrap.mem_limit)===384*1024**2 && (bootstrap.cap_add??[]).length===0 && (bootstrap.volumes??[]).length===0 &&
+      JSON.stringify(bootstrap.command)===JSON.stringify(["scripts/bootstrap-national-detector.ts","--manifest","/run/secrets/provisioning-manifest",
+        "--bootstrap","/run/secrets/national-bootstrap","--boundary","/run/secrets/national-boundary","--routes","/run/secrets/national-routes",
+        "--agent-image-digest",environment.get("ROCKDEV_DGT_AGENT_IMAGE_DIGEST")]) &&
+      hasExactValues((bootstrap.secrets??[]).map(s=>s.source),["mergin_provisioning_manifest","mergin_operator_database_credential","national_bootstrap","national_boundary","national_routes"]),
+      "national_bootstrap_boundary_invalid");
+  }else invariant(!model.services?.["national-data-seed"]&&!model.services?.["national-detector-bootstrap"], "national_unconfigured_service_present");
   for (const serviceName of [...activeSteadyServices(environment), ...activeOperatorServices(environment)]) {
     const service = model.services?.[serviceName];
     invariant(service !== undefined, `compose_service_missing:${serviceName}`);
@@ -462,8 +486,8 @@ export function validateRenderedCompose(
       "http://mergin-server:5000" &&
     api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN ===
       "https://rockdevmap.topomare.de" &&
-    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID === "rockdev-field-v2" &&
-    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH === "topomare/rockdev-field-v2" &&
+    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID === "rockdev-field-v3" &&
+    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH === "topomare/rockdev-field-v3" &&
     String(api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_HANDOFF_TTL_MS) === "60000",
     "mergin_browser_session_configuration_invalid",
   );
@@ -493,6 +517,9 @@ export function validateRenderedCompose(
   );
   invariant(
     api.environment?.ROCKDEV_MAP_CATALOG_FILE === "/map-data/catalog.json" &&
+    api.environment?.ROCKDEV_MAP_CACHE_ROOT === "/map-cache" &&
+    (api.volumes ?? []).some(mount=>mount.source === "map-data" && mount.target === "/map-cache" &&
+      mount.volume?.subpath === "national-cache" && mount.read_only !== true) &&
     api.environment?.ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE ===
       "/run/secrets/detector-import-token" &&
     api.environment?.ROCKDEV_DETECTOR_SUBJECT_UUID ===
@@ -524,7 +551,7 @@ export function validateRenderedCompose(
   invariant(
     mapInit.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
     mapInit.mem_limit === String(256 * 1024 * 1024) &&
-    JSON.stringify(mapInit.cap_add) === JSON.stringify(["DAC_OVERRIDE"]) &&
+    JSON.stringify(mapInit.cap_add) === JSON.stringify(["DAC_OVERRIDE", "CHOWN"]) &&
     JSON.stringify(serviceNetworks(mapInit)) === JSON.stringify(["egress"]) &&
     (mapInit.command ?? [])[0] === "scripts/publish-geospatial-map-data.ts" &&
     (mapInit.command ?? []).includes("/run/secrets/geospatial-deployment-manifest") &&
@@ -537,7 +564,8 @@ export function validateRenderedCompose(
   const mapPackWorker = model.services["map-pack-worker"];
   invariant(
     mapPackWorker.image === requireEnvironment(environment, "ROCKDEV_MAP_PACK_WORKER_IMAGE") &&
-    JSON.stringify(serviceNetworks(mapPackWorker)) === JSON.stringify(["backend"]) &&
+    JSON.stringify(serviceNetworks(mapPackWorker)) === JSON.stringify(["backend", "egress"]) &&
+    JSON.stringify(mapPackWorker.profiles) === JSON.stringify(["heavy"]) &&
     mapPackWorker.environment?.ROCKDEV_MAP_PACK_DATABASE_URL_FILE ===
       "/run/secrets/database-url" &&
     mapPackWorker.environment?.ROCKDEV_MAP_PACK_MASTER_ARCHIVE ===
@@ -668,7 +696,9 @@ export function validateRenderedCompose(
       (dgtAgent.secrets ?? []).some((secret) =>
         secret.source === "dgt_agent_machine_delegation" &&
         secret.target === "machine-delegation") &&
-      (dgtAgent.volumes ?? []).length === 1 &&
+      (dgtAgent.volumes ?? []).length === 3 &&
+      dgtAgent.volumes.some(v=>v.source==="detector-data"&&v.target==="/var/lib/rockdev-detector"&&v.read_only===true) &&
+      dgtAgent.volumes.some(v=>v.source==="map-data"&&v.target==="/map-data"&&v.read_only===true) &&
       dgtAgent.volumes[0]?.source === "dgt-acquisition-data" &&
       dgtAgent.volumes[0]?.target === "/var/lib/rockdev-dgt-acquisition" &&
       dgtAgent.volumes[0]?.read_only !== true,
@@ -779,7 +809,7 @@ export function validateRenderedCompose(
     secretNames.push(secret.name);
     secretFiles.push(secret.file);
   }
-  const expectedSecretCount = dgtEnabled ? 70 : 68;
+  const expectedSecretCount = (dgtEnabled ? 70 : 68) + (environment.has("ROCKDEV_NATIONAL_SEED_IMAGE") ? 3 : 0);
   invariant(secretNames.length === expectedSecretCount &&
     new Set(secretNames).size === secretNames.length &&
     new Set(secretFiles).size === secretFiles.length, "secret_files_not_distinct");
@@ -812,12 +842,13 @@ function command(commandName, arguments_, options = {}) {
 export function renderCompose(
   environmentPath,
   projectName = "rockdev",
-  { dgtEnabled = false, detectorSeedEnabled = true } = {},
+  { dgtEnabled = false, detectorSeedEnabled = true, nationalSeedEnabled = false } = {},
 ) {
   return JSON.parse(command("docker", ["compose", "--project-name", projectName,
     "--env-file", environmentPath,
     "--file", composePath, "--file", heavyComposePath,
     ...(detectorSeedEnabled ? ["--file", detectorSeedComposePath] : []),
+    ...(nationalSeedEnabled ? ["--file", nationalComposePath] : []),
     ...composeProfileArguments(dgtEnabled),
     "config", "--format", "json"]));
 }
@@ -849,6 +880,7 @@ function hasExactValues(values, expected) {
 }
 
 export function validateGeospatialDeploymentManifest(geospatial, environment) {
+  if(geospatial?.schemaVersion===4)return validateNationalGeospatialDeployment(geospatial,environment);
   const sources = geospatial?.catalog?.sources;
   const artifacts = geospatial?.artifacts;
   const isV3 = geospatial?.schemaVersion === 3 &&
@@ -1022,7 +1054,7 @@ export function validateMerginProvisioningManifest(manifest, environment, creden
   const disabledAccounts = Array.isArray(manifest?.accounts)
     ? manifest.accounts.filter((account) => account?.state === "disabled")
     : [];
-  const memberships = manifest?.projects?.[0]?.memberships;
+  const memberships = manifest?.projects?.find(p=>p.localProjectId==="rockdev-field-v3")?.memberships;
   const activeAccount = activeAccounts[0];
   const activeMembership = Array.isArray(memberships)
     ? memberships.filter((membership) => membership?.state === "active")
@@ -1044,12 +1076,13 @@ export function validateMerginProvisioningManifest(manifest, environment, creden
       (account.state === "active" ? account.disableReason === null :
         typeof account.disableReason === "string" && account.disableReason.length > 0)) &&
     Array.isArray(manifest.projects) &&
-    manifest.projects.length === 1 &&
-    manifest.projects[0].localProjectId === "rockdev-field-v2" &&
-    manifest.projects[0].projectName === "rockdev-field-v2" &&
-    manifest.projects[0].fieldSchemaVersion === "rockdev-field-v2" &&
-    manifest.projects[0].state === "active" && manifest.projects[0].disableReason === null &&
-    Array.isArray(manifest.projects[0]?.memberships) &&
+    manifest.projects.length === 2 &&
+    ["rockdev-field-v2","rockdev-field-v3"].every(id=>manifest.projects.filter(p=>p.localProjectId===id&&p.projectName===id&&p.fieldSchemaVersion===id).length===1) &&
+    manifest.projects.every(project=>project.state==="active"&&project.disableReason===null&&Array.isArray(project.memberships)&&
+      project.memberships.length===manifest.accounts.length&&new Set(project.memberships.map(m=>m.topomareUserId)).size===manifest.accounts.length&&
+      project.memberships.every(m=>{const a=manifest.accounts.find(a=>a.topomareUserId===m.topomareUserId);
+        return a&&m.role==="writer"&&(a.state==="active"?m.state==="active"&&m.revokeReason===null:m.state==="revoked"&&typeof m.revokeReason==="string"&&m.revokeReason.length>0);})) &&
+    Array.isArray(memberships) &&
     memberships.length === manifest.accounts.length && activeMembership.length === 1 &&
     activeMembership[0]?.topomareUserId === activeAccount?.topomareUserId &&
     memberships.every((membership) => {
@@ -1314,6 +1347,7 @@ export async function validateDeployment({
   const model = renderCompose(environmentPath, projectName, {
     dgtEnabled: dgtAcquisitionEnabled(environment),
     detectorSeedEnabled: detectorSourceConfigured(environment),
+    nationalSeedEnabled: environment.has("ROCKDEV_NATIONAL_SEED_IMAGE"),
   });
   validateRenderedCompose(model, environment, { allowExample, projectName });
   if (!allowExample) {

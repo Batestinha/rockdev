@@ -1,4 +1,4 @@
-import type { RockdevPlaceV2, RockdevPlacePromotionSnapshotV2, RockdevPlacePromotionSubmissionResponse } from "@topomare/rockdev-contracts";
+import type { RockdevPlaceV3, RockdevRetainedPlacePromotionSnapshot, RockdevPlacePromotionSubmissionResponse } from "@topomare/rockdev-contracts";
 import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Input, Select, Space, Typography } from "antd";
 import { ExternalLink, FileCheck2, Send } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -6,12 +6,12 @@ import { configuredCatalogReviewUrl } from "./config.js";
 import { createPromotionSnapshot, loadPromotionSnapshot, submitPromotionSnapshot } from "./promotion-api.js";
 
 export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalogReviewConfigurationError }: {
-  place: RockdevPlaceV2;
+  place: RockdevPlaceV3;
   catalogReviewUrlTemplate?: string;
   catalogReviewConfigurationError?: string;
 }) {
   const [visibility, setVisibility] = useState<"PRIVATE" | "MEMBERS" | "PUBLIC">("MEMBERS");
-  const [snapshot, setSnapshot] = useState<RockdevPlacePromotionSnapshotV2>();
+  const [snapshot, setSnapshot] = useState<RockdevRetainedPlacePromotionSnapshot>();
   const [receipt, setReceipt] = useState<RockdevPlacePromotionSubmissionResponse>();
   const [snapshotId, setSnapshotId] = useState("");
   const [reviewed, setReviewed] = useState(false);

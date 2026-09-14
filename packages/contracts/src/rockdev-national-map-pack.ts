@@ -1,0 +1,133 @@
+import { z } from "zod";
+import { IsoDateTimeSchema, NonEmptyIdentifierSchema, Sha256Schema, UuidSchema } from "./common.js";
+import { boundsIntersect, polygonBounds } from "./national-geography.js";
+import { RockdevMapCatalogV4Schema, type RockdevMapCatalogV4 } from "./rockdev-map.js";
+
+export const NationalPackBoundsSchema = z.object({
+  west: z.number().min(-31.7).max(-5.8), east: z.number().min(-31.7).max(-5.8),
+  south: z.number().min(29).max(42.5), north: z.number().min(29).max(42.5),
+}).strict().refine(b => b.west < b.east && b.south < b.north &&
+  (b.east-b.west)*(b.north-b.south)*12392*Math.cos((b.north+b.south)*Math.PI/360) <= 500,
+"Choose a map extent no larger than 500 square kilometres");
+
+export const NationalMapPackRequestSchema = z.object({
+  schemaVersion: z.literal(3), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
+  bounds: NationalPackBoundsSchema, maximumZoom: z.number().int().min(8).max(19),
+  sourceIds: z.array(NonEmptyIdentifierSchema).min(1).max(8), includeRouting: z.boolean(),
+}).strict().refine(r => new Set(r.sourceIds).size === r.sourceIds.length, "Map sources must be unique");
+export type NationalMapPackRequest = z.infer<typeof NationalMapPackRequestSchema>;
+
+export const NationalMapPackFilePlanSchema = z.object({
+  sourceId: NonEmptyIdentifierSchema, sourceVersion: NonEmptyIdentifierSchema,
+  kind: z.enum(["PMTILES", "ORTHOPHOTO_MOSAIC", "ROUTING"]),
+  path: z.string().regex(/^(maps\/\d{1,2}\.pmtiles|routing\/\d{1,2}\.pbf)$/u),
+  sourceSha256: Sha256Schema, sourceByteSize: z.number().int().positive().safe().nullable(),
+  minimumZoom: z.number().int().min(0).max(19).nullable(),
+  maximumZoom: z.number().int().min(0).max(19).nullable(),
+  plannedTiles: z.number().int().min(0).max(20_000),
+}).strict();
+export const NationalMapPackPlanSchema = z.object({
+  schemaVersion: z.literal(3), contract: z.literal("topomare.rockdev.map-pack-plan.v3"),
+  packId: UuidSchema, request: NationalMapPackRequestSchema, catalog: RockdevMapCatalogV4Schema,
+  createdAt: IsoDateTimeSchema, files: z.array(NationalMapPackFilePlanSchema).min(1).max(56),
+}).strict().superRefine((p,ctx) => {
+  if(p.request.catalogVersion!==p.catalog.catalogVersion || new Set(p.files.map(f=>f.path)).size!==p.files.length ||
+    new Set(p.files.map(f=>f.sourceId)).size!==p.files.length || p.files.reduce((n,f)=>n+f.plannedTiles,0)>20_000 ||
+    p.files.filter(f=>f.kind==="ROUTING").reduce((n,f)=>n+(f.sourceByteSize??0),0)>67_108_864) {
+    ctx.addIssue({code:"custom",message:"Map-pack plan exceeds its bound or contains conflicting source bindings"});
+  }
+});
+export type NationalMapPackPlan = z.infer<typeof NationalMapPackPlanSchema>;
+
+export const NationalMapPackManifestSchema = z.object({
+  schemaVersion: z.literal(3), contract: z.literal("topomare.rockdev.map-pack.v3"),
+  plan: NationalMapPackPlanSchema, planSha256: Sha256Schema,
+  files: z.array(NationalMapPackFilePlanSchema.extend({
+    sha256: Sha256Schema, byteSize: z.number().int().positive().max(8_589_934_592),
+  }).strict()).min(1).max(56),
+  manifestSha256: Sha256Schema,
+}).strict().superRefine((m,ctx) => {
+  if(m.files.length!==m.plan.files.length || m.files.reduce((n,f)=>n+f.byteSize,0)>17_179_869_184) {
+    ctx.addIssue({code:"custom",message:"Map-pack files do not match the bounded plan"});
+  }
+  m.files.forEach((file,index)=>{
+    const expected=m.plan.files[index];
+    if(!expected || Object.keys(expected).some(key=>file[key as keyof typeof expected]!==expected[key as keyof typeof expected])) {
+      ctx.addIssue({code:"custom",path:["files",index],message:"Map-pack source identity differs from the frozen plan"});
+    }
+  });
+});
+export type NationalMapPackManifest = z.infer<typeof NationalMapPackManifestSchema>;
+export const NationalMapPackStatusSchema = z.object({
+  schemaVersion: z.literal(3), packId: UuidSchema, requestId: UuidSchema,
+  state: z.enum(["QUEUED","BUILDING","READY","FAILED","EXPIRED"]),
+  catalogVersion: NonEmptyIdentifierSchema, bounds: NationalPackBoundsSchema,
+  completedFiles: z.number().int().min(0).max(56), totalFiles: z.number().int().min(1).max(56),
+  requestedAt: IsoDateTimeSchema, expiresAt: IsoDateTimeSchema.nullable(),
+  fileName: z.string().regex(/^rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack$/u).nullable(),
+  sha256: Sha256Schema.nullable(), byteSize: z.number().int().min(0).max(17_179_869_184),
+  failureCode: z.string().regex(/^[a-z][a-z0-9_]{0,119}$/u).nullable(),
+}).strict().superRefine((p,ctx)=>{
+  if(p.state==="READY" && (!p.fileName||!p.sha256||!p.fileName.includes(p.sha256)||!p.expiresAt||p.byteSize===0))
+    ctx.addIssue({code:"custom",message:"Ready packs require a complete immutable file binding"});
+});
+export type NationalMapPackStatus = z.infer<typeof NationalMapPackStatusSchema>;
+
+/** Bound before allocating. Half-open tile ranges prevent duplicate edge rows. */
+export function nationalPackTiles(bounds: z.infer<typeof NationalPackBoundsSchema>, minimumZoom: number, maximumZoom: number): [number,number,number][] {
+  const tiles:[number,number,number][]=[];
+  const row=(lat:number,z:number)=>(1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*2**z;
+  for(let z=minimumZoom;z<=maximumZoom;z++) {
+    const x0=Math.floor((bounds.west+180)/360*2**z),x1=Math.ceil((bounds.east+180)/360*2**z)-1;
+    const y0=Math.floor(row(bounds.north,z)),y1=Math.ceil(row(bounds.south,z))-1;
+    if(tiles.length+(x1-x0+1)*(y1-y0+1)>20_000)throw new Error("Choose a smaller extent or lower offline zoom (20,000 tiles maximum)");
+    for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)tiles.push([z,x,y]);
+  }
+  return tiles;
+}
+
+export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: NationalMapPackRequest, packId: string, createdAt: string, coverageDigest: (coverage: unknown) => string): NationalMapPackPlan {
+  const request = NationalMapPackRequestSchema.parse(input);
+  if (request.catalogVersion !== catalog.catalogVersion) throw new Error("Refresh the map before requesting this download");
+  const b = request.bounds, bounds:[number,number,number,number] = [b.west,b.south,b.east,b.north];
+  if (!polygonBounds(catalog.territory).some(p => boundsIntersect(p,bounds))) throw new Error("The selection is outside Portugal");
+  const files: NationalMapPackPlan["files"] = [];
+  for (const [index,sourceId] of request.sourceIds.entries()) {
+    const source = catalog.sources.find(s => s.sourceId === sourceId);
+    if (!source) throw new Error("The selected map source is unavailable");
+    const minimumZoom = Math.min(19,source.minimumZoom), maximumZoom = Math.min(request.maximumZoom,source.maximumZoom);
+    if (minimumZoom>maximumZoom) throw new Error(`${source.title} is unavailable at the selected zoom`);
+    const common = { sourceId, sourceVersion: source.sourceVersion, path: `maps/${index}.pmtiles`,
+      minimumZoom, maximumZoom, plannedTiles: nationalPackTiles(b,minimumZoom,maximumZoom).length };
+    if (source.kind === "XYZ_RASTER" && "mosaic" in source && source.mosaic) {
+      const coverage = catalog.coverage.filter(s=>s.product==="ORTHOPHOTO" && polygonBounds(s.coverage).some(p=>boundsIntersect(p,bounds)));
+      if (!coverage.length) throw new Error("No verified orthophoto coverage is available for this selection");
+      if (coverage.some(s => s.state!=="READY" || !s.rights.offlineAllowed || !s.rights.redistributionAllowed)) {
+        throw new Error("Ortofotos cannot be downloaded for this selection: source access or offline rights are unverified");
+      }
+      files.push({ ...common, kind: "ORTHOPHOTO_MOSAIC", sourceSha256: coverageDigest(coverage), sourceByteSize: null });
+    } else {
+      if (!("archiveUrl" in source) || !source.rights.offlineAllowed || !source.rights.redistributionAllowed)
+        throw new Error(`${source.title} does not permit offline map downloads`);
+      if (!polygonBounds(source.coverage).some(p => boundsIntersect(p,bounds))) throw new Error(`${source.title} does not cover this selection`);
+      files.push({ ...common, kind: "PMTILES", sourceSha256: source.archiveSha256, sourceByteSize: source.archiveByteSize });
+    }
+  }
+  if (request.includeRouting) {
+    const graph = catalog.trailRoutingGraph;
+    if (!graph) throw new Error("Trail routing data is unavailable");
+    const shards = graph.contract === "topomare.rockdev.trail-routing-graph.v2"
+      ? graph.shards : [{ ...graph, shardId: "arrabida-trail-routing" }];
+    // A small margin keeps complete ways and nearby snap nodes across selection edges.
+    const routingBounds:[number,number,number,number]=[b.west-.01,b.south-.01,b.east+.01,b.north+.01];
+    const selected = shards.filter(s=>polygonBounds(s.coverage).some(p=>boundsIntersect(p,routingBounds)));
+    if (!selected.length || selected.length>48) throw new Error("Choose a smaller selection with available trail routing");
+    for (const [index,shard] of selected.entries()) files.push({
+      sourceId: shard.shardId, sourceVersion: shard.graphVersion, kind: "ROUTING", path: `routing/${index}.pbf`,
+      sourceSha256: shard.archiveSha256, sourceByteSize: shard.archiveByteSize,
+      minimumZoom: null, maximumZoom: null, plannedTiles: 0,
+    });
+  }
+  return NationalMapPackPlanSchema.parse({ schemaVersion: 3, contract: "topomare.rockdev.map-pack-plan.v3",
+    packId, request, catalog, createdAt, files });
+}

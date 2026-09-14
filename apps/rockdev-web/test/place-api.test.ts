@@ -22,7 +22,7 @@ describe("current place browsing transport", () => {
     api.mockResolvedValueOnce(response(page));
     expect(await loadPlacePage("SEARCH", query)).toEqual(page);
     const url = new URL(api.mock.calls[0]![0], "https://example.invalid");
-    expect(url.pathname).toBe("/v2/rockdev/places/search");
+    expect(url.pathname).toBe("/v3/rockdev/places/search");
     expect(url.searchParams.get("q")).toBe("needle %");
     expect(url.searchParams.get("includeArchived")).toBe("false");
     expect(api.mock.calls[0]![1]).toMatchObject({ cache: "no-store", redirect: "error", signal: expect.any(AbortSignal) });
@@ -42,11 +42,11 @@ describe("current place browsing transport", () => {
       aggregateRevision: 1, geometryRevision: 1, createdAt: date, updatedAt: date,
       management: { renameMode: "DIRECT", deletion: { status: "ALLOWED", blockers: [] } } };
     const blocked = { transport: "BLOCKED", reason: "permission_denied" };
-    const detail = { schemaVersion: 2, contract: "topomare.rockdev.place-detail.v2", place,
+    const detail = { schemaVersion: 3, contract: "topomare.rockdev.place-detail.v3", place,
       capabilities: { rename: blocked, lifecycle: blocked, position: blocked, geometry: blocked } };
     api.mockResolvedValueOnce(response(detail));
     expect((await loadPlaceDetail(id)).place.placeId).toBe(id);
-    expect(api.mock.calls[0]![0]).toBe(`/v2/rockdev/places/${id}`);
+    expect(api.mock.calls[0]![0]).toBe(`/v3/rockdev/places/${id}`);
     api.mockResolvedValueOnce(response({ ...detail, place: { ...place, placeId: other } }));
     await expect(loadPlaceDetail(id)).rejects.toThrow(/different place/u);
     api.mockResolvedValueOnce(new Response(JSON.stringify({ message: "View permission withdrawn" }), { status: 403 }));
@@ -92,7 +92,7 @@ describe("current place browsing transport", () => {
     const page = { schemaVersion: 1, contract: "topomare.rockdev.place-mergin-command-list.v1", placeId: id, commands: [command], nextCursor: "next" };
     api.mockResolvedValueOnce(response(page));
     expect(await loadPlaceCommands(id, { limit: 1 })).toEqual(page);
-    expect(api.mock.calls[0]![0]).toBe(`/v2/rockdev/places/${id}/mergin-commands?limit=1`);
+    expect(api.mock.calls[0]![0]).toBe(`/v3/rockdev/places/${id}/mergin-commands?limit=1`);
     for (const changed of [
       { ...page, placeId: other }, { ...page, commands: [{ ...command, placeId: other }] },
       { ...page, commands: [command, command] },
@@ -111,7 +111,7 @@ describe("current place browsing transport", () => {
     await expect(positionBoulder(id, position)).rejects.toThrow("Response lost");
     expect(await positionBoulder(id, position)).toEqual(acknowledgement);
     expect(api.mock.calls.at(-1)![1].body).toBe(api.mock.calls.at(-2)![1].body);
-    expect(api.mock.calls.at(-1)![0]).toBe(`/v2/rockdev/places/${id}/position`);
+    expect(api.mock.calls.at(-1)![0]).toBe(`/v3/rockdev/places/${id}/position`);
     api.mockResolvedValueOnce(response({ ...acknowledgement,
       command: { ...acknowledgement.command, request: { ...acknowledgement.command.request, accuracyMetres: 10 } } }));
     await expect(positionBoulder(id, position)).rejects.toThrow(/reviewed Boulder change/u);

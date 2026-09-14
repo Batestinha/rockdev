@@ -1,7 +1,7 @@
 import {
   RockdevContainerGeometryPreviewRequestSchema, RockdevPlaceGeometryUpdateRequestSchema, RockdevRegionCreateV2RequestSchema,
-  type RockdevContainerGeometryPreviewRequest, type RockdevGeometryPreviewV2, type RockdevMapCatalogV3,
-  type RockdevPlaceBrowseEntry, type RockdevPlaceGeometryUpdateRequest, type RockdevPlaceV2, type RockdevRegionCreateV2Request,
+  type RockdevContainerGeometryPreviewRequest, type RockdevGeometryPreviewV2, type RockdevCurrentMapCatalog,
+  type RockdevPlaceBrowseEntry, type RockdevPlaceGeometryUpdateRequest, type RockdevPlaceV3, type RockdevRegionCreateV2Request,
 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Collapse, Descriptions, Input, InputNumber, List, Modal, Segmented, Select, Space, Tag, Typography } from "antd";
 import { useEffect, useMemo, useState } from "react";
@@ -12,7 +12,7 @@ import { mapStyleSources } from "./map-catalog-api.js";
 import { boundaryFootprint, type BoundaryCoordinate, type PlaceGeometryDraft } from "./place-geometry-map.js";
 import { confirmContainer, createRegion, loadPlaceDetail, previewContainer, updatePlaceGeometry } from "./place-api.js";
 
-type Container = Exclude<RockdevPlaceV2,{kind:"BOULDER"}>;
+type Container = Exclude<RockdevPlaceV3,{kind:"BOULDER"}>;
 export type ContainerGeometryIntent = {mode:"REGION";initialPoint?:BoundaryCoordinate} |
   {mode:"CREATE";kind:"AREA"|"SECTOR";parent:Container} | {mode:"EDIT";place:Container};
 type Prepared = {mode:"REGION";body:RockdevRegionCreateV2Request} |
@@ -46,9 +46,9 @@ function PreviewMembers({preview}:{preview:RockdevGeometryPreviewV2}) {
 }
 
 export function ContainerGeometryEditor({intent,open,online,mapCatalog,baseSourceId,overlaySourceIds,onClose,onDone}: {
-  intent:ContainerGeometryIntent;open:boolean;online:boolean;mapCatalog:RockdevMapCatalogV3|undefined;
+  intent:ContainerGeometryIntent;open:boolean;online:boolean;mapCatalog:RockdevCurrentMapCatalog|undefined;
   baseSourceId:string|undefined;overlaySourceIds:string[];onClose:()=>void;
-  onDone:(result?:{notice:string;place?:RockdevPlaceV2})=>void;
+  onDone:(result?:{notice:string;place?:RockdevPlaceV3})=>void;
 }) {
   const context=intent.mode==="EDIT"?intent.place:intent.mode==="CREATE"?intent.parent:undefined;
   const [name,setName]=useState(intent.mode==="EDIT"?intent.place.name:"");

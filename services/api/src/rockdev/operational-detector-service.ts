@@ -89,6 +89,7 @@ interface EvidenceIntentRow {
   id: string;
   candidate_id: string | null;
   candidate_v4_id: string | null;
+  national_candidate_id: string | null;
   actor_user_id: string;
   mutation_id: string;
   request_sha256: string;
@@ -108,6 +109,7 @@ interface EvidencePhotoRow {
   upload_intent_id: string;
   candidate_id: string | null;
   candidate_v4_id: string | null;
+  national_candidate_id: string | null;
   blob_id: string;
   uploader_user_id: string;
   captured_at: Date;
@@ -221,6 +223,7 @@ export class RockdevOperationalDetectorService {
     actorUserIdInput: string,
     candidateIdInput: string,
     input: RockdevDetectorEvidenceIntentRequest,
+    allowNationalCorrection=false,
   ): Promise<RockdevDetectorEvidenceIntentResponse> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const candidateId = UuidSchema.parse(candidateIdInput);
@@ -240,9 +243,11 @@ export class RockdevOperationalDetectorService {
       );
       const candidate = await client.query<{
         candidate_kind: RockdevDetectorMapCandidateKind;
+        national: boolean;
       }>(
-        `SELECT candidate_kind::text
-         FROM rockdev.detector_candidates_v4 WHERE id = $1`,
+        `SELECT candidate_kind::text,false AS national
+         FROM rockdev.detector_candidates_v4 WHERE id = $1
+         UNION ALL SELECT 'CLIFF_TOE',true FROM rockdev.national_detector_candidates WHERE id=$1`,
         [candidateId],
       );
       const candidateBinding = candidate.rows[0];
@@ -259,10 +264,11 @@ export class RockdevOperationalDetectorService {
         );
       }
       const resolved = await client.query<{ ok: boolean }>(
-        "SELECT true AS ok FROM rockdev.detector_resolved_labels_v4 WHERE candidate_id = $1",
+        `SELECT true AS ok FROM rockdev.detector_resolved_labels_v4 WHERE candidate_id = $1
+         UNION ALL SELECT true FROM rockdev.national_detector_reviews WHERE candidate_id=$1 AND label<>'UNSURE'`,
         [candidateId],
       );
-      if (resolved.rows[0]) {
+      if (resolved.rows[0] && !(candidateBinding.national&&allowNationalCorrection)) {
         throw new RockdevOperationalDetectorError(
           "candidate_resolved",
           "candidate already has its first decisive field label",
@@ -270,7 +276,7 @@ export class RockdevOperationalDetectorService {
       }
       const existing = await client.query<EvidenceIntentRow>(
         `SELECT id, candidate_id,
-                candidate_v4_id,
+                candidate_v4_id, national_candidate_id,
                 actor_user_id, mutation_id, request_sha256,
                 original_file_name, staged_object_key, expected_sha256,
                 expected_byte_size, expected_mime_type, expected_width,
@@ -283,7 +289,7 @@ export class RockdevOperationalDetectorService {
         intent = existing.rows[0];
         replayed = true;
         if (intent.request_sha256 !== requestSha256 ||
-            (intent.candidate_id !== null || intent.candidate_v4_id !== candidateId)) {
+            (intent.candidate_id !== null || (intent.candidate_v4_id ?? intent.national_candidate_id) !== candidateId)) {
           throw new RockdevOperationalDetectorError(
             "evidence_conflict",
             "evidence mutation ID is bound to another immutable request",
@@ -308,16 +314,16 @@ export class RockdevOperationalDetectorService {
                  id, candidate_id, candidate_v4_id, actor_user_id, mutation_id, request_sha256,
                  original_file_name, staged_object_key, expected_sha256,
                  expected_byte_size, expected_mime_type, expected_width,
-                 expected_height, captured_at, expires_at
-               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-               RETURNING id, candidate_id, candidate_v4_id, actor_user_id, mutation_id,
+                 expected_height, captured_at, expires_at, national_candidate_id
+               ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+               RETURNING id, candidate_id, candidate_v4_id, national_candidate_id, actor_user_id, mutation_id,
                          request_sha256, original_file_name, staged_object_key, expected_sha256,
                          expected_byte_size, expected_mime_type, expected_width,
                          expected_height, captured_at, expires_at`,
               [
                 intentId,
                 null,
-                candidateId,
+                candidateBinding.national ? null : candidateId,
                 actorUserId,
                 request.mutationId,
                 requestSha256,
@@ -330,6 +336,7 @@ export class RockdevOperationalDetectorService {
                 request.height,
                 request.capturedAt,
                 expiresAt,
+                candidateBinding.national ? candidateId : null,
               ],
             );
         intent = inserted.rows[0]!;
@@ -393,7 +400,7 @@ export class RockdevOperationalDetectorService {
       "candidate_not_reviewable", "current detector review is disabled");
     const gateway = this.requireGateway();
     const initial = await this.readEvidenceIntent(uploadId);
-    if (!initial || !initial.candidate_v4_id || initial.candidate_id !== null) {
+    if (!initial || (!initial.candidate_v4_id && !initial.national_candidate_id) || initial.candidate_id !== null) {
       throw new RockdevOperationalDetectorError("evidence_not_found", "evidence upload was not found");
     }
     if (initial.actor_user_id !== actorUserId) {
@@ -520,8 +527,8 @@ export class RockdevOperationalDetectorService {
       const inserted = await client.query<{ created_at: Date }>(
             `INSERT INTO rockdev.detector_evidence_photos (
                id, upload_intent_id, candidate_id, candidate_v4_id, blob_id, uploader_user_id,
-               captured_at, canonical_pixel_sha256, pixel_decoder_sha256, verified_at
-             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+               captured_at, canonical_pixel_sha256, pixel_decoder_sha256, verified_at, national_candidate_id
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
              RETURNING created_at`,
             [
               evidenceId,
@@ -534,6 +541,7 @@ export class RockdevOperationalDetectorService {
               verified.canonicalPixelSha256,
               verified.pixelDecoderSha256,
               verified.verifiedAt,
+              initial.national_candidate_id,
             ],
           );
       const completedAt = inserted.rows[0]!.created_at;
@@ -544,7 +552,7 @@ export class RockdevOperationalDetectorService {
         [uploadId, JSON.stringify({ evidenceId, blobId, blobSha256: verified.sha256 }), completedAt],
       );
       await this.audit(client, "rockdev.detector.evidence.accepted", evidenceId, {
-        candidateId: initial.candidate_v4_id,
+        candidateId: initial.candidate_v4_id ?? initial.national_candidate_id,
         uploadId,
         blobId,
         blobSha256: verified.sha256,
@@ -556,7 +564,7 @@ export class RockdevOperationalDetectorService {
          VALUES ('rockdev.detector.evidence.accepted', $1, $2::jsonb)`,
         [evidenceId, JSON.stringify({
           evidenceId,
-          candidateId: initial.candidate_v4_id,
+          candidateId: initial.candidate_v4_id ?? initial.national_candidate_id,
           uploadId,
         })],
       );
@@ -589,7 +597,7 @@ export class RockdevOperationalDetectorService {
   private async readEvidenceIntent(uploadId: string): Promise<EvidenceIntentRow | undefined> {
     const result = await this.pool.query<EvidenceIntentRow>(
       `SELECT id, candidate_id,
-              candidate_v4_id,
+              candidate_v4_id, national_candidate_id,
               actor_user_id, mutation_id, request_sha256,
               original_file_name, staged_object_key, expected_sha256,
               expected_byte_size, expected_mime_type, expected_width,
@@ -1359,7 +1367,7 @@ export class RockdevOperationalDetectorService {
     const protectedPhotoId = deterministicUuid(evidence.id, `adopted-protected-photo-${epoch}`);
     const intent = await client.query<EvidenceIntentRow>(
       `SELECT id, candidate_id,
-              candidate_v4_id,
+              candidate_v4_id, national_candidate_id,
               actor_user_id, mutation_id, request_sha256,
               original_file_name, staged_object_key, expected_sha256,
               expected_byte_size, expected_mime_type, expected_width,

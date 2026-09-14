@@ -1,4 +1,4 @@
-import type { RockdevPlaceBrowseEntry, RockdevPlacePageResponse, RockdevPlaceV2 } from "@topomare/rockdev-contracts";
+import type { RockdevPlaceBrowseEntry, RockdevPlacePageResponse, RockdevPlaceV3 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Empty, Space, Spin, Tag, Tree, Typography, type TreeDataNode } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadPlacePage } from "./place-api.js";
@@ -8,7 +8,7 @@ import { lifecyclePresentation, placeKindPresentation } from "./presentation-reg
 type Branch={places:RockdevPlaceBrowseEntry[];nextCursor:string|null;loading:boolean;error?:string};
 const root="ROOT";
 export function RockdevHierarchyView({ online,offlinePlaces,includeArchived,refreshVersion,active,selectedPlaceId,onSelectPlace }: {
-  online:boolean;offlinePlaces:RockdevPlaceV2[]|undefined;includeArchived:boolean;refreshVersion:number;active:boolean;
+  online:boolean;offlinePlaces:RockdevPlaceV3[]|undefined;includeArchived:boolean;refreshVersion:number;active:boolean;
   selectedPlaceId?:string;onSelectPlace:(placeId:string)=>void;
 }) {
   const [branches,setBranches]=useState(new Map<string,Branch>()),[expanded,setExpanded]=useState<string[]>([]);

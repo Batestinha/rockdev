@@ -157,8 +157,8 @@ async function extract(
   input: MerginGeoPackageExtractionInput,
   maxFeatureRows: number,
   temporaryDirectory: string,
-): Promise<{ fieldSchemaVersion: typeof ROCKDEV_FIELD_SCHEMA_V2; changes: MerginFeatureChange[] }> {
-  if (input.expectedFieldSchemaVersion !== ROCKDEV_FIELD_SCHEMA_V2) {
+): Promise<{ fieldSchemaVersion: string; changes: MerginFeatureChange[] }> {
+  if (![ROCKDEV_FIELD_SCHEMA_V2,"rockdev-field-v3"].includes(input.expectedFieldSchemaVersion)) {
     fail("unsupported_field_schema");
   }
   verifyInputEvidence(input);
@@ -174,12 +174,12 @@ async function extract(
       timeout: 0,
     });
     database.exec("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF;");
-    validateGeoPackage(database);
+    validateGeoPackage(database,input.expectedFieldSchemaVersion);
     const snapshot = readSnapshot(database, maxFeatureRows);
     const changes = input.sourceGeoPackage.changeKind === "ADDED"
       ? snapshot.changes
       : changesFromNativeGeoDiff(database, snapshot, input.nativeChangeset);
-    return { fieldSchemaVersion: ROCKDEV_FIELD_SCHEMA_V2, changes };
+    return { fieldSchemaVersion: input.expectedFieldSchemaVersion, changes };
   } catch (error) {
     if (error instanceof MerginGeoPackageExtractionError) throw error;
     throw new MerginGeoPackageExtractionError("geopackage_unreadable");
@@ -209,7 +209,7 @@ function verifyInputEvidence(input: MerginGeoPackageExtractionInput): void {
   if (digest !== input.nativeChangesetSha256) fail("native_changeset_integrity_failure");
 }
 
-function validateGeoPackage(database: DatabaseSync): void {
+function validateGeoPackage(database: DatabaseSync, fieldSchemaVersion: string): void {
   const databases = database.prepare("PRAGMA database_list").all() as SqliteRow[];
   if (databases.length !== 1 || databases[0]?.name !== "main" ||
       typeof databases[0].file !== "string") fail("geopackage_attached_database_rejected");
@@ -237,7 +237,7 @@ function validateGeoPackage(database: DatabaseSync): void {
     "SELECT singleton, schema_version FROM topomare_field_schema ORDER BY singleton",
   ).all() as SqliteRow[];
   if (schema.length !== 1 || schema[0]?.singleton !== 1 ||
-      schema[0]?.schema_version !== ROCKDEV_FIELD_SCHEMA_V2) fail("geopackage_schema_drift");
+      schema[0]?.schema_version !== fieldSchemaVersion) fail("geopackage_schema_drift");
   const contents = database.prepare(`
     SELECT table_name, data_type, srs_id FROM gpkg_contents
     WHERE table_name IN ('development_places', 'photo_submissions')
@@ -260,10 +260,10 @@ function validateGeoPackage(database: DatabaseSync): void {
       geometry.srs_id !== 4326 || geometry.z !== 0 || geometry.m !== 0) {
     fail("geopackage_schema_drift");
   }
-  validateHierarchy(database);
+  validateHierarchy(database,fieldSchemaVersion);
 }
 
-function validateHierarchy(database: DatabaseSync): void {
+function validateHierarchy(database: DatabaseSync, fieldSchemaVersion: string): void {
   const rows = database.prepare(`
     SELECT child.id, child.kind, child.parent_id, parent.kind AS parent_kind
     FROM development_places AS child
@@ -273,7 +273,7 @@ function validateHierarchy(database: DatabaseSync): void {
   for (const row of rows) {
     const kind = requiredString(row, "kind");
     const parentKind = optionalString(row, "parent_kind");
-    const valid = kind === "REGION" ? parentKind === null
+    const valid = row.parent_id === null && fieldSchemaVersion === "rockdev-field-v3" ? true : kind === "REGION" ? parentKind === null
       : kind === "AREA" ? parentKind === "REGION" || parentKind === "AREA"
         : kind === "SECTOR" ? parentKind === "AREA" || parentKind === "SECTOR"
           : kind === "BOULDER" && parentKind === "SECTOR";

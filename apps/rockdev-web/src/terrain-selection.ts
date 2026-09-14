@@ -4,8 +4,8 @@ import { mapSourceCoversPoint, mapSourceCoversViewport } from "./map-catalog-api
 export type TerrainDemSource = Extract<RockdevMapSource, { kind: "RASTER_DEM_PMTILES" }> & {
   resolutionClass: "BASE" | "DETAIL" | "RENDER";
   nativeResolutionMetres: number;
-  terrainPurpose?: "ANALYSIS" | "VISUALIZATION" | "BOTH";
-  displayExaggeration?: number;
+  terrainPurpose?: "ANALYSIS" | "VISUALIZATION" | "BOTH" | undefined;
+  displayExaggeration?: number | undefined;
 };
 
 export interface TerrainViewport {
@@ -39,13 +39,10 @@ export function terrainSourceForViewport(
 ): TerrainDemSource | undefined {
   if (!catalog) return undefined;
   const dems = catalog.sources.filter(isTerrainDemSource);
-  if (catalog.schemaVersion === 3) {
-    const render = dems.find((source) => source.resolutionClass === "RENDER" &&
-      (source.terrainPurpose === "VISUALIZATION" || source.terrainPurpose === "BOTH"));
-    const regional = dems.find((source) => source.resolutionClass === "BASE" &&
-      isDisplayTerrainSource(source));
-    if (render && viewport.zoom >= 15 && mapSourceCoversViewport(render, viewport)) return render;
-    return regional;
+  if (catalog.schemaVersion === 3 || catalog.schemaVersion === 4) {
+    return dems.filter(source=>isDisplayTerrainSource(source) && mapSourceCoversViewport(source,viewport) &&
+      viewport.zoom>=source.minimumZoom && (source.resolutionClass!=="RENDER" || viewport.zoom>=15))
+      .sort((a,b)=>a.nativeResolutionMetres-b.nativeResolutionMetres||a.sourceId.localeCompare(b.sourceId))[0];
   }
   // Catalog v1/v2 did not distinguish analytical and visual terrain.  DETAIL
   // is the raw 0.5 m LiDAR and must remain sampling-only for those schemas.
@@ -59,7 +56,7 @@ export function analyticalTerrainSourceForPoints(
 ): TerrainDemSource | undefined {
   if (!catalog || points.length === 0) return undefined;
   const dems = catalog.sources.filter(isTerrainDemSource);
-  const analytical = catalog.schemaVersion === 3
+  const analytical = catalog.schemaVersion === 3 || catalog.schemaVersion === 4
     ? dems.filter((source) => source.terrainPurpose === "ANALYSIS" || source.terrainPurpose === "BOTH")
     : dems;
   const detail = analytical
@@ -70,4 +67,14 @@ export function analyticalTerrainSourceForPoints(
   return analytical
     .filter((source) => source.resolutionClass === "BASE" && coversAll(source, points))
     .sort((left, right) => right.maximumZoom - left.maximumZoom)[0];
+}
+
+/** Human map measurements may fall back to a clearly labelled surface model. */
+export function mapTerrainSourceForPoints(catalog:RockdevMapCatalog,points:readonly [number,number][]):TerrainDemSource|undefined {
+  const analytical=analyticalTerrainSourceForPoints(catalog,points);
+  if(analytical)return analytical;
+  if(catalog.schemaVersion!==4||points.length===0)return;
+  const sources: RockdevMapSource[] = catalog.sources;
+  return sources.filter(isTerrainDemSource).filter(s=>"terrainModel" in s&&s.terrainModel==="DSM"&&
+    s.terrainPurpose==="VISUALIZATION"&&coversAll(s,points)).sort((a,b)=>a.nativeResolutionMetres-b.nativeResolutionMetres)[0];
 }

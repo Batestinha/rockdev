@@ -179,6 +179,12 @@ export class RockdevAgentApiClient {
       encodeURIComponent(this.config.workerInstanceId)}`);
   }
 
+  async rawAssets(action:"claim"|"evictions"|"removed"|"reacquired"|"failed",body:unknown={}):Promise<unknown> {
+    const response=await this.#request(`/internal/v1/rockdev/dgt-raw-assets/${action}`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});
+    if(response.status===204)return undefined;
+    if(!response.ok)throw new Error(`raw asset API returned HTTP ${response.status}`);
+    return boundedJson(response,256*1024);
+  }
   async nextRetention(): Promise<RockdevDgtRetentionWork | undefined> {
     const response = await this.#request("/internal/v1/rockdev/dgt-work/next-retention", {
       method: "GET",

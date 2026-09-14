@@ -9,10 +9,11 @@ import { RockdevWorkspace } from "./RockdevWorkspace.js";
 import { RockdevOfflineProvider } from "./RockdevOfflineContext.js";
 import { RockdevOfflineUnlock, type OfflineBootstrap } from "./RockdevOfflineUnlock.js";
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
-import type { RockdevBootstrapV3 } from "@topomare/rockdev-contracts";
-import { Tabs } from "antd";
+import type { RockdevBootstrapV4 } from "@topomare/rockdev-contracts";
+import { Tabs, Collapse } from "antd";
 import { useState } from "react";
 import { DgtAcquisitionPanel } from "./DgtAcquisitionPanel.js";
+import { NationalDetectorAdminPanel } from "./NationalDetectorAdminPanel.js";
 import { DetectorGenerationPanel } from "./DetectorGenerationPanel.js";
 import { AssignmentsPanel } from "./AssignmentsPanel.js";
 import { LegacyArchivePanel } from "./LegacyArchivePanel.js";
@@ -25,7 +26,7 @@ function RockdevHome({
   session: BrowserSession;
   offlineBootstrap?: OfflineBootstrap;
 }) {
-  const [bootstrap, setBootstrap] = useState<RockdevBootstrapV3>();
+  const [bootstrap, setBootstrap] = useState<RockdevBootstrapV4>();
   const [tab, setTab] = useState("work");
   const [adminOpened, setAdminOpened] = useState(false);
   const activeTab = bootstrap?.capabilities.canAdmin ? tab : "work";
@@ -96,7 +97,8 @@ function RockdevHome({
         {bootstrap?.capabilities.canAdmin && adminOpened ? <div hidden={activeTab !== "admin"}>
           <AssignmentsPanel />
           <DgtAcquisitionPanel />
-          <DetectorGenerationPanel />
+          <NationalDetectorAdminPanel />
+          <Collapse items={[{key:"retained-detector",label:"Historical regional detector work",children:<DetectorGenerationPanel/>}]} />
           <LegacyArchivePanel />
           <DrawpileIdentitiesPanel />
         </div> : null}

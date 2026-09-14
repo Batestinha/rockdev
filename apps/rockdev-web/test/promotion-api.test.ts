@@ -14,7 +14,7 @@ describe("reviewed place promotion transport", () => {
     const api = vi.mocked(apiRequest); api.mockReset();
     api.mockResolvedValue(new Response(JSON.stringify(receipt), { status: 200 }));
     expect(await submitPromotionSnapshot(id, request)).toEqual(receipt);
-    expect(api).toHaveBeenCalledWith(`/v2/rockdev/place-promotion-snapshots/${id}/catalog-submission`, {
+    expect(api).toHaveBeenCalledWith(`/v3/rockdev/place-promotion-snapshots/${id}/catalog-submission`, {
       method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
     });
   });

@@ -1,7 +1,7 @@
 import type {
   RockdevMapCatalog,
   RockdevMapSource,
-  RockdevPlaceV2,
+  RockdevPlaceV3,
 } from "@topomare/rockdev-contracts";
 
 export const DEFAULT_TERRAIN_ENABLED = true;
@@ -126,7 +126,7 @@ export function mapSelectionNeedsCenter(
 }
 
 export function mapItemSelectionCoordinate(
-  places: readonly RockdevPlaceV2[],
+  places: readonly RockdevPlaceV3[],
   selectedItemId: string,
 ): [number, number] | undefined {
   const place = places?.find((candidate) => candidate.placeId === selectedItemId);

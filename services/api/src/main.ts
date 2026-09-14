@@ -98,6 +98,7 @@ const server = createServer({
     },
   } : {}),
   ...(mapCatalog ? { mapCatalog } : {}),
+  ...(config.mapCacheRoot ? {nationalMap:{cacheRoot:config.mapCacheRoot,archiveRoot:"/map-data"}} : {}),
   ...(config.detectorImport ? { detectorImport: config.detectorImport } : {}),
   ...(config.detectorTuning ? { detectorTuning: config.detectorTuning } : {}),
 });

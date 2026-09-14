@@ -1,8 +1,9 @@
+import { NationalMapPackPanel } from "./NationalMapPackPanel.js";
 import { Alert, Button, Card, Form, Input, Modal, Progress, Space, Switch, Tag, Typography } from "antd";
 import { Cloud, CloudOff, Download, LockKeyhole, RefreshCw, Upload } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type {
-  RockdevMapCatalogV3,
+  RockdevCurrentMapCatalog,
   RockdevMapSourceV3,
   RockdevPortableMapPackV2,
   RockdevPortableMapPackCreateV2Request,
@@ -11,6 +12,7 @@ import {
   saveMapCatalogRegion,
   verifyAndMountPortableMapPackV2,
   type MountedPortableMapPackV2,
+  type MountedNationalMapPack,
 } from "./offline-pmtiles.js";
 import { RockdevOfflineQueue } from "./RockdevOfflineQueue.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
@@ -34,10 +36,10 @@ export function RockdevOfflinePanel({
   viewport,
   onPortablePackMounted,
 }: {
-  mapCatalog?: RockdevMapCatalogV3;
+  mapCatalog?: RockdevCurrentMapCatalog;
   activeSourceIds: string[];
   viewport?: RockdevMapViewport;
-  onPortablePackMounted: (pack: MountedPortableMapPackV2) => void;
+  onPortablePackMounted: (pack: MountedPortableMapPackV2 | MountedNationalMapPack) => void;
 }) {
   const offline = useRockdevOffline();
   const [modal, setModal] = useState<"SETUP" | "UNLOCK">();
@@ -165,6 +167,8 @@ export function RockdevOfflinePanel({
   return (
     <Card size="small" className="offline-panel">
       <Space direction="vertical" className="site-detail-stack">
+        {mapCatalog?.schemaVersion === 4 ? <NationalMapPackPanel catalog={mapCatalog} sourceIds={activeSourceIds}
+          viewport={viewport} online={offline.online} onMounted={onPortablePackMounted}/> : null}
         <Space wrap>
           {offline.online ? <Tag icon={<Cloud size={13} />} color="green">Online</Tag>
             : <Tag icon={<CloudOff size={13} />} color="orange">Offline</Tag>}
@@ -190,11 +194,11 @@ export function RockdevOfflinePanel({
                 disabled={!offline.online} onClick={() => void offline.sync()}>
                 Sync through Mergin
               </Button>
-              <Button icon={<Download size={16} />}
+              {mapCatalog?.schemaVersion !== 4 ? <Button icon={<Download size={16} />}
                 disabled={!mapCatalog || activeSourceIds.length === 0 || !viewport || !offline.online}
                 onClick={() => void saveMap()}>
                 Save visible map offline
-              </Button>
+              </Button> : null}
               <Button disabled={!offline.online} onClick={() => void offline.cacheWorkspace().catch((error: unknown) =>
                 setError(error instanceof Error ? error.message : "Could not refresh saved places"))}>Refresh saved places</Button>
               <RockdevOfflineQueue />
@@ -209,7 +213,7 @@ export function RockdevOfflinePanel({
                 message="Browser storage is best-effort"
                 description="Keep RockDev installed or regularly active and synchronize queued work promptly; the browser may evict local data under storage pressure." />
             ) : null}
-            {imagery ? (
+            {imagery && mapCatalog?.schemaVersion === 3 ? (
               <Card size="small" title={geology ? "Portable Arrábida imagery + geology" : "Portable Arrábida imagery"}>
                 <Space direction="vertical" className="site-detail-stack">
                   <Typography.Text type="secondary">

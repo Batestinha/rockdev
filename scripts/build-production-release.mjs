@@ -193,6 +193,23 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
         JSON.stringify(expectedFileNames)) {
     fail("geospatial input contains missing, extra, or non-regular entries");
   }
+  if(manifest.schemaVersion===4) {
+    const artifacts=[];
+    for(const artifact of manifest.artifacts) {
+      await stableGeospatialArtifact(join(inputRoot,artifact.fileName),artifact.byteSize,artifact.sha256);
+      artifacts.push({sourceId:artifact.sourceId,fileName:artifact.fileName,sha256:artifact.sha256,byteSize:artifact.byteSize});
+    }
+    const sorted=[...artifacts].sort((a,b)=>a.fileName<b.fileName?-1:a.fileName>b.fileName?1:0);
+    const inventorySha256=createHash("sha256").update(sorted.map(a=>`${a.sha256}  ./${a.fileName}\n`).join("")).digest("hex");
+    const imagery=manifest.catalog.sources.find(s=>s.sourceId==="arrabida-ortofotos-2025"),imageryArtifact=manifest.artifacts.find(a=>a.sourceId===imagery?.sourceId);
+    if(!imagery||!imageryArtifact)fail("retained imagery binding is required for queued historical packs");
+    return {inventory:{schemaVersion:4,manifestSha256:manifestRead.sha256,manifestSizeBytes:manifestRead.sizeBytes,
+      catalogVersion:manifest.catalog.catalogVersion,artifacts,inventorySha256,
+      imagery:{sourceId:imagery.sourceId,sourceVersion:imagery.sourceVersion,minimumZoom:imagery.minimumZoom,fileName:imageryArtifact.fileName},
+      terrainRender:{sourceId:"arrabida-terrain-render",fileName:"arrabida-terrain-render-v1.pmtiles"},
+      ...(manifest.artifacts.some(a=>a.sourceId==="arrabida-lneg-cgp50k-38b")?{geology:{sourceId:"arrabida-lneg-cgp50k-38b",fileName:"arrabida-lneg-cgp50k-38b-v1.pmtiles"}}:{})},
+      buildArgs:[["ROCKDEV_MAP_CATALOG_VERSION",manifest.catalog.catalogVersion],["ROCKDEV_MAP_INVENTORY_SHA256",inventorySha256]]};
+  }
   const sources = new Map(manifest.catalog.sources.map((source) => [source?.sourceId, source]));
   if (sources.size !== manifest.catalog.sources.length ||
       sources.get("arrabida-ortofotos-2025")?.kind !== "COMPOSITE_IMAGERY" ||
@@ -472,7 +489,7 @@ async function main() {
       role,
       runtimeImageKey: key,
       repository,
-      target: role === "map-acquisition" && geospatial.inventory.schemaVersion === 3
+      target: role === "map-acquisition" && geospatial.inventory.schemaVersion === 4 ? "map-acquisition-v4" : role === "map-acquisition" && geospatial.inventory.schemaVersion === 3
         ? "map-acquisition-v3"
         : target,
       dockerfile: "ops/images/Dockerfile",
@@ -557,7 +574,7 @@ async function main() {
     "ROCKDEV_DETECTOR_GENERATION_ENABLED=false",
     "ROCKDEV_DETECTOR_TUNING_ENABLED=false",
     "ROCKDEV_LNEG_EXPERIMENT_ENABLED=false",
-    "ROCKDEV_MIGRATION_TARGET=058_optional_map_geology.sql",
+    "ROCKDEV_MIGRATION_TARGET=078_national_candidate_place_crs.sql",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);

@@ -1,4 +1,4 @@
-/** The active worker has one field schema. Retired schemas cannot select another parser. */
+/** The native reader verifies the registered v2 or v3 marker before reading rows. */
 export {
   createRockdevFieldV2GeoPackageExtractor as createRockdevFieldGeoPackageExtractor,
   type RockdevFieldV2ExtractorOptions as RockdevFieldExtractorOptions,

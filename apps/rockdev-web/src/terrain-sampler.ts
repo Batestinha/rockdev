@@ -1,6 +1,6 @@
 import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
 import { openPersistentPmtiles } from "./offline-pmtiles.js";
-import { analyticalTerrainSourceForPoints, type TerrainDemSource } from "./terrain-selection.js";
+import { analyticalTerrainSourceForPoints, mapTerrainSourceForPoints, type TerrainDemSource } from "./terrain-selection.js";
 
 export type TerrainSampleStatus = "COMPLETE" | "PARTIAL" | "UNAVAILABLE";
 export interface TerrainPointSample {
@@ -9,11 +9,17 @@ export interface TerrainPointSample {
   elevationMetres?: number;
   sourceId?: string;
   nativeResolutionMetres?: number;
+  verticalDatum?:string;
+  surfaceModel?:boolean;
+  sourceTitle?:string;
 }
 export interface TerrainProfileSample {
   status: TerrainSampleStatus;
   sourceId?: string;
   nativeResolutionMetres?: number;
+  verticalDatum?:string;
+  surfaceModel?:boolean;
+  sourceTitle?:string;
   samples: Array<{ distanceMetres: number; elevationMetres?: number }>;
 }
 
@@ -46,10 +52,17 @@ function haversineMetres(from: [number, number], to: [number, number]): number {
 export class AnalyticalTerrainSampler {
   readonly #cache = new Map<string, Promise<DecodedTile | undefined>>();
 
-  constructor(private readonly catalog: RockdevMapCatalog) {}
+  constructor(private readonly catalog: RockdevMapCatalog,private readonly purpose:"ANALYSIS"|"MAP_MEASUREMENT"="ANALYSIS") {}
+  private source(points:readonly [number,number][]) {
+    return this.purpose==="ANALYSIS"?analyticalTerrainSourceForPoints(this.catalog,points):mapTerrainSourceForPoints(this.catalog,points);
+  }
+  private metadata(source:TerrainDemSource) {
+    return {sourceTitle:source.title,surfaceModel:"terrainModel" in source&&source.terrainModel==="DSM",
+      ...("verticalDatum" in source&&source.verticalDatum?{verticalDatum:source.verticalDatum}:{})};
+  }
 
   async point(coordinate: [number, number]): Promise<TerrainPointSample> {
-    const source = analyticalTerrainSourceForPoints(this.catalog, [coordinate]);
+    const source = this.source([coordinate]);
     if (!source) return { status: "UNAVAILABLE", coordinate };
     const sampled = await this.#bilinear(source, coordinate);
     return {
@@ -58,6 +71,7 @@ export class AnalyticalTerrainSampler {
       ...(sampled.elevationMetres === undefined ? {} : { elevationMetres: sampled.elevationMetres }),
       sourceId: source.sourceId,
       nativeResolutionMetres: source.nativeResolutionMetres,
+      ...this.metadata(source),
     };
   }
 
@@ -66,7 +80,7 @@ export class AnalyticalTerrainSampler {
       const progress = index / 63;
       return [from[0] + (to[0] - from[0]) * progress, from[1] + (to[1] - from[1]) * progress];
     });
-    const source = analyticalTerrainSourceForPoints(this.catalog, coordinates);
+    const source = this.source(coordinates);
     if (!source) {
       return { status: "UNAVAILABLE", samples: coordinates.map((coordinate) => ({
         distanceMetres: haversineMetres(from, coordinate),
@@ -78,6 +92,7 @@ export class AnalyticalTerrainSampler {
       status: complete === values.length ? "COMPLETE" : complete === 0 ? "UNAVAILABLE" : "PARTIAL",
       sourceId: source.sourceId,
       nativeResolutionMetres: source.nativeResolutionMetres,
+      ...this.metadata(source),
       samples: coordinates.map((coordinate, index) => ({
         distanceMetres: haversineMetres(from, coordinate),
         ...(values[index]!.elevationMetres === undefined ? {} : {

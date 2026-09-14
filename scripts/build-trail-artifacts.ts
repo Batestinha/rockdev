@@ -434,6 +434,7 @@ export async function buildTrailArtifacts(input: {
           if (["PROHIBITED", "PRIVATE"].includes(normalized.accessClass)) continue;
           const from = nodeId(fromCoordinate);
           const to = nodeId(toCoordinate);
+          if (from === to) continue; // Repeated OSM nodes and sub-grid segments carry no route.
           incidence.set(from, (incidence.get(from) ?? 0) + 1);
           incidence.set(to, (incidence.get(to) ?? 0) + 1);
           const shared = {

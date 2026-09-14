@@ -122,6 +122,11 @@ interface PolicyDbRow {
 export class RockdevDgtAcquisitionService {
   constructor(private readonly pool: DatabasePool) {}
 
+  async retainedPolicy(id:string,client:Pick<DatabasePool,'query'>=this.pool) {
+    const row=(await client.query<PolicyDbRow>('SELECT * FROM rockdev.dgt_collection_policies WHERE id=$1',[id])).rows[0];
+    return row?this.policyRecord(row):undefined;
+  }
+
   async configuration() {
     const [policies, boundaries, snapshots] = await Promise.all([
       this.pool.query<PolicyDbRow>(`
@@ -243,8 +248,12 @@ export class RockdevDgtAcquisitionService {
   async addMainlandBoundary(
     actorUserId: string,
     input: RockdevDgtMainlandBoundaryCreateRequest,
+    national = false,
   ) {
-    const request = RockdevDgtMainlandBoundaryCreateRequestSchema.parse(input);
+    const boundary = z.object({type:z.literal("MultiPolygon"),coordinates:z.array(z.array(z.array(z.tuple([
+      z.number().min(-180).max(180),z.number().min(-90).max(90)])).min(4).max(200000)).min(1).max(1000)).min(1).max(1000)}).strict();
+    const request = (national?RockdevDgtMainlandBoundaryCreateRequestSchema.omit({boundary:true}).extend({boundary}):RockdevDgtMainlandBoundaryCreateRequestSchema).parse(input);
+    if(national && Buffer.byteLength(JSON.stringify(request))>8*1024*1024)throw new RockdevDgtAcquisitionError("invalid_acquisition_geometry","national boundary exceeds its byte limit");
     const requestSha256 = this.digest(request);
     const inserted = await this.pool.query<{ id: string }>(`
       INSERT INTO rockdev.dgt_reviewed_mainland_boundaries (
@@ -355,8 +364,15 @@ export class RockdevDgtAcquisitionService {
     });
   }
 
-  async requestPreview(actorUserId: string, input: RockdevDgtPreviewCreateRequest) {
+  async requestPreview(actorUserId: string, input: RockdevDgtPreviewCreateRequest, nationalCell?: {x:number;y:number}) {
     const request = RockdevDgtPreviewCreateRequestSchema.parse(input);
+    if(nationalCell) {
+      if(!Number.isInteger(nationalCell.x)||!Number.isInteger(nationalCell.y)||Math.abs(nationalCell.x)>100||Math.abs(nationalCell.y)>100)
+        throw new RockdevDgtAcquisitionError("invalid_acquisition_geometry","invalid national mainland cell");
+      const expected=(await this.pool.query<{geometry:unknown}>(`SELECT ST_AsGeoJSON(ST_Envelope(ST_Transform(
+        ST_Segmentize(ST_MakeEnvelope($1*8000-512,$2*8000-512,($1+1)*8000+512,($2+1)*8000+512,3763),1000),4326)))::jsonb geometry`,[nationalCell.x,nationalCell.y])).rows[0]!.geometry;
+      if(this.digest(expected)!==this.digest(request.geometry))throw new RockdevDgtAcquisitionError("invalid_acquisition_geometry","national preview must match its fixed native cell and halo");
+    }
     const requestSha256 = this.digest(request);
     const client = await this.pool.connect();
     try {
@@ -373,10 +389,10 @@ export class RockdevDgtAcquisitionService {
                ST_Area(ST_Envelope(geometry)::geography)::double precision AS envelope_area,
                EXISTS (
                  SELECT 1 FROM rockdev.dgt_reviewed_mainland_boundaries boundary
-                 WHERE ST_CoveredBy(requested.geometry, boundary.boundary)
+                 WHERE CASE WHEN $2::boolean THEN ST_Intersects(requested.geometry, boundary.boundary) ELSE ST_CoveredBy(requested.geometry, boundary.boundary) END
                ) AS covered
         FROM requested
-      `, [JSON.stringify(request.geometry)]);
+      `, [JSON.stringify(request.geometry),nationalCell!==undefined]);
       const geometry = validation.rows[0];
       if (!geometry) throw new RockdevDgtAcquisitionError("invalid_acquisition_geometry", "could not validate acquisition polygon");
       const boundaryCount = await client.query<{ count: string }>(
@@ -675,6 +691,8 @@ export class RockdevDgtAcquisitionService {
             AND event.target_type = 'dgt_acquisition_preview_request'
             AND event.target_id = request.id::text
         )
+      AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell JOIN rockdev.national_processing_control control ON control.territory='MAINLAND'
+        WHERE cell.preview_id=request.id AND control.paused)
       ORDER BY request.requested_at, request.id LIMIT 1
     `);
     const row = result.rows[0];
@@ -731,11 +749,15 @@ export class RockdevDgtAcquisitionService {
         ORDER BY newest.occurred_at DESC, newest.recorded_at DESC, newest.id DESC LIMIT 1
       ) latest ON true
       WHERE latest.state IN ('DOWNLOADING', 'VALIDATING', 'PUBLISHING', 'CANCEL_REQUESTED')
+      AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
+        JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=event.job_id AND control.paused))
       ORDER BY event.occurred_at LIMIT 1
     `);
       const result = await client.query<JobDbRow>(`${this.jobQuery()}
       WHERE job.id = coalesce($1::uuid, job.id)
         AND latest.state IN ('QUEUED', 'DOWNLOADING', 'VALIDATING', 'PUBLISHING', 'CANCEL_REQUESTED')
+      AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
+        JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=job.id AND control.paused))
       ORDER BY CASE latest.state WHEN 'QUEUED' THEN 1 ELSE 0 END,
                job.queued_at, job.id LIMIT 1`,
     [active.rows[0]?.job_id ?? null]);

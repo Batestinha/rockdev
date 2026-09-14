@@ -2,14 +2,16 @@ import { z } from "zod";
 import {
   IsoDateTimeSchema, UuidSchema,
   ROCKDEV_OFFLINE_V6_CONTRACT,
-  RockdevOfflineSyncBatchV3Schema,
+  RockdevRetainedOfflineSyncBatchSchema,
   RockdevOfflineSyncReceiptV1Schema,
   RockdevOfflineWorkspaceManifestV5Schema,
   RockdevOfflineWorkspaceManifestV6Schema,
+  RockdevOfflineWorkspaceManifestV7Schema,
   RockdevPlaceMediaResponseSchema,
-  type RockdevOfflineSyncBatchV3,
+  type RockdevRetainedOfflineSyncBatch,
   type RockdevOfflineSyncReceiptV1,
   type RockdevOfflineWorkspaceManifestV6,
+  type RockdevOfflineWorkspaceManifestV7,
 } from "@topomare/rockdev-contracts";
 
 const DATABASE_NAME = "topomare-rockdev-offline-v1";
@@ -41,14 +43,14 @@ interface QueueIndex {
 
 const SnapshotSchema = z.object({
   identity: z.object({ id: UuidSchema, displayName: z.string().min(1).max(1_000) }).strict(),
-  workspace: RockdevOfflineWorkspaceManifestV6Schema,
+  workspace: z.union([RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema]),
   mediaByPlace: z.record(UuidSchema, RockdevPlaceMediaResponseSchema),
   cachedAt: IsoDateTimeSchema,
 }).strict();
 
 export type RockdevOfflineSnapshot = z.infer<typeof SnapshotSchema>;
-export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6;
-export type RockdevQueuedOfflineBatch = RockdevOfflineSyncBatchV3;
+export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6 | RockdevOfflineWorkspaceManifestV7;
+export type RockdevQueuedOfflineBatch = RockdevRetainedOfflineSyncBatch;
 
 // This is the sole retired workspace reader. Its output is persisted once; the
 // original encrypted snapshot is archived atomically, including old Site caches.
@@ -57,7 +59,7 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
 } {
   const candidate = z.object({ workspace: z.object({ schemaVersion: z.number() }).passthrough() })
     .passthrough().parse(value);
-  if (candidate.workspace.schemaVersion === 6) {
+  if (candidate.workspace.schemaVersion === 6 || candidate.workspace.schemaVersion === 7) {
     return { snapshot: SnapshotSchema.parse(value), migrated: false };
   }
   if (candidate.workspace.schemaVersion !== 5) {
@@ -326,7 +328,7 @@ export class RockdevEncryptedOfflineStore {
   }
 
   async enqueue(batchInput: RockdevQueuedOfflineBatch): Promise<void> {
-    const batch = RockdevOfflineSyncBatchV3Schema.parse(batchInput);
+    const batch = RockdevRetainedOfflineSyncBatchSchema.parse(batchInput);
     if (batch.submissionState !== "NEVER_ATTEMPTED") throw new Error("New local work must be unsubmitted");
     const record = await this.encryptRecord(`queue:${batch.batchId}`, batch);
     const transaction = this.database.transaction(["queue", "records"], "readwrite");
@@ -348,7 +350,7 @@ export class RockdevEncryptedOfflineStore {
     await done;
     if (!index || !batchRecord) throw new Error("The encrypted offline queue is incomplete; its data has been preserved");
     const raw = await this.decryptRecord(batchRecord);
-    RockdevOfflineSyncBatchV3Schema.parse(raw);
+    RockdevRetainedOfflineSyncBatchSchema.parse(raw);
     // Validation must never rewrite the saved request used for idempotent retries.
     const batch = raw as RockdevQueuedOfflineBatch;
     if (batch.batchId !== batchId) throw new Error("Offline queue identity mismatch");

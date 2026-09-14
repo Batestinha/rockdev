@@ -104,6 +104,7 @@ const EnvironmentSchema = z
     ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS: z.coerce.number()
       .int().min(250).max(30_000).default(5_000),
     ROCKDEV_MAP_CATALOG_FILE: z.string().min(1).optional(),
+    ROCKDEV_MAP_CACHE_ROOT: z.string().refine(value=>isAbsolute(value)&&value!=="/", "map cache must use a scoped absolute path").optional(),
     ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: z.string().min(1).optional(),
     ROCKDEV_DETECTOR_SUBJECT_UUID: UuidSchema.optional(),
     ROCKDEV_DETECTOR_TUNING_TOKEN_FILE: z.string().min(1).optional(),
@@ -153,6 +154,7 @@ export interface ApiConfig {
     timeoutMs: number;
   };
   mapCatalogFile?: string;
+  mapCacheRoot?: string;
   detectorImport?: { token: string; subjectUserId: string };
   detectorTuning?: { token: string; imageDigest: string };
   featureFlags: {
@@ -288,6 +290,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS:
       environment.ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS,
     ROCKDEV_MAP_CATALOG_FILE: environment.ROCKDEV_MAP_CATALOG_FILE,
+    ROCKDEV_MAP_CACHE_ROOT: environment.ROCKDEV_MAP_CACHE_ROOT,
     ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: environment.ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE,
     ROCKDEV_DETECTOR_SUBJECT_UUID: environment.ROCKDEV_DETECTOR_SUBJECT_UUID,
     ROCKDEV_DETECTOR_TUNING_TOKEN_FILE: environment.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE,
@@ -484,6 +487,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ...(parsed.ROCKDEV_MAP_CATALOG_FILE ? {
       mapCatalogFile: parsed.ROCKDEV_MAP_CATALOG_FILE,
     } : {}),
+    ...(parsed.ROCKDEV_MAP_CACHE_ROOT ? {mapCacheRoot:parsed.ROCKDEV_MAP_CACHE_ROOT}:{}),
     ...(detectorImportToken ? {
       detectorImport: {
         token: detectorImportToken,

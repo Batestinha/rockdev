@@ -36,8 +36,9 @@ export function MapLayerControl({
   onDetectorEnabledChange?: (enabled: boolean) => void;
 }) {
   const bases = catalog.sources.filter((source) =>
+    (catalog.schemaVersion!==4 || source.role==="VECTOR_BASEMAP" || ("mosaic" in source && source.mosaic)) && (
     source.role === "VECTOR_BASEMAP" || source.role === "SATELLITE_BASEMAP" ||
-    source.role === "IMAGERY_BASEMAP");
+    source.role === "IMAGERY_BASEMAP"));
   const overlays = catalog.sources.filter((source) =>
     source.role === "LIDAR_SLOPE" || source.role === "LIDAR_CONTOURS" ||
     source.role === "TRAIL_OVERLAY" || source.role === "GEOLOGY_OVERLAY");
@@ -62,8 +63,7 @@ export function MapLayerControl({
           value={baseSourceId ?? null}
           options={bases.map((source) => ({
             value: source.sourceId,
-            label: `${source.role === "VECTOR_BASEMAP" ? "Vector" :
-              source.sourceId === "arrabida-ortofotos-2025" ? "Ortofotos" : "Imagery"} · ${source.title}`,
+            label: source.title,
           }))}
           onChange={onBaseSourceChange}
         />

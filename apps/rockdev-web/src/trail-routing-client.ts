@@ -1,5 +1,5 @@
 import type {
-  RockdevTrailRoutingGraphV1,
+  RockdevCurrentTrailRoutingGraph,
 } from "@topomare/rockdev-contracts";
 import type { TrailRouteRequest, TrailRouteResult } from "./trail-navigation.js";
 
@@ -36,11 +36,13 @@ export class TrailRoutingClient {
     };
   }
 
-  async load(binding: RockdevTrailRoutingGraphV1): Promise<{
+  async load(binding: RockdevCurrentTrailRoutingGraph): Promise<{
     graphVersion: string;
     nodes: number;
     edges: number;
+    partitioned?: boolean;
   }> {
+    if(binding.contract==="topomare.rockdev.trail-routing-graph.v2")return this.request({kind:"LOAD_SHARDS",binding}) as Promise<{graphVersion:string;nodes:number;edges:number;partitioned:true}>;
     return this.request({
       kind: "LOAD",
       url: binding.archiveUrl,

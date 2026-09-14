@@ -16,6 +16,7 @@ import {
   ProviderPacer,
   SafeNetworkError,
   safeRequest,
+  safeOpenStream,
   validateUrl,
   type AddressResolver,
   type UrlPolicy,
@@ -23,6 +24,14 @@ import {
 
 export const DGT_MAIN_ORIGIN = "https://cdd.dgterritorio.gov.pt";
 export const DGT_AUTH_ORIGIN = "https://auth.cdd.dgterritorio.gov.pt";
+
+export function dgtRangeObjectSize(status:number,headers:Record<string,unknown>):number {
+  const range=typeof headers['content-range']==='string'?/^bytes 0-0\/([0-9]{1,12})$/u.exec(headers['content-range']):null;
+  const size=range?Number(range[1]):0;
+  if(status!==206||headers['content-length']!=='1'||!Number.isSafeInteger(size)||size<1||size>MAXIMUM_FILE_BYTES)
+    throw new DgtProviderError('unsafe_metadata',`official asset did not return a bounded one-byte range (HTTP ${status})`);
+  return size;
+}
 export const DGT_COLLECTIONS_URL = `${DGT_MAIN_ORIGIN}/dgt-be/v1/collections`;
 export const DGT_SEARCH_URL = `${DGT_MAIN_ORIGIN}/dgt-be/v1/search`;
 export const DGT_LOGIN_URL = `${DGT_MAIN_ORIGIN}/auth/login`;
@@ -430,6 +439,16 @@ export class DgtProviderSession {
       left.inventory.assetKey.localeCompare(right.inventory.assetKey));
     if (result.length > MAXIMUM_PREVIEW_ITEMS) {
       throw new DgtProviderError("inventory_limit", "provider inventory exceeds 5,000 files");
+    }
+    // Some official STAC records omit file:size. Freeze the bounded GET range
+    // length before confirming a download instead of reserving 64 GiB per tile.
+    for(const item of result) if(item.inventory.estimatedBytes===MAXIMUM_FILE_BYTES) {
+      const policy=policies.find(p=>p.collectionId===item.inventory.collectionId)!;
+      const route=reviewedDownloadPolicy(policy);
+      const response=await safeOpenStream(item.href,{method:"GET",headers:{range:"bytes=0-0"},policy:route,redirectPolicy:route,
+        cookieJar:this.#cookies,pacer:this.#pacer,...(this.#resolver?{resolver:this.#resolver}:{}),timeoutMs:30000,maximumBodyBytes:1024});
+      response.stream.destroy();
+      item.inventory={...item.inventory,estimatedBytes:dgtRangeObjectSize(response.status,response.headers)};
     }
     const estimated = result.reduce((sum, item) => sum + item.inventory.estimatedBytes, 0);
     if (estimated > MAXIMUM_AGGREGATE_BYTES) {

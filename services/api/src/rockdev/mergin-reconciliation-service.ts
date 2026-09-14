@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
-  MerginChangesetEnvelopeV1Schema,
+  MerginChangesetEnvelopeSchema,
   MerginDevelopmentPlaceUpsertSchema,
   MerginPhotoUpsertSchema,
   NonEmptyIdentifierSchema,
-  RockdevOfflineSyncBatchV3Schema,
+  RockdevRetainedOfflineSyncBatchSchema,
   type MerginDevelopmentPlaceUpsert,
   type MerginPhotoUpsert,
   type MerginUpsertChange,
@@ -122,7 +122,7 @@ interface V2ContainerSourceRow {
 
 interface V2BoulderSourceRow {
   id: string;
-  parent_place_id: string;
+  parent_place_id: string | null;
   name: string;
   notes: string | null;
   location: string | null;
@@ -131,6 +131,7 @@ interface V2BoulderSourceRow {
   current_source_version: string | null;
   archived_at: Date | null;
   tombstoned_at: Date | null;
+  standalone_lifecycle: MerginDevelopmentPlaceUpsert["payload"]["lifecycle"];
 }
 
 interface V2ProjectionContainerRow {
@@ -446,7 +447,7 @@ export class MerginReconciliationService {
               finalized_at = clock_timestamp()
           WHERE project_id = $1
             AND mergin_project_version = $2
-            AND sync_schema_version = 3
+            AND sync_schema_version IN (3,4)
             AND stage IN ('MERGIN_COMMITTED', 'INTAKING')
         `,
         [
@@ -545,7 +546,8 @@ export class MerginReconciliationService {
       updated=await client.query(`UPDATE rockdev.${table} SET name=$6,aggregate_revision=aggregate_revision+1
         ${boulder?",current_source_version=$7":""} ${where}`,[...params,request.name,...(boulder?[version.projectVersion]:[])]);
     } else if(request.operation==="LIFECYCLE") {
-      updated=await client.query(`UPDATE rockdev.development_place_containers SET lifecycle=$6::rockdev.place_lifecycle,
+      updated=await client.query(`UPDATE rockdev.${table} SET ${boulder?"standalone_lifecycle":"lifecycle"}=$6::rockdev.place_lifecycle,
+        ${boulder?"archived_at=CASE WHEN $6='ARCHIVED' THEN clock_timestamp() ELSE NULL END,":""}
         aggregate_revision=aggregate_revision+1 ${where}`,[...params,request.lifecycle]);
     } else if(request.operation==="BOULDER_POSITION") {
       updated=await client.query(`UPDATE rockdev.boulders SET location=rockdev.place_command_geometry($6,'Point'),position_source=$7,
@@ -611,7 +613,7 @@ export class MerginReconciliationService {
         "Mergin project is disabled for Rockdev intake",
       );
     }
-    if (project.field_schema_version !== "rockdev-field-v2") {
+    if (!["rockdev-field-v2","rockdev-field-v3"].includes(project.field_schema_version)) {
       throw new MerginReconciliationError(
         "unsupported_field_schema",
         "Rockdev reconciliation requires rockdev-field-v2",
@@ -871,8 +873,8 @@ export class MerginReconciliationService {
     finalVersion: MerginCeFinalVersion,
     changes: MerginUpsertChange[],
   ): void {
-    MerginChangesetEnvelopeV1Schema.parse({
-      schemaVersion: 1,
+    MerginChangesetEnvelopeSchema.parse({
+      schemaVersion: finalVersion.fieldSchemaVersion === "rockdev-field-v3" ? 2 : 1,
       projectId,
       projectVersion: finalVersion.projectVersion,
       fieldSchemaVersion: finalVersion.fieldSchemaVersion,
@@ -975,9 +977,9 @@ export class MerginReconciliationService {
   }
 
   private parseRetainedOfflineBatch(row: OfflinePublicationRow): OfflineSyncBatch {
-    const parsed = RockdevOfflineSyncBatchV3Schema.safeParse(row.payload);
+    const parsed = RockdevRetainedOfflineSyncBatchSchema.safeParse(row.payload);
     if (!parsed.success || parsed.data.batchId !== row.id || parsed.data.projectId !== row.project_id ||
-        row.sync_schema_version !== 3) {
+        row.sync_schema_version !== parsed.data.schemaVersion) {
       throw new MerginReconciliationError(
         "offline_publication_identity_mismatch",
         "only current offline sync-v3 payloads may enter publication recovery",
@@ -1046,8 +1048,8 @@ export class MerginReconciliationService {
   ): Promise<void> {
     const orderedOperationsSha256 = this.digest(batch.operations);
     const receipt = {
-      schemaVersion: 3,
-      contract: "topomare.rockdev.offline-sync-receipt.v3",
+      schemaVersion: batch.schemaVersion,
+      contract: `topomare.rockdev.offline-sync-receipt.v${batch.schemaVersion}`,
       batchId: row.id,
       orderedOperationsSha256,
       terminalStage: "MERGIN_COMMITTED",
@@ -1081,7 +1083,7 @@ export class MerginReconciliationService {
       SELECT id, actor_user_id, payload
       FROM rockdev.offline_sync_batches
       WHERE project_id = $1 AND mergin_project_version = $2
-        AND sync_schema_version = 3
+        AND sync_schema_version IN (3,4)
       ORDER BY id
       LIMIT 2
       FOR SHARE
@@ -1100,7 +1102,7 @@ export class MerginReconciliationService {
         "Mergin author does not match the actor retained with its offline v3 batch",
       );
     }
-    const batch = RockdevOfflineSyncBatchV3Schema.parse(row.payload);
+    const batch = RockdevRetainedOfflineSyncBatchSchema.parse(row.payload);
     if (batch.batchId !== row.id || batch.projectId !== projectId) {
       throw new MerginReconciliationError(
         "offline_v3_identity_mismatch",
@@ -1265,13 +1267,13 @@ export class MerginReconciliationService {
     change: MerginDevelopmentPlaceUpsert,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
   ): Promise<void> {
-    if (project.field_schema_version !== "rockdev-field-v2") {
+    if (!["rockdev-field-v2","rockdev-field-v3"].includes(project.field_schema_version)) {
       throw new ChangeQuarantineError(
         "field_schema_entity_mismatch",
         "Unified development places are accepted only from rockdev-field-v2",
       );
     }
-    const observedSnapshot = this.fieldProjectionSnapshot(change);
+    const observedSnapshot = this.fieldProjectionSnapshot(change,project.field_schema_version);
     const observedSnapshotSha256 = this.digest(observedSnapshot);
     let ledgerContinuation = false;
     let directPlaceId: string | undefined;
@@ -1306,8 +1308,8 @@ export class MerginReconciliationService {
           ON container.id = intent.container_place_id
         LEFT JOIN rockdev.boulders AS boulder ON boulder.id = intent.boulder_id
         WHERE intent.id = $1 AND intent.target_project_id = $2
-          AND intent.field_schema_version = 'rockdev-field-v2'
-      `, [change.payload.projectionIntentId, project.id]);
+          AND intent.field_schema_version = $3
+      `, [change.payload.projectionIntentId, project.id, project.field_schema_version]);
       const expected = intent.rows[0];
       if (!expected) {
         throw new ChangeQuarantineError(
@@ -1533,7 +1535,7 @@ export class MerginReconciliationService {
         actorUserId,
         permissions,
         change,
-        parent!,
+        parent,
         directPlaceId,
         offlineV3PlaceDelta,
       );
@@ -1712,20 +1714,20 @@ export class MerginReconciliationService {
     actorUserId: string,
     permissions: EffectiveMutationPermissions,
     change: MerginDevelopmentPlaceUpsert,
-    parent: ResolvedV2Parent,
+    parent: ResolvedV2Parent | null,
     directPlaceId?: string,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
   ): Promise<void> {
     this.requirePermission(permissions, "rockdev.boulder.add");
     if (change.payload.kind !== "BOULDER") throw new Error("unreachable container change");
-    if (change.payload.lifecycle !== "POTENTIAL_UNVISITED") {
+    if (parent !== null && change.payload.lifecycle !== "POTENTIAL_UNVISITED") {
       throw new ChangeQuarantineError(
         "unsupported_boulder_lifecycle",
         "Canonical v2 Boulder lifecycle is inherited; its field row remains POTENTIAL_UNVISITED",
       );
     }
     const existing = await client.query<V2BoulderSourceRow>(`
-      SELECT id, parent_place_id, name, notes,
+      SELECT id, parent_place_id, name, notes, standalone_lifecycle,
              CASE WHEN location IS NULL THEN NULL ELSE ST_AsGeoJSON(location,9,0)::text END AS location,
              aggregate_revision, geometry_revision, current_source_version,
              archived_at, tombstoned_at
@@ -1737,7 +1739,10 @@ export class MerginReconciliationService {
       FOR UPDATE
     `, [project.id, change.featureId, directPlaceId ?? null]);
     const boulder = existing.rows[0];
-    if (boulder?.archived_at || boulder?.tombstoned_at) {
+    if (parent === null && change.payload.lifecycle !== (boulder?.standalone_lifecycle ?? "POTENTIAL_UNVISITED")) {
+      this.requirePermission(permissions, "rockdev.location.transition");
+    }
+    if (boulder?.tombstoned_at || (boulder?.archived_at && parent !== null)) {
       throw new ChangeQuarantineError("archived_source_record", "Source cannot mutate an archived Boulder");
     }
     this.assertOfflineV3PlaceExistence(boulder !== undefined, offlineV3PlaceDelta);
@@ -1758,26 +1763,26 @@ export class MerginReconciliationService {
           id, site_id, name, notes, source_kind, source_project_id,
           source_feature_id, current_source_version, created_by, place_epoch,
           parent_place_id, location, position_source, aggregate_revision,
-          geometry_revision, creation_origin
+          geometry_revision, creation_origin, standalone_lifecycle, archived_at
         ) VALUES (
           $1,NULL,$2,$3,'MERGIN',$4,$5,$6,$7,2,$8,
           CASE WHEN $9::jsonb IS NULL THEN NULL ELSE
             ST_SetSRID(ST_GeomFromGeoJSON($9::text),4326)::geometry(Point,4326) END,
           CASE WHEN $9::jsonb IS NULL THEN NULL ELSE 'MERGIN' END,
-          $10,$11,'MERGIN'
+          $10,$11,'MERGIN',$12::rockdev.place_lifecycle,CASE WHEN $8::uuid IS NULL AND $12='ARCHIVED' THEN clock_timestamp() END
         )
       `, [boulderId, change.payload.name, change.payload.notes ?? null, project.id,
-        change.featureId, finalVersion.projectVersion, actorUserId, parent.id, point,
-        change.payload.aggregateRevision, change.payload.geometryRevision]);
+        change.featureId, finalVersion.projectVersion, actorUserId, (parent?.id ?? null), point,
+        change.payload.aggregateRevision, change.payload.geometryRevision, change.payload.lifecycle]);
       await this.assignV2PlaceCreator(
         client, boulderId, true, project.id, change.featureId, actorUserId,
       );
       await this.bumpV2ContainerStructure(
-        client, parent.id, actorUserId, batchId, change.featureId,
+        client, (parent?.id ?? null), actorUserId, batchId, change.featureId,
       );
       if (point !== null) {
         await this.refreshV2AncestorFootprints(
-          client, parent.id, actorUserId, batchId, change.featureId,
+          client, (parent?.id ?? null), actorUserId, batchId, change.featureId,
         );
       }
       await this.recordAcceptedChange(client, batchId, project.id, finalVersion, actorUserId,
@@ -1790,13 +1795,13 @@ export class MerginReconciliationService {
     if (change.payload.aggregateRevision !== expectedAggregateRevision) {
       throw new ChangeQuarantineError("place_revision_conflict", "Field Boulder revision is stale or skipped");
     }
-    if (boulder.parent_place_id !== parent.id) {
+    if (boulder.parent_place_id !== (parent?.id ?? null)) {
       throw new ChangeQuarantineError(
         "unsupported_place_reparent",
         "Field-v2 Boulder parent changes require the retained Rockdev correction workflow",
       );
     }
-    const geometryChanged = boulder.parent_place_id !== parent.id ||
+    const geometryChanged = boulder.parent_place_id !== (parent?.id ?? null) ||
       (boulder.location === null ? point !== null : point === null ||
         canonicalJson(JSON.parse(boulder.location)) !== canonicalJson(change.payload.location));
     const expectedGeometryRevision = Number(boulder.geometry_revision) +
@@ -1815,19 +1820,21 @@ export class MerginReconciliationService {
             ST_SetSRID(ST_GeomFromGeoJSON($5::text),4326)::geometry(Point,4326) END,
           position_source = CASE WHEN $5::jsonb IS NULL THEN NULL ELSE 'MERGIN' END,
           aggregate_revision = $6, geometry_revision = $7,
+          standalone_lifecycle = $10::rockdev.place_lifecycle,
+          archived_at = CASE WHEN $2::uuid IS NULL AND $10 = 'ARCHIVED' THEN coalesce(archived_at,clock_timestamp()) ELSE NULL END,
           current_source_version = CASE WHEN $9::boolean
             THEN current_source_version ELSE $8 END
       WHERE id = $1
-    `, [boulder.id, parent.id, change.payload.name, change.payload.notes ?? null,
+    `, [boulder.id, (parent?.id ?? null), change.payload.name, change.payload.notes ?? null,
       point, change.payload.aggregateRevision, change.payload.geometryRevision,
-      finalVersion.projectVersion, directPlaceId !== undefined]);
+      finalVersion.projectVersion, directPlaceId !== undefined, change.payload.lifecycle]);
     if (directPlaceId) await this.setFieldProjectionSuppressed(client, false);
     await this.recordAcceptedChange(client, batchId, project.id, finalVersion, actorUserId,
       change, "boulder", boulder.id, change.payload.observedAt,
       "mergin.development_boulder.updated");
     if (geometryChanged) {
       await this.refreshV2AncestorFootprints(
-        client, parent.id, actorUserId, batchId, change.featureId,
+        client, (parent?.id ?? null), actorUserId, batchId, change.featureId,
       );
     }
   }
@@ -2215,7 +2222,7 @@ export class MerginReconciliationService {
     childKind: MerginDevelopmentPlaceUpsert["payload"]["kind"],
     parent: ResolvedV2Parent | null,
   ): void {
-    const valid = childKind === "REGION" ? parent === null
+    const valid = parent === null ? true : childKind === "REGION" ? false
       : childKind === "AREA" ? parent?.kind === "REGION" || parent?.kind === "AREA"
         : childKind === "SECTOR" ? parent?.kind === "AREA" || parent?.kind === "SECTOR"
           : parent?.kind === "SECTOR";
@@ -2269,10 +2276,10 @@ export class MerginReconciliationService {
     }
   }
 
-  private fieldProjectionSnapshot(change: MerginDevelopmentPlaceUpsert): unknown {
+  private fieldProjectionSnapshot(change: MerginDevelopmentPlaceUpsert,fieldSchemaVersion="rockdev-field-v2"): unknown {
     return {
-      schemaVersion: 2,
-      fieldSchemaVersion: "rockdev-field-v2",
+      schemaVersion: fieldSchemaVersion === "rockdev-field-v3" ? 3 : 2,
+      fieldSchemaVersion,
       projectionIntentId: change.payload.projectionIntentId ?? null,
       sourceFeatureId: change.featureId,
       kind: change.payload.kind,
@@ -2324,11 +2331,12 @@ export class MerginReconciliationService {
 
   private async bumpV2ContainerStructure(
     client: PoolClient,
-    placeId: string,
+    placeId: string | null,
     actorUserId: string,
     batchId: string,
     childSourceFeatureId: string,
   ): Promise<void> {
+    if (placeId === null) return;
     const before = await this.lockV2ProjectionContainer(client, placeId);
     await client.query(`
       UPDATE rockdev.development_place_containers
@@ -2355,11 +2363,12 @@ export class MerginReconciliationService {
 
   private async refreshV2AncestorFootprints(
     client: PoolClient,
-    startingPlaceId: string,
+    startingPlaceId: string | null,
     actorUserId: string,
     batchId: string,
     boulderSourceFeatureId: string,
   ): Promise<void> {
+    if (startingPlaceId === null) return;
     const ancestors = await client.query<{ id: string }>(`
       WITH RECURSIVE chain AS (
         SELECT id, parent_id, depth
@@ -2507,7 +2516,7 @@ export class MerginReconciliationService {
     place: V2ProjectionContainerRow,
   ): Promise<void> {
     if (place.source_kind !== "MERGIN") return;
-    const targetProjectId = "rockdev-field-v2";
+    const targetProjectId = "rockdev-field-v3";
     const sourceFeatureId = place.source_project_id === targetProjectId
       ? place.source_feature_id
       : place.id;
@@ -2531,8 +2540,8 @@ export class MerginReconciliationService {
     }
     const intentId = randomUUID();
     const snapshot = FieldProjectionSnapshotSchema.parse({
-      schemaVersion: 2,
-      fieldSchemaVersion: "rockdev-field-v2",
+      schemaVersion: 3,
+      fieldSchemaVersion: "rockdev-field-v3",
       projectionIntentId: intentId,
       sourceFeatureId,
       kind: place.kind,
@@ -2550,7 +2559,7 @@ export class MerginReconciliationService {
         id, target_project_id, field_schema_version, container_place_id,
         place_kind, place_aggregate_revision, place_geometry_revision,
         source_feature_id, assigned_actor_user_id, place_snapshot, intent_sha256
-      ) VALUES ($1,$2,'rockdev-field-v2',$3,$4,$5,$6,$7,$8,$9::jsonb,$10)
+      ) VALUES ($1,$2,'rockdev-field-v3',$3,$4,$5,$6,$7,$8,$9::jsonb,$10)
       ON CONFLICT (target_project_id, source_feature_id, place_aggregate_revision)
       DO NOTHING RETURNING id
     `, [intentId, targetProjectId, place.id, place.kind, snapshot.aggregateRevision,
@@ -2740,7 +2749,7 @@ export class MerginReconciliationService {
 export function deriveOfflineV3PlaceDeltas(
   input: unknown,
 ): ReadonlyMap<string, OfflineV3PlaceDelta> {
-  const batch = RockdevOfflineSyncBatchV3Schema.parse(input);
+  const batch = RockdevRetainedOfflineSyncBatchSchema.parse(input);
   const creationFeatures = new Map<string, string>();
   const deltas = new Map<string, OfflineV3PlaceDelta>();
   const resolveFeatureId = (reference: {

@@ -44,6 +44,9 @@ const EnvironmentSchema = z.object({
 });
 
 export interface MapPackWorkerConfig {
+  nationalPacksEnabled?: boolean;
+  nationalPython?: string;
+  nationalImageryScript?: string;
   databaseUrl: string;
   pmtilesExecutable: string;
   masterArchive: string;
@@ -93,6 +96,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv): Promise<MapPac
     }
   } finally { await secret.close(); }
   return {
+    nationalPacksEnabled: true,
     databaseUrl,
     pmtilesExecutable: parsed.ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE,
     masterArchive: parsed.ROCKDEV_MAP_PACK_MASTER_ARCHIVE,

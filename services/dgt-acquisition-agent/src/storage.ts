@@ -1,3 +1,4 @@
+import {managedCapacity} from "./managed-geodata.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import {
@@ -153,9 +154,15 @@ export async function assertCapacity(root: string, remainingBoundedBytes: number
       remainingBoundedBytes > MAXIMUM_DGT_JOB_BYTES) {
     throw new DgtStorageError("file_limit", "remaining acquisition bound is invalid");
   }
+  if(!await managedCapacity(root,remainingBoundedBytes))throw new DgtStorageError("storage_exhausted","managed geodata budget or 20 percent free reserve reached");
+  await assertDiskReserve(root,remainingBoundedBytes);
+}
+
+async function assertDiskReserve(root:string,remainingBoundedBytes:number):Promise<void> {
   const filesystem = await statfs(root, { bigint: true });
-  if (filesystem.bavail * filesystem.bsize < BigInt(remainingBoundedBytes + DGT_STORAGE_RESERVE_BYTES)) {
-    throw new DgtStorageError("storage_exhausted", "storage cannot preserve the 128 GiB reserve");
+  const free=filesystem.bavail*filesystem.bsize-BigInt(remainingBoundedBytes);
+  if (free < BigInt(DGT_STORAGE_RESERVE_BYTES) || free*5n<filesystem.blocks*filesystem.bsize) {
+    throw new DgtStorageError("storage_exhausted", "storage cannot preserve its free-space reserve");
   }
 }
 
@@ -376,6 +383,8 @@ export async function downloadItem(input: {
           ...(resolver ? { resolver } : {}),
           timeoutMs: 180_000,
         });
+        const totalDeadline=setTimeout(()=>response?.stream.destroy(new DgtStorageError("download_failed","download exceeded its total time limit")),20*60*1000);
+        response.stream.once("close",()=>clearTimeout(totalDeadline));
         const responseFacts = validateRangeResponse(response.status, response.headers, offset,
           resume ? {
             totalBytes: resume.totalBytes,
@@ -415,7 +424,10 @@ export async function downloadItem(input: {
           }
           if (unsynced >= SYNC_INTERVAL_BYTES) {
             await handle.datasync();
-            await assertCapacity(input.root, Math.max(0, input.remainingBoundedBytes - metadata.size));
+            // The single host heavy-work lock protects the complete byte reservation
+            // checked before this bounded response. Check disk pressure during writes
+            // without walking every retained geodata file for each 16 MiB chunk.
+            await assertDiskReserve(input.root, Math.max(0, input.remainingBoundedBytes - metadata.size));
             await input.onProgress?.();
             unsynced = 0;
           }

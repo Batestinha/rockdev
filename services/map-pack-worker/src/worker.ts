@@ -1,3 +1,4 @@
+import { NationalMapPackWorker, NATIONAL_PACK_FILE } from "./national-worker.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { lstat, open, opendir, rename, unlink } from "node:fs/promises";
@@ -91,7 +92,7 @@ async function mapPackStoreBytes(root: string): Promise<number> {
       entries += 1;
       if (entries > 100_000 || !entry.isFile() ||
           (!PortableFileName.test(entry.name) && !StagingFileName.test(entry.name) &&
-            !PortableV2FileName.test(entry.name) && !StagingV2FileName.test(entry.name))) {
+            !PortableV2FileName.test(entry.name) && !StagingV2FileName.test(entry.name) && !NATIONAL_PACK_FILE.test(entry.name))) {
         throw new Error("portable map pack store contains an unexpected entry");
       }
       const metadata = await lstat(join(root, entry.name));
@@ -177,7 +178,7 @@ export class MapPackWorker {
       if (!locked) return false;
       // Existing artifact expiry remains governed by its retained ledger.
       if (await this.purgeExpired(client)) return true;
-      return await this.runV2Once(client);
+      return (this.config.nationalPacksEnabled && await new NationalMapPackWorker(this.config).step(client)) || await this.runV2Once(client);
     } finally {
       if (locked) await client.query("SELECT pg_advisory_unlock(hashtextextended('rockdev:map-pack-store', 0))")
         .catch(() => undefined);

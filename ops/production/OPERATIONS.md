@@ -147,13 +147,14 @@ Enable `ROCKDEV_DETECTOR_TUNING_ENABLED` in both services only after migration 0
 individual Areas. The existing terrain worker executes paired SHADOW jobs through its normal
 queue; manual activation pauses the Area policy.
 
-Current production images require `ROCKDEV_MIGRATION_TARGET=058_optional_map_geology.sql`.
+Current production images require `ROCKDEV_MIGRATION_TARGET=078_national_candidate_place_crs.sql`.
 Both `migrate` and `release-readiness` receive that exact target. The migration runner retains
 all historical migrations and verifies their ledger digests; the deployment validator rejects
 older runtime targets. Applying the schema does not activate the hierarchy/client cutoff or
 feature flags. Drain accepted legacy work and retain its immutable evidence under the coordinated
-cutoff procedure before enabling current clients. The field-v2 route, assigned project and current
-publisher are the only supported active field path; no dual-version runtime is deployed.
+cutoff procedure before enabling current clients. The national field-v3 project is a distinct registration. Initialize its native template and
+verify intake and active-place projection backfill before opening the new route. Field-v2 remains
+registered for previously accepted offline and native work. See `docs/NATIONAL_COVERAGE.md`.
 
 Record that cutover through the database-owned boundary below while running as `rockdev_operator`;
 it rejects a disabled or mismatched registration and refuses activation while any current direct
@@ -561,7 +562,7 @@ rockdev_compose stop map-acquisition-bootstrap
 rockdev_compose rm --force map-acquisition-bootstrap
 rockdev_compose up --detach database mergin-database mergin-redis
 rockdev_compose run --rm --no-deps bootstrap-roles
-# Current images require ROCKDEV_MIGRATION_TARGET=058_optional_map_geology.sql.
+# Current images require ROCKDEV_MIGRATION_TARGET=078_national_candidate_place_crs.sql.
 rockdev_compose run --rm --no-deps migrate
 rockdev_compose run --rm --no-deps mergin-data-init
 rockdev_compose run --rm --no-deps mergin-init

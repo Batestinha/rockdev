@@ -5,18 +5,18 @@ import {
   CATALOG_PROPOSAL_V2_CONTRACT,
   GeoJsonPointSchema,
   RockdevPlacePromotionV2RequestSchema,
-  RockdevPlacePromotionSnapshotV2Schema,
+  RockdevPlacePromotionSnapshotV2Schema, RockdevPlacePromotionSnapshotV3Schema, RockdevRetainedPlacePromotionSnapshotSchema,
   RockdevPlacePromotionSubmitRequestSchema,
   RockdevPlacePromotionSubmissionResponseSchema,
-  RockdevPromotionPlaceSchema,
+  RockdevPromotionPlaceV3Schema as RockdevPromotionPlaceSchema,
   UuidSchema,
   canonicalJson,
   type CatalogProposalEnvelopeV2,
-  type RockdevPlacePromotionSnapshotV2,
+  type RockdevRetainedPlacePromotionSnapshot,
   type RockdevPlacePromotionV2Request,
   type RockdevPlacePromotionSubmitRequest,
   type RockdevPlacePromotionSubmissionResponse,
-  type RockdevPromotionPlace,
+  type RockdevPromotionPlaceV3 as RockdevPromotionPlace,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { AccessService } from "../access-service.js";
@@ -71,7 +71,7 @@ interface PromotionV2ContainerRow {
 
 interface PromotionV2BoulderRow {
   id: string;
-  parent_place_id: string;
+  parent_place_id: string | null;
   depth: number;
   name: string;
   lifecycle: RockdevPromotionPlace["lifecycle"];
@@ -114,11 +114,12 @@ export class RockdevPromotionService {
   async createPlaceSnapshot(
     actorUserIdInput: string,
     requestInput: RockdevPlacePromotionV2Request,
-  ): Promise<RockdevPlacePromotionSnapshotV2> {
+    version: 2 | 3 = 2,
+  ): Promise<RockdevRetainedPlacePromotionSnapshot> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const request = RockdevPlacePromotionV2RequestSchema.parse(requestInput);
     await this.requireCurate(actorUserId);
-    const requestSha256 = digest(request);
+    const requestSha256 = digest(version===2 ? request : {schemaVersion:version,request});
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
@@ -139,7 +140,7 @@ export class RockdevPromotionService {
             "place promotion mutation ID already binds different work",
           );
         }
-        const response = RockdevPlacePromotionSnapshotV2Schema.parse({
+        const response = (version===2?RockdevPlacePromotionSnapshotV2Schema:RockdevPlacePromotionSnapshotV3Schema).parse({
           ...(replay.rows[0].canonical_payload as object),
           snapshotSha256: replay.rows[0].snapshot_sha256,
         });
@@ -198,8 +199,8 @@ export class RockdevPromotionService {
       });
       const sealedAt = new Date().toISOString();
       const canonicalPayload = {
-        schemaVersion: 2 as const,
-        contract: "topomare.rockdev.place-promotion.v2" as const,
+        schemaVersion: version,
+        contract: version===2 ? "topomare.rockdev.place-promotion.v2" : "topomare.rockdev.place-promotion.v3",
         snapshotId,
         selectedPlaceId: request.selectedPlaceId,
         visibility: request.visibility,
@@ -210,7 +211,7 @@ export class RockdevPromotionService {
         sealedAt,
       };
       const snapshotSha256 = digest(canonicalPayload);
-      const response = RockdevPlacePromotionSnapshotV2Schema.parse({
+      const response = (version===2?RockdevPlacePromotionSnapshotV2Schema:RockdevPlacePromotionSnapshotV3Schema).parse({
         ...canonicalPayload,
         snapshotSha256,
       });
@@ -273,7 +274,8 @@ export class RockdevPromotionService {
   async readPlaceSnapshot(
     actorUserIdInput: string,
     snapshotIdInput: string,
-  ): Promise<RockdevPlacePromotionSnapshotV2> {
+    version: 2 | 3 = 2,
+  ): Promise<RockdevRetainedPlacePromotionSnapshot> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const snapshotId = UuidSchema.parse(snapshotIdInput);
     await this.requireCurate(actorUserId);
@@ -289,10 +291,16 @@ export class RockdevPromotionService {
     if (!row || digest(row.canonical_payload) !== row.snapshot_sha256) {
       throw new RockdevPromotionError("snapshot_not_found", "place promotion snapshot was not found");
     }
-    return RockdevPlacePromotionSnapshotV2Schema.parse({
-      ...(row.canonical_payload as object),
-      snapshotSha256: row.snapshot_sha256,
+    return this.snapshotForVersion(row.canonical_payload,row.snapshot_sha256,version);
+  }
+
+  private snapshotForVersion(payload:unknown,sha256:string,version:2|3):RockdevRetainedPlacePromotionSnapshot {
+    const snapshot=RockdevRetainedPlacePromotionSnapshotSchema.parse({
+      ...(payload as object),
+      snapshotSha256: sha256,
     });
+    if(version===2 && snapshot.schemaVersion!==2)throw new RockdevPromotionError("snapshot_not_ready","This national place snapshot requires the v3 client");
+    return snapshot;
   }
 
   async submitPlaceSnapshot(
@@ -300,6 +308,7 @@ export class RockdevPromotionService {
     snapshotIdInput: string,
     requestInput: RockdevPlacePromotionSubmitRequest,
     credential: RockdbRequestCredential = {},
+    version: 2 | 3 = 2,
   ): Promise<RockdevPlacePromotionSubmissionResponse> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const snapshotId = UuidSchema.parse(snapshotIdInput);
@@ -338,10 +347,7 @@ export class RockdevPromotionService {
           "submission must echo the exact reviewed place snapshot",
         );
       }
-      const snapshot = RockdevPlacePromotionSnapshotV2Schema.parse({
-        ...(row.canonical_payload as object),
-        snapshotSha256: row.snapshot_sha256,
-      });
+      const snapshot = this.snapshotForVersion(row.canonical_payload,row.snapshot_sha256,version);
       const existing = await client.query<{ snapshot_id: string; request_id: string; proposal_id: string; submitted_at: Date; request_sha256: string }>(`
         SELECT snapshot_id, request_id, proposal_id, submitted_at, request_sha256
         FROM rockdev.place_catalog_submissions_v2
@@ -461,15 +467,15 @@ export class RockdevPromotionService {
     let selectedBoulder: PromotionV2BoulderRow | undefined;
     if (!selectedContainer) {
       selectedBoulder = (await client.query<PromotionV2BoulderRow>(`
-        SELECT boulder.id, boulder.parent_place_id, parent.depth + 1 AS depth,
-               boulder.name, parent.lifecycle::text AS lifecycle,
+        SELECT boulder.id, boulder.parent_place_id, coalesce(parent.depth,-1) + 1 AS depth,
+               boulder.name, coalesce(parent.lifecycle,boulder.standalone_lifecycle)::text AS lifecycle,
                CASE WHEN boulder.location IS NULL THEN NULL
                  ELSE ST_AsGeoJSON(boulder.location)::jsonb END AS location,
                boulder.position_source, boulder.aggregate_revision,
                boulder.geometry_revision, boulder.creation_origin,
                boulder.updated_at, boulder.archived_at, boulder.tombstoned_at
         FROM rockdev.boulders boulder
-        JOIN rockdev.development_place_containers parent ON parent.id = boulder.parent_place_id
+        LEFT JOIN rockdev.development_place_containers parent ON parent.id = boulder.parent_place_id
         WHERE boulder.id = $1 AND boulder.place_epoch = 2
         ${lockSelected ? "FOR UPDATE OF boulder" : ""}
       `, [selectedPlaceId])).rows[0];
@@ -539,8 +545,8 @@ export class RockdevPromotionService {
           JOIN subtree parent ON child.parent_id = parent.id
           WHERE child.tombstoned_at IS NULL
         )
-        SELECT boulder.id, boulder.parent_place_id, parent.depth + 1 AS depth,
-               boulder.name, parent.lifecycle::text AS lifecycle,
+        SELECT boulder.id, boulder.parent_place_id, coalesce(parent.depth,-1) + 1 AS depth,
+               boulder.name, coalesce(parent.lifecycle,boulder.standalone_lifecycle)::text AS lifecycle,
                CASE WHEN boulder.location IS NULL THEN NULL
                  ELSE ST_AsGeoJSON(boulder.location)::jsonb END AS location,
                boulder.position_source, boulder.aggregate_revision,
@@ -548,7 +554,7 @@ export class RockdevPromotionService {
                boulder.updated_at, boulder.archived_at, boulder.tombstoned_at
         FROM rockdev.boulders boulder
         JOIN subtree ON subtree.id = boulder.parent_place_id
-        JOIN rockdev.development_place_containers parent ON parent.id = boulder.parent_place_id
+        LEFT JOIN rockdev.development_place_containers parent ON parent.id = boulder.parent_place_id
         WHERE boulder.place_epoch = 2
           AND boulder.archived_at IS NULL AND boulder.tombstoned_at IS NULL
         ORDER BY parent.depth, boulder.name, boulder.id LIMIT 81

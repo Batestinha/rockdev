@@ -56,8 +56,13 @@ describe("owned terrain-detector queue", () => {
     await expect(worker.runOnce()).resolves.toBe(false);
     const requestedUrls = vi.mocked(fetch).mock.calls.map(([input]) => String(input));
     expect(requestedUrls).toEqual([
-      "http://api:3300/internal/v1/rockdev/detector-generation-jobs/next",
+      "http://api:3300/internal/v1/rockdev/national-detector/claim",
       "http://api:3300/internal/v1/rockdev/manual-boulder-feature-work/next",
+      "http://api:3300/internal/v1/rockdev/detector-generation-jobs/next",
+      "http://api:3300/internal/v1/rockdev/national-training/manual-claim",
+      "http://api:3300/internal/v1/rockdev/national-training/training-claim",
+      "http://api:3300/internal/v1/rockdev/national-acquisition/claim",
+      "http://api:3300/internal/v1/rockdev/national-ranking/claim",
     ]);
   });
 

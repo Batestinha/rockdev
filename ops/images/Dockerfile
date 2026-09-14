@@ -64,6 +64,7 @@ ENV VITE_DRAWPILE_EXTAUTH_GROUP=${VITE_DRAWPILE_EXTAUTH_GROUP} \
 WORKDIR /src
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/package.json
+COPY packages/map-delivery/package.json packages/map-delivery/package.json
 COPY packages/detector-tuning/package.json packages/detector-tuning/package.json
 COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
@@ -99,6 +100,7 @@ COPY --from=production-files /src/services services
 USER 62004:62004
 
 FROM node-runtime AS api
+COPY --chmod=0555 ops/production/pending-heavy-work.mjs /app/ops/production/pending-heavy-work.mjs
 CMD ["node", "services/api/dist/main.js"]
 
 FROM node-runtime AS recording-provider
@@ -116,6 +118,7 @@ ENV NODE_ENV=production
 COPY --from=production-files /src/node_modules node_modules
 COPY --from=production-files /src/packages packages
 COPY --from=production-files /src/services/map-pack-worker services/map-pack-worker
+COPY --from=build --chmod=0555 /src/scripts/build-national-pack-imagery.py /workspace/scripts/build-national-pack-imagery.py
 RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
 USER 62004:62004
 ENTRYPOINT ["node", "services/map-pack-worker/dist/main.js"]
@@ -127,7 +130,9 @@ COPY --from=production-files /src/node_modules node_modules
 COPY --from=production-files /src/packages packages
 COPY --from=production-files /src/services/terrain-detector-worker services/terrain-detector-worker
 COPY --from=build --chmod=0555 /src/scripts/generate-cliff-toe-candidates.py /workspace/scripts/generate-cliff-toe-candidates.py
+COPY --from=build --chmod=0555 /src/scripts/prepare-national-detector-cell.py /workspace/scripts/prepare-national-detector-cell.py
 COPY --from=build --chmod=0555 /src/scripts/extract-manual-boulder-features.py /workspace/scripts/extract-manual-boulder-features.py
+COPY --from=build --chmod=0555 /src/scripts/national-detector-learning.py /src/scripts/train-terrain-detector.py /src/scripts/prepare-national-acquired-source.py /workspace/scripts/
 RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
 USER 62004:62004
 ENTRYPOINT ["node", "services/terrain-detector-worker/dist/main.js"]
@@ -214,6 +219,7 @@ COPY --chmod=0555 ops/images/mergin-entrypoint.sh /opt/rockdev/mergin-entrypoint
 COPY --chmod=0555 ops/images/mergin-bootstrap-operator.py /opt/rockdev/mergin-bootstrap-operator.py
 COPY ops/mergin-project /opt/rockdev/rockdev-field-v1
 COPY ops/mergin-project-v2 /opt/rockdev/rockdev-field-v2
+COPY ops/mergin-project-v3 /opt/rockdev/rockdev-field-v3
 ENTRYPOINT ["/opt/rockdev/mergin-entrypoint.sh"]
 
 FROM ${ROCKDEV_MERGIN_FRONTEND_IMAGE} AS mergin-web
@@ -228,6 +234,7 @@ USER 101:101
 FROM build AS operator
 WORKDIR /src
 ENV NODE_ENV=production
+COPY ops/mergin-project-v3 ops/mergin-project-v3
 ENTRYPOINT ["node", "--import", "tsx"]
 CMD ["scripts/verify-migrations.ts"]
 
@@ -351,4 +358,25 @@ RUN set -eu; \
     printf '%s  %s\n' \
       "$ROCKDEV_MAP_TERRAIN_RENDER_SHA256" /usr/share/nginx/html/arrabida-terrain-render-v1.pmtiles \
       | sha256sum -c -
+USER 101:101
+
+# National artifact inventory is verified before build and again in the image.
+FROM ${ROCKDEV_NGINX_IMAGE} AS map-acquisition-v4
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+ARG ROCKDEV_MAP_CATALOG_VERSION
+ARG ROCKDEV_MAP_INVENTORY_SHA256
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.map-catalog-version=${ROCKDEV_MAP_CATALOG_VERSION} \
+      de.topomare.rockdev.map-inventory-sha256=${ROCKDEV_MAP_INVENTORY_SHA256} \
+      de.topomare.rockdev.map-acquisition-contract=topomare.rockdev.map-acquisition-image.v4
+USER root
+RUN rm -f /usr/share/nginx/html/index.html /usr/share/nginx/html/50x.html
+COPY ops/images/map-acquisition-nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=geospatial --chown=101:101 --chmod=0444 / /usr/share/nginx/html/
+WORKDIR /usr/share/nginx/html
+RUN set -eu; \
+    actual=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum); \
+    test "${actual%% *}" = "$ROCKDEV_MAP_INVENTORY_SHA256"
 USER 101:101

@@ -1,25 +1,25 @@
 import { rockdevPlacePageScope, RockdevPlacePageResponseSchema,
-  type RockdevPlaceV2, type RockdevPlaceBrowseEntry } from "@topomare/rockdev-contracts";
+  type RockdevPlaceV3, type RockdevPlaceBrowseEntry } from "@topomare/rockdev-contracts";
 export const placeSearchText=(value:string)=>value.normalize("NFKC").toLowerCase();
 
-export function visibleOfflinePlaces(places:RockdevPlaceV2[],includeArchived:boolean) {
+export function visibleOfflinePlaces(places:RockdevPlaceV3[],includeArchived:boolean) {
   const byId=new Map(places.map(place=>[place.placeId,place]));
   return places.filter(place=>{
-    const seen=new Set<string>();let item:RockdevPlaceV2|undefined=place;
+    const seen=new Set<string>();let item:RockdevPlaceV3|undefined=place;
     while(item){if(seen.has(item.placeId)||(!includeArchived&&item.lifecycle==="ARCHIVED"))return false;
       seen.add(item.placeId);item=item.parentPlaceId?byId.get(item.parentPlaceId):undefined;}
     return true;
   });
 }
 
-export function offlinePlacePage(places:RockdevPlaceV2[],mode:"CHILDREN"|"SEARCH",raw:unknown) {
+export function offlinePlacePage(places:RockdevPlaceV3[],mode:"CHILDREN"|"SEARCH",raw:unknown) {
   const scope=rockdevPlacePageScope(mode,raw),byId=new Map(places.map(place=>[place.placeId,place]));
   const eligible=visibleOfflinePlaces(places,scope.includeArchived);
   if(scope.parentPlaceId){const parent=eligible.find(place=>place.placeId===scope.parentPlaceId);if(!parent||parent.kind==="BOULDER")throw new Error("This parent is unavailable in the offline workspace");}
   if(scope.ancestorPlaceId&&!eligible.some(place=>place.placeId===scope.ancestorPlaceId&&place.kind!=="BOULDER"))throw new Error("This ancestor is unavailable in the offline workspace");
-  const inScope=(place:RockdevPlaceV2)=>{
+  const inScope=(place:RockdevPlaceV3)=>{
     if(!scope.ancestorPlaceId)return true;
-    let item:RockdevPlaceV2|undefined=place;
+    let item:RockdevPlaceV3|undefined=place;
     for(let depth=0;item&&depth<=32;depth+=1){if(item.placeId===scope.ancestorPlaceId)return true;item=item.parentPlaceId?byId.get(item.parentPlaceId):undefined;}
     return false;
   };

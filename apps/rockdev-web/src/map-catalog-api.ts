@@ -1,18 +1,19 @@
+import { portableImagery } from "./portable-map-registry.js";
 import {
-  RockdevMapCatalogV3Schema,
+  RockdevMapCatalogV4Schema,
   type RockdevGeoJsonArea,
   type RockdevMapCatalog,
   type RockdevMapSource,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 
-export async function loadMapCatalog(signal?: AbortSignal): Promise<import("@topomare/rockdev-contracts").RockdevMapCatalogV3> {
+export async function loadMapCatalog(signal?: AbortSignal): Promise<import("@topomare/rockdev-contracts").RockdevMapCatalogV4> {
   const response = await apiRequest(
-    "/v3/rockdev/map-catalog",
+    "/v4/rockdev/map-catalog",
     signal ? { signal } : undefined,
   );
   if (!response.ok) throw new Error(`map catalog request failed (${response.status})`);
-  return RockdevMapCatalogV3Schema.parse(await response.json());
+  return RockdevMapCatalogV4Schema.parse(await response.json());
 }
 
 export function isImageryRole(role: RockdevMapSource["role"]): boolean {
@@ -100,6 +101,9 @@ export function mapLibreRasterSource(
     };
   }
   if (source.kind === "XYZ_RASTER") {
+    const mounted=portableImagery(source.sourceId,source.sourceVersion);
+    if(mounted)return {type:"raster",url:`pmtiles://${mounted.url}`,tileSize:source.tileSize,
+      minzoom:mounted.minimumZoom,maxzoom:mounted.maximumZoom};
     return {
       type: "raster",
       tiles: [source.urlTemplate],

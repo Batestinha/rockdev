@@ -1,9 +1,9 @@
 import {
-  ROCKDEV_OFFLINE_SYNC_V3_CONTRACT,
-  RockdevOfflineOperationV3Schema,
+  ROCKDEV_OFFLINE_SYNC_V4_CONTRACT,
+  RockdevOfflineOperationV4Schema,
   type RockdevOfflineObjectManifestV1,
-  type RockdevOfflineOperationV3,
-  type RockdevOfflineSyncBatchV3,
+  type RockdevOfflineOperationV4,
+  type RockdevOfflineSyncBatchV4,
   type RockdevPlaceMediaResponse,
 } from "@topomare/rockdev-contracts";
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
@@ -62,7 +62,7 @@ interface RockdevOfflineController {
   cacheProtectedObject(objectId: string, bytes: Uint8Array): Promise<void>;
   protectedObject(objectId: string): Promise<Uint8Array | undefined>;
   queueOperations(
-    operations: RockdevOfflineOperationV3[],
+    operations: RockdevOfflineOperationV4[],
     objects?: QueuedObject[],
   ): Promise<RockdevQueuedOfflineBatch>;
   sync(): Promise<void>;
@@ -209,24 +209,31 @@ export function RockdevOfflineProvider({
   }, [saveSnapshot, snapshot]);
 
   const queueOperations = useCallback(async (
-    operations: RockdevOfflineOperationV3[],
+    operations: RockdevOfflineOperationV4[],
     objects: QueuedObject[] = [],
   ) => {
     const store = storeRef.current;
     const current = snapshot;
     if (!store || !current) throw new Error("Unlock RockDev offline access before editing without a connection");
+    if (current.workspace.schemaVersion !== 7) {
+      throw new Error("Connect and refresh this saved workspace before creating new field work. Existing queued changes remain available.");
+    }
+    if (current.workspace.projectId === null || current.workspace.projectVersion === null) {
+      throw new Error("Connect a field project to queue place changes. Saved maps remain available offline.");
+    }
     const identity = await store.nextBatchIdentity();
     const shared = {
       batchId: crypto.randomUUID(), ...identity, projectId: current.workspace.projectId,
       baseProjectVersion: current.workspace.projectVersion, createdAt: new Date().toISOString(),
       objects: objects.map((object) => object.manifest),
     };
-    const batch: RockdevOfflineSyncBatchV3 = {
-      schemaVersion: 3,
-      contract: ROCKDEV_OFFLINE_SYNC_V3_CONTRACT,
+    const batch: RockdevOfflineSyncBatchV4 = {
+      schemaVersion: 4,
+      contract: ROCKDEV_OFFLINE_SYNC_V4_CONTRACT,
+      fieldSchemaVersion: "rockdev-field-v3",
       ...shared,
       submissionState: "NEVER_ATTEMPTED",
-      operations: operations.map((operation) => RockdevOfflineOperationV3Schema.parse(operation)),
+      operations: operations.map((operation) => RockdevOfflineOperationV4Schema.parse(operation)),
     };
     for (const object of objects) await store.putProtectedObject(object.manifest.objectId, object.bytes);
     await store.enqueue(batch);

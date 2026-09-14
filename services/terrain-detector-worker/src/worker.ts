@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
-import { open } from "node:fs/promises";
+import { open, rename, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   canonicalJson,
@@ -19,6 +19,7 @@ import {
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
 import type { TerrainDetectorWorkerConfig } from "./config.js";
+import { NationalDetectorWorker } from "./national-worker.js";
 
 const MAXIMUM_JOB_BYTES = 64 * 1024;
 const MAXIMUM_CANDIDATE_BYTES = 256 * 1024 * 1024;
@@ -588,22 +589,31 @@ export class TerrainDetectorWorker {
     return true;
   }
 
+  private async runLegacy():Promise<boolean> {
+    const manualWork=await this.nextManualBoulderWork();
+    if(manualWork)return this.runManualBoulderWork(manualWork);
+    const work=await this.nextV4Work();if(!work)return false;
+    try{return await this.runV4(work);}catch(error){
+      await this.v4JobEvent(work,"FAILED",{code:"worker_failure",message:"terrain detector work failed"}).catch(()=>undefined);throw error;
+    }
+  }
   async runOnce(): Promise<boolean> {
-    if (this.config.detectorGenerationEnabled) {
-      const v4Work = await this.nextV4Work();
-      if (v4Work) {
-        try {
-          return await this.runV4(v4Work);
-        } catch (error) {
-          await this.v4JobEvent(v4Work, "FAILED", {
-            code: "worker_failure",
-            message: (error instanceof Error ? error.message : "unknown worker failure").slice(0, 1_000),
-          }).catch(() => undefined);
-          throw error;
-        }
-      }
-      const manualWork = await this.nextManualBoulderWork();
-      if (manualWork) return this.runManualBoulderWork(manualWork);
+    if(!this.config.detectorGenerationEnabled)return false;
+    // Persist rotation across host-admitted one-shot containers. A busy scan
+    // queue must not starve independent examples, training or retained work.
+    const path=join(this.config.dataRoot,"worker-rotation.json");let cursor=0;
+    try{const stored=JSON.parse((await readBounded(path,1024)).toString("utf8"));
+      if(!Number.isInteger(stored.next)||stored.next<0||stored.next>5)throw new Error("invalid detector work rotation");cursor=stored.next;
+    }catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
+    const national=new NationalDetectorWorker(this.config);
+    const work=[()=>national.runOnce(),()=>this.runLegacy(),()=>national.runLearning("manual"),()=>national.runLearning("training"),()=>national.runAcquisition(),()=>national.runRanking()];
+    for(let offset=0;offset<work.length;offset++) {
+      const index=(cursor+offset)%work.length,temporary=path+".partial";
+      await rm(temporary,{force:true});
+      const h=await open(temporary,constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW|constants.O_WRONLY,0o600);
+      try{await h.writeFile(JSON.stringify({next:(index+1)%work.length}));await h.sync();}finally{await h.close();}
+      await rename(temporary,path);
+      if(await work[index]!())return true;
     }
     return false;
   }

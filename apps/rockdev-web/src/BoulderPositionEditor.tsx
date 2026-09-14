@@ -1,6 +1,6 @@
 import {
-  RockdevBoulderPositionRequestSchema, RockdevOfflineOperationV3Schema,
-  type RockdevOfflineOperationV3, type RockdevPlaceV2,
+  RockdevBoulderPositionRequestSchema, RockdevOfflineOperationV4Schema,
+  type RockdevOfflineOperationV4, type RockdevPlaceV3,
 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Descriptions, Input, InputNumber, Modal, Space, Typography } from "antd";
 import { Crosshair, MapPin } from "lucide-react";
@@ -9,11 +9,11 @@ import { z } from "zod";
 import { loadPlaceDetail, positionBoulder } from "./place-api.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 
-type Boulder = Extract<RockdevPlaceV2, { kind: "BOULDER" }>;
+type Boulder = Extract<RockdevPlaceV3, { kind: "BOULDER" }>;
 type PositionRequest = z.infer<typeof RockdevBoulderPositionRequestSchema>;
 type Observation = Pick<PositionRequest, "location" | "positionSource" | "accuracyMetres" | "observedAt">;
 type Reviewed = { request: PositionRequest; transport: "DIRECT" | "MERGIN_COMMAND" } |
-  { request: PositionRequest; transport: "OFFLINE"; operation: RockdevOfflineOperationV3; projectId: string; projectVersion: number };
+  { request: PositionRequest; transport: "OFFLINE"; operation: RockdevOfflineOperationV4; projectId: string; projectVersion: number };
 
 export function BoulderPositionEditor({ place, open, mapMarker, onClose, onDone }: {
   place: Boulder; open: boolean; mapMarker: [number, number] | undefined;
@@ -97,12 +97,14 @@ export function BoulderPositionEditor({ place, open, mapMarker, onClose, onDone 
         const workspace = offline.snapshot?.workspace;
         const assignment = workspace?.placeAssignments.find(row => row.placeId === place.placeId);
         const saved = workspace?.placeHierarchy.places.find(row => row.placeId === place.placeId);
-        if (!offline.unlocked || !workspace || !assignment || !saved || saved.kind !== "BOULDER" || saved.source !== "MERGIN") {
+        if (!offline.unlocked || !workspace || workspace.schemaVersion !== 7 || workspace.projectId === null ||
+            workspace.projectVersion === null || !assignment || !saved || saved.kind !== "BOULDER" ||
+            (saved.source !== "MERGIN" && assignment.projectionId === undefined)) {
           throw new Error("Unlock an offline workspace containing this Boulder assignment before recording its position");
         }
         const request = RockdevBoulderPositionRequestSchema.parse({ mutationId, ...observation,
           expectedAggregateRevision: saved.aggregateRevision, expectedGeometryRevision: saved.geometryRevision });
-        const operation = RockdevOfflineOperationV3Schema.parse({ kind: "BOULDER_POSITION", operationId: mutationId,
+        const operation = RockdevOfflineOperationV4Schema.parse({ kind: "BOULDER_POSITION", operationId: mutationId,
           target: { referenceKind: "ASSIGNED_PLACE", placeId: place.placeId, sourceFeatureId: assignment.sourceFeatureId,
             expectedAggregateRevision: saved.aggregateRevision, expectedGeometryRevision: saved.geometryRevision }, ...observation });
         setReviewed({ request, transport: "OFFLINE", operation, projectId: workspace.projectId, projectVersion: workspace.projectVersion });

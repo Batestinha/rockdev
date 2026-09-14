@@ -249,7 +249,7 @@ export async function verifyPortableV2(path: string): Promise<VerifiedPortableV2
   }
 }
 
-function parsePmtilesHeader(bytes: Uint8Array, fileSize: number): PmtilesHeaderBinding {
+export function parsePmtilesHeader(bytes: Uint8Array, fileSize: number): PmtilesHeaderBinding {
   if (bytes.byteLength < PMTILES_HEADER_BYTES ||
       Buffer.from(bytes.subarray(0, 7)).toString("ascii") !== "PMTiles" || bytes[7] !== 3) {
     throw new Error("PMTiles archive does not have an exact v3 header");
@@ -278,8 +278,8 @@ function parsePmtilesHeader(bytes: Uint8Array, fileSize: number): PmtilesHeaderB
   return header;
 }
 
-function ustarHeader(name: string, size: number): Buffer {
-  if (!ENTRY_NAMES.includes(name as typeof ENTRY_NAMES[number]) ||
+export function ustarHeader(name: string, size: number, allowed: readonly string[] = ENTRY_NAMES): Buffer {
+  if (!allowed.includes(name) ||
       !Number.isSafeInteger(size) || size < 0) throw new Error("invalid deterministic USTAR entry");
   const header = Buffer.alloc(BLOCK_BYTES);
   header.write(name, 0, 100, "ascii");
@@ -300,7 +300,7 @@ function ustarHeader(name: string, size: number): Buffer {
   return header;
 }
 
-function parseUstarHeader(header: Buffer): { name: string; size: number } {
+export function parseUstarHeader(header: Buffer): { name: string; size: number } {
   if (header.byteLength !== BLOCK_BYTES || header.subarray(257, 263).toString("ascii") !== "ustar\0" ||
       header.subarray(263, 265).toString("ascii") !== "00" || header[156] !== 0x30 ||
       header.subarray(345, 500).some((byte) => byte !== 0)) {
@@ -338,15 +338,15 @@ function parseOctal(bytes: Uint8Array): number {
   return Number.parseInt(value, 8);
 }
 
-function padded(size: number): number {
+export function padded(size: number): number {
   return Math.ceil(size / BLOCK_BYTES) * BLOCK_BYTES;
 }
 
-function allZero(bytes: Uint8Array): boolean {
+export function allZero(bytes: Uint8Array): boolean {
   return !bytes.some((byte) => byte !== 0);
 }
 
-async function readFully(
+export async function readFully(
   handle: FileHandle,
   buffer: Buffer,
   position: number,
@@ -361,7 +361,7 @@ async function readFully(
   }
 }
 
-async function writeFully(handle: FileHandle, bytes: Uint8Array): Promise<void> {
+export async function writeFully(handle: FileHandle, bytes: Uint8Array): Promise<void> {
   let offset = 0;
   while (offset < bytes.byteLength) {
     const result = await handle.write(bytes, offset, bytes.byteLength - offset, null);
@@ -370,7 +370,7 @@ async function writeFully(handle: FileHandle, bytes: Uint8Array): Promise<void> 
   }
 }
 
-async function hashRange(
+export async function hashRange(
   handle: FileHandle,
   position: number,
   size: number,
@@ -390,7 +390,7 @@ async function hashRange(
   }
 }
 
-async function copyRegularFile(path: string, output: FileHandle, expectedSize: number): Promise<void> {
+export async function copyRegularFile(path: string, output: FileHandle, expectedSize: number): Promise<void> {
   const input = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
     const metadata = await input.stat();

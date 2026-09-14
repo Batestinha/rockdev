@@ -1,0 +1,80 @@
+import { readFile } from "node:fs/promises";
+import sharp from "sharp";
+import { describe, expect, it, vi } from "vitest";
+import { coverageAtTile, rectangle, tileBounds, RockdevMapCatalogV3Schema, RockdevCoverageV4Schema } from "@topomare/rockdev-contracts";
+import { nationalCoverageSeed, nationalMapCatalog } from "../src/rockdev/national-map-catalog.js";
+import { NationalTileService, reprojectWms, wmsRequest, type TileCache } from "../src/rockdev/national-tile-service.js";
+
+const old=RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(new URL("../../../scripts/tests/current-geospatial-fixture.json",import.meta.url),"utf8")).catalog);
+function memory():TileCache {const values=new Map<string,Buffer>();return {get:async k=>values.get(k),put:async(k,v)=>{values.set(k,v);}};}
+const coords=[9,243,196] as const;
+const bounds=tileBounds(...coords);
+async function png(red:number) {return sharp({create:{width:256,height:256,channels:4,background:{r:red,g:0,b:0,alpha:1}}}).png().toBuffer();}
+describe("national imagery delivery",()=>{
+  it("publishes all territories with zero places and honest island availability",()=>{
+    const catalog=nationalMapCatalog(old);
+    expect(catalog.schemaVersion).toBe(4);
+    expect(new Set(catalog.coverage.map(s=>s.territory))).toEqual(new Set(["MAINLAND","MADEIRA","AZORES"]));
+    const islandImagery=catalog.coverage.filter(s=>s.territory==="AZORES"&&s.product==="ORTHOPHOTO");
+    expect(islandImagery).toHaveLength(9);
+    expect(islandImagery.every(s=>s.state==="UNAVAILABLE"&&s.rights.useRestrictions.includes("NON_COMMERCIAL"))).toBe(true);
+    expect(catalog.coverage.some(s=>s.territory==="AZORES"&&s.product==="VECTOR"&&s.state==="READY")).toBe(true);
+    expect(catalog.sources.find(s=>s.sourceId==="ortofotos")).toMatchObject({kind:"XYZ_RASTER",mosaic:true});
+  });
+  it("orders newer coverage before older, then resolves equal dates by resolution",()=>{
+    const a={...nationalCoverageSeed()[0]!,coverage:rectangle(bounds)};
+    const b={...a,sourceId:"older",acquiredAt:"2024-01-01T00:00:00.000Z",resolutionMetres:0.01};
+    const c={...a,sourceId:"finer",resolutionMetres:0.1};
+    expect(coverageAtTile([a,b,c],...coords).map(s=>s.sourceId)).toEqual(["finer",a.sourceId,"older"]);
+    expect(coverageAtTile([{...a,state:"UNAVAILABLE"}],...coords)).toEqual([]);
+  });
+  it("mosaics partial coverage and keeps revision-bound cache hits independent of providers",async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
+    const split=(bounds[0]+bounds[2])/2;
+    catalog.coverage=[{...base,coverage:rectangle([bounds[0],bounds[1],split,bounds[3]]),hosted:[]},
+      {...base,sourceId:"older",acquiredAt:"2024-01-01T00:00:00.000Z",coverage:rectangle(bounds),hosted:[],online:{...base.online!,layers:"older"}}];
+    const newer=await png(220),older=await png(40);
+    const fetcher=vi.fn(async(url:URL|RequestInfo)=>new Response(Buffer.from(String(url).includes("layers=older")?older:newer),{headers:{"content-type":"image/png"}}));
+    const service=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch});
+    const tile=await service.tile("ortofotos",catalog.catalogVersion,...coords);
+    const pixels=await sharp(tile).raw().toBuffer();
+    expect(pixels[(100*256+32)*4]).toBe(220);expect(pixels[(100*256+224)*4]).toBe(40);
+    expect(await service.tile("ortofotos",catalog.catalogVersion,...coords)).toEqual(tile);expect(fetcher).toHaveBeenCalledTimes(2);
+    await expect(service.tile("ortofotos","another-revision",...coords)).rejects.toMatchObject({status:409});
+  });
+  it("returns an upstream failure and does not cache a false empty tile",async()=>{
+    const catalog=nationalMapCatalog(old);catalog.coverage=[{...nationalCoverageSeed()[0]!,coverage:rectangle(bounds),hosted:[]}];
+    const cache={get:vi.fn(async()=>undefined),put:vi.fn(async()=>{})};
+    const service=new NationalTileService(catalog,cache,{fetch:vi.fn(async()=>new Response("denied",{status:403})) as typeof fetch});
+    await expect(service.tile("ortofotos",catalog.catalogVersion,...coords)).rejects.toMatchObject({code:"provider_http_403"});
+    expect(cache.put).not.toHaveBeenCalled();expect(service.providerHealth()[catalog.coverage[0]!.sourceId]?.failure).toBe("provider_http_403");
+  });
+  it("keeps online imagery available when evictable cache storage is full or unavailable",async()=>{
+    const catalog=nationalMapCatalog(old);catalog.coverage=[{...nationalCoverageSeed()[0]!,coverage:rectangle(bounds),hosted:[]}];
+    const bytes=await png(100),cache={get:async()=>{throw new Error("cache unavailable");},put:async()=>{throw new Error("storage full");}};
+    const service=new NationalTileService(catalog,cache,{fetch:vi.fn(async()=>new Response(Buffer.from(bytes),{headers:{"content-type":"image/png"}})) as typeof fetch});
+    expect((await sharp(await service.tile("ortofotos",catalog.catalogVersion,...coords)).metadata()).width).toBe(256);
+  });
+  it("supports correct WMS axis order and rejects caller-controlled upstreams",()=>{
+    const source=nationalCoverageSeed()[0]!.online!;
+    expect(wmsRequest({...source,spatialReference:"EPSG:4326"},...coords).searchParams.get("bbox")).toBe([bounds[1],bounds[0],bounds[3],bounds[2]].join(","));
+    expect(wmsRequest({...source,spatialReference:"CRS:84"},...coords).searchParams.get("bbox")).toBe(bounds.join(","));
+    expect(()=>wmsRequest({...source,baseUrl:"https://127.0.0.1/private"},...coords)).toThrow("provider_not_approved");
+    expect(()=>tileBounds(4,16,0)).toThrow();
+  });
+  it("reprojects geographic pixel rows into Web Mercator rather than stretching the image",async()=>{
+    const input=Buffer.alloc(256*256*4);
+    for(let row=0;row<256;row++)for(let col=0;col<256;col++){input[(row*256+col)*4]=row;input[(row*256+col)*4+3]=255;}
+    const image=await sharp(input,{raw:{width:256,height:256,channels:4}}).png().toBuffer();
+    const projected=await reprojectWms(image,"CRS:84",2,1,1);
+    expect(projected[(128*256+100)*4]).toBeLessThan(128);
+    expect(await reprojectWms(image,"EPSG:3857",2,1,1)).toEqual(input);
+  });
+  it("rejects DSM, coarse data and unknown height references for cliff detection",()=>{
+    const seed=nationalCoverageSeed()[0]!;
+    for(const patch of [{product:"DSM"},{product:"DTM",resolutionMetres:30},{product:"DTM",verticalDatum:null}]) {
+      expect(RockdevCoverageV4Schema.safeParse({...seed,verticalDatum:"EGM2008",detectorEligible:true,...patch}).success).toBe(false);
+    }
+    expect(RockdevCoverageV4Schema.safeParse({...seed,product:"DTM",verticalDatum:"CASCAIS_HEIGHT",detectorEligible:true}).success).toBe(true);
+  });
+});

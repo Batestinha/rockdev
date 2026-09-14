@@ -644,6 +644,8 @@ export const RockdevDetectorCandidateMapItemSchema = z.object({
   generatedAt: IsoDateTimeSchema,
   profileId: UuidSchema.optional(),
   profileDigest: Sha256Schema.optional(),
+  nationalSource: z.object({sourceId: NonEmptyIdentifierSchema, sourceVersion: NonEmptyIdentifierSchema,
+    spatialBlock: z.string().max(120), algorithm:z.literal("CLIFF_TOE_APRON_GRID_V2")}).strict().optional(),
   componentScores: z.record(z.string(), z.number().min(0).max(1)).optional(),
   sourceCliff: z.object({
     componentId: NonEmptyIdentifierSchema,

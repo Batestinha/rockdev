@@ -31,7 +31,7 @@ async function responseError(response: Response): Promise<Error> {
 
 export async function loadPlaceMedia(placeId: string, signal?: AbortSignal) {
   const response = await apiRequest(
-    `/v2/rockdev/places/${encodeURIComponent(placeId)}/media`,
+    `/v3/rockdev/places/${encodeURIComponent(placeId)}/media`,
     signal ? { signal } : {},
   );
   if (!response.ok) throw await responseError(response);
