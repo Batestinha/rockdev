@@ -633,7 +633,7 @@ const RasterDemPmtilesSourceV3Schema = z.object({
   terrainPurpose: RockdevTerrainPurposeSchema,
   displayExaggeration: z.number().min(0.1).max(4).optional(),
   derivation: z.object({
-    algorithm: z.literal("GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1"),
+    algorithm: z.literal("BILATERAL_SIGMA1_RANGE1_5_RADIUS3_TERRARIUM_V2"),
     sourceReleaseId: NonEmptyIdentifierSchema,
     sourceSha256: Sha256Schema,
     receiptSha256: Sha256Schema,

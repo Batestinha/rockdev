@@ -55,19 +55,21 @@ test("production build input rejects Compose builds and source mounts", () => {
     composeText: `${input.composeText}    build: .\n` }), /contains a build/u);
 });
 
-test("release construction derives the imagery filename from the deployment manifest", async () => {
+test("release construction binds the complete current geospatial inventory", async () => {
   const [dockerfile, compose, releaseBuilder] = await Promise.all([
     readFile(resolve(repositoryRoot, "ops/images/Dockerfile"), "utf8"),
     readFile(resolve(repositoryRoot, "ops/production/compose.yaml"), "utf8"),
     readFile(resolve(repositoryRoot, "scripts/build-production-release.mjs"), "utf8"),
   ]);
-  assert.match(dockerfile,
-    /COPY --from=geospatial[^\n]+\/\$\{ROCKDEV_MAP_IMAGERY_FILE_NAME\}/u);
-  assert.doesNotMatch(dockerfile,
-    /COPY --from=geospatial[^\n]+\/arrabida-ortofotos-2025-v1\.pmtiles/u);
-  assert.match(compose,
-    /ROCKDEV_MAP_PACK_MASTER_ARCHIVE: \/map-data\/\$\{ROCKDEV_MAP_IMAGERY_FILE_NAME:/u);
+  assert.match(dockerfile, /AS map-acquisition-v4\n/u);
+  assert.match(dockerfile, /COPY --from=geospatial[^\n]+ \/ \/usr\/share\/nginx\/html\//u);
+  assert.doesNotMatch(dockerfile, /AS map-acquisition(?:-v3)?\n/u);
+  assert.match(compose, /ROCKDEV_MAP_IMAGERY_FILE_NAME: \$\{ROCKDEV_MAP_IMAGERY_FILE_NAME:/u);
   assert.match(releaseBuilder, /geospatial-runtime\.env/u);
+  assert.match(releaseBuilder, /new geospatial releases require deployment schema 4/u);
+  assert.match(releaseBuilder, /ROCKDEV_DISCOVERY_ENABLED=false/u);
+  assert.match(releaseBuilder, /ROCKDEV_MIGRATION_TARGET=102_dgt_release_policy_approvals\.sql/u);
+  assert.doesNotMatch(releaseBuilder, /ROCKDEV_MAP_PACK_(?:V2|EXPECTED_IMAGERY|MINIMUM_ZOOM)|ROCKDEV_DETECTOR_(?:GENERATION|TUNING)_ENABLED/u);
   assert.match(releaseBuilder,
     /:\(exclude\)vendor\/drawpile\/upstream\/test\/tmp\/\.gitkeep/u);
 });
@@ -75,7 +77,8 @@ test("release construction derives the imagery filename from the deployment mani
 test("geospatial Node targets retain and resolve workspace runtime packages", async () => {
   const dockerfile = (await readFile(resolve(repositoryRoot, "ops/images/Dockerfile"), "utf8"))
     .replace(/\r\n?/gu, "\n");
-  for (const target of ["map-pack-worker", "terrain-detector-worker", "dgt-acquisition-agent", "detector-tuning-worker"]) {
+  assert.doesNotMatch(dockerfile, /AS detector-tuning-worker\n/u);
+  for (const target of ["map-pack-worker", "terrain-detector-worker", "dgt-acquisition-agent"]) {
     const start = dockerfile.indexOf(` AS ${target}\n`);
     assert.notEqual(start, -1, `missing ${target} image target`);
     const remainder = dockerfile.slice(start);

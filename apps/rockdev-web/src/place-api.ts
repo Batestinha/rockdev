@@ -55,13 +55,12 @@ async function placeResponseJson(response:Response,limit=4_194_304):Promise<unkn
   return JSON.parse(text) as unknown;
 }
 
-export async function loadPlacePage(mode:"CHILDREN"|"SEARCH",input:unknown,signal?:AbortSignal) {
-  const scope=rockdevPlacePageScope(mode,input),parameters=new URLSearchParams({includeArchived:String(scope.includeArchived),limit:String(scope.limit)});
+export async function loadPlaceChildren(input:unknown,signal?:AbortSignal) {
+  const scope=rockdevPlacePageScope("CHILDREN",input),parameters=new URLSearchParams({includeArchived:String(scope.includeArchived),limit:String(scope.limit)});
   if(scope.cursor)parameters.set("cursor",scope.cursor);
-  if(mode==="CHILDREN"){if(scope.parentPlaceId)parameters.set("parentPlaceId",scope.parentPlaceId);}
-  else {parameters.set("q",scope.q);if(scope.kind)parameters.set("kind",scope.kind);if(scope.lifecycle)parameters.set("lifecycle",scope.lifecycle);}
+  if(scope.parentPlaceId)parameters.set("parentPlaceId",scope.parentPlaceId);
   if(scope.ancestorPlaceId)parameters.set("ancestorPlaceId",scope.ancestorPlaceId);
-  const response=await request(`/v3/rockdev/places/${mode==="CHILDREN"?"children":"search"}?${parameters}`,signal?{signal}:{});
+  const response=await request(`/v3/rockdev/places/children?${parameters}`,signal?{signal}:{});
   const result=RockdevPlacePageResponseSchema.parse(await placeResponseJson(response));
   if(canonicalJson(result.scope)!==canonicalJson(scope))throw new Error("The place page belongs to a different view");
   return result;

@@ -1,24 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFile } from "node:fs/promises";
 import {
-  ROCKDEV_MAP_CATALOG_CONTRACT,
-  RockdevMapCatalogV1Schema,
   RockdevMapSourceV1Schema,
 } from "@topomare/rockdev-contracts";
-import {
-  buildDetectorRun,
-  compactCnnProbability,
-  terrainHeuristic,
-} from "../build-terrain-detector-run.js";
 import { contourWindows } from "../build-contours-bounded.js";
 import {
   ACQUISITION_MAX_ATTEMPTS,
   ACQUISITION_RANGE_BYTES,
   MAXIMUM_MANIFEST_BYTES,
-  publishGeospatialMapData,
   RockdevGeospatialDeploymentManifestSchema,
 } from "../publish-geospatial-map-data.js";
 import {
@@ -45,15 +35,15 @@ import {
   tilePixelLongitude,
 } from "../lib/local-pmtiles.js";
 import { tileIdToZxy, zxyToTileId, type Header, type PMTiles } from "pmtiles";
-import { assembleMapCatalog } from "../assemble-map-catalog.js";
 import {
   GeospatialUpstreamValidationManifestSchema,
   validateGeospatialUpstreams,
 } from "../validate-geospatial-upstreams.js";
 import { GeospatialSourceEvidenceKindSchema } from "../lib/geospatial-source-evidence.js";
 import { normalizePhysicalAccessWay } from "../build-trail-artifacts.js";
-import { validateV3DerivationSourceBindings } from
-  "../prepare-arrabida-deployment-manifest-v3.js";
+import { validateDiscoveryDerivationSourceBindings } from
+  "../prepare-discovery-geospatial-deployment.js";
+import { canonicalJson } from "@topomare/rockdev-contracts";
 
 const coverage = {
   type: "Polygon" as const,
@@ -64,46 +54,9 @@ const coverage = {
   ]],
 };
 
-const temporaryRoots: string[] = [];
-
 afterEach(async () => {
   vi.unstubAllGlobals();
-  await Promise.all(temporaryRoots.splice(0).map((path) => rm(path, { recursive: true })));
 });
-
-function patch() {
-  return {
-    location: { type: "Point" as const, coordinates: [-8.98, 38.5] as [number, number] },
-    footprint: coverage,
-    candidateKind: "BOULDER_CLUSTER" as const,
-    channels: {
-      slope: Array(256).fill(0.8) as number[],
-      roughness: Array(256).fill(0.8) as number[],
-      localRelief: Array(256).fill(0.8) as number[],
-      curvature: Array(256).fill(0.8) as number[],
-    },
-  };
-}
-
-const model = {
-  schemaVersion: 1 as const,
-  contract: "topomare.rockdev.terrain-cnn.v1" as const,
-  modelVersion: "arrabida-compact-cnn-v1",
-  inputSize: 16 as const,
-  channelOrder: ["slope", "roughness", "localRelief", "curvature"] as
-    ["slope", "roughness", "localRelief", "curvature"],
-  filters: [{
-    bias: 0,
-    kernels: {
-      slope: Array(9).fill(0) as number[],
-      roughness: Array(9).fill(0) as number[],
-      localRelief: Array(9).fill(0) as number[],
-      curvature: Array(9).fill(0) as number[],
-    },
-  }],
-  denseWeights: [1],
-  denseBias: 0,
-};
 
 describe("Arrábida geospatial build boundary", () => {
   it("admits the reviewed detailed deployment-manifest envelope", () => {
@@ -117,38 +70,26 @@ describe("Arrábida geospatial build boundary", () => {
       .toBe("AOI_POSITIVE_TERRAIN");
   });
 
-  it("binds v3 geology and terrain derivations to the source-manifest AOI and raw LiDAR", () => {
+  it("binds current terrain derivation to native LiDAR, an independent land mask and exact display coverage", () => {
     const landSha256 = "a".repeat(64);
     const lidarSha256 = "b".repeat(64);
-    const binding = {
-      sourceReleaseId: "00000000-0000-4000-8000-000000000001",
-      sourceEvidence: [{
-        kind: "AOI_LAND",
-        fileName: "arrabida-land.geojson",
-        sha256: landSha256,
-        byteSize: 1,
-      }],
-      sourcePrivateArtifacts: [{
-        fileName: "arrabida-lidar-analysis-v2.cog.tif",
-        sha256: lidarSha256,
-        byteSize: 1,
-      }],
-      geologyCoverageSha256: landSha256,
-      geologyCoverageByteSize: 1,
-      terrainCoverageSha256: landSha256,
-      terrainCoverageByteSize: 1,
-      terrainSourceReleaseId: "00000000-0000-4000-8000-000000000001",
-      terrainSourceSha256: lidarSha256,
-    };
-    expect(() => validateV3DerivationSourceBindings(binding)).not.toThrow();
-    expect(() => validateV3DerivationSourceBindings({
-      ...binding,
-      terrainCoverageSha256: "c".repeat(64),
-    })).toThrow(/source-manifest AOI/u);
-    expect(() => validateV3DerivationSourceBindings({
-      ...binding,
-      geologyCoverageByteSize: 2,
-    })).toThrow(/source-manifest AOI/u);
+    const binding={schemaVersion:2,contract:"topomare.rockdev.visualization-terrain-build.v2",
+      source:{releaseId:"native-fixture",path:"/artifacts/native.tif",sha256:lidarSha256,byteSize:1},fallbackSource:null,
+      landMask:{path:"/artifacts/land.geojson",sha256:landSha256,byteSize:1},coverage:"/artifacts/coverage.geojson",
+      coverageSha256:"c".repeat(64),coverageByteSize:2,output:"/artifacts/arrabida-terrain-render-v2.pmtiles",receipt:"/artifacts/receipt.json",
+      temporaryDirectory:"/artifacts",builderImageDigest:`sha256:${"d".repeat(64)}`,gdalwarp:"/bin/gdalwarp",pmtiles:"/bin/pmtiles"};
+    const basis={schemaVersion:2,contract:"topomare.rockdev.visualization-terrain-receipt.v2",sourceReleaseId:"native-fixture",sourceSha256:lidarSha256,
+      fallbackSourceSha256:null,landMaskSha256:landSha256,landMaskByteSize:1,coverageSha256:"c".repeat(64),coverageByteSize:2,
+      builderImageDigest:binding.builderImageDigest,implementationSha256:"e".repeat(64),algorithm:"BILATERAL_SIGMA1_RANGE1_5_RADIUS3_TERRARIUM_V2",
+      sigmaPixels:1,rangeSigmaMetres:1.5,radiusPixels:3,archiveBoundaryRule:"CLAMP",internalMissingRule:"FALLBACK_DTM_OR_REJECT",seaRule:"VERIFIED_LAND_MASK_ZERO",
+      validZeroElevation:true,zooms:[15,16],z16TileCount:4,z15Derivation:"AVERAGE_ELEVATION_2X2",encodingPrecisionMetres:1/256,
+      sourceVersion:"dgt-lidar-render-2m-bilateral-v2",nativeResolutionMetres:2,displayExaggeration:1,
+      output:{fileName:"arrabida-terrain-render-v2.pmtiles",sha256:"f".repeat(64),byteSize:123}};
+    const receipt={...basis,receiptSha256:createHash("sha256").update(canonicalJson(basis).replace('"sigmaPixels":1,','"sigmaPixels":1.0,')).digest("hex")};
+    expect(()=>validateDiscoveryDerivationSourceBindings(binding,receipt)).not.toThrow();
+    expect(()=>validateDiscoveryDerivationSourceBindings({...binding,coverageSha256:landSha256},receipt)).toThrow(/verified coverage binding/u);
+    expect(()=>validateDiscoveryDerivationSourceBindings({...binding,landMask:{...binding.landMask,byteSize:2}},receipt)).toThrow(/land mask/u);
+    expect(()=>validateDiscoveryDerivationSourceBindings({...binding,source:{...binding.source,sha256:"0".repeat(64)}},receipt)).toThrow(/native source/u);
   });
 
   it("partitions contour cells once with one shared raster row per seam", () => {
@@ -315,33 +256,16 @@ describe("Arrábida geospatial build boundary", () => {
       .toThrow(/duplicate/u);
   });
 
-  it("keeps the documented build and deployment manifests schema-valid", async () => {
-    const build = JSON.parse(await readFile(new URL(
-      "../../ops/geospatial/build-manifest.example.json",
-      import.meta.url,
-    ), "utf8"));
+  it("accepts current deployment fixtures and rejects retired publication formats", async () => {
     const deployment = JSON.parse(await readFile(new URL(
-      "../../ops/geospatial/deployment-manifest.example.json",
-      import.meta.url,
+      "../tests/discovery-geospatial-fixture.json", import.meta.url,
     ), "utf8"));
-    const overviewDeployment = JSON.parse(await readFile(new URL(
-      "../../ops/geospatial/deployment-manifest.arrabida-v3.example.json",
-      import.meta.url,
-    ), "utf8"));
-    expect(RockdevGeospatialBuildManifestSchema.parse(build).regionId).toBe("arrabida");
-    expect(RockdevGeospatialDeploymentManifestSchema.parse(deployment).catalog.sources).toHaveLength(5);
-    const parsedOverview = RockdevGeospatialDeploymentManifestSchema.parse(overviewDeployment);
-    expect(parsedOverview.schemaVersion).toBe(2);
-    expect(parsedOverview.catalog.catalogVersion)
-      .toBe("arrabida-dgt-ortofotos-lidar-trails-2026-09-02-v3");
-    const receiptless = structuredClone(overviewDeployment) as Record<string, unknown>;
-    receiptless.schemaVersion = 1;
-    receiptless.contract = "topomare.rockdev.geospatial-deployment.v1";
-    delete receiptless.previousCatalogVersion;
-    delete receiptless.changedSourceIds;
-    delete receiptless.imageryDerivationReceipt;
-    expect(() => RockdevGeospatialDeploymentManifestSchema.parse(receiptless))
-      .toThrow(/requires deployment manifest v2/u);
+    expect(RockdevGeospatialDeploymentManifestSchema.parse(deployment).catalog.schemaVersion).toBe(4);
+    for (const fileName of ["deployment-manifest.example.json", "deployment-manifest.arrabida-v2.example.json",
+      "deployment-manifest.arrabida-v3.example.json"]) {
+      const historical = JSON.parse(await readFile(new URL(`../../ops/geospatial/${fileName}`, import.meta.url), "utf8"));
+      expect(RockdevGeospatialDeploymentManifestSchema.safeParse(historical).success).toBe(false);
+    }
   });
 
   it("plans high-quality imagery, regional/detail terrain, and physical trails for catalog v2", async () => {
@@ -624,22 +548,7 @@ describe("Arrábida geospatial build boundary", () => {
     expect(osmCommands.flatMap((command) => command.arguments)).not.toContain("tags-filter");
     expect(plan.commands.find((command) => command.command.endsWith("tippecanoe") &&
       command.arguments.includes("/work/trails.mbtiles"))?.arguments).toContain("--drop-rate=0");
-    const deployment = RockdevGeospatialDeploymentManifestSchema.parse(JSON.parse(await readFile(
-      new URL("../../ops/geospatial/deployment-manifest.arrabida-v2.example.json", import.meta.url),
-      "utf8",
-    )));
-    expect(deployment.catalog.schemaVersion).toBe(2);
-    expect(deployment.artifacts).toHaveLength(8);
-    const imagery = deployment.catalog.sources.find((source) =>
-      source.sourceId === "arrabida-ortofotos-2025");
-    expect(imagery?.kind).toBe("COMPOSITE_IMAGERY");
-    if (imagery?.kind !== "COMPOSITE_IMAGERY") throw new Error("expected composite imagery");
-    expect(imagery.online).toMatchObject({
-      kind: "WMS_RASTER",
-      baseUrl: "https://cartografia.dgterritorio.gov.pt/wms/ortos2025",
-      layers: "Ortos2025-RGB",
-      format: "image/jpeg",
-    });
+
   });
 
   it("retains physical road access while excluding motorways and pseudo-highways", () => {
@@ -731,41 +640,6 @@ describe("Arrábida geospatial build boundary", () => {
     const reviewDigest = createHash("sha256").update(reviewBytes).digest("hex");
     expect(sources.every((source) => source.rights.basisSha256 === reviewDigest)).toBe(true);
     expect(sources.every((source) => source.rights.redistributionAllowed)).toBe(true);
-  });
-
-  it("assembles the reviewed DGT WMS into an existing immutable catalog", async () => {
-    const [baseCatalogBytes, sourceBytes, liveCatalogBytes] = await Promise.all([
-      readFile(new URL(
-        "../../ops/geospatial/base-catalog.rockdev-portugal.json",
-        import.meta.url,
-      )),
-      readFile(new URL(
-        "../../ops/geospatial/map-source.dgt-ortosat2023.json",
-        import.meta.url,
-      )),
-      readFile(new URL(
-        "../../ops/geospatial/catalog.dgt-live.json",
-        import.meta.url,
-      )),
-    ]);
-    const base = RockdevMapCatalogV1Schema.parse(JSON.parse(baseCatalogBytes.toString("utf8")));
-    const source = RockdevMapSourceV1Schema.parse(JSON.parse(sourceBytes.toString("utf8")));
-    const catalog = assembleMapCatalog({
-      base,
-      additions: [source],
-      catalogVersion: "arrabida-dgt-2026-08-28",
-      generatedAt: "2026-08-27T23:21:33.000Z",
-    });
-    expect(catalog.sources.at(-1)?.sourceId).toBe("dgt-ortosat2023-rgb");
-    expect(catalog).toEqual(RockdevMapCatalogV1Schema.parse(
-      JSON.parse(liveCatalogBytes.toString("utf8")),
-    ));
-    expect(() => assembleMapCatalog({
-      base: catalog,
-      additions: [source],
-      catalogVersion: "duplicate",
-      generatedAt: "2026-08-27T23:08:47.000Z",
-    })).toThrow(/already exists/u);
   });
 
   it("validates upstream documents and a CORS-enabled WMS without live services", async () => {
@@ -865,105 +739,15 @@ describe("Arrábida geospatial build boundary", () => {
     ]);
   });
 
-  it("binds every hosted map source to one exact acquired artifact", () => {
-    const source = {
-      kind: "VECTOR_PMTILES" as const,
-      sourceId: "portugal-vector",
-      sourceVersion: "2026-08-26",
-      title: "Portugal vector",
-      role: "VECTOR_BASEMAP" as const,
-      coverage,
-      minimumZoom: 0,
-      maximumZoom: 16,
-      defaultPriority: 1,
-      attribution: { text: "Map", url: "https://example.test/attribution" },
-      rights: {
-        viewAllowed: true as const,
-        offlineAllowed: true,
-        analysisAllowed: true,
-        redistributionAllowed: true,
-        licenseUrl: "https://example.test/license",
-        reviewedAt: "2026-08-27T12:00:00.000Z",
-        basisSha256: "a".repeat(64),
-      },
-      archiveUrl: "https://rockdev.topomare.de/maps/portugal-vector.pmtiles",
-      archiveSha256: "b".repeat(64),
-      archiveByteSize: 1_024,
-    };
-    const manifest = {
-      schemaVersion: 1,
-      contract: "topomare.rockdev.geospatial-deployment.v1",
-      publicMapOrigin: "https://rockdev.topomare.de",
-      catalog: {
-        schemaVersion: 1,
-        contract: ROCKDEV_MAP_CATALOG_CONTRACT,
-        catalogVersion: "arrabida-2026-08",
-        generatedAt: "2026-08-27T12:00:00.000Z",
-        sources: [source],
-      },
-      artifacts: [{
-        sourceId: source.sourceId,
-        acquisitionUrl: "https://artifacts.example.test/portugal-vector.pmtiles",
-        fileName: "portugal-vector.pmtiles",
-        sha256: source.archiveSha256,
-        byteSize: source.archiveByteSize,
-      }],
-    };
-    expect(RockdevGeospatialDeploymentManifestSchema.parse(manifest).artifacts).toHaveLength(1);
+  it("binds every current hosted map source to one exact acquired artifact", async () => {
+    const manifest = RockdevGeospatialDeploymentManifestSchema.parse(JSON.parse(await readFile(new URL(
+      "../tests/discovery-geospatial-fixture.json", import.meta.url,
+    ), "utf8")));
+    const artifact = manifest.artifacts[0]!;
     expect(() => RockdevGeospatialDeploymentManifestSchema.parse({
       ...manifest,
-      artifacts: [{ ...manifest.artifacts[0]!, sha256: "c".repeat(64) }],
-    })).toThrow(/exact acquisition/u);
+      artifacts: [{ ...artifact, sha256: "c".repeat(64) }, ...manifest.artifacts.slice(1)],
+    })).toThrow(/Unbound national artifact/u);
   });
 
-  it("combines deterministic terrain heuristics and compact CNN evidence", () => {
-    expect(terrainHeuristic(patch()).score).toBeCloseTo(0.8);
-    expect(compactCnnProbability(model, patch())).toBeCloseTo(0.5);
-    const labels = Array.from({ length: 100 }, (_unused, index) => ({
-      ...patch(),
-      truth: index < 75,
-    }));
-    const run = buildDetectorRun({
-      source: {
-        schemaVersion: 1,
-        contract: "topomare.rockdev.geospatial-source.v1",
-        sourceReleaseId: "00000000-0000-4000-8000-000000000001",
-        regionId: "arrabida",
-        provider: "Reviewed provider",
-        dataset: "Reviewed LiDAR release",
-        mapCatalogVersion: "arrabida-2026-08",
-        observedAt: "2026-08-27T12:00:00.000Z",
-        inputs: [
-          { kind: "AOI", fileName: "aoi.geojson", sha256: "d".repeat(64), byteSize: 10 },
-          { kind: "LIDAR", fileName: "lidar.laz", sha256: "e".repeat(64), byteSize: 10 },
-          { kind: "SATELLITE", fileName: "satellite.tif", sha256: "f".repeat(64), byteSize: 10 },
-        ],
-        artifacts: ["dem", "slope", "contours", "satellite"].map((name, index) => ({
-          fileName: `${name}.pmtiles`,
-          sha256: String(index + 1).repeat(64),
-          byteSize: 10,
-        })),
-      },
-      sourceSha256: "a".repeat(64),
-      model,
-      modelSha256: "b".repeat(64),
-      labels: {
-        schemaVersion: 1,
-        contract: "topomare.rockdev.terrain-label-set.v1",
-        labels,
-      },
-      labelSetSha256: "c".repeat(64),
-      candidateSet: {
-        schemaVersion: 1,
-        contract: "topomare.rockdev.terrain-candidates.v1",
-        mode: "AUTO_CREATE",
-        generatedAt: "2026-08-27T13:00:00.000Z",
-        thresholds: { heuristic: 0.5, model: 0.5, ensemble: 0.6 },
-        candidates: [patch()],
-      },
-    });
-    expect(run.validation).toEqual({ sampleSize: 100, truePositives: 75, precision: 0.75 });
-    expect(run.candidates).toHaveLength(1);
-    expect(run.manifestSha256).toMatch(/^[a-f0-9]{64}$/u);
-  });
 });

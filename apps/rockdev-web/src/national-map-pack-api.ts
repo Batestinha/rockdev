@@ -23,7 +23,7 @@ async function readStatus(response: Response): Promise<NationalMapPackStatus> {
 
 export async function createNationalMapPack(input:NationalMapPackRequest):Promise<NationalMapPackStatus> {
   const request=NationalMapPackRequestSchema.parse(input);
-  const status=await readStatus(await apiRequest("/v3/rockdev/map-packs",{
+  const status=await readStatus(await apiRequest("/v4/rockdev/map-packs",{
     method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(request),
   }));
   if(status.requestId!==request.requestId||status.catalogVersion!==request.catalogVersion||canonicalJson(status.bounds)!==canonicalJson(request.bounds))
@@ -33,7 +33,7 @@ export async function createNationalMapPack(input:NationalMapPackRequest):Promis
 
 export async function loadNationalMapPack(previous:NationalMapPackStatus,signal?:AbortSignal):Promise<NationalMapPackStatus> {
   const expected=NationalMapPackStatusSchema.parse(previous);
-  const status=await readStatus(await apiRequest(`/v3/rockdev/map-packs/${expected.packId}`,signal?{signal}:undefined));
+  const status=await readStatus(await apiRequest(`/v4/rockdev/map-packs/${expected.packId}`,signal?{signal}:undefined));
   if(status.packId!==expected.packId||status.requestId!==expected.requestId||status.catalogVersion!==expected.catalogVersion||
     canonicalJson(status.bounds)!==canonicalJson(expected.bounds)||status.totalFiles!==expected.totalFiles||
     status.requestedAt!==expected.requestedAt||status.completedFiles<expected.completedFiles)

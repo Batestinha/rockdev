@@ -1,8 +1,9 @@
 import type {
-  RockdevDetectorMapMarker,
+  DiscoveryMapMarker,
   RockdevMapCatalog,
   RockdevMapSource,
   RockdevPlaceV3,
+  GeographicSearchEntry,
 } from "@topomare/rockdev-contracts";
 import maplibregl, {
   type GeoJSONSource,
@@ -37,6 +38,7 @@ import {
 import { detectorCandidatesGeoJson } from "./detector-map-policy.js";
 import { geometryDraftGeoJson, type PlaceGeometryDraft, type BoundaryCoordinate } from "./place-geometry-map.js";
 import { mapLibreRasterSource, residentMapStyleSources } from "./map-catalog-api.js";
+import { portableMapSourceAvailable } from "./portable-map-registry.js";
 import {
   isDisplayTerrainSource,
   isTerrainDemSource,
@@ -48,6 +50,10 @@ import {
   lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage,
   RESTRICTED_TRAIL_CASING, trailPresentation,
 } from "./presentation-registry.js";
+import {
+  applyMapAnnotations, annotationLayerPrefix, buildingMapFacts, DEFAULT_MAP_ANNOTATIONS,
+  installPoiIcons, mapAnnotationLayers, MAP_FONT, MAP_GLYPH_URL, type BuildingMapFacts, type MapAnnotationPreferences,
+} from "./map-annotations.js";
 
 export type TerrainMeasurement = {
   kind: "ELEVATION";
@@ -121,11 +127,15 @@ export function catalogStyle(
   catalog: RockdevMapCatalog | undefined,
   baseSourceId: string | undefined,
   overlaySourceIds: string[],
-  terrainActive: boolean,
-  _online: boolean,
+  _terrainActive: boolean,
+  online: boolean,
+  annotations: MapAnnotationPreferences = DEFAULT_MAP_ANNOTATIONS,
+  _hillshadeEnabled = false,
 ): StyleSpecification {
   const style: Record<string, unknown> = {
     version: 8,
+    glyphs: MAP_GLYPH_URL,
+    light: { anchor: "viewport", color: "#ffffff", intensity: 0.25, position: [1.15, 210, 40] },
     sources: {},
     layers: [{ id: "background", type: "background", paint: { "background-color": "#e8ede9" } }],
   };
@@ -134,11 +144,10 @@ export function catalogStyle(
   const layers = style.layers as Record<string, unknown>[];
   // Keep DEM sources resident so interaction-mode toggles can change terrain
   // without replacing the MapLibre instance or resetting its camera.
-  const selected = residentMapStyleSources(catalog);
+  const selected = residentMapStyleSources(catalog).filter(source=>online||
+    portableMapSourceAvailable(source.sourceId,source.sourceVersion)!==false);
   const selectedOverlays = new Set(overlaySourceIds);
   const dems = selected.filter(isTerrainDemSource);
-  const baseCandidate = dems.find((source) => source.resolutionClass === "BASE");
-  const baseDem = isDisplayTerrainSource(baseCandidate) ? baseCandidate : undefined;
 
   for (const source of selected) {
     const name = sourceName(catalog, source);
@@ -312,6 +321,7 @@ export function catalogStyle(
             ...layout,
             "symbol-placement": "line",
             "text-field": ["get", "name"],
+            "text-font": [MAP_FONT],
             "text-size": 11,
             "text-max-angle": 35,
           },
@@ -322,16 +332,22 @@ export function catalogStyle(
   }
   for (const dem of dems) {
     const source = sourceName(catalog, dem);
+    const hillshadeSource = `${source}-hillshade`;
+    // MapLibre uses different tile preparation for terrain and hillshade.
+    // Separate source instances share the same immutable PMTiles bytes.
+    sources[hillshadeSource] = { ...(sources[source] as Record<string, unknown>) };
     layers.push({
-      id: `terrain-hillshade-${dem.sourceId}`, type: "hillshade", source,
-      paint: { "hillshade-exaggeration": 0.35, "hillshade-shadow-color": "#40382f" },
-      layout: { visibility: terrainActive && dem.sourceId === baseDem?.sourceId ? "visible" : "none" },
+      id: `terrain-hillshade-${dem.sourceId}`, type: "hillshade", source: hillshadeSource,
+      paint: { "hillshade-exaggeration": 0.16, "hillshade-shadow-color": "#59615a",
+        "hillshade-highlight-color": "#d6d5cc", "hillshade-accent-color": "#92988e" },
+      layout: { visibility: "none" },
     });
   }
-  if (terrainActive && baseDem) {
-    style.terrain = { source: sourceName(catalog, baseDem),
-      exaggeration: "displayExaggeration" in baseDem ? baseDem.displayExaggeration ?? 1 : 1 };
-  }
+  // Terrain and hillshade are selected from the actual viewport after style
+  // initialization. An arbitrary first BASE source may be on another island,
+  // and must not become an uncached prerequisite for opening an offline pack.
+  const residentCatalog={...catalog,sources:selected} as RockdevMapCatalog;
+  layers.push(...mapAnnotationLayers(residentCatalog, annotations) as unknown as Record<string, unknown>[]);
   return style as unknown as StyleSpecification;
 }
 
@@ -396,7 +412,7 @@ function addInteractiveLayers(
   instance: MapLibreMap,
   hierarchyPlaces: RockdevPlaceV3[],
   selectedPlaceId: string | undefined,
-  detectorCandidates: RockdevDetectorMapMarker[],
+  detectorCandidates: DiscoveryMapMarker[],
   selectedDetectorCandidateId: string | undefined,
   showDetectorCandidates: boolean,
 ) {
@@ -435,14 +451,14 @@ function addInteractiveLayers(
   instance.addLayer({
     id: "rockdev-detector-cluster-count", type: "symbol", source: "rockdev-detector-candidates",
     filter: ["has", "point_count"],
-    layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11 },
+    layout: { "text-field": ["get", "point_count_abbreviated"], "text-font": [MAP_FONT], "text-size": 11 },
     paint: { "text-color": "#ffffff" },
   });
   instance.addLayer({
     id: "rockdev-detector-candidate-halo", type: "circle", source: "rockdev-detector-candidates",
     filter: ["!", ["has", "point_count"]],
     paint: {
-      "circle-radius": ["case", ["get", "selected"], 11, 8],
+      "circle-radius": ["case", ["get", "selected"], 12, 10],
       "circle-color": "#ffffff",
       "circle-opacity": 0.94,
     },
@@ -451,11 +467,18 @@ function addInteractiveLayers(
     id: "rockdev-detector-candidates", type: "circle", source: "rockdev-detector-candidates",
     filter: ["!", ["has", "point_count"]],
     paint: {
-      "circle-radius": ["case", ["get", "selected"], 7, 5],
+      "circle-radius": ["case", ["get", "selected"], 10, 8],
       "circle-color": ["get", "color"],
       "circle-stroke-color": ["case", ["get", "selected"], "#102a43", "#ffffff"],
       "circle-stroke-width": ["case", ["get", "selected"], 2.5, 1],
     },
+  });
+  instance.addLayer({
+    id: "rockdev-detector-kind-glyph", type: "symbol", source: "rockdev-detector-candidates",
+    filter: ["!", ["has", "point_count"]],
+    layout: { "text-field": ["get", "glyph"], "text-font": [MAP_FONT], "text-size": 11,
+      "text-allow-overlap": true, "text-ignore-placement": true, "text-pitch-alignment": "viewport" },
+    paint: { "text-color": "#132d37" },
   });
   instance.addSource("rockdev-places", {
     type: "geojson",
@@ -475,7 +498,7 @@ function addInteractiveLayers(
   instance.addLayer({
     id: "rockdev-place-cluster-count", type: "symbol", source: "rockdev-places",
     filter: ["has", "point_count"],
-    layout: { "text-field": ["get", "point_count_abbreviated"], "text-size": 11 },
+    layout: { "text-field": ["get", "point_count_abbreviated"], "text-font": [MAP_FONT], "text-size": 11 },
     paint: { "text-color": "#ffffff" },
   });
   instance.addLayer({
@@ -532,7 +555,8 @@ function terrainSourceForMap(
   instance: MapLibreMap,
 ): TerrainDemSource | undefined {
   const bounds = instance.getBounds();
-  return terrainSourceForViewport(catalog, {
+  const residentCatalog=catalog?{...catalog,sources:catalog.sources.filter(source=>instance.getSource(sourceName(catalog,source)))} as RockdevMapCatalog:undefined;
+  return terrainSourceForViewport(residentCatalog, {
     west: bounds.getWest(), south: bounds.getSouth(),
     east: bounds.getEast(), north: bounds.getNorth(), zoom: instance.getZoom(),
   });
@@ -542,29 +566,30 @@ function applyTerrainSource(
   catalog: RockdevMapCatalog | undefined,
   instance: MapLibreMap,
   active: boolean,
+  hillshadeEnabled = false,
 ): TerrainDemSource | undefined {
-  const candidate = active ? terrainSourceForMap(catalog, instance) : undefined;
+  const candidate = active || hillshadeEnabled ? terrainSourceForMap(catalog, instance) : undefined;
   // Keep this invariant immediately adjacent to setTerrain.  Selection policy
   // changes cannot accidentally turn an ANALYSIS/DETAIL source into terrain.
   const selected = isDisplayTerrainSource(candidate) ? candidate : undefined;
-  const selectedSourceName = selected ? sourceName(catalog!, selected) : undefined;
+  const selectedSourceName = active && selected ? sourceName(catalog!, selected) : undefined;
   for (const source of catalog?.sources ?? []) {
     if (source.kind !== "RASTER_DEM_PMTILES") continue;
     const layerId = `terrain-hillshade-${source.sourceId}`;
     if (instance.getLayer(layerId)) {
-      instance.setLayoutProperty(layerId, "visibility", source.sourceId === selected?.sourceId
+      instance.setLayoutProperty(layerId, "visibility", hillshadeEnabled && source.sourceId === selected?.sourceId
         ? "visible" : "none");
     }
   }
   if (terrainConfigurationNeedsApply(
-    instance.getTerrain(), selectedSourceName, selected?.displayExaggeration ?? 1,
+    instance.getTerrain(), selectedSourceName, 1,
   )) {
     instance.setTerrain(selectedSourceName ? {
       source: selectedSourceName,
-      exaggeration: selected?.displayExaggeration ?? 1,
+      exaggeration: 1,
     } : null);
   }
-  return selected;
+  return active ? selected : undefined;
 }
 
 export function PlaceMap({
@@ -577,11 +602,14 @@ export function PlaceMap({
   geometryDraft, geometryFrame,
   onDetectorCandidateSelect, onDraftMarkerChange,
   onTrailSegment, onTerrainMeasurement, onViewportChange,
+  namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
+  buildingsEnabled = true, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
+  onBuildingSelect,
 }: {
   hierarchyPlaces: RockdevPlaceV3[];
   selectedPlaceId?: string;
   imageryRefresh?:number;
-  detectorCandidates?: RockdevDetectorMapMarker[];
+  detectorCandidates?: DiscoveryMapMarker[];
   showDetectorCandidates?: boolean;
   selectedDetectorCandidateId?: string;
   mapCatalog?: RockdevMapCatalog;
@@ -608,6 +636,15 @@ export function PlaceMap({
   onViewportChange?: (viewport: {
     west: number; south: number; east: number; north: number; zoom: number;
   }) => void;
+  namesEnabled?: boolean;
+  poisEnabled?: boolean;
+  poiCategories?: readonly string[];
+  buildingsEnabled?: boolean;
+  hillshadeEnabled?: boolean;
+  geographicSelection?: GeographicSearchEntry;
+  geographicLocateRevision?: number;
+  discoveryLocate?: { coordinate: [number, number]; revision: number };
+  onBuildingSelect?: (facts: BuildingMapFacts) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
@@ -619,6 +656,12 @@ export function PlaceMap({
   const profileStart = useRef<[number, number] | undefined>(undefined);
   const draftMarkerInstance = useRef<Marker | undefined>(undefined);
   const activeTerrainSource = useRef<TerrainDemSource | undefined>(undefined);
+  const geographicMarker = useRef<Marker | undefined>(undefined);
+  const geographicCentered = useRef<string | undefined>(undefined);
+  const annotations = { namesEnabled, poisEnabled, poiCategories, buildingsEnabled };
+  const annotationsRef = useRef(annotations);
+  const hillshadeRef = useRef(hillshadeEnabled);
+  const buildingSelectRef = useRef(onBuildingSelect);
   const onSelectRef = useRef(onSelect);
   const onDetectorCandidateSelectRef = useRef(onDetectorCandidateSelect);
   const onCoordinatePickRef = useRef(onCoordinatePick);
@@ -641,7 +684,7 @@ export function PlaceMap({
   const showDetectorCandidatesRef = useRef(showDetectorCandidates);
   const baseSourceRef = useRef(baseSourceId);
   const overlaySourceIdsRef = useRef<readonly string[]>(overlaySourceIds);
-  const styleIdentity = `${siteMapStyleIdentity(mapCatalog?.catalogVersion)}:${portablePackRevision??"online"}`;
+  const styleIdentity = `${siteMapStyleIdentity(mapCatalog?.catalogVersion)}:${portablePackRevision??"online"}:${portablePackRevision&&!online?"portable":"connected"}`;
 
   onSelectRef.current = onSelect;
   onDetectorCandidateSelectRef.current = onDetectorCandidateSelect;
@@ -661,6 +704,9 @@ export function PlaceMap({
   showDetectorCandidatesRef.current = showDetectorCandidates;
   baseSourceRef.current = baseSourceId;
   overlaySourceIdsRef.current = overlaySourceIds;
+  annotationsRef.current = annotations;
+  hillshadeRef.current = hillshadeEnabled;
+  buildingSelectRef.current = onBuildingSelect;
 
   useEffect(() => {
     if (!container.current) return;
@@ -669,7 +715,7 @@ export function PlaceMap({
     const analyticalSampler = mapCatalog ? new AnalyticalTerrainSampler(mapCatalog,"MAP_MEASUREMENT") : undefined;
     const instance = new maplibregl.Map({
       container: container.current,
-      style: catalogStyle(mapCatalog, baseSourceId, overlaySourceIds, terrainActive, online),
+      style: catalogStyle(mapCatalog, baseSourceId, overlaySourceIds, terrainActive, online, annotationsRef.current, hillshadeRef.current),
       center: initialView.center, zoom: initialView.zoom,
       bearing: initialView.bearing, pitch: initialView.pitch,
       maxPitch: 55,
@@ -691,6 +737,7 @@ export function PlaceMap({
     instance.addControl(new maplibregl.NavigationControl({ showCompass: true }), "top-left");
     const initializeInteractiveMap = () => {
       if (loaded.current) return;
+      installPoiIcons(instance);
       addInteractiveLayers(
         instance,
         hierarchyPlacesRef.current,
@@ -710,7 +757,9 @@ export function PlaceMap({
         mapCatalog,
         instance,
         terrainActiveRef.current,
+        hillshadeRef.current,
       );
+      applyMapAnnotations(instance, mapCatalog, annotationsRef.current);
       reportViewport();
       setMapRevision((current) => current + 1);
     };
@@ -819,6 +868,13 @@ export function PlaceMap({
       if (typeof siteId === "string") {
         lastCenteredMapItemRef.current = siteId;
         onSelectRef.current(siteId);
+        return;
+      }
+      const buildingLayers = (mapCatalog?.sources ?? []).map(source => `${annotationLayerPrefix(source.sourceId)}buildings-3d`)
+        .filter(layer => instance.getLayer(layer));
+      if (buildingLayers.length) {
+        const building = instance.queryRenderedFeatures(event.point, { layers: buildingLayers })[0];
+        if (building?.properties) buildingSelectRef.current?.(buildingMapFacts(building.properties));
       }
     });
     instance.on("mousemove", (event) => {
@@ -841,6 +897,7 @@ export function PlaceMap({
         mapCatalog,
         instance,
         terrainActiveRef.current,
+        hillshadeRef.current,
       );
       const hierarchySource = instance.getSource("rockdev-places") as GeoJSONSource | undefined;
       hierarchySource?.setData(mapPointsGeoJson(
@@ -860,6 +917,7 @@ export function PlaceMap({
       loaded.current = false;
       draftMarkerInstance.current?.remove();
       draftMarkerInstance.current = undefined;
+      geographicMarker.current?.remove(); geographicMarker.current = undefined; geographicCentered.current = undefined;
       instance.remove();
       map.current = null;
     };
@@ -914,7 +972,7 @@ export function PlaceMap({
 
   useEffect(() => {
     const instance = map.current;
-    if (!instance || !loaded.current || !geologyArchiveRevision || (mapCatalog?.schemaVersion !== 3 && mapCatalog?.schemaVersion !== 4)) return;
+    if (!instance || !loaded.current || !geologyArchiveRevision || mapCatalog?.schemaVersion !== 4) return;
     const geology = mapCatalog.sources.find((source) => source.kind === "GEOLOGY_RASTER_PMTILES");
     if (!geology || geology.kind !== "GEOLOGY_RASTER_PMTILES") return;
     const source = instance.getSource(sourceName(mapCatalog, geology)) as
@@ -929,8 +987,40 @@ export function PlaceMap({
       mapCatalog,
       instance,
       terrainEnabled,
+      hillshadeEnabled,
     );
-  }, [mapCatalog, mapRevision, terrainEnabled]);
+  }, [mapCatalog, mapRevision, terrainEnabled, hillshadeEnabled]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (instance && loaded.current) applyMapAnnotations(instance, mapCatalog,
+      { namesEnabled, poisEnabled, poiCategories, buildingsEnabled });
+  }, [mapCatalog, mapRevision, namesEnabled, poisEnabled, poiCategories, buildingsEnabled]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!instance || !loaded.current) return;
+    if (!geographicSelection) { geographicMarker.current?.remove(); geographicMarker.current = undefined; geographicCentered.current = undefined; return; }
+    let marker = geographicMarker.current;
+    if (!marker) {
+      marker = new maplibregl.Marker({ color: "#315c85" }); geographicMarker.current = marker;
+    }
+    marker.setLngLat(geographicSelection.location.coordinates).addTo(instance);
+    marker.getElement().setAttribute("aria-label", `Map place: ${geographicSelection.name}`);
+    const key = `${geographicSelection.sourceSnapshotId}:${geographicSelection.featureId}:${geographicLocateRevision}`;
+    if (geographicCentered.current === key) return;
+    geographicCentered.current = key;
+    if (geographicSelection.bounds) {
+      const b = geographicSelection.bounds;
+      instance.fitBounds([[b.west, b.south], [b.east, b.north]], { padding: 60, maxZoom: 17, duration: 500 });
+    } else instance.easeTo({ center: geographicSelection.location.coordinates, zoom: Math.max(instance.getZoom(), 15), duration: 500 });
+  }, [geographicSelection, geographicLocateRevision, mapRevision]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!instance || !loaded.current || !discoveryLocate) return;
+    instance.easeTo({ center: discoveryLocate.coordinate, zoom: Math.max(instance.getZoom(), 17), duration: 500 });
+  }, [discoveryLocate?.coordinate[0], discoveryLocate?.coordinate[1], discoveryLocate?.revision, mapRevision]);
 
   useEffect(() => {
     const instance = map.current;

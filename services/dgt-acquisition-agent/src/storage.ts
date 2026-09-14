@@ -469,6 +469,7 @@ const GdalDocumentSchema = z.object({
   bands: z.array(z.object({
     band: z.number().int().positive(),
     type: z.string().min(1).max(64),
+    colorInterpretation: z.string().min(1).max(64).optional(),
   }).passthrough()).min(1).max(8),
 }).passthrough();
 
@@ -499,7 +500,16 @@ export async function validateGeoTiff(
   let raw: unknown;
   try { raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks))); }
   catch { throw new DgtStorageError("gdal_rejected", "GDAL produced invalid JSON"); }
-  const document = GdalDocumentSchema.parse(raw);
+  return validateGeoTiffDocument(raw, profile);
+}
+
+/** Shared by the actual gdalinfo subprocess boundary and exact metadata tests.
+ * DGT's reviewed five-band product puts NIR fourth and alpha fifth; it is not
+ * an arbitrary multispectral input or a four-band image with NIR as alpha. */
+export function validateGeoTiffDocument(raw: unknown, profile: RockdevDgtCollectionPolicy["gdalProfile"]): string {
+  const parsed = GdalDocumentSchema.safeParse(raw);
+  if (!parsed.success) throw new DgtStorageError("gdal_rejected", "GDAL metadata does not match a bounded GeoTIFF profile");
+  const document = parsed.data;
   if (!/ID\["EPSG",3763\]/u.test(document.coordinateSystem.wkt) ||
       document.bands.some((band, index) => band.band !== index + 1)) {
     throw new DgtStorageError("gdal_rejected", "GeoTIFF does not use the reviewed EPSG:3763 profile");
@@ -507,16 +517,21 @@ export async function validateGeoTiff(
   if (profile === "DGT_MDT_50CM_GEOTIFF_V1" && document.bands.length !== 1) {
     throw new DgtStorageError("gdal_rejected", "MDT GeoTIFF must have one elevation band");
   }
+  const colors = document.bands.map((band) => band.colorInterpretation).join(",");
   if (profile === "DGT_ORTOS_2025_GEOTIFF_V1" &&
-      (document.bands.length < 3 || document.bands.length > 4 ||
-       document.bands.some((band) => !["Byte", "UInt16"].includes(band.type)))) {
+      (!["Red,Green,Blue", "Red,Green,Blue,Alpha", "Red,Green,Blue,NIR", "Red,Green,Blue,NIR,Alpha"].includes(colors) ||
+       document.bands.some((band) => band.type !== "Byte"))) {
     throw new DgtStorageError("gdal_rejected", "orthophoto GeoTIFF has an unreviewed band profile");
   }
   return evidenceSha256({ profile, document: {
     driverShortName: document.driverShortName,
     size: document.size,
     crs: "EPSG:3763",
-    bands: document.bands.map((band) => ({ band: band.band, type: band.type })),
+    bands: document.bands.map((band) => ({ band: band.band, type: band.type, colorInterpretation: band.colorInterpretation ?? null })),
+    ...(profile === "DGT_ORTOS_2025_GEOTIFF_V1" ? {
+      rgbBands: [1, 2, 3], alphaBand: document.bands.at(-1)?.colorInterpretation === "Alpha" ? document.bands.length : null,
+      ignoredBands: document.bands[3]?.colorInterpretation === "NIR" ? [4] : [],
+    } : {}),
   } });
 }
 

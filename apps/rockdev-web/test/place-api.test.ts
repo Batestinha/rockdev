@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalJson, rockdevPlacePageScope } from "@topomare/rockdev-contracts";
 import { createHash } from "node:crypto";
-import { confirmContainer, createBoulder, loadPlaceCommands, loadPlaceDetail, loadPlacePage, positionBoulder, previewContainer, updatePlaceGeometry } from "../src/place-api.js";
+import { confirmContainer, createBoulder, loadPlaceCommands, loadPlaceDetail, loadPlaceChildren, positionBoulder, previewContainer, updatePlaceGeometry } from "../src/place-api.js";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("@topomare/rockdev-web-ui", () => ({ apiRequest: api }));
@@ -13,26 +13,26 @@ const response = (body: unknown) => new Response(JSON.stringify(body));
 describe("current place browsing transport", () => {
   beforeEach(() => api.mockReset());
 
-  it("binds paginated global search to normalized filters with strict bounded responses", async () => {
-    const query = { q: "Ｎｅｅｄｌｅ %", kind: "BOULDER", includeArchived: false, limit: 2 };
-    const scope = rockdevPlacePageScope("SEARCH", query);
+  it("binds paginated hierarchy children to parent filters with strict bounded responses", async () => {
+    const query = { parentPlaceId: other, includeArchived: false, limit: 2 };
+    const scope = rockdevPlacePageScope("CHILDREN", query);
     const row = { placeId: id, name: "Needle %", kind: "BOULDER", source: "DIRECT", lifecycle: "SCOUTED",
       parentPlaceId: other, depth: 1, location: null, hasChildren: false, breadcrumbs: [] };
     const page = { schemaVersion: 2, contract: "topomare.rockdev.place-page.v2", scope, places: [row], nextCursor: null };
     api.mockResolvedValueOnce(response(page));
-    expect(await loadPlacePage("SEARCH", query)).toEqual(page);
+    expect(await loadPlaceChildren(query)).toEqual(page);
     const url = new URL(api.mock.calls[0]![0], "https://example.invalid");
-    expect(url.pathname).toBe("/v3/rockdev/places/search");
-    expect(url.searchParams.get("q")).toBe("needle %");
+    expect(url.pathname).toBe("/v3/rockdev/places/children");
+    expect(url.searchParams.get("parentPlaceId")).toBe(other);
     expect(url.searchParams.get("includeArchived")).toBe("false");
     expect(api.mock.calls[0]![1]).toMatchObject({ cache: "no-store", redirect: "error", signal: expect.any(AbortSignal) });
     api.mockResolvedValueOnce(response({ ...page, scope: { ...scope, includeArchived: true } }));
-    await expect(loadPlacePage("SEARCH", query)).rejects.toThrow(/different view/u);
+    await expect(loadPlaceChildren(query)).rejects.toThrow(/different view/u);
     api.mockResolvedValueOnce(response({ ...page, places: [{ ...row, sourceCredential: "forbidden" }] }));
-    await expect(loadPlacePage("SEARCH", query)).rejects.toThrow();
+    await expect(loadPlaceChildren(query)).rejects.toThrow();
     api.mockResolvedValueOnce(new Response("x".repeat(4_194_305)));
-    await expect(loadPlacePage("SEARCH", query)).rejects.toThrow(/size limit/u);
-    await expect(loadPlacePage("SEARCH", { limit: 101 })).rejects.toThrow();
+    await expect(loadPlaceChildren(query)).rejects.toThrow(/size limit/u);
+    await expect(loadPlaceChildren({ limit: 101 })).rejects.toThrow();
     expect(api).toHaveBeenCalledTimes(4);
   });
 

@@ -25,10 +25,18 @@ export function mapStyleSources(
   baseSourceId: string | undefined,
   overlaySourceIds: string[],
   includeDem: boolean,
+  viewport?: { west: number; south: number; east: number; north: number; zoom: number },
 ): RockdevMapSource[] {
   const requested = new Set([baseSourceId, ...overlaySourceIds].filter(Boolean));
+  for (const annotations of catalog.sources.filter(source => source.kind === "VECTOR_PMTILES" &&
+    source.role === "VECTOR_BASEMAP" && source.vectorSchema === "PROTOMAPS")) requested.add(annotations.sourceId);
   if (includeDem) {
-    for (const dem of catalog.sources.filter((source) => source.role === "LIDAR_DEM")) {
+    const covered=catalog.sources.filter((source):source is Extract<RockdevMapSource,{kind:"RASTER_DEM_PMTILES"}> => source.kind === "RASTER_DEM_PMTILES" &&
+      viewport!==undefined && source.minimumZoom <= Math.ceil(viewport.zoom) && mapSourceCoversViewport(source, viewport));
+    const base=covered.filter(source=>source.resolutionClass==="BASE")
+      .sort((left,right)=>(left.nativeResolutionMetres??Infinity)-(right.nativeResolutionMetres??Infinity)||left.sourceId.localeCompare(right.sourceId))[0];
+    for (const dem of covered) {
+      if(dem.resolutionClass==="BASE"&&dem!==base)continue;
       requested.add(dem.sourceId);
     }
   }

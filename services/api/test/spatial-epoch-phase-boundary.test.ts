@@ -25,14 +25,12 @@ describe("spatial-epoch migration-phase boundary", () => {
       featureFlags: {
         spatialEpoch: false,
         dgtAcquisition: false,
-        detectorGeneration: false,
+        discovery: false,
       },
     });
 
     const requests = [
-      { method: "POST", url: "/v2/rockdev/map-packs", payload: {} },
-      { method: "GET", url: `/v2/rockdev/map-packs/${resourceId}` },
-      { method: "GET", url: `/v2/rockdev/map-packs/${resourceId}/file` },
+      { method: "POST", url: "/v4/rockdev/map-packs", payload: {} },
       { method: "GET", url: "/v2/rockdev/places" },
       { method: "GET", url: "/v2/rockdev/places/viewport" },
       { method: "GET", url: "/v2/rockdev/places/search" },
@@ -99,12 +97,12 @@ describe("spatial-epoch migration-phase boundary", () => {
       expect(uploadResponse.json()).toEqual({ error: "spatial_epoch_disabled" });
       expect(query).not.toHaveBeenCalled();
       query.mockResolvedValue({ rows: [{ hierarchy_epoch: 1, client_epoch: 1 }] });
-      const bootstrap = await server.inject({ method: "GET", url: "/v3/rockdev/workspace-bootstrap", headers: authorization });
+      const bootstrap = await server.inject({ method: "GET", url: "/v4/rockdev/workspace-bootstrap", headers: authorization });
       expect(bootstrap.statusCode).toBe(200);
       expect(bootstrap.headers["cache-control"]).toBe("no-store");
-      expect(bootstrap.json()).toMatchObject({ schemaVersion: 3,
+      expect(bootstrap.json()).toMatchObject({ schemaVersion: 4,
         epochs: { hierarchy: 1, activeClients: 1 },
-        formats: { workspace: 6, sync: 3, mapCatalog: 3, mapPack: 2 },
+        formats: { workspace: 7, sync: 4, mapCatalog: 4, mapPack: 4 },
         capabilities: { canCreate: false, canTransition: false, canCurate: false } });
       for (const url of ["/v2/rockdev/places/marker-proposals", "/v1/rockdev/sites"]) {
         expect((await server.inject({ method: "POST", url, headers: authorization, payload: {} })).statusCode).toBe(404);
@@ -120,8 +118,8 @@ describe("spatial-epoch migration-phase boundary", () => {
         expect((await server.inject({ method,url,headers:authorization })).statusCode,`${method} ${url}`).toBe(404);
       }
       expect((await server.inject({ method: "GET", url: "/v1/rockdev/map-catalog", headers: authorization })).statusCode).toBe(404);
-      for (const [method, suffix] of [["POST", ""], ["GET", `/${resourceId}`], ["GET", `/${resourceId}/file`]] as const) {
-        expect((await server.inject({ method, url: `/v1/rockdev/map-packs${suffix}`, headers: authorization })).statusCode).toBe(404);
+      for (const version of [1,2,3]) for (const [method, suffix] of [["POST", ""], ["GET", `/${resourceId}`], ["GET", `/${resourceId}/file`]] as const) {
+        expect((await server.inject({ method, url: `/v${version}/rockdev/map-packs${suffix}`, headers: authorization })).statusCode).toBe(404);
       }
       for (const version of [1, 2]) {
         for (const [method, suffix] of [["GET", "workspace"], ["POST", "batches"],
@@ -131,6 +129,7 @@ describe("spatial-epoch migration-phase boundary", () => {
           expect(retired.statusCode).toBe(404);
         }
       }
+      expect((await server.inject({ method: "GET", url: "/v3/rockdev/workspace-bootstrap", headers: authorization })).statusCode).toBe(404);
       expect(query).toHaveBeenCalledTimes(1);
     } finally {
       await server.close();
@@ -145,15 +144,15 @@ describe("spatial-epoch migration-phase boundary", () => {
     const server = createServer({ pool: { query } as never,
       access: { check, runAuthorized: vi.fn(async (_request, operation) => operation({ topomareUserId: subject, permissionKey: "rockdev.view" })) } as never,
       catalogProposals: { submit: vi.fn() } as never, catalogEvidenceToken: "catalog-evidence-service-token-000001",
-      featureFlags: { spatialEpoch: true, dgtAcquisition: false, detectorGeneration: false },
+      featureFlags: { spatialEpoch: true, dgtAcquisition: false, discovery: false },
     });
-    const request = () => server.inject({ method: "GET", url: "/v3/rockdev/workspace-bootstrap", headers: authorization });
+    const request = () => server.inject({ method: "GET", url: "/v4/rockdev/workspace-bootstrap", headers: authorization });
     try {
       const first = await request();
       expect(first.statusCode).toBe(200);
       expect(first.headers["cache-control"]).toBe("no-store");
-      expect(first.json()).toEqual({ schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3",
-        epochs: { hierarchy: 2, activeClients: 2 }, formats: { workspace: 6, sync: 3, mapCatalog: 3, mapPack: 2 },
+      expect(first.json()).toEqual({ schemaVersion: 4, contract: "topomare.rockdev.bootstrap.v4",
+        epochs: { hierarchy: 2, activeClients: 2 }, formats: { workspace: 7, sync: 4, mapCatalog: 4, mapPack: 4 },
         capabilities: { canCreate: false, canTransition: false, canCurate: false, canAdmin: false,
           canAddBoulder: true, canAddPhoto: true, canDeleteOwnUnfrozenPhoto: false, canDrawTopo: false },
       });

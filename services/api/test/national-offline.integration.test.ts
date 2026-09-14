@@ -4,7 +4,7 @@ import pg from "pg";
 import { describe, it, expect } from "vitest";
 import { canonicalJson, RockdevMapCatalogV3Schema, RockdevOfflineSyncBatchV4Schema } from "@topomare/rockdev-contracts";
 import { mapDigest } from "@topomare/rockdev-map-delivery";
-import { nationalMapCatalog } from "../src/rockdev/national-map-catalog.js";
+import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
 import { NationalMapPackService } from "../src/rockdev/national-map-pack-service.js";
 import { RockdevOfflineFieldService } from "../src/rockdev/offline-field-service.js";
 import type { AccessService } from "../src/access-service.js";
@@ -14,7 +14,7 @@ const file=process.env.ROCKDEV_NATIONAL_TEST_DATABASE_FILE;
 describe.skipIf(!file)("national offline PostgreSQL boundaries",()=>{
   it("admits map-only work, binds field-v3 batches and preserves replay with API privileges",async()=>{
     const url=new URL((await readFile(file!,"utf8")).trim());
-    if(url.hostname!=="127.0.0.1"||url.port!=="55437"||url.pathname!=="/rockdev")throw new Error("requires the isolated national fixture database");
+    if(url.hostname!=="127.0.0.1"||!["55437", "55487"].includes(url.port)||url.pathname!=="/rockdev")throw new Error("requires the isolated national fixture database");
     const owner=new pg.Pool({connectionString:url.toString(),max:2});
     const operator=new pg.Pool({connectionString:url.toString(),options:"-c role=rockdev_operator",max:2});
     const api=new pg.Pool({connectionString:url.toString(),options:"-c role=rockdev_api",max:3});
@@ -26,7 +26,7 @@ describe.skipIf(!file)("national offline PostgreSQL boundaries",()=>{
     try {
       await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-national-fixture',$2::uuid) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",["a".repeat(64),actor]);
       expect(await offline.nationalWorkspaceManifest(actor)).toMatchObject({schemaVersion:7,projectId:null,projectVersion:null,placeAssignments:[]});
-      const selection={schemaVersion:3 as const,requestId:randomUUID(),catalogVersion:catalog.catalogVersion,
+      const selection={schemaVersion:4 as const,requestId:randomUUID(),catalogVersion:catalog.catalogVersion,
         bounds:{west:-8.63,south:41.14,east:-8.61,north:41.16},maximumZoom:14,sourceIds:["ortofotos"],includeRouting:false};
       const download=await packs.create(actor,selection);expect(download.pack.state).toBe("QUEUED");
       expect((await packs.create(actor,selection)).replayed).toBe(true);

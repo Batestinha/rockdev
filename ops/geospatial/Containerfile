@@ -84,7 +84,7 @@ LABEL org.opencontainers.image.title="Rockdev geospatial artifact builder" \
 WORKDIR /workspace
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/package.json
-COPY packages/detector-tuning/package.json packages/detector-tuning/package.json
+COPY packages/map-delivery/package.json packages/map-delivery/package.json
 COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
 COPY services/api/package.json services/api/package.json
@@ -92,7 +92,7 @@ COPY services/drawpile-command-agent/package.json services/drawpile-command-agen
 COPY services/drawpile-export-worker/package.json services/drawpile-export-worker/package.json
 COPY services/map-pack-worker/package.json services/map-pack-worker/package.json
 COPY services/terrain-detector-worker/package.json services/terrain-detector-worker/package.json
-COPY services/detector-tuning-worker/package.json services/detector-tuning-worker/package.json
+COPY services/dgt-acquisition-agent/package.json services/dgt-acquisition-agent/package.json
 COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
 COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json

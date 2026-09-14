@@ -116,7 +116,8 @@ interface PolicyDbRow {
   agent_image_digest: string;
   policy_sha256: string;
   approved_at: Date;
-  approved_by: string;
+  approved_by: string | null;
+  approval_evidence: unknown | null;
 }
 
 export class RockdevDgtAcquisitionService {
@@ -133,7 +134,7 @@ export class RockdevDgtAcquisitionService {
         SELECT id, collection_key, provider_collection_id, provider_catalog_sha256,
                allowed_asset_keys, allowed_origins, allowed_path_prefixes, gdal_profile,
                license_sha256, attribution, agent_image_digest, policy_sha256,
-               approved_at, approved_by
+               approved_at, approved_by, approval_evidence
         FROM rockdev.dgt_collection_policies ORDER BY approved_at DESC, id LIMIT 64
       `),
       this.pool.query<{
@@ -225,7 +226,7 @@ export class RockdevDgtAcquisitionService {
       SELECT id, mutation_id, collection_key, provider_collection_id,
              provider_catalog_sha256, allowed_asset_keys, allowed_origins,
              allowed_path_prefixes, gdal_profile, license_sha256, attribution,
-             agent_image_digest, policy_sha256, request_sha256, approved_at, approved_by
+             agent_image_digest, policy_sha256, request_sha256, approved_at, approved_by, approval_evidence
       FROM rockdev.dgt_collection_policies
       WHERE id = $1 OR (approved_by = $2 AND mutation_id = $3)
       ORDER BY (id = $1) DESC
@@ -710,7 +711,7 @@ export class RockdevDgtAcquisitionService {
              policy.provider_catalog_sha256, policy.allowed_asset_keys, policy.allowed_origins,
              policy.allowed_path_prefixes, policy.gdal_profile, policy.license_sha256,
              policy.attribution, policy.agent_image_digest, policy.policy_sha256,
-             policy.approved_at, policy.approved_by
+             policy.approved_at, policy.approved_by, policy.approval_evidence
       FROM rockdev.dgt_collection_snapshots collection
       JOIN rockdev.dgt_collection_policies policy ON policy.id = collection.matched_policy_id
       WHERE collection.catalog_snapshot_id = $1
@@ -838,7 +839,7 @@ export class RockdevDgtAcquisitionService {
              policy.provider_catalog_sha256, policy.allowed_asset_keys, policy.allowed_origins,
              policy.allowed_path_prefixes, policy.gdal_profile, policy.license_sha256,
              policy.attribution, policy.agent_image_digest, policy.policy_sha256,
-             policy.approved_at, policy.approved_by
+             policy.approved_at, policy.approved_by, policy.approval_evidence
       FROM rockdev.dgt_acquisition_inventory inventory
       JOIN rockdev.dgt_acquisition_previews preview ON preview.id = inventory.preview_id
       JOIN rockdev.dgt_collection_snapshots collection
@@ -2070,6 +2071,7 @@ export class RockdevDgtAcquisitionService {
       policySha256: policy.policy_sha256,
       approvedAt: policy.approved_at.toISOString(),
       approvedBy: policy.approved_by,
+      ...(policy.approval_evidence ? { approvalEvidence: policy.approval_evidence } : {}),
     };
   }
 

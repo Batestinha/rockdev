@@ -1,0 +1,34 @@
+# One-time current discovery data installation. Merge with compose.yaml after
+# migrations, using a digest-pinned bundle built from the qualified operator.
+services:
+  discovery-data-install:
+    image: ${ROCKDEV_DISCOVERY_DATA_IMAGE:?set the qualified discovery data bundle image digest}
+    pull_policy: always
+    profiles: [operator]
+    user: "0:0"
+    environment:
+      ROCKDEV_DEPLOYMENT_MODE: production
+      ROCKDEV_DATABASE_URL_FILE: /run/secrets/database-url
+      ROCKDEV_DISCOVERY_DATA_ROOT: /var/lib/rockdev-detector
+    secrets:
+      - source: owner_database_url
+        target: database-url
+        uid: "0"
+        gid: "0"
+        mode: 0600
+    volumes:
+      - type: volume
+        source: detector-data
+        target: /var/lib/rockdev-detector
+        volume: { nocopy: true }
+    networks: [backend]
+    cpus: 1.0
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 64
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"

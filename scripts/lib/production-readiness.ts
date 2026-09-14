@@ -85,6 +85,11 @@ export const PRODUCTION_READINESS_QUERY = `
       AND to_regclass('rockdev.mergin_attachment_imports') IS NOT NULL
       AND to_regclass('rockdev.drawing_export_jobs') IS NOT NULL
       AND to_regclass('rockdev.drawpile_export_source_publications') IS NOT NULL
+      AND to_regclass('rockdev.discovery_sources') IS NOT NULL
+      AND to_regclass('rockdev.discovery_effective_candidates') IS NOT NULL
+      AND to_regclass('rockdev.discovery_context_assessments') IS NOT NULL
+      AND to_regclass('rockdev.discovery_context_epochs') IS NOT NULL
+      AND to_regclass('rockdev.geographic_search_entries') IS NOT NULL
       AS required_schema_present,
     EXISTS (
       SELECT 1 FROM pg_catalog.pg_namespace AS namespace
@@ -113,16 +118,9 @@ export const PRODUCTION_READINESS_QUERY = `
         )
     ) AS drawpile_export_publication_backlog,
     (
-      SELECT count(*)::integer
-      FROM rockdev.map_pack_requests AS request
-      JOIN LATERAL (
-        SELECT state
-        FROM rockdev.map_pack_status_events
-        WHERE pack_id = request.id
-        ORDER BY id DESC
-        LIMIT 1
-      ) AS latest ON true
-      WHERE latest.state IN ('QUEUED', 'BUILDING')
+      SELECT count(*)::integer FROM rockdev.national_map_pack_work AS work
+      JOIN rockdev.national_map_pack_requests AS request ON request.id=work.pack_id
+      WHERE request.plan->>'schemaVersion'='4' AND work.state IN ('QUEUED', 'BUILDING')
     ) AS map_pack_queued_or_building
   FROM pg_catalog.pg_roles AS role
   WHERE role.rolname = current_user

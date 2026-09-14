@@ -8,8 +8,6 @@ import {
   MediaGatewayControlOriginSchema,
   MediaGatewayPublicOriginSchema,
   RockdbServiceOriginSchema,
-  RockdevTuningImageDigestSchema,
-  UuidSchema,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
 
@@ -105,16 +103,14 @@ const EnvironmentSchema = z
       .int().min(250).max(30_000).default(5_000),
     ROCKDEV_MAP_CATALOG_FILE: z.string().min(1).optional(),
     ROCKDEV_MAP_CACHE_ROOT: z.string().refine(value=>isAbsolute(value)&&value!=="/", "map cache must use a scoped absolute path").optional(),
-    ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: z.string().min(1).optional(),
-    ROCKDEV_DETECTOR_SUBJECT_UUID: UuidSchema.optional(),
-    ROCKDEV_DETECTOR_TUNING_TOKEN_FILE: z.string().min(1).optional(),
-    ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST: RockdevTuningImageDigestSchema.optional(),
-    ROCKDEV_DETECTOR_TUNING_ENABLED: z.enum(["true", "false"]).default("false").transform(value => value === "true"),
+    ROCKDEV_DISCOVERY_TOKEN_FILE: z.string().min(1).optional(),
+    ROCKDEV_DISCOVERY_IMAGE_DIGEST: z.string().regex(/^sha256:[a-f0-9]{64}$/u).optional(),
+    ROCKDEV_DGT_AGENT_IMAGE_DIGEST: z.string().regex(/^sha256:[a-f0-9]{64}$/u).optional(),
     ROCKDEV_SPATIAL_EPOCH_ENABLED: z.enum(["true", "false"]).default("false")
       .transform((value) => value === "true"),
     ROCKDEV_DGT_ACQUISITION_ENABLED: z.enum(["true", "false"]).default("false")
       .transform((value) => value === "true"),
-    ROCKDEV_DETECTOR_GENERATION_ENABLED: z.enum(["true", "false"]).default("false")
+    ROCKDEV_DISCOVERY_ENABLED: z.enum(["true", "false"]).default("false")
       .transform((value) => value === "true"),
     ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: z.enum(["true", "false"]).default("false")
       .transform((value) => value === "true"),
@@ -153,13 +149,12 @@ export interface ApiConfig {
   };
   mapCatalogFile?: string;
   mapCacheRoot?: string;
-  detectorImport?: { token: string; subjectUserId: string };
-  detectorTuning?: { token: string; imageDigest: string };
+  discoveryWorker?: { token: string; imageDigest: string };
+  dgtAgentImageDigest?: string;
   featureFlags: {
     spatialEpoch: boolean;
     dgtAcquisition: boolean;
-    detectorGeneration: boolean;
-    detectorTuning: boolean;
+    discovery: boolean;
     merginPlaceCommands: boolean;
   };
 }
@@ -242,6 +237,8 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       "ROCKDEV_PLATFORM_OIDC_TOKEN_ENDPOINT is not supported; the endpoint is derived from the issuer",
     );
   }
+  const retired=Object.keys(environment).find(key=>key.startsWith("ROCKDEV_DETECTOR_")&&environment[key]!==undefined);
+  if(retired)throw new Error(`${retired} is retired; configure the current discovery worker`);
   const parsed = EnvironmentSchema.parse({
     ROCKDEV_DEPLOYMENT_MODE: environment.ROCKDEV_DEPLOYMENT_MODE,
     ROCKDEV_DATABASE_URL_FILE: environment.ROCKDEV_DATABASE_URL_FILE,
@@ -288,14 +285,12 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       environment.ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS,
     ROCKDEV_MAP_CATALOG_FILE: environment.ROCKDEV_MAP_CATALOG_FILE,
     ROCKDEV_MAP_CACHE_ROOT: environment.ROCKDEV_MAP_CACHE_ROOT,
-    ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: environment.ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE,
-    ROCKDEV_DETECTOR_SUBJECT_UUID: environment.ROCKDEV_DETECTOR_SUBJECT_UUID,
-    ROCKDEV_DETECTOR_TUNING_TOKEN_FILE: environment.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE,
-    ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST: environment.ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST,
-    ROCKDEV_DETECTOR_TUNING_ENABLED: environment.ROCKDEV_DETECTOR_TUNING_ENABLED,
+    ROCKDEV_DISCOVERY_TOKEN_FILE: environment.ROCKDEV_DISCOVERY_TOKEN_FILE,
+    ROCKDEV_DISCOVERY_IMAGE_DIGEST: environment.ROCKDEV_DISCOVERY_IMAGE_DIGEST,
+    ROCKDEV_DGT_AGENT_IMAGE_DIGEST: environment.ROCKDEV_DGT_AGENT_IMAGE_DIGEST,
     ROCKDEV_SPATIAL_EPOCH_ENABLED: environment.ROCKDEV_SPATIAL_EPOCH_ENABLED,
     ROCKDEV_DGT_ACQUISITION_ENABLED: environment.ROCKDEV_DGT_ACQUISITION_ENABLED,
-    ROCKDEV_DETECTOR_GENERATION_ENABLED: environment.ROCKDEV_DETECTOR_GENERATION_ENABLED,
+    ROCKDEV_DISCOVERY_ENABLED: environment.ROCKDEV_DISCOVERY_ENABLED,
     ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: environment.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED,
   });
   if (parsed.ROCKDEV_DEPLOYMENT_MODE === "production") {
@@ -308,13 +303,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         throw new Error(`${label} requires HTTPS in production`);
       }
     }
-  }
-  if (Boolean(parsed.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE) !== Boolean(parsed.ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST)) {
-    throw new Error("tuning requires its dedicated token file and pinned image digest together");
-  }
-  if (parsed.ROCKDEV_DETECTOR_TUNING_ENABLED && (!parsed.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE ||
-      !parsed.ROCKDEV_SPATIAL_EPOCH_ENABLED || !parsed.ROCKDEV_DETECTOR_GENERATION_ENABLED)) {
-    throw new Error("tuning requires explicit configuration, spatial epoch and detector generation enablement");
   }
   const mediaConfigured = [
     parsed.ROCKDEV_MEDIA_GATEWAY_CONTROL_ORIGIN,
@@ -353,13 +341,12 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   if (merginBrowserSessionConfigured !== 0 && merginBrowserSessionConfigured !== 5) {
     throw new Error("all Mergin browser-session settings must be configured together");
   }
-  const detectorConfigured = [
-    parsed.ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE,
-    parsed.ROCKDEV_DETECTOR_SUBJECT_UUID,
-  ].filter(Boolean).length;
-  if (detectorConfigured !== 0 && detectorConfigured !== 2) {
-    throw new Error("all RockDev detector-import settings must be configured together");
-  }
+  if(parsed.ROCKDEV_DISCOVERY_ENABLED&&(!parsed.ROCKDEV_DISCOVERY_TOKEN_FILE||!parsed.ROCKDEV_SPATIAL_EPOCH_ENABLED||!parsed.ROCKDEV_DISCOVERY_IMAGE_DIGEST))
+    throw new Error("discovery requires its service token, reviewed worker image and current spatial data");
+  if(parsed.ROCKDEV_DISCOVERY_TOKEN_FILE&&!parsed.ROCKDEV_DISCOVERY_IMAGE_DIGEST)
+    throw new Error("discovery worker credentials require the reviewed worker image digest");
+  if(parsed.ROCKDEV_DGT_ACQUISITION_ENABLED&&!parsed.ROCKDEV_DGT_AGENT_IMAGE_DIGEST)
+    throw new Error("DGT acquisition requires the current agent image digest");
   if (parsed.ROCKDEV_MAP_CATALOG_FILE && !isAbsolute(parsed.ROCKDEV_MAP_CATALOG_FILE)) {
     throw new Error("RockDev map catalog file must be an absolute path");
   }
@@ -403,14 +390,12 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         }
       })
     : undefined;
-  const detectorImportToken = parsed.ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE
+  const discoveryToken = parsed.ROCKDEV_DISCOVERY_TOKEN_FILE
     ? OpaqueServiceTokenSchema.parse(await readSecret(
-        parsed.ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE,
-        "detector import",
+        parsed.ROCKDEV_DISCOVERY_TOKEN_FILE,
+        "discovery worker",
       ))
     : undefined;
-  const tuningToken = parsed.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE
-    ? OpaqueServiceTokenSchema.parse(await readSecret(parsed.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE, "detector tuning")) : undefined;
   const boundedCredentials = [
     platformClientSecret,
     evidenceToken,
@@ -418,8 +403,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ...(drawpileExportProducerToken ? [drawpileExportProducerToken] : []),
     ...(drawpileExportWriteToken ? [drawpileExportWriteToken] : []),
     ...(merginBrowserCredential ? [merginBrowserCredential.password] : []),
-    ...(detectorImportToken ? [detectorImportToken] : []),
-    ...(tuningToken ? [tuningToken] : []),
+    ...(discoveryToken ? [discoveryToken] : []),
   ];
   if (new Set(boundedCredentials).size !== boundedCredentials.length) {
     throw new Error("Rockdev service credentials must be distinct");
@@ -437,11 +421,11 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     },
     rockdb: { origin: parsed.ROCKDEV_ROCKDB_ORIGIN, timeoutMs: parsed.ROCKDEV_ROCKDB_TIMEOUT_MS },
     catalogEvidence: { token: evidenceToken, ttlMs: parsed.ROCKDEV_CATALOG_EVIDENCE_TTL_MS },
+    ...(parsed.ROCKDEV_DGT_AGENT_IMAGE_DIGEST ? {dgtAgentImageDigest: parsed.ROCKDEV_DGT_AGENT_IMAGE_DIGEST} : {}),
     featureFlags: {
       spatialEpoch: parsed.ROCKDEV_SPATIAL_EPOCH_ENABLED,
       dgtAcquisition: parsed.ROCKDEV_DGT_ACQUISITION_ENABLED,
-      detectorGeneration: parsed.ROCKDEV_DETECTOR_GENERATION_ENABLED,
-      detectorTuning: parsed.ROCKDEV_DETECTOR_TUNING_ENABLED,
+      discovery: parsed.ROCKDEV_DISCOVERY_ENABLED,
       merginPlaceCommands: parsed.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED,
     },
     ...(mediaToken ? {
@@ -483,12 +467,11 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       mapCatalogFile: parsed.ROCKDEV_MAP_CATALOG_FILE,
     } : {}),
     ...(parsed.ROCKDEV_MAP_CACHE_ROOT ? {mapCacheRoot:parsed.ROCKDEV_MAP_CACHE_ROOT}:{}),
-    ...(detectorImportToken ? {
-      detectorImport: {
-        token: detectorImportToken,
-        subjectUserId: parsed.ROCKDEV_DETECTOR_SUBJECT_UUID!,
+    ...(discoveryToken ? {
+      discoveryWorker: {
+        token: discoveryToken,
+        imageDigest: parsed.ROCKDEV_DISCOVERY_IMAGE_DIGEST!,
       },
     } : {}),
-    ...(tuningToken ? { detectorTuning: { token: tuningToken, imageDigest: parsed.ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST! } } : {}),
   };
 }

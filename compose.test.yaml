@@ -6,7 +6,11 @@ services:
       POSTGRES_USER: rockdev_owner
       POSTGRES_PASSWORD: rockdev-integration-password-only-0001
     ports:
-      - "127.0.0.1:${ROCKDEV_TEST_DATABASE_PORT:-55432}:5432"
+      - "127.0.0.1:${ROCKDEV_TEST_DATABASE_PORT:-55487}:5432"
+    cpus: 1
+    mem_limit: 512m
+    memswap_limit: 512m
+    pids_limit: 128
     tmpfs:
       - /var/lib/postgresql/data
     healthcheck:

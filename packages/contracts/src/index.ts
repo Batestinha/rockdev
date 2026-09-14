@@ -36,3 +36,7 @@ export * from "./rockdev-national-detector.js";
 export * from "./rockdev-national-map-pack.js";
 export * from "./rockdev-national-training.js";
 export * from "./rockdev-national-acquisition.js";
+export * from "./rockdev-geology.js";
+export * from "./rockdev-discovery-learning.js";
+export * from "./rockdev-discovery.js";
+export * from "./rockdev-search.js";

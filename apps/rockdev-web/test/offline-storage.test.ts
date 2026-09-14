@@ -1,10 +1,12 @@
 import { apiRequest } from "@topomare/rockdev-web-ui";
+import { readFileSync } from "node:fs";
 import { loadOfflineWorkspace, submitOfflineBatch } from "../src/offline-api.js";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RockdevOfflineSyncBatchV3Schema, RockdevOfflineSyncBatchV4Schema, RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema } from "@topomare/rockdev-contracts";
 import { catalog } from "../../../packages/contracts/test/fixtures/map-catalog-v1.js";
 import { RockdevEncryptedOfflineStore, upgradeRockdevOfflineSnapshot } from "../src/offline-storage.js";
+import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
 
 vi.mock("@topomare/rockdev-web-ui", () => ({ apiRequest: vi.fn() }));
 
@@ -35,7 +37,7 @@ const nationalWorkspace = () => {
   return RockdevOfflineWorkspaceManifestV7Schema.parse({ ...snapshot.workspace,
     schemaVersion: 7, contract: "topomare.rockdev.offline.v7", fieldSchemaVersion: "rockdev-field-v3",
     projectId: null, projectVersion: null,
-    limits: { ...snapshot.workspace.limits, maximumPortablePackEntries: 57 },
+    limits: { ...snapshot.workspace.limits, maximumPortablePackEntries: 58 },
     placeHierarchy: { ...snapshot.workspace.placeHierarchy, truncated: false },
   });
 };
@@ -109,6 +111,31 @@ describe("encrypted current offline workspace", () => {
     expect(await reopened.loadSnapshot()).toEqual(snapshot);
     expect(await reopened.pendingBatches()).toEqual([batch(), nationalBatch()]);
     expect(await record(`queue:${id}`)).toEqual(oldBytes);
+  });
+
+  it("upgrades retired map metadata once while preserving field requests and original encrypted evidence", async () => {
+    const store = await createStore();
+    const fixture = JSON.parse(readFileSync(new URL("../../../scripts/tests/current-geospatial-fixture.json",import.meta.url),"utf8"));
+    const savedCatalog = structuredClone(nationalMapCatalog(fixture.catalog));
+    const render = savedCatalog.sources.find(source => "resolutionClass" in source && source.resolutionClass === "RENDER")!;
+    (render as unknown as {derivation:{algorithm:string}}).derivation.algorithm = "GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1";
+    const old = { identity: { id, displayName: "Field tester" }, cachedAt: timestamp, mediaByPlace: {},
+      workspace: { ...nationalWorkspace(), mapCatalog: savedCatalog,
+        limits: { ...nationalWorkspace().limits, maximumPortablePackEntries: 57 } } };
+    await seed(store,"snapshot",old);await store.enqueue(nationalBatch());
+    await store.markBatchSubmissionAttempted(nationalBatch().batchId);
+    const original = await record("snapshot") as {updatedAt:string;iv:ArrayBuffer};
+    const queued = await record(`queue:${nationalBatch().batchId}`);
+    const migrated = await store.loadSnapshot();
+    expect(migrated?.workspace.limits.maximumPortablePackEntries).toBe(58);
+    expect(migrated?.workspace.mapCatalog?.sources.some(source => source.sourceId === render.sourceId)).toBe(false);
+    expect(migrated?.workspace.mapCatalog?.catalogVersion).not.toBe(savedCatalog.catalogVersion);
+    const archiveId = `snapshot:before-discovery:${original.updatedAt}:${[...new Uint8Array(original.iv)].map(value=>value.toString(16).padStart(2,"0")).join("")}`;
+    expect(await record(archiveId)).toEqual({...original,id:archiveId});
+    expect(await record(`queue:${nationalBatch().batchId}`)).toEqual(queued);
+    expect((await store.queueEntries())[0]?.attempts).toBe(1);
+    expect(await store.loadSnapshot()).toEqual(migrated);
+    expect(upgradeRockdevOfflineSnapshot(migrated).migrated).toBe(false);
   });
 
   it.each([1, 2, 3, 4])("rejects workspace v%s without modifying saved bytes", async (version) => {

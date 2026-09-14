@@ -1,6 +1,7 @@
 import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
 import { Button, Checkbox, Collapse, Select, Space, Switch, Typography } from "antd";
 import { ChartSpline, Mountain, Radar, Ruler } from "lucide-react";
+import { DEFAULT_POI_CATEGORIES, POI_CATEGORIES } from "./map-annotations.js";
 
 export type TerrainTool = "NONE" | "ELEVATION" | "PROFILE";
 
@@ -19,6 +20,9 @@ export function MapLayerControl({
   onTerrainEnabledChange,
   onTerrainToolChange,
   onDetectorEnabledChange,
+  namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_POI_CATEGORIES,
+  buildingsEnabled = true, hillshadeEnabled = false,
+  onNamesEnabledChange, onPoisEnabledChange, onPoiCategoriesChange, onBuildingsEnabledChange, onHillshadeEnabledChange,
 }: {
   catalog: RockdevMapCatalog;
   baseSourceId?: string;
@@ -34,6 +38,13 @@ export function MapLayerControl({
   onTerrainEnabledChange: (enabled: boolean) => void;
   onTerrainToolChange: (tool: TerrainTool) => void;
   onDetectorEnabledChange?: (enabled: boolean) => void;
+  namesEnabled?: boolean; poisEnabled?: boolean; poiCategories?: readonly string[];
+  buildingsEnabled?: boolean; hillshadeEnabled?: boolean;
+  onNamesEnabledChange?: (enabled: boolean) => void;
+  onPoisEnabledChange?: (enabled: boolean) => void;
+  onPoiCategoriesChange?: (categories: string[]) => void;
+  onBuildingsEnabledChange?: (enabled: boolean) => void;
+  onHillshadeEnabledChange?: (enabled: boolean) => void;
 }) {
   const bases = catalog.sources.filter((source) =>
     (catalog.schemaVersion!==4 || source.role==="VECTOR_BASEMAP" || ("mosaic" in source && source.mosaic)) && (
@@ -46,8 +57,10 @@ export function MapLayerControl({
   const geology = overlays.find((source) => source.role === "GEOLOGY_OVERLAY");
   const terrainOverlays = overlays.filter((source) =>
     source.role !== "TRAIL_OVERLAY" && source.role !== "GEOLOGY_OVERLAY");
-  const dem = catalog.sources.find((source) => source.role === "LIDAR_DEM" &&
-    source.kind === "RASTER_DEM_PMTILES" && source.resolutionClass === "BASE");
+  const dem = catalog.sources.find((source) => source.kind === "RASTER_DEM_PMTILES" &&
+    "terrainPurpose" in source && source.terrainPurpose !== "ANALYSIS" && source.resolutionClass !== "DETAIL");
+  const photographicBase = bases.some(source => source.sourceId === baseSourceId &&
+    (source.role === "IMAGERY_BASEMAP" || source.role === "SATELLITE_BASEMAP"));
   const setOverlayEnabled = (sourceId: string, enabled: boolean) => {
     const next = new Set(overlaySourceIds);
     if (enabled) next.add(sourceId);
@@ -67,6 +80,22 @@ export function MapLayerControl({
           }))}
           onChange={onBaseSourceChange}
         />
+        <div className="map-tool-toggle">
+          <Typography.Text>Place & street names</Typography.Text>
+          <Switch size="small" aria-label="Show place and street names" checked={namesEnabled} onChange={enabled => onNamesEnabledChange?.(enabled)}/>
+        </div>
+        <div className="map-tool-toggle">
+          <Typography.Text>Points of interest</Typography.Text>
+          <Switch size="small" aria-label="Show points of interest" checked={poisEnabled} onChange={enabled => onPoisEnabledChange?.(enabled)}/>
+        </div>
+        {poisEnabled ? <Select mode="multiple" aria-label="Point of interest categories" value={[...poiCategories]}
+          options={POI_CATEGORIES.map(category => ({ value: category.value, label: category.label }))}
+          maxTagCount="responsive" onChange={categories => onPoiCategoriesChange?.(categories)}/> : null}
+        <div className="map-tool-toggle">
+          <Typography.Text>3D buildings</Typography.Text>
+          <Switch size="small" aria-label="Show 3D buildings" checked={buildingsEnabled} onChange={enabled => onBuildingsEnabledChange?.(enabled)}/>
+        </div>
+        {buildingsEnabled ? <Typography.Text type="secondary">Mapped heights where available; otherwise 6 m estimates. Select a building for its height.</Typography.Text> : null}
         {trail ? (
           <div className="map-tool-toggle">
             <Typography.Text>Trails</Typography.Text>
@@ -80,20 +109,20 @@ export function MapLayerControl({
         ) : null}
         {geology ? (
           <div className="map-tool-toggle">
-            <Typography.Text>Geology · LNEG 38-B</Typography.Text>
+            <Typography.Text>Geology</Typography.Text>
             <Switch
               size="small"
-              aria-label="Show Geology · LNEG 38-B"
+              aria-label="Show geology"
               checked={overlaySourceIds.includes(geology.sourceId)}
               onChange={(enabled) => setOverlayEnabled(geology.sourceId, enabled)}
             />
           </div>
         ) : null}
         <div className="map-tool-toggle">
-          <Typography.Text><Radar size={14} /> LiDAR candidates</Typography.Text>
+          <Typography.Text><Radar size={14} /> Boulder discovery</Typography.Text>
           <Switch
             size="small"
-            aria-label="Show LiDAR candidates"
+            aria-label="Show discovery candidates"
             aria-describedby={detectorMessage ? "detector-layer-message" : undefined}
             disabled={!detectorAvailable}
             checked={detectorAvailable && detectorEnabled}
@@ -104,7 +133,7 @@ export function MapLayerControl({
           <Typography.Text id="detector-layer-message" role="status" type="secondary">
             {detectorMessage}
             {onDetectorRefresh ? <Button type="link" size="small" onClick={onDetectorRefresh}
-              aria-label="Refresh LiDAR candidates">Refresh</Button> : null}
+              aria-label="Refresh discovery candidates">Refresh</Button> : null}
           </Typography.Text>
         ) : null}
         {dem ? (
@@ -117,6 +146,13 @@ export function MapLayerControl({
                 checked={terrainEnabled}
                 onChange={onTerrainEnabledChange}
               />
+            </div>
+            {terrainEnabled && photographicBase ? <Typography.Text type="secondary">
+              Aerial photos stretch on steep faces. Turn off 3D terrain to inspect the original view.
+            </Typography.Text> : null}
+            <div className="map-tool-toggle">
+              <Typography.Text>Hillshade</Typography.Text>
+              <Switch size="small" aria-label="Show hillshade" checked={hillshadeEnabled} onChange={enabled => onHillshadeEnabledChange?.(enabled)}/>
             </div>
             <Space wrap className="map-measure-tools">
               <Button

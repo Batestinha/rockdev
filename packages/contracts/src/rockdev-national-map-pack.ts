@@ -2,6 +2,7 @@ import { z } from "zod";
 import { IsoDateTimeSchema, NonEmptyIdentifierSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { boundsIntersect, polygonBounds } from "./national-geography.js";
 import { RockdevMapCatalogV4Schema, type RockdevMapCatalogV4 } from "./rockdev-map.js";
+import { GeographicSearchSnapshotSchema, type GeographicSearchSnapshot } from "./rockdev-search.js";
 
 export const NationalPackBoundsSchema = z.object({
   west: z.number().min(-31.7).max(-5.8), east: z.number().min(-31.7).max(-5.8),
@@ -11,7 +12,7 @@ export const NationalPackBoundsSchema = z.object({
 "Choose a map extent no larger than 500 square kilometres");
 
 export const NationalMapPackRequestSchema = z.object({
-  schemaVersion: z.literal(3), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
+  schemaVersion: z.literal(4), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
   bounds: NationalPackBoundsSchema, maximumZoom: z.number().int().min(8).max(19),
   sourceIds: z.array(NonEmptyIdentifierSchema).min(1).max(8), includeRouting: z.boolean(),
 }).strict().refine(r => new Set(r.sourceIds).size === r.sourceIds.length, "Map sources must be unique");
@@ -19,32 +20,38 @@ export type NationalMapPackRequest = z.infer<typeof NationalMapPackRequestSchema
 
 export const NationalMapPackFilePlanSchema = z.object({
   sourceId: NonEmptyIdentifierSchema, sourceVersion: NonEmptyIdentifierSchema,
-  kind: z.enum(["PMTILES", "ORTHOPHOTO_MOSAIC", "ROUTING"]),
-  path: z.string().regex(/^(maps\/\d{1,2}\.pmtiles|routing\/\d{1,2}\.pbf)$/u),
+  kind: z.enum(["PMTILES", "ORTHOPHOTO_MOSAIC", "ROUTING", "GEOGRAPHIC_SEARCH"]),
+  path: z.string().regex(/^(maps\/\d{1,2}\.pmtiles|routing\/\d{1,2}\.pbf|search\/places\.json)$/u),
   sourceSha256: Sha256Schema, sourceByteSize: z.number().int().positive().safe().nullable(),
   minimumZoom: z.number().int().min(0).max(19).nullable(),
   maximumZoom: z.number().int().min(0).max(19).nullable(),
   plannedTiles: z.number().int().min(0).max(20_000),
 }).strict();
 export const NationalMapPackPlanSchema = z.object({
-  schemaVersion: z.literal(3), contract: z.literal("topomare.rockdev.map-pack-plan.v3"),
+  schemaVersion: z.literal(4), contract: z.literal("topomare.rockdev.map-pack-plan.v4"),
   packId: UuidSchema, request: NationalMapPackRequestSchema, catalog: RockdevMapCatalogV4Schema,
-  createdAt: IsoDateTimeSchema, files: z.array(NationalMapPackFilePlanSchema).min(1).max(56),
+  geographicSearch: GeographicSearchSnapshotSchema,
+  createdAt: IsoDateTimeSchema, files: z.array(NationalMapPackFilePlanSchema).min(2).max(58),
 }).strict().superRefine((p,ctx) => {
   if(p.request.catalogVersion!==p.catalog.catalogVersion || new Set(p.files.map(f=>f.path)).size!==p.files.length ||
     new Set(p.files.map(f=>f.sourceId)).size!==p.files.length || p.files.reduce((n,f)=>n+f.plannedTiles,0)>20_000 ||
     p.files.filter(f=>f.kind==="ROUTING").reduce((n,f)=>n+(f.sourceByteSize??0),0)>67_108_864) {
     ctx.addIssue({code:"custom",message:"Map-pack plan exceeds its bound or contains conflicting source bindings"});
   }
+  const geographic = p.files.filter(file => file.kind === "GEOGRAPHIC_SEARCH");
+  if (geographic.length !== 1 || geographic[0]?.path !== "search/places.json" ||
+      geographic[0].sourceVersion !== p.geographicSearch.snapshotId || geographic[0].sourceSha256 !== p.geographicSearch.sourceSha256 ||
+      p.geographicSearch.license !== "ODbL-1.0")
+    ctx.addIssue({code:"custom",message:"Offline geographic search requires its immutable ODbL source snapshot"});
 });
 export type NationalMapPackPlan = z.infer<typeof NationalMapPackPlanSchema>;
 
 export const NationalMapPackManifestSchema = z.object({
-  schemaVersion: z.literal(3), contract: z.literal("topomare.rockdev.map-pack.v3"),
+  schemaVersion: z.literal(4), contract: z.literal("topomare.rockdev.map-pack.v4"),
   plan: NationalMapPackPlanSchema, planSha256: Sha256Schema,
   files: z.array(NationalMapPackFilePlanSchema.extend({
     sha256: Sha256Schema, byteSize: z.number().int().positive().max(8_589_934_592),
-  }).strict()).min(1).max(56),
+  }).strict()).min(2).max(58),
   manifestSha256: Sha256Schema,
 }).strict().superRefine((m,ctx) => {
   if(m.files.length!==m.plan.files.length || m.files.reduce((n,f)=>n+f.byteSize,0)>17_179_869_184) {
@@ -59,10 +66,10 @@ export const NationalMapPackManifestSchema = z.object({
 });
 export type NationalMapPackManifest = z.infer<typeof NationalMapPackManifestSchema>;
 export const NationalMapPackStatusSchema = z.object({
-  schemaVersion: z.literal(3), packId: UuidSchema, requestId: UuidSchema,
+  schemaVersion: z.literal(4), packId: UuidSchema, requestId: UuidSchema,
   state: z.enum(["QUEUED","BUILDING","READY","FAILED","EXPIRED"]),
   catalogVersion: NonEmptyIdentifierSchema, bounds: NationalPackBoundsSchema,
-  completedFiles: z.number().int().min(0).max(56), totalFiles: z.number().int().min(1).max(56),
+  completedFiles: z.number().int().min(0).max(58), totalFiles: z.number().int().min(2).max(58),
   requestedAt: IsoDateTimeSchema, expiresAt: IsoDateTimeSchema.nullable(),
   fileName: z.string().regex(/^rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack$/u).nullable(),
   sha256: Sha256Schema.nullable(), byteSize: z.number().int().min(0).max(17_179_869_184),
@@ -86,13 +93,16 @@ export function nationalPackTiles(bounds: z.infer<typeof NationalPackBoundsSchem
   return tiles;
 }
 
-export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: NationalMapPackRequest, packId: string, createdAt: string, coverageDigest: (coverage: unknown) => string): NationalMapPackPlan {
+export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: NationalMapPackRequest, packId: string, createdAt: string, coverageDigest: (coverage: unknown) => string, geographicSearch: GeographicSearchSnapshot): NationalMapPackPlan {
   const request = NationalMapPackRequestSchema.parse(input);
   if (request.catalogVersion !== catalog.catalogVersion) throw new Error("Refresh the map before requesting this download");
   const b = request.bounds, bounds:[number,number,number,number] = [b.west,b.south,b.east,b.north];
   if (!polygonBounds(catalog.territory).some(p => boundsIntersect(p,bounds))) throw new Error("The selection is outside Portugal");
   const files: NationalMapPackPlan["files"] = [];
-  for (const [index,sourceId] of request.sourceIds.entries()) {
+  const annotations = catalog.sources.find(source => source.kind === "VECTOR_PMTILES" && source.role === "VECTOR_BASEMAP" && source.vectorSchema === "PROTOMAPS");
+  if (!annotations) throw new Error("Place names and POIs are unavailable for this map download");
+  const sourceIds = [...new Set([...request.sourceIds, annotations.sourceId])];
+  for (const [index,sourceId] of sourceIds.entries()) {
     const source = catalog.sources.find(s => s.sourceId === sourceId);
     if (!source) throw new Error("The selected map source is unavailable");
     const minimumZoom = Math.min(19,source.minimumZoom), maximumZoom = Math.min(request.maximumZoom,source.maximumZoom);
@@ -128,6 +138,9 @@ export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: N
       minimumZoom: null, maximumZoom: null, plannedTiles: 0,
     });
   }
-  return NationalMapPackPlanSchema.parse({ schemaVersion: 3, contract: "topomare.rockdev.map-pack-plan.v3",
-    packId, request, catalog, createdAt, files });
+  files.push({ sourceId: "geographic-search", sourceVersion: geographicSearch.snapshotId, kind: "GEOGRAPHIC_SEARCH",
+    path: "search/places.json", sourceSha256: geographicSearch.sourceSha256, sourceByteSize: null,
+    minimumZoom: null, maximumZoom: null, plannedTiles: 0 });
+  return NationalMapPackPlanSchema.parse({ schemaVersion: 4, contract: "topomare.rockdev.map-pack-plan.v4",
+    packId, request, catalog, geographicSearch, createdAt, files });
 }

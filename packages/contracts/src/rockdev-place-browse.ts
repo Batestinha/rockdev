@@ -1,11 +1,12 @@
 import { z } from "zod";
 import { GeoJsonPointSchema, UuidSchema } from "./common.js";
 import { RockdevPlaceArchiveQuerySchema, RockdevPlaceKindSchema, RockdevPlaceLifecycleSchema, RockdevPlaceSourceSchema } from "./rockdev-places.js";
+import { normalizeSearchQuery } from "./search-text.js";
 
 const Page = { cursor: UuidSchema.optional(), limit: z.coerce.number().int().min(1).max(100).default(50), includeArchived: RockdevPlaceArchiveQuerySchema };
 export const RockdevPlaceChildrenQuerySchema = z.object({ ...Page, parentPlaceId: UuidSchema.optional() }).strict();
 export const RockdevPlaceSearchQuerySchema = z.object({ ...Page,
-  q: z.string().trim().max(240).default("").transform(value=>value.normalize("NFKC").toLowerCase()).pipe(z.string().max(240)),
+  q: z.string().trim().max(240).default("").transform(normalizeSearchQuery).pipe(z.string().max(240)),
   kind: RockdevPlaceKindSchema.optional(), lifecycle: RockdevPlaceLifecycleSchema.optional(),
   ancestorPlaceId: UuidSchema.optional(),
 }).strict();
@@ -46,7 +47,6 @@ export const RockdevPlacePageResponseSchema = z.object({
       place.placeId===page.scope.cursor || (page.scope.mode==="CHILDREN" && place.parentPlaceId!==page.scope.parentPlaceId) ||
       (!page.scope.includeArchived && place.lifecycle==="ARCHIVED") ||
       (page.scope.ancestorPlaceId!==null && place.placeId!==page.scope.ancestorPlaceId && !place.breadcrumbs.some(parent=>parent.placeId===page.scope.ancestorPlaceId)) ||
-      (page.scope.mode==="SEARCH" && !place.name.normalize("NFKC").toLowerCase().includes(page.scope.q)) ||
       (page.scope.kind!==null && place.kind!==page.scope.kind) || (page.scope.lifecycle!==null && place.lifecycle!==page.scope.lifecycle))) {
     context.addIssue({code:z.ZodIssueCode.custom,message:"Place page does not match its scope, size or cursor"});
   }

@@ -1,0 +1,75 @@
+{
+  "contract": "topomare.rockdev.discovery-rgb-source-proof.v1",
+  "originalSourceSha256": "bc133faf888572b8f50612384cf69bccfe4cee3934b5e385953ff5710df20645",
+  "originalByteSize": 166011463,
+  "originalAcquisitionReceiptSha256": "3fd5cf55ed90d17e2ea6499115f640ff94c0b4209cc01b3c5b7cb5b3d2bebaab",
+  "originalItemId": "ORTOS-2025-cog-25cm-464-4",
+  "imageDigest": "sha256:b5445e92428ba1b61c50b7f36f6e6ec807e497f54f3e38003c8fb7c39cbdf1da",
+  "scriptSha256s": {
+    "discovery_rgb.py": "ea27ea8349bc1fa0674769b0f880f763a7a867c12593d3cb4749cafb29281df4",
+    "inspect-discovery-source.py": "45e4f6d4ddb134cdda3c24d6d8e1b24e50e5c43c398462c77c0726a4cf78ccfd",
+    "prepare-discovery-imagery.py": "05c1d1d15af143fc9d37b2a4da8e575ee6041aed805970e44988ef3a3ee07221"
+  },
+  "qualificationScriptSha256": "d27225ee7a2e29b73cd9c27d1c0f1d8ef82c19eb7e0013ebe563473abfe7867e",
+  "originalMetadata": {
+    "width": 32000,
+    "height": 20000,
+    "crs": "EPSG:3763",
+    "resolution": [
+      0.25,
+      0.25
+    ],
+    "bands": [
+      {
+        "band": 1,
+        "type": "uint8",
+        "colorInterpretation": "red"
+      },
+      {
+        "band": 2,
+        "type": "uint8",
+        "colorInterpretation": "green"
+      },
+      {
+        "band": 3,
+        "type": "uint8",
+        "colorInterpretation": "blue"
+      },
+      {
+        "band": 4,
+        "type": "uint8",
+        "colorInterpretation": "nir"
+      },
+      {
+        "band": 5,
+        "type": "uint8",
+        "colorInterpretation": "alpha"
+      }
+    ]
+  },
+  "cropBounds": [
+    -83632,
+    -135912,
+    -83568,
+    -135848
+  ],
+  "cropPixels": [
+    256,
+    256
+  ],
+  "coveredCells": 65536,
+  "outputSha256": "02286ebdd803deee60ec25fb6b43663a637b009ee641e6091c8aa013fb865e6a",
+  "rgbPixelsUnchanged": true,
+  "alphaValidityUnchanged": true,
+  "nirExcludedFromRgbAndOpacity": true,
+  "sourceInspectionVerifiedOriginalBytes": true,
+  "durationSeconds": 4.596965422970243,
+  "nativeMaxRssKiB": 92888,
+  "cgroup": {
+    "memoryPeakBytes": 156397568,
+    "memoryMaxBytes": 402653184,
+    "memorySwapMaxBytes": 0,
+    "cpuMax": "25000 100000"
+  },
+  "scope": "Isolated development source inspection and preparation; no issued work, database writes or publication."
+}

@@ -1,5 +1,10 @@
 # National coverage implementation
 
+This is the historical national-coverage delivery record. The current discovery release,
+its replacements and verification requirements are documented in
+[the discovery plan](plans/boulder-discovery.md) and
+[the current release procedure](../ops/discovery/README.md).
+
 The working branch is `feat/national-coverage`, based on the exact production
 commit `f3d65e2a73c9d8d523beece7490dc844707e9ef5`.
 

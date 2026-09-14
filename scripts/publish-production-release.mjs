@@ -24,7 +24,6 @@ export const EXPECTED_ARTIFACTS = Object.freeze([
   ["media-retention-worker", "ROCKDEV_MEDIA_RETENTION_IMAGE", "ghcr.io/batestinha/rockdev-media-retention"],
   ["map-pack-worker", "ROCKDEV_MAP_PACK_WORKER_IMAGE", "ghcr.io/batestinha/rockdev-map-pack-worker"],
   ["terrain-detector-worker", "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE", "ghcr.io/batestinha/rockdev-terrain-detector-worker"],
-  ["detector-tuning-worker", "ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE", "ghcr.io/batestinha/rockdev-detector-tuning-worker"],
   ["dgt-acquisition-agent", "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE", "ghcr.io/batestinha/rockdev-dgt-acquisition-agent"],
   ["operator", "ROCKDEV_OPERATOR_IMAGE", "ghcr.io/batestinha/rockdev-operator"],
   ["mergin-server", "ROCKDEV_MERGIN_SERVER_IMAGE", "ghcr.io/batestinha/rockdev-mergin-server"],
@@ -227,68 +226,32 @@ async function validateReleaseRuntimeIntegrity(inventory, inventoryPath) {
 
 export function validateGeospatialAcquisitionInventory(inventory) {
   const geospatial = inventory.geospatialAcquisition;
-  const legacyExpected = [
-    ["portugal-vector", "portugal.pmtiles"],
-    ["arrabida-ortofotos-2025", undefined],
-    ["arrabida-trails", "arrabida-trails-v1.pmtiles"],
-    ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf"],
-    ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles"],
-    ["arrabida-lidar-dem", "arrabida-lidar-dem-v2.pmtiles"],
-    ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles"],
-    ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles"],
-  ];
-  const v3Expected = [
-    ["portugal-vector", "portugal.pmtiles"],
-    ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v2.pmtiles"],
-    ["arrabida-lneg-cgp50k-38b", "arrabida-lneg-cgp50k-38b-v1.pmtiles"],
-    ["arrabida-trails", "arrabida-trails-v1.pmtiles"],
-    ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf"],
-    ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles"],
-    ["arrabida-lidar-dem", "arrabida-lidar-dem-v2.pmtiles"],
-    ["arrabida-terrain-render", "arrabida-terrain-render-v1.pmtiles"],
-    ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles"],
-    ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles"],
-  ];
-  const isVersioned = geospatial?.schemaVersion !== undefined;
-  const isV3 = geospatial?.schemaVersion === 3;
-  const isV4 = geospatial?.schemaVersion === 4;
-  const hasGeology = geospatial?.geology !== undefined || geospatial?.artifacts?.some(
-    artifact => artifact?.sourceId === "arrabida-lneg-cgp50k-38b");
-  const expected = isV4 && Array.isArray(geospatial.artifacts) ? geospatial.artifacts.map(a=>[a.sourceId,a.fileName]) :
-    isV3 ? v3Expected.filter(([id]) => hasGeology || id !== "arrabida-lneg-cgp50k-38b") : legacyExpected;
-  const baseKeys = ["manifestSha256", "manifestSizeBytes", "catalogVersion", "artifacts"];
+  if (geospatial?.schemaVersion !== 4) fail("new geospatial publications require inventory schema 4");
+  const hasGeology = geospatial.geology !== undefined || (Array.isArray(geospatial.artifacts) &&
+    geospatial.artifacts.some(artifact => artifact?.sourceId === "arrabida-lneg-cgp50k-38b"));
   requireExactObjectKeys(
     geospatial,
-    isVersioned
-      ? [...baseKeys, "schemaVersion", "imagery", ...((isV3||isV4) ? [...(hasGeology ? ["geology"] : []), "terrainRender"] : []),...(isV4?["inventorySha256"]:[])]
-      : geospatial?.imagery === undefined ? baseKeys : [...baseKeys, "imagery"],
+    ["manifestSha256", "manifestSizeBytes", "catalogVersion", "artifacts", "schemaVersion", "imagery",
+      ...(hasGeology ? ["geology"] : []), "terrainRender", "inventorySha256"],
     "geospatial acquisition inventory",
   );
-  if ((isVersioned && ![1, 2, 3, 4].includes(geospatial.schemaVersion)) ||
-      !/^[a-f0-9]{64}$/u.test(geospatial.manifestSha256 ?? "") ||
+  if (!/^[a-f0-9]{64}$/u.test(geospatial.manifestSha256 ?? "") ||
+      !/^[a-f0-9]{64}$/u.test(geospatial.inventorySha256 ?? "") ||
       !Number.isSafeInteger(geospatial.manifestSizeBytes) ||
       geospatial.manifestSizeBytes < 2 ||
       geospatial.manifestSizeBytes > MAX_GEOSPATIAL_DEPLOYMENT_MANIFEST_BYTES ||
-      typeof geospatial.catalogVersion !== "string" || geospatial.catalogVersion.length < 1 ||
-      !Array.isArray(geospatial.artifacts) || geospatial.artifacts.length !== expected.length) {
+      typeof geospatial.catalogVersion !== "string" || geospatial.catalogVersion.length < 1 || geospatial.catalogVersion.length > 200 ||
+      !Array.isArray(geospatial.artifacts) || geospatial.artifacts.length < 1 || geospatial.artifacts.length > 8192) {
     fail("geospatial acquisition inventory is invalid");
   }
-  if(isV4) {
-    if(expected.length<1||expected.length>8192||new Set(geospatial.artifacts.map(a=>a.sourceId)).size!==expected.length||
-      new Set(geospatial.artifacts.map(a=>a.fileName)).size!==expected.length)fail("national artifact inventory is not bounded and unique");
-    const sorted=[...geospatial.artifacts].sort((a,b)=>a.fileName<b.fileName?-1:a.fileName>b.fileName?1:0);
-    if(createHash("sha256").update(sorted.map(a=>`${a.sha256}  ./${a.fileName}\n`).join("")).digest("hex")!==geospatial.inventorySha256)fail("national artifact inventory digest differs");
-  }
-  for (let index = 0; index < expected.length; index += 1) {
-    const artifact = geospatial.artifacts[index];
-    const [sourceId, expectedFileName] = expected[index];
+  for (const artifact of geospatial.artifacts) {
+    const sourceId = artifact?.sourceId;
     requireExactObjectKeys(
       artifact,
       ["sourceId", "fileName", "sha256", "byteSize"],
       `geospatial acquisition artifact ${sourceId}`,
     );
-    if (artifact.sourceId !== sourceId ||
-        (expectedFileName !== undefined && artifact.fileName !== expectedFileName) ||
+    if (typeof sourceId !== "string" || sourceId.length < 1 || sourceId.length > 200 ||
         !/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:pmtiles|pbf)$/u.test(artifact.fileName ?? "") ||
         !/^[a-f0-9]{64}$/u.test(artifact.sha256 ?? "") ||
         !Number.isSafeInteger(artifact.byteSize) || artifact.byteSize < 1 ||
@@ -296,42 +259,38 @@ export function validateGeospatialAcquisitionInventory(inventory) {
       fail(`geospatial acquisition artifact ${sourceId} is invalid`);
     }
   }
-  if (geospatial.imagery !== undefined) {
-    requireExactObjectKeys(
-      geospatial.imagery,
-      ["sourceId", "sourceVersion", "minimumZoom", "fileName"],
-      "geospatial imagery runtime",
-    );
-    const artifact = geospatial.artifacts.find((candidate) =>
-      candidate.sourceId === geospatial.imagery.sourceId);
-    const legacy = geospatial.imagery.sourceVersion === "dgt-ortofotos-2025-webp95-v1" &&
-      geospatial.imagery.minimumZoom === 14 &&
-      geospatial.imagery.fileName === "arrabida-ortofotos-2025-v1.pmtiles";
-    const overview =
-      geospatial.imagery.sourceVersion === "dgt-ortofotos-2025-webp95-z8-19-v2" &&
-      geospatial.imagery.minimumZoom === 8 &&
-      geospatial.imagery.fileName === "arrabida-ortofotos-2025-v2.pmtiles";
-    if (geospatial.imagery.sourceId !== "arrabida-ortofotos-2025" ||
-        (geospatial.schemaVersion === 1 ? !legacy
-          : [2, 3, 4].includes(geospatial.schemaVersion) ? !overview
-            : !legacy && !overview) ||
-        geospatial.imagery.fileName !== artifact?.fileName) {
-      fail("geospatial imagery runtime binding is invalid");
-    }
+  if (new Set(geospatial.artifacts.map(artifact => artifact.sourceId)).size !== geospatial.artifacts.length ||
+      new Set(geospatial.artifacts.map(artifact => artifact.fileName)).size !== geospatial.artifacts.length) {
+    fail("national artifact inventory is not bounded and unique");
   }
-  if (isV3||isV4) {
-    for (const [key, sourceId, fileName, label] of [
-      ["geology", "arrabida-lneg-cgp50k-38b", "arrabida-lneg-cgp50k-38b-v1.pmtiles", "geology"],
-      ["terrainRender", "arrabida-terrain-render", "arrabida-terrain-render-v1.pmtiles", "terrain render"],
-    ]) {
-      if (key === "geology" && !hasGeology) continue;
-      const binding = geospatial[key];
-      requireExactObjectKeys(binding, ["sourceId", "fileName"], `geospatial ${label} runtime`);
-      const artifact = geospatial.artifacts.find((candidate) => candidate.sourceId === sourceId);
-      if (binding.sourceId !== sourceId || binding.fileName !== fileName ||
-          artifact?.fileName !== fileName) {
-        fail(`geospatial ${label} runtime binding is invalid`);
-      }
+  const sorted = [...geospatial.artifacts].sort((a, b) => a.fileName < b.fileName ? -1 : a.fileName > b.fileName ? 1 : 0);
+  if (createHash("sha256").update(sorted.map(artifact => `${artifact.sha256}  ./${artifact.fileName}\n`).join("")).digest("hex") !== geospatial.inventorySha256) {
+    fail("national artifact inventory digest differs");
+  }
+  requireExactObjectKeys(
+    geospatial.imagery,
+    ["sourceId", "sourceVersion", "minimumZoom", "fileName"],
+    "geospatial imagery runtime",
+  );
+  const imageryArtifact = geospatial.artifacts.find((candidate) =>
+    candidate.sourceId === geospatial.imagery.sourceId);
+  if (geospatial.imagery.sourceId !== "arrabida-ortofotos-2025" ||
+      geospatial.imagery.sourceVersion !== "dgt-ortofotos-2025-webp95-z8-19-v2" ||
+      geospatial.imagery.minimumZoom !== 8 ||
+      geospatial.imagery.fileName !== "arrabida-ortofotos-2025-v2.pmtiles" ||
+      geospatial.imagery.fileName !== imageryArtifact?.fileName) {
+    fail("geospatial imagery runtime binding is invalid");
+  }
+  for (const [key, sourceId, label] of [
+    ["geology", "arrabida-lneg-cgp50k-38b", "geology"],
+    ["terrainRender", "arrabida-terrain-render", "terrain render"],
+  ]) {
+    if (key === "geology" && !hasGeology) continue;
+    const binding = geospatial[key];
+    requireExactObjectKeys(binding, ["sourceId", "fileName"], `geospatial ${label} runtime`);
+    const artifact = geospatial.artifacts.find((candidate) => candidate.sourceId === sourceId);
+    if (binding.sourceId !== sourceId || !artifact || binding.fileName !== artifact.fileName) {
+      fail(`geospatial ${label} runtime binding is invalid`);
     }
   }
 }

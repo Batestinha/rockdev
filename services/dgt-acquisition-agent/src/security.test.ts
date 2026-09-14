@@ -34,8 +34,37 @@ import {
   publishContentAddressed,
   responseValidator,
   validateRangeResponse,
+  validateGeoTiffDocument,
   verifyPublishedObject,
 } from "./storage.js";
+
+describe("reviewed native orthophoto bands",()=>{
+  const profile="DGT_ORTOS_2025_GEOTIFF_V1" as const;
+  const document=(colors:string[])=>({driverShortName:"GTiff",size:[32000,20000],
+    coordinateSystem:{wkt:'PROJCRS["ETRS89 / Portugal TM06",ID["EPSG",3763]]'},
+    bands:colors.map((colorInterpretation,index)=>({band:index+1,type:"Byte",colorInterpretation}))});
+  it("accepts exact RGB, RGBA, RGB-NIR and the original five-band RGB-NIR-Alpha layout",()=>{
+    const proofs=[
+      ["Red","Green","Blue"],["Red","Green","Blue","Alpha"],
+      ["Red","Green","Blue","NIR"],["Red","Green","Blue","NIR","Alpha"],
+    ].map(colors=>validateGeoTiffDocument(document(colors),profile));
+    expect(proofs.every(sha=>/^[a-f0-9]{64}$/u.test(sha))).toBe(true);
+    expect(new Set(proofs).size).toBe(4);
+  });
+  it("rejects undefined, reordered, extra or incorrectly typed spectral and alpha bands",()=>{
+    for(const colors of [
+      ["Blue","Green","Red"],["Red","Green","Blue","Undefined"],
+      ["Red","Green","Blue","Undefined","Alpha"],["Red","Green","Blue","Alpha","NIR"],
+      ["Red","Green","Blue","NIR","Alpha","Undefined"],["Red","Green","Blue","Gray","Alpha"],
+    ])expect(()=>validateGeoTiffDocument(document(colors),profile)).toThrow(DgtStorageError);
+    for(const band of [0,3,4])for(const type of ["UInt16","Float32"]) {
+      const input=document(["Red","Green","Blue","NIR","Alpha"]);input.bands[band]!.type=type;
+      expect(()=>validateGeoTiffDocument(input,profile)).toThrow(DgtStorageError);
+    }
+    const repeated=document(["Red","Green","Blue","NIR","Alpha"]);repeated.bands[4]!.band=4;
+    expect(()=>validateGeoTiffDocument(repeated,profile)).toThrow(DgtStorageError);
+  });
+});
 
 describe("DGT provider boundary", () => {
   it("rejects private, local, documentation, transition, and mapped addresses", () => {

@@ -1,69 +1,116 @@
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { createHash,randomUUID } from "node:crypto";
+import { mkdtemp,mkdir,rm,writeFile,readFile,symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TerrainDetectorWorker } from "./worker.js";
+import { afterEach,describe,expect,it,vi } from "vitest";
+import { canonicalJson,DiscoveryWorkSchema,DiscoveryPublishSchema,type DiscoveryWork } from "@topomare/rockdev-contracts";
+import { DiscoveryWorker,managedPath,publicAddress } from "./worker.js";
+import type { DiscoveryWorkerConfig } from "./config.js";
+import { loadConfig } from "./config.js";
 
-const temporaryRoots: string[] = [];
-beforeEach(() => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 204 })));
-});
-afterEach(async () => {
-  vi.unstubAllGlobals();
-  await Promise.all(temporaryRoots.splice(0).map((path) => rm(path, { recursive: true })));
-});
-
-describe("owned terrain-detector queue", () => {
-  it("idles without reading retained job files or contacting the API while disabled", async () => {
-    const root = await mkdtemp(join(tmpdir(), "rockdev-detector-worker-"));
-    temporaryRoots.push(root);
-    await Promise.all(["jobs", "inputs", "runs", "receipts"].map((directory) =>
-      mkdir(join(root, directory), { mode: 0o700 })));
-    await writeFile(join(root, "jobs", "retired.job.json"), "retired inbox bytes must never be read");
-    const worker = new TerrainDetectorWorker({
-      dataRoot: root,
-      pythonExecutable: "/unused/python",
-      cliffGeneratorScript: "/unused/generate-cliff-toe-candidates.py",
-      manualExtractorScript: "/unused/extract-manual-boulder-features.py",
-      extractorImageDigest: `sha256:${"1".repeat(64)}`,
-      apiOrigin: "http://api:3300",
-      importToken: "x".repeat(32),
-      pollMilliseconds: 60_000,
-      detectorGenerationEnabled: false,
-    });
-    await expect(worker.runOnce()).resolves.toBe(false);
-    expect(fetch).not.toHaveBeenCalled();
+const roots:string[]=[];
+afterEach(async()=>{await Promise.all(roots.splice(0).map(root=>rm(root,{recursive:true,force:true})));});
+const sha=(value:unknown)=>createHash("sha256").update(canonicalJson(value)).digest("hex");
+const contentHash=(value:string)=>createHash("sha256").update(value).digest("hex");
+async function setup() {
+  const root=await mkdtemp(join(tmpdir(),"rockdev-discovery-worker-"));roots.push(root);
+  const config:DiscoveryWorkerConfig={dataRoot:root,pythonExecutable:"/image/python",nativeDirectory:"/image/scripts",modelsRoot:"/image/models",acquisitionRoot:join(root,"acquisition"),
+    imageDigest:`sha256:${"f".repeat(64)}`,apiOrigin:"http://api:3300",importToken:"x".repeat(32),pollMilliseconds:60000};
+  return {root,config};
+}
+function work(kind:string,payload:unknown) {
+  const result=DiscoveryWorkSchema.parse({schemaVersion:5,contract:"topomare.rockdev.discovery-work.v5",jobId:randomUUID(),leaseId:randomUUID(),jobKey:"b".repeat(64),workSha256:"c".repeat(64),kind,payload});
+  result.workSha256=sha({kind:result.kind,payload:result.payload});return result;
+}
+const source={sourceId:"fixture",sourceVersion:"one",nativeCrs:"EPSG:3763",resolutionMetres:.5,verticalDatum:"Cascais height datum",license:"CC BY 4.0",attribution:"DGT",analysisAllowed:true,
+  assets:[{fileName:"tile.tif",sha256:contentHash("raster"),byteSize:6,metricBounds:[0,0,512,512]}]};
+const terrain={source,cell:{bounds:[0,0,512,512],haloMetres:256},sourceManifestSha256:"a".repeat(64)};
+async function installInput(root:string) {
+  const directory=join(root,"discovery","sources",terrain.sourceManifestSha256);await mkdir(directory,{recursive:true});await writeFile(join(directory,"tile.tif"),"raster");
+}
+function api(claims:DiscoveryWork[],published:unknown[],failures:unknown[]) {
+  return vi.fn<typeof fetch>(async(input,init)=>{
+    const action=String(input).split("/").at(-1);const body=JSON.parse(String(init?.body));
+    if(action==="claim"){const claim=claims.shift();return claim?Response.json(claim):new Response(null,{status:204});}
+    if(action==="publish"){published.push(DiscoveryPublishSchema.parse(body));return Response.json({recorded:true});}
+    if(action==="failed"){failures.push(body);return Response.json({recorded:true});}
+    if(action==="heartbeat")return Response.json({active:true});
+    return Response.json({recorded:true});
   });
+}
+async function native(script:string,args:string[]) {
+  const argument=(key:string)=>args[args.indexOf(key)+1]!;
+  if(script==="prepare-national-detector-cell.py") {
+    const request=JSON.parse(await readFile(argument("--work"),"utf8"));const directory=argument("--output-root");
+    await writeFile(join(directory,"analysis.tif"),"prepared-raster");
+    await writeFile(join(directory,"preparation.json"),JSON.stringify({analysisPath:join(directory,"analysis.tif"),sourceId:request.source.sourceId,sourceSha256:request.sourceManifestSha256,crs:request.source.nativeCrs,coreBounds:request.cell.bounds}));return;
+  }
+  if(script==="discover-terrain.py") {
+    const request=JSON.parse(await readFile(argument("--input"),"utf8"));
+    await writeFile(argument("--output"),JSON.stringify({schemaVersion:1,contract:"topomare.rockdev.discovery-native-run.v1",modality:"LIDAR",engine:"GEOMETRY",
+      sourceEvidence:{sourceId:request.sourceId,sourceSha256:request.sourceSha256,crs:"EPSG:3763",resolutionMetres:.5,metricBounds:[-256,-256,768,768]},candidates:[],statistics:{windows:1}}));return;
+  }
+  throw new Error(`unexpected native script: ${script}`);
+}
 
-  it("polls only current generation and manual evidence work when enabled", async () => {
-    const root = await mkdtemp(join(tmpdir(), "rockdev-detector-worker-"));
-    temporaryRoots.push(root);
-    await Promise.all(["jobs", "inputs", "runs", "receipts"].map((directory) =>
-      mkdir(join(root, directory), { mode: 0o700 })));
-    await writeFile(join(root, "jobs", "retired.job.json"), "retired inbox bytes must never be read");
-    const worker = new TerrainDetectorWorker({
-      dataRoot: root,
-      pythonExecutable: "/unused/python",
-      cliffGeneratorScript: "/unused/generate-cliff-toe-candidates.py",
-      manualExtractorScript: "/unused/extract-manual-boulder-features.py",
-      extractorImageDigest: `sha256:${"1".repeat(64)}`,
-      apiOrigin: "http://api:3300",
-      importToken: "x".repeat(32),
-      pollMilliseconds: 60_000,
-      detectorGenerationEnabled: true,
-    });
-
-    await expect(worker.runOnce()).resolves.toBe(false);
-    const requestedUrls = vi.mocked(fetch).mock.calls.map(([input]) => String(input));
-    expect(requestedUrls).toEqual([
-      "http://api:3300/internal/v1/rockdev/national-detector/claim",
-      "http://api:3300/internal/v1/rockdev/manual-boulder-feature-work/next",
-      "http://api:3300/internal/v1/rockdev/detector-generation-jobs/next",
-      "http://api:3300/internal/v1/rockdev/national-training/manual-claim",
-      "http://api:3300/internal/v1/rockdev/national-training/training-claim",
-      "http://api:3300/internal/v1/rockdev/national-acquisition/claim",
-      "http://api:3300/internal/v1/rockdev/national-ranking/claim",
-    ]);
+describe("current discovery worker",()=>{
+  it("accepts image-owned virtualenv executables and refuses retired configuration",async()=>{
+    const {root}=await setup();const executable=join(root,"python-real"),python=join(root,"python"),token=join(root,"token");
+    await writeFile(executable,"image executable");await symlink(executable,python);await writeFile(token,"x".repeat(32),{mode:0o600});
+    const environment={ROCKDEV_DISCOVERY_DATA_ROOT:root,ROCKDEV_DISCOVERY_PYTHON_EXECUTABLE:python,ROCKDEV_DISCOVERY_NATIVE_DIRECTORY:root,
+      ROCKDEV_DISCOVERY_MODELS_ROOT:root,ROCKDEV_DISCOVERY_API_ORIGIN:"http://api:3300",ROCKDEV_DISCOVERY_IMAGE_DIGEST:`sha256:${"f".repeat(64)}`,ROCKDEV_DISCOVERY_TOKEN_FILE:token};
+    await expect(loadConfig(environment)).resolves.toMatchObject({pythonExecutable:python});
+    await expect(loadConfig({...environment,ROCKDEV_TERRAIN_DETECTOR_ENABLED:"true"})).rejects.toThrow("retired detector configuration");
   });
-
+  it("uses one current claim route when idle",async()=>{
+    const {config}=await setup();const fetcher=api([],[],[]);const worker=new DiscoveryWorker(config,{fetch:fetcher});
+    await expect(worker.runOnce()).resolves.toBe(false);
+    expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual(["http://api:3300/internal/v5/rockdev/discovery/claim"]);
+  });
+  it("binds a scan receipt to its immutable work and reuses completed stages on replay",async()=>{
+    const {root,config}=await setup();await installInput(root);const first=work("SCAN",{terrain,configuration:{}});
+    const second={...first,leaseId:randomUUID()};const published:unknown[]=[],failures:unknown[]=[];const fetcher=api([first,second],published,failures);
+    const runner=vi.fn(native);const worker=new DiscoveryWorker(config,{fetch:fetcher,runNative:runner});
+    await expect(worker.runOnce()).resolves.toBe(true);await expect(worker.runOnce()).resolves.toBe(true);
+    expect(runner.mock.calls.map(([name])=>name)).toEqual(["prepare-national-detector-cell.py","discover-terrain.py"]);
+    expect(published).toHaveLength(2);expect(failures).toEqual([]);
+    const receipt=DiscoveryPublishSchema.parse(published[0]);expect(receipt.workSha256).toBe(first.workSha256);expect(receipt.receipt.status).toBe("COMPLETED");
+  });
+  it("starts a fresh local job workspace after the executing image changes",async()=>{
+    const {root,config}=await setup();await installInput(root);const claim=work("SCAN",{terrain,configuration:{}});
+    const published:unknown[]=[],runner=vi.fn(native);
+    await new DiscoveryWorker(config,{fetch:api([claim],published,[]),runNative:runner}).runOnce();
+    const current={...config,imageDigest:`sha256:${"e".repeat(64)}`};
+    await new DiscoveryWorker(current,{fetch:api([{...claim,leaseId:randomUUID()}],published,[]),runNative:runner}).runOnce();
+    expect(runner.mock.calls.map(([name])=>name)).toEqual(["prepare-national-detector-cell.py","discover-terrain.py","prepare-national-detector-cell.py","discover-terrain.py"]);
+    expect(DiscoveryPublishSchema.parse(published[1]).receipt.imageDigest).toBe(current.imageDigest);
+  });
+  it("rejects a retained checkpoint produced by another worker image",async()=>{
+    const {root,config}=await setup();await installInput(root);const claim=work("SCAN",{terrain,configuration:{}}),published:unknown[]=[];
+    await new DiscoveryWorker(config,{fetch:api([claim],published,[]),runNative:native}).runOnce();
+    const receipt=DiscoveryPublishSchema.parse(published[0]).receipt;
+    if(!("checkpoint" in receipt)||!receipt.checkpoint)throw new Error("fixture checkpoint missing");
+    const runner=vi.fn(native),failures:unknown[]=[];
+    const current=new DiscoveryWorker({...config,imageDigest:`sha256:${"e".repeat(64)}`},{fetch:api([{...claim,leaseId:randomUUID(),checkpoint:receipt.checkpoint}],[],failures),runNative:runner});
+    await expect(current.runOnce()).rejects.toThrow("worker image");expect(runner).not.toHaveBeenCalled();expect(failures).toHaveLength(1);
+  });
+  it("refuses a changed source before executing native processing",async()=>{
+    const {root,config}=await setup();await installInput(root);await writeFile(join(root,"discovery","sources",terrain.sourceManifestSha256,"tile.tif"),"changed");
+    const published:unknown[]=[],failures:unknown[]=[];const runner=vi.fn(native);
+    const worker=new DiscoveryWorker(config,{fetch:api([work("SCAN",{terrain,configuration:{}})],published,failures),runNative:runner});
+    await expect(worker.runOnce()).rejects.toThrow("source asset differs");expect(runner).not.toHaveBeenCalled();expect(published).toEqual([]);expect(failures).toHaveLength(1);
+  });
+  it("does not accept work whose content changed after freezing",async()=>{
+    const {config}=await setup();const claim=work("SCAN",{terrain,configuration:{}});if(claim.kind!=="SCAN")throw new Error("fixture");claim.payload.configuration.minimumBoulderHeightMetres=3;
+    const runner=vi.fn(native);const worker=new DiscoveryWorker(config,{fetch:api([claim],[],[]),runNative:runner});
+    await expect(worker.runOnce()).rejects.toThrow("claimed work checksum mismatch");expect(runner).not.toHaveBeenCalled();
+  });
+  it("rejects path traversal and intermediate symlinks",async()=>{
+    const {root}=await setup();await symlink(tmpdir(),join(root,"escape"));
+    await expect(managedPath(root,"../outside")).rejects.toThrow();await expect(managedPath(root,"escape/file")).rejects.toThrow("symlinks");
+  });
+  it("rejects private source-download addresses",()=>{
+    for(const address of ["127.0.0.1","10.0.1.1","169.254.169.254","192.168.1.1","172.20.1.1","::1"])expect(publicAddress(address)).toBe(false);
+    expect(publicAddress("8.8.8.8")).toBe(true);
+  });
 });

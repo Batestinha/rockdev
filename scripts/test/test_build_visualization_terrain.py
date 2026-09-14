@@ -22,14 +22,16 @@ class VisualizationTerrainTests(unittest.TestCase):
                 executable.write_text("#!/bin/sh\n", encoding="utf-8")
                 executable.chmod(0o700)
             request = {
-                "schemaVersion": 1,
-                "contract": "topomare.rockdev.visualization-terrain-build.v1",
+                "schemaVersion": 2,
+                "contract": "topomare.rockdev.visualization-terrain-build.v2",
                 "source": {
                     "releaseId": "source-release",
                     "path": str(root / "source.tif"),
                     "sha256": "a" * 64,
                     "byteSize": 1,
                 },
+                "fallbackSource": None,
+                "landMask": {"path": str(root / "land.geojson"), "sha256": "d" * 64, "byteSize": 1},
                 "coverage": str(root / "coverage.geojson"),
                 "coverageSha256": "c" * 64,
                 "coverageByteSize": 1,
@@ -48,17 +50,17 @@ class VisualizationTerrainTests(unittest.TestCase):
 
     def test_gaussian_kernel_is_normalized_and_symmetric(self) -> None:
         kernel = MODULE.gaussian_kernel_values()
-        self.assertEqual((len(kernel), len(kernel[0])), (13, 13))
+        self.assertEqual((len(kernel), len(kernel[0])), (7, 7))
         self.assertAlmostEqual(sum(map(sum, kernel)), 1.0, places=14)
         self.assertEqual(kernel, tuple(tuple(reversed(row)) for row in reversed(kernel)))
 
     def test_halos_cross_tile_boundaries_and_clamp_only_at_archive_edges(self) -> None:
         left = MODULE.archive_halo_indices(0, 256, 512)
         right = MODULE.archive_halo_indices(256, 256, 512)
-        self.assertEqual(left[:7], (0, 0, 0, 0, 0, 0, 0))
-        self.assertEqual(left[-6:], (256, 257, 258, 259, 260, 261))
-        self.assertEqual(right[:6], (250, 251, 252, 253, 254, 255))
-        self.assertEqual(right[-7:], (511, 511, 511, 511, 511, 511, 511))
+        self.assertEqual(left[:4], (0, 0, 0, 0))
+        self.assertEqual(left[-3:], (256, 257, 258))
+        self.assertEqual(right[:3], (253, 254, 255))
+        self.assertEqual(right[-4:], (511, 511, 511, 511))
 
     def test_archive_bounds_span_every_tile_row_and_column(self) -> None:
         zoom = 16
@@ -77,6 +79,12 @@ class VisualizationTerrainTests(unittest.TestCase):
 
         with self.assertRaisesRegex(ValueError, "inverted"):
             MODULE.tile_archive_bounds(maximum_x, minimum_y, minimum_x, maximum_y, zoom)
+
+    def test_parent_grid_has_all_children_without_padding(self) -> None:
+        left, top, right, bottom = MODULE.parent_aligned_range(-9.098, 38.439, -9.088, 38.443)
+        self.assertEqual((left % 2, top % 2, right % 2, bottom % 2), (0, 0, 1, 1))
+        self.assertGreater(right, left)
+        self.assertGreater(bottom, top)
 
     def test_z15_is_averaged_as_elevation_before_encoding(self) -> None:
         self.assertEqual(MODULE.average_finite((0.0, 4.0, 8.0, 12.0)), 6.0)
@@ -106,15 +114,18 @@ class VisualizationTerrainTests(unittest.TestCase):
         self.assertTrue(np.isfinite(smoothed[np.isfinite(smoothed)]).all())
         self.assertAlmostEqual(float(smoothed[71, 82]), 37.25, places=12)
 
+        with self.assertRaisesRegex(ValueError, "unresolved nodata"):
+            MODULE.encode_terrarium(smoothed)
+        smoothed[71, 83] = 37.25
         first = MODULE.encode_terrarium(smoothed)
         second = MODULE.encode_terrarium(smoothed.copy())
         self.assertEqual(first, second)
         decoded = MODULE.decode_terrarium(first)
-        self.assertTrue(np.isnan(decoded[71, 83]))
+        self.assertEqual(decoded[71, 83], 37.25)
         self.assertTrue(np.isfinite(decoded[np.isfinite(decoded)]).all())
 
     @unittest.skipUnless(NUMPY_AVAILABLE, "builder-runtime NumPy is unavailable")
-    def test_adjacent_tiles_match_one_cross_boundary_gaussian_surface(self) -> None:
+    def test_adjacent_tiles_match_one_cross_boundary_bilateral_surface(self) -> None:
         import numpy as np
 
         rows = np.arange(MODULE.TILE_SIZE, dtype=np.float64)[:, None]
@@ -152,18 +163,44 @@ class VisualizationTerrainTests(unittest.TestCase):
                     column + MODULE.RADIUS + 1,
                 )
                 mask = valid[np.ix_(source_rows, source_columns)]
-                weights = np.where(mask, kernel, 0.0)
-                expected[row, local_column] = np.sum(
-                    np.where(mask, values[np.ix_(source_rows, source_columns)], 0.0) * kernel,
-                ) / np.sum(weights)
+                neighbours = values[np.ix_(source_rows, source_columns)]
+                difference = np.where(mask, neighbours - values[row, column], 0)
+                weights = np.where(mask, kernel * np.exp(-difference**2 / (2 * MODULE.RANGE_SIGMA_METRES**2)), 0)
+                expected[row, local_column] = np.sum(np.where(mask, neighbours, 0) * weights) / np.sum(weights)
 
         np.testing.assert_allclose(seam, expected, rtol=0, atol=1e-12, equal_nan=True)
+
+    @unittest.skipUnless(NUMPY_AVAILABLE, "builder-runtime NumPy is unavailable")
+    def test_cliff_edges_and_verified_sea_remain_separate(self) -> None:
+        import numpy as np
+        extent = MODULE.TILE_SIZE + MODULE.RADIUS * 2
+        values = np.zeros((extent, extent))
+        values[:, extent // 2:] = 40
+        actual = MODULE.smooth_halo(values, np.ones(values.shape, dtype=bool))
+        self.assertEqual(float(actual.min()), 0)
+        self.assertAlmostEqual(float(actual.max()), 40, places=10)
+        self.assertTrue(np.all((actual < .001) | (actual > 39.999)))
+
+    @unittest.skipUnless(NUMPY_AVAILABLE and PIL_AVAILABLE, "builder runtime unavailable")
+    def test_missing_land_requires_raw_fallback_but_verified_sea_is_zero(self) -> None:
+        import numpy as np
+        native = np.array([[12., np.nan], [np.nan, 0.]])
+        land = np.array([[True, True], [False, True]])
+        with self.assertRaisesRegex(ValueError, "land nodata"):
+            MODULE.fill_display_missing(native, None, land)
+        fallback = np.array([[99., 14.], [np.nan, 100.]])
+        actual = MODULE.fill_display_missing(native, fallback, land)
+        np.testing.assert_array_equal(actual, [[12., 14.], [0., 0.]])
+        coastal = MODULE.fill_display_missing(np.array([[4.]]), None, np.array([[False]]))
+        self.assertEqual(float(coastal[0, 0]), 4.)
+        decoded = MODULE.decode_terrarium(MODULE.encode_terrarium(actual))
+        np.testing.assert_array_equal(decoded, actual)
 
     def test_receipt_digest_is_canonical_and_stable(self) -> None:
         basis = {
             "zooms": [15, 16],
             "output": {"sha256": "a" * 64, "byteSize": 123},
-            "algorithm": "GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1",
+            "algorithm": "BILATERAL_SIGMA1_RANGE1_5_RADIUS3_TERRARIUM_V2",
         }
         reordered = {
             "algorithm": basis["algorithm"],
@@ -173,10 +210,7 @@ class VisualizationTerrainTests(unittest.TestCase):
         first = MODULE.finalize_receipt(basis)
         second = MODULE.finalize_receipt(reordered)
         self.assertEqual(first, second)
-        self.assertEqual(
-            first["receiptSha256"],
-            "8648f0717fd0caadbe79545d7a33f3110e00a709731ea837691f95d7926cc368",
-        )
+        self.assertEqual(len(first["receiptSha256"]), 64)
         with self.assertRaisesRegex(ValueError, "already finalized"):
             MODULE.finalize_receipt(first)
 

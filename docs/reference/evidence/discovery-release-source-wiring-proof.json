@@ -1,0 +1,173 @@
+{
+  "contract": "topomare.rockdev.discovery-release-source-proof.v1",
+  "verifiedAt": "2026-09-14T22:43:53.893Z",
+  "installationSha256": "fe9a36fb483ea6f64136eec8e5888851c1319f4f95dc1ec0370526f53ff3a749",
+  "verifiedFiles": [
+    {
+      "path": "sources/866a9819ddcd51158d703c9f6a91f2b6a9118b7a7f115d9f4bca8febfbb1640a/MDT-50cm-115165-06-2024.tif",
+      "sha256": "a2b9e88d8078da5b3ad832b79bcafcf0f5413db9b1632d3ffee2a9903fcb4083",
+      "byteSize": 16012379
+    },
+    {
+      "path": "sources/866a9819ddcd51158d703c9f6a91f2b6a9118b7a7f115d9f4bca8febfbb1640a/MDT-50cm-116165-06-2024.tif",
+      "sha256": "42875d08558ecb8dabc09173e27f99b63f16edcb8d99e320d4b31f96fccc327e",
+      "byteSize": 13922253
+    },
+    {
+      "path": "sources/b6714b576f6cda3a044b4c95518a1d024af44c1de869b971dd0bcc3fc0b91af2/california-ortho.tif",
+      "sha256": "dbcb5619227d2ebe19d431e789a881c26ac784aaa52e330ee308be9a6e852a22",
+      "byteSize": 2156682
+    }
+  ],
+  "sources": [
+    {
+      "sourceId": "dgt-california-mdt-2024-issued-pilot",
+      "modality": "LIDAR",
+      "sourceManifestSha256": "866a9819ddcd51158d703c9f6a91f2b6a9118b7a7f115d9f4bca8febfbb1640a",
+      "queued": 1,
+      "ownedCell": [
+        -83968,
+        -136192,
+        -83456,
+        -135680
+      ],
+      "coreGeographicCoverageFraction": 0.6228046623862065,
+      "coversKnownBeachBlock": true,
+      "producedScenes": 12,
+      "retainedScenes": 2,
+      "skippedCoverageEdges": 10,
+      "actualArtifactBytesVerified": true,
+      "retainedAndCurrentScanContractsAccepted": true,
+      "runtimeRole": "rockdev_api"
+    },
+    {
+      "sourceId": "dgt-california-ortho-2025-issued-pilot",
+      "modality": "VISUAL",
+      "sourceManifestSha256": "b6714b576f6cda3a044b4c95518a1d024af44c1de869b971dd0bcc3fc0b91af2",
+      "queued": 1,
+      "ownedCell": [
+        -83968,
+        -136192,
+        -83456,
+        -135680
+      ],
+      "coreGeographicCoverageFraction": 0.4674082107546364,
+      "coversKnownBeachBlock": true,
+      "producedScenes": 30,
+      "retainedScenes": 18,
+      "skippedCoverageEdges": 12,
+      "actualArtifactBytesVerified": true,
+      "retainedAndCurrentScanContractsAccepted": true,
+      "runtimeRole": "rockdev_api"
+    }
+  ],
+  "geology": [
+    {
+      "file": "lneg-california-50k.json",
+      "first": {
+        "snapshotId": "lneg-cgp50k-01435ebeb5156efa-50afbad9eb3cb933502a",
+        "units": 0,
+        "active": true,
+        "replayed": false,
+        "contextEpoch": "132"
+      },
+      "replay": {
+        "snapshotId": "lneg-cgp50k-01435ebeb5156efa-50afbad9eb3cb933502a",
+        "units": 0,
+        "active": true,
+        "replayed": true,
+        "contextEpoch": "132"
+      }
+    },
+    {
+      "file": "lneg-california-200k.json",
+      "first": {
+        "snapshotId": "lneg-cgp200k-01435ebeb5156efa-c80b9ed60c3bda4ddcf4",
+        "units": 0,
+        "active": true,
+        "replayed": false,
+        "contextEpoch": "133"
+      },
+      "replay": {
+        "snapshotId": "lneg-cgp200k-01435ebeb5156efa-c80b9ed60c3bda4ddcf4",
+        "units": 0,
+        "active": true,
+        "replayed": true,
+        "contextEpoch": "133"
+      }
+    }
+  ],
+  "notes": [
+    "All database writes were in an isolated outer-rollback transaction.",
+    "Retained genuine native receipts were validated and their actual scenes registered; no scan publication or inference was fabricated.",
+    "The seed geography retains the original half-metre interior margins that prevent touching an adjacent cell. Native raster coverage is slightly larger.",
+    "The seed schedules one partially covered beach cell per modality; it makes no national terrain or imagery coverage claim."
+  ],
+  "runtimeGrants": {
+    "verifiedAt": "2026-09-14T22:46:41.374Z",
+    "role": "rockdev_api",
+    "individualPrivileges": [
+      {
+        "name": "discovery_context_epochs",
+        "privilege": "SELECT",
+        "granted": true
+      },
+      {
+        "name": "discovery_context_assessments",
+        "privilege": "SELECT",
+        "granted": true
+      },
+      {
+        "name": "discovery_context_assessments",
+        "privilege": "INSERT",
+        "granted": true
+      },
+      {
+        "name": "discovery_context_targets",
+        "privilege": "SELECT",
+        "granted": true
+      },
+      {
+        "name": "discovery_effective_candidates",
+        "privilege": "SELECT",
+        "granted": true
+      },
+      {
+        "name": "geology_snapshots",
+        "privilege": "SELECT",
+        "granted": true
+      },
+      {
+        "name": "geology_snapshots",
+        "privilege": "INSERT",
+        "granted": true
+      },
+      {
+        "name": "geology_snapshots",
+        "privilege": "UPDATE",
+        "granted": true
+      },
+      {
+        "name": "geology_units",
+        "privilege": "SELECT",
+        "granted": true
+      },
+      {
+        "name": "geology_units",
+        "privilege": "INSERT",
+        "granted": true
+      },
+      {
+        "name": "discovery_scenes",
+        "privilege": "SELECT",
+        "granted": true
+      },
+      {
+        "name": "discovery_scenes",
+        "privilege": "INSERT",
+        "granted": true
+      }
+    ],
+    "transaction": "READ ONLY / ROLLBACK"
+  }
+}

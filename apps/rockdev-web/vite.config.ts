@@ -19,6 +19,10 @@ export const ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS = [
 export const ROCKDEV_SERVICE_WORKER_IMPORTS = [
   "/rockdev-sw-overlay-recovery-2.js",
 ] as const;
+export const ROCKDEV_OFFLINE_ASSET_GLOBS = [
+  "**/*.{js,css,html,svg,woff2,wasm}", "map-assets/fonts/**/*.pbf", "map-assets/fonts/OFL.txt",
+] as const;
+export const ROCKDEV_OFFLINE_MAXIMUM_ASSET_BYTES = 33_554_432;
 
 export default defineConfig(({ mode }) => {
   const environment = loadEnv(mode, process.cwd(), "");
@@ -61,8 +65,8 @@ export default defineConfig(({ mode }) => {
           importScripts: [...ROCKDEV_SERVICE_WORKER_IMPORTS],
           navigateFallback: "/index.html",
           navigateFallbackDenylist: ROCKDEV_NAVIGATION_FALLBACK_DENYLIST,
-          globPatterns: ["**/*.{js,css,html,svg,woff2,wasm}"],
-          maximumFileSizeToCacheInBytes: 33_554_432,
+          globPatterns: [...ROCKDEV_OFFLINE_ASSET_GLOBS],
+          maximumFileSizeToCacheInBytes: ROCKDEV_OFFLINE_MAXIMUM_ASSET_BYTES,
           runtimeCaching: ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS.map((urlPattern) => ({
             urlPattern,
             handler: "NetworkOnly" as const,

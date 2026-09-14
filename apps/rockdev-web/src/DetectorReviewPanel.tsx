@@ -1,338 +1,109 @@
-import type {
-  RockdevDetectorCandidateMapItem,
-  RockdevCurrentDetectorStatus,
-} from "@topomare/rockdev-contracts";
-import { Alert, Button, Input, Progress, Select, Space, Tag, Typography } from "antd";
-import { Camera, Crosshair, LocateFixed, Navigation } from "lucide-react";
+import { RockdevDetectorEvidenceIntentRequestSchema, RockBehaviorAttributeSchema, type DiscoveryCandidate, type DiscoveryStatus, type GeologicalAssessment } from "@topomare/rockdev-contracts";
+import { Alert, Button, Checkbox, Collapse, Input, Select, Space, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
-import {
-  loadDetectorStatus,
-  loadNationalCorrection,submitNationalCorrection,
-  submitDetectorReview,
-  uploadDetectorEvidence,
-} from "./detector-review-api.js";
-import {
-  DETECTOR_STATE_PRESENTATION,
-  decisiveReviewInputError,
-  decisiveReviewRequest,
-  detectorCandidateIsReviewable,
-  detectorGpsFailureMessage,
-  detectorGpsFix,
-  type DetectorGpsFix,
-} from "./detector-review-policy.js";
+import { loadDetectorStatus, submitDetectorReview, uploadDetectorEvidence } from "./detector-review-api.js";
 import { photoDeclaration } from "./media-api.js";
-import { isCurrentDetectorCandidate } from "./detector-map-policy.js";
 import { candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
-
-function progressPercent(value: number, target: number): number {
-  return Math.min(100, Math.round(value / target * 100));
+import { DiscoveryAnnotations } from "./DiscoveryAnnotations.js";
+const human=(s:string)=>s.toLowerCase().replaceAll("_"," ");
+type Gps={location:{type:"Point";coordinates:[number,number]};accuracyMetres:number;observedAt:string};
+export function DiscoveryStatusSummary({status}:{status:DiscoveryStatus}) {
+  return <Space direction="vertical" size="small" style={{width:"100%"}}>
+    <Typography.Text>{status.candidateCount.toLocaleString()} discovery objects · {status.completed.toLocaleString()} completed jobs · {status.queued.toLocaleString()} queued</Typography.Text>
+    {status.failed?<Alert type="warning" message={`${status.failed} jobs awaiting retry`}/>:null}
+    {status.learning.map(l=><div key={l.modality}><Typography.Text strong>{l.modality==="LIDAR"?"LiDAR learning":"Visual learning"}</Typography.Text>{" "}
+      <Tag color={l.activeModel?"green":"default"}>{l.paused?"Paused":l.activeModel?"Trained model active":"Initial detector"}</Tag>
+      <Typography.Paragraph type="secondary">{l.positives} positives · {l.negatives} negatives · {l.trainingAreas} training areas. {l.message}</Typography.Paragraph></div>)}
+    <Typography.Text type="secondary">Geology rejects only a strongly evidenced unsuitable context. Missing or inconclusive geology adds no confidence.</Typography.Text>
+  </Space>;
 }
-
-function StatusSummary({ status }: { status: RockdevCurrentDetectorStatus }) {
-  const presentation = DETECTOR_STATE_PRESENTATION[status.state];
-  return (
-    <Space direction="vertical" size={4} className="site-detail-stack">
-      <Space wrap size="small">
-        <Tag color={presentation.color}>{presentation.label}</Tag>
-        {status.activeModelVersion ? <Tag>{status.activeModelVersion}</Tag> : null}
-      </Space>
-      <Typography.Text type="secondary">{presentation.detail}</Typography.Text>
-      {status.state === "FAILED" && status.failure ? (
-        <Alert type="error" showIcon message={status.failure.code} />
-      ) : null}
-      {status.area ? <Typography.Text strong>{status.area.name}</Typography.Text> : null}
-      <Typography.Text>{status.counts.resolved} field decisions · {status.counts.positive} positive · {status.counts.negative} negative</Typography.Text>
-      {status.trainingSnapshot ? <div className="detector-gate-row">
-        <Typography.Text>Frozen training evidence · {status.trainingSnapshot.examples}/300 examples · {status.trainingSnapshot.positive}/60 positive · {status.trainingSnapshot.negative}/60 negative · {status.trainingSnapshot.manualBoulders} manual Boulders</Typography.Text>
-        <Progress size="small" showInfo={false} percent={Math.min(progressPercent(status.trainingSnapshot.examples,300),
-          progressPercent(status.trainingSnapshot.positive,60),progressPercent(status.trainingSnapshot.negative,60))} />
-        <Tag color={status.trainingSnapshot.stale ? "red" : status.trainingSnapshot.ready ? "cyan" : "default"}>
-          {status.trainingSnapshot.stale ? "Stale snapshot" : status.trainingSnapshot.trained ? "Model published" : status.trainingSnapshot.ready ? "Ready for training" : "More evidence needed"}
-        </Tag>
-      </div> : <Typography.Text type="secondary">No current training snapshot has been frozen for this source.</Typography.Text>}
-      <div className="detector-gate-row">
-        <Typography.Text>
-          Activation · {status.activationGate.predictedPositives}/100 predictions · {(status.activationGate.precision * 100).toFixed(1)}/75% precision
-        </Typography.Text>
-        <Progress
-          size="small"
-          showInfo={false}
-          percent={Math.min(
-            progressPercent(status.activationGate.predictedPositives, 100),
-            progressPercent(status.activationGate.precision, 0.75),
-          )}
-        />
-      </div>
-    </Space>
-  );
-}
-
-export function DetectorReviewPanel({
-  online,
-  status: suppliedStatus,
-  candidate,
-  onInspect,
-  onNavigate,
-  onCreatePlace,
-  onReviewed,
-  embedded = false,
-}: {
-  online: boolean;
-  status?: RockdevCurrentDetectorStatus;
-  candidate?: RockdevDetectorCandidateMapItem;
-  onInspect?: (coordinate: [number, number]) => void;
-  onNavigate?: (coordinate: [number, number]) => void;
-  onCreatePlace?: (coordinate: [number,number]) => void;
-  onReviewed?: () => void | Promise<void>;
-  embedded?: boolean;
+export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,onNavigate,onCreatePlace,onReviewed,embedded=false}:{
+  online:boolean;status?:DiscoveryStatus;candidate?:DiscoveryCandidate;onInspect?:(coordinate:[number,number])=>void;
+  onNavigate?:(coordinate:[number,number])=>void;onCreatePlace?:(coordinate:[number,number])=>void;onReviewed?:()=>void|Promise<void>;embedded?:boolean;
 }) {
-  const [loadedStatus, setLoadedStatus] = useState<RockdevCurrentDetectorStatus>();
-  const [photo, setPhoto] = useState<File>();
-  const [evidenceId, setEvidenceId] = useState<string>();
-  const [gps, setGps] = useState<DetectorGpsFix>();
-  const [note, setNote] = useState("");
-  const [error, setError] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [gpsBusy, setGpsBusy] = useState(false);
-  const [correction,setCorrection]=useState<Awaited<ReturnType<typeof loadNationalCorrection>>>();
-  const [correcting,setCorrecting]=useState(false),[correctionReason,setCorrectionReason]=useState(''),[correctionMutation,setCorrectionMutation]=useState('');
-  const status = suppliedStatus ?? loadedStatus;
-  useEffect(()=>{setCorrecting(false);setCorrection(undefined);setCorrectionReason('');setCorrectionMutation(crypto.randomUUID());
-    if(!online||!candidate?.nationalSource)return;
-    const controller=new AbortController();void loadNationalCorrection(candidate.candidateId,controller.signal).then(v=>{if(!controller.signal.aborted)setCorrection(v);}).catch(()=>undefined);
-    return()=>controller.abort();
-  },[online,candidate?.candidateId,candidate?.nationalSource]);
-  const submit=async(review:Parameters<typeof submitDetectorReview>[0])=>{
-    if(correcting&&correction){if(correctionReason.trim().length<10)throw new Error('Explain the correction in at least 10 characters');
-      return submitNationalCorrection({reviewId:correction.reviewId,priorCorrectionId:correction.priorCorrectionId},correctionMutation,correctionReason,review);}
-    return submitDetectorReview(review,Boolean(candidate?.nationalSource));
+  const [loaded,setLoaded]=useState<DiscoveryStatus>(),[photo,setPhoto]=useState<File>(),[gps,setGps]=useState<Gps>();
+  const [notes,setNotes]=useState(""),[error,setError]=useState<string>(),[busy,setBusy]=useState(false),[gpsBusy,setGpsBusy]=useState(false);
+  const [suitability,setSuitability]=useState<"POTENTIAL"|"UNSUITABLE"|"UNKNOWN">("UNKNOWN");
+  const [observedKind,setObservedKind]=useState<DiscoveryCandidate["candidateKind"]>(candidate?.candidateKind??"BOULDER");
+  const [base,setBase]=useState<"GENTLE"|"OBSTRUCTED"|"UNKNOWN">("UNKNOWN"),[access,setAccess]=useState<"ACCESSIBLE"|"RESTRICTED"|"UNKNOWN">("UNKNOWN");
+  const [behaviors,setBehaviors]=useState<Record<string,"LOW"|"MEDIUM"|"HIGH"|"UNKNOWN">>({});
+  const [unsuitableContext,setUnsuitableContext]=useState(false);
+  const status=supplied??loaded;
+  useEffect(()=>{setPhoto(undefined);setGps(undefined);setNotes("");setError(undefined);setBehaviors({});setUnsuitableContext(false);setSuitability("UNKNOWN");setObservedKind(candidate?.candidateKind??"BOULDER");setBase("UNKNOWN");setAccess("UNKNOWN");},[candidate?.candidateId,candidate?.candidateKind]);
+  useEffect(()=>{if(!online||supplied)return;const c=new AbortController();void loadDetectorStatus(c.signal).then(setLoaded).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[online,supplied]);
+  const captureGps=()=>{
+    if(!navigator.geolocation){setError("Live geolocation is unavailable.");return;}
+    setGpsBusy(true);navigator.geolocation.getCurrentPosition(p=>{setGpsBusy(false);if(p.coords.accuracy>30){setError("Wait for a GPS fix within 30 m accuracy.");return;}
+      setGps({location:{type:"Point",coordinates:[p.coords.longitude,p.coords.latitude]},accuracyMetres:p.coords.accuracy,observedAt:new Date(p.timestamp).toISOString()});setError(undefined);
+    },e=>{setGpsBusy(false);setError(e.message);},{enableHighAccuracy:true,maximumAge:0,timeout:20000});
   };
-
-  useEffect(() => {
-    setPhoto(undefined);
-    setEvidenceId(undefined);
-    setGps(undefined);
-    setNote("");
-    setError(undefined);
-  }, [candidate?.candidateId]);
-
-  useEffect(() => {
-    if (!online || suppliedStatus) return;
-    const controller = new AbortController();
-    void loadDetectorStatus(controller.signal).then(setLoadedStatus).catch((caught) => {
-      if (!controller.signal.aborted) {
-        setError(caught instanceof Error ? caught.message : "Detector status failed");
-      }
-    });
-    return () => controller.abort();
-  }, [online, suppliedStatus]);
-
-  const captureGps = () => {
-    if (!("geolocation" in navigator)) {
-      setError("This browser does not provide live geolocation.");
-      return;
-    }
-    setGpsBusy(true);
-    setError(undefined);
-    navigator.geolocation.getCurrentPosition((position) => {
-      setGpsBusy(false);
-      const result = detectorGpsFix(position);
-      if (result.error) {
-        setGps(undefined);
-        setError(result.error);
-        return;
-      }
-      setGps(result.fix);
-    }, (geolocationError) => {
-      setGpsBusy(false);
-      setGps(undefined);
-      setError(detectorGpsFailureMessage(geolocationError.message));
-    }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20_000 });
-  };
-
-  const submitUnsure = async () => {
-    if (!candidate) return;
-    setBusy(true);
-    setError(undefined);
+  const review=async(presence:"PRESENT"|"ABSENT"|"UNCERTAIN")=>{
+    if(!candidate)return;setBusy(true);setError(undefined);
     try {
-      await submit({
-        schemaVersion: 3,
-        candidateId: candidate.candidateId,
-        label: "UNSURE",
-      });
-      await onReviewed?.();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not retain the unsure review");
-    } finally { setBusy(false); }
-  };
-
-  const submitDecisive = async (label: "POSITIVE" | "NEGATIVE") => {
-    if (!candidate) return;
-    const validationError = decisiveReviewInputError({
-      ...(photo ? { photo } : {}),
-      ...(gps ? { gps } : {}),
-      label,
-      note,
-    });
-    if (validationError || !photo || !gps) {
-      setError(validationError ?? "Field evidence is incomplete.");
-      return;
-    }
-    const capturedAt = new Date(photo.lastModified).toISOString();
-    setBusy(true);
-    setError(undefined);
-    try {
-      let retainedEvidenceId = evidenceId;
-      if (!retainedEvidenceId) {
-        const declaration = await photoDeclaration(photo);
-        const completion = await uploadDetectorEvidence(candidate.candidateId, photo, {
-          mutationId: crypto.randomUUID(),
-          fileName: photo.name || `detector-field-${candidate.candidateId}.jpg`,
-          sha256: declaration.sha256,
-          byteSize: photo.size,
-          mimeType: photo.type as "image/jpeg" | "image/png" | "image/webp",
-          width: declaration.width,
-          height: declaration.height,
-          capturedAt,
-        },correcting);
-        retainedEvidenceId = completion.evidenceId;
-        setEvidenceId(retainedEvidenceId);
+      const common={requestId:crypto.randomUUID(),objectId:candidate.objectId,expectedRevision:candidate.observationRevision,presence,kind:candidate.candidateKind,location:candidate.location,suitability,baseSuitability:base,access,notes};
+      if(presence==="UNCERTAIN") await submitDetectorReview({...common,method:"REVIEW",observedAt:new Date().toISOString()});
+      else {
+        if(!photo||!gps)throw new Error("Add a current field photo and capture GPS before confirming presence or absence.");
+        if(presence==="ABSENT"&&!notes.trim())throw new Error("Describe what is present at this location instead.");
+        if(unsuitableContext&&(presence!=="ABSENT"||notes.trim().length<20))throw new Error("An unsuitable-only context needs an absence observation and a description of the whole inspected footprint.");
+        const declaration=await photoDeclaration(photo),capturedAt=new Date(photo.lastModified).toISOString();
+        const evidence=await uploadDetectorEvidence(candidate.objectId,photo,{mutationId:crypto.randomUUID(),fileName:photo.name||"field-photo.jpg",byteSize:photo.size,mimeType:RockdevDetectorEvidenceIntentRequestSchema.shape.mimeType.parse(photo.type),...declaration,capturedAt});
+        const geologicalAssessment:GeologicalAssessment={coverage:"MISSING",composition:"UNSPECIFIED",conflictingObjectEvidence:false,lithologies:[],contexts:[],
+          ...(unsuitableContext?{coverage:"COVERED" as const,composition:"SINGLE" as const,conflictingObjectEvidence:false,
+            contexts:[{kind:"VERIFIED_UNSUITABLE_ONLY" as const,suitability:"UNSUITABLE" as const,target:observedKind==="BOULDER"?"OBJECT" as const:"SOURCE_FACE" as const,
+              completeMaterialCharacterization:true,evidence:[{evidenceId:evidence.evidenceId,sourceId:`field:${evidence.evidenceId}`,sourceSha256:evidence.blobSha256,
+                method:"FIELD_OBSERVATION" as const,scope:observedKind==="BOULDER"?"OBJECT" as const:"EXPOSURE" as const,strength:"STRONG" as const,
+                description:notes,observedAt:gps.observedAt,scaleDenominator:null,uncertainty:"Observer checked the entire predicted footprint / source exposure for coherent rock; field photo retained."}]}]}:{}),behavior:[...Object.entries(behaviors).filter(([,v])=>v!=="UNKNOWN").map(([attribute,value])=>({attribute:RockBehaviorAttributeSchema.parse(attribute),value,
+          evidence:{evidenceId:evidence.evidenceId,sourceId:`field:${evidence.evidenceId}`,sourceSha256:evidence.blobSha256,method:"FIELD_OBSERVATION" as const,scope:"OBJECT" as const,strength:"LIMITED" as const,
+            description:notes||"Observer-recorded material behaviour",observedAt:gps.observedAt,scaleDenominator:null,uncertainty:"Visual field assessment; no laboratory measurement."}}))].slice(-128)};
+        await submitDetectorReview({...common,kind:observedKind,method:"FIELD",observedAt:gps.observedAt,gps,evidenceId:evidence.evidenceId,geologicalAssessment});
       }
-      await submit(decisiveReviewRequest({
-        candidateId: candidate.candidateId,
-        label,
-        evidenceId: retainedEvidenceId,
-        gps,
-        note,
-      }));
       await onReviewed?.();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not submit the field decision");
-    } finally { setBusy(false); }
+    }catch(e){setError(e instanceof Error?e.message:"Could not save observation");}finally{setBusy(false);}
   };
-
-  if (!online) return null;
-  if (!status) return <Typography.Text type="secondary">Loading detector status…</Typography.Text>;
-  if (!candidate) return (
-    <div className={embedded ? "detector-review-embedded" : undefined}>
-      <StatusSummary status={status} />
-      {error ? <Alert className="rockdev-alert" type="warning" showIcon message={error} /> : null}
-    </div>
-  );
-
-  if (!isCurrentDetectorCandidate(candidate)) return <Alert type="warning" showIcon
-    message="This detector record is retired and cannot be reviewed in the current workspace." />;
-  const reviewable = correcting||(!correction&&detectorCandidateIsReviewable(candidate));
-  return (
-    <div className={embedded ? "detector-review-embedded" : "detector-review-detail"}>
-      <Space direction="vertical" className="site-detail-stack" size="middle">
-        <Space wrap size="small">
-          <Tag color={candidateStatusPresentation[candidate.status].color}>{candidateStatusPresentation[candidate.status].label}</Tag>
-          <Tag>{candidatePresentation[candidate.candidateKind].label}</Tag>
-          <Tag color="blue">{(candidate.ensembleScore * 100).toFixed(1)}% confidence</Tag>
-          <Tag color={candidate.featureComplete ? "green" : "red"}>
-            {candidate.featureComplete ? "LiDAR features retained" : "Features incomplete"}
-          </Tag>
-        </Space>
-        <Typography.Text>{candidate.reasonCodes.join(" · ")}</Typography.Text>
-        <Typography.Text type="secondary">
-          The compact model uses only normalized LiDAR slope, roughness, local relief, and curvature. Hosted imagery is reviewer context, not an inference input.
-        </Typography.Text>
-        <Typography.Text type="secondary">
-          {candidate.location.coordinates[1].toFixed(6)}, {candidate.location.coordinates[0].toFixed(6)} · generated {new Date(candidate.generatedAt).toLocaleString()}
-        </Typography.Text>
-        {candidate.profileId ? (
-          <div className="detector-source-review">
-            <Typography.Text strong>Cliff-to-apron evidence</Typography.Text>
-            <Typography.Text type="secondary">
-              Profile {candidate.profileId} · {candidate.profileDigest}
-            </Typography.Text>
-            {candidate.sourceCliff ? <Typography.Text type="secondary">
-              Source face {candidate.sourceCliff.componentId} · {candidate.sourceCliff.areaSquareMetres.toFixed(1)} m² · max {candidate.sourceCliff.maximumSlopeDegrees.toFixed(1)}° slope · {candidate.sourceCliff.maximumAbsoluteCurvaturePerMetre.toFixed(2)} m⁻¹ curvature
-            </Typography.Text> : null}
-            {candidate.descent ? <Typography.Text type="secondary">
-              Descent {candidate.descent.lengthMetres.toFixed(1)} m · {candidate.descent.verticalDropMetres.toFixed(1)} m drop · {candidate.descent.stepCount} cells
-            </Typography.Text> : null}
-            {candidate.landing ? <Typography.Text type="secondary">
-              First apron at step {candidate.landing.firstQualifyingStep} · {candidate.landing.meanSlopeDegrees.toFixed(1)}° mean · {candidate.landing.roughnessMetres.toFixed(2)} m roughness · {candidate.landing.localReliefMetres.toFixed(2)} m relief
-            </Typography.Text> : null}
-            {candidate.nearestWay ? <Alert
-              type={candidate.nearestWay.access === "PRIVATE" || candidate.nearestWay.access === "PROHIBITED" ? "warning" : "info"}
-              showIcon
-              message={`${candidate.nearestWay.highwayClass} way ${candidate.nearestWay.wayId} · ${candidate.nearestWay.distanceMetres.toFixed(0)} m · ${candidate.nearestWay.access.toLowerCase()}`}
-              description={candidate.nearestWay.access === "PRIVATE" || candidate.nearestWay.access === "PROHIBITED"
-                ? "The nearest way is restricted. Navigation searches only allowed, designated, permissive, or unknown-access edges and shows no route if none exists."
-                : candidate.nearestWay.access === "UNKNOWN"
-                  ? "Access is unknown: mapped does not mean permitted."
-                  : undefined}
-            /> : <Alert type="warning" showIcon message="No physical access way is available in this source coverage." />}
-          </div>
-        ) : null}
-        <Space wrap>
-          {candidate.nationalSource && candidate.status==="CONFIRMED" && onCreatePlace
-            ? <Button type="primary" onClick={()=>onCreatePlace(candidate.location.coordinates)}>Add a place here</Button>:null}
-          {onInspect ? <Button icon={<LocateFixed size={14} />} onClick={() => onInspect(candidate.location.coordinates)}>Center on map</Button> : null}
-          {onNavigate ? <Button icon={<Navigation size={14} />} onClick={() => onNavigate(candidate.location.coordinates)}>
-            {candidate.nearestWay?.access === "PRIVATE" || candidate.nearestWay?.access === "PROHIBITED"
-              ? "Find safe alternative" : "Navigate"}
-          </Button> : null}
-        </Space>
-        {correction&&!correcting?<Button onClick={()=>setCorrecting(true)}>Correct field decision</Button>:null}
-        {correcting?<Space direction="vertical" style={{width:'100%'}}><Typography.Text>Record a correction to the retained decision. Earlier evidence stays in the history.</Typography.Text>
-          <Input.TextArea aria-label="Reason for field correction" placeholder="Why is this decision changing?" value={correctionReason} maxLength={1000} onChange={e=>setCorrectionReason(e.target.value)}/>
-          <Button onClick={()=>setCorrecting(false)}>Cancel correction</Button></Space>:null}
-        {!reviewable ? (
-          <Alert
-            type="info"
-            showIcon
-            message="This candidate already has a decisive field resolution."
-          />
-        ) : (
-          <>
-            <div className="detector-evidence-control">
-              <Typography.Text strong><Camera size={15} /> Protected field photo</Typography.Text>
-              <input
-                aria-label="Take or choose detector evidence photo"
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                capture="environment"
-                onChange={(event) => {
-                  setPhoto(event.target.files?.[0]);
-                  setEvidenceId(undefined);
-                }}
-              />
-              {photo ? <Typography.Text type="secondary">
-                {photo.name} · {(photo.size / 1_048_576).toFixed(1)} MiB · {new Date(photo.lastModified).toLocaleString()}
-              </Typography.Text> : null}
-              {evidenceId ? <Tag color="green">Protected evidence verified</Tag> : null}
-            </div>
-            <Space wrap>
-              <Button loading={gpsBusy} icon={<Crosshair size={14} />} onClick={captureGps}>Acquire live GPS</Button>
-              {gps ? <Tag color="green">±{Math.round(gps.accuracyMetres)} m · {new Date(gps.observedAt).toLocaleTimeString()}</Tag> : null}
-            </Space>
-            <label className="detector-field-label">
-              <Typography.Text strong>Field note (required for negative)</Typography.Text>
-              <Input.TextArea
-                aria-label="Detector field note"
-                value={note}
-                maxLength={2_000}
-                rows={3}
-                onChange={(event) => setNote(event.target.value)}
-              />
-            </label>
-            <Space wrap>
-              <Button type="primary" loading={busy} disabled={!candidate.featureComplete}
-                onClick={() => void submitDecisive("POSITIVE")}>
-                {candidate.nationalSource ? "Confirm field observation" : "Confirm boulder · create/transition Sector"}
-              </Button>
-              <Button danger loading={busy} disabled={!candidate.featureComplete}
-                onClick={() => void submitDecisive("NEGATIVE")}>Not a boulder · suppress 250 m</Button>
-              <Button loading={busy} onClick={() => void submitUnsure()}>{correcting?"Withdraw decision":"Unsure"}</Button>
-            </Space>
-          </>
-        )}
-        {error ? <Alert className="rockdev-alert" type="warning" showIcon message={error} /> : null}
-      </Space>
-    </div>
-  );
+  const metric=(value:number|null,suffix:string)=>value===null?"Unverified":`${value.toFixed(1)}${suffix}`;
+  return <Space direction="vertical" className="site-detail-stack" size="middle" style={{width:"100%"}}>
+    {status&&(embedded||!candidate)?<DiscoveryStatusSummary status={status}/>:null}
+    {error?<Alert type="warning" showIcon message={error}/>:null}
+    {!online?<Alert type="info" message="Connect to review source evidence and save observations."/>:null}
+    {candidate?<>
+      <Space wrap><Tag color={candidatePresentation[candidate.candidateKind].color}>{candidatePresentation[candidate.candidateKind].label}</Tag>
+        <Tag color={candidateStatusPresentation[candidate.status].color}>{candidateStatusPresentation[candidate.status].label}</Tag>
+        {candidate.modalities.map(m=><Tag key={m}>{m==="LIDAR"?"LiDAR":"Imagery"}</Tag>)}<Tag>Ranking score {candidate.score.toFixed(2)}</Tag></Space>
+      <Typography.Text type="secondary">Scores rank proposals; they are not calibrated probabilities or a judgement of climbing suitability.</Typography.Text>
+      <Space wrap><Button onClick={()=>onInspect?.(candidate.location.coordinates)}>Locate on map</Button>
+        {onNavigate?<Button onClick={()=>onNavigate(candidate.location.coordinates)}>Navigate</Button>:null}
+        {onCreatePlace&&candidate.status==="CONFIRMED"?<Button onClick={()=>onCreatePlace(candidate.location.coordinates)}>Record bouldering place</Button>:null}</Space>
+      <table className="discovery-metrics"><tbody>
+        <tr><th>Exposed height</th><td>{metric(candidate.metrics.heightMetres," m")} · {candidate.metrics.heightUncertaintyMetres===null?"uncertainty unverified":`±${candidate.metrics.heightUncertaintyMetres.toFixed(1)} m`}</td></tr>
+        <tr><th>Face slope</th><td>{metric(candidate.metrics.faceSlopeDegrees,"°")}</td></tr>
+        <tr><th>Base slope</th><td>{metric(candidate.metrics.baseMeanSlopeDegrees,"°")} mean · {metric(candidate.metrics.baseP90SlopeDegrees,"°")} p90</td></tr>
+        <tr><th>Base step</th><td>{metric(candidate.metrics.baseMaxStepMetres," m")}</td></tr>
+      </tbody></table>
+      {candidate.reviewFlags.length?<Alert type="info" message={candidate.reviewFlags.map(human).join(" · ")}/>:null}
+      {candidate.excluded?<Alert type="warning" message="Prediction excluded" description={[...candidate.exclusionReasons,...(candidate.geologicalDecision==="REJECT"?candidate.geologicalGate.reasonCodes:[])].map(human).join(" · ")}/>:null}
+      <Collapse items={[{key:"geology",label:`Geology · ${candidate.geologicalDecision==="REJECT"?"unsuitable context veto":"no veto"}`,children:<Space direction="vertical">
+        <Typography.Text>Rock types: {candidate.geology.lithologies.map(l=>human(l.id)).join(", ")||"Unknown"}</Typography.Text>
+        <Typography.Text>Deposits / contexts: {candidate.geology.contexts.map(c=>`${human(c.kind)} (${human(c.target)})`).join(", ")||"Unknown"}</Typography.Text>
+        <Typography.Text>Behaviour: {candidate.geology.behavior.map(b=>`${human(b.attribute)}: ${human(b.value)}`).join(" · ")||"Unmeasured"}</Typography.Text>
+        <Typography.Text type="secondary">{human(candidate.geology.coverage)} · {human(candidate.geology.composition)}. No veto contributes zero confidence.</Typography.Text>
+        {candidate.geology.lithologies.map((l,i)=><Typography.Text type="secondary" key={`${l.id}:${i}`}>{l.originalTerm} · {l.evidence.sourceId} · {l.evidence.scaleDenominator?`1:${l.evidence.scaleDenominator.toLocaleString()}`:human(l.evidence.scope)}</Typography.Text>)}
+      </Space>},{key:"evidence",label:"Detection evidence",children:candidate.evidence.map(e=><Typography.Paragraph key={e.candidateId}>{e.modality} · {human(e.engine)} · {e.sourceId} · score {e.score.toFixed(2)}</Typography.Paragraph>)}]}/>
+      <Typography.Title level={5}>Field observation</Typography.Title>
+      <label>Current field photo <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={!online||busy} onChange={e=>setPhoto(e.target.files?.[0])}/></label>
+      <Button loading={gpsBusy} disabled={!online||busy} onClick={captureGps}>{gps?`GPS · ±${Math.round(gps.accuracyMetres)} m`:"Capture GPS"}</Button>
+      <label>Observed feature <Select aria-label="Observed feature" style={{width:"100%"}} value={observedKind} onChange={setObservedKind}
+        options={[{value:"BOULDER",label:"Boulder"},{value:"CLIFF_TO_APRON",label:"Cliff to apron"},{value:"LOW_CLIFF",label:"Short cliff (2–5 m, gentle base)"}]}/></label>
+      <label>Bouldering suitability <Select style={{width:"100%"}} value={suitability} onChange={setSuitability} options={[{value:"UNKNOWN",label:"Not assessed"},{value:"POTENTIAL",label:"Potentially suitable"},{value:"UNSUITABLE",label:"Unsuitable"}]}/></label>
+      <label>Base <Select style={{width:"100%"}} value={base} onChange={setBase} options={[{value:"UNKNOWN",label:"Not assessed"},{value:"GENTLE",label:"Gentle"},{value:"OBSTRUCTED",label:"Obstructed"}]}/></label>
+      <label>Access <Select style={{width:"100%"}} value={access} onChange={setAccess} options={[{value:"UNKNOWN",label:"Not assessed"},{value:"ACCESSIBLE",label:"Accessible"},{value:"RESTRICTED",label:"Restricted"}]}/></label>
+      <Collapse items={[{key:"behavior",label:"Record observed rock behaviour (optional)",children:<Space direction="vertical" style={{width:"100%"}}>{RockBehaviorAttributeSchema.options.map(attribute=><label key={attribute}>{human(attribute)}<Select style={{width:"100%"}} value={behaviors[attribute]??"UNKNOWN"} onChange={value=>setBehaviors(current=>({...current,[attribute]:value}))} options={["UNKNOWN","LOW","MEDIUM","HIGH"].map(value=>({value,label:human(value)}))}/></label>)}</Space>}]}/>
+      <Checkbox checked={unsuitableContext} onChange={e=>setUnsuitableContext(e.target.checked)}>I inspected the whole predicted object / source face: only unsuitable material is present, with no coherent rock or contradictory evidence</Checkbox>
+      {unsuitableContext?<Typography.Text type="secondary">Describe the material in your notes and save an absence observation with photo and GPS. A beach, sand or mud map label alone does not establish this.</Typography.Text>:null}
+      <Input.TextArea rows={3} aria-label="Field observation notes" value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Presence, material condition, landing or reason for correction"/>
+      <Space wrap><Button type="primary" disabled={!online||busy} onClick={()=>void review("PRESENT")}>Object is present</Button><Button disabled={!online||busy} onClick={()=>void review("ABSENT")}>Object is absent</Button><Button disabled={!online||busy} onClick={()=>void review("UNCERTAIN")}>Mark uncertain</Button></Space>
+      <Typography.Text type="secondary">A correction creates a new observation revision. Rejecting this object does not suppress neighbouring boulders.</Typography.Text>
+      <DiscoveryAnnotations key={candidate.objectId} online={online} coordinate={candidate.location.coordinates} objectId={candidate.objectId} objectRevision={candidate.observationRevision} {...(onReviewed?{onChanged:onReviewed}:{})}/>
+    </>:null}
+  </Space>;
 }

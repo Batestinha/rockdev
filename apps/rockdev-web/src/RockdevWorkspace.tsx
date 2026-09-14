@@ -1,7 +1,7 @@
-import type {RockdevDetectorMapMarker} from "@topomare/rockdev-contracts";
+import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
 import type {
-  RockdevDetectorCandidateMapItem,
-  RockdevCurrentDetectorStatus,
+  DiscoveryCandidate,
+  DiscoveryStatus,
   RockdevCurrentMapCatalog,
   RockdevPlaceLifecycle,
   RockdevBootstrapV4,
@@ -10,6 +10,7 @@ import type {
   RockdevPlaceKind,
   RockdevParentCandidatesResponse,
   RockdevPlaceV3,
+  GeographicSearchEntry,
 } from "@topomare/rockdev-contracts";
 import {NationalCoveragePanel} from "./NationalCoveragePanel.js";
 import {
@@ -69,8 +70,9 @@ import { RockdevPlaceCommandsPanel } from "./RockdevPlaceCommandsPanel.js";
 import { BoulderPositionEditor } from "./BoulderPositionEditor.js";
 import { ContainerGeometryEditor, type ContainerGeometryIntent } from "./ContainerGeometryEditor.js";
 import { RockdevOfflineHierarchyBatch } from "./RockdevOfflineHierarchyBatch.js";
-import { PlaceSearchResults } from "./PlaceSearchResults.js";
-import { placeSearchText, visibleOfflinePlaces } from "./hierarchy-model.js";
+import { PlaceSearchResults, geographicResultContext } from "./PlaceSearchResults.js";
+import { DEFAULT_POI_CATEGORIES, type BuildingMapFacts } from "./map-annotations.js";
+import { visibleOfflinePlaces } from "./hierarchy-model.js";
 import { RockdevHierarchyView } from "./RockdevHierarchyView.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import { RockdevOfflinePanel, type RockdevMapViewport } from "./RockdevOfflinePanel.js";
@@ -79,12 +81,9 @@ import {
   distanceFromPolylineMetres,
   type TrailRouteResult,
 } from "./trail-navigation.js";
-import type {
-  MountedPortableMapPackV2,
-} from "./offline-pmtiles.js";
 import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
 import { loadDetectorCandidate, loadDetectorCandidates, loadDetectorStatus } from "./detector-review-api.js";
-import { DETECTOR_STATE_PRESENTATION } from "./detector-review-policy.js";
+import { DiscoveryAnnotations } from "./DiscoveryAnnotations.js";
 import {
   createPointProposal,
   createBoulder,
@@ -97,7 +96,7 @@ import {
   loadPlaceDetail,
 } from "./place-api.js";
 import { MapLegend } from "./MapLegend.js";
-import { candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
+import { candidatePresentation, candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
 import {
   DEFAULT_TERRAIN_ENABLED,
   isValidDraftMarkerCoordinate,
@@ -211,7 +210,7 @@ export function RockdevWorkspace({
   const refreshPlaces = useCallback(() => setReloadVersion(current => current + 1), []);
   const [createOpen, setCreateOpen] = useState(false);
   const [createMutationId, setCreateMutationId] = useState<string>();
-  const [createNationalCandidateId,setCreateNationalCandidateId]=useState<string>();
+  const [createDiscoveryObjectId,setCreateDiscoveryObjectId]=useState<string>();
   const [createParentContextId, setCreateParentContextId] = useState<string>();
   const [parentCandidates, setParentCandidates] = useState<RockdevParentCandidatesResponse>();
   const [parentCandidatesLoading, setParentCandidatesLoading] = useState(false);
@@ -241,6 +240,14 @@ export function RockdevWorkspace({
   const [baseSourceId, setBaseSourceId] = useState<string>();
   const [overlaySourceIds, setOverlaySourceIds] = useState<string[]>([]);
   const [terrainEnabled, setTerrainEnabled] = useState(DEFAULT_TERRAIN_ENABLED);
+  const [namesEnabled, setNamesEnabled] = useState(true);
+  const [poisEnabled, setPoisEnabled] = useState(true);
+  const [poiCategories, setPoiCategories] = useState<string[]>([...DEFAULT_POI_CATEGORIES]);
+  const [buildingsEnabled, setBuildingsEnabled] = useState(true);
+  const [hillshadeEnabled, setHillshadeEnabled] = useState(false);
+  const [buildingFacts, setBuildingFacts] = useState<BuildingMapFacts>();
+  const [geographicSelection, setGeographicSelection] = useState<GeographicSearchEntry>();
+  const [geographicLocateRevision, setGeographicLocateRevision] = useState(0);
   const [terrainTool, setTerrainTool] = useState<TerrainTool>("NONE");
   const [terrainMeasurement, setTerrainMeasurement] = useState<TerrainMeasurement>();
   const [canvasTool, setCanvasTool] = useState<CanvasMapTool>("BROWSE");
@@ -253,26 +260,27 @@ export function RockdevWorkspace({
   const [navigationStatus, setNavigationStatus] = useState<string>();
   const [trailFacts, setTrailFacts] = useState<TrailSegmentFacts>();
   const [portablePackRevision, setPortablePackRevision] = useState<string>();
-  const [mountedPortableImagery, setMountedPortableImagery] = useState<MountedPortableMapPackV2["imagery"]>();
-  const [mountedPortableGeology, setMountedPortableGeology] = useState<MountedPortableMapPackV2["geology"]>();
   const [routingReady, setRoutingReady] = useState(false);
   const routingClient = useRef<TrailRoutingClient | undefined>(undefined);
   const geolocationWatch = useRef<number | undefined>(undefined);
   const offRouteFixes = useRef<{ count: number; startedAt: number }>({ count: 0, startedAt: 0 });
   const navigationRouteRef = useRef<TrailRouteResult | undefined>(undefined);
   const navigationDestinationRef = useRef<[number, number] | undefined>(undefined);
-  const [detectorStatus, setDetectorStatus] = useState<RockdevCurrentDetectorStatus>();
-  const [detectorCandidates, setDetectorCandidates] = useState<RockdevDetectorMapMarker[]>([]);
+  const [detectorStatus, setDetectorStatus] = useState<DiscoveryStatus>();
+  const [detectorCandidates, setDetectorCandidates] = useState<DiscoveryMapMarker[]>([]);
   const [detectorEnabled, setDetectorEnabled] = useState(false);
   const [detectorCandidateStatus, setDetectorCandidateStatus] = useState<keyof typeof candidateStatusPresentation>();
-  const [detectorMinimumScore, setDetectorMinimumScore] = useState(0.35);
+  const [detectorMinimumScore, setDetectorMinimumScore] = useState(0);
+  const [detectorKind, setDetectorKind] = useState<DiscoveryMapMarker["candidateKind"]>();
+  const [detectorExcluded, setDetectorExcluded] = useState(false);
+  const [discoveryLocate, setDiscoveryLocate] = useState<{coordinate:[number,number];revision:number}>();
   const [selectedDetectorCandidateId,setSelectedDetectorCandidateId]=useState<string>();
   const [detectorDetailsError,setDetectorDetailsError]=useState<string>();
   const [detectorLoading,setDetectorLoading]=useState(false);
   const [detectorTruncated,setDetectorTruncated]=useState(false);
   const [imageryRefresh,setImageryRefresh]=useState(0);
   const refreshImagery=useCallback(()=>setImageryRefresh(n=>n+1),[]);
-  const [selectedDetectorCandidate, setSelectedDetectorCandidate] = useState<RockdevDetectorCandidateMapItem>();
+  const [selectedDetectorCandidate, setSelectedDetectorCandidate] = useState<DiscoveryCandidate>();
   const [detectorDetailsOpen, setDetectorDetailsOpen] = useState(false);
   const [detectorError, setDetectorError] = useState<string>();
   const [detectorReloadVersion, setDetectorReloadVersion] = useState(0);
@@ -537,13 +545,13 @@ export function RockdevWorkspace({
       if (controller.signal.aborted) return;
       setDetectorStatus(status);
       setDetectorError(undefined);
-      if (!status.hasCandidates) {
+      if (status.candidateCount === 0) {
         setDetectorCandidates([]);
         setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
         setDetectorEnabled(false);
         detectorBecameAvailable.current = false;
       }
-      if (status.hasCandidates && !detectorBecameAvailable.current) {
+      if (status.candidateCount > 0 && !detectorBecameAvailable.current) {
         detectorBecameAvailable.current = true;
         setDetectorEnabled(true);
       }
@@ -578,7 +586,7 @@ export function RockdevWorkspace({
     if (viewport.east - viewport.west > 5 || viewport.north - viewport.south > 5) {
       setDetectorCandidates([]);
       setDetectorLoading(false);setDetectorTruncated(false);
-      setDetectorError("Zoom into a bounded area to load LiDAR candidates.");
+      setDetectorError("Zoom into a bounded area to load discovery candidates.");
       return;
     }
     const controller = new AbortController();
@@ -591,6 +599,7 @@ export function RockdevWorkspace({
         north: viewport.north,
         ...(detectorCandidateStatus ? { status: detectorCandidateStatus } : {}),
         minimumScore: detectorMinimumScore,
+        ...(detectorKind ? {kind:detectorKind} : {}), includeExcluded:detectorExcluded,
       }, controller.signal, (page)=>{
         if(!controller.signal.aborted){setDetectorCandidates(page.candidates);setDetectorTruncated(page.truncated);}
       }).then(() => {
@@ -607,10 +616,11 @@ export function RockdevWorkspace({
     };
   }, [
     detectorCandidateStatus,
+    detectorKind, detectorExcluded,
     detectorEnabled,
     detectorMinimumScore,
     detectorReloadVersion,
-    detectorStatus?.hasCandidates,
+    detectorStatus?.candidateCount,
     reloadVersion,
     offline.online,
     viewport,
@@ -630,6 +640,7 @@ export function RockdevWorkspace({
   },[selectedPlaceId,offline.online,offline.snapshot,reloadVersion]);
   const selectedMapItemId = selectedPlaceId;
   const selectMapPlace = useCallback((placeId: string) => {
+    setGeographicSelection(undefined);
     setSelectedPlaceId(placeId);
     setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
     setDetectorDetailsOpen(false);
@@ -641,7 +652,7 @@ export function RockdevWorkspace({
   }).filter(({ distance }) => distance <= 250).sort((a, b) => a.distance - b.distance)[0] : undefined;
   const hasSearch=!!query.trim()||!!state||!!placeKind;
   const filteredPlaces=placeFeed?.places.filter(place=>(includeArchived||place.lifecycle!=="ARCHIVED")&&(!state||place.lifecycle===state)&&
-    (!placeKind||place.kind===placeKind)&&placeSearchText(place.name).includes(placeSearchText(query.trim())))??[];
+    (!placeKind||place.kind===placeKind))??[];
   const mapPlaces=selectedPlace?[...filteredPlaces.filter(place=>place.placeId!==selectedPlace.placeId),selectedPlace]:filteredPlaces;
   const creatableKinds = (["REGION", "AREA", "SECTOR", "BOULDER"] as const).filter((kind) => offline.online
     ? (kind === "BOULDER" ? bootstrap?.capabilities.canAddBoulder : bootstrap?.capabilities.canCreate) === true
@@ -668,9 +679,10 @@ export function RockdevWorkspace({
       mapCatalog,
       baseSourceId,
       overlaySourceIds,
-      terrainEnabled || terrainTool !== "NONE",
+      terrainEnabled || hillshadeEnabled || terrainTool !== "NONE",
+      viewport,
     );
-  }, [baseSourceId, mapCatalog, overlaySourceIds, terrainEnabled, terrainTool]);
+  }, [baseSourceId, mapCatalog, overlaySourceIds, terrainEnabled, hillshadeEnabled, terrainTool, viewport]);
   const mapAttributions = useMemo(() => Array.from(new Map(
     activeMapSources.map((source) => [
       `${source.attribution.url}\0${source.attribution.text}`,
@@ -834,7 +846,7 @@ export function RockdevWorkspace({
               expectedParentAggregateRevision: selectedParent?.aggregateRevision ?? null,
               ...(values.notes?.trim() ? { notes: values.notes.trim() } : {}),
               positionSource: "MANUAL",
-              ...(createNationalCandidateId?{nationalCandidateId:createNationalCandidateId}:{}),
+              ...(createDiscoveryObjectId?{discoveryObjectId:createDiscoveryObjectId}:{}),
             })
             : await createPointProposal({
               ...common,
@@ -967,7 +979,7 @@ export function RockdevWorkspace({
     const allowedKind = creatableKinds.includes(kind) ? kind : creatableKinds[0];
     if (!allowedKind) return;
     setCreateMutationId(crypto.randomUUID());
-    setCreateNationalCandidateId(undefined);
+    setCreateDiscoveryObjectId(undefined);
     setCreateParentContextId(parent?.placeId);
     setParentCandidates(undefined);
     setParentCandidatesError(undefined);
@@ -1113,8 +1125,8 @@ export function RockdevWorkspace({
         <Input
           allowClear
           prefix={<Search size={17} />}
-          aria-label="Search development locations"
-          placeholder="Search all locations"
+          aria-label="Search Rockdev places, towns, beaches and points of interest"
+          placeholder="Search Rockdev places, towns, beaches and POIs"
           maxLength={240}
           value={query}
           onChange={(event) => {
@@ -1201,7 +1213,13 @@ export function RockdevWorkspace({
         <section className="rockdev-results" aria-label="Development locations">
           {loading && !placeFeed ? <Skeleton active /> : null}
           {hasSearch?<PlaceSearchResults q={query} kind={placeKind} lifecycle={state} includeArchived={includeArchived} online={offline.online}
-            offlinePlaces={offline.snapshot?.workspace.placeHierarchy.places} refreshVersion={reloadVersion} onSelectPlace={selectMapPlace}/>:null}
+            offlinePlaces={offline.snapshot?.workspace.placeHierarchy.places} refreshVersion={reloadVersion} onSelectPlace={selectMapPlace}
+            {...(viewport ? { proximity: { longitude: (viewport.west + viewport.east) / 2, latitude: (viewport.south + viewport.north) / 2 } } : {})}
+            onSelectGeographic={entry => {
+              setGeographicSelection(entry); setGeographicLocateRevision(value => value + 1); setSelectedPlaceId(undefined);
+              setSelectedDetectorCandidate(undefined); setSelectedDetectorCandidateId(undefined); setDetectorDetailsOpen(false); setDetailsOpen(false);
+              setBuildingFacts(undefined); setView("MAP");
+            }}/>:null}
           {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message="More places are in this view than can be displayed. Zoom in, or use search to find a place."/>:null}
           {view==="MAP"&&offline.online&&viewport&&(viewport.east-viewport.west>10||viewport.north-viewport.south>10)?
             <Alert type="info" message="Zoom into a smaller area to load places. Search is available across all locations."/>:null}
@@ -1211,6 +1229,7 @@ export function RockdevWorkspace({
                 <PlaceMap
                   hierarchyPlaces={mapPlaces}
                   detectorCandidates={detectorCandidates}
+                  {...(discoveryLocate ? {discoveryLocate} : {})}
                   showDetectorCandidates={detectorEnabled}
                   imageryRefresh={imageryRefresh}
                   {...(selectedDetectorCandidateId
@@ -1221,13 +1240,12 @@ export function RockdevWorkspace({
                   {...(baseSourceId ? { baseSourceId } : {})}
                   overlaySourceIds={overlaySourceIds}
                   {...(portablePackRevision ? {portablePackRevision} : {})}
-                  {...(mountedPortableImagery && mountedPortableImagery.sourceId === baseSourceId
-                    ? { imageryArchiveRevision: mountedPortableImagery.sha256 }
-                    : {})}
-                  {...(mountedPortableGeology
-                    ? { geologyArchiveRevision: mountedPortableGeology.sha256 }
-                    : {})}
                   terrainEnabled={terrainEnabled}
+                  namesEnabled={namesEnabled} poisEnabled={poisEnabled} poiCategories={poiCategories}
+                  buildingsEnabled={buildingsEnabled} hillshadeEnabled={hillshadeEnabled}
+                  {...(geographicSelection ? { geographicSelection } : {})}
+                  geographicLocateRevision={geographicLocateRevision}
+                  onBuildingSelect={setBuildingFacts}
                   terrainTool={terrainTool}
                   coordinatePicking={createOpen}
                   online={offline.online}
@@ -1236,6 +1254,7 @@ export function RockdevWorkspace({
                   {...(navigationOverlay ? { navigation: navigationOverlay } : {})}
                   onSelect={selectMapPlace}
                   onDetectorCandidateSelect={(candidateId) => {
+                    setGeographicSelection(undefined);
                     const candidate = detectorCandidates.find((item) => item.candidateId === candidateId);
                     if (!candidate) return;
                     setSelectedPlaceId(undefined);
@@ -1286,12 +1305,17 @@ export function RockdevWorkspace({
                 {...(baseSourceId ? { baseSourceId } : {})}
                 overlaySourceIds={overlaySourceIds}
                 terrainEnabled={terrainEnabled}
+                namesEnabled={namesEnabled} onNamesEnabledChange={setNamesEnabled}
+                poisEnabled={poisEnabled} onPoisEnabledChange={setPoisEnabled}
+                poiCategories={poiCategories} onPoiCategoriesChange={setPoiCategories}
+                buildingsEnabled={buildingsEnabled} onBuildingsEnabledChange={setBuildingsEnabled}
+                hillshadeEnabled={hillshadeEnabled} onHillshadeEnabledChange={setHillshadeEnabled}
                 terrainTool={terrainTool}
-                detectorAvailable={offline.online && detectorStatus?.hasCandidates === true}
+                detectorAvailable={offline.online && (detectorStatus?.candidateCount ?? 0) > 0}
                 detectorEnabled={detectorEnabled}
-                {...(!offline.online ? { detectorMessage: "LiDAR candidates need an online connection." }
-                  : !detectorStatus ? { detectorMessage: detectorError ?? "Checking LiDAR candidates…" }
-                  : !detectorStatus.hasCandidates ? { detectorMessage: `No LiDAR candidates yet. ${DETECTOR_STATE_PRESENTATION[detectorStatus.state].detail}` }
+                {...(!offline.online ? { detectorMessage: "discovery candidates need an online connection." }
+                  : !detectorStatus ? { detectorMessage: detectorError ?? "Checking discovery candidates…" }
+                  : detectorStatus.candidateCount === 0 ? { detectorMessage: `No candidates yet. ${detectorStatus.queued} discovery jobs queued.` }
                   : detectorError ? { detectorMessage: detectorError } : {})}
                 {...(offline.online ? { onDetectorRefresh: () => setDetectorReloadVersion(current => current + 1) } : {})}
                 onBaseSourceChange={setBaseSourceId}
@@ -1384,6 +1408,20 @@ export function RockdevWorkspace({
             </section>
           ) : null}
 
+          {geographicSelection ? <section className="rockdev-tool-section" aria-label="Selected geographic place">
+            <Space direction="vertical" size="small" className="site-detail-stack">
+              <Typography.Text strong>{geographicSelection.name}</Typography.Text>
+              <Tag>Map place · OpenStreetMap</Tag>
+              <Typography.Text type="secondary">{geographicResultContext(geographicSelection)}</Typography.Text>
+              <Typography.Text>{geographicSelection.location.coordinates[1].toFixed(6)}, {geographicSelection.location.coordinates[0].toFixed(6)}</Typography.Text>
+              <Space wrap><Button size="small" icon={<Crosshair size={14}/>} onClick={() => setGeographicLocateRevision(value => value + 1)}>Locate</Button>
+                <Button size="small" onClick={() => beginNavigation(geographicSelection.location.coordinates)} disabled={!routingReady}>Navigate</Button>
+                <Button size="small" onClick={() => setGeographicSelection(undefined)}>Close</Button></Space>
+            </Space>
+          </section> : null}
+          {buildingFacts ? <Alert type="info" closable onClose={() => setBuildingFacts(undefined)}
+            message={buildingFacts.estimatedHeight ? "Building · estimated height" : "Building · mapped height"}
+            description={`${buildingFacts.heightMetres.toFixed(1)} m${buildingFacts.estimatedHeight ? " (missing source height; estimated)" : " above mapped ground"}`}/> : null}
           {selectedPlace ? (
             <section className="rockdev-tool-section selected-site-summary" aria-label="Selected place summary">
               <div className="selected-site-summary-heading">
@@ -1407,10 +1445,10 @@ export function RockdevWorkspace({
           ) : null}
 
           {selectedDetectorCandidate ? (
-            <section className="rockdev-tool-section selected-site-summary" aria-label="Selected LiDAR candidate summary">
+            <section className="rockdev-tool-section selected-site-summary" aria-label="Selected Discovery candidate summary">
               <div className="selected-site-summary-heading">
-                <Typography.Text strong>LiDAR candidate</Typography.Text>
-                <Tag color="blue">{(selectedDetectorCandidate.ensembleScore * 100).toFixed(1)}%</Tag>
+                <Typography.Text strong>Discovery candidate</Typography.Text>
+                <Tag color="blue">Rank {selectedDetectorCandidate.score.toFixed(2)}</Tag>
               </div>
               <Typography.Text type="secondary">
                 {selectedDetectorCandidate.candidateKind.toLowerCase().replaceAll("_", " ")} · {selectedDetectorCandidate.status.toLowerCase().replaceAll("_", " ")}
@@ -1522,22 +1560,15 @@ export function RockdevWorkspace({
                       activeSourceIds={activeMapSources.map((source) => source.sourceId)}
                       {...(viewport ? { viewport } : {})}
                       onPortablePackMounted={(pack) => {
-                        if(pack.schemaVersion === 3) {
-                          setPortablePackRevision(pack.outerSha256);
-                          setMapCatalog(pack.manifest.plan.catalog);
-                          return;
-                        }
-                        setMountedPortableImagery(pack.imagery);
-                        setMountedPortableGeology(pack.geology);
+                        setPortablePackRevision(pack.outerSha256);
+                        setMapCatalog(pack.manifest.plan.catalog);
                       }}
                     />
                   ),
                 },
                 ...(offline.online ? [{
                   key: "terrain-review",
-                  label: detectorStatus
-                    ? `Terrain review · ${DETECTOR_STATE_PRESENTATION[detectorStatus.state].label}`
-                    : "Terrain review",
+                  label: "Boulder discovery · Review and learning",
                   children: (
                     <Space direction="vertical" className="site-detail-stack" size="small">
                       <DetectorReviewPanel
@@ -1560,10 +1591,14 @@ export function RockdevWorkspace({
                         }))}
                         onChange={setDetectorCandidateStatus}
                       />
+                      <Select<DiscoveryMapMarker["candidateKind"]> allowClear aria-label="Candidate kind" placeholder="All candidate kinds"
+                        value={detectorKind ?? null} onChange={setDetectorKind}
+                        options={Object.entries(candidatePresentation).map(([value,item])=>({value,label:item.label}))}/>
+                      <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>Include rejected candidates for audit</Checkbox>
                       <label className="detector-field-label">
-                        <Typography.Text>Minimum confidence</Typography.Text>
+                        <Typography.Text>Minimum ranking score</Typography.Text>
                         <InputNumber
-                          aria-label="Minimum detector confidence"
+                          aria-label="Minimum discovery ranking score"
                           min={0}
                           max={1}
                           step={0.05}
@@ -1575,9 +1610,9 @@ export function RockdevWorkspace({
                       <Typography.Text type="secondary">
                         {detectorEnabled
                           ? `${detectorCandidates.length.toLocaleString()} candidates loaded.${detectorLoading?" Loading more…":""}`
-                          : detectorStatus?.hasCandidates
-                            ? "Enable LiDAR candidates in Map tools to show them on the map."
-                            : "No LiDAR candidates are available to display."}
+                          : detectorStatus?.candidateCount
+                            ? "Enable discovery candidates in Map tools to show them on the map."
+                            : "No discovery candidates are available to display."}
                       </Typography.Text>
                       {detectorTruncated?<Alert type="info" message="Showing up to 5,000 candidates. Zoom in to see the rest."/>:null}
                       {detectorError ? <Alert type="warning" showIcon message={detectorError} /> : null}
@@ -1678,6 +1713,8 @@ export function RockdevWorkspace({
               Deletion is permanent and available only for empty direct places. Mergin-owned,
               assigned, promoted, and media-bearing records remain immutable evidence.
             </Typography.Text>
+            {selectedPlace.kind === "BOULDER" && selectedPlace.location ? <DiscoveryAnnotations key={`learning:${selectedPlace.placeId}`} online={offline.online}
+              coordinate={selectedPlace.location.coordinates} boulderId={selectedPlace.placeId} onChanged={()=>setDetectorReloadVersion(n=>n+1)}/> : null}
             <RockdevFieldProjectionPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion}/>
             {detailsOpen && selectedPlace.source === "MERGIN" ? <RockdevPlaceCommandsPanel key={selectedPlace.placeId}
               placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion} onSettled={refreshPlaces} /> : null}
@@ -1712,7 +1749,7 @@ export function RockdevWorkspace({
 
       <Drawer
         className="rockdev-details-drawer"
-        title="LiDAR terrain candidate"
+        title="Discovery candidate"
         width={720}
         open={detectorDetailsOpen && selectedDetectorCandidateId !== undefined}
         onClose={() => setDetectorDetailsOpen(false)}
@@ -1727,11 +1764,12 @@ export function RockdevWorkspace({
             onInspect={() => {
               setView("MAP");
               setDetectorDetailsOpen(false);
+              setDiscoveryLocate(current=>({coordinate:selectedDetectorCandidate.location.coordinates,revision:(current?.revision??0)+1}));
             }}
             onNavigate={(coordinate) => beginNavigation(coordinate)}
             {...(creatableKinds.includes("BOULDER")?{onCreatePlace:(coordinate:[number,number])=>{
               setDetectorDetailsOpen(false);setDraftMarker(coordinate);openCreate("BOULDER");
-              setCreateNationalCandidateId(selectedDetectorCandidate.candidateId);
+              setCreateDiscoveryObjectId(selectedDetectorCandidate.objectId);
               createForm.setFieldsValue({longitude:coordinate[0],latitude:coordinate[1]});
             }}:{})}
             onReviewed={() => {

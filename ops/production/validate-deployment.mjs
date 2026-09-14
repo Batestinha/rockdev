@@ -19,12 +19,10 @@ export function protectedFileMaximumBytes(name) {
 }
 const productionDirectory = fileURLToPath(new URL(".", import.meta.url));
 const composePath = resolve(productionDirectory, "compose.yaml");
-const detectorSeedComposePath = resolve(productionDirectory, "compose.detector-seed.yaml");
 const heavyComposePath = resolve(productionDirectory, "compose.heavy.yaml");
-const nationalComposePath = resolve(productionDirectory, "compose.national.yaml");
 const steadyServices = [
   "database", "api", "web", "map-acquisition", "map-pack-worker",
-  "media-gateway", "media-retention-worker", "detector-tuning-worker",
+  "media-gateway", "media-retention-worker",
   "mergin-database", "mergin-redis", "mergin-server", "mergin-web", "mergin-celery-worker",
   "mergin-celery-beat", "mergin-intake-worker", "mergin-attachment-worker",
   "mergin-offline-publisher",
@@ -37,7 +35,7 @@ const dgtAcquisitionSecretNames = new Set([
   "dgt_agent_platform_client_secret",
   "dgt_agent_machine_delegation",
 ]);
-const productionMigrationTargets = new Set(["083_national_candidate_geography_indexes.sql"]);
+const productionMigrationTargets = new Set(["102_dgt_release_policy_approvals.sql"]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
@@ -53,7 +51,6 @@ const imageKeys = [
   "ROCKDEV_MAP_ACQUISITION_IMAGE", "ROCKDEV_MAP_PACK_WORKER_IMAGE",
   "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE",
   "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE",
-  "ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE",
   "ROCKDEV_RECORDING_PROVIDER_IMAGE",
   "ROCKDEV_MEDIA_GATEWAY_IMAGE", "ROCKDEV_MEDIA_RETENTION_IMAGE",
   "ROCKDEV_MERGIN_SERVER_IMAGE", "ROCKDEV_MERGIN_WEB_IMAGE", "ROCKDEV_MERGIN_POSTGRES_IMAGE",
@@ -83,7 +80,7 @@ const distinctSecretGroups = [
     "media_service_token", "media_retention_token", "media_mergin_import_token",
     "media_mergin_promotion_token", "media_drawpile_export_token", "media_drawpile_read_token",
     "rockdb_source_token", "media_capability_hmac", "drawpile_command_token",
-    "recording_provider_token", "recording_capability_hmac", "detector_import_token", "detector_tuning_token",
+    "recording_provider_token", "recording_capability_hmac", "detector_import_token",
     "dgt_agent_platform_client_secret", "dgt_agent_machine_delegation"],
   ["api_database_password", "operator_database_password", "retention_database_password",
     "map_pack_database_password",
@@ -119,7 +116,7 @@ export function parseEnvironment(text) {
     const value = line.slice(separator + 1);
     invariant(/^[A-Z][A-Z0-9_]*$/u.test(key), `environment_key_invalid:${index + 1}`);
     invariant(!environment.has(key), `environment_key_duplicate:${key}`);
-    const optionalGeology = ["ROCKDEV_MAP_GEOLOGY_FILE_NAME", "ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE"].includes(key);
+    const optionalGeology = ["ROCKDEV_MAP_GEOLOGY_FILE_NAME"].includes(key);
     invariant((value.length > 0 || optionalGeology) && value === value.trim(), `environment_value_invalid:${key}`);
     environment.set(key, value);
   }
@@ -140,17 +137,8 @@ function activeSteadyServices(environment) {
   return steadyServices;
 }
 
-function detectorSourceConfigured(environment) {
-  return requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE") !== "UNCONFIGURED";
-}
-function activeImageKeys(environment) {
-  return [...imageKeys, ...(detectorSourceConfigured(environment) ? ["ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE"] : []),
-    ...(environment.has("ROCKDEV_NATIONAL_SEED_IMAGE") ? ["ROCKDEV_NATIONAL_SEED_IMAGE"] : [])];
-}
-function activeOperatorServices(environment) {
-  return [...operatorServices, ...(detectorSourceConfigured(environment) ? ["detector-source-seed", "detector-rollout-readiness"] : []),
-    ...(environment.has("ROCKDEV_NATIONAL_SEED_IMAGE") ? ["national-data-seed", "national-detector-bootstrap"] : [])];
-}
+function activeImageKeys(environment) { return imageKeys; }
+function activeOperatorServices(environment) { return operatorServices; }
 
 function composeProfileArguments(dgtEnabled) {
   return [
@@ -178,9 +166,13 @@ function validateHttps(value, key, issuer = false) {
 }
 
 export function validateReleaseEnvironment(environment, { allowExample = false } = {}) {
-  invariant(environment.has("ROCKDEV_NATIONAL_SEED_IMAGE") === environment.has("ROCKDEV_NATIONAL_SEED_SHA256"), "national_seed_pair_invalid");
-  if(environment.has("ROCKDEV_NATIONAL_SEED_IMAGE"))invariant(/^[a-f0-9]{64}$/.test(environment.get("ROCKDEV_NATIONAL_SEED_SHA256")), "national_seed_digest_invalid");
-  for (const key of activeImageKeys(environment)) validateImageReference(requireEnvironment(environment, key), key, allowExample);
+  invariant(![...environment.keys()].some(key=>key.startsWith("ROCKDEV_DETECTOR_")||key.startsWith("ROCKDEV_NATIONAL_SEED_")||key.startsWith("ROCKDEV_MAP_PACK_V2_")),"retired_discovery_environment");
+  invariant(["true","false"].includes(requireEnvironment(environment,"ROCKDEV_DISCOVERY_ENABLED")),"discovery_flag_invalid");
+  invariant(requireEnvironment(environment,"ROCKDEV_MAP_IMAGERY_FILE_NAME")==="arrabida-ortofotos-2025-v2.pmtiles" &&
+    requireEnvironment(environment,"ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME")==="arrabida-terrain-render-v2.pmtiles","current_map_release_binding_invalid");
+  for(const key of activeImageKeys(environment))validateImageReference(requireEnvironment(environment,key),key,allowExample);
+
+
   const secretRoot = requireEnvironment(environment, "ROCKDEV_PRODUCTION_SECRET_ROOT");
   invariant(secretRoot === "/etc/topomare/rockdev/secrets", "secret_root_invalid");
   const ports = new Map([
@@ -204,42 +196,16 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "https://rockdev.topomare.de", "drawpile_media_control_origin_invalid");
   invariant(requireEnvironment(environment, "ROCKDEV_MERGIN_WORKSPACE_NAME") === "topomare",
     "mergin_workspace_invalid");
-  const imageryFileName = requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME");
-  const imagerySourceVersion = requireEnvironment(
-    environment,
-    "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
-  );
-  const imageryMinimumZoom = requireEnvironment(environment, "ROCKDEV_MAP_PACK_MINIMUM_ZOOM");
-  const overviewImagery = imageryFileName === "arrabida-ortofotos-2025-v2.pmtiles" &&
-    imagerySourceVersion === "dgt-ortofotos-2025-webp95-z8-19-v2" && imageryMinimumZoom === "8";
-  invariant(overviewImagery, "map_imagery_release_binding_invalid");
-  invariant(requireEnvironment(environment, "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID") ===
-    "arrabida-ortofotos-2025", "map_pack_source_id_invalid");
-  const geologyFileName = environment.get("ROCKDEV_MAP_GEOLOGY_FILE_NAME");
-  const terrainRenderFileName = environment.get("ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME");
-  const mapPackGeologyArchive = environment.get("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE");
-  invariant(
-    terrainRenderFileName === "arrabida-terrain-render-v1.pmtiles" &&
-    ((!geologyFileName && !mapPackGeologyArchive) ||
-      (geologyFileName === "arrabida-lneg-cgp50k-38b-v1.pmtiles" &&
-       mapPackGeologyArchive === "/map-data/arrabida-lneg-cgp50k-38b-v1.pmtiles")), "map_v3_release_binding_invalid");
-  for (const key of ["ROCKDEV_DGT_ACQUISITION_ENABLED", "ROCKDEV_SPATIAL_EPOCH_ENABLED",
-    "ROCKDEV_DETECTOR_GENERATION_ENABLED", "ROCKDEV_DETECTOR_TUNING_ENABLED",
-    "ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED"]) {
-    invariant(["true", "false"].includes(requireEnvironment(environment, key)),
-      `feature_flag_invalid:${key}`);
+  for (const key of ["ROCKDEV_DGT_ACQUISITION_ENABLED", "ROCKDEV_SPATIAL_EPOCH_ENABLED", "ROCKDEV_DISCOVERY_ENABLED", "ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED"]) {
+    invariant(["true","false"].includes(requireEnvironment(environment,key)),`feature_flag_invalid:${key}`);
   }
   const migrationTarget = requireEnvironment(environment, "ROCKDEV_MIGRATION_TARGET");
   invariant(productionMigrationTargets.has(migrationTarget), "migration_target_invalid");
   if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");
   }
-  if (requireEnvironment(environment,"ROCKDEV_DETECTOR_GENERATION_ENABLED")==="true") {
+  if (requireEnvironment(environment,"ROCKDEV_DISCOVERY_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_feature_flag_mismatch");
-  }
-  if (requireEnvironment(environment,"ROCKDEV_DETECTOR_TUNING_ENABLED")==="true") {
-    invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true" &&
-      requireEnvironment(environment,"ROCKDEV_DETECTOR_GENERATION_ENABLED")==="true","tuning_prerequisites_invalid");
   }
   invariant(requireEnvironment(environment, "ROCKDEV_DGT_AGENT_PLATFORM_CLIENT_ID") ===
     "topomare-rockdev-dgt-agent", "dgt_agent_platform_client_invalid");
@@ -253,31 +219,15 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   ).split("@")[1], "dgt_agent_image_digest_mismatch");
   const detectorImageDigest = requireEnvironment(
     environment,
-    "ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST",
+    "ROCKDEV_DISCOVERY_IMAGE_DIGEST",
   );
   invariant(detectorImageDigest === requireEnvironment(
     environment,
     "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE",
   ).split("@")[1], "terrain_detector_image_digest_mismatch");
-  const tuningImageDigest = requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST");
-  invariant(tuningImageDigest === requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE").split("@")[1],
-    "tuning_image_digest_mismatch");
-  invariant(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
-    .test(requireEnvironment(environment, "ROCKDEV_DETECTOR_SUBJECT_UUID")),
-  "detector_subject_invalid");
   invariant(requireEnvironment(environment, "ROCKDEV_DRAWPILE_SIGNING_KEY_ID") !==
     requireEnvironment(environment, "ROCKDEV_DRAWPILE_EXPORT_SIGNING_KEY_ID"),
   "drawpile_signing_key_ids_not_distinct");
-  invariant(["UNCONFIGURED", "SEEDED", "FIELD_REVIEW", "ACTIVE"].includes(
-    requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE")),
-  "detector_rollout_stage_invalid");
-  if (detectorSourceConfigured(environment)) {
-    invariant(/^registration-[a-f0-9]{64}\.json$/u.test(requireEnvironment(environment,"ROCKDEV_DETECTOR_SOURCE_REGISTRATION")),
-      "detector_source_registration_invalid");
-  } else {
-    invariant(!environment.get("ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE") && !environment.get("ROCKDEV_DETECTOR_SOURCE_REGISTRATION"),
-      "unconfigured_detector_source_binding_present");
-  }
   for (const key of ["ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN", "ROCKDEV_ROCKDB_ORIGIN",
     "ROCKDEV_DRAWPILE_ORIGIN", "ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN",
     "ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN"]) validateHttps(requireEnvironment(environment, key), key);
@@ -290,8 +240,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   }
   for (const [key, value] of [
     ["ROCKDEV_DGT_AGENT_IMAGE_DIGEST", dgtAgentImageDigest],
-    ["ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST", detectorImageDigest],
-    ["ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST", tuningImageDigest],
+    ["ROCKDEV_DISCOVERY_IMAGE_DIGEST", detectorImageDigest],
   ]) {
     invariant(allowExample || /^sha256:[a-f0-9]{64}$/u.test(value), `digest_invalid:${key}`);
   }
@@ -333,63 +282,6 @@ export function validateMerginCommandWorkers(model,environment) {
   }
 }
 
-export function validateDetectorTuning(model, environment, { allowExample = false } = {}) {
-  const worker = model.services?.["detector-tuning-worker"], api = model.services?.api;
-  invariant(worker && api, "tuning_service_missing");
-  validateImageReference(worker.image, "detector-tuning-worker.image", allowExample);
-  invariant(worker.image === requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE") &&
-    worker.user === "62004:62004" && worker.read_only === true && worker.privileged !== true &&
-    (worker.cap_drop ?? []).includes("ALL") && (worker.cap_add ?? []).length === 0 &&
-    (worker.security_opt ?? []).includes("no-new-privileges:true") && worker.build === undefined &&
-    worker.command == null && worker.entrypoint == null && worker.env_file == null &&
-    worker.environment?.ROCKDEV_DETECTOR_TUNING_ENABLED === requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_ENABLED"),
-    "tuning_runtime_invalid");
-  const expected = {
-    ROCKDEV_DETECTOR_TUNING_ENABLED: requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_ENABLED"),
-    ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST: requireEnvironment(environment, "ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST"),
-    ROCKDEV_DETECTOR_TUNING_API_ORIGIN: "http://api:3300",
-    ROCKDEV_DETECTOR_TUNING_SOURCE_ROOT: "/var/lib/rockdev-detector",
-    ROCKDEV_DETECTOR_TUNING_TEMP_ROOT: "/tmp/rockdev-detector-tuning",
-    ROCKDEV_DETECTOR_TUNING_TOKEN_FILE: "/run/secrets/detector_tuning_token",
-    ROCKDEV_DETECTOR_TUNING_POLL_MS: "60000",
-    ROCKDEV_DETECTOR_TUNING_NATIVE_TIMEOUT_MS: "900000",
-  };
-  invariant(Object.keys(worker.environment ?? {}).length === Object.keys(expected).length &&
-    Object.entries(expected).every(([key, value]) => worker.environment[key] === value), "tuning_environment_invalid");
-  invariant(Number(worker.mem_limit) > 0 && Number(worker.mem_limit) <= 2 * 1024 ** 3 &&
-    Number(worker.cpus) > 0 && Number(worker.cpus) <= 1 && Number(worker.pids_limit) > 0 && Number(worker.pids_limit) <= 128 &&
-    JSON.stringify(worker.tmpfs) === JSON.stringify(["/tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777"]) &&
-    worker.healthcheck?.test?.join(" ").includes("/tmp/rockdev-detector-tuning/ready"), "tuning_limits_invalid");
-  const mounts = worker.volumes ?? [], secrets = worker.secrets ?? [];
-  invariant(JSON.stringify(serviceNetworks(worker)) === JSON.stringify(["backend"]) && model.networks?.backend?.internal === true &&
-    worker.network_mode === undefined && (worker.ports ?? []).length === 0 && (worker.devices ?? []).length === 0 &&
-    (worker.configs ?? []).length === 0 && (worker.volumes_from ?? []).length === 0 && mounts.length === 1 &&
-    mounts[0].type === "volume" && mounts[0].source === "detector-data" &&
-    mounts[0].target === "/var/lib/rockdev-detector/inputs" && mounts[0].read_only === true &&
-    mounts[0].volume?.nocopy === true && mounts[0].volume?.subpath === "inputs" &&
-    secrets.length === 1 && secrets[0].source === "detector_tuning_token" && secrets[0].target === "detector_tuning_token",
-    "tuning_authority_boundary_invalid");
-  invariant(api.environment?.ROCKDEV_DETECTOR_TUNING_ENABLED === expected.ROCKDEV_DETECTOR_TUNING_ENABLED &&
-    api.environment?.ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST === expected.ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST &&
-    api.environment?.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE === expected.ROCKDEV_DETECTOR_TUNING_TOKEN_FILE &&
-    (api.secrets ?? []).filter(secret => secret.source === "detector_tuning_token" && secret.target === "detector_tuning_token").length === 1,
-    "tuning_api_binding_invalid");
-  for (const [name, service] of Object.entries(model.services)) {
-    invariant(["api", "detector-tuning-worker"].includes(name) ||
-      !(service.secrets ?? []).some(secret => secret.source === "detector_tuning_token"), `tuning_token_exposed:${name}`);
-  }
-}
-
-export function validateTuningSecret(secretFiles) {
-  const token = secretFiles.get("detector_tuning_token")?.toString("utf8").trim();
-  invariant(/^[A-Za-z0-9._~-]{32,512}$/u.test(token ?? ""), "tuning_token_invalid");
-  for (const name of distinctSecretGroups[0]) {
-    if (name !== "detector_tuning_token" && secretFiles.has(name)) {
-      invariant(token !== secretFiles.get(name).toString("utf8").trim(), `tuning_token_reused:${name}`);
-    }
-  }
-}
-
 export function validateRenderedCompose(
   model,
   environment,
@@ -399,23 +291,8 @@ export function validateRenderedCompose(
     "compose_project_invalid");
   invariant(model?.name === projectName, "compose_project_invalid");
   const dgtEnabled = dgtAcquisitionEnabled(environment);
-  if(environment.has("ROCKDEV_NATIONAL_SEED_IMAGE")) {
-    const seed=model.services?.["national-data-seed"], bootstrap=model.services?.["national-detector-bootstrap"];
-    invariant(seed?.image===environment.get("ROCKDEV_NATIONAL_SEED_IMAGE") && seed.user==="62004:62004" &&
-      seed.network_mode==="none" && serviceNetworks(seed).length===0 && Number(seed.mem_limit)===192*1024**2 &&
-      JSON.stringify(seed.command)===JSON.stringify(["/seed","/var/lib/rockdev-detector",environment.get("ROCKDEV_NATIONAL_SEED_SHA256")]) &&
-      (seed.cap_add??[]).length===0 && (seed.secrets??[]).length===0 && seed.volumes?.length===3 &&
-      [["detector-data","/var/lib/rockdev-detector",false],["map-data","/map-data",true],["dgt-acquisition-data","/var/lib/rockdev-dgt-acquisition",true]].every(([source,target,ro])=>
-        seed.volumes.some(v=>v.type==="volume"&&v.source===source&&v.target===target&&(v.read_only===true)===ro)), "national_seed_boundary_invalid");
-    invariant(bootstrap?.image===environment.get("ROCKDEV_OPERATOR_IMAGE") &&
-      JSON.stringify(serviceNetworks(bootstrap))===JSON.stringify(["backend"]) &&
-      Number(bootstrap.mem_limit)===384*1024**2 && (bootstrap.cap_add??[]).length===0 && (bootstrap.volumes??[]).length===0 &&
-      JSON.stringify(bootstrap.command)===JSON.stringify(["scripts/bootstrap-national-detector.ts","--manifest","/run/secrets/provisioning-manifest",
-        "--bootstrap","/run/secrets/national-bootstrap","--boundary","/run/secrets/national-boundary","--routes","/run/secrets/national-routes",
-        "--agent-image-digest",environment.get("ROCKDEV_DGT_AGENT_IMAGE_DIGEST")]) &&
-      hasExactValues((bootstrap.secrets??[]).map(s=>s.source),["mergin_provisioning_manifest","mergin_operator_database_credential","national_bootstrap","national_boundary","national_routes"]),
-      "national_bootstrap_boundary_invalid");
-  }else invariant(!model.services?.["national-data-seed"]&&!model.services?.["national-detector-bootstrap"], "national_unconfigured_service_present");
+  invariant(!model.services?.["national-data-seed"] && !model.services?.["national-detector-bootstrap"] &&
+    !model.services?.["detector-tuning-worker"], "retired_discovery_service_present");
   for (const serviceName of [...activeSteadyServices(environment), ...activeOperatorServices(environment)]) {
     const service = model.services?.[serviceName];
     invariant(service !== undefined, `compose_service_missing:${serviceName}`);
@@ -518,12 +395,14 @@ export function validateRenderedCompose(
   invariant(
     api.environment?.ROCKDEV_MAP_CATALOG_FILE === "/map-data/catalog.json" &&
     api.environment?.ROCKDEV_MAP_CACHE_ROOT === "/map-cache" &&
+    api.environment?.ROCKDEV_DISCOVERY_DATA_ROOT === "/var/lib/rockdev-detector" &&
+    api.environment?.ROCKDEV_DISCOVERY_IMAGE_DIGEST === requireEnvironment(environment,"ROCKDEV_DISCOVERY_IMAGE_DIGEST") &&
+    api.environment?.ROCKDEV_DGT_AGENT_IMAGE_DIGEST === requireEnvironment(environment,"ROCKDEV_DGT_AGENT_IMAGE_DIGEST") &&
+    (api.volumes??[]).some(m=>m.source==="detector-data"&&m.target==="/var/lib/rockdev-detector"&&m.read_only===true) &&
     (api.volumes ?? []).some(mount=>mount.source === "map-data" && mount.target === "/map-cache" &&
       mount.volume?.subpath === "national-cache" && mount.read_only !== true) &&
-    api.environment?.ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE ===
+    api.environment?.ROCKDEV_DISCOVERY_TOKEN_FILE ===
       "/run/secrets/detector-import-token" &&
-    api.environment?.ROCKDEV_DETECTOR_SUBJECT_UUID ===
-      requireEnvironment(environment, "ROCKDEV_DETECTOR_SUBJECT_UUID") &&
     (api.volumes ?? []).some((mount) => mount.source === "map-data" &&
       mount.target === "/map-data" && mount.read_only === true) &&
     (api.secrets ?? []).some((secret) => secret.source === "detector_import_token" &&
@@ -535,8 +414,8 @@ export function validateRenderedCompose(
       requireEnvironment(environment, "ROCKDEV_DGT_ACQUISITION_ENABLED") &&
     api.environment?.ROCKDEV_SPATIAL_EPOCH_ENABLED ===
       requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") &&
-    api.environment?.ROCKDEV_DETECTOR_GENERATION_ENABLED ===
-      requireEnvironment(environment, "ROCKDEV_DETECTOR_GENERATION_ENABLED"),
+    api.environment?.ROCKDEV_DISCOVERY_ENABLED ===
+      requireEnvironment(environment, "ROCKDEV_DISCOVERY_ENABLED"),
     "rockdev_feature_flag_configuration_invalid",
   );
   const migrationTarget = requireEnvironment(environment, "ROCKDEV_MIGRATION_TARGET");
@@ -566,16 +445,7 @@ export function validateRenderedCompose(
     JSON.stringify(mapPackWorker.profiles) === JSON.stringify(["heavy"]) &&
     mapPackWorker.environment?.ROCKDEV_MAP_PACK_DATABASE_URL_FILE ===
       "/run/secrets/database-url" &&
-    mapPackWorker.environment?.ROCKDEV_MAP_PACK_MASTER_ARCHIVE ===
-      `/map-data/${requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME")}` &&
-    mapPackWorker.environment?.ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID ===
-      requireEnvironment(environment, "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID") &&
-    mapPackWorker.environment?.ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION ===
-      requireEnvironment(environment, "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION") &&
-    String(mapPackWorker.environment?.ROCKDEV_MAP_PACK_MINIMUM_ZOOM) ===
-      requireEnvironment(environment, "ROCKDEV_MAP_PACK_MINIMUM_ZOOM") &&
-    (mapPackWorker.environment?.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE ?? "") ===
-      (environment.get("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE") ?? "") &&
+    mapPackWorker.environment?.ROCKDEV_MAP_PACK_ARCHIVE_ROOT === "/map-data" &&
     (mapPackWorker.volumes ?? []).some((mount) => mount.source === "map-data" &&
       mount.target === "/map-data" && mount.read_only === true) &&
     (mapPackWorker.volumes ?? []).some((mount) => mount.source === "map-pack-data" &&
@@ -589,22 +459,17 @@ export function validateRenderedCompose(
     detectorWorker.image ===
       requireEnvironment(environment, "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE") &&
     JSON.stringify(serviceNetworks(detectorWorker)) === JSON.stringify(["backend"]) &&
-    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_API_ORIGIN === "http://api:3300" &&
-    ["ROCKDEV_TERRAIN_DETECTOR_BUILD_SCRIPT", "ROCKDEV_TERRAIN_DETECTOR_TSX_EXECUTABLE",
-      "ROCKDEV_TERRAIN_DETECTOR_GENERATOR_SCRIPT"].every(key => detectorWorker.environment?.[key] === undefined) &&
-    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_PYTHON_EXECUTABLE ===
-      "/opt/geospatial/bin/python" &&
-    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_CLIFF_GENERATOR_SCRIPT ===
-      "/workspace/scripts/generate-cliff-toe-candidates.py" &&
-    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_MANUAL_EXTRACTOR_SCRIPT ===
-      "/workspace/scripts/extract-manual-boulder-features.py" &&
-    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST ===
-      requireEnvironment(environment, "ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST") &&
-    (allowExample || /^sha256:[a-f0-9]{64}$/u.test(
-      detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST ?? "",
-    )) &&
-    detectorWorker.environment?.ROCKDEV_TERRAIN_DETECTOR_IMPORT_TOKEN_FILE ===
-      "/run/secrets/detector-import-token" &&
+    detectorWorker.environment?.ROCKDEV_DISCOVERY_API_ORIGIN === "http://api:3300" &&
+    !Object.keys(detectorWorker.environment??{}).some(key=>key.startsWith("ROCKDEV_TERRAIN_DETECTOR_")||key.startsWith("ROCKDEV_DETECTOR_")) &&
+    detectorWorker.environment?.ROCKDEV_DISCOVERY_PYTHON_EXECUTABLE === "/opt/geospatial/bin/python" &&
+    detectorWorker.environment?.ROCKDEV_DISCOVERY_NATIVE_DIRECTORY === "/workspace/scripts" &&
+    detectorWorker.environment?.ROCKDEV_DISCOVERY_MODELS_ROOT === "/opt/rockdev-models" &&
+    detectorWorker.environment?.ROCKDEV_DISCOVERY_ACQUISITION_ROOT === "/var/lib/rockdev-dgt-acquisition/objects" &&
+    detectorWorker.environment?.ROCKDEV_DISCOVERY_DATA_ROOT === "/var/lib/rockdev-detector" &&
+    detectorWorker.environment?.ROCKDEV_DISCOVERY_IMAGE_DIGEST === requireEnvironment(environment,"ROCKDEV_DISCOVERY_IMAGE_DIGEST") &&
+    detectorWorker.environment?.ROCKDEV_DISCOVERY_TOKEN_FILE === "/run/secrets/detector-import-token" &&
+    Number(detectorWorker.mem_limit)===1792*1024**2 && Number(detectorWorker.memswap_limit)===1792*1024**2 &&
+    Number(detectorWorker.cpus)===1 && Number(detectorWorker.pids_limit)<=128 &&
     detectorWorker.environment?.ROCKDEV_HEAVY_RUN_ONCE === "true" &&
     JSON.stringify(detectorWorker.profiles) === JSON.stringify(["heavy"]) &&
     detectorWorker.restart === "no" &&
@@ -624,41 +489,7 @@ export function validateRenderedCompose(
       JSON.stringify(["CHOWN", "FOWNER", "DAC_OVERRIDE"]),
     "terrain_detector_initializer_boundary_invalid",
   );
-  if (detectorSourceConfigured(environment)) {
-    const detectorSourceSeed = model.services["detector-source-seed"];
-    invariant(
-      detectorSourceSeed.image ===
-        requireEnvironment(environment, "ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE") &&
-      detectorSourceSeed.network_mode === "none" &&
-      detectorSourceSeed.user === "62004:62004" &&
-      detectorSourceSeed.restart === "no" &&
-      (detectorSourceSeed.volumes ?? []).some((mount) =>
-        mount.source === "detector-data" && mount.target === "/var/lib/rockdev-detector" &&
-        mount.read_only !== true),
-      "terrain_detector_source_seed_boundary_invalid",
-    );
-    const detectorReadiness = model.services["detector-rollout-readiness"];
-    const detectorReadinessCommand = detectorReadiness.command ?? [];
-    const registrationArgument = detectorReadinessCommand.indexOf("--registration");
-    invariant(
-      detectorReadiness.image === requireEnvironment(environment, "ROCKDEV_OPERATOR_IMAGE") &&
-      detectorReadiness.user === "62004:62004" &&
-      JSON.stringify(serviceNetworks(detectorReadiness)) === JSON.stringify(["backend"]) &&
-      detectorReadinessCommand.includes(
-        requireEnvironment(environment, "ROCKDEV_DETECTOR_ROLLOUT_STAGE")) &&
-      registrationArgument >= 0 &&
-      detectorReadinessCommand[registrationArgument + 1] === requireEnvironment(environment,"ROCKDEV_DETECTOR_SOURCE_REGISTRATION") &&
-      !detectorReadinessCommand.includes("--detector-generation-enabled") &&
-      (detectorReadiness.volumes ?? []).some((mount) =>
-        mount.source === "detector-data" && mount.target === "/var/lib/rockdev-detector" &&
-        mount.read_only === true) &&
-      (detectorReadiness.secrets ?? []).some((secret) =>
-        secret.source === "detector_import_token" && secret.target === "detector-import-token"),
-      "terrain_detector_rollout_readiness_boundary_invalid",
-    );
-  } else {
-    invariant(!model.services["detector-source-seed"] && !model.services["detector-rollout-readiness"], "unconfigured_detector_source_service_present");
-  }
+  invariant(!model.services["detector-tuning-worker"]&&!model.services["detector-source-seed"]&&!model.services["detector-rollout-readiness"],"retired_detector_service_present");
   const dgtAgent = model.services[dgtAcquisitionService];
   if (dgtEnabled) {
     invariant(
@@ -807,7 +638,7 @@ export function validateRenderedCompose(
     secretNames.push(secret.name);
     secretFiles.push(secret.file);
   }
-  const expectedSecretCount = (dgtEnabled ? 70 : 68) + (environment.has("ROCKDEV_NATIONAL_SEED_IMAGE") ? 3 : 0);
+  const expectedSecretCount = (dgtEnabled ? 69 : 67);
   invariant(secretNames.length === expectedSecretCount &&
     new Set(secretNames).size === secretNames.length &&
     new Set(secretFiles).size === secretFiles.length, "secret_files_not_distinct");
@@ -827,7 +658,6 @@ export function validateRenderedCompose(
     }
   }
   validateMerginCommandWorkers(model,environment);
-  validateDetectorTuning(model, environment, { allowExample });
   validateReleaseEnvironment(environment, { allowExample });
 }
 
@@ -840,13 +670,11 @@ function command(commandName, arguments_, options = {}) {
 export function renderCompose(
   environmentPath,
   projectName = "rockdev",
-  { dgtEnabled = false, detectorSeedEnabled = true, nationalSeedEnabled = false } = {},
+  { dgtEnabled = false } = {},
 ) {
   return JSON.parse(command("docker", ["compose", "--project-name", projectName,
     "--env-file", environmentPath,
     "--file", composePath, "--file", heavyComposePath,
-    ...(detectorSeedEnabled ? ["--file", detectorSeedComposePath] : []),
-    ...(nationalSeedEnabled ? ["--file", nationalComposePath] : []),
     ...composeProfileArguments(dgtEnabled),
     "config", "--format", "json"]));
 }
@@ -878,153 +706,7 @@ function hasExactValues(values, expected) {
 }
 
 export function validateGeospatialDeploymentManifest(geospatial, environment) {
-  if(geospatial?.schemaVersion===4)return validateNationalGeospatialDeployment(geospatial,environment);
-  const sources = geospatial?.catalog?.sources;
-  const artifacts = geospatial?.artifacts;
-  const isV3 = geospatial?.schemaVersion === 3 &&
-    geospatial.contract === "topomare.rockdev.geospatial-deployment.v3";
-  const hostedSources = Array.isArray(sources)
-    ? sources.filter((source) => hostedMapSourceKinds.has(source?.kind))
-    : [];
-  const archiveBindings = [...hostedSources];
-  if (geospatial?.catalog?.contract === "topomare.rockdev.map-catalog.v3" &&
-      geospatial.catalog.trailRoutingGraph) {
-    archiveBindings.push({
-      sourceId: "arrabida-trail-routing",
-      ...geospatial.catalog.trailRoutingGraph,
-    });
-  }
-  const artifactsBySource = Array.isArray(artifacts)
-    ? new Map(artifacts.map((artifact) => [artifact?.sourceId, artifact]))
-    : new Map();
-  const imagery = Array.isArray(sources)
-    ? sources.find((source) => source?.sourceId === "arrabida-ortofotos-2025")
-    : undefined;
-  const imageryArtifact = artifactsBySource.get("arrabida-ortofotos-2025");
-  const overviewImagery = imagery?.sourceVersion === "dgt-ortofotos-2025-webp95-z8-19-v2" &&
-    imagery?.minimumZoom === 8 && imagery?.maximumZoom === 19 &&
-    imageryArtifact?.fileName === "arrabida-ortofotos-2025-v2.pmtiles";
-  const hasGeology = Array.isArray(sources) && sources.some((source) =>
-    source?.sourceId === "arrabida-lneg-cgp50k-38b");
-  const environmentValid = !environment || (
-    imageryArtifact?.fileName === requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME") &&
-    imagery?.sourceId === requireEnvironment(
-      environment,
-      "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID",
-    ) &&
-    imagery?.sourceVersion === requireEnvironment(
-      environment,
-      "ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
-    ) &&
-    String(imagery?.minimumZoom) === requireEnvironment(environment, "ROCKDEV_MAP_PACK_MINIMUM_ZOOM") &&
-    artifactsBySource.get("arrabida-terrain-render")?.fileName ===
-      requireEnvironment(environment, "ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME") &&
-    (hasGeology ? (
-      artifactsBySource.get("arrabida-lneg-cgp50k-38b")?.fileName ===
-        requireEnvironment(environment, "ROCKDEV_MAP_GEOLOGY_FILE_NAME") &&
-      `/map-data/${artifactsBySource.get("arrabida-lneg-cgp50k-38b")?.fileName}` ===
-        requireEnvironment(environment, "ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE")
-    ) : !environment.get("ROCKDEV_MAP_GEOLOGY_FILE_NAME") &&
-      !environment.get("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE"))
-  );
-  const expectedV3Sources = [
-    "portugal-vector", "arrabida-ortofotos-2025", ...(hasGeology ? ["arrabida-lneg-cgp50k-38b"] : []),
-    "arrabida-trails", "arrabida-base-dem", "arrabida-lidar-dem",
-    "arrabida-terrain-render", "arrabida-lidar-slope", "arrabida-lidar-contours",
-  ];
-  const expectedV3Files = new Map([
-    ["portugal-vector", "portugal.pmtiles"],
-    ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v2.pmtiles"],
-    ["arrabida-lneg-cgp50k-38b", "arrabida-lneg-cgp50k-38b-v1.pmtiles"],
-    ["arrabida-trails", "arrabida-trails-v1.pmtiles"],
-    ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf"],
-    ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles"],
-    ["arrabida-lidar-dem", "arrabida-lidar-dem-v2.pmtiles"],
-    ["arrabida-terrain-render", "arrabida-terrain-render-v1.pmtiles"],
-    ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles"],
-    ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles"],
-  ]);
-  const v3SourcesById = isV3 && Array.isArray(sources)
-    ? new Map(sources.map((source) => [source?.sourceId, source]))
-    : new Map();
-  const geology = v3SourcesById.get("arrabida-lneg-cgp50k-38b");
-  const terrainRender = v3SourcesById.get("arrabida-terrain-render");
-  const analysisTerrain = v3SourcesById.get("arrabida-lidar-dem");
-  const baseTerrain = v3SourcesById.get("arrabida-base-dem");
-  const expectedChangedV3 = [
-    "arrabida-ortofotos-2025", ...(hasGeology ? ["arrabida-lneg-cgp50k-38b"] : []), "arrabida-terrain-render",
-  ];
-  const receipts = isV3 && Array.isArray(geospatial.derivationReceipts)
-    ? geospatial.derivationReceipts : [];
-  const receiptTargets = new Map([
-    ["IMAGERY_OVERVIEW", "arrabida-ortofotos-2025"],
-    ["GEOLOGY_RASTER", "arrabida-lneg-cgp50k-38b"],
-    ["TERRAIN_RENDER", "arrabida-terrain-render"],
-  ]);
-  if (!hasGeology) receiptTargets.delete("GEOLOGY_RASTER");
-  const v3Valid = (
-    geospatial.environment === "PRODUCTION" && geospatial.usageClass === "NON_COMMERCIAL" &&
-    typeof geospatial.deploymentId === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
-      .test(geospatial.deploymentId) &&
-    typeof geospatial.previousCatalogVersion === "string" &&
-    geospatial.previousCatalogVersion.length > 0 &&
-    geospatial.previousCatalogVersion !== geospatial.catalog?.catalogVersion &&
-    hasExactValues(geospatial.changedCatalogIds, expectedChangedV3) &&
-    hasExactValues(geospatial.changedArtifactIds, expectedChangedV3) &&
-    hasExactValues(sources?.map((source) => source?.sourceId), expectedV3Sources) &&
-    v3SourcesById.size === expectedV3Sources.length &&
-    (!hasGeology || (geology?.kind === "GEOLOGY_RASTER_PMTILES" && geology?.role === "GEOLOGY_OVERLAY" &&
-    geology?.initialOpacity === 0.55 && geology?.initiallyVisible === false &&
-    geology?.rights?.analysisAllowed === false &&
-    hasExactValues(geology?.rights?.useRestrictions, ["NON_COMMERCIAL"]) &&
-    geology?.lneg?.sheet === "38-B" && geology?.lneg?.scaleDenominator === 50_000 &&
-    geology?.lneg?.sourceCrs === "EPSG:3763")) &&
-    terrainRender?.kind === "RASTER_DEM_PMTILES" &&
-    terrainRender?.resolutionClass === "RENDER" &&
-    terrainRender?.terrainPurpose === "VISUALIZATION" &&
-    terrainRender?.displayExaggeration === 0.75 &&
-    terrainRender?.derivation?.algorithm === "GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1" &&
-    analysisTerrain?.resolutionClass === "DETAIL" &&
-    analysisTerrain?.terrainPurpose === "ANALYSIS" &&
-    baseTerrain?.resolutionClass === "BASE" && baseTerrain?.terrainPurpose === "BOTH" &&
-    receipts.length === receiptTargets.size &&
-    new Set(receipts.map((receipt) => receipt?.kind)).size === receiptTargets.size &&
-    receipts.every((receipt) => {
-      const artifactId = receiptTargets.get(receipt?.kind);
-      const artifact = artifactsBySource.get(artifactId);
-      return artifactId !== undefined && artifact !== undefined &&
-        /^sha256:[a-f0-9]{64}$/u.test(receipt?.toolImageDigest ?? "") &&
-        /^[a-f0-9]{64}$/u.test(receipt?.parametersSha256 ?? "") &&
-        /^[a-f0-9]{64}$/u.test(receipt?.receiptSha256 ?? "") &&
-        Array.isArray(receipt?.inputs) && receipt.inputs.length > 0 &&
-        Array.isArray(receipt?.outputs) && receipt.outputs.some((output) =>
-          output?.artifactId === artifactId && output?.sha256 === artifact.sha256);
-    }) &&
-    Array.isArray(artifacts) && artifacts.every((artifact) =>
-      artifact?.artifactId === artifact?.sourceId &&
-      artifact?.fileName === expectedV3Files.get(artifact?.sourceId))
-  );
-  invariant(
-    isV3 && overviewImagery && environmentValid && v3Valid &&
-    geospatial.publicMapOrigin === "https://rockdev.topomare.de" &&
-    geospatial.catalog?.schemaVersion === 3 &&
-    geospatial.catalog.contract === "topomare.rockdev.map-catalog.v3" &&
-    Array.isArray(sources) && sources.length === expectedV3Sources.length && hostedSources.length === expectedV3Sources.length &&
-    archiveBindings.length === expectedV3Sources.length + 1 &&
-    Array.isArray(artifacts) && artifacts.length === archiveBindings.length &&
-    artifactsBySource.size === artifacts.length &&
-    archiveBindings.every((source) => {
-      const artifact = artifactsBySource.get(source.sourceId);
-      return artifact !== undefined && artifact.sha256 === source.archiveSha256 &&
-        artifact.byteSize === source.archiveByteSize &&
-        artifact.artifactId === source.sourceId &&
-        source.archiveUrl === `${geospatial.publicMapOrigin}/maps/${artifact.fileName}` &&
-        artifact.acquisitionUrl ===
-          `${geospatial.publicMapOrigin}/acquisition/${artifact.fileName}`;
-    }),
-    "geospatial_deployment_manifest_invalid",
-  );
+  return validateNationalGeospatialDeployment(geospatial,environment);
 }
 
 function validateTlsPair(secretFiles, certificateName, keyName, hostname) {
@@ -1145,7 +827,6 @@ export async function validateHostSecretFiles(model, environment) {
       await handle?.close().catch(() => undefined);
     }
   }
-  validateTuningSecret(secretFiles);
   for (const group of equalSecretGroups) {
     const expected = secretFiles.get(group[0]);
     invariant(group.every((name) => equalBytes(expected, secretFiles.get(name))),
@@ -1308,11 +989,6 @@ async function runLive(environmentPath, environment, model, projectName) {
   command("docker", ["compose", "--project-name", projectName, "--env-file", environmentPath,
     "--file", composePath, ...profileArguments,
     "run", "--rm", "--no-deps", "release-readiness"]);
-  if (detectorSourceConfigured(environment)) {
-    command("docker", ["compose", "--project-name", projectName, "--env-file", environmentPath,
-      "--file", composePath, "--file", detectorSeedComposePath, ...profileArguments,
-      "run", "--rm", "--no-deps", "detector-rollout-readiness"]);
-  }
   validateLocalImages(environment);
 }
 
@@ -1344,8 +1020,6 @@ export async function validateDeployment({
   const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
   const model = renderCompose(environmentPath, projectName, {
     dgtEnabled: dgtAcquisitionEnabled(environment),
-    detectorSeedEnabled: detectorSourceConfigured(environment),
-    nationalSeedEnabled: environment.has("ROCKDEV_NATIONAL_SEED_IMAGE"),
   });
   validateRenderedCompose(model, environment, { allowExample, projectName });
   if (!allowExample) {
@@ -1360,7 +1034,7 @@ export async function validateDeployment({
     status: "passed",
     checks: mode === "live"
       ? ["release_configuration", "local_images", "containers", "loopback_health",
-        "database_readiness", ...(detectorSourceConfigured(environment) ? ["detector_rollout_stage"] : ["detector_source_unconfigured"]), "host_secret_files"]
+        "database_readiness", "discovery_current_contract", "host_secret_files"]
       : ["release_configuration", ...(allowExample ? [] : ["host_secret_files", "local_images"])],
     checkedAt: new Date().toISOString(),
   };

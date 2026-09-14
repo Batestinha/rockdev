@@ -65,7 +65,6 @@ WORKDIR /src
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/map-delivery/package.json packages/map-delivery/package.json
-COPY packages/detector-tuning/package.json packages/detector-tuning/package.json
 COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
 COPY services/api/package.json services/api/package.json
@@ -76,7 +75,6 @@ COPY services/media-gateway/package.json services/media-gateway/package.json
 COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
 COPY services/map-pack-worker/package.json services/map-pack-worker/package.json
 COPY services/terrain-detector-worker/package.json services/terrain-detector-worker/package.json
-COPY services/detector-tuning-worker/package.json services/detector-tuning-worker/package.json
 COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
 RUN npm ci
@@ -113,8 +111,11 @@ FROM node-runtime AS media-retention-worker
 CMD ["node", "services/media-retention-worker/dist/main.js"]
 
 FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS map-pack-worker
+USER 0
 WORKDIR /app
 ENV NODE_ENV=production
+RUN rm -rf /app/node_modules /app/packages /app/services /workspace \
+    && mkdir -p /workspace/scripts
 COPY --from=production-files /src/node_modules node_modules
 COPY --from=production-files /src/packages packages
 COPY --from=production-files /src/services/map-pack-worker services/map-pack-worker
@@ -122,44 +123,54 @@ COPY --from=build --chmod=0555 /src/scripts/build-national-pack-imagery.py /work
 RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
 USER 62004:62004
 ENTRYPOINT ["node", "services/map-pack-worker/dist/main.js"]
+CMD []
 
-FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS terrain-detector-worker
+FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS discovery-native-runtime
+USER 0
 WORKDIR /app
-ENV NODE_ENV=production
+ENV NODE_ENV=production HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 TOKENIZERS_PARALLELISM=false \
+    TORCHINDUCTOR_CACHE_DIR=/tmp/rockdev-discovery-torchinductor \
+    TORCH_HOME=/tmp/rockdev-discovery-torch HF_HOME=/tmp/rockdev-discovery-hf \
+    PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2
+# Reviewed geospatial bases may themselves be an earlier worker image. Retain
+# the toolchain, but remove inherited application/source execution paths.
+RUN rm -rf /app/node_modules /app/packages /app/services /workspace \
+    && mkdir -p /workspace/scripts
+COPY ops/images/discovery-ml.requirements.txt /tmp/discovery-ml.requirements.txt
+RUN /opt/geospatial/bin/python -m pip install --no-cache-dir --disable-pip-version-check -r /tmp/discovery-ml.requirements.txt
+COPY ops/images/discovery-models.json /tmp/discovery-models.json
+COPY scripts/fetch-discovery-models.py /tmp/fetch-discovery-models.py
+RUN /opt/geospatial/bin/python /tmp/fetch-discovery-models.py --manifest /tmp/discovery-models.json --output /opt/rockdev-models \
+    && chmod -R a+rX /opt/rockdev-models \
+    && rm /tmp/fetch-discovery-models.py /tmp/discovery-models.json /tmp/discovery-ml.requirements.txt
+COPY --chmod=0555 scripts/discover-terrain.py scripts/prepare-national-detector-cell.py /workspace/scripts/
+COPY --chmod=0555 scripts/discovery-ml.py scripts/discovery_ml.py scripts/discovery_rgb.py scripts/prepare-discovery-imagery.py scripts/prepare-discovery-scenes.py scripts/inspect-discovery-source.py /workspace/scripts/
+RUN /opt/geospatial/bin/python -c 'import torch, torchvision, transformers, rasterio, scipy, shapely; assert not torch.cuda.is_available()'
+USER 62004:62004
+ENTRYPOINT []
+CMD []
+
+FROM discovery-native-runtime AS terrain-detector-worker
 COPY --from=production-files /src/node_modules node_modules
 COPY --from=production-files /src/packages packages
 COPY --from=production-files /src/services/terrain-detector-worker services/terrain-detector-worker
-COPY --from=build --chmod=0555 /src/scripts/generate-cliff-toe-candidates.py /workspace/scripts/generate-cliff-toe-candidates.py
-COPY --from=build --chmod=0555 /src/scripts/prepare-national-detector-cell.py /workspace/scripts/prepare-national-detector-cell.py
-COPY --from=build --chmod=0555 /src/scripts/extract-manual-boulder-features.py /workspace/scripts/extract-manual-boulder-features.py
-COPY --from=build --chmod=0555 /src/scripts/national-detector-learning.py /src/scripts/train-terrain-detector.py /src/scripts/prepare-national-acquired-source.py /workspace/scripts/
 RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
 USER 62004:62004
 ENTRYPOINT ["node", "services/terrain-detector-worker/dist/main.js"]
 
 FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS dgt-acquisition-agent
+USER 0
 WORKDIR /app
 ENV NODE_ENV=production
+RUN rm -rf /app/node_modules /app/packages /app/services /workspace
 COPY --from=production-files /src/node_modules node_modules
 COPY --from=production-files /src/packages packages
 COPY --from=production-files /src/services/dgt-acquisition-agent services/dgt-acquisition-agent
 RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
 USER 62004:62004
 ENTRYPOINT ["node", "services/dgt-acquisition-agent/dist/main.js"]
+CMD []
 
-FROM ${ROCKDEV_GEOSPATIAL_IMAGE} AS detector-tuning-worker
-WORKDIR /app
-ENV NODE_ENV=production
-COPY --from=production-files /src/node_modules node_modules
-COPY --from=production-files /src/packages packages
-COPY --from=production-files /src/services/detector-tuning-worker services/detector-tuning-worker
-COPY --from=build --chmod=0555 /src/scripts/detector-tuning-terrain.py /workspace/scripts/detector-tuning-terrain.py
-COPY --from=build --chmod=0555 /src/scripts/generate-cliff-toe-candidates.py /workspace/scripts/generate-cliff-toe-candidates.py
-RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
-RUN node --input-type=module -e 'await import("@topomare/rockdev-detector-tuning")'
-RUN /opt/geospatial/bin/python -c 'import rasterio, numpy; from osgeo import ogr'
-USER 62004:62004
-ENTRYPOINT ["node", "services/detector-tuning-worker/dist/main.js"]
 
 FROM node-runtime AS mergin-intake-worker
 CMD ["node", "services/api/dist/rockdev/mergin-intake-worker-main.js"]
@@ -271,95 +282,6 @@ RUN set -eu; \
     mv /tmp/default.conf /etc/nginx/conf.d/default.conf
 USER 101:101
 
-FROM ${ROCKDEV_NGINX_IMAGE} AS map-acquisition
-ARG ROCKDEV_SOURCE_COMMIT
-ARG ROCKDEV_SOURCE_TREE
-ARG ROCKDEV_MAP_CATALOG_VERSION
-ARG ROCKDEV_MAP_PORTUGAL_SHA256
-ARG ROCKDEV_MAP_PORTUGAL_BYTE_SIZE
-ARG ROCKDEV_MAP_IMAGERY_SHA256
-ARG ROCKDEV_MAP_IMAGERY_BYTE_SIZE
-ARG ROCKDEV_MAP_IMAGERY_FILE_NAME
-ARG ROCKDEV_MAP_TRAILS_SHA256
-ARG ROCKDEV_MAP_TRAILS_BYTE_SIZE
-ARG ROCKDEV_MAP_TRAIL_ROUTING_SHA256
-ARG ROCKDEV_MAP_TRAIL_ROUTING_BYTE_SIZE
-ARG ROCKDEV_MAP_BASE_DEM_SHA256
-ARG ROCKDEV_MAP_BASE_DEM_BYTE_SIZE
-ARG ROCKDEV_MAP_LIDAR_DEM_SHA256
-ARG ROCKDEV_MAP_LIDAR_DEM_BYTE_SIZE
-ARG ROCKDEV_MAP_LIDAR_SLOPE_SHA256
-ARG ROCKDEV_MAP_LIDAR_SLOPE_BYTE_SIZE
-ARG ROCKDEV_MAP_LIDAR_CONTOURS_SHA256
-ARG ROCKDEV_MAP_LIDAR_CONTOURS_BYTE_SIZE
-LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
-      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
-      de.topomare.rockdev.map-catalog-version=${ROCKDEV_MAP_CATALOG_VERSION} \
-      de.topomare.rockdev.map-portugal-sha256=${ROCKDEV_MAP_PORTUGAL_SHA256} \
-      de.topomare.rockdev.map-imagery-sha256=${ROCKDEV_MAP_IMAGERY_SHA256} \
-      de.topomare.rockdev.map-imagery-file-name=${ROCKDEV_MAP_IMAGERY_FILE_NAME} \
-      de.topomare.rockdev.map-trails-sha256=${ROCKDEV_MAP_TRAILS_SHA256} \
-      de.topomare.rockdev.map-trail-routing-sha256=${ROCKDEV_MAP_TRAIL_ROUTING_SHA256} \
-      de.topomare.rockdev.map-base-dem-sha256=${ROCKDEV_MAP_BASE_DEM_SHA256} \
-      de.topomare.rockdev.map-lidar-dem-sha256=${ROCKDEV_MAP_LIDAR_DEM_SHA256} \
-      de.topomare.rockdev.map-lidar-slope-sha256=${ROCKDEV_MAP_LIDAR_SLOPE_SHA256} \
-      de.topomare.rockdev.map-lidar-contours-sha256=${ROCKDEV_MAP_LIDAR_CONTOURS_SHA256} \
-      de.topomare.rockdev.map-acquisition-contract=topomare.rockdev.map-acquisition-image.v1
-COPY ops/images/map-acquisition-nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=geospatial --chown=101:101 --chmod=0444 /portugal.pmtiles /usr/share/nginx/html/portugal.pmtiles
-COPY --from=geospatial --chown=101:101 --chmod=0444 /${ROCKDEV_MAP_IMAGERY_FILE_NAME} /usr/share/nginx/html/${ROCKDEV_MAP_IMAGERY_FILE_NAME}
-COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-trails-v1.pmtiles /usr/share/nginx/html/arrabida-trails-v1.pmtiles
-COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-trail-routing-v1.pbf /usr/share/nginx/html/arrabida-trail-routing-v1.pbf
-COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-base-dem-v1.pmtiles /usr/share/nginx/html/arrabida-base-dem-v1.pmtiles
-COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lidar-dem-v2.pmtiles /usr/share/nginx/html/arrabida-lidar-dem-v2.pmtiles
-COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lidar-slope-v2.pmtiles /usr/share/nginx/html/arrabida-lidar-slope-v2.pmtiles
-COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-lidar-contours-v2.pmtiles /usr/share/nginx/html/arrabida-lidar-contours-v2.pmtiles
-RUN set -eu; \
-    test "$(stat -c %s /usr/share/nginx/html/portugal.pmtiles)" = "$ROCKDEV_MAP_PORTUGAL_BYTE_SIZE"; \
-    test "$(stat -c %s "/usr/share/nginx/html/$ROCKDEV_MAP_IMAGERY_FILE_NAME")" = "$ROCKDEV_MAP_IMAGERY_BYTE_SIZE"; \
-    test "$(stat -c %s /usr/share/nginx/html/arrabida-trails-v1.pmtiles)" = "$ROCKDEV_MAP_TRAILS_BYTE_SIZE"; \
-    test "$(stat -c %s /usr/share/nginx/html/arrabida-trail-routing-v1.pbf)" = "$ROCKDEV_MAP_TRAIL_ROUTING_BYTE_SIZE"; \
-    test "$(stat -c %s /usr/share/nginx/html/arrabida-base-dem-v1.pmtiles)" = "$ROCKDEV_MAP_BASE_DEM_BYTE_SIZE"; \
-    test "$(stat -c %s /usr/share/nginx/html/arrabida-lidar-dem-v2.pmtiles)" = "$ROCKDEV_MAP_LIDAR_DEM_BYTE_SIZE"; \
-    test "$(stat -c %s /usr/share/nginx/html/arrabida-lidar-slope-v2.pmtiles)" = "$ROCKDEV_MAP_LIDAR_SLOPE_BYTE_SIZE"; \
-    test "$(stat -c %s /usr/share/nginx/html/arrabida-lidar-contours-v2.pmtiles)" = "$ROCKDEV_MAP_LIDAR_CONTOURS_BYTE_SIZE"; \
-    printf '%s  %s\n' \
-      "$ROCKDEV_MAP_PORTUGAL_SHA256" /usr/share/nginx/html/portugal.pmtiles \
-      "$ROCKDEV_MAP_IMAGERY_SHA256" "/usr/share/nginx/html/$ROCKDEV_MAP_IMAGERY_FILE_NAME" \
-      "$ROCKDEV_MAP_TRAILS_SHA256" /usr/share/nginx/html/arrabida-trails-v1.pmtiles \
-      "$ROCKDEV_MAP_TRAIL_ROUTING_SHA256" /usr/share/nginx/html/arrabida-trail-routing-v1.pbf \
-      "$ROCKDEV_MAP_BASE_DEM_SHA256" /usr/share/nginx/html/arrabida-base-dem-v1.pmtiles \
-      "$ROCKDEV_MAP_LIDAR_DEM_SHA256" /usr/share/nginx/html/arrabida-lidar-dem-v2.pmtiles \
-      "$ROCKDEV_MAP_LIDAR_SLOPE_SHA256" /usr/share/nginx/html/arrabida-lidar-slope-v2.pmtiles \
-      "$ROCKDEV_MAP_LIDAR_CONTOURS_SHA256" /usr/share/nginx/html/arrabida-lidar-contours-v2.pmtiles \
-      | sha256sum -c -
-USER 101:101
-
-FROM map-acquisition AS map-acquisition-v3
-ARG ROCKDEV_MAP_GEOLOGY_SHA256
-ARG ROCKDEV_MAP_GEOLOGY_BYTE_SIZE
-ARG ROCKDEV_MAP_TERRAIN_RENDER_SHA256
-ARG ROCKDEV_MAP_TERRAIN_RENDER_BYTE_SIZE
-LABEL de.topomare.rockdev.map-geology-sha256=${ROCKDEV_MAP_GEOLOGY_SHA256} \
-      de.topomare.rockdev.map-terrain-render-sha256=${ROCKDEV_MAP_TERRAIN_RENDER_SHA256} \
-      de.topomare.rockdev.map-acquisition-contract=topomare.rockdev.map-acquisition-image.v3
-USER 0
-RUN --mount=from=geospatial,target=/geospatial set -eu; \
-    if [ -n "${ROCKDEV_MAP_GEOLOGY_SHA256:-}" ]; then \
-      test "$(stat -c %s /geospatial/arrabida-lneg-cgp50k-38b-v1.pmtiles)" = "$ROCKDEV_MAP_GEOLOGY_BYTE_SIZE"; \
-      printf '%s  %s\n' "$ROCKDEV_MAP_GEOLOGY_SHA256" /geospatial/arrabida-lneg-cgp50k-38b-v1.pmtiles | sha256sum -c -; \
-      cp /geospatial/arrabida-lneg-cgp50k-38b-v1.pmtiles /usr/share/nginx/html/; \
-      chown 101:101 /usr/share/nginx/html/arrabida-lneg-cgp50k-38b-v1.pmtiles; \
-      chmod 0444 /usr/share/nginx/html/arrabida-lneg-cgp50k-38b-v1.pmtiles; \
-    else test ! -e /geospatial/arrabida-lneg-cgp50k-38b-v1.pmtiles; fi
-COPY --from=geospatial --chown=101:101 --chmod=0444 /arrabida-terrain-render-v1.pmtiles /usr/share/nginx/html/arrabida-terrain-render-v1.pmtiles
-RUN set -eu; \
-    test "$(stat -c %s /usr/share/nginx/html/arrabida-terrain-render-v1.pmtiles)" = "$ROCKDEV_MAP_TERRAIN_RENDER_BYTE_SIZE"; \
-    printf '%s  %s\n' \
-      "$ROCKDEV_MAP_TERRAIN_RENDER_SHA256" /usr/share/nginx/html/arrabida-terrain-render-v1.pmtiles \
-      | sha256sum -c -
-USER 101:101
-
 # National artifact inventory is verified before build and again in the image.
 FROM ${ROCKDEV_NGINX_IMAGE} AS map-acquisition-v4
 ARG ROCKDEV_SOURCE_COMMIT
@@ -377,6 +299,7 @@ COPY ops/images/map-acquisition-nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=geospatial --chown=101:101 --chmod=0444 / /usr/share/nginx/html/
 WORKDIR /usr/share/nginx/html
 RUN set -eu; \
+    chmod 0555 /usr/share/nginx/html; \
     actual=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum); \
     test "${actual%% *}" = "$ROCKDEV_MAP_INVENTORY_SHA256"
 USER 101:101

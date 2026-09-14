@@ -148,14 +148,13 @@ services:
       ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS: "5000"
       ROCKDEV_MAP_CATALOG_FILE: /map-data/catalog.json
       ROCKDEV_MAP_CACHE_ROOT: /map-cache
-      ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: /run/secrets/detector-import-token
-      ROCKDEV_DETECTOR_TUNING_TOKEN_FILE: /run/secrets/detector_tuning_token
-      ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST: ${ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST:?set the reviewed tuning image digest}
-      ROCKDEV_DETECTOR_TUNING_ENABLED: ${ROCKDEV_DETECTOR_TUNING_ENABLED:-false}
-      ROCKDEV_DETECTOR_SUBJECT_UUID: ${ROCKDEV_DETECTOR_SUBJECT_UUID:?set opaque Platform detector subject UUID}
+      ROCKDEV_DISCOVERY_TOKEN_FILE: /run/secrets/detector-import-token
+      ROCKDEV_DISCOVERY_DATA_ROOT: /var/lib/rockdev-detector
+      ROCKDEV_DISCOVERY_IMAGE_DIGEST: ${ROCKDEV_DISCOVERY_IMAGE_DIGEST:?set the reviewed terrain detector image digest}
       ROCKDEV_DGT_ACQUISITION_ENABLED: ${ROCKDEV_DGT_ACQUISITION_ENABLED:-false}
+      ROCKDEV_DGT_AGENT_IMAGE_DIGEST: ${ROCKDEV_DGT_AGENT_IMAGE_DIGEST:?set the built DGT agent image digest}
       ROCKDEV_SPATIAL_EPOCH_ENABLED: ${ROCKDEV_SPATIAL_EPOCH_ENABLED:-false}
-      ROCKDEV_DETECTOR_GENERATION_ENABLED: ${ROCKDEV_DETECTOR_GENERATION_ENABLED:-false}
+      ROCKDEV_DISCOVERY_ENABLED: ${ROCKDEV_DISCOVERY_ENABLED:-false}
       ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: ${ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED:-false}
     secrets:
       - <<: *node-secret
@@ -185,10 +184,8 @@ services:
       - <<: *node-secret
         source: detector_import_token
         target: detector-import-token
-      - <<: *node-secret
-        source: detector_tuning_token
-        target: detector_tuning_token
     volumes:
+      - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-data, target: /map-cache, volume: { nocopy: true, subpath: national-cache } }
     networks: [backend, egress, mergin-http, drawpile-auth, drawpile-export-publication]
@@ -298,11 +295,7 @@ services:
     environment:
       ROCKDEV_MAP_PACK_DATABASE_URL_FILE: /run/secrets/database-url
       ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE: /opt/geospatial/bin/pmtiles
-      ROCKDEV_MAP_PACK_MASTER_ARCHIVE: /map-data/${ROCKDEV_MAP_IMAGERY_FILE_NAME:?set manifest-derived imagery filename}
-      ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID: ${ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID:?set expected imagery source ID}
-      ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION: ${ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION:?set expected imagery source version}
-      ROCKDEV_MAP_PACK_MINIMUM_ZOOM: ${ROCKDEV_MAP_PACK_MINIMUM_ZOOM:?set imagery minimum zoom}
-      ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE: ${ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE:-}
+      ROCKDEV_MAP_PACK_ARCHIVE_ROOT: /map-data
       ROCKDEV_MAP_PACK_DATA_ROOT: /var/lib/rockdev-map-packs
       ROCKDEV_MAP_PACK_POLL_MILLISECONDS: "5000"
     secrets:
@@ -395,20 +388,22 @@ services:
     profiles: [heavy]
     restart: "no"
     image: ${ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE:?set a digest-pinned terrain-detector worker image}
-    mem_limit: 1g
-    memswap_limit: 1g
+    mem_limit: 1792m
+    memswap_limit: 1792m
     cpus: 1.0
+    pids_limit: 128
+    stop_grace_period: 45s
     environment:
       NODE_OPTIONS: --max-old-space-size=384
-      ROCKDEV_TERRAIN_DETECTOR_DATA_ROOT: /var/lib/rockdev-detector
-      ROCKDEV_TERRAIN_DETECTOR_PYTHON_EXECUTABLE: /opt/geospatial/bin/python
-      ROCKDEV_TERRAIN_DETECTOR_CLIFF_GENERATOR_SCRIPT: /workspace/scripts/generate-cliff-toe-candidates.py
-      ROCKDEV_TERRAIN_DETECTOR_MANUAL_EXTRACTOR_SCRIPT: /workspace/scripts/extract-manual-boulder-features.py
-      ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST: ${ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST:?set the reviewed terrain detector image digest}
-      ROCKDEV_TERRAIN_DETECTOR_API_ORIGIN: http://api:3300
-      ROCKDEV_TERRAIN_DETECTOR_IMPORT_TOKEN_FILE: /run/secrets/detector-import-token
-      ROCKDEV_TERRAIN_DETECTOR_POLL_MILLISECONDS: "3600000"
-      ROCKDEV_DETECTOR_GENERATION_ENABLED: ${ROCKDEV_DETECTOR_GENERATION_ENABLED:-false}
+      ROCKDEV_DISCOVERY_DATA_ROOT: /var/lib/rockdev-detector
+      ROCKDEV_DISCOVERY_PYTHON_EXECUTABLE: /opt/geospatial/bin/python
+      ROCKDEV_DISCOVERY_IMAGE_DIGEST: ${ROCKDEV_DISCOVERY_IMAGE_DIGEST:?set the reviewed terrain detector image digest}
+      ROCKDEV_DISCOVERY_NATIVE_DIRECTORY: /workspace/scripts
+      ROCKDEV_DISCOVERY_MODELS_ROOT: /opt/rockdev-models
+      ROCKDEV_DISCOVERY_ACQUISITION_ROOT: /var/lib/rockdev-dgt-acquisition/objects
+      ROCKDEV_DISCOVERY_API_ORIGIN: http://api:3300
+      ROCKDEV_DISCOVERY_TOKEN_FILE: /run/secrets/detector-import-token
+      ROCKDEV_DISCOVERY_POLL_MILLISECONDS: "3600000"
     secrets:
       - <<: *node-secret
         source: detector_import_token
@@ -424,47 +419,13 @@ services:
       test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-terrain-detector-ready');process.exit(Date.now()-s.mtimeMs<7200000?0:1)"]
       start_period: 10m
 
-  detector-tuning-worker:
-    <<: *runtime
-    image: ${ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE:?set a digest-pinned detector tuning worker image}
-    mem_limit: 2g
-    cpus: 1.0
-    pids_limit: 128
-    stop_grace_period: 45s
-    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=512m,mode=1777"]
-    environment:
-      ROCKDEV_DETECTOR_TUNING_ENABLED: ${ROCKDEV_DETECTOR_TUNING_ENABLED:-false}
-      ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST: ${ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST:?set the reviewed tuning image digest}
-      ROCKDEV_DETECTOR_TUNING_API_ORIGIN: http://api:3300
-      ROCKDEV_DETECTOR_TUNING_SOURCE_ROOT: /var/lib/rockdev-detector
-      ROCKDEV_DETECTOR_TUNING_TEMP_ROOT: /tmp/rockdev-detector-tuning
-      ROCKDEV_DETECTOR_TUNING_TOKEN_FILE: /run/secrets/detector_tuning_token
-      ROCKDEV_DETECTOR_TUNING_POLL_MS: "60000"
-      ROCKDEV_DETECTOR_TUNING_NATIVE_TIMEOUT_MS: "900000"
-    secrets:
-      - <<: *node-secret
-        source: detector_tuning_token
-        target: detector_tuning_token
-    volumes:
-      # Expose source inputs only; detector jobs, training and run receipts stay outside this mount.
-      - { type: volume, source: detector-data, target: /var/lib/rockdev-detector/inputs, read_only: true, volume: { nocopy: true, subpath: inputs } }
-    networks: [backend]
-    depends_on:
-      api: { condition: service_healthy }
-    healthcheck:
-      test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-detector-tuning/ready');process.exit(Date.now()-s.mtimeMs<90000?0:1)"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
-
   detector-data-init:
     image: ${ROCKDEV_OPERATOR_IMAGE:?set a digest-pinned operator image}
     pull_policy: always
     profiles: [operator]
     user: "0:0"
     entrypoint: ["/bin/sh", "-euc"]
-    command: ["mkdir -p /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts && chown -R 62004:62004 /var/lib/rockdev-detector && chmod 0700 /var/lib/rockdev-detector && chmod 0700 /var/lib/rockdev-detector/inputs /var/lib/rockdev-detector/runs /var/lib/rockdev-detector/receipts"]
+    command: ["mkdir -p /var/lib/rockdev-detector/discovery/artifacts/sha256 /var/lib/rockdev-detector/discovery/sources /var/lib/rockdev-detector/discovery/work && chown 62004:62004 /var/lib/rockdev-detector /var/lib/rockdev-detector/discovery /var/lib/rockdev-detector/discovery/artifacts /var/lib/rockdev-detector/discovery/artifacts/sha256 /var/lib/rockdev-detector/discovery/sources /var/lib/rockdev-detector/discovery/work && chmod 0710 /var/lib/rockdev-detector /var/lib/rockdev-detector/discovery && chmod 0750 /var/lib/rockdev-detector/discovery/artifacts /var/lib/rockdev-detector/discovery/artifacts/sha256 && chmod 0700 /var/lib/rockdev-detector/discovery/sources /var/lib/rockdev-detector/discovery/work"]
     volumes:
       - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, volume: { nocopy: true } }
     network_mode: none
@@ -1364,8 +1325,6 @@ secrets:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/dgt-agent-machine-delegation"
   detector_import_token:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/detector-import-token"
-  detector_tuning_token:
-    file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/detector-tuning-token"
   geospatial_deployment_manifest:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/operator/geospatial-deployment-manifest"
   rockdb_evidence_token:

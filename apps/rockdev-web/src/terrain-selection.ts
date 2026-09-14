@@ -37,16 +37,12 @@ export function terrainSourceForViewport(
   catalog: RockdevMapCatalog | undefined,
   viewport: TerrainViewport,
 ): TerrainDemSource | undefined {
-  if (!catalog) return undefined;
-  const dems = catalog.sources.filter(isTerrainDemSource);
-  if (catalog.schemaVersion === 3 || catalog.schemaVersion === 4) {
-    return dems.filter(source=>isDisplayTerrainSource(source) && mapSourceCoversViewport(source,viewport) &&
-      viewport.zoom>=source.minimumZoom && (source.resolutionClass!=="RENDER" || viewport.zoom>=15))
-      .sort((a,b)=>a.nativeResolutionMetres-b.nativeResolutionMetres||a.sourceId.localeCompare(b.sourceId))[0];
-  }
-  // Catalog v1/v2 did not distinguish analytical and visual terrain.  DETAIL
-  // is the raw 0.5 m LiDAR and must remain sampling-only for those schemas.
-  return dems.find((source) => source.resolutionClass === "BASE");
+  if (!catalog || catalog.schemaVersion !== 4) return undefined;
+  const sources: RockdevMapSource[] = catalog.sources;
+  const dems = sources.filter(isTerrainDemSource);
+  return dems.filter(source=>isDisplayTerrainSource(source) && mapSourceCoversViewport(source,viewport) &&
+    viewport.zoom>=source.minimumZoom && (source.resolutionClass!=="RENDER" || viewport.zoom>=15))
+    .sort((a,b)=>a.nativeResolutionMetres-b.nativeResolutionMetres||a.sourceId.localeCompare(b.sourceId))[0];
 }
 
 /** Highest-resolution analytical DEM, provided that it covers the entire request. */
@@ -54,11 +50,10 @@ export function analyticalTerrainSourceForPoints(
   catalog: RockdevMapCatalog | undefined,
   points: readonly [number, number][],
 ): TerrainDemSource | undefined {
-  if (!catalog || points.length === 0) return undefined;
-  const dems = catalog.sources.filter(isTerrainDemSource);
-  const analytical = catalog.schemaVersion === 3 || catalog.schemaVersion === 4
-    ? dems.filter((source) => source.terrainPurpose === "ANALYSIS" || source.terrainPurpose === "BOTH")
-    : dems;
+  if (!catalog || catalog.schemaVersion !== 4 || points.length === 0) return undefined;
+  const sources: RockdevMapSource[] = catalog.sources;
+  const dems = sources.filter(isTerrainDemSource);
+  const analytical = dems.filter((source) => source.terrainPurpose === "ANALYSIS" || source.terrainPurpose === "BOTH");
   const detail = analytical
     .filter((source) => source.resolutionClass === "DETAIL" && coversAll(source, points))
     .sort((left, right) => right.maximumZoom - left.maximumZoom ||

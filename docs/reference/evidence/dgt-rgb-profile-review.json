@@ -1,0 +1,92 @@
+{
+  "contract": "topomare.rockdev.dgt-rgb-profile-review.v1",
+  "reviewedAt": "2026-09-14T23:00:46.712Z",
+  "originalItemId": "ORTOS-2025-cog-25cm-464-4",
+  "originalSourceSha256": "bc133faf888572b8f50612384cf69bccfe4cee3934b5e385953ff5710df20645",
+  "originalByteSize": 166011463,
+  "originalAcquisitionReceiptSha256": "3fd5cf55ed90d17e2ea6499115f640ff94c0b4209cc01b3c5b7cb5b3d2bebaab",
+  "originalSourcePath": "strongsidecar:/srv/topomare-data/apps/rockdev-development/sources/dgt-cdd-arrabida-2026-08-29/files/ORTOS-2025/ORTOS-2025-cog-25cm-464-4.tif",
+  "gdalVersion": "3.13.3",
+  "gdalinfoEvidence": "dgt-ortho-464-4-gdalinfo.json",
+  "storageValidation": {
+    "profile": "DGT_ORTOS_2025_GEOTIFF_V1",
+    "metadataSha256": "26ef10aab8f8b81839705e11462b2b6ebf5a5acf6c6198027f8bf459df7976ad",
+    "gdalEvidenceSha256": "700a88d74673ee6f2e31f6615e679a09007fc3d0e0d02a16602f49034aa7a159",
+    "size": [
+      32000,
+      20000
+    ],
+    "bands": [
+      {
+        "band": 1,
+        "type": "Byte",
+        "colorInterpretation": "Red"
+      },
+      {
+        "band": 2,
+        "type": "Byte",
+        "colorInterpretation": "Green"
+      },
+      {
+        "band": 3,
+        "type": "Byte",
+        "colorInterpretation": "Blue"
+      },
+      {
+        "band": 4,
+        "type": "Byte",
+        "colorInterpretation": "NIR"
+      },
+      {
+        "band": 5,
+        "type": "Byte",
+        "colorInterpretation": "Alpha"
+      }
+    ],
+    "accepted": true
+  },
+  "acceptedByteLayouts": [
+    [
+      "Red",
+      "Green",
+      "Blue"
+    ],
+    [
+      "Red",
+      "Green",
+      "Blue",
+      "Alpha"
+    ],
+    [
+      "Red",
+      "Green",
+      "Blue",
+      "NIR"
+    ],
+    [
+      "Red",
+      "Green",
+      "Blue",
+      "NIR",
+      "Alpha"
+    ]
+  ],
+  "selection": "RGB always uses bands1–3. Explicit alpha is used where present; otherwise native masks and source extent determine validity. NIR is retained only in the immutable original.",
+  "focusedTests": {
+    "acquisitionSecurity": 16,
+    "sourceInspection": 3,
+    "imageryPreparation": 5,
+    "allPassed": true
+  },
+  "scope": "Read-only original source metadata plus bounded development fixtures; no production writes.",
+  "originalSourceQualification": {
+    "evidence": "dgt-ortho-original-rgb-proof.json",
+    "originalBytesVerified": true,
+    "rgbPixelsUnchanged": true,
+    "alphaValidityUnchanged": true,
+    "nirExcludedFromRgbAndOpacity": true,
+    "durationSeconds": 4.596965422970243,
+    "memoryPeakBytes": 156397568,
+    "currentScriptHashesMatch": true
+  }
+}

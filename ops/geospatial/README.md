@@ -229,22 +229,27 @@ The builder clips valid sheet coverage to the reviewed land AOI, reprojects to E
 transparent 256 px PNG tiles, and chooses the first maximum zoom from 14–17 at least as fine as the
 native pixel size. Existing output or receipt paths are never overwritten.
 
-Build `arrabida-terrain-render-v1.pmtiles` from the immutable raw LiDAR binding, not the analytical
-PMTiles encoding. The builder decodes z16 elevations, applies one Gaussian sigma-2/radius-6 surface
-with cross-tile halos (including valid zero-metre cells and clamping only at archive boundaries),
-re-encodes z16 at 1/256 m, and derives z15 by averaging elevations. The request must bind the exact
-source-manifest `AOI_LAND` byte size and SHA-256 as `coverageByteSize` and `coverageSha256`:
+Build `arrabida-terrain-render-v2.pmtiles` from immutable raw DTM evidence. The current v2
+request binds the native source, an optional raw fallback DTM (`fallbackSource: null` when native
+coverage is complete), the output coverage and a verified `landMask` with exact byte size and
+SHA-256. An existing Terrarium archive cannot serve as raw fallback because its original nodata
+provenance is unavailable. Native and fallback DTMs must resolve every land cell; the build fails
+on unresolved land nodata. Only cells outside the verified land geometry become sea-level zero.
+
+The display derivative uses bilateral smoothing with spatial sigma 1 pixel, elevation range
+sigma 1.5 m and radius 3 pixels. Cross-tile halos preserve seam continuity and sharp cliff edges.
+All Terrarium pixels are opaque and finite. The builder derives z15 by averaging z16 elevations,
+encodes at 1/256 m precision, and uses 1× terrain height. Hillshade is a separate map control.
 
 ```sh
 npm run build:visualization-terrain -- \
   --request /absolute/protected/visualization-terrain-build-request.json
 ```
 
-Its immutable receipt fixes source/output digests and coverage byte size,
-`GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1`, z15
-elevation averaging, zooms 15–16, 2 m native resolution, and display exaggeration 0.75. Catalog-v3
-generation independently rejects a coverage digest or raw-LiDAR binding that differs from the
-source manifest. Analysis tools must never sample this display derivative.
+The v2 receipt binds every source/mask/output digest and the
+`BILATERAL_SIGMA1_RANGE1_5_RADIUS3_TERRARIUM_V2` algorithm. Catalog generation independently
+checks the native LiDAR and land-mask bindings against the source manifest. Analytical tools use
+the native analytical sources.
 
 For catalog v3, generate the deployment manifest from the unchanged source manifest plus the three
 derivation receipts and place all ten public files in an owner-private build context using their
@@ -268,7 +273,7 @@ npm run prepare:geospatial-deployment:v3 -- \
   --aoi-root /absolute/protected-source/aoi/arrabida-2026-08-29 \
   --imagery-receipt /absolute/protected-release/arrabida-ortofotos-2025-v2.receipt.json \
   --geology-receipt /absolute/protected-release/arrabida-lneg-cgp50k-38b-v1.receipt.json \
-  --terrain-receipt /absolute/protected-release/arrabida-terrain-render-v1.receipt.json \
+  --terrain-receipt /absolute/protected-release/arrabida-terrain-render-v2.receipt.json \
   --catalog-version arrabida-dgt-ortofotos-lidar-trails-2026-09-02-v3 \
   --previous-catalog-version arrabida-dgt-ortofotos-lidar-trails-2026-08-30-v2 \
   --generated-at REVIEWED_ISO_TIME \

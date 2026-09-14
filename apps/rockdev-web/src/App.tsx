@@ -14,7 +14,6 @@ import { Tabs, Collapse } from "antd";
 import { useState } from "react";
 import { DgtAcquisitionPanel } from "./DgtAcquisitionPanel.js";
 import { NationalDetectorAdminPanel } from "./NationalDetectorAdminPanel.js";
-import { DetectorGenerationPanel } from "./DetectorGenerationPanel.js";
 import { AssignmentsPanel } from "./AssignmentsPanel.js";
 import { LegacyArchivePanel } from "./LegacyArchivePanel.js";
 import { DrawpileIdentitiesPanel } from "./DrawpileIdentitiesPanel.js";
@@ -98,7 +97,6 @@ function RockdevHome({
           <AssignmentsPanel />
           <DgtAcquisitionPanel />
           <NationalDetectorAdminPanel />
-          <Collapse items={[{key:"retained-detector",label:"Historical regional detector work",children:<DetectorGenerationPanel/>}]} />
           <LegacyArchivePanel />
           <DrawpileIdentitiesPanel />
         </div> : null}

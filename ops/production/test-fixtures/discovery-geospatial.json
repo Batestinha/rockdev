@@ -1,0 +1,3144 @@
+{
+  "schemaVersion": 4,
+  "contract": "topomare.rockdev.geospatial-deployment.v4",
+  "deploymentId": "3729295e-21c2-4e0f-b4fd-ffed9f9caabb",
+  "environment": "PRODUCTION",
+  "usageClass": "NON_COMMERCIAL",
+  "publicMapOrigin": "https://rockdev.topomare.de",
+  "previousCatalogVersion": "arrabida-dgt-ortofotos-lidar-trails-2026-09-13-v3",
+  "changedCatalogIds": [
+    "portugal-vector"
+  ],
+  "changedArtifactIds": [
+    "portugal-vector"
+  ],
+  "catalog": {
+    "schemaVersion": 4,
+    "contract": "topomare.rockdev.map-catalog.v4",
+    "catalogVersion": "national-e09b0d7cc38866b49a3d1e31a5fe1499",
+    "generatedAt": "2026-09-13T11:38:00.000Z",
+    "territory": {
+      "type": "MultiPolygon",
+      "coordinates": [
+        [
+          [
+            [
+              -31.7,
+              29.7
+            ],
+            [
+              -6.1,
+              29.7
+            ],
+            [
+              -6.1,
+              42.2
+            ],
+            [
+              -31.7,
+              42.2
+            ],
+            [
+              -31.7,
+              29.7
+            ]
+          ]
+        ]
+      ]
+    },
+    "use": "NON_COMMERCIAL",
+    "coverage": [
+      {
+        "sourceId": "dgt-ortofotos-2025",
+        "sourceVersion": "2025-rgb",
+        "title": "Portugal continental \u00b7 DGT Ortofotos 2025",
+        "territory": "MAINLAND",
+        "product": "ORTHOPHOTO",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.6,
+                36.9
+              ],
+              [
+                -6.1,
+                36.9
+              ],
+              [
+                -6.1,
+                42.2
+              ],
+              [
+                -9.6,
+                42.2
+              ],
+              [
+                -9.6,
+                36.9
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2025-01-01T00:00:00.000Z",
+        "datePrecision": "YEAR",
+        "resolutionMetres": 0.25,
+        "horizontalCrs": "EPSG:3763",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 DGT \u00b7 Ortofotos 2025 \u00b7 CC BY 4.0",
+          "url": "https://www.dgterritorio.gov.pt/novo-catalogo-de-ortofotos-de-portugal-continental-no-centro-de-dados-da-dgt"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "326181f60955ba1c9e6acaa6f0016c1a9dd9689afca2a4d4cd88f1c297e825b2",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.dgterritorio.gov.pt/novo-catalogo-de-ortofotos-de-portugal-continental-no-centro-de-dados-da-dgt",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "READY",
+        "stateReason": null,
+        "detectorEligible": false,
+        "online": {
+          "kind": "WMS_RASTER",
+          "baseUrl": "https://cartografia.dgterritorio.gov.pt/wms/ortos2025",
+          "version": "1.3.0",
+          "spatialReference": "EPSG:3857",
+          "layers": "Ortos2025-RGB",
+          "styles": "",
+          "format": "image/png",
+          "tileSize": 256
+        },
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-ortofotos-2025-v2.pmtiles",
+            "archiveSha256": "fc5367f6f7745e3131063b0ea3f310f4062c1646d49d0b7ae9f2ef5f4548b9aa",
+            "archiveByteSize": 919387888,
+            "coverage": {
+              "type": "MultiPolygon",
+              "coordinates": [
+                [
+                  [
+                    [
+                      -9.22578412,
+                      38.40682288
+                    ],
+                    [
+                      -8.89447112,
+                      38.40682288
+                    ],
+                    [
+                      -8.89447112,
+                      38.57262957
+                    ],
+                    [
+                      -9.22578412,
+                      38.57262957
+                    ],
+                    [
+                      -9.22578412,
+                      38.40682288
+                    ]
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 8,
+            "maximumZoom": 19
+          }
+        ]
+      },
+      {
+        "sourceId": "madeira-ortofotos-2023",
+        "sourceVersion": "2023-rgb",
+        "title": "Madeira, Porto Santo e Desertas \u00b7 Ortofotos 2023",
+        "territory": "MADEIRA",
+        "product": "ORTHOPHOTO",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -17.28712,
+                32.384325
+              ],
+              [
+                -16.265312,
+                32.384325
+              ],
+              [
+                -16.265312,
+                33.128891
+              ],
+              [
+                -17.28712,
+                33.128891
+              ],
+              [
+                -17.28712,
+                32.384325
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2023-01-01T00:00:00.000Z",
+        "datePrecision": "YEAR",
+        "resolutionMetres": 0.1,
+        "horizontalCrs": "EPSG:5016",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 Governo Regional da Madeira \u00b7 DROTe \u00b7 Ortofotos 2023",
+          "url": "https://www.madeira.gov.pt/drote/pesquisar/ctl/ReadInformcao/mid/12143/InformacaoId/246137/UnidadeOrganicaId/46/LiveSearch/mapas"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": false,
+          "analysisAllowed": false,
+          "redistributionAllowed": false,
+          "licenseUrl": "https://www.madeira.gov.pt/drote/pesquisar/ctl/ReadInformcao/mid/12143/InformacaoId/246137/UnidadeOrganicaId/46/LiveSearch/mapas",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "18b39556403175ac488d5b943cf8e0a90752b3603c424fd2a79983df155fd786",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.madeira.gov.pt/drote/pesquisar/ctl/ReadInformcao/mid/12143/InformacaoId/246137/UnidadeOrganicaId/46/LiveSearch/mapas",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "READY",
+        "stateReason": "Online viewing; offline redistribution rights have not been established.",
+        "detectorEligible": false,
+        "online": {
+          "kind": "WMS_RASTER",
+          "baseUrl": "https://geoportal-irig.madeira.gov.pt/postgresql/drote/public/ortos_2023/cgi-bin/qgis_mapserv.fcgi",
+          "version": "1.3.0",
+          "spatialReference": "CRS:84",
+          "layers": "ortos_2023",
+          "styles": "",
+          "format": "image/png",
+          "tileSize": 256
+        },
+        "hosted": []
+      },
+      {
+        "sourceId": "azores-sma-ortofotos-2024",
+        "sourceVersion": "2024-rgb",
+        "title": "Santa Maria \u00b7 Ortofotos 2024",
+        "territory": "AZORES",
+        "product": "ORTHOPHOTO",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -25.38,
+                36.9
+              ],
+              [
+                -24.79,
+                36.9
+              ],
+              [
+                -24.79,
+                37.03
+              ],
+              [
+                -25.38,
+                37.03
+              ],
+              [
+                -25.38,
+                36.9
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2024-01-01T00:00:00.000Z",
+        "datePrecision": "YEAR",
+        "resolutionMetres": 0.1,
+        "horizontalCrs": "EPSG:5015",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 SRAAC/GRA",
+          "url": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/3dbb1054-1690-43a5-b7d7-1835d5f64ef5/formatters/xml"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/3dbb1054-1690-43a5-b7d7-1835d5f64ef5/formatters/xml",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "8fdec21b7e477cdfb35f7152e0c57644823b20163564c0fecb9e7a406ed186aa",
+          "useRestrictions": [
+            "NON_COMMERCIAL"
+          ]
+        },
+        "metadataUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/3dbb1054-1690-43a5-b7d7-1835d5f64ef5/formatters/xml",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "UNAVAILABLE",
+        "stateReason": "The official WMS returns HTTP 403. Activation requires successful capabilities and sample-image checks.",
+        "detectorEligible": false,
+        "hosted": []
+      },
+      {
+        "sourceId": "azores-flo-ortofotos-2024",
+        "sourceVersion": "2024-rgb",
+        "title": "Flores \u00b7 Ortofotos 2024",
+        "territory": "AZORES",
+        "product": "ORTHOPHOTO",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -31.6,
+                39.35
+              ],
+              [
+                -30.78,
+                39.35
+              ],
+              [
+                -30.78,
+                39.53
+              ],
+              [
+                -31.6,
+                39.53
+              ],
+              [
+                -31.6,
+                39.35
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2024-01-01T00:00:00.000Z",
+        "datePrecision": "YEAR",
+        "resolutionMetres": 0.1,
+        "horizontalCrs": "EPSG:5014",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 SRAAC/GRA",
+          "url": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/f4a95aff-dd6b-42f1-88c0-e6c05cdbed0a/formatters/xml"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/f4a95aff-dd6b-42f1-88c0-e6c05cdbed0a/formatters/xml",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "b7fa55428e61cb5d2fa83d42ec6ac381658fc11d614a41a9440e484fac3e72e1",
+          "useRestrictions": [
+            "NON_COMMERCIAL"
+          ]
+        },
+        "metadataUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/f4a95aff-dd6b-42f1-88c0-e6c05cdbed0a/formatters/xml",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "UNAVAILABLE",
+        "stateReason": "The official WMS returns HTTP 403. Activation requires successful capabilities and sample-image checks.",
+        "detectorEligible": false,
+        "hosted": []
+      },
+      {
+        "sourceId": "azores-sjo-ortofotos-2024",
+        "sourceVersion": "2024-rgb",
+        "title": "S\u00e3o Jorge \u00b7 Ortofotos 2024",
+        "territory": "AZORES",
+        "product": "ORTHOPHOTO",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -28.59,
+                38.51
+              ],
+              [
+                -27.47,
+                38.51
+              ],
+              [
+                -27.47,
+                38.76
+              ],
+              [
+                -28.59,
+                38.76
+              ],
+              [
+                -28.59,
+                38.51
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2024-01-01T00:00:00.000Z",
+        "datePrecision": "YEAR",
+        "resolutionMetres": 0.1,
+        "horizontalCrs": "EPSG:5015",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 SRAAC/GRA",
+          "url": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/a569a16d-f0ba-4aa8-a2ea-6c53b8107f1b/formatters/xml"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/a569a16d-f0ba-4aa8-a2ea-6c53b8107f1b/formatters/xml",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "bd36c5fb1458629af1b8241fa1a7491eda0a969da2a4d087d8bcbeed690b1a54",
+          "useRestrictions": [
+            "NON_COMMERCIAL"
+          ]
+        },
+        "metadataUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/a569a16d-f0ba-4aa8-a2ea-6c53b8107f1b/formatters/xml",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "UNAVAILABLE",
+        "stateReason": "The official WMS returns HTTP 403. Activation requires successful capabilities and sample-image checks.",
+        "detectorEligible": false,
+        "hosted": []
+      },
+      {
+        "sourceId": "azores-gra-ortofotos-2024",
+        "sourceVersion": "2024-rgb",
+        "title": "Graciosa \u00b7 Ortofotos 2024",
+        "territory": "AZORES",
+        "product": "ORTHOPHOTO",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -28.28,
+                38.99
+              ],
+              [
+                -27.75,
+                38.99
+              ],
+              [
+                -27.75,
+                39.11
+              ],
+              [
+                -28.28,
+                39.11
+              ],
+              [
+                -28.28,
+                38.99
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2024-01-01T00:00:00.000Z",
+        "datePrecision": "YEAR",
+        "resolutionMetres": 0.1,
+        "horizontalCrs": "EPSG:5015",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 SRAAC/GRA",
+          "url": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/38ec45d9-7e1b-42b2-b933-98e33869f25b/formatters/xml"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/38ec45d9-7e1b-42b2-b933-98e33869f25b/formatters/xml",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "43928e9ddf90c9195de140889dbd087400716d0ad031d8da94001c327ed8175b",
+          "useRestrictions": [
+            "NON_COMMERCIAL"
+          ]
+        },
+        "metadataUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/38ec45d9-7e1b-42b2-b933-98e33869f25b/formatters/xml",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "UNAVAILABLE",
+        "stateReason": "The official WMS returns HTTP 403. Activation requires successful capabilities and sample-image checks.",
+        "detectorEligible": false,
+        "hosted": []
+      },
+      {
+        "sourceId": "azores-fai-ortofotos-2024",
+        "sourceVersion": "2024-rgb",
+        "title": "Faial \u00b7 Ortofotos 2024",
+        "territory": "AZORES",
+        "product": "ORTHOPHOTO",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -29.07,
+                38.49
+              ],
+              [
+                -28.36,
+                38.49
+              ],
+              [
+                -28.36,
+                38.65
+              ],
+              [
+                -29.07,
+                38.65
+              ],
+              [
+                -29.07,
+                38.49
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2024-01-01T00:00:00.000Z",
+        "datePrecision": "YEAR",
+        "resolutionMetres": 0.1,
+        "horizontalCrs": "EPSG:5015",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 SRAAC/GRA",
+          "url": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/adf5fe96-38b6-46bd-8864-983783dbd998/formatters/xml"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/adf5fe96-38b6-46bd-8864-983783dbd998/formatters/xml",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "b080e6079b9b2fbca1d8a664562649917ca30549ef45b5a4043e28bea355fc27",
+          "useRestrictions": [
+            "NON_COMMERCIAL"
+          ]
+        },
+        "metadataUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/adf5fe96-38b6-46bd-8864-983783dbd998/formatters/xml",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "UNAVAILABLE",
+        "stateReason": "The official WMS returns HTTP 403. Activation requires successful capabilities and sample-image checks.",
+        "detectorEligible": false,
+        "hosted": []
+      },
+      {
+        "sourceId": "azores-cor-ortofotos-2024",
+        "sourceVersion": "2024-rgb",
+        "title": "Corvo \u00b7 Ortofotos 2024",
+        "territory": "AZORES",
+        "product": "ORTHOPHOTO",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -31.25,
+                39.66
+              ],
+              [
+                -30.96,
+                39.66
+              ],
+              [
+                -30.96,
+                39.73
+              ],
+              [
+                -31.25,
+                39.73
+              ],
+              [
+                -31.25,
+                39.66
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2024-01-01T00:00:00.000Z",
+        "datePrecision": "YEAR",
+        "resolutionMetres": 0.1,
+        "horizontalCrs": "EPSG:5014",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 SRAAC/GRA",
+          "url": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/216dbe14-ca2d-4910-9bc1-cc35bd85a660/formatters/xml"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/216dbe14-ca2d-4910-9bc1-cc35bd85a660/formatters/xml",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "17fc7ed22ae5ca7d20ab219609fd7ab98c900aad6e1a4020717ddd63464ced27",
+          "useRestrictions": [
+            "NON_COMMERCIAL"
+          ]
+        },
+        "metadataUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/216dbe14-ca2d-4910-9bc1-cc35bd85a660/formatters/xml",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "UNAVAILABLE",
+        "stateReason": "The official WMS returns HTTP 403. Activation requires successful capabilities and sample-image checks.",
+        "detectorEligible": false,
+        "hosted": []
+      },
+      {
+        "sourceId": "azores-pic-ortofotos-2024",
+        "sourceVersion": "2024-rgb",
+        "title": "Pico \u00b7 Ortofotos 2024",
+        "territory": "AZORES",
+        "product": "ORTHOPHOTO",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -28.78,
+                38.35
+              ],
+              [
+                -27.77,
+                38.35
+              ],
+              [
+                -27.77,
+                38.58
+              ],
+              [
+                -28.78,
+                38.58
+              ],
+              [
+                -28.78,
+                38.35
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2024-01-01T00:00:00.000Z",
+        "datePrecision": "YEAR",
+        "resolutionMetres": 0.1,
+        "horizontalCrs": "EPSG:5015",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 SRAAC/GRA",
+          "url": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/7c4080d4-bbe2-4237-ac68-1e5c9fd1a9d3/formatters/xml"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/7c4080d4-bbe2-4237-ac68-1e5c9fd1a9d3/formatters/xml",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "26b791dac9ac1b39d71cc9c824c4a13541e8a88af8c1f776002e4588eaadbe84",
+          "useRestrictions": [
+            "NON_COMMERCIAL"
+          ]
+        },
+        "metadataUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/7c4080d4-bbe2-4237-ac68-1e5c9fd1a9d3/formatters/xml",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "UNAVAILABLE",
+        "stateReason": "The official WMS returns HTTP 403. Activation requires successful capabilities and sample-image checks.",
+        "detectorEligible": false,
+        "hosted": []
+      },
+      {
+        "sourceId": "azores-ter-ortofotos-2024",
+        "sourceVersion": "2024-rgb",
+        "title": "Terceira \u00b7 Ortofotos 2024",
+        "territory": "AZORES",
+        "product": "ORTHOPHOTO",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -27.69,
+                38.61
+              ],
+              [
+                -26.72,
+                38.61
+              ],
+              [
+                -26.72,
+                38.83
+              ],
+              [
+                -27.69,
+                38.83
+              ],
+              [
+                -27.69,
+                38.61
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2024-01-01T00:00:00.000Z",
+        "datePrecision": "YEAR",
+        "resolutionMetres": 0.1,
+        "horizontalCrs": "EPSG:5015",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 SRAAC/GRA",
+          "url": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/c88c3cd5-65ad-4d2d-8810-f67a8031f159/formatters/xml"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/c88c3cd5-65ad-4d2d-8810-f67a8031f159/formatters/xml",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "71b29e129ed68865c970c4bec0cececaea207255328b35403e37f96989c23008",
+          "useRestrictions": [
+            "NON_COMMERCIAL"
+          ]
+        },
+        "metadataUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/c88c3cd5-65ad-4d2d-8810-f67a8031f159/formatters/xml",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "UNAVAILABLE",
+        "stateReason": "The official WMS returns HTTP 403. Activation requires successful capabilities and sample-image checks.",
+        "detectorEligible": false,
+        "hosted": []
+      },
+      {
+        "sourceId": "azores-smg-ortofotos-2024",
+        "sourceVersion": "2024-rgb",
+        "title": "S\u00e3o Miguel \u00b7 Ortofotos 2024",
+        "territory": "AZORES",
+        "product": "ORTHOPHOTO",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -25.99,
+                37.7
+              ],
+              [
+                -24.99,
+                37.7
+              ],
+              [
+                -24.99,
+                37.92
+              ],
+              [
+                -25.99,
+                37.92
+              ],
+              [
+                -25.99,
+                37.7
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2024-01-01T00:00:00.000Z",
+        "datePrecision": "YEAR",
+        "resolutionMetres": 0.1,
+        "horizontalCrs": "EPSG:5015",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 SRAAC/GRA",
+          "url": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/210c75c4-a401-4cea-b7a0-abb33b895a77/formatters/xml"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/210c75c4-a401-4cea-b7a0-abb33b895a77/formatters/xml",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "af780dafd4e35111e8117c6fb8200f201bc1ddcb6c3a3670c2a455e53ea81c5e",
+          "useRestrictions": [
+            "NON_COMMERCIAL"
+          ]
+        },
+        "metadataUrl": "https://snig.dgterritorio.gov.pt/rndg/srv/api/records/210c75c4-a401-4cea-b7a0-abb33b895a77/formatters/xml",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "UNAVAILABLE",
+        "stateReason": "The official WMS returns HTTP 403. Activation requires successful capabilities and sample-image checks.",
+        "detectorEligible": false,
+        "hosted": []
+      },
+      {
+        "sourceId": "portugal-trails:mainland",
+        "sourceVersion": "portugal-trails-554285b20bbe2128f0242a6e-v1",
+        "title": "Portugal \u00b7 trails and paths",
+        "territory": "MAINLAND",
+        "product": "TRAILS",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.6,
+                36.9
+              ],
+              [
+                -6.1,
+                36.9
+              ],
+              [
+                -6.1,
+                42.2
+              ],
+              [
+                -9.6,
+                42.2
+              ],
+              [
+                -9.6,
+                36.9
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2026-09-12T20:21:58Z",
+        "datePrecision": "INSTANT",
+        "resolutionMetres": null,
+        "horizontalCrs": "EPSG:4326",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 OpenStreetMap contributors \u00b7 ODbL",
+          "url": "https://www.openstreetmap.org/copyright"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.openstreetmap.org/copyright",
+        "minimumZoom": 10,
+        "maximumZoom": 15,
+        "state": "READY",
+        "stateReason": null,
+        "detectorEligible": false,
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/national-trails-f5ef3afe5b02ab68cb5785be.pmtiles",
+            "archiveSha256": "f5ef3afe5b02ab68cb5785beba39b12715d5c17071d714d17665e91964e4c398",
+            "archiveByteSize": 210630949,
+            "coverage": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -32,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    42.5
+                  ],
+                  [
+                    -32,
+                    42.5
+                  ],
+                  [
+                    -32,
+                    29
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 10,
+            "maximumZoom": 15
+          }
+        ]
+      },
+      {
+        "sourceId": "portugal-trails:madeira",
+        "sourceVersion": "portugal-trails-554285b20bbe2128f0242a6e-v1",
+        "title": "Portugal \u00b7 trails and paths",
+        "territory": "MADEIRA",
+        "product": "TRAILS",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -17.5,
+                29.7
+              ],
+              [
+                -15.7,
+                29.7
+              ],
+              [
+                -15.7,
+                33.3
+              ],
+              [
+                -17.5,
+                33.3
+              ],
+              [
+                -17.5,
+                29.7
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2026-09-12T20:21:58Z",
+        "datePrecision": "INSTANT",
+        "resolutionMetres": null,
+        "horizontalCrs": "EPSG:4326",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 OpenStreetMap contributors \u00b7 ODbL",
+          "url": "https://www.openstreetmap.org/copyright"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.openstreetmap.org/copyright",
+        "minimumZoom": 10,
+        "maximumZoom": 15,
+        "state": "READY",
+        "stateReason": null,
+        "detectorEligible": false,
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/national-trails-f5ef3afe5b02ab68cb5785be.pmtiles",
+            "archiveSha256": "f5ef3afe5b02ab68cb5785beba39b12715d5c17071d714d17665e91964e4c398",
+            "archiveByteSize": 210630949,
+            "coverage": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -32,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    42.5
+                  ],
+                  [
+                    -32,
+                    42.5
+                  ],
+                  [
+                    -32,
+                    29
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 10,
+            "maximumZoom": 15
+          }
+        ]
+      },
+      {
+        "sourceId": "portugal-trails:azores",
+        "sourceVersion": "portugal-trails-554285b20bbe2128f0242a6e-v1",
+        "title": "Portugal \u00b7 trails and paths",
+        "territory": "AZORES",
+        "product": "TRAILS",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -31.7,
+                36.8
+              ],
+              [
+                -24.7,
+                36.8
+              ],
+              [
+                -24.7,
+                39.9
+              ],
+              [
+                -31.7,
+                39.9
+              ],
+              [
+                -31.7,
+                36.8
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2026-09-12T20:21:58Z",
+        "datePrecision": "INSTANT",
+        "resolutionMetres": null,
+        "horizontalCrs": "EPSG:4326",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00a9 OpenStreetMap contributors \u00b7 ODbL",
+          "url": "https://www.openstreetmap.org/copyright"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.openstreetmap.org/copyright",
+        "minimumZoom": 10,
+        "maximumZoom": 15,
+        "state": "READY",
+        "stateReason": null,
+        "detectorEligible": false,
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/national-trails-f5ef3afe5b02ab68cb5785be.pmtiles",
+            "archiveSha256": "f5ef3afe5b02ab68cb5785beba39b12715d5c17071d714d17665e91964e4c398",
+            "archiveByteSize": 210630949,
+            "coverage": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -32,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    42.5
+                  ],
+                  [
+                    -32,
+                    42.5
+                  ],
+                  [
+                    -32,
+                    29
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 10,
+            "maximumZoom": 15
+          }
+        ]
+      },
+      {
+        "sourceId": "portugal-vector:mainland",
+        "sourceVersion": "protomaps-v4.15.2-osm-2026-08-26",
+        "title": "Portugal vector map",
+        "territory": "MAINLAND",
+        "product": "VECTOR",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.6,
+                36.9
+              ],
+              [
+                -6.1,
+                36.9
+              ],
+              [
+                -6.1,
+                42.2
+              ],
+              [
+                -9.6,
+                42.2
+              ],
+              [
+                -9.6,
+                36.9
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": null,
+        "datePrecision": "UNKNOWN",
+        "resolutionMetres": null,
+        "horizontalCrs": "EPSG:4326",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00c2\u00a9 OpenStreetMap contributors",
+          "url": "https://www.openstreetmap.org/copyright"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://www.openstreetmap.org/copyright",
+          "reviewedAt": "2026-08-27T23:21:33.000Z",
+          "basisSha256": "f0e7f4021d275da47e7fb7f1ed3093c2d2db6f26b021c1dd4317d8262e041d28",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.openstreetmap.org/copyright",
+        "minimumZoom": 0,
+        "maximumZoom": 15,
+        "state": "READY",
+        "stateReason": null,
+        "detectorEligible": false,
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/portugal.pmtiles",
+            "archiveSha256": "36f97c87319357a5a5e9a510bd37e004043d388443a7a50139757878651baa1f",
+            "archiveByteSize": 970599166,
+            "coverage": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -31.6,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    42.4
+                  ],
+                  [
+                    -31.6,
+                    42.4
+                  ],
+                  [
+                    -31.6,
+                    29
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 0,
+            "maximumZoom": 15
+          }
+        ]
+      },
+      {
+        "sourceId": "portugal-vector:madeira",
+        "sourceVersion": "protomaps-v4.15.2-osm-2026-08-26",
+        "title": "Portugal vector map",
+        "territory": "MADEIRA",
+        "product": "VECTOR",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -17.5,
+                29.7
+              ],
+              [
+                -15.7,
+                29.7
+              ],
+              [
+                -15.7,
+                33.3
+              ],
+              [
+                -17.5,
+                33.3
+              ],
+              [
+                -17.5,
+                29.7
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": null,
+        "datePrecision": "UNKNOWN",
+        "resolutionMetres": null,
+        "horizontalCrs": "EPSG:4326",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00c2\u00a9 OpenStreetMap contributors",
+          "url": "https://www.openstreetmap.org/copyright"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://www.openstreetmap.org/copyright",
+          "reviewedAt": "2026-08-27T23:21:33.000Z",
+          "basisSha256": "f0e7f4021d275da47e7fb7f1ed3093c2d2db6f26b021c1dd4317d8262e041d28",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.openstreetmap.org/copyright",
+        "minimumZoom": 0,
+        "maximumZoom": 15,
+        "state": "READY",
+        "stateReason": null,
+        "detectorEligible": false,
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/portugal.pmtiles",
+            "archiveSha256": "36f97c87319357a5a5e9a510bd37e004043d388443a7a50139757878651baa1f",
+            "archiveByteSize": 970599166,
+            "coverage": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -31.6,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    42.4
+                  ],
+                  [
+                    -31.6,
+                    42.4
+                  ],
+                  [
+                    -31.6,
+                    29
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 0,
+            "maximumZoom": 15
+          }
+        ]
+      },
+      {
+        "sourceId": "portugal-vector:azores",
+        "sourceVersion": "protomaps-v4.15.2-osm-2026-08-26",
+        "title": "Portugal vector map",
+        "territory": "AZORES",
+        "product": "VECTOR",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -31.7,
+                36.8
+              ],
+              [
+                -24.7,
+                36.8
+              ],
+              [
+                -24.7,
+                39.9
+              ],
+              [
+                -31.7,
+                39.9
+              ],
+              [
+                -31.7,
+                36.8
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": null,
+        "datePrecision": "UNKNOWN",
+        "resolutionMetres": null,
+        "horizontalCrs": "EPSG:4326",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00c2\u00a9 OpenStreetMap contributors",
+          "url": "https://www.openstreetmap.org/copyright"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://www.openstreetmap.org/copyright",
+          "reviewedAt": "2026-08-27T23:21:33.000Z",
+          "basisSha256": "f0e7f4021d275da47e7fb7f1ed3093c2d2db6f26b021c1dd4317d8262e041d28",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.openstreetmap.org/copyright",
+        "minimumZoom": 0,
+        "maximumZoom": 15,
+        "state": "READY",
+        "stateReason": null,
+        "detectorEligible": false,
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/portugal.pmtiles",
+            "archiveSha256": "36f97c87319357a5a5e9a510bd37e004043d388443a7a50139757878651baa1f",
+            "archiveByteSize": 970599166,
+            "coverage": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -31.6,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    42.4
+                  ],
+                  [
+                    -31.6,
+                    42.4
+                  ],
+                  [
+                    -31.6,
+                    29
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 0,
+            "maximumZoom": 15
+          }
+        ]
+      },
+      {
+        "sourceId": "arrabida-trails:mainland",
+        "sourceVersion": "arrabida-osm-physical-ways-2026-08-28",
+        "title": "Physical trails",
+        "territory": "MAINLAND",
+        "product": "TRAILS",
+        "coverage": {
+          "type": "MultiPolygon",
+          "coordinates": [
+            [
+              [
+                [
+                  -9.22292197,
+                  38.40907442
+                ],
+                [
+                  -8.89733864,
+                  38.40907442
+                ],
+                [
+                  -8.89733864,
+                  38.570377890717
+                ],
+                [
+                  -9.22292197,
+                  38.570377890717
+                ],
+                [
+                  -9.22292197,
+                  38.40907442
+                ]
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": "2026-08-28T00:00:00.000Z",
+        "datePrecision": "INSTANT",
+        "resolutionMetres": null,
+        "horizontalCrs": "EPSG:4326",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "\u00c2\u00a9 OpenStreetMap contributors",
+          "url": "https://www.openstreetmap.org/copyright"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.openstreetmap.org/copyright",
+        "minimumZoom": 12,
+        "maximumZoom": 19,
+        "state": "READY",
+        "stateReason": null,
+        "detectorEligible": false,
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-trails-v1.pmtiles",
+            "archiveSha256": "057239a4b978abce1b94e1c112af69af3e0250eafbcab843b4c9ae5ae794ab07",
+            "archiveByteSize": 5512693,
+            "coverage": {
+              "type": "MultiPolygon",
+              "coordinates": [
+                [
+                  [
+                    [
+                      -9.22292197,
+                      38.40907442
+                    ],
+                    [
+                      -8.89733864,
+                      38.40907442
+                    ],
+                    [
+                      -8.89733864,
+                      38.570377890717
+                    ],
+                    [
+                      -9.22292197,
+                      38.570377890717
+                    ],
+                    [
+                      -9.22292197,
+                      38.40907442
+                    ]
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 12,
+            "maximumZoom": 19
+          }
+        ]
+      },
+      {
+        "sourceId": "arrabida-base-dem:mainland",
+        "sourceVersion": "dgt-mdt10m2024-regional-v1",
+        "title": "Regional terrain 10 m",
+        "territory": "MAINLAND",
+        "product": "DTM",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.84375,
+                37.7185903
+              ],
+              [
+                -8.4375,
+                37.7185903
+              ],
+              [
+                -8.4375,
+                38.822591
+              ],
+              [
+                -9.84375,
+                38.822591
+              ],
+              [
+                -9.84375,
+                37.7185903
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": null,
+        "datePrecision": "UNKNOWN",
+        "resolutionMetres": 10,
+        "horizontalCrs": "EPSG:3763",
+        "verticalDatum": "CASCAIS_HEIGHT",
+        "attribution": {
+          "text": "Dire\u00c3\u00a7\u00c3\u00a3o-Geral do Territ\u00c3\u00b3rio \u00e2\u20ac\u201d MDT10m2024",
+          "url": "https://www.dgterritorio.gov.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.dgterritorio.gov.pt/",
+        "minimumZoom": 8,
+        "maximumZoom": 14,
+        "state": "READY",
+        "stateReason": null,
+        "detectorEligible": false,
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-base-dem-v1.pmtiles",
+            "archiveSha256": "8676a47560c9f26088950a5dfcd453bec2f4dd8dc9fc8f1f63e3e070e111d90e",
+            "archiveByteSize": 192199671,
+            "coverage": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -9.84375,
+                    37.7185903
+                  ],
+                  [
+                    -8.4375,
+                    37.7185903
+                  ],
+                  [
+                    -8.4375,
+                    38.822591
+                  ],
+                  [
+                    -9.84375,
+                    38.822591
+                  ],
+                  [
+                    -9.84375,
+                    37.7185903
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 8,
+            "maximumZoom": 14
+          }
+        ]
+      },
+      {
+        "sourceId": "arrabida-lidar-dem:mainland",
+        "sourceVersion": "dgt-lidar-05m-v2",
+        "title": "Arr\u00c3\u00a1bida analytical LiDAR terrain 0.5 m",
+        "territory": "MAINLAND",
+        "product": "DTM",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.228515625,
+                38.39333888832238
+              ],
+              [
+                -8.876953125,
+                38.39333888832238
+              ],
+              [
+                -8.876953125,
+                38.582526159353314
+              ],
+              [
+                -9.228515625,
+                38.582526159353314
+              ],
+              [
+                -9.228515625,
+                38.39333888832238
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": null,
+        "datePrecision": "UNKNOWN",
+        "resolutionMetres": 0.5,
+        "horizontalCrs": "EPSG:3763",
+        "verticalDatum": "CASCAIS_HEIGHT",
+        "attribution": {
+          "text": "Dire\u00c3\u00a7\u00c3\u00a3o-Geral do Territ\u00c3\u00b3rio \u00e2\u20ac\u201d LiDAR DTM",
+          "url": "https://www.dgterritorio.gov.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.dgterritorio.gov.pt/",
+        "minimumZoom": 14,
+        "maximumZoom": 18,
+        "state": "READY",
+        "stateReason": null,
+        "detectorEligible": false,
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-lidar-dem-v2.pmtiles",
+            "archiveSha256": "02081a62dfb0bac64e148db0dc6195fe6a0076a2f59d591f1def3366785e6f96",
+            "archiveByteSize": 2165446535,
+            "coverage": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -9.228515625,
+                    38.39333888832238
+                  ],
+                  [
+                    -8.876953125,
+                    38.39333888832238
+                  ],
+                  [
+                    -8.876953125,
+                    38.582526159353314
+                  ],
+                  [
+                    -9.228515625,
+                    38.582526159353314
+                  ],
+                  [
+                    -9.228515625,
+                    38.39333888832238
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 14,
+            "maximumZoom": 18
+          }
+        ]
+      },
+      {
+        "sourceId": "arrabida-terrain-render:mainland",
+        "sourceVersion": "dgt-lidar-render-2m-gaussian4m-v1",
+        "title": "Arr\u00c3\u00a1bida visualization terrain 2 m",
+        "territory": "MAINLAND",
+        "product": "DTM",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.228515625,
+                38.39333888832238
+              ],
+              [
+                -8.876953125,
+                38.39333888832238
+              ],
+              [
+                -8.876953125,
+                38.582526159353314
+              ],
+              [
+                -9.228515625,
+                38.582526159353314
+              ],
+              [
+                -9.228515625,
+                38.39333888832238
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": null,
+        "datePrecision": "UNKNOWN",
+        "resolutionMetres": 2,
+        "horizontalCrs": "EPSG:3763",
+        "verticalDatum": "CASCAIS_HEIGHT",
+        "attribution": {
+          "text": "Dire\u00c3\u00a7\u00c3\u00a3o-Geral do Territ\u00c3\u00b3rio \u00e2\u20ac\u201d LiDAR visualization terrain",
+          "url": "https://www.dgterritorio.gov.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.dgterritorio.gov.pt/",
+        "minimumZoom": 15,
+        "maximumZoom": 16,
+        "state": "READY",
+        "stateReason": null,
+        "detectorEligible": false,
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-terrain-render-v2.pmtiles",
+            "archiveSha256": "41b31b3158c6a9394867d6a8379866eb30164ac3135dec159fabf60fcebcfeb4",
+            "archiveByteSize": 134955356,
+            "coverage": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -9.228515625,
+                    38.39333888832238
+                  ],
+                  [
+                    -8.876953125,
+                    38.39333888832238
+                  ],
+                  [
+                    -8.876953125,
+                    38.582526159353314
+                  ],
+                  [
+                    -9.228515625,
+                    38.582526159353314
+                  ],
+                  [
+                    -9.228515625,
+                    38.39333888832238
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 15,
+            "maximumZoom": 16
+          }
+        ]
+      },
+      {
+        "sourceId": "portugal-copernicus-dsm:mainland",
+        "sourceVersion": "3f4b86217369c774f174d264b1d3243eefe4db52b4419f860bc37ef011c25d01",
+        "title": "Portugal \u00b7 Copernicus GLO-30 surface model",
+        "territory": "MAINLAND",
+        "product": "DSM",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.6,
+                36.9
+              ],
+              [
+                -6.1,
+                36.9
+              ],
+              [
+                -6.1,
+                42.2
+              ],
+              [
+                -9.6,
+                42.2
+              ],
+              [
+                -9.6,
+                36.9
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": null,
+        "datePrecision": "UNKNOWN",
+        "resolutionMetres": 30,
+        "horizontalCrs": "EPSG:4326",
+        "verticalDatum": "EPSG:3855 (EGM2008)",
+        "attribution": {
+          "text": "produced using Copernicus WorldDEM-30 \u00a9 DLR e.V. 2010-2014 and \u00a9 Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+          "url": "https://registry.opendata.aws/copernicus-dem/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://spacedata.copernicus.eu/en/web/guest/collections/copernicus-digital-elevation-model/",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "444a31d734a7c96a7cae6a6b02148b76f91bc7fb0dd1e3b96353034e52d29609",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://registry.opendata.aws/copernicus-dem/",
+        "minimumZoom": 0,
+        "maximumZoom": 12,
+        "state": "READY",
+        "stateReason": "Copernicus GLO-30 DSM, 2021 release; mainly 2011\u20132015 acquisitions with older infill. Visualization only.",
+        "detectorEligible": false,
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/national-dsm-3f4b86217369c774f174d264b1d3243eefe4db52b4419f860bc37ef011c25d01.pmtiles",
+            "archiveSha256": "498ca647449762f20e6b8948af187be0e573eb68dd6e5236b24d391cb720a998",
+            "archiveByteSize": 443657218,
+            "coverage": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -32,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    42.5
+                  ],
+                  [
+                    -32,
+                    42.5
+                  ],
+                  [
+                    -32,
+                    29
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 0,
+            "maximumZoom": 12
+          }
+        ]
+      },
+      {
+        "sourceId": "portugal-copernicus-dsm:madeira",
+        "sourceVersion": "3f4b86217369c774f174d264b1d3243eefe4db52b4419f860bc37ef011c25d01",
+        "title": "Portugal \u00b7 Copernicus GLO-30 surface model",
+        "territory": "MADEIRA",
+        "product": "DSM",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -17.5,
+                29.7
+              ],
+              [
+                -15.7,
+                29.7
+              ],
+              [
+                -15.7,
+                33.3
+              ],
+              [
+                -17.5,
+                33.3
+              ],
+              [
+                -17.5,
+                29.7
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": null,
+        "datePrecision": "UNKNOWN",
+        "resolutionMetres": 30,
+        "horizontalCrs": "EPSG:4326",
+        "verticalDatum": "EPSG:3855 (EGM2008)",
+        "attribution": {
+          "text": "produced using Copernicus WorldDEM-30 \u00a9 DLR e.V. 2010-2014 and \u00a9 Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+          "url": "https://registry.opendata.aws/copernicus-dem/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://spacedata.copernicus.eu/en/web/guest/collections/copernicus-digital-elevation-model/",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "444a31d734a7c96a7cae6a6b02148b76f91bc7fb0dd1e3b96353034e52d29609",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://registry.opendata.aws/copernicus-dem/",
+        "minimumZoom": 0,
+        "maximumZoom": 12,
+        "state": "READY",
+        "stateReason": "Copernicus GLO-30 DSM, 2021 release; mainly 2011\u20132015 acquisitions with older infill. Visualization only.",
+        "detectorEligible": false,
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/national-dsm-3f4b86217369c774f174d264b1d3243eefe4db52b4419f860bc37ef011c25d01.pmtiles",
+            "archiveSha256": "498ca647449762f20e6b8948af187be0e573eb68dd6e5236b24d391cb720a998",
+            "archiveByteSize": 443657218,
+            "coverage": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -32,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    42.5
+                  ],
+                  [
+                    -32,
+                    42.5
+                  ],
+                  [
+                    -32,
+                    29
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 0,
+            "maximumZoom": 12
+          }
+        ]
+      },
+      {
+        "sourceId": "portugal-copernicus-dsm:azores",
+        "sourceVersion": "3f4b86217369c774f174d264b1d3243eefe4db52b4419f860bc37ef011c25d01",
+        "title": "Portugal \u00b7 Copernicus GLO-30 surface model",
+        "territory": "AZORES",
+        "product": "DSM",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -31.7,
+                36.8
+              ],
+              [
+                -24.7,
+                36.8
+              ],
+              [
+                -24.7,
+                39.9
+              ],
+              [
+                -31.7,
+                39.9
+              ],
+              [
+                -31.7,
+                36.8
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": null,
+        "datePrecision": "UNKNOWN",
+        "resolutionMetres": 30,
+        "horizontalCrs": "EPSG:4326",
+        "verticalDatum": "EPSG:3855 (EGM2008)",
+        "attribution": {
+          "text": "produced using Copernicus WorldDEM-30 \u00a9 DLR e.V. 2010-2014 and \u00a9 Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+          "url": "https://registry.opendata.aws/copernicus-dem/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://spacedata.copernicus.eu/en/web/guest/collections/copernicus-digital-elevation-model/",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "444a31d734a7c96a7cae6a6b02148b76f91bc7fb0dd1e3b96353034e52d29609",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://registry.opendata.aws/copernicus-dem/",
+        "minimumZoom": 0,
+        "maximumZoom": 12,
+        "state": "READY",
+        "stateReason": "Copernicus GLO-30 DSM, 2021 release; mainly 2011\u20132015 acquisitions with older infill. Visualization only.",
+        "detectorEligible": false,
+        "hosted": [
+          {
+            "archiveUrl": "https://rockdev.topomare.de/maps/national-dsm-3f4b86217369c774f174d264b1d3243eefe4db52b4419f860bc37ef011c25d01.pmtiles",
+            "archiveSha256": "498ca647449762f20e6b8948af187be0e573eb68dd6e5236b24d391cb720a998",
+            "archiveByteSize": 443657218,
+            "coverage": {
+              "type": "Polygon",
+              "coordinates": [
+                [
+                  [
+                    -32,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    29
+                  ],
+                  [
+                    -5.9,
+                    42.5
+                  ],
+                  [
+                    -32,
+                    42.5
+                  ],
+                  [
+                    -32,
+                    29
+                  ]
+                ]
+              ]
+            },
+            "minimumZoom": 0,
+            "maximumZoom": 12
+          }
+        ]
+      },
+      {
+        "sourceId": "geology:mainland",
+        "sourceVersion": "unconfigured",
+        "title": "Geological context",
+        "territory": "MAINLAND",
+        "product": "GEOLOGY",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.6,
+                36.9
+              ],
+              [
+                -6.1,
+                36.9
+              ],
+              [
+                -6.1,
+                42.2
+              ],
+              [
+                -9.6,
+                42.2
+              ],
+              [
+                -9.6,
+                36.9
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": null,
+        "datePrecision": "UNKNOWN",
+        "resolutionMetres": null,
+        "horizontalCrs": "EPSG:4326",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "LNEG / regional geological providers",
+          "url": "https://www.lneg.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": false,
+          "analysisAllowed": false,
+          "redistributionAllowed": false,
+          "licenseUrl": "https://www.lneg.pt/",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "fbf1565a0bd5cb34585ed96430d2567c38dbfa8c022d4f18b8132069fd4f17b3",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.lneg.pt/",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "UNAVAILABLE",
+        "stateReason": "No verified licensed geological source has been configured for this territory.",
+        "detectorEligible": false,
+        "hosted": []
+      },
+      {
+        "sourceId": "geology:madeira",
+        "sourceVersion": "unconfigured",
+        "title": "Geological context",
+        "territory": "MADEIRA",
+        "product": "GEOLOGY",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -17.5,
+                29.7
+              ],
+              [
+                -15.7,
+                29.7
+              ],
+              [
+                -15.7,
+                33.3
+              ],
+              [
+                -17.5,
+                33.3
+              ],
+              [
+                -17.5,
+                29.7
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": null,
+        "datePrecision": "UNKNOWN",
+        "resolutionMetres": null,
+        "horizontalCrs": "EPSG:4326",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "LNEG / regional geological providers",
+          "url": "https://www.lneg.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": false,
+          "analysisAllowed": false,
+          "redistributionAllowed": false,
+          "licenseUrl": "https://www.lneg.pt/",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "fbf1565a0bd5cb34585ed96430d2567c38dbfa8c022d4f18b8132069fd4f17b3",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.lneg.pt/",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "UNAVAILABLE",
+        "stateReason": "No verified licensed geological source has been configured for this territory.",
+        "detectorEligible": false,
+        "hosted": []
+      },
+      {
+        "sourceId": "geology:azores",
+        "sourceVersion": "unconfigured",
+        "title": "Geological context",
+        "territory": "AZORES",
+        "product": "GEOLOGY",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -31.7,
+                36.8
+              ],
+              [
+                -24.7,
+                36.8
+              ],
+              [
+                -24.7,
+                39.9
+              ],
+              [
+                -31.7,
+                39.9
+              ],
+              [
+                -31.7,
+                36.8
+              ]
+            ]
+          ]
+        },
+        "acquiredAt": null,
+        "datePrecision": "UNKNOWN",
+        "resolutionMetres": null,
+        "horizontalCrs": "EPSG:4326",
+        "verticalDatum": null,
+        "attribution": {
+          "text": "LNEG / regional geological providers",
+          "url": "https://www.lneg.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": false,
+          "analysisAllowed": false,
+          "redistributionAllowed": false,
+          "licenseUrl": "https://www.lneg.pt/",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "fbf1565a0bd5cb34585ed96430d2567c38dbfa8c022d4f18b8132069fd4f17b3",
+          "useRestrictions": []
+        },
+        "metadataUrl": "https://www.lneg.pt/",
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "state": "UNAVAILABLE",
+        "stateReason": "No verified licensed geological source has been configured for this territory.",
+        "detectorEligible": false,
+        "hosted": []
+      }
+    ],
+    "sources": [
+      {
+        "sourceId": "portugal-trails",
+        "sourceVersion": "portugal-trails-554285b20bbe2128f0242a6e-v1",
+        "title": "Portugal \u00b7 trails and paths",
+        "role": "TRAIL_OVERLAY",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -32,
+                29
+              ],
+              [
+                -5.9,
+                29
+              ],
+              [
+                -5.9,
+                42.5
+              ],
+              [
+                -32,
+                42.5
+              ],
+              [
+                -32,
+                29
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 10,
+        "maximumZoom": 15,
+        "defaultPriority": 200,
+        "attribution": {
+          "text": "\u00a9 OpenStreetMap contributors \u00b7 ODbL",
+          "url": "https://www.openstreetmap.org/copyright"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/national-trails-f5ef3afe5b02ab68cb5785be.pmtiles",
+        "archiveSha256": "f5ef3afe5b02ab68cb5785beba39b12715d5c17071d714d17665e91964e4c398",
+        "archiveByteSize": 210630949,
+        "kind": "VECTOR_TRAILS_PMTILES",
+        "sourceLayer": "trails",
+        "junctionSourceLayer": "trail_junctions",
+        "sourceSnapshot": "2026-09-12T20:21:58Z"
+      },
+      {
+        "sourceId": "portugal-vector",
+        "sourceVersion": "protomaps-v4.15.2-osm-2026-08-26",
+        "title": "Portugal vector map",
+        "role": "VECTOR_BASEMAP",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -31.6,
+                29
+              ],
+              [
+                -5.9,
+                29
+              ],
+              [
+                -5.9,
+                42.4
+              ],
+              [
+                -31.6,
+                42.4
+              ],
+              [
+                -31.6,
+                29
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 0,
+        "maximumZoom": 15,
+        "defaultPriority": 1,
+        "attribution": {
+          "text": "\u00c2\u00a9 OpenStreetMap contributors",
+          "url": "https://www.openstreetmap.org/copyright"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://www.openstreetmap.org/copyright",
+          "reviewedAt": "2026-08-27T23:21:33.000Z",
+          "basisSha256": "f0e7f4021d275da47e7fb7f1ed3093c2d2db6f26b021c1dd4317d8262e041d28",
+          "useRestrictions": []
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/portugal.pmtiles",
+        "archiveSha256": "36f97c87319357a5a5e9a510bd37e004043d388443a7a50139757878651baa1f",
+        "archiveByteSize": 970599166,
+        "kind": "VECTOR_PMTILES",
+        "vectorSchema": "PROTOMAPS"
+      },
+      {
+        "sourceId": "arrabida-ortofotos-2025",
+        "sourceVersion": "dgt-ortofotos-2025-webp95-z8-19-v2",
+        "title": "DGT Ortofotos 2025",
+        "role": "IMAGERY_BASEMAP",
+        "regionId": "arrabida",
+        "coverage": {
+          "type": "MultiPolygon",
+          "coordinates": [
+            [
+              [
+                [
+                  -9.22578412,
+                  38.40682288
+                ],
+                [
+                  -8.89447112,
+                  38.40682288
+                ],
+                [
+                  -8.89447112,
+                  38.57262957
+                ],
+                [
+                  -9.22578412,
+                  38.57262957
+                ],
+                [
+                  -9.22578412,
+                  38.40682288
+                ]
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 8,
+        "maximumZoom": 19,
+        "defaultPriority": 100,
+        "attribution": {
+          "text": "Dire\u00c3\u00a7\u00c3\u00a3o-Geral do Territ\u00c3\u00b3rio \u00e2\u20ac\u201d Ortofotos 2025",
+          "url": "https://dados.gov.pt/pt/datasets/ortofotos-25-cm-portugal-continental-2025"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-ortofotos-2025-v2.pmtiles",
+        "archiveSha256": "fc5367f6f7745e3131063b0ea3f310f4062c1646d49d0b7ae9f2ef5f4548b9aa",
+        "archiveByteSize": 919387888,
+        "kind": "COMPOSITE_IMAGERY",
+        "tileSize": 256,
+        "format": "WEBP",
+        "online": {
+          "kind": "WMS_RASTER",
+          "coverage": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -9.56,
+                  36.95
+                ],
+                [
+                  -6.19,
+                  36.95
+                ],
+                [
+                  -6.19,
+                  42.16
+                ],
+                [
+                  -9.56,
+                  42.16
+                ],
+                [
+                  -9.56,
+                  36.95
+                ]
+              ]
+            ]
+          },
+          "minimumZoom": 14,
+          "maximumZoom": 19,
+          "baseUrl": "https://cartografia.dgterritorio.gov.pt/wms/ortos2025",
+          "version": "1.1.1",
+          "spatialReference": "EPSG:3857",
+          "layers": "Ortos2025-RGB",
+          "styles": "",
+          "format": "image/jpeg",
+          "tileSize": 256
+        }
+      },
+      {
+        "sourceId": "arrabida-trails",
+        "sourceVersion": "arrabida-osm-physical-ways-2026-08-28",
+        "title": "Physical trails",
+        "role": "TRAIL_OVERLAY",
+        "regionId": "arrabida",
+        "coverage": {
+          "type": "MultiPolygon",
+          "coordinates": [
+            [
+              [
+                [
+                  -9.22292197,
+                  38.40907442
+                ],
+                [
+                  -8.89733864,
+                  38.40907442
+                ],
+                [
+                  -8.89733864,
+                  38.570377890717
+                ],
+                [
+                  -9.22292197,
+                  38.570377890717
+                ],
+                [
+                  -9.22292197,
+                  38.40907442
+                ]
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 12,
+        "maximumZoom": 19,
+        "defaultPriority": 100,
+        "attribution": {
+          "text": "\u00c2\u00a9 OpenStreetMap contributors",
+          "url": "https://www.openstreetmap.org/copyright"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://opendatacommons.org/licenses/odbl/1-0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-trails-v1.pmtiles",
+        "archiveSha256": "057239a4b978abce1b94e1c112af69af3e0250eafbcab843b4c9ae5ae794ab07",
+        "archiveByteSize": 5512693,
+        "kind": "VECTOR_TRAILS_PMTILES",
+        "sourceLayer": "trails",
+        "junctionSourceLayer": "trail_junctions",
+        "sourceSnapshot": "2026-08-28T00:00:00.000Z"
+      },
+      {
+        "sourceId": "arrabida-base-dem",
+        "sourceVersion": "dgt-mdt10m2024-regional-v1",
+        "title": "Regional terrain 10 m",
+        "role": "LIDAR_DEM",
+        "regionId": "arrabida",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.84375,
+                37.7185903
+              ],
+              [
+                -8.4375,
+                37.7185903
+              ],
+              [
+                -8.4375,
+                38.822591
+              ],
+              [
+                -9.84375,
+                38.822591
+              ],
+              [
+                -9.84375,
+                37.7185903
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 8,
+        "maximumZoom": 14,
+        "defaultPriority": 10,
+        "attribution": {
+          "text": "Dire\u00c3\u00a7\u00c3\u00a3o-Geral do Territ\u00c3\u00b3rio \u00e2\u20ac\u201d MDT10m2024",
+          "url": "https://www.dgterritorio.gov.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-base-dem-v1.pmtiles",
+        "archiveSha256": "8676a47560c9f26088950a5dfcd453bec2f4dd8dc9fc8f1f63e3e070e111d90e",
+        "archiveByteSize": 192199671,
+        "kind": "RASTER_DEM_PMTILES",
+        "encoding": "terrarium",
+        "tileSize": 256,
+        "verticalDatum": "CASCAIS_HEIGHT",
+        "resolutionClass": "BASE",
+        "nativeResolutionMetres": 10,
+        "terrainPurpose": "BOTH",
+        "displayExaggeration": 1
+      },
+      {
+        "sourceId": "arrabida-lidar-dem",
+        "sourceVersion": "dgt-lidar-05m-v2",
+        "title": "Arr\u00c3\u00a1bida analytical LiDAR terrain 0.5 m",
+        "role": "LIDAR_DEM",
+        "regionId": "arrabida",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.228515625,
+                38.39333888832238
+              ],
+              [
+                -8.876953125,
+                38.39333888832238
+              ],
+              [
+                -8.876953125,
+                38.582526159353314
+              ],
+              [
+                -9.228515625,
+                38.582526159353314
+              ],
+              [
+                -9.228515625,
+                38.39333888832238
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 14,
+        "maximumZoom": 18,
+        "defaultPriority": 100,
+        "attribution": {
+          "text": "Dire\u00c3\u00a7\u00c3\u00a3o-Geral do Territ\u00c3\u00b3rio \u00e2\u20ac\u201d LiDAR DTM",
+          "url": "https://www.dgterritorio.gov.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-lidar-dem-v2.pmtiles",
+        "archiveSha256": "02081a62dfb0bac64e148db0dc6195fe6a0076a2f59d591f1def3366785e6f96",
+        "archiveByteSize": 2165446535,
+        "kind": "RASTER_DEM_PMTILES",
+        "encoding": "terrarium",
+        "tileSize": 256,
+        "verticalDatum": "CASCAIS_HEIGHT",
+        "resolutionClass": "DETAIL",
+        "nativeResolutionMetres": 0.5,
+        "terrainPurpose": "ANALYSIS"
+      },
+      {
+        "sourceId": "arrabida-terrain-render",
+        "sourceVersion": "dgt-lidar-render-bilateral-v2",
+        "title": "Arr\u00c3\u00a1bida visualization terrain 2 m",
+        "role": "LIDAR_DEM",
+        "regionId": "arrabida",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.228515625,
+                38.39333888832238
+              ],
+              [
+                -8.876953125,
+                38.39333888832238
+              ],
+              [
+                -8.876953125,
+                38.582526159353314
+              ],
+              [
+                -9.228515625,
+                38.582526159353314
+              ],
+              [
+                -9.228515625,
+                38.39333888832238
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 15,
+        "maximumZoom": 16,
+        "defaultPriority": 110,
+        "attribution": {
+          "text": "Dire\u00c3\u00a7\u00c3\u00a3o-Geral do Territ\u00c3\u00b3rio \u00e2\u20ac\u201d LiDAR visualization terrain",
+          "url": "https://www.dgterritorio.gov.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-terrain-render-v2.pmtiles",
+        "archiveSha256": "41b31b3158c6a9394867d6a8379866eb30164ac3135dec159fabf60fcebcfeb4",
+        "archiveByteSize": 134955356,
+        "kind": "RASTER_DEM_PMTILES",
+        "encoding": "terrarium",
+        "tileSize": 256,
+        "verticalDatum": "CASCAIS_HEIGHT",
+        "resolutionClass": "RENDER",
+        "nativeResolutionMetres": 2,
+        "terrainPurpose": "VISUALIZATION",
+        "displayExaggeration": 1,
+        "derivation": {
+          "algorithm": "BILATERAL_SIGMA1_RANGE1_5_RADIUS3_TERRARIUM_V2",
+          "sourceReleaseId": "81b5b6d3-a4c1-4814-8c68-9457708ae616",
+          "sourceSha256": "c3e4b31d2af3c37063aac7a804860d2faf3628df34eb970d2e59aeefe94a8866",
+          "receiptSha256": "2354a6b89c1fc8b568ec763bdd6d444b0a8caa51f338e616eb5fcfad66fbfcd0"
+        }
+      },
+      {
+        "sourceId": "arrabida-lidar-slope",
+        "sourceVersion": "dgt-lidar-slope-v2",
+        "title": "Arr\u00c3\u00a1bida LiDAR slope",
+        "role": "LIDAR_SLOPE",
+        "regionId": "arrabida",
+        "coverage": {
+          "type": "MultiPolygon",
+          "coordinates": [
+            [
+              [
+                [
+                  -9.22292197,
+                  38.40907442
+                ],
+                [
+                  -8.89733864,
+                  38.40907442
+                ],
+                [
+                  -8.89733864,
+                  38.570377890717
+                ],
+                [
+                  -9.22292197,
+                  38.570377890717
+                ],
+                [
+                  -9.22292197,
+                  38.40907442
+                ]
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 11,
+        "maximumZoom": 18,
+        "defaultPriority": 50,
+        "attribution": {
+          "text": "Dire\u00c3\u00a7\u00c3\u00a3o-Geral do Territ\u00c3\u00b3rio \u00e2\u20ac\u201d LiDAR-derived slope",
+          "url": "https://www.dgterritorio.gov.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-lidar-slope-v2.pmtiles",
+        "archiveSha256": "968d4eb011eed72096c9b498c06ad856edfe9af3c4c4e2fea6daeabe3606d866",
+        "archiveByteSize": 359298883,
+        "kind": "RASTER_PMTILES",
+        "tileSize": 256,
+        "format": "PNG"
+      },
+      {
+        "sourceId": "arrabida-lidar-contours",
+        "sourceVersion": "dgt-lidar-contours-v2",
+        "title": "Arr\u00c3\u00a1bida 2 m contours",
+        "role": "LIDAR_CONTOURS",
+        "regionId": "arrabida",
+        "coverage": {
+          "type": "MultiPolygon",
+          "coordinates": [
+            [
+              [
+                [
+                  -9.22292197,
+                  38.40907442
+                ],
+                [
+                  -8.89733864,
+                  38.40907442
+                ],
+                [
+                  -8.89733864,
+                  38.570377890717
+                ],
+                [
+                  -9.22292197,
+                  38.570377890717
+                ],
+                [
+                  -9.22292197,
+                  38.40907442
+                ]
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 10,
+        "maximumZoom": 18,
+        "defaultPriority": 50,
+        "attribution": {
+          "text": "Dire\u00c3\u00a7\u00c3\u00a3o-Geral do Territ\u00c3\u00b3rio \u00e2\u20ac\u201d LiDAR-derived contours",
+          "url": "https://www.dgterritorio.gov.pt/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+          "reviewedAt": "2026-08-30T11:50:58.000Z",
+          "basisSha256": "04f323f01301ec972ae2750a5b8e7fed52d4fa06eb8465ca04c2e1d93367088b",
+          "useRestrictions": []
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-lidar-contours-v2.pmtiles",
+        "archiveSha256": "3649556cc0df2e11b0abf6f6606d91575d030c1f702e86ac2e779b73c31e3bc9",
+        "archiveByteSize": 204605448,
+        "kind": "VECTOR_PMTILES",
+        "sourceLayer": "contours"
+      },
+      {
+        "sourceId": "portugal-copernicus-dsm",
+        "sourceVersion": "3f4b86217369c774f174d264b1d3243eefe4db52b4419f860bc37ef011c25d01",
+        "title": "Portugal \u00b7 Copernicus GLO-30 surface model",
+        "role": "LIDAR_DEM",
+        "coverage": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -32,
+                29
+              ],
+              [
+                -5.9,
+                29
+              ],
+              [
+                -5.9,
+                42.5
+              ],
+              [
+                -32,
+                42.5
+              ],
+              [
+                -32,
+                29
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 0,
+        "maximumZoom": 12,
+        "defaultPriority": 1,
+        "attribution": {
+          "text": "produced using Copernicus WorldDEM-30 \u00a9 DLR e.V. 2010-2014 and \u00a9 Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved",
+          "url": "https://registry.opendata.aws/copernicus-dem/"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": true,
+          "analysisAllowed": true,
+          "redistributionAllowed": true,
+          "licenseUrl": "https://spacedata.copernicus.eu/en/web/guest/collections/copernicus-digital-elevation-model/",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "444a31d734a7c96a7cae6a6b02148b76f91bc7fb0dd1e3b96353034e52d29609",
+          "useRestrictions": []
+        },
+        "archiveUrl": "https://rockdev.topomare.de/maps/national-dsm-3f4b86217369c774f174d264b1d3243eefe4db52b4419f860bc37ef011c25d01.pmtiles",
+        "archiveSha256": "498ca647449762f20e6b8948af187be0e573eb68dd6e5236b24d391cb720a998",
+        "archiveByteSize": 443657218,
+        "kind": "RASTER_DEM_PMTILES",
+        "encoding": "terrarium",
+        "tileSize": 256,
+        "verticalDatum": "EPSG:3855 (EGM2008)",
+        "resolutionClass": "BASE",
+        "nativeResolutionMetres": 30,
+        "terrainPurpose": "VISUALIZATION",
+        "displayExaggeration": 1,
+        "terrainModel": "DSM"
+      },
+      {
+        "sourceId": "ortofotos",
+        "sourceVersion": "national-e09b0d7cc38866b49a3d1e31a5fe1499",
+        "title": "Ortofotos \u00b7 Portugal",
+        "role": "IMAGERY_BASEMAP",
+        "coverage": {
+          "type": "MultiPolygon",
+          "coordinates": [
+            [
+              [
+                [
+                  -31.7,
+                  29.7
+                ],
+                [
+                  -6.1,
+                  29.7
+                ],
+                [
+                  -6.1,
+                  42.2
+                ],
+                [
+                  -31.7,
+                  42.2
+                ],
+                [
+                  -31.7,
+                  29.7
+                ]
+              ]
+            ]
+          ]
+        },
+        "minimumZoom": 0,
+        "maximumZoom": 22,
+        "defaultPriority": 1000,
+        "attribution": {
+          "text": "\u00a9 DGT \u00b7 Governo Regional da Madeira \u00b7 SRAAC/GRA",
+          "url": "https://www.dgterritorio.gov.pt/novo-catalogo-de-ortofotos-de-portugal-continental-no-centro-de-dados-da-dgt"
+        },
+        "rights": {
+          "viewAllowed": true,
+          "offlineAllowed": false,
+          "analysisAllowed": false,
+          "redistributionAllowed": false,
+          "licenseUrl": "https://www.dgterritorio.gov.pt/novo-catalogo-de-ortofotos-de-portugal-continental-no-centro-de-dados-da-dgt",
+          "reviewedAt": "2026-09-13T00:00:00.000Z",
+          "basisSha256": "ad6a89d3ffd266fe2c3b650b75b02e59df3d20440cfc98756cafed0abff86cb2",
+          "useRestrictions": [
+            "NON_COMMERCIAL"
+          ]
+        },
+        "kind": "XYZ_RASTER",
+        "urlTemplate": "https://rockdev.topomare.de/api/v4/rockdev/map-tiles/ortofotos/national-e09b0d7cc38866b49a3d1e31a5fe1499/{z}/{x}/{y}.png",
+        "tileSize": 256,
+        "mosaic": true
+      }
+    ],
+    "trailRoutingGraph": {
+      "contract": "topomare.rockdev.trail-routing-graph.v2",
+      "graphVersion": "portugal-trails-554285b20bbe2128f0242a6e-v1",
+      "sourceSnapshot": "2026-09-12T20:21:58Z",
+      "coverage": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              -32,
+              29
+            ],
+            [
+              -5.9,
+              29
+            ],
+            [
+              -5.9,
+              42.5
+            ],
+            [
+              -32,
+              42.5
+            ],
+            [
+              -32,
+              29
+            ]
+          ]
+        ]
+      },
+      "shards": [
+        {
+          "contract": "topomare.rockdev.trail-routing-graph.v1",
+          "graphVersion": "portugal-trails-554285b20bbe2128f0242a6e-v1",
+          "archiveUrl": "https://rockdev.topomare.de/maps/national-routing--101_147-63c959410ccb3d49.pbf",
+          "archiveSha256": "63c959410ccb3d49416682f6627141d17f76eef690117328286a4a37a118caad",
+          "archiveByteSize": 468520,
+          "sourceSnapshot": "2026-09-12T20:21:58Z",
+          "coverage": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -25.25,
+                  36.75
+                ],
+                [
+                  -25,
+                  36.75
+                ],
+                [
+                  -25,
+                  37
+                ],
+                [
+                  -25.25,
+                  37
+                ],
+                [
+                  -25.25,
+                  36.75
+                ]
+              ]
+            ]
+          },
+          "nodeCount": 6968,
+          "edgeCount": 13774,
+          "shardId": "portugal-routing--101_147"
+        }
+      ]
+    }
+  },
+  "artifacts": [
+    {
+      "artifactId": "portugal-vector",
+      "sourceId": "portugal-vector",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/portugal.pmtiles",
+      "fileName": "portugal.pmtiles",
+      "sha256": "36f97c87319357a5a5e9a510bd37e004043d388443a7a50139757878651baa1f",
+      "byteSize": 970599166
+    },
+    {
+      "artifactId": "arrabida-ortofotos-2025",
+      "sourceId": "arrabida-ortofotos-2025",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-ortofotos-2025-v2.pmtiles",
+      "fileName": "arrabida-ortofotos-2025-v2.pmtiles",
+      "sha256": "fc5367f6f7745e3131063b0ea3f310f4062c1646d49d0b7ae9f2ef5f4548b9aa",
+      "byteSize": 919387888
+    },
+    {
+      "artifactId": "arrabida-trails",
+      "sourceId": "arrabida-trails",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-trails-v1.pmtiles",
+      "fileName": "arrabida-trails-v1.pmtiles",
+      "sha256": "057239a4b978abce1b94e1c112af69af3e0250eafbcab843b4c9ae5ae794ab07",
+      "byteSize": 5512693
+    },
+    {
+      "artifactId": "arrabida-base-dem",
+      "sourceId": "arrabida-base-dem",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-base-dem-v1.pmtiles",
+      "fileName": "arrabida-base-dem-v1.pmtiles",
+      "sha256": "8676a47560c9f26088950a5dfcd453bec2f4dd8dc9fc8f1f63e3e070e111d90e",
+      "byteSize": 192199671
+    },
+    {
+      "artifactId": "arrabida-lidar-dem",
+      "sourceId": "arrabida-lidar-dem",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-lidar-dem-v2.pmtiles",
+      "fileName": "arrabida-lidar-dem-v2.pmtiles",
+      "sha256": "02081a62dfb0bac64e148db0dc6195fe6a0076a2f59d591f1def3366785e6f96",
+      "byteSize": 2165446535
+    },
+    {
+      "artifactId": "arrabida-terrain-render",
+      "sourceId": "arrabida-terrain-render",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-terrain-render-v2.pmtiles",
+      "fileName": "arrabida-terrain-render-v2.pmtiles",
+      "sha256": "41b31b3158c6a9394867d6a8379866eb30164ac3135dec159fabf60fcebcfeb4",
+      "byteSize": 134955356
+    },
+    {
+      "artifactId": "arrabida-lidar-slope",
+      "sourceId": "arrabida-lidar-slope",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-lidar-slope-v2.pmtiles",
+      "fileName": "arrabida-lidar-slope-v2.pmtiles",
+      "sha256": "968d4eb011eed72096c9b498c06ad856edfe9af3c4c4e2fea6daeabe3606d866",
+      "byteSize": 359298883
+    },
+    {
+      "artifactId": "arrabida-lidar-contours",
+      "sourceId": "arrabida-lidar-contours",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-lidar-contours-v2.pmtiles",
+      "fileName": "arrabida-lidar-contours-v2.pmtiles",
+      "sha256": "3649556cc0df2e11b0abf6f6606d91575d030c1f702e86ac2e779b73c31e3bc9",
+      "byteSize": 204605448
+    },
+    {
+      "artifactId": "portugal-trails",
+      "sourceId": "portugal-trails",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/national-trails-f5ef3afe5b02ab68cb5785be.pmtiles",
+      "fileName": "national-trails-f5ef3afe5b02ab68cb5785be.pmtiles",
+      "sha256": "f5ef3afe5b02ab68cb5785beba39b12715d5c17071d714d17665e91964e4c398",
+      "byteSize": 210630949
+    },
+    {
+      "artifactId": "portugal-copernicus-dsm",
+      "sourceId": "portugal-copernicus-dsm",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/national-dsm-3f4b86217369c774f174d264b1d3243eefe4db52b4419f860bc37ef011c25d01.pmtiles",
+      "fileName": "national-dsm-3f4b86217369c774f174d264b1d3243eefe4db52b4419f860bc37ef011c25d01.pmtiles",
+      "sha256": "498ca647449762f20e6b8948af187be0e573eb68dd6e5236b24d391cb720a998",
+      "byteSize": 443657218
+    },
+    {
+      "artifactId": "portugal-routing--101_147",
+      "sourceId": "portugal-routing--101_147",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/national-routing--101_147-63c959410ccb3d49.pbf",
+      "fileName": "national-routing--101_147-63c959410ccb3d49.pbf",
+      "sha256": "63c959410ccb3d49416682f6627141d17f76eef690117328286a4a37a118caad",
+      "byteSize": 468520
+    }
+  ],
+  "derivationReceipts": [
+    {
+      "receiptId": "e40a6f53-9fd0-514a-9614-d8bc33c1b9bf",
+      "kind": "IMAGERY_OVERVIEW",
+      "toolImageDigest": "sha256:c173718ae96ab96a1b4e8457e1526f042f0a3dde2e4d69c905ac9aa8eb3eb8f7",
+      "inputs": [
+        {
+          "artifactId": "arrabida-ortofotos-2025-parent",
+          "sha256": "ce4b9b7401cc4efadba0ca1a2e50aaddb50fe61e0f4489cd01e37866add0ea46"
+        }
+      ],
+      "outputs": [
+        {
+          "artifactId": "arrabida-ortofotos-2025",
+          "sha256": "fc5367f6f7745e3131063b0ea3f310f4062c1646d49d0b7ae9f2ef5f4548b9aa"
+        }
+      ],
+      "parametersSha256": "ecfc24d05155a8e68e00dcf5c40728d795c6c551b3b4141c5b1d3b1787d00ecf",
+      "receiptSha256": "e40a6f539fd0014ad614d8bc33c1b9bfab58c770490338c1384f5095a79bf7ec"
+    },
+    {
+      "receiptId": "2354a6b8-9c1f-58b5-a8ec-763bdd6d444b",
+      "kind": "TERRAIN_RENDER",
+      "toolImageDigest": "sha256:c173718ae96ab96a1b4e8457e1526f042f0a3dde2e4d69c905ac9aa8eb3eb8f7",
+      "inputs": [
+        {
+          "artifactId": "protected:dgt-lidar-raw",
+          "sha256": "c3e4b31d2af3c37063aac7a804860d2faf3628df34eb970d2e59aeefe94a8866"
+        }
+      ],
+      "outputs": [
+        {
+          "artifactId": "arrabida-terrain-render",
+          "sha256": "41b31b3158c6a9394867d6a8379866eb30164ac3135dec159fabf60fcebcfeb4"
+        }
+      ],
+      "parametersSha256": "50130009fd3a0bb30a454012552c48286a9f76502c95a4fb53cafcbb3e7d62af",
+      "receiptSha256": "2354a6b89c1fc8b568ec763bdd6d444b0a8caa51f338e616eb5fcfad66fbfcd0"
+    }
+  ],
+  "generatedAt": "2026-09-14T04:09:24.080Z",
+  "nationalDerivations": [
+    {
+      "kind": "NATIONAL_DSM",
+      "receiptSha256": "a7646bd5ac52c180aa87722712d8b1f7e0361e13cb7fee1a4bf4b02db28275ff",
+      "receipt": {
+        "purpose": "isolated deployment contract fixture",
+        "kind": "NATIONAL_DSM"
+      },
+      "outputs": [
+        {
+          "artifactId": "portugal-copernicus-dsm",
+          "sha256": "498ca647449762f20e6b8948af187be0e573eb68dd6e5236b24d391cb720a998"
+        }
+      ]
+    },
+    {
+      "kind": "NATIONAL_TRAILS",
+      "receiptSha256": "83746166db66f4f23f7dfd31cf54add6994c3d3e0b3be44a2616f5a852cd49f5",
+      "receipt": {
+        "purpose": "isolated deployment contract fixture",
+        "kind": "NATIONAL_TRAILS"
+      },
+      "outputs": [
+        {
+          "artifactId": "portugal-trails",
+          "sha256": "f5ef3afe5b02ab68cb5785beba39b12715d5c17071d714d17665e91964e4c398"
+        },
+        {
+          "artifactId": "portugal-routing--101_147",
+          "sha256": "63c959410ccb3d49416682f6627141d17f76eef690117328286a4a37a118caad"
+        }
+      ]
+    }
+  ]
+}

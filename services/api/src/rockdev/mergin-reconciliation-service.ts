@@ -564,7 +564,6 @@ export class MerginReconciliationService {
       basisSha256:input.basisSha256,action:request.operation};
     if(request.operation==="CONTAINER_GEOMETRY") {
       await this.recordCurrentV2Geometry(client,placeId,actor.subject,evidence);
-      if(input.basis.kind==="AREA")await this.markAreaTrainingSnapshotsStale(client,placeId);
     }
     await this.recordAcceptedChange(client,batchId,project.id,version,actor.subject,change,boulder?"boulder":"development_place",
       placeId,change.payload.observedAt,boulder?"mergin.development_boulder.updated":"mergin.development_place.updated");
@@ -1697,9 +1696,6 @@ export class MerginReconciliationService {
         projectVersion: finalVersion.projectVersion,
         action: "MERGIN_POINT_OR_PARENT_CHANGED",
       });
-      if (place.kind === "AREA") {
-        await this.markAreaTrainingSnapshotsStale(client, place.id);
-      }
     }
     await this.recordAcceptedChange(client, batchId, project.id, finalVersion, actorUserId,
       change, "development_place", place.id, change.payload.observedAt,
@@ -2469,9 +2465,6 @@ export class MerginReconciliationService {
       `, [randomUUID(), ancestor.id, after.geometry_revision, after.label_point,
         after.footprint, after.footprint_mode, JSON.stringify(basis),
         this.digest(basis), actorUserId]);
-      if (before.kind === "AREA") {
-        await this.markAreaTrainingSnapshotsStale(client, before.id);
-      }
       await client.query(`
         INSERT INTO rockdev.place_actions (
           id, mutation_id, action_kind, target_place_id, actor_user_id,
@@ -2482,32 +2475,6 @@ export class MerginReconciliationService {
         this.digest(basis), JSON.stringify(this.v2ContainerActionSnapshot(after)),
         before.aggregate_revision, after.aggregate_revision]);
       await this.enqueueMerginContainerProjection(client, after);
-    }
-  }
-
-  private async markAreaTrainingSnapshotsStale(
-    client: PoolClient,
-    areaPlaceId: string,
-  ): Promise<void> {
-    const snapshots = await client.query<{ id: string }>(`
-      SELECT snapshot.id
-      FROM rockdev.detector_training_snapshots_v2 AS snapshot
-      JOIN rockdev.detector_area_bindings AS binding ON binding.id = snapshot.area_binding_id
-      WHERE binding.area_place_id = $1
-    `, [areaPlaceId]);
-    for (const snapshot of snapshots.rows) {
-      const evidence = {
-        contract: "topomare.rockdev.detector-training-staleness.v2",
-        snapshotId: snapshot.id,
-        reason: "AREA_REVISION_CHANGED",
-        targetId: areaPlaceId,
-      };
-      await client.query(`
-        INSERT INTO rockdev.detector_training_staleness_events_v2 (
-          id, snapshot_id, reason, target_id, evidence_sha256
-        ) VALUES ($1,$2,'AREA_REVISION_CHANGED',$3,$4)
-        ON CONFLICT (evidence_sha256) DO NOTHING
-      `, [randomUUID(), snapshot.id, areaPlaceId, this.digest(evidence)]);
     }
   }
 

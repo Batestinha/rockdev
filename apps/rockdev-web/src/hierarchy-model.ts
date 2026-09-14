@@ -1,6 +1,6 @@
-import { rockdevPlacePageScope, RockdevPlacePageResponseSchema,
+import { rockdevPlacePageScope, RockdevPlacePageResponseSchema, normalizeSearchText, geographicTextScore,
   type RockdevPlaceV3, type RockdevPlaceBrowseEntry } from "@topomare/rockdev-contracts";
-export const placeSearchText=(value:string)=>value.normalize("NFKC").toLowerCase();
+export const placeSearchText=normalizeSearchText;
 
 export function visibleOfflinePlaces(places:RockdevPlaceV3[],includeArchived:boolean) {
   const byId=new Map(places.map(place=>[place.placeId,place]));
@@ -24,8 +24,8 @@ export function offlinePlacePage(places:RockdevPlaceV3[],mode:"CHILDREN"|"SEARCH
     return false;
   };
   const matched=eligible.filter(place=>mode==="CHILDREN"?place.parentPlaceId===scope.parentPlaceId:
-    inScope(place)&&placeSearchText(place.name).includes(scope.q)&&(!scope.kind||place.kind===scope.kind)&&(!scope.lifecycle||place.lifecycle===scope.lifecycle))
-    .sort((a,b)=>a.name.localeCompare(b.name)||a.placeId.localeCompare(b.placeId));
+    inScope(place)&&geographicTextScore(scope.q,place.name)>0&&(!scope.kind||place.kind===scope.kind)&&(!scope.lifecycle||place.lifecycle===scope.lifecycle))
+    .sort((a,b)=>(mode==="SEARCH"?geographicTextScore(scope.q,b.name)-geographicTextScore(scope.q,a.name):0)||a.name.localeCompare(b.name)||a.placeId.localeCompare(b.placeId));
   const start=scope.cursor?matched.findIndex(place=>place.placeId===scope.cursor)+1:0;
   if(scope.cursor&&start===0)throw new Error("The place cursor is no longer in this offline view; refresh the results");
   const selected=matched.slice(start,start+scope.limit);

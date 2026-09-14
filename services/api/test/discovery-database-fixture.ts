@@ -1,0 +1,34 @@
+import { readFile } from "node:fs/promises";
+import pg, { type PoolClient } from "pg";
+import type { DatabasePool } from "../src/database.js";
+
+/** All immutable fixtures roll back. Nested service transactions are real SQL
+ * savepoints, not mocked successful queries or disabled database guards. */
+export async function discoveryDatabaseFixture(file: string, run: (client: PoolClient, pool: DatabasePool) => Promise<void>) {
+  const url = new URL((await readFile(file, "utf8")).trim());
+  if (url.hostname !== "127.0.0.1" || url.port !== "55487" || url.pathname !== "/rockdev")
+    throw new Error("dedicated discovery PostgreSQL fixture required");
+  const pool = new pg.Pool({ connectionString: url.toString(), max: 1 });
+  const client = await pool.connect();
+  let sequence = 0;
+  const savepoints: string[] = [];
+  const scoped = {
+    query: async (sql: string, values?: unknown[]) => {
+      if (/^BEGIN(?:\s|$)/u.test(sql)) {
+        const name = `discovery_test_${++sequence}`; savepoints.push(name);
+        return client.query(`SAVEPOINT ${name}`);
+      }
+      if (sql === "COMMIT") return client.query(`RELEASE SAVEPOINT ${savepoints.pop()!}`);
+      if (sql === "ROLLBACK") return client.query(`ROLLBACK TO SAVEPOINT ${savepoints.pop()!}`);
+      return client.query(sql, values);
+    },
+    release: () => undefined,
+  } as unknown as PoolClient;
+  const db = { query: client.query.bind(client), connect: async () => scoped } as unknown as DatabasePool;
+  try {
+    await client.query("BEGIN");
+    await run(client, db);
+  } finally {
+    await client.query("ROLLBACK"); client.release(); await pool.end();
+  }
+}

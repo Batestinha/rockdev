@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { RockdevMapCatalogV3Schema } from "@topomare/rockdev-contracts";
+import { RockdevMapCatalogV4Schema } from "@topomare/rockdev-contracts";
 import {
   loadRockdevMapCatalog,
   MAXIMUM_MAP_CATALOG_BYTES,
@@ -14,8 +14,8 @@ afterEach(async () => {
   await Promise.all(temporaryRoots.splice(0).map((path) => rm(path, { recursive: true })));
 });
 
-const currentCatalog = RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(new URL(
-  "../../../scripts/tests/current-geospatial-fixture.json", import.meta.url), "utf8")).catalog);
+const currentCatalog = RockdevMapCatalogV4Schema.parse(JSON.parse(await readFile(new URL(
+  "../../../ops/production/test-fixtures/discovery-geospatial.json", import.meta.url), "utf8")).catalog);
 const fixtureCatalog = () => structuredClone(currentCatalog);
 
 describe("RockDev map catalog startup loader", () => {
@@ -32,7 +32,7 @@ describe("RockDev map catalog startup loader", () => {
     await expect(loadRockdevMapCatalog(path)).resolves.toMatchObject({
       catalogVersion: currentCatalog.catalogVersion,
     });
-    for (const version of [1, 2]) {
+    for (const version of [1, 2, 3]) {
       await writeFile(path, JSON.stringify({ ...fixtureCatalog(), schemaVersion: version,
         contract: `topomare.rockdev.map-catalog.v${version}` }));
       await expect(loadRockdevMapCatalog(path)).rejects.toThrow(/could not be loaded/u);

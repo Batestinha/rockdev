@@ -1,0 +1,14 @@
+# Build in an isolated data context containing installation.json, source files and
+# source-bound geological/geographic inputs. Application code comes only from the
+# qualified current operator image; protected raw data never enters the Git tree.
+ARG ROCKDEV_OPERATOR_IMAGE
+FROM ${ROCKDEV_OPERATOR_IMAGE}
+COPY --chown=62004:62004 --chmod=0400 installation.json /seed/installation.json
+COPY --chown=62004:62004 sources /seed/sources
+COPY --chown=62004:62004 context /seed/context
+# The one-time operator reads its root-owned database credential, then drops to
+# the worker UID before touching source data or importing the verified snapshot.
+ENV ROCKDEV_DEPLOYMENT_MODE=production
+USER 0:0
+ENTRYPOINT ["node", "--import", "tsx", "scripts/install-discovery-data.ts"]
+CMD ["--bundle", "/seed"]

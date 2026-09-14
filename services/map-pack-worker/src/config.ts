@@ -1,6 +1,6 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import { basename, isAbsolute, resolve } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import { z } from "zod";
 
 const AbsolutePathSchema = z.string().min(1).refine(
@@ -11,50 +11,18 @@ const AbsolutePathSchema = z.string().min(1).refine(
 const EnvironmentSchema = z.object({
   ROCKDEV_MAP_PACK_DATABASE_URL_FILE: AbsolutePathSchema,
   ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE: AbsolutePathSchema,
-  ROCKDEV_MAP_PACK_MASTER_ARCHIVE: AbsolutePathSchema,
-  ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID: z.literal("arrabida-ortofotos-2025"),
-  ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION: z.literal("dgt-ortofotos-2025-webp95-z8-19-v2"),
-  ROCKDEV_MAP_PACK_MINIMUM_ZOOM: z.coerce.number().pipe(z.literal(8)),
+  ROCKDEV_MAP_PACK_ARCHIVE_ROOT: AbsolutePathSchema,
   ROCKDEV_MAP_PACK_DATA_ROOT: AbsolutePathSchema,
-  ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE: z.preprocess(
-    (value) => value === "" ? undefined : value, AbsolutePathSchema.optional()),
   ROCKDEV_MAP_PACK_POLL_MILLISECONDS: z.coerce.number().int().min(1_000).max(60_000).default(5_000),
-}).passthrough().superRefine((environment, context) => {
-  const overview = environment.ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION ===
-      "dgt-ortofotos-2025-webp95-z8-19-v2" &&
-    environment.ROCKDEV_MAP_PACK_MINIMUM_ZOOM === 8 &&
-    basename(environment.ROCKDEV_MAP_PACK_MASTER_ARCHIVE) ===
-      "arrabida-ortofotos-2025-v2.pmtiles";
-  if (!overview) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION"],
-      message: "map-pack imagery filename, version, and minimum zoom must be one coherent release",
-    });
-  }
-  if (environment.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE &&
-      basename(environment.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE) !==
-        "arrabida-lneg-cgp50k-38b-v1.pmtiles") {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ["ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE"],
-      message: "portable v2 geology must use the reviewed LNEG 38-B archive",
-    });
-  }
-});
+}).passthrough();
 
 export interface MapPackWorkerConfig {
-  nationalPacksEnabled?: boolean;
   nationalPython?: string;
   nationalImageryScript?: string;
   databaseUrl: string;
   pmtilesExecutable: string;
-  masterArchive: string;
-  expectedImagerySourceId: "arrabida-ortofotos-2025";
-  expectedImagerySourceVersion: string;
-  minimumZoom: number;
+  archiveRoot: string;
   dataRoot: string;
-  geologyArchive?: string | undefined;
   pollMilliseconds: number;
 }
 
@@ -73,10 +41,8 @@ export async function loadConfig(environment: NodeJS.ProcessEnv): Promise<MapPac
   const parsed = EnvironmentSchema.parse(environment);
   await Promise.all([
     regular(parsed.ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE, false),
-    regular(parsed.ROCKDEV_MAP_PACK_MASTER_ARCHIVE, false),
+    regular(parsed.ROCKDEV_MAP_PACK_ARCHIVE_ROOT, true),
     regular(parsed.ROCKDEV_MAP_PACK_DATA_ROOT, true),
-    ...(parsed.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE
-      ? [regular(parsed.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE, false)] : []),
   ]);
   const secret = await open(parsed.ROCKDEV_MAP_PACK_DATABASE_URL_FILE,
     constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -96,15 +62,10 @@ export async function loadConfig(environment: NodeJS.ProcessEnv): Promise<MapPac
     }
   } finally { await secret.close(); }
   return {
-    nationalPacksEnabled: true,
     databaseUrl,
     pmtilesExecutable: parsed.ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE,
-    masterArchive: parsed.ROCKDEV_MAP_PACK_MASTER_ARCHIVE,
-    expectedImagerySourceId: parsed.ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID,
-    expectedImagerySourceVersion: parsed.ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION,
-    minimumZoom: parsed.ROCKDEV_MAP_PACK_MINIMUM_ZOOM,
+    archiveRoot: parsed.ROCKDEV_MAP_PACK_ARCHIVE_ROOT,
     dataRoot: parsed.ROCKDEV_MAP_PACK_DATA_ROOT,
-    geologyArchive: parsed.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE,
     pollMilliseconds: parsed.ROCKDEV_MAP_PACK_POLL_MILLISECONDS,
   };
 }

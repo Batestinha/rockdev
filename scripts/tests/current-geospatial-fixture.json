@@ -540,7 +540,7 @@
       },
       {
         "sourceId": "arrabida-terrain-render",
-        "sourceVersion": "dgt-lidar-render-2m-gaussian4m-v1",
+        "sourceVersion": "dgt-lidar-render-2m-bilateral-v2",
         "title": "Visualization terrain",
         "role": "LIDAR_DEM",
         "regionId": "arrabida",
@@ -588,7 +588,7 @@
           "basisSha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
           "useRestrictions": []
         },
-        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-terrain-render-v1.pmtiles",
+        "archiveUrl": "https://rockdev.topomare.de/maps/arrabida-terrain-render-v2.pmtiles",
         "archiveSha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
         "archiveByteSize": 102,
         "kind": "RASTER_DEM_PMTILES",
@@ -598,9 +598,9 @@
         "resolutionClass": "RENDER",
         "nativeResolutionMetres": 2,
         "terrainPurpose": "VISUALIZATION",
-        "displayExaggeration": 0.75,
+        "displayExaggeration": 1,
         "derivation": {
-          "algorithm": "GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1",
+          "algorithm": "BILATERAL_SIGMA1_RANGE1_5_RADIUS3_TERRARIUM_V2",
           "sourceReleaseId": "source-release",
           "sourceSha256": "1111111111111111111111111111111111111111111111111111111111111111",
           "receiptSha256": "2222222222222222222222222222222222222222222222222222222222222222"
@@ -818,8 +818,8 @@
     {
       "artifactId": "arrabida-terrain-render",
       "sourceId": "arrabida-terrain-render",
-      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-terrain-render-v1.pmtiles",
-      "fileName": "arrabida-terrain-render-v1.pmtiles",
+      "acquisitionUrl": "https://rockdev.topomare.de/acquisition/arrabida-terrain-render-v2.pmtiles",
+      "fileName": "arrabida-terrain-render-v2.pmtiles",
       "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
       "byteSize": 102
     },

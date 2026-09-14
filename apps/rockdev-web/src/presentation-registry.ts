@@ -24,14 +24,16 @@ export const placeKindPresentation: Record<RockdevPlaceKind, { label: string; ba
 };
 
 export const candidatePresentation = {
-  CLIFF_TOE: { label: "Cliff-to-apron candidate", color: "#13a8a8", glyph: "▼" },
+  BOULDER: { label: "Boulder candidate", color: "#1677ff", glyph: "⬟" },
+  CLIFF_TO_APRON: { label: "Cliff-to-apron candidate", color: "#13a8a8", glyph: "▼" },
+  LOW_CLIFF: { label: "Short cliff · gentle base", color: "#722ed1", glyph: "▰" },
 } as const;
 
 export const candidateStatusPresentation = {
   UNREVIEWED: { label: "Unreviewed", color: "#faad14" },
   CONFIRMED: { label: "Confirmed", color: "#389e0d" },
   NEGATIVE: { label: "Negative", color: "#737373" },
-  MODEL_PREDICTED: { label: "Model-predicted", color: "#1677ff" },
+  UNSURE: { label: "Uncertain", color: "#b37feb" },
 } as const;
 
 export const trailPresentation: Record<RockdevTrailClass, {

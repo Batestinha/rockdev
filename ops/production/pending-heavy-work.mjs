@@ -5,10 +5,10 @@ import { pathToFileURL } from "node:url";
 
 // App-owned, read-only admission hints. No claims, commands, subjects, paths or
 // credentials cross the host boundary; the normal workers retain final checks.
-export async function pendingHeavyWork(database, { dgt, generation, national, nationalTraining, nationalAcquisition, nationalRawAssets, nationalRanking, dgtEnabled, detectorEnabled }) {
+export async function pendingHeavyWork(database, { dgt, discovery, nationalAcquisition, nationalRawAssets, dgtEnabled, discoveryEnabled }) {
   const exists = async (sql) => (await database.query(`SELECT EXISTS (${sql}) AS pending`)).rows[0].pending;
   const acquisition = dgtEnabled && (
-    Boolean(detectorEnabled && nationalAcquisition && await nationalAcquisition.pending()) ||
+    Boolean(discoveryEnabled && nationalAcquisition && await nationalAcquisition.pending()) ||
     Boolean(nationalRawAssets && await nationalRawAssets.pending()) ||
     await exists(`SELECT 1 WHERE NOT EXISTS (
       SELECT 1 FROM rockdev.dgt_catalog_snapshots
@@ -23,12 +23,9 @@ export async function pendingHeavyWork(database, { dgt, generation, national, na
           JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=job.id AND control.paused))`)
     || Boolean(await dgt.nextRetentionWork())
   );
-  const detector = detectorEnabled && (
-    Boolean(national && await national.pending()) ||
-    Boolean(nationalTraining && await nationalTraining.pending()) ||
-    Boolean(nationalRanking && await nationalRanking.pending()) ||
-    Boolean(nationalAcquisition && await nationalAcquisition.pending(true)) ||
-    Boolean(await generation.nextJob()) || Boolean(await generation.nextManualBoulderWork())
+  const detector = discoveryEnabled && (
+    Boolean(discovery && await discovery.pending()) ||
+    Boolean(nationalAcquisition && await nationalAcquisition.pending(true))
   );
   const exportWork = await exists(`SELECT 1 FROM rockdev.drawing_export_jobs job
     JOIN rockdev.drawing_documents document ON document.id = job.drawing_document_id
@@ -46,16 +43,25 @@ export async function pendingHeavyWork(database, { dgt, generation, national, na
           WHERE event.export_job_id = job.id AND event.event_type = 'PUBLICATION_RECEIPTED'))
     )`);
   const mapPack = await exists(`SELECT 1 FROM rockdev.national_map_pack_work w
+    JOIN rockdev.national_map_pack_requests r ON r.id=w.pack_id
     LEFT JOIN rockdev.national_map_pack_publications p ON p.pack_id=w.pack_id
-    WHERE (w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp())
+    WHERE (r.plan->>'schemaVersion'='4' AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp())
       OR (w.state IN ('READY','FAILED','EXPIRED') AND p.expires_at<=clock_timestamp() AND NOT EXISTS (
-        SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=w.pack_id AND e.event='EXPIRED'))`)
+        SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=w.pack_id AND e.event='EXPIRED'))
+      OR (r.plan->>'schemaVersion'<>'4' AND w.state IN ('FAILED','EXPIRED') AND NOT EXISTS (
+        SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=w.pack_id AND e.detail->>'retirementStageComplete'='true'))`)
     || await exists(`SELECT 1 FROM rockdev.map_pack_requests_v2 r
-      JOIN LATERAL (SELECT state,expires_at FROM rockdev.map_pack_status_events_v2 WHERE pack_id=r.id ORDER BY id DESC LIMIT 1) s ON true
-      WHERE s.state IN ('QUEUED','BUILDING','EXPIRED') OR (s.state='READY' AND s.expires_at<=clock_timestamp())`)
+      JOIN LATERAL (SELECT state FROM rockdev.map_pack_status_events_v2 WHERE pack_id=r.id ORDER BY id DESC LIMIT 1) latest ON true
+      WHERE (latest.state IN ('READY','EXPIRED') AND EXISTS (
+        SELECT 1 FROM rockdev.map_pack_status_events_v2 ready WHERE ready.pack_id=r.id AND ready.state='READY' AND ready.expires_at<=clock_timestamp()))
+        OR (latest.state='FAILED' AND NOT EXISTS (
+          SELECT 1 FROM rockdev.map_pack_retention_evidence_v2 e WHERE e.pack_id=r.id AND e.object_kind='STAGING' AND e.phase='ACKNOWLEDGED'))`)
     || await exists(`SELECT 1 FROM rockdev.map_pack_requests r
-      JOIN LATERAL (SELECT state,expires_at FROM rockdev.map_pack_status_events WHERE pack_id=r.id ORDER BY id DESC LIMIT 1) s ON true
-      WHERE s.state='EXPIRED' OR (s.state='READY' AND s.expires_at<=clock_timestamp())`);
+      JOIN LATERAL (SELECT state FROM rockdev.map_pack_status_events WHERE pack_id=r.id ORDER BY id DESC LIMIT 1) latest ON true
+      WHERE (latest.state IN ('READY','EXPIRED') AND EXISTS (
+        SELECT 1 FROM rockdev.map_pack_status_events ready WHERE ready.pack_id=r.id AND ready.state='READY' AND ready.expires_at<=clock_timestamp()))
+        OR (latest.state='FAILED' AND NOT EXISTS (
+          SELECT 1 FROM rockdev.map_pack_retention_evidence e WHERE e.pack_id=r.id AND e.object_kind='STAGING' AND e.phase IN ('COMPLETED','FAILED')))`);
   // Claim rows are intentionally unreadable by the API. The owning worker's
   // security-definer functions enforce leases; public app events let this hint
   // exclude completed publication without granting access to private claims.
@@ -77,27 +83,21 @@ async function main() {
   } finally { await handle.close(); }
   const { default: pg } = await import("pg");
   const { RockdevDgtAcquisitionService } = await import("../../services/api/dist/rockdev/dgt-acquisition-service.js");
-  const { RockdevDetectorGenerationService } = await import("../../services/api/dist/rockdev/detector-generation-service.js");
+  const { DiscoveryService } = await import("../../services/api/dist/rockdev/discovery-service.js");
   const { NationalRawAssetsService } = await import("../../services/api/dist/rockdev/national-raw-assets-service.js");
   const { NationalAcquisitionService } = await import("../../services/api/dist/rockdev/national-acquisition-service.js");
-  const { NationalTrainingService } = await import("../../services/api/dist/rockdev/national-training-service.js");
-  const { NationalRankingService } = await import("../../services/api/dist/rockdev/national-ranking-service.js");
-  const { NationalDetectorService } = await import("../../services/api/dist/rockdev/national-detector-service.js");
   const database = new pg.Client({ connectionString: databaseUrl, application_name: "rockdev-pending-heavy-work",
     connectionTimeoutMillis: 3000, statement_timeout: 1500, query_timeout: 2000 });
   await database.connect();
   try {
     await database.query("BEGIN READ ONLY");
-    const detectorEnabled = process.env.ROCKDEV_DETECTOR_GENERATION_ENABLED === "true";
+    const discoveryEnabled = process.env.ROCKDEV_DISCOVERY_ENABLED === "true";
     const jobs = await pendingHeavyWork(database, {
       dgt: new RockdevDgtAcquisitionService(database),
-      generation: new RockdevDetectorGenerationService(database),
-      national: new NationalDetectorService(database),
-      nationalTraining: new NationalTrainingService(database),
-      nationalRanking: new NationalRankingService(database),
+      discovery: new DiscoveryService(database),
       nationalAcquisition: new NationalAcquisitionService(database),
       nationalRawAssets: new NationalRawAssetsService(database),
-      dgtEnabled: process.env.ROCKDEV_DGT_ACQUISITION_ENABLED === "true", detectorEnabled,
+      dgtEnabled: process.env.ROCKDEV_DGT_ACQUISITION_ENABLED === "true", discoveryEnabled,
     });
     console.log(JSON.stringify({ schemaVersion: "topomare.pending-heavy-work.v1", app: "rockdev", jobs }));
   } finally {

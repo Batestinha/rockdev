@@ -1,0 +1,75 @@
+{
+  "schemaVersion": 1,
+  "execution": "SOURCE_WORKTREE_DEVELOPMENT_TEST",
+  "imageIdentityPurpose": "Local API binding fixture; not a deployed container identity",
+  "scope": "One actually issued 512 m beach scan cell; isolated SQL rolled back after verification",
+  "sourceManifestSha256": "866a9819ddcd51158d703c9f6a91f2b6a9118b7a7f115d9f4bca8febfbb1640a",
+  "workSha256": "2161f0ac5d7b9ef484b6931e13b128b6626ae4fbe079990b62ffa151e6d23448",
+  "issuedJobId": "51115a58-e567-581c-ad45-f9b26766d4d5",
+  "publicationSha256": "491806c02ca9a793c930f3e965b6eed45d61b6888350a227f139d45fd26043ce",
+  "byKind": {
+    "BOULDER": 56,
+    "CLIFF_TO_APRON": 1,
+    "LOW_CLIFF": 119
+  },
+  "rawCandidates": 176,
+  "currentObjects": 168,
+  "sceneCount": 2,
+  "resources": [
+    {
+      "wallSeconds": 48.120147048999996,
+      "peakRssMiB": 739.859375,
+      "cpuThreads": 1
+    }
+  ],
+  "nativeStatistics": [
+    {
+      "engine": "GEOMETRY",
+      "statistics": {
+        "windows": 16,
+        "candidates": 176,
+        "durationSeconds": 38.717,
+        "maximumWindowCells": 4000000,
+        "coveredCoreCells": 655360,
+        "totalCoreCells": 1048576,
+        "validCoreFraction": 0.625
+      }
+    }
+  ],
+  "mainBeachBlock": {
+    "candidateId": "ea391351-ea3d-5d6c-96e4-d390d8dfe808",
+    "location": {
+      "type": "Point",
+      "coordinates": [
+        -9.0906626,
+        38.44043142
+      ]
+    },
+    "metrics": {
+      "heightMetres": 8.759,
+      "heightUncertaintyMetres": null,
+      "faceSlopeDegrees": null,
+      "baseMeanSlopeDegrees": null,
+      "baseP90SlopeDegrees": null,
+      "baseMaxStepMetres": null,
+      "prominenceMetres": 3.924,
+      "areaSquareMetres": 336.5
+    },
+    "score": 0.8,
+    "geologicalDecision": "NO_VETO",
+    "reviewFlags": [
+      "HEIGHT_FROM_DTM_SURROUNDING_BASE",
+      "HEIGHT_UNCERTAINTY_NOT_CALIBRATED",
+      "ROCK_MATERIAL_UNVERIFIED",
+      "SLOPING_BASE_HEIGHT_UNCERTAIN"
+    ]
+  },
+  "coverage": {
+    "total": 1,
+    "completed": 1,
+    "acquisitionTotal": 0,
+    "acquisitionCompleted": 0,
+    "state": "PROCESSED"
+  },
+  "databaseState": "ROLLED_BACK"
+}

@@ -1,98 +1,175 @@
 #!/usr/bin/env python3
-"""Bounded native-metric, world-aligned DTM mosaic for one national cell."""
+"""Prepare one current discovery cell without degrading native DTM resolution.
+
+Scheduling cores are bounded metric rectangles. Mosaic reads/writes are limited to 512 pixels
+per side; the full native grid is never held in RAM. No legacy profile or CNN
+input is accepted or produced.
+"""
 import argparse
+from contextlib import ExitStack
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
+import re
+import stat
 
 import numpy as np
 import rasterio
 from rasterio.enums import Resampling
-from rasterio.warp import reproject, transform_geom
+from rasterio.vrt import WarpedVRT
+from rasterio.windows import Window, bounds as window_bounds
+from rasterio.warp import transform_geom
+
+MAXIMUM_SOURCE_BYTES = 2 * 1024**3
+CRS = {"EPSG:3763", "EPSG:5014", "EPSG:5015", "EPSG:5016"}
 
 
 def checked_json(path, maximum):
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(descriptor, "rb") as source:
-        if os.fstat(source.fileno()).st_size > maximum:
-            raise ValueError("input exceeds its byte bound")
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= maximum:
+            raise ValueError("input exceeds its regular-file byte bound")
         return json.load(source)
 
 
+def digest_file(path, expected, size):
+    if not re.fullmatch(r"[a-f0-9]{64}", expected) or not 0 < size <= MAXIMUM_SOURCE_BYTES:
+        raise ValueError("invalid immutable source binding")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as stream:
+        before = os.fstat(stream.fileno())
+        if not stat.S_ISREG(before.st_mode) or before.st_size != size:
+            raise ValueError("source size differs from immutable manifest")
+        digest = hashlib.sha256()
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+        after = os.fstat(stream.fileno())
+        if (before.st_ino, before.st_size, before.st_mtime_ns) != (after.st_ino, after.st_size, after.st_mtime_ns) or digest.hexdigest() != expected:
+            raise ValueError("source digest differs from immutable manifest")
+
+
+def intersects(a, b):
+    return a[0] < b[2] and a[2] > b[0] and a[1] < b[3] and a[3] > b[1]
+
+
+def atomic_json(path, value):
+    payload = json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
+    if len(payload) > 64 * 1024**2:
+        raise ValueError("prepared metadata exceeds its bound")
+    partial = path.with_name(path.name + ".partial")
+    partial.write_bytes(payload)
+    os.replace(partial, path)
+
+
 def prepare(work, source_root, output_root, dgt_root=Path("/var/lib/rockdev-dgt-acquisition/objects")):
+    if "profile" in work:
+        raise ValueError("retired detector profiles are not a current discovery preparation request")
     cell, source = work["cell"], work["source"]
-    crs = cell["crs"]
-    if crs not in ("EPSG:3763", "EPSG:5014", "EPSG:5015", "EPSG:5016") or source["nativeCrs"] != crs:
-        raise ValueError("fine DTM must retain its declared native metric CRS")
+    crs = source["nativeCrs"]
+    if crs not in CRS or cell.get("crs", crs) != crs:
+        raise ValueError("DTM must retain its declared native metric CRS")
+    resolution = source["resolutionMetres"]
+    if not isinstance(resolution, (int, float)) or not math.isfinite(resolution) or not .1 <= resolution <= 2:
+        raise ValueError("invalid native metric resolution")
     halo = cell["haloMetres"]
-    if not 256 <= halo <= 2048 or halo % 2:
+    if not isinstance(halo, int) or not 256 <= halo <= 2048:
         raise ValueError("invalid metric halo")
     w, s, e, n = cell["bounds"]
-    if e-w != 2000 or n-s != 2000 or w % 2000 or s % 2000:
-        raise ValueError("invalid stable metric cell")
+    if not all(math.isfinite(v) for v in (w, s, e, n)) or not (256 <= e-w <= 2000 and 256 <= n-s <= 2000) or any(abs(v/resolution-round(v/resolution)) > .00001 for v in (w, s, e, n)):
+        raise ValueError("invalid native-aligned metric scheduling core")
+    width_metres, height_metres = e-w+2*halo, n-s+2*halo
+    width, height = round(width_metres/resolution), round(height_metres/resolution)
+    if max(abs(width*resolution-width_metres), abs(height*resolution-height_metres)) > .00001 or max(width, height) > 65_536:
+        raise ValueError("native grid exceeds its admitted dimension or alignment")
     bounds = (w-halo, s-halo, e+halo, n+halo)
-    shape = ((2000+2*halo)//2, (2000+2*halo)//2)
-    affine = rasterio.transform.from_origin(bounds[0], bounds[3], 2, 2)
-    mosaic = np.full(shape, -9999, dtype=np.float32)
+    affine = rasterio.transform.from_origin(bounds[0], bounds[3], resolution, resolution)
+    assets = source["assets"]
+    if not 1 <= len(assets) <= 10_000:
+        raise ValueError("source asset count exceeds its bound")
+    selected = sorted([a for a in assets if intersects(a["metricBounds"], bounds)], key=lambda a: a["fileName"])
+    if not 1 <= len(selected) <= 256 or len(set(a["fileName"] for a in selected)) != len(selected):
+        raise ValueError("cell needs between 1 and 256 distinct bounded source assets")
+    manifest_digest = hashlib.sha256(json.dumps(source, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+    declared_digest = work.get("sourceManifestSha256", manifest_digest)
+    if not re.fullmatch(r"[a-f0-9]{64}", declared_digest):
+        raise ValueError("invalid source manifest digest")
+    output_root.mkdir(parents=True, exist_ok=True)
+    partial = output_root / "analysis.partial.tif"
     used = []
-    with rasterio.Env(GDAL_CACHEMAX=64*1024*1024, GDAL_NUM_THREADS="1", VSI_CACHE=False):
-        for asset in sorted(source["assets"], key=lambda a: a["fileName"]):
-            aw, ass, ae, an = asset["metricBounds"]
-            if aw >= bounds[2] or ae <= bounds[0] or ass >= bounds[3] or an <= bounds[1]:
-                continue
+    covered = 0
+    with rasterio.Env(GDAL_CACHEMAX=64*1024*1024, GDAL_NUM_THREADS="1", VSI_CACHE=False), ExitStack() as stack:
+        opened = []
+        for asset in selected:
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.tif", asset["fileName"]):
+                raise ValueError("unsafe source filename")
             path = source_root / asset["fileName"]
             if asset.get("acquisitionObjectKey"):
                 key = asset["acquisitionObjectKey"]
                 if key != "sha256/" + asset["sha256"][:2] + "/" + asset["sha256"]:
                     raise ValueError("acquired object differs from its checksum")
                 path = dgt_root / key
-            with rasterio.open(path) as dataset:
-                if (dataset.count != 1 or dataset.crs is None or dataset.crs.to_epsg() != int(crs[5:]) or
-                        dataset.nodata is None or abs(dataset.res[0]-source["resolutionMetres"]) > 0.00001 or
-                        abs(dataset.res[1]-source["resolutionMetres"]) > 0.00001 or
-                        max(abs(a-b) for a,b in zip(dataset.bounds,asset["metricBounds"])) > 0.01):
-                    raise ValueError("source raster does not match reviewed DTM metadata")
-                projected = np.full(shape, -9999, dtype=np.float32)
-                reproject(rasterio.band(dataset,1), projected, src_nodata=dataset.nodata,
-                          dst_transform=affine, dst_crs=crs, dst_nodata=-9999,
-                          resampling=Resampling.average, num_threads=1, warp_mem_limit=64)
-                valid = np.isfinite(projected) & (projected != -9999) & (mosaic == -9999)
-                mosaic[valid] = projected[valid]
-                used.append(asset["sha256"])
-        if not used:
-            raise ValueError("cell has no verified fine DTM coverage")
-        partial = output_root / "analysis.partial.tif"
-        with rasterio.open(partial,"w",driver="GTiff",width=shape[1],height=shape[0],count=1,dtype="float32",
-                           crs=crs,transform=affine,nodata=-9999,tiled=True,compress="DEFLATE",
-                           blockxsize=256,blockysize=256) as output:
-            output.write(mosaic,1)
-            output.update_tags(vertical_datum=source["verticalDatum"], source_manifest_sha256=work["profile"]["sourceManifestSha256"])
-        os.replace(partial,output_root/"analysis.tif")
-    access = checked_json(source_root/source["access"]["fileName"],64*1024*1024)
-    if access.get("type") != "FeatureCollection" or len(access.get("features",[])) > 100000:
-        raise ValueError("access input exceeds its feature bound")
-    for feature in access["features"]:
-        feature["geometry"] = transform_geom("EPSG:4326",crs,feature["geometry"],precision=-1)
-    for name, document in [("access.geojson",access),("aoi.geojson",work["profile"]["geography"]),
-                           ("configuration.json",work["profile"]["configuration"])]:
-        encoded = json.dumps(document,separators=(",", ":"),allow_nan=False).encode()
-        if len(encoded)>64*1024*1024:
-            raise ValueError("prepared artifact exceeds its byte bound")
-        temporary=output_root/(name+".partial")
-        temporary.write_bytes(encoded)
-        os.replace(temporary,output_root/name)
-    return {"schemaVersion":1,"crs":crs,"verticalDatum":source["verticalDatum"],"metricBounds":bounds,
-            "resolutionMetres":2,"sourceSha256s":used,"coveredCells":int(np.count_nonzero(mosaic!=-9999))}
+            digest_file(path, asset["sha256"], asset["byteSize"])
+            dataset = stack.enter_context(rasterio.open(path))
+            if (dataset.count != 1 or str(dataset.crs) != crs or dataset.nodata is None or
+                max(abs(r-resolution) for r in dataset.res) > .00001 or
+                max(abs(a-b) for a, b in zip(dataset.bounds, asset["metricBounds"])) > .01 or
+                dataset.transform.b != 0 or dataset.transform.d != 0):
+                raise ValueError("source raster differs from its reviewed native metadata")
+            # Nearest resampling only resolves grid phase; never average away 2 m objects.
+            vrt = stack.enter_context(WarpedVRT(dataset, crs=crs, transform=affine, width=width, height=height,
+                nodata=-9999, dtype="float32", resampling=Resampling.nearest, warp_mem_limit=32))
+            opened.append((asset, vrt))
+            used.append(asset["sha256"])
+        with rasterio.open(partial, "w", driver="GTiff", width=width, height=height, count=1,
+            dtype="float32", crs=crs, transform=affine, nodata=-9999, tiled=True, compress="DEFLATE",
+            blockxsize=256, blockysize=256, BIGTIFF="IF_SAFER") as output:
+            for row in range(0, height, 512):
+                for col in range(0, width, 512):
+                    window = Window(col, row, min(512, width-col), min(512, height-row))
+                    tile_bounds = window_bounds(window, affine)
+                    tile = np.full((int(window.height), int(window.width)), -9999, dtype=np.float32)
+                    for asset, vrt in opened:
+                        if not intersects(asset["metricBounds"], tile_bounds):
+                            continue
+                        data = vrt.read(1, window=window, masked=True)
+                        valid = ~np.ma.getmaskarray(data) & np.isfinite(data.data) & (tile == -9999)
+                        tile[valid] = data.data[valid]
+                    covered += int(np.count_nonzero(tile != -9999))
+                    output.write(tile, 1, window=window)
+            output.update_tags(vertical_datum=source["verticalDatum"], source_manifest_sha256=declared_digest,
+                discovery_contract="topomare.rockdev.discovery-prepared.v1")
+    if not covered:
+        partial.unlink(missing_ok=True)
+        raise ValueError("cell has no valid native terrain pixels")
+    os.replace(partial, output_root / "analysis.tif")
+    if source.get("access"):
+        access_asset = source["access"]
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.geojson", access_asset["fileName"]):
+            raise ValueError("unsafe access filename")
+        access_path = source_root / access_asset["fileName"]
+        digest_file(access_path, access_asset["sha256"], access_asset["byteSize"])
+        access = checked_json(access_path, 64*1024**2)
+        if access.get("type") != "FeatureCollection" or len(access.get("features", [])) > 100_000:
+            raise ValueError("access input exceeds its feature bound")
+        for feature in access["features"]:
+            feature["geometry"] = transform_geom("EPSG:4326", crs, feature["geometry"], precision=-1)
+        atomic_json(output_root / "access.geojson", access)
+    result = {"schemaVersion": 1, "contract": "topomare.rockdev.discovery-prepared.v1", "sourceId": source["sourceId"],
+        "sourceSha256": declared_digest, "crs": crs, "verticalDatum": source["verticalDatum"], "coreBounds": [w, s, e, n],
+        "metricBounds": list(bounds), "resolutionMetres": resolution, "sourceSha256s": used, "coveredCells": covered,
+        "analysisPath": str((output_root / "analysis.tif").resolve())}
+    atomic_json(output_root / "preparation.json", result)
+    return result
 
 
 if __name__ == "__main__":
-    parser=argparse.ArgumentParser()
-    parser.add_argument("--work",type=Path,required=True)
-    parser.add_argument("--source-root",type=Path,required=True)
-    parser.add_argument("--output-root",type=Path,required=True)
-    arguments=parser.parse_args()
-    work=checked_json(arguments.work,8*1024*1024)
-    result=prepare(work,arguments.source_root,arguments.output_root)
-    print(json.dumps(result,separators=(",", ":")))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--source-root", type=Path, required=True)
+    parser.add_argument("--output-root", type=Path, required=True)
+    parser.add_argument("--acquisition-root", type=Path, default=Path("/var/lib/rockdev-dgt-acquisition/objects"))
+    args = parser.parse_args()
+    print(json.dumps(prepare(checked_json(args.work, 8*1024**2), args.source_root, args.output_root, args.acquisition_root), separators=(",", ":")))

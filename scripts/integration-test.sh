@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-project_name="${ROCKDEV_TEST_COMPOSE_PROJECT:-rockdev-integration}"
-database_port="${ROCKDEV_TEST_DATABASE_PORT:-55432}"
+project_name="${ROCKDEV_TEST_COMPOSE_PROJECT:-rockdev-integration-$$}"
+database_port="${ROCKDEV_TEST_DATABASE_PORT:-55487}"
 postgres_image="${ROCKDEV_TEST_POSTGRES_IMAGE:-postgis/postgis:17-3.5-alpine}"
+export ROCKDEV_TEST_POSTGRES_IMAGE="$postgres_image"
+export ROCKDEV_TEST_DATABASE_PORT="$database_port"
 database_url="postgresql://rockdev_owner:rockdev-integration-password-only-0001@127.0.0.1:${database_port}/rockdev"
 secret_root="$(mktemp -d)"
 database_url_file="${secret_root}/database-url"
@@ -137,5 +139,29 @@ SELECT rockdev.activate_hierarchy_epoch_v2(
   '10000000-0000-4000-8000-000000000001'::uuid
 );
 SQL
-ROCKDEV_DETECTOR_TEST_DATABASE_URL="$database_url" \
-  npm --workspace @topomare/rockdev-api run test:integration
+# Some integration fixtures deliberately commit immutable queue/publication
+# evidence. Clone the verified schema for each file so a previous fixture's work
+# cannot be claimed by the next fixture's real worker.
+docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+  psql --username rockdev_owner --dbname postgres --no-psqlrc --set ON_ERROR_STOP=1 \
+  --command 'CREATE DATABASE rockdev_integration_template OWNER rockdev_owner TEMPLATE rockdev;'
+for fixture in services/api/test/*.integration.test.ts; do
+  docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
+    psql --username rockdev_owner --dbname postgres --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
+DROP DATABASE rockdev;
+CREATE DATABASE rockdev OWNER rockdev_owner TEMPLATE rockdev_integration_template;
+REVOKE CONNECT, CREATE, TEMPORARY ON DATABASE rockdev FROM PUBLIC;
+GRANT CONNECT ON DATABASE rockdev TO
+  rockdev_api, rockdev_operator, rockdev_media_retention_worker,
+  rockdev_map_pack_worker, rockdev_mergin_worker, rockdev_mergin_attachment_worker,
+  rockdev_drawpile_worker, rockdev_drawpile_export_worker, rockdev_recording_provider;
+SQL
+  (
+    cd services/api
+    ROCKDEV_TEST_DATABASE_URL="$database_url" \
+      ROCKDEV_DISCOVERY_TEST_DATABASE_FILE="$database_url_file" \
+      ROCKDEV_NATIONAL_TEST_DATABASE_FILE="$database_url_file" \
+      node ../../node_modules/vitest/vitest.mjs run --no-file-parallelism "test/${fixture##*/}"
+  )
+done
+ROCKDEV_TEST_DATABASE_URL="$database_url" npm run test:lneg-removal

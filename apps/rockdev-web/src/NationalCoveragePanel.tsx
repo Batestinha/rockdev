@@ -50,16 +50,16 @@ export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry}:
     }catch(cause){setError(cause instanceof Error?cause.message:"Processing update failed");}finally{setBusy(false);}
   };
   return <Collapse size="small" items={[{key:"coverage",label:"National coverage",children:<Space direction="vertical" style={{width:"100%"}}>
-    <Typography.Text type="secondary">Maps and LiDAR processing follow available data. Places and groupings are optional.</Typography.Text>
+    <Typography.Text type="secondary">Maps and boulder discovery follow available data. Places and groupings are optional.</Typography.Text>
     {!online?<Alert type="info" message="Connect to refresh coverage and processing status."/>:null}
     {error?<Alert type="warning" message={error}/>:null}
     <Typography.Text type="secondary">The base map fills gaps in national imagery.</Typography.Text>
     {status?.acquisition.total?<Typography.Text type="secondary">Mainland acquisition: {status.acquisition.completed} of {status.acquisition.total} areas ready · {status.acquisition.active} acquiring · {status.acquisition.unavailable} without provider coverage.</Typography.Text>:null}
-    {status?.viewport?<Typography.Text type="secondary">This view: {{UNCONFIGURED:'fine terrain is not configured',QUEUED:'waiting for terrain acquisition',ACQUIRING:'acquiring terrain',SCANNING:'terrain scanning is in progress',PROCESSED:'scans are complete; some cells produce no candidates',PAUSED:'processing is paused'}[status.viewport.state]} · {status.viewport.completed} of {status.viewport.total} scan cells completed.</Typography.Text>:null}
+    {status?.viewport?<Typography.Text type="secondary">This view: {{UNCONFIGURED:'native analysis sources is not configured',QUEUED:'waiting for source acquisition',ACQUIRING:'acquiring terrain and imagery',SCANNING:'discovery scanning is in progress',PROCESSED:'scans are complete; some cells produce no candidates',PAUSED:'processing is paused'}[status.viewport.state]} · {status.viewport.completed} of {status.viewport.total} scan cells completed.</Typography.Text>:null}
     {(status?.controls??data?.controls)?.map(control=><div key={control.territory}>
       <Typography.Text strong>{names[control.territory]}</Typography.Text> <Tag>{control.paused?"Processing paused":"Gradual processing enabled"}</Tag>
       {status?.territories.filter(p=>p.territory===control.territory).map(p=><div key={p.territory}><Typography.Text type="secondary">
-        {p.total===0?"No verified fine-terrain inputs queued.":`${p.completed} of ${p.total} cells processed · ${p.active} running${p.failed?` · ${p.failed} waiting to retry`:""}`}
+        {p.total===0?"No verified native analysis inputs queued.":`${p.completed} of ${p.total} cells processed · ${p.active} running${p.failed?` · ${p.failed} waiting to retry`:""}`}
       </Typography.Text></div>)}
       {canAdmin&&online?<Space wrap>
         <Button size="small" disabled={busy} onClick={()=>void update({...control,paused:!control.paused})}>{control.paused?"Resume":"Pause"}</Button>

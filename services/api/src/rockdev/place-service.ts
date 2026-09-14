@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
-  canonicalJson, rockdevPlacePageScope, RockdevPlacePageResponseSchema, RockdevPlaceViewportQuerySchema,
+  canonicalJson, normalizeSearchText, rockdevPlacePageScope, RockdevPlacePageResponseSchema, RockdevPlaceViewportQuerySchema,
   RockdevBoulderCreateV3RequestSchema,
   RockdevBoulderPositionRequestSchema,
   RockdevContainerGeometryPreviewRequestSchema,
@@ -189,6 +189,7 @@ export class RockdevPlaceService {
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
       await client.query("SET LOCAL statement_timeout='10s'");
+      await client.query("SET LOCAL pg_trgm.word_similarity_threshold='0.3'");
       const row = (await client.query<{ parent_valid: boolean; cursor_valid: boolean; places: unknown[] }>(`
         WITH RECURSIVE visible AS (
           SELECT root.id FROM rockdev.development_place_containers root
@@ -211,13 +212,21 @@ export class RockdevPlaceService {
           LEFT JOIN rockdev.development_place_containers parent ON parent.id=boulder.parent_place_id
           WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND ($1 OR boulder.archived_at IS NULL)
             AND (visible.id IS NOT NULL OR (boulder.parent_place_id IS NULL AND $9::uuid IS NULL AND $3::uuid IS NULL))
+        ), scored AS (
+          SELECT *, rockdev.normalize_search_text(name) AS normalized_name,
+            CASE WHEN $2='CHILDREN' OR $4='' THEN 0 WHEN $10::boolean THEN 85 WHEN rockdev.normalize_search_text(name)=$4 THEN 120
+              WHEN rockdev.normalize_search_text(name) LIKE $4||'%' THEN 95
+              WHEN strpos(rockdev.normalize_search_text(name),$4)>0 THEN 85
+              ELSE 40+word_similarity($4,rockdev.normalize_search_text(name))*30 END AS search_rank FROM available
         ), filtered AS (
-          SELECT * FROM available WHERE ($2::text='CHILDREN' AND parent_id IS NOT DISTINCT FROM $3::uuid)
-            OR ($2='SEARCH' AND strpos(lower(normalize(name,NFKC)),$4)>0
+          SELECT * FROM scored WHERE ($2::text='CHILDREN' AND parent_id IS NOT DISTINCT FROM $3::uuid)
+            OR ($2='SEARCH' AND (CASE WHEN $10::boolean THEN strpos(lower(normalize(name,NFKC)),$4)>0
+              ELSE strpos(normalized_name,$4)>0 OR (length($4)>=4 AND normalized_name %> $4) END)
               AND ($5::text IS NULL OR kind=$5) AND ($6::text IS NULL OR lifecycle=$6))
-        ), cursor_row AS (SELECT id,name FROM filtered WHERE id=$7::uuid), picked AS (
-          SELECT * FROM filtered WHERE $7::uuid IS NULL OR (name COLLATE "C",id)>(SELECT name COLLATE "C",id FROM cursor_row)
-          ORDER BY name COLLATE "C",id LIMIT $8
+        ), cursor_row AS (SELECT id,name,search_rank FROM filtered WHERE id=$7::uuid), picked AS (
+          SELECT * FROM filtered WHERE $7::uuid IS NULL OR search_rank<(SELECT search_rank FROM cursor_row)
+            OR (search_rank=(SELECT search_rank FROM cursor_row) AND (name COLLATE "C",id)>(SELECT name COLLATE "C",id FROM cursor_row))
+          ORDER BY search_rank DESC,name COLLATE "C",id LIMIT $8
         ) SELECT (CASE WHEN $2='SEARCH' THEN $9::uuid IS NULL OR EXISTS(SELECT 1 FROM visible WHERE id=$9)
           ELSE $3::uuid IS NULL OR EXISTS(SELECT 1 FROM visible WHERE id=$3) END) AS parent_valid,
           ($7::uuid IS NULL OR EXISTS(SELECT 1 FROM cursor_row)) AS cursor_valid,
@@ -233,8 +242,9 @@ export class RockdevPlaceService {
               UNION ALL SELECT parent.id,parent.parent_id,parent.name,parent.kind,parent.depth,child.level+1
                 FROM rockdev.development_place_containers parent JOIN ancestors child ON child.parent_id=parent.id WHERE child.level<32)
               SELECT jsonb_agg(jsonb_build_object('placeId',id,'name',name,'kind',kind) ORDER BY depth) FROM ancestors),'[]'::jsonb)
-            ) ORDER BY place.name COLLATE "C",place.id) FROM picked place),'[]'::jsonb) AS places`,
-        [scope.includeArchived,scope.mode,scope.parentPlaceId,scope.q,scope.kind,scope.lifecycle,scope.cursor,scope.limit+1,scope.ancestorPlaceId])).rows[0]!;
+            ) ORDER BY place.search_rank DESC,place.name COLLATE "C",place.id) FROM picked place),'[]'::jsonb) AS places`,
+        [scope.includeArchived,scope.mode,scope.parentPlaceId,scope.q,scope.kind,scope.lifecycle,scope.cursor,scope.limit+1,scope.ancestorPlaceId,
+          Boolean(scope.q && !normalizeSearchText(scope.q))])).rows[0]!;
       if (!row.parent_valid) throw new RockdevPlaceError("place_not_found","Parent place is unavailable in this hierarchy view");
       if (!row.cursor_valid) throw new RockdevPlaceError("invalid_cursor","The place cursor no longer belongs to this view; refresh the results");
       const places = row.places.slice(0,scope.limit);
@@ -491,7 +501,7 @@ export class RockdevPlaceService {
         ...(request.notes === undefined ? {} : { notes: request.notes }),
         location: request.location,
         positionSource: request.positionSource,
-        ...(request.nationalCandidateId?{nationalCandidateId:request.nationalCandidateId}:{}),
+        ...(request.discoveryObjectId?{discoveryObjectId:request.discoveryObjectId}:{}),
       });
     }
     await this.requirePermission(actorUserId, "rockdev.location.create");
@@ -931,17 +941,6 @@ export class RockdevPlaceService {
         JSON.stringify(request.labelPoint), JSON.stringify(request.footprint),
         JSON.stringify(basis), this.digest(basis), actorUserId]);
       if (!updated.rows[0]) throw new RockdevPlaceError("place_not_found", "v2 container was not found");
-      if (before.kind === "AREA") {
-        await this.markTrainingSnapshotsStale(
-          client,
-          "AREA_REVISION_CHANGED",
-          before.id,
-          `SELECT snapshot.id
-           FROM rockdev.detector_training_snapshots_v2 AS snapshot
-           JOIN rockdev.detector_area_bindings AS binding ON binding.id = snapshot.area_binding_id
-           WHERE binding.area_place_id = $1`,
-        );
-      }
       const place = this.containerRecord(await this.loadContainer(client, placeId), actorUserId, true);
       const actionId = randomUUID(), occurredAt = new Date().toISOString();
       await client.query(`
@@ -1126,19 +1125,17 @@ export class RockdevPlaceService {
         await client.query("COMMIT");
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
-      let candidateOrigin:{review_id:string;correction_id:string|null;evidence_photo_id:string;review_sha256:string}|undefined;
-      if(request.nationalCandidateId) {
-        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`national-review:${request.nationalCandidateId}`]);
-        candidateOrigin=(await client.query<{review_id:string;correction_id:string|null;evidence_photo_id:string;review_sha256:string}>(`
-          SELECT r.id review_id,amend.id correction_id,COALESCE(amend.request->'review'->>'evidenceId',r.evidence_photo_id::text) evidence_photo_id,
-            COALESCE(amend.request_sha256,r.request_sha256) review_sha256
-          FROM rockdev.national_detector_candidates candidate JOIN rockdev.national_detector_reviews r ON r.candidate_id=candidate.id AND r.label<>'UNSURE'
-          LEFT JOIN LATERAL(SELECT id,label,request,request_sha256 FROM rockdev.national_review_corrections
-            WHERE review_id=r.id ORDER BY corrected_at DESC,id DESC LIMIT 1) amend ON true
-          WHERE candidate.id=$1 AND COALESCE(amend.label,r.label)='POSITIVE'
-            AND ST_DWithin(candidate.location::geography,ST_GeomFromGeoJSON($2)::geography,50)`,
-          [request.nationalCandidateId,JSON.stringify(request.location)])).rows[0];
-        if(!candidateOrigin)throw new RockdevPlaceError('revision_conflict','The candidate needs a current confirmed field observation within 50 metres of this place');
+      let candidateOrigin:{observation_id:string}|undefined;
+      if(request.discoveryObjectId) {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-observation:${request.discoveryObjectId}`]);
+        candidateOrigin=(await client.query<{observation_id:string}>(`
+          SELECT r.id observation_id FROM rockdev.discovery_objects p
+          JOIN rockdev.discovery_effective_observations r ON r.object_id=p.id
+          WHERE p.id=$1 AND r.presence='PRESENT'
+            AND ST_DWithin(ST_GeomFromGeoJSON(r.observation->'location')::geography,ST_GeomFromGeoJSON($2)::geography,50)
+            AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links WHERE object_id=p.id)
+            AND p.boulder_id IS NULL`,[request.discoveryObjectId,JSON.stringify(request.location)])).rows[0];
+        if(!candidateOrigin)throw new RockdevPlaceError('revision_conflict','The discovery object needs a current presence observation within 50 metres and must not already be a recorded Boulder');
       }
       const parent = request.parentPlaceId ? await this.lockContainer(client, request.parentPlaceId) : undefined;
       if (parent && parent.kind !== "SECTOR") throw new RockdevPlaceError("invalid_parent", "Boulder parent must be a Sector");
@@ -1166,9 +1163,9 @@ export class RockdevPlaceService {
       `, [boulderId, request.name, actorUserId, parent?.id ?? null,
         request.location ? JSON.stringify(request.location) : null, request.positionSource ?? null,
         request.notes ?? null]);
-      if(candidateOrigin)await client.query(`INSERT INTO rockdev.national_candidate_places
-        (boulder_id,candidate_id,review_id,correction_id,evidence_photo_id,review_sha256,actor_user_id) VALUES($1,$2,$3,$4,$5,$6,$7)`,
-        [boulderId,request.nationalCandidateId,candidateOrigin.review_id,candidateOrigin.correction_id,candidateOrigin.evidence_photo_id,candidateOrigin.review_sha256,actorUserId]);
+      if(candidateOrigin)await client.query(`INSERT INTO rockdev.discovery_boulder_links
+        (boulder_id,object_id,observation_id,actor_user_id) VALUES($1,$2,$3,$4)`,
+        [boulderId,request.discoveryObjectId,candidateOrigin.observation_id,actorUserId]);
       const row = this.withEmptyBoulderBlockers(inserted.rows[0]!);
       const place = this.boulderRecord(row, actorUserId, canCurate);
       await this.bumpContainerStructure(client, parent?.id ?? null, actorUserId, request.mutationId);
@@ -1228,9 +1225,6 @@ export class RockdevPlaceService {
             geometry_revision = geometry_revision + 1
         WHERE id = $1
       `, [boulderId, JSON.stringify(request.location), request.positionSource]);
-      if (actionKind === "BOULDER_RELOCATED") {
-        await this.markManualBoulderSnapshotsStale(client, boulderId, "BOULDER_RELOCATED");
-      }
       const row = await this.loadBoulder(client, boulderId);
       const place = this.boulderRecord(row, actorUserId, canCurate);
       await this.refreshAncestorFootprints(client, row.parent_place_id, actorUserId, request.mutationId);
@@ -1319,26 +1313,6 @@ export class RockdevPlaceService {
             aggregate_revision = aggregate_revision + 1
         WHERE id = $1
       `, [placeId, request.lifecycle]);
-      if (request.lifecycle === "ARCHIVED" && current.lifecycle !== "ARCHIVED") {
-        await this.markTrainingSnapshotsStale(
-          client,
-          "ANCESTOR_ARCHIVED",
-          placeId,
-          `WITH RECURSIVE descendants(id) AS (
-             SELECT $1::uuid
-             UNION ALL
-             SELECT child.id
-             FROM rockdev.development_place_containers AS child
-             JOIN descendants AS parent ON child.parent_id = parent.id
-           )
-           SELECT DISTINCT item.snapshot_id AS id
-           FROM rockdev.detector_training_snapshot_items_v2 AS item
-           JOIN rockdev.manual_boulder_feature_evidence AS evidence
-             ON evidence.id = item.manual_boulder_evidence_id
-           JOIN rockdev.boulders AS boulder ON boulder.id = evidence.boulder_id
-           WHERE boulder.parent_place_id IN (SELECT id FROM descendants)`,
-        );
-      }
       const row = await this.loadContainer(client, placeId);
       const place = this.containerRecord(row, actorUserId, canCurate);
       const actionId = randomUUID(), occurredAt = new Date().toISOString();
@@ -1522,7 +1496,6 @@ export class RockdevPlaceService {
               archived_by = $2, archive_reason = 'user_confirmed_mistake',
               aggregate_revision = aggregate_revision + 1
           WHERE id = $1`, [placeId, actorUserId]);
-        await this.markManualBoulderSnapshotsStale(client, placeId, "BOULDER_DELETED");
         const deletedAt = await client.query<{ tombstoned_at: Date; aggregate_revision: string }>(
           "SELECT tombstoned_at, aggregate_revision FROM rockdev.boulders WHERE id = $1",
           [placeId],
@@ -2056,17 +2029,6 @@ export class RockdevPlaceService {
         `, [randomUUID(), member.id, after.geometry_revision, after.label_point,
           after.footprint, after.footprint_mode, JSON.stringify(geometryBasis),
           this.digest(geometryBasis), input.actorUserId]);
-        if (before.kind === "AREA") {
-          await this.markTrainingSnapshotsStale(
-            client,
-            "AREA_REVISION_CHANGED",
-            before.id,
-            `SELECT snapshot.id
-             FROM rockdev.detector_training_snapshots_v2 AS snapshot
-             JOIN rockdev.detector_area_bindings AS binding ON binding.id = snapshot.area_binding_id
-             WHERE binding.area_place_id = $1`,
-          );
-        }
         await client.query(`
           INSERT INTO rockdev.place_actions (
             id, mutation_id, action_kind, target_place_id, actor_user_id,
@@ -2091,7 +2053,6 @@ export class RockdevPlaceService {
     }
     for (const member of directBoulders.rows) {
       const before = await this.lockBoulder(client, member.id);
-      await this.markManualBoulderSnapshotsStale(client, member.id, "BOULDER_RELOCATED");
       await client.query(`
         UPDATE rockdev.boulders
         SET parent_place_id = $2,
@@ -2224,17 +2185,6 @@ export class RockdevPlaceService {
         )
       `, [randomUUID(), ancestor.id, after.geometry_revision, after.label_point,
         after.footprint, after.footprint_mode, JSON.stringify(basis), this.digest(basis), actorUserId]);
-      if (before.kind === "AREA") {
-        await this.markTrainingSnapshotsStale(
-          client,
-          "AREA_REVISION_CHANGED",
-          before.id,
-          `SELECT snapshot.id
-           FROM rockdev.detector_training_snapshots_v2 AS snapshot
-           JOIN rockdev.detector_area_bindings AS binding ON binding.id = snapshot.area_binding_id
-           WHERE binding.area_place_id = $1`,
-        );
-      }
       await client.query(`
         INSERT INTO rockdev.place_actions (
           id, mutation_id, action_kind, target_place_id, actor_user_id,
@@ -2262,49 +2212,6 @@ export class RockdevPlaceService {
     );
     if (result.rows[0]?.blocked !== false) {
       throw new RockdevPlaceError("blocked_ancestor", "busted, archived, or deleted ancestor blocks place work");
-    }
-  }
-
-  private async markManualBoulderSnapshotsStale(
-    client: PoolClient,
-    boulderId: string,
-    reason: "BOULDER_RELOCATED" | "BOULDER_DELETED",
-  ): Promise<void> {
-    await this.markTrainingSnapshotsStale(
-      client,
-      reason,
-      boulderId,
-      `SELECT DISTINCT item.snapshot_id AS id
-       FROM rockdev.detector_training_snapshot_items_v2 AS item
-       JOIN rockdev.manual_boulder_feature_evidence AS evidence
-         ON evidence.id = item.manual_boulder_evidence_id
-       WHERE evidence.boulder_id = $1`,
-    );
-  }
-
-  private async markTrainingSnapshotsStale(
-    client: PoolClient,
-    reason: "BOULDER_RELOCATED" | "BOULDER_DELETED" | "ANCESTOR_ARCHIVED" |
-      "SOURCE_REVISION_CHANGED" | "AREA_REVISION_CHANGED",
-    targetId: string,
-    snapshotQuery: string,
-  ): Promise<void> {
-    const snapshots = await client.query<{ id: string }>(snapshotQuery, [targetId]);
-    for (const snapshot of snapshots.rows) {
-      const evidence = {
-        contract: "topomare.rockdev.detector-training-staleness.v2",
-        snapshotId: snapshot.id,
-        reason,
-        targetId,
-      };
-      const evidenceSha256 = this.digest(evidence);
-      await client.query(
-        `INSERT INTO rockdev.detector_training_staleness_events_v2 (
-           id, snapshot_id, reason, target_id, evidence_sha256
-         ) VALUES ($1,$2,$3,$4,$5)
-         ON CONFLICT (evidence_sha256) DO NOTHING`,
-        [randomUUID(), snapshot.id, reason, targetId, evidenceSha256],
-      );
     }
   }
 

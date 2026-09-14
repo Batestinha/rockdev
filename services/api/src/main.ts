@@ -99,8 +99,8 @@ const server = createServer({
   } : {}),
   ...(mapCatalog ? { mapCatalog } : {}),
   ...(config.mapCacheRoot ? {nationalMap:{cacheRoot:config.mapCacheRoot,archiveRoot:"/map-data"}} : {}),
-  ...(config.detectorImport ? { detectorImport: config.detectorImport } : {}),
-  ...(config.detectorTuning ? { detectorTuning: config.detectorTuning } : {}),
+  ...(config.discoveryWorker ? { discoveryWorker: config.discoveryWorker } : {}),
+  ...(config.dgtAgentImageDigest ? { dgtAgentImageDigest: config.dgtAgentImageDigest } : {}),
 });
 
 const shutdown = async (): Promise<void> => {

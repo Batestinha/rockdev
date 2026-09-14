@@ -11,7 +11,7 @@ const file=process.env.ROCKDEV_NATIONAL_TEST_DATABASE_FILE;
 describe.skipIf(!file)("standalone national places (isolated PostgreSQL)",()=>{
   it("creates, browses, edits, transitions and snapshots roots without generating parent containers",async()=>{
     const url=new URL((await readFile(file!,"utf8")).trim());
-    if(url.hostname!=="127.0.0.1"||url.port!=="55437"||url.pathname!=="/rockdev")throw new Error("requires the isolated national test database");
+    if(url.hostname!=="127.0.0.1"||!["55437", "55487"].includes(url.port)||url.pathname!=="/rockdev")throw new Error("requires the isolated national test database");
     const pool=new pg.Pool({connectionString:url.toString(),max:2});
     const actor=randomUUID();const access={currentActor:()=>({topomareUserId:actor}),check:async()=>({allowed:true})} as unknown as AccessService;
     const places=new RockdevPlaceService(pool,access);

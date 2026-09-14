@@ -1,15 +1,12 @@
-import type { RockdevDetectorCandidateMapItem, RockdevDetectorMapMarker } from "@topomare/rockdev-contracts";
+import type { DiscoveryMapMarker } from "@topomare/rockdev-contracts";
 import { candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
 
-export type CurrentDetectorCandidateMapItem = RockdevDetectorCandidateMapItem & {
-  candidateKind: keyof typeof candidatePresentation;
-  status: keyof typeof candidateStatusPresentation;
-};
+export type CurrentDetectorCandidateMapItem = DiscoveryMapMarker;
 
-export function isCurrentDetectorCandidate<T extends RockdevDetectorMapMarker>(
+export function isCurrentDetectorCandidate<T extends DiscoveryMapMarker>(
   candidate: T,
 ): candidate is T & Pick<CurrentDetectorCandidateMapItem,"candidateKind"|"status"> {
-  return candidate.candidateKind === "CLIFF_TOE" &&
+  return Object.hasOwn(candidatePresentation, candidate.candidateKind) &&
     Object.hasOwn(candidateStatusPresentation, candidate.status);
 }
 
@@ -17,7 +14,7 @@ const detectorStatusColors = Object.fromEntries(Object.entries(candidateStatusPr
   .map(([key, value]) => [key, value.color])) as Record<CurrentDetectorCandidateMapItem["status"], string>;
 
 export function detectorCandidatesGeoJson(
-  candidates: RockdevDetectorMapMarker[],
+  candidates: DiscoveryMapMarker[],
   selectedCandidateId?: string,
   visible = true,
 ): GeoJSON.FeatureCollection {
@@ -32,7 +29,10 @@ export function detectorCandidatesGeoJson(
         candidateKind: candidate.candidateKind,
         status: candidate.status,
         color: detectorStatusColors[candidate.status],
-        confidence: candidate.ensembleScore,
+        score: candidate.score,
+        glyph: candidatePresentation[candidate.candidateKind].glyph,
+        modalities: candidate.modalities.join(" · "),
+        geologicalDecision: candidate.geologicalDecision,
         selected: candidate.candidateId === selectedCandidateId,
       },
     })) : [],

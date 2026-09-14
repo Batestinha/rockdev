@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build deterministic z15–16 visualization Terrarium with global Gaussian halos."""
+"""Build deterministic z15–16 display terrain with edge-preserving bilateral halos."""
 
 from __future__ import annotations
 
@@ -12,14 +12,17 @@ import re
 import sqlite3
 import stat
 import subprocess
+import sys
 import tempfile
 import uuid
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Iterable
 
 
-SIGMA = 2.0
-RADIUS = 6
+SIGMA = 1.0
+RADIUS = 3
+RANGE_SIGMA_METRES = 1.5
 TILE_SIZE = 256
 MAXIMUM_SOURCE_BYTES = 64 * 1024 * 1024 * 1024
 MAXIMUM_REQUEST_BYTES = 1024 * 1024
@@ -127,16 +130,20 @@ def smooth_halo(values: "np.ndarray", valid: "np.ndarray") -> "np.ndarray":
 
     expected = TILE_SIZE + RADIUS * 2
     if values.shape != (expected, expected) or valid.shape != values.shape:
-        raise ValueError("visualization tile must contain the exact radius-six halo")
+        raise ValueError("visualization tile must contain the exact radius-three halo")
     windows = sliding_window_view(values, (RADIUS * 2 + 1, RADIUS * 2 + 1))
     masks = sliding_window_view(valid, (RADIUS * 2 + 1, RADIUS * 2 + 1))
-    kernel = gaussian_kernel()
-    numerator = np.sum(np.where(masks, windows, 0.0) * kernel, axis=(-2, -1))
-    denominator = np.sum(masks * kernel, axis=(-2, -1))
+    core = values[RADIUS:-RADIUS, RADIUS:-RADIUS]
+    difference = np.where(masks, windows - core[..., None, None], 0.0)
+    weights = gaussian_kernel() * np.exp(-(difference ** 2) / (2 * RANGE_SIGMA_METRES ** 2)) * masks
+    numerator = np.sum(np.where(masks, windows, 0.0) * weights, axis=(-2, -1))
+    denominator = np.sum(weights, axis=(-2, -1))
     result = np.divide(numerator, denominator, out=np.full_like(numerator, np.nan),
                        where=denominator > 0)
     core_valid = valid[RADIUS:-RADIUS, RADIUS:-RADIUS]
     result[~core_valid] = np.nan
+    # A source's explicit sea-level zero remains zero at the coast.
+    result[core_valid & (core == 0.0)] = 0.0
     return result
 
 
@@ -157,14 +164,15 @@ def encode_terrarium(values: "np.ndarray") -> bytes:
     import numpy as np
     from PIL import Image
 
-    valid = np.isfinite(values)
-    encoded = np.clip(np.rint((np.where(valid, values, -32768.0) + 32768.0) * 256.0),
+    if not np.isfinite(values).all():
+        raise ValueError("Display terrain cannot encode unresolved nodata")
+    encoded = np.clip(np.rint((values + 32768.0) * 256.0),
                       0, 16_777_215).astype(np.uint32)
     rgba = np.empty((*values.shape, 4), dtype=np.uint8)
     rgba[..., 0] = (encoded >> 16) & 255
     rgba[..., 1] = (encoded >> 8) & 255
     rgba[..., 2] = encoded & 255
-    rgba[..., 3] = np.where(valid, 255, 0)
+    rgba[..., 3] = 255
     import io
     output = io.BytesIO()
     Image.fromarray(rgba, "RGBA").save(output, format="PNG", compress_level=9,
@@ -180,8 +188,28 @@ def decode_terrarium(payload: bytes) -> "np.ndarray":
     rgba = np.asarray(Image.open(io.BytesIO(payload)).convert("RGBA"), dtype=np.uint32)
     elevations = (rgba[..., 0] * 65536 + rgba[..., 1] * 256 + rgba[..., 2]) / 256.0 - 32768.0
     elevations = elevations.astype(np.float64)
-    elevations[rgba[..., 3] == 0] = np.nan
+    if np.any(rgba[..., 3] != 255):
+        raise ValueError("Display terrain requires opaque, finite elevation pixels")
     return elevations
+
+
+def fill_display_missing(values: "np.ndarray", fallback: "np.ndarray | None",
+                         land: "np.ndarray") -> "np.ndarray":
+    """Resolve raw missing cells using only bound DTM evidence and a verified land mask."""
+    import numpy as np
+
+    if values.shape != land.shape or (fallback is not None and fallback.shape != values.shape):
+        raise ValueError("Display terrain support arrays must align")
+    result = values.copy()
+    if fallback is not None:
+        result = np.where(np.isfinite(result), result, fallback)
+    if np.any(land & ~np.isfinite(result)):
+        raise ValueError("Native and fallback DTMs have unresolved land nodata")
+    # Sea level is defined only by independently verified land/coastline geometry.
+    # Preserve finite measured coastal blocks even outside a generalized coastline.
+    # It is never a replacement for missing land observations.
+    result[~land & ~np.isfinite(result)] = 0.0
+    return result
 
 
 def longitude_to_tile_x(longitude: float, zoom: int) -> int:
@@ -203,6 +231,14 @@ def tile_bounds(x: int, y: int, zoom: int) -> tuple[float, float, float, float]:
     north = WEB_MERCATOR_HALF_WORLD - y * span
     south = north - span
     return west, south, east, north
+
+
+def parent_aligned_range(west: float, south: float, east: float, north: float) -> tuple[int, int, int, int]:
+    """Every z15 parent has all four z16 children; no invented zero padding."""
+    return (longitude_to_tile_x(west, 16) // 2 * 2,
+            latitude_to_tile_y(north, 16) // 2 * 2,
+            longitude_to_tile_x(east, 16) // 2 * 2 + 1,
+            latitude_to_tile_y(south, 16) // 2 * 2 + 1)
 
 
 def tile_archive_bounds(minimum_x: int, minimum_y: int, maximum_x: int,
@@ -262,7 +298,7 @@ def initialize_mbtiles(path: Path, bounds: tuple[float, float, float, float]) ->
         "format": "png", "type": "overlay", "version": "1",
         "minzoom": "15", "maxzoom": "16",
         "bounds": ",".join(format(value, ".8f") for value in bounds),
-        "description": "DGT LiDAR Gaussian sigma=2 radius=6; Terrarium 1/256 m",
+        "description": "DGT DTM bilateral sigma=1 range=1.5 m radius=3; Terrarium 1/256 m; 1x height",
     }
     connection.executemany("INSERT INTO metadata(name,value) VALUES (?,?)", sorted(metadata.items()))
     return connection
@@ -273,23 +309,33 @@ def tms_y(y: int, zoom: int) -> int:
 
 
 def validate_request(document: Any) -> dict[str, Any]:
-    required = {"schemaVersion", "contract", "source", "coverage", "coverageSha256",
+    required = {"schemaVersion", "contract", "source", "fallbackSource", "landMask", "coverage", "coverageSha256",
                 "coverageByteSize", "output", "receipt", "temporaryDirectory",
                 "builderImageDigest", "gdalwarp", "pmtiles"}
     if not isinstance(document, dict) or set(document) != required:
         raise ValueError("visualization terrain request has missing or extra fields")
-    if document["schemaVersion"] != 1 or document["contract"] != \
-            "topomare.rockdev.visualization-terrain-build.v1":
+    if document["schemaVersion"] != 2 or document["contract"] != \
+            "topomare.rockdev.visualization-terrain-build.v2":
         raise ValueError("visualization terrain request contract is invalid")
     source = document["source"]
-    if (not isinstance(source, dict) or set(source) != {"releaseId", "path", "sha256", "byteSize"}
-            or not isinstance(source["releaseId"], str) or not source["releaseId"]
-            or not isinstance(source["byteSize"], int) or source["byteSize"] < 1
-            or not isinstance(source["sha256"], str)
-            or re.fullmatch(r"[0-9a-f]{64}", source["sha256"]) is None):
-        raise ValueError("visualization terrain source binding is invalid")
+    for source_binding in (document["source"], document["fallbackSource"]):
+        if source_binding is None and document["source"] is not None:
+            continue
+        if (not isinstance(source_binding, dict) or set(source_binding) != {"releaseId", "path", "sha256", "byteSize"}
+            or not isinstance(source_binding["releaseId"], str) or not source_binding["releaseId"]
+            or not isinstance(source_binding["byteSize"], int) or source_binding["byteSize"] < 1
+            or not isinstance(source_binding["sha256"], str)
+            or re.fullmatch(r"[0-9a-f]{64}", source_binding["sha256"]) is None):
+            raise ValueError("visualization terrain source binding is invalid")
+    land = document["landMask"]
+    if (not isinstance(land, dict) or set(land) != {"path", "sha256", "byteSize"}
+            or not isinstance(land["byteSize"], int) or not 1 <= land["byteSize"] <= MAXIMUM_REQUEST_BYTES
+            or not isinstance(land["sha256"], str) or re.fullmatch(r"[0-9a-f]{64}", land["sha256"]) is None):
+        raise ValueError("visualization terrain land mask binding is invalid")
     path_values = (
         source["path"],
+        *([document["fallbackSource"]["path"]] if document["fallbackSource"] is not None else []),
+        land["path"],
         document["coverage"],
         document["output"],
         document["receipt"],
@@ -316,8 +362,10 @@ def validate_request(document: Any) -> dict[str, Any]:
     for key in ("output", "receipt"):
         if not Path(document[key]).parent.is_dir():
             raise ValueError(f"visualization terrain {key} parent must already exist")
-    if len({document["source"]["path"], document["coverage"], document["output"],
-            document["receipt"]}) != 4:
+    input_paths = {source["path"], document["coverage"], land["path"]}
+    if document["fallbackSource"] is not None:
+        input_paths.add(document["fallbackSource"]["path"])
+    if document["output"] in input_paths or document["receipt"] in input_paths or document["output"] == document["receipt"]:
         raise ValueError("visualization terrain input and output paths must be distinct")
     return document
 
@@ -348,11 +396,28 @@ def build(request: dict[str, Any]) -> dict[str, Any]:
     import numpy as np
     import rasterio
     from rasterio.windows import Window
+    from rasterio.features import geometry_mask
+    from rasterio.warp import transform_geom
 
     source_path = Path(request["source"]["path"])
     source_sha, source_size = sha256_file(source_path, MAXIMUM_SOURCE_BYTES)
     if source_sha != request["source"]["sha256"] or source_size != request["source"]["byteSize"]:
         raise ValueError("visualization terrain source differs from its immutable binding")
+    fallback_path = Path(request["fallbackSource"]["path"]) if request["fallbackSource"] is not None else None
+    fallback_sha = None
+    if fallback_path is not None:
+        fallback_sha, fallback_size = sha256_file(fallback_path, MAXIMUM_SOURCE_BYTES)
+        if fallback_sha != request["fallbackSource"]["sha256"] or fallback_size != request["fallbackSource"]["byteSize"]:
+            raise ValueError("visualization fallback source differs from its immutable binding")
+    land_bytes = read_stable_bytes(Path(request["landMask"]["path"]), MAXIMUM_REQUEST_BYTES)
+    land_sha = hashlib.sha256(land_bytes).hexdigest()
+    if land_sha != request["landMask"]["sha256"] or len(land_bytes) != request["landMask"]["byteSize"]:
+        raise ValueError("visualization land mask differs from its immutable binding")
+    land = json.loads(land_bytes)
+    geometry_bounds(land)
+    land_geometries = ([feature["geometry"] for feature in land["features"]] if land.get("type") == "FeatureCollection"
+                       else [land["geometry"]] if land.get("type") == "Feature" else [land])
+    projected_land = [transform_geom("EPSG:4326", "EPSG:3857", geometry) for geometry in land_geometries]
     coverage_path = Path(request["coverage"])
     coverage_bytes = read_stable_bytes(coverage_path, MAXIMUM_REQUEST_BYTES)
     coverage_sha = hashlib.sha256(coverage_bytes).hexdigest()
@@ -361,8 +426,7 @@ def build(request: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("visualization terrain coverage differs from its immutable binding")
     coverage = json.loads(coverage_bytes)
     west, south, east, north = geometry_bounds(coverage)
-    minimum_x, maximum_x = longitude_to_tile_x(west, 16), longitude_to_tile_x(east, 16)
-    minimum_y, maximum_y = latitude_to_tile_y(north, 16), latitude_to_tile_y(south, 16)
+    minimum_x, minimum_y, maximum_x, maximum_y = parent_aligned_range(west, south, east, north)
     width_tiles, height_tiles = maximum_x - minimum_x + 1, maximum_y - minimum_y + 1
     if width_tiles * height_tiles * 2 > MAXIMUM_TILES:
         raise ValueError("visualization terrain build exceeds its tile bound")
@@ -375,9 +439,12 @@ def build(request: dict[str, Any]) -> dict[str, Any]:
     receipt_path = Path(request["receipt"])
     if output.exists() or receipt_path.exists():
         raise FileExistsError("visualization terrain immutable output already exists")
+    print(canonical_json({"phase": "ALIGN_DISPLAY_GRID", "z16Tiles": width_tiles * height_tiles}),
+          file=sys.stderr, flush=True)
     with tempfile.TemporaryDirectory(prefix="terrain-render-", dir=temporary_root) as temp_text:
         temp = Path(temp_text)
         warped = temp / "z16-aligned.tif"
+        fallback_warped = temp / "z16-fallback.tif"
         mbtiles = temp / "terrain.mbtiles"
         subprocess.run([
             request["gdalwarp"], "-q", "-t_srs", "EPSG:3857", "-te",
@@ -388,12 +455,23 @@ def build(request: dict[str, Any]) -> dict[str, Any]:
             "-co", "TILED=YES", "-co", "COMPRESS=DEFLATE", "-co", "PREDICTOR=3",
             str(source_path), str(warped),
         ], check=True, stdin=subprocess.DEVNULL)
+        if fallback_path is not None:
+            subprocess.run([
+            request["gdalwarp"], "-q", "-t_srs", "EPSG:3857", "-te",
+            format(archive_west, ".12f"), format(archive_south, ".12f"),
+            format(archive_east, ".12f"), format(archive_north, ".12f"),
+            "-ts", str(width_tiles * TILE_SIZE), str(height_tiles * TILE_SIZE),
+            "-r", "bilinear", "-dstnodata", "nan", "-ot", "Float32",
+            "-co", "TILED=YES", "-co", "COMPRESS=DEFLATE", "-co", "PREDICTOR=3",
+                str(fallback_path), str(fallback_warped),
+            ], check=True, stdin=subprocess.DEVNULL)
         connection = initialize_mbtiles(mbtiles, (west, south, east, north))
         try:
-            with rasterio.open(warped) as dataset:
+            with ExitStack() as stack:
+                dataset = stack.enter_context(rasterio.open(warped))
+                fallback = stack.enter_context(rasterio.open(fallback_warped)) if fallback_path is not None else None
                 if dataset.count != 1 or dataset.crs.to_epsg() != 3857:
                     raise ValueError("aligned visualization raster is invalid")
-                z16_payloads: dict[tuple[int, int], bytes] = {}
                 for tile_y in range(minimum_y, maximum_y + 1):
                     for tile_x in range(minimum_x, maximum_x + 1):
                         column = (tile_x - minimum_x) * TILE_SIZE
@@ -406,34 +484,48 @@ def build(request: dict[str, Any]) -> dict[str, Any]:
                                                            int(column_indices[-1] - column_indices[0] + 1),
                                                            int(row_indices[-1] - row_indices[0] + 1)),
                                            masked=True)
+                        window = Window(int(column_indices[0]), int(row_indices[0]),
+                            int(column_indices[-1] - column_indices[0] + 1), int(row_indices[-1] - row_indices[0] + 1))
+                        fallback_raw = fallback.read(1, window=window, masked=True) if fallback is not None else None
                         row_local = row_indices - row_indices[0]
                         column_local = column_indices - column_indices[0]
                         values = np.asarray(raw.filled(np.nan), dtype=np.float64)[np.ix_(row_local, column_local)]
-                        valid = np.isfinite(values) & ~np.ma.getmaskarray(raw)[np.ix_(row_local, column_local)]
+                        fallback_values = (np.asarray(fallback_raw.filled(np.nan), dtype=np.float64)[np.ix_(row_local, column_local)]
+                                           if fallback_raw is not None else None)
+                        land_raw = geometry_mask(projected_land, out_shape=raw.shape,
+                            transform=dataset.window_transform(window), invert=True, all_touched=True)
+                        values = fill_display_missing(values, fallback_values, land_raw[np.ix_(row_local, column_local)])
+                        valid = np.ones(values.shape, dtype=bool)
                         payload = encode_terrarium(smooth_halo(values, valid))
-                        z16_payloads[(tile_x, tile_y)] = payload
                         connection.execute("INSERT INTO tiles VALUES (?,?,?,?)",
                                            (16, tile_x, tms_y(tile_y, 16), payload))
+                    completed = (tile_y - minimum_y + 1) * width_tiles
+                    print(canonical_json({"phase": "RENDER_Z16", "completed": completed,
+                                          "total": width_tiles * height_tiles}), file=sys.stderr, flush=True)
                 for parent_y in range(minimum_y // 2, maximum_y // 2 + 1):
                     for parent_x in range(minimum_x // 2, maximum_x // 2 + 1):
-                        mosaic = np.full((TILE_SIZE * 2, TILE_SIZE * 2), np.nan)
+                        mosaic = np.empty((TILE_SIZE * 2, TILE_SIZE * 2), dtype=np.float64)
                         for dy in range(2):
                             for dx in range(2):
-                                child = z16_payloads.get((parent_x * 2 + dx, parent_y * 2 + dy))
-                                if child is not None:
-                                    mosaic[dy*TILE_SIZE:(dy+1)*TILE_SIZE,
-                                           dx*TILE_SIZE:(dx+1)*TILE_SIZE] = decode_terrarium(child)
+                                row = connection.execute("SELECT tile_data FROM tiles WHERE zoom_level=16 AND tile_column=? AND tile_row=?",
+                                    (parent_x * 2 + dx, tms_y(parent_y * 2 + dy, 16))).fetchone()
+                                if row is None:
+                                    raise ValueError("Display parent is missing a verified child tile")
+                                mosaic[dy*TILE_SIZE:(dy+1)*TILE_SIZE,
+                                       dx*TILE_SIZE:(dx+1)*TILE_SIZE] = decode_terrarium(row[0])
                         connection.execute("INSERT INTO tiles VALUES (?,?,?,?)",
                                            (15, parent_x, tms_y(parent_y, 15),
                                             encode_terrarium(average_elevations(mosaic))))
             connection.commit()
-            connection.execute("VACUUM")
+            # This is a new append-only database. VACUUM provides no compaction
+            # benefit and would duplicate the complete archive in SQLite's temp
+            # directory, exceeding the deliberately small container tmpfs.
         finally:
             connection.close()
         temporary_output = output.parent / f".{output.name}.{uuid.uuid4()}.partial"
         try:
             subprocess.run([request["pmtiles"], "convert", str(mbtiles), str(temporary_output)],
-                           check=True, stdin=subprocess.DEVNULL)
+                           check=True, stdin=subprocess.DEVNULL, env={**os.environ, "TMPDIR": str(mbtiles.parent)})
             subprocess.run([request["pmtiles"], "verify", str(temporary_output)],
                            check=True, stdin=subprocess.DEVNULL)
             descriptor = os.open(temporary_output, os.O_RDONLY | os.O_NOFOLLOW)
@@ -448,27 +540,32 @@ def build(request: dict[str, Any]) -> dict[str, Any]:
     output_sha, output_size = sha256_file(output, MAXIMUM_SOURCE_BYTES)
     script_sha = hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
     basis = {
-        "schemaVersion": 1,
-        "contract": "topomare.rockdev.visualization-terrain-receipt.v1",
+        "schemaVersion": 2,
+        "contract": "topomare.rockdev.visualization-terrain-receipt.v2",
         "sourceReleaseId": request["source"]["releaseId"],
         "sourceSha256": source_sha,
+        "fallbackSourceSha256": fallback_sha,
+        "landMaskSha256": land_sha,
+        "landMaskByteSize": len(land_bytes),
         "coverageSha256": coverage_sha,
         "coverageByteSize": len(coverage_bytes),
         "builderImageDigest": request["builderImageDigest"],
         "implementationSha256": script_sha,
-        "algorithm": "GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1",
-        "sigmaPixels": 2,
+        "algorithm": "BILATERAL_SIGMA1_RANGE1_5_RADIUS3_TERRARIUM_V2",
+        "sigmaPixels": SIGMA,
+        "rangeSigmaMetres": RANGE_SIGMA_METRES,
         "radiusPixels": RADIUS,
         "archiveBoundaryRule": "CLAMP",
-        "internalMissingRule": "PRESERVE",
+        "internalMissingRule": "FALLBACK_DTM_OR_REJECT",
+        "seaRule": "VERIFIED_LAND_MASK_ZERO",
         "validZeroElevation": True,
         "zooms": [15, 16],
         "z16TileCount": width_tiles * height_tiles,
         "z15Derivation": "AVERAGE_ELEVATION_2X2",
         "encodingPrecisionMetres": 1 / 256,
-        "sourceVersion": "dgt-lidar-render-2m-gaussian4m-v1",
+        "sourceVersion": "dgt-lidar-render-2m-bilateral-v2",
         "nativeResolutionMetres": 2,
-        "displayExaggeration": 0.75,
+        "displayExaggeration": 1,
         "output": {"fileName": output.name, "sha256": output_sha, "byteSize": output_size},
     }
     receipt = finalize_receipt(basis)

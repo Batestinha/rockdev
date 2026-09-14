@@ -1,16 +1,16 @@
 import { writeFile } from "node:fs/promises";
 import { loadConfig } from "./config.js";
-import { TerrainDetectorWorker } from "./worker.js";
+import { DiscoveryWorker } from "./worker.js";
 
 const config = await loadConfig(process.env);
-const worker = new TerrainDetectorWorker(config);
+const worker = new DiscoveryWorker(config);
 const runOnceValue = process.env.ROCKDEV_HEAVY_RUN_ONCE ?? "false";
 if (runOnceValue !== "true" && runOnceValue !== "false") {
   throw new Error("ROCKDEV_HEAVY_RUN_ONCE must be exactly true or false");
 }
 const runOnce = runOnceValue === "true";
 let stopped = false;
-const stop = () => { stopped = true; };
+const stop = () => { stopped = true; worker.requestStop(); };
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 

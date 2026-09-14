@@ -1,0 +1,340 @@
+{
+  "verifiedAt": "2026-09-14T22:07:29.333Z",
+  "execution": "DEVELOPMENT_CONTAINER_WITH_READ_ONLY_CURRENT_NATIVE_SOURCE",
+  "imageIdentityPurpose": "Actual base image ID plus separately attested current native source mount; not a deployed release",
+  "imageDigest": "sha256:b5445e92428ba1b61c50b7f36f6e6ec807e497f54f3e38003c8fb7c39cbdf1da",
+  "workSha256": "3a95d32afabdcc7287e37b8b39fd9143e46cf35e58b93ddd06163c0301d54a2b",
+  "jobId": "f4347965-d5dc-5517-9986-584b1755b881",
+  "sourceManifestSha256": "b6714b576f6cda3a044b4c95518a1d024af44c1de869b971dd0bcc3fc0b91af2",
+  "databaseState": "ROLLED_BACK",
+  "claims": 1,
+  "publicationStatus": 200,
+  "imageBoundaryChecked": true,
+  "workerResources": {
+    "wallSeconds": 368.321555294,
+    "peakRssMiB": 1123.3359375,
+    "cpuThreads": 1
+  },
+  "nativeExecutionResources": [
+    {
+      "exitCode": 0,
+      "wallSeconds": 1.7589823870221153,
+      "childPeakRssMiB": 168.71875,
+      "containerPeakMiB": 197.25,
+      "containerLimitMiB": 1280
+    },
+    {
+      "exitCode": 0,
+      "wallSeconds": 295.6535342570278,
+      "childPeakRssMiB": 1015.39453125,
+      "containerPeakMiB": 1110.49609375,
+      "containerLimitMiB": 1280
+    },
+    {
+      "exitCode": 0,
+      "wallSeconds": 24.34129007998854,
+      "childPeakRssMiB": 307.37890625,
+      "containerPeakMiB": 364.49609375,
+      "containerLimitMiB": 1280
+    }
+  ],
+  "resourceHardCaps": {
+    "localOrchestratorMiB": 512,
+    "remoteNativeMiB": 1280,
+    "combinedMiB": 1792,
+    "localCpuQuota": 0.1,
+    "remoteCpuQuota": 0.9,
+    "combinedCpuQuota": 1,
+    "cpuThreads": 1
+  },
+  "nativeCode": [
+    {
+      "path": "acquire-dgt-cdd.py",
+      "sha256": "297a6cfaa367b3a60ed990bb6c6106475fdc31a6081eabca57432f8363479760"
+    },
+    {
+      "path": "build-lneg-geology-raster.py",
+      "sha256": "11ddb9a1a60f770f695902410bccc738c79805ade094a952f75c70b7e040a87a"
+    },
+    {
+      "path": "build-national-pack-imagery.py",
+      "sha256": "31f63a2c95c117a296cda15347307eda25e1470e8f410dd61407ce1a694f1aa6"
+    },
+    {
+      "path": "build-national-terrain.py",
+      "sha256": "8d5b90cea3f154f8557b00361c13c7fbc3b9437fb15dcae88fef2de7d5d028ef"
+    },
+    {
+      "path": "build-resumable-dem-mbtiles.py",
+      "sha256": "b73cb769dcdd90a1905d2c4fc1fddd83fb81c322c8e07a899c6ce9e76f84e716"
+    },
+    {
+      "path": "build-visualization-terrain.py",
+      "sha256": "fdd81853fd6a876e77a50ffa4058b619418741c3c554e6d128f90872f827e6c0"
+    },
+    {
+      "path": "derive-arrabida-terrestrial-aoi.py",
+      "sha256": "fd18c9581394f1e018ecba117dcf240da6be697ff7a13f1e3d7a4097b245b5dd"
+    },
+    {
+      "path": "discover-terrain.py",
+      "sha256": "a90a369fcd0201022540b109b686a31ec2abb283d01043ebe2c58a6b81df061d"
+    },
+    {
+      "path": "discovery-ml.py",
+      "sha256": "78ed2f4ea0fc524e5f3d0c0c9b97f8961e9d8337482c5e3a2e0c366a5e0ba7e2"
+    },
+    {
+      "path": "discovery_ml.py",
+      "sha256": "71ae89448012bcb880f1a3120baae51c09c64def8a4ed2dc15d6a43405e86c32"
+    },
+    {
+      "path": "export-national-highways.py",
+      "sha256": "0b5fff8561f66abfd62361f3d8cf7f20db478ea1f2843806cc9f01386df44555"
+    },
+    {
+      "path": "extract-geographic-search.py",
+      "sha256": "48f21f689b1607ad85980ac4dffdf2abf74c12bd8def597d64c6e39fda2cec6d"
+    },
+    {
+      "path": "fetch-discovery-models.py",
+      "sha256": "d8134db8f5875593a30ac84280c3c4aef733a6d54236489f32fe6034325afa5f"
+    },
+    {
+      "path": "generate-terrain-candidates.py",
+      "sha256": "a9ddf0a8dd5d098003a8217910365eb7441038bb20e7ddba1f7869255dce2764"
+    },
+    {
+      "path": "inspect-discovery-source.py",
+      "sha256": "ef28b826fb55818c32931bfce52174fb0151d732c5d9f70c96fae3897a80f9af"
+    },
+    {
+      "path": "inventory-national-dtm.py",
+      "sha256": "d4f07fc8df94c26934d2a87934eb66d24618b44f21f3e80f9b24e87d985fbf8e"
+    },
+    {
+      "path": "prepare-discovery-imagery.py",
+      "sha256": "5a453e039c8f08c6d08111dce87a2433f5856cfe3d8d594082cc18051fc8be86"
+    },
+    {
+      "path": "prepare-discovery-scenes.py",
+      "sha256": "193911eb354e6d876ffdb045409cab8995fb5190309d1212bbd91856a041a2d2"
+    },
+    {
+      "path": "prepare-national-acquired-source.py",
+      "sha256": "d1094935cde5c47f05be82ddc6e7444ff1f84d5d0dae40e9053887f734676555"
+    },
+    {
+      "path": "prepare-national-detector-cell.py",
+      "sha256": "1cdcf9bf3a95c0b107118d2338e33213d3b09212659763a1025e64e9bf695dfa"
+    },
+    {
+      "path": "test/test_acquire_dgt_cdd.py",
+      "sha256": "87801ff5437c69faad424597bc66df8166d479dd7a8216c660d398a458791830"
+    },
+    {
+      "path": "test/test_build_lneg_geology_raster.py",
+      "sha256": "d5a09a8b57999b4ed1be890208e864f0ac68be24b77dc2af9f3f4552d0037b88"
+    },
+    {
+      "path": "test/test_build_visualization_terrain.py",
+      "sha256": "27545dacb0814193e2472b1c58cc556bd0a05fe28a35a7bfc917bb46756b0f92"
+    },
+    {
+      "path": "test/test_discover_terrain.py",
+      "sha256": "e8c5af06eae33a0baf45edfe2b05d70ab4fd0c712f2b3747d03ee20b503a59d9"
+    },
+    {
+      "path": "test/test_discovery_learning.py",
+      "sha256": "80f30d89a2df2d8f3df0efdac0a2b43a9b4656dff17edc8bc2d848e88ae4f715"
+    },
+    {
+      "path": "test/test_inspect_discovery_source.py",
+      "sha256": "901079f50890e9f67f17d62ab06c313381b5d17b4cac2e50e3e86119acf1947c"
+    },
+    {
+      "path": "test/test_prepare_discovery_cell.py",
+      "sha256": "377593c28b06b97af635d79841236f766818357076efa17eb3476939991e224f"
+    },
+    {
+      "path": "test/test_prepare_discovery_imagery.py",
+      "sha256": "0f48390b51a0eb983ebf47f40699c114f38da9c35ac10237071d2444a7d57c1b"
+    },
+    {
+      "path": "test/test_validate_lneg_38b_source.py",
+      "sha256": "1a0a34debc3369e42874f3d7aaaa630d7f780840236ed5b5be82c85427d1ab58"
+    },
+    {
+      "path": "validate-lneg-38b-source.py",
+      "sha256": "77e6e5322a39940f203d2e7a1e00beefbd00514fbbe919fe92f8c5529ee11eb3"
+    }
+  ],
+  "nativeCodeMatchesLocalAtExecution": true,
+  "sameNativeCodeAcrossStages": true,
+  "candidateCount": 27,
+  "byKind": {
+    "BOULDER": 12,
+    "CLIFF_TO_APRON": 0,
+    "LOW_CLIFF": 15
+  },
+  "normalMapCandidateCount": 12,
+  "sceneCount": 18,
+  "referencePoint": {
+    "crs": "EPSG:3763",
+    "coordinates": [
+      -83600,
+      -135880
+    ]
+  },
+  "mainBeachBlock": {
+    "candidateId": "86bd43c0-85bd-5ea7-99e0-37cdd3d66b47",
+    "objectId": "3d1f982d-a0b0-5a8d-b541-e22d3978c596",
+    "location": {
+      "type": "Point",
+      "coordinates": [
+        -9.090696179,
+        38.440374734
+      ]
+    },
+    "candidateKind": "BOULDER",
+    "status": "UNREVIEWED",
+    "score": 0.07002308964729309,
+    "modalities": [
+      "VISUAL"
+    ],
+    "geologicalDecision": "NO_VETO",
+    "footprint": {
+      "type": "Polygon",
+      "coordinates": [
+        [
+          [
+            -9.090816853,
+            38.440466872
+          ],
+          [
+            -9.090577966,
+            38.440468825
+          ],
+          [
+            -9.090575506,
+            38.440282595
+          ],
+          [
+            -9.090814392,
+            38.440280643
+          ],
+          [
+            -9.090816853,
+            38.440466872
+          ]
+        ]
+      ]
+    },
+    "base": null,
+    "sourceFace": null,
+    "metrics": {
+      "heightMetres": null,
+      "heightUncertaintyMetres": null,
+      "faceSlopeDegrees": null,
+      "baseMeanSlopeDegrees": null,
+      "baseP90SlopeDegrees": null,
+      "baseMaxStepMetres": null,
+      "prominenceMetres": null,
+      "areaSquareMetres": 431.2620700634143
+    },
+    "reasonCodes": [
+      "INDEPENDENT_VISUAL_OBJECT"
+    ],
+    "reviewFlags": [
+      "HEIGHT_UNVERIFIED"
+    ],
+    "geology": {
+      "lithologies": [],
+      "contexts": [],
+      "behavior": [],
+      "composition": "UNSPECIFIED",
+      "coverage": "MISSING",
+      "conflictingObjectEvidence": false
+    },
+    "geologicalGate": {
+      "decision": "NO_VETO",
+      "reasonCodes": [
+        "GEOLOGY_COVERAGE_INCONCLUSIVE"
+      ],
+      "evidenceIds": [],
+      "scoreContribution": 0
+    },
+    "excluded": false,
+    "exclusionReasons": [],
+    "evidence": [
+      {
+        "candidateId": "86bd43c0-85bd-5ea7-99e0-37cdd3d66b47",
+        "jobId": "f4347965-d5dc-5517-9986-584b1755b881",
+        "modality": "VISUAL",
+        "engine": "OWL_VIT",
+        "sourceId": "dgt-california-ortho-2025-issued-pilot",
+        "sourceSha256": "b6714b576f6cda3a044b4c95518a1d024af44c1de869b971dd0bcc3fc0b91af2",
+        "score": 0.07002308964729309,
+        "createdAt": "2026-09-14T22:07:03.727Z"
+      }
+    ],
+    "observationRevision": 0,
+    "createdAt": "2026-09-14T22:07:03.727Z"
+  },
+  "statistics": [
+    {
+      "engine": "OWL_VIT",
+      "statistics": {
+        "windowsCompleted": 289,
+        "windowsTotal": 289,
+        "complete": true,
+        "modelVersion": "owlvit-cbc355fb364588351c5d51c7f74465e8e7ec6f72-aerial-rock-v1",
+        "windowPixels": 256,
+        "overlapPixels": 128,
+        "objectExtentPolicy": "individual-object-extent-v1",
+        "unresolvedObjectExtents": 8,
+        "scoreThreshold": 0.03,
+        "heightVerification": "PENDING_GEOMETRY_OR_HUMAN_REVIEW"
+      }
+    }
+  ],
+  "sourceCoreCoverageFraction": 0.46875,
+  "retainedFiles": {
+    "issued-1.json": {
+      "path": "/home/sidecar/rockdev-issued-native-visual-container/attempts/2026-09-14T22-00-11.247Z-af9f5b58-23bf-48d5-81f4-9fd583982830/issued-1.json",
+      "sha256": "bf0993bcfe2657560d0c23d7deb73c7409c09bc3582a2f42d2609864328b7cf2",
+      "byteSize": 2047
+    },
+    "publication-1.json": {
+      "path": "/home/sidecar/rockdev-issued-native-visual-container/attempts/2026-09-14T22-00-11.247Z-af9f5b58-23bf-48d5-81f4-9fd583982830/publication-1.json",
+      "sha256": "3cc536dfe994f63d6662e5226cb565e01e4db91e6640b59cd025650f1e16af32",
+      "byteSize": 132916
+    },
+    "api-responses.json": {
+      "path": "/home/sidecar/rockdev-issued-native-visual-container/attempts/2026-09-14T22-00-11.247Z-af9f5b58-23bf-48d5-81f4-9fd583982830/api-responses.json",
+      "sha256": "c42cffb83415077677e175ee8059591ebfcf2d393f1702f66bd791e3f9135d4a",
+      "byteSize": 35820
+    },
+    "summary.json": {
+      "path": "/home/sidecar/rockdev-issued-native-visual-container/attempts/2026-09-14T22-00-11.247Z-af9f5b58-23bf-48d5-81f4-9fd583982830/summary.json",
+      "sha256": "e839f5354037967920c54e08616caedf485e3db9f2c3235ed4570c67358c42b5",
+      "byteSize": 7271
+    },
+    "verification.json": {
+      "path": "/home/sidecar/rockdev-issued-native-visual-container/attempts/2026-09-14T22-00-11.247Z-af9f5b58-23bf-48d5-81f4-9fd583982830/verification.json",
+      "sha256": "25922e1c9d25752dffd280916eadbb410dde9b4de0befcef5d6ce676ce53fb8f",
+      "byteSize": 101
+    },
+    "remote-executor.json": {
+      "path": "/home/sidecar/rockdev-issued-native-visual-container/attempts/2026-09-14T22-00-11.247Z-af9f5b58-23bf-48d5-81f4-9fd583982830/remote-executor.json",
+      "sha256": "13af3396f45c6ec584c3af85d83a23cb723b03b5d084605200962739438c5735",
+      "byteSize": 744
+    }
+  },
+  "limits": [
+    "Independent OWL-ViT bootstrap proposal, not a calibrated probability or measured recall.",
+    "Visual height and height uncertainty remain unknown; all 15 unmeasured short-cliff hypotheses are withheld from the normal map.",
+    "This fresh image-scoped run used no checkpoint from the earlier local-venv attempt.",
+    "One bounded coastal cell and retained orthophoto; no observations or labels were fabricated."
+  ]
+}

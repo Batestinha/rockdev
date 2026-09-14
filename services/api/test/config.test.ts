@@ -106,22 +106,36 @@ describe("Rockdev API startup configuration", () => {
     }
   });
 
-  it("loads the detector identity and import credential only as a complete pair", async () => {
+  it("requires the current DGT agent image for acquisition and raw-data recovery", async () => {
+    const fixture = await createFixture();
+    await expect(loadConfig({...fixture.environment,ROCKDEV_DGT_ACQUISITION_ENABLED:"true"}))
+      .rejects.toThrow(/current agent image digest/u);
+    const imageDigest = `sha256:${"b".repeat(64)}`;
+    await expect(loadConfig({...fixture.environment,ROCKDEV_DGT_ACQUISITION_ENABLED:"true",ROCKDEV_DGT_AGENT_IMAGE_DIGEST:imageDigest}))
+      .resolves.toMatchObject({dgtAgentImageDigest:imageDigest,featureFlags:{dgtAcquisition:true}});
+  });
+
+  it("binds current discovery credentials to the reviewed worker image and rejects retired settings", async () => {
     const fixture = await createFixture();
     const tokenPath = join(fixture.root, "detector-import-token");
     await writeFile(tokenPath, `${"d".repeat(40)}\n`, { mode: 0o600 });
-    const subjectUserId = "00000000-0000-4000-8000-000000000099";
+    const imageDigest = `sha256:${"a".repeat(64)}`;
     await expect(loadConfig({
       ...fixture.environment,
-      ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: tokenPath,
-      ROCKDEV_DETECTOR_SUBJECT_UUID: subjectUserId,
+      ROCKDEV_DISCOVERY_TOKEN_FILE: tokenPath,
+      ROCKDEV_DISCOVERY_IMAGE_DIGEST: imageDigest,
+      ROCKDEV_DISCOVERY_ENABLED: "true",
+      ROCKDEV_SPATIAL_EPOCH_ENABLED: "true",
     })).resolves.toMatchObject({
-      detectorImport: { token: "d".repeat(40), subjectUserId },
+      discoveryWorker: { token: "d".repeat(40), imageDigest },
     });
     await expect(loadConfig({
       ...fixture.environment,
-      ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE: tokenPath,
-    })).rejects.toThrow(/configured together/u);
+      ROCKDEV_DISCOVERY_TOKEN_FILE: tokenPath,
+    })).rejects.toThrow(/image digest/u);
+    await expect(loadConfig({...fixture.environment,ROCKDEV_DISCOVERY_ENABLED:"true",ROCKDEV_DISCOVERY_TOKEN_FILE:tokenPath,
+      ROCKDEV_DISCOVERY_IMAGE_DIGEST:imageDigest})).rejects.toThrow(/current spatial data/u);
+    await expect(loadConfig({...fixture.environment,ROCKDEV_DETECTOR_IMPORT_TOKEN_FILE:tokenPath})).rejects.toThrow(/retired/u);
   });
 });
 

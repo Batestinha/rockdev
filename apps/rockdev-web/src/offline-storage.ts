@@ -1,6 +1,6 @@
 import { z } from "zod";
 import {
-  IsoDateTimeSchema, UuidSchema,
+  IsoDateTimeSchema, UuidSchema, canonicalJson,
   ROCKDEV_OFFLINE_V6_CONTRACT,
   RockdevRetainedOfflineSyncBatchSchema,
   RockdevOfflineSyncReceiptV1Schema,
@@ -13,6 +13,7 @@ import {
   type RockdevOfflineWorkspaceManifestV6,
   type RockdevOfflineWorkspaceManifestV7,
 } from "@topomare/rockdev-contracts";
+import { IncrementalSha256 } from "./sha256-incremental.js";
 
 const DATABASE_NAME = "topomare-rockdev-offline-v1";
 const DATABASE_VERSION = 1;
@@ -52,22 +53,51 @@ export type RockdevOfflineSnapshot = z.infer<typeof SnapshotSchema>;
 export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6 | RockdevOfflineWorkspaceManifestV7;
 export type RockdevQueuedOfflineBatch = RockdevRetainedOfflineSyncBatch;
 
-// This is the sole retired workspace reader. Its output is persisted once; the
-// original encrypted snapshot is archived atomically, including old Site caches.
+function currentOfflineMapMetadata(workspace: Record<string, unknown>): { workspace: Record<string, unknown>; changed: boolean } {
+  let next = workspace, changed = false;
+  if (workspace.schemaVersion === 6 && workspace.mapCatalog !== null) {
+    // Retain old field queues, but require a current catalog/map download.
+    return { workspace: { ...workspace, mapCatalog: null }, changed: true };
+  }
+  const limits = z.object({ maximumPortablePackEntries: z.number() }).passthrough().safeParse(workspace.limits);
+  if (workspace.schemaVersion === 7 && limits.success && limits.data.maximumPortablePackEntries === 57) {
+    next = { ...next, limits: { ...limits.data, maximumPortablePackEntries: 58 } }; changed = true;
+  }
+  const catalog = z.object({ sources: z.array(z.unknown()) }).passthrough().safeParse(workspace.mapCatalog);
+  if (catalog.success) {
+    const retired = z.object({ sourceId: z.string(), role: z.literal("LIDAR_DEM"), resolutionClass: z.literal("RENDER"),
+      derivation: z.object({ algorithm: z.literal("GAUSSIAN_SIGMA2_RADIUS6_TERRARIUM_V1") }).passthrough() }).passthrough();
+    const removed = new Set(catalog.data.sources.flatMap(source => { const parsed = retired.safeParse(source); return parsed.success ? [parsed.data.sourceId] : []; }));
+    if (removed.size) {
+      const sourceId = (value: unknown) => z.object({ sourceId: z.string() }).passthrough().parse(value).sourceId;
+      const mapCatalog = { ...catalog.data, sources: catalog.data.sources.filter(source => !removed.has(sourceId(source))),
+        ...(Array.isArray(catalog.data.coverage) ? { coverage: catalog.data.coverage.filter(item =>
+          ![...removed].some(id => sourceId(item) === id || sourceId(item).startsWith(`${id}:`))) } : {}) };
+      const digest = new IncrementalSha256().update(new TextEncoder().encode(canonicalJson(mapCatalog))).digestHex();
+      next = { ...next, mapCatalog: { ...mapCatalog, catalogVersion: `offline-discovery-${digest.slice(0,32)}` } }; changed = true;
+    }
+  }
+  return { workspace: next, changed };
+}
+
+// Retired metadata is read only for one atomic upgrade. The original encrypted
+// snapshot remains archived; queued requests and submission attempts are untouched.
 export function upgradeRockdevOfflineSnapshot(value: unknown): {
-  snapshot: RockdevOfflineSnapshot; migrated: boolean;
+  snapshot: RockdevOfflineSnapshot; migrated: boolean; archiveKey?: "snapshot:v5" | "snapshot:before-discovery";
 } {
   const candidate = z.object({ workspace: z.object({ schemaVersion: z.number() }).passthrough() })
     .passthrough().parse(value);
   if (candidate.workspace.schemaVersion === 6 || candidate.workspace.schemaVersion === 7) {
-    return { snapshot: SnapshotSchema.parse(value), migrated: false };
+    const metadata = currentOfflineMapMetadata(candidate.workspace);
+    return { snapshot: SnapshotSchema.parse({ ...candidate, workspace: metadata.workspace }), migrated: metadata.changed,
+      ...(metadata.changed ? { archiveKey: "snapshot:before-discovery" as const } : {}) };
   }
   if (candidate.workspace.schemaVersion !== 5) {
     throw new Error("This saved workspace format is retired. Its encrypted data has been preserved.");
   }
-  const old = RockdevOfflineWorkspaceManifestV5Schema.parse(candidate.workspace);
+  const old = RockdevOfflineWorkspaceManifestV5Schema.parse(currentOfflineMapMetadata(candidate.workspace).workspace);
   const { assignments: _retiredAssignments, ...places } = old;
-  const snapshot = SnapshotSchema.parse({
+  const { snapshot } = upgradeRockdevOfflineSnapshot({
     identity: candidate.identity,
     workspace: {
       ...places, schemaVersion: 6, contract: ROCKDEV_OFFLINE_V6_CONTRACT,
@@ -76,7 +106,7 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
     mediaByPlace: candidate.mediaByPlace ?? {},
     cachedAt: candidate.cachedAt,
   });
-  return { snapshot, migrated: true };
+  return { snapshot, migrated: true, archiveKey: "snapshot:v5" };
 }
 
 const QueueStateSchema = z.object({
@@ -306,7 +336,7 @@ export class RockdevEncryptedOfflineStore {
   async loadSnapshot(): Promise<RockdevOfflineSnapshot | undefined> {
     const source = await this.getRecord("snapshot");
     if (!source) return undefined;
-    const { snapshot, migrated } = upgradeRockdevOfflineSnapshot(await this.decryptRecord(source));
+    const { snapshot, migrated, archiveKey } = upgradeRockdevOfflineSnapshot(await this.decryptRecord(source));
     // Retired sync formats fail before migration; neither queue nor snapshot is destroyed.
     await this.queueEntries();
     if (migrated) {
@@ -320,7 +350,9 @@ export class RockdevEncryptedOfflineStore {
         await done.catch(() => undefined);
         throw new Error("The saved workspace changed in another window. Unlock it again to finish upgrading.");
       }
-      records.add({ ...source, id: "snapshot:v5" } satisfies EncryptedRecord);
+      const archiveId = archiveKey === "snapshot:v5" ? archiveKey
+        : `snapshot:before-discovery:${source.updatedAt}:${[...new Uint8Array(source.iv)].map(value => value.toString(16).padStart(2,"0")).join("")}`;
+      records.add({ ...source, id: archiveId } satisfies EncryptedRecord);
       records.put(replacement);
       await done;
     }

@@ -250,7 +250,7 @@ export const RockdevPointPlaceProposalRequestSchema = z.discriminatedUnion("kind
   z.object({
     ...ParentBoundPointProposalCommon,
     kind: z.literal("BOULDER"),
-    nationalCandidateId:UuidSchema.optional(),
+    discoveryObjectId:UuidSchema.optional(),
     notes: PlaceNotesSchema.optional(),
     positionSource: z.enum(["MANUAL", "GPS"]).default("MANUAL"),
   }).strict(),
@@ -417,11 +417,11 @@ export const RockdevBoulderCreateV2RequestSchema = z.object({
 export type RockdevBoulderCreateV2Request = z.infer<typeof RockdevBoulderCreateV2RequestSchema>;
 export const RockdevBoulderCreateV3RequestSchema=RockdevBoulderCreateV2RequestSchema.innerType().extend({
   parentPlaceId:UuidSchema.nullable().default(null),expectedParentAggregateRevision:RevisionSchema.nullable().default(null),
-  nationalCandidateId:UuidSchema.optional(),
+  discoveryObjectId:UuidSchema.optional(),
 }).superRefine((request,context)=>{
   if((request.parentPlaceId===null)!==(request.expectedParentAggregateRevision===null))context.addIssue({code:"custom",message:"an optional parent requires its aggregate revision"});
   if((request.location===undefined)!==(request.positionSource===undefined))context.addIssue({code:"custom",message:"location and position source must be supplied together"});
-  if(request.nationalCandidateId&&!request.location)context.addIssue({code:"custom",message:"a candidate-derived place needs its observed location"});
+  if(request.discoveryObjectId&&!request.location)context.addIssue({code:"custom",message:"a candidate-derived place needs its observed location"});
 });
 export type RockdevBoulderCreateV3Request=z.infer<typeof RockdevBoulderCreateV3RequestSchema>;
 
@@ -699,6 +699,6 @@ export type RockdevBootstrapV3 = z.infer<typeof RockdevBootstrapV3Schema>;
 
 export const RockdevBootstrapV4Schema = RockdevBootstrapV3Schema.extend({
   schemaVersion: z.literal(4), contract: z.literal("topomare.rockdev.bootstrap.v4"),
-  formats: z.object({ workspace: z.literal(7), sync: z.literal(4), mapCatalog: z.literal(4), mapPack: z.literal(3) }).strict(),
+  formats: z.object({ workspace: z.literal(7), sync: z.literal(4), mapCatalog: z.literal(4), mapPack: z.literal(4) }).strict(),
 }).strict();
 export type RockdevBootstrapV4 = z.infer<typeof RockdevBootstrapV4Schema>;

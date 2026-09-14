@@ -1,0 +1,1138 @@
+{
+  "schemaVersion": 2,
+  "recordedOn": "2026-09-14",
+  "purpose": "Bounded development execution and validation sensitivity proof; not independently labelled test accuracy.",
+  "source": {
+    "provider": "Dire\u00e7\u00e3o-Geral do Territ\u00f3rio",
+    "sourceUrl": "https://cartografia.dgterritorio.gov.pt/wms/ortos2025?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&LAYERS=Ortos2025-RGB&STYLES=&CRS=EPSG%3A3763&BBOX=-83840%2C-136000%2C-83400%2C-135600&WIDTH=1760&HEIGHT=1600&FORMAT=image%2Fpng&TRANSPARENT=TRUE",
+    "license": "CC BY 4.0",
+    "sourceDataset": "Ortofotos25cm PortugalContinental2025",
+    "derivation": "Official WMS RGB response georeferenced using its requested EPSG:3763 bounds; for isolated pilot analysis",
+    "metricBounds": [
+      -83840,
+      -136000,
+      -83400,
+      -135600
+    ],
+    "resolutionMetres": 0.25,
+    "pngSha256": "dc427cf2d7db522576d4d3f352552c50753c7ddb60eaab22d363a212cebff7a2",
+    "tiffSha256": "dbcb5619227d2ebe19d431e789a881c26ac784aaa52e330ee308be9a6e852a22"
+  },
+  "partition": {
+    "spatialGroup": "EPSG:3763:-17:-28",
+    "partition": "VALIDATION"
+  },
+  "execution": {
+    "type": "Current production discovery-native-runtime Docker stage with a test-only derivative containing fixtures",
+    "cpuQuota": 1,
+    "memoryLimitMiB": 1792,
+    "swapLimitMiB": 0,
+    "uid": 62004,
+    "network": "none",
+    "readOnlyRoot": true,
+    "productionNativeStageQualified": true,
+    "finalWorkerImageQualified": false,
+    "nativeImageId": "sha256:5f3bea76d4b6576aee8bded6d454f2438fc822280332a66daee06f0c210742a8",
+    "testDerivativeImageId": "sha256:59dc84c3b94f40c027131c120ccaa2e027db1745d9751bce67416614ad975f38"
+  },
+  "resources": {
+    "wallSeconds": 45.80496315599885,
+    "peakRssMiB": 1010.03515625,
+    "cpuThreads": 1,
+    "combinedCgroupPeakMiB": 1208.37109375,
+    "swapBytes": 0
+  },
+  "nativeTestSuite": {
+    "passed": 18,
+    "wallSeconds": 12.121,
+    "trainingTruth": "synthetic",
+    "sameNativeImage": true
+  },
+  "rawNativeResultSha256": "3c029badf604169331c02c2920a06da5010f2cc73553ede066662ed0823a1872",
+  "run": {
+    "schemaVersion": 1,
+    "contract": "topomare.rockdev.discovery-native-run.v1",
+    "modality": "VISUAL",
+    "engine": "OWL_VIT",
+    "sourceEvidence": {
+      "sourceId": "dgt-california-ortho-2025-pilot",
+      "sourceSha256": "64238a184b7fa281e484eccbce8b734e8248dbe6eae72f207b2cc6f2dcaf8dcb",
+      "crs": "EPSG:3763",
+      "resolutionMetres": 0.25,
+      "metricBounds": [
+        -83682.0,
+        -135962.0,
+        -83518.0,
+        -135798.0
+      ],
+      "coreBounds": [
+        -83650,
+        -135930,
+        -83550,
+        -135830
+      ]
+    },
+    "candidates": [
+      {
+        "stableKey": "2e7811bf541143c6ab59ce1ce67c403406f2b8b8181656d56e5e48bbb75057bc",
+        "kind": "BOULDER",
+        "location": {
+          "type": "Point",
+          "coordinates": [
+            -9.090698194413315,
+            38.44020784179191
+          ]
+        },
+        "footprint": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.090787553972804,
+                38.440253142936335
+              ],
+              [
+                -9.09061005109023,
+                38.44025459364137
+              ],
+              [
+                -9.090608834964703,
+                38.440162540577525
+              ],
+              [
+                -9.090786337621912,
+                38.44016108987724
+              ],
+              [
+                -9.090787553972804,
+                38.440253142936335
+              ]
+            ]
+          ]
+        },
+        "base": null,
+        "sourceFace": null,
+        "metrics": {
+          "heightMetres": null,
+          "heightUncertaintyMetres": null,
+          "faceSlopeDegrees": null,
+          "baseMeanSlopeDegrees": null,
+          "baseP90SlopeDegrees": null,
+          "baseMaxStepMetres": null,
+          "prominenceMetres": null,
+          "areaSquareMetres": 158.39633377254358
+        },
+        "score": 0.07155806571245193,
+        "reasonCodes": [
+          "INDEPENDENT_VISUAL_OBJECT"
+        ],
+        "reviewFlags": [
+          "HEIGHT_UNVERIFIED"
+        ]
+      },
+      {
+        "stableKey": "753fdb0db569f8ad56e45238372298ecf121ce417d239cbe64dd1f9f4463a36e",
+        "kind": "BOULDER",
+        "location": {
+          "type": "Point",
+          "coordinates": [
+            -9.09069736086749,
+            38.440376047075354
+          ]
+        },
+        "footprint": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.090816560302422,
+                38.44046445634558
+              ],
+              [
+                -9.090580523124181,
+                38.44046638544559
+              ],
+              [
+                -9.090578161723105,
+                38.440287637678736
+              ],
+              [
+                -9.090814198319428,
+                38.44028570859101
+              ],
+              [
+                -9.090816560302422,
+                38.44046445634558
+              ]
+            ]
+          ]
+        },
+        "base": null,
+        "sourceFace": null,
+        "metrics": {
+          "heightMetres": null,
+          "heightUncertaintyMetres": null,
+          "faceSlopeDegrees": null,
+          "baseMeanSlopeDegrees": null,
+          "baseP90SlopeDegrees": null,
+          "baseMaxStepMetres": null,
+          "prominenceMetres": null,
+          "areaSquareMetres": 408.99805905464746
+        },
+        "score": 0.06745873391628265,
+        "reasonCodes": [
+          "INDEPENDENT_VISUAL_OBJECT"
+        ],
+        "reviewFlags": [
+          "HEIGHT_UNVERIFIED"
+        ]
+      },
+      {
+        "stableKey": "66c8e0ee29a79b92fed59cf3f4c2be55c4d537ee67a9d96a03a79106008a2753",
+        "kind": "BOULDER",
+        "location": {
+          "type": "Point",
+          "coordinates": [
+            -9.090436402106544,
+            38.44013245627537
+          ]
+        },
+        "footprint": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.09048920309135,
+                38.44017364816357
+              ],
+              [
+                -9.09038470058388,
+                38.44017450201311
+              ],
+              [
+                -9.090383601181752,
+                38.44009126436232
+              ],
+              [
+                -9.09048810356925,
+                38.4400904105153
+              ],
+              [
+                -9.09048920309135,
+                38.44017364816357
+              ]
+            ]
+          ]
+        },
+        "base": null,
+        "sourceFace": null,
+        "metrics": {
+          "heightMetres": null,
+          "heightUncertaintyMetres": null,
+          "faceSlopeDegrees": null,
+          "baseMeanSlopeDegrees": null,
+          "baseP90SlopeDegrees": null,
+          "baseMaxStepMetres": null,
+          "prominenceMetres": null,
+          "areaSquareMetres": 84.32345710450318
+        },
+        "score": 0.060105953365564346,
+        "reasonCodes": [
+          "INDEPENDENT_VISUAL_OBJECT"
+        ],
+        "reviewFlags": [
+          "HEIGHT_UNVERIFIED"
+        ]
+      },
+      {
+        "stableKey": "4bc3c52c055a4ebde10fc598a82c3667b0eb02f771747fcee7693a0f975e440c",
+        "kind": "BOULDER",
+        "location": {
+          "type": "Point",
+          "coordinates": [
+            -9.090580741847859,
+            38.440151620085004
+          ]
+        },
+        "footprint": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.090639111119385,
+                38.44018502583125
+              ],
+              [
+                -9.090523267709516,
+                38.44018597248563
+              ],
+              [
+                -9.090522372629856,
+                38.44011821430879
+              ],
+              [
+                -9.090638215931463,
+                38.440117267656696
+              ],
+              [
+                -9.090639111119385,
+                38.44018502583125
+              ]
+            ]
+          ]
+        },
+        "base": null,
+        "sourceFace": null,
+        "metrics": {
+          "heightMetres": null,
+          "heightUncertaintyMetres": null,
+          "faceSlopeDegrees": null,
+          "baseMeanSlopeDegrees": null,
+          "baseP90SlopeDegrees": null,
+          "baseMaxStepMetres": null,
+          "prominenceMetres": null,
+          "areaSquareMetres": 76.09128021606011
+        },
+        "score": 0.04017231985926628,
+        "reasonCodes": [
+          "INDEPENDENT_VISUAL_OBJECT"
+        ],
+        "reviewFlags": [
+          "HEIGHT_UNVERIFIED"
+        ]
+      },
+      {
+        "stableKey": "9d05bd1fa240d2d617921218245b543a9ab006430a245494504864c7fbe808bc",
+        "kind": "BOULDER",
+        "location": {
+          "type": "Point",
+          "coordinates": [
+            -9.091193867683083,
+            38.44031426747902
+          ]
+        },
+        "footprint": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.091227809108496,
+                38.44034229930797
+              ],
+              [
+                -9.091160674634342,
+                38.44034284827249
+              ],
+              [
+                -9.091159926283948,
+                38.440286235639775
+              ],
+              [
+                -9.09122706070568,
+                38.440285686676354
+              ],
+              [
+                -9.091227809108496,
+                38.44034229930797
+              ]
+            ]
+          ]
+        },
+        "base": null,
+        "sourceFace": null,
+        "metrics": {
+          "heightMetres": null,
+          "heightUncertaintyMetres": null,
+          "faceSlopeDegrees": null,
+          "baseMeanSlopeDegrees": null,
+          "baseP90SlopeDegrees": null,
+          "baseMaxStepMetres": null,
+          "prominenceMetres": null,
+          "areaSquareMetres": 36.843427024781704
+        },
+        "score": 0.03977401182055473,
+        "reasonCodes": [
+          "INDEPENDENT_VISUAL_OBJECT"
+        ],
+        "reviewFlags": [
+          "HEIGHT_UNVERIFIED"
+        ]
+      },
+      {
+        "stableKey": "0e12866d2c51e164f2409920ce76b57589d47866ca8745303855efd9bc622fe2",
+        "kind": "BOULDER",
+        "location": {
+          "type": "Point",
+          "coordinates": [
+            -9.090913351837438,
+            38.440242913603726
+          ]
+        },
+        "footprint": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.090950541864466,
+                38.44027346378715
+              ],
+              [
+                -9.090876977220425,
+                38.44027406515527
+              ],
+              [
+                -9.09087616184179,
+                38.44021236340793
+              ],
+              [
+                -9.090949726423226,
+                38.440211762041116
+              ],
+              [
+                -9.090950541864466,
+                38.44027346378715
+              ]
+            ]
+          ]
+        },
+        "base": null,
+        "sourceFace": null,
+        "metrics": {
+          "heightMetres": null,
+          "heightUncertaintyMetres": null,
+          "faceSlopeDegrees": null,
+          "baseMeanSlopeDegrees": null,
+          "baseP90SlopeDegrees": null,
+          "baseMaxStepMetres": null,
+          "prominenceMetres": null,
+          "areaSquareMetres": 44.001553796144435
+        },
+        "score": 0.03900366649031639,
+        "reasonCodes": [
+          "INDEPENDENT_VISUAL_OBJECT"
+        ],
+        "reviewFlags": [
+          "HEIGHT_UNVERIFIED"
+        ]
+      },
+      {
+        "stableKey": "04d4862f2560cef89961e5521eb87707df28adf6c46152728b41cd07465933ef",
+        "kind": "BOULDER",
+        "location": {
+          "type": "Point",
+          "coordinates": [
+            -9.090499799174813,
+            38.43994408101509
+          ]
+        },
+        "footprint": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.090868777029865,
+                38.440215155801496
+              ],
+              [
+                -9.090138061724675,
+                38.440221126610105
+              ],
+              [
+                -9.090130824076903,
+                38.43967300501829
+              ],
+              [
+                -9.090861533858035,
+                38.439667034326234
+              ],
+              [
+                -9.090868777029865,
+                38.440215155801496
+              ]
+            ]
+          ]
+        },
+        "base": null,
+        "sourceFace": null,
+        "metrics": {
+          "heightMetres": null,
+          "heightUncertaintyMetres": null,
+          "faceSlopeDegrees": null,
+          "baseMeanSlopeDegrees": null,
+          "baseP90SlopeDegrees": null,
+          "baseMaxStepMetres": null,
+          "prominenceMetres": null,
+          "areaSquareMetres": 3882.63612341119
+        },
+        "score": 0.04003213718533516,
+        "reasonCodes": [
+          "INDEPENDENT_VISUAL_OBJECT"
+        ],
+        "reviewFlags": [
+          "HEIGHT_UNVERIFIED",
+          "OBJECT_EXTENT_UNRESOLVED"
+        ]
+      },
+      {
+        "stableKey": "6b8aaa218d74f1d758fafe9bd3588a3b8f5cee62e2ec18613062894ce0dca46f",
+        "kind": "LOW_CLIFF",
+        "location": {
+          "type": "Point",
+          "coordinates": [
+            -9.090499628676096,
+            38.44025625965271
+          ]
+        },
+        "footprint": {
+          "type": "Polygon",
+          "coordinates": [
+            [
+              [
+                -9.090866693964042,
+                38.44053747253117
+              ],
+              [
+                -9.090140071276796,
+                38.44054340991338
+              ],
+              [
+                -9.090132566235592,
+                38.43997504557378
+              ],
+              [
+                -9.090859183226787,
+                38.43996910831175
+              ],
+              [
+                -9.090866693964042,
+                38.44053747253117
+              ]
+            ]
+          ]
+        },
+        "base": null,
+        "sourceFace": null,
+        "metrics": {
+          "heightMetres": null,
+          "heightUncertaintyMetres": null,
+          "faceSlopeDegrees": null,
+          "baseMeanSlopeDegrees": null,
+          "baseP90SlopeDegrees": null,
+          "baseMaxStepMetres": null,
+          "prominenceMetres": null,
+          "areaSquareMetres": 4003.459542797649
+        },
+        "score": 0.03175533935427666,
+        "reasonCodes": [
+          "INDEPENDENT_VISUAL_OBJECT"
+        ],
+        "reviewFlags": [
+          "HEIGHT_UNVERIFIED",
+          "OBJECT_EXTENT_UNRESOLVED",
+          "BASE_GEOMETRY_UNVERIFIED",
+          "FACE_ATTACHMENT_UNVERIFIED"
+        ]
+      }
+    ],
+    "statistics": {
+      "windowsCompleted": 25,
+      "windowsTotal": 25,
+      "complete": true,
+      "modelVersion": "owlvit-cbc355fb364588351c5d51c7f74465e8e7ec6f72-aerial-rock-v1",
+      "windowPixels": 256,
+      "overlapPixels": 128,
+      "objectExtentPolicy": "individual-object-extent-v1",
+      "unresolvedObjectExtents": 2,
+      "scoreThreshold": 0.03,
+      "heightVerification": "PENDING_GEOMETRY_OR_HUMAN_REVIEW"
+    }
+  },
+  "priorCombinedWorkerProof": {
+    "execution": {
+      "type": "Current Node v5 worker with in-process fixture HTTP transport and real native inference",
+      "cpuQuota": 1,
+      "memoryLimitMiB": 1792,
+      "swapLimitMiB": 0,
+      "productionImageQualified": false
+    },
+    "workSha256": "41cfbcb0a2eea427eea96bfe97a3e0f3760a4a1f364baf26ee4b4bb2016a8ce2",
+    "resources": {
+      "wallSeconds": 156.441486343,
+      "peakRssMiB": 1500.2578125,
+      "cpuThreads": 1
+    },
+    "run": {
+      "schemaVersion": 1,
+      "contract": "topomare.rockdev.discovery-native-run.v1",
+      "modality": "VISUAL",
+      "engine": "OWL_VIT",
+      "sourceEvidence": {
+        "sourceId": "dgt-california-ortho-2025-pilot",
+        "sourceSha256": "64238a184b7fa281e484eccbce8b734e8248dbe6eae72f207b2cc6f2dcaf8dcb",
+        "crs": "EPSG:3763",
+        "resolutionMetres": 0.25,
+        "metricBounds": [
+          -83682,
+          -135962,
+          -83518,
+          -135798
+        ],
+        "coreBounds": [
+          -83650,
+          -135930,
+          -83550,
+          -135830
+        ]
+      },
+      "candidates": [
+        {
+          "stableKey": "2e7811bf541143c6ab59ce1ce67c403406f2b8b8181656d56e5e48bbb75057bc",
+          "kind": "BOULDER",
+          "location": {
+            "type": "Point",
+            "coordinates": [
+              -9.090698194413315,
+              38.44020784179191
+            ]
+          },
+          "footprint": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -9.090787553972804,
+                  38.440253142936335
+                ],
+                [
+                  -9.09061005109023,
+                  38.44025459364137
+                ],
+                [
+                  -9.090608834964703,
+                  38.440162540577525
+                ],
+                [
+                  -9.090786337621912,
+                  38.44016108987724
+                ],
+                [
+                  -9.090787553972804,
+                  38.440253142936335
+                ]
+              ]
+            ]
+          },
+          "base": null,
+          "sourceFace": null,
+          "metrics": {
+            "heightMetres": null,
+            "heightUncertaintyMetres": null,
+            "faceSlopeDegrees": null,
+            "baseMeanSlopeDegrees": null,
+            "baseP90SlopeDegrees": null,
+            "baseMaxStepMetres": null,
+            "prominenceMetres": null,
+            "areaSquareMetres": 158.39633377254358
+          },
+          "score": 0.07155806571245193,
+          "reasonCodes": [
+            "INDEPENDENT_VISUAL_OBJECT"
+          ],
+          "reviewFlags": [
+            "HEIGHT_UNVERIFIED"
+          ]
+        },
+        {
+          "stableKey": "753fdb0db569f8ad56e45238372298ecf121ce417d239cbe64dd1f9f4463a36e",
+          "kind": "BOULDER",
+          "location": {
+            "type": "Point",
+            "coordinates": [
+              -9.09069736086749,
+              38.440376047075354
+            ]
+          },
+          "footprint": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -9.090816560302422,
+                  38.44046445634558
+                ],
+                [
+                  -9.090580523124181,
+                  38.44046638544559
+                ],
+                [
+                  -9.090578161723105,
+                  38.440287637678736
+                ],
+                [
+                  -9.090814198319428,
+                  38.44028570859101
+                ],
+                [
+                  -9.090816560302422,
+                  38.44046445634558
+                ]
+              ]
+            ]
+          },
+          "base": null,
+          "sourceFace": null,
+          "metrics": {
+            "heightMetres": null,
+            "heightUncertaintyMetres": null,
+            "faceSlopeDegrees": null,
+            "baseMeanSlopeDegrees": null,
+            "baseP90SlopeDegrees": null,
+            "baseMaxStepMetres": null,
+            "prominenceMetres": null,
+            "areaSquareMetres": 408.99805905464746
+          },
+          "score": 0.06745873391628265,
+          "reasonCodes": [
+            "INDEPENDENT_VISUAL_OBJECT"
+          ],
+          "reviewFlags": [
+            "HEIGHT_UNVERIFIED"
+          ]
+        },
+        {
+          "stableKey": "66c8e0ee29a79b92fed59cf3f4c2be55c4d537ee67a9d96a03a79106008a2753",
+          "kind": "BOULDER",
+          "location": {
+            "type": "Point",
+            "coordinates": [
+              -9.090436402106544,
+              38.44013245627537
+            ]
+          },
+          "footprint": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -9.09048920309135,
+                  38.44017364816357
+                ],
+                [
+                  -9.09038470058388,
+                  38.44017450201311
+                ],
+                [
+                  -9.090383601181752,
+                  38.44009126436232
+                ],
+                [
+                  -9.09048810356925,
+                  38.4400904105153
+                ],
+                [
+                  -9.09048920309135,
+                  38.44017364816357
+                ]
+              ]
+            ]
+          },
+          "base": null,
+          "sourceFace": null,
+          "metrics": {
+            "heightMetres": null,
+            "heightUncertaintyMetres": null,
+            "faceSlopeDegrees": null,
+            "baseMeanSlopeDegrees": null,
+            "baseP90SlopeDegrees": null,
+            "baseMaxStepMetres": null,
+            "prominenceMetres": null,
+            "areaSquareMetres": 84.32345710450318
+          },
+          "score": 0.060105953365564346,
+          "reasonCodes": [
+            "INDEPENDENT_VISUAL_OBJECT"
+          ],
+          "reviewFlags": [
+            "HEIGHT_UNVERIFIED"
+          ]
+        },
+        {
+          "stableKey": "4bc3c52c055a4ebde10fc598a82c3667b0eb02f771747fcee7693a0f975e440c",
+          "kind": "BOULDER",
+          "location": {
+            "type": "Point",
+            "coordinates": [
+              -9.090580741847859,
+              38.440151620085004
+            ]
+          },
+          "footprint": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -9.090639111119385,
+                  38.44018502583125
+                ],
+                [
+                  -9.090523267709516,
+                  38.44018597248563
+                ],
+                [
+                  -9.090522372629856,
+                  38.44011821430879
+                ],
+                [
+                  -9.090638215931463,
+                  38.440117267656696
+                ],
+                [
+                  -9.090639111119385,
+                  38.44018502583125
+                ]
+              ]
+            ]
+          },
+          "base": null,
+          "sourceFace": null,
+          "metrics": {
+            "heightMetres": null,
+            "heightUncertaintyMetres": null,
+            "faceSlopeDegrees": null,
+            "baseMeanSlopeDegrees": null,
+            "baseP90SlopeDegrees": null,
+            "baseMaxStepMetres": null,
+            "prominenceMetres": null,
+            "areaSquareMetres": 76.09128021606011
+          },
+          "score": 0.04017231985926628,
+          "reasonCodes": [
+            "INDEPENDENT_VISUAL_OBJECT"
+          ],
+          "reviewFlags": [
+            "HEIGHT_UNVERIFIED"
+          ]
+        },
+        {
+          "stableKey": "04d4862f2560cef89961e5521eb87707df28adf6c46152728b41cd07465933ef",
+          "kind": "BOULDER",
+          "location": {
+            "type": "Point",
+            "coordinates": [
+              -9.090499799174813,
+              38.43994408101509
+            ]
+          },
+          "footprint": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -9.090868777029865,
+                  38.440215155801496
+                ],
+                [
+                  -9.090138061724675,
+                  38.440221126610105
+                ],
+                [
+                  -9.090130824076903,
+                  38.43967300501829
+                ],
+                [
+                  -9.090861533858035,
+                  38.439667034326234
+                ],
+                [
+                  -9.090868777029865,
+                  38.440215155801496
+                ]
+              ]
+            ]
+          },
+          "base": null,
+          "sourceFace": null,
+          "metrics": {
+            "heightMetres": null,
+            "heightUncertaintyMetres": null,
+            "faceSlopeDegrees": null,
+            "baseMeanSlopeDegrees": null,
+            "baseP90SlopeDegrees": null,
+            "baseMaxStepMetres": null,
+            "prominenceMetres": null,
+            "areaSquareMetres": 3882.63612341119
+          },
+          "score": 0.04003213718533516,
+          "reasonCodes": [
+            "INDEPENDENT_VISUAL_OBJECT"
+          ],
+          "reviewFlags": [
+            "HEIGHT_UNVERIFIED"
+          ]
+        },
+        {
+          "stableKey": "9d05bd1fa240d2d617921218245b543a9ab006430a245494504864c7fbe808bc",
+          "kind": "BOULDER",
+          "location": {
+            "type": "Point",
+            "coordinates": [
+              -9.091193867683083,
+              38.44031426747902
+            ]
+          },
+          "footprint": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -9.091227809108496,
+                  38.44034229930797
+                ],
+                [
+                  -9.091160674634342,
+                  38.44034284827249
+                ],
+                [
+                  -9.091159926283948,
+                  38.440286235639775
+                ],
+                [
+                  -9.09122706070568,
+                  38.440285686676354
+                ],
+                [
+                  -9.091227809108496,
+                  38.44034229930797
+                ]
+              ]
+            ]
+          },
+          "base": null,
+          "sourceFace": null,
+          "metrics": {
+            "heightMetres": null,
+            "heightUncertaintyMetres": null,
+            "faceSlopeDegrees": null,
+            "baseMeanSlopeDegrees": null,
+            "baseP90SlopeDegrees": null,
+            "baseMaxStepMetres": null,
+            "prominenceMetres": null,
+            "areaSquareMetres": 36.843427024781704
+          },
+          "score": 0.03977401182055473,
+          "reasonCodes": [
+            "INDEPENDENT_VISUAL_OBJECT"
+          ],
+          "reviewFlags": [
+            "HEIGHT_UNVERIFIED"
+          ]
+        },
+        {
+          "stableKey": "0e12866d2c51e164f2409920ce76b57589d47866ca8745303855efd9bc622fe2",
+          "kind": "BOULDER",
+          "location": {
+            "type": "Point",
+            "coordinates": [
+              -9.090913351837438,
+              38.440242913603726
+            ]
+          },
+          "footprint": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -9.090950541864466,
+                  38.44027346378715
+                ],
+                [
+                  -9.090876977220425,
+                  38.44027406515527
+                ],
+                [
+                  -9.09087616184179,
+                  38.44021236340793
+                ],
+                [
+                  -9.090949726423226,
+                  38.440211762041116
+                ],
+                [
+                  -9.090950541864466,
+                  38.44027346378715
+                ]
+              ]
+            ]
+          },
+          "base": null,
+          "sourceFace": null,
+          "metrics": {
+            "heightMetres": null,
+            "heightUncertaintyMetres": null,
+            "faceSlopeDegrees": null,
+            "baseMeanSlopeDegrees": null,
+            "baseP90SlopeDegrees": null,
+            "baseMaxStepMetres": null,
+            "prominenceMetres": null,
+            "areaSquareMetres": 44.001553796144435
+          },
+          "score": 0.03900366649031639,
+          "reasonCodes": [
+            "INDEPENDENT_VISUAL_OBJECT"
+          ],
+          "reviewFlags": [
+            "HEIGHT_UNVERIFIED"
+          ]
+        },
+        {
+          "stableKey": "6b8aaa218d74f1d758fafe9bd3588a3b8f5cee62e2ec18613062894ce0dca46f",
+          "kind": "LOW_CLIFF",
+          "location": {
+            "type": "Point",
+            "coordinates": [
+              -9.090499628676096,
+              38.44025625965271
+            ]
+          },
+          "footprint": {
+            "type": "Polygon",
+            "coordinates": [
+              [
+                [
+                  -9.090866693964042,
+                  38.44053747253117
+                ],
+                [
+                  -9.090140071276796,
+                  38.44054340991338
+                ],
+                [
+                  -9.090132566235592,
+                  38.43997504557378
+                ],
+                [
+                  -9.090859183226787,
+                  38.43996910831175
+                ],
+                [
+                  -9.090866693964042,
+                  38.44053747253117
+                ]
+              ]
+            ]
+          },
+          "base": null,
+          "sourceFace": null,
+          "metrics": {
+            "heightMetres": null,
+            "heightUncertaintyMetres": null,
+            "faceSlopeDegrees": null,
+            "baseMeanSlopeDegrees": null,
+            "baseP90SlopeDegrees": null,
+            "baseMaxStepMetres": null,
+            "prominenceMetres": null,
+            "areaSquareMetres": 4003.459542797649
+          },
+          "score": 0.03175533935427666,
+          "reasonCodes": [
+            "INDEPENDENT_VISUAL_OBJECT"
+          ],
+          "reviewFlags": [
+            "HEIGHT_UNVERIFIED",
+            "BASE_GEOMETRY_UNVERIFIED",
+            "FACE_ATTACHMENT_UNVERIFIED"
+          ]
+        }
+      ],
+      "statistics": {
+        "windowsCompleted": 25,
+        "windowsTotal": 25,
+        "complete": true,
+        "modelVersion": "owlvit-cbc355fb364588351c5d51c7f74465e8e7ec6f72-aerial-rock-v1",
+        "windowPixels": 256,
+        "overlapPixels": 128,
+        "scoreThreshold": 0.03,
+        "heightVerification": "PENDING_GEOMETRY_OR_HUMAN_REVIEW"
+      }
+    }
+  },
+  "scope": "Bootstrap sensitivity and bounded execution only; no held-out human accuracy measurement or learned-model activation.",
+  "overlay": {
+    "fileName": "discovery-california-visual-20260914.svg",
+    "sha256": "b94c5dfec8b514a0a264fe81d9186c30657588c78112cfcf87ed83a9acea979c",
+    "derivation": "Immutable official PNG clipped to prepared bounds; exact native result WGS84 polygons transformed to source pixels; unresolved extent boxes dashed gray.",
+    "rendered": {
+      "fileName": "discovery-california-visual-20260914-native.png",
+      "sha256": "d7097d8470e9cad0f29b63c0070f36e43c647bf1e84bdd28abfec657ffe19b7a",
+      "renderer": "ImageMagick SVG rasterization"
+    }
+  },
+  "currentNativeCheckpointRegression": {
+    "tests": 18,
+    "passed": true,
+    "wallSeconds": 41.38895353296539,
+    "cgroupPeakMiB": 1067.6484375,
+    "memoryLimitBytes": 1879048192,
+    "swapBytes": 0,
+    "cpuMax": "100000 100000",
+    "imageId": "sha256:b5445e92428ba1b61c50b7f36f6e6ec807e497f54f3e38003c8fb7c39cbdf1da",
+    "sourceSha256": {
+      "scripts/discovery-ml.py": "78ed2f4ea0fc524e5f3d0c0c9b97f8961e9d8337482c5e3a2e0c366a5e0ba7e2",
+      "scripts/discovery_ml.py": "30c44a288e5911c2fcf9f14d695ebf3ce53d2e41b8933cc0845858b35a8ef142",
+      "scripts/test/test_discovery_learning.py": "80f30d89a2df2d8f3df0efdac0a2b43a9b4656dff17edc8bc2d848e88ae4f715"
+    },
+    "purpose": "Same pinned dependencies with current source: learned-model receipt identity and rejection of checkpoint reuse across images."
+  },
+  "currentTrainingPredicateRegression": {
+    "imageDigest": "sha256:b5445e92428ba1b61c50b7f36f6e6ec807e497f54f3e38003c8fb7c39cbdf1da",
+    "testsRun": 19,
+    "errors": 0,
+    "failures": 0,
+    "skipped": 0,
+    "wallSeconds": 25.889215923962183,
+    "peakRssMiB": 901.484375,
+    "sourceSha256": {
+      "discovery_ml.py": "0d2892581958413eb4c4102423e15aee2170154339b7996831442ab5a6b2496b",
+      "discover-terrain.py": "a90a369fcd0201022540b109b686a31ec2abb283d01043ebe2c58a6b81df061d",
+      "prepare-discovery-imagery.py": "5a453e039c8f08c6d08111dce87a2433f5856cfe3d8d594082cc18051fc8be86",
+      "prepare-discovery-scenes.py": "193911eb354e6d876ffdb045409cab8995fb5190309d1212bbd91856a041a2d2",
+      "inspect-discovery-source.py": "ef28b826fb55818c32931bfce52174fb0151d732c5d9f70c96fae3897a80f9af",
+      "prepare-national-detector-cell.py": "1cdcf9bf3a95c0b107118d2338e33213d3b09212659763a1025e64e9bf695dfa"
+    },
+    "memory.peak": "1064517632",
+    "memory.max": "1879048192",
+    "memory.swap.max": "0",
+    "cpu.max": "100000 100000",
+    "qualificationScope": "Pinned native environment with read-only current source mount; final worker image qualification remains separate.",
+    "combinedPeakMiB": 1015.203125,
+    "proof": "19 actual native tests pass, including a two-update LiDAR epoch that skips a partial inactive-class scene while preserving its frozen evidence."
+  },
+  "currentZeroSupervisionRegression": {
+    "imageDigest": "sha256:b5445e92428ba1b61c50b7f36f6e6ec807e497f54f3e38003c8fb7c39cbdf1da",
+    "testsRun": 1,
+    "errors": 0,
+    "failures": 0,
+    "skipped": 0,
+    "wallSeconds": 4.730172330979258,
+    "peakRssMiB": 380.0546875,
+    "sourceSha256": {
+      "discovery_ml.py": "f1fec09c0b3484a89f7eb0c825006ed7703a4ceac994878380ce0ccee1f7eff5",
+      "discover-terrain.py": "a90a369fcd0201022540b109b686a31ec2abb283d01043ebe2c58a6b81df061d",
+      "prepare-discovery-imagery.py": "5a453e039c8f08c6d08111dce87a2433f5856cfe3d8d594082cc18051fc8be86",
+      "prepare-discovery-scenes.py": "193911eb354e6d876ffdb045409cab8995fb5190309d1212bbd91856a041a2d2",
+      "inspect-discovery-source.py": "ef28b826fb55818c32931bfce52174fb0151d732c5d9f70c96fae3897a80f9af",
+      "prepare-national-detector-cell.py": "1cdcf9bf3a95c0b107118d2338e33213d3b09212659763a1025e64e9bf695dfa"
+    },
+    "memory.peak": "456056832",
+    "memory.max": "1879048192",
+    "memory.swap.max": "0",
+    "cpu.max": "100000 100000",
+    "scope": "Pinned native environment with read-only current source; focused source-void training regression.",
+    "assertions": [
+      "Void-only review makes no optimizer update.",
+      "Mixed valid and void scenes produce the exact parameter digest of the valid scene alone.",
+      "Original scene evidence remains unchanged.",
+      "An entirely void snapshot checkpoints zero optimizer updates and emits no model."
+    ]
+  }
+}

@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readMigrationFiles, type MigrationFile } from "../migration-files.js";
 import { sqlForRunnerTransaction } from "../migration-transaction.js";
-import { RockdevOperationalDetectorService } from "../../services/api/src/rockdev/operational-detector-service.js";
+import { DiscoveryService } from "../../services/api/src/rockdev/discovery-service.js";
 import { RockdevLegacyArchiveService } from "../../services/api/src/rockdev/legacy-archive-service.js";
 
-const databaseUrl = process.env.ROCKDEV_DETECTOR_TEST_DATABASE_URL;
+const databaseUrl = process.env.ROCKDEV_TEST_DATABASE_URL;
 const target = "082_remove_lneg_experiment.sql";
 
 async function migrate(client: pg.Client, migrations: MigrationFile[]) {
@@ -41,9 +41,9 @@ async function remainingObjects(client: pg.Client) {
 }
 
 for (const mode of ["fresh", "upgrade"]) {
-  test(`removes the experiment on ${mode} databases and keeps detector reads usable`, { skip: !databaseUrl, timeout: 60_000 }, async () => {
+  test(`removes the experiment on ${mode} databases and keeps current discovery reads usable`, { skip: !databaseUrl, timeout: 60_000 }, async () => {
     const url = new URL(databaseUrl!);
-    if (url.hostname !== "127.0.0.1" || url.pathname !== "/rockdev") {
+    if (url.hostname !== "127.0.0.1" || url.port !== "55487" || url.pathname !== "/rockdev") {
       throw new Error("an isolated loopback Rockdev fixture is required");
     }
     const name = `lneg_removal_${randomUUID().replaceAll("-", "")}`;
@@ -104,9 +104,8 @@ for (const mode of ["fresh", "upgrade"]) {
         connect: async () => ({ query: client.query.bind(client), release() {} }),
       } as never;
       await client.query("SET ROLE rockdev_api");
-      const detector = new RockdevOperationalDetectorService(pool, actor, undefined, undefined, true);
-      assert.deepEqual(await detector.candidates({ west: -10, south: 36, east: -6, north: 43, limit: 10, offset: 0 }),
-        { candidates: [] });
+      const detector = new DiscoveryService(pool);
+      assert.deepEqual((await detector.map({ west: -10, south: 36, east: -6, north: 42, limit: 10 })).candidates, []);
       await new RockdevLegacyArchiveService(pool).evidence({ category: "DETECTOR", limit: 10 });
       await client.query("RESET ROLE");
     } finally {

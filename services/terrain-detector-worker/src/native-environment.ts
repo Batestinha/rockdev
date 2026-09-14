@@ -6,5 +6,11 @@ export function nativeEnvironment():NodeJS.ProcessEnv {
     'GEOTIFF_CSV','GTIFF_REPORT_COMPD_CS','REPORT_COMPD_CS',
   ].flatMap(name=>process.env[name]===undefined?[]:[[name,process.env[name]!]])),
   GDAL_CACHEMAX:'64',GDAL_NUM_THREADS:'1',OMP_NUM_THREADS:'1',OPENBLAS_NUM_THREADS:'1',
-  MKL_NUM_THREADS:'1',NUMEXPR_NUM_THREADS:'1',VECLIB_MAXIMUM_THREADS:'1'};
+  MKL_NUM_THREADS:'1',NUMEXPR_NUM_THREADS:'1',VECLIB_MAXIMUM_THREADS:'1',
+  // The production worker uses a numeric UID without a passwd/home entry.
+  // Torch must not derive its cache path through getpass.getuser().
+  TORCHINDUCTOR_CACHE_DIR:'/tmp/rockdev-discovery-torchinductor',
+  TORCH_HOME:'/tmp/rockdev-discovery-torch',HF_HOME:'/tmp/rockdev-discovery-hf',
+  PYTHONDONTWRITEBYTECODE:'1',MALLOC_ARENA_MAX:'2',
+  HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1',TOKENIZERS_PARALLELISM:'false'};
 }

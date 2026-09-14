@@ -15,8 +15,6 @@ import {
   validateReleaseEnvironment,
   validateRenderedCompose,
   validateMerginCommandWorkers,
-  validateDetectorTuning,
-  validateTuningSecret,
   validateMerginProvisioningManifest,
 } from "./validate-deployment.mjs";
 
@@ -24,19 +22,7 @@ const environmentPath = new URL("./release.env.example", import.meta.url);
 const systemdUnitPath = new URL("./systemd/topomare-rockdev.service", import.meta.url);
 const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
 
-test('national bootstrap admits only its pinned seed and isolated operator authority',async()=>{
-  const env=new Map(environment);env.set('ROCKDEV_NATIONAL_SEED_IMAGE',`ghcr.io/batestinha/rockdev-national-seed@sha256:${'a'.repeat(64)}`);
-  env.set('ROCKDEV_NATIONAL_SEED_SHA256','b'.repeat(64));const directory=await mkdtemp(join(tmpdir(),'national-compose-'));
-  try{const file=join(directory,'release.env');await writeFile(file,[...env].map(([k,v])=>`${k}=${v}`).join('\n')+'\n');
-    const model=renderCompose(file,'rockdev',{nationalSeedEnabled:true});validateRenderedCompose(model,env,{allowExample:true});
-    for(const mutate of [m=>{m.services['national-data-seed'].networks={egress:{}};},m=>{m.services['national-data-seed'].volumes[1].read_only=false;},
-      m=>{m.services['national-detector-bootstrap'].secrets.push({source:'owner_database_url',target:'owner'});}]){
-      const changed=structuredClone(model);mutate(changed);assert.throws(()=>validateRenderedCompose(changed,env,{allowExample:true}),/national_.*boundary_invalid/);
-    }
-    assert.equal(protectedFileMaximumBytes('national_boundary'),8*1024**2);assert.equal(protectedFileMaximumBytes('national_routes'),65536);
-    env.delete('ROCKDEV_NATIONAL_SEED_SHA256');assert.throws(()=>validateReleaseEnvironment(env,{allowExample:true}),/national_seed_pair_invalid/);
-  }finally{await rm(directory,{recursive:true,force:true});}
-});
+
 
 test("production provisioning accepts the real active cohort without a disabled fixture account", async () => {
   const manifest = JSON.parse(await readFile(new URL("../mergin-production/provisioning-manifest.example.json", import.meta.url), "utf8"));
@@ -55,91 +41,13 @@ test("production provisioning accepts the real active cohort without a disabled 
   }
 });
 
-test("a workspace without a reviewed detector source deploys without a seed or fabricated registration", async () => {
-  const unconfigured = new Map(environment);
-  unconfigured.set("ROCKDEV_DETECTOR_ROLLOUT_STAGE", "UNCONFIGURED");
-  unconfigured.delete("ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE");
-  unconfigured.delete("ROCKDEV_DETECTOR_SOURCE_REGISTRATION");
-  validateReleaseEnvironment(unconfigured, { allowExample: true });
-  const directory = await mkdtemp(join(tmpdir(), "rockdev-unconfigured-source-"));
-  try {
-    const file = join(directory, "release.env");
-    await writeFile(file, [...unconfigured].map(([key, value]) => `${key}=${value}`).join("\n") + "\n");
-    const model = renderCompose(file, "rockdev", { detectorSeedEnabled: false });
-    validateRenderedCompose(model, unconfigured, { allowExample: true });
-    assert.equal(model.services["detector-source-seed"], undefined);
-    model.services["detector-source-seed"] = { image: environment.get("ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE") };
-    assert.throws(() => validateRenderedCompose(model, unconfigured, { allowExample: true }), /unconfigured_detector_source_service_present/u);
-    unconfigured.set("ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE", environment.get("ROCKDEV_DETECTOR_SOURCE_SEED_IMAGE"));
-    assert.throws(() => validateReleaseEnvironment(unconfigured, { allowExample: true }), /unconfigured_detector_source_binding_present/u);
-  } finally { await rm(directory, { recursive: true, force: true }); }
-});
 
-test("tuning release keeps its image, flags, sources and credential isolated", () => {
-  const model = renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_DETECTOR_TUNING_ENABLED"), "false");
-  validateRenderedCompose(model, environment, { allowExample: true });
-  for (const mutate of [
-    m => { m.services["detector-tuning-worker"].image = "worker:latest"; },
-    m => { m.services["detector-tuning-worker"].user = "0:0"; },
-    m => { m.services["detector-tuning-worker"].volumes[0].read_only = false; },
-    m => { delete m.services["detector-tuning-worker"].volumes[0].volume.subpath; },
-    m => { m.services["detector-tuning-worker"].volumes.push({ type: "bind", source: "/code", target: "/app" }); },
-    m => { m.services["detector-tuning-worker"].environment.PGDATABASE = "rockdev"; },
-    m => { m.services["detector-tuning-worker"].secrets.push({ source: "api_database_url", target: "database-url" }); },
-    m => { m.services["detector-tuning-worker"].networks.egress = {}; },
-    m => { m.services["detector-tuning-worker"].tmpfs = ["/tmp:rw,size=8g"]; },
-    m => { m.services.api.environment.ROCKDEV_DETECTOR_TUNING_ENABLED = "true"; },
-    m => { m.services.api.environment.ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST = `sha256:${"f".repeat(64)}`; },
-    m => { m.services["terrain-detector-worker"].secrets.push({ source: "detector_tuning_token", target: "stolen" }); },
-  ]) {
-    const changed = structuredClone(model); mutate(changed);
-    assert.throws(() => validateDetectorTuning(changed, environment, { allowExample: true }));
-  }
-  const enabled = new Map(environment);
-  enabled.set("ROCKDEV_DETECTOR_TUNING_ENABLED", "true");
-  assert.throws(() => validateReleaseEnvironment(enabled, { allowExample: true }), /tuning_prerequisites_invalid/u);
-  enabled.set("ROCKDEV_MIGRATION_TARGET", "083_national_candidate_geography_indexes.sql");
-  enabled.set("ROCKDEV_SPATIAL_EPOCH_ENABLED", "true");
-  enabled.set("ROCKDEV_DETECTOR_GENERATION_ENABLED", "true");
-  validateReleaseEnvironment(enabled, { allowExample: true });
-  enabled.set("ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST", `sha256:${"f".repeat(64)}`);
-  assert.throws(() => validateReleaseEnvironment(enabled, { allowExample: true }), /tuning_image_digest_mismatch/u);
-});
 
-test("tuning token rejects missing, malformed and shared authority including newline differences", () => {
-  const token = Buffer.from("t".repeat(48)), files = new Map([["detector_tuning_token", token]]);
-  validateTuningSecret(files);
-  assert.throws(() => validateTuningSecret(new Map()), /tuning_token_invalid/u);
-  assert.throws(() => validateTuningSecret(new Map([["detector_tuning_token", Buffer.from("short")]])), /tuning_token_invalid/u);
-  for (const name of ["detector_import_token", "rockdb_evidence_token", "rockdb_source_token", "media_service_token", "recording_provider_token"]) {
-    assert.throws(() => validateTuningSecret(new Map([...files, [name, Buffer.from(`${token}\n`)]])), /tuning_token_reused/u);
-  }
-});
 
-test("tuning entrypoint keeps liveness through work, sanitizes failures and removes readiness at shutdown", async () => {
-  const source = stripTypeScriptTypes(await readFile(new URL("../../services/detector-tuning-worker/src/main.ts", import.meta.url), "utf8"), { mode: "strip" })
-    .replace(/^import [^\n]+;\r?$/gmu, "");
-  const execute = new (Object.getPrototypeOf(async function () {}).constructor)(
-    "writeFile", "unlink", "loadTuningConfig", "DetectorTuningWorker", "process", "setInterval", "clearInterval", "setTimeout", "clearTimeout", source);
-  const signals = new Map(), events = [], logs = []; let calls = 0, heartbeat;
-  class Worker {
-    async runOnce() {
-      if (++calls === 1) throw new Error("private detail must not reach service logs");
-      heartbeat(); await Promise.resolve(); signals.get("SIGTERM")(); return true;
-    }
-    stop() { events.push("stop"); }
-  }
-  await execute(async (path, bytes, options) => {
-    assert.equal(path, "/tmp/rockdev-detector-tuning/ready"); assert.equal(bytes, "ready\n"); assert.equal(options.mode, 0o600);
-    events.push("ready");
-  }, async () => { events.push("removed"); }, async () => ({ temporaryRoot: "/tmp/rockdev-detector-tuning", pollMilliseconds: 60000 }), Worker,
-  { env: {}, once: (signal, callback) => signals.set(signal, callback), stderr: { write: text => logs.push(JSON.parse(text)) } },
-  callback => { heartbeat = callback; return 1; }, () => { events.push("timer-cleared"); },
-  callback => { queueMicrotask(callback); return 2; }, () => {});
-  assert.deepEqual(events, ["ready", "ready", "stop", "timer-cleared", "removed"]);
-  assert.deepEqual(logs, [{ event: "detector_tuning_failed", code: "tuning_worker_failure" }]);
-});
+
+
+
+
 
 test("command workers require separate stage identities, secrets and matching enablement",()=>{
   const model={services:{api:{environment:{ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED:environment.get("ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")}}}};
@@ -349,52 +257,52 @@ test("protected geospatial evidence has a bounded non-credential size exception"
 });
 
 async function currentGeospatialFixture() {
-  return JSON.parse(await readFile(new URL("../../scripts/tests/current-geospatial-fixture.json", import.meta.url), "utf8"));
+  return JSON.parse(await readFile(new URL("./test-fixtures/discovery-geospatial.json", import.meta.url), "utf8"));
 }
 
 test("current release rejects every retired deployment and map catalog contract", async () => {
   const current = await currentGeospatialFixture();
   assert.doesNotThrow(() => validateGeospatialDeploymentManifest(current, environment));
-  for (const version of [1, 2]) {
+  for (const version of [1, 2, 3]) {
     const retired = structuredClone(current);
     retired.schemaVersion = version;
     retired.contract = `topomare.rockdev.geospatial-deployment.v${version}`;
-    assert.throws(() => validateGeospatialDeploymentManifest(retired), /geospatial_deployment_manifest_invalid/u);
+    assert.throws(() => validateGeospatialDeploymentManifest(retired), /national_geospatial_manifest_invalid/u);
     const crossed = structuredClone(current);
     crossed.catalog.schemaVersion = version;
     crossed.catalog.contract = `topomare.rockdev.map-catalog.v${version}`;
-    assert.throws(() => validateGeospatialDeploymentManifest(crossed), /geospatial_deployment_manifest_invalid/u);
+    assert.throws(() => validateGeospatialDeploymentManifest(crossed), /national_geospatial_manifest_invalid/u);
   }
 });
 
-test("deployment v3 binds the exact ten-artifact non-commercial spatial epoch", async () => {
+test("current deployment binds immutable national artifacts and distinct display terrain", async () => {
   const manifest = await currentGeospatialFixture();
   assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest, environment));
   for (const mutate of [
-    value => { value.catalog.trailRoutingGraph.archiveSha256 = "f".repeat(64); },
+    value => { value.catalog.trailRoutingGraph.shards[0].archiveSha256 = "f".repeat(64); },
     value => { value.artifacts[0].acquisitionUrl = value.catalog.sources[0].archiveUrl; },
     value => { value.derivationReceipts.pop(); },
   ]) {
     const changed = structuredClone(manifest); mutate(changed);
-    assert.throws(() => validateGeospatialDeploymentManifest(changed, environment), /geospatial_deployment_manifest_invalid/u);
+    assert.throws(() => validateGeospatialDeploymentManifest(changed, environment), /national_geospatial_manifest_invalid/u);
   }
 
   const commercial = structuredClone(manifest);
   commercial.usageClass = "COMMERCIAL";
   assert.throws(() => validateGeospatialDeploymentManifest(commercial, environment),
-    /geospatial_deployment_manifest_invalid/u);
+    /national_geospatial_manifest_invalid/u);
 
   const scoringLeak = structuredClone(manifest);
   scoringLeak.catalog.sources.find((source) =>
     source.sourceId === "arrabida-terrain-render").terrainPurpose = "ANALYSIS";
   assert.throws(() => validateGeospatialDeploymentManifest(scoringLeak, environment),
-    /geospatial_deployment_manifest_invalid/u);
+    /national_geospatial_manifest_invalid/u);
 
   const missingGeology = structuredClone(manifest);
   missingGeology.artifacts = missingGeology.artifacts.filter((artifact) =>
-    artifact.sourceId !== "arrabida-lneg-cgp50k-38b");
+    artifact.sourceId !== "portugal-copernicus-dsm");
   assert.throws(() => validateGeospatialDeploymentManifest(missingGeology, environment),
-    /geospatial_deployment_manifest_invalid/u);
+    /national_geospatial_manifest_invalid/u);
 });
 
 test("documentation release renders only in explicit example mode", () => {
@@ -424,22 +332,14 @@ test("runtime images require immutable digests without a clean-tree requirement"
   assert.doesNotThrow(() => validateReleaseEnvironment(candidate, { allowExample: true }));
 });
 
-test("release imagery settings require current imagery and geology bindings", () => {
-  assert.doesNotThrow(() => validateReleaseEnvironment(environment, { allowExample: true }));
-  const missingGeology = new Map(environment);
-  missingGeology.delete("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE");
-  assert.throws(() => validateReleaseEnvironment(missingGeology, { allowExample: true }), /map_v3_release_binding_invalid/u);
-  const legacy = new Map(environment);
-  legacy.set("ROCKDEV_MAP_IMAGERY_FILE_NAME", "arrabida-ortofotos-2025-v1.pmtiles");
-  legacy.set("ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION",
-    "dgt-ortofotos-2025-webp95-v1");
-  legacy.set("ROCKDEV_MAP_PACK_MINIMUM_ZOOM", "14");
-  assert.throws(() => validateReleaseEnvironment(legacy, { allowExample: true }), /map_imagery_release_binding_invalid/u);
-
-  const mixed = new Map(environment);
-  mixed.set("ROCKDEV_MAP_IMAGERY_FILE_NAME", "arrabida-ortofotos-2025-v1.pmtiles");
-  assert.throws(() => validateReleaseEnvironment(mixed, { allowExample: true }),
-    /map_imagery_release_binding_invalid/u);
+test("release binds current imagery and terrain and rejects retired detector flags", () => {
+  validateReleaseEnvironment(environment,{allowExample:true});
+  for(const [key,value] of [["ROCKDEV_MAP_IMAGERY_FILE_NAME","arrabida-ortofotos-2025-v1.pmtiles"],
+    ["ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME","arrabida-terrain-render-v1.pmtiles"],
+    ["ROCKDEV_DETECTOR_GENERATION_ENABLED","false"],["ROCKDEV_DETECTOR_TUNING_ENABLED","false"]]) {
+    const changed=new Map(environment);changed.set(key,value);
+    assert.throws(()=>validateReleaseEnvironment(changed,{allowExample:true}),/current_map_release_binding_invalid|retired_discovery_environment/u);
+  }
 });
 
 test("Compose rejects a public private service and export network drift", () => {
@@ -492,23 +392,24 @@ test("map acquisition is image-backed and reachable only through the web tier", 
 
 test("disabled DGT acquisition omits its service and independently authenticated secrets", () => {
   const model = renderCompose(environmentPath.pathname);
+  assert.equal(model.services.api.environment.ROCKDEV_DGT_AGENT_IMAGE_DIGEST,environment.get("ROCKDEV_DGT_AGENT_IMAGE_DIGEST"));
   assert.equal(model.services["dgt-acquisition-agent"], undefined);
   assert.equal(model.secrets.dgt_agent_platform_client_secret, undefined);
   assert.equal(model.secrets.dgt_agent_machine_delegation, undefined);
-  assert.equal(Object.keys(model.secrets).length, 68);
+  assert.equal(Object.keys(model.secrets).length, 67);
   assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
 });
 
 test("current images require the current schema in both operator gates", () => {
   const model=renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"083_national_candidate_geography_indexes.sql");
-  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"083_national_candidate_geography_indexes.sql");
-  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"083_national_candidate_geography_indexes.sql");
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"102_dgt_release_policy_approvals.sql");
+  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"102_dgt_release_policy_approvals.sql");
+  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"102_dgt_release_policy_approvals.sql");
   for (const target of ["037_dgt_acquisition.sql","043_detector_generation_profiles.sql","046_legacy_detector_retirement.sql","047_field_v2_projection_and_offline_sync_v3.sql","054_current_mergin_attachments.sql","056_current_lneg_training.sql"]) {
     const retired=new Map(environment);retired.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.throws(()=>validateReleaseEnvironment(retired,{allowExample:true}),/migration_target_invalid/u);
   }
-  const generation=new Map(environment);generation.set("ROCKDEV_DETECTOR_GENERATION_ENABLED","true");
+  const generation=new Map(environment);generation.set("ROCKDEV_DISCOVERY_ENABLED","true");
   assert.throws(()=>validateReleaseEnvironment(generation,{allowExample:true}),/migration_target_feature_flag_mismatch/u);
   generation.set("ROCKDEV_SPATIAL_EPOCH_ENABLED","true");validateReleaseEnvironment(generation,{allowExample:true});
   const drifted=structuredClone(model);drifted.services.migrate.environment.ROCKDEV_MIGRATION_TARGET="054_current_mergin_attachments.sql";
@@ -544,8 +445,8 @@ test("enabled DGT acquisition retains its isolated two-secret boundary", async (
     assert.deepEqual(initializer.cap_add, ["CHOWN", "FOWNER"]);
     assert.equal(enabledEnvironment.get("ROCKDEV_DGT_ACQUISITION_ENABLED"), "true");
     assert.equal(enabledEnvironment.get("ROCKDEV_SPATIAL_EPOCH_ENABLED"), "false");
-    assert.equal(enabledEnvironment.get("ROCKDEV_DETECTOR_GENERATION_ENABLED"), "false");
-    assert.equal(Object.keys(model.secrets).length, 70);
+    assert.equal(enabledEnvironment.get("ROCKDEV_DISCOVERY_ENABLED"), "false");
+    assert.equal(Object.keys(model.secrets).length, 69);
     assert.doesNotThrow(() => validateRenderedCompose(model, enabledEnvironment, {
       allowExample: true,
     }));
@@ -614,7 +515,7 @@ test("Mergin browser session handoff stays on the bounded API-to-Mergin network"
 
 test("single-host Compose uses scoped host files instead of Swarm-only external secrets", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(Object.keys(model.secrets).length, 68);
+  assert.equal(Object.keys(model.secrets).length, 67);
   assert.equal(model.secrets.api_database_url.external, undefined);
   assert.equal(
     model.secrets.api_database_url.file,
@@ -679,7 +580,7 @@ test("terrain detector initialization can traverse its post-chown private root",
   assert.deepEqual(initializer.cap_add, ["CHOWN", "FOWNER", "DAC_OVERRIDE"]);
   assert.deepEqual(initializer.cap_drop, ["ALL"]);
   assert.equal(initializer.user, "0:0");
-  assert.match(initializer.command[0], /chmod 0700 \/var\/lib\/rockdev-detector && chmod 0700 \/var\/lib\/rockdev-detector\/inputs/u);
+  assert.match(initializer.command[0], /chmod 0710.*discovery.*chmod 0750.*artifacts/u);
 
   const traversalDenied = structuredClone(model);
   traversalDenied.services["detector-data-init"].cap_add = ["CHOWN", "FOWNER"];
@@ -696,29 +597,19 @@ test("terrain detector initialization can traverse its post-chown private root",
   );
 });
 
-test("detector source seeding is image-only and rollout declarations use read-only evidence", () => {
-  const model = renderCompose(environmentPath.pathname);
-  const seed = model.services["detector-source-seed"];
-  assert.equal(seed.network_mode, "none");
-  assert.equal(seed.user, "62004:62004");
-  assert.equal(seed.volumes[0].type, "volume");
-  assert.equal(seed.volumes[0].source, "detector-data");
-
-  const readiness = model.services["detector-rollout-readiness"];
-  assert.deepEqual(Object.keys(readiness.networks), ["backend"]);
-  assert.equal(readiness.volumes[0].read_only, true);
-  assert.equal(readiness.command.includes("SEEDED"), true);
-  assert.equal(readiness.command[readiness.command.indexOf("--registration")+1],environment.get("ROCKDEV_DETECTOR_SOURCE_REGISTRATION"));
-  assert.equal(readiness.command.includes("--detector-generation-enabled"),false);
-  const crossed=structuredClone(model);crossed.services["detector-rollout-readiness"].command[crossed.services["detector-rollout-readiness"].command.indexOf("--registration")+1]="registration-"+"f".repeat(64)+".json";
-  assert.throws(()=>validateRenderedCompose(crossed,environment,{allowExample:true}),/terrain_detector_rollout_readiness_boundary_invalid/u);
-
-  const writableEvidence = structuredClone(model);
-  writableEvidence.services["detector-rollout-readiness"].volumes[0].read_only = false;
-  assert.throws(
-    () => validateRenderedCompose(writableEvidence, environment, { allowExample: true }),
-    /terrain_detector_rollout_readiness_boundary_invalid/u,
-  );
+test("one discovery worker shares protected artifacts read-only with the API", () => {
+  const model=renderCompose(environmentPath.pathname);validateRenderedCompose(model,environment,{allowExample:true});
+  assert.equal(model.services["detector-tuning-worker"],undefined);
+  assert.equal(model.services["detector-source-seed"],undefined);
+  assert.equal(model.services["detector-rollout-readiness"],undefined);
+  const worker=model.services["terrain-detector-worker"];
+  assert.equal(Number(worker.mem_limit),1792*1024**2);assert.equal(Number(worker.memswap_limit),1792*1024**2);assert.equal(Number(worker.cpus),1);
+  for(const mutate of [m=>{m.services.api.volumes.find(v=>v.source==="detector-data").read_only=false;},
+    m=>{m.services["terrain-detector-worker"].mem_limit=2048*1024**2;},
+    m=>{m.services["terrain-detector-worker"].environment.ROCKDEV_DISCOVERY_MODELS_ROOT="/downloaded-unpinned";},
+    m=>{m.services["detector-tuning-worker"]={image:worker.image};}]) {
+    const changed=structuredClone(model);mutate(changed);assert.throws(()=>validateRenderedCompose(changed,environment,{allowExample:true}));
+  }
 });
 
 test("Drawpile storage initialization is isolated and capability-bounded", () => {
@@ -745,10 +636,10 @@ test("Mergin provisioning can reach only the dedicated audit database network", 
 test("pending heavy work preserves app feature gates and uses only read-only native eligibility methods", async () => {
   let dgtCalls = 0, detectorCalls = 0;
   const options = {
-    dgtEnabled: false, detectorEnabled: false,
+    dgtEnabled: false, discoveryEnabled: false,
     dgt: { nextCredentialValidation: async () => { dgtCalls += 1; return {}; },
       nextPreviewRequest: async () => null, nextRetentionWork: async () => null },
-    generation: { nextJob: async () => { detectorCalls += 1; return {}; }, nextManualBoulderWork: async () => null },
+    discovery: { pending: async () => { detectorCalls += 1; return true; } },
   };
   const database = { query: async (sql) => {
     assert.match(sql, /^SELECT EXISTS /u);
@@ -760,7 +651,7 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
   assert.deepEqual(await pendingHeavyWork(database, options), {
     "rockdev-acquisition": false, "rockdev-detector": false, "rockdev-export": false, "rockdev-map-pack": false });
   assert.equal(dgtCalls + detectorCalls, 0);
-  assert.deepEqual(await pendingHeavyWork(database, { ...options, dgtEnabled: true, detectorEnabled: true }), {
+  assert.deepEqual(await pendingHeavyWork(database, { ...options, dgtEnabled: true, discoveryEnabled: true }), {
     "rockdev-acquisition": true, "rockdev-detector": true, "rockdev-export": false, "rockdev-map-pack": false });
   assert.equal(dgtCalls, 1); assert.equal(detectorCalls, 1);
   const due = await pendingHeavyWork({ query: async () => ({ rows: [{ pending: true }] }) },
@@ -768,32 +659,12 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
   assert.equal(due["rockdev-acquisition"], true); assert.equal(due["rockdev-export"], true);
 });
 
-test("current release permits absent geology while rejecting incomplete bindings", async () => {
-  const manifest = await currentGeospatialFixture();
-  const id = "arrabida-lneg-cgp50k-38b";
-  manifest.catalog.sources = manifest.catalog.sources.filter(source => source.sourceId !== id);
-  manifest.artifacts = manifest.artifacts.filter(artifact => artifact.sourceId !== id);
-  manifest.changedCatalogIds = manifest.changedCatalogIds.filter(sourceId => sourceId !== id);
-  manifest.changedArtifactIds = manifest.changedArtifactIds.filter(sourceId => sourceId !== id);
-  manifest.derivationReceipts = manifest.derivationReceipts.filter(receipt => receipt.kind !== "GEOLOGY_RASTER");
-  const candidate = new Map(environment);
-  candidate.set("ROCKDEV_MAP_GEOLOGY_FILE_NAME", "");
-  candidate.set("ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE", "");
-  assert.doesNotThrow(() => validateReleaseEnvironment(candidate, { allowExample: true }));
-  const directory = await mkdtemp(join(tmpdir(), "rockdev-no-geology-"));
-  try {
-    const filename = join(directory, "release.env");
-    await writeFile(filename, [...candidate].map(([key, value]) => `${key}=${value}`).join("\n") + "\n");
-    assert.deepEqual(parseEnvironment(await readFile(filename, "utf8")), candidate);
-    assert.throws(() => parseEnvironment("ROCKDEV_API_IMAGE=\n"), /environment_value_invalid/u);
-    const model = renderCompose(filename);
-    assert.equal(model.services["map-pack-worker"].environment.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE, "");
-    assert.doesNotThrow(() => validateRenderedCompose(model, candidate, { allowExample: true }));
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-  assert.doesNotThrow(() => validateGeospatialDeploymentManifest(manifest, candidate));
-  assert.throws(() => validateGeospatialDeploymentManifest(manifest, environment));
-  candidate.set("ROCKDEV_MAP_GEOLOGY_FILE_NAME", "arrabida-lneg-cgp50k-38b-v1.pmtiles");
-  assert.throws(() => validateReleaseEnvironment(candidate, { allowExample: true }));
+test("missing geological map coverage remains explicit and does not require a legacy archive", async () => {
+  const manifest=await currentGeospatialFixture();const candidate=new Map(environment);candidate.set("ROCKDEV_MAP_GEOLOGY_FILE_NAME","");
+  validateReleaseEnvironment(candidate,{allowExample:true});validateGeospatialDeploymentManifest(manifest,candidate);
+  const model=renderCompose(environmentPath.pathname);
+  assert.equal(model.services["map-pack-worker"].environment.ROCKDEV_MAP_PACK_ARCHIVE_ROOT,"/map-data");
+  assert.equal(model.services["map-pack-worker"].environment.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE,undefined);
+  candidate.set("ROCKDEV_MAP_GEOLOGY_FILE_NAME","unbound-geology.pmtiles");
+  assert.throws(()=>validateGeospatialDeploymentManifest(manifest,candidate),/current_geology/u);
 });

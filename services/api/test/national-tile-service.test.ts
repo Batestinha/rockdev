@@ -3,7 +3,7 @@ import sharp from "sharp";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PMTiles } from 'pmtiles';
 import { coverageAtTile, rectangle, tileBounds, RockdevMapCatalogV3Schema, RockdevCoverageV4Schema } from "@topomare/rockdev-contracts";
-import { nationalCoverageSeed, nationalMapCatalog } from "../src/rockdev/national-map-catalog.js";
+import { nationalCoverageSeed, nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
 import { NationalTileService, reprojectWms, wmsRequest, type TileCache } from "../src/rockdev/national-tile-service.js";
 
 const old=RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(new URL("../../../scripts/tests/current-geospatial-fixture.json",import.meta.url),"utf8")).catalog);

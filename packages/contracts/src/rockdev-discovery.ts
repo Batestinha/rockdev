@@ -1,0 +1,181 @@
+import { z } from "zod";
+import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
+import { RockdevGeoJsonPolygonSchema } from "./rockdev-map.js";
+import { GeologicalAssessmentSchema, GeologicalGateDecisionSchema } from "./rockdev-geology.js";
+import {
+  DiscoveryArtifactSchema, DiscoveryEvaluationPayloadSchema, DiscoveryEvaluationReceiptSchema,
+  DiscoveryLearningSceneSchema, DiscoveryModalitySchema, DiscoveryRasterSourceSchema,
+  DiscoveryResourceUsageSchema, DiscoveryScanPayloadSchema, DiscoveryTrainingPayloadSchema,
+  DiscoveryTrainingReceiptSchema,
+} from "./rockdev-discovery-learning.js";
+
+export const DiscoveryKindSchema = z.enum(["BOULDER", "CLIFF_TO_APRON", "LOW_CLIFF"]);
+export type DiscoveryKind = z.infer<typeof DiscoveryKindSchema>;
+export const DiscoveryReviewStatusSchema = z.enum(["UNREVIEWED", "CONFIRMED", "NEGATIVE", "UNSURE"]);
+export const DiscoveryMetricsSchema = z.object({
+  heightMetres: z.number().nonnegative().nullable(), heightUncertaintyMetres: z.number().nonnegative().nullable(),
+  faceSlopeDegrees: z.number().min(0).max(90).nullable(), baseMeanSlopeDegrees: z.number().min(0).max(90).nullable(),
+  baseP90SlopeDegrees: z.number().min(0).max(90).nullable(), baseMaxStepMetres: z.number().nonnegative().nullable(),
+  prominenceMetres: z.number().nonnegative().nullable(), areaSquareMetres: z.number().positive(),
+}).strict();
+export const DiscoveryNativeCandidateSchema = z.object({
+  stableKey: z.string().min(1).max(255), kind: DiscoveryKindSchema, location: GeoJsonPointSchema,
+  footprint: RockdevGeoJsonPolygonSchema, base: RockdevGeoJsonPolygonSchema.nullable(), sourceFace: RockdevGeoJsonPolygonSchema.nullable(),
+  metrics: DiscoveryMetricsSchema, score: z.number().min(0).max(1),
+  reasonCodes: z.array(z.string().min(1).max(120)).max(64), reviewFlags: z.array(z.string().min(1).max(120)).max(64),
+}).strict();
+export const DiscoveryNativeRunSchema = z.object({
+  schemaVersion: z.literal(1), contract: z.literal("topomare.rockdev.discovery-native-run.v1"),
+  modality: DiscoveryModalitySchema.default("LIDAR"),
+  engine: z.enum(["GEOMETRY", "TERRAIN_FCN", "OWL_VIT", "VISUAL_DETECTOR"]).default("GEOMETRY"),
+  sourceEvidence: z.object({ sourceId: z.string().min(1).max(200), sourceSha256: Sha256Schema,
+    crs: z.enum(["EPSG:3763", "EPSG:5014", "EPSG:5015", "EPSG:5016"]), resolutionMetres: z.number().positive(),
+    metricBounds: z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()]),
+    coreBounds: z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+  }).strict(),
+  candidates: z.array(DiscoveryNativeCandidateSchema).max(20_000),
+  statistics: z.record(z.union([z.number().finite(), z.boolean(), z.string().max(1000), z.null()])),
+}).strict();
+export type DiscoveryNativeRun = z.infer<typeof DiscoveryNativeRunSchema>;
+export const DiscoveryScanReceiptSchema = z.object({
+  schemaVersion: z.literal(1), contract: z.literal("topomare.rockdev.discovery-scan-receipt.v1"),
+  status: z.enum(["CHECKPOINT", "COMPLETED"]), checkpoint: DiscoveryArtifactSchema.optional(),
+  runs: z.array(DiscoveryNativeRunSchema).max(8), artifacts: z.array(DiscoveryArtifactSchema).max(1000),
+  scenes: z.array(z.lazy(()=>DiscoverySceneRegistrationSchema)).max(128).optional(),
+  imageDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/u), resources: DiscoveryResourceUsageSchema,
+}).strict().superRefine((v,ctx)=>{
+  if(v.status==="CHECKPOINT"&&!v.checkpoint)ctx.addIssue({code:"custom",path:["checkpoint"],message:"checkpoint receipt needs its resumable artifact"});
+  if(v.status==="COMPLETED"&&!v.runs.length)ctx.addIssue({code:"custom",path:["runs"],message:"completed scan needs source-bound runs, including empty detections"});
+});
+const workBase = {
+  schemaVersion: z.literal(5), contract: z.literal("topomare.rockdev.discovery-work.v5"),
+  jobId: UuidSchema, leaseId: UuidSchema, jobKey: Sha256Schema, workSha256: Sha256Schema,
+  checkpoint: DiscoveryArtifactSchema.optional(),
+};
+export const DiscoverySourceWorkPayloadSchema=z.object({cellId:UuidSchema,geography:RockdevGeoJsonPolygonSchema,
+  receipt:z.object({jobId:UuidSchema,receiptSha256:Sha256Schema,completedAt:IsoDateTimeSchema,
+    objects:z.array(z.object({objectKey:z.string().regex(/^sha256\/[a-f0-9]{2}\/[a-f0-9]{64}$/u),sha256:Sha256Schema,
+      byteSize:z.number().int().positive().max(2*1024**3),gdalProfile:z.enum(["DGT_MDT_50CM_GEOTIFF_V1","DGT_ORTOS_2025_GEOTIFF_V1"])}).strict()).min(1).max(200),
+  }).strict(),
+}).strict();
+export const DiscoverySourceReceiptSchema=z.object({schemaVersion:z.literal(1),contract:z.literal("topomare.rockdev.discovery-source-receipt.v1"),
+  status:z.literal("COMPLETED"),cellId:UuidSchema,receiptSha256:Sha256Schema,
+  sources:z.array(z.lazy(()=>DiscoverySourceRegistrationSchema)).min(1).max(2),
+  imageDigest:z.string().regex(/^sha256:[a-f0-9]{64}$/u),resources:DiscoveryResourceUsageSchema,
+}).strict();
+export const DiscoveryAcquisitionConfigurationSchema=z.object({
+  maximumQueuedCells:z.number().int().min(1).max(1000).default(100),
+  maximumDownloadBytes:z.number().int().min(1024**3).max(16*1024**3).default(8*1024**3),
+}).strict();
+export const DiscoveryAcquisitionStartSchema=z.object({boundaryId:UuidSchema,configuration:DiscoveryAcquisitionConfigurationSchema}).strict();
+export const DiscoveryWorkSchema = z.discriminatedUnion("kind", [
+  z.object({ ...workBase, kind: z.literal("SCAN"), payload: DiscoveryScanPayloadSchema }).strict(),
+  z.object({ ...workBase, kind: z.literal("TRAIN"), payload: DiscoveryTrainingPayloadSchema }).strict(),
+  z.object({ ...workBase, kind: z.literal("EVALUATE"), payload: DiscoveryEvaluationPayloadSchema }).strict(),
+  z.object({ ...workBase, kind: z.literal("REGISTER_SOURCE"), payload: DiscoverySourceWorkPayloadSchema }).strict(),
+]);
+export type DiscoveryWork = z.infer<typeof DiscoveryWorkSchema>;
+export const DiscoveryPublishSchema = z.object({ jobId: UuidSchema, leaseId: UuidSchema, workSha256: Sha256Schema,
+  receipt: z.union([DiscoveryScanReceiptSchema, DiscoveryTrainingReceiptSchema, DiscoveryEvaluationReceiptSchema,DiscoverySourceReceiptSchema]),
+}).strict();
+export const DiscoverySourceRegistrationSchema = z.object({
+  source: DiscoveryRasterSourceSchema, modality: DiscoveryModalitySchema,
+  territory: z.enum(["MAINLAND", "MADEIRA", "AZORES"]), geography: RockdevGeoJsonPolygonSchema,
+  priority: z.number().int().min(0).max(100).default(0),
+}).strict();
+export type DiscoverySourceRegistration = z.infer<typeof DiscoverySourceRegistrationSchema>;
+export const DiscoveryMapMarkerSchema = z.object({
+  candidateId: UuidSchema, objectId: UuidSchema, location: GeoJsonPointSchema, candidateKind: DiscoveryKindSchema,
+  status: DiscoveryReviewStatusSchema, score: z.number().min(0).max(1),
+  modalities: z.array(DiscoveryModalitySchema).min(1).max(2), geologicalDecision: z.enum(["REJECT", "NO_VETO"]),
+}).strict();
+export type DiscoveryMapMarker = z.infer<typeof DiscoveryMapMarkerSchema>;
+export const DiscoveryCandidateSchema = DiscoveryMapMarkerSchema.extend({
+  footprint: RockdevGeoJsonPolygonSchema, base: RockdevGeoJsonPolygonSchema.nullable(), sourceFace: RockdevGeoJsonPolygonSchema.nullable(),
+  metrics: DiscoveryMetricsSchema, reasonCodes: z.array(z.string()).max(128), reviewFlags: z.array(z.string()).max(128),
+  geology: GeologicalAssessmentSchema, geologicalGate: GeologicalGateDecisionSchema,
+  excluded: z.boolean(), exclusionReasons: z.array(z.string()).max(64),
+  evidence: z.array(z.object({ candidateId: UuidSchema, jobId: UuidSchema, modality: DiscoveryModalitySchema,
+    engine: z.string(), sourceId: z.string(), sourceSha256: Sha256Schema, score: z.number().min(0).max(1),
+    createdAt: IsoDateTimeSchema,
+  }).strict()).max(100),
+  observationRevision: z.number().int().nonnegative(), createdAt: IsoDateTimeSchema,
+}).strict();
+export type DiscoveryCandidate = z.infer<typeof DiscoveryCandidateSchema>;
+export const DiscoveryMapQuerySchema = z.object({
+  west: z.coerce.number().min(-180).max(180), south: z.coerce.number().min(-90).max(90),
+  east: z.coerce.number().min(-180).max(180), north: z.coerce.number().min(-90).max(90),
+  minimumScore: z.coerce.number().min(0).max(1).default(0), kind: DiscoveryKindSchema.optional(),
+  status: DiscoveryReviewStatusSchema.optional(), includeExcluded: z.enum(["true", "false"]).default("false").transform(v => v === "true"),
+  limit: z.coerce.number().int().min(1).max(1000).default(500), cursor: UuidSchema.optional(),
+}).strict().refine(q => q.east > q.west && q.north > q.south && (q.east-q.west)*(q.north-q.south) <= 25, "choose a bounded viewport");
+export const DiscoveryMapPageSchema = z.object({ schemaVersion: z.literal(5), contract: z.literal("topomare.rockdev.discovery-map.v5"),
+  candidates: z.array(DiscoveryMapMarkerSchema).max(1000), nextCursor: UuidSchema.nullable(),
+}).strict();
+export const DiscoveryObservationRequestSchema = z.object({
+  requestId: UuidSchema, objectId: UuidSchema.optional(), boulderId: UuidSchema.optional(),
+  expectedRevision: z.number().int().nonnegative(),
+  method: z.enum(["FIELD", "IMAGERY", "TERRAIN", "REVIEW"]), presence: z.enum(["PRESENT", "ABSENT", "UNCERTAIN"]),
+  kind: DiscoveryKindSchema, location: GeoJsonPointSchema, footprint: RockdevGeoJsonPolygonSchema.optional(),
+  suitability: z.enum(["POTENTIAL", "UNSUITABLE", "UNKNOWN"]).default("UNKNOWN"),
+  baseSuitability: z.enum(["GENTLE", "OBSTRUCTED", "UNKNOWN"]).default("UNKNOWN"),
+  access: z.enum(["ACCESSIBLE", "RESTRICTED", "UNKNOWN"]).default("UNKNOWN"),
+  notes: z.string().trim().max(4000).default(""), observedAt: IsoDateTimeSchema,
+  evidenceId: UuidSchema.optional(), sceneId: z.string().min(1).max(200).optional(),
+  gps: z.object({location:GeoJsonPointSchema,accuracyMetres:z.number().min(0).max(30),observedAt:IsoDateTimeSchema}).strict().optional(),
+  geologicalAssessment: GeologicalAssessmentSchema.optional(),
+}).strict().superRefine((v, ctx) => {
+  if (v.method === "FIELD" && (!v.evidenceId||!v.gps)) ctx.addIssue({ code: "custom", path: ["evidenceId"], message: "field observations require verified evidence and current GPS" });
+  if ((v.method === "IMAGERY" || v.method === "TERRAIN") && !v.sceneId) ctx.addIssue({ code: "custom", path: ["sceneId"], message: "remote observations must identify the reviewed source scene" });
+  if(v.method==="REVIEW"&&(v.presence!=="UNCERTAIN"||v.geologicalAssessment))ctx.addIssue({code:"custom",message:"a desk note cannot establish presence, absence or material observations"});
+});
+export type DiscoveryObservationRequest = z.infer<typeof DiscoveryObservationRequestSchema>;
+export const DiscoveryObjectCreateSchema=z.object({requestId:UuidSchema,kind:DiscoveryKindSchema,
+  location:GeoJsonPointSchema,footprint:RockdevGeoJsonPolygonSchema.optional(),boulderId:UuidSchema.optional()}).strict();
+export const DiscoverySceneRegistrationSchema = z.object({
+  scene: DiscoveryLearningSceneSchema, nativeCrs: z.enum(["EPSG:3763", "EPSG:5014", "EPSG:5015", "EPSG:5016"]),
+  transform: z.tuple([z.number().finite(),z.number().finite(),z.number().finite(),z.number().finite(),z.number().finite(),z.number().finite()]),
+  bounds: RockdevGeoJsonPolygonSchema, preview: DiscoveryArtifactSchema.optional(),
+}).strict();
+export const DiscoverySceneAnnotationRequestSchema = z.object({
+  requestId: UuidSchema, expectedRevision: z.number().int().nonnegative(),
+  fullyReviewed: z.boolean(), reviewedRegions: DiscoveryLearningSceneSchema.innerType().shape.reviewedRegions,
+  annotations: DiscoveryLearningSceneSchema.innerType().shape.annotations,
+}).strict();
+export const DiscoveryLearningStatusSchema = z.object({
+  modality: DiscoveryModalitySchema, paused: z.boolean(),
+  positives: z.number().int().nonnegative(), negatives: z.number().int().nonnegative(), trainingAreas: z.number().int().nonnegative(),
+  changedExamples: z.number().int().nonnegative(), ready: z.boolean(),
+  classes:z.array(z.object({kind:z.enum(["BOULDER","LOW_CLIFF"]),positives:z.number().int().nonnegative(),
+    negatives:z.number().int().nonnegative(),trainingAreas:z.number().int().nonnegative(),ready:z.boolean()}).strict()).length(2),
+  activeModel: z.string().nullable(), lastTrainingAt: IsoDateTimeSchema.nullable(),
+  pendingJobs: z.number().int().nonnegative(), message: z.string(),
+}).strict();
+export const DiscoveryStatusSchema = z.object({ schemaVersion: z.literal(5), contract: z.literal("topomare.rockdev.discovery-status.v5"),
+  kinds: z.array(DiscoveryKindSchema), sources: z.array(z.object({ sourceId:z.string(),modality:DiscoveryModalitySchema,
+    territory:z.enum(["MAINLAND","MADEIRA","AZORES"]),resolutionMetres:z.number(),createdAt:IsoDateTimeSchema }).strict()).max(1000),
+  queued: z.number().int().nonnegative(), completed: z.number().int().nonnegative(), failed: z.number().int().nonnegative(),
+  candidateCount:z.number().int().nonnegative(),excludedCount:z.number().int().nonnegative(),
+  learning:z.array(DiscoveryLearningStatusSchema).length(2),
+  geology:z.object({sources:z.number().int().nonnegative(),units:z.number().int().nonnegative(),policy:z.literal("UNSUITABLE_ONLY_VETO")}).strict(),
+}).strict();
+export type DiscoveryStatus = z.infer<typeof DiscoveryStatusSchema>;
+
+export const DiscoveryQualityMetricsSchema=z.object({
+  truePositives:z.number().int().nonnegative(),falsePositives:z.number().int().nonnegative(),falseNegatives:z.number().int().nonnegative(),
+  precision:z.number().min(0).max(1),recall:z.number().min(0).max(1),f2:z.number().min(0).max(1),
+}).strict();
+export const DiscoveryEvaluationMetricsSchema=z.object({
+  overall:DiscoveryQualityMetricsSchema,
+  byKind:z.record(z.enum(["BOULDER","LOW_CLIFF"]),DiscoveryQualityMetricsSchema.extend({positiveObjects:z.number().int().nonnegative(),areas:z.number().int().nonnegative()}).strict()),
+  byContext:z.record(z.string().min(1).max(100),z.object({positiveObjects:z.number().int().nonnegative(),truePositives:z.number().int().nonnegative(),
+    falseNegatives:z.number().int().nonnegative(),recall:z.number().min(0).max(1)}).strict()),
+}).strict();
+export const DiscoveryLearningHistorySchema=z.object({
+  evaluations:z.array(z.object({id:UuidSchema,modelSha256:Sha256Schema,modality:DiscoveryModalitySchema,createdAt:IsoDateTimeSchema,
+    gatePassed:z.boolean(),reasonCodes:z.array(z.string().max(160)).max(32),sceneCount:z.number().int().nonnegative(),
+    current:DiscoveryEvaluationMetricsSchema,baseline:DiscoveryEvaluationMetricsSchema}).strict()).max(50),
+  activations:z.array(z.object({id:UuidSchema,modality:DiscoveryModalitySchema,modelSha256:Sha256Schema.nullable(),
+    createdAt:IsoDateTimeSchema,reason:z.string().max(1000)}).strict()).max(50),
+}).strict();
+export type DiscoveryLearningHistory=z.infer<typeof DiscoveryLearningHistorySchema>;

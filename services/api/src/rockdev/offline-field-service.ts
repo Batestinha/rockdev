@@ -213,7 +213,7 @@ export class RockdevOfflineFieldService {
         places: hierarchy.places, generatedAt, truncated: hierarchy.truncated,
       },
       limits: {
-        maximumPortablePackBytes: 17_179_869_184, maximumPortablePackEntries: 57,
+        maximumPortablePackBytes: 17_179_869_184, maximumPortablePackEntries: 58,
         maximumRegionalCacheTiles: 20_000, maximumPackZoom: 19, portablePackRetentionDays: 7,
         routingGraphMaximumBytes: 67_108_864, mobileDataAllowedByDefault: false,
       },

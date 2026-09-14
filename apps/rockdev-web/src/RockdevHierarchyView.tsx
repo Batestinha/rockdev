@@ -1,7 +1,7 @@
 import type { RockdevPlaceBrowseEntry, RockdevPlacePageResponse, RockdevPlaceV3 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Empty, Space, Spin, Tag, Tree, Typography, type TreeDataNode } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { loadPlacePage } from "./place-api.js";
+import { loadPlaceChildren } from "./place-api.js";
 import { offlinePlacePage } from "./hierarchy-model.js";
 import { lifecyclePresentation, placeKindPresentation } from "./presentation-registry.js";
 
@@ -18,7 +18,7 @@ export function RockdevHierarchyView({ online,offlinePlaces,includeArchived,refr
     const controller=new AbortController(),current=generation.current;
     const query={includeArchived,...(parentPlaceId?{parentPlaceId}:{}),...(cursor?{cursor}:{})};
     setBranches(previous=>new Map(previous).set(key,{places:previous.get(key)?.places??[],nextCursor:previous.get(key)?.nextCursor??null,loading:true}));
-    const action:Promise<RockdevPlacePageResponse>=online?loadPlacePage("CHILDREN",query,controller.signal):Promise.resolve().then(()=>{
+    const action:Promise<RockdevPlacePageResponse>=online?loadPlaceChildren(query,controller.signal):Promise.resolve().then(()=>{
       if(!offlinePlaces)throw new Error("Download a field workspace before browsing offline");return offlinePlacePage(offlinePlaces,"CHILDREN",query);
     });
     const promise=action.then(page=>{if(controller.signal.aborted||current!==generation.current)return;

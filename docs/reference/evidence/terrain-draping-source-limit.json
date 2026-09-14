@@ -1,0 +1,37 @@
+{
+  "contract": "topomare.rockdev.terrain-draping-source-limit.v1",
+  "sourceSha256": "9a80b6e90dcb8263f35c27438e7a9330da1109c2d5815559466bba9fd33641af",
+  "sourcePath": "/home/sidecar/rockdev-issued-native-lidar/discovery/jobs/2161f0ac5d7b9ef484b6931e13b128b6626ae4fbe079990b62ffa151e6d23448/terrain/analysis.tif",
+  "sourceCrs": "EPSG:3763",
+  "windowBounds": [
+    -83720,
+    -135960,
+    -83300,
+    -135550
+  ],
+  "resolutionMetres": 0.5,
+  "validAboveFiveMetresCells": 623675,
+  "slopeDegreesPercentiles": {
+    "50": 24.55634975795749,
+    "90": 49.95083281397749,
+    "95": 59.726331755520455,
+    "99": 79.180743563624
+  },
+  "cellsSteeperThan80Degrees": 5607,
+  "example": {
+    "location": [
+      -9.08882152381233,
+      38.43978884657989
+    ],
+    "horizontalMetres": 5,
+    "verticalRiseMetres": 47.04199981689453,
+    "surfaceToPlanLengthRatio": 9.46139471066017
+  },
+  "rendererEvidence": {
+    "version": "5.19.0",
+    "vertexSource": "node_modules/maplibre-gl/src/shaders/terrain.vertex.glsl",
+    "fragmentSource": "node_modules/maplibre-gl/src/shaders/terrain.fragment.glsl",
+    "interpretation": "Texture coordinates use horizontal XY while geometry height comes from the DEM. The terrain fragment shader samples that draped texture without a specular lighting term. A heightfield and plan orthophoto cannot resolve multiple surface points at the same horizontal coordinate or supply missing oblique face photographs."
+  },
+  "scope": "Quantifies actual steep source geometry and renderer projection; does not claim that cliff texture stretching has been eliminated."
+}

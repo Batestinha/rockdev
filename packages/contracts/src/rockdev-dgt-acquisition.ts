@@ -117,6 +117,38 @@ export type RockdevDgtCredentialLeaseResponse = z.infer<
   typeof RockdevDgtCredentialLeaseResponseSchema
 >;
 
+export const RockdevDgtPolicyMetadataEvidenceSchema = z.object({
+  kind: z.enum(["COLLECTION_METADATA", "LICENSE", "SAMPLE_ITEM"]),
+  sourceUrl: z.string().url().max(2048).refine(value => {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password && !url.hash &&
+      ![...url.searchParams.keys()].some(key => /^(?:access_?token|token|password|authorization|signature|sig|x-amz-.+|x-goog-.+)$/iu.test(key));
+  }, "policy evidence must identify its public HTTPS source"),
+  fileName: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u),
+  sha256: Sha256Schema,
+  byteSize: z.number().int().positive().max(8 * 1024 * 1024),
+  observedAt: IsoDateTimeSchema,
+}).strict();
+
+export const RockdevDgtReleaseApprovalEvidenceSchema = z.object({
+  schemaVersion: z.literal(1),
+  kind: z.literal("RELEASE_OPERATOR"),
+  releaseId: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u),
+  sourceCommit: z.string().regex(/^[a-f0-9]{40}$/u),
+  sourceTree: z.string().regex(/^[a-f0-9]{40}$/u),
+  releaseInventorySha256: Sha256Schema,
+  previousPolicySha256: Sha256Schema.nullable(),
+  reviewSummary: z.string().trim().min(32).max(4000),
+  metadataEvidence: z.array(RockdevDgtPolicyMetadataEvidenceSchema).min(3).max(16),
+}).strict().superRefine((evidence, context) => {
+  if (["COLLECTION_METADATA", "LICENSE", "SAMPLE_ITEM"].some(kind =>
+    !evidence.metadataEvidence.some(item => item.kind === kind)))
+    context.addIssue({code: z.ZodIssueCode.custom, path: ["metadataEvidence"], message: "collection, licence and sample-item evidence are required"});
+  if (new Set(evidence.metadataEvidence.map(item => item.fileName)).size !== evidence.metadataEvidence.length)
+    context.addIssue({code: z.ZodIssueCode.custom, path: ["metadataEvidence"], message: "evidence filenames must be unique"});
+});
+export type RockdevDgtReleaseApprovalEvidence = z.infer<typeof RockdevDgtReleaseApprovalEvidenceSchema>;
+
 export const RockdevDgtCollectionPolicySchema = z.object({
   policyId: UuidSchema,
   collectionKey: RockdevDgtCollectionKeySchema,
@@ -136,11 +168,15 @@ export const RockdevDgtCollectionPolicySchema = z.object({
   agentImageDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/u),
   policySha256: Sha256Schema,
   approvedAt: IsoDateTimeSchema,
-  approvedBy: UuidSchema,
-}).strict();
+  approvedBy: UuidSchema.nullable(),
+  approvalEvidence: RockdevDgtReleaseApprovalEvidenceSchema.optional(),
+}).strict().superRefine((policy, context) => {
+  if ((policy.approvedBy === null) !== (policy.approvalEvidence !== undefined))
+    context.addIssue({code: z.ZodIssueCode.custom, path: ["approvalEvidence"], message: "release approval evidence is required exactly when no human approver is claimed"});
+});
 export type RockdevDgtCollectionPolicy = z.infer<typeof RockdevDgtCollectionPolicySchema>;
 
-const RockdevDgtCollectionPolicyDocumentSchema = z.object({
+export const RockdevDgtCollectionPolicyDocumentSchema = z.object({
   schemaVersion: z.literal(1),
   collectionKey: RockdevDgtCollectionKeySchema,
   collectionId: NonEmptyIdentifierSchema,
@@ -190,6 +226,11 @@ export const RockdevDgtCollectionPolicyCreateRequestSchema = z.object({
 export type RockdevDgtCollectionPolicyCreateRequest = z.infer<
   typeof RockdevDgtCollectionPolicyCreateRequestSchema
 >;
+
+export const RockdevDgtReleasePolicyCreateRequestSchema = RockdevDgtCollectionPolicyCreateRequestSchema.extend({
+  approvalEvidence: RockdevDgtReleaseApprovalEvidenceSchema,
+}).strict();
+export type RockdevDgtReleasePolicyCreateRequest = z.infer<typeof RockdevDgtReleasePolicyCreateRequestSchema>;
 
 export const RockdevDgtCollectionPolicyMutationResponseSchema = z.object({
   policy: RockdevDgtCollectionPolicySchema,

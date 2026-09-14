@@ -1166,7 +1166,7 @@ export type RockdevOfflineWorkspaceManifestV6 = z.infer<
 
 export const RockdevOfflineWorkspaceManifestV7Schema = RockdevOfflineWorkspaceManifestV6Schema.innerType().extend({
   limits: RockdevOfflineWorkspaceManifestV6Schema.innerType().shape.limits.extend({
-    maximumPortablePackEntries: z.literal(57),
+    maximumPortablePackEntries: z.literal(58),
   }).strict(),
   schemaVersion: z.literal(7), contract: z.literal(ROCKDEV_OFFLINE_V7_CONTRACT),
   fieldSchemaVersion: z.literal("rockdev-field-v3"),

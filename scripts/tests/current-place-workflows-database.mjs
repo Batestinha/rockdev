@@ -2,20 +2,20 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { readFile } from "node:fs/promises";
-import { seedHistoricalEvidence, historicalEvidence, verifyCurrentWorkflows, verifyCurrentDetectorReview, verifyCurrentDetectorModels } from "./current-place-workflows-fixture.mjs";
+import { seedHistoricalEvidence, historicalEvidence, verifyCurrentWorkflows } from "./current-place-workflows-fixture.mjs";
 import { verifyPlaceCommandApi } from "./current-place-command-api-fixture.mjs";
 import { verifyPlaceCommandPublisher } from "./current-place-command-publisher-fixture.mjs";
 import { verifyPlaceCommandReconciliation } from "./current-place-command-reconciliation-fixture.mjs";
 import { verifyPlaceCommandRecovery } from "./current-place-command-recovery-fixture.mjs";
 import { verifyActiveClientRetirement } from "./active-client-retirement-fixture.mjs";
 import { verifyCurrentPlaceMedia } from "./current-place-media-fixture.mjs";
-import { verifyDetectorTuning } from "./detector-tuning-fixture.mjs";
 
 // This bundled worker executes only in the harness-owned disposable API image.
 const pg = createRequire("/app/package.json")("pg");
 const migrations = JSON.parse(await readFile("/tmp/workflows/migrations.json","utf8"));
 const nonce = process.env.ROCKDEV_TEST_NONCE;
-const focusedReview = ["detector-review","detector-models","place-admin","catalog-v2"].includes(process.env.ROCKDEV_TEST_FOCUS);
+const focusedReview = ["place-admin","catalog-v2"].includes(process.env.ROCKDEV_TEST_FOCUS);
+if (process.env.ROCKDEV_TEST_FOCUS && !focusedReview) throw new Error("unsupported current-place fixture focus");
 const clients = [];
 const attachmentPassword = createHash("sha256").update(`${nonce}:attachment-test`).digest("hex");
 const report = { migrations: [], checks: [], passed: false };
@@ -60,8 +60,7 @@ try {
       await verifyCurrentPlaceMedia(upgrade,fixture,report.checks,(user)=>database("rockdev",user));
     } else if (process.env.ROCKDEV_TEST_FOCUS === "place-admin") {
       await verifyPlaceCommandApi(upgrade,fixture,report.checks,()=>database("rockdev"),{assignmentsOnly:true});
-    } else await verifyCurrentDetectorReview(upgrade,fixture,report.checks,()=>database("rockdev"));
-    if (process.env.ROCKDEV_TEST_FOCUS === "detector-models") await verifyCurrentDetectorModels(upgrade,fixture,report.checks,()=>database("rockdev"));
+    }
   } else {
   await upgrade.query("CREATE DATABASE rockdev_clean");
   await migrate(await database("rockdev_clean"),migrations,"clean");
@@ -82,21 +81,14 @@ try {
   await migrate(upgrade,migrations.slice(workflowsIndex+1),"upgrade");
   assert.deepEqual(await historicalEvidence(upgrade),beforeRetirement);
   report.checks.push("client retirement and current media migrations preserve existing policy-1 reviews and current command evidence");
-  await verifyDetectorTuning(upgrade,fixture,report.checks,()=>database("rockdev"),{cutoffReady:false});
   await verifyActiveClientRetirement(upgrade,fixture,report.checks,()=>database("rockdev"));
-  await verifyCurrentDetectorReview(upgrade,fixture,report.checks,()=>database("rockdev"));
   await verifyCurrentPlaceMedia(upgrade,fixture,report.checks,(user)=>database("rockdev",user));
   await verifyPlaceCommandApi(upgrade,fixture,report.checks,()=>database("rockdev"));
   await verifyPlaceCommandPublisher(upgrade,fixture,report.checks,()=>database("rockdev"));
   await verifyPlaceCommandRecovery(upgrade,fixture,report.checks,()=>database("rockdev"));
   await verifyPlaceCommandReconciliation(upgrade,fixture,report.checks,()=>database("rockdev"));
-  // Earlier fixture groups have finished; release their connections before the
-  // tuning concurrency check instead of increasing the bounded server capacity.
+  // Release completed fixture connections without increasing server capacity.
   for (const client of clients) if (client !== upgrade) await client.end();
-  // Complete model/manual-feature work before tuning adds independent Areas to
-  // the shared native feature queue; retain the ordinary publisher checks first.
-  await verifyCurrentDetectorModels(upgrade,fixture,report.checks,()=>database("rockdev"));
-  await verifyDetectorTuning(upgrade,fixture,report.checks,()=>database("rockdev"),{cutoffReady:true});
   }
   report.passed = true;
 } catch(error) {

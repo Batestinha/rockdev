@@ -1,618 +1,259 @@
-import { nativeEnvironment } from "./native-environment.js";
-import { createHash, randomUUID } from "node:crypto";
-import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { open, rename, rm } from "node:fs/promises";
-import { join } from "node:path";
-import {
-  canonicalJson,
-  ROCKDEV_DETECTOR_RUN_V4_CONTRACT,
-  RockdevDetectorGenerationWorkSchema,
-  RockdevManualBoulderExtractionWorkSchema,
-  RockdevManualBoulderFeatureEvidenceSchema,
-  RockdevDetectorRunV4Schema,
-  RockdevNearestWayEvidenceSchema,
-  RockdevTerrainChannelsSchema,
-  type RockdevDetectorGenerationWork,
-  type RockdevManualBoulderExtractionWork,
-  type RockdevManualBoulderFeatureEvidence,
-  type RockdevDetectorRunV4,
-} from "@topomare/rockdev-contracts";
-import { z } from "zod";
-import type { TerrainDetectorWorkerConfig } from "./config.js";
-import { NationalDetectorWorker } from "./national-worker.js";
+import { open,mkdir,rename,rm,lstat,link,copyFile,statfs,readFile,chmod } from "node:fs/promises";
+import { join,resolve,dirname,sep } from "node:path";
+import { spawn } from "node:child_process";
+import { lookup } from "node:dns/promises";
+import { request as httpsRequest } from "node:https";
+import { isIP } from "node:net";
+import {canonicalJson,DiscoveryArtifactKeySchema,DiscoveryArtifactSchema,DiscoveryWorkSchema,
+  DiscoveryScanReceiptSchema,DiscoveryNativeRunSchema,DiscoveryTrainingReceiptSchema,DiscoveryEvaluationReceiptSchema,DiscoverySourceReceiptSchema,
+  type DiscoveryArtifact,type DiscoveryNativeRun,type DiscoveryWork} from "@topomare/rockdev-contracts";
+import type { DiscoveryWorkerConfig } from "./config.js";
+import { nativeEnvironment } from "./native-environment.js";
 
-const MAXIMUM_JOB_BYTES = 64 * 1024;
-const MAXIMUM_CANDIDATE_BYTES = 256 * 1024 * 1024;
-const MAXIMUM_SOURCE_BYTES = 16 * 1024 * 1024;
-const Sha256Schema = z.string().regex(/^[a-f0-9]{64}$/u);
+const MiB=1024**2;
+const digest=(value:unknown)=>createHash("sha256").update(canonicalJson(value)).digest("hex");
+type ScanPayload=Extract<DiscoveryWork,{kind:"SCAN"}>["payload"];
+type Preparation=NonNullable<ScanPayload["terrain"]>;
+type ArtifactMetadata=Record<string,unknown>&{analysisPath:string;sourceId:string;sourceSha256:string;crs:string;coreBounds:number[]};
+type Prepared={artifact:DiscoveryArtifact;metadata:ArtifactMetadata};
+interface ScanState {workSha256:string;imageDigest:string;prepared:Partial<Record<"terrain"|"imagery",Prepared>>;runs:Partial<Record<"geometry"|"lidar"|"visual",DiscoveryArtifact>>;artifacts:DiscoveryArtifact[];scenes?:unknown[];scenesComplete?:boolean;nativeCheckpoints:Partial<Record<"lidar"|"visual",DiscoveryArtifact>>}
 
-const CliffToeGeneratorOutputSchema = z.object({
-  schemaVersion: z.literal(1),
-  contract: z.literal("topomare.rockdev.cliff-toe-candidates.v1"),
-  algorithm: z.literal("CLIFF_TOE_APRON_V1"),
-  resolutionMetres: z.number().min(0.1).max(8),
-  proposals: z.array(z.object({
-    stableGridKey: z.string().regex(/^[0-9]+:[0-9]+:component-[0-9]{8}:[0-9]+:[0-9]+$/u),
-    location: z.object({ type: z.literal("Point"), coordinates: z.tuple([
-      z.number().min(-180).max(180), z.number().min(-90).max(90),
-    ]) }).strict(),
-    footprint: z.object({ type: z.literal("Polygon"), coordinates: z.array(
-      z.array(z.tuple([z.number().min(-180).max(180), z.number().min(-90).max(90)])).min(4).max(100),
-    ).length(1) }).strict(),
-    componentScores: z.object({
-      sourceSlope: z.number().min(0).max(1),
-      sourceCurvature: z.number().min(0).max(1),
-      verticalDrop: z.number().min(0).max(1),
-      landingGentleness: z.number().min(0).max(1),
-      landingRoughness: z.number().min(0).max(1),
-      landingRelief: z.number().min(0).max(1),
-      access: z.number().min(0).max(1),
-    }).strict(),
-    weightedScore: z.number().min(0).max(1),
-    sourceCliff: z.object({
-      componentId: z.string().regex(/^component-[0-9]{8}$/u),
-      areaSquareMetres: z.number().positive(),
-      maximumSlopeDegrees: z.number().min(0).max(90),
-      maximumAbsoluteCurvaturePerMetre: z.number().nonnegative(),
-      seedLocation: z.object({ type: z.literal("Point"), coordinates: z.tuple([
-        z.number().min(-180).max(180), z.number().min(-90).max(90),
-      ]) }).strict(),
-      cellsSha256: Sha256Schema,
-    }).strict(),
-    descent: z.object({
-      lengthMetres: z.number().nonnegative().max(500),
-      verticalDropMetres: z.number().nonnegative().max(10_000),
-      stepCount: z.number().int().positive().max(10_000),
-    }).strict(),
-    traceSha256: Sha256Schema,
-    landing: z.object({
-      firstQualifyingStep: z.number().int().positive().max(10_000),
-      meanSlopeDegrees: z.number().min(0).max(90),
-      roughnessMetres: z.number().nonnegative(),
-      localReliefMetres: z.number().nonnegative(),
-      qualifyingFraction: z.number().min(0).max(1),
-      patchCellsSha256: Sha256Schema,
-    }).strict(),
-    terrainChannels: RockdevTerrainChannelsSchema,
-    nearestWay: RockdevNearestWayEvidenceSchema.nullable(),
-    reasonCodes: z.array(z.string().regex(/^[a-z0-9][a-z0-9._-]{0,63}$/u)).max(32),
-  }).strict()).max(10_000),
-}).strict();
-
-const ManualExtractorOutputSchema = z.discriminatedUnion("eligibility", [
-  z.object({
-    schemaVersion: z.literal(1),
-    contract: z.literal("topomare.rockdev.manual-boulder-extractor-output.v1"),
-    eligibility: z.literal("INCLUDED"),
-    channels: RockdevTerrainChannelsSchema,
-    featureSha256: Sha256Schema,
-    spatialBlock: z.string().regex(/^-?[0-9]+:-?[0-9]+$/u),
-  }).strict(),
-  z.object({
-    schemaVersion: z.literal(1),
-    contract: z.literal("topomare.rockdev.manual-boulder-extractor-output.v1"),
-    eligibility: z.literal("OUTSIDE_COVERAGE"),
-    exclusionEvidence: z.record(
-      z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,127}$/u),
-      z.union([z.string().max(2_000), z.number(), z.boolean(), z.null()]),
-    ),
-  }).strict(),
-]);
-
-interface InputDocument<T> {
-  bytes: Buffer;
-  sha256: string;
-  value: T;
+export async function readBounded(path:string,maximum:number):Promise<Buffer> {
+  const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
+  try {const info=await handle.stat();if(!info.isFile()||info.size>maximum)throw new Error("worker input exceeds its regular-file bound");return await handle.readFile();}
+  finally {await handle.close();}
 }
-
-async function readBounded(path: string, maximumBytes: number): Promise<Buffer> {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const metadata = await handle.stat();
-    if (!metadata.isFile() || metadata.size < 2 || metadata.size > maximumBytes) {
-      throw new Error(`${path} is not one bounded regular file`);
-    }
-    return await handle.readFile();
-  } finally { await handle.close(); }
+export async function managedPath(root:string,key:string):Promise<string> {
+  DiscoveryArtifactKeySchema.parse(key);const path=resolve(root,key),prefix=resolve(root)+sep;
+  if(!path.startsWith(prefix))throw new Error("artifact escaped managed storage");
+  let current=resolve(root);
+  for(const part of key.split("/")) {current=join(current,part);
+    try {if((await lstat(current)).isSymbolicLink())throw new Error("worker artifact symlinks are forbidden");}
+    catch(error) {if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;}}
+  return path;
 }
-
-async function readJson<Schema extends z.ZodTypeAny>(
-  path: string,
-  maximumBytes: number,
-  schema: Schema,
-): Promise<InputDocument<z.output<Schema>>> {
-  const bytes = await readBounded(path, maximumBytes);
-  return {
-    bytes,
-    sha256: createHash("sha256").update(bytes).digest("hex"),
-    value: schema.parse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))),
-  };
+export async function fileDigest(path:string,maximum=2*1024**3) {
+  const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
+  try {const before=await handle.stat();if(!before.isFile()||before.size<1||before.size>maximum)throw new Error("worker artifact exceeds its bound");
+    const sha=createHash("sha256");for await(const chunk of handle.createReadStream({autoClose:false}))sha.update(chunk);
+    const after=await handle.stat();if(before.ino!==after.ino||before.size!==after.size||before.mtimeMs!==after.mtimeMs)throw new Error("artifact changed while it was read");
+    return {sha256:sha.digest("hex"),byteSize:before.size};
+  } finally {await handle.close();}
 }
-
-async function exists(path: string): Promise<boolean> {
-  try {
-    const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-    await handle.close();
-    return true;
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
-    throw error;
-  }
+async function atomicJson(path:string,value:unknown) {
+  const bytes=Buffer.from(JSON.stringify(value));if(bytes.length>32*MiB)throw new Error("worker JSON exceeds its bound");
+  await mkdir(dirname(path),{recursive:true,mode:0o700});const temporary=path+".partial";await rm(temporary,{force:true});
+  const handle=await open(temporary,constants.O_CREAT|constants.O_EXCL|constants.O_WRONLY|constants.O_NOFOLLOW,0o600);
+  try {await handle.writeFile(bytes);await handle.sync();}finally{await handle.close();}await rename(temporary,path);
 }
-
-async function digestFile(path: string, maximumBytes: number): Promise<{
-  sha256: string;
-  byteSize: number;
-}> {
-  const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const metadata = await handle.stat();
-    if (!metadata.isFile() || metadata.size < 1 || metadata.size > maximumBytes) {
-      throw new Error(`${path} is not one bounded regular file`);
-    }
-    const digest = createHash("sha256");
-    for await (const chunk of handle.createReadStream({ autoClose: false })) digest.update(chunk);
-    return { sha256: digest.digest("hex"), byteSize: metadata.size };
-  } finally { await handle.close(); }
+async function maybeJson(path:string):Promise<unknown|undefined> {
+  try {return JSON.parse((await readBounded(path,32*MiB)).toString("utf8"));}
+  catch(error) {if((error as NodeJS.ErrnoException).code==="ENOENT")return undefined;throw error;}
 }
-
-async function execute(command: string, arguments_: string[]): Promise<void> {
-  const childEnvironment = nativeEnvironment();
-  await new Promise<void>((resolvePromise, reject) => {
-    const child = spawn(command, arguments_, {
-      shell: false,
-      stdio: ["ignore", "ignore", "inherit"],
-      env: childEnvironment,
-    });
-    child.once("error", reject);
-    child.once("exit", (status, signal) => status === 0
-      ? resolvePromise()
-      : reject(new Error(`terrain detector build failed (${status ?? signal ?? "unknown"})`)));
+export function publicAddress(address:string):boolean {
+  if(isIP(address)!==4)return false;const [a,b]=address.split(".").map(Number) as [number,number];
+  return a!==0&&a!==10&&a!==127&&a<224&&!(a===169&&b===254)&&!(a===172&&b>=16&&b<=31)&&
+    !(a===192&&(b===168||b===0||b===2))&&!(a===100&&b>=64&&b<=127)&&!(a===198&&(b===18||b===19||b===51))&&!(a===203&&b===0);
+}
+async function download(urlText:string,path:string,expected:{sha256:string;byteSize:number},signal:AbortSignal) {
+  const url=new URL(urlText);
+  if(url.protocol!=="https:"||url.username||url.password||url.port||url.hash||!["cdd.dgterritorio.gov.pt","cartografia.dgterritorio.gov.pt","geoportal-irig.madeira.gov.pt","ambiente.azores.gov.pt"].includes(url.hostname))
+    throw new Error("source download must use a reviewed official HTTPS host; acquire redirected storage assets through the acquisition worker");
+  const addresses=await lookup(url.hostname,{all:true,family:4});
+  if(!addresses.length||addresses.some(address=>!publicAddress(address.address)))throw new Error("source host resolved to a non-public address");
+  const chosen=addresses[0]!;
+  const response=await new Promise<import("node:http").IncomingMessage>((accept,reject)=>{
+    const request=httpsRequest(url,{method:"GET",signal,timeout:60_000,lookup:(_host,options,callback)=>{if(options.all)callback(null,[chosen]);else callback(null,chosen.address,chosen.family);}},accept);
+    request.once("error",reject);request.once("timeout",()=>request.destroy(new Error("source download timed out")));request.end();
   });
+  if(response.statusCode!==200){response.destroy();throw new Error("source download did not return a direct immutable artifact");}
+  await mkdir(dirname(path),{recursive:true,mode:0o700});const temporary=path+".partial";await rm(temporary,{force:true});
+  const output=await open(temporary,constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW|constants.O_WRONLY,0o600);const sha=createHash("sha256");let size=0;
+  try {for await(const chunk of response) {size+=chunk.length;if(size>expected.byteSize)throw new Error("source download exceeded declared size");sha.update(chunk);await output.writeFile(chunk);}
+    if(size!==expected.byteSize||sha.digest("hex")!==expected.sha256)throw new Error("download differs from immutable source evidence");await output.sync();
+  } catch(error){response.destroy();await rm(temporary,{force:true});throw error;}finally{await output.close();}
+  await rename(temporary,path);
 }
 
-async function boundedResponseText(response: Response, maximumBytes: number): Promise<string> {
-  const declared = Number(response.headers.get("content-length") ?? "0");
-  if (declared > maximumBytes) return "response exceeded its diagnostic byte bound";
-  if (!response.body) return "response had no diagnostic body";
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      size += next.value.byteLength;
-      if (size > maximumBytes) {
-        await reader.cancel().catch(() => undefined);
-        return "response exceeded its diagnostic byte bound";
-      }
-      chunks.push(next.value);
-    }
-  } finally { reader.releaseLock(); }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
+export interface DiscoveryWorkerDependencies {fetch?:typeof globalThis.fetch;runNative?:(script:string,args:string[],signal:AbortSignal)=>Promise<void>}
+export class DiscoveryWorker {
+  private readonly fetcher:typeof globalThis.fetch;
+  private peakNodeRssMiB=0;
+  private peakNativeRssMiB=0;
+  private stopping=false;
+  private activeController:AbortController|undefined;
+  constructor(private readonly config:DiscoveryWorkerConfig,private readonly dependencies:DiscoveryWorkerDependencies={}) {this.fetcher=dependencies.fetch??globalThis.fetch;}
+  requestStop():void {this.stopping=true;this.activeController?.abort();}
+  private async api(action:string,body:unknown):Promise<unknown|undefined> {
+    const response=await this.fetcher(`${this.config.apiOrigin}/internal/v5/rockdev/discovery/${action}`,{method:"POST",headers:{authorization:`Bearer ${this.config.importToken}`,"content-type":"application/json"},body:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(120_000)});
+    if(response.status===204)return undefined;
+    if(!response.ok){await response.body?.cancel();throw new Error(`discovery API ${action} failed (${response.status})`);}
+    if(!response.body)throw new Error("discovery API omitted response body");
+    const reader=response.body.getReader();const chunks:Uint8Array[]=[];let size=0;
+    try {while(true){const result=await reader.read();if(result.done)break;size+=result.value.length;if(size>32*MiB){await reader.cancel();throw new Error("discovery API response exceeds its bound");}chunks.push(result.value);}}
+    finally {reader.releaseLock();}return JSON.parse(Buffer.concat(chunks).toString("utf8"));
   }
-  return new TextDecoder("utf-8", { fatal: false }).decode(bytes).slice(0, 1_000);
-}
-
-async function boundedResponseJson(response: Response, maximumBytes: number): Promise<unknown> {
-  const declared = Number(response.headers.get("content-length") ?? "0");
-  if (declared > maximumBytes) throw new Error("detector API response exceeded its byte bound");
-  if (!response.body) throw new Error("detector API returned no JSON body");
-  const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      const next = await reader.read();
-      if (next.done) break;
-      size += next.value.byteLength;
-      if (size > maximumBytes) {
-        await reader.cancel().catch(() => undefined);
-        throw new Error("detector API response exceeded its byte bound");
-      }
-      chunks.push(next.value);
-    }
-  } finally { reader.releaseLock(); }
-  const bytes = new Uint8Array(size);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-}
-
-async function writeBytesExclusive(path: string, bytes: Uint8Array): Promise<void> {
-  const output = await open(
-    path,
-    constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW,
-    0o600,
-  );
-  try {
-    await output.writeFile(bytes);
-    await output.sync();
-  } finally { await output.close(); }
-}
-
-async function writeExclusive(path: string, value: unknown): Promise<void> {
-  await writeBytesExclusive(path, Buffer.from(`${JSON.stringify(value)}\n`));
-}
-
-function sha256Canonical(value: unknown): string {
-  return createHash("sha256").update(canonicalJson(value)).digest("hex");
-}
-
-function deterministicUuid(seed: string, purpose: string): string {
-  const bytes = createHash("sha256").update(`${purpose}\0${seed}`).digest().subarray(0, 16);
-  bytes[6] = (bytes[6]! & 0x0f) | 0x50;
-  bytes[8] = (bytes[8]! & 0x3f) | 0x80;
-  const hex = bytes.toString("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-export class TerrainDetectorWorker {
-  constructor(private readonly config: TerrainDetectorWorkerConfig) {}
-
-  private async postResponse(path: string, body: unknown, label: string): Promise<Response> {
-    const response = await fetch(`${this.config.apiOrigin}${path}`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${this.config.importToken}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(body),
-      signal: AbortSignal.timeout(60_000),
-    });
-    if (!response.ok) {
-      const detail = await boundedResponseText(response, 16_384);
-      throw new Error(`${label} (${response.status}): ${detail}`);
-    }
-    return response;
-  }
-
-  private async post(path: string, body: unknown, label: string): Promise<void> {
-    const response = await this.postResponse(path, body, label);
-    await response.body?.cancel().catch(() => undefined);
-  }
-
-  private async nextV4Work(): Promise<RockdevDetectorGenerationWork | undefined> {
-    const response = await fetch(
-      `${this.config.apiOrigin}/internal/v1/rockdev/detector-generation-jobs/next`,
-      {
-        headers: { authorization: `Bearer ${this.config.importToken}` },
-        signal: AbortSignal.timeout(60_000),
-      },
-    );
-    if (response.status === 204) return undefined;
-    if (!response.ok) {
-      const detail = await boundedResponseText(response, 16_384);
-      throw new Error(`detector API rejected v4-job retrieval (${response.status}): ${detail}`);
-    }
-    return RockdevDetectorGenerationWorkSchema.parse(
-      await boundedResponseJson(response, 512 * 1024),
-    );
-  }
-
-  private async nextManualBoulderWork(): Promise<RockdevManualBoulderExtractionWork | undefined> {
-    const response = await fetch(
-      `${this.config.apiOrigin}/internal/v1/rockdev/manual-boulder-feature-work/next`,
-      {
-        headers: { authorization: `Bearer ${this.config.importToken}` },
-        signal: AbortSignal.timeout(60_000),
-      },
-    );
-    if (response.status === 204) return undefined;
-    if (!response.ok) {
-      const detail = await boundedResponseText(response, 16_384);
-      throw new Error(`detector API rejected manual-feature work (${response.status}): ${detail}`);
-    }
-    return RockdevManualBoulderExtractionWorkSchema.parse(
-      await boundedResponseJson(response, 256 * 1024),
-    );
-  }
-
-  private manualArtifactPath(work: RockdevManualBoulderExtractionWork,
-    artifact: RockdevManualBoulderExtractionWork["analysisCog"] |
-      RockdevManualBoulderExtractionWork["landAoi"]): string {
-    const path = join(this.config.dataRoot, artifact.objectKey);
-    if (!path.startsWith(`${this.config.dataRoot}/`)) {
-      throw new Error("manual-feature artifact escaped the worker data root");
-    }
-    return path;
-  }
-
-  private async runManualBoulderWork(work: RockdevManualBoulderExtractionWork): Promise<boolean> {
-    const { workSha256: _workSha256, ...workWithoutDigest } = work;
-    if (sha256Canonical(workWithoutDigest) !== work.workSha256) {
-      throw new Error("manual-feature work differs from its immutable digest");
-    }
-    const receiptPath = join(this.config.dataRoot, "receipts", `manual-${work.workSha256}.json`);
-    let evidence: RockdevManualBoulderFeatureEvidence;
-    if (await exists(receiptPath)) {
-      evidence = RockdevManualBoulderFeatureEvidenceSchema.parse(JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(
-          await readBounded(receiptPath, 1_048_576),
-        ),
-      ));
-    } else {
-      let result: z.output<typeof ManualExtractorOutputSchema> | {
-        eligibility: "UNLOCATED" | "INVALID_ANCESTOR" | "DETECTOR_ORIGIN_DEDUPLICATED";
-        exclusionEvidence: Record<string, string | number | boolean | null>;
-      };
-      if (work.creationOrigin === "DETECTOR") {
-        result = {
-          eligibility: "DETECTOR_ORIGIN_DEDUPLICATED",
-          exclusionEvidence: { reason: "originating-candidate-already-supplies-label" },
-        };
-      } else if (work.location === null) {
-        result = {
-          eligibility: "UNLOCATED",
-          exclusionEvidence: { reason: "boulder-has-no-position" },
-        };
-      } else if (!work.ancestorValid) {
-        result = {
-          eligibility: "INVALID_ANCESTOR",
-          exclusionEvidence: { reason: "ancestor-is-busted-archived-or-deleted" },
-        };
-      } else {
-        const analysisPath = this.manualArtifactPath(work, work.analysisCog);
-        const aoiPath = this.manualArtifactPath(work, work.landAoi);
-        const analysis = await digestFile(analysisPath, 64 * 1_073_741_824);
-        if (analysis.sha256 !== work.analysisCog.sha256 ||
-            analysis.byteSize !== work.analysisCog.byteSize) {
-          throw new Error("manual-feature LiDAR differs from its source binding");
-        }
-        const aoi = await digestFile(aoiPath, 32 * 1_048_576);
-        if (aoi.sha256 !== work.landAoi.sha256 || aoi.byteSize !== work.landAoi.byteSize) {
-          throw new Error("manual-feature land AOI differs from its source binding");
-        }
-        const outputPath = join(this.config.dataRoot, "runs", `manual-${work.workSha256}.json`);
-        if (!(await exists(outputPath))) {
-          await execute(this.config.pythonExecutable, [
-            this.config.manualExtractorScript,
-            "--analysis", analysisPath,
-            "--aoi", aoiPath,
-            "--longitude", String(work.location.coordinates[0]),
-            "--latitude", String(work.location.coordinates[1]),
-            "--output", outputPath,
-          ]);
-        }
-        result = (await readJson(outputPath, 1_048_576, ManualExtractorOutputSchema)).value;
-        if (result.eligibility === "INCLUDED" &&
-            sha256Canonical(result.channels) !== result.featureSha256) {
-          throw new Error("manual-feature extractor channel digest is invalid");
-        }
-      }
-      const evidenceBase = {
-        schemaVersion: 1 as const,
-        contract: "topomare.rockdev.manual-boulder-feature-evidence.v1" as const,
-        evidenceId: deterministicUuid(work.workId, "manual-boulder-feature-evidence"),
-        workId: work.workId,
-        boulderId: work.boulderId,
-        geometryRevision: work.geometryRevision,
-        areaBindingId: work.areaBindingId,
-        sourceReleaseId: work.sourceReleaseId,
-        extractorImageDigest: this.config.extractorImageDigest,
-        extractedAt: new Date().toISOString(),
-        ...(result.eligibility === "INCLUDED" ? {
-          eligibility: result.eligibility,
-          channels: result.channels,
-          featureSha256: result.featureSha256,
-          spatialBlock: result.spatialBlock,
-        } : {
-          eligibility: result.eligibility,
-          exclusionEvidence: result.exclusionEvidence,
-        }),
-      };
-      evidence = RockdevManualBoulderFeatureEvidenceSchema.parse({
-        ...evidenceBase,
-        evidenceSha256: sha256Canonical(evidenceBase),
-      });
-      await writeBytesExclusive(receiptPath, Buffer.from(canonicalJson(evidence)));
-    }
-    if (evidence.workId !== work.workId || evidence.boulderId !== work.boulderId ||
-        evidence.geometryRevision !== work.geometryRevision ||
-        evidence.areaBindingId !== work.areaBindingId ||
-        evidence.sourceReleaseId !== work.sourceReleaseId) {
-      throw new Error("retained manual-feature receipt differs from current work");
-    }
-    await this.post(
-      "/internal/v1/rockdev/manual-boulder-feature-evidence",
-      evidence,
-      "detector API rejected manual Boulder feature evidence",
-    );
-    return true;
-  }
-
-  private async v4JobEvent(
-    work: RockdevDetectorGenerationWork,
-    state: "RUNNING" | "FAILED" | "CANCELLED",
-    detail: Record<string, string | number | boolean | null> = {},
-  ): Promise<void> {
-    await this.post("/internal/v1/rockdev/detector-generation-job-events", {
-      eventId: randomUUID(),
-      jobId: work.publication.jobId,
-      state,
-      occurredAt: new Date().toISOString(),
-      detail,
-    }, "detector API rejected the v4 job event");
-  }
-
-  private artifactPath(work: RockdevDetectorGenerationWork, kind:
-    "SOURCE_MANIFEST" | "LIDAR_COG" | "LAND_AOI" | "ACCESS_WAYS"): string {
-    const artifact = work.artifacts.find((candidate) => candidate.kind === kind);
-    if (!artifact) throw new Error(`v4 detector work omitted ${kind}`);
-    const path = join(this.config.dataRoot, artifact.objectKey);
-    if (!path.startsWith(`${this.config.dataRoot}/`)) {
-      throw new Error("v4 detector artifact escaped the worker data root");
-    }
-    return path;
-  }
-
-  private async verifyV4Artifacts(work: RockdevDetectorGenerationWork): Promise<void> {
-    for (const artifact of work.artifacts) {
-      const maximumBytes = artifact.kind === "LIDAR_COG" ? 64 * 1_073_741_824
-        : artifact.kind === "ACCESS_WAYS" ? 512 * 1_048_576
-          : artifact.kind === "LAND_AOI" ? 32 * 1_048_576 : MAXIMUM_SOURCE_BYTES;
-      const actual = await digestFile(this.artifactPath(work, artifact.kind), maximumBytes);
-      if (actual.sha256 !== artifact.sha256 || actual.byteSize !== artifact.byteSize) {
-        throw new Error(`${artifact.kind} differs from the immutable v4 job binding`);
-      }
-    }
-  }
-
-  private buildV4Run(
-    work: RockdevDetectorGenerationWork,
-    generated: z.output<typeof CliffToeGeneratorOutputSchema>,
-  ): RockdevDetectorRunV4 {
-    const job = work.publication.job;
-    const candidates = generated.proposals.map((proposal, index) => {
-      const candidateId = deterministicUuid(
-        `${job.jobId}:${proposal.stableGridKey}`,
-        "cliff-toe-candidate-v4",
-      );
-      const nms = {
-        rank: index + 1,
-        evidenceSha256: sha256Canonical({
-          rank: index + 1,
-          candidateId,
-          minimumSeparationMetres: work.profile.configuration.minimumCandidateSeparationMetres,
-        }),
-      };
-      return {
-        candidateId,
-        location: proposal.location,
-        footprint: proposal.footprint,
-        candidateKind: "CLIFF_TOE" as const,
-        profileId: job.binding.profileId,
-        profileDigest: job.binding.profileDigest,
-        componentScores: proposal.componentScores,
-        weightedScore: proposal.weightedScore,
-        sourceCliff: proposal.sourceCliff,
-        descent: { ...proposal.descent, traceSha256: proposal.traceSha256 },
-        landing: proposal.landing,
-        terrainChannels: proposal.terrainChannels,
-        nearestWay: proposal.nearestWay,
-        reasonCodes: proposal.reasonCodes,
-        nms,
-      };
-    });
-    const generatedAt = new Date().toISOString();
-    const base = {
-      schemaVersion: 4 as const,
-      contract: ROCKDEV_DETECTOR_RUN_V4_CONTRACT,
-      runId: deterministicUuid(job.jobId, "cliff-toe-run-v4"),
-      jobId: job.jobId,
-      mode: job.mode,
-      binding: job.binding,
-      candidates,
-      generatedAt,
-      candidatesSha256: sha256Canonical(candidates),
-    };
-    return RockdevDetectorRunV4Schema.parse({
-      ...base,
-      receiptSha256: sha256Canonical(base),
+  private async native(script:string,args:string[],signal:AbortSignal):Promise<void> {
+    if(this.dependencies.runNative){await this.dependencies.runNative(script,args,signal);return;}
+    await new Promise<void>((accept,reject)=>{
+      const child=spawn(this.config.pythonExecutable,[join(this.config.nativeDirectory,script),...args],{shell:false,stdio:["ignore","ignore","inherit"],env:nativeEnvironment()});
+      let hardStop:NodeJS.Timeout|undefined;
+      const stop=()=>{child.kill("SIGTERM");hardStop??=setTimeout(()=>child.kill("SIGKILL"),30_000);};
+      const timer=setTimeout(stop,20*60_000);
+      signal.addEventListener("abort",stop,{once:true});if(signal.aborted)stop();
+      const cleanup=()=>{clearTimeout(timer);if(hardStop)clearTimeout(hardStop);signal.removeEventListener("abort",stop);};
+      child.once("error",error=>{cleanup();reject(error);});child.once("exit",code=>{cleanup();code===0?accept():reject(new Error(`native discovery stage failed: ${script}`));});
     });
   }
-
-  private async runV4(work: RockdevDetectorGenerationWork): Promise<boolean> {
-    const job = work.publication.job;
-    if (sha256Canonical(job) !== work.publication.jobSha256 ||
-        sha256Canonical(work.profile.configuration) !== work.profile.configurationSha256) {
-      throw new Error("v4 job or generation profile differs from its canonical digest");
+  private async artifactPath(artifact:DiscoveryArtifact) {
+    const parsed=DiscoveryArtifactSchema.parse(artifact),path=await managedPath(this.config.dataRoot,parsed.key),actual=await fileDigest(path);
+    if(actual.sha256!==parsed.sha256||actual.byteSize!==parsed.byteSize)throw new Error("retained artifact differs from its checksum");return path;
+  }
+  private async retain(path:string,mediaType="application/json"):Promise<DiscoveryArtifact> {
+    const identity=await fileDigest(path),key=`discovery/artifacts/sha256/${identity.sha256.slice(0,2)}/${identity.sha256}`;
+    const destination=await managedPath(this.config.dataRoot,key),discovery=await managedPath(this.config.dataRoot,"discovery");
+    await mkdir(discovery,{recursive:true,mode:0o710});await chmod(discovery,0o710);
+    for(const relative of ["discovery/artifacts","discovery/artifacts/sha256",`discovery/artifacts/sha256/${identity.sha256.slice(0,2)}`]) {
+      const directory=await managedPath(this.config.dataRoot,relative);await mkdir(directory,{recursive:true,mode:0o750});await chmod(directory,0o750);
     }
-    if (work.publication.state === "QUEUED") {
-      await this.v4JobEvent(work, "RUNNING", { worker: "terrain-detector-worker-v4" });
-    }
-    await this.verifyV4Artifacts(work);
-    const configurationPath = join(this.config.dataRoot, "runs", `${work.publication.jobSha256}.configuration.json`);
-    if (!(await exists(configurationPath))) {
-      await writeBytesExclusive(configurationPath, Buffer.from(canonicalJson(work.profile.configuration)));
-    } else {
-      const retained = await digestFile(configurationPath, 64 * 1024);
-      if (retained.sha256 !== work.profile.configurationSha256) {
-        throw new Error("retained v4 configuration differs from the immutable profile");
+    try {await link(path,destination);}catch(error){if((error as NodeJS.ErrnoException).code!=="EEXIST")throw error;const actual=await fileDigest(destination);if(actual.sha256!==identity.sha256)throw new Error("immutable artifact collision");}
+    await chmod(destination,0o640);return {key,...identity,mediaType};
+  }
+  private async resources(started:number) {
+    let peak=this.peakNodeRssMiB+this.peakNativeRssMiB;
+    try {const group=(await readFile("/proc/self/cgroup","utf8")).split("\n").find(line=>line.startsWith("0::"))?.slice(3);
+      if(group!==undefined){const directory=join("/sys/fs/cgroup",group),limit=Number((await readFile(join(directory,"memory.max"),"utf8")).trim());
+        if(Number.isFinite(limit)&&limit>0&&limit<=1792*MiB){const bytes=Number((await readFile(join(directory,"memory.peak"),"utf8")).trim());if(Number.isFinite(bytes)&&bytes>0)peak=Math.max(peak,bytes/MiB);}}
+    } catch {/* cgroup v1 or missing delegated counters uses conservative summed RSS. */}
+    return {wallSeconds:(performance.now()-started)/1000,peakRssMiB:peak,cpuThreads:1 as const};
+  }
+  private async ensureInputs(preparation:Preparation,signal:AbortSignal) {
+    const sourceRoot=await managedPath(this.config.dataRoot,`discovery/sources/${preparation.sourceManifestSha256}`);
+    await mkdir(sourceRoot,{recursive:true,mode:0o700});
+    const [w,s,e,n]=preparation.cell.bounds,h=preparation.cell.haloMetres;
+    const selected=preparation.source.assets.filter(asset=>asset.metricBounds[0]<e+h&&asset.metricBounds[2]>w-h&&asset.metricBounds[1]<n+h&&asset.metricBounds[3]>s-h);
+    for(const asset of selected) {
+      const path=asset.acquisitionObjectKey?await managedPath(this.config.acquisitionRoot,asset.acquisitionObjectKey):await managedPath(sourceRoot,asset.fileName);
+      try {const actual=await fileDigest(path);if(actual.sha256!==asset.sha256||actual.byteSize!==asset.byteSize)throw new Error("source asset differs from manifest");}
+      catch(error) {
+        if((error as NodeJS.ErrnoException).code==="ENOENT"&&asset.acquisitionObjectKey) {
+          await this.api("raw-missing",{sourceManifestSha256:preparation.sourceManifestSha256,fileName:asset.fileName});
+          throw new Error("native source reacquisition queued");
+        }
+        if((error as NodeJS.ErrnoException).code!=="ENOENT"||!asset.downloadUrl)throw error;
+        const disk=await statfs(this.config.dataRoot);if(disk.bavail*disk.bsize-asset.byteSize<disk.blocks*disk.bsize*.2)throw new Error("geodata free-space reserve reached");
+        await download(asset.downloadUrl,path,asset,signal);
       }
     }
-    const generatedPath = join(this.config.dataRoot, "runs", `${work.publication.jobSha256}.cliff-toe.json`);
-    if (!(await exists(generatedPath))) {
-      await execute(this.config.pythonExecutable, [
-        this.config.cliffGeneratorScript,
-        "--analysis", this.artifactPath(work, "LIDAR_COG"),
-        "--aoi", this.artifactPath(work, "LAND_AOI"),
-        "--access", this.artifactPath(work, "ACCESS_WAYS"),
-        "--configuration", configurationPath,
-        "--output", generatedPath,
-      ]);
+    if(selected.some(asset=>asset.acquisitionObjectKey))await this.api("raw-touch",{sourceManifestSha256:preparation.sourceManifestSha256,fileNames:selected.map(asset=>asset.fileName)});
+    if(preparation.source.access) {
+      const asset=preparation.source.access,path=await managedPath(sourceRoot,asset.fileName),actual=await fileDigest(path);
+      if(actual.sha256!==asset.sha256||actual.byteSize!==asset.byteSize)throw new Error("access artifact differs from source evidence");
     }
-    const generated = await readJson(generatedPath, MAXIMUM_CANDIDATE_BYTES,
-      CliffToeGeneratorOutputSchema);
-    const runPath = join(this.config.dataRoot, "runs", `${work.publication.jobSha256}.v4-run.json`);
-    let run: RockdevDetectorRunV4;
-    if (!(await exists(runPath))) {
-      run = this.buildV4Run(work, generated.value);
-      await writeBytesExclusive(runPath, Buffer.from(canonicalJson(run)));
-    } else {
-      run = RockdevDetectorRunV4Schema.parse(JSON.parse(
-        new TextDecoder("utf-8", { fatal: true }).decode(await readBounded(runPath, 64 * 1_048_576)),
-      ));
-      if (run.jobId !== job.jobId || canonicalJson(run.binding) !== canonicalJson(job.binding) ||
-          sha256Canonical(run.candidates) !== run.candidatesSha256) {
-        throw new Error("retained v4 run differs from the immutable job");
+    return sourceRoot;
+  }
+  private async prepare(kind:"terrain"|"imagery",preparation:Preparation,directory:string,signal:AbortSignal):Promise<Prepared> {
+    const sourceRoot=await this.ensureInputs(preparation,signal),workPath=join(directory,"preparation-work.json");await atomicJson(workPath,preparation);
+    await this.native(kind==="terrain"?"prepare-national-detector-cell.py":"prepare-discovery-imagery.py",["--work",workPath,"--source-root",sourceRoot,"--output-root",directory,"--acquisition-root",this.config.acquisitionRoot],signal);
+    const metadata=await maybeJson(join(directory,"preparation.json")) as ArtifactMetadata;
+    if(metadata?.sourceSha256!==preparation.sourceManifestSha256||metadata?.sourceId!==preparation.source.sourceId)throw new Error("prepared raster lost its source binding");
+    const path=join(directory,kind==="terrain"?"analysis.tif":"imagery.tif");
+    return {artifact:await this.retain(path,"image/tiff"),metadata};
+  }
+  private async scan(work:Extract<DiscoveryWork,{kind:"SCAN"}>,directory:string,signal:AbortSignal,started:number) {
+    const statePath=join(directory,"scan-state.json");
+    if(!(await maybeJson(statePath))&&work.checkpoint)await copyFile(await this.artifactPath(work.checkpoint),statePath,constants.COPYFILE_EXCL);
+    const state:ScanState=(await maybeJson(statePath) as ScanState|undefined)??{workSha256:work.workSha256,imageDigest:this.config.imageDigest,prepared:{},runs:{},artifacts:[],nativeCheckpoints:{}};
+    if(state.workSha256!==work.workSha256||state.imageDigest!==this.config.imageDigest)throw new Error("retained scan checkpoint belongs to different work or worker image");
+    const save=()=>atomicJson(statePath,state);
+    for(const kind of ["terrain","imagery"] as const) {
+      const preparation=work.payload[kind];if(!preparation||state.prepared[kind])continue;
+      const path=join(directory,kind);await mkdir(path,{recursive:true,mode:0o700});
+      state.prepared[kind]=await this.prepare(kind,preparation,path,signal);state.artifacts.push(state.prepared[kind]!.artifact);await save();
+      if((performance.now()-started)/1000>900)break;
+    }
+    const terrain=state.prepared.terrain;
+    if(terrain&&!state.runs.geometry&&(performance.now()-started)/1000<900) {
+      const allowed=new Set(["windowMetres","haloMetres","minimumBoulderHeightMetres","maximumBoulderAreaSquareMetres","minimumFaceSlopeDegrees","minimumLowCliffHeightMetres","maximumLowCliffHeightMetres","baseAlongMetres","baseOutwardMetres","baseMaximumMeanSlopeDegrees","baseMaximumP90SlopeDegrees","baseMaximumStepMetres","maximumCandidates"]);
+      const input=join(directory,"geometric-request.json"),output=join(directory,"geometry.json");
+      await atomicJson(input,{schemaVersion:1,contract:"topomare.rockdev.discovery-native-request.v1",analysisPath:await this.artifactPath(terrain.artifact),sourceId:terrain.metadata.sourceId,sourceSha256:terrain.metadata.sourceSha256,coreBounds:terrain.metadata.coreBounds,
+        configuration:Object.fromEntries(Object.entries(work.payload.configuration).filter(([key])=>allowed.has(key)))});
+      await this.native("discover-terrain.py",["--input",input,"--output",output],signal);
+      DiscoveryNativeRunSchema.parse(await maybeJson(output));state.runs.geometry=await this.retain(output);await save();
+    }
+    for(const kind of ["lidar","visual"] as const) {
+      const prepared=state.prepared[kind==="lidar"?"terrain":"imagery"],model=work.payload.models?.[kind];
+      if(!prepared||state.runs[kind]||(kind==="lidar"&&!model))continue;
+      const remaining=1100-(performance.now()-started)/1000;if(remaining<30)break;
+      const path=join(directory,kind);await mkdir(path,{recursive:true,mode:0o700});
+      if(state.nativeCheckpoints[kind]&&!(await maybeJson(join(path,"scan.json"))))await copyFile(await this.artifactPath(state.nativeCheckpoints[kind]!),join(path,"scan.json"),constants.COPYFILE_EXCL);
+      const input=join(path,"request.json"),output=join(path,"result.json");
+      // The native checkpoint identity excludes the remaining per-lease time budget.
+      await atomicJson(input,{modality:kind==="lidar"?"LIDAR":"VISUAL",analysisPath:await this.artifactPath(prepared.artifact),sourceId:prepared.metadata.sourceId,sourceSha256:prepared.metadata.sourceSha256,coreBounds:prepared.metadata.coreBounds,configuration:work.payload.configuration,...(model?{model}:{}),maxSeconds:Math.floor(Math.min(840,remaining))});
+      await this.native("discovery-ml.py",["scan","--input",input,"--output",output,"--root",this.config.dataRoot,"--models-root",this.config.modelsRoot,"--image-digest",this.config.imageDigest],signal);
+      const result=await maybeJson(output) as {status:string;checkpoint:DiscoveryArtifact;run:DiscoveryNativeRun;resources:{peakRssMiB:number}};
+      this.peakNativeRssMiB=Math.max(this.peakNativeRssMiB,result.resources.peakRssMiB);
+      state.nativeCheckpoints[kind]=DiscoveryArtifactSchema.parse(result.checkpoint);
+      if(result.status==="COMPLETED") {const runPath=join(path,"run.json");await atomicJson(runPath,DiscoveryNativeRunSchema.parse(result.run));state.runs[kind]=await this.retain(runPath);}
+      await save();if(result.status!=="COMPLETED")break;
+    }
+    let complete=(!work.payload.terrain||Boolean(state.runs.geometry))&&(!work.payload.terrain||!work.payload.models?.lidar||Boolean(state.runs.lidar))&&(!work.payload.imagery||Boolean(state.runs.visual));
+    if(!state.scenesComplete&&complete) {
+      state.scenes=[];
+      for(const [kind,prepared] of Object.entries(state.prepared)) {
+        if(!prepared)continue;
+        const regularGrid=work.payload.configuration.preserveScenes===true,candidates:DiscoveryNativeRun["candidates"]=[];
+        if(!regularGrid)for(const artifact of Object.values(state.runs)) {
+          if(!artifact)continue;const run=DiscoveryNativeRunSchema.parse(await maybeJson(await this.artifactPath(artifact)));
+          if(run.sourceEvidence.sourceSha256===prepared.metadata.sourceSha256&&run.sourceEvidence.sourceId===prepared.metadata.sourceId)
+            candidates.push(...run.candidates.filter(candidate=>candidate.kind!=="CLIFF_TO_APRON"));
+        }
+        if(!regularGrid&&!candidates.length)continue;
+        const input=join(directory,`${kind}-scenes-request.json`),output=join(directory,`${kind}-scenes.json`);
+        await atomicJson(input,{sourceId:prepared.metadata.sourceId,sourceSha256:prepared.metadata.sourceSha256,analysisPath:await this.artifactPath(prepared.artifact),raster:prepared.artifact,modality:kind==="terrain"?"LIDAR":"VISUAL",coreBounds:prepared.metadata.coreBounds,
+          regularGrid,maximumScenes:regularGrid?64:16,candidateLocations:candidates.sort((a,b)=>b.score-a.score).slice(0,2000).map(candidate=>candidate.location.coordinates)});
+        await this.native("prepare-discovery-scenes.py",["--input",input,"--output",output,"--root",this.config.dataRoot],signal);
+        const result=await maybeJson(output) as {scenes:unknown[];artifacts:DiscoveryArtifact[]};state.scenes.push(...result.scenes);state.artifacts.push(...result.artifacts);
       }
+      state.scenesComplete=true;await save();
     }
-    await this.post(
-      "/internal/v1/rockdev/detector-generation-runs",
-      run,
-      "detector API rejected the v4 run",
-    );
-    const receiptPath = join(this.config.dataRoot, "receipts", `${work.publication.jobSha256}.v4.json`);
-    if (!(await exists(receiptPath))) {
-      await writeExclusive(receiptPath, {
-        schemaVersion: 4,
-        contract: "topomare.rockdev.terrain-detector-receipt.v4",
-        jobSha256: work.publication.jobSha256,
-        runId: run.runId,
-        receiptSha256: run.receiptSha256,
-        generatedCandidateSetSha256: generated.sha256,
-        submittedAt: new Date().toISOString(),
-      });
-    }
-    return true;
+    complete=complete&&Boolean(state.scenesComplete);
+    const runs=[];for(const artifact of Object.values(state.runs))if(artifact)runs.push(DiscoveryNativeRunSchema.parse(await maybeJson(await this.artifactPath(artifact))));
+    const checkpoint=await this.retain(statePath);
+    return DiscoveryScanReceiptSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-scan-receipt.v1",status:complete?"COMPLETED":"CHECKPOINT",checkpoint,runs,artifacts:state.artifacts,...(state.scenes?{scenes:state.scenes}:{}),imageDigest:this.config.imageDigest,resources:await this.resources(started)});
   }
-
-  private async runLegacy():Promise<boolean> {
-    const manualWork=await this.nextManualBoulderWork();
-    if(manualWork)return this.runManualBoulderWork(manualWork);
-    const work=await this.nextV4Work();if(!work)return false;
-    try{return await this.runV4(work);}catch(error){
-      await this.v4JobEvent(work,"FAILED",{code:"worker_failure",message:"terrain detector work failed"}).catch(()=>undefined);throw error;
-    }
-  }
-  async runOnce(): Promise<boolean> {
-    if(!this.config.detectorGenerationEnabled)return false;
-    // Persist rotation across host-admitted one-shot containers. A busy scan
-    // queue must not starve independent examples, training or retained work.
-    const path=join(this.config.dataRoot,"worker-rotation.json");let cursor=0;
-    try{const stored=JSON.parse((await readBounded(path,1024)).toString("utf8"));
-      if(!Number.isInteger(stored.next)||stored.next<0||stored.next>5)throw new Error("invalid detector work rotation");cursor=stored.next;
-    }catch(e){if((e as NodeJS.ErrnoException).code!=="ENOENT")throw e;}
-    const national=new NationalDetectorWorker(this.config);
-    const work=[()=>national.runOnce(),()=>this.runLegacy(),()=>national.runLearning("manual"),()=>national.runLearning("training"),()=>national.runAcquisition(),()=>national.runRanking()];
-    for(let offset=0;offset<work.length;offset++) {
-      const index=(cursor+offset)%work.length,temporary=path+".partial";
-      await rm(temporary,{force:true});
-      const h=await open(temporary,constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW|constants.O_WRONLY,0o600);
-      try{await h.writeFile(JSON.stringify({next:(index+1)%work.length}));await h.sync();}finally{await h.close();}
-      await rename(temporary,path);
-      if(await work[index]!())return true;
-    }
-    return false;
+  async runOnce():Promise<boolean> {
+    if(this.stopping)return false;
+    const claimed=await this.api("claim",{});if(!claimed)return false;const work=DiscoveryWorkSchema.parse(claimed);
+    if(digest({kind:work.kind,payload:work.payload})!==work.workSha256)throw new Error("claimed work checksum mismatch");
+    const started=performance.now(),directory=await managedPath(this.config.dataRoot,`discovery/jobs/${work.jobKey}/${this.config.imageDigest.slice(7)}`);await mkdir(directory,{recursive:true,mode:0o700});
+    const controller=new AbortController();this.activeController=controller;if(this.stopping)controller.abort();let renewing=false;this.peakNodeRssMiB=process.memoryUsage().rss/MiB;this.peakNativeRssMiB=0;
+    const timer=setInterval(()=>{this.peakNodeRssMiB=Math.max(this.peakNodeRssMiB,process.memoryUsage().rss/MiB);if(renewing)return;renewing=true;
+      void this.api("heartbeat",{jobId:work.jobId,leaseId:work.leaseId}).then(response=>{if(!(response as {active:boolean})?.active)controller.abort();}).catch(()=>controller.abort()).finally(()=>{renewing=false;});
+    },30_000);
+    try {
+      let receipt:unknown;
+      if(work.kind==="SCAN")receipt=await this.scan(work,directory,controller.signal,started);
+      else if(work.kind==="REGISTER_SOURCE") {
+        const input=join(directory,"source-work.json"),output=join(directory,"source-receipt.json");await atomicJson(input,work.payload);
+        await this.native("inspect-discovery-source.py",["--input",input,"--output",output,"--acquisition-root",this.config.acquisitionRoot,"--image-digest",this.config.imageDigest],controller.signal);
+        const parsed=DiscoverySourceReceiptSchema.parse(await maybeJson(output));this.peakNativeRssMiB=parsed.resources.peakRssMiB;
+        receipt={...parsed,resources:await this.resources(started)};
+      }
+      else {
+        const checkpointName=work.kind==="TRAIN"?"checkpoint.pt":"evaluation.json",checkpointPath=join(directory,checkpointName);
+        if(work.checkpoint) {
+          try {await lstat(checkpointPath);}catch(error){if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;await copyFile(await this.artifactPath(work.checkpoint),checkpointPath,constants.COPYFILE_EXCL);}
+        }
+        const input=join(directory,"work.json"),output=join(directory,"receipt.json");await atomicJson(input,work.payload);
+        await this.native("discovery-ml.py",[work.kind==="TRAIN"?"train":"evaluate","--input",input,"--output",output,"--root",this.config.dataRoot,"--models-root",this.config.modelsRoot,"--image-digest",this.config.imageDigest],controller.signal);
+        const parsed=work.kind==="TRAIN"?DiscoveryTrainingReceiptSchema.parse(await maybeJson(output)):DiscoveryEvaluationReceiptSchema.parse(await maybeJson(output));
+        this.peakNativeRssMiB=parsed.resources.peakRssMiB;receipt={...parsed,resources:await this.resources(started)};
+      }
+      await this.api("publish",{jobId:work.jobId,leaseId:work.leaseId,workSha256:work.workSha256,receipt});return true;
+    } catch(error) {await this.api("failed",{jobId:work.jobId,leaseId:work.leaseId,code:controller.signal.aborted?"PAUSED_OR_LEASE_LOST":"DISCOVERY_STAGE_FAILED"}).catch(()=>undefined);throw error;}
+    finally {clearInterval(timer);this.activeController=undefined;}
   }
 }

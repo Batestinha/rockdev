@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { RockdevPhotoService } from "../src/rockdev/photo-service.js";
 import { RockdevPlaceService } from "../src/rockdev/place-service.js";
 
-const databaseUrl = process.env.ROCKDEV_DETECTOR_TEST_DATABASE_URL;
+const databaseUrl = process.env.ROCKDEV_TEST_DATABASE_URL;
 const describeDatabase = databaseUrl ? describe : describe.skip;
 
 describeDatabase("current point Region persistence", () => {

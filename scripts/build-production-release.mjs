@@ -25,12 +25,11 @@ const ROCKDEV_TARGETS = Object.freeze([
   ["api", "ROCKDEV_API_IMAGE", "api", "ghcr.io/batestinha/rockdev-api"],
   ["recording-provider", "ROCKDEV_RECORDING_PROVIDER_IMAGE", "recording-provider", "ghcr.io/batestinha/rockdev-recording-provider"],
   ["rockdev-web", "ROCKDEV_WEB_IMAGE", "web", "ghcr.io/batestinha/rockdev-web"],
-  ["map-acquisition", "ROCKDEV_MAP_ACQUISITION_IMAGE", "map-acquisition", "ghcr.io/batestinha/rockdev-map-acquisition", true],
+  ["map-acquisition", "ROCKDEV_MAP_ACQUISITION_IMAGE", "map-acquisition-v4", "ghcr.io/batestinha/rockdev-map-acquisition", true],
   ["media-gateway", "ROCKDEV_MEDIA_GATEWAY_IMAGE", "media-gateway", "ghcr.io/batestinha/rockdev-media-gateway"],
   ["media-retention-worker", "ROCKDEV_MEDIA_RETENTION_IMAGE", "media-retention-worker", "ghcr.io/batestinha/rockdev-media-retention"],
   ["map-pack-worker", "ROCKDEV_MAP_PACK_WORKER_IMAGE", "map-pack-worker", "ghcr.io/batestinha/rockdev-map-pack-worker"],
   ["terrain-detector-worker", "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE", "terrain-detector-worker", "ghcr.io/batestinha/rockdev-terrain-detector-worker"],
-  ["detector-tuning-worker", "ROCKDEV_DETECTOR_TUNING_WORKER_IMAGE", "detector-tuning-worker", "ghcr.io/batestinha/rockdev-detector-tuning-worker"],
   ["dgt-acquisition-agent", "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE", "dgt-acquisition-agent", "ghcr.io/batestinha/rockdev-dgt-acquisition-agent"],
   ["operator", "ROCKDEV_OPERATOR_IMAGE", "operator", "ghcr.io/batestinha/rockdev-operator"],
   ["mergin-server", "ROCKDEV_MERGIN_SERVER_IMAGE", "mergin-server", "ghcr.io/batestinha/rockdev-mergin-server"],
@@ -131,19 +130,6 @@ async function readStablePrivateJson(path) {
   }
 }
 
-const GEOSPATIAL_ARTIFACTS_V3 = Object.freeze([
-  ["portugal-vector", "portugal.pmtiles", "ROCKDEV_MAP_PORTUGAL"],
-  ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v2.pmtiles", "ROCKDEV_MAP_IMAGERY"],
-  ["arrabida-lneg-cgp50k-38b", "arrabida-lneg-cgp50k-38b-v1.pmtiles", "ROCKDEV_MAP_GEOLOGY"],
-  ["arrabida-trails", "arrabida-trails-v1.pmtiles", "ROCKDEV_MAP_TRAILS"],
-  ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf", "ROCKDEV_MAP_TRAIL_ROUTING"],
-  ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles", "ROCKDEV_MAP_BASE_DEM"],
-  ["arrabida-lidar-dem", "arrabida-lidar-dem-v2.pmtiles", "ROCKDEV_MAP_LIDAR_DEM"],
-  ["arrabida-terrain-render", "arrabida-terrain-render-v1.pmtiles", "ROCKDEV_MAP_TERRAIN_RENDER"],
-  ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles", "ROCKDEV_MAP_LIDAR_SLOPE"],
-  ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles", "ROCKDEV_MAP_LIDAR_CONTOURS"],
-]);
-
 async function stableGeospatialArtifact(path, expectedSize, expectedSha256) {
   const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
   try {
@@ -167,6 +153,35 @@ async function stableGeospatialArtifact(path, expectedSize, expectedSha256) {
   }
 }
 
+export function geospatialRuntimeBindings(manifest) {
+  const binding = (sourceId, required = true) => {
+    const source = manifest.catalog.sources.find(candidate => candidate.sourceId === sourceId);
+    const artifact = manifest.artifacts.find(candidate => candidate.sourceId === sourceId);
+    if (!source || !artifact) {
+      if (!required && !source && !artifact) return undefined;
+      fail(`current ${sourceId} catalog and acquisition binding is required`);
+    }
+    if (source.archiveUrl !== `${manifest.publicMapOrigin}/maps/${artifact.fileName}` ||
+        source.archiveSha256 !== artifact.sha256 || source.archiveByteSize !== artifact.byteSize) {
+      fail(`current ${sourceId} runtime binding differs from the manifest artifact`);
+    }
+    return { source, artifact };
+  };
+  const imagery = binding("arrabida-ortofotos-2025");
+  const terrain = binding("arrabida-terrain-render");
+  const geology = binding("arrabida-lneg-cgp50k-38b", false);
+  return {
+    imagery: {
+      sourceId: imagery.source.sourceId,
+      sourceVersion: imagery.source.sourceVersion,
+      minimumZoom: imagery.source.minimumZoom,
+      fileName: imagery.artifact.fileName,
+    },
+    terrainRender: { sourceId: terrain.source.sourceId, fileName: terrain.artifact.fileName },
+    ...(geology ? { geology: { sourceId: geology.source.sourceId, fileName: geology.artifact.fileName } } : {}),
+  };
+}
+
 async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   const root = await open(inputRoot, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
   try {
@@ -179,9 +194,8 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
   }
   const entries = await readdir(inputRoot, { withFileTypes: true });
   const manifest = manifestRead.value;
+  if (manifest?.schemaVersion !== 4) fail("new geospatial releases require deployment schema 4");
   validateGeospatialDeploymentManifest(manifest);
-  const geospatialArtifacts = GEOSPATIAL_ARTIFACTS_V3.filter(([sourceId]) =>
-    sourceId !== "arrabida-lneg-cgp50k-38b" || manifest.artifacts.some((artifact) => artifact.sourceId === sourceId));
   const expectedFileNames = Array.isArray(manifest?.artifacts)
     ? manifest.artifacts.map((artifact) => artifact?.fileName).sort()
     : [];
@@ -193,84 +207,23 @@ async function validateGeospatialBuildInput(manifestRead, inputRoot) {
         JSON.stringify(expectedFileNames)) {
     fail("geospatial input contains missing, extra, or non-regular entries");
   }
-  if(manifest.schemaVersion===4) {
-    const artifacts=[];
-    for(const artifact of manifest.artifacts) {
-      await stableGeospatialArtifact(join(inputRoot,artifact.fileName),artifact.byteSize,artifact.sha256);
-      artifacts.push({sourceId:artifact.sourceId,fileName:artifact.fileName,sha256:artifact.sha256,byteSize:artifact.byteSize});
-    }
-    const sorted=[...artifacts].sort((a,b)=>a.fileName<b.fileName?-1:a.fileName>b.fileName?1:0);
-    const inventorySha256=createHash("sha256").update(sorted.map(a=>`${a.sha256}  ./${a.fileName}\n`).join("")).digest("hex");
-    const imagery=manifest.catalog.sources.find(s=>s.sourceId==="arrabida-ortofotos-2025"),imageryArtifact=manifest.artifacts.find(a=>a.sourceId===imagery?.sourceId);
-    if(!imagery||!imageryArtifact)fail("retained imagery binding is required for queued historical packs");
-    return {inventory:{schemaVersion:4,manifestSha256:manifestRead.sha256,manifestSizeBytes:manifestRead.sizeBytes,
-      catalogVersion:manifest.catalog.catalogVersion,artifacts,inventorySha256,
-      imagery:{sourceId:imagery.sourceId,sourceVersion:imagery.sourceVersion,minimumZoom:imagery.minimumZoom,fileName:imageryArtifact.fileName},
-      terrainRender:{sourceId:"arrabida-terrain-render",fileName:"arrabida-terrain-render-v1.pmtiles"},
-      ...(manifest.artifacts.some(a=>a.sourceId==="arrabida-lneg-cgp50k-38b")?{geology:{sourceId:"arrabida-lneg-cgp50k-38b",fileName:"arrabida-lneg-cgp50k-38b-v1.pmtiles"}}:{})},
-      buildArgs:[["ROCKDEV_MAP_CATALOG_VERSION",manifest.catalog.catalogVersion],["ROCKDEV_MAP_INVENTORY_SHA256",inventorySha256]]};
-  }
-  const sources = new Map(manifest.catalog.sources.map((source) => [source?.sourceId, source]));
-  if (sources.size !== manifest.catalog.sources.length ||
-      sources.get("arrabida-ortofotos-2025")?.kind !== "COMPOSITE_IMAGERY" ||
-      sources.get("arrabida-ortofotos-2025")?.role !== "IMAGERY_BASEMAP" ||
-      sources.get("arrabida-trails")?.kind !== "VECTOR_TRAILS_PMTILES" ||
-      sources.get("arrabida-base-dem")?.resolutionClass !== "BASE" ||
-      sources.get("arrabida-lidar-dem")?.resolutionClass !== "DETAIL") {
-    fail("geospatial source catalog is missing required imagery, trails, or dual terrain sources");
-  }
-  const imagery = sources.get("arrabida-ortofotos-2025");
-  const imageryArtifact = manifest.artifacts.find((artifact) =>
-    artifact?.sourceId === "arrabida-ortofotos-2025");
-  const buildArgs = [["ROCKDEV_MAP_CATALOG_VERSION", manifest.catalog.catalogVersion]];
   const artifacts = [];
-  for (let index = 0; index < geospatialArtifacts.length; index += 1) {
-    const [sourceId, expectedFileName, buildPrefix] = geospatialArtifacts[index];
-    const artifact = manifest.artifacts[index];
-    const fileName = artifact?.fileName;
-    const source = sourceId === "arrabida-trail-routing"
-      ? manifest.catalog.trailRoutingGraph
-      : sources.get(sourceId);
-    if (artifact?.sourceId !== sourceId || artifact.fileName !== fileName ||
-        (expectedFileName !== undefined && fileName !== expectedFileName) ||
-        artifact.acquisitionUrl !== `${manifest.publicMapOrigin}/acquisition/${fileName}` ||
-        !/^[a-f0-9]{64}$/u.test(artifact.sha256 ?? "") ||
-        !Number.isSafeInteger(artifact.byteSize) || artifact.byteSize < 1 ||
-        source?.archiveUrl !== `${manifest.publicMapOrigin}/maps/${fileName}` ||
-        source.archiveSha256 !== artifact.sha256 || source.archiveByteSize !== artifact.byteSize) {
-      fail(`geospatial artifact binding for ${sourceId} is invalid`);
-    }
-    await stableGeospatialArtifact(join(inputRoot, fileName), artifact.byteSize, artifact.sha256);
-    if (sourceId === "arrabida-ortofotos-2025") {
-      buildArgs.push([`${buildPrefix}_FILE_NAME`, fileName]);
-    }
-    buildArgs.push([`${buildPrefix}_SHA256`, artifact.sha256]);
-    buildArgs.push([`${buildPrefix}_BYTE_SIZE`, String(artifact.byteSize)]);
-    artifacts.push({ sourceId, fileName, sha256: artifact.sha256, byteSize: artifact.byteSize });
+  for (const artifact of manifest.artifacts) {
+    await stableGeospatialArtifact(join(inputRoot, artifact.fileName), artifact.byteSize, artifact.sha256);
+    artifacts.push({ sourceId: artifact.sourceId, fileName: artifact.fileName, sha256: artifact.sha256, byteSize: artifact.byteSize });
   }
+  const sorted = [...artifacts].sort((a, b) => a.fileName < b.fileName ? -1 : a.fileName > b.fileName ? 1 : 0);
+  const inventorySha256 = createHash("sha256").update(sorted.map(a => `${a.sha256}  ./${a.fileName}\n`).join("")).digest("hex");
   return {
     inventory: {
-      schemaVersion: manifest.schemaVersion,
+      schemaVersion: 4,
       manifestSha256: manifestRead.sha256,
       manifestSizeBytes: manifestRead.sizeBytes,
       catalogVersion: manifest.catalog.catalogVersion,
-      artifacts,
-      imagery: {
-        sourceId: imagery.sourceId,
-        sourceVersion: imagery.sourceVersion,
-        minimumZoom: imagery.minimumZoom,
-        fileName: imageryArtifact.fileName,
-      },
-      ...(sources.has("arrabida-lneg-cgp50k-38b") ? { geology: {
-        sourceId: "arrabida-lneg-cgp50k-38b",
-        fileName: "arrabida-lneg-cgp50k-38b-v1.pmtiles",
-      } } : {}),
-      terrainRender: {
-        sourceId: "arrabida-terrain-render",
-        fileName: "arrabida-terrain-render-v1.pmtiles",
-      },
+      artifacts, inventorySha256,
+      ...geospatialRuntimeBindings(manifest),
     },
-    buildArgs,
+    buildArgs: [["ROCKDEV_MAP_CATALOG_VERSION", manifest.catalog.catalogVersion], ["ROCKDEV_MAP_INVENTORY_SHA256", inventorySha256]],
   };
 }
 
@@ -489,9 +442,7 @@ async function main() {
       role,
       runtimeImageKey: key,
       repository,
-      target: role === "map-acquisition" && geospatial.inventory.schemaVersion === 4 ? "map-acquisition-v4" : role === "map-acquisition" && geospatial.inventory.schemaVersion === 3
-        ? "map-acquisition-v3"
-        : target,
+      target,
       dockerfile: "ops/images/Dockerfile",
       outputPath,
       buildArgs: usesGeospatialContext ? [...buildArgs, ...geospatial.buildArgs] : buildArgs,
@@ -539,15 +490,12 @@ async function main() {
   if (!dgtAgentImage) fail("DGT acquisition agent image is absent from the release inventory");
   const terrainDetectorImage = artifacts.find((artifact) => artifact.role === "terrain-detector-worker");
   if (!terrainDetectorImage) fail("terrain detector image is absent from the release inventory");
-  const tuningImage = artifacts.find((artifact) => artifact.role === "detector-tuning-worker");
-  if (!tuningImage) fail("detector tuning image is absent from the release inventory");
   const runtimeImageEnvironment = [
     ...artifacts
     .map((artifact) => `${artifact.runtimeImageKey}=${artifact.reference}`)
     .sort(),
     `ROCKDEV_DGT_AGENT_IMAGE_DIGEST=${dgtAgentImage.imageDigest}`,
-    `ROCKDEV_TERRAIN_DETECTOR_EXTRACTOR_IMAGE_DIGEST=${terrainDetectorImage.imageDigest}`,
-    `ROCKDEV_DETECTOR_TUNING_IMAGE_DIGEST=${tuningImage.imageDigest}`,
+    `ROCKDEV_DISCOVERY_IMAGE_DIGEST=${terrainDetectorImage.imageDigest}`,
   ]
     .join("\n");
   await writeFile(join(outputPath, "runtime-images.env"), `${runtimeImageEnvironment}\n`, {
@@ -561,25 +509,20 @@ async function main() {
   ].join("\n"), { mode: 0o600, flag: "wx" });
   await writeFile(join(outputPath, "geospatial-runtime.env"), [
     `ROCKDEV_MAP_IMAGERY_FILE_NAME=${geospatial.inventory.imagery.fileName}`,
-    `ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_ID=${geospatial.inventory.imagery.sourceId}`,
-    `ROCKDEV_MAP_PACK_EXPECTED_IMAGERY_SOURCE_VERSION=${geospatial.inventory.imagery.sourceVersion}`,
-    `ROCKDEV_MAP_PACK_MINIMUM_ZOOM=${String(geospatial.inventory.imagery.minimumZoom)}`,
-    ...(geospatial.inventory.geology ? [
-      `ROCKDEV_MAP_GEOLOGY_FILE_NAME=${geospatial.inventory.geology.fileName}`,
-      `ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE=/map-data/${geospatial.inventory.geology.fileName}`,
-    ] : ["ROCKDEV_MAP_GEOLOGY_FILE_NAME=", "ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE="]),
+    `ROCKDEV_MAP_GEOLOGY_FILE_NAME=${geospatial.inventory.geology?.fileName ?? ""}`,
     `ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME=${geospatial.inventory.terrainRender.fileName}`,
     "ROCKDEV_DGT_ACQUISITION_ENABLED=false",
     "ROCKDEV_SPATIAL_EPOCH_ENABLED=false",
-    "ROCKDEV_DETECTOR_GENERATION_ENABLED=false",
-    "ROCKDEV_DETECTOR_TUNING_ENABLED=false",
-    "ROCKDEV_MIGRATION_TARGET=083_national_candidate_geography_indexes.sql",
+    "ROCKDEV_DISCOVERY_ENABLED=false",
+    "ROCKDEV_MIGRATION_TARGET=102_dgt_release_policy_approvals.sql",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);
 }
 
-main().catch((error) => {
-  process.stderr.write(`${error instanceof Error ? error.message : "release build failed"}\n`);
-  process.exitCode = 1;
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    process.stderr.write(`${error instanceof Error ? error.message : "release build failed"}\n`);
+    process.exitCode = 1;
+  });
+}

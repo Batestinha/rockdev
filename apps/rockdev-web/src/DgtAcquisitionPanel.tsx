@@ -119,6 +119,18 @@ export function DgtAcquisitionPanel() {
           {configuration && !previewConfigured ? <Alert type="warning" showIcon
             message="Reviewed DGT configuration is incomplete"
             description="Install a digest-bound mainland boundary and a policy matching the latest provider catalog before creating a preview." /> : null}
+          {configuration?.policies.length ? <Card size="small" title="Reviewed acquisition policies">
+            <List size="small" dataSource={configuration.policies} renderItem={policy=><List.Item>
+              <Space direction="vertical" size={2}>
+                <Space><Typography.Text>{policy.collectionKey}</Typography.Text>
+                  <Tag>{policy.approvalEvidence ? "Release operator approval" : "Human approval"}</Tag></Space>
+                <Typography.Text type="secondary">{policy.approvalEvidence
+                  ? `${policy.approvalEvidence.releaseId} · source ${policy.approvalEvidence.sourceCommit.slice(0,12)}`
+                  : `Approved by ${policy.approvedBy}`} · {new Date(policy.approvedAt).toLocaleString()}</Typography.Text>
+                {policy.approvalEvidence ? <Typography.Paragraph className="mb-0">{policy.approvalEvidence.reviewSummary}</Typography.Paragraph> : null}
+              </Space>
+            </List.Item>} />
+          </Card> : null}
           <Card size="small" title="Platform-held credential" extra={
             <Space>
               <Button size="small" icon={<KeyRound size={14} />} onClick={() => setCredentialOpen(true)}>Set / rotate</Button>

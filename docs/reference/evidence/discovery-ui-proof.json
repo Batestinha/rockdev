@@ -1,0 +1,47 @@
+{
+  "recordedAt": "2026-09-14T22:19:46.114153+00:00",
+  "completed": true,
+  "scope": "UI component behavior only; native API read fixtures, intercepted browser-only writes",
+  "checks": [
+    "Locate retains the selected physical coordinate",
+    "Presence cannot be confirmed without a current photo and GPS",
+    "Uncertain review emits no presence truth or geological assertion",
+    "VISUAL: native source preview, pointer box and independent object annotation; unmarked background stays unknown",
+    "LIDAR: native source preview, pointer box and independent object annotation; unmarked background stays unknown",
+    "Background review requires an explicit whole-window action",
+    "390px mobile review has no horizontal document overflow",
+    "Offline state disables observations and removes or disables source annotation writes"
+  ],
+  "screenshots": [
+    {
+      "file": "discovery-review-desktop.png",
+      "sha256": "fd9c387826e1156bc9e633657852d7059dfeb9250651ab3f3b64fd75ce46ef65",
+      "byteSize": 94651
+    },
+    {
+      "file": "discovery-review-mobile.png",
+      "sha256": "85f2e56e7b84703e548f1e7e61e8d08c4b80c453bd1f361f97fcb7f342177ff7",
+      "byteSize": 66157
+    },
+    {
+      "file": "discovery-annotation-visual.png",
+      "sha256": "ceb4a14ee8e43cd2a371171a2e00bf1d488830c23412143b1302f1ceb802df9d",
+      "byteSize": 650446
+    },
+    {
+      "file": "discovery-annotation-lidar.png",
+      "sha256": "23748ac1309b9b852481336062810f71884eb8c318c35de9cc92c695355c16d9",
+      "byteSize": 217524
+    }
+  ],
+  "sourceSha256": {
+    "apps/rockdev-web/src/DetectorReviewPanel.tsx": "0a1b1a20cdd5f4ac329fc4fe0a66ec8329993dbfc7946dac75a16ff45c942d7d",
+    "apps/rockdev-web/src/DiscoveryAnnotations.tsx": "81fe9a192c2dd16a84c4439e5b6b6a8d4814750c70e44b0dffaa61f6d440f749",
+    "apps/rockdev-web/src/DiscoveryLearningHistory.tsx": "3988a3cae79ecd2d16adf43833c264d657aba9fd7fd436268c381380f627b6d5",
+    "scripts/tests/discovery-browser.mjs": "219a8572f2f8d0b28811086c177719342790ce305f46b689cf334ed3e74747a0",
+    "apps/rockdev-web/test/browser-discovery.tsx": "88fe19cab7c84950ec4616dc7b0aa9cce12628392d9b7b4a2935c4121822f433"
+  },
+  "interceptedWriteCount": 4,
+  "failures": [],
+  "artifactDirectory": "/home/sidecar/rockdev-discovery-ui-proof-3"
+}
