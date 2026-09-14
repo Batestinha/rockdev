@@ -7,19 +7,19 @@ const digest=(value:unknown)=>createHash("sha256").update(canonicalJson(value)).
 const mainland=rectangle([-9.6,36.9,-6.1,42.2]);
 const madeira=rectangle([-17.28712,32.384325,-16.265312,33.128891]);
 const islands: [string,string,string,GeographicBounds,number][]=[
-  ["sma","Santa Maria","3dbb1054-1690-43a5-b7d7-1835d5f64ef5",[-25.38,36.90,-24.79,37.03],5015],
-  ["flo","Flores","f4a95aff-dd6b-42f1-88c0-e6c05cdbed0a",[-31.60,39.35,-30.78,39.53],5014],
-  ["sjo","São Jorge","a569a16d-f0ba-4aa8-a2ea-6c53b8107f1b",[-28.59,38.51,-27.47,38.76],5015],
-  ["gra","Graciosa","38ec45d9-7e1b-42b2-b933-98e33869f25b",[-28.28,38.99,-27.75,39.11],5015],
-  ["fai","Faial","adf5fe96-38b6-46bd-8864-983783dbd998",[-29.07,38.49,-28.36,38.65],5015],
-  ["cor","Corvo","216dbe14-ca2d-4910-9bc1-cc35bd85a660",[-31.25,39.66,-30.96,39.73],5014],
-  ["pic","Pico","7c4080d4-bbe2-4237-ac68-1e5c9fd1a9d3",[-28.78,38.35,-27.77,38.58],5015],
-  ["ter","Terceira","c88c3cd5-65ad-4d2d-8810-f67a8031f159",[-27.69,38.61,-26.72,38.83],5015],
-  ["smg","São Miguel","210c75c4-a401-4cea-b7a0-abb33b895a77",[-25.99,37.70,-24.99,37.92],5015],
+  ["sma","Santa Maria","3dbb1054-1690-43a5-b7d7-1835d5f64ef5",[-25.189143,36.925721,-25.008796,37.025104],5015],
+  ["flo","Flores","f4a95aff-dd6b-42f1-88c0-e6c05cdbed0a",[-31.273040,39.368485,-31.118960,39.530847],5014],
+  ["sjo","São Jorge","a569a16d-f0ba-4aa8-a2ea-6c53b8107f1b",[-28.323446,38.527067,-27.742065,38.764176],5015],
+  ["gra","Graciosa","38ec45d9-7e1b-42b2-b933-98e33869f25b",[-28.074283,39.004258,-27.935997,39.100031],5015],
+  ["fai","Faial","adf5fe96-38b6-46bd-8864-983783dbd998",[-28.839383,38.509319,-28.592891,38.648480],5015],
+  ["cor","Corvo","216dbe14-ca2d-4910-9bc1-cc35bd85a660",[-31.132692,39.666421,-31.078612,39.728811],5014],
+  ["pic","Pico","7c4080d4-bbe2-4237-ac68-1e5c9fd1a9d3",[-28.551963,38.373903,-28.021965,38.570019],5015],
+  ["ter","Terceira","c88c3cd5-65ad-4d2d-8810-f67a8031f159",[-27.382072,38.626026,-27.038869,38.805510],5015],
+  ["smg","São Miguel","210c75c4-a401-4cea-b7a0-abb33b895a77",[-25.862996,37.697389,-25.127039,37.914865],5015],
 ];
-function rights(licenseUrl:string,offlineAllowed:boolean,nonCommercial=false) {
+function rights(licenseUrl:string,offlineAllowed:boolean,nonCommercial=false,reviewedAt=REVIEWED_AT) {
   return {viewAllowed:true as const,offlineAllowed,analysisAllowed:offlineAllowed,redistributionAllowed:offlineAllowed,
-    licenseUrl,reviewedAt:REVIEWED_AT,basisSha256:digest({licenseUrl,offlineAllowed,nonCommercial,reviewedAt:REVIEWED_AT}),
+    licenseUrl,reviewedAt,basisSha256:digest({licenseUrl,offlineAllowed,nonCommercial,reviewedAt}),
     useRestrictions:nonCommercial?["NON_COMMERCIAL" as const]:[]};
 }
 export function nationalCoverageSeed():RockdevCoverageV4[] {
@@ -40,10 +40,18 @@ export function nationalCoverageSeed():RockdevCoverageV4[] {
         spatialReference:"CRS:84",layers:"ortos_2023",styles:"",format:"image/png",tileSize:256}},
     ...islands.map(([code,name,record,bounds,epsg])=>{
       const metadataUrl=`https://snig.dgterritorio.gov.pt/rndg/srv/api/records/${record}/formatters/xml`;
-      return {...defaults,sourceId:`azores-${code}-ortofotos-2024`,sourceVersion:"2024-rgb",title:`${name} · Ortofotos 2024`,territory:"AZORES",
-        coverage:rectangle(bounds),acquiredAt:"2024-01-01T00:00:00.000Z",resolutionMetres:0.1,horizontalCrs:`EPSG:${epsg}`,
-        attribution:{text:"© SRAAC/GRA",url:metadataUrl},rights:rights(metadataUrl,true,true),metadataUrl,
-        state:"UNAVAILABLE",stateReason:"The official WMS returns HTTP 403. Activation requires successful capabilities and sample-image checks."};
+      const fogo=code==="smg";
+      // Capabilities and decoded GetMap samples verified from the deployment host
+      // on 2026-09-14. Transient outages belong to provider health, not this seed.
+      // WMS draws the last listed layer on top; Fogo has separate 2021 imagery.
+      return {...defaults,sourceId:`azores-${code}-ortofotos-2024`,sourceVersion:fogo?"2024-rgb-fogo-2021":"2024-rgb",
+        title:fogo?`${name} · Ortofotos 2024 / Lagoa do Fogo 2021`:`${name} · Ortofotos 2024`,territory:"AZORES",
+        coverage:rectangle(bounds),acquiredAt:fogo?null:"2024-01-01T00:00:00.000Z",datePrecision:fogo?"UNKNOWN":"YEAR",
+        resolutionMetres:0.1,horizontalCrs:`EPSG:${epsg}`,
+        attribution:{text:"© SRAAC/GRA",url:metadataUrl},rights:rights(metadataUrl,true,true,"2026-09-14T00:00:00.000Z"),metadataUrl,
+        state:"READY",stateReason:fogo?"2024 island imagery; Lagoa do Fogo and its surroundings use 2021 imagery.":null,
+        online:{kind:"WMS_RASTER",baseUrl:`https://ambiente.azores.gov.pt/qgisserver/${code}/orto2024/qgis_mapserv.fcgi`,version:"1.3.0",
+          spatialReference:"CRS:84",layers:`ortofotomapa_2024_${code}${fogo?",ortofotomapa_2021_fogo":""}`,styles:"",format:"image/png",tileSize:256}};
     }),
   ].map(source=>RockdevCoverageV4Schema.parse(source));
 }

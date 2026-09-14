@@ -124,6 +124,8 @@ async function mask(area:RockdevGeoJsonArea,z:number,x:number,y:number):Promise<
 
 export class NationalTileService {
   private readonly pending=new Map<string,Promise<Buffer>>();
+  private activeRenders=0;
+  private readonly renderQueue:(()=>void)[]=[];
   private readonly archives=new Map<string,PMTiles>();
   private readonly health=new Map<string,{failure:string;retryAt:number}>();
   constructor(readonly catalog:RockdevMapCatalogV4,private readonly cache:TileCache,
@@ -138,9 +140,20 @@ export class NationalTileService {
     const key=createHash("sha256").update(canonicalJson({revision,sourceId,z,x,y,sources:candidates})).digest("hex");
     const hit=await this.cache.get(key).catch(()=>undefined);if(hit)return hit;
     const pending=this.pending.get(key);if(pending)return pending;
-    if(this.pending.size>=4) throw new NationalTileError("tile_capacity_busy",429);
-    const work=this.render(candidates,z,x,y).then(async result=>{await this.cache.put(key,result).catch(()=>undefined);return result;}).finally(()=>this.pending.delete(key));
+    // A viewport routinely requests dozens of tiles. Bound waiting work while
+    // keeping only four decoded images/provider requests active at a time.
+    if(this.pending.size>=128) throw new NationalTileError("tile_capacity_busy",429);
+    const work=this.queuedRender(candidates,z,x,y).then(async result=>{await this.cache.put(key,result).catch(()=>undefined);return result;}).finally(()=>this.pending.delete(key));
     this.pending.set(key,work);return work;
+  }
+  private async queuedRender(sources:RockdevCoverageV4[],z:number,x:number,y:number):Promise<Buffer> {
+    if(this.activeRenders>=4)await new Promise<void>(resolve=>this.renderQueue.push(resolve));
+    else this.activeRenders++;
+    try {return await this.render(sources,z,x,y);}
+    finally {
+      const next=this.renderQueue.shift();
+      if(next)next();else this.activeRenders--;
+    }
   }
   private async render(sources:RockdevCoverageV4[],z:number,x:number,y:number):Promise<Buffer> {
     const result=Buffer.alloc(SIZE*SIZE*4);let failed=false,contributed=false;

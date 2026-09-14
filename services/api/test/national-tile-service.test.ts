@@ -17,9 +17,30 @@ describe("national imagery delivery",()=>{
     expect(new Set(catalog.coverage.map(s=>s.territory))).toEqual(new Set(["MAINLAND","MADEIRA","AZORES"]));
     const islandImagery=catalog.coverage.filter(s=>s.territory==="AZORES"&&s.product==="ORTHOPHOTO");
     expect(islandImagery).toHaveLength(9);
-    expect(islandImagery.every(s=>s.state==="UNAVAILABLE"&&s.rights.useRestrictions.includes("NON_COMMERCIAL"))).toBe(true);
+    expect(islandImagery.every(s=>s.state==="READY"&&s.online?.spatialReference==="CRS:84"&&s.rights.useRestrictions.includes("NON_COMMERCIAL"))).toBe(true);
     expect(catalog.coverage.some(s=>s.territory==="AZORES"&&s.product==="VECTOR"&&s.state==="READY")).toBe(true);
     expect(catalog.sources.find(s=>s.sourceId==="ortofotos")).toMatchObject({kind:"XYZ_RASTER",mosaic:true});
+  });
+  it("delivers imagery at every island through the national mosaic",async()=>{
+    const catalog=nationalMapCatalog(old),bytes=await png(150);
+    const locations=[["sma",-25.145,36.956],["flo",-31.1275,39.4555],["sjo",-28.205,38.684],
+      ["gra",-28.006,39.087],["fai",-28.627,38.534],["cor",-31.112,39.670],["pic",-28.529,38.532],
+      ["ter",-27.218,38.655],["smg",-25.668,37.742]] as const;
+    const fetcher=vi.fn(async()=>new Response(Buffer.from(bytes),{headers:{"content-type":"image/png"}}));
+    const service=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch});
+    for(const [code,lon,lat] of locations) {
+      const z=17,x=Math.floor((lon+180)/360*2**z),y=Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*2**z);
+      const pixels=await sharp(await service.tile("ortofotos",catalog.catalogVersion,z,x,y)).ensureAlpha().raw().toBuffer();
+      expect(pixels[3],code).toBe(255);
+      const request=fetcher.mock.calls.at(-1) as unknown as [URL];
+      expect(request[0].pathname).toContain(`/qgisserver/${code}/orto2024/`);
+      expect(request[0].searchParams.get("crs")).toBe("CRS:84");
+      expect(request[0].searchParams.get("bbox")).toBe(tileBounds(z,x,y).join(","));
+    }
+    expect(fetcher).toHaveBeenCalledTimes(9);
+    expect(catalog.coverage.find(s=>s.sourceId==="azores-smg-ortofotos-2024")).toMatchObject({
+      acquiredAt:null,datePrecision:"UNKNOWN",title:expect.stringContaining("2021"),
+      online:{layers:"ortofotomapa_2024_smg,ortofotomapa_2021_fogo"}});
   });
   it("orders newer coverage before older, then resolves equal dates by resolution",()=>{
     const a={...nationalCoverageSeed()[0]!,coverage:rectangle(bounds)};
@@ -48,6 +69,23 @@ describe("national imagery delivery",()=>{
     const service=new NationalTileService(catalog,cache,{fetch:vi.fn(async()=>new Response("denied",{status:403})) as typeof fetch});
     await expect(service.tile("ortofotos",catalog.catalogVersion,...coords)).rejects.toMatchObject({code:"provider_http_403"});
     expect(cache.put).not.toHaveBeenCalled();expect(service.providerHealth()[catalog.coverage[0]!.sourceId]?.failure).toBe("provider_http_403");
+  });
+  it("queues a viewport burst while limiting concurrent renders and sharing duplicate requests",async()=>{
+    const catalog=nationalMapCatalog(old);
+    catalog.coverage=[{...nationalCoverageSeed()[0]!,coverage:rectangle([-180,-85,180,85]),hosted:[]}];
+    const bytes=await png(100);let active=0,peak=0,release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    const fetcher=vi.fn(async()=>{active++;peak=Math.max(peak,active);await gate;active--;
+      return new Response(Buffer.from(bytes),{headers:{"content-type":"image/png"}});});
+    const service=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch});
+    const requests=Array.from({length:32},(_,i)=>service.tile("ortofotos",catalog.catalogVersion,8,115+i%8,90+Math.floor(i/8)));
+    requests.push(service.tile("ortofotos",catalog.catalogVersion,8,115,90));
+    const settled=Promise.allSettled(requests);
+    try {await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(4));}finally{release();}
+    const results=await settled;
+    expect(results.filter(r=>r.status==="rejected")).toEqual([]);
+    expect(fetcher).toHaveBeenCalledTimes(32);expect(peak).toBeLessThanOrEqual(4);
+    expect(results[0]).toEqual(results[32]);
   });
   it("keeps online imagery available when evictable cache storage is full or unavailable",async()=>{
     const catalog=nationalMapCatalog(old);catalog.coverage=[{...nationalCoverageSeed()[0]!,coverage:rectangle(bounds),hosted:[]}];

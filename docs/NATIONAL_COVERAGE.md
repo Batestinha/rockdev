@@ -104,11 +104,23 @@ Historical contracts and snapshots remain readable; deployed SQL is append-only.
 - DGT 2025 RGB WMS capabilities respond successfully and support EPSG:3857.
 - Madeira 2023 QGIS WMS capabilities respond successfully and advertise CRS:84
   and EPSG:5016. Web Mercator tiles therefore need reprojection.
-- Azores 2024 metadata for all nine islands is accessible through SNIG. The
-  official WMS endpoints return HTTP 403 from strongsidecar. Keep these sources
-  explicitly unavailable until service access and sample output are verified.
+- On 2026-09-14 all nine Azores WMS services returned decoded 256-pixel imagery
+  from strongsidecar. The catalog enables their official CRS:84 endpoints and
+  uses the coverage bounds advertised by each service. Runtime provider health
+  handles temporary outages; an old HTTP 403 must not permanently disable them.
+- São Miguel overlays the separate 2021 Lagoa do Fogo layer on the 2024 island
+  layer. Its title and coverage note identify both dates; the mixed mosaic does
+  not claim a single acquisition date. Samples inside and outside Fogo matched
+  their respective 2021 and 2024 layers.
 - Azores non-commercial attribution requirements match the user's selected use.
 - The Geofabrik Portugal extract includes both archipelagos.
+
+Imagery delivery queues normal viewport bursts, deduplicates identical requests,
+and limits rendering to four concurrent jobs with at most 128 pending tiles.
+Cache hits do not wait for providers. DGT's HTTPS service was timing out during
+the 2026-09-14 investigation; retained imagery still loads, but uncached mainland
+coverage depends on the official service recovering. Provider failure must not
+be cached as an empty successful tile.
 
 ## Validation and rollout
 
