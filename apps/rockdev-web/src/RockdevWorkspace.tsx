@@ -408,7 +408,7 @@ export function RockdevWorkspace({
           setParentCandidatesError(caught instanceof Error
             ? caught.message : "Could not load valid parent places");
         }
-      }).finally(()=>{if(!controller.signal.aborted)setDetectorLoading(false);});
+      });
     }, 180);
     return () => {
       window.clearTimeout(timer);
@@ -571,9 +571,13 @@ export function RockdevWorkspace({
   },[selectedDetectorCandidateId,offline.online,detectorReloadVersion]);
 
   useEffect(() => {
-    if (!offline.online || !detectorEnabled || !viewport) return;
+    if (!offline.online || !detectorEnabled || !viewport) {
+      setDetectorLoading(false);
+      return;
+    }
     if (viewport.east - viewport.west > 5 || viewport.north - viewport.south > 5) {
       setDetectorCandidates([]);
+      setDetectorLoading(false);setDetectorTruncated(false);
       setDetectorError("Zoom into a bounded area to load LiDAR candidates.");
       return;
     }
