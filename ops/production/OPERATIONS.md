@@ -147,7 +147,7 @@ Enable `ROCKDEV_DETECTOR_TUNING_ENABLED` in both services only after migration 0
 individual Areas. The existing terrain worker executes paired SHADOW jobs through its normal
 queue; manual activation pauses the Area policy.
 
-Current production images require `ROCKDEV_MIGRATION_TARGET=079_national_trigger_privileges.sql`.
+Current production images require `ROCKDEV_MIGRATION_TARGET=080_national_active_client_guard.sql`.
 Migration 079 removes the default public execute grants from the national
 offline and map-pack trigger functions. This preserves the existing retention,
 attachment and Drawpile worker privilege checks and keeps trigger enforcement
@@ -567,7 +567,7 @@ rockdev_compose stop map-acquisition-bootstrap
 rockdev_compose rm --force map-acquisition-bootstrap
 rockdev_compose up --detach database mergin-database mergin-redis
 rockdev_compose run --rm --no-deps bootstrap-roles
-# Current images require ROCKDEV_MIGRATION_TARGET=079_national_trigger_privileges.sql.
+# Current images require ROCKDEV_MIGRATION_TARGET=080_national_active_client_guard.sql.
 rockdev_compose run --rm --no-deps migrate
 rockdev_compose run --rm --no-deps mergin-data-init
 rockdev_compose run --rm --no-deps mergin-init

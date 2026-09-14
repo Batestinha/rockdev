@@ -574,7 +574,7 @@ async function main() {
     "ROCKDEV_DETECTOR_GENERATION_ENABLED=false",
     "ROCKDEV_DETECTOR_TUNING_ENABLED=false",
     "ROCKDEV_LNEG_EXPERIMENT_ENABLED=false",
-    "ROCKDEV_MIGRATION_TARGET=079_national_trigger_privileges.sql",
+    "ROCKDEV_MIGRATION_TARGET=080_national_active_client_guard.sql",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);
