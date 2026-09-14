@@ -115,7 +115,7 @@ const receiptBody = {
     canonicalPixelSha256:
       "cbf6bf51fff5d3809d7df963af5c55f605980451d9114cfb83761b88cf6d1ec4",
     pixelDecoderSha256:
-      "b1c72c2f72606d92974f2b560e840efdd9dc3080d3b44c92836bb2b00b0b9264",
+      "92e7108cdffa41c5a4e465a2f12088bc529a50aa58b2879b140cacf6022c1759",
     verifiedAt: "2026-08-19T10:00:01.000Z",
   },
 };

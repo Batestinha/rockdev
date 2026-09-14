@@ -19,7 +19,7 @@
     "fastify": "^5.8.5",
     "pg": "^8.22.0",
     "pmtiles": "4.4.0",
-    "sharp": "0.35.3",
+    "sharp": "0.35.4",
     "zod": "^3.25.76",
     "@topomare/rockdev-map-delivery": "0.1.0"
   },

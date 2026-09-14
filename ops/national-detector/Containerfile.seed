@@ -8,7 +8,9 @@ LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.national-seed-sha256=${ROCKDEV_NATIONAL_SEED_SHA256}
 COPY --chmod=0555 ops/national-detector/seed.mjs /usr/local/lib/rockdev/national-seed.mjs
-COPY --from=national_seed --chown=62004:62004 / /seed/
-RUN find /seed -type d -exec chmod 0500 {} + && find /seed -type f -exec chmod 0400 {} +
+COPY --from=national_seed --chown=62004:62004 --chmod=0400 / /seed/
+# Set directory search permission without copying every large data file into
+# another image layer merely to change its mode.
+RUN find /seed -type d -exec chmod 0500 {} +
 USER 62004:62004
 ENTRYPOINT ["node","/usr/local/lib/rockdev/national-seed.mjs"]

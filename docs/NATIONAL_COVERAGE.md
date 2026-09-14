@@ -245,3 +245,24 @@ outputs have been inspected. Never fabricate coverage or create dummy Areas.
 - Still required: final image builds and signed coordinated
   rollout, host map-pack admission, seed/bootstrap and production field-v3
   route activation. Production deployment and domain data are unchanged.
+
+## Release packaging checkpoint
+
+- Sharp is pinned to 0.35.4 with libheif 1.23.2 for the maintainer's
+  GHSA-rgj7-g3m4-5g8c fix. The executable pixel known answer is unchanged;
+  the version-bound decoder manifest SHA-256 is now
+  `92e7108cdffa41c5a4e465a2f12088bc529a50aa58b2879b140cacf6022c1759`.
+  Set `ROCKDEV_PIXEL_DECODER_SHA256` to the digest verified in the built image.
+  Pixel tests (2), media tests (70), Mergin attachment tests (24), Drawpile
+  command tests (25), and national imagery/cache tests (9) pass. Historical
+  source receipts retain their original decoder evidence.
+- The seed image sets data files to 0400 during COPY and then changes directory
+  search permissions only. This preserves the 0500/0400 access contract without
+  creating another data layer for file permission changes.
+- Real retained base-vector tiles decoded for Porto, Funchal, Ponta Delgada and
+  Selvagem Grande. The reviewed host renderer changes exactly the profile and
+  RockDev heavy-security overlay; apply those verified differences under the
+  heavy-work lock rather than rerunning the full host bootstrap.
+- Signing uses the existing `diogo-local-migration` key on DESKTOP-KGCBJ2J in
+  namespace `topomare-local-release-v1`. That desktop was offline during image
+  preparation; a request to bring it online is pending. Do not replace host trust.
