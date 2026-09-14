@@ -15,7 +15,7 @@ const output = join(root, `detector-final-${Date.now().toString(36)}`);
 await mkdir(output, { mode: 0o700 });
 const url = new URL((await readFile(join(root, "test-database-url"), "utf8")).trim());
 if (url.hostname !== "127.0.0.1" || url.port !== "55437" || url.pathname !== "/rockdev") throw new Error("owned isolated database required");
-const migration = JSON.parse(await readFile(join(root, "national-migration-acceptance-final.json"), "utf8"));
+const migration = JSON.parse(await readFile(process.env.ROCKDEV_NATIONAL_SMOKE_MIGRATION_REPORT ?? join(root, "national-migration-acceptance-final.json"), "utf8"));
 const template = migration.databases[0];
 if (migration.passed !== true || !/^national_fresh_[a-z0-9]+$/.test(template)) throw new Error("verified fresh template required");
 const admin = new pg.Client({ connectionString: new URL("/postgres", url).toString() });

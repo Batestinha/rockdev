@@ -36,4 +36,4 @@ const worker=new NationalDetectorWorker({dataRoot:output,pythonExecutable:resolv
   extractorImageDigest:'sha256:'+'a'.repeat(64),apiOrigin:'http://fixture.invalid',importToken:'development-fixture',pollMilliseconds:1000,detectorGenerationEnabled:true});
 assert(await worker.runLearning('training'));assert(receipt);assert(await worker.runRanking());assert(ranked);
 const report={passed:true,trainingItems:2000,rankingBatch:32,holdout:receipt.holdout,output};
-await writeFile(root+'/map-fixes-learning-memory.json',JSON.stringify(report,null,2)+'\n',{mode:0o600});console.log(JSON.stringify(report));
+await writeFile(process.env.ROCKDEV_LEARNING_MEMORY_REPORT??root+'/map-fixes-learning-memory.json',JSON.stringify(report,null,2)+'\n',{mode:0o600});console.log(JSON.stringify(report));
