@@ -12,6 +12,7 @@ import { canonicalJson, NationalDetectorWorkSchema, NationalDetectorRunSchema, N
   NationalRankingWorkSchema,rockdevDetectorScores,
   type NationalManualWork, type NationalDetectorWork, type NationalDetectorRun } from "@topomare/rockdev-contracts";
 import type { TerrainDetectorWorkerConfig } from "./config.js";
+import { nativeEnvironment } from './native-environment.js';
 
 const digest=(v:unknown)=>createHash("sha256").update(canonicalJson(v)).digest("hex");
 const GiB=1024**3;
@@ -38,8 +39,7 @@ async function maybeJson(path:string) {try{return JSON.parse((await bytes(path,6
 async function run(command:string,args:string[],signal:AbortSignal) {
   await new Promise<void>((resolve,reject)=>{
     const child=spawn(command,args,{shell:false,stdio:["ignore","ignore","inherit"],signal,
-      env:Object.fromEntries(["PATH","LANG","LC_ALL","PROJ_DATA","GDAL_DATA","GDAL_DRIVER_PATH"]
-        .flatMap(k=>process.env[k]===undefined?[]:[[k,process.env[k]!]]))});
+      env:nativeEnvironment()});
     const timer=setTimeout(()=>child.kill("SIGKILL"),20*60*1000);
     child.once("error",reject);child.once("exit",code=>{clearTimeout(timer);code===0?resolve():reject(new Error("national GIS stage failed"));});
   });

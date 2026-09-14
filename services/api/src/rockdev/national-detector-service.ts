@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson, NationalDetectorSourceSchema, NationalDetectorProfileSchema, NationalDetectorWorkSchema,
   NationalDetectorRunSchema, NationalDetectorStageReceiptSchema, RockdevDetectorCandidatesResponseSchema,
+  RockdevDetectorMapPageSchema,
   RockdevDetectorCandidateReviewV3RequestSchema,
   type NationalModelReceipt,
   type NationalDetectorWork, type NationalDetectorProfile, type NationalDetectorSource,
@@ -22,6 +23,8 @@ export class NationalDetectorError extends Error {
 }
 function fail(code:string, message:string):never {throw new NationalDetectorError(code,message);}
 const stages = ["ACQUIRE","PREPARE","SCAN","PUBLISH","COMPLETED"] as const;
+type CandidateQuery={west:number;south:number;east:number;north:number;minimumScore?:number|undefined;status?:string|undefined;limit:number;offset:number};
+type CandidateModels=(profileIds:string[])=>Promise<Map<string,NationalModelReceipt>>;
 export function nationalHalo(profile:NationalDetectorProfile):number {
   const c=profile.configuration;
   // Two descents cover all seeds competing at an owned landing; component
@@ -31,6 +34,9 @@ export function nationalHalo(profile:NationalDetectorProfile):number {
 }
 // Apply suppression at read/training time as well as publication. Later human
 // decisions therefore affect old runs without changing retained evidence.
+// The lateral lookup below starts with actual negative reviews. A spatial
+// scan followed by a review lookup for every nearby unreviewed candidate is
+// needlessly expensive, especially before any field reviews exist.
 export const nationalUnsuppressed = `NOT EXISTS (
   SELECT 1 FROM rockdev.development_place_containers p WHERE (p.lifecycle IN ('BUSTED','ARCHIVED') OR p.tombstoned_at IS NOT NULL) AND ST_DWithin(p.footprint::geography,c.location::geography,250))
   AND NOT EXISTS (SELECT 1 FROM rockdev.boulders b WHERE b.place_epoch=2
@@ -38,9 +44,11 @@ export const nationalUnsuppressed = `NOT EXISTS (
     AND ST_DWithin(b.location::geography,c.location::geography,250))
   AND NOT EXISTS (SELECT 1 FROM rockdev.detector_field_negative_suppressions_v4 n
     WHERE ST_DWithin(n.location::geography,c.location::geography,250))
-  AND NOT EXISTS (SELECT 1 FROM rockdev.national_effective_reviews nr
-    JOIN rockdev.national_detector_candidates nc ON nc.id=nr.candidate_id
-    WHERE nr.label='NEGATIVE' AND nc.id<>c.id AND ST_DWithin(nc.location::geography,c.location::geography,250))`;
+  AND NOT EXISTS (SELECT 1 FROM
+    (SELECT candidate_id FROM rockdev.national_effective_reviews WHERE label='NEGATIVE' OFFSET 0) nr
+    CROSS JOIN LATERAL (SELECT id,location FROM rockdev.national_detector_candidates
+      WHERE id=nr.candidate_id OFFSET 0) nc
+    WHERE nc.id<>c.id AND ST_DWithin(nc.location::geography,c.location::geography,250))`;
 
 export class NationalDetectorService {
   constructor(private readonly pool:DatabasePool) {}
@@ -205,31 +213,55 @@ export class NationalDetectorService {
       return {replayed:false};
     });
   }
-  async candidates(q:{west:number;south:number;east:number;north:number;minimumScore?:number|undefined;status?:string|undefined;limit:number;offset:number},models?:(profileIds:string[])=>Promise<Map<string,NationalModelReceipt>>) {
+  private async candidateRows(q:CandidateQuery,models?:CandidateModels,compact=false,candidateId?:string) {
     const profiles=(await this.pool.query<{id:string}>(`SELECT p.id FROM rockdev.national_detector_profiles p
       WHERE p.geography && ST_MakeEnvelope($1,$2,$3,$4,4326) AND EXISTS(SELECT 1 FROM rockdev.national_model_activations a
         JOIN rockdev.national_detector_training_snapshots t ON t.id=a.snapshot_id WHERE t.profile_sha256=p.profile_sha256) LIMIT 101`,[q.west,q.south,q.east,q.north])).rows;
     if(profiles.length>100)fail('viewport_too_large','Zoom in to rank candidates from fewer source geographies');
     const active=models?await models(profiles.map(p=>p.id)):new Map<string,NationalModelReceipt>();
+    // The heuristic index can serve the first page without sorting/detoasting
+    // the whole viewport when no model is active. Keep model-backed ordering.
+    const score=active.size?"COALESCE(prediction.ensemble_score,c.heuristic_score)":"c.heuristic_score";
     const status=`CASE review.label WHEN 'POSITIVE' THEN 'CONFIRMED' WHEN 'NEGATIVE' THEN 'NEGATIVE'
-      ELSE CASE WHEN prediction.heuristic_score>=.35 AND prediction.model_score>=.5 AND prediction.ensemble_score>=.55 THEN 'MODEL_PREDICTED' ELSE 'UNREVIEWED' END END`;
-    const rows=await this.pool.query<{id:string;job_id:string;evidence:Record<string,unknown>;generated_at:Date;profile_id:string;
+      ELSE ${active.size?"CASE WHEN prediction.heuristic_score>=.35 AND prediction.model_score>=.5 AND prediction.ensemble_score>=.55 THEN 'MODEL_PREDICTED' ELSE 'UNREVIEWED' END":"'UNREVIEWED'"} END`;
+    // Keep the completed job lookup dependent on the candidate. Queue growth
+    // otherwise makes PostgreSQL underestimate visible rows and sort the whole
+    // viewport instead of reading the score index until the page is full.
+    const rows=await this.pool.query<{id:string;location:unknown;job_id:string;evidence:Record<string,unknown>;generated_at:Date;profile_id:string;
       profile:NationalDetectorProfile;source_id:string;source_version:string;spatial_block:string;label:string|null;
-      candidate_status:string;model_score:number|null;ensemble_score:number}>(`SELECT c.*,r.generated_at,j.profile_id,j.source_id,j.source_version,p.profile,review.label,
-        ${status} candidate_status,prediction.model_score,COALESCE(prediction.ensemble_score,(c.evidence->>'weightedScore')::double precision) ensemble_score
+      candidate_status:string;model_score:number|null;ensemble_score:number}>(`SELECT ${compact?'c.id,ST_AsGeoJSON(c.location)::json location':'c.*,r.generated_at,j.profile_id,j.source_id,j.source_version,p.profile,review.label'},
+        ${status} candidate_status,prediction.model_score,${score} ensemble_score
       FROM rockdev.national_detector_candidates c JOIN rockdev.national_detector_runs r ON r.job_id=c.job_id
-      JOIN rockdev.national_detector_jobs j ON j.id=c.job_id JOIN rockdev.national_detector_profiles p ON p.id=j.profile_id
+      JOIN LATERAL (SELECT * FROM rockdev.national_detector_jobs WHERE id=c.job_id AND stage='COMPLETED' OFFSET 0) j ON true
+      JOIN rockdev.national_detector_profiles p ON p.id=j.profile_id
       LEFT JOIN rockdev.national_effective_reviews review ON review.candidate_id=c.id AND review.label<>'UNSURE'
       LEFT JOIN rockdev.national_candidate_predictions prediction ON prediction.candidate_id=c.id AND prediction.snapshot_id=ANY($9::uuid[])
       WHERE j.stage='COMPLETED' AND c.location && ST_MakeEnvelope($1,$2,$3,$4,4326)
-        AND COALESCE(prediction.ensemble_score,(c.evidence->>'weightedScore')::double precision)>=$5
+        AND ($10::uuid IS NULL OR c.id=$10)
+        AND ${score}>=$5
         AND ($6::text IS NULL OR ${status}=$6) AND ${nationalUnsuppressed}
         AND NOT EXISTS (SELECT 1 FROM rockdev.national_detector_candidates newer
           JOIN rockdev.national_detector_jobs nj ON nj.id=newer.job_id
           WHERE nj.stage='COMPLETED' AND ST_DWithin(newer.location::geography,c.location::geography,12)
             AND (nj.queued_at,nj.job_key,newer.id)>(j.queued_at,j.job_key,c.id)
             AND NOT EXISTS(SELECT 1 FROM rockdev.national_detector_reviews own WHERE own.candidate_id=c.id AND own.label<>'UNSURE'))
-      ORDER BY ensemble_score DESC,c.id LIMIT $7 OFFSET $8`,[q.west,q.south,q.east,q.north,q.minimumScore??0,q.status??null,q.limit+1,q.offset,[...active.values()].map(m=>m.snapshotId)]);
+      ORDER BY ensemble_score DESC,c.id LIMIT $7 OFFSET $8`,[q.west,q.south,q.east,q.north,q.minimumScore??0,q.status??null,q.limit+1,q.offset,[...active.values()].map(m=>m.snapshotId),candidateId??null]);
+    return rows;
+  }
+  async mapCandidates(q:CandidateQuery,models?:CandidateModels) {
+    const rows=await this.candidateRows(q,models,true);
+    return RockdevDetectorMapPageSchema.parse({candidates:rows.rows.slice(0,q.limit).map(r=>({
+      candidateId:r.id,location:r.location,candidateKind:'CLIFF_TOE',status:r.candidate_status,ensembleScore:r.ensemble_score,
+    })),...(rows.rows.length>q.limit?{nextCursor:String(q.offset+q.limit)}:{})});
+  }
+  async candidate(candidateId:string,models?:CandidateModels) {
+    const point=(await this.pool.query<{x:number;y:number}>(
+      'SELECT ST_X(location) x,ST_Y(location) y FROM rockdev.national_detector_candidates WHERE id=$1',[candidateId])).rows[0];
+    if(!point)return;
+    return (await this.candidates({west:point.x-0.000001,south:point.y-0.000001,east:point.x+0.000001,north:point.y+0.000001,limit:1,offset:0},models,candidateId)).candidates[0];
+  }
+  async candidates(q:CandidateQuery,models?:CandidateModels,candidateId?:string) {
+    const rows=await this.candidateRows(q,models,false,candidateId);
     return RockdevDetectorCandidatesResponseSchema.parse({candidates:rows.rows.slice(0,q.limit).map(r=>{
       const e=r.evidence;
       return {candidateId:r.id,runId:r.job_id,detectorKind:"CLIFF_TOE_APRON",candidateKind:"CLIFF_TOE",

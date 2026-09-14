@@ -1,3 +1,4 @@
+import { nativeEnvironment } from "./native-environment.js";
 import { createHash, randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { constants } from "node:fs";
@@ -157,10 +158,7 @@ async function digestFile(path: string, maximumBytes: number): Promise<{
 }
 
 async function execute(command: string, arguments_: string[]): Promise<void> {
-  const childEnvironment = Object.fromEntries([
-    "PATH", "LANG", "LC_ALL", "PROJ_DATA", "GDAL_DATA", "GDAL_DRIVER_PATH",
-    "GEOTIFF_CSV", "GTIFF_REPORT_COMPD_CS", "REPORT_COMPD_CS",
-  ].flatMap((name) => process.env[name] === undefined ? [] : [[name, process.env[name]!]]));
+  const childEnvironment = nativeEnvironment();
   await new Promise<void>((resolvePromise, reject) => {
     const child = spawn(command, arguments_, {
       shell: false,

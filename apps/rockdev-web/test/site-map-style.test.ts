@@ -6,8 +6,24 @@ import { describe, expect, it } from "vitest";
 import { catalogStyle, mapPointsGeoJson } from "../src/PlaceMap.js";
 import { mapMarkerImageId, mapMarkerKinds } from "../src/presentation-registry.js";
 import { boundaryFootprint, geometryDraftGeoJson } from "../src/place-geometry-map.js";
+import {mapSelectionVisibilityOperations} from '../src/site-map-policy.js';
 
 describe("resident MapLibre basemap stacks", () => {
+  it('keeps the vector map below national imagery on initial load and selection changes',()=>{
+    const catalog={catalogVersion:'national',sources:[
+      {sourceId:'vector',sourceVersion:'v1',role:'VECTOR_BASEMAP',kind:'VECTOR_PMTILES',vectorSchema:'PROTOMAPS',archiveUrl:'https://example.test/vector.pmtiles'},
+      {sourceId:'ortofotos',sourceVersion:'v1',role:'IMAGERY_BASEMAP',kind:'XYZ_RASTER',tileSize:256,minimumZoom:0,maximumZoom:19,
+        urlTemplate:'https://example.test/tiles/{z}/{x}/{y}.png',coverage:{type:'Polygon',coordinates:[[[-10,37],[-6,37],[-6,42],[-10,37]]]}},
+    ]} as unknown as RockdevMapCatalog;
+    const style=catalogStyle(catalog,'ortofotos',[],false,true);
+    expect(style.layers.filter(layer=>layer.id.startsWith('rockdev-base:vector:')).every(layer=>layer.layout?.visibility==='visible')).toBe(true);
+    expect(style.layers.some(layer=>layer.id==='rockdev-base:ortofotos:coverage-mask')).toBe(false);
+    for(const selected of ['vector','ortofotos','vector','ortofotos']) {
+      const operations=new Map(mapSelectionVisibilityOperations(catalog,selected,[]).map(op=>[op.layerId,op.visibility]));
+      expect(operations.get('rockdev-base:vector:earth')).toBe('visible');
+      expect(operations.get('rockdev-base:ortofotos:raster')).toBe(selected==='ortofotos'?'visible':'none');
+    }
+  });
   it("closes a drawn boundary without mutating its vertices or inventing a label point", () => {
     const vertices:[number,number][]=[[-9,38],[-8.99,38],[-9,38.01]];
     const footprint=boundaryFootprint(vertices);

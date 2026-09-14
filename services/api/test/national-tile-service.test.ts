@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import sharp from "sharp";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { PMTiles } from 'pmtiles';
 import { coverageAtTile, rectangle, tileBounds, RockdevMapCatalogV3Schema, RockdevCoverageV4Schema } from "@topomare/rockdev-contracts";
 import { nationalCoverageSeed, nationalMapCatalog } from "../src/rockdev/national-map-catalog.js";
 import { NationalTileService, reprojectWms, wmsRequest, type TileCache } from "../src/rockdev/national-tile-service.js";
@@ -11,6 +12,55 @@ const coords=[9,243,196] as const;
 const bounds=tileBounds(...coords);
 async function png(red:number) {return sharp({create:{width:256,height:256,channels:4,background:{r:red,g:0,b:0,alpha:1}}}).png().toBuffer();}
 describe("national imagery delivery",()=>{
+  afterEach(()=>vi.restoreAllMocks());
+  it('retains local pixels during an outage without caching partial tiles or accepting them in packs',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!,local=await png(210);
+    const split=(bounds[0]+bounds[2])/2;
+    catalog.coverage=[{...base,coverage:rectangle(bounds),hosted:[{
+      archiveUrl:'https://example.test/local.pmtiles',archiveSha256:'a'.repeat(64),archiveByteSize:1000,
+      coverage:rectangle([bounds[0],bounds[1],split,bounds[3]]),minimumZoom:0,maximumZoom:19,
+    }]}];
+    vi.spyOn(PMTiles.prototype,'getZxy').mockResolvedValue({data:Uint8Array.from(local).buffer});
+    const cache={get:vi.fn(async()=>undefined),put:vi.fn(async()=>{})};
+    const fetcher=vi.fn(async()=>{throw new TypeError('fetch failed',{cause:{code:'UND_ERR_CONNECT_TIMEOUT'}});});
+    const service=new NationalTileService(catalog,cache,{archiveRoot:'/unused-fixture',fetch:fetcher as typeof fetch});
+    const delivery=await service.browserTile('ortofotos',catalog.catalogVersion,...coords);
+    expect(delivery.complete).toBe(false);
+    const pixels=await sharp(delivery.bytes).ensureAlpha().raw().toBuffer();
+    expect(pixels[(100*256+32)*4]).toBe(210);
+    expect(pixels[(100*256+224)*4+3]).toBe(0);
+    await expect(service.tile('ortofotos',catalog.catalogVersion,...coords)).rejects.toMatchObject({code:'partial_provider_outage'});
+    expect(cache.put).not.toHaveBeenCalled();expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+  it('allows one recovery probe, then obtains each waiting tile at its own coordinates',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
+    catalog.coverage=[{...base,coverage:rectangle([-180,-85,180,85]),hosted:[]}];
+    const now=vi.spyOn(Date,'now').mockReturnValue(100000);
+    let release!:()=>void;const gate=new Promise<void>(resolve=>{release=resolve;});
+    let recovering=false;
+    const fetcher=vi.fn(async(url:URL|RequestInfo)=>{
+      if(!recovering)throw new TypeError('offline');
+      await gate;
+      return new Response(await png(Number(new URL(String(url)).searchParams.get('bbox')!.split(',')[0])<0?100:200),{headers:{'content-type':'image/png'}});
+    });
+    const service=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch});
+    await expect(service.tile('ortofotos',catalog.catalogVersion,3,2,3)).rejects.toMatchObject({code:'provider_transport_failed'});
+    now.mockReturnValue(161000);recovering=true;
+    const left=service.tile('ortofotos',catalog.catalogVersion,3,2,3),right=service.tile('ortofotos',catalog.catalogVersion,3,5,3);
+    await vi.waitFor(()=>expect(fetcher).toHaveBeenCalledTimes(2));release();
+    const pixels=await Promise.all([left,right].map(async pending=>sharp(await pending).raw().toBuffer()));
+    expect(pixels.map(p=>p[0])).toEqual([100,200]);expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(service.providerHealth()).toEqual({});
+  });
+  it.each([
+    [()=>Promise.reject(new TypeError('TLS',{cause:{code:'CERT_HAS_EXPIRED'}})),'provider_tls_failed'],
+    [()=>Promise.resolve(new Response('<ServiceException/>',{headers:{'content-type':'text/xml'}})),'provider_wms_exception'],
+    [()=>Promise.resolve(new Response('invalid image',{headers:{'content-type':'image/png'}})),'provider_image_decode_failed'],
+  ])('distinguishes transport, WMS and decode failures (%#)',async(fetcher,code)=>{
+    const catalog=nationalMapCatalog(old);catalog.coverage=[{...nationalCoverageSeed()[0]!,coverage:rectangle(bounds),hosted:[]}];
+    const service=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch});
+    await expect(service.tile('ortofotos',catalog.catalogVersion,...coords)).rejects.toMatchObject({code});
+  });
   it("publishes all territories with zero places and honest island availability",()=>{
     const catalog=nationalMapCatalog(old);
     expect(catalog.schemaVersion).toBe(4);

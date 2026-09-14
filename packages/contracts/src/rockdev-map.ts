@@ -918,6 +918,23 @@ export const RockdevCoverageResponseV4Schema=z.object({
 }).strict();
 export type RockdevCoverageResponseV4=z.infer<typeof RockdevCoverageResponseV4Schema>;
 
+const CoverageWorkCountsSchema=z.object({
+  total:z.number().int().nonnegative(),completed:z.number().int().nonnegative(),
+  active:z.number().int().nonnegative(),failed:z.number().int().nonnegative(),
+  lastProgressAt:IsoDateTimeSchema.nullable(),
+}).strict();
+export const RockdevCoverageStatusV4Schema=z.object({
+  schemaVersion:z.literal(4),contract:z.literal('topomare.rockdev.coverage-status.v4'),catalogVersion:NonEmptyIdentifierSchema,
+  controls:RockdevCoverageResponseV4Schema.shape.controls,health:RockdevCoverageResponseV4Schema.shape.health,
+  territories:z.array(CoverageWorkCountsSchema.extend({territory:RockdevTerritorySchema})).max(3),
+  acquisition:CoverageWorkCountsSchema.extend({unavailable:z.number().int().nonnegative()}),
+  viewport:z.object({state:z.enum(['UNCONFIGURED','QUEUED','ACQUIRING','SCANNING','PROCESSED','PAUSED']),
+    total:z.number().int().nonnegative(),completed:z.number().int().nonnegative(),
+    acquisitionTotal:z.number().int().nonnegative(),acquisitionCompleted:z.number().int().nonnegative(),
+  }).strict().nullable(),
+}).strict();
+export type RockdevCoverageStatusV4=z.infer<typeof RockdevCoverageStatusV4Schema>;
+
 const NationalImagerySourceSchema = z.object({
   ...MapSourceCommonV3,
   minimumZoom: z.number().int().min(0).max(24),

@@ -215,6 +215,7 @@ export class NationalTrainingService {
     });
   }
   async activeModels(profileIds:string[]) {
+    if(!profileIds.length)return new Map<string,NationalModelReceipt>();
     const rows=await this.pool.query<{snapshot:NationalTrainingSnapshot;receipt:NationalModelReceipt}>(`SELECT DISTINCT ON (t.profile_sha256) t.snapshot,m.receipt
       FROM rockdev.national_model_activations a JOIN rockdev.national_detector_models m ON m.snapshot_id=a.snapshot_id
       JOIN rockdev.national_detector_training_snapshots t ON t.id=m.snapshot_id

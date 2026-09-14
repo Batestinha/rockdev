@@ -1,5 +1,5 @@
 import type {
-  RockdevDetectorCandidateMapItem,
+  RockdevDetectorMapMarker,
   RockdevMapCatalog,
   RockdevMapSource,
   RockdevPlaceV3,
@@ -17,6 +17,8 @@ import type { TerrainTool } from "./MapLayerControl.js";
 import { installPersistentPmtilesProtocol } from "./offline-pmtiles.js";
 import {
   baseLayerIds,
+  usesVectorFallback,
+  visibleBaseSourceIds,
   baseLayerPrefix,
   DETECTOR_CANDIDATE_HIT_LAYER_IDS,
   mapSelectionVisibilityOperations,
@@ -172,7 +174,7 @@ export function catalogStyle(
   for (const vectorBase of bases.filter((source) => source.kind === "VECTOR_PMTILES")) {
     const source = sourceName(catalog, vectorBase);
     const prefix = baseLayerPrefix(vectorBase.sourceId);
-    const layout = visibility(vectorBase.sourceId === baseSourceId);
+    const layout = visibility(visibleBaseSourceIds(catalog,baseSourceId).has(vectorBase.sourceId));
     if (vectorBase.sourceLayer) {
       layers.push({
         id: `${prefix}generic`, type: "line", source, "source-layer": vectorBase.sourceLayer,
@@ -231,7 +233,7 @@ export function catalogStyle(
       id: `${prefix}raster`, type: "raster", source: sourceName(catalog, base), layout,
       paint: { "raster-fade-duration": 0 },
     });
-    if (base.role === "SATELLITE_BASEMAP" || base.role === "IMAGERY_BASEMAP") {
+    if ((base.role === "SATELLITE_BASEMAP" || base.role === "IMAGERY_BASEMAP") && !usesVectorFallback(base)) {
       const maskSource = `rockdev-base-mask:${base.sourceId}`;
       sources[maskSource] = { type: "geojson", data: coverageMask(base) };
       layers.push({
@@ -394,7 +396,7 @@ function addInteractiveLayers(
   instance: MapLibreMap,
   hierarchyPlaces: RockdevPlaceV3[],
   selectedPlaceId: string | undefined,
-  detectorCandidates: RockdevDetectorCandidateMapItem[],
+  detectorCandidates: RockdevDetectorMapMarker[],
   selectedDetectorCandidateId: string | undefined,
   showDetectorCandidates: boolean,
 ) {
@@ -570,7 +572,7 @@ export function PlaceMap({
   terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision, geologyArchiveRevision, portablePackRevision,
   onSelect, onCoordinatePick,
   online = true,
-  detectorCandidates = [], showDetectorCandidates = false, selectedDetectorCandidateId,
+  imageryRefresh=0, detectorCandidates = [], showDetectorCandidates = false, selectedDetectorCandidateId,
   markerPlacementEnabled = false, draftMarker, navigation,
   geometryDraft, geometryFrame,
   onDetectorCandidateSelect, onDraftMarkerChange,
@@ -578,7 +580,8 @@ export function PlaceMap({
 }: {
   hierarchyPlaces: RockdevPlaceV3[];
   selectedPlaceId?: string;
-  detectorCandidates?: RockdevDetectorCandidateMapItem[];
+  imageryRefresh?:number;
+  detectorCandidates?: RockdevDetectorMapMarker[];
   showDetectorCandidates?: boolean;
   selectedDetectorCandidateId?: string;
   mapCatalog?: RockdevMapCatalog;
@@ -867,6 +870,15 @@ export function PlaceMap({
     if (!instance || !loaded.current) return;
     applyLayerSelection(mapCatalog, instance, baseSourceId, overlaySourceIds);
   }, [baseSourceId, mapCatalog, mapRevision, overlaySourceIds]);
+
+  useEffect(()=>{
+    const instance=map.current;
+    if(!instance||!loaded.current||!mapCatalog||!imageryRefresh)return;
+    const imagery=mapCatalog.sources.find(source=>source.sourceId===baseSourceId);
+    if(imagery?.kind!=='XYZ_RASTER'||!usesVectorFallback(imagery))return;
+    const source=instance.getSource(sourceName(mapCatalog,imagery)) as maplibregl.RasterTileSource|undefined;
+    source?.setTiles([`${imagery.urlTemplate}${imagery.urlTemplate.includes('?')?'&':'?'}recovery=${imageryRefresh}`]);
+  },[baseSourceId,imageryRefresh,mapCatalog,mapRevision]);
 
   useEffect(() => {
     const instance = map.current;

@@ -1,3 +1,4 @@
+import type {RockdevDetectorMapMarker} from "@topomare/rockdev-contracts";
 import type {
   RockdevDetectorCandidateMapItem,
   RockdevCurrentDetectorStatus,
@@ -82,7 +83,7 @@ import type {
   MountedPortableMapPackV2,
 } from "./offline-pmtiles.js";
 import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
-import { loadDetectorCandidates, loadDetectorStatus } from "./detector-review-api.js";
+import { loadDetectorCandidate, loadDetectorCandidates, loadDetectorStatus } from "./detector-review-api.js";
 import { DETECTOR_STATE_PRESENTATION } from "./detector-review-policy.js";
 import {
   createPointProposal,
@@ -261,10 +262,16 @@ export function RockdevWorkspace({
   const navigationRouteRef = useRef<TrailRouteResult | undefined>(undefined);
   const navigationDestinationRef = useRef<[number, number] | undefined>(undefined);
   const [detectorStatus, setDetectorStatus] = useState<RockdevCurrentDetectorStatus>();
-  const [detectorCandidates, setDetectorCandidates] = useState<RockdevDetectorCandidateMapItem[]>([]);
+  const [detectorCandidates, setDetectorCandidates] = useState<RockdevDetectorMapMarker[]>([]);
   const [detectorEnabled, setDetectorEnabled] = useState(false);
   const [detectorCandidateStatus, setDetectorCandidateStatus] = useState<keyof typeof candidateStatusPresentation>();
   const [detectorMinimumScore, setDetectorMinimumScore] = useState(0.35);
+  const [selectedDetectorCandidateId,setSelectedDetectorCandidateId]=useState<string>();
+  const [detectorDetailsError,setDetectorDetailsError]=useState<string>();
+  const [detectorLoading,setDetectorLoading]=useState(false);
+  const [detectorTruncated,setDetectorTruncated]=useState(false);
+  const [imageryRefresh,setImageryRefresh]=useState(0);
+  const refreshImagery=useCallback(()=>setImageryRefresh(n=>n+1),[]);
   const [selectedDetectorCandidate, setSelectedDetectorCandidate] = useState<RockdevDetectorCandidateMapItem>();
   const [detectorDetailsOpen, setDetectorDetailsOpen] = useState(false);
   const [detectorError, setDetectorError] = useState<string>();
@@ -401,7 +408,7 @@ export function RockdevWorkspace({
           setParentCandidatesError(caught instanceof Error
             ? caught.message : "Could not load valid parent places");
         }
-      });
+      }).finally(()=>{if(!controller.signal.aborted)setDetectorLoading(false);});
     }, 180);
     return () => {
       window.clearTimeout(timer);
@@ -532,7 +539,7 @@ export function RockdevWorkspace({
       setDetectorError(undefined);
       if (!status.hasCandidates) {
         setDetectorCandidates([]);
-        setSelectedDetectorCandidate(undefined);
+        setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
         setDetectorEnabled(false);
         detectorBecameAvailable.current = false;
       }
@@ -544,7 +551,7 @@ export function RockdevWorkspace({
       if (!controller.signal.aborted) {
         setDetectorStatus(undefined);
         setDetectorCandidates([]);
-        setSelectedDetectorCandidate(undefined);
+        setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
         setDetectorEnabled(false);
         detectorBecameAvailable.current = false;
         setDetectorError(caught instanceof Error ? caught.message : "Could not load detector status");
@@ -553,14 +560,25 @@ export function RockdevWorkspace({
     return () => controller.abort();
   }, [detectorReloadVersion, offline.online, reloadVersion]);
 
+  useEffect(()=>{
+    setSelectedDetectorCandidate(undefined);setDetectorDetailsError(undefined);
+    if(!selectedDetectorCandidateId||!offline.online)return;
+    const controller=new AbortController();
+    void loadDetectorCandidate(selectedDetectorCandidateId,controller.signal).then(candidate=>{
+      if(!controller.signal.aborted)setSelectedDetectorCandidate(candidate);
+    }).catch(error=>{if(!controller.signal.aborted)setDetectorDetailsError(error instanceof Error?error.message:'Candidate details unavailable');});
+    return()=>controller.abort();
+  },[selectedDetectorCandidateId,offline.online,detectorReloadVersion]);
+
   useEffect(() => {
-    if (!offline.online || !detectorEnabled || !detectorStatus?.hasCandidates || !viewport) return;
+    if (!offline.online || !detectorEnabled || !viewport) return;
     if (viewport.east - viewport.west > 5 || viewport.north - viewport.south > 5) {
       setDetectorCandidates([]);
       setDetectorError("Zoom into a bounded area to load LiDAR candidates.");
       return;
     }
     const controller = new AbortController();
+    setDetectorLoading(true);setDetectorTruncated(false);setDetectorError(undefined);
     const timer = window.setTimeout(() => {
       void loadDetectorCandidates({
         west: viewport.west,
@@ -569,17 +587,15 @@ export function RockdevWorkspace({
         north: viewport.north,
         ...(detectorCandidateStatus ? { status: detectorCandidateStatus } : {}),
         minimumScore: detectorMinimumScore,
-      }, controller.signal).then((result) => {
-        setDetectorCandidates(result.candidates);
-        setDetectorError(undefined);
-        setSelectedDetectorCandidate((selected) => selected
-          ? result.candidates.find((candidate) => candidate.candidateId === selected.candidateId) ?? selected
-          : undefined);
+      }, controller.signal, (page)=>{
+        if(!controller.signal.aborted){setDetectorCandidates(page.candidates);setDetectorTruncated(page.truncated);}
+      }).then(() => {
+        if(!controller.signal.aborted)setDetectorError(undefined);
       }).catch((caught) => {
         if (!controller.signal.aborted) {
-          setDetectorError(caught instanceof Error ? caught.message : "Could not load detector candidates");
+          setDetectorError(caught instanceof Error ? caught.message : "Could not load more candidates. Loaded markers remain available.");
         }
-      });
+      }).finally(()=>{if(!controller.signal.aborted)setDetectorLoading(false);});
     }, 180);
     return () => {
       window.clearTimeout(timer);
@@ -611,7 +627,7 @@ export function RockdevWorkspace({
   const selectedMapItemId = selectedPlaceId;
   const selectMapPlace = useCallback((placeId: string) => {
     setSelectedPlaceId(placeId);
-    setSelectedDetectorCandidate(undefined);
+    setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
     setDetectorDetailsOpen(false);
     setDetailsOpen(true);
   }, []);
@@ -1192,8 +1208,9 @@ export function RockdevWorkspace({
                   hierarchyPlaces={mapPlaces}
                   detectorCandidates={detectorCandidates}
                   showDetectorCandidates={detectorEnabled}
-                  {...(selectedDetectorCandidate
-                    ? { selectedDetectorCandidateId: selectedDetectorCandidate.candidateId }
+                  imageryRefresh={imageryRefresh}
+                  {...(selectedDetectorCandidateId
+                    ? { selectedDetectorCandidateId }
                     : {})}
                   {...(selectedMapItemId ? { selectedPlaceId: selectedMapItemId } : {})}
                   {...(mapCatalog ? { mapCatalog } : {})}
@@ -1218,7 +1235,8 @@ export function RockdevWorkspace({
                     const candidate = detectorCandidates.find((item) => item.candidateId === candidateId);
                     if (!candidate) return;
                     setSelectedPlaceId(undefined);
-                    setSelectedDetectorCandidate(candidate);
+                    setSelectedDetectorCandidate(undefined);
+                    setSelectedDetectorCandidateId(candidateId);
                     setDetailsOpen(false);
                     setDetectorDetailsOpen(true);
                   }}
@@ -1255,7 +1273,7 @@ export function RockdevWorkspace({
         </section>
 
         <aside className="rockdev-tool-rail" aria-label="Map and location tools">
-          {view === "MAP" ? <NationalCoveragePanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}/> : null}
+          {view === "MAP" ? <NationalCoveragePanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true} onImageryRetry={refreshImagery} {...(viewport?{viewport}:{})}/> : null}
           {view === "MAP" && mapCatalog ? (
             <section className="rockdev-tool-section" aria-labelledby="map-tools-title">
               <Typography.Title id="map-tools-title" level={5}>Map tools</Typography.Title>
@@ -1277,7 +1295,7 @@ export function RockdevWorkspace({
                 onTerrainEnabledChange={setTerrainEnabled}
                 onDetectorEnabledChange={(enabled) => {
                   setDetectorEnabled(enabled);
-                  if (!enabled) setSelectedDetectorCandidate(undefined);
+                  if (!enabled) {setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);}
                 }}
                 onTerrainToolChange={(tool) => {
                   setTerrainTool(tool);
@@ -1552,11 +1570,12 @@ export function RockdevWorkspace({
                       </label>
                       <Typography.Text type="secondary">
                         {detectorEnabled
-                          ? `${detectorCandidates.length.toLocaleString()} candidates in this viewport.`
+                          ? `${detectorCandidates.length.toLocaleString()} candidates loaded.${detectorLoading?" Loading more…":""}`
                           : detectorStatus?.hasCandidates
                             ? "Enable LiDAR candidates in Map tools to show them on the map."
                             : "No LiDAR candidates are available to display."}
                       </Typography.Text>
+                      {detectorTruncated?<Alert type="info" message="Showing up to 5,000 candidates. Zoom in to see the rest."/>:null}
                       {detectorError ? <Alert type="warning" showIcon message={detectorError} /> : null}
                     </Space>
                   ),
@@ -1691,9 +1710,11 @@ export function RockdevWorkspace({
         className="rockdev-details-drawer"
         title="LiDAR terrain candidate"
         width={720}
-        open={detectorDetailsOpen && selectedDetectorCandidate !== undefined}
+        open={detectorDetailsOpen && selectedDetectorCandidateId !== undefined}
         onClose={() => setDetectorDetailsOpen(false)}
       >
+        {detectorDetailsError?<Alert type="warning" message={detectorDetailsError}/>:null}
+        {!selectedDetectorCandidate&&!detectorDetailsError?<Skeleton active/>:null}
         {selectedDetectorCandidate ? (
           <DetectorReviewPanel
             online={offline.online}
@@ -1711,7 +1732,7 @@ export function RockdevWorkspace({
             }}:{})}
             onReviewed={() => {
               setDetectorDetailsOpen(false);
-              setSelectedDetectorCandidate(undefined);
+              setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
               setDetectorReloadVersion((current) => current + 1);
               setReloadVersion((current) => current + 1);
             }}

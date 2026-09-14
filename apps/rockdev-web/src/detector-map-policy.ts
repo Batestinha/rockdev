@@ -1,4 +1,4 @@
-import type { RockdevDetectorCandidateMapItem } from "@topomare/rockdev-contracts";
+import type { RockdevDetectorCandidateMapItem, RockdevDetectorMapMarker } from "@topomare/rockdev-contracts";
 import { candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
 
 export type CurrentDetectorCandidateMapItem = RockdevDetectorCandidateMapItem & {
@@ -6,9 +6,9 @@ export type CurrentDetectorCandidateMapItem = RockdevDetectorCandidateMapItem & 
   status: keyof typeof candidateStatusPresentation;
 };
 
-export function isCurrentDetectorCandidate(
-  candidate: RockdevDetectorCandidateMapItem,
-): candidate is CurrentDetectorCandidateMapItem {
+export function isCurrentDetectorCandidate<T extends RockdevDetectorMapMarker>(
+  candidate: T,
+): candidate is T & Pick<CurrentDetectorCandidateMapItem,"candidateKind"|"status"> {
   return candidate.candidateKind === "CLIFF_TOE" &&
     Object.hasOwn(candidateStatusPresentation, candidate.status);
 }
@@ -17,7 +17,7 @@ const detectorStatusColors = Object.fromEntries(Object.entries(candidateStatusPr
   .map(([key, value]) => [key, value.color])) as Record<CurrentDetectorCandidateMapItem["status"], string>;
 
 export function detectorCandidatesGeoJson(
-  candidates: RockdevDetectorCandidateMapItem[],
+  candidates: RockdevDetectorMapMarker[],
   selectedCandidateId?: string,
   visible = true,
 ): GeoJSON.FeatureCollection {

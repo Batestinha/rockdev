@@ -395,8 +395,11 @@ services:
     profiles: [heavy]
     restart: "no"
     image: ${ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE:?set a digest-pinned terrain-detector worker image}
-    mem_limit: 1792m
+    mem_limit: 1280m
+    memswap_limit: 1280m
+    cpus: 1.0
     environment:
+      NODE_OPTIONS: --max-old-space-size=384
       ROCKDEV_TERRAIN_DETECTOR_DATA_ROOT: /var/lib/rockdev-detector
       ROCKDEV_TERRAIN_DETECTOR_PYTHON_EXECUTABLE: /opt/geospatial/bin/python
       ROCKDEV_TERRAIN_DETECTOR_CLIFF_GENERATOR_SCRIPT: /workspace/scripts/generate-cliff-toe-candidates.py

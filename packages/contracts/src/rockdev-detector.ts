@@ -687,6 +687,16 @@ export type RockdevDetectorCandidatesResponse = z.infer<
   typeof RockdevDetectorCandidatesResponseSchema
 >;
 
+// Map pages deliberately omit retained terrain evidence; selection loads it once.
+export const RockdevDetectorMapMarkerSchema = RockdevDetectorCandidateMapItemSchema.pick({
+  candidateId:true,location:true,candidateKind:true,status:true,ensembleScore:true,
+});
+export type RockdevDetectorMapMarker = z.infer<typeof RockdevDetectorMapMarkerSchema>;
+export const RockdevDetectorMapPageSchema = z.object({
+  candidates:z.array(RockdevDetectorMapMarkerSchema).max(1000),
+  nextCursor:z.string().regex(/^[0-9]{1,6}$/u).optional(),
+}).strict();
+
 export const RockdevDetectorOperationalStateSchema = z.enum([
   "UNSEEDED",
   "AWAITING_SOURCE_APPROVAL",

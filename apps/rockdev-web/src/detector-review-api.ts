@@ -3,7 +3,9 @@ import {
   RockdevDetectorCandidateReviewV3RequestSchema,
   RockdevDetectorCandidateReviewV3ResponseSchema,
   RockdevDetectorCandidateReviewV4ResponseSchema,
-  RockdevDetectorCandidatesResponseSchema,
+  RockdevDetectorMapPageSchema,
+  RockdevDetectorCandidateMapItemSchema,
+  type RockdevDetectorMapMarker,
   RockdevDetectorEvidenceCompletionResponseSchema,
   RockdevDetectorEvidenceIntentRequestSchema,
   RockdevDetectorEvidenceIntentResponseSchema,
@@ -40,25 +42,30 @@ export async function loadDetectorCandidates(input: {
   kind?: CurrentDetectorCandidateMapItem["candidateKind"];
   minimumScore?: number;
   status?: CurrentDetectorCandidateMapItem["status"];
-}, signal?: AbortSignal) {
-  const candidates = [];
+}, signal?: AbortSignal, onPage?:(page:{candidates:RockdevDetectorMapMarker[];truncated:boolean})=>void) {
+  const candidates = new Map<string,RockdevDetectorMapMarker>();
+  let truncated=false;
   let offset = 0;
   while (offset < 5_000) {
+    signal?.throwIfAborted();
     const query = new URLSearchParams({
       west: String(input.west), south: String(input.south),
       east: String(input.east), north: String(input.north),
-      limit: "1000", offset: String(offset),
+      limit: String(Math.min(offset===0?500:1000,5000-offset)), offset: String(offset),
     });
     if (input.kind) query.set("kind", input.kind);
     if (input.minimumScore !== undefined) query.set("minimumScore", String(input.minimumScore));
     if (input.status) query.set("status", input.status);
-    const response = await apiRequest(`/v4/rockdev/detector/candidates?${query}`, signal ? { signal } : {});
+    const response = await apiRequest(`/v4/rockdev/detector/candidates/map?${query}`, signal ? { signal } : {});
     if (!response.ok) throw await responseError(response, "detector candidates failed");
-    const page = RockdevDetectorCandidatesResponseSchema.parse(await response.json());
+    const page = RockdevDetectorMapPageSchema.parse(await response.json());
     if (!page.candidates.every(isCurrentDetectorCandidate)) {
       throw new Error("Retired detector candidates are unavailable in the current workspace.");
     }
-    candidates.push(...page.candidates);
+    signal?.throwIfAborted();
+    for(const candidate of page.candidates)candidates.set(candidate.candidateId,candidate);
+    truncated=Boolean(page.nextCursor)&&Number(page.nextCursor)>=5000;
+    onPage?.({candidates:[...candidates.values()],truncated});
     if (!page.nextCursor) break;
     const next = Number(page.nextCursor);
     if (!Number.isSafeInteger(next) || next <= offset || next > 5_000) {
@@ -66,7 +73,16 @@ export async function loadDetectorCandidates(input: {
     }
     offset = next;
   }
-  return RockdevDetectorCandidatesResponseSchema.parse({ candidates });
+  return {candidates:[...candidates.values()],truncated};
+}
+
+export async function loadDetectorCandidate(candidateId:string,signal:AbortSignal) {
+  const response=await apiRequest(`/v4/rockdev/detector/candidates/${encodeURIComponent(candidateId)}`,{signal});
+  if(!response.ok)throw await responseError(response,'Candidate details unavailable');
+  const candidate=RockdevDetectorCandidateMapItemSchema.parse(await response.json());
+  signal.throwIfAborted();
+  if(candidate.candidateId!==candidateId||!isCurrentDetectorCandidate(candidate))throw new Error('Candidate details do not match the selection');
+  return candidate;
 }
 
 export async function uploadDetectorEvidence(

@@ -1,3 +1,4 @@
+import { nationalCoverageStatus } from "./rockdev/national-coverage-status.js";
 import { NationalRawAssetsService } from "./rockdev/national-raw-assets-service.js";
 import { NationalRankingService } from "./rockdev/national-ranking-service.js";
 import { NationalAcquisitionService } from "./rockdev/national-acquisition-service.js";
@@ -547,8 +548,9 @@ export function createServer(input: {
       const p=z.object({sourceId:z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),revision:z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u),
         z:z.coerce.number().int().min(0).max(24),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict().parse(request.params);
       if(p.x>=2**p.z||p.y>=2**p.z)return reply.code(400).send({error:"invalid_tile_coordinates"});
-      const bytes=await nationalTiles.tile(p.sourceId,p.revision,p.z,p.x,p.y);
-      return reply.header("cache-control","private, max-age=86400").type("image/png").send(bytes);
+      const tile=await nationalTiles.browserTile(p.sourceId,p.revision,p.z,p.x,p.y);
+      return reply.header("cache-control",tile.complete?"private, max-age=86400":"private, no-store")
+        .header("x-rockdev-imagery",tile.complete?"complete":"partial").type("image/png").send(tile.bytes);
     }catch(error){if(error instanceof NationalTileError)return reply.code(error.status).header("retry-after","60").send({error:error.code});return domainError(error,reply);}
   }));
   server.get("/v4/rockdev/coverage",async(request,reply)=>authorized(request,reply,"rockdev.view",async()=>{
@@ -558,6 +560,16 @@ export function createServer(input: {
       input.pool.query("SELECT source_id,last_success_at,last_failure_at,failure_code,retry_after FROM rockdev.national_provider_health ORDER BY source_id LIMIT 10000")]);
     return {schemaVersion:4,contract:"topomare.rockdev.coverage.v4",catalogVersion:nationalCatalog.catalogVersion,
       coverage:nationalCatalog.coverage,controls:controls.rows,health:health.rows};
+  }));
+  server.get("/v4/rockdev/coverage/status",async(request,reply)=>authorized(request,reply,"rockdev.view",async()=>{
+    if(!input.featureFlags?.spatialEpoch||!nationalCatalog)return reply.code(503).send({error:"map_catalog_unavailable"});
+    try {
+      const query=z.object({west:z.coerce.number().min(-180).max(180),south:z.coerce.number().min(-90).max(90),
+        east:z.coerce.number().min(-180).max(180),north:z.coerce.number().min(-90).max(90)}).strict().partial().parse(request.query);
+      const hasBounds=Object.keys(query).length>0;
+      const viewport=hasBounds?DetectorCandidateQuerySchema.parse(query):undefined;
+      return reply.header('cache-control','private, no-store').send(await nationalCoverageStatus(input.pool,nationalCatalog.catalogVersion,viewport));
+    }catch(e){return domainError(e,reply);}
   }));
   server.put("/v4/rockdev/coverage/processing/:territory",async(request,reply)=>authorized(request,reply,"rockdev.admin",async(actor)=>{
     try {
@@ -1176,6 +1188,17 @@ export function createServer(input: {
   server.get("/v4/rockdev/detector/candidates",async(request,reply)=>authorized(request,reply,"rockdev.view",async()=>{
     if(!input.featureFlags?.detectorGeneration)return reply.code(503).send({error:"detector_generation_disabled"});
     try{return await nationalDetector.candidates(DetectorCandidateQuerySchema.parse(request.query),ids=>nationalTraining.activeModels(ids));}catch(e){return domainError(e,reply);}
+  }));
+  server.get("/v4/rockdev/detector/candidates/map",async(request,reply)=>authorized(request,reply,"rockdev.view",async()=>{
+    if(!input.featureFlags?.detectorGeneration)return reply.code(503).send({error:"detector_generation_disabled"});
+    try{return await nationalDetector.mapCandidates(DetectorCandidateQuerySchema.parse(request.query),ids=>nationalTraining.activeModels(ids));}catch(e){return domainError(e,reply);}
+  }));
+  server.get("/v4/rockdev/detector/candidates/:candidateId",async(request,reply)=>authorized(request,reply,"rockdev.view",async()=>{
+    if(!input.featureFlags?.detectorGeneration)return reply.code(503).send({error:"detector_generation_disabled"});
+    try {
+      const {candidateId}=z.object({candidateId:UuidSchema}).strict().parse(request.params);
+      return await nationalDetector.candidate(candidateId,ids=>nationalTraining.activeModels(ids))??reply.code(404).send({error:'candidate_unavailable'});
+    }catch(e){return domainError(e,reply);}
   }));
   server.post("/v4/rockdev/detector/reviews",async(request,reply)=>authorized(request,reply,"rockdev.view",async actor=>{
     if(!input.featureFlags?.detectorGeneration)return reply.code(503).send({error:"detector_generation_disabled"});

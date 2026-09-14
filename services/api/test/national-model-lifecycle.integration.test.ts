@@ -69,6 +69,11 @@ describe.skipIf(!file)('national model lifecycle with restricted API role',()=>{
       expect(rank.snapshotId).toBe(frozen.snapshotId);
       await expect(ranking.publish({work:rank,results:results.map((r,i)=>i? r:{...r,modelScore:0})})).rejects.toMatchObject({code:'ranking_binding'});
       expect((await ranking.publish({work:rank,results})).replayed).toBe(false);expect((await ranking.publish({work:rank,results})).replayed).toBe(true);
+      const coordinates=(location as {coordinates:[number,number]}).coordinates;
+      const viewport={west:coordinates[0]-.00001,south:coordinates[1]-.00001,east:coordinates[0]+.00001,north:coordinates[1]+.00001,limit:500,offset:0};
+      expect((await detector.mapCandidates(viewport,ids=>training.activeModels(ids))).candidates).toEqual([
+        expect.objectContaining({candidateId:candidate,status:'CONFIRMED'}),
+      ]);
       const access={check:async()=>({allowed:true}),currentActor:()=>({topomareUserId:actor})} as unknown as AccessService;
       const boulder=await new RockdevPlaceService(api,access).createBoulder(actor,{mutationId:randomUUID(),name:'Explicit human-created candidate fixture',parentPlaceId:null,expectedParentAggregateRevision:null,location,positionSource:'MANUAL',nationalCandidateId:candidate});
       expect((await api.query('SELECT evidence_photo_id FROM rockdev.national_candidate_places WHERE boulder_id=$1',[boulder.place.placeId])).rows[0].evidence_photo_id).toBe(photo);
@@ -77,6 +82,17 @@ describe.skipIf(!file)('national model lifecycle with restricted API role',()=>{
       expect((await detector.correct(actor,correction)).replayed).toBe(false);expect((await detector.correct(actor,correction)).replayed).toBe(true);
       await expect(detector.correct(actor,{...correction,mutationId:randomUUID()})).rejects.toMatchObject({code:'review_conflict'});
       expect((await training.activeModels([profile.profileId])).size).toBe(0);await expect(training.activate(frozen.snapshotId,actor)).rejects.toMatchObject({code:'model_gate'});
+      expect((await detector.mapCandidates(viewport,ids=>training.activeModels(ids))).candidates).toEqual([
+        expect.objectContaining({candidateId:candidate,status:'UNREVIEWED',ensembleScore:.9}),
+      ]);
+      const negative=(await owner.query(`SELECT c.id,ST_X(c.location) x,ST_Y(c.location) y FROM rockdev.national_detector_candidates c
+        JOIN rockdev.national_effective_reviews r ON r.candidate_id=c.id WHERE r.label='NEGATIVE' AND c.job_id IN
+        (SELECT id FROM rockdev.national_detector_jobs WHERE profile_id=$1) LIMIT 1`,[profile.profileId])).rows[0];
+      const suppressed=randomUUID();
+      await owner.query(`INSERT INTO rockdev.national_detector_candidates(id,job_id,stable_grid_key,evidence,location,feature_sha256,spatial_block)
+        SELECT $2,job_id,$2::uuid::text,jsonb_set(evidence,'{location}',ST_AsGeoJSON(ST_Translate(location,.001,0))::jsonb),
+        ST_Translate(location,.001,0),feature_sha256,spatial_block FROM rockdev.national_detector_candidates WHERE id=$1`,[negative.id,suppressed]);
+      expect((await detector.mapCandidates({west:negative.x+.00099,east:negative.x+.00101,south:negative.y-.00001,north:negative.y+.00001,limit:500,offset:0})).candidates).toEqual([]);
       await expect(owner.query('DELETE FROM rockdev.national_candidate_predictions WHERE snapshot_id=$1',[frozen.snapshotId])).rejects.toThrow('immutable');
       expect(Number((await owner.query('SELECT count(*) n FROM rockdev.national_detector_reviews WHERE candidate_id=$1',[candidate])).rows[0].n)).toBe(2);
     }finally{await owner.query('UPDATE rockdev.national_processing_control SET paused=true');await api.end();await owner.end();}

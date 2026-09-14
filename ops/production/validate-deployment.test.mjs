@@ -99,7 +99,7 @@ test("tuning release keeps its image, flags, sources and credential isolated", (
   const enabled = new Map(environment);
   enabled.set("ROCKDEV_DETECTOR_TUNING_ENABLED", "true");
   assert.throws(() => validateReleaseEnvironment(enabled, { allowExample: true }), /tuning_prerequisites_invalid/u);
-  enabled.set("ROCKDEV_MIGRATION_TARGET", "082_remove_lneg_experiment.sql");
+  enabled.set("ROCKDEV_MIGRATION_TARGET", "083_national_candidate_geography_indexes.sql");
   enabled.set("ROCKDEV_SPATIAL_EPOCH_ENABLED", "true");
   enabled.set("ROCKDEV_DETECTOR_GENERATION_ENABLED", "true");
   validateReleaseEnvironment(enabled, { allowExample: true });
@@ -501,9 +501,9 @@ test("disabled DGT acquisition omits its service and independently authenticated
 
 test("current images require the current schema in both operator gates", () => {
   const model=renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"082_remove_lneg_experiment.sql");
-  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"082_remove_lneg_experiment.sql");
-  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"082_remove_lneg_experiment.sql");
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"083_national_candidate_geography_indexes.sql");
+  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"083_national_candidate_geography_indexes.sql");
+  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"083_national_candidate_geography_indexes.sql");
   for (const target of ["037_dgt_acquisition.sql","043_detector_generation_profiles.sql","046_legacy_detector_retirement.sql","047_field_v2_projection_and_offline_sync_v3.sql","054_current_mergin_attachments.sql","056_current_lneg_training.sql"]) {
     const retired=new Map(environment);retired.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.throws(()=>validateReleaseEnvironment(retired,{allowExample:true}),/migration_target_invalid/u);

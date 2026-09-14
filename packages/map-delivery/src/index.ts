@@ -14,6 +14,7 @@ export class NationalTileError extends Error {
   constructor(readonly code:string, readonly status:number) { super(code); }
 }
 export interface TileCache { get(key:string):Promise<Buffer|undefined>; put(key:string,data:Buffer):Promise<void> }
+export interface TileDelivery { bytes:Buffer; complete:boolean }
 export class NationalTileCache implements TileCache {
   constructor(private readonly pool:DatabasePool, private readonly root:string, private readonly maximumBytes=128*GIB) {}
   async get(key:string):Promise<Buffer|undefined> {
@@ -91,7 +92,10 @@ export function wmsRequest(source:NonNullable<RockdevCoverageV4["online"]>,z:num
 }
 async function boundedImage(response:Response):Promise<Buffer> {
   if(!response.ok) throw new NationalTileError(`provider_http_${response.status}`,503);
-  if(!/^image\/(png|jpeg|webp)(;|$)/iu.test(response.headers.get("content-type")??"")) throw new NationalTileError("provider_image_required",503);
+  if(!/^image\/(png|jpeg|webp)(;|$)/iu.test(response.headers.get("content-type")??"")) {
+    await response.body?.cancel().catch(()=>undefined);
+    throw new NationalTileError(/xml/iu.test(response.headers.get("content-type")??"")?"provider_wms_exception":"provider_image_required",503);
+  }
   if(Number(response.headers.get("content-length"))>MAX_BYTES || !response.body) throw new NationalTileError("provider_response_too_large",503);
   const chunks:Uint8Array[]=[]; let size=0; const reader=response.body.getReader();
   try {for(;;) {const item=await reader.read();if(item.done)break;size+=item.value.byteLength;
@@ -100,7 +104,8 @@ async function boundedImage(response:Response):Promise<Buffer> {
   return Buffer.concat(chunks,size);
 }
 export async function reprojectWms(data:Buffer,crs:string,z:number,x:number,y:number):Promise<Buffer> {
-  const decoded=await sharp(data,{limitInputPixels:SIZE*SIZE,failOn:"error"}).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  const decoded=await sharp(data,{limitInputPixels:SIZE*SIZE,failOn:"error"}).ensureAlpha().raw().toBuffer({resolveWithObject:true})
+    .catch(()=>{throw new NationalTileError("provider_image_decode_failed",503);});
   if(decoded.info.width!==SIZE || decoded.info.height!==SIZE || decoded.info.channels!==4) throw new NationalTileError("provider_dimensions_invalid",503);
   if(crs==="EPSG:3857") return decoded.data;
   const [,south,,north]=tileBounds(z,x,y), result=Buffer.alloc(SIZE*SIZE*4);
@@ -123,30 +128,40 @@ async function mask(area:RockdevGeoJsonArea,z:number,x:number,y:number):Promise<
 }
 
 export class NationalTileService {
-  private readonly pending=new Map<string,Promise<Buffer>>();
+  private readonly pending=new Map<string,Promise<TileDelivery>>();
   private activeRenders=0;
   private readonly renderQueue:(()=>void)[]=[];
   private readonly archives=new Map<string,PMTiles>();
   private readonly health=new Map<string,{failure:string;retryAt:number}>();
+  private readonly probes=new Map<string,Promise<Buffer>>();
   constructor(readonly catalog:RockdevMapCatalogV4,private readonly cache:TileCache,
     private readonly options:{fetch?:typeof fetch;archiveRoot?:string;health?:(source:RockdevCoverageV4,failure:string|null)=>Promise<void>}={}) {}
   providerHealth():Record<string,{failure:string;retryAt:number}> {return Object.fromEntries(this.health);}
   async tile(sourceId:string,revision:string,z:number,x:number,y:number):Promise<Buffer> {
+    const delivery=await this.browserTile(sourceId,revision,z,x,y);
+    // Offline packs must never retain an outage as permanent missing imagery.
+    if(!delivery.complete)throw new NationalTileError("partial_provider_outage",503);
+    return delivery.bytes;
+  }
+  async browserTile(sourceId:string,revision:string,z:number,x:number,y:number):Promise<TileDelivery> {
     tileBounds(z,x,y);
     if(revision!==this.catalog.catalogVersion) throw new NationalTileError("catalog_revision_unavailable",409);
     const source=sourceId==="ortofotos"?undefined:this.catalog.coverage.find(s=>s.sourceId===sourceId);
     if(sourceId!=="ortofotos" && !source) throw new NationalTileError("source_not_found",404);
     const candidates=coverageAtTile(source?[source]:this.catalog.coverage,z,x,y);
     const key=createHash("sha256").update(canonicalJson({revision,sourceId,z,x,y,sources:candidates})).digest("hex");
-    const hit=await this.cache.get(key).catch(()=>undefined);if(hit)return hit;
+    const hit=await this.cache.get(key).catch(()=>undefined);if(hit)return {bytes:hit,complete:true};
     const pending=this.pending.get(key);if(pending)return pending;
     // A viewport routinely requests dozens of tiles. Bound waiting work while
     // keeping only four decoded images/provider requests active at a time.
     if(this.pending.size>=128) throw new NationalTileError("tile_capacity_busy",429);
-    const work=this.queuedRender(candidates,z,x,y).then(async result=>{await this.cache.put(key,result).catch(()=>undefined);return result;}).finally(()=>this.pending.delete(key));
+    const work=this.queuedRender(candidates,z,x,y).then(async result=>{
+      if(result.complete)await this.cache.put(key,result.bytes).catch(()=>undefined);
+      return result;
+    }).finally(()=>this.pending.delete(key));
     this.pending.set(key,work);return work;
   }
-  private async queuedRender(sources:RockdevCoverageV4[],z:number,x:number,y:number):Promise<Buffer> {
+  private async queuedRender(sources:RockdevCoverageV4[],z:number,x:number,y:number):Promise<TileDelivery> {
     if(this.activeRenders>=4)await new Promise<void>(resolve=>this.renderQueue.push(resolve));
     else this.activeRenders++;
     try {return await this.render(sources,z,x,y);}
@@ -155,26 +170,29 @@ export class NationalTileService {
       if(next)next();else this.activeRenders--;
     }
   }
-  private async render(sources:RockdevCoverageV4[],z:number,x:number,y:number):Promise<Buffer> {
+  private async render(sources:RockdevCoverageV4[],z:number,x:number,y:number):Promise<TileDelivery> {
     const result=Buffer.alloc(SIZE*SIZE*4);let failed=false,contributed=false;
     // Newest/finer sources own each pixel; older approved coverage fills gaps.
     for(const source of sources) {
       const coverageMask=await mask(source.coverage,z,x,y);
       if(!coverageMask.some((n,i)=>i%4===3&&n>0&&result[i]===0))continue;
       try {
-        const pixels=await this.sourcePixels(source,z,x,y);
-        if(!pixels)continue;
+        const delivery=await this.sourcePixels(source,z,x,y);
+        if(!delivery)continue;
+        const pixels=delivery.bytes;failed ||= !delivery.complete;
         for(let i=0;i<result.length;i+=4) if(result[i+3]===0 && coverageMask[i+3]!>0 && pixels[i+3]!>0) {
           pixels.copy(result,i,i,i+4);result[i+3]=Math.round(pixels[i+3]!*coverageMask[i+3]!/255);contributed=true;
         }
       } catch(error) {failed=true;if(sources.length===1)throw error;}
     }
     // Do not make an upstream outage into a permanent empty cached tile.
-    if(failed) throw new NationalTileError(contributed?"partial_provider_outage":"provider_unavailable",503);
-    return sharp(result,{raw:{width:SIZE,height:SIZE,channels:4}}).png().toBuffer();
+    if(failed&&!contributed) throw new NationalTileError("provider_unavailable",503);
+    return {bytes:await sharp(result,{raw:{width:SIZE,height:SIZE,channels:4}}).png().toBuffer(),complete:!failed};
   }
-  private async sourcePixels(source:RockdevCoverageV4,z:number,x:number,y:number):Promise<Buffer|undefined> {
+  private async sourcePixels(source:RockdevCoverageV4,z:number,x:number,y:number):Promise<TileDelivery|undefined> {
     const bounds=tileBounds(z,x,y);
+    const local=Buffer.alloc(SIZE*SIZE*4);
+    const coverageMask=await mask(source.coverage,z,x,y);
     for(const hosted of source.hosted) {
       if(!this.options.archiveRoot || z<hosted.minimumZoom || z>hosted.maximumZoom ||
         !polygonBounds(hosted.coverage).some(b=>boundsIntersect(b,bounds)))continue;
@@ -202,24 +220,48 @@ export class NationalTileService {
       }
       if(pixels) {
         const hostedMask=await mask(hosted.coverage,z,x,y);
-        const complete=hostedMask.every((n,i)=>i%4!==3||(n===255&&pixels![i]===255));
-        if(complete)return pixels;
-        const fallback=source.online?await this.onlinePixels(source,z,x,y):Buffer.alloc(SIZE*SIZE*4);
-        for(let i=0;i<pixels.length;i+=4) if(hostedMask[i+3]!>0&&pixels[i+3]!>0) pixels.copy(fallback,i,i,i+4);
-        return fallback;
+        for(let i=0;i<pixels.length;i+=4) if(local[i+3]===0&&hostedMask[i+3]!>0&&pixels[i+3]!>0) {
+          pixels.copy(local,i,i,i+4);local[i+3]=Math.round(pixels[i+3]!*hostedMask[i+3]!/255);
+        }
+        if(coverageMask.every((n,i)=>i%4!==3||n===0||local[i]!>=n))return {bytes:local,complete:true};
       }
     }
-    return source.online?this.onlinePixels(source,z,x,y):undefined;
+    if(!source.online)return {bytes:local,complete:true};
+    try {
+      const fallback=await this.onlinePixels(source,z,x,y);
+      for(let i=0;i<local.length;i+=4)if(local[i+3]!>0)local.copy(fallback,i,i,i+4);
+      return {bytes:fallback,complete:true};
+    }catch(error) {
+      if(!local.some((n,i)=>i%4===3&&n>0))throw error;
+      return {bytes:local,complete:false};
+    }
   }
   private async onlinePixels(source:RockdevCoverageV4,z:number,x:number,y:number):Promise<Buffer> {
     const state=this.health.get(source.sourceId);
     if(state&&state.retryAt>Date.now())throw new NationalTileError(state.failure,503);
+    const probe=this.probes.get(source.sourceId);
+    if(probe) {
+      // Share recovery, never the pixels of a different tile.
+      await probe;
+      return this.onlinePixels(source,z,x,y);
+    }
+    const work=this.requestOnline(source,z,x,y);
+    if(!state)return work;
+    this.probes.set(source.sourceId,work);
+    try{return await work;}finally{this.probes.delete(source.sourceId);}
+  }
+  private async requestOnline(source:RockdevCoverageV4,z:number,x:number,y:number):Promise<Buffer> {
     try {
       const response=await (this.options.fetch??fetch)(wmsRequest(source.online!,z,x,y),{redirect:"error",signal:AbortSignal.timeout(15000)});
       const result=await reprojectWms(await boundedImage(response),source.online!.spatialReference,z,x,y);
       this.health.delete(source.sourceId);await this.options.health?.(source,null).catch(()=>undefined);return result;
     }catch(error) {
-      const failure=error instanceof NationalTileError?error.code:"provider_request_failed";
+      const cause=(error as {cause?:{code?:string}}).cause?.code??"";
+      const failure=error instanceof NationalTileError?error.code
+        : /TLS|CERT|SSL/u.test(cause)?"provider_tls_failed"
+        : /ENOTFOUND|EAI_AGAIN/u.test(cause)?"provider_dns_failed"
+        : /CONNECT_TIMEOUT|ETIMEDOUT/u.test(cause)?"provider_connect_timeout"
+        : error instanceof Error&&error.name==="TimeoutError"?"provider_request_timeout":"provider_transport_failed";
       this.health.set(source.sourceId,{failure,retryAt:Date.now()+60000});await this.options.health?.(source,failure).catch(()=>undefined);
       throw new NationalTileError(failure,503);
     }

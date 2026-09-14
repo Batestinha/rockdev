@@ -629,3 +629,28 @@ coordinated restore report to pass. If a stage fails, close that route and every
 stop affected writers, and preserve state and immutable evidence. Restore only a complete preceding
 accepted epoch into verified-empty replacement volumes; never delete media inline or roll back an
 append-only migration in place.
+
+National map delivery keeps usable local imagery during provider outages. Partial
+browser PNGs use `private, no-store`; only complete tiles enter the disk cache or
+an offline pack. The vector base stays visible in transparent imagery gaps. A
+provider retries after 60 seconds with one recovery probe; coverage status polls
+without overlap every 30 seconds and prompts visible imagery to retry.
+
+Migration `083_national_candidate_geography_indexes.sql` adds geography indexes,
+a generated copy of the immutable heuristic score and its ordering index. It
+preserves candidate evidence, IDs and review decisions. The compact
+`GET /v4/rockdev/detector/candidates/map` endpoint renders the first 500 markers,
+then pages up to 5,000; selection fetches the full candidate by ID. Both require
+`rockdev.view`. `GET /v4/rockdev/coverage/status` reports lightweight processing
+and provider state; static coverage geometry is fetched separately.
+
+The terrain worker admits 1,280 MiB, one CPU and no swap. Native subprocesses
+receive a 64 MiB GDAL cache and one library thread; Node's heap is bounded at
+384 MiB. The owning Platform production profile must specify the same worker
+memory, retaining the 1,536 MiB host reserve and one heavy-job lock. Apply the
+migration and API before the web image, then the qualified worker/profile.
+Retain the previous image digests and configuration as rollback inputs; the
+additive score column and indexes remain compatible with the earlier map API.
+Run `scripts/smoke-national-map-providers.ts` with the deployed v3/v4 catalog on
+the host and in the operator image to separate a provider transport failure
+from a delivery failure; record `ROCKDEV_PROVIDER_PROBE_CONTEXT` for each run.

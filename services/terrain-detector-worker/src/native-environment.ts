@@ -1,0 +1,10 @@
+// Apply to every worker mode. Native libraries otherwise size caches and BLAS
+// thread pools against host RAM/CPUs instead of this worker's admission budget.
+export function nativeEnvironment():NodeJS.ProcessEnv {
+  return {...Object.fromEntries([
+    'PATH','LANG','LC_ALL','PROJ_DATA','GDAL_DATA','GDAL_DRIVER_PATH',
+    'GEOTIFF_CSV','GTIFF_REPORT_COMPD_CS','REPORT_COMPD_CS',
+  ].flatMap(name=>process.env[name]===undefined?[]:[[name,process.env[name]!]])),
+  GDAL_CACHEMAX:'64',GDAL_NUM_THREADS:'1',OMP_NUM_THREADS:'1',OPENBLAS_NUM_THREADS:'1',
+  MKL_NUM_THREADS:'1',NUMEXPR_NUM_THREADS:'1',VECLIB_MAXIMUM_THREADS:'1'};
+}

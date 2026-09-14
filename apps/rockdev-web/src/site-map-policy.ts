@@ -59,7 +59,7 @@ export function overlayLayerPrefix(sourceId: string): string {
 export function baseLayerIds(source: RockdevMapSource): string[] {
   const prefix = baseLayerPrefix(source.sourceId);
   if (source.kind !== "VECTOR_PMTILES") {
-    return source.role === "SATELLITE_BASEMAP" || source.role === "IMAGERY_BASEMAP"
+    return (source.role === "SATELLITE_BASEMAP" || source.role === "IMAGERY_BASEMAP") && !usesVectorFallback(source)
       ? [`${prefix}raster`, `${prefix}coverage-mask`]
       : [`${prefix}raster`];
   }
@@ -69,6 +69,19 @@ export function baseLayerIds(source: RockdevMapSource): string[] {
       .map((name) => `${prefix}${name}`)
     : ["landcover", "landuse", "park", "water", "waterway", "buildings", "boundaries", "roads"]
       .map((name) => `${prefix}${name}`);
+}
+
+export function usesVectorFallback(source:RockdevMapSource):boolean {
+  return source.kind==='XYZ_RASTER'&&source.role==='IMAGERY_BASEMAP';
+}
+export function visibleBaseSourceIds(catalog:RockdevMapCatalog,selectedId:string|undefined):Set<string> {
+  const ids=new Set(selectedId?[selectedId]:[]);
+  const selected=catalog.sources.find(source=>source.sourceId===selectedId);
+  if(selected&&usesVectorFallback(selected)) {
+    const vector=catalog.sources.find(source=>source.role==='VECTOR_BASEMAP');
+    if(vector)ids.add(vector.sourceId);
+  }
+  return ids;
 }
 
 export function overlayLayerIds(source: RockdevMapSource): string[] {
@@ -94,10 +107,11 @@ export function mapSelectionVisibilityOperations(
         source.role !== "SATELLITE_BASEMAP" && source.role !== "IMAGERY_BASEMAP") continue;
     for (const layerId of baseLayerIds(source)) operations.push({ layerId, visibility: "none" });
   }
-  const selected = catalog.sources.find((source) => source.sourceId === baseSourceId);
-  if (selected && (selected.role === "VECTOR_BASEMAP" ||
-      selected.role === "SATELLITE_BASEMAP" || selected.role === "IMAGERY_BASEMAP")) {
+  for(const selected of catalog.sources.filter(source=>visibleBaseSourceIds(catalog,baseSourceId).has(source.sourceId))) {
+  if (selected.role === "VECTOR_BASEMAP" ||
+      selected.role === "SATELLITE_BASEMAP" || selected.role === "IMAGERY_BASEMAP") {
     for (const layerId of baseLayerIds(selected)) operations.push({ layerId, visibility: "visible" });
+  }
   }
   for (const source of catalog.sources) {
     if (source.role !== "LIDAR_SLOPE" && source.role !== "LIDAR_CONTOURS" &&
