@@ -1,0 +1,13 @@
+# Compile the two changed intake modules with the retained operator toolchain.
+ARG ROCKDEV_OPERATOR_BASE_IMAGE
+ARG ROCKDEV_INTAKE_BASE_IMAGE
+FROM ${ROCKDEV_OPERATOR_BASE_IMAGE} AS compile
+COPY services/api/src/rockdev/mergin-poller-service.ts services/api/src/rockdev/mergin-place-command-recovery.ts /src/services/api/src/rockdev/
+RUN npm --workspace @topomare/rockdev-api run build
+
+FROM ${ROCKDEV_INTAKE_BASE_IMAGE} AS intake
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+COPY --from=compile /src/services/api/dist/rockdev/mergin-poller-service.js /src/services/api/dist/rockdev/mergin-poller-service.js.map /src/services/api/dist/rockdev/mergin-place-command-recovery.js /src/services/api/dist/rockdev/mergin-place-command-recovery.js.map /app/services/api/dist/rockdev/

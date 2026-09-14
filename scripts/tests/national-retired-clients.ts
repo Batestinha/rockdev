@@ -8,6 +8,7 @@ import {readMigrationFiles} from '../migration-files.js';
 import {sqlForRunnerTransaction} from '../migration-transaction.js';
 import {prepareActiveMerginLedgerFixture,finalizeMerginLedgerFixture} from '../../services/api/test/mergin-provisioning-ledger-fixture.js';
 import type {DatabasePool} from '../../services/api/src/database.js';
+import {MerginPollerService} from '../../services/api/src/rockdev/mergin-poller-service.js';
 const {seedHistoricalEvidence,historicalEvidence,rejected}=await import(new URL('./current-place-workflows-fixture.mjs',import.meta.url).href);
 const {verifyActiveClientRetirement}=await import(new URL('./active-client-retirement-fixture.mjs',import.meta.url).href);
 
@@ -55,6 +56,17 @@ try {
   await c.query('SELECT rockdev.activate_mergin_project($1,$2)',[project,actor]);
   await finalizeMerginLedgerFixture(pool,intent.runId,actor);await c.query('RESET ROLE');
   checks.push('reproduced field-v3 rejection after real retirement; migration permits operator registration, membership and activation');
+  await c.query('SET LOCAL ROLE rockdev_mergin_worker');
+  const polled:string[]=[];
+  const poller=new MerginPollerService(pool,{reconcileNext:async projectId=>{
+    polled.push(projectId);
+    const version=(await c.query('SELECT last_reconciled_version+1 AS next FROM rockdev.mergin_projects WHERE id=$1',[projectId])).rows[0].next;
+    return {status:'UP_TO_DATE',projectId,projectVersion:Number(version),changeCount:0,appliedCount:0,quarantinedCount:0};
+  }},{providerNamespace:'workflow-test',workerInstanceId:'national-retirement-test'});
+  const cycle=await poller.runCycle();assert.equal(cycle.selectedProjects,2);
+  assert.deepEqual(polled.sort(),['rockdev-field-v2','rockdev-field-v3']);
+  assert.ok(cycle.projectResults.every(p=>p.status==='UP_TO_DATE'));
+  await c.query('RESET ROLE');checks.push('restricted intake worker polls both enabled field-v2 and field-v3 projects after retirement');
   await c.query('CREATE TABLE rockdev.national_retirement_version_fixture(field_schema_version text,sync_schema_version integer,project_id text)');
   for(const [column,argument,accepted,denied] of [
     ['field_schema_version',"'FIELD_SCHEMA'",['rockdev-field-v2','rockdev-field-v3'],['rockdev-field-v1','unknown',null]],
