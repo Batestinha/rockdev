@@ -159,9 +159,6 @@ export function DetectorReviewPanel({
         schemaVersion: 3,
         candidateId: candidate.candidateId,
         label: "UNSURE",
-        ...(candidate.experimentalGeology
-          ? { visibleExperimentId: candidate.experimentalGeology.experimentId }
-          : {}),
       });
       await onReviewed?.();
     } catch (caught) {
@@ -207,9 +204,6 @@ export function DetectorReviewPanel({
         evidenceId: retainedEvidenceId,
         gps,
         note,
-        ...(candidate.experimentalGeology
-          ? { visibleExperimentId: candidate.experimentalGeology.experimentId }
-          : {}),
       }));
       await onReviewed?.();
     } catch (caught) {
@@ -273,14 +267,6 @@ export function DetectorReviewPanel({
                   : undefined}
             /> : <Alert type="warning" showIcon message="No physical access way is available in this source coverage." />}
           </div>
-        ) : null}
-        {candidate.experimentalGeology ? (
-          <Alert
-            type="info"
-            showIcon
-            message={candidate.experimentalGeology.label}
-            description={`${candidate.experimentalGeology.lithology ?? "Missing lithology"} · ${candidate.experimentalGeology.geologicalSystem ?? "unknown system"} · baseline ${(candidate.experimentalGeology.baselineScore * 100).toFixed(1)}% · experimental ${(candidate.experimentalGeology.score * 100).toFixed(1)}%`}
-          />
         ) : null}
         <Space wrap>
           {candidate.nationalSource && candidate.status==="CONFIRMED" && onCreatePlace

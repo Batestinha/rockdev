@@ -242,7 +242,6 @@ export class NationalDetectorService {
   }
   async review(actorUserId:string,input:unknown) {
     const request=RockdevDetectorCandidateReviewV3RequestSchema.parse(input);
-    if(request.visibleExperimentId)fail("review_conflict","national candidates are not bound to a regional geology experiment");
     const sha=nationalDigest(request);
     return this.transaction(async c=>{
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`national-review:${request.candidateId}`]);
@@ -275,7 +274,6 @@ export class NationalDetectorService {
   async correct(actorUserId:string,input:unknown) {
     const body=z.object({mutationId:z.string().uuid(),reviewId:z.string().uuid(),priorCorrectionId:z.string().uuid().nullable(),
       reason:z.string().trim().min(10).max(1000),review:RockdevDetectorCandidateReviewV3RequestSchema}).strict().parse(input);
-    if(body.review.visibleExperimentId)fail("review_conflict","national reviews have no regional experiment binding");
     const sha=nationalDigest(body);
     return this.transaction(async c=>{
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`national-correction:${body.reviewId}`]);

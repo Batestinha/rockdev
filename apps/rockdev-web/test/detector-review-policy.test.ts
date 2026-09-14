@@ -90,19 +90,16 @@ describe("detector mobile field-review browser policy", () => {
   });
 
   it("builds strict positive/negative requests and keeps context records non-reviewable", () => {
-    const visibleExperimentId = "10000000-0000-4000-8000-000000000099";
     expect(decisiveReviewRequest({
       candidateId,
       evidenceId,
       gps,
       label: "POSITIVE",
       note: "  confirmed cluster  ",
-      visibleExperimentId,
     })).toEqual({
       schemaVersion: 3, candidateId, evidenceId, label: "POSITIVE",
       note: "confirmed cluster",
       observation: gps,
-      visibleExperimentId,
     });
     expect(decisiveReviewRequest({
       candidateId,

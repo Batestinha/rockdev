@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
 import { createServer } from "../src/server.js";
-import { RockdevLnegShadowService } from "../src/rockdev/lneg-shadow-service.js";
 
 const token = "detector-import-phase-boundary-token-0001";
 const profileId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d31";
@@ -30,7 +29,6 @@ describe("detector-generation migration-phase boundary", () => {
         spatialEpoch: false,
         dgtAcquisition: false,
         detectorGeneration: false,
-        lnegExperiment: false,
       },
     });
     const authorization = { authorization: `Bearer ${token}` };
@@ -107,7 +105,7 @@ describe("detector-generation migration-phase boundary", () => {
       catalogEvidenceToken: "catalog-evidence-service-token-000001",
       detectorImport: { token, subjectUserId: profileId },
       detectorTuning: { token: "dedicated-tuning-service-token-000001", imageDigest: `sha256:${"d".repeat(64)}` },
-      featureFlags: { spatialEpoch: true, dgtAcquisition: false, detectorGeneration: true, lnegExperiment: false },
+      featureFlags: { spatialEpoch: true, dgtAcquisition: false, detectorGeneration: true },
     };
     expect(() => createServer({ ...options, detectorTuning: { ...options.detectorTuning, token } })).toThrow("independent credential");
     const disabled = createServer(options);
@@ -223,43 +221,45 @@ describe("detector-generation migration-phase boundary", () => {
       expect(query).not.toHaveBeenCalled();
     } finally { await enabled.close(); }
   });
-  it("gates current LNEG administration and binds execution to the fresh authorized actor", async () => {
-    const query=vi.fn(()=>{throw new Error("invalid LNEG request reached the database");});
-    const runAuthorized=vi.fn(async (_request,operation)=>operation({topomareUserId:profileId,permissionKey:"rockdev.admin"}));
-    const options={pool:{query} as never,access:{runAuthorized} as never,catalogProposals:{submit:vi.fn()} as never,
-      catalogEvidenceToken:"catalog-evidence-service-token-000001",
-      featureFlags:{spatialEpoch:true,dgtAcquisition:false,detectorGeneration:true,lnegExperiment:false}};
-    const headers={authorization:"Bearer opaque-platform-access-token"};
-    const disabled=createServer(options),prefix="/v3/rockdev/detector";
+  it("removes geology experiment routes and rejects obsolete review bindings", async () => {
+    const query = vi.fn(() => { throw new Error("removed experiment reached the database"); });
+    const server = createServer({
+      pool: { query } as never,
+      access: { runAuthorized: vi.fn(async (_request, operation) => operation({
+        topomareUserId: profileId, permissionKey: "rockdev.admin",
+      })) } as never,
+      catalogProposals: { submit: vi.fn() } as never,
+      catalogEvidenceToken: "catalog-evidence-service-token-000001",
+      detectorImport: { token, subjectUserId: profileId },
+      featureFlags: { spatialEpoch: true, dgtAcquisition: false, detectorGeneration: true },
+    });
+    const headers = { authorization: "Bearer opaque-platform-access-token" };
+    const prefix = "/v3/rockdev/detector";
     try {
-      expect((await disabled.inject({method:"GET",url:`${prefix}/lneg-status`,headers})).json()).toEqual({enabled:false});
-      for (const request of [
-        {method:"GET" as const,url:`${prefix}/lneg-shadow-experiments`},
-        {method:"GET" as const,url:`${prefix}/lneg-training-inputs`},
-        {method:"GET" as const,url:`${prefix}/lneg-context-feature-batches`},
-        {method:"GET" as const,url:`${prefix}/lneg-training-inputs/${snapshotId}`},
-        {method:"POST" as const,url:`${prefix}/lneg-training-inputs`,payload:{}},
-        {method:"POST" as const,url:`${prefix}/lneg-training-inputs/${snapshotId}/run`,payload:{}},
-      ]) {
-        const response=await disabled.inject({...request,headers});
-        expect(response.statusCode).toBe(503);expect(response.headers["cache-control"]).toBe("no-store");
+      for (const [method, path] of [
+        ["GET", "lneg-status"],
+        ["POST", "lneg-context-sources"],
+        ["GET", "lneg-context-feature-batches"],
+        ["POST", "lneg-context-feature-batches"],
+        ["POST", "lneg-candidate-context-derivations"],
+        ["GET", "lneg-training-inputs"],
+        ["POST", "lneg-training-inputs"],
+        ["GET", `lneg-training-inputs/${snapshotId}`],
+        ["POST", `lneg-training-inputs/${snapshotId}/run`],
+        ["GET", "lneg-shadow-experiments"],
+        ["POST", "lneg-shadow-experiments"],
+        ["GET", `lneg-shadow-experiments/${snapshotId}`],
+      ] as const) {
+        const response = await server.inject({ method, url: `${prefix}/${path}`, headers,
+          ...(method === "POST" ? { payload: {} } : {}) });
+        expect(response.statusCode).toBe(404);
       }
-      expect((await disabled.inject({method:"POST",url:`${prefix}/lneg-candidate-context-derivations`,headers,payload:{}})).statusCode).toBe(404);
-    } finally {await disabled.close();}
-    const enabled=createServer({...options,featureFlags:{...options.featureFlags,lnegExperiment:true}});
-    const run=vi.spyOn(RockdevLnegShadowService.prototype,"runExperiment").mockResolvedValue({replayed:false} as never);
-    try {
-      expect((await enabled.inject({method:"GET",url:`${prefix}/lneg-shadow-experiments`})).statusCode).toBe(401);
-      expect((await enabled.inject({method:"GET",url:`${prefix}/lneg-shadow-experiments?limit=51`,headers})).statusCode).toBe(400);
-      expect((await enabled.inject({method:"POST",url:`${prefix}/lneg-shadow-experiments`,headers,payload:{schemaVersion:1}})).statusCode).toBe(400);
-      const url=`${prefix}/lneg-training-inputs/${snapshotId}/run`;
-      expect((await enabled.inject({method:"POST",url,headers,payload:{actorUserId:snapshotId}})).statusCode).toBe(400);
-      const response=await enabled.inject({method:"POST",url,headers,payload:{}});
-      expect(response.statusCode).toBe(201);expect(response.headers["cache-control"]).toBe("no-store");
-      expect(run).toHaveBeenCalledExactlyOnceWith(profileId,snapshotId);
-      expect(runAuthorized.mock.calls.at(-1)![0]).toMatchObject({permissionKey:"rockdev.admin"});
+      for (const version of ["v3", "v4"]) {
+        const response = await server.inject({ method: "POST", url: `/${version}/rockdev/detector/reviews`, headers,
+          payload: { schemaVersion: 3, candidateId: profileId, label: "UNSURE", visibleExperimentId: snapshotId } });
+        expect(response.statusCode).toBe(400);
+      }
       expect(query).not.toHaveBeenCalled();
-    } finally {run.mockRestore();await enabled.close();}
+    } finally { await server.close(); }
   });
-
 });

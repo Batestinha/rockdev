@@ -579,7 +579,6 @@ export const RockdevDetectorGpsObservationSchema = z.object({
 const DetectorReviewV2BaseSchema = z.object({
   schemaVersion: z.literal(2),
   candidateId: UuidSchema,
-  visibleExperimentId: UuidSchema.optional(),
 }).strict();
 export const RockdevDetectorCandidateReviewV2RequestSchema = z.discriminatedUnion("label", [
   DetectorReviewV2BaseSchema.extend({ label: z.literal("UNSURE") }).strict(),
@@ -675,18 +674,6 @@ export const RockdevDetectorCandidateMapItemSchema = z.object({
     access: z.enum(["ALLOWED", "DESIGNATED", "PERMISSIVE", "UNKNOWN", "PRIVATE", "PROHIBITED"]),
     distanceMetres: z.number().nonnegative().max(50_000),
   }).strict().nullable().optional(),
-  experimentalGeology: z.object({
-    experimentId: UuidSchema,
-    baselineScore: z.number().min(0).max(1),
-    score: z.number().min(0).max(1),
-    lithology: z.string().trim().min(1).max(240).nullable(),
-    geologicalSystem: z.string().trim().min(1).max(120).nullable(),
-    contactDistanceBand: z.enum(["ON", "LT_25M", "LT_100M", "LT_500M", "GE_500M", "MISSING"]),
-    faultDistanceBand: z.enum(["ON", "LT_25M", "LT_100M", "LT_500M", "GE_500M", "MISSING"]),
-    ambiguous: z.boolean(),
-    missing: z.boolean(),
-    label: z.literal("Experimental · 1:1,000,000 · not used for place creation."),
-  }).strict().optional(),
 }).strict();
 export type RockdevDetectorCandidateMapItem = z.infer<
   typeof RockdevDetectorCandidateMapItemSchema

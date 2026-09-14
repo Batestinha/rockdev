@@ -67,7 +67,7 @@ export async function verifyPlaceCommandApi(owner, fixture, checks, connect, {sc
     catalogEvidenceToken:"isolated-catalog-token-0000000000000001",
     drawpileExternalAuth:new DrawpileExternalAuthService(pool,new DrawpileTokenSigner(generateKeyPairSync("ed25519").privateKey,"fixture"),{group:"topomare",origin:"https://rockdev.example.test"}),
     rockdevMediaGateway:{async authorizeRead(input) {photoReads.push(input);return {url:`https://media.example.test/v1/objects/${input.sha256}?cap=fixture-ephemeral`,expiresAt:new Date(Date.now()+60_000).toISOString()};}},
-    featureFlags:{spatialEpoch:true,dgtAcquisition:false,detectorGeneration:false,lnegExperiment:false,merginPlaceCommands:true}};
+    featureFlags:{spatialEpoch:true,dgtAcquisition:false,detectorGeneration:false,merginPlaceCommands:true}};
   const server=createServer(serverOptions);
   server.log.level="silent";
   let apiError;

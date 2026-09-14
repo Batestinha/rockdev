@@ -116,8 +116,6 @@ const EnvironmentSchema = z
       .transform((value) => value === "true"),
     ROCKDEV_DETECTOR_GENERATION_ENABLED: z.enum(["true", "false"]).default("false")
       .transform((value) => value === "true"),
-    ROCKDEV_LNEG_EXPERIMENT_ENABLED: z.enum(["true", "false"]).default("false")
-      .transform((value) => value === "true"),
     ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: z.enum(["true", "false"]).default("false")
       .transform((value) => value === "true"),
   })
@@ -162,7 +160,6 @@ export interface ApiConfig {
     dgtAcquisition: boolean;
     detectorGeneration: boolean;
     detectorTuning: boolean;
-    lnegExperiment: boolean;
     merginPlaceCommands: boolean;
   };
 }
@@ -299,7 +296,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ROCKDEV_SPATIAL_EPOCH_ENABLED: environment.ROCKDEV_SPATIAL_EPOCH_ENABLED,
     ROCKDEV_DGT_ACQUISITION_ENABLED: environment.ROCKDEV_DGT_ACQUISITION_ENABLED,
     ROCKDEV_DETECTOR_GENERATION_ENABLED: environment.ROCKDEV_DETECTOR_GENERATION_ENABLED,
-    ROCKDEV_LNEG_EXPERIMENT_ENABLED: environment.ROCKDEV_LNEG_EXPERIMENT_ENABLED,
     ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: environment.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED,
   });
   if (parsed.ROCKDEV_DEPLOYMENT_MODE === "production") {
@@ -446,7 +442,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       dgtAcquisition: parsed.ROCKDEV_DGT_ACQUISITION_ENABLED,
       detectorGeneration: parsed.ROCKDEV_DETECTOR_GENERATION_ENABLED,
       detectorTuning: parsed.ROCKDEV_DETECTOR_TUNING_ENABLED,
-      lnegExperiment: parsed.ROCKDEV_LNEG_EXPERIMENT_ENABLED,
       merginPlaceCommands: parsed.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED,
     },
     ...(mediaToken ? {

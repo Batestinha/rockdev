@@ -10,8 +10,6 @@ import { prepareDetectorSourceSeed } from "../prepare-detector-source-seed.ts";
 import { seedDetectorArtifacts } from "../../ops/detector-seed/seed-artifacts.mjs";
 import { exactSourceEvidence, workerReceiptExists, validateDetectorRolloutStage } from "../validate-detector-rollout.ts";
 import { RockdevLegacyArchiveService } from "../../services/api/src/rockdev/legacy-archive-service.ts";
-import { RockdevLnegShadowService } from "../../services/api/src/rockdev/lneg-shadow-service.ts";
-import { buildCurrentLnegPublication } from "../../services/api/src/rockdev/lneg-current-publication.ts";
 import { RockdevDetectorReleaseService } from "../../services/api/src/rockdev/detector-release-service.ts";
 import { RockdevDetectorAdministrationService } from "../../services/api/src/rockdev/detector-administration-service.ts";
 import { CLIFF_TOE_APRON_V1_DEFAULT_CONFIGURATION, canonicalJson } from "../../packages/contracts/src/index.ts";
@@ -516,7 +514,7 @@ export async function verifyCurrentDetectorReview(owner, fixture, checks, connec
         width:10,height:10,canonicalPixelSha256:fake,pixelDecoderSha256:fake,verifiedAt:currentNow.toISOString()};
     },
   };
-  const service = new RockdevOperationalDetectorService(poolFor(client),fixture.actor,gateway,()=>currentNow,false,true);
+  const service = new RockdevOperationalDetectorService(poolFor(client),fixture.actor,gateway,()=>currentNow,true);
   const request = (index,label) => ({ schemaVersion:3,candidateId:fixture.candidates[index],label,
     evidenceId:fixture.photos[index],observation:{location:point,accuracyMetres:5,observedAt:now},
     ...(label === "NEGATIVE" ? {note:"Observed bare ground at the candidate"} : {}) });
@@ -622,7 +620,7 @@ export async function verifyCurrentDetectorModels(owner, fixture, checks, connec
   const administration = new RockdevDetectorAdministrationService(poolFor(api));
   const readiness = new RockdevDetectorReleaseService(poolFor(api));
   const seedRoot = await mkdtemp(join(tmpdir(),"detector-seed-current-"));
-  const detector = new RockdevOperationalDetectorService(poolFor(api),fixture.actor,undefined,()=>new Date(),false,true);
+  const detector = new RockdevOperationalDetectorService(poolFor(api),fixture.actor,undefined,()=>new Date(),true);
   const region=randomUUID(),area=randomUUID(),release=randomUUID();
   const bytes={LIDAR_COG:Buffer.from("simulated terrain bytes"),LAND_AOI:Buffer.from("simulated AOI bytes"),ACCESS_WAYS:Buffer.from("simulated access bytes")};
   const file=kind=>({kind,fileName:`${release}-${kind}.fixture`,sha256:hash(bytes[kind].toString()),byteSize:bytes[kind].length});
@@ -845,96 +843,5 @@ export async function verifyCurrentDetectorModels(owner, fixture, checks, connec
     await assert.rejects(generation.continueAutomaticRun(fixture.actor,automatic.runId,{...continuation,mutationId:randomUUID()}),{code:"eligible_model_required"});
     await assert.rejects(generation.createJob(fixture.actor,{mutationId:randomUUID(),areaPlaceId:area,mode:"AUTO_CREATE"}),{code:"eligible_model_required"});
     checks.push("stale current CNN evidence prevents new automatic batches/jobs while exact retained batch retries remain recoverable");
-    // Extend this already-required CNN fixture with just two manual examples.
-    const manualIds=[];
-    for (const kind of ["TRAIN","HOLDOUT"]) {
-      const position=locations.find(item=>partition(item.block)===kind && item.block!==train.block && item.block!==holdout.block);
-      assert.ok(position);const location=at([Number(position.x),Number(position.y)]),sector=randomUUID(),boulder=randomUUID();manualIds.push(boulder);
-      await owner.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by)
-        VALUES($1,'SECTOR',$2,2,'LNEG manual example','SCOUTED',ST_GeomFromGeoJSON($3),ST_GeomFromGeoJSON($4),'CURATED','DIRECT',$5)`,
-        [sector,area,location,footprint(location.coordinates),fixture.actor]);
-      await owner.query(`INSERT INTO rockdev.boulders(id,name,created_by,source_kind,place_epoch,parent_place_id,location,position_source,creation_origin)
-        VALUES($1,'LNEG manual positive',$2,'DIRECT',2,$3,ST_GeomFromGeoJSON($4),'MANUAL','DIRECT')`,[boulder,fixture.actor,sector,location]);
-      const work=await generation.nextManualBoulderWork();assert.equal(work.boulderId,boulder);
-      const item={schemaVersion:1,contract:"topomare.rockdev.manual-boulder-feature-evidence.v1",evidenceId:randomUUID(),
-        workId:work.workId,boulderId:boulder,geometryRevision:work.geometryRevision,areaBindingId:work.areaBindingId,sourceReleaseId:release,
-        extractorImageDigest:`sha256:${fake}`,extractedAt:new Date().toISOString(),eligibility:"INCLUDED",channels:channels(.8),featureSha256:hash(channels(.8)),spatialBlock:position.block};
-      await generation.importManualBoulderEvidence({...item,evidenceSha256:hash(item)});
-    }
-    const lnegSnapshot=await freeze();
-    const lnegModel=await publish(lnegSnapshot,{truePositive:75,falsePositive:25,trueNegative:0,falseNegative:1,predictedPositives:100,precision:.75});
-    const trainingReceipt=(await owner.query("SELECT id FROM rockdev.detector_training_receipts_v2 WHERE model_version=$1",[lnegModel.model.modelVersion])).rows[0].id;
-    const lneg=new RockdevLnegShadowService(poolFor(api)),contextId=randomUUID();
-    const projected=(await owner.query("SELECT ST_AsGeoJSON(ST_Transform(ST_GeomFromGeoJSON($1),3763),9,0)::jsonb AS geometry",[areaGeometry])).rows[0].geometry;
-    const feature={ordinal:0,providerFeatureId:"reviewed:lithology",featureKind:"LITHOLOGY",geometry:projected,
-      lithology:"carbonate",geologicalSystem:"Jurassic",sourcePropertiesSha256:fake};
-    const features=[{...feature,featureSha256:hash(feature)}];
-    const batch={batchId:randomUUID(),contextReleaseId:contextId,
-      features,featureBatchSha256:hash(features),pageCount:1,responseBytes:JSON.stringify(features).length,acquiredAt:new Date().toISOString(),toolImageDigest:`sha256:${fake}`};
-    const context={mutationId:randomUUID(),release:{schemaVersion:1,contract:"topomare.rockdev.lneg-detector-context.v1",contextReleaseId:contextId,
-      sourceMetadataUrl:"https://fixture.example/lneg/metadata",lithologyCollectionSha256:fake,faultCollectionSha256:fake,featureBatchSha256:batch.featureBatchSha256,
-      coordinateReferenceSystem:"EPSG:3763",scaleDenominator:1000000,usageClass:"NON_COMMERCIAL",registeredAt:new Date().toISOString()},
-      lithologyCollectionId:"lithology",faultCollectionId:"faults"};
-    context.sourceReviewSha256=hash({contract:"topomare.rockdev.lneg-context-source-review.v1",release:context.release,lithologyCollectionId:context.lithologyCollectionId,faultCollectionId:context.faultCollectionId});
-    await lneg.registerContextSource(fixture.actor,context);await lneg.importFeatureBatch(batch);
-    const prepare={mutationId:randomUUID(),trainingReceiptId:trainingReceipt,generationProfileId:created.profile.profileId,
-      candidateRunId:strongRun.runId,contextReleaseId:contextId,featureBatchId:batch.batchId,regularization:.0001};
-    const peer=await connect();await peer.query("SET ROLE rockdev_api");
-    let input;
-    try {
-      const pair=await Promise.all([lneg.prepareExperiment(fixture.actor,prepare),new RockdevLnegShadowService(poolFor(peer)).prepareExperiment(fixture.actor,prepare)]);
-      assert.equal(pair[0].inputSha256,pair[1].inputSha256);assert.notEqual(pair[0].replayed,pair[1].replayed);
-      input={...pair[0],replayed:false};
-    } finally {await peer.end();}
-    assert.equal(input.input.examples.length,152);assert.equal(input.input.candidates.length,1);
-    const contextHistory=await lneg.listContexts();
-    assert.equal(contextHistory.batches.find(row=>row.batchId===batch.batchId).sourceReviewSha256,context.sourceReviewSha256);
-    assert.equal((await lneg.listContexts({beforeId:batch.batchId})).batches.length,0);
-    assert.equal((await lneg.listInputs()).inputs.find(row=>row.experimentId===input.input.experimentId).published,false);
-    assert.deepEqual(new Set(input.input.examples.filter(row=>row.truth).map(row=>row.subjectId)),new Set(manualIds));
-    assert.ok(input.input.examples.filter(row=>!row.truth).every(row=>row.sourceKind==="CANDIDATE_LABEL"));
-    assert.ok(input.input.examples.every(row=>row.geology.lithology==="carbonate"));
-    assert.notEqual(input.input.candidates[0].baselineScore,strongRun.candidates[0].weightedScore);
-    assert.equal(JSON.stringify(input).includes('"channels"'),false);
-    assert.deepEqual(await lneg.prepareExperiment(fixture.actor,prepare),{...input,replayed:true});
-    await assert.rejects(lneg.prepareExperiment(fixture.actor,{...prepare,regularization:.1}),{code:"experiment_conflict"});
-    const publicationLneg=buildCurrentLnegPublication(input,fake),altered=structuredClone(publicationLneg);altered.scores[0].experimentalGeologyScore=.123;
-    await assert.rejects(lneg.publishExperiment(fixture.actor,altered),{code:"experiment_metric_mismatch"});
-    const published=await lneg.publishExperiment(fixture.actor,publicationLneg);assert.equal(published.replayed,false);
-    assert.deepEqual(await lneg.publication(input.input.experimentId),publicationLneg);
-    await new RockdevLegacyArchiveService(poolFor(api)).evidence({category:"DETECTOR",limit:100});
-    assert.equal((await lneg.publishExperiment(fixture.otherActor,publicationLneg)).publishedBy,fixture.actor);
-    const visible=new RockdevOperationalDetectorService(poolFor(api),fixture.actor,undefined,()=>new Date(),true,true);
-    const beforeMap=await detector.candidates({west:-7.1,south:38.9,east:-6.9,north:39.1,limit:1000,offset:0});
-    const afterMap=await visible.candidates({west:-7.1,south:38.9,east:-6.9,north:39.1,limit:1000,offset:0});
-    assert.deepEqual(afterMap.candidates.map(row=>[row.candidateId,row.ensembleScore]),beforeMap.candidates.map(row=>[row.candidateId,row.ensembleScore]));
-    assert.equal(afterMap.candidates.find(row=>row.candidateId===strongRun.candidates[0].candidateId).experimentalGeology.experimentId,input.input.experimentId);
-    const review={schemaVersion:3,candidateId:strongRun.candidates[0].candidateId,label:"UNSURE",visibleExperimentId:input.input.experimentId};
-    await assert.rejects(visible.reviewCandidate(fixture.actor,{...review,visibleExperimentId:undefined}),{code:"review_conflict"});
-    await visible.reviewCandidate(fixture.actor,review);assert.equal((await visible.reviewCandidate(fixture.actor,review)).replayed,true);
-    assert.equal((await owner.query("SELECT count(*)::int AS count FROM rockdev.lneg_exposure_audit_v2 WHERE experiment_id=$1",[input.input.experimentId])).rows[0].count,1);
-    await transaction(owner,null,async()=>{
-      await rejected(owner,"UPDATE rockdev.lneg_training_inputs_v2 SET input='{}' WHERE id=$1",[input.input.experimentId],/immutable/u);
-      await rejected(owner,`INSERT INTO rockdev.lneg_experimental_scores_v2 SELECT experiment_id,$2,baseline_score,experimental_geology_score,score_features_sha256,geology
-        FROM rockdev.lneg_experimental_scores_v2 WHERE experiment_id=$1`,[input.input.experimentId,automatic.candidates[0].candidateId],/sealed publication/u);
-      await rejected(owner,`INSERT INTO rockdev.lneg_context_derivation_batches(id,mutation_id,request_sha256,context_source_id,feature_batch_id,candidate_count,candidate_context_sha256,derived_by,derived_at)
-        VALUES($1,$2,$3,$4,$5,0,$3,$6,clock_timestamp())`,[randomUUID(),randomUUID(),fake,contextId,batch.batchId,fixture.actor],/retired LNEG/u);
-    });
-    const pending=await lneg.prepareExperiment(fixture.actor,{...prepare,mutationId:randomUUID()});
-    const inputPage=await lneg.listInputs({limit:1});assert.equal(inputPage.inputs.length,1);assert.ok(inputPage.nextBeforeId);
-    assert.equal((await lneg.listInputs({limit:1,beforeId:inputPage.nextBeforeId})).inputs.length,1);
-    assert.equal((await lneg.listInputs()).inputs.find(row=>row.experimentId===input.input.experimentId).published,true);
-    assert.equal((await lneg.listExperiments()).experiments.find(row=>row.experiment.experimentId===input.input.experimentId).current,true);
-    await owner.query(`INSERT INTO rockdev.detector_training_staleness_events_v2(id,snapshot_id,reason,target_id,evidence_sha256)
-      VALUES($1,$2,'SOURCE_REVISION_CHANGED',$3,$4)`,[randomUUID(),lnegSnapshot.snapshot.snapshotId,release,hash(randomUUID())]);
-    assert.equal((await lneg.publishExperiment(fixture.actor,publicationLneg)).replayed,true);
-    assert.equal((await lneg.runExperiment(fixture.otherActor,input.input.experimentId)).publishedBy,fixture.actor);
-    assert.equal((await lneg.prepareExperiment(fixture.actor,prepare)).replayed,true);
-    await assert.rejects(lneg.runExperiment(fixture.actor,pending.input.experimentId),{code:"experiment_binding_mismatch"});
-    assert.equal((await lneg.listExperiments()).experiments.find(row=>row.experiment.experimentId===input.input.experimentId).current,false);
-    assert.equal((await visible.candidates({west:-7.1,south:38.9,east:-6.9,north:39.1,limit:1000,offset:0})).candidates.find(row=>row.candidateId===review.candidateId).experimentalGeology,undefined);
-    assert.equal((await visible.reviewCandidate(fixture.actor,review)).replayed,true);
-    checks.push("current LNEG prepares only manual positives/policy-2 negatives on one retained CNN baseline; deterministic publication, immutable score bindings, review exposure and stale-safe replay pass without changing production ranks or using retired writers");
-
   } finally { await api.query("RESET ROLE");await api.end(); await rm(seedRoot,{recursive:true,force:true}); }
 }

@@ -136,7 +136,6 @@ export class RockdevOperationalDetectorService {
     private readonly detectorSubjectUserId: string,
     private readonly mediaGateway?: RockdevMediaGateway,
     private readonly now: () => Date = () => new Date(),
-    private readonly lnegExperimentEnabled = false,
     private readonly detectorGenerationEnabled = false,
   ) {}
 
@@ -842,11 +841,6 @@ export class RockdevOperationalDetectorService {
       );
       if (existingReview.rows[0]) {
         this.requireReviewReplay(existingReview.rows[0], request);
-        await this.requireLnegExposureReplay(
-          client,
-          existingReview.rows[0].id,
-          request.visibleExperimentId,
-        );
         const resolution = existingResolution.rows[0];
         const resolved = resolution?.review_id === existingReview.rows[0].id;
         await client.query("COMMIT");
@@ -875,13 +869,6 @@ export class RockdevOperationalDetectorService {
              id, candidate_id, actor_user_id, label, review_policy_version
            ) VALUES ($1, $2, $3, 'UNSURE', 2) RETURNING reviewed_at`,
           [reviewId, request.candidateId, actorUserId],
-        );
-        await this.recordLnegExposure(
-          client,
-          candidate.id,
-          actorUserId,
-          reviewId,
-          request.visibleExperimentId,
         );
         await this.audit(client, "rockdev.detector.review.unsure", request.candidateId,
           { candidateEpoch: 4 }, actorUserId);
@@ -993,13 +980,6 @@ export class RockdevOperationalDetectorService {
             resolvedLabelId, request.candidateId, candidate.longitude, candidate.latitude, reviewedAt],
         );
       }
-      await this.recordLnegExposure(
-        client,
-        candidate.id,
-        actorUserId,
-        reviewId,
-        request.visibleExperimentId,
-      );
       await this.audit(client, "rockdev.detector.label.resolved", request.candidateId, {
         candidateEpoch: 4,
         resolvedLabelId,
@@ -1033,102 +1013,6 @@ export class RockdevOperationalDetectorService {
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;
     } finally { client.release(); }
-  }
-
-  private async recordLnegExposure(
-    client: PoolClient,
-    candidateId: string,
-    actorUserId: string,
-    reviewId: string,
-    visibleExperimentId: string | undefined,
-  ): Promise<void> {
-    if (!this.lnegExperimentEnabled) {
-      if (visibleExperimentId) {
-        throw new RockdevOperationalDetectorError(
-          "review_conflict",
-          "the declared geology experiment is not enabled",
-        );
-      }
-      return;
-    }
-    const experiment = await client.query<{ experiment_id: string }>(
-      `SELECT score.experiment_id
-       FROM rockdev.current_lneg_candidate_scores AS score
-       WHERE score.candidate_id = $1
-         AND ($2::uuid IS NULL OR score.experiment_id = $2)
-       ORDER BY score.published_at DESC, score.experiment_id DESC LIMIT 1`,
-      [candidateId, visibleExperimentId ?? null],
-    );
-    if (!visibleExperimentId) {
-      if (experiment.rows[0]) {
-        throw new RockdevOperationalDetectorError(
-          "review_conflict",
-          "the review must bind the geology experiment visible to the reviewer",
-        );
-      }
-      return;
-    }
-    if (!experiment.rows[0] || experiment.rows[0].experiment_id !== visibleExperimentId) {
-      throw new RockdevOperationalDetectorError(
-        "review_conflict",
-        "the declared geology experiment is not published for this candidate",
-      );
-    }
-    const exposureId = deterministicUuid(
-      `${experiment.rows[0].experiment_id}:${candidateId}:${actorUserId}:${reviewId}`,
-      "lneg-experiment-exposure",
-    );
-    const inserted = await client.query<{ exposed_at: Date }>(
-      `INSERT INTO rockdev.lneg_exposure_audit_v2 (
-         id, experiment_id, candidate_id, reviewer_user_id, review_id
-       ) VALUES ($1,$2,$3,$4,$5)
-       ON CONFLICT (id) DO NOTHING RETURNING exposed_at`,
-      [exposureId, experiment.rows[0].experiment_id, candidateId, actorUserId, reviewId],
-    );
-    if (!inserted.rows[0]) return;
-    const payload = {
-      exposureId,
-      experimentId: experiment.rows[0].experiment_id,
-      candidateId,
-      reviewerUserId: actorUserId,
-      reviewId,
-      exposedAt: inserted.rows[0].exposed_at.toISOString(),
-    };
-    await client.query(
-      `INSERT INTO rockdev.lneg_experiment_outbox_v2 (
-         event_id, experiment_id, event_kind, payload, payload_sha256
-       ) VALUES ($1,$2,'lneg.experiment.exposed',$3::jsonb,$4)`,
-      [deterministicUuid(exposureId, "lneg-exposure-outbox"), experiment.rows[0].experiment_id,
-        JSON.stringify(payload), sha256Canonical(payload)],
-    );
-  }
-
-  private async requireLnegExposureReplay(
-    client: PoolClient,
-    reviewId: string,
-    visibleExperimentId: string | undefined,
-  ): Promise<void> {
-    if (!this.lnegExperimentEnabled) {
-      if (visibleExperimentId) {
-        throw new RockdevOperationalDetectorError(
-          "review_conflict",
-          "the declared geology experiment is not enabled",
-        );
-      }
-      return;
-    }
-    const retained = await client.query<{ experiment_id: string }>(
-      `SELECT experiment_id
-       FROM rockdev.lneg_exposure_audit_v2
-       WHERE review_id = $1`,
-      [reviewId],
-    );
-    if ((retained.rows[0]?.experiment_id ?? undefined) !== visibleExperimentId) {
-      throw new RockdevOperationalDetectorError(
-        "review_conflict",
-        "review replay differs from its retained visible geology experiment",
-      );
-    }
   }
 
   private async createConfirmedV4Place(
@@ -1499,34 +1383,6 @@ export class RockdevOperationalDetectorService {
 
   async candidates(query: DetectorCandidateQuery): Promise<RockdevDetectorCandidatesResponse> {
     if (!this.detectorGenerationEnabled) return { candidates: [] };
-    const experimentalCandidateColumns = this.lnegExperimentEnabled
-      ? `experiment.experiment_id,
-         experiment.baseline_score AS experimental_baseline_score,
-         experiment.experimental_geology_score, experiment.lithology,
-         experiment.geological_system, experiment.contact_distance_band,
-         experiment.fault_distance_band, experiment.ambiguous AS geology_ambiguous,
-         experiment.missing AS geology_missing, experiment.reviewer_label`
-      : `NULL::uuid AS experiment_id,
-         NULL::double precision AS experimental_baseline_score,
-         NULL::double precision AS experimental_geology_score,
-         NULL::text AS lithology, NULL::text AS geological_system,
-         NULL::text AS contact_distance_band, NULL::text AS fault_distance_band,
-         NULL::boolean AS geology_ambiguous, NULL::boolean AS geology_missing,
-         NULL::text AS reviewer_label`;
-    const experimentalCandidateJoin = this.lnegExperimentEnabled
-      ? `LEFT JOIN LATERAL (
-           SELECT score.experiment_id, score.baseline_score, score.experimental_geology_score,
-                  score.geology->>'lithology' AS lithology, score.geology->>'geologicalSystem' AS geological_system,
-                  score.geology->>'contactDistanceBand' AS contact_distance_band,
-                  score.geology->>'faultDistanceBand' AS fault_distance_band,
-                  (score.geology->>'ambiguous')::boolean AS ambiguous, (score.geology->>'missing')::boolean AS missing,
-                  score.reviewer_label
-           FROM rockdev.current_lneg_candidate_scores AS score
-           WHERE score.candidate_id = candidate.id
-           ORDER BY score.published_at DESC, score.experiment_id DESC
-           LIMIT 1
-         ) AS experiment ON true`
-      : "";
     const currentCandidates = `v4 AS (
          SELECT candidate.id, candidate.run_id,
                 'CLIFF_TOE_APRON'::text AS detector_kind,
@@ -1552,8 +1408,7 @@ export class RockdevOperationalDetectorService {
                 candidate.descent_trace_summary AS descent,
                 candidate.landing_evidence AS landing,
                 candidate.nearest_way_id, candidate.nearest_way_class,
-                candidate.nearest_way_access, candidate.nearest_way_distance_metres,
-                ${experimentalCandidateColumns}
+                candidate.nearest_way_access, candidate.nearest_way_distance_metres
          FROM rockdev.detector_candidates_v4 AS candidate
          JOIN rockdev.detector_runs_v4 AS run ON run.id = candidate.run_id
          JOIN rockdev.detector_jobs_v4 AS job ON job.id = run.job_id
@@ -1562,7 +1417,6 @@ export class RockdevOperationalDetectorService {
          LEFT JOIN rockdev.detector_candidate_features_v4 AS feature
            ON feature.candidate_id = candidate.id
          LEFT JOIN rockdev.detector_candidate_model_scores_v4 AS model ON model.candidate_id=candidate.id
-         ${experimentalCandidateJoin}
          WHERE NOT EXISTS(SELECT 1 FROM rockdev.detector_resolved_labels_v4 historic
            WHERE historic.candidate_id=candidate.id AND historic.review_policy_version<>2)
        )`;
@@ -1590,16 +1444,6 @@ export class RockdevOperationalDetectorService {
       nearest_way_class: string | null;
       nearest_way_access: "ALLOWED" | "DESIGNATED" | "PERMISSIVE" | "UNKNOWN" | "PRIVATE" | "PROHIBITED" | null;
       nearest_way_distance_metres: number | null;
-      experiment_id: string | null;
-      experimental_baseline_score: number | null;
-      experimental_geology_score: number | null;
-      lithology: string | null;
-      geological_system: string | null;
-      contact_distance_band: "ON" | "LT_25M" | "LT_100M" | "LT_500M" | "GE_500M" | "MISSING" | null;
-      fault_distance_band: "ON" | "LT_25M" | "LT_100M" | "LT_500M" | "GE_500M" | "MISSING" | null;
-      geology_ambiguous: boolean | null;
-      geology_missing: boolean | null;
-      reviewer_label: string | null;
     }>(
       `WITH ${currentCandidates}
        SELECT id, run_id, detector_kind,
@@ -1609,10 +1453,7 @@ export class RockdevOperationalDetectorService {
               ensemble_score, reason_codes, feature_complete, generated_at,
               profile_id, profile_digest, component_scores, source_cliff,
               descent, landing, nearest_way_id, nearest_way_class,
-              nearest_way_access, nearest_way_distance_metres, experiment_id,
-              experimental_baseline_score, experimental_geology_score,
-              lithology, geological_system, contact_distance_band,
-              fault_distance_band, geology_ambiguous, geology_missing, reviewer_label
+              nearest_way_access, nearest_way_distance_metres
        FROM v4
        WHERE location && ST_MakeEnvelope($1, $2, $3, $4, 4326)
          AND ($5::text IS NULL OR candidate_kind = $5)
@@ -1660,20 +1501,6 @@ export class RockdevOperationalDetectorService {
             highwayClass: row.nearest_way_class,
             access: row.nearest_way_access,
             distanceMetres: row.nearest_way_distance_metres,
-          },
-        } : {}),
-        ...(row.experiment_id ? {
-          experimentalGeology: {
-            experimentId: row.experiment_id,
-            baselineScore: row.experimental_baseline_score,
-            score: row.experimental_geology_score,
-            lithology: row.lithology,
-            geologicalSystem: row.geological_system,
-            contactDistanceBand: row.contact_distance_band,
-            faultDistanceBand: row.fault_distance_band,
-            ambiguous: row.geology_ambiguous,
-            missing: row.geology_missing,
-            label: row.reviewer_label,
           },
         } : {}),
       })),

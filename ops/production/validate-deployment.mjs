@@ -37,7 +37,7 @@ const dgtAcquisitionSecretNames = new Set([
   "dgt_agent_platform_client_secret",
   "dgt_agent_machine_delegation",
 ]);
-const productionMigrationTargets = new Set(["081_national_field_intake_readiness.sql"]);
+const productionMigrationTargets = new Set(["082_remove_lneg_experiment.sql"]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
@@ -225,7 +225,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
        mapPackGeologyArchive === "/map-data/arrabida-lneg-cgp50k-38b-v1.pmtiles")), "map_v3_release_binding_invalid");
   for (const key of ["ROCKDEV_DGT_ACQUISITION_ENABLED", "ROCKDEV_SPATIAL_EPOCH_ENABLED",
     "ROCKDEV_DETECTOR_GENERATION_ENABLED", "ROCKDEV_DETECTOR_TUNING_ENABLED",
-    "ROCKDEV_LNEG_EXPERIMENT_ENABLED", "ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED"]) {
+    "ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED"]) {
     invariant(["true", "false"].includes(requireEnvironment(environment, key)),
       `feature_flag_invalid:${key}`);
   }
@@ -536,9 +536,7 @@ export function validateRenderedCompose(
     api.environment?.ROCKDEV_SPATIAL_EPOCH_ENABLED ===
       requireEnvironment(environment, "ROCKDEV_SPATIAL_EPOCH_ENABLED") &&
     api.environment?.ROCKDEV_DETECTOR_GENERATION_ENABLED ===
-      requireEnvironment(environment, "ROCKDEV_DETECTOR_GENERATION_ENABLED") &&
-    api.environment?.ROCKDEV_LNEG_EXPERIMENT_ENABLED ===
-      requireEnvironment(environment, "ROCKDEV_LNEG_EXPERIMENT_ENABLED"),
+      requireEnvironment(environment, "ROCKDEV_DETECTOR_GENERATION_ENABLED"),
     "rockdev_feature_flag_configuration_invalid",
   );
   const migrationTarget = requireEnvironment(environment, "ROCKDEV_MIGRATION_TARGET");

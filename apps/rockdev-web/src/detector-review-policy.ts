@@ -145,7 +145,6 @@ export function decisiveReviewRequest(input: {
   evidenceId: string;
   gps: DetectorGpsFix;
   note: string;
-  visibleExperimentId?: string;
 }): RockdevDetectorCandidateReviewV3Request {
   return RockdevDetectorCandidateReviewV3RequestSchema.parse(input.label === "POSITIVE" ? {
     schemaVersion: 3,
@@ -153,7 +152,6 @@ export function decisiveReviewRequest(input: {
     label: input.label,
     evidenceId: input.evidenceId,
     observation: input.gps,
-    ...(input.visibleExperimentId ? { visibleExperimentId: input.visibleExperimentId } : {}),
     ...(input.note.trim() ? { note: input.note.trim() } : {}),
   } : {
     schemaVersion: 3,
@@ -161,7 +159,6 @@ export function decisiveReviewRequest(input: {
     label: input.label,
     evidenceId: input.evidenceId,
     observation: input.gps,
-    ...(input.visibleExperimentId ? { visibleExperimentId: input.visibleExperimentId } : {}),
     note: input.note.trim(),
   });
 }

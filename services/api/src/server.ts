@@ -71,11 +71,6 @@ import {
   RockdevDetectorSourceV2RegistrationRequestSchema,
   RockdevDetectorTrainingSnapshotV2CreateRequestSchema,
   RockdevManualBoulderFeatureEvidenceSchema,
-  RockdevLnegPrepareRequestSchema,
-  RockdevLnegHistoryQuerySchema,
-  RockdevLnegContextFeatureBatchImportSchema,
-  RockdevLnegContextSourceRegistrationRequestSchema,
-  RockdevLnegCurrentPublicationSchema,
   RockdevPhotoDeleteRequestSchema,
   RockdevPhotoUploadCompletionRequestSchema,
   RockdevPhotoUploadIntentRequestSchema,
@@ -158,10 +153,6 @@ import { RockdevDetectorAreaQuerySchema, RockdevDetectorSourcesV3QuerySchema, Ro
 import { registerDetectorTuningRoutes } from "./rockdev/detector-tuning-routes.js";
 import { nationalMapCatalog } from "./rockdev/national-map-catalog.js";
 import { NationalTileCache, NationalTileError, NationalTileService } from "./rockdev/national-tile-service.js";
-import {
-  RockdevLnegShadowError,
-  RockdevLnegShadowService,
-} from "./rockdev/lneg-shadow-service.js";
 import { RockdevLegacyArchiveError, RockdevLegacyArchiveService } from "./rockdev/legacy-archive-service.js";
 
 const IdParamsSchema = (key: string) => z.object({ [key]: UuidSchema }).strict();
@@ -271,7 +262,6 @@ export function createServer(input: {
     dgtAcquisition: boolean;
     detectorGeneration: boolean;
     detectorTuning?: boolean;
-    lnegExperiment: boolean;
     merginPlaceCommands?: boolean;
   };
 }) {
@@ -319,7 +309,6 @@ export function createServer(input: {
   if (detectorTuning && input.detectorTuning) registerDetectorTuningRoutes({ server, service: detectorTuning,
     token: input.detectorTuning.token, enabled: input.featureFlags?.detectorTuning === true &&
       input.featureFlags.spatialEpoch && input.featureFlags.detectorGeneration });
-  const lnegShadow = new RockdevLnegShadowService(input.pool);
   const photos = new RockdevPhotoService(input.pool, input.access, input.rockdevMediaGateway);
   const legacyArchive = new RockdevLegacyArchiveService(input.pool, input.rockdevMediaGateway);
   const promotions = new RockdevPromotionService(input.pool, input.access, input.catalogProposals);
@@ -341,7 +330,6 @@ export function createServer(input: {
         input.detectorImport.subjectUserId,
         input.rockdevMediaGateway,
         undefined,
-        input.featureFlags?.lnegExperiment === true,
         input.featureFlags?.detectorGeneration === true,
       )
     : undefined;
@@ -487,11 +475,6 @@ export function createServer(input: {
       const status = error.code.endsWith("_not_found") ? 404
         : error.code.endsWith("_required") || error.code.endsWith("_unapproved") ? 409
           : error.code.endsWith("_mismatch") ? 422 : 409;
-      return reply.code(status).send({ error: error.code, message: error.message });
-    }
-    if (error instanceof RockdevLnegShadowError) {
-      const status = error.code.endsWith("_not_found") ? 404
-        : error.code.endsWith("_mismatch") ? 422 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
     }
     throw error;
@@ -1183,105 +1166,6 @@ export function createServer(input: {
         );
         return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v3/rockdev/detector/lneg-context-sources", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async (actor) => {
-      if (!input.featureFlags?.lnegExperiment) {
-        return reply.code(503).send({ error: "lneg_experiment_disabled" });
-      }
-      try {
-        const result = await lnegShadow.registerContextSource(
-          actor.topomareUserId,
-          RockdevLnegContextSourceRegistrationRequestSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v3/rockdev/detector/lneg-context-feature-batches", {
-    bodyLimit: 256 * 1_048_576,
-  }, async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async () => {
-      if (!input.featureFlags?.lnegExperiment) {
-        return reply.code(503).send({ error: "lneg_experiment_disabled" });
-      }
-      try {
-        const result = await lnegShadow.importFeatureBatch(
-          RockdevLnegContextFeatureBatchImportSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get("/v3/rockdev/detector/lneg-status", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async () => ({ enabled: input.featureFlags?.lnegExperiment ?? false })));
-
-  server.get("/v3/rockdev/detector/lneg-training-inputs", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async () => {
-      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
-      try { return await lnegShadow.listInputs(RockdevLnegHistoryQuerySchema.parse(request.query)); }
-      catch (error) { return domainError(error, reply); }
-    }));
-  server.get("/v3/rockdev/detector/lneg-context-feature-batches", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async () => {
-      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
-      try { return await lnegShadow.listContexts(RockdevLnegHistoryQuerySchema.parse(request.query)); }
-      catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v3/rockdev/detector/lneg-training-inputs", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async (actor) => {
-      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
-      try {
-        const result = await lnegShadow.prepareExperiment(actor.topomareUserId,RockdevLnegPrepareRequestSchema.parse(request.body));
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get("/v3/rockdev/detector/lneg-training-inputs/:experimentId", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async () => {
-      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
-      try {
-        const { experimentId } = z.object({ experimentId: UuidSchema }).strict().parse(request.params);
-        return await lnegShadow.preparedInput(experimentId);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v3/rockdev/detector/lneg-training-inputs/:experimentId/run", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async (actor) => {
-      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
-      try {
-        const { experimentId } = z.object({ experimentId: UuidSchema }).strict().parse(request.params);
-        z.object({}).strict().parse(request.body);
-        const result = await lnegShadow.runExperiment(actor.topomareUserId,experimentId);
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v3/rockdev/detector/lneg-shadow-experiments", { bodyLimit: 64 * 1_048_576 }, async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async (actor) => {
-      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
-      try {
-        const result = await lnegShadow.publishExperiment(actor.topomareUserId,RockdevLnegCurrentPublicationSchema.parse(request.body));
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get("/v3/rockdev/detector/lneg-shadow-experiments/:experimentId", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async () => {
-      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
-      try {
-        const { experimentId } = z.object({ experimentId: UuidSchema }).strict().parse(request.params);
-        return await lnegShadow.publication(experimentId);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get("/v3/rockdev/detector/lneg-shadow-experiments", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async () => {
-      if (!input.featureFlags?.lnegExperiment) return reply.code(503).send({ error: "lneg_experiment_disabled" });
-      try { return await lnegShadow.listExperiments(RockdevLnegHistoryQuerySchema.parse(request.query)); }
-      catch (error) { return domainError(error, reply); }
     }));
 
   server.get("/v4/rockdev/detector/status",async(request,reply)=>authorized(request,reply,"rockdev.view",async()=>{

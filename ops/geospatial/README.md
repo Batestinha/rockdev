@@ -246,19 +246,6 @@ elevation averaging, zooms 15–16, 2 m native resolution, and display exaggerat
 generation independently rejects a coverage digest or raw-LiDAR binding that differs from the
 source manifest. Analysis tools must never sample this display derivative.
 
-The optional 1:1M LNEG context experiment is a separate shadow-only input. Its bounded acquisition
-allows only the reviewed lithology and fault collections, same-origin pagination, 16 MiB responses,
-100 pages, 100,000 features, and 256 MiB total:
-
-```sh
-npm run acquire:lneg-ogc -- \
-  --request /absolute/protected/lneg-ogc-request.json \
-  --output /absolute/protected/lneg-ogc-receipt.json
-```
-
-It is never a production generation, activation, sorting, suppression, site-creation, or RockDB
-proposal input.
-
 For catalog v3, generate the deployment manifest from the unchanged source manifest plus the three
 derivation receipts and place all ten public files in an owner-private build context using their
 exact immutable names: Portugal vector, Ortofotos v2, physical trails, routing graph, regional DEM,

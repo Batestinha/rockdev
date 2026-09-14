@@ -363,29 +363,9 @@ Only after that result is retained may `ROCKDEV_SPATIAL_EPOCH_ENABLED=true` be i
 joint API/web/worker restart. If activation fails, leave the flag false, keep ingress closed, and
 repair forward without editing the append-only ledgers.
 
-Current LNEG experiments require migration `058_optional_map_geology.sql`. Keep
-`ROCKDEV_LNEG_EXPERIMENT_ENABLED=false` until the migration, current CNN baseline and reviewed
-1:1M context source/batch are present. Migration 056 preserves the previous experiments and
-exposure records and rejects further writes through their retired tables. Current experiments
-use only the v3 detector family; the candidate-only derivation endpoint is removed.
-
-Register reviewed source metadata and import its bounded feature batch through
-`/v3/rockdev/detector/lneg-context-sources` and `lneg-context-feature-batches`. Then POST
-`lneg-training-inputs` with a stable mutation UUID, current training receipt UUID, matching
-generation profile/run UUIDs, context release/batch UUIDs and regularization. The API freezes
-manual Boulder positives and policy-2 human negatives from the retained snapshot, derives
-context at their evidence locations, and computes both training and prediction baselines using
-that receipt's CNN. Missing classes, stale inputs or crossed bindings prevent preparation.
-
-GET `lneg-training-inputs/:experimentId` recovers the sealed current input. POST its `/run`
-subroute with `{}` to train and publish, or pass the recovered input to the image-contained
-`train-lneg-shadow` command and POST its v2 output to `lneg-shadow-experiments`. Admission
-reproduces the model, held-out metrics and every score. Exact retries preserve the original
-publication even after its inputs become stale; a new publication requires current inputs.
-History is bounded and admin-only. Reviewer exposure binds the current experiment to the exact
-policy-2 review. Geology never changes production sorting, suppression, activation or place
-creation. Current endpoint calls require fresh Platform authority and browser mutations retain
-origin/CSRF checks.
+Migration `082_remove_lneg_experiment.sql` removes the 1:1M geology experiment's dedicated
+sources, contexts, training inputs, scores, exposure records and outboxes. Deploy the API and web
+release with this migration; the experiment's routes and reviewer bindings have been removed.
 
 To retire legacy detector candidate epoch 1, apply the current migration target through `migrate`. Record exact legacy
 run and candidate counts, then invoke `scripts/retire-legacy-detector-epoch.ts` through the migrate

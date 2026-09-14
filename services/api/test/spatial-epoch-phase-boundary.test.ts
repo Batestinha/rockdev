@@ -26,7 +26,6 @@ describe("spatial-epoch migration-phase boundary", () => {
         spatialEpoch: false,
         dgtAcquisition: false,
         detectorGeneration: false,
-        lnegExperiment: false,
       },
     });
 
@@ -146,7 +145,7 @@ describe("spatial-epoch migration-phase boundary", () => {
     const server = createServer({ pool: { query } as never,
       access: { check, runAuthorized: vi.fn(async (_request, operation) => operation({ topomareUserId: subject, permissionKey: "rockdev.view" })) } as never,
       catalogProposals: { submit: vi.fn() } as never, catalogEvidenceToken: "catalog-evidence-service-token-000001",
-      featureFlags: { spatialEpoch: true, dgtAcquisition: false, detectorGeneration: false, lnegExperiment: false },
+      featureFlags: { spatialEpoch: true, dgtAcquisition: false, detectorGeneration: false },
     });
     const request = () => server.inject({ method: "GET", url: "/v3/rockdev/workspace-bootstrap", headers: authorization });
     try {

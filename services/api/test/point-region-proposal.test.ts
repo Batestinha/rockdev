@@ -133,7 +133,6 @@ describe("current point Region proposals", () => {
         spatialEpoch: true,
         dgtAcquisition: false,
         detectorGeneration: false,
-        lnegExperiment: false,
       },
     });
     try {

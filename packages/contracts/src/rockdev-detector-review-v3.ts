@@ -4,7 +4,7 @@ import { RockdevPlatformUserActorSchema } from "./rockdev-actor.js";
 import { RockdevDetectorGpsObservationSchema } from "./rockdev-detector.js";
 
 export const ROCKDEV_DETECTOR_REVIEW_V3_CONTRACT = "topomare.rockdev.detector-review.v3" as const;
-const Base = { schemaVersion: z.literal(3), candidateId: UuidSchema, visibleExperimentId: UuidSchema.optional() };
+const Base = { schemaVersion: z.literal(3), candidateId: UuidSchema };
 
 /** Current positive field reviews carry no numeric potential. Historic V2 stays separate. */
 export const RockdevDetectorCandidateReviewV3RequestSchema = z.discriminatedUnion("label", [

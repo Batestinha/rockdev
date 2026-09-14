@@ -573,8 +573,7 @@ async function main() {
     "ROCKDEV_SPATIAL_EPOCH_ENABLED=false",
     "ROCKDEV_DETECTOR_GENERATION_ENABLED=false",
     "ROCKDEV_DETECTOR_TUNING_ENABLED=false",
-    "ROCKDEV_LNEG_EXPERIMENT_ENABLED=false",
-    "ROCKDEV_MIGRATION_TARGET=081_national_field_intake_readiness.sql",
+    "ROCKDEV_MIGRATION_TARGET=082_remove_lneg_experiment.sql",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);
