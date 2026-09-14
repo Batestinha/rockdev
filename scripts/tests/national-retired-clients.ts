@@ -19,7 +19,9 @@ assert.equal(url.hostname,'127.0.0.1');assert.equal(url.port,'55437');assert.equ
 const name='national_retired_'+Date.now().toString(36),admin=new pg.Client({connectionString:new URL('/postgres',url).toString()});
 await admin.connect();await admin.query(`CREATE DATABASE ${name} OWNER rockdev_owner`);
 const connect=async()=>{const c=new pg.Client({connectionString:new URL('/'+name,url).toString()});await c.connect();return c;};
-const c=await connect(),migrations=await readMigrationFiles(),checks:string[]=[];
+// This regression reproduces the retired-client guard immediately before 080.
+// Later append-only migrations must not move that reproduction boundary.
+const c=await connect(),migrations=(await readMigrationFiles()).filter(m=>m.version<='080_national_active_client_guard.sql'),checks:string[]=[];
 const pool={query:(...args:Parameters<typeof c.query>)=>c.query(...args),connect:async()=>({query:(...args:Parameters<typeof c.query>)=>c.query(...args),release(){}})} as unknown as DatabasePool;
 async function migrate(selected:typeof migrations){for(const m of selected){await c.query('BEGIN');try{
   await c.query(sqlForRunnerTransaction(m.version,m.sql));await c.query('INSERT INTO rockdev.schema_migrations(version,sha256) VALUES($1,$2)',[m.version,m.sha256]);await c.query('COMMIT');
