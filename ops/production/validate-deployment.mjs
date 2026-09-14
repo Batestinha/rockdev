@@ -37,7 +37,7 @@ const dgtAcquisitionSecretNames = new Set([
   "dgt_agent_platform_client_secret",
   "dgt_agent_machine_delegation",
 ]);
-const productionMigrationTargets = new Set(["078_national_candidate_place_crs.sql"]);
+const productionMigrationTargets = new Set(["079_national_trigger_privileges.sql"]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",

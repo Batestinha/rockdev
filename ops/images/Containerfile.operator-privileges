@@ -1,0 +1,9 @@
+# Bounded migration update over the previously reviewed, digest-pinned operator.
+ARG ROCKDEV_OPERATOR_BASE_IMAGE
+FROM ${ROCKDEV_OPERATOR_BASE_IMAGE} AS operator
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+COPY db/migrations/079_national_trigger_privileges.sql /src/db/migrations/
+COPY ops/production/validate-deployment.mjs ops/production/compose.yaml /src/ops/production/

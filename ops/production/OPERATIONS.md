@@ -147,7 +147,12 @@ Enable `ROCKDEV_DETECTOR_TUNING_ENABLED` in both services only after migration 0
 individual Areas. The existing terrain worker executes paired SHADOW jobs through its normal
 queue; manual activation pauses the Area policy.
 
-Current production images require `ROCKDEV_MIGRATION_TARGET=078_national_candidate_place_crs.sql`.
+Current production images require `ROCKDEV_MIGRATION_TARGET=079_national_trigger_privileges.sql`.
+Migration 079 removes the default public execute grants from the national
+offline and map-pack trigger functions. This preserves the existing retention,
+attachment and Drawpile worker privilege checks and keeps trigger enforcement
+active. The isolated 078-to-079 regression test is
+`ROCKDEV_PRIVILEGE_TEST_DATABASE_URL_FILE=/private/local-test-url node --import tsx --test scripts/national-worker-privileges.test.mjs`.
 Both `migrate` and `release-readiness` receive that exact target. The migration runner retains
 all historical migrations and verifies their ledger digests; the deployment validator rejects
 older runtime targets. Applying the schema does not activate the hierarchy/client cutoff or
@@ -562,7 +567,7 @@ rockdev_compose stop map-acquisition-bootstrap
 rockdev_compose rm --force map-acquisition-bootstrap
 rockdev_compose up --detach database mergin-database mergin-redis
 rockdev_compose run --rm --no-deps bootstrap-roles
-# Current images require ROCKDEV_MIGRATION_TARGET=078_national_candidate_place_crs.sql.
+# Current images require ROCKDEV_MIGRATION_TARGET=079_national_trigger_privileges.sql.
 rockdev_compose run --rm --no-deps migrate
 rockdev_compose run --rm --no-deps mergin-data-init
 rockdev_compose run --rm --no-deps mergin-init
