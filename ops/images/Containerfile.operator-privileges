@@ -5,5 +5,5 @@ ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
-COPY db/migrations/080_national_active_client_guard.sql /src/db/migrations/
+COPY db/migrations/081_national_field_intake_readiness.sql /src/db/migrations/
 COPY ops/production/validate-deployment.mjs ops/production/compose.yaml /src/ops/production/
