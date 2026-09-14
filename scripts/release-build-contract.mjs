@@ -96,8 +96,9 @@ export function validateBuildEnvironment(environment) {
   validateSourceIdentity(environment);
   invariant(environment.get("VITE_DRAWPILE_EXTAUTH_GROUP") === "rockdev-drawers",
     "Drawpile external-auth group is invalid");
-  invariant(environment.get("VITE_ROCKDEV_MERGIN_URL") ===
-    "https://rockdevmap.topomare.de/projects/topomare/rockdev", "Mergin URL is invalid");
+  invariant(["rockdev", "rockdev-field-v2", "rockdev-field-v3"].some((project) =>
+    environment.get("VITE_ROCKDEV_MERGIN_URL") ===
+      `https://rockdevmap.topomare.de/projects/topomare/${project}`), "Mergin URL is invalid");
   invariant(environment.get("VITE_ROCKDEV_DRAWPILE_CLIENT_URL") ===
     "https://rockdevdraw.topomare.de", "Drawpile URL is invalid");
   invariant(environment.get("VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE")?.includes("{proposalId}"),
