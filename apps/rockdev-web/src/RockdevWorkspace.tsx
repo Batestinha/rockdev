@@ -208,6 +208,7 @@ export function RockdevWorkspace({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
+  const [bootstrapError, setBootstrapError] = useState<string>();
   const [bootstrapContractMismatch, setBootstrapContractMismatch] = useState(false);
   const [catalogContractMismatch, setCatalogContractMismatch] = useState(false);
   const [applicationUpdateAvailable, setApplicationUpdateAvailable] = useState(false);
@@ -667,17 +668,17 @@ export function RockdevWorkspace({
   const canCreate = creatableKinds.length > 0;
 
   useEffect(() => {
-    if (!offline.online) { setBootstrap(undefined); onBootstrap?.(undefined); return; }
+    if (!offline.online) { setBootstrap(undefined); setBootstrapError(undefined); onBootstrap?.(undefined); return; }
     const controller = new AbortController();
     void loadRockdevBootstrap(controller.signal).then(result => {
       if (!controller.signal.aborted) {
-        setBootstrap(result); onBootstrap?.(result); setBootstrapContractMismatch(false);
+        setBootstrap(result); onBootstrap?.(result); setBootstrapContractMismatch(false); setBootstrapError(undefined);
       }
     }).catch((error: unknown) => {
       if (!controller.signal.aborted) {
         setBootstrap(undefined); onBootstrap?.(undefined);
         setBootstrapContractMismatch(error instanceof ServerContractError);
-        setError(error instanceof Error ? error.message : "Could not load workspace capabilities");
+        setBootstrapError(error instanceof Error ? error.message : "Could not load workspace capabilities");
       }
     });
     return () => controller.abort();
@@ -1219,7 +1220,8 @@ export function RockdevWorkspace({
           action={<Button disabled={!offline.online} loading={applicationUpdating}
             onClick={() => void applyApplicationUpdate()}>Update Rockdev</Button>} />
       ) : null}
-      {error && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message="Rockdev request failed" description={error} /> : null}
+      {error ? <Alert className="rockdev-alert" type="error" showIcon message="Rockdev request failed" description={error} /> : null}
+      {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message="Workspace unavailable" description={bootstrapError} /> : null}
       {mapCatalogError && !catalogContractMismatch && view === "MAP" ? (
         <Alert className="rockdev-alert" type="warning" showIcon message="Map catalog is unavailable" description={mapCatalogError} />
       ) : null}
@@ -1314,7 +1316,8 @@ export function RockdevWorkspace({
         </section>
 
         <aside className="rockdev-tool-rail" aria-label="Map and location tools">
-          {view === "MAP" ? <NationalCoveragePanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true} onImageryRetry={refreshImagery} {...(viewport?{viewport}:{})}/> : null}
+          {view === "MAP" ? <NationalCoveragePanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true} onImageryRetry={refreshImagery}
+            {...(detectorStatus?{discoveryStatus:detectorStatus}:{})} {...(viewport?{viewport}:{})}/> : null}
           {view === "MAP" && mapCatalog ? (
             <section className="rockdev-tool-section" aria-labelledby="map-tools-title">
               <Typography.Title id="map-tools-title" level={5}>Map tools</Typography.Title>
@@ -1331,6 +1334,8 @@ export function RockdevWorkspace({
                 terrainTool={terrainTool}
                 detectorAvailable={offline.online}
                 detectorEnabled={detectorEnabled}
+                {...(detectorKind ? { detectorKind } : {})}
+                onDetectorKindChange={setDetectorKind}
                 {...(!offline.online ? { detectorMessage: "discovery candidates need an online connection." }
                   : detectorError ? { detectorMessage: detectorError }
                   : detectorStatusError ? { detectorMessage: detectorStatusError }
@@ -1611,10 +1616,7 @@ export function RockdevWorkspace({
                         }))}
                         onChange={setDetectorCandidateStatus}
                       />
-                      <Select<DiscoveryMapMarker["candidateKind"]> allowClear aria-label="Candidate kind" placeholder="All candidate kinds"
-                        value={detectorKind ?? null} onChange={setDetectorKind}
-                        options={Object.entries(candidatePresentation).map(([value,item])=>({value,label:item.label}))}/>
-                      <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>Include rejected candidates for audit</Checkbox>
+                      <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>Show candidates needing review / exclusions</Checkbox>
                       <label className="detector-field-label">
                         <Typography.Text>Minimum ranking score</Typography.Text>
                         <InputNumber

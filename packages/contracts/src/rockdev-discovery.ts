@@ -24,6 +24,15 @@ export const DiscoveryNativeCandidateSchema = z.object({
   metrics: DiscoveryMetricsSchema, score: z.number().min(0).max(1),
   reasonCodes: z.array(z.string().min(1).max(120)).max(64), reviewFlags: z.array(z.string().min(1).max(120)).max(64),
 }).strict();
+/** Competing image explanations, not field observations or geological truth. */
+export const DiscoveryVisualSurfaceHypothesisSchema = z.object({
+  stableKey: z.string().min(1).max(255),
+  kind: z.enum(["BUILDING", "ARTIFICIAL_STRUCTURE", "ROAD_SURFACE", "BEACH_FURNITURE", "VEHICLE", "BOAT"]),
+  footprint: RockdevGeoJsonPolygonSchema,
+  score: z.number().min(0).max(1), rockScore: z.number().min(0).max(1),
+  reviewFlags: z.array(z.string().min(1).max(120)).max(64),
+}).strict();
+export type DiscoveryVisualSurfaceHypothesis = z.infer<typeof DiscoveryVisualSurfaceHypothesisSchema>;
 export const DiscoveryNativeRunSchema = z.object({
   schemaVersion: z.literal(1), contract: z.literal("topomare.rockdev.discovery-native-run.v1"),
   modality: DiscoveryModalitySchema.default("LIDAR"),
@@ -34,6 +43,7 @@ export const DiscoveryNativeRunSchema = z.object({
     coreBounds: z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
   }).strict(),
   candidates: z.array(DiscoveryNativeCandidateSchema).max(20_000),
+  surfaceHypotheses: z.array(DiscoveryVisualSurfaceHypothesisSchema).max(5000).optional(),
   statistics: z.record(z.union([z.number().finite(), z.boolean(), z.string().max(1000), z.null()])),
 }).strict();
 export type DiscoveryNativeRun = z.infer<typeof DiscoveryNativeRunSchema>;

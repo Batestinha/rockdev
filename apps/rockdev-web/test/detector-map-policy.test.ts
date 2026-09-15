@@ -1,6 +1,6 @@
 import type { DiscoveryMapMarker } from "@topomare/rockdev-contracts";
 import { describe, expect, it } from "vitest";
-import { detectorCandidatesGeoJson } from "../src/detector-map-policy.js";
+import { candidatesFromMapHits, detectorCandidatesGeoJson } from "../src/detector-map-policy.js";
 
 const marker = (candidateKind: DiscoveryMapMarker["candidateKind"], status: DiscoveryMapMarker["status"], index: number): DiscoveryMapMarker => ({
   candidateId: `10000000-0000-4000-8000-00000000000${index}`, objectId: `20000000-0000-4000-8000-00000000000${index}`,
@@ -8,14 +8,22 @@ const marker = (candidateKind: DiscoveryMapMarker["candidateKind"], status: Disc
   score: .7, modalities: ["LIDAR", "VISUAL"], geologicalDecision: "NO_VETO",
 });
 describe("discovery candidate map presentation", () => {
-  it("shows all three object kinds with distinct glyphs and review states", () => {
+  it("keeps kind color and shape separate from review state and selection", () => {
     const candidates = [marker("BOULDER", "UNREVIEWED", 1), marker("CLIFF_TO_APRON", "NEGATIVE", 2), marker("LOW_CLIFF", "UNSURE", 3)];
     const collection = detectorCandidatesGeoJson(candidates, candidates[1]!.candidateId);
     expect(collection.features).toHaveLength(3);
-    expect(new Set(collection.features.map(feature => feature.properties?.glyph)).size).toBe(3);
+    expect(new Set(collection.features.map(feature => feature.properties?.iconId)).size).toBe(3);
     expect(collection.features.map(feature => feature.properties?.selected)).toEqual([false,true,false]);
-    expect(collection.features.map(feature => feature.properties?.color)).toEqual(["#faad14","#737373","#b37feb"]);
+    expect(collection.features.map(feature => feature.properties?.color)).toEqual(["#1766b4","#007b82","#7046a8"]);
+    expect(collection.features.map(feature => feature.properties?.reviewColor)).toEqual(["#faad14","#737373","#b37feb"]);
     expect(collection.features[0]!.properties).toMatchObject({score:.7,modalities:"LIDAR · VISUAL",geologicalDecision:"NO_VETO"});
     expect(detectorCandidatesGeoJson(candidates, undefined, false).features).toEqual([]);
+  });
+  it("retains overlapping predictions of different kinds and selects each ID once", () => {
+    const candidates = [marker("BOULDER", "UNREVIEWED", 1), marker("LOW_CLIFF", "UNREVIEWED", 2)];
+    const hits = [{ properties: { id: candidates[1]!.candidateId } }, { properties: { id: candidates[0]!.candidateId } },
+      { properties: { id: candidates[0]!.candidateId } }, { properties: { id: "not-loaded" } }];
+    expect(candidatesFromMapHits(candidates, hits)).toEqual(candidates);
+    expect(detectorCandidatesGeoJson(candidates).features.map(feature => feature.geometry)).toEqual(candidates.map(candidate => candidate.location));
   });
 });

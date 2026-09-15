@@ -37,7 +37,14 @@ torch.set_num_interop_threads(1)
 
 KINDS = ("BOULDER", "LOW_CLIFF")
 MODEL_REVISION = "cbc355fb364588351c5d51c7f74465e8e7ec6f72"
-OWL_BOOTSTRAP_VERSION = "aerial-rock-v1"
+OWL_BOOTSTRAP_VERSION = "aerial-rock-v2"
+OWL_ROCK_PROMPTS = ("a boulder", "a rock", "a large boulder viewed from above", "a short exposed rock cliff")
+OWL_DISTRACTOR_PROMPTS = (
+    "a beach umbrella", "a sun lounger", "a beach chair", "a beach towel",
+    "a car", "a boat", "a building roof", "a concrete retaining wall", "a paved road",
+)
+OWL_SURFACE_KINDS = ("BEACH_FURNITURE", "BEACH_FURNITURE", "BEACH_FURNITURE", "BEACH_FURNITURE",
+                     "VEHICLE", "BOAT", "BUILDING", "ARTIFICIAL_STRUCTURE", "ROAD_SURFACE")
 OBJECT_EXTENT_POLICY = "individual-object-extent-v1"
 OWL_SCORE_THRESHOLD = .03
 MOBILE_FILE = "fasterrcnn_mobilenet_v3_large_320_fpn-907ea3f9.pth"
@@ -640,22 +647,59 @@ class OwlBootstrap:
         path=models_root/"owlvit-base-patch32"
         self.processor=OwlViTProcessor.from_pretrained(path,local_files_only=True)
         self.model=OwlViTForObjectDetection.from_pretrained(path,local_files_only=True,low_cpu_mem_usage=True).eval()
-        self.prompts=["a boulder","a rock","a large boulder viewed from above","a short exposed rock cliff"]
+        # Open-vocabulary proposals need competing explanations. With only rock
+        # prompts, a parasol's best available label was necessarily a rock.
+        # These are model hypotheses, never human absence/training labels.
+        self.prompts=[*OWL_ROCK_PROMPTS,*OWL_DISTRACTOR_PROMPTS]
 
     def predict(self, values:torch.Tensor, threshold=OWL_SCORE_THRESHOLD):
+        return self.predict_with_surfaces(values,threshold)[0]
+
+    def predict_with_surfaces(self, values:torch.Tensor, threshold=OWL_SCORE_THRESHOLD):
         from PIL import Image
         image=Image.fromarray((values.permute(1,2,0).numpy()*255).clip(0,255).astype(np.uint8))
         inputs=self.processor(text=[self.prompts],images=image,return_tensors="pt")
         with torch.inference_mode():
             output=self.model(**inputs)
-            result=self.processor.post_process_grounded_object_detection(output,threshold=threshold,
-                target_sizes=torch.tensor([[image.height,image.width]]))[0]
-        predictions=[]
-        for box,score,label in zip(result["boxes"].tolist(),result["scores"].tolist(),result["labels"].tolist()):
-            box=[max(0,box[0]),max(0,box[1]),min(image.width,box[2]),min(image.height,box[3])]
-            if box[2]>box[0] and box[3]>box[1]:
-                predictions.append(visual_extent({"kind":"BOULDER" if label<3 else "LOW_CLIFF","box":box,"score":score},image.width,image.height))
-        return suppress(predictions)
+        return (owl_rock_predictions(output.logits[0],output.pred_boxes[0],image.width,image.height,threshold),
+                owl_surface_predictions(output.logits[0],output.pred_boxes[0],image.width,image.height))
+
+
+def owl_rock_predictions(logits,normalized_boxes,width,height,threshold=OWL_SCORE_THRESHOLD):
+    """A rock proposal must beat every competing class for the same object box.
+
+    OWL sigmoid scores are uncalibrated ranks. Equal evidence stays unresolved;
+    no threshold here establishes that an object is a climbable or safe rock.
+    """
+    if logits.ndim!=2 or logits.shape[1]!=len(OWL_ROCK_PROMPTS)+len(OWL_DISTRACTOR_PROMPTS) or normalized_boxes.shape!=(logits.shape[0],4):
+        raise ValueError("visual bootstrap output differs from the reviewed prompt policy")
+    positive,labels=logits[:,:len(OWL_ROCK_PROMPTS)].max(dim=-1)
+    competing=logits[:,len(OWL_ROCK_PROMPTS):].max(dim=-1).values
+    scores=positive.sigmoid()
+    selected=(positive>competing)&(scores>threshold)&torch.isfinite(logits).all(dim=-1)&torch.isfinite(normalized_boxes).all(dim=-1)
+    predictions=[]
+    for native,score,label in zip(normalized_boxes[selected].tolist(),scores[selected].tolist(),labels[selected].tolist()):
+        x,y,w,h=native
+        box=[max(0,(x-w/2)*width),max(0,(y-h/2)*height),min(width,(x+w/2)*width),min(height,(y+h/2)*height)]
+        if box[2]>box[0] and box[3]>box[1]:
+            predictions.append(visual_extent({"kind":"BOULDER" if label<3 else "LOW_CLIFF","box":box,"score":score},width,height))
+    return suppress(predictions)
+
+
+def owl_surface_predictions(logits,normalized_boxes,width,height):
+    """Retain strong competing object explanations for context review, not labels."""
+    if logits.ndim!=2 or logits.shape[1]!=len(OWL_ROCK_PROMPTS)+len(OWL_DISTRACTOR_PROMPTS) or normalized_boxes.shape!=(logits.shape[0],4):
+        raise ValueError("visual bootstrap output differs from the reviewed prompt policy")
+    scores,labels=logits[:,len(OWL_ROCK_PROMPTS):].sigmoid().max(dim=-1)
+    rock_scores=logits[:,:len(OWL_ROCK_PROMPTS)].sigmoid().max(dim=-1).values
+    selected=(scores>=.1)&(scores>=2*rock_scores)&torch.isfinite(logits).all(dim=-1)&torch.isfinite(normalized_boxes).all(dim=-1)
+    result=[]
+    for native,score,rock_score,label in zip(normalized_boxes[selected].tolist(),scores[selected].tolist(),rock_scores[selected].tolist(),labels[selected].tolist()):
+        x,y,w,h=native
+        box=[max(0,(x-w/2)*width),max(0,(y-h/2)*height),min(width,(x+w/2)*width),min(height,(y+h/2)*height)]
+        if box[2]>box[0] and box[3]>box[1]:
+            result.append(visual_extent({"kind":OWL_SURFACE_KINDS[label],"box":box,"score":score,"rockScore":rock_score},width,height))
+    return suppress(result,maximum=1000)
 
 
 def geometry_predictions(root:Path,scene:dict,threshold:float):
@@ -765,6 +809,18 @@ def pixel_candidate(prediction:dict,source,source_id:str,source_sha:str,engine:s
         "score":prediction["score"],"reasonCodes":["INDEPENDENT_VISUAL_OBJECT" if engine!="TERRAIN_FCN" else "INDEPENDENT_TERRAIN_OBJECT"],"reviewFlags":flags}
 
 
+def pixel_surface_hypothesis(prediction,source,source_sha,core_bounds):
+    left,top,right,bottom=prediction["box"]
+    x,y=source.transform*((left+right)/2,(top+bottom)/2)
+    if core_bounds and not (core_bounds[0]<=x<core_bounds[2] and core_bounds[1]<=y<core_bounds[3]):return None
+    corners=[source.transform*point for point in ((left,top),(right,top),(right,bottom),(left,bottom),(left,top))]
+    lon,lat=transform_coordinates(source.crs,"EPSG:4326",[p[0] for p in corners],[p[1] for p in corners])
+    return {"stableKey":digest({"source":source_sha,"surfacePolicy":OWL_BOOTSTRAP_VERSION,"kind":prediction["kind"],
+                "pixelBox":[round(value,2) for value in prediction["box"]]}),"kind":prediction["kind"],
+        "footprint":{"type":"Polygon","coordinates":[[[a,b] for a,b in zip(lon,lat)]]},
+        "score":prediction["score"],"rockScore":prediction["rockScore"],"reviewFlags":prediction.get("reviewFlags",[])}
+
+
 def scan(request:dict,root:Path,models_root:Path,output_dir:Path,image_digest:str):
     """Resume independent full-raster inference; request paths come only from the worker."""
     started=time.monotonic()
@@ -793,7 +849,7 @@ def scan(request:dict,root:Path,models_root:Path,output_dir:Path,image_digest:st
     configuration_sha=digest({"request":{key:value for key,value in request.items() if key!="maxSeconds"},
         "bootstrapVersion":OWL_BOOTSTRAP_VERSION if engine=="OWL_VIT" else None,"scoreThreshold":threshold,
         "windowPixels":window_size,"overlapPixels":overlap,"objectExtentPolicy":OBJECT_EXTENT_POLICY if modality=="VISUAL" else None})
-    checkpoint={"configurationSha256":configuration_sha,"imageDigest":image_digest,"cursor":0,"predictions":[]}
+    checkpoint={"configurationSha256":configuration_sha,"imageDigest":image_digest,"cursor":0,"predictions":[],"surfaceHypotheses":[]}
     if checkpoint_path.exists():
         checkpoint=read_json(checkpoint_path)
         if checkpoint.get("configurationSha256")!=configuration_sha or checkpoint.get("imageDigest")!=image_digest:
@@ -822,6 +878,7 @@ def scan(request:dict,root:Path,models_root:Path,output_dir:Path,image_digest:st
                 break
             row,col=rows[index//len(columns)],columns[index%len(columns)]
             window=Window(col,row,min(window_size,source.width-col),min(window_size,source.height-row))
+            surface_predictions=[]
             if modality=="LIDAR":
                 data=source.read(1,window=window,masked=True)
                 valid=~np.ma.getmaskarray(data)&np.isfinite(data.filled(np.nan))
@@ -838,7 +895,8 @@ def scan(request:dict,root:Path,models_root:Path,output_dir:Path,image_digest:st
                     continue
                 divisor=float(np.iinfo(data.dtype).max) if np.issubdtype(data.dtype,np.integer) else 1.0
                 values=torch.from_numpy(np.clip(data.filled(0).astype(np.float32)/divisor,0,1))
-                predictions=predict_visual(model,values,threshold) if model_reference else model.predict(values,threshold)
+                if model_reference:predictions=predict_visual(model,values,threshold)
+                else:predictions,surface_predictions=model.predict_with_surfaces(values,threshold)
             for prediction in predictions:
                 l,t,r,b=prediction["box"]
                 cy,cx=min(valid.shape[0]-1,int((t+b)/2)),min(valid.shape[1]-1,int((l+r)/2))
@@ -846,13 +904,20 @@ def scan(request:dict,root:Path,models_root:Path,output_dir:Path,image_digest:st
                     continue
                 prediction={**prediction,"box":[l+col,t+row,r+col,b+row]}
                 checkpoint["predictions"].append(prediction)
+            for hypothesis in surface_predictions:
+                l,t,r,b=hypothesis["box"]
+                cy,cx=min(valid.shape[0]-1,int((t+b)/2)),min(valid.shape[1]-1,int((l+r)/2))
+                if valid[cy,cx]:checkpoint["surfaceHypotheses"].append({**hypothesis,"box":[l+col,t+row,r+col,b+row]})
             if len(checkpoint["predictions"])>25000:
                 checkpoint["predictions"]=suppress(checkpoint["predictions"],maximum=20000)
+            if len(checkpoint["surfaceHypotheses"])>10000:
+                checkpoint["surfaceHypotheses"]=suppress(checkpoint["surfaceHypotheses"],maximum=5000)
             checkpoint["cursor"]=index+1
             if index%10==0:
                 atomic_json(checkpoint_path,checkpoint)
         completed=checkpoint["cursor"]>=total
         checkpoint["predictions"]=suppress(checkpoint["predictions"],maximum=20000)
+        checkpoint["surfaceHypotheses"]=suppress(checkpoint["surfaceHypotheses"],maximum=5000)
         atomic_json(checkpoint_path,checkpoint)
         candidates=[]
         for prediction in checkpoint["predictions"]:
@@ -868,5 +933,8 @@ def scan(request:dict,root:Path,models_root:Path,output_dir:Path,image_digest:st
                 "objectExtentPolicy":OBJECT_EXTENT_POLICY if modality=="VISUAL" else "NOT_APPLICABLE",
                 "unresolvedObjectExtents":sum("OBJECT_EXTENT_UNRESOLVED" in candidate["reviewFlags"] for candidate in candidates),
                 "scoreThreshold":threshold,"heightVerification":"PENDING_GEOMETRY_OR_HUMAN_REVIEW"}}
+        if engine=="OWL_VIT":
+            run["surfaceHypotheses"]=[hypothesis for prediction in checkpoint["surfaceHypotheses"]
+                if (hypothesis:=pixel_surface_hypothesis(prediction,source,request["sourceSha256"],request.get("coreBounds")))]
     return {"status":"COMPLETED" if completed else "CHECKPOINT","checkpoint":retain_artifact(root,checkpoint_path,"application/json"),
             "run":run,"resources":resource_usage(started)}

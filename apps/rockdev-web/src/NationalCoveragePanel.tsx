@@ -1,9 +1,11 @@
 import {useEffect,useState,useRef} from "react";
 import {Alert,Button,Collapse,InputNumber,Space,Tag,Typography} from "antd";
-import {RockdevCoverageResponseV4Schema,RockdevCoverageStatusV4Schema,type RockdevCoverageStatusV4,type RockdevCoverageResponseV4} from "@topomare/rockdev-contracts";
+import {RockdevCoverageResponseV4Schema,RockdevCoverageStatusV4Schema,type DiscoveryStatus,type RockdevCoverageStatusV4,type RockdevCoverageResponseV4} from "@topomare/rockdev-contracts";
 import {apiRequest} from "@topomare/rockdev-web-ui";
+import {discoveryViewportSummary} from "./discovery-coverage-presentation.js";
 const names={MAINLAND:"Portugal continental",MADEIRA:"Madeira",AZORES:"Açores"};
-export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry}:{online:boolean;canAdmin:boolean;
+export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,discoveryStatus}:{online:boolean;canAdmin:boolean;
+  discoveryStatus?:DiscoveryStatus;
   viewport?:{west:number;south:number;east:number;north:number};onImageryRetry?:()=>void}) {
   const [data,setData]=useState<RockdevCoverageResponseV4>();const [error,setError]=useState<string>();
   const [status,setStatus]=useState<RockdevCoverageStatusV4>();
@@ -49,17 +51,22 @@ export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry}:
       if(!response.ok)throw new Error(`Processing update failed (${response.status})`);setRevision(n=>n+1);
     }catch(cause){setError(cause instanceof Error?cause.message:"Processing update failed");}finally{setBusy(false);}
   };
-  return <Collapse size="small" items={[{key:"coverage",label:"National coverage",children:<Space direction="vertical" style={{width:"100%"}}>
-    <Typography.Text type="secondary">Maps and boulder discovery follow available data. Places and groupings are optional.</Typography.Text>
+  const discovery = discoveryViewportSummary(status?.viewport??null);
+  return <section aria-label="Maps and discovery coverage"><div className="discovery-coverage-summary" role="status">
+    <Typography.Text strong>Discovery in this view</Typography.Text>
+    <Typography.Text>{!online?"Connect to refresh scan coverage":!status?"Checking registered scan coverage…":discovery.title}</Typography.Text>
+    {online&&status?<Typography.Text type="secondary">{discovery.detail}</Typography.Text>:null}
+  </div><Collapse size="small" items={[{key:"coverage",label:"Map sources & scan progress",children:<Space direction="vertical" style={{width:"100%"}}>
+    <Typography.Text type="secondary">A map can cover Portugal while discovery scans cover only a few source areas. Scan progress below refers to registered inputs, not a nationwide boulder survey.</Typography.Text>
+    {discoveryStatus?<Typography.Text>{discoveryStatus.sources.length} registered discovery sources · {discoveryStatus.queued} discovery jobs queued.</Typography.Text>:null}
     {!online?<Alert type="info" message="Connect to refresh coverage and processing status."/>:null}
     {error?<Alert type="warning" message={error}/>:null}
     <Typography.Text type="secondary">The base map fills gaps in national imagery.</Typography.Text>
     {status?.acquisition.total?<Typography.Text type="secondary">Mainland acquisition: {status.acquisition.completed} of {status.acquisition.total} areas ready · {status.acquisition.active} acquiring · {status.acquisition.unavailable} without provider coverage.</Typography.Text>:null}
-    {status?.viewport?<Typography.Text type="secondary">This view: {{UNCONFIGURED:'native analysis sources is not configured',QUEUED:'waiting for source acquisition',ACQUIRING:'acquiring terrain and imagery',SCANNING:'discovery scanning is in progress',PROCESSED:'scans are complete; some cells produce no candidates',PAUSED:'processing is paused'}[status.viewport.state]} · {status.viewport.completed} of {status.viewport.total} scan cells completed.</Typography.Text>:null}
     {(status?.controls??data?.controls)?.map(control=><div key={control.territory}>
       <Typography.Text strong>{names[control.territory]}</Typography.Text> <Tag>{control.paused?"Processing paused":"Gradual processing enabled"}</Tag>
       {status?.territories.filter(p=>p.territory===control.territory).map(p=><div key={p.territory}><Typography.Text type="secondary">
-        {p.total===0?"No verified native analysis inputs queued.":`${p.completed} of ${p.total} cells processed · ${p.active} running${p.failed?` · ${p.failed} waiting to retry`:""}`}
+        {p.total===0?"No discovery scan jobs registered.":`${p.completed} of ${p.total} registered scan jobs completed · ${p.active} running${p.failed?` · ${p.failed} waiting to retry`:""}`}
       </Typography.Text></div>)}
       {canAdmin&&online?<Space wrap>
         <Button size="small" disabled={busy} onClick={()=>void update({...control,paused:!control.paused})}>{control.paused?"Resume":"Pause"}</Button>
@@ -70,7 +77,7 @@ export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry}:
       {data?.coverage.filter(source=>source.territory===control.territory).map(source=>{
         const failure=(status?.health??data.health).find(item=>item.source_id===source.sourceId)?.failure_code;
         return <div key={source.sourceId} style={{marginTop:8}}><Typography.Text>{source.title}</Typography.Text>{" "}
-          <Tag color={failure||source.state==="FAILED"?"red":source.state==="READY"?"green":source.state==="PROCESSING"?"blue":"default"}>{failure?"Unavailable":source.state.toLowerCase()}</Tag>
+          <Tag color={failure||source.state==="FAILED"?"red":source.state==="READY"?"green":source.state==="PROCESSING"?"blue":"default"}>{failure?"Source unavailable":`Source ${source.state.toLowerCase()}`}</Tag>
           <div><Typography.Text type="secondary">{source.acquiredAt?.slice(0,source.datePrecision==="YEAR"?4:10)??"Acquisition date unknown"}{source.resolutionMetres!==null?` · ${source.resolutionMetres} m`:""} · {source.horizontalCrs}{source.verticalDatum?` · ${source.verticalDatum}`:""}</Typography.Text></div>
           {source.product==="DSM"?<div><Typography.Text type="secondary">Surface model for visualization; not LiDAR.</Typography.Text></div>:null}
           {failure||source.stateReason?<div><Typography.Text type="secondary">{failure?"Imagery provider unavailable. Local imagery and the base map remain available; retrying automatically.":source.stateReason}</Typography.Text></div>:null}
@@ -79,5 +86,5 @@ export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry}:
       })}
     </div>)}
     <Button size="small" disabled={!online} onClick={()=>setRevision(n=>n+1)}>Refresh coverage</Button>
-  </Space>}]} />;
+  </Space>}]} /></section>;
 }

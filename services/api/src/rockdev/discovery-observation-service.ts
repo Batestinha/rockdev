@@ -83,7 +83,8 @@ export class DiscoveryObservationService {
         FROM rockdev.discovery_current_evidence WHERE object_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`,[request.objectId])).rows[0];
       const footprint=request.footprint??candidate?.footprint??object.footprint,sourceFace=candidate?.payload.sourceFace??null;
       const geology=await discoveryGeology(c,sourceFace??footprint,request.kind,await verifiedObservationGeology(c,actor,request));
-      const exclusions=await discoveryArtificialExclusions(c,footprint,request.kind,sourceFace,candidate?.payload.base??null,request.location);
+      const exclusions=await discoveryArtificialExclusions(c,footprint,request.kind,sourceFace,candidate?.payload.base??null,request.location,
+        {allowInferred:request.presence!=="PRESENT"});
       await c.query(`INSERT INTO rockdev.discovery_object_assessments(id,object_id,observation_id,geology,geological_gate,exclusion_reasons,excluded,score_adjustment)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[randomUUID(),request.objectId,request.requestId,JSON.stringify(geology.assessment),JSON.stringify(geology.gate),
           exclusions,geology.gate.decision==="REJECT"||exclusions.length>0,geology.rankingAdjustment]);

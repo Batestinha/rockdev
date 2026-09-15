@@ -16,6 +16,7 @@ import type { RockdevMediaGateway } from "../src/rockdev/photo-service.js";
 import { pendingHumanFindSources, queueHumanFindSources } from "../src/rockdev/discovery-human-finds.js";
 import { pendingDiscoveryReconciliation, reconcileDiscoveryScans } from "../src/rockdev/discovery-scan-reconciliation.js";
 import { discoveryDigest, discoveryUuid } from "../src/rockdev/discovery-support.js";
+import { discoveryScanConfiguration } from "../src/rockdev/discovery-scan-policy.js";
 import { discoveryDatabaseFixture } from "./discovery-database-fixture.js";
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
@@ -342,6 +343,29 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       expect((await c.query("SELECT state FROM rockdev.discovery_jobs WHERE payload->'terrain'->'source'->>'sourceId'=$1",[lidar.manifest.sourceId])).rows)
         .toEqual([{state:"QUEUED"}]);
       expect(await pendingDiscoveryReconciliation(c)).toBe(false);expect(await reconcileDiscoveryScans(c)).toBe(0);
+    });
+  },30_000);
+
+  it("rescans completed source cells once when inference policy changes without rewriting old evidence",async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const service=new DiscoveryService(pool),registered=await source(c,service,"VISUAL");
+      const prior=(await c.query("SELECT id,payload FROM rockdev.discovery_jobs WHERE payload->'imagery'->'source'->>'sourceId'=$1",[registered.manifest.sourceId])).rows[0];
+      const oldPayload={...prior.payload,configuration:{...prior.payload.configuration,policyVersion:"previous-policy",bootstrapPolicy:"previous-prompts",preserveScenes:true}};
+      // A retained completed old job is immutable history; reconciliation must
+      // issue a new request and keep the old one available until it completes.
+      const oldSha=discoveryDigest({kind:"SCAN",payload:oldPayload}),oldId=discoveryUuid(oldSha);
+      await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority,state,completed_at)
+        VALUES($1,$2,'SCAN',$3,$2,'MAINLAND',0,'COMPLETED',clock_timestamp())`,[oldId,oldSha,JSON.stringify(oldPayload)]);
+      expect(await pendingDiscoveryReconciliation(c)).toBe(true);
+      expect(await reconcileDiscoveryScans(c)).toBe(1);
+      const jobs=(await c.query("SELECT id,state,payload FROM rockdev.discovery_jobs WHERE payload->'imagery'->'source'->>'sourceId'=$1",[registered.manifest.sourceId])).rows;
+      expect(jobs).toHaveLength(3);
+      expect(jobs.find(row=>row.id===oldId)).toMatchObject({state:"COMPLETED",payload:oldPayload});
+      const replacement=jobs.find(row=>row.id!==prior.id&&row.id!==oldId)!;
+      expect(replacement).toMatchObject({state:"QUEUED",payload:{configuration:{...discoveryScanConfiguration,preserveScenes:true}}});
+      expect(replacement.payload.imagery).toEqual(oldPayload.imagery);
+      expect(await pendingDiscoveryReconciliation(c)).toBe(false);
+      expect(await reconcileDiscoveryScans(c)).toBe(0);
     });
   },30_000);
 });

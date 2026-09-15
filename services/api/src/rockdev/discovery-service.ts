@@ -17,11 +17,10 @@ import { pendingHumanFindSources,queueHumanFindSources,type HumanFindScanCause }
 import { NationalRawAssetsService } from "./national-raw-assets-service.js";
 import { pendingDiscoveryContextRefresh, refreshDiscoveryContexts } from "./discovery-context-service.js";
 import { validateDiscoveryScanReceipt } from "./discovery-scan-validation.js";
+import { discoveryScanConfiguration as scanConfiguration } from "./discovery-scan-policy.js";
+import { publishDiscoverySurfaceHypotheses } from "./discovery-visual-surface-context.js";
 
 const CELL=512,HALO=256;
-const scanConfiguration={minimumBoulderHeightMetres:2,minimumLowCliffHeightMetres:2,maximumLowCliffHeightMetres:5,
-  minimumFaceSlopeDegrees:45,baseMaximumMeanSlopeDegrees:10,baseMaximumP90SlopeDegrees:15,
-  baseMaximumStepMetres:.5,baseAlongMetres:3,baseOutwardMetres:3,visualWindowPixels:256,visualWindowOverlapPixels:128,policyVersion:"discovery-v5.4",bootstrapPolicy:"aerial-rock-v1",objectExtentPolicy:"individual-object-extent-v1"};
 type JobRow={id:string;job_key:string;kind:DiscoveryWork["kind"];payload:DiscoveryWork["payload"];
   work_sha256:string;checkpoint:unknown;state:string;lease_id:string|null;lease_until:Date|null};
 type CandidateRow={id:string;object_id:string;job_id:string;kind:DiscoveryCandidate["candidateKind"];
@@ -167,14 +166,14 @@ export class DiscoveryService {
         if(completed) {
           const payload=DiscoveryWorkSchema.parse({schemaVersion:5,contract:"topomare.rockdev.discovery-work.v5",jobId:job.id,leaseId:request.leaseId,jobKey:job.job_key,workSha256:job.work_sha256,kind:job.kind,payload:job.payload}).payload;
           if(!("configuration" in payload))discoveryFail("scan_payload","scan payload is unavailable");
-          for(const run of receipt.runs) {
+          for(const [runIndex,run] of receipt.runs.entries()) {
             const source=run.modality==="LIDAR"?(payload as DiscoveryScanPayload).terrain:(payload as DiscoveryScanPayload).imagery;
             if(!source||source.source.sourceId!==run.sourceEvidence.sourceId||source.sourceManifestSha256!==run.sourceEvidence.sourceSha256||
               source.source.nativeCrs!==run.sourceEvidence.crs)discoveryFail("scan_source_binding","scan evidence differs from its issued source manifest");
             await this.publishRun(c,job.id,run,source.cell.bounds);
+            await publishDiscoverySurfaceHypotheses(c,job.id,receiptId,runIndex,payload as DiscoveryScanPayload,run);
           }
           for(const scene of receipt.scenes??[])await this.learning.registerScene(scene,c,true);
-          await refreshDiscoveryContexts(c,{limit:200});
         }
       } else if(job.kind==="REGISTER_SOURCE") {
         const payload=DiscoverySourceWorkPayloadSchema.parse(job.payload),receipt=DiscoverySourceReceiptSchema.parse(request.receipt);
@@ -207,6 +206,9 @@ export class DiscoveryService {
       await c.query(`UPDATE rockdev.discovery_jobs SET state=$2,completed_at=CASE WHEN $2='COMPLETED' THEN clock_timestamp() END,
         checkpoint=$3,lease_id=NULL,lease_until=NULL,retry_after=clock_timestamp(),failure_code=NULL WHERE id=$1`,
         [job.id,completed?"COMPLETED":"QUEUED",checkpoint?JSON.stringify(checkpoint):null]);
+      // Completed-cell selection becomes effective at this transition. Publish
+      // its initial context in the same transaction, after it is selectable.
+      if(job.kind==="SCAN"&&completed)await refreshDiscoveryContexts(c,{limit:200});
       return {recorded:true,replayed:false,completed};
     });
   }

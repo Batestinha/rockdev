@@ -4,6 +4,7 @@ import type { PoolClient } from "pg";
 import { discoveryArtificialExclusions, discoveryGeology } from "./discovery-geology-service.js";
 import { verifiedObservationGeology } from "./discovery-observation-geology.js";
 import { discoveryUuid, type DiscoveryDatabase } from "./discovery-support.js";
+import { discoveryVisualSurfaceExclusions } from "./discovery-visual-surface-context.js";
 
 const missing=`NOT EXISTS(SELECT 1 FROM rockdev.discovery_context_assessments assessed
   WHERE assessed.candidate_id=target.candidate_id AND assessed.observation_id IS NOT DISTINCT FROM target.observation_id
@@ -32,6 +33,7 @@ export async function refreshDiscoveryContexts(client:PoolClient,raw:{limit?:num
   if(!rows.rows.length)return {refreshed:0,contextEpoch:epoch};
   const sources=(await client.query<{source_kind:string;snapshot_id:string;source_sha256:string}>(`SELECT 'GEOLOGY' source_kind,snapshot_id,source_sha256
     FROM rockdev.geology_snapshots WHERE active UNION ALL SELECT 'GEOGRAPHIC',snapshot_id,source_sha256 FROM rockdev.geographic_search_snapshots WHERE active
+    UNION ALL SELECT 'ROAD_CORRIDOR',packet_sha256,source_sha256 FROM rockdev.discovery_current_road_corridor_packets
     ORDER BY source_kind,snapshot_id LIMIT 1001`)).rows;
   const sourceState={contextEpoch:epoch,snapshots:sources.slice(0,1000),truncated:sources.length>1000};
   let refreshed=0;
@@ -41,10 +43,12 @@ export async function refreshDiscoveryContexts(client:PoolClient,raw:{limit?:num
     const footprint=observation?.footprint??row.footprint,sourceFace=row.payload.sourceFace??null,base=row.payload.base??null;
     const location=observation?.location??row.location;
     const geology=await discoveryGeology(client,row.kind==="BOULDER"?footprint:sourceFace??footprint,row.kind,observedGeology);
-    const exclusions=await discoveryArtificialExclusions(client,footprint,row.kind,sourceFace,base,location);
+    const exclusions=await discoveryArtificialExclusions(client,footprint,row.kind,sourceFace,base,location,{allowInferred:observation?.presence!=="PRESENT"});
+    exclusions.push(...await discoveryVisualSurfaceExclusions(client,footprint,
+      {allowInferred:observation?.presence!=="PRESENT",reviewFlags:row.payload.reviewFlags??[]}));
     // Source/context refresh cannot clear unresolved geometry or other physical
     // exclusions already established by native inference.
-    const retained=(row.payload.exclusionReasons??[]).filter(reason=>!reason.startsWith("ARTIFICIAL_")&&!reason.startsWith("EXPLICIT_AREA_EXCLUSION:"));
+    const retained=(row.payload.exclusionReasons??[]).filter(reason=>!reason.startsWith("ARTIFICIAL_")&&!reason.startsWith("ROAD_CORRIDOR_")&&!reason.startsWith("VISUAL_SURFACE_REVIEW_")&&!reason.startsWith("EXPLICIT_AREA_EXCLUSION:"));
     if(row.payload.reviewFlags?.includes("OBJECT_EXTENT_UNRESOLVED"))retained.push("OBJECT_EXTENT_UNRESOLVED");
     const reasons=[...new Set([...retained,...exclusions])].slice(0,64);
     const id=discoveryUuid(`discovery-context:${row.candidate_id}:${row.observation_id??"unreviewed"}:${epoch}`);

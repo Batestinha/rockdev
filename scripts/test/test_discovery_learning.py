@@ -184,6 +184,50 @@ class DiscoveryLearningTests(unittest.TestCase):
                      {"kind":"BOULDER","box":[5,0,9,4],"score":.9},{"kind":"LOW_CLIFF","box":[0,0,4,4],"score":.6}]
         self.assertEqual(len(ml.suppress(predictions)),3)
 
+    def test_visual_rock_must_beat_furniture_for_the_same_object(self):
+        logits=torch.full((4,len(ml.OWL_ROCK_PROMPTS)+len(ml.OWL_DISTRACTOR_PROMPTS)),-8.)
+        # A high raw rock score is still rejected when an umbrella explains the
+        # same box better. The nearby distinct rock remains independently valid.
+        logits[:,0]=2
+        logits[0,len(ml.OWL_ROCK_PROMPTS)]=3
+        logits[2,len(ml.OWL_ROCK_PROMPTS)+1]=2  # tie is unresolved
+        logits[3,0]=float("nan")
+        boxes=torch.tensor([[.2,.5,.1,.1],[.4,.5,.1,.1],[.6,.5,.1,.1],[.8,.5,.1,.1]])
+        result=ml.owl_rock_predictions(logits,boxes,256,256)
+        self.assertEqual(len(result),1)
+        self.assertEqual(result[0]["kind"],"BOULDER")
+        self.assertAlmostEqual(result[0]["box"][0],89.6,places=4)
+
+    def test_visual_competition_keeps_short_face_hypotheses_unmeasured(self):
+        logits=torch.full((1,len(ml.OWL_ROCK_PROMPTS)+len(ml.OWL_DISTRACTOR_PROMPTS)),-8.)
+        logits[0,3]=2
+        result=ml.owl_rock_predictions(logits,torch.tensor([[.5,.5,.2,.2]]),256,256)
+        self.assertEqual(result[0]["kind"],"LOW_CLIFF")
+        with rasterio.open(self.root/"terrain.tif") as source:
+            candidate=ml.pixel_candidate(result[0],source,"fixture",self.source_sha,"OWL_VIT",0,0,None)
+        self.assertIsNone(candidate["metrics"]["heightMetres"])
+        self.assertIn("BASE_GEOMETRY_UNVERIFIED",candidate["reviewFlags"])
+        with self.assertRaisesRegex(ValueError,"prompt policy"):
+            ml.owl_rock_predictions(logits[:,:4],torch.tensor([[.5,.5,.2,.2]]),256,256)
+
+    def test_visual_surfaces_are_separate_bounded_competing_evidence(self):
+        logits=torch.full((3,len(ml.OWL_ROCK_PROMPTS)+len(ml.OWL_DISTRACTOR_PROMPTS)),-8.)
+        logits[:,0]=-3
+        logits[0,len(ml.OWL_ROCK_PROMPTS)+6]=0  # roof substantially beats rock
+        logits[1,len(ml.OWL_ROCK_PROMPTS)+6]=-2.8  # insufficient margin
+        logits[2,len(ml.OWL_ROCK_PROMPTS)+8]=0  # broad road/background unresolved
+        boxes=torch.tensor([[.2,.5,.1,.1],[.4,.5,.1,.1],[.5,.5,1.,1.]])
+        result=ml.owl_surface_predictions(logits,boxes,256,256)
+        self.assertEqual({p["kind"] for p in result},{"BUILDING","ROAD_SURFACE"})
+        building=next(p for p in result if p["kind"]=="BUILDING")
+        self.assertGreaterEqual(building["score"],2*building["rockScore"])
+        self.assertIn("OBJECT_EXTENT_UNRESOLVED",next(p for p in result if p["kind"]=="ROAD_SURFACE")["reviewFlags"])
+        with rasterio.open(self.root/"terrain.tif") as source:
+            evidence=ml.pixel_surface_hypothesis(building,source,self.source_sha,None)
+        self.assertEqual(evidence["kind"],"BUILDING")
+        self.assertNotIn("presence",evidence)
+        self.assertNotIn("metrics",evidence)
+
     def test_whole_window_visual_boxes_remain_audit_evidence(self):
         def item(box,score=.8):return {"kind":"BOULDER","box":box,"score":score}
         self.assertNotIn("reviewFlags",ml.visual_extent(item([80,80,160,160]),256,256))

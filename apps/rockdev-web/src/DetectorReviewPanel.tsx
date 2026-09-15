@@ -5,6 +5,7 @@ import { loadDetectorStatus, submitDetectorReview, uploadDetectorEvidence } from
 import { photoDeclaration } from "./media-api.js";
 import { candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
 import { DiscoveryAnnotations } from "./DiscoveryAnnotations.js";
+import { discoveryReviewReason } from "./discovery-review-presentation.js";
 const human=(s:string)=>s.toLowerCase().replaceAll("_"," ");
 type Gps={location:{type:"Point";coordinates:[number,number]};accuracyMetres:number;observedAt:string};
 export function DiscoveryStatusSummary({status}:{status:DiscoveryStatus}) {
@@ -81,7 +82,8 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
         <tr><th>Base step</th><td>{metric(candidate.metrics.baseMaxStepMetres," m")}</td></tr>
       </tbody></table>
       {candidate.reviewFlags.length?<Alert type="info" message={candidate.reviewFlags.map(human).join(" · ")}/>:null}
-      {candidate.excluded?<Alert type="warning" message="Prediction excluded" description={[...candidate.exclusionReasons,...(candidate.geologicalDecision==="REJECT"?candidate.geologicalGate.reasonCodes:[])].map(human).join(" · ")}/>:null}
+      {candidate.excluded?<Alert type="warning" message={candidate.exclusionReasons.includes("BOOTSTRAP_VISUAL_REVIEW_REQUIRED")?"Unverified imagery lead":"Prediction requires review or is excluded"}
+        description={[...candidate.exclusionReasons,...(candidate.geologicalDecision==="REJECT"?candidate.geologicalGate.reasonCodes:[])].map(discoveryReviewReason).join(" · ")}/>:null}
       <Collapse items={[{key:"geology",label:`Geology · ${candidate.geologicalDecision==="REJECT"?"unsuitable context veto":"no veto"}`,children:<Space direction="vertical">
         <Typography.Text>Rock types: {candidate.geology.lithologies.map(l=>human(l.id)).join(", ")||"Unknown"}</Typography.Text>
         <Typography.Text>Deposits / contexts: {candidate.geology.contexts.map(c=>`${human(c.kind)} (${human(c.target)})`).join(", ")||"Unknown"}</Typography.Text>

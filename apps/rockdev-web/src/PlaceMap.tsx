@@ -35,7 +35,9 @@ import {
   terrainConfigurationNeedsApply,
   type MapLayerVisibility,
 } from "./site-map-policy.js";
-import { detectorCandidatesGeoJson } from "./detector-map-policy.js";
+import { candidatesFromMapHits, detectorCandidatesGeoJson } from "./detector-map-policy.js";
+import { discoveryMarkerImage, discoveryMarkerImageId } from "./discovery-marker.js";
+import { DiscoveryCandidateSymbol } from "./DiscoveryCandidateSymbol.js";
 import { geometryDraftGeoJson, type PlaceGeometryDraft, type BoundaryCoordinate } from "./place-geometry-map.js";
 import { mapLibreRasterSource, residentMapStyleSources } from "./map-catalog-api.js";
 import { portableMapSourceAvailable } from "./portable-map-registry.js";
@@ -47,7 +49,7 @@ import {
 } from "./terrain-selection.js";
 import { AnalyticalTerrainSampler, type TerrainSampleStatus } from "./terrain-sampler.js";
 import {
-  lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage,
+  candidatePresentation, candidateStatusPresentation, lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage,
   RESTRICTED_TRAIL_CASING, trailPresentation,
 } from "./presentation-registry.js";
 import {
@@ -416,6 +418,12 @@ function addInteractiveLayers(
   selectedDetectorCandidateId: string | undefined,
   showDetectorCandidates: boolean,
 ) {
+  for (const kind of Object.keys(candidatePresentation) as DiscoveryMapMarker["candidateKind"][]) {
+    for (const status of Object.keys(candidateStatusPresentation) as DiscoveryMapMarker["status"][]) {
+      const id = discoveryMarkerImageId(kind, status);
+      if (!instance.hasImage(id)) instance.addImage(id, discoveryMarkerImage(kind, status), { pixelRatio: 2 });
+    }
+  }
   for (const kind of mapMarkerKinds) {
     for (const lifecycle of Object.keys(lifecyclePresentation) as Array<keyof typeof lifecyclePresentation>) {
       const id = mapMarkerImageId(kind, lifecycle);
@@ -435,8 +443,10 @@ function addInteractiveLayers(
       showDetectorCandidates,
     ),
     cluster: true,
-    clusterMaxZoom: 15,
-    clusterRadius: 48,
+    maxzoom: 22,
+    clusterMaxZoom: 20,
+    clusterRadius: 30,
+    clusterProperties: { selectedCount: ["+", ["case", ["get", "selected"], 1, 0]] },
   });
   instance.addLayer({
     id: "rockdev-detector-clusters", type: "circle", source: "rockdev-detector-candidates",
@@ -444,41 +454,32 @@ function addInteractiveLayers(
     paint: {
       "circle-radius": ["step", ["get", "point_count"], 16, 25, 21, 100, 27],
       "circle-color": ["step", ["get", "point_count"], "#4f6f52", 25, "#315c3a", 100, "#173f29"],
-      "circle-stroke-color": "#ffffff",
-      "circle-stroke-width": 2,
+      "circle-stroke-color": ["case", [">", ["get", "selectedCount"], 0], "#102a43", "#ffffff"],
+      "circle-stroke-width": ["case", [">", ["get", "selectedCount"], 0], 4, 2],
     },
   });
   instance.addLayer({
     id: "rockdev-detector-cluster-count", type: "symbol", source: "rockdev-detector-candidates",
     filter: ["has", "point_count"],
-    layout: { "text-field": ["get", "point_count_abbreviated"], "text-font": [MAP_FONT], "text-size": 11 },
+    layout: { "text-field": ["get", "point_count_abbreviated"], "text-font": [MAP_FONT], "text-size": 14,
+      "text-allow-overlap": true, "text-ignore-placement": true },
     paint: { "text-color": "#ffffff" },
   });
   instance.addLayer({
     id: "rockdev-detector-candidate-halo", type: "circle", source: "rockdev-detector-candidates",
     filter: ["!", ["has", "point_count"]],
     paint: {
-      "circle-radius": ["case", ["get", "selected"], 12, 10],
-      "circle-color": "#ffffff",
-      "circle-opacity": 0.94,
+      "circle-radius": ["case", ["get", "selected"], 23, 17],
+      "circle-color": "#102a43",
+      "circle-opacity": ["case", ["get", "selected"], 0.9, 0],
     },
   });
   instance.addLayer({
-    id: "rockdev-detector-candidates", type: "circle", source: "rockdev-detector-candidates",
+    id: "rockdev-detector-candidates", type: "symbol", source: "rockdev-detector-candidates",
     filter: ["!", ["has", "point_count"]],
-    paint: {
-      "circle-radius": ["case", ["get", "selected"], 10, 8],
-      "circle-color": ["get", "color"],
-      "circle-stroke-color": ["case", ["get", "selected"], "#102a43", "#ffffff"],
-      "circle-stroke-width": ["case", ["get", "selected"], 2.5, 1],
-    },
-  });
-  instance.addLayer({
-    id: "rockdev-detector-kind-glyph", type: "symbol", source: "rockdev-detector-candidates",
-    filter: ["!", ["has", "point_count"]],
-    layout: { "text-field": ["get", "glyph"], "text-font": [MAP_FONT], "text-size": 11,
-      "text-allow-overlap": true, "text-ignore-placement": true, "text-pitch-alignment": "viewport" },
-    paint: { "text-color": "#132d37" },
+    layout: { "icon-image": ["get", "iconId"], "icon-size": ["case", ["get", "selected"], 1.1, 0.9],
+      "icon-allow-overlap": true, "icon-ignore-placement": true, "icon-pitch-alignment": "viewport",
+      "icon-rotation-alignment": "viewport", "symbol-sort-key": ["case", ["get", "selected"], 1, 0] },
   });
   instance.addSource("rockdev-places", {
     type: "geojson",
@@ -649,6 +650,7 @@ export function PlaceMap({
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
   const [mapRevision, setMapRevision] = useState(0);
+  const [candidateChoices, setCandidateChoices] = useState<{ ids: string[]; coordinate: [number, number]; zoom?: number }>();
   const loaded = useRef(false);
   const viewState = useRef({
     center: [-8.98, 38.5] as [number, number], zoom: 11, bearing: 0, pitch: 0,
@@ -707,6 +709,8 @@ export function PlaceMap({
   annotationsRef.current = annotations;
   hillshadeRef.current = hillshadeEnabled;
   buildingSelectRef.current = onBuildingSelect;
+
+  useEffect(() => { setCandidateChoices(undefined); }, [detectorCandidates, showDetectorCandidates, styleIdentity]);
 
   useEffect(() => {
     if (!container.current) return;
@@ -806,18 +810,28 @@ export function PlaceMap({
       const clusterId = cluster?.properties?.cluster_id;
       if (cluster && typeof clusterId === "number") {
         const source = instance.getSource("rockdev-detector-candidates") as GeoJSONSource;
-        void source.getClusterExpansionZoom(clusterId).then((zoom) => {
-          if (cluster.geometry.type === "Point") {
-            instance.easeTo({ center: cluster.geometry.coordinates as [number, number], zoom });
-          }
-        });
+        const clickedCandidates = detectorCandidatesRef.current;
+        void Promise.all([source.getClusterLeaves(clusterId, 5000, 0), source.getClusterExpansionZoom(clusterId)])
+          .then(([leaves, zoom]) => {
+            if (map.current !== instance || detectorCandidatesRef.current !== clickedCandidates || !showDetectorCandidatesRef.current) return;
+            const choices = candidatesFromMapHits(clickedCandidates, leaves);
+            if (choices.length && cluster.geometry.type === "Point") setCandidateChoices({
+              ids: choices.map(candidate => candidate.candidateId), coordinate: cluster.geometry.coordinates as [number, number], zoom,
+            });
+          }).catch(() => { /* A viewport refresh can retire this cluster before its leaves arrive. */ });
         return;
       }
-      const detectorHit = instance.queryRenderedFeatures(event.point, {
+      const detectorHits = instance.queryRenderedFeatures(event.point, {
         layers: [...DETECTOR_CANDIDATE_HIT_LAYER_IDS],
-      })[0];
-      const detectorCandidateId = detectorHit?.properties?.id;
-      if (typeof detectorCandidateId === "string") {
+      });
+      const choices = candidatesFromMapHits(detectorCandidatesRef.current, detectorHits);
+      if (choices.length > 1) {
+        setCandidateChoices({ ids: choices.map(candidate => candidate.candidateId), coordinate });
+        return;
+      }
+      const detectorCandidateId = choices[0]?.candidateId;
+      setCandidateChoices(undefined);
+      if (detectorCandidateId) {
         lastCenteredDetectorCandidateRef.current = detectorCandidateId;
         onDetectorCandidateSelectRef.current?.(detectorCandidateId);
         return;
@@ -1145,8 +1159,10 @@ export function PlaceMap({
     instance.easeTo({ center: selected.location.coordinates, duration: 300 });
   }, [detectorCandidates, mapRevision, selectedDetectorCandidateId]);
 
+  const nearbyCandidates = candidateChoices ? candidatesFromMapHits(detectorCandidates,
+    candidateChoices.ids.map(id => ({ properties: { id } }))) : [];
   return (
-    <div ref={container}
+    <div className="site-map-surface"><div ref={container}
       className={siteMapContainerClassName(
         coordinatePicking || markerPlacementEnabled || terrainTool !== "NONE",
       )}
@@ -1157,6 +1173,25 @@ export function PlaceMap({
           : terrainTool === "ELEVATION" ? "Choose a point to sample LiDAR elevation"
             : "RockDev locations map"}
     />
+      {candidateChoices && nearbyCandidates.length > 0 ? <section className="discovery-map-choices" aria-label="Nearby discovery candidates">
+        <div className="discovery-choice-heading"><strong>{nearbyCandidates.length} nearby candidates</strong>
+          <button type="button" aria-label="Close nearby candidates" onClick={() => setCandidateChoices(undefined)}>×</button></div>
+        <p>Separate predictions can share a location. Choose one to inspect its evidence.</p>
+        {candidateChoices.zoom !== undefined ? <button type="button" onClick={() => {
+          if (candidateChoices.zoom !== undefined) map.current?.easeTo({ center: candidateChoices.coordinate, zoom: candidateChoices.zoom });
+          setCandidateChoices(undefined);
+        }}>Zoom into this group</button> : null}
+        <ul>{nearbyCandidates.map((candidate, index) => <li key={candidate.candidateId}>
+          <button type="button" aria-label={`Inspect ${candidatePresentation[candidate.candidateKind].label} ${index + 1}`}
+            onClick={() => { lastCenteredDetectorCandidateRef.current = candidate.candidateId;
+              setCandidateChoices(undefined); onDetectorCandidateSelectRef.current?.(candidate.candidateId); }}>
+            <DiscoveryCandidateSymbol kind={candidate.candidateKind} status={candidate.status}/>
+            <span><strong>{candidatePresentation[candidate.candidateKind].label}</strong>
+              <small>{candidateStatusPresentation[candidate.status].label} · Rank {candidate.score.toFixed(2)}</small>
+              <small>{candidate.location.coordinates[1].toFixed(6)}, {candidate.location.coordinates[0].toFixed(6)}</small></span>
+          </button></li>)}</ul>
+      </section> : null}
+    </div>
   );
 }
 

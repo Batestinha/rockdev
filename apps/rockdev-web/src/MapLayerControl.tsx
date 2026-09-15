@@ -1,4 +1,6 @@
-import type { RockdevMapCatalog } from "@topomare/rockdev-contracts";
+import type { DiscoveryMapMarker, RockdevMapCatalog } from "@topomare/rockdev-contracts";
+import { candidatePresentation } from "./presentation-registry.js";
+import { DiscoveryCandidateSymbol } from "./DiscoveryCandidateSymbol.js";
 import { Button, Checkbox, Collapse, Select, Space, Switch, Typography } from "antd";
 import { ChartSpline, Mountain, Radar, Ruler } from "lucide-react";
 import { DEFAULT_POI_CATEGORIES, POI_CATEGORIES } from "./map-annotations.js";
@@ -20,6 +22,7 @@ export function MapLayerControl({
   onTerrainEnabledChange,
   onTerrainToolChange,
   onDetectorEnabledChange,
+  detectorKind, onDetectorKindChange,
   namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_POI_CATEGORIES,
   buildingsEnabled = true, hillshadeEnabled = false,
   onNamesEnabledChange, onPoisEnabledChange, onPoiCategoriesChange, onBuildingsEnabledChange, onHillshadeEnabledChange,
@@ -38,6 +41,8 @@ export function MapLayerControl({
   onTerrainEnabledChange: (enabled: boolean) => void;
   onTerrainToolChange: (tool: TerrainTool) => void;
   onDetectorEnabledChange?: (enabled: boolean) => void;
+  detectorKind?: DiscoveryMapMarker["candidateKind"];
+  onDetectorKindChange?: (kind: DiscoveryMapMarker["candidateKind"] | undefined) => void;
   namesEnabled?: boolean; poisEnabled?: boolean; poiCategories?: readonly string[];
   buildingsEnabled?: boolean; hillshadeEnabled?: boolean;
   onNamesEnabledChange?: (enabled: boolean) => void;
@@ -129,6 +134,13 @@ export function MapLayerControl({
             onChange={(enabled) => onDetectorEnabledChange?.(enabled)}
           />
         </div>
+        {onDetectorKindChange ? <div className="discovery-kind-filter">
+          <Typography.Text>Candidate kind</Typography.Text>
+          <Select<DiscoveryMapMarker["candidateKind"]> allowClear aria-label="Candidate kind" placeholder="All candidate kinds"
+            value={detectorKind ?? null} onChange={onDetectorKindChange}
+            options={(Object.keys(candidatePresentation) as DiscoveryMapMarker["candidateKind"][]).map(kind => ({ value: kind,
+              label: <span className="discovery-kind-option"><DiscoveryCandidateSymbol kind={kind} size={28}/>{candidatePresentation[kind].label}</span> }))}/>
+        </div> : null}
         {detectorMessage ? (
           <Typography.Text id="detector-layer-message" role="status" type="secondary">
             {detectorMessage}

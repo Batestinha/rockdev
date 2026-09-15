@@ -1,0 +1,62 @@
+# syntax=docker/dockerfile:1.7
+# Narrow discovery-quality update over the verified, currently deployed images.
+# Build from a frozen source archive. The retained operator supplies the exact
+# installed compiler/dependencies; no package installation or ML/model rebuild.
+
+FROM ghcr.io/batestinha/rockdev-operator@sha256:0b03f6e4e25a53da5b9e65fe89692925218f4f8b4831af46175ba9281b3e0998 AS quality-api-build
+# Refuse new dependency declarations against retained node_modules. Contracts
+# and API are rebuilt; the other workspace packages remain in the pinned base.
+COPY services/api/package.json /tmp/rockdev-quality-api-package.json
+COPY packages/contracts/package.json /tmp/rockdev-quality-contracts-package.json
+RUN --network=none node -e 'const fs = require("node:fs"); for (const [name, directory] of [["api", "services/api"], ["contracts", "packages/contracts"]]) { const incoming = `/tmp/rockdev-quality-${name}-package.json`; if (!fs.readFileSync(incoming).equals(fs.readFileSync(`/src/${directory}/package.json`))) throw new Error(`${name} dependencies changed; qualify a new dependency build`); fs.unlinkSync(incoming); }' \
+    && rm -rf /src/services/api/src /src/services/api/dist /src/packages/contracts/src /src/packages/contracts/dist
+COPY tsconfig.base.json /src/tsconfig.base.json
+COPY packages/contracts/src/ /src/packages/contracts/src/
+COPY packages/contracts/tsconfig.json /src/packages/contracts/tsconfig.json
+COPY services/api/src/ /src/services/api/src/
+COPY services/api/tsconfig.json /src/services/api/tsconfig.json
+RUN --network=none export NODE_OPTIONS=--max-old-space-size=1280 \
+    && npm --workspace @topomare/rockdev-contracts run build \
+    && npm --workspace @topomare/rockdev-api run build
+
+FROM ghcr.io/batestinha/rockdev-api@sha256:fa77aa64c0e667e43d93dc3d7d30e284c56e0a5ff695860c702a8d62323460ce AS api
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+# Replace complete service trees so removed modules cannot survive the overlay.
+USER 0
+RUN --network=none rm -rf /app/services/api/src /app/services/api/dist /app/packages/contracts/src /app/packages/contracts/dist
+COPY --from=quality-api-build /src/services/api/src/ /app/services/api/src/
+COPY --from=quality-api-build /src/services/api/dist/ /app/services/api/dist/
+COPY --from=quality-api-build /src/packages/contracts/src/ /app/packages/contracts/src/
+COPY --from=quality-api-build /src/packages/contracts/dist/ /app/packages/contracts/dist/
+USER 62004:62004
+# The base's /app working directory, entrypoint, command and environment remain.
+
+FROM ghcr.io/batestinha/rockdev-terrain-detector-worker@sha256:efb31c68d36ab918c4c130734d8471004269325ca0a3e23793eddee0afe0d058 AS terrain-detector-worker
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+USER 0
+RUN --network=none rm -rf /app/packages/contracts/src /app/packages/contracts/dist
+COPY --from=quality-api-build /src/packages/contracts/src/ /app/packages/contracts/src/
+COPY --from=quality-api-build /src/packages/contracts/dist/ /app/packages/contracts/dist/
+COPY --chmod=0555 scripts/discover-terrain.py scripts/discovery_ml.py /workspace/scripts/
+USER 62004:62004
+# Node worker, numerical libraries, retained models and runtime defaults remain.
+
+FROM quality-api-build AS operator
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+COPY db/migrations/105_discovery_completed_scan_context.sql db/migrations/106_discovery_road_corridors.sql db/migrations/107_discovery_visual_surface_context.sql db/migrations/108_discovery_bootstrap_visual_review.sql /src/db/migrations/
+COPY scripts/import-discovery-road-corridors.ts /src/scripts/
+COPY scripts/lib/road-corridors.ts /src/scripts/lib/
+COPY scripts/prepare-road-corridors.py /src/scripts/
+COPY scripts/discover-terrain.py scripts/discovery_ml.py /src/scripts/
+# Inherit /src, root operator identity and node --import tsx with the existing
+# migration verification command. A corridor packet is separately bound data;
+# it is not an application source mount or baked into this source-only recipe.

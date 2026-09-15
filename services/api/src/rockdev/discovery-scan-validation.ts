@@ -2,6 +2,8 @@ import type { DiscoveryScanPayload, DiscoveryScanReceiptSchema } from "@topomare
 import type { z } from "zod";
 import { discoveryFail } from "./discovery-support.js";
 import { discoverySceneMetricBounds } from "./discovery-scene-geometry.js";
+import { discoveryScanConfiguration } from "./discovery-scan-policy.js";
+import { validateDiscoverySurfaceRun } from "./discovery-visual-surface-context.js";
 
 type Receipt=z.infer<typeof DiscoveryScanReceiptSchema>;
 const owlRevision="cbc355fb364588351c5d51c7f74465e8e7ec6f72";
@@ -14,6 +16,7 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
   if(payload.imagery)expected.add(payload.models?.visual?"VISUAL_DETECTOR":"OWL_VIT");
   const received=new Set<string>();
   for(const run of receipt.runs) {
+    validateDiscoverySurfaceRun(payload,run);
     if(!expected.has(run.engine)||received.has(run.engine))discoveryFail("scan_engine_binding","receipt has an unexpected or repeated detector engine");
     received.add(run.engine);
     const terrain=run.engine==="GEOMETRY"||run.engine==="TERRAIN_FCN",preparation=terrain?payload.terrain:payload.imagery;
@@ -41,7 +44,7 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
       if(stats.modelSha256!==model.sha256||stats.snapshotSha256!==model.snapshotSha256||stats.modelVersion!==model.modelVersion||
         run.candidates.some(candidate=>!model.candidateKinds.includes(candidate.kind as "BOULDER"|"LOW_CLIFF")))
         discoveryFail("scan_model_binding","learned scan differs from the activated immutable model and its training snapshot");
-    } else if(stats.modelVersion!==`owlvit-${owlRevision}-${String(config.bootstrapPolicy??"aerial-rock-v1")}`||stats.modelSha256!==undefined||stats.snapshotSha256!==undefined)
+    } else if(stats.modelVersion!==`owlvit-${owlRevision}-${String(config.bootstrapPolicy??discoveryScanConfiguration.bootstrapPolicy)}`||stats.modelSha256!==undefined||stats.snapshotSha256!==undefined)
       discoveryFail("scan_model_binding","visual bootstrap differs from the reviewed model and prompt policy");
   }
   if(receipt.status==="COMPLETED"&&received.size!==expected.size)discoveryFail("scan_engine_coverage","completed receipt is missing a requested independent detector");

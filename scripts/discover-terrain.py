@@ -170,6 +170,38 @@ def merge_shallow_saddles(labels, seeds, elevation, minimum_relief=1.):
     return lookup[labels], {label: point for label, point in seeds.items() if root(label) == label}
 
 
+def supported_object_flank(object_mask, slope, resolution, minimum_slope):
+    """Require resolved steep terrain on the object's own surface.
+
+    Prominence alone also selects broad smooth mounds. A connected flank of
+    at least 1 m² and four native samples provides geometric face support;
+    an isolated steep sample does not. This says nothing about rock material
+    and does not exclude objects because they stand on sand or sloping ground.
+    """
+    labels, count = ndi.label(object_mask & (slope >= minimum_slope), structure=np.ones((3, 3), dtype=bool))
+    if not count:
+        return False
+    largest = int(np.bincount(labels.ravel())[1:].max())
+    return largest >= max(4, math.ceil(1 / resolution**2))
+
+
+def peak_component(mask, row, col):
+    # GeoJSON footprints use edge connectivity. Diagonal watershed contacts
+    # must not lend a separate fragment's area or surrounding base to this peak.
+    labels, _ = ndi.label(mask)
+    label = labels[row, col]
+    return labels == label if label else np.zeros_like(mask)
+
+
+def supported_object_summit(object_mask, elevation, row, col, resolution, minimum_height):
+    # A high single pixel on an unresolved 2.5D cliff edge can inherit tens of
+    # metres of apparent height from the ground below. Require a resolved cap
+    # around the measured summit, using the same 1 m saddle relief as grouping.
+    depth = min(1., minimum_height / 2)
+    cap = peak_component(object_mask & (elevation >= elevation[row, col] - depth), row, col)
+    return int(cap.sum()) >= max(4, math.ceil(1 / resolution**2))
+
+
 def boulders(elevation, valid, slope, affine, crs, c):
     resolution = abs(affine.a)
     prominence = np.zeros(elevation.shape, dtype=np.float32)
@@ -220,17 +252,17 @@ def boulders(elevation, valid, slope, affine, crs, c):
     labels, seeds = merge_shallow_saddles(labels, seeds, elevation)
     output, accepted_mask = [], np.zeros_like(valid)
     label_bounds = ndi.find_objects(labels)
-    label_counts = np.bincount(labels.ravel())
     for label, (row, col) in seeds.items():
-        area = float(label_counts[label] * resolution**2)
-        if not 1 <= area <= c["maximumBoulderAreaSquareMetres"]:
-            continue
         bounds = label_bounds[label-1]
         if bounds is None:
             continue
         padding = math.ceil(1/resolution)+1
         sub = tuple(slice(max(0, axis.start-padding), min(labels.shape[i], axis.stop+padding)) for i, axis in enumerate(bounds))
-        object_mask = labels[sub] == label
+        local_row, local_col = row-sub[0].start, col-sub[1].start
+        object_mask = peak_component(labels[sub] == label, local_row, local_col)
+        area = float(object_mask.sum() * resolution**2)
+        if not 1 <= area <= c["maximumBoulderAreaSquareMetres"]:
+            continue
         rr, cc = np.nonzero(object_mask)
         if not len(rr):
             continue
@@ -238,11 +270,15 @@ def boulders(elevation, valid, slope, affine, crs, c):
         spans = [(rr.max()-rr.min()+1)*resolution, (cc.max()-cc.min()+1)*resolution]
         if max(spans) > 40 or max(spans)/max(min(spans), resolution) > 5:
             continue
+        if not supported_object_summit(object_mask, elevation[sub], local_row, local_col, resolution, c["minimumBoulderHeightMetres"]):
+            continue
         ring = ndi.binary_dilation(object_mask, iterations=max(1, math.ceil(1/resolution))) & ~object_mask
         if not ring.any() or not valid[sub][ring].all():
             continue
         height = float(elevation[row, col] - np.median(elevation[sub][ring]))
         if height < c["minimumBoulderHeightMetres"]:
+            continue
+        if not supported_object_flank(object_mask, slope[sub], resolution, c["minimumFaceSlopeDegrees"]):
             continue
         flags = ["HEIGHT_FROM_DTM_SURROUNDING_BASE", "HEIGHT_UNCERTAINTY_NOT_CALIBRATED", "ROCK_MATERIAL_UNVERIFIED"]
         if float(np.median(slope[sub][ring])) > 15:
@@ -255,7 +291,7 @@ def boulders(elevation, valid, slope, affine, crs, c):
         output.append(make_candidate("BOULDER", x, y, footprint, crs,
             {"heightMetres": height, "heightUncertaintyMetres": None,
              "prominenceMetres": float(prominence[row, col]), "areaSquareMetres": area},
-            .45 + .25*min(height/5, 1) + .1*min(area/12, 1), ["NATIVE_MULTISCALE_PROMINENCE", "TOPOGRAPHIC_OBJECT_SUMMIT", "INDIVIDUAL_OBJECT_WATERSHED", "SADDLE_BASED_OBJECT_GROUPING"], flags))
+            .45 + .25*min(height/5, 1) + .1*min(area/12, 1), ["NATIVE_MULTISCALE_PROMINENCE", "TOPOGRAPHIC_OBJECT_SUMMIT", "INDIVIDUAL_OBJECT_WATERSHED", "SADDLE_BASED_OBJECT_GROUPING", "RESOLVED_STEEP_OBJECT_FLANK", "RESOLVED_EDGE_CONNECTED_SUMMIT"], flags))
         accepted_mask[sub] |= object_mask
     return output, accepted_mask
 
@@ -328,6 +364,16 @@ def select_face_seeds(mask, affine, spacing):
     return zip(rr[first], cc[first])
 
 
+def profile_crosses_object(crest, toe, object_mask):
+    # Test the measured face itself, not a distance buffer around its seed.
+    # The gradient can put the seed one pixel outside a block while its crest
+    # and flank are that same block. Half-pixel steps also cover diagonal faces.
+    count = max(2, math.ceil(float(np.linalg.norm(crest-toe))*2)+1)
+    coords = np.linspace(toe, crest, count)
+    rr, cc = np.rint(coords).astype(int).T
+    return bool(object_mask[rr, cc].any())
+
+
 def short_cliffs(elevation, valid, slope, gx, gy, affine, crs, c, object_mask, keep_bounds):
     resolution = abs(affine.a)
     interior = ndi.binary_erosion(valid, iterations=2)
@@ -342,6 +388,8 @@ def short_cliffs(elevation, valid, slope, gx, gy, affine, crs, c, object_mask, k
         if profile is None:
             continue
         crest, toe, height, uphill = profile
+        if profile_crosses_object(crest, toe, object_mask):
+            continue
         if not c["minimumLowCliffHeightMetres"] <= height <= c["maximumLowCliffHeightMetres"]:
             continue
         metrics = base_metrics(elevation, valid, slope, toe, uphill, resolution, c)

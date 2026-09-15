@@ -1,5 +1,6 @@
 import { DiscoveryScanPayloadSchema } from "@topomare/rockdev-contracts";
 import { discoveryDigest,discoveryUuid,type DiscoveryDatabase } from "./discovery-support.js";
+import { discoveryScanConfiguration } from "./discovery-scan-policy.js";
 
 const currentHumanFind=`(NOT (j.payload->'configuration' ? 'humanFindBoulderId') OR EXISTS(
   SELECT 1 FROM rockdev.boulders b WHERE b.id::text=j.payload->'configuration'->>'humanFindBoulderId'
@@ -16,26 +17,26 @@ const desiredSql=`WITH active AS (
   FROM rockdev.discovery_jobs j WHERE j.kind='SCAN' AND ${currentHumanFind}
 ), scans AS (
   SELECT j.*,j.payload||jsonb_build_object('models',j.desired_models,'configuration',
-    coalesce(j.payload->'configuration','{}'::jsonb)||jsonb_build_object('modelRevision',model_revision)) desired_payload FROM desired j
+    coalesce(j.payload->'configuration','{}'::jsonb)||$1::jsonb||jsonb_build_object('modelRevision',model_revision)) desired_payload FROM desired j
 )`;
 export async function discoveryModelRevision(db:DiscoveryDatabase,modality:"LIDAR"|"VISUAL") {
   return (await db.query<{id:string}>("SELECT id FROM rockdev.discovery_model_activations WHERE modality=$1 ORDER BY created_at DESC,id DESC LIMIT 1",[modality])).rows[0]?.id??"bootstrap";
 }
 export async function pendingDiscoveryReconciliation(db:DiscoveryDatabase) {
   const result=await db.query<{pending:boolean}>(`${desiredSql} SELECT EXISTS(SELECT 1 FROM scans j
-    WHERE j.payload<>j.desired_payload AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs n WHERE n.kind='SCAN' AND n.payload=j.desired_payload)) pending`);
+    WHERE j.payload<>j.desired_payload AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs n WHERE n.kind='SCAN' AND n.payload=j.desired_payload)) pending`,[JSON.stringify(discoveryScanConfiguration)]);
   return result.rows[0]!.pending;
 }
 export async function reconcileDiscoveryScans(db:DiscoveryDatabase) {
   await db.query(`UPDATE rockdev.discovery_jobs j SET state='CANCELLED',failure_code='human_find_changed',lease_id=NULL,lease_until=NULL
     WHERE j.kind='SCAN' AND j.state IN ('QUEUED','RUNNING') AND NOT ${currentHumanFind}`);
   await db.query(`${desiredSql} UPDATE rockdev.discovery_jobs j SET state='CANCELLED',failure_code='model_evidence_changed',lease_id=NULL,lease_until=NULL
-    FROM scans s WHERE j.id=s.id AND j.state IN ('QUEUED','RUNNING') AND s.payload<>s.desired_payload`);
+    FROM scans s WHERE j.id=s.id AND j.state IN ('QUEUED','RUNNING') AND s.payload<>s.desired_payload`,[JSON.stringify(discoveryScanConfiguration)]);
   const rows=await db.query<{desired_payload:unknown;territory:string;priority:number}>(`${desiredSql}
     SELECT DISTINCT ON(j.desired_payload) j.desired_payload,j.territory,j.priority FROM scans j
     WHERE j.payload<>j.desired_payload
       AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs n WHERE n.kind='SCAN' AND n.payload=j.desired_payload)
-    ORDER BY j.desired_payload,j.priority DESC LIMIT 32`);
+    ORDER BY j.desired_payload,j.priority DESC LIMIT 32`,[JSON.stringify(discoveryScanConfiguration)]);
   for(const row of rows.rows) {
     const payload=DiscoveryScanPayloadSchema.parse(row.desired_payload),sha=discoveryDigest({kind:"SCAN",payload});
     await db.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority)

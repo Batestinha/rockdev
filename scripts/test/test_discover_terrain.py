@@ -46,6 +46,60 @@ class DiscoveryNativeTest(unittest.TestCase):
         self.assertGreater(objects[0]["metrics"]["areaSquareMetres"], 140)
         self.assertIn("SADDLE_BASED_OBJECT_GROUPING", objects[0]["reasonCodes"])
 
+    def test_flat_beach_and_smooth_mound_are_not_exposed_boulder_faces(self):
+        x, y, flat = self.scene()
+        mound = flat + 3*np.exp(-((x-30)**2+(y-30)**2)/72)
+        for elevation in (flat, mound):
+            self.assertFalse(any(c["kind"] == "BOULDER" for c in self.scan(elevation)))
+
+    def test_flank_requires_connected_physical_support_not_isolated_samples(self):
+        mask = np.ones((8, 8), bool)
+        slopes = np.zeros((8, 8), np.float32)
+        slopes[::2, ::2] = 60
+        self.assertFalse(D.supported_object_flank(mask, slopes, .5, 45))
+        slopes[2:4, 2:4] = 60
+        self.assertTrue(D.supported_object_flank(mask, slopes, .5, 45))
+        self.assertFalse(D.supported_object_flank(mask, slopes, .1, 45))
+        self.assertFalse(D.supported_object_flank(np.ones((1, 1), bool), np.array([[60]], np.float32), 2., 45))
+
+    def test_unresolved_high_spike_is_not_a_boulder_but_tall_resolved_block_is(self):
+        x, y, z = self.scene()
+        z += 12*((x >= 25) & (x <= 25.5) & (y >= 25) & (y <= 26))
+        z[(x == 25) & (y == 25)] += 20
+        self.assertFalse(any(c["kind"] == "BOULDER" for c in self.scan(z)))
+        _, _, z = self.scene()
+        z += 12*((x >= 25) & (x <= 32) & (y >= 25) & (y <= 32))
+        objects = [c for c in self.scan(z) if c["kind"] == "BOULDER"]
+        self.assertEqual(len(objects), 1)
+        self.assertEqual(objects[0]["metrics"]["heightMetres"], 12)
+
+    def test_diagonal_fragment_cannot_lend_support_to_an_unresolved_summit(self):
+        mask = np.array([[1, 1, 0, 0], [1, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 0]], bool)
+        component = D.peak_component(mask, 2, 2)
+        self.assertEqual(int(component.sum()), 1)
+        self.assertTrue(component[2, 2])
+        self.assertFalse(D.supported_object_summit(mask, np.full((4, 4), 30.), 2, 2, .5, 2.))
+
+    def test_one_block_does_not_publish_its_flanks_as_short_cliffs(self):
+        x, y, z = self.scene()
+        z += 3*((x >= 30) & (x <= 42) & (y >= 28) & (y <= 40))
+        candidates = self.scan(z)
+        self.assertEqual(sum(c["kind"] == "BOULDER" for c in candidates), 1)
+        self.assertEqual(sum(c["kind"] == "LOW_CLIFF" for c in candidates), 0)
+        self.assertIn("RESOLVED_STEEP_OBJECT_FLANK", candidates[0]["reasonCodes"])
+
+    def test_distinct_nearby_short_cliff_and_boulders_remain(self):
+        x, y, z = self.scene()
+        z += 3*((x >= 30) & (x <= 36) & (y >= 28) & (y <= 34))
+        z += 3*np.exp(-((x-40)**2+(y-31)**2)/2)
+        z += 3*np.clip((x-46)/.5, 0, 1)
+        candidates = self.scan(z)
+        objects = [c for c in candidates if c["kind"] == "BOULDER"]
+        faces = [c for c in candidates if c["kind"] == "LOW_CLIFF"]
+        self.assertEqual(len(objects), 2)
+        self.assertGreater(len(faces), 0)
+        self.assertTrue(all(transform_geom("EPSG:4326", "EPSG:3763", c["location"])["coordinates"][0] > 44 for c in faces))
+
     def test_touching_basins_with_a_deep_saddle_remain_distinct(self):
         labels = np.array([[2, 2, 2, 3, 3, 3]], dtype=np.int32)
         z = np.array([[2, 4, 1, 1, 3, 2]], dtype=np.float32)

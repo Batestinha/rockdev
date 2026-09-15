@@ -86,6 +86,31 @@ describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS
     });
   },30_000);
 
+  it("rejects joint structure coverage and an artificial object anchor without rejecting uncertain or adjacent ground", async () => {
+    await isolated(async client => {
+      await client.query("UPDATE rockdev.geographic_search_snapshots SET active=false WHERE active");
+      const snapshot=randomUUID();
+      await client.query(`INSERT INTO rockdev.geographic_search_snapshots(snapshot_id,source_url,source_sha256,snapshot_at,license,attribution,coverage,entry_count,active)
+        VALUES($1,'https://example.org/isolated-structure-fixture',$2,clock_timestamp(),'fixture','Fixture','{}',0,true)`,[snapshot,sha]);
+      for(const [name,kind,bounds,uncertain] of [
+        ["west-building","BUILDING",[30000,-25000,30004.5,-24990],false],
+        ["east-building","BUILDING",[30005.5,-25000,30010,-24990],false],
+        ["anchor-road","ROAD_SURFACE",[30020,-25000,30022,-24990],false],
+        ["uncertain-building","BUILDING",[30040,-25000,30042,-24990],true],
+      ] as const) await client.query(`INSERT INTO rockdev.discovery_exclusion_features(snapshot_id,feature_id,kind,geometry,properties)
+        VALUES($1,$2,$3,ST_Multi(ST_GeomFromGeoJSON($4)),$5)`,[snapshot,name,kind,JSON.stringify(await polygon(client,[...bounds])),JSON.stringify({uncertain})]);
+      const joint=await polygon(client,[30000,-25000,30010,-24990]);
+      const jointReasons=await discoveryArtificialExclusions(client,joint,"BOULDER",null,null,await point(client,30005,-24995));
+      expect(jointReasons).toContain(`ARTIFICIAL_BUILDING:${snapshot}:west-building`);
+      expect(jointReasons).toContain(`ARTIFICIAL_BUILDING:${snapshot}:east-building`);
+      const coarse=await polygon(client,[30016,-25000,30026,-24990]);
+      expect(await discoveryArtificialExclusions(client,coarse,"BOULDER",null,null,await point(client,30021,-24995)))
+        .toContain(`ARTIFICIAL_ANCHOR_ROAD_SURFACE:${snapshot}:anchor-road`);
+      expect(await discoveryArtificialExclusions(client,coarse,"BOULDER",null,null,await point(client,30024,-24995))).toEqual([]);
+      expect(await discoveryArtificialExclusions(client,await polygon(client,[30036,-25000,30046,-24990]),"BOULDER",null,null,await point(client,30041,-24995))).toEqual([]);
+    });
+  },30_000);
+
   it("publishes nearby separate objects, associates overlapping evidence, and rejects unsupported or unbound receipts", async () => {
     await isolated(async(client,service)=>{
       await client.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
@@ -123,7 +148,7 @@ describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS
       const visualCandidate={...visualBase,metrics:{...visualBase.metrics,heightMetres:null,prominenceMetres:null}};
       const visualPayload={configuration:payload.configuration,imagery:payload.terrain};
       const visualStatistics={windowPixels:256,overlapPixels:128,objectExtentPolicy:"individual-object-extent-v1",scoreThreshold:.03,
-        complete:true,windowsCompleted:1,windowsTotal:1,modelVersion:"owlvit-cbc355fb364588351c5d51c7f74465e8e7ec6f72-aerial-rock-v1"};
+        complete:true,windowsCompleted:1,windowsTotal:1,modelVersion:"owlvit-cbc355fb364588351c5d51c7f74465e8e7ec6f72-aerial-rock-v2"};
       const visual=await issue({...run,modality:"VISUAL",engine:"OWL_VIT",statistics:visualStatistics,candidates:[{...visualCandidate,score:.9}]},visualPayload);
       await service.publish(visual);
       const visualRow=(await client.query("SELECT id,object_id FROM rockdev.discovery_candidates WHERE job_id=$1",[visual.jobId])).rows[0];

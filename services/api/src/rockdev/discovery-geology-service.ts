@@ -66,22 +66,38 @@ export async function discoveryGeology(db:DiscoveryDatabase,geometry:unknown,kin
   return {assessment,gate,rankingAdjustment:geologicalRankingAdjustment(assessment)};
 }
 
-export async function discoveryArtificialExclusions(db:DiscoveryDatabase,footprint:unknown,kind:DiscoveryKind,sourceFace:unknown,base:unknown=null,location:unknown=null) {
+export async function discoveryArtificialExclusions(db:DiscoveryDatabase,footprint:unknown,kind:DiscoveryKind,sourceFace:unknown,base:unknown=null,location:unknown=null,
+  options:{allowInferred?:boolean}={}) {
   // Veto actual overlap with recorded structures, not a proximity radius around a town or road.
-  // Cliff-to-apron requires the source face to be artificial OR the landing to be predominantly paved.
+  // Aggregate adjoining mapped structures: splitting a roof into several OSM
+  // footprints must not make the same artificial surface look like open ground.
+  // Union clipped geometries so overlapping map features never double count.
   const geometry=kind==="CLIFF_TO_APRON"&&sourceFace?sourceFace:footprint;
-  const rows=await db.query<{kind:string;feature_id:string;snapshot_id:string;overlap:number}>(`SELECT f.kind,f.feature_id,f.snapshot_id,
-    ST_Area(ST_Intersection(f.geometry,q.g)::geography)/greatest(ST_Area(q.g::geography),0.01) overlap
-    FROM rockdev.discovery_exclusion_features f JOIN rockdev.geographic_search_snapshots s USING(snapshot_id)
-    CROSS JOIN (SELECT ST_GeomFromGeoJSON($1) g) q WHERE s.active AND ST_Intersects(f.geometry,q.g)
-    AND coalesce(f.properties->>'uncertain','false')<>'true' LIMIT 128`,[JSON.stringify(geometry)]);
-  const reasons=rows.rows.filter(r=>r.overlap >= (r.kind==="BUILDING"?.5:.8)).map(r=>`ARTIFICIAL_${r.kind}:${r.snapshot_id}:${r.feature_id}`);
-  if(kind==="CLIFF_TO_APRON"&&location) {
+  const rows=await db.query<{kind:string;feature_id:string;snapshot_id:string}>(`WITH q AS (
+      SELECT ST_GeomFromGeoJSON($1) g
+    ), clipped AS MATERIALIZED (
+      SELECT f.kind,f.feature_id,f.snapshot_id,ST_Intersection(f.geometry,q.g) g
+      FROM rockdev.discovery_exclusion_features f JOIN rockdev.geographic_search_snapshots s USING(snapshot_id)
+      CROSS JOIN q WHERE s.active AND ST_Intersects(f.geometry,q.g)
+        AND coalesce(f.properties->>'uncertain','false')<>'true'
+    ), coverage AS (
+      SELECT kind,ST_Area(ST_UnaryUnion(ST_Collect(g))::geography) area FROM clipped GROUP BY kind
+    ), combined AS (
+      SELECT ST_Area(ST_UnaryUnion(ST_Collect(g))::geography) area FROM clipped
+    ) SELECT f.kind,f.feature_id,f.snapshot_id FROM clipped f JOIN coverage c USING(kind) CROSS JOIN combined a CROSS JOIN q
+    WHERE ST_Area(f.g::geography)>0 AND (
+      c.area/greatest(ST_Area(q.g::geography),0.01)>=CASE WHEN f.kind='BUILDING' THEN .5 ELSE .8 END
+      OR a.area/greatest(ST_Area(q.g::geography),0.01)>=.8)
+    ORDER BY f.kind,f.snapshot_id,f.feature_id LIMIT 64`,[JSON.stringify(geometry)]);
+  const reasons=rows.rows.map(r=>`ARTIFICIAL_${r.kind}:${r.snapshot_id}:${r.feature_id}`);
+  if((kind==="CLIFF_TO_APRON"||kind==="BOULDER")&&location) {
+    // A coarse proposal extent can include natural ground around a roof or
+    // road. A verified artificial surface at its actual anchor still vetoes it.
     const landings=await db.query<{kind:string;feature_id:string;snapshot_id:string}>(`SELECT f.kind,f.feature_id,f.snapshot_id
       FROM rockdev.discovery_exclusion_features f JOIN rockdev.geographic_search_snapshots s USING(snapshot_id)
       WHERE s.active AND f.kind IN ('BUILDING','ROAD_SURFACE','PAVED_AREA','ARTIFICIAL_STRUCTURE')
       AND coalesce(f.properties->>'uncertain','false')<>'true' AND ST_Covers(f.geometry,ST_GeomFromGeoJSON($1)) LIMIT 32`,[JSON.stringify(location)]);
-    reasons.push(...landings.rows.map(r=>`ARTIFICIAL_LANDING_${r.kind}:${r.snapshot_id}:${r.feature_id}`));
+    reasons.push(...landings.rows.map(r=>`ARTIFICIAL_${kind==="CLIFF_TO_APRON"?"LANDING":"ANCHOR"}_${r.kind}:${r.snapshot_id}:${r.feature_id}`));
   }
   if(kind==="LOW_CLIFF"&&base) {
     const obstacles=await db.query<{kind:string;feature_id:string;snapshot_id:string}>(`SELECT f.kind,f.feature_id,f.snapshot_id
@@ -90,6 +106,16 @@ export async function discoveryArtificialExclusions(db:DiscoveryDatabase,footpri
       AND coalesce(f.properties->>'uncertain','false')<>'true' AND ST_Intersects(f.geometry,q.g)
       AND ST_Area(ST_Intersection(f.geometry,q.g)::geography)>0.5 LIMIT 32`,[JSON.stringify(base)]);
     reasons.push(...obstacles.rows.map(r=>`ARTIFICIAL_BASE_${r.kind}:${r.snapshot_id}:${r.feature_id}`));
+  }
+  if(options.allowInferred!==false&&(location||(kind==="LOW_CLIFF"&&base))) {
+    const corridors=await db.query<{feature_id:string;packet_sha256:string;at_anchor:boolean}>(`SELECT f.feature_id,f.packet_sha256,
+      coalesce(ST_Covers(f.geometry,ST_GeomFromGeoJSON($1)),false) at_anchor
+      FROM rockdev.discovery_current_road_corridors f
+      WHERE ($1::jsonb IS NOT NULL AND ST_Covers(f.geometry,ST_GeomFromGeoJSON($1)))
+        OR ($2::jsonb IS NOT NULL AND ST_Intersects(f.geometry,ST_GeomFromGeoJSON($2))
+          AND ST_Area(ST_Intersection(f.geometry,ST_GeomFromGeoJSON($2))::geography)>.5)
+      ORDER BY f.packet_sha256,f.feature_id LIMIT 32`,[location?JSON.stringify(location):null,kind==="LOW_CLIFF"&&base?JSON.stringify(base):null]);
+    reasons.push(...corridors.rows.map(r=>`ROAD_CORRIDOR_${r.at_anchor?"ANCHOR":"BASE"}_REVIEW:${r.packet_sha256}:${r.feature_id}`));
   }
   const areas=await db.query<{id:string}>(`SELECT e.id FROM rockdev.discovery_area_exclusions e
     WHERE e.active AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_area_exclusions n WHERE n.supersedes_id=e.id)

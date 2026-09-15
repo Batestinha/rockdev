@@ -1,5 +1,6 @@
 import type { DiscoveryMapMarker } from "@topomare/rockdev-contracts";
 import { candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
+import { discoveryMarkerImageId } from "./discovery-marker.js";
 
 export type CurrentDetectorCandidateMapItem = DiscoveryMapMarker;
 
@@ -10,8 +11,10 @@ export function isCurrentDetectorCandidate<T extends DiscoveryMapMarker>(
     Object.hasOwn(candidateStatusPresentation, candidate.status);
 }
 
-const detectorStatusColors = Object.fromEntries(Object.entries(candidateStatusPresentation)
-  .map(([key, value]) => [key, value.color])) as Record<CurrentDetectorCandidateMapItem["status"], string>;
+export function candidatesFromMapHits(candidates: readonly DiscoveryMapMarker[], hits: readonly { properties?: { id?: unknown } | null }[]): DiscoveryMapMarker[] {
+  const ids = new Set(hits.flatMap(hit => typeof hit.properties?.id === "string" ? [hit.properties.id] : []));
+  return candidates.filter(candidate => ids.has(candidate.candidateId));
+}
 
 export function detectorCandidatesGeoJson(
   candidates: DiscoveryMapMarker[],
@@ -28,9 +31,10 @@ export function detectorCandidatesGeoJson(
         id: candidate.candidateId,
         candidateKind: candidate.candidateKind,
         status: candidate.status,
-        color: detectorStatusColors[candidate.status],
+        color: candidatePresentation[candidate.candidateKind].color,
+        reviewColor: candidateStatusPresentation[candidate.status].color,
+        iconId: discoveryMarkerImageId(candidate.candidateKind, candidate.status),
         score: candidate.score,
-        glyph: candidatePresentation[candidate.candidateKind].glyph,
         modalities: candidate.modalities.join(" · "),
         geologicalDecision: candidate.geologicalDecision,
         selected: candidate.candidateId === selectedCandidateId,

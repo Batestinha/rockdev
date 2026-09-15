@@ -1,4 +1,6 @@
 import { Typography } from "antd";
+import type { DiscoveryMapMarker } from "@topomare/rockdev-contracts";
+import { DiscoveryCandidateSymbol } from "./DiscoveryCandidateSymbol.js";
 import {
   candidatePresentation, candidateStatusPresentation, lifecyclePresentation,
   mapOverlayPresentation, placeKindPresentation, RESTRICTED_TRAIL_CASING,
@@ -18,6 +20,16 @@ export function MapLegend() {
   return (
     <aside className="rockdev-map-legend" aria-label="Complete map legend" tabIndex={0}>
       <Typography.Text strong>Map legend</Typography.Text>
+      <Typography.Text className="legend-heading">Candidate kind</Typography.Text>
+      {(Object.keys(candidatePresentation) as DiscoveryMapMarker["candidateKind"][]).map(kind => <span className="legend-row legend-discovery-row" key={kind}>
+        <DiscoveryCandidateSymbol kind={kind}/>{candidatePresentation[kind].label}
+      </span>)}
+      <Typography.Text className="legend-heading">Review badge</Typography.Text>
+      <div className="legend-review-states">{Object.values(candidateStatusPresentation).map(item => <span className="legend-row" key={item.label}>
+        <Swatch color={item.color} glyph={item.glyph}/>{item.label}
+      </span>)}</div>
+      <Typography.Text className="legend-safety">Numbered groups keep nearby candidates together. Select a group to inspect each candidate.</Typography.Text>
+      <details className="legend-additional"><summary>Places, trails & map tools</summary>
       <Typography.Text className="legend-heading">Place lifecycle · primary glyph</Typography.Text>
       {Object.values(lifecyclePresentation).map((item) => <span className="legend-row" key={item.label}>
         <Swatch color={item.color} glyph={item.glyph} />{item.label}
@@ -30,14 +42,6 @@ export function MapLegend() {
             </span>
           : <Swatch color="#102a43" glyph={item.badge} />}
         {item.label}
-      </span>)}
-      <Typography.Text className="legend-heading">Detector candidate kind</Typography.Text>
-      {Object.values(candidatePresentation).map((item) => <span className="legend-row" key={item.label}>
-        <Swatch color={item.color} glyph={item.glyph} />{item.label}
-      </span>)}
-      <Typography.Text className="legend-heading">Review status</Typography.Text>
-      {Object.values(candidateStatusPresentation).map((item) => <span className="legend-row" key={item.label}>
-        <Swatch color={item.color} />{item.label}
       </span>)}
       <Typography.Text className="legend-heading">OSM trail rendering</Typography.Text>
       {Object.values(trailPresentation).map((item) => <span className="legend-row" key={item.label}>
@@ -52,6 +56,7 @@ export function MapLegend() {
         Trail access is advisory—obey signs and landowner restrictions. Review status describes evidence decisions;
         analysis and visualization terrain describe DEM purpose and are not review states.
       </Typography.Text>
+      </details>
     </aside>
   );
 }

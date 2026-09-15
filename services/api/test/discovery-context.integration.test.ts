@@ -42,7 +42,7 @@ async function publish(c:PoolClient,service:DiscoveryService,candidates:Discover
   const run=DiscoveryNativeRunSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-native-run.v1",modality:visual?"VISUAL":"LIDAR",engine:visual?"OWL_VIT":"GEOMETRY",
     sourceEvidence:{sourceId,sourceSha256:sha,crs:"EPSG:3763",resolutionMetres:.5,metricBounds:bounds,coreBounds:bounds},candidates,
     statistics:visual?{windowPixels:256,overlapPixels:128,objectExtentPolicy:"individual-object-extent-v1",scoreThreshold:.03,
-      complete:true,windowsCompleted:1,windowsTotal:1,modelVersion:"owlvit-cbc355fb364588351c5d51c7f74465e8e7ec6f72-aerial-rock-v1"}:{}});
+      complete:true,windowsCompleted:1,windowsTotal:1,modelVersion:"owlvit-cbc355fb364588351c5d51c7f74465e8e7ec6f72-aerial-rock-v2"}:{}});
   await service.publish({jobId,leaseId,workSha256,receipt:{schemaVersion:1,contract:"topomare.rockdev.discovery-scan-receipt.v1",status:"COMPLETED",
     runs:[run],artifacts:[],imageDigest:`sha256:${sha}`,resources:{wallSeconds:1,peakRssMiB:100,cpuThreads:1}}});
   return (await c.query<{id:string;object_id:string;stable_key:string}>("SELECT id,object_id,stable_key FROM rockdev.discovery_candidates WHERE job_id=$1 ORDER BY stable_key",[jobId])).rows;
@@ -173,7 +173,9 @@ describe.skipIf(!file)("discovery context reassessment (isolated PostGIS)",()=>{
       expect(await mapContains(c,service,visual[0]!.object_id)).toBe(false);
       expect((await service.candidate(visual[0]!.id))?.exclusionReasons).toContain("SHORT_CLIFF_HEIGHT_AND_BASE_UNVERIFIED");
       const history=(await c.query("SELECT * FROM rockdev.discovery_context_assessments WHERE object_id=$1 ORDER BY context_epoch",[first.object_id])).rows;
-      expect(history.map(row=>row.excluded)).toEqual([false,true,false]);
+      // Completing the independent imagery scan also refreshes visual context
+      // before the later explicit exclusion and its correction.
+      expect(history.map(row=>row.excluded)).toEqual([false,false,true,false]);
       await c.query("SAVEPOINT immutable_context");
       await expect(c.query("UPDATE rockdev.discovery_context_assessments SET excluded=true WHERE id=$1",[history[0].id])).rejects.toThrow(/immutable/i);
       await c.query("ROLLBACK TO SAVEPOINT immutable_context");

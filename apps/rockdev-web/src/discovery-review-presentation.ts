@@ -1,0 +1,15 @@
+const surfaceLabels:Record<string,string>={
+  BUILDING:"a building",ARTIFICIAL_STRUCTURE:"a wall or another artificial structure",ROAD_SURFACE:"a road surface",
+  BEACH_FURNITURE:"beach furniture",VEHICLE:"a vehicle",BOAT:"a boat",
+};
+
+export function discoveryReviewReason(reason:string):string {
+  if(reason==="BOOTSTRAP_VISUAL_REVIEW_REQUIRED")
+    return "The initial image detector has not established that this object is rock. Confirm it in source imagery or in the field.";
+  if(reason.startsWith("VISUAL_SURFACE_REVIEW_")) {
+    const kind=reason.slice("VISUAL_SURFACE_REVIEW_".length).split(":")[0]!;
+    return `Image evidence overlaps ${surfaceLabels[kind]??"a possible artificial surface"}; this needs review.`;
+  }
+  if(reason.startsWith("ROAD_CORRIDOR_"))return "The proposed object or its base overlaps a mapped road corridor; this needs review.";
+  return reason.toLowerCase().replaceAll("_"," ");
+}
