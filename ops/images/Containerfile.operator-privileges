@@ -1,9 +1,12 @@
-# Bounded migration update over the previously reviewed, digest-pinned operator.
-ARG ROCKDEV_OPERATOR_BASE_IMAGE
-FROM ${ROCKDEV_OPERATOR_BASE_IMAGE} AS operator
+# Bounded operator update over a verified immutable OCI image. The release
+# builder binds "retained" to the exact reviewed OCI index with --build-context.
+FROM retained AS operator
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
-COPY db/migrations/081_national_field_intake_readiness.sql /src/db/migrations/
-COPY ops/production/validate-deployment.mjs ops/production/compose.yaml /src/ops/production/
+COPY db/migrations/104_discovery_function_permissions.sql /src/db/migrations/
+COPY services/api/test/discovery-function-permissions.integration.test.ts /src/services/api/test/
+COPY ops/production/validate-deployment.mjs ops/production/validate-deployment.test.mjs ops/production/compose.yaml ops/production/release.env.example ops/production/OPERATIONS.md /src/ops/production/
+COPY ops/discovery/README.md /src/ops/discovery/
+COPY scripts/build-production-release.mjs scripts/release-build-contract.test.mjs /src/scripts/

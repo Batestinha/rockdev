@@ -2,7 +2,7 @@
 
 This is the upgrade procedure for the existing place-epoch-2 Rockdev installation.
 It uses discovery API/worker v5, map catalog/bootstrap/portable packs v4, and migrations
-through `103_map_pack_retention_permissions.sql`. Historical evidence is retained; retired
+through `104_discovery_function_permissions.sql`. Historical evidence is retained; retired
 detector, tuning and portable-pack execution paths are not started.
 
 ## Qualify and prepare
