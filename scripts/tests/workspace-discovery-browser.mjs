@@ -194,9 +194,10 @@ try {
   await eventually(() => statusRequests() > beforeRefresh); await delay(500); await settle(false, 0);
   assert.equal(candidateRequests(), offRequests, "Summary refresh must not fetch disabled candidates");
   await record("user-off-survives-503-refresh");
+  const beforeZeroSummary = statusRequests();
   summary = "zero";
   await click('[aria-label="Refresh discovery candidates"]');
-  await eventually(async () => (await facts()).message.includes("No candidates yet"));
+  await eventually(async () => statusRequests() > beforeZeroSummary && (await facts()).message === "");
   await settle(false, 0); assert.equal(candidateRequests(), offRequests);
   await click(switchSelector); await settle(true, 3);
   assert(candidateRequests() > offRequests, "Switch-on must load candidates despite zero summary");
