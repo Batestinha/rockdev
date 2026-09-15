@@ -92,6 +92,8 @@ describeDatabase("current point Region persistence", () => {
     const places = new RockdevPlaceService(pool as never, access as never);
     const expectedPhotoSha256 = "a".repeat(64);
     const canonicalPixelSha256 = "b".repeat(64);
+    const fixtureNow = (await client.query<{ fixture_now: Date }>("SELECT clock_timestamp() AS fixture_now")).rows[0]!.fixture_now.getTime();
+    const photoTime = (minutes: number) => new Date(fixtureNow + minutes * 60_000).toISOString();
     const photos = new RockdevPhotoService(pool as never, access as never, {
       authorizeUpload: vi.fn(async ({ uploadId }: { uploadId: string }) => ({
         uploadUrl: `https://media.example.test/uploads/${uploadId}`,
@@ -107,13 +109,13 @@ describeDatabase("current point Region persistence", () => {
         height: 1_200,
         canonicalPixelSha256,
         pixelDecoderSha256: "c".repeat(64),
-        verifiedAt: "2026-09-07T12:05:00.000Z",
+        verifiedAt: photoTime(5),
       })),
       authorizeRead: vi.fn(async ({ photoId }: { photoId: string }) => ({
         url: `https://media.example.test/read/${photoId}`,
-        expiresAt: "2026-09-07T12:20:00.000Z",
+        expiresAt: photoTime(20),
       })),
-    } as never, () => new Date("2026-09-07T12:00:00.000Z"));
+    } as never, () => new Date(fixtureNow));
     const actorUserId = randomUUID();
     try {
       const root = (await places.createPointProposal(actorUserId, {
@@ -211,7 +213,7 @@ describeDatabase("current point Region persistence", () => {
         sha256: expectedPhotoSha256,
         width: 1_600,
         height: 1_200,
-        capturedAt: "2026-09-07T11:59:00.000Z",
+        capturedAt: photoTime(-1),
       });
       const completed = await photos.completeUpload(actorUserId, upload.uploadId, {});
       const media = await photos.listPlaceMedia(actorUserId, boulder.placeId);

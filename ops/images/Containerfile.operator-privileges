@@ -6,7 +6,7 @@ ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 COPY db/migrations/104_discovery_function_permissions.sql /src/db/migrations/
-COPY services/api/test/discovery-function-permissions.integration.test.ts /src/services/api/test/
+COPY services/api/test/discovery-function-permissions.integration.test.ts services/api/test/national-offline.integration.test.ts services/api/test/national-pack-recovery.integration.test.ts services/api/test/point-region-proposal.integration.test.ts /src/services/api/test/
 COPY ops/production/validate-deployment.mjs ops/production/validate-deployment.test.mjs ops/production/compose.yaml ops/production/release.env.example ops/production/OPERATIONS.md /src/ops/production/
 COPY ops/discovery/README.md /src/ops/discovery/
 COPY scripts/build-production-release.mjs scripts/release-build-contract.test.mjs /src/scripts/

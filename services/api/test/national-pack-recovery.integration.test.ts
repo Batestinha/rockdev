@@ -17,6 +17,7 @@ describe.skipIf(!databaseFile)("restricted national pack publication and expiry 
   it("recovers both sides of rename, rejects changed bytes and retains evidence after expiry and a lost unlink acknowledgement", async () => {
     const url = new URL((await readFile(databaseFile!, "utf8")).trim());
     if (url.hostname !== "127.0.0.1" || !["55437", "55487"].includes(url.port) || url.pathname !== "/rockdev") throw new Error("owned isolated database required");
+    const owner = new pg.Pool({ connectionString: url.toString(), max: 1 });
     const api = new pg.Pool({ connectionString: url.toString(), options: "-c role=rockdev_api", max: 1 });
     const workerPool = new pg.Pool({ connectionString: url.toString(), options: "-c role=rockdev_map_pack_worker", max: 1 });
     const client = await workerPool.connect();
@@ -26,6 +27,11 @@ describe.skipIf(!databaseFile)("restricted national pack publication and expiry 
     const worker = new NationalMapPackWorker({ databaseUrl: url.toString(), dataRoot: root, archiveRoot: root,
       pmtilesExecutable: "/unused", pollMilliseconds: 1000 });
     try {
+      // Retain the exact source required by the map-plan admission guard.
+      await owner.query(`INSERT INTO rockdev.geographic_search_snapshots(snapshot_id,source_url,source_sha256,snapshot_at,license,attribution,coverage,entry_count,active)
+        VALUES($1,$2,$3,$4,$5,$6,$7,300,true)`,[geography.snapshotId,geography.sourceUrl,geography.sourceSha256,
+        geography.snapshotAt,geography.license,geography.attribution,JSON.stringify({state:"READY",territories:geography.territories,
+          counts:{MAINLAND:100,MADEIRA:100,AZORES:100}})]);
       for (const lostAcknowledgement of [false, true]) {
         const id = randomUUID();
         const request = { schemaVersion: 4 as const, requestId: randomUUID(), catalogVersion: catalog.catalogVersion,
@@ -84,6 +90,6 @@ describe.skipIf(!databaseFile)("restricted national pack publication and expiry 
         await expect(client.query("UPDATE rockdev.national_map_pack_work SET state='QUEUED' WHERE pack_id=$1", [id])).rejects.toThrow(/terminal/);
       }
       expect(await worker.step(client)).toBe(false);
-    } finally { client.release(); await api.end(); await workerPool.end(); await rm(root, { recursive: true, force: true }); }
+    } finally { client.release(); await api.end(); await workerPool.end(); await owner.end(); await rm(root, { recursive: true, force: true }); }
   }, 30000);
 });

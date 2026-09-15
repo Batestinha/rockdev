@@ -28,7 +28,16 @@ describe.skipIf(!file)("national offline PostgreSQL boundaries",()=>{
       expect(await offline.nationalWorkspaceManifest(actor)).toMatchObject({schemaVersion:7,projectId:null,projectVersion:null,placeAssignments:[]});
       const selection={schemaVersion:4 as const,requestId:randomUUID(),catalogVersion:catalog.catalogVersion,
         bounds:{west:-8.63,south:41.14,east:-8.61,north:41.16},maximumZoom:14,sourceIds:["ortofotos"],includeRouting:false};
+      expect((await owner.query("SELECT snapshot_id FROM rockdev.geographic_search_snapshots WHERE active")).rows).toEqual([]);
+      await expect(packs.create(actor,selection)).rejects.toMatchObject({code:"source_unavailable"});
+      expect((await owner.query("SELECT id FROM rockdev.national_map_pack_requests WHERE request_id=$1",[selection.requestId])).rows).toEqual([]);
+      const geographicSnapshot=`isolated-national-${randomUUID()}`;
+      // Source metadata fixture; full geographic import completeness has its own integration coverage.
+      await owner.query(`INSERT INTO rockdev.geographic_search_snapshots(snapshot_id,source_url,source_sha256,snapshot_at,license,attribution,coverage,entry_count,active)
+        VALUES($1,'https://example.test/portugal.pbf',$2,'2026-09-13T20:21:20Z','ODbL-1.0','Isolated national offline fixture',$3,300,true)`,
+        [geographicSnapshot,"c".repeat(64),JSON.stringify({state:"READY",territories:["MAINLAND","MADEIRA","AZORES"],counts:{MAINLAND:100,MADEIRA:100,AZORES:100}})]);
       const download=await packs.create(actor,selection);expect(download.pack.state).toBe("QUEUED");
+      expect((await owner.query("SELECT plan->'geographicSearch'->>'snapshotId' snapshot FROM rockdev.national_map_pack_requests WHERE id=$1",[download.pack.packId])).rows[0].snapshot).toBe(geographicSnapshot);
       expect((await packs.create(actor,selection)).replayed).toBe(true);
       await expect(packs.read(randomUUID(),download.pack.packId)).rejects.toMatchObject({code:"map_pack_not_found"});
       await expect(packs.create(actor,{...selection,maximumZoom:15})).rejects.toMatchObject({code:"idempotency_conflict"});
