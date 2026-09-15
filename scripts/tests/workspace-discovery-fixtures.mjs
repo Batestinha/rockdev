@@ -1,0 +1,51 @@
+import { DiscoveryMapPageSchema, DiscoveryStatusSchema, RockdevBootstrapV4Schema,
+  RockdevMapCatalogV4Schema, RockdevPlaceFeedResponseSchema,
+  RockdevCoverageResponseV4Schema, RockdevCoverageStatusV4Schema } from "@topomare/rockdev-contracts";
+
+const area = { type: "Polygon", coordinates: [[[-9.2, 38.3], [-9, 38.3], [-9, 38.6], [-9.2, 38.6], [-9.2, 38.3]]] };
+const kinds = ["BOULDER", "CLIFF_TO_APRON", "LOW_CLIFF"];
+export const candidatePage = DiscoveryMapPageSchema.parse({ schemaVersion: 5,
+  contract: "topomare.rockdev.discovery-map.v5", nextCursor: null,
+  candidates: kinds.map((candidateKind, index) => ({
+    candidateId: `10000000-0000-4000-8000-00000000000${index + 1}`,
+    objectId: `20000000-0000-4000-8000-00000000000${index + 1}`,
+    location: { type: "Point", coordinates: [-9.09066 + (index - 1) * 0.0005, 38.44043] },
+    candidateKind, status: "UNREVIEWED", score: 0.8, modalities: ["LIDAR", "VISUAL"], geologicalDecision: "NO_VETO",
+  })),
+});
+export const zeroStatus = DiscoveryStatusSchema.parse({ schemaVersion: 5,
+  contract: "topomare.rockdev.discovery-status.v5", kinds, sources: [], queued: 0, completed: 0,
+  failed: 0, candidateCount: 0, excludedCount: 0,
+  learning: ["LIDAR", "VISUAL"].map(modality => ({ modality, paused: false, positives: 0, negatives: 0,
+    trainingAreas: 0, changedExamples: 0, ready: false, activeModel: null, lastTrainingAt: null,
+    pendingJobs: 0, message: "Local fixture", classes: ["BOULDER", "LOW_CLIFF"].map(kind => ({
+      kind, positives: 0, negatives: 0, trainingAreas: 0, ready: false,
+    })),
+  })), geology: { sources: 0, units: 0, policy: "UNSUITABLE_ONLY_VETO" },
+});
+export const bootstrap = RockdevBootstrapV4Schema.parse({ schemaVersion: 4,
+  contract: "topomare.rockdev.bootstrap.v4", epochs: { hierarchy: 2, activeClients: 2 },
+  capabilities: { canCreate: false, canTransition: false, canCurate: false, canAdmin: false,
+    canAddBoulder: false, canAddPhoto: false, canDeleteOwnUnfrozenPhoto: false, canDrawTopo: false },
+  formats: { workspace: 7, sync: 4, mapCatalog: 4, mapPack: 4 },
+});
+export const catalog = RockdevMapCatalogV4Schema.parse({ schemaVersion: 4,
+  contract: "topomare.rockdev.map-catalog.v4", catalogVersion: "workspace-browser-fixture-v1",
+  generatedAt: "2026-09-15T00:00:00.000Z", territory: area, use: "NON_COMMERCIAL", coverage: [],
+  sources: [{ sourceId: "ortofotos", sourceVersion: "workspace-browser-fixture-v1", title: "Local map fixture",
+    role: "IMAGERY_BASEMAP", kind: "XYZ_RASTER", coverage: area, minimumZoom: 0, maximumZoom: 22,
+    defaultPriority: 1000, attribution: { text: "Synthetic regression tile", url: "https://browser-fixture.invalid/" },
+    rights: { viewAllowed: true, offlineAllowed: false, analysisAllowed: false, redistributionAllowed: false,
+      licenseUrl: "https://browser-fixture.invalid/license", reviewedAt: "2026-09-15T00:00:00.000Z",
+      basisSha256: "a".repeat(64), useRestrictions: ["NON_COMMERCIAL"] },
+    urlTemplate: "https://browser-fixture.invalid/tiles/{z}/{x}/{y}.png", tileSize: 256, mosaic: true,
+  }],
+});
+export const places = RockdevPlaceFeedResponseSchema.parse({ schemaVersion: 3,
+  contract: "topomare.rockdev.places.v3", places: [], truncated: false });
+export const coverage = RockdevCoverageResponseV4Schema.parse({ schemaVersion: 4,
+  contract: "topomare.rockdev.coverage.v4", catalogVersion: catalog.catalogVersion, coverage: [], controls: [], health: [] });
+export const coverageStatus = RockdevCoverageStatusV4Schema.parse({ schemaVersion: 4,
+  contract: "topomare.rockdev.coverage-status.v4", catalogVersion: catalog.catalogVersion,
+  controls: [], health: [], territories: [], acquisition: { total: 0, completed: 0, active: 0, failed: 0,
+    lastProgressAt: null, unavailable: 0 }, viewport: null });

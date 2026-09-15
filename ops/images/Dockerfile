@@ -42,7 +42,7 @@ RUN --network=none cmake --preset linux-release-qt5-client-make \
     && install -D -m 0755 build/bin/dprectool /out/dprectool \
     && install -D -m 0755 build/bin/drawpile-cmd /out/drawpile-cmd
 
-FROM ${ROCKDEV_NODE_IMAGE} AS build
+FROM ${ROCKDEV_NODE_IMAGE} AS build-source
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 ARG VITE_DRAWPILE_EXTAUTH_GROUP
@@ -84,6 +84,13 @@ COPY apps apps
 COPY scripts scripts
 COPY db db
 RUN node -e 'for (const key of ["VITE_DRAWPILE_EXTAUTH_GROUP","VITE_ROCKDEV_MERGIN_URL","VITE_ROCKDEV_DRAWPILE_CLIENT_URL","VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE","VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE","VITE_ROCKDEV_MAP_TILE_ATTRIBUTION","VITE_ROCKDEV_MAP_PMTILES_URL","VITE_ROCKDEV_MAP_SOURCE_VERSION"]) { if (!process.env[key]) throw new Error(`missing required release build input ${key}`); }'
+FROM build-source AS web-build
+RUN export NODE_OPTIONS=--max-old-space-size=1280 \
+    && npm --workspace @topomare/rockdev-contracts run build \
+    && npm --workspace @topomare/rockdev-web-ui run build \
+    && npm --workspace @topomare/rockdev-web run build
+
+FROM build-source AS build
 RUN npm run build
 
 FROM build AS production-files
@@ -275,7 +282,7 @@ LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.frontend.map-pmtiles-url=${VITE_ROCKDEV_MAP_PMTILES_URL} \
       de.topomare.rockdev.frontend.map-source-version=${VITE_ROCKDEV_MAP_SOURCE_VERSION}
 COPY ops/images/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --from=build /src/apps/rockdev-web/dist /usr/share/nginx/html
+COPY --from=web-build /src/apps/rockdev-web/dist /usr/share/nginx/html
 RUN set -eu; \
     cp /etc/nginx/conf.d/default.conf /tmp/default.conf; \
     sed -i \

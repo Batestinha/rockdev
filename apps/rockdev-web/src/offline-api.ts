@@ -7,6 +7,7 @@ import {
   type RockdevRetainedOfflineSyncBatch,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
+import { parseServerContract } from "./server-contract.js";
 
 async function responseError(response: Response): Promise<Error> {
   try {
@@ -22,7 +23,7 @@ async function responseError(response: Response): Promise<Error> {
 export async function loadCurrentFieldProject() {
   const response = await apiRequest("/v4/rockdev/offline/field-project");
   if (!response.ok) throw await responseError(response);
-  return RockdevFieldProjectConfigV2Schema.parse(await response.json());
+  return parseServerContract(RockdevFieldProjectConfigV2Schema, await response.json(), "field project");
 }
 
 export async function loadOfflineWorkspace(projectId?: string) {
@@ -31,7 +32,7 @@ export async function loadOfflineWorkspace(projectId?: string) {
   const suffix = query.size === 0 ? "" : `?${query.toString()}`;
   const response = await apiRequest(`/v4/rockdev/offline/workspace${suffix}`);
   if (!response.ok) throw await responseError(response);
-  return RockdevOfflineWorkspaceManifestV7Schema.parse(await response.json());
+  return parseServerContract(RockdevOfflineWorkspaceManifestV7Schema, await response.json(), "offline workspace");
 }
 
 export async function submitOfflineBatch(

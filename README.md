@@ -44,6 +44,11 @@ Safari 17/iOS 17 or newer is required for WebKit offline use, and private browsi
 unsupported because it cannot guarantee durable protected storage. RockDev has no native mobile
 wrapper, app-store package, or signing identity.
 
+Application updates show an explicit **Update Rockdev** action so open forms are not reloaded
+unexpectedly. Connected navigation fetches current HTML; offline navigation uses the active
+worker's cached shell. Updates preserve encrypted field queues and downloaded maps. Boulder
+discovery remains independently switchable online even when its status summary is unavailable.
+
 The primary map is MapLibre inside RockDev. Catalog v3 exposes DGT Ortofotos 2025 and the immutable
 Portugal PMTiles map as mutually exclusive basemap choices. The selected basemap never changes due
 to zoom, coverage, or connectivity; unavailable Ortofotos leave the neutral background visible.

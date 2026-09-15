@@ -61,17 +61,11 @@ describe("RockDev offline browser capability policy", () => {
       pattern.test("/maps/arrabida.pmtiles"))).toBe(false);
   });
 
-  it("refreshes controlled windows once when the repaired worker activates", async () => {
-    expect(ROCKDEV_SERVICE_WORKER_IMPORTS).toEqual([
-      "/rockdev-sw-overlay-recovery-2.js",
-    ]);
-    const recovery = await readFile(
-      new URL("../public/rockdev-sw-overlay-recovery-2.js", import.meta.url),
-      "utf8",
-    );
-    expect(recovery).toContain('addEventListener("activate"');
-    expect(recovery).toContain("clients.claim()");
-    expect(recovery).toContain("setTimeout");
-    expect(recovery).toContain("client.navigate(client.url)");
+  it("removes the untracked activation timer and registers the managed update lifecycle", async () => {
+    expect(ROCKDEV_SERVICE_WORKER_IMPORTS).toEqual([]);
+    const main = await readFile(new URL("../src/main.tsx", import.meta.url), "utf8");
+    expect(main).toContain("initializeRockdevApplicationUpdates()");
+    await expect(readFile(new URL("../public/rockdev-sw-overlay-recovery-2.js", import.meta.url)))
+      .rejects.toThrow();
   });
 });

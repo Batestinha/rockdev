@@ -2,23 +2,8 @@ import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
-export const ROCKDEV_NAVIGATION_FALLBACK_DENYLIST = [
-  /^\/api\//u,
-  /^\/platform-api\//u,
-  /^\/internal\//u,
-  /^\/maps\//u,
-];
-
-// These credential and acquisition boundaries must bypass every service-worker
-// cache, including future runtime caching rules added for offline UX.
-export const ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS = [
-  /^\/platform-api\/v1\/applications\/rockdev\/provider-credentials\/dgt-cdd(?:[/?]|$)/u,
-  /^\/api\/v1\/rockdev\/dgt-acquisition(?:[/?]|$)/u,
-];
-
-export const ROCKDEV_SERVICE_WORKER_IMPORTS = [
-  "/rockdev-sw-overlay-recovery-2.js",
-] as const;
+export { ROCKDEV_NAVIGATION_FALLBACK_DENYLIST, ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS } from "./src/service-worker-policy.js";
+export const ROCKDEV_SERVICE_WORKER_IMPORTS = [] as const;
 export const ROCKDEV_OFFLINE_ASSET_GLOBS = [
   "**/*.{js,css,html,svg,woff2,wasm}", "map-assets/fonts/**/*.pbf", "map-assets/fonts/OFL.txt",
 ] as const;
@@ -34,8 +19,11 @@ export default defineConfig(({ mode }) => {
     plugins: [
       react(),
       VitePWA({
-        registerType: "autoUpdate",
-        injectRegister: "auto",
+        strategies: "injectManifest",
+        srcDir: "src",
+        filename: "sw.ts",
+        registerType: "prompt",
+        injectRegister: false,
         includeAssets: [
           "icons/rockdev.svg",
           "icons/rockdev-180.png",
@@ -60,17 +48,9 @@ export default defineConfig(({ mode }) => {
             { src: "/icons/rockdev-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
           ],
         },
-        workbox: {
-          cleanupOutdatedCaches: true,
-          importScripts: [...ROCKDEV_SERVICE_WORKER_IMPORTS],
-          navigateFallback: "/index.html",
-          navigateFallbackDenylist: ROCKDEV_NAVIGATION_FALLBACK_DENYLIST,
+        injectManifest: {
           globPatterns: [...ROCKDEV_OFFLINE_ASSET_GLOBS],
           maximumFileSizeToCacheInBytes: ROCKDEV_OFFLINE_MAXIMUM_ASSET_BYTES,
-          runtimeCaching: ROCKDEV_SENSITIVE_NETWORK_ONLY_PATTERNS.map((urlPattern) => ({
-            urlPattern,
-            handler: "NetworkOnly" as const,
-          })),
         },
       }),
     ],

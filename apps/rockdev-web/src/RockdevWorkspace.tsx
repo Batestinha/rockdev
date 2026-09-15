@@ -49,6 +49,8 @@ import {
   Trash2,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { subscribeToRockdevApplicationUpdates, updateRockdevApplication } from "./application-update.js";
+import { ServerContractError } from "./server-contract.js";
 import { MapAttribution } from "./MapAttribution.js";
 import { MapLayerControl, type TerrainTool } from "./MapLayerControl.js";
 import {
@@ -206,6 +208,20 @@ export function RockdevWorkspace({
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
+  const [bootstrapContractMismatch, setBootstrapContractMismatch] = useState(false);
+  const [catalogContractMismatch, setCatalogContractMismatch] = useState(false);
+  const [applicationUpdateAvailable, setApplicationUpdateAvailable] = useState(false);
+  const [applicationUpdating, setApplicationUpdating] = useState(false);
+  const [applicationUpdateError, setApplicationUpdateError] = useState<string>();
+  useEffect(() => subscribeToRockdevApplicationUpdates(() => setApplicationUpdateAvailable(true)), []);
+  const applyApplicationUpdate = async () => {
+    setApplicationUpdating(true);
+    setApplicationUpdateError(undefined);
+    try { await updateRockdevApplication(); }
+    catch (caught) {
+      setApplicationUpdateError(caught instanceof Error ? caught.message : "The update could not be loaded. Try again when connected.");
+    } finally { setApplicationUpdating(false); }
+  };
   const [reloadVersion, setReloadVersion] = useState(0);
   const refreshPlaces = useCallback(() => setReloadVersion(current => current + 1), []);
   const [createOpen, setCreateOpen] = useState(false);
@@ -268,7 +284,8 @@ export function RockdevWorkspace({
   const navigationDestinationRef = useRef<[number, number] | undefined>(undefined);
   const [detectorStatus, setDetectorStatus] = useState<DiscoveryStatus>();
   const [detectorCandidates, setDetectorCandidates] = useState<DiscoveryMapMarker[]>([]);
-  const [detectorEnabled, setDetectorEnabled] = useState(false);
+  // Layer visibility is a user choice, independent of the optional global summary.
+  const [detectorEnabled, setDetectorEnabled] = useState(true);
   const [detectorCandidateStatus, setDetectorCandidateStatus] = useState<keyof typeof candidateStatusPresentation>();
   const [detectorMinimumScore, setDetectorMinimumScore] = useState(0);
   const [detectorKind, setDetectorKind] = useState<DiscoveryMapMarker["candidateKind"]>();
@@ -283,8 +300,8 @@ export function RockdevWorkspace({
   const [selectedDetectorCandidate, setSelectedDetectorCandidate] = useState<DiscoveryCandidate>();
   const [detectorDetailsOpen, setDetectorDetailsOpen] = useState(false);
   const [detectorError, setDetectorError] = useState<string>();
+  const [detectorStatusError, setDetectorStatusError] = useState<string>();
   const [detectorReloadVersion, setDetectorReloadVersion] = useState(0);
-  const detectorBecameAvailable = useRef(false);
   const offline = useRockdevOffline();
   const [bootstrap, setBootstrap] = useState<RockdevBootstrapV4>();
   const createKind = Form.useWatch("kind", createForm);
@@ -475,10 +492,15 @@ export function RockdevWorkspace({
         if (controller.signal.aborted) return;
         setMapCatalog(catalog);
         setMapCatalogError(undefined);
+        setCatalogContractMismatch(false);
       })
       .catch((caught) => {
         if (controller.signal.aborted) return;
-        if (offline.snapshot) {
+        if (caught instanceof ServerContractError) {
+          setMapCatalog(undefined);
+          setMapCatalogError(caught.message);
+          setCatalogContractMismatch(true);
+        } else if (offline.snapshot) {
           setMapCatalog(offline.snapshot.workspace.mapCatalog ?? undefined);
           setMapCatalogError("Network unavailable; using the encrypted offline map catalog.");
         } else {
@@ -536,33 +558,18 @@ export function RockdevWorkspace({
     if (!offline.online) {
       setDetectorStatus(undefined);
       setDetectorCandidates([]);
-      setDetectorEnabled(false);
-      detectorBecameAvailable.current = false;
+      setDetectorStatusError(undefined);
       return;
     }
     const controller = new AbortController();
     void loadDetectorStatus(controller.signal).then((status) => {
       if (controller.signal.aborted) return;
       setDetectorStatus(status);
-      setDetectorError(undefined);
-      if (status.candidateCount === 0) {
-        setDetectorCandidates([]);
-        setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
-        setDetectorEnabled(false);
-        detectorBecameAvailable.current = false;
-      }
-      if (status.candidateCount > 0 && !detectorBecameAvailable.current) {
-        detectorBecameAvailable.current = true;
-        setDetectorEnabled(true);
-      }
-    }).catch((caught) => {
+      setDetectorStatusError(undefined);
+    }).catch(() => {
       if (!controller.signal.aborted) {
         setDetectorStatus(undefined);
-        setDetectorCandidates([]);
-        setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
-        setDetectorEnabled(false);
-        detectorBecameAvailable.current = false;
-        setDetectorError(caught instanceof Error ? caught.message : "Could not load detector status");
+        setDetectorStatusError("The discovery summary is unavailable. You can still show candidates on the map.");
       }
     });
     return () => controller.abort();
@@ -663,10 +670,13 @@ export function RockdevWorkspace({
     if (!offline.online) { setBootstrap(undefined); onBootstrap?.(undefined); return; }
     const controller = new AbortController();
     void loadRockdevBootstrap(controller.signal).then(result => {
-      if (!controller.signal.aborted) { setBootstrap(result); onBootstrap?.(result); }
+      if (!controller.signal.aborted) {
+        setBootstrap(result); onBootstrap?.(result); setBootstrapContractMismatch(false);
+      }
     }).catch((error: unknown) => {
       if (!controller.signal.aborted) {
         setBootstrap(undefined); onBootstrap?.(undefined);
+        setBootstrapContractMismatch(error instanceof ServerContractError);
         setError(error instanceof Error ? error.message : "Could not load workspace capabilities");
       }
     });
@@ -1201,8 +1211,16 @@ export function RockdevWorkspace({
       {bootstrap && (bootstrap.epochs.hierarchy !== 2 || bootstrap.epochs.activeClients !== 2)
         ? <Alert className="rockdev-alert" type="info" showIcon message="Workspace update in progress"
             description="Editing will become available when the update finishes." /> : null}
-      {error ? <Alert className="rockdev-alert" type="error" showIcon message="Rockdev request failed" description={error} /> : null}
-      {mapCatalogError && view === "MAP" ? (
+      {applicationUpdateAvailable || bootstrapContractMismatch || catalogContractMismatch ? (
+        <Alert className="rockdev-alert" type="warning" showIcon message="Update Rockdev"
+          description={applicationUpdateError ?? (offline.online
+            ? `${applicationUpdateAvailable ? "An update is ready for this page." : "This page cannot read the current Rockdev data."} Save any unfinished edits, then update. Saved offline work will be kept.`
+            : "Go online to update this page. Saved offline work will be kept.")}
+          action={<Button disabled={!offline.online} loading={applicationUpdating}
+            onClick={() => void applyApplicationUpdate()}>Update Rockdev</Button>} />
+      ) : null}
+      {error && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message="Rockdev request failed" description={error} /> : null}
+      {mapCatalogError && !catalogContractMismatch && view === "MAP" ? (
         <Alert className="rockdev-alert" type="warning" showIcon message="Map catalog is unavailable" description={mapCatalogError} />
       ) : null}
       {placeFeedError && view === "MAP" ? (
@@ -1311,12 +1329,14 @@ export function RockdevWorkspace({
                 buildingsEnabled={buildingsEnabled} onBuildingsEnabledChange={setBuildingsEnabled}
                 hillshadeEnabled={hillshadeEnabled} onHillshadeEnabledChange={setHillshadeEnabled}
                 terrainTool={terrainTool}
-                detectorAvailable={offline.online && (detectorStatus?.candidateCount ?? 0) > 0}
+                detectorAvailable={offline.online}
                 detectorEnabled={detectorEnabled}
                 {...(!offline.online ? { detectorMessage: "discovery candidates need an online connection." }
-                  : !detectorStatus ? { detectorMessage: detectorError ?? "Checking discovery candidates…" }
-                  : detectorStatus.candidateCount === 0 ? { detectorMessage: `No candidates yet. ${detectorStatus.queued} discovery jobs queued.` }
-                  : detectorError ? { detectorMessage: detectorError } : {})}
+                  : detectorError ? { detectorMessage: detectorError }
+                  : detectorStatusError ? { detectorMessage: detectorStatusError }
+                  : !detectorStatus ? { detectorMessage: "Loading the discovery summary…" }
+                  : detectorStatus.candidateCount === 0 && detectorCandidates.length === 0 ? { detectorMessage: `No candidates yet. ${detectorStatus.queued} discovery jobs queued.` }
+                  : {})}
                 {...(offline.online ? { onDetectorRefresh: () => setDetectorReloadVersion(current => current + 1) } : {})}
                 onBaseSourceChange={setBaseSourceId}
                 onOverlaySourceIdsChange={setOverlaySourceIds}

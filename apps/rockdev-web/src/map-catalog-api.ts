@@ -6,6 +6,7 @@ import {
   type RockdevMapSource,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
+import { parseServerContract } from "./server-contract.js";
 
 export async function loadMapCatalog(signal?: AbortSignal): Promise<import("@topomare/rockdev-contracts").RockdevMapCatalogV4> {
   const response = await apiRequest(
@@ -13,7 +14,7 @@ export async function loadMapCatalog(signal?: AbortSignal): Promise<import("@top
     signal ? { signal } : undefined,
   );
   if (!response.ok) throw new Error(`map catalog request failed (${response.status})`);
-  return RockdevMapCatalogV4Schema.parse(await response.json());
+  return parseServerContract(RockdevMapCatalogV4Schema, await response.json(), "map data");
 }
 
 export function isImageryRole(role: RockdevMapSource["role"]): boolean {

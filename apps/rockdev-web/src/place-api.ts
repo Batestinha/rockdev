@@ -28,6 +28,7 @@ import {
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { z } from "zod";
+import { parseServerContract } from "./server-contract.js";
 
 async function request(path: string, init: RequestInit = {}): Promise<Response> {
   const deadline=AbortSignal.timeout(30_000);
@@ -225,7 +226,7 @@ export async function retryFieldProjection(
 
 export async function loadRockdevBootstrap(signal?: AbortSignal) {
   const response = await request("/v4/rockdev/workspace-bootstrap", { cache: "no-store", ...(signal ? { signal } : {}) });
-  return RockdevBootstrapV4Schema.parse(await placeResponseJson(response,64*1_048_576));
+  return parseServerContract(RockdevBootstrapV4Schema, await placeResponseJson(response,64*1_048_576), "workspace data");
 }
 
 export async function loadPlaceDetail(placeId: string, signal?: AbortSignal) {
