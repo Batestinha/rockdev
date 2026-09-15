@@ -12,3 +12,5 @@ ENV ROCKDEV_DEPLOYMENT_MODE=production
 USER 0:0
 ENTRYPOINT ["node", "--import", "tsx", "scripts/install-discovery-data.ts"]
 CMD ["--bundle", "/seed"]
+
+RUN chmod 0700 /seed /seed/sources /seed/context
