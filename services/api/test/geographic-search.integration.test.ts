@@ -16,7 +16,7 @@ async function inputFixture(root:string, territories=3) {
   const features=origins.slice(0,territories).flatMap(([lng,lat,city],territory)=>Array.from({length:110},(_,index)=>({
     type:"Feature",id:`test-${territory}-${index}`,geometry:{type:"Point",coordinates:[lng+index*.00001,lat]},
     properties:{"@type":"node","@id":String(territory*1000+index+1),
-      name:index===0?"São Pedro":index===1?city:territory===0&&index===2?"Praia da Califórnia":index===3?"100% beach":`${city} fixture ${index}`,
+      name:index===0?"São Pedro":index===1?city:territory===0&&index===2?"Praia da Califórnia":index===3?(territory===2?"100％ beach":"100% beach"):`${city} fixture ${index}`,
       ...(index===2?{alt_name:"California Beach"}:{}),place:index===1?"town":"locality"},
   })));
   const body=features.map(feature=>JSON.stringify(feature)).join("\n")+"\n",path=join(root,"features.ndjson");
@@ -71,8 +71,16 @@ describe.skipIf(!file)("geographic PostgreSQL import and query",()=>{
           expect(result.geographic.entries.some(entry=>entry.name==="Praia da Califórnia")).toBe(true);
         }
         const literal=await service.search(randomUUID(),{q:"%",scope:"GEOGRAPHIC"});
-        expect(literal.geographic.state).toBe("READY");expect(literal.geographic.entries.map(entry=>entry.name)).toEqual(["100% beach","100% beach","100% beach"]);
+        expect(literal.geographic.state).toBe("READY");expect(literal.geographic.entries.map(entry=>entry.name).sort()).toEqual(["100% beach","100% beach","100％ beach"].sort());
+        expect((await service.search(randomUUID(),{q:"％",scope:"GEOGRAPHIC"})).geographic.entries).toEqual(literal.geographic.entries);
         expect((await service.search(randomUUID(),{q:"_",scope:"GEOGRAPHIC"})).geographic.entries).toEqual([]);
+        expect((await service.search(randomUUID(),{q:"",scope:"GEOGRAPHIC"})).geographic).toMatchObject({state:"READY",entries:[],nextCursor:null});
+        const cursor=JSON.parse(Buffer.from(first.geographic.nextCursor!,"base64url").toString("utf8"));
+        expect(Number.isFinite(cursor.rank)).toBe(true);
+        for(const fields of [{rank:null},{featureId:"nonexistent-source-feature"}]){
+          const invalidCursor=Buffer.from(JSON.stringify({...cursor,...fields})).toString("base64url");
+          expect((await service.search(randomUUID(),{q:"Sao Pedro",scope:"GEOGRAPHIC",geographicCursor:invalidCursor})).geographic.state).toBe("UNAVAILABLE");
+        }
         const invalid=await service.search(randomUUID(),{q:"Funchal",scope:"GEOGRAPHIC",geographicCursor:first.geographic.nextCursor});
         expect(invalid.geographic.state).toBe("UNAVAILABLE");expect(invalid.geographic.message).toMatch(/changed/);
         const region=GeographicOfflineRegionSchema.parse(await service.offlineRegion(randomUUID(),{west:-9.096,south:38.44,east:-9.092,north:38.444}));

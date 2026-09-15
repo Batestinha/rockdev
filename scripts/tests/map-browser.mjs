@@ -117,24 +117,29 @@ async function ready(){try{
   // may still be pending. These proof cameras have actual named features;
   // require them to be placed, then require completed render events. Global
   // idle is unsuitable here because terrain fades can keep rendering active.
-  await eventually(()=>evaluate(`(()=>{const m=window.mapFixture.map;
-    const layers=m.getStyle().layers.filter(l=>l.type==='symbol'&&l.id.includes('annotations')&&l.layout?.visibility!=='none').map(l=>l.id);
-    return layers.length===0||m.queryRenderedFeatures({layers}).some(f=>f.properties?.name)})()`),90000);
   for(let frame=0;frame<2;frame++)await evaluate(`new Promise((resolve,reject)=>{const m=window.mapFixture.map;
     const timer=setTimeout(()=>{m.off('render',done);reject(Error('Map did not complete a render'))},30000);
     function done(){clearTimeout(timer);resolve(true)}m.once('render',done);m.triggerRepaint()})`);
+  await eventually(()=>evaluate(`(()=>{const m=window.mapFixture.map;
+    const layers=m.getStyle().layers.filter(l=>l.type==='symbol'&&l.id.includes('annotations')&&l.layout?.visibility!=='none').map(l=>l.id);
+    return m.isStyleLoaded()&&m.areTilesLoaded()&&(layers.length===0||m.queryRenderedFeatures({layers}).some(f=>f.properties?.name))})()`),90000);
 }catch(error){
   const diagnostic=await evaluate(`(()=>{const m=window.mapFixture?.map;return{body:document.body.innerText.slice(0,2000),errors:window.mapFixture?.mapErrors,center:m?.getCenter().toArray(),style:m?.isStyleLoaded(),tiles:m?.areTilesLoaded(),sources:m?Object.fromEntries(Object.keys(m.getStyle()?.sources??{}).map(id=>[id,m.isSourceLoaded(id)])):null}})()`);
   await writeFile(join(output,`${phase}-not-ready.json`),JSON.stringify({diagnostic,consoleEvents},null,2)+"\n");throw error;
 }}
 async function capture(name){
-  await ready();let screenshot,statistics;
+  await ready();let screenshot,statistics,facts;
   await eventually(async()=>{
     screenshot=await cdp("Page.captureScreenshot",{format:"png",captureBeyondViewport:false});
-    statistics=await sharp(Buffer.from(screenshot.data,"base64")).extract({left:110,top:110,width:850,height:620}).stats();
-    return Math.max(...statistics.channels.slice(0,3).map(channel=>channel.stdev))>12;
-  },30000);
-  await writeFile(join(output,`${name}.png`),Buffer.from(screenshot.data,"base64"));const facts={...await state(),mapPixelStandardDeviations:statistics.channels.map(channel=>channel.stdev)};
+    // stats() describes its input before transformations. Materialize the crop
+    // first so sidebar text cannot make an empty map canvas pass this check.
+    const crop=await sharp(Buffer.from(screenshot.data,"base64")).extract({left:110,top:110,width:850,height:620}).png().toBuffer();
+    statistics=await sharp(crop).stats();facts=await state();
+    const labels=facts.layers.filter(layer=>layer.type==='symbol'&&layer.visibility!=='none');
+    return Math.max(...statistics.channels.slice(0,3).map(channel=>channel.stdev))>12&&
+      (labels.length===0||facts.features.some(feature=>feature.name));
+  },90000);
+  await writeFile(join(output,`${name}.png`),Buffer.from(screenshot.data,"base64"));facts={...facts,mapPixelStandardDeviations:statistics.channels.map(channel=>channel.stdev)};
   await writeFile(join(output,`${name}.json`),JSON.stringify(facts,null,2)+"\n");console.log(JSON.stringify({captured:name}));return facts;
 }
 async function search(q){

@@ -234,6 +234,9 @@ networks:
   acceptance:
     internal: true
     enable_ipv6: false
+    ipam:
+      config:
+        - subnet: ${MERGIN_ACCEPTANCE_NETWORK_SUBNET:?Set a validated private acceptance subnet}
     labels:
       topomare.test: mergin-ce-acceptance
 

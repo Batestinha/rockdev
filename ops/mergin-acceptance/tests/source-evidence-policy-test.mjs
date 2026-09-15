@@ -14,9 +14,25 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
 import { publishReportExclusive } from "../scripts/publish-report.mjs";
+import { validateMerginAcceptanceSubnet } from "../scripts/network-subnet.mjs";
 
 const wrapperPath = new URL("../run.sh", import.meta.url);
 const exercisePath = new URL("../scripts/exercise.mjs", import.meta.url);
+
+test("acceptance accepts only canonical bounded private subnets", () => {
+  for (const subnet of ["10.252.0.0/24", "172.20.1.16/28", "192.168.240.128/25"])
+    assert.equal(validateMerginAcceptanceSubnet(subnet), subnet);
+  for (const subnet of [undefined, "8.8.8.0/24", "127.0.0.0/24", "100.64.0.0/24", "10.0.0.0/8", "10.0.0.0/29",
+    "10.252.0.1/24", "10.252.0.0/24\n", "10.252.0.0/24\nEXTRA=value", "10.252.0.0/24;true", "2001:db8::/24", "10.252.00.0/24"])
+    assert.throws(() => validateMerginAcceptanceSubnet(subnet), /canonical private IPv4/u);
+});
+
+test("the subnet CLI rejects malformed input without forwarding its contents", () => {
+  const result = spawnSync(process.execPath, [fileURLToPath(new URL("../scripts/network-subnet.mjs", import.meta.url)),
+    "10.252.0.0/24\nUNTRUSTED=value"], { encoding: "utf8" });
+  assert.equal(result.status, 1); assert.equal(result.stdout, "");
+  assert.doesNotMatch(result.stderr, /UNTRUSTED/u);
+});
 
 test("acceptance executes an immutable current-source snapshot and binds retained evidence", async () => {
   const [wrapper, exercise] = await Promise.all([
@@ -33,6 +49,7 @@ test("acceptance executes an immutable current-source snapshot and binds retaine
   );
   assert.match(wrapper, /chmod --recursive a-w "\$\{stage_one_snapshot\}"/u);
   assert.match(wrapper, /env -i \\/u);
+  assert.match(wrapper, /MERGIN_ACCEPTANCE_NETWORK_SUBNET="\$\{MERGIN_ACCEPTANCE_NETWORK_SUBNET:-10\.252\.0\.0\/24\}" \\/u);
   assert.match(wrapper, /TOPOMARE_MERGIN_ACCEPTANCE_INTERNAL_STAGE='archived-v1'/u);
   assert.match(wrapper, /archived acceptance cannot be invoked outside its exact private snapshot/u);
   assert.match(wrapper, /MERGIN_ACCEPTANCE_SOURCE_COMMIT="\$\{commit_sha\}"/u);

@@ -44,6 +44,14 @@ cd ops/mergin-acceptance
 ./run.sh
 ```
 
+The disposable network uses `10.252.0.0/24` by default, so an exhausted Docker
+automatic address pool does not prevent the exercise. Set
+`MERGIN_ACCEPTANCE_NETWORK_SUBNET` to an unused canonical private IPv4 `/24`
+through `/28` subnet when needed. Check local routes before the run; Docker
+also rejects overlap with existing container networks. Concurrent exercises
+must choose distinct subnets. Restore removes and recreates only its own
+project network with the same selected subnet.
+
 Every run creates fresh test credentials, uniquely named containers and
 volumes, and a temporary project workspace. Cleanup removes only resources
 whose generated Compose project starts with `topomare-mergin-acceptance-`.

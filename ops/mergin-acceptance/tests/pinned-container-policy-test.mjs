@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { readFileSync } from "node:fs";
+import { validateMerginAcceptanceSubnet } from "../scripts/network-subnet.mjs";
 
 const expectedImages = Object.freeze({
   backend:
@@ -76,10 +78,12 @@ assert.deepEqual(services.server.command, ["gunicorn --config config.py applicat
 assert.equal(Object.hasOwn(services.server, "ports"), false);
 assert.equal(model.networks.acceptance.internal, true);
 assert.notEqual(model.networks.acceptance.enable_ipv6, true);
+const subnet = process.env.MERGIN_ACCEPTANCE_NETWORK_SUBNET ??
+  /^MERGIN_ACCEPTANCE_NETWORK_SUBNET=(.+)$/mu.exec(readFileSync(envFile, "utf8"))?.[1];
+assert.deepEqual(model.networks.acceptance.ipam.config, [{ subnet: validateMerginAcceptanceSubnet(subnet) }]);
 assert.equal(services.server.environment.USE_X_ACCEL, "0");
 assert.equal(services.server.environment.USER_SELF_REGISTRATION, "0");
 assert.equal(services.server.environment.MERGIN_BASE_URL, "http://server:5000");
 assert.equal(Object.hasOwn(services.server.environment, "VERSION"), false);
 
 console.log("Pinned Mergin CE isolated Compose policy test passed.");
-
