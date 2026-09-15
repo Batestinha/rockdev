@@ -425,7 +425,7 @@ services:
     profiles: [operator]
     user: "0:0"
     entrypoint: ["/bin/sh", "-euc"]
-    command: ["mkdir -p /var/lib/rockdev-detector/discovery/artifacts/sha256 /var/lib/rockdev-detector/discovery/sources /var/lib/rockdev-detector/discovery/work && chown 62004:62004 /var/lib/rockdev-detector /var/lib/rockdev-detector/discovery /var/lib/rockdev-detector/discovery/artifacts /var/lib/rockdev-detector/discovery/artifacts/sha256 /var/lib/rockdev-detector/discovery/sources /var/lib/rockdev-detector/discovery/work && chmod 0710 /var/lib/rockdev-detector /var/lib/rockdev-detector/discovery && chmod 0750 /var/lib/rockdev-detector/discovery/artifacts /var/lib/rockdev-detector/discovery/artifacts/sha256 && chmod 0700 /var/lib/rockdev-detector/discovery/sources /var/lib/rockdev-detector/discovery/work"]
+    command: ["mkdir -p /var/lib/rockdev-detector/discovery/artifacts/sha256 /var/lib/rockdev-detector/discovery/sources /var/lib/rockdev-detector/discovery/work && chown 62004:62004 /var/lib/rockdev-detector /var/lib/rockdev-detector/discovery /var/lib/rockdev-detector/discovery/artifacts /var/lib/rockdev-detector/discovery/artifacts/sha256 /var/lib/rockdev-detector/discovery/sources /var/lib/rockdev-detector/discovery/work && chmod 0750 /var/lib/rockdev-detector && chmod 0710 /var/lib/rockdev-detector/discovery && chmod 0750 /var/lib/rockdev-detector/discovery/artifacts /var/lib/rockdev-detector/discovery/artifacts/sha256 && chmod 0700 /var/lib/rockdev-detector/discovery/sources /var/lib/rockdev-detector/discovery/work"]
     volumes:
       - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, volume: { nocopy: true } }
     network_mode: none

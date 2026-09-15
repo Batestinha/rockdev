@@ -571,7 +571,7 @@ test("media initialization is isolated and capability-bounded", () => {
   assert.equal(initializer.user, "0:0");
 });
 
-test("terrain detector initialization can traverse its post-chown private root", () => {
+test("terrain detector initialization preserves its portable root and private children", async () => {
   const model = renderCompose(environmentPath.pathname);
   const worker = model.services["terrain-detector-worker"];
   const initializer = model.services["detector-data-init"];
@@ -581,6 +581,15 @@ test("terrain detector initialization can traverse its post-chown private root",
   assert.deepEqual(initializer.cap_drop, ["ALL"]);
   assert.equal(initializer.user, "0:0");
   assert.match(initializer.command[0], /chmod 0710.*discovery.*chmod 0750.*artifacts/u);
+  const volumeBindings = JSON.parse(await readFile(new URL("../portability/volume-bindings.v1.json", import.meta.url), "utf8"));
+  const rootBinding = volumeBindings.bindings.find(binding => binding.volume === "topomare-rockdev-detector-data-v1");
+  assert.ok(rootBinding, "detector data needs a portable volume binding");
+  const modes = new Map(initializer.command[0].split(" && ").filter(command => command.startsWith("chmod "))
+    .flatMap(command => { const [, mode, ...paths] = command.split(" "); return paths.map(path => [path, mode]); }));
+  assert.equal(modes.get("/var/lib/rockdev-detector"), rootBinding.mode);
+  assert.equal(modes.get("/var/lib/rockdev-detector/discovery"), "0710");
+  assert.equal(modes.get("/var/lib/rockdev-detector/discovery/sources"), "0700");
+  assert.equal(modes.get("/var/lib/rockdev-detector/discovery/work"), "0700");
 
   const traversalDenied = structuredClone(model);
   traversalDenied.services["detector-data-init"].cap_add = ["CHOWN", "FOWNER"];
