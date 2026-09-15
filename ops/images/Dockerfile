@@ -92,8 +92,8 @@ RUN npm prune --omit=dev
 FROM ${ROCKDEV_NODE_IMAGE} AS node-runtime
 WORKDIR /app
 ENV NODE_ENV=production
-COPY --from=production-files /src/node_modules node_modules
-COPY --from=production-files /src/packages packages
+COPY --link --from=production-files /src/node_modules node_modules
+COPY --link --from=production-files /src/packages packages
 COPY --from=production-files /src/services services
 USER 62004:62004
 
@@ -120,8 +120,8 @@ COPY ops/geospatial/pmtiles-python.requirements.txt /tmp/pmtiles-python.requirem
 RUN /opt/geospatial/bin/python -m pip install --no-deps --no-cache-dir --disable-pip-version-check -r /tmp/pmtiles-python.requirements.txt \
     && /opt/geospatial/bin/python -c 'from importlib.metadata import version; import pmtiles.writer; import subprocess; assert version("pmtiles") == "3.7.0"; assert subprocess.check_output(["/opt/geospatial/bin/pmtiles", "version"], text=True).split(",")[0] == "pmtiles 1.31.2"' \
     && rm /tmp/pmtiles-python.requirements.txt
-COPY --from=production-files /src/node_modules node_modules
-COPY --from=production-files /src/packages packages
+COPY --link --from=production-files /src/node_modules node_modules
+COPY --link --from=production-files /src/packages packages
 COPY --from=production-files /src/services/map-pack-worker services/map-pack-worker
 COPY --from=build --chmod=0555 /src/scripts/build-national-pack-imagery.py /workspace/scripts/build-national-pack-imagery.py
 RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
@@ -155,8 +155,8 @@ ENTRYPOINT []
 CMD []
 
 FROM discovery-native-runtime AS terrain-detector-worker
-COPY --from=production-files /src/node_modules node_modules
-COPY --from=production-files /src/packages packages
+COPY --link --from=production-files /src/node_modules node_modules
+COPY --link --from=production-files /src/packages packages
 COPY --from=production-files /src/services/terrain-detector-worker services/terrain-detector-worker
 RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
 USER 62004:62004
@@ -167,8 +167,8 @@ USER 0
 WORKDIR /app
 ENV NODE_ENV=production
 RUN rm -rf /app/node_modules /app/packages /app/services /workspace
-COPY --from=production-files /src/node_modules node_modules
-COPY --from=production-files /src/packages packages
+COPY --link --from=production-files /src/node_modules node_modules
+COPY --link --from=production-files /src/packages packages
 COPY --from=production-files /src/services/dgt-acquisition-agent services/dgt-acquisition-agent
 RUN node --input-type=module -e 'await import("@topomare/rockdev-contracts")'
 USER 62004:62004

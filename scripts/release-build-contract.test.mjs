@@ -84,7 +84,7 @@ test("geospatial Node targets retain and resolve workspace runtime packages", as
     const remainder = dockerfile.slice(start);
     const nextStage = remainder.indexOf("\nFROM ");
     const stage = nextStage === -1 ? remainder : remainder.slice(0, nextStage);
-    assert.match(stage, /COPY --from=production-files \/src\/packages packages/u,
+    assert.match(stage, /COPY --link --from=production-files \/src\/packages packages/u,
       `${target} omits workspace runtime packages`);
     assert.match(stage,
       /RUN node --input-type=module -e 'await import\("@topomare\/rockdev-contracts"\)'/u,

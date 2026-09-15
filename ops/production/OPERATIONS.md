@@ -242,7 +242,7 @@ Catalog reads remain bounded at8MiB. The API loads the same read-only current ca
 ### Publish the current map and discovery release
 
 Use [the current upgrade procedure](../discovery/README.md) for the existing installation. It covers
-source and geographic snapshot installation, migration102, map publication, the shared API/worker
+source and geographic snapshot installation, migration103, map publication, the shared API/worker
 image identity, removal of retired host overrides, and the verified heavy-job resource budget.
 Do not repeat previously activated hierarchy or client cutoffs. Preserve their immutable activation
 and archive records, existing media, Mergin state, and encrypted browser field queues.
