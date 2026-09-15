@@ -50,6 +50,11 @@ RUN curl --fail --location --silent --show-error \
     && test "$(grep -Fc 'densify_pts=0' /opt/conda/envs/pdal/lib/python3.14/site-packages/rio_rgbify/mbtiler.py)" -eq 0 \
     && rm "/tmp/rio_rgbify-${RIO_RGBIFY_VERSION}-py3-none-any.whl" /tmp/apply-rio-rgbify-patch.mjs
 
+COPY ops/geospatial/pmtiles-python.requirements.txt /tmp/pmtiles-python.requirements.txt
+RUN /opt/conda/envs/pdal/bin/python -m pip install --no-deps --no-cache-dir --disable-pip-version-check -r /tmp/pmtiles-python.requirements.txt \
+    && /opt/conda/envs/pdal/bin/python -c 'from importlib.metadata import version; import pmtiles.writer; assert version("pmtiles") == "3.7.0"' \
+    && rm /tmp/pmtiles-python.requirements.txt
+
 RUN curl --fail --location --silent --show-error \
       "https://github.com/protomaps/go-pmtiles/releases/download/v${PMTILES_VERSION}/go-pmtiles_${PMTILES_VERSION}_Linux_x86_64.tar.gz" \
       --output /tmp/pmtiles.tar.gz \

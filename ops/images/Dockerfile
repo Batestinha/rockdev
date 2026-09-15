@@ -116,6 +116,10 @@ WORKDIR /app
 ENV NODE_ENV=production
 RUN rm -rf /app/node_modules /app/packages /app/services /workspace \
     && mkdir -p /workspace/scripts
+COPY ops/geospatial/pmtiles-python.requirements.txt /tmp/pmtiles-python.requirements.txt
+RUN /opt/geospatial/bin/python -m pip install --no-deps --no-cache-dir --disable-pip-version-check -r /tmp/pmtiles-python.requirements.txt \
+    && /opt/geospatial/bin/python -c 'from importlib.metadata import version; import pmtiles.writer; import subprocess; assert version("pmtiles") == "3.7.0"; assert subprocess.check_output(["/opt/geospatial/bin/pmtiles", "version"], text=True).split(",")[0] == "pmtiles 1.31.2"' \
+    && rm /tmp/pmtiles-python.requirements.txt
 COPY --from=production-files /src/node_modules node_modules
 COPY --from=production-files /src/packages packages
 COPY --from=production-files /src/services/map-pack-worker services/map-pack-worker
