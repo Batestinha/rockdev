@@ -2,19 +2,21 @@ import hashlib
 import importlib.util
 from pathlib import Path
 import tempfile
+import sys
 import unittest
 import numpy as np
 import rasterio
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0,str(ROOT/'scripts'))
 spec = importlib.util.spec_from_file_location('prepare_discovery', ROOT/'scripts/prepare-national-detector-cell.py')
 P = importlib.util.module_from_spec(spec); spec.loader.exec_module(P)
 
 class PrepareDiscoveryTest(unittest.TestCase):
-    def fixture(self, root):
+    def fixture(self, root, crs='EPSG:3763'):
         path=root/'native.tif'
         z=np.zeros((32,32),dtype='float32');z[10:14,10:14]=3
-        with rasterio.open(path,'w',driver='GTiff',width=32,height=32,count=1,dtype='float32',crs='EPSG:3763',
+        with rasterio.open(path,'w',driver='GTiff',width=32,height=32,count=1,dtype='float32',crs=crs,
             transform=rasterio.transform.from_origin(0,16,.5,.5),nodata=-9999) as f:f.write(z,1)
         return {'source':{'sourceId':'fixture','sourceVersion':'fixture-v1','nativeCrs':'EPSG:3763','resolutionMetres':.5,'verticalDatum':'fixture',
             'assets':[{'fileName':'native.tif','sha256':hashlib.sha256(path.read_bytes()).hexdigest(),'byteSize':path.stat().st_size,'metricBounds':[0,0,16,16]}]},
@@ -44,6 +46,16 @@ class PrepareDiscoveryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'unsafe'):
                 P.prepare(work,root,root/'prepared')
 
+    def test_compound_tm06_preserves_heights_and_grid(self):
+        crs=(Path(__file__).parent/'fixtures/dgt-mdt-compound-crs.wkt').read_text()
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);work=self.fixture(root,crs=crs)
+            result=P.prepare(work,root,root/'prepared')
+            self.assertEqual(result['coveredCells'],32*32)
+            with rasterio.open(result['analysisPath']) as d:
+                self.assertEqual(str(d.crs),'EPSG:3763')
+                self.assertEqual(float(next(d.sample([(5.25,10.75)]))[0]),3)
+                self.assertEqual(float(next(d.sample([(100,100)]))[0]),-9999)
     def test_does_not_accept_misaligned_or_unbounded_cores(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder);work=self.fixture(root)

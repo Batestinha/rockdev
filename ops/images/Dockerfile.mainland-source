@@ -1,0 +1,8 @@
+# syntax=docker/dockerfile:1.7
+ARG ROCKDEV_DISCOVERY_BASE=ghcr.io/batestinha/rockdev-terrain-detector-worker@sha256:c54f79f878e4c399382857a2f558abc5d80f727ee9584d8d85e6fd5cca26a699
+FROM ${ROCKDEV_DISCOVERY_BASE}
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+COPY scripts/discovery_crs.py scripts/inspect-discovery-source.py scripts/prepare-national-detector-cell.py scripts/prepare-discovery-imagery.py /workspace/scripts/

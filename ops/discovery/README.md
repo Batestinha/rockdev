@@ -92,6 +92,11 @@ areas per class. Promotion additionally requires100 source-visible held-out obje
 5 areas per class, recall≥85%, precision≥60%, improved F2 and no class/overall regression.
 Counts from a beach execution proof do not establish those quality targets.
 
+DGT mainland border tiles can declare TM06 with an unnamed metric vertical CRS.
+Registration checks their horizontal EPSG:3763 projection, and cell preparation keeps
+the original elevation samples while aligning the horizontal grid. It does not apply
+a vertical datum transformation. Checksums continue to bind the original source files.
+
 ## Recovery
 
 Mainland acquisition covers the reviewed continental boundary in 8 km cells. New

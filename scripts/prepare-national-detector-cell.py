@@ -17,6 +17,7 @@ import stat
 
 import numpy as np
 import rasterio
+from discovery_crs import matches_horizontal_crs
 from rasterio.enums import Resampling
 from rasterio.vrt import WarpedVRT
 from rasterio.windows import Window, bounds as window_bounds
@@ -113,13 +114,13 @@ def prepare(work, source_root, output_root, dgt_root=Path("/var/lib/rockdev-dgt-
                 path = dgt_root / key
             digest_file(path, asset["sha256"], asset["byteSize"])
             dataset = stack.enter_context(rasterio.open(path))
-            if (dataset.count != 1 or str(dataset.crs) != crs or dataset.nodata is None or
+            if (dataset.count != 1 or not matches_horizontal_crs(dataset.crs, crs) or dataset.nodata is None or
                 max(abs(r-resolution) for r in dataset.res) > .00001 or
                 max(abs(a-b) for a, b in zip(dataset.bounds, asset["metricBounds"])) > .01 or
                 dataset.transform.b != 0 or dataset.transform.d != 0):
                 raise ValueError("source raster differs from its reviewed native metadata")
             # Nearest resampling only resolves grid phase; never average away 2 m objects.
-            vrt = stack.enter_context(WarpedVRT(dataset, crs=crs, transform=affine, width=width, height=height,
+            vrt = stack.enter_context(WarpedVRT(dataset, src_crs=crs, crs=crs, transform=affine, width=width, height=height,
                 nodata=-9999, dtype="float32", resampling=Resampling.nearest, warp_mem_limit=32))
             opened.append((asset, vrt))
             used.append(asset["sha256"])

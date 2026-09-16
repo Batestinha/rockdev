@@ -24,12 +24,12 @@ class DiscoverySourceInspectionTests(unittest.TestCase):
 
     def tearDown(self):self.temporary.cleanup()
 
-    def product(self,modality,colors=None,dtype=None):
+    def product(self,modality,colors=None,dtype=None,crs="EPSG:3763"):
         path=self.root/(modality+".tif")
         lidar=modality=="LIDAR"
         dtype=dtype or ("float32" if lidar else "uint8")
         with rasterio.open(path,"w",driver="GTiff",width=32,height=32,count=1 if lidar else 5,dtype=dtype,
-                           crs="EPSG:3763",transform=rasterio.transform.from_origin(-90000,-140000,.5 if lidar else .25,.5 if lidar else .25),
+                           crs=crs,transform=rasterio.transform.from_origin(-90000,-140000,.5 if lidar else .25,.5 if lidar else .25),
                            nodata=-9999 if lidar else None) as source:
             source.write(np.ones((source.count,32,32),dtype=dtype))
             if not lidar:source.colorinterp=colors or (ColorInterp.red,ColorInterp.green,ColorInterp.blue,ColorInterp.nir,ColorInterp.alpha)
@@ -54,6 +54,27 @@ class DiscoverySourceInspectionTests(unittest.TestCase):
         data=bytearray(path.read_bytes());data[-1]^=1;path.write_bytes(data)
         with self.assertRaisesRegex(ValueError,"checksum"):
             INSPECT.inspect(self.work([item]),self.root,"sha256:"+"f"*64)
+
+    def test_native_compound_tm06_border_tile_is_registered(self):
+        crs=(Path(__file__).parent/"fixtures/dgt-mdt-compound-crs.wkt").read_text()
+        item=self.product("LIDAR",crs=crs)
+        result=INSPECT.inspect(self.work([item]),self.root,"sha256:"+"f"*64)
+        source=result["sources"][0]["source"]
+        self.assertEqual(source["nativeCrs"],"EPSG:3763")
+        self.assertEqual(source["assets"][0]["sha256"],item["sha256"])
+
+    def test_other_horizontal_crs_and_vertical_feet_are_rejected(self):
+        compound=(Path(__file__).parent/"fixtures/dgt-mdt-compound-crs.wkt").read_text()
+        feet=compound.replace('UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Up",UP]',
+            'UNIT["foot",0.3048],AXIS["Up",UP]')
+        # GeoTIFF writing normalizes an unnamed vertical datum to metres;
+        # check rejection against the original CRS definition directly.
+        self.assertFalse(INSPECT.matches_horizontal_crs(rasterio.crs.CRS.from_wkt(feet),"EPSG:3763"))
+        for crs in ("EPSG:3857",compound.replace(',AUTHORITY["EPSG","3763"]','').replace('PARAMETER["false_easting",0]','PARAMETER["false_easting",10000]')):
+            with self.subTest(crs=crs):
+                item=self.product("LIDAR",crs=crs)
+                with self.assertRaisesRegex(ValueError,"native metric profile"):
+                    INSPECT.inspect(self.work([item]),self.root,"sha256:"+"f"*64)
 
     def test_undefined_reordered_and_nonbyte_five_band_products_are_rejected(self):
         for colors,dtype in [

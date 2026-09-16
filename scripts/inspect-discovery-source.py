@@ -13,6 +13,7 @@ os.environ["GDAL_NUM_THREADS"]="1"
 os.environ["OPENBLAS_NUM_THREADS"]="1"
 import rasterio
 from discovery_rgb import rgb_profile
+from discovery_crs import matches_horizontal_crs
 
 
 def verify(root:Path,item:dict):
@@ -51,7 +52,7 @@ def inspect(work:dict,acquisition_root:Path,image_digest:str):
         path=verify(acquisition_root,item)
         with rasterio.Env(GDAL_CACHEMAX=32*1024**2),rasterio.open(path) as source:
             resolution=.5 if modality=="LIDAR" else .25
-            if str(source.crs)!="EPSG:3763" or source.res!=(resolution,resolution) or source.transform.b!=0 or source.transform.d!=0:
+            if not matches_horizontal_crs(source.crs,"EPSG:3763") or source.res!=(resolution,resolution) or source.transform.b!=0 or source.transform.d!=0:
                 raise ValueError("acquired raster differs from its native metric profile")
             if source.width*source.height>1_000_000_000:
                 raise ValueError("acquired raster dimensions exceed inspected product bounds")

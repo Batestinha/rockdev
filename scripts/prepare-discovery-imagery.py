@@ -9,6 +9,7 @@ os.environ["GDAL_NUM_THREADS"]="1"
 os.environ["OPENBLAS_NUM_THREADS"]="1"
 import numpy as np
 import rasterio
+from discovery_crs import matches_horizontal_crs
 from rasterio.enums import ColorInterp, Resampling
 from rasterio.vrt import WarpedVRT
 from rasterio.windows import Window
@@ -40,7 +41,7 @@ def prepare(work:dict,source_root:Path,output_root:Path,acquisition_root:Path):
             if key!=f"sha256/{asset['sha256'][:2]}/{asset['sha256']}": raise ValueError("invalid acquired image key")
             path=acquisition_root/key
         dataset=rasterio.open(path)
-        if dataset.crs is None or str(dataset.crs)!=crs:
+        if not matches_horizontal_crs(dataset.crs,crs):
             dataset.close()
             raise ValueError("imagery assets must be georeferenced 8-bit RGB in their declared CRS")
         try:rgb_bands,source_alpha=rgb_profile(dataset)
@@ -54,7 +55,7 @@ def prepare(work:dict,source_root:Path,output_root:Path,acquisition_root:Path):
             dataset.close()
             raise ValueError("imagery resolution or grid differs from source inventory")
         alpha_options={"src_alpha":source_alpha,"dst_alpha":source_alpha} if source_alpha else {"add_alpha":True}
-        virtual=WarpedVRT(dataset,crs=crs,transform=affine,width=width,height=height,
+        virtual=WarpedVRT(dataset,src_crs=crs,crs=crs,transform=affine,width=width,height=height,
             **alpha_options,resampling=Resampling.bilinear,warp_mem_limit=32)
         assets.append((dataset,virtual,rgb_bands,source_alpha or virtual.count))
     covered=0
