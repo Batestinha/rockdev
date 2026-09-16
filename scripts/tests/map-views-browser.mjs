@@ -78,6 +78,7 @@ try {
   await evaluate("viewFixture.setMode('GOOGLE_3D')");
   await eventually(() => evaluate("viewFixture.creations === 1 && !viewFixture.loading"));
   assert.deepEqual(await evaluate("[viewFixture.maps[0].center.lng,viewFixture.maps[0].center.lat,viewFixture.maps[0].tilt]"), [-9.0905, 38.4405, 55]);
+  assert.deepEqual(await evaluate("[viewFixture.maps[0].center.altitude,viewFixture.maps[0].altitudeMode]"), [0, "RELATIVE_TO_GROUND"]);
   await eventually(() => evaluate("document.querySelectorAll('test-google-marker').length === 4"));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.title)"), [
     "Boulder candidate · Direct boulder detection · Unreviewed",

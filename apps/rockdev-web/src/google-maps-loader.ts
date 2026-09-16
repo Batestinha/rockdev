@@ -15,7 +15,7 @@ export interface GoogleMarkerElement extends HTMLElement {
   zIndex: number;
 }
 export interface GoogleMaps3DLibrary {
-  AltitudeMode: { CLAMP_TO_GROUND: string };
+  AltitudeMode: { CLAMP_TO_GROUND: string; RELATIVE_TO_GROUND: string };
   Map3DElement: new (options: Record<string, unknown>) => GoogleMapElement;
   Marker3DInteractiveElement: new (options: Record<string, unknown>) => GoogleMarkerElement;
   PinElement: new (options: Record<string, unknown>) => HTMLElement;
@@ -44,7 +44,8 @@ export function loadGoogleMaps3D(apiKey: string): Promise<GoogleMaps3DLibrary> {
       void Promise.all([maps.importLibrary("maps3d"), maps.importLibrary("marker")]).then(([threeD, marker]) => {
         if (typeof threeD.Map3DElement !== "function" || typeof threeD.Marker3DInteractiveElement !== "function" ||
           typeof marker.PinElement !== "function") throw new Error("Google 3D is unavailable in this browser.");
-        if (!(threeD.AltitudeMode as GoogleMaps3DLibrary["AltitudeMode"] | undefined)?.CLAMP_TO_GROUND) {
+        const altitudeMode = threeD.AltitudeMode as GoogleMaps3DLibrary["AltitudeMode"] | undefined;
+        if (!altitudeMode?.CLAMP_TO_GROUND || !altitudeMode.RELATIVE_TO_GROUND) {
           throw new Error("Google 3D altitude modes are unavailable.");
         }
         resolve({ AltitudeMode: threeD.AltitudeMode, Map3DElement: threeD.Map3DElement, Marker3DInteractiveElement: threeD.Marker3DInteractiveElement,

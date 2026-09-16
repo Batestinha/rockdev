@@ -40,10 +40,10 @@ export function GooglePlaceMap(props: Props) {
     const instance = map.current;
     if (!instance) return;
     camera.current = next;
-    // A ground-relative camera target also works in mountainous regions, where
-    // using altitude=0 (mean sea level) would put the target below the terrain.
-    instance.flyCameraTo({ endCamera: { center: { lng: next.center[0], lat: next.center[1] },
-      altitudeMode: library.current!.AltitudeMode.CLAMP_TO_GROUND, heading: next.bearing,
+    // Camera animations support RELATIVE_TO_GROUND, unlike marker clamping.
+    // Zero relative altitude keeps the target on the terrain in mountain areas.
+    instance.flyCameraTo({ endCamera: { center: { lng: next.center[0], lat: next.center[1], altitude: 0 },
+      altitudeMode: library.current!.AltitudeMode.RELATIVE_TO_GROUND, heading: next.bearing,
       range: googleRange(next, container.current?.clientHeight || 700), tilt: instance.tilt }, durationMillis: 0 });
   }
 

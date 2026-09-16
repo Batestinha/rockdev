@@ -12,7 +12,10 @@ maplibregl.Map.prototype.addControl = function (...args) { fixture.flat = this; 
 class FakeMap extends HTMLElement {
   center: any; range = 1000; tilt = 55; heading = 0; mode = "HYBRID";
   constructor(options: any) { super(); Object.assign(this, options); fixture.creations++; fixture.maps.push(this); }
-  flyCameraTo({ endCamera }: any) { Object.assign(this, endCamera); this.changed(); }
+  flyCameraTo({ endCamera }: any) {
+    if (endCamera.altitudeMode === "CLAMP_TO_GROUND") throw new Error("Google camera animations do not support marker clamping");
+    Object.assign(this, endCamera); this.changed();
+  }
   changed() { this.dispatchEvent(new Event("gmp-centerchange"));
     setTimeout(() => this.dispatchEvent(Object.assign(new Event("gmp-steadychange"), { isSteady: true })), 5); }
 }
@@ -20,7 +23,7 @@ class FakeMarker extends HTMLElement { constructor(options: any) { super(); Obje
 class FakePin extends HTMLElement { constructor(options: any) { super(); Object.assign(this, options); } }
 customElements.define("test-google-map", FakeMap); customElements.define("test-google-marker", FakeMarker); customElements.define("test-google-pin", FakePin);
 (window as any).google = { maps: { importLibrary: async () => ({ Map3DElement: FakeMap, Marker3DInteractiveElement: FakeMarker,
-  PinElement: FakePin, AltitudeMode: { CLAMP_TO_GROUND: "CLAMP_TO_GROUND" } }) } };
+  PinElement: FakePin, AltitudeMode: { CLAMP_TO_GROUND: "CLAMP_TO_GROUND", RELATIVE_TO_GROUND: "RELATIVE_TO_GROUND" } }) } };
 const append = document.head.append.bind(document.head);
 document.head.append = (...nodes) => { for (const node of nodes) {
   if (node instanceof HTMLScriptElement && node.src.startsWith("https://maps.googleapis.com/")) {
