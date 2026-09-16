@@ -1,7 +1,7 @@
 import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
 import type {
   DiscoveryCandidate,
-  DiscoveryCoverageProperties,
+  DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,
   DiscoveryStatus,
   RockdevCurrentMapCatalog,
   RockdevPlaceLifecycle,

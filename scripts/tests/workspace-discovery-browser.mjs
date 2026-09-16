@@ -97,7 +97,7 @@ const discoveryProgress=()=>({schemaVersion:5,contract:'topomare.rockdev.discove
   lastProgressAt:null,resultsRevision:'fixture-1',active:[],recent:[],problems:[],plans:[]});
 const scanProperties={id:'512:-144:-260',stage:'PARTIAL',paused:false,retrying:0,needsAttention:0,updating:false,areas:1,
   scans:workCounts,lidar:workCounts,imagery:{...workCounts,total:0,queued:0,completed:0},lastCompletedAt:null,retryAt:null,failureCode:null,candidateCount:3,center:[-9.0908,38.4405]};
-const discoveryCoverage=()=>({schemaVersion:5,contract:'topomare.rockdev.discovery-coverage.v5',generatedAt:new Date().toISOString(),
+const discoveryCoverage=()=>({schemaVersion:6,contract:'topomare.rockdev.discovery-coverage.v6',generatedAt:new Date().toISOString(),
   cellSizeMetres:512,aggregated:false,summary:{...scanProperties,id:'view'},features:[{type:'Feature',id:scanProperties.id,properties:scanProperties,
     geometry:{type:'Polygon',coordinates:[[[-9.092,38.4395],[-9.0895,38.4395],[-9.0895,38.4415],[-9.092,38.4415],[-9.092,38.4395]]]}}]});
 browser.stderr.on("data", bytes => { if (browserLog.length < 65536) browserLog += bytes.toString(); });
@@ -156,7 +156,7 @@ async function intercept({ requestId, request }) {
     requests.push({ path, query: url.search, online, summary, mismatch: mismatch ?? null });
     if (!online) return await cdp("Fetch.failRequest", { requestId, errorReason: "InternetDisconnected" });
     if(path==='/api/v5/rockdev/detector/progress')return await fulfill(requestId,discoveryProgress());
-    if(path==='/api/v5/rockdev/detector/coverage'){await delay(gridScenario?180:700);return await fulfill(requestId,gridScenario?gridCoverage(url.searchParams):discoveryCoverage());}
+    if(path==='/api/v6/rockdev/detector/coverage'){await delay(gridScenario?180:700);return await fulfill(requestId,gridScenario?gridCoverage(url.searchParams):discoveryCoverage());}
     if (path === "/api/v5/rockdev/detector/status") return await fulfill(requestId,
       summary === "503" ? { error: "Fixture summary unavailable" } : zeroStatus, summary === "503" ? 503 : 200);
     if (path === "/api/v5/rockdev/detector/candidates/map") {

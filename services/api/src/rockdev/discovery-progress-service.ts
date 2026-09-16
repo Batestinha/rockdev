@@ -1,5 +1,5 @@
-import {DiscoveryCoverageQuerySchema,DiscoveryCoverageSchema,DiscoveryProgressSchema,
-  type DiscoveryCoverageProperties} from '@topomare/rockdev-contracts';
+import {DiscoveryCoverageQuerySchema,DiscoveryCoverageSchema,DiscoveryScanCoverageSchema,DiscoveryProgressSchema,
+  type DiscoveryScanCoverageProperties as DiscoveryCoverageProperties} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 
 const counts=(filter='true')=>`jsonb_build_object('total',count(*) FILTER(WHERE ${filter}),
@@ -138,13 +138,20 @@ function aggregate(features:DiscoveryCoverageProperties[]):DiscoveryCoverageProp
     updating:features.some(f=>f.updating),candidateCount:0};
 }
 export async function discoveryCoverage(pool:DatabasePool,raw:unknown) {
+  return DiscoveryCoverageSchema.parse(await readCoverage(pool,raw,true));
+}
+export async function discoveryScanCoverage(pool:DatabasePool,raw:unknown) {
+  return DiscoveryScanCoverageSchema.parse(await readCoverage(pool,raw,false));
+}
+async function readCoverage(pool:DatabasePool,raw:unknown,includeCandidates:boolean) {
   const q=DiscoveryCoverageQuerySchema.parse(raw),c=await pool.connect();
+  const version=includeCandidates?5:6,contract=`topomare.rockdev.discovery-coverage.v${version}`;
   try {
     await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query('SET LOCAL statement_timeout=8000');
     // Clip before building the grid. Wide camera views must not produce work outside the survey.
     const clipped=(await c.query(`SELECT ST_XMin(g) w,ST_YMin(g) s,ST_XMax(g) e,ST_YMax(g) n FROM
       (SELECT ST_Intersection(ST_MakeEnvelope($1,$2,$3,$4,4326),ST_MakeEnvelope(-9.6,36.9,-6.1,42.2,4326)) g) b`,[q.west,q.south,q.east,q.north])).rows[0]!;
-    if(clipped.w==null||clipped.e<=clipped.w||clipped.n<=clipped.s){await c.query('COMMIT');return DiscoveryCoverageSchema.parse({schemaVersion:5,contract:'topomare.rockdev.discovery-coverage.v5',generatedAt:new Date().toISOString(),cellSizeMetres:512,aggregated:false,summary:null,features:[]});}
+    if(clipped.w==null||clipped.e<=clipped.w||clipped.n<=clipped.s){await c.query('COMMIT');return {schemaVersion:version,contract,generatedAt:new Date().toISOString(),cellSizeMetres:512,aggregated:false,summary:null,features:[]};}
     const extent=(await c.query(`SELECT ST_XMax(g)-ST_XMin(g) width,ST_YMax(g)-ST_YMin(g) height FROM (SELECT ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,4326),3763) g) b`,[clipped.w,clipped.s,clipped.e,clipped.n])).rows[0]!;
     // Every summary nests exactly in the 512 m scan lattice. Intermediate
     // levels avoid the previous jump straight from 512 m to 8 km.
@@ -153,7 +160,7 @@ export async function discoveryCoverage(pool:DatabasePool,raw:unknown) {
     const rows=(await c.query(coverageRows,[clipped.w,clipped.s,clipped.e,clipped.n,size])).rows;
     if(rows.length>500)throw Error('Coverage aggregation exceeded its bound');
     const features=rows.map(r=>({type:'Feature' as const,id:`${size}:${r.i}:${r.j}`,geometry:r.geometry,
-      properties:{...r.properties,id:`${size}:${r.i}:${r.j}`,candidateCount:0,center:r.center} as DiscoveryCoverageProperties}));
+      properties:{...r.properties,id:`${size}:${r.i}:${r.j}`,candidateCount:includeCandidates?0:null,center:r.center} as DiscoveryCoverageProperties}));
     const summary=aggregate(features.map(f=>f.properties));
     // Summary counts are distinct jobs/areas, not the sum of cells intersecting those jobs.
     if(summary){
@@ -167,12 +174,12 @@ export async function discoveryCoverage(pool:DatabasePool,raw:unknown) {
         (SELECT count(*)::int FROM rockdev.national_acquisition_cells a JOIN rockdev.discovery_acquisition_footprints f ON f.cell_id=a.id,bounds b
           WHERE ST_Intersects(f.geometry,b.g) AND a.state='FAILED') "needsAttention",
         (SELECT count(*)::int FROM rockdev.discovery_acquisition_footprints f,bounds b WHERE ST_Intersects(f.geometry,b.g)) areas,
-        (SELECT count(*)::int FROM rockdev.discovery_effective_candidates v,bounds b WHERE NOT excluded AND ST_Intersects(v.location,b.g)) candidates FROM scans`,
+        ${includeCandidates?'(SELECT count(*)::int FROM rockdev.discovery_effective_candidates v,bounds b WHERE NOT excluded AND ST_Intersects(v.location,b.g))':'NULL::integer'} candidates FROM scans`,
         [clipped.w,clipped.s,clipped.e,clipped.n])).rows[0]!;
       Object.assign(summary,{scans:totals.scans,lidar:totals.lidar,imagery:totals.imagery,areas:totals.areas,candidateCount:totals.candidates,
         lastCompletedAt:iso(totals.lastCompletedAt),retrying:Number(totals.retrying),needsAttention:totals.needsAttention});
     }
-    const response=DiscoveryCoverageSchema.parse({schemaVersion:5,contract:'topomare.rockdev.discovery-coverage.v5',generatedAt:new Date().toISOString(),cellSizeMetres:size,aggregated:size>512,summary,features});
+    const response={schemaVersion:version,contract,generatedAt:new Date().toISOString(),cellSizeMetres:size,aggregated:size>512,summary,features};
     await c.query('COMMIT');return response;
   }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }

@@ -9,6 +9,7 @@ describe('discovery lifecycle presentation',()=>{
   it('distinguishes missing scans, empty completed results and filters',()=>{
     expect(scanAreaMessage({...area,scans:{...counts,total:0}})).toContain('Not scanned yet');
     expect(scanAreaMessage(area)).toContain('does not establish');
+    expect(scanAreaMessage({...area,candidateCount:null})).not.toContain('no current candidates');
     expect(scanAreaMessage({...area,candidateCount:4},0,true)).toContain('filters');
     expect(scanAreaMessage({...area,updating:true,scans:{...counts,completed:0}})).toContain('Completed scans');
   });

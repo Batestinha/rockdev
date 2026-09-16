@@ -41,3 +41,14 @@ export const DiscoveryCoverageSchema=z.object({schemaVersion:z.literal(5),contra
 export type DiscoveryProgress=z.infer<typeof DiscoveryProgressSchema>;
 export type DiscoveryCoverage=z.infer<typeof DiscoveryCoverageSchema>;
 export type DiscoveryCoverageProperties=z.infer<typeof DiscoveryCoveragePropertiesSchema>;
+
+// Scan status must be available independently of candidate evaluation. Null
+// explicitly means the candidate count was not requested, rather than zero.
+export const DiscoveryScanCoveragePropertiesSchema=DiscoveryCoveragePropertiesSchema.extend({candidateCount:z.number().int().nonnegative().nullable()});
+export const DiscoveryScanCoverageSchema=DiscoveryCoverageSchema.extend({schemaVersion:z.literal(6),contract:z.literal('topomare.rockdev.discovery-coverage.v6'),
+  summary:DiscoveryScanCoveragePropertiesSchema.nullable(),
+  features:z.array(z.object({type:z.literal('Feature'),id:z.string(),geometry:RockdevGeoJsonAreaSchema,
+    properties:DiscoveryScanCoveragePropertiesSchema}).strict()).max(500),
+});
+export type DiscoveryScanCoverage=z.infer<typeof DiscoveryScanCoverageSchema>;
+export type DiscoveryScanCoverageProperties=z.infer<typeof DiscoveryScanCoveragePropertiesSchema>;

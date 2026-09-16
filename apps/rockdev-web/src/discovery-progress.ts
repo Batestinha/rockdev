@@ -1,4 +1,4 @@
-import type {DiscoveryCoverageProperties,DiscoveryProgress} from '@topomare/rockdev-contracts';
+import type {DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,DiscoveryProgress} from '@topomare/rockdev-contracts';
 
 export const scanStages={AWAITING_DATA:{label:'Awaiting data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Downloading data',color:'#c66a0a',symbol:'↓'},
   PREPARING:{label:'Preparing scans',color:'#c66a0a',symbol:'◇'},QUEUED:{label:'Queued',color:'#1266d3',symbol:'◷'},
@@ -7,7 +7,7 @@ export const scanStages={AWAITING_DATA:{label:'Awaiting data',color:'#64748b',sy
 export function scanAreaMessage(area:DiscoveryCoverageProperties|null|undefined,visibleCandidates?:number,filtered=false):string {
   if(!area)return 'No discovery survey is registered in this view.';
   if(area.scans.total===0)return area.stage==='NO_COVERAGE'?'No usable discovery inputs are available here.':'Not scanned yet. Source data is being acquired across the mainland.';
-  if(filtered&&visibleCandidates===0&&area.candidateCount>0)return 'No candidates match your current filters. Scans have produced candidates in this view.';
+  if(filtered&&visibleCandidates===0&&(area.candidateCount??0)>0)return 'No candidates match your current filters. Scans have produced candidates in this view.';
   if(area.stage==='SKIPPED')return 'These cells were excluded before prediction scanning. Select an area to see why.';
   if(area.stage==='NO_COVERAGE')return 'The source has no usable pixels here. These cells are not retrying.';
   if(area.scans.completed===0&&!area.updating)return 'Not scanned yet. Registered scans are waiting or running.';

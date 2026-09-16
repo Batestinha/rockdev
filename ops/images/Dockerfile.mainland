@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Expand acquisition and map coverage over the current immutable release.
-FROM ghcr.io/batestinha/rockdev-operator@sha256:0f318c78d888ae3d511a9ccd31794b16bb0a9baade438ec5763bdff385b31345 AS mainland-api-build
+FROM ghcr.io/batestinha/rockdev-operator@sha256:150bb9015de2f8864743013d6472e94250407acd6aa4b06aaf1740ef724fc5fd AS mainland-api-build
 COPY services/api/package.json /tmp/mainland-api-package.json
 COPY packages/contracts/package.json /tmp/mainland-contracts-package.json
 COPY services/terrain-detector-worker/package.json /tmp/mainland-detector-package.json
@@ -20,7 +20,7 @@ RUN --network=none export NODE_OPTIONS=--max-old-space-size=1280 \
     && npm --workspace @topomare/rockdev-api run build \
     && npm --workspace @topomare/rockdev-terrain-detector-worker run build
 
-FROM ghcr.io/batestinha/rockdev-api@sha256:eb711a8e780b7abbae6a22499e7544aeb734972a2812d53c2f3da5316f08b918 AS api
+FROM ghcr.io/batestinha/rockdev-api@sha256:c99bbb6f14cf60d881643a385da80909216a34c8f39c03102dc3545d9ba23979 AS api
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \

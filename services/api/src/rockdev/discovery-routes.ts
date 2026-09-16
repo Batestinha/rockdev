@@ -19,7 +19,7 @@ import { DiscoveryEvidenceService } from "./discovery-evidence-service.js";
 import { DiscoveryObservationService } from "./discovery-observation-service.js";
 import { discoveryGeologyReference, importDiscoveryGeologySnapshot } from "./discovery-geology-import.js";
 import { NationalRawAssetsService } from "./national-raw-assets-service.js";
-import {discoveryCoverage,discoveryProgress} from './discovery-progress-service.js';
+import {discoveryCoverage,discoveryScanCoverage,discoveryProgress} from './discovery-progress-service.js';
 import { discoveryDigest, discoveryFail, discoveryTransaction } from "./discovery-support.js";
 
 import {controlDiscoveryScans,requestManualDiscoveryScans} from "./discovery-scan-controls.js";
@@ -47,6 +47,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route("get","/v5/rockdev/detector/status","rockdev.view",async()=>service.status());
   route('get','/v5/rockdev/detector/progress','rockdev.view',async(_request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryProgress(pool)));
   route('get','/v5/rockdev/detector/coverage','rockdev.view',async(request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryCoverage(pool,request.query)));
+  route('get','/v6/rockdev/detector/coverage','rockdev.view',async(request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryScanCoverage(pool,request.query)));
   route("get","/v5/rockdev/detector/candidates/map","rockdev.view",async request=>service.map(request.query));
   route("get","/v5/rockdev/detector/candidates/:id","rockdev.view",async(request,reply)=>
     await service.candidate(Id.parse(request.params).id)??reply.code(404).send({error:"candidate_missing"}));

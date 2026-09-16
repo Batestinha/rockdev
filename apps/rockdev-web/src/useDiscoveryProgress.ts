@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {DiscoveryProgressSchema,DiscoveryCoverageSchema,type DiscoveryProgress,type DiscoveryCoverage} from '@topomare/rockdev-contracts';
+import {DiscoveryProgressSchema,DiscoveryScanCoverageSchema as DiscoveryCoverageSchema,type DiscoveryProgress,type DiscoveryScanCoverage as DiscoveryCoverage} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 
 export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{west:number;south:number;east:number;north:number;zoom:number}) {
@@ -31,7 +31,7 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
     const c=new AbortController();let timer:ReturnType<typeof setTimeout>;
     const load=async()=>{try{
       if(!query){setCoverage(undefined);setCoverageQuery(query);setCoverageError(false);return;}
-      const r=await apiRequest(`/v5/rockdev/detector/coverage?${query}`,{signal:c.signal});
+      const r=await apiRequest(`/v6/rockdev/detector/coverage?${query}`,{signal:c.signal});
       if(!r.ok)throw Error('Coverage unavailable');const next=DiscoveryCoverageSchema.parse(await r.json());
       if(!c.signal.aborted){setCoverage(next);setCoverageQuery(query);setCoverageError(false);setNow(Date.now());}
     }catch{if(!c.signal.aborted)setCoverageError(true);}

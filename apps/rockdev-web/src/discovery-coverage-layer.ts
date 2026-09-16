@@ -1,4 +1,4 @@
-import type {DiscoveryCoverage} from '@topomare/rockdev-contracts';
+import type {DiscoveryScanCoverage as DiscoveryCoverage} from '@topomare/rockdev-contracts';
 import type {Map as MapLibreMap,GeoJSONSource} from 'maplibre-gl';
 import {scanStages} from './discovery-progress.js';
 import {setMapSourceData} from './map-source-data.js';

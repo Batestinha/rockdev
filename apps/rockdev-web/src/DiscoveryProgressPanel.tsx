@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {Alert,Button,Drawer,Progress,Space,Switch,Tag,Typography} from 'antd';
-import type {DiscoveryCoverage,DiscoveryCoverageProperties,DiscoveryProgress} from '@topomare/rockdev-contracts';
+import type {DiscoveryScanCoverage as DiscoveryCoverage,DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,DiscoveryProgress} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {discoveryHeadline,scanAreaMessage,scanFailure,scanStages} from './discovery-progress.js';
 import {ScanStatusSwatch} from './ScanStatusSwatch.js';

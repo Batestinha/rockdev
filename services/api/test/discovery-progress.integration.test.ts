@@ -3,7 +3,7 @@ import {describe,it,expect} from 'vitest';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {DiscoveryService} from '../src/rockdev/discovery-service.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
-import {discoveryCoverage,discoveryProgress} from '../src/rockdev/discovery-progress-service.js';
+import {discoveryCoverage,discoveryScanCoverage,discoveryProgress} from '../src/rockdev/discovery-progress-service.js';
 import {readFile} from 'node:fs/promises';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
@@ -38,6 +38,27 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       console.log(JSON.stringify({mainlandCoverageMilliseconds:Math.round(performance.now()-started),areas:progress.acquisition.total,features:coverage.features.length}));
     });
   },180000);
+  it('loads scan coverage without querying candidate results and preserves the legacy count contract',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const geometry=(await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(0,0,512,512,3763),4326))::jsonb g')).rows[0].g;
+      await new DiscoveryService(pool).register({source:{sourceId:randomUUID(),sourceVersion:'v1',nativeCrs:'EPSG:3763',resolutionMetres:0.5,
+        analysisAllowed:true,license:'Fixture',attribution:'Fixture',assets:[{fileName:'fixture.tif',sha256:discoveryDigest('fast'),byteSize:100,metricBounds:[0,0,512,512]}]},
+        geography:geometry,modality:'LIDAR',territory:'MAINLAND',priority:0},null);
+      const q={west:-8.14,south:39.66,east:-8.12,north:39.68,zoom:15};
+      const statusOnly={...pool,connect:async()=>{const client=await pool.connect();return {
+        ...client,release:()=>client.release(),query:async(sql:string,values?:unknown[])=>{
+          if(/discovery_(?:effective_candidates|current_evidence|candidates)/u.test(sql))throw Error('Candidate evaluation must not block scan coverage');
+          return client.query(sql,values);
+        },
+      };}} as typeof pool;
+      const fast=await discoveryScanCoverage(statusOnly,q);
+      expect(fast.schemaVersion).toBe(6);expect(fast.features.length).toBeGreaterThan(0);
+      expect(fast.summary?.candidateCount).toBeNull();expect(fast.features.every(f=>f.properties.candidateCount===null)).toBe(true);
+      const legacy=await discoveryCoverage(pool,q);expect(legacy.schemaVersion).toBe(5);expect(legacy.summary?.candidateCount).toBe(0);
+      expect(fast.features.map(f=>f.geometry)).toEqual(legacy.features.map(f=>f.geometry));
+      expect(fast.summary?.scans).toEqual(legacy.summary?.scans);
+    });
+  },60000);
   it('keeps full native cells fixed across panning and status changes without counting boundary neighbours',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");

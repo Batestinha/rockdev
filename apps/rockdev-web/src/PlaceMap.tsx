@@ -1,6 +1,6 @@
 import type {
   DiscoveryMapMarker,
-  DiscoveryCoverage,
+  DiscoveryScanCoverage as DiscoveryCoverage,
   RockdevMapCatalog,
   RockdevMapSource,
   RockdevPlaceV3,
