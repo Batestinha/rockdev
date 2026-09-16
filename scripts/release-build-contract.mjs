@@ -89,10 +89,13 @@ export function validateToolchainBuildEnvironment(environment) {
 }
 
 export function validateBuildEnvironment(environment) {
-  const optionalGoogleKeys = ["VITE_ROCKDEV_GOOGLE_MAPS_API_KEY", "VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED"];
+  const optionalGoogleKeys = ["VITE_ROCKDEV_GOOGLE_MAPS_API_KEY", "VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED", "VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL"];
   validateExactKeys(environment, [...buildKeys, ...optionalGoogleKeys.filter(key => environment.has(key))], "runtime build environment");
   const googleKey = environment.get("VITE_ROCKDEV_GOOGLE_MAPS_API_KEY");
   const quotaVerified = environment.get("VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED");
+  const usageControl = environment.get("VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL");
+  invariant(usageControl === undefined || usageControl === "ROCKDEV_LIMIT", "Invalid Google usage control");
+  invariant(usageControl === undefined || !!googleKey, "Google usage control requires a browser API key");
   invariant(quotaVerified === undefined || ["true", "false"].includes(quotaVerified), "Google quota verification must be true or false");
   invariant(quotaVerified !== "true" || !!googleKey, "Google quota verification requires a browser API key");
   invariant(googleKey === undefined || /^AIza[\w-]{35}$/u.test(googleKey), "Google browser API key is invalid");

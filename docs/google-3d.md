@@ -20,30 +20,53 @@ Drawing, navigation and picking switch to 2D and prevent entry to 3D while activ
 The two views share the existing bounded, debounced viewport API; Google's
 `bounds` property restricts the camera and is never used as the visible extent.
 
-## Activation (currently disabled)
+## Usage controls
 
-There is no Google project or browser key configured for this release. Keep 3D
-disabled until the following operator checks are complete:
+The Google project `rockdev-508810` reports its daily 3D quota as unlimited and
+not adjustable in both the IAM and Maps quota consoles (2026-09-16). Do not mark
+the provider quota verified for this project.
+
+Rockdev instead admits at most **150 new map starts per UTC day and 4,500 per UTC
+month**, across all users and tabs. The authenticated, CSRF-protected POST endpoint
+`/v1/rockdev/maps/google-3d/loads` reserves an allowance immediately before a map
+is constructed. PostgreSQL serializes reservations across API instances and
+retains them through restarts. Failed or abandoned starts still count. There are
+no automatic reservation retries or refunds. Unused allowances are not retained
+while a view is hidden. Reusing an existing map needs no further allowance.
+
+If the database, API or authorization is unavailable, or either limit is reached,
+no new Google map is created and the workspace returns to DGT 2D. API denial
+identifies the exhausted period and its UTC reset time. Existing maps remain usable.
+
+These are application admission limits, **not a Google-enforced billing cap**.
+The browser key is public and its direct use can bypass Rockdev's accounting.
+Keep website and API restrictions in place. Other projects on the billing account
+may share the allowance. Budget alerts do not automatically stop charges.
+
+## Activation
+
+Complete these operator checks before supplying the optional build inputs:
 
 1. Create a dedicated Google Cloud project and enable Maps JavaScript API.
    Use native Maps JavaScript 3D, not the raw Photorealistic 3D Tiles API.
 2. Create a browser key restricted to Maps JavaScript API and the actual Rockdev
    HTTPS origins. Use a separate restricted development key if needed.
-3. In Google Cloud, verify and set a **provider-enforced ceiling of 150 native
-   3D map loads per day**. Verify which quota actually meters the Immersive Maps
-   SKU. A request-per-minute quota or billing alert is not a daily load ceiling.
-   If no applicable daily ceiling is available, leave 3D disabled and revisit
-   the cost-control design before enabling it.
+3. Apply migration `111_google_3d_load_allowances.sql` and deploy the API that
+   enforces the shared limits. Select `VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL=ROCKDEV_LIMIT`
+   to use this design. Keep `VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED=false` unless
+   an applicable provider daily limit has actually been configured and verified.
 4. Verify current pricing/free allowance and that other projects on the billing
-   account do not consume the reserved allowance. The planned 5,000 monthly free
-   loads leave 350 headroom over 150 × 31 = 4,650. Quota enforcement and billing
+   account do not consume the reserved allowance. The current 5,000 monthly free
+   loads leave headroom over the 4,500 application allowance. Usage and billing
    attribution must be confirmed in the actual project; the frontend cannot
    guarantee zero cost. Set alerts as an additional notification.
-5. Supply both optional **build-time** inputs to the web image:
+5. Supply the optional **build-time** inputs to the web image:
    `VITE_ROCKDEV_GOOGLE_MAPS_API_KEY` and
-   `VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED=true`.
-   The latter records operator verification, not a browser-enforced quota.
-   Omitting either keeps the switch disabled. Never commit a real key.
+   `VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL=ROCKDEV_LIMIT`.
+   A genuinely verified provider quota remains supported with the older
+   `VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED=true` input; the application admission
+   check still applies. Omitting a key or either activation mode keeps the switch
+   disabled. Never commit a real key.
 6. Build/stage the immutable web image through the existing release process.
    Perform one bounded Firefox and Chromium smoke check around Sesimbra, then
    check Google metrics for load count and the correct SKU. Confirm repeated

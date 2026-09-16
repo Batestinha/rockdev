@@ -51,6 +51,11 @@ test("optional Google configuration preserves disabled releases and validates ex
   assert.doesNotThrow(() => validateBuildEnvironment(environment));
   environment.set("VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED", "yes");
   assert.throws(() => validateBuildEnvironment(environment), /must be true or false/u);
+  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED", "false");
+  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL", "ROCKDEV_LIMIT");
+  assert.doesNotThrow(() => validateBuildEnvironment(environment));
+  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL", "unlimited");
+  assert.throws(() => validateBuildEnvironment(environment), /Invalid Google usage control/u);
 });
 
 test("the recorded release build-image set includes the geospatial tool boundary", () => {

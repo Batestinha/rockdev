@@ -2,6 +2,7 @@ export * from "./canonical-json.js";
 export * from "./catalog.js";
 export * from "./catalog-v2.js";
 export * from "./common.js";
+export * from "./google-3d.js";
 export * from "./drawpile.js";
 export * from "./drawpile-command-agent.js";
 export * from "./media-retention.js";

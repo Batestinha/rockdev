@@ -26,10 +26,12 @@ describe("Google camera handoff", () => {
     expect(viewport.east - viewport.west).toBeGreaterThan(10);
     expect(Object.values(viewport).every(Number.isFinite)).toBe(true);
   });
-  it("requires both a configured key and verified provider quota", () => {
+  it("requires a key and an explicit usage-control mode", () => {
     expect(google3DConfiguration({}).apiKey).toBeUndefined();
     expect(google3DConfiguration({ VITE_ROCKDEV_GOOGLE_MAPS_API_KEY: "key" }).apiKey).toBeUndefined();
     expect(google3DConfiguration({ VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED: "true" }).apiKey).toBeUndefined();
     expect(google3DConfiguration({ VITE_ROCKDEV_GOOGLE_MAPS_API_KEY: "key", VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED: "true" }).apiKey).toBe("key");
+    expect(google3DConfiguration({ VITE_ROCKDEV_GOOGLE_MAPS_API_KEY: "key", VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL: "ROCKDEV_LIMIT", VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED: "false" }).apiKey).toBe("key");
+    expect(google3DConfiguration({ VITE_ROCKDEV_GOOGLE_MAPS_API_KEY: "key", VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL: "anything" }).apiKey).toBeUndefined();
   });
 });

@@ -7,11 +7,13 @@ export class GoogleMapSession {
   private failed = false;
   private ready = false;
   private pending = false;
+  private authorizing = false;
   private library: GoogleMaps3DLibrary | undefined;
   private map: GoogleMapElement | undefined;
   private timer: ReturnType<typeof setTimeout> | undefined;
   constructor(private readonly options: {
     load: () => Promise<GoogleMaps3DLibrary>;
+    authorize?: () => Promise<void>;
     create: (library: GoogleMaps3DLibrary) => GoogleMapElement;
     attach: (map: GoogleMapElement, library: GoogleMaps3DLibrary) => void;
     onLoading: (loading: boolean) => void;
@@ -36,7 +38,22 @@ export class GoogleMapSession {
   }
 
   private initialize(): void {
-    if (this.disposed || this.failed || this.map || !this.library) return;
+    if (!this.active || this.disposed || this.failed || this.map || !this.library || this.authorizing) return;
+    if (!this.options.authorize) { this.createMap(); return; }
+    this.authorizing = true;
+    void this.options.authorize().then(() => {
+      this.authorizing = false;
+      // An allowance is consumed even if the start was abandoned. Do not carry
+      // unused permissions across hidden tabs, days, logout or an expired start.
+      if (this.active) this.createMap();
+    }).catch((error: unknown) => {
+      this.authorizing = false;
+      this.fail(error instanceof Error ? error.message : "Rockdev could not check its 3D usage limit. Continue in 2D.");
+    });
+  }
+
+  private createMap(): void {
+    if (!this.active || this.disposed || this.failed || this.map || !this.library) return;
     try {
       const map = this.options.create(this.library);
       this.map = map;
@@ -45,7 +62,7 @@ export class GoogleMapSession {
       this.options.attach(map, this.library);
     } catch { this.onError(); }
   }
-  private onError = (): void => this.fail("Google 3D could not start. Check browser support, authorization or the daily quota. Continue in 2D.");
+  private onError = (): void => this.fail("Google 3D could not start. Check browser support, authorization or Google usage limits. Continue in 2D.");
   private onSteady = (event: Event): void => {
     if (!(event as Event & { isSteady?: boolean }).isSteady || this.failed || this.disposed) return;
     this.ready = true;

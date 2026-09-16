@@ -1,4 +1,5 @@
 import { nationalCoverageStatus } from "./rockdev/national-coverage-status.js";
+import { Google3DLoadService } from "./rockdev/google-3d-load-service.js";
 import { NationalRawAssetsService } from "./rockdev/national-raw-assets-service.js";
 import { NationalAcquisitionService } from "./rockdev/national-acquisition-service.js";
 import { DiscoveryService } from "./rockdev/discovery-service.js";
@@ -10,6 +11,7 @@ import {currentPlaceResponse} from "./rockdev/place-contract-version.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   RockdevLegacyArchiveQuerySchema, RockdevLegacyArchiveEvidenceQuerySchema,
+  Google3DLoadRequestSchema,
   RockdevDrawpileIdentityQuerySchema,
   RockdevBootstrapV4Schema,
   RockdevCatalogEvidenceRequestV1Schema,
@@ -404,6 +406,19 @@ export function createServer(input: {
     }
     throw error;
   };
+
+  const google3DLoads = new Google3DLoadService(input.pool);
+  server.post("/v1/rockdev/maps/google-3d/loads", { bodyLimit: 1024 }, async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async actor => {
+      Google3DLoadRequestSchema.parse(request.body);
+      try {
+        const allowance = await google3DLoads.reserve(actor.topomareUserId);
+        return reply.code(allowance.allowed ? 201 : 429).send(allowance);
+      } catch (error) {
+        server.log.error(error, "Google 3D admission check failed");
+        return reply.code(503).send({ error: "google_3d_limit_unavailable" });
+      }
+    }));
 
   server.get("/health/live", async () => ({ status: "ok" }));
   server.get("/health/ready", async (_request, reply) => {

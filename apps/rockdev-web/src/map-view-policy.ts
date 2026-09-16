@@ -55,7 +55,9 @@ export function googleViewport(camera: MapCamera, range: number, tilt: number,
 
 export function google3DConfiguration(env: Record<string, unknown>): { apiKey?: string; unavailableReason?: string } {
   const key = typeof env.VITE_ROCKDEV_GOOGLE_MAPS_API_KEY === "string" ? env.VITE_ROCKDEV_GOOGLE_MAPS_API_KEY.trim() : "";
-  if (!key || env.VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED !== "true") {
+  const enabled = env.VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL === "ROCKDEV_LIMIT"
+    || env.VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED === "true";
+  if (!key || !enabled) {
     return { unavailableReason: "Google 3D is not configured yet." };
   }
   return { apiKey: key };

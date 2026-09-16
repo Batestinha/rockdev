@@ -44,7 +44,7 @@ function Harness() {
   const [labels, setLabels] = useState(true), [editing, setEditing] = useState(false), [failure, setFailure] = useState<string>();
   const configured = !new URLSearchParams(location.search).has("unconfigured");
   const configuration = google3DConfiguration(configured ? { VITE_ROCKDEV_GOOGLE_MAPS_API_KEY: "fake-browser-key",
-    VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED: "true" } : {});
+    VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL: "ROCKDEV_LIMIT" } : {});
   const effectiveMode = editing || failure || !configuration.apiKey ? "DGT_2D" : mode;
   Object.assign(fixture, { setMode, setActive, setMounted, setLabels, setCandidates, setCandidateKind, setEditing, setPlaces,
     mode: effectiveMode, active, selected, selectedCandidate, failure, place });

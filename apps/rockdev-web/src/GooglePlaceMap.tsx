@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { PlaceMap, mapPointsGeoJson } from "./PlaceMap.js";
 import { GoogleMapSession } from "./google-map-session.js";
+import { reserveGoogle3DLoad } from "./google-3d-load-api.js";
 import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type GoogleMarkerElement,
   type GoogleMaps3DLibrary } from "./google-maps-loader.js";
 import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleRange, googleViewport, googleZoom,
@@ -63,6 +64,7 @@ export function GooglePlaceMap(props: Props) {
     const scheduleReport = () => { clearTimeout(reportTimer); reportTimer = setTimeout(report, 180); };
     const retained = new GoogleMapSession({
       load: () => loadGoogleMaps3D(props.apiKey!),
+      authorize: reserveGoogle3DLoad,
       create: sdk => {
         const next = latest.current.cameraRequest;
         return new sdk.Map3DElement({ center: { lng: next.center[0], lat: next.center[1] },

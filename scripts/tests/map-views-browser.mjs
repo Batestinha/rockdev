@@ -18,7 +18,7 @@ const browser = spawn(process.env.ROCKDEV_TEST_CHROMIUM ?? "/usr/lib64/chromium-
   "--disable-gpu-sandbox", "--use-gl=angle", "--use-angle=swiftshader", "--disable-background-networking",
   "--no-first-run", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank",
 ], { stdio: "ignore" });
-let socket, sequence = 0;
+let socket, sequence = 0, allowances = 0, denyAllowance = false;
 const pending = new Map(), errors = [], googleRequests = [], diagnostics = [];
 const delay = ms => new Promise(done => setTimeout(done, ms));
 async function eventually(check, timeout = 30_000) {
@@ -51,6 +51,13 @@ try {
     if (message.method === "Runtime.exceptionThrown") errors.push(message.params.exceptionDetails);
     if (message.method === "Fetch.requestPaused") {
       const { requestId, request } = message.params;
+      if (request.url.endsWith("/api/v1/rockdev/maps/google-3d/loads")) {
+        allowances++;
+        void cdp("Fetch.fulfillRequest", { requestId, responseCode: denyAllowance ? 429 : 201,
+          responseHeaders: [{ name: "content-type", value: "application/json" }],
+          body: Buffer.from(JSON.stringify(denyAllowance ? { allowed: false, period: "DAY", resetsAt: "2030-01-01T00:00:00.000Z" } : { allowed: true })).toString("base64") });
+        return;
+      }
       if (/googleapis|gstatic|google\.com/u.test(request.url)) googleRequests.push(request.url);
       void cdp(request.url.startsWith(base) ? "Fetch.continueRequest" : "Fetch.failRequest",
         request.url.startsWith(base) ? { requestId } : { requestId, errorReason: "BlockedByClient" });
@@ -109,6 +116,7 @@ try {
     await evaluate("viewFixture.setMode('DGT_2D')"); await delay(50);
   }
   assert.deepEqual(await evaluate("[viewFixture.sdkLoads,viewFixture.creations]"), [1, 1]);
+  assert.equal(allowances, 1);
   await evaluate("viewFixture.setMode('GOOGLE_3D')"); await delay(100);
   await evaluate("viewFixture.setEditing(true)"); await eventually(() => evaluate("viewFixture.mode === 'DGT_2D'"));
   await evaluate("viewFixture.setMode('GOOGLE_3D')"); await delay(100);
@@ -124,6 +132,16 @@ try {
   await eventually(() => evaluate("!!window.viewFixture?.flat?.isStyleLoaded()"));
   await evaluate("viewFixture.setMode('GOOGLE_3D')"); await delay(200);
   assert.deepEqual(await evaluate("[viewFixture.mode,viewFixture.sdkLoads,viewFixture.creations]"), ["DGT_2D", 0, 0]);
+  assert.equal(allowances, 1);
+  denyAllowance = true;
+  await cdp("Page.navigate", { url: `${base}/test/browser-map-views.html?denied` });
+  await eventually(() => evaluate("!!window.viewFixture?.flat?.isStyleLoaded()"));
+  await evaluate("viewFixture.setMode('GOOGLE_3D')");
+  await eventually(() => evaluate("viewFixture.sdkLoads === 1"));
+  await evaluate("viewFixture.resolveSdk()");
+  await eventually(() => evaluate("viewFixture.mode === 'DGT_2D' && viewFixture.failure?.includes('daily')"));
+  assert.equal(await evaluate("viewFixture.creations"), 0);
+  assert.equal(allowances, 2);
   assert.deepEqual(googleRequests, []); assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: true, googleNetworkRequests: 0, retainedGoogleMapLoads: 1,
     checks: ["flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure", "logout"] }));
