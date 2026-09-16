@@ -40,3 +40,13 @@ COPY db/migrations/112_discovery_mainland_queue.sql /src/db/migrations/
 COPY db/migrations/113_discovery_progress.sql /src/db/migrations/
 COPY scripts/retry-mainland-acquisitions.ts /src/scripts/
 COPY scripts/publish-geospatial-map-data.ts /src/scripts/
+
+FROM ghcr.io/batestinha/rockdev-map-pack-worker@sha256:9fd3c1b6b628c0ae83abe415148272d719c38e2a1e34bcda3116241551fdf2cb AS map-pack-worker
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+COPY --from=mainland-api-build /src/packages/contracts/src/ /app/packages/contracts/src/
+COPY --from=mainland-api-build /src/packages/contracts/dist/ /app/packages/contracts/dist/
+COPY --from=mainland-api-build /src/packages/map-delivery/src/ /app/packages/map-delivery/src/
+COPY --from=mainland-api-build /src/packages/map-delivery/dist/ /app/packages/map-delivery/dist/
