@@ -4,7 +4,7 @@ import type {
   RockdevPlaceV3,
 } from "@topomare/rockdev-contracts";
 
-export const DEFAULT_TERRAIN_ENABLED = true;
+export const DEFAULT_TERRAIN_ENABLED = false;
 export const DETECTOR_CANDIDATE_HIT_LAYER_IDS = [
   "rockdev-detector-candidates",
   "rockdev-detector-candidate-halo",

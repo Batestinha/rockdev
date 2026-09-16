@@ -60,7 +60,6 @@ import {
   retainOrSelectBaseSource,
 } from "./map-catalog-api.js";
 import {
-  PlaceMap,
   type MapNavigationOverlay,
   type TerrainMeasurement,
   type TrailSegmentFacts,
@@ -73,7 +72,7 @@ import { BoulderPositionEditor } from "./BoulderPositionEditor.js";
 import { ContainerGeometryEditor, type ContainerGeometryIntent } from "./ContainerGeometryEditor.js";
 import { RockdevOfflineHierarchyBatch } from "./RockdevOfflineHierarchyBatch.js";
 import { PlaceSearchResults, geographicResultContext } from "./PlaceSearchResults.js";
-import { DEFAULT_POI_CATEGORIES, type BuildingMapFacts } from "./map-annotations.js";
+import { DEFAULT_POI_CATEGORIES } from "./map-annotations.js";
 import { visibleOfflinePlaces } from "./hierarchy-model.js";
 import { RockdevHierarchyView } from "./RockdevHierarchyView.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
@@ -97,10 +96,11 @@ import {
   loadRockdevBootstrap,
   loadPlaceDetail,
 } from "./place-api.js";
+import { WorkspaceMap } from "./WorkspaceMap.js";
+import { google3DConfiguration, type MapViewMode } from "./map-view-policy.js";
 import { MapLegend } from "./MapLegend.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
 import {
-  DEFAULT_TERRAIN_ENABLED,
   isValidDraftMarkerCoordinate,
   mapViewportNeedsUpdate,
 } from "./site-map-policy.js";
@@ -177,6 +177,7 @@ function contextualChildKinds(kind: RockdevPlaceKind): RockdevPlaceKind[] {
 }
 
 export function RockdevWorkspace({
+  active = true,
   merginUrl,
   merginError,
   drawpileClientOrigin,
@@ -185,6 +186,7 @@ export function RockdevWorkspace({
   catalogReviewConfigurationError,
   onBootstrap,
 }: {
+  active?: boolean;
   merginUrl?: string;
   merginError?: string;
   drawpileClientOrigin?: string;
@@ -256,18 +258,22 @@ export function RockdevWorkspace({
   const [mapCatalogError, setMapCatalogError] = useState<string>();
   const [baseSourceId, setBaseSourceId] = useState<string>();
   const [overlaySourceIds, setOverlaySourceIds] = useState<string[]>([]);
-  const [terrainEnabled, setTerrainEnabled] = useState(DEFAULT_TERRAIN_ENABLED);
+  const [viewMode, setViewMode] = useState<MapViewMode>("DGT_2D");
+  const [googleLabelsEnabled, setGoogleLabelsEnabled] = useState(true);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleError, setGoogleError] = useState<string>();
+  const googleConfiguration = useMemo(() => google3DConfiguration(import.meta.env), []);
   const [namesEnabled, setNamesEnabled] = useState(true);
   const [poisEnabled, setPoisEnabled] = useState(true);
   const [poiCategories, setPoiCategories] = useState<string[]>([...DEFAULT_POI_CATEGORIES]);
-  const [buildingsEnabled, setBuildingsEnabled] = useState(true);
   const [hillshadeEnabled, setHillshadeEnabled] = useState(false);
-  const [buildingFacts, setBuildingFacts] = useState<BuildingMapFacts>();
   const [geographicSelection, setGeographicSelection] = useState<GeographicSearchEntry>();
   const [geographicLocateRevision, setGeographicLocateRevision] = useState(0);
   const [terrainTool, setTerrainTool] = useState<TerrainTool>("NONE");
   const [terrainMeasurement, setTerrainMeasurement] = useState<TerrainMeasurement>();
   const [canvasTool, setCanvasTool] = useState<CanvasMapTool>("BROWSE");
+
+
   const [draftMarker, setDraftMarker] = useState<[number, number]>();
   const [navigationStart, setNavigationStart] = useState<[number, number]>();
   const [navigationDestination, setNavigationDestination] = useState<[number, number]>();
@@ -443,6 +449,12 @@ export function RockdevWorkspace({
   }, [createForm, createKind, createLatitude, createLongitude, createOpen,
     createParentContextId, offline.online, offline.snapshot]);
 
+  const mapEditing = createOpen || geometryOpen || positionOpen || canvasTool !== "BROWSE";
+  const googleUnavailableReason = googleConfiguration.unavailableReason ?? googleError ??
+    (!offline.online ? "Google 3D needs an online connection." : mapEditing ? "Finish the current map tool to use 3D." : undefined);
+  const effectiveViewMode = googleUnavailableReason ? "DGT_2D" : viewMode;
+  useEffect(() => { if (googleUnavailableReason) setViewMode("DGT_2D"); }, [googleUnavailableReason]);
+
   const updateViewport = useCallback((next: RockdevMapViewport) => {
     setViewport((current) => mapViewportNeedsUpdate(current, next) ? next : current);
   }, []);
@@ -460,7 +472,7 @@ export function RockdevWorkspace({
       setLoading(false);
       return;
     }
-    if (view !== "MAP") { setLoading(false); return; }
+    if (!active || view !== "MAP") { setLoading(false); return; }
     if (!viewport || viewport.east - viewport.west > 10 || viewport.north - viewport.south > 10) {
       setPlaceFeed(undefined);
       setLoading(false);
@@ -479,7 +491,7 @@ export function RockdevWorkspace({
         }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [offline.online, offline.snapshot, reloadVersion, viewport, view,includeArchived]);
+  }, [active, offline.online, offline.snapshot, reloadVersion, viewport, view,includeArchived]);
 
   useEffect(() => {
     if (!offline.online && offline.snapshot) {
@@ -587,7 +599,7 @@ export function RockdevWorkspace({
   },[selectedDetectorCandidateId,offline.online,detectorReloadVersion]);
 
   useEffect(() => {
-    if (!offline.online || !detectorEnabled || !viewport) {
+    if (!active || view !== "MAP" || !offline.online || !detectorEnabled || !viewport) {
       setDetectorLoading(false);
       return;
     }
@@ -623,6 +635,7 @@ export function RockdevWorkspace({
       controller.abort();
     };
   }, [
+    active, view,
     detectorCandidateStatus,
     detectorKind, detectorExcluded,
     detectorEnabled,
@@ -690,10 +703,10 @@ export function RockdevWorkspace({
       mapCatalog,
       baseSourceId,
       overlaySourceIds,
-      terrainEnabled || hillshadeEnabled || terrainTool !== "NONE",
+      hillshadeEnabled || terrainTool !== "NONE",
       viewport,
     );
-  }, [baseSourceId, mapCatalog, overlaySourceIds, terrainEnabled, hillshadeEnabled, terrainTool, viewport]);
+  }, [baseSourceId, mapCatalog, overlaySourceIds, hillshadeEnabled, terrainTool, viewport]);
   const mapAttributions = useMemo(() => Array.from(new Map(
     activeMapSources.map((source) => [
       `${source.attribution.url}\0${source.attribution.text}`,
@@ -1238,15 +1251,18 @@ export function RockdevWorkspace({
             onSelectGeographic={entry => {
               setGeographicSelection(entry); setGeographicLocateRevision(value => value + 1); setSelectedPlaceId(undefined);
               setSelectedDetectorCandidate(undefined); setSelectedDetectorCandidateId(undefined); setDetectorDetailsOpen(false); setDetailsOpen(false);
-              setBuildingFacts(undefined); setView("MAP");
+              setView("MAP");
             }}/>:null}
           {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message="More places are in this view than can be displayed. Zoom in, or use search to find a place."/>:null}
           {view==="MAP"&&offline.online&&viewport&&(viewport.east-viewport.west>10||viewport.north-viewport.south>10)?
             <Alert type="info" message="Zoom into a smaller area to load places. Search is available across all locations."/>:null}
-          {view === "MAP" ? (
-            <>
+          <div hidden={view !== "MAP"}>
               <div className="rockdev-map-frame">
-                <PlaceMap
+                <WorkspaceMap
+                  viewMode={effectiveViewMode} active={active && view === "MAP"}
+                  {...(googleConfiguration.apiKey ? { apiKey: googleConfiguration.apiKey } : {})}
+                  googleLabelsEnabled={googleLabelsEnabled} onGoogleLoading={setGoogleLoading}
+                  onGoogleFailure={message => { setGoogleError(message); setViewMode("DGT_2D"); }}
                   hierarchyPlaces={mapPlaces}
                   detectorCandidates={detectorCandidates}
                   {...(discoveryLocate ? {discoveryLocate} : {})}
@@ -1260,12 +1276,11 @@ export function RockdevWorkspace({
                   {...(baseSourceId ? { baseSourceId } : {})}
                   overlaySourceIds={overlaySourceIds}
                   {...(portablePackRevision ? {portablePackRevision} : {})}
-                  terrainEnabled={terrainEnabled}
+                  terrainEnabled={false}
                   namesEnabled={namesEnabled} poisEnabled={poisEnabled} poiCategories={poiCategories}
-                  buildingsEnabled={buildingsEnabled} hillshadeEnabled={hillshadeEnabled}
+                  buildingsEnabled={false} hillshadeEnabled={hillshadeEnabled}
                   {...(geographicSelection ? { geographicSelection } : {})}
                   geographicLocateRevision={geographicLocateRevision}
-                  onBuildingSelect={setBuildingFacts}
                   terrainTool={terrainTool}
                   coordinatePicking={createOpen}
                   online={offline.online}
@@ -1294,10 +1309,11 @@ export function RockdevWorkspace({
                   onTerrainMeasurement={setTerrainMeasurement}
                   onViewportChange={updateViewport}
                 />
-                {mapAttributions.length > 0 ? (
+                {effectiveViewMode === "DGT_2D" && mapAttributions.length > 0 ? (
                   <div className="map-edge-attribution"><MapAttribution attributions={mapAttributions} /></div>
                 ) : null}
                 <MapLegend />
+                {googleError ? <Alert type="info" className="google-map-error" message={googleError}/> : null}
               </div>
               {terrainMeasurement ? (
                 <Alert
@@ -1307,8 +1323,7 @@ export function RockdevWorkspace({
                   message={terrainMeasurementText(terrainMeasurement)}
                 />
               ) : null}
-            </>
-          ) : null}
+          </div>
           <RockdevHierarchyView online={offline.online} offlinePlaces={offline.snapshot?.workspace.placeHierarchy.places}
             includeArchived={includeArchived} refreshVersion={reloadVersion} active={view==="HIERARCHY"&&!hasSearch}
             {...(selectedMapItemId?{selectedPlaceId:selectedMapItemId}:{})} onSelectPlace={selectMapPlace}/>
@@ -1325,11 +1340,12 @@ export function RockdevWorkspace({
                 catalog={mapCatalog}
                 {...(baseSourceId ? { baseSourceId } : {})}
                 overlaySourceIds={overlaySourceIds}
-                terrainEnabled={terrainEnabled}
+                viewMode={effectiveViewMode} onViewModeChange={setViewMode}
+                {...(googleUnavailableReason ? { threeDUnavailableReason: googleUnavailableReason } : {})}
+                threeDLoading={googleLoading} googleLabelsEnabled={googleLabelsEnabled} onGoogleLabelsChange={setGoogleLabelsEnabled}
                 namesEnabled={namesEnabled} onNamesEnabledChange={setNamesEnabled}
                 poisEnabled={poisEnabled} onPoisEnabledChange={setPoisEnabled}
                 poiCategories={poiCategories} onPoiCategoriesChange={setPoiCategories}
-                buildingsEnabled={buildingsEnabled} onBuildingsEnabledChange={setBuildingsEnabled}
                 hillshadeEnabled={hillshadeEnabled} onHillshadeEnabledChange={setHillshadeEnabled}
                 terrainTool={terrainTool}
                 detectorAvailable={offline.online}
@@ -1345,12 +1361,12 @@ export function RockdevWorkspace({
                 {...(offline.online ? { onDetectorRefresh: () => setDetectorReloadVersion(current => current + 1) } : {})}
                 onBaseSourceChange={setBaseSourceId}
                 onOverlaySourceIdsChange={setOverlaySourceIds}
-                onTerrainEnabledChange={setTerrainEnabled}
                 onDetectorEnabledChange={(enabled) => {
                   setDetectorEnabled(enabled);
                   if (!enabled) {setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);}
                 }}
                 onTerrainToolChange={(tool) => {
+                  setViewMode("DGT_2D");
                   setTerrainTool(tool);
                   setCanvasTool(tool === "NONE" ? "BROWSE" : tool);
                   if (tool === "NONE") setTerrainMeasurement(undefined);
@@ -1444,9 +1460,7 @@ export function RockdevWorkspace({
                 <Button size="small" onClick={() => setGeographicSelection(undefined)}>Close</Button></Space>
             </Space>
           </section> : null}
-          {buildingFacts ? <Alert type="info" closable onClose={() => setBuildingFacts(undefined)}
-            message={buildingFacts.estimatedHeight ? "Building · estimated height" : "Building · mapped height"}
-            description={`${buildingFacts.heightMetres.toFixed(1)} m${buildingFacts.estimatedHeight ? " (missing source height; estimated)" : " above mapped ground"}`}/> : null}
+
           {selectedPlace ? (
             <section className="rockdev-tool-section selected-site-summary" aria-label="Selected place summary">
               <div className="selected-site-summary-heading">

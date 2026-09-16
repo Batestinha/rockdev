@@ -14,6 +14,7 @@ import maplibregl, {
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
+import type { MapCamera, MapCameraRequest } from "./map-view-policy.js";
 import type { TerrainTool } from "./MapLayerControl.js";
 import { installPersistentPmtilesProtocol } from "./offline-pmtiles.js";
 import {
@@ -604,9 +605,12 @@ export function PlaceMap({
   onDetectorCandidateSelect, onDraftMarkerChange,
   onTrailSegment, onTerrainMeasurement, onViewportChange,
   namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
-  buildingsEnabled = true, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
-  onBuildingSelect,
+  buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
+  onBuildingSelect, active = true, cameraRequest, onCameraChange,
 }: {
+  active?: boolean;
+  cameraRequest?: MapCameraRequest;
+  onCameraChange?: (camera: MapCamera) => void;
   hierarchyPlaces: RockdevPlaceV3[];
   selectedPlaceId?: string;
   imageryRefresh?:number;
@@ -647,6 +651,10 @@ export function PlaceMap({
   discoveryLocate?: { coordinate: [number, number]; revision: number };
   onBuildingSelect?: (facts: BuildingMapFacts) => void;
 }) {
+  const activeRef = useRef(active); activeRef.current = active;
+  const cameraChangeRef = useRef(onCameraChange); cameraChangeRef.current = onCameraChange;
+  const handoffRevision = useRef<number | undefined>(undefined);
+  const lastDiscoveryLocate = useRef<number | undefined>(undefined);
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
   const [mapRevision, setMapRevision] = useState(0);
@@ -721,8 +729,8 @@ export function PlaceMap({
       container: container.current,
       style: catalogStyle(mapCatalog, baseSourceId, overlaySourceIds, terrainActive, online, annotationsRef.current, hillshadeRef.current),
       center: initialView.center, zoom: initialView.zoom,
-      bearing: initialView.bearing, pitch: initialView.pitch,
-      maxPitch: 55,
+      bearing: initialView.bearing, pitch: terrainActive ? initialView.pitch : 0,
+      maxPitch: terrainActive ? 55 : 0,
       attributionControl: false,
       maxBounds: [[-32.5, 28.5], [-5.2, 43]] as LngLatBoundsLike,
     });
@@ -733,6 +741,8 @@ export function PlaceMap({
         center: [center.lng, center.lat], zoom: instance.getZoom(),
         bearing: instance.getBearing(), pitch: instance.getPitch(),
       };
+      if (!activeRef.current) return;
+      cameraChangeRef.current?.(viewState.current);
       onViewportChangeRef.current?.({
         west: bounds.getWest(), south: bounds.getSouth(),
         east: bounds.getEast(), north: bounds.getNorth(), zoom: instance.getZoom(),
@@ -1003,7 +1013,25 @@ export function PlaceMap({
       terrainEnabled,
       hillshadeEnabled,
     );
+    instance.setMaxPitch(terrainEnabled ? 55 : 0);
+    if (!terrainEnabled && instance.getPitch() !== 0) instance.setPitch(0);
   }, [mapCatalog, mapRevision, terrainEnabled, hillshadeEnabled]);
+
+  useEffect(() => {
+    const instance = map.current;
+    if (!instance || !loaded.current || !active) return;
+    instance.resize();
+    if (!cameraRequest || handoffRevision.current === cameraRequest.revision) return;
+    handoffRevision.current = cameraRequest.revision;
+    initialPlaceCollectionFramedRef.current = true;
+    lastCenteredMapItemRef.current = selectedPlaceId;
+    lastCenteredDetectorCandidateRef.current = selectedDetectorCandidateId;
+    lastDiscoveryLocate.current = discoveryLocate?.revision;
+    geographicCentered.current = geographicSelection
+      ? `${geographicSelection.sourceSnapshotId}:${geographicSelection.featureId}:${geographicLocateRevision}` : undefined;
+    instance.stop();
+    instance.jumpTo({ center: cameraRequest.center, zoom: cameraRequest.zoom, bearing: cameraRequest.bearing, pitch: 0 });
+  }, [active, cameraRequest, mapRevision]);
 
   useEffect(() => {
     const instance = map.current;
@@ -1013,7 +1041,7 @@ export function PlaceMap({
 
   useEffect(() => {
     const instance = map.current;
-    if (!instance || !loaded.current) return;
+    if (!instance || !loaded.current || !active) return;
     if (!geographicSelection) { geographicMarker.current?.remove(); geographicMarker.current = undefined; geographicCentered.current = undefined; return; }
     let marker = geographicMarker.current;
     if (!marker) {
@@ -1028,13 +1056,14 @@ export function PlaceMap({
       const b = geographicSelection.bounds;
       instance.fitBounds([[b.west, b.south], [b.east, b.north]], { padding: 60, maxZoom: 17, duration: 500 });
     } else instance.easeTo({ center: geographicSelection.location.coordinates, zoom: Math.max(instance.getZoom(), 15), duration: 500 });
-  }, [geographicSelection, geographicLocateRevision, mapRevision]);
+  }, [geographicSelection, geographicLocateRevision, mapRevision, active]);
 
   useEffect(() => {
     const instance = map.current;
-    if (!instance || !loaded.current || !discoveryLocate) return;
+    if (!instance || !loaded.current || !active || !discoveryLocate || lastDiscoveryLocate.current === discoveryLocate.revision) return;
+    lastDiscoveryLocate.current = discoveryLocate.revision;
     instance.easeTo({ center: discoveryLocate.coordinate, zoom: Math.max(instance.getZoom(), 17), duration: 500 });
-  }, [discoveryLocate?.coordinate[0], discoveryLocate?.coordinate[1], discoveryLocate?.revision, mapRevision]);
+  }, [discoveryLocate?.coordinate[0], discoveryLocate?.coordinate[1], discoveryLocate?.revision, mapRevision, active]);
 
   useEffect(() => {
     const instance = map.current;
@@ -1099,6 +1128,7 @@ export function PlaceMap({
       selectedPlaceId,
       instance.getZoom(),
     ));
+    if (!active) return;
     if (selectedPlaceId && mapSelectionNeedsCenter(
       lastCenteredMapItemRef.current,
       selectedPlaceId,
@@ -1129,7 +1159,7 @@ export function PlaceMap({
         }
       }
     }
-  }, [hierarchyPlaces, mapRevision, selectedPlaceId]);
+  }, [hierarchyPlaces, mapRevision, selectedPlaceId, active]);
 
   useEffect(() => {
     const instance = map.current;
@@ -1148,7 +1178,7 @@ export function PlaceMap({
       return;
     }
     const instance = map.current;
-    if (!instance || !loaded.current || !mapSelectionNeedsCenter(
+    if (!instance || !loaded.current || !active || !mapSelectionNeedsCenter(
       lastCenteredDetectorCandidateRef.current,
       selectedDetectorCandidateId,
     )) return;
@@ -1157,7 +1187,7 @@ export function PlaceMap({
     if (!selected) return;
     lastCenteredDetectorCandidateRef.current = selectedDetectorCandidateId;
     instance.easeTo({ center: selected.location.coordinates, duration: 300 });
-  }, [detectorCandidates, mapRevision, selectedDetectorCandidateId]);
+  }, [detectorCandidates, mapRevision, selectedDetectorCandidateId, active]);
 
   const nearbyCandidates = candidateChoices ? candidatesFromMapHits(detectorCandidates,
     candidateChoices.ids.map(id => ({ properties: { id } }))) : [];

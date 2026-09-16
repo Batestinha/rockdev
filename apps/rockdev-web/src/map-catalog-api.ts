@@ -180,7 +180,8 @@ export function selectDefaultBaseSource(
   point: [number, number] = [-8.98, 38.5],
 ): RockdevMapSource | undefined {
   const candidates = catalog.sources.filter((source) =>
-    isImageryRole(source.role) || source.role === "VECTOR_BASEMAP");
+    (isImageryRole(source.role) || source.role === "VECTOR_BASEMAP") &&
+    (catalog.schemaVersion !== 4 || source.role === "VECTOR_BASEMAP" || ("mosaic" in source && source.mosaic)));
   const usable = online
     ? candidates.filter((source) => mapSourceCoversPoint(source, point))
     : candidates.filter((source) =>

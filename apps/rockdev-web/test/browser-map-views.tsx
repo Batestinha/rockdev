@@ -1,0 +1,62 @@
+// Isolated browser fixture: actual React/MapLibre, local fake Google SDK, no accounts.
+import React, { useState } from "react";
+import { createRoot } from "react-dom/client";
+import maplibregl from "maplibre-gl";
+import { WorkspaceMap } from "../src/WorkspaceMap.js";
+import { google3DConfiguration, type MapViewMode } from "../src/map-view-policy.js";
+import "../src/styles.css";
+
+const fixture: any = (window as any).viewFixture = { sdkLoads: 0, creations: 0, maps: [], reports: [] };
+const addControl = maplibregl.Map.prototype.addControl;
+maplibregl.Map.prototype.addControl = function (...args) { fixture.flat = this; return addControl.apply(this, args); };
+class FakeMap extends HTMLElement {
+  center: any; range = 1000; tilt = 55; heading = 0; mode = "HYBRID";
+  constructor(options: any) { super(); Object.assign(this, options); fixture.creations++; fixture.maps.push(this); }
+  flyCameraTo({ endCamera }: any) { Object.assign(this, endCamera); this.changed(); }
+  changed() { this.dispatchEvent(new Event("gmp-centerchange"));
+    setTimeout(() => this.dispatchEvent(Object.assign(new Event("gmp-steadychange"), { isSteady: true })), 5); }
+}
+class FakeMarker extends HTMLElement { constructor(options: any) { super(); Object.assign(this, options); } }
+class FakePin extends HTMLElement { constructor(options: any) { super(); Object.assign(this, options); } }
+customElements.define("test-google-map", FakeMap); customElements.define("test-google-marker", FakeMarker); customElements.define("test-google-pin", FakePin);
+(window as any).google = { maps: { importLibrary: async () => ({ Map3DElement: FakeMap, Marker3DInteractiveElement: FakeMarker,
+  PinElement: FakePin, AltitudeMode: { CLAMP_TO_GROUND: "CLAMP_TO_GROUND" } }) } };
+const append = document.head.append.bind(document.head);
+document.head.append = (...nodes) => { for (const node of nodes) {
+  if (node instanceof HTMLScriptElement && node.src.startsWith("https://maps.googleapis.com/")) {
+    fixture.sdkLoads++; fixture.scriptUrl = node.src;
+    fixture.resolveSdk = () => (window as any).rockdevGoogleMapsReady();
+  } else append(node);
+} };
+
+const place = { placeId: "place-one", name: "Test boulder", kind: "BOULDER", lifecycle: "SCOUTED",
+  parentPlaceId: null, location: { type: "Point", coordinates: [-9.09, 38.44] }, revealChildrenAtZoom: 15 };
+const candidate = { candidateId: "candidate-one", candidateKind: "BOULDER", status: "UNREVIEWED", score: 0.9,
+  modalities: [], location: { type: "Point", coordinates: [-9.091, 38.441] } };
+const candidateItems = [candidate,
+  { ...candidate, candidateId: "candidate-two", candidateKind: "LOW_CLIFF", location: { type: "Point", coordinates: [-9.092, 38.441] } },
+  { ...candidate, candidateId: "candidate-three", candidateKind: "CLIFF_TO_APRON", location: { type: "Point", coordinates: [-9.093, 38.441] } }];
+function Harness() {
+  const [mode, setMode] = useState<MapViewMode>("DGT_2D"), [active, setActive] = useState(true), [mounted, setMounted] = useState(true);
+  const [selected, setSelected] = useState<string>(), [selectedCandidate, setSelectedCandidate] = useState<string>();
+  const [places, setPlaces] = useState<any[]>([place]), [candidates, setCandidates] = useState(true);
+  const [candidateKind, setCandidateKind] = useState<string>();
+  const [labels, setLabels] = useState(true), [editing, setEditing] = useState(false), [failure, setFailure] = useState<string>();
+  const configured = !new URLSearchParams(location.search).has("unconfigured");
+  const configuration = google3DConfiguration(configured ? { VITE_ROCKDEV_GOOGLE_MAPS_API_KEY: "fake-browser-key",
+    VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED: "true" } : {});
+  const effectiveMode = editing || failure || !configuration.apiKey ? "DGT_2D" : mode;
+  Object.assign(fixture, { setMode, setActive, setMounted, setLabels, setCandidates, setCandidateKind, setEditing, setPlaces,
+    mode: effectiveMode, active, selected, selectedCandidate, failure, place });
+  return <><div hidden={!active}>{mounted ? <WorkspaceMap viewMode={effectiveMode} active={active} apiKey={configuration.apiKey}
+    googleLabelsEnabled={labels} onGoogleLoading={loading => { fixture.loading = loading; }}
+    onGoogleFailure={message => { setFailure(message); setMode("DGT_2D"); }}
+    hierarchyPlaces={places} selectedPlaceId={selected}
+    detectorCandidates={candidateItems.filter(item => !candidateKind || item.candidateKind === candidateKind) as any} showDetectorCandidates={candidates}
+    selectedDetectorCandidateId={selectedCandidate} overlaySourceIds={[]} terrainEnabled={false} terrainTool="NONE"
+    coordinatePicking={editing} onCoordinatePick={() => { fixture.picks = (fixture.picks ?? 0) + 1; }}
+    onSelect={id => { setSelected(id); setSelectedCandidate(undefined); }}
+    onDetectorCandidateSelect={id => { setSelectedCandidate(id); setSelected(undefined); }}
+    onViewportChange={viewport => { fixture.reports.push({ mode: effectiveMode, viewport }); }}/>:null}</div></>;
+}
+createRoot(document.getElementById("root")!).render(<React.StrictMode><Harness/></React.StrictMode>);

@@ -5,13 +5,15 @@ import { Button, Checkbox, Collapse, Select, Space, Switch, Typography } from "a
 import { ChartSpline, Mountain, Radar, Ruler } from "lucide-react";
 import { DEFAULT_POI_CATEGORIES, POI_CATEGORIES } from "./map-annotations.js";
 
+import type { MapViewMode } from "./map-view-policy.js";
+
 export type TerrainTool = "NONE" | "ELEVATION" | "PROFILE";
 
 export function MapLayerControl({
   catalog,
   baseSourceId,
   overlaySourceIds,
-  terrainEnabled,
+  viewMode, threeDUnavailableReason, threeDLoading = false, googleLabelsEnabled = true, onGoogleLabelsChange,
   terrainTool,
   detectorAvailable = false,
   detectorEnabled = false,
@@ -19,18 +21,22 @@ export function MapLayerControl({
   onDetectorRefresh,
   onBaseSourceChange,
   onOverlaySourceIdsChange,
-  onTerrainEnabledChange,
+  onViewModeChange,
   onTerrainToolChange,
   onDetectorEnabledChange,
   detectorKind, onDetectorKindChange,
   namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_POI_CATEGORIES,
-  buildingsEnabled = true, hillshadeEnabled = false,
-  onNamesEnabledChange, onPoisEnabledChange, onPoiCategoriesChange, onBuildingsEnabledChange, onHillshadeEnabledChange,
+  hillshadeEnabled = false,
+  onNamesEnabledChange, onPoisEnabledChange, onPoiCategoriesChange, onHillshadeEnabledChange,
 }: {
   catalog: RockdevMapCatalog;
   baseSourceId?: string;
   overlaySourceIds: string[];
-  terrainEnabled: boolean;
+  viewMode: MapViewMode;
+  threeDUnavailableReason?: string;
+  threeDLoading?: boolean;
+  googleLabelsEnabled?: boolean;
+  onGoogleLabelsChange?: (enabled: boolean) => void;
   terrainTool: TerrainTool;
   detectorAvailable?: boolean;
   detectorEnabled?: boolean;
@@ -38,17 +44,16 @@ export function MapLayerControl({
   onDetectorRefresh?: () => void;
   onBaseSourceChange: (sourceId: string) => void;
   onOverlaySourceIdsChange: (sourceIds: string[]) => void;
-  onTerrainEnabledChange: (enabled: boolean) => void;
+  onViewModeChange: (mode: MapViewMode) => void;
   onTerrainToolChange: (tool: TerrainTool) => void;
   onDetectorEnabledChange?: (enabled: boolean) => void;
   detectorKind?: DiscoveryMapMarker["candidateKind"];
   onDetectorKindChange?: (kind: DiscoveryMapMarker["candidateKind"] | undefined) => void;
   namesEnabled?: boolean; poisEnabled?: boolean; poiCategories?: readonly string[];
-  buildingsEnabled?: boolean; hillshadeEnabled?: boolean;
+  hillshadeEnabled?: boolean;
   onNamesEnabledChange?: (enabled: boolean) => void;
   onPoisEnabledChange?: (enabled: boolean) => void;
   onPoiCategoriesChange?: (categories: string[]) => void;
-  onBuildingsEnabledChange?: (enabled: boolean) => void;
   onHillshadeEnabledChange?: (enabled: boolean) => void;
 }) {
   const bases = catalog.sources.filter((source) =>
@@ -64,8 +69,6 @@ export function MapLayerControl({
     source.role !== "TRAIL_OVERLAY" && source.role !== "GEOLOGY_OVERLAY");
   const dem = catalog.sources.find((source) => source.kind === "RASTER_DEM_PMTILES" &&
     "terrainPurpose" in source && source.terrainPurpose !== "ANALYSIS" && source.resolutionClass !== "DETAIL");
-  const photographicBase = bases.some(source => source.sourceId === baseSourceId &&
-    (source.role === "IMAGERY_BASEMAP" || source.role === "SATELLITE_BASEMAP"));
   const setOverlayEnabled = (sourceId: string, enabled: boolean) => {
     const next = new Set(overlaySourceIds);
     if (enabled) next.add(sourceId);
@@ -75,6 +78,19 @@ export function MapLayerControl({
   return (
     <div className="map-layer-control">
       <Space direction="vertical" className="site-detail-stack" size="small">
+        <div className="map-tool-toggle">
+          <Typography.Text><Mountain size={14}/> 3D view</Typography.Text>
+          <Switch size="small" aria-label="Enable Google 3D view" checked={viewMode === "GOOGLE_3D"}
+            disabled={!!threeDUnavailableReason} aria-describedby={threeDUnavailableReason ? "google-3d-unavailable" : undefined}
+            onChange={enabled => onViewModeChange(enabled ? "GOOGLE_3D" : "DGT_2D")}/>
+        </div>
+        {threeDUnavailableReason ? <Typography.Text id="google-3d-unavailable" type="secondary">{threeDUnavailableReason}</Typography.Text> : null}
+        {threeDLoading && viewMode === "GOOGLE_3D" ? <Typography.Text role="status">Loading Google 3D…</Typography.Text> : null}
+        {viewMode === "GOOGLE_3D" ? <>
+          <Typography.Text type="secondary">Google 3D · Browse and select locations. Drawing and measurements open in 2D.</Typography.Text>
+          <div className="map-tool-toggle"><Typography.Text>Google labels</Typography.Text>
+            <Switch size="small" aria-label="Show Google labels" checked={googleLabelsEnabled} onChange={enabled => onGoogleLabelsChange?.(enabled)}/></div>
+        </> : <>
         <Typography.Text strong>Basemap</Typography.Text>
         <Select
           aria-label="Basemap"
@@ -96,11 +112,6 @@ export function MapLayerControl({
         {poisEnabled ? <Select mode="multiple" aria-label="Point of interest categories" value={[...poiCategories]}
           options={POI_CATEGORIES.map(category => ({ value: category.value, label: category.label }))}
           maxTagCount="responsive" onChange={categories => onPoiCategoriesChange?.(categories)}/> : null}
-        <div className="map-tool-toggle">
-          <Typography.Text>3D buildings</Typography.Text>
-          <Switch size="small" aria-label="Show 3D buildings" checked={buildingsEnabled} onChange={enabled => onBuildingsEnabledChange?.(enabled)}/>
-        </div>
-        {buildingsEnabled ? <Typography.Text type="secondary">Mapped heights where available; otherwise 6 m estimates. Select a building for its height.</Typography.Text> : null}
         {trail ? (
           <div className="map-tool-toggle">
             <Typography.Text>Trails</Typography.Text>
@@ -123,6 +134,7 @@ export function MapLayerControl({
             />
           </div>
         ) : null}
+        </>}
         <div className="map-tool-toggle">
           <Typography.Text><Radar size={14} /> Boulder discovery</Typography.Text>
           <Switch
@@ -154,22 +166,10 @@ export function MapLayerControl({
         ) : null}
         {dem ? (
           <>
-            <div className="map-tool-toggle">
-              <Typography.Text><Mountain size={14} /> 3D terrain</Typography.Text>
-              <Switch
-                size="small"
-                aria-label="Enable 3D terrain"
-                checked={terrainEnabled}
-                onChange={onTerrainEnabledChange}
-              />
-            </div>
-            {terrainEnabled && photographicBase ? <Typography.Text type="secondary">
-              Aerial photos stretch on steep faces. Turn off 3D terrain to inspect the original view.
-            </Typography.Text> : null}
-            <div className="map-tool-toggle">
+            {viewMode === "DGT_2D" ? <div className="map-tool-toggle">
               <Typography.Text>Hillshade</Typography.Text>
               <Switch size="small" aria-label="Show hillshade" checked={hillshadeEnabled} onChange={enabled => onHillshadeEnabledChange?.(enabled)}/>
-            </div>
+            </div> : null}
             <Space wrap className="map-measure-tools">
               <Button
                 size="small"
@@ -186,7 +186,7 @@ export function MapLayerControl({
             </Space>
           </>
         ) : null}
-        {terrainOverlays.length > 0 ? (
+        {viewMode === "DGT_2D" && terrainOverlays.length > 0 ? (
           <Collapse
             size="small"
             ghost

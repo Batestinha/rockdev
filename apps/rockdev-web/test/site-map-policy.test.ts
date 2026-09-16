@@ -17,8 +17,8 @@ import {
 import type { RockdevMapCatalog, RockdevPlaceV2 } from "@topomare/rockdev-contracts";
 
 describe("MapLibre container ownership", () => {
-  it("enables 3D terrain by default", () => {
-    expect(DEFAULT_TERRAIN_ENABLED).toBe(true);
+  it("defaults to flat 2D terrain", () => {
+    expect(DEFAULT_TERRAIN_ENABLED).toBe(false);
   });
 
   it("uses only visible point markers for place pointer hits", () => {

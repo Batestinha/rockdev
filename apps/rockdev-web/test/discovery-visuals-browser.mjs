@@ -38,13 +38,15 @@ if (mode === "build") {
     "apps/rockdev-web/src/DiscoveryCandidateSymbol.tsx", "apps/rockdev-web/src/discovery-marker.ts", "apps/rockdev-web/src/detector-map-policy.ts",
     "apps/rockdev-web/src/NationalCoveragePanel.tsx", "apps/rockdev-web/src/discovery-coverage-presentation.ts", "apps/rockdev-web/src/presentation-registry.ts",
     "apps/rockdev-web/src/DetectorReviewPanel.tsx", "apps/rockdev-web/src/discovery-review-presentation.ts",
+    "apps/rockdev-web/src/WorkspaceMap.tsx", "apps/rockdev-web/src/GooglePlaceMap.tsx", "apps/rockdev-web/src/map-view-policy.ts",
+    "apps/rockdev-web/src/google-map-session.ts", "apps/rockdev-web/src/google-maps-loader.ts",
     "apps/rockdev-web/src/RockdevOfflineContext.tsx", "apps/rockdev-web/src/server-contract.ts",
     "apps/rockdev-web/test/browser-workspace-discovery.tsx", "scripts/tests/workspace-discovery-fixtures.mjs",
     "apps/rockdev-web/test/discovery-visuals-browser.mjs"];
   const sources = await Promise.all(sourceFiles.map(async path => ({ path, sha256: hash(await readFile(join(repository, path))) })));
   await build({ absWorkingDir: repository, entryPoints: [join(repository, "apps/rockdev-web/test/browser-workspace-discovery.tsx")],
     bundle: true, format: "esm", platform: "browser", jsx: "automatic", target: "es2022", minify: false,
-    outdir: join(staticRoot, "test"), define: { "process.env.NODE_ENV": '"production"' },
+    outdir: join(staticRoot, "test"), define: { "process.env.NODE_ENV": '"production"', "import.meta.env": "{}" },
     alias: { "@topomare/rockdev-contracts": join(repository, "packages/contracts/src/index.ts") },
   });
   const html = (await readFile(join(repository, "apps/rockdev-web", entry), "utf8"))

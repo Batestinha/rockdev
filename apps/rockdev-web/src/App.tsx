@@ -83,7 +83,7 @@ function RockdevHome({
           ...(bootstrap?.capabilities.canAdmin ? [{ key: "admin", label: "Admin" }] : []),
         ]} />
         <div hidden={activeTab !== "work"}>
-        <RockdevWorkspace
+        <RockdevWorkspace active={activeTab === "work"}
         onBootstrap={setBootstrap}
         {...(merginUrl ? { merginUrl } : {})}
         {...(merginConfigurationError ? { merginError: merginConfigurationError } : {})}

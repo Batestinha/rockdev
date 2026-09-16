@@ -47,7 +47,7 @@ function BaselineMap({camera}:{camera:Camera}) {
 }
 function Harness() {
   const [base,setBase]=useState("ortofotos"),[overlays,setOverlays]=useState<string[]>([]);
-  const [terrain,setTerrain]=useState(true),[hillshade,setHillshade]=useState(false),[buildings,setBuildings]=useState(true);
+  const [terrain,setTerrain]=useState(false),[hillshade,setHillshade]=useState(false),[buildings,setBuildings]=useState(false);
   const [names,setNames]=useState(true),[pois,setPois]=useState(true),[categories,setCategories]=useState<string[]>([...DEFAULT_POI_CATEGORIES]);
   const [tool,setTool]=useState<TerrainTool>("NONE"),[q,setQ]=useState(""),[online,setOnline]=useState(true);
   const [selection,setSelection]=useState<GeographicSearchEntry>(),[revision,setRevision]=useState(0);
@@ -65,10 +65,10 @@ function Harness() {
     geographicSelection={selection} geographicLocateRevision={revision} onBuildingSelect={facts=>{fixture.buildingFacts=facts;}}/>}
     <p>Development verification · actual map-source bytes · no production session · © OpenStreetMap contributors · DGT</p>
   </div><aside><h2>{baseline?"Archived display comparison":"Current map verification"}</h2><MapLayerControl catalog={catalog} baseSourceId={base} overlaySourceIds={overlays}
-    terrainEnabled={terrain} terrainTool={tool} onBaseSourceChange={setBase} onOverlaySourceIdsChange={setOverlays}
-    onTerrainEnabledChange={setTerrain} onTerrainToolChange={setTool} namesEnabled={names} onNamesEnabledChange={setNames}
+    viewMode="DGT_2D" threeDUnavailableReason="Google 3D is not configured in this fixture." terrainTool={tool} onBaseSourceChange={setBase} onOverlaySourceIdsChange={setOverlays}
+    onViewModeChange={()=>undefined} onTerrainToolChange={setTool} namesEnabled={names} onNamesEnabledChange={setNames}
     poisEnabled={pois} onPoisEnabledChange={setPois} poiCategories={categories} onPoiCategoriesChange={setCategories}
-    buildingsEnabled={buildings} onBuildingsEnabledChange={setBuildings} hillshadeEnabled={hillshade} onHillshadeEnabledChange={setHillshade}/>
+    hillshadeEnabled={hillshade} onHillshadeEnabledChange={setHillshade}/>
     <hr/><label>Open verification map bundle<input type="file" accept=".rockdev-map-pack" onChange={event=>{
       const file=event.target.files?.[0];if(!file)return;
       void verifyAndMountNationalMapPack(file,catalog).then(mounted=>{fixture.mountedPack=mounted;setPack(mounted.outerSha256);setPackError(undefined);})

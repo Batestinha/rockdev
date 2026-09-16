@@ -130,6 +130,9 @@ body {
   min-width: 0;
 }
 
+.google-map-error { margin-top: 8px; }
+.google-place-map { contain: layout; }
+
 .rockdev-boundary-map .site-map {
   height: clamp(320px, 48dvh, 520px);
 }

@@ -1,0 +1,70 @@
+import type { GoogleMapElement, GoogleMaps3DLibrary } from "./google-maps-loader.js";
+
+/** Owns one billable map for the entire mounted workspace, including hidden tabs. */
+export class GoogleMapSession {
+  private active = false;
+  private disposed = false;
+  private failed = false;
+  private ready = false;
+  private pending = false;
+  private library: GoogleMaps3DLibrary | undefined;
+  private map: GoogleMapElement | undefined;
+  private timer: ReturnType<typeof setTimeout> | undefined;
+  constructor(private readonly options: {
+    load: () => Promise<GoogleMaps3DLibrary>;
+    create: (library: GoogleMaps3DLibrary) => GoogleMapElement;
+    attach: (map: GoogleMapElement, library: GoogleMaps3DLibrary) => void;
+    onLoading: (loading: boolean) => void;
+    onFailure: (message: string) => void;
+    timeoutMs?: number;
+  }) {}
+
+  setActive(active: boolean): void {
+    this.active = active;
+    clearTimeout(this.timer);
+    if (!active || this.disposed || this.failed || this.ready) return;
+    this.options.onLoading(true);
+    this.timer = setTimeout(() => this.fail("Google 3D took too long to load. Continue in 2D."), this.options.timeoutMs ?? 20_000);
+    if (this.map || this.pending) return;
+    if (this.library) { this.initialize(); return; }
+    this.pending = true;
+    void this.options.load().then(library => {
+      this.pending = false;
+      this.library = library;
+      if (this.active) this.initialize();
+    }).catch(() => this.fail("Google 3D is unavailable. Check the connection, browser, API key or daily quota. Continue in 2D."));
+  }
+
+  private initialize(): void {
+    if (this.disposed || this.failed || this.map || !this.library) return;
+    try {
+      const map = this.options.create(this.library);
+      this.map = map;
+      map.addEventListener("gmp-error", this.onError);
+      map.addEventListener("gmp-steadychange", this.onSteady);
+      this.options.attach(map, this.library);
+    } catch { this.onError(); }
+  }
+  private onError = (): void => this.fail("Google 3D could not start. Check browser support, authorization or the daily quota. Continue in 2D.");
+  private onSteady = (event: Event): void => {
+    if (!(event as Event & { isSteady?: boolean }).isSteady || this.failed || this.disposed) return;
+    this.ready = true;
+    clearTimeout(this.timer);
+    this.options.onLoading(false);
+  };
+  fail(message: string): void {
+    if (this.disposed || this.failed) return;
+    this.failed = true;
+    clearTimeout(this.timer);
+    this.options.onLoading(false);
+    this.options.onFailure(message);
+  }
+  dispose(): void {
+    this.disposed = true;
+    clearTimeout(this.timer);
+    this.map?.removeEventListener("gmp-error", this.onError);
+    this.map?.removeEventListener("gmp-steadychange", this.onSteady);
+    this.map?.remove();
+    this.map = undefined;
+  }
+}
