@@ -612,7 +612,7 @@ test("one discovery worker shares protected artifacts read-only with the API", (
   assert.equal(model.services["detector-source-seed"],undefined);
   assert.equal(model.services["detector-rollout-readiness"],undefined);
   const worker=model.services["terrain-detector-worker"];
-  assert.equal(Number(worker.mem_limit),1792*1024**2);assert.equal(Number(worker.memswap_limit),1792*1024**2);assert.equal(Number(worker.cpus),1);
+  assert.equal(Number(worker.mem_limit),1280*1024**2);assert.equal(Number(worker.memswap_limit),1280*1024**2);assert.equal(Number(worker.cpus),1);
   for(const mutate of [m=>{m.services.api.volumes.find(v=>v.source==="detector-data").read_only=false;},
     m=>{m.services["terrain-detector-worker"].mem_limit=2048*1024**2;},
     m=>{m.services["terrain-detector-worker"].environment.ROCKDEV_DISCOVERY_MODELS_ROOT="/downloaded-unpinned";},

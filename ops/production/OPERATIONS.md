@@ -28,7 +28,7 @@ Initialize `detector-data` with `detector-data-init`; sources live under
 `discovery/artifacts/sha256/`. The API receives the artifact volume read-only. Enable
 `ROCKDEV_DISCOVERY_ENABLED` together with the current spatial epoch and use the distinct
 `ROCKDEV_DISCOVERY_TOKEN_FILE` boundary. The worker is admitted by the existing host heavy-work
-scheduler with one CPU, 1792 MiB RAM and no swap. It checkpoints bounded jobs.
+scheduler with one CPU, 1280 MiB RAM and no swap. It checkpoints bounded jobs.
 
 Register verified native sources through the v5 source workflow; automatic DGT acquisition registers
 both terrain and orthophotos. Human boulder records queue source windows for both modalities, and
@@ -441,8 +441,10 @@ selection fetches combined evidence by candidate ID. Both require `rockdev.view`
 coverage geometry. Current source updates trigger bounded context reassessment without another
 native scan. Only explicit area exclusions and verified artificial footprints act as spatial vetoes.
 
-The current discovery worker uses 1792 MiB, one CPU and no swap. Keep the host's existing 1536 MiB
+The current discovery worker uses 1280 MiB, one CPU and no swap. Keep the host's existing 1536 MiB
 reserve and one heavy-job lock. Before enabling it, update the owning host's application profile to
-the same 1792 MiB budget. Native jobs checkpoint after at most 840 seconds; leases and receipt checks
+the same 1280 MiB budget. The smaller allocation lets the mainland queue run on the shared host
+without reducing its reserve. Qualify native LiDAR/imagery scans and learning in the exact worker
+image at this limit before activation. Native jobs checkpoint after at most 840 seconds; leases and receipt checks
 remain authoritative. Retain prior immutable release evidence for diagnosis and repair forward after
 cutover. Run the provider smoke script in the operator image with the current v4 catalog.

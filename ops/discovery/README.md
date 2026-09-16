@@ -76,8 +76,9 @@ identify the release operator rather than borrowing a person's user ID.
    --inventory /seed/context/release-inventory.json`. Retain its approval receipt. The API
    and DGT agent must share `ROCKDEV_DGT_AGENT_IMAGE_DIGEST`. The new agent refreshes the
    catalog before its queued-work cycle, associating the new policies with a fresh snapshot.
-7. Update only the Rockdev detector heavy-job budget to one CPU/1792MiB/no swap. Preserve
-   the host's1536MiB reserve and one-heavy-job lock. Resume the existing host scheduler;
+7. Update only the Rockdev detector heavy-job budget to one CPU/1280MiB/no swap. Preserve
+   the host's 1536MiB reserve and one-heavy-job lock. Keep the host admission budget and
+   the Compose container limit identical. Resume the existing host scheduler;
    source processing, native scans and learning checkpoint between bounded leases.
 8. Verify readiness, three discovery kinds, the beach's source evidence, unsuitable-only
    geology, actual urban exclusions, source annotation controls, names/POIs and both search

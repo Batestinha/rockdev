@@ -388,8 +388,8 @@ services:
     profiles: [heavy]
     restart: "no"
     image: ${ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE:?set a digest-pinned terrain-detector worker image}
-    mem_limit: 1792m
-    memswap_limit: 1792m
+    mem_limit: 1280m
+    memswap_limit: 1280m
     cpus: 1.0
     pids_limit: 128
     stop_grace_period: 45s

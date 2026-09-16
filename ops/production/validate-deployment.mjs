@@ -468,7 +468,7 @@ export function validateRenderedCompose(
     detectorWorker.environment?.ROCKDEV_DISCOVERY_DATA_ROOT === "/var/lib/rockdev-detector" &&
     detectorWorker.environment?.ROCKDEV_DISCOVERY_IMAGE_DIGEST === requireEnvironment(environment,"ROCKDEV_DISCOVERY_IMAGE_DIGEST") &&
     detectorWorker.environment?.ROCKDEV_DISCOVERY_TOKEN_FILE === "/run/secrets/detector-import-token" &&
-    Number(detectorWorker.mem_limit)===1792*1024**2 && Number(detectorWorker.memswap_limit)===1792*1024**2 &&
+    Number(detectorWorker.mem_limit)===1280*1024**2 && Number(detectorWorker.memswap_limit)===1280*1024**2 &&
     Number(detectorWorker.cpus)===1 && Number(detectorWorker.pids_limit)<=128 &&
     detectorWorker.environment?.ROCKDEV_HEAVY_RUN_ONCE === "true" &&
     JSON.stringify(detectorWorker.profiles) === JSON.stringify(["heavy"]) &&
