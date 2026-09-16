@@ -252,6 +252,14 @@ try {
   assert.equal(new Set(symbols.rendered.map(f => f.iconId)).size, 3);
   assert.equal(new Set(symbols.rendered.map(f => f.color)).size, 3);
   assert.equal(new Set(symbols.rendered.map(f => f.reviewColor)).size, 1);
+  const legendGroups=await evaluate(`(() => {const root=document.querySelector('[aria-label="Complete map legend"]');
+    return [...root.querySelectorAll('[role="group"]')].map(e=>({label:e.getAttribute('aria-label'),text:e.textContent}));})()`);
+  assert.equal(legendGroups.length,2);
+  assert.equal(legendGroups[0].label,'Direct boulder detection');
+  assert(legendGroups[0].text.includes('Boulder candidate')&&legendGroups[0].text.includes('Short cliff · gentle base'));
+  assert(!legendGroups[0].text.includes('Rockfall from adjacent cliff'));
+  assert.equal(legendGroups[1].label,'Plausible location to find boulders');
+  assert(legendGroups[1].text.includes('Rockfall from adjacent cliff')&&!legendGroups[1].text.includes('Boulder candidate'));
   assert(await evaluate("document.querySelector('[aria-label=\"Maps and discovery coverage\"]').textContent.includes('2 of 2 registered scan jobs')"));
   await record("distinct-kind-silhouettes-and-separate-review-badges", true);
   candidatePage.candidates.forEach(c => { c.location.coordinates = [-9.09066, 38.44043]; });
@@ -263,7 +271,7 @@ try {
   await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", ...group, button: "left", clickCount: 1 });
   await eventually(() => evaluate("document.querySelectorAll('[aria-label=\"Nearby discovery candidates\"] li').length===3"));
   const chooser = await evaluate("document.querySelector('[aria-label=\"Nearby discovery candidates\"]').textContent");
-  for(const label of ['Boulder candidate','Cliff-to-apron candidate','Short cliff · gentle base'])assert(chooser.includes(label));
+  for(const label of ['Boulder candidate','Rockfall from adjacent cliff','Short cliff · gentle base','Direct boulder detection','Plausible location to find boulders'])assert(chooser.includes(label));
   await record("overlapping-three-kinds-remain-individually-selectable", true);
   await click('button[aria-label="Inspect Short cliff · gentle base 3"]');
   await eventually(() => requests.some(r=>r.path.endsWith('/candidates/'+initialCandidatePage.candidates[2].candidateId)));
@@ -274,6 +282,8 @@ try {
   await evaluate(`(() => { const e=document.querySelector('[aria-label="Candidate kind"]');
     e.closest('.ant-select').querySelector('.ant-select-selector').dispatchEvent(new MouseEvent('mousedown',{bubbles:true})); })()`);
   await eventually(() => evaluate("!![...document.querySelectorAll('.ant-select-item-option')].find(e=>e.textContent.includes('Boulder candidate'))"));
+  const filterGroups=await evaluate("[...document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-group')].map(e=>e.textContent)");
+  assert.deepEqual(filterGroups,['Direct boulder detection','Plausible location to find boulders']);
   await evaluate("[...document.querySelectorAll('.ant-select-item-option')].find(e=>e.textContent.includes('Boulder candidate')).click()");
   await settle(true, 1);
   assert.equal((await facts()).rendered[0].candidateKind, 'BOULDER');

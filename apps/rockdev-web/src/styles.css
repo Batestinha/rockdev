@@ -229,6 +229,8 @@ body {
 
 .discovery-candidate-symbol { flex: 0 0 auto; }
 .legend-discovery-row { min-height: 32px; font-size: 12px; }
+.legend-candidate-group { flex: 0 0 auto; }
+.legend-candidate-group .legend-heading { display: block; }
 .legend-review-states { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; }
 .legend-additional summary { cursor: pointer; padding: 6px 0; font-weight: 600; }
 .legend-additional .legend-heading { display: block; }

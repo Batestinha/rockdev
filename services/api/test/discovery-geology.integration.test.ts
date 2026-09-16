@@ -9,6 +9,7 @@ import { discoveryDatabaseFixture } from "./discovery-database-fixture.js";
 import { DiscoveryService } from "../src/rockdev/discovery-service.js";
 import { discoveryArtificialExclusions, discoveryGeology } from "../src/rockdev/discovery-geology-service.js";
 import { discoveryDigest } from "../src/rockdev/discovery-support.js";
+import { discoveryScanConfiguration } from "../src/rockdev/discovery-scan-policy.js";
 
 const file = process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 const sha = "a".repeat(64);
@@ -51,8 +52,63 @@ describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS
       expect((await discoveryGeology(client,object,"BOULDER",{...observedUnsuitable(),composition:"MIXED"})).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,object,"LOW_CLIFF",observedUnsuitable("BASE"))).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,object,"LOW_CLIFF",observedUnsuitable("SOURCE_FACE"))).gate.decision).toBe("REJECT");
+      expect((await discoveryGeology(client,object,"CLIFF_TO_APRON",observedUnsuitable("BASE"))).gate.decision).toBe("NO_VETO");
+      expect((await discoveryGeology(client,object,"CLIFF_TO_APRON",observedUnsuitable("SOURCE_FACE"))).gate.decision).toBe("REJECT");
+      expect((await discoveryGeology(client,object,"CLIFF_TO_APRON",{...observedUnsuitable("SOURCE_FACE"),composition:"MIXED"})).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,await polygon(client,[30150,-24990,30154,-24986]),"BOULDER")).assessment.coverage).toBe("MISSING");
       expect(GeologicalAssessmentSchema.safeParse({...observedUnsuitable(),contexts:[{...observedUnsuitable().contexts[0],suitability:"SUITABLE"}]}).success).toBe(false);
+    });
+  },30_000);
+
+  it("publishes connected apron ground below a tall cliff while retaining source and landing artificial exclusions", async () => {
+    await isolated(async(client,service)=>{
+      await client.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
+      await client.query("UPDATE rockdev.geographic_search_snapshots SET active=false WHERE active");
+      const snapshot=randomUUID();
+      await client.query(`INSERT INTO rockdev.geographic_search_snapshots(snapshot_id,source_url,source_sha256,snapshot_at,license,attribution,coverage,entry_count,active)
+        VALUES($1,'https://example.org/isolated-connected-apron-fixture',$2,clock_timestamp(),'fixture','Fixture','{}',0,true)`,[snapshot,sha]);
+      // The apron is an L-shaped connected patch. A street in its concavity
+      // must not turn the bounding rectangle into the tested opportunity area.
+      const ring=[[30800,-25000],[30816,-25000],[30816,-24996],[30804,-24996],[30804,-24984],[30800,-24984],[30800,-25000]];
+      const footprint=(await client.query(`SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON($1),3763),4326))::jsonb g`,
+        [JSON.stringify({type:"Polygon",coordinates:[ring]})])).rows[0].g;
+      const face=await polygon(client,[30797,-25000,30800,-24984]),landing=await point(client,30802,-24990);
+      for(const [name,kind,bounds] of [
+        ["beside-apron","ROAD_SURFACE",[30804,-24996,30816,-24984]],
+        ["crossing-apron","ROAD_SURFACE",[30808,-25000,30812,-24996]],
+        ["retaining-wall","ARTIFICIAL_STRUCTURE",[30832,-25000,30835,-24984]],
+      ] as const) await client.query(`INSERT INTO rockdev.discovery_exclusion_features(snapshot_id,feature_id,kind,geometry,properties)
+        VALUES($1,$2,$3,ST_Multi(ST_GeomFromGeoJSON($4)),'{}')`,[snapshot,name,kind,JSON.stringify(await polygon(client,[...bounds]))]);
+      expect(await discoveryArtificialExclusions(client,footprint,"CLIFF_TO_APRON",face,footprint,landing)).toEqual([]);
+      expect(await discoveryArtificialExclusions(client,footprint,"CLIFF_TO_APRON",face,footprint,await point(client,30810,-24998)))
+        .toContain(`ARTIFICIAL_LANDING_ROAD_SURFACE:${snapshot}:crossing-apron`);
+      expect(await discoveryArtificialExclusions(client,footprint,"CLIFF_TO_APRON",await polygon(client,[30832,-25000,30835,-24984]),footprint,landing))
+        .toContain(`ARTIFICIAL_ARTIFICIAL_STRUCTURE:${snapshot}:retaining-wall`);
+
+      const bounds:[number,number,number,number]=[30720,-25088,31232,-24576],sourceId=`apron-${randomUUID()}`;
+      const payload={terrain:{source:{sourceId,sourceVersion:"v1",nativeCrs:"EPSG:3763",resolutionMetres:.5,
+        license:"Fixture",attribution:"Fixture",analysisAllowed:true,assets:[{fileName:"fixture.tif",sha256:sha,byteSize:100,metricBounds:bounds}]},
+        cell:{bounds,haloMetres:256},sourceManifestSha256:sha},configuration:{...discoveryScanConfiguration}};
+      const native=DiscoveryNativeRunSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-native-run.v1",modality:"LIDAR",engine:"GEOMETRY",
+        sourceEvidence:{sourceId,sourceSha256:sha,crs:"EPSG:3763",resolutionMetres:.5,metricBounds:bounds,coreBounds:bounds},
+        candidates:[{stableKey:"connected-gentle-apron",kind:"CLIFF_TO_APRON",location:landing,footprint,base:footprint,sourceFace:face,
+          metrics:{heightMetres:22.8,heightUncertaintyMetres:.5,faceSlopeDegrees:60,baseMeanSlopeDegrees:6.2,baseP90SlopeDegrees:12,
+            baseMaxStepMetres:.4,prominenceMetres:null,areaSquareMetres:112},score:.4,
+          reasonCodes:["CONNECTED_GENTLE_APRON","ROUGHNESS_RANKING_ONLY"],reviewFlags:["ROCK_MATERIAL_UNVERIFIED"]}],
+        statistics:{minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5,apronPolicy:"connected-gentle-base-v1"}});
+      const id=randomUUID(),lease=randomUUID(),workSha=discoveryDigest({id,payload});
+      await client.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,lease_id,lease_until)
+        VALUES($1,$2,'SCAN',$3,$2,'MAINLAND','RUNNING',$4,clock_timestamp()+interval '5 minutes')`,[id,workSha,JSON.stringify(payload),lease]);
+      await service.publish({jobId:id,leaseId:lease,workSha256:workSha,receipt:{schemaVersion:1,contract:"topomare.rockdev.discovery-scan-receipt.v1",status:"COMPLETED",
+        runs:[native],artifacts:[],imageDigest:`sha256:${sha}`,resources:{wallSeconds:1,peakRssMiB:100,cpuThreads:1}}});
+      const row=(await client.query("SELECT id,object_id FROM rockdev.discovery_candidates WHERE job_id=$1",[id])).rows[0];
+      const resolved=await service.candidate(row.id);
+      expect(resolved).toMatchObject({candidateKind:"CLIFF_TO_APRON",excluded:false,exclusionReasons:[],geologicalDecision:"NO_VETO",
+        metrics:{heightMetres:22.8,baseMeanSlopeDegrees:6.2},base:footprint,sourceFace:face});
+      expect(resolved?.footprint.coordinates[0]).toHaveLength(7);
+      const [longitude,latitude]=landing.coordinates;
+      expect((await service.map({west:longitude-.001,south:latitude-.001,east:longitude+.001,north:latitude+.001})).candidates)
+        .toContainEqual(expect.objectContaining({objectId:row.object_id,candidateKind:"CLIFF_TO_APRON"}));
     });
   },30_000);
 

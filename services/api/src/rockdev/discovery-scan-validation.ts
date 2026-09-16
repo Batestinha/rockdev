@@ -2,7 +2,7 @@ import type { DiscoveryScanPayload, DiscoveryScanReceiptSchema } from "@topomare
 import type { z } from "zod";
 import { discoveryFail } from "./discovery-support.js";
 import { discoverySceneMetricBounds } from "./discovery-scene-geometry.js";
-import { discoveryScanConfiguration } from "./discovery-scan-policy.js";
+import { discoveryApronPolicy, discoveryScanConfiguration } from "./discovery-scan-policy.js";
 import { validateDiscoverySurfaceRun } from "./discovery-visual-surface-context.js";
 
 type Receipt=z.infer<typeof DiscoveryScanReceiptSchema>;
@@ -35,11 +35,16 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
     // Older immutable receipts remain readable. New requests must attest the
     // issued height range for every engine, including geometry and box-only
     // models; candidate eligibility is enforced separately by the current view.
-    if((payload.configuration.policyVersion==="discovery-v5.6"||payload.configuration.maximumBoulderHeightMetres!==undefined)&&
+    if((payload.configuration.policyVersion===discoveryScanConfiguration.policyVersion||
+        payload.configuration.policyVersion==="discovery-v5.6"||payload.configuration.maximumBoulderHeightMetres!==undefined)&&
       (run.statistics.minimumBoulderHeightMetres!==(payload.configuration.minimumBoulderHeightMetres??discoveryScanConfiguration.minimumBoulderHeightMetres)||
        run.statistics.maximumBoulderHeightMetres!==(payload.configuration.maximumBoulderHeightMetres??discoveryScanConfiguration.maximumBoulderHeightMetres)))
       discoveryFail("scan_height_policy_binding","detector run differs from its issued boulder height range");
-    if(run.engine==="GEOMETRY")continue;
+    if(run.engine==="GEOMETRY") {
+      if(payload.configuration.policyVersion===discoveryScanConfiguration.policyVersion&&run.statistics.apronPolicy!==discoveryApronPolicy)
+        discoveryFail("scan_apron_policy_binding","geometric run does not attest connected gentle ground below the source cliff");
+      continue;
+    }
     const config=payload.configuration,stats=run.statistics,window=Number(config[terrain?"terrainWindowPixels":"visualWindowPixels"]??256);
     const overlap=Math.min(Math.floor(window/2),Math.max(16,Number(config[terrain?"terrainWindowOverlapPixels":"visualWindowOverlapPixels"]??(terrain?32:128))));
     const threshold=Number(config[terrain?"terrainModelScoreThreshold":"visualScoreThreshold"]??(model||terrain?0.35:0.03));

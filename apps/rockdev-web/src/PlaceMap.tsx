@@ -49,7 +49,7 @@ import {
 } from "./terrain-selection.js";
 import { AnalyticalTerrainSampler, type TerrainSampleStatus } from "./terrain-sampler.js";
 import {
-  candidatePresentation, candidateStatusPresentation, lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage,
+  candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage,
   RESTRICTED_TRAIL_CASING, trailPresentation,
 } from "./presentation-registry.js";
 import {
@@ -1187,6 +1187,7 @@ export function PlaceMap({
               setCandidateChoices(undefined); onDetectorCandidateSelectRef.current?.(candidate.candidateId); }}>
             <DiscoveryCandidateSymbol kind={candidate.candidateKind} status={candidate.status}/>
             <span><strong>{candidatePresentation[candidate.candidateKind].label}</strong>
+              <small>{candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label}</small>
               <small>{candidateStatusPresentation[candidate.status].label} · Rank {candidate.score.toFixed(2)}</small>
               <small>{candidate.location.coordinates[1].toFixed(6)}, {candidate.location.coordinates[0].toFixed(6)}</small></span>
           </button></li>)}</ul>

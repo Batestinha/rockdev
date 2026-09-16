@@ -346,13 +346,12 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
     });
   },30_000);
 
-  it("rescans completed source cells once when inference policy changes without rewriting old evidence",async()=>{
+  it.each(["LIDAR","VISUAL"] as const)("rescans completed %s source cells once when inference policy changes without rewriting old evidence",async modality=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
-      const service=new DiscoveryService(pool),registered=await source(c,service,"VISUAL");
-      const prior=(await c.query("SELECT id,payload FROM rockdev.discovery_jobs WHERE payload->'imagery'->'source'->>'sourceId'=$1",[registered.manifest.sourceId])).rows[0];
-      const {maximumBoulderHeightMetres:oldMaximum,...oldConfiguration}=prior.payload.configuration;
-      expect(oldMaximum).toBe(5);
-      const oldPayload={...prior.payload,configuration:{...oldConfiguration,policyVersion:"discovery-v5.5",bootstrapPolicy:"previous-prompts",preserveScenes:true}};
+      const service=new DiscoveryService(pool),registered=await source(c,service,modality);
+      const prior=(await c.query(`SELECT id,payload FROM rockdev.discovery_jobs
+        WHERE coalesce(payload->'imagery'->'source'->>'sourceId',payload->'terrain'->'source'->>'sourceId')=$1`,[registered.manifest.sourceId])).rows[0];
+      const oldPayload={...prior.payload,configuration:{...prior.payload.configuration,policyVersion:"discovery-v5.6",preserveScenes:true}};
       // A retained completed old job is immutable history; reconciliation must
       // issue a new request and keep the old one available until it completes.
       const oldSha=discoveryDigest({kind:"SCAN",payload:oldPayload}),oldId=discoveryUuid(oldSha);
@@ -360,13 +359,15 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
         VALUES($1,$2,'SCAN',$3,$2,'MAINLAND',0,'COMPLETED',clock_timestamp())`,[oldId,oldSha,JSON.stringify(oldPayload)]);
       expect(await pendingDiscoveryReconciliation(c)).toBe(true);
       expect(await reconcileDiscoveryScans(c)).toBe(1);
-      const jobs=(await c.query("SELECT id,state,payload FROM rockdev.discovery_jobs WHERE payload->'imagery'->'source'->>'sourceId'=$1",[registered.manifest.sourceId])).rows;
+      const jobs=(await c.query(`SELECT id,state,payload FROM rockdev.discovery_jobs
+        WHERE coalesce(payload->'imagery'->'source'->>'sourceId',payload->'terrain'->'source'->>'sourceId')=$1`,[registered.manifest.sourceId])).rows;
       expect(jobs).toHaveLength(3);
       expect(jobs.find(row=>row.id===oldId)).toMatchObject({state:"COMPLETED",payload:oldPayload});
       const replacement=jobs.find(row=>row.id!==prior.id&&row.id!==oldId)!;
       expect(replacement).toMatchObject({state:"QUEUED",payload:{configuration:{...discoveryScanConfiguration,preserveScenes:true}}});
-      expect(replacement.payload.configuration).toMatchObject({policyVersion:"discovery-v5.6",minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5});
+      expect(replacement.payload.configuration).toMatchObject({policyVersion:"discovery-v5.7",minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5});
       expect(replacement.payload.imagery).toEqual(oldPayload.imagery);
+      expect(replacement.payload.terrain).toEqual(oldPayload.terrain);
       expect(await pendingDiscoveryReconciliation(c)).toBe(false);
       expect(await reconcileDiscoveryScans(c)).toBe(0);
     });

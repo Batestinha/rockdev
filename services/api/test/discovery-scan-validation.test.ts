@@ -19,10 +19,11 @@ function fixture() {
   return {payload,receipt};
 }
 describe("issued discovery scan evidence",()=>{
-  it("binds the current boulder height range for geometry and visual runs while preserving old receipts",()=>{
+  it.each(["discovery-v5.6","discovery-v5.7"])("binds the boulder height range for geometry and visual runs under %s while preserving old receipts",policyVersion=>{
     const {payload,receipt}=fixture();
     expect(()=>validateDiscoveryScanReceipt(payload,receipt)).not.toThrow();
-    Object.assign(payload.configuration,{policyVersion:"discovery-v5.6",minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5});
+    Object.assign(payload.configuration,{policyVersion,minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5});
+    receipt.runs[0]!.statistics.apronPolicy="connected-gentle-base-v1";
     for(const run of receipt.runs)Object.assign(run.statistics,{minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5});
     expect(()=>validateDiscoveryScanReceipt(payload,receipt)).not.toThrow();
     for(let index=0;index<receipt.runs.length;index++)for(const field of ["minimumBoulderHeightMetres","maximumBoulderHeightMetres"] as const) {
@@ -32,6 +33,26 @@ describe("issued discovery scan evidence",()=>{
         expect(()=>validateDiscoveryScanReceipt(payload,changed)).toThrow(expect.objectContaining({code:"scan_height_policy_binding"}));
       }
     }
+  });
+  it("requires connected-base attestation only from current geometry and retains the height defaults",()=>{
+    const {payload,receipt}=fixture();
+    payload.configuration.policyVersion="discovery-v5.7";
+    for(const run of receipt.runs)Object.assign(run.statistics,{minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5});
+    for(const apronPolicy of [undefined,"circular-rough-apron",false]) {
+      if(apronPolicy===undefined)delete receipt.runs[0]!.statistics.apronPolicy;
+      else receipt.runs[0]!.statistics.apronPolicy=apronPolicy;
+      expect(()=>validateDiscoveryScanReceipt(payload,receipt)).toThrow(expect.objectContaining({code:"scan_apron_policy_binding"}));
+    }
+    receipt.runs[0]!.statistics.apronPolicy="connected-gentle-base-v1";
+    expect(()=>validateDiscoveryScanReceipt(payload,receipt)).not.toThrow();
+    delete receipt.runs[0]!.statistics.maximumBoulderHeightMetres;
+    expect(()=>validateDiscoveryScanReceipt(payload,receipt)).toThrow(expect.objectContaining({code:"scan_height_policy_binding"}));
+
+    // An immutable v5.6 receipt predates connected-base geometry and remains valid.
+    payload.configuration.policyVersion="discovery-v5.6";
+    receipt.runs[0]!.statistics.maximumBoulderHeightMetres=5;
+    delete receipt.runs[0]!.statistics.apronPolicy;
+    expect(()=>validateDiscoveryScanReceipt(payload,receipt)).not.toThrow();
   });
   it("requires both independent engines before completing a combined scan",()=>{
     const {payload,receipt}=fixture();expect(()=>validateDiscoveryScanReceipt(payload,receipt)).not.toThrow();
@@ -64,7 +85,8 @@ describe("issued discovery scan evidence",()=>{
   });
   it("requires the issued height range from both trained model engines",()=>{
     const {payload,receipt}=fixture();
-    Object.assign(payload.configuration,{policyVersion:"discovery-v5.6",minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5});
+    Object.assign(payload.configuration,{policyVersion:"discovery-v5.7",minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5});
+    receipt.runs[0]!.statistics.apronPolicy="connected-gentle-base-v1";
     const trained=(modality:"lidar"|"visual")=>{
       const sha=discoveryDigest(modality),snapshot=discoveryDigest(`${modality}-snapshot`);
       return {key:`discovery/artifacts/sha256/${sha.slice(0,2)}/${sha}`,sha256:sha,byteSize:100,mediaType:"application/octet-stream",

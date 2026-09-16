@@ -5,5 +5,8 @@ export const discoveryScanConfiguration = {
   minimumFaceSlopeDegrees: 45, baseMaximumMeanSlopeDegrees: 10, baseMaximumP90SlopeDegrees: 15,
   baseMaximumStepMetres: .5, baseAlongMetres: 3, baseOutwardMetres: 3,
   visualWindowPixels: 256, visualWindowOverlapPixels: 128,
-  policyVersion: "discovery-v5.6", bootstrapPolicy: "aerial-rock-v2", objectExtentPolicy: "individual-object-extent-v1",
+  policyVersion: "discovery-v5.7", bootstrapPolicy: "aerial-rock-v2", objectExtentPolicy: "individual-object-extent-v1",
 } as const;
+
+/** Geometry receipts must identify the connected-base implementation. */
+export const discoveryApronPolicy = "connected-gentle-base-v1";

@@ -3,7 +3,7 @@
 # Build from a frozen source archive. The retained operator supplies the exact
 # installed compiler/dependencies; no package installation or ML/model rebuild.
 
-FROM ghcr.io/batestinha/rockdev-operator@sha256:84ee6dc11d62bd957ebd53009499a9dfe40f33efb568d9752597cdccd5bd558c AS quality-api-build
+FROM ghcr.io/batestinha/rockdev-operator@sha256:cef30a2eb19333ecf25e65ffb831bd0c86da8f211ed3d0be767a41cb3a8ab679 AS quality-api-build
 # Refuse new dependency declarations against retained node_modules. Contracts
 # and API are rebuilt; the other workspace packages remain in the pinned base.
 COPY services/api/package.json /tmp/rockdev-quality-api-package.json
@@ -23,7 +23,7 @@ RUN --network=none export NODE_OPTIONS=--max-old-space-size=1280 \
     && npm --workspace @topomare/rockdev-api run build \
     && npm --workspace @topomare/rockdev-terrain-detector-worker run build
 
-FROM ghcr.io/batestinha/rockdev-api@sha256:a63095f2dad23510cb7a5682f43179d5250c5890c399dd0dcaef01f4d4de8525 AS api
+FROM ghcr.io/batestinha/rockdev-api@sha256:acc7fa27519d19902d031c679c9b7ec5ed7e10dbc87bee0aaf20e3f3f9b6102f AS api
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
@@ -38,7 +38,7 @@ COPY --from=quality-api-build /src/packages/contracts/dist/ /app/packages/contra
 USER 62004:62004
 # The base's /app working directory, entrypoint, command and environment remain.
 
-FROM ghcr.io/batestinha/rockdev-terrain-detector-worker@sha256:f7fe41d9131b8f73d54bb8392cd7a5638548c3d566a591a91778005386b535ab AS terrain-detector-worker
+FROM ghcr.io/batestinha/rockdev-terrain-detector-worker@sha256:c15959c315cb7fa0625b6b3dfe46c177468afc641269453fde3716ea2684d7a4 AS terrain-detector-worker
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
@@ -58,7 +58,7 @@ ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
-COPY db/migrations/105_discovery_completed_scan_context.sql db/migrations/106_discovery_road_corridors.sql db/migrations/107_discovery_visual_surface_context.sql db/migrations/108_discovery_bootstrap_visual_review.sql db/migrations/109_discovery_candidate_height_range.sql /src/db/migrations/
+COPY db/migrations/105_discovery_completed_scan_context.sql db/migrations/106_discovery_road_corridors.sql db/migrations/107_discovery_visual_surface_context.sql db/migrations/108_discovery_bootstrap_visual_review.sql db/migrations/109_discovery_candidate_height_range.sql db/migrations/110_discovery_apron_source_height.sql /src/db/migrations/
 COPY scripts/import-discovery-road-corridors.ts /src/scripts/
 COPY scripts/lib/road-corridors.ts /src/scripts/lib/
 COPY scripts/prepare-road-corridors.py /src/scripts/

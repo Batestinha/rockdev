@@ -206,7 +206,84 @@ class DiscoveryNativeTest(unittest.TestCase):
         candidates = D.aprons(z, valid, slope, rasterio.transform.from_origin(0,100,.5,.5), "EPSG:3763", D.DEFAULTS, [0,0,100,100])
         self.assertGreater(len(candidates), 0)
         self.assertTrue(all(c["kind"] == "CLIFF_TO_APRON" and c["sourceFace"] and c["base"] for c in candidates))
-        self.assertTrue(all(c["metrics"]["heightMetres"] >= 4 for c in candidates))
+        self.assertTrue(all(c["metrics"]["heightMetres"] > 5 for c in candidates))
+
+    def test_smooth_base_below_tall_cliff_is_an_opportunity(self):
+        x, y, z = self.scene()
+        z += 20*np.clip((35-x)/.5, 0, 1)
+        candidates = [c for c in self.scan(z) if c["kind"] == "CLIFF_TO_APRON"]
+        self.assertGreater(len(candidates), 0)
+        for candidate in candidates:
+            self.assertAlmostEqual(candidate["metrics"]["heightMetres"], 20)
+            self.assertAlmostEqual(candidate["metrics"]["baseMeanSlopeDegrees"], 0)
+            self.assertIn("GROUND_ROUGHNESS_RANKING_ONLY", candidate["reasonCodes"])
+            base = shape(transform_geom("EPSG:4326", "EPSG:3763", candidate["base"]))
+            self.assertGreaterEqual(base.bounds[0], 35.49)
+            self.assertAlmostEqual(base.area, candidate["metrics"]["areaSquareMetres"], delta=.02)
+
+    def test_rockfall_source_height_is_strictly_above_five_metres(self):
+        for height in (3., 5., 5.01, 8., 20.):
+            with self.subTest(height=height):
+                x, y, z = self.scene()
+                z += height*np.clip((35-x)/.5, 0, 1)
+                candidates = [c for c in self.scan(z) if c["kind"] == "CLIFF_TO_APRON"]
+                self.assertEqual(bool(candidates), height > 5)
+                self.assertTrue(all(abs(c["metrics"]["heightMetres"]-height) < .01 for c in candidates))
+
+    def test_downhill_runout_does_not_inflate_a_short_cliff_source(self):
+        x, y, z = self.scene()
+        z += 4*np.clip((35-x)/.5, 0, 1)-.1*x
+        self.assertFalse(any(c["kind"] == "CLIFF_TO_APRON" for c in self.scan(z)))
+
+    def test_tall_boulder_is_not_an_adjacent_cliff_source(self):
+        x, y, z = self.scene()
+        z += 12*((x >= 25) & (x <= 33) & (y >= 25) & (y <= 33))
+        self.assertFalse(any(c["kind"] == "CLIFF_TO_APRON" for c in self.scan(z)))
+
+    def test_distant_block_cannot_supply_a_rockfall_source_outside_object_halo(self):
+        x, y, z = self.scene(768)
+        z += np.maximum(260-x, 0)*.35
+        z[(x >= 150) & (x <= 162) & (y >= 176) & (y <= 188)] = 148
+        candidates = self.scan(z, bounds=[256,256,384,384])
+        self.assertFalse(any(c["kind"] == "CLIFF_TO_APRON" for c in candidates))
+
+    def test_connected_apron_base_does_not_borrow_disconnected_flat_ground(self):
+        _, _, z = self.scene(80)
+        valid = np.ones_like(z, bool)
+        slope = np.full_like(z, 50.)
+        # Tiny landing next to a large gentle patch, separated by steep ground.
+        slope[39:42, 39:42] = 3.
+        slope[20:60, 45:65] = 3.
+        affine = rasterio.transform.from_origin(0,40,.5,.5)
+        self.assertIsNone(D.connected_apron_base(z, valid, slope, affine, 40,40))
+        # A one-cell drainage strip still cannot establish a usable ground patch.
+        slope[40, 20:60] = 3.
+        slope[:, 45:65] = 50.
+        self.assertIsNone(D.connected_apron_base(z, valid, slope, affine, 40,40))
+
+    def test_connected_apron_base_stops_at_missing_data(self):
+        _, _, z = self.scene(80)
+        valid = np.ones_like(z, bool)
+        slope = np.zeros_like(z)
+        valid[:, 41:44] = False
+        valid[:39, :41] = False
+        valid[42:, :41] = False
+        valid[:, :39] = False
+        self.assertIsNone(D.connected_apron_base(z, valid, slope,
+            rasterio.transform.from_origin(0,40,.5,.5), 40,40))
+
+    def test_base_roughness_ranks_but_does_not_veto_smooth_opportunities(self):
+        x, y, flat = self.scene(80)
+        affine = rasterio.transform.from_origin(0,40,.5,.5)
+        valid = np.ones_like(flat, bool)
+        rough = flat + .1*np.sin(x)*np.cos(y)
+        flat_base = D.connected_apron_base(flat, valid, np.zeros_like(flat), affine, 40,40)
+        _, slope, _, _ = D.terrain_arrays(rough, valid, .5)
+        rough_base = D.connected_apron_base(rough, valid, slope, affine, 40,40)
+        self.assertIsNotNone(flat_base)
+        self.assertIsNotNone(rough_base)
+        self.assertAlmostEqual(flat_base[-1], 0)
+        self.assertGreater(rough_base[-1], flat_base[-1])
 
     def test_half_open_core_ownership_preserves_adjacent_objects(self):
         x, y, z = self.scene()
@@ -235,6 +312,8 @@ class DiscoveryNativeTest(unittest.TestCase):
             self.assertEqual(result["engine"], "GEOMETRY")
             self.assertGreater(len(result["candidates"]), 0)
             self.assertEqual(result["statistics"]["maximumBoulderHeightMetres"], 5.)
+            self.assertEqual(result["statistics"]["apronPolicy"], "connected-gentle-base-v1")
+            self.assertEqual(result["statistics"]["apronMinimumSourceHeightExclusiveMetres"], 5.)
             self.assertEqual(result["statistics"]["bouldersRejectedByExposedHeight"], 1)
             self.assertEqual(result["statistics"]["maximumRejectedBoulderHeightMetres"], 7.)
             self.assertTrue(all(c["metrics"]["heightMetres"] <= 5 for c in result["candidates"] if c["kind"] == "BOULDER"))

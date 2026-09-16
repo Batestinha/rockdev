@@ -1,8 +1,7 @@
 import { Typography } from "antd";
-import type { DiscoveryMapMarker } from "@topomare/rockdev-contracts";
 import { DiscoveryCandidateSymbol } from "./DiscoveryCandidateSymbol.js";
 import {
-  candidatePresentation, candidateStatusPresentation, lifecyclePresentation,
+  candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation,
   mapOverlayPresentation, placeKindPresentation, RESTRICTED_TRAIL_CASING,
   trailPresentation,
 } from "./presentation-registry.js";
@@ -20,10 +19,13 @@ export function MapLegend() {
   return (
     <aside className="rockdev-map-legend" aria-label="Complete map legend" tabIndex={0}>
       <Typography.Text strong>Map legend</Typography.Text>
-      <Typography.Text className="legend-heading">Candidate kind</Typography.Text>
-      {(Object.keys(candidatePresentation) as DiscoveryMapMarker["candidateKind"][]).map(kind => <span className="legend-row legend-discovery-row" key={kind}>
-        <DiscoveryCandidateSymbol kind={kind}/>{candidatePresentation[kind].label}
-      </span>)}
+      {Object.values(candidateGroupPresentation).map(group => <div className="legend-candidate-group" role="group" aria-label={group.label} key={group.label}>
+        <Typography.Text className="legend-heading">{group.label}</Typography.Text>
+        {group.kinds.map(kind => <span className="legend-row legend-discovery-row" key={kind}>
+          <DiscoveryCandidateSymbol kind={kind}/>{candidatePresentation[kind].label}
+        </span>)}
+        <Typography.Text type="secondary">{group.heightLabel}</Typography.Text>
+      </div>)}
       <Typography.Text className="legend-heading">Review badge</Typography.Text>
       <div className="legend-review-states">{Object.values(candidateStatusPresentation).map(item => <span className="legend-row" key={item.label}>
         <Swatch color={item.color} glyph={item.glyph}/>{item.label}

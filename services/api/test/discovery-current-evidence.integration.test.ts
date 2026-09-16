@@ -35,10 +35,10 @@ async function proposal(c:PoolClient,job:Scan,options:{objectId?:string;engine?:
         geologicalGate:{decision:"NO_VETO",scoreContribution:0,reasonCodes:[],evidenceIds:[]},exclusionReasons:[]})]);
   return {id,objectId};
 }
-async function observe(c:PoolClient,objectId:string,presence:"PRESENT"|"ABSENT"|"UNCERTAIN") {
+async function observe(c:PoolClient,objectId:string,presence:"PRESENT"|"ABSENT"|"UNCERTAIN",kind="BOULDER") {
   const id=randomUUID();
   await c.query(`INSERT INTO rockdev.discovery_observations(id,object_id,revision,actor_user_id,request_sha256,observation,presence,method,observed_at)
-    VALUES($1,$2,1,$3,$4,$5,$6,'TERRAIN',clock_timestamp())`,[id,objectId,randomUUID(),discoveryDigest(id),JSON.stringify({kind:"BOULDER",presence}),presence]);
+    VALUES($1,$2,1,$3,$4,$5,$6,'TERRAIN',clock_timestamp())`,[id,objectId,randomUUID(),discoveryDigest(id),JSON.stringify({kind,presence}),presence]);
   return id;
 }
 async function current(c:PoolClient,source:string) {
@@ -64,6 +64,47 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
       expect(await current(c,source)).not.toContain(delayed.id);
       await c.query("SET LOCAL ROLE rockdev_api");
       expect(await current(c,source)).toEqual([otherCell.id,visual.id].sort());
+    });
+  },30_000);
+
+  it("requires apron source height strictly above 5 m immediately without losing old measurements or human review",async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      await c.query(await readFile(new URL("../../../db/migrations/109_discovery_candidate_height_range.sql",import.meta.url),"utf8"));
+      const source=randomUUID(),job=await scan(c,source),samples=[];
+      for(const [height,reason] of [[4.051,"APRON_SOURCE_HEIGHT_NOT_ABOVE_SHORT_CLIFF_MAXIMUM"],
+        [5,"APRON_SOURCE_HEIGHT_NOT_ABOVE_SHORT_CLIFF_MAXIMUM"],[5.01,null],[22.8,null],[80,null],
+        [null,"APRON_SOURCE_HEIGHT_UNVERIFIED"],["5.01","APRON_SOURCE_HEIGHT_UNVERIFIED"]] as const) {
+        const candidate=await proposal(c,job,{kind:"CLIFF_TO_APRON",height,x:30800+samples.length*5});
+        samples.push({...candidate,height,reason});
+      }
+      const legacy=await proposal(c,job,{kind:"CLIFF_TO_APRON",omitHeight:true,x:30840});
+      const observation=await observe(c,samples[1]!.objectId,"PRESENT","CLIFF_TO_APRON");
+      await observe(c,samples[5]!.objectId,"PRESENT","CLIFF_TO_APRON");
+      const original=(await c.query("SELECT id,payload FROM rockdev.discovery_candidates WHERE job_id=$1 ORDER BY id",[job.id])).rows;
+      expect((await c.query("SELECT id FROM rockdev.discovery_effective_candidates WHERE source_id=$1 AND NOT excluded",[source])).rowCount).toBe(8);
+      await c.query(await readFile(new URL("../../../db/migrations/110_discovery_apron_source_height.sql",import.meta.url),"utf8"));
+      await c.query("SET LOCAL ROLE rockdev_api");
+      const effective=(await c.query("SELECT id,excluded,exclusion_reasons,presence,geological_gate FROM rockdev.discovery_effective_candidates WHERE source_id=$1",[source])).rows;
+      for(const sample of samples)expect(effective.find(row=>row.id===sample.id)).toMatchObject({
+        excluded:sample.reason!==null,exclusion_reasons:sample.reason?[sample.reason]:[],geological_gate:{decision:"NO_VETO"},
+      });
+      expect(effective.find(row=>row.id===legacy.id)).toMatchObject({excluded:true,exclusion_reasons:["APRON_SOURCE_HEIGHT_UNVERIFIED"]});
+      expect(effective.find(row=>row.id===samples[1]!.id)).toMatchObject({presence:"PRESENT",excluded:true});
+      const location=(await c.query("SELECT ST_X(location) x,ST_Y(location) y FROM rockdev.discovery_objects WHERE id=$1",[samples[0]!.objectId])).rows[0];
+      const bounds={west:location.x-.01,east:location.x+.01,south:location.y-.01,north:location.y+.01},service=new DiscoveryService(pool);
+      expect((await service.map(bounds)).candidates.map(row=>row.candidateId).sort()).toEqual(samples.filter(row=>row.reason===null).map(row=>row.id).sort());
+      expect((await service.map({...bounds,includeExcluded:"true"})).candidates).toHaveLength(8);
+      expect(await service.candidate(samples[1]!.id)).toMatchObject({excluded:true,metrics:{heightMetres:5},status:"CONFIRMED",
+        exclusionReasons:["APRON_SOURCE_HEIGHT_NOT_ABOVE_SHORT_CLIFF_MAXIMUM"]});
+      expect(await service.candidate(samples[5]!.id)).toMatchObject({excluded:true,metrics:{heightMetres:null},
+        exclusionReasons:["APRON_SOURCE_HEIGHT_UNVERIFIED"]});
+      expect(await service.candidate(samples[3]!.id)).toMatchObject({excluded:false,metrics:{heightMetres:22.8}});
+      expect((await c.query("SELECT id,payload FROM rockdev.discovery_candidates WHERE job_id=$1 ORDER BY id",[job.id])).rows).toEqual(original);
+      expect((await c.query("SELECT presence FROM rockdev.discovery_observations WHERE id=$1",[observation])).rows).toEqual([{presence:"PRESENT"}]);
+      await c.query("RESET ROLE");
+      await scan(c,source);
+      expect((await c.query("SELECT id,excluded,exclusion_reasons FROM rockdev.discovery_effective_candidates WHERE source_id=$1 ORDER BY id",[source])).rows)
+        .toEqual([samples[1]!,samples[5]!].map(sample=>({id:sample.id,excluded:true,exclusion_reasons:[sample.reason]})).sort((a,b)=>a.id.localeCompare(b.id)));
     });
   },30_000);
 
@@ -185,10 +226,13 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
         const geometry=await proposal(c,await scan(c,randomUUID()),{objectId:known.objectId,height:8.633});
         expect(await effective(geometry.objectId)).toMatchObject({engine:"GEOMETRY",excluded:true,exclusion_reasons:["BOULDER_HEIGHT_ABOVE_MAXIMUM"]});
       }
-      const apron=await proposal(c,await scan(c,randomUUID()),{kind:"CLIFF_TO_APRON",height:3});
+      const apron=await proposal(c,await scan(c,randomUUID()),{kind:"CLIFF_TO_APRON",height:8});
       expect(await effective(apron.objectId)).toMatchObject({excluded:false,exclusion_reasons:[]});
       await observe(c,apron.objectId,"PRESENT");
       expect(await effective(apron.objectId)).toMatchObject({excluded:true,presence:"PRESENT",exclusion_reasons:["BOULDER_HEIGHT_UNVERIFIED"]});
+      const reclassifiedBoulder=await proposal(c,await scan(c,randomUUID()),{height:8});
+      await observe(c,reclassifiedBoulder.objectId,"PRESENT","CLIFF_TO_APRON");
+      expect(await effective(reclassifiedBoulder.objectId)).toMatchObject({excluded:true,presence:"PRESENT",exclusion_reasons:["APRON_SOURCE_HEIGHT_UNVERIFIED"]});
     });
   },30_000);
 });

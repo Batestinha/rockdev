@@ -26,9 +26,13 @@ the original manifest digest. It has no dependency on the previous proposal-only
 * Short attached faces require an actual toe and crest, height 2–5 m, face slope at least 45° and
   a contiguous 3×3 m base. Base mean slope must be at most 10°, p90 at most 15°, and observed step
   at most 0.5 m. Unresolved crests are not assigned a fabricated short height.
-* Cliff-to-apron proposals independently follow steep source faces downslope using D8 descent
-  and inspect gentle rough receiving terrain. Their source-face and landing geometries remain
-  separate for geological and artificial-surface checks.
+* Rockfall search locations require a measured source cliff strictly above 5 m, then inspect
+  connected gentle receiving ground at its toe or along D8 descent below it. The base must
+  provide at least 9 m² of observed ground at no more than 18° slope, including a resolved
+  2×2 m core; the bounded search extends 12 m around its anchor. Roughness ranks opportunities
+  without vetoing smooth bases. Actual source-face and connected-base polygons remain separate
+  for geological and artificial-surface checks. This is a plausible location to find boulders,
+  distinct from directly detected boulder and short-cliff candidates.
 
 All branches retain source metadata, footprints, measured quantities and review flags. Scores
 are heuristic ranking values. They are not calibrated probabilities.

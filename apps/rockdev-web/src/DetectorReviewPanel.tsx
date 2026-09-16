@@ -3,14 +3,14 @@ import { Alert, Button, Checkbox, Collapse, Input, Select, Space, Tag, Typograph
 import { useEffect, useState } from "react";
 import { loadDetectorStatus, submitDetectorReview, uploadDetectorEvidence } from "./detector-review-api.js";
 import { photoDeclaration } from "./media-api.js";
-import { candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
+import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
 import { DiscoveryAnnotations } from "./DiscoveryAnnotations.js";
 import { discoveryReviewReason } from "./discovery-review-presentation.js";
 const human=(s:string)=>s.toLowerCase().replaceAll("_"," ");
 type Gps={location:{type:"Point";coordinates:[number,number]};accuracyMetres:number;observedAt:string};
 export function DiscoveryStatusSummary({status}:{status:DiscoveryStatus}) {
   return <Space direction="vertical" size="small" style={{width:"100%"}}>
-    <Typography.Text>{status.candidateCount.toLocaleString()} discovery objects · {status.completed.toLocaleString()} completed jobs · {status.queued.toLocaleString()} queued</Typography.Text>
+    <Typography.Text>{status.candidateCount.toLocaleString()} discovery candidates · {status.completed.toLocaleString()} completed jobs · {status.queued.toLocaleString()} queued</Typography.Text>
     {status.failed?<Alert type="warning" message={`${status.failed} jobs awaiting retry`}/>:null}
     {status.learning.map(l=><div key={l.modality}><Typography.Text strong>{l.modality==="LIDAR"?"LiDAR learning":"Visual learning"}</Typography.Text>{" "}
       <Tag color={l.activeModel?"green":"default"}>{l.paused?"Paused":l.activeModel?"Trained model active":"Initial detector"}</Tag>
@@ -68,22 +68,24 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
     {error?<Alert type="warning" showIcon message={error}/>:null}
     {!online?<Alert type="info" message="Connect to review source evidence and save observations."/>:null}
     {candidate?<>
+      <Typography.Text strong>{candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label}</Typography.Text>
+      <Typography.Text type="secondary">{candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].description}</Typography.Text>
       <Space wrap><Tag color={candidatePresentation[candidate.candidateKind].color}>{candidatePresentation[candidate.candidateKind].label}</Tag>
         <Tag color={candidateStatusPresentation[candidate.status].color}>{candidateStatusPresentation[candidate.status].label}</Tag>
         {candidate.modalities.map(m=><Tag key={m}>{m==="LIDAR"?"LiDAR":"Imagery"}</Tag>)}<Tag>Ranking score {candidate.score.toFixed(2)}</Tag></Space>
       <Typography.Text type="secondary">Scores rank proposals; they are not calibrated probabilities or a judgement of climbing suitability.</Typography.Text>
       <Space wrap><Button onClick={()=>onInspect?.(candidate.location.coordinates)}>Locate on map</Button>
         {onNavigate?<Button onClick={()=>onNavigate(candidate.location.coordinates)}>Navigate</Button>:null}
-        {onCreatePlace&&candidate.status==="CONFIRMED"?<Button onClick={()=>onCreatePlace(candidate.location.coordinates)}>Record bouldering place</Button>:null}</Space>
+        {onCreatePlace&&candidate.status==="CONFIRMED"?<Button onClick={()=>onCreatePlace(candidate.location.coordinates)}>{candidate.candidateKind==="CLIFF_TO_APRON"?"Record a boulder found here":"Record bouldering place"}</Button>:null}</Space>
       <table className="discovery-metrics"><tbody>
-        <tr><th>Exposed height</th><td>{metric(candidate.metrics.heightMetres," m")} · {candidate.metrics.heightUncertaintyMetres===null?"uncertainty unverified":`±${candidate.metrics.heightUncertaintyMetres.toFixed(1)} m`}</td></tr>
+        <tr><th>{candidate.candidateKind==="CLIFF_TO_APRON"?"Source cliff height":"Exposed height"}</th><td>{metric(candidate.metrics.heightMetres," m")} · {candidate.metrics.heightUncertaintyMetres===null?"uncertainty unverified":`±${candidate.metrics.heightUncertaintyMetres.toFixed(1)} m`}</td></tr>
         <tr><th>Face slope</th><td>{metric(candidate.metrics.faceSlopeDegrees,"°")}</td></tr>
-        <tr><th>Base slope</th><td>{metric(candidate.metrics.baseMeanSlopeDegrees,"°")} mean · {metric(candidate.metrics.baseP90SlopeDegrees,"°")} p90</td></tr>
-        <tr><th>Base step</th><td>{metric(candidate.metrics.baseMaxStepMetres," m")}</td></tr>
+        <tr><th>{candidate.candidateKind==="CLIFF_TO_APRON"?"Apron slope":"Base slope"}</th><td>{metric(candidate.metrics.baseMeanSlopeDegrees,"°")} mean · {metric(candidate.metrics.baseP90SlopeDegrees,"°")} p90</td></tr>
+        <tr><th>{candidate.candidateKind==="CLIFF_TO_APRON"?"Apron step":"Base step"}</th><td>{metric(candidate.metrics.baseMaxStepMetres," m")}</td></tr>
       </tbody></table>
       {candidate.candidateKind==="BOULDER"||candidate.candidateKind==="LOW_CLIFF"?<Typography.Text type="secondary">
         {candidate.candidateKind==="BOULDER"?"Boulder":"Short-cliff"} predictions require an exposed height of 2–5 m. The measured value and its uncertainty are shown above.
-      </Typography.Text>:null}
+      </Typography.Text>:<Typography.Text type="secondary">Source cliff over 5 m: rockfall search locations require a measured source cliff height strictly above 5 m. The source cliff height is not the height of a detected boulder.</Typography.Text>}
       {candidate.reviewFlags.length?<Alert type="info" message={candidate.reviewFlags.map(human).join(" · ")}/>:null}
       {candidate.excluded?<Alert type="warning" message={candidate.exclusionReasons.includes("BOOTSTRAP_VISUAL_REVIEW_REQUIRED")?"Unverified imagery lead":"Prediction requires review or is excluded"}
         description={[...candidate.exclusionReasons,...(candidate.geologicalDecision==="REJECT"?candidate.geologicalGate.reasonCodes:[])].map(discoveryReviewReason).join(" · ")}/>:null}
@@ -95,10 +97,12 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
         {candidate.geology.lithologies.map((l,i)=><Typography.Text type="secondary" key={`${l.id}:${i}`}>{l.originalTerm} · {l.evidence.sourceId} · {l.evidence.scaleDenominator?`1:${l.evidence.scaleDenominator.toLocaleString()}`:human(l.evidence.scope)}</Typography.Text>)}
       </Space>},{key:"evidence",label:"Detection evidence",children:candidate.evidence.map(e=><Typography.Paragraph key={e.candidateId}>{e.modality} · {human(e.engine)} · {e.sourceId} · score {e.score.toFixed(2)}</Typography.Paragraph>)}]}/>
       <Typography.Title level={5}>Field observation</Typography.Title>
+      {observedKind==="CLIFF_TO_APRON"?<Typography.Text type="secondary">Review the source cliff over 5 m high and ground below it. Record individual boulders separately when found.</Typography.Text>:null}
       <label>Current field photo <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={!online||busy} onChange={e=>setPhoto(e.target.files?.[0])}/></label>
       <Button loading={gpsBusy} disabled={!online||busy} onClick={captureGps}>{gps?`GPS · ±${Math.round(gps.accuracyMetres)} m`:"Capture GPS"}</Button>
       <label>Observed feature <Select aria-label="Observed feature" style={{width:"100%"}} value={observedKind} onChange={setObservedKind}
-        options={[{value:"BOULDER",label:"Boulder"},{value:"CLIFF_TO_APRON",label:"Cliff to apron"},{value:"LOW_CLIFF",label:"Short cliff (2–5 m, gentle base)"}]}/></label>
+        options={Object.values(candidateGroupPresentation).map(group=>({label:group.label,
+          options:group.kinds.map(kind=>({value:kind,label:candidatePresentation[kind].observedLabel}))}))}/></label>
       <label>Bouldering suitability <Select style={{width:"100%"}} value={suitability} onChange={setSuitability} options={[{value:"UNKNOWN",label:"Not assessed"},{value:"POTENTIAL",label:"Potentially suitable"},{value:"UNSUITABLE",label:"Unsuitable"}]}/></label>
       <label>Base <Select style={{width:"100%"}} value={base} onChange={setBase} options={[{value:"UNKNOWN",label:"Not assessed"},{value:"GENTLE",label:"Gentle"},{value:"OBSTRUCTED",label:"Obstructed"}]}/></label>
       <label>Access <Select style={{width:"100%"}} value={access} onChange={setAccess} options={[{value:"UNKNOWN",label:"Not assessed"},{value:"ACCESSIBLE",label:"Accessible"},{value:"RESTRICTED",label:"Restricted"}]}/></label>
@@ -106,8 +110,8 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
       <Checkbox checked={unsuitableContext} onChange={e=>setUnsuitableContext(e.target.checked)}>I inspected the whole predicted object / source face: only unsuitable material is present, with no coherent rock or contradictory evidence</Checkbox>
       {unsuitableContext?<Typography.Text type="secondary">Describe the material in your notes and save an absence observation with photo and GPS. A beach, sand or mud map label alone does not establish this.</Typography.Text>:null}
       <Input.TextArea rows={3} aria-label="Field observation notes" value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Presence, material condition, landing or reason for correction"/>
-      <Space wrap><Button type="primary" disabled={!online||busy} onClick={()=>void review("PRESENT")}>Object is present</Button><Button disabled={!online||busy} onClick={()=>void review("ABSENT")}>Object is absent</Button><Button disabled={!online||busy} onClick={()=>void review("UNCERTAIN")}>Mark uncertain</Button></Space>
-      <Typography.Text type="secondary">A correction creates a new observation revision. Rejecting this object does not suppress neighbouring boulders.</Typography.Text>
+      <Space wrap><Button type="primary" disabled={!online||busy} onClick={()=>void review("PRESENT")}>{observedKind==="CLIFF_TO_APRON"?"Rockfall setting is present":"Object is present"}</Button><Button disabled={!online||busy} onClick={()=>void review("ABSENT")}>{observedKind==="CLIFF_TO_APRON"?"Rockfall setting is absent":"Object is absent"}</Button><Button disabled={!online||busy} onClick={()=>void review("UNCERTAIN")}>Mark uncertain</Button></Space>
+      <Typography.Text type="secondary">A correction creates a new observation revision. Rejecting this {observedKind==="CLIFF_TO_APRON"?"setting":"object"} does not suppress neighbouring boulders.</Typography.Text>
       <DiscoveryAnnotations key={candidate.objectId} online={online} coordinate={candidate.location.coordinates} objectId={candidate.objectId} objectRevision={candidate.observationRevision} {...(onReviewed?{onChanged:onReviewed}:{})}/>
     </>:null}
   </Space>;

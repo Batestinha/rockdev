@@ -98,7 +98,7 @@ import {
   loadPlaceDetail,
 } from "./place-api.js";
 import { MapLegend } from "./MapLegend.js";
-import { candidatePresentation, candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
+import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
 import {
   DEFAULT_TERRAIN_ENABLED,
   isValidDraftMarkerCoordinate,
@@ -1472,11 +1472,11 @@ export function RockdevWorkspace({
           {selectedDetectorCandidate ? (
             <section className="rockdev-tool-section selected-site-summary" aria-label="Selected Discovery candidate summary">
               <div className="selected-site-summary-heading">
-                <Typography.Text strong>Discovery candidate</Typography.Text>
+                <Typography.Text strong>{candidateGroupPresentation[candidatePresentation[selectedDetectorCandidate.candidateKind].group].label}</Typography.Text>
                 <Tag color="blue">Rank {selectedDetectorCandidate.score.toFixed(2)}</Tag>
               </div>
               <Typography.Text type="secondary">
-                {selectedDetectorCandidate.candidateKind.toLowerCase().replaceAll("_", " ")} · {selectedDetectorCandidate.status.toLowerCase().replaceAll("_", " ")}
+                {candidatePresentation[selectedDetectorCandidate.candidateKind].label} · {candidateStatusPresentation[selectedDetectorCandidate.status].label}
               </Typography.Text>
               <Typography.Text type="secondary">
                 {selectedDetectorCandidate.location.coordinates[1].toFixed(6)}, {selectedDetectorCandidate.location.coordinates[0].toFixed(6)}
@@ -1771,7 +1771,7 @@ export function RockdevWorkspace({
 
       <Drawer
         className="rockdev-details-drawer"
-        title="Discovery candidate"
+        title={selectedDetectorCandidate ? candidateGroupPresentation[candidatePresentation[selectedDetectorCandidate.candidateKind].group].label : "Discovery candidate"}
         width={720}
         open={detectorDetailsOpen && selectedDetectorCandidateId !== undefined}
         onClose={() => setDetectorDetailsOpen(false)}

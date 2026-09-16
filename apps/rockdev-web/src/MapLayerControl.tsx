@@ -1,5 +1,5 @@
 import type { DiscoveryMapMarker, RockdevMapCatalog } from "@topomare/rockdev-contracts";
-import { candidatePresentation } from "./presentation-registry.js";
+import { candidateGroupPresentation, candidatePresentation } from "./presentation-registry.js";
 import { DiscoveryCandidateSymbol } from "./DiscoveryCandidateSymbol.js";
 import { Button, Checkbox, Collapse, Select, Space, Switch, Typography } from "antd";
 import { ChartSpline, Mountain, Radar, Ruler } from "lucide-react";
@@ -138,10 +138,13 @@ export function MapLayerControl({
           <Typography.Text>Candidate kind</Typography.Text>
           <Select<DiscoveryMapMarker["candidateKind"]> allowClear aria-label="Candidate kind" placeholder="All candidate kinds"
             value={detectorKind ?? null} onChange={onDetectorKindChange}
-            options={(Object.keys(candidatePresentation) as DiscoveryMapMarker["candidateKind"][]).map(kind => ({ value: kind,
-              label: <span className="discovery-kind-option"><DiscoveryCandidateSymbol kind={kind} size={28}/>{candidatePresentation[kind].label}</span> }))}/>
+            options={Object.values(candidateGroupPresentation).map(group => ({
+              label: <span style={{display:"block",whiteSpace:"normal",lineHeight:1.4}}>{group.label}</span>,
+              options: group.kinds.map(kind => ({ value: kind,
+                label: <span className="discovery-kind-option"><DiscoveryCandidateSymbol kind={kind} size={28}/>{candidatePresentation[kind].label}</span> })),
+            }))}/>
         </div> : null}
-        {detectorEnabled?<Typography.Text type="secondary">Boulder and short-cliff candidates: 2–5 m exposed height.</Typography.Text>:null}
+        {detectorEnabled?<Typography.Text type="secondary">Direct candidates: boulders and short cliffs, 2–5 m high. Rockfall search locations: source cliff over 5 m.</Typography.Text>:null}
         {detectorMessage ? (
           <Typography.Text id="detector-layer-message" role="status" type="secondary">
             {detectorMessage}

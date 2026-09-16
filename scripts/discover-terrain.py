@@ -76,11 +76,6 @@ def rectangle(x, y, dx, dy, along, outward, before=0.):
     return {"type": "Polygon", "coordinates": [vertices + [vertices[0]]]}
 
 
-def circle(x, y, radius):
-    points = [[x+radius*math.cos(angle), y+radius*math.sin(angle)] for angle in np.linspace(0, 2*math.pi, 33)[:-1]]
-    return {"type": "Polygon", "coordinates": [points+[points[0]]]}
-
-
 def polygon_for_mask(mask, affine, center):
     found = [make_valid(shape(geometry)) for geometry, value in shapes(mask.astype(np.uint8), mask=mask, transform=affine, connectivity=4) if value == 1]
     if not found:
@@ -426,15 +421,46 @@ def short_cliffs(elevation, valid, slope, gx, gy, affine, crs, c, object_mask, k
     return output
 
 
+def connected_apron_base(elevation, valid, slope, affine, row, col):
+    """Measure the connected gentle ground at a cliff's foot.
+
+    The 12 m search radius bounds work and the published extent; surrounding
+    steep ground never enters the base average. Require at least 9 m² of
+    observed ground with a resolved 2 m by 2 m core, so one-pixel channels and
+    tiny flat pockets cannot establish an opportunity. Smooth ground is valid.
+    """
+    resolution = abs(affine.a)
+    if not valid[row, col] or slope[row, col] > 18:
+        return None
+    radius = math.ceil(12 / resolution)
+    sub = (slice(max(0, row-radius), min(elevation.shape[0], row+radius+1)),
+           slice(max(0, col-radius), min(elevation.shape[1], col+radius+1)))
+    local_row, local_col = row-sub[0].start, col-sub[1].start
+    rr, cc = np.ogrid[sub[0], sub[1]]
+    mask = valid[sub] & (slope[sub] <= 18) & (((rr-row)*resolution)**2 + ((cc-col)*resolution)**2 <= 12**2)
+    mask = peak_component(mask, local_row, local_col)
+    if int(mask.sum()) * resolution**2 < 9:
+        return None
+    core_width = max(1, math.ceil(2 / resolution))
+    if not ndi.binary_erosion(mask, structure=np.ones((core_width, core_width), bool)).any():
+        return None
+    x, y = pixel_xy(affine, row, col)
+    local_affine = rasterio.windows.transform(Window.from_slices(*sub), affine)
+    footprint, area = polygon_for_mask(mask, local_affine, (x, y))
+    # Detrend the measured base itself. Adjacent cliffs and an otherwise smooth
+    # tilted plane must not provide a spurious roughness bonus.
+    rr, cc = np.nonzero(mask)
+    design = np.column_stack(((rr-local_row)*resolution, (cc-local_col)*resolution, np.ones(len(rr))))
+    values = elevation[sub][mask].astype(np.float64)
+    plane = np.linalg.lstsq(design, values, rcond=None)[0]
+    roughness = float(np.sqrt(np.mean((values-design@plane)**2)))
+    slopes = slope[sub][mask]
+    return footprint, area, float(slopes.mean()), float(np.quantile(slopes, .9)), roughness
+
+
 def aprons(elevation, valid, slope, affine, crs, c, keep_bounds):
     resolution = abs(affine.a)
     face = ndi.binary_erosion(valid, iterations=2) & (slope >= 33.)
-    # Preserve physical support when moving from the retired 2 m grid to native
-    # pixels; a fixed 3-pixel kernel would silently become four times narrower.
-    width = 2*math.ceil(2/resolution)+1
-    local_relief = ndi.maximum_filter(elevation, size=width) - ndi.minimum_filter(elevation, size=width)
-    centered = elevation-float(np.median(elevation[valid]))
-    local_std = np.sqrt(np.maximum(0, ndi.uniform_filter(centered**2, size=width)-ndi.uniform_filter(centered, size=width)**2))
     labels, _ = ndi.label(face)
     counts = np.bincount(labels.ravel())
     face &= counts[labels] * resolution**2 >= 16
@@ -450,50 +476,65 @@ def aprons(elevation, valid, slope, affine, crs, c, keep_bounds):
         improves = valid[neighbor] & (elevation[neighbor] < best[core]-.0001)
         best[core][improves] = elevation[neighbor][improves]
         next_dr[core][improves], next_dc[core][improves] = dr, dc
-    output, occupied = [], set()
+    gy, gx = np.gradient(elevation, resolution)
+    output = {}
+    complete_source_object_mask = None
     for row, col in select_face_seeds(face, affine, 16.):
         source_x, source_y = pixel_xy(affine, row, col)
         # Source seeds up to the descent radius away can land within this core.
         if not (keep_bounds[0]-180 <= source_x < keep_bounds[2]+180 and keep_bounds[1]-180 <= source_y < keep_bounds[3]+180):
             continue
-        start_height = float(elevation[row, col])
         start = (row, col)
+        # Source height is the actual crest-to-toe face height, not cumulative
+        # descent down a hillside. Exactly 5 m remains a direct-detection face.
+        profile = face_profile(elevation, valid, slope, gx, gy, row, col, resolution, maximum=64.)
+        if profile is None:
+            continue
+        crest, toe, source_height, uphill = profile
+        if source_height <= c["maximumLowCliffHeightMetres"]:
+            continue
+        tx, ty = pixel_xy(affine, *toe)
+        distance = float(np.linalg.norm(crest-toe)*resolution)
+        source_face = rectangle(tx, ty, -uphill[1], uphill[0], 3., .25, -distance)
+        row, col = np.rint(toe).astype(int)
         length = 0.
         while length <= 180:
+            base = connected_apron_base(elevation, valid, slope, affine, row, col)
+            if base is not None:
+                footprint, area, mean, p90, roughness = base
+                x, y = pixel_xy(affine, row, col)
+                # Only the owned landing needs publication work. The first
+                # eligible base outside this core belongs to its neighboring
+                # scan, even if the descent could continue into this core.
+                if not (keep_bounds[0] <= x < keep_bounds[2] and keep_bounds[1] <= y < keep_bounds[3]):
+                    break
+                # A source may stand beyond the smaller object-analysis halo.
+                # Classify the complete acquired window lazily once before
+                # publishing any apron; a distant oversized block must not
+                # masquerade as an adjacent cliff after a long downhill path.
+                # The same per-window cell/marker/flood bounds still apply.
+                if complete_source_object_mask is None:
+                    _, complete_source_object_mask = boulders(elevation, valid, slope, affine, crs, c)
+                if profile_crosses_object(crest, toe, complete_source_object_mask):
+                    break
+                candidate = make_candidate("CLIFF_TO_APRON", x, y, footprint, crs,
+                    {"heightMetres": source_height, "heightUncertaintyMetres": None,
+                     "faceSlopeDegrees": float(slope[start]), "baseMeanSlopeDegrees": mean,
+                     "baseP90SlopeDegrees": p90, "areaSquareMetres": area},
+                    .5 + .15*min(source_height/20, 1) + .15*min(roughness, 1),
+                    ["SOURCE_CLIFF_ABOVE_SHORT_CLIFF_MAXIMUM", "SOURCE_FACE_D8_DESCENT", "CONNECTED_GENTLE_BASE", "GROUND_ROUGHNESS_RANKING_ONLY"],
+                    ["OPPORTUNITY_NOT_INDIVIDUAL_BOULDER", "HEIGHT_UNCERTAINTY_NOT_CALIBRATED", "ROCK_MATERIAL_UNVERIFIED"], footprint, source_face)
+                bucket = (math.floor(x/8), math.floor(y/8))
+                old = output.get(bucket)
+                if old is None or (candidate["score"], candidate["stableKey"]) > (old["score"], old["stableKey"]):
+                    output[bucket] = candidate
+                break
             dr, dc = int(next_dr[row, col]), int(next_dc[row, col])
             if dr == 0 and dc == 0:
                 break
             row, col = row+dr, col+dc
-            height = float(elevation[row, col])
             length += math.hypot(dr, dc)*resolution
-            if length < 8 or start_height-height < 4 or slope[row, col] > 18 or local_relief[row, col] < .7 or local_std[row, col] < .3:
-                continue
-            radius = math.ceil(8/resolution)
-            if row < radius or col < radius or row+radius >= elevation.shape[0] or col+radius >= elevation.shape[1]:
-                continue
-            yy, xx = np.ogrid[-radius:radius+1, -radius:radius+1]
-            disk = yy*yy+xx*xx <= radius*radius
-            sub = (slice(row-radius, row+radius+1), slice(col-radius, col+radius+1))
-            if valid[sub][disk].mean() < .8:
-                continue
-            slopes = slope[sub][disk]
-            reliefs, roughs = local_relief[sub][disk], local_std[sub][disk]
-            if slopes.mean() > 18 or ((slopes <= 18) & (reliefs >= .7) & (roughs >= .3)).mean() < .5:
-                continue
-            x, y = pixel_xy(affine, row, col)
-            bucket = (math.floor(x/8), math.floor(y/8))
-            if bucket not in occupied:
-                occupied.add(bucket)
-                footprint = circle(x, y, 8.)
-                source_face = rectangle(source_x, source_y, 1., 0., 3., 1.5, -1.5)
-                output.append(make_candidate("CLIFF_TO_APRON", x, y, footprint, crs,
-                    {"heightMetres": start_height-height, "heightUncertaintyMetres": None,
-                     "faceSlopeDegrees": float(slope[start]), "baseMeanSlopeDegrees": float(slopes.mean()),
-                     "baseP90SlopeDegrees": float(np.quantile(slopes, .9)), "areaSquareMetres": math.pi*8**2},
-                    .5 + .15*min((start_height-height)/20, 1) + .15*min(float(roughs.mean()), 1),
-                    ["SOURCE_FACE_D8_DESCENT", "GENTLE_ROUGH_APRON"], ["OPPORTUNITY_NOT_INDIVIDUAL_BOULDER", "HEIGHT_UNCERTAINTY_NOT_CALIBRATED", "ROCK_MATERIAL_UNVERIFIED"], footprint, source_face))
-            break
-    return output
+    return list(output.values())
 
 
 def scan_window(elevation, valid, affine, crs, c, keep_bounds, height_rejections=None):
@@ -588,6 +629,9 @@ def run(request):
                 "resolutionMetres": resolution, "metricBounds": list(dataset.bounds), "coreBounds": list(core)},
             "candidates": candidates, "statistics": {"windows": windows, "candidates": len(candidates),
                 "minimumBoulderHeightMetres": c["minimumBoulderHeightMetres"], "maximumBoulderHeightMetres": c["maximumBoulderHeightMetres"],
+                "apronPolicy": "connected-gentle-base-v1", "apronMinimumSourceHeightExclusiveMetres": c["maximumLowCliffHeightMetres"],
+                "apronMaximumBaseSlopeDegrees": 18., "apronMinimumBaseAreaSquareMetres": 9., "apronMinimumBaseCoreWidthMetres": 2.,
+                "apronBaseSearchRadiusMetres": 12., "apronRoughnessRanksOnly": True,
                 "bouldersRejectedByExposedHeight": len(height_rejections),
                 "maximumRejectedBoulderHeightMetres": round(max(height_rejections.values()), 4) if height_rejections else None,
                 "durationSeconds": round(time.monotonic()-started, 3), "maximumWindowCells": 4_000_000,

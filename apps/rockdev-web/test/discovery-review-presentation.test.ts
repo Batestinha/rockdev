@@ -14,4 +14,8 @@ describe("inferred discovery review context",()=>{
     expect(discoveryReviewReason("BOULDER_HEIGHT_BELOW_MINIMUM")).toContain("below the 2 m minimum");
     expect(discoveryReviewReason("BOULDER_HEIGHT_ABOVE_MAXIMUM")).toContain("exceeds the 5 m maximum");
   });
+  it("requires source cliffs strictly above the short-cliff range for rockfall search locations",()=>{
+    expect(discoveryReviewReason("APRON_SOURCE_HEIGHT_UNVERIFIED")).toContain("measured source cliff height strictly above 5 m");
+    expect(discoveryReviewReason("APRON_SOURCE_HEIGHT_NOT_ABOVE_SHORT_CLIFF_MAXIMUM")).toContain("Source cliff height is 5 m or less");
+  });
 });
