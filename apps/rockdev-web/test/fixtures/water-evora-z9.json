@@ -1,0 +1,70 @@
+{
+  "source": "© OpenStreetMap contributors · ODbL · Protomaps water layer",
+  "tile": [
+    9,
+    244,
+    196
+  ],
+  "features": [
+    {
+      "type": 2,
+      "properties": {
+        "name": "Ribeira de Odivelas",
+        "sort_rank": 200,
+        "kind": "river",
+        "min_zoom": 10
+      }
+    },
+    {
+      "type": 2,
+      "properties": {
+        "name": "Rio Xarrama",
+        "sort_rank": 200,
+        "kind": "river",
+        "min_zoom": 10
+      }
+    },
+    {
+      "type": 2,
+      "properties": {
+        "name": "Rio Sado",
+        "sort_rank": 200,
+        "kind": "river",
+        "min_zoom": 10
+      }
+    },
+    {
+      "type": 2,
+      "properties": {
+        "name": "Rio Degebe",
+        "sort_rank": 200,
+        "kind": "river",
+        "min_zoom": 10
+      }
+    },
+    {
+      "type": 2,
+      "properties": {
+        "name": "Rio Almansor",
+        "sort_rank": 200,
+        "kind": "river",
+        "min_zoom": 10
+      }
+    },
+    {
+      "type": 3,
+      "properties": {
+        "kind_detail": "lake",
+        "sort_rank": 200,
+        "kind": "water"
+      }
+    },
+    {
+      "type": 3,
+      "properties": {
+        "sort_rank": 200,
+        "kind": "water"
+      }
+    }
+  ]
+}

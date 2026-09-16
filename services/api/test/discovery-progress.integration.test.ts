@@ -1,0 +1,78 @@
+import {randomUUID} from 'node:crypto';
+import {describe,it,expect} from 'vitest';
+import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
+import {DiscoveryService} from '../src/rockdev/discovery-service.js';
+import {discoveryDigest} from '../src/rockdev/discovery-support.js';
+import {discoveryCoverage,discoveryProgress} from '../src/rockdev/discovery-progress-service.js';
+import {readFile} from 'node:fs/promises';
+
+const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
+describe.skipIf(!file)('discovery lifecycle read models',()=>{
+  it.skipIf(!process.env.ROCKDEV_PROGRESS_BOUNDARY_FIXTURE)('bounds a full mainland acquisition grid using the reviewed geographic fixture',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const boundary=JSON.parse(await readFile(process.env.ROCKDEV_PROGRESS_BOUNDARY_FIXTURE!,'utf8'));
+      const id=randomUUID(),actor=randomUUID(),hash=discoveryDigest(boundary);
+      await c.query(`INSERT INTO rockdev.dgt_reviewed_mainland_boundaries(id,mutation_id,boundary,source_sha256,request_sha256,reviewed_by,reviewed_at)
+        VALUES($1,$1,ST_Multi(ST_GeomFromGeoJSON($2)),$3,$3,$4,clock_timestamp())`,[id,JSON.stringify(boundary),hash,actor]);
+      const plan=randomUUID();
+      await c.query(`INSERT INTO rockdev.national_acquisition_plans(id,boundary_id,actor_user_id,request_sha256,configuration)
+        VALUES($1,$2,$3,$4,'{"maximumQueuedCells":2,"maximumDownloadBytes":1073741824}')`,[plan,id,actor,hash]);
+      // Seed the geographic workload without benchmarking the acquisition planner.
+      await c.query(`WITH land AS MATERIALIZED(SELECT ST_Transform(boundary,3763) g FROM rockdev.dgt_reviewed_mainland_boundaries WHERE id=$2)
+        INSERT INTO rockdev.national_acquisition_cells(id,plan_id,cell_x,cell_y)
+        SELECT gen_random_uuid(),$1,grid.i,grid.j FROM land CROSS JOIN LATERAL ST_SquareGrid(8000,land.g) grid WHERE ST_Intersects(grid.geom,land.g)`,[plan,id]);
+      const started=performance.now();
+      const progress=await discoveryProgress(pool),coverage=await discoveryCoverage(pool,{west:-9.6,south:36.9,east:-6.1,north:42.2,zoom:7});
+      expect(progress.acquisition.total).toBeGreaterThan(1500);
+      expect(coverage.summary?.areas).toBe(progress.acquisition.total);expect(coverage.features.length).toBeLessThanOrEqual(500);
+      expect(coverage.summary?.stage).toBe('AWAITING_DATA');
+      console.log(JSON.stringify({mainlandCoverageMilliseconds:Math.round(performance.now()-started),areas:progress.acquisition.total,features:coverage.features.length}));
+    });
+  },180000);
+  it('separates running, expired, retrying and completed work without changing jobs',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      await c.query("UPDATE rockdev.national_processing_control SET paused=false,priority=37 WHERE territory='MAINLAND'");
+      const geometry=(await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(0,0,2048,512,3763),4326))::jsonb g')).rows[0].g;
+      const registration=await new DiscoveryService(pool).register({source:{sourceId:randomUUID(),sourceVersion:'v1',nativeCrs:'EPSG:3763',
+        resolutionMetres:0.5,analysisAllowed:true,license:'Fixture',attribution:'Fixture',assets:[{fileName:'fixture.tif',sha256:discoveryDigest('fixture'),byteSize:100,metricBounds:[0,0,2048,512]}]},
+        geography:geometry,modality:'LIDAR',territory:'MAINLAND',priority:0},null);
+      const ids=(await c.query("SELECT id FROM rockdev.discovery_jobs WHERE payload->'terrain'->>'sourceManifestSha256'=$1 ORDER BY id",[registration.sourceManifestSha256])).rows.map(r=>r.id);
+      expect(ids).toHaveLength(4);
+      await c.query("UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1",[ids[0],randomUUID()]);
+      await c.query("UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,lease_until=clock_timestamp()-interval '1 minute' WHERE id=$1",[ids[1],randomUUID()]);
+      await c.query("UPDATE rockdev.discovery_jobs SET failure_code='provider_unavailable',retry_after=clock_timestamp()+interval '10 minutes',attempts=2 WHERE id=$1",[ids[2]]);
+      await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[ids[3]]);
+      await c.query('SET LOCAL ROLE rockdev_api');
+      const progress=await discoveryProgress(pool);
+      expect(progress.priority).toBe(37);expect(progress.scans).toEqual({total:4,running:1,queued:1,completed:1,retrying:1});
+      expect(progress.active.map(j=>j.id)).toEqual([ids[0]]);expect(progress.problems.map(j=>j.id)).toEqual([ids[2]]);
+      const coverage=await discoveryCoverage(pool,{west:-8.3,south:39.5,east:-7.9,north:39.9,zoom:13});
+      expect(coverage.features.length).toBeLessThanOrEqual(500);
+      expect(coverage.summary?.scans).toEqual(progress.scans);
+      expect(coverage.features.some(f=>f.properties.stage==='SCANNING')).toBe(true);
+      expect((await c.query('SELECT state FROM rockdev.discovery_jobs WHERE id=$1',[ids[1]])).rows[0].state).toBe('RUNNING');
+      await c.query('RESET ROLE');await c.query("UPDATE rockdev.national_processing_control SET paused=true WHERE territory='MAINLAND'");
+      const paused=await discoveryProgress(pool);expect(paused.paused).toBe(true);expect(paused.active).toHaveLength(0);expect(paused.scans.running).toBe(0);
+    });
+  },60000);
+  it('retains completed coverage through rescans and recognizes an empty completed replacement',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
+      const geometry=(await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(0,0,512,512,3763),4326))::jsonb g')).rows[0].g;
+      await new DiscoveryService(pool).register({source:{sourceId:randomUUID(),sourceVersion:'v1',nativeCrs:'EPSG:3763',resolutionMetres:0.5,
+        analysisAllowed:true,license:'Fixture',attribution:'Fixture',assets:[{fileName:'fixture.tif',sha256:discoveryDigest('raster'),byteSize:100,metricBounds:[0,0,512,512]}]},
+        geography:geometry,modality:'LIDAR',territory:'MAINLAND',priority:0},null);
+      const old=(await c.query("SELECT * FROM rockdev.discovery_jobs WHERE kind='SCAN' LIMIT 1")).rows[0];
+      await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[old.id]);
+      const prior=await discoveryProgress(pool),id=randomUUID(),sha=discoveryDigest(id);
+      await c.query("INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory) VALUES($1,$2,'SCAN',$3,$2,'MAINLAND')",[id,sha,JSON.stringify({...old.payload,configuration:{replacement:true}})]);
+      const q={west:-8.14,south:39.66,east:-8.12,north:39.68,zoom:15};
+      const during=await discoveryCoverage(pool,q);expect(during.summary?.updating).toBe(true);
+      expect(during.summary?.stage).toBe('PARTIAL');expect(during.summary?.scans.total).toBe(1);
+      await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[id]);
+      const done=await discoveryCoverage(pool,q);expect(done.summary?.stage).toBe('SCANNED');expect(done.summary?.candidateCount).toBe(0);
+      expect(done.summary?.scans.completed).toBe(1);expect((await discoveryProgress(pool)).resultsRevision).not.toBe(prior.resultsRevision);
+      const outside=await discoveryCoverage(pool,{west:-30,south:37,east:-29,north:38,zoom:9});expect(outside.features).toEqual([]);
+    });
+  },60000);
+});

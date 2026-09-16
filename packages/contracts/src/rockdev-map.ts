@@ -891,6 +891,8 @@ export const RockdevCoverageV4Schema = z.object({
     styles: z.string().regex(/^[A-Za-z0-9._,: -]{0,511}$/u).default(""),
     format: z.enum(["image/png", "image/jpeg"]),
     tileSize: z.literal(256),
+    minimumZoom: z.number().int().min(0).max(24).optional(),
+    maximumZoom: z.number().int().min(0).max(24).optional(),
   }).strict().optional(),
   hosted: z.array(z.object({
     ...HostedArchiveCommonV3,
@@ -900,6 +902,7 @@ export const RockdevCoverageV4Schema = z.object({
   }).strict()).max(100).default([]),
 }).strict().superRefine((source, context) => {
   if (source.minimumZoom > source.maximumZoom) context.addIssue({ code: "custom", message: "invalid zoom range" });
+  if((source.online?.minimumZoom??0)>(source.online?.maximumZoom??24))context.addIssue({code:'custom',message:'invalid online zoom range'});
   if (source.detectorEligible && (source.product !== "DTM" || !source.verticalDatum ||
       source.resolutionMetres === null || source.resolutionMetres > 2 || !source.rights.analysisAllowed)) {
     context.addIssue({ code: "custom", path: ["detectorEligible"], message: "fine terrain detection requires a licensed DTM of at most 2 m with a declared vertical datum" });
@@ -993,12 +996,18 @@ export const RockdevGeospatialDeploymentV4Schema=RockdevGeospatialDeploymentV3Sc
   artifacts:RockdevGeospatialDeploymentV3Schema.innerType().shape.artifacts.min(1).max(8192),
   derivationReceipts:z.array(RockdevGeospatialDerivationReceiptV3Schema).max(100),
   nationalDerivations:z.array(z.object({
-    kind:z.enum(["NATIONAL_DSM","NATIONAL_TRAILS"]),receiptSha256:Sha256Schema,
+    kind:z.enum(["NATIONAL_DSM","NATIONAL_TRAILS","NATIONAL_IMAGERY"]),receiptSha256:Sha256Schema,
     receipt:z.record(z.unknown()),outputs:z.array(z.object({artifactId:NonEmptyIdentifierSchema,sha256:Sha256Schema}).strict()).min(1).max(8192),
   }).strict()).min(1).max(100),
 }).superRefine((deployment,context)=>{
   const bindings=new Map<string,{archiveUrl:string;archiveSha256:string;archiveByteSize:number}>();
   for(const source of deployment.catalog.sources)if("archiveUrl" in source)bindings.set(source.sourceId,source);
+  for(const source of deployment.catalog.coverage)for(const [index,archive] of source.hosted.entries()) {
+    if([...bindings.values()].some(binding=>binding.archiveUrl===archive.archiveUrl&&binding.archiveSha256===archive.archiveSha256&&binding.archiveByteSize===archive.archiveByteSize))continue;
+    const id=index===0?source.sourceId:`${source.sourceId}-${index}`;
+    if(bindings.has(id))context.addIssue({code:'custom',message:'Conflicting hosted coverage identity'});
+    bindings.set(id,archive);
+  }
   const graph=deployment.catalog.trailRoutingGraph;
   if(graph?.contract==="topomare.rockdev.trail-routing-graph.v2")for(const shard of graph.shards)bindings.set(shard.shardId,shard);
   else if(graph)bindings.set("arrabida-trail-routing",graph);

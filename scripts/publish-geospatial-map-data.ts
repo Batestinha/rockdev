@@ -229,7 +229,12 @@ function catalogArtifactBinding(catalog: RockdevMapCatalogV4, sourceId: string):
   } else if (sourceId === "arrabida-trail-routing") {
     return graph;
   }
-  return catalog.sources.find((source) => source.sourceId === sourceId);
+  const source=catalog.sources.find((source) => source.sourceId === sourceId);
+  if(source)return source;
+  for(const coverage of catalog.coverage)for(const [index,archive] of coverage.hosted.entries()) {
+    if((index===0?coverage.sourceId:`${coverage.sourceId}-${index}`)===sourceId)return archive;
+  }
+  return undefined;
 }
 
 async function hasSafeArtifactMetadata(

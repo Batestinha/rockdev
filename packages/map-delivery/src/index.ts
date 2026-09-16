@@ -149,7 +149,7 @@ export class NationalTileService {
     const source=sourceId==="ortofotos"?undefined:this.catalog.coverage.find(s=>s.sourceId===sourceId);
     if(sourceId!=="ortofotos" && !source) throw new NationalTileError("source_not_found",404);
     const candidates=coverageAtTile(source?[source]:this.catalog.coverage,z,x,y);
-    const key=createHash("sha256").update(canonicalJson({revision,sourceId,z,x,y,sources:candidates})).digest("hex");
+    const key=createHash("sha256").update(canonicalJson({deliveryVersion:2,revision,sourceId,z,x,y,sources:candidates})).digest("hex");
     const hit=await this.cache.get(key).catch(()=>undefined);if(hit)return {bytes:hit,complete:true};
     const pending=this.pending.get(key);if(pending)return pending;
     // A viewport routinely requests dozens of tiles. Bound waiting work while
@@ -194,7 +194,7 @@ export class NationalTileService {
     const local=Buffer.alloc(SIZE*SIZE*4);
     const coverageMask=await mask(source.coverage,z,x,y);
     for(const hosted of source.hosted) {
-      if(!this.options.archiveRoot || z<hosted.minimumZoom || z>hosted.maximumZoom ||
+      if(!this.options.archiveRoot || z<hosted.minimumZoom ||
         !polygonBounds(hosted.coverage).some(b=>boundsIntersect(b,bounds)))continue;
       const file=basename(new URL(hosted.archiveUrl).pathname);
       if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.pmtiles$/u.test(file)) throw new Error("invalid hosted archive name");
@@ -211,8 +211,22 @@ export class NationalTileService {
       }
       let pixels:Buffer|undefined;
       try {
-        const tile=await archive.getZxy(z,x,y);
-        if(tile)pixels=await reprojectWms(Buffer.from(tile.data),"EPSG:3857",z,x,y);
+        const nativeZoom=Math.min(z,hosted.maximumZoom),factor=2**(z-nativeZoom);
+        const tile=await archive.getZxy(nativeZoom,Math.floor(x/factor),Math.floor(y/factor));
+        if(tile){
+          const parent=await reprojectWms(Buffer.from(tile.data),"EPSG:3857",nativeZoom,Math.floor(x/factor),Math.floor(y/factor));
+          pixels=parent;
+          if(factor>1){
+            pixels=Buffer.alloc(SIZE*SIZE*4);
+            // A hosted overview remains visible while finer imagery recovers.
+            // Sampling uses the child's exact position inside its parent tile.
+            for(let row=0;row<SIZE;row++)for(let column=0;column<SIZE;column++){
+              const px=Math.min(SIZE-1,Math.floor(((x%factor)*SIZE+column+.5)/factor));
+              const py=Math.min(SIZE-1,Math.floor(((y%factor)*SIZE+row+.5)/factor));
+              parent.copy(pixels,(row*SIZE+column)*4,(py*SIZE+px)*4,(py*SIZE+px)*4+4);
+            }
+          }
+        }
       } catch {
         // An unavailable retained archive must not prevent official delivery.
         this.archives.delete(hosted.archiveSha256);
@@ -227,6 +241,8 @@ export class NationalTileService {
       }
     }
     if(!source.online)return {bytes:local,complete:true};
+    const minimum=source.online.minimumZoom??0,maximum=source.online.maximumZoom??24;
+    if(z<minimum||z>maximum)return {bytes:local,complete:true};
     try {
       const fallback=await this.onlinePixels(source,z,x,y);
       for(let i=0;i<local.length;i+=4)if(local[i+3]!>0)local.copy(fallback,i,i,i+4);
@@ -254,8 +270,14 @@ export class NationalTileService {
     try {
       const response=await (this.options.fetch??fetch)(wmsRequest(source.online!,z,x,y),{redirect:"error",signal:AbortSignal.timeout(15000)});
       const result=await reprojectWms(await boundedImage(response),source.online!.spatialReference,z,x,y);
+      // A fully transparent provider response inside declared coverage is not
+      // durable evidence that no photography exists at this location.
+      if(!result.some((value,index)=>index%4===3&&value>0))throw new NationalTileError('provider_empty_image',503);
       this.health.delete(source.sourceId);await this.options.health?.(source,null).catch(()=>undefined);return result;
     }catch(error) {
+      // Empty pixels can be a local coastal/nodata gap. Do not trip the whole
+      // provider circuit or advertise an outage for otherwise healthy tiles.
+      if(error instanceof NationalTileError&&error.code==='provider_empty_image')throw error;
       const cause=(error as {cause?:{code?:string}}).cause?.code??"";
       const failure=error instanceof NationalTileError?error.code
         : /TLS|CERT|SSL/u.test(cause)?"provider_tls_failed"

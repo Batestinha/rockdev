@@ -2,11 +2,10 @@ import {useEffect,useState,useRef} from "react";
 import {Alert,Button,Collapse,InputNumber,Space,Tag,Typography} from "antd";
 import {RockdevCoverageResponseV4Schema,RockdevCoverageStatusV4Schema,type DiscoveryStatus,type RockdevCoverageStatusV4,type RockdevCoverageResponseV4} from "@topomare/rockdev-contracts";
 import {apiRequest} from "@topomare/rockdev-web-ui";
-import {discoveryViewportSummary} from "./discovery-coverage-presentation.js";
 const names={MAINLAND:"Portugal continental",MADEIRA:"Madeira",AZORES:"Açores"};
-export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,discoveryStatus}:{online:boolean;canAdmin:boolean;
+export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,discoveryStatus,imageryVisible=false}:{online:boolean;canAdmin:boolean;imageryVisible?:boolean;
   discoveryStatus?:DiscoveryStatus;
-  viewport?:{west:number;south:number;east:number;north:number};onImageryRetry?:()=>void}) {
+  viewport?:{west:number;south:number;east:number;north:number;zoom?:number};onImageryRetry?:()=>void}) {
   const [data,setData]=useState<RockdevCoverageResponseV4>();const [error,setError]=useState<string>();
   const [status,setStatus]=useState<RockdevCoverageStatusV4>();
   const retries=useRef(new Map<string,string>());
@@ -51,12 +50,17 @@ export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,d
       if(!response.ok)throw new Error(`Processing update failed (${response.status})`);setRevision(n=>n+1);
     }catch(cause){setError(cause instanceof Error?cause.message:"Processing update failed");}finally{setBusy(false);}
   };
-  const discovery = discoveryViewportSummary(status?.viewport??null);
-  return <section aria-label="Maps and discovery coverage"><div className="discovery-coverage-summary" role="status">
-    <Typography.Text strong>Discovery in this view</Typography.Text>
-    <Typography.Text>{!online?"Connect to refresh scan coverage":!status?"Checking registered scan coverage…":discovery.title}</Typography.Text>
-    {online&&status?<Typography.Text type="secondary">{discovery.detail}</Typography.Text>:null}
-  </div><Collapse size="small" items={[{key:"coverage",label:"Map sources & scan progress",children:<Space direction="vertical" style={{width:"100%"}}>
+  const overview=data?.coverage.find(source=>source.sourceId==='dgt-ortofotos-2018-overview');
+  const detail=data?.coverage.find(source=>source.sourceId==='dgt-ortofotos-2025');
+  const detailFailure=status?.health.find(item=>item.source_id==='dgt-ortofotos-2025')?.failure_code;
+  const mainlandView=viewport&&viewport.east>-9.6&&viewport.west<-6.1&&viewport.north>36.9&&viewport.south<42.2;
+  return <section aria-label="Map sources">
+    {imageryVisible&&mainlandView&&overview?<div className="imagery-source-status" role="status">
+      <Typography.Text strong>{(viewport.zoom??0)<(detail?.online?.minimumZoom??14)?'DGT 2018 overview':'DGT 2025 detail · DGT 2018 overview fallback'}</Typography.Text>
+      <Typography.Text type={detailFailure?'warning':'secondary'}>{detailFailure?'2025 imagery service is unavailable. The 2018 overview and retained local detail remain visible.':
+        'The overview uses older photography. Zoom in for 2025 detail where available.'}</Typography.Text>
+    </div>:null}
+    <Collapse size="small" items={[{key:"coverage",label:"Map sources & provider health",children:<Space direction="vertical" style={{width:"100%"}}>
     <Typography.Text type="secondary">Mainland discovery expands in stages as DGT elevation data and imagery are acquired and scanned. Areas awaiting scans may have no candidates yet.</Typography.Text>
     {discoveryStatus?<Typography.Text>{discoveryStatus.sources.length} registered discovery sources · {discoveryStatus.queued} discovery jobs queued.</Typography.Text>:null}
     {!online?<Alert type="info" message="Connect to refresh coverage and processing status."/>:null}

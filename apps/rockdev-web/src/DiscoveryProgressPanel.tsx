@@ -1,0 +1,74 @@
+import {useState} from 'react';
+import {Alert,Button,Drawer,Progress,Space,Switch,Tag,Typography} from 'antd';
+import type {DiscoveryCoverage,DiscoveryCoverageProperties,DiscoveryProgress} from '@topomare/rockdev-contracts';
+import {apiRequest} from '@topomare/rockdev-web-ui';
+import {discoveryHeadline,scanAreaMessage,scanFailure,scanStages} from './discovery-progress.js';
+
+const date=(s:string|null)=>s?new Date(s).toLocaleString():'No completed progress yet';
+const location=(c:[number,number]|null)=>c?`${c[1].toFixed(3)}, ${c[0].toFixed(3)}`:'Mainland';
+function Counts({title,value}:{title:string;value:DiscoveryProgress['scans']}) {
+  return <div><Typography.Text strong>{title}</Typography.Text><div>{value.running} running · {value.queued} queued · {value.completed} completed{value.retrying?` · ${value.retrying} waiting to retry`:''}</div></div>;
+}
+export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,stale,coverageVisible,onCoverageVisible,selected,onSelect,
+  detailsOpen,onDetailsOpen,onLocate,onRefresh,visibleCandidates,filtered}:{online:boolean;canAdmin:boolean;progress:DiscoveryProgress|undefined;
+  coverage:DiscoveryCoverage|undefined;error:string|undefined;stale:boolean;coverageVisible:boolean;onCoverageVisible:(v:boolean)=>void;
+  selected:DiscoveryCoverageProperties|undefined;onSelect:(v:DiscoveryCoverageProperties|undefined)=>void;detailsOpen:boolean;onDetailsOpen:(v:boolean)=>void;
+  onLocate:(v:[number,number])=>void;onRefresh:()=>void;visibleCandidates:number;filtered:boolean}) {
+  const [busy,setBusy]=useState(false),[actionError,setActionError]=useState<string>();
+  const action=async(path:string,body:unknown,method='POST')=>{setBusy(true);try{
+    const r=await apiRequest(path,{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+    if(!r.ok)throw Error(`Could not update processing (${r.status})`);setActionError(undefined);onRefresh();
+  }catch(e){setActionError(e instanceof Error?e.message:'Could not update processing');}finally{setBusy(false);}};
+  const area=selected??coverage?.summary,active=progress?.active[0];
+  const title=!progress?(online?'Checking discovery progress…':'Connect to load discovery progress'):stale?(online?'Discovery status is out of date':'Offline · last received status'):discoveryHeadline(progress);
+  const open=()=>{onSelect(undefined);onDetailsOpen(true);};
+  return <section className="discovery-progress-card" aria-label="Boulder discovery progress">
+    <Typography.Text strong>Boulder discovery</Typography.Text>
+    <div role="status" className="discovery-live-status"><span aria-hidden="true">{stale?'◷':active?'▶':progress?.paused?'Ⅱ':'○'}</span> {title}</div>
+    {progress?<><Counts title="Mainland scans" value={progress.scans}/>
+      <Typography.Text type="secondary">{progress.acquisition.registered} / {progress.acquisition.total} survey areas have registered inputs</Typography.Text>
+      {active?<Typography.Text>{active.modality==='LIDAR'?'LiDAR':active.modality==='VISUAL'?'Imagery':scanStages[active.stage].label} · {location(active.center)}</Typography.Text>:null}
+      <Typography.Text type="secondary">Last progress: {date(progress.lastProgressAt)}</Typography.Text></>:null}
+    {error?<Typography.Text type="warning">{error}</Typography.Text>:null}
+    <Space wrap><Button size="small" onClick={open}>Details</Button>
+      {active?.center?<Button size="small" onClick={()=>onLocate(active.center!)}>Show active area</Button>:null}
+      <Button size="small" disabled={!online} onClick={onRefresh}>Refresh</Button></Space>
+    <div className="map-tool-toggle"><Typography.Text>Scan coverage</Typography.Text><Switch size="small" aria-label="Show scan coverage" checked={coverageVisible} onChange={onCoverageVisible}/></div>
+    <div className="discovery-view-status"><Typography.Text strong>This map view</Typography.Text>
+      <div>{!coverage?(online?'Checking coverage in this view…':'Coverage unavailable offline'):coverage.summary?scanStages[coverage.summary.stage].label:'No survey coverage here'}</div>
+      {coverage?<Typography.Text type="secondary">{scanAreaMessage(coverage.summary,visibleCandidates,filtered)}</Typography.Text>:null}
+    </div>
+    <Drawer title={selected?'Discovery in selected area':'Mainland discovery progress'} open={detailsOpen} width={460} onClose={()=>onDetailsOpen(false)}>
+      <Space direction="vertical" size="middle" style={{width:'100%'}}>
+        {stale?<Alert type="warning" message={title} description={`Last refreshed: ${date(progress?.generatedAt??null)}`}/>:null}
+        {actionError?<Alert type="error" message={actionError}/>:null}
+        {area?<><Typography.Title level={5}>{scanStages[area.stage].symbol} {scanStages[area.stage].label}</Typography.Title>
+          <Space wrap>{area.paused?<Tag>Paused</Tag>:null}{area.updating?<Tag color="blue">Update queued or running</Tag>:null}
+            {area.retrying?<Tag color="orange">{area.retrying} retry scheduled</Tag>:null}{area.needsAttention?<Tag color="red">Needs attention</Tag>:null}</Space>
+          <Counts title="LiDAR in this area" value={area.lidar}/><Counts title="Imagery in this area" value={area.imagery}/>
+          <Typography.Text type="secondary">Processed source areas may contain gaps. Scan completion does not establish boulder presence or climbing suitability.</Typography.Text>
+          <Typography.Text>Latest completed scan: {date(area.lastCompletedAt)}</Typography.Text>
+          {area.retryAt?<Typography.Text>Retry after {date(area.retryAt)}</Typography.Text>:null}
+          {area.failureCode?<Alert type="warning" message={scanFailure(area.failureCode)} description={area.failureCode}/>:null}
+          {selected?<Button onClick={()=>onLocate(area.center)}>Show area on map</Button>:null}</>:null}
+        {progress?<><Counts title="Mainland · LiDAR" value={progress.lidar}/><Counts title="Mainland · Imagery" value={progress.imagery}/>
+          <div><Typography.Text strong>Source acquisition</Typography.Text>
+            <Progress percent={progress.acquisition.total?Math.round(100*progress.acquisition.registered/progress.acquisition.total):0} showInfo={false}/>
+            <div>{progress.acquisition.registered} / {progress.acquisition.total} areas registered for discovery</div>
+            <div>{progress.acquisition.awaiting} awaiting data · {progress.acquisition.downloading} acquiring · {progress.acquisition.preparing} preparing</div>
+            <div>{progress.acquisition.unavailable} without provider coverage · {progress.acquisition.retrying} retry scheduled · {progress.acquisition.needsAttention} need attention</div>
+            <Typography.Text type="secondary">Inputs arrive in stages. Registered scan totals grow as more areas are acquired.</Typography.Text></div>
+          {canAdmin?<Space wrap><Button disabled={!online||busy} onClick={()=>void action('/v4/rockdev/coverage/processing/MAINLAND',{paused:!progress.paused,priority:progress.priority},'PUT')}>{progress.paused?'Resume mainland survey':'Pause mainland survey'}</Button>
+            {progress.plans.filter(p=>p.failed>0).map(p=><Button key={p.id} disabled={!online||busy} onClick={()=>void action('/v5/rockdev/detector/acquisition/retry',{planId:p.id})}>Retry {p.failed} failed areas</Button>)}</Space>:null}
+          {progress.problems.length?<div><Typography.Title level={5}>Waiting to retry / needs attention</Typography.Title>{progress.problems.map(p=><div className="discovery-work-row" key={p.id}>
+            <div>{location(p.center)} · attempt {p.attempts}</div><div>{scanFailure(p.failureCode)}</div>
+            <Typography.Text type="secondary">{p.retryAt?`Retry after ${date(p.retryAt)}`:'An acquisition retry is needed.'}</Typography.Text>
+            {p.center?<Button size="small" onClick={()=>onLocate(p.center!)}>Locate</Button>:null}</div>)}</div>:null}
+          <div><Typography.Title level={5}>Recent completed scans</Typography.Title>{progress.recent.length===0?<Typography.Text>No scans completed yet.</Typography.Text>:progress.recent.map(p=><div className="discovery-work-row" key={p.id}>
+            <div>{p.modality==='LIDAR'?'LiDAR':'Imagery'} · {location(p.center)}</div><Typography.Text type="secondary">{date(p.completedAt)}</Typography.Text>
+            {p.center?<Button size="small" onClick={()=>onLocate(p.center!)}>Locate</Button>:null}</div>)}</div>
+        </>:null}
+      </Space>
+    </Drawer>
+  </section>;
+}

@@ -1,5 +1,6 @@
 import type {
   DiscoveryMapMarker,
+  DiscoveryCoverage,
   RockdevMapCatalog,
   RockdevMapSource,
   RockdevPlaceV3,
@@ -37,6 +38,7 @@ import {
 } from "./site-map-policy.js";
 import { candidatesFromMapHits, detectorCandidatesGeoJson } from "./detector-map-policy.js";
 import { discoveryMarkerImage, discoveryMarkerImageId } from "./discovery-marker.js";
+import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
 import { DiscoveryCandidateSymbol } from "./DiscoveryCandidateSymbol.js";
 import { geometryDraftGeoJson, type PlaceGeometryDraft, type BoundaryCoordinate } from "./place-geometry-map.js";
 import { mapLibreRasterSource, residentMapStyleSources } from "./map-catalog-api.js";
@@ -195,14 +197,22 @@ export function catalogStyle(
     } else if (vectorBase.vectorSchema === "PROTOMAPS") {
       layers.push(
         { id: `${prefix}earth`, type: "fill", source, "source-layer": "earth", layout,
+          filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#e8e4d8" } },
         { id: `${prefix}landcover`, type: "fill", source, "source-layer": "landcover", layout,
+          filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#dce8d3", "fill-opacity": 0.72 } },
         { id: `${prefix}landuse`, type: "fill", source, "source-layer": "landuse", layout,
+          filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#e4e2d5", "fill-opacity": 0.58 } },
         { id: `${prefix}water`, type: "fill", source, "source-layer": "water", layout,
+          filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#a9cfdf" } },
+        { id: `${prefix}water-lines`, type: 'line', source, 'source-layer': 'water', layout,
+          filter: ['==', ['geometry-type'], 'LineString'],
+          paint: {'line-color':'#8dbdd2','line-width':['interpolate',['linear'],['zoom'],7,0.5,14,1.8]} },
         { id: `${prefix}buildings`, type: "fill", source, "source-layer": "buildings", minzoom: 11, layout,
+          filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#d4ccc1", "fill-outline-color": "#c1b8aa" } },
         { id: `${prefix}boundaries`, type: "line", source, "source-layer": "boundaries", layout,
           paint: { "line-color": "#9b968e", "line-width": 0.8, "line-dasharray": [3, 2] } },
@@ -216,16 +226,21 @@ export function catalogStyle(
     } else {
       layers.push(
         { id: `${prefix}landcover`, type: "fill", source, "source-layer": "landcover", layout,
+          filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#dde8d2", "fill-opacity": 0.7 } },
         { id: `${prefix}landuse`, type: "fill", source, "source-layer": "landuse", layout,
+          filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#e7e4d8", "fill-opacity": 0.55 } },
         { id: `${prefix}park`, type: "fill", source, "source-layer": "park", layout,
+          filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#d5e8cd", "fill-opacity": 0.75 } },
         { id: `${prefix}water`, type: "fill", source, "source-layer": "water", layout,
+          filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#a9cfdf" } },
         { id: `${prefix}waterway`, type: "line", source, "source-layer": "waterway", layout,
           paint: { "line-color": "#8dbdd2", "line-width": 1.2 } },
         { id: `${prefix}buildings`, type: "fill", source, "source-layer": "building", minzoom: 13, layout,
+          filter: ['==', ['geometry-type'], 'Polygon'],
           paint: { "fill-color": "#d4ccc1", "fill-outline-color": "#c1b8aa" } },
         { id: `${prefix}boundaries`, type: "line", source, "source-layer": "boundary", layout,
           paint: { "line-color": "#9b968e", "line-width": 0.8, "line-dasharray": [3, 2] } },
@@ -606,7 +621,12 @@ export function PlaceMap({
   namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
   onBuildingSelect, active = true, cameraRequest, onCameraChange,
+  scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,
 }: {
+  scanCoverage?:DiscoveryCoverage;
+  showScanCoverage?:boolean;
+  scanCoverageStale?:boolean;
+  onScanCoverageSelect?:(id:string)=>void;
   active?: boolean;
   cameraRequest?: MapCameraRequest;
   onCameraChange?: (camera: MapCamera) => void;
@@ -656,6 +676,7 @@ export function PlaceMap({
   const lastDiscoveryLocate = useRef<number | undefined>(undefined);
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
+  const scanCoverageSelect=useRef(onScanCoverageSelect);scanCoverageSelect.current=onScanCoverageSelect;
   const [mapRevision, setMapRevision] = useState(0);
   const [candidateChoices, setCandidateChoices] = useState<{ ids: string[]; coordinate: [number, number]; zoom?: number }>();
   const loaded = useRef(false);
@@ -851,6 +872,13 @@ export function PlaceMap({
         onDetectorCandidateSelectRef.current?.(detectorCandidateId);
         return;
       }
+      if(instance.getLayer('rockdev-scan-coverage-fill')){
+        const hit=instance.queryRenderedFeatures(event.point,{layers:['rockdev-scan-coverage-fill']})[0];
+        // Places retain their existing DOM/feature hit handling; drawing tools were handled above.
+        if(hit?.properties?.id&&!instance.queryRenderedFeatures(event.point,{layers:PLACE_HIT_LAYER_IDS.filter(id=>!!instance.getLayer(id))}).length){
+          scanCoverageSelect.current?.(String(hit.properties.id));return;
+        }
+      }
       const trailLayers = (mapCatalog?.sources ?? [])
         .filter((source) => source.role === "TRAIL_OVERLAY")
         .map((source) => `${overlayLayerPrefix(source.sourceId)}trails`)
@@ -957,6 +985,10 @@ export function PlaceMap({
     if (!instance || !loaded.current) return;
     applyLayerSelection(mapCatalog, instance, baseSourceId, overlaySourceIds);
   }, [baseSourceId, mapCatalog, mapRevision, overlaySourceIds]);
+
+  useEffect(()=>{
+    if(map.current&&loaded.current)updateDiscoveryCoverageLayer(map.current,scanCoverage,showScanCoverage,scanCoverageStale);
+  },[scanCoverage,showScanCoverage,scanCoverageStale,mapRevision]);
 
   useEffect(()=>{
     const instance=map.current;

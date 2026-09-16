@@ -79,6 +79,10 @@ try {
     await eventually(() => evaluate(mainlandVisible));
   }
   await evaluate("viewFixture.flat.jumpTo({center:[-9.0905,38.4405],zoom:17,bearing:30}); undefined");
+  await eventually(()=>evaluate("viewFixture.flat.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length>0"));
+  await evaluate("viewFixture.setCoverageVisible(false)");
+  await eventually(()=>evaluate("viewFixture.flat.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length===0"));
+  await evaluate("viewFixture.setCoverageVisible(true)");
   await evaluate("viewFixture.setMode('GOOGLE_3D')");
   await eventually(() => evaluate("viewFixture.sdkLoads === 1"));
   assert.equal(new URL(await evaluate("viewFixture.scriptUrl")).searchParams.get("v"), "quarterly");
@@ -90,6 +94,17 @@ try {
   assert.deepEqual(await evaluate("[viewFixture.maps[0].center.lng,viewFixture.maps[0].center.lat,viewFixture.maps[0].tilt]"), [-9.0905, 38.4405, 55]);
   assert.deepEqual(await evaluate("[viewFixture.maps[0].center.altitude,viewFixture.maps[0].altitudeMode]"), [0, "RELATIVE_TO_GROUND"]);
   await eventually(() => evaluate("document.querySelectorAll('test-google-marker').length === 4"));
+  await eventually(()=>evaluate("document.querySelectorAll('test-google-polygon').length===1"));
+  await evaluate("window.retainedScanPolygon=document.querySelector('test-google-polygon'); retainedScanPolygon.dispatchEvent(new Event('gmp-click'))");
+  await eventually(()=>evaluate("viewFixture.selectedScan==='scan-one'"));
+  await evaluate("viewFixture.setCoverageStale(true)");
+  await eventually(()=>evaluate("document.querySelector('test-google-polygon').strokeColor==='#747b83'"));
+  await evaluate("viewFixture.setCoverageStale(false)");
+  await evaluate("viewFixture.setCoverageVisible(false)");
+  await eventually(()=>evaluate("document.querySelectorAll('test-google-polygon').length===0"));
+  await evaluate("viewFixture.setCoverageVisible(true)");
+  await eventually(()=>evaluate("document.querySelectorAll('test-google-polygon').length===1"));
+  assert.equal(await evaluate("viewFixture.creations"),1);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.title)"), [
     "Boulder candidate · Direct boulder detection · Unreviewed",
     "Short cliff · gentle base · Direct boulder detection · Unreviewed",
@@ -155,7 +170,7 @@ try {
   assert.equal(allowances, 2);
   assert.deepEqual(googleRequests, []); assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: true, googleNetworkRequests: 0, retainedGoogleMapLoads: 1,
-    checks: ["whole mainland default", "mainland overview on mobile and desktop", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure", "logout"] }));
+    checks: ["whole mainland default", "mainland overview on mobile and desktop", "scan coverage in 2D and 3D", "scan selection and stale state", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure", "logout"] }));
 } catch (error) {
   console.error(JSON.stringify({ failure: String(error.stack), errors, diagnostics, page: socket ? await evaluate("({url:location.href,html:document.body.innerHTML.slice(0,2000),text:document.body.innerText, fixture:!!window.viewFixture, flat:!!window.viewFixture?.flat, sdkLoads:window.viewFixture?.sdkLoads, creations:window.viewFixture?.creations, mode:window.viewFixture?.mode, failure:window.viewFixture?.failure, loading:window.viewFixture?.loading})").catch(() => null) : null }));
   throw error;

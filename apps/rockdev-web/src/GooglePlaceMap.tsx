@@ -9,6 +9,7 @@ import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleRange, googl
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation, markerImage } from "./presentation-registry.js";
 import { discoveryMarkerImage } from "./discovery-marker.js";
 import { isCurrentDetectorCandidate } from "./detector-map-policy.js";
+import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
 
 type Props = ComponentProps<typeof PlaceMap> & {
   apiKey?: string;
@@ -31,6 +32,7 @@ export function GooglePlaceMap(props: Props) {
   const [revision, setRevision] = useState(0);
   const [zoom, setZoom] = useState(11);
   const markers = useRef(new Map<string, { element: GoogleMarkerElement; signature: string }>());
+  const polygons=useRef(new Map<string,{element:HTMLElement;signature:string}>());
   const icons = useRef(new Map<string, URL>());
   const centered = useRef<string | undefined>(undefined);
   const handedOff = useRef<number | undefined>(undefined);
@@ -96,12 +98,35 @@ export function GooglePlaceMap(props: Props) {
       window.removeEventListener(GOOGLE_AUTH_FAILURE, authFailure);
       for (const event of cameraEvents) map.current?.removeEventListener(event, scheduleReport);
       markers.current.clear(); icons.current.clear();
+      for(const polygon of polygons.current.values())polygon.element.remove();polygons.current.clear();
       retained.dispose(); map.current = undefined; library.current = undefined;
       session.current = undefined;
     };
   }, [props.apiKey]);
 
   useEffect(() => { session.current?.setActive(props.active); }, [props.active]);
+  useEffect(()=>{
+    const instance=map.current,sdk=library.current;if(!instance||!sdk?.Polygon3DInteractiveElement||!props.active)return;
+    const keep=new Set<string>();
+    for(const f of discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true).features){
+      if(f.geometry.type!=='Polygon'&&f.geometry.type!=='MultiPolygon')continue;
+      const parts=f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.coordinates;
+      parts.forEach((rings,i)=>{
+        const key=`${f.id}:${i}`,signature=JSON.stringify([rings,f.properties]);keep.add(key);
+        if(polygons.current.get(key)?.signature===signature)return;
+        polygons.current.get(key)?.element.remove();
+        const path=(ring:GeoJSON.Position[])=>ring.map(p=>({lng:p[0],lat:p[1]}));
+        const color=String(f.properties!.color),opacity=Number(f.properties!.opacity);
+        const element=new sdk.Polygon3DInteractiveElement!({path:path(rings[0]!),innerPaths:rings.slice(1).map(path),
+          altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,strokeColor:color,strokeWidth:f.properties!.stage==='SCANNING'?2:0.7,
+          fillColor:`${color}${Math.round(opacity*255).toString(16).padStart(2,'0')}`,zIndex:0});
+        element.setAttribute('aria-label',`Scan coverage: ${f.properties!.stage}`);
+        element.addEventListener('gmp-click',()=>latest.current.onScanCoverageSelect?.(String(f.id)));
+        instance.append(element);polygons.current.set(key,{element,signature});
+      });
+    }
+    for(const [key,value] of polygons.current)if(!keep.has(key)){value.element.remove();polygons.current.delete(key);}
+  },[props.active,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,revision]);
   useEffect(() => { if (map.current) map.current.mode = props.labelsEnabled ? "HYBRID" : "SATELLITE"; }, [props.labelsEnabled, revision]);
   useEffect(() => {
     if (!props.active || !map.current || handedOff.current === props.cameraRequest.revision) return;

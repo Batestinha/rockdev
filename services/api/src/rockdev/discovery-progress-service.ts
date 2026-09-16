@@ -1,0 +1,163 @@
+import {DiscoveryCoverageQuerySchema,DiscoveryCoverageSchema,DiscoveryProgressSchema,
+  type DiscoveryCoverageProperties} from '@topomare/rockdev-contracts';
+import type {DatabasePool} from '../database.js';
+
+const counts=(filter='true')=>`jsonb_build_object('total',count(*) FILTER(WHERE ${filter}),
+  'completed',count(*) FILTER(WHERE ${filter} AND state='COMPLETED'),
+  'running',count(*) FILTER(WHERE ${filter} AND running),
+  'queued',count(*) FILTER(WHERE ${filter} AND state<>'COMPLETED' AND NOT running AND NOT retrying),
+  'retrying',count(*) FILTER(WHERE ${filter} AND retrying AND NOT running))`;
+const jobs=`SELECT j.*,p.paused,(j.state='RUNNING' AND j.lease_until>clock_timestamp() AND NOT p.paused) running,
+  (j.failure_code IS NOT NULL AND j.state<>'COMPLETED') retrying,
+  CASE WHEN j.payload ? 'terrain' THEN 'LIDAR' WHEN j.payload ? 'imagery' THEN 'VISUAL' ELSE NULL END modality
+  FROM rockdev.discovery_jobs j JOIN rockdev.national_processing_control p USING(territory)
+  WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED'`;
+const acquisitions=`SELECT c.*,p.paused,f.geometry,
+  EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=c.id) registered,
+  (SELECT state FROM rockdev.dgt_acquisition_job_events e WHERE e.job_id=c.acquisition_job_id
+    ORDER BY e.occurred_at DESC,e.recorded_at DESC,e.id DESC LIMIT 1) download_state
+  FROM rockdev.national_acquisition_cells c JOIN rockdev.discovery_acquisition_footprints f ON f.cell_id=c.id
+  JOIN rockdev.national_processing_control p ON p.territory='MAINLAND'`;
+const work=`SELECT j.id,j.kind,j.modality,CASE WHEN j.kind='REGISTER_SOURCE' THEN 'PREPARING'
+  WHEN j.state='COMPLETED' THEN 'SCANNED' WHEN j.running THEN 'SCANNING' ELSE 'QUEUED' END stage,
+  CASE WHEN f.geometry IS NOT NULL THEN jsonb_build_array(ST_X(ST_PointOnSurface(f.geometry)),ST_Y(ST_PointOnSurface(f.geometry)))
+    WHEN a.geometry IS NOT NULL THEN jsonb_build_array(ST_X(ST_PointOnSurface(a.geometry)),ST_Y(ST_PointOnSurface(a.geometry))) ELSE NULL END center,
+  j.completed_at "completedAt",CASE WHEN j.retrying THEN j.retry_after ELSE NULL END "retryAt",j.failure_code "failureCode",j.attempts,j.paused,
+  (SELECT max(created_at) FROM rockdev.discovery_receipts r WHERE r.job_id=j.id AND NOT r.completed) "checkpointAt"
+  FROM jobs j LEFT JOIN rockdev.discovery_scan_footprints f ON f.job_id=j.id
+  LEFT JOIN rockdev.discovery_acquisition_footprints a ON a.cell_id::text=j.payload->>'cellId'`;
+
+function iso(value:unknown):unknown {
+  if(value instanceof Date)return value.toISOString();
+  if(Array.isArray(value))return value.map(iso);
+  if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([k,v])=>[k,iso(v)]));
+  return value;
+}
+export async function discoveryProgress(pool:DatabasePool) {
+  const c=await pool.connect();
+  try {
+    await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query('SET LOCAL statement_timeout=8000');
+    const summary=(await c.query(`WITH jobs AS (${jobs}) SELECT ${counts("kind='SCAN'")} scans,
+      ${counts("kind='SCAN' AND modality='LIDAR'")} lidar,${counts("kind='SCAN' AND modality='VISUAL'")} imagery,
+      (SELECT paused FROM rockdev.national_processing_control WHERE territory='MAINLAND') paused,
+      (SELECT priority FROM rockdev.national_processing_control WHERE territory='MAINLAND') priority,
+      greatest((SELECT max(r.created_at) FROM rockdev.discovery_receipts r JOIN jobs j ON j.id=r.job_id),
+        (SELECT max(recorded_at) FROM rockdev.national_acquisition_events)) "lastProgressAt",
+      concat(count(*) FILTER(WHERE kind='SCAN' AND state='COMPLETED'),':',max(completed_at) FILTER(WHERE kind='SCAN')) "resultsRevision"
+      FROM jobs`)).rows[0]!;
+    const acquisition=(await c.query(`WITH areas AS (${acquisitions}) SELECT count(*)::int total,
+      count(*) FILTER(WHERE NOT registered AND state NOT IN ('EMPTY','REGISTER','FAILED','COMPLETED')
+        AND NOT(state='DOWNLOAD' AND coalesce(download_state IN ('DOWNLOADING','VALIDATING','PUBLISHING'),false) AND NOT paused AND failure_code IS NULL))::int awaiting,
+      count(*) FILTER(WHERE state='DOWNLOAD' AND download_state IN ('DOWNLOADING','VALIDATING','PUBLISHING') AND NOT paused AND failure_code IS NULL)::int downloading,
+      count(*) FILTER(WHERE NOT registered AND state IN ('REGISTER','COMPLETED'))::int preparing,
+      count(*) FILTER(WHERE registered)::int registered,count(*) FILTER(WHERE state='EMPTY')::int unavailable,
+      count(*) FILTER(WHERE failure_code IS NOT NULL AND state<>'FAILED')::int retrying,
+      count(*) FILTER(WHERE state='FAILED')::int "needsAttention" FROM areas`)).rows[0]!;
+    const active=(await c.query(`WITH jobs AS (${jobs}) ${work} WHERE j.running ORDER BY j.queued_at LIMIT 8`)).rows;
+    const downloading=(await c.query(`WITH areas AS (${acquisitions}) SELECT id,'DOWNLOAD' kind,NULL modality,'DOWNLOADING' stage,
+      jsonb_build_array(ST_X(ST_PointOnSurface(geometry)),ST_Y(ST_PointOnSurface(geometry))) center,NULL "completedAt",
+      CASE WHEN failure_code IS NOT NULL THEN retry_after ELSE NULL END "retryAt",failure_code "failureCode",attempts,paused,NULL "checkpointAt"
+      FROM areas WHERE NOT paused AND failure_code IS NULL AND state='DOWNLOAD' AND download_state IN ('DOWNLOADING','VALIDATING','PUBLISHING') LIMIT 1`)).rows;
+    const recent=(await c.query(`WITH jobs AS (${jobs}) ${work} WHERE j.kind='SCAN' AND j.state='COMPLETED' ORDER BY j.completed_at DESC,j.id DESC LIMIT 20`)).rows;
+    const problems=(await c.query(`WITH jobs AS (${jobs}) ${work} WHERE j.retrying AND NOT j.running ORDER BY j.retry_after,j.id LIMIT 20`)).rows;
+    const acquisitionProblems=(await c.query(`WITH areas AS (${acquisitions}) SELECT id,'DOWNLOAD' kind,NULL modality,
+      CASE WHEN state='REGISTER' OR state='COMPLETED' THEN 'PREPARING' ELSE 'AWAITING_DATA' END stage,
+      jsonb_build_array(ST_X(ST_PointOnSurface(geometry)),ST_Y(ST_PointOnSurface(geometry))) center,NULL "completedAt",
+      CASE WHEN state='FAILED' THEN NULL ELSE retry_after END "retryAt",failure_code "failureCode",attempts,paused,NULL "checkpointAt"
+      FROM areas WHERE failure_code IS NOT NULL ORDER BY updated_at DESC LIMIT 20`)).rows;
+    const plans=(await c.query(`SELECT plan_id id,count(*) FILTER(WHERE state='FAILED')::int failed FROM rockdev.national_acquisition_cells GROUP BY plan_id ORDER BY plan_id LIMIT 10`)).rows;
+    const response=DiscoveryProgressSchema.parse(iso({schemaVersion:5,contract:'topomare.rockdev.discovery-progress.v5',generatedAt:new Date(),
+      ...summary,acquisition,active:[...active,...downloading].slice(0,8),recent,problems:[...acquisitionProblems,...problems].slice(0,20),plans}));
+    await c.query('COMMIT');return response;
+  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}
+
+// One database aggregation for summary and grid; no arbitrary truncation of source coverage.
+const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),areas AS (${acquisitions}),
+  scans AS (SELECT s.* FROM rockdev.discovery_scan_lifecycle s,bounds b WHERE ST_Intersects(s.geometry,b.g)),
+  inputs AS (
+    SELECT 'a:'||a.id id,ST_Intersection(a.geometry,b.g) geometry,NULL::text modality,a.state,
+      false running,(a.failure_code IS NOT NULL AND a.state<>'FAILED') retrying,a.paused,false updating,
+      NULL::timestamptz last_completed_at,a.retry_after,a.failure_code,
+      (a.state='FAILED') attention,NOT a.registered AND a.state<>'EMPTY' awaiting,
+      a.state='EMPTY' unavailable,a.state='DOWNLOAD' AND a.download_state IN ('DOWNLOADING','VALIDATING','PUBLISHING') AND NOT a.paused AND a.failure_code IS NULL downloading,
+      NOT a.registered AND a.state IN ('REGISTER','COMPLETED') preparing
+    FROM areas a,bounds b WHERE ST_Intersects(a.geometry,b.g)
+    UNION ALL
+    SELECT 's:'||s.job_id,ST_Intersection(s.geometry,b.g),s.modality,s.state,s.running,s.retrying,s.paused,s.updating,
+      s.last_completed_at,s.retry_after,s.failure_code,false,false,false,false,false FROM scans s,bounds b
+  ), grid AS (
+    SELECT grid.i,grid.j,ST_Transform(grid.geom,4326) geometry FROM bounds,
+      LATERAL ST_SquareGrid($5,ST_Transform(bounds.g,3763)) grid
+  ), grouped AS (
+    SELECT g.i,g.j,x.* FROM grid g JOIN inputs x ON ST_Intersects(g.geometry,x.geometry)
+  ), result AS (
+    SELECT i,j,ST_UnaryUnion(ST_Collect(geometry)) source_geometry,
+      ST_UnaryUnion(ST_Collect(geometry) FILTER(WHERE modality IS NOT NULL)) scan_geometry,jsonb_build_object('scans',${counts("modality IS NOT NULL")},'lidar',${counts("modality='LIDAR'")},
+      'imagery',${counts("modality='VISUAL'")},'areas',count(*) FILTER(WHERE modality IS NULL),
+      'paused',bool_or(paused),'updating',bool_or(updating),'retrying',count(*) FILTER(WHERE retrying AND NOT running),
+      'needsAttention',count(*) FILTER(WHERE attention),'lastCompletedAt',max(last_completed_at),
+      'retryAt',min(retry_after) FILTER(WHERE retrying),'failureCode',min(failure_code) FILTER(WHERE retrying OR attention),
+      'stage',CASE WHEN bool_or(running) THEN 'SCANNING' WHEN bool_or(downloading) THEN 'DOWNLOADING'
+        WHEN bool_or(preparing) THEN 'PREPARING'
+        WHEN count(*) FILTER(WHERE modality IS NOT NULL AND last_completed_at IS NOT NULL)>0
+          AND (bool_or(awaiting) OR bool_or(modality IS NOT NULL AND state<>'COMPLETED')) THEN 'PARTIAL'
+        WHEN count(*) FILTER(WHERE modality IS NOT NULL AND last_completed_at IS NOT NULL)>0 THEN 'SCANNED'
+        WHEN count(*) FILTER(WHERE modality IS NOT NULL)>0 THEN 'QUEUED'
+        WHEN bool_or(awaiting) THEN 'AWAITING_DATA' ELSE 'NO_COVERAGE' END) properties
+    FROM grouped GROUP BY i,j
+  ), shaped AS (SELECT r.i,r.j,r.properties,ST_Multi(ST_CollectionExtract(ST_Intersection(g.geometry,
+    CASE WHEN r.properties->>'stage' IN ('SCANNED','PARTIAL','SCANNING') THEN r.scan_geometry ELSE r.source_geometry END),3)) geometry
+    FROM result r JOIN grid g USING(i,j))
+  SELECT i,j,properties,ST_AsGeoJSON(ST_SimplifyPreserveTopology(geometry,$5/200.0/111320),6)::jsonb geometry,
+    jsonb_build_array(ST_X(ST_PointOnSurface(geometry)),ST_Y(ST_PointOnSurface(geometry))) center
+    FROM shaped WHERE NOT ST_IsEmpty(geometry) ORDER BY i,j LIMIT 501`;
+
+function aggregate(features:DiscoveryCoverageProperties[]):DiscoveryCoverageProperties|null {
+  if(!features.length)return null;
+  const sum=(key:'scans'|'lidar'|'imagery')=>({total:features.reduce((n,f)=>n+f[key].total,0),completed:features.reduce((n,f)=>n+f[key].completed,0),
+    running:features.reduce((n,f)=>n+f[key].running,0),queued:features.reduce((n,f)=>n+f[key].queued,0),retrying:features.reduce((n,f)=>n+f[key].retrying,0)});
+  const stages=features.map(f=>f.stage),scans=sum('scans');
+  const stage=stages.includes('SCANNING')?'SCANNING':stages.includes('DOWNLOADING')?'DOWNLOADING':stages.includes('PREPARING')?'PREPARING':
+    stages.every(s=>s==='SCANNED')?'SCANNED':stages.some(s=>s==='SCANNED'||s==='PARTIAL')?'PARTIAL':stages.includes('QUEUED')?'QUEUED':stages.includes('AWAITING_DATA')?'AWAITING_DATA':'NO_COVERAGE';
+  return {...features[0]!,id:'view',stage,scans,lidar:sum('lidar'),imagery:sum('imagery'),areas:features.reduce((n,f)=>n+f.areas,0),
+    paused:features.some(f=>f.paused),retrying:features.reduce((n,f)=>n+f.retrying,0),needsAttention:features.reduce((n,f)=>n+f.needsAttention,0),
+    updating:features.some(f=>f.updating),candidateCount:0};
+}
+export async function discoveryCoverage(pool:DatabasePool,raw:unknown) {
+  const q=DiscoveryCoverageQuerySchema.parse(raw),c=await pool.connect();
+  try {
+    await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query('SET LOCAL statement_timeout=8000');
+    // Clip before building the grid. Wide camera views must not produce work outside the survey.
+    const clipped=(await c.query(`SELECT ST_XMin(g) w,ST_YMin(g) s,ST_XMax(g) e,ST_YMax(g) n FROM
+      (SELECT ST_Intersection(ST_MakeEnvelope($1,$2,$3,$4,4326),ST_MakeEnvelope(-9.6,36.9,-6.1,42.2,4326)) g) b`,[q.west,q.south,q.east,q.north])).rows[0]!;
+    if(clipped.w==null||clipped.e<=clipped.w||clipped.n<=clipped.s){await c.query('COMMIT');return DiscoveryCoverageSchema.parse({schemaVersion:5,contract:'topomare.rockdev.discovery-coverage.v5',generatedAt:new Date().toISOString(),cellSizeMetres:512,aggregated:false,summary:null,features:[]});}
+    const extent=(await c.query(`SELECT ST_XMax(g)-ST_XMin(g) width,ST_YMax(g)-ST_YMin(g) height FROM (SELECT ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,4326),3763) g) b`,[clipped.w,clipped.s,clipped.e,clipped.n])).rows[0]!;
+    let size=q.zoom>=12?512:q.zoom>=9?8000:32000;
+    while((Math.ceil(extent.width/size)+2)*(Math.ceil(extent.height/size)+2)>400)size*=2;
+    const rows=(await c.query(coverageRows,[clipped.w,clipped.s,clipped.e,clipped.n,size])).rows;
+    if(rows.length>500)throw Error('Coverage aggregation exceeded its bound');
+    const features=rows.map(r=>({type:'Feature' as const,id:`${size}:${r.i}:${r.j}`,geometry:r.geometry,
+      properties:{...r.properties,id:`${size}:${r.i}:${r.j}`,candidateCount:0,center:r.center} as DiscoveryCoverageProperties}));
+    const summary=aggregate(features.map(f=>f.properties));
+    // Summary counts are distinct jobs/areas, not the sum of cells intersecting those jobs.
+    if(summary){
+      const totals=(await c.query(`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),scans AS
+        (SELECT s.* FROM rockdev.discovery_scan_lifecycle s,bounds b WHERE ST_Intersects(s.geometry,b.g))
+        SELECT ${counts()} scans,${counts("modality='LIDAR'")} lidar,${counts("modality='VISUAL'")} imagery,
+        max(last_completed_at) "lastCompletedAt",
+        count(*) FILTER(WHERE retrying AND NOT running)+(SELECT count(*) FROM rockdev.national_acquisition_cells a
+          JOIN rockdev.discovery_acquisition_footprints f ON f.cell_id=a.id,bounds b
+          WHERE ST_Intersects(f.geometry,b.g) AND a.failure_code IS NOT NULL AND a.state<>'FAILED') retrying,
+        (SELECT count(*)::int FROM rockdev.national_acquisition_cells a JOIN rockdev.discovery_acquisition_footprints f ON f.cell_id=a.id,bounds b
+          WHERE ST_Intersects(f.geometry,b.g) AND a.state='FAILED') "needsAttention",
+        (SELECT count(*)::int FROM rockdev.discovery_acquisition_footprints f,bounds b WHERE ST_Intersects(f.geometry,b.g)) areas,
+        (SELECT count(*)::int FROM rockdev.discovery_effective_candidates v,bounds b WHERE NOT excluded AND ST_Intersects(v.location,b.g)) candidates FROM scans`,
+        [clipped.w,clipped.s,clipped.e,clipped.n])).rows[0]!;
+      Object.assign(summary,{scans:totals.scans,lidar:totals.lidar,imagery:totals.imagery,areas:totals.areas,candidateCount:totals.candidates,
+        lastCompletedAt:iso(totals.lastCompletedAt),retrying:Number(totals.retrying),needsAttention:totals.needsAttention});
+    }
+    const response=DiscoveryCoverageSchema.parse({schemaVersion:5,contract:'topomare.rockdev.discovery-coverage.v5',generatedAt:new Date().toISOString(),cellSizeMetres:size,aggregated:size>512,summary,features});
+    await c.query('COMMIT');return response;
+  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+}

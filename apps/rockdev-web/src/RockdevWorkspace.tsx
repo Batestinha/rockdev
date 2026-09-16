@@ -1,6 +1,7 @@
 import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
 import type {
   DiscoveryCandidate,
+  DiscoveryCoverageProperties,
   DiscoveryStatus,
   RockdevCurrentMapCatalog,
   RockdevPlaceLifecycle,
@@ -12,6 +13,8 @@ import type {
   RockdevPlaceV3,
   GeographicSearchEntry,
 } from "@topomare/rockdev-contracts";
+import {DiscoveryProgressPanel} from './DiscoveryProgressPanel.js';
+import {useDiscoveryProgress} from './useDiscoveryProgress.js';
 import {NationalCoveragePanel} from "./NationalCoveragePanel.js";
 import {
   Alert,
@@ -310,6 +313,17 @@ export function RockdevWorkspace({
   const [detectorStatusError, setDetectorStatusError] = useState<string>();
   const [detectorReloadVersion, setDetectorReloadVersion] = useState(0);
   const offline = useRockdevOffline();
+  const discoveryProgress=useDiscoveryProgress(offline.online,active&&view==='MAP',viewport);
+  const [scanCoverageVisible,setScanCoverageVisible]=useState(true);
+  const [selectedScanArea,setSelectedScanArea]=useState<DiscoveryCoverageProperties>();
+  const [scanDetailsOpen,setScanDetailsOpen]=useState(false);
+  const resultsRevision=useRef<string|undefined>(undefined);
+  useEffect(()=>{
+    const next=discoveryProgress.progress?.resultsRevision;
+    if(next&&resultsRevision.current&&resultsRevision.current!==next)setDetectorReloadVersion(n=>n+1);
+    if(next)resultsRevision.current=next;
+  },[discoveryProgress.progress?.resultsRevision]);
+  const locateScanArea=(coordinate:[number,number])=>setDiscoveryLocate(current=>({coordinate,revision:(current?.revision??0)+1}));
   const [bootstrap, setBootstrap] = useState<RockdevBootstrapV4>();
   const createKind = Form.useWatch("kind", createForm);
   const createLongitude = Form.useWatch("longitude", createForm);
@@ -1265,6 +1279,10 @@ export function RockdevWorkspace({
                   onGoogleFailure={message => { setGoogleError(message); setViewMode("DGT_2D"); }}
                   hierarchyPlaces={mapPlaces}
                   detectorCandidates={detectorCandidates}
+                  {...(discoveryProgress.coverage?{scanCoverage:discoveryProgress.coverage}:{})}
+                  showScanCoverage={detectorEnabled&&scanCoverageVisible}
+                  scanCoverageStale={discoveryProgress.stale}
+                  onScanCoverageSelect={id=>{setSelectedScanArea(discoveryProgress.coverage?.features.find(f=>f.id===id)?.properties);setScanDetailsOpen(true);}}
                   {...(discoveryLocate ? {discoveryLocate} : {})}
                   showDetectorCandidates={detectorEnabled}
                   imageryRefresh={imageryRefresh}
@@ -1312,7 +1330,7 @@ export function RockdevWorkspace({
                 {effectiveViewMode === "DGT_2D" && mapAttributions.length > 0 ? (
                   <div className="map-edge-attribution"><MapAttribution attributions={mapAttributions} /></div>
                 ) : null}
-                <MapLegend />
+                <MapLegend scanCoverage={detectorEnabled&&scanCoverageVisible}/>
                 {googleError ? <Alert type="info" className="google-map-error" message={googleError}/> : null}
               </div>
               {terrainMeasurement ? (
@@ -1331,7 +1349,15 @@ export function RockdevWorkspace({
         </section>
 
         <aside className="rockdev-tool-rail" aria-label="Map and location tools">
+          {view==='MAP'?<DiscoveryProgressPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
+            progress={discoveryProgress.progress} coverage={discoveryProgress.coverage} error={discoveryProgress.error} stale={discoveryProgress.stale}
+            coverageVisible={scanCoverageVisible} onCoverageVisible={setScanCoverageVisible}
+            selected={discoveryProgress.coverage?.features.find(f=>f.id===selectedScanArea?.id)?.properties??selectedScanArea}
+            onSelect={setSelectedScanArea} detailsOpen={scanDetailsOpen} onDetailsOpen={setScanDetailsOpen}
+            onLocate={locateScanArea} onRefresh={discoveryProgress.refresh} visibleCandidates={detectorCandidates.length}
+            filtered={!!detectorKind||!!detectorCandidateStatus||detectorMinimumScore>0||detectorExcluded}/>:null}
           {view === "MAP" ? <NationalCoveragePanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true} onImageryRetry={refreshImagery}
+            imageryVisible={effectiveViewMode==='DGT_2D'&&baseSourceId==='ortofotos'}
             {...(detectorStatus?{discoveryStatus:detectorStatus}:{})} {...(viewport?{viewport}:{})}/> : null}
           {view === "MAP" && mapCatalog ? (
             <section className="rockdev-tool-section" aria-labelledby="map-tools-title">

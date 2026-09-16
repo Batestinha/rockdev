@@ -65,7 +65,7 @@ export function baseLayerIds(source: RockdevMapSource): string[] {
   }
   if (source.sourceLayer) return [`${prefix}generic`];
   return source.vectorSchema === "PROTOMAPS"
-    ? ["earth", "landcover", "landuse", "water", "buildings", "boundaries", "roads"]
+    ? ["earth", "landcover", "landuse", "water", "water-lines", "buildings", "boundaries", "roads"]
       .map((name) => `${prefix}${name}`)
     : ["landcover", "landuse", "park", "water", "waterway", "buildings", "boundaries", "roads"]
       .map((name) => `${prefix}${name}`);

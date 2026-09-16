@@ -256,6 +256,12 @@ body {
 .discovery-map-choices li button { width: 100%; display: flex; align-items: center; gap: 6px; text-align: left; }
 .discovery-map-choices small { display: block; color: #4b5f56; }
 .discovery-coverage-summary { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid #d9d9d9; border-radius: 9px; background: white; margin-bottom: 6px; font-size: 12px; }
+.discovery-progress-card { display: flex; flex-direction: column; gap: 9px; padding: 12px; border: 1px solid #cdd8d1; border-radius: 9px; background: white; font-size: 12px; }
+.discovery-live-status { font-size: 14px; font-weight: 600; }
+.discovery-view-status { padding-top: 9px; border-top: 1px solid #edf0ed; }
+.discovery-work-row { display: flex; flex-direction: column; gap: 4px; padding: 9px 0; border-bottom: 1px solid #edf0ed; }
+.discovery-work-row button { align-self: flex-start; }
+.discovery-progress-card .ant-space { row-gap: 6px; }
 
 .legend-symbol {
   display: inline-grid;
@@ -530,3 +536,5 @@ body {
 
 .map-mainland-overview { position: absolute; top: 10px; left: 50px; z-index: 2; padding: 6px 10px; border: 1px solid #d9d9d9; border-radius: 4px; background: white; color: #173d30; box-shadow: 0 1px 4px #0002; cursor: pointer; }
 .map-mainland-overview:hover { background: #f0f5f1; }
+.legend-scan-stages { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; font-size: 11px; }
+.imagery-source-status { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid #d8ddd8; border-radius: 8px; background: white; margin-bottom: 6px; font-size: 12px; }

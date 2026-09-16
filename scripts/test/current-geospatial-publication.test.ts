@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { RockdevGeospatialDeploymentV4Schema } from "@topomare/rockdev-contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import {nationalCoverageSeed} from '../tests/national-map-catalog-fixture.js';
 import { ACQUISITION_RANGE_BYTES, publishGeospatialMapData, readGeospatialDeploymentManifest, reusableArtifactSourceIds }
   from "../publish-geospatial-map-data.js";
 
@@ -31,6 +32,9 @@ async function fixture(largeImagery = false) {
     if (!binding || !("archiveSha256" in binding)) throw new Error("missing fixture binding");
     binding.archiveSha256 = artifact.sha256;
     binding.archiveByteSize = bytes.length;
+    for(const source of manifest.catalog.coverage)for(const hosted of source.hosted) {
+      if(hosted.archiveUrl===binding.archiveUrl){hosted.archiveSha256=artifact.sha256;hosted.archiveByteSize=bytes.length;}
+    }
     for (const receipt of [...manifest.derivationReceipts, ...manifest.nationalDerivations]) for (const output of receipt.outputs) {
       if (output.artifactId === artifact.artifactId) output.sha256 = artifact.sha256;
     }
@@ -47,6 +51,19 @@ async function fixture(largeImagery = false) {
 }
 
 describe("current geospatial publication", () => {
+  it('binds a mosaic-only overview without adding another basemap choice',async()=>{
+    const {manifest}=await fixture();
+    const source=structuredClone(nationalCoverageSeed()[0]!);
+    source.sourceId='dgt-ortofotos-2018-overview';source.online=undefined;
+    source.hosted=[{coverage:source.coverage,minimumZoom:0,maximumZoom:13,archiveUrl:manifest.publicMapOrigin+'/maps/overview.pmtiles',archiveSha256:'e'.repeat(64),archiveByteSize:100}];
+    manifest.catalog.coverage.push(source);
+    expect(RockdevGeospatialDeploymentV4Schema.safeParse(manifest).success).toBe(false);
+    manifest.artifacts.push({artifactId:source.sourceId,sourceId:source.sourceId,fileName:'overview.pmtiles',sha256:'e'.repeat(64),byteSize:100,
+      acquisitionUrl:manifest.publicMapOrigin+'/acquisition/overview.pmtiles'});
+    manifest.changedArtifactIds.push(source.sourceId);manifest.changedCatalogIds.push(source.sourceId);
+    expect(RockdevGeospatialDeploymentV4Schema.safeParse(manifest).success).toBe(true);
+    expect(manifest.catalog.sources.some(s=>s.sourceId===source.sourceId)).toBe(false);
+  });
   it("refuses retired writers before touching the current catalog", async () => {
     const { root, current, manifest } = await fixture();
     for (const schemaVersion of [1, 2, 3]) {

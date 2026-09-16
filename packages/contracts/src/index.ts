@@ -41,3 +41,4 @@ export * from "./rockdev-geology.js";
 export * from "./rockdev-discovery-learning.js";
 export * from "./rockdev-discovery.js";
 export * from "./rockdev-search.js";
+export * from "./rockdev-discovery-progress.js";

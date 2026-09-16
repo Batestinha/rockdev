@@ -13,6 +13,35 @@ const bounds=tileBounds(...coords);
 async function png(red:number) {return sharp({create:{width:256,height:256,channels:4,background:{r:red,g:0,b:0,alpha:1}}}).png().toBuffer();}
 describe("national imagery delivery",()=>{
   afterEach(()=>vi.restoreAllMocks());
+  it('uses hosted overviews outside detail scales and retains them during detail outages',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
+    const pixels=Buffer.alloc(256*256*4);
+    for(let y=0;y<256;y++)for(let x=0;x<256;x++) {pixels[(y*256+x)*4]=x;pixels[(y*256+x)*4+3]=255;}
+    const parent=await sharp(pixels,{raw:{width:256,height:256,channels:4}}).png().toBuffer();
+    const archive=vi.spyOn(PMTiles.prototype,'getZxy').mockResolvedValue({data:Uint8Array.from(parent).buffer});
+    catalog.coverage=[{...base,coverage:rectangle(bounds),hosted:[],online:{...base.online!,minimumZoom:14}},
+      {...base,sourceId:'overview',acquiredAt:'2018-01-01T00:00:00.000Z',online:undefined,coverage:rectangle(bounds),
+        hosted:[{archiveUrl:'https://example.test/overview.pmtiles',archiveSha256:'a'.repeat(64),archiveByteSize:1000,
+          coverage:rectangle(bounds),minimumZoom:0,maximumZoom:9}]}];
+    const fetcher=vi.fn(async()=>{throw new TypeError('offline');}),cache={get:vi.fn(async()=>undefined),put:vi.fn(async()=>{})};
+    const service=new NationalTileService(catalog,cache,{archiveRoot:'/fixture',fetch:fetcher as typeof fetch});
+    const overview=await service.browserTile('ortofotos',catalog.catalogVersion,...coords);
+    expect(overview.complete).toBe(true);expect(fetcher).not.toHaveBeenCalled();
+    const detail=await service.browserTile('ortofotos',catalog.catalogVersion,14,coords[1]*32+16,coords[2]*32+16);
+    expect(detail.complete).toBe(false);expect(fetcher).toHaveBeenCalledTimes(1);
+    expect(archive.mock.calls.at(-1)).toEqual([...coords]);
+    const sampled=await sharp(detail.bytes).ensureAlpha().raw().toBuffer();
+    expect(sampled[0]).toBe(128);expect(sampled[3]).toBe(255);
+    expect(cache.put).toHaveBeenCalledTimes(1);
+  });
+  it('does not retain a fully transparent upstream response as successful imagery',async()=>{
+    const catalog=nationalMapCatalog(old);catalog.coverage=[{...nationalCoverageSeed()[0]!,coverage:rectangle(bounds),hosted:[]}];
+    const transparent=await sharp({create:{width:256,height:256,channels:4,background:{r:0,g:0,b:0,alpha:0}}}).png().toBuffer();
+    const cache={get:vi.fn(async()=>undefined),put:vi.fn(async()=>{})};
+    const service=new NationalTileService(catalog,cache,{fetch:vi.fn(async()=>new Response(transparent,{headers:{'content-type':'image/png'}})) as typeof fetch});
+    await expect(service.browserTile('ortofotos',catalog.catalogVersion,...coords)).rejects.toMatchObject({code:'provider_empty_image'});
+    expect(cache.put).not.toHaveBeenCalled();expect(service.providerHealth()).toEqual({});
+  });
   it('retains local pixels during an outage without caching partial tiles or accepting them in packs',async()=>{
     const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!,local=await png(210);
     const split=(bounds[0]+bounds[2])/2;

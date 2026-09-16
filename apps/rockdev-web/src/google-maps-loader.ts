@@ -18,6 +18,7 @@ export interface GoogleMaps3DLibrary {
   AltitudeMode: { CLAMP_TO_GROUND: string; RELATIVE_TO_GROUND: string };
   Map3DElement: new (options: Record<string, unknown>) => GoogleMapElement;
   Marker3DInteractiveElement: new (options: Record<string, unknown>) => GoogleMarkerElement;
+  Polygon3DInteractiveElement?: new (options: Record<string, unknown>) => HTMLElement;
   PinElement: new (options: Record<string, unknown>) => HTMLElement;
 }
 interface MapsWindow extends Window {
@@ -49,6 +50,7 @@ export function loadGoogleMaps3D(apiKey: string): Promise<GoogleMaps3DLibrary> {
           throw new Error("Google 3D altitude modes are unavailable.");
         }
         resolve({ AltitudeMode: threeD.AltitudeMode, Map3DElement: threeD.Map3DElement, Marker3DInteractiveElement: threeD.Marker3DInteractiveElement,
+          Polygon3DInteractiveElement:threeD.Polygon3DInteractiveElement,
           PinElement: marker.PinElement } as GoogleMaps3DLibrary);
       }).catch(reject);
     };

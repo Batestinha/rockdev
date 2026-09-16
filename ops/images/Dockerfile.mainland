@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Expand acquisition and map coverage over the current immutable release.
-FROM ghcr.io/batestinha/rockdev-operator@sha256:740eedf682cf87d5c8f3d4fdf4a4ffef2a23f1463e7d633fdbaf452b479d5254 AS mainland-api-build
+FROM ghcr.io/batestinha/rockdev-operator@sha256:b3b80a180e4733cfca9d5a12c439dfc980297a955b611e5f75d1869689aed3a7 AS mainland-api-build
 COPY services/api/package.json /tmp/mainland-api-package.json
 COPY packages/contracts/package.json /tmp/mainland-contracts-package.json
 RUN --network=none node -e 'const fs = require("node:fs"); for (const [name, directory] of [["api", "services/api"], ["contracts", "packages/contracts"]]) { const file = `/tmp/mainland-${name}-package.json`; if (!fs.readFileSync(file).equals(fs.readFileSync(`/src/${directory}/package.json`))) throw new Error("Dependency declarations changed"); fs.unlinkSync(file); }' \
@@ -10,11 +10,13 @@ COPY packages/contracts/src/ /src/packages/contracts/src/
 COPY packages/contracts/tsconfig.json /src/packages/contracts/tsconfig.json
 COPY services/api/src/ /src/services/api/src/
 COPY services/api/tsconfig.json /src/services/api/tsconfig.json
+COPY packages/map-delivery/src/ /src/packages/map-delivery/src/
 RUN --network=none export NODE_OPTIONS=--max-old-space-size=1280 \
     && npm --workspace @topomare/rockdev-contracts run build \
+    && npm --workspace @topomare/rockdev-map-delivery run build \
     && npm --workspace @topomare/rockdev-api run build
 
-FROM ghcr.io/batestinha/rockdev-api@sha256:a2aa81582260bc5bcc9dccbacfbc277419cb907e3464e4867ad6f9dc01262900 AS api
+FROM ghcr.io/batestinha/rockdev-api@sha256:33f63dd12d657f164fcbcbce75afac5f47931872145e47d6dc0d9e73609fb13d AS api
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
@@ -25,6 +27,8 @@ COPY --from=mainland-api-build /src/services/api/src/ /app/services/api/src/
 COPY --from=mainland-api-build /src/services/api/dist/ /app/services/api/dist/
 COPY --from=mainland-api-build /src/packages/contracts/src/ /app/packages/contracts/src/
 COPY --from=mainland-api-build /src/packages/contracts/dist/ /app/packages/contracts/dist/
+COPY --from=mainland-api-build /src/packages/map-delivery/src/ /app/packages/map-delivery/src/
+COPY --from=mainland-api-build /src/packages/map-delivery/dist/ /app/packages/map-delivery/dist/
 USER 62004:62004
 
 FROM mainland-api-build AS operator
@@ -33,4 +37,6 @@ ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 COPY db/migrations/112_discovery_mainland_queue.sql /src/db/migrations/
+COPY db/migrations/113_discovery_progress.sql /src/db/migrations/
 COPY scripts/retry-mainland-acquisitions.ts /src/scripts/
+COPY scripts/publish-geospatial-map-data.ts /src/scripts/

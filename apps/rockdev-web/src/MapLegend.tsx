@@ -1,5 +1,6 @@
 import { Typography } from "antd";
 import { DiscoveryCandidateSymbol } from "./DiscoveryCandidateSymbol.js";
+import {scanStages} from './discovery-progress.js';
 import {
   candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation,
   mapOverlayPresentation, placeKindPresentation, RESTRICTED_TRAIL_CASING,
@@ -15,10 +16,16 @@ function Swatch({ color, glyph, line, dash }: {
     : <span className="legend-symbol" style={{ background: color }} aria-hidden="true">{glyph}</span>;
 }
 
-export function MapLegend() {
+export function MapLegend({scanCoverage=false}:{scanCoverage?:boolean}) {
   return (
     <aside className="rockdev-map-legend" aria-label="Complete map legend" tabIndex={0}>
       <Typography.Text strong>Map legend</Typography.Text>
+      {scanCoverage?<details open className="legend-additional"><summary>Scan coverage</summary>
+        <div className="legend-scan-stages">{Object.values(scanStages).map(stage=><span className="legend-row" key={stage.label}>
+          <span style={{color:stage.color,minWidth:20}} aria-hidden="true">{stage.symbol}</span>{stage.label}</span>)}
+        </div>
+        <Typography.Text type="secondary">Dashed: waiting or partial. Grey: paused or stale. Red: needs attention.</Typography.Text>
+      </details>:null}
       {Object.values(candidateGroupPresentation).map(group => <div className="legend-candidate-group" role="group" aria-label={group.label} key={group.label}>
         <Typography.Text className="legend-heading">{group.label}</Typography.Text>
         {group.kinds.map(kind => <span className="legend-row legend-discovery-row" key={kind}>
