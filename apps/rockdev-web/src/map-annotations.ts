@@ -16,7 +16,7 @@ export interface MapAnnotationPreferences {
   namesEnabled: boolean; poisEnabled: boolean; poiCategories: readonly string[]; buildingsEnabled: boolean;
 }
 export const DEFAULT_MAP_ANNOTATIONS: MapAnnotationPreferences = {
-  namesEnabled: true, poisEnabled: true, poiCategories: DEFAULT_POI_CATEGORIES, buildingsEnabled: true,
+  namesEnabled: true, poisEnabled: true, poiCategories: DEFAULT_POI_CATEGORIES, buildingsEnabled: false,
 };
 const visibility = (enabled: boolean) => ({ visibility: enabled ? "visible" as const : "none" as const });
 const labelPaint = { "text-color": "#172b36", "text-halo-color": "rgba(255,255,255,0.96)", "text-halo-width": 1.4, "text-halo-blur": 0.3 };

@@ -89,7 +89,13 @@ export function validateToolchainBuildEnvironment(environment) {
 }
 
 export function validateBuildEnvironment(environment) {
-  validateExactKeys(environment, buildKeys, "runtime build environment");
+  const optionalGoogleKeys = ["VITE_ROCKDEV_GOOGLE_MAPS_API_KEY", "VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED"];
+  validateExactKeys(environment, [...buildKeys, ...optionalGoogleKeys.filter(key => environment.has(key))], "runtime build environment");
+  const googleKey = environment.get("VITE_ROCKDEV_GOOGLE_MAPS_API_KEY");
+  const quotaVerified = environment.get("VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED");
+  invariant(quotaVerified === undefined || ["true", "false"].includes(quotaVerified), "Google quota verification must be true or false");
+  invariant(quotaVerified !== "true" || !!googleKey, "Google quota verification requires a browser API key");
+  invariant(googleKey === undefined || /^AIza[\w-]{35}$/u.test(googleKey), "Google browser API key is invalid");
   for (const key of releaseBuildImageKeys) {
     validateDigestPinnedImage(key, environment.get(key));
   }

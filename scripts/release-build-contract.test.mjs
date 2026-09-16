@@ -8,6 +8,7 @@ import {
   parseReleaseEnvironment,
   releaseBuildImageKeys,
   validateDigestPinnedImage,
+  validateBuildEnvironment,
   validateDrawpileUpstreamSource,
   validateProductionRepository,
 } from "./release-build-contract.mjs";
@@ -28,6 +29,28 @@ test("build image arguments are digest pinned", () => {
   const digest = "12".repeat(32);
   assert.equal(validateDigestPinnedImage("NODE", `node@sha256:${digest}`), "node");
   assert.throws(() => validateDigestPinnedImage("NODE", "node:22"), /not digest-pinned/u);
+});
+
+test("optional Google configuration preserves disabled releases and validates explicit activation", () => {
+  const environment = new Map([
+    ...releaseBuildImageKeys.map(key => [key, `registry/image@sha256:${"12".repeat(32)}`]),
+    ["ROCKDEV_SOURCE_COMMIT", "a".repeat(40)], ["ROCKDEV_SOURCE_TREE", "b".repeat(40)],
+    ["VITE_DRAWPILE_EXTAUTH_GROUP", "rockdev-drawers"],
+    ["VITE_ROCKDEV_MERGIN_URL", "https://rockdevmap.topomare.de/projects/topomare/rockdev-field-v3"],
+    ["VITE_ROCKDEV_DRAWPILE_CLIENT_URL", "https://rockdevdraw.topomare.de"],
+    ["VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE", "https://rockdb.topomare.de/review/{proposalId}"],
+    ["VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE", "https://tiles.example/{z}/{x}/{y}"],
+    ["VITE_ROCKDEV_MAP_TILE_ATTRIBUTION", "Map attribution"],
+    ["VITE_ROCKDEV_MAP_PMTILES_URL", "https://rockdev.topomare.de/maps/portugal.pmtiles"],
+    ["VITE_ROCKDEV_MAP_SOURCE_VERSION", "portugal-protomaps-2026-08-26"],
+  ]);
+  assert.doesNotThrow(() => validateBuildEnvironment(environment));
+  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED", "true");
+  assert.throws(() => validateBuildEnvironment(environment), /requires a browser API key/u);
+  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_API_KEY", `AIza${"x".repeat(35)}`);
+  assert.doesNotThrow(() => validateBuildEnvironment(environment));
+  environment.set("VITE_ROCKDEV_GOOGLE_MAPS_QUOTA_VERIFIED", "yes");
+  assert.throws(() => validateBuildEnvironment(environment), /must be true or false/u);
 });
 
 test("the recorded release build-image set includes the geospatial tool boundary", () => {

@@ -1,0 +1,208 @@
+import { useEffect, useRef, useState, type ComponentProps } from "react";
+import { PlaceMap, mapPointsGeoJson } from "./PlaceMap.js";
+import { GoogleMapSession } from "./google-map-session.js";
+import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type GoogleMarkerElement,
+  type GoogleMaps3DLibrary } from "./google-maps-loader.js";
+import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleRange, googleViewport, googleZoom,
+  type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
+import { candidatePresentation, candidateStatusPresentation, lifecyclePresentation, markerImage } from "./presentation-registry.js";
+import { discoveryMarkerImage } from "./discovery-marker.js";
+import { isCurrentDetectorCandidate } from "./detector-map-policy.js";
+
+type Props = ComponentProps<typeof PlaceMap> & {
+  apiKey?: string;
+  active: boolean;
+  labelsEnabled: boolean;
+  cameraRequest: MapCameraRequest;
+  onCameraChange: (camera: MapCamera) => void;
+  onLoading: (loading: boolean) => void;
+  onFailure: (message: string) => void;
+};
+const cameraEvents = ["gmp-centerchange", "gmp-rangechange", "gmp-headingchange", "gmp-tiltchange", "gmp-steadychange"];
+
+export function GooglePlaceMap(props: Props) {
+  const container = useRef<HTMLDivElement>(null);
+  const latest = useRef(props); latest.current = props;
+  const map = useRef<GoogleMapElement | undefined>(undefined);
+  const library = useRef<GoogleMaps3DLibrary | undefined>(undefined);
+  const session = useRef<GoogleMapSession | undefined>(undefined);
+  const camera = useRef<MapCamera>(DEFAULT_MAP_CAMERA);
+  const [revision, setRevision] = useState(0);
+  const [zoom, setZoom] = useState(11);
+  const markers = useRef(new Map<string, { element: GoogleMarkerElement; signature: string }>());
+  const icons = useRef(new Map<string, URL>());
+  const centered = useRef<string | undefined>(undefined);
+  const handedOff = useRef<number | undefined>(undefined);
+  const lastLocate = useRef<number | undefined>(undefined);
+
+  function moveCamera(next: MapCamera) {
+    const instance = map.current;
+    if (!instance) return;
+    camera.current = next;
+    // A ground-relative camera target also works in mountainous regions, where
+    // using altitude=0 (mean sea level) would put the target below the terrain.
+    instance.flyCameraTo({ endCamera: { center: { lng: next.center[0], lat: next.center[1] },
+      altitudeMode: library.current!.AltitudeMode.CLAMP_TO_GROUND, heading: next.bearing,
+      range: googleRange(next, container.current?.clientHeight || 700), tilt: instance.tilt }, durationMillis: 0 });
+  }
+
+  useEffect(() => {
+    if (!props.apiKey) return;
+    let reportTimer: ReturnType<typeof setTimeout> | undefined;
+    let observer: ResizeObserver | undefined;
+    const report = () => {
+      const instance = map.current, element = container.current;
+      if (!instance || !element || !latest.current.active || !element.clientHeight) return;
+      const { lat, lng } = instance.center;
+      if (![lat, lng, instance.range, instance.heading, instance.tilt].every(Number.isFinite)) return;
+      camera.current = { center: [lng, lat], zoom: googleZoom(lat, instance.range, element.clientHeight), bearing: instance.heading };
+      latest.current.onCameraChange(camera.current);
+      latest.current.onViewportChange?.(googleViewport(camera.current, instance.range, instance.tilt, element.clientWidth, element.clientHeight));
+      setZoom(camera.current.zoom);
+    };
+    const scheduleReport = () => { clearTimeout(reportTimer); reportTimer = setTimeout(report, 180); };
+    const retained = new GoogleMapSession({
+      load: () => loadGoogleMaps3D(props.apiKey!),
+      create: sdk => {
+        const next = latest.current.cameraRequest;
+        return new sdk.Map3DElement({ center: { lng: next.center[0], lat: next.center[1] },
+          range: googleRange(next, container.current?.clientHeight || 700), heading: next.bearing,
+          tilt: GOOGLE_INITIAL_TILT, maxTilt: 65, fov: GOOGLE_FOV,
+          mode: latest.current.labelsEnabled ? "HYBRID" : "SATELLITE",
+          bounds: { west: -32.5, south: 28.5, east: -5.2, north: 43 },
+          gestureHandling: "COOPERATIVE" });
+      },
+      attach: (instance, sdk) => {
+        map.current = instance; library.current = sdk;
+        instance.style.width = "100%"; instance.style.height = "100%";
+        for (const event of cameraEvents) instance.addEventListener(event, scheduleReport);
+        // Google POI labels are for orientation. No Places requests are needed.
+        instance.addEventListener("gmp-click", event => event.preventDefault());
+        container.current!.append(instance);
+        observer = new ResizeObserver(scheduleReport); observer.observe(container.current!);
+        setRevision(value => value + 1);
+      },
+      onLoading: loading => latest.current.onLoading(loading),
+      onFailure: message => latest.current.onFailure(message),
+    });
+    session.current = retained;
+    const authFailure = () => retained.fail("Google 3D could not be authorized. Continue in 2D.");
+    window.addEventListener(GOOGLE_AUTH_FAILURE, authFailure);
+    retained.setActive(latest.current.active);
+    return () => {
+      clearTimeout(reportTimer); observer?.disconnect();
+      window.removeEventListener(GOOGLE_AUTH_FAILURE, authFailure);
+      for (const event of cameraEvents) map.current?.removeEventListener(event, scheduleReport);
+      markers.current.clear(); icons.current.clear();
+      retained.dispose(); map.current = undefined; library.current = undefined;
+      session.current = undefined;
+    };
+  }, [props.apiKey]);
+
+  useEffect(() => { session.current?.setActive(props.active); }, [props.active]);
+  useEffect(() => { if (map.current) map.current.mode = props.labelsEnabled ? "HYBRID" : "SATELLITE"; }, [props.labelsEnabled, revision]);
+  useEffect(() => {
+    if (!props.active || !map.current || handedOff.current === props.cameraRequest.revision) return;
+    handedOff.current = props.cameraRequest.revision;
+    moveCamera(props.cameraRequest);
+    // A view change keeps the viewed area, even when a previously selected item
+    // has since been panned out of view. New selections still recenter below.
+    centered.current = selectionKey(props);
+    lastLocate.current = props.discoveryLocate?.revision;
+  }, [props.active, props.cameraRequest, revision]);
+
+  useEffect(() => {
+    if (!props.active || !map.current) return;
+    const key = selectionKey(props);
+    if (key === centered.current) return;
+    let coordinate: [number, number] | undefined;
+    let nextZoom = camera.current.zoom;
+    if (props.geographicSelection) {
+      coordinate = props.geographicSelection.location.coordinates; nextZoom = Math.max(15, nextZoom);
+    } else if (props.selectedPlaceId) {
+      const place = props.hierarchyPlaces.find(item => item.placeId === props.selectedPlaceId);
+      coordinate = place?.kind === "BOULDER" ? place.location?.coordinates : place?.labelPoint?.coordinates;
+    } else if (props.selectedDetectorCandidateId) {
+      coordinate = props.detectorCandidates?.find(item => item.candidateId === props.selectedDetectorCandidateId)?.location.coordinates;
+    }
+    if (coordinate) { centered.current = key; moveCamera({ ...camera.current, center: coordinate, zoom: nextZoom }); }
+    else if (!key) centered.current = undefined;
+  }, [props.active, props.geographicSelection, props.geographicLocateRevision, props.selectedPlaceId,
+    props.selectedDetectorCandidateId, props.discoveryLocate, props.hierarchyPlaces, props.detectorCandidates, revision]);
+
+  useEffect(() => {
+    if (!props.active || !map.current || !props.discoveryLocate || lastLocate.current === props.discoveryLocate.revision) return;
+    lastLocate.current = props.discoveryLocate.revision;
+    moveCamera({ ...camera.current, center: props.discoveryLocate.coordinate, zoom: Math.max(17, camera.current.zoom) });
+  }, [props.active, props.discoveryLocate, revision]);
+
+  useEffect(() => {
+    const instance = map.current, sdk = library.current;
+    if (!instance || !sdk || !props.active) return;
+    const visiblePlaces = new Set(mapPointsGeoJson(props.hierarchyPlaces, props.selectedPlaceId, zoom).features.map(feature => feature.id));
+    const items = props.hierarchyPlaces.flatMap(place => {
+      const point = place.kind === "BOULDER" ? place.location : place.labelPoint;
+      if (!point || !visiblePlaces.has(place.placeId)) return [];
+      return [{ id: `place:${place.placeId}`, coordinate: point.coordinates, selected: place.placeId === props.selectedPlaceId,
+        title: `${place.name} · ${lifecyclePresentation[place.lifecycle].label}`, color: lifecyclePresentation[place.lifecycle].color,
+        icon: `place:${place.kind}:${place.lifecycle}`, image: () => markerImage(place.kind, place.lifecycle),
+        select: () => latest.current.onSelect(place.placeId) }];
+    });
+    if (props.showDetectorCandidates) for (const candidate of (props.detectorCandidates ?? []).filter(isCurrentDetectorCandidate)) {
+      items.push({ id: `candidate:${candidate.candidateId}`, coordinate: candidate.location.coordinates,
+        selected: candidate.candidateId === props.selectedDetectorCandidateId,
+        title: `${candidatePresentation[candidate.candidateKind].label} · ${candidateStatusPresentation[candidate.status].label}`,
+        color: candidatePresentation[candidate.candidateKind].color, icon: `candidate:${candidate.candidateKind}:${candidate.status}`,
+        image: () => discoveryMarkerImage(candidate.candidateKind, candidate.status),
+        select: () => latest.current.onDetectorCandidateSelect?.(candidate.candidateId) });
+    }
+    if (props.geographicSelection) items.push({ id: "geographic-selection",
+      coordinate: props.geographicSelection.location.coordinates, selected: true,
+      title: props.geographicSelection.name, color: "#315c85", icon: "geographic-selection",
+      image: geographicMarkerImage, select: () => undefined });
+    const desired = new Set(items.map(item => item.id));
+    for (const [id, marker] of markers.current) if (!desired.has(id)) { marker.element.remove(); markers.current.delete(id); }
+    for (const item of items) {
+      let marker = markers.current.get(item.id);
+      if (!marker) {
+        const element = new sdk.Marker3DInteractiveElement({ altitudeMode: sdk.AltitudeMode.CLAMP_TO_GROUND,
+          collisionBehavior: "REQUIRED", drawsWhenOccluded: false, sizePreserved: true });
+        element.addEventListener("gmp-click", event => { event.stopPropagation(); item.select(); });
+        marker = { element, signature: "" }; markers.current.set(item.id, marker); instance.append(element);
+      }
+      const signature = JSON.stringify([item.coordinate, item.title, item.icon, item.selected]);
+      if (marker.signature === signature) continue;
+      marker.signature = signature;
+      marker.element.position = { lng: item.coordinate[0], lat: item.coordinate[1] };
+      marker.element.title = item.title;
+      marker.element.zIndex = item.selected ? 10 : 0;
+      let icon = icons.current.get(item.icon);
+      if (!icon) {
+        const pixels = item.image(), canvas = document.createElement("canvas");
+        canvas.width = pixels.width; canvas.height = pixels.height;
+        canvas.getContext("2d")!.putImageData(pixels, 0, 0);
+        icon = new URL(canvas.toDataURL()); icons.current.set(item.icon, icon);
+      }
+      marker.element.replaceChildren(new sdk.PinElement({ glyph: icon, background: item.color,
+        borderColor: item.selected ? "#102a43" : "#ffffff", scale: item.selected ? 1.3 : 1 }));
+    }
+  }, [props.active, props.hierarchyPlaces, props.detectorCandidates, props.showDetectorCandidates,
+    props.selectedPlaceId, props.selectedDetectorCandidateId, props.geographicSelection, revision, zoom]);
+
+  return <div ref={container} className="site-map google-place-map" role="region" aria-label="Google 3D locations map" />;
+}
+
+function selectionKey(props: Props): string | undefined {
+  if (props.geographicSelection) return `geo:${props.geographicSelection.featureId}:${props.geographicLocateRevision}`;
+  if (props.selectedPlaceId) return `place:${props.selectedPlaceId}`;
+  if (props.selectedDetectorCandidateId) return `candidate:${props.selectedDetectorCandidateId}`;
+  return undefined;
+}
+
+function geographicMarkerImage(): ImageData {
+  const canvas = document.createElement("canvas"); canvas.width = 32; canvas.height = 32;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = "#ffffff"; context.font = "24px sans-serif";
+  context.textAlign = "center"; context.textBaseline = "middle"; context.fillText("⌖", 16, 16);
+  return context.getImageData(0, 0, 32, 32);
+}

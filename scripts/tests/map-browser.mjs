@@ -182,13 +182,12 @@ try{
       await action("window.mapFixture.setBaseline(undefined)");await delay(500);await ready();
     }
     await action(`window.mapFixture.map.jumpTo(${JSON.stringify(beachCamera)})`);
-    const beach=await capture("beach-current");if(beach.terrain?.exaggeration!==1||!beach.terrain?.source.includes("terrain-render"))throw new Error("Beach did not use native-derived1x display terrain");
+    const beach=await capture("beach-current");if(beach.terrain||beach.pitch!==0)throw new Error("DGT beach map must start flat with terrain off");
     await action(`window.mapFixture.map.jumpTo(${JSON.stringify(townCamera)})`);
-    const town=await capture("town-current");if(!town.features.some(f=>f.layer.endsWith("buildings-3d")))throw new Error("Town has no rendered3D buildings");
+    const town=await capture("town-current");if(town.features.some(f=>f.layer.endsWith("buildings-3d")))throw new Error("Flat DGT view must not display estimated building extrusions");
     await action("window.mapFixture.setHillshade(true)");await capture("town-hillshade-enabled");
     await action("window.mapFixture.setTerrain(false)");const flat=await capture("town-flat-hillshade");
     if(flat.terrain||!flat.layers.some(layer=>layer.type==="hillshade"&&layer.visibility==="visible"))throw new Error("Hillshade is not independent of3D terrain");
-    await action("window.mapFixture.setTerrain(true)");
     await action("window.mapFixture.setBase('portugal-vector');window.mapFixture.setHillshade(false)");
     const vector=await capture("town-vector");if(!vector.features.some(f=>f.layer.endsWith("street-names")||f.layer.endsWith("poi-labels")))throw new Error("Vector map lacks labels");
     await action("window.mapFixture.setNames(false)");const toggled=await capture("town-names-disabled");
@@ -227,7 +226,7 @@ try{
     await cdp("Network.clearBrowserCache");await cdp("Network.setCacheDisabled",{cacheDisabled:true});
     offlineNetwork=true;await cdp("Network.emulateNetworkConditions",{offline:true,latency:0,downloadThroughput:0,uploadThroughput:0});
     await action("window.mapFixture.setOnline(false)");await delay(600);const offline=await capture("offline-current-pack");
-    if(!offline.terrain||!offline.features.some(feature=>feature.name))throw new Error("Offline bundle lacks rendered terrain and labels");
+    if(offline.terrain||offline.pitch!==0||!offline.features.some(feature=>feature.name))throw new Error("Offline bundle must retain flat maps and rendered labels");
     const found=await search("Califórnia");if(!found.text.includes("downloaded map region")||!found.groups.some(group=>group.title==='Places & POIs'&&group.names.length))throw new Error("Downloaded geographic search did not produce a visible result");
     const located=await selectFirstGeographic();await capture("offline-geographic-locate");
     if(offlineRequests.length)throw new Error("Offline map attempted to fetch an unmounted map or search source");

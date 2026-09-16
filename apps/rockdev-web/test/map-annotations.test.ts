@@ -22,8 +22,9 @@ describe("map names, POIs and buildings", () => {
   });
   it("keeps annotation overlays visible over photography and changes controls independently", () => {
     const style = catalogStyle(catalog, "photo", [], false, true);
-    for (const name of ["place-names", "street-names", "poi-labels", "buildings-3d"])
+    for (const name of ["place-names", "street-names", "poi-labels"])
       expect(style.layers.find(layer => layer.id.endsWith(name))?.layout?.visibility).toBe("visible");
+    expect(style.layers.find(layer => layer.id.endsWith("buildings-3d"))?.layout?.visibility).toBe("none");
     const toggled = mapAnnotationLayers(catalog, { ...DEFAULT_MAP_ANNOTATIONS, namesEnabled: false, buildingsEnabled: false });
     expect(toggled.find(layer => layer.id.endsWith("poi-labels"))?.layout?.visibility).toBe("visible");
     expect(toggled.find(layer => layer.id.endsWith("place-names"))?.layout?.visibility).toBe("none");

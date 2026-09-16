@@ -2,6 +2,7 @@ import type {
   RockdevGeoJsonArea,
   RockdevMapCatalogV1,
   RockdevMapCatalogV2,
+  RockdevMapCatalog,
 } from "@topomare/rockdev-contracts";
 import { describe, expect, it } from "vitest";
 import { ROCKDEV_MAP_CATALOG_CONTRACT } from "@topomare/rockdev-contracts";
@@ -72,6 +73,16 @@ function catalog(): RockdevMapCatalogV1 {
 }
 
 describe("provider-neutral map catalog selection", () => {
+  it("defaults to the national DGT mosaic instead of a higher-priority component", () => {
+    const prior = catalog();
+    const fixture = { ...prior, schemaVersion: 4, sources: [prior.sources[0],
+      { ...prior.sources[1], sourceId: "regional-component", defaultPriority: 200 },
+      { ...prior.sources[1], sourceId: "ortofotos", mosaic: true, defaultPriority: 100 },
+    ] } as unknown as RockdevMapCatalog;
+    expect(selectDefaultBaseSource(fixture, true)?.sourceId).toBe("ortofotos");
+    expect(selectDefaultBaseSource(fixture, false)?.sourceId).toBe("vector");
+    expect(retainOrSelectBaseSource(fixture, "vector", true)).toBe("vector");
+  });
   it("uses satellite first inside its coverage and vector for offline fallback", () => {
     const fixture = catalog();
     expect(mapSourceCoversPoint(fixture.sources[1]!, [-8.98, 38.5])).toBe(true);

@@ -1,0 +1,121 @@
+// Run with Node 22+: real browser interactions, no live Google project or tiles.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { once } from "node:events";
+import { createServer } from "vite";
+import react from "@vitejs/plugin-react";
+
+const server = await createServer({ root: resolve("apps/rockdev-web"), configFile: false, plugins: [react()],
+  server: { host: "127.0.0.1", port: 0 }, resolve: { alias: { "@topomare/rockdev-contracts": resolve("packages/contracts/src/index.ts") } } });
+await server.listen();
+const base = `http://127.0.0.1:${server.httpServer.address().port}`;
+const profile = await mkdtemp(join(tmpdir(), "rockdev-map-views-"));
+const browser = spawn(process.env.ROCKDEV_TEST_CHROMIUM ?? "/usr/lib64/chromium-browser/chromium-browser", [
+  "--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--enable-unsafe-swiftshader", "--enable-webgl",
+  "--disable-gpu-sandbox", "--use-gl=angle", "--use-angle=swiftshader", "--disable-background-networking",
+  "--no-first-run", `--user-data-dir=${profile}`, "--remote-debugging-port=0", "about:blank",
+], { stdio: "ignore" });
+let socket, sequence = 0;
+const pending = new Map(), errors = [], googleRequests = [], diagnostics = [];
+const delay = ms => new Promise(done => setTimeout(done, ms));
+async function eventually(check, timeout = 30_000) {
+  const deadline = Date.now() + timeout; let last;
+  while (Date.now() < deadline) { try { const value = await check(); if (value) return value; } catch (error) { last = error; } await delay(100); }
+  throw last ?? new Error("Browser condition timed out");
+}
+function cdp(method, params = {}) {
+  return new Promise((resolveCall, reject) => {
+    const id = ++sequence, timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, 30_000);
+    pending.set(id, { resolve: value => { clearTimeout(timer); resolveCall(value); }, reject });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+}
+async function evaluate(expression) {
+  const result = await cdp("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+  if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
+  return result.result.value;
+}
+try {
+  const port = await eventually(async () => (await readFile(join(profile, "DevToolsActivePort"), "utf8")).split("\n")[0]);
+  const tab = (await fetch(`http://127.0.0.1:${port}/json`).then(response => response.json())).find(target => target.type === "page");
+  socket = new WebSocket(tab.webSocketDebuggerUrl); await once(socket, "open");
+  socket.addEventListener("message", event => {
+    const message = JSON.parse(event.data);
+    if (message.id) { const waiter = pending.get(message.id); pending.delete(message.id);
+      if (message.error) waiter?.reject(new Error(JSON.stringify(message.error))); else waiter?.resolve(message.result); }
+    if (message.method === "Log.entryAdded") diagnostics.push(message.params.entry);
+    if (message.method === "Network.responseReceived" && message.params.response.status >= 400) diagnostics.push(message.params.response);
+    if (message.method === "Runtime.exceptionThrown") errors.push(message.params.exceptionDetails);
+    if (message.method === "Fetch.requestPaused") {
+      const { requestId, request } = message.params;
+      if (/googleapis|gstatic|google\.com/u.test(request.url)) googleRequests.push(request.url);
+      void cdp(request.url.startsWith(base) ? "Fetch.continueRequest" : "Fetch.failRequest",
+        request.url.startsWith(base) ? { requestId } : { requestId, errorReason: "BlockedByClient" });
+    }
+  });
+  await cdp("Log.enable"); await cdp("Network.enable"); await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Fetch.enable", { patterns: [{ urlPattern: "http*" }] });
+  await cdp("Page.navigate", { url: `${base}/test/browser-map-views.html` });
+  await eventually(() => evaluate("!!window.viewFixture?.flat?.isStyleLoaded()"));
+  await delay(400);
+  assert.deepEqual(await evaluate("[viewFixture.sdkLoads,viewFixture.creations,viewFixture.flat.getPitch(),viewFixture.flat.getMaxPitch(),viewFixture.flat.getTerrain()]"), [0, 0, 0, 0, null]);
+  await evaluate("viewFixture.flat.jumpTo({center:[-9.0905,38.4405],zoom:17,bearing:30}); undefined");
+  await evaluate("viewFixture.setMode('GOOGLE_3D')");
+  await eventually(() => evaluate("viewFixture.sdkLoads === 1"));
+  assert.equal(new URL(await evaluate("viewFixture.scriptUrl")).searchParams.get("v"), "quarterly");
+  await evaluate("viewFixture.setMode('DGT_2D')"); await delay(100);
+  await evaluate("viewFixture.resolveSdk()"); await delay(200);
+  assert.equal(await evaluate("viewFixture.creations"), 0);
+  await evaluate("viewFixture.setMode('GOOGLE_3D')");
+  await eventually(() => evaluate("viewFixture.creations === 1 && !viewFixture.loading"));
+  assert.deepEqual(await evaluate("[viewFixture.maps[0].center.lng,viewFixture.maps[0].center.lat,viewFixture.maps[0].tilt]"), [-9.0905, 38.4405, 55]);
+  await eventually(() => evaluate("document.querySelectorAll('test-google-marker').length === 2"));
+  await evaluate("window.retainedPlaceMarker = document.querySelector('test-google-marker'); retainedPlaceMarker.dispatchEvent(new Event('gmp-click'))");
+  await eventually(() => evaluate("viewFixture.selected === 'place-one'"));
+  await evaluate("viewFixture.setPlaces([{...viewFixture.place,name:'Updated boulder',lifecycle:'BUSTED'}])");
+  await eventually(() => evaluate("retainedPlaceMarker.title.includes('Updated boulder')"));
+  assert.equal(await evaluate("retainedPlaceMarker === document.querySelector('test-google-marker')"), true);
+  await evaluate("document.querySelectorAll('test-google-marker')[1].dispatchEvent(new Event('gmp-click'))");
+  await eventually(() => evaluate("viewFixture.selectedCandidate === 'candidate-one'"));
+  await evaluate("viewFixture.setCandidates(false); viewFixture.setLabels(false)");
+  await eventually(() => evaluate("document.querySelectorAll('test-google-marker').length === 1 && viewFixture.maps[0].mode === 'SATELLITE'"));
+  await evaluate("viewFixture.maps[0].center={lng:-9.094,lat:38.443};viewFixture.maps[0].changed()");
+  await delay(300);
+  await evaluate("viewFixture.setMode('DGT_2D')"); await delay(400);
+  assert.deepEqual(await evaluate("viewFixture.flat.getCenter().toArray()"), [-9.094, 38.443]);
+  assert.equal(await evaluate("viewFixture.flat.getPitch()"), 0);
+  for (let index = 0; index < 3; index++) {
+    await evaluate("viewFixture.setMode('GOOGLE_3D')"); await delay(50);
+    await evaluate("viewFixture.setActive(false)"); await delay(50);
+    await evaluate("viewFixture.setActive(true)"); await delay(50);
+    await evaluate("viewFixture.setMode('DGT_2D')"); await delay(50);
+  }
+  assert.deepEqual(await evaluate("[viewFixture.sdkLoads,viewFixture.creations]"), [1, 1]);
+  await evaluate("viewFixture.setMode('GOOGLE_3D')"); await delay(100);
+  await evaluate("viewFixture.setEditing(true)"); await eventually(() => evaluate("viewFixture.mode === 'DGT_2D'"));
+  await evaluate("viewFixture.setMode('GOOGLE_3D')"); await delay(100);
+  assert.equal(await evaluate("viewFixture.mode"), "DGT_2D");
+  await evaluate("viewFixture.setEditing(false)"); await delay(100);
+  await evaluate("viewFixture.maps[0].dispatchEvent(new Event('gmp-error'))");
+  await eventually(() => evaluate("viewFixture.mode === 'DGT_2D' && !!viewFixture.failure"));
+  await evaluate("viewFixture.setMode('GOOGLE_3D')"); await delay(100);
+  assert.equal(await evaluate("viewFixture.creations"), 1);
+  await evaluate("viewFixture.setMounted(false)"); await delay(200);
+  assert.equal(await evaluate("viewFixture.maps[0].isConnected"), false);
+  await cdp("Page.navigate", { url: `${base}/test/browser-map-views.html?unconfigured` });
+  await eventually(() => evaluate("!!window.viewFixture?.flat?.isStyleLoaded()"));
+  await evaluate("viewFixture.setMode('GOOGLE_3D')"); await delay(200);
+  assert.deepEqual(await evaluate("[viewFixture.mode,viewFixture.sdkLoads,viewFixture.creations]"), ["DGT_2D", 0, 0]);
+  assert.deepEqual(googleRequests, []); assert.deepEqual(errors, []);
+  console.log(JSON.stringify({ passed: true, googleNetworkRequests: 0, retainedGoogleMapLoads: 1,
+    checks: ["flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "selection", "filters", "hidden tabs", "editing", "failure", "logout"] }));
+} catch (error) {
+  console.error(JSON.stringify({ failure: String(error.stack), errors, diagnostics, page: socket ? await evaluate("({url:location.href,html:document.body.innerHTML.slice(0,2000),text:document.body.innerText, fixture:!!window.viewFixture, flat:!!window.viewFixture?.flat, sdkLoads:window.viewFixture?.sdkLoads, creations:window.viewFixture?.creations, mode:window.viewFixture?.mode, failure:window.viewFixture?.failure, loading:window.viewFixture?.loading})").catch(() => null) : null }));
+  throw error;
+} finally {
+  socket?.close(); browser.kill("SIGTERM"); await server.close();
+  await Promise.race([once(browser, "exit"), delay(2000)]);
+  await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 250 });
+}
