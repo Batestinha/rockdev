@@ -1,9 +1,9 @@
 import type {DiscoveryCoverageProperties,DiscoveryProgress} from '@topomare/rockdev-contracts';
 
-export const scanStages={AWAITING_DATA:{label:'Awaiting data',color:'#6b7280',symbol:'○'},DOWNLOADING:{label:'Downloading data',color:'#a65e00',symbol:'↓'},
-  PREPARING:{label:'Preparing scans',color:'#a65e00',symbol:'◇'},QUEUED:{label:'Queued',color:'#7c6b3d',symbol:'◷'},
-  SCANNING:{label:'Scanning',color:'#7639ba',symbol:'▶'},PARTIAL:{label:'Partly scanned',color:'#167d78',symbol:'◐'},
-  SKIPPED:{label:'Skipped before scanning',color:'#886549',symbol:'×'},SCANNED:{label:'Scanned',color:'#167d78',symbol:'✓'},NO_COVERAGE:{label:'No source coverage',color:'#777777',symbol:'×'}} as const;
+export const scanStages={AWAITING_DATA:{label:'Awaiting data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Downloading data',color:'#c66a0a',symbol:'↓'},
+  PREPARING:{label:'Preparing scans',color:'#c66a0a',symbol:'◇'},QUEUED:{label:'Queued',color:'#1266d3',symbol:'◷'},
+  SCANNING:{label:'Scanning now',color:'#9333ea',symbol:'▶'},PARTIAL:{label:'Partly scanned',color:'#0e8a68',symbol:'◐'},
+  SKIPPED:{label:'Skipped before scanning',color:'#855b3a',symbol:'×'},SCANNED:{label:'Scanned',color:'#0e8a68',symbol:'✓'},NO_COVERAGE:{label:'No usable data',color:'#475569',symbol:'×'}} as const;
 export function scanAreaMessage(area:DiscoveryCoverageProperties|null|undefined,visibleCandidates?:number,filtered=false):string {
   if(!area)return 'No discovery survey is registered in this view.';
   if(area.scans.total===0)return area.stage==='NO_COVERAGE'?'No usable discovery inputs are available here.':'Not scanned yet. Source data is being acquired across the mainland.';

@@ -118,7 +118,7 @@ export function GooglePlaceMap(props: Props) {
         const path=(ring:GeoJSON.Position[])=>ring.map(p=>({lng:p[0],lat:p[1]}));
         const color=String(f.properties!.color),opacity=Number(f.properties!.opacity);
         const element=new sdk.Polygon3DInteractiveElement!({path:path(rings[0]!),innerPaths:rings.slice(1).map(path),
-          altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,strokeColor:f.properties!.selected?'#1677ff':color,strokeWidth:f.properties!.selected?3:f.properties!.stage==='SCANNING'?2:0.7,
+          altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,strokeColor:f.properties!.selected?'#facc15':String(f.properties!.borderColor),strokeWidth:f.properties!.selected?5:f.properties!.stage==='SCANNING'?4:1.5,
           fillColor:`${color}${Math.round(opacity*255).toString(16).padStart(2,'0')}`,zIndex:0});
         element.setAttribute('aria-label',`Scan coverage: ${f.properties!.stage}`);
         element.addEventListener('gmp-click',()=>latest.current.onScanCoverageSelect?.(String(f.id)));

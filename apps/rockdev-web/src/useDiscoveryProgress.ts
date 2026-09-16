@@ -4,36 +4,44 @@ import {apiRequest} from '@topomare/rockdev-web-ui';
 
 export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{west:number;south:number;east:number;north:number;zoom:number}) {
   const [progress,setProgress]=useState<DiscoveryProgress>(),[coverage,setCoverage]=useState<DiscoveryCoverage>();
-  const [error,setError]=useState<string>(),[revision,setRevision]=useState(0),[now,setNow]=useState(Date.now());
-  const [coverageQuery,setCoverageQuery]=useState<string>();
+  const [progressError,setProgressError]=useState(false),[coverageError,setCoverageError]=useState(false);
+  const [revision,setRevision]=useState(0),[now,setNow]=useState(Date.now()),[coverageQuery,setCoverageQuery]=useState<string>();
   const [visible,setVisible]=useState(document.visibilityState!=='hidden');
   useEffect(()=>{const update=()=>setVisible(document.visibilityState!=='hidden');document.addEventListener('visibilitychange',update);
     const clock=setInterval(()=>setNow(Date.now()),5000);return()=>{document.removeEventListener('visibilitychange',update);clearInterval(clock);};},[]);
-  const query=viewport&&viewport.east>viewport.west&&viewport.north>viewport.south&&viewport.east-viewport.west<=30&&viewport.north-viewport.south<=30
-    ?new URLSearchParams({west:String(viewport.west),south:String(viewport.south),east:String(viewport.east),north:String(viewport.north),zoom:String(viewport.zoom)}).toString():'';
+  // A country/world camera can exceed the API's 30-degree query limit. Request
+  // the mainland intersection so zooming out never switches the grid off.
+  const west=Math.max(-9.6,viewport?.west??0),south=Math.max(36.9,viewport?.south??0);
+  const east=Math.min(-6.1,viewport?.east??0),north=Math.min(42.2,viewport?.north??0);
+  const query=viewport&&east>west&&north>south
+    ?new URLSearchParams({west:String(west),south:String(south),east:String(east),north:String(north),zoom:String(viewport.zoom)}).toString():'';
   useEffect(()=>{
     if(!online||!active||!visible)return;
     const c=new AbortController();let timer:ReturnType<typeof setTimeout>;
     const load=async()=>{try{
-      const outcomes=await Promise.allSettled([
-        (async()=>{const r=await apiRequest('/v5/rockdev/detector/progress',{signal:c.signal});
-          if(!r.ok)throw Error('Progress unavailable');const next=DiscoveryProgressSchema.parse(await r.json());
-          if(!c.signal.aborted)setProgress(next);})(),
-        (async()=>{if(!query){setCoverage(undefined);setCoverageQuery(query);return;}
-          const r=await apiRequest(`/v5/rockdev/detector/coverage?${query}`,{signal:c.signal});
-          if(!r.ok)throw Error('Coverage unavailable');const next=DiscoveryCoverageSchema.parse(await r.json());
-          if(!c.signal.aborted){setCoverage(next);setCoverageQuery(query);}})(),
-      ]);
-      if(c.signal.aborted)return;
-      setError(outcomes.some(r=>r.status==='rejected')?'Some discovery information could not be refreshed. Last received information is retained.':undefined);
-      setNow(Date.now());
-    }catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:'Discovery progress unavailable');}
+      const r=await apiRequest('/v5/rockdev/detector/progress',{signal:c.signal});
+      if(!r.ok)throw Error('Progress unavailable');const next=DiscoveryProgressSchema.parse(await r.json());
+      if(!c.signal.aborted){setProgress(next);setProgressError(false);setNow(Date.now());}
+    }catch{if(!c.signal.aborted)setProgressError(true);}
     finally{if(!c.signal.aborted)timer=setTimeout(()=>void load(),15000);}};
-    timer=setTimeout(()=>void load(),180);return()=>{c.abort();clearTimeout(timer);};
+    void load();return()=>{c.abort();clearTimeout(timer);};
+  },[online,active,visible,revision]);
+  useEffect(()=>{
+    if(!online||!active||!visible)return;
+    const c=new AbortController();let timer:ReturnType<typeof setTimeout>;
+    const load=async()=>{try{
+      if(!query){setCoverage(undefined);setCoverageQuery(query);setCoverageError(false);return;}
+      const r=await apiRequest(`/v5/rockdev/detector/coverage?${query}`,{signal:c.signal});
+      if(!r.ok)throw Error('Coverage unavailable');const next=DiscoveryCoverageSchema.parse(await r.json());
+      if(!c.signal.aborted){setCoverage(next);setCoverageQuery(query);setCoverageError(false);setNow(Date.now());}
+    }catch{if(!c.signal.aborted)setCoverageError(true);}
+    finally{if(!c.signal.aborted)timer=setTimeout(()=>void load(),15000);}};
+    timer=setTimeout(()=>void load(),80);return()=>{c.abort();clearTimeout(timer);};
   },[online,active,visible,query,revision]);
-  // Retain the rendered survey while the next viewport is loading. Clearing it
-  // on every move sends an empty GeoJSON source to the map and causes a flash.
-  return {progress,coverage,coverageUpdating:coverageQuery!==query,error,stale:!online||!progress||now-Date.parse(progress.generatedAt)>60000||
-    !!(coverageQuery===query&&coverage&&now-Date.parse(coverage.generatedAt)>60000),
+  // Keep the previous cells during a request. Progress polling is independent
+  // of the camera, so continuous panning cannot abort worker status updates.
+  return {progress,coverage,coverageUpdating:coverageQuery!==query,
+    error:progressError||coverageError?'Some discovery information could not be refreshed. Last received information is retained.':undefined,
+    stale:!online||!progress||now-Date.parse(progress.generatedAt)>60000||!!(coverage&&now-Date.parse(coverage.generatedAt)>60000),
     refresh:()=>setRevision(n=>n+1)};
 }

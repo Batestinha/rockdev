@@ -46,6 +46,24 @@ async function current(c:PoolClient,source:string) {
 }
 
 describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)",()=>{
+  it("preserves current candidate policy when sharing evidence and indexing nullable context lookups",async()=>{
+    await discoveryDatabaseFixture(file!,async c=>{
+      const job=await scan(c,randomUUID());
+      for(const height of [1.9,2,5,5.1,null,'3'])await proposal(c,job,{height});
+      const absent=await proposal(c,job);await observe(c,absent.objectId,'ABSENT');
+      const visual=await scan(c,randomUUID(),{modality:'VISUAL'});
+      const reviewed=await proposal(c,visual);await observe(c,reviewed.objectId,'PRESENT');
+      await proposal(c,visual);await proposal(c,visual,{objectId:absent.objectId});
+      const query=()=>c.query('SELECT id,object_id,kind,score,modalities,presence,excluded,exclusion_reasons,geological_gate FROM rockdev.discovery_effective_candidates ORDER BY id');
+      await c.query(await readFile(new URL('../../../db/migrations/115_discovery_prescan_geology.sql',import.meta.url),'utf8'));
+      const before=(await query()).rows;
+      const migration=await readFile(new URL('../../../db/migrations/117_discovery_candidate_read_performance.sql',import.meta.url),'utf8');
+      await c.query(migration.slice(migration.indexOf('CREATE OR REPLACE VIEW')));
+      await c.query('SET LOCAL ROLE rockdev_api');
+      expect((await query()).rows).toEqual(before);
+      expect(before.some(v=>v.excluded)).toBe(true);expect(before.some(v=>!v.excluded)).toBe(true);
+    });
+  },30000);
   it("retires vanished unreviewed proposals only after a replacement completes, keeping other cells and modalities",async()=>{
     await discoveryDatabaseFixture(file!,async c=>{
       const source=randomUUID(),old=await scan(c,source),a=await proposal(c,old),b=await proposal(c,old,{x:30805});

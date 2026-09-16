@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Expand acquisition and map coverage over the current immutable release.
-FROM ghcr.io/batestinha/rockdev-operator@sha256:737d5c2e57cfcadbac5f063423115b27c65769c8f53c687acc2c13fc941e6a33 AS mainland-api-build
+FROM ghcr.io/batestinha/rockdev-operator@sha256:0f318c78d888ae3d511a9ccd31794b16bb0a9baade438ec5763bdff385b31345 AS mainland-api-build
 COPY services/api/package.json /tmp/mainland-api-package.json
 COPY packages/contracts/package.json /tmp/mainland-contracts-package.json
 COPY services/terrain-detector-worker/package.json /tmp/mainland-detector-package.json
@@ -20,7 +20,7 @@ RUN --network=none export NODE_OPTIONS=--max-old-space-size=1280 \
     && npm --workspace @topomare/rockdev-api run build \
     && npm --workspace @topomare/rockdev-terrain-detector-worker run build
 
-FROM ghcr.io/batestinha/rockdev-api@sha256:a05e8a347742c3aecb9a640ac4d06d42531bd1ea9909e22c8f6ae5e75bf73862 AS api
+FROM ghcr.io/batestinha/rockdev-api@sha256:eb711a8e780b7abbae6a22499e7544aeb734972a2812d53c2f3da5316f08b918 AS api
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
@@ -42,6 +42,7 @@ LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 COPY db/migrations/112_discovery_mainland_queue.sql /src/db/migrations/
 COPY db/migrations/113_discovery_progress.sql db/migrations/114_discovery_scan_admission.sql db/migrations/115_discovery_prescan_geology.sql db/migrations/116_discovery_scan_controls.sql /src/db/migrations/
+COPY db/migrations/117_discovery_candidate_read_performance.sql /src/db/migrations/
 COPY scripts/retry-mainland-acquisitions.ts /src/scripts/
 COPY scripts/publish-geospatial-map-data.ts /src/scripts/
 

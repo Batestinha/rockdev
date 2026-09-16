@@ -159,7 +159,7 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
     });} finally {vi.unstubAllEnvs();await rm(root,{recursive:true,force:true});}
   },30_000);
 
-  it("requires a verified photo belonging to this observer, object and visit before a geological veto",async()=>{
+  it("binds verified field geology to this observer, object and visit without a post-scan veto",async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const actor=randomUUID(),photoSha=discoveryDigest(randomUUID()),observedAt=new Date(Date.now()-1000).toISOString();
       const gateway:RockdevMediaGateway={
@@ -210,7 +210,8 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
         const accepted=await post("observations",observation);
         expect(accepted.statusCode,accepted.body).toBe(200);expect(accepted.json()).toMatchObject({objectId,revision:1,replayed:false});
         const assessed=(await c.query("SELECT geological_gate,excluded FROM rockdev.discovery_object_assessments WHERE observation_id=$1",[observation.requestId])).rows[0];
-        expect(assessed.geological_gate).toMatchObject({decision:"REJECT",scoreContribution:0});expect(assessed.excluded).toBe(true);
+        expect(assessed.geological_gate).toMatchObject({decision:"NO_VETO",scoreContribution:0});expect(assessed.excluded).toBe(false);
+        expect((await c.query("SELECT presence FROM rockdev.discovery_observations WHERE id=$1",[observation.requestId])).rows[0].presence).toBe("ABSENT");
         expect((await post("observations",observation)).json()).toMatchObject({revision:1,replayed:true});
         const mixed=await post("observations",{...observation,requestId:randomUUID(),expectedRevision:1,presence:"UNCERTAIN",
           geologicalAssessment:{...assessment,composition:"MIXED",conflictingObjectEvidence:true}});

@@ -3,11 +3,20 @@ import {Alert,Button,Drawer,Progress,Space,Switch,Tag,Typography} from 'antd';
 import type {DiscoveryCoverage,DiscoveryCoverageProperties,DiscoveryProgress} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {discoveryHeadline,scanAreaMessage,scanFailure,scanStages} from './discovery-progress.js';
+import {ScanStatusSwatch} from './ScanStatusSwatch.js';
 
 const date=(s:string|null)=>s?new Date(s).toLocaleString():'No completed progress yet';
 const location=(c:[number,number]|null)=>c?`${c[1].toFixed(3)}, ${c[0].toFixed(3)}`:'Mainland';
 function Counts({title,value}:{title:string;value:DiscoveryProgress['scans']}) {
   return <div><Typography.Text strong>{title}</Typography.Text><div>{value.running} running · {value.queued} queued · {value.completed} completed{value.retrying?` · ${value.retrying} waiting to retry`:''}{value.skipped?` · ${value.skipped} skipped`:''}{value.unavailable?` · ${value.unavailable} without usable data`:''}</div></div>;
+}
+function ScanOverview({value}:{value:DiscoveryProgress['scans']}) {
+  return <div className="discovery-scan-overview" aria-label="Scan jobs by status">
+    {(['SCANNED','SCANNING','QUEUED'] as const).map(stage=><div key={stage} className="discovery-scan-stat">
+      <span><ScanStatusSwatch stage={stage}/>{scanStages[stage].label}</span>
+      <strong>{value[stage==='SCANNED'?'completed':stage==='SCANNING'?'running':'queued'].toLocaleString()}</strong>
+    </div>)}
+  </div>;
 }
 export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,stale,coverageUpdating,coverageVisible,onCoverageVisible,selected,onSelect,
   detailsOpen,onDetailsOpen,onLocate,onRefresh,visibleCandidates,filtered}:{online:boolean;canAdmin:boolean;progress:DiscoveryProgress|undefined;
@@ -25,8 +34,10 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
   return <section className="discovery-progress-card" aria-label="Boulder discovery progress">
     <Typography.Text strong>Boulder discovery</Typography.Text>
     <div role="status" className="discovery-live-status"><span aria-hidden="true">{stale?'◷':active?'▶':progress?.paused?'Ⅱ':'○'}</span> {title}</div>
-    {progress?<><Counts title="Mainland scans" value={progress.scans}/>
-      <Typography.Text type="secondary">{progress.acquisition.registered} / {progress.acquisition.total} survey areas have registered inputs</Typography.Text>
+    {progress?<><Typography.Text strong>Mainland · scan jobs</Typography.Text><ScanOverview value={progress.scans}/>
+      {progress.scans.running===0?<Typography.Text>No prediction scan is running now.</Typography.Text>:null}
+      <Typography.Text type="secondary">{progress.acquisition.awaiting.toLocaleString()} survey areas awaiting data · {progress.acquisition.downloading+progress.acquisition.preparing} acquiring or preparing</Typography.Text>
+      {progress.scans.skipped||progress.scans.unavailable||progress.scans.retrying?<Typography.Text type="secondary">{progress.scans.skipped} skipped · {progress.scans.unavailable} without usable data · {progress.scans.retrying} waiting to retry</Typography.Text>:null}
       {active?<Typography.Text>{active.modality==='LIDAR'?'LiDAR':active.modality==='VISUAL'?'Imagery':scanStages[active.stage].label} · {location(active.center)}</Typography.Text>:null}
       <Typography.Text type="secondary">Last progress: {date(progress.lastProgressAt)}</Typography.Text></>:null}
     {error?<Typography.Text type="warning">{error}</Typography.Text>:null}
@@ -35,7 +46,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
       <Button size="small" disabled={!online} onClick={onRefresh}>Refresh</Button></Space>
     <div className="map-tool-toggle"><Typography.Text>Scan coverage</Typography.Text><Switch size="small" aria-label="Show scan coverage" checked={coverageVisible} onChange={onCoverageVisible}/></div>
     <div className="discovery-view-status"><Typography.Text strong>This map view</Typography.Text>
-      <div>{coverageUpdating?'Updating coverage in this view…':!coverage?(online?'Checking coverage in this view…':'Coverage unavailable offline'):coverage.summary?scanStages[coverage.summary.stage].label:'No survey coverage here'}</div>
+      {coverageUpdating?<div role="status">Updating this view…</div>:coverage?.summary?<ScanOverview value={coverage.summary.scans}/>:<div>{!coverage?'Checking coverage…':'No survey coverage here'}</div>}
       {coverage&&!coverageUpdating?<Typography.Text type="secondary">{scanAreaMessage(coverage.summary,visibleCandidates,filtered)}</Typography.Text>:null}
     </div>
     <Drawer title={selected?'Discovery in selected area':'Mainland discovery progress'} open={detailsOpen} width={460} onClose={()=>onDetailsOpen(false)}>

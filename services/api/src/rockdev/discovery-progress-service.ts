@@ -78,47 +78,53 @@ export async function discoveryProgress(pool:DatabasePool) {
   }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
 
-// One database aggregation for summary and grid; no arbitrary truncation of source coverage.
-const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),areas AS (${acquisitions}),
-  scans AS (SELECT s.* FROM rockdev.discovery_scan_lifecycle s,bounds b WHERE ST_Intersects(s.geometry,b.g)),
-  inputs AS (
-    SELECT 'a:'||a.id id,ST_Intersection(a.geometry,b.g) geometry,NULL::text modality,a.state,
+// The display grid is the native scan lattice, independent of the viewport,
+// source coastline and lifecycle state. Source footprints only decide membership.
+const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),grid AS MATERIALIZED (
+    SELECT grid.i,grid.j,ST_Transform(grid.geom,4326) geometry,
+      ST_Transform(ST_Centroid(grid.geom),4326) center FROM bounds,
+      LATERAL ST_SquareGrid($5,ST_Transform(bounds.g,3763)) grid
+  ), envelope AS (SELECT ST_Envelope(ST_Collect(geometry)) g FROM grid),areas AS (${acquisitions}),
+  scans AS (
+    SELECT s.*,coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds' core
+    FROM rockdev.discovery_scan_lifecycle s JOIN rockdev.discovery_jobs j ON j.id=s.job_id,envelope b
+    WHERE j.territory='MAINLAND' AND ST_Intersects(s.geometry,b.g)
+  ), inputs AS (
+    SELECT g.i,g.j,'a:'||a.id id,NULL::text modality,a.state,
       false running,(a.failure_code IS NOT NULL AND a.state<>'FAILED') retrying,a.paused,false updating,
       NULL::timestamptz last_completed_at,a.retry_after,a.failure_code,
       (a.state='FAILED') attention,NOT a.registered AND a.state<>'EMPTY' awaiting,
       a.state='EMPTY' unavailable,a.state='DOWNLOAD' AND a.download_state IN ('DOWNLOADING','VALIDATING','PUBLISHING') AND NOT a.paused AND a.failure_code IS NULL downloading,
       NOT a.registered AND a.state IN ('REGISTER','COMPLETED') preparing
-    FROM areas a,bounds b WHERE ST_Intersects(a.geometry,b.g)
+    FROM grid g JOIN areas a ON a.cell_x*8000<(g.i+1)*$5 AND (a.cell_x+1)*8000>g.i*$5
+      AND a.cell_y*8000<(g.j+1)*$5 AND (a.cell_y+1)*8000>g.j*$5
+      AND a.geometry && g.geometry AND ST_Relate(a.geometry,g.geometry,'T********')
     UNION ALL
-    SELECT 's:'||s.job_id,ST_Intersection(s.geometry,b.g),s.modality,s.state,s.running,s.retrying,s.paused,s.updating,
-      s.last_completed_at,s.retry_after,s.failure_code,false,false,s.state='NO_DATA',false,false FROM scans s,bounds b
-  ), grid AS (
-    SELECT grid.i,grid.j,ST_Transform(grid.geom,4326) geometry FROM bounds,
-      LATERAL ST_SquareGrid($5,ST_Transform(bounds.g,3763)) grid
+    -- Assign each 512 m core by its native origin. Geographic boundary touches
+    -- must not give a neighbouring cell a running/completed job it does not own.
+    SELECT g.i,g.j,'s:'||s.job_id,s.modality,s.state,s.running,s.retrying,s.paused,s.updating,
+      s.last_completed_at,s.retry_after,s.failure_code,false,false,s.state='NO_DATA',false,false
+    FROM grid g JOIN scans s ON floor((s.core->>0)::double precision/$5)=g.i
+      AND floor((s.core->>1)::double precision/$5)=g.j
   ), grouped AS (
-    SELECT g.i,g.j,x.* FROM grid g JOIN inputs x ON ST_Intersects(g.geometry,x.geometry)
-  ), result AS (
-    SELECT i,j,ST_UnaryUnion(ST_Collect(geometry)) source_geometry,
-      ST_UnaryUnion(ST_Collect(geometry) FILTER(WHERE modality IS NOT NULL)) scan_geometry,jsonb_build_object('scans',${counts("modality IS NOT NULL")},'lidar',${counts("modality='LIDAR'")},
+    SELECT i,j,jsonb_build_object('scans',${counts("modality IS NOT NULL")},'lidar',${counts("modality='LIDAR'")},
       'imagery',${counts("modality='VISUAL'")},'areas',count(*) FILTER(WHERE modality IS NULL),
       'paused',bool_or(paused),'updating',bool_or(updating),'retrying',count(*) FILTER(WHERE retrying AND NOT running),
       'needsAttention',count(*) FILTER(WHERE attention),'lastCompletedAt',max(last_completed_at),
       'retryAt',min(retry_after) FILTER(WHERE retrying),'failureCode',min(failure_code) FILTER(WHERE retrying OR attention OR state IN ('NO_DATA','SKIPPED')),
-      'stage',CASE WHEN bool_or(running) THEN 'SCANNING' WHEN bool_or(downloading) THEN 'DOWNLOADING'
-        WHEN bool_or(preparing) THEN 'PREPARING'
+      'stage',CASE WHEN bool_or(running) THEN 'SCANNING'
         WHEN count(*) FILTER(WHERE modality IS NOT NULL AND last_completed_at IS NOT NULL)>0
           AND (bool_or(awaiting) OR bool_or(modality IS NOT NULL AND state IN ('QUEUED','RUNNING'))) THEN 'PARTIAL'
         WHEN count(*) FILTER(WHERE modality IS NOT NULL AND last_completed_at IS NOT NULL)>0 THEN 'SCANNED'
         WHEN count(*) FILTER(WHERE modality IS NOT NULL AND state IN ('QUEUED','RUNNING'))>0 THEN 'QUEUED'
+        WHEN bool_or(downloading) THEN 'DOWNLOADING' WHEN bool_or(preparing) THEN 'PREPARING'
         WHEN count(*) FILTER(WHERE state='SKIPPED')>0 AND NOT bool_or(awaiting) THEN 'SKIPPED'
         WHEN bool_or(awaiting) THEN 'AWAITING_DATA' ELSE 'NO_COVERAGE' END) properties
-    FROM grouped GROUP BY i,j
-  ), shaped AS (SELECT r.i,r.j,r.properties,ST_Multi(ST_CollectionExtract(ST_Intersection(g.geometry,
-    CASE WHEN r.properties->>'stage' IN ('SCANNED','PARTIAL','SCANNING') THEN r.scan_geometry ELSE r.source_geometry END),3)) geometry
-    FROM result r JOIN grid g USING(i,j))
-  SELECT i,j,properties,ST_AsGeoJSON(ST_SimplifyPreserveTopology(geometry,$5/200.0/111320),6)::jsonb geometry,
-    jsonb_build_array(ST_X(ST_PointOnSurface(geometry)),ST_Y(ST_PointOnSurface(geometry))) center
-    FROM shaped WHERE NOT ST_IsEmpty(geometry) ORDER BY i,j LIMIT 501`;
+    FROM inputs GROUP BY i,j
+  )
+  SELECT i,j,properties,ST_AsGeoJSON(g.geometry,9)::jsonb geometry,
+    jsonb_build_array(ST_X(g.center),ST_Y(g.center)) center
+    FROM grouped JOIN grid g USING(i,j) ORDER BY i,j LIMIT 501`;
 
 function aggregate(features:DiscoveryCoverageProperties[]):DiscoveryCoverageProperties|null {
   if(!features.length)return null;
@@ -140,7 +146,9 @@ export async function discoveryCoverage(pool:DatabasePool,raw:unknown) {
       (SELECT ST_Intersection(ST_MakeEnvelope($1,$2,$3,$4,4326),ST_MakeEnvelope(-9.6,36.9,-6.1,42.2,4326)) g) b`,[q.west,q.south,q.east,q.north])).rows[0]!;
     if(clipped.w==null||clipped.e<=clipped.w||clipped.n<=clipped.s){await c.query('COMMIT');return DiscoveryCoverageSchema.parse({schemaVersion:5,contract:'topomare.rockdev.discovery-coverage.v5',generatedAt:new Date().toISOString(),cellSizeMetres:512,aggregated:false,summary:null,features:[]});}
     const extent=(await c.query(`SELECT ST_XMax(g)-ST_XMin(g) width,ST_YMax(g)-ST_YMin(g) height FROM (SELECT ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,4326),3763) g) b`,[clipped.w,clipped.s,clipped.e,clipped.n])).rows[0]!;
-    let size=q.zoom>=12?512:q.zoom>=9?8000:32000;
+    // Every summary nests exactly in the 512 m scan lattice. Intermediate
+    // levels avoid the previous jump straight from 512 m to 8 km.
+    let size=q.zoom>=12?512:q.zoom>=10?2048:q.zoom>=8?8192:32768;
     while((Math.ceil(extent.width/size)+2)*(Math.ceil(extent.height/size)+2)>400)size*=2;
     const rows=(await c.query(coverageRows,[clipped.w,clipped.s,clipped.e,clipped.n,size])).rows;
     if(rows.length>500)throw Error('Coverage aggregation exceeded its bound');

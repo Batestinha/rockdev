@@ -1,28 +1,57 @@
 import type {DiscoveryCoverage} from '@topomare/rockdev-contracts';
-import type {Map,GeoJSONSource} from 'maplibre-gl';
+import type {Map as MapLibreMap,GeoJSONSource} from 'maplibre-gl';
 import {scanStages} from './discovery-progress.js';
 import {setMapSourceData} from './map-source-data.js';
 
 export function scanCoverageStyle(stage:keyof typeof scanStages,{stale=false,paused=false,needsAttention=0,retrying=0}={}) {
-  return {color:stale||paused?'#747b83':needsAttention?'#ba3434':retrying?'#a65e00':scanStages[stage].color,
-    opacity:stale?0.04:stage==='SCANNED'?0.12:stage==='SCANNING'?0.15:stage==='PARTIAL'?0.06:0.025,
-    dashed:paused||stage==='PARTIAL'||stage==='AWAITING_DATA'||stage==='QUEUED'};
+  const opacity=stage==='SCANNING'?0.38:stage==='SCANNED'?0.28:stage==='QUEUED'?0.23:stage==='PARTIAL'?0.19:0.10;
+  // Pausing or losing connectivity must not erase which cells were completed.
+  return {color:scanStages[stage].color,opacity:opacity*(stale?0.7:1),
+    borderColor:needsAttention?'#dc2626':retrying?'#c66a0a':scanStages[stage].color,
+    dashed:stage==='PARTIAL'||stage==='AWAITING_DATA'||stage==='QUEUED'||(paused&&stage!=='SCANNED')};
 }
 
 export function discoveryCoverageGeoJson(coverage:DiscoveryCoverage|undefined,visible:boolean,stale:boolean,selected:readonly string[]=[]):GeoJSON.FeatureCollection {
   return {type:'FeatureCollection',features:visible?(coverage?.features??[]).map(f=>({...f,properties:{id:f.id,stage:f.properties.stage,selected:selected.includes(f.id),
+    label:scanStages[f.properties.stage].symbol+' '+scanStages[f.properties.stage].label,
     ...scanCoverageStyle(f.properties.stage,{...f.properties,stale})}})):[]};
 }
-export function updateDiscoveryCoverageLayer(map:Map,coverage:DiscoveryCoverage|undefined,visible:boolean,stale:boolean,selected:readonly string[]=[]) {
-  const data=discoveryCoverageGeoJson(coverage,visible,stale,selected),source='rockdev-scan-coverage';
-  if(!map.getSource(source))map.addSource(source,{type:'geojson',data});
-  else setMapSourceData(map.getSource(source) as GeoJSONSource,data);
+
+// Full cells share exact vertices. Drawing a shared edge once avoids overlapping
+// translucent strokes and conflicting dash phases at every cell boundary.
+export function discoveryGridLines(data:GeoJSON.FeatureCollection):GeoJSON.FeatureCollection {
+  const edges=new Map<string,GeoJSON.Feature<GeoJSON.LineString>>();
+  for(const f of data.features) {
+    const polygons=f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.type==='MultiPolygon'?f.geometry.coordinates:[];
+    for(const rings of polygons)for(const ring of rings)for(let i=1;i<ring.length;i++) {
+      const a=ring[i-1]!,b=ring[i]!,keys=[JSON.stringify(a),JSON.stringify(b)].sort(),key=keys.join('|');
+      if(!edges.has(key))edges.set(key,{type:'Feature',geometry:{type:'LineString',coordinates:[a,b]},properties:{}});
+    }
+  }
+  return {type:'FeatureCollection',features:[...edges.values()]};
+}
+export function updateDiscoveryCoverageLayer(map:MapLibreMap,coverage:DiscoveryCoverage|undefined,visible:boolean,stale:boolean,selected:readonly string[]=[]) {
+  const data=discoveryCoverageGeoJson(coverage,visible,stale,selected),source='rockdev-scan-coverage',lines=source+'-edges';
+  for(const [id,value] of [[source,data],[lines,discoveryGridLines(data)]] as const) {
+    if(!map.getSource(id))map.addSource(id,{type:'geojson',data:value});
+    else setMapSourceData(map.getSource(id) as GeoJSONSource,value);
+  }
   const before=map.getStyle().layers.find(l=>l.id.startsWith('rockdev-detector-')||l.type==='symbol')?.id;
   if(!map.getLayer(source+'-fill'))map.addLayer({id:source+'-fill',type:'fill',source,
-    paint:{'fill-color':['get','color'],'fill-opacity':['get','opacity']}},before);
-  if(!map.getLayer(source+'-line'))map.addLayer({id:source+'-line',type:'line',source,filter:['==',['get','dashed'],false],
-    paint:{'line-color':['get','color'],'line-width':['case',['==',['get','stage'],'SCANNING'],2.5,0.7],'line-opacity':0.7}},before);
-  if(!map.getLayer(source+'-selected'))map.addLayer({id:source+'-selected',type:'line',source,filter:['==',['get','selected'],true],paint:{'line-color':'#1677ff','line-width':3}},before);
+    paint:{'fill-color':['get','color'],'fill-opacity':['get','opacity'],'fill-opacity-transition':{duration:0}}},before);
+  if(!map.getLayer(source+'-casing'))map.addLayer({id:source+'-casing',type:'line',source:lines,
+    paint:{'line-color':'#fff','line-width':3.5,'line-opacity':0.8}},before);
+  if(!map.getLayer(source+'-line'))map.addLayer({id:source+'-line',type:'line',source:lines,
+    paint:{'line-color':'#334155','line-width':1.1,'line-opacity':0.8}},before);
   if(!map.getLayer(source+'-dash'))map.addLayer({id:source+'-dash',type:'line',source,filter:['==',['get','dashed'],true],
-    paint:{'line-color':['get','color'],'line-width':0.8,'line-dasharray':[3,3],'line-opacity':0.7}},before);
+    paint:{'line-color':['get','borderColor'],'line-width':2,'line-dasharray':[3,3]}},before);
+  if(!map.getLayer(source+'-active'))map.addLayer({id:source+'-active',type:'line',source,filter:['==',['get','stage'],'SCANNING'],
+    paint:{'line-color':scanStages.SCANNING.color,'line-width':4}},before);
+  if(!map.getLayer(source+'-attention'))map.addLayer({id:source+'-attention',type:'line',source,filter:['!=',['get','color'],['get','borderColor']],
+    paint:{'line-color':['get','borderColor'],'line-width':3}},before);
+  if(!map.getLayer(source+'-selected'))map.addLayer({id:source+'-selected',type:'line',source,filter:['==',['get','selected'],true],
+    paint:{'line-color':'#facc15','line-width':5}},before);
+  if(!map.getLayer(source+'-labels'))map.addLayer({id:source+'-labels',type:'symbol',source,
+    layout:{'text-field':['get','label'],'text-font':['Noto Sans Regular'],'text-size':12,'text-padding':14},
+    paint:{'text-color':'#152a38','text-halo-color':'#fff','text-halo-width':2}},before);
 }

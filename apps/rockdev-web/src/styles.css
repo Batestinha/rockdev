@@ -194,8 +194,8 @@ body {
   box-sizing: border-box;
   width: 205px;
   max-width: calc(100% - 20px);
-  height: 220px;
-  max-height: calc(100% - 20px);
+  height: auto;
+  max-height: min(420px, calc(100% - 20px));
   flex-direction: column;
   gap: 4px;
   overflow-x: hidden;
@@ -536,5 +536,13 @@ body {
 
 .map-mainland-overview { position: absolute; top: 10px; left: 50px; z-index: 2; padding: 6px 10px; border: 1px solid #d9d9d9; border-radius: 4px; background: white; color: #173d30; box-shadow: 0 1px 4px #0002; cursor: pointer; }
 .map-mainland-overview:hover { background: #f0f5f1; }
-.legend-scan-stages { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 8px; font-size: 11px; }
+.legend-scan-stages { display: grid; grid-template-columns: 1fr; gap: 5px; font-size: 12px; }
+.legend-scan-coverage { display: flex; flex-direction: column; gap: 7px; }
+.legend-scan-coverage details { font-size: 11px; }
+.scan-status-swatch { flex-shrink: 0; }
+.discovery-scan-overview { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.discovery-scan-stat { display: flex; flex-direction: column; gap: 3px; padding: 7px 5px; border: 1px solid #dce3e0; border-radius: 6px; background: #f8faf9; }
+.discovery-scan-stat > span { display: flex; align-items: center; gap: 4px; font-size: 11px; min-height: 28px; line-height: 14px; }
+.discovery-scan-stat > strong { padding-left: 4px; font-size: 23px; line-height: 1.2; color: #183329; }
+.discovery-view-status .discovery-scan-overview { margin: 6px 0; }
 .imagery-source-status { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid #d8ddd8; border-radius: 8px; background: white; margin-bottom: 6px; font-size: 12px; }

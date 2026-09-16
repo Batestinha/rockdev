@@ -28,7 +28,7 @@ export function DiscoveryScanControls({progress,online,selecting,cells,onSelecti
       <Switch aria-label="Automatic scanning" checked={progress.automaticScanning} disabled={!online||busy} onChange={automaticScanning=>control({automaticScanning})}/></div>
     <Typography.Text type="secondary">{progress.paused?'All scanning is paused. Selections remain queued until you resume.':progress.automaticScanning?
       'Selected cells run next; the automatic queue continues afterward.':'Only requested cells will scan. Work already running may finish.'}</Typography.Text>
-    {selecting?<Typography.Paragraph>Click 512 m cells to select or deselect them. Blue outlines show your selection. Zoom in when the grid shows larger summaries.</Typography.Paragraph>:null}
+    {selecting?<Typography.Paragraph>Click 512 m cells to select or deselect them. Yellow outlines show your selection. Zoom in when the grid shows larger summaries.</Typography.Paragraph>:null}
     {cells.length?<Space wrap><Button type="primary" disabled={!online||busy} loading={busy} onClick={()=>void send('/v5/rockdev/detector/scanning/cells',
       {requestId,cells:cells.map(({x,y})=>({x,y}))},()=>{onClear();onSelecting(false);setNotice('Selection submitted. Requested cells take the next available worker slots; missing source data is acquired first.');})}>
       Scan {cells.length} selected {cells.length===1?'cell':'cells'} next</Button><Button disabled={busy} onClick={onClear}>Clear selection</Button></Space>:null}

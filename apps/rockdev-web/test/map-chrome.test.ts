@@ -19,10 +19,11 @@ function declarationBlock(selector: string): string {
 }
 
 describe("compact map chrome", () => {
-  it("keeps the desktop legend within the highlighted 205 by 220 pixel footprint", () => {
+  it("keeps the compact scan key visible and bounds expanded legend content", () => {
     const legend = declarationBlock(".rockdev-map-legend");
     expect(legend).toContain("width: 205px;");
-    expect(legend).toContain("height: 220px;");
+    expect(legend).toContain("height: auto;");
+    expect(legend).toContain("max-height: min(420px, calc(100% - 20px));");
     expect(legend).toContain("overflow-y: auto;");
     expect(legend).toContain("overflow-x: hidden;");
   });

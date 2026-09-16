@@ -26,9 +26,50 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       expect(progress.acquisition.total).toBeGreaterThan(1500);
       expect(coverage.summary?.areas).toBe(progress.acquisition.total);expect(coverage.features.length).toBeLessThanOrEqual(500);
       expect(coverage.summary?.stage).toBe('AWAITING_DATA');
+      expect(coverage.cellSizeMetres/512).toBe(64);
+      expect(coverage.features.some(f=>f.properties.center[1]>41)).toBe(true);
+      expect(coverage.features.some(f=>f.properties.center[1]<38)).toBe(true);
+      for(const zoom of [8,10,12]) {
+        const local=await discoveryCoverage(pool,{west:-9.1,south:38.4,east:-9.0,north:38.5,zoom});
+        expect(Math.log2(local.cellSizeMetres/512)%1).toBe(0);
+        expect(local.features.length).toBeGreaterThan(1);
+        expect(local.features.every(f=>f.properties.stage==='AWAITING_DATA')).toBe(true);
+      }
       console.log(JSON.stringify({mainlandCoverageMilliseconds:Math.round(performance.now()-started),areas:progress.acquisition.total,features:coverage.features.length}));
     });
   },180000);
+  it('keeps full native cells fixed across panning and status changes without counting boundary neighbours',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
+      const geometry=(await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(0,0,1536,512,3763),4326))::jsonb g')).rows[0].g;
+      await new DiscoveryService(pool).register({source:{sourceId:randomUUID(),sourceVersion:'v1',nativeCrs:'EPSG:3763',resolutionMetres:0.5,
+        analysisAllowed:true,license:'Fixture',attribution:'Fixture',assets:[{fileName:'fixture.tif',sha256:discoveryDigest('adjacent'),byteSize:100,metricBounds:[0,0,1536,512]}]},
+        geography:geometry,modality:'LIDAR',territory:'MAINLAND',priority:0},null);
+      const ids=(await c.query("SELECT id FROM rockdev.discovery_jobs WHERE kind='SCAN' ORDER BY (payload->'terrain'->'cell'->'bounds'->>0)::float")).rows.map(r=>r.id);
+      expect(ids).toHaveLength(3);
+      await c.query("UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1",[ids[0],randomUUID()]);
+      await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[ids[1]]);
+      const view=async(bounds:number[])=>{
+        const q=(await c.query('SELECT ST_XMin(g) west,ST_YMin(g) south,ST_XMax(g) east,ST_YMax(g) north FROM (SELECT ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,3763),4326) g) b',bounds)).rows[0];
+        return discoveryCoverage(pool,{...q,zoom:16});
+      };
+      await c.query('SET LOCAL ROLE rockdev_api');
+      const before=await view([100,50,1400,400]),pan=await view([300,60,1200,480]);
+      expect(before.cellSizeMetres).toBe(512);expect(before.features).toHaveLength(3);
+      expect(before.features.map(f=>[f.id,f.properties.stage,f.properties.scans.total])).toEqual([
+        ['512:0:0','SCANNING',1],['512:1:0','SCANNED',1],['512:2:0','QUEUED',1]]);
+      for(const f of before.features){
+        const shared=pan.features.find(p=>p.id===f.id)!;
+        expect(shared.geometry).toEqual(f.geometry);expect(shared.properties.center).toEqual(f.properties.center);
+        const area=(await c.query('SELECT ST_Area(ST_Transform(ST_GeomFromGeoJSON($1),3763)) a',[JSON.stringify(f.geometry)])).rows[0].a;
+        expect(area).toBeCloseTo(512*512,0);
+      }
+      await c.query('RESET ROLE');
+      await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[ids[0]]);
+      const done=await view([100,50,1400,400]);expect(done.features[0]!.properties.stage).toBe('SCANNED');
+      expect(done.features.map(f=>f.geometry)).toEqual(before.features.map(f=>f.geometry));
+    });
+  },60000);
   it('separates running, expired, retrying and completed work without changing jobs',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       await c.query("UPDATE rockdev.national_processing_control SET paused=false,priority=37 WHERE territory='MAINLAND'");
