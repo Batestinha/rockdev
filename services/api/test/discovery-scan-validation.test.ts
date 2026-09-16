@@ -19,6 +19,20 @@ function fixture() {
   return {payload,receipt};
 }
 describe("issued discovery scan evidence",()=>{
+  it("binds the current boulder height range for geometry and visual runs while preserving old receipts",()=>{
+    const {payload,receipt}=fixture();
+    expect(()=>validateDiscoveryScanReceipt(payload,receipt)).not.toThrow();
+    Object.assign(payload.configuration,{policyVersion:"discovery-v5.6",minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5});
+    for(const run of receipt.runs)Object.assign(run.statistics,{minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5});
+    expect(()=>validateDiscoveryScanReceipt(payload,receipt)).not.toThrow();
+    for(let index=0;index<receipt.runs.length;index++)for(const field of ["minimumBoulderHeightMetres","maximumBoulderHeightMetres"] as const) {
+      for(const value of [undefined,0,9,"5"]) {
+        const changed=structuredClone(receipt);
+        if(value===undefined)delete changed.runs[index]!.statistics[field];else changed.runs[index]!.statistics[field]=value;
+        expect(()=>validateDiscoveryScanReceipt(payload,changed)).toThrow(expect.objectContaining({code:"scan_height_policy_binding"}));
+      }
+    }
+  });
   it("requires both independent engines before completing a combined scan",()=>{
     const {payload,receipt}=fixture();expect(()=>validateDiscoveryScanReceipt(payload,receipt)).not.toThrow();
     expect(()=>validateDiscoveryScanReceipt(payload,{...receipt,runs:receipt.runs.slice(0,1)})).toThrow(expect.objectContaining({code:"scan_engine_coverage"}));
@@ -47,6 +61,29 @@ describe("issued discovery scan evidence",()=>{
     expect(()=>validateDiscoveryScanReceipt(payload,receipt)).not.toThrow();
     visual.statistics.snapshotSha256=discoveryDigest("different annotations");
     expect(()=>validateDiscoveryScanReceipt(payload,receipt)).toThrow(expect.objectContaining({code:"scan_model_binding"}));
+  });
+  it("requires the issued height range from both trained model engines",()=>{
+    const {payload,receipt}=fixture();
+    Object.assign(payload.configuration,{policyVersion:"discovery-v5.6",minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5});
+    const trained=(modality:"lidar"|"visual")=>{
+      const sha=discoveryDigest(modality),snapshot=discoveryDigest(`${modality}-snapshot`);
+      return {key:`discovery/artifacts/sha256/${sha.slice(0,2)}/${sha}`,sha256:sha,byteSize:100,mediaType:"application/octet-stream",
+        architecture:modality==="lidar"?"TERRAIN_FCN_V1" as const:"MOBILENET_FRCNN_V1" as const,modelVersion:"trained-v1",snapshotSha256:snapshot,candidateKinds:["BOULDER" as const]};
+    };
+    payload.models={lidar:trained("lidar"),visual:trained("visual")};
+    const terrain=structuredClone(receipt.runs[0]!);terrain.engine="TERRAIN_FCN";
+    const visual=receipt.runs[1]!;visual.engine="VISUAL_DETECTOR";
+    for(const [run,model] of [[terrain,payload.models.lidar!],[visual,payload.models.visual!]] as const)
+      Object.assign(run.statistics,{modelSha256:model.sha256,snapshotSha256:model.snapshotSha256,modelVersion:model.modelVersion,
+        windowPixels:256,overlapPixels:run.engine==="TERRAIN_FCN"?32:128,objectExtentPolicy:run.engine==="TERRAIN_FCN"?"NOT_APPLICABLE":"individual-object-extent-v1",
+        scoreThreshold:.35,complete:true,windowsCompleted:1,windowsTotal:1});
+    receipt.runs.push(terrain);
+    for(const run of receipt.runs)Object.assign(run.statistics,{minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5});
+    expect(()=>validateDiscoveryScanReceipt(payload,receipt)).not.toThrow();
+    for(const engine of ["TERRAIN_FCN","VISUAL_DETECTOR"]) {
+      const changed=structuredClone(receipt);changed.runs.find(run=>run.engine===engine)!.statistics.maximumBoulderHeightMetres=6;
+      expect(()=>validateDiscoveryScanReceipt(payload,changed)).toThrow(expect.objectContaining({code:"scan_height_policy_binding"}));
+    }
   });
   it("binds retained scene pixels to the matching run, native resolution and declared raster",()=>{
     const make=()=>{

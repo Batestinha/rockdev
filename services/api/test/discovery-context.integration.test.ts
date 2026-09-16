@@ -23,7 +23,7 @@ async function point(c:PoolClient,x:number,y:number) {
   return (await c.query("SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_MakePoint($1,$2),3763),4326))::jsonb g",[x,y])).rows[0].g;
 }
 async function currentEpoch(c:PoolClient) {
-  return (await c.query("SELECT epoch::text epoch FROM rockdev.discovery_context_epochs ORDER BY epoch DESC LIMIT 1")).rows[0].epoch as string;
+  return (await c.query("SELECT e.epoch::text epoch FROM rockdev.discovery_context_epochs e ORDER BY e.epoch DESC LIMIT 1")).rows[0].epoch as string;
 }
 async function candidate(c:PoolClient,x=30800) {
   return {stableKey:randomUUID(),kind:"BOULDER" as const,location:await point(c,x+1.5,-24998.5),

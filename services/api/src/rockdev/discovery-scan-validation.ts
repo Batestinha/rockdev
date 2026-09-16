@@ -32,6 +32,13 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
       discoveryFail("scan_source_extent","prepared analysis raster is outside its issued cell and acquired halo");
     if(new Set(run.candidates.map(candidate=>candidate.stableKey)).size!==run.candidates.length)
       discoveryFail("scan_candidate_identity","detector run repeats a candidate identity");
+    // Older immutable receipts remain readable. New requests must attest the
+    // issued height range for every engine, including geometry and box-only
+    // models; candidate eligibility is enforced separately by the current view.
+    if((payload.configuration.policyVersion==="discovery-v5.6"||payload.configuration.maximumBoulderHeightMetres!==undefined)&&
+      (run.statistics.minimumBoulderHeightMetres!==(payload.configuration.minimumBoulderHeightMetres??discoveryScanConfiguration.minimumBoulderHeightMetres)||
+       run.statistics.maximumBoulderHeightMetres!==(payload.configuration.maximumBoulderHeightMetres??discoveryScanConfiguration.maximumBoulderHeightMetres)))
+      discoveryFail("scan_height_policy_binding","detector run differs from its issued boulder height range");
     if(run.engine==="GEOMETRY")continue;
     const config=payload.configuration,stats=run.statistics,window=Number(config[terrain?"terrainWindowPixels":"visualWindowPixels"]??256);
     const overlap=Math.min(Math.floor(window/2),Math.max(16,Number(config[terrain?"terrainWindowOverlapPixels":"visualWindowOverlapPixels"]??(terrain?32:128))));

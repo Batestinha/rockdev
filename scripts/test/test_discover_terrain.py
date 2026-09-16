@@ -62,7 +62,7 @@ class DiscoveryNativeTest(unittest.TestCase):
         self.assertFalse(D.supported_object_flank(mask, slopes, .1, 45))
         self.assertFalse(D.supported_object_flank(np.ones((1, 1), bool), np.array([[60]], np.float32), 2., 45))
 
-    def test_unresolved_high_spike_is_not_a_boulder_but_tall_resolved_block_is(self):
+    def test_unresolved_high_spike_and_resolved_oversized_block_are_not_candidates(self):
         x, y, z = self.scene()
         z += 12*((x >= 25) & (x <= 25.5) & (y >= 25) & (y <= 26))
         z[(x == 25) & (y == 25)] += 20
@@ -70,8 +70,59 @@ class DiscoveryNativeTest(unittest.TestCase):
         _, _, z = self.scene()
         z += 12*((x >= 25) & (x <= 32) & (y >= 25) & (y <= 32))
         objects = [c for c in self.scan(z) if c["kind"] == "BOULDER"]
-        self.assertEqual(len(objects), 1)
-        self.assertEqual(objects[0]["metrics"]["heightMetres"], 12)
+        self.assertEqual(objects, [])
+
+    def test_boulders_include_two_and_five_metres_but_not_above_five(self):
+        for height in (1.5, 2., 3., 5., 5.01, 6., 12.):
+            with self.subTest(height=height):
+                x, y, z = self.scene()
+                z += height*((x >= 25) & (x <= 32) & (y >= 25) & (y <= 32))
+                objects = [c for c in self.scan(z) if c["kind"] == "BOULDER"]
+                self.assertEqual(bool(objects), 2 <= height <= 5)
+                if objects:
+                    self.assertAlmostEqual(objects[0]["metrics"]["heightMetres"], height, places=4)
+
+    def test_maximum_applies_to_exposed_height_not_local_prominence(self):
+        for base_slope, expected_height in ((.25, 5.), (.3, 5.2)):
+            x, y, z = self.scene()
+            # Local morphological prominence is4m in both cases. The summit
+            # relative to the surrounding base is5m or5.2m respectively.
+            z += base_slope*x + 4*((x >= 25) & (x <= 33) & (y >= 25) & (y <= 33))
+            valid = np.ones_like(z, bool)
+            _, slope, _, _ = D.terrain_arrays(z, valid, .5)
+            rejected = []
+            objects, support = D.boulders(z, valid, slope, rasterio.transform.from_origin(0,80,.5,.5),
+                "EPSG:3763", D.DEFAULTS, rejected)
+            self.assertTrue(support.any())
+            if expected_height <= 5:
+                self.assertEqual(len(objects), 1)
+                self.assertEqual(objects[0]["metrics"]["heightMetres"], 5.)
+                self.assertEqual(objects[0]["metrics"]["prominenceMetres"], 4.)
+                self.assertEqual(rejected, [])
+            else:
+                self.assertEqual(objects, [])
+                self.assertEqual(len(rejected), 1)
+                self.assertAlmostEqual(rejected[0][2], expected_height, places=3)
+
+    def test_oversized_terraced_block_cannot_relabel_its_faces_but_adjacent_cliff_remains(self):
+        x, y, z = self.scene()
+        z += 4*((x >= 30) & (x <= 42) & (y >= 28) & (y <= 40))
+        z += 3*((x >= 33) & (x <= 39) & (y >= 31) & (y <= 37))
+        # The lower4m terrace belongs to one7m block, not a separate short cliff.
+        block = self.scan(z)
+        self.assertFalse(any(c["kind"] in ("BOULDER", "LOW_CLIFF") for c in block))
+        z += 3*np.clip((x-52)/.5, 0, 1)
+        candidates = self.scan(z)
+        self.assertFalse(any(c["kind"] == "BOULDER" for c in candidates))
+        faces = [c for c in candidates if c["kind"] == "LOW_CLIFF"]
+        self.assertGreater(len(faces), 0)
+        self.assertTrue(all(transform_geom("EPSG:4326", "EPSG:3763", c["location"])["coordinates"][0] > 50 for c in faces))
+
+    def test_boulder_height_configuration_is_bounded_and_ordered(self):
+        self.assertEqual(D.configuration({})["maximumBoulderHeightMetres"], 5.)
+        for maximum in (1.5, 5.01, float("nan"), True):
+            with self.subTest(maximum=maximum), self.assertRaises(ValueError):
+                D.configuration({"maximumBoulderHeightMetres": maximum})
 
     def test_diagonal_fragment_cannot_lend_support_to_an_unresolved_summit(self):
         mask = np.array([[1, 1, 0, 0], [1, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 0]], bool)
@@ -169,6 +220,7 @@ class DiscoveryNativeTest(unittest.TestCase):
     def test_current_entrypoint_native_receipt_and_digest_binding(self):
         x, y, z = self.scene()
         z += 3*np.exp(-((x-25)**2+(y-25)**2)/2)
+        z += 7*((x >= 45) & (x <= 52) & (y >= 45) & (y <= 52))
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/"analysis.tif"
             with rasterio.open(path, "w", driver="GTiff", width=160, height=160, count=1, dtype="float32",
@@ -182,6 +234,10 @@ class DiscoveryNativeTest(unittest.TestCase):
             self.assertEqual(result["modality"], "LIDAR")
             self.assertEqual(result["engine"], "GEOMETRY")
             self.assertGreater(len(result["candidates"]), 0)
+            self.assertEqual(result["statistics"]["maximumBoulderHeightMetres"], 5.)
+            self.assertEqual(result["statistics"]["bouldersRejectedByExposedHeight"], 1)
+            self.assertEqual(result["statistics"]["maximumRejectedBoulderHeightMetres"], 7.)
+            self.assertTrue(all(c["metrics"]["heightMetres"] <= 5 for c in result["candidates"] if c["kind"] == "BOULDER"))
             request["sourceId"] = "f"*201
             with self.assertRaisesRegex(ValueError, "source"):
                 D.run(request)

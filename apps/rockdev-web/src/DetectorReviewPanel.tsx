@@ -81,6 +81,9 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
         <tr><th>Base slope</th><td>{metric(candidate.metrics.baseMeanSlopeDegrees,"°")} mean · {metric(candidate.metrics.baseP90SlopeDegrees,"°")} p90</td></tr>
         <tr><th>Base step</th><td>{metric(candidate.metrics.baseMaxStepMetres," m")}</td></tr>
       </tbody></table>
+      {candidate.candidateKind==="BOULDER"||candidate.candidateKind==="LOW_CLIFF"?<Typography.Text type="secondary">
+        {candidate.candidateKind==="BOULDER"?"Boulder":"Short-cliff"} predictions require an exposed height of 2–5 m. The measured value and its uncertainty are shown above.
+      </Typography.Text>:null}
       {candidate.reviewFlags.length?<Alert type="info" message={candidate.reviewFlags.map(human).join(" · ")}/>:null}
       {candidate.excluded?<Alert type="warning" message={candidate.exclusionReasons.includes("BOOTSTRAP_VISUAL_REVIEW_REQUIRED")?"Unverified imagery lead":"Prediction requires review or is excluded"}
         description={[...candidate.exclusionReasons,...(candidate.geologicalDecision==="REJECT"?candidate.geologicalGate.reasonCodes:[])].map(discoveryReviewReason).join(" · ")}/>:null}

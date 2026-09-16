@@ -28,7 +28,7 @@ from rasterio.windows import Window, from_bounds
 from rasterio.warp import transform_geom
 
 DEFAULTS = {
-    "windowMetres": 128., "haloMetres": 200., "minimumBoulderHeightMetres": 2.,
+    "windowMetres": 128., "haloMetres": 200., "minimumBoulderHeightMetres": 2., "maximumBoulderHeightMetres": 5.,
     "maximumBoulderAreaSquareMetres": 625., "minimumFaceSlopeDegrees": 45.,
     "minimumLowCliffHeightMetres": 2., "maximumLowCliffHeightMetres": 5.,
     "baseAlongMetres": 3., "baseOutwardMetres": 3., "baseMaximumMeanSlopeDegrees": 10.,
@@ -52,10 +52,10 @@ def configuration(value):
     if set(value) - set(DEFAULTS):
         raise ValueError("unknown discovery configuration key")
     c = {**DEFAULTS, **value}
-    if any(not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0 for v in c.values()):
+    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0 for v in c.values()):
         raise ValueError("discovery thresholds must be finite and positive")
     if not (64 <= c["windowMetres"] <= 256 and 192 <= c["haloMetres"] <= 256 and
-            1 <= c["minimumBoulderHeightMetres"] <= 5 and c["maximumBoulderAreaSquareMetres"] <= 2500 and
+            1 <= c["minimumBoulderHeightMetres"] <= c["maximumBoulderHeightMetres"] <= 5 and c["maximumBoulderAreaSquareMetres"] <= 2500 and
             30 <= c["minimumFaceSlopeDegrees"] <= 75 and
             1 <= c["minimumLowCliffHeightMetres"] < c["maximumLowCliffHeightMetres"] <= 10 and
             3 <= c["baseAlongMetres"] <= 10 and 3 <= c["baseOutwardMetres"] <= 10 and
@@ -202,7 +202,7 @@ def supported_object_summit(object_mask, elevation, row, col, resolution, minimu
     return int(cap.sum()) >= max(4, math.ceil(1 / resolution**2))
 
 
-def boulders(elevation, valid, slope, affine, crs, c):
+def boulders(elevation, valid, slope, affine, crs, c, height_rejections=None):
     resolution = abs(affine.a)
     prominence = np.zeros(elevation.shape, dtype=np.float32)
     for radius_metres in (2., 4., 8.):
@@ -250,7 +250,7 @@ def boulders(elevation, valid, slope, affine, crs, c):
                 labels[rr, cc] = label
                 heapq.heappush(queue, (max(cost, -float(prominence[rr, cc])), rr, cc, label))
     labels, seeds = merge_shallow_saddles(labels, seeds, elevation)
-    output, accepted_mask = [], np.zeros_like(valid)
+    output, resolved_object_mask = [], np.zeros_like(valid)
     label_bounds = ndi.find_objects(labels)
     for label, (row, col) in seeds.items():
         bounds = label_bounds[label-1]
@@ -288,12 +288,20 @@ def boulders(elevation, valid, slope, affine, crs, c):
         footprint, area = polygon_for_mask(object_mask, object_affine, (x, y))
         if area < 1:
             continue
+        # Object identity survives height eligibility. A tall block's terrace
+        # or flank must not become a short cliff merely because the full block
+        # is too tall. The mask is its measured footprint, never a buffer that
+        # could remove a genuinely separate adjacent face.
+        resolved_object_mask[sub] |= object_mask
+        if height > c["maximumBoulderHeightMetres"]:
+            if height_rejections is not None:
+                height_rejections.append((x, y, height))
+            continue
         output.append(make_candidate("BOULDER", x, y, footprint, crs,
             {"heightMetres": height, "heightUncertaintyMetres": None,
              "prominenceMetres": float(prominence[row, col]), "areaSquareMetres": area},
             .45 + .25*min(height/5, 1) + .1*min(area/12, 1), ["NATIVE_MULTISCALE_PROMINENCE", "TOPOGRAPHIC_OBJECT_SUMMIT", "INDIVIDUAL_OBJECT_WATERSHED", "SADDLE_BASED_OBJECT_GROUPING", "RESOLVED_STEEP_OBJECT_FLANK", "RESOLVED_EDGE_CONNECTED_SUMMIT"], flags))
-        accepted_mask[sub] |= object_mask
-    return output, accepted_mask
+    return output, resolved_object_mask
 
 
 def sample(a, row, col):
@@ -488,7 +496,7 @@ def aprons(elevation, valid, slope, affine, crs, c, keep_bounds):
     return output
 
 
-def scan_window(elevation, valid, affine, crs, c, keep_bounds):
+def scan_window(elevation, valid, affine, crs, c, keep_bounds, height_rejections=None):
     values = terrain_arrays(elevation, valid, abs(affine.a))
     if values is None:
         return []
@@ -500,7 +508,11 @@ def scan_window(elevation, valid, affine, crs, c, keep_bounds):
     local = raw.intersection(Window(0, 0, elevation.shape[1], elevation.shape[0]))
     sub = local.toslices()
     local_affine = rasterio.windows.transform(local, affine)
-    objects, object_mask = boulders(filled[sub], valid[sub], slope[sub], local_affine, crs, c)
+    rejected = [] if height_rejections is not None else None
+    objects, object_mask = boulders(filled[sub], valid[sub], slope[sub], local_affine, crs, c, rejected)
+    for x, y, height in rejected or ():
+        if keep_bounds[0] <= x < keep_bounds[2] and keep_bounds[1] <= y < keep_bounds[3]:
+            height_rejections[f"{crs}:BOULDER:{round(x*4)}:{round(y*4)}"] = height
     candidates = objects + short_cliffs(filled[sub], valid[sub], slope[sub], gx[sub], gy[sub], local_affine, crs, c, object_mask, keep_bounds) + aprons(filled, valid, slope, affine, crs, c, keep_bounds)
     result = []
     for candidate in candidates:
@@ -523,6 +535,7 @@ def run(request):
     if not re.fullmatch(r"[a-f0-9]{64}", request["sourceSha256"]) or not isinstance(request["sourceId"], str) or not 1 <= len(request["sourceId"]) <= 200:
         raise ValueError("immutable source identity required")
     started, output, windows, covered_core_cells = time.monotonic(), {}, 0, 0
+    height_rejections = {}
     with rasterio.Env(GDAL_CACHEMAX=64*1024**2, GDAL_NUM_THREADS="1", VSI_CACHE=False), rasterio.open(path) as dataset:
         crs = str(dataset.crs)
         resolution = dataset.res[0]
@@ -558,7 +571,7 @@ def run(request):
                     pass
                 if min(data.shape) < 8 or not valid.any():
                     continue
-                candidates = scan_window(data.data, valid, local_affine, crs, c, keep)
+                candidates = scan_window(data.data, valid, local_affine, crs, c, keep, height_rejections)
                 windows += 1
                 for candidate in candidates:
                     if resolution > .5:
@@ -566,7 +579,7 @@ def run(request):
                     old = output.get(candidate["stableKey"])
                     if old is None or candidate["score"] > old["score"]:
                         output[candidate["stableKey"]] = candidate
-                if len(output) > c["maximumCandidates"]:
+                if len(output) + len(height_rejections) > c["maximumCandidates"]:
                     raise ValueError("candidate limit exceeded; subdivide the requested core")
         candidates = sorted(output.values(), key=lambda candidate: candidate["stableKey"])
         core_cells = round((core[2]-core[0])*(core[3]-core[1])/resolution**2)
@@ -574,6 +587,9 @@ def run(request):
             "sourceEvidence": {"sourceId": request["sourceId"], "sourceSha256": request["sourceSha256"], "crs": crs,
                 "resolutionMetres": resolution, "metricBounds": list(dataset.bounds), "coreBounds": list(core)},
             "candidates": candidates, "statistics": {"windows": windows, "candidates": len(candidates),
+                "minimumBoulderHeightMetres": c["minimumBoulderHeightMetres"], "maximumBoulderHeightMetres": c["maximumBoulderHeightMetres"],
+                "bouldersRejectedByExposedHeight": len(height_rejections),
+                "maximumRejectedBoulderHeightMetres": round(max(height_rejections.values()), 4) if height_rejections else None,
                 "durationSeconds": round(time.monotonic()-started, 3), "maximumWindowCells": 4_000_000,
                 "coveredCoreCells": covered_core_cells, "totalCoreCells": core_cells,
                 "validCoreFraction": round(min(1, covered_core_cells/max(core_cells, 1)), 6)}}

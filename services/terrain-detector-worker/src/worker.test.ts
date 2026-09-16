@@ -76,6 +76,20 @@ describe("current discovery worker",()=>{
     expect(published).toHaveLength(2);expect(failures).toEqual([]);
     const receipt=DiscoveryPublishSchema.parse(published[0]);expect(receipt.workSha256).toBe(first.workSha256);expect(receipt.receipt.status).toBe("COMPLETED");
   });
+  it("passes the issued boulder height cap to native geometry without leaking model-only configuration",async()=>{
+    const {root,config}=await setup();await installInput(root);
+    const claim=work("SCAN",{terrain,configuration:{minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5,maximumLowCliffHeightMetres:5,policyVersion:"discovery-v5.6",visualWindowPixels:256}});
+    const requests:Record<string,unknown>[]=[],published:unknown[]=[],failures:unknown[]=[];
+    const runner=async(script:string,args:string[])=>{
+      if(script==="discover-terrain.py")requests.push(JSON.parse(await readFile(args[args.indexOf("--input")+1]!,"utf8")));
+      return native(script,args);
+    };
+    await expect(new DiscoveryWorker(config,{fetch:api([claim],published,failures),runNative:runner}).runOnce()).resolves.toBe(true);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]!.configuration).toEqual({minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5,maximumLowCliffHeightMetres:5});
+    expect(DiscoveryPublishSchema.parse(published[0]).workSha256).toBe(claim.workSha256);
+    expect(failures).toEqual([]);
+  });
   it("starts a fresh local job workspace after the executing image changes",async()=>{
     const {root,config}=await setup();await installInput(root);const claim=work("SCAN",{terrain,configuration:{}});
     const published:unknown[]=[],runner=vi.fn(native);

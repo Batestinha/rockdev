@@ -4,6 +4,12 @@ const surfaceLabels:Record<string,string>={
 };
 
 export function discoveryReviewReason(reason:string):string {
+  if(reason==="BOULDER_HEIGHT_UNVERIFIED")
+    return "Exposed height is unverified. A boulder prediction needs a measured height from 2 m to 5 m, even when the object is confirmed present.";
+  if(reason==="BOULDER_HEIGHT_BELOW_MINIMUM")
+    return "Measured exposed height is below the 2 m minimum for boulder predictions.";
+  if(reason==="BOULDER_HEIGHT_ABOVE_MAXIMUM")
+    return "Measured exposed height exceeds the 5 m maximum for boulder predictions.";
   if(reason==="BOOTSTRAP_VISUAL_REVIEW_REQUIRED")
     return "The initial image detector has not established that this object is rock. Confirm it in source imagery or in the field.";
   if(reason.startsWith("VISUAL_SURFACE_REVIEW_")) {

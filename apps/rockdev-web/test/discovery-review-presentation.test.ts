@@ -8,4 +8,10 @@ describe("inferred discovery review context",()=>{
     expect(discoveryReviewReason("ROAD_CORRIDOR_ANCHOR_REVIEW:packet:feature")).toContain("mapped road corridor");
     expect(discoveryReviewReason("VISUAL_SURFACE_REVIEW_ARTIFICIAL_STRUCTURE:id")).toContain("wall or another artificial structure");
   });
+  it("explains the height veto separately from whether the boulder is present",()=>{
+    expect(discoveryReviewReason("BOULDER_HEIGHT_UNVERIFIED")).toContain("even when the object is confirmed present");
+    expect(discoveryReviewReason("BOULDER_HEIGHT_UNVERIFIED")).toContain("from 2 m to 5 m");
+    expect(discoveryReviewReason("BOULDER_HEIGHT_BELOW_MINIMUM")).toContain("below the 2 m minimum");
+    expect(discoveryReviewReason("BOULDER_HEIGHT_ABOVE_MAXIMUM")).toContain("exceeds the 5 m maximum");
+  });
 });

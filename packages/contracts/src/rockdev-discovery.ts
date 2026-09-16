@@ -13,7 +13,7 @@ export const DiscoveryKindSchema = z.enum(["BOULDER", "CLIFF_TO_APRON", "LOW_CLI
 export type DiscoveryKind = z.infer<typeof DiscoveryKindSchema>;
 export const DiscoveryReviewStatusSchema = z.enum(["UNREVIEWED", "CONFIRMED", "NEGATIVE", "UNSURE"]);
 export const DiscoveryMetricsSchema = z.object({
-  heightMetres: z.number().nonnegative().nullable(), heightUncertaintyMetres: z.number().nonnegative().nullable(),
+  heightMetres: z.number().finite().nonnegative().nullable(), heightUncertaintyMetres: z.number().finite().nonnegative().nullable(),
   faceSlopeDegrees: z.number().min(0).max(90).nullable(), baseMeanSlopeDegrees: z.number().min(0).max(90).nullable(),
   baseP90SlopeDegrees: z.number().min(0).max(90).nullable(), baseMaxStepMetres: z.number().nonnegative().nullable(),
   prominenceMetres: z.number().nonnegative().nullable(), areaSquareMetres: z.number().positive(),

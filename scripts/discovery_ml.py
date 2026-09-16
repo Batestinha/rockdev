@@ -788,6 +788,15 @@ def evaluate(payload:dict,root:Path,models_root:Path,output_dir:Path,image_diges
     return receipt
 
 
+def boulder_height_range(configuration):
+    minimum = configuration.get("minimumBoulderHeightMetres", 2.)
+    maximum = configuration.get("maximumBoulderHeightMetres", 5.)
+    if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
+           for value in (minimum, maximum)) or not 1 <= minimum <= maximum <= 5:
+        raise ValueError("boulder exposed-height range exceeds the reviewed 5 m maximum")
+    return float(minimum), float(maximum)
+
+
 def pixel_candidate(prediction:dict,source,source_id:str,source_sha:str,engine:str,offset_x:int,offset_y:int,core_bounds:list|None):
     left,top,right,bottom=prediction["box"]
     left,right,top,bottom=left+offset_x,right+offset_x,top+offset_y,bottom+offset_y
@@ -799,7 +808,10 @@ def pixel_candidate(prediction:dict,source,source_id:str,source_sha:str,engine:s
     lon,lat=transform_coordinates(source.crs,"EPSG:4326",[x],[y])
     footprint={"type":"Polygon","coordinates":[[[a,b] for a,b in zip(longitudes,latitudes)]]}
     area=max(.000001,(right-left)*(bottom-top)*abs(source.transform.a*source.transform.e-source.transform.b*source.transform.d))
-    flags=["HEIGHT_UNVERIFIED",*prediction.get("reviewFlags",[])]
+    # Neither the independent terrain head nor the image detector measures an
+    # exposed top-to-base height. A box's pixel/metre span is horizontal extent,
+    # not height; even a trained model's lead requires that range to be checked.
+    flags=["HEIGHT_UNVERIFIED","HEIGHT_RANGE_REVIEW_REQUIRED",*prediction.get("reviewFlags",[])]
     if prediction["kind"]=="LOW_CLIFF":
         flags.extend(["BASE_GEOMETRY_UNVERIFIED","FACE_ATTACHMENT_UNVERIFIED"])
     return {"stableKey":digest({"source":source_sha,"engine":engine,"kind":prediction["kind"],"pixelBox":[round(left,2),round(top,2),round(right,2),round(bottom,2)]}),
@@ -832,6 +844,7 @@ def scan(request:dict,root:Path,models_root:Path,output_dir:Path,image_digest:st
         raise ValueError("learned terrain discovery requires an activated terrain model")
     engine="TERRAIN_FCN" if modality=="LIDAR" else ("VISUAL_DETECTOR" if model_reference else "OWL_VIT")
     configuration=request.get("configuration",{})
+    minimum_boulder_height, maximum_boulder_height = boulder_height_range(configuration)
     if engine=="OWL_VIT" and configuration.get("bootstrapPolicy",OWL_BOOTSTRAP_VERSION)!=OWL_BOOTSTRAP_VERSION:
         raise ValueError("bootstrap policy differs from this worker image")
     if modality=="VISUAL" and configuration.get("objectExtentPolicy",OBJECT_EXTENT_POLICY)!=OBJECT_EXTENT_POLICY:
@@ -848,7 +861,8 @@ def scan(request:dict,root:Path,models_root:Path,output_dir:Path,image_digest:st
     checkpoint_path=output_dir/"scan.json"
     configuration_sha=digest({"request":{key:value for key,value in request.items() if key!="maxSeconds"},
         "bootstrapVersion":OWL_BOOTSTRAP_VERSION if engine=="OWL_VIT" else None,"scoreThreshold":threshold,
-        "windowPixels":window_size,"overlapPixels":overlap,"objectExtentPolicy":OBJECT_EXTENT_POLICY if modality=="VISUAL" else None})
+        "windowPixels":window_size,"overlapPixels":overlap,"objectExtentPolicy":OBJECT_EXTENT_POLICY if modality=="VISUAL" else None,
+        "minimumBoulderHeightMetres":minimum_boulder_height,"maximumBoulderHeightMetres":maximum_boulder_height})
     checkpoint={"configurationSha256":configuration_sha,"imageDigest":image_digest,"cursor":0,"predictions":[],"surfaceHypotheses":[]}
     if checkpoint_path.exists():
         checkpoint=read_json(checkpoint_path)
@@ -930,6 +944,8 @@ def scan(request:dict,root:Path,models_root:Path,output_dir:Path,image_digest:st
                 "modelVersion":model_reference["modelVersion"] if model_reference else "owlvit-"+MODEL_REVISION+"-"+OWL_BOOTSTRAP_VERSION,
                 **({"modelSha256":model_reference["sha256"],"snapshotSha256":model_reference["snapshotSha256"]} if model_reference else {}),
                 "windowPixels":window_size,"overlapPixels":overlap,
+                "minimumBoulderHeightMetres":minimum_boulder_height,"maximumBoulderHeightMetres":maximum_boulder_height,
+                "heightRangeReviewRequired":True,
                 "objectExtentPolicy":OBJECT_EXTENT_POLICY if modality=="VISUAL" else "NOT_APPLICABLE",
                 "unresolvedObjectExtents":sum("OBJECT_EXTENT_UNRESOLVED" in candidate["reviewFlags"] for candidate in candidates),
                 "scoreThreshold":threshold,"heightVerification":"PENDING_GEOMETRY_OR_HUMAN_REVIEW"}}

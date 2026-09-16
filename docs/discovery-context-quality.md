@@ -25,15 +25,23 @@ inferred road context, while verified mapped-surface checks remain separate.
 
 Standalone OWL-ViT bootstrap proposals remain accessible as review leads with
 `BOOTSTRAP_VISUAL_REVIEW_REQUIRED`. Geometric corroboration or an accepted human
-positive allows the object to appear among normal candidates. A qualified,
-activated trained visual model remains an independent discovery source.
+positive satisfies the bootstrap-presence check, while the exposed-height range
+still applies independently. A qualified, activated trained visual model remains
+an independent discovery source; a predicted image box does not measure height.
 
 The native detector requires a connected summit cap and a supported steep flank;
 isolated high pixels and smooth mounds do not establish a boulder. Measurements
 use the actual connected published footprint. A short-cliff profile cannot cross
-an accepted boulder footprint, preventing the same block from supplying both
-objects. The short-cliff height range remains 2–5 m; 5 m is not a maximum boulder
-height. Distinct neighboring objects are retained.
+a resolved boulder footprint, preventing the same block from supplying both
+objects. Both boulders and short cliffs require exposed height within **2–5 m
+inclusive**. Oversized blocks retain their suppression footprint so their flanks
+are not reclassified as short cliffs. Distinct neighboring objects are retained.
+
+The effective-candidate view also enforces the boulder height range on retained,
+learned and visual evidence. Unknown height, height below 2 m, or height above 5 m
+keeps an object out of ordinary candidates, with an explicit reason available in
+review. A human presence observation does not supply a missing height or bypass
+the cap. Historical source evidence and human observations remain immutable.
 
 Competing image explanations can supply narrowly localized review context, with
 their original source, scores and completed receipt retained. These are model

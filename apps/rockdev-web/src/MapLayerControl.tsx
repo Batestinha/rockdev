@@ -141,6 +141,7 @@ export function MapLayerControl({
             options={(Object.keys(candidatePresentation) as DiscoveryMapMarker["candidateKind"][]).map(kind => ({ value: kind,
               label: <span className="discovery-kind-option"><DiscoveryCandidateSymbol kind={kind} size={28}/>{candidatePresentation[kind].label}</span> }))}/>
         </div> : null}
+        {detectorEnabled?<Typography.Text type="secondary">Boulder and short-cliff candidates: 2–5 m exposed height.</Typography.Text>:null}
         {detectorMessage ? (
           <Typography.Text id="detector-layer-message" role="status" type="secondary">
             {detectorMessage}

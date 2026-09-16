@@ -174,6 +174,10 @@ class DiscoveryLearningTests(unittest.TestCase):
         self.assertEqual(result["status"],"COMPLETED")
         self.assertGreater(len(result["run"]["candidates"]),0)
         self.assertIn("HEIGHT_UNVERIFIED",result["run"]["candidates"][0]["reviewFlags"])
+        self.assertIn("HEIGHT_RANGE_REVIEW_REQUIRED",result["run"]["candidates"][0]["reviewFlags"])
+        self.assertEqual(result["run"]["statistics"]["minimumBoulderHeightMetres"],2.)
+        self.assertEqual(result["run"]["statistics"]["maximumBoulderHeightMetres"],5.)
+        self.assertTrue(result["run"]["statistics"]["heightRangeReviewRequired"])
         self.assertEqual(result["run"]["statistics"]["modelSha256"],reference["sha256"])
         self.assertEqual(result["run"]["statistics"]["snapshotSha256"],snapshot_sha)
         with self.assertRaisesRegex(ValueError,"worker image"):
@@ -207,8 +211,29 @@ class DiscoveryLearningTests(unittest.TestCase):
             candidate=ml.pixel_candidate(result[0],source,"fixture",self.source_sha,"OWL_VIT",0,0,None)
         self.assertIsNone(candidate["metrics"]["heightMetres"])
         self.assertIn("BASE_GEOMETRY_UNVERIFIED",candidate["reviewFlags"])
+        self.assertIn("HEIGHT_RANGE_REVIEW_REQUIRED",candidate["reviewFlags"])
         with self.assertRaisesRegex(ValueError,"prompt policy"):
             ml.owl_rock_predictions(logits[:,:4],torch.tensor([[.5,.5,.2,.2]]),256,256)
+
+    def test_all_independent_box_heads_require_height_review_without_inventing_measurements(self):
+        prediction={"kind":"BOULDER","box":[10.,10.,80.,80.],"score":.8}
+        with rasterio.open(self.root/"terrain.tif") as source:
+            for engine in ("OWL_VIT","VISUAL_DETECTOR","TERRAIN_FCN"):
+                with self.subTest(engine=engine):
+                    candidate=ml.pixel_candidate(prediction,source,"fixture",self.source_sha,engine,0,0,None)
+                    # A35m horizontal box does not supply any vertical height.
+                    self.assertEqual(candidate["metrics"]["areaSquareMetres"],1225.)
+                    self.assertIsNone(candidate["metrics"]["heightMetres"])
+                    self.assertIsNone(candidate["metrics"]["heightUncertaintyMetres"])
+                    self.assertIn("HEIGHT_RANGE_REVIEW_REQUIRED",candidate["reviewFlags"])
+        self.assertNotIn("reviewFlags",prediction)
+
+    def test_learned_scan_validates_the_same_boulder_height_range(self):
+        self.assertEqual(ml.boulder_height_range({}),(2.,5.))
+        self.assertEqual(ml.boulder_height_range({"maximumBoulderHeightMetres":4.}),(2.,4.))
+        for maximum in (1.5,5.01,float("nan"),True):
+            with self.subTest(maximum=maximum),self.assertRaisesRegex(ValueError,"height range"):
+                ml.boulder_height_range({"maximumBoulderHeightMetres":maximum})
 
     def test_visual_surfaces_are_separate_bounded_competing_evidence(self):
         logits=torch.full((3,len(ml.OWL_ROCK_PROMPTS)+len(ml.OWL_DISTRACTOR_PROMPTS)),-8.)

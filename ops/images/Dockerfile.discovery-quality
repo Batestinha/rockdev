@@ -3,23 +3,27 @@
 # Build from a frozen source archive. The retained operator supplies the exact
 # installed compiler/dependencies; no package installation or ML/model rebuild.
 
-FROM ghcr.io/batestinha/rockdev-operator@sha256:0b03f6e4e25a53da5b9e65fe89692925218f4f8b4831af46175ba9281b3e0998 AS quality-api-build
+FROM ghcr.io/batestinha/rockdev-operator@sha256:84ee6dc11d62bd957ebd53009499a9dfe40f33efb568d9752597cdccd5bd558c AS quality-api-build
 # Refuse new dependency declarations against retained node_modules. Contracts
 # and API are rebuilt; the other workspace packages remain in the pinned base.
 COPY services/api/package.json /tmp/rockdev-quality-api-package.json
 COPY packages/contracts/package.json /tmp/rockdev-quality-contracts-package.json
-RUN --network=none node -e 'const fs = require("node:fs"); for (const [name, directory] of [["api", "services/api"], ["contracts", "packages/contracts"]]) { const incoming = `/tmp/rockdev-quality-${name}-package.json`; if (!fs.readFileSync(incoming).equals(fs.readFileSync(`/src/${directory}/package.json`))) throw new Error(`${name} dependencies changed; qualify a new dependency build`); fs.unlinkSync(incoming); }' \
-    && rm -rf /src/services/api/src /src/services/api/dist /src/packages/contracts/src /src/packages/contracts/dist
+COPY services/terrain-detector-worker/package.json /tmp/rockdev-quality-worker-package.json
+RUN --network=none node -e 'const fs = require("node:fs"); for (const [name, directory] of [["api", "services/api"], ["contracts", "packages/contracts"], ["worker", "services/terrain-detector-worker"]]) { const incoming = `/tmp/rockdev-quality-${name}-package.json`; if (!fs.readFileSync(incoming).equals(fs.readFileSync(`/src/${directory}/package.json`))) throw new Error(`${name} dependencies changed; qualify a new dependency build`); fs.unlinkSync(incoming); }' \
+    && rm -rf /src/services/api/src /src/services/api/dist /src/packages/contracts/src /src/packages/contracts/dist /src/services/terrain-detector-worker/src /src/services/terrain-detector-worker/dist
 COPY tsconfig.base.json /src/tsconfig.base.json
 COPY packages/contracts/src/ /src/packages/contracts/src/
 COPY packages/contracts/tsconfig.json /src/packages/contracts/tsconfig.json
 COPY services/api/src/ /src/services/api/src/
 COPY services/api/tsconfig.json /src/services/api/tsconfig.json
+COPY services/terrain-detector-worker/src/ /src/services/terrain-detector-worker/src/
+COPY services/terrain-detector-worker/tsconfig.json /src/services/terrain-detector-worker/tsconfig.json
 RUN --network=none export NODE_OPTIONS=--max-old-space-size=1280 \
     && npm --workspace @topomare/rockdev-contracts run build \
-    && npm --workspace @topomare/rockdev-api run build
+    && npm --workspace @topomare/rockdev-api run build \
+    && npm --workspace @topomare/rockdev-terrain-detector-worker run build
 
-FROM ghcr.io/batestinha/rockdev-api@sha256:fa77aa64c0e667e43d93dc3d7d30e284c56e0a5ff695860c702a8d62323460ce AS api
+FROM ghcr.io/batestinha/rockdev-api@sha256:a63095f2dad23510cb7a5682f43179d5250c5890c399dd0dcaef01f4d4de8525 AS api
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
@@ -34,25 +38,27 @@ COPY --from=quality-api-build /src/packages/contracts/dist/ /app/packages/contra
 USER 62004:62004
 # The base's /app working directory, entrypoint, command and environment remain.
 
-FROM ghcr.io/batestinha/rockdev-terrain-detector-worker@sha256:efb31c68d36ab918c4c130734d8471004269325ca0a3e23793eddee0afe0d058 AS terrain-detector-worker
+FROM ghcr.io/batestinha/rockdev-terrain-detector-worker@sha256:f7fe41d9131b8f73d54bb8392cd7a5638548c3d566a591a91778005386b535ab AS terrain-detector-worker
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER 0
-RUN --network=none rm -rf /app/packages/contracts/src /app/packages/contracts/dist
+RUN --network=none rm -rf /app/packages/contracts/src /app/packages/contracts/dist /app/services/terrain-detector-worker/src /app/services/terrain-detector-worker/dist
 COPY --from=quality-api-build /src/packages/contracts/src/ /app/packages/contracts/src/
 COPY --from=quality-api-build /src/packages/contracts/dist/ /app/packages/contracts/dist/
+COPY --from=quality-api-build /src/services/terrain-detector-worker/src/ /app/services/terrain-detector-worker/src/
+COPY --from=quality-api-build /src/services/terrain-detector-worker/dist/ /app/services/terrain-detector-worker/dist/
 COPY --chmod=0555 scripts/discover-terrain.py scripts/discovery_ml.py /workspace/scripts/
 USER 62004:62004
-# Node worker, numerical libraries, retained models and runtime defaults remain.
+# Numerical libraries, retained models and runtime defaults remain.
 
 FROM quality-api-build AS operator
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
-COPY db/migrations/105_discovery_completed_scan_context.sql db/migrations/106_discovery_road_corridors.sql db/migrations/107_discovery_visual_surface_context.sql db/migrations/108_discovery_bootstrap_visual_review.sql /src/db/migrations/
+COPY db/migrations/105_discovery_completed_scan_context.sql db/migrations/106_discovery_road_corridors.sql db/migrations/107_discovery_visual_surface_context.sql db/migrations/108_discovery_bootstrap_visual_review.sql db/migrations/109_discovery_candidate_height_range.sql /src/db/migrations/
 COPY scripts/import-discovery-road-corridors.ts /src/scripts/
 COPY scripts/lib/road-corridors.ts /src/scripts/lib/
 COPY scripts/prepare-road-corridors.py /src/scripts/
