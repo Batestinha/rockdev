@@ -179,7 +179,8 @@ export class DiscoveryService {
         const payload=DiscoverySourceWorkPayloadSchema.parse(job.payload),receipt=DiscoverySourceReceiptSchema.parse(request.receipt);
         if(receipt.cellId!==payload.cellId||receipt.receiptSha256!==payload.receipt.receiptSha256)
           discoveryFail("registration_binding","source registration differs from its verified acquisition receipt");
-        const cell=(await c.query<{valid:boolean}>(`SELECT acquisition_job_id=$2 AND state='REGISTER' valid FROM rockdev.national_acquisition_cells WHERE id=$1 FOR UPDATE`,[payload.cellId,payload.receipt.jobId])).rows[0];
+        const cell=(await c.query<{valid:boolean}>(`SELECT acquisition_job_id=$2 AND state IN ('REGISTER','COMPLETED')
+          AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=$1) valid FROM rockdev.national_acquisition_cells WHERE id=$1 FOR UPDATE`,[payload.cellId,payload.receipt.jobId])).rows[0];
         if(!cell?.valid)discoveryFail("registration_cell","acquisition cell no longer has this pending receipt");
         const expectedAssets=payload.receipt.objects.map(a=>`${a.sha256}:${a.byteSize}`).sort();
         const actualAssets=receipt.sources.flatMap(s=>s.source.assets.map(a=>`${a.sha256}:${a.byteSize}`)).sort();
@@ -200,7 +201,7 @@ export class DiscoveryService {
           await new NationalRawAssetsService(this.pool).register(registered.sourceManifestSha256,c);
         }
         await c.query(`UPDATE rockdev.national_acquisition_cells SET state='COMPLETED',source_manifest_sha256=$2,
-          lease_id=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE id=$1`,[payload.cellId,hashes[0]]);
+          lease_id=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE id=$1 AND state='REGISTER'`,[payload.cellId,hashes[0]]);
       } else await this.learning.publish(c,job.kind,job.payload,request.receipt,receiptId);
       const checkpoint="checkpoint" in request.receipt?request.receipt.checkpoint:undefined;
       await c.query(`UPDATE rockdev.discovery_jobs SET state=$2,completed_at=CASE WHEN $2='COMPLETED' THEN clock_timestamp() END,

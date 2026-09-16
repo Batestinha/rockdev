@@ -830,7 +830,7 @@ export class RockdevDgtAcquisitionService {
       ordinal: number; collection_id: string; item_id: string; footprint: string;
       asset_key: string; stable_metadata_sha256: string; estimated_bytes: string;
     }>(`
-      SELECT ordinal, collection_id, item_id, ST_AsGeoJSON(footprint)::text AS footprint,
+      SELECT ordinal, collection_id, item_id, ST_AsGeoJSON(footprint,17)::text AS footprint,
              asset_key, stable_metadata_sha256, estimated_bytes
       FROM rockdev.dgt_acquisition_inventory WHERE preview_id = $1 ORDER BY ordinal
     `, [row.preview_id]);
@@ -1957,7 +1957,7 @@ export class RockdevDgtAcquisitionService {
       stable_metadata_sha256: string;
       estimated_bytes: string;
     }>(`
-      SELECT ordinal, collection_id, item_id, ST_AsGeoJSON(footprint)::text AS footprint,
+      SELECT ordinal, collection_id, item_id, ST_AsGeoJSON(footprint,17)::text AS footprint,
              asset_key, stable_metadata_sha256, estimated_bytes
       FROM rockdev.dgt_acquisition_inventory WHERE preview_id = $1 ORDER BY ordinal
     `, [previewId]);

@@ -2,7 +2,8 @@ export type MapViewMode = "DGT_2D" | "GOOGLE_3D";
 export interface MapCamera { center: [number, number]; zoom: number; bearing: number }
 export interface MapCameraRequest extends MapCamera { revision: number }
 export interface MapViewport { west: number; south: number; east: number; north: number; zoom: number }
-export const DEFAULT_MAP_CAMERA: MapCamera = { center: [-8.98, 38.5], zoom: 11, bearing: 0 };
+export const MAINLAND_MAP_BOUNDS: [[number, number], [number, number]] = [[-9.56, 36.95], [-6.18, 42.16]];
+export const DEFAULT_MAP_CAMERA: MapCamera = { center: [-7.87, 39.60], zoom: 6, bearing: 0 };
 export const GOOGLE_FOV = 35;
 export const GOOGLE_INITIAL_TILT = 55;
 const radians = (degrees: number) => degrees * Math.PI / 180;

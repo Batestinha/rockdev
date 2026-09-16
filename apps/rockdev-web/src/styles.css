@@ -527,3 +527,6 @@ body {
     max-width: 100vw;
   }
 }
+
+.map-mainland-overview { position: absolute; top: 10px; left: 50px; z-index: 2; padding: 6px 10px; border: 1px solid #d9d9d9; border-radius: 4px; background: white; color: #173d30; box-shadow: 0 1px 4px #0002; cursor: pointer; }
+.map-mainland-overview:hover { background: #f0f5f1; }

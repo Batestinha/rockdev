@@ -68,6 +68,16 @@ try {
   await eventually(() => evaluate("!!window.viewFixture?.flat?.isStyleLoaded()"));
   await delay(400);
   assert.deepEqual(await evaluate("[viewFixture.sdkLoads,viewFixture.creations,viewFixture.flat.getPitch(),viewFixture.flat.getMaxPitch(),viewFixture.flat.getTerrain()]"), [0, 0, 0, 0, null]);
+  const mainlandVisible = "[[-9.56,36.95],[-6.18,42.16]].every(point=>viewFixture.flat.getBounds().contains(point))";
+  assert.equal(await evaluate(mainlandVisible), true, "Initial view must include the whole mainland despite existing local places");
+  await evaluate("viewFixture.flat.jumpTo({center:[-9.09,38.44],zoom:17});document.querySelector('.map-mainland-overview').click();undefined");
+  await eventually(() => evaluate(mainlandVisible));
+  for (const width of [390, 1600]) {
+    await cdp("Emulation.setDeviceMetricsOverride", { width, height: 940, deviceScaleFactor: 1, mobile: width === 390 });
+    await delay(200);
+    await evaluate("document.querySelector('.map-mainland-overview').click()");
+    await eventually(() => evaluate(mainlandVisible));
+  }
   await evaluate("viewFixture.flat.jumpTo({center:[-9.0905,38.4405],zoom:17,bearing:30}); undefined");
   await evaluate("viewFixture.setMode('GOOGLE_3D')");
   await eventually(() => evaluate("viewFixture.sdkLoads === 1"));
@@ -145,7 +155,7 @@ try {
   assert.equal(allowances, 2);
   assert.deepEqual(googleRequests, []); assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: true, googleNetworkRequests: 0, retainedGoogleMapLoads: 1,
-    checks: ["flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure", "logout"] }));
+    checks: ["whole mainland default", "mainland overview on mobile and desktop", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure", "logout"] }));
 } catch (error) {
   console.error(JSON.stringify({ failure: String(error.stack), errors, diagnostics, page: socket ? await evaluate("({url:location.href,html:document.body.innerHTML.slice(0,2000),text:document.body.innerText, fixture:!!window.viewFixture, flat:!!window.viewFixture?.flat, sdkLoads:window.viewFixture?.sdkLoads, creations:window.viewFixture?.creations, mode:window.viewFixture?.mode, failure:window.viewFixture?.failure, loading:window.viewFixture?.loading})").catch(() => null) : null }));
   throw error;

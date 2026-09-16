@@ -14,7 +14,7 @@ import maplibregl, {
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
-import type { MapCamera, MapCameraRequest } from "./map-view-policy.js";
+import { DEFAULT_MAP_CAMERA, MAINLAND_MAP_BOUNDS, type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
 import type { TerrainTool } from "./MapLayerControl.js";
 import { installPersistentPmtilesProtocol } from "./offline-pmtiles.js";
 import {
@@ -29,7 +29,6 @@ import {
   PLACE_HIT_LAYER_IDS,
   siteMapContainerClassName,
   siteMapStyleIdentity,
-  initialMapCollectionNeedsFrame,
   initializeWhenMapStyleReady,
   mapItemSelectionCoordinate,
   mapSelectionNeedsCenter,
@@ -661,7 +660,7 @@ export function PlaceMap({
   const [candidateChoices, setCandidateChoices] = useState<{ ids: string[]; coordinate: [number, number]; zoom?: number }>();
   const loaded = useRef(false);
   const viewState = useRef({
-    center: [-8.98, 38.5] as [number, number], zoom: 11, bearing: 0, pitch: 0,
+    ...DEFAULT_MAP_CAMERA, pitch: 0,
   });
   const profileStart = useRef<[number, number] | undefined>(undefined);
   const draftMarkerInstance = useRef<Marker | undefined>(undefined);
@@ -686,7 +685,7 @@ export function PlaceMap({
   const hierarchyPlacesRef = useRef(hierarchyPlaces);
   const selectedRef = useRef(selectedPlaceId);
   const lastCenteredMapItemRef = useRef<string | undefined>(undefined);
-  const initialPlaceCollectionFramedRef = useRef(false);
+  const overviewInitialized = useRef(false);
   const detectorCandidatesRef = useRef(detectorCandidates);
   const selectedDetectorCandidateRef = useRef(selectedDetectorCandidateId);
   const lastCenteredDetectorCandidateRef = useRef<string | undefined>(undefined);
@@ -729,11 +728,17 @@ export function PlaceMap({
       container: container.current,
       style: catalogStyle(mapCatalog, baseSourceId, overlaySourceIds, terrainActive, online, annotationsRef.current, hillshadeRef.current),
       center: initialView.center, zoom: initialView.zoom,
+      ...(!overviewInitialized.current ? { bounds: MAINLAND_MAP_BOUNDS, fitBoundsOptions: { padding: 36 } } : {}),
       bearing: initialView.bearing, pitch: terrainActive ? initialView.pitch : 0,
       maxPitch: terrainActive ? 55 : 0,
       attributionControl: false,
       maxBounds: [[-32.5, 28.5], [-5.2, 43]] as LngLatBoundsLike,
     });
+    // Retain the fitted camera even if StrictMode or a catalog refresh replaces
+    // the map before its first style-load event.
+    viewState.current = { center: instance.getCenter().toArray() as [number, number],
+      zoom: instance.getZoom(), bearing: instance.getBearing(), pitch: instance.getPitch() };
+    overviewInitialized.current = true;
     const reportViewport = () => {
       const bounds = instance.getBounds();
       const center = instance.getCenter();
@@ -1023,7 +1028,6 @@ export function PlaceMap({
     instance.resize();
     if (!cameraRequest || handoffRevision.current === cameraRequest.revision) return;
     handoffRevision.current = cameraRequest.revision;
-    initialPlaceCollectionFramedRef.current = true;
     lastCenteredMapItemRef.current = selectedPlaceId;
     lastCenteredDetectorCandidateRef.current = selectedDetectorCandidateId;
     lastDiscoveryLocate.current = discoveryLocate?.revision;
@@ -1136,28 +1140,10 @@ export function PlaceMap({
       const coordinate = mapItemSelectionCoordinate(hierarchyPlaces, selectedPlaceId);
       if (coordinate) {
         lastCenteredMapItemRef.current = selectedPlaceId;
-        instance.easeTo({ center: coordinate, duration: 300 });
+        instance.easeTo({ center: coordinate, zoom: Math.max(instance.getZoom(), 14), duration: 300 });
       }
     } else if (!selectedPlaceId) {
       lastCenteredMapItemRef.current = undefined;
-      if (initialMapCollectionNeedsFrame(
-        initialPlaceCollectionFramedRef.current,
-        selectedPlaceId,
-        hierarchyPlaces.length,
-      )) {
-        initialPlaceCollectionFramedRef.current = true;
-        const coordinates = hierarchyPlaces.flatMap((place) => {
-          const point = place.kind === "BOULDER" ? place.location : place.labelPoint;
-          return point ? [point.coordinates] : [];
-        });
-        if (coordinates.length === 1) {
-          instance.easeTo({ center: coordinates[0]!, zoom: 14, duration: 300 });
-        } else if (coordinates.length > 1) {
-          const bounds = new maplibregl.LngLatBounds();
-          for (const coordinate of coordinates) bounds.extend(coordinate);
-          instance.fitBounds(bounds, { padding: 28, maxZoom: 15, duration: 300 });
-        }
-      }
     }
   }, [hierarchyPlaces, mapRevision, selectedPlaceId, active]);
 
@@ -1186,7 +1172,7 @@ export function PlaceMap({
       candidate.candidateId === selectedDetectorCandidateId);
     if (!selected) return;
     lastCenteredDetectorCandidateRef.current = selectedDetectorCandidateId;
-    instance.easeTo({ center: selected.location.coordinates, duration: 300 });
+    instance.easeTo({ center: selected.location.coordinates, zoom: Math.max(instance.getZoom(), 16), duration: 300 });
   }, [detectorCandidates, mapRevision, selectedDetectorCandidateId, active]);
 
   const nearbyCandidates = candidateChoices ? candidatesFromMapHits(detectorCandidates,
@@ -1203,6 +1189,8 @@ export function PlaceMap({
           : terrainTool === "ELEVATION" ? "Choose a point to sample LiDAR elevation"
             : "RockDev locations map"}
     />
+      <button type="button" className="map-mainland-overview" onClick={() => map.current?.fitBounds(MAINLAND_MAP_BOUNDS,
+        { padding: 36, bearing: 0, pitch: 0, duration: 500 })}>Portugal mainland</button>
       {candidateChoices && nearbyCandidates.length > 0 ? <section className="discovery-map-choices" aria-label="Nearby discovery candidates">
         <div className="discovery-choice-heading"><strong>{nearbyCandidates.length} nearby candidates</strong>
           <button type="button" aria-label="Close nearby candidates" onClick={() => setCandidateChoices(undefined)}>×</button></div>

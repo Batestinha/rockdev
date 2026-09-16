@@ -57,12 +57,12 @@ export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,d
     <Typography.Text>{!online?"Connect to refresh scan coverage":!status?"Checking registered scan coverage…":discovery.title}</Typography.Text>
     {online&&status?<Typography.Text type="secondary">{discovery.detail}</Typography.Text>:null}
   </div><Collapse size="small" items={[{key:"coverage",label:"Map sources & scan progress",children:<Space direction="vertical" style={{width:"100%"}}>
-    <Typography.Text type="secondary">A map can cover Portugal while discovery scans cover only a few source areas. Scan progress below refers to registered inputs, not a nationwide boulder survey.</Typography.Text>
+    <Typography.Text type="secondary">Mainland discovery expands in stages as DGT elevation data and imagery are acquired and scanned. Areas awaiting scans may have no candidates yet.</Typography.Text>
     {discoveryStatus?<Typography.Text>{discoveryStatus.sources.length} registered discovery sources · {discoveryStatus.queued} discovery jobs queued.</Typography.Text>:null}
     {!online?<Alert type="info" message="Connect to refresh coverage and processing status."/>:null}
     {error?<Alert type="warning" message={error}/>:null}
     <Typography.Text type="secondary">The base map fills gaps in national imagery.</Typography.Text>
-    {status?.acquisition.total?<Typography.Text type="secondary">Mainland acquisition: {status.acquisition.completed} of {status.acquisition.total} areas ready · {status.acquisition.active} acquiring · {status.acquisition.unavailable} without provider coverage.</Typography.Text>:null}
+    {status?.acquisition.total?<Typography.Text type="secondary">Mainland acquisition: {status.acquisition.completed} of {status.acquisition.total} areas registered for discovery · {status.acquisition.active} acquiring · {status.acquisition.unavailable} without provider coverage{status.acquisition.failed?` · ${status.acquisition.failed} need acquisition retry`:""}.</Typography.Text>:null}
     {(status?.controls??data?.controls)?.map(control=><div key={control.territory}>
       <Typography.Text strong>{names[control.territory]}</Typography.Text> <Tag>{control.paused?"Processing paused":"Gradual processing enabled"}</Tag>
       {status?.territories.filter(p=>p.territory===control.territory).map(p=><div key={p.territory}><Typography.Text type="secondary">

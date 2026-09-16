@@ -93,6 +93,25 @@ Counts from a beach execution proof do not establish those quality targets.
 
 ## Recovery
 
+Mainland acquisition covers the reviewed continental boundary in 8 km cells. New
+downloads sample a 64 km lattice before filling the other offsets, spreading early
+results beyond the initial Sesimbra area. Acquisition and registration pause when
+the configured scan backlog is full; each native scan remains bounded to 512 m.
+The application opens with a flat mainland overview, with DGT imagery available
+when zooming in. Google 3D remains an explicit, separately metered view.
+
+Retained completed acquisitions are registered with the current scanner one at a
+time. Their old cells, source bindings and receipts stay immutable. A separate
+`discovery_source_acquisitions` record identifies the current registration. Coverage
+counts an acquisition as ready for discovery only after that record exists.
+
+After deploying a provider-reader repair, retry failed cells from the qualified
+operator image using `scripts/retry-mainland-acquisitions.ts --plan-id <UUID>
+--release-id <release>`. This records the release operator in the retry audit,
+preserves failed download evidence, and obtains a fresh preview on the next cycle.
+Provider item footprints must retain full floating-point precision when read from
+PostGIS: rounding them to nine decimal places causes false metadata-drift failures.
+
 A resumable scan binds its job, source, model, work digest and worker image. A different
 worker image starts fresh work; previous checkpoints and receipts remain immutable.
 Human corrections invalidate dependent labels/models and queue fresh work even when a

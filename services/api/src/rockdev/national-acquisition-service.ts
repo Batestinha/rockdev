@@ -6,6 +6,16 @@ import type {DatabasePool} from "../database.js";
 import {RockdevDgtAcquisitionService} from "./dgt-acquisition-service.js";
 import {DiscoveryError,discoveryDigest,discoveryUuid} from "./discovery-support.js";
 
+// Completed acquisitions from earlier scanners retain their original provenance.
+// The current scanner records a separate association instead of rewriting those cells.
+const needsRegistration=`cell.state IN ('REGISTER','COMPLETED')
+  AND EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_receipts r WHERE r.job_id=cell.acquisition_job_id)
+  AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=cell.id)
+  AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.kind='REGISTER_SOURCE'
+    AND j.payload->>'cellId'=cell.id::text AND j.state<>'CANCELLED')
+  AND (cell.state='REGISTER' OR (SELECT count(*) FROM rockdev.discovery_jobs j
+    WHERE j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))<(plan.configuration->>'maximumQueuedCells')::integer)`;
+
 export class NationalAcquisitionService {
   constructor(private readonly pool:DatabasePool,private readonly dgt=new RockdevDgtAcquisitionService(pool)) {}
   async start(actor:string,input:unknown) {
@@ -37,15 +47,15 @@ export class NationalAcquisitionService {
       GROUP BY p.id ORDER BY p.created_at DESC LIMIT 10`)).rows};
   }
   async pending(bridge=false) {
-    return (await this.pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells c
-      JOIN rockdev.national_acquisition_plans plan ON plan.id=c.plan_id
-      JOIN rockdev.national_processing_control p ON p.territory='MAINLAND' WHERE NOT p.paused AND c.retry_after<=clock_timestamp()
-      AND (c.lease_until IS NULL OR c.lease_until<clock_timestamp()) AND ${bridge?"c.state='REGISTER'":`(c.state IN ('PREVIEW','DOWNLOAD') OR
-        (c.state='QUEUED' AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells a WHERE a.state IN ('PREVIEW','DOWNLOAD','REGISTER'))
+    return (await this.pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
+      JOIN rockdev.national_acquisition_plans plan ON plan.id=cell.plan_id
+      JOIN rockdev.national_processing_control p ON p.territory='MAINLAND' WHERE NOT p.paused AND cell.retry_after<=clock_timestamp()
+      AND (cell.lease_until IS NULL OR cell.lease_until<clock_timestamp()) AND ${bridge?needsRegistration:`(cell.state IN ('PREVIEW','DOWNLOAD') OR
+        (cell.state='QUEUED' AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells a WHERE a.state IN ('PREVIEW','DOWNLOAD','REGISTER'))
           AND (SELECT count(*) FROM rockdev.discovery_jobs j WHERE j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))
             <(plan.configuration->>'maximumQueuedCells')::integer))`}) pending`)).rows[0]!.pending;
   }
-  async retry(actor:string,planId:string) {
+  async retry(actor:string|{kind:'RELEASE_OPERATOR';releaseId:string},planId:string) {
     // Explicit retry retains failed download jobs, inventories and events. The next
     // attempt receives a fresh preview identity and the same authorized plan.
     const c=await this.pool.connect();try{await c.query('BEGIN');
@@ -73,8 +83,9 @@ export class NationalAcquisitionService {
         JOIN rockdev.national_processing_control control ON control.territory='MAINLAND'
         WHERE NOT control.paused AND cell.state IN ('QUEUED','PREVIEW','DOWNLOAD') AND cell.retry_after<=clock_timestamp()
         ORDER BY CASE WHEN cell.state<>'QUEUED' THEN 0 ELSE 1 END,
-          -- Bootstrap adjacency, then a stable expanding mainland sweep.
-          (cell.cell_x+10)^2+(cell.cell_y+17)^2,cell.id LIMIT 1`)).rows[0];
+          -- Sample a 64 km lattice across the mainland, then fill each offset.
+          -- This reaches northern and inland areas before filling every adjacent cell.
+          mod(mod(cell.cell_x,8)+8,8)+8*mod(mod(cell.cell_y,8)+8,8),cell.cell_y DESC,cell.cell_x,cell.id LIMIT 1`)).rows[0];
       if(!row)return;
       try {
         if(row.state==='DOWNLOAD') {
@@ -122,10 +133,10 @@ export class NationalAcquisitionService {
       const rows=await c.query<{id:string;geography:unknown;receipt:unknown}>(`SELECT cell.id,r.receipt,
         ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(cell.cell_x*8000,cell.cell_y*8000,(cell.cell_x+1)*8000,(cell.cell_y+1)*8000,3763),4326))::jsonb geography
         FROM rockdev.national_acquisition_cells cell JOIN rockdev.dgt_acquisition_receipts r ON r.job_id=cell.acquisition_job_id
+        JOIN rockdev.national_acquisition_plans plan ON plan.id=cell.plan_id
         JOIN rockdev.national_processing_control p ON p.territory='MAINLAND'
-        WHERE NOT p.paused AND cell.state='REGISTER' AND cell.retry_after<=clock_timestamp()
-          AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.kind='REGISTER_SOURCE' AND j.payload->>'cellId'=cell.id::text AND j.state<>'CANCELLED')
-        ORDER BY cell.updated_at,cell.id LIMIT 4`);
+        WHERE NOT p.paused AND cell.retry_after<=clock_timestamp() AND ${needsRegistration}
+        ORDER BY (cell.state='REGISTER') DESC,cell.updated_at,cell.id LIMIT 1`);
       for(const row of rows.rows) {
         const receipt=RockdevDgtAcquisitionReceiptV2Schema.parse(row.receipt);
         const payload=DiscoverySourceWorkPayloadSchema.parse({cellId:row.id,geography:row.geography,

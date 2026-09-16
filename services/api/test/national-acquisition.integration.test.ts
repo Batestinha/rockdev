@@ -4,11 +4,12 @@ import {discoveryDigest} from '../src/rockdev/discovery-support.js';
 import {DiscoveryService} from '../src/rockdev/discovery-service.js';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {NationalAcquisitionService} from '../src/rockdev/national-acquisition-service.js';
+import {nationalCoverageStatus} from '../src/rockdev/national-coverage-status.js';
 import {NationalRawAssetsService} from '../src/rockdev/national-raw-assets-service.js';
 import {RockdevDgtAcquisitionService} from '../src/rockdev/dgt-acquisition-service.js';
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
-  it('binds registration atomically, pauses work, limits backlog and recovers lost eviction acknowledgements',async()=>{
+  it.each(['REGISTER','COMPLETED'])('registers %s acquisition evidence atomically, with pause, backlog and raw recovery',async(initialState)=>{
     await discoveryDatabaseFixture(file!,async(owner,api)=>{
     const discovery=new DiscoveryService(api),service=new NationalAcquisitionService(api),raw=new NationalRawAssetsService(api),actor=randomUUID(),boundary=randomUUID(),fake=discoveryDigest(randomUUID()),now=new Date().toISOString();let planId:string|undefined;
     {
@@ -23,6 +24,11 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       const catalog=randomUUID(),preview=randomUUID(),job=randomUUID(),policyId=randomUUID(),policy={schemaVersion:1 as const,collectionKey:'MDT_50CM' as const,collectionId:'MDT-50cm',providerCatalogSha256:fake,allowedAssetKeys:['data'],allowedOrigins:['https://cdd.dgterritorio.gov.pt'],allowedPathPrefixes:['/dgt-be/v1/download/'],gdalProfile:'DGT_MDT_50CM_GEOTIFF_V1' as const,licenseSha256:fake,attribution:'Synthetic fixture',agentImageDigest:`sha256:${fake}`};
       await new RockdevDgtAcquisitionService(owner).addCollectionPolicy(actor,{mutationId:policyId,policyId,policy,policySha256:discoveryDigest(policy)});
       const object={collectionId:'MDT-50cm',itemId:'synthetic-tile',assetKey:'data',sourceMetadataSha256:fake,byteSize:100,sha256:fake,objectKey:`sha256/${fake.slice(0,2)}/${fake}`,gdalProfile:'DGT_MDT_50CM_GEOTIFF_V1',validatedAt:now};
+      const footprint=structuredClone(coverage);
+      // Official imagery carries more than nine decimal places. Rounding these
+      // on a database round trip falsely triggers the provider's drift guard.
+      footprint.coordinates[0][0][0]=-9.052976416408342;
+      footprint.coordinates[0][footprint.coordinates[0].length-1][0]=-9.052976416408342;
       const unsigned={schemaVersion:2,contract:'topomare.rockdev.dgt-cdd-acquisition.v2',jobId:job,previewId:preview,inventorySha256:fake,catalogSha256:fake,policySetSha256:fake,credentialVersion:1,agentImageDigest:`sha256:${fake}`,objects:[object],totalBytes:100,completedAt:now};
       const receipt={...unsigned,receiptSha256:discoveryDigest(unsigned)},g=JSON.stringify(coverage);
       // Synthetic provider evidence is confined to this owned fixture database.
@@ -31,14 +37,22 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
         await c.query(`INSERT INTO rockdev.dgt_collection_snapshots(id,catalog_snapshot_id,provider_collection_id,title,normalized_sha256,review_status,matched_policy_id,observed_at) VALUES($1,$2,'MDT-50cm','Synthetic fixture',$3,'DOWNLOADABLE',$4,$5)`,[randomUUID(),catalog,fake,policyId,now]);
         await c.query(`INSERT INTO rockdev.dgt_acquisition_preview_requests(id,mutation_id,actor_user_id,request_sha256,geometry,collection_keys) VALUES($1,$1,$2,$3,ST_GeomFromGeoJSON($4),'["MDT_50CM"]')`,[preview,actor,fake,g]);
         await c.query(`INSERT INTO rockdev.dgt_acquisition_previews(id,mutation_id,actor_user_id,request_sha256,geometry,polygon_area_square_metres,envelope_area_square_metres,collection_keys,catalog_snapshot_id,catalog_sha256,policy_set_sha256,inventory_sha256,estimated_bytes,created_at,expires_at) VALUES($1,$1,$2,$3,ST_GeomFromGeoJSON($4),80000000,80000000,'["MDT_50CM"]',$5,$3,$3,$3,100,$6::timestamptz,$6::timestamptz+interval '60 minutes')`,[preview,actor,fake,g,catalog,now]);
-        await c.query(`INSERT INTO rockdev.dgt_acquisition_inventory(preview_id,ordinal,collection_id,item_id,footprint,asset_key,stable_metadata,stable_metadata_sha256,estimated_bytes) VALUES($1,0,'MDT-50cm','synthetic-tile',ST_GeomFromGeoJSON($2),'data','{}',$3,100)`,[preview,g,fake]);
+        await c.query(`INSERT INTO rockdev.dgt_acquisition_inventory(preview_id,ordinal,collection_id,item_id,footprint,asset_key,stable_metadata,stable_metadata_sha256,estimated_bytes) VALUES($1,0,'MDT-50cm','synthetic-tile',ST_GeomFromGeoJSON($2),'data','{}',$3,100)`,[preview,JSON.stringify(footprint),fake]);
         await c.query(`INSERT INTO rockdev.dgt_acquisition_jobs(id,preview_id,confirmation_mutation_id,actor_user_id,request_sha256,inventory_sha256,credential_version,policy_set_sha256,agent_image_digest) VALUES($1,$2,$1,$3,$4,$4,1,$4,$5)`,[job,preview,actor,fake,`sha256:${fake}`]);
         await c.query(`INSERT INTO rockdev.dgt_acquisition_item_validation_evidence(id,job_id,item_ordinal,refreshed_metadata_sha256,validator_kind,validator_sha256,gdal_profile,gdal_evidence_sha256,byte_size,content_sha256,validation_sha256,validated_at) VALUES($1,$2,0,$3,'ETAG',$3,'DGT_MDT_50CM_GEOTIFF_V1',$3,100,$3,$3,$4)`,[randomUUID(),job,fake,now]);
         await c.query(`INSERT INTO rockdev.dgt_acquisition_receipts(id,job_id,schema_version,contract,receipt,receipt_sha256,total_bytes,completed_at) VALUES($1,$2,2,'topomare.rockdev.dgt-cdd-acquisition.v2',$3,$4,100,$5)`,[randomUUID(),job,receipt,receipt.receiptSha256,now]);
-        await c.query("UPDATE rockdev.national_acquisition_cells SET state='REGISTER',preview_id=$2,acquisition_job_id=$3 WHERE id=$1",[cell.id,preview,job]);await c.query('COMMIT');
+        await c.query("UPDATE rockdev.national_acquisition_cells SET state=$4,preview_id=$2,acquisition_job_id=$3,source_manifest_sha256=$5 WHERE id=$1",[cell.id,preview,job,initialState,initialState==='COMPLETED'?fake:null]);await c.query('COMMIT');
       }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+      const originalCell=(await owner.query('SELECT * FROM rockdev.national_acquisition_cells WHERE id=$1',[cell.id])).rows[0];
+      const frozenPreview=await new RockdevDgtAcquisitionService(api).preview(actor,preview);
+      expect('inventory' in frozenPreview&&frozenPreview.inventory[0]?.footprint).toEqual(footprint);
+      expect((await nationalCoverageStatus(api,'fixture')).acquisition.completed).toBe(0);
       expect(await service.pending(true)).toBe(false);expect(await discovery.claim()).toBeUndefined();
       await owner.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
+      expect(await service.pending(true)).toBe(true);
+      expect(await service.queueRegistration()).toBe(1);
+      expect(await service.queueRegistration()).toBe(0);
+      expect(await service.pending(true)).toBe(false);
       const work=(await discovery.claim())!;expect(work.kind).toBe('REGISTER_SOURCE');
       if(work.kind!=='REGISTER_SOURCE')throw new Error('fixture registration work required');
       expect(work.payload.cellId).toBe(cell.id);
@@ -56,6 +70,9 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       await expect(discovery.publish({...submission,receipt:{...submission.receipt,sources:[{...registration,source:{...source,license:'unreviewed'}}]}})).rejects.toMatchObject({code:'registration_metadata'});
       expect((await api.query('SELECT source_id FROM rockdev.discovery_sources WHERE source_id=$1',[source.sourceId])).rowCount).toBe(0);
       expect((await discovery.publish(submission)).replayed).toBe(false);expect((await discovery.publish(submission)).replayed).toBe(true);expect(await service.pending()).toBe(false);
+      expect((await nationalCoverageStatus(api,'fixture')).acquisition.completed).toBe(1);
+      if(initialState==='COMPLETED')expect((await owner.query('SELECT * FROM rockdev.national_acquisition_cells WHERE id=$1',[cell.id])).rows[0]).toEqual(originalCell);
+      expect(await service.queueRegistration()).toBe(0);
       const sourceManifestSha256=discoveryDigest(source);
       const detectorJob=(await owner.query("SELECT id FROM rockdev.discovery_jobs WHERE kind='SCAN' AND payload->'terrain'->'source'->>'sourceId'=$1 LIMIT 1",[source.sourceId])).rows[0].id;
       await owner.query("UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1",[detectorJob,randomUUID()]);expect((await raw.evict()).objects.some(o=>o.sha256===fake)).toBe(false);
@@ -65,13 +82,16 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       expect((await api.query("SELECT id FROM rockdev.national_raw_events WHERE sha256=$1 AND event='REMOVED'",[fake])).rowCount).toBe(1);
       await raw.removed(eviction);await expect(raw.removed({...eviction,byteSize:101})).rejects.toMatchObject({code:'raw_event_conflict'});
       await owner.query("UPDATE rockdev.national_processing_control SET paused=true WHERE territory='MAINLAND'");expect(await raw.claim()).toBeUndefined();
-      await owner.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");const reacquire=(await raw.claim())!;expect(reacquire.sha256).toBe(fake);expect(reacquire.policy.policyId).toBe(policyId);
+      await owner.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");const reacquire=(await raw.claim())!;expect(reacquire.sha256).toBe(fake);expect(reacquire.inventory.footprint).toEqual(footprint);expect(reacquire.policy.policyId).toBe(policyId);
       const result={operationId:reacquire.operationId,sha256:fake,byteSize:100,objectKey:object.objectKey};await raw.reacquired(result);await raw.reacquired(result);
       expect((await api.query('SELECT present FROM rockdev.national_raw_cache WHERE sha256=$1',[fake])).rows[0].present).toBe(true);
       await owner.query('SAVEPOINT immutable_raw_event');
       await expect(owner.query('DELETE FROM rockdev.national_raw_events WHERE sha256=$1',[fake])).rejects.toThrow('immutable');
       await owner.query('ROLLBACK TO SAVEPOINT immutable_raw_event');
-      await owner.query("UPDATE rockdev.national_acquisition_cells SET state='FAILED',failure_code='synthetic' WHERE plan_id=$1 AND state='QUEUED'",[planId]);expect((await service.retry(actor,planId)).queued).toBe(1);
+      await owner.query("UPDATE rockdev.national_acquisition_cells SET state='FAILED',failure_code='synthetic' WHERE plan_id=$1 AND state='QUEUED'",[planId]);
+      const retryActor=initialState==='COMPLETED'?{kind:'RELEASE_OPERATOR' as const,releaseId:'mainland-test-release'}:actor;
+      expect((await service.retry(retryActor,planId)).queued).toBe(1);
+      expect((await owner.query("SELECT evidence->'actor' actor FROM rockdev.national_acquisition_events WHERE event='EXPLICIT_RETRY' ORDER BY recorded_at DESC LIMIT 1")).rows[0].actor).toEqual(retryActor);
     }
     });
   },60000);

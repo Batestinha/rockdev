@@ -94,7 +94,7 @@ export class NationalRawAssetsService {
         ORDER BY retry_after,last_used_at FOR UPDATE SKIP LOCKED LIMIT 1`)).rows[0];
       if(!row)return;
       const inventory=(await c.query<{ordinal:number;collection_id:string;item_id:string;asset_key:string;stable_metadata_sha256:string;footprint:unknown;policy_id:string}>(`
-        SELECT i.ordinal,i.collection_id,i.item_id,i.asset_key,i.stable_metadata_sha256,ST_AsGeoJSON(i.footprint)::jsonb footprint,collection.matched_policy_id policy_id
+        SELECT i.ordinal,i.collection_id,i.item_id,i.asset_key,i.stable_metadata_sha256,ST_AsGeoJSON(i.footprint,17)::jsonb footprint,collection.matched_policy_id policy_id
         FROM rockdev.dgt_acquisition_jobs job JOIN rockdev.dgt_acquisition_previews preview ON preview.id=job.preview_id
         JOIN rockdev.dgt_acquisition_inventory i ON i.preview_id=preview.id
         JOIN rockdev.dgt_acquisition_item_validation_evidence v ON v.job_id=job.id AND v.item_ordinal=i.ordinal
