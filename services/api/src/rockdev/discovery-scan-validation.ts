@@ -14,6 +14,23 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
   const expected=new Set<string>();
   if(payload.terrain){expected.add("GEOMETRY");if(payload.models?.lidar)expected.add("TERRAIN_FCN");}
   if(payload.imagery)expected.add(payload.models?.visual?"VISUAL_DETECTOR":"OWL_VIT");
+  const emptyModalities=new Set<string>();
+  for(const {evidence,artifact} of receipt.noData??[]) {
+    const preparation=evidence.modality==="LIDAR"?payload.terrain:payload.imagery;
+    if(!preparation||emptyModalities.has(evidence.modality)||evidence.sourceId!==preparation.source.sourceId||
+      evidence.sourceSha256!==preparation.sourceManifestSha256||evidence.crs!==preparation.source.nativeCrs||
+      evidence.resolutionMetres!==preparation.source.resolutionMetres||
+      evidence.coreBounds.some((v,i)=>v!==preparation.cell.bounds[i]))
+      discoveryFail("scan_empty_source_binding","empty-cell evidence differs from its requested source or cell");
+    const [w,s,e,n]=preparation.cell.bounds,h=preparation.cell.haloMetres;
+    const assets=preparation.source.assets.filter(a=>a.metricBounds[0]<e+h&&a.metricBounds[2]>w-h&&a.metricBounds[1]<n+h&&a.metricBounds[3]>s-h).map(a=>a.sha256).sort();
+    if(JSON.stringify(assets)!==JSON.stringify([...evidence.sourceSha256s].sort())||artifact.mediaType!=="application/json"||
+      !receipt.artifacts.some(a=>a.key===artifact.key&&a.sha256===artifact.sha256&&a.byteSize===artifact.byteSize&&a.mediaType===artifact.mediaType))
+      discoveryFail("scan_empty_artifact_binding","empty-cell evidence must retain all selected source identities and its artifact");
+    emptyModalities.add(evidence.modality);
+    if(evidence.modality==="LIDAR"){expected.delete("GEOMETRY");expected.delete("TERRAIN_FCN");}
+    else {expected.delete("VISUAL_DETECTOR");expected.delete("OWL_VIT");}
+  }
   const received=new Set<string>();
   for(const run of receipt.runs) {
     validateDiscoverySurfaceRun(payload,run);
@@ -59,7 +76,7 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
     } else if(stats.modelVersion!==`owlvit-${owlRevision}-${String(config.bootstrapPolicy??discoveryScanConfiguration.bootstrapPolicy)}`||stats.modelSha256!==undefined||stats.snapshotSha256!==undefined)
       discoveryFail("scan_model_binding","visual bootstrap differs from the reviewed model and prompt policy");
   }
-  if(receipt.status==="COMPLETED"&&received.size!==expected.size)discoveryFail("scan_engine_coverage","completed receipt is missing a requested independent detector");
+  if(receipt.status!=="CHECKPOINT"&&received.size!==expected.size)discoveryFail("scan_engine_coverage","terminal receipt is missing a requested independent detector or empty-cell evidence");
   for(const scene of receipt.scenes??[]) {
     const preparation=scene.scene.modality==="LIDAR"?payload.terrain:payload.imagery;
     if(!preparation||scene.scene.sourceSha256!==preparation.sourceManifestSha256||scene.scene.sourceId!==preparation.source.sourceId||scene.nativeCrs!==preparation.source.nativeCrs)

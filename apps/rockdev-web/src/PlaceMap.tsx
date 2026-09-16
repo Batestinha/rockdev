@@ -39,6 +39,7 @@ import {
 import { candidatesFromMapHits, detectorCandidatesGeoJson } from "./detector-map-policy.js";
 import { discoveryMarkerImage, discoveryMarkerImageId } from "./discovery-marker.js";
 import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
+import {setMapSourceData} from './map-source-data.js';
 import { DiscoveryCandidateSymbol } from "./DiscoveryCandidateSymbol.js";
 import { geometryDraftGeoJson, type PlaceGeometryDraft, type BoundaryCoordinate } from "./place-geometry-map.js";
 import { mapLibreRasterSource, residentMapStyleSources } from "./map-catalog-api.js";
@@ -621,9 +622,10 @@ export function PlaceMap({
   namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
   onBuildingSelect, active = true, cameraRequest, onCameraChange,
-  scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,
+  scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],
 }: {
   scanCoverage?:DiscoveryCoverage;
+  selectingScanCells?:boolean;selectedScanCellIds?:readonly string[];
   showScanCoverage?:boolean;
   scanCoverageStale?:boolean;
   onScanCoverageSelect?:(id:string)=>void;
@@ -676,6 +678,7 @@ export function PlaceMap({
   const lastDiscoveryLocate = useRef<number | undefined>(undefined);
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
+  const selectingScanCellsRef=useRef(selectingScanCells);selectingScanCellsRef.current=selectingScanCells;
   const scanCoverageSelect=useRef(onScanCoverageSelect);scanCoverageSelect.current=onScanCoverageSelect;
   const [mapRevision, setMapRevision] = useState(0);
   const [candidateChoices, setCandidateChoices] = useState<{ ids: string[]; coordinate: [number, number]; zoom?: number }>();
@@ -805,6 +808,11 @@ export function PlaceMap({
     };
     initializeWhenMapStyleReady(instance, initializeInteractiveMap);
     instance.on("click", async (event) => {
+      if(selectingScanCellsRef.current&&instance.getLayer('rockdev-scan-coverage-fill')){
+        const hit=instance.queryRenderedFeatures(event.point,{layers:['rockdev-scan-coverage-fill']})[0];
+        if(hit?.properties?.id)scanCoverageSelect.current?.(String(hit.properties.id));return;
+      }
+
       if (markerPlacementRef.current) {
         onDraftMarkerChangeRef.current?.([event.lngLat.lng, event.lngLat.lat]);
         return;
@@ -957,7 +965,7 @@ export function PlaceMap({
         hillshadeRef.current,
       );
       const hierarchySource = instance.getSource("rockdev-places") as GeoJSONSource | undefined;
-      hierarchySource?.setData(mapPointsGeoJson(
+      setMapSourceData(hierarchySource,mapPointsGeoJson(
         hierarchyPlacesRef.current,
         selectedRef.current,
         instance.getZoom(),
@@ -987,8 +995,8 @@ export function PlaceMap({
   }, [baseSourceId, mapCatalog, mapRevision, overlaySourceIds]);
 
   useEffect(()=>{
-    if(map.current&&loaded.current)updateDiscoveryCoverageLayer(map.current,scanCoverage,showScanCoverage,scanCoverageStale);
-  },[scanCoverage,showScanCoverage,scanCoverageStale,mapRevision]);
+    if(map.current&&loaded.current)updateDiscoveryCoverageLayer(map.current,scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds);
+  },[scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds,mapRevision]);
 
   useEffect(()=>{
     const instance=map.current;
@@ -1159,7 +1167,7 @@ export function PlaceMap({
     const instance = map.current;
     if (!instance || !loaded.current) return;
     const source = instance.getSource("rockdev-places") as GeoJSONSource | undefined;
-    source?.setData(mapPointsGeoJson(
+    setMapSourceData(source,mapPointsGeoJson(
       hierarchyPlaces,
       selectedPlaceId,
       instance.getZoom(),
@@ -1183,7 +1191,7 @@ export function PlaceMap({
     const instance = map.current;
     if (!instance || !loaded.current) return;
     const source = instance.getSource("rockdev-detector-candidates") as GeoJSONSource | undefined;
-    source?.setData(detectorCandidatesGeoJson(
+    setMapSourceData(source,detectorCandidatesGeoJson(
       detectorCandidates,
       selectedDetectorCandidateId,
       showDetectorCandidates,

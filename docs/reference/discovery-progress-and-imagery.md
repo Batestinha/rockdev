@@ -45,3 +45,48 @@ Google 3D remains opt-in. Coverage uses retained polygon overlays on the same
 Google map instance; polling, selecting coverage, and switching map views do not
 create another Google map load. Imagery-provider health and scan lifecycle remain
 separate indicators.
+
+## Scan admission and controls
+
+The detailed grid represents 512 × 512 m prediction cores. At wider zoom levels,
+8 km and 32 km polygons summarize those cores; they are not larger prediction
+jobs. Source acquisition uses its own 8 km grid. Coverage polygons are clipped
+to the surveyed land and available source extents. The legend uses the same
+polygon fills and borders as the map. Viewport refreshes retain existing coverage
+until the replacement arrives, and unchanged GeoJSON does not rebuild sources.
+
+Administrators can select up to 100 detailed cells and submit **Scan selected
+cells next**. Pending scans are promoted without duplication. Completed cells
+receive a new run; known empty or excluded inputs are not retried. Missing source
+data is acquired ahead of ordinary acquisition work. Requested cells get the
+next available worker slots, then ordinary work continues. Active work is not
+preempted by a selection. Requests remain visible with acquisition, queued,
+running, completed, skipped, no-data, or needs-attention status.
+
+**Pause scanning** stops issuing work and the worker checkpoints under the existing
+pause protocol. **Resume scanning** continues pending work. **Automatic scanning**
+is independent: disabling it permits manual requests while preventing new ordinary
+scans and acquisitions. Already issued source preparation may finish. Re-enabling
+it continues the automatic queue after eligible manual work. Both controls and
+manual requests are authenticated admin mutations with retained audit records.
+
+The admission gate runs before prediction. An entirely offshore core is skipped.
+A geological exclusion requires the entire core to be covered by active units
+whose complete material descriptions contain only the configured unconsolidated
+sand, gravel, silt, clay, mud, or peat vocabulary. Adjoining unsuitable units may
+jointly cover a core. A gap, overlapping suitable or unknown unit, mixed material,
+or incomplete description keeps the core eligible. Talus, till, colluvium,
+weathering mantles, generic deposit names, and poor bedrock rankings alone cannot
+exclude a core. Admission records retain source hashes, unit IDs, scale, and policy;
+changed context is re-evaluated before a lease is issued.
+
+This is mapped geological screening at the source's scale (currently LNEG
+1:1,000,000), not a field determination that a location contains no boulders.
+It replaces post-scan geological rejection; older immutable observations and
+receipts remain intact. Artificial structures and other non-geological exclusions
+still apply to candidates.
+
+Native preparation checks usable pixels inside the owned core, not merely its
+halo. An empty core produces source-bound evidence and terminal **No usable data**,
+not a failed prediction or an endless retry. Completed scans with zero detections,
+skipped scans, and cells with no usable input remain distinct outcomes.

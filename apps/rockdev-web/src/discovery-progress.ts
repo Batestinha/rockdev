@@ -3,11 +3,13 @@ import type {DiscoveryCoverageProperties,DiscoveryProgress} from '@topomare/rock
 export const scanStages={AWAITING_DATA:{label:'Awaiting data',color:'#6b7280',symbol:'○'},DOWNLOADING:{label:'Downloading data',color:'#a65e00',symbol:'↓'},
   PREPARING:{label:'Preparing scans',color:'#a65e00',symbol:'◇'},QUEUED:{label:'Queued',color:'#7c6b3d',symbol:'◷'},
   SCANNING:{label:'Scanning',color:'#7639ba',symbol:'▶'},PARTIAL:{label:'Partly scanned',color:'#167d78',symbol:'◐'},
-  SCANNED:{label:'Scanned',color:'#167d78',symbol:'✓'},NO_COVERAGE:{label:'No source coverage',color:'#777777',symbol:'×'}} as const;
+  SKIPPED:{label:'Skipped before scanning',color:'#886549',symbol:'×'},SCANNED:{label:'Scanned',color:'#167d78',symbol:'✓'},NO_COVERAGE:{label:'No source coverage',color:'#777777',symbol:'×'}} as const;
 export function scanAreaMessage(area:DiscoveryCoverageProperties|null|undefined,visibleCandidates?:number,filtered=false):string {
   if(!area)return 'No discovery survey is registered in this view.';
   if(area.scans.total===0)return area.stage==='NO_COVERAGE'?'No usable discovery inputs are available here.':'Not scanned yet. Source data is being acquired across the mainland.';
   if(filtered&&visibleCandidates===0&&area.candidateCount>0)return 'No candidates match your current filters. Scans have produced candidates in this view.';
+  if(area.stage==='SKIPPED')return 'These cells were excluded before prediction scanning. Select an area to see why.';
+  if(area.stage==='NO_COVERAGE')return 'The source has no usable pixels here. These cells are not retrying.';
   if(area.scans.completed===0&&!area.updating)return 'Not scanned yet. Registered scans are waiting or running.';
   if(area.candidateCount===0)return 'Completed scans have no current candidates in this view. This does not establish that no boulders are present.';
   return 'Coverage describes processed source areas. Candidate review and field confirmation are separate.';
@@ -16,6 +18,7 @@ export function discoveryHeadline(progress:DiscoveryProgress):string {
   if(progress.paused)return 'Mainland survey paused';
   const active=progress.active[0];
   if(active)return active.kind==='TRAIN'?'Training discovery model':active.kind==='EVALUATE'?'Evaluating discovery model':scanStages[active.stage].label;
+  if(!progress.automaticScanning&&!progress.manualCells.some(c=>['WAITING_DATA','QUEUED','RUNNING'].includes(c.state)))return 'Automatic scanning off';
   if(progress.acquisition.needsAttention)return 'Some areas need attention';
   if(progress.scans.retrying||progress.acquisition.retrying)return 'Retry scheduled';
   if(progress.scans.queued||progress.acquisition.awaiting||progress.acquisition.preparing||progress.acquisition.downloading)return 'Waiting for a worker';
@@ -23,6 +26,9 @@ export function discoveryHeadline(progress:DiscoveryProgress):string {
 }
 export function scanFailure(code:string|null):string {
   if(!code)return '';
+  if(code==='OUTSIDE_MAINLAND')return 'Skipped: the cell lies outside mainland land coverage.';
+  if(code==='GEOLOGY_UNSUITABLE_CELL')return 'Skipped before prediction: the entire cell has unsuitable mapped geological context.';
+  if(code==='NO_VALID_SOURCE_PIXELS')return 'No usable source pixels in this cell. This is a final outcome; no retry is scheduled.';
   if(/lease|PAUSED/u.test(code))return 'Work was interrupted and will resume automatically.';
   if(/provider|download|dgt_|range/u.test(code))return 'Source data could not be retrieved or verified.';
   return 'The scan could not finish. Completed results are retained.';

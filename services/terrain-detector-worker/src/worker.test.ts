@@ -54,6 +54,20 @@ async function native(script:string,args:string[]) {
 }
 
 describe("current discovery worker",()=>{
+  it("publishes terminal source-bound no-data evidence without prediction or failure retries",async()=>{
+    const {root,config}=await setup();await installInput(root);const claim=work("SCAN",{terrain,configuration:{}});
+    const published:unknown[]=[],failures:unknown[]=[];
+    const runner=vi.fn(async(script:string,args:string[])=>{
+      expect(script).toBe("prepare-national-detector-cell.py");
+      await writeFile(join(args[args.indexOf("--output-root")+1]!,"preparation.json"),JSON.stringify({schemaVersion:1,
+        contract:"topomare.rockdev.discovery-empty-cell.v1",modality:"LIDAR",sourceId:source.sourceId,
+        sourceSha256:terrain.sourceManifestSha256,crs:source.nativeCrs,resolutionMetres:.5,
+        coreBounds:terrain.cell.bounds,sourceSha256s:[source.assets[0]!.sha256],validCorePixels:0}));
+    });
+    await expect(new DiscoveryWorker(config,{fetch:api([claim],published,failures),runNative:runner}).runOnce()).resolves.toBe(true);
+    expect(runner).toHaveBeenCalledTimes(1);expect(failures).toEqual([]);
+    expect(DiscoveryPublishSchema.parse(published[0]).receipt).toMatchObject({status:"NO_DATA",runs:[],noData:[{evidence:{validCorePixels:0}}]});
+  });
   it("accepts image-owned virtualenv executables and refuses retired configuration",async()=>{
     const {root}=await setup();const executable=join(root,"python-real"),python=join(root,"python"),token=join(root,"token");
     await writeFile(executable,"image executable");await symlink(executable,python);await writeFile(token,"x".repeat(32),{mode:0o600});

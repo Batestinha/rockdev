@@ -101,6 +101,9 @@ def prepare(work, source_root, output_root, dgt_root=Path("/var/lib/rockdev-dgt-
     partial = output_root / "analysis.partial.tif"
     used = []
     covered = 0
+    core_covered = 0
+    core_start = round(halo/resolution)
+    core_width, core_height = round((e-w)/resolution), round((n-s)/resolution)
     with rasterio.Env(GDAL_CACHEMAX=64*1024*1024, GDAL_NUM_THREADS="1", VSI_CACHE=False), ExitStack() as stack:
         opened = []
         for asset in selected:
@@ -139,12 +142,23 @@ def prepare(work, source_root, output_root, dgt_root=Path("/var/lib/rockdev-dgt-
                         valid = ~np.ma.getmaskarray(data) & np.isfinite(data.data) & (tile == -9999)
                         tile[valid] = data.data[valid]
                     covered += int(np.count_nonzero(tile != -9999))
+                    r0, r1 = max(0, core_start-row), min(tile.shape[0], core_start+core_height-row)
+                    c0, c1 = max(0, core_start-col), min(tile.shape[1], core_start+core_width-col)
+                    if r1 > r0 and c1 > c0:
+                        core_covered += int(np.count_nonzero(tile[r0:r1, c0:c1] != -9999))
                     output.write(tile, 1, window=window)
             output.update_tags(vertical_datum=source["verticalDatum"], source_manifest_sha256=declared_digest,
                 discovery_contract="topomare.rockdev.discovery-prepared.v1")
-    if not covered:
+    if not core_covered:
         partial.unlink(missing_ok=True)
-        raise ValueError("cell has no valid native terrain pixels")
+        # A valid source can contain an empty owned cell. Preserve evidence of
+        # that outcome without running detectors or treating it as a failure.
+        result = {"schemaVersion": 1, "contract": "topomare.rockdev.discovery-empty-cell.v1",
+            "modality": "LIDAR", "sourceId": source["sourceId"], "sourceSha256": declared_digest,
+            "crs": crs, "coreBounds": [w, s, e, n], "resolutionMetres": resolution,
+            "sourceSha256s": used, "validCorePixels": 0}
+        atomic_json(output_root / "preparation.json", result)
+        return result
     os.replace(partial, output_root / "analysis.tif")
     if source.get("access"):
         access_asset = source["access"]

@@ -1,6 +1,6 @@
 import {
   GeologicalAssessmentSchema, GeologicalEvidenceSchema, assessGeologicalMapUnit,
-  resolveGeologicalGate, geologicalRankingAdjustment,
+  geologicalRankingAdjustment,
   type DiscoveryKind, type GeologicalAssessment,
 } from "@topomare/rockdev-contracts";
 import type { DiscoveryDatabase } from "./discovery-support.js";
@@ -8,7 +8,7 @@ import type { DiscoveryDatabase } from "./discovery-support.js";
 export const unknownGeology = ():GeologicalAssessment => ({lithologies:[],contexts:[],behavior:[],
   composition:"UNSPECIFIED",coverage:"MISSING",conflictingObjectEvidence:false});
 
-/** Unit maps supply context. Only traceable object/exposure evidence can establish an unsuitable-only veto. */
+/** Candidate geology supplies context; whole-cell rejection occurs only at scan admission. */
 export async function discoveryGeology(db:DiscoveryDatabase,geometry:unknown,kind:DiscoveryKind,
   observation?:GeologicalAssessment) {
   const rows=await db.query<{unit_id:string;properties:Record<string,unknown>;source_id:string;
@@ -58,11 +58,7 @@ export async function discoveryGeology(db:DiscoveryDatabase,geometry:unknown,kin
       contexts:[...observation.contexts,...assessment.contexts].slice(0,64),
       behavior:[...observation.behavior,...assessment.behavior].slice(0,128)});
   }
-  const target=kind==="BOULDER"?"OBJECT":"SOURCE_FACE";
-  // Unit descriptions cannot erase a verified observation of the actual
-  // footprint. Mixed/unknown contexts within that observation still prevent
-  // its veto, while mapped context remains visible in the merged assessment.
-  const gate=resolveGeologicalGate(observation??assessment,target);
+  const gate={decision:"NO_VETO" as const,reasonCodes:["GEOLOGY_SCREENED_BEFORE_SCAN"],evidenceIds:[],scoreContribution:0 as const};
   return {assessment,gate,rankingAdjustment:geologicalRankingAdjustment(assessment)};
 }
 

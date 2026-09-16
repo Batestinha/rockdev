@@ -8,12 +8,14 @@ import {DiscoveryError,discoveryDigest,discoveryUuid} from "./discovery-support.
 
 // Completed acquisitions from earlier scanners retain their original provenance.
 // The current scanner records a separate association instead of rewriting those cells.
+import {refreshManualDiscoveryCells} from "./discovery-scan-controls.js";
+
 const needsRegistration=`cell.state IN ('REGISTER','COMPLETED')
   AND EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_receipts r WHERE r.job_id=cell.acquisition_job_id)
   AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=cell.id)
   AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.kind='REGISTER_SOURCE'
     AND j.payload->>'cellId'=cell.id::text AND j.state<>'CANCELLED')
-  AND (cell.state='REGISTER' OR (SELECT count(*) FROM rockdev.discovery_jobs j
+  AND (cell.state='REGISTER' OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR (SELECT count(*) FROM rockdev.discovery_jobs j
     WHERE j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))<(plan.configuration->>'maximumQueuedCells')::integer)`;
 
 export class NationalAcquisitionService {
@@ -50,10 +52,11 @@ export class NationalAcquisitionService {
     return (await this.pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
       JOIN rockdev.national_acquisition_plans plan ON plan.id=cell.plan_id
       JOIN rockdev.national_processing_control p ON p.territory='MAINLAND' WHERE NOT p.paused AND cell.retry_after<=clock_timestamp()
+      AND (rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR cell.state IN ('PREVIEW','DOWNLOAD','REGISTER'))
       AND (cell.lease_until IS NULL OR cell.lease_until<clock_timestamp()) AND ${bridge?needsRegistration:`(cell.state IN ('PREVIEW','DOWNLOAD') OR
         (cell.state='QUEUED' AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells a WHERE a.state IN ('PREVIEW','DOWNLOAD','REGISTER'))
-          AND (SELECT count(*) FROM rockdev.discovery_jobs j WHERE j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))
-            <(plan.configuration->>'maximumQueuedCells')::integer))`}) pending`)).rows[0]!.pending;
+          AND ((SELECT count(*) FROM rockdev.discovery_jobs j WHERE j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))
+            <(plan.configuration->>'maximumQueuedCells')::integer OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y))))`}) pending`)).rows[0]!.pending;
   }
   async retry(actor:string|{kind:'RELEASE_OPERATOR';releaseId:string},planId:string) {
     // Explicit retry retains failed download jobs, inventories and events. The next
@@ -63,6 +66,9 @@ export class NationalAcquisitionService {
         lease_id=NULL,lease_until=NULL,retry_after='epoch',failure_code=NULL,updated_at=clock_timestamp()
         WHERE plan_id=$1 AND state='FAILED' RETURNING id`,[planId]);
       for(const row of rows.rows)await this.event(row.id,'EXPLICIT_RETRY',{actor,planId},c);
+      await c.query(`UPDATE rockdev.discovery_manual_scan_cells m SET state='WAITING_DATA',reason=NULL,updated_at=clock_timestamp()
+        WHERE m.state='NEEDS_ATTENTION' AND EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells a WHERE a.plan_id=$1
+          AND m.cell_x*512<(a.cell_x+1)*8000 AND (m.cell_x+1)*512>a.cell_x*8000 AND m.cell_y*512<(a.cell_y+1)*8000 AND (m.cell_y+1)*512>a.cell_y*8000)`,[planId]);
       await c.query('COMMIT');return {queued:rows.rowCount??0};
     }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
   }
@@ -78,11 +84,11 @@ export class NationalAcquisitionService {
       locked=(await c.query<{locked:boolean}>("SELECT pg_try_advisory_lock(hashtextextended('national-acquisition-advance',0)) locked")).rows[0]!.locked;
       if(!locked)return;
       const row=(await c.query<{id:string;cell_x:number;cell_y:number;state:string;preview_id:string|null;acquisition_job_id:string|null;
-        actor_user_id:string;attempts:number;configuration:{maximumQueuedCells:number;maximumDownloadBytes:number}}>(`SELECT cell.*,p.actor_user_id,p.configuration
+        actor_user_id:string;attempts:number;manual:boolean;configuration:{maximumQueuedCells:number;maximumDownloadBytes:number}}>(`SELECT cell.*,p.actor_user_id,p.configuration,rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) manual
         FROM rockdev.national_acquisition_cells cell JOIN rockdev.national_acquisition_plans p ON p.id=cell.plan_id
         JOIN rockdev.national_processing_control control ON control.territory='MAINLAND'
-        WHERE NOT control.paused AND cell.state IN ('QUEUED','PREVIEW','DOWNLOAD') AND cell.retry_after<=clock_timestamp()
-        ORDER BY CASE WHEN cell.state<>'QUEUED' THEN 0 ELSE 1 END,
+        WHERE NOT control.paused AND (rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR cell.state IN ('PREVIEW','DOWNLOAD')) AND cell.state IN ('QUEUED','PREVIEW','DOWNLOAD') AND cell.retry_after<=clock_timestamp()
+        ORDER BY CASE WHEN cell.state<>'QUEUED' THEN 0 ELSE 1 END,manual DESC,
           -- Sample a 64 km lattice across the mainland, then fill each offset.
           -- This reaches northern and inland areas before filling every adjacent cell.
           mod(mod(cell.cell_x,8)+8,8)+8*mod(mod(cell.cell_y,8)+8,8),cell.cell_y DESC,cell.cell_x,cell.id LIMIT 1`)).rows[0];
@@ -114,7 +120,7 @@ export class NationalAcquisitionService {
         const backlog=(await c.query<{active:number;queued:number}>(`SELECT
           (SELECT count(*)::int FROM rockdev.national_acquisition_cells WHERE state IN ('PREVIEW','DOWNLOAD','REGISTER')) active,
           (SELECT count(*)::int FROM rockdev.discovery_jobs WHERE territory='MAINLAND' AND state IN ('QUEUED','RUNNING')) queued`)).rows[0]!;
-        if(backlog.active>0||backlog.queued>=row.configuration.maximumQueuedCells)return;
+        if(backlog.active>0||(!row.manual&&backlog.queued>=row.configuration.maximumQueuedCells))return;
         const geometry=(await c.query<{geometry:RockdevDgtPreview["geometry"]}>(`SELECT ST_AsGeoJSON(ST_Envelope(ST_Transform(ST_Segmentize(
           ST_MakeEnvelope($1*8000-512,$2*8000-512,($1+1)*8000+512,($2+1)*8000+512,3763),1000),4326)))::jsonb geometry`,[row.cell_x,row.cell_y])).rows[0]!.geometry;
         const preview=await this.dgt.requestPreview(row.actor_user_id,{mutationId:discoveryUuid(`national-preview:${row.id}:${row.attempts}`),geometry,collections:['MDT_50CM','ORTOS_2025']},{x:row.cell_x,y:row.cell_y});
@@ -125,7 +131,7 @@ export class NationalAcquisitionService {
         await c.query("UPDATE rockdev.national_acquisition_cells SET failure_code=$2,retry_after=clock_timestamp()+interval '15 minutes',updated_at=clock_timestamp() WHERE id=$1",[row.id,code]);
         await this.event(row.id,'RETRY_SCHEDULED',{code});
       }
-    }finally{if(locked)await c.query("SELECT pg_advisory_unlock(hashtextextended('national-acquisition-advance',0))");c.release();}
+    }finally{try{if(locked){try{await refreshManualDiscoveryCells(c);}finally{await c.query("SELECT pg_advisory_unlock(hashtextextended('national-acquisition-advance',0))");}}}finally{c.release();}}
   }
   async queueRegistration() {
     const c=await this.pool.connect();try{await c.query("BEGIN");
@@ -135,8 +141,8 @@ export class NationalAcquisitionService {
         FROM rockdev.national_acquisition_cells cell JOIN rockdev.dgt_acquisition_receipts r ON r.job_id=cell.acquisition_job_id
         JOIN rockdev.national_acquisition_plans plan ON plan.id=cell.plan_id
         JOIN rockdev.national_processing_control p ON p.territory='MAINLAND'
-        WHERE NOT p.paused AND cell.retry_after<=clock_timestamp() AND ${needsRegistration}
-        ORDER BY (cell.state='REGISTER') DESC,cell.updated_at,cell.id LIMIT 1`);
+        WHERE NOT p.paused AND cell.retry_after<=clock_timestamp() AND (rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR cell.state='REGISTER') AND ${needsRegistration}
+        ORDER BY rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) DESC,(cell.state='REGISTER') DESC,cell.updated_at,cell.id LIMIT 1`);
       for(const row of rows.rows) {
         const receipt=RockdevDgtAcquisitionReceiptV2Schema.parse(row.receipt);
         const payload=DiscoverySourceWorkPayloadSchema.parse({cellId:row.id,geography:row.geography,

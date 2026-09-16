@@ -14,6 +14,7 @@ import type {
   GeographicSearchEntry,
 } from "@topomare/rockdev-contracts";
 import {DiscoveryProgressPanel} from './DiscoveryProgressPanel.js';
+import {DiscoveryScanControls,type SelectedScanCell} from './DiscoveryScanControls.js';
 import {useDiscoveryProgress} from './useDiscoveryProgress.js';
 import {NationalCoveragePanel} from "./NationalCoveragePanel.js";
 import {
@@ -315,6 +316,8 @@ export function RockdevWorkspace({
   const offline = useRockdevOffline();
   const discoveryProgress=useDiscoveryProgress(offline.online,active&&view==='MAP',viewport);
   const [scanCoverageVisible,setScanCoverageVisible]=useState(true);
+  const [selectingScanCells,setSelectingScanCells]=useState(false);
+  const [selectedScanCells,setSelectedScanCells]=useState<SelectedScanCell[]>([]);
   const [selectedScanArea,setSelectedScanArea]=useState<DiscoveryCoverageProperties>();
   const [scanDetailsOpen,setScanDetailsOpen]=useState(false);
   const resultsRevision=useRef<string|undefined>(undefined);
@@ -1282,7 +1285,16 @@ export function RockdevWorkspace({
                   {...(discoveryProgress.coverage?{scanCoverage:discoveryProgress.coverage}:{})}
                   showScanCoverage={detectorEnabled&&scanCoverageVisible}
                   scanCoverageStale={discoveryProgress.stale}
-                  onScanCoverageSelect={id=>{setSelectedScanArea(discoveryProgress.coverage?.features.find(f=>f.id===id)?.properties);setScanDetailsOpen(true);}}
+                  selectingScanCells={selectingScanCells} selectedScanCellIds={selectedScanCells.map(c=>c.id)}
+                  onScanCoverageSelect={id=>{
+                    const area=discoveryProgress.coverage?.features.find(f=>f.id===id)?.properties;
+                    if(selectingScanCells){const [size,x,y]=id.split(':').map(Number);
+                      if(size!==512){if(area)locateScanArea(area.center);return;}
+                      if(x===undefined||y===undefined)return;
+                      setSelectedScanCells(cells=>cells.some(c=>c.id===id)?cells.filter(c=>c.id!==id):cells.length<100?[...cells,{id,x,y}]:cells);return;
+                    }
+                    setSelectedScanArea(area);setScanDetailsOpen(true);
+                  }}
                   {...(discoveryLocate ? {discoveryLocate} : {})}
                   showDetectorCandidates={detectorEnabled}
                   imageryRefresh={imageryRefresh}
@@ -1330,7 +1342,7 @@ export function RockdevWorkspace({
                 {effectiveViewMode === "DGT_2D" && mapAttributions.length > 0 ? (
                   <div className="map-edge-attribution"><MapAttribution attributions={mapAttributions} /></div>
                 ) : null}
-                <MapLegend scanCoverage={detectorEnabled&&scanCoverageVisible}/>
+                <MapLegend scanCoverage={detectorEnabled&&scanCoverageVisible} {...(discoveryProgress.coverage?{scanCellSize:discoveryProgress.coverage.cellSizeMetres}:{})}/>
                 {googleError ? <Alert type="info" className="google-map-error" message={googleError}/> : null}
               </div>
               {terrainMeasurement ? (
@@ -1349,9 +1361,12 @@ export function RockdevWorkspace({
         </section>
 
         <aside className="rockdev-tool-rail" aria-label="Map and location tools">
+          {view==='MAP'&&bootstrap?.capabilities.canAdmin&&discoveryProgress.progress?<DiscoveryScanControls progress={discoveryProgress.progress}
+            online={offline.online} selecting={selectingScanCells} cells={selectedScanCells} onClear={()=>setSelectedScanCells([])} onRefresh={discoveryProgress.refresh}
+            onLocate={locateScanArea} onSelecting={value=>{setSelectingScanCells(value);if(value){setScanCoverageVisible(true);setDetectorEnabled(true);setScanDetailsOpen(false);}}}/>:null}
           {view==='MAP'?<DiscoveryProgressPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
             progress={discoveryProgress.progress} coverage={discoveryProgress.coverage} error={discoveryProgress.error} stale={discoveryProgress.stale}
-            coverageVisible={scanCoverageVisible} onCoverageVisible={setScanCoverageVisible}
+            coverageUpdating={discoveryProgress.coverageUpdating} coverageVisible={scanCoverageVisible} onCoverageVisible={setScanCoverageVisible}
             selected={discoveryProgress.coverage?.features.find(f=>f.id===selectedScanArea?.id)?.properties??selectedScanArea}
             onSelect={setSelectedScanArea} detailsOpen={scanDetailsOpen} onDetailsOpen={setScanDetailsOpen}
             onLocate={locateScanArea} onRefresh={discoveryProgress.refresh} visibleCandidates={detectorCandidates.length}

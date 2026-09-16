@@ -31,7 +31,9 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
     finally{if(!c.signal.aborted)timer=setTimeout(()=>void load(),15000);}};
     timer=setTimeout(()=>void load(),180);return()=>{c.abort();clearTimeout(timer);};
   },[online,active,visible,query,revision]);
-  return {progress,coverage:coverageQuery===query?coverage:undefined,error,stale:!online||!progress||now-Date.parse(progress.generatedAt)>60000||
+  // Retain the rendered survey while the next viewport is loading. Clearing it
+  // on every move sends an empty GeoJSON source to the map and causes a flash.
+  return {progress,coverage,coverageUpdating:coverageQuery!==query,error,stale:!online||!progress||now-Date.parse(progress.generatedAt)>60000||
     !!(coverageQuery===query&&coverage&&now-Date.parse(coverage.generatedAt)>60000),
     refresh:()=>setRevision(n=>n+1)};
 }

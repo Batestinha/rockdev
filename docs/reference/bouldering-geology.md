@@ -1,6 +1,6 @@
 # Geological discovery reference
 
-This reference describes potential discovery, not the integrity or climbing suitability of any exposure. “Generally viable” means this lithology must not be filtered out by name. Rock behavior is separate evidence. Neither lithology nor behavior can trigger geological rejection.
+This reference describes potential discovery, not the integrity or climbing suitability of any exposure. “Generally viable” means this lithology must not be filtered out by name. Rock behavior is separate evidence. Current geological screening happens before prediction, and only excludes an entirely unsuitable cell under the [scan admission policy](discovery-progress-and-imagery.md#scan-admission-and-controls). Candidate-level geological rejection has been removed.
 
 The executable reference is in `packages/contracts/src/rockdev-geology.ts`. Mixed units retain every identified constituent and their original descriptions; representative lithology is not an exhaustive composition.
 
@@ -100,7 +100,7 @@ Record massiveness, fracture/joint density, weathering, cementation, cleavage/fo
 
 Artificial origin, unspecified composition, mixed units, missing coverage and conflicting evidence are control states. They are not lithologies. Artificial-structure exclusions are independent of the geological gate.
 
-The geological gate returns only REJECT or NO_VETO, with zero score contribution for either result. REJECT requires strong traceable explicit UNSUITABLE context applicable to the object/source face, complete material characterization and no contrary evidence. Map-unit descriptions alone cannot satisfy this object-scale standard. All other cases remain NO_VETO. A beach, sand, alluvium or poor rock-name label is insufficient for rejection.
+The former object-level gate required traceable explicit UNSUITABLE context, complete material characterization, and no contrary evidence. Its historical evidence and contracts remain readable, but current candidate projections return NO_VETO with GEOLOGY_SCREENED_BEFORE_SCAN. Admission now checks complete cell coverage before prediction; a beach, alluvium, or poor rock-name label alone remains insufficient. Ranking and field observations remain independent of admission.
 
 Ranking is separate: observed or map-described behavior can alter the score; an evidenced talus context supplies a positive discovery signal. Unobserved lithological behavior is never silently filled with defaults. Lithology features are retained for contextual learning without unconditional name-based bonuses.
 
@@ -110,7 +110,7 @@ Names follow the [BGS Rock Classification Scheme](https://www.bgs.ac.uk/technolo
 
 LNEG harmonized [1:50,000 metadata](https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=23ffa8e0-5e40-4479-bb19-671ac85dca7e), [1:200,000 metadata](https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=b2e7fda4-38a7-4d3e-bc35-f0c5050e5578), and [1:1,000,000 metadata](https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=653d668d-f8f9-4f4d-87e2-23a09fbdc26c) identify vector geology and CC BY 4.0 terms, verified on 2026-09-14. Rights belong to the exact dataset, not every LNEG product. In the Praia da Califórnia pilot extent, the harmonized 50k and 200k query results are empty; 1M provides broad mixed-unit context. No object-scale material conclusion is inferred from its colors or boundaries.
 
-The [retained mainland 1M acquisition receipt](evidence/lneg-mainland-1m-receipt.json) covers the query extent `[-9.6, 36.8, -6.0, 42.3]`: 2,208 units, 25 source/rights receipts and a 25,120,547-byte import packet. Its descriptions identify 34 entries from the lithology dictionary. Every map assessment remains **NO_VETO**. This broad mainland source complements the retained beach queries; it does not imply coverage of the islands or knowledge of individual objects.
+The [retained mainland 1M acquisition receipt](evidence/lneg-mainland-1m-receipt.json) covers the query extent `[-9.6, 36.8, -6.0, 42.3]`: 2,208 units, 25 source/rights receipts and a 25,120,547-byte import packet. Its descriptions identify 34 entries from the lithology dictionary. Object-scale map assessments remain **NO_VETO**; whole-cell admission is recorded separately. This broad mainland source complements the retained beach queries; it does not imply coverage of the islands or knowledge of individual objects.
 
 Two upstream units, `CGP1M:7023` and `CGP1M:7313`, contain ring self-intersections. Their separately versioned packet uses [PostGIS ST_MakeValid](https://postgis.net/docs/ST_MakeValid.html), retaining polygon components and preserving each original geometry and both geometry hashes. Measured area did not change for either repair, and no lower-dimensional components were discarded. All 2,208 resulting geometries passed actual PostGIS validation. The raw acquisition remains intact. One other source ring has 28,169 vertices; the geology importer preserves it under a 250,000-total-vertex unit bound instead of introducing artificial source boundaries. The packet cap is 32 MiB.
 

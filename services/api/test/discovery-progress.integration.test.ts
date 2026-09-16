@@ -44,7 +44,7 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[ids[3]]);
       await c.query('SET LOCAL ROLE rockdev_api');
       const progress=await discoveryProgress(pool);
-      expect(progress.priority).toBe(37);expect(progress.scans).toEqual({total:4,running:1,queued:1,completed:1,retrying:1});
+      expect(progress.priority).toBe(37);expect(progress.scans).toEqual({total:4,running:1,queued:1,completed:1,retrying:1,skipped:0,unavailable:0});
       expect(progress.active.map(j=>j.id)).toEqual([ids[0]]);expect(progress.problems.map(j=>j.id)).toEqual([ids[2]]);
       const coverage=await discoveryCoverage(pool,{west:-8.3,south:39.5,east:-7.9,north:39.9,zoom:13});
       expect(coverage.features.length).toBeLessThanOrEqual(500);

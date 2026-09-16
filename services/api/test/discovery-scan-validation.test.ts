@@ -19,6 +19,21 @@ function fixture() {
   return {payload,receipt};
 }
 describe("issued discovery scan evidence",()=>{
+  it("binds terminal empty-data evidence to every requested modality and source asset",()=>{
+    const {payload,receipt}=fixture(),p=payload.terrain!;
+    const artifact={key:`discovery/artifacts/sha256/aa/${'a'.repeat(64)}`,sha256:'a'.repeat(64),byteSize:250,mediaType:'application/json'};
+    const evidence={schemaVersion:1,contract:'topomare.rockdev.discovery-empty-cell.v1',modality:'LIDAR',sourceId:p.source.sourceId,
+      sourceSha256:p.sourceManifestSha256,crs:p.source.nativeCrs,resolutionMetres:p.source.resolutionMetres,coreBounds:p.cell.bounds,
+      sourceSha256s:p.source.assets.map(a=>a.sha256),validCorePixels:0};
+    const empty=DiscoveryScanReceiptSchema.parse({...receipt,status:'NO_DATA',runs:[],artifacts:[artifact],noData:[{artifact,evidence}]});
+    expect(()=>validateDiscoveryScanReceipt(payload,empty)).toThrow(expect.objectContaining({code:'scan_engine_coverage'}));
+    const single={...payload};delete single.imagery;
+    expect(()=>validateDiscoveryScanReceipt(single,empty)).not.toThrow();
+    const wrong=structuredClone(empty);wrong.noData![0]!.evidence.coreBounds[0]+=512;
+    expect(()=>validateDiscoveryScanReceipt(single,wrong)).toThrow(expect.objectContaining({code:'scan_empty_source_binding'}));
+    const missing=structuredClone(empty);missing.noData![0]!.evidence.sourceSha256s=['b'.repeat(64)];
+    expect(()=>validateDiscoveryScanReceipt(single,missing)).toThrow(expect.objectContaining({code:'scan_empty_artifact_binding'}));
+  });
   it.each(["discovery-v5.6","discovery-v5.7"])("binds the boulder height range for geometry and visual runs under %s while preserving old receipts",policyVersion=>{
     const {payload,receipt}=fixture();
     expect(()=>validateDiscoveryScanReceipt(payload,receipt)).not.toThrow();

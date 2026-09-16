@@ -47,15 +47,24 @@ export const DiscoveryNativeRunSchema = z.object({
   statistics: z.record(z.union([z.number().finite(), z.boolean(), z.string().max(1000), z.null()])),
 }).strict();
 export type DiscoveryNativeRun = z.infer<typeof DiscoveryNativeRunSchema>;
+export const DiscoveryEmptyCellSchema = z.object({
+  schemaVersion:z.literal(1),contract:z.literal("topomare.rockdev.discovery-empty-cell.v1"),
+  modality:DiscoveryModalitySchema,sourceId:z.string().min(1).max(200),sourceSha256:Sha256Schema,
+  crs:z.enum(["EPSG:3763","EPSG:5014","EPSG:5015","EPSG:5016"]),resolutionMetres:z.number().positive(),
+  coreBounds:z.tuple([z.number().finite(),z.number().finite(),z.number().finite(),z.number().finite()]),
+  sourceSha256s:z.array(Sha256Schema).min(1).max(256),validCorePixels:z.literal(0),
+}).strict();
 export const DiscoveryScanReceiptSchema = z.object({
   schemaVersion: z.literal(1), contract: z.literal("topomare.rockdev.discovery-scan-receipt.v1"),
-  status: z.enum(["CHECKPOINT", "COMPLETED"]), checkpoint: DiscoveryArtifactSchema.optional(),
+  status: z.enum(["CHECKPOINT", "COMPLETED", "NO_DATA"]), checkpoint: DiscoveryArtifactSchema.optional(),
+  noData:z.array(z.object({evidence:DiscoveryEmptyCellSchema,artifact:DiscoveryArtifactSchema}).strict()).max(2).optional(),
   runs: z.array(DiscoveryNativeRunSchema).max(8), artifacts: z.array(DiscoveryArtifactSchema).max(1000),
   scenes: z.array(z.lazy(()=>DiscoverySceneRegistrationSchema)).max(128).optional(),
   imageDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/u), resources: DiscoveryResourceUsageSchema,
 }).strict().superRefine((v,ctx)=>{
   if(v.status==="CHECKPOINT"&&!v.checkpoint)ctx.addIssue({code:"custom",path:["checkpoint"],message:"checkpoint receipt needs its resumable artifact"});
   if(v.status==="COMPLETED"&&!v.runs.length)ctx.addIssue({code:"custom",path:["runs"],message:"completed scan needs source-bound runs, including empty detections"});
+  if(v.status==="NO_DATA"&&(!v.noData?.length||v.runs.length||v.scenes?.length))ctx.addIssue({code:"custom",message:"no-data outcome needs empty-source evidence and cannot contain detections or scenes"});
 });
 const workBase = {
   schemaVersion: z.literal(5), contract: z.literal("topomare.rockdev.discovery-work.v5"),

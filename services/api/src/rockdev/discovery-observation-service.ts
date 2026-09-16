@@ -87,7 +87,7 @@ export class DiscoveryObservationService {
         {allowInferred:request.presence!=="PRESENT"});
       await c.query(`INSERT INTO rockdev.discovery_object_assessments(id,object_id,observation_id,geology,geological_gate,exclusion_reasons,excluded,score_adjustment)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,[randomUUID(),request.objectId,request.requestId,JSON.stringify(geology.assessment),JSON.stringify(geology.gate),
-          exclusions,geology.gate.decision==="REJECT"||exclusions.length>0,geology.rankingAdjustment]);
+          exclusions,exclusions.length>0,geology.rankingAdjustment]);
       await this.learning.invalidateStale(c,"Human observation corrected");
       await refreshDiscoveryContexts(c,{objectIds:[request.objectId!]});
       await c.query(`INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail)

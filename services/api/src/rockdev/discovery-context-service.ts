@@ -55,7 +55,7 @@ export async function refreshDiscoveryContexts(client:PoolClient,raw:{limit?:num
     const result=await client.query(`INSERT INTO rockdev.discovery_context_assessments(id,object_id,candidate_id,observation_id,context_epoch,
       kind,geology,geological_gate,exclusion_reasons,excluded,score_adjustment,source_state)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) ON CONFLICT DO NOTHING`,[id,row.object_id,row.candidate_id,row.observation_id,epoch,
-        row.kind,JSON.stringify(geology.assessment),JSON.stringify(geology.gate),reasons,geology.gate.decision==="REJECT"||reasons.length>0,
+        row.kind,JSON.stringify(geology.assessment),JSON.stringify(geology.gate),reasons,reasons.length>0,
         geology.rankingAdjustment,JSON.stringify(sourceState)]);
     refreshed+=result.rowCount??0;
   }

@@ -2,9 +2,9 @@ import {z} from 'zod';
 import {IsoDateTimeSchema,UuidSchema} from './common.js';
 import {RockdevGeoJsonAreaSchema} from './rockdev-map.js';
 
-export const DiscoveryStageSchema=z.enum(['AWAITING_DATA','DOWNLOADING','PREPARING','QUEUED','SCANNING','PARTIAL','SCANNED','NO_COVERAGE']);
+export const DiscoveryStageSchema=z.enum(['AWAITING_DATA','DOWNLOADING','PREPARING','QUEUED','SCANNING','PARTIAL','SCANNED','SKIPPED','NO_COVERAGE']);
 export const DiscoveryWorkCountsSchema=z.object({total:z.number().int().nonnegative(),queued:z.number().int().nonnegative(),
-  running:z.number().int().nonnegative(),completed:z.number().int().nonnegative(),retrying:z.number().int().nonnegative()}).strict();
+  running:z.number().int().nonnegative(),completed:z.number().int().nonnegative(),retrying:z.number().int().nonnegative(),skipped:z.number().int().nonnegative().default(0),unavailable:z.number().int().nonnegative().default(0)}).strict();
 export const DiscoveryCoveragePropertiesSchema=z.object({id:z.string().min(1).max(160),stage:DiscoveryStageSchema,
   paused:z.boolean(),retrying:z.number().int().nonnegative(),needsAttention:z.number().int().nonnegative(),
   updating:z.boolean(),areas:z.number().int().nonnegative(),scans:DiscoveryWorkCountsSchema,
@@ -18,6 +18,9 @@ const WorkSchema=z.object({id:UuidSchema,kind:z.enum(['SCAN','REGISTER_SOURCE','
   retryAt:IsoDateTimeSchema.nullable(),failureCode:z.string().max(128).nullable(),attempts:z.number().int().nonnegative(),
   checkpointAt:IsoDateTimeSchema.nullable(),paused:z.boolean()}).strict();
 export const DiscoveryProgressSchema=z.object({schemaVersion:z.literal(5),contract:z.literal('topomare.rockdev.discovery-progress.v5'),
+  automaticScanning:z.boolean().default(true),
+  manualCells:z.array(z.object({x:z.number().int(),y:z.number().int(),state:z.enum(['WAITING_DATA','QUEUED','RUNNING','COMPLETED','SKIPPED','NO_DATA','NEEDS_ATTENTION']),
+    reason:z.string().max(128).nullable(),center:z.tuple([z.number(),z.number()])}).strict()).max(100).default([]),
   generatedAt:IsoDateTimeSchema,paused:z.boolean(),priority:z.number().int().min(0).max(100),scans:DiscoveryWorkCountsSchema,lidar:DiscoveryWorkCountsSchema,imagery:DiscoveryWorkCountsSchema,
   acquisition:z.object({total:z.number().int().nonnegative(),awaiting:z.number().int().nonnegative(),downloading:z.number().int().nonnegative(),
     preparing:z.number().int().nonnegative(),registered:z.number().int().nonnegative(),unavailable:z.number().int().nonnegative(),

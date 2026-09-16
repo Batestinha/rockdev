@@ -22,6 +22,8 @@ import { NationalRawAssetsService } from "./national-raw-assets-service.js";
 import {discoveryCoverage,discoveryProgress} from './discovery-progress-service.js';
 import { discoveryDigest, discoveryFail, discoveryTransaction } from "./discovery-support.js";
 
+import {controlDiscoveryScans,requestManualDiscoveryScans} from "./discovery-scan-controls.js";
+
 type Authorize=<T>(request:FastifyRequest,reply:FastifyReply,permission:RockdevPermissionKey,
   operation:(actor:RockdevActor,credential:PlatformCredential)=>Promise<T>)=>Promise<T|FastifyReply>;
 const Id=z.object({id:UuidSchema}).strict();
@@ -40,6 +42,8 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   };
   route("get","/v5/rockdev/search","rockdev.view",async(request,_reply,actor)=>search.search(actor.topomareUserId,request.query));
   route("get","/v5/rockdev/search/offline","rockdev.view",async(request,_reply,actor)=>search.offlineRegion(actor.topomareUserId,request.query));
+  route('post','/v5/rockdev/detector/scanning/control','rockdev.admin',async(request,_reply,actor)=>controlDiscoveryScans(pool,actor.topomareUserId,request.body));
+  route('post','/v5/rockdev/detector/scanning/cells','rockdev.admin',async(request,_reply,actor)=>requestManualDiscoveryScans(pool,actor.topomareUserId,request.body));
   route("get","/v5/rockdev/detector/status","rockdev.view",async()=>service.status());
   route('get','/v5/rockdev/detector/progress','rockdev.view',async(_request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryProgress(pool)));
   route('get','/v5/rockdev/detector/coverage','rockdev.view',async(request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryCoverage(pool,request.query)));

@@ -46,6 +46,17 @@ class PrepareDiscoveryTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'unsafe'):
                 P.prepare(work,root,root/'prepared')
 
+    def test_empty_core_is_terminal_even_when_halo_contains_data(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);work=self.fixture(root)
+            work['cell']['bounds']=[16,0,528,512]
+            result=P.prepare(work,root,root/'prepared')
+            self.assertEqual(result['contract'],'topomare.rockdev.discovery-empty-cell.v1')
+            self.assertEqual(result['validCorePixels'],0)
+            self.assertEqual(result['sourceSha256s'],[work['source']['assets'][0]['sha256']])
+            self.assertFalse((root/'prepared/analysis.tif').exists())
+            self.assertTrue((root/'prepared/preparation.json').exists())
+
     def test_compound_tm06_preserves_heights_and_grid(self):
         crs=(Path(__file__).parent/'fixtures/dgt-mdt-compound-crs.wkt').read_text()
         with tempfile.TemporaryDirectory() as folder:

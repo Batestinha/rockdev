@@ -9,8 +9,9 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, writeFile, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, extname } from "node:path";
-import { candidatePage, zeroStatus, bootstrap, catalog, places, coverage, coverageStatus } from "./workspace-discovery-fixtures.mjs";
+import { candidatePage, zeroStatus, bootstrap as baseBootstrap, catalog, places, coverage, coverageStatus } from "./workspace-discovery-fixtures.mjs";
 
+const bootstrap={...baseBootstrap,capabilities:{...baseBootstrap.capabilities,canAdmin:true}};
 const [mode, output] = process.argv.slice(2);
 assert(["build", "run"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
 const repository = resolve(import.meta.dirname, "../..");
@@ -28,7 +29,7 @@ if (mode === "build") {
   const sources = await Promise.all(sourceFiles.map(async path => ({ path, sha256: hash(await readFile(join(repository, path))) })));
   await build({ absWorkingDir: repository, entryPoints: [join(repository, "apps/rockdev-web/test/browser-workspace-discovery.tsx")],
     bundle: true, format: "esm", platform: "browser", jsx: "automatic", target: "es2022", minify: false,
-    outdir: join(staticRoot, "test"), define: { "process.env.NODE_ENV": '"production"' },
+    outdir: join(staticRoot, "test"), define: { "process.env.NODE_ENV": '"production"', "import.meta.env": '{}' },
     alias: { "@topomare/rockdev-contracts": join(repository, "packages/contracts/src/index.ts") },
   });
   const html = (await readFile(join(repository, "apps/rockdev-web", entry), "utf8"))
@@ -71,6 +72,17 @@ const browser = spawn("/usr/lib64/chromium-browser/chromium-browser", ["--headle
   { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "unix:path=/nonexistent-rockdev-test-bus" } });
 let browserLog = "", socket, sequence = 0, online = true, summary = "503", mismatch, succeeded = false, terminalError;
 const requests = [], errors = [], checks = [], pending = new Map();
+let automaticScanning=true, paused=false, manualCells=[];
+const workCounts={total:2,queued:1,running:0,completed:1,retrying:0,skipped:0,unavailable:0};
+const discoveryProgress=()=>({schemaVersion:5,contract:'topomare.rockdev.discovery-progress.v5',generatedAt:new Date().toISOString(),
+  paused,automaticScanning,manualCells,priority:0,scans:workCounts,lidar:workCounts,imagery:{...workCounts,total:0,queued:0,completed:0},
+  acquisition:{total:1,awaiting:0,downloading:0,preparing:0,registered:1,unavailable:0,retrying:0,needsAttention:0},
+  lastProgressAt:null,resultsRevision:'fixture-1',active:[],recent:[],problems:[],plans:[]});
+const scanProperties={id:'512:-144:-260',stage:'PARTIAL',paused:false,retrying:0,needsAttention:0,updating:false,areas:1,
+  scans:workCounts,lidar:workCounts,imagery:{...workCounts,total:0,queued:0,completed:0},lastCompletedAt:null,retryAt:null,failureCode:null,candidateCount:3,center:[-9.0908,38.4405]};
+const discoveryCoverage=()=>({schemaVersion:5,contract:'topomare.rockdev.discovery-coverage.v5',generatedAt:new Date().toISOString(),
+  cellSizeMetres:512,aggregated:false,summary:{...scanProperties,id:'view'},features:[{type:'Feature',id:scanProperties.id,properties:scanProperties,
+    geometry:{type:'Polygon',coordinates:[[[-9.092,38.4395],[-9.0895,38.4395],[-9.0895,38.4415],[-9.092,38.4415],[-9.092,38.4395]]]}}]});
 browser.stderr.on("data", bytes => { if (browserLog.length < 65536) browserLog += bytes.toString(); });
 const delay = ms => new Promise(done => setTimeout(done, ms));
 async function eventually(fn, timeout = 20000) {
@@ -109,9 +121,25 @@ async function intercept({ requestId, request }) {
     }
     assert.equal(url.origin, base, "The browser attempted a non-fixture destination");
     if (!path.startsWith("/api/")) return await cdp("Fetch.continueRequest", { requestId });
-    assert.equal(request.method, "GET", "This regression never writes field or account data");
+    if(request.method==='POST') {
+      const body=JSON.parse(request.postData);
+      if(path==='/api/v5/rockdev/detector/scanning/control') {
+        if(body.automaticScanning!==undefined)automaticScanning=body.automaticScanning;
+        if(body.paused!==undefined)paused=body.paused;
+        requests.push({path,body});return await fulfill(requestId,{recorded:true});
+      }
+      if(path==='/api/v5/rockdev/detector/scanning/cells') {
+        assert.deepEqual(body.cells,[{x:-144,y:-260}]);
+        requests.push({path,body});manualCells=[{x:-144,y:-260,state:'QUEUED',reason:null,center:scanProperties.center}];
+        return await fulfill(requestId,{requestId:body.requestId,requested:1,skipped:0});
+      }
+      throw Error('Unexpected fixture mutation: '+path);
+    }
+    assert.equal(request.method, "GET", "Only fixture scan-control writes are permitted");
     requests.push({ path, query: url.search, online, summary, mismatch: mismatch ?? null });
     if (!online) return await cdp("Fetch.failRequest", { requestId, errorReason: "InternetDisconnected" });
+    if(path==='/api/v5/rockdev/detector/progress')return await fulfill(requestId,discoveryProgress());
+    if(path==='/api/v5/rockdev/detector/coverage'){await delay(700);return await fulfill(requestId,discoveryCoverage());}
     if (path === "/api/v5/rockdev/detector/status") return await fulfill(requestId,
       summary === "503" ? { error: "Fixture summary unavailable" } : zeroStatus, summary === "503" ? 503 : 200);
     if (path === "/api/v5/rockdev/detector/candidates/map") {
@@ -188,6 +216,32 @@ try {
   await settle(true, 3);
   assert.match((await facts()).message, /summary is unavailable/);
   await record("status-503-keeps-three-visible-candidates", true);
+  await eventually(()=>evaluate("(async()=>{const s=window.workspaceDiscoveryFixture.map.getSource('rockdev-scan-coverage');return s&&(await s.getData()).features.length===1;})()"));
+  await evaluate(`(() => {const m=window.workspaceDiscoveryFixture.map;window.coverageClears=0;window.originalMap=m;
+    const source=m.getSource('rockdev-scan-coverage'),set=source.setData.bind(source);
+    source.setData=data=>{if(data.features?.length===0)window.coverageClears++;return set(data);};m.jumpTo({zoom:16.5});})()`);
+  await delay(300);
+  assert.equal(await evaluate("(async()=>(await window.workspaceDiscoveryFixture.map.getSource('rockdev-scan-coverage').getData()).features.length)()"),1,'Coverage disappeared while zoom response was pending');
+  await delay(850);
+  assert.equal(await evaluate("window.coverageClears"),0,'Zoom cleared the coverage source');
+  assert(await evaluate("window.originalMap===window.workspaceDiscoveryFixture.map"),'Zoom rebuilt the basemap');
+  assert(await evaluate("!!document.querySelector('.legend-scan-stages svg rect')"),'Legend does not show area swatches');
+  await record('zoom-retains-coverage-and-map',true);
+  async function button(text){const selector=await evaluate(`(() => {const b=[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(text)});if(!b)throw Error('Missing button');b.dataset.fixtureControl='target';return '[data-fixture-control=target]';})()`);await click(selector);await evaluate("document.querySelector('[data-fixture-control=target]')?.removeAttribute('data-fixture-control')");}
+  await click('[aria-label="Automatic scanning"]');
+  await eventually(()=>evaluate("document.querySelector('[aria-label=\"Automatic scanning\"]').getAttribute('aria-checked')==='false'"));
+  await button('Pause scanning');await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Resume scanning')"));
+  await button('Resume scanning');await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Pause scanning')"));
+  await button('Select scan cells');
+  await evaluate(`(() => {const m=window.workspaceDiscoveryFixture.map,p=m.project({lng:-9.0913,lat:38.4405});m.fire('click',{point:p,lngLat:{lng:-9.0913,lat:38.4405},originalEvent:{}});})()`);
+  await eventually(()=>evaluate("(async()=>(await window.workspaceDiscoveryFixture.map.getSource('rockdev-scan-coverage').getData()).features[0].properties.selected===true)()"));
+  await record('selected-cell-visible',true);
+  await button('Scan 1 selected cell next');
+  await eventually(()=>requests.some(r=>r.path.endsWith('/scanning/cells')));
+  await eventually(()=>evaluate("document.body.innerText.includes('Selection submitted.')"));
+  assert(!automaticScanning,'Manual selection unexpectedly enabled automatic scanning');
+  await click('[aria-label="Automatic scanning"]');await eventually(()=>automaticScanning);
+  await record('manual-selection-and-independent-controls',true);
   await click(switchSelector); await settle(false, 0);
   const offRequests = candidateRequests(), beforeRefresh = statusRequests();
   await click('[aria-label="Refresh discovery candidates"]');

@@ -32,6 +32,7 @@ def prepare(work:dict,source_root:Path,output_root:Path,acquisition_root:Path):
     output_root.mkdir(parents=True,exist_ok=True)
     partial=output_root/"imagery.partial.tif"
     assets=[]
+    used=[]
     for asset in source["assets"]:
         asset_w,asset_s,asset_e,asset_n=asset["metricBounds"]
         if not (asset_w<bounds[2] and asset_e>bounds[0] and asset_s<bounds[3] and asset_n>bounds[1]):continue
@@ -58,7 +59,11 @@ def prepare(work:dict,source_root:Path,output_root:Path,acquisition_root:Path):
         virtual=WarpedVRT(dataset,src_crs=crs,crs=crs,transform=affine,width=width,height=height,
             **alpha_options,resampling=Resampling.bilinear,warp_mem_limit=32)
         assets.append((dataset,virtual,rgb_bands,source_alpha or virtual.count))
+        used.append(asset["sha256"])
     covered=0
+    core_covered=0
+    core_start=round(halo/resolution)
+    core_width,core_height=round((east-west)/resolution),round((north-south)/resolution)
     try:
         with rasterio.Env(GDAL_CACHEMAX=64*1024**2,GDAL_NUM_THREADS="1"),rasterio.open(partial,"w",driver="GTiff",width=width,height=height,count=4,dtype="uint8",
             crs=crs,transform=affine,tiled=True,blockxsize=256,blockysize=256,compress="DEFLATE",interleave="pixel") as destination:
@@ -78,10 +83,20 @@ def prepare(work:dict,source_root:Path,output_root:Path,acquisition_root:Path):
                         take=(array[3]==0)&(candidate[3]>0)
                         array[:,take]=candidate[:,take]
                     covered+=int(np.count_nonzero(array[3]))
+                    r0,r1=max(0,core_start-row),min(array.shape[1],core_start+core_height-row)
+                    c0,c1=max(0,core_start-col),min(array.shape[2],core_start+core_width-col)
+                    if r1>r0 and c1>c0:core_covered+=int(np.count_nonzero(array[3,r0:r1,c0:c1]))
                     destination.write(array,window=window)
             destination.update_tags(source_manifest_sha256=work["sourceManifestSha256"])
-        if covered==0:
-            raise ValueError("imagery cell has no covered pixels")
+        if core_covered==0:
+            partial.unlink(missing_ok=True)
+            result={"schemaVersion":1,"contract":"topomare.rockdev.discovery-empty-cell.v1","modality":"VISUAL",
+                "sourceId":source["sourceId"],"sourceSha256":work["sourceManifestSha256"],"crs":crs,
+                "resolutionMetres":resolution,"coreBounds":[west,south,east,north],"sourceSha256s":used,"validCorePixels":0}
+            metadata_partial=output_root/"preparation.json.partial"
+            metadata_partial.write_text(json.dumps(result,separators=(",",":")))
+            os.replace(metadata_partial,output_root/"preparation.json")
+            return result
         os.replace(partial,output_root/"imagery.tif")
     finally:
         for dataset,virtual,_rgb_bands,_alpha_band in assets:virtual.close();dataset.close()

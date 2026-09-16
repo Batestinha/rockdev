@@ -2,7 +2,7 @@ import {describe,it,expect} from 'vitest';
 import {DiscoveryProgressSchema,DiscoveryCoveragePropertiesSchema} from '@topomare/rockdev-contracts';
 import {discoveryHeadline,scanAreaMessage} from '../src/discovery-progress.js';
 import {discoveryCoverageGeoJson} from '../src/discovery-coverage-layer.js';
-const counts={total:2,queued:1,running:0,completed:1,retrying:0};
+const counts={total:2,queued:1,running:0,completed:1,retrying:0,skipped:0,unavailable:0};
 const area=DiscoveryCoveragePropertiesSchema.parse({id:'test',stage:'PARTIAL',paused:false,retrying:0,needsAttention:0,updating:false,
   areas:1,scans:counts,lidar:counts,imagery:{...counts,total:0,queued:0,completed:0},lastCompletedAt:null,retryAt:null,failureCode:null,candidateCount:0,center:[-8,39]});
 describe('discovery lifecycle presentation',()=>{

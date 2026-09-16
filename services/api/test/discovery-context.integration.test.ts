@@ -238,16 +238,16 @@ describe.skipIf(!file)("discovery context reassessment (isolated PostGIS)",()=>{
     });
   },30_000);
 
-  it("retains verified field geology across map updates and binds a correction to its new observation",async()=>{
+  it("retains field geology across map updates without using it as a post-scan exclusion",async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const service=new DiscoveryService(pool),shape=await candidate(c),[row]=await publish(c,service,[shape]);
       const {actor,observations,request,assessment,evidenceId}=await fieldObservation(c,pool,service,row!.object_id,shape);
       await refreshDiscoveryContexts(c,{objectIds:[row!.object_id]});
-      expect((await service.candidate(row!.id))?.geologicalDecision).toBe("REJECT");
+      expect((await service.candidate(row!.id))?.geologicalDecision).toBe("NO_VETO");
       const sourceId=`field-map-${randomUUID()}`;await importDiscoveryGeologySnapshot(pool,await packet(c,sourceId,"v1","Granitos maciços com talus"));
       await refreshDiscoveryContexts(c,{objectIds:[row!.object_id]});
       const retained=await service.candidate(row!.id);
-      expect(retained?.geologicalDecision).toBe("REJECT");expect(await mapContains(c,service,row!.object_id)).toBe(false);
+      expect(retained?.geologicalDecision).toBe("NO_VETO");expect(await mapContains(c,service,row!.object_id)).toBe(true);
       expect(retained?.geology.contexts.map(context=>context.kind)).toEqual(["VERIFIED_UNSUITABLE_ONLY","TALUS"]);
       expect(retained?.geology.contexts.flatMap(item=>item.evidence).map(item=>item.evidenceId)).toContain(evidenceId);
       const correction={...request,requestId:randomUUID(),expectedRevision:1,geologicalAssessment:{...assessment,composition:"MIXED",conflictingObjectEvidence:true}};
@@ -256,7 +256,7 @@ describe.skipIf(!file)("discovery context reassessment (isolated PostGIS)",()=>{
       await refreshDiscoveryContexts(c,{objectIds:[row!.object_id]});
       expect((await service.candidate(row!.id))?.geologicalDecision).toBe("NO_VETO");expect(await mapContains(c,service,row!.object_id)).toBe(true);
       const history=(await c.query("SELECT observation_id,geological_gate FROM rockdev.discovery_context_assessments WHERE object_id=$1 ORDER BY created_at",[row!.object_id])).rows;
-      expect(history.map(item=>item.geological_gate.decision)).toEqual(["NO_VETO","REJECT","REJECT","NO_VETO"]);
+      expect(history.map(item=>item.geological_gate.decision)).toEqual(["NO_VETO","NO_VETO","NO_VETO","NO_VETO"]);
       expect(history.at(-1).observation_id).toBe(correction.requestId);
       expect((await c.query("SELECT count(*)::int n FROM rockdev.discovery_observations WHERE object_id=$1",[row!.object_id])).rows[0].n).toBe(2);
       expect((await c.query("SELECT count(*)::int n FROM rockdev.discovery_receipts WHERE job_id IN (SELECT job_id FROM rockdev.discovery_candidates WHERE object_id=$1)",[row!.object_id])).rows[0].n).toBe(1);

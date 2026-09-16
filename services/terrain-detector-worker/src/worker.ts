@@ -7,7 +7,7 @@ import { lookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import {canonicalJson,DiscoveryArtifactKeySchema,DiscoveryArtifactSchema,DiscoveryWorkSchema,
-  DiscoveryScanReceiptSchema,DiscoveryNativeRunSchema,DiscoveryTrainingReceiptSchema,DiscoveryEvaluationReceiptSchema,DiscoverySourceReceiptSchema,
+  DiscoveryScanReceiptSchema,DiscoveryEmptyCellSchema,DiscoveryNativeRunSchema,DiscoveryTrainingReceiptSchema,DiscoveryEvaluationReceiptSchema,DiscoverySourceReceiptSchema,
   type DiscoveryArtifact,type DiscoveryNativeRun,type DiscoveryWork} from "@topomare/rockdev-contracts";
 import type { DiscoveryWorkerConfig } from "./config.js";
 import { nativeEnvironment } from "./native-environment.js";
@@ -17,7 +17,7 @@ const digest=(value:unknown)=>createHash("sha256").update(canonicalJson(value)).
 type ScanPayload=Extract<DiscoveryWork,{kind:"SCAN"}>["payload"];
 type Preparation=NonNullable<ScanPayload["terrain"]>;
 type ArtifactMetadata=Record<string,unknown>&{analysisPath:string;sourceId:string;sourceSha256:string;crs:string;coreBounds:number[]};
-type Prepared={artifact:DiscoveryArtifact;metadata:ArtifactMetadata};
+type Prepared={artifact:DiscoveryArtifact;metadata:ArtifactMetadata;noData?:ReturnType<typeof DiscoveryEmptyCellSchema.parse>};
 interface ScanState {workSha256:string;imageDigest:string;prepared:Partial<Record<"terrain"|"imagery",Prepared>>;runs:Partial<Record<"geometry"|"lidar"|"visual",DiscoveryArtifact>>;artifacts:DiscoveryArtifact[];scenes?:unknown[];scenesComplete?:boolean;nativeCheckpoints:Partial<Record<"lidar"|"visual",DiscoveryArtifact>>}
 
 export async function readBounded(path:string,maximum:number):Promise<Buffer> {
@@ -159,6 +159,8 @@ export class DiscoveryWorker {
     await this.native(kind==="terrain"?"prepare-national-detector-cell.py":"prepare-discovery-imagery.py",["--work",workPath,"--source-root",sourceRoot,"--output-root",directory,"--acquisition-root",this.config.acquisitionRoot],signal);
     const metadata=await maybeJson(join(directory,"preparation.json")) as ArtifactMetadata;
     if(metadata?.sourceSha256!==preparation.sourceManifestSha256||metadata?.sourceId!==preparation.source.sourceId)throw new Error("prepared raster lost its source binding");
+    if(metadata.contract==="topomare.rockdev.discovery-empty-cell.v1")return {
+      artifact:await this.retain(join(directory,"preparation.json")),metadata,noData:DiscoveryEmptyCellSchema.parse(metadata)};
     const path=join(directory,kind==="terrain"?"analysis.tif":"imagery.tif");
     return {artifact:await this.retain(path,"image/tiff"),metadata};
   }
@@ -175,7 +177,7 @@ export class DiscoveryWorker {
       if((performance.now()-started)/1000>900)break;
     }
     const terrain=state.prepared.terrain;
-    if(terrain&&!state.runs.geometry&&(performance.now()-started)/1000<900) {
+    if(terrain&&!terrain.noData&&!state.runs.geometry&&(performance.now()-started)/1000<900) {
       const allowed=new Set(["windowMetres","haloMetres","minimumBoulderHeightMetres","maximumBoulderHeightMetres","maximumBoulderAreaSquareMetres","minimumFaceSlopeDegrees","minimumLowCliffHeightMetres","maximumLowCliffHeightMetres","baseAlongMetres","baseOutwardMetres","baseMaximumMeanSlopeDegrees","baseMaximumP90SlopeDegrees","baseMaximumStepMetres","maximumCandidates"]);
       const input=join(directory,"geometric-request.json"),output=join(directory,"geometry.json");
       await atomicJson(input,{schemaVersion:1,contract:"topomare.rockdev.discovery-native-request.v1",analysisPath:await this.artifactPath(terrain.artifact),sourceId:terrain.metadata.sourceId,sourceSha256:terrain.metadata.sourceSha256,coreBounds:terrain.metadata.coreBounds,
@@ -185,7 +187,7 @@ export class DiscoveryWorker {
     }
     for(const kind of ["lidar","visual"] as const) {
       const prepared=state.prepared[kind==="lidar"?"terrain":"imagery"],model=work.payload.models?.[kind];
-      if(!prepared||state.runs[kind]||(kind==="lidar"&&!model))continue;
+      if(!prepared||prepared.noData||state.runs[kind]||(kind==="lidar"&&!model))continue;
       const remaining=1100-(performance.now()-started)/1000;if(remaining<30)break;
       const path=join(directory,kind);await mkdir(path,{recursive:true,mode:0o700});
       if(state.nativeCheckpoints[kind]&&!(await maybeJson(join(path,"scan.json"))))await copyFile(await this.artifactPath(state.nativeCheckpoints[kind]!),join(path,"scan.json"),constants.COPYFILE_EXCL);
@@ -199,11 +201,11 @@ export class DiscoveryWorker {
       if(result.status==="COMPLETED") {const runPath=join(path,"run.json");await atomicJson(runPath,DiscoveryNativeRunSchema.parse(result.run));state.runs[kind]=await this.retain(runPath);}
       await save();if(result.status!=="COMPLETED")break;
     }
-    let complete=(!work.payload.terrain||Boolean(state.runs.geometry))&&(!work.payload.terrain||!work.payload.models?.lidar||Boolean(state.runs.lidar))&&(!work.payload.imagery||Boolean(state.runs.visual));
+    let complete=(!work.payload.terrain||Boolean(terrain?.noData)||Boolean(state.runs.geometry))&&(!work.payload.terrain||Boolean(terrain?.noData)||!work.payload.models?.lidar||Boolean(state.runs.lidar))&&(!work.payload.imagery||Boolean(state.prepared.imagery?.noData)||Boolean(state.runs.visual));
     if(!state.scenesComplete&&complete) {
       state.scenes=[];
       for(const [kind,prepared] of Object.entries(state.prepared)) {
-        if(!prepared)continue;
+        if(!prepared||prepared.noData)continue;
         const regularGrid=work.payload.configuration.preserveScenes===true,candidates:DiscoveryNativeRun["candidates"]=[];
         if(!regularGrid)for(const artifact of Object.values(state.runs)) {
           if(!artifact)continue;const run=DiscoveryNativeRunSchema.parse(await maybeJson(await this.artifactPath(artifact)));
@@ -222,7 +224,8 @@ export class DiscoveryWorker {
     complete=complete&&Boolean(state.scenesComplete);
     const runs=[];for(const artifact of Object.values(state.runs))if(artifact)runs.push(DiscoveryNativeRunSchema.parse(await maybeJson(await this.artifactPath(artifact))));
     const checkpoint=await this.retain(statePath);
-    return DiscoveryScanReceiptSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-scan-receipt.v1",status:complete?"COMPLETED":"CHECKPOINT",checkpoint,runs,artifacts:state.artifacts,...(state.scenes?{scenes:state.scenes}:{}),imageDigest:this.config.imageDigest,resources:await this.resources(started)});
+    const noData=Object.values(state.prepared).flatMap(p=>p?.noData?[{evidence:p.noData,artifact:p.artifact}]:[]);
+    return DiscoveryScanReceiptSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-scan-receipt.v1",status:complete?(runs.length?"COMPLETED":"NO_DATA"):"CHECKPOINT",checkpoint,runs,artifacts:state.artifacts,...(noData.length?{noData}:{}),...(state.scenes?{scenes:state.scenes}:{}),imageDigest:this.config.imageDigest,resources:await this.resources(started)});
   }
   async runOnce():Promise<boolean> {
     if(this.stopping)return false;

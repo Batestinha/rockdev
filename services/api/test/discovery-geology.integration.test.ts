@@ -32,7 +32,7 @@ function observedUnsuitable(target: "OBJECT" | "SOURCE_FACE" | "BASE" = "OBJECT"
 }
 
 describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS)", () => {
-  it("keeps mapped/mixed deposits reviewable and limits a geological veto to observed applicable unsuitable context", async () => {
+  it("retains mapped and observed geology as context without applying a post-scan veto", async () => {
     await isolated(async client => {
       const id=randomUUID(), geometry=await polygon(client,[30000,-25000,30100,-24900]);
       const assessment=assessGeologicalMapUnit({unitId:id,sourceId:id,sourceSha256:sha,
@@ -47,13 +47,13 @@ describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS
       expect(mapped.assessment.lithologies.map(r=>r.id).sort()).toEqual(["limestone","marl","sandstone"]);
       expect(mapped.assessment.contexts.some(c=>c.kind==="BEACH")).toBe(true);
       expect(mapped.rankingAdjustment).toBe(0);
-      expect((await discoveryGeology(client,object,"BOULDER",observedUnsuitable())).gate.decision).toBe("REJECT");
+      expect((await discoveryGeology(client,object,"BOULDER",observedUnsuitable())).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,object,"BOULDER",{...observedUnsuitable(),conflictingObjectEvidence:true})).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,object,"BOULDER",{...observedUnsuitable(),composition:"MIXED"})).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,object,"LOW_CLIFF",observedUnsuitable("BASE"))).gate.decision).toBe("NO_VETO");
-      expect((await discoveryGeology(client,object,"LOW_CLIFF",observedUnsuitable("SOURCE_FACE"))).gate.decision).toBe("REJECT");
+      expect((await discoveryGeology(client,object,"LOW_CLIFF",observedUnsuitable("SOURCE_FACE"))).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,object,"CLIFF_TO_APRON",observedUnsuitable("BASE"))).gate.decision).toBe("NO_VETO");
-      expect((await discoveryGeology(client,object,"CLIFF_TO_APRON",observedUnsuitable("SOURCE_FACE"))).gate.decision).toBe("REJECT");
+      expect((await discoveryGeology(client,object,"CLIFF_TO_APRON",observedUnsuitable("SOURCE_FACE"))).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,object,"CLIFF_TO_APRON",{...observedUnsuitable("SOURCE_FACE"),composition:"MIXED"})).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,await polygon(client,[30150,-24990,30154,-24986]),"BOULDER")).assessment.coverage).toBe("MISSING");
       expect(GeologicalAssessmentSchema.safeParse({...observedUnsuitable(),contexts:[{...observedUnsuitable().contexts[0],suitability:"SUITABLE"}]}).success).toBe(false);

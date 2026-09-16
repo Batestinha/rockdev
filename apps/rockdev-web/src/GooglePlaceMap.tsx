@@ -108,7 +108,7 @@ export function GooglePlaceMap(props: Props) {
   useEffect(()=>{
     const instance=map.current,sdk=library.current;if(!instance||!sdk?.Polygon3DInteractiveElement||!props.active)return;
     const keep=new Set<string>();
-    for(const f of discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true).features){
+    for(const f of discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true,props.selectedScanCellIds).features){
       if(f.geometry.type!=='Polygon'&&f.geometry.type!=='MultiPolygon')continue;
       const parts=f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.coordinates;
       parts.forEach((rings,i)=>{
@@ -118,7 +118,7 @@ export function GooglePlaceMap(props: Props) {
         const path=(ring:GeoJSON.Position[])=>ring.map(p=>({lng:p[0],lat:p[1]}));
         const color=String(f.properties!.color),opacity=Number(f.properties!.opacity);
         const element=new sdk.Polygon3DInteractiveElement!({path:path(rings[0]!),innerPaths:rings.slice(1).map(path),
-          altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,strokeColor:color,strokeWidth:f.properties!.stage==='SCANNING'?2:0.7,
+          altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,strokeColor:f.properties!.selected?'#1677ff':color,strokeWidth:f.properties!.selected?3:f.properties!.stage==='SCANNING'?2:0.7,
           fillColor:`${color}${Math.round(opacity*255).toString(16).padStart(2,'0')}`,zIndex:0});
         element.setAttribute('aria-label',`Scan coverage: ${f.properties!.stage}`);
         element.addEventListener('gmp-click',()=>latest.current.onScanCoverageSelect?.(String(f.id)));
@@ -126,7 +126,7 @@ export function GooglePlaceMap(props: Props) {
       });
     }
     for(const [key,value] of polygons.current)if(!keep.has(key)){value.element.remove();polygons.current.delete(key);}
-  },[props.active,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,revision]);
+  },[props.active,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,props.selectedScanCellIds,revision]);
   useEffect(() => { if (map.current) map.current.mode = props.labelsEnabled ? "HYBRID" : "SATELLITE"; }, [props.labelsEnabled, revision]);
   useEffect(() => {
     if (!props.active || !map.current || handedOff.current === props.cameraRequest.revision) return;
