@@ -401,9 +401,8 @@ try {
   await switchWorkspace('Discovery');await button('Layers & tools');await settle(true,3);
   for (const resource of ["bootstrap", "catalog"]) {
     mismatch = resource;
-    await evaluate("document.querySelector('[aria-label=\"Refresh locations\"]').focus()");
-    await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
-    await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    await eventually(()=>evaluate("!document.querySelector('[aria-label=\"Refresh locations\"]').classList.contains('ant-btn-loading')"));
+    await evaluate("document.querySelector('[aria-label=\"Refresh locations\"]').click()");
     await eventually(() => evaluate(`!![...document.querySelectorAll('.ant-alert')].find(a => a.querySelector('.ant-alert-message')?.textContent === 'Update Rockdev')`));
     const banner = await evaluate(`(() => { const a=[...document.querySelectorAll('.ant-alert')].find(a=>a.querySelector('.ant-alert-message')?.textContent==='Update Rockdev');
       return {text:a.innerText,button:[...a.querySelectorAll('button')].some(b=>b.textContent==='Update Rockdev'&&!b.disabled),body:document.body.innerText}; })()`);
@@ -411,9 +410,8 @@ try {
     assert(!/ZodError|invalid_literal|invalid_type|expected.*received/iu.test(banner.body), "Schema internals leaked into UI");
     await record(`${resource}-contract-mismatch-offers-friendly-update`, true);
     mismatch = undefined;
-    await evaluate("document.querySelector('[aria-label=\"Refresh locations\"]').focus()");
-    await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
-    await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+    await eventually(()=>evaluate("!document.querySelector('[aria-label=\"Refresh locations\"]').classList.contains('ant-btn-loading')"));
+    await evaluate("document.querySelector('[aria-label=\"Refresh locations\"]').click()");
     await eventually(() => evaluate(`![...document.querySelectorAll('.ant-alert-message')].some(a=>a.textContent==='Update Rockdev')`));
     await settle(true, 3);
   }
@@ -421,7 +419,7 @@ try {
   assert.equal((await facts()).mapErrors.length, 0, JSON.stringify((await facts()).mapErrors));
   succeeded = true;
 } catch (error) {
-  terminalError = String(error);
+  terminalError = error instanceof Error?error.stack:String(error);
   try { await writeFile(join(runtime, "failure-state.json"), JSON.stringify({ facts: await facts(), body: await evaluate("document.body.innerText"), grid: await evaluate("(async()=>{const m=window.workspaceDiscoveryFixture.map;return {data:await m.getSource('rockdev-scan-coverage').getData(),rendered:m.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).map(f=>f.properties),center:m.getCenter(),zoom:m.getZoom()};})()") }, null, 2)); } catch {}
 } finally {
   socket?.close(); for (const waiter of pending.values()) waiter.reject(new Error("Browser regression ended")); pending.clear();
