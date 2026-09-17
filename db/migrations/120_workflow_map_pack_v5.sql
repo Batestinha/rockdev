@@ -21,7 +21,7 @@ WITH retired AS (
   FROM rockdev.national_map_pack_requests r WHERE r.id=w.pack_id AND r.plan->>'schemaVersion'<>'5'
     AND w.state IN ('QUEUED','BUILDING') RETURNING w.pack_id
 ) INSERT INTO rockdev.national_map_pack_events(pack_id,event,detail)
-SELECT pack_id,'FAILED','{"reason":"Map packs now freeze raster layers and scan coverage","retiredByMigration":"119_workflow_map_pack_v5"}'::jsonb FROM retired;
+SELECT pack_id,'FAILED','{"reason":"Map packs now freeze raster layers and scan coverage","retiredByMigration":"120_workflow_map_pack_v5"}'::jsonb FROM retired;
 CREATE INDEX place_promotion_container_history ON rockdev.place_promotion_snapshots_v2(selected_container_place_id,sealed_at DESC);
 CREATE INDEX place_promotion_boulder_history ON rockdev.place_promotion_snapshots_v2(selected_boulder_id,sealed_at DESC);
 DO $$ BEGIN

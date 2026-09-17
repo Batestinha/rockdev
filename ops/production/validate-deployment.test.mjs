@@ -402,9 +402,9 @@ test("disabled DGT acquisition omits its service and independently authenticated
 
 test("current images require the current schema in both operator gates", () => {
   const model=renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"120_current_workflow_cutover.sql");
-  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"120_current_workflow_cutover.sql");
-  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"120_current_workflow_cutover.sql");
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"121_current_workflow_cutover.sql");
+  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"121_current_workflow_cutover.sql");
+  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"121_current_workflow_cutover.sql");
   for (const target of ["037_dgt_acquisition.sql","043_detector_generation_profiles.sql","046_legacy_detector_retirement.sql","047_field_v2_projection_and_offline_sync_v3.sql","054_current_mergin_attachments.sql","056_current_lneg_training.sql"]) {
     const retired=new Map(environment);retired.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.throws(()=>validateReleaseEnvironment(retired,{allowExample:true}),/migration_target_invalid/u);
@@ -655,6 +655,11 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     assert.doesNotMatch(sql, /\b(INSERT|UPDATE|DELETE|FOR UPDATE|SKIP LOCKED)\b/u);
     assert.doesNotMatch(sql, /drawpile_export_worker_claims/u);
     if (sql.includes('drawing_export_jobs')) assert.match(sql, /PUBLICATION_RECEIPTED/u);
+    if (sql.includes('national_map_pack_work')) {
+      assert.match(sql, /r\.plan->>'schemaVersion'='5'/u);
+      assert.match(sql, /r\.plan->>'schemaVersion'<>'5'/u);
+      assert.doesNotMatch(sql, /schemaVersion'\s*(?:=|<>)'4'/u);
+    }
     return { rows: [{ pending: false }] };
   } };
   assert.deepEqual(await pendingHeavyWork(database, options), {

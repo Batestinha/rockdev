@@ -17,7 +17,12 @@ The implementation worktree does not change the running production release.
 | Raster catalog / publication receipts | 1 / 1 |
 | National offline map pack | 5 |
 | Catalog promotion snapshot | 3 |
-| Database target | `120_current_workflow_cutover.sql` |
+| Database target | `121_current_workflow_cutover.sql` |
+
+Migration 118 repairs DGT preview renewal: separate requests may retain the same
+inventory checksum. It can be applied before the UI cutover with the existing
+acquisition worker running. Verify a new completed LiDAR acquisition before
+continuing. Migrations 119–121 install map publications, packs and field cutoff.
 
 Older immutable documents can be retained or shown as history; they cannot be
 submitted, retried or converted into current work. Existing browser queues retain
@@ -49,9 +54,9 @@ resolved against its original receipt before deciding whether any work remains.
 
 1. Close write ingress and stop workers. Wait for in-flight transactions and external
    requests to finish. Do not mix old/new worker envelopes or deploy the web alone.
-2. Apply migrations through 120 using the image-only operator. Migration 119 preserves
+2. Apply migrations through 121 using the image-only operator. Migration 120 preserves
    older map-pack requests/publications and records unfinished superseded builds as
-   failed. Migration 120 takes non-waiting locks and refuses undrained older field work.
+   failed. Migration 121 takes non-waiting locks and refuses undrained older field work.
    A refusal requires completing the drain, not bypassing the gate.
 3. Inspect `rockdev.workflow_map_cutover_readiness()` as the operator: every count must
    be zero. Inspect `rockdev.active_client_retirement_readiness()` as well. If the
