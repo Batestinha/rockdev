@@ -64,11 +64,7 @@ function Harness() {
     onCoordinatePick={()=>undefined} onViewportChange={viewport=>{fixture.viewport=viewport;}}
     geographicSelection={selection} geographicLocateRevision={revision} onBuildingSelect={facts=>{fixture.buildingFacts=facts;}}/>}
     <p>Development verification · actual map-source bytes · no production session · © OpenStreetMap contributors · DGT</p>
-  </div><aside><h2>{baseline?"Archived display comparison":"Current map verification"}</h2><MapLayerControl catalog={catalog} baseSourceId={base} overlaySourceIds={overlays}
-    viewMode="DGT_2D" threeDUnavailableReason="Google 3D is not configured in this fixture." terrainTool={tool} onBaseSourceChange={setBase} onOverlaySourceIdsChange={setOverlays}
-    onViewModeChange={()=>undefined} onTerrainToolChange={setTool} namesEnabled={names} onNamesEnabledChange={setNames}
-    poisEnabled={pois} onPoisEnabledChange={setPois} poiCategories={categories} onPoiCategoriesChange={setCategories}
-    hillshadeEnabled={hillshade} onHillshadeEnabledChange={setHillshade}/>
+  </div><aside><h2>{baseline?"Archived display comparison":"Current map verification"}</h2><MapLayerControl viewMode="DGT_2D" threeDUnavailableReason="Google 3D is not configured in this fixture." onViewModeChange={()=>undefined}/>
     <hr/><label>Open verification map bundle<input type="file" accept=".rockdev-map-pack" onChange={event=>{
       const file=event.target.files?.[0];if(!file)return;
       void verifyAndMountNationalMapPack(file,catalog).then(mounted=>{fixture.mountedPack=mounted;setPack(mounted.outerSha256);setPackError(undefined);})

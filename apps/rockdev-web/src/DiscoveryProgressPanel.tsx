@@ -1,7 +1,7 @@
 import {WorkspacePanel} from './WorkspacePanel.js';
 import {discoveryCoverageStage,type DiscoveryCoverageMode} from '@topomare/rockdev-contracts';
 import {useState} from 'react';
-import {Alert,Button,Segmented,Slider,Space,Switch,Tag,Typography} from 'antd';
+import {Alert,Button,Space,Tag,Typography} from 'antd';
 import type {DiscoveryScanCoverage as DiscoveryCoverage,DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,DiscoveryProgress} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {discoveryHeadline,scanAreaMessage,scanFailure,scanStages} from './discovery-progress.js';
@@ -33,10 +33,10 @@ function AreaCoverage({area}:{area:DiscoveryCoverageProperties}) {
     </div>;
   })}</div>;
 }
-export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,stale,coverageUpdating,coverageVisible,onCoverageVisible,coverageStale,coverageMode,onCoverageMode,coverageOpacity,onCoverageOpacity,selected,onSelect,
+export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,stale,coverageUpdating,coverageVisible,coverageStale,coverageMode,selected,onSelect,
   detailsOpen,onDetailsOpen,onLocate,onRefresh,visibleCandidates,filtered}:{online:boolean;canAdmin:boolean;progress:DiscoveryProgress|undefined;
-  coverage:DiscoveryCoverage|undefined;error:string|undefined;stale:boolean;coverageUpdating?:boolean;coverageVisible:boolean;onCoverageVisible:(v:boolean)=>void;
-  coverageStale:boolean;coverageMode:DiscoveryCoverageMode;onCoverageMode:(m:DiscoveryCoverageMode)=>void;coverageOpacity:number;onCoverageOpacity:(v:number)=>void;
+  coverage:DiscoveryCoverage|undefined;error:string|undefined;stale:boolean;coverageUpdating?:boolean;coverageVisible:boolean;
+  coverageStale:boolean;coverageMode:DiscoveryCoverageMode;
   selected:DiscoveryCoverageProperties|undefined;onSelect:(v:DiscoveryCoverageProperties|undefined)=>void;detailsOpen:boolean;onDetailsOpen:(v:boolean)=>void;
   onLocate:(v:[number,number])=>void;onRefresh:()=>void;visibleCandidates:number;filtered:boolean}) {
   const [busy,setBusy]=useState(false),[actionError,setActionError]=useState<string>();
@@ -60,10 +60,6 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
     {error?<Typography.Text type="warning">{error}</Typography.Text>:null}
     <Space wrap><Button size="small" onClick={open}>Details</Button>
       <Button size="small" disabled={!online} onClick={onRefresh}>Refresh</Button></Space>
-    <div className="map-tool-toggle"><Typography.Text>Scan coverage</Typography.Text><Switch size="small" aria-label="Show scan coverage" checked={coverageVisible} onChange={onCoverageVisible}/></div>
-    {coverageVisible?<><Segmented aria-label="Coverage source" value={coverageMode} onChange={onCoverageMode}
-      options={[{value:'COMBINED',label:'Combined'},{value:'LIDAR',label:'LiDAR'},{value:'VISUAL',label:'Imagery'}]}/>
-      <label>Coverage opacity<Slider min={0} max={100} value={Math.round(coverageOpacity*100)} onChange={v=>onCoverageOpacity(v/100)}/></label></>:null}
     <div className="discovery-view-status"><Typography.Text strong>{online?'This map view':'Downloaded coverage snapshot'}</Typography.Text>
       {!online&&coverage?<Typography.Paragraph type="secondary">Saved {date(coverage.generatedAt)} · covers the downloaded region. Live job status is unavailable.</Typography.Paragraph>:null}
       {coverageUpdating?<div role="status">Updating this view…</div>:coverage?.summary?<AreaCoverage area={coverage.summary}/>:<div>{!coverage?(coverageVisible?'Checking coverage…':'Coverage layer is off'):'No survey coverage here'}</div>}

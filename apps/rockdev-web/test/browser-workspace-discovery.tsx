@@ -1,5 +1,6 @@
 // Explicit local browser regression: a synthetic actor, real Workspace/provider,
 // and network fixtures supplied by the runner. No authentication or field writes.
+import {AppShell} from '../../../packages/web-ui/src/shell.js';
 import { createRoot } from "react-dom/client";
 import { ConfigProvider } from "antd";
 import maplibregl from "maplibre-gl";
@@ -41,8 +42,7 @@ maplibregl.Map.prototype.addControl = function (...args) {
 const session = { authenticated: true as const,
   user: { id: "10000000-0000-4000-8000-000000000099", displayName: "Local browser regression actor" } };
 createRoot(document.getElementById("root")!).render(<ConfigProvider>
-  <main style={{ padding: 16 }}>
-    <p>Local regression · synthetic actor and API responses · no field writes</p>
+  <AppShell title="RockDev" subtitle="Discover · Develop · Sync · Publish" userName="Synthetic test actor" showSignOut={false}>
     <RockdevOfflineProvider session={session}><RockdevWorkspace /></RockdevOfflineProvider>
-  </main>
+  </AppShell>
 </ConfigProvider>);

@@ -13,7 +13,7 @@ export function updateRasterLayers(map:MapLibreMap,layers:readonly MapLayerDescr
     const layer=layers.find(l=>l.id===state.id);if(!layer)continue;
     // URL normalizes braces in paths; restore only MapLibre's tile placeholders.
     const id='rockdev-raster-'+layer.id,url=layer.tiles.startsWith('pmtiles://')?layer.tiles:
-      new URL(layer.tiles,window.location.origin).href.replace(/%7B(z|x|y)%7D/gi,'{$1}');
+      new URL(layer.tiles,window.location.origin).href.replace(/%7B(z|x|y|bbox-epsg-3857)%7D/gi,'{$1}');
     const source=map.getSource(id) as RasterTileSource|undefined;
     if(source&&((source.url??source.tiles?.[0])!==url)){map.removeLayer(id);map.removeSource(id);}
     if(!map.getSource(id))map.addSource(id,{type:'raster',...(url.startsWith('pmtiles://')?{url}:{tiles:[url]}),tileSize:256,minzoom:layer.minimumZoom,maxzoom:layer.maximumZoom,

@@ -3,7 +3,6 @@ import { DrawpileAuthPage } from "./DrawpileAuthPage.js";
 import {
   configuredCatalogReviewUrl,
   configuredDrawpileClientUrl,
-  configuredMerginProjectUrl,
 } from "./config.js";
 import { RockdevWorkspace } from "./RockdevWorkspace.js";
 import { RockdevOfflineProvider } from "./RockdevOfflineContext.js";
@@ -18,17 +17,10 @@ function RockdevHome({
   session: BrowserSession;
   offlineBootstrap?: OfflineBootstrap;
 }) {
-  let merginUrl: string | undefined;
-  let merginConfigurationError: string | undefined;
   let drawpileClientOrigin: string | undefined;
   let drawpileConfigurationError: string | undefined;
   let catalogReviewUrlTemplate: string | undefined;
   let catalogReviewConfigurationError: string | undefined;
-  try {
-    merginUrl = configuredMerginProjectUrl(import.meta.env.VITE_ROCKDEV_MERGIN_URL);
-  } catch (error) {
-    merginConfigurationError = error instanceof Error ? error.message : "Invalid Mergin URL.";
-  }
   try {
     drawpileClientOrigin = configuredDrawpileClientUrl(
       import.meta.env.VITE_ROCKDEV_DRAWPILE_CLIENT_URL,
@@ -68,8 +60,6 @@ function RockdevHome({
         showSignOut={!offlineBootstrap}
       >
         <RockdevWorkspace
-        {...(merginUrl ? { merginUrl } : {})}
-        {...(merginConfigurationError ? { merginError: merginConfigurationError } : {})}
         {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
         {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
         {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}

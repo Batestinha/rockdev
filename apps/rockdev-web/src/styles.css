@@ -583,3 +583,34 @@ body {
 .priority-selection-summary{margin-block:10px;display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:12px}
 
 .priority-rules .priority-rule{padding:12px 0;border-top:1px solid #d7e0e8;display:grid;gap:8px}.priority-condition{display:grid;gap:6px;border-left:3px solid #cbd5e1;padding:8px}.priority-rules .ant-select{min-width:180px;max-width:100%}.priority-rules small{color:#526579}.priority-rules input[type=text]{max-width:100%}
+
+/* The workspace map owns the remaining viewport; its rail can be hidden. */
+.rockdev-map-workspace { grid-template-columns: minmax(0, 1fr) 352px; gap: 8px; margin-top: 8px; }
+.rockdev-map-workspace.panel-collapsed { grid-template-columns: minmax(0, 1fr); }
+.rockdev-map-workspace .site-map { height: max(320px, calc(100dvh - var(--workspace-map-top, 180px) - 8px)); }
+.rockdev-tool-rail { max-height: max(320px, calc(100dvh - var(--workspace-map-top, 180px) - 8px)); box-sizing: border-box; }
+.rockdev-tool-rail[hidden] { display: none; }
+.rockdev-command-bar .ant-card-body { padding: 6px 8px; }
+nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
+.rockdev-map-legend { display: block; width: auto; min-width: 100px; height: auto; max-height: calc(100% - 48px); top: 10px; right: 10px; padding: 0; }
+.rockdev-map-legend[open] { width: 236px; }
+.rockdev-map-legend > summary { cursor: pointer; padding: 8px 10px; font-weight: 600; }
+.map-legend-content { display: grid; gap: 10px; padding: 0 10px 10px; }
+.map-legend-content p { margin: 4px 0; }
+.map-legend-content section + section { border-top: 1px solid #dce4de; padding-top: 8px; }
+.legend-outline { width: 16px; height: 16px; border: 2px solid; flex-shrink: 0; }
+.map-context-menu { position: fixed; z-index: 1050; min-width: 218px; max-width: calc(100vw - 16px); padding: 5px; border: 1px solid #c8d5cd; border-radius: 9px; background: #fff; box-shadow: 0 6px 24px #17382d33; }
+.map-context-coordinate { padding: 7px 9px; color: #52645b; font-size: 12px; border-bottom: 1px solid #e4ebe6; }
+.map-context-menu button { display: block; width: 100%; border: 0; padding: 9px; border-radius: 4px; text-align: left; color: #17382d; font: inherit; background: none; cursor: pointer; }
+.map-context-menu button:hover, .map-context-menu button:focus-visible { background: #e8f2ec; outline: 2px solid #1677ff; outline-offset: -2px; }
+.map-context-menu button:disabled { color: #88968e; cursor: default; }
+@media (max-width: 800px) {
+  .rockdev-map-workspace { padding-bottom: 0; }
+  .rockdev-map-workspace .site-map { height: max(280px, calc(64dvh - var(--workspace-map-top, 180px) - 8px)); }
+  .rockdev-map-workspace.panel-collapsed .site-map { height: max(320px, calc(100dvh - var(--workspace-map-top, 180px) - 8px)); }
+  .rockdev-tool-rail { max-height: 36dvh; }
+  .rockdev-map-legend { position: absolute; align-self: auto; margin-top: 0; height: auto; max-height: calc(100% - 45px); }
+  .rockdev-command-actions { width: auto; }
+}
+
+.raster-layer-row > label { display: block; margin-top: 8px; }

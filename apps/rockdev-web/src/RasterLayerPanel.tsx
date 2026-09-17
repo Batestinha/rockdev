@@ -1,33 +1,39 @@
+import type {ReactNode} from 'react';
 import {Alert,Button,Collapse,Slider,Space,Switch,Typography} from 'antd';
 import type {MapLayerDescriptor,MapLayerState,MapLayerInspection} from '@topomare/rockdev-contracts';
 
-export function RasterLayerPanel({layers,states,onChange,onInspect,inspectLayer,error,inspection,inspecting,online}: {
+export function RasterLayerPanel({layers,states,onChange,onInspect,inspectLayer,error,inspection,inspecting,online,children,threeD=false}: {
+  children?:ReactNode;threeD?:boolean;
   layers:readonly MapLayerDescriptor[];states:MapLayerState[];onChange:(s:MapLayerState[])=>void;
   onInspect:(id:string)=>void;inspectLayer:string|undefined;error:string|undefined;
   inspection:MapLayerInspection|undefined;inspecting:boolean;online:boolean;
 }) {
   const update=(id:string,patch:Partial<MapLayerState>)=>onChange(states.map(s=>s.id===id?{...s,...patch}:s));
-  const move=(index:number,offset:number)=>{const next=[...states],other=next[index+offset];if(!other)return;
-    next[index+offset]=next[index]!;next[index]=other;onChange(next);};
-  return <section aria-label="Raster overlays" className="raster-layer-panel">
-    <Typography.Title level={5}>Raster overlays</Typography.Title>
-    <Typography.Paragraph type="secondary">Top layer first. Places, trails and discovery markers remain visible above rasters.</Typography.Paragraph>
+  const shownStates=states.filter(s=>layers.some(l=>l.id===s.id));
+  const move=(index:number,offset:number)=>{const other=shownStates[index+offset];if(!other)return;
+    const next=[...states],from=next.findIndex(s=>s.id===shownStates[index]!.id),to=next.findIndex(s=>s.id===other.id);
+    next[to]=next[from]!;next[from]=other;onChange(next);};
+  return <section aria-label="Map layers" className="raster-layer-panel">
+    <Typography.Title level={5}>Layers</Typography.Title>
+    {children}
+    <Typography.Paragraph type="secondary">Raster layers · top layer first. Places, discovery and scan coverage stay above them.</Typography.Paragraph>
     {error?<Alert type="warning" message={error}/>:null}
-    {states.map((state,index)=>{const layer=layers.find(l=>l.id===state.id);if(!layer)return null;
-      const unavailable=layer.availability!=='READY'||(!online&&!layer.offlineAllowed);
+    {threeD?<Typography.Paragraph type="secondary">Raster layers are shown in 2D. Their settings are retained in 3D.</Typography.Paragraph>:null}
+    {shownStates.map((state,index)=>{const layer=layers.find(l=>l.id===state.id);if(!layer)return null;
+      const unavailable=threeD||layer.availability!=='READY'||(!online&&!layer.offlineAllowed);
       return <div key={state.id} className="raster-layer-row">
         <div className="map-tool-toggle"><Typography.Text strong>{layer.title}</Typography.Text>
           <Switch size="small" aria-label={`Show ${layer.title}`} checked={state.visible} onChange={visible=>update(state.id,{visible})}/></div>
-        {unavailable?<Typography.Text role="status" type="secondary">{!online&&!layer.offlineAllowed?'Online service':layer.availability==='PUBLISHING'?'Publishing retained source data…':layer.availability==='FAILED'?'Publication needs attention':'No published data in this view'}</Typography.Text>:null}
+        {unavailable?<Typography.Text role="status" type="secondary">{threeD?'Shown in 2D':!online&&!layer.offlineAllowed?'Online service':layer.availability==='PUBLISHING'?'Publishing retained source data…':layer.availability==='FAILED'?'Publication needs attention':'No published data in this view'}</Typography.Text>:null}
         {state.visible?<><Slider min={0} max={100} value={Math.round(state.opacity*100)} ariaLabelForHandle={`${layer.title} opacity`}
           onChange={opacity=>update(state.id,{opacity:opacity/100})}/>
           <Space wrap><Button size="small" disabled={index===0} aria-label={`Move ${layer.title} up`} onClick={()=>move(index,-1)}>↑</Button>
-            <Button size="small" disabled={index===states.length-1} aria-label={`Move ${layer.title} down`} onClick={()=>move(index,1)}>↓</Button>
-            <Button size="small" type={inspectLayer===state.id?'primary':'default'} disabled={unavailable}
-              onClick={()=>onInspect(state.id)}>Inspect {layer.kind==='GEOLOGY'?'sheet':'layer'}</Button></Space></>:null}
+            <Button size="small" disabled={index===shownStates.length-1} aria-label={`Move ${layer.title} down`} onClick={()=>move(index,1)}>↓</Button>
+            {layer.id!=='openstreetmap'&&layer.id!=='ortofotos'?<Button size="small" type={inspectLayer===state.id?'primary':'default'} disabled={unavailable}
+              onClick={()=>onInspect(state.id)}>Inspect {layer.kind==='GEOLOGY'?'sheet':'layer'}</Button>:null}</Space></>:null}
         <Collapse size="small" ghost items={[{key:'legend',label:'Legend & source',children:<>
           {layer.legend.length?<div className="raster-legend">{layer.legend.map(stop=><span key={stop.value}><i style={{background:stop.color}}/>{stop.value}{layer.units}</span>)}</div>:null}
-          {layer.provider?<><a href={layer.provider.url} target="_blank" rel="noreferrer">{layer.provider.title} · sheet legends & notes</a><p>{layer.provider.note}</p><small>{layer.provider.attribution}</small></>:null}
+          {layer.provider?<><a href={layer.provider.url} target="_blank" rel="noreferrer">{layer.provider.title} · {layer.kind==='GEOLOGY'?'sheet legends & notes':'source & attribution'}</a><p>{layer.provider.note}</p><small>{layer.provider.attribution}</small></>:null}
           {layer.sources.map(s=><p key={s.sourceSha256}><strong>{s.sourceId}</strong> · {s.nativeResolutionMetres} m native<br/>
             {s.acquiredAt?new Date(s.acquiredAt).toLocaleDateString():'Acquisition date unavailable'} · {s.verticalDatum??'Vertical datum unavailable'}<br/>
             {s.attribution} · {s.license}<br/><small>Version {s.sourceVersion} · {s.sourceSha256.slice(0,12)}</small></p>)}

@@ -1,3 +1,4 @@
+import type {MapContextPoint} from './MapContextMenu.js';
 import {attachPrioritySelection,type SelectionOperation,type SelectionGesture} from './priority-selection.js';
 import {updateRasterLayers} from "./map-raster-layers.js";
 import type {
@@ -622,7 +623,7 @@ export function PlaceMap({
   imageryRefresh=0, detectorCandidates = [], showDetectorCandidates = false, selectedDetectorCandidateId,
   markerPlacementEnabled = false, draftMarker, navigation,
   geometryDraft, geometryFrame,
-  onDetectorCandidateSelect, onDraftMarkerChange,
+  onDetectorCandidateSelect, onDraftMarkerChange, onMapContextMenu,
   onTrailSegment, onTerrainMeasurement, onViewportChange,
   namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
@@ -669,6 +670,7 @@ export function PlaceMap({
   onDetectorCandidateSelect?: (candidateId: string) => void;
   onCoordinatePick: (longitude: number, latitude: number) => void;
   onDraftMarkerChange?: (coordinate: [number, number]) => void;
+  onMapContextMenu?: (point:MapContextPoint|undefined)=>void;
   onTrailSegment?: (facts: TrailSegmentFacts) => void;
   onTerrainMeasurement?: (measurement: TerrainMeasurement) => void;
   onViewportChange?: (viewport: {
@@ -684,6 +686,7 @@ export function PlaceMap({
   discoveryLocate?: { coordinate: [number, number]; revision: number };
   onBuildingSelect?: (facts: BuildingMapFacts) => void;
 }) {
+  const contextMenuRef=useRef(onMapContextMenu);contextMenuRef.current=onMapContextMenu;
   const selectionRef=useRef({selectionMode,onSelectionGesture});selectionRef.current={selectionMode,onSelectionGesture};
   const inspectionRef=useRef({inspectCoordinate,onInspectCoordinate});inspectionRef.current={inspectCoordinate,onInspectCoordinate};
   const activeRef = useRef(active); activeRef.current = active;
@@ -823,6 +826,7 @@ export function PlaceMap({
     };
     initializeWhenMapStyleReady(instance, initializeInteractiveMap);
     instance.on("click", async (event) => {
+      contextMenuRef.current?.(undefined);
       if(inspectionRef.current.inspectCoordinate){inspectionRef.current.onInspectCoordinate?.([event.lngLat.lng,event.lngLat.lat]);return;}
       if(selectingScanCellsRef.current)return;
 
@@ -959,10 +963,13 @@ export function PlaceMap({
         ? "crosshair" : hits.length > 0 ? "pointer" : "";
     });
     instance.on("contextmenu", (event) => {
-      if (!coordinatePickingRef.current && terrainToolRef.current === "NONE") {
-        onDraftMarkerChangeRef.current?.([event.lngLat.lng, event.lngLat.lat]);
+      event.preventDefault();
+      if (!coordinatePickingRef.current && !selectingScanCellsRef.current && terrainToolRef.current === "NONE") {
+        const rect=instance.getCanvas().getBoundingClientRect();
+        contextMenuRef.current?.({coordinate:[event.lngLat.lng,event.lngLat.lat],x:rect.left+event.point.x,y:rect.top+event.point.y});
       }
     });
+    instance.on("movestart",()=>contextMenuRef.current?.(undefined));
     instance.on("moveend", () => {
       activeTerrainSource.current = applyTerrainSource(
         mapCatalog,
@@ -1023,15 +1030,11 @@ export function PlaceMap({
   },[scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds,coverageMode,coverageOpacity,mapRevision]);
 
   useEffect(()=>{
-    const instance=map.current;
-    if(!instance||!loaded.current||!mapCatalog||!imageryRefresh)return;
-    const imagery=mapCatalog.sources.find(source=>source.sourceId===baseSourceId);
-    if(imagery?.kind!=='XYZ_RASTER'||!usesVectorFallback(imagery))return;
-    const source=instance.getSource(sourceName(mapCatalog,imagery)) as maplibregl.RasterTileSource|undefined;
-    source?.setTiles([`${imagery.urlTemplate}${imagery.urlTemplate.includes('?')?'&':'?'}recovery=${imageryRefresh}`]);
-  },[baseSourceId,imageryRefresh,mapCatalog,mapRevision]);
-
-  useEffect(()=>{if(map.current&&loaded.current)updateRasterLayers(map.current,rasterLayers,rasterStates,online);},[rasterLayers,rasterStates,online,mapRevision]);
+    if(!map.current||!loaded.current)return;
+    const displayLayers=rasterLayers.map(layer=>layer.id==='ortofotos'&&imageryRefresh&&!layer.tiles.startsWith('pmtiles://')?
+      {...layer,tiles:`${layer.tiles}${layer.tiles.includes('?')?'&':'?'}recovery=${imageryRefresh}`}:layer);
+    updateRasterLayers(map.current,displayLayers,rasterStates,online);
+  },[rasterLayers,rasterStates,online,mapRevision,imageryRefresh]);
   useEffect(()=>{const instance=map.current;if(!instance||!loaded.current)return;
     onRasterError?.(undefined);
     const error=(event:{sourceId?:string})=>{const layer=rasterLayers.find(l=>'rockdev-raster-'+l.id===event.sourceId);

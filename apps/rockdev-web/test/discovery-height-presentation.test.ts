@@ -48,7 +48,7 @@ describe("discovery height review presentation",()=>{
     expect(render(candidate(12,[],"CLIFF_TO_APRON"))).not.toContain("predictions require an exposed height of 2–5 m");
   });
   it("groups possible objects separately from plausible search locations in the rendered legend",()=>{
-    const html=renderToStaticMarkup(createElement(MapLegend));
+    const html=renderToStaticMarkup(createElement(MapLegend,{candidates:true}));
     const direct=html.match(/role="group" aria-label="Direct boulder detection">([\s\S]*?)<\/div>/)?.[1];
     const location=html.match(/role="group" aria-label="Plausible location to find boulders">([\s\S]*?)<\/div>/)?.[1];
     expect(direct).toContain("Boulder candidate");

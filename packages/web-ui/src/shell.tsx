@@ -19,9 +19,10 @@ export function AppShell({
     <Layout style={{ minHeight: "100vh", background: "#f5f5f0" }}>
       <Layout.Header
         style={{
-          minHeight: 72,
+          minHeight: 48,
+          lineHeight: 1.3,
           height: "auto",
-          padding: "14px clamp(20px, 5vw, 72px)",
+          padding: "6px 16px",
           background: "#17382d",
           display: "flex",
           alignItems: "center",
@@ -33,14 +34,14 @@ export function AppShell({
           <Typography.Title level={3} style={{ color: "white", margin: 0 }}>
             {title}
           </Typography.Title>
-          <Typography.Text style={{ color: "#c5d9d0" }}>{subtitle}</Typography.Text>
+          <Typography.Text style={{ color: "#c5d9d0", fontSize: 12 }}>{subtitle}</Typography.Text>
         </div>
         <Space wrap>
           <Typography.Text style={{ color: "white" }}>{userName}</Typography.Text>
           {showSignOut ? <SignOutButton /> : null}
         </Space>
       </Layout.Header>
-      <Layout.Content style={{ padding: "clamp(20px, 5vw, 72px)" }}>{children}</Layout.Content>
+      <Layout.Content style={{ padding: "8px" }}>{children}</Layout.Content>
     </Layout>
   );
 }

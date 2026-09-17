@@ -1,10 +1,11 @@
 import {FROZEN_MAP_CHANGED,frozenMapLayers,inspectFrozenLayer} from "./offline-map-layers.js";
-import {useEffect,useRef,useState} from 'react';
+import {workspaceRasterLayers,WORKSPACE_RASTER_IDS,defaultRasterState} from './workspace-map-layers.js';
+import {useEffect,useMemo,useRef,useState} from 'react';
 import {MapLayerCatalogSchema,MapLayerStateSchema,MapLayerInspectionSchema,
-  type MapLayerCatalog,type MapLayerState,type MapLayerInspection} from '@topomare/rockdev-contracts';
+  type MapLayerCatalog,type MapLayerState,type MapLayerInspection,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 const storageKey='rockdev-map-layers-v1';
-function savedLayers():MapLayerState[]{try{return MapLayerStateSchema.array().max(16).parse(JSON.parse(localStorage.getItem(storageKey)??'[]'));}catch{return [];}}
+function savedLayers():MapLayerState[]{try{return MapLayerStateSchema.array().max(16).parse(JSON.parse(localStorage.getItem(storageKey)??'[]')).filter(s=>WORKSPACE_RASTER_IDS.has(s.id));}catch{return [];}}
 export async function inspectMapLayer(id:string,revision:string,coordinates:[number,number][],sourceSha256?:string,signal?:AbortSignal) {
   const q=sourceSha256?'?sourceSha256='+sourceSha256:'';
   const response=await apiRequest(`/v4/rockdev/map-layers/${id}/${revision}/inspect${q}`,{method:'POST',
@@ -12,21 +13,25 @@ export async function inspectMapLayer(id:string,revision:string,coordinates:[num
   if(!response.ok)throw Error(`Layer inspection unavailable (${response.status})`);
   return MapLayerInspectionSchema.parse(await response.json());
 }
-export function useMapLayers(online:boolean,viewport:{west:number;south:number;east:number;north:number}|undefined,sourceSha256?:string) {
+export function useMapLayers(online:boolean,viewport:{west:number;south:number;east:number;north:number}|undefined,sourceSha256?:string,mapCatalog?:RockdevMapCatalog) {
   const [catalog,setCatalog]=useState<MapLayerCatalog>(),[states,setStates]=useState(savedLayers);
+  const layers=useMemo(()=>workspaceRasterLayers(catalog?.layers??[],mapCatalog),[catalog,mapCatalog]);
+  useEffect(()=>{setStates(current=>{
+    const fresh=layers.filter(l=>!current.some(s=>s.id===l.id)),local=(id:string)=>id==='openstreetmap'||id==='ortofotos';
+    return [...fresh.filter(l=>!local(l.id)).map(defaultRasterState),...current.filter(s=>WORKSPACE_RASTER_IDS.has(s.id)),...fresh.filter(l=>local(l.id)).map(defaultRasterState)];
+  });},[layers]);
   const [error,setError]=useState<string>(),[inspection,setInspection]=useState<MapLayerInspection>();
   const [inspecting,setInspecting]=useState(false),[inspectLayer,setInspectLayer]=useState<string>();
   const pending=useRef<AbortController|undefined>(undefined);
   const west=Math.max(-32,viewport?.west??0),east=Math.min(-6,viewport?.east??0),south=Math.max(30,viewport?.south??0),north=Math.min(43,viewport?.north??0);
   const query=east>west&&north>south?new URLSearchParams({west:String(west),east:String(east),south:String(south),north:String(north),...(sourceSha256?{sourceSha256}:{})}).toString():'';
   useEffect(()=>{const mounted=()=>{if(online)return;const pack=frozenMapLayers();setCatalog(pack?.catalog);setInspection(undefined);setError(undefined);
-    if(pack)setStates(current=>pack.catalog.layers.map(l=>current.find(s=>s.id===l.id)??{id:l.id,visible:true,opacity:.65}));};
+};
     mounted();window.addEventListener(FROZEN_MAP_CHANGED,mounted);return()=>window.removeEventListener(FROZEN_MAP_CHANGED,mounted);},[online]);
   useEffect(()=>{if(!online||!query)return;const c=new AbortController();let timer:ReturnType<typeof setTimeout>;
     const load=async()=>{try{const r=await apiRequest('/v4/rockdev/map-layers?'+query,{signal:c.signal});if(!r.ok)throw Error(`Map layers unavailable (${r.status})`);
       const next=MapLayerCatalogSchema.parse(await r.json());if(c.signal.aborted)return;setCatalog(next);setError(undefined);
-      setStates(current=>[...current.filter(s=>next.layers.some(l=>l.id===s.id)),...next.layers.filter(l=>!current.some(s=>s.id===l.id))
-        .map(l=>({id:l.id,visible:l.kind==='IMAGERY',opacity:l.kind==='IMAGERY'?1:0.65}))]);
+
     }catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:'Map layers unavailable');}
     finally{if(!c.signal.aborted)timer=setTimeout(()=>void load(),30000);}};
     timer=setTimeout(()=>void load(),150);return()=>{c.abort();clearTimeout(timer);};},[online,query]);
@@ -38,5 +43,5 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
     try{const result=online?await inspectMapLayer(layer.id,layer.revision,[coordinate],sourceSha256,c.signal):await inspectFrozenLayer(layer.id,[coordinate]);if(!c.signal.aborted){setInspection(result);setError(undefined);}}
     catch(e){if(!c.signal.aborted)setError(e instanceof Error?e.message:'Layer inspection unavailable');}
     finally{if(!c.signal.aborted)setInspecting(false);}};
-  return {catalog,states,setStates,error,inspection,inspecting,inspectLayer,setInspectLayer,inspect};
+  return {catalog,layers,states,setStates,error,inspection,inspecting,inspectLayer,setInspectLayer,inspect};
 }
