@@ -1,10 +1,10 @@
 # Discovery progress and mainland imagery
 
 Discovery exposes authenticated, read-only `/v5/rockdev/detector/progress` and
-`/v5/rockdev/detector/coverage` projections. The first separates acquisition,
+`/v7/rockdev/detector/coverage` projections. The first separates acquisition,
 registration, LiDAR scans and imagery scans. A worker is running only while its
 lease is valid and processing is enabled. The second uses indexed footprints,
-clips them to the reviewed mainland boundary and viewport, and coarsens its grid
+selects fixed native grid cells intersecting the survey and viewport, and coarsens its grid
 to keep responses below 500 features. Coverage describes processed source
 extents; nodata gaps and field suitability are not established by completion.
 
@@ -14,6 +14,22 @@ admin pause/resume controls. Polling stops in hidden tabs and offline. Failed
 refreshes retain the last response, clearly marked stale. Completion revisions
 refresh candidates even when a completed scan found zero candidates. A queued
 replacement preserves the fact that an earlier scan completed.
+
+**Data downloads** shows queue and capacity waits, source inventory checks,
+downloading, per-file verification/storage, source registration and readiness for
+scanning. Recent areas show verified file counts and bytes, stored files, worker
+heartbeats, completion time, retry time and a map location button. Verified-byte
+progress excludes the file currently in transit. Download evidence remains
+separate from scan completion and field review.
+
+The orange **Downloading data now** map state requires a current DGT claim or
+heartbeat lease and a downloading event. An expired lease, paused area or failed
+job cannot remain live. Verification has its own state. Current transfers take
+precedence over earlier processed sources in all three coverage source modes;
+the selected area's scan and source measurements remain visible. Global status
+explains when the bounded processing backlog or pending source registration
+prevents another area from downloading. The coverage route is explicitly admitted
+by Platform's authorization gateway with the existing `rockdev.view` permission.
 
 The Protomaps `water` layer contains both lines and polygons. Filling its river
 lines created large triangular false lakes around Évora. Explicit geometry filters
@@ -49,9 +65,9 @@ separate indicators.
 ## Scan admission and controls
 
 The detailed grid represents 512 × 512 m prediction cores. At wider zoom levels,
-8 km and 32 km polygons summarize those cores; they are not larger prediction
-jobs. Source acquisition uses its own 8 km grid. Coverage polygons are clipped
-to the surveyed land and available source extents. The legend uses the same
+2,048 m, 8,192 m and 32,768 m polygons summarize those cores; they are not larger prediction
+jobs. Source acquisition uses its own 8 km grid. Coverage polygons keep their full
+square shape; measured source areas disclose gaps inside them. The legend uses the same
 polygon fills and borders as the map. Viewport refreshes retain existing coverage
 until the replacement arrives, and unchanged GeoJSON does not rebuild sources.
 

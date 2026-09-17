@@ -1,6 +1,7 @@
 import type {DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,DiscoveryProgress} from '@topomare/rockdev-contracts';
 
-export const scanStages={AWAITING_DATA:{label:'Awaiting data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Downloading data',color:'#c66a0a',symbol:'↓'},
+export const scanStages={AWAITING_DATA:{label:'Awaiting data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Downloading data now',color:'#c66a0a',symbol:'↓'},
+  VALIDATING:{label:'Verifying downloaded data',color:'#b45309',symbol:'◇'},
   PREPARING:{label:'Preparing scans',color:'#c66a0a',symbol:'◇'},QUEUED:{label:'Queued',color:'#1266d3',symbol:'◷'},
   SCANNING:{label:'Scanning now',color:'#9333ea',symbol:'▶'},PARTIAL:{label:'Partly processed',color:'#0e8a68',symbol:'◐'},
   SKIPPED:{label:'Skipped before scanning',color:'#855b3a',symbol:'×'},SCANNED:{label:'Processed',color:'#0e8a68',symbol:'✓'},NO_COVERAGE:{label:'No usable data',color:'#475569',symbol:'×'}} as const;

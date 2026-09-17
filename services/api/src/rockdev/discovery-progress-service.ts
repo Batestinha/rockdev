@@ -2,6 +2,7 @@ import type {PoolClient} from "pg";
 import {DiscoveryCoverageQuerySchema,DiscoveryScanCoverageSchema,DiscoveryProgressSchema,discoveryCoverageStage,
   type DiscoveryScanCoverageProperties as DiscoveryCoverageProperties} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
+import {discoveryAcquisitionsSql as acquisitions,discoveryDownloadProgress} from './discovery-download-progress.js';
 
 const counts=(filter='true')=>`jsonb_build_object('total',count(*) FILTER(WHERE ${filter}),
   'completed',count(*) FILTER(WHERE ${filter} AND state='COMPLETED'),
@@ -14,12 +15,6 @@ const jobs=`SELECT j.*,p.paused,(j.state='RUNNING' AND j.lease_until>clock_times
   CASE WHEN j.payload ? 'terrain' THEN 'LIDAR' WHEN j.payload ? 'imagery' THEN 'VISUAL' ELSE j.payload->>'modality' END modality
   FROM rockdev.discovery_jobs j JOIN rockdev.national_processing_control p USING(territory)
   WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED'`;
-const acquisitions=`SELECT c.*,p.paused,f.geometry,
-  EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=c.id) registered,
-  (SELECT state FROM rockdev.dgt_acquisition_job_events e WHERE e.job_id=c.acquisition_job_id
-    ORDER BY e.occurred_at DESC,e.recorded_at DESC,e.id DESC LIMIT 1) download_state
-  FROM rockdev.national_acquisition_cells c JOIN rockdev.discovery_acquisition_footprints f ON f.cell_id=c.id
-  JOIN rockdev.national_processing_control p ON p.territory='MAINLAND'`;
 const work=`SELECT j.id,j.kind,j.modality,CASE WHEN j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS') THEN 'PREPARING'
   WHEN j.state='SKIPPED' THEN 'SKIPPED' WHEN j.state='NO_DATA' THEN 'NO_COVERAGE' WHEN j.state='COMPLETED' THEN 'SCANNED' WHEN j.running THEN 'SCANNING' ELSE 'QUEUED' END stage,
   CASE WHEN f.geometry IS NOT NULL THEN jsonb_build_array(ST_X(ST_PointOnSurface(f.geometry)),ST_Y(ST_PointOnSurface(f.geometry)))
@@ -50,17 +45,19 @@ export async function discoveryProgress(pool:DatabasePool) {
       FROM jobs`)).rows[0]!;
     const acquisition=(await c.query(`WITH areas AS (${acquisitions}) SELECT count(*)::int total,
       count(*) FILTER(WHERE NOT registered AND state NOT IN ('EMPTY','REGISTER','FAILED','COMPLETED')
-        AND NOT(state='DOWNLOAD' AND coalesce(download_state IN ('DOWNLOADING','VALIDATING','PUBLISHING'),false) AND NOT paused AND failure_code IS NULL))::int awaiting,
-      count(*) FILTER(WHERE state='DOWNLOAD' AND download_state IN ('DOWNLOADING','VALIDATING','PUBLISHING') AND NOT paused AND failure_code IS NULL)::int downloading,
+        AND download_phase NOT IN ('DOWNLOADING','VALIDATING'))::int awaiting,
+      count(*) FILTER(WHERE download_phase='DOWNLOADING')::int downloading,
+      count(*) FILTER(WHERE download_phase='VALIDATING')::int validating,
       count(*) FILTER(WHERE NOT registered AND state IN ('REGISTER','COMPLETED'))::int preparing,
       count(*) FILTER(WHERE registered)::int registered,count(*) FILTER(WHERE state='EMPTY')::int unavailable,
-      count(*) FILTER(WHERE failure_code IS NOT NULL AND state<>'FAILED')::int retrying,
-      count(*) FILTER(WHERE state='FAILED')::int "needsAttention" FROM areas`)).rows[0]!;
+      count(*) FILTER(WHERE download_phase='RETRYING')::int retrying,
+      count(*) FILTER(WHERE download_phase='NEEDS_ATTENTION')::int "needsAttention" FROM areas`)).rows[0]!;
+    const downloads=await discoveryDownloadProgress(c);
     const active=(await c.query(`WITH jobs AS (${jobs}) ${work} WHERE j.running ORDER BY j.queued_at LIMIT 8`)).rows;
-    const downloading=(await c.query(`WITH areas AS (${acquisitions}) SELECT id,'DOWNLOAD' kind,NULL modality,'DOWNLOADING' stage,
+    const downloading=(await c.query(`WITH areas AS (${acquisitions}) SELECT id,'DOWNLOAD' kind,NULL modality,download_phase stage,
       jsonb_build_array(ST_X(ST_PointOnSurface(geometry)),ST_Y(ST_PointOnSurface(geometry))) center,NULL "completedAt",
       CASE WHEN failure_code IS NOT NULL THEN retry_after ELSE NULL END "retryAt",failure_code "failureCode",attempts,paused,NULL "checkpointAt"
-      FROM areas WHERE NOT paused AND failure_code IS NULL AND state='DOWNLOAD' AND download_state IN ('DOWNLOADING','VALIDATING','PUBLISHING') LIMIT 1`)).rows;
+      FROM areas WHERE download_phase IN ('DOWNLOADING','VALIDATING') LIMIT 1`)).rows;
     const recent=(await c.query(`WITH jobs AS (${jobs}) ${work} WHERE j.kind='SCAN' AND j.state IN ('COMPLETED','SKIPPED','NO_DATA') ORDER BY coalesce(j.finished_at,j.completed_at) DESC,j.id DESC LIMIT 20`)).rows;
     const problems=(await c.query(`WITH jobs AS (${jobs}) ${work} WHERE j.retrying AND NOT j.running ORDER BY j.retry_after,j.id LIMIT 20`)).rows;
     const acquisitionProblems=(await c.query(`WITH areas AS (${acquisitions}) SELECT id,'DOWNLOAD' kind,NULL modality,
@@ -74,7 +71,7 @@ export async function discoveryProgress(pool:DatabasePool) {
       CROSS JOIN LATERAL (SELECT ST_Transform(ST_SetSRID(ST_MakePoint(cell_x*512+256,cell_y*512+256),3763),4326) p) location
       ORDER BY (state IN ('WAITING_DATA','QUEUED','RUNNING')) DESC,requested_at DESC,cell_x,cell_y LIMIT 100`)).rows;
     const response=DiscoveryProgressSchema.parse(iso({schemaVersion:5,contract:'topomare.rockdev.discovery-progress.v5',generatedAt:new Date(),
-      ...summary,manualCells,acquisition,active:[...active,...downloading].slice(0,8),recent,problems:[...acquisitionProblems,...problems].slice(0,20),plans}));
+      ...summary,manualCells,acquisition,downloads,active:[...active,...downloading].slice(0,8),recent,problems:[...acquisitionProblems,...problems].slice(0,20),plans}));
     await c.query('COMMIT');return response;
   }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
 }
@@ -95,8 +92,8 @@ const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),
       false running,(a.failure_code IS NOT NULL AND a.state<>'FAILED') retrying,a.paused,false updating,
       NULL::timestamptz last_completed_at,a.retry_after,a.failure_code,
       (a.state='FAILED') attention,NOT a.registered AND a.state<>'EMPTY' awaiting,
-      a.state='EMPTY' unavailable,a.state='DOWNLOAD' AND a.download_state IN ('DOWNLOADING','VALIDATING','PUBLISHING') AND NOT a.paused AND a.failure_code IS NULL downloading,
-      NOT a.registered AND a.state IN ('REGISTER','COMPLETED') preparing
+      a.state='EMPTY' unavailable,a.download_phase='DOWNLOADING' downloading,a.download_phase='VALIDATING' validating,
+      a.download_phase='REGISTERING' preparing
     FROM grid g JOIN areas a ON a.cell_x*8000<(g.i+1)*$5 AND (a.cell_x+1)*8000>g.i*$5
       AND a.cell_y*8000<(g.j+1)*$5 AND (a.cell_y+1)*8000>g.j*$5
       AND a.geometry && g.geometry AND ST_Relate(a.geometry,g.geometry,'T********')
@@ -104,7 +101,7 @@ const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),
     -- Assign each 512 m core by its native origin. Geographic boundary touches
     -- must not give a neighbouring cell a running/completed job it does not own.
     SELECT g.i,g.j,'s:'||s.job_id,s.modality,s.state,s.running,s.retrying,s.paused,s.updating,
-      s.last_completed_at,s.retry_after,s.failure_code,false,false,s.state='NO_DATA',false,false
+      s.last_completed_at,s.retry_after,s.failure_code,false,false,s.state='NO_DATA',false,false,false
     FROM grid g JOIN scans s ON floor((s.core->>0)::double precision/$5)=g.i
       AND floor((s.core->>1)::double precision/$5)=g.j
   ), grouped AS (
@@ -113,12 +110,13 @@ const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),
       'paused',bool_or(paused),'updating',bool_or(updating),'retrying',count(*) FILTER(WHERE retrying AND NOT running),
       'needsAttention',count(*) FILTER(WHERE attention),'lastCompletedAt',max(last_completed_at),
       'retryAt',min(retry_after) FILTER(WHERE retrying),'failureCode',min(failure_code) FILTER(WHERE retrying OR attention OR state IN ('NO_DATA','SKIPPED')),
-      'stage',CASE WHEN bool_or(running) THEN 'SCANNING'
+      'stage',CASE WHEN bool_or(downloading) THEN 'DOWNLOADING' WHEN bool_or(validating) THEN 'VALIDATING'
+        WHEN bool_or(running) THEN 'SCANNING'
         WHEN count(*) FILTER(WHERE modality IS NOT NULL AND last_completed_at IS NOT NULL)>0
           AND (bool_or(awaiting) OR bool_or(modality IS NOT NULL AND state IN ('QUEUED','RUNNING'))) THEN 'PARTIAL'
         WHEN count(*) FILTER(WHERE modality IS NOT NULL AND last_completed_at IS NOT NULL)>0 THEN 'SCANNED'
         WHEN count(*) FILTER(WHERE modality IS NOT NULL AND state IN ('QUEUED','RUNNING'))>0 THEN 'QUEUED'
-        WHEN bool_or(downloading) THEN 'DOWNLOADING' WHEN bool_or(preparing) THEN 'PREPARING'
+        WHEN bool_or(preparing) THEN 'PREPARING'
         WHEN count(*) FILTER(WHERE state='SKIPPED')>0 AND NOT bool_or(awaiting) THEN 'SKIPPED'
         WHEN bool_or(awaiting) THEN 'AWAITING_DATA' ELSE 'NO_COVERAGE' END) properties
     FROM inputs GROUP BY i,j
@@ -132,7 +130,7 @@ function aggregate(features:DiscoveryCoverageProperties[]):DiscoveryCoverageProp
   const sum=(key:'scans'|'lidar'|'imagery')=>({total:features.reduce((n,f)=>n+f[key].total,0),completed:features.reduce((n,f)=>n+f[key].completed,0),
     running:features.reduce((n,f)=>n+f[key].running,0),queued:features.reduce((n,f)=>n+f[key].queued,0),retrying:features.reduce((n,f)=>n+f[key].retrying,0),skipped:features.reduce((n,f)=>n+f[key].skipped,0),unavailable:features.reduce((n,f)=>n+f[key].unavailable,0)});
   const stages=features.map(f=>f.stage),scans=sum('scans');
-  const stage=stages.includes('SCANNING')?'SCANNING':stages.includes('DOWNLOADING')?'DOWNLOADING':stages.includes('PREPARING')?'PREPARING':
+  const stage=stages.includes('DOWNLOADING')?'DOWNLOADING':stages.includes('VALIDATING')?'VALIDATING':stages.includes('SCANNING')?'SCANNING':stages.includes('PREPARING')?'PREPARING':
     stages.every(s=>s==='SCANNED')?'SCANNED':stages.some(s=>s==='SCANNED'||s==='PARTIAL')?'PARTIAL':stages.includes('QUEUED')?'QUEUED':stages.includes('AWAITING_DATA')?'AWAITING_DATA':stages.includes('SKIPPED')?'SKIPPED':'NO_COVERAGE';
   return {...features[0]!,id:'view',stage,scans,lidar:sum('lidar'),imagery:sum('imagery'),areas:features.reduce((n,f)=>n+f.areas,0),
     paused:features.some(f=>f.paused),retrying:features.reduce((n,f)=>n+f.retrying,0),needsAttention:features.reduce((n,f)=>n+f.needsAttention,0),

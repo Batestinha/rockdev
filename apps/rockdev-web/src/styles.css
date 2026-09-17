@@ -275,6 +275,10 @@ body {
 .discovery-view-status { padding-top: 9px; border-top: 1px solid #edf0ed; }
 .discovery-work-row { display: flex; flex-direction: column; gap: 4px; padding: 9px 0; border-bottom: 1px solid #edf0ed; }
 .discovery-work-row button { align-self: flex-start; }
+.download-lifecycle { display: flex; flex-direction: column; gap: 5px; padding: 10px 0; border-block: 1px solid #dce3e0; }
+.download-lifecycle > button { align-self: flex-start; }
+.download-lifecycle summary { cursor: pointer; padding: 5px 0; font-weight: 600; }
+.download-lifecycle-steps { padding-left: 22px; display: flex; flex-direction: column; gap: 3px; }
 .discovery-progress-card .ant-space { row-gap: 6px; }
 
 .legend-symbol {

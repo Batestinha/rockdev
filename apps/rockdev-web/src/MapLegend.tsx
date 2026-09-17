@@ -23,11 +23,11 @@ export function MapLegend({scanCoverage=false,scanCellSize}:{scanCoverage?:boole
       <Typography.Text strong>Map legend</Typography.Text>
       {scanCoverage?<section className="legend-scan-coverage" aria-label="Scan coverage key">
         <Typography.Text strong>Scan coverage</Typography.Text>
-        <div className="legend-scan-stages">{(['SCANNED','SCANNING','QUEUED','PARTIAL','AWAITING_DATA'] as const).map(stage=><span className="legend-row" key={stage}>
+        <div className="legend-scan-stages">{(['SCANNED','SCANNING','DOWNLOADING','QUEUED','PARTIAL','AWAITING_DATA'] as const).map(stage=><span className="legend-row" key={stage}>
           <ScanStatusSwatch stage={stage}/>{scanStages[stage].label}</span>)}
         </div>
         <details><summary>Other scan states & grid</summary>
-          {(['DOWNLOADING','PREPARING','SKIPPED','NO_COVERAGE'] as const).map(stage=><span className="legend-row" key={stage}>
+          {(['VALIDATING','PREPARING','SKIPPED','NO_COVERAGE'] as const).map(stage=><span className="legend-row" key={stage}>
             <ScanStatusSwatch stage={stage}/>{scanStages[stage].label}</span>)}
           <Typography.Text type="secondary">{scanCellSize?(scanCellSize===512?'512 × 512 m scan cells.':`${scanCellSize.toLocaleString()} m summaries of 512 m scan cells. Zoom in for individual cells.`):'Each scan processes a 512 × 512 m cell.'} Square outlines stay fixed. Source data can have gaps inside a cell. LiDAR and imagery scan separately.</Typography.Text>
           <Typography.Text type="secondary">Yellow outline: selected. Red outline: needs attention. Paused or stale results retain their status colours.</Typography.Text>

@@ -6,6 +6,7 @@ import type {DiscoveryScanCoverage as DiscoveryCoverage,DiscoveryScanCoveragePro
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {discoveryHeadline,scanAreaMessage,scanFailure,scanStages} from './discovery-progress.js';
 import {ScanStatusSwatch} from './ScanStatusSwatch.js';
+import {DownloadLifecycle} from './DownloadLifecycle.js';
 
 const date=(s:string|null)=>s?new Date(s).toLocaleString():'No completed progress yet';
 const location=(c:[number,number]|null)=>c?`${c[1].toFixed(3)}, ${c[0].toFixed(3)}`:'Mainland';
@@ -42,7 +43,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
     const r=await apiRequest(path,{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)});
     if(!r.ok)throw Error(`Could not update processing (${r.status})`);setActionError(undefined);onRefresh();
   }catch(e){setActionError(e instanceof Error?e.message:'Could not update processing');}finally{setBusy(false);}};
-  const area=selected??coverage?.summary,active=progress?.active[0];
+  const area=selected?(coverage?.features.find(f=>f.id===selected.id)?.properties??selected):coverage?.summary,active=progress?.active[0];
   const title=!progress?(online?'Checking discovery progress…':'Connect to load discovery progress'):stale?(online?'Discovery status is out of date':'Offline · last received status'):discoveryHeadline(progress);
   const open=()=>{onSelect(undefined);onDetailsOpen(true);};
   return <section className="discovery-progress-card" aria-label="Discovery progress">
@@ -50,7 +51,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
     <div role="status" className="discovery-live-status"><span aria-hidden="true">{stale?'◷':active?'▶':progress?.paused?'Ⅱ':'○'}</span> {title}</div>
     {progress?<><Typography.Text strong>Mainland · scan jobs</Typography.Text><ScanOverview value={progress.scans}/>
       {progress.scans.running===0?<Typography.Text>No prediction scan is running now.</Typography.Text>:null}
-      <Typography.Text type="secondary">{progress.acquisition.awaiting.toLocaleString()} survey areas awaiting data · {progress.acquisition.downloading+progress.acquisition.preparing} acquiring or preparing</Typography.Text>
+      <Typography.Text type="secondary">{progress.acquisition.downloading} downloading data now · {progress.acquisition.validating} verifying · {progress.acquisition.preparing} preparing scans</Typography.Text>
       {progress.scans.skipped||progress.scans.unavailable||progress.scans.retrying?<Typography.Text type="secondary">{progress.scans.skipped} skipped · {progress.scans.unavailable} without usable data · {progress.scans.retrying} waiting to retry</Typography.Text>:null}
       {active?<Typography.Text>{active.modality==='LIDAR'?'LiDAR':active.modality==='VISUAL'?'Imagery':scanStages[active.stage].label} · {location(active.center)}</Typography.Text>:null}
       <Typography.Text type="secondary">Last progress: {date(progress.lastProgressAt)}</Typography.Text></>:null}
@@ -58,6 +59,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
     <Space wrap><Button size="small" onClick={open}>Details</Button>
       {active?.center?<Button size="small" onClick={()=>onLocate(active.center!)}>Show active area</Button>:null}
       <Button size="small" disabled={!online} onClick={onRefresh}>Refresh</Button></Space>
+    <DownloadLifecycle downloads={progress?.downloads} online={online} stale={stale} onLocate={onLocate}/>
     <div className="map-tool-toggle"><Typography.Text>Scan coverage</Typography.Text><Switch size="small" aria-label="Show scan coverage" checked={coverageVisible} onChange={onCoverageVisible}/></div>
     {coverageVisible?<><Segmented aria-label="Coverage source" value={coverageMode} onChange={onCoverageMode}
       options={[{value:'COMBINED',label:'Combined'},{value:'LIDAR',label:'LiDAR'},{value:'VISUAL',label:'Imagery'}]}/>
@@ -85,7 +87,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
         {progress?<><Counts title="Mainland · LiDAR" value={progress.lidar}/><Counts title="Mainland · Imagery" value={progress.imagery}/>
           <div><Typography.Text strong>Source acquisition</Typography.Text>
             <div>{progress.acquisition.registered} / {progress.acquisition.total} areas registered for discovery</div>
-            <div>{progress.acquisition.awaiting} awaiting data · {progress.acquisition.downloading} acquiring · {progress.acquisition.preparing} preparing</div>
+            <div>{progress.acquisition.awaiting} awaiting data · {progress.acquisition.downloading} downloading · {progress.acquisition.validating} verifying · {progress.acquisition.preparing} preparing</div>
             <div>{progress.acquisition.unavailable} without provider coverage · {progress.acquisition.retrying} retry scheduled · {progress.acquisition.needsAttention} need attention</div>
             <Typography.Text type="secondary">Inputs arrive in stages. Registered scan totals grow as more areas are acquired.</Typography.Text></div>
           {canAdmin?<Space wrap>

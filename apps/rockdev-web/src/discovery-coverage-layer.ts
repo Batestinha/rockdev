@@ -4,7 +4,7 @@ import {scanStages} from './discovery-progress.js';
 import {setMapSourceData} from './map-source-data.js';
 
 export function scanCoverageStyle(stage:keyof typeof scanStages,{stale=false,paused=false,needsAttention=0,retrying=0}={}) {
-  const opacity=stage==='SCANNING'?0.38:stage==='SCANNED'?0.28:stage==='QUEUED'?0.23:stage==='PARTIAL'?0.19:0.10;
+  const opacity=stage==='SCANNING'||stage==='DOWNLOADING'?0.38:stage==='SCANNED'?0.28:stage==='VALIDATING'?0.30:stage==='QUEUED'?0.23:stage==='PARTIAL'?0.19:0.10;
   // Pausing or losing connectivity must not erase which cells were completed.
   return {color:scanStages[stage].color,opacity:opacity*(stale?0.7:1),
     borderColor:needsAttention?'#dc2626':retrying?'#c66a0a':scanStages[stage].color,
@@ -49,6 +49,8 @@ export function updateDiscoveryCoverageLayer(map:MapLibreMap,coverage:DiscoveryC
     paint:{'line-color':['get','borderColor'],'line-width':2,'line-dasharray':[3,3]}},before);
   if(!map.getLayer(source+'-active'))map.addLayer({id:source+'-active',type:'line',source,filter:['==',['get','stage'],'SCANNING'],
     paint:{'line-color':scanStages.SCANNING.color,'line-width':4}},before);
+  if(!map.getLayer(source+'-download'))map.addLayer({id:source+'-download',type:'line',source,filter:['in',['get','stage'],['literal',['DOWNLOADING','VALIDATING']]],
+    paint:{'line-color':['get','color'],'line-width':4}},before);
   if(!map.getLayer(source+'-attention'))map.addLayer({id:source+'-attention',type:'line',source,filter:['!=',['get','color'],['get','borderColor']],
     paint:{'line-color':['get','borderColor'],'line-width':3}},before);
   if(!map.getLayer(source+'-selected'))map.addLayer({id:source+'-selected',type:'line',source,filter:['==',['get','selected'],true],

@@ -2,7 +2,19 @@ import {z} from 'zod';
 import {IsoDateTimeSchema,UuidSchema} from './common.js';
 import {RockdevGeoJsonAreaSchema} from './rockdev-map.js';
 
-export const DiscoveryStageSchema=z.enum(['AWAITING_DATA','DOWNLOADING','PREPARING','QUEUED','SCANNING','PARTIAL','SCANNED','SKIPPED','NO_COVERAGE']);
+export const DiscoveryStageSchema=z.enum(['AWAITING_DATA','DOWNLOADING','VALIDATING','PREPARING','QUEUED','SCANNING','PARTIAL','SCANNED','SKIPPED','NO_COVERAGE']);
+export const DiscoveryDownloadPhaseSchema=z.enum(['QUEUED','DISCOVERING','WAITING_FOR_WORKER','DOWNLOADING','VALIDATING','REGISTERING','READY','NO_DATA','RETRYING','NEEDS_ATTENTION','PAUSED']);
+export const DiscoveryDownloadsSchema=z.object({
+  status:z.enum(['QUEUED','DISCOVERING','DOWNLOADING','VALIDATING','REGISTERING','WAITING_FOR_REGISTRATION','WAITING_FOR_PROCESSING','RETRYING','NEEDS_ATTENTION','PAUSED','DISABLED','IDLE']),
+  queuedAreas:z.number().int().nonnegative(),processingBacklog:z.number().int().nonnegative(),backlogLimit:z.number().int().positive().nullable(),
+  lastActivityAt:IsoDateTimeSchema.nullable(),recent:z.array(z.object({
+    cellId:UuidSchema,jobId:UuidSchema.nullable(),phase:DiscoveryDownloadPhaseSchema,center:z.tuple([z.number(),z.number()]),
+    totalFiles:z.number().int().nonnegative(),validatedFiles:z.number().int().nonnegative(),publishedFiles:z.number().int().nonnegative(),
+    totalBytes:z.number().nonnegative(),validatedBytes:z.number().nonnegative(),startedAt:IsoDateTimeSchema.nullable(),
+    lastActivityAt:IsoDateTimeSchema,completedAt:IsoDateTimeSchema.nullable(),heartbeatAt:IsoDateTimeSchema.nullable(),workerAlive:z.boolean(),
+    failureCode:z.string().max(128).nullable(),retryAt:IsoDateTimeSchema.nullable(),
+  }).strict()).max(10),
+}).strict();
 export const DiscoveryWorkCountsSchema=z.object({total:z.number().int().nonnegative(),queued:z.number().int().nonnegative(),
   running:z.number().int().nonnegative(),completed:z.number().int().nonnegative(),retrying:z.number().int().nonnegative(),skipped:z.number().int().nonnegative().default(0),unavailable:z.number().int().nonnegative().default(0)}).strict();
 export const DiscoverySourceCoverageSchema=z.object({
@@ -30,11 +42,13 @@ export const DiscoveryProgressSchema=z.object({schemaVersion:z.literal(5),contra
     reason:z.string().max(128).nullable(),center:z.tuple([z.number(),z.number()])}).strict()).max(100).default([]),
   generatedAt:IsoDateTimeSchema,paused:z.boolean(),priority:z.number().int().min(0).max(100),scans:DiscoveryWorkCountsSchema,lidar:DiscoveryWorkCountsSchema,imagery:DiscoveryWorkCountsSchema,
   acquisition:z.object({total:z.number().int().nonnegative(),awaiting:z.number().int().nonnegative(),downloading:z.number().int().nonnegative(),
+    validating:z.number().int().nonnegative().default(0),
     preparing:z.number().int().nonnegative(),registered:z.number().int().nonnegative(),unavailable:z.number().int().nonnegative(),
     retrying:z.number().int().nonnegative(),needsAttention:z.number().int().nonnegative()}).strict(),
   lastProgressAt:IsoDateTimeSchema.nullable(),resultsRevision:z.string().max(160),
   active:z.array(WorkSchema).max(8),recent:z.array(WorkSchema).max(20),problems:z.array(WorkSchema).max(20),
   plans:z.array(z.object({id:UuidSchema,failed:z.number().int().nonnegative()})).max(10),
+  downloads:DiscoveryDownloadsSchema.optional(),
 }).strict();
 export const DiscoveryCoverageQuerySchema=z.object({west:z.coerce.number().min(-180).max(180),south:z.coerce.number().min(-85).max(85),
   east:z.coerce.number().min(-180).max(180),north:z.coerce.number().min(-85).max(85),zoom:z.coerce.number().min(0).max(24)})
@@ -55,6 +69,8 @@ export type DiscoveryCoverageMode='COMBINED'|'LIDAR'|'VISUAL';
 export function discoveryCoverageStage(area:DiscoveryScanCoverageProperties,mode:DiscoveryCoverageMode='COMBINED') {
   const modes=mode==='COMBINED'?['lidar','imagery'] as const:mode==='LIDAR'?['lidar'] as const:['imagery'] as const;
   const counts=modes.map(key=>area[key]),sources=modes.map(key=>area.sourceCoverage[key]);
+  // New input transfers remain visible even when an earlier source was processed.
+  if(area.stage==='DOWNLOADING'||area.stage==='VALIDATING')return area.stage;
   if(counts.some(v=>v.running>0))return 'SCANNING' as const;
   const complete=sources.every(v=>v.measuredAreaSquareMetres>=area.cellAreaSquareMetres-0.01&&
     v.validAreaSquareMetres!==null&&v.validAreaSquareMetres>=area.cellAreaSquareMetres-0.01&&v.processedAreaSquareMetres!==null&&
@@ -65,6 +81,6 @@ export function discoveryCoverageStage(area:DiscoveryScanCoverageProperties,mode
   if(counts.some(v=>v.completed>0)||sources.some(v=>(v.processedAreaSquareMetres??0)>0))return 'PARTIAL' as const;
   if(pending)return 'QUEUED' as const;
   if(counts.some(v=>v.skipped>0)&&counts.every(v=>v.total===v.skipped))return 'SKIPPED' as const;
-  if(area.stage==='DOWNLOADING'||area.stage==='PREPARING')return area.stage;
+  if(area.stage==='PREPARING')return area.stage;
   return 'AWAITING_DATA' as const;
 }

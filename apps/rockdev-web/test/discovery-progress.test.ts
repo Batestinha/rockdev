@@ -24,4 +24,9 @@ describe('discovery lifecycle presentation',()=>{
     expect(discoveryHeadline(p)).toBe('Waiting for a worker');expect(discoveryHeadline({...p,paused:true})).toContain('paused');
     expect(discoveryCoverageGeoJson(undefined,false,true).features).toHaveLength(0);
   });
+  it('shows a current download over earlier processed results in every source view',()=>{
+    const downloading={...area,stage:'DOWNLOADING' as const};
+    for(const mode of ['COMBINED','LIDAR','VISUAL'] as const)expect(discoveryCoverageStage(downloading,mode)).toBe('DOWNLOADING');
+    expect(discoveryCoverageStage({...downloading,stage:'VALIDATING'})).toBe('VALIDATING');
+  });
 });
