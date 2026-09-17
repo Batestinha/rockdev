@@ -160,9 +160,14 @@ export class NationalTileService {
   }
   async browserTile(sourceId:string,revision:string,z:number,x:number,y:number):Promise<TileDelivery> {
     tileBounds(z,x,y);
-    if(revision!==this.catalog.catalogVersion) throw new NationalTileError("catalog_revision_unavailable",409);
     const source=sourceId==="ortofotos"?undefined:this.catalog.coverage.find(s=>s.sourceId===sourceId);
-    if(sourceId!=="ortofotos" && !source) throw new NationalTileError("source_not_found",404);
+    // Tile URLs and frozen pack files bind the imagery source, whose revision
+    // can remain stable when unrelated layers change the overall catalog.
+    const sourceVersion=sourceId==="ortofotos"
+      ?this.catalog.sources.find(s=>s.sourceId===sourceId&&s.kind==="XYZ_RASTER"&&"mosaic" in s&&s.mosaic)?.sourceVersion
+      :source?.sourceVersion;
+    if(!sourceVersion) throw new NationalTileError("source_not_found",404);
+    if(revision!==sourceVersion) throw new NationalTileError("source_revision_unavailable",409);
     const candidates=coverageAtTile(source?[source]:this.catalog.coverage,z,x,y);
     const key=createHash("sha256").update(canonicalJson({deliveryVersion:2,revision,sourceId,z,x,y,sources:candidates})).digest("hex");
     const hit=await this.cache.get(key).catch(()=>undefined);if(hit)return {bytes:hit,complete:true};

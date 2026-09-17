@@ -67,8 +67,8 @@ async function intercept(event){
     }
     if(url.origin!=="https://rockdev.topomare.de")return await cdp("Fetch.continueRequest",{requestId});
     if(++requests>2000)throw new Error("Browser map request count exceeded its bound");
-    const tile=/^\/api\/v4\/rockdev\/map-tiles\/ortofotos\/[^/]+\/(\d+)\/(\d+)\/(\d+)\.png$/u.exec(url.pathname);
-    if(tile){const item=await imagery.browserTile("ortofotos",catalog.catalogVersion,Number(tile[1]),Number(tile[2]),Number(tile[3]));
+    const tile=/^\/api\/v4\/rockdev\/map-tiles\/ortofotos\/([^/]+)\/(\d+)\/(\d+)\/(\d+)\.png$/u.exec(url.pathname);
+    if(tile){const item=await imagery.browserTile("ortofotos",tile[1],Number(tile[2]),Number(tile[3]),Number(tile[4]));
       return await fulfill(requestId,item.bytes,200,"image/png");}
     if(!/^\/maps\/[A-Za-z0-9._-]+\.pmtiles$/u.test(url.pathname))throw new Error("Browser attempted a non-map production URL");
     const range=request.headers.Range??request.headers.range;

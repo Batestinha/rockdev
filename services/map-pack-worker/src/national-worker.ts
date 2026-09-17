@@ -169,7 +169,7 @@ export class NationalMapPackWorker {
         for(const [z,x,y] of remaining.slice(0,64)) {
           await admit(root,8*1024**2);
           let bytes:Buffer;
-          if(file.kind==='ORTHOPHOTO_MOSAIC')bytes=await service.tile('ortofotos',plan.catalog.catalogVersion,z,x,y);
+          if(file.kind==='ORTHOPHOTO_MOSAIC')bytes=await service.tile(file.sourceId,file.sourceVersion,z,x,y);
           else {
             if(!layer||!layer.modality||layer.kind==='GEOLOGY'||layer.delivery!=='IMMUTABLE')throw Error('Offline layer binding is invalid');
             const candidates=(await client.query(publishedMapRowsSql,[layer.revision,...publishedTileBounds(z,x,y),layer.modality,plan.request.sourceSha256??null,129])).rows as PublishedMapRow[];

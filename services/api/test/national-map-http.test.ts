@@ -1,12 +1,58 @@
-import {readFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {RockdevMapCatalogV4Schema} from '@topomare/rockdev-contracts';
+import sharp from 'sharp';
+import {RockdevMapCatalogV3Schema,RockdevMapCatalogV4Schema,rectangle,tileBounds} from '@topomare/rockdev-contracts';
+import {nationalMapCatalog,nationalCoverageSeed} from '../../../scripts/tests/national-map-catalog-fixture.js';
 import {createServer} from '../src/server.js';
 import {DiscoveryService} from '../src/rockdev/discovery-service.js';
 import {NationalTileService} from '../src/rockdev/national-tile-service.js';
 const catalog=RockdevMapCatalogV4Schema.parse(JSON.parse(await readFile(new URL('../../../ops/production/test-fixtures/discovery-geospatial.json',import.meta.url),'utf8')).catalog);
 describe('national map HTTP boundaries',()=>{
-  afterEach(()=>vi.restoreAllMocks());
+  afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();});
+  it('serves the exact advertised source revision when it differs from the catalog revision',async()=>{
+    const legacy=RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(new URL('../../../scripts/tests/current-geospatial-fixture.json',import.meta.url),'utf8')).catalog);
+    const deployed=nationalMapCatalog(legacy),coordinates=[9,243,196] as const;
+    const source=deployed.sources.find(s=>s.sourceId==='ortofotos');
+    if(source?.kind!=='XYZ_RASTER')throw Error('National imagery fixture is missing');
+    source.sourceVersion='imagery-independent-revision';
+    source.urlTemplate=`https://example.test/api/v4/rockdev/map-tiles/ortofotos/${source.sourceVersion}/{z}/{x}/{y}.png`;
+    deployed.coverage=[{...nationalCoverageSeed()[0]!,coverage:rectangle(tileBounds(...coordinates)),hosted:[]}];
+    const pixels=await sharp({create:{width:256,height:256,channels:4,background:{r:24,g:112,b:64,alpha:1}}}).png().toBuffer();
+    const upstream=vi.fn(async()=>new Response(Buffer.from(pixels),{headers:{'content-type':'image/png'}}));
+    vi.stubGlobal('fetch',upstream);
+    const cacheRoot=await mkdtemp(join(tmpdir(),'rockdev-tile-revision-'));
+    const access={runAuthorized:vi.fn(async(_request,operation)=>operation({topomareUserId:'018fd3dd-7f55-7c33-b2c7-66c6f7f14d01'}))};
+    const server=createServer({pool:{query:vi.fn(async()=>({rows:[]}))} as never,access:access as never,
+      catalogProposals:{submit:vi.fn()} as never,catalogEvidenceToken:'catalog-evidence-service-token-000001',mapCatalog:deployed,
+      nationalMap:{cacheRoot,archiveRoot:'/unused-archives'},featureFlags:{spatialEpoch:true,dgtAcquisition:false,discovery:true}});
+    const headers={authorization:'Bearer isolated-map-http-fixture'};
+    try {
+      const advertised=RockdevMapCatalogV4Schema.parse((await server.inject({url:'/v4/rockdev/map-catalog',headers})).json()).sources.find(s=>s.sourceId==='ortofotos');
+      if(advertised?.kind!=='XYZ_RASTER')throw Error('Advertised imagery fixture is missing');
+      const url=new URL(advertised.urlTemplate.replace('{z}',String(coordinates[0])).replace('{x}',String(coordinates[1])).replace('{y}',String(coordinates[2]))).pathname.replace(/^\/api/u,'');
+      expect((await server.inject(url)).statusCode).toBe(401);
+      expect(upstream).not.toHaveBeenCalled();
+      for(const revision of [deployed.catalogVersion,'retired-imagery-revision']) {
+        const rejected=await server.inject({url:url.replace(source.sourceVersion,revision),headers});
+        expect(rejected.statusCode).toBe(409);expect(rejected.json()).toEqual({error:'source_revision_unavailable'});
+      }
+      expect(upstream).not.toHaveBeenCalled();
+      const response=await server.inject({url,headers});
+      expect(response.statusCode).toBe(200);expect(response.headers['content-type']).toBe('image/png');
+      expect(response.headers['x-rockdev-imagery']).toBe('complete');
+      const decoded=await sharp(response.rawPayload).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+      expect([decoded.info.width,decoded.info.height]).toEqual([256,256]);
+      expect([...decoded.data.subarray(0,4)]).toEqual([24,112,64,255]);
+      expect(upstream).toHaveBeenCalledTimes(1);
+      const frozen=new NationalTileService(deployed,{get:async()=>undefined,put:async()=>{}});
+      expect(await frozen.tile(source.sourceId,source.sourceVersion,...coordinates)).toEqual(response.rawPayload);
+      const individual=deployed.coverage[0]!;
+      expect((await frozen.browserTile(individual.sourceId,individual.sourceVersion,...coordinates)).complete).toBe(true);
+      await expect(frozen.browserTile('missing-source',source.sourceVersion,...coordinates)).rejects.toMatchObject({status:404});
+    } finally {await server.close();await rm(cacheRoot,{recursive:true,force:true});}
+  });
   it('authenticates compact pages and details, and marks partial imagery as non-cacheable',async()=>{
     const access={runAuthorized:vi.fn(async(_request,operation)=>operation({topomareUserId:'018fd3dd-7f55-7c33-b2c7-66c6f7f14d01'}))};
     const page=vi.spyOn(DiscoveryService.prototype,'map').mockResolvedValue({schemaVersion:6,contract:'topomare.rockdev.discovery-map.v6',candidates:[],nextCursor:null});

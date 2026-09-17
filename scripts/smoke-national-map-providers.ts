@@ -9,6 +9,8 @@ const catalogPath=resolve(process.argv[2]!),output=resolve(process.argv[3]!);
 if(![4,5].includes(process.argv.length)||catalogPath==="/"||output==="/")throw new Error("usage: smoke-national-map-providers.ts /absolute/deployed-catalog.json /absolute/output [/absolute/archive-root]");
 const raw=JSON.parse(await readFile(catalogPath,"utf8"));
 const catalog=RockdevMapCatalogV4Schema.parse(raw);
+const imagery=catalog.sources.find(source=>source.sourceId==='ortofotos'&&source.kind==='XYZ_RASTER'&&'mosaic' in source&&source.mosaic);
+if(!imagery)throw new Error('National orthophoto source is unavailable');
 await mkdir(output,{recursive:true,mode:0o700});
 const service=new NationalTileService(catalog,{get:async()=>undefined,put:async()=>{}},{...(process.argv[4]?{archiveRoot:resolve(process.argv[4])}:{})});
 const tile=(longitude:number,latitude:number,z:number)=>({z,x:Math.floor((longitude+180)/360*2**z),y:Math.floor((1-Math.asinh(Math.tan(latitude*Math.PI/180))/Math.PI)/2*2**z)});
@@ -17,7 +19,7 @@ for(const [name,longitude,latitude] of [["porto",-8.61,41.15],["arrabida",-9.05,
   const coordinate=tile(longitude,latitude,17);
   const started=performance.now();
   try {
-    const delivery=await service.browserTile("ortofotos",catalog.catalogVersion,coordinate.z,coordinate.x,coordinate.y),bytes=delivery.bytes;
+    const delivery=await service.browserTile(imagery.sourceId,imagery.sourceVersion,coordinate.z,coordinate.x,coordinate.y),bytes=delivery.bytes;
     const decoded=await sharp(bytes,{limitInputPixels:256*256,failOn:'error'}).ensureAlpha().raw().toBuffer({resolveWithObject:true});
     if(decoded.info.width!==256||decoded.info.height!==256)throw Error('invalid decoded dimensions');
     const visiblePixels=decoded.data.reduce((count,n,i)=>count+(i%4===3&&n>0?1:0),0);
