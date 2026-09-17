@@ -12,6 +12,7 @@ import {canonicalJson,DiscoveryArtifactKeySchema,DiscoveryArtifactSchema,Discove
   type DiscoveryArtifact,type DiscoveryNativeRun,type DiscoveryWork,type DiscoveryWorkerProgress} from "@topomare/rockdev-contracts";
 import type { DiscoveryWorkerConfig } from "./config.js";
 import { nativeEnvironment } from "./native-environment.js";
+import {cleanScratch} from './storage-retention.js';
 
 const MiB=1024**2;
 const digest=(value:unknown)=>createHash("sha256").update(canonicalJson(value)).digest("hex");
@@ -92,6 +93,7 @@ export class DiscoveryWorker {
   }
   constructor(private readonly config:DiscoveryWorkerConfig,private readonly dependencies:DiscoveryWorkerDependencies={}) {this.fetcher=dependencies.fetch??globalThis.fetch;}
   requestStop():void {this.stopping=true;this.activeController?.abort();}
+  cleanupScratch(jobId?:string) {return cleanScratch(this.config.dataRoot,(action,body)=>this.api(action,body),jobId);}
   private async api(action:string,body:unknown):Promise<unknown|undefined> {
     const response=await this.fetcher(`${this.config.apiOrigin}/internal/v6/rockdev/discovery/${action}`,{method:"POST",headers:{authorization:`Bearer ${this.config.importToken}`,"content-type":"application/json"},body:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(120_000)});
     if(response.status===204)return undefined;
@@ -246,7 +248,7 @@ export class DiscoveryWorker {
   }
   async runOnce():Promise<boolean> {
     if(this.stopping)return false;
-    const claimed=await this.api("claim",{});if(!claimed)return false;const work=DiscoveryWorkSchema.parse(claimed);
+    const claimed=await this.api("claim",{});if(!claimed)return (await this.cleanupScratch()).jobs>0;const work=DiscoveryWorkSchema.parse(claimed);
     if(digest({kind:work.kind,payload:work.payload})!==work.workSha256)throw new Error("claimed work checksum mismatch");
     const started=performance.now(),directory=await managedPath(this.config.dataRoot,`discovery/jobs/${work.jobKey}/${this.config.imageDigest.slice(7)}`);await mkdir(directory,{recursive:true,mode:0o700});
     const controller=new AbortController();this.activeController=controller;if(this.stopping)controller.abort();let renewing=false;this.peakNodeRssMiB=process.memoryUsage().rss/MiB;this.peakNativeRssMiB=0;
@@ -262,6 +264,7 @@ export class DiscoveryWorker {
     const timer=setInterval(()=>{this.peakNodeRssMiB=Math.max(this.peakNodeRssMiB,process.memoryUsage().rss/MiB);if(renewing)return;renewing=true;
       void this.reportActivity?.().catch(()=>controller.abort()).finally(()=>{renewing=false;});
     },30_000);
+    let published=false;
     try {
       await this.stage('STARTING');
       let receipt:unknown;
@@ -306,8 +309,9 @@ export class DiscoveryWorker {
         this.peakNativeRssMiB=parsed.resources.peakRssMiB;receipt={...parsed,resources:await this.resources(started)};
       }
       if(work.kind!=='SCAN'&&work.kind!=='REFRESH_PRIORITIES')await this.stage('SAVING_RESULTS',1,2);
-      await this.api("publish",{jobId:work.jobId,leaseId:work.leaseId,workSha256:work.workSha256,receipt});return true;
+      await this.api("publish",{jobId:work.jobId,leaseId:work.leaseId,workSha256:work.workSha256,receipt});published=true;return true;
     } catch(error) {await this.api("failed",{jobId:work.jobId,leaseId:work.leaseId,code:controller.signal.aborted?"PAUSED_OR_LEASE_LOST":"DISCOVERY_STAGE_FAILED"}).catch(()=>undefined);throw error;}
-    finally {clearInterval(timer);await reporting.catch(()=>undefined);this.reportActivity=undefined;this.activeController=undefined;}
+    finally {clearInterval(timer);await reporting.catch(()=>undefined);this.reportActivity=undefined;this.activeController=undefined;
+      if(published)await this.cleanupScratch(work.jobId).catch(()=>{process.stderr.write('Completed scratch cleanup will be retried\n');});}
   }
 }

@@ -801,7 +801,7 @@ export function RockdevWorkspace({
     destination: [number, number],
   ) => {
     const client = routingClient.current;
-    if (!client || !routingReady) throw new Error("The offline Arrábida trail graph is not ready");
+    if (!client || !routingReady) throw new Error("The offline trail graph is not ready");
     setNavigationStatus("Calculating an offline walking path…");
     const route = await client.route({ start, destination });
     setNavigationRoute(route);
@@ -831,7 +831,7 @@ export function RockdevWorkspace({
 
   const beginNavigation = useCallback((destination: [number, number]) => {
     if (!routingReady) {
-      setNavigationStatus("The offline Arrábida trail graph is not ready.");
+      setNavigationStatus("The offline trail graph is not ready.");
       return;
     }
     setNavigationDestination(destination);

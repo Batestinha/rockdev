@@ -1,4 +1,5 @@
 import {freezeJobPriority,refreshCellPriority,pendingPriorityInputRefresh,queuePriorityInputRefresh,finishPriorityEvaluation,hasDynamicPriorityRules} from './discovery-priority-service.js';
+import {pendingScratchRetention} from './discovery-storage-service.js';
 import { pendingMapPublications, queueMapPublications, publishMapProducts } from "./discovery-map-publication.js";
 import { MapPublicationPayloadSchema } from "@topomare/rockdev-contracts";
 import { readFile } from "node:fs/promises";
@@ -93,7 +94,7 @@ export class DiscoveryService {
       AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp()) AND j.scan_gate_key IS DISTINCT FROM rockdev.discovery_scan_gate_key() LIMIT 1`)).rowCount)return true;
     if(await pendingManualDiscoveryScans(this.pool))return true;
     if(await pendingHumanFindSources(this.pool)||await pendingDiscoveryReconciliation(this.pool)||await this.learning.pending())return true;
-    return false;
+    return pendingScratchRetention(this.pool);
   }
   async claim():Promise<DiscoveryWork|undefined> {
     await queuePriorityInputRefresh(this.pool);

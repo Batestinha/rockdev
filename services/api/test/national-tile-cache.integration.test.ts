@@ -31,7 +31,10 @@ describe.skipIf(!file)("bounded national imagery cache",()=>{
       expect((await Promise.all(retained.map(async name=>(await stat(join(root,name))).size))).reduce((a,b)=>a+b,0)).toBeLessThanOrEqual(10);
       const total=(await pool.query("SELECT sum(byte_size)::int n FROM rockdev.national_tile_cache WHERE cache_key=ANY($1::text[])",[keys])).rows[0].n;
       expect(total).toBe(6);
-      await symlink(join(root,keys[2]!),join(root,keys[3]!));
+      await pool.query("UPDATE rockdev.national_tile_cache SET last_used_at=clock_timestamp()-interval '8 days' WHERE cache_key=$1",[keys[2]]);
+      await new NationalTileCache(pool,root,100).put(keys[0]!,bytes);
+      expect(await cache.get(keys[2]!)).toBeUndefined();expect(await cache.get(keys[0]!)).toEqual(bytes);
+      await symlink(join(root,keys[0]!),join(root,keys[3]!));
       await expect(cache.get(keys[3]!)).rejects.toThrow();
     } finally {
       await pool.query("DELETE FROM rockdev.national_tile_cache WHERE cache_key=ANY($1::text[])",[keys]);

@@ -224,12 +224,8 @@ services:
       - /var/cache/nginx:rw,noexec,nosuid,nodev,size=16m,uid=101,gid=101,mode=0750
       - /var/run:rw,noexec,nosuid,nodev,size=1m,uid=101,gid=101,mode=0750
     networks: [map-acquisition]
-    environment:
-      ROCKDEV_MAP_IMAGERY_FILE_NAME: ${ROCKDEV_MAP_IMAGERY_FILE_NAME:?set manifest-derived imagery filename}
-      ROCKDEV_MAP_GEOLOGY_FILE_NAME: ${ROCKDEV_MAP_GEOLOGY_FILE_NAME:-}
-      ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME: ${ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME:-}
     healthcheck:
-      test: [CMD-SHELL, "for f in portugal.pmtiles $$ROCKDEV_MAP_IMAGERY_FILE_NAME arrabida-trails-v1.pmtiles arrabida-base-dem-v1.pmtiles arrabida-lidar-dem-v2.pmtiles arrabida-lidar-slope-v2.pmtiles arrabida-lidar-contours-v2.pmtiles; do test -r /usr/share/nginx/html/$$f || exit 1; done; for f in $$ROCKDEV_MAP_GEOLOGY_FILE_NAME $$ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME; do test -z \"$$f\" || test -r /usr/share/nginx/html/$$f || exit 1; done; nginx -t"]
+      test: [CMD-SHELL, "test -r /usr/share/nginx/html/portugal.pmtiles && nginx -t"]
       interval: 5s
       timeout: 3s
       retries: 30
@@ -248,12 +244,8 @@ services:
     ports:
       - "127.0.0.1:${ROCKDEV_WEB_LOOPBACK_PORT:?set Rockdev web loopback port}:8080"
     networks: [ingress]
-    environment:
-      ROCKDEV_MAP_IMAGERY_FILE_NAME: ${ROCKDEV_MAP_IMAGERY_FILE_NAME:?set manifest-derived imagery filename}
-      ROCKDEV_MAP_GEOLOGY_FILE_NAME: ${ROCKDEV_MAP_GEOLOGY_FILE_NAME:-}
-      ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME: ${ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME:-}
     healthcheck:
-      test: [CMD-SHELL, "for f in portugal.pmtiles $$ROCKDEV_MAP_IMAGERY_FILE_NAME arrabida-trails-v1.pmtiles arrabida-base-dem-v1.pmtiles arrabida-lidar-dem-v2.pmtiles arrabida-lidar-slope-v2.pmtiles arrabida-lidar-contours-v2.pmtiles; do test -r /usr/share/nginx/html/$$f || exit 1; done; for f in $$ROCKDEV_MAP_GEOLOGY_FILE_NAME $$ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME; do test -z \"$$f\" || test -r /usr/share/nginx/html/$$f || exit 1; done; nginx -t"]
+      test: [CMD-SHELL, "test -r /usr/share/nginx/html/portugal.pmtiles && nginx -t"]
       interval: 5s
       timeout: 3s
       retries: 30

@@ -29,20 +29,16 @@ export function validateNationalGeospatialDeployment(manifest,environment) {
       requireValue(shard.graphVersion===routing.graphVersion&&shard.sourceSnapshot===routing.sourceSnapshot,"routing_snapshot");
       bindings.push({...shard,sourceId:shard.shardId});
     }
-  } else if(routing)bindings.push({...routing,sourceId:"arrabida-trail-routing"});
+  } else requireValue(!routing,"national_routing_required");
   requireValue(bindings.length===artifacts.size,"exact_inventory");
   for(const b of bindings) {
     const a=artifacts.get(b.sourceId);
     requireValue(a&&a.sha256===b.archiveSha256&&a.byteSize===b.archiveByteSize&&/^[a-f0-9]{64}$/.test(a.sha256)&&Number.isSafeInteger(a.byteSize)&&a.byteSize>0&&a.byteSize<=64*1024**3,"artifact_binding");
     requireValue(/^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(pmtiles|pbf)$/.test(a.fileName)&&b.archiveUrl===`${manifest.publicMapOrigin}/maps/${a.fileName}`&&a.acquisitionUrl===`${manifest.publicMapOrigin}/acquisition/${a.fileName}`,"artifact_path");
   }
-  const render=sourceById.get("arrabida-terrain-render");
-  requireValue(render?.terrainPurpose==="VISUALIZATION"&&render.displayExaggeration===1&&
-    render.derivation?.algorithm==="BILATERAL_SIGMA1_RANGE1_5_RADIUS3_TERRARIUM_V2","display_terrain_policy");
+  requireValue(catalog.sources.every(s=>!s.sourceId.startsWith("arrabida-")&&!(s.role==="IMAGERY_BASEMAP"&&"archiveUrl" in s)),"retired_regional_archives");
+  requireValue(catalog.coverage.every(c=>c.product!=="ORTHOPHOTO"||c.hosted.length===0),"online_orthophotos");
   requireValue(Array.isArray(manifest.derivationReceipts)&&manifest.derivationReceipts.length<=100,"local_derivations");
-  const renderReceipt=manifest.derivationReceipts.find(d=>d.kind==="TERRAIN_RENDER"&&d.receiptSha256===render.derivation.receiptSha256);
-  requireValue(renderReceipt&&/^sha256:[a-f0-9]{64}$/.test(renderReceipt.toolImageDigest)&&
-    renderReceipt.outputs.some(o=>o.artifactId===artifacts.get(render.sourceId)?.artifactId&&o.sha256===render.archiveSha256),"display_terrain_receipt");
   const catalogIds=new Set([...catalog.sources.map(s=>s.sourceId),...bindings.map(b=>b.sourceId)]),artifactIds=new Set(manifest.artifacts.map(a=>a.artifactId));
   for(const [list,available] of [[manifest.changedCatalogIds,catalogIds],[manifest.changedArtifactIds,artifactIds]])requireValue(Array.isArray(list)&&list.length>0&&new Set(list).size===list.length&&list.every(id=>available.has(id)),"changed_ids");
   requireValue(Array.isArray(manifest.nationalDerivations)&&manifest.nationalDerivations.length>0&&manifest.nationalDerivations.length<=100,"derivations");
@@ -50,11 +46,5 @@ export function validateNationalGeospatialDeployment(manifest,environment) {
     requireValue(["NATIONAL_DSM","NATIONAL_TRAILS"].includes(d.kind)&&createHash("sha256").update(canonical(d.receipt)).digest("hex")===d.receiptSha256,"receipt_digest");
     requireValue(Array.isArray(d.outputs)&&d.outputs.length>0&&d.outputs.every(o=>manifest.artifacts.some(a=>a.artifactId===o.artifactId&&a.sha256===o.sha256)),"receipt_outputs");
   }
-  if(environment) {
-    // Current deployment archives remain bound to their installed immutable inventory.
-    requireValue(artifacts.get("arrabida-ortofotos-2025")?.fileName===environment.get("ROCKDEV_MAP_IMAGERY_FILE_NAME"),"current_imagery");
-    requireValue(artifacts.get("arrabida-terrain-render")?.fileName===environment.get("ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME"),"current_terrain");
-    const geology=environment.get("ROCKDEV_MAP_GEOLOGY_FILE_NAME")??"";
-    requireValue(geology===""||[...artifacts.values()].some(a=>a.fileName===geology&&sourceById.get(a.sourceId)?.role==="GEOLOGY_BASEMAP"),"current_geology");
-  }
+  if(environment)requireValue(!["ROCKDEV_MAP_IMAGERY_FILE_NAME","ROCKDEV_MAP_GEOLOGY_FILE_NAME","ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME"].some(k=>environment.has(k)),"retired_map_environment");
 }

@@ -57,8 +57,8 @@ export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,d
   return <section aria-label="Map sources">
     {imageryVisible&&mainlandView&&overview?<div className="imagery-source-status" role="status">
       <Typography.Text strong>{(viewport.zoom??0)<(detail?.online?.minimumZoom??14)?'DGT 2018 overview':'DGT 2025 detail · DGT 2018 overview fallback'}</Typography.Text>
-      <Typography.Text type={detailFailure?'warning':'secondary'}>{detailFailure?'2025 imagery service is unavailable. The 2018 overview and retained local detail remain visible.':
-        'The overview uses older photography. Zoom in for 2025 detail where available.'}</Typography.Text>
+      <Typography.Text type={detailFailure?'warning':'secondary'}>{detailFailure?'2025 imagery service is unavailable. The map uses the 2018 imagery service where available.':
+        'Both sources are delivered on demand. The overview uses older photography; zoom in for 2025 detail where available.'}</Typography.Text>
     </div>:null}
     <Collapse size="small" items={[{key:"coverage",label:"Map sources & provider health",children:<Space direction="vertical" style={{width:"100%"}}>
     <Typography.Text type="secondary">Mainland discovery expands in stages as DGT elevation data and imagery are acquired and scanned. Areas awaiting scans may have no candidates yet.</Typography.Text>

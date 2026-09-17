@@ -17,13 +17,13 @@ The implementation worktree does not change the running production release.
 | Raster catalog / publication receipts | 1 / 1 |
 | National offline map pack | 5 |
 | Catalog promotion snapshot | 3 |
-| Database target | `129_discovery_priority_area_edges.sql` |
+| Database target | `131_map_cache_retention.sql` |
 
 Migration 118 repairs DGT preview renewal: separate requests may retain the same
 inventory checksum. It can be applied before the UI cutover with the existing
 acquisition worker running. Verify a new completed LiDAR acquisition before
 continuing. Migrations 119–121 install map publications, packs and field cutoff.
-Migrations 122–129 add bounded live reads, publication-aware priority, manual grid
+Migrations 122–131 add bounded live reads, publication-aware priority, manual grid
 selection and rule evaluation. On an already completed cutover, apply only pending
 migrations and replace the API, web, operator and detector images together. Retain
 the existing field cutoff and completed release evidence.
@@ -58,7 +58,7 @@ resolved against its original receipt before deciding whether any work remains.
 
 1. Close write ingress and stop workers. Wait for in-flight transactions and external
    requests to finish. Do not mix old/new worker envelopes or deploy the web alone.
-2. Apply migrations through 129 using the image-only operator. Migration 120 preserves
+2. Apply migrations through 131 using the image-only operator. Migration 120 preserves
    older map-pack requests/publications and records unfinished superseded builds as
    failed. Migration 121 takes non-waiting locks and refuses undrained older field work.
    A refusal requires completing the drain, not bypassing the gate.

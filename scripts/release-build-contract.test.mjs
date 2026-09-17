@@ -92,11 +92,11 @@ test("release construction binds the complete current geospatial inventory", asy
   assert.match(dockerfile, /AS map-acquisition-v4\n/u);
   assert.match(dockerfile, /COPY --from=geospatial[^\n]+ \/ \/usr\/share\/nginx\/html\//u);
   assert.doesNotMatch(dockerfile, /AS map-acquisition(?:-v3)?\n/u);
-  assert.match(compose, /ROCKDEV_MAP_IMAGERY_FILE_NAME: \$\{ROCKDEV_MAP_IMAGERY_FILE_NAME:/u);
+  assert.doesNotMatch(compose, /ROCKDEV_MAP_IMAGERY_FILE_NAME|arrabida-/u);
   assert.match(releaseBuilder, /geospatial-runtime\.env/u);
   assert.match(releaseBuilder, /new geospatial releases require deployment schema 4/u);
   assert.match(releaseBuilder, /ROCKDEV_DISCOVERY_ENABLED=false/u);
-  assert.match(releaseBuilder, /ROCKDEV_MIGRATION_TARGET=129_discovery_priority_area_edges\.sql/u);
+  assert.match(releaseBuilder, /ROCKDEV_MIGRATION_TARGET=131_map_cache_retention\.sql/u);
   assert.doesNotMatch(releaseBuilder, /ROCKDEV_MAP_PACK_(?:V2|EXPECTED_IMAGERY|MINIMUM_ZOOM)|ROCKDEV_DETECTOR_(?:GENERATION|TUNING)_ENABLED/u);
   assert.match(releaseBuilder,
     /:\(exclude\)vendor\/drawpile\/upstream\/test\/tmp\/\.gitkeep/u);

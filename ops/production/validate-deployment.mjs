@@ -35,7 +35,7 @@ const dgtAcquisitionSecretNames = new Set([
   "dgt_agent_platform_client_secret",
   "dgt_agent_machine_delegation",
 ]);
-const productionMigrationTargets = new Set(["129_discovery_priority_area_edges.sql"]);
+const productionMigrationTargets = new Set(["131_map_cache_retention.sql"]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
@@ -168,8 +168,7 @@ function validateHttps(value, key, issuer = false) {
 export function validateReleaseEnvironment(environment, { allowExample = false } = {}) {
   invariant(![...environment.keys()].some(key=>key.startsWith("ROCKDEV_DETECTOR_")||key.startsWith("ROCKDEV_NATIONAL_SEED_")||key.startsWith("ROCKDEV_MAP_PACK_V2_")),"retired_discovery_environment");
   invariant(["true","false"].includes(requireEnvironment(environment,"ROCKDEV_DISCOVERY_ENABLED")),"discovery_flag_invalid");
-  invariant(requireEnvironment(environment,"ROCKDEV_MAP_IMAGERY_FILE_NAME")==="arrabida-ortofotos-2025-v2.pmtiles" &&
-    requireEnvironment(environment,"ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME")==="arrabida-terrain-render-v2.pmtiles","current_map_release_binding_invalid");
+  invariant(!["ROCKDEV_MAP_IMAGERY_FILE_NAME","ROCKDEV_MAP_GEOLOGY_FILE_NAME","ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME"].some(key=>environment.has(key)),"retired_map_environment");
   for(const key of activeImageKeys(environment))validateImageReference(requireEnvironment(environment,key),key,allowExample);
 
 
@@ -554,12 +553,7 @@ export function validateRenderedCompose(
   const mapAcquisitionBootstrap = model.services["map-acquisition-bootstrap"];
   invariant(
     mapAcquisition.image === requireEnvironment(environment, "ROCKDEV_MAP_ACQUISITION_IMAGE") &&
-    mapAcquisition.environment?.ROCKDEV_MAP_IMAGERY_FILE_NAME ===
-      requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME") &&
-    (mapAcquisition.environment?.ROCKDEV_MAP_GEOLOGY_FILE_NAME ?? "") ===
-      (environment.get("ROCKDEV_MAP_GEOLOGY_FILE_NAME") ?? "") &&
-    (mapAcquisition.environment?.ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME ?? "") ===
-      (environment.get("ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME") ?? "") &&
+    Object.keys(mapAcquisition.environment ?? {}).length === 0 &&
     JSON.stringify(serviceNetworks(mapAcquisition)) === JSON.stringify(["map-acquisition"]) &&
     (mapAcquisition.volumes ?? []).length === 0 &&
     model.networks?.["map-acquisition"]?.internal === true &&
@@ -570,12 +564,7 @@ export function validateRenderedCompose(
   invariant(
     mapAcquisitionBootstrap.image ===
       requireEnvironment(environment, "ROCKDEV_MAP_ACQUISITION_IMAGE") &&
-    mapAcquisitionBootstrap.environment?.ROCKDEV_MAP_IMAGERY_FILE_NAME ===
-      requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME") &&
-    (mapAcquisitionBootstrap.environment?.ROCKDEV_MAP_GEOLOGY_FILE_NAME ?? "") ===
-      (environment.get("ROCKDEV_MAP_GEOLOGY_FILE_NAME") ?? "") &&
-    (mapAcquisitionBootstrap.environment?.ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME ?? "") ===
-      (environment.get("ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME") ?? "") &&
+    Object.keys(mapAcquisitionBootstrap.environment ?? {}).length === 0 &&
     mapAcquisitionBootstrap.profiles?.includes("operator") &&
     JSON.stringify(serviceNetworks(mapAcquisitionBootstrap)) === JSON.stringify(["ingress"]) &&
     (mapAcquisitionBootstrap.volumes ?? []).length === 0 &&
@@ -943,13 +932,7 @@ async function runLive(environmentPath, environment, model, projectName) {
       "--format", "{{.ID}}"]);
     invariant(disabledAgentContainers.trim() === "", "dgt_acquisition_agent_running_while_disabled");
   }
-  const imageryFileName = requireEnvironment(environment, "ROCKDEV_MAP_IMAGERY_FILE_NAME");
-  const releasedMapFileNames = [
-    "portugal.pmtiles",
-    imageryFileName,
-    ...[environment.get("ROCKDEV_MAP_GEOLOGY_FILE_NAME"),
-      environment.get("ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME")].filter(Boolean),
-  ];
+  const releasedMapFileNames = ["portugal.pmtiles"];
   if (projectName === "rockdev-restore-rehearsal") {
     const mapUrls = releasedMapFileNames.map((fileName) => `http://web:8080/maps/${fileName}`);
     const script = `const probes=[['http://web:8080/',{}],['http://media-gateway:59090/ready',{}],['http://mergin-web:8080/alive',{method:'POST'}]];for(const [url,init] of probes){const response=await fetch(url,{...init,redirect:'manual',signal:AbortSignal.timeout(5000)});if(response.status>=500)throw new Error('rehearsal_health_failed:'+new URL(url).hostname)}for(const url of ${JSON.stringify(mapUrls)}){const map=await fetch(url,{headers:{range:'bytes=0-126'},redirect:'error',signal:AbortSignal.timeout(5000)});if(map.status!==206||!map.headers.get('content-range')?.startsWith('bytes 0-126/')||(await map.arrayBuffer()).byteLength!==127)throw new Error('offline_map_range_probe_failed:'+new URL(url).pathname)}`;

@@ -1,3 +1,4 @@
+import {retireLocalMapRasters} from "./retire-local-map-rasters.mjs";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
@@ -46,17 +47,10 @@ test("publication can explicitly bind a retained absolute source checkout", () =
   assert.throws(() => parsePublicationArguments([...args, "--unchecked", "true"]), /usage/u);
 });
 const ARTIFACTS = [
-  ["portugal-vector", "portugal.pmtiles"],
-  ["arrabida-ortofotos-2025", "arrabida-ortofotos-2025-v2.pmtiles"],
-  ["arrabida-lneg-cgp50k-38b", "arrabida-lneg-cgp50k-38b-v1.pmtiles"],
-  ["arrabida-trails", "arrabida-trails-v1.pmtiles"],
-  ["arrabida-trail-routing", "arrabida-trail-routing-v1.pbf"],
-  ["arrabida-base-dem", "arrabida-base-dem-v1.pmtiles"],
-  ["arrabida-lidar-dem", "arrabida-lidar-dem-v2.pmtiles"],
-  ["arrabida-terrain-render", "arrabida-terrain-render-v2.pmtiles"],
-  ["arrabida-lidar-slope", "arrabida-lidar-slope-v2.pmtiles"],
-  ["arrabida-lidar-contours", "arrabida-lidar-contours-v2.pmtiles"],
-  ["portugal-geographic-annotations", "portugal-geographic-annotations-v1.pmtiles"],
+  ["portugal-vector","portugal.pmtiles"],
+  ["portugal-trails","national-trails.pmtiles"],
+  ["portugal-copernicus-dsm","national-dsm.pmtiles"],
+  ["portugal-geographic-annotations","national-annotations.pmtiles"],
 ];
 
 function artifactInventory(entries) {
@@ -68,14 +62,7 @@ function artifactInventory(entries) {
   }));
 }
 
-function imagery() {
-  return {
-    sourceId: "arrabida-ortofotos-2025",
-    sourceVersion: "dgt-ortofotos-2025-webp95-z8-19-v2",
-    minimumZoom: 8,
-    fileName: "arrabida-ortofotos-2025-v2.pmtiles",
-  };
-}
+function imagery() {return {sourceId:"ortofotos",delivery:"ONLINE_WMS"};}
 
 function inventory(entries = ARTIFACTS) {
   const artifacts = artifactInventory(entries);
@@ -89,15 +76,9 @@ function inventory(entries = ARTIFACTS) {
       artifacts,
       inventorySha256: createHash("sha256").update(sorted.map(artifact => `${artifact.sha256}  ./${artifact.fileName}\n`).join("")).digest("hex"),
       imagery: imagery(),
-      ...(entries.some(([sourceId]) => sourceId === "arrabida-lneg-cgp50k-38b") ? {
-        geology: {
-          sourceId: "arrabida-lneg-cgp50k-38b",
-          fileName: "arrabida-lneg-cgp50k-38b-v1.pmtiles",
-        },
-      } : {}),
       terrainRender: {
-        sourceId: "arrabida-terrain-render",
-        fileName: entries.find(([sourceId]) => sourceId === "arrabida-terrain-render")?.[1],
+        sourceId: "portugal-copernicus-dsm",
+        fileName: entries.find(([sourceId]) => sourceId === "portugal-copernicus-dsm")?.[1],
       },
     },
   };
@@ -112,42 +93,28 @@ test("production publication has one discovery worker and the DGT acquisition wo
   assert.ok(EXPECTED_ARTIFACTS.every(([role]) => role !== "detector-tuning-worker"));
 });
 
-test("publisher accepts current national artifacts and optional geology bindings", () => {
-  assert.doesNotThrow(() => validateGeospatialAcquisitionInventory(inventory()));
-  const withoutGeology = inventory(ARTIFACTS.filter(([id]) => id !== "arrabida-lneg-cgp50k-38b"));
-  assert.doesNotThrow(() => validateGeospatialAcquisitionInventory(withoutGeology));
+test("publisher accepts national artifacts and rejects retired regional archives", () => {
+  assert.doesNotThrow(()=>validateGeospatialAcquisitionInventory(inventory()));
+  assert.throws(()=>validateGeospatialAcquisitionInventory(inventory([...ARTIFACTS,["arrabida-lidar-dem","old.pmtiles"]])),/regional map archives are retired/u);
 });
 
-test("builder derives current runtime filenames from exact manifest artifact bindings", async () => {
-  const manifest = JSON.parse(await readFile(new URL("./tests/discovery-geospatial-fixture.json", import.meta.url), "utf8"));
-  const bindings = geospatialRuntimeBindings(manifest);
-  assert.equal(bindings.terrainRender.fileName, "arrabida-terrain-render-v2.pmtiles");
-  const terrain = manifest.artifacts.find(artifact => artifact.sourceId === "arrabida-terrain-render");
-  terrain.fileName = "arrabida-terrain-render-future.pmtiles";
-  assert.throws(() => geospatialRuntimeBindings(manifest), /runtime binding differs/u);
-  manifest.catalog.sources.find(source => source.sourceId === terrain.sourceId).archiveUrl =
-    `${manifest.publicMapOrigin}/maps/${terrain.fileName}`;
-  const updated = geospatialRuntimeBindings(manifest);
-  assert.equal(updated.terrainRender.fileName, terrain.fileName);
-  const generated = inventory(ARTIFACTS.map(([id, fileName]) => [id, id === terrain.sourceId ? terrain.fileName : fileName]));
-  generated.geospatialAcquisition.terrainRender = updated.terrainRender;
-  assert.doesNotThrow(() => validateGeospatialAcquisitionInventory(generated));
+test("builder binds national terrain and online orthophotos without regional archives",async()=>{
+  const historical=JSON.parse(await readFile(new URL("../ops/production/test-fixtures/discovery-geospatial.json",import.meta.url),"utf8"));
+  assert.throws(()=>geospatialRuntimeBindings(historical),/shared online mosaic/u);
+  const manifest=retireLocalMapRasters(historical).manifest,bindings=geospatialRuntimeBindings(manifest);
+  assert.deepEqual(bindings.imagery,{sourceId:"ortofotos",delivery:"ONLINE_WMS"});
+  const terrain=manifest.artifacts.find(a=>a.sourceId==="portugal-copernicus-dsm");
+  terrain.fileName="national-terrain-future.pmtiles";
+  assert.throws(()=>geospatialRuntimeBindings(manifest),/runtime binding differs/u);
+  manifest.catalog.sources.find(s=>s.sourceId===terrain.sourceId).archiveUrl=`${manifest.publicMapOrigin}/maps/${terrain.fileName}`;
+  assert.equal(geospatialRuntimeBindings(manifest).terrainRender.fileName,terrain.fileName);
 });
 
-test("publisher rejects missing or mismatched current runtime bindings", () => {
-  const missing = inventory();
-  delete missing.geospatialAcquisition.geology;
-  assert.throws(
-    () => validateGeospatialAcquisitionInventory(missing),
-    /geospatial acquisition inventory keys/u,
-  );
-
-  const mismatched = inventory();
-  mismatched.geospatialAcquisition.terrainRender.fileName = "wrong.pmtiles";
-  assert.throws(
-    () => validateGeospatialAcquisitionInventory(mismatched),
-    /terrain render runtime binding/u,
-  );
+test("publisher rejects missing and mismatched national runtime bindings",()=>{
+  const missing=inventory();delete missing.geospatialAcquisition.imagery;
+  assert.throws(()=>validateGeospatialAcquisitionInventory(missing),/inventory keys/u);
+  const wrong=inventory();wrong.geospatialAcquisition.terrainRender.fileName="wrong.pmtiles";
+  assert.throws(()=>validateGeospatialAcquisitionInventory(wrong),/terrain render runtime binding/u);
 });
 
 test("new publications reject retired geospatial inventories", () => {

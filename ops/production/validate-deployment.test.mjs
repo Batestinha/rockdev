@@ -1,3 +1,4 @@
+import {retireLocalMapRasters} from "../../scripts/retire-local-map-rasters.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -257,7 +258,7 @@ test("protected geospatial evidence has a bounded non-credential size exception"
 });
 
 async function currentGeospatialFixture() {
-  return JSON.parse(await readFile(new URL("./test-fixtures/discovery-geospatial.json", import.meta.url), "utf8"));
+  return retireLocalMapRasters(JSON.parse(await readFile(new URL("./test-fixtures/discovery-geospatial.json", import.meta.url), "utf8"))).manifest;
 }
 
 test("current release rejects every retired deployment and map catalog contract", async () => {
@@ -281,7 +282,7 @@ test("current deployment binds immutable national artifacts and distinct display
   for (const mutate of [
     value => { value.catalog.trailRoutingGraph.shards[0].archiveSha256 = "f".repeat(64); },
     value => { value.artifacts[0].acquisitionUrl = value.catalog.sources[0].archiveUrl; },
-    value => { value.derivationReceipts.pop(); },
+    value => { value.nationalDerivations[0].receiptSha256="f".repeat(64); },
   ]) {
     const changed = structuredClone(manifest); mutate(changed);
     assert.throws(() => validateGeospatialDeploymentManifest(changed, environment), /national_geospatial_manifest_invalid/u);
@@ -294,7 +295,7 @@ test("current deployment binds immutable national artifacts and distinct display
 
   const scoringLeak = structuredClone(manifest);
   scoringLeak.catalog.sources.find((source) =>
-    source.sourceId === "arrabida-terrain-render").terrainPurpose = "ANALYSIS";
+    source.sourceId === "portugal-copernicus-dsm").terrainPurpose = "ANALYSIS";
   assert.throws(() => validateGeospatialDeploymentManifest(scoringLeak, environment),
     /national_geospatial_manifest_invalid/u);
 
@@ -338,7 +339,7 @@ test("release binds current imagery and terrain and rejects retired detector fla
     ["ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME","arrabida-terrain-render-v1.pmtiles"],
     ["ROCKDEV_DETECTOR_GENERATION_ENABLED","false"],["ROCKDEV_DETECTOR_TUNING_ENABLED","false"]]) {
     const changed=new Map(environment);changed.set(key,value);
-    assert.throws(()=>validateReleaseEnvironment(changed,{allowExample:true}),/current_map_release_binding_invalid|retired_discovery_environment/u);
+    assert.throws(()=>validateReleaseEnvironment(changed,{allowExample:true}),/retired_map_environment|retired_discovery_environment/u);
   }
 });
 
@@ -402,9 +403,9 @@ test("disabled DGT acquisition omits its service and independently authenticated
 
 test("current images require the current schema in both operator gates", () => {
   const model=renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"129_discovery_priority_area_edges.sql");
-  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"129_discovery_priority_area_edges.sql");
-  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"129_discovery_priority_area_edges.sql");
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"131_map_cache_retention.sql");
+  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"131_map_cache_retention.sql");
+  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"131_map_cache_retention.sql");
   for (const target of ["037_dgt_acquisition.sql","043_detector_generation_profiles.sql","046_legacy_detector_retirement.sql","047_field_v2_projection_and_offline_sync_v3.sql","054_current_mergin_attachments.sql","056_current_lneg_training.sql"]) {
     const retired=new Map(environment);retired.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.throws(()=>validateReleaseEnvironment(retired,{allowExample:true}),/migration_target_invalid/u);
@@ -674,11 +675,11 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
 });
 
 test("missing geological map coverage remains explicit and does not require a legacy archive", async () => {
-  const manifest=await currentGeospatialFixture();const candidate=new Map(environment);candidate.set("ROCKDEV_MAP_GEOLOGY_FILE_NAME","");
+  const manifest=await currentGeospatialFixture();const candidate=new Map(environment);
   validateReleaseEnvironment(candidate,{allowExample:true});validateGeospatialDeploymentManifest(manifest,candidate);
   const model=renderCompose(environmentPath.pathname);
   assert.equal(model.services["map-pack-worker"].environment.ROCKDEV_MAP_PACK_ARCHIVE_ROOT,"/map-data");
   assert.equal(model.services["map-pack-worker"].environment.ROCKDEV_MAP_PACK_V2_GEOLOGY_ARCHIVE,undefined);
   candidate.set("ROCKDEV_MAP_GEOLOGY_FILE_NAME","unbound-geology.pmtiles");
-  assert.throws(()=>validateGeospatialDeploymentManifest(manifest,candidate),/current_geology/u);
+  assert.throws(()=>validateGeospatialDeploymentManifest(manifest,candidate),/retired_map_environment/u);
 });

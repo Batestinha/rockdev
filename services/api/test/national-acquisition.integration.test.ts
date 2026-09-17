@@ -99,6 +99,13 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       await owner.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");const reacquire=(await raw.claim())!;expect(reacquire.sha256).toBe(fake);expect(reacquire.inventory.footprint).toEqual(footprint);expect(reacquire.policy.policyId).toBe(policyId);
       const result={operationId:reacquire.operationId,sha256:fake,byteSize:100,objectKey:object.objectKey};await raw.reacquired(result);await raw.reacquired(result);
       expect((await api.query('SELECT present FROM rockdev.national_raw_cache WHERE sha256=$1',[fake])).rows[0].present).toBe(true);
+      // Raw orthophotos expire after their final issued scan, even below the
+      // pressure threshold. A shared checksum stays while any source needs it.
+      await discovery.register({...registration,modality:'VISUAL',source:{...source,sourceId:`visual-${randomUUID()}`}},null);
+      expect((await raw.evict(true)).objects.some(o=>o.sha256===fake)).toBe(false);
+      await owner.query("UPDATE rockdev.discovery_jobs SET state='SKIPPED',lease_id=NULL,lease_until=NULL WHERE kind='SCAN' AND state IN ('QUEUED','RUNNING')");
+      expect(await raw.pending()).toBe(true);
+      const expired=(await raw.evict(true)).objects.find(o=>o.sha256===fake);expect(expired).toBeDefined();
       await owner.query('SAVEPOINT immutable_raw_event');
       await expect(owner.query('DELETE FROM rockdev.national_raw_events WHERE sha256=$1',[fake])).rejects.toThrow('immutable');
       await owner.query('ROLLBACK TO SAVEPOINT immutable_raw_event');

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash,randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, rename, statfs, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -46,18 +46,33 @@ export class NationalTileCache implements TileCache {
       for(const path of [join(this.root,key),join(this.root,`.${key}.partial`)])
         await unlink(path).catch(e=>{if(e.code!=="ENOENT")throw e;});
       await client.query("DELETE FROM rockdev.national_tile_cache WHERE cache_key=$1",[key]);
-      const total=Number((await client.query<{bytes:string}>("SELECT coalesce(sum(byte_size),0)::text AS bytes FROM rockdev.national_tile_cache")).rows[0]!.bytes);
+      const usage=(await client.query<{bytes:string;expired:string}>(`SELECT coalesce(sum(byte_size),0)::text AS bytes,
+        coalesce(sum(byte_size) FILTER(WHERE last_used_at<clock_timestamp()-interval '7 days'
+          AND (pinned_until IS NULL OR pinned_until<clock_timestamp())),0)::text expired FROM rockdev.national_tile_cache`)).rows[0]!;
+      const total=Number(usage.bytes);
       let disk=await statfs(this.root);
-      let required=Math.max(0,total+data.length-this.maximumBytes,Math.ceil(disk.blocks*disk.bsize*0.2)-disk.bavail*disk.bsize+data.length);
+      let required=Math.max(Number(usage.expired),total+data.length-this.maximumBytes,Math.ceil(disk.blocks*disk.bsize*0.2)-disk.bavail*disk.bsize+data.length);
       if(required>0) {
         const oldest=await client.query<{cache_key:string;byte_size:string}>(`SELECT cache_key,byte_size FROM rockdev.national_tile_cache
           WHERE pinned_until IS NULL OR pinned_until<clock_timestamp() ORDER BY last_used_at LIMIT 1000 FOR UPDATE`);
-        for(const row of oldest.rows) {
+        const planned:typeof oldest.rows=[];let plannedBytes=0;
+        for(const row of oldest.rows){planned.push(row);plannedBytes+=Number(row.byte_size);if(plannedBytes>=required)break;}
+        const operationId=randomUUID(),evidence={policy:'TILE_CACHE_SEVEN_DAYS_AND_CAPACITY_V1',files:planned};
+        if(planned.length){
+          await client.query(`INSERT INTO rockdev.discovery_storage_retention_events(operation_id,action,scope,object_key,evidence,evidence_sha256)
+            VALUES($1,'AUTHORIZED','RETIRED_MAP_CACHE',$2,$3,$4)`,[operationId,`national-cache/${operationId}`,evidence,createHash('sha256').update(canonicalJson(evidence)).digest('hex')]);
+          // Keep deletion authorization durable even if a filesystem operation
+          // or the later accounting acknowledgement is interrupted.
+          await client.query('COMMIT');await client.query('BEGIN');
+        }
+        for(const row of planned) {
           await unlink(join(this.root,row.cache_key)).catch(e=>{if(e.code!=="ENOENT") throw e;});
           await unlink(join(this.root,`.${row.cache_key}.partial`)).catch(e=>{if(e.code!=="ENOENT")throw e;});
           await client.query("DELETE FROM rockdev.national_tile_cache WHERE cache_key=$1",[row.cache_key]);
           required-=Number(row.byte_size); if(required<=0) break;
         }
+        if(planned.length)await client.query(`INSERT INTO rockdev.discovery_storage_retention_events(operation_id,action,scope,object_key,evidence,evidence_sha256)
+          VALUES($1,'REMOVED','RETIRED_MAP_CACHE',$2,$3,$4)`,[operationId,`national-cache/${operationId}`,evidence,createHash('sha256').update(canonicalJson(evidence)).digest('hex')]);
       }
       disk=await statfs(this.root);
       if(required>0 || disk.bavail*disk.bsize-data.length<disk.blocks*disk.bsize*0.2) { await client.query("COMMIT"); return; }

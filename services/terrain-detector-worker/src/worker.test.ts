@@ -35,6 +35,7 @@ function api(claims:DiscoveryWork[],published:unknown[],failures:unknown[]) {
     if(action==="publish"){published.push(DiscoveryPublishSchema.parse(body));return Response.json({recorded:true});}
     if(action==="failed"){failures.push(body);return Response.json({recorded:true});}
     if(action==="heartbeat")return Response.json({active:true});
+    if(action==='retention-work')return Response.json({jobs:[]});
     return Response.json({recorded:true});
   });
 }
@@ -84,10 +85,10 @@ describe("current discovery worker",()=>{
     await expect(loadConfig(environment)).resolves.toMatchObject({pythonExecutable:python});
     await expect(loadConfig({...environment,ROCKDEV_TERRAIN_DETECTOR_ENABLED:"true"})).rejects.toThrow("retired detector configuration");
   });
-  it("uses one current claim route when idle",async()=>{
+  it("checks completed scratch retention when no processing work is eligible",async()=>{
     const {config}=await setup();const fetcher=api([],[],[]);const worker=new DiscoveryWorker(config,{fetch:fetcher});
     await expect(worker.runOnce()).resolves.toBe(false);
-    expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual(["http://api:3300/internal/v6/rockdev/discovery/claim"]);
+    expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual(["http://api:3300/internal/v6/rockdev/discovery/claim","http://api:3300/internal/v6/rockdev/discovery/retention-work"]);
   });
   it('evaluates rules in bounded batches and reports actual completed cells',async()=>{
     const {config}=await setup(),claim=work('REFRESH_PRIORITIES',{revision:3});

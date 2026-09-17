@@ -154,32 +154,13 @@ async function stableGeospatialArtifact(path, expectedSize, expectedSha256) {
 }
 
 export function geospatialRuntimeBindings(manifest) {
-  const binding = (sourceId, required = true) => {
-    const source = manifest.catalog.sources.find(candidate => candidate.sourceId === sourceId);
-    const artifact = manifest.artifacts.find(candidate => candidate.sourceId === sourceId);
-    if (!source || !artifact) {
-      if (!required && !source && !artifact) return undefined;
-      fail(`current ${sourceId} catalog and acquisition binding is required`);
-    }
-    if (source.archiveUrl !== `${manifest.publicMapOrigin}/maps/${artifact.fileName}` ||
-        source.archiveSha256 !== artifact.sha256 || source.archiveByteSize !== artifact.byteSize) {
-      fail(`current ${sourceId} runtime binding differs from the manifest artifact`);
-    }
-    return { source, artifact };
-  };
-  const imagery = binding("arrabida-ortofotos-2025");
-  const terrain = binding("arrabida-terrain-render");
-  const geology = binding("arrabida-lneg-cgp50k-38b", false);
-  return {
-    imagery: {
-      sourceId: imagery.source.sourceId,
-      sourceVersion: imagery.source.sourceVersion,
-      minimumZoom: imagery.source.minimumZoom,
-      fileName: imagery.artifact.fileName,
-    },
-    terrainRender: { sourceId: terrain.source.sourceId, fileName: terrain.artifact.fileName },
-    ...(geology ? { geology: { sourceId: geology.source.sourceId, fileName: geology.artifact.fileName } } : {}),
-  };
+  const imagery=manifest.catalog.sources.find(s=>s.sourceId==="ortofotos");
+  if(imagery?.kind!=="XYZ_RASTER"||imagery.mosaic!==true||manifest.catalog.sources.some(s=>s.sourceId.startsWith("arrabida-")||(s.role==="IMAGERY_BASEMAP"&&"archiveUrl" in s)))
+    fail("national imagery must use the shared online mosaic without regional archives");
+  const terrain=manifest.catalog.sources.find(s=>s.sourceId==="portugal-copernicus-dsm"),artifact=manifest.artifacts.find(a=>a.sourceId===terrain?.sourceId);
+  if(!terrain||!artifact||terrain.archiveUrl!==`${manifest.publicMapOrigin}/maps/${artifact.fileName}`||terrain.archiveSha256!==artifact.sha256||terrain.archiveByteSize!==artifact.byteSize)
+    fail("national terrain runtime binding differs from the manifest artifact");
+  return {imagery:{sourceId:"ortofotos",delivery:"ONLINE_WMS"},terrainRender:{sourceId:terrain.sourceId,fileName:artifact.fileName}};
 }
 
 async function validateGeospatialBuildInput(manifestRead, inputRoot) {
@@ -508,13 +489,10 @@ async function main() {
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   await writeFile(join(outputPath, "geospatial-runtime.env"), [
-    `ROCKDEV_MAP_IMAGERY_FILE_NAME=${geospatial.inventory.imagery.fileName}`,
-    `ROCKDEV_MAP_GEOLOGY_FILE_NAME=${geospatial.inventory.geology?.fileName ?? ""}`,
-    `ROCKDEV_MAP_TERRAIN_RENDER_FILE_NAME=${geospatial.inventory.terrainRender.fileName}`,
     "ROCKDEV_DGT_ACQUISITION_ENABLED=false",
     "ROCKDEV_SPATIAL_EPOCH_ENABLED=false",
     "ROCKDEV_DISCOVERY_ENABLED=false",
-    "ROCKDEV_MIGRATION_TARGET=129_discovery_priority_area_edges.sql",
+    "ROCKDEV_MIGRATION_TARGET=131_map_cache_retention.sql",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);
