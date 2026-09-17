@@ -51,9 +51,10 @@ Validated on 2026-09-17:
 - Full workspace build and typecheck; script typecheck; clean diff check.
 - 748 workspace unit tests passed. Current field registration, intake, command and
   projection tests were rerun after removing remaining field-v2 execution (26 passed).
-- All 23 API integration files passed against isolated PostGIS (69 tests), including
+- The isolated PostGIS run passed 69 tests across 22 API integration files, including
   real native raster publication, numeric zero, source binding, partial valid area,
-  rescan retention, map-pack recovery and current field/offline admission.
+  rescan retention, map-pack recovery and current field/offline admission. The optional
+  Google load-accounting integration fixture was skipped (four tests).
 - All 121 migration files applied and verified on a fresh isolated database; schema
   invariants and both fresh/upgrade removal tests for the former LNEG experiment passed.
 - 23 workspace browser checks passed, plus the separate 2D/3D browser suite. The
