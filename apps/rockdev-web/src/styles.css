@@ -578,3 +578,8 @@ body {
 .download-lifecycle .discovery-stage-progress { accent-color: #e07000; }
 .discovery-source-name, .discovery-source-files { overflow-wrap: anywhere; font-size: 12px; }
 .discovery-source-files { padding-left: 18px; max-height: 160px; overflow-y: auto; }
+
+.priority-selection-rectangle{position:absolute;pointer-events:none;z-index:6;border:2px solid #eab308;background:#facc1520}
+.priority-selection-summary{margin-block:10px;display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:12px}
+
+.priority-rules .priority-rule{padding:12px 0;border-top:1px solid #d7e0e8;display:grid;gap:8px}.priority-condition{display:grid;gap:6px;border-left:3px solid #cbd5e1;padding:8px}.priority-rules .ant-select{min-width:180px;max-width:100%}.priority-rules small{color:#526579}.priority-rules input[type=text]{max-width:100%}

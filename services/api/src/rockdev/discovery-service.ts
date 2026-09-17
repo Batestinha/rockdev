@@ -1,3 +1,4 @@
+import {freezeJobPriority,refreshCellPriority,pendingPriorityInputRefresh,queuePriorityInputRefresh,finishPriorityEvaluation,hasDynamicPriorityRules} from './discovery-priority-service.js';
 import { pendingMapPublications, queueMapPublications, publishMapProducts } from "./discovery-map-publication.js";
 import { MapPublicationPayloadSchema } from "@topomare/rockdev-contracts";
 import { readFile } from "node:fs/promises";
@@ -6,7 +7,7 @@ import { z } from "zod";
 import {
   DiscoveryCandidateSchema, DiscoveryMapPageSchema, DiscoveryMapQuerySchema, DiscoveryPublishSchema,
   DiscoveryScanReceiptSchema, DiscoverySourceRegistrationSchema, DiscoveryWorkSchema,
-  DiscoverySourceWorkPayloadSchema,DiscoverySourceReceiptSchema,
+  DiscoverySourceWorkPayloadSchema,DiscoverySourceReceiptSchema,DiscoveryPriorityReceiptSchema,
   DiscoveryWorkerProgressSchema,type DiscoveryWorkerProgress,
   type DiscoveryCandidate, type DiscoveryNativeRun, type DiscoveryScanPayload, type DiscoveryWork,
 } from "@topomare/rockdev-contracts";
@@ -59,6 +60,7 @@ export class DiscoveryService {
         if(cells.size>100_000)discoveryFail("source_cell_budget","source exceeds100000 bounded scan cells");
       }
       let queued=0;
+      const refreshPriority=registration.territory==='MAINLAND'&&await hasDynamicPriorityRules(c);
       for(const cell of [...cells].sort()) {
         const [x,y]=cell.split(":").map(Number) as [number,number],bounds:[number,number,number,number]=[x*CELL,y*CELL,(x+1)*CELL,(y+1)*CELL];
         const assets=source.assets.filter(a=>a.metricBounds[0]<bounds[2]+HALO&&a.metricBounds[2]>bounds[0]-HALO&&a.metricBounds[1]<bounds[3]+HALO&&a.metricBounds[3]>bounds[1]-HALO);
@@ -72,6 +74,7 @@ export class DiscoveryService {
           SELECT $1,$2,'SCAN',$3,$2,$4,$5 WHERE ST_Intersects(ST_Transform(ST_MakeEnvelope($6,$7,$8,$9,$10),4326),ST_GeomFromGeoJSON($11))
           ON CONFLICT(job_key) DO NOTHING RETURNING state`,[id,workSha,JSON.stringify(payload),registration.territory,registration.priority,...bounds,Number(source.nativeCrs.slice(5)),JSON.stringify(registration.geography)]);
         queued+=inserted.rows.filter(row=>row.state==="QUEUED").length;
+        if(refreshPriority&&inserted.rowCount)await refreshCellPriority(c,x,y);
       }
       return {sourceManifestSha256:sha,queued};
     };
@@ -82,9 +85,9 @@ export class DiscoveryService {
     // Existing runnable work must not wait for national maintenance scans.
     // The worker still performs every admission and maintenance check in claim().
     if((await this.pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
-      JOIN rockdev.national_processing_control p USING(territory) WHERE (NOT p.paused OR j.kind='PUBLISH_MAP_LAYERS') AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING')
+      JOIN rockdev.national_processing_control p USING(territory) WHERE (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING')
       AND j.retry_after<=clock_timestamp() AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())) pending`)).rows[0]!.pending)return true;
-    if(await pendingMapPublications(this.pool))return true;
+    if(await pendingPriorityInputRefresh(this.pool)||await pendingMapPublications(this.pool))return true;
     if(await pendingDiscoveryContextRefresh(this.pool))return true;
     if((await this.pool.query(`SELECT 1 FROM rockdev.discovery_jobs j WHERE j.kind='SCAN' AND j.state IN ('QUEUED','RUNNING','SKIPPED')
       AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp()) AND j.scan_gate_key IS DISTINCT FROM rockdev.discovery_scan_gate_key() LIMIT 1`)).rowCount)return true;
@@ -93,6 +96,7 @@ export class DiscoveryService {
     return false;
   }
   async claim():Promise<DiscoveryWork|undefined> {
+    await queuePriorityInputRefresh(this.pool);
     await discoveryTransaction(this.pool,c=>queueMapPublications(c));
     await discoveryTransaction(this.pool,c=>refreshDiscoveryContexts(c,{limit:200}));
     await new NationalAcquisitionService(this.pool).queueRegistration();
@@ -111,12 +115,20 @@ export class DiscoveryService {
       if((await c.query("SELECT 1 FROM rockdev.discovery_jobs WHERE lease_until>clock_timestamp() AND state='RUNNING' LIMIT 1")).rowCount)return;
       const row=(await c.query<JobRow>(`SELECT j.* FROM rockdev.discovery_jobs j
         JOIN rockdev.national_processing_control p USING(territory)
-        WHERE (NOT p.paused OR j.kind='PUBLISH_MAP_LAYERS') AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
+        WHERE (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
           AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
-          AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
+          AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
             WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused))
-        ORDER BY rockdev.discovery_manual_job(j) DESC,j.priority+least(100,floor(extract(epoch FROM clock_timestamp()-j.queued_at)/3600)) DESC,j.queued_at,j.id
-        FOR UPDATE OF j SKIP LOCKED LIMIT 1`)).rows[0];
+        ORDER BY rockdev.discovery_manual_job(j) DESC,
+          (j.kind='REFRESH_PRIORITIES') DESC,
+          (rockdev.discovery_manual_job(j) AND j.kind='PUBLISH_MAP_LAYERS') DESC,
+          rockdev.discovery_job_request_at(j) ASC NULLS LAST,
+          CASE WHEN rockdev.discovery_manual_job(j) THEN 100 ELSE j.priority+(rockdev.discovery_job_priority(j)->>'score')::int
+            +floor(extract(epoch FROM clock_timestamp()-coalesce((SELECT s.queued_at FROM rockdev.discovery_jobs s
+              WHERE j.kind='PUBLISH_MAP_LAYERS' AND s.id=(j.payload->>'scanJobId')::uuid),j.queued_at))/3600) END DESC,
+          rockdev.discovery_finish_rank(j,$1) DESC,
+          j.queued_at,j.id
+        FOR UPDATE OF j SKIP LOCKED LIMIT 1`,[this.worker.imageDigest??null])).rows[0];
       if(!row)return;
       if((row.kind==="TRAIN"||row.kind==="EVALUATE")&&await this.learning.isStale((row.payload as {snapshot:unknown}).snapshot,c)) {
         await c.query("UPDATE rockdev.discovery_jobs SET state='CANCELLED',failure_code='stale_training_evidence',lease_id=NULL,lease_until=NULL WHERE id=$1",[row.id]);return;
@@ -132,6 +144,7 @@ export class DiscoveryService {
           row.checkpoint=null;
         }
       }
+      await freezeJobPriority(c,row.id);
       const lease=randomUUID();const claimed=await c.query(`UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,
         lease_until=clock_timestamp()+interval '5 minutes',attempts=attempts+1,runtime_progress=NULL,progress_at=NULL WHERE id=$1 RETURNING state`,[row.id,lease]);
       if(claimed.rows[0]?.state!=="RUNNING")return;
@@ -145,8 +158,8 @@ export class DiscoveryService {
     const result=await this.pool.query(`UPDATE rockdev.discovery_jobs j SET lease_until=clock_timestamp()+interval '5 minutes',
       runtime_progress=coalesce($3::jsonb,j.runtime_progress),progress_at=CASE WHEN $3::jsonb IS NULL THEN j.progress_at ELSE clock_timestamp() END
       FROM rockdev.national_processing_control p WHERE j.id=$1 AND j.lease_id=$2 AND j.state='RUNNING'
-      AND j.lease_until>clock_timestamp() AND j.territory=p.territory AND (NOT p.paused OR j.kind='PUBLISH_MAP_LAYERS')
-      AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
+      AND j.lease_until>clock_timestamp() AND j.territory=p.territory AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES'))
+      AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
         WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused)) RETURNING j.id`,[jobId,leaseId,checked?JSON.stringify(checked):null]);
     return result.rowCount===1;
   }
@@ -172,13 +185,13 @@ export class DiscoveryService {
           discoveryFail("human_find_changed","the recorded boulder moved or was archived before this source scan completed");
       }
       const completed=request.receipt.status==="COMPLETED";
-      if(job.kind!=="PUBLISH_MAP_LAYERS"&&(completed||request.receipt.status==="NO_DATA")) {
+      if(!["PUBLISH_MAP_LAYERS","REFRESH_PRIORITIES"].includes(job.kind)&&(completed||request.receipt.status==="NO_DATA")) {
         const paused=await c.query(`SELECT 1 FROM rockdev.national_processing_control p WHERE p.territory=(SELECT territory FROM rockdev.discovery_jobs WHERE id=$1) AND p.paused
           UNION ALL SELECT 1 FROM rockdev.discovery_learning_control l WHERE $2 IN ('TRAIN','EVALUATE') AND l.modality=$3 AND l.paused LIMIT 1`,
           [job.id,job.kind,"snapshot" in job.payload?job.payload.snapshot.modality:null]);
         if(paused.rowCount)discoveryFail("lease_lost","processing was paused before publication; retained work can resume later");
       }
-      const expected=job.kind==="PUBLISH_MAP_LAYERS"?"topomare.rockdev.map-publication.v1":job.kind==="SCAN"?"topomare.rockdev.discovery-scan-receipt.v1":job.kind==="TRAIN"?"topomare.rockdev.discovery-training-receipt.v1":job.kind==="EVALUATE"?"topomare.rockdev.discovery-evaluation-receipt.v1":"topomare.rockdev.discovery-source-receipt.v1";
+      const expected=job.kind==="REFRESH_PRIORITIES"?"topomare.rockdev.priority-evaluation.v1":job.kind==="PUBLISH_MAP_LAYERS"?"topomare.rockdev.map-publication.v1":job.kind==="SCAN"?"topomare.rockdev.discovery-scan-receipt.v1":job.kind==="TRAIN"?"topomare.rockdev.discovery-training-receipt.v1":job.kind==="EVALUATE"?"topomare.rockdev.discovery-evaluation-receipt.v1":"topomare.rockdev.discovery-source-receipt.v1";
       if(request.receipt.contract!==expected)discoveryFail("receipt_kind","receipt belongs to a different work kind");
       if(request.receipt.resources.cpuThreads!==1||request.receipt.resources.peakRssMiB>1792||request.receipt.resources.wallSeconds>1200)discoveryFail("resource_budget","receipt exceeded its worker resource budget");
       await c.query(`INSERT INTO rockdev.discovery_receipts(id,job_id,receipt_sha256,receipt,completed) VALUES($1,$2,$3,$4,$5)`,
@@ -233,6 +246,13 @@ export class DiscoveryService {
         }
         await c.query(`UPDATE rockdev.national_acquisition_cells SET state='COMPLETED',source_manifest_sha256=$2,
           lease_id=NULL,lease_until=NULL,updated_at=clock_timestamp() WHERE id=$1 AND state='REGISTER'`,[payload.cellId,hashes[0]]);
+      } else if(job.kind==="REFRESH_PRIORITIES") {
+        const receipt=DiscoveryPriorityReceiptSchema.parse(request.receipt);
+        const actual=(await c.query(`SELECT count(*)::int evaluated,(SELECT count(*)::int FROM rockdev.discovery_priority_grid) total
+          FROM rockdev.discovery_priority_scores WHERE revision=$1`,[receipt.revision])).rows[0]!;
+        if(!('revision' in job.payload)||job.payload.revision!==receipt.revision||actual.evaluated!==receipt.evaluated||actual.total!==receipt.total||
+          (completed&&actual.evaluated!==actual.total))discoveryFail('priority_evaluation_binding','Evaluation receipt does not match its rule revision and measured progress');
+        if(completed)await finishPriorityEvaluation(c,receipt.revision);
       } else if(job.kind==="PUBLISH_MAP_LAYERS") {
         await publishMapProducts(c,job.id,MapPublicationPayloadSchema.parse(job.payload),request.receipt);
       } else await this.learning.publish(c,job.kind,job.payload,request.receipt,receiptId);
@@ -244,7 +264,17 @@ export class DiscoveryService {
         [job.id,noData?"NO_DATA":completed?"COMPLETED":"QUEUED",checkpoint?JSON.stringify(checkpoint):null,noData?"NO_VALID_SOURCE_PIXELS":null]);
       // Completed-cell selection becomes effective at this transition. Publish
       // its initial context in the same transaction, after it is selectable.
-      if(job.kind==="SCAN"&&completed)await refreshDiscoveryContexts(c,{limit:200});
+      if(job.kind==="SCAN"&&completed) {
+        await refreshDiscoveryContexts(c,{limit:200});
+      }
+      if(job.kind==='SCAN'&&(completed||noData)) {
+        const core=coalesceCore(job.payload as DiscoveryScanPayload);
+        if(core)await refreshCellPriority(c,Math.floor(core[0]/512),Math.floor(core[1]/512));
+      }
+      if(job.kind==='PUBLISH_MAP_LAYERS'&&completed){
+        const bounds=MapPublicationPayloadSchema.parse(job.payload).preparation.cell.bounds;
+        await refreshCellPriority(c,Math.floor(bounds[0]/512),Math.floor(bounds[1]/512));
+      }
       if(job.kind==="REGISTER_SOURCE")await queueManualDiscoveryScans(c);else await refreshManualDiscoveryCells(c);
       return {recorded:true,replayed:false,completed};
     });
@@ -353,3 +383,5 @@ export class DiscoveryService {
       ...counts.rows[0],sources:sources.rows.map(r=>({...r,createdAt:r.createdAt.toISOString()})),geology:{...geology.rows[0],policy:"UNSUITABLE_ONLY_VETO"},learning};
   }
 }
+
+function coalesceCore(payload:DiscoveryScanPayload){return (payload.terrain??payload.imagery)?.cell.bounds;}

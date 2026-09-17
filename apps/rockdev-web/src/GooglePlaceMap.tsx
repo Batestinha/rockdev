@@ -108,7 +108,9 @@ export function GooglePlaceMap(props: Props) {
   useEffect(()=>{
     const instance=map.current,sdk=library.current;if(!instance||!sdk?.Polygon3DInteractiveElement||!props.active)return;
     const keep=new Set<string>();
-    for(const f of discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true,props.selectedScanCellIds,props.coverageMode,props.coverageOpacity).features){
+    const coverage=discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true,props.selectedScanCellIds,props.coverageMode,props.coverageOpacity);
+    for(const cell of props.prioritySelection??[])if(!coverage.features.some(f=>f.id===cell.id))coverage.features.push({type:'Feature',id:cell.id,geometry:cell.geometry,properties:{selected:true,color:'#facc15',opacity:0,stage:'',borderColor:'#facc15'}});
+    for(const f of coverage.features){
       if(f.geometry.type!=='Polygon'&&f.geometry.type!=='MultiPolygon')continue;
       const parts=f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.coordinates;
       parts.forEach((rings,i)=>{
@@ -126,7 +128,7 @@ export function GooglePlaceMap(props: Props) {
       });
     }
     for(const [key,value] of polygons.current)if(!keep.has(key)){value.element.remove();polygons.current.delete(key);}
-  },[props.active,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,props.selectedScanCellIds,props.coverageMode,props.coverageOpacity,revision]);
+  },[props.active,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,props.selectedScanCellIds,props.prioritySelection,props.coverageMode,props.coverageOpacity,revision]);
   useEffect(() => { if (map.current) map.current.mode = props.labelsEnabled ? "HYBRID" : "SATELLITE"; }, [props.labelsEnabled, revision]);
   useEffect(() => {
     if (!props.active || !map.current || handedOff.current === props.cameraRequest.revision) return;

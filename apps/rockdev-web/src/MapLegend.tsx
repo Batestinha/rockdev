@@ -23,7 +23,7 @@ export function MapLegend({scanCoverage=false,scanCellSize}:{scanCoverage?:boole
       <Typography.Text strong>Map legend</Typography.Text>
       {scanCoverage?<section className="legend-scan-coverage" aria-label="Scan coverage key">
         <Typography.Text strong>Scan coverage</Typography.Text>
-        <div className="legend-scan-stages">{(['SCANNED','SCANNING','DOWNLOADING','QUEUED','PARTIAL','AWAITING_DATA'] as const).map(stage=><span className="legend-row" key={stage}>
+        <div className="legend-scan-stages">{(['READY','PUBLISHING','WAITING_PUBLICATION','SCANNING','DOWNLOADING','QUEUED','PARTIAL','AWAITING_DATA'] as const).map(stage=><span className="legend-row" key={stage}>
           <ScanStatusSwatch stage={stage}/>{scanStages[stage].label}</span>)}
         </div>
         <details><summary>Other scan states & grid</summary>

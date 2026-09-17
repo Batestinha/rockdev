@@ -77,7 +77,7 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       const before=await view([100,50,1400,400]),pan=await view([300,60,1200,480]);
       expect(before.cellSizeMetres).toBe(512);expect(before.features).toHaveLength(3);
       expect(before.features.map(f=>[f.id,f.properties.stage,f.properties.scans.total])).toEqual([
-        ['512:0:0','SCANNING',1],['512:1:0','PARTIAL',1],['512:2:0','QUEUED',1]]);
+        ['512:0:0','SCANNING',1],['512:1:0','WAITING_PUBLICATION',1],['512:2:0','QUEUED',1]]);
       for(const f of before.features){
         const shared=pan.features.find(p=>p.id===f.id)!;
         expect(shared.geometry).toEqual(f.geometry);expect(shared.properties.center).toEqual(f.properties.center);
@@ -86,7 +86,7 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       }
       await c.query('RESET ROLE');
       await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[ids[0]]);
-      const done=await view([100,50,1400,400]);expect(done.features[0]!.properties.stage).toBe('PARTIAL');
+      const done=await view([100,50,1400,400]);expect(done.features[0]!.properties.stage).toBe('WAITING_PUBLICATION');
       expect(done.features.map(f=>f.geometry)).toEqual(before.features.map(f=>f.geometry));
     });
   },60000);
@@ -131,7 +131,7 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       const during=await discoveryScanCoverage(pool,q);expect(during.summary?.updating).toBe(true);
       expect(during.summary?.stage).toBe('QUEUED');expect(during.summary?.scans.total).toBe(1);
       await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[id]);
-      const done=await discoveryScanCoverage(pool,q);expect(done.summary?.stage).toBe('PARTIAL');expect(done.summary?.sourceCoverage.lidar.validAreaSquareMetres).toBeNull();
+      const done=await discoveryScanCoverage(pool,q);expect(done.summary?.stage).toBe('WAITING_PUBLICATION');expect(done.summary?.sourceCoverage.lidar.validAreaSquareMetres).toBeNull();
       expect(done.summary?.scans.completed).toBe(1);expect((await discoveryProgress(pool)).resultsRevision).not.toBe(prior.resultsRevision);
       const outside=await discoveryScanCoverage(pool,{west:-30,south:37,east:-29,north:38,zoom:9});expect(outside.features).toEqual([]);
     });

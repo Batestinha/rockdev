@@ -33,8 +33,10 @@ export const MapPublicationReceiptSchema = z.object({
   footprint: RockdevGeoJsonAreaSchema,
   validCorePixels: z.number().int().nonnegative(), totalCorePixels: z.number().int().positive(),
   products: z.array(MapProductSchema).max(5),
+  terrainStatistics:z.object({meanSlopeDegrees:z.number().min(0).max(90),roughnessMetres:z.number().finite().nonnegative(),validPixels:z.number().int().positive()}).strict().optional(),
   imageDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/u), resources: DiscoveryResourceUsageSchema,
 }).strict().superRefine((v, c) => {
+  if (v.terrainStatistics&&(v.modality!=='LIDAR'||v.terrainStatistics.validPixels>v.validCorePixels))c.addIssue({code:'custom',message:'Terrain statistics must bind valid LiDAR core pixels'});
   if (v.validCorePixels > v.totalCorePixels || (v.status === "CHECKPOINT" && !v.checkpoint) ||
     (v.validCorePixels===0&&v.products.length>0) ||
     new Set(v.products.map(p => p.kind)).size !== v.products.length ||

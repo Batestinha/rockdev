@@ -1,6 +1,7 @@
+import {attachPrioritySelection,type SelectionOperation,type SelectionGesture} from './priority-selection.js';
 import {updateRasterLayers} from "./map-raster-layers.js";
 import type {
-  DiscoveryMapMarker,
+  DiscoveryMapMarker, PrioritySelectedCell, PriorityRulesStatus,
   DiscoveryCoverageMode, MapLayerDescriptor, MapLayerState,
   DiscoveryScanCoverage as DiscoveryCoverage,
   RockdevMapCatalog,
@@ -627,13 +628,15 @@ export function PlaceMap({
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
   onBuildingSelect, active = true, cameraRequest, onCameraChange,
   rasterLayers=[],rasterStates=[],inspectCoordinate,onInspectCoordinate,onRasterError,
-  coverageMode="COMBINED",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],
+  coverageMode="COMBINED",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],prioritySelection=[],priorityRulePreview=[],priorityRuleArea,selectionMode="REPLACE",onSelectionGesture,
 }: {
   rasterLayers?:readonly MapLayerDescriptor[];rasterStates?:readonly MapLayerState[];
   onRasterError?:(message:string|undefined)=>void;
   inspectCoordinate?:boolean;onInspectCoordinate?:(coordinate:[number,number])=>void;
   coverageMode?:DiscoveryCoverageMode;coverageOpacity?:number;
   scanCoverage?:DiscoveryCoverage;
+  priorityRulePreview?:PriorityRulesStatus['examples'];priorityRuleArea?:PrioritySelectedCell['geometry'];
+  prioritySelection?:readonly PrioritySelectedCell[];selectionMode?:SelectionOperation;onSelectionGesture?:(gesture:SelectionGesture)=>void;
   selectingScanCells?:boolean;selectedScanCellIds?:readonly string[];
   showScanCoverage?:boolean;
   scanCoverageStale?:boolean;
@@ -681,6 +684,7 @@ export function PlaceMap({
   discoveryLocate?: { coordinate: [number, number]; revision: number };
   onBuildingSelect?: (facts: BuildingMapFacts) => void;
 }) {
+  const selectionRef=useRef({selectionMode,onSelectionGesture});selectionRef.current={selectionMode,onSelectionGesture};
   const inspectionRef=useRef({inspectCoordinate,onInspectCoordinate});inspectionRef.current={inspectCoordinate,onInspectCoordinate};
   const activeRef = useRef(active); activeRef.current = active;
   const cameraChangeRef = useRef(onCameraChange); cameraChangeRef.current = onCameraChange;
@@ -820,10 +824,7 @@ export function PlaceMap({
     initializeWhenMapStyleReady(instance, initializeInteractiveMap);
     instance.on("click", async (event) => {
       if(inspectionRef.current.inspectCoordinate){inspectionRef.current.onInspectCoordinate?.([event.lngLat.lng,event.lngLat.lat]);return;}
-      if(selectingScanCellsRef.current&&instance.getLayer('rockdev-scan-coverage-fill')){
-        const hit=instance.queryRenderedFeatures(event.point,{layers:['rockdev-scan-coverage-fill']})[0];
-        if(hit?.properties?.id)scanCoverageSelect.current?.(String(hit.properties.id));return;
-      }
+      if(selectingScanCellsRef.current)return;
 
       if (markerPlacementRef.current) {
         onDraftMarkerChangeRef.current?.([event.lngLat.lng, event.lngLat.lat]);
@@ -999,6 +1000,24 @@ export function PlaceMap({
     applyLayerSelection(mapCatalog, instance, baseSourceId, overlaySourceIds);
   }, [baseSourceId, mapCatalog, mapRevision, overlaySourceIds]);
 
+  useEffect(()=>{
+    if(!map.current||!loaded.current||!selectingScanCells||!active)return;
+    return attachPrioritySelection(map.current,()=>selectionRef.current.selectionMode,g=>selectionRef.current.onSelectionGesture?.(g));
+  },[selectingScanCells,active,mapRevision]);
+  useEffect(()=>{
+    const m=map.current;if(!m||!loaded.current)return;
+    const id='rockdev-priority-selection',data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:prioritySelection.map(c=>({type:'Feature',id:c.id,geometry:c.geometry,properties:{}}))};
+    if(!m.getSource(id))m.addSource(id,{type:'geojson',data});else (m.getSource(id) as GeoJSONSource).setData(data);
+    if(!m.getLayer(id))m.addLayer({id,type:'line',source:id,paint:{'line-color':'#facc15','line-width':5}});
+  },[prioritySelection,mapRevision]);
+  useEffect(()=>{
+    const m=map.current;if(!m||!loaded.current)return;
+    const id='rockdev-priority-rule-preview',features:GeoJSON.Feature[]=priorityRulePreview.map(c=>({type:'Feature',geometry:c.geometry,properties:{}}));
+    if(priorityRuleArea)features.push({type:'Feature',geometry:priorityRuleArea,properties:{}});
+    const data:GeoJSON.FeatureCollection={type:'FeatureCollection',features};
+    if(!m.getSource(id))m.addSource(id,{type:'geojson',data});else (m.getSource(id) as GeoJSONSource).setData(data);
+    if(!m.getLayer(id))m.addLayer({id,type:'line',source:id,paint:{'line-color':'#06b6d4','line-width':3,'line-dasharray':[1,2]}});
+  },[priorityRulePreview,priorityRuleArea,mapRevision]);
   useEffect(()=>{
     if(map.current&&loaded.current)updateDiscoveryCoverageLayer(map.current,scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds,coverageMode,coverageOpacity);
   },[scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds,coverageMode,coverageOpacity,mapRevision]);

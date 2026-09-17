@@ -89,6 +89,21 @@ describe("current discovery worker",()=>{
     await expect(worker.runOnce()).resolves.toBe(false);
     expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual(["http://api:3300/internal/v6/rockdev/discovery/claim"]);
   });
+  it('evaluates rules in bounded batches and reports actual completed cells',async()=>{
+    const {config}=await setup(),claim=work('REFRESH_PRIORITIES',{revision:3});
+    const published:unknown[]=[],failures:unknown[]=[],base=api([claim],published,failures),progress:unknown[]=[];
+    let batches=0;
+    const fetcher:typeof fetch=async(url,init)=>{
+      const action=String(url).split('/').at(-1);
+      if(action==='priority-refresh'){batches++;const evaluated=batches===1?512:800;return Response.json({revision:3,total:800,evaluated,complete:batches===2,progress:{stage:'PRIORITY_RULES',completedSteps:evaluated,totalSteps:800}});}
+      if(action==='heartbeat')progress.push(JSON.parse(String(init?.body)).progress);
+      return base(url,init);
+    };
+    const native=vi.fn();await expect(new DiscoveryWorker(config,{fetch:fetcher,runNative:native}).runOnce()).resolves.toBe(true);
+    expect(native).not.toHaveBeenCalled();expect(failures).toEqual([]);expect(batches).toBe(2);
+    expect(progress).toContainEqual({stage:'PRIORITY_RULES',completedSteps:512,totalSteps:800});
+    expect(DiscoveryPublishSchema.parse(published[0]).receipt).toMatchObject({status:'COMPLETED',revision:3,evaluated:800,total:800});
+  });
   it("binds a scan receipt to its immutable work and reuses completed stages on replay",async()=>{
     const {root,config}=await setup();await installInput(root);const first=work("SCAN",{terrain,configuration:{}});
     const second={...first,leaseId:randomUUID()};const published:unknown[]=[],failures:unknown[]=[];const fetcher=api([first,second],published,failures);

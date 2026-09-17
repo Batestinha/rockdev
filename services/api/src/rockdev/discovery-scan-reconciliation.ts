@@ -1,6 +1,7 @@
 import { DiscoveryScanPayloadSchema } from "@topomare/rockdev-contracts";
 import { discoveryDigest,discoveryUuid,type DiscoveryDatabase } from "./discovery-support.js";
 import { discoveryScanConfiguration } from "./discovery-scan-policy.js";
+import {hasDynamicPriorityRules,refreshCellPriority} from './discovery-priority-service.js';
 
 const currentHumanFind=`(NOT (j.payload->'configuration' ? 'humanFindBoulderId') OR EXISTS(
   SELECT 1 FROM rockdev.boulders b WHERE b.id::text=j.payload->'configuration'->>'humanFindBoulderId'
@@ -37,10 +38,15 @@ export async function reconcileDiscoveryScans(db:DiscoveryDatabase) {
     WHERE j.payload<>j.desired_payload
       AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs n WHERE n.kind='SCAN' AND n.payload=j.desired_payload)
     ORDER BY j.desired_payload,j.priority DESC LIMIT 32`,[JSON.stringify(discoveryScanConfiguration)]);
+  const refreshPriority=rows.rows.length>0&&await hasDynamicPriorityRules(db);
   for(const row of rows.rows) {
     const payload=DiscoveryScanPayloadSchema.parse(row.desired_payload),sha=discoveryDigest({kind:"SCAN",payload});
     await db.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority)
       VALUES($1,$2,'SCAN',$3,$2,$4,$5) ON CONFLICT DO NOTHING`,[discoveryUuid(sha),sha,JSON.stringify(payload),row.territory,row.priority]);
+    if(refreshPriority&&row.territory==='MAINLAND'){
+      const core=(payload.terrain??payload.imagery)?.cell.bounds;
+      if(core)await refreshCellPriority(db,Math.floor(core[0]/512),Math.floor(core[1]/512));
+    }
   }
   return rows.rows.length;
 }

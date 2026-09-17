@@ -140,6 +140,26 @@ def core_statistics(source, core, modality):
     return count,int(window.width*window.height)
 
 
+def terrain_statistics(source, slopes, core):
+    """Mean native slope and RMS residual against the valid 3x3 local mean."""
+    window=rasterio.windows.from_bounds(*core,source.transform).round_offsets().round_lengths()
+    count=0; slope_sum=0.0; residual_sum=0.0
+    for row in range(0,int(window.height),512):
+        for col in range(0,int(window.width),512):
+            width=int(min(512,window.width-col));height=int(min(512,window.height-row))
+            part=Window(window.col_off+col,window.row_off+row,width,height)
+            halo=Window(part.col_off-1,part.row_off-1,width+2,height+2)
+            values=source.read(1,window=halo,masked=True,boundless=True).filled(np.nan).astype('float64')
+            neighbours=[values[y:y+height,x:x+width] for y in range(3) for x in range(3)]
+            mean=sum(neighbours)/9.0
+            slope=slopes.read(1,window=part,masked=True).filled(np.nan)
+            valid=np.isfinite(mean)&np.isfinite(slope)
+            residual=values[1:height+1,1:width+1]-mean
+            count+=int(np.count_nonzero(valid));slope_sum+=float(np.sum(slope[valid],dtype='float64'))
+            residual_sum+=float(np.sum(np.square(residual[valid]),dtype='float64'))
+    return {'meanSlopeDegrees':slope_sum/count,'roughnessMetres':math.sqrt(residual_sum/count),'validPixels':count} if count else None
+
+
 def tile_pixels(dataset, bounds, core, native_crs, imagery=False, mask=False):
     affine=from_bounds(*bounds,256,256)
     with WarpedVRT(dataset,crs="EPSG:3857",transform=affine,width=256,height=256,
@@ -183,6 +203,7 @@ def publish(work, root, directory, image_digest, maximum_seconds=840):
                 raise ValueError("Raster exceeds publication bounds or modality")
             if any(v<0 for v in (core[0]-source.bounds.left,core[1]-source.bounds.bottom,source.bounds.right-core[2],source.bounds.top-core[3])):
                 raise ValueError("Raster does not contain its owned core")
+            statistics=None
             valid_count,total_count=core_statistics(source,core,payload["modality"])
             footprint=transform_geom(crs,"EPSG:4326",{"type":"Polygon","coordinates":[[[core[0],core[1]],[core[2],core[1]],[core[2],core[3]],[core[0],core[3]],[core[0],core[1]]]]})
             bounds=transform_bounds(crs,"EPSG:4326",*core,densify_pts=21)
@@ -191,6 +212,7 @@ def publish(work, root, directory, image_digest, maximum_seconds=840):
                 admit(root,source.width*source.height*8+32*1024**2)
                 slope,shade=native_derivatives(source,directory)
                 datasets.update(SLOPE=rasterio.open(slope),HILLSHADE=rasterio.open(shade))
+                statistics=terrain_statistics(source,datasets["SLOPE"],core)
             datasets["COVERAGE"]=source
             try:
                 if valid_count:
@@ -249,7 +271,7 @@ def publish(work, root, directory, image_digest, maximum_seconds=840):
         return {"schemaVersion":1,"contract":"topomare.rockdev.map-publication.v1","status":status,
             **({"checkpoint":checkpoint} if checkpoint else {}),"scanJobId":payload["scanJobId"],"sourceSha256":preparation["sourceManifestSha256"],
             "rasterSha256":payload["raster"]["sha256"],"derivation":DERIVATION,"modality":payload["modality"],"coreBounds":core,"footprint":footprint,
-            "validCorePixels":valid_count,"totalCorePixels":total_count,"products":products,"imageDigest":image_digest,
+            "validCorePixels":valid_count,"totalCorePixels":total_count,"products":products,**({"terrainStatistics":statistics} if statistics else {}),"imageDigest":image_digest,
             "resources":{"wallSeconds":time.monotonic()-start,"peakRssMiB":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024,"cpuThreads":1}}
     finally:state.close()
 

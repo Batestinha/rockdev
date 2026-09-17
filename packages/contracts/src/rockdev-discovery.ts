@@ -88,7 +88,11 @@ export const DiscoveryAcquisitionConfigurationSchema=z.object({
   maximumDownloadBytes:z.number().int().min(1024**3).max(16*1024**3).default(8*1024**3),
 }).strict();
 export const DiscoveryAcquisitionStartSchema=z.object({boundaryId:UuidSchema,configuration:DiscoveryAcquisitionConfigurationSchema}).strict();
+export const DiscoveryPriorityReceiptSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.rockdev.priority-evaluation.v1'),
+  status:z.enum(['CHECKPOINT','COMPLETED']),revision:z.number().int().positive(),evaluated:z.number().int().nonnegative(),total:z.number().int().nonnegative(),
+  imageDigest:z.string().regex(/^sha256:[a-f0-9]{64}$/u),resources:DiscoveryResourceUsageSchema}).strict();
 export const DiscoveryWorkSchema = z.discriminatedUnion("kind", [
+  z.object({...workBase,kind:z.literal("REFRESH_PRIORITIES"),payload:z.object({revision:z.number().int().positive()}).strict()}).strict(),
   z.object({ ...workBase, kind: z.literal("PUBLISH_MAP_LAYERS"), payload: MapPublicationPayloadSchema }).strict(),
   z.object({ ...workBase, kind: z.literal("SCAN"), payload: DiscoveryScanPayloadSchema }).strict(),
   z.object({ ...workBase, kind: z.literal("TRAIN"), payload: DiscoveryTrainingPayloadSchema }).strict(),
@@ -97,7 +101,7 @@ export const DiscoveryWorkSchema = z.discriminatedUnion("kind", [
 ]);
 export type DiscoveryWork = z.infer<typeof DiscoveryWorkSchema>;
 export const DiscoveryPublishSchema = z.object({ jobId: UuidSchema, leaseId: UuidSchema, workSha256: Sha256Schema,
-  receipt: z.union([MapPublicationReceiptSchema, DiscoveryScanReceiptSchema, DiscoveryTrainingReceiptSchema, DiscoveryEvaluationReceiptSchema,DiscoverySourceReceiptSchema]),
+  receipt: z.union([DiscoveryPriorityReceiptSchema, MapPublicationReceiptSchema, DiscoveryScanReceiptSchema, DiscoveryTrainingReceiptSchema, DiscoveryEvaluationReceiptSchema,DiscoverySourceReceiptSchema]),
 }).strict();
 export const DiscoverySourceRegistrationSchema = z.object({
   source: DiscoveryRasterSourceSchema, modality: DiscoveryModalitySchema,

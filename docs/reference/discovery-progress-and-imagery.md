@@ -93,13 +93,46 @@ square shape; measured source areas disclose gaps inside them. The legend uses t
 polygon fills and borders as the map. Viewport refreshes retain existing coverage
 until the replacement arrives, and unchanged GeoJSON does not rebuild sources.
 
-Administrators can select up to 100 detailed cells and submit **Scan selected
-cells next**. Pending scans are promoted without duplication. Completed cells
-receive a new run; known empty or excluded inputs are not retried. Missing source
-data is acquired ahead of ordinary acquisition work. Requested cells get the
-next available worker slots, then ordinary work continues. Active work is not
-preempted by a selection. Requests remain visible with acquisition, queued,
-running, completed, skipped, no-data, or needs-attention status.
+Administrators use **Select priority cells** and explicitly submit **Prioritise
+selected cells**. Click replaces the draft, Ctrl/Cmd-click toggles, Shift adds,
+and Alt removes. Drag selects intersecting cells; Space-drag pans and Escape
+cancels the drag. Replace/Add/Remove controls, Undo and Clear provide visible
+alternatives. Resolution uses the actual 512 m survey grid independently of
+rendered coverage; summaries never become targets. Draft outlines survive
+coverage visibility changes and switching to 3D; precise selection uses 2D.
+
+The preview shows download, scan and publication needs, ready/excluded cells,
+and the shared limit of 100 pending cells. Oversized selections are rejected
+without truncation. Existing completed outputs are reused; selection does not
+request a rescan. Manual priority follows acquisition, registration, scan and
+publication. Available selected publications precede more selected scans, with
+request order preserved within each stage. Current jobs finish first.
+
+Cells move through **Scanning → Scanned, awaiting publication → Publishing
+layers → Ready**. Ready requires usable published layers for completed inputs;
+skipped, no usable data and missing retained outputs have separate states.
+The map also shows Ready once available layers are published, even if those
+sources contain nodata holes; measured source coverage continues to disclose gaps.
+Retries keep priority, but backoff never blocks another runnable job. Among
+otherwise equally urgent jobs, compatible checkpoints and completed work in
+the same cell prefer efficient continuation. The worker never waits for a
+partial cell's download, dependency, or retry timer to become eligible.
+
+**Priority rules** are separate from manual selections. Named, enabled rules
+match drawn areas, imported administrative polygons, structured geological
+units and proportions, distances, registered source data, missing/outdated
+coverage, or measured terrain statistics. Missing measurements are Unknown.
+Geological reference images do not determine lithology. Native LiDAR publication
+records mean slope and RMS height residual against a 3 × 3 pixel local mean.
+
+Rules contribute a bounded −100…+100 adjustment to automatic work; queue age
+also contributes. Manual requests always outrank rules. Download areas inherit
+their highest dependent cell's score without promoting neighbouring scans.
+Started work retains its decision through publication. Rule edits affect only
+unstarted work after a complete, current preview is applied. Preview computation
+runs in resumable worker batches and reports whole-survey counts, Unknown
+inputs, affected cells and explanations. Up to 100 examples can be outlined on
+the map. Rule priority changes order; admission exclusions remain separate.
 
 **Pause scanning** stops issuing work and the worker checkpoints under the existing
 pause protocol. **Resume scanning** continues pending work. **Automatic scanning**

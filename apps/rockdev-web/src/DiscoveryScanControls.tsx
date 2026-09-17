@@ -1,18 +1,18 @@
 import {useMemo,useState} from 'react';
-import {Alert,Button,Space,Switch,Typography} from 'antd';
-import type {DiscoveryProgress} from '@topomare/rockdev-contracts';
+import {Alert,Button,Space,Switch,Typography,Segmented,Progress} from 'antd';
+import type {DiscoveryProgress,PrioritySelectedCell} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {scanFailure} from './discovery-progress.js';
 
-export type SelectedScanCell={id:string;x:number;y:number};
-const cellStatus={WAITING_DATA:'Waiting for source data',QUEUED:'Next in queue',RUNNING:'Scanning',COMPLETED:'Completed',
-  SKIPPED:'Skipped',NO_DATA:'No usable data',NEEDS_ATTENTION:'Source acquisition needs attention'} as const;
-export function DiscoveryScanControls({progress,online,selecting,cells,onSelecting,onClear,onRefresh,onLocate}:
-  {progress:DiscoveryProgress;online:boolean;selecting:boolean;cells:SelectedScanCell[];onSelecting:(value:boolean)=>void;
+import type {usePrioritySelection} from './use-priority-selection.js';
+  const cellStatus={WAITING_DATA:'Waiting for source data',QUEUED:'Queued',RUNNING:'Scanning',WAITING_PUBLICATION:'Scanned · awaiting publication',PUBLISHING:'Publishing layers',READY:'Ready',
+  SKIPPED:'Skipped',NO_DATA:'No usable data',NEEDS_ATTENTION:'Needs attention'} as const;
+export function DiscoveryScanControls({progress,online,selecting,cells,selection,onSelecting,onClear,onRefresh,onLocate}:
+  {progress:DiscoveryProgress;online:boolean;selecting:boolean;cells:PrioritySelectedCell[];selection:ReturnType<typeof usePrioritySelection>;onSelecting:(value:boolean)=>void;
     onClear:()=>void;onRefresh:()=>void;onLocate:(center:[number,number])=>void}) {
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>(),[notice,setNotice]=useState<string>();
-  const selection=cells.map(c=>`${c.x}:${c.y}`).join(';');
-  const requestId=useMemo(()=>crypto.randomUUID(),[selection]);
+  const selectionKey=cells.map(c=>`${c.x}:${c.y}`).join(';');
+  const requestId=useMemo(()=>crypto.randomUUID(),[selectionKey]);
   const send=async(path:string,body:unknown,success:()=>void)=>{
     setBusy(true);setError(undefined);try{
       const r=await apiRequest(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
@@ -23,20 +23,32 @@ export function DiscoveryScanControls({progress,online,selecting,cells,onSelecti
   const control=(body:unknown)=>void send('/v5/rockdev/detector/scanning/control',body,()=>setNotice(undefined));
   return <section aria-label="Scan controls" className="discovery-progress-card discovery-scan-controls">
     <Space wrap><Button disabled={!online||busy} onClick={()=>control({paused:!progress.paused})}>{progress.paused?'Resume scanning':'Pause scanning'}</Button>
-      <Button disabled={!online||busy} type={selecting?'primary':'default'} onClick={()=>onSelecting(!selecting)}>{selecting?'Finish selecting':'Select scan cells'}</Button></Space>
+      <Button disabled={!online||busy} type={selecting?'primary':'default'} onClick={()=>onSelecting(!selecting)}>{selecting?'Finish selecting':'Select priority cells'}</Button></Space>
     <div className="map-tool-toggle"><Typography.Text>Automatic scanning</Typography.Text>
       <Switch aria-label="Automatic scanning" checked={progress.automaticScanning} disabled={!online||busy} onChange={automaticScanning=>control({automaticScanning})}/></div>
     <Typography.Text type="secondary">{progress.paused?'All scanning is paused. Selections remain queued until you resume.':progress.automaticScanning?
       'Selected cells run next; the automatic queue continues afterward.':'Only requested cells will scan. Work already running may finish.'}</Typography.Text>
-    {selecting?<Typography.Paragraph>Select up to 100 cells of 512 m. Click to select or deselect. Yellow outlines show your selection. Zoom in when the grid shows larger summaries.</Typography.Paragraph>:null}
-    {cells.length?<Space wrap><Button type="primary" disabled={!online||busy} loading={busy} onClick={()=>void send('/v5/rockdev/detector/scanning/cells',
-      {requestId,cells:cells.map(({x,y})=>({x,y}))},()=>{onClear();onSelecting(false);setNotice('Selection submitted. Requested cells take the next available worker slots; missing source data is acquired first.');})}>
-      Scan {cells.length} selected {cells.length===1?'cell':'cells'} next</Button><Button disabled={busy} onClick={onClear}>Clear selection</Button></Space>:null}
+    {selecting?<Typography.Paragraph>Click selects one cell; Ctrl/Cmd-click toggles cells. Drag a rectangle to select several. Shift adds, Alt removes, Space-drag pans, and Escape cancels the drag. Yellow outlines show your selection.</Typography.Paragraph>:null}
+    {selecting?<><Segmented aria-label="Selection operation" options={[{label:'Replace',value:'REPLACE'},{label:'Add',value:'ADD'},{label:'Remove',value:'REMOVE'}]} value={selection.mode} onChange={v=>selection.setMode(v as 'REPLACE'|'ADD'|'REMOVE')}/>
+      <div role="status">{selection.count!==undefined?`${selection.count} cells in rectangle · `:''}{cells.length} selected · maximum 100 pending cells{selection.busy?' · Resolving grid…':''}</div>
+      <Button disabled={!selection.canUndo||busy} onClick={selection.undo}>Undo selection</Button></>:null}
+    {selection.error?<Alert type="error" message={selection.error}/>:null}
+    {cells.length&&!selection.preview?<div>Checking source data and publication readiness…</div>:null}
+    {selection.preview?<div className="priority-selection-summary">{(['DOWNLOAD','SCAN','PUBLICATION','READY','EXCLUDED','ATTENTION'] as const).map(need=>{
+      const label={DOWNLOAD:'Need downloads',SCAN:'Need scans',PUBLICATION:'Need publication',READY:'Already ready',EXCLUDED:'Skipped / no usable data',ATTENTION:'Need attention'}[need];
+      return <div key={need}>{label}: {selection.preview!.cells.filter(c=>c.needs===need).length}</div>;})}
+      <div>{selection.preview.pending} pending + {selection.preview.additional} new / 100</div>
+      {!selection.preview.canSubmit?<Alert type="warning" message="This selection exceeds the pending limit. Remove cells or wait for publication to finish."/>:null}</div>:null}
+    {cells.length?<Space wrap><Button type="primary" disabled={!online||busy||selection.busy||!selection.preview?.canSubmit} loading={busy} onClick={()=>void send('/v5/rockdev/detector/scanning/cells',
+      {requestId,cells:cells.map(({x,y})=>({x,y}))},()=>{onClear();onSelecting(false);setNotice('Selection submitted. Priority follows these cells through downloads, scanning and publication. Existing outputs are reused.');})}>
+      Prioritise {cells.length} selected {cells.length===1?'cell':'cells'}</Button><Button disabled={busy} onClick={onClear}>Clear selection</Button></Space>:null}
     {notice?<Alert type="success" message={notice} closable onClose={()=>setNotice(undefined)}/>:null}
     {error?<Alert type="error" message={error}/>:null}
-    {progress.manualCells.length?<details><summary>Requested cells ({progress.manualCells.filter(c=>['WAITING_DATA','QUEUED','RUNNING'].includes(c.state)).length} pending)</summary>
+    {progress.manualCells.length?<details><summary>Requested cells ({progress.manualCells.filter(c=>['WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING','NEEDS_ATTENTION'].includes(c.state)).length} pending)</summary>
       {progress.manualCells.map(cell=><div className="discovery-work-row" key={`${cell.x}:${cell.y}`}>
         <div>Cell {cell.x}, {cell.y} · {cellStatus[cell.state]}</div>{cell.reason?<div>{scanFailure(cell.reason)}</div>:null}
+        {cell.status?.publicationTotal?<><Progress percent={Math.round(cell.status.published/cell.status.publicationTotal*100)} size="small" showInfo={false}/><small>{cell.status.published} / {cell.status.publicationTotal} layer publications ready</small></>:null}
+        {cell.status?.retryAt?<div>Retry after {new Date(cell.status.retryAt).toLocaleTimeString()}</div>:null}
         <Button size="small" onClick={()=>onLocate(cell.center)}>Locate</Button></div>)}</details>:null}
   </section>;
 }

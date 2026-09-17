@@ -1,3 +1,4 @@
+import {freezeAcquisitionPriority} from './discovery-priority-service.js';
 import {randomUUID} from "node:crypto";
 import {DiscoveryAcquisitionStartSchema,DiscoverySourceWorkPayloadSchema,RockdevDgtAcquisitionReceiptV2Schema,
   type RockdevDgtPreview} from "@topomare/rockdev-contracts";
@@ -31,9 +32,10 @@ export class NationalAcquisitionService {
       if(count>0&&!exists)throw new DiscoveryError("acquisition_plan_active","finish or pause the current national acquisition plan before creating another");
       await c.query(`INSERT INTO rockdev.national_acquisition_plans(id,boundary_id,actor_user_id,request_sha256,configuration) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
         [id,request.boundaryId,actor,sha,JSON.stringify(request.configuration)]);
-      const cells=await c.query<{x:number;y:number}>(`SELECT grid.i x,grid.j y FROM rockdev.dgt_reviewed_mainland_boundaries b
-        CROSS JOIN LATERAL ST_SquareGrid(8000,ST_Transform(b.boundary,3763)) grid
-        WHERE b.id=$1 AND ST_Intersects(grid.geom,ST_Transform(b.boundary,3763)) ORDER BY grid.i,grid.j LIMIT 10001`,[request.boundaryId]);
+      const cells=await c.query<{x:number;y:number}>(`WITH land AS MATERIALIZED(
+        SELECT ST_Transform(boundary,3763) g FROM rockdev.dgt_reviewed_mainland_boundaries WHERE id=$1)
+        SELECT grid.i x,grid.j y FROM land CROSS JOIN LATERAL ST_SquareGrid(8000,land.g) grid
+        WHERE ST_Intersects(grid.geom,land.g) ORDER BY grid.i,grid.j LIMIT 10001`,[request.boundaryId]);
       if(cells.rows.length>10000)throw new DiscoveryError("acquisition_extent","reviewed mainland grid exceeds its bound");
       for(const cell of cells.rows)await c.query(`INSERT INTO rockdev.national_acquisition_cells(id,plan_id,cell_x,cell_y) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
         [discoveryUuid(`${id}:${cell.x}:${cell.y}`),id,cell.x,cell.y]);
@@ -88,7 +90,8 @@ export class NationalAcquisitionService {
         FROM rockdev.national_acquisition_cells cell JOIN rockdev.national_acquisition_plans p ON p.id=cell.plan_id
         JOIN rockdev.national_processing_control control ON control.territory='MAINLAND'
         WHERE NOT control.paused AND (rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR cell.state IN ('PREVIEW','DOWNLOAD')) AND cell.state IN ('QUEUED','PREVIEW','DOWNLOAD') AND cell.retry_after<=clock_timestamp()
-        ORDER BY CASE WHEN cell.state<>'QUEUED' THEN 0 ELSE 1 END,manual DESC,
+        ORDER BY CASE WHEN cell.state<>'QUEUED' THEN 0 ELSE 1 END,manual DESC,rockdev.discovery_acquisition_request_at(cell) ASC NULLS LAST,
+          (rockdev.discovery_acquisition_priority(cell)->>'score')::int DESC,
           -- Sample a 64 km lattice across the mainland, then fill each offset.
           -- This reaches northern and inland areas before filling every adjacent cell.
           mod(mod(cell.cell_x,8)+8,8)+8*mod(mod(cell.cell_y,8)+8,8),cell.cell_y DESC,cell.cell_x,cell.id LIMIT 1`)).rows[0];
@@ -121,6 +124,7 @@ export class NationalAcquisitionService {
           (SELECT count(*)::int FROM rockdev.national_acquisition_cells WHERE state IN ('PREVIEW','DOWNLOAD','REGISTER')) active,
           (SELECT count(*)::int FROM rockdev.discovery_jobs WHERE territory='MAINLAND' AND state IN ('QUEUED','RUNNING')) queued`)).rows[0]!;
         if(backlog.active>0||(!row.manual&&backlog.queued>=row.configuration.maximumQueuedCells))return;
+        await freezeAcquisitionPriority(c,row.id);
         const geometry=(await c.query<{geometry:RockdevDgtPreview["geometry"]}>(`SELECT ST_AsGeoJSON(ST_Envelope(ST_Transform(ST_Segmentize(
           ST_MakeEnvelope($1*8000-512,$2*8000-512,($1+1)*8000+512,($2+1)*8000+512,3763),1000),4326)))::jsonb geometry`,[row.cell_x,row.cell_y])).rows[0]!.geometry;
         const preview=await this.dgt.requestPreview(row.actor_user_id,{mutationId:discoveryUuid(`national-preview:${row.id}:${row.attempts}`),geometry,collections:['MDT_50CM','ORTOS_2025']},{x:row.cell_x,y:row.cell_y});
@@ -142,7 +146,7 @@ export class NationalAcquisitionService {
         JOIN rockdev.national_acquisition_plans plan ON plan.id=cell.plan_id
         JOIN rockdev.national_processing_control p ON p.territory='MAINLAND'
         WHERE NOT p.paused AND cell.retry_after<=clock_timestamp() AND (rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR cell.state='REGISTER') AND ${needsRegistration}
-        ORDER BY rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) DESC,(cell.state='REGISTER') DESC,cell.updated_at,cell.id LIMIT 1`);
+        ORDER BY rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) DESC,rockdev.discovery_acquisition_request_at(cell) ASC NULLS LAST,(rockdev.discovery_acquisition_priority(cell)->>'score')::int DESC,(cell.state='REGISTER') DESC,cell.updated_at,cell.id LIMIT 1`);
       for(const row of rows.rows) {
         const receipt=RockdevDgtAcquisitionReceiptV2Schema.parse(row.receipt);
         const payload=DiscoverySourceWorkPayloadSchema.parse({cellId:row.id,geography:row.geography,

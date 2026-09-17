@@ -8,7 +8,8 @@ import {PublishedRasterReader} from '@topomare/rockdev-map-delivery';
 
 // Old receipts are immutable. A new derived job can use an unambiguous retained
 // single-modality raster without rewriting the receipt or rerunning prediction.
-const eligible = `SELECT DISTINCT ON (j.id) j.id,j.payload,j.territory,j.priority,a.raster
+const eligible = `SELECT DISTINCT ON (j.id) j.id,j.payload,j.territory,j.priority+(rockdev.discovery_job_priority(j)->>'score')::int
+  +floor(extract(epoch FROM clock_timestamp()-j.queued_at)/3600) effective_priority,j.priority,rockdev.discovery_job_request_at(j) requested_at,a.raster
   FROM rockdev.discovery_jobs j JOIN rockdev.discovery_receipts r ON r.job_id=j.id
   CROSS JOIN LATERAL (SELECT min(value::text)::jsonb raster,count(*) n
     FROM jsonb_array_elements(coalesce(r.receipt->'artifacts','[]')) a(value)
@@ -46,7 +47,7 @@ export async function queueMapPublications(client: PoolClient) {
       VALUES($1,$1,$2,$3,$4,$5,$6,$7,0,$8,ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($9),4326)),$10) ON CONFLICT DO NOTHING`,
       [row.id,receipt.sourceSha256,modality,crs,Math.floor(w/512),Math.floor(s/512),resolution,receipt.totalCorePixels,JSON.stringify(footprint),JSON.stringify(receipt)]);
   }
-  const rows=(await client.query(`${eligible} LIMIT 16`)).rows;
+  const rows=(await client.query(`SELECT * FROM (${eligible}) available ORDER BY requested_at NULLS LAST,effective_priority DESC,id LIMIT 16`)).rows;
   for (const row of rows) {
     const payload=MapPublicationPayloadSchema.parse({scanJobId:row.id,
       modality:row.payload.terrain ? "LIDAR" : "VISUAL",
@@ -85,6 +86,11 @@ export async function publishMapProducts(client:PoolClient,jobId:string,payload:
     if(product.values){await store.verify(product.values);await reader.verifyProduct(receipt,product,true);}
   }
   if(receipt.checkpoint)await store.verify(receipt.checkpoint);
+  if(receipt.status==='COMPLETED'&&receipt.terrainStatistics){
+    const stats=receipt.terrainStatistics;
+    await client.query(`INSERT INTO rockdev.discovery_priority_terrain_facts(scan_job_id,source_sha256,cell_x,cell_y,mean_slope_degrees,roughness_metres,valid_pixels)
+      VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,[payload.scanJobId,receipt.sourceSha256,Math.floor(w/512),Math.floor(s/512),stats.meanSlopeDegrees,stats.roughnessMetres,stats.validPixels]);
+  }
   if(receipt.status==="COMPLETED")await client.query(`INSERT INTO rockdev.discovery_map_publications
     (job_id,scan_job_id,source_sha256,modality,native_crs,cell_x,cell_y,native_resolution,
      valid_core_pixels,total_core_pixels,geography,receipt)

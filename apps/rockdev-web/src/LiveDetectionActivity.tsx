@@ -2,12 +2,12 @@ import {Button,Progress,Typography} from 'antd';
 import type {DiscoveryProgress,DiscoveryWorkerProgress} from '@topomare/rockdev-contracts';
 
 export const workerStageLabels:Record<DiscoveryWorkerProgress['stage'],string>={
-  STARTING:'Starting worker',READING_INPUTS:'Checking source files',PREPARING_LIDAR:'Preparing LiDAR raster',
+  STARTING:'Starting worker',PRIORITY_GRID:'Preparing survey grid',PRIORITY_RULES:'Evaluating priority rules',READING_INPUTS:'Checking source files',PREPARING_LIDAR:'Preparing LiDAR raster',
   PREPARING_IMAGERY:'Preparing imagery raster',GEOMETRY:'Detecting terrain geometry',LIDAR_MODEL:'Running LiDAR model',
   VISUAL_MODEL:'Running imagery model',REVIEW_SCENES:'Building candidate review images',REGISTERING:'Registering downloaded sources',
   MAP_LAYERS:'Building map rasters',TRAINING:'Training detection model',EVALUATING:'Evaluating detection model',SAVING_RESULTS:'Saving results',
 };
-const jobLabels={SCAN:'Scanning cell',REGISTER_SOURCE:'Registering sources',PUBLISH_MAP_LAYERS:'Publishing map layers',TRAIN:'Training model',EVALUATE:'Evaluating model',DOWNLOAD:'Downloading data'};
+const jobLabels={REFRESH_PRIORITIES:'Evaluating priority rules',SCAN:'Scanning cell',REGISTER_SOURCE:'Registering sources',PUBLISH_MAP_LAYERS:'Publishing map layers',TRAIN:'Training model',EVALUATE:'Evaluating model',DOWNLOAD:'Downloading data'};
 export function LiveDetectionActivity({progress,online,stale,onLocate}:{progress:DiscoveryProgress|undefined;online:boolean;stale:boolean;onLocate:(center:[number,number])=>void}) {
   const active=progress?.active.filter(w=>w.kind!=='DOWNLOAD')??[];
   const scans=progress?.scans,finished=scans?scans.completed+scans.skipped+scans.unavailable:0;
@@ -20,11 +20,12 @@ export function LiveDetectionActivity({progress,online,stale,onLocate}:{progress
       return <article className="discovery-work-row" key={work.id}>
         <Typography.Text strong>{jobLabels[work.kind]}{work.modality?` · ${work.modality==='LIDAR'?'LiDAR':'Imagery'}`:''}</Typography.Text>
         {work.center?<div>{work.center[1].toFixed(4)}, {work.center[0].toFixed(4)}{work.kind==='SCAN'?' · 512 × 512 m':''}</div>:null}
+        <div>{work.priority?.reasons.join(' · ')}</div>
         <div role="status">{steps?workerStageLabels[steps.stage]:'Waiting for the worker to report its stage'}</div>
         {fresh?<progress className="discovery-stage-progress" aria-label="Current worker stage in progress"/>:null}
         {steps?<><Progress percent={Math.round(steps.completedSteps/steps.totalSteps*100)} showInfo={false} size="small" aria-label="Completed processing stages"/>
-          <div>{steps.completedSteps} / {steps.totalSteps} stages complete</div>
-          <small>Stages take different amounts of time.</small></>:null}
+          <div>{steps.completedSteps.toLocaleString()} / {steps.totalSteps.toLocaleString()} {steps.stage==='PRIORITY_GRID'?'survey areas prepared':work.kind==='REFRESH_PRIORITIES'?'cells evaluated':'stages complete'}</div>
+          <small>{work.kind==='REFRESH_PRIORITIES'?'Rules are evaluated in resumable batches.':'Stages take different amounts of time.'}</small></>:null}
         {details?.sourceId?<div className="discovery-source-name">Source: {details.sourceId}</div>:null}
         {details?.files[0]?<div className="discovery-source-name">Input: {details.files[0]}</div>:null}
         {details?.files.length?<details><summary>Source files ({details.files.length}{details.filesTruncated?'+':''})</summary>

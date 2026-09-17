@@ -41,6 +41,7 @@ export * from "./rockdev-discovery-learning.js";
 export * from "./rockdev-discovery.js";
 export * from "./rockdev-search.js";
 export * from "./rockdev-discovery-progress.js";
+export * from "./rockdev-discovery-priority.js";
 
 export * from "./rockdev-map-layers.js";
 export * from "./rockdev-promotion-review.js";

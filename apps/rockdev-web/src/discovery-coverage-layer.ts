@@ -4,13 +4,13 @@ import {scanStages} from './discovery-progress.js';
 import {setMapSourceData} from './map-source-data.js';
 
 export function scanCoverageStyle(stage:keyof typeof scanStages,{stale=false,paused=false,needsAttention=0,retrying=0}={}) {
-  const opacity=stage==='SCANNING'||stage==='DOWNLOADING'?0.38:stage==='SCANNED'?0.28:stage==='VALIDATING'?0.30:stage==='QUEUED'?0.23:stage==='PARTIAL'?0.19:0.10;
+  const opacity=stage==='SCANNING'||stage==='PUBLISHING'||stage==='DOWNLOADING'?0.38:stage==='SCANNED'||stage==='READY'?0.28:stage==='VALIDATING'?0.30:stage==='QUEUED'?0.23:stage==='PARTIAL'?0.19:0.10;
   // Pausing or losing connectivity must not erase which cells were completed.
   return {color:scanStages[stage].color,opacity:opacity*(stale?0.7:1),
     borderColor:needsAttention?'#dc2626':retrying?'#c66a0a':scanStages[stage].color,
-    pattern:stage==='DOWNLOADING'?'vertical':stage==='PARTIAL'?'diagonal':stage==='PREPARING'?'horizontal':
+    pattern:stage==='PUBLISHING'?'cross':stage==='WAITING_PUBLICATION'?'horizontal':stage==='DOWNLOADING'?'vertical':stage==='PARTIAL'?'diagonal':stage==='PREPARING'?'horizontal':
       stage==='VALIDATING'?'dots':stage==='SKIPPED'||stage==='NO_COVERAGE'?'cross':'none',
-    dashed:stage==='PARTIAL'||stage==='AWAITING_DATA'||stage==='QUEUED'||(paused&&stage!=='SCANNED')};
+    dashed:stage==='WAITING_PUBLICATION'||stage==='PARTIAL'||stage==='AWAITING_DATA'||stage==='QUEUED'||(paused&&stage!=='SCANNED'&&stage!=='READY')};
 }
 
 export function discoveryCoverageGeoJson(coverage:DiscoveryCoverage|undefined,visible:boolean,stale:boolean,selected:readonly string[]=[],mode:DiscoveryCoverageMode="COMBINED",opacity=1):GeoJSON.FeatureCollection {

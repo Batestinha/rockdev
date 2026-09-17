@@ -1,3 +1,4 @@
+import {priorityRulesStatus,previewPriorityRules,applyPriorityRules,advancePriorityEvaluation,priorityRegions,importPriorityRegion} from './discovery-priority-service.js';
 import { createReadStream } from "node:fs";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -24,6 +25,8 @@ import {discoveryScanCoverage,discoveryProgress} from './discovery-progress-serv
 import { discoveryDigest, discoveryFail, discoveryTransaction } from "./discovery-support.js";
 
 import {controlDiscoveryScans,requestManualDiscoveryScans} from "./discovery-scan-controls.js";
+import {resolvePrioritySelection,previewPrioritySelection} from './discovery-selection-service.js';
+import {budgetMapRead} from './map-read-budget.js';
 
 type Authorize=<T>(request:FastifyRequest,reply:FastifyReply,permission:RockdevPermissionKey,
   operation:(actor:RockdevActor,credential:PlatformCredential)=>Promise<T>)=>Promise<T|FastifyReply>;
@@ -53,6 +56,16 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route("get","/v5/rockdev/search/offline","rockdev.view",async(request,_reply,actor)=>search.offlineRegion(actor.topomareUserId,request.query));
   route('post','/v5/rockdev/detector/scanning/control','rockdev.admin',async(request,_reply,actor)=>controlDiscoveryScans(pool,actor.topomareUserId,request.body));
   route('post','/v5/rockdev/detector/scanning/cells','rockdev.admin',async(request,_reply,actor)=>requestManualDiscoveryScans(pool,actor.topomareUserId,request.body));
+  for(const [path,read] of [['selection',resolvePrioritySelection],['preview',previewPrioritySelection]] as const)
+    route('post',`/v5/rockdev/detector/scanning/${path}`,'rockdev.admin',async(request,reply)=>cameraRead(reply,signal=>
+      budgetMapRead(pool,()=>discoveryTransaction(pool,async c=>{await c.query('SET LOCAL statement_timeout=10000');return read(c,request.body);}),signal)));
+  route('get','/v5/rockdev/detector/priorities','rockdev.admin',async request=>{
+    const q=z.object({previewRevision:z.coerce.number().int().positive().optional()}).strict().parse(request.query);return priorityRulesStatus(pool,q.previewRevision);
+  });
+  route('post','/v5/rockdev/detector/priorities/preview','rockdev.admin',async(request,_reply,actor)=>previewPriorityRules(pool,actor.topomareUserId,request.body));
+  route('post','/v5/rockdev/detector/priorities/apply','rockdev.admin',async(request,_reply,actor)=>applyPriorityRules(pool,actor.topomareUserId,request.body));
+  route('get','/v5/rockdev/detector/priorities/regions','rockdev.admin',async()=>priorityRegions(pool));
+  route('post','/v5/rockdev/detector/priorities/regions','rockdev.admin',async(request,_reply,actor)=>importPriorityRegion(pool,actor.topomareUserId,request.body));
   route("get","/v5/rockdev/detector/status","rockdev.view",async()=>service.status());
   route('get','/v5/rockdev/detector/progress','rockdev.view',async(_request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryProgress(pool)));
   route('get','/v7/rockdev/detector/coverage','rockdev.view',async(request,reply)=>{
@@ -152,10 +165,11 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       VALUES($1,ST_GeomFromGeoJSON($2),$3,$4,$5,$6)`,[b.id,JSON.stringify(b.geography),b.reason,actor.topomareUserId,b.supersedesId??null,b.active]);
     return {recorded:true,id:b.id};
   });
-  for(const action of ["claim","heartbeat","failed","publish","register-source","register-scene","raw-touch","raw-missing"] as const)server.post(`/internal/v6/rockdev/discovery/${action}`,{bodyLimit:64*1024**2},async(request,reply)=>{
+  for(const action of ["claim","heartbeat","failed","publish","register-source","register-scene","raw-touch","raw-missing","priority-refresh"] as const)server.post(`/internal/v6/rockdev/discovery/${action}`,{bodyLimit:64*1024**2},async(request,reply)=>{
     reply.header("cache-control","no-store");
     if(!input.serviceAuthorized(request))return reply.code(401).send({error:"invalid_service_credential"});
     try {
+      if(action==="priority-refresh")return advancePriorityEvaluation(pool,request.body);
       if(action==="claim"){z.object({}).strict().parse(request.body);return await service.claim()??reply.code(204).send();}
       if(action==="publish")return await service.publish(request.body);
       if(action==="register-source")return await service.register(request.body,null);

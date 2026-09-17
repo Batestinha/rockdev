@@ -11,12 +11,12 @@ const counts=(filter='true')=>`jsonb_build_object('total',count(*) FILTER(WHERE 
   'running',count(*) FILTER(WHERE ${filter} AND running),
   'queued',count(*) FILTER(WHERE ${filter} AND state IN ('QUEUED','RUNNING') AND NOT running AND NOT retrying),
   'retrying',count(*) FILTER(WHERE ${filter} AND retrying AND NOT running))`;
-const jobs=`SELECT j.*,p.paused,(j.state='RUNNING' AND j.lease_until>clock_timestamp() AND (NOT p.paused OR j.kind='PUBLISH_MAP_LAYERS')) running,
+const jobs=`SELECT j.*,p.paused,(j.state='RUNNING' AND j.lease_until>clock_timestamp() AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES'))) running,
   (j.failure_code IS NOT NULL AND j.state IN ('QUEUED','RUNNING')) retrying,
   CASE WHEN j.payload ? 'terrain' THEN 'LIDAR' WHEN j.payload ? 'imagery' THEN 'VISUAL' ELSE j.payload->>'modality' END modality
   FROM rockdev.discovery_jobs j JOIN rockdev.national_processing_control p USING(territory)
   WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED'`;
-const work=`SELECT j.id,j.kind,j.modality,CASE WHEN j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS') THEN 'PREPARING'
+const work=`SELECT j.id,j.kind,j.modality,(SELECT rockdev.discovery_job_priority(original) FROM rockdev.discovery_jobs original WHERE original.id=j.id) priority,CASE WHEN j.kind='PUBLISH_MAP_LAYERS' THEN CASE WHEN j.running THEN 'PUBLISHING' ELSE 'WAITING_PUBLICATION' END WHEN j.kind='REGISTER_SOURCE' THEN 'PREPARING'
   WHEN j.state='SKIPPED' THEN 'SKIPPED' WHEN j.state='NO_DATA' THEN 'NO_COVERAGE' WHEN j.state='COMPLETED' THEN 'SCANNED' WHEN j.running THEN 'SCANNING' ELSE 'QUEUED' END stage,
   CASE WHEN f.geometry IS NOT NULL THEN jsonb_build_array(ST_X(ST_PointOnSurface(f.geometry)),ST_Y(ST_PointOnSurface(f.geometry)))
     WHEN a.geometry IS NOT NULL THEN jsonb_build_array(ST_X(ST_PointOnSurface(a.geometry)),ST_Y(ST_PointOnSurface(a.geometry))) ELSE NULL END center,
@@ -75,10 +75,13 @@ export async function discoveryProgress(pool:DatabasePool) {
       CASE WHEN state='FAILED' THEN NULL ELSE retry_after END "retryAt",failure_code "failureCode",attempts,paused,NULL "checkpointAt"
       FROM areas WHERE failure_code IS NOT NULL ORDER BY updated_at DESC LIMIT 20`)).rows;
     const plans=(await c.query(`SELECT plan_id id,count(*) FILTER(WHERE state='FAILED')::int failed FROM rockdev.national_acquisition_cells GROUP BY plan_id ORDER BY plan_id LIMIT 10`)).rows;
-    const manualCells=(await c.query(`SELECT cell_x x,cell_y y,state,reason,
-      jsonb_build_array(ST_X(p),ST_Y(p)) center FROM rockdev.discovery_manual_scan_cells
+    const manualCells=(await c.query(`WITH selected AS MATERIALIZED(SELECT * FROM rockdev.discovery_manual_scan_cells
+      ORDER BY (state IN ('WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING','NEEDS_ATTENTION')) DESC,requested_at DESC,cell_x,cell_y LIMIT 100),
+      details AS MATERIALIZED(SELECT selected.*,rockdev.discovery_cell_status(cell_x,cell_y,request_id) status FROM selected)
+      SELECT cell_x x,cell_y y,status->>'state' state,status->>'reason' reason,status,
+      jsonb_build_array(ST_X(p),ST_Y(p)) center FROM details
       CROSS JOIN LATERAL (SELECT ST_Transform(ST_SetSRID(ST_MakePoint(cell_x*512+256,cell_y*512+256),3763),4326) p) location
-      ORDER BY (state IN ('WAITING_DATA','QUEUED','RUNNING')) DESC,requested_at DESC,cell_x,cell_y LIMIT 100`)).rows;
+      ORDER BY (state IN ('WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING','NEEDS_ATTENTION')) DESC,requested_at DESC,cell_x,cell_y`)).rows;
     const response=DiscoveryProgressSchema.parse(iso({schemaVersion:5,contract:'topomare.rockdev.discovery-progress.v5',generatedAt:new Date(),
       ...summary,manualCells,acquisition,downloads,active:[...active,...downloading].slice(0,8),recent,problems:[...acquisitionProblems,...problems].slice(0,20),plans}));
     await c.query('COMMIT');return response;
@@ -116,6 +119,7 @@ const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),
   ), grouped AS (
     SELECT i,j,jsonb_build_object('scans',${counts("modality IS NOT NULL")},'lidar',${counts("modality='LIDAR'")},
       'imagery',${counts("modality='VISUAL'")},'areas',count(*) FILTER(WHERE modality IS NULL),
+      'awaitingData',bool_or(awaiting),
       'paused',bool_or(paused),'updating',bool_or(updating),'retrying',count(*) FILTER(WHERE retrying AND NOT running),
       'needsAttention',count(*) FILTER(WHERE attention),'lastCompletedAt',max(last_completed_at),
       'retryAt',min(retry_after) FILTER(WHERE retrying),'failureCode',min(failure_code) FILTER(WHERE retrying OR attention OR state IN ('NO_DATA','SKIPPED')),
@@ -140,12 +144,14 @@ function aggregate(features:DiscoveryCoverageProperties[]):DiscoveryCoverageProp
     running:features.reduce((n,f)=>n+f[key].running,0),queued:features.reduce((n,f)=>n+f[key].queued,0),retrying:features.reduce((n,f)=>n+f[key].retrying,0),skipped:features.reduce((n,f)=>n+f[key].skipped,0),unavailable:features.reduce((n,f)=>n+f[key].unavailable,0)});
   const stages=features.map(f=>f.stage),scans=sum('scans');
   const stage=stages.includes('DOWNLOADING')?'DOWNLOADING':stages.includes('VALIDATING')?'VALIDATING':stages.includes('SCANNING')?'SCANNING':stages.includes('PREPARING')?'PREPARING':
-    stages.every(s=>s==='SCANNED')?'SCANNED':stages.some(s=>s==='SCANNED'||s==='PARTIAL')?'PARTIAL':stages.includes('QUEUED')?'QUEUED':stages.includes('AWAITING_DATA')?'AWAITING_DATA':stages.includes('SKIPPED')?'SKIPPED':'NO_COVERAGE';
+    stages.every(s=>s==='READY'||s==='SCANNED')?'READY':stages.some(s=>s==='READY'||s==='SCANNED'||s==='PARTIAL')?'PARTIAL':stages.includes('QUEUED')?'QUEUED':stages.includes('AWAITING_DATA')?'AWAITING_DATA':stages.includes('SKIPPED')?'SKIPPED':'NO_COVERAGE';
   return {...features[0]!,id:'view',stage,scans,lidar:sum('lidar'),imagery:sum('imagery'),areas:features.reduce((n,f)=>n+f.areas,0),
+    awaitingData:features.some(f=>f.awaitingData),
     paused:features.some(f=>f.paused),retrying:features.reduce((n,f)=>n+f.retrying,0),needsAttention:features.reduce((n,f)=>n+f.needsAttention,0),
     updating:features.some(f=>f.updating),cellAreaSquareMetres:features.reduce((n,f)=>n+f.cellAreaSquareMetres,0),
     lastCompletedAt:features.flatMap(f=>f.lastCompletedAt?[f.lastCompletedAt]:[]).sort().at(-1)??null,
     retryAt:features.flatMap(f=>f.retryAt?[f.retryAt]:[]).sort()[0]??null,
+    publications:Object.fromEntries((['lidar','imagery'] as const).map(key=>[key,{pending:features.reduce((n,f)=>n+(f.publications?.[key].pending??0),0),running:features.reduce((n,f)=>n+(f.publications?.[key].running??0),0)}])) as DiscoveryCoverageProperties['publications'],
     sourceCoverage:Object.fromEntries((['lidar','imagery'] as const).map(key=>{
       const sources=features.map(f=>f.sourceCoverage[key]),revisions=[...new Set(sources.flatMap(s=>s.sourceRevisions))];
       const sumNullable=(field:'validAreaSquareMetres'|'processedAreaSquareMetres')=>sources.every(s=>s[field]===null)?null:sources.reduce((n,s)=>n+(s[field]??0),0);
@@ -186,13 +192,30 @@ async function readCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
         sum(CASE WHEN scan_state='COMPLETED' THEN valid_core_pixels*native_resolution*native_resolution ELSE 0 END) processed,
         (array_agg(DISTINCT source_sha256))[1:32] revisions,count(DISTINCT source_sha256)>32 truncated
       FROM selected GROUP BY i,j,modality`,[clipped.w,clipped.s,clipped.e,clipped.n,size])).rows;
+    const publicationWork=(await c.query(`WITH cells AS (
+      SELECT DISTINCT ON ((coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>0)::float,
+        (coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>1)::float,j.payload ? 'terrain')
+        j.*,floor((coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>0)::float/$5)::int i,
+        floor((coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>1)::float/$5)::int k
+      FROM rockdev.discovery_jobs j JOIN rockdev.discovery_scan_footprints f ON f.job_id=j.id
+      WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED' AND f.geometry && ST_Expand(ST_MakeEnvelope($1,$2,$3,$4,4326),$5/80000.0)
+      ORDER BY (coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>0)::float,
+        (coalesce(j.payload->'terrain',j.payload->'imagery')->'cell'->'bounds'->>1)::float,j.payload ? 'terrain',j.queued_at DESC,j.id DESC)
+      SELECT i,k,CASE WHEN s.payload ? 'terrain' THEN 'LIDAR' ELSE 'VISUAL' END modality,
+        count(*) FILTER(WHERE (s.state='COMPLETED' AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_map_publications p WHERE p.scan_job_id=s.id))
+          OR EXISTS(SELECT 1 FROM rockdev.discovery_jobs p WHERE p.kind='PUBLISH_MAP_LAYERS' AND p.payload->>'scanJobId'=s.id::text AND p.state IN ('QUEUED','RUNNING')))::int pending,
+        count(*) FILTER(WHERE EXISTS(SELECT 1 FROM rockdev.discovery_jobs p WHERE p.kind='PUBLISH_MAP_LAYERS' AND p.payload->>'scanJobId'=s.id::text
+          AND p.state='RUNNING' AND p.lease_until>clock_timestamp()))::int running
+      FROM cells s GROUP BY i,k,modality`,[clipped.w,clipped.s,clipped.e,clipped.n,size])).rows;
+    const publicationCounts=new Map(publicationWork.map(p=>[`${p.i}:${p.k}:${p.modality}`,{pending:p.pending as number,running:p.running as number}]));
     const byCell=new Map(publications.map(p=>[`${p.i}:${p.j}:${p.modality}`,p]));
     const features=rows.map(r=>{
       const source=(modality:string)=>{const p=byCell.get(`${r.i}:${r.j}:${modality}`);return p?{
         measuredAreaSquareMetres:Number(p.measured),validAreaSquareMetres:Number(p.valid),processedAreaSquareMetres:Number(p.processed),
         sourceRevisions:p.revisions as string[],sourcesTruncated:p.truncated as boolean}:emptySource();};
       const properties={...r.properties,id:`${size}:${r.i}:${r.j}`,center:r.center,cellAreaSquareMetres:size*size,
-        sourceCoverage:{lidar:source('LIDAR'),imagery:source('VISUAL')}} as DiscoveryCoverageProperties;
+        sourceCoverage:{lidar:source('LIDAR'),imagery:source('VISUAL')},
+        publications:{lidar:publicationCounts.get(`${r.i}:${r.j}:LIDAR`)??{pending:0,running:0},imagery:publicationCounts.get(`${r.i}:${r.j}:VISUAL`)??{pending:0,running:0}}} as DiscoveryCoverageProperties;
       properties.stage=discoveryCoverageStage(properties);
       return {type:'Feature' as const,id:properties.id,geometry:r.geometry,properties};
     });

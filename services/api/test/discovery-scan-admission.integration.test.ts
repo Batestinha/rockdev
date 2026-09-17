@@ -117,7 +117,8 @@ describe.skipIf(!file)('scan admission and scheduling controls',()=>{
       await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp(),lease_id=NULL,lease_until=NULL WHERE id=$1",[next.jobId]);
       await refreshManualDiscoveryCells(c);expect(await service.claim()).toBeUndefined();
       await controlDiscoveryScans(pool,actor,{automaticScanning:true});expect((await service.claim())?.kind).toBe('SCAN');
-      expect((await discoveryProgress(pool)).manualCells[0]?.state).toBe('COMPLETED');
+      // A scan without retained output cannot claim that its layers are ready.
+      expect((await discoveryProgress(pool)).manualCells[0]).toMatchObject({state:'NEEDS_ATTENTION',reason:'SCAN_RASTER_UNAVAILABLE'});
     });
   });
   it('prioritizes acquiring a requested cell despite a full automatic scan backlog',async()=>{

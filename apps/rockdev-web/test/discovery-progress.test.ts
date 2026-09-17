@@ -13,9 +13,16 @@ describe('discovery lifecycle presentation',()=>{
     const done={...area,lidar:{...counts,queued:0},sourceCoverage:{...area.sourceCoverage,lidar:{...area.sourceCoverage.lidar,processedAreaSquareMetres:131072}}};
     expect(discoveryCoverageStage(done,'LIDAR')).toBe('PARTIAL');
     expect(discoveryCoverageStage({...done,sourceCoverage:{...done.sourceCoverage,lidar:{...done.sourceCoverage.lidar,
-      validAreaSquareMetres:262144,processedAreaSquareMetres:262144}}},'LIDAR')).toBe('SCANNED');
+      validAreaSquareMetres:262144,processedAreaSquareMetres:262144}}},'LIDAR')).toBe('READY');
     expect(discoveryCoverageStage(done,'COMBINED')).toBe('PARTIAL');
     expect(discoveryCoverageStage({...done,sourceCoverage:{...done.sourceCoverage,lidar:{...done.sourceCoverage.lidar,validAreaSquareMetres:0,processedAreaSquareMetres:0}}},'LIDAR')).toBe('NO_COVERAGE');
+  });
+  it('reports layers ready after publication even when the source has nodata holes',()=>{
+    const finished={...area,lidar:{...counts,total:1,queued:0},sourceCoverage:{...area.sourceCoverage,lidar:{...area.sourceCoverage.lidar,processedAreaSquareMetres:131072}}};
+    expect(discoveryCoverageStage(finished)).toBe('READY');
+    expect(discoveryCoverageStage({...finished,awaitingData:true})).toBe('PARTIAL');
+    expect(discoveryCoverageStage({...finished,publications:{...finished.publications,lidar:{pending:1,running:0}}})).toBe('WAITING_PUBLICATION');
+    expect(discoveryCoverageStage({...finished,publications:{...finished.publications,lidar:{pending:1,running:1}}})).toBe('PUBLISHING');
   });
   it('does not turn queued work into running activity',()=>{
     const p=DiscoveryProgressSchema.parse({schemaVersion:5,contract:'topomare.rockdev.discovery-progress.v5',generatedAt:'2026-09-16T00:00:00Z',

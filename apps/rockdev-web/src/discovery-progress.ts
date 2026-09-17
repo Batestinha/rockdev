@@ -3,11 +3,16 @@ import type {DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,Disc
 export const scanStages={AWAITING_DATA:{label:'Waiting for source data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Downloading data now',color:'#e07000',symbol:'↓'},
   VALIDATING:{label:'Verifying downloaded data',color:'#b45309',symbol:'◇'},
   PREPARING:{label:'Downloaded · awaiting scan setup',color:'#a16207',symbol:'◇'},QUEUED:{label:'Queued for scanning',color:'#1266d3',symbol:'◷'},
-  SCANNING:{label:'Scanning now',color:'#9333ea',symbol:'▶'},PARTIAL:{label:'Partly processed',color:'#0e8a68',symbol:'◐'},
-  SKIPPED:{label:'Skipped before scanning',color:'#855b3a',symbol:'×'},SCANNED:{label:'Processed',color:'#0e8a68',symbol:'✓'},NO_COVERAGE:{label:'No usable data',color:'#475569',symbol:'×'}} as const;
+  SCANNING:{label:'Scanning now',color:'#9333ea',symbol:'▶'},
+  WAITING_PUBLICATION:{label:'Scanned · awaiting publication',color:'#0369a1',symbol:'◷'},PUBLISHING:{label:'Publishing layers',color:'#db2777',symbol:'↑'},PARTIAL:{label:'Partly processed',color:'#0e8a68',symbol:'◐'},
+  READY:{label:'Ready · layers available',color:'#0e8a68',symbol:'✓'},
+  SKIPPED:{label:'Skipped before scanning',color:'#855b3a',symbol:'×'},SCANNED:{label:'Scanned',color:'#0e8a68',symbol:'✓'},NO_COVERAGE:{label:'No usable data',color:'#475569',symbol:'×'}} as const;
 export function scanAreaMessage(area:DiscoveryCoverageProperties|null|undefined,visibleCandidates?:number,filtered=false):string {
   if(!area)return 'No discovery survey is registered in this view.';
   if(area.stage==='AWAITING_DATA')return 'Not scanned yet. Usable source files have not arrived for this area.';
+  if(area.stage==='WAITING_PUBLICATION')return 'Scan outputs are retained. Map layers are waiting to be published.';
+  if(area.stage==='PUBLISHING')return 'The worker is building and publishing map layers for these cells.';
+  if(area.stage==='READY')return 'Available inputs are scanned and their layers are published. Source measurements below still show gaps and unmeasured areas.';
   if(area.stage==='PREPARING')return 'Source files are downloaded. Source registration and scan setup must finish before scanning can start.';
   if(area.stage==='DOWNLOADING')return 'The download worker is transferring source files for this area now.';
   if(area.stage==='VALIDATING')return 'Downloaded files are being verified and stored before source registration.';
@@ -21,8 +26,8 @@ export function discoveryHeadline(progress:DiscoveryProgress):string {
   if(progress.active[0]?.kind==='PUBLISH_MAP_LAYERS')return 'Publishing map layers';
   if(progress.paused)return 'Mainland survey paused';
   const active=progress.active[0];
-  if(active)return active.kind==='REGISTER_SOURCE'?'Registering downloaded sources':active.kind==='TRAIN'?'Training discovery model':active.kind==='EVALUATE'?'Evaluating discovery model':scanStages[active.stage].label;
-  if(!progress.automaticScanning&&!progress.manualCells.some(c=>['WAITING_DATA','QUEUED','RUNNING'].includes(c.state)))return 'Automatic scanning off';
+  if(active)return active.kind==='REFRESH_PRIORITIES'?'Evaluating priority rules':active.kind==='REGISTER_SOURCE'?'Registering downloaded sources':active.kind==='TRAIN'?'Training discovery model':active.kind==='EVALUATE'?'Evaluating discovery model':scanStages[active.stage].label;
+  if(!progress.automaticScanning&&!progress.manualCells.some(c=>['WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING'].includes(c.state)))return 'Automatic scanning off';
   if(progress.acquisition.needsAttention)return 'Some areas need attention';
   if(progress.scans.retrying||progress.acquisition.retrying)return 'Retry scheduled';
   if(progress.scans.queued||progress.acquisition.awaiting||progress.acquisition.preparing||progress.acquisition.downloading)return 'Waiting for a worker';
@@ -30,6 +35,8 @@ export function discoveryHeadline(progress:DiscoveryProgress):string {
 }
 export function scanFailure(code:string|null):string {
   if(!code)return '';
+  if(code==='SCAN_RASTER_UNAVAILABLE')return 'The scan has no retained raster to publish. This cell needs attention.';
+  if(code==='PARTIAL_USABLE_DATA')return 'Available results are ready; another input was skipped or had no usable pixels.';
   if(code==='OUTSIDE_MAINLAND')return 'Skipped: the cell lies outside mainland land coverage.';
   if(code==='GEOLOGY_UNSUITABLE_CELL')return 'Skipped before prediction: the entire cell has unsuitable mapped geological context.';
   if(code==='NO_VALID_SOURCE_PIXELS')return 'No usable source pixels in this cell. This is a final outcome; no retry is scheduled.';

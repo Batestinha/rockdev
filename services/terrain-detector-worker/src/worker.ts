@@ -1,4 +1,4 @@
-import { MapPublicationReceiptSchema } from "@topomare/rockdev-contracts";
+import { MapPublicationReceiptSchema,DiscoveryPriorityBatchSchema } from "@topomare/rockdev-contracts";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open,mkdir,rename,rm,lstat,link,copyFile,statfs,readFile,chmod } from "node:fs/promises";
@@ -8,7 +8,7 @@ import { lookup } from "node:dns/promises";
 import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import {canonicalJson,DiscoveryArtifactKeySchema,DiscoveryArtifactSchema,DiscoveryWorkSchema,
-  DiscoveryScanReceiptSchema,DiscoveryEmptyCellSchema,DiscoveryNativeRunSchema,DiscoveryTrainingReceiptSchema,DiscoveryEvaluationReceiptSchema,DiscoverySourceReceiptSchema,
+  DiscoveryPriorityReceiptSchema,DiscoveryScanReceiptSchema,DiscoveryEmptyCellSchema,DiscoveryNativeRunSchema,DiscoveryTrainingReceiptSchema,DiscoveryEvaluationReceiptSchema,DiscoverySourceReceiptSchema,
   type DiscoveryArtifact,type DiscoveryNativeRun,type DiscoveryWork,type DiscoveryWorkerProgress} from "@topomare/rockdev-contracts";
 import type { DiscoveryWorkerConfig } from "./config.js";
 import { nativeEnvironment } from "./native-environment.js";
@@ -266,6 +266,17 @@ export class DiscoveryWorker {
       await this.stage('STARTING');
       let receipt:unknown;
       if(work.kind==="SCAN")receipt=await this.scan(work,directory,controller.signal,started);
+      else if(work.kind==='REFRESH_PRIORITIES') {
+        let result:ReturnType<typeof DiscoveryPriorityBatchSchema.parse>;
+        do {
+          if(controller.signal.aborted)throw new Error('Priority evaluation was interrupted');
+          result=DiscoveryPriorityBatchSchema.parse(await this.api('priority-refresh',{jobId:work.jobId,leaseId:work.leaseId}));
+          await this.stage(result.progress.stage,result.progress.completedSteps,result.progress.totalSteps);
+        }while(!result.complete&&performance.now()-started<30000);
+        receipt=DiscoveryPriorityReceiptSchema.parse({schemaVersion:1,contract:'topomare.rockdev.priority-evaluation.v1',
+          status:result.complete?'COMPLETED':'CHECKPOINT',revision:work.payload.revision,evaluated:result.evaluated,total:result.total,
+          imageDigest:this.config.imageDigest,resources:await this.resources(started)});
+      }
       else if(work.kind==="PUBLISH_MAP_LAYERS") {
         await this.stage('MAP_LAYERS');
         const checkpoint=join(directory,"map-products.sqlite");
@@ -294,7 +305,7 @@ export class DiscoveryWorker {
         const parsed=work.kind==="TRAIN"?DiscoveryTrainingReceiptSchema.parse(await maybeJson(output)):DiscoveryEvaluationReceiptSchema.parse(await maybeJson(output));
         this.peakNativeRssMiB=parsed.resources.peakRssMiB;receipt={...parsed,resources:await this.resources(started)};
       }
-      if(work.kind!=='SCAN')await this.stage('SAVING_RESULTS',1,2);
+      if(work.kind!=='SCAN'&&work.kind!=='REFRESH_PRIORITIES')await this.stage('SAVING_RESULTS',1,2);
       await this.api("publish",{jobId:work.jobId,leaseId:work.leaseId,workSha256:work.workSha256,receipt});return true;
     } catch(error) {await this.api("failed",{jobId:work.jobId,leaseId:work.leaseId,code:controller.signal.aborted?"PAUSED_OR_LEASE_LOST":"DISCOVERY_STAGE_FAILED"}).catch(()=>undefined);throw error;}
     finally {clearInterval(timer);await reporting.catch(()=>undefined);this.reportActivity=undefined;this.activeController=undefined;}

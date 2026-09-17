@@ -7,6 +7,7 @@ import {NationalAcquisitionService} from '../src/rockdev/national-acquisition-se
 import {nationalCoverageStatus} from '../src/rockdev/national-coverage-status.js';
 import {NationalRawAssetsService} from '../src/rockdev/national-raw-assets-service.js';
 import {RockdevDgtAcquisitionService} from '../src/rockdev/dgt-acquisition-service.js';
+import {requestManualDiscoveryScans} from '../src/rockdev/discovery-scan-controls.js';
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
   it.each(['REGISTER','COMPLETED'])('registers %s acquisition evidence atomically, with pause, backlog and raw recovery',async(initialState)=>{
@@ -49,6 +50,14 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       expect((await nationalCoverageStatus(api,'fixture')).acquisition.completed).toBe(0);
       expect(await service.pending(true)).toBe(false);expect(await discovery.claim()).toBeUndefined();
       await owner.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
+      // A selected cold cell must keep its request through registration and scan
+      // admission despite a large, numerically higher-priority automatic backlog.
+      const background=(await owner.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(0,0,8192,4096,3763),4326))::jsonb g')).rows[0].g;
+      await discovery.register({source:{sourceId:randomUUID(),sourceVersion:'backlog',nativeCrs:'EPSG:3763',resolutionMetres:4,
+        analysisAllowed:true,license:'Fixture',attribution:'Fixture',assets:[{fileName:'backlog.tif',sha256:fake,byteSize:100,metricBounds:[0,0,8192,4096]}]},
+        geography:background,modality:'LIDAR',territory:'MAINLAND',priority:100},null);
+      expect(Number((await owner.query("SELECT count(*) n FROM rockdev.discovery_jobs WHERE kind='SCAN'")).rows[0].n)).toBeGreaterThanOrEqual(100);
+      await requestManualDiscoveryScans(api,actor,{requestId:randomUUID(),cells:[{x:-150,y:-258}]});
       expect(await service.pending(true)).toBe(true);
       expect(await service.queueRegistration()).toBe(1);
       expect(await service.queueRegistration()).toBe(0);
@@ -73,6 +82,11 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       expect((await nationalCoverageStatus(api,'fixture')).acquisition.completed).toBe(1);
       if(initialState==='COMPLETED')expect((await owner.query('SELECT * FROM rockdev.national_acquisition_cells WHERE id=$1',[cell.id])).rows[0]).toEqual(originalCell);
       expect(await service.queueRegistration()).toBe(0);
+      const selectedScan=await discovery.claim();expect(selectedScan?.kind).toBe('SCAN');
+      if(selectedScan?.kind!=='SCAN'||!('terrain' in selectedScan.payload))throw Error('Selected LiDAR scan was not scheduled');
+      expect(selectedScan.payload.terrain.cell.bounds.slice(0,2)).toEqual([-150*512,-258*512]);
+      expect((await owner.query('SELECT rockdev.discovery_job_priority(j) p FROM rockdev.discovery_jobs j WHERE id=$1',[selectedScan.jobId])).rows[0].p.source).toBe('MANUAL');
+      await discovery.failed(selectedScan.jobId,selectedScan.leaseId,'FIXTURE_RELEASE_LEASE');
       const sourceManifestSha256=discoveryDigest(source);
       const detectorJob=(await owner.query("SELECT id FROM rockdev.discovery_jobs WHERE kind='SCAN' AND payload->'terrain'->'source'->>'sourceId'=$1 LIMIT 1",[source.sourceId])).rows[0].id;
       await owner.query("UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1",[detectorJob,randomUUID()]);expect((await raw.evict()).objects.some(o=>o.sha256===fake)).toBe(false);
