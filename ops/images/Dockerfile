@@ -161,8 +161,8 @@ RUN /opt/geospatial/bin/python /tmp/fetch-discovery-models.py --manifest /tmp/di
     && chmod -R a+rX /opt/rockdev-models \
     && rm /tmp/fetch-discovery-models.py /tmp/discovery-models.json /tmp/discovery-ml.requirements.txt
 COPY --chmod=0555 scripts/discover-terrain.py scripts/prepare-national-detector-cell.py /workspace/scripts/
-COPY --chmod=0555 scripts/discovery-ml.py scripts/discovery_ml.py scripts/discovery_rgb.py scripts/prepare-discovery-imagery.py scripts/prepare-discovery-scenes.py scripts/inspect-discovery-source.py /workspace/scripts/
-RUN /opt/geospatial/bin/python -c 'import torch, torchvision, transformers, rasterio, scipy, shapely; assert not torch.cuda.is_available()'
+COPY --chmod=0555 scripts/discovery-ml.py scripts/discovery_ml.py scripts/discovery_rgb.py scripts/prepare-discovery-imagery.py scripts/prepare-discovery-scenes.py scripts/inspect-discovery-source.py scripts/publish-discovery-map.py /workspace/scripts/
+RUN /opt/geospatial/bin/python -c 'import torch, torchvision, transformers, rasterio, scipy, shapely, pmtiles.writer, mercantile; assert not torch.cuda.is_available()'
 USER 62004:62004
 ENTRYPOINT []
 CMD []

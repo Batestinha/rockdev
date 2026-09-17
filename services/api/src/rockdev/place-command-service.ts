@@ -240,7 +240,7 @@ export class RockdevPlaceCommandService {
         JOIN rockdev.current_field_project_route r ON r.project_id=p.id AND r.field_schema_version=p.field_schema_version AND r.accepts_new_work
         JOIN rockdev.mergin_project_memberships m ON m.project_id=p.id AND m.user_id=$2 AND m.active AND m.role IN ('writer','editor')
         JOIN rockdev.mergin_account_projections a ON a.user_id=m.user_id AND a.mergin_username=m.mergin_username AND a.active
-        WHERE p.id=$3 AND p.field_schema_version IN ('rockdev-field-v2','rockdev-field-v3') AND p.enabled AND p.last_reconciled_version>=0) AS available,
+        WHERE p.id=$3 AND p.field_schema_version = 'rockdev-field-v3' AND p.enabled AND p.last_reconciled_version>=0) AS available,
       (SELECT last_reconciled_version::text FROM rockdev.mergin_projects WHERE id=$3) AS source_version,
       EXISTS(SELECT 1 FROM rockdev.place_field_assignments_v2 WHERE coalesce(container_place_id,boulder_id)=$1
         AND actor_user_id=$2 AND project_id=$3 AND source_feature_id=$5

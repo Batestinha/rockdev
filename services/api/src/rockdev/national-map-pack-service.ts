@@ -1,3 +1,5 @@
+import {MapLayerService} from "./map-layer-service.js";
+import {discoveryScanCoverage} from "./discovery-progress-service.js";
 import { randomUUID } from "node:crypto";
 import { NationalMapPackRequestSchema, NationalMapPackStatusSchema,
   type NationalMapPackRequest, type NationalMapPackStatus, type RockdevMapCatalog } from "@topomare/rockdev-contracts";
@@ -11,7 +13,7 @@ export class NationalMapPackService {
     const request=NationalMapPackRequestSchema.parse(input),digest=mapDigest(request);
     const client=await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:national-pack-admission',0))");
       const prior=await client.query<{id:string;actor_user_id:string;request_sha256:string}>(
         "SELECT id,actor_user_id,request_sha256 FROM rockdev.national_map_pack_requests WHERE request_id=$1",[request.requestId]);
@@ -25,7 +27,9 @@ export class NationalMapPackService {
         FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id WHERE w.state IN ('QUEUED','BUILDING')`,[actor]);
       if(Number(active.rows[0]!.actor_count)>=3||Number(active.rows[0]!.total)>=20)throw new RockdevMapPackError("map_pack_capacity","Map downloads are busy; wait for a pending download to finish");
       const id=randomUUID();let plan;
-      try {plan=planNationalMapPack(this.catalog,request,id,new Date().toISOString(),await loadGeographicSnapshot(client));}
+      try {plan=planNationalMapPack(this.catalog,request,id,new Date().toISOString(),await loadGeographicSnapshot(client),
+        await new MapLayerService(client).catalog({...request.bounds,revision:request.mapRevision,sourceSha256:request.sourceSha256}),
+        await discoveryScanCoverage(this.pool,{...request.bounds,zoom:request.maximumZoom},client));}
       catch(error) {throw new RockdevMapPackError("source_unavailable",error instanceof Error?error.message:"The selected map download is unavailable");}
       await client.query(`INSERT INTO rockdev.national_map_pack_requests(id,request_id,actor_user_id,request_sha256,plan,plan_sha256)
         VALUES($1,$2,$3,$4,$5::jsonb,$6)`,[id,request.requestId,actor,digest,JSON.stringify(plan),mapDigest(plan)]);
@@ -42,10 +46,10 @@ export class NationalMapPackService {
       jsonb_array_length(r.plan->'files') total_files,w.state,w.completed_files,w.failure_code,
       p.file_name,p.sha256,p.byte_size,p.expires_at FROM rockdev.national_map_pack_requests r
       JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id LEFT JOIN rockdev.national_map_pack_publications p ON p.pack_id=r.id
-      WHERE r.id=$1 AND r.actor_user_id=$2 AND r.plan->>'schemaVersion'='4'`,[id,actor]);
+      WHERE r.id=$1 AND r.actor_user_id=$2 AND r.plan->>'schemaVersion'='5'`,[id,actor]);
     const row=result.rows[0];if(!row)throw new RockdevMapPackError("map_pack_not_found","This map download was not found");
     const expired=row.expires_at&&new Date(row.expires_at).getTime()<=Date.now();
-    return NationalMapPackStatusSchema.parse({schemaVersion:4,packId:id,requestId:row.request_id,
+    return NationalMapPackStatusSchema.parse({schemaVersion:5,packId:id,requestId:row.request_id,
       state:expired?"EXPIRED":row.state,catalogVersion:row.request.catalogVersion,bounds:row.request.bounds,
       completedFiles:row.completed_files,totalFiles:row.total_files,requestedAt:row.requested_at.toISOString(),
       expiresAt:row.expires_at?.toISOString()??null,fileName:row.state==="READY"&&!expired?row.file_name:null,

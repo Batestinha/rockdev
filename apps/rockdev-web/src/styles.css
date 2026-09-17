@@ -62,11 +62,25 @@ body {
 
 .rockdev-map-workspace {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-columns: minmax(0, 1fr) 420px;
   gap: 16px;
   align-items: start;
   margin-top: 14px;
 }
+
+.rockdev-results { position: sticky; top: 12px; min-width: 0; }
+.rockdev-tool-rail { max-height: calc(100dvh - 190px); overflow-y: auto; min-width: 0; padding: 12px; background: #fff; border-radius: 12px; }
+.rockdev-tool-rail:has(> .workspace-detail-panel:not([hidden])) > :not(.workspace-detail-panel) { display: none; }
+.workspace-detail-panel[hidden] { display: none; }
+.workspace-panel-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; position: sticky; top: -12px; padding: 12px 0; background: #fff; z-index: 2; }
+.workspace-panel-heading h4 { margin: 0; }
+.raster-layer-row { padding: 12px 0; border-bottom: 1px solid #dce4de; }
+.raster-legend { display: flex; gap: 10px; flex-wrap: wrap; }
+.raster-legend span { display: inline-flex; align-items: center; gap: 4px; }
+.raster-legend i { width: 14px; height: 14px; display: inline-block; }
+.raster-inspection { padding: 12px; background: #eef6f1; border-radius: 8px; margin-top: 12px; }
+.scan-area-facts { display: grid; gap: 12px; margin: 12px 0; }
+.raster-layer-panel small { overflow-wrap: anywhere; }
 
 .media-panel-title {
   margin: 0 !important;
@@ -478,7 +492,6 @@ body {
 }
 
 @media (max-width: 1100px) {
-  .rockdev-map-workspace,
   .photo-card-grid {
     grid-template-columns: 1fr;
   }
@@ -486,6 +499,16 @@ body {
   .site-map {
     height: clamp(420px, 65dvh, 680px);
   }
+}
+
+@media (max-width: 800px) {
+  .rockdev-map-workspace { display: flex; flex-direction: column; gap: 0; padding-bottom: 36dvh; }
+  .rockdev-results { width: 100%; position: relative; top: 0; }
+  .rockdev-tool-rail { position: fixed; bottom: 0; left: 0; right: 0; max-height: 36dvh; min-height: 15dvh; padding: 16px; z-index: 20; border-radius: 18px 18px 0 0; box-shadow: 0 -4px 20px #17382d26; }
+  .workspace-panel-heading { top: -16px; }
+  .rockdev-command-bar .ant-card-body { gap: 6px; }
+  .rockdev-command-context { display: none; }
+  .site-map { height: 52dvh; min-height: 320px; }
 }
 
 @media (max-width: 900px) {

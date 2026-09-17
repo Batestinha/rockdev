@@ -1,4 +1,5 @@
-import {DiscoveryCoverageQuerySchema,DiscoveryCoverageSchema,DiscoveryScanCoverageSchema,DiscoveryProgressSchema,
+import type {PoolClient} from "pg";
+import {DiscoveryCoverageQuerySchema,DiscoveryScanCoverageSchema,DiscoveryProgressSchema,discoveryCoverageStage,
   type DiscoveryScanCoverageProperties as DiscoveryCoverageProperties} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 
@@ -8,9 +9,9 @@ const counts=(filter='true')=>`jsonb_build_object('total',count(*) FILTER(WHERE 
   'running',count(*) FILTER(WHERE ${filter} AND running),
   'queued',count(*) FILTER(WHERE ${filter} AND state IN ('QUEUED','RUNNING') AND NOT running AND NOT retrying),
   'retrying',count(*) FILTER(WHERE ${filter} AND retrying AND NOT running))`;
-const jobs=`SELECT j.*,p.paused,(j.state='RUNNING' AND j.lease_until>clock_timestamp() AND NOT p.paused) running,
+const jobs=`SELECT j.*,p.paused,(j.state='RUNNING' AND j.lease_until>clock_timestamp() AND (NOT p.paused OR j.kind='PUBLISH_MAP_LAYERS')) running,
   (j.failure_code IS NOT NULL AND j.state IN ('QUEUED','RUNNING')) retrying,
-  CASE WHEN j.payload ? 'terrain' THEN 'LIDAR' WHEN j.payload ? 'imagery' THEN 'VISUAL' ELSE NULL END modality
+  CASE WHEN j.payload ? 'terrain' THEN 'LIDAR' WHEN j.payload ? 'imagery' THEN 'VISUAL' ELSE j.payload->>'modality' END modality
   FROM rockdev.discovery_jobs j JOIN rockdev.national_processing_control p USING(territory)
   WHERE j.territory='MAINLAND' AND j.state<>'CANCELLED'`;
 const acquisitions=`SELECT c.*,p.paused,f.geometry,
@@ -19,7 +20,7 @@ const acquisitions=`SELECT c.*,p.paused,f.geometry,
     ORDER BY e.occurred_at DESC,e.recorded_at DESC,e.id DESC LIMIT 1) download_state
   FROM rockdev.national_acquisition_cells c JOIN rockdev.discovery_acquisition_footprints f ON f.cell_id=c.id
   JOIN rockdev.national_processing_control p ON p.territory='MAINLAND'`;
-const work=`SELECT j.id,j.kind,j.modality,CASE WHEN j.kind='REGISTER_SOURCE' THEN 'PREPARING'
+const work=`SELECT j.id,j.kind,j.modality,CASE WHEN j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS') THEN 'PREPARING'
   WHEN j.state='SKIPPED' THEN 'SKIPPED' WHEN j.state='NO_DATA' THEN 'NO_COVERAGE' WHEN j.state='COMPLETED' THEN 'SCANNED' WHEN j.running THEN 'SCANNING' ELSE 'QUEUED' END stage,
   CASE WHEN f.geometry IS NOT NULL THEN jsonb_build_array(ST_X(ST_PointOnSurface(f.geometry)),ST_Y(ST_PointOnSurface(f.geometry)))
     WHEN a.geometry IS NOT NULL THEN jsonb_build_array(ST_X(ST_PointOnSurface(a.geometry)),ST_Y(ST_PointOnSurface(a.geometry))) ELSE NULL END center,
@@ -135,23 +136,29 @@ function aggregate(features:DiscoveryCoverageProperties[]):DiscoveryCoverageProp
     stages.every(s=>s==='SCANNED')?'SCANNED':stages.some(s=>s==='SCANNED'||s==='PARTIAL')?'PARTIAL':stages.includes('QUEUED')?'QUEUED':stages.includes('AWAITING_DATA')?'AWAITING_DATA':stages.includes('SKIPPED')?'SKIPPED':'NO_COVERAGE';
   return {...features[0]!,id:'view',stage,scans,lidar:sum('lidar'),imagery:sum('imagery'),areas:features.reduce((n,f)=>n+f.areas,0),
     paused:features.some(f=>f.paused),retrying:features.reduce((n,f)=>n+f.retrying,0),needsAttention:features.reduce((n,f)=>n+f.needsAttention,0),
-    updating:features.some(f=>f.updating),candidateCount:0};
+    updating:features.some(f=>f.updating),cellAreaSquareMetres:features.reduce((n,f)=>n+f.cellAreaSquareMetres,0),
+    lastCompletedAt:features.flatMap(f=>f.lastCompletedAt?[f.lastCompletedAt]:[]).sort().at(-1)??null,
+    retryAt:features.flatMap(f=>f.retryAt?[f.retryAt]:[]).sort()[0]??null,
+    sourceCoverage:Object.fromEntries((['lidar','imagery'] as const).map(key=>{
+      const sources=features.map(f=>f.sourceCoverage[key]),revisions=[...new Set(sources.flatMap(s=>s.sourceRevisions))];
+      const sumNullable=(field:'validAreaSquareMetres'|'processedAreaSquareMetres')=>sources.every(s=>s[field]===null)?null:sources.reduce((n,s)=>n+(s[field]??0),0);
+      return [key,{measuredAreaSquareMetres:sources.reduce((n,s)=>n+s.measuredAreaSquareMetres,0),
+        validAreaSquareMetres:sumNullable('validAreaSquareMetres'),processedAreaSquareMetres:sumNullable('processedAreaSquareMetres'),
+        sourceRevisions:revisions.slice(0,32),sourcesTruncated:revisions.length>32||sources.some(s=>s.sourcesTruncated)}];
+    })) as DiscoveryCoverageProperties['sourceCoverage']};
 }
-export async function discoveryCoverage(pool:DatabasePool,raw:unknown) {
-  return DiscoveryCoverageSchema.parse(await readCoverage(pool,raw,true));
+export async function discoveryScanCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
+  return DiscoveryScanCoverageSchema.parse(await readCoverage(pool,raw,client));
 }
-export async function discoveryScanCoverage(pool:DatabasePool,raw:unknown) {
-  return DiscoveryScanCoverageSchema.parse(await readCoverage(pool,raw,false));
-}
-async function readCoverage(pool:DatabasePool,raw:unknown,includeCandidates:boolean) {
-  const q=DiscoveryCoverageQuerySchema.parse(raw),c=await pool.connect();
-  const version=includeCandidates?5:6,contract=`topomare.rockdev.discovery-coverage.v${version}`;
+async function readCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
+  const q=DiscoveryCoverageQuerySchema.parse(raw),c=client??await pool.connect();
+  const version=7,contract='topomare.rockdev.discovery-coverage.v7',summaryScope='VISIBLE_CELLS';
   try {
-    await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query('SET LOCAL statement_timeout=8000');
+    if(!client)await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query('SET LOCAL statement_timeout=8000');
     // Clip before building the grid. Wide camera views must not produce work outside the survey.
     const clipped=(await c.query(`SELECT ST_XMin(g) w,ST_YMin(g) s,ST_XMax(g) e,ST_YMax(g) n FROM
       (SELECT ST_Intersection(ST_MakeEnvelope($1,$2,$3,$4,4326),ST_MakeEnvelope(-9.6,36.9,-6.1,42.2,4326)) g) b`,[q.west,q.south,q.east,q.north])).rows[0]!;
-    if(clipped.w==null||clipped.e<=clipped.w||clipped.n<=clipped.s){await c.query('COMMIT');return {schemaVersion:version,contract,generatedAt:new Date().toISOString(),cellSizeMetres:512,aggregated:false,summary:null,features:[]};}
+    if(clipped.w==null||clipped.e<=clipped.w||clipped.n<=clipped.s){if(!client)await c.query('COMMIT');return {schemaVersion:version,contract,generatedAt:new Date().toISOString(),cellSizeMetres:512,aggregated:false,summaryScope,summary:null,features:[]};}
     const extent=(await c.query(`SELECT ST_XMax(g)-ST_XMin(g) width,ST_YMax(g)-ST_YMin(g) height FROM (SELECT ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,4326),3763) g) b`,[clipped.w,clipped.s,clipped.e,clipped.n])).rows[0]!;
     // Every summary nests exactly in the 512 m scan lattice. Intermediate
     // levels avoid the previous jump straight from 512 m to 8 km.
@@ -159,27 +166,38 @@ async function readCoverage(pool:DatabasePool,raw:unknown,includeCandidates:bool
     while((Math.ceil(extent.width/size)+2)*(Math.ceil(extent.height/size)+2)>400)size*=2;
     const rows=(await c.query(coverageRows,[clipped.w,clipped.s,clipped.e,clipped.n,size])).rows;
     if(rows.length>500)throw Error('Coverage aggregation exceeded its bound');
-    const features=rows.map(r=>({type:'Feature' as const,id:`${size}:${r.i}:${r.j}`,geometry:r.geometry,
-      properties:{...r.properties,id:`${size}:${r.i}:${r.j}`,candidateCount:includeCandidates?0:null,center:r.center} as DiscoveryCoverageProperties}));
+    const emptySource=()=>({measuredAreaSquareMetres:0,validAreaSquareMetres:null,processedAreaSquareMetres:null,sourceRevisions:[] as string[],sourcesTruncated:false});
+    const publications=(await c.query(`WITH selected AS (
+      SELECT DISTINCT ON (p.native_crs,p.cell_x,p.cell_y,p.modality) p.*,j.state scan_state
+      FROM rockdev.discovery_map_publications p JOIN rockdev.discovery_jobs j ON j.id=p.scan_job_id
+      JOIN rockdev.discovery_sources s ON s.manifest_sha256=p.source_sha256
+      WHERE p.native_crs=3763 AND p.geography && ST_Expand(ST_MakeEnvelope($1,$2,$3,$4,4326),$5/80000.0)
+      ORDER BY p.native_crs,p.cell_x,p.cell_y,p.modality,p.native_resolution,
+        (s.manifest->>'acquiredAt')::timestamptz DESC NULLS LAST,p.revision DESC)
+      SELECT floor(cell_x*512.0/$5)::int i,floor(cell_y*512.0/$5)::int j,modality,
+        count(*)*262144.0 measured,sum(valid_core_pixels*native_resolution*native_resolution) valid,
+        sum(CASE WHEN scan_state='COMPLETED' THEN valid_core_pixels*native_resolution*native_resolution ELSE 0 END) processed,
+        (array_agg(DISTINCT source_sha256))[1:32] revisions,count(DISTINCT source_sha256)>32 truncated
+      FROM selected GROUP BY i,j,modality`,[clipped.w,clipped.s,clipped.e,clipped.n,size])).rows;
+    const byCell=new Map(publications.map(p=>[`${p.i}:${p.j}:${p.modality}`,p]));
+    const features=rows.map(r=>{
+      const source=(modality:string)=>{const p=byCell.get(`${r.i}:${r.j}:${modality}`);return p?{
+        measuredAreaSquareMetres:Number(p.measured),validAreaSquareMetres:Number(p.valid),processedAreaSquareMetres:Number(p.processed),
+        sourceRevisions:p.revisions as string[],sourcesTruncated:p.truncated as boolean}:emptySource();};
+      const properties={...r.properties,id:`${size}:${r.i}:${r.j}`,center:r.center,cellAreaSquareMetres:size*size,
+        sourceCoverage:{lidar:source('LIDAR'),imagery:source('VISUAL')}} as DiscoveryCoverageProperties;
+      properties.stage=discoveryCoverageStage(properties);
+      return {type:'Feature' as const,id:properties.id,geometry:r.geometry,properties};
+    });
     const summary=aggregate(features.map(f=>f.properties));
-    // Summary counts are distinct jobs/areas, not the sum of cells intersecting those jobs.
-    if(summary){
-      const totals=(await c.query(`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),scans AS
-        (SELECT s.* FROM rockdev.discovery_scan_lifecycle s,bounds b WHERE ST_Intersects(s.geometry,b.g))
-        SELECT ${counts()} scans,${counts("modality='LIDAR'")} lidar,${counts("modality='VISUAL'")} imagery,
-        max(last_completed_at) "lastCompletedAt",
-        count(*) FILTER(WHERE retrying AND NOT running)+(SELECT count(*) FROM rockdev.national_acquisition_cells a
-          JOIN rockdev.discovery_acquisition_footprints f ON f.cell_id=a.id,bounds b
-          WHERE ST_Intersects(f.geometry,b.g) AND a.failure_code IS NOT NULL AND a.state<>'FAILED') retrying,
-        (SELECT count(*)::int FROM rockdev.national_acquisition_cells a JOIN rockdev.discovery_acquisition_footprints f ON f.cell_id=a.id,bounds b
-          WHERE ST_Intersects(f.geometry,b.g) AND a.state='FAILED') "needsAttention",
-        (SELECT count(*)::int FROM rockdev.discovery_acquisition_footprints f,bounds b WHERE ST_Intersects(f.geometry,b.g)) areas,
-        ${includeCandidates?'(SELECT count(*)::int FROM rockdev.discovery_effective_candidates v,bounds b WHERE NOT excluded AND ST_Intersects(v.location,b.g))':'NULL::integer'} candidates FROM scans`,
-        [clipped.w,clipped.s,clipped.e,clipped.n])).rows[0]!;
-      Object.assign(summary,{scans:totals.scans,lidar:totals.lidar,imagery:totals.imagery,areas:totals.areas,candidateCount:totals.candidates,
-        lastCompletedAt:iso(totals.lastCompletedAt),retrying:Number(totals.retrying),needsAttention:totals.needsAttention});
+    if(summary) {
+      // Count acquisition areas once across exactly the cells represented above.
+      const distinct=(await c.query(`SELECT count(*)::int n FROM rockdev.discovery_acquisition_footprints f
+        WHERE ST_Intersects(f.geometry,ST_GeomFromGeoJSON($1))`,
+        [JSON.stringify({type:'GeometryCollection',geometries:features.map(f=>f.geometry)})])).rows[0];
+      summary.areas=distinct?.n??0;summary.stage=discoveryCoverageStage(summary);
     }
-    const response={schemaVersion:version,contract,generatedAt:new Date().toISOString(),cellSizeMetres:size,aggregated:size>512,summary,features};
-    await c.query('COMMIT');return response;
-  }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}
+    const response={schemaVersion:version,contract,generatedAt:new Date().toISOString(),cellSizeMetres:size,aggregated:size>512,summaryScope,summary,features};
+    if(!client)await c.query('COMMIT');return response;
+  }catch(e){if(!client)await c.query('ROLLBACK');throw e;}finally{if(!client)c.release();}
 }

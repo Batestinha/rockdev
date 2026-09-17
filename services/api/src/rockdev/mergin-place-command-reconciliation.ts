@@ -46,9 +46,9 @@ export class MerginPlaceCommandReconciliation {
     this.authorityTimeoutMs=z.number().int().min(250).max(10000).parse(options.authorityTimeoutMs??5000);
   }
   async prepare(projectId:string,version:MerginCeFinalVersion):Promise<PreparedPlaceCommand|undefined> {
-    if(version.provenanceKind!==MERGIN_NATIVE_GPKG_V1_PROVENANCE||!["rockdev-field-v2","rockdev-field-v3"].includes(version.fieldSchemaVersion)||
+    if(version.provenanceKind!==MERGIN_NATIVE_GPKG_V1_PROVENANCE||version.fieldSchemaVersion!=="rockdev-field-v3"||
       version.sourceChangeKind!=="UPDATED"||version.publicationMarkers.length!==1||version.changes.length!==1) {
-      return fail("command_native_evidence_invalid","Command requires one exact updated field-v2 feature and marker");
+      return fail("command_native_evidence_invalid","Command requires one exact updated field-v3 feature and marker");
     }
     const marker=version.publicationMarkers[0]!;
     if(marker.kind!=="PLACE_COMMAND")return fail("command_native_evidence_invalid","Command marker kind changed");

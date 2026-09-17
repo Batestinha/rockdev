@@ -5,7 +5,6 @@ import { test } from "node:test";
 import { readMigrationFiles, type MigrationFile } from "../migration-files.js";
 import { sqlForRunnerTransaction } from "../migration-transaction.js";
 import { DiscoveryService } from "../../services/api/src/rockdev/discovery-service.js";
-import { RockdevLegacyArchiveService } from "../../services/api/src/rockdev/legacy-archive-service.js";
 
 const databaseUrl = process.env.ROCKDEV_TEST_DATABASE_URL;
 const target = "082_remove_lneg_experiment.sql";
@@ -106,7 +105,6 @@ for (const mode of ["fresh", "upgrade"]) {
       await client.query("SET ROLE rockdev_api");
       const detector = new DiscoveryService(pool);
       assert.deepEqual((await detector.map({ west: -10, south: 36, east: -6, north: 42, limit: 10 })).candidates, []);
-      await new RockdevLegacyArchiveService(pool).evidence({ category: "DETECTOR", limit: 10 });
       await client.query("RESET ROLE");
     } finally {
       await client.end().catch(() => undefined);

@@ -12,8 +12,8 @@ import {
   MerginCeOfflinePublisherTransport,
 } from "../src/rockdev/mergin-offline-publisher.js";
 
-const schemaV2 = await readFile(
-  new URL("../../../ops/mergin-project-v2/rockdev-field-v2.sql", import.meta.url),
+const schemaCurrent = await readFile(
+  new URL("../../../ops/mergin-project-v3/rockdev-field-v3.sql", import.meta.url),
   "utf8",
 );
 const databases: string[] = [];
@@ -22,11 +22,11 @@ afterEach(async () => {
   await Promise.all(databases.splice(0).map((path) => rm(path, { force: true })));
 });
 
-function databaseV2(): DatabaseSync {
+function databaseCurrent(): DatabaseSync {
   const path = join(tmpdir(), `rockdev-offline-publisher-v2-${randomUUID()}.gpkg`);
   databases.push(path);
   const value = new DatabaseSync(path, { allowExtension: false });
-  value.exec(schemaV2);
+  value.exec(schemaCurrent);
   return value;
 }
 
@@ -51,7 +51,7 @@ describe("Mergin offline GeoPackage publication", () => {
     expect(client.release).toHaveBeenCalledOnce();
   });
 
-  it.each([1,2])("rejects retired sync-v%s before contacting Mergin", async (schemaVersion) => {
+  it.each([1,2,3])("rejects retired sync-v%s before contacting Mergin", async (schemaVersion) => {
     const fetcher = vi.fn();
     const transport = new MerginCeOfflinePublisherTransport("https://mergin.example.test",1000,fetcher);
     await expect(transport.publish({projectPath:"fixture/current",upstreamProjectId:randomUUID(),
@@ -60,12 +60,12 @@ describe("Mergin offline GeoPackage publication", () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it("writes an ordered Area, Sector, Boulder, and protected-photo submission in one v3 batch", () => {
-    const value = databaseV2();
+  it("writes an ordered Area, Sector, Boulder, and protected-photo submission in one v4 batch", () => {
+    const value = databaseCurrent();
     const root = randomUUID();
     applyFieldProjection(value, {
-      schemaVersion: 2,
-      fieldSchemaVersion: "rockdev-field-v2",
+      schemaVersion: 3,
+      fieldSchemaVersion: "rockdev-field-v3",
       projectionIntentId: randomUUID(),
       sourceFeatureId: root,
       kind: "REGION",
@@ -152,11 +152,11 @@ describe("Mergin offline GeoPackage publication", () => {
   });
 
   it("does not let a later projection change an existing feature's place kind", () => {
-    const value = databaseV2();
+    const value = databaseCurrent();
     const featureId = randomUUID();
     applyFieldProjection(value, {
-      schemaVersion: 2,
-      fieldSchemaVersion: "rockdev-field-v2",
+      schemaVersion: 3,
+      fieldSchemaVersion: "rockdev-field-v3",
       projectionIntentId: randomUUID(),
       sourceFeatureId: featureId,
       kind: "REGION",
@@ -171,8 +171,8 @@ describe("Mergin offline GeoPackage publication", () => {
     });
 
     expect(() => applyFieldProjection(value, {
-      schemaVersion: 2,
-      fieldSchemaVersion: "rockdev-field-v2",
+      schemaVersion: 3,
+      fieldSchemaVersion: "rockdev-field-v3",
       projectionIntentId: randomUUID(),
       sourceFeatureId: featureId,
       kind: "AREA",

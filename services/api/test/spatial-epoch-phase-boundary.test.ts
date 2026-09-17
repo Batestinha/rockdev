@@ -6,7 +6,7 @@ const resourceId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d31";
 const authorization = { authorization: "Bearer opaque-platform-access-token" };
 
 describe("spatial-epoch migration-phase boundary", () => {
-  it("rejects every v2 spatial read and mutation before it reaches the database", async () => {
+  it("rejects every current spatial read and mutation before it reaches the database", async () => {
     const query = vi.fn(async (): Promise<{ rows: { hierarchy_epoch: number; client_epoch: number }[] }> => {
       throw new Error("disabled spatial-epoch route reached the database");
     });
@@ -30,47 +30,47 @@ describe("spatial-epoch migration-phase boundary", () => {
     });
 
     const requests = [
-      { method: "POST", url: "/v4/rockdev/map-packs", payload: {} },
-      { method: "GET", url: "/v2/rockdev/places" },
-      { method: "GET", url: "/v2/rockdev/places/viewport" },
-      { method: "GET", url: "/v2/rockdev/places/search" },
-      { method: "GET", url: "/v2/rockdev/places/children" },
-      { method: "GET", url: "/v2/rockdev/places/parent-candidates" },
-      { method: "GET", url: `/v2/rockdev/places/${resourceId}` },
-      { method: "GET", url: `/v2/rockdev/places/${resourceId}/mergin-commands` },
-      { method: "GET", url: `/v2/rockdev/places/${resourceId}/mergin-commands/${resourceId}` },
-      { method: "POST", url: "/v2/rockdev/places/regions", payload: {} },
-      { method: "POST", url: "/v2/rockdev/places/point-proposals", payload: {} },
-      { method: "POST", url: "/v2/rockdev/place-geometry-previews", payload: {} },
+      { method: "POST", url: "/v5/rockdev/map-packs", payload: {} },
+      { method: "GET", url: "/v3/rockdev/places" },
+      { method: "GET", url: "/v3/rockdev/places/viewport" },
+      { method: "GET", url: "/v3/rockdev/places/search" },
+      { method: "GET", url: "/v3/rockdev/places/children" },
+      { method: "GET", url: "/v3/rockdev/places/parent-candidates" },
+      { method: "GET", url: `/v3/rockdev/places/${resourceId}` },
+      { method: "GET", url: `/v3/rockdev/places/${resourceId}/mergin-commands` },
+      { method: "GET", url: `/v3/rockdev/places/${resourceId}/mergin-commands/${resourceId}` },
+      { method: "POST", url: "/v3/rockdev/places/regions", payload: {} },
+      { method: "POST", url: "/v3/rockdev/places/point-proposals", payload: {} },
+      { method: "POST", url: "/v3/rockdev/place-geometry-previews", payload: {} },
       {
         method: "POST",
-        url: `/v2/rockdev/place-geometry-previews/${resourceId}/confirmations`,
+        url: `/v3/rockdev/place-geometry-previews/${resourceId}/confirmations`,
         payload: {},
       },
-      { method: "POST", url: `/v2/rockdev/places/${resourceId}/boulders`, payload: {} },
-      { method: "POST", url: `/v2/rockdev/places/${resourceId}/position`, payload: {} },
-      { method: "PATCH", url: `/v2/rockdev/places/${resourceId}/geometry`, payload: {} },
-      { method: "POST", url: `/v2/rockdev/places/${resourceId}/transitions`, payload: {} },
-      { method: "PATCH", url: `/v2/rockdev/places/${resourceId}/name`, payload: {} },
-      { method: "DELETE", url: `/v2/rockdev/places/${resourceId}`, payload: {} },
-      { method: "GET", url: `/v2/rockdev/places/${resourceId}/media` },
-      { method: "GET", url: `/v2/rockdev/places/${resourceId}/field-projections` },
+      { method: "POST", url: `/v3/rockdev/places/${resourceId}/boulders`, payload: {} },
+      { method: "POST", url: `/v3/rockdev/places/${resourceId}/position`, payload: {} },
+      { method: "PATCH", url: `/v3/rockdev/places/${resourceId}/geometry`, payload: {} },
+      { method: "POST", url: `/v3/rockdev/places/${resourceId}/transitions`, payload: {} },
+      { method: "PATCH", url: `/v3/rockdev/places/${resourceId}/name`, payload: {} },
+      { method: "DELETE", url: `/v3/rockdev/places/${resourceId}`, payload: {} },
+      { method: "GET", url: `/v3/rockdev/places/${resourceId}/media` },
+      { method: "GET", url: `/v3/rockdev/places/${resourceId}/field-projections` },
       {
         method: "POST",
-        url: `/v2/rockdev/places/${resourceId}/field-projections/retries`,
+        url: `/v3/rockdev/places/${resourceId}/field-projections/retries`,
         payload: {},
       },
-      { method: "POST", url: "/v2/rockdev/place-promotion-snapshots", payload: {} },
-      { method: "GET", url: `/v2/rockdev/place-promotion-snapshots/${resourceId}` },
+      { method: "POST", url: "/v3/rockdev/place-promotion-snapshots", payload: {} },
+      { method: "GET", url: `/v3/rockdev/place-promotion-snapshots/${resourceId}` },
       {
         method: "POST",
-        url: `/v2/rockdev/place-promotion-snapshots/${resourceId}/catalog-submission`,
+        url: `/v3/rockdev/place-promotion-snapshots/${resourceId}/catalog-submission`,
         payload: {},
       },
-      { method: "GET", url: `/v3/rockdev/offline/workspace?projectId=${resourceId}` },
-      { method: "POST", url: "/v3/rockdev/offline/batches", payload: {} },
-      { method: "GET", url: `/v3/rockdev/offline/batches/${resourceId}` },
-      { method: "GET", url: "/v3/rockdev/offline/field-project" },
+      { method: "GET", url: `/v4/rockdev/offline/workspace?projectId=${resourceId}` },
+      { method: "POST", url: "/v4/rockdev/offline/batches", payload: {} },
+      { method: "GET", url: `/v4/rockdev/offline/batches/${resourceId}` },
+      { method: "GET", url: "/v4/rockdev/offline/field-project" },
       { method: "GET", url: "/v2/rockdev/place-field-assignments" },
       { method: "POST", url: "/v2/rockdev/place-field-assignments", payload: {} },
       {
@@ -89,7 +89,7 @@ describe("spatial-epoch migration-phase boundary", () => {
 
       const uploadResponse = await server.inject({
         method: "PUT",
-        url: `/v3/rockdev/offline/batches/${resourceId}/objects/${resourceId}`,
+        url: `/v4/rockdev/offline/batches/${resourceId}/objects/${resourceId}`,
         headers: { ...authorization, "content-type": "application/octet-stream" },
         payload: Buffer.from("disabled"),
       });
@@ -102,9 +102,9 @@ describe("spatial-epoch migration-phase boundary", () => {
       expect(bootstrap.headers["cache-control"]).toBe("no-store");
       expect(bootstrap.json()).toMatchObject({ schemaVersion: 4,
         epochs: { hierarchy: 1, activeClients: 1 },
-        formats: { workspace: 7, sync: 4, mapCatalog: 4, mapPack: 4 },
+        formats: { workspace: 7, sync: 4, mapCatalog: 4, mapPack: 5 },
         capabilities: { canCreate: false, canTransition: false, canCurate: false } });
-      for (const url of ["/v2/rockdev/places/marker-proposals", "/v1/rockdev/sites"]) {
+      for (const url of ["/v3/rockdev/places/marker-proposals", "/v1/rockdev/sites"]) {
         expect((await server.inject({ method: "POST", url, headers: authorization, payload: {} })).statusCode).toBe(404);
       }
       for (const [method,url] of [
@@ -152,7 +152,7 @@ describe("spatial-epoch migration-phase boundary", () => {
       expect(first.statusCode).toBe(200);
       expect(first.headers["cache-control"]).toBe("no-store");
       expect(first.json()).toEqual({ schemaVersion: 4, contract: "topomare.rockdev.bootstrap.v4",
-        epochs: { hierarchy: 2, activeClients: 2 }, formats: { workspace: 7, sync: 4, mapCatalog: 4, mapPack: 4 },
+        epochs: { hierarchy: 2, activeClients: 2 }, formats: { workspace: 7, sync: 4, mapCatalog: 4, mapPack: 5 },
         capabilities: { canCreate: false, canTransition: false, canCurate: false, canAdmin: false,
           canAddBoulder: true, canAddPhoto: true, canDeleteOwnUnfrozenPhoto: false, canDrawTopo: false },
       });

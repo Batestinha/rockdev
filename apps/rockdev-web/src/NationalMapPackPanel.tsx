@@ -7,8 +7,9 @@ import { verifyAndMountNationalMapPack, type MountedNationalMapPack } from "./of
 import type { RockdevMapViewport } from "./RockdevOfflinePanel.js";
 import { removeGeographicSearchRegions } from "./geographic-search-offline.js";
 
-export function NationalMapPackPanel({catalog,sourceIds,viewport,online,onMounted}:{
-  catalog:RockdevMapCatalogV4;sourceIds:string[];viewport?:RockdevMapViewport|undefined;online:boolean;
+export function NationalMapPackPanel({catalog,sourceIds,layerIds,mapRevision,sourceSha256,viewport,online,onMounted}:{
+  catalog:RockdevMapCatalogV4;sourceIds:string[];layerIds:string[];viewport?:RockdevMapViewport|undefined;online:boolean;
+  mapRevision?:string|undefined;sourceSha256?:string|undefined;
   onMounted:(pack:MountedNationalMapPack)=>void;
 }) {
   const [zoom,setZoom]=useState<number>();const [status,setStatus]=useState<NationalMapPackStatus>();
@@ -27,7 +28,7 @@ export function NationalMapPackPanel({catalog,sourceIds,viewport,online,onMounte
     if(!viewport)return;setBusy(true);setError(undefined);
     try {
       const {west,south,east,north}=viewport;
-      const selection={schemaVersion:4 as const,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
+      const selection={schemaVersion:5 as const,layerIds,mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
         sourceIds:sourceIds.length>1?sourceIds.filter(id=>!catalog.sources.some(source=>source.sourceId===id&&source.kind==="VECTOR_PMTILES"&&source.role==="VECTOR_BASEMAP"&&source.vectorSchema==="PROTOMAPS")):sourceIds,
         includeRouting:sourceIds.some(id=>catalog.sources.some(s=>s.sourceId===id&&s.kind==="VECTOR_TRAILS_PMTILES"))};
       const previous=retainedRequest.current;
@@ -46,12 +47,12 @@ export function NationalMapPackPanel({catalog,sourceIds,viewport,online,onMounte
   };
   return <Card size="small" title="Download selected map">
     <Space direction="vertical" className="site-detail-stack">
-      <Typography.Text type="secondary">Includes the visible extent, active layers, place names, POIs and geographic search. Trail downloads include nearby routing data.</Typography.Text>
+      <Typography.Text type="secondary">Includes the visible extent, active layers, place names, POIs and geographic search. Trail downloads include nearby routing data. Published terrain rasters include numeric samples and a dated coverage snapshot. LNEG’s live geological sheets require an online connection.</Typography.Text>
       <Space wrap><Typography.Text>Maximum zoom</Typography.Text><InputNumber min={8} max={19} value={maximumZoom} onChange={v=>{if(v!==null)setZoom(v);}}/>
         <Button type="primary" loading={busy} disabled={!online||!viewport||!sourceIds.length||status?.state==="QUEUED"||status?.state==="BUILDING"} onClick={()=>void request()}>Prepare download</Button></Space>
       {status?<Space wrap><Tag color={status.state==="READY"?"green":status.state==="FAILED"?"red":"blue"}>{status.state}</Tag>
         {status.state==="BUILDING"?<Typography.Text>{status.completedFiles} / {status.totalFiles} map files ready</Typography.Text>:null}
-        {status.state==="READY"?<Button icon={<Download size={15}/>} href={`/api/v4/rockdev/map-packs/${status.packId}/file`}>Download map bundle</Button>:null}
+        {status.state==="READY"?<Button icon={<Download size={15}/>} href={`/api/v5/rockdev/map-packs/${status.packId}/file`}>Download map bundle</Button>:null}
         {status.failureCode?<Typography.Text type="secondary">{status.state==="FAILED"?"The download could not be completed. Request it again after checking source availability.":"Processing was interrupted. Progress is retained for retry."}</Typography.Text>:null}
       </Space>:null}
       <input ref={input} type="file" hidden accept=".rockdev-map-pack" onChange={event=>{const file=event.currentTarget.files?.[0];if(file)void mount(file);}}/>

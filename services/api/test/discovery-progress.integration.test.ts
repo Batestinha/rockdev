@@ -3,7 +3,7 @@ import {describe,it,expect} from 'vitest';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {DiscoveryService} from '../src/rockdev/discovery-service.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
-import {discoveryCoverage,discoveryScanCoverage,discoveryProgress} from '../src/rockdev/discovery-progress-service.js';
+import {discoveryScanCoverage,discoveryProgress} from '../src/rockdev/discovery-progress-service.js';
 import {readFile} from 'node:fs/promises';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
@@ -22,7 +22,7 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
         INSERT INTO rockdev.national_acquisition_cells(id,plan_id,cell_x,cell_y)
         SELECT gen_random_uuid(),$1,grid.i,grid.j FROM land CROSS JOIN LATERAL ST_SquareGrid(8000,land.g) grid WHERE ST_Intersects(grid.geom,land.g)`,[plan,id]);
       const started=performance.now();
-      const progress=await discoveryProgress(pool),coverage=await discoveryCoverage(pool,{west:-9.6,south:36.9,east:-6.1,north:42.2,zoom:7});
+      const progress=await discoveryProgress(pool),coverage=await discoveryScanCoverage(pool,{west:-9.6,south:36.9,east:-6.1,north:42.2,zoom:7});
       expect(progress.acquisition.total).toBeGreaterThan(1500);
       expect(coverage.summary?.areas).toBe(progress.acquisition.total);expect(coverage.features.length).toBeLessThanOrEqual(500);
       expect(coverage.summary?.stage).toBe('AWAITING_DATA');
@@ -30,7 +30,7 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       expect(coverage.features.some(f=>f.properties.center[1]>41)).toBe(true);
       expect(coverage.features.some(f=>f.properties.center[1]<38)).toBe(true);
       for(const zoom of [8,10,12]) {
-        const local=await discoveryCoverage(pool,{west:-9.1,south:38.4,east:-9.0,north:38.5,zoom});
+        const local=await discoveryScanCoverage(pool,{west:-9.1,south:38.4,east:-9.0,north:38.5,zoom});
         expect(Math.log2(local.cellSizeMetres/512)%1).toBe(0);
         expect(local.features.length).toBeGreaterThan(1);
         expect(local.features.every(f=>f.properties.stage==='AWAITING_DATA')).toBe(true);
@@ -38,7 +38,7 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       console.log(JSON.stringify({mainlandCoverageMilliseconds:Math.round(performance.now()-started),areas:progress.acquisition.total,features:coverage.features.length}));
     });
   },180000);
-  it('loads scan coverage without querying candidate results and preserves the legacy count contract',async()=>{
+  it('loads scan coverage without querying candidate results independent of candidate visibility',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const geometry=(await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(0,0,512,512,3763),4326))::jsonb g')).rows[0].g;
       await new DiscoveryService(pool).register({source:{sourceId:randomUUID(),sourceVersion:'v1',nativeCrs:'EPSG:3763',resolutionMetres:0.5,
@@ -52,11 +52,10 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
         },
       };}} as typeof pool;
       const fast=await discoveryScanCoverage(statusOnly,q);
-      expect(fast.schemaVersion).toBe(6);expect(fast.features.length).toBeGreaterThan(0);
-      expect(fast.summary?.candidateCount).toBeNull();expect(fast.features.every(f=>f.properties.candidateCount===null)).toBe(true);
-      const legacy=await discoveryCoverage(pool,q);expect(legacy.schemaVersion).toBe(5);expect(legacy.summary?.candidateCount).toBe(0);
-      expect(fast.features.map(f=>f.geometry)).toEqual(legacy.features.map(f=>f.geometry));
-      expect(fast.summary?.scans).toEqual(legacy.summary?.scans);
+      expect(fast.schemaVersion).toBe(7);expect(fast.features.length).toBeGreaterThan(0);
+      expect(fast.summary).not.toHaveProperty('candidateCount');
+      expect(fast.summary?.sourceCoverage.lidar.validAreaSquareMetres).toBeNull();
+
     });
   },60000);
   it('keeps full native cells fixed across panning and status changes without counting boundary neighbours',async()=>{
@@ -72,13 +71,13 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[ids[1]]);
       const view=async(bounds:number[])=>{
         const q=(await c.query('SELECT ST_XMin(g) west,ST_YMin(g) south,ST_XMax(g) east,ST_YMax(g) north FROM (SELECT ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,3763),4326) g) b',bounds)).rows[0];
-        return discoveryCoverage(pool,{...q,zoom:16});
+        return discoveryScanCoverage(pool,{...q,zoom:16});
       };
       await c.query('SET LOCAL ROLE rockdev_api');
       const before=await view([100,50,1400,400]),pan=await view([300,60,1200,480]);
       expect(before.cellSizeMetres).toBe(512);expect(before.features).toHaveLength(3);
       expect(before.features.map(f=>[f.id,f.properties.stage,f.properties.scans.total])).toEqual([
-        ['512:0:0','SCANNING',1],['512:1:0','SCANNED',1],['512:2:0','QUEUED',1]]);
+        ['512:0:0','SCANNING',1],['512:1:0','PARTIAL',1],['512:2:0','QUEUED',1]]);
       for(const f of before.features){
         const shared=pan.features.find(p=>p.id===f.id)!;
         expect(shared.geometry).toEqual(f.geometry);expect(shared.properties.center).toEqual(f.properties.center);
@@ -87,7 +86,7 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       }
       await c.query('RESET ROLE');
       await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[ids[0]]);
-      const done=await view([100,50,1400,400]);expect(done.features[0]!.properties.stage).toBe('SCANNED');
+      const done=await view([100,50,1400,400]);expect(done.features[0]!.properties.stage).toBe('PARTIAL');
       expect(done.features.map(f=>f.geometry)).toEqual(before.features.map(f=>f.geometry));
     });
   },60000);
@@ -108,7 +107,7 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       const progress=await discoveryProgress(pool);
       expect(progress.priority).toBe(37);expect(progress.scans).toEqual({total:4,running:1,queued:1,completed:1,retrying:1,skipped:0,unavailable:0});
       expect(progress.active.map(j=>j.id)).toEqual([ids[0]]);expect(progress.problems.map(j=>j.id)).toEqual([ids[2]]);
-      const coverage=await discoveryCoverage(pool,{west:-8.3,south:39.5,east:-7.9,north:39.9,zoom:13});
+      const coverage=await discoveryScanCoverage(pool,{west:-8.3,south:39.5,east:-7.9,north:39.9,zoom:13});
       expect(coverage.features.length).toBeLessThanOrEqual(500);
       expect(coverage.summary?.scans).toEqual(progress.scans);
       expect(coverage.features.some(f=>f.properties.stage==='SCANNING')).toBe(true);
@@ -117,7 +116,7 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       const paused=await discoveryProgress(pool);expect(paused.paused).toBe(true);expect(paused.active).toHaveLength(0);expect(paused.scans.running).toBe(0);
     });
   },60000);
-  it('retains completed coverage through rescans and recognizes an empty completed replacement',async()=>{
+  it('keeps job counts separate from unknown source area through a rescan',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
       const geometry=(await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(0,0,512,512,3763),4326))::jsonb g')).rows[0].g;
@@ -129,12 +128,12 @@ describe.skipIf(!file)('discovery lifecycle read models',()=>{
       const prior=await discoveryProgress(pool),id=randomUUID(),sha=discoveryDigest(id);
       await c.query("INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory) VALUES($1,$2,'SCAN',$3,$2,'MAINLAND')",[id,sha,JSON.stringify({...old.payload,configuration:{replacement:true}})]);
       const q={west:-8.14,south:39.66,east:-8.12,north:39.68,zoom:15};
-      const during=await discoveryCoverage(pool,q);expect(during.summary?.updating).toBe(true);
-      expect(during.summary?.stage).toBe('PARTIAL');expect(during.summary?.scans.total).toBe(1);
+      const during=await discoveryScanCoverage(pool,q);expect(during.summary?.updating).toBe(true);
+      expect(during.summary?.stage).toBe('QUEUED');expect(during.summary?.scans.total).toBe(1);
       await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[id]);
-      const done=await discoveryCoverage(pool,q);expect(done.summary?.stage).toBe('SCANNED');expect(done.summary?.candidateCount).toBe(0);
+      const done=await discoveryScanCoverage(pool,q);expect(done.summary?.stage).toBe('PARTIAL');expect(done.summary?.sourceCoverage.lidar.validAreaSquareMetres).toBeNull();
       expect(done.summary?.scans.completed).toBe(1);expect((await discoveryProgress(pool)).resultsRevision).not.toBe(prior.resultsRevision);
-      const outside=await discoveryCoverage(pool,{west:-30,south:37,east:-29,north:38,zoom:9});expect(outside.features).toEqual([]);
+      const outside=await discoveryScanCoverage(pool,{west:-30,south:37,east:-29,north:38,zoom:9});expect(outside.features).toEqual([]);
     });
   },60000);
 });

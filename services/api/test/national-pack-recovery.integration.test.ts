@@ -1,3 +1,4 @@
+import {emptyMapLayers,emptyScanCoverage} from "../../../scripts/tests/map-layer-fixture.js";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile, unlink, access } from "node:fs/promises";
 import { join } from "node:path";
@@ -8,7 +9,7 @@ import { canonicalJson, GeographicSearchSnapshotSchema, RockdevMapCatalogV3Schem
 import { mapDigest, planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
 import { NationalMapPackWorker } from "../../map-pack-worker/src/national-worker.js";
-import { buildPortableV4, verifyPortableV4, digestNationalPackFile } from "../../map-pack-worker/src/portable-v4.js";
+import { buildPortableV5, verifyPortableV5, digestNationalPackFile } from "../../map-pack-worker/src/portable-v5.js";
 
 const geography=GeographicSearchSnapshotSchema.parse({snapshotId:"isolated-osm",sourceUrl:"https://example.test/portugal.osm.pbf",sourceSha256:"c".repeat(64),
   snapshotAt:"2026-09-13T20:21:20.000Z",license:"ODbL-1.0",attribution:"Isolated test",territories:["MAINLAND","MADEIRA","AZORES"]});
@@ -34,15 +35,15 @@ describe.skipIf(!databaseFile)("restricted national pack publication and expiry 
           counts:{MAINLAND:100,MADEIRA:100,AZORES:100}})]);
       for (const lostAcknowledgement of [false, true]) {
         const id = randomUUID();
-        const request = { schemaVersion: 4 as const, requestId: randomUUID(), catalogVersion: catalog.catalogVersion,
-          bounds: { west: -8.63, south: 41.14, east: -8.61, north: 41.16 }, maximumZoom: 15, sourceIds: ["portugal-vector"], includeRouting: false };
-        const plan = planNationalMapPack(catalog, request, id, new Date().toISOString(), geography);
+        const request = { schemaVersion: 5 as const, requestId: randomUUID(), catalogVersion: catalog.catalogVersion,
+          bounds: { west: -8.63, south: 41.14, east: -8.61, north: 41.16 }, maximumZoom: 15, sourceIds: ["portugal-vector"], includeRouting: false,layerIds:[] };
+        const plan = planNationalMapPack(catalog, request, id, new Date().toISOString(), geography,emptyMapLayers,emptyScanCoverage);
         await api.query("INSERT INTO rockdev.national_map_pack_requests(id,request_id,actor_user_id,request_sha256,plan,plan_sha256) VALUES($1,$2,$3,$4,$5,$6)",
           [id, request.requestId, randomUUID(), mapDigest(request), JSON.stringify(plan), mapDigest(plan)]);
         await api.query("INSERT INTO rockdev.national_map_pack_work(pack_id,state) VALUES($1,'BUILDING')", [id]);
         // Header-only bytes isolate lifecycle/crash behavior; real PMTiles extraction
         // and decoding are separately exercised by the native selected-pack smoke.
-        const part = join(root, `v4-${id}-0.part`), bytes = Buffer.alloc(256, 1);
+        const part = join(root, `v5-${id}-0.part`), bytes = Buffer.alloc(256, 1);
         bytes.write("PMTiles", 0, 7, "ascii"); bytes[7] = 3;
         bytes.writeBigUInt64LE(127n, 8); bytes.writeBigUInt64LE(1n, 16);
         bytes.writeBigUInt64LE(128n, 56); bytes.writeBigUInt64LE(128n, 64);
@@ -50,13 +51,13 @@ describe.skipIf(!databaseFile)("restricted national pack publication and expiry 
         await writeFile(part, bytes);
         const file = await digestNationalPackFile(part);
         await client.query("INSERT INTO rockdev.national_map_pack_file_receipts(pack_id,ordinal,sha256,byte_size) VALUES($1,0,$2,$3)", [id, file.sha256, file.byteSize]);
-        const staged = join(root, `v4-${id}-bundle.part`);
-        const geographicPart=join(root,`v4-${id}-1.part`);
+        const staged = join(root, `v5-${id}-bundle.part`);
+        const geographicPart=join(root,`v5-${id}-1.part`);
         await writeFile(geographicPart,canonicalJson({schemaVersion:5,contract:"topomare.rockdev.geographic-search-pack.v5",snapshot:geography,bounds:plan.request.bounds,entries:[]}));
         const geographicFile=await digestNationalPackFile(geographicPart);
         await client.query("INSERT INTO rockdev.national_map_pack_file_receipts(pack_id,ordinal,sha256,byte_size) VALUES($1,1,$2,$3)",[id,geographicFile.sha256,geographicFile.byteSize]);
-        await buildPortableV4(plan, [part,geographicPart], staged, 16 * 1024 ** 2);
-        const verified = await verifyPortableV4(staged), fileName = `rockdev-portugal-${verified.sha256}.rockdev-map-pack`, final = join(root, fileName);
+        await buildPortableV5(plan, [part,geographicPart], staged, 16 * 1024 ** 2);
+        const verified = await verifyPortableV5(staged), fileName = `rockdev-portugal-${verified.sha256}.rockdev-map-pack`, final = join(root, fileName);
         await client.query(`INSERT INTO rockdev.national_map_pack_publications(pack_id,manifest,manifest_sha256,sha256,byte_size,file_name,recorded_at,expires_at)
           VALUES($1,$2,$3,$4,$5,$6,clock_timestamp()-interval '8 days',clock_timestamp()-interval '1 day')`,
           [id, JSON.stringify(verified.manifest), verified.manifest.manifestSha256, verified.sha256, verified.byteSize, fileName]);
@@ -72,7 +73,7 @@ describe.skipIf(!databaseFile)("restricted national pack publication and expiry 
         }
         expect(await worker.step(client)).toBe(true);
         expect((await client.query("SELECT state FROM rockdev.national_map_pack_work WHERE pack_id=$1", [id])).rows[0].state).toBe("READY");
-        expect((await verifyPortableV4(final)).sha256).toBe(verified.sha256);
+        expect((await verifyPortableV5(final)).sha256).toBe(verified.sha256);
         await expect(access(part)).rejects.toMatchObject({ code: "ENOENT" });
         if (lostAcknowledgement) {
           await client.query("INSERT INTO rockdev.national_map_pack_events(pack_id,event,detail) VALUES($1,'FILE_REMOVAL_AUTHORIZED',$2)",

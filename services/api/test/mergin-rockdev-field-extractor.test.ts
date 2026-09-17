@@ -5,16 +5,15 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { canonicalJson } from "@topomare/rockdev-contracts";
-import { createRockdevFieldGeoPackageExtractor } from "../src/rockdev/mergin-rockdev-field-extractor.js";
 import {
-  createRockdevFieldV2GeoPackageExtractor,
-  ROCKDEV_FIELD_SCHEMA_V2,
-} from "../src/rockdev/mergin-rockdev-field-v2-extractor.js";
+  createRockdevFieldGeoPackageExtractor,
+  ROCKDEV_FIELD_SCHEMA,
+} from "../src/rockdev/mergin-rockdev-field-extractor.js";
 import type { MerginGeoPackageExtractionInput } from
   "../src/rockdev/mergin-ce-2025-7-3-http-transport.js";
 
 const schemaSql = await readFile(
-  new URL("../../../ops/mergin-project-v2/rockdev-field-v2.sql", import.meta.url),
+  new URL("../../../ops/mergin-project-v3/rockdev-field-v3.sql", import.meta.url),
   "utf8",
 );
 const REGION_ID = "018fd3dd-7f55-7c33-b2c7-66c6f7f15001";
@@ -31,7 +30,7 @@ afterEach(async () => {
 });
 
 async function geoPackage(mutate?: (database: DatabaseSync) => void): Promise<Uint8Array> {
-  const workspace = await mkdtemp(join(tmpdir(), "topomare-field-v2-extractor-test-"));
+  const workspace = await mkdtemp(join(tmpdir(), "topomare-field-v3-extractor-test-"));
   workspaces.push(workspace);
   const path = join(workspace, "rockdev.gpkg");
   const database = new DatabaseSync(path);
@@ -69,9 +68,9 @@ function input(bytes: Uint8Array): MerginGeoPackageExtractionInput {
   return {
     providerNamespace: "topomare-ce",
     upstreamProjectId: randomUUID(),
-    projectPath: "topomare/rockdev-field-v2",
+    projectPath: "topomare/rockdev-field-v3",
     projectVersion: 7,
-    expectedFieldSchemaVersion: ROCKDEV_FIELD_SCHEMA_V2,
+    expectedFieldSchemaVersion: ROCKDEV_FIELD_SCHEMA,
     merginAuthor: "field-scout",
     sourceGeoPackage: {
       path: "rockdev.gpkg",
@@ -86,13 +85,13 @@ function input(bytes: Uint8Array): MerginGeoPackageExtractionInput {
   };
 }
 
-describe("Rockdev field-v2 GeoPackage extractor", () => {
+describe("Rockdev field-v3 GeoPackage extractor", () => {
   it("uses the current extractor through the actual worker entry point",async()=>{
     const value=input(await geoPackage());
-    expect(await createRockdevFieldGeoPackageExtractor()(value)).toEqual(await createRockdevFieldV2GeoPackageExtractor()(value));
+    expect((await createRockdevFieldGeoPackageExtractor()(value)).fieldSchemaVersion).toBe("rockdev-field-v3");
   });
 
-  it.each(["rockdev-field-v1","future-field-schema"])("rejects registered schema %s before accessing native bytes",async(version)=>{
+  it.each(["rockdev-field-v1","rockdev-field-v2","future-field-schema"])("rejects registered schema %s before accessing native bytes",async(version)=>{
     const value=input(new Uint8Array());value.expectedFieldSchemaVersion=version;
     Object.defineProperty(value,"sourceGeoPackage",{get(){throw new Error("Unsupported schema accessed native bytes");}});
     await expect(createRockdevFieldGeoPackageExtractor()(value)).rejects.toMatchObject({code:"unsupported_field_schema"});
@@ -121,9 +120,9 @@ describe("Rockdev field-v2 GeoPackage extractor", () => {
   });
 
   it("extracts the unified hierarchy and protected photo metadata deterministically", async () => {
-    const result = await createRockdevFieldV2GeoPackageExtractor()(input(await geoPackage()));
+    const result = await createRockdevFieldGeoPackageExtractor()(input(await geoPackage()));
 
-    expect(result.fieldSchemaVersion).toBe("rockdev-field-v2");
+    expect(result.fieldSchemaVersion).toBe("rockdev-field-v3");
     expect(result.changes).toHaveLength(5);
     expect(result.changes[0]).toEqual({
       operation: "UPSERT",
@@ -171,13 +170,13 @@ describe("Rockdev field-v2 GeoPackage extractor", () => {
       database.prepare("UPDATE development_places SET parent_id = ? WHERE id = ?")
         .run(REGION_ID, BOULDER_ID);
     });
-    await expect(createRockdevFieldV2GeoPackageExtractor()(input(invalidHierarchy)))
+    await expect(createRockdevFieldGeoPackageExtractor()(input(invalidHierarchy)))
       .rejects.toMatchObject({ code: "invalid_place_hierarchy" });
 
     const drifted = await geoPackage((database) => {
       database.exec("ALTER TABLE development_places ADD COLUMN future TEXT");
     });
-    await expect(createRockdevFieldV2GeoPackageExtractor()(input(drifted)))
+    await expect(createRockdevFieldGeoPackageExtractor()(input(drifted)))
       .rejects.toMatchObject({ code: "geopackage_schema_drift" });
   });
 
@@ -185,7 +184,7 @@ describe("Rockdev field-v2 GeoPackage extractor", () => {
     const bytes = await geoPackage((database) => {
       database.prepare("UPDATE development_places SET geom = NULL WHERE id = ?").run(BOULDER_ID);
     });
-    const result = await createRockdevFieldV2GeoPackageExtractor()(input(bytes));
+    const result = await createRockdevFieldGeoPackageExtractor()(input(bytes));
     expect(result.changes).toContainEqual(expect.objectContaining({
       entityKind: "DEVELOPMENT_PLACE",
       featureId: BOULDER_ID,

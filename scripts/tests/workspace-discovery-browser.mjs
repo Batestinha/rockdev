@@ -10,6 +10,8 @@ import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, writeFile, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, extname } from "node:path";
 import { candidatePage, zeroStatus, bootstrap as baseBootstrap, catalog, places, coverage, coverageStatus } from "./workspace-discovery-fixtures.mjs";
+import {rasterMapLayers} from './map-layer-fixture.ts';
+import {rockdevPlacePageScope} from '@topomare/rockdev-contracts';
 
 const bootstrap={...baseBootstrap,capabilities:{...baseBootstrap.capabilities,canAdmin:true}};
 const [mode, output] = process.argv.slice(2);
@@ -84,10 +86,10 @@ function gridCoverage(q) {
     const fraction=size===512?(c.center[1]-38.434)/0.016:(c.j-minJ)/(maxJ-minJ),stage=fraction<0.35?'SCANNED':fraction<0.65?'QUEUED':'AWAITING_DATA';
     const counts={total:stage==='AWAITING_DATA'?0:1,queued:stage==='QUEUED'?1:0,running:0,completed:stage==='SCANNED'?1:0,retrying:0,skipped:0,unavailable:0};
     const id=`${size}:${c.i}:${c.j}`;
-    return {type:'Feature',id,geometry:c.geometry,properties:{...scanProperties,id,stage,center:c.center,scans:counts,lidar:counts}};
+    return {type:'Feature',id,geometry:c.geometry,properties:{...scanProperties,id,stage,center:c.center,scans:counts,lidar:counts,imagery:counts,cellAreaSquareMetres:size**2,sourceCoverage:Object.fromEntries(['lidar','imagery'].map(key=>[key,{measuredAreaSquareMetres:stage==='SCANNED'?size**2:0,validAreaSquareMetres:stage==='SCANNED'?size**2:null,processedAreaSquareMetres:stage==='SCANNED'?size**2:null,sourceRevisions:[],sourcesTruncated:false}]))}};
   });
   const queued=features.find(f=>f.properties.stage==='QUEUED');
-  if(queued){queued.properties.stage='SCANNING';queued.properties.scans={...queued.properties.scans,queued:0,running:1};}
+  if(queued){queued.properties.stage='SCANNING';queued.properties.scans={...queued.properties.scans,queued:0,running:1};queued.properties.lidar=queued.properties.scans;}
   return {...discoveryCoverage(),cellSizeMetres:size,aggregated:size>512,features};
 }
 const workCounts={total:2,queued:1,running:0,completed:1,retrying:0,skipped:0,unavailable:0};
@@ -96,8 +98,8 @@ const discoveryProgress=()=>({schemaVersion:5,contract:'topomare.rockdev.discove
   acquisition:{total:1,awaiting:0,downloading:0,preparing:0,registered:1,unavailable:0,retrying:0,needsAttention:0},
   lastProgressAt:null,resultsRevision:'fixture-1',active:[],recent:[],problems:[],plans:[]});
 const scanProperties={id:'512:-144:-260',stage:'PARTIAL',paused:false,retrying:0,needsAttention:0,updating:false,areas:1,
-  scans:workCounts,lidar:workCounts,imagery:{...workCounts,total:0,queued:0,completed:0},lastCompletedAt:null,retryAt:null,failureCode:null,candidateCount:3,center:[-9.0908,38.4405]};
-const discoveryCoverage=()=>({schemaVersion:6,contract:'topomare.rockdev.discovery-coverage.v6',generatedAt:new Date().toISOString(),
+  scans:workCounts,lidar:workCounts,imagery:{...workCounts,total:0,queued:0,completed:0},lastCompletedAt:null,retryAt:null,failureCode:null,cellAreaSquareMetres:512**2,sourceCoverage:{lidar:{measuredAreaSquareMetres:0,validAreaSquareMetres:null,processedAreaSquareMetres:null,sourceRevisions:[],sourcesTruncated:false},imagery:{measuredAreaSquareMetres:0,validAreaSquareMetres:null,processedAreaSquareMetres:null,sourceRevisions:[],sourcesTruncated:false}},center:[-9.0908,38.4405]};
+const discoveryCoverage=()=>({schemaVersion:7,contract:'topomare.rockdev.discovery-coverage.v7',summaryScope:'VISIBLE_CELLS',generatedAt:new Date().toISOString(),
   cellSizeMetres:512,aggregated:false,summary:{...scanProperties,id:'view'},features:[{type:'Feature',id:scanProperties.id,properties:scanProperties,
     geometry:{type:'Polygon',coordinates:[[[-9.092,38.4395],[-9.0895,38.4395],[-9.0895,38.4415],[-9.092,38.4415],[-9.092,38.4395]]]}}]});
 browser.stderr.on("data", bytes => { if (browserLog.length < 65536) browserLog += bytes.toString(); });
@@ -140,6 +142,11 @@ async function intercept({ requestId, request }) {
     if (!path.startsWith("/api/")) return await cdp("Fetch.continueRequest", { requestId });
     if(request.method==='POST') {
       const body=JSON.parse(request.postData);
+      if(path==='/api/v4/rockdev/map-layers/lneg-geological-sheets/7/inspect')return await fulfill(requestId,{layerId:'lneg-geological-sheets',revision:'7',samples:[{
+        coordinate:body.coordinates[0],status:'COMPLETE',value:null,sheets:[{code:'38-B',title:'Setúbal',year:1994,edition:'2',published:true,hasExplanatoryNotes:true,
+          url:'https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/38-B'}],note:'Synthetic sheet metadata; online service.'}]});
+      if(path==='/api/v4/rockdev/map-layers/discovery-elevation/7/inspect')return await fulfill(requestId,{layerId:'discovery-elevation',revision:'7',samples:body.coordinates.map(coordinate=>({
+        coordinate,status:'COMPLETE',value:0,units:'m',source:rasterMapLayers.layers[0].sources[0],samplingResolutionMetres:2}))});
       if(path==='/api/v5/rockdev/detector/scanning/control') {
         if(body.automaticScanning!==undefined)automaticScanning=body.automaticScanning;
         if(body.paused!==undefined)paused=body.paused;
@@ -155,8 +162,13 @@ async function intercept({ requestId, request }) {
     assert.equal(request.method, "GET", "Only fixture scan-control writes are permitted");
     requests.push({ path, query: url.search, online, summary, mismatch: mismatch ?? null });
     if (!online) return await cdp("Fetch.failRequest", { requestId, errorReason: "InternetDisconnected" });
+    if(path==='/api/v4/rockdev/map-layers')return await fulfill(requestId,rasterMapLayers);
+    if(path.startsWith('/api/v4/rockdev/map-layer-tiles/')){
+      assert.match(path,/\/\d{1,2}\/\d+\/\d+\.png$/u,'MapLibre must expand every tile coordinate');
+      return await fulfill(requestId,raster,200,'image/png');
+    }
     if(path==='/api/v5/rockdev/detector/progress')return await fulfill(requestId,discoveryProgress());
-    if(path==='/api/v6/rockdev/detector/coverage'){await delay(gridScenario?180:700);return await fulfill(requestId,gridScenario?gridCoverage(url.searchParams):discoveryCoverage());}
+    if(path==='/api/v7/rockdev/detector/coverage'){await delay(gridScenario?180:700);return await fulfill(requestId,gridScenario?gridCoverage(url.searchParams):discoveryCoverage());}
     if (path === "/api/v5/rockdev/detector/status") return await fulfill(requestId,
       summary === "503" ? { error: "Fixture summary unavailable" } : zeroStatus, summary === "503" ? 503 : 200);
     if (path === "/api/v5/rockdev/detector/candidates/map") {
@@ -168,6 +180,8 @@ async function intercept({ requestId, request }) {
     if (path === "/api/v4/rockdev/workspace-bootstrap") return await fulfill(requestId,
       mismatch === "bootstrap" ? { ...bootstrap, schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3" } : bootstrap);
     if (path === "/api/v3/rockdev/places/viewport") return await fulfill(requestId, places);
+    if(path==='/api/v3/rockdev/places/children')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.place-page.v2',
+      scope:rockdevPlacePageScope('CHILDREN',Object.fromEntries(url.searchParams)),places:[],nextCursor:null});
     if (path === "/api/v4/rockdev/coverage") return await fulfill(requestId, coverage);
     if (path === "/api/v4/rockdev/coverage/status") return await fulfill(requestId, coverageStatus);
     throw new Error(`Unrecognized API fixture: ${path}`);
@@ -229,7 +243,9 @@ try {
   await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Network.enable");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
-  await cdp("Page.navigate", { url: `${base}/${entry}` });
+  await cdp("Page.navigate", { url: `${base}/${entry}?workspace=discovery` });
+  await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Layers & tools')"));
+  await button('Layers & tools');
   await settle(true, 3);
   assert.match((await facts()).message, /summary is unavailable/);
   await record("status-503-keeps-three-visible-candidates", true);
@@ -244,7 +260,29 @@ try {
   assert(await evaluate("window.originalMap===window.workspaceDiscoveryFixture.map"),'Zoom rebuilt the basemap');
   assert(await evaluate("!!document.querySelector('.legend-scan-stages svg rect')"),'Legend does not show area swatches');
   await record('zoom-retains-coverage-and-map',true);
-  async function button(text){const selector=await evaluate(`(() => {const b=[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(text)});if(!b)throw Error('Missing button');b.dataset.fixtureControl='target';return '[data-fixture-control=target]';})()`);await click(selector);await evaluate("document.querySelector('[data-fixture-control=target]')?.removeAttribute('data-fixture-control')");}
+  async function button(text){const selector=await evaluate(`(() => {const b=[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(text)}&&b.getClientRects().length>0);if(!b)throw Error('Missing button');b.dataset.fixtureControl='target';return '[data-fixture-control=target]';})()`);await click(selector);await evaluate("document.querySelector('[data-fixture-control=target]')?.removeAttribute('data-fixture-control')");}
+  await click('[aria-label="Show Terrain elevation"]');
+  await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
+  await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getLayoutProperty('rockdev-raster-lneg-geological-sheets','visibility')==='visible'"));
+  await click('[aria-label="Move LNEG · Cartas geológicas 1:50 000 up"]');
+  assert(await evaluate("(()=>{const ids=window.workspaceDiscoveryFixture.map.getStyle().layers.map(l=>l.id);return ids.indexOf('rockdev-raster-discovery-elevation')<ids.indexOf('rockdev-raster-lneg-geological-sheets')&&ids.indexOf('rockdev-raster-lneg-geological-sheets')<ids.indexOf('rockdev-scan-coverage-fill');})()"));
+  const slider='[aria-label="Terrain elevation opacity"]';
+  // Ant Slider labels its slider handle rather than the outer control.
+  await evaluate(`document.querySelector(${JSON.stringify(slider)})?.focus()`);
+  await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowLeft',code:'ArrowLeft',windowsVirtualKeyCode:37});
+  await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowLeft',code:'ArrowLeft',windowsVirtualKeyCode:37});
+  await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getPaintProperty('rockdev-raster-discovery-elevation','raster-opacity')<0.65"));
+  await button('Inspect sheet');
+  await evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map;m.fire('click',{point:m.project([-9.09066,38.44043]),lngLat:{lng:-9.09066,lat:38.44043},originalEvent:{}});})()");
+  await eventually(()=>evaluate("document.querySelector('[aria-label=\"Layer inspection\"]')?.innerText.includes('Setúbal')"));
+  await record('lneg-sheet-inspection-order-and-opacity',true);
+  await button('Inspect layer');
+  await evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map;m.fire('click',{point:m.project([-9.09066,38.44043]),lngLat:{lng:-9.09066,lat:38.44043},originalEvent:{}});})()");
+  await eventually(()=>evaluate("document.querySelector('[aria-label=\"Layer inspection\"]')?.innerText.includes('0.00 m')"));
+  assert(await evaluate("document.querySelector('[aria-label=\"Layer inspection\"]').innerText.includes('2 m native')"));
+  await record('numeric-zero-and-source-provenance',true);
+  await click('[aria-label="Show Terrain elevation"]');await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
+  await button('Back');
   await click('[aria-label="Automatic scanning"]');
   await eventually(()=>evaluate("document.querySelector('[aria-label=\"Automatic scanning\"]').getAttribute('aria-checked')==='false'"));
   await button('Pause scanning');await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Resume scanning')"));
@@ -270,16 +308,16 @@ try {
     await evaluate(`void window.workspaceDiscoveryFixture.map.jumpTo({zoom:${zoom},center:${JSON.stringify(center)}})`);
     await eventually(()=>evaluate(`(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-scan-coverage').getData();return d.features.length>3&&d.features.every(f=>f.id.startsWith('${size}:'));})()`));
     await eventually(()=>evaluate(`(()=>{const m=window.workspaceDiscoveryFixture.map,f=m.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']});return f.some(x=>x.properties.stage==='AWAITING_DATA')&&f.some(x=>x.properties.stage==='SCANNED');})()`));
-    const detail=await evaluate(`(async()=>{const m=window.workspaceDiscoveryFixture.map,d=await m.getSource('rockdev-scan-coverage').getData();return {
+    const detail=await eventually(async()=>{const detail=await evaluate(`(async()=>{const m=window.workspaceDiscoveryFixture.map,d=await m.getSource('rockdev-scan-coverage').getData();return {
       features:d.features.length,stages:[...new Set(d.features.map(f=>f.properties.stage))],
       outlines:m.queryRenderedFeatures({layers:['rockdev-scan-coverage-line']}).length,
       fills:m.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).map(f=>f.properties),
       labels:m.queryRenderedFeatures({layers:['rockdev-scan-coverage-labels']}).map(f=>f.properties.label),
-      overview:document.querySelector('.discovery-scan-overview')?.innerText};})()`);
+      overview:document.querySelector('.discovery-scan-overview')?.innerText};})()`);return detail.fills.some(f=>f.stage==='AWAITING_DATA')&&detail.fills.some(f=>f.stage==='SCANNED')&&detail.outlines>0&&detail;});
     assert(detail.features<=500);assert(detail.outlines>0,'Grid outlines absent at zoom '+zoom);
     assert(detail.fills.some(f=>f.stage==='AWAITING_DATA'),'Northern awaiting-data grid disappeared');
     assert(detail.fills.some(f=>f.stage==='SCANNED'),'Completed grid disappeared');
-    assert.match(detail.overview,/Scanned/);assert.match(detail.overview,/Scanning now/);assert.match(detail.overview,/Queued/);
+    assert.match(detail.overview,/Processed/);assert.match(detail.overview,/Scanning now/);assert.match(detail.overview,/Queued/);
     // Software-rendered raster uploads share this test's single CPU. Record
     // end-to-end timings; live SQL measurements verify the server speedup.
     const milliseconds=Date.now()-began;
@@ -291,7 +329,10 @@ try {
   gridScenario=false;
   await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({zoom:16.5,center:[-9.09066,38.44043]})");
   await settle(true,3);
+  await button('Layers & tools');
   await click(switchSelector); await settle(false, 0);
+  assert(await evaluate("window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length>0"),'Candidate visibility disabled scan coverage');
+  await record('coverage-remains-with-candidates-off',true);
   const offRequests = candidateRequests(), beforeRefresh = statusRequests();
   await click('[aria-label="Refresh discovery candidates"]');
   await eventually(() => statusRequests() > beforeRefresh); await delay(500); await settle(false, 0);
@@ -303,9 +344,15 @@ try {
   await eventually(async () => statusRequests() > beforeZeroSummary && (await facts()).message === "");
   await settle(false, 0); assert.equal(candidateRequests(), offRequests);
   await click(switchSelector); await settle(true, 3);
-  assert(candidateRequests() > offRequests, "Switch-on must load candidates despite zero summary");
+  await eventually(()=>candidateRequests()>offRequests);
   assert(!(await facts()).message.includes("No candidates yet"), "Visible viewport candidates must not be described as absent by a stale zero summary");
   await record("zero-summary-still-allows-three-candidates", true);
+  const offlineSamples=await evaluate('window.workspaceDiscoveryFixture.offlineSamples()');
+  assert.equal(offlineSamples[0].samples[0].value,0);assert.equal(offlineSamples[0].samples[0].status,'COMPLETE');
+  assert.equal(offlineSamples[0].samples[0].source.sourceSha256,'a'.repeat(64));
+  assert.equal(offlineSamples[1].samples[0].value,null);assert.equal(offlineSamples[1].samples[0].status,'COMPLETE');
+  assert.equal(offlineSamples[2].samples[0].value,null);assert.equal(offlineSamples[2].samples[0].status,'UNAVAILABLE');
+  await record('offline-png-values-display-provenance-and-no-data');
   await disconnect(); await record("offline-disables-switch-and-hides-candidates");
   await reconnect(); await settle(true, 3); await record("reconnect-restores-user-on");
   await click(switchSelector); await settle(false, 0); const offBeforeReconnect = candidateRequests();
@@ -313,6 +360,24 @@ try {
   assert.equal(candidateRequests(), offBeforeReconnect, "Reconnect must preserve off and avoid candidate requests");
   await record("reconnect-preserves-user-off", true);
   await click(switchSelector); await settle(true, 3); await record("user-can-enable-again-after-reconnect");
+  await button('Back');
+  const switchWorkspace=async label=>{await evaluate(`(()=>{const tab=[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent===${JSON.stringify(label)});if(!tab)throw Error('Workspace absent');tab.click();})()`);};
+  const camera=await evaluate("JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())");
+  await switchWorkspace('Offline & Sync');
+  await eventually(()=>evaluate("new URLSearchParams(location.search).get('workspace')==='offline'"));
+  assert.equal(await evaluate("JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())"),camera);
+  await evaluate('history.back()');
+  await eventually(()=>evaluate("new URLSearchParams(location.search).get('workspace')==='discovery'&&document.querySelector('[role=tab][aria-selected=true]').textContent==='Discovery'"));
+  assert(await evaluate('window.originalMap===window.workspaceDiscoveryFixture.map'));
+  await switchWorkspace('Places');
+  await eventually(()=>evaluate("document.body.innerText.includes('No places are visible in this hierarchy.')"));
+  await record('workspace-navigation-back-and-persistent-map',true);
+  await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
+  await delay(300);
+  assert(await evaluate("(()=>{const r=document.querySelector('#workspace-context').getBoundingClientRect();return r.bottom<=innerHeight+1&&r.height<innerHeight*.4&&document.documentElement.scrollWidth<=innerWidth;})()"),'Mobile panel overflows the screen');
+  await record('mobile-workspace-bottom-panel',true);
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1400,height:950,deviceScaleFactor:1,mobile:false});
+  await switchWorkspace('Discovery');await button('Layers & tools');await settle(true,3);
   for (const resource of ["bootstrap", "catalog"]) {
     mismatch = resource;
     await click('[aria-label="Refresh locations"]');

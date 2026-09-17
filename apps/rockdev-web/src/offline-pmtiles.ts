@@ -1,3 +1,4 @@
+import {mountFrozenMapLayers} from "./offline-map-layers.js";
 import {
   canonicalJson, boundsIntersect, polygonBounds, createNationalMapPackPlan,
   NationalMapPackManifestSchema, GeographicOfflineRegionSchema, type GeographicOfflineRegion,
@@ -262,7 +263,7 @@ export function openPersistentPmtiles(url: string, sourceVersion: string): PMTil
 }
 
 export interface MountedNationalMapPack {
-  schemaVersion: 4; catalogVersion: string; outerSha256: string; byteSize: number;
+  schemaVersion: 5; catalogVersion: string; outerSha256: string; byteSize: number;
   manifest: NationalMapPackManifest;
 }
 export async function verifyAndMountNationalMapPack(
@@ -295,8 +296,9 @@ export async function verifyAndMountNationalMapPack(
       const b=manifest.plan.request.bounds;
       const coverage=catalog.coverage.filter(s=>s.product==="ORTHOPHOTO" &&
         polygonBounds(s.coverage).some(p=>boundsIntersect(p,[b.west,b.south,b.east,b.north])));
-      const coverageSha=await digest(coverage);
-      const expected=createNationalMapPackPlan(catalog,manifest.plan.request,manifest.plan.packId,manifest.plan.createdAt,()=>coverageSha,manifest.plan.geographicSearch);
+      const hashes=new Map<string,string>();
+      for(const value of [coverage,...manifest.plan.mapLayers.layers])hashes.set(canonicalJson(value),await digest(value));
+      const expected=createNationalMapPackPlan(catalog,manifest.plan.request,manifest.plan.packId,manifest.plan.createdAt,value=>{const hash=hashes.get(canonicalJson(value));if(!hash)throw Error("Unbound raster source");return hash;},manifest.plan.geographicSearch,manifest.plan.mapLayers,manifest.plan.scanCoverage);
       if(canonicalJson(expected)!==canonicalJson(manifest.plan))throw new Error("Offline plan differs from the approved map catalog and selection");
     } else {
       const binding=manifest!.files[index]!;
@@ -334,13 +336,18 @@ export async function verifyAndMountNationalMapPack(
     return [{source,entry:entries[index]!}];
   });
   const mapBindings=manifest.files.flatMap((binding,index)=>{
-    if(binding.kind==="ROUTING"||binding.kind==="GEOGRAPHIC_SEARCH")return [];
+    if(binding.kind==="ROUTING"||binding.kind==="GEOGRAPHIC_SEARCH"||binding.kind==="DERIVED_RASTER"||binding.kind==="DERIVED_VALUES")return [];
     const source=catalog.sources.find(s=>s.sourceId===binding.sourceId),entry=entries[index]!;
     if(!source||source.sourceVersion!==binding.sourceVersion)throw new Error("Offline map source differs from the catalog");
     const url=binding.kind==="ORTHOPHOTO_MOSAIC"?`https://rockdev.invalid/portable/${outerSha256}/${index}.pmtiles`
       :"archiveUrl" in source?source.archiveUrl:undefined;
     if(!url)throw new Error("Offline source has no archive binding");
     return [{binding,source,url,archive:new PMTiles(new PortableBundleSource(url,file,entry.offset,entry.size))}];
+  });
+  const rasterBindings=manifest.files.flatMap((binding,index)=>{
+    if(binding.kind!=='DERIVED_RASTER'&&binding.kind!=='DERIVED_VALUES')return [];
+    const entry=entries[index]!,url=`https://rockdev.invalid/portable/${outerSha256}/${index}.pmtiles`;
+    return [{binding,url,archive:new PMTiles(new PortableBundleSource(url,file,entry.offset,entry.size))}];
   });
   if(!geographic)throw new Error("This map bundle lacks its frozen place search data");
   await storeGeographicSearchRegion(geographic);
@@ -360,5 +367,16 @@ export async function verifyAndMountNationalMapPack(
     if(binding.kind==="ORTHOPHOTO_MOSAIC")mountPortableImagery(source.sourceId,source.sourceVersion,
       {url,minimumZoom:binding.minimumZoom!,maximumZoom:binding.maximumZoom!});
   }
-  return {schemaVersion:4,catalogVersion:catalog.catalogVersion,outerSha256,byteSize:file.size,manifest};
+  const valueArchives=new Map<string,PMTiles>();
+  for(const {binding,url,archive} of rasterBindings){protocol.add(archive);const key=`${binding.sourceVersion}\u0000${url}`;
+    archives.set(key,archive);nationalArchiveKeys.add(key);
+    if(binding.kind==='DERIVED_VALUES'||!valueArchives.has(binding.layerId!))valueArchives.set(binding.layerId!,archive);}
+  const layers=manifest.plan.mapLayers.layers.flatMap(layer=>{
+    const display=rasterBindings.find(b=>b.binding.layerId===layer.id&&b.binding.kind==='DERIVED_RASTER');if(!display)return [];
+    const values=rasterBindings.find(b=>b.binding.layerId===layer.id&&b.binding.kind==='DERIVED_VALUES');
+    return [{...layer,tiles:'pmtiles://'+display.url,minimumZoom:display.binding.minimumZoom!,maximumZoom:display.binding.maximumZoom!,
+      ...(values?{valueTiles:'pmtiles://'+values.url}:{})}];
+  });
+  mountFrozenMapLayers({...manifest.plan.mapLayers,layers},manifest.plan.scanCoverage,valueArchives);
+  return {schemaVersion:5,catalogVersion:catalog.catalogVersion,outerSha256,byteSize:file.size,manifest};
 }

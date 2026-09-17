@@ -16,8 +16,8 @@ const manifestSchema = z.object({
     browserQueuesAcknowledged: z.literal(true),
     backupManifestSha256: sha256,
     drainedWorkEvidenceSha256: sha256,
-    acceptedFieldV2EvidenceSha256: sha256,
-    rejectedFieldV1EvidenceSha256: sha256,
+    acceptedFieldV3EvidenceSha256: sha256,
+    rejectedRetiredFieldsEvidenceSha256: sha256,
     releaseManifestSha256: sha256,
   }).strict(),
 }).strict();

@@ -4,7 +4,7 @@ import { MERGIN_NATIVE_GPKG_V1_PROVENANCE } from "../src/rockdev/mergin-ce-2025-
 
 describe("place command reconciliation admission",()=>{
   it("rejects retired project schemas before native reads and rechecks the locked registration",async()=>{
-    for(const initialSchema of ["rockdev-field-v1","rockdev-field-v2"]) {
+    for(const initialSchema of ["rockdev-field-v1","rockdev-field-v3"]) {
       const project={id:"field",enabled:true,field_schema_version:initialSchema,last_reconciled_version:"3"};
       const queries:string[]=[];
       const client={release:vi.fn(),query:vi.fn(async(sql:string)=>{
@@ -19,7 +19,7 @@ describe("place command reconciliation admission",()=>{
       expect(adapter.readFinalVersion).toHaveBeenCalledTimes(initialSchema==="rockdev-field-v1"?0:1);
       expect(pool.connect).toHaveBeenCalledTimes(initialSchema==="rockdev-field-v1"?0:1);
       expect(queries.some(sql=>/^\s*(INSERT|UPDATE|DELETE)/u.test(sql))).toBe(false);
-      if(initialSchema==="rockdev-field-v2") {
+      if(initialSchema==="rockdev-field-v3") {
         expect(queries.at(-1)).toBe("ROLLBACK");
         expect(client.release).toHaveBeenCalledOnce();
       }
@@ -28,7 +28,7 @@ describe("place command reconciliation admission",()=>{
 
   it("rolls back an unhandled command version without consuming its cursor or applying ordinary field edits",async()=>{
     const project={id:"field-v2",provider_namespace:"fixture-mergin",upstream_project_id:"00000000-0000-4000-8000-000000000001",
-      registrar_user_id:"00000000-0000-4000-8000-000000000002",project_path:"fixture/field",field_schema_version:"rockdev-field-v2",
+      registrar_user_id:"00000000-0000-4000-8000-000000000002",project_path:"fixture/field",field_schema_version:"rockdev-field-v3",
       enabled:true,last_reconciled_version:"3"};
     const commandId="00000000-0000-4000-8000-000000000003",queries:string[]=[];
     const client={release:vi.fn(),query:vi.fn(async(sqlInput:string)=>{

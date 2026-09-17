@@ -1,3 +1,5 @@
+import {MapLayerCatalogSchema,type MapLayerCatalog} from "./rockdev-map-layers.js";
+import {DiscoveryScanCoverageSchema,type DiscoveryScanCoverage} from "./rockdev-discovery-progress.js";
 import { z } from "zod";
 import { IsoDateTimeSchema, NonEmptyIdentifierSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { boundsIntersect, polygonBounds } from "./national-geography.js";
@@ -12,27 +14,39 @@ export const NationalPackBoundsSchema = z.object({
 "Choose a map extent no larger than 500 square kilometres");
 
 export const NationalMapPackRequestSchema = z.object({
-  schemaVersion: z.literal(4), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
+  schemaVersion: z.literal(5), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
   bounds: NationalPackBoundsSchema, maximumZoom: z.number().int().min(8).max(19),
   sourceIds: z.array(NonEmptyIdentifierSchema).min(1).max(8), includeRouting: z.boolean(),
-}).strict().refine(r => new Set(r.sourceIds).size === r.sourceIds.length, "Map sources must be unique");
+  layerIds:z.array(z.string().regex(/^[a-z][a-z0-9-]{0,79}$/u)).max(6),
+  mapRevision:z.string().regex(/^[0-9]{1,18}$/u).optional(), sourceSha256:Sha256Schema.optional(),
+}).strict().refine(r => new Set(r.sourceIds).size === r.sourceIds.length && new Set(r.layerIds).size===r.layerIds.length, "Map sources must be unique");
 export type NationalMapPackRequest = z.infer<typeof NationalMapPackRequestSchema>;
 
 export const NationalMapPackFilePlanSchema = z.object({
+  layerId:z.string().max(80).optional(),
   sourceId: NonEmptyIdentifierSchema, sourceVersion: NonEmptyIdentifierSchema,
-  kind: z.enum(["PMTILES", "ORTHOPHOTO_MOSAIC", "ROUTING", "GEOGRAPHIC_SEARCH"]),
-  path: z.string().regex(/^(maps\/\d{1,2}\.pmtiles|routing\/\d{1,2}\.pbf|search\/places\.json)$/u),
+  kind: z.enum(["PMTILES", "ORTHOPHOTO_MOSAIC", "ROUTING", "GEOGRAPHIC_SEARCH", "DERIVED_RASTER", "DERIVED_VALUES"]),
+  path: z.string().regex(/^(maps\/\d{1,2}\.pmtiles|layers\/\d{1,2}\.pmtiles|routing\/\d{1,2}\.pbf|search\/places\.json)$/u),
   sourceSha256: Sha256Schema, sourceByteSize: z.number().int().positive().safe().nullable(),
   minimumZoom: z.number().int().min(0).max(19).nullable(),
   maximumZoom: z.number().int().min(0).max(19).nullable(),
   plannedTiles: z.number().int().min(0).max(20_000),
 }).strict();
 export const NationalMapPackPlanSchema = z.object({
-  schemaVersion: z.literal(4), contract: z.literal("topomare.rockdev.map-pack-plan.v4"),
+  schemaVersion: z.literal(5), contract: z.literal("topomare.rockdev.map-pack-plan.v5"),
   packId: UuidSchema, request: NationalMapPackRequestSchema, catalog: RockdevMapCatalogV4Schema,
   geographicSearch: GeographicSearchSnapshotSchema,
+  mapLayers:MapLayerCatalogSchema,scanCoverage:DiscoveryScanCoverageSchema,
   createdAt: IsoDateTimeSchema, files: z.array(NationalMapPackFilePlanSchema).min(2).max(58),
 }).strict().superRefine((p,ctx) => {
+  if(p.request.mapRevision!==undefined&&p.request.mapRevision!==p.mapLayers.revision)
+    ctx.addIssue({code:"custom",message:"The downloaded rasters must use the requested map revision"});
+  for(const id of p.request.layerIds){
+    const layer=p.mapLayers.layers.find(l=>l.id===id);
+    if(!layer||layer.revision!==p.mapLayers.revision||layer.sourcesTruncated||
+      (p.request.sourceSha256!==undefined&&layer.cells.some(cell=>cell.sourceSha256!==p.request.sourceSha256)))
+      ctx.addIssue({code:"custom",message:"The downloaded raster source differs from the frozen selection"});
+  }
   if(p.request.catalogVersion!==p.catalog.catalogVersion || new Set(p.files.map(f=>f.path)).size!==p.files.length ||
     new Set(p.files.map(f=>f.sourceId)).size!==p.files.length || p.files.reduce((n,f)=>n+f.plannedTiles,0)>20_000 ||
     p.files.filter(f=>f.kind==="ROUTING").reduce((n,f)=>n+(f.sourceByteSize??0),0)>67_108_864) {
@@ -47,7 +61,7 @@ export const NationalMapPackPlanSchema = z.object({
 export type NationalMapPackPlan = z.infer<typeof NationalMapPackPlanSchema>;
 
 export const NationalMapPackManifestSchema = z.object({
-  schemaVersion: z.literal(4), contract: z.literal("topomare.rockdev.map-pack.v4"),
+  schemaVersion: z.literal(5), contract: z.literal("topomare.rockdev.map-pack.v5"),
   plan: NationalMapPackPlanSchema, planSha256: Sha256Schema,
   files: z.array(NationalMapPackFilePlanSchema.extend({
     sha256: Sha256Schema, byteSize: z.number().int().positive().max(8_589_934_592),
@@ -66,7 +80,7 @@ export const NationalMapPackManifestSchema = z.object({
 });
 export type NationalMapPackManifest = z.infer<typeof NationalMapPackManifestSchema>;
 export const NationalMapPackStatusSchema = z.object({
-  schemaVersion: z.literal(4), packId: UuidSchema, requestId: UuidSchema,
+  schemaVersion: z.literal(5), packId: UuidSchema, requestId: UuidSchema,
   state: z.enum(["QUEUED","BUILDING","READY","FAILED","EXPIRED"]),
   catalogVersion: NonEmptyIdentifierSchema, bounds: NationalPackBoundsSchema,
   completedFiles: z.number().int().min(0).max(58), totalFiles: z.number().int().min(2).max(58),
@@ -93,7 +107,7 @@ export function nationalPackTiles(bounds: z.infer<typeof NationalPackBoundsSchem
   return tiles;
 }
 
-export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: NationalMapPackRequest, packId: string, createdAt: string, coverageDigest: (coverage: unknown) => string, geographicSearch: GeographicSearchSnapshot): NationalMapPackPlan {
+export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: NationalMapPackRequest, packId: string, createdAt: string, coverageDigest: (coverage: unknown) => string, geographicSearch: GeographicSearchSnapshot,mapLayers:MapLayerCatalog,scanCoverage:DiscoveryScanCoverage): NationalMapPackPlan {
   const request = NationalMapPackRequestSchema.parse(input);
   if (request.catalogVersion !== catalog.catalogVersion) throw new Error("Refresh the map before requesting this download");
   const b = request.bounds, bounds:[number,number,number,number] = [b.west,b.south,b.east,b.north];
@@ -138,9 +152,20 @@ export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: N
       minimumZoom: null, maximumZoom: null, plannedTiles: 0,
     });
   }
+  for(const id of request.layerIds){
+    const layer=mapLayers.layers.find(l=>l.id===id);
+    if(!layer||layer.availability!=='READY'||layer.delivery!=='IMMUTABLE'||!layer.offlineAllowed)
+      throw Error('Selected raster is not available as a frozen offline layer');
+    if(layer.sourcesTruncated)throw Error('Choose a smaller area to freeze complete raster provenance');
+    const minimumZoom=layer.minimumZoom,maximumZoom=Math.min(request.maximumZoom,layer.maximumZoom);
+    if(minimumZoom>maximumZoom)throw Error(`${layer.title} requires a higher offline zoom`);
+    for(const values of (layer.valueTiles?[false,true]:[false]))files.push({sourceId:`${id}-${values?'values':'display'}`,layerId:id,
+      sourceVersion:layer.revision,kind:values?'DERIVED_VALUES':'DERIVED_RASTER',path:`layers/${files.filter(f=>f.layerId).length}.pmtiles`,
+      sourceSha256:coverageDigest(layer),sourceByteSize:null,minimumZoom,maximumZoom,plannedTiles:nationalPackTiles(b,minimumZoom,maximumZoom).length});
+  }
   files.push({ sourceId: "geographic-search", sourceVersion: geographicSearch.snapshotId, kind: "GEOGRAPHIC_SEARCH",
     path: "search/places.json", sourceSha256: geographicSearch.sourceSha256, sourceByteSize: null,
     minimumZoom: null, maximumZoom: null, plannedTiles: 0 });
-  return NationalMapPackPlanSchema.parse({ schemaVersion: 4, contract: "topomare.rockdev.map-pack-plan.v4",
-    packId, request, catalog, geographicSearch, createdAt, files });
+  return NationalMapPackPlanSchema.parse({ schemaVersion: 5, contract: "topomare.rockdev.map-pack-plan.v5",
+    packId, request, catalog, geographicSearch,mapLayers,scanCoverage, createdAt, files });
 }

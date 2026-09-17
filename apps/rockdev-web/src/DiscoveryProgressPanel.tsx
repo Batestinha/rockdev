@@ -1,5 +1,7 @@
+import {WorkspacePanel} from './WorkspacePanel.js';
+import {discoveryCoverageStage,type DiscoveryCoverageMode} from '@topomare/rockdev-contracts';
 import {useState} from 'react';
-import {Alert,Button,Drawer,Progress,Space,Switch,Tag,Typography} from 'antd';
+import {Alert,Button,Segmented,Slider,Space,Switch,Tag,Typography} from 'antd';
 import type {DiscoveryScanCoverage as DiscoveryCoverage,DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,DiscoveryProgress} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {discoveryHeadline,scanAreaMessage,scanFailure,scanStages} from './discovery-progress.js';
@@ -18,9 +20,21 @@ function ScanOverview({value}:{value:DiscoveryProgress['scans']}) {
     </div>)}
   </div>;
 }
-export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,stale,coverageUpdating,coverageVisible,onCoverageVisible,selected,onSelect,
+function AreaCoverage({area}:{area:DiscoveryCoverageProperties}) {
+  return <div className="scan-area-facts">{(['lidar','imagery'] as const).map(key=>{
+    const facts=area.sourceCoverage[key],km=(value:number)=>`${(value/1e6).toFixed(3)} km²`;
+    return <div key={key}><strong>{key==='lidar'?'LiDAR':'Imagery'}</strong>
+      <div>Source checked: {km(facts.measuredAreaSquareMetres)} of {km(area.cellAreaSquareMetres)}</div>
+      <div>Usable pixels: {facts.validAreaSquareMetres===null?'Unknown':km(facts.validAreaSquareMetres)}</div>
+      <div>Processed: {facts.processedAreaSquareMetres===null?'Unknown':km(facts.processedAreaSquareMetres)}</div>
+      {facts.measuredAreaSquareMetres<area.cellAreaSquareMetres?<small>Unmeasured area remains unknown.</small>:null}
+    </div>;
+  })}</div>;
+}
+export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,stale,coverageUpdating,coverageVisible,onCoverageVisible,coverageStale,coverageMode,onCoverageMode,coverageOpacity,onCoverageOpacity,selected,onSelect,
   detailsOpen,onDetailsOpen,onLocate,onRefresh,visibleCandidates,filtered}:{online:boolean;canAdmin:boolean;progress:DiscoveryProgress|undefined;
   coverage:DiscoveryCoverage|undefined;error:string|undefined;stale:boolean;coverageUpdating?:boolean;coverageVisible:boolean;onCoverageVisible:(v:boolean)=>void;
+  coverageStale:boolean;coverageMode:DiscoveryCoverageMode;onCoverageMode:(m:DiscoveryCoverageMode)=>void;coverageOpacity:number;onCoverageOpacity:(v:number)=>void;
   selected:DiscoveryCoverageProperties|undefined;onSelect:(v:DiscoveryCoverageProperties|undefined)=>void;detailsOpen:boolean;onDetailsOpen:(v:boolean)=>void;
   onLocate:(v:[number,number])=>void;onRefresh:()=>void;visibleCandidates:number;filtered:boolean}) {
   const [busy,setBusy]=useState(false),[actionError,setActionError]=useState<string>();
@@ -31,8 +45,8 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
   const area=selected??coverage?.summary,active=progress?.active[0];
   const title=!progress?(online?'Checking discovery progress…':'Connect to load discovery progress'):stale?(online?'Discovery status is out of date':'Offline · last received status'):discoveryHeadline(progress);
   const open=()=>{onSelect(undefined);onDetailsOpen(true);};
-  return <section className="discovery-progress-card" aria-label="Boulder discovery progress">
-    <Typography.Text strong>Boulder discovery</Typography.Text>
+  return <section className="discovery-progress-card" aria-label="Discovery progress">
+    <Typography.Text strong>Discovery processing</Typography.Text>
     <div role="status" className="discovery-live-status"><span aria-hidden="true">{stale?'◷':active?'▶':progress?.paused?'Ⅱ':'○'}</span> {title}</div>
     {progress?<><Typography.Text strong>Mainland · scan jobs</Typography.Text><ScanOverview value={progress.scans}/>
       {progress.scans.running===0?<Typography.Text>No prediction scan is running now.</Typography.Text>:null}
@@ -45,18 +59,24 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
       {active?.center?<Button size="small" onClick={()=>onLocate(active.center!)}>Show active area</Button>:null}
       <Button size="small" disabled={!online} onClick={onRefresh}>Refresh</Button></Space>
     <div className="map-tool-toggle"><Typography.Text>Scan coverage</Typography.Text><Switch size="small" aria-label="Show scan coverage" checked={coverageVisible} onChange={onCoverageVisible}/></div>
-    <div className="discovery-view-status"><Typography.Text strong>This map view</Typography.Text>
-      {coverageUpdating?<div role="status">Updating this view…</div>:coverage?.summary?<ScanOverview value={coverage.summary.scans}/>:<div>{!coverage?'Checking coverage…':'No survey coverage here'}</div>}
+    {coverageVisible?<><Segmented aria-label="Coverage source" value={coverageMode} onChange={onCoverageMode}
+      options={[{value:'COMBINED',label:'Combined'},{value:'LIDAR',label:'LiDAR'},{value:'VISUAL',label:'Imagery'}]}/>
+      <label>Coverage opacity<Slider min={0} max={100} value={Math.round(coverageOpacity*100)} onChange={v=>onCoverageOpacity(v/100)}/></label></>:null}
+    <div className="discovery-view-status"><Typography.Text strong>{online?'This map view':'Downloaded coverage snapshot'}</Typography.Text>
+      {!online&&coverage?<Typography.Paragraph type="secondary">Saved {date(coverage.generatedAt)} · covers the downloaded region. Live job status is unavailable.</Typography.Paragraph>:null}
+      {coverageUpdating?<div role="status">Updating this view…</div>:coverage?.summary?<AreaCoverage area={coverage.summary}/>:<div>{!coverage?(coverageVisible?'Checking coverage…':'Coverage layer is off'):'No survey coverage here'}</div>}
       {coverage&&!coverageUpdating?<Typography.Text type="secondary">{scanAreaMessage(coverage.summary,visibleCandidates,filtered)}</Typography.Text>:null}
     </div>
-    <Drawer title={selected?'Discovery in selected area':'Mainland discovery progress'} open={detailsOpen} width={460} onClose={()=>onDetailsOpen(false)}>
+    <WorkspacePanel title={selected?'Discovery in selected area':'Mainland discovery progress'} open={detailsOpen} onClose={()=>onDetailsOpen(false)}>
       <Space direction="vertical" size="middle" style={{width:'100%'}}>
         {stale?<Alert type="warning" message={title} description={`Last refreshed: ${date(progress?.generatedAt??null)}`}/>:null}
         {actionError?<Alert type="error" message={actionError}/>:null}
-        {area?<><Typography.Title level={5}>{scanStages[area.stage].symbol} {scanStages[area.stage].label}</Typography.Title>
+        {area?<><Typography.Title level={5}>{scanStages[discoveryCoverageStage(area,coverageMode)].symbol} {scanStages[discoveryCoverageStage(area,coverageMode)].label}</Typography.Title>
           <Space wrap>{area.paused?<Tag>Paused</Tag>:null}{area.updating?<Tag color="blue">Update queued or running</Tag>:null}
             {area.retrying?<Tag color="orange">{area.retrying} retry scheduled</Tag>:null}{area.needsAttention?<Tag color="red">Needs attention</Tag>:null}</Space>
-          <Counts title="LiDAR in this area" value={area.lidar}/><Counts title="Imagery in this area" value={area.imagery}/>
+          {coverageStale?<Alert type="warning" message="Coverage could not be refreshed. These are the last received cells."/>:null}
+          <AreaCoverage area={area}/>
+          <Counts title="LiDAR jobs in this area" value={area.lidar}/><Counts title="Imagery jobs in this area" value={area.imagery}/>
           <Typography.Text type="secondary">Processed source areas may contain gaps. Scan completion does not establish boulder presence or climbing suitability.</Typography.Text>
           <Typography.Text>Latest completed scan: {date(area.lastCompletedAt)}</Typography.Text>
           {area.retryAt?<Typography.Text>Retry after {date(area.retryAt)}</Typography.Text>:null}
@@ -64,7 +84,6 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
           {selected?<Button onClick={()=>onLocate(area.center)}>Show area on map</Button>:null}</>:null}
         {progress?<><Counts title="Mainland · LiDAR" value={progress.lidar}/><Counts title="Mainland · Imagery" value={progress.imagery}/>
           <div><Typography.Text strong>Source acquisition</Typography.Text>
-            <Progress percent={progress.acquisition.total?Math.round(100*progress.acquisition.registered/progress.acquisition.total):0} showInfo={false}/>
             <div>{progress.acquisition.registered} / {progress.acquisition.total} areas registered for discovery</div>
             <div>{progress.acquisition.awaiting} awaiting data · {progress.acquisition.downloading} acquiring · {progress.acquisition.preparing} preparing</div>
             <div>{progress.acquisition.unavailable} without provider coverage · {progress.acquisition.retrying} retry scheduled · {progress.acquisition.needsAttention} need attention</div>
@@ -80,6 +99,6 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
             {p.center?<Button size="small" onClick={()=>onLocate(p.center!)}>Locate</Button>:null}</div>)}</div>
         </>:null}
       </Space>
-    </Drawer>
+    </WorkspacePanel>
   </section>;
 }

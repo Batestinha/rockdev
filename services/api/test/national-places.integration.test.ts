@@ -37,10 +37,9 @@ describe.skipIf(!file)("standalone national places (isolated PostgreSQL)",()=>{
       expect((await places.transition(actor,created.place.placeId,transition)).replayed).toBe(true);
       const promotion=new RockdevPromotionService(pool,access,{} as RockdevCatalogProposalSubmitter);
       const snapshot=await promotion.createPlaceSnapshot(actor,{mutationId:randomUUID(),selectedPlaceId:created.place.placeId,
-        expectedAggregateRevision:2,visibility:"MEMBERS"},3);
+        expectedAggregateRevision:2,visibility:"MEMBERS"});
       expect(snapshot.schemaVersion).toBe(3);
-      expect((await promotion.readPlaceSnapshot(actor,snapshot.snapshotId,3)).snapshotSha256).toBe(snapshot.snapshotSha256);
-      await expect(promotion.readPlaceSnapshot(actor,snapshot.snapshotId,2)).rejects.toMatchObject({code:"snapshot_not_ready"});
+      expect((await promotion.readPlaceSnapshot(actor,snapshot.snapshotId)).snapshotSha256).toBe(snapshot.snapshotSha256);
       expect(snapshot.subtree.find(p=>p.placeId===created.place.placeId)?.parentPlaceId).toBe(null);
       const group=await places.createPointProposal(actor,{kind:"SECTOR",mutationId:randomUUID(),name:`Standalone Sector ${actor}`,
         parentPlaceId:null,expectedParentAggregateRevision:null,location:request.location});

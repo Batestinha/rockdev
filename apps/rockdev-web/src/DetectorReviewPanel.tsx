@@ -19,7 +19,7 @@ export function DiscoveryStatusSummary({status}:{status:DiscoveryStatus}) {
   </Space>;
 }
 export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,onNavigate,onCreatePlace,onReviewed,embedded=false}:{
-  online:boolean;status?:DiscoveryStatus;candidate?:DiscoveryCandidate;onInspect?:(coordinate:[number,number])=>void;
+  online:boolean;status?:DiscoveryStatus;candidate?:DiscoveryCandidate;onInspect?:(coordinate:[number,number],sourceSha256?:string)=>void;
   onNavigate?:(coordinate:[number,number])=>void;onCreatePlace?:(coordinate:[number,number])=>void;onReviewed?:()=>void|Promise<void>;embedded?:boolean;
 }) {
   const [loaded,setLoaded]=useState<DiscoveryStatus>(),[photo,setPhoto]=useState<File>(),[gps,setGps]=useState<Gps>();
@@ -95,7 +95,8 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
         <Typography.Text>Behaviour: {candidate.geology.behavior.map(b=>`${human(b.attribute)}: ${human(b.value)}`).join(" · ")||"Unmeasured"}</Typography.Text>
         <Typography.Text type="secondary">{human(candidate.geology.coverage)} · {human(candidate.geology.composition)}. No veto contributes zero confidence.</Typography.Text>
         {candidate.geology.lithologies.map((l,i)=><Typography.Text type="secondary" key={`${l.id}:${i}`}>{l.originalTerm} · {l.evidence.sourceId} · {l.evidence.scaleDenominator?`1:${l.evidence.scaleDenominator.toLocaleString()}`:human(l.evidence.scope)}</Typography.Text>)}
-      </Space>},{key:"evidence",label:"Detection evidence",children:candidate.evidence.map(e=><Typography.Paragraph key={e.candidateId}>{e.modality} · {human(e.engine)} · {e.sourceId} · score {e.score.toFixed(2)}</Typography.Paragraph>)}]}/>
+      </Space>},{key:"evidence",label:"Detection evidence",children:candidate.evidence.map(e=><Typography.Paragraph key={e.candidateId}>{e.modality} · {human(e.engine)} · {e.sourceId} · score {e.score.toFixed(2)}<br/>
+        <Button size="small" onClick={()=>onInspect?.(candidate.location.coordinates,e.sourceSha256)}>Inspect this {e.modality==='LIDAR'?'LiDAR':'imagery'} source</Button></Typography.Paragraph>)}]}/>
       <Typography.Title level={5}>Field observation</Typography.Title>
       {observedKind==="CLIFF_TO_APRON"?<Typography.Text type="secondary">Review the source cliff over 5 m high and ground below it. Record individual boulders separately when found.</Typography.Text>:null}
       <label>Current field photo <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={!online||busy} onChange={e=>setPhoto(e.target.files?.[0])}/></label>

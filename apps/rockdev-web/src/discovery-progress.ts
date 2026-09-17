@@ -2,19 +2,18 @@ import type {DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,Disc
 
 export const scanStages={AWAITING_DATA:{label:'Awaiting data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Downloading data',color:'#c66a0a',symbol:'↓'},
   PREPARING:{label:'Preparing scans',color:'#c66a0a',symbol:'◇'},QUEUED:{label:'Queued',color:'#1266d3',symbol:'◷'},
-  SCANNING:{label:'Scanning now',color:'#9333ea',symbol:'▶'},PARTIAL:{label:'Partly scanned',color:'#0e8a68',symbol:'◐'},
-  SKIPPED:{label:'Skipped before scanning',color:'#855b3a',symbol:'×'},SCANNED:{label:'Scanned',color:'#0e8a68',symbol:'✓'},NO_COVERAGE:{label:'No usable data',color:'#475569',symbol:'×'}} as const;
+  SCANNING:{label:'Scanning now',color:'#9333ea',symbol:'▶'},PARTIAL:{label:'Partly processed',color:'#0e8a68',symbol:'◐'},
+  SKIPPED:{label:'Skipped before scanning',color:'#855b3a',symbol:'×'},SCANNED:{label:'Processed',color:'#0e8a68',symbol:'✓'},NO_COVERAGE:{label:'No usable data',color:'#475569',symbol:'×'}} as const;
 export function scanAreaMessage(area:DiscoveryCoverageProperties|null|undefined,visibleCandidates?:number,filtered=false):string {
   if(!area)return 'No discovery survey is registered in this view.';
   if(area.scans.total===0)return area.stage==='NO_COVERAGE'?'No usable discovery inputs are available here.':'Not scanned yet. Source data is being acquired across the mainland.';
-  if(filtered&&visibleCandidates===0&&(area.candidateCount??0)>0)return 'No candidates match your current filters. Scans have produced candidates in this view.';
   if(area.stage==='SKIPPED')return 'These cells were excluded before prediction scanning. Select an area to see why.';
   if(area.stage==='NO_COVERAGE')return 'The source has no usable pixels here. These cells are not retrying.';
   if(area.scans.completed===0&&!area.updating)return 'Not scanned yet. Registered scans are waiting or running.';
-  if(area.candidateCount===0)return 'Completed scans have no current candidates in this view. This does not establish that no boulders are present.';
   return 'Coverage describes processed source areas. Candidate review and field confirmation are separate.';
 }
 export function discoveryHeadline(progress:DiscoveryProgress):string {
+  if(progress.active[0]?.kind==='PUBLISH_MAP_LAYERS')return 'Publishing map layers';
   if(progress.paused)return 'Mainland survey paused';
   const active=progress.active[0];
   if(active)return active.kind==='TRAIN'?'Training discovery model':active.kind==='EVALUATE'?'Evaluating discovery model':scanStages[active.stage].label;

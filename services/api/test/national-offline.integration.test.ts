@@ -26,8 +26,8 @@ describe.skipIf(!file)("national offline PostgreSQL boundaries",()=>{
     try {
       await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-national-fixture',$2::uuid) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",["a".repeat(64),actor]);
       expect(await offline.nationalWorkspaceManifest(actor)).toMatchObject({schemaVersion:7,projectId:null,projectVersion:null,placeAssignments:[]});
-      const selection={schemaVersion:4 as const,requestId:randomUUID(),catalogVersion:catalog.catalogVersion,
-        bounds:{west:-8.63,south:41.14,east:-8.61,north:41.16},maximumZoom:14,sourceIds:["ortofotos"],includeRouting:false};
+      const selection={schemaVersion:5 as const,requestId:randomUUID(),catalogVersion:catalog.catalogVersion,
+        bounds:{west:-8.63,south:41.14,east:-8.61,north:41.16},maximumZoom:14,sourceIds:["ortofotos"],includeRouting:false,layerIds:[]};
       expect((await owner.query("SELECT snapshot_id FROM rockdev.geographic_search_snapshots WHERE active")).rows).toEqual([]);
       await expect(packs.create(actor,selection)).rejects.toMatchObject({code:"source_unavailable"});
       expect((await owner.query("SELECT id FROM rockdev.national_map_pack_requests WHERE request_id=$1",[selection.requestId])).rows).toEqual([]);

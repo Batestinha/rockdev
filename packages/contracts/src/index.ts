@@ -28,7 +28,6 @@ export * from "./rockdev-place-command-authority.js";
 export * from "./rockdev-detector-administration.js";
 export * from "./rockdev-detector-release.js";
 export * from "./rockdev-assignment-administration.js";
-export * from "./rockdev-legacy-archive.js";
 export * from "./rockdev-drawpile-administration.js";
 
 export * from "./rockdev-place-browse.js";
@@ -42,3 +41,6 @@ export * from "./rockdev-discovery-learning.js";
 export * from "./rockdev-discovery.js";
 export * from "./rockdev-search.js";
 export * from "./rockdev-discovery-progress.js";
+
+export * from "./rockdev-map-layers.js";
+export * from "./rockdev-promotion-review.js";

@@ -27,7 +27,7 @@ export const bootstrap = RockdevBootstrapV4Schema.parse({ schemaVersion: 4,
   contract: "topomare.rockdev.bootstrap.v4", epochs: { hierarchy: 2, activeClients: 2 },
   capabilities: { canCreate: false, canTransition: false, canCurate: false, canAdmin: false,
     canAddBoulder: false, canAddPhoto: false, canDeleteOwnUnfrozenPhoto: false, canDrawTopo: false },
-  formats: { workspace: 7, sync: 4, mapCatalog: 4, mapPack: 4 },
+  formats: { workspace: 7, sync: 4, mapCatalog: 4, mapPack: 5 },
 });
 export const catalog = RockdevMapCatalogV4Schema.parse({ schemaVersion: 4,
   contract: "topomare.rockdev.map-catalog.v4", catalogVersion: "workspace-browser-fixture-v1",

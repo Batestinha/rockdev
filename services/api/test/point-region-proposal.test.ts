@@ -144,7 +144,7 @@ describe("current point Region proposals", () => {
       };
       const response = await server.inject({
         method: "POST",
-        url: "/v2/rockdev/places/point-proposals",
+        url: "/v3/rockdev/places/point-proposals",
         headers: { authorization: "Bearer opaque-platform-access-token" },
         payload,
       });
@@ -155,7 +155,7 @@ describe("current point Region proposals", () => {
       });
 
       const count = statements.length;
-      for (const url of ["/v1/rockdev/sites", "/v2/rockdev/places/marker-proposals"]) {
+      for (const url of ["/v2/rockdev/places/point-proposals", "/v1/rockdev/sites", "/v2/rockdev/places/marker-proposals"]) {
         const retired = await server.inject({ method: "POST", url,
           headers: { authorization: "Bearer opaque-platform-access-token" }, payload });
         expect(retired.statusCode).toBe(404);

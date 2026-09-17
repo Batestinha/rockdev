@@ -148,7 +148,7 @@ export class MerginPollerService {
           LIMIT 1
         ) AS latest_attempt ON true
         WHERE project.enabled
-          AND project.field_schema_version IN ('rockdev-field-v2', 'rockdev-field-v3')
+          AND project.field_schema_version = 'rockdev-field-v3'
           AND project.provider_namespace = $2
           AND (
             latest_attempt.outcome IS DISTINCT FROM 'FAILED'::rockdev.mergin_poll_outcome

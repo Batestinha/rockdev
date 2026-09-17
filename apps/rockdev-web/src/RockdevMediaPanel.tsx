@@ -354,6 +354,7 @@ export function RockdevMediaPanel({
   return (
     <Space direction="vertical" size="middle" className="site-detail-stack">
       {queuedNotice ? <Alert type="info" showIcon message={queuedNotice} /> : null}
+      <Typography.Paragraph>1. Add a field photo. 2. Start a topo and name its climbing lines. 3. Draw each line in Drawpile. 4. Verify the export. The Catalog tab shows when the photo and topo are ready for review.</Typography.Paragraph>
       {error ? <Alert type="error" showIcon message="Boulder media request failed" description={error} /> : null}
       {media && !media.acceptsNewBoulderMedia ? (
         <Alert type="warning" showIcon message="This busted location cannot accept new boulders, photos, or topo work." />

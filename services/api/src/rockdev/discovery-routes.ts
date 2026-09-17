@@ -19,7 +19,7 @@ import { DiscoveryEvidenceService } from "./discovery-evidence-service.js";
 import { DiscoveryObservationService } from "./discovery-observation-service.js";
 import { discoveryGeologyReference, importDiscoveryGeologySnapshot } from "./discovery-geology-import.js";
 import { NationalRawAssetsService } from "./national-raw-assets-service.js";
-import {discoveryCoverage,discoveryScanCoverage,discoveryProgress} from './discovery-progress-service.js';
+import {discoveryScanCoverage,discoveryProgress} from './discovery-progress-service.js';
 import { discoveryDigest, discoveryFail, discoveryTransaction } from "./discovery-support.js";
 
 import {controlDiscoveryScans,requestManualDiscoveryScans} from "./discovery-scan-controls.js";
@@ -46,8 +46,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('post','/v5/rockdev/detector/scanning/cells','rockdev.admin',async(request,_reply,actor)=>requestManualDiscoveryScans(pool,actor.topomareUserId,request.body));
   route("get","/v5/rockdev/detector/status","rockdev.view",async()=>service.status());
   route('get','/v5/rockdev/detector/progress','rockdev.view',async(_request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryProgress(pool)));
-  route('get','/v5/rockdev/detector/coverage','rockdev.view',async(request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryCoverage(pool,request.query)));
-  route('get','/v6/rockdev/detector/coverage','rockdev.view',async(request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryScanCoverage(pool,request.query)));
+  route('get','/v7/rockdev/detector/coverage','rockdev.view',async(request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryScanCoverage(pool,request.query)));
   route("get","/v5/rockdev/detector/candidates/map","rockdev.view",async request=>service.map(request.query));
   route("get","/v5/rockdev/detector/candidates/:id","rockdev.view",async(request,reply)=>
     await service.candidate(Id.parse(request.params).id)??reply.code(404).send({error:"candidate_missing"}));
@@ -142,7 +141,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       VALUES($1,ST_GeomFromGeoJSON($2),$3,$4,$5,$6)`,[b.id,JSON.stringify(b.geography),b.reason,actor.topomareUserId,b.supersedesId??null,b.active]);
     return {recorded:true,id:b.id};
   });
-  for(const action of ["claim","heartbeat","failed","publish","register-source","register-scene","raw-touch","raw-missing"] as const)server.post(`/internal/v5/rockdev/discovery/${action}`,{bodyLimit:64*1024**2},async(request,reply)=>{
+  for(const action of ["claim","heartbeat","failed","publish","register-source","register-scene","raw-touch","raw-missing"] as const)server.post(`/internal/v6/rockdev/discovery/${action}`,{bodyLimit:64*1024**2},async(request,reply)=>{
     reply.header("cache-control","no-store");
     if(!input.serviceAuthorized(request))return reply.code(401).send({error:"invalid_service_credential"});
     try {

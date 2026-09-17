@@ -9,14 +9,7 @@ import { RockdevWorkspace } from "./RockdevWorkspace.js";
 import { RockdevOfflineProvider } from "./RockdevOfflineContext.js";
 import { RockdevOfflineUnlock, type OfflineBootstrap } from "./RockdevOfflineUnlock.js";
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
-import type { RockdevBootstrapV4 } from "@topomare/rockdev-contracts";
-import { Tabs, Collapse } from "antd";
 import { useState } from "react";
-import { DgtAcquisitionPanel } from "./DgtAcquisitionPanel.js";
-import { NationalDetectorAdminPanel } from "./NationalDetectorAdminPanel.js";
-import { AssignmentsPanel } from "./AssignmentsPanel.js";
-import { LegacyArchivePanel } from "./LegacyArchivePanel.js";
-import { DrawpileIdentitiesPanel } from "./DrawpileIdentitiesPanel.js";
 
 function RockdevHome({
   session,
@@ -25,10 +18,6 @@ function RockdevHome({
   session: BrowserSession;
   offlineBootstrap?: OfflineBootstrap;
 }) {
-  const [bootstrap, setBootstrap] = useState<RockdevBootstrapV4>();
-  const [tab, setTab] = useState("work");
-  const [adminOpened, setAdminOpened] = useState(false);
-  const activeTab = bootstrap?.capabilities.canAdmin ? tab : "work";
   let merginUrl: string | undefined;
   let merginConfigurationError: string | undefined;
   let drawpileClientOrigin: string | undefined;
@@ -74,17 +63,11 @@ function RockdevHome({
     >
       <AppShell
         title="RockDev"
-        subtitle="Field observations, boulders, photos, and topo drafts"
+        subtitle="Discover · Develop · Sync · Publish"
         userName={session.user.displayName}
         showSignOut={!offlineBootstrap}
       >
-        <Tabs activeKey={activeTab} onChange={key => { setTab(key); if (key === "admin") setAdminOpened(true); }} items={[
-          { key: "work", label: "Work" },
-          ...(bootstrap?.capabilities.canAdmin ? [{ key: "admin", label: "Admin" }] : []),
-        ]} />
-        <div hidden={activeTab !== "work"}>
-        <RockdevWorkspace active={activeTab === "work"}
-        onBootstrap={setBootstrap}
+        <RockdevWorkspace
         {...(merginUrl ? { merginUrl } : {})}
         {...(merginConfigurationError ? { merginError: merginConfigurationError } : {})}
         {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
@@ -92,14 +75,6 @@ function RockdevHome({
         {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}
         {...(catalogReviewConfigurationError ? { catalogReviewConfigurationError } : {})}
         />
-        </div>
-        {bootstrap?.capabilities.canAdmin && adminOpened ? <div hidden={activeTab !== "admin"}>
-          <AssignmentsPanel />
-          <DgtAcquisitionPanel />
-          <NationalDetectorAdminPanel />
-          <LegacyArchivePanel />
-          <DrawpileIdentitiesPanel />
-        </div> : null}
       </AppShell>
     </RockdevOfflineProvider>
   );

@@ -97,8 +97,10 @@ try {
   await eventually(()=>evaluate("document.querySelectorAll('test-google-polygon').length===1"));
   await evaluate("window.retainedScanPolygon=document.querySelector('test-google-polygon'); retainedScanPolygon.dispatchEvent(new Event('gmp-click'))");
   await eventually(()=>evaluate("viewFixture.selectedScan==='scan-one'"));
+  const completedColor=await evaluate("document.querySelector('test-google-polygon').strokeColor");
   await evaluate("viewFixture.setCoverageStale(true)");
-  await eventually(()=>evaluate("document.querySelector('test-google-polygon').strokeColor==='#747b83'"));
+  await delay(200);
+  assert.equal(await evaluate("document.querySelector('test-google-polygon').strokeColor"),completedColor,'Staleness must preserve completed coverage');
   await evaluate("viewFixture.setCoverageStale(false)");
   await evaluate("viewFixture.setCoverageVisible(false)");
   await eventually(()=>evaluate("document.querySelectorAll('test-google-polygon').length===0"));

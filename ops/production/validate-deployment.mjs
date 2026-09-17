@@ -35,7 +35,7 @@ const dgtAcquisitionSecretNames = new Set([
   "dgt_agent_platform_client_secret",
   "dgt_agent_machine_delegation",
 ]);
-const productionMigrationTargets = new Set(["104_discovery_function_permissions.sql"]);
+const productionMigrationTargets = new Set(["120_current_workflow_cutover.sql"]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
@@ -446,6 +446,8 @@ export function validateRenderedCompose(
     mapPackWorker.environment?.ROCKDEV_MAP_PACK_DATABASE_URL_FILE ===
       "/run/secrets/database-url" &&
     mapPackWorker.environment?.ROCKDEV_MAP_PACK_ARCHIVE_ROOT === "/map-data" &&
+    mapPackWorker.environment?.ROCKDEV_DISCOVERY_DATA_ROOT === "/var/lib/rockdev-detector" &&
+    (mapPackWorker.volumes ?? []).some(mount=>mount.source==='detector-data'&&mount.target==='/var/lib/rockdev-detector'&&mount.read_only===true) &&
     (mapPackWorker.volumes ?? []).some((mount) => mount.source === "map-data" &&
       mount.target === "/map-data" && mount.read_only === true) &&
     (mapPackWorker.volumes ?? []).some((mount) => mount.source === "map-pack-data" &&

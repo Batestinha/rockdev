@@ -6,12 +6,12 @@ import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { PoolClient } from "pg";
 import { canonicalJson, NationalMapPackPlanSchema, nationalPackTiles, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
-import { loadGeographicRegion, MAX_GEOGRAPHIC_PACK_BYTES, mapDigest, NationalTileError, NationalTileService, planNationalMapPack } from "@topomare/rockdev-map-delivery";
+import { PublishedRasterReader,publishedMapRowsSql,publishedTileBounds,retainedMapArtifactPath,type PublishedMapRow,loadGeographicRegion, MAX_GEOGRAPHIC_PACK_BYTES, mapDigest, NationalTileError, NationalTileService, planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import type { MapPackWorkerConfig } from "./config.js";
-import { buildPortableV4, digestNationalPackFile, verifyPortableV4 } from "./portable-v4.js";
+import { buildPortableV5, digestNationalPackFile, verifyPortableV5 } from "./portable-v5.js";
 
 const GIB=1024**3;
-export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v4-[a-f0-9-]{36}-(?:\d{1,2}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
+export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v5-[a-f0-9-]{36}-(?:\d{1,2}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
 async function exists(path:string):Promise<boolean> {
   try{const s=await lstat(path);if(!s.isFile()||s.isSymbolicLink())throw new Error("Map staging must be a regular file");return true;}
   catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return false;throw e;}
@@ -47,7 +47,7 @@ async function run(command:string,args:string[],root:string,output?:string):Prom
  * the host heavy-job dispatcher to admit another workload between invocations. */
 export class NationalMapPackWorker {
   constructor(private readonly config:MapPackWorkerConfig) {}
-  private path(id:string,part:string|number):string{return join(this.config.dataRoot,`v4-${id}-${part}.part`);}
+  private path(id:string,part:string|number):string{return join(this.config.dataRoot,`v5-${id}-${part}.part`);}
   private async event(client:PoolClient,id:string,event:string,detail:unknown={}):Promise<void> {
     await client.query("INSERT INTO rockdev.national_map_pack_events(pack_id,event,detail) VALUES($1,$2,$3::jsonb)",[id,event,JSON.stringify(detail)]);
   }
@@ -64,7 +64,7 @@ export class NationalMapPackWorker {
     await unlink(path);await this.event(client,id,"FILE_REMOVED",evidence);
   }
   private async cleanup(client:PoolClient,id:string):Promise<void> {
-    for(const name of await readdir(this.config.dataRoot))if(name.startsWith(`v4-${id}-`))await this.remove(client,id,join(this.config.dataRoot,name));
+    for(const name of await readdir(this.config.dataRoot))if(name.startsWith(`v5-${id}-`))await this.remove(client,id,join(this.config.dataRoot,name));
   }
   async step(client:PoolClient):Promise<boolean> {
     const expiry=await client.query<{pack_id:string;file_name:string;state:string}>(`SELECT p.pack_id,p.file_name,w.state FROM rockdev.national_map_pack_publications p
@@ -79,19 +79,19 @@ export class NationalMapPackWorker {
     }
     const query=await client.query<{id:string;plan:unknown;plan_sha256:string;attempt:number;completed_files:number}>(`SELECT r.id,r.plan,r.plan_sha256,w.attempt,w.completed_files
       FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id
-      WHERE w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp() ORDER BY w.updated_at,r.id LIMIT 1`);
+      WHERE r.plan->>'schemaVersion'='5' AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp() ORDER BY w.updated_at,r.id LIMIT 1`);
     const row=query.rows[0];if(!row)return false;
     let plan:NationalMapPackPlan;
     try {
       plan=NationalMapPackPlanSchema.parse(row.plan);
-      if(mapDigest(plan)!==row.plan_sha256||plan.packId!==row.id||mapDigest(planNationalMapPack(plan.catalog,plan.request,plan.packId,plan.createdAt,plan.geographicSearch))!==row.plan_sha256)
+      if(mapDigest(plan)!==row.plan_sha256||plan.packId!==row.id||mapDigest(planNationalMapPack(plan.catalog,plan.request,plan.packId,plan.createdAt,plan.geographicSearch,plan.mapLayers,plan.scanCoverage))!==row.plan_sha256)
         throw new Error("Map work differs from its immutable plan");
       await client.query("UPDATE rockdev.national_map_pack_work SET state='BUILDING',failure_code=NULL WHERE pack_id=$1",[row.id]);
       await this.event(client,row.id,"BUILDING",{completedFiles:row.completed_files});
       const publication=await client.query<{sha256:string;file_name:string;byte_size:string}>("SELECT sha256,file_name,byte_size FROM rockdev.national_map_pack_publications WHERE pack_id=$1",[row.id]);
       if(publication.rows[0]) {
         const p=publication.rows[0],final=join(this.config.dataRoot,p.file_name),staged=this.path(row.id,"bundle");
-        const verified=await verifyPortableV4(await exists(final)?final:staged);
+        const verified=await verifyPortableV5(await exists(final)?final:staged);
         if(verified.sha256!==p.sha256||verified.byteSize!==Number(p.byte_size))throw new Error("Retained publication differs from bytes");
         if(!await exists(final))await rename(staged,final);
         await this.cleanup(client,row.id);
@@ -118,7 +118,7 @@ export class NationalMapPackWorker {
       }
       const output=this.path(row.id,"bundle");if(await exists(output))await this.remove(client,row.id,output);
       const reserve=await admit(this.config.dataRoot,16*1024**2);
-      await buildPortableV4(plan,paths,output,reserve);const verified=await verifyPortableV4(output);
+      await buildPortableV5(plan,paths,output,reserve);const verified=await verifyPortableV5(output);
       const fileName=`rockdev-portugal-${verified.sha256}.rockdev-map-pack`;
       await client.query(`INSERT INTO rockdev.national_map_pack_publications(pack_id,manifest,manifest_sha256,sha256,byte_size,file_name)
         VALUES($1,$2::jsonb,$3,$4,$5,$6)`,[row.id,JSON.stringify(verified.manifest),verified.manifest.manifestSha256,verified.sha256,verified.byteSize,fileName]);
@@ -147,7 +147,7 @@ export class NationalMapPackWorker {
       try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
       return true;
     }
-    if(file.kind==="ORTHOPHOTO_MOSAIC") {
+    if(file.kind==="ORTHOPHOTO_MOSAIC"||file.kind==="DERIVED_RASTER"||file.kind==="DERIVED_VALUES") {
       const planPath=this.path(plan.packId,"plan"),tilesPath=this.path(plan.packId,"tiles");
       if(await exists(planPath)) {
         if((await lstat(planPath)).size>8*1024**2||await readFile(planPath,"utf8")!==canonicalJson(plan))throw new Error("Staged plan differs from request");
@@ -164,16 +164,29 @@ export class NationalMapPackWorker {
         // Raw official imagery is retained in this selected pack, with its exact
         // output digests; the shared online cache is independently evictable.
         const service=new NationalTileService(plan.catalog,{get:async()=>undefined,put:async()=>undefined},{archiveRoot:mapRoot});
+        const layer=plan.mapLayers.layers.find(l=>l.id===file.layerId);
+        const reader=new PublishedRasterReader(artifact=>{if(!this.config.discoveryRoot)throw Error('Discovery map storage is unavailable');return retainedMapArtifactPath(this.config.discoveryRoot,artifact);});
         for(const [z,x,y] of remaining.slice(0,64)) {
           await admit(root,8*1024**2);
-          const bytes=await service.tile("ortofotos",plan.catalog.catalogVersion,z,x,y);
+          let bytes:Buffer;
+          if(file.kind==='ORTHOPHOTO_MOSAIC')bytes=await service.tile('ortofotos',plan.catalog.catalogVersion,z,x,y);
+          else {
+            if(!layer||!layer.modality||layer.kind==='GEOLOGY'||layer.delivery!=='IMMUTABLE')throw Error('Offline layer binding is invalid');
+            const candidates=(await client.query(publishedMapRowsSql,[layer.revision,...publishedTileBounds(z,x,y),layer.modality,plan.request.sourceSha256??null,129])).rows as PublishedMapRow[];
+            if(candidates.length>128)throw Error('Offline map tile exceeds its source budget');
+            // Edge tiles can intersect cells outside the requested extent. Only
+            // the cells and source revisions captured in the plan may contribute.
+            const cells=new Set(layer.cells.map(cell=>`${cell.sourceSha256}:${canonicalJson(cell.footprint)}`));
+            const rows=candidates.filter(row=>cells.has(`${row.source_sha256}:${canonicalJson(row.receipt.footprint)}`));
+            bytes=await reader.tile(rows,layer.kind,z,x,y,file.kind==='DERIVED_VALUES');
+          }
           database.prepare("INSERT INTO tiles VALUES(?,?,?,?,?)").run(z,x,y,createHash("sha256").update(bytes).digest("hex"),bytes);
         }
         if(remaining.length>64)return false;
       } finally {database.close();}
       await admit(root,Math.min(8*GIB,(await lstat(tilesPath)).size*2+16*1024**2));
       await run(this.config.nationalPython??"/opt/geospatial/bin/python",[this.config.nationalImageryScript??"/workspace/scripts/build-national-pack-imagery.py",
-        "--tiles",tilesPath,"--output",output,"--plan",planPath],root,output);
+        "--tiles",tilesPath,"--output",output,"--plan",planPath,"--source",file.sourceId],root,output);
       await run(this.config.pmtilesExecutable,["verify",output],root);
       await this.remove(client,plan.packId,tilesPath);await this.remove(client,plan.packId,planPath);return true;
     }

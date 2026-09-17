@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import type { PoolClient } from "pg";
 import { canonicalJson } from "@topomare/rockdev-contracts";
 import { z } from "zod";
-import { digestNationalPackFile } from "./portable-v4.js";
+import { digestNationalPackFile } from "./portable-v5.js";
 interface RetentionRow { id:string;file_name:string;sha256:string;byte_size:string;latest_state:"READY"|"EXPIRED" }
 const MAXIMUM_MAP_PACK_BYTES=8*1024**3;
 async function stagingExists(path:string):Promise<boolean> {
@@ -48,16 +48,17 @@ export class RetiredMapPackRetention {
     return true;
   }
   private async purgeRetiredNationalStaging(client:PoolClient):Promise<boolean> {
-    const row=(await client.query<{id:string}>(`SELECT r.id FROM rockdev.national_map_pack_requests r
-      JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id WHERE r.plan->>'schemaVersion'<>'4' AND w.state IN ('FAILED','EXPIRED')
+    const row=(await client.query<{id:string;version:string}>(`SELECT r.id,r.plan->>'schemaVersion' version FROM rockdev.national_map_pack_requests r
+      JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id WHERE r.plan->>'schemaVersion'<>'5' AND w.state IN ('FAILED','EXPIRED')
       AND NOT EXISTS(SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=r.id AND e.detail->>'retirementStageComplete'='true')
       ORDER BY r.id LIMIT 1`)).rows[0];
     if(!row)return false;
     const allNames=await readdir(this.config.dataRoot);
     if(allNames.length>100_000)throw new Error("Historical map store exceeds its entry bound");
-    const names=allNames.filter(name=>name.startsWith(`v3-${row.id}-`));
+    if(!["3","4"].includes(row.version))throw Error("Unknown retired staging version");
+    const names=allNames.filter(name=>name.startsWith(`v${row.version}-${row.id}-`));
     for(const name of names) {
-      if(!/^v3-[a-f0-9-]{36}-(?:\d{1,2}|plan|tiles|bundle)\.part(?:-journal)?$/u.test(name))throw new Error("Historical map staging has an unexpected name");
+      if(!/^v[34]-[a-f0-9-]{36}-(?:\d{1,2}|plan|tiles|bundle)\.part(?:-journal)?$/u.test(name))throw new Error("Historical map staging has an unexpected name");
       const path=join(this.config.dataRoot,name),metadata=await lstat(path);
       if(!metadata.isFile()||metadata.isSymbolicLink())throw new Error("Historical map staging must be a regular file");
       const actual=metadata.size===0?{sha256:createHash("sha256").digest("hex"),byteSize:0}:await digestNationalPackFile(path,17*1024**3);
@@ -68,7 +69,7 @@ export class RetiredMapPackRetention {
     }
     const pending=await client.query<{detail:Record<string,unknown>}>(`SELECT e.detail FROM rockdev.national_map_pack_events e WHERE e.pack_id=$1 AND e.event='FILE_REMOVAL_AUTHORIZED'
       AND e.detail->>'fileName' LIKE $2
-      AND NOT EXISTS(SELECT 1 FROM rockdev.national_map_pack_events done WHERE done.pack_id=e.pack_id AND done.event='FILE_REMOVED' AND done.detail->>'fileName'=e.detail->>'fileName')`,[row.id,`v3-${row.id}-%`]);
+      AND NOT EXISTS(SELECT 1 FROM rockdev.national_map_pack_events done WHERE done.pack_id=e.pack_id AND done.event='FILE_REMOVED' AND done.detail->>'fileName'=e.detail->>'fileName')`,[row.id,`v${row.version}-${row.id}-%`]);
     for(const item of pending.rows) {
       const name=String(item.detail.fileName);
       if(basename(name)!==name||await stagingExists(join(this.config.dataRoot,name)))throw new Error("Historical staging is present after scheduled deletion");

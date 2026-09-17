@@ -1,5 +1,7 @@
+import {updateRasterLayers} from "./map-raster-layers.js";
 import type {
   DiscoveryMapMarker,
+  DiscoveryCoverageMode, MapLayerDescriptor, MapLayerState,
   DiscoveryScanCoverage as DiscoveryCoverage,
   RockdevMapCatalog,
   RockdevMapSource,
@@ -50,7 +52,8 @@ import {
   terrainSourceForViewport,
   type TerrainDemSource,
 } from "./terrain-selection.js";
-import { AnalyticalTerrainSampler, type TerrainSampleStatus } from "./terrain-sampler.js";
+import { type TerrainSampleStatus,type TerrainProfileSample } from "./terrain-sampler.js";
+import {PublishedTerrainSampler} from './published-terrain-sampler.js';
 import {
   candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage,
   RESTRICTED_TRAIL_CASING, trailPresentation,
@@ -67,6 +70,7 @@ export type TerrainMeasurement = {
   elevationMetres?: number;
   sourceId?: string;
   nativeResolutionMetres?: number;
+  samplingResolutionMetres?:number;
   verticalDatum?:string;
   surfaceModel?:boolean;
   sourceTitle?:string;
@@ -75,7 +79,7 @@ export type TerrainMeasurement = {
   status: TerrainSampleStatus;
   from: [number, number];
   to: [number, number];
-  samples: { distanceMetres: number; elevationMetres?: number }[];
+  samples: TerrainProfileSample['samples'];
   sourceId?: string;
   nativeResolutionMetres?: number;
   verticalDatum?:string;
@@ -622,8 +626,13 @@ export function PlaceMap({
   namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
   onBuildingSelect, active = true, cameraRequest, onCameraChange,
-  scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],
+  rasterLayers=[],rasterStates=[],inspectCoordinate,onInspectCoordinate,onRasterError,
+  coverageMode="COMBINED",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],
 }: {
+  rasterLayers?:readonly MapLayerDescriptor[];rasterStates?:readonly MapLayerState[];
+  onRasterError?:(message:string|undefined)=>void;
+  inspectCoordinate?:boolean;onInspectCoordinate?:(coordinate:[number,number])=>void;
+  coverageMode?:DiscoveryCoverageMode;coverageOpacity?:number;
   scanCoverage?:DiscoveryCoverage;
   selectingScanCells?:boolean;selectedScanCellIds?:readonly string[];
   showScanCoverage?:boolean;
@@ -672,6 +681,7 @@ export function PlaceMap({
   discoveryLocate?: { coordinate: [number, number]; revision: number };
   onBuildingSelect?: (facts: BuildingMapFacts) => void;
 }) {
+  const inspectionRef=useRef({inspectCoordinate,onInspectCoordinate});inspectionRef.current={inspectCoordinate,onInspectCoordinate};
   const activeRef = useRef(active); activeRef.current = active;
   const cameraChangeRef = useRef(onCameraChange); cameraChangeRef.current = onCameraChange;
   const handoffRevision = useRef<number | undefined>(undefined);
@@ -705,6 +715,8 @@ export function PlaceMap({
   const onDraftMarkerChangeRef = useRef(onDraftMarkerChange);
   const onTrailSegmentRef = useRef(onTrailSegment);
   const terrainToolRef = useRef(terrainTool);
+  const samplerRef=useRef(new PublishedTerrainSampler(rasterLayers.find(l=>l.kind==='ELEVATION'),online));
+  samplerRef.current=new PublishedTerrainSampler(rasterLayers.find(l=>l.kind==='ELEVATION'),online);
   const terrainActiveRef = useRef(terrainEnabled);
   const hierarchyPlacesRef = useRef(hierarchyPlaces);
   const selectedRef = useRef(selectedPlaceId);
@@ -747,7 +759,6 @@ export function PlaceMap({
     if (!container.current) return;
     const terrainActive = terrainActiveRef.current;
     const initialView = viewState.current;
-    const analyticalSampler = mapCatalog ? new AnalyticalTerrainSampler(mapCatalog,"MAP_MEASUREMENT") : undefined;
     const instance = new maplibregl.Map({
       container: container.current,
       style: catalogStyle(mapCatalog, baseSourceId, overlaySourceIds, terrainActive, online, annotationsRef.current, hillshadeRef.current),
@@ -808,6 +819,7 @@ export function PlaceMap({
     };
     initializeWhenMapStyleReady(instance, initializeInteractiveMap);
     instance.on("click", async (event) => {
+      if(inspectionRef.current.inspectCoordinate){inspectionRef.current.onInspectCoordinate?.([event.lngLat.lng,event.lngLat.lat]);return;}
       if(selectingScanCellsRef.current&&instance.getLayer('rockdev-scan-coverage-fill')){
         const hit=instance.queryRenderedFeatures(event.point,{layers:['rockdev-scan-coverage-fill']})[0];
         if(hit?.properties?.id)scanCoverageSelect.current?.(String(hit.properties.id));return;
@@ -823,9 +835,7 @@ export function PlaceMap({
       }
       const coordinate: [number, number] = [event.lngLat.lng, event.lngLat.lat];
       if (terrainToolRef.current === "ELEVATION") {
-        const sample = analyticalSampler
-          ? await analyticalSampler.point(coordinate)
-          : { status: "UNAVAILABLE" as const, coordinate };
+        const sample = await samplerRef.current.point(coordinate);
         onTerrainMeasurementRef.current?.({
           kind: "ELEVATION", ...sample,
         });
@@ -840,9 +850,7 @@ export function PlaceMap({
         const from = profileStart.current;
         profileStart.current = undefined;
         updateProfileLine(instance, from, coordinate);
-        const profile = analyticalSampler
-          ? await analyticalSampler.profile(from, coordinate)
-          : { status: "UNAVAILABLE" as const, samples: sampleProfileFallback(from, coordinate) };
+        const profile = await samplerRef.current.profile(from, coordinate);
         onTerrainMeasurementRef.current?.({
           kind: "PROFILE", from, to: coordinate, ...profile,
         });
@@ -879,13 +887,6 @@ export function PlaceMap({
         lastCenteredDetectorCandidateRef.current = detectorCandidateId;
         onDetectorCandidateSelectRef.current?.(detectorCandidateId);
         return;
-      }
-      if(instance.getLayer('rockdev-scan-coverage-fill')){
-        const hit=instance.queryRenderedFeatures(event.point,{layers:['rockdev-scan-coverage-fill']})[0];
-        // Places retain their existing DOM/feature hit handling; drawing tools were handled above.
-        if(hit?.properties?.id&&!instance.queryRenderedFeatures(event.point,{layers:PLACE_HIT_LAYER_IDS.filter(id=>!!instance.getLayer(id))}).length){
-          scanCoverageSelect.current?.(String(hit.properties.id));return;
-        }
       }
       const trailLayers = (mapCatalog?.sources ?? [])
         .filter((source) => source.role === "TRAIL_OVERLAY")
@@ -934,6 +935,10 @@ export function PlaceMap({
         lastCenteredMapItemRef.current = siteId;
         onSelectRef.current(siteId);
         return;
+      }
+      if(instance.getLayer('rockdev-scan-coverage-fill')){
+        const cell=instance.queryRenderedFeatures(event.point,{layers:['rockdev-scan-coverage-fill']})[0];
+        if(cell?.properties?.id){scanCoverageSelect.current?.(String(cell.properties.id));return;}
       }
       const buildingLayers = (mapCatalog?.sources ?? []).map(source => `${annotationLayerPrefix(source.sourceId)}buildings-3d`)
         .filter(layer => instance.getLayer(layer));
@@ -995,8 +1000,8 @@ export function PlaceMap({
   }, [baseSourceId, mapCatalog, mapRevision, overlaySourceIds]);
 
   useEffect(()=>{
-    if(map.current&&loaded.current)updateDiscoveryCoverageLayer(map.current,scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds);
-  },[scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds,mapRevision]);
+    if(map.current&&loaded.current)updateDiscoveryCoverageLayer(map.current,scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds,coverageMode,coverageOpacity);
+  },[scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds,coverageMode,coverageOpacity,mapRevision]);
 
   useEffect(()=>{
     const instance=map.current;
@@ -1007,6 +1012,13 @@ export function PlaceMap({
     source?.setTiles([`${imagery.urlTemplate}${imagery.urlTemplate.includes('?')?'&':'?'}recovery=${imageryRefresh}`]);
   },[baseSourceId,imageryRefresh,mapCatalog,mapRevision]);
 
+  useEffect(()=>{if(map.current&&loaded.current)updateRasterLayers(map.current,rasterLayers,rasterStates,online);},[rasterLayers,rasterStates,online,mapRevision]);
+  useEffect(()=>{const instance=map.current;if(!instance||!loaded.current)return;
+    onRasterError?.(undefined);
+    const error=(event:{sourceId?:string})=>{const layer=rasterLayers.find(l=>'rockdev-raster-'+l.id===event.sourceId);
+      if(layer&&rasterStates.some(s=>s.id===layer.id&&s.visible))onRasterError?.(`${layer.title} could not load some map tiles. Check the connection or toggle the layer to retry.`);};
+    instance.on('error',error);return()=>{instance.off('error',error);};
+  },[rasterLayers,rasterStates,mapRevision,onRasterError]);
   useEffect(() => {
     const instance = map.current;
     if (!instance || !loaded.current || !imageryArchiveRevision || !mapCatalog) return;

@@ -17,12 +17,13 @@ export interface RockdevMapViewport {
 
 export function RockdevOfflinePanel({
   mapCatalog,
-  activeSourceIds,
+  activeSourceIds,layerIds,mapRevision,sourceSha256,
   viewport,
   onPortablePackMounted,
 }: {
   mapCatalog?: RockdevCurrentMapCatalog;
-  activeSourceIds: string[];
+  activeSourceIds: string[];layerIds:string[];
+  mapRevision?:string|undefined;sourceSha256?:string|undefined;
   viewport?: RockdevMapViewport;
   onPortablePackMounted: (pack: MountedNationalMapPack) => void;
 }) {
@@ -54,7 +55,7 @@ export function RockdevOfflinePanel({
   return (
     <Card size="small" className="offline-panel">
       <Space direction="vertical" className="site-detail-stack">
-        {mapCatalog?.schemaVersion === 4 ? <NationalMapPackPanel catalog={mapCatalog} sourceIds={activeSourceIds}
+        {mapCatalog?.schemaVersion === 4 ? <NationalMapPackPanel catalog={mapCatalog} sourceIds={activeSourceIds} layerIds={layerIds} mapRevision={mapRevision} sourceSha256={sourceSha256}
           viewport={viewport} online={offline.online} onMounted={onPortablePackMounted}/> : null}
         <Space wrap>
           {offline.online ? <Tag icon={<Cloud size={13} />} color="green">Online</Tag>

@@ -199,8 +199,8 @@ describe("current offline HTTP transport", () => {
     request.mockResolvedValue(new Response(JSON.stringify({ batchId: id, stage: "QUEUED",
       acceptedAt: timestamp, replayed: true }), { status: 200 }));
     const saved = batch();
-    await submitOfflineBatch(saved);
-    expect(request).toHaveBeenCalledWith("/v3/rockdev/offline/batches", expect.objectContaining({ body: JSON.stringify(saved) }));
+    await expect(submitOfflineBatch(saved)).rejects.toThrow(/retired field project/);
+    expect(request).not.toHaveBeenCalled();
     request.mockClear();
     await expect(submitOfflineBatch({ ...saved, schemaVersion: 2 } as unknown as typeof saved)).rejects.toThrow();
     expect(request).not.toHaveBeenCalled();

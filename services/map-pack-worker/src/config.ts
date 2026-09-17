@@ -13,10 +13,12 @@ const EnvironmentSchema = z.object({
   ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE: AbsolutePathSchema,
   ROCKDEV_MAP_PACK_ARCHIVE_ROOT: AbsolutePathSchema,
   ROCKDEV_MAP_PACK_DATA_ROOT: AbsolutePathSchema,
+  ROCKDEV_DISCOVERY_DATA_ROOT: AbsolutePathSchema,
   ROCKDEV_MAP_PACK_POLL_MILLISECONDS: z.coerce.number().int().min(1_000).max(60_000).default(5_000),
 }).passthrough();
 
 export interface MapPackWorkerConfig {
+  discoveryRoot?: string;
   nationalPython?: string;
   nationalImageryScript?: string;
   databaseUrl: string;
@@ -43,6 +45,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv): Promise<MapPac
     regular(parsed.ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE, false),
     regular(parsed.ROCKDEV_MAP_PACK_ARCHIVE_ROOT, true),
     regular(parsed.ROCKDEV_MAP_PACK_DATA_ROOT, true),
+    regular(parsed.ROCKDEV_DISCOVERY_DATA_ROOT, true),
   ]);
   const secret = await open(parsed.ROCKDEV_MAP_PACK_DATABASE_URL_FILE,
     constants.O_RDONLY | constants.O_NOFOLLOW);
@@ -63,6 +66,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv): Promise<MapPac
   } finally { await secret.close(); }
   return {
     databaseUrl,
+    discoveryRoot:parsed.ROCKDEV_DISCOVERY_DATA_ROOT,
     pmtilesExecutable: parsed.ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE,
     archiveRoot: parsed.ROCKDEV_MAP_PACK_ARCHIVE_ROOT,
     dataRoot: parsed.ROCKDEV_MAP_PACK_DATA_ROOT,

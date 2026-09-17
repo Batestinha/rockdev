@@ -5,7 +5,7 @@ import {
   MerginDevelopmentPlaceUpsertSchema,
   MerginPhotoUpsertSchema,
   NonEmptyIdentifierSchema,
-  RockdevRetainedOfflineSyncBatchSchema,
+  RockdevOfflineSyncBatchV4Schema,
   type MerginDevelopmentPlaceUpsert,
   type MerginPhotoUpsert,
   type MerginUpsertChange,
@@ -447,7 +447,7 @@ export class MerginReconciliationService {
               finalized_at = clock_timestamp()
           WHERE project_id = $1
             AND mergin_project_version = $2
-            AND sync_schema_version IN (3,4)
+            AND sync_schema_version = 4
             AND stage IN ('MERGIN_COMMITTED', 'INTAKING')
         `,
         [
@@ -612,10 +612,10 @@ export class MerginReconciliationService {
         "Mergin project is disabled for Rockdev intake",
       );
     }
-    if (!["rockdev-field-v2","rockdev-field-v3"].includes(project.field_schema_version)) {
+    if (project.field_schema_version!=="rockdev-field-v3") {
       throw new MerginReconciliationError(
         "unsupported_field_schema",
-        "Rockdev reconciliation requires rockdev-field-v2",
+        "Rockdev reconciliation requires rockdev-field-v3",
       );
     }
     return project;
@@ -842,7 +842,7 @@ export class MerginReconciliationService {
           change: first,
           payload: first,
           reasonCode: "field_schema_entity_mismatch",
-          reasonDetail: "Entity kind is not declared by rockdev-field-v2",
+          reasonDetail: "Entity kind is not declared by rockdev-field-v3",
           sourceChangeCount: 1,
         });
         continue;
@@ -976,12 +976,12 @@ export class MerginReconciliationService {
   }
 
   private parseRetainedOfflineBatch(row: OfflinePublicationRow): OfflineSyncBatch {
-    const parsed = RockdevRetainedOfflineSyncBatchSchema.safeParse(row.payload);
+    const parsed = RockdevOfflineSyncBatchV4Schema.safeParse(row.payload);
     if (!parsed.success || parsed.data.batchId !== row.id || parsed.data.projectId !== row.project_id ||
         row.sync_schema_version !== parsed.data.schemaVersion) {
       throw new MerginReconciliationError(
         "offline_publication_identity_mismatch",
-        "only current offline sync-v3 payloads may enter publication recovery",
+        "only current offline sync-v4 payloads may enter publication recovery",
       );
     }
     return parsed.data;
@@ -1082,7 +1082,7 @@ export class MerginReconciliationService {
       SELECT id, actor_user_id, payload
       FROM rockdev.offline_sync_batches
       WHERE project_id = $1 AND mergin_project_version = $2
-        AND sync_schema_version IN (3,4)
+        AND sync_schema_version = 4
       ORDER BY id
       LIMIT 2
       FOR SHARE
@@ -1101,7 +1101,7 @@ export class MerginReconciliationService {
         "Mergin author does not match the actor retained with its offline v3 batch",
       );
     }
-    const batch = RockdevRetainedOfflineSyncBatchSchema.parse(row.payload);
+    const batch = RockdevOfflineSyncBatchV4Schema.parse(row.payload);
     if (batch.batchId !== row.id || batch.projectId !== projectId) {
       throw new MerginReconciliationError(
         "offline_v3_identity_mismatch",
@@ -1266,10 +1266,10 @@ export class MerginReconciliationService {
     change: MerginDevelopmentPlaceUpsert,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
   ): Promise<void> {
-    if (!["rockdev-field-v2","rockdev-field-v3"].includes(project.field_schema_version)) {
+    if (project.field_schema_version!=="rockdev-field-v3") {
       throw new ChangeQuarantineError(
         "field_schema_entity_mismatch",
-        "Unified development places are accepted only from rockdev-field-v2",
+        "Unified development places are accepted only from rockdev-field-v3",
       );
     }
     const observedSnapshot = this.fieldProjectionSnapshot(change,project.field_schema_version);
@@ -2272,9 +2272,9 @@ export class MerginReconciliationService {
     }
   }
 
-  private fieldProjectionSnapshot(change: MerginDevelopmentPlaceUpsert,fieldSchemaVersion="rockdev-field-v2"): unknown {
+  private fieldProjectionSnapshot(change: MerginDevelopmentPlaceUpsert,fieldSchemaVersion="rockdev-field-v3"): unknown {
     return {
-      schemaVersion: fieldSchemaVersion === "rockdev-field-v3" ? 3 : 2,
+      schemaVersion: 3,
       fieldSchemaVersion,
       projectionIntentId: change.payload.projectionIntentId ?? null,
       sourceFeatureId: change.featureId,
@@ -2716,7 +2716,7 @@ export class MerginReconciliationService {
 export function deriveOfflineV3PlaceDeltas(
   input: unknown,
 ): ReadonlyMap<string, OfflineV3PlaceDelta> {
-  const batch = RockdevRetainedOfflineSyncBatchSchema.parse(input);
+  const batch = RockdevOfflineSyncBatchV4Schema.parse(input);
   const creationFeatures = new Map<string, string>();
   const deltas = new Map<string, OfflineV3PlaceDelta>();
   const resolveFeatureId = (reference: {

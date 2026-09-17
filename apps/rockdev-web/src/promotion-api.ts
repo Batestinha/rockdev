@@ -1,6 +1,7 @@
 import {
+  PlacePromotionReadinessSchema,PlacePromotionHistorySchema,
   RockdevPlacePromotionV2RequestSchema, RockdevPlacePromotionSubmitRequestSchema,
-  RockdevRetainedPlacePromotionSnapshotSchema, RockdevPlacePromotionSubmissionResponseSchema, UuidSchema,
+  RockdevPlacePromotionSnapshotV3Schema, RockdevPlacePromotionSubmissionResponseSchema, UuidSchema,
   type RockdevPlacePromotionV2Request, type RockdevPlacePromotionSubmitRequest,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
@@ -15,13 +16,13 @@ async function result(response: Response): Promise<unknown> {
 }
 export async function createPromotionSnapshot(input: RockdevPlacePromotionV2Request) {
   const request = RockdevPlacePromotionV2RequestSchema.parse(input);
-  return RockdevRetainedPlacePromotionSnapshotSchema.parse(await result(await apiRequest("/v3/rockdev/place-promotion-snapshots", {
+  return RockdevPlacePromotionSnapshotV3Schema.parse(await result(await apiRequest("/v3/rockdev/place-promotion-snapshots", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
   })));
 }
 export async function loadPromotionSnapshot(snapshotId: string) {
   const id = UuidSchema.parse(snapshotId);
-  const snapshot = RockdevRetainedPlacePromotionSnapshotSchema.parse(await result(await apiRequest(
+  const snapshot = RockdevPlacePromotionSnapshotV3Schema.parse(await result(await apiRequest(
     `/v3/rockdev/place-promotion-snapshots/${encodeURIComponent(id)}`,
   )));
   if (snapshot.snapshotId !== id) throw new Error("Promotion snapshot identity mismatch");
@@ -40,3 +41,6 @@ export async function submitPromotionSnapshot(snapshotId: string, input: Rockdev
   }
   return receipt;
 }
+
+export async function loadPromotionReadiness(placeId:string){return PlacePromotionReadinessSchema.parse(await result(await apiRequest(`/v3/rockdev/places/${UuidSchema.parse(placeId)}/catalog-readiness`)));}
+export async function loadPromotionHistory(placeId:string){return PlacePromotionHistorySchema.parse(await result(await apiRequest(`/v3/rockdev/places/${UuidSchema.parse(placeId)}/catalog-history`)));}

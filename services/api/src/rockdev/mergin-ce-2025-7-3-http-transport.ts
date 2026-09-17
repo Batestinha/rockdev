@@ -484,8 +484,8 @@ export class MerginCe2025_7_3HttpTransport implements MerginCeNetworkTransport, 
     fieldSchemaVersion: string;
   }): Promise<unknown | null> {
     const request = RequestSchema.parse(input);
-    if (!["rockdev-field-v2","rockdev-field-v3"].includes(request.fieldSchemaVersion)) {
-      throw new MerginCeHttpTransportError("unsupported_field_schema", "Native intake requires rockdev-field-v2");
+    if (request.fieldSchemaVersion!=="rockdev-field-v3") {
+      throw new MerginCeHttpTransportError("unsupported_field_schema", "Native intake requires rockdev-field-v3");
     }
     if (request.providerNamespace !== this.providerNamespace) {
       throw new MerginCeHttpTransportError(

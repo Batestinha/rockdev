@@ -19,7 +19,7 @@ async function setup() {
   return {root,config};
 }
 function work(kind:string,payload:unknown) {
-  const result=DiscoveryWorkSchema.parse({schemaVersion:5,contract:"topomare.rockdev.discovery-work.v5",jobId:randomUUID(),leaseId:randomUUID(),jobKey:"b".repeat(64),workSha256:"c".repeat(64),kind,payload});
+  const result=DiscoveryWorkSchema.parse({schemaVersion:6,contract:"topomare.rockdev.discovery-work.v6",jobId:randomUUID(),leaseId:randomUUID(),jobKey:"b".repeat(64),workSha256:"c".repeat(64),kind,payload});
   result.workSha256=sha({kind:result.kind,payload:result.payload});return result;
 }
 const source={sourceId:"fixture",sourceVersion:"one",nativeCrs:"EPSG:3763",resolutionMetres:.5,verticalDatum:"Cascais height datum",license:"CC BY 4.0",attribution:"DGT",analysisAllowed:true,
@@ -79,7 +79,7 @@ describe("current discovery worker",()=>{
   it("uses one current claim route when idle",async()=>{
     const {config}=await setup();const fetcher=api([],[],[]);const worker=new DiscoveryWorker(config,{fetch:fetcher});
     await expect(worker.runOnce()).resolves.toBe(false);
-    expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual(["http://api:3300/internal/v5/rockdev/discovery/claim"]);
+    expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual(["http://api:3300/internal/v6/rockdev/discovery/claim"]);
   });
   it("binds a scan receipt to its immutable work and reuses completed stages on replay",async()=>{
     const {root,config}=await setup();await installInput(root);const first=work("SCAN",{terrain,configuration:{}});

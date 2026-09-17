@@ -11,3 +11,7 @@ scipy==1.18.1
 shapely==2.1.2
 rasterio==1.5.1
 pillow==12.3.0
+
+# Derived discovery map archives and XYZ coordinates.
+pmtiles==3.7.0
+mercantile==1.2.1

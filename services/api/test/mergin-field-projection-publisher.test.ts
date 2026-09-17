@@ -17,8 +17,8 @@ function fixture(completeFails = false) {
   const featureId = randomUUID();
   const actorId = randomUUID();
   const snapshot: FieldProjectionSnapshot = {
-    schemaVersion: 2,
-    fieldSchemaVersion: "rockdev-field-v2",
+    schemaVersion: 3,
+    fieldSchemaVersion: "rockdev-field-v3",
     projectionIntentId: intentId,
     sourceFeatureId: featureId,
     kind: "REGION",
@@ -52,8 +52,8 @@ function fixture(completeFails = false) {
             intent_id: intentId,
             intent_sha256: createHash("sha256").update(canonicalJson(snapshot)).digest("hex"),
             assigned_actor_user_id: actorId,
-            target_project_id: "rockdev-field-v2",
-            project_path: "topomare/rockdev-field-v2",
+            target_project_id: "rockdev-field-v3",
+            project_path: "topomare/rockdev-field-v3",
             upstream_project_id: randomUUID(),
             last_reconciled_version: "2",
             attempt_count: 0,

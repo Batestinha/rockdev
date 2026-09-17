@@ -20,7 +20,7 @@ describe("national field-v3",()=>{
           lifecycle:"SCOUTED",aggregateRevision:2,geometryRevision:1,notes:null,
           location:{type:"Point",coordinates:[-25.5,37.8]},observedAt:"2026-09-14T00:00:00.000Z"});
         applyFieldProjection(database,projection);
-        expect(()=>applyFieldProjection(database,{...projection,schemaVersion:2,fieldSchemaVersion:"rockdev-field-v2"})).toThrow();
+        expect(()=>applyFieldProjection(database,{...projection,schemaVersion:2,fieldSchemaVersion:"rockdev-field-v2"} as never)).toThrow();
       }
       database.close();
       const bytes=await readFile(path),hash=(algorithm:string)=>createHash(algorithm).update(bytes).digest("hex");
@@ -31,7 +31,7 @@ describe("national field-v3",()=>{
       expect(result.fieldSchemaVersion).toBe("rockdev-field-v3");
       expect(result.changes.map(c=>c.featureId).sort()).toEqual(ids.sort());
       for(const change of result.changes)expect(change).toMatchObject({payload:{parentFeatureId:null,lifecycle:"SCOUTED"}});
-      await expect(extract({...input,expectedFieldSchemaVersion:"rockdev-field-v2"})).rejects.toMatchObject({code:"geopackage_schema_drift"});
+      await expect(extract({...input,expectedFieldSchemaVersion:"rockdev-field-v2"})).rejects.toMatchObject({code:"unsupported_field_schema"});
     } finally {try{database.close();}catch{}await rm(directory,{recursive:true,force:true});}
   });
 });

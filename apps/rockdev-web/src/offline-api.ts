@@ -1,7 +1,7 @@
 import {
   RockdevFieldProjectConfigV2Schema,
   RockdevOfflineObjectUploadResponseSchema,
-  RockdevRetainedOfflineSyncBatchSchema,
+  RockdevOfflineSyncBatchV4Schema,
   RockdevOfflineSyncReceiptV1Schema,
   RockdevOfflineWorkspaceManifestV7Schema,
   type RockdevRetainedOfflineSyncBatch,
@@ -38,8 +38,9 @@ export async function loadOfflineWorkspace(projectId?: string) {
 export async function submitOfflineBatch(
   batch: RockdevRetainedOfflineSyncBatch,
 ) {
-  RockdevRetainedOfflineSyncBatchSchema.parse(batch);
-  const response = await apiRequest(`/v${batch.schemaVersion}/rockdev/offline/batches`, {
+  if(batch.schemaVersion!==4)throw Error('This retained batch belongs to a retired field project. Its original evidence is preserved; ask the field administrator to reconcile it.');
+  RockdevOfflineSyncBatchV4Schema.parse(batch);
+  const response = await apiRequest('/v4/rockdev/offline/batches', {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(batch),
@@ -54,7 +55,7 @@ export async function uploadOfflineObject(
   bytes: Uint8Array,
 ) {
   const response = await apiRequest(
-    `/v3/rockdev/offline/batches/${encodeURIComponent(batchId)}/objects/${encodeURIComponent(objectId)}`,
+    `/v4/rockdev/offline/batches/${encodeURIComponent(batchId)}/objects/${encodeURIComponent(objectId)}`,
     {
       method: "PUT",
       headers: { "content-type": "application/octet-stream" },
@@ -68,7 +69,7 @@ export async function uploadOfflineObject(
 export async function loadOfflineBatchStatus(
   batchId: string,
 ) {
-  const response = await apiRequest(`/v3/rockdev/offline/batches/${encodeURIComponent(batchId)}`);
+  const response = await apiRequest(`/v4/rockdev/offline/batches/${encodeURIComponent(batchId)}`);
   if (!response.ok) throw await responseError(response);
   return RockdevOfflineSyncReceiptV1Schema.parse(await response.json());
 }

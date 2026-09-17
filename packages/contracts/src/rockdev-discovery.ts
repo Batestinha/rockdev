@@ -1,3 +1,4 @@
+import { MapPublicationPayloadSchema, MapPublicationReceiptSchema } from "./rockdev-map-layers.js";
 import { z } from "zod";
 import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { RockdevGeoJsonPolygonSchema } from "./rockdev-map.js";
@@ -67,7 +68,7 @@ export const DiscoveryScanReceiptSchema = z.object({
   if(v.status==="NO_DATA"&&(!v.noData?.length||v.runs.length||v.scenes?.length))ctx.addIssue({code:"custom",message:"no-data outcome needs empty-source evidence and cannot contain detections or scenes"});
 });
 const workBase = {
-  schemaVersion: z.literal(5), contract: z.literal("topomare.rockdev.discovery-work.v5"),
+  schemaVersion: z.literal(6), contract: z.literal("topomare.rockdev.discovery-work.v6"),
   jobId: UuidSchema, leaseId: UuidSchema, jobKey: Sha256Schema, workSha256: Sha256Schema,
   checkpoint: DiscoveryArtifactSchema.optional(),
 };
@@ -88,6 +89,7 @@ export const DiscoveryAcquisitionConfigurationSchema=z.object({
 }).strict();
 export const DiscoveryAcquisitionStartSchema=z.object({boundaryId:UuidSchema,configuration:DiscoveryAcquisitionConfigurationSchema}).strict();
 export const DiscoveryWorkSchema = z.discriminatedUnion("kind", [
+  z.object({ ...workBase, kind: z.literal("PUBLISH_MAP_LAYERS"), payload: MapPublicationPayloadSchema }).strict(),
   z.object({ ...workBase, kind: z.literal("SCAN"), payload: DiscoveryScanPayloadSchema }).strict(),
   z.object({ ...workBase, kind: z.literal("TRAIN"), payload: DiscoveryTrainingPayloadSchema }).strict(),
   z.object({ ...workBase, kind: z.literal("EVALUATE"), payload: DiscoveryEvaluationPayloadSchema }).strict(),
@@ -95,7 +97,7 @@ export const DiscoveryWorkSchema = z.discriminatedUnion("kind", [
 ]);
 export type DiscoveryWork = z.infer<typeof DiscoveryWorkSchema>;
 export const DiscoveryPublishSchema = z.object({ jobId: UuidSchema, leaseId: UuidSchema, workSha256: Sha256Schema,
-  receipt: z.union([DiscoveryScanReceiptSchema, DiscoveryTrainingReceiptSchema, DiscoveryEvaluationReceiptSchema,DiscoverySourceReceiptSchema]),
+  receipt: z.union([MapPublicationReceiptSchema, DiscoveryScanReceiptSchema, DiscoveryTrainingReceiptSchema, DiscoveryEvaluationReceiptSchema,DiscoverySourceReceiptSchema]),
 }).strict();
 export const DiscoverySourceRegistrationSchema = z.object({
   source: DiscoveryRasterSourceSchema, modality: DiscoveryModalitySchema,

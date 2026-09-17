@@ -3,6 +3,7 @@ import { Alert, Button, Collapse, Descriptions, Drawer, Empty, Popconfirm, Space
 import { ListChecks, RefreshCw, Trash2 } from "lucide-react";
 import { isTerminalOfflineReceipt } from "./offline-storage.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
+import {WorkspacePanel} from './WorkspacePanel.js';
 
 export function RockdevOfflineQueue() {
   const offline = useRockdevOffline();
@@ -10,7 +11,8 @@ export function RockdevOfflineQueue() {
   const [error, setError] = useState<string>();
   return <>
     <Button icon={<ListChecks size={16} />} onClick={() => setOpen(true)}>Queue and receipts</Button>
-    <Drawer title="Offline queue and receipts" width={720} open={open} onClose={() => setOpen(false)}>
+    <WorkspacePanel title="Offline queue and receipts" open={open} onClose={() => setOpen(false)}>
+      <Typography.Paragraph>Saved on this device → uploaded → committed to Mergin → reconciled → applied in Rockdev. Uploading alone does not apply a field change.</Typography.Paragraph>
       {error ? <Alert type="error" showIcon message={error} /> : null}
       <Button icon={<RefreshCw size={16} />} disabled={!offline.online || !offline.unlocked}
         loading={offline.syncing} onClick={() => void offline.sync()}>Retry pending work</Button>
@@ -23,11 +25,12 @@ export function RockdevOfflineQueue() {
             <Tag>{entry.receipt?.stage ?? (canDiscard ? "LOCAL" : "AWAITING RECEIPT")}</Tag>
             <span>{entry.batch.operations.length} operations</span></Space>,
           children: <Space direction="vertical" style={{ width: "100%" }}>
+            {entry.batch.schemaVersion!==4?<Alert type="warning" message="Retained work from a retired field project" description="The original batch and media are preserved. A field administrator must resolve this work before it can be replaced."/>:null}
             <Descriptions size="small" column={1} items={[
               { key: "id", label: "Batch", children: entry.batch.batchId },
               { key: "attempts", label: "Submission attempts", children: `${entry.attempts}${entry.earlierAttemptsUnknown ? " recorded; earlier attempts unknown" : ""}` },
               { key: "last", label: "Last attempt", children: entry.lastAttemptAt ? new Date(entry.lastAttemptAt).toLocaleString() : "None recorded" },
-              { key: "retry", label: "Retry", children: terminal ? "Closed by terminal receipt" : offline.online ? "Eligible" : "Waiting for a connection" },
+              { key: "retry", label: "Retry", children: terminal ? "Closed by terminal receipt" : entry.batch.schemaVersion!==4?'Administrator reconciliation required':offline.online ? "Eligible" : "Waiting for a connection" },
             ]} />
             {entry.error ? <Alert type="error" showIcon message={entry.error} /> : null}
             {entry.receipt?.failureCode ? <Alert type="warning" showIcon message={entry.receipt.failureCode} /> : null}
@@ -43,6 +46,6 @@ export function RockdevOfflineQueue() {
           </Space>,
         };
       })} />}
-    </Drawer>
+    </WorkspacePanel>
   </>;
 }

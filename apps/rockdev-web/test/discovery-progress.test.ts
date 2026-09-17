@@ -1,17 +1,21 @@
 import {describe,it,expect} from 'vitest';
-import {DiscoveryProgressSchema,DiscoveryCoveragePropertiesSchema} from '@topomare/rockdev-contracts';
+import {discoveryCoverageStage,DiscoveryProgressSchema,DiscoveryScanCoveragePropertiesSchema} from '@topomare/rockdev-contracts';
 import {discoveryHeadline,scanAreaMessage} from '../src/discovery-progress.js';
 import {discoveryCoverageGeoJson} from '../src/discovery-coverage-layer.js';
 const counts={total:2,queued:1,running:0,completed:1,retrying:0,skipped:0,unavailable:0};
-const area=DiscoveryCoveragePropertiesSchema.parse({id:'test',stage:'PARTIAL',paused:false,retrying:0,needsAttention:0,updating:false,
-  areas:1,scans:counts,lidar:counts,imagery:{...counts,total:0,queued:0,completed:0},lastCompletedAt:null,retryAt:null,failureCode:null,candidateCount:0,center:[-8,39]});
+const area=DiscoveryScanCoveragePropertiesSchema.parse({id:'test',stage:'PARTIAL',paused:false,retrying:0,needsAttention:0,updating:false,
+  areas:1,scans:counts,lidar:counts,imagery:{...counts,total:0,queued:0,completed:0},lastCompletedAt:null,retryAt:null,failureCode:null,cellAreaSquareMetres:262144,sourceCoverage:{lidar:{measuredAreaSquareMetres:262144,validAreaSquareMetres:131072,processedAreaSquareMetres:65536,sourceRevisions:[],sourcesTruncated:false},imagery:{measuredAreaSquareMetres:0,validAreaSquareMetres:null,processedAreaSquareMetres:null,sourceRevisions:[],sourcesTruncated:false}},center:[-8,39]});
 describe('discovery lifecycle presentation',()=>{
-  it('distinguishes missing scans, empty completed results and filters',()=>{
+  it('keeps unmeasured source area unknown and candidate facts separate',()=>{
     expect(scanAreaMessage({...area,scans:{...counts,total:0}})).toContain('Not scanned yet');
-    expect(scanAreaMessage(area)).toContain('does not establish');
-    expect(scanAreaMessage({...area,candidateCount:null})).not.toContain('no current candidates');
-    expect(scanAreaMessage({...area,candidateCount:4},0,true)).toContain('filters');
-    expect(scanAreaMessage({...area,updating:true,scans:{...counts,completed:0}})).toContain('Completed scans');
+    expect(scanAreaMessage(area)).toContain('field confirmation');
+    expect(discoveryCoverageStage(area,'LIDAR')).toBe('PARTIAL');
+    const done={...area,lidar:{...counts,queued:0},sourceCoverage:{...area.sourceCoverage,lidar:{...area.sourceCoverage.lidar,processedAreaSquareMetres:131072}}};
+    expect(discoveryCoverageStage(done,'LIDAR')).toBe('PARTIAL');
+    expect(discoveryCoverageStage({...done,sourceCoverage:{...done.sourceCoverage,lidar:{...done.sourceCoverage.lidar,
+      validAreaSquareMetres:262144,processedAreaSquareMetres:262144}}},'LIDAR')).toBe('SCANNED');
+    expect(discoveryCoverageStage(done,'COMBINED')).toBe('PARTIAL');
+    expect(discoveryCoverageStage({...done,sourceCoverage:{...done.sourceCoverage,lidar:{...done.sourceCoverage.lidar,validAreaSquareMetres:0,processedAreaSquareMetres:0}}},'LIDAR')).toBe('NO_COVERAGE');
   });
   it('does not turn queued work into running activity',()=>{
     const p=DiscoveryProgressSchema.parse({schemaVersion:5,contract:'topomare.rockdev.discovery-progress.v5',generatedAt:'2026-09-16T00:00:00Z',

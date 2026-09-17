@@ -82,8 +82,8 @@ test("active client cutoff operator defaults to inspection and requires acknowle
   const digest="a".repeat(64), id="09acd329-5e40-4f15-8085-3a790c10765e";
   const manifest={retirementId:id,activatedBy:"b4ca4986-6c7e-499d-8fc9-41f56fef3797",reason:"Reviewed fixture cutoff",
     evidence:{schemaVersion:1,contract:"topomare.rockdev.active-client-retirement.v1",ingressClosed:true,browserQueuesAcknowledged:true,
-      backupManifestSha256:digest,drainedWorkEvidenceSha256:digest,acceptedFieldV2EvidenceSha256:digest,
-      rejectedFieldV1EvidenceSha256:digest,releaseManifestSha256:digest}};
+      backupManifestSha256:digest,drainedWorkEvidenceSha256:digest,acceptedFieldV3EvidenceSha256:digest,
+      rejectedRetiredFieldsEvidenceSha256:digest,releaseManifestSha256:digest}};
   async function run(mode,input=manifest) {
     const queries=[],opened=[];
     const files=new Map([["/authority","postgresql://rockdev_owner:fixture-only@database:5432/rockdev\n"],
@@ -402,9 +402,9 @@ test("disabled DGT acquisition omits its service and independently authenticated
 
 test("current images require the current schema in both operator gates", () => {
   const model=renderCompose(environmentPath.pathname);
-  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"104_discovery_function_permissions.sql");
-  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"104_discovery_function_permissions.sql");
-  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"104_discovery_function_permissions.sql");
+  assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"120_current_workflow_cutover.sql");
+  assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"120_current_workflow_cutover.sql");
+  assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"120_current_workflow_cutover.sql");
   for (const target of ["037_dgt_acquisition.sql","043_detector_generation_profiles.sql","046_legacy_detector_retirement.sql","047_field_v2_projection_and_offline_sync_v3.sql","054_current_mergin_attachments.sql","056_current_lneg_training.sql"]) {
     const retired=new Map(environment);retired.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.throws(()=>validateReleaseEnvironment(retired,{allowExample:true}),/migration_target_invalid/u);

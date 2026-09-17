@@ -7,7 +7,7 @@ import pg from "pg";
 import { RockdevMapCatalogV4Schema, UuidSchema } from "@topomare/rockdev-contracts";
 import { NationalMapPackService } from "../services/api/src/rockdev/national-map-pack-service.js";
 import { MapPackWorker } from "../services/map-pack-worker/src/worker.js";
-import { verifyPortableV4 } from "../services/map-pack-worker/src/portable-v4.js";
+import { verifyPortableV5 } from "../services/map-pack-worker/src/portable-v5.js";
 
 const root=resolve(process.env.ROCKDEV_NATIONAL_SMOKE_ROOT??"../rockdev-map-artifacts");
 const databaseFile=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
@@ -37,7 +37,7 @@ try {
   } else {
     const pending=await owner.query("SELECT pack_id FROM rockdev.national_map_pack_work WHERE state IN ('QUEUED','BUILDING') LIMIT 1");
     if(pending.rowCount)throw new Error("An isolated map-pack request is already pending; finish or explicitly resume it first");
-    ({pack}=await service.create(actor,{schemaVersion:4,requestId:randomUUID(),catalogVersion:catalog.catalogVersion,
+    ({pack}=await service.create(actor,{schemaVersion:5,layerIds:[],requestId:randomUUID(),catalogVersion:catalog.catalogVersion,
       bounds:{west:-9.105,south:38.438,east:-9.088,north:38.447},maximumZoom:17,
       sourceIds:["ortofotos","arrabida-base-dem","arrabida-lidar-dem","arrabida-terrain-render"],includeRouting:false}));
   }
@@ -47,7 +47,7 @@ try {
     console.log(JSON.stringify({step,state:status.state,completedFiles:status.completedFiles,failureCode:status.failureCode}));
     if(status.failureCode)throw new Error("National imagery smoke worker failed");
     if(status.state==="READY") {
-      const verified=await verifyPortableV4(join(store,status.fileName!));
+      const verified=await verifyPortableV5(join(store,status.fileName!));
       if(verified.sha256!==status.sha256||verified.byteSize!==status.byteSize)throw new Error("Published file differs from status");
       const receipt={status,output:join(store,status.fileName!),files:verified.manifest.files,planSha256:verified.manifest.planSha256};
       await writeFile(join(output,"receipt.json"),JSON.stringify(receipt,null,2)+"\n");

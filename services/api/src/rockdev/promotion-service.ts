@@ -5,12 +5,13 @@ import {
   CATALOG_PROPOSAL_V2_CONTRACT,
   GeoJsonPointSchema,
   RockdevPlacePromotionV2RequestSchema,
-  RockdevPlacePromotionSnapshotV2Schema, RockdevPlacePromotionSnapshotV3Schema, RockdevRetainedPlacePromotionSnapshotSchema,
+  RockdevPlacePromotionSnapshotV3Schema, RockdevRetainedPlacePromotionSnapshotSchema,
   RockdevPlacePromotionSubmitRequestSchema,
   RockdevPlacePromotionSubmissionResponseSchema,
   RockdevPromotionPlaceV3Schema as RockdevPromotionPlaceSchema,
   UuidSchema,
   canonicalJson,
+  PlacePromotionReadinessSchema,PlacePromotionHistorySchema,
   type CatalogProposalEnvelopeV2,
   type RockdevRetainedPlacePromotionSnapshot,
   type RockdevPlacePromotionV2Request,
@@ -111,15 +112,50 @@ export class RockdevPromotionService {
     private readonly catalogProposals: RockdevCatalogProposalSubmitter,
   ) {}
 
+  async readiness(actorUserId:string,placeId:string) {
+    UuidSchema.parse(placeId);await this.requireCurate(UuidSchema.parse(actorUserId));
+    const client=await this.pool.connect();
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query('SET LOCAL statement_timeout=8000');
+      const graph=await this.loadPlacePromotionGraph(client,placeId,false);
+      const media=derivePlacePromotionMedia(await loadPlacePromotionMedia(client,
+        graph.subtree.filter(row=>row.place.kind==='BOULDER').map(row=>row.place.placeId)),'MEMBERS');
+      const places=graph.ancestors.length+graph.subtree.length,changes=places+media.changes.length;
+      const blockers=changes>1000||places+media.provenance.length>1000?[{code:'proposal_limit',message:'Choose a smaller subtree; this proposal exceeds the Catalog limit.'}]:[];
+      await client.query('COMMIT');
+      return PlacePromotionReadinessSchema.parse({placeId,ready:!blockers.length,blockers,places,photos:media.media.photos.length,
+        verifiedTopos:media.media.exports.length,changes,checkedAt:new Date().toISOString()});
+    }catch(error){await client.query('ROLLBACK');
+      if(error instanceof RockdevPromotionError&&error.code==='snapshot_not_ready')return PlacePromotionReadinessSchema.parse({
+        placeId,ready:false,blockers:[{code:error.code,message:error.message}],places:0,photos:0,verifiedTopos:0,changes:0,checkedAt:new Date().toISOString()});
+      throw error;
+    }finally{client.release();}
+  }
+
+  async history(actorUserId:string,placeId:string) {
+    UuidSchema.parse(placeId);await this.requireCurate(UuidSchema.parse(actorUserId));
+    const result=await this.pool.query(`SELECT s.id,s.sealed_at,s.selected_aggregate_revision,s.actor_user_id,
+      s.canonical_payload->>'visibility' visibility,(s.canonical_payload->>'schemaVersion')::int version,
+      jsonb_array_length(s.canonical_payload->'subtree') places,
+      jsonb_array_length(coalesce(s.canonical_payload->'media'->'photos','[]')) photos,
+      jsonb_array_length(coalesce(s.canonical_payload->'media'->'exports','[]')) topos,
+      r.proposal_id,r.submitted_at FROM rockdev.place_promotion_snapshots_v2 s
+      LEFT JOIN rockdev.place_catalog_submissions_v2 r ON r.snapshot_id=s.id
+      WHERE s.selected_container_place_id=$1 OR s.selected_boulder_id=$1 ORDER BY s.sealed_at DESC,s.id DESC LIMIT 101`,[placeId]);
+    return PlacePromotionHistorySchema.parse({placeId,truncated:result.rows.length>100,snapshots:result.rows.slice(0,100).map(r=>({
+      snapshotId:r.id,sealedAt:r.sealed_at.toISOString(),revision:Number(r.selected_aggregate_revision),visibility:r.visibility,
+      places:r.places,photos:r.photos,verifiedTopos:r.topos,canResume:r.actor_user_id===actorUserId&&r.version===3&&!r.proposal_id,
+      historical:r.version!==3,catalogProposalId:r.proposal_id,submittedAt:r.submitted_at?.toISOString()??null}))});
+  }
+
   async createPlaceSnapshot(
     actorUserIdInput: string,
     requestInput: RockdevPlacePromotionV2Request,
-    version: 2 | 3 = 2,
   ): Promise<RockdevRetainedPlacePromotionSnapshot> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const request = RockdevPlacePromotionV2RequestSchema.parse(requestInput);
     await this.requireCurate(actorUserId);
-    const requestSha256 = digest(version===2 ? request : {schemaVersion:version,request});
+    const requestSha256 = digest({schemaVersion:3,request});
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
@@ -140,7 +176,7 @@ export class RockdevPromotionService {
             "place promotion mutation ID already binds different work",
           );
         }
-        const response = (version===2?RockdevPlacePromotionSnapshotV2Schema:RockdevPlacePromotionSnapshotV3Schema).parse({
+        const response = RockdevPlacePromotionSnapshotV3Schema.parse({
           ...(replay.rows[0].canonical_payload as object),
           snapshotSha256: replay.rows[0].snapshot_sha256,
         });
@@ -199,8 +235,8 @@ export class RockdevPromotionService {
       });
       const sealedAt = new Date().toISOString();
       const canonicalPayload = {
-        schemaVersion: version,
-        contract: version===2 ? "topomare.rockdev.place-promotion.v2" : "topomare.rockdev.place-promotion.v3",
+        schemaVersion: 3,
+        contract: "topomare.rockdev.place-promotion.v3",
         snapshotId,
         selectedPlaceId: request.selectedPlaceId,
         visibility: request.visibility,
@@ -211,7 +247,7 @@ export class RockdevPromotionService {
         sealedAt,
       };
       const snapshotSha256 = digest(canonicalPayload);
-      const response = (version===2?RockdevPlacePromotionSnapshotV2Schema:RockdevPlacePromotionSnapshotV3Schema).parse({
+      const response = RockdevPlacePromotionSnapshotV3Schema.parse({
         ...canonicalPayload,
         snapshotSha256,
       });
@@ -274,7 +310,6 @@ export class RockdevPromotionService {
   async readPlaceSnapshot(
     actorUserIdInput: string,
     snapshotIdInput: string,
-    version: 2 | 3 = 2,
   ): Promise<RockdevRetainedPlacePromotionSnapshot> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const snapshotId = UuidSchema.parse(snapshotIdInput);
@@ -291,15 +326,15 @@ export class RockdevPromotionService {
     if (!row || digest(row.canonical_payload) !== row.snapshot_sha256) {
       throw new RockdevPromotionError("snapshot_not_found", "place promotion snapshot was not found");
     }
-    return this.snapshotForVersion(row.canonical_payload,row.snapshot_sha256,version);
+    return this.currentSnapshot(row.canonical_payload,row.snapshot_sha256);
   }
 
-  private snapshotForVersion(payload:unknown,sha256:string,version:2|3):RockdevRetainedPlacePromotionSnapshot {
+  private currentSnapshot(payload:unknown,sha256:string) {
     const snapshot=RockdevRetainedPlacePromotionSnapshotSchema.parse({
       ...(payload as object),
       snapshotSha256: sha256,
     });
-    if(version===2 && snapshot.schemaVersion!==2)throw new RockdevPromotionError("snapshot_not_ready","This national place snapshot requires the v3 client");
+    if(snapshot.schemaVersion!==3)throw new RockdevPromotionError("snapshot_not_ready","Historical snapshots remain in review history. Freeze a current snapshot to continue.");
     return snapshot;
   }
 
@@ -308,7 +343,6 @@ export class RockdevPromotionService {
     snapshotIdInput: string,
     requestInput: RockdevPlacePromotionSubmitRequest,
     credential: RockdbRequestCredential = {},
-    version: 2 | 3 = 2,
   ): Promise<RockdevPlacePromotionSubmissionResponse> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const snapshotId = UuidSchema.parse(snapshotIdInput);
@@ -347,7 +381,7 @@ export class RockdevPromotionService {
           "submission must echo the exact reviewed place snapshot",
         );
       }
-      const snapshot = this.snapshotForVersion(row.canonical_payload,row.snapshot_sha256,version);
+      const snapshot = this.currentSnapshot(row.canonical_payload,row.snapshot_sha256);
       const existing = await client.query<{ snapshot_id: string; request_id: string; proposal_id: string; submitted_at: Date; request_sha256: string }>(`
         SELECT snapshot_id, request_id, proposal_id, submitted_at, request_sha256
         FROM rockdev.place_catalog_submissions_v2
@@ -482,7 +516,7 @@ export class RockdevPromotionService {
     }
     if ((!selectedContainer || selectedContainer.tombstoned_at) &&
         (!selectedBoulder || selectedBoulder.tombstoned_at || selectedBoulder.archived_at)) {
-      throw new RockdevPromotionError("place_not_found", "active v2 place was not found");
+      throw new RockdevPromotionError("place_not_found", "active place was not found");
     }
 
     const ancestorStartId = selectedContainer ? selectedContainer.parent_id : selectedBoulder!.parent_place_id;

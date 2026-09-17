@@ -14,6 +14,7 @@ def main():
     parser.add_argument("--tiles",required=True,type=Path)
     parser.add_argument("--output",required=True,type=Path)
     parser.add_argument("--plan",required=True,type=Path)
+    parser.add_argument("--source",default="ortofotos")
     args=parser.parse_args()
     if args.tiles.is_symlink() or args.tiles.stat().st_size>8*1024**3:raise ValueError("tile store exceeds its bound")
     if args.plan.is_symlink() or args.plan.stat().st_size>8*1024**2:raise ValueError("plan exceeds its bound")
@@ -34,7 +35,7 @@ def main():
           'min_lat_e7':round(bounds['south']*1e7),'max_lat_e7':round(bounds['north']*1e7),
           'center_lon_e7':round((bounds['west']+bounds['east'])*5e6),'center_lat_e7':round((bounds['south']+bounds['north'])*5e6),
           'center_zoom':min(14,plan['request']['maximumZoom'])},
-          {'name':'Ortofotos · Portugal','format':'png','catalogVersion':plan['catalog']['catalogVersion']})
+          {'name':args.source,'format':'png','catalogVersion':plan['catalog']['catalogVersion'],'mapLayerRevision':plan['mapLayers']['revision']})
         output.flush();os.fsync(output.fileno())
     connection.close()
 

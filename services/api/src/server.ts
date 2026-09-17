@@ -1,3 +1,4 @@
+import { registerMapLayerRoutes } from "./rockdev/map-layer-routes.js";
 import { nationalCoverageStatus } from "./rockdev/national-coverage-status.js";
 import { Google3DLoadService } from "./rockdev/google-3d-load-service.js";
 import { NationalRawAssetsService } from "./rockdev/national-raw-assets-service.js";
@@ -7,10 +8,8 @@ import { DiscoveryError } from "./rockdev/discovery-support.js";
 import { DiscoveryEvidenceError } from "./rockdev/discovery-evidence-service.js";
 import { GeographicSearchError } from "./rockdev/geographic-search-service.js";
 import { registerDiscoveryRoutes } from "./rockdev/discovery-routes.js";
-import {currentPlaceResponse} from "./rockdev/place-contract-version.js";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
-  RockdevLegacyArchiveQuerySchema, RockdevLegacyArchiveEvidenceQuerySchema,
   Google3DLoadRequestSchema,
   RockdevDrawpileIdentityQuerySchema,
   RockdevBootstrapV4Schema,
@@ -123,7 +122,6 @@ import {
   RockdevDgtAcquisitionService,
 } from "./rockdev/dgt-acquisition-service.js";
 import { NationalTileCache, NationalTileError, NationalTileService } from "./rockdev/national-tile-service.js";
-import { RockdevLegacyArchiveError, RockdevLegacyArchiveService } from "./rockdev/legacy-archive-service.js";
 
 const IdParamsSchema = (key: string) => z.object({ [key]: UuidSchema }).strict();
 const BoulderParamsSchema = IdParamsSchema("boulderId");
@@ -261,7 +259,6 @@ export function createServer(input: {
           consecutive_failures=CASE WHEN $3::text IS NULL THEN 0 ELSE rockdev.national_provider_health.consecutive_failures+1 END`,
         [source.sourceId,source.sourceVersion,failure]);}}):undefined;
   const photos = new RockdevPhotoService(input.pool, input.access, input.rockdevMediaGateway);
-  const legacyArchive = new RockdevLegacyArchiveService(input.pool, input.rockdevMediaGateway);
   const promotions = new RockdevPromotionService(input.pool, input.access, input.catalogProposals);
   const drawingExports = new RockdevDrawingExportService(input.pool);
   const evidence = new RockdevCatalogEvidenceService(
@@ -341,10 +338,6 @@ export function createServer(input: {
     if(error instanceof DiscoveryError||error instanceof DiscoveryEvidenceError||error instanceof GeographicSearchError)
       return reply.code(error.code.endsWith("_missing")||error.code.endsWith("_not_found")?404:error.code.endsWith("_unavailable")?503:409)
         .send({error:error.code,message:error.message});
-    if (error instanceof RockdevLegacyArchiveError) {
-      return reply.code(error.code === "invalid_cursor" ? 400 : error.code === "archive_integrity_error" ? 500
-        : error.code === "media_gateway_unavailable" ? 503 : 404).send({ error: error.code });
-    }
     if (error instanceof RockdevPhotoPolicyError) {
       const status = error.code === "permission_denied" || error.code === "not_photo_uploader" ||
         error.code === "photo_frozen" || error.code === "upload_not_owned" ? 403
@@ -463,10 +456,12 @@ export function createServer(input: {
       return RockdevBootstrapV4Schema.parse({
         schemaVersion: 4, contract: "topomare.rockdev.bootstrap.v4",
         epochs: { hierarchy: state.hierarchy_epoch, activeClients: state.client_epoch },
-        formats: { workspace: 7, sync: 4, mapCatalog: 4, mapPack: 4 },
+        formats: { workspace: 7, sync: 4, mapCatalog: 4, mapPack: 5 },
         capabilities,
       });
     }));
+
+  registerMapLayerRoutes({server,pool:input.pool,authorize:(request,reply,work)=>authorized(request,reply,"rockdev.view",work),domainError});
 
   server.get("/v4/rockdev/map-catalog", async(request,reply)=>authorized(request,reply,"rockdev.view",async()=>{
     if(!input.featureFlags?.spatialEpoch || !nationalCatalog) return reply.code(503).send({error:"map_catalog_unavailable"});
@@ -775,7 +770,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v4/rockdev/map-packs", async (request, reply) =>
+  server.post("/v5/rockdev/map-packs", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try {
@@ -783,12 +778,12 @@ export function createServer(input: {
         return reply.code(result.replayed?200:202).send(result.pack);
       } catch(error) {return domainError(error,reply);}
     }));
-  server.get("/v4/rockdev/map-packs/:packId", async (request,reply) =>
+  server.get("/v5/rockdev/map-packs/:packId", async (request,reply) =>
     authorized(request,reply,"rockdev.view",async(actor)=>{
       const {packId}=z.object({packId:UuidSchema}).strict().parse(request.params);
       try{return await nationalMapPacks.read(actor.topomareUserId,packId);}catch(error){return domainError(error,reply);}
     }));
-  server.get("/v4/rockdev/map-packs/:packId/file", async (request,reply) =>
+  server.get("/v5/rockdev/map-packs/:packId/file", async (request,reply) =>
     authorized(request,reply,"rockdev.view",async(actor)=>{
       const {packId}=z.object({packId:UuidSchema}).strict().parse(request.params);
       try {
@@ -826,23 +821,6 @@ export function createServer(input: {
   server.post("/v5/rockdev/detector/acquisition/retry",async(request,reply)=>authorized(request,reply,"rockdev.admin",async actor=>{
     if(!input.featureFlags?.discovery)return reply.code(503).send({error:"discovery_disabled"});
     try{return await nationalAcquisition.retry(actor.topomareUserId,z.object({planId:UuidSchema}).strict().parse(request.body).planId);}catch(e){return domainError(e,reply);}
-  }));
-
-  const archiveRead = <T>(request: FastifyRequest, reply: FastifyReply, operation: (actor: RockdevActor) => Promise<T>) =>
-    authorized(request, reply, "rockdev.admin", async actor => {
-      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      try { return await operation(actor); } catch (error) { return domainError(error, reply); }
-    });
-  server.get("/v2/rockdev/legacy-archive", async (request, reply) => archiveRead(request,reply,()=>legacyArchive.overview()));
-  server.get("/v2/rockdev/legacy-archive/retirements", async (request, reply) => archiveRead(request,reply,
-    ()=>legacyArchive.list(RockdevLegacyArchiveQuerySchema.parse(request.query))));
-  server.get("/v2/rockdev/legacy-archive/retirements/:retirementId", async (request, reply) => archiveRead(request,reply,
-    ()=>legacyArchive.retirement(IdParamsSchema("retirementId").parse(request.params).retirementId!)));
-  server.get("/v2/rockdev/legacy-archive/evidence", async (request, reply) => archiveRead(request,reply,
-    ()=>legacyArchive.evidence(RockdevLegacyArchiveEvidenceQuerySchema.parse(request.query))));
-  server.get("/v2/rockdev/legacy-archive/retirements/:retirementId/photos/:photoId/read-authorization", async (request, reply) => archiveRead(request,reply,actor=>{
-    const params=z.object({retirementId:UuidSchema,photoId:UuidSchema}).strict().parse(request.params);
-    return legacyArchive.authorizePhotoRead(actor.topomareUserId,params.retirementId,params.photoId);
   }));
 
   server.get("/v1/rockdev/mergin-browser-session", async (request, reply) =>
@@ -925,15 +903,15 @@ export function createServer(input: {
     }
   });
 
-  for (const placeApiVersion of [2,3] as const) {
-  server.get(`/v${placeApiVersion}/rockdev/places`, async (request, reply) =>
+  {
+  server.get(`/v3/rockdev/places`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
       try {
         const query = RockdevPlaceTreeQuerySchema.parse(request.query);
-        return currentPlaceResponse(placeApiVersion,await places.tree(
+        return await places.tree(
           actor.topomareUserId,
           {
             maximumDepth: query.maximumDepth,
@@ -941,12 +919,12 @@ export function createServer(input: {
             limit: query.limit,
             ...(query.rootPlaceId ? { rootPlaceId: query.rootPlaceId } : {}),
           },
-        ));
+        );
       } catch (error) { return domainError(error, reply); }
     }));
 
   for (const [name,mode] of [["children","CHILDREN"],["search","SEARCH"]] as const) {
-    server.get(`/v${placeApiVersion}/rockdev/places/${name}`, async (request, reply) =>
+    server.get(`/v3/rockdev/places/${name}`, async (request, reply) =>
       authorized(request,reply,"rockdev.view",async actor=>{
         if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({error:"spatial_epoch_disabled"});
         try { return await places.browse(actor.topomareUserId,mode,request.query); }
@@ -954,20 +932,20 @@ export function createServer(input: {
       }));
   }
 
-  server.get(`/v${placeApiVersion}/rockdev/places/viewport`, async (request, reply) =>
+  server.get(`/v3/rockdev/places/viewport`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
       try {
-        return currentPlaceResponse(placeApiVersion,await places.viewport(
+        return await places.viewport(
           actor.topomareUserId,
           RockdevPlaceViewportQuerySchema.parse(request.query),
-        ));
+        );
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.get(`/v${placeApiVersion}/rockdev/places/parent-candidates`, async (request, reply) =>
+  server.get(`/v3/rockdev/places/parent-candidates`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -980,17 +958,17 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.get(`/v${placeApiVersion}/rockdev/places/:placeId`, async (request, reply) =>
+  server.get(`/v3/rockdev/places/:placeId`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       reply.header("cache-control", "no-store");
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try {
         const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
-        return currentPlaceResponse(placeApiVersion,await places.detail(actor.topomareUserId, params.placeId));
+        return await places.detail(actor.topomareUserId, params.placeId);
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.get(`/v${placeApiVersion}/rockdev/places/:placeId/mergin-commands`, async (request, reply) =>
+  server.get(`/v3/rockdev/places/:placeId/mergin-commands`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       reply.header("cache-control", "no-store");
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1000,7 +978,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.get(`/v${placeApiVersion}/rockdev/places/:placeId/mergin-commands/:commandId`, async (request, reply) =>
+  server.get(`/v3/rockdev/places/:placeId/mergin-commands/:commandId`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       reply.header("cache-control", "no-store");
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1010,7 +988,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post(`/v${placeApiVersion}/rockdev/places/regions`, async (request, reply) =>
+  server.post(`/v3/rockdev/places/regions`, async (request, reply) =>
     authorized(request, reply, "rockdev.admin", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1024,21 +1002,19 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post(`/v${placeApiVersion}/rockdev/places/point-proposals`, async (request, reply) =>
+  server.post(`/v3/rockdev/places/point-proposals`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
       try {
         const proposal=RockdevPointPlaceProposalRequestSchema.parse(request.body);
-        if(placeApiVersion===2&&proposal.kind!=="REGION"&&(proposal.parentPlaceId===null||("nationalCandidateId" in proposal&&proposal.nationalCandidateId)))
-          return reply.code(409).send({error:"client_upgrade_required",message:"This place creation requires the v3 client"});
         const result = await places.createPointProposal(actor.topomareUserId,proposal);
         return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post(`/v${placeApiVersion}/rockdev/place-geometry-previews`, async (request, reply) =>
+  server.post(`/v3/rockdev/place-geometry-previews`, async (request, reply) =>
     authorized(request, reply, "rockdev.location.create", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1051,7 +1027,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post(`/v${placeApiVersion}/rockdev/place-geometry-previews/:previewId/confirmations`, async (request, reply) =>
+  server.post(`/v3/rockdev/place-geometry-previews/:previewId/confirmations`, async (request, reply) =>
     authorized(request, reply, "rockdev.location.create", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1067,7 +1043,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post(`/v${placeApiVersion}/rockdev/places/:parentPlaceId/boulders`, async (request, reply) =>
+  server.post(`/v3/rockdev/places/:parentPlaceId/boulders`, async (request, reply) =>
     authorized(request, reply, "rockdev.boulder.add", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1083,7 +1059,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post(`/v${placeApiVersion}/rockdev/places/:placeId/position`, async (request, reply) =>
+  server.post(`/v3/rockdev/places/:placeId/position`, async (request, reply) =>
     authorized(request, reply, "rockdev.boulder.add", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1099,7 +1075,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.patch(`/v${placeApiVersion}/rockdev/places/:placeId/geometry`, async (request, reply) =>
+  server.patch(`/v3/rockdev/places/:placeId/geometry`, async (request, reply) =>
     authorized(request, reply, "rockdev.curate", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1115,7 +1091,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post(`/v${placeApiVersion}/rockdev/places/:placeId/transitions`, async (request, reply) =>
+  server.post(`/v3/rockdev/places/:placeId/transitions`, async (request, reply) =>
     authorized(request, reply, "rockdev.location.transition", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1131,7 +1107,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.patch(`/v${placeApiVersion}/rockdev/places/:placeId/name`, async (request, reply) =>
+  server.patch(`/v3/rockdev/places/:placeId/name`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1147,7 +1123,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.delete(`/v${placeApiVersion}/rockdev/places/:placeId`, async (request, reply) =>
+  server.delete(`/v3/rockdev/places/:placeId`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1162,7 +1138,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.get(`/v${placeApiVersion}/rockdev/places/:placeId/media`, async (request, reply) =>
+  server.get(`/v3/rockdev/places/:placeId/media`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1172,7 +1148,7 @@ export function createServer(input: {
       catch (error) { return domainError(error, reply); }
     }));
 
-  server.get(`/v${placeApiVersion}/rockdev/places/:placeId/field-projections`, async (request, reply) =>
+  server.get(`/v3/rockdev/places/:placeId/field-projections`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1182,7 +1158,7 @@ export function createServer(input: {
       catch (error) { return domainError(error, reply); }
     }));
 
-  server.post(`/v${placeApiVersion}/rockdev/places/:placeId/field-projections/retries`, async (request, reply) =>
+  server.post(`/v3/rockdev/places/:placeId/field-projections/retries`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1209,8 +1185,15 @@ export function createServer(input: {
       } catch(error){return domainError(error,reply);}
     }));
 
-  for(const version of [2,3] as const) {
-  server.post(`/v${version}/rockdev/place-promotion-snapshots`, async (request, reply) =>
+  for(const action of ['readiness','history'] as const)server.get(`/v3/rockdev/places/:placeId/catalog-${action}`,
+    async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:'spatial_epoch_disabled'});
+      const {placeId}=z.object({placeId:UuidSchema}).strict().parse(request.params);
+      try{return await promotions[action](actor.topomareUserId,placeId);}catch(error){return domainError(error,reply);}
+    }));
+
+  {
+  server.post(`/v3/rockdev/place-promotion-snapshots`, async (request, reply) =>
     authorized(request, reply, "rockdev.curate", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1218,22 +1201,22 @@ export function createServer(input: {
       try {
         return reply.code(201).send(await promotions.createPlaceSnapshot(
           actor.topomareUserId,
-          RockdevPlacePromotionV2RequestSchema.parse(request.body),version,
+          RockdevPlacePromotionV2RequestSchema.parse(request.body),
         ));
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.get(`/v${version}/rockdev/place-promotion-snapshots/:snapshotId`, async (request, reply) =>
+  server.get(`/v3/rockdev/place-promotion-snapshots/:snapshotId`, async (request, reply) =>
     authorized(request, reply, "rockdev.curate", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
       const params = SnapshotParamsSchema.parse(request.params) as { snapshotId: string };
-      try { return await promotions.readPlaceSnapshot(actor.topomareUserId, params.snapshotId,version); }
+      try { return await promotions.readPlaceSnapshot(actor.topomareUserId, params.snapshotId); }
       catch (error) { return domainError(error, reply); }
     }));
 
-  server.post(`/v${version}/rockdev/place-promotion-snapshots/:snapshotId/catalog-submission`, async (request, reply) =>
+  server.post(`/v3/rockdev/place-promotion-snapshots/:snapshotId/catalog-submission`, async (request, reply) =>
     authorized(request, reply, "rockdev.curate", async (actor, credential) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
@@ -1244,7 +1227,7 @@ export function createServer(input: {
           actor.topomareUserId,
           params.snapshotId,
           RockdevPlacePromotionSubmitRequestSchema.parse(request.body),
-          rockdbCredential(credential),version,
+          rockdbCredential(credential),
         );
         return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
@@ -1281,39 +1264,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.get("/v3/rockdev/offline/workspace", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      const query = OfflineWorkspaceQuerySchema.parse(request.query);
-      try { return await offline.workspaceManifest(actor.topomareUserId, query.projectId); }
-      catch (error) { return domainError(error, reply); }
-    }));
-
-  server.get("/v3/rockdev/offline/field-project", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      try { return await offline.currentFieldProject(actor.topomareUserId); }
-      catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v3/rockdev/offline/batches", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) {
-        return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      }
-      try {
-        const result = await offline.submitBatchV3(
-          actor.topomareUserId,
-          RockdevOfflineSyncBatchV3Schema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 202).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-
-
-
-  server.put("/v3/rockdev/offline/batches/:batchId/objects/:objectId", {
+  server.put("/v4/rockdev/offline/batches/:batchId/objects/:objectId", {
     bodyLimit: 33_554_432,
   }, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
@@ -1339,7 +1290,7 @@ export function createServer(input: {
 
 
 
-  server.get("/v3/rockdev/offline/batches/:batchId", async (request, reply) =>
+  server.get("/v4/rockdev/offline/batches/:batchId", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });

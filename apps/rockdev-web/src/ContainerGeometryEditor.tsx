@@ -3,12 +3,11 @@ import {
   type RockdevContainerGeometryPreviewRequest, type RockdevGeometryPreviewV2, type RockdevCurrentMapCatalog,
   type RockdevPlaceBrowseEntry, type RockdevPlaceGeometryUpdateRequest, type RockdevPlaceV3, type RockdevRegionCreateV2Request,
 } from "@topomare/rockdev-contracts";
-import { Alert, Button, Collapse, Descriptions, Input, InputNumber, List, Modal, Segmented, Select, Space, Tag, Typography } from "antd";
-import { useEffect, useMemo, useState } from "react";
-import { PlaceMap } from "./PlaceMap.js";
+import { Alert, Button, Collapse, Descriptions, Input, InputNumber, List, Segmented, Select, Space, Tag, Typography } from "antd";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {WorkspacePanel} from "./WorkspacePanel.js";
+import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
 import { PlaceSearchResults } from "./PlaceSearchResults.js";
-import { MapAttribution } from "./MapAttribution.js";
-import { mapStyleSources } from "./map-catalog-api.js";
 import { boundaryFootprint, type BoundaryCoordinate, type PlaceGeometryDraft } from "./place-geometry-map.js";
 import { confirmContainer, createRegion, loadPlaceDetail, previewContainer, updatePlaceGeometry } from "./place-api.js";
 
@@ -45,9 +44,9 @@ function PreviewMembers({preview}:{preview:RockdevGeometryPreviewV2}) {
   </Space>;
 }
 
-export function ContainerGeometryEditor({intent,open,online,mapCatalog,baseSourceId,overlaySourceIds,onClose,onDone}: {
-  intent:ContainerGeometryIntent;open:boolean;online:boolean;mapCatalog:RockdevCurrentMapCatalog|undefined;
-  baseSourceId:string|undefined;overlaySourceIds:string[];onClose:()=>void;
+export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,onDone}: {
+  intent:ContainerGeometryIntent;open:boolean;online:boolean;onMapChange:(state:WorkspaceMapEditing|undefined)=>void;
+  onClose:()=>void;
   onDone:(result?:{notice:string;place?:RockdevPlaceV3})=>void;
 }) {
   const context=intent.mode==="EDIT"?intent.place:intent.mode==="CREATE"?intent.parent:undefined;
@@ -66,7 +65,7 @@ export function ContainerGeometryEditor({intent,open,online,mapCatalog,baseSourc
   const [prepared,setPrepared]=useState<Prepared>(),[preview,setPreview]=useState<RockdevGeometryPreviewV2>();
   const [busy,setBusy]=useState(false),[attempted,setAttempted]=useState(false),[canRevise,setCanRevise]=useState(true);
   const [error,setError]=useState<string>();
-  const [frameKey,setFrameKey]=useState(0);
+  const [frameKey,setFrameKey]=useState(Date.now());
   const [,setClock]=useState(0);
   useEffect(()=>{if(!open||!preview)return;const timer=setInterval(()=>setClock(value=>value+1),30_000);return()=>clearInterval(timer);},[open,preview]);
 
@@ -77,8 +76,6 @@ export function ContainerGeometryEditor({intent,open,online,mapCatalog,baseSourc
     seeds:seeds.flatMap(seed=>seed.location?[{placeId:seed.placeId,name:seed.name,location:seed.location.coordinates}]:[]),
   }),[vertices,labelPoint,preview,selectedVertex,seeds,intent.mode,basis]);
   const frame=useMemo(()=>({key:frameKey,coordinates:draft.vertices.length?draft.vertices:context?.footprint.coordinates[0]??(draft.labelPoint?[draft.labelPoint]:[])}),[frameKey,draft,context]);
-  const attributions=useMemo(()=>mapCatalog?[...new Map(mapStyleSources(mapCatalog,baseSourceId,overlaySourceIds,false)
-    .map(source=>[JSON.stringify([source.attribution.url,source.attribution.text]),source.attribution])).values()]:[],[mapCatalog,baseSourceId,overlaySourceIds]);
   const drawing=!prepared&&(intent.mode!=="CREATE"||basis==="PROVISIONAL");
   const expired=preview!==undefined&&Date.parse(preview.expiresAt)<=Date.now();
   const kind=intent.mode==="REGION"?"Region":intent.mode==="EDIT"?intent.place.kind.toLowerCase():intent.kind.toLowerCase();
@@ -146,15 +143,16 @@ export function ContainerGeometryEditor({intent,open,online,mapCatalog,baseSourc
     finally{setBusy(false);}
   };
 
-  const pick=(longitude:number,latitude:number)=>{
+  const pick=useCallback((longitude:number,latitude:number)=>{
     if(!drawing||busy)return;const point:BoundaryCoordinate=[longitude,latitude];
     if(tool==="LABEL")setLabelPoint(point);
     else if(tool==="MOVE"&&selectedVertex!==undefined)setVertices(rows=>rows.map((row,index)=>index===selectedVertex?point:row));
     else if(tool==="ADD")setVertices(rows=>rows.length<19_999?[...rows,point]:rows);
-  };
+  },[drawing,busy,tool,selectedVertex]);
+  useEffect(()=>{onMapChange(open?{coordinatePicking:drawing&&tool!=="PAN"&&!busy,onCoordinatePick:pick,geometryDraft:draft,geometryFrame:frame}:undefined);
+    return()=>onMapChange(undefined);},[open,drawing,tool,busy,pick,draft,frame,onMapChange]);
 
-  return <Modal title={intent.mode==="EDIT"?`Edit ${name} boundary`:`Create ${kind} with a boundary`} open={open} width={1050}
-    footer={null} maskClosable={false} closable={!busy} keyboard={!busy} onCancel={()=>attempted?onClose():onDone()}>
+  return <WorkspacePanel title={intent.mode==="EDIT"?`Edit ${name} boundary`:`Create ${kind} with a boundary`} open={open} onClose={()=>{if(!busy)onClose();}}>
     <Space direction="vertical" size="middle" style={{width:"100%"}}>
       {error?<Alert type="error" message={error}/>:null}
       {latestPlace&&!prepared?<Button onClick={()=>{
@@ -196,10 +194,6 @@ export function ContainerGeometryEditor({intent,open,online,mapCatalog,baseSourc
             onChange={value=>setLabelFields(fields=>({...fields,longitude:value}))}/></label></Space>
       </>:null}
       <Button size="small" onClick={()=>setFrameKey(value=>value+1)}>Fit boundary on map</Button>
-      <div className="rockdev-boundary-map" style={{width:"100%"}}><PlaceMap hierarchyPlaces={[]} onSelect={()=>undefined} terrainEnabled={false} terrainTool="NONE"
-        online={online} coordinatePicking={drawing&&tool!=="PAN"&&!busy} onCoordinatePick={pick} overlaySourceIds={overlaySourceIds}
-        {...(mapCatalog?{mapCatalog}:{})} {...(baseSourceId?{baseSourceId}:{})} geometryDraft={draft} geometryFrame={frame}/></div>
-      <MapAttribution attributions={attributions}/>
       {intent.mode==="EDIT"?<Input.TextArea aria-label="Boundary change reason" placeholder="Why is the boundary changing?" maxLength={2000} value={reason} disabled={!!prepared||busy} onChange={event=>setReason(event.target.value)}/>:null}
       {preview?<>
         <Descriptions size="small" column={1} items={[
@@ -213,12 +207,13 @@ export function ContainerGeometryEditor({intent,open,online,mapCatalog,baseSourc
       </>:null}
       {prepared?.mode==="EDIT"?<Typography.Text>{prepared.transport==="MERGIN_COMMAND"?"Mergin will publish and reconcile this boundary before it appears in Rockdev.":"Saving updates the curated boundary. It must cover every active located descendant Boulder."}</Typography.Text>:null}
       {prepared?.mode==="REGION"?<Typography.Text>Confirm the name, boundary and label point to create this Region.</Typography.Text>:null}
-      {attempted&&!canRevise?<Alert type="info" message="Retry keeps the exact reviewed request. Close this panel to retain it in the Work draft notice."/>:null}
+      {attempted&&!canRevise?<Alert type="info" message="Retry keeps the exact reviewed request. Close this panel to retain it in the draft notice."/>:null}
       <Space wrap>
+        {!attempted?<Button disabled={busy} onClick={()=>onDone()}>Discard draft</Button>:null}
         {!prepared||prepared.mode==="CREATE"&&!preview?<Button type="primary" loading={busy} disabled={!online} onClick={()=>void prepare()}>{prepared?"Retry preview":intent.mode==="CREATE"?"Preview hierarchy change":"Review boundary"}</Button>
           :<Button type="primary" loading={busy} disabled={!online||expired&&!attempted} onClick={()=>void submit()}>{attempted?"Retry reviewed change":prepared.mode==="CREATE"?"Confirm hierarchy change":prepared.mode==="REGION"?"Create reviewed Region":"Save reviewed boundary"}</Button>}
         {prepared?<Button disabled={busy||!canRevise} onClick={()=>{setPrepared(undefined);setPreview(undefined);setAttempted(false);setError(undefined);}}>Edit and review again</Button>:null}
       </Space>
     </Space>
-  </Modal>;
+  </WorkspacePanel>;
 }

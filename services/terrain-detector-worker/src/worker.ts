@@ -1,3 +1,4 @@
+import { MapPublicationReceiptSchema } from "@topomare/rockdev-contracts";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open,mkdir,rename,rm,lstat,link,copyFile,statfs,readFile,chmod } from "node:fs/promises";
@@ -87,7 +88,7 @@ export class DiscoveryWorker {
   constructor(private readonly config:DiscoveryWorkerConfig,private readonly dependencies:DiscoveryWorkerDependencies={}) {this.fetcher=dependencies.fetch??globalThis.fetch;}
   requestStop():void {this.stopping=true;this.activeController?.abort();}
   private async api(action:string,body:unknown):Promise<unknown|undefined> {
-    const response=await this.fetcher(`${this.config.apiOrigin}/internal/v5/rockdev/discovery/${action}`,{method:"POST",headers:{authorization:`Bearer ${this.config.importToken}`,"content-type":"application/json"},body:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(120_000)});
+    const response=await this.fetcher(`${this.config.apiOrigin}/internal/v6/rockdev/discovery/${action}`,{method:"POST",headers:{authorization:`Bearer ${this.config.importToken}`,"content-type":"application/json"},body:JSON.stringify(body),redirect:"error",signal:AbortSignal.timeout(120_000)});
     if(response.status===204)return undefined;
     if(!response.ok){await response.body?.cancel();throw new Error(`discovery API ${action} failed (${response.status})`);}
     if(!response.body)throw new Error("discovery API omitted response body");
@@ -239,6 +240,15 @@ export class DiscoveryWorker {
     try {
       let receipt:unknown;
       if(work.kind==="SCAN")receipt=await this.scan(work,directory,controller.signal,started);
+      else if(work.kind==="PUBLISH_MAP_LAYERS") {
+        const checkpoint=join(directory,"map-products.sqlite");
+        if(work.checkpoint&&!(await lstat(checkpoint).catch(()=>undefined)))await copyFile(await this.artifactPath(work.checkpoint),checkpoint,constants.COPYFILE_EXCL);
+        const input=join(directory,"map-work.json"),output=join(directory,"map-receipt.json");
+        await atomicJson(input,work.payload);
+        await this.native("publish-discovery-map.py",["--input",input,"--output",output,"--root",this.config.dataRoot,"--image-digest",this.config.imageDigest],controller.signal);
+        const parsed=MapPublicationReceiptSchema.parse(await maybeJson(output));this.peakNativeRssMiB=parsed.resources.peakRssMiB;
+        receipt={...parsed,resources:await this.resources(started)};
+      }
       else if(work.kind==="REGISTER_SOURCE") {
         const input=join(directory,"source-work.json"),output=join(directory,"source-receipt.json");await atomicJson(input,work.payload);
         await this.native("inspect-discovery-source.py",["--input",input,"--output",output,"--acquisition-root",this.config.acquisitionRoot,"--image-digest",this.config.imageDigest],controller.signal);

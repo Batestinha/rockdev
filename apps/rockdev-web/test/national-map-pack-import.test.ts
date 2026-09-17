@@ -1,3 +1,4 @@
+import {emptyMapLayers,emptyScanCoverage} from "../../../scripts/tests/map-layer-fixture.js";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -6,7 +7,7 @@ import { afterEach, describe, it, expect, vi } from "vitest";
 import { canonicalJson, GeographicSearchSnapshotSchema, RockdevMapCatalogV3Schema, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
 import { planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
-import { buildPortableV4 } from "../../../services/map-pack-worker/src/portable-v4.js";
+import { buildPortableV5 } from "../../../services/map-pack-worker/src/portable-v5.js";
 import { verifyAndMountNationalMapPack, openPersistentPmtiles } from "../src/offline-pmtiles.js";
 import { portableImagery, clearPortableImagery } from "../src/portable-map-registry.js";
 
@@ -35,10 +36,11 @@ describe("verified national map bundle import",()=>{
       let map=stores.get(name);if(!map){map=new Map();stores.set(name,map);}
       return {keys:async()=>[...map!.keys()].map(url=>({url})),match:async(key:string|{url:string})=>map!.get(typeof key==="string"?key:key.url)?.clone(),put:async(key:string,response:Response)=>{writes++;map!.set(key,response.clone());}};
     }});
+    vi.stubGlobal("window",{dispatchEvent:()=>true});
     vi.stubGlobal("location",{origin:"https://example.test"});
     const root=await mkdtemp(join(tmpdir(),"national-import-"));
-    const plan=(sourceIds:string[])=>planNationalMapPack(catalog,{schemaVersion:4,requestId:randomUUID(),catalogVersion:catalog.catalogVersion,
-      bounds:{west:-8.63,south:41.14,east:-8.61,north:41.16},maximumZoom:14,sourceIds,includeRouting:false},randomUUID(),new Date().toISOString(), geography);
+    const plan=(sourceIds:string[])=>planNationalMapPack(catalog,{schemaVersion:5,requestId:randomUUID(),catalogVersion:catalog.catalogVersion,
+      bounds:{west:-8.63,south:41.14,east:-8.61,north:41.16},maximumZoom:14,sourceIds,includeRouting:false,layerIds:[]},randomUUID(),new Date().toISOString(), geography,emptyMapLayers,emptyScanCoverage);
     const bundle=async(frozen:NationalMapPackPlan)=>{
       const paths=[];
       for(const [i,binding] of frozen.files.entries()) {
@@ -50,7 +52,7 @@ describe("verified national map bundle import",()=>{
         bytes.writeBigUInt64LE(128n,56);bytes.writeBigUInt64LE(128n,64);bytes[100]=binding.minimumZoom!;bytes[101]=binding.maximumZoom!;
         const path=join(root,`${randomUUID()}-${i}.pmtiles`);await writeFile(path,bytes);paths.push(path);
       }
-      const output=join(root,randomUUID());await buildPortableV4(frozen,paths,output,16*1024**2);
+      const output=join(root,randomUUID());await buildPortableV5(frozen,paths,output,16*1024**2);
       const bytes=await readFile(output);return new File([bytes],`rockdev-portugal-${digest(bytes)}.rockdev-map-pack`);
     };
     try {

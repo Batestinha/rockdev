@@ -296,6 +296,7 @@ services:
       ROCKDEV_MAP_PACK_DATABASE_URL_FILE: /run/secrets/database-url
       ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE: /opt/geospatial/bin/pmtiles
       ROCKDEV_MAP_PACK_ARCHIVE_ROOT: /map-data
+      ROCKDEV_DISCOVERY_DATA_ROOT: /var/lib/rockdev-detector
       ROCKDEV_MAP_PACK_DATA_ROOT: /var/lib/rockdev-map-packs
       ROCKDEV_MAP_PACK_POLL_MILLISECONDS: "5000"
     secrets:
@@ -303,6 +304,7 @@ services:
         source: map_pack_worker_database_url
         target: database-url
     volumes:
+      - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-pack-data, target: /var/lib/rockdev-map-packs, volume: { nocopy: true } }
     networks: [backend, egress]

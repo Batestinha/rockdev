@@ -1,4 +1,4 @@
-import type {DiscoveryScanCoverage as DiscoveryCoverage} from '@topomare/rockdev-contracts';
+import {discoveryCoverageStage,type DiscoveryCoverageMode,type DiscoveryScanCoverage as DiscoveryCoverage} from '@topomare/rockdev-contracts';
 import type {Map as MapLibreMap,GeoJSONSource} from 'maplibre-gl';
 import {scanStages} from './discovery-progress.js';
 import {setMapSourceData} from './map-source-data.js';
@@ -11,10 +11,12 @@ export function scanCoverageStyle(stage:keyof typeof scanStages,{stale=false,pau
     dashed:stage==='PARTIAL'||stage==='AWAITING_DATA'||stage==='QUEUED'||(paused&&stage!=='SCANNED')};
 }
 
-export function discoveryCoverageGeoJson(coverage:DiscoveryCoverage|undefined,visible:boolean,stale:boolean,selected:readonly string[]=[]):GeoJSON.FeatureCollection {
-  return {type:'FeatureCollection',features:visible?(coverage?.features??[]).map(f=>({...f,properties:{id:f.id,stage:f.properties.stage,selected:selected.includes(f.id),
-    label:scanStages[f.properties.stage].symbol+' '+scanStages[f.properties.stage].label,
-    ...scanCoverageStyle(f.properties.stage,{...f.properties,stale})}})):[]};
+export function discoveryCoverageGeoJson(coverage:DiscoveryCoverage|undefined,visible:boolean,stale:boolean,selected:readonly string[]=[],mode:DiscoveryCoverageMode="COMBINED",opacity=1):GeoJSON.FeatureCollection {
+  return {type:'FeatureCollection',features:visible?(coverage?.features??[]).map(f=>{
+    const stage=discoveryCoverageStage(f.properties,mode),style=scanCoverageStyle(stage,{...f.properties,stale});
+    return {...f,properties:{id:f.id,stage,selected:selected.includes(f.id),
+      label:scanStages[stage].symbol+' '+scanStages[stage].label,...style,opacity:style.opacity*opacity}};
+  }):[]};
 }
 
 // Full cells share exact vertices. Drawing a shared edge once avoids overlapping
@@ -30,8 +32,8 @@ export function discoveryGridLines(data:GeoJSON.FeatureCollection):GeoJSON.Featu
   }
   return {type:'FeatureCollection',features:[...edges.values()]};
 }
-export function updateDiscoveryCoverageLayer(map:MapLibreMap,coverage:DiscoveryCoverage|undefined,visible:boolean,stale:boolean,selected:readonly string[]=[]) {
-  const data=discoveryCoverageGeoJson(coverage,visible,stale,selected),source='rockdev-scan-coverage',lines=source+'-edges';
+export function updateDiscoveryCoverageLayer(map:MapLibreMap,coverage:DiscoveryCoverage|undefined,visible:boolean,stale:boolean,selected:readonly string[]=[],mode:DiscoveryCoverageMode="COMBINED",opacity=1) {
+  const data=discoveryCoverageGeoJson(coverage,visible,stale,selected,mode,opacity),source='rockdev-scan-coverage',lines=source+'-edges';
   for(const [id,value] of [[source,data],[lines,discoveryGridLines(data)]] as const) {
     if(!map.getSource(id))map.addSource(id,{type:'geojson',data:value});
     else setMapSourceData(map.getSource(id) as GeoJSONSource,value);

@@ -6,11 +6,10 @@ import { DatabaseSync } from "node:sqlite";
 import {
   canonicalJson,
   GeoJsonPointSchema,
-  RockdevRetainedOfflineSyncBatchSchema,
-  RockdevOfflineOperationV3Schema,
+  RockdevOfflineSyncBatchV4Schema,
   RockdevOfflineOperationV4Schema,
-  type RockdevOfflineOperationV3,
-  type RockdevRetainedOfflineSyncBatch,
+  type RockdevOfflineOperationV4,
+  type RockdevOfflineSyncBatchV4,
 } from "@topomare/rockdev-contracts";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -63,7 +62,7 @@ interface ClaimedBatch {
   objects: OfflineObjectRow[];
 }
 
-export type OfflineSyncBatch = RockdevRetainedOfflineSyncBatch;
+export type OfflineSyncBatch = RockdevOfflineSyncBatchV4;
 
 export interface MerginOfflinePublication {
   projectVersion: number;
@@ -81,8 +80,8 @@ export interface MerginOfflinePublisherTransport {
 }
 
 export const FieldProjectionSnapshotSchema = z.object({
-  schemaVersion: z.union([z.literal(2),z.literal(3)]),
-  fieldSchemaVersion: z.enum(["rockdev-field-v2","rockdev-field-v3"]),
+  schemaVersion: z.literal(3),
+  fieldSchemaVersion: z.literal("rockdev-field-v3"),
   projectionIntentId: z.string().uuid(),
   sourceFeatureId: z.string().uuid(),
   kind: z.enum(["REGION", "AREA", "SECTOR", "BOULDER"]),
@@ -98,8 +97,7 @@ export const FieldProjectionSnapshotSchema = z.object({
   location: GeoJsonPointSchema.nullable(),
   observedAt: z.string().datetime({ offset: true }),
 }).strict().superRefine((place, context) => {
-  if ((place.schemaVersion===3)!==(place.fieldSchemaVersion==="rockdev-field-v3")) context.addIssue({code:z.ZodIssueCode.custom,message:"Projection version and field marker differ"});
-  if ((place.schemaVersion===2 && ((place.kind === "REGION") !== (place.parentFeatureId === null))) || (place.kind === "REGION" && place.parentFeatureId !== null)) {
+  if (place.kind === "REGION" && place.parentFeatureId !== null) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["parentFeatureId"],
       message: "only Regions omit a projection parent" });
   }
@@ -186,7 +184,7 @@ export class MerginOfflinePublisherService {
       if (!claim) return { status: "IDLE" };
       let batch: OfflineSyncBatch;
       try {
-        batch = RockdevRetainedOfflineSyncBatchSchema.parse(claim.payload);
+        batch = RockdevOfflineSyncBatchV4Schema.parse(claim.payload);
         if (claim.sync_schema_version !== batch.schemaVersion || batch.batchId !== claim.id || batch.projectId !== claim.project_id) {
           throw new Error("offline batch identity mismatch");
         }
@@ -250,8 +248,7 @@ export class MerginOfflinePublisherService {
                project.project_path, project.upstream_project_id
         FROM rockdev.offline_sync_batches AS batch
         JOIN rockdev.mergin_projects AS project ON project.id = batch.project_id
-        WHERE ((batch.sync_schema_version = 3 AND project.field_schema_version = 'rockdev-field-v2')
-          OR (batch.sync_schema_version = 4 AND project.field_schema_version = 'rockdev-field-v3'))
+        WHERE batch.sync_schema_version = 4 AND project.field_schema_version = 'rockdev-field-v3'
           AND ((batch.stage = 'QUEUED' AND batch.submission_state = 'NEVER_ATTEMPTED')
             OR (batch.stage = 'PUBLISHING' AND batch.submission_state = 'SUBMISSION_ATTEMPTED'
               AND batch.publishing_started_at < clock_timestamp() - ($1::text || ' seconds')::interval))
@@ -298,10 +295,10 @@ export class MerginOfflinePublisherService {
         SET stage = 'PUBLISHING', publishing_started_at = clock_timestamp(),
             submission_state = 'SUBMISSION_ATTEMPTED',
             submission_attempted_at = COALESCE(submission_attempted_at, clock_timestamp())
-        WHERE id = $1 AND sync_schema_version IN (3,4) RETURNING submission_attempted_at
+        WHERE id = $1 AND sync_schema_version = 4 RETURNING submission_attempted_at
       `, [candidate.id]);
       const attemptedAt = marked.rows[0]?.submission_attempted_at;
-      if (!attemptedAt) throw new Error("offline v3 attempt timestamp was not recorded");
+      if (!attemptedAt) throw new Error("offline v4 attempt timestamp was not recorded");
       const evidence = {
         batchId: candidate.id,
         projectVersionObserved: safeDatabaseInteger(candidate.base_project_version,"offline base project version"),
@@ -424,7 +421,7 @@ export class MerginOfflinePublisherService {
         [claim.id, code],
       );
       if (updated.rowCount === 1) {
-        const batch = RockdevRetainedOfflineSyncBatchSchema.parse(claim.payload);
+        const batch = RockdevOfflineSyncBatchV4Schema.parse(claim.payload);
         await this.recordV3Receipt(client, claim, batch, { terminalStage: "FAILED", failureCode: code });
       }
       await client.query("COMMIT");
@@ -437,7 +434,7 @@ export class MerginOfflinePublisherService {
   private async recordV3Receipt(
     client: PoolClient,
     claim: ClaimedBatch,
-    batch: RockdevRetainedOfflineSyncBatch,
+    batch: RockdevOfflineSyncBatchV4,
     result: {
       terminalStage: "MERGIN_COMMITTED" | "FAILED";
       merginProjectVersion?: number;
@@ -493,8 +490,8 @@ export class MerginCeOfflinePublisherTransport implements
     batch: OfflineSyncBatch;
     objects: OfflineObjectRow[];
   }): Promise<MerginOfflinePublication> {
-    try { RockdevRetainedOfflineSyncBatchSchema.parse(input.batch); }
-    catch { throw new TerminalPublicationError("contract_invalid", "only offline sync-v3 may be published"); }
+    try { RockdevOfflineSyncBatchV4Schema.parse(input.batch); }
+    catch { throw new TerminalPublicationError("contract_invalid", "only offline sync-v4 may be published"); }
     if (Date.parse(input.credential.expiresAt) <= Date.now() + 5_000) {
       throw new Error("Mergin credential lease is too close to expiry");
     }
@@ -566,7 +563,7 @@ export class MerginCeOfflinePublisherTransport implements
       const path = join(workspace, GEOPACKAGE_PATH);
       await writeFile(path, gpkg, { mode: 0o600 });
       const database = new DatabaseSync(path, { allowExtension: false });
-      try { applyOfflineOperations(database, input.batch.operations, input.batch.objects, input.batch.schemaVersion); }
+      try { applyOfflineOperations(database, input.batch.operations, input.batch.objects); }
       finally { database.close(); }
       const updatedGeoPackage = await readFile(path);
       const uploads = [
@@ -899,7 +896,7 @@ export function applyFieldProjection(
     if (schema?.schema_version !== projection.fieldSchemaVersion) {
       throw new TerminalPublicationError(
         "field_schema_mismatch",
-        "Projection target is not a rockdev-field-v2 GeoPackage",
+        "Projection target is not a rockdev-field GeoPackage",
       );
     }
     const expectedParentKinds = projection.kind === "AREA" ? ["REGION", "AREA"]
@@ -1003,19 +1000,18 @@ export function applyFieldProjection(
 
 export function applyOfflineOperations(
   database: DatabaseSync,
-  operations: RockdevOfflineOperationV3[],
-  objects: RockdevRetainedOfflineSyncBatch["objects"] = [],
-  batchVersion: 3 | 4 = 3,
+  operations: RockdevOfflineOperationV4[],
+  objects: RockdevOfflineSyncBatchV4["objects"] = [],
 ): void {
   database.exec("PRAGMA foreign_keys = ON; BEGIN IMMEDIATE");
   const pendingCreationFeatures = new Map<string, string>();
   try {
     const schema = database.prepare("SELECT schema_version FROM topomare_field_schema WHERE singleton = 1").get();
-    if (schema?.schema_version !== (batchVersion === 4 ? "rockdev-field-v3" : "rockdev-field-v2")) {
+    if (schema?.schema_version !== "rockdev-field-v3") {
       throw new TerminalPublicationError("field_schema_mismatch", "Offline batch and GeoPackage field versions differ");
     }
     for (const operation of operations) {
-      applyV3Operation(database, (batchVersion === 4 ? RockdevOfflineOperationV4Schema : RockdevOfflineOperationV3Schema).parse(operation), objects, pendingCreationFeatures, batchVersion);
+      applyCurrentOperation(database, RockdevOfflineOperationV4Schema.parse(operation), objects, pendingCreationFeatures);
     }
     database.exec("COMMIT");
   } catch (error) {
@@ -1024,12 +1020,11 @@ export function applyOfflineOperations(
   }
 }
 
-function applyV3Operation(
+function applyCurrentOperation(
   database: DatabaseSync,
-  operation: RockdevOfflineOperationV3,
-  objects: RockdevRetainedOfflineSyncBatch["objects"],
+  operation: RockdevOfflineOperationV4,
+  objects: RockdevOfflineSyncBatchV4["objects"],
   created: Map<string, string>,
-  batchVersion: 3 | 4,
 ): void {
   const resolveReference = (reference: {
     referenceKind: "ASSIGNED_PLACE";
@@ -1044,7 +1039,7 @@ function applyV3Operation(
     if (!featureId) {
       throw new TerminalPublicationError(
         "pending_creation_projection_missing",
-        "Earlier field-v2 creation could not be resolved",
+        "Earlier field creation could not be resolved",
       );
     }
     return featureId;
@@ -1077,7 +1072,7 @@ function applyV3Operation(
       if (updated.changes !== 1) {
         throw new TerminalPublicationError(
           "place_name_conflict",
-          "Field-v2 rename lost its expected name or revision check",
+          "Field rename lost its expected name or revision check",
         );
       }
       return;
@@ -1089,14 +1084,14 @@ function applyV3Operation(
       const updated = database.prepare(`
         UPDATE development_places
         SET lifecycle = ?, aggregate_revision = aggregate_revision + 1, observed_at = ?
-        WHERE id = ? AND (kind <> 'BOULDER' OR (? = 4 AND parent_id IS NULL))
+        WHERE id = ? AND (kind <> 'BOULDER' OR parent_id IS NULL)
           AND (? IS NULL OR aggregate_revision = ?)
-      `).run(operation.lifecycle, operation.observedAt, featureId, batchVersion,
+      `).run(operation.lifecycle, operation.observedAt, featureId,
         expectedRevision ?? null, expectedRevision ?? null);
       if (updated.changes !== 1) {
         throw new TerminalPublicationError(
           "place_transition_conflict",
-          "Field-v2 transition lost its kind or revision check",
+          "Field transition lost its kind or revision check",
         );
       }
       return;
@@ -1123,7 +1118,7 @@ function applyV3Operation(
       if (updated.changes !== 1) {
         throw new TerminalPublicationError(
           "boulder_position_conflict",
-          "Field-v2 Boulder position lost its kind or revision check",
+          "Field Boulder position lost its kind or revision check",
         );
       }
       return;
@@ -1136,7 +1131,7 @@ function applyV3Operation(
       if (!boulder) {
         throw new TerminalPublicationError(
           "boulder_projection_missing",
-          "Photo Boulder is absent from the field-v2 projection",
+          "Photo Boulder is absent from the field projection",
         );
       }
       const object = objects.find((candidate) => candidate.objectId === operation.objectId);

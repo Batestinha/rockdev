@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
   canonicalJson,
-  ROCKDEV_OFFLINE_SYNC_V3_CONTRACT,
+  ROCKDEV_OFFLINE_SYNC_V4_CONTRACT,
 } from "@topomare/rockdev-contracts";
 import {
   deriveOfflineV3PlaceDeltas,
@@ -25,7 +25,7 @@ describe("offline v3 reconciliation deltas", () => {
     const service=new MerginReconciliationService({} as never,{} as never);
     const result=(service as unknown as {classifyChanges(version:unknown):{
       applicable:unknown[];quarantine:{payload:unknown;reasonCode:string;sourceChangeCount:number}[];
-    }}).classifyChanges({fieldSchemaVersion:"rockdev-field-v2",changes:[...retired,photo]});
+    }}).classifyChanges({fieldSchemaVersion:"rockdev-field-v3",changes:[...retired,photo]});
     expect(result.applicable).toEqual([photo]);
     expect(result.quarantine.map(item=>item.payload)).toEqual(retired);
     expect(result.quarantine.every(item=>item.reasonCode==="field_schema_entity_mismatch"&&item.sourceChangeCount===1)).toBe(true);
@@ -75,7 +75,7 @@ describe("offline v3 reconciliation deltas", () => {
     await expect(apply(
       client,
       "00000000-0000-4000-8000-000000000016",
-      { id: "rockdev-field-v2", field_schema_version: "rockdev-field-v2" },
+      { id: "rockdev-field-v3", field_schema_version: "rockdev-field-v3" },
       {},
       actorUserId,
       {},
@@ -196,12 +196,12 @@ describe("offline v3 reconciliation deltas", () => {
     const assignedAreaFeature = "00000000-0000-4000-8000-000000000103";
     const photoObject = "00000000-0000-4000-8000-000000000104";
     const batch = {
-      schemaVersion: 3,
-      contract: ROCKDEV_OFFLINE_SYNC_V3_CONTRACT,
+      schemaVersion: 4, fieldSchemaVersion:"rockdev-field-v3",
+      contract: ROCKDEV_OFFLINE_SYNC_V4_CONTRACT,
       batchId: "00000000-0000-4000-8000-000000000105",
       deviceId: "00000000-0000-4000-8000-000000000106",
       sequence: 9,
-      projectId: "rockdev-field-v2",
+      projectId: "rockdev-field-v3",
       baseProjectVersion: 12,
       createdAt: "2026-09-07T10:00:00.000Z",
       submissionState: "NEVER_ATTEMPTED",
@@ -291,12 +291,12 @@ describe("offline v3 reconciliation deltas", () => {
 
   it("recovers a committed v3 batch only from its exact immutable version marker", async () => {
     const batch = {
-      schemaVersion: 3 as const,
-      contract: ROCKDEV_OFFLINE_SYNC_V3_CONTRACT,
+      schemaVersion: 4 as const, fieldSchemaVersion:"rockdev-field-v3" as const,
+      contract: ROCKDEV_OFFLINE_SYNC_V4_CONTRACT,
       batchId: "00000000-0000-4000-8000-000000000201",
       deviceId: "00000000-0000-4000-8000-000000000202",
       sequence: 10,
-      projectId: "rockdev-field-v2",
+      projectId: "rockdev-field-v3",
       baseProjectVersion: 12,
       createdAt: "2026-09-07T11:00:00.000Z",
       submissionState: "NEVER_ATTEMPTED" as const,
@@ -322,10 +322,10 @@ describe("offline v3 reconciliation deltas", () => {
       provenanceKind: "MERGIN_NATIVE_GPKG_V1" as const,
       providerNamespace: "topomare-ce",
       upstreamProjectId: "00000000-0000-4000-8000-000000000206",
-      projectPath: "topomare/rockdev-field-v2",
+      projectPath: "topomare/rockdev-field-v3",
       projectVersion: 13,
       versionManifestSha256: "a".repeat(64),
-      fieldSchemaVersion: "rockdev-field-v2",
+      fieldSchemaVersion: "rockdev-field-v3",
       merginAuthor: "field-scout",
       publicationMarkers: [{
         kind: "OFFLINE_BATCH" as const,
@@ -346,7 +346,7 @@ describe("offline v3 reconciliation deltas", () => {
     };
     const actorUserId = "00000000-0000-4000-8000-000000000207";
     const queries: string[] = [];
-    let retainedVersion = 3;
+    let retainedVersion = 4;
     const client = {
       query: vi.fn(async (sqlInput: string) => {
         const sql = sqlInput.replaceAll(/\s+/gu, " ").trim();
@@ -382,7 +382,7 @@ describe("offline v3 reconciliation deltas", () => {
 
     await expect(recover(client, {
       id: batch.projectId,
-      field_schema_version: "rockdev-field-v2",
+      field_schema_version: "rockdev-field-v3",
     }, finalVersion, actorUserId)).resolves.toBeUndefined();
     expect(queries.some((sql) => sql.startsWith("UPDATE rockdev.offline_sync_batches")))
       .toBe(true);
@@ -392,7 +392,7 @@ describe("offline v3 reconciliation deltas", () => {
       sql.includes("rockdev.offline.batch.mergin_commit_recovered"))).toBe(true);
     for (retainedVersion of [1,2]) {
       queries.length = 0;
-      await expect(recover(client, {id:batch.projectId,field_schema_version:"rockdev-field-v2"},
+      await expect(recover(client, {id:batch.projectId,field_schema_version:"rockdev-field-v3"},
         finalVersion,actorUserId)).rejects.toMatchObject({code:"offline_publication_identity_mismatch"});
       expect(queries.some((sql) => /^(UPDATE|INSERT)/u.test(sql))).toBe(false);
     }

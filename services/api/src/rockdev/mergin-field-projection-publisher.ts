@@ -32,7 +32,7 @@ interface ProjectionClaimBlocked {
 }
 
 interface MissingAncestorRow {
-  field_schema_version: "rockdev-field-v2" | "rockdev-field-v3";
+  field_schema_version: "rockdev-field-v3";
   target_project_id: string;
   container_place_id: string;
   kind: "REGION" | "AREA" | "SECTOR";
@@ -182,7 +182,7 @@ export class MerginFieldProjectionPublisherService {
         WHERE work.status = 'PENDING'
           AND work.next_attempt_at <= clock_timestamp()
           AND project.enabled
-          AND project.field_schema_version = intent.field_schema_version
+          AND project.field_schema_version = intent.field_schema_version AND intent.field_schema_version='rockdev-field-v3'
           ${placeCommandsAvailable?`AND NOT EXISTS(
             SELECT 1 FROM rockdev.place_mergin_commands command
             JOIN rockdev.current_place_mergin_command_status state ON state.command_id=command.id
@@ -445,7 +445,7 @@ export class MerginFieldProjectionPublisherService {
     for (const parent of missing.rows) {
       const intentId = randomUUID();
       const snapshot = FieldProjectionSnapshotSchema.parse({
-        schemaVersion: parent.field_schema_version === "rockdev-field-v3" ? 3 : 2,
+        schemaVersion: 3,
         fieldSchemaVersion: parent.field_schema_version,
         projectionIntentId: intentId,
         sourceFeatureId: parent.container_place_id,

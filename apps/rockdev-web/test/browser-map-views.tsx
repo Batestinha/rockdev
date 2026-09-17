@@ -5,7 +5,7 @@ import maplibregl from "maplibre-gl";
 import { WorkspaceMap } from "../src/WorkspaceMap.js";
 import { google3DConfiguration, type MapViewMode } from "../src/map-view-policy.js";
 import "../src/styles.css";
-import type {DiscoveryCoverage} from '@topomare/rockdev-contracts';
+import type {DiscoveryScanCoverage} from '@topomare/rockdev-contracts';
 
 const fixture: any = (window as any).viewFixture = { sdkLoads: 0, creations: 0, maps: [], reports: [] };
 const addControl = maplibregl.Map.prototype.addControl;
@@ -42,12 +42,13 @@ const candidate = { candidateId: "candidate-one", candidateKind: "BOULDER", stat
 const candidateItems = [candidate,
   { ...candidate, candidateId: "candidate-two", candidateKind: "LOW_CLIFF", location: { type: "Point", coordinates: [-9.092, 38.441] } },
   { ...candidate, candidateId: "candidate-three", candidateKind: "CLIFF_TO_APRON", location: { type: "Point", coordinates: [-9.093, 38.441] } }];
-const counts={total:1,queued:0,running:0,completed:1,retrying:0};
-const scanCoverage:DiscoveryCoverage={schemaVersion:5,contract:'topomare.rockdev.discovery-coverage.v5',generatedAt:new Date().toISOString(),
+const counts={total:1,queued:0,running:0,completed:1,retrying:0,skipped:0,unavailable:0};
+const facts={measuredAreaSquareMetres:512**2,validAreaSquareMetres:512**2,processedAreaSquareMetres:512**2,sourceRevisions:[],sourcesTruncated:false};
+const scanCoverage:DiscoveryScanCoverage={schemaVersion:7,contract:'topomare.rockdev.discovery-coverage.v7',generatedAt:new Date().toISOString(),summaryScope:'VISIBLE_CELLS',
   aggregated:false,cellSizeMetres:512,summary:null,features:[{type:'Feature',id:'scan-one',geometry:{type:'Polygon',coordinates:[[
     [-9.093,38.439],[-9.089,38.439],[-9.089,38.443],[-9.093,38.443],[-9.093,38.439]]]},
     properties:{id:'scan-one',stage:'SCANNED',paused:false,retrying:0,needsAttention:0,updating:false,areas:1,scans:counts,lidar:counts,
-      imagery:{total:0,queued:0,running:0,completed:0,retrying:0},lastCompletedAt:new Date().toISOString(),retryAt:null,failureCode:null,candidateCount:0,center:[-9.091,38.441]}}]};
+      imagery:counts,lastCompletedAt:new Date().toISOString(),retryAt:null,failureCode:null,cellAreaSquareMetres:512**2,sourceCoverage:{lidar:facts,imagery:facts},center:[-9.091,38.441]}}]};
 function Harness() {
   const [mode, setMode] = useState<MapViewMode>("DGT_2D"), [active, setActive] = useState(true), [mounted, setMounted] = useState(true);
   const [selected, setSelected] = useState<string>(), [selectedCandidate, setSelectedCandidate] = useState<string>();
@@ -67,7 +68,7 @@ function Harness() {
     hierarchyPlaces={places} selectedPlaceId={selected}
     detectorCandidates={candidateItems.filter(item => !candidateKind || item.candidateKind === candidateKind) as any} showDetectorCandidates={candidates}
     selectedDetectorCandidateId={selectedCandidate} overlaySourceIds={[]} terrainEnabled={false} terrainTool="NONE"
-    scanCoverage={scanCoverage} showScanCoverage={coverageVisible&&candidates} scanCoverageStale={coverageStale} onScanCoverageSelect={setSelectedScan}
+    scanCoverage={scanCoverage} showScanCoverage={coverageVisible} scanCoverageStale={coverageStale} onScanCoverageSelect={setSelectedScan}
     coordinatePicking={editing} onCoordinatePick={() => { fixture.picks = (fixture.picks ?? 0) + 1; }}
     onSelect={id => { setSelected(id); setSelectedCandidate(undefined); }}
     onDetectorCandidateSelect={id => { setSelectedCandidate(id); setSelected(undefined); }}

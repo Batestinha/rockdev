@@ -13,7 +13,7 @@ import {
   validatePlaceCommandPublication, type PlaceCommandPublicationInput, type PlaceCommandNativeProofRequest,
 } from "../src/rockdev/mergin-place-command-transport.js";
 
-const schema=await readFile(new URL("../../../ops/mergin-project-v2/rockdev-field-v2.sql",import.meta.url),"utf8");
+const schema=await readFile(new URL("../../../ops/mergin-project-v3/rockdev-field-v3.sql",import.meta.url),"utf8");
 const config=await readFile(new URL("./fixtures/mergin-ce-2025-7-3/config.json",import.meta.url),"utf8");
 const point={type:"Point" as const,coordinates:[-9,38] as [number,number]};
 const moved={type:"Point" as const,coordinates:[-9.01,38.01] as [number,number]};
@@ -28,7 +28,7 @@ afterEach(async()=>{await Promise.all(files.splice(0).map(path=>rm(path,{force:t
 function input(operation:RockdevPlaceMerginCommandRequest["operation"]="RENAME"):PlaceCommandPublicationInput {
   const boulder=operation==="BOULDER_POSITION",placeId=randomUUID(),featureId=nativeIds[boulder?3:2]!;
   const basis={placeId,parentId:randomUUID(),name:boulder?"Native BOULDER":"Native SECTOR",aggregateRevision:1,geometryRevision:1,
-    sourceProjectId:"rockdev-field-v2",sourceFeatureId:featureId,...(boulder?
+    sourceProjectId:"rockdev-field-v3",sourceFeatureId:featureId,...(boulder?
       {kind:"BOULDER",location:point,positionSource:"MERGIN"}:{kind:"SECTOR",lifecycle:"SCOUTED",labelPoint:point,footprint:polygon,footprintMode:"CURATED"})};
   const request={mutationId:randomUUID(),expectedAggregateRevision:1,expectedGeometryRevision:1,expectedSourceProjectVersion:3,
     reason:"Verified command",operation,...(operation==="RENAME"?{name:"Corrected Sector"}:operation==="LIFECYCLE"?{lifecycle:"ARCHIVED"}:
@@ -37,7 +37,7 @@ function input(operation:RockdevPlaceMerginCommandRequest["operation"]="RENAME")
     ...(operation==="RENAME"?{name:"Corrected Sector"}:operation==="LIFECYCLE"?{lifecycle:"ARCHIVED"}:
       operation==="BOULDER_POSITION"?{location:moved,positionSource:"GPS"}:{labelPoint:moved,footprint:polygon,footprintMode:"CURATED"})};
   return validatePlaceCommandPublication({command:{schemaVersion:1,contract:"topomare.rockdev.place-mergin-command.v1",commandId:randomUUID(),
-    placeId,placeKind:boulder?"BOULDER":"SECTOR",source:{projectId:"rockdev-field-v2",featureId,fieldSchemaVersion:"rockdev-field-v2"},
+    placeId,placeKind:boulder?"BOULDER":"SECTOR",source:{projectId:"rockdev-field-v3",featureId,fieldSchemaVersion:"rockdev-field-v3"},
     actor:{kind:"PLATFORM_USER",subject:actorId},request,requestSha256:hash(request),status:"publishing",statusRevision:2,createdAt:instant,statusAt:instant},
     basis,basisSha256:hash(basis),result,parentFeatureId:nativeIds[boulder?2:1]});
 }
@@ -234,12 +234,12 @@ describe("native command publication and uncertain-commit recovery",()=>{
 async function readerProof(fake:Awaited<ReturnType<typeof fakeMergin>>,command:PlaceCommandPublicationInput) {
   const reader=new MerginCe2025_7_3HttpTransport({baseUrl:"https://mergin.example.test",providerNamespace:"fixture-mergin",
     readCredential:async()=>({login:"fixture-native-reader",password:"isolated-reader-password"}),fetch:fake.fetcher,
-    extractGeoPackage:async()=>({fieldSchemaVersion:"rockdev-field-v2",changes:[{operation:"UPSERT",entityKind:"DEVELOPMENT_PLACE",
+    extractGeoPackage:async()=>({fieldSchemaVersion:"rockdev-field-v3",changes:[{operation:"UPSERT",entityKind:"DEVELOPMENT_PLACE",
       featureId:command.command.source.featureId,payload:{name:command.result.name}}]})});
   // Native extraction is an explicit stub; the proof itself reads and compares
   // both real SQLite GeoPackages independently of this extractor result.
   const intake=await reader.readFinalProjectVersion({providerNamespace:"fixture-mergin",expectedProjectId:upstream,
-    projectPath:"field/rockdev",expectedVersion:4,fieldSchemaVersion:"rockdev-field-v2"}) as {
+    projectPath:"field/rockdev",expectedVersion:4,fieldSchemaVersion:"rockdev-field-v3"}) as {
       versionManifestSha256:string;merginAuthor:string;sourceGeoPackageSha256:string};
   const request:PlaceCommandNativeProofRequest={publication:command,providerNamespace:"fixture-mergin",expectedProjectId:upstream,
     projectPath:"field/rockdev",expectedVersionManifestSha256:intake.versionManifestSha256,

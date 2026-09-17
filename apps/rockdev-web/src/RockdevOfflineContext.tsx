@@ -263,6 +263,7 @@ export function RockdevOfflineProvider({
       const connection = (navigator as Navigator & { connection?: { type?: string } }).connection;
       for (const batch of await store.pendingBatches()) {
         if (storeRef.current !== store) break;
+        if(batch.schemaVersion!==4){failed=true;setStatus('Retained work from a retired field project needs administrator reconciliation. The original batch and media remain saved.');continue;}
         if (!mobileAllowed && connection?.type === "cellular" &&
             batch.objects.some((object) => object.byteSize >= 5 * 1024 * 1024)) {
           waitingForWifi = true;

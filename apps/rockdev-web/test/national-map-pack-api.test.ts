@@ -5,8 +5,8 @@ import { mountedRoutingResponse, replacePortableRouting, PORTABLE_ROUTING_CACHE 
 
 vi.mock("@topomare/rockdev-web-ui",()=>({apiRequest:vi.fn()}));
 const id="00000000-0000-4000-8000-000000000001",other="00000000-0000-4000-8000-000000000002";
-const input={schemaVersion:4 as const,requestId:id,catalogVersion:"national-test",bounds:{west:-8.63,south:41.14,east:-8.61,north:41.16},maximumZoom:14,sourceIds:["ortofotos"],includeRouting:false};
-const status={schemaVersion:4 as const,packId:id,requestId:id,state:"QUEUED" as const,catalogVersion:input.catalogVersion,bounds:input.bounds,
+const input={schemaVersion:5 as const,requestId:id,catalogVersion:"national-test",bounds:{west:-8.63,south:41.14,east:-8.61,north:41.16},maximumZoom:14,sourceIds:["ortofotos"],includeRouting:false,layerIds:[]};
+const status={schemaVersion:5 as const,packId:id,requestId:id,state:"QUEUED" as const,catalogVersion:input.catalogVersion,bounds:input.bounds,
   completedFiles:0,totalFiles:3,requestedAt:"2026-09-14T00:00:00.000Z",expiresAt:null,fileName:null,sha256:null,byteSize:0,failureCode:null};
 afterEach(()=>{vi.unstubAllGlobals();vi.resetAllMocks();});
 
@@ -15,7 +15,7 @@ describe("national download transport and mounted routing",()=>{
     const api=vi.mocked(apiRequest);
     api.mockResolvedValueOnce(new Response(JSON.stringify(status)));
     expect(await createNationalMapPack(input)).toEqual(status);
-    expect(api).toHaveBeenCalledWith("/v4/rockdev/map-packs",expect.objectContaining({method:"POST"}));
+    expect(api).toHaveBeenCalledWith("/v5/rockdev/map-packs",expect.objectContaining({method:"POST"}));
     expect(JSON.parse(api.mock.calls[0]![1]!.body as string)).toEqual(input);
     for(const changed of [{...status,requestId:other},{...status,catalogVersion:"foreign"},{...status,bounds:{...status.bounds,east:-8.60}}]) {
       api.mockResolvedValueOnce(new Response(JSON.stringify(changed)));

@@ -149,6 +149,8 @@ export class RockdevFieldProjectionService {
         FOR UPDATE OF work
       `, [request.projectionId, placeId]);
       const row = projection.rows[0];
+      if(row&&row.field_schema_version!=='rockdev-field-v3')throw new RockdevFieldProjectionError(
+        'projection_not_blocked','This field project is retired. Its retained projection history cannot be retried.');
       if (!row) {
         throw new RockdevFieldProjectionError(
           "projection_not_found",

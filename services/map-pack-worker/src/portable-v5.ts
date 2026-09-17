@@ -14,11 +14,11 @@ export async function digestNationalPackFile(path:string,maximum=8_589_934_592):
     return {sha256:digest.digest("hex"),byteSize:stat.size};
   } finally {await h.close();}
 }
-export async function buildPortableV4(plan:NationalMapPackPlan,paths:string[],outputPath:string,maximumOutputBytes:number):Promise<void> {
+export async function buildPortableV5(plan:NationalMapPackPlan,paths:string[],outputPath:string,maximumOutputBytes:number):Promise<void> {
   if(paths.length!==plan.files.length)throw new Error("Map input count differs from plan");
   const files:NationalMapPackManifest["files"]=[];
   for(const [index,path] of paths.entries())files.push({...plan.files[index]!,...await digestNationalPackFile(path)});
-  const unsigned={schemaVersion:4 as const,contract:"topomare.rockdev.map-pack.v4" as const,plan,planSha256:mapDigest(plan),files};
+  const unsigned={schemaVersion:5 as const,contract:"topomare.rockdev.map-pack.v5" as const,plan,planSha256:mapDigest(plan),files};
   const manifest=NationalMapPackManifestSchema.parse({...unsigned,manifestSha256:mapDigest(unsigned)});
   const bytes=Buffer.from(canonicalJson(manifest));
   const total=512+padded(bytes.length)+files.reduce((n,f)=>n+512+padded(f.byteSize),0)+1024;
@@ -35,7 +35,7 @@ export async function buildPortableV4(plan:NationalMapPackPlan,paths:string[],ou
     await writeFully(h,Buffer.alloc(1024));await h.sync();
   } finally {await h.close();}
 }
-export async function verifyPortableV4(path:string):Promise<{manifest:NationalMapPackManifest;sha256:string;byteSize:number}> {
+export async function verifyPortableV5(path:string):Promise<{manifest:NationalMapPackManifest;sha256:string;byteSize:number}> {
   const h=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW),outer=createHash("sha256");
   try {
     const stat=await h.stat();if(!stat.isFile()||stat.size<1536||stat.size>MAX_BYTES)throw new Error("Map bundle exceeds its storage bound");

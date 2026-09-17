@@ -699,6 +699,6 @@ export type RockdevBootstrapV3 = z.infer<typeof RockdevBootstrapV3Schema>;
 
 export const RockdevBootstrapV4Schema = RockdevBootstrapV3Schema.extend({
   schemaVersion: z.literal(4), contract: z.literal("topomare.rockdev.bootstrap.v4"),
-  formats: z.object({ workspace: z.literal(7), sync: z.literal(4), mapCatalog: z.literal(4), mapPack: z.literal(4) }).strict(),
+  formats: z.object({ workspace: z.literal(7), sync: z.literal(4), mapCatalog: z.literal(4), mapPack: z.literal(5) }).strict(),
 }).strict();
 export type RockdevBootstrapV4 = z.infer<typeof RockdevBootstrapV4Schema>;

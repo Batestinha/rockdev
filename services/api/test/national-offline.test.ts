@@ -40,9 +40,11 @@ describe("national ordered offline publication", () => {
     const database = new DatabaseSync(path);
     try {
       database.exec(await readFile(new URL("../../../ops/mergin-project-v3/rockdev-field-v3.sql", import.meta.url), "utf8"));
-      expect(() => applyOfflineOperations(database, batch.operations, batch.objects, 3)).toThrow(/versions differ/);
+      database.exec("PRAGMA ignore_check_constraints=ON; UPDATE topomare_field_schema SET schema_version = 'rockdev-field-v2'; PRAGMA ignore_check_constraints=OFF");
+      expect(() => applyOfflineOperations(database, batch.operations, batch.objects)).toThrow(/versions differ/);
+      database.exec("UPDATE topomare_field_schema SET schema_version = 'rockdev-field-v3'");
       expect(database.prepare("SELECT count(*) AS n FROM development_places").get()?.n).toBe(0);
-      applyOfflineOperations(database, batch.operations, batch.objects, 4);
+      applyOfflineOperations(database, batch.operations, batch.objects);
       expect(database.prepare("SELECT id,parent_id,name,lifecycle,aggregate_revision,geometry_revision FROM development_places").get())
         .toMatchObject({ id: feature, parent_id: null, name: "Visited Boulder", lifecycle: "SCOUTED", aggregate_revision: 4, geometry_revision: 2 });
       expect(database.prepare("SELECT boulder_id,sha256 FROM photo_submissions").get()).toMatchObject({ boulder_id: feature, sha256: "a".repeat(64) });

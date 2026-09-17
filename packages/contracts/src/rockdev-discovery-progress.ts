@@ -5,14 +5,21 @@ import {RockdevGeoJsonAreaSchema} from './rockdev-map.js';
 export const DiscoveryStageSchema=z.enum(['AWAITING_DATA','DOWNLOADING','PREPARING','QUEUED','SCANNING','PARTIAL','SCANNED','SKIPPED','NO_COVERAGE']);
 export const DiscoveryWorkCountsSchema=z.object({total:z.number().int().nonnegative(),queued:z.number().int().nonnegative(),
   running:z.number().int().nonnegative(),completed:z.number().int().nonnegative(),retrying:z.number().int().nonnegative(),skipped:z.number().int().nonnegative().default(0),unavailable:z.number().int().nonnegative().default(0)}).strict();
-export const DiscoveryCoveragePropertiesSchema=z.object({id:z.string().min(1).max(160),stage:DiscoveryStageSchema,
+export const DiscoverySourceCoverageSchema=z.object({
+  measuredAreaSquareMetres:z.number().nonnegative(),
+  validAreaSquareMetres:z.number().nonnegative().nullable(),
+  processedAreaSquareMetres:z.number().nonnegative().nullable(),
+  sourceRevisions:z.array(z.string().regex(/^[a-f0-9]{64}$/u)).max(32),sourcesTruncated:z.boolean(),
+}).strict();
+export const DiscoveryScanCoveragePropertiesSchema=z.object({id:z.string().min(1).max(160),stage:DiscoveryStageSchema,
   paused:z.boolean(),retrying:z.number().int().nonnegative(),needsAttention:z.number().int().nonnegative(),
   updating:z.boolean(),areas:z.number().int().nonnegative(),scans:DiscoveryWorkCountsSchema,
   lidar:DiscoveryWorkCountsSchema,imagery:DiscoveryWorkCountsSchema,
   lastCompletedAt:IsoDateTimeSchema.nullable(),retryAt:IsoDateTimeSchema.nullable(),failureCode:z.string().max(128).nullable(),
-  candidateCount:z.number().int().nonnegative(),center:z.tuple([z.number(),z.number()]),
+  center:z.tuple([z.number(),z.number()]),cellAreaSquareMetres:z.number().positive(),
+  sourceCoverage:z.object({lidar:DiscoverySourceCoverageSchema,imagery:DiscoverySourceCoverageSchema}).strict(),
 }).strict();
-const WorkSchema=z.object({id:UuidSchema,kind:z.enum(['SCAN','REGISTER_SOURCE','TRAIN','EVALUATE','DOWNLOAD']),
+const WorkSchema=z.object({id:UuidSchema,kind:z.enum(['SCAN','REGISTER_SOURCE','TRAIN','EVALUATE','DOWNLOAD','PUBLISH_MAP_LAYERS']),
   modality:z.enum(['LIDAR','VISUAL']).nullable(),stage:DiscoveryStageSchema,
   center:z.tuple([z.number(),z.number()]).nullable(),completedAt:IsoDateTimeSchema.nullable(),
   retryAt:IsoDateTimeSchema.nullable(),failureCode:z.string().max(128).nullable(),attempts:z.number().int().nonnegative(),
@@ -32,23 +39,32 @@ export const DiscoveryProgressSchema=z.object({schemaVersion:z.literal(5),contra
 export const DiscoveryCoverageQuerySchema=z.object({west:z.coerce.number().min(-180).max(180),south:z.coerce.number().min(-85).max(85),
   east:z.coerce.number().min(-180).max(180),north:z.coerce.number().min(-85).max(85),zoom:z.coerce.number().min(0).max(24)})
   .strict().refine(v=>v.east>v.west&&v.north>v.south&&v.east-v.west<=30&&v.north-v.south<=30,'Choose a bounded map view');
-export const DiscoveryCoverageSchema=z.object({schemaVersion:z.literal(5),contract:z.literal('topomare.rockdev.discovery-coverage.v5'),
+export const DiscoveryScanCoverageSchema=z.object({schemaVersion:z.literal(7),contract:z.literal('topomare.rockdev.discovery-coverage.v7'),
   generatedAt:IsoDateTimeSchema,cellSizeMetres:z.number().positive(),aggregated:z.boolean(),
-  summary:DiscoveryCoveragePropertiesSchema.nullable(),
-  features:z.array(z.object({type:z.literal('Feature'),id:z.string(),geometry:RockdevGeoJsonAreaSchema,
-    properties:DiscoveryCoveragePropertiesSchema}).strict()).max(500),
-}).strict();
-export type DiscoveryProgress=z.infer<typeof DiscoveryProgressSchema>;
-export type DiscoveryCoverage=z.infer<typeof DiscoveryCoverageSchema>;
-export type DiscoveryCoverageProperties=z.infer<typeof DiscoveryCoveragePropertiesSchema>;
-
-// Scan status must be available independently of candidate evaluation. Null
-// explicitly means the candidate count was not requested, rather than zero.
-export const DiscoveryScanCoveragePropertiesSchema=DiscoveryCoveragePropertiesSchema.extend({candidateCount:z.number().int().nonnegative().nullable()});
-export const DiscoveryScanCoverageSchema=DiscoveryCoverageSchema.extend({schemaVersion:z.literal(6),contract:z.literal('topomare.rockdev.discovery-coverage.v6'),
+  summaryScope:z.literal('VISIBLE_CELLS'),
   summary:DiscoveryScanCoveragePropertiesSchema.nullable(),
   features:z.array(z.object({type:z.literal('Feature'),id:z.string(),geometry:RockdevGeoJsonAreaSchema,
     properties:DiscoveryScanCoveragePropertiesSchema}).strict()).max(500),
-});
+}).strict();
+export type DiscoveryProgress=z.infer<typeof DiscoveryProgressSchema>;
 export type DiscoveryScanCoverage=z.infer<typeof DiscoveryScanCoverageSchema>;
 export type DiscoveryScanCoverageProperties=z.infer<typeof DiscoveryScanCoveragePropertiesSchema>;
+export type DiscoverySourceCoverage=z.infer<typeof DiscoverySourceCoverageSchema>;
+export type DiscoveryCoverageMode='COMBINED'|'LIDAR'|'VISUAL';
+
+export function discoveryCoverageStage(area:DiscoveryScanCoverageProperties,mode:DiscoveryCoverageMode='COMBINED') {
+  const modes=mode==='COMBINED'?['lidar','imagery'] as const:mode==='LIDAR'?['lidar'] as const:['imagery'] as const;
+  const counts=modes.map(key=>area[key]),sources=modes.map(key=>area.sourceCoverage[key]);
+  if(counts.some(v=>v.running>0))return 'SCANNING' as const;
+  const complete=sources.every(v=>v.measuredAreaSquareMetres>=area.cellAreaSquareMetres-0.01&&
+    v.validAreaSquareMetres!==null&&v.validAreaSquareMetres>=area.cellAreaSquareMetres-0.01&&v.processedAreaSquareMetres!==null&&
+    v.processedAreaSquareMetres>=area.cellAreaSquareMetres-0.01);
+  const pending=counts.some(v=>v.queued>0||v.retrying>0);
+  if(complete&&!pending)return 'SCANNED' as const;
+  if(!pending&&sources.every(v=>v.measuredAreaSquareMetres>=area.cellAreaSquareMetres-0.01&&v.validAreaSquareMetres===0))return 'NO_COVERAGE' as const;
+  if(counts.some(v=>v.completed>0)||sources.some(v=>(v.processedAreaSquareMetres??0)>0))return 'PARTIAL' as const;
+  if(pending)return 'QUEUED' as const;
+  if(counts.some(v=>v.skipped>0)&&counts.every(v=>v.total===v.skipped))return 'SKIPPED' as const;
+  if(area.stage==='DOWNLOADING'||area.stage==='PREPARING')return area.stage;
+  return 'AWAITING_DATA' as const;
+}

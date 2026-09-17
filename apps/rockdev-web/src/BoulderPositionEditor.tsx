@@ -1,10 +1,12 @@
+import {WorkspacePanel} from "./WorkspacePanel.js";
+import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
 import {
   RockdevBoulderPositionRequestSchema, RockdevOfflineOperationV4Schema,
   type RockdevOfflineOperationV4, type RockdevPlaceV3,
 } from "@topomare/rockdev-contracts";
-import { Alert, Button, Descriptions, Input, InputNumber, Modal, Space, Typography } from "antd";
+import { Alert, Button, Descriptions, Input, InputNumber, Space, Typography } from "antd";
 import { Crosshair, MapPin } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { loadPlaceDetail, positionBoulder } from "./place-api.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
@@ -15,8 +17,9 @@ type Observation = Pick<PositionRequest, "location" | "positionSource" | "accura
 type Reviewed = { request: PositionRequest; transport: "DIRECT" | "MERGIN_COMMAND" } |
   { request: PositionRequest; transport: "OFFLINE"; operation: RockdevOfflineOperationV4; projectId: string; projectVersion: number };
 
-export function BoulderPositionEditor({ place, open, mapMarker, onClose, onDone }: {
+export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onClose, onDone }: {
   place: Boulder; open: boolean; mapMarker: [number, number] | undefined;
+  onMapChange:(state:WorkspaceMapEditing|undefined)=>void;
   onClose: () => void; onDone: (notice?: string) => void;
 }) {
   const offline = useRockdevOffline();
@@ -139,12 +142,15 @@ export function BoulderPositionEditor({ place, open, mapMarker, onClose, onDone 
     } finally { setBusy(false); }
   };
 
-  return <Modal title={`Position ${place.name}`} open={open} width={620} footer={null} maskClosable={false}
-    closable={!busy} keyboard={!busy} onCancel={() => attempted ? onClose() : onDone()}>
+  const pick=useCallback((lng:number,lat:number)=>{if(reviewed||busy||locating)return;setLongitude(lng);setLatitude(lat);setGps(undefined);},[reviewed,busy,locating]);
+  useEffect(()=>{onMapChange(open?{coordinatePicking:!reviewed&&!busy&&!locating,onCoordinatePick:pick,
+    ...(longitude!==null&&latitude!==null?{marker:[longitude,latitude] as [number,number]}:{})}:undefined);return()=>onMapChange(undefined);
+  },[open,reviewed,busy,locating,pick,longitude,latitude,onMapChange]);
+  return <WorkspacePanel title={`Position ${place.name}`} open={open} onClose={()=>{if(!busy)onClose();}}>
     <Space direction="vertical" size="middle" style={{ width: "100%" }}>
       {error ? <Alert type="error" message={error} /> : null}
       {!reviewed ? <>
-        <Typography.Paragraph>Enter coordinates, use your map marker, or capture a GPS fix. Review the position before saving it.</Typography.Paragraph>
+        <Typography.Paragraph>Click the map, enter coordinates, or capture a GPS fix. Review the position before saving it.</Typography.Paragraph>
         <Space wrap>
           <label>Latitude<InputNumber aria-label="Boulder latitude" min={-90} max={90} value={latitude} disabled={busy || locating}
             onChange={value => { setLatitude(value); setGps(undefined); }} /></label>
@@ -171,12 +177,13 @@ export function BoulderPositionEditor({ place, open, mapMarker, onClose, onDone 
         <Typography.Paragraph>{reviewed.transport === "DIRECT" ? "Saving updates this Boulder and its derived parent boundaries."
           : reviewed.transport === "OFFLINE" ? "This change will be kept in the encrypted field queue for synchronization."
             : "Mergin will publish and reconcile this position before it appears in Rockdev."}</Typography.Paragraph>
-        {attempted && !canRevise ? <Alert type="info" message="Retry uses the same reviewed position. You can close this panel and resume from the Work draft notice." /> : null}
+        {attempted && !canRevise ? <Alert type="info" message="Retry uses the same reviewed position. You can close this panel and resume from the draft notice." /> : null}
         <Space wrap>
           <Button type="primary" loading={busy} onClick={() => void submit()}>{attempted ? "Retry reviewed position" : reviewed.transport === "OFFLINE" ? "Queue reviewed position" : "Save reviewed position"}</Button>
           <Button disabled={busy || !canRevise} onClick={() => { setReviewed(undefined); setAttempted(false); setError(undefined); }}>Edit and review again</Button>
         </Space>
       </>}
+      {!attempted?<Button disabled={busy} onClick={()=>onDone()}>Discard draft</Button>:null}
     </Space>
-  </Modal>;
+  </WorkspacePanel>;
 }

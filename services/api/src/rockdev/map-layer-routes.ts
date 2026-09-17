@@ -1,0 +1,27 @@
+import { z } from "zod";
+import { Sha256Schema } from "@topomare/rockdev-contracts";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { MapLayerService } from "./map-layer-service.js";
+import type { DatabasePool } from "../database.js";
+
+export function registerMapLayerRoutes(input:{server:FastifyInstance;pool:DatabasePool;
+  authorize:(request:FastifyRequest,reply:FastifyReply,work:()=>Promise<unknown>)=>Promise<unknown>;
+  domainError:(error:unknown,reply:FastifyReply)=>unknown}) {
+  const service=new MapLayerService(input.pool),query=z.object({sourceSha256:Sha256Schema.optional()}).strict();
+  const identity=z.object({layerId:z.string().regex(/^[a-z][a-z0-9-]{0,79}$/u),revision:z.string().regex(/^[0-9]{1,18}$/u)}).strict();
+  const safe=(request:FastifyRequest,reply:FastifyReply,work:()=>Promise<unknown>)=>input.authorize(request,reply,async()=>{
+    try{return await work();}catch(error){return input.domainError(error,reply);}
+  });
+  input.server.get('/v4/rockdev/map-layers',async(request,reply)=>safe(request,reply,()=>service.catalog(request.query)));
+  for(const values of [false,true])input.server.get(`/v4/rockdev/map-layer-tiles/:layerId/:revision/:z/:x/:y${values?'.values':''}.png`,
+    async(request,reply)=>safe(request,reply,async()=>{
+      const p=identity.extend({z:z.coerce.number().int(),x:z.coerce.number().int(),y:z.coerce.number().int()}).parse(request.params);
+      const q=query.parse(request.query),bytes=await service.tile(p.layerId,p.revision,p.z,p.x,p.y,values,q.sourceSha256);
+      return reply.header('cache-control',p.layerId==='lneg-geological-sheets'?'private, max-age=300':'private, max-age=86400').type('image/png').send(bytes);
+    }));
+  input.server.post('/v4/rockdev/map-layers/:layerId/:revision/inspect',{bodyLimit:16384},async(request,reply)=>safe(request,reply,async()=>{
+    const p=identity.parse(request.params),q=query.parse(request.query);
+    const body=z.object({coordinates:z.array(z.tuple([z.number().min(-180).lt(180),z.number().min(-85).max(85)])).min(1).max(64)}).strict().parse(request.body);
+    return service.inspect(p.layerId,p.revision,body.coordinates,q.sourceSha256);
+  }));
+}

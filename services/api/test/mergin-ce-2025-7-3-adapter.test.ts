@@ -14,7 +14,7 @@ const project: RegisteredMerginProject = {
   providerNamespace: "topomare-ce",
   upstreamProjectId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
   projectPath: "field/rockdev",
-  fieldSchemaVersion: "rockdev-field-v2",
+  fieldSchemaVersion: "rockdev-field-v3",
   nextVersion: 4,
 };
 
@@ -93,8 +93,8 @@ describe("Mergin CE 2025.7.3 adapter", () => {
     expect(after?.canonicalPayload).toBe(before?.canonicalPayload);expect(after?.changesetSha256).toBe(before?.changesetSha256);
     const marker={...legacy,kind:"PLACE_COMMAND",path:`place-commands/${legacy.ledgerId}.json`,sha256:"b".repeat(64)};
     const reader=(sha256:string)=>new MerginCe2025_7_3Adapter({async readCompatibilityDocument(){return compatibility;},
-      async readFinalProjectVersion(){return {...finalVersion,fieldSchemaVersion:"rockdev-field-v2",publicationMarkers:[{...marker,sha256}]};}})
-      .readFinalVersion({...project,fieldSchemaVersion:"rockdev-field-v2"});
+      async readFinalProjectVersion(){return {...finalVersion,fieldSchemaVersion:"rockdev-field-v3",publicationMarkers:[{...marker,sha256}]};}})
+      .readFinalVersion({...project,fieldSchemaVersion:"rockdev-field-v3"});
     const command=await reader(marker.sha256);
     expect(JSON.parse(command!.canonicalPayload).publicationMarkers).toEqual([marker]);
     expect((await reader("c".repeat(64)))?.changesetSha256).not.toBe(command?.changesetSha256);
