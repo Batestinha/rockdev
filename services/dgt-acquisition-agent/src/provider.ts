@@ -440,9 +440,11 @@ export class DgtProviderSession {
     if (result.length > MAXIMUM_PREVIEW_ITEMS) {
       throw new DgtProviderError("inventory_limit", "provider inventory exceeds 5,000 files");
     }
-    // Some official STAC records omit file:size. Freeze the bounded GET range
-    // length before confirming a download instead of reserving 64 GiB per tile.
-    for(const item of result) if(item.inventory.estimatedBytes===MAXIMUM_FILE_BYTES) {
+    // Official STAC file:size can describe an earlier encoding of the raster.
+    // Freeze the exact served object's length for every item. The original
+    // catalog metadata digest remains bound independently and full downloads
+    // must still match this measured length and pass native raster validation.
+    for(const item of result) {
       const policy=policies.find(p=>p.collectionId===item.inventory.collectionId)!;
       const route=reviewedDownloadPolicy(policy);
       const response=await safeOpenStream(item.href,{method:"GET",headers:{range:"bytes=0-0"},policy:route,redirectPolicy:route,
