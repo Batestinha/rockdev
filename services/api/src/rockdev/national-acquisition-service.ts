@@ -17,7 +17,8 @@ const needsRegistration=`cell.state IN ('REGISTER','COMPLETED')
   AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.kind='REGISTER_SOURCE'
     AND j.payload->>'cellId'=cell.id::text AND j.state<>'CANCELLED')
   AND (cell.state='REGISTER' OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR (SELECT count(*) FROM rockdev.discovery_jobs j
-    WHERE j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))<(plan.configuration->>'maximumQueuedCells')::integer)`;
+    WHERE j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))<(plan.configuration->>'maximumQueuedCells')::integer
+    OR rockdev.discovery_acquisition_advances_geography(cell))`;
 
 export class NationalAcquisitionService {
   constructor(private readonly pool:DatabasePool,private readonly dgt=new RockdevDgtAcquisitionService(pool)) {}
