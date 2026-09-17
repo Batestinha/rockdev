@@ -20,9 +20,10 @@ export async function queueHumanFindSources(c:PoolClient,register:(input:Discove
     const objectId=discoveryUuid(`human-boulder:${row.boulder_id}`);
     await c.query(`INSERT INTO rockdev.discovery_objects(id,boulder_id,initial_kind,location,footprint)
       SELECT $1,b.id,'BOULDER',b.location,ST_Buffer(b.location::geography,2)::geometry FROM rockdev.boulders b
-      WHERE b.id=$2 AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links WHERE boulder_id=b.id)
+      WHERE b.id=$2 AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects WHERE place_id=b.id AND place_kind='BOULDER') AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links WHERE boulder_id=b.id)
       ON CONFLICT DO NOTHING`,[objectId,row.boulder_id]);
-    const retained=(await c.query<{id:string}>(`SELECT id FROM rockdev.discovery_objects WHERE boulder_id=$1
+    const retained=(await c.query<{id:string}>(`SELECT object_id id FROM rockdev.discovery_reviewed_objects WHERE place_id=$1 AND place_kind='BOULDER'
+      UNION ALL SELECT id FROM rockdev.discovery_objects WHERE boulder_id=$1
       UNION ALL SELECT object_id id FROM rockdev.discovery_boulder_links WHERE boulder_id=$1 LIMIT 1`,[row.boulder_id])).rows[0]!;
     await register({source:row.manifest,territory:row.territory,modality:row.modality,geography:row.geography,priority:90},c,
       {boulderId:row.boulder_id,geometryRevision:Number(row.geometry_revision)});

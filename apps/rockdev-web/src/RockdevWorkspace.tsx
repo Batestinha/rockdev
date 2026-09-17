@@ -1,3 +1,4 @@
+import {PlaceDiscoverySource} from './PlaceDiscoverySource.js';
 import {WorkflowLayerControls} from './WorkflowLayerControls.js';
 import {MapContextMenu,type MapContextPoint} from './MapContextMenu.js';
 import {PriorityRulesPanel} from './PriorityRulesPanel.js';
@@ -66,7 +67,7 @@ import {
   Square,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { subscribeToRockdevApplicationUpdates, updateRockdevApplication } from "./application-update.js";
 import { ServerContractError } from "./server-contract.js";
 import { MapAttribution } from "./MapAttribution.js";
@@ -123,11 +124,9 @@ import {
 
 const states: RockdevPlaceLifecycle[] = [
   "POTENTIAL_UNVISITED",
-  "SCOUTED",
   "BUSTED",
   "DEVELOPMENT_STARTED",
   "DEVELOPMENT_ADVANCED",
-  "ARCHIVED",
 ];
 
 const statePresentation: Record<RockdevPlaceLifecycle, { label: string; color: string }> = Object.fromEntries(
@@ -222,7 +221,7 @@ export function RockdevWorkspace({
   const [layersOpen,setLayersOpen]=useState(false);
   const [query, setQuery] = useState("");
   const [placeKind,setPlaceKind]=useState<RockdevPlaceKind>();
-  const [includeArchived,setIncludeArchived]=useState(false);
+  const includeArchived=false;
   const [selectedPlaceRecord,setSelectedPlaceRecord]=useState<RockdevPlaceV3>();
   const [selectedPlaceLoading,setSelectedPlaceLoading]=useState(false);
   const [selectedPlaceError,setSelectedPlaceError]=useState<string>();
@@ -258,7 +257,6 @@ export function RockdevWorkspace({
   const refreshPlaces = useCallback(() => setReloadVersion(current => current + 1), []);
   const [createOpen, setCreateOpen] = useState(false);
   const [createMutationId, setCreateMutationId] = useState<string>();
-  const [createDiscoveryObjectId,setCreateDiscoveryObjectId]=useState<string>();
   const [createParentContextId, setCreateParentContextId] = useState<string>();
   const [parentCandidates, setParentCandidates] = useState<RockdevParentCandidatesResponse>();
   const [parentCandidatesLoading, setParentCandidatesLoading] = useState(false);
@@ -294,6 +292,11 @@ export function RockdevWorkspace({
     const observer=new ResizeObserver(measure);observer.observe(element.parentElement!);measure();
     window.addEventListener('resize',measure);return()=>{cancelAnimationFrame(frame);observer.disconnect();window.removeEventListener('resize',measure);};
   },[]);
+  // Alerts and workspace controls can move the map without resizing its parent.
+  useLayoutEffect(()=>{
+    const element=mapWorkspace.current;
+    if(element)element.style.setProperty('--workspace-map-top',`${Math.max(0,Math.round(element.getBoundingClientRect().top))}px`);
+  });
   const [placesVisible,setPlacesVisible]=useState(true);
   const [mapContext,setMapContext]=useState<MapContextPoint>();
   const closeMapContext=useCallback(()=>setMapContext(undefined),[]);
@@ -335,7 +338,6 @@ export function RockdevWorkspace({
   const [detectorCandidates, setDetectorCandidates] = useState<DiscoveryMapMarker[]>([]);
   // Layer visibility is a user choice, independent of the optional global summary.
   const [detectorEnabled, setDetectorEnabled] = useState(true);
-  const [detectorCandidateStatus, setDetectorCandidateStatus] = useState<keyof typeof candidateStatusPresentation>();
   const [detectorMinimumScore, setDetectorMinimumScore] = useState(0);
   const [detectorKind, setDetectorKind] = useState<DiscoveryMapMarker["candidateKind"]>();
   const [detectorExcluded, setDetectorExcluded] = useState(false);
@@ -694,7 +696,7 @@ export function RockdevWorkspace({
         south: viewport.south,
         east: viewport.east,
         north: viewport.north,
-        ...(detectorCandidateStatus ? { status: detectorCandidateStatus } : {}),
+
         minimumScore: detectorMinimumScore,
         ...(detectorKind ? {kind:detectorKind} : {}), includeExcluded:detectorExcluded,
       }, controller.signal, (page)=>{
@@ -713,7 +715,6 @@ export function RockdevWorkspace({
     };
   }, [
     active, view,
-    detectorCandidateStatus,
     detectorKind, detectorExcluded,
     detectorEnabled,
     detectorMinimumScore,
@@ -750,7 +751,7 @@ export function RockdevWorkspace({
     return coordinate ? [{ place, distance: coordinateDistanceMetres(coordinate, draftMarker) }] : [];
   }).filter(({ distance }) => distance <= 250).sort((a, b) => a.distance - b.distance)[0] : undefined;
   const hasSearch=!!query.trim()||!!state||!!placeKind;
-  const filteredPlaces=placeFeed?.places.filter(place=>(includeArchived||place.lifecycle!=="ARCHIVED")&&(!state||place.lifecycle===state)&&
+  const filteredPlaces=placeFeed?.places.filter(place=>(!state||place.lifecycle===state)&&
     (!placeKind||place.kind===placeKind))??[];
   const mapPlaces=selectedPlace?[...filteredPlaces.filter(place=>place.placeId!==selectedPlace.placeId),selectedPlace]:filteredPlaces;
   const creatableKinds = (["REGION", "AREA", "SECTOR", "BOULDER"] as const).filter((kind) => offline.online
@@ -939,7 +940,6 @@ export function RockdevWorkspace({
               expectedParentAggregateRevision: selectedParent?.aggregateRevision ?? null,
               ...(values.notes?.trim() ? { notes: values.notes.trim() } : {}),
               positionSource: "MANUAL",
-              ...(createDiscoveryObjectId?{discoveryObjectId:createDiscoveryObjectId}:{}),
             })
             : await createPointProposal({
               ...common,
@@ -1020,8 +1020,8 @@ export function RockdevWorkspace({
     if (!place || !transitionMutationId) return;
     let values: TransitionFields;
     try { values = await transitionForm.validateFields(); } catch { return; }
-    if (place.kind === "BOULDER" || values.state === place.lifecycle) {
-      setError(place.kind === "BOULDER" ? "Boulders inherit their Sector lifecycle" : "Choose a different lifecycle state");
+    if ((place.kind === "BOULDER"&&place.parentPlaceId!==null) || values.state === place.lifecycle) {
+      setError((place.kind === "BOULDER"&&place.parentPlaceId!==null) ? "Grouped boulders inherit their Sector lifecycle" : "Choose a different place stage");
       return;
     }
     setSubmitting(true);
@@ -1035,7 +1035,7 @@ export function RockdevWorkspace({
           ...(transitionCapability.transport === "MERGIN_COMMAND"
             ? { expectedSourceProjectVersion: transitionCapability.expectedSourceProjectVersion } : {}),
         });
-        setActionStatus("command" in result ? `Mergin command ${result.command.commandId}: ${result.command.status}` : "Place state updated");
+        setActionStatus("command" in result ? `Mergin command ${result.command.commandId}: ${result.command.status}` : "Place stage updated");
         setReloadVersion((current) => current + 1);
       } else {
         const assignment = assignedMerginPlace(place.placeId);
@@ -1075,7 +1075,7 @@ export function RockdevWorkspace({
     const allowedKind = creatableKinds.includes(kind) ? kind : creatableKinds[0];
     if (!allowedKind) return;
     setCreateMutationId(crypto.randomUUID());
-    setCreateDiscoveryObjectId(undefined);
+
     setCreateParentContextId(parent?.placeId);
     setParentCandidates(undefined);
     setParentCandidatesError(undefined);
@@ -1410,17 +1410,16 @@ export function RockdevWorkspace({
           {workspace==='places'?<><Typography.Title level={4}>Places</Typography.Title>
             <Collapse size="small" items={[{key:'filters',label:'Filter places',children:<Space direction="vertical" className="site-detail-stack">        <Select<RockdevPlaceLifecycle>
           allowClear
-          aria-label="Filter by development state"
-          placeholder="All states"
+          aria-label="Filter by place stage"
+          placeholder="All stages"
           value={state ?? null}
           options={stateOptions}
           onChange={(value) => {
-            setState(value);if(value==="ARCHIVED")setIncludeArchived(true);
+            setState(value);
           }}
         />
         <Select<RockdevPlaceKind> allowClear aria-label="Filter by place kind" placeholder="All place kinds" value={placeKind??null}
           options={(["REGION","AREA","SECTOR","BOULDER"] as const).map(kind=>({value:kind,label:kind[0]+kind.slice(1).toLowerCase()}))} onChange={setPlaceKind}/>
-        <Checkbox checked={includeArchived} onChange={event=>{setIncludeArchived(event.target.checked);if(!event.target.checked&&state==="ARCHIVED")setState(undefined);}}>Show archived places</Checkbox>
 </Space>}]}/>
             <Typography.Paragraph>Saved development places. Group them when useful, or work with a standalone boulder.</Typography.Paragraph>          <RockdevHierarchyView online={offline.online} offlinePlaces={offline.snapshot?.workspace.placeHierarchy.places}
             includeArchived={includeArchived} refreshVersion={reloadVersion} active={workspace==="places"&&!hasSearch}
@@ -1448,7 +1447,7 @@ export function RockdevWorkspace({
             selected={discoveryProgress.coverage?.features.find(f=>f.id===selectedScanArea?.id)?.properties??selectedScanArea}
             onSelect={setSelectedScanArea} detailsOpen={scanDetailsOpen&&!layersOpen&&!geometryOpen&&!positionOpen&&!createOpen} onDetailsOpen={setScanDetailsOpen}
             onLocate={locateScanArea} onRefresh={discoveryProgress.refresh} visibleCandidates={detectorCandidates.length}
-            filtered={!!detectorKind||!!detectorCandidateStatus||detectorMinimumScore>0||detectorExcluded}/>:null}
+            filtered={!!detectorKind||detectorMinimumScore>0||detectorExcluded}/>:null}
           {workspace === "discovery" ? <NationalCoveragePanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true} onImageryRetry={refreshImagery}
             imageryVisible={visibleRasters.some(l=>l.id==='ortofotos')}
             {...(detectorStatus?{discoveryStatus:detectorStatus}:{})} {...(viewport?{viewport}:{})}/> : null}
@@ -1564,7 +1563,7 @@ export function RockdevWorkspace({
             <section className="rockdev-tool-section selected-site-summary" aria-label="Selected place summary">
               <div className="selected-site-summary-heading">
                 <Typography.Text strong>{selectedPlace.name}</Typography.Text>
-                <Tag>{selectedPlace.kind[0]} · {selectedPlace.lifecycle.toLowerCase().replaceAll("_", " ")}</Tag>
+                <Tag>{selectedPlace.kind[0]} · {lifecyclePresentation[selectedPlace.lifecycle].label}</Tag>
               </div>
               <Typography.Text type="secondary">
                 {selectedPlace.kind === "BOULDER"
@@ -1674,6 +1673,7 @@ export function RockdevWorkspace({
                   <Button size="small" onClick={() => {
                     setCreateOpen(false);
                     setCreateMutationId(undefined);
+                    setDraftMarker(undefined);
                     setCreateParentContextId(undefined);
                     setParentCandidates(undefined);
                     setParentCandidatesError(undefined);
@@ -1705,17 +1705,6 @@ export function RockdevWorkspace({
                         }}
                       />
                       <Typography.Text strong>Candidate map filters</Typography.Text>
-                      <Select<keyof typeof candidateStatusPresentation>
-                        allowClear
-                        aria-label="Filter detector candidate status"
-                        placeholder="All candidate states"
-                        value={detectorCandidateStatus ?? null}
-                        options={Object.entries(candidateStatusPresentation).map(([value, presentation]) => ({
-                          value,
-                          label: presentation.label,
-                        }))}
-                        onChange={setDetectorCandidateStatus}
-                      />
                       <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>Show candidates needing review / exclusions</Checkbox>
                       <label className="detector-field-label">
                         <Typography.Text>Minimum ranking score</Typography.Text>
@@ -1755,6 +1744,7 @@ export function RockdevWorkspace({
               {key:'overview',label:'Overview'},{key:'media',label:'Photos & Topos'},
               {key:'sync',label:'Sync'},{key:'catalog',label:'Catalog'}]}/>
             {placeTab==='overview'?<>
+            <PlaceDiscoverySource placeId={selectedPlace.placeId} online={offline.online} onOpen={id=>{setWorkspace('discovery');setSelectedDetectorCandidateId(id);setDetectorDetailsOpen(true);setDetailsOpen(false);setLayersOpen(false);setPanelOpen(true);}}/>
             <Space wrap>
               <Tag color={lifecyclePresentation[selectedPlace.lifecycle].color}>
                 {lifecyclePresentation[selectedPlace.lifecycle].label}
@@ -1807,7 +1797,7 @@ export function RockdevWorkspace({
             <Space wrap>
               {selectedPlace.kind !== "BOULDER" || selectedPlace.parentPlaceId === null ? <Button icon={<Replace size={15} />} onClick={() => openTransition(selectedPlace)}
                 disabled={offline.online ? !bootstrap?.capabilities.canTransition : !assignedMerginPlace(selectedPlace.placeId)}>
-                Change state
+                Change stage
               </Button> : <Typography.Text type="secondary">Lifecycle inherited from its Sector</Typography.Text>}
               <Button icon={<Pencil size={15} />}
                 disabled={!canRenamePlace(selectedPlace)}
@@ -1826,7 +1816,7 @@ export function RockdevWorkspace({
             {selectedPlace.management.deletion.status === "BLOCKED" ? (
               <Alert type="warning" showIcon message="Deletion is blocked"
                 description={selectedPlace.management.deletion.blockers
-                  .map((blocker) => blocker.toLowerCase().replaceAll("_", " ")).join(" · ")} />
+                  .map((blocker) => blocker === "HAS_DISCOVERY_EVIDENCE" ? "Scan evidence is retained. Use Busted for an unsuitable place." : blocker.toLowerCase().replaceAll("_", " ")).join(" · ")} />
             ) : null}
             <Typography.Text type="secondary">
               Deletion is permanent and available only for empty direct places. Mergin-owned,
@@ -1889,12 +1879,12 @@ export function RockdevWorkspace({
               setDiscoveryLocate(current=>({coordinate:selectedDetectorCandidate.location.coordinates,revision:(current?.revision??0)+1}));
             }}
             onNavigate={(coordinate) => beginNavigation(coordinate)}
-            {...(creatableKinds.includes("BOULDER")?{onCreatePlace:(coordinate:[number,number])=>{
-              if(createMutationId){openCreate();return;}
-              setDetectorDetailsOpen(false);setDraftMarker(coordinate);openCreate("BOULDER");
-              setCreateDiscoveryObjectId(selectedDetectorCandidate.objectId);
-              createForm.setFieldsValue({longitude:coordinate[0],latitude:coordinate[1]});
-            }}:{})}
+            canReview={bootstrap?.capabilities.canCreate===true&&(selectedDetectorCandidate.candidateKind!=='BOULDER'||bootstrap?.capabilities.canAddBoulder===true)}
+            canTransition={bootstrap?.capabilities.canTransition===true}
+            onOpenPlace={selectMapPlace}
+            onPlaceSaved={place=>{setDetectorDetailsOpen(false);setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
+              setDetectorCandidates(current=>current.filter(c=>c.objectId!==selectedDetectorCandidate.objectId));
+              setDetectorReloadVersion(n=>n+1);setReloadVersion(n=>n+1);setSelectedPlaceRecord(place);setPlacesVisible(true);setPlaceTab('overview');selectMapPlace(place.placeId);}}
             onReviewed={() => {
               setDetectorDetailsOpen(false);
               setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
@@ -1959,7 +1949,7 @@ export function RockdevWorkspace({
       </Modal>
 
       <Modal
-        title={transitionPlaceRecord ? `Change state · ${transitionPlaceRecord.name}` : "Change location state"}
+        title={transitionPlaceRecord ? `Change stage · ${transitionPlaceRecord.name}` : "Change place stage"}
         open={transitionPlaceRecord !== undefined}
         okText="Apply transition"
         okButtonProps={{ disabled: offline.online && (!transitionCapability || transitionCapability.transport === "BLOCKED") }}
@@ -1974,11 +1964,11 @@ export function RockdevWorkspace({
       >
         {transitionCapability?.transport === "BLOCKED" ? <Alert type="warning" showIcon message={transitionCapability.reason} /> : null}
         <Form<TransitionFields> form={transitionForm} layout="vertical">
-          <Form.Item name="state" label="New state" rules={[{ required: true }]}>
+          <Form.Item name="state" label="New stage" rules={[{ required: true }]}>
             <Select options={stateOptions.filter((option) => option.value !== transitionPlaceRecord?.lifecycle)} />
           </Form.Item>
           <Form.Item name="reason" label="Reason" rules={[{ required: true, max: 2000, whitespace: true }]}>
-            <Input.TextArea rows={4} placeholder="Why is this state changing?" />
+            <Input.TextArea rows={4} placeholder="Why is this stage changing?" />
           </Form.Item>
         </Form>
       </Modal>

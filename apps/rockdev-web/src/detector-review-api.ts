@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  DiscoveryPlaceReviewRequestSchema,RockdevPlaceMutationResponseSchema,type DiscoveryPlaceReviewRequest,
   DiscoveryCandidateSchema, DiscoveryMapPageSchema, DiscoveryStatusSchema, DiscoveryObservationRequestSchema,
   RockdevDetectorEvidenceIntentRequestSchema, RockdevDetectorEvidenceIntentResponseSchema, RockdevDetectorEvidenceCompletionResponseSchema,
   type DiscoveryMapMarker, type DiscoveryKind, type DiscoveryObservationRequest, type RockdevDetectorEvidenceIntentRequest,
@@ -31,7 +32,7 @@ export async function loadDetectorCandidates(input:{west:number;south:number;eas
       limit:String(Math.min(cursor?1000:500,5000-candidates.size)),includeExcluded:String(input.includeExcluded??false)});
     if(cursor)query.set("cursor",cursor);if(input.kind)query.set("kind",input.kind);if(input.status)query.set("status",input.status);
     if(input.minimumScore!==undefined)query.set("minimumScore",String(input.minimumScore));
-    const page=DiscoveryMapPageSchema.parse(await discoveryJson(`/v5/rockdev/detector/candidates/map?${query}`,signal?{signal}:undefined));
+    const page=DiscoveryMapPageSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/map?${query}`,signal?{signal}:undefined));
     signal?.throwIfAborted();for(const item of page.candidates)candidates.set(item.candidateId,item);
     truncated=Boolean(page.nextCursor)&&candidates.size>=5000;onPage?.({candidates:[...candidates.values()],truncated});
     if(!page.nextCursor)break;if(seenCursors.has(page.nextCursor))throw new Error("Discovery pagination did not advance");
@@ -40,7 +41,7 @@ export async function loadDetectorCandidates(input:{west:number;south:number;eas
   return {candidates:[...candidates.values()],truncated};
 }
 export async function loadDetectorCandidate(id:string,signal:AbortSignal) {
-  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v5/rockdev/detector/candidates/${encodeURIComponent(id)}`,{signal}));
+  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}`,{signal}));
   if(candidate.candidateId!==id)throw new Error("Candidate details do not match this selection");return candidate;
 }
 export async function uploadDetectorEvidence(objectId:string,file:File,input:RockdevDetectorEvidenceIntentRequest) {
@@ -53,4 +54,8 @@ export async function uploadDetectorEvidence(objectId:string,file:File,input:Roc
 export async function submitDetectorReview(input:DiscoveryObservationRequest) {
   return z.object({objectId:z.string().uuid(),observationId:z.string().uuid(),revision:z.number().int(),replayed:z.boolean()}).strict()
     .parse(await discoveryPost("/v5/rockdev/detector/observations",DiscoveryObservationRequestSchema.parse(input)));
+}
+
+export async function reviewCandidateAsPlace(id:string,input:DiscoveryPlaceReviewRequest) {
+  return RockdevPlaceMutationResponseSchema.parse(await discoveryPost(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}/review`,DiscoveryPlaceReviewRequestSchema.parse(input)));
 }

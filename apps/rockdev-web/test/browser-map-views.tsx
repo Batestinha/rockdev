@@ -35,7 +35,7 @@ document.head.append = (...nodes) => { for (const node of nodes) {
   } else append(node);
 } };
 
-const place = { placeId: "place-one", name: "Test boulder", kind: "BOULDER", lifecycle: "SCOUTED",
+const place = { placeId: "place-one", name: "Test boulder", kind: "BOULDER", lifecycle: "POTENTIAL_UNVISITED",
   parentPlaceId: null, location: { type: "Point", coordinates: [-9.09, 38.44] }, revealChildrenAtZoom: 15 };
 const candidate = { candidateId: "candidate-one", candidateKind: "BOULDER", status: "UNREVIEWED", score: 0.9,
   modalities: [], location: { type: "Point", coordinates: [-9.091, 38.441] } };

@@ -118,7 +118,7 @@ describe("Mergin command and action evidence boundaries", () => {
     const geometry = { ...base, operation: "CONTAINER_GEOMETRY", labelPoint: point, footprint: polygon };
     expect(RockdevPlaceMerginCommandRequestSchema.safeParse(position).success).toBe(true);
     expect(RockdevPlaceMerginCommandRequestSchema.safeParse(geometry).success).toBe(true);
-    expect(RockdevPlaceMerginCommandRequestSchema.safeParse({ ...base, operation: "LIFECYCLE", lifecycle: "ARCHIVED" }).success).toBe(true);
+    expect(RockdevPlaceMerginCommandRequestSchema.safeParse({ ...base, operation: "LIFECYCLE", lifecycle: "BUSTED" }).success).toBe(true);
     for (const bad of [{ ...position, positionSource: null }, { ...position, location: null },
       { ...position, location: { ...point, coordinates: [-9,38,7] } },
       { ...position, location: { ...point, crs: "EPSG:4326" } },

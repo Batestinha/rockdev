@@ -10,7 +10,7 @@ export function DiscoveryCandidateSymbol({ kind, status, size = 32 }: {
     <path d={shape.outline} fill={candidatePresentation[kind].color} stroke="white" strokeWidth="2.5" strokeLinejoin="round"/>
     <path d={shape.detail} fill="none" stroke="white" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round"/>
     {review ? <><circle cx="33" cy="32" r="6" fill={review.color} stroke="white" strokeWidth="1.8"/>
-      <text x="33" y="35.5" textAnchor="middle" fill={status === "CONFIRMED" || status === "NEGATIVE" ? "white" : "#102a43"}
+      <text x="33" y="35.5" textAnchor="middle" fill={status !== "UNREVIEWED" ? "white" : "#102a43"}
         fontFamily="sans-serif" fontSize="10" fontWeight="bold">{review.glyph}</text></> : null}
   </svg>;
 }

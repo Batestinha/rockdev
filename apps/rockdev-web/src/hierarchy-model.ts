@@ -6,7 +6,7 @@ export function visibleOfflinePlaces(places:RockdevPlaceV3[],includeArchived:boo
   const byId=new Map(places.map(place=>[place.placeId,place]));
   return places.filter(place=>{
     const seen=new Set<string>();let item:RockdevPlaceV3|undefined=place;
-    while(item){if(seen.has(item.placeId)||(!includeArchived&&item.lifecycle==="ARCHIVED"))return false;
+    while(item){if(seen.has(item.placeId))return false;
       seen.add(item.placeId);item=item.parentPlaceId?byId.get(item.parentPlaceId):undefined;}
     return true;
   });

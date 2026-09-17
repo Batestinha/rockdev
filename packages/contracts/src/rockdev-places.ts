@@ -26,11 +26,9 @@ export type RockdevPlaceKind = z.infer<typeof RockdevPlaceKindSchema>;
 
 export const RockdevPlaceLifecycleSchema = z.enum([
   "POTENTIAL_UNVISITED",
-  "SCOUTED",
   "BUSTED",
   "DEVELOPMENT_STARTED",
   "DEVELOPMENT_ADVANCED",
-  "ARCHIVED",
 ]);
 export type RockdevPlaceLifecycle = z.infer<typeof RockdevPlaceLifecycleSchema>;
 
@@ -46,6 +44,7 @@ export const RockdevPlaceDeletionBlockerSchema = z.enum([
   "UNAUTHORIZED",
   "SOURCE_OWNED",
   "HAS_CHILD_PLACES",
+  "HAS_DISCOVERY_EVIDENCE",
   "HAS_BOULDER_MEDIA",
   "HAS_BOULDER_TOPOS",
   "HAS_ASSIGNMENTS",
@@ -63,6 +62,7 @@ const deletionBlockerOrder: readonly RockdevPlaceDeletionBlocker[] = [
   "UNAUTHORIZED",
   "SOURCE_OWNED",
   "HAS_CHILD_PLACES",
+  "HAS_DISCOVERY_EVIDENCE",
   "HAS_BOULDER_MEDIA",
   "HAS_BOULDER_TOPOS",
   "HAS_ASSIGNMENTS",
@@ -250,7 +250,6 @@ export const RockdevPointPlaceProposalRequestSchema = z.discriminatedUnion("kind
   z.object({
     ...ParentBoundPointProposalCommon,
     kind: z.literal("BOULDER"),
-    discoveryObjectId:UuidSchema.optional(),
     notes: PlaceNotesSchema.optional(),
     positionSource: z.enum(["MANUAL", "GPS"]).default("MANUAL"),
   }).strict(),
@@ -417,11 +416,9 @@ export const RockdevBoulderCreateV2RequestSchema = z.object({
 export type RockdevBoulderCreateV2Request = z.infer<typeof RockdevBoulderCreateV2RequestSchema>;
 export const RockdevBoulderCreateV3RequestSchema=RockdevBoulderCreateV2RequestSchema.innerType().extend({
   parentPlaceId:UuidSchema.nullable().default(null),expectedParentAggregateRevision:RevisionSchema.nullable().default(null),
-  discoveryObjectId:UuidSchema.optional(),
 }).superRefine((request,context)=>{
   if((request.parentPlaceId===null)!==(request.expectedParentAggregateRevision===null))context.addIssue({code:"custom",message:"an optional parent requires its aggregate revision"});
   if((request.location===undefined)!==(request.positionSource===undefined))context.addIssue({code:"custom",message:"location and position source must be supplied together"});
-  if(request.discoveryObjectId&&!request.location)context.addIssue({code:"custom",message:"a candidate-derived place needs its observed location"});
 });
 export type RockdevBoulderCreateV3Request=z.infer<typeof RockdevBoulderCreateV3RequestSchema>;
 

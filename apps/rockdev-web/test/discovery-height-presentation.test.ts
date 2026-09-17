@@ -8,7 +8,7 @@ import { MapLegend } from "../src/MapLegend.js";
 function candidate(heightMetres:number|null,exclusionReasons:string[]=[],candidateKind:DiscoveryCandidate["candidateKind"]="BOULDER") {
   return DiscoveryCandidateSchema.parse({
     candidateId:"10000000-0000-4000-8000-000000000001",objectId:"20000000-0000-4000-8000-000000000001",
-    candidateKind,status:"CONFIRMED",score:.8,modalities:["LIDAR"],geologicalDecision:"NO_VETO",
+    candidateKind,status:"UNREVIEWED",reviewedPlaceId:null,score:.8,modalities:["LIDAR"],geologicalDecision:"NO_VETO",
     location:{type:"Point",coordinates:[-9.09,38.44]},
     footprint:{type:"Polygon",coordinates:[[[-9.0901,38.4399],[-9.0899,38.4399],[-9.0899,38.4401],[-9.0901,38.4401],[-9.0901,38.4399]]]},
     base:null,sourceFace:null,metrics:{heightMetres,heightUncertaintyMetres:heightMetres===null?null:.3,

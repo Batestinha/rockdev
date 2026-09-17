@@ -18,7 +18,7 @@ describe("downloaded geographic search", () => {
     expect(geographicTextScore("california", "Califórnia")).toBeGreaterThan(geographicTextScore("california", "Praia da Califórnia"));
   });
   it("does not apply Rockdev lifecycle and kind filters to geographic records", () => {
-    const result = searchDownloadedGeography({ q: "california", kind: "BOULDER", lifecycle: "ARCHIVED", includeArchived: false }, [region]);
+    const result = searchDownloadedGeography({ q: "california", kind: "BOULDER", lifecycle: "BUSTED", includeArchived: false }, [region]);
     expect(result.entries).toHaveLength(2);
     expect(result.coverage).toBe("DOWNLOADED");
     expect(geographicResultContext(result.entries.find(e => e.featureId === "osm:way:12")!)).toContain("near Sesimbra");

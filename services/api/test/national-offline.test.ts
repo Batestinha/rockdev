@@ -22,7 +22,7 @@ describe("national ordered offline publication", () => {
         { kind: "PLACE_CREATE", operationId: creation, featureId: feature, placeKind: "BOULDER", parent: null,
           name: "First name", location: { type: "Point", coordinates: [-25.5,37.8] }, observedAt },
         { kind: "PLACE_RENAME", operationId: randomUUID(), target, expectedName: "First name", name: "Visited Boulder", observedAt },
-        { kind: "PLACE_TRANSITION", operationId: randomUUID(), target, lifecycle: "SCOUTED", reason: "Field visit", observedAt },
+        { kind: "PLACE_TRANSITION", operationId: randomUUID(), target, lifecycle: "DEVELOPMENT_STARTED", reason: "Field visit", observedAt },
         { kind: "BOULDER_POSITION", operationId: randomUUID(), target,
           location: { type: "Point", coordinates: [-25.5001,37.8001] }, positionSource: "GPS", accuracyMetres: 5, observedAt },
         { kind: "BOULDER_PHOTO_SUBMISSION", operationId: randomUUID(), featureId: photo, boulder: target,
@@ -46,7 +46,7 @@ describe("national ordered offline publication", () => {
       expect(database.prepare("SELECT count(*) AS n FROM development_places").get()?.n).toBe(0);
       applyOfflineOperations(database, batch.operations, batch.objects);
       expect(database.prepare("SELECT id,parent_id,name,lifecycle,aggregate_revision,geometry_revision FROM development_places").get())
-        .toMatchObject({ id: feature, parent_id: null, name: "Visited Boulder", lifecycle: "SCOUTED", aggregate_revision: 4, geometry_revision: 2 });
+        .toMatchObject({ id: feature, parent_id: null, name: "Visited Boulder", lifecycle: "DEVELOPMENT_STARTED", aggregate_revision: 4, geometry_revision: 2 });
       expect(database.prepare("SELECT boulder_id,sha256 FROM photo_submissions").get()).toMatchObject({ boulder_id: feature, sha256: "a".repeat(64) });
       database.close();
       const bytes = await readFile(path), digest = (algorithm: string) => createHash(algorithm).update(bytes).digest("hex");
@@ -57,7 +57,7 @@ describe("national ordered offline publication", () => {
         nativeChangeset: null, nativeChangesetSha256: null,
       });
       expect(result.changes.find(change => change.featureId === feature)).toMatchObject({
-        payload: { parentFeatureId: null, lifecycle: "SCOUTED", aggregateRevision: 4, geometryRevision: 2,
+        payload: { parentFeatureId: null, lifecycle: "DEVELOPMENT_STARTED", aggregateRevision: 4, geometryRevision: 2,
           location: { type: "Point", coordinates: [-25.5001,37.8001] } },
       });
       expect(result.changes.find(change => change.featureId === photo)).toMatchObject({ entityKind: "PHOTO_SUBMISSION", payload: { boulderFeatureId: feature } });

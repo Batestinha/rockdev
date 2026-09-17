@@ -6,6 +6,7 @@ import { DatabaseSync } from "node:sqlite";
 import {
   canonicalJson,
   GeoJsonPointSchema,
+  RockdevPlaceLifecycleSchema,
   RockdevOfflineSyncBatchV4Schema,
   RockdevOfflineOperationV4Schema,
   type RockdevOfflineOperationV4,
@@ -87,10 +88,7 @@ export const FieldProjectionSnapshotSchema = z.object({
   kind: z.enum(["REGION", "AREA", "SECTOR", "BOULDER"]),
   parentFeatureId: z.string().uuid().nullable(),
   name: z.string().trim().min(1).max(240),
-  lifecycle: z.enum([
-    "POTENTIAL_UNVISITED", "SCOUTED", "BUSTED",
-    "DEVELOPMENT_STARTED", "DEVELOPMENT_ADVANCED", "ARCHIVED",
-  ]),
+  lifecycle: RockdevPlaceLifecycleSchema,
   aggregateRevision: z.number().int().positive().safe(),
   geometryRevision: z.number().int().positive().safe(),
   notes: z.string().trim().max(10_000).nullable(),

@@ -30,7 +30,7 @@ export function discoveryMarkerImage(kind: DiscoveryMapMarker["candidateKind"], 
   context.strokeStyle = "#ffffff"; context.lineWidth = 1.8; context.stroke(new Path2D(shape.detail));
   context.beginPath(); context.arc(33, 32, 6, 0, Math.PI * 2);
   context.fillStyle = review.color; context.fill(); context.strokeStyle = "#ffffff"; context.lineWidth = 1.8; context.stroke();
-  context.fillStyle = status === "CONFIRMED" || status === "NEGATIVE" ? "#ffffff" : "#102a43";
+  context.fillStyle = status !== "UNREVIEWED" ? "#ffffff" : "#102a43";
   context.font = "bold 10px sans-serif"; context.textAlign = "center"; context.textBaseline = "middle";
   context.fillText(review.glyph, 33, 32.5);
   return context.getImageData(0, 0, 80, 80);

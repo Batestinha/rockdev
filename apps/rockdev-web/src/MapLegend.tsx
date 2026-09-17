@@ -29,8 +29,8 @@ export function MapLegend({scanCoverage=false,scanCellSize,candidates=false,cand
           <Typography.Text type="secondary">{group.heightLabel}</Typography.Text>
         </div>)}
         <details><summary>Review badges & groups</summary>
-          {Object.values(candidateStatusPresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{item.label}</span>)}
-          <p>Numbered groups collect nearby candidates. Select a group to inspect its candidates.</p>
+          {[candidateStatusPresentation.UNREVIEWED].map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{item.label}</span>)}
+          <p>Numbered groups collect nearby candidates. Reviewed candidates appear in Development places with the shared place stage.</p>
         </details>
       </section>:null}
       {places?<details aria-label="Development places key"><summary>Development places</summary>

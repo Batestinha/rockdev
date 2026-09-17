@@ -17,7 +17,7 @@ describe("national field-v3",()=>{
         const sourceFeatureId=randomUUID();ids.push(sourceFeatureId);
         const projection=FieldProjectionSnapshotSchema.parse({schemaVersion:3,fieldSchemaVersion:"rockdev-field-v3",
           projectionIntentId:randomUUID(),sourceFeatureId,kind,parentFeatureId:null,name:`Standalone ${kind}`,
-          lifecycle:"SCOUTED",aggregateRevision:2,geometryRevision:1,notes:null,
+          lifecycle:"DEVELOPMENT_STARTED",aggregateRevision:2,geometryRevision:1,notes:null,
           location:{type:"Point",coordinates:[-25.5,37.8]},observedAt:"2026-09-14T00:00:00.000Z"});
         applyFieldProjection(database,projection);
         expect(()=>applyFieldProjection(database,{...projection,schemaVersion:2,fieldSchemaVersion:"rockdev-field-v2"} as never)).toThrow();
@@ -30,7 +30,7 @@ describe("national field-v3",()=>{
       const extract=createRockdevFieldGeoPackageExtractor(),result=await extract(input);
       expect(result.fieldSchemaVersion).toBe("rockdev-field-v3");
       expect(result.changes.map(c=>c.featureId).sort()).toEqual(ids.sort());
-      for(const change of result.changes)expect(change).toMatchObject({payload:{parentFeatureId:null,lifecycle:"SCOUTED"}});
+      for(const change of result.changes)expect(change).toMatchObject({payload:{parentFeatureId:null,lifecycle:"DEVELOPMENT_STARTED"}});
       await expect(extract({...input,expectedFieldSchemaVersion:"rockdev-field-v2"})).rejects.toMatchObject({code:"unsupported_field_schema"});
     } finally {try{database.close();}catch{}await rm(directory,{recursive:true,force:true});}
   });

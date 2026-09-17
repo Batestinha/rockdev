@@ -47,11 +47,9 @@ export const MerginDevelopmentPlacePayloadV2Schema = z.object({
   name: z.string().trim().min(1).max(240),
   lifecycle: z.enum([
     "POTENTIAL_UNVISITED",
-    "SCOUTED",
     "BUSTED",
     "DEVELOPMENT_STARTED",
     "DEVELOPMENT_ADVANCED",
-    "ARCHIVED",
   ]),
   aggregateRevision: z.number().int().positive().safe(),
   geometryRevision: z.number().int().positive().safe(),

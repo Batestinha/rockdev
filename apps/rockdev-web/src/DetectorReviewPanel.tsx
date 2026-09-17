@@ -1,3 +1,5 @@
+import {CandidatePlaceReview} from "./CandidatePlaceReview.js";
+import type {RockdevPlaceV3} from "@topomare/rockdev-contracts";
 import { RockdevDetectorEvidenceIntentRequestSchema, RockBehaviorAttributeSchema, type DiscoveryCandidate, type DiscoveryStatus, type GeologicalAssessment } from "@topomare/rockdev-contracts";
 import { Alert, Button, Checkbox, Collapse, Input, Select, Space, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
@@ -18,9 +20,9 @@ export function DiscoveryStatusSummary({status}:{status:DiscoveryStatus}) {
     <Typography.Text type="secondary">Geology rejects only a strongly evidenced unsuitable context. Missing or inconclusive geology adds no confidence.</Typography.Text>
   </Space>;
 }
-export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,onNavigate,onCreatePlace,onReviewed,embedded=false}:{
+export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,onNavigate,onPlaceSaved,onOpenPlace,canReview=false,canTransition=false,onReviewed,embedded=false}:{
   online:boolean;status?:DiscoveryStatus;candidate?:DiscoveryCandidate;onInspect?:(coordinate:[number,number],sourceSha256?:string)=>void;
-  onNavigate?:(coordinate:[number,number])=>void;onCreatePlace?:(coordinate:[number,number])=>void;onReviewed?:()=>void|Promise<void>;embedded?:boolean;
+  onNavigate?:(coordinate:[number,number])=>void;onPlaceSaved?:(place:RockdevPlaceV3)=>void;onOpenPlace?:(id:string)=>void;canReview?:boolean;canTransition?:boolean;onReviewed?:()=>void|Promise<void>;embedded?:boolean;
 }) {
   const [loaded,setLoaded]=useState<DiscoveryStatus>(),[photo,setPhoto]=useState<File>(),[gps,setGps]=useState<Gps>();
   const [notes,setNotes]=useState(""),[error,setError]=useState<string>(),[busy,setBusy]=useState(false),[gpsBusy,setGpsBusy]=useState(false);
@@ -76,7 +78,7 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
       <Typography.Text type="secondary">Scores rank proposals; they are not calibrated probabilities or a judgement of climbing suitability.</Typography.Text>
       <Space wrap><Button onClick={()=>onInspect?.(candidate.location.coordinates)}>Locate on map</Button>
         {onNavigate?<Button onClick={()=>onNavigate(candidate.location.coordinates)}>Navigate</Button>:null}
-        {onCreatePlace&&candidate.status==="CONFIRMED"?<Button onClick={()=>onCreatePlace(candidate.location.coordinates)}>{candidate.candidateKind==="CLIFF_TO_APRON"?"Record a boulder found here":"Record bouldering place"}</Button>:null}</Space>
+</Space>
       <table className="discovery-metrics"><tbody>
         <tr><th>{candidate.candidateKind==="CLIFF_TO_APRON"?"Source cliff height":"Exposed height"}</th><td>{metric(candidate.metrics.heightMetres," m")} · {candidate.metrics.heightUncertaintyMetres===null?"uncertainty unverified":`±${candidate.metrics.heightUncertaintyMetres.toFixed(1)} m`}</td></tr>
         <tr><th>Face slope</th><td>{metric(candidate.metrics.faceSlopeDegrees,"°")}</td></tr>
@@ -97,6 +99,9 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
         {candidate.geology.lithologies.map((l,i)=><Typography.Text type="secondary" key={`${l.id}:${i}`}>{l.originalTerm} · {l.evidence.sourceId} · {l.evidence.scaleDenominator?`1:${l.evidence.scaleDenominator.toLocaleString()}`:human(l.evidence.scope)}</Typography.Text>)}
       </Space>},{key:"evidence",label:"Detection evidence",children:candidate.evidence.map(e=><Typography.Paragraph key={e.candidateId}>{e.modality} · {human(e.engine)} · {e.sourceId} · score {e.score.toFixed(2)}<br/>
         <Button size="small" onClick={()=>onInspect?.(candidate.location.coordinates,e.sourceSha256)}>Inspect this {e.modality==='LIDAR'?'LiDAR':'imagery'} source</Button></Typography.Paragraph>)}]}/>
+      <CandidatePlaceReview candidate={candidate} online={online} canReview={canReview} canTransition={canTransition}
+        {...(onPlaceSaved?{onSaved:onPlaceSaved}:{})} {...(onOpenPlace?{onOpen:onOpenPlace}:{})}/>
+      <details><summary>Field observations & training evidence</summary>
       <Typography.Title level={5}>Field observation</Typography.Title>
       {observedKind==="CLIFF_TO_APRON"?<Typography.Text type="secondary">Review the source cliff over 5 m high and ground below it. Record individual boulders separately when found.</Typography.Text>:null}
       <label>Current field photo <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={!online||busy} onChange={e=>setPhoto(e.target.files?.[0])}/></label>
@@ -111,8 +116,9 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
       <Checkbox checked={unsuitableContext} onChange={e=>setUnsuitableContext(e.target.checked)}>I inspected the whole predicted object / source face: only unsuitable material is present, with no coherent rock or contradictory evidence</Checkbox>
       {unsuitableContext?<Typography.Text type="secondary">Describe the material in your notes and save an absence observation with photo and GPS. A beach, sand or mud map label alone does not establish this.</Typography.Text>:null}
       <Input.TextArea rows={3} aria-label="Field observation notes" value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Presence, material condition, landing or reason for correction"/>
-      <Space wrap><Button type="primary" disabled={!online||busy} onClick={()=>void review("PRESENT")}>{observedKind==="CLIFF_TO_APRON"?"Rockfall setting is present":"Object is present"}</Button><Button disabled={!online||busy} onClick={()=>void review("ABSENT")}>{observedKind==="CLIFF_TO_APRON"?"Rockfall setting is absent":"Object is absent"}</Button><Button disabled={!online||busy} onClick={()=>void review("UNCERTAIN")}>Mark uncertain</Button></Space>
+      <Space wrap><Button type="primary" disabled={!online||busy} onClick={()=>void review("PRESENT")}>{observedKind==="CLIFF_TO_APRON"?"Rockfall setting is present":"Object is present"}</Button><Button disabled={!online||busy} onClick={()=>void review("ABSENT")}>{observedKind==="CLIFF_TO_APRON"?"Rockfall setting is absent":"Object is absent"}</Button><Button disabled={!online||busy} onClick={()=>void review("UNCERTAIN")}>Save uncertain observation</Button></Space>
       <Typography.Text type="secondary">A correction creates a new observation revision. Rejecting this {observedKind==="CLIFF_TO_APRON"?"setting":"object"} does not suppress neighbouring boulders.</Typography.Text>
+      </details>
       <DiscoveryAnnotations key={candidate.objectId} online={online} coordinate={candidate.location.coordinates} objectId={candidate.objectId} objectRevision={candidate.observationRevision} {...(onReviewed?{onChanged:onReviewed}:{})}/>
     </>:null}
   </Space>;

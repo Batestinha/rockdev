@@ -45,7 +45,7 @@ export const RockdevPlacePageResponseSchema = z.object({
   if(page.places.length>page.scope.limit || new Set(page.places.map(row=>row.placeId)).size!==page.places.length ||
     (page.nextCursor!==null && page.nextCursor!==page.places.at(-1)?.placeId) || page.places.some(place=>
       place.placeId===page.scope.cursor || (page.scope.mode==="CHILDREN" && place.parentPlaceId!==page.scope.parentPlaceId) ||
-      (!page.scope.includeArchived && place.lifecycle==="ARCHIVED") ||
+
       (page.scope.ancestorPlaceId!==null && place.placeId!==page.scope.ancestorPlaceId && !place.breadcrumbs.some(parent=>parent.placeId===page.scope.ancestorPlaceId)) ||
       (page.scope.kind!==null && place.kind!==page.scope.kind) || (page.scope.lifecycle!==null && place.lifecycle!==page.scope.lifecycle))) {
     context.addIssue({code:z.ZodIssueCode.custom,message:"Place page does not match its scope, size or cursor"});

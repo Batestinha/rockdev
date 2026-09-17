@@ -9,11 +9,9 @@ export const lifecyclePresentation: Record<RockdevPlaceLifecycle, {
   label: string; color: string; glyph: string;
 }> = {
   POTENTIAL_UNVISITED: { label: "Potential · unvisited", color: "#1677ff", glyph: "?" },
-  SCOUTED: { label: "Scouted", color: "#722ed1", glyph: "◉" },
   BUSTED: { label: "Busted", color: "#737373", glyph: "×" },
-  DEVELOPMENT_STARTED: { label: "Development begun", color: "#d46b08", glyph: "◆" },
-  DEVELOPMENT_ADVANCED: { label: "Development advanced", color: "#237804", glyph: "★" },
-  ARCHIVED: { label: "Archived", color: "#595959", glyph: "–" },
+  DEVELOPMENT_STARTED: { label: "In development · early", color: "#d46b08", glyph: "◆" },
+  DEVELOPMENT_ADVANCED: { label: "In development · advanced", color: "#237804", glyph: "★" },
 };
 
 export const placeKindPresentation: Record<RockdevPlaceKind, { label: string; badge: string }> = {
@@ -46,9 +44,7 @@ export const candidateGroupPresentation = {
 
 export const candidateStatusPresentation = {
   UNREVIEWED: { label: "Unreviewed", color: "#faad14", glyph: "?" },
-  CONFIRMED: { label: "Confirmed", color: "#389e0d", glyph: "✓" },
-  NEGATIVE: { label: "Negative", color: "#737373", glyph: "×" },
-  UNSURE: { label: "Uncertain", color: "#b37feb", glyph: "~" },
+  ...lifecyclePresentation,
 } as const;
 
 export const trailPresentation: Record<RockdevTrailClass, {

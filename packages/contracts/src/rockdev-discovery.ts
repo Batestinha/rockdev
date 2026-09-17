@@ -1,3 +1,4 @@
+import {RockdevPlaceLifecycleSchema} from "./rockdev-places.js";
 import { MapPublicationPayloadSchema, MapPublicationReceiptSchema } from "./rockdev-map-layers.js";
 import { z } from "zod";
 import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
@@ -12,7 +13,7 @@ import {
 
 export const DiscoveryKindSchema = z.enum(["BOULDER", "CLIFF_TO_APRON", "LOW_CLIFF"]);
 export type DiscoveryKind = z.infer<typeof DiscoveryKindSchema>;
-export const DiscoveryReviewStatusSchema = z.enum(["UNREVIEWED", "CONFIRMED", "NEGATIVE", "UNSURE"]);
+export const DiscoveryReviewStatusSchema = z.enum(["UNREVIEWED", ...RockdevPlaceLifecycleSchema.options]);
 export const DiscoveryMetricsSchema = z.object({
   heightMetres: z.number().finite().nonnegative().nullable(), heightUncertaintyMetres: z.number().finite().nonnegative().nullable(),
   faceSlopeDegrees: z.number().min(0).max(90).nullable(), baseMeanSlopeDegrees: z.number().min(0).max(90).nullable(),
@@ -116,6 +117,7 @@ export const DiscoveryMapMarkerSchema = z.object({
 }).strict();
 export type DiscoveryMapMarker = z.infer<typeof DiscoveryMapMarkerSchema>;
 export const DiscoveryCandidateSchema = DiscoveryMapMarkerSchema.extend({
+  reviewedPlaceId: UuidSchema.nullable(),
   footprint: RockdevGeoJsonPolygonSchema, base: RockdevGeoJsonPolygonSchema.nullable(), sourceFace: RockdevGeoJsonPolygonSchema.nullable(),
   metrics: DiscoveryMetricsSchema, reasonCodes: z.array(z.string()).max(128), reviewFlags: z.array(z.string()).max(128),
   geology: GeologicalAssessmentSchema, geologicalGate: GeologicalGateDecisionSchema,
@@ -134,9 +136,15 @@ export const DiscoveryMapQuerySchema = z.object({
   status: DiscoveryReviewStatusSchema.optional(), includeExcluded: z.enum(["true", "false"]).default("false").transform(v => v === "true"),
   limit: z.coerce.number().int().min(1).max(1000).default(500), cursor: UuidSchema.optional(),
 }).strict().refine(q => q.east > q.west && q.north > q.south && (q.east-q.west)*(q.north-q.south) <= 25, "choose a bounded viewport");
-export const DiscoveryMapPageSchema = z.object({ schemaVersion: z.literal(5), contract: z.literal("topomare.rockdev.discovery-map.v5"),
+export const DiscoveryMapPageSchema = z.object({ schemaVersion: z.literal(6), contract: z.literal("topomare.rockdev.discovery-map.v6"),
   candidates: z.array(DiscoveryMapMarkerSchema).max(1000), nextCursor: UuidSchema.nullable(),
 }).strict();
+export const DiscoveryPlaceReviewRequestSchema = z.object({
+  requestId:UuidSchema, expectedObservationRevision:z.number().int().nonnegative(),
+  lifecycle:RockdevPlaceLifecycleSchema, name:z.string().trim().min(1).max(240),
+  reason:z.string().trim().min(1).max(10000),
+}).strict();
+export type DiscoveryPlaceReviewRequest = z.infer<typeof DiscoveryPlaceReviewRequestSchema>;
 export const DiscoveryObservationRequestSchema = z.object({
   requestId: UuidSchema, objectId: UuidSchema.optional(), boulderId: UuidSchema.optional(),
   expectedRevision: z.number().int().nonnegative(),

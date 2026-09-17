@@ -29,12 +29,12 @@ function input(operation:RockdevPlaceMerginCommandRequest["operation"]="RENAME")
   const boulder=operation==="BOULDER_POSITION",placeId=randomUUID(),featureId=nativeIds[boulder?3:2]!;
   const basis={placeId,parentId:randomUUID(),name:boulder?"Native BOULDER":"Native SECTOR",aggregateRevision:1,geometryRevision:1,
     sourceProjectId:"rockdev-field-v3",sourceFeatureId:featureId,...(boulder?
-      {kind:"BOULDER",location:point,positionSource:"MERGIN"}:{kind:"SECTOR",lifecycle:"SCOUTED",labelPoint:point,footprint:polygon,footprintMode:"CURATED"})};
+      {kind:"BOULDER",location:point,positionSource:"MERGIN"}:{kind:"SECTOR",lifecycle:"DEVELOPMENT_STARTED",labelPoint:point,footprint:polygon,footprintMode:"CURATED"})};
   const request={mutationId:randomUUID(),expectedAggregateRevision:1,expectedGeometryRevision:1,expectedSourceProjectVersion:3,
-    reason:"Verified command",operation,...(operation==="RENAME"?{name:"Corrected Sector"}:operation==="LIFECYCLE"?{lifecycle:"ARCHIVED"}:
+    reason:"Verified command",operation,...(operation==="RENAME"?{name:"Corrected Sector"}:operation==="LIFECYCLE"?{lifecycle:"BUSTED"}:
       operation==="BOULDER_POSITION"?{location:moved,positionSource:"GPS",accuracyMetres:3.5,observedAt:instant}:{labelPoint:moved,footprint:polygon})};
   const result={...basis,aggregateRevision:2,geometryRevision:["BOULDER_POSITION","CONTAINER_GEOMETRY"].includes(operation)?2:1,
-    ...(operation==="RENAME"?{name:"Corrected Sector"}:operation==="LIFECYCLE"?{lifecycle:"ARCHIVED"}:
+    ...(operation==="RENAME"?{name:"Corrected Sector"}:operation==="LIFECYCLE"?{lifecycle:"BUSTED"}:
       operation==="BOULDER_POSITION"?{location:moved,positionSource:"GPS"}:{labelPoint:moved,footprint:polygon,footprintMode:"CURATED"})};
   return validatePlaceCommandPublication({command:{schemaVersion:1,contract:"topomare.rockdev.place-mergin-command.v1",commandId:randomUUID(),
     placeId,placeKind:boulder?"BOULDER":"SECTOR",source:{projectId:"rockdev-field-v3",featureId,fieldSchemaVersion:"rockdev-field-v3"},
@@ -46,7 +46,7 @@ function database() {
   const db=new DatabaseSync(path,{allowExtension:false});db.exec(schema);
   for(const [index,kind] of ["REGION","AREA","SECTOR","BOULDER"].entries()) {
     db.prepare(`INSERT INTO development_places(id,kind,parent_id,name,lifecycle,aggregate_revision,geometry_revision,notes,observed_at,projection_intent_id,geom)
-      VALUES (?,?,?,?,'SCOUTED',1,1,?,?,?,?)`).run(nativeIds[index]!,kind,index===0?null:nativeIds[index-1]!,`Native ${kind}`,
+      VALUES (?,?,?,?,'DEVELOPMENT_STARTED',1,1,?,?,?,?)`).run(nativeIds[index]!,kind,index===0?null:nativeIds[index-1]!,`Native ${kind}`,
       kind==="BOULDER"?"Preserved native notes":null,instant,randomUUID(),geoPackagePoint(...point.coordinates));
   }
   return {db,path};

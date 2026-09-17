@@ -32,8 +32,8 @@ describe.skipIf(!file)("standalone national places (isolated PostgreSQL)",()=>{
       expect((await places.browse(actor,"CHILDREN",{})).places.some(p=>p.placeId===created.place.placeId)).toBe(true);
       const detail=await places.detail(actor,created.place.placeId);
       expect(detail.capabilities.lifecycle.transport).toBe("DIRECT");
-      const transition={mutationId:randomUUID(),expectedAggregateRevision:1,lifecycle:"SCOUTED" as const,reason:"Isolated field visit"};
-      expect((await places.transition(actor,created.place.placeId,transition)).place.lifecycle).toBe("SCOUTED");
+      const transition={mutationId:randomUUID(),expectedAggregateRevision:1,lifecycle:"DEVELOPMENT_STARTED" as const,reason:"Isolated field visit"};
+      expect((await places.transition(actor,created.place.placeId,transition)).place.lifecycle).toBe("DEVELOPMENT_STARTED");
       expect((await places.transition(actor,created.place.placeId,transition)).replayed).toBe(true);
       const promotion=new RockdevPromotionService(pool,access,{} as RockdevCatalogProposalSubmitter);
       const snapshot=await promotion.createPlaceSnapshot(actor,{mutationId:randomUUID(),selectedPlaceId:created.place.placeId,

@@ -69,7 +69,7 @@ describe.skipIf(!file)("national offline PostgreSQL boundaries",()=>{
         batchId:randomUUID(),deviceId:randomUUID(),sequence:1,projectId:project,baseProjectVersion:0,createdAt:now,submissionState:"NEVER_ATTEMPTED",
         operations:[{kind:"PLACE_CREATE",operationId:creation,featureId:randomUUID(),placeKind:"BOULDER",parent:null,name:"Standalone offline fixture",
           location:{type:"Point",coordinates:[-25.5,37.8]},observedAt:now},
-          {kind:"PLACE_TRANSITION",operationId:randomUUID(),target:{referenceKind:"EARLIER_IN_BATCH",creationOperationId:creation},lifecycle:"SCOUTED",reason:"Field visit",observedAt:now}],objects:[]});
+          {kind:"PLACE_TRANSITION",operationId:randomUUID(),target:{referenceKind:"EARLIER_IN_BATCH",creationOperationId:creation},lifecycle:"DEVELOPMENT_STARTED",reason:"Field visit",observedAt:now}],objects:[]});
       expect((await offline.submitBatchV4(actor,batch)).stage).toBe("QUEUED");
       expect((await offline.submitBatchV4(actor,batch)).replayed).toBe(true);
       expect((await offline.status(actor,batch.batchId)).batchId).toBe(batch.batchId);

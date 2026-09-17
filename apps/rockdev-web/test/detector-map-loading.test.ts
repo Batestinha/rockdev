@@ -6,7 +6,7 @@ const request=vi.mocked(apiRequest),view={west:-9.3,south:38.4,east:-8.8,north:3
 const id=(i:number)=>`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`;
 const marker=(i:number)=>({candidateId:id(i),objectId:id(i),candidateKind:'CLIFF_TO_APRON',status:'UNREVIEWED',score:0.7,
   modalities:['LIDAR'],geologicalDecision:'NO_VETO',location:{type:'Point',coordinates:[-9,38.5]}});
-const page=(items:number[],nextCursor?:string)=>new Response(JSON.stringify({schemaVersion:5,contract:'topomare.rockdev.discovery-map.v5',
+const page=(items:number[],nextCursor?:string)=>new Response(JSON.stringify({schemaVersion:6,contract:'topomare.rockdev.discovery-map.v6',
   candidates:items.map(marker),nextCursor:nextCursor??null}));
 describe('progressive candidate map loading',()=>{
   beforeEach(()=>request.mockReset());

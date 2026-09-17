@@ -72,9 +72,13 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('get','/v7/rockdev/detector/coverage','rockdev.view',async(request,reply)=>{
     reply.header('cache-control','private, no-store');return cameraRead(reply,signal=>discoveryScanCoverage(pool,request.query,undefined,signal));
   });
-  route("get","/v5/rockdev/detector/candidates/map","rockdev.view",async(request,reply)=>cameraRead(reply,signal=>service.map(request.query,signal)));
-  route("get","/v5/rockdev/detector/candidates/:id","rockdev.view",async(request,reply)=>
+  route("get","/v6/rockdev/detector/candidates/map","rockdev.view",async(request,reply)=>cameraRead(reply,signal=>service.map(request.query,signal)));
+  route("get","/v6/rockdev/detector/candidates/:id","rockdev.view",async(request,reply)=>
     await service.candidate(Id.parse(request.params).id)??reply.code(404).send({error:"candidate_missing"}));
+  route("post","/v6/rockdev/detector/candidates/:id/review","rockdev.location.create",async(request,_reply,actor)=>
+    input.places.reviewDiscoveryCandidate(actor.topomareUserId,Id.parse(request.params).id,request.body));
+  route("get","/v6/rockdev/detector/places/:id/source","rockdev.view",async request=>
+    (await pool.query('SELECT candidate_id "candidateId",object_id "objectId" FROM rockdev.discovery_place_reviews WHERE place_id=$1',[Id.parse(request.params).id])).rows[0]??null);
   route("post","/v5/rockdev/detector/sources","rockdev.admin",async(request,_reply,actor)=>service.register(DiscoverySourceRegistrationSchema.parse(request.body),actor.topomareUserId));
   route("post","/v5/rockdev/detector/objects","rockdev.view",async(request,_reply,actor)=>observations.createObject(actor.topomareUserId,request.body));
   route("post","/v5/rockdev/detector/observations","rockdev.view",async(request,_reply,actor)=>observations.observe(actor.topomareUserId,request.body));

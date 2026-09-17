@@ -144,7 +144,7 @@ describe.skipIf(!file)("source-bound visual surface review context (isolated Pos
       const {evidenceId}=await photos.completeEvidence(actor,intent.evidenceUploadId,{});
       await observations.observe(actor,{requestId:randomUUID(),objectId:object.object_id,expectedRevision:0,method:"FIELD",presence:"PRESENT",kind:"BOULDER",
         location:shape.location,footprint:shape.footprint,observedAt,evidenceId,gps:{location:shape.location,accuracyMetres:4,observedAt}});
-      expect((await service.candidate(object.id))).toMatchObject({excluded:false,status:"CONFIRMED",geologicalDecision:"NO_VETO",exclusionReasons:[]});
+      expect((await service.candidate(object.id))).toMatchObject({excluded:false,status:"UNREVIEWED",geologicalDecision:"NO_VETO",exclusionReasons:[]});
       const mapped=randomUUID();
       await c.query(`INSERT INTO rockdev.geographic_search_snapshots(snapshot_id,source_url,source_sha256,snapshot_at,license,attribution,coverage,entry_count)
         VALUES($1,'https://example.org/fixture',$2,clock_timestamp(),'fixture','fixture','{}',0)`,[mapped,discoveryDigest(mapped)]);

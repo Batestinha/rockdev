@@ -109,7 +109,7 @@ describe("offline v3 reconciliation deltas", () => {
       parent_id: null,
       depth: 2,
       name: "Sea wall",
-      lifecycle: "SCOUTED",
+      lifecycle: "DEVELOPMENT_STARTED",
       label_point: JSON.stringify({ type: "Point", coordinates: [-9.104, 38.445] }),
       footprint: JSON.stringify({ type: "Polygon", coordinates: [[
         [-9.1041, 38.4449], [-9.1039, 38.4449], [-9.1039, 38.4451],
@@ -228,7 +228,7 @@ describe("offline v3 reconciliation deltas", () => {
           expectedAggregateRevision: 8,
           expectedGeometryRevision: 4,
         },
-        lifecycle: "SCOUTED",
+        lifecycle: "DEVELOPMENT_STARTED",
         reason: "Checked on foot",
         observedAt: "2026-09-07T10:02:00.000Z",
       }, {

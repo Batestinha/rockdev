@@ -26,7 +26,8 @@ export class DiscoveryObservationService {
     return discoveryTransaction(this.pool,async c=>{
       await verifyFootprint(c,request.location,request.footprint);
       if(request.boulderId) {
-        const link=(await c.query<{object_id:string}>(`SELECT object_id FROM rockdev.discovery_boulder_links WHERE boulder_id=$1
+        const link=(await c.query<{object_id:string}>(`SELECT object_id FROM rockdev.discovery_reviewed_objects WHERE place_id=$1 AND place_kind='BOULDER'
+          UNION ALL SELECT object_id FROM rockdev.discovery_boulder_links WHERE boulder_id=$1
           UNION ALL SELECT id FROM rockdev.discovery_objects WHERE boulder_id=$1 LIMIT 1`,[request.boulderId])).rows[0];
         if(link)return {objectId:link.object_id,replayed:true};
         const boulder=await c.query(`SELECT 1 FROM rockdev.boulders WHERE id=$1 AND place_epoch=2 AND tombstoned_at IS NULL
@@ -55,7 +56,8 @@ export class DiscoveryObservationService {
         ST_AsGeoJSON(coalesce(ST_Buffer(b.location::geography,2)::geometry,p.footprint))::jsonb footprint,coalesce((SELECT max(revision) FROM rockdev.discovery_observations WHERE object_id=p.id),0)::int revision,
         ST_Distance(coalesce(b.location,p.location)::geography,ST_GeomFromGeoJSON($2)::geography) distance FROM rockdev.discovery_objects p
         LEFT JOIN rockdev.discovery_boulder_links link ON link.object_id=p.id
-        LEFT JOIN rockdev.boulders b ON b.id=coalesce(p.boulder_id,link.boulder_id) AND b.tombstoned_at IS NULL WHERE p.id=$1`,
+        LEFT JOIN rockdev.discovery_reviewed_objects review ON review.object_id=p.id AND review.place_kind='BOULDER'
+        LEFT JOIN rockdev.boulders b ON b.id=coalesce(p.boulder_id,link.boulder_id,review.place_id) AND b.tombstoned_at IS NULL WHERE p.id=$1`,
         [request.objectId,JSON.stringify(request.location)])).rows[0];
       if(!object)discoveryFail("object_missing","discovery object is unavailable");
       if(object.revision!==request.expectedRevision)discoveryFail("observation_revision","the object was reviewed; reload its current observation");

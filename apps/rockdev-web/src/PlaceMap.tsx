@@ -964,7 +964,7 @@ export function PlaceMap({
     });
     instance.on("contextmenu", (event) => {
       event.preventDefault();
-      if (!coordinatePickingRef.current && !selectingScanCellsRef.current && terrainToolRef.current === "NONE") {
+      if (!selectingScanCellsRef.current && terrainToolRef.current === "NONE") {
         const rect=instance.getCanvas().getBoundingClientRect();
         contextMenuRef.current?.({coordinate:[event.lngLat.lng,event.lngLat.lat],x:rect.left+event.point.x,y:rect.top+event.point.y});
       }

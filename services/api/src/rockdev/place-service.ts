@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  DiscoveryPlaceReviewRequestSchema,
+  type RockdevPlaceLifecycle,
   canonicalJson, normalizeSearchText, rockdevPlacePageScope, RockdevPlacePageResponseSchema, RockdevPlaceViewportQuerySchema,
   RockdevBoulderCreateV3RequestSchema,
   RockdevBoulderPositionRequestSchema,
@@ -56,6 +58,7 @@ interface ContainerRow {
   created_at: Date;
   updated_at: Date;
   tombstoned_at: Date | null;
+  has_discovery_evidence?:boolean;
   has_children: boolean;
   has_assignments: boolean;
   assigned_actor_ids: string[];
@@ -82,6 +85,7 @@ interface BoulderRow {
   updated_at: Date;
   archived_at: Date | null;
   tombstoned_at: Date | null;
+  has_discovery_evidence?:boolean;
   has_media: boolean;
   has_topos: boolean;
   has_assignments: boolean;
@@ -501,7 +505,6 @@ export class RockdevPlaceService {
         ...(request.notes === undefined ? {} : { notes: request.notes }),
         location: request.location,
         positionSource: request.positionSource,
-        ...(request.discoveryObjectId?{discoveryObjectId:request.discoveryObjectId}:{}),
       });
     }
     await this.requirePermission(actorUserId, "rockdev.location.create");
@@ -766,6 +769,7 @@ export class RockdevPlaceService {
   private async createPointRegion(
     actorUserId: string,
     input: Extract<RockdevPointPlaceProposalRequest, { kind: "REGION" }>,
+    transaction?:PoolClient, initialLifecycle:RockdevPlaceLifecycle="POTENTIAL_UNVISITED",
   ): Promise<RockdevPlaceMutationResponse> {
     // Keep the existing immutable action binding so accepted point requests still replay.
     const request = { mutationId: input.mutationId, name: input.name, location: input.location };
@@ -775,12 +779,13 @@ export class RockdevPlaceService {
       kind: "MARKER_PROPOSAL",
       request,
       footprintRadiusMetres: POINT_PROPOSAL_RADIUS_METRES,
+      ...(initialLifecycle!=="POTENTIAL_UNVISITED"?{initialLifecycle}:{}),
     };
     const requestSha256 = this.digest(basis);
     const basisSha256 = this.digest(basis);
-    const client = await this.pool.connect();
+    const client = transaction ?? await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      if(!transaction)await client.query("BEGIN");
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
         [`rockdev:place-marker-proposal:${actorUserId}:${request.mutationId}`],
@@ -793,7 +798,7 @@ export class RockdevPlaceService {
             "mutation ID already created different point Region work",
           );
         }
-        await client.query("COMMIT");
+        if(!transaction)await client.query("COMMIT");
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
       const placeId = randomUUID();
@@ -802,7 +807,7 @@ export class RockdevPlaceService {
           id, kind, parent_id, depth, name, lifecycle, label_point, footprint,
           footprint_mode, source_kind, created_by
         ) VALUES (
-          $1, 'REGION', NULL, 0, $2, 'POTENTIAL_UNVISITED',
+          $1, 'REGION', NULL, 0, $2, $7::rockdev.place_lifecycle,
           ST_SetSRID(ST_Point($3, $4), 4326)::geometry(Point,4326),
           ST_Buffer(
             ST_SetSRID(ST_Point($3, $4), 4326)::geography,
@@ -817,7 +822,7 @@ export class RockdevPlaceService {
         request.location.coordinates[0],
         request.location.coordinates[1],
         POINT_PROPOSAL_RADIUS_METRES,
-        actorUserId,
+        actorUserId, initialLifecycle,
       ]);
       const row = inserted.rows[0];
       if (!row) throw new RockdevPlaceError("place_not_found", "point Region was not created");
@@ -842,13 +847,13 @@ export class RockdevPlaceService {
         ) VALUES ($1,$2,'CONTAINER_CREATED',$3,$4,$5,$6::jsonb,1,clock_timestamp())
       `, [randomUUID(), request.mutationId, placeId, actorUserId,
         requestSha256, JSON.stringify(place)]);
-      await client.query("COMMIT");
+      if(!transaction)await client.query("COMMIT");
       return RockdevPlaceMutationResponseSchema.parse({ place, replayed: false });
     } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
+      if(!transaction)await client.query("ROLLBACK").catch(() => undefined);
       throw error;
     } finally {
-      client.release();
+      if(!transaction)client.release();
     }
   }
 
@@ -1107,14 +1112,15 @@ export class RockdevPlaceService {
   async createBoulder(
     actorUserId: string,
     input: RockdevBoulderCreateV3Request,
+    transaction?:PoolClient, initialLifecycle:RockdevPlaceLifecycle="POTENTIAL_UNVISITED",
   ): Promise<RockdevPlaceMutationResponse> {
     const request = RockdevBoulderCreateV3RequestSchema.parse(input);
     await this.requirePermission(actorUserId, "rockdev.boulder.add");
     const canCurate = await this.mayCurate(actorUserId);
-    const requestSha256 = this.digest(request);
-    const client = await this.pool.connect();
+    const requestSha256 = this.digest(initialLifecycle==="POTENTIAL_UNVISITED"?request:{...request,initialLifecycle});
+    const client = transaction ?? await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      if(!transaction)await client.query("BEGIN");
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
         [`rockdev:boulder-place:${actorUserId}:${request.mutationId}`],
@@ -1122,20 +1128,8 @@ export class RockdevPlaceService {
       const replay = await this.boulderActionReplay(client, actorUserId, request.mutationId);
       if (replay) {
         if (replay.requestSha256 !== requestSha256) throw new RockdevPlaceError("idempotency_conflict", "mutation ID already created different Boulder work");
-        await client.query("COMMIT");
+        if(!transaction)await client.query("COMMIT");
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
-      }
-      let candidateOrigin:{observation_id:string}|undefined;
-      if(request.discoveryObjectId) {
-        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-observation:${request.discoveryObjectId}`]);
-        candidateOrigin=(await client.query<{observation_id:string}>(`
-          SELECT r.id observation_id FROM rockdev.discovery_objects p
-          JOIN rockdev.discovery_effective_observations r ON r.object_id=p.id
-          WHERE p.id=$1 AND r.presence='PRESENT'
-            AND ST_DWithin(ST_GeomFromGeoJSON(r.observation->'location')::geography,ST_GeomFromGeoJSON($2)::geography,50)
-            AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links WHERE object_id=p.id)
-            AND p.boulder_id IS NULL`,[request.discoveryObjectId,JSON.stringify(request.location)])).rows[0];
-        if(!candidateOrigin)throw new RockdevPlaceError('revision_conflict','The discovery object needs a current presence observation within 50 metres and must not already be a recorded Boulder');
       }
       const parent = request.parentPlaceId ? await this.lockContainer(client, request.parentPlaceId) : undefined;
       if (parent && parent.kind !== "SECTOR") throw new RockdevPlaceError("invalid_parent", "Boulder parent must be a Sector");
@@ -1152,20 +1146,17 @@ export class RockdevPlaceService {
           id, site_id, name, notes, source_project_id, source_feature_id,
           current_source_version, created_by, source_kind, place_epoch,
           parent_place_id, location, position_source, aggregate_revision,
-          geometry_revision, creation_origin
+          geometry_revision, creation_origin, standalone_lifecycle
         ) VALUES (
           $1, NULL, $2, $7, NULL, NULL, NULL, $3, 'DIRECT', 2, $4,
           CASE WHEN $5::jsonb IS NULL THEN NULL ELSE
             ST_SetSRID(ST_GeomFromGeoJSON($5::text),4326)::geometry(Point,4326) END,
-          $6, 1, 1, 'DIRECT'
+          $6, 1, 1, 'DIRECT', $8::rockdev.place_lifecycle
         )
-        RETURNING ${this.boulderReturningWithoutFacts(parent?.depth ?? -1, parent?.lifecycle ?? "POTENTIAL_UNVISITED")}
+        RETURNING ${this.boulderReturningWithoutFacts(parent?.depth ?? -1, parent?.lifecycle ?? initialLifecycle)}
       `, [boulderId, request.name, actorUserId, parent?.id ?? null,
         request.location ? JSON.stringify(request.location) : null, request.positionSource ?? null,
-        request.notes ?? null]);
-      if(candidateOrigin)await client.query(`INSERT INTO rockdev.discovery_boulder_links
-        (boulder_id,object_id,observation_id,actor_user_id) VALUES($1,$2,$3,$4)`,
-        [boulderId,request.discoveryObjectId,candidateOrigin.observation_id,actorUserId]);
+        request.notes ?? null,initialLifecycle]);
       const row = this.withEmptyBoulderBlockers(inserted.rows[0]!);
       const place = this.boulderRecord(row, actorUserId, canCurate);
       await this.bumpContainerStructure(client, parent?.id ?? null, actorUserId, request.mutationId);
@@ -1180,14 +1171,53 @@ export class RockdevPlaceService {
         ) VALUES ($1,$2,'BOULDER_CREATED',$3,$4,$5,$6,$7::jsonb,1,1,clock_timestamp())
       `, [randomUUID(), request.mutationId, boulderId, parent?.id ?? null, actorUserId,
         requestSha256, JSON.stringify(place)]);
-      await client.query("COMMIT");
+      if(!transaction)await client.query("COMMIT");
       return RockdevPlaceMutationResponseSchema.parse({ place, replayed: false });
     } catch (error) {
-      await client.query("ROLLBACK").catch(() => undefined);
+      if(!transaction)await client.query("ROLLBACK").catch(() => undefined);
       throw error;
     } finally {
-      client.release();
+      if(!transaction)client.release();
     }
+  }
+
+  /** One explicit review creates one development place for a physical object.
+   * Field observations remain independent evidence and never infer a lifecycle. */
+  async reviewDiscoveryCandidate(actorUserId:string,candidateId:string,raw:unknown):Promise<RockdevPlaceMutationResponse> {
+    const request=DiscoveryPlaceReviewRequestSchema.parse(raw);
+    await this.requirePermission(actorUserId,"rockdev.location.create");
+    if(request.lifecycle!=="POTENTIAL_UNVISITED")await this.requirePermission(actorUserId,"rockdev.location.transition");
+    const sha=this.digest({actorUserId,candidateId,request}),client=await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const identity=(await client.query<{object_id:string}>("SELECT object_id FROM rockdev.discovery_candidates WHERE id=$1",[candidateId])).rows[0];
+      if(!identity)throw new RockdevPlaceError("place_not_found","Discovery candidate is unavailable");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-observation:${identity.object_id}`]);
+      const prior=(await client.query<{request_sha256:string;response_snapshot:RockdevPlaceV3}>(
+        "SELECT request_sha256,response_snapshot FROM rockdev.discovery_place_reviews WHERE object_id=$1 OR request_id=$2",[identity.object_id,request.requestId])).rows[0];
+      if(prior){
+        if(prior.request_sha256!==sha)throw new RockdevPlaceError("revision_conflict","This candidate is already reviewed. Open its development place.");
+        await client.query("COMMIT");return RockdevPlaceMutationResponseSchema.parse({place:prior.response_snapshot,replayed:true});
+      }
+      const candidate=(await client.query<{kind:string;location:{type:"Point";coordinates:[number,number]};revision:number}>(
+        `SELECT kind,ST_AsGeoJSON(location)::jsonb location,coalesce(revision,0)::int revision
+         FROM rockdev.discovery_effective_candidate_read(ARRAY[$1::uuid])`,[identity.object_id])).rows[0];
+      if(!candidate||candidate.revision!==request.expectedObservationRevision)throw new RockdevPlaceError("revision_conflict","Candidate evidence changed. Reload before reviewing it.");
+      const oldLink=await client.query(`SELECT 1 FROM rockdev.discovery_boulder_links WHERE object_id=$1
+        UNION ALL SELECT 1 FROM rockdev.discovery_objects WHERE id=$1 AND boulder_id IS NOT NULL`,[identity.object_id]);
+      if(oldLink.rowCount)throw new RockdevPlaceError("revision_conflict","This object already has a development place.");
+      const name=request.name,mutationId=request.requestId,location=candidate.location;
+      const result=candidate.kind==='BOULDER'
+        ?await this.createBoulder(actorUserId,{mutationId,name,location,positionSource:'MANUAL',notes:request.reason,parentPlaceId:null,expectedParentAggregateRevision:null},client,request.lifecycle)
+        :await this.createPointRegion(actorUserId,{kind:'REGION',mutationId,name,location},client,request.lifecycle);
+      result.place.management.deletion={status:'BLOCKED',blockers:['HAS_DISCOVERY_EVIDENCE']};
+      await client.query(`INSERT INTO rockdev.discovery_place_reviews(object_id,candidate_id,place_id,place_kind,request_id,request_sha256,actor_user_id,reason,response_snapshot)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[identity.object_id,candidateId,result.place.placeId,result.place.kind,request.requestId,sha,actorUserId,request.reason,JSON.stringify(result.place)]);
+      await client.query(`INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail)
+        VALUES($1,'rockdev.discovery.place.reviewed','rockdev.place',$2,$3)`,[actorUserId,result.place.placeId,
+          JSON.stringify({objectId:identity.object_id,candidateId,requestId:request.requestId,lifecycle:request.lifecycle,reason:request.reason})]);
+      await client.query("COMMIT");return result;
+    }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}finally{client.release();}
   }
 
   async positionBoulder(actorUserId: string, boulderId: string, input: unknown) {
@@ -1288,7 +1318,7 @@ export class RockdevPlaceService {
         if(Number(current.aggregate_revision)!==request.expectedAggregateRevision)throw new RockdevPlaceError("revision_conflict","Boulder changed before lifecycle transition");
         if(current.parent_lifecycle===request.lifecycle)throw new RockdevPlaceError("no_change","Boulder already has this lifecycle");
         await client.query(`UPDATE rockdev.boulders SET standalone_lifecycle=$2::rockdev.place_lifecycle,
-          archived_at=CASE WHEN $2='ARCHIVED' THEN clock_timestamp() ELSE NULL END,
+          archived_at=NULL,
           aggregate_revision=aggregate_revision+1 WHERE id=$1`,[placeId,request.lifecycle]);
         const place=this.boulderRecord(await this.loadBoulder(client,placeId),actorUserId,canCurate);
         const actionId=randomUUID(),occurredAt=new Date().toISOString();
@@ -1581,7 +1611,7 @@ export class RockdevPlaceService {
   }
 
   private containerSelect(): string {
-    return `SELECT place.id, place.kind, place.parent_id, place.depth, place.name,
+    return `SELECT EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.place_id=place.id) has_discovery_evidence, place.id, place.kind, place.parent_id, place.depth, place.name,
       place.lifecycle, ST_AsGeoJSON(place.label_point)::text AS label_point,
       ST_AsGeoJSON(place.footprint)::text AS footprint, place.footprint_mode,
       place.aggregate_revision, place.geometry_revision, place.source_kind,
@@ -1615,7 +1645,7 @@ export class RockdevPlaceService {
   }
 
   private boulderSelect(): string {
-    return `SELECT boulder.id, boulder.parent_place_id, coalesce(parent.depth,-1) AS parent_depth,
+    return `SELECT EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.place_id=boulder.id) has_discovery_evidence, boulder.id, boulder.parent_place_id, coalesce(parent.depth,-1) AS parent_depth,
       boulder.name, boulder.notes, coalesce(parent.lifecycle,boulder.standalone_lifecycle) AS parent_lifecycle,
       CASE WHEN boulder.location IS NULL THEN NULL ELSE ST_AsGeoJSON(boulder.location)::text END AS location,
       boulder.position_source, boulder.aggregate_revision, boulder.geometry_revision,
@@ -1778,7 +1808,7 @@ export class RockdevPlaceService {
       ...(row.notes ? { notes: row.notes } : {}),
       parentPlaceId: row.parent_place_id,
       depth: Number(row.parent_depth) + 1,
-      lifecycle: row.archived_at ? "ARCHIVED" : row.parent_lifecycle,
+      lifecycle: row.parent_lifecycle,
       source: row.source_kind === "MERGIN" ? "MERGIN" : row.creation_origin,
       aggregateRevision: Number(row.aggregate_revision),
       management: this.management(row, actorUserId, canCurate, true),
@@ -1808,6 +1838,7 @@ export class RockdevPlaceService {
     if (!boulder && (row as ContainerRow).has_children) ordered.push("HAS_CHILD_PLACES");
     if (boulder && (row as BoulderRow).has_media) ordered.push("HAS_BOULDER_MEDIA");
     if (boulder && (row as BoulderRow).has_topos) ordered.push("HAS_BOULDER_TOPOS");
+    if (row.has_discovery_evidence) ordered.push("HAS_DISCOVERY_EVIDENCE");
     if (row.has_assignments) ordered.push("HAS_ASSIGNMENTS");
     if (row.has_promotion_work) ordered.push("HAS_PROMOTION_WORK");
     if (row.has_catalog_submission) ordered.push("HAS_CATALOG_SUBMISSION");

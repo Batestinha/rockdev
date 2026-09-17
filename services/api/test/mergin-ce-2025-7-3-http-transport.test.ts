@@ -58,7 +58,7 @@ const NATIVE_CHANGESET = [
     table: "development_places",
     type: "update" as const,
     changes: [
-      { column: 4, name: "lifecycle", type: "text", old: "POTENTIAL_UNVISITED", new: "SCOUTED" },
+      { column: 4, name: "lifecycle", type: "text", old: "POTENTIAL_UNVISITED", new: "DEVELOPMENT_STARTED" },
     ],
   },
 ];
@@ -67,7 +67,7 @@ const EXTRACTED_CHANGES = [
     operation: "UPSERT" as const,
     entityKind: "DEVELOPMENT_PLACE" as const,
     featureId: FEATURE_ID,
-    payload: { name: "Fixture sector", lifecycle: "SCOUTED" },
+    payload: { name: "Fixture sector", lifecycle: "DEVELOPMENT_STARTED" },
   },
 ];
 

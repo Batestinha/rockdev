@@ -146,7 +146,7 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
       const bounds={west:location.x-.01,east:location.x+.01,south:location.y-.01,north:location.y+.01},service=new DiscoveryService(pool);
       expect((await service.map(bounds)).candidates.map(row=>row.candidateId).sort()).toEqual(samples.filter(row=>row.reason===null).map(row=>row.id).sort());
       expect((await service.map({...bounds,includeExcluded:"true"})).candidates).toHaveLength(8);
-      expect(await service.candidate(samples[1]!.id)).toMatchObject({excluded:true,metrics:{heightMetres:5},status:"CONFIRMED",
+      expect(await service.candidate(samples[1]!.id)).toMatchObject({excluded:true,metrics:{heightMetres:5},status:"UNREVIEWED",
         exclusionReasons:["APRON_SOURCE_HEIGHT_NOT_ABOVE_SHORT_CLIFF_MAXIMUM"]});
       expect(await service.candidate(samples[5]!.id)).toMatchObject({excluded:true,metrics:{heightMetres:null},
         exclusionReasons:["APRON_SOURCE_HEIGHT_UNVERIFIED"]});
@@ -236,7 +236,7 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
       expect((await service.map(bounds)).candidates.map(row=>row.candidateId).sort()).toEqual(samples.filter(row=>row.reason===null).map(row=>row.id).sort());
       expect((await service.map({...bounds,includeExcluded:"true"})).candidates).toHaveLength(8);
       expect(await service.candidate(samples[4]!.id)).toMatchObject({excluded:true,metrics:{heightMetres:8.633},
-        status:"CONFIRMED",exclusionReasons:["BOULDER_HEIGHT_ABOVE_MAXIMUM"]});
+        status:"UNREVIEWED",exclusionReasons:["BOULDER_HEIGHT_ABOVE_MAXIMUM"]});
       expect(await service.candidate(samples[5]!.id)).toMatchObject({excluded:true,metrics:{heightMetres:null},
         exclusionReasons:["BOULDER_HEIGHT_UNVERIFIED"]});
       expect((await c.query("SELECT id,payload FROM rockdev.discovery_candidates WHERE job_id=$1 ORDER BY id",[job.id])).rows).toEqual(original);

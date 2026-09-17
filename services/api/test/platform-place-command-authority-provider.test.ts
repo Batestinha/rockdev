@@ -11,7 +11,7 @@ const token = "synthetic-platform-machine-token-00001";
 function publication() {
   const actorId = randomUUID(), placeId = randomUUID(), featureId = randomUUID();
   const basis = { placeId, kind: "SECTOR", parentId: randomUUID(), name: "Original Sector", aggregateRevision: 1, geometryRevision: 1,
-    sourceProjectId: "field-v2", sourceFeatureId: featureId, lifecycle: "SCOUTED", labelPoint: { type: "Point", coordinates: [-9, 38] },
+    sourceProjectId: "field-v2", sourceFeatureId: featureId, lifecycle: "DEVELOPMENT_STARTED", labelPoint: { type: "Point", coordinates: [-9, 38] },
     footprint: { type: "Polygon", coordinates: [[[-9.1, 37.9], [-8.9, 37.9], [-8.9, 38.1], [-9.1, 38.1], [-9.1, 37.9]]] }, footprintMode: "CURATED" };
   const request = { mutationId: randomUUID(), operation: "RENAME", expectedAggregateRevision: 1, expectedGeometryRevision: 1,
     expectedSourceProjectVersion: 3, reason: "Synthetic current permission check", name: "Corrected Sector" };
