@@ -586,7 +586,12 @@ try {
   }
   await button('Back');
   await evaluate(`void window.workspaceDiscoveryFixture.map.jumpTo({center:${JSON.stringify(reviewCandidate.location.coordinates)},zoom:18})`);
-  await delay(300);await mapClick(reviewCandidate.location.coordinates);
+  await eventually(()=>evaluate(`(()=>{const m=window.workspaceDiscoveryFixture.map;
+    return !m.isMoving()&&m.areTilesLoaded()&&m.queryRenderedFeatures(m.project(${JSON.stringify(reviewCandidate.location.coordinates)}),
+      {layers:['rockdev-detector-candidates']}).some(f=>f.properties.id===${JSON.stringify(reviewCandidate.candidateId)});})()`));
+  await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
+  await cdp('Input.dispatchMouseEvent',{type:'mouseMoved',...await screen(reviewCandidate.location.coordinates),button:'none'});
+  await mapClick(reviewCandidate.location.coordinates);
   await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Review candidate into place\"]')"));
   await click('[aria-label="Reviewed place stage"]');
   await eventually(()=>evaluate("document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').length===4"));
