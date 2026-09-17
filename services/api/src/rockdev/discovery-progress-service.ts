@@ -93,7 +93,7 @@ const coverageRows=`WITH bounds AS (SELECT ST_MakeEnvelope($1,$2,$3,$4,4326) g),
       NULL::timestamptz last_completed_at,a.retry_after,a.failure_code,
       (a.state='FAILED') attention,NOT a.registered AND a.state<>'EMPTY' awaiting,
       a.state='EMPTY' unavailable,a.download_phase='DOWNLOADING' downloading,a.download_phase='VALIDATING' validating,
-      a.download_phase='REGISTERING' preparing
+      a.download_phase IN ('REGISTERING','WAITING_FOR_REGISTRATION') preparing
     FROM grid g JOIN areas a ON a.cell_x*8000<(g.i+1)*$5 AND (a.cell_x+1)*8000>g.i*$5
       AND a.cell_y*8000<(g.j+1)*$5 AND (a.cell_y+1)*8000>g.j*$5
       AND a.geometry && g.geometry AND ST_Relate(a.geometry,g.geometry,'T********')

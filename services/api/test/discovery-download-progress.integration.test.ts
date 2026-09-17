@@ -15,7 +15,7 @@ describe.skipIf(!file)('download lifecycle and coverage',()=>{
       const g=(await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(0,0,8000,8000,3763),4326))::jsonb g')).rows[0].g;
       await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
       await c.query(`INSERT INTO rockdev.dgt_reviewed_mainland_boundaries(id,mutation_id,boundary,source_sha256,request_sha256,reviewed_by,reviewed_at)
-        VALUES($1,$1,ST_Multi(ST_GeomFromGeoJSON($2)),$3,$3,$4,clock_timestamp())`,[boundary,JSON.stringify(g),sha,actor]);
+        VALUES($1,$1,ST_Multi(ST_Transform(ST_Expand(ST_Transform(ST_GeomFromGeoJSON($2),3763),16000),4326)),$3,$3,$4,clock_timestamp())`,[boundary,JSON.stringify(g),sha,actor]);
       await c.query(`INSERT INTO rockdev.national_acquisition_plans(id,boundary_id,actor_user_id,request_sha256,configuration)
         VALUES($1,$2,$3,$4,'{"maximumQueuedCells":25,"maximumDownloadBytes":1073741824}')`,[plan,boundary,actor,sha]);
       await c.query(`INSERT INTO rockdev.national_acquisition_cells(id,plan_id,cell_x,cell_y) VALUES($1,$2,0,0)`,[cell,plan]);
@@ -68,7 +68,7 @@ describe.skipIf(!file)('download lifecycle and coverage',()=>{
       await c.query(`INSERT INTO rockdev.dgt_acquisition_receipts(id,job_id,schema_version,contract,receipt,receipt_sha256,total_bytes,completed_at)
         VALUES($1,$2,2,'topomare.rockdev.dgt-cdd-acquisition.v2','{}',$3,100,clock_timestamp())`,[randomUUID(),job,sha]);
       value=await read();
-      expect(value.progress.downloads).toMatchObject({status:'WAITING_FOR_REGISTRATION',recent:[{phase:'REGISTERING',workerAlive:false}]});
+      expect(value.progress.downloads).toMatchObject({status:'WAITING_FOR_REGISTRATION',recent:[{phase:'WAITING_FOR_REGISTRATION',workerAlive:false}]});
       expect(value.coverage.summary?.stage).toBe('PREPARING');
       const source=await new DiscoveryService(pool).register({source:{sourceId:randomUUID(),sourceVersion:'v1',nativeCrs:'EPSG:3763',resolutionMetres:0.5,
         analysisAllowed:true,license:'Fixture',attribution:'Fixture',assets:[{fileName:'fixture.tif',sha256:sha,byteSize:100,metricBounds:[0,0,512,512]}]},
@@ -78,6 +78,18 @@ describe.skipIf(!file)('download lifecycle and coverage',()=>{
       expect(value.progress.downloads?.recent[0]?.phase).toBe('READY');
       expect(value.progress.acquisition.registered).toBe(1);
       expect(value.coverage.features.some(f=>f.properties.stage==='DOWNLOADING')).toBe(false);
+      // Retained downloaded areas await admission to the current scanner. They
+      // must not look like running registration or hide a newer ready area.
+      const laterPlan=randomUUID(),olderCell=randomUUID();
+      await c.query(`INSERT INTO rockdev.national_acquisition_plans(id,boundary_id,actor_user_id,request_sha256,configuration)
+        VALUES($1,$2,$3,$4,'{"maximumQueuedCells":1,"maximumDownloadBytes":1073741824}')`,[laterPlan,boundary,actor,discoveryDigest(laterPlan)]);
+      await c.query(`INSERT INTO rockdev.national_acquisition_cells(id,plan_id,cell_x,cell_y,state,updated_at)
+        VALUES($1,$2,1,0,'COMPLETED',clock_timestamp()-interval '1 day')`,[olderCell,laterPlan]);
+      await c.query(`INSERT INTO rockdev.national_acquisition_cells(id,plan_id,cell_x,cell_y) VALUES($1,$2,2,0)`,[randomUUID(),laterPlan]);
+      value=await read();
+      expect(value.progress.downloads).toMatchObject({status:'WAITING_FOR_PROCESSING',queuedAreas:1,backlogLimit:1});
+      expect(value.progress.downloads?.recent[0]?.cellId).toBe(cell);
+      expect(value.progress.downloads?.recent.find(a=>a.cellId===olderCell)?.phase).toBe('WAITING_FOR_REGISTRATION');
     });
   },60000);
 });

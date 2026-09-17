@@ -3,7 +3,7 @@ import {IsoDateTimeSchema,UuidSchema} from './common.js';
 import {RockdevGeoJsonAreaSchema} from './rockdev-map.js';
 
 export const DiscoveryStageSchema=z.enum(['AWAITING_DATA','DOWNLOADING','VALIDATING','PREPARING','QUEUED','SCANNING','PARTIAL','SCANNED','SKIPPED','NO_COVERAGE']);
-export const DiscoveryDownloadPhaseSchema=z.enum(['QUEUED','DISCOVERING','WAITING_FOR_WORKER','DOWNLOADING','VALIDATING','REGISTERING','READY','NO_DATA','RETRYING','NEEDS_ATTENTION','PAUSED']);
+export const DiscoveryDownloadPhaseSchema=z.enum(['QUEUED','DISCOVERING','WAITING_FOR_WORKER','DOWNLOADING','VALIDATING','WAITING_FOR_REGISTRATION','REGISTERING','READY','NO_DATA','RETRYING','NEEDS_ATTENTION','PAUSED']);
 export const DiscoveryDownloadsSchema=z.object({
   status:z.enum(['QUEUED','DISCOVERING','DOWNLOADING','VALIDATING','REGISTERING','WAITING_FOR_REGISTRATION','WAITING_FOR_PROCESSING','RETRYING','NEEDS_ATTENTION','PAUSED','DISABLED','IDLE']),
   queuedAreas:z.number().int().nonnegative(),processingBacklog:z.number().int().nonnegative(),backlogLimit:z.number().int().positive().nullable(),

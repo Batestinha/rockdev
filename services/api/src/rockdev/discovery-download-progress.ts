@@ -7,14 +7,15 @@ export const discoveryAcquisitionsSql=`SELECT a.*,CASE
   WHEN state='FAILED' OR download_state IN ('FAILED','QUARANTINED','CANCELLED') THEN 'NEEDS_ATTENTION'
   WHEN failure_code IS NOT NULL OR (registration_failure IS NOT NULL AND NOT coalesce(registration_running,false)) THEN 'RETRYING'
   WHEN paused THEN 'PAUSED'
-  WHEN state IN ('REGISTER','COMPLETED') OR download_completed_at IS NOT NULL THEN 'REGISTERING'
+  WHEN registration_running THEN 'REGISTERING'
+  WHEN state IN ('REGISTER','COMPLETED') OR download_completed_at IS NOT NULL THEN 'WAITING_FOR_REGISTRATION'
   WHEN state='DOWNLOAD' AND download_lease_until>clock_timestamp() AND download_state='DOWNLOADING' THEN 'DOWNLOADING'
   WHEN state='DOWNLOAD' AND download_lease_until>clock_timestamp() AND download_state IN ('VALIDATING','PUBLISHING') THEN 'VALIDATING'
   WHEN state='DOWNLOAD' THEN 'WAITING_FOR_WORKER'
   WHEN state='PREVIEW' THEN 'DISCOVERING' ELSE 'QUEUED' END download_phase
   FROM (SELECT c.*,p.paused,f.geometry,
     EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=c.id) registered,
-    e.state download_state,e.occurred_at download_last_event,
+    e.state download_state,e.occurred_at download_last_event,e.failure_code download_failure,
     greatest(cl.lease_expires_at,h.lease_expires_at) download_lease_until,
     coalesce(h.occurred_at,cl.claimed_at) download_heartbeat_at,r.completed_at download_completed_at,
     registration.failure_code registration_failure,registration.retry_after registration_retry_at,
@@ -22,7 +23,7 @@ export const discoveryAcquisitionsSql=`SELECT a.*,CASE
     FROM rockdev.national_acquisition_cells c
     JOIN rockdev.discovery_acquisition_footprints f ON f.cell_id=c.id
     JOIN rockdev.national_processing_control p ON p.territory='MAINLAND'
-    LEFT JOIN LATERAL (SELECT state,occurred_at FROM rockdev.dgt_acquisition_job_events
+    LEFT JOIN LATERAL (SELECT state,occurred_at,failure_code FROM rockdev.dgt_acquisition_job_events
       WHERE job_id=c.acquisition_job_id ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1) e ON true
     LEFT JOIN LATERAL (SELECT id,claimed_at,lease_expires_at FROM rockdev.dgt_acquisition_claims
       WHERE job_id=c.acquisition_job_id ORDER BY claimed_at DESC,id DESC LIMIT 1) cl ON true
@@ -40,7 +41,7 @@ export async function discoveryDownloadProgress(c:PoolClient) {
     count(*) FILTER(WHERE download_phase='DOWNLOADING')::int downloading,
     count(*) FILTER(WHERE download_phase='VALIDATING')::int validating,
     count(*) FILTER(WHERE download_phase='DISCOVERING')::int discovering,
-    count(*) FILTER(WHERE download_phase='REGISTERING')::int registering,
+    count(*) FILTER(WHERE download_phase IN ('REGISTERING','WAITING_FOR_REGISTRATION'))::int registering,
     coalesce(bool_or(registration_running),false) "registrationRunning",
     count(*) FILTER(WHERE download_phase='RETRYING')::int retrying,
     count(*) FILTER(WHERE download_phase='NEEDS_ATTENTION')::int "needsAttention",
@@ -63,7 +64,7 @@ export async function discoveryDownloadProgress(c:PoolClient) {
       greatest(download_last_event,download_heartbeat_at,download_completed_at,updated_at) "lastActivityAt",
       download_completed_at "completedAt",download_heartbeat_at "heartbeatAt",
       coalesce(download_lease_until>clock_timestamp() AND download_phase IN ('DOWNLOADING','VALIDATING'),false) "workerAlive",
-      coalesce(failure_code,registration_failure) "failureCode",
+      CASE WHEN download_phase IN ('RETRYING','NEEDS_ATTENTION') THEN coalesce(failure_code,download_failure,registration_failure) ELSE NULL END "failureCode",
       CASE WHEN download_phase='RETRYING' THEN coalesce(registration_retry_at,retry_after) ELSE NULL END "retryAt"
     FROM recent a
     LEFT JOIN LATERAL (SELECT count(*) files,sum(estimated_bytes) bytes FROM rockdev.dgt_acquisition_inventory WHERE preview_id=a.preview_id) inventory ON true
@@ -72,10 +73,10 @@ export async function discoveryDownloadProgress(c:PoolClient) {
     ORDER BY (download_phase IN ('DOWNLOADING','VALIDATING','DISCOVERING','REGISTERING')) DESC,
       greatest(download_last_event,download_heartbeat_at,download_completed_at,updated_at) DESC,a.id`)).rows;
   const status=summary.paused?'PAUSED':summary.downloading?'DOWNLOADING':summary.validating?'VALIDATING':
-    summary.discovering?'DISCOVERING':summary.registering?(summary.registrationRunning?'REGISTERING':'WAITING_FOR_REGISTRATION'):
+    summary.discovering?'DISCOVERING':summary.registrationRunning?'REGISTERING':
     summary.needsAttention?'NEEDS_ATTENTION':summary.retrying?'RETRYING':
     !summary.automatic&&!summary.manual?'DISABLED':summary.queuedAreas&&summary.backlogLimit!==null&&summary.processingBacklog>=summary.backlogLimit&&!summary.manual?'WAITING_FOR_PROCESSING':
-    summary.queuedAreas?'QUEUED':'IDLE';
+    summary.registering?'WAITING_FOR_REGISTRATION':summary.queuedAreas?'QUEUED':'IDLE';
   return {status,queuedAreas:summary.queuedAreas,processingBacklog:summary.processingBacklog,backlogLimit:summary.backlogLimit,
     lastActivityAt:summary.lastActivityAt,recent};
 }
