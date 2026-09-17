@@ -15,7 +15,7 @@ export function DownloadLifecycle({downloads,online,stale,onLocate}:{downloads:D
     <div role="status">{!online?'Offline · last received download status':stale?'Download status is out of date':downloads?downloadPhaseLabels[downloads.status]:'Checking downloads…'}</div>
     {downloads?<>
       <Typography.Text type="secondary">{downloads.queuedAreas.toLocaleString()} survey areas queued for data</Typography.Text>
-      {downloads.status==='WAITING_FOR_PROCESSING'?<div>Next download starts when pending processing jobs fall below {downloads.backlogLimit}. Currently {downloads.processingBacklog.toLocaleString()} pending.</div>:null}
+      {downloads.status==='WAITING_FOR_PROCESSING'?<div>Background downloads wait for fewer than {downloads.backlogLimit} pending processing jobs. Currently {downloads.processingBacklog.toLocaleString()} pending. Manual selections and earlier geographic priorities can advance sooner.</div>:null}
       {downloads.status==='WAITING_FOR_REGISTRATION'?<div>Downloaded files are verified. Source registration must finish before the next area can download.</div>:null}
       {current?<><div>{current.currentFile?<><strong>{current.currentFile.state==='DOWNLOADING'?'Downloading':'Verifying / storing'} file {current.currentFile.ordinal+1} / {current.totalFiles}</strong>
           <div className="discovery-source-name">{current.currentFile.name}</div>

@@ -31,7 +31,8 @@ for group in ['snac','refloa-rf']:
   if raw is None:raise ValueError('Missing official geometry: '+str(f.get('properties',f.get('attributes'))))
   geom=shapely.make_valid(transform(to_native,shape(raw) if 'type' in raw else shapely.build_area(shapely.MultiLineString(raw['rings']))));geometries.append(geom)
   if group=='snac' and f.get('properties',f.get('attributes'))['codigo_ac']=='PNA' and f.get('properties',f.get('attributes'))['tipo']=='RNAP':park.append(geom)
- tree=shapely.STRtree(geometries);pairs=tree.query(grid,predicate='intersects');match=np.zeros(len(grid),dtype=bool)
+ # Index the simple cells so GEOS prepares each complex official polygon once.
+ tree=shapely.STRtree(grid);pairs=tree.query(geometries,predicate='intersects')[::-1];match=np.zeros(len(grid),dtype=bool)
  # Require area overlap; sharing a boundary does not promote a neighbouring cell.
  shapely.prepare(geometries)
  for offset in range(0,len(pairs[0]),20000):
