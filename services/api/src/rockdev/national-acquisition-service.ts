@@ -52,15 +52,31 @@ export class NationalAcquisitionService {
       GROUP BY p.id ORDER BY p.created_at DESC LIMIT 10`)).rows};
   }
   async pending(bridge=false) {
-    return (await this.pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
+    const ordinary=(await this.pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
       JOIN rockdev.national_acquisition_plans plan ON plan.id=cell.plan_id
       JOIN rockdev.national_processing_control p ON p.territory='MAINLAND' WHERE NOT p.paused AND cell.retry_after<=clock_timestamp()
       AND (rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR cell.state IN ('PREVIEW','DOWNLOAD','REGISTER'))
       AND (cell.lease_until IS NULL OR cell.lease_until<clock_timestamp()) AND ${bridge?needsRegistration:`(cell.state IN ('PREVIEW','DOWNLOAD') OR
         (cell.state='QUEUED' AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells a WHERE a.state IN ('PREVIEW','DOWNLOAD','REGISTER'))
           AND ((SELECT count(*) FROM rockdev.discovery_jobs j WHERE j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))
-            <(plan.configuration->>'maximumQueuedCells')::integer OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y)
-            OR rockdev.discovery_acquisition_advances_geography(cell))))`}) pending`)).rows[0]!.pending;
+            <(plan.configuration->>'maximumQueuedCells')::integer OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y))))`}) pending`)).rows[0]!.pending;
+    if(ordinary||bridge)return ordinary;
+    // Compare the backlog only once, for the earliest eligible geographic area.
+    // Repeating that comparison for every mainland area exceeds the host probe's
+    // read deadline when an earlier scan/publication prevents new downloads.
+    return (await this.pool.query<{pending:boolean}>(`WITH next AS MATERIALIZED (
+      SELECT cell FROM rockdev.national_acquisition_cells cell
+      JOIN rockdev.discovery_geographic_control active ON active.plan_id IS NOT NULL
+      JOIN rockdev.discovery_geographic_acquisitions g ON g.plan_id=active.plan_id AND g.cell_x=cell.cell_x AND g.cell_y=cell.cell_y
+      JOIN rockdev.national_processing_control p ON p.territory='MAINLAND'
+      LEFT JOIN LATERAL (SELECT decision->'geographic' ordering FROM rockdev.discovery_priority_acquisition_cells frozen
+        WHERE frozen.acquisition_cell_id=cell.id AND frozen.decision->'geographic' ? 'planId'
+        ORDER BY (decision->'geographic'->>'phase')::int,(decision->'geographic'->>'band')::int LIMIT 1) frozen ON true
+      WHERE NOT p.paused AND rockdev.discovery_automatic_scanning() AND cell.state='QUEUED' AND cell.retry_after<=clock_timestamp()
+        AND (cell.lease_until IS NULL OR cell.lease_until<clock_timestamp())
+        AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells a WHERE a.state IN ('PREVIEW','DOWNLOAD','REGISTER'))
+      ORDER BY (coalesce(frozen.ordering,g.ordering)->>'phase')::int,(coalesce(frozen.ordering,g.ordering)->>'band')::int,cell.id LIMIT 1)
+      SELECT coalesce((SELECT rockdev.discovery_acquisition_advances_geography(cell) FROM next),false) pending`)).rows[0]!.pending;
   }
   async retry(actor:string|{kind:'RELEASE_OPERATOR';releaseId:string},planId:string) {
     // Explicit retry retains failed download jobs, inventories and events. The next

@@ -101,6 +101,21 @@ describe.skipIf(!file)('priority lifecycle, selection and rule scheduling',()=>{
       expect((await s.claim())?.jobId).toBe(ordered[1].id);
     });
   },60000);
+  it('keeps a mainland-sized geographic admission check within the host read deadline',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const actor=await survey(c,pool,[0,0,320000,320000]),plan=randomUUID();
+      await c.query("INSERT INTO rockdev.discovery_geographic_plans(id,sha256,metadata,actor_user_id) VALUES($1,$2,'{}',$3)",[plan,discoveryDigest(plan),actor]);
+      await c.query("INSERT INTO rockdev.discovery_geographic_cells VALUES($1,14,7,0,0,'{ARRABIDA}')",[plan]);
+      await c.query(`INSERT INTO rockdev.discovery_geographic_acquisitions
+        SELECT $1::uuid,cell_x,cell_y,jsonb_build_object('planId',$1::text,'phase',CASE WHEN cell_x=0 AND cell_y=0 THEN 0 ELSE 1 END,'band',0,'regions','[]'::jsonb)
+        FROM rockdev.national_acquisition_cells`,[plan]);
+      await c.query('UPDATE rockdev.discovery_geographic_control SET plan_id=$1',[plan]);
+      await source(c,service(pool),[0,0,7680,4096]);
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.national_acquisition_cells')).rows[0].n).toBeGreaterThan(1500);
+      await c.query('SET LOCAL statement_timeout=1500');
+      expect(await new NationalAcquisitionService(pool).pending()).toBe(false);
+    });
+  },60000);
   it('uses measured geological proportions and real boundary shapes, preserving Unknown inputs',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const actor=await survey(c,pool),snapshot=randomUUID();

@@ -17,7 +17,13 @@ const c=new pg.Client({connectionString:(await readFile(file,'utf8')).trim()});a
 try {
   await c.query('BEGIN');await c.query("SELECT pg_advisory_xact_lock(hashtextextended('discovery-geographic-plan',0))");
   const previous=(await c.query('SELECT id FROM rockdev.discovery_geographic_plans WHERE sha256=$1',[sha])).rows[0];
-  if(previous){await c.query('ROLLBACK');console.log(JSON.stringify({alreadyImported:true,id:previous.id}));}
+  if(previous){
+    const changed=await c.query('UPDATE rockdev.discovery_geographic_control SET plan_id=$1 WHERE plan_id IS DISTINCT FROM $1::uuid',[previous.id]);
+    if(changed.rowCount)await c.query(`INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail)
+      SELECT actor_user_id,'rockdev.discovery.geographic.order.applied','rockdev.discovery','MAINLAND',$2
+      FROM rockdev.discovery_geographic_plans WHERE id=$1`,[previous.id,JSON.stringify({planId:previous.id,sha256:sha,reactivated:true})]);
+    await c.query('COMMIT');console.log(JSON.stringify({alreadyImported:true,id:previous.id,reactivated:!!changed.rowCount}));
+  }
   else {
     const actor=(await c.query('SELECT actor_user_id FROM rockdev.national_acquisition_plans ORDER BY created_at DESC LIMIT 1')).rows[0]?.actor_user_id;
     if(!actor)throw Error('Configured mainland acquisition owner is required');
