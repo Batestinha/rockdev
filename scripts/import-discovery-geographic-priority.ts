@@ -28,11 +28,11 @@ try {
     const actual=(await c.query('SELECT phase,count(*)::int n FROM rockdev.discovery_geographic_cells WHERE plan_id=$1 GROUP BY phase',[id])).rows;
     if(packet.metadata.phases.some(p=>p.cells!==(actual.find(r=>r.phase===p.phase)?.n??0)))throw Error('Geographic phase counts differ from reviewed metadata');
     await c.query(`INSERT INTO rockdev.discovery_geographic_acquisitions(plan_id,cell_x,cell_y,ordering)
-      SELECT DISTINCT ON(x,y) $1,x,y,jsonb_build_object('planId',$1::text,'phase',g.phase,'band',g.distance_band,'regions',g.regions)
+      SELECT DISTINCT ON(x,y) $1::uuid,x,y,jsonb_build_object('planId',$1::text,'phase',g.phase,'band',g.distance_band,'regions',g.regions)
       FROM rockdev.discovery_geographic_cells g
       CROSS JOIN LATERAL generate_series(floor(g.cell_x*512.0/8000)::int,ceil((g.cell_x+1)*512.0/8000)::int-1) x
       CROSS JOIN LATERAL generate_series(floor(g.cell_y*512.0/8000)::int,ceil((g.cell_y+1)*512.0/8000)::int-1) y
-      WHERE g.plan_id=$1 ORDER BY x,y,g.phase,g.distance_band,g.cell_x,g.cell_y`,[id]);
+      WHERE g.plan_id=$1::uuid ORDER BY x,y,g.phase,g.distance_band,g.cell_x,g.cell_y`,[id]);
     const missing=(await c.query(`SELECT count(*)::int n FROM rockdev.national_acquisition_cells a WHERE NOT EXISTS(
       SELECT 1 FROM rockdev.discovery_geographic_acquisitions g WHERE g.plan_id=$1 AND g.cell_x=a.cell_x AND g.cell_y=a.cell_y)`,[id])).rows[0].n;
     if(missing)throw Error(`Geographic packet omits ${missing} mainland acquisition areas`);
