@@ -1,12 +1,16 @@
 import type {DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,DiscoveryProgress} from '@topomare/rockdev-contracts';
 
-export const scanStages={AWAITING_DATA:{label:'Awaiting data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Downloading data now',color:'#c66a0a',symbol:'↓'},
+export const scanStages={AWAITING_DATA:{label:'Waiting for source data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Downloading data now',color:'#e07000',symbol:'↓'},
   VALIDATING:{label:'Verifying downloaded data',color:'#b45309',symbol:'◇'},
-  PREPARING:{label:'Preparing scans',color:'#c66a0a',symbol:'◇'},QUEUED:{label:'Queued',color:'#1266d3',symbol:'◷'},
+  PREPARING:{label:'Downloaded · awaiting scan setup',color:'#a16207',symbol:'◇'},QUEUED:{label:'Queued for scanning',color:'#1266d3',symbol:'◷'},
   SCANNING:{label:'Scanning now',color:'#9333ea',symbol:'▶'},PARTIAL:{label:'Partly processed',color:'#0e8a68',symbol:'◐'},
   SKIPPED:{label:'Skipped before scanning',color:'#855b3a',symbol:'×'},SCANNED:{label:'Processed',color:'#0e8a68',symbol:'✓'},NO_COVERAGE:{label:'No usable data',color:'#475569',symbol:'×'}} as const;
 export function scanAreaMessage(area:DiscoveryCoverageProperties|null|undefined,visibleCandidates?:number,filtered=false):string {
   if(!area)return 'No discovery survey is registered in this view.';
+  if(area.stage==='AWAITING_DATA')return 'Not scanned yet. Usable source files have not arrived for this area.';
+  if(area.stage==='PREPARING')return 'Source files are downloaded. Source registration and scan setup must finish before scanning can start.';
+  if(area.stage==='DOWNLOADING')return 'The download worker is transferring source files for this area now.';
+  if(area.stage==='VALIDATING')return 'Downloaded files are being verified and stored before source registration.';
   if(area.scans.total===0)return area.stage==='NO_COVERAGE'?'No usable discovery inputs are available here.':'Not scanned yet. Source data is being acquired across the mainland.';
   if(area.stage==='SKIPPED')return 'These cells were excluded before prediction scanning. Select an area to see why.';
   if(area.stage==='NO_COVERAGE')return 'The source has no usable pixels here. These cells are not retrying.';
@@ -17,7 +21,7 @@ export function discoveryHeadline(progress:DiscoveryProgress):string {
   if(progress.active[0]?.kind==='PUBLISH_MAP_LAYERS')return 'Publishing map layers';
   if(progress.paused)return 'Mainland survey paused';
   const active=progress.active[0];
-  if(active)return active.kind==='TRAIN'?'Training discovery model':active.kind==='EVALUATE'?'Evaluating discovery model':scanStages[active.stage].label;
+  if(active)return active.kind==='REGISTER_SOURCE'?'Registering downloaded sources':active.kind==='TRAIN'?'Training discovery model':active.kind==='EVALUATE'?'Evaluating discovery model':scanStages[active.stage].label;
   if(!progress.automaticScanning&&!progress.manualCells.some(c=>['WAITING_DATA','QUEUED','RUNNING'].includes(c.state)))return 'Automatic scanning off';
   if(progress.acquisition.needsAttention)return 'Some areas need attention';
   if(progress.scans.retrying||progress.acquisition.retrying)return 'Retry scheduled';

@@ -50,6 +50,7 @@ describe.skipIf(!file)('download lifecycle and coverage',()=>{
       value=await read();
       expect(value.progress.acquisition.downloading).toBe(1);
       expect(value.progress.downloads).toMatchObject({status:'DOWNLOADING',recent:[{phase:'DOWNLOADING',workerAlive:true}]});
+      expect(value.progress.downloads?.recent[0]?.currentFile).toEqual({ordinal:0,collection:'MDT-50cm',name:'fixture',expectedBytes:100,state:'DOWNLOADING'});
       expect(value.coverage.features.length).toBeGreaterThan(0);
       expect(value.coverage.features.every(f=>f.properties.stage==='DOWNLOADING')).toBe(true);
       for(const mode of ['COMBINED','LIDAR','VISUAL'] as const)expect(discoveryCoverageStage(value.coverage.features[0]!.properties,mode)).toBe('DOWNLOADING');
@@ -76,6 +77,7 @@ describe.skipIf(!file)('download lifecycle and coverage',()=>{
       await c.query(`INSERT INTO rockdev.discovery_source_acquisitions(manifest_sha256,acquisition_job_id,cell_id,receipt_sha256) VALUES($1,$2,$3,$4)`,[source.sourceManifestSha256,job,cell,sha]);
       value=await read();
       expect(value.progress.downloads?.recent[0]?.phase).toBe('READY');
+      expect(value.progress.downloads?.recent[0]?.currentFile).toBeNull();
       expect(value.progress.acquisition.registered).toBe(1);
       expect(value.coverage.features.some(f=>f.properties.stage==='DOWNLOADING')).toBe(false);
       // Retained downloaded areas await admission to the current scanner. They
@@ -90,6 +92,19 @@ describe.skipIf(!file)('download lifecycle and coverage',()=>{
       expect(value.progress.downloads).toMatchObject({status:'WAITING_FOR_PROCESSING',queuedAreas:1,backlogLimit:1});
       expect(value.progress.downloads?.recent[0]?.cellId).toBe(cell);
       expect(value.progress.downloads?.recent.find(a=>a.cellId===olderCell)?.phase).toBe('WAITING_FOR_REGISTRATION');
+      const scan=(await c.query("SELECT id FROM rockdev.discovery_jobs WHERE kind='SCAN' AND state='QUEUED' LIMIT 1")).rows[0],lease=randomUUID();
+      await c.query("UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,lease_until=clock_timestamp()+interval '5 minutes' WHERE id=$1",[scan.id,lease]);
+      const activity={stage:'GEOMETRY' as const,completedSteps:1,totalSteps:4},service=new DiscoveryService(pool);
+      await c.query('SET LOCAL ROLE rockdev_api');
+      expect(await service.heartbeat(scan.id,randomUUID(),activity)).toBe(false);
+      expect(await service.heartbeat(scan.id,lease,activity)).toBe(true);
+      let live=(await discoveryProgress(pool)).active.find(w=>w.id===scan.id);
+      expect(live?.activity).toMatchObject({progress:activity,files:['fixture.tif'],filesTruncated:false});
+      expect(live?.activity?.reportedAt).toBeTruthy();
+      await c.query('RESET ROLE');
+      await c.query("UPDATE rockdev.discovery_jobs SET lease_until=clock_timestamp()-interval '1 minute' WHERE id=$1",[scan.id]);
+      expect(await service.heartbeat(scan.id,lease,activity)).toBe(false);
+      live=(await discoveryProgress(pool)).active.find(w=>w.id===scan.id);expect(live).toBeUndefined();
     });
   },60000);
 });

@@ -17,7 +17,13 @@ export function DownloadLifecycle({downloads,online,stale,onLocate}:{downloads:D
       <Typography.Text type="secondary">{downloads.queuedAreas.toLocaleString()} survey areas queued for data</Typography.Text>
       {downloads.status==='WAITING_FOR_PROCESSING'?<div>Next download starts when pending processing jobs fall below {downloads.backlogLimit}. Currently {downloads.processingBacklog.toLocaleString()} pending.</div>:null}
       {downloads.status==='WAITING_FOR_REGISTRATION'?<div>Downloaded files are verified. Source registration must finish before the next area can download.</div>:null}
-      {current?<><div>{current.validatedFiles} / {current.totalFiles} files verified · {bytes(current.validatedBytes)} verified</div>
+      {current?<><div>{current.currentFile?<><strong>{current.currentFile.state==='DOWNLOADING'?'Downloading':'Verifying / storing'} file {current.currentFile.ordinal+1} / {current.totalFiles}</strong>
+          <div className="discovery-source-name">{current.currentFile.name}</div>
+          <div>{current.currentFile.collection} · {bytes(current.currentFile.expectedBytes)}</div>
+          {online&&!stale?<progress className="discovery-stage-progress" aria-label="Current file transfer in progress"/>:null}</>:null}</div>
+        <Progress percent={current.totalFiles?Math.min(100,Math.round(current.validatedFiles/current.totalFiles*100)):0} showInfo={false} size="small" aria-label="Download verified file progress"/>
+        <div>{current.validatedFiles} / {current.totalFiles} files verified · {bytes(current.validatedBytes)} verified</div>
+        <Typography.Text type="secondary">The current file is counted after verification.</Typography.Text>
         <Button size="small" onClick={()=>onLocate(current.center)}>Show download area</Button></>:null}
       <details><summary>Download lifecycle & recent areas</summary>
         <ol className="download-lifecycle-steps"><li>Queue area</li><li>Check source inventory</li><li>Download files</li><li>Verify and store each file</li><li>Register sources</li><li>Ready for scanning</li></ol>

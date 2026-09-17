@@ -22,6 +22,28 @@ heartbeats, completion time, retry time and a map location button. Verified-byte
 progress excludes the file currently in transit. Download evidence remains
 separate from scan completion and field review.
 
+The right panel names the file currently downloading from its frozen inventory.
+Its determinate bar counts verified files; an in-flight file uses an indeterminate
+bar because the existing acquisition evidence does not report partial byte counts.
+**Detection activity** refreshes every five seconds and shows the leased cell,
+source files, reported processing stage and completed-stage count. Stages have
+unequal durations; the bar is not an estimated time percentage. A disconnected or
+stale worker is never presented as fresh activity. Source registration and map
+raster publication are shown separately from prediction scans.
+
+**Waiting for source data** means usable files have not arrived. **Downloaded ·
+awaiting scan setup** means files have arrived but source registration is pending.
+**Queued for scanning** means inputs are registered and a scan awaits a worker.
+Cells use fills, patterns and borders, with no status text over the map; the legend
+uses matching swatches and selecting a cell opens the detailed explanation.
+
+Candidate map pagination bounds raw identities before evaluating their current
+object policy. Each object still fuses all eligible evidence across modalities.
+Filtered pages can be empty with a continuation cursor. Shared candidate and
+coverage concurrency is limited to two reads, and abandoned queued camera
+requests are discarded before acquiring a database connection. Source payloads
+are decoded only for the bounded page; global views preserve the same policy.
+
 The orange **Downloading data now** map state requires a current DGT claim or
 heartbeat lease and a downloading event. An expired lease, paused area or failed
 job cannot remain live. Verification has its own state. Current transfers take

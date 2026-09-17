@@ -700,7 +700,6 @@ export function RockdevWorkspace({
     detectorEnabled,
     detectorMinimumScore,
     detectorReloadVersion,
-    detectorStatus?.candidateCount,
     reloadVersion,
     offline.online,
     viewport,

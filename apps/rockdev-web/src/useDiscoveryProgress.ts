@@ -26,7 +26,7 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
       if(!r.ok)throw Error('Progress unavailable');const next=DiscoveryProgressSchema.parse(await r.json());
       if(!c.signal.aborted){setProgress(next);setProgressError(false);setNow(Date.now());}
     }catch{if(!c.signal.aborted)setProgressError(true);}
-    finally{if(!c.signal.aborted)timer=setTimeout(()=>void load(),15000);}};
+    finally{if(!c.signal.aborted)timer=setTimeout(()=>void load(),5000);}};
     void load();return()=>{c.abort();clearTimeout(timer);};
   },[online,active,visible,revision]);
   useEffect(()=>{
@@ -39,7 +39,7 @@ export function useDiscoveryProgress(online:boolean,active:boolean,viewport?:{we
       if(!c.signal.aborted){setCoverage(next);setCoverageQuery(query);setCoverageError(false);setNow(Date.now());}
     }catch{if(!c.signal.aborted)setCoverageError(true);}
     finally{if(!c.signal.aborted)timer=setTimeout(()=>void load(),15000);}};
-    timer=setTimeout(()=>void load(),80);return()=>{c.abort();clearTimeout(timer);};
+    timer=setTimeout(()=>void load(),250);return()=>{c.abort();clearTimeout(timer);};
   },[online,active,visible,query,revision,coverageEnabled]);
   // Keep the previous cells during a request. Progress polling is independent
   // of the camera, so continuous panning cannot abort worker status updates.

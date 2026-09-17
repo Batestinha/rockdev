@@ -3,6 +3,7 @@ import {DiscoveryCoverageQuerySchema,DiscoveryScanCoverageSchema,DiscoveryProgre
   type DiscoveryScanCoverageProperties as DiscoveryCoverageProperties} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {discoveryAcquisitionsSql as acquisitions,discoveryDownloadProgress} from './discovery-download-progress.js';
+import {budgetMapRead} from './map-read-budget.js';
 
 const counts=(filter='true')=>`jsonb_build_object('total',count(*) FILTER(WHERE ${filter}),
   'completed',count(*) FILTER(WHERE ${filter} AND state='COMPLETED'),
@@ -20,9 +21,17 @@ const work=`SELECT j.id,j.kind,j.modality,CASE WHEN j.kind IN ('REGISTER_SOURCE'
   CASE WHEN f.geometry IS NOT NULL THEN jsonb_build_array(ST_X(ST_PointOnSurface(f.geometry)),ST_Y(ST_PointOnSurface(f.geometry)))
     WHEN a.geometry IS NOT NULL THEN jsonb_build_array(ST_X(ST_PointOnSurface(a.geometry)),ST_Y(ST_PointOnSurface(a.geometry))) ELSE NULL END center,
   coalesce(j.finished_at,j.completed_at) "completedAt",CASE WHEN j.retrying THEN j.retry_after ELSE NULL END "retryAt",j.failure_code "failureCode",j.attempts,j.paused,
-  (SELECT max(created_at) FROM rockdev.discovery_receipts r WHERE r.job_id=j.id AND NOT r.completed) "checkpointAt"
-  FROM jobs j LEFT JOIN rockdev.discovery_scan_footprints f ON f.job_id=j.id
-  LEFT JOIN rockdev.discovery_acquisition_footprints a ON a.cell_id::text=j.payload->>'cellId'`;
+  (SELECT max(created_at) FROM rockdev.discovery_receipts r WHERE r.job_id=j.id AND NOT r.completed) "checkpointAt",
+  jsonb_build_object('progress',CASE WHEN j.running THEN j.runtime_progress ELSE NULL END,'reportedAt',j.progress_at,
+    'sourceId',src.source->>'sourceId','files',coalesce(files.names,'[]'::jsonb),'filesTruncated',coalesce(files.total,0)>16) activity
+  FROM jobs j LEFT JOIN rockdev.discovery_scan_footprints f ON f.job_id=coalesce((j.payload->>'scanJobId')::uuid,j.id)
+  LEFT JOIN rockdev.discovery_acquisition_footprints a ON a.cell_id::text=j.payload->>'cellId'
+  LEFT JOIN LATERAL (SELECT coalesce(j.payload->'terrain'->'source',j.payload->'imagery'->'source',j.payload->'preparation'->'source') source) src ON true
+  LEFT JOIN LATERAL (SELECT jsonb_agg(name ORDER BY ordinal) FILTER(WHERE ordinal<=16) names,count(*) total FROM (
+    SELECT asset->>'fileName' name,ordinal FROM jsonb_array_elements(coalesce(src.source->'assets','[]'::jsonb)) WITH ORDINALITY v(asset,ordinal)
+    UNION ALL SELECT item_id,ordinal+1 FROM rockdev.dgt_acquisition_inventory i JOIN rockdev.dgt_acquisition_jobs d ON d.preview_id=i.preview_id
+      WHERE j.kind='REGISTER_SOURCE' AND d.id::text=j.payload->'receipt'->>'jobId'
+  ) names) files ON true`;
 
 function iso(value:unknown):unknown {
   if(value instanceof Date)return value.toISOString();
@@ -48,7 +57,7 @@ export async function discoveryProgress(pool:DatabasePool) {
         AND download_phase NOT IN ('DOWNLOADING','VALIDATING'))::int awaiting,
       count(*) FILTER(WHERE download_phase='DOWNLOADING')::int downloading,
       count(*) FILTER(WHERE download_phase='VALIDATING')::int validating,
-      count(*) FILTER(WHERE NOT registered AND state IN ('REGISTER','COMPLETED'))::int preparing,
+      count(*) FILTER(WHERE NOT registered AND download_phase IN ('REGISTERING','WAITING_FOR_REGISTRATION'))::int preparing,
       count(*) FILTER(WHERE registered)::int registered,count(*) FILTER(WHERE state='EMPTY')::int unavailable,
       count(*) FILTER(WHERE download_phase='RETRYING')::int retrying,
       count(*) FILTER(WHERE download_phase='NEEDS_ATTENTION')::int "needsAttention" FROM areas`)).rows[0]!;
@@ -145,8 +154,8 @@ function aggregate(features:DiscoveryCoverageProperties[]):DiscoveryCoverageProp
         sourceRevisions:revisions.slice(0,32),sourcesTruncated:revisions.length>32||sources.some(s=>s.sourcesTruncated)}];
     })) as DiscoveryCoverageProperties['sourceCoverage']};
 }
-export async function discoveryScanCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
-  return DiscoveryScanCoverageSchema.parse(await readCoverage(pool,raw,client));
+export async function discoveryScanCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient,signal?:AbortSignal) {
+  return budgetMapRead(pool,async()=>DiscoveryScanCoverageSchema.parse(await readCoverage(pool,raw,client)),signal);
 }
 async function readCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
   const q=DiscoveryCoverageQuerySchema.parse(raw),c=client??await pool.connect();

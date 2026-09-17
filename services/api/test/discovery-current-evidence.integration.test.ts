@@ -19,8 +19,8 @@ async function scan(c:PoolClient,source:string,options:{modality?:"LIDAR"|"VISUA
     [id,discoveryDigest(id),JSON.stringify(payload),options.complete===false?"RUNNING":"COMPLETED",options.older??false]);
   return {id,source,modality};
 }
-async function proposal(c:PoolClient,job:Scan,options:{objectId?:string;engine?:string;kind?:string;x?:number;height?:number|null|string;omitHeight?:boolean}={}) {
-  const id=randomUUID(),objectId=options.objectId??randomUUID(),kind=options.kind??"BOULDER",x=options.x??30800;
+async function proposal(c:PoolClient,job:Scan,options:{id?:string;objectId?:string;engine?:string;kind?:string;x?:number;height?:number|null|string;omitHeight?:boolean}={}) {
+  const id=options.id??randomUUID(),objectId=options.objectId??randomUUID(),kind=options.kind??"BOULDER",x=options.x??30800;
   if(!options.objectId) await c.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint)
     VALUES($1,$2,ST_Transform(ST_SetSRID(ST_MakePoint($3+1.5,-24998.5),3763),4326),
       ST_Transform(ST_MakeEnvelope($3,-25000,$3+3,-24997,3763),4326))`,[objectId,kind,x]);
@@ -46,6 +46,40 @@ async function current(c:PoolClient,source:string) {
 }
 
 describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)",()=>{
+  it('preserves the complete read policy and pages through filtered and superseded identities without losing fused evidence',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const source=randomUUID(),job=await scan(c,source);
+      await proposal(c,job,{id:'00000000-0000-4000-8000-000000000001',height:1.9});
+      await proposal(c,job,{id:'00000000-0000-4000-8000-000000000002',height:5.1});
+      for(const height of [2,5,null,'3'])await proposal(c,job,{height});
+      const absent=await proposal(c,job);await observe(c,absent.objectId,'ABSENT');
+      const fused=await proposal(c,job),visual=await scan(c,randomUUID(),{modality:'VISUAL'});
+      await proposal(c,visual,{objectId:fused.objectId});
+      const reviewed=await proposal(c,visual);await observe(c,reviewed.objectId,'PRESENT');
+      await proposal(c,await scan(c,source,{older:true}));
+      const currentMigration=await readFile(new URL('../../../db/migrations/105_discovery_completed_scan_context.sql',import.meta.url),'utf8');
+      await c.query(currentMigration.slice(currentMigration.indexOf('CREATE OR REPLACE VIEW'),currentMigration.indexOf('-- Reassess current candidates')));
+      const effectiveMigration=await readFile(new URL('../../../db/migrations/117_discovery_candidate_read_performance.sql',import.meta.url),'utf8');
+      await c.query(effectiveMigration.slice(effectiveMigration.indexOf('CREATE OR REPLACE VIEW')));
+      const before=(await c.query('SELECT * FROM rockdev.discovery_effective_candidates ORDER BY id')).rows;
+      const optimized=await readFile(new URL('../../../db/migrations/122_discovery_map_read_efficiency.sql',import.meta.url),'utf8');
+      await c.query(optimized.replace('CREATE FUNCTION rockdev.discovery_effective_candidate_read','CREATE OR REPLACE FUNCTION rockdev.discovery_effective_candidate_read'));
+      await c.query('SET LOCAL ROLE rockdev_api');
+      expect((await c.query('SELECT * FROM rockdev.discovery_effective_candidates ORDER BY id')).rows).toEqual(before);
+      const service=new DiscoveryService(pool),q={west:-10,south:37,east:-6,north:42,limit:2},seen:string[]=[];
+      let cursor:string|undefined;
+      for(let i=0;i<20;i++) {
+        const page=await service.map({...q,...(cursor?{cursor}:{})});
+        if(i===0){expect(page.candidates).toEqual([]);expect(page.nextCursor).not.toBeNull();}
+        seen.push(...page.candidates.map(c=>c.candidateId));
+        if(!page.nextCursor)break;
+        expect(page.nextCursor).not.toBe(cursor);cursor=page.nextCursor;
+      }
+      expect(seen).toEqual(before.filter(c=>!c.excluded).map(c=>c.id));
+      expect(new Set(seen).size).toBe(seen.length);
+      expect((await service.candidate(fused.id))?.modalities.sort()).toEqual(['LIDAR','VISUAL']);
+    });
+  },30000);
   it("preserves current candidate policy when sharing evidence and indexing nullable context lookups",async()=>{
     await discoveryDatabaseFixture(file!,async c=>{
       const job=await scan(c,randomUUID());

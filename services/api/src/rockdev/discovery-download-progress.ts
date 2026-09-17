@@ -15,7 +15,7 @@ export const discoveryAcquisitionsSql=`SELECT a.*,CASE
   WHEN state='PREVIEW' THEN 'DISCOVERING' ELSE 'QUEUED' END download_phase
   FROM (SELECT c.*,p.paused,f.geometry,
     EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a WHERE a.cell_id=c.id) registered,
-    e.state download_state,e.occurred_at download_last_event,e.failure_code download_failure,
+    e.state download_state,e.item_ordinal download_item_ordinal,e.occurred_at download_last_event,e.failure_code download_failure,
     greatest(cl.lease_expires_at,h.lease_expires_at) download_lease_until,
     coalesce(h.occurred_at,cl.claimed_at) download_heartbeat_at,r.completed_at download_completed_at,
     registration.failure_code registration_failure,registration.retry_after registration_retry_at,
@@ -23,7 +23,7 @@ export const discoveryAcquisitionsSql=`SELECT a.*,CASE
     FROM rockdev.national_acquisition_cells c
     JOIN rockdev.discovery_acquisition_footprints f ON f.cell_id=c.id
     JOIN rockdev.national_processing_control p ON p.territory='MAINLAND'
-    LEFT JOIN LATERAL (SELECT state,occurred_at,failure_code FROM rockdev.dgt_acquisition_job_events
+    LEFT JOIN LATERAL (SELECT state,item_ordinal,occurred_at,failure_code FROM rockdev.dgt_acquisition_job_events
       WHERE job_id=c.acquisition_job_id ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1) e ON true
     LEFT JOIN LATERAL (SELECT id,claimed_at,lease_expires_at FROM rockdev.dgt_acquisition_claims
       WHERE job_id=c.acquisition_job_id ORDER BY claimed_at DESC,id DESC LIMIT 1) cl ON true
@@ -65,8 +65,12 @@ export async function discoveryDownloadProgress(c:PoolClient) {
       download_completed_at "completedAt",download_heartbeat_at "heartbeatAt",
       coalesce(download_lease_until>clock_timestamp() AND download_phase IN ('DOWNLOADING','VALIDATING'),false) "workerAlive",
       CASE WHEN download_phase IN ('RETRYING','NEEDS_ATTENTION') THEN coalesce(failure_code,download_failure,registration_failure) ELSE NULL END "failureCode",
-      CASE WHEN download_phase='RETRYING' THEN coalesce(registration_retry_at,retry_after) ELSE NULL END "retryAt"
+      CASE WHEN download_phase='RETRYING' THEN coalesce(registration_retry_at,retry_after) ELSE NULL END "retryAt",
+      CASE WHEN download_phase IN ('DOWNLOADING','VALIDATING') AND item.ordinal IS NOT NULL THEN
+        jsonb_build_object('ordinal',item.ordinal,'collection',item.collection_id,'name',item.item_id,
+          'expectedBytes',item.estimated_bytes,'state',download_state) ELSE NULL END "currentFile"
     FROM recent a
+    LEFT JOIN rockdev.dgt_acquisition_inventory item ON item.preview_id=a.preview_id AND item.ordinal=a.download_item_ordinal
     LEFT JOIN LATERAL (SELECT count(*) files,sum(estimated_bytes) bytes FROM rockdev.dgt_acquisition_inventory WHERE preview_id=a.preview_id) inventory ON true
     LEFT JOIN LATERAL (SELECT count(*) files,sum(byte_size) bytes FROM rockdev.dgt_acquisition_item_validation_evidence WHERE job_id=a.acquisition_job_id) validated ON true
     LEFT JOIN LATERAL (SELECT count(DISTINCT item_ordinal) files FROM rockdev.dgt_acquisition_job_events WHERE job_id=a.acquisition_job_id AND state='PUBLISHING') published ON true

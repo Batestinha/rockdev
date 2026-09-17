@@ -7,6 +7,7 @@ import {
   DiscoveryCandidateSchema, DiscoveryMapPageSchema, DiscoveryMapQuerySchema, DiscoveryPublishSchema,
   DiscoveryScanReceiptSchema, DiscoverySourceRegistrationSchema, DiscoveryWorkSchema,
   DiscoverySourceWorkPayloadSchema,DiscoverySourceReceiptSchema,
+  DiscoveryWorkerProgressSchema,type DiscoveryWorkerProgress,
   type DiscoveryCandidate, type DiscoveryNativeRun, type DiscoveryScanPayload, type DiscoveryWork,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
@@ -24,6 +25,7 @@ import { discoveryScanConfiguration as scanConfiguration } from "./discovery-sca
 import { publishDiscoverySurfaceHypotheses } from "./discovery-visual-surface-context.js";
 
 import {pendingManualDiscoveryScans,queueManualDiscoveryScans,refreshManualDiscoveryCells} from "./discovery-scan-controls.js";
+import {budgetMapRead} from './map-read-budget.js';
 
 const CELL=512,HALO=256;
 type JobRow={id:string;job_key:string;kind:DiscoveryWork["kind"];payload:DiscoveryWork["payload"];
@@ -34,6 +36,7 @@ type CandidateRow={id:string;object_id:string;job_id:string;kind:DiscoveryCandid
 
 export class DiscoveryService {
   readonly learning:DiscoveryLearningService;
+  private statusRead:ReturnType<DiscoveryService['readStatus']>|undefined;
   constructor(private readonly pool:DatabasePool,private readonly worker:{imageDigest?:string}={}) { this.learning=new DiscoveryLearningService(pool); }
 
   async register(raw:unknown,actor:string|null,client?:PoolClient,humanFind?:HumanFindScanCause) {
@@ -127,19 +130,21 @@ export class DiscoveryService {
         }
       }
       const lease=randomUUID();const claimed=await c.query(`UPDATE rockdev.discovery_jobs SET state='RUNNING',lease_id=$2,
-        lease_until=clock_timestamp()+interval '5 minutes',attempts=attempts+1 WHERE id=$1 RETURNING state`,[row.id,lease]);
+        lease_until=clock_timestamp()+interval '5 minutes',attempts=attempts+1,runtime_progress=NULL,progress_at=NULL WHERE id=$1 RETURNING state`,[row.id,lease]);
       if(claimed.rows[0]?.state!=="RUNNING")return;
       await refreshManualDiscoveryCells(c);
       return DiscoveryWorkSchema.parse({schemaVersion:6,contract:"topomare.rockdev.discovery-work.v6",jobId:row.id,leaseId:lease,
         jobKey:row.job_key,workSha256:row.work_sha256,kind:row.kind,payload:row.payload,...(row.checkpoint?{checkpoint:row.checkpoint}:{})});
     });
   }
-  async heartbeat(jobId:string,leaseId:string) {
-    const result=await this.pool.query(`UPDATE rockdev.discovery_jobs j SET lease_until=clock_timestamp()+interval '5 minutes'
+  async heartbeat(jobId:string,leaseId:string,progress?:DiscoveryWorkerProgress) {
+    const checked=progress?DiscoveryWorkerProgressSchema.parse(progress):null;
+    const result=await this.pool.query(`UPDATE rockdev.discovery_jobs j SET lease_until=clock_timestamp()+interval '5 minutes',
+      runtime_progress=coalesce($3::jsonb,j.runtime_progress),progress_at=CASE WHEN $3::jsonb IS NULL THEN j.progress_at ELSE clock_timestamp() END
       FROM rockdev.national_processing_control p WHERE j.id=$1 AND j.lease_id=$2 AND j.state='RUNNING'
       AND j.lease_until>clock_timestamp() AND j.territory=p.territory AND (NOT p.paused OR j.kind='PUBLISH_MAP_LAYERS')
       AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
-        WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused)) RETURNING j.id`,[jobId,leaseId]);
+        WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused)) RETURNING j.id`,[jobId,leaseId,checked?JSON.stringify(checked):null]);
     return result.rowCount===1;
   }
   async failed(jobId:string,leaseId:string,code:string) {
@@ -288,23 +293,33 @@ export class DiscoveryService {
     }
   }
 
-  async map(raw:unknown) {
+  async map(raw:unknown,signal?:AbortSignal) {
     const q=DiscoveryMapQuerySchema.parse(raw);
-    const rows=await this.pool.query<{id:string;object_id:string;kind:string;location:unknown;score:number;presence:string|null;modalities:string[];geological_decision:string}>(`
+    return budgetMapRead(this.pool,()=>discoveryTransaction(this.pool,async client=>{
+    await client.query('SET LOCAL statement_timeout=8000');
+    // Page immutable proposal identities before decoding large policy payloads.
+    // A page can be empty after filtering; its cursor still advances over the
+    // examined identities. Fusion always sees all evidence for each object.
+    const batch=(await client.query<{id:string;object_id:string}>(`SELECT id,object_id FROM rockdev.discovery_candidates
+      WHERE location && ST_MakeEnvelope($1,$2,$3,$4,4326) AND ($5::uuid IS NULL OR id>$5)
+      ORDER BY id LIMIT $6`,[q.west,q.south,q.east,q.north,q.cursor??null,q.limit+1])).rows;
+    const examined=batch.slice(0,q.limit),ids=examined.map(r=>r.id);
+    const rows=ids.length?await client.query<{id:string;object_id:string;kind:string;location:unknown;score:number;presence:string|null;modalities:string[];geological_decision:string}>(`
       SELECT c.id,c.object_id,c.kind,ST_AsGeoJSON(c.location)::jsonb location,c.score,c.presence,c.modalities,
-        c.geological_gate->>'decision' geological_decision FROM rockdev.discovery_effective_candidates c
+        c.geological_gate->>'decision' geological_decision FROM rockdev.discovery_effective_candidate_read($11::uuid[]) c
       WHERE c.location && ST_MakeEnvelope($1,$2,$3,$4,4326) AND c.score >= $5 AND ($6::text IS NULL OR c.kind=$6) AND ($7 OR NOT c.excluded)
-        AND ($8::uuid IS NULL OR c.id>$8) AND ($9::text IS NULL OR
+        AND c.id=ANY($8::uuid[]) AND ($9::text IS NULL OR
           CASE c.presence WHEN 'PRESENT' THEN 'CONFIRMED' WHEN 'ABSENT' THEN 'NEGATIVE' WHEN 'UNCERTAIN' THEN 'UNSURE' ELSE 'UNREVIEWED' END=$9)
-      ORDER BY c.id LIMIT $10`,[q.west,q.south,q.east,q.north,q.minimumScore,q.kind??null,q.includeExcluded,q.cursor??null,q.status??null,q.limit+1]);
+      ORDER BY c.id LIMIT $10`,[q.west,q.south,q.east,q.north,q.minimumScore,q.kind??null,q.includeExcluded,ids,q.status??null,q.limit,[...new Set(examined.map(r=>r.object_id))]]):{rows:[]};
     const markers=rows.rows.slice(0,q.limit).map(r=>({candidateId:r.id,objectId:r.object_id,candidateKind:r.kind,location:r.location,
       score:r.score,modalities:r.modalities,geologicalDecision:r.geological_decision,status:r.presence==="PRESENT"?"CONFIRMED":r.presence==="ABSENT"?"NEGATIVE":r.presence==="UNCERTAIN"?"UNSURE":"UNREVIEWED"}));
     return DiscoveryMapPageSchema.parse({schemaVersion:5,contract:"topomare.rockdev.discovery-map.v5",candidates:markers,
-      nextCursor:rows.rows.length>q.limit?markers.at(-1)!.candidateId:null});
+      nextCursor:batch.length>q.limit?ids.at(-1)!:null});
+    }),signal);
   }
   async candidate(id:string):Promise<DiscoveryCandidate|undefined> {
     const row=(await this.pool.query<CandidateRow>(`SELECT c.*,ST_AsGeoJSON(c.location)::jsonb location,ST_AsGeoJSON(c.footprint)::jsonb footprint
-      FROM rockdev.discovery_candidates requested JOIN rockdev.discovery_effective_candidates c ON c.object_id=requested.object_id
+      FROM rockdev.discovery_candidates requested CROSS JOIN LATERAL rockdev.discovery_effective_candidate_read(ARRAY[requested.object_id]) c
       WHERE requested.id=$1`,[id])).rows[0];
     if(!row)return;
     const evidence=(await this.pool.query<CandidateRow>(`SELECT * FROM rockdev.discovery_candidates WHERE object_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100`,[row.object_id])).rows;
@@ -318,11 +333,14 @@ export class DiscoveryService {
       evidence:evidence.map(e=>({candidateId:e.id,jobId:e.job_id,modality:e.modality,engine:e.engine,sourceId:e.source_id,sourceSha256:e.source_sha256,score:e.score,createdAt:e.created_at.toISOString()}))});
   }
   async status() {
+    return this.statusRead??=this.readStatus().finally(()=>{this.statusRead=undefined;});
+  }
+  private async readStatus() {
     const [counts,sources,geology,learning]=await Promise.all([
-      this.pool.query(`SELECT count(*) FILTER(WHERE state IN ('QUEUED','RUNNING'))::int queued,count(*) FILTER(WHERE state='COMPLETED')::int completed,
+      this.pool.query(`WITH candidates AS MATERIALIZED (SELECT excluded FROM rockdev.discovery_effective_candidates) SELECT count(*) FILTER(WHERE state IN ('QUEUED','RUNNING'))::int queued,count(*) FILTER(WHERE state='COMPLETED')::int completed,
         count(*) FILTER(WHERE failure_code IS NOT NULL AND state IN ('QUEUED','RUNNING'))::int failed,
-        (SELECT count(*)::int FROM rockdev.discovery_effective_candidates WHERE NOT excluded) "candidateCount",
-        (SELECT count(*)::int FROM rockdev.discovery_effective_candidates WHERE excluded) "excludedCount" FROM rockdev.discovery_jobs`),
+        (SELECT count(*)::int FROM candidates WHERE NOT excluded) "candidateCount",
+        (SELECT count(*)::int FROM candidates WHERE excluded) "excludedCount" FROM rockdev.discovery_jobs`),
       this.pool.query(`SELECT source_id "sourceId",modality,territory,(manifest->>'resolutionMetres')::float "resolutionMetres",created_at "createdAt"
         FROM rockdev.discovery_sources ORDER BY created_at DESC LIMIT 1000`),
       this.pool.query(`SELECT count(DISTINCT s.snapshot_id)::int sources,count(u.unit_id)::int units FROM rockdev.geology_snapshots s

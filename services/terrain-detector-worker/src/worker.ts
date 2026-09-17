@@ -9,7 +9,7 @@ import { request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import {canonicalJson,DiscoveryArtifactKeySchema,DiscoveryArtifactSchema,DiscoveryWorkSchema,
   DiscoveryScanReceiptSchema,DiscoveryEmptyCellSchema,DiscoveryNativeRunSchema,DiscoveryTrainingReceiptSchema,DiscoveryEvaluationReceiptSchema,DiscoverySourceReceiptSchema,
-  type DiscoveryArtifact,type DiscoveryNativeRun,type DiscoveryWork} from "@topomare/rockdev-contracts";
+  type DiscoveryArtifact,type DiscoveryNativeRun,type DiscoveryWork,type DiscoveryWorkerProgress} from "@topomare/rockdev-contracts";
 import type { DiscoveryWorkerConfig } from "./config.js";
 import { nativeEnvironment } from "./native-environment.js";
 
@@ -85,6 +85,11 @@ export class DiscoveryWorker {
   private peakNativeRssMiB=0;
   private stopping=false;
   private activeController:AbortController|undefined;
+  private activity:DiscoveryWorkerProgress={stage:'STARTING',completedSteps:0,totalSteps:2};
+  private reportActivity:(()=>Promise<void>)|undefined;
+  private async stage(stage:DiscoveryWorkerProgress['stage'],completedSteps=this.activity.completedSteps,totalSteps=this.activity.totalSteps) {
+    this.activity={stage,completedSteps,totalSteps};await this.reportActivity?.();
+  }
   constructor(private readonly config:DiscoveryWorkerConfig,private readonly dependencies:DiscoveryWorkerDependencies={}) {this.fetcher=dependencies.fetch??globalThis.fetch;}
   requestStop():void {this.stopping=true;this.activeController?.abort();}
   private async api(action:string,body:unknown):Promise<unknown|undefined> {
@@ -170,15 +175,23 @@ export class DiscoveryWorker {
     if(!(await maybeJson(statePath))&&work.checkpoint)await copyFile(await this.artifactPath(work.checkpoint),statePath,constants.COPYFILE_EXCL);
     const state:ScanState=(await maybeJson(statePath) as ScanState|undefined)??{workSha256:work.workSha256,imageDigest:this.config.imageDigest,prepared:{},runs:{},artifacts:[],nativeCheckpoints:{}};
     if(state.workSha256!==work.workSha256||state.imageDigest!==this.config.imageDigest)throw new Error("retained scan checkpoint belongs to different work or worker image");
+    const totalSteps=2+(work.payload.terrain?2:0)+(work.payload.imagery?2:0)+(work.payload.terrain&&work.payload.models?.lidar?1:0);
+    const completedSteps=()=>Number(Boolean(state.scenesComplete))+
+      (work.payload.terrain?Number(Boolean(state.prepared.terrain))+Number(Boolean(state.prepared.terrain?.noData||state.runs.geometry)):0)+
+      (work.payload.imagery?Number(Boolean(state.prepared.imagery))+Number(Boolean(state.prepared.imagery?.noData||state.runs.visual)):0)+
+      (work.payload.terrain&&work.payload.models?.lidar?Number(Boolean(state.prepared.terrain?.noData||state.runs.lidar)):0);
+    const stage=(name:DiscoveryWorkerProgress['stage'])=>this.stage(name,completedSteps(),totalSteps);
     const save=()=>atomicJson(statePath,state);
     for(const kind of ["terrain","imagery"] as const) {
       const preparation=work.payload[kind];if(!preparation||state.prepared[kind])continue;
+      await stage(kind==='terrain'?'PREPARING_LIDAR':'PREPARING_IMAGERY');
       const path=join(directory,kind);await mkdir(path,{recursive:true,mode:0o700});
       state.prepared[kind]=await this.prepare(kind,preparation,path,signal);state.artifacts.push(state.prepared[kind]!.artifact);await save();
       if((performance.now()-started)/1000>900)break;
     }
     const terrain=state.prepared.terrain;
     if(terrain&&!terrain.noData&&!state.runs.geometry&&(performance.now()-started)/1000<900) {
+      await stage('GEOMETRY');
       const allowed=new Set(["windowMetres","haloMetres","minimumBoulderHeightMetres","maximumBoulderHeightMetres","maximumBoulderAreaSquareMetres","minimumFaceSlopeDegrees","minimumLowCliffHeightMetres","maximumLowCliffHeightMetres","baseAlongMetres","baseOutwardMetres","baseMaximumMeanSlopeDegrees","baseMaximumP90SlopeDegrees","baseMaximumStepMetres","maximumCandidates"]);
       const input=join(directory,"geometric-request.json"),output=join(directory,"geometry.json");
       await atomicJson(input,{schemaVersion:1,contract:"topomare.rockdev.discovery-native-request.v1",analysisPath:await this.artifactPath(terrain.artifact),sourceId:terrain.metadata.sourceId,sourceSha256:terrain.metadata.sourceSha256,coreBounds:terrain.metadata.coreBounds,
@@ -190,6 +203,7 @@ export class DiscoveryWorker {
       const prepared=state.prepared[kind==="lidar"?"terrain":"imagery"],model=work.payload.models?.[kind];
       if(!prepared||prepared.noData||state.runs[kind]||(kind==="lidar"&&!model))continue;
       const remaining=1100-(performance.now()-started)/1000;if(remaining<30)break;
+      await stage(kind==='lidar'?'LIDAR_MODEL':'VISUAL_MODEL');
       const path=join(directory,kind);await mkdir(path,{recursive:true,mode:0o700});
       if(state.nativeCheckpoints[kind]&&!(await maybeJson(join(path,"scan.json"))))await copyFile(await this.artifactPath(state.nativeCheckpoints[kind]!),join(path,"scan.json"),constants.COPYFILE_EXCL);
       const input=join(path,"request.json"),output=join(path,"result.json");
@@ -204,6 +218,7 @@ export class DiscoveryWorker {
     }
     let complete=(!work.payload.terrain||Boolean(terrain?.noData)||Boolean(state.runs.geometry))&&(!work.payload.terrain||Boolean(terrain?.noData)||!work.payload.models?.lidar||Boolean(state.runs.lidar))&&(!work.payload.imagery||Boolean(state.prepared.imagery?.noData)||Boolean(state.runs.visual));
     if(!state.scenesComplete&&complete) {
+      await stage('REVIEW_SCENES');
       state.scenes=[];
       for(const [kind,prepared] of Object.entries(state.prepared)) {
         if(!prepared||prepared.noData)continue;
@@ -225,6 +240,7 @@ export class DiscoveryWorker {
     complete=complete&&Boolean(state.scenesComplete);
     const runs=[];for(const artifact of Object.values(state.runs))if(artifact)runs.push(DiscoveryNativeRunSchema.parse(await maybeJson(await this.artifactPath(artifact))));
     const checkpoint=await this.retain(statePath);
+    await stage('SAVING_RESULTS');
     const noData=Object.values(state.prepared).flatMap(p=>p?.noData?[{evidence:p.noData,artifact:p.artifact}]:[]);
     return DiscoveryScanReceiptSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-scan-receipt.v1",status:complete?(runs.length?"COMPLETED":"NO_DATA"):"CHECKPOINT",checkpoint,runs,artifacts:state.artifacts,...(noData.length?{noData}:{}),...(state.scenes?{scenes:state.scenes}:{}),imageDigest:this.config.imageDigest,resources:await this.resources(started)});
   }
@@ -234,13 +250,24 @@ export class DiscoveryWorker {
     if(digest({kind:work.kind,payload:work.payload})!==work.workSha256)throw new Error("claimed work checksum mismatch");
     const started=performance.now(),directory=await managedPath(this.config.dataRoot,`discovery/jobs/${work.jobKey}/${this.config.imageDigest.slice(7)}`);await mkdir(directory,{recursive:true,mode:0o700});
     const controller=new AbortController();this.activeController=controller;if(this.stopping)controller.abort();let renewing=false;this.peakNodeRssMiB=process.memoryUsage().rss/MiB;this.peakNativeRssMiB=0;
+    this.activity={stage:'STARTING',completedSteps:0,totalSteps:2};
+    let reporting=Promise.resolve();
+    this.reportActivity=()=>{
+      const progress={...this.activity};
+      reporting=reporting.then(async()=>{
+        const response=await this.api('heartbeat',{jobId:work.jobId,leaseId:work.leaseId,progress});
+        if(!(response as {active:boolean})?.active){controller.abort();throw new Error('Discovery lease is no longer active');}
+      });return reporting;
+    };
     const timer=setInterval(()=>{this.peakNodeRssMiB=Math.max(this.peakNodeRssMiB,process.memoryUsage().rss/MiB);if(renewing)return;renewing=true;
-      void this.api("heartbeat",{jobId:work.jobId,leaseId:work.leaseId}).then(response=>{if(!(response as {active:boolean})?.active)controller.abort();}).catch(()=>controller.abort()).finally(()=>{renewing=false;});
+      void this.reportActivity?.().catch(()=>controller.abort()).finally(()=>{renewing=false;});
     },30_000);
     try {
+      await this.stage('STARTING');
       let receipt:unknown;
       if(work.kind==="SCAN")receipt=await this.scan(work,directory,controller.signal,started);
       else if(work.kind==="PUBLISH_MAP_LAYERS") {
+        await this.stage('MAP_LAYERS');
         const checkpoint=join(directory,"map-products.sqlite");
         if(work.checkpoint&&!(await lstat(checkpoint).catch(()=>undefined)))await copyFile(await this.artifactPath(work.checkpoint),checkpoint,constants.COPYFILE_EXCL);
         const input=join(directory,"map-work.json"),output=join(directory,"map-receipt.json");
@@ -250,12 +277,14 @@ export class DiscoveryWorker {
         receipt={...parsed,resources:await this.resources(started)};
       }
       else if(work.kind==="REGISTER_SOURCE") {
+        await this.stage('REGISTERING');
         const input=join(directory,"source-work.json"),output=join(directory,"source-receipt.json");await atomicJson(input,work.payload);
         await this.native("inspect-discovery-source.py",["--input",input,"--output",output,"--acquisition-root",this.config.acquisitionRoot,"--image-digest",this.config.imageDigest],controller.signal);
         const parsed=DiscoverySourceReceiptSchema.parse(await maybeJson(output));this.peakNativeRssMiB=parsed.resources.peakRssMiB;
         receipt={...parsed,resources:await this.resources(started)};
       }
       else {
+        await this.stage(work.kind==='TRAIN'?'TRAINING':'EVALUATING');
         const checkpointName=work.kind==="TRAIN"?"checkpoint.pt":"evaluation.json",checkpointPath=join(directory,checkpointName);
         if(work.checkpoint) {
           try {await lstat(checkpointPath);}catch(error){if((error as NodeJS.ErrnoException).code!=="ENOENT")throw error;await copyFile(await this.artifactPath(work.checkpoint),checkpointPath,constants.COPYFILE_EXCL);}
@@ -265,8 +294,9 @@ export class DiscoveryWorker {
         const parsed=work.kind==="TRAIN"?DiscoveryTrainingReceiptSchema.parse(await maybeJson(output)):DiscoveryEvaluationReceiptSchema.parse(await maybeJson(output));
         this.peakNativeRssMiB=parsed.resources.peakRssMiB;receipt={...parsed,resources:await this.resources(started)};
       }
+      if(work.kind!=='SCAN')await this.stage('SAVING_RESULTS',1,2);
       await this.api("publish",{jobId:work.jobId,leaseId:work.leaseId,workSha256:work.workSha256,receipt});return true;
     } catch(error) {await this.api("failed",{jobId:work.jobId,leaseId:work.leaseId,code:controller.signal.aborted?"PAUSED_OR_LEASE_LOST":"DISCOVERY_STAGE_FAILED"}).catch(()=>undefined);throw error;}
-    finally {clearInterval(timer);this.activeController=undefined;}
+    finally {clearInterval(timer);await reporting.catch(()=>undefined);this.reportActivity=undefined;this.activeController=undefined;}
   }
 }

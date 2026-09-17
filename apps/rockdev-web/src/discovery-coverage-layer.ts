@@ -8,6 +8,8 @@ export function scanCoverageStyle(stage:keyof typeof scanStages,{stale=false,pau
   // Pausing or losing connectivity must not erase which cells were completed.
   return {color:scanStages[stage].color,opacity:opacity*(stale?0.7:1),
     borderColor:needsAttention?'#dc2626':retrying?'#c66a0a':scanStages[stage].color,
+    pattern:stage==='DOWNLOADING'?'vertical':stage==='PARTIAL'?'diagonal':stage==='PREPARING'?'horizontal':
+      stage==='VALIDATING'?'dots':stage==='SKIPPED'||stage==='NO_COVERAGE'?'cross':'none',
     dashed:stage==='PARTIAL'||stage==='AWAITING_DATA'||stage==='QUEUED'||(paused&&stage!=='SCANNED')};
 }
 
@@ -15,7 +17,7 @@ export function discoveryCoverageGeoJson(coverage:DiscoveryCoverage|undefined,vi
   return {type:'FeatureCollection',features:visible?(coverage?.features??[]).map(f=>{
     const stage=discoveryCoverageStage(f.properties,mode),style=scanCoverageStyle(stage,{...f.properties,stale});
     return {...f,properties:{id:f.id,stage,selected:selected.includes(f.id),
-      label:scanStages[stage].symbol+' '+scanStages[stage].label,...style,opacity:style.opacity*opacity}};
+      ...style,patternId:`scan-pattern-${stage}`,patternOpacity:opacity*(stale?0.45:0.65),opacity:style.opacity*opacity}};
   }):[]};
 }
 
@@ -39,8 +41,20 @@ export function updateDiscoveryCoverageLayer(map:MapLibreMap,coverage:DiscoveryC
     else setMapSourceData(map.getSource(id) as GeoJSONSource,value);
   }
   const before=map.getStyle().layers.find(l=>l.id.startsWith('rockdev-detector-')||l.type==='symbol')?.id;
+  for(const stage of Object.keys(scanStages) as (keyof typeof scanStages)[]) {
+    const id=`scan-pattern-${stage}`;if(map.hasImage(id))continue;
+    const style=scanCoverageStyle(stage),rgb=style.color.slice(1).match(/../gu)!.map(v=>parseInt(v,16)),data=new Uint8Array(16*16*4);
+    for(let y=0;y<16;y++)for(let x=0;x<16;x++) {
+      const ink=style.pattern==='vertical'?x%8<2:style.pattern==='horizontal'?y%8<2:style.pattern==='diagonal'?(x+y)%16<2:
+        style.pattern==='cross'?((x+y)%16<2||(x-y+16)%16<2):style.pattern==='dots'?(x%8<2&&y%8<2):false;
+      if(ink)data.set([...rgb,255],(y*16+x)*4);
+    }
+    map.addImage(id,{width:16,height:16,data});
+  }
   if(!map.getLayer(source+'-fill'))map.addLayer({id:source+'-fill',type:'fill',source,
     paint:{'fill-color':['get','color'],'fill-opacity':['get','opacity'],'fill-opacity-transition':{duration:0}}},before);
+  if(!map.getLayer(source+'-pattern'))map.addLayer({id:source+'-pattern',type:'fill',source,
+    paint:{'fill-pattern':['get','patternId'],'fill-opacity':['get','patternOpacity'],'fill-opacity-transition':{duration:0}}},before);
   if(!map.getLayer(source+'-casing'))map.addLayer({id:source+'-casing',type:'line',source:lines,
     paint:{'line-color':'#fff','line-width':3.5,'line-opacity':0.8}},before);
   if(!map.getLayer(source+'-line'))map.addLayer({id:source+'-line',type:'line',source:lines,
@@ -55,7 +69,4 @@ export function updateDiscoveryCoverageLayer(map:MapLibreMap,coverage:DiscoveryC
     paint:{'line-color':['get','borderColor'],'line-width':3}},before);
   if(!map.getLayer(source+'-selected'))map.addLayer({id:source+'-selected',type:'line',source,filter:['==',['get','selected'],true],
     paint:{'line-color':'#facc15','line-width':5}},before);
-  if(!map.getLayer(source+'-labels'))map.addLayer({id:source+'-labels',type:'symbol',source,
-    layout:{'text-field':['get','label'],'text-font':['Noto Sans Regular'],'text-size':12,'text-padding':14},
-    paint:{'text-color':'#152a38','text-halo-color':'#fff','text-halo-width':2}},before);
 }

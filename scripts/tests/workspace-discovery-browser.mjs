@@ -29,7 +29,7 @@ if (mode === "build") {
     "apps/rockdev-web/test/browser-workspace-discovery.tsx", "scripts/tests/workspace-discovery-fixtures.mjs",
     "scripts/tests/workspace-discovery-browser.mjs", "scripts/tests/workspace-scan-grid-fixtures.json", "scripts/tests/workspace-grid-background.png",
     "apps/rockdev-web/src/discovery-coverage-layer.ts", "apps/rockdev-web/src/useDiscoveryProgress.ts",
-    "apps/rockdev-web/src/DiscoveryProgressPanel.tsx", "apps/rockdev-web/src/DownloadLifecycle.tsx", "apps/rockdev-web/src/MapLegend.tsx", "apps/rockdev-web/src/styles.css"];
+    "apps/rockdev-web/src/LiveDetectionActivity.tsx", "apps/rockdev-web/src/DiscoveryProgressPanel.tsx", "apps/rockdev-web/src/DownloadLifecycle.tsx", "apps/rockdev-web/src/MapLegend.tsx", "apps/rockdev-web/src/styles.css"];
   const sources = await Promise.all(sourceFiles.map(async path => ({ path, sha256: hash(await readFile(join(repository, path))) })));
   await build({ absWorkingDir: repository, entryPoints: [join(repository, "apps/rockdev-web/test/browser-workspace-discovery.tsx")],
     bundle: true, format: "esm", platform: "browser", jsx: "automatic", target: "es2022", minify: false,
@@ -92,14 +92,15 @@ function gridCoverage(q) {
   if(queued){queued.properties.stage='SCANNING';queued.properties.scans={...queued.properties.scans,queued:0,running:1};queued.properties.lidar=queued.properties.scans;}
   return {...discoveryCoverage(),cellSizeMetres:size,aggregated:size>512,features};
 }
+let scanScenario=false;
 const workCounts={total:2,queued:1,running:0,completed:1,retrying:0,skipped:0,unavailable:0};
 const discoveryProgress=()=>({schemaVersion:5,contract:'topomare.rockdev.discovery-progress.v5',generatedAt:new Date().toISOString(),
-  paused,automaticScanning,manualCells,priority:0,scans:workCounts,lidar:workCounts,imagery:{...workCounts,total:0,queued:0,completed:0},
+  paused,automaticScanning,manualCells,priority:0,scans:scanScenario?{...workCounts,queued:0,running:1}:workCounts,lidar:scanScenario?{...workCounts,queued:0,running:1}:workCounts,imagery:{...workCounts,total:0,queued:0,completed:0},
   acquisition:{total:1,awaiting:0,downloading:downloadScenario?1:0,validating:0,preparing:0,registered:downloadScenario?0:1,unavailable:0,retrying:0,needsAttention:0},
-  lastProgressAt:null,resultsRevision:'fixture-1',active:downloadScenario?[{id:'30000000-0000-4000-8000-000000000001',kind:'DOWNLOAD',modality:null,stage:'DOWNLOADING',center:[-9.0908,38.4405],completedAt:null,retryAt:null,failureCode:null,attempts:1,checkpointAt:null,paused:false}]:[],recent:[],problems:[],plans:[],
+  lastProgressAt:null,resultsRevision:'fixture-1',active:scanScenario?[{id:'30000000-0000-4000-8000-000000000002',kind:'SCAN',modality:'LIDAR',stage:'SCANNING',center:[-9.0908,38.4405],completedAt:null,retryAt:null,failureCode:null,attempts:1,checkpointAt:null,paused:false,activity:{progress:{stage:'GEOMETRY',completedSteps:1,totalSteps:4},reportedAt:new Date().toISOString(),sourceId:'DGT MDT 50 cm',files:['MDT_50cm_1234.tif'],filesTruncated:false}}]:downloadScenario?[{id:'30000000-0000-4000-8000-000000000001',kind:'DOWNLOAD',modality:null,stage:'DOWNLOADING',center:[-9.0908,38.4405],completedAt:null,retryAt:null,failureCode:null,attempts:1,checkpointAt:null,paused:false}]:[],recent:[],problems:[],plans:[],
   downloads:{status:downloadScenario?'DOWNLOADING':'WAITING_FOR_PROCESSING',queuedAreas:1532,processingBacklog:312,backlogLimit:25,lastActivityAt:new Date().toISOString(),
     recent:downloadScenario?[{cellId:'30000000-0000-4000-8000-000000000001',jobId:'40000000-0000-4000-8000-000000000001',phase:'DOWNLOADING',center:[-9.0908,38.4405],
-      totalFiles:42,validatedFiles:12,publishedFiles:11,totalBytes:3087551786,validatedBytes:456000000,startedAt:new Date().toISOString(),lastActivityAt:new Date().toISOString(),completedAt:null,heartbeatAt:new Date().toISOString(),workerAlive:true,failureCode:null,retryAt:null}]:[]}});
+      totalFiles:42,validatedFiles:12,publishedFiles:11,totalBytes:3087551786,validatedBytes:456000000,startedAt:new Date().toISOString(),lastActivityAt:new Date().toISOString(),completedAt:null,heartbeatAt:new Date().toISOString(),workerAlive:true,failureCode:null,retryAt:null,currentFile:{ordinal:12,collection:'MDT-50cm',name:'MDT_50cm_5678.tif',expectedBytes:16012379,state:'DOWNLOADING'}}]:[]}});
 const scanProperties={id:'512:-144:-260',stage:'PARTIAL',paused:false,retrying:0,needsAttention:0,updating:false,areas:1,
   scans:workCounts,lidar:workCounts,imagery:{...workCounts,total:0,queued:0,completed:0},lastCompletedAt:null,retryAt:null,failureCode:null,cellAreaSquareMetres:512**2,sourceCoverage:{lidar:{measuredAreaSquareMetres:0,validAreaSquareMetres:null,processedAreaSquareMetres:null,sourceRevisions:[],sourcesTruncated:false},imagery:{measuredAreaSquareMetres:0,validAreaSquareMetres:null,processedAreaSquareMetres:null,sourceRevisions:[],sourcesTruncated:false}},center:[-9.0908,38.4405]};
 const discoveryCoverage=()=>({schemaVersion:7,contract:'topomare.rockdev.discovery-coverage.v7',summaryScope:'VISIBLE_CELLS',generatedAt:new Date().toISOString(),
@@ -298,12 +299,22 @@ try {
   await evaluate("document.querySelector('.download-lifecycle details').open=true");
   assert(await evaluate("document.querySelector('.download-lifecycle').innerText.includes('11 stored')"));
   assert(await evaluate("document.querySelector('.legend-scan-stages').innerText.includes('Downloading data now')"));
+  assert(await evaluate("document.querySelector('.download-lifecycle').innerText.includes('MDT_50cm_5678.tif')"));
+  assert(await evaluate("Boolean(document.querySelector('[aria-label=\"Download verified file progress\"]'))"));
   await record('downloading-cell-and-lifecycle-visible',true);
   await evaluate("document.querySelector('.download-lifecycle details').open=false");
   downloadScenario=false;await button('Refresh');
   await eventually(()=>evaluate("document.querySelector('.download-lifecycle').innerText.includes('Waiting for processing capacity')"));
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).some(f=>f.properties.stage==='PARTIAL')"));
   await record('download-finished-no-longer-live');
+  scanScenario=true;await button('Refresh');
+  await eventually(()=>evaluate("document.querySelector('[aria-label=\"Live detection activity\"]')?.innerText.includes('Detecting terrain geometry')"));
+  assert(await evaluate("document.querySelector('[aria-label=\"Live detection activity\"]').innerText.includes('MDT_50cm_1234.tif')"));
+  assert(await evaluate("document.querySelector('[aria-label=\"Live detection activity\"]').innerText.includes('1 / 4 stages complete')"));
+  assert(await evaluate("Boolean(document.querySelector('[aria-label=\"Completed processing stages\"]'))"));
+  await record('live-scan-stage-files-and-progress',true);
+  scanScenario=false;await button('Refresh');
+  await eventually(()=>evaluate("document.querySelector('[aria-label=\"Live detection activity\"]')?.innerText.includes('No detection worker is running')"));
   await click('[aria-label="Automatic scanning"]');
   await eventually(()=>evaluate("document.querySelector('[aria-label=\"Automatic scanning\"]').getAttribute('aria-checked')==='false'"));
   await button('Pause scanning');await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Resume scanning')"));
@@ -333,8 +344,9 @@ try {
       features:d.features.length,stages:[...new Set(d.features.map(f=>f.properties.stage))],
       outlines:m.queryRenderedFeatures({layers:['rockdev-scan-coverage-line']}).length,
       fills:m.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).map(f=>f.properties),
-      labels:m.queryRenderedFeatures({layers:['rockdev-scan-coverage-labels']}).map(f=>f.properties.label),
+      textLayers:m.getStyle().layers.filter(l=>l.source==='rockdev-scan-coverage'&&l.type==='symbol').length,
       overview:document.querySelector('.discovery-scan-overview')?.innerText};})()`);return detail.fills.some(f=>f.stage==='AWAITING_DATA')&&detail.fills.some(f=>f.stage==='SCANNED')&&detail.outlines>0&&detail;});
+    assert.equal(detail.textLayers,0,'Coverage states must use visual styling, not cell labels');
     assert(detail.features<=500);assert(detail.outlines>0,'Grid outlines absent at zoom '+zoom);
     assert(detail.fills.some(f=>f.stage==='AWAITING_DATA'),'Northern awaiting-data grid disappeared');
     assert(detail.fills.some(f=>f.stage==='SCANNED'),'Completed grid disappeared');

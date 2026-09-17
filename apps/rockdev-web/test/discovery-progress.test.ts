@@ -28,5 +28,7 @@ describe('discovery lifecycle presentation',()=>{
     const downloading={...area,stage:'DOWNLOADING' as const};
     for(const mode of ['COMBINED','LIDAR','VISUAL'] as const)expect(discoveryCoverageStage(downloading,mode)).toBe('DOWNLOADING');
     expect(discoveryCoverageStage({...downloading,stage:'VALIDATING'})).toBe('VALIDATING');
+    expect(scanAreaMessage({...downloading,stage:'AWAITING_DATA'})).toContain('have not arrived');
+    expect(scanAreaMessage({...downloading,stage:'PREPARING'})).toContain('files are downloaded');
   });
 });

@@ -54,6 +54,14 @@ async function native(script:string,args:string[]) {
 }
 
 describe("current discovery worker",()=>{
+  it('reports source preparation and detection stages bound to its current lease',async()=>{
+    const {root,config}=await setup();await installInput(root);const claim=work('SCAN',{terrain,configuration:{}});
+    const fetcher=api([claim],[],[]),worker=new DiscoveryWorker(config,{fetch:fetcher,runNative:native});
+    await expect(worker.runOnce()).resolves.toBe(true);
+    const reports=fetcher.mock.calls.filter(([url])=>String(url).endsWith('/heartbeat')).map(([,init])=>JSON.parse(String(init?.body)));
+    expect(reports.map(r=>r.progress.stage)).toEqual(['STARTING','PREPARING_LIDAR','GEOMETRY','REVIEW_SCENES','SAVING_RESULTS']);
+    expect(reports.at(-1)).toEqual({jobId:claim.jobId,leaseId:claim.leaseId,progress:{stage:'SAVING_RESULTS',completedSteps:3,totalSteps:4}});
+  });
   it("publishes terminal source-bound no-data evidence without prediction or failure retries",async()=>{
     const {root,config}=await setup();await installInput(root);const claim=work("SCAN",{terrain,configuration:{}});
     const published:unknown[]=[],failures:unknown[]=[];

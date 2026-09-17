@@ -6,6 +6,7 @@ import {
   DiscoverySourceRegistrationSchema,
   RockdevGeoJsonPolygonSchema, Sha256Schema,
   DiscoveryRasterSourceSchema,
+  DiscoveryWorkerProgressSchema,
   DiscoveryPixelBoxSchema,DiscoveryLearnedKindSchema,
   type RockdevPermissionKey,
 } from "@topomare/rockdev-contracts";
@@ -34,6 +35,14 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   authorize:Authorize;domainError:(error:unknown,reply:FastifyReply)=>FastifyReply;
   serviceAuthorized:(request:FastifyRequest)=>boolean;mediaGateway:RockdevMediaGateway|undefined;service:DiscoveryService}) {
   const {server,pool,authorize,domainError,service}=input;
+  const cameraRead=async(reply:FastifyReply,read:(signal:AbortSignal)=>Promise<unknown>)=>{
+    const controller=new AbortController();
+    const disconnected=()=>{if(!reply.raw.writableFinished)controller.abort();};
+    reply.raw.once('close',disconnected);
+    try {return await read(controller.signal);}
+    catch(error){if(controller.signal.aborted)return reply;throw error;}
+    finally {reply.raw.off('close',disconnected);}
+  };
   const search=new GeographicSearchService(pool,input.places),evidence=new DiscoveryEvidenceService(pool,input.mediaGateway),observations=new DiscoveryObservationService(pool,service.learning);
   const route=(method:"get"|"post",path:string,permission:RockdevPermissionKey,handler:(request:FastifyRequest,reply:FastifyReply,actor:RockdevActor)=>Promise<unknown>,bodyLimit=8*1024**2)=>{
     server[method](path,{bodyLimit},async(request,reply)=>authorize(request,reply,permission,async actor=>{
@@ -46,8 +55,10 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('post','/v5/rockdev/detector/scanning/cells','rockdev.admin',async(request,_reply,actor)=>requestManualDiscoveryScans(pool,actor.topomareUserId,request.body));
   route("get","/v5/rockdev/detector/status","rockdev.view",async()=>service.status());
   route('get','/v5/rockdev/detector/progress','rockdev.view',async(_request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryProgress(pool)));
-  route('get','/v7/rockdev/detector/coverage','rockdev.view',async(request,reply)=>reply.header('cache-control','private, no-store').send(await discoveryScanCoverage(pool,request.query)));
-  route("get","/v5/rockdev/detector/candidates/map","rockdev.view",async request=>service.map(request.query));
+  route('get','/v7/rockdev/detector/coverage','rockdev.view',async(request,reply)=>{
+    reply.header('cache-control','private, no-store');return cameraRead(reply,signal=>discoveryScanCoverage(pool,request.query,undefined,signal));
+  });
+  route("get","/v5/rockdev/detector/candidates/map","rockdev.view",async(request,reply)=>cameraRead(reply,signal=>service.map(request.query,signal)));
   route("get","/v5/rockdev/detector/candidates/:id","rockdev.view",async(request,reply)=>
     await service.candidate(Id.parse(request.params).id)??reply.code(404).send({error:"candidate_missing"}));
   route("post","/v5/rockdev/detector/sources","rockdev.admin",async(request,_reply,actor)=>service.register(DiscoverySourceRegistrationSchema.parse(request.body),actor.topomareUserId));
@@ -152,7 +163,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       if(action==="raw-missing") {const b=z.object({sourceManifestSha256:Sha256Schema,fileName:z.string().max(200)}).strict().parse(request.body);return await new NationalRawAssetsService(pool).missing(b.sourceManifestSha256,b.fileName);}
       if(action==="raw-touch") {const b=z.object({sourceManifestSha256:Sha256Schema,fileNames:z.array(z.string().max(200)).max(200)}).strict().parse(request.body);await new NationalRawAssetsService(pool).touch(b.sourceManifestSha256,b.fileNames);return {recorded:true};}
       if(action==="failed") {const b=z.object({jobId:UuidSchema,leaseId:UuidSchema,code:z.string().min(1).max(120)}).strict().parse(request.body);return await service.failed(b.jobId,b.leaseId,b.code);}
-      const b=z.object({jobId:UuidSchema,leaseId:UuidSchema}).strict().parse(request.body);return {active:await service.heartbeat(b.jobId,b.leaseId)};
+      const b=z.object({jobId:UuidSchema,leaseId:UuidSchema,progress:DiscoveryWorkerProgressSchema.optional()}).strict().parse(request.body);return {active:await service.heartbeat(b.jobId,b.leaseId,b.progress)};
     }catch(error){return domainError(error,reply);}
   });
 }

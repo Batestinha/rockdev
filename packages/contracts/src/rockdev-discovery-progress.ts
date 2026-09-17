@@ -3,6 +3,11 @@ import {IsoDateTimeSchema,UuidSchema} from './common.js';
 import {RockdevGeoJsonAreaSchema} from './rockdev-map.js';
 
 export const DiscoveryStageSchema=z.enum(['AWAITING_DATA','DOWNLOADING','VALIDATING','PREPARING','QUEUED','SCANNING','PARTIAL','SCANNED','SKIPPED','NO_COVERAGE']);
+export const DiscoveryWorkerProgressSchema=z.object({
+  stage:z.enum(['STARTING','READING_INPUTS','PREPARING_LIDAR','PREPARING_IMAGERY','GEOMETRY','LIDAR_MODEL','VISUAL_MODEL','REVIEW_SCENES','REGISTERING','MAP_LAYERS','TRAINING','EVALUATING','SAVING_RESULTS']),
+  completedSteps:z.number().int().min(0).max(16),totalSteps:z.number().int().min(1).max(16),
+}).strict().refine(p=>p.completedSteps<=p.totalSteps,'Completed steps cannot exceed planned steps');
+export type DiscoveryWorkerProgress=z.infer<typeof DiscoveryWorkerProgressSchema>;
 export const DiscoveryDownloadPhaseSchema=z.enum(['QUEUED','DISCOVERING','WAITING_FOR_WORKER','DOWNLOADING','VALIDATING','WAITING_FOR_REGISTRATION','REGISTERING','READY','NO_DATA','RETRYING','NEEDS_ATTENTION','PAUSED']);
 export const DiscoveryDownloadsSchema=z.object({
   status:z.enum(['QUEUED','DISCOVERING','DOWNLOADING','VALIDATING','REGISTERING','WAITING_FOR_REGISTRATION','WAITING_FOR_PROCESSING','RETRYING','NEEDS_ATTENTION','PAUSED','DISABLED','IDLE']),
@@ -13,6 +18,8 @@ export const DiscoveryDownloadsSchema=z.object({
     totalBytes:z.number().nonnegative(),validatedBytes:z.number().nonnegative(),startedAt:IsoDateTimeSchema.nullable(),
     lastActivityAt:IsoDateTimeSchema,completedAt:IsoDateTimeSchema.nullable(),heartbeatAt:IsoDateTimeSchema.nullable(),workerAlive:z.boolean(),
     failureCode:z.string().max(128).nullable(),retryAt:IsoDateTimeSchema.nullable(),
+    currentFile:z.object({ordinal:z.number().int().nonnegative(),collection:z.string().max(255),name:z.string().max(255),
+      expectedBytes:z.number().nonnegative(),state:z.enum(['DOWNLOADING','VALIDATING','PUBLISHING'])}).strict().nullable().default(null),
   }).strict()).max(10),
 }).strict();
 export const DiscoveryWorkCountsSchema=z.object({total:z.number().int().nonnegative(),queued:z.number().int().nonnegative(),
@@ -35,7 +42,10 @@ const WorkSchema=z.object({id:UuidSchema,kind:z.enum(['SCAN','REGISTER_SOURCE','
   modality:z.enum(['LIDAR','VISUAL']).nullable(),stage:DiscoveryStageSchema,
   center:z.tuple([z.number(),z.number()]).nullable(),completedAt:IsoDateTimeSchema.nullable(),
   retryAt:IsoDateTimeSchema.nullable(),failureCode:z.string().max(128).nullable(),attempts:z.number().int().nonnegative(),
-  checkpointAt:IsoDateTimeSchema.nullable(),paused:z.boolean()}).strict();
+  checkpointAt:IsoDateTimeSchema.nullable(),paused:z.boolean(),
+  activity:z.object({progress:DiscoveryWorkerProgressSchema.nullable(),reportedAt:IsoDateTimeSchema.nullable(),
+    sourceId:z.string().max(255).nullable(),files:z.array(z.string().max(255)).max(16),filesTruncated:z.boolean()}).strict().optional(),
+}).strict();
 export const DiscoveryProgressSchema=z.object({schemaVersion:z.literal(5),contract:z.literal('topomare.rockdev.discovery-progress.v5'),
   automaticScanning:z.boolean().default(true),
   manualCells:z.array(z.object({x:z.number().int(),y:z.number().int(),state:z.enum(['WAITING_DATA','QUEUED','RUNNING','COMPLETED','SKIPPED','NO_DATA','NEEDS_ATTENTION']),
