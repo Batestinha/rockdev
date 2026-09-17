@@ -114,6 +114,14 @@ try {
   ]);
   assert.equal(await evaluate("new Set([...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.firstElementChild.background)).size"), 3);
   assert.equal(await evaluate("new Set([...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.firstElementChild.glyph.href)).size"), 3);
+  await evaluate("viewFixture.setTrails(true);viewFixture.setPois(true)");
+  await eventually(()=>evaluate("document.querySelectorAll('test-google-polyline').length>0&&!!document.querySelector('[aria-label=\"OSM point of interest: Fixture viewpoint\"]')"));
+  await evaluate("viewFixture.setTrails(false)");
+  await eventually(()=>evaluate("document.querySelectorAll('test-google-polyline').length===0"));
+  assert(await evaluate("!!document.querySelector('[aria-label=\"OSM point of interest: Fixture viewpoint\"]')"));
+  await evaluate("viewFixture.setPois(false)");
+  await eventually(()=>evaluate("!document.querySelector('[aria-label=\"OSM point of interest: Fixture viewpoint\"]')"));
+  assert.equal(await evaluate("viewFixture.creations"),1,'OSM switches must retain the Google map instance');
   await evaluate("window.retainedPlaceMarker = document.querySelector('test-google-marker'); retainedPlaceMarker.dispatchEvent(new Event('gmp-click'))");
   await eventually(() => evaluate("viewFixture.selected === 'place-one'"));
   await evaluate("viewFixture.setPlaces([{...viewFixture.place,name:'Updated boulder',lifecycle:'BUSTED'}])");
@@ -172,7 +180,7 @@ try {
   assert.equal(allowances, 2);
   assert.deepEqual(googleRequests, []); assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: true, googleNetworkRequests: 0, retainedGoogleMapLoads: 1,
-    checks: ["whole mainland default", "mainland overview on mobile and desktop", "scan coverage in 2D and 3D", "scan selection and stale state", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure", "logout"] }));
+    checks: ["independent OSM trails and POIs in Google 3D", "whole mainland default", "mainland overview on mobile and desktop", "scan coverage in 2D and 3D", "scan selection and stale state", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure", "logout"] }));
 } catch (error) {
   console.error(JSON.stringify({ failure: String(error.stack), errors, diagnostics, page: socket ? await evaluate("({url:location.href,html:document.body.innerHTML.slice(0,2000),text:document.body.innerText, fixture:!!window.viewFixture, flat:!!window.viewFixture?.flat, sdkLoads:window.viewFixture?.sdkLoads, creations:window.viewFixture?.creations, mode:window.viewFixture?.mode, failure:window.viewFixture?.failure, loading:window.viewFixture?.loading})").catch(() => null) : null }));
   throw error;

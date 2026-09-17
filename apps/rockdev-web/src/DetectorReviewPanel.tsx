@@ -98,7 +98,7 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
         <Typography.Text type="secondary">{human(candidate.geology.coverage)} · {human(candidate.geology.composition)}. No veto contributes zero confidence.</Typography.Text>
         {candidate.geology.lithologies.map((l,i)=><Typography.Text type="secondary" key={`${l.id}:${i}`}>{l.originalTerm} · {l.evidence.sourceId} · {l.evidence.scaleDenominator?`1:${l.evidence.scaleDenominator.toLocaleString()}`:human(l.evidence.scope)}</Typography.Text>)}
       </Space>},{key:"evidence",label:"Detection evidence",children:candidate.evidence.map(e=><Typography.Paragraph key={e.candidateId}>{e.modality} · {human(e.engine)} · {e.sourceId} · score {e.score.toFixed(2)}<br/>
-        <Button size="small" onClick={()=>onInspect?.(candidate.location.coordinates,e.sourceSha256)}>Inspect this {e.modality==='LIDAR'?'LiDAR':'imagery'} source</Button></Typography.Paragraph>)}]}/>
+        <Button size="small" onClick={()=>onInspect?.(candidate.location.coordinates,e.modality==='VISUAL'?e.sourceSha256:undefined)}>{e.modality==='LIDAR'?'Locate this LiDAR detection':'Inspect source image'}</Button></Typography.Paragraph>)}]}/>
       <CandidatePlaceReview candidate={candidate} online={online} canReview={canReview} canTransition={canTransition}
         {...(onPlaceSaved?{onSaved:onPlaceSaved}:{})} {...(onOpenPlace?{onOpen:onOpenPlace}:{})}/>
       <details><summary>Field observations & training evidence</summary>

@@ -1,3 +1,4 @@
+import {osmSources} from '../../apps/rockdev-web/test/osm-fixture.ts';
 import { DiscoveryCandidateSchema, RockdevPlaceV3Schema, DiscoveryMapPageSchema, DiscoveryStatusSchema, RockdevBootstrapV4Schema,
   RockdevMapCatalogV4Schema, RockdevPlaceFeedResponseSchema,
   RockdevCoverageResponseV4Schema, RockdevCoverageStatusV4Schema } from "@topomare/rockdev-contracts";
@@ -32,7 +33,7 @@ export const bootstrap = RockdevBootstrapV4Schema.parse({ schemaVersion: 4,
 export const catalog = RockdevMapCatalogV4Schema.parse({ schemaVersion: 4,
   contract: "topomare.rockdev.map-catalog.v4", catalogVersion: "workspace-browser-fixture-v1",
   generatedAt: "2026-09-15T00:00:00.000Z", territory: area, use: "NON_COMMERCIAL", coverage: [],
-  sources: [{ sourceId: "ortofotos", sourceVersion: "workspace-browser-fixture-v1", title: "Local map fixture",
+  sources: [...osmSources,{ sourceId: "ortofotos", sourceVersion: "workspace-browser-fixture-v1", title: "Local map fixture",
     role: "IMAGERY_BASEMAP", kind: "XYZ_RASTER", coverage: area, minimumZoom: 0, maximumZoom: 22,
     defaultPriority: 1000, attribution: { text: "Synthetic regression tile", url: "https://browser-fixture.invalid/" },
     rights: { viewAllowed: true, offlineAllowed: false, analysisAllowed: false, redistributionAllowed: false,

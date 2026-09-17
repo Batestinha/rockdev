@@ -1,3 +1,4 @@
+import {osmSources} from './osm-fixture.js';
 // Isolated browser fixture: actual React/MapLibre, local fake Google SDK, no accounts.
 import React, { useState } from "react";
 import { createRoot } from "react-dom/client";
@@ -23,10 +24,12 @@ class FakeMap extends HTMLElement {
 class FakeMarker extends HTMLElement { constructor(options: any) { super(); Object.assign(this, options); } }
 class FakePin extends HTMLElement { constructor(options: any) { super(); Object.assign(this, options); } }
 class FakePolygon extends HTMLElement { constructor(options:any) { super(); Object.assign(this,options); } }
+class FakePolyline extends HTMLElement {constructor(options:any){super();Object.assign(this,options);}}
+customElements.define('test-google-polyline',FakePolyline);
 customElements.define('test-google-polygon',FakePolygon);
 customElements.define("test-google-map", FakeMap); customElements.define("test-google-marker", FakeMarker); customElements.define("test-google-pin", FakePin);
 (window as any).google = { maps: { importLibrary: async () => ({ Map3DElement: FakeMap, Marker3DInteractiveElement: FakeMarker,
-  PinElement: FakePin, Polygon3DInteractiveElement:FakePolygon, AltitudeMode: { CLAMP_TO_GROUND: "CLAMP_TO_GROUND", RELATIVE_TO_GROUND: "RELATIVE_TO_GROUND" } }) } };
+  Polyline3DElement:FakePolyline, PinElement: FakePin, Polygon3DInteractiveElement:FakePolygon, AltitudeMode: { CLAMP_TO_GROUND: "CLAMP_TO_GROUND", RELATIVE_TO_GROUND: "RELATIVE_TO_GROUND" } }) } };
 const append = document.head.append.bind(document.head);
 document.head.append = (...nodes) => { for (const node of nodes) {
   if (node instanceof HTMLScriptElement && node.src.startsWith("https://maps.googleapis.com/")) {
@@ -55,19 +58,20 @@ function Harness() {
   const [places, setPlaces] = useState<any[]>([place]), [candidates, setCandidates] = useState(true);
   const [candidateKind, setCandidateKind] = useState<string>();
   const [labels, setLabels] = useState(true), [editing, setEditing] = useState(false), [failure, setFailure] = useState<string>();
+  const [trails,setTrails]=useState(false),[pois,setPois]=useState(false);
   const [coverageVisible,setCoverageVisible]=useState(true),[coverageStale,setCoverageStale]=useState(false),[selectedScan,setSelectedScan]=useState<string>();
   const configured = !new URLSearchParams(location.search).has("unconfigured");
   const configuration = google3DConfiguration(configured ? { VITE_ROCKDEV_GOOGLE_MAPS_API_KEY: "fake-browser-key",
     VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL: "ROCKDEV_LIMIT" } : {});
   const effectiveMode = editing || failure || !configuration.apiKey ? "DGT_2D" : mode;
   Object.assign(fixture, { setMode, setActive, setMounted, setLabels, setCandidates, setCandidateKind, setEditing, setPlaces,
-    setCoverageVisible,setCoverageStale,selectedScan,mode: effectiveMode, active, selected, selectedCandidate, failure, place });
+    setTrails,setPois,setCoverageVisible,setCoverageStale,selectedScan,mode: effectiveMode, active, selected, selectedCandidate, failure, place });
   return <><div hidden={!active}>{mounted ? <WorkspaceMap viewMode={effectiveMode} active={active} apiKey={configuration.apiKey}
     googleLabelsEnabled={labels} onGoogleLoading={loading => { fixture.loading = loading; }}
     onGoogleFailure={message => { setFailure(message); setMode("DGT_2D"); }}
     hierarchyPlaces={places} selectedPlaceId={selected}
     detectorCandidates={candidateItems.filter(item => !candidateKind || item.candidateKind === candidateKind) as any} showDetectorCandidates={candidates}
-    selectedDetectorCandidateId={selectedCandidate} overlaySourceIds={[]} terrainEnabled={false} terrainTool="NONE"
+    mapCatalog={{schemaVersion:4,catalogVersion:'osm-fixture',sources:osmSources} as any} namesEnabled={false} poisEnabled={pois} selectedDetectorCandidateId={selectedCandidate} overlaySourceIds={trails?['portugal-trails']:[]} terrainEnabled={false} terrainTool="NONE"
     scanCoverage={scanCoverage} showScanCoverage={coverageVisible} scanCoverageStale={coverageStale} onScanCoverageSelect={setSelectedScan}
     coordinatePicking={editing} onCoordinatePick={() => { fixture.picks = (fixture.picks ?? 0) + 1; }}
     onSelect={id => { setSelected(id); setSelectedCandidate(undefined); }}

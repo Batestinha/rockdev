@@ -16,7 +16,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,inspectLayer,
   return <section aria-label="Map layers" className="raster-layer-panel">
     <Typography.Title level={5}>Layers</Typography.Title>
     {children}
-    <Typography.Paragraph type="secondary">Raster layers · top layer first. Places, discovery and scan coverage stay above them.</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">Raster layers · top layer first. Places, discovery, scan coverage and OSM overlays stay above them.</Typography.Paragraph>
     {error?<Alert type="warning" message={error}/>:null}
     {threeD?<Typography.Paragraph type="secondary">Raster layers are shown in 2D. Their settings are retained in 3D.</Typography.Paragraph>:null}
     {shownStates.map((state,index)=>{const layer=layers.find(l=>l.id===state.id);if(!layer)return null;

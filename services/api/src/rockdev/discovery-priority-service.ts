@@ -22,7 +22,9 @@ export async function priorityRulesStatus(db:DiscoveryDatabase,previewRevision?:
   const matches=(await db.query(`SELECT r.id,count(*) FILTER(WHERE s.matched_rules ? r.id)::int matched,
     count(*) FILTER(WHERE s.unknown_rules ? r.id)::int unknown FROM (SELECT value->>'id' id FROM jsonb_array_elements($2::jsonb)) r
     LEFT JOIN rockdev.discovery_priority_scores s ON s.revision=$1 GROUP BY r.id`,[revision,JSON.stringify(rules)])).rows;
+  const geography=(await db.query('SELECT p.id,p.metadata FROM rockdev.discovery_geographic_control c JOIN rockdev.discovery_geographic_plans p ON p.id=c.plan_id')).rows[0];
   return {currentRevision:control.current_revision,effectiveRevision:control.effective_revision,revision,rules,
+    ...(geography?{geography:{id:geography.id,...geography.metadata}}:{}),
     evaluation:{...stats,complete:revision===0||job?.state==='COMPLETED',job:job?{...job,retryAt:job.retryAt?.toISOString()??null}:null},examples,matches};
 }
 
@@ -130,7 +132,7 @@ export async function advancePriorityEvaluation(pool:DatabasePool,raw:unknown) {
 
 export async function freezeAcquisitionPriority(db:DiscoveryDatabase,cellId:string) {
   await db.query(`INSERT INTO rockdev.discovery_priority_acquisition_cells(acquisition_cell_id,cell_x,cell_y,decision)
-    SELECT a.id,x,y,jsonb_build_object('score',coalesce(s.score,0),'reasons',coalesce(s.reasons,'[]'),'revision',p.effective_revision,'frozen',true)
+    SELECT a.id,x,y,jsonb_build_object('score',coalesce(s.score,0),'reasons',coalesce(s.reasons,'[]'),'revision',p.effective_revision,'frozen',true,'geographic',rockdev.discovery_geographic_cell_order(x,y))
     FROM rockdev.national_acquisition_cells a CROSS JOIN rockdev.discovery_priority_control p
     CROSS JOIN LATERAL generate_series(floor(a.cell_x*8000.0/512)::int,ceil((a.cell_x+1)*8000.0/512)::int-1) x
     CROSS JOIN LATERAL generate_series(floor(a.cell_y*8000.0/512)::int,ceil((a.cell_y+1)*8000.0/512)::int-1) y
@@ -139,7 +141,7 @@ export async function freezeAcquisitionPriority(db:DiscoveryDatabase,cellId:stri
 }
 export async function freezeJobPriority(db:DiscoveryDatabase,jobId:string) {
   await db.query(`INSERT INTO rockdev.discovery_priority_job_decisions(job_id,decision)
-    SELECT id,rockdev.discovery_job_priority(j)||'{"frozen":true}'::jsonb FROM rockdev.discovery_jobs j
+    SELECT id,rockdev.discovery_job_priority(j)||jsonb_build_object('frozen',true,'geographic',rockdev.discovery_geographic_job_order(j)) FROM rockdev.discovery_jobs j
     WHERE id=$1 AND kind<>'REFRESH_PRIORITIES' ON CONFLICT DO NOTHING`,[jobId]);
 }
 export async function refreshCellPriority(db:DiscoveryDatabase,x:number,y:number) {

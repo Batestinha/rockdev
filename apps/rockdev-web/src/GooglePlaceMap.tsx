@@ -1,3 +1,5 @@
+import {loadOsmFeatures,type OsmViewport} from './osm-overlay-features.js';
+import {trailPresentation,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { PlaceMap, mapPointsGeoJson } from "./PlaceMap.js";
 import { GoogleMapSession } from "./google-map-session.js";
@@ -31,6 +33,9 @@ export function GooglePlaceMap(props: Props) {
   const camera = useRef<MapCamera>(DEFAULT_MAP_CAMERA);
   const [revision, setRevision] = useState(0);
   const [zoom, setZoom] = useState(11);
+  const [osmViewport,setOsmViewport]=useState<OsmViewport>();
+  const [osmMessage,setOsmMessage]=useState<string>();
+  const osmElements=useRef<HTMLElement[]>([]);
   const markers = useRef(new Map<string, { element: GoogleMarkerElement; signature: string }>());
   const polygons=useRef(new Map<string,{element:HTMLElement;signature:string}>());
   const icons = useRef(new Map<string, URL>());
@@ -60,7 +65,8 @@ export function GooglePlaceMap(props: Props) {
       if (![lat, lng, instance.range, instance.heading, instance.tilt].every(Number.isFinite)) return;
       camera.current = { center: [lng, lat], zoom: googleZoom(lat, instance.range, element.clientHeight), bearing: instance.heading };
       latest.current.onCameraChange(camera.current);
-      latest.current.onViewportChange?.(googleViewport(camera.current, instance.range, instance.tilt, element.clientWidth, element.clientHeight));
+      const viewport=googleViewport(camera.current, instance.range, instance.tilt, element.clientWidth, element.clientHeight);
+      latest.current.onViewportChange?.(viewport);setOsmViewport(viewport);
       setZoom(camera.current.zoom);
     };
     const scheduleReport = () => { clearTimeout(reportTimer); reportTimer = setTimeout(report, 180); };
@@ -105,6 +111,38 @@ export function GooglePlaceMap(props: Props) {
   }, [props.apiKey]);
 
   useEffect(() => { session.current?.setActive(props.active); }, [props.active]);
+  const osmIds=(props.overlaySourceIds??[]).join(',');
+  useEffect(()=>{
+    const c=new AbortController(),sdk=library.current,instance=map.current;
+    const clear=()=>{for(const element of osmElements.current)element.remove();osmElements.current=[];};
+    clear();setOsmMessage(undefined);
+    if(!props.active||!props.mapCatalog||!osmViewport||!sdk||!instance)return ()=>c.abort();
+    void loadOsmFeatures(props.mapCatalog,osmViewport,osmIds?osmIds.split(','):[],props.poisEnabled!==false,c.signal).then(result=>{
+      if(c.signal.aborted)return;
+      let poiCount=0;
+      for(const feature of result.features){
+        const p=feature.properties;let element:HTMLElement;
+        if(feature.geometry.type==='LineString'){
+          if(!sdk.Polyline3DElement){setOsmMessage('OSM trails are unavailable in this Google 3D version. Use 2D to view them.');continue;}
+          const trail=trailPresentation[String(p.trailClass) as keyof typeof trailPresentation]??trailPresentation.PATH;
+          element=new sdk.Polyline3DElement({path:feature.geometry.coordinates.map(c=>({lng:c[0],lat:c[1]})),
+            altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,strokeColor:trail.color,strokeWidth:3,
+            outerColor:['PRIVATE','PROHIBITED'].includes(String(p.accessClass))?RESTRICTED_TRAIL_CASING:'#402c16',outerWidth:0.4,zIndex:0});
+          element.setAttribute('aria-label',`OSM trail: ${p.name??trail.label}`);
+        }else{
+          if(++poiCount>250){setOsmMessage('Zoom in to see more OSM points of interest.');continue;}
+          element=new sdk.Marker3DInteractiveElement({position:{lng:feature.geometry.coordinates[0],lat:feature.geometry.coordinates[1]},
+            altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,label:String(p.name??p.kind??'OSM point of interest'),zIndex:-1});
+          element.append(new sdk.PinElement({background:'#fffdf7',borderColor:'#4a6674',glyphColor:'#27434d',glyph:'·',scale:0.5}));
+          element.setAttribute('aria-label',`OSM point of interest: ${p.name??p.kind??''}`);
+        }
+        instance.append(element);osmElements.current.push(element);
+      }
+      if(result.limited)setOsmMessage('Zoom in to see more OSM detail.');
+    }).catch(()=>{if(!c.signal.aborted)setOsmMessage('OSM overlays could not load. Move the map to retry.');});
+    return ()=>{c.abort();clear();};
+  },[props.active,props.mapCatalog,osmIds,props.poisEnabled,osmViewport,revision]);
+
   useEffect(()=>{
     const instance=map.current,sdk=library.current;if(!instance||!sdk?.Polygon3DInteractiveElement||!props.active)return;
     const keep=new Set<string>();
@@ -218,7 +256,7 @@ export function GooglePlaceMap(props: Props) {
   }, [props.active, props.hierarchyPlaces, props.detectorCandidates, props.showDetectorCandidates,
     props.selectedPlaceId, props.selectedDetectorCandidateId, props.geographicSelection, revision, zoom]);
 
-  return <div ref={container} className="site-map google-place-map" role="region" aria-label="Google 3D locations map" />;
+  return <div ref={container} className="site-map google-place-map" role="region" aria-label="Google 3D locations map">{osmMessage?<div className="google-map-error" role="status">{osmMessage}</div>:null}</div>;
 }
 
 function selectionKey(props: Props): string | undefined {

@@ -3,10 +3,10 @@ import type {DiscoveryMapMarker,MapLayerDescriptor} from '@topomare/rockdev-cont
 import {DiscoveryCandidateSymbol} from './DiscoveryCandidateSymbol.js';
 import {scanStages} from './discovery-progress.js';
 import {ScanStatusSwatch} from './ScanStatusSwatch.js';
-import {candidateGroupPresentation,candidatePresentation,candidateStatusPresentation,lifecyclePresentation,placeKindPresentation} from './presentation-registry.js';
+import {candidateGroupPresentation,candidatePresentation,candidateStatusPresentation,lifecyclePresentation,placeKindPresentation,trailPresentation} from './presentation-registry.js';
 
-export function MapLegend({scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,navigation=false,selection=false}:{
-  scanCoverage?:boolean;scanCellSize?:number;candidates?:boolean;candidateKind?:DiscoveryMapMarker['candidateKind'];places?:boolean;
+export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,navigation=false,selection=false}:{
+  trails?:boolean;pois?:boolean;scanCoverage?:boolean;scanCellSize?:number;candidates?:boolean;candidateKind?:DiscoveryMapMarker['candidateKind'];places?:boolean;
   rasters?:readonly MapLayerDescriptor[];draftMarker?:boolean;navigation?:boolean;selection?:boolean;
 }) {
   return <details className="rockdev-map-legend" aria-label="Visible map layers legend">
@@ -37,16 +37,20 @@ export function MapLegend({scanCoverage=false,scanCellSize,candidates=false,cand
         {Object.values(lifecyclePresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{item.label}</span>)}
         <p>Place kind badge: {Object.values(placeKindPresentation).map(item=>`${item.badge} ${item.label}`).join(' · ')}</p>
       </details>:null}
+      {trails?<details aria-label="OSM trails key"><summary>OSM trails</summary>
+        {Object.values(trailPresentation).map(t=><span className="legend-row" key={t.label}><span className="legend-line" style={{borderColor:t.color,borderTopStyle:t.dash[1]?'dashed':'solid'}}/>{t.label}</span>)}
+        <p>Red casing marks restricted access.</p></details>:null}
+      {pois?<details aria-label="OSM points of interest key"><summary>OSM points of interest</summary><p>Outdoor landmarks, parking, facilities, food and accommodation. More appear as you zoom in.</p></details>:null}
       {rasters.map(layer=><section key={layer.id} aria-label={`${layer.title} key`}><Typography.Text strong>{layer.title}</Typography.Text>
         {layer.legend.length?<div className="raster-legend">{layer.legend.map(stop=><span key={stop.value}><i style={{background:stop.color}}/>{stop.value}{layer.units}</span>)}</div>:null}
         {layer.kind==='GEOLOGY'?<p>Colours and symbols vary by sheet. Inspect the map for its sheet legend. Scale 1:50 000.</p>:
-          layer.id==='openstreetmap'?<p>Streets, paths, settlements and points of interest.</p>:<p>Aerial imagery{layer.id==='discovery-imagery'?' used by discovery. Transparent areas have no published image.':'.'}</p>}
-        {layer.provider?<a href={layer.id==='openstreetmap'?'https://www.openstreetmap.org/key':layer.provider.url} target="_blank" rel="noreferrer">{layer.kind==='GEOLOGY'?'Sheet legends & notes':layer.id==='openstreetmap'?'OpenStreetMap key':'Image source'}</a>:null}
+          <p>Aerial imagery.</p>}
+        {layer.provider?<a href={layer.provider.url} target="_blank" rel="noreferrer">{layer.kind==='GEOLOGY'?'Sheet legends & notes':'Image source'}</a>:null}
       </section>)}
       {selection?<div className="legend-row"><span className="legend-outline" style={{borderColor:'#facc15'}}/>Selected priority cells</div>:null}
       {draftMarker?<div className="legend-row"><span className="legend-symbol" style={{background:'#f97316'}}>⌖</span>Draft marker</div>:null}
       {navigation?<div className="legend-row"><span className="legend-line" style={{borderColor:'#0f766e'}}/>Navigation route</div>:null}
-      {!scanCoverage&&!candidates&&!places&&!rasters.length&&!draftMarker&&!navigation&&!selection?<p>No map layers are displayed.</p>:null}
+      {!trails&&!pois&&!scanCoverage&&!candidates&&!places&&!rasters.length&&!draftMarker&&!navigation&&!selection?<p>No map layers are displayed.</p>:null}
     </div>
   </details>;
 }

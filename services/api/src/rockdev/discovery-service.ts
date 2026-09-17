@@ -124,6 +124,8 @@ export class DiscoveryService {
           (j.kind='REFRESH_PRIORITIES') DESC,
           (rockdev.discovery_manual_job(j) AND j.kind='PUBLISH_MAP_LAYERS') DESC,
           rockdev.discovery_job_request_at(j) ASC NULLS LAST,
+          CASE WHEN rockdev.discovery_manual_job(j) THEN 0 ELSE (rockdev.discovery_geographic_job_order(j)->>'phase')::int END,
+          CASE WHEN rockdev.discovery_manual_job(j) THEN 0 ELSE (rockdev.discovery_geographic_job_order(j)->>'band')::int END,
           CASE WHEN rockdev.discovery_manual_job(j) THEN 100 ELSE j.priority+(rockdev.discovery_job_priority(j)->>'score')::int
             +floor(extract(epoch FROM clock_timestamp()-coalesce((SELECT s.queued_at FROM rockdev.discovery_jobs s
               WHERE j.kind='PUBLISH_MAP_LAYERS' AND s.id=(j.payload->>'scanJobId')::uuid),j.queued_at))/3600) END DESC,

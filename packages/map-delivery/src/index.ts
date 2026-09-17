@@ -16,6 +16,8 @@ export class NationalTileError extends Error {
 export interface TileCache { get(key:string):Promise<Buffer|undefined>; put(key:string,data:Buffer):Promise<void> }
 export interface TileDelivery { bytes:Buffer; complete:boolean }
 export class NationalTileCache implements TileCache {
+  private touching=false;
+  private readonly touches=new Map<string,number>();
   constructor(private readonly pool:DatabasePool, private readonly root:string, private readonly maximumBytes=128*GIB) {}
   async get(key:string):Promise<Buffer|undefined> {
     if (!/^[a-f0-9]{64}$/u.test(key)) throw new Error("invalid cache key");
@@ -25,7 +27,13 @@ export class NationalTileCache implements TileCache {
       const metadata=await handle.stat();
       if (!metadata.isFile() || metadata.size<1 || metadata.size>MAX_BYTES) throw new Error("invalid cached tile");
       const data=await handle.readFile();
-      await this.pool.query("UPDATE rockdev.national_tile_cache SET last_used_at=clock_timestamp() WHERE cache_key=$1 AND last_used_at<clock_timestamp()-interval '5 minutes'",[key]);
+      // A cache hit must not wait for the shared database pool or disk writers.
+      if(!this.touching&&(this.touches.get(key)??0)<Date.now()-300_000){
+        this.touching=true;this.touches.set(key,Date.now());
+        while(this.touches.size>2048)this.touches.delete(this.touches.keys().next().value!);
+        void this.pool.query("UPDATE rockdev.national_tile_cache SET last_used_at=clock_timestamp() WHERE cache_key=$1 AND last_used_at<clock_timestamp()-interval '5 minutes'",[key])
+          .catch(()=>{this.touches.delete(key);}).finally(()=>{this.touching=false;});
+      }
       return data;
     } catch(error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined; throw error; }
     finally { await handle?.close(); }
@@ -35,9 +43,12 @@ export class NationalTileCache implements TileCache {
     if (data.length>this.maximumBytes) return;
     await mkdir(this.root,{recursive:true,mode:0o700});
     const client=await this.pool.connect();
-    let temporary:string|undefined;
+    let temporary:string|undefined;let locked=false;
     try {
-      await client.query("SELECT pg_advisory_lock(hashtextextended('rockdev:national-tile-cache',0))");
+      locked=(await client.query<{locked:boolean}>("SELECT pg_try_advisory_lock(hashtextextended('rockdev:national-tile-cache',0)) locked")).rows[0]!.locked;
+      // Cache persistence is optional. Another process must not occupy our
+      // database pool with connections waiting for its filesystem work.
+      if(!locked)return;
       await client.query("BEGIN");
       // All writers and eviction serialize. Readers tolerate eviction as a miss.
       // Remove a prior copy and interrupted stage before reserving replacement
@@ -89,7 +100,7 @@ export class NationalTileCache implements TileCache {
       await client.query("UPDATE rockdev.national_tile_cache SET pinned_until=NULL WHERE cache_key=$1",[key]);
     } catch(error) {await client.query("ROLLBACK").catch(()=>undefined);throw error;}
     finally {if(temporary) await unlink(temporary).catch(()=>undefined);
-      await client.query("SELECT pg_advisory_unlock(hashtextextended('rockdev:national-tile-cache',0))").catch(()=>undefined);client.release();}
+      if(locked)await client.query("SELECT pg_advisory_unlock(hashtextextended('rockdev:national-tile-cache',0))").catch(()=>undefined);client.release();}
   }
 }
 
@@ -145,6 +156,26 @@ async function mask(area:RockdevGeoJsonArea,z:number,x:number,y:number):Promise<
 export class NationalTileService {
   private readonly pending=new Map<string,Promise<TileDelivery>>();
   private activeRenders=0;
+  private readonly recent=new Map<string,Buffer>();
+  private recentBytes=0;
+  private readonly writes=new Map<string,Buffer>();
+  private writeBytes=0;
+  private writing=false;
+  private remember(key:string,bytes:Buffer) {
+    this.recent.set(key,bytes);this.recentBytes+=bytes.length;
+    while(this.recent.size>128||this.recentBytes>16*1024**2){const oldest=this.recent.keys().next().value!;
+      this.recentBytes-=this.recent.get(oldest)!.length;this.recent.delete(oldest);}
+    if(this.writes.has(key)||this.writes.size>=64||this.writeBytes+bytes.length>8*1024**2)return;
+    this.writes.set(key,bytes);this.writeBytes+=bytes.length;
+    if(!this.writing)void this.persist();
+  }
+  private async persist() {
+    this.writing=true;
+    try {for(const [key,bytes] of this.writes){
+      await this.cache.put(key,bytes).catch(()=>undefined);
+      this.writes.delete(key);this.writeBytes-=bytes.length;
+    }}finally{this.writing=false;}
+  }
   private readonly renderQueue:(()=>void)[]=[];
   private readonly archives=new Map<string,PMTiles>();
   private readonly health=new Map<string,{failure:string;retryAt:number}>();
@@ -170,15 +201,17 @@ export class NationalTileService {
     if(revision!==sourceVersion) throw new NationalTileError("source_revision_unavailable",409);
     const candidates=coverageAtTile(source?[source]:this.catalog.coverage,z,x,y);
     const key=createHash("sha256").update(canonicalJson({deliveryVersion:2,revision,sourceId,z,x,y,sources:candidates})).digest("hex");
-    const hit=await this.cache.get(key).catch(()=>undefined);if(hit)return {bytes:hit,complete:true};
+    const recent=this.recent.get(key);if(recent)return {bytes:recent,complete:true};
     const pending=this.pending.get(key);if(pending)return pending;
     // A viewport routinely requests dozens of tiles. Bound waiting work while
     // keeping only four decoded images/provider requests active at a time.
     if(this.pending.size>=128) throw new NationalTileError("tile_capacity_busy",429);
-    const work=this.queuedRender(candidates,z,x,y).then(async result=>{
-      if(result.complete)await this.cache.put(key,result.bytes).catch(()=>undefined);
+    const work=(async()=>{
+      const hit=await this.cache.get(key).catch(()=>undefined);if(hit)return {bytes:hit,complete:true};
+      const result=await this.queuedRender(candidates,z,x,y);
+      if(result.complete)this.remember(key,result.bytes);
       return result;
-    }).finally(()=>this.pending.delete(key));
+    })().finally(()=>this.pending.delete(key));
     this.pending.set(key,work);return work;
   }
   private async queuedRender(sources:RockdevCoverageV4[],z:number,x:number,y:number):Promise<TileDelivery> {

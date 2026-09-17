@@ -15,9 +15,9 @@ export async function inspectMapLayer(id:string,revision:string,coordinates:[num
 }
 export function useMapLayers(online:boolean,viewport:{west:number;south:number;east:number;north:number}|undefined,sourceSha256?:string,mapCatalog?:RockdevMapCatalog) {
   const [catalog,setCatalog]=useState<MapLayerCatalog>(),[states,setStates]=useState(savedLayers);
-  const layers=useMemo(()=>workspaceRasterLayers(catalog?.layers??[],mapCatalog),[catalog,mapCatalog]);
+  const layers=useMemo(()=>workspaceRasterLayers(catalog?.layers??[],mapCatalog,sourceSha256),[catalog,mapCatalog,sourceSha256]);
   useEffect(()=>{setStates(current=>{
-    const fresh=layers.filter(l=>!current.some(s=>s.id===l.id)),local=(id:string)=>id==='openstreetmap'||id==='ortofotos';
+    const fresh=layers.filter(l=>!current.some(s=>s.id===l.id)),local=(id:string)=>id==='ortofotos';
     return [...fresh.filter(l=>!local(l.id)).map(defaultRasterState),...current.filter(s=>WORKSPACE_RASTER_IDS.has(s.id)),...fresh.filter(l=>local(l.id)).map(defaultRasterState)];
   });},[layers]);
   const [error,setError]=useState<string>(),[inspection,setInspection]=useState<MapLayerInspection>();

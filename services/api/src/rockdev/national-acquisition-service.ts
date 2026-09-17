@@ -58,7 +58,8 @@ export class NationalAcquisitionService {
       AND (cell.lease_until IS NULL OR cell.lease_until<clock_timestamp()) AND ${bridge?needsRegistration:`(cell.state IN ('PREVIEW','DOWNLOAD') OR
         (cell.state='QUEUED' AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells a WHERE a.state IN ('PREVIEW','DOWNLOAD','REGISTER'))
           AND ((SELECT count(*) FROM rockdev.discovery_jobs j WHERE j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))
-            <(plan.configuration->>'maximumQueuedCells')::integer OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y))))`}) pending`)).rows[0]!.pending;
+            <(plan.configuration->>'maximumQueuedCells')::integer OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y)
+            OR rockdev.discovery_acquisition_advances_geography(cell))))`}) pending`)).rows[0]!.pending;
   }
   async retry(actor:string|{kind:'RELEASE_OPERATOR';releaseId:string},planId:string) {
     // Explicit retry retains failed download jobs, inventories and events. The next
@@ -91,6 +92,8 @@ export class NationalAcquisitionService {
         JOIN rockdev.national_processing_control control ON control.territory='MAINLAND'
         WHERE NOT control.paused AND (rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR cell.state IN ('PREVIEW','DOWNLOAD')) AND cell.state IN ('QUEUED','PREVIEW','DOWNLOAD') AND cell.retry_after<=clock_timestamp()
         ORDER BY CASE WHEN cell.state<>'QUEUED' THEN 0 ELSE 1 END,manual DESC,rockdev.discovery_acquisition_request_at(cell) ASC NULLS LAST,
+          CASE WHEN rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) THEN 0 ELSE (rockdev.discovery_geographic_acquisition_order(cell)->>'phase')::int END,
+          CASE WHEN rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) THEN 0 ELSE (rockdev.discovery_geographic_acquisition_order(cell)->>'band')::int END,
           (rockdev.discovery_acquisition_priority(cell)->>'score')::int DESC,
           -- Sample a 64 km lattice across the mainland, then fill each offset.
           -- This reaches northern and inland areas before filling every adjacent cell.
@@ -123,7 +126,9 @@ export class NationalAcquisitionService {
         const backlog=(await c.query<{active:number;queued:number}>(`SELECT
           (SELECT count(*)::int FROM rockdev.national_acquisition_cells WHERE state IN ('PREVIEW','DOWNLOAD','REGISTER')) active,
           (SELECT count(*)::int FROM rockdev.discovery_jobs WHERE territory='MAINLAND' AND state IN ('QUEUED','RUNNING')) queued`)).rows[0]!;
-        if(backlog.active>0||(!row.manual&&backlog.queued>=row.configuration.maximumQueuedCells))return;
+        if(backlog.active>0)return;
+        if(!row.manual&&backlog.queued>=row.configuration.maximumQueuedCells&&
+          !(await c.query('SELECT rockdev.discovery_acquisition_advances_geography(a) urgent FROM rockdev.national_acquisition_cells a WHERE id=$1',[row.id])).rows[0]?.urgent)return;
         await freezeAcquisitionPriority(c,row.id);
         const geometry=(await c.query<{geometry:RockdevDgtPreview["geometry"]}>(`SELECT ST_AsGeoJSON(ST_Envelope(ST_Transform(ST_Segmentize(
           ST_MakeEnvelope($1*8000-512,$2*8000-512,($1+1)*8000+512,($2+1)*8000+512,3763),1000),4326)))::jsonb geometry`,[row.cell_x,row.cell_y])).rows[0]!.geometry;
@@ -146,7 +151,9 @@ export class NationalAcquisitionService {
         JOIN rockdev.national_acquisition_plans plan ON plan.id=cell.plan_id
         JOIN rockdev.national_processing_control p ON p.territory='MAINLAND'
         WHERE NOT p.paused AND cell.retry_after<=clock_timestamp() AND (rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR cell.state='REGISTER') AND ${needsRegistration}
-        ORDER BY rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) DESC,rockdev.discovery_acquisition_request_at(cell) ASC NULLS LAST,(rockdev.discovery_acquisition_priority(cell)->>'score')::int DESC,(cell.state='REGISTER') DESC,cell.updated_at,cell.id LIMIT 1`);
+        ORDER BY rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) DESC,rockdev.discovery_acquisition_request_at(cell) ASC NULLS LAST,CASE WHEN rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) THEN 0 ELSE (rockdev.discovery_geographic_acquisition_order(cell)->>'phase')::int END,
+          CASE WHEN rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) THEN 0 ELSE (rockdev.discovery_geographic_acquisition_order(cell)->>'band')::int END,
+          (rockdev.discovery_acquisition_priority(cell)->>'score')::int DESC,(cell.state='REGISTER') DESC,cell.updated_at,cell.id LIMIT 1`);
       for(const row of rows.rows) {
         const receipt=RockdevDgtAcquisitionReceiptV2Schema.parse(row.receipt);
         const payload=DiscoverySourceWorkPayloadSchema.parse({cellId:row.id,geography:row.geography,

@@ -1,3 +1,4 @@
+import './osm-fixture.js';
 // Explicit local browser regression: a synthetic actor, real Workspace/provider,
 // and network fixtures supplied by the runner. No authentication or field writes.
 import {AppShell} from '../../../packages/web-ui/src/shell.js';

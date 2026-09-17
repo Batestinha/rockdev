@@ -26,7 +26,7 @@ if (mode === "build") {
   assert(!(await stat(staticRoot).catch(() => undefined)), "Keep every earlier build attempt");
   const sourceFiles = ["apps/rockdev-web/src/RockdevWorkspace.tsx", "apps/rockdev-web/src/CandidatePlaceReview.tsx", "apps/rockdev-web/src/PlaceDiscoverySource.tsx", "apps/rockdev-web/src/DetectorReviewPanel.tsx", "apps/rockdev-web/src/detector-review-api.ts", "apps/rockdev-web/src/presentation-registry.ts", "packages/contracts/src/rockdev-discovery.ts", "packages/contracts/src/rockdev-places.ts", "apps/rockdev-web/src/MapContextMenu.tsx", "apps/rockdev-web/src/WorkflowLayerControls.tsx",
     "apps/rockdev-web/src/workspace-map-layers.ts", "apps/rockdev-web/src/useMapLayers.ts", "apps/rockdev-web/src/map-raster-layers.ts", "apps/rockdev-web/src/PlaceMap.tsx", "apps/rockdev-web/src/RasterLayerPanel.tsx", "packages/web-ui/src/shell.tsx", "apps/rockdev-web/src/MapLayerControl.tsx",
-    "apps/rockdev-web/src/RockdevOfflineContext.tsx", "apps/rockdev-web/src/server-contract.ts",
+    "apps/rockdev-web/src/OsmLayerControls.tsx", "apps/rockdev-web/src/osm-overlay-features.ts", "apps/rockdev-web/test/osm-fixture.ts", "apps/rockdev-web/src/RockdevOfflineContext.tsx", "apps/rockdev-web/src/server-contract.ts",
     "apps/rockdev-web/test/browser-workspace-discovery.tsx", "scripts/tests/workspace-discovery-fixtures.mjs",
     "scripts/tests/workspace-discovery-browser.mjs", "scripts/tests/workspace-scan-grid-fixtures.json", "scripts/tests/workspace-grid-background.png",
     "apps/rockdev-web/src/discovery-coverage-layer.ts", "apps/rockdev-web/src/useDiscoveryProgress.ts",
@@ -155,10 +155,6 @@ async function intercept({ requestId, request }) {
     const url = new URL(request.url), path = url.pathname;
     if (url.origin === "https://browser-fixture.invalid" && /^\/tiles\/\d+\/\d+\/\d+\.png$/u.test(path)) {
       return await fulfill(requestId, raster, 200, "image/png");
-    }
-    if(url.origin==='https://tile.openstreetmap.org'&&/^\/\d+\/\d+\/\d+\.png$/.test(path)) {
-      requests.push({path,origin:url.origin,referer:request.headers.Referer??request.headers.referer});
-      return await fulfill(requestId,raster,200,'image/png');
     }
     assert.equal(url.origin, base, "The browser attempted a non-fixture destination");
     if (!path.startsWith("/api/")) return await cdp("Fetch.continueRequest", { requestId });
@@ -314,29 +310,30 @@ try {
   async function coverageOff(){await eventually(()=>evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,s=m?.getStyle()?.sources['rockdev-scan-coverage'];return document.querySelector('[aria-label=\"Show scan coverage\"]')?.getAttribute('aria-checked')==='false'&&s?.data?.features.length===0&&m.getLayer('rockdev-scan-coverage-fill')&&m.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length===0;})()"));}
   assert(await evaluate("!document.querySelector('[aria-label=\"Show Terrain elevation\"]')&&!document.querySelector('[aria-label=\"Show Terrain slope\"]')&&!document.querySelector('[aria-label=\"Show Discovery hillshade\"]')&&!document.querySelector('[aria-label=\"Show Usable LiDAR inputs\"]')&&!document.querySelector('[aria-label=\"Show Usable imagery inputs\"]')"));
   await evaluate("document.querySelector('.rockdev-map-legend').open=true");
-  await click('[aria-label="Show OpenStreetMap"]');
+  assert(await evaluate("!document.querySelector('[aria-label=\"Show OpenStreetMap\"]')&&!document.querySelector('[aria-label=\"Show Discovery source imagery\"]')"));
+  const trails="rockdev-overlay:portugal-trails:trails",pois="rockdev-annotations:portugal-vector:poi-labels";
+  await eventually(()=>evaluate(`window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['${trails}']}).length>0`));
+  await eventually(()=>evaluate(`window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['${pois}']}).length>0`));
+  await record('osm-trails-and-pois-render-over-orthophotos',true);
+  await click('[aria-label="Show OSM trails"]');
+  await eventually(()=>evaluate(`window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['${trails}']}).length===0`));
+  assert(await evaluate(`window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['${pois}']}).length>0`));
+  await click('[aria-label="Show OSM points of interest"]');
+  await eventually(()=>evaluate(`window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['${pois}']}).length===0`));
+  assert(await evaluate("!document.querySelector('[aria-label=\"OSM trails key\"]')&&!document.querySelector('[aria-label=\"OSM points of interest key\"]')"));
+  await reloadPage();await settle(true,3);await evaluate('window.originalMap=window.workspaceDiscoveryFixture.map;undefined');await button('Layers & tools');
+  assert(await evaluate("['Show OSM trails','Show OSM points of interest'].every(label=>document.querySelector('[aria-label=\"'+label+'\"]').getAttribute('aria-checked')==='false')"));
+  await click('[aria-label="Show OSM trails"]');await click('[aria-label="Show OSM points of interest"]');
+  assert(await evaluate("document.querySelector('.map-edge-attribution').innerText.includes('OpenStreetMap contributors')"));
+  await record('independent-osm-switches-persist-with-dynamic-legend',true);
   await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getLayoutProperty('rockdev-raster-lneg-geological-sheets','visibility')==='visible'"));
-  await click('[aria-label="Move OpenStreetMap up"]');
-  await click('[aria-label="Move LNEG · Cartas geológicas 1:50 000 up"]');
-  assert(await evaluate("(()=>{const ids=window.workspaceDiscoveryFixture.map.getStyle().layers.map(l=>l.id);return ids.indexOf('rockdev-raster-openstreetmap')<ids.indexOf('rockdev-raster-lneg-geological-sheets')&&ids.indexOf('rockdev-raster-lneg-geological-sheets')<ids.indexOf('rockdev-scan-coverage-fill');})()"));
-  const slider='[aria-label="OpenStreetMap opacity"]';
-  // Ant Slider labels its slider handle rather than the outer control.
-  await evaluate(`document.querySelector(${JSON.stringify(slider)})?.focus()`);
-  await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'ArrowLeft',code:'ArrowLeft',windowsVirtualKeyCode:37});
-  await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'ArrowLeft',code:'ArrowLeft',windowsVirtualKeyCode:37});
-  await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getPaintProperty('rockdev-raster-openstreetmap','raster-opacity')<1"));
   await button('Inspect sheet');
   await evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map;m.fire('click',{point:m.project([-9.09066,38.44043]),lngLat:{lng:-9.09066,lat:38.44043},originalEvent:{}});})()");
   await eventually(()=>evaluate("document.querySelector('[aria-label=\"Layer inspection\"]')?.innerText.includes('Setúbal')"));
-  await record('lneg-sheet-inspection-order-and-opacity',true);
-  assert(await evaluate("window.workspaceDiscoveryFixture.map.getStyle().sources['rockdev-raster-openstreetmap'].type==='raster'"));
-  assert(await evaluate("!!document.querySelector('[aria-label=\"OpenStreetMap key\"]')&&!!document.querySelector('[aria-label=\"LNEG · Cartas geológicas 1:50 000 key\"]')"));
-  assert(await evaluate("document.querySelector('.map-edge-attribution').innerText.includes('OpenStreetMap contributors')"));
-  assert(await evaluate("!window.workspaceDiscoveryFixture.map.getStyle().layers.some(l=>l.id.includes('annotation')||l.id.startsWith('rockdev-overlay:'))"));
-  await record('optional-osm-raster-with-attribution-and-no-fixed-labels',true);
-  await click('[aria-label="Show OpenStreetMap"]');await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
-  assert(await evaluate("!document.querySelector('[aria-label=\"OpenStreetMap key\"]')&&!document.querySelector('[aria-label=\"LNEG · Cartas geológicas 1:50 000 key\"]')"));
+  await record('lneg-sheet-inspection',true);
+  await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
+
   await click('[aria-label="Show development places"]');
   assert(await evaluate("!document.querySelector('[aria-label=\"Development places key\"]')"));
   await click('[aria-label="Show development places"]');

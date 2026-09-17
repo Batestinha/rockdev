@@ -1,3 +1,4 @@
+import {OsmLayerControls,useOsmLayers} from './OsmLayerControls.js';
 import {PlaceDiscoverySource} from './PlaceDiscoverySource.js';
 import {WorkflowLayerControls} from './WorkflowLayerControls.js';
 import {MapContextMenu,type MapContextPoint} from './MapContextMenu.js';
@@ -300,13 +301,16 @@ export function RockdevWorkspace({
   const [placesVisible,setPlacesVisible]=useState(true);
   const [mapContext,setMapContext]=useState<MapContextPoint>();
   const closeMapContext=useCallback(()=>setMapContext(undefined),[]);
-  // Reference information is controlled entirely by the raster stack.
+  const osm=useOsmLayers();
+  // Keep transparent OSM overlays independent from imagery.
   const displayMapCatalog=useMemo(()=>{
     if(!mapCatalog)return undefined;
     // Narrow each catalog before filtering, preserving its source contract.
-    if(mapCatalog.schemaVersion===4)return {...mapCatalog,sources:mapCatalog.sources.filter(s=>s.role==='IMAGERY_BASEMAP')};
-    return {...mapCatalog,sources:mapCatalog.sources.filter(s=>s.role==='IMAGERY_BASEMAP')};
+    if(mapCatalog.schemaVersion===4)return {...mapCatalog,sources:mapCatalog.sources.filter(s=>s.role==='IMAGERY_BASEMAP'||s.role==='TRAIL_OVERLAY'||s.role==='VECTOR_BASEMAP')};
+    return {...mapCatalog,sources:mapCatalog.sources.filter(s=>s.role==='IMAGERY_BASEMAP'||s.role==='TRAIL_OVERLAY'||s.role==='VECTOR_BASEMAP')};
   },[mapCatalog]);
+  const osmTrails=useMemo(()=>mapCatalog?.sources.filter(s=>s.role==='TRAIL_OVERLAY').map(s=>s.sourceId)??[],[mapCatalog]);
+  const osmPoisAvailable=mapCatalog?.sources.some(s=>s.kind==='VECTOR_PMTILES'&&s.vectorSchema==='PROTOMAPS')??false;
   const [viewMode, setViewMode] = useState<MapViewMode>("DGT_2D");
   const [googleLabelsEnabled, setGoogleLabelsEnabled] = useState(true);
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -779,8 +783,9 @@ export function RockdevWorkspace({
   const activeMapSources=mapCatalog?.sources.filter(source=>source.sourceId==='ortofotos'&&raster.states.some(s=>s.id==='ortofotos'&&s.visible))??[];
   const visibleRasters=effectiveViewMode==='DGT_2D'?raster.layers.filter(layer=>raster.states.some(s=>s.id===layer.id&&s.visible&&s.opacity>0)&&
     layer.availability==='READY'&&(offline.online||layer.delivery==='IMMUTABLE')&&(!viewport||viewport.zoom>=layer.minimumZoom)):[];
-  const mapAttributions=Array.from(new Map(visibleRasters.flatMap(layer=>layer.provider?
-    [{text:layer.provider.attribution,url:layer.provider.url}]:layer.sources.map(source=>({text:source.attribution,url:'https://www.dgterritorio.gov.pt/'})))
+  const osmAttribution=(osm.layers.trails&&osmTrails.length||osm.layers.pois&&osmPoisAvailable)?[{text:"© OpenStreetMap contributors",url:"https://www.openstreetmap.org/copyright"}]:[];
+  const mapAttributions=Array.from(new Map([...osmAttribution,...visibleRasters.flatMap(layer=>layer.provider?
+    [{text:layer.provider.attribution,url:layer.provider.url}]:layer.sources.map(source=>({text:source.attribution,url:'https://www.dgterritorio.gov.pt/'})))]
     .map(credit=>[credit.text,credit])).values());
   const stateOptions = useMemo(
     () => states.map((value) => ({ value, label: statePresentation[value].label })),
@@ -1334,10 +1339,10 @@ export function RockdevWorkspace({
                     : {})}
                   {...(selectedMapItemId ? { selectedPlaceId: selectedMapItemId } : {})}
                   {...(displayMapCatalog ? { mapCatalog:displayMapCatalog } : {})}
-                  overlaySourceIds={[]}
+                  overlaySourceIds={osm.layers.trails?osmTrails:[]}
                   {...(portablePackRevision ? {portablePackRevision} : {})}
                   terrainEnabled={false}
-                  namesEnabled={false} poisEnabled={false}
+                  namesEnabled={false} poisEnabled={osm.layers.pois}
                   buildingsEnabled={false} hillshadeEnabled={false}
                   {...(geographicSelection ? { geographicSelection } : {})}
                   geographicLocateRevision={geographicLocateRevision}
@@ -1375,10 +1380,10 @@ export function RockdevWorkspace({
                   onTerrainMeasurement={setTerrainMeasurement}
                   onViewportChange={updateViewport}
                 />
-                {effectiveViewMode === "DGT_2D" && mapAttributions.length > 0 ? (
+                {mapAttributions.length > 0 ? (
                   <div className="map-edge-attribution"><MapAttribution attributions={mapAttributions} /></div>
                 ) : null}
-                <MapLegend scanCoverage={scanCoverageVisible&&coverageOpacity>0} candidates={detectorEnabled&&offline.online}
+                <MapLegend trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10} scanCoverage={scanCoverageVisible&&coverageOpacity>0} candidates={detectorEnabled&&offline.online}
                   places={placesVisible} rasters={visibleRasters} {...(detectorKind?{candidateKind:detectorKind}:{})}
                   draftMarker={!!draftMarker} navigation={!!navigationOverlay} selection={selectedScanCells.length>0} {...(discoveryProgress.coverage?{scanCellSize:discoveryProgress.coverage.cellSizeMetres}:{})}/>
                 {googleError ? <Alert type="info" className="google-map-error" message={googleError}/> : null}
@@ -1469,6 +1474,8 @@ export function RockdevWorkspace({
                   onDetectorVisible={enabled=>{setDetectorEnabled(enabled);if(!enabled){setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);}}}
                   coverageVisible={scanCoverageVisible} onCoverageVisible={setScanCoverageVisible}
                   coverageMode={coverageMode} onCoverageMode={setCoverageMode} coverageOpacity={coverageOpacity} onCoverageOpacity={setCoverageOpacity}/>
+                <OsmLayerControls trails={osm.layers.trails} pois={osm.layers.pois} trailsAvailable={osmTrails.length>0} poisAvailable={osmPoisAvailable}
+                  zoom={viewport?.zoom??0} onTrails={trails=>osm.setLayers(s=>({...s,trails}))} onPois={pois=>osm.setLayers(s=>({...s,pois}))}/>
               </RasterLayerPanel>
               <Space wrap size="small" className="map-tool-buttons">
                 <Button
@@ -1875,7 +1882,9 @@ export function RockdevWorkspace({
             {...(detectorStatus ? { status: detectorStatus } : {})}
             onInspect={(_coordinate,sourceSha256) => {
               setView("MAP");
-              setDetectorDetailsOpen(false);setLayersOpen(true);setRasterSource(sourceSha256);
+              if(sourceSha256){setViewMode('DGT_2D');setDetectorDetailsOpen(false);setLayersOpen(true);setRasterSource(sourceSha256);
+                raster.setStates(current=>[{id:'discovery-imagery',visible:true,opacity:1},...current.filter(s=>s.id!=='discovery-imagery')]);}
+
               setDiscoveryLocate(current=>({coordinate:selectedDetectorCandidate.location.coordinates,revision:(current?.revision??0)+1}));
             }}
             onNavigate={(coordinate) => beginNavigation(coordinate)}

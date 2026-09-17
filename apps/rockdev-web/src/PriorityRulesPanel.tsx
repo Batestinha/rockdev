@@ -59,6 +59,13 @@ export function PriorityRulesPanel({online,drawnArea,referencePoint,onDrawArea,o
   return <section className="discovery-progress-card priority-rules" aria-label="Priority rules">
     <Button type="text" onClick={()=>setOpen(v=>!v)} aria-expanded={open}>Priority rules {open?'▴':'▾'}</Button>
     {open?<><Typography.Paragraph>Manual selections run first. Rules adjust automatic work; waiting time also contributes. Eligible work that can finish a partial cell wins ties. A blocked cell never holds the worker.</Typography.Paragraph>
+      {status?.geography?<article className="priority-rule" aria-label="Geographic discovery order">
+        <Typography.Text strong>Geographic discovery order</Typography.Text>
+        <ol><li>Explicit manual selections</li>{status.geography.phases.map(p=><li key={p.phase}>{p.name} · {p.cells.toLocaleString()} survey cells</li>)}</ol>
+        <p>Other rules apply within each geographic phase. Outward expansion uses 8 km bands measured from the entire park boundary, including Sesimbra. Running work finishes; blocked cells do not hold the worker.</p>
+        {status.geography.sources.some(s=>s.status==='UNAVAILABLE')?<Alert type="warning" message={`Boundary data pending: ${status.geography.sources.filter(s=>s.status==='UNAVAILABLE').map(s=>s.name).join(', ')}. Their additional cells cannot receive geographic priority until the boundaries are available.`}/>:null}
+        <details><summary>Official boundary sources</summary>{status.geography.sources.map(source=><p key={source.name}><a href={source.url} target="_blank" rel="noreferrer">{source.name}</a> · {source.status==='COMPLETE'?`${source.features.toLocaleString()} features`:'Unavailable — awaiting boundary data'}</p>)}</details>
+      </article>:null}
       {rules.map((rule,index)=><article className="priority-rule" key={rule.id}>
         <Space wrap><Input aria-label={`Rule ${index+1} name`} value={rule.name} maxLength={120} onChange={e=>update(index,{...rule,name:e.target.value})}/>
           <Switch aria-label={`Enable ${rule.name}`} checked={rule.enabled} onChange={enabled=>update(index,{...rule,enabled})}/>

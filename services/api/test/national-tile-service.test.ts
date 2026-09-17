@@ -172,6 +172,21 @@ describe("national imagery delivery",()=>{
     const service=new NationalTileService(catalog,cache,{fetch:vi.fn(async()=>new Response(Buffer.from(bytes),{headers:{"content-type":"image/png"}})) as typeof fetch});
     expect((await sharp(await service.tile("ortofotos",catalog.catalogVersion,...coords)).metadata()).width).toBe(256);
   });
+  it("returns pixels and shares them while a bounded single cache writer is blocked",async()=>{
+    const catalog=nationalMapCatalog(old);catalog.coverage=[{...nationalCoverageSeed()[0]!,coverage:rectangle([-180,-85,180,85]),hosted:[]}];
+    const bytes=await png(100);let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    const cache={get:vi.fn(async()=>undefined),put:vi.fn(async()=>gate)};
+    const fetcher=vi.fn(async()=>new Response(Buffer.from(bytes),{headers:{"content-type":"image/png"}}));
+    const service=new NationalTileService(catalog,cache,{fetch:fetcher as typeof fetch});
+    try {
+      const results=await Promise.all(Array.from({length:80},(_,i)=>service.tile("ortofotos",catalog.catalogVersion,8,80+i,90)));
+      expect(results.every(b=>b.length>0)).toBe(true);expect(cache.put).toHaveBeenCalledTimes(1);
+      expect(await service.tile("ortofotos",catalog.catalogVersion,8,80,90)).toEqual(results[0]);
+      expect(fetcher).toHaveBeenCalledTimes(80);
+    } finally {release();}
+    await vi.waitFor(()=>expect(cache.put.mock.calls.length).toBe(64));
+  });
   it("supports correct WMS axis order and rejects caller-controlled upstreams",()=>{
     const source=nationalCoverageSeed()[0]!.online!;
     expect(wmsRequest({...source,spatialReference:"EPSG:4326"},...coords).searchParams.get("bbox")).toBe([bounds[1],bounds[0],bounds[3],bounds[2]].join(","));

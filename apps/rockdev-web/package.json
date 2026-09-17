@@ -10,11 +10,13 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@mapbox/vector-tile": "2.0.5",
     "@topomare/rockdev-contracts": "0.1.0",
     "@topomare/rockdev-web-ui": "0.1.0",
     "antd": "^5.29.3",
     "lucide-react": "^1.21.0",
     "maplibre-gl": "^5.19.0",
+    "pbf": "4.0.1",
     "pmtiles": "^4.4.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",

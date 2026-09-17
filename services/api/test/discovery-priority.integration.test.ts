@@ -49,6 +49,58 @@ describe.skipIf(!file)('priority lifecycle, selection and rule scheduling',()=>{
       console.log(JSON.stringify({mainlandPriorityMilliseconds:Math.round(performance.now()-started),cells:status.evaluation.total}));
     });
   },600000);
+  it('orders manual requests before park, classified areas and outward bands, preserving retry progress',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const actor=await survey(c,pool,[0,0,8192,1024]),plan=randomUUID(),s=service(pool);
+      await c.query("INSERT INTO rockdev.discovery_geographic_plans(id,sha256,metadata,actor_user_id) VALUES($1,$2,'{}',$3)",[plan,discoveryDigest(plan),actor]);
+      for(const [x,phase,band] of [[0,2,2],[1,1,0],[2,0,0],[3,2,1],[4,2,3]])
+        await c.query("INSERT INTO rockdev.discovery_geographic_cells VALUES($1,$2,0,$3,$4,'{}')",[plan,x,phase,band]);
+      await c.query('UPDATE rockdev.discovery_geographic_control SET plan_id=$1',[plan]);
+      const jobs=[...await source(c,s,[0,0,512,512],100),...await source(c,s,[512,0,2560,512])];
+      const byX=(x:number)=>jobs.find(j=>j.payload.terrain.cell.bounds[0]===x*512)!;
+      await c.query("UPDATE rockdev.national_acquisition_cells SET state='EMPTY'");
+      await requestManualDiscoveryScans(pool,actor,{requestId:randomUUID(),cells:[{x:4,y:0}]});
+      const manual=await s.claim();expect(manual?.jobId).toBe(byX(4).id);
+      await c.query("UPDATE rockdev.discovery_jobs SET state='SKIPPED',lease_id=NULL,lease_until=NULL WHERE id=$1",[manual!.jobId]);
+      const park=await s.claim();expect(park?.jobId).toBe(byX(2).id);
+      expect((await c.query('SELECT decision FROM rockdev.discovery_priority_job_decisions WHERE job_id=$1',[park!.jobId])).rows[0].decision.geographic).toMatchObject({phase:0,band:0});
+      // Backoff on unfinished park work permits useful classified-area work.
+      await c.query("UPDATE rockdev.discovery_jobs SET state='QUEUED',lease_id=NULL,lease_until=NULL,retry_after=clock_timestamp()+interval '1 hour' WHERE id=$1",[park!.jobId]);
+      const classified=await s.claim();expect(classified?.jobId).toBe(byX(1).id);
+      await c.query("UPDATE rockdev.discovery_jobs SET state='SKIPPED',lease_id=NULL,lease_until=NULL WHERE id=$1",[classified!.jobId]);
+      const outward=await s.claim();expect(outward?.jobId).toBe(byX(3).id);
+      await c.query("UPDATE rockdev.discovery_jobs SET state='SKIPPED',lease_id=NULL,lease_until=NULL WHERE id=$1",[outward!.jobId]);
+      await c.query('UPDATE rockdev.discovery_jobs SET retry_after=clock_timestamp() WHERE id=$1',[park!.jobId]);
+      expect((await s.claim())?.jobId).toBe(park!.jobId);
+    });
+  },60000);
+  it('admits a park download ahead of a lower geographic backlog without promoting neighbouring scan cells',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const actor=await survey(c,pool,[0,0,24000,8000]),plan=randomUUID(),s=service(pool);
+      await c.query("INSERT INTO rockdev.discovery_geographic_plans(id,sha256,metadata,actor_user_id) VALUES($1,$2,'{}',$3)",[plan,discoveryDigest(plan),actor]);
+      await c.query("INSERT INTO rockdev.discovery_geographic_cells VALUES($1,16,0,0,0,'{ARRABIDA}'),($1,17,0,1,0,'{SNAC}')",[plan]);
+      for(const [x,phase] of [[0,2],[1,0],[2,1]])await c.query('INSERT INTO rockdev.discovery_geographic_acquisitions VALUES($1,$2,0,$3)',[plan,x,{planId:plan,phase,band:0,regions:[]}]);
+      await c.query('UPDATE rockdev.discovery_geographic_control SET plan_id=$1',[plan]);
+      await source(c,s,[0,0,7680,4096],100);
+      const previews:number[][]=[];
+      const dgt={requestPreview:async(_actor:string,input:{mutationId:string;geometry:unknown},cell:{x:number;y:number})=>{
+        previews.push([cell.x,cell.y]);const id=randomUUID();
+        await c.query(`INSERT INTO rockdev.dgt_acquisition_preview_requests(id,mutation_id,actor_user_id,request_sha256,geometry,collection_keys)
+          VALUES($1,$2,$3,$4,ST_GeomFromGeoJSON($5),'["MDT_50CM","ORTOS_2025"]')`,[id,input.mutationId,actor,discoveryDigest(input),JSON.stringify(input.geometry)]);
+        return {previewId:id};}};
+      const acquisition=new NationalAcquisitionService(pool,dgt as never);
+      expect(await acquisition.pending()).toBe(true);await acquisition.advance();expect(previews).toEqual([[1,0]]);
+      const frozen=(await c.query('SELECT cell_x,decision FROM rockdev.discovery_priority_acquisition_cells WHERE cell_y=0 AND cell_x IN (16,17) ORDER BY cell_x')).rows;
+      expect(frozen.map(r=>r.decision.geographic.phase)).toEqual([0,1]);
+      await c.query("UPDATE rockdev.national_acquisition_cells SET state='COMPLETED' WHERE cell_x=1 AND cell_y=0");
+      const [park,neighbour]=await source(c,s,[8192,0,9216,512]);
+      const ordered=[park,neighbour].sort((a,b)=>a.payload.terrain.cell.bounds[0]-b.payload.terrain.cell.bounds[0]);
+      expect(await acquisition.pending()).toBe(false);
+      expect((await s.claim())?.jobId).toBe(ordered[0].id);
+      await c.query("UPDATE rockdev.discovery_jobs SET state='SKIPPED',lease_id=NULL,lease_until=NULL WHERE id=$1",[ordered[0].id]);
+      expect((await s.claim())?.jobId).toBe(ordered[1].id);
+    });
+  },60000);
   it('uses measured geological proportions and real boundary shapes, preserving Unknown inputs',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const actor=await survey(c,pool),snapshot=randomUUID();
@@ -97,7 +149,7 @@ describe.skipIf(!file)('priority lifecycle, selection and rule scheduling',()=>{
       expect(await acquisition.pending()).toBe(true);await acquisition.advance();expect(previews).toEqual([[1,0]]);
     });
   });
-  it.each(['manual','automatic-aged'])('retains publication priority after scan completion and takes other work during retry backoff (%s)',async(mode)=>{
+  it.each(['manual','automatic-aged','automatic-geographic'])('retains publication priority after scan completion and takes other work during retry backoff (%s)',async(mode)=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const actor=await survey(c,pool),s=service(pool);await c.query("UPDATE rockdev.national_acquisition_cells SET state='EMPTY'");
       await source(c,s,mode==='manual'?[512,0,8192,8192]:[512,0,1024,512],mode==='manual'?100:50);
@@ -108,6 +160,11 @@ describe.skipIf(!file)('priority lifecycle, selection and rule scheduling',()=>{
         await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority,queued_at)
           VALUES($1,$2,'SCAN',$3,$2,'MAINLAND',50,clock_timestamp()-interval '2 hours')`,[id,hash,payload]);
         if(original.id===scan.id)scan={...original,id,payload};
+      }
+      if(mode==='automatic-geographic'){
+        const plan=randomUUID();await c.query("INSERT INTO rockdev.discovery_geographic_plans(id,sha256,metadata,actor_user_id) VALUES($1,$2,'{}',$3)",[plan,discoveryDigest(plan),actor]);
+        await c.query("INSERT INTO rockdev.discovery_geographic_cells VALUES($1,0,0,0,0,'{ARRABIDA}'),($1,1,0,1,0,'{SNAC}')",[plan]);
+        await c.query('UPDATE rockdev.discovery_geographic_control SET plan_id=$1',[plan]);
       }
       const artifact={key:`discovery/artifacts/sha256/aa/${'a'.repeat(64)}`,sha256:'a'.repeat(64),byteSize:100,mediaType:'image/tiff'};
       await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[scan.id]);

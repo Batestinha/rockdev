@@ -45,7 +45,13 @@ export const PriorityRulesSaveSchema=z.object({requestId:UuidSchema,expectedRevi
   .refine(v=>new Set(v.rules.map(r=>r.id)).size===v.rules.length,'Rule IDs must be unique');
 export type PriorityRule=z.infer<typeof PriorityRuleSchema>;
 export type PriorityRuleCondition=z.infer<typeof PriorityRuleConditionSchema>;
+export const GeographicPriorityMetadataSchema=z.object({
+  title:z.string().max(200),acquiredAt:IsoDateTimeSchema,mainlandBoundaryId:UuidSchema,bandMetres:z.literal(8000),
+  sources:z.array(z.object({name:z.string().max(80),url:z.string().url(),sha256:z.string().regex(/^[a-f0-9]{64}$/),features:z.number().int().nonnegative(),status:z.enum(['COMPLETE','UNAVAILABLE'])}).strict()).max(12),
+  phases:z.array(z.object({phase:z.number().int().min(0).max(2),name:z.string().max(120),cells:z.number().int().nonnegative()}).strict()).length(3),
+}).strict();
 export const PriorityRulesStatusSchema=z.object({currentRevision:z.number().int(),effectiveRevision:z.number().int(),revision:z.number().int(),rules:z.array(PriorityRuleSchema).max(24),
+  geography:GeographicPriorityMetadataSchema.extend({id:UuidSchema}).optional(),
   evaluation:z.object({total:z.number().int(),evaluated:z.number().int(),affected:z.number().int(),unknown:z.number().int(),complete:z.boolean(),
     job:z.object({id:UuidSchema,state:z.string(),failureCode:z.string().nullable(),retryAt:IsoDateTimeSchema.nullable()}).nullable()}),
   examples:z.array(PriorityCellSchema.extend({score:z.number(),reasons:z.array(z.string()),unknownRules:z.array(z.string()),geometry:RockdevGeoJsonAreaSchema,center:z.tuple([z.number(),z.number()])})).max(100),

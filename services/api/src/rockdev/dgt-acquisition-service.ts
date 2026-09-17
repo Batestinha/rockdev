@@ -760,7 +760,12 @@ export class RockdevDgtAcquisitionService {
       AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
         JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=job.id AND control.paused))
       ORDER BY CASE latest.state WHEN 'QUEUED' THEN 1 ELSE 0 END,
-               job.queued_at, job.id LIMIT 1`,
+        coalesce((SELECT rockdev.discovery_manual_acquisition(a.cell_x,a.cell_y) FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id),false) DESC,
+        (SELECT rockdev.discovery_acquisition_request_at(a) FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id) ASC NULLS LAST,
+        coalesce((SELECT CASE WHEN rockdev.discovery_manual_acquisition(a.cell_x,a.cell_y) THEN 0 ELSE (rockdev.discovery_geographic_acquisition_order(a)->>'phase')::int END FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id),0),
+        coalesce((SELECT CASE WHEN rockdev.discovery_manual_acquisition(a.cell_x,a.cell_y) THEN 0 ELSE (rockdev.discovery_geographic_acquisition_order(a)->>'band')::int END FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id),0),
+        coalesce((SELECT (rockdev.discovery_acquisition_priority(a)->>'score')::int FROM rockdev.national_acquisition_cells a WHERE a.acquisition_job_id=job.id),0) DESC,
+        job.queued_at, job.id LIMIT 1`,
     [active.rows[0]?.job_id ?? null]);
       const row = result.rows[0];
       if (!row) {
