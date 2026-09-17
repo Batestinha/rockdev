@@ -284,6 +284,10 @@ try {
   assert(await evaluate("!!document.querySelector('.legend-scan-stages svg rect')"),'Legend does not show area swatches');
   await record('zoom-retains-coverage-and-map',true);
   async function button(text){const selector=await evaluate(`(() => {const b=[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(text)}&&b.getClientRects().length>0);if(!b)throw Error('Missing button');b.dataset.fixtureControl='target';return '[data-fixture-control=target]';})()`);await click(selector);await evaluate("document.querySelector('[data-fixture-control=target]')?.removeAttribute('data-fixture-control')");}
+  async function switchWorkspace(label){await evaluate(`(()=>{const tab=[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent===${JSON.stringify(label)});if(!tab)throw Error('Workspace absent');tab.click();})()`);}
+  async function reloadPage(){const before=await evaluate('performance.timeOrigin');await cdp('Page.reload',{ignoreCache:true});
+    await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&document.readyState==='complete'&&!!window.workspaceDiscoveryFixture?.map`));}
+  async function coverageOff(){await eventually(()=>evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,s=m?.getStyle()?.sources['rockdev-scan-coverage'];return document.querySelector('[aria-label=\"Show scan coverage\"]')?.getAttribute('aria-checked')==='false'&&s?.data?.features.length===0&&m.getLayer('rockdev-scan-coverage-fill')&&m.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length===0;})()"));}
   await click('[aria-label="Show Terrain elevation"]');
   await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getLayoutProperty('rockdev-raster-lneg-geological-sheets','visibility')==='visible'"));
@@ -311,6 +315,17 @@ try {
   await eventually(()=>evaluate("(async()=>(await window.workspaceDiscoveryFixture.map.getSource('rockdev-scan-coverage').getData()).features.length===0)()"));
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length===0"));
   await record('coverage-toggle-clears-2d-map',true);
+  await switchWorkspace('Places');await switchWorkspace('Discovery');await coverageOff();
+  await record('coverage-off-survives-workspace-navigation',true);
+  await button('Select priority cells');await coverageOff();await button('Finish selecting');await coverageOff();
+  await record('priority-selection-preserves-coverage-off');
+  await button('Refresh');
+  await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({zoom:16,center:[-9.091,38.441]})");
+  await delay(1000);await coverageOff();
+  online=false;await cdp('Network.emulateNetworkConditions',{offline:true,latency:0,downloadThroughput:-1,uploadThroughput:-1});
+  await eventually(()=>evaluate('!navigator.onLine'));await coverageOff();
+  await reconnect();await delay(500);await coverageOff();
+  await record('coverage-off-survives-refresh-pan-and-reconnect',true);
   downloadScenario=true;
   await click('[aria-label="Show scan coverage"]');await button('Refresh');
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).some(f=>f.properties.stage==='DOWNLOADING')"));
@@ -467,7 +482,6 @@ try {
   await record("reconnect-preserves-user-off", true);
   await click(switchSelector); await settle(true, 3); await record("user-can-enable-again-after-reconnect");
   await button('Back');
-  const switchWorkspace=async label=>{await evaluate(`(()=>{const tab=[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent===${JSON.stringify(label)});if(!tab)throw Error('Workspace absent');tab.click();})()`);};
   const camera=await evaluate("JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())");
   await switchWorkspace('Offline & Sync');
   await eventually(()=>evaluate("new URLSearchParams(location.search).get('workspace')==='offline'"));
@@ -483,7 +497,15 @@ try {
   assert(await evaluate("(()=>{const r=document.querySelector('#workspace-context').getBoundingClientRect();return r.bottom<=innerHeight+1&&r.height<innerHeight*.4&&document.documentElement.scrollWidth<=innerWidth;})()"),'Mobile panel overflows the screen');
   await record('mobile-workspace-bottom-panel',true);
   await cdp('Emulation.setDeviceMetricsOverride',{width:1400,height:950,deviceScaleFactor:1,mobile:false});
-  await switchWorkspace('Discovery');await button('Layers & tools');await settle(true,3);
+  await switchWorkspace('Discovery');await click('[aria-label="Show scan coverage"]');await coverageOff();
+  await reloadPage();await coverageOff();
+  await record('coverage-off-survives-page-reload',true);
+  await click('[aria-label="Show scan coverage"]');
+  await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length>0"));
+  await reloadPage();
+  await eventually(()=>evaluate("document.querySelector('[aria-label=\"Show scan coverage\"]')?.getAttribute('aria-checked')==='true'&&window.workspaceDiscoveryFixture.map?.getLayer('rockdev-scan-coverage-fill')&&window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length>0"));
+  await record('explicit-coverage-on-survives-page-reload',true);
+  await button('Layers & tools');await settle(true,3);
   for (const resource of ["bootstrap", "catalog"]) {
     mismatch = resource;
     await eventually(()=>evaluate("!document.querySelector('[aria-label=\"Refresh locations\"]').classList.contains('ant-btn-loading')"));

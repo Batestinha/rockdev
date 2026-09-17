@@ -138,6 +138,11 @@ const statePresentation: Record<RockdevPlaceLifecycle, { label: string; color: s
 
 type WorkspaceView = "MAP" | "HIERARCHY";
 type TaskWorkspace="places"|"discovery"|"offline"|"administration";
+const scanCoverageStorageKey='rockdev-scan-coverage-visible-v1';
+function savedScanCoverageVisibility():boolean|undefined {
+  try{const value=localStorage.getItem(scanCoverageStorageKey);return value==='true'?true:value==='false'?false:undefined;}
+  catch{return undefined;}
+}
 function initialLocation(){const q=new URLSearchParams(window.location.search);return {
   workspace:(["places","discovery","offline","administration"].includes(q.get('workspace')??'')?q.get('workspace'):'places') as TaskWorkspace,
   place:q.get('place')??undefined,candidate:q.get('candidate')??undefined,
@@ -339,7 +344,13 @@ export function RockdevWorkspace({
   const [detectorStatusError, setDetectorStatusError] = useState<string>();
   const [detectorReloadVersion, setDetectorReloadVersion] = useState(0);
   const offline = useRockdevOffline();
-  const [scanCoverageVisible,setScanCoverageVisible]=useState(workspace==='discovery');
+  const [scanCoveragePreference,setScanCoverageVisible]=useState(savedScanCoverageVisibility);
+  // Workspace defaults apply only until the user chooses. Navigation, selection
+  // tools and incoming progress must never overwrite that choice.
+  const scanCoverageVisible=scanCoveragePreference??(workspace==='discovery');
+  useEffect(()=>{if(scanCoveragePreference===undefined)return;
+    try{localStorage.setItem(scanCoverageStorageKey,String(scanCoveragePreference));}catch{/* Keep the in-memory choice if storage is unavailable. */}
+  },[scanCoveragePreference]);
   const [coverageMode,setCoverageMode]=useState<DiscoveryCoverageMode>('COMBINED');
   const [coverageOpacity,setCoverageOpacity]=useState(1);
   const discoveryProgress=useDiscoveryProgress(offline.online,active,viewport,scanCoverageVisible);
@@ -351,7 +362,6 @@ export function RockdevWorkspace({
   useEffect(()=>{setTerrainTool(canvasTool==='ELEVATION'||canvasTool==='PROFILE'?canvasTool:'NONE');
     if(canvasTool!=='INSPECT')raster.setInspectLayer(undefined);},[canvasTool]);
   useEffect(()=>{if(createOpen||positionOpen||geometryOpen){setCanvasTool('BROWSE');setTerrainTool('NONE');setLayersOpen(false);}},[createOpen,positionOpen,geometryOpen]);
-  useEffect(()=>{if(workspace==='discovery')setScanCoverageVisible(true);},[workspace]);
   useEffect(()=>{const pop=()=>{const next=initialLocation();setWorkspace(next.workspace);setPlaceTab(next.tab);
     setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);setCanvasTool('BROWSE');
     setSelectedPlaceId(next.place);setDetailsOpen(!!next.place);setSelectedDetectorCandidateId(next.candidate);setDetectorDetailsOpen(!!next.candidate);setLayersOpen(false);};
@@ -1422,7 +1432,7 @@ export function RockdevWorkspace({
           ]}/>:null}
           {workspace==='discovery'&&bootstrap?.capabilities.canAdmin&&discoveryProgress.progress?<DiscoveryScanControls progress={discoveryProgress.progress}
             online={offline.online} selecting={selectingScanCells&&!priorityMapIntent} cells={selectedScanCells} selection={prioritySelection} onClear={prioritySelection.clear} onRefresh={discoveryProgress.refresh}
-            onLocate={locateScanArea} onSelecting={value=>{setPriorityMapIntent(undefined);setSelectingScanCells(value);if(value){setScanCoverageVisible(true);setScanDetailsOpen(false);}}}/>:null}
+            onLocate={locateScanArea} onSelecting={value=>{setPriorityMapIntent(undefined);setSelectingScanCells(value);if(value)setScanDetailsOpen(false);}}/>:null}
           {workspace==='discovery'&&bootstrap?.capabilities.canAdmin?<>
             {priorityMapIntent?<Alert type="info" message={priorityMapIntent==='AREA'?'Drag a rectangle for the rule area, then use the drawn area in its condition.':'Click the reference point, then use the picked point in its condition.'}
               action={<Button onClick={()=>{setPriorityMapIntent(undefined);setPriorityAreaDraft(undefined);setSelectingScanCells(false);}}>Cancel</Button>}/>:null}
