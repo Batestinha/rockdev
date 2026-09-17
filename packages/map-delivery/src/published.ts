@@ -33,10 +33,15 @@ export class PublishedRasterReader {
     if(!value) {
       const path=await this.path(artifact);
       value=new PMTiles({getKey:()=>artifact.sha256,getBytes:async(offset,length)=>{
-        if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<1||length>8*1024**2||offset+length>artifact.byteSize)
+        if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<1||length>8*1024**2)
           throw Error("Map archive read exceeds its bound");
+        // PMTiles prefetches 16 KiB for its header/root even when a valid,
+        // highly compressed cell archive is smaller. Only that prefetch may
+        // stop at EOF; metadata, directory and tile ranges remain exact.
+        const boundedLength=offset===0&&length===16384?Math.min(length,artifact.byteSize):length;
+        if(offset+boundedLength>artifact.byteSize)throw Error("Map archive read exceeds its bound");
         const handle=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
-        try{const bytes=Buffer.alloc(length);if((await handle.read(bytes,0,length,offset)).bytesRead!==length)throw Error("Incomplete map archive");
+        try{const bytes=Buffer.alloc(boundedLength);if((await handle.read(bytes,0,boundedLength,offset)).bytesRead!==boundedLength)throw Error("Incomplete map archive");
           return {data:bytes.buffer as ArrayBuffer};}finally{await handle.close();}
       }});this.archives.set(artifact.sha256,value);
       while(this.archives.size>32)this.archives.delete(this.archives.keys().next().value!);
@@ -47,6 +52,10 @@ export class PublishedRasterReader {
     const artifact=values?product.values:product.display;
     if(!artifact)throw Error('Numeric map product is missing its archive');
     const archive=await this.archive(artifact),header=await archive.getHeader();
+    for(const [offset,length] of [[header.rootDirectoryOffset,header.rootDirectoryLength],[header.jsonMetadataOffset,header.jsonMetadataLength],
+      [header.leafDirectoryOffset,header.leafDirectoryLength],[header.tileDataOffset,header.tileDataLength]] as const)
+      if(typeof length!=='number'||!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<0||offset+length>artifact.byteSize)
+        throw Error('Map archive section exceeds its bound');
     if(header.tileType!==TileType.Png||header.tileCompression!==Compression.None||header.minZoom!==product.minimumZoom||
       header.maxZoom!==product.maximumZoom||header.jsonMetadataLength>65536||header.numAddressedTiles>5000||header.numAddressedTiles<1)
       throw Error('Published map archive header differs from its product');

@@ -79,15 +79,18 @@ export class DiscoveryService {
   }
 
   async pending() {
+    // Existing runnable work must not wait for national maintenance scans.
+    // The worker still performs every admission and maintenance check in claim().
+    if((await this.pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
+      JOIN rockdev.national_processing_control p USING(territory) WHERE (NOT p.paused OR j.kind='PUBLISH_MAP_LAYERS') AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING')
+      AND j.retry_after<=clock_timestamp() AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())) pending`)).rows[0]!.pending)return true;
     if(await pendingMapPublications(this.pool))return true;
     if(await pendingDiscoveryContextRefresh(this.pool))return true;
     if((await this.pool.query(`SELECT 1 FROM rockdev.discovery_jobs j WHERE j.kind='SCAN' AND j.state IN ('QUEUED','RUNNING','SKIPPED')
       AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp()) AND j.scan_gate_key IS DISTINCT FROM rockdev.discovery_scan_gate_key() LIMIT 1`)).rowCount)return true;
     if(await pendingManualDiscoveryScans(this.pool))return true;
     if(await pendingHumanFindSources(this.pool)||await pendingDiscoveryReconciliation(this.pool)||await this.learning.pending())return true;
-    return (await this.pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
-      JOIN rockdev.national_processing_control p USING(territory) WHERE (NOT p.paused OR j.kind='PUBLISH_MAP_LAYERS') AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING')
-      AND j.retry_after<=clock_timestamp() AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())) pending`)).rows[0]!.pending;
+    return false;
   }
   async claim():Promise<DiscoveryWork|undefined> {
     await discoveryTransaction(this.pool,c=>queueMapPublications(c));
