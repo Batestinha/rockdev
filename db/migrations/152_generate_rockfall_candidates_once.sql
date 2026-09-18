@@ -4,19 +4,25 @@
 --
 -- Remove unreviewed stored proposals that the current 50 m admission policy
 -- would reject. Human-linked evidence remains available as workflow history.
+CREATE TEMP TABLE discovery_current_candidate ON COMMIT DROP AS
+SELECT * FROM rockdev.discovery_candidate_base_read(NULL);
+CREATE INDEX discovery_current_candidate_location_gix
+  ON discovery_current_candidate USING gist((location::geography));
+CREATE INDEX discovery_current_candidate_kind_excluded_idx
+  ON discovery_current_candidate(kind,excluded);
+ANALYZE discovery_current_candidate;
+
 CREATE TEMP TABLE discovery_rockfall_prune ON COMMIT DROP AS
-WITH current AS MATERIALIZED (
-  SELECT * FROM rockdev.discovery_candidate_base_read(NULL)
-), direct_blocked AS MATERIALIZED (
+WITH direct_blocked AS MATERIALIZED (
   SELECT DISTINCT area.object_id
-  FROM current area
-  JOIN current direct ON direct.kind='BOULDER' AND NOT direct.excluded
+  FROM discovery_current_candidate area
+  JOIN discovery_current_candidate direct ON direct.kind='BOULDER' AND NOT direct.excluded
     AND ST_DWithin(direct.location::geography,area.location::geography,50)
   WHERE area.kind='CLIFF_TO_APRON' AND NOT area.excluded
 ), spaced AS MATERIALIZED (
   SELECT DISTINCT area.object_id
-  FROM current area
-  JOIN current stronger ON stronger.kind='CLIFF_TO_APRON' AND NOT stronger.excluded
+  FROM discovery_current_candidate area
+  JOIN discovery_current_candidate stronger ON stronger.kind='CLIFF_TO_APRON' AND NOT stronger.excluded
     AND stronger.object_id<>area.object_id
     AND (stronger.score,stronger.object_id)>(area.score,area.object_id)
     AND ST_DWithin(stronger.location::geography,area.location::geography,50)
@@ -24,7 +30,7 @@ WITH current AS MATERIALIZED (
   WHERE area.kind='CLIFF_TO_APRON' AND NOT area.excluded AND blocked.object_id IS NULL
 ), policy_rejected AS MATERIALIZED (
   SELECT object_id
-  FROM current
+  FROM discovery_current_candidate
   WHERE kind='CLIFF_TO_APRON' AND excluded
     AND exclusion_reasons ?| ARRAY[
       'APRON_SOURCE_HEIGHT_UNVERIFIED',
