@@ -1,3 +1,4 @@
+import { discoveryMarkerImage } from "./discovery-marker.js";
 import type {
   RockdevPlaceKind,
   RockdevPlaceLifecycle,
@@ -8,7 +9,7 @@ import type {
 export const lifecyclePresentation: Record<RockdevPlaceLifecycle, {
   label: string; color: string; glyph: string;
 }> = {
-  POTENTIAL_UNVISITED: { label: "Potential · unvisited", color: "#1677ff", glyph: "?" },
+  POTENTIAL_UNVISITED: { label: "Potential · Human", color: "#1677ff", glyph: "?" },
   BUSTED: { label: "Busted", color: "#737373", glyph: "×" },
   DEVELOPMENT_STARTED: { label: "In development · early", color: "#d46b08", glyph: "◆" },
   DEVELOPMENT_ADVANCED: { label: "In development · advanced", color: "#237804", glyph: "★" },
@@ -19,6 +20,7 @@ export const placeKindPresentation: Record<RockdevPlaceKind, { label: string; ba
   AREA: { label: "Area", badge: "A" },
   SECTOR: { label: "Sector", badge: "S" },
   BOULDER: { label: "Boulder", badge: "B" },
+  SEARCH_AREA: { label: "Search area", badge: "⌕" },
 };
 
 export const candidatePresentation = {
@@ -43,7 +45,7 @@ export const candidateGroupPresentation = {
 } as const;
 
 export const candidateStatusPresentation = {
-  UNREVIEWED: { label: "Unreviewed", color: "#faad14", glyph: "?" },
+  UNREVIEWED: { label: "Potential · Machine", color: "#faad14", glyph: "?" },
   ...lifecyclePresentation,
 } as const;
 
@@ -61,36 +63,31 @@ export const trailPresentation: Record<RockdevTrailClass, {
 export const restrictedAccess = new Set<RockdevTrailAccessClass>(["PRIVATE", "PROHIBITED"]);
 export const RESTRICTED_TRAIL_CASING = "#9d1c1c";
 
-export const mapMarkerKinds = ["REGION", "AREA", "SECTOR", "BOULDER"] as const satisfies
-  readonly RockdevPlaceKind[];
+export const mapMarkerKinds = ["REGION", "AREA", "SECTOR", "BOULDER", "LOW_CLIFF", "SEARCH_AREA"] as const;
 
 export function mapMarkerImageId(
-  kind: RockdevPlaceKind,
+  kind: RockdevPlaceKind | "LOW_CLIFF",
   lifecycle: RockdevPlaceLifecycle,
 ): string {
   return `rockdev-marker-${kind}-${lifecycle}`;
 }
 
 export function markerImage(
-  kind: RockdevPlaceKind,
+  kind: RockdevPlaceKind | "LOW_CLIFF",
   lifecycle: RockdevPlaceLifecycle,
 ): ImageData {
-  const size = 32;
+  if(kind==="BOULDER"||kind==="LOW_CLIFF"||kind==="SEARCH_AREA")return discoveryMarkerImage(kind==="SEARCH_AREA"?"CLIFF_TO_APRON":kind,lifecycle);
+  const size = 80;
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("browser cannot create Rockdev marker images");
+  context.scale(2,2);
   const presentation = lifecyclePresentation[lifecycle];
   context.clearRect(0, 0, size, size);
   context.beginPath();
-  if (kind === "BOULDER") {
-    context.moveTo(7, 22); context.lineTo(9, 10); context.lineTo(16, 5);
-    context.lineTo(24, 9); context.lineTo(27, 21); context.lineTo(22, 27);
-    context.lineTo(11, 27); context.closePath();
-  } else {
-    context.arc(16, 16, 12, 0, Math.PI * 2);
-  }
+  context.arc(19, 19, 15, 0, Math.PI * 2);
   context.fillStyle = presentation.color;
   context.fill();
   context.strokeStyle = "#ffffff";
@@ -100,13 +97,13 @@ export function markerImage(
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.font = "bold 13px sans-serif";
-  context.fillText(presentation.glyph, 16, 16);
-  if (kind !== "BOULDER") {
-    context.beginPath(); context.arc(25, 24, 6, 0, Math.PI * 2);
+  context.fillText(presentation.glyph, 19, 19);
+  {
+    context.beginPath(); context.arc(33, 32, 6, 0, Math.PI * 2);
     context.fillStyle = "#102a43"; context.fill();
     context.strokeStyle = "#ffffff"; context.lineWidth = 1; context.stroke();
     context.fillStyle = "#ffffff"; context.font = "bold 8px sans-serif";
-    context.fillText(placeKindPresentation[kind].badge, 25, 24);
+    context.fillText(placeKindPresentation[kind].badge, 33, 32);
   }
   const image = context.getImageData(0, 0, size, size);
   // Always return a distinct buffer; MapLibre may retain and mutate its view.

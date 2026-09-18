@@ -14,7 +14,7 @@ import {
   siteMapStyleIdentity,
   terrainConfigurationNeedsApply,
 } from "../src/site-map-policy.js";
-import type { RockdevMapCatalog, RockdevPlaceV2 } from "@topomare/rockdev-contracts";
+import type { RockdevMapCatalog, RockdevPlaceV4 } from "@topomare/rockdev-contracts";
 
 describe("MapLibre container ownership", () => {
   it("defaults to flat 2D terrain", () => {
@@ -144,15 +144,15 @@ describe("MapLibre container ownership", () => {
   it("centers a selected Boulder on its coordinate rather than an ancestor label point", () => {
     const boulder = {
       placeId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d40",
-      kind: "BOULDER",
+      kind: "BOULDER", featureKind:"BOULDER",
       parentPlaceId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d41",
       location: { type: "Point", coordinates: [-9.104, 38.443] },
-    } as RockdevPlaceV2;
+    } as RockdevPlaceV4;
     const ancestor = {
       placeId: boulder.parentPlaceId,
       kind: "SECTOR",
       labelPoint: { type: "Point", coordinates: [-8.5, 39] },
-    } as RockdevPlaceV2;
+    } as RockdevPlaceV4;
 
     expect(mapItemSelectionCoordinate([ancestor, boulder], boulder.placeId))
       .toEqual([-9.104, 38.443]);

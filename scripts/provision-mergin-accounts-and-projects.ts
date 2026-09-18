@@ -1,4 +1,4 @@
-import { initializeFieldV3, MerginFieldTemplateTransport } from "./lib/mergin-field-template.js";
+import { initializeFieldV4, MerginFieldTemplateTransport } from "./lib/mergin-field-template.js";
 import { merginUsernameForUser } from "./lib/mergin-provisioning.js";
 import { isAbsolute, resolve } from "node:path";
 import { createDatabasePool } from "../services/api/src/database.js";
@@ -46,12 +46,12 @@ try {
     accountCredentials: inputs.accountCredentials,
     mode,
   });
-  if(mode==="apply"&&report.verified&&inputs.manifest.projects.some(p=>p.localProjectId==="rockdev-field-v3"&&p.state==="active")) {
+  if(mode==="apply"&&report.verified&&inputs.manifest.projects.some(p=>p.localProjectId==="rockdev-field-v4"&&p.state==="active")) {
     const writer=inputs.manifest.accounts.find(a=>a.state==="active");
     const password=writer?inputs.accountCredentials.get(writer.topomareUserId)?.password:undefined;
     if(!writer||!password)throw new Error("national field writer credential is unavailable");
-    const field=await initializeFieldV3(pool,new MerginFieldTemplateTransport(inputs.manifest.merginOrigin),{
-      actor:writer.topomareUserId,credential:{login:merginUsernameForUser(writer.topomareUserId),password},templateRoot:resolve("ops/mergin-project-v3")});
+    const field=await initializeFieldV4(pool,new MerginFieldTemplateTransport(inputs.manifest.merginOrigin),{
+      actor:writer.topomareUserId,credential:{login:merginUsernameForUser(writer.topomareUserId),password},templateRoot:resolve("ops/mergin-project-v4")});
     process.stdout.write(JSON.stringify({nationalField:field})+"\n");
   }
   process.stdout.write(`${JSON.stringify(report)}\n`);

@@ -1,8 +1,8 @@
 import {
   RockdevProtectedPhotoMimeTypeSchema,
   type RockdevOfflineObjectManifestV1,
-  type RockdevOfflineOperationV4,
-  type RockdevPlaceV3,
+  type RockdevOfflineOperationV5,
+  type RockdevPlaceV4,
 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Form, Input, InputNumber, Modal, Space, Typography } from "antd";
 import { Camera, ListTree } from "lucide-react";
@@ -36,7 +36,7 @@ export function RockdevOfflineHierarchyBatch({
   region,
   onQueued,
 }: {
-  region: RockdevPlaceV3;
+  region: RockdevPlaceV4;
   onQueued?: () => void;
 }) {
   const offline = useRockdevOffline();
@@ -47,12 +47,12 @@ export function RockdevOfflineHierarchyBatch({
   const [busy, setBusy] = useState(false);
   const [fileInputKey, setFileInputKey] = useState(0);
   const workspace = offline.snapshot?.workspace;
-  const assignment = workspace?.schemaVersion === 7
+  const assignment = workspace?.schemaVersion === 8
     ? workspace.placeAssignments.find((candidate) =>
       candidate.placeId === region.placeId && candidate.placeKind === "REGION")
     : undefined;
 
-  if (region.kind !== "REGION" || offline.online || workspace?.schemaVersion !== 7) return null;
+  if (region.kind !== "REGION" || offline.online || workspace?.schemaVersion !== 8) return null;
 
   const close = () => {
     setOpen(false);
@@ -98,7 +98,7 @@ export function RockdevOfflineHierarchyBatch({
       const boulderOperationId = crypto.randomUUID();
       const photoOperationId = crypto.randomUUID();
       const photoObjectId = crypto.randomUUID();
-      const operations: RockdevOfflineOperationV4[] = [{
+      const operations: RockdevOfflineOperationV5[] = [{
         kind: "PLACE_CREATE",
         operationId: areaOperationId,
         featureId: crypto.randomUUID(),
@@ -111,7 +111,7 @@ export function RockdevOfflineHierarchyBatch({
           expectedGeometryRevision: region.geometryRevision,
         },
         name: values.areaName,
-        lifecycle: "POTENTIAL_UNVISITED",
+        lifecycle: "DEVELOPMENT_STARTED",
         location: point(values.areaLongitude, values.areaLatitude),
         observedAt,
       }, {
@@ -121,7 +121,7 @@ export function RockdevOfflineHierarchyBatch({
         placeKind: "SECTOR",
         parent: { referenceKind: "EARLIER_IN_BATCH", creationOperationId: areaOperationId },
         name: values.sectorName,
-        lifecycle: "POTENTIAL_UNVISITED",
+        lifecycle: "DEVELOPMENT_STARTED",
         location: point(values.sectorLongitude, values.sectorLatitude),
         observedAt,
       }, {

@@ -42,5 +42,5 @@ export async function submitPromotionSnapshot(snapshotId: string, input: Rockdev
   return receipt;
 }
 
-export async function loadPromotionReadiness(placeId:string){return PlacePromotionReadinessSchema.parse(await result(await apiRequest(`/v3/rockdev/places/${UuidSchema.parse(placeId)}/catalog-readiness`)));}
-export async function loadPromotionHistory(placeId:string){return PlacePromotionHistorySchema.parse(await result(await apiRequest(`/v3/rockdev/places/${UuidSchema.parse(placeId)}/catalog-history`)));}
+export async function loadPromotionReadiness(placeId:string){return PlacePromotionReadinessSchema.parse(await result(await apiRequest(`/v4/rockdev/places/${UuidSchema.parse(placeId)}/catalog-readiness`)));}
+export async function loadPromotionHistory(placeId:string){return PlacePromotionHistorySchema.parse(await result(await apiRequest(`/v4/rockdev/places/${UuidSchema.parse(placeId)}/catalog-history`)));}

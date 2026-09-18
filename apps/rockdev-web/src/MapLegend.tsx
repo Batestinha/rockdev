@@ -1,3 +1,4 @@
+import {PlaceSymbol} from "./PlaceSymbol.js";
 import {Typography} from 'antd';
 import type {DiscoveryMapMarker,MapLayerDescriptor} from '@topomare/rockdev-contracts';
 import {DiscoveryCandidateSymbol} from './DiscoveryCandidateSymbol.js';
@@ -29,13 +30,16 @@ export function MapLegend({trails=false,pois=false,scanCoverage=false,scanCellSi
           <Typography.Text type="secondary">{group.heightLabel}</Typography.Text>
         </div>)}
         <details><summary>Review badges & groups</summary>
-          {[candidateStatusPresentation.UNREVIEWED].map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{item.label}</span>)}
+          {Object.values(candidateStatusPresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{item.label}</span>)}
           <p>Numbered groups collect nearby candidates. Reviewed candidates appear in Development places with the shared place stage.</p>
         </details>
       </section>:null}
       {places?<details aria-label="Development places key"><summary>Development places</summary>
         {Object.values(lifecyclePresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{item.label}</span>)}
-        <p>Place kind badge: {Object.values(placeKindPresentation).map(item=>`${item.badge} ${item.label}`).join(' · ')}</p>
+        <span className="legend-row"><PlaceSymbol kind="BOULDER" featureKind="BOULDER" lifecycle="POTENTIAL_UNVISITED"/>Boulder</span>
+        <span className="legend-row"><PlaceSymbol kind="BOULDER" featureKind="LOW_CLIFF" lifecycle="POTENTIAL_UNVISITED"/>Short cliff</span>
+        {(["SECTOR","AREA","REGION"] as const).map(kind=><span className="legend-row" key={kind}><PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED"/>{placeKindPresentation[kind].label}</span>)}
+        <p>Group identifiers: {Object.values(placeKindPresentation).map(item=>`${item.badge} ${item.label}`).join(' · ')}</p>
       </details>:null}
       {trails?<details aria-label="OSM trails key"><summary>OSM trails</summary>
         {Object.values(trailPresentation).map(t=><span className="legend-row" key={t.label}><span className="legend-line" style={{borderColor:t.color,borderTopStyle:t.dash[1]?'dashed':'solid'}}/>{t.label}</span>)}

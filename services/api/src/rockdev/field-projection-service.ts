@@ -16,10 +16,10 @@ import type { DatabasePool } from "../database.js";
 interface ProjectionRow {
   projection_id: string;
   place_id: string;
-  place_kind: "REGION" | "AREA" | "SECTOR" | "BOULDER";
+  place_kind: "REGION" | "AREA" | "SECTOR" | "BOULDER" | "SEARCH_AREA";
   place_aggregate_revision: string;
   target_project_id: string;
-  field_schema_version: "rockdev-field-v2" | "rockdev-field-v3";
+  field_schema_version: "rockdev-field-v2" | "rockdev-field-v3" | "rockdev-field-v4";
   source_feature_id: string;
   status: RockdevFieldProjectionStatus;
   attempt_count: number;
@@ -149,7 +149,7 @@ export class RockdevFieldProjectionService {
         FOR UPDATE OF work
       `, [request.projectionId, placeId]);
       const row = projection.rows[0];
-      if(row&&row.field_schema_version!=='rockdev-field-v3')throw new RockdevFieldProjectionError(
+      if(row&&row.field_schema_version!=='rockdev-field-v4')throw new RockdevFieldProjectionError(
         'projection_not_blocked','This field project is retired. Its retained projection history cannot be retried.');
       if (!row) {
         throw new RockdevFieldProjectionError(

@@ -27,10 +27,28 @@ export async function fieldV3TemplateFiles(templateRoot:string) {
     return [...files,{path:"rockdev-field-v3-template.json",bytes:marker}];
   }finally{await rm(directory,{recursive:true,force:true});}
 }
+export async function fieldV4TemplateFiles(templateRoot:string) {
+  const directory=await mkdtemp(join(tmpdir(),"rockdev-field-v4-template-"));
+  try {
+    const sql=await readFile(join(templateRoot,"rockdev-field-v4.sql"));
+    const qgs=await readFile(join(templateRoot,"rockdev-field-v4.qgs"));
+    if(sql.length>256*1024||qgs.length>1024*1024)throw new Error("field template exceeds its bound");
+    const path=join(directory,"rockdev.gpkg"),db=new DatabaseSync(path);
+    try{db.exec(sql.toString("utf8"));
+      if(db.prepare("SELECT schema_version FROM topomare_field_schema WHERE singleton=1").get()?.schema_version!=="rockdev-field-v4"||
+        db.prepare("SELECT count(*) n FROM development_places").get()?.n!==0)throw new Error("field template is not empty field-v4");
+    }finally{db.close();}
+    const gpkg=await readFile(path);
+    const files=[{path:"rockdev.gpkg",bytes:gpkg},{path:"rockdev-field-v4.qgs",bytes:qgs}];
+    const marker=Buffer.from(canonicalJson({schemaVersion:1,contract:"topomare.rockdev.field-template.v1",fieldSchemaVersion:"rockdev-field-v4",
+      sqlSha256:sha256(sql),files:files.map(f=>({path:f.path,byteSize:f.bytes.length,sha256:sha256(f.bytes)}))}));
+    return [...files,{path:"rockdev-field-v4-template.json",bytes:marker}];
+  }finally{await rm(directory,{recursive:true,force:true});}
+}
 export class MerginFieldTemplateTransport extends MerginCeOfflinePublisherTransport {
   async initialize(input:{upstreamProjectId:string;projectPath:string;credential:{login:string;password:string};files:{path:string;bytes:Buffer}[]}) {
     const [namespace,name,extra]=input.projectPath.split("/");
-    if(namespace!=="topomare"||name!=="rockdev-field-v3"||extra)throw new Error("only the distinct national field project may be initialized");
+    if(namespace!=="topomare"||!["rockdev-field-v3","rockdev-field-v4"].includes(name??"")||extra)throw new Error("only the distinct national field project may be initialized");
     const login=LoginSchema.parse(await this.json("v1/auth/login",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(input.credential),maximumBytes:16384}));
     if(login.username!==input.credential.login)throw new Error("field template operator identity mismatch");
     const token=login.session.token,path=`v1/project/${namespace}/${name}`;
@@ -76,6 +94,28 @@ export async function initializeFieldV3(pool:DatabasePool,transport:MerginFieldT
     if(!project?.enabled||project.field_schema_version!=="rockdev-field-v3"||project.project_path!=="topomare/rockdev-field-v3")throw new Error("national field project is not provisioned and active");
     await c.query(`INSERT INTO rockdev.field_template_publication_intents(project_id,upstream_project_id,field_schema_version,manifest,manifest_sha256,requested_by)
       VALUES($1,$2,'rockdev-field-v3',$3,$4,$5) ON CONFLICT DO NOTHING`,[projectId,project.upstream_project_id,JSON.stringify(manifest),manifestSha,options.actor]);
+    const intent=(await c.query<{manifest_sha256:string;upstream_project_id:string}>("SELECT manifest_sha256,upstream_project_id FROM rockdev.field_template_publication_intents WHERE project_id=$1",[projectId])).rows[0]!;
+    if(intent.manifest_sha256!==manifestSha||intent.upstream_project_id!==project.upstream_project_id)throw new Error("field template differs from its retained publication intent");
+    const result=await transport.initialize({upstreamProjectId:project.upstream_project_id,projectPath:project.project_path,credential:options.credential,files});
+    await c.query(`INSERT INTO rockdev.field_template_publications(project_id,native_version,manifest_sha256,native_manifest_sha256,published_by)
+      VALUES($1,1,$2,$3,$4) ON CONFLICT DO NOTHING`,[projectId,manifestSha,result.nativeManifestSha256,options.actor]);
+    const retained=(await c.query<{native_manifest_sha256:string}>("SELECT native_manifest_sha256 FROM rockdev.field_template_publications WHERE project_id=$1",[projectId])).rows[0]!;
+    if(retained.native_manifest_sha256!==result.nativeManifestSha256)throw new Error("field template native receipt changed");
+    return {projectId,manifestSha256:manifestSha,...result};
+  }finally{if(locked)await c.query("SELECT pg_advisory_unlock(hashtextextended($1,0))",[merginProjectPublishLock(projectId)]);c.release();}
+}
+
+export async function initializeFieldV4(pool:DatabasePool,transport:MerginFieldTemplateTransport,options:{actor:string;credential:{login:string;password:string};templateRoot:string}) {
+  const projectId="rockdev-field-v4",files=await fieldV4TemplateFiles(options.templateRoot),manifest=files.map(f=>({path:f.path,byteSize:f.bytes.length,sha256:sha256(f.bytes)}));
+  const manifestSha=sha256(canonicalJson(manifest));
+  const c=await pool.connect();let locked=false;
+  try{
+    await c.query("SELECT pg_advisory_lock(hashtextextended($1,0))",[merginProjectPublishLock(projectId)]);locked=true;
+    const project=(await c.query<{upstream_project_id:string;project_path:string;field_schema_version:string;enabled:boolean}>(
+      "SELECT upstream_project_id,project_path,field_schema_version,enabled FROM rockdev.mergin_projects WHERE id=$1",[projectId])).rows[0];
+    if(!project?.enabled||project.field_schema_version!=="rockdev-field-v4"||project.project_path!=="topomare/rockdev-field-v4")throw new Error("national field project is not provisioned and active");
+    await c.query(`INSERT INTO rockdev.field_template_publication_intents(project_id,upstream_project_id,field_schema_version,manifest,manifest_sha256,requested_by)
+      VALUES($1,$2,'rockdev-field-v4',$3,$4,$5) ON CONFLICT DO NOTHING`,[projectId,project.upstream_project_id,JSON.stringify(manifest),manifestSha,options.actor]);
     const intent=(await c.query<{manifest_sha256:string;upstream_project_id:string}>("SELECT manifest_sha256,upstream_project_id FROM rockdev.field_template_publication_intents WHERE project_id=$1",[projectId])).rows[0]!;
     if(intent.manifest_sha256!==manifestSha||intent.upstream_project_id!==project.upstream_project_id)throw new Error("field template differs from its retained publication intent");
     const result=await transport.initialize({upstreamProjectId:project.upstream_project_id,projectPath:project.project_path,credential:options.credential,files});

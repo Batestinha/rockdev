@@ -1,7 +1,7 @@
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import {
   canonicalJson, GeographicOfflineRegionSchema, GeographicOfflineRequestSchema, RockdevSearchQuerySchema, RockdevSearchResponseSchema,
-  type GeographicOfflineRegion, type RockdevPlaceV3, type RockdevSearchResponse,
+  type GeographicOfflineRegion, type RockdevPlaceV4, type RockdevSearchResponse,
 } from "@topomare/rockdev-contracts";
 import { offlinePlacePage } from "./hierarchy-model.js";
 import { loadGeographicSearchRegions, MAXIMUM_GEOGRAPHIC_PACK_BYTES, searchDownloadedGeography, storeGeographicSearchRegion } from "./geographic-search-offline.js";
@@ -26,7 +26,7 @@ export async function loadSearch(raw: unknown, signal?: AbortSignal): Promise<Ro
   if (canonicalJson(result.query) !== canonicalJson(query)) throw new Error("Search response belongs to a different query");
   return result;
 }
-export async function loadOfflineSearch(raw: unknown, places: RockdevPlaceV3[] | undefined): Promise<RockdevSearchResponse> {
+export async function loadOfflineSearch(raw: unknown, places: RockdevPlaceV4[] | undefined): Promise<RockdevSearchResponse> {
   const query = RockdevSearchQuerySchema.parse(raw);
   const result: RockdevSearchResponse = { schemaVersion: 5, contract: "topomare.rockdev.search.v5", query,
     rockdev: { state: "NOT_REQUESTED", entries: [], nextCursor: null, message: null },

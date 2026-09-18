@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { loadOfflineWorkspace, submitOfflineBatch } from "../src/offline-api.js";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RockdevOfflineSyncBatchV3Schema, RockdevOfflineSyncBatchV4Schema, RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema } from "@topomare/rockdev-contracts";
+import { RockdevOfflineSyncBatchV3Schema, RockdevOfflineSyncBatchV4Schema, RockdevOfflineSyncBatchV5Schema, RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema, RockdevOfflineWorkspaceManifestV8Schema } from "@topomare/rockdev-contracts";
 import { catalog } from "../../../packages/contracts/test/fixtures/map-catalog-v1.js";
 import { RockdevEncryptedOfflineStore, upgradeRockdevOfflineSnapshot } from "../src/offline-storage.js";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
@@ -206,25 +206,25 @@ describe("current offline HTTP transport", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("publishes a retained v4 batch through its own endpoint and rejects a crossed field marker", async () => {
+  it("publishes a current v5 batch through its own endpoint and rejects a crossed field marker", async () => {
     const request = vi.mocked(apiRequest); request.mockReset();
-    const saved = nationalBatch();
+    const saved = RockdevOfflineSyncBatchV5Schema.parse({...nationalBatch(),schemaVersion:5,contract:"topomare.rockdev.offline-sync.v5",fieldSchemaVersion:"rockdev-field-v4"});
     request.mockResolvedValue(new Response(JSON.stringify({ batchId: saved.batchId, stage: "QUEUED",
       acceptedAt: timestamp, replayed: false }), { status: 202 }));
     await submitOfflineBatch(saved);
-    expect(request).toHaveBeenCalledWith("/v4/rockdev/offline/batches", expect.objectContaining({ body: JSON.stringify(saved) }));
+    expect(request).toHaveBeenCalledWith("/v5/rockdev/offline/batches", expect.objectContaining({ body: JSON.stringify(saved) }));
     request.mockClear();
     await expect(submitOfflineBatch({ ...saved, fieldSchemaVersion: "rockdev-field-v2" } as unknown as typeof saved)).rejects.toThrow();
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("accepts workspace v7 and refuses an older server response without a downgrade request", async () => {
+  it("accepts workspace v8 and refuses an older server response without a downgrade request", async () => {
     const request = vi.mocked(apiRequest); request.mockReset();
     request.mockResolvedValueOnce(new Response(JSON.stringify(workspaceV5().workspace), { status: 200 }));
     await expect(loadOfflineWorkspace()).rejects.toThrow();
     expect(request).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledWith("/v4/rockdev/offline/workspace");
-    const workspace = nationalWorkspace();
+    expect(request).toHaveBeenCalledWith("/v5/rockdev/offline/workspace");
+    const workspace = RockdevOfflineWorkspaceManifestV8Schema.parse({...nationalWorkspace(),schemaVersion:8,contract:"topomare.rockdev.offline.v8",fieldSchemaVersion:"rockdev-field-v4"});
     request.mockResolvedValueOnce(new Response(JSON.stringify(workspace), { status: 200 }));
     expect(await loadOfflineWorkspace()).toEqual(workspace);
   });

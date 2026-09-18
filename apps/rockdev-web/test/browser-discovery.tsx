@@ -21,12 +21,13 @@ function Harness() {
   const [revision, setRevision] = useState(0);
   Object.assign(fixture, { setOnline, revision });
   return <ConfigProvider><main>
-    <div className="verification-notice">Development verification · actual retained beach evidence · saves remain inside this browser proof</div>
+    <div className="verification-notice">Development verification · source-window fixture · saves remain inside this browser proof</div>
     <article>
       <h1>Boulder discovery review</h1>
       <DetectorReviewPanel online={online} status={status} candidate={candidate} embedded
         onInspect={coordinate => { fixture.located = coordinate; }}
         onNavigate={coordinate => { fixture.navigated = coordinate; }}
+        onEvidenceChanged={() => { setRevision(value => value + 1); }}
         onReviewed={() => { setRevision(value => value + 1); }}/>
       <h2>Learning history</h2>
       <DiscoveryLearningHistoryPanel revision={revision}/>

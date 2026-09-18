@@ -21,9 +21,9 @@ async function seed(c:PoolClient,kind='BOULDER') {
   return {object,candidate,job};
 }
 const access=(actor:string)=>({currentActor:()=>({topomareUserId:actor}),check:async()=>({allowed:true})}) as unknown as AccessService;
-const request=(lifecycle:'POTENTIAL_UNVISITED'|'BUSTED'|'DEVELOPMENT_STARTED'|'DEVELOPMENT_ADVANCED')=>({requestId:randomUUID(),expectedObservationRevision:0,lifecycle,name:'Reviewed scan lead',reason:'Human review of retained detection evidence'});
+const request=(lifecycle:'POTENTIAL_UNVISITED'|'BUSTED'|'DEVELOPMENT_STARTED'|'DEVELOPMENT_ADVANCED')=>({requestId:randomUUID(),expectedObservationRevision:0,lifecycle,name:'Reviewed scan lead'});
 describe.skipIf(!file)('shared discovery/place lifecycle (isolated PostGIS)',()=>{
-  it.each(RockdevPlaceLifecycleSchema.options)('folds a candidate into %s exactly once without inventing field presence',async stage=>{
+  it.each(RockdevPlaceLifecycleSchema.options)('folds a candidate into %s exactly once with explicit stage provenance',async stage=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const actor=randomUUID(),places=new RockdevPlaceService(pool,access(actor)),discovery=new DiscoveryService(pool);
       const {candidate,object}=await seed(c),body=request(stage);
@@ -34,7 +34,8 @@ describe.skipIf(!file)('shared discovery/place lifecycle (isolated PostGIS)',()=
       expect((await places.reviewDiscoveryCandidate(actor,candidate,body))).toEqual({...first,replayed:true});
       expect(await discovery.candidate(candidate)).toMatchObject({status:stage,reviewedPlaceId:first.place.placeId});
       expect((await discovery.map({west:-10,south:36,east:-6,north:42,includeExcluded:'true'})).candidates.some(c=>c.objectId===object)).toBe(false);
-      expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_observations WHERE object_id=$1',[object])).rows[0].n).toBe(0);
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_observations WHERE object_id=$1',[object])).rows[0].n).toBe(1);
+      expect((await c.query('SELECT method,presence FROM rockdev.discovery_observations WHERE object_id=$1',[object])).rows[0]).toMatchObject({method:'PLACE_STAGE',presence:stage==='BUSTED'?'ABSENT':'PRESENT'});
       await expect(places.reviewDiscoveryCandidate(actor,candidate,{...body,requestId:randomUUID()})).rejects.toThrow(/already reviewed/);
       const next=stage==='DEVELOPMENT_ADVANCED'?'BUSTED':'DEVELOPMENT_ADVANCED';
       const moved=await places.transition(actor,first.place.placeId,{mutationId:randomUUID(),expectedAggregateRevision:1,expectedGeometryRevision:1,lifecycle:next,reason:'Further development work'});
@@ -50,7 +51,7 @@ describe.skipIf(!file)('shared discovery/place lifecycle (isolated PostGIS)',()=
       const actor=randomUUID(),places=new RockdevPlaceService(pool,access(actor)),{candidate}=await seed(c,kind);
       await c.query('SET LOCAL ROLE rockdev_api');
       const result=await places.reviewDiscoveryCandidate(actor,candidate,request('POTENTIAL_UNVISITED'));
-      expect(result.place).toMatchObject({kind:'REGION',footprintMode:'PROVISIONAL',lifecycle:'POTENTIAL_UNVISITED'});
+      expect(result.place).toMatchObject(kind==='LOW_CLIFF'?{kind:'BOULDER',featureKind:'LOW_CLIFF',lifecycle:'POTENTIAL_UNVISITED'}:{kind:'SEARCH_AREA',footprintMode:'PROVISIONAL',lifecycle:'POTENTIAL_UNVISITED'});
       expect(await new DiscoveryService(pool).candidate(candidate)).toMatchObject({candidateKind:kind,reviewedPlaceId:result.place.placeId});
     });
   });

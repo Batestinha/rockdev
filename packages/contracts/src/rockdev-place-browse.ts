@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { GeoJsonPointSchema, UuidSchema } from "./common.js";
-import { RockdevPlaceArchiveQuerySchema, RockdevPlaceKindSchema, RockdevPlaceLifecycleSchema, RockdevPlaceSourceSchema } from "./rockdev-places.js";
+import { RockdevPhysicalKindSchema, RockdevPlaceArchiveQuerySchema, RockdevPlaceKindSchema, RockdevPlaceLifecycleSchema, RockdevPlaceSourceSchema } from "./rockdev-places.js";
 import { normalizeSearchQuery } from "./search-text.js";
 
 const Page = { cursor: UuidSchema.optional(), limit: z.coerce.number().int().min(1).max(100).default(50), includeArchived: RockdevPlaceArchiveQuerySchema };
@@ -29,6 +29,7 @@ export function rockdevPlacePageScope(mode: RockdevPlacePageScope["mode"], raw: 
 }
 export const RockdevPlaceBrowseEntrySchema = z.object({
   placeId: UuidSchema, name: z.string().min(1).max(240), kind: RockdevPlaceKindSchema, source: RockdevPlaceSourceSchema,
+  featureKind: RockdevPhysicalKindSchema.nullable().optional(),
   lifecycle: RockdevPlaceLifecycleSchema, parentPlaceId: UuidSchema.nullable(), depth: z.number().int().min(0).max(32),
   location: GeoJsonPointSchema.nullable(), hasChildren: z.boolean(),
   breadcrumbs: z.array(z.object({placeId:UuidSchema,name:z.string().min(1).max(240),kind:z.enum(["REGION","AREA","SECTOR"])}).strict()).max(32),

@@ -1,3 +1,5 @@
+import {recordPhysicalStage} from "./physical-place-stage.js";
+import {reconcilePlaceGroups,refreshGroupFootprints} from "./place-grouping.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
@@ -5,7 +7,7 @@ import {
   MerginDevelopmentPlaceUpsertSchema,
   MerginPhotoUpsertSchema,
   NonEmptyIdentifierSchema,
-  RockdevOfflineSyncBatchV4Schema,
+  RockdevRetainedOfflineSyncBatchSchema,
   type MerginDevelopmentPlaceUpsert,
   type MerginPhotoUpsert,
   type MerginUpsertChange,
@@ -246,6 +248,7 @@ export class MerginReconciliationService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       if(commandMarked) {
         await client.query("SET LOCAL statement_timeout='15s'");
         await client.query("SET LOCAL lock_timeout='5s'");
@@ -447,7 +450,7 @@ export class MerginReconciliationService {
               finalized_at = clock_timestamp()
           WHERE project_id = $1
             AND mergin_project_version = $2
-            AND sync_schema_version = 4
+            AND sync_schema_version IN (4,5)
             AND stage IN ('MERGIN_COMMITTED', 'INTAKING')
         `,
         [
@@ -548,17 +551,22 @@ export class MerginReconciliationService {
     } else if(request.operation==="LIFECYCLE") {
       updated=await client.query(`UPDATE rockdev.${table} SET ${boulder?"standalone_lifecycle":"lifecycle"}=$6::rockdev.place_lifecycle,
         ${boulder?"archived_at=CASE WHEN $6='ARCHIVED' THEN clock_timestamp() ELSE NULL END,":""}
-        aggregate_revision=aggregate_revision+1 ${where}`,[...params,request.lifecycle]);
+        aggregate_revision=aggregate_revision+1 ${boulder?",current_source_version=$7":""} ${where}`,[...params,request.lifecycle,...(boulder?[version.projectVersion]:[])]);
     } else if(request.operation==="BOULDER_POSITION") {
       updated=await client.query(`UPDATE rockdev.boulders SET location=rockdev.place_command_geometry($6,'Point'),position_source=$7,
         aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1,current_source_version=$8 ${where}`,
         [...params,request.location,request.positionSource,version.projectVersion]);
     } else {
       updated=await client.query(`UPDATE rockdev.development_place_containers SET label_point=rockdev.place_command_geometry($6,'Point'),
-        footprint=rockdev.place_command_geometry($7,'Polygon'),footprint_mode='CURATED',
+        footprint=rockdev.place_command_geometry($7,'Polygon'),footprint_mode='CURATED',grouping_mode='MANUAL',
         aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1 ${where}`,[...params,request.labelPoint,request.footprint]);
     }
     if(updated.rowCount!==1)throw new Error("Verified command lost its exact canonical place preconditions");
+    if(request.operation==='CONTAINER_GEOMETRY'){
+      await client.query("UPDATE rockdev.boulders SET membership_mode='MANUAL',aggregate_revision=aggregate_revision+1 WHERE parent_place_id=$1 AND tombstoned_at IS NULL AND membership_mode<>'MANUAL'",[placeId]);
+    }
+    if(boulder && ['LIFECYCLE','BOULDER_POSITION'].includes(request.operation))await recordPhysicalStage(client,this.pool,actor.subject,placeId,input.command.commandId);
+    if(boulder && ['LIFECYCLE','BOULDER_POSITION'].includes(request.operation))await reconcilePlaceGroups(client,actor.subject,input.command.commandId);
     const evidence={commandId:input.command.commandId,intakeBatchId:batchId,sourceProjectId:project.id,sourceFeatureId:source.featureId,
       projectVersion:version.projectVersion,sourceGeoPackageSha256:version.sourceGeoPackageSha256,requestSha256:input.command.requestSha256,
       basisSha256:input.basisSha256,action:request.operation};
@@ -612,7 +620,7 @@ export class MerginReconciliationService {
         "Mergin project is disabled for Rockdev intake",
       );
     }
-    if (project.field_schema_version!=="rockdev-field-v3") {
+    if (!["rockdev-field-v3","rockdev-field-v4"].includes(project.field_schema_version)) {
       throw new MerginReconciliationError(
         "unsupported_field_schema",
         "Rockdev reconciliation requires rockdev-field-v3",
@@ -873,7 +881,7 @@ export class MerginReconciliationService {
     changes: MerginUpsertChange[],
   ): void {
     MerginChangesetEnvelopeSchema.parse({
-      schemaVersion: finalVersion.fieldSchemaVersion === "rockdev-field-v3" ? 2 : 1,
+      schemaVersion: finalVersion.fieldSchemaVersion === "rockdev-field-v4" ? 3 : finalVersion.fieldSchemaVersion === "rockdev-field-v3" ? 2 : 1,
       projectId,
       projectVersion: finalVersion.projectVersion,
       fieldSchemaVersion: finalVersion.fieldSchemaVersion,
@@ -976,7 +984,7 @@ export class MerginReconciliationService {
   }
 
   private parseRetainedOfflineBatch(row: OfflinePublicationRow): OfflineSyncBatch {
-    const parsed = RockdevOfflineSyncBatchV4Schema.safeParse(row.payload);
+    const parsed = RockdevRetainedOfflineSyncBatchSchema.safeParse(row.payload);
     if (!parsed.success || parsed.data.batchId !== row.id || parsed.data.projectId !== row.project_id ||
         row.sync_schema_version !== parsed.data.schemaVersion) {
       throw new MerginReconciliationError(
@@ -1082,7 +1090,7 @@ export class MerginReconciliationService {
       SELECT id, actor_user_id, payload
       FROM rockdev.offline_sync_batches
       WHERE project_id = $1 AND mergin_project_version = $2
-        AND sync_schema_version = 4
+        AND sync_schema_version IN (4,5)
       ORDER BY id
       LIMIT 2
       FOR SHARE
@@ -1101,7 +1109,7 @@ export class MerginReconciliationService {
         "Mergin author does not match the actor retained with its offline v3 batch",
       );
     }
-    const batch = RockdevOfflineSyncBatchV4Schema.parse(row.payload);
+    const batch = RockdevRetainedOfflineSyncBatchSchema.parse(row.payload);
     if (batch.batchId !== row.id || batch.projectId !== projectId) {
       throw new MerginReconciliationError(
         "offline_v3_identity_mismatch",
@@ -1266,7 +1274,7 @@ export class MerginReconciliationService {
     change: MerginDevelopmentPlaceUpsert,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
   ): Promise<void> {
-    if (project.field_schema_version!=="rockdev-field-v3") {
+    if (!["rockdev-field-v3","rockdev-field-v4"].includes(project.field_schema_version)) {
       throw new ChangeQuarantineError(
         "field_schema_entity_mismatch",
         "Unified development places are accepted only from rockdev-field-v3",
@@ -1716,12 +1724,6 @@ export class MerginReconciliationService {
   ): Promise<void> {
     this.requirePermission(permissions, "rockdev.boulder.add");
     if (change.payload.kind !== "BOULDER") throw new Error("unreachable container change");
-    if (parent !== null && change.payload.lifecycle !== "POTENTIAL_UNVISITED") {
-      throw new ChangeQuarantineError(
-        "unsupported_boulder_lifecycle",
-        "Canonical v2 Boulder lifecycle is inherited; its field row remains POTENTIAL_UNVISITED",
-      );
-    }
     const existing = await client.query<V2BoulderSourceRow>(`
       SELECT id, parent_place_id, name, notes, standalone_lifecycle,
              CASE WHEN location IS NULL THEN NULL ELSE ST_AsGeoJSON(location,9,0)::text END AS location,
@@ -1735,7 +1737,7 @@ export class MerginReconciliationService {
       FOR UPDATE
     `, [project.id, change.featureId, directPlaceId ?? null]);
     const boulder = existing.rows[0];
-    if (parent === null && change.payload.lifecycle !== (boulder?.standalone_lifecycle ?? "POTENTIAL_UNVISITED")) {
+    if (change.payload.lifecycle !== (boulder?.standalone_lifecycle ?? "POTENTIAL_UNVISITED")) {
       this.requirePermission(permissions, "rockdev.location.transition");
     }
     if (boulder?.tombstoned_at || (boulder?.archived_at && parent !== null)) {
@@ -1759,17 +1761,19 @@ export class MerginReconciliationService {
           id, site_id, name, notes, source_kind, source_project_id,
           source_feature_id, current_source_version, created_by, place_epoch,
           parent_place_id, location, position_source, aggregate_revision,
-          geometry_revision, creation_origin, standalone_lifecycle, archived_at
+          geometry_revision, creation_origin, standalone_lifecycle, archived_at, feature_kind, membership_mode
         ) VALUES (
           $1,NULL,$2,$3,'MERGIN',$4,$5,$6,$7,2,$8,
           CASE WHEN $9::jsonb IS NULL THEN NULL ELSE
             ST_SetSRID(ST_GeomFromGeoJSON($9::text),4326)::geometry(Point,4326) END,
           CASE WHEN $9::jsonb IS NULL THEN NULL ELSE 'MERGIN' END,
-          $10,$11,'MERGIN',$12::rockdev.place_lifecycle,CASE WHEN $8::uuid IS NULL AND $12='ARCHIVED' THEN clock_timestamp() END
+          $10,$11,'MERGIN',$12::rockdev.place_lifecycle,CASE WHEN $8::uuid IS NULL AND $12='ARCHIVED' THEN clock_timestamp() END,$13,CASE WHEN $8::uuid IS NULL THEN 'AUTOMATIC' ELSE 'MANUAL' END
         )
       `, [boulderId, change.payload.name, change.payload.notes ?? null, project.id,
         change.featureId, finalVersion.projectVersion, actorUserId, (parent?.id ?? null), point,
-        change.payload.aggregateRevision, change.payload.geometryRevision, change.payload.lifecycle]);
+        change.payload.aggregateRevision, change.payload.geometryRevision, change.payload.lifecycle,change.payload.featureKind??"BOULDER"]);
+      await recordPhysicalStage(client,this.pool,actorUserId,boulderId,batchId);
+      await reconcilePlaceGroups(client,actorUserId,batchId);
       await this.assignV2PlaceCreator(
         client, boulderId, true, project.id, change.featureId, actorUserId,
       );
@@ -1820,11 +1824,14 @@ export class MerginReconciliationService {
           archived_at = CASE WHEN $2::uuid IS NULL AND $10 = 'ARCHIVED' THEN coalesce(archived_at,clock_timestamp()) ELSE NULL END,
           current_source_version = CASE WHEN $9::boolean
             THEN current_source_version ELSE $8 END
+      ,feature_kind=$11
       WHERE id = $1
     `, [boulder.id, (parent?.id ?? null), change.payload.name, change.payload.notes ?? null,
       point, change.payload.aggregateRevision, change.payload.geometryRevision,
-      finalVersion.projectVersion, directPlaceId !== undefined, change.payload.lifecycle]);
+      finalVersion.projectVersion, directPlaceId !== undefined, change.payload.lifecycle,change.payload.featureKind??"BOULDER"]);
     if (directPlaceId) await this.setFieldProjectionSuppressed(client, false);
+    if(geometryChanged||boulder.standalone_lifecycle!==change.payload.lifecycle)await recordPhysicalStage(client,this.pool,actorUserId,boulder.id,batchId);
+    await reconcilePlaceGroups(client,actorUserId,batchId);
     await this.recordAcceptedChange(client, batchId, project.id, finalVersion, actorUserId,
       change, "boulder", boulder.id, change.payload.observedAt,
       "mergin.development_boulder.updated");
@@ -2274,8 +2281,9 @@ export class MerginReconciliationService {
 
   private fieldProjectionSnapshot(change: MerginDevelopmentPlaceUpsert,fieldSchemaVersion="rockdev-field-v3"): unknown {
     return {
-      schemaVersion: 3,
+      schemaVersion: fieldSchemaVersion==="rockdev-field-v4"?4:3,
       fieldSchemaVersion,
+      ...(fieldSchemaVersion==="rockdev-field-v4"&&change.payload.kind==="BOULDER"?{featureKind:change.payload.featureKind??"BOULDER"}:{}),
       projectionIntentId: change.payload.projectionIntentId ?? null,
       sourceFeatureId: change.featureId,
       kind: change.payload.kind,
@@ -2358,124 +2366,11 @@ export class MerginReconciliationService {
   }
 
   private async refreshV2AncestorFootprints(
-    client: PoolClient,
-    startingPlaceId: string | null,
-    actorUserId: string,
-    batchId: string,
-    boulderSourceFeatureId: string,
+    client: PoolClient, startingPlaceId: string | null, actorUserId: string,
+    batchId: string, _boulderSourceFeatureId: string,
   ): Promise<void> {
     if (startingPlaceId === null) return;
-    const ancestors = await client.query<{ id: string }>(`
-      WITH RECURSIVE chain AS (
-        SELECT id, parent_id, depth
-        FROM rockdev.development_place_containers
-        WHERE id = $1 AND tombstoned_at IS NULL
-        UNION ALL
-        SELECT parent.id, parent.parent_id, parent.depth
-        FROM rockdev.development_place_containers AS parent
-        JOIN chain AS child ON parent.id = child.parent_id
-        WHERE parent.tombstoned_at IS NULL
-      )
-      SELECT id FROM chain ORDER BY depth DESC, id
-    `, [startingPlaceId]);
-    for (const ancestor of ancestors.rows) {
-      const before = await this.lockV2ProjectionContainer(client, ancestor.id);
-      const derived = await client.query<{
-        footprint: string | null;
-        label_point: string | null;
-        curated_covers_all: boolean;
-      }>(`
-        WITH RECURSIVE descendants AS (
-          SELECT id FROM rockdev.development_place_containers WHERE id = $1
-          UNION ALL
-          SELECT child.id
-          FROM rockdev.development_place_containers AS child
-          JOIN descendants AS parent ON child.parent_id = parent.id
-          WHERE child.tombstoned_at IS NULL
-        ), located AS (
-          SELECT boulder.location
-          FROM rockdev.boulders AS boulder
-          WHERE boulder.place_epoch = 2
-            AND boulder.parent_place_id IN (SELECT id FROM descendants)
-            AND boulder.location IS NOT NULL
-            AND boulder.archived_at IS NULL AND boulder.tombstoned_at IS NULL
-        ), hull AS (
-          SELECT rockdev.derive_place_automatic_footprint($1) AS footprint
-        )
-        SELECT CASE WHEN hull.footprint IS NULL THEN NULL
-                    ELSE ST_AsGeoJSON(hull.footprint)::text END AS footprint,
-               CASE WHEN hull.footprint IS NULL THEN NULL
-                    ELSE ST_AsGeoJSON(ST_PointOnSurface(hull.footprint))::text END AS label_point,
-               coalesce(bool_and(ST_Covers(
-                 ST_SetSRID(ST_GeomFromGeoJSON($2),4326), located.location
-               )), true) AS curated_covers_all
-        FROM hull LEFT JOIN located ON true GROUP BY hull.footprint
-      `, [ancestor.id, before.footprint]);
-      const facts = derived.rows[0]!;
-      let action: "AUTOMATIC_HULL_RECOMPUTED" |
-        "AUTOMATIC_HULL_RETAINED_PROVISIONALLY" |
-        "CURATED_FOOTPRINT_AUTO_UNFROZEN";
-      let footprint = facts.footprint;
-      let labelPoint = facts.label_point;
-      let mode: V2ProjectionContainerRow["footprint_mode"] = "AUTOMATIC";
-      if (!footprint || !labelPoint) {
-        if (before.footprint_mode !== "AUTOMATIC") continue;
-        footprint = before.footprint;
-        labelPoint = before.label_point;
-        mode = "PROVISIONAL";
-        action = "AUTOMATIC_HULL_RETAINED_PROVISIONALLY";
-      } else if (before.footprint_mode === "CURATED") {
-        if (facts.curated_covers_all) continue;
-        action = "CURATED_FOOTPRINT_AUTO_UNFROZEN";
-      } else {
-        const changed = await client.query<{ changed: boolean }>(`
-          SELECT NOT ST_Equals(
-            ST_SetSRID(ST_GeomFromGeoJSON($1),4326),
-            ST_SetSRID(ST_GeomFromGeoJSON($2),4326)::geometry(Polygon,4326)
-          ) OR $3::text <> 'AUTOMATIC' AS changed
-        `, [before.footprint, footprint, before.footprint_mode]);
-        if (changed.rows[0]?.changed !== true) continue;
-        action = "AUTOMATIC_HULL_RECOMPUTED";
-      }
-      await client.query(`
-        UPDATE rockdev.development_place_containers
-        SET footprint = ST_SetSRID(ST_GeomFromGeoJSON($2),4326)::geometry(Polygon,4326),
-            label_point = ST_SetSRID(ST_GeomFromGeoJSON($3),4326)::geometry(Point,4326),
-            footprint_mode = $4::rockdev.place_footprint_mode,
-            aggregate_revision = aggregate_revision + 1,
-            geometry_revision = geometry_revision + 1
-        WHERE id = $1
-      `, [ancestor.id, footprint, labelPoint, mode]);
-      const after = await this.loadV2ProjectionContainer(client, ancestor.id);
-      const basis = {
-        action,
-        intakeBatchId: batchId,
-        boulderSourceFeatureId,
-        previousGeometryRevision: Number(before.geometry_revision),
-      };
-      await client.query(`
-        INSERT INTO rockdev.place_geometry_revisions (
-          id, place_id, geometry_revision, label_point, footprint, footprint_mode,
-          basis, basis_sha256, actor_user_id
-        ) VALUES (
-          $1,$2,$3,ST_SetSRID(ST_GeomFromGeoJSON($4),4326)::geometry(Point,4326),
-          ST_SetSRID(ST_GeomFromGeoJSON($5),4326)::geometry(Polygon,4326),
-          $6::rockdev.place_footprint_mode,$7::jsonb,$8,$9
-        )
-      `, [randomUUID(), ancestor.id, after.geometry_revision, after.label_point,
-        after.footprint, after.footprint_mode, JSON.stringify(basis),
-        this.digest(basis), actorUserId]);
-      await client.query(`
-        INSERT INTO rockdev.place_actions (
-          id, mutation_id, action_kind, target_place_id, actor_user_id,
-          request_sha256, response_snapshot, previous_aggregate_revision,
-          aggregate_revision, occurred_at
-        ) VALUES ($1,$2,$3::rockdev.place_action_kind,$4,$5,$6,$7::jsonb,$8,$9,clock_timestamp())
-      `, [randomUUID(), randomUUID(), action, ancestor.id, actorUserId,
-        this.digest(basis), JSON.stringify(this.v2ContainerActionSnapshot(after)),
-        before.aggregate_revision, after.aggregate_revision]);
-      await this.enqueueMerginContainerProjection(client, after);
-    }
+    await refreshGroupFootprints(client, actorUserId, batchId);
   }
 
   private async enqueueMerginContainerProjection(
@@ -2483,7 +2378,7 @@ export class MerginReconciliationService {
     place: V2ProjectionContainerRow,
   ): Promise<void> {
     if (place.source_kind !== "MERGIN") return;
-    const targetProjectId = "rockdev-field-v3";
+    const targetProjectId = "rockdev-field-v4";
     const sourceFeatureId = place.source_project_id === targetProjectId
       ? place.source_feature_id
       : place.id;
@@ -2507,8 +2402,8 @@ export class MerginReconciliationService {
     }
     const intentId = randomUUID();
     const snapshot = FieldProjectionSnapshotSchema.parse({
-      schemaVersion: 3,
-      fieldSchemaVersion: "rockdev-field-v3",
+      schemaVersion: 4,
+      fieldSchemaVersion: "rockdev-field-v4",
       projectionIntentId: intentId,
       sourceFeatureId,
       kind: place.kind,
@@ -2526,7 +2421,7 @@ export class MerginReconciliationService {
         id, target_project_id, field_schema_version, container_place_id,
         place_kind, place_aggregate_revision, place_geometry_revision,
         source_feature_id, assigned_actor_user_id, place_snapshot, intent_sha256
-      ) VALUES ($1,$2,'rockdev-field-v3',$3,$4,$5,$6,$7,$8,$9::jsonb,$10)
+      ) VALUES ($1,$2,'rockdev-field-v4',$3,$4,$5,$6,$7,$8,$9::jsonb,$10)
       ON CONFLICT (target_project_id, source_feature_id, place_aggregate_revision)
       DO NOTHING RETURNING id
     `, [intentId, targetProjectId, place.id, place.kind, snapshot.aggregateRevision,
@@ -2716,7 +2611,7 @@ export class MerginReconciliationService {
 export function deriveOfflineV3PlaceDeltas(
   input: unknown,
 ): ReadonlyMap<string, OfflineV3PlaceDelta> {
-  const batch = RockdevOfflineSyncBatchV4Schema.parse(input);
+  const batch = RockdevRetainedOfflineSyncBatchSchema.parse(input);
   const creationFeatures = new Map<string, string>();
   const deltas = new Map<string, OfflineV3PlaceDelta>();
   const resolveFeatureId = (reference: {

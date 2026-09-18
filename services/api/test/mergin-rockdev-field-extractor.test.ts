@@ -13,7 +13,7 @@ import type { MerginGeoPackageExtractionInput } from
   "../src/rockdev/mergin-ce-2025-7-3-http-transport.js";
 
 const schemaSql = await readFile(
-  new URL("../../../ops/mergin-project-v3/rockdev-field-v3.sql", import.meta.url),
+  new URL("../../../ops/mergin-project-v4/rockdev-field-v4.sql", import.meta.url),
   "utf8",
 );
 const REGION_ID = "018fd3dd-7f55-7c33-b2c7-66c6f7f15001";
@@ -30,7 +30,7 @@ afterEach(async () => {
 });
 
 async function geoPackage(mutate?: (database: DatabaseSync) => void): Promise<Uint8Array> {
-  const workspace = await mkdtemp(join(tmpdir(), "topomare-field-v3-extractor-test-"));
+  const workspace = await mkdtemp(join(tmpdir(), "topomare-field-v4-extractor-test-"));
   workspaces.push(workspace);
   const path = join(workspace, "rockdev.gpkg");
   const database = new DatabaseSync(path);
@@ -40,7 +40,7 @@ async function geoPackage(mutate?: (database: DatabaseSync) => void): Promise<Ui
       INSERT INTO development_places (
         id, kind, parent_id, name, lifecycle, aggregate_revision,
         geometry_revision, notes, observed_at, projection_intent_id, geom
-      ) VALUES (?, ?, ?, ?, 'POTENTIAL_UNVISITED', ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, 'DEVELOPMENT_STARTED', ?, ?, ?, ?, ?, ?)
     `);
     insert.run(REGION_ID, "REGION", null, "Praia da Califórnia", 4, 3, null,
       "2026-09-07T08:00:00.000Z", INTENT_ID, geoPackagePoint(-9.102, 38.443));
@@ -68,7 +68,7 @@ function input(bytes: Uint8Array): MerginGeoPackageExtractionInput {
   return {
     providerNamespace: "topomare-ce",
     upstreamProjectId: randomUUID(),
-    projectPath: "topomare/rockdev-field-v3",
+    projectPath: "topomare/rockdev-field-v4",
     projectVersion: 7,
     expectedFieldSchemaVersion: ROCKDEV_FIELD_SCHEMA,
     merginAuthor: "field-scout",
@@ -85,10 +85,10 @@ function input(bytes: Uint8Array): MerginGeoPackageExtractionInput {
   };
 }
 
-describe("Rockdev field-v3 GeoPackage extractor", () => {
+describe("Rockdev field-v4 GeoPackage extractor", () => {
   it("uses the current extractor through the actual worker entry point",async()=>{
     const value=input(await geoPackage());
-    expect((await createRockdevFieldGeoPackageExtractor()(value)).fieldSchemaVersion).toBe("rockdev-field-v3");
+    expect((await createRockdevFieldGeoPackageExtractor()(value)).fieldSchemaVersion).toBe("rockdev-field-v4");
   });
 
   it.each(["rockdev-field-v1","rockdev-field-v2","future-field-schema"])("rejects registered schema %s before accessing native bytes",async(version)=>{
@@ -122,7 +122,7 @@ describe("Rockdev field-v3 GeoPackage extractor", () => {
   it("extracts the unified hierarchy and protected photo metadata deterministically", async () => {
     const result = await createRockdevFieldGeoPackageExtractor()(input(await geoPackage()));
 
-    expect(result.fieldSchemaVersion).toBe("rockdev-field-v3");
+    expect(result.fieldSchemaVersion).toBe("rockdev-field-v4");
     expect(result.changes).toHaveLength(5);
     expect(result.changes[0]).toEqual({
       operation: "UPSERT",
@@ -132,7 +132,7 @@ describe("Rockdev field-v3 GeoPackage extractor", () => {
         kind: "REGION",
         parentFeatureId: null,
         name: "Praia da Califórnia",
-        lifecycle: "POTENTIAL_UNVISITED",
+        lifecycle: "DEVELOPMENT_STARTED",
         aggregateRevision: 4,
         geometryRevision: 3,
         location: { type: "Point", coordinates: [-9.102, 38.443] },
@@ -146,9 +146,10 @@ describe("Rockdev field-v3 GeoPackage extractor", () => {
       featureId: BOULDER_ID,
       payload: {
         kind: "BOULDER",
+        featureKind: "BOULDER",
         parentFeatureId: SECTOR_ID,
         name: "Wave",
-        lifecycle: "POTENTIAL_UNVISITED",
+        lifecycle: "DEVELOPMENT_STARTED",
         aggregateRevision: 1,
         geometryRevision: 1,
         notes: "Dry landing",

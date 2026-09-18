@@ -1,5 +1,5 @@
 import {osmSources} from '../../apps/rockdev-web/test/osm-fixture.ts';
-import { DiscoveryCandidateSchema, RockdevPlaceV3Schema, DiscoveryMapPageSchema, DiscoveryStatusSchema, RockdevBootstrapV4Schema,
+import { DiscoveryCandidateSchema, RockdevPlaceV4Schema, DiscoveryMapPageSchema, DiscoveryStatusSchema, RockdevBootstrapV4Schema,
   RockdevMapCatalogV4Schema, RockdevPlaceFeedResponseSchema,
   RockdevCoverageResponseV4Schema, RockdevCoverageStatusV4Schema } from "@topomare/rockdev-contracts";
 
@@ -42,8 +42,8 @@ export const catalog = RockdevMapCatalogV4Schema.parse({ schemaVersion: 4,
     urlTemplate: "https://browser-fixture.invalid/tiles/{z}/{x}/{y}.png", tileSize: 256, mosaic: true,
   }],
 });
-export const places = RockdevPlaceFeedResponseSchema.parse({ schemaVersion: 3,
-  contract: "topomare.rockdev.places.v3", places: [], truncated: false });
+export const places = RockdevPlaceFeedResponseSchema.parse({ schemaVersion: 4,
+  contract: "topomare.rockdev.places.v4", places: [], truncated: false });
 export const reviewCandidate = DiscoveryCandidateSchema.parse({...candidatePage.candidates[0],reviewedPlaceId:null,
   footprint:area,base:null,sourceFace:null,excluded:false,exclusionReasons:[],reasonCodes:[],reviewFlags:[],
   metrics:{heightMetres:3,heightUncertaintyMetres:null,faceSlopeDegrees:null,baseMeanSlopeDegrees:null,
@@ -51,10 +51,10 @@ export const reviewCandidate = DiscoveryCandidateSchema.parse({...candidatePage.
   geology:{lithologies:[],contexts:[],behavior:[],coverage:'MISSING',composition:'UNSPECIFIED',conflictingObjectEvidence:false},
   geologicalGate:{decision:'NO_VETO',scoreContribution:0,reasonCodes:[],evidenceIds:[]},evidence:[],
   observationRevision:0,createdAt:'2026-09-17T12:00:00.000Z'});
-export function reviewedPlace(body) {return RockdevPlaceV3Schema.parse({
-  placeId:'30000000-0000-4000-8000-000000000001',name:body.name,kind:'BOULDER',source:'DIRECT',
+export function reviewedPlace(body) {return RockdevPlaceV4Schema.parse({
+  placeId:'30000000-0000-4000-8000-000000000001',name:body.name,kind:'BOULDER',featureKind:'BOULDER',source:'DIRECT',
   lifecycle:body.lifecycle,parentPlaceId:null,depth:0,location:reviewCandidate.location,positionSource:'MANUAL',
-  originatingCandidateId:null,notes:body.reason,aggregateRevision:1,geometryRevision:1,
+  originatingCandidateId:null,aggregateRevision:1,geometryRevision:1,
   createdAt:reviewCandidate.createdAt,updatedAt:reviewCandidate.createdAt,
   management:{renameMode:'DIRECT',deletion:{status:'BLOCKED',blockers:['HAS_DISCOVERY_EVIDENCE']}}});}
 export const coverage = RockdevCoverageResponseV4Schema.parse({ schemaVersion: 4,

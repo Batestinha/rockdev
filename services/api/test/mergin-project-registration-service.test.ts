@@ -11,7 +11,7 @@ const request: MerginProjectRegistrationRequest = {
   providerNamespace: "topomare-ce",
   upstreamProjectId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
   projectPath: "field/rockdev",
-  fieldSchemaVersion: "rockdev-field-v3",
+  fieldSchemaVersion: "rockdev-field-v4",
   registrarUserId: "91000000-0000-4000-8000-000000000001",
   provisioningOperationId: 41,
   enabled: false,

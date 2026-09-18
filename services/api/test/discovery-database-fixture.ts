@@ -6,7 +6,7 @@ import type { DatabasePool } from "../src/database.js";
  * savepoints, not mocked successful queries or disabled database guards. */
 export async function discoveryDatabaseFixture(file: string, run: (client: PoolClient, pool: DatabasePool) => Promise<void>) {
   const url = new URL((await readFile(file, "utf8")).trim());
-  if (url.hostname !== "127.0.0.1" || url.port !== "55487" || url.pathname !== "/rockdev")
+  if (url.hostname !== "127.0.0.1" || !(["55487","55488"].includes(url.port)) || url.pathname !== "/rockdev")
     throw new Error("dedicated discovery PostgreSQL fixture required");
   const pool = new pg.Pool({ connectionString: url.toString(), max: 1 });
   const client = await pool.connect();

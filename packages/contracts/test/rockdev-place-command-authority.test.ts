@@ -23,7 +23,7 @@ describe("versioned place command authority", () => {
   });
   it("rejects browser credentials, offline purposes, unknown fields and impossible operations", () => {
     for (const extra of [{ credential: { kind: "BEARER", authorization: "Bearer human" } }, { purpose: "ROCKDEV_OFFLINE_SYNC" },
-      { permission: "rockdev.admin" }, { operation: "LIFECYCLE", placeKind: "BOULDER" }, { operation: "BOULDER_POSITION" },
+      { permission: "rockdev.admin" }, { operation: "CONTAINER_GEOMETRY", placeKind: "BOULDER" }, { operation: "BOULDER_POSITION" },
       { expectedSourceProjectVersion: Number.MAX_SAFE_INTEGER }]) {
       expect(Request.safeParse({ ...publication, ...extra }).success).toBe(false);
     }

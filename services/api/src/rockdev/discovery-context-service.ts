@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { DiscoveryObservationRequestSchema, UuidSchema, type DiscoveryKind } from "@topomare/rockdev-contracts";
+import { DiscoveryStoredObservationSchema, UuidSchema, type DiscoveryKind } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { discoveryArtificialExclusions, discoveryGeology } from "./discovery-geology-service.js";
 import { verifiedObservationGeology } from "./discovery-observation-geology.js";
@@ -38,8 +38,8 @@ export async function refreshDiscoveryContexts(client:PoolClient,raw:{limit?:num
   const sourceState={contextEpoch:epoch,snapshots:sources.slice(0,1000),truncated:sources.length>1000};
   let refreshed=0;
   for(const row of rows.rows) {
-    const observation=row.observation_id?DiscoveryObservationRequestSchema.parse(row.observation):undefined;
-    const observedGeology=observation?await verifiedObservationGeology(client,row.actor_user_id!,observation):undefined;
+    const observation=row.observation_id?DiscoveryStoredObservationSchema.parse(row.observation):undefined;
+    const observedGeology=observation&&observation.method!=="PLACE_STAGE"?await verifiedObservationGeology(client,row.actor_user_id!,observation):undefined;
     const footprint=observation?.footprint??row.footprint,sourceFace=row.payload.sourceFace??null,base=row.payload.base??null;
     const location=observation?.location??row.location;
     const geology=await discoveryGeology(client,row.kind==="BOULDER"?footprint:sourceFace??footprint,row.kind,observedGeology);

@@ -35,7 +35,7 @@ export const MerginProjectRegistrationRequestSchema = z
     providerNamespace: NonEmptyIdentifierSchema,
     upstreamProjectId: UuidSchema,
     projectPath: MerginProjectPathSchema,
-    fieldSchemaVersion: z.literal("rockdev-field-v3"),
+    fieldSchemaVersion: z.literal("rockdev-field-v4"),
     registrarUserId: UuidSchema,
     provisioningOperationId: z.number().int().positive().safe(),
     // A project is registered disabled. Provisioning activates it only after

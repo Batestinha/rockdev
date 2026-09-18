@@ -356,7 +356,7 @@ export class DiscoveryService {
     }),signal);
   }
   async candidate(id:string):Promise<DiscoveryCandidate|undefined> {
-    const row=(await this.pool.query<CandidateRow>(`SELECT c.*,review.place_id reviewed_place_id,coalesce(container.lifecycle,parent.lifecycle,boulder.standalone_lifecycle)::text place_lifecycle,ST_AsGeoJSON(c.location)::jsonb location,ST_AsGeoJSON(c.footprint)::jsonb footprint
+    const row=(await this.pool.query<CandidateRow>(`SELECT c.*,review.place_id reviewed_place_id,coalesce(container.lifecycle,boulder.standalone_lifecycle)::text place_lifecycle,ST_AsGeoJSON(c.location)::jsonb location,ST_AsGeoJSON(c.footprint)::jsonb footprint
       FROM rockdev.discovery_candidates requested CROSS JOIN LATERAL rockdev.discovery_effective_candidate_read(ARRAY[requested.object_id]) c
       LEFT JOIN rockdev.discovery_place_reviews review ON review.object_id=c.object_id
       LEFT JOIN rockdev.development_place_containers container ON container.id=review.place_id

@@ -85,7 +85,14 @@ export const MerginDevelopmentPlacePayloadV3Schema = MerginDevelopmentPlacePaylo
   if (place.kind === "REGION" && place.parentFeatureId !== null) context.addIssue({code:z.ZodIssueCode.custom,path:["parentFeatureId"],message:"Regions cannot have parents"});
   if (place.kind !== "BOULDER" && (place.notes !== undefined || place.location === null)) context.addIssue({code:z.ZodIssueCode.custom,message:"Container points are required; notes belong to Boulders"});
 });
-export const MerginDevelopmentPlacePayloadSchema = MerginDevelopmentPlacePayloadV3Schema;
+export const MerginDevelopmentPlacePayloadV4Schema = MerginDevelopmentPlacePayloadV2Schema.innerType().extend({
+  kind:z.enum(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA"]),featureKind:z.enum(["BOULDER","LOW_CLIFF"]).optional(),
+}).superRefine((place,context)=>{
+  if(["REGION","SEARCH_AREA"].includes(place.kind)&&place.parentFeatureId!==null)context.addIssue({code:"custom",message:"Regions and search areas cannot have parents"});
+  if(place.kind!=="BOULDER"&&(place.notes!==undefined||place.featureKind!==undefined||place.location===null))context.addIssue({code:"custom",message:"Physical subtype and notes belong to physical objects; other places require a point"});
+  if(place.kind==='SEARCH_AREA'&&!['POTENTIAL_UNVISITED','BUSTED'].includes(place.lifecycle))context.addIssue({code:"custom",message:"Search areas can only be Potential or Busted"});
+});
+export const MerginDevelopmentPlacePayloadSchema = MerginDevelopmentPlacePayloadV4Schema;
 export type MerginDevelopmentPlacePayload = z.infer<
   typeof MerginDevelopmentPlacePayloadSchema
 >;
@@ -206,12 +213,18 @@ export const MerginChangesetEnvelopeV2Schema = MerginChangesetEnvelopeV1Schema.i
 }).superRefine((envelope,context)=>{
   const seen=new Set<string>();
   for(const [index,change] of envelope.changes.entries()) {
+    if(change.operation==='UPSERT'&&change.entityKind==='DEVELOPMENT_PLACE'&&!MerginDevelopmentPlacePayloadV3Schema.safeParse(change.payload).success)context.addIssue({code:'custom',path:['changes',index],message:'Field-v3 place shape is invalid'});
     const key=`${change.entityKind}:${change.featureId}`;
     if(seen.has(key))context.addIssue({code:z.ZodIssueCode.custom,path:["changes",index],message:"Duplicate feature operation"});
     seen.add(key);
   }
 });
-export const MerginChangesetEnvelopeSchema = z.union([MerginChangesetEnvelopeV1Schema,MerginChangesetEnvelopeV2Schema]);
+export const MerginChangesetEnvelopeV3Schema = MerginChangesetEnvelopeV2Schema.innerType().extend({
+  schemaVersion:z.literal(3),fieldSchemaVersion:z.literal("rockdev-field-v4"),
+}).superRefine((envelope,context)=>{
+  if(new Set(envelope.changes.map(c=>`${c.entityKind}:${c.featureId}`)).size!==envelope.changes.length)context.addIssue({code:"custom",message:"Duplicate feature operation"});
+});
+export const MerginChangesetEnvelopeSchema = z.union([MerginChangesetEnvelopeV1Schema,MerginChangesetEnvelopeV2Schema,MerginChangesetEnvelopeV3Schema]);
 
 export const RockdevPhotoUploadIntentRequestSchema = z
   .object({

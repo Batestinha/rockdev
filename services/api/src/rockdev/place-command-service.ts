@@ -16,7 +16,7 @@ import type { AccessService } from "../access-service.js";
 type Queryable = Pick<DatabasePool, "query">;
 type Operation = RockdevPlaceMerginCommandRequest["operation"];
 interface Target {
-  id: string; kind: "REGION" | "AREA" | "SECTOR" | "BOULDER"; parent_id: string | null;
+  id: string; kind: "REGION" | "AREA" | "SECTOR" | "BOULDER" | "SEARCH_AREA"; parent_id: string | null;
   source_kind: "DIRECT" | "MERGIN"; origin: string; source_project_id: string | null; source_feature_id: string | null;
   name: string; lifecycle: string; located: boolean; aggregate_revision: string; geometry_revision: string;
   created_by: string; deleted: boolean;
@@ -66,7 +66,7 @@ export class RockdevPlaceCommandService {
     return this.queue(actorId,placeId,parsed.data);
   }
 
-  async queue(actorIdInput: string, placeIdInput: string, input: unknown): Promise<RockdevPlaceMerginCommandResponse> {
+  async queue(actorIdInput: string, placeIdInput: string, input: unknown, transaction?:PoolClient): Promise<RockdevPlaceMerginCommandResponse> {
     const actorId = UuidSchema.parse(actorIdInput), placeId = UuidSchema.parse(placeIdInput);
     const request = RockdevPlaceMerginCommandRequestSchema.parse(input);
     await this.requireView(actorId);
@@ -77,9 +77,9 @@ export class RockdevPlaceCommandService {
     if (!await this.available(this.pool)) throw new RockdevPlaceCommandError("command_workflows_unavailable","place command migration is not available");
     const requestSha256 = digest(request);
     if (Buffer.byteLength(canonicalJson(request)) > 500*1024) throw new RockdevPlaceCommandError("invalid_geometry","command evidence exceeds its bounded envelope");
-    const client = await this.pool.connect();
+    const client = transaction ?? await this.pool.connect();
     try {
-      await client.query("BEGIN");
+      if(!transaction)await client.query("BEGIN");
       await client.query("SET LOCAL statement_timeout='15s'");
       await client.query("SET LOCAL lock_timeout='5s'");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`rockdev:place-command-mutation:${actorId}:${request.mutationId}`]);
@@ -89,7 +89,7 @@ export class RockdevPlaceCommandService {
           throw new RockdevPlaceCommandError("idempotency_conflict","mutation UUID already identifies different place command work");
         }
         const response = RockdevPlaceMerginCommandResponseSchema.parse({command:this.record(prior.rows[0]),replayed:true});
-        await client.query("COMMIT");
+        if(!transaction)await client.query("COMMIT");
         return response;
       }
       // Pausing admission preserves exact retries and history for already retained work.
@@ -134,6 +134,7 @@ export class RockdevPlaceCommandService {
           request.operation,request,requestSha256]);
       const row = (await client.query<CommandRow>(`${commandSelect} WHERE command.id=$1`,[commandId])).rows[0];
       if (!row) throw new Error("queued command and status were not retained atomically");
+      if(request.reason){
       const detailId = randomUUID();
       const detail = RockdevPlaceActionDetailSchema.parse({schemaVersion:1,contract:"topomare.rockdev.place-action-detail.v1",
         detailId,actionId:commandId,actionSource:"MERGIN_COMMAND",placeId,actor:{kind:"PLATFORM_USER",subject:actorId},
@@ -141,13 +142,14 @@ export class RockdevPlaceCommandService {
         requestSha256,sourceEvidenceSha256:row.basis_sha256,occurredAt:row.created_at.toISOString()});
       await client.query("INSERT INTO rockdev.place_action_details(id,mergin_command_id,detail,detail_sha256) VALUES ($1,$2,$3,$4)",
         [detailId,commandId,detail,digest(detail)]);
+      }
       const response = RockdevPlaceMerginCommandResponseSchema.parse({command:this.record(row),replayed:false});
-      await client.query("COMMIT");
+      if(!transaction)await client.query("COMMIT");
       return response;
     } catch (error) {
-      await client.query("ROLLBACK").catch(()=>undefined);
+      if(!transaction)await client.query("ROLLBACK").catch(()=>undefined);
       throw this.databaseError(error);
-    } finally { client.release(); }
+    } finally { if(!transaction)client.release(); }
   }
 
   async get(actorId: string, placeIdInput: string, commandIdInput: string) {
@@ -199,7 +201,7 @@ export class RockdevPlaceCommandService {
     const blocked = (reason: RockdevPlaceCommandBlockReason): RockdevPlaceActionCapability => ({transport:"BLOCKED",reason});
     if (target.deleted) return blocked("place_deleted");
     if (operation === "BOULDER_POSITION" && target.kind !== "BOULDER" || operation === "CONTAINER_GEOMETRY" && target.kind === "BOULDER" ||
-      operation === "LIFECYCLE" && target.kind === "BOULDER" && target.parent_id !== null) return blocked("invalid_place_kind");
+      operation === "LIFECYCLE" && !["BOULDER","SEARCH_AREA"].includes(target.kind)) return blocked("invalid_place_kind");
     if (operation === "CONTAINER_GEOMETRY" && !permission.curate) return blocked("permission_denied");
     if (operation === "LIFECYCLE" && !permission.transition) return blocked("permission_denied");
     if (operation === "BOULDER_POSITION") {
@@ -240,7 +242,7 @@ export class RockdevPlaceCommandService {
         JOIN rockdev.current_field_project_route r ON r.project_id=p.id AND r.field_schema_version=p.field_schema_version AND r.accepts_new_work
         JOIN rockdev.mergin_project_memberships m ON m.project_id=p.id AND m.user_id=$2 AND m.active AND m.role IN ('writer','editor')
         JOIN rockdev.mergin_account_projections a ON a.user_id=m.user_id AND a.mergin_username=m.mergin_username AND a.active
-        WHERE p.id=$3 AND p.field_schema_version = 'rockdev-field-v3' AND p.enabled AND p.last_reconciled_version>=0) AS available,
+        WHERE p.id=$3 AND p.field_schema_version IN ('rockdev-field-v3','rockdev-field-v4') AND p.enabled AND p.last_reconciled_version>=0) AS available,
       (SELECT last_reconciled_version::text FROM rockdev.mergin_projects WHERE id=$3) AS source_version,
       EXISTS(SELECT 1 FROM rockdev.place_field_assignments_v2 WHERE coalesce(container_place_id,boulder_id)=$1
         AND actor_user_id=$2 AND project_id=$3 AND source_feature_id=$5

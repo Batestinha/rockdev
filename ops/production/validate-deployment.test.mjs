@@ -33,7 +33,7 @@ test("production provisioning accepts the real active cohort without a disabled 
     m => { m.accounts[0].credentialFile = "/run/secrets/unrelated"; },
     m => { m.projects[0].fieldSchemaVersion = "rockdev-field-v1"; },
     m => { m.projects[0].localProjectId = "rockdev-field"; },
-    m => { m.projects[0].memberships[0].state = "revoked"; },
+    m => { m.projects[0].memberships[0].state = "active"; },
     m => { m.operatorTopomareUserId = m.accounts[0].topomareUserId; },
   ]) {
     const changed = structuredClone(manifest); mutate(changed);
@@ -500,8 +500,8 @@ test("Drawpile media control uses the Rockdev origin, distinct from protected re
 
 test("Mergin browser session handoff stays on the bounded API-to-Mergin network", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID, "rockdev-field-v3");
-  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH, "topomare/rockdev-field-v3");
+  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID, "rockdev-field-v4");
+  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH, "topomare/rockdev-field-v4");
   const disconnected = structuredClone(model);
   delete disconnected.services.api.networks["mergin-http"];
   assert.throws(() => validateRenderedCompose(disconnected, environment, { allowExample: true }),

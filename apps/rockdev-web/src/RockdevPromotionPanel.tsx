@@ -1,4 +1,4 @@
-import type { PlacePromotionHistory,PlacePromotionReadiness,RockdevPlaceV3, RockdevPlacePromotionSnapshotV3, RockdevPlacePromotionSubmissionResponse } from "@topomare/rockdev-contracts";
+import type { PlacePromotionHistory,PlacePromotionReadiness,RockdevPlaceV4, RockdevPlacePromotionSnapshotV3, RockdevPlacePromotionSubmissionResponse } from "@topomare/rockdev-contracts";
 import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Input, Select, Space, Typography } from "antd";
 import { ExternalLink, FileCheck2, Send } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -7,7 +7,7 @@ import { loadPromotionHistory,loadPromotionReadiness,createPromotionSnapshot, lo
 import {PromotionMediaPreview} from './PromotionMediaPreview.js';
 
 export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalogReviewConfigurationError }: {
-  place: RockdevPlaceV3;
+  place: RockdevPlaceV4;
   catalogReviewUrlTemplate?: string;
   catalogReviewConfigurationError?: string;
 }) {

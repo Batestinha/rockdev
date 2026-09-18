@@ -1,4 +1,4 @@
-import { DiscoveryObservationRequestSchema, GeologicalAssessmentSchema, type GeologicalAssessment } from "@topomare/rockdev-contracts";
+import { DiscoveryStoredObservationSchema, GeologicalAssessmentSchema, type GeologicalAssessment } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { refreshDiscoveryContexts } from "./discovery-context-service.js";
 import { discoveryGeology } from "./discovery-geology-service.js";
@@ -27,9 +27,9 @@ export async function freezeDiscoveryObjectContexts(client:PoolClient,ids:readon
       if(!assessment&&row.observation&&row.actor_user_id) {
         // A human can mark a missed object before either detector finds it.
         // Its earlier merged assessment may predate the current geological map.
-        const observed=DiscoveryObservationRequestSchema.parse(row.observation);
+        const observed=DiscoveryStoredObservationSchema.parse(row.observation);
         assessment=(await discoveryGeology(client,observed.footprint??row.footprint,observed.kind,
-          await verifiedObservationGeology(client,row.actor_user_id,observed))).assessment;
+          observed.method==="PLACE_STAGE"?undefined:await verifiedObservationGeology(client,row.actor_user_id,observed))).assessment;
       }
       result[row.object_id]=[...new Set(assessment?.contexts.map(context=>context.kind)??[])];
     }

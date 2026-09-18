@@ -20,10 +20,10 @@ const BasisBase = {
   sourceProjectId:z.string().min(1).max(255),sourceFeatureId:UuidSchema,
 };
 export const PlaceCommandBasisSchema = z.discriminatedUnion("kind",[
-  z.object({...BasisBase,kind:z.enum(["REGION","AREA","SECTOR"]),lifecycle:RockdevPlaceLifecycleSchema,
+  z.object({...BasisBase,kind:z.enum(["REGION","AREA","SECTOR","SEARCH_AREA"]),lifecycle:RockdevPlaceLifecycleSchema,
     labelPoint:GeoJsonPointSchema,footprint:RockdevPlaceGeometryUpdateRequestSchema.shape.footprint,
     footprintMode:z.enum(["AUTOMATIC","CURATED","PROVISIONAL"])}).strict(),
-  z.object({...BasisBase,kind:z.literal("BOULDER"),parentId:UuidSchema.nullable(),lifecycle:RockdevPlaceLifecycleSchema.optional(),location:GeoJsonPointSchema.nullable(),
+  z.object({...BasisBase,kind:z.literal("BOULDER"),featureKind:z.enum(["BOULDER","LOW_CLIFF"]).optional(),parentId:UuidSchema.nullable(),lifecycle:RockdevPlaceLifecycleSchema.optional(),location:GeoJsonPointSchema.nullable(),
     positionSource:z.enum(["MANUAL","GPS","MERGIN","DETECTOR"]).nullable()}).strict(),
 ]);
 export type PlaceCommandBasis = z.infer<typeof PlaceCommandBasisSchema>;
@@ -84,7 +84,7 @@ export function validatePlaceCommandPublication(value:unknown):PlaceCommandPubli
     (basis.kind==="REGION"&&basis.parentId!==null)||(basis.parentId===null)!==(input.parentFeatureId===null)) {
     return failure("command_evidence_mismatch","Command identity, basis, revisions or digests differ");
   }
-  if (basis.kind==="BOULDER" && basis.parentId===null && (basis.lifecycle===undefined || command.source.fieldSchemaVersion!=="rockdev-field-v3")) return failure("command_evidence_mismatch","Standalone Boulder requires field-v3 lifecycle evidence");
+  if (basis.kind==="BOULDER" && basis.parentId===null && (basis.lifecycle===undefined || !["rockdev-field-v3","rockdev-field-v4"].includes(command.source.fieldSchemaVersion))) return failure("command_evidence_mismatch","Standalone Boulder requires field-v3 lifecycle evidence");
   const expected:Record<string,unknown>={...basis,aggregateRevision:basis.aggregateRevision+1,
     geometryRevision:basis.geometryRevision+(["BOULDER_POSITION","CONTAINER_GEOMETRY"].includes(request.operation)?1:0)};
   if(request.operation==="RENAME") expected.name=request.name;
@@ -170,7 +170,7 @@ function readNative(database:DatabaseSync,input:PlaceCommandPublicationInput,sta
   const row=database.prepare("SELECT * FROM development_places WHERE id=?").get(state.sourceFeatureId) as unknown as NativeRow|undefined;
   if(!row||row.kind!==state.kind||row.parent_id!==input.parentFeatureId||row.name!==state.name||
     row.aggregate_revision!==state.aggregateRevision||row.geometry_revision!==state.geometryRevision||
-    ((state.kind!=="BOULDER"||state.parentId===null)&&row.lifecycle!==state.lifecycle)||
+    (state.lifecycle!==undefined&&row.lifecycle!==state.lifecycle)||
     !serializedGeometryMatches(nativePoint(row.geom),state.kind==="BOULDER"?state.location:state.labelPoint)) {
     return failure("native_basis_mismatch","Native place differs from the exact retained command basis or result");
   }
@@ -193,7 +193,7 @@ export function applyPlaceCommand(database:DatabaseSync,value:unknown):void {
     const geometryChanged=["BOULDER_POSITION","CONTAINER_GEOMETRY"].includes(request.operation);
     const updated=database.prepare(`UPDATE development_places SET name=?,lifecycle=?,aggregate_revision=?,geometry_revision=?,
       observed_at=?,geom=? WHERE id=? AND aggregate_revision=? AND geometry_revision=?`).run(
-      result.name,result.kind==="BOULDER"&&result.parentId!==null?before.lifecycle:result.lifecycle!,result.aggregateRevision,result.geometryRevision,
+      result.name,result.lifecycle??before.lifecycle,result.aggregateRevision,result.geometryRevision,
       request.operation==="BOULDER_POSITION"?(request.observedAt??before.observed_at):before.observed_at,
       geometryChanged?(location===null?null:geoPackagePoint(location.coordinates[0],location.coordinates[1])):before.geom,
       result.sourceFeatureId,input.basis.aggregateRevision,input.basis.geometryRevision);

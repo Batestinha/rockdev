@@ -13,7 +13,7 @@ const CommandBindingSchema = z.object({
   actorUserId: UuidSchema,
   projectId: NonEmptyIdentifierSchema,
   placeId: UuidSchema,
-  placeKind: z.enum(["REGION", "AREA", "SECTOR", "BOULDER"]),
+  placeKind: z.enum(["REGION", "AREA", "SECTOR", "BOULDER", "SEARCH_AREA"]),
   sourceFeatureId: UuidSchema,
   operation: z.enum(["RENAME", "LIFECYCLE", "BOULDER_POSITION", "CONTAINER_GEOMETRY"]),
   expectedSourceProjectVersion: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER - 1),
@@ -37,7 +37,7 @@ function validateBinding(
   context: z.RefinementCtx,
 ): void {
   if ((request.operation === "BOULDER_POSITION" && request.placeKind !== "BOULDER") ||
-    (["LIFECYCLE", "CONTAINER_GEOMETRY"].includes(request.operation) && request.placeKind === "BOULDER")) {
+    (request.operation === "CONTAINER_GEOMETRY" && request.placeKind === "BOULDER")) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["operation"], message: "operation and place kind differ" });
   }
   if (request.stage === "RECONCILIATION" && request.sourceProjectVersion !== request.expectedSourceProjectVersion + 1) {

@@ -1,7 +1,7 @@
 import {
   RockdevContainerGeometryPreviewRequestSchema, RockdevPlaceGeometryUpdateRequestSchema, RockdevRegionCreateV2RequestSchema,
   type RockdevContainerGeometryPreviewRequest, type RockdevGeometryPreviewV2, type RockdevCurrentMapCatalog,
-  type RockdevPlaceBrowseEntry, type RockdevPlaceGeometryUpdateRequest, type RockdevPlaceV3, type RockdevRegionCreateV2Request,
+  type RockdevPlaceBrowseEntry, type RockdevPlaceGeometryUpdateRequest, type RockdevPlaceV4, type RockdevRegionCreateV2Request,
 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Collapse, Descriptions, Input, InputNumber, List, Segmented, Select, Space, Tag, Typography } from "antd";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -11,7 +11,7 @@ import { PlaceSearchResults } from "./PlaceSearchResults.js";
 import { boundaryFootprint, type BoundaryCoordinate, type PlaceGeometryDraft } from "./place-geometry-map.js";
 import { confirmContainer, createRegion, loadPlaceDetail, previewContainer, updatePlaceGeometry } from "./place-api.js";
 
-type Container = Exclude<RockdevPlaceV3,{kind:"BOULDER"}>;
+type Container = Exclude<RockdevPlaceV4,{kind:"BOULDER"}>;
 export type ContainerGeometryIntent = {mode:"REGION";initialPoint?:BoundaryCoordinate} |
   {mode:"CREATE";kind:"AREA"|"SECTOR";parent:Container} | {mode:"EDIT";place:Container};
 type Prepared = {mode:"REGION";body:RockdevRegionCreateV2Request} |
@@ -47,7 +47,7 @@ function PreviewMembers({preview}:{preview:RockdevGeometryPreviewV2}) {
 export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,onDone}: {
   intent:ContainerGeometryIntent;open:boolean;online:boolean;onMapChange:(state:WorkspaceMapEditing|undefined)=>void;
   onClose:()=>void;
-  onDone:(result?:{notice:string;place?:RockdevPlaceV3})=>void;
+  onDone:(result?:{notice:string;place?:RockdevPlaceV4})=>void;
 }) {
   const context=intent.mode==="EDIT"?intent.place:intent.mode==="CREATE"?intent.parent:undefined;
   const [name,setName]=useState(intent.mode==="EDIT"?intent.place.name:"");

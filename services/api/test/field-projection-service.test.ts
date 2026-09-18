@@ -7,14 +7,14 @@ const placeId = "018fd3dd-7f55-7c33-b2c7-66c6f7f16003";
 const projectionId = "018fd3dd-7f55-7c33-b2c7-66c6f7f16004";
 const mutationId = "018fd3dd-7f55-7c33-b2c7-66c6f7f16005";
 
-function blockedProjection(creator = actorId) {
+function blockedProjection(creator = actorId, fieldSchemaVersion = 'rockdev-field-v4') {
   return {
     projection_id: projectionId,
     place_id: placeId,
     place_kind: "AREA" as const,
     place_aggregate_revision: "3",
-    target_project_id: "rockdev-field-v3",
-    field_schema_version: "rockdev-field-v3" as const,
+    target_project_id: fieldSchemaVersion,
+    field_schema_version: fieldSchemaVersion,
     source_feature_id: placeId,
     status: "BLOCKED" as const,
     attempt_count: 2,
@@ -26,7 +26,7 @@ function blockedProjection(creator = actorId) {
   };
 }
 
-function retryFixture(creator = actorId) {
+function retryFixture(creator = actorId, fieldSchemaVersion = 'rockdev-field-v4') {
   let retainedAction: {
     intent_id: string;
     request_sha256: string;
@@ -40,12 +40,12 @@ function retryFixture(creator = actorId) {
       }
       if (sql.includes("FROM rockdev.field_projection_intents AS intent") &&
           sql.includes("FOR UPDATE OF work")) {
-        return { rows: [blockedProjection(creator)], rowCount: 1 };
+        return { rows: [blockedProjection(creator, fieldSchemaVersion)], rowCount: 1 };
       }
       if (sql.startsWith("UPDATE rockdev.field_projection_work AS work")) {
         return {
           rows: [{
-            ...blockedProjection(creator),
+            ...blockedProjection(creator, fieldSchemaVersion),
             status: "PENDING" as const,
             blocked_reason: null,
             updated_at: new Date("2026-09-07T10:01:00.000Z"),
@@ -127,5 +127,12 @@ describe("field projection status and retry", () => {
       .rejects.toMatchObject({ code: "permission_denied" });
     expect(fixture.client.query.mock.calls.some(([sql]) =>
       String(sql).startsWith("UPDATE rockdev.field_projection_work"))).toBe(false);
+  });
+
+  it('retains old projection history without resubmitting work to a retired field project', async () => {
+    const fixture=retryFixture(actorId,'rockdev-field-v3');
+    const service=new RockdevFieldProjectionService(fixture.pool as never,fixture.access as never);
+    await expect(service.retry(actorId,placeId,{mutationId,projectionId})).rejects.toMatchObject({code:'projection_not_blocked'});
+    expect(fixture.client.query.mock.calls.some(([sql])=>String(sql).includes('UPDATE rockdev.field_projection_work'))).toBe(false);
   });
 });

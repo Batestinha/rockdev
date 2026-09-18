@@ -21,7 +21,7 @@ export const ROCKDEV_PLACE_MEDIA_V2_CONTRACT =
 export const ROCKDEV_FIELD_PROJECTION_V1_CONTRACT =
   "topomare.rockdev.field-projection.v1" as const;
 
-export const RockdevPlaceKindSchema = z.enum(["REGION", "AREA", "SECTOR", "BOULDER"]);
+export const RockdevPlaceKindSchema = z.enum(["REGION", "AREA", "SECTOR", "BOULDER", "SEARCH_AREA"]);
 export type RockdevPlaceKind = z.infer<typeof RockdevPlaceKindSchema>;
 
 export const RockdevPlaceLifecycleSchema = z.enum([
@@ -192,6 +192,35 @@ export const RockdevPlaceV3Schema=z.union([
 ]);
 export type RockdevPlaceV3=z.infer<typeof RockdevPlaceV3Schema>;
 
+// v3 remains the historical, inherited-lifecycle codec. Active places use v4.
+export const ROCKDEV_PLACES_V4_CONTRACT = "topomare.rockdev.places.v4" as const;
+export const RockdevPhysicalKindSchema = z.enum(["BOULDER", "LOW_CLIFF"]);
+export type RockdevPhysicalKind = z.infer<typeof RockdevPhysicalKindSchema>;
+export const RockdevGroupCountsSchema = z.object({
+  eligible: z.number().int().nonnegative(), advanced: z.number().int().nonnegative(),
+}).strict();
+export const RockdevPlaceV4Schema = z.union([
+  RockdevContainerPlaceV2Schema.innerType().extend({
+    kind: z.enum(["REGION", "AREA", "SECTOR", "SEARCH_AREA"]),
+    groupCounts: RockdevGroupCountsSchema.optional(),
+    groupingMode: z.enum(["AUTOMATIC", "MANUAL"]).optional(),
+  }).superRefine((place, context) => {
+    if ((place.parentPlaceId === null) !== (place.depth === 0)) context.addIssue({code:"custom", message:"root places have depth zero"});
+    if ((place.kind === "REGION" || place.kind === "SEARCH_AREA") && place.parentPlaceId !== null) context.addIssue({code:"custom", message:"Regions and search areas have no parent"});
+    if ((place.footprintMode === "PROVISIONAL") !== (place.provisionalReason !== undefined)) context.addIssue({code:"custom", message:"provisional footprints require their reason"});
+    if (place.kind === "SEARCH_AREA" && !["POTENTIAL_UNVISITED", "BUSTED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"search areas can only be Potential or Busted"});
+    if (place.kind !== "SEARCH_AREA" && !["DEVELOPMENT_STARTED", "DEVELOPMENT_ADVANCED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"group stage is derived from its physical descendants"});
+  }),
+  RockdevBoulderPlaceV2Schema.innerType().extend({
+    parentPlaceId: UuidSchema.nullable(), depth: z.number().int().min(0).max(32),
+    featureKind: RockdevPhysicalKindSchema.default("BOULDER"),
+  }).superRefine((place, context) => {
+    if ((place.parentPlaceId === null) !== (place.depth === 0)) context.addIssue({code:"custom", message:"root places have depth zero"});
+    if ((place.location === null) !== (place.positionSource === null)) context.addIssue({code:"custom", message:"location and position source must be supplied together"});
+  }),
+]);
+export type RockdevPlaceV4 = z.infer<typeof RockdevPlaceV4Schema>;
+
 export const RockdevPlaceArchiveQuerySchema = z.union([
   z.boolean(), z.enum(["true","false"]).transform(value => value === "true"),
 ]).default(false);
@@ -224,9 +253,9 @@ export const RockdevPlaceFeedResponseV2Schema = z.object({
   schemaVersion:z.literal(2),contract:z.literal(ROCKDEV_PLACES_V2_CONTRACT),places:z.array(RockdevPlaceV2Schema).max(5000),truncated:z.boolean(),
 }).strict();
 export const RockdevPlaceFeedResponseSchema = z.object({
-  schemaVersion: z.literal(3),
-  contract: z.literal(ROCKDEV_PLACES_V3_CONTRACT),
-  places: z.array(RockdevPlaceV3Schema).max(5_000),
+  schemaVersion: z.literal(4),
+  contract: z.literal(ROCKDEV_PLACES_V4_CONTRACT),
+  places: z.array(RockdevPlaceV4Schema).max(5_000),
   truncated: z.boolean(),
 }).strict();
 export type RockdevPlaceFeedResponse = z.infer<typeof RockdevPlaceFeedResponseSchema>;
@@ -245,16 +274,18 @@ const ParentBoundPointProposalCommon = {
 
 export const RockdevPointPlaceProposalRequestSchema = z.discriminatedUnion("kind", [
   z.object({ ...PointProposalCommon, kind: z.literal("REGION") }).strict(),
+  z.object({ ...PointProposalCommon, kind: z.literal("SEARCH_AREA") }).strict(),
   z.object({ ...ParentBoundPointProposalCommon, kind: z.literal("AREA") }).strict(),
   z.object({ ...ParentBoundPointProposalCommon, kind: z.literal("SECTOR") }).strict(),
   z.object({
     ...ParentBoundPointProposalCommon,
     kind: z.literal("BOULDER"),
+    featureKind: RockdevPhysicalKindSchema.default("BOULDER"),
     notes: PlaceNotesSchema.optional(),
     positionSource: z.enum(["MANUAL", "GPS"]).default("MANUAL"),
   }).strict(),
 ]).superRefine((request,context)=>{
-  if (request.kind!=="REGION" && (request.parentPlaceId===null)!==(request.expectedParentAggregateRevision===null)) context.addIssue({code:z.ZodIssueCode.custom,path:["expectedParentAggregateRevision"],message:"Parent and expected revision must be supplied together"});
+  if (!(["REGION","SEARCH_AREA"] as string[]).includes(request.kind) && "parentPlaceId" in request && (request.parentPlaceId===null)!==(request.expectedParentAggregateRevision===null)) context.addIssue({code:z.ZodIssueCode.custom,path:["expectedParentAggregateRevision"],message:"Parent and expected revision must be supplied together"});
 });
 export type RockdevPointPlaceProposalRequest = z.infer<
   typeof RockdevPointPlaceProposalRequestSchema
@@ -416,6 +447,7 @@ export const RockdevBoulderCreateV2RequestSchema = z.object({
 export type RockdevBoulderCreateV2Request = z.infer<typeof RockdevBoulderCreateV2RequestSchema>;
 export const RockdevBoulderCreateV3RequestSchema=RockdevBoulderCreateV2RequestSchema.innerType().extend({
   parentPlaceId:UuidSchema.nullable().default(null),expectedParentAggregateRevision:RevisionSchema.nullable().default(null),
+  featureKind: RockdevPhysicalKindSchema.default("BOULDER"),
 }).superRefine((request,context)=>{
   if((request.parentPlaceId===null)!==(request.expectedParentAggregateRevision===null))context.addIssue({code:"custom",message:"an optional parent requires its aggregate revision"});
   if((request.location===undefined)!==(request.positionSource===undefined))context.addIssue({code:"custom",message:"location and position source must be supplied together"});
@@ -472,7 +504,7 @@ export const RockdevFieldProjectionRecordSchema = z.object({
   placeKind: RockdevPlaceKindSchema,
   placeAggregateRevision: RevisionSchema,
   projectId: z.string().trim().min(1).max(255),
-  fieldSchemaVersion: z.enum(["rockdev-field-v2","rockdev-field-v3"]),
+  fieldSchemaVersion: z.enum(["rockdev-field-v2","rockdev-field-v3","rockdev-field-v4"]),
   sourceFeatureId: UuidSchema,
   status: RockdevFieldProjectionStatusSchema,
   attemptCount: z.number().int().nonnegative().safe(),
@@ -531,7 +563,7 @@ export const RockdevPlaceTransitionV2RequestSchema = z.object({
   expectedGeometryRevision: RevisionSchema.optional(),
   expectedSourceProjectVersion: z.number().int().nonnegative().safe().optional(),
   lifecycle: RockdevPlaceLifecycleSchema,
-  reason: z.string().trim().min(1).max(2_000),
+  reason: z.string().trim().max(2_000).optional(),
 }).strict();
 
 export const RockdevPlaceRenameRequestSchema = z.object({
@@ -551,7 +583,7 @@ export const RockdevPlaceDeleteRequestSchema = z.object({
 export type RockdevPlaceDeleteRequest = z.infer<typeof RockdevPlaceDeleteRequestSchema>;
 
 export const RockdevPlaceMutationResponseSchema = z.object({
-  place: RockdevPlaceV3Schema,
+  place: RockdevPlaceV4Schema,
   replayed: z.boolean(),
 }).strict();
 export type RockdevPlaceMutationResponse = z.infer<typeof RockdevPlaceMutationResponseSchema>;
@@ -699,3 +731,14 @@ export const RockdevBootstrapV4Schema = RockdevBootstrapV3Schema.extend({
   formats: z.object({ workspace: z.literal(7), sync: z.literal(4), mapCatalog: z.literal(4), mapPack: z.literal(5) }).strict(),
 }).strict();
 export type RockdevBootstrapV4 = z.infer<typeof RockdevBootstrapV4Schema>;
+
+export const RockdevPlaceGroupingRequestSchema = z.object({
+  mutationId:UuidSchema,
+  members:z.array(z.object({placeId:UuidSchema,expectedAggregateRevision:RevisionSchema}).strict()).min(1).max(5000),
+  parentPlaceId:UuidSchema.nullable(),expectedParentAggregateRevision:RevisionSchema.nullable(),
+  newSectorName:PlaceNameSchema.optional(),
+}).strict().superRefine((request,context)=>{
+  if((request.parentPlaceId===null)!==(request.expectedParentAggregateRevision===null))context.addIssue({code:'custom',message:'Parent and expected revision must be supplied together'});
+  if(new Set(request.members.map(m=>m.placeId)).size!==request.members.length)context.addIssue({code:'custom',message:'Group members must be unique'});
+});
+export const RockdevPlaceGroupingResponseSchema=z.object({places:z.array(RockdevPlaceV4Schema).max(5001),replayed:z.boolean()}).strict();

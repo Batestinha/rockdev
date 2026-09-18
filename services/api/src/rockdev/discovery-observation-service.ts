@@ -1,3 +1,4 @@
+import {linkedPhysicalPlace,correctedPhysicalStage} from "./physical-place-stage.js";
 import { randomUUID } from "node:crypto";
 import {
   DiscoveryObjectCreateSchema, DiscoveryObservationRequestSchema, type GeologicalAssessment,
@@ -20,7 +21,8 @@ async function verifyFootprint(client:PoolClient,location:unknown,footprint:unkn
 }
 
 export class DiscoveryObservationService {
-  constructor(private readonly pool:DatabasePool,private readonly learning:DiscoveryLearningService) {}
+  constructor(private readonly pool:DatabasePool,private readonly learning:DiscoveryLearningService,
+    private readonly correctPlace?:(actor:string,client:PoolClient,objectId:string,presence:"PRESENT"|"ABSENT"|"UNCERTAIN",mutationId:string,kind:string)=>Promise<void>) {}
   async createObject(actor:string,raw:unknown,client?:PoolClient) {
     const request=DiscoveryObjectCreateSchema.parse(raw),id=discoveryUuid(`discovery-object:${actor}:${request.requestId}`);
     return discoveryTransaction(this.pool,async c=>{
@@ -47,9 +49,13 @@ export class DiscoveryObservationService {
   }
   async observe(actor:string,raw:unknown,client?:PoolClient) {
     const request=DiscoveryObservationRequestSchema.parse(raw),sha=discoveryDigest({actor,request});
+    if(request.kind==="CLIFF_TO_APRON")discoveryFail("search_area_observation","Rockfall predictions identify search locations, not physical objects");
     if(!request.objectId)discoveryFail("object_required","create or select the physical object before recording its observation");
     return discoveryTransaction(this.pool,async c=>{
+      await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-observation:${request.objectId}`]);
+      const physical=(await c.query<{initial_kind:string}>("SELECT initial_kind FROM rockdev.discovery_objects WHERE id=$1",[request.objectId])).rows[0];
+      if(physical?.initial_kind==='CLIFF_TO_APRON')discoveryFail("search_area_observation","Rockfall predictions cannot be labelled as individual boulders");
       const replay=(await c.query<{request_sha256:string;revision:number;object_id:string}>("SELECT request_sha256,revision,object_id FROM rockdev.discovery_observations WHERE id=$1",[request.requestId])).rows[0];
       if(replay) {if(replay.request_sha256!==sha)discoveryFail("observation_conflict","request ID is bound to a different immutable observation");return {objectId:replay.object_id,observationId:request.requestId,revision:replay.revision,replayed:true};}
       const object=(await c.query<{location:unknown;footprint:unknown;revision:number;distance:number}>(`SELECT ST_AsGeoJSON(coalesce(b.location,p.location))::jsonb location,
@@ -81,6 +87,9 @@ export class DiscoveryObservationService {
       if(Date.parse(request.observedAt)>Date.now()+60_000)discoveryFail("observation_future","observation timestamp cannot be in the future");
       await c.query(`INSERT INTO rockdev.discovery_observations(id,object_id,revision,actor_user_id,request_sha256,observation,presence,method,observed_at)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[request.requestId,request.objectId,object.revision+1,actor,sha,JSON.stringify(request),request.presence,request.method,request.observedAt]);
+      if(!this.correctPlace){const linked=await linkedPhysicalPlace(c,request.objectId!);
+        if(linked&&correctedPhysicalStage(linked.lifecycle,request.presence)!==linked.lifecycle)discoveryFail('place_stage_authorization_required','A linked physical correction requires stage authorization');}
+      if(this.correctPlace)await this.correctPlace(actor,c,request.objectId!,request.presence,request.requestId,request.kind);
       const candidate=(await c.query<{payload:{sourceFace:unknown;base:unknown};footprint:unknown}>(`SELECT payload,ST_AsGeoJSON(footprint)::jsonb footprint
         FROM rockdev.discovery_current_evidence WHERE object_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`,[request.objectId])).rows[0];
       const footprint=request.footprint??candidate?.footprint??object.footprint,sourceFace=candidate?.payload.sourceFace??null;

@@ -1,3 +1,4 @@
+import {PlaceGroupingEditor} from "./PlaceGroupingEditor.js";
 import {OsmLayerControls,useOsmLayers} from './OsmLayerControls.js';
 import {PlaceDiscoverySource} from './PlaceDiscoverySource.js';
 import {WorkflowLayerControls} from './WorkflowLayerControls.js';
@@ -26,7 +27,7 @@ import type {
   RockdevPlaceFeedResponse,
   RockdevPlaceKind,
   RockdevParentCandidatesResponse,
-  RockdevPlaceV3,
+  RockdevPlaceV4,
   GeographicSearchEntry,
 } from "@topomare/rockdev-contracts";
 import {DiscoveryProgressPanel} from './DiscoveryProgressPanel.js';
@@ -149,6 +150,7 @@ function initialLocation(){const q=new URLSearchParams(window.location.search);r
 type CanvasMapTool = "BROWSE" | "PLACE_MARKER" | "ELEVATION" | "PROFILE" | "NAVIGATING" | "INSPECT" | "SCAN_CELLS";
 
 interface CreateFields {
+  featureKind?:"BOULDER"|"LOW_CLIFF";
   kind: RockdevPlaceKind;
   name: string;
   parentPlaceId?: string;
@@ -160,7 +162,6 @@ interface CreateFields {
 
 interface TransitionFields {
   state: RockdevPlaceLifecycle;
-  reason: string;
 }
 
 function terrainMeasurementText(measurement: TerrainMeasurement): string {
@@ -223,10 +224,10 @@ export function RockdevWorkspace({
   const [query, setQuery] = useState("");
   const [placeKind,setPlaceKind]=useState<RockdevPlaceKind>();
   const includeArchived=false;
-  const [selectedPlaceRecord,setSelectedPlaceRecord]=useState<RockdevPlaceV3>();
+  const [selectedPlaceRecord,setSelectedPlaceRecord]=useState<RockdevPlaceV4>();
   const [selectedPlaceLoading,setSelectedPlaceLoading]=useState(false);
   const [selectedPlaceError,setSelectedPlaceError]=useState<string>();
-  const [positionTarget,setPositionTarget]=useState<Extract<RockdevPlaceV3,{kind:"BOULDER"}>>();
+  const [positionTarget,setPositionTarget]=useState<Extract<RockdevPlaceV4,{kind:"BOULDER"}>>();
   const [positionOpen,setPositionOpen]=useState(false);
   const [positionMap,setPositionMap]=useState<WorkspaceMapEditing>();
   const [geometryMap,setGeometryMap]=useState<WorkspaceMapEditing>();
@@ -262,7 +263,7 @@ export function RockdevWorkspace({
   const [parentCandidates, setParentCandidates] = useState<RockdevParentCandidatesResponse>();
   const [parentCandidatesLoading, setParentCandidatesLoading] = useState(false);
   const [parentCandidatesError, setParentCandidatesError] = useState<string>();
-  const [transitionPlaceRecord, setTransitionPlaceRecord] = useState<RockdevPlaceV3>();
+  const [transitionPlaceRecord, setTransitionPlaceRecord] = useState<RockdevPlaceV4>();
   const [transitionMutationId, setTransitionMutationId] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
   const [createForm] = Form.useForm<CreateFields>();
@@ -271,7 +272,7 @@ export function RockdevWorkspace({
   const [placeFeed, setPlaceFeed] = useState<RockdevPlaceFeedResponse>();
   const [placeFeedError, setPlaceFeedError] = useState<string>();
   const [selectedPlaceId, setSelectedPlaceId] = useState<string|undefined>(()=>initialLocation().place);
-  const [renamePlaceRecord, setRenamePlaceRecord] = useState<RockdevPlaceV3>();
+  const [renamePlaceRecord, setRenamePlaceRecord] = useState<RockdevPlaceV4>();
   const [renameMutationId, setRenameMutationId] = useState<string>();
   const [renameName, setRenameName] = useState("");
   const [renameError, setRenameError] = useState<string>();
@@ -279,7 +280,7 @@ export function RockdevWorkspace({
   const [renameCapability, setRenameCapability] = useState<RockdevPlaceActionCapability>();
   const [transitionCapability, setTransitionCapability] = useState<RockdevPlaceActionCapability>();
   const [actionStatus, setActionStatus] = useState<string>();
-  const [deletePlaceRecord, setDeletePlaceRecord] = useState<RockdevPlaceV3>();
+  const [deletePlaceRecord, setDeletePlaceRecord] = useState<RockdevPlaceV4>();
   const [deleteMutationId, setDeleteMutationId] = useState<string>();
   const [placeCorrectionBusy, setPlaceCorrectionBusy] = useState(false);
   const [mapCatalog, setMapCatalog] = useState<RockdevCurrentMapCatalog>();
@@ -358,6 +359,8 @@ export function RockdevWorkspace({
   const [detectorStatusError, setDetectorStatusError] = useState<string>();
   const [detectorReloadVersion, setDetectorReloadVersion] = useState(0);
   const offline = useRockdevOffline();
+  const currentOfflineWorkspace=offline.snapshot?.workspace.schemaVersion===8?offline.snapshot.workspace:undefined;
+  const offlinePlaces=currentOfflineWorkspace?.placeHierarchy.places??[];
   const [scanCoveragePreference,setScanCoverageVisible]=useState(savedScanCoverageVisibility);
   // Workspace defaults apply only until the user chooses. Navigation, selection
   // tools and incoming progress must never overwrite that choice.
@@ -450,7 +453,7 @@ export function RockdevWorkspace({
     };
 
     if (!offline.online) {
-      const workspace = offline.snapshot?.workspace;
+      const workspace = currentOfflineWorkspace;
       if (!workspace) {
         setParentCandidates(undefined);
         setParentCandidatesError("Point-place creation offline requires a saved workspace.");
@@ -466,12 +469,12 @@ export function RockdevWorkspace({
         workspace.placeAssignments.map((assignment) => assignment.placeId),
       );
       const candidates = workspace.placeHierarchy.places.flatMap((place) => {
-        if (place.kind === "BOULDER" || !validKinds.includes(place.kind) ||
+        if (place.kind === "BOULDER" || place.kind === "SEARCH_AREA" || !validKinds.includes(place.kind) ||
             !assignedPlaceIds.has(place.placeId)) return [];
         const breadcrumbs = [];
-        let cursor: RockdevPlaceV3 | undefined = place;
+        let cursor: RockdevPlaceV4 | undefined = place;
         const visited = new Set<string>();
-        while (cursor && cursor.kind !== "BOULDER" && !visited.has(cursor.placeId) &&
+        while (cursor && cursor.kind !== "BOULDER" && cursor.kind !== "SEARCH_AREA" && !visited.has(cursor.placeId) &&
             breadcrumbs.length < 32) {
           visited.add(cursor.placeId);
           breadcrumbs.unshift({
@@ -555,10 +558,10 @@ export function RockdevWorkspace({
 
   useEffect(() => {
     if (!offline.online) {
-      const workspace = offline.snapshot?.workspace;
+      const workspace = currentOfflineWorkspace;
       setPlaceFeed(workspace !== undefined ? {
-        schemaVersion: 3,
-        contract: "topomare.rockdev.places.v3",
+        schemaVersion: 4,
+        contract: "topomare.rockdev.places.v4",
         places: visibleOfflinePlaces(workspace.placeHierarchy.places,includeArchived),
         truncated: false,
       } : undefined);
@@ -732,7 +735,7 @@ export function RockdevWorkspace({
   useEffect(()=>{
     if(!selectedPlaceId){setSelectedPlaceRecord(undefined);setSelectedPlaceError(undefined);setSelectedPlaceLoading(false);return;}
     setSelectedPlaceRecord(current=>current?.placeId===selectedPlaceId?current:undefined);setSelectedPlaceError(undefined);
-    if(!offline.online){setSelectedPlaceRecord(offline.snapshot?.workspace.placeHierarchy.places.find(place=>place.placeId===selectedPlaceId));setSelectedPlaceLoading(false);return;}
+    if(!offline.online){setSelectedPlaceRecord(offlinePlaces.find(place=>place.placeId===selectedPlaceId));setSelectedPlaceLoading(false);return;}
     const controller=new AbortController();setSelectedPlaceLoading(true);
     void loadPlaceDetail(selectedPlaceId,controller.signal).then(detail=>{if(!controller.signal.aborted)setSelectedPlaceRecord(detail.place);})
       .catch(error=>{if(!controller.signal.aborted){setSelectedPlaceError(error instanceof Error?error.message:"Selected place is unavailable");
@@ -758,7 +761,7 @@ export function RockdevWorkspace({
   const filteredPlaces=placeFeed?.places.filter(place=>(!state||place.lifecycle===state)&&
     (!placeKind||place.kind===placeKind))??[];
   const mapPlaces=selectedPlace?[...filteredPlaces.filter(place=>place.placeId!==selectedPlace.placeId),selectedPlace]:filteredPlaces;
-  const creatableKinds = (["REGION", "AREA", "SECTOR", "BOULDER"] as const).filter((kind) => offline.online
+  const creatableKinds = (["REGION", "AREA", "SECTOR", "BOULDER", "SEARCH_AREA"] as const).filter((kind) => offline.online
     ? (kind === "BOULDER" ? bootstrap?.capabilities.canAddBoulder : bootstrap?.capabilities.canCreate) === true
     : (offline.snapshot?.workspace.placeAssignments.length ?? 0) > 0);
   const canCreate = creatableKinds.length > 0;
@@ -932,15 +935,16 @@ export function RockdevWorkspace({
         location,
       };
       const result = offline.online
-        ? values.kind === "REGION"
-          ? await createPointProposal({ ...common, kind: "REGION" })
+        ? (values.kind === "REGION" || values.kind === "SEARCH_AREA")
+          ? await createPointProposal({ ...common, kind: values.kind })
           : values.kind === "BOULDER"
             ? isUnlocatedCreation ? await createBoulder({mutationId:createMutationId,name:values.name,
-              parentPlaceId:selectedParent?.placeId??null,expectedParentAggregateRevision:selectedParent?.aggregateRevision??null,
+              parentPlaceId:selectedParent?.placeId??null,expectedParentAggregateRevision:selectedParent?.aggregateRevision??null,featureKind:values.featureKind??"BOULDER",
               ...(values.notes?.trim()?{notes:values.notes.trim()}:{}),
             }) : await createPointProposal({
               ...common,
               kind: "BOULDER",
+              featureKind:values.featureKind??"BOULDER",
               parentPlaceId: selectedParent?.placeId ?? null,
               expectedParentAggregateRevision: selectedParent?.aggregateRevision ?? null,
               ...(values.notes?.trim() ? { notes: values.notes.trim() } : {}),
@@ -954,7 +958,7 @@ export function RockdevWorkspace({
             })
         : undefined;
       if (!offline.online) {
-        const workspace = offline.snapshot?.workspace;
+        const workspace = currentOfflineWorkspace;
         if (!offline.unlocked || !workspace) {
           throw new Error("Unlock a current offline workspace before creating places offline");
         }
@@ -981,7 +985,8 @@ export function RockdevWorkspace({
             expectedGeometryRevision: parentPlace.geometryRevision,
           } : null,
           name: values.name,
-          lifecycle: "POTENTIAL_UNVISITED",
+          lifecycle: ["BOULDER","SEARCH_AREA"].includes(values.kind)?"POTENTIAL_UNVISITED":"DEVELOPMENT_STARTED",
+          ...(values.kind==="BOULDER"?{featureKind:values.featureKind??"BOULDER"}:{}),
           ...(values.kind === "BOULDER" && values.notes?.trim()
             ? { notes: values.notes.trim() } : {}),
           location,
@@ -1025,8 +1030,8 @@ export function RockdevWorkspace({
     if (!place || !transitionMutationId) return;
     let values: TransitionFields;
     try { values = await transitionForm.validateFields(); } catch { return; }
-    if ((place.kind === "BOULDER"&&place.parentPlaceId!==null) || values.state === place.lifecycle) {
-      setError((place.kind === "BOULDER"&&place.parentPlaceId!==null) ? "Grouped boulders inherit their Sector lifecycle" : "Choose a different place stage");
+    if (values.state === place.lifecycle) {
+      setError("Choose a different place stage");
       return;
     }
     setSubmitting(true);
@@ -1036,7 +1041,7 @@ export function RockdevWorkspace({
         if (!transitionCapability || transitionCapability.transport === "BLOCKED") throw new Error("This transition is unavailable");
         const result = await transitionPlace(place.placeId, {
           mutationId: transitionMutationId, expectedAggregateRevision: place.aggregateRevision,
-          expectedGeometryRevision: place.geometryRevision, lifecycle: values.state, reason: values.reason,
+          expectedGeometryRevision: place.geometryRevision, lifecycle: values.state,
           ...(transitionCapability.transport === "MERGIN_COMMAND"
             ? { expectedSourceProjectVersion: transitionCapability.expectedSourceProjectVersion } : {}),
         });
@@ -1050,7 +1055,7 @@ export function RockdevWorkspace({
           target: { referenceKind: "ASSIGNED_PLACE", placeId: place.placeId,
             sourceFeatureId: assignment.sourceFeatureId, expectedAggregateRevision: place.aggregateRevision,
             expectedGeometryRevision: place.geometryRevision },
-          lifecycle: values.state, reason: values.reason, observedAt: new Date().toISOString(),
+          lifecycle: values.state, observedAt: new Date().toISOString(),
         }]);
       }
       setTransitionPlaceRecord(undefined);
@@ -1061,19 +1066,18 @@ export function RockdevWorkspace({
     } finally { setSubmitting(false); }
   };
 
-  const openTransition = async (place: RockdevPlaceV3) => {
-    if (place.kind === "BOULDER" && place.parentPlaceId !== null) return;
+  const openTransition = async (place: RockdevPlaceV4) => {
+    if (place.kind !== "BOULDER" && place.kind !== "SEARCH_AREA") return;
     try {
       const detail = offline.online ? await loadPlaceDetail(place.placeId) : undefined;
       setTransitionPlaceRecord(detail?.place ?? place);
       setTransitionCapability(detail?.capabilities.lifecycle);
       setTransitionMutationId(crypto.randomUUID());
       transitionForm.resetFields();
-      transitionForm.setFieldsValue({ reason: "" });
     } catch (error) { setError(error instanceof Error ? error.message : "Could not load this place"); }
   };
 
-  const openCreate = (kind: RockdevPlaceKind = "REGION", parent?: RockdevPlaceV3, pickedCoordinate?:[number,number]) => {
+  const openCreate = (kind: RockdevPlaceKind = "REGION", parent?: RockdevPlaceV4, pickedCoordinate?:[number,number]) => {
     setGeometryOpen(false);setPositionOpen(false);setLayersOpen(false);setPanelOpen(true);
     if(pickedCoordinate)setDraftMarker(pickedCoordinate);
     if(createMutationId){if(pickedCoordinate)createForm.setFieldsValue({longitude:Number(pickedCoordinate[0].toFixed(6)),latitude:Number(pickedCoordinate[1].toFixed(6)),unlocated:false});setCreateOpen(true);return;}
@@ -1091,6 +1095,7 @@ export function RockdevWorkspace({
     createForm.resetFields();
     createForm.setFieldsValue({
       kind: allowedKind,
+      featureKind:"BOULDER",
       ...(parent ? { parentPlaceId: parent.placeId } : {}),
       ...(coordinate ? {
         longitude: Number(coordinate[0].toFixed(6)),
@@ -1101,7 +1106,7 @@ export function RockdevWorkspace({
     setCreateOpen(true);
   };
 
-  const openRenamePlace = async (place: RockdevPlaceV3) => {
+  const openRenamePlace = async (place: RockdevPlaceV4) => {
     try {
       const detail = offline.online ? await loadPlaceDetail(place.placeId) : undefined;
       setRenamePlaceRecord(detail?.place ?? place);
@@ -1114,13 +1119,13 @@ export function RockdevWorkspace({
   };
 
   const assignedMerginPlace = (placeId: string) => {
-    const workspace = offline.snapshot?.workspace;
+    const workspace = currentOfflineWorkspace;
     return workspace !== undefined
       ? workspace.placeAssignments.find((candidate) => candidate.placeId === placeId)
       : undefined;
   };
 
-  const canRenamePlace = (place: RockdevPlaceV3) => offline.online
+  const canRenamePlace = (place: RockdevPlaceV4) => offline.online
     ? place.management.renameMode !== "NONE"
     : offline.unlocked && assignedMerginPlace(place.placeId) !== undefined;
 
@@ -1132,7 +1137,7 @@ export function RockdevWorkspace({
     setPlaceCorrectionBusy(true);
     setRenameError(undefined);
     try {
-      let renamed: RockdevPlaceV3 | undefined;
+      let renamed: RockdevPlaceV4 | undefined;
       if (!offline.online) {
         const assignment = assignedMerginPlace(place.placeId);
         if (!offline.unlocked || !assignment) {
@@ -1404,7 +1409,7 @@ export function RockdevWorkspace({
 
         <aside id="workspace-context" className="rockdev-tool-rail" aria-label="Workspace context" hidden={!panelOpen}>
           {hasSearch?<PlaceSearchResults q={query} kind={placeKind} lifecycle={state} includeArchived={includeArchived} online={offline.online}
-            offlinePlaces={offline.snapshot?.workspace.placeHierarchy.places} refreshVersion={reloadVersion} onSelectPlace={selectMapPlace}
+            offlinePlaces={offlinePlaces} refreshVersion={reloadVersion} onSelectPlace={selectMapPlace}
             {...(viewport ? { proximity: { longitude: (viewport.west + viewport.east) / 2, latitude: (viewport.south + viewport.north) / 2 } } : {})}
             onSelectGeographic={entry => {
               setGeographicSelection(entry); setGeographicLocateRevision(value => value + 1); setSelectedPlaceId(undefined);
@@ -1424,9 +1429,9 @@ export function RockdevWorkspace({
           }}
         />
         <Select<RockdevPlaceKind> allowClear aria-label="Filter by place kind" placeholder="All place kinds" value={placeKind??null}
-          options={(["REGION","AREA","SECTOR","BOULDER"] as const).map(kind=>({value:kind,label:kind[0]+kind.slice(1).toLowerCase()}))} onChange={setPlaceKind}/>
+          options={(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA"] as const).map(kind=>({value:kind,label:kind[0]+kind.slice(1).toLowerCase()}))} onChange={setPlaceKind}/>
 </Space>}]}/>
-            <Typography.Paragraph>Saved development places. Group them when useful, or work with a standalone boulder.</Typography.Paragraph>          <RockdevHierarchyView online={offline.online} offlinePlaces={offline.snapshot?.workspace.placeHierarchy.places}
+            <Typography.Paragraph>Saved development places. Group them when useful, or work with a standalone boulder.</Typography.Paragraph>          <RockdevHierarchyView online={offline.online} offlinePlaces={offlinePlaces}
             includeArchived={includeArchived} refreshVersion={reloadVersion} active={workspace==="places"&&!hasSearch}
             {...(selectedMapItemId?{selectedPlaceId:selectedMapItemId}:{})} onSelectPlace={selectMapPlace}/></>:null}
           {workspace==='administration'&&bootstrap?.capabilities.canAdmin?<Collapse items={[
@@ -1627,6 +1632,9 @@ export function RockdevWorkspace({
                       label: kind[0] + kind.slice(1).toLocaleLowerCase(),
                     }))} />
                   </Form.Item>
+                  {createKind==="BOULDER"?<Form.Item name="featureKind" label="Physical feature" initialValue="BOULDER">
+                    <Select options={[{value:"BOULDER",label:"Boulder"},{value:"LOW_CLIFF",label:"Short cliff"}]}/>
+                  </Form.Item>:null}
                   <Form.Item name="name" label="Location name" rules={[{ required: true, max: 240, whitespace: true }]}>
                     <Input autoFocus placeholder="Working location name" />
                   </Form.Item>
@@ -1756,7 +1764,8 @@ export function RockdevWorkspace({
               <Tag color={lifecyclePresentation[selectedPlace.lifecycle].color}>
                 {lifecyclePresentation[selectedPlace.lifecycle].label}
               </Tag>
-              <Tag>{selectedPlace.kind}</Tag>
+              <Tag>{selectedPlace.kind==="BOULDER"?(selectedPlace.featureKind==="LOW_CLIFF"?"Short cliff":"Boulder"):selectedPlace.kind}</Tag>
+              {selectedPlace.kind!=="BOULDER"&&selectedPlace.groupCounts?<Typography.Text type="secondary">{selectedPlace.groupCounts.advanced} of {selectedPlace.groupCounts.eligible} eligible objects advanced</Typography.Text>:null}
               <Tag>{selectedPlace.source === "DIRECT" ? "Web entry" :
                 selectedPlace.source === "MERGIN" ? "Mergin synchronized" : "Detector created"}</Tag>
             </Space>
@@ -1802,7 +1811,7 @@ export function RockdevWorkspace({
               }}>{geometryIntent?"Resume boundary draft":"Edit boundary"}</Button>:null}
             </Space>:null}
             <Space wrap>
-              {selectedPlace.kind !== "BOULDER" || selectedPlace.parentPlaceId === null ? <Button icon={<Replace size={15} />} onClick={() => openTransition(selectedPlace)}
+              {(selectedPlace.kind === "BOULDER" || selectedPlace.kind === "SEARCH_AREA") ? <Button icon={<Replace size={15} />} onClick={() => openTransition(selectedPlace)}
                 disabled={offline.online ? !bootstrap?.capabilities.canTransition : !assignedMerginPlace(selectedPlace.placeId)}>
                 Change stage
               </Button> : <Typography.Text type="secondary">Lifecycle inherited from its Sector</Typography.Text>}
@@ -1823,14 +1832,15 @@ export function RockdevWorkspace({
             {selectedPlace.management.deletion.status === "BLOCKED" ? (
               <Alert type="warning" showIcon message="Deletion is blocked"
                 description={selectedPlace.management.deletion.blockers
-                  .map((blocker) => blocker === "HAS_DISCOVERY_EVIDENCE" ? "Scan evidence is retained. Use Busted for an unsuitable place." : blocker.toLowerCase().replaceAll("_", " ")).join(" · ")} />
+                  .map((blocker) => blocker === "HAS_DISCOVERY_EVIDENCE" ? "Scan evidence is retained. Use Busted to record that this object is absent." : blocker.toLowerCase().replaceAll("_", " ")).join(" · ")} />
             ) : null}
             <Typography.Text type="secondary">
               Deletion is permanent and available only for empty direct places. Mergin-owned,
               assigned, promoted, and media-bearing records remain immutable evidence.
             </Typography.Text>
+            {bootstrap?.capabilities.canCurate?<PlaceGroupingEditor key={`groups:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online} onChanged={()=>setReloadVersion(n=>n+1)}/>:null}
             {selectedPlace.kind === "BOULDER" && selectedPlace.location ? <DiscoveryAnnotations key={`learning:${selectedPlace.placeId}`} online={offline.online}
-              coordinate={selectedPlace.location.coordinates} boulderId={selectedPlace.placeId} onChanged={()=>setDetectorReloadVersion(n=>n+1)}/> : null}
+              coordinate={selectedPlace.location.coordinates} boulderId={selectedPlace.placeId} initialKind={selectedPlace.featureKind} onChanged={()=>{setDetectorReloadVersion(n=>n+1);setReloadVersion(n=>n+1);}}/> : null}
             </>:null}
             {placeTab==='sync'?<>
             <RockdevFieldProjectionPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion}/>
@@ -1888,12 +1898,16 @@ export function RockdevWorkspace({
               setDiscoveryLocate(current=>({coordinate:selectedDetectorCandidate.location.coordinates,revision:(current?.revision??0)+1}));
             }}
             onNavigate={(coordinate) => beginNavigation(coordinate)}
-            canReview={bootstrap?.capabilities.canCreate===true&&(selectedDetectorCandidate.candidateKind!=='BOULDER'||bootstrap?.capabilities.canAddBoulder===true)}
+            canReview={bootstrap?.capabilities.canCreate===true&&(selectedDetectorCandidate.candidateKind==='CLIFF_TO_APRON'||bootstrap?.capabilities.canAddBoulder===true)}
             canTransition={bootstrap?.capabilities.canTransition===true}
             onOpenPlace={selectMapPlace}
             onPlaceSaved={place=>{setDetectorDetailsOpen(false);setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
               setDetectorCandidates(current=>current.filter(c=>c.objectId!==selectedDetectorCandidate.objectId));
               setDetectorReloadVersion(n=>n+1);setReloadVersion(n=>n+1);setSelectedPlaceRecord(place);setPlacesVisible(true);setPlaceTab('overview');selectMapPlace(place.placeId);}}
+            onEvidenceChanged={async()=>{
+              const candidate=await loadDetectorCandidate(selectedDetectorCandidate.candidateId,new AbortController().signal);
+              setSelectedDetectorCandidate(candidate);setDetectorReloadVersion(n=>n+1);setReloadVersion(n=>n+1);
+            }}
             onReviewed={() => {
               setDetectorDetailsOpen(false);
               setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
@@ -1974,11 +1988,9 @@ export function RockdevWorkspace({
         {transitionCapability?.transport === "BLOCKED" ? <Alert type="warning" showIcon message={transitionCapability.reason} /> : null}
         <Form<TransitionFields> form={transitionForm} layout="vertical">
           <Form.Item name="state" label="New stage" rules={[{ required: true }]}>
-            <Select options={stateOptions.filter((option) => option.value !== transitionPlaceRecord?.lifecycle)} />
+            <Select options={stateOptions.filter((option) => option.value !== transitionPlaceRecord?.lifecycle && (transitionPlaceRecord?.kind!=="SEARCH_AREA"||["POTENTIAL_UNVISITED","BUSTED"].includes(option.value)))} />
           </Form.Item>
-          <Form.Item name="reason" label="Reason" rules={[{ required: true, max: 2000, whitespace: true }]}>
-            <Input.TextArea rows={4} placeholder="Why is this stage changing?" />
-          </Form.Item>
+
         </Form>
       </Modal>
     </>

@@ -1,0 +1,80 @@
+# Candidate review and physical places
+
+Clicking a scanning candidate opens its evidence and review panel.
+
+| Control or information | Purpose |
+| --- | --- |
+| Candidate shape and badge | The silhouette identifies a boulder, short cliff or rockfall search location. **Potential · Machine** means the scan proposed it. **Potential · Human** means a person saved it for development. |
+| Ranking score | Orders scan suggestions; it is not a probability or a climbing-quality rating. |
+| Locate on map / navigation | Centers the map on the candidate or plans an approach to its coordinates. |
+| Height, slope and base measurements | Shows the measured geometry and uncertainty. A rockfall candidate's height describes its source cliff. |
+| Geology | Shows source-backed geological context and any exclusion. “No veto” contributes no extra confidence. |
+| Detection evidence | Lists the contributing scans and opens their imagery or terrain location. |
+| Place name, place stage, Save as development place | Saves the reviewed candidate in Places and keeps its detection provenance. There is no stage-reason input. |
+| Field observations & training evidence | For direct boulders and short cliffs: record presence or absence using a current field photo and GPS; optionally describe suitability, landing, access and observed material. “Save uncertain observation” makes no presence assertion. |
+| Teach discovery from source evidence | For direct boulders and short cliffs: opens a centered window with the original orthophoto or terrain preview and annotation controls. |
+
+In the teaching window, choose a modality and source window, draw an object box
+or enter its pixel bounds, then choose its kind and whether it is visible. The
+selected-object checkbox determines whether the box corrects the selected object
+or records a separate object. Saving retains the window and selected source and
+refreshes the object and scene revisions for another save. The whole-window
+checkbox is a separate, explicit statement that every target has been reviewed;
+only that supplies background negatives. Saving requires a connection.
+
+Boulders and short cliffs keep their physical silhouette through every stage.
+The smaller badge shows Potential · Human, early development, advanced development
+or Busted. A manually created object defaults to Boulder and offers Short cliff.
+Both use the same physical-place record, with a retained physical subtype.
+
+Selecting Potential · Human, early or advanced development records that the
+physical object exists. Busted records absence. These decisions have their own
+immutable provenance and do not pretend to be photo or imagery observations.
+Later source or field evidence recording absence makes a linked object Busted;
+presence restores a Busted object to Potential · Human. Positive evidence keeps
+an existing early or advanced stage. Uncertain evidence does not change its stage.
+
+Rockfall from an adjacent cliff is a **search area**, not an individual object.
+It supports Potential · Human and Busted, evidence inspection and navigation.
+It has neither the individual-object field form nor source-teaching action.
+Individual boulders found there are recorded separately. Search areas can also be
+created manually and cannot contain other places.
+
+Regions, Areas and Sectors use the stage icon with an R/A/S identifier. Their
+stage is calculated from unique, non-Busted physical descendants: advanced only
+when more than half are advanced, otherwise early. Manually grouped Potential
+objects count as nonadvanced votes. Counts are shown with the group.
+
+Two or more early/advanced objects connected through neighbours within 50 m form
+an automatic Sector. Potential and Busted objects cannot form, join or bridge
+automatic sectors. Moves and stage changes update membership; retained sectors
+keep their identity using greatest member overlap and then age. Manual membership,
+splits, merges and drawn boundaries stay fixed. Qualifying new neighbours can
+still join a manual sector within its boundary. Curator grouping controls apply
+to directly managed places; native field records retain their source authority.
+
+## Release boundary
+
+Current contracts are Places/detail v4, candidate review HTTP v7, offline workspace
+v8, offline sync v5 and field-v4. Earlier offline codecs and immutable native
+evidence remain readable. Old browser queues must finish with their original
+field project before cutover; they are never silently rewritten.
+
+The coordinated release includes Rockdev API/web/workers, the distinct field-v4
+project and route, and Platform's matching review/physical-command authorization.
+Retain old projects, media, audit, projections and receipts. Production execution
+uses immutable images. Recheck that there are no active place records before this
+initial cutover; a populated older installation needs a separate reviewed data
+migration for inherited stages and previously saved cliff Regions.
+
+Run `scripts/check-physical-field-cutover.ts` in the operator image with its
+private `ROCKDEV_DATABASE_URL_FILE`, first before the maintenance window and
+again after stopping ingress and field workers. Every count must be zero.
+Synchronize devices and verify the old native project's version against its
+reconciled cursor before closing its writer membership; a server check cannot
+inspect drafts on disconnected devices. Back up the Rockdev database and the
+changed project/configuration state. Apply migrations, provision the separate
+field-v4 project, reconcile its empty native template, then activate its route.
+Old projects, immutable records and backups remain retained. Restore the old
+route and application images only after closing new field work if rollback is
+needed; migrations and new native history are not deleted.

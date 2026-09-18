@@ -7,7 +7,7 @@ import type {
   DiscoveryScanCoverage as DiscoveryCoverage,
   RockdevMapCatalog,
   RockdevMapSource,
-  RockdevPlaceV3,
+  RockdevPlaceV4,
   GeographicSearchEntry,
 } from "@topomare/rockdev-contracts";
 import maplibregl, {
@@ -394,7 +394,7 @@ function applyLayerSelection(
 }
 
 export function mapPointsGeoJson(
-  places: RockdevPlaceV3[],
+  places: RockdevPlaceV4[],
   selectedPlaceId: string | undefined,
   zoom: number,
 ): GeoJSON.FeatureCollection {
@@ -408,7 +408,7 @@ export function mapPointsGeoJson(
       const standaloneMarkerProposal = place.kind === "REGION" &&
         place.parentPlaceId === null && place.source === "DIRECT" &&
         place.footprintMode === "PROVISIONAL" && !visibleParentIds.has(place.placeId);
-      const replacedByDetailedPlaces = place.kind !== "BOULDER" &&
+      const replacedByDetailedPlaces = place.kind !== "BOULDER" && place.kind !== "SEARCH_AREA" &&
         zoom >= place.revealChildrenAtZoom && !standaloneMarkerProposal;
       if (!geometry || replacedByDetailedPlaces) return [];
       return [{
@@ -416,7 +416,7 @@ export function mapPointsGeoJson(
         properties: {
           id: place.placeId, name: place.name, kind: place.kind, state: place.lifecycle,
           color: lifecyclePresentation[place.lifecycle].color,
-          iconId: mapMarkerImageId(place.kind, place.lifecycle),
+          iconId: mapMarkerImageId(place.kind==="BOULDER"?place.featureKind:place.kind, place.lifecycle),
           selected: place.placeId === selectedPlaceId,
         },
       }];
@@ -434,7 +434,7 @@ function emptyLine(): GeoJSON.FeatureCollection {
 
 function addInteractiveLayers(
   instance: MapLibreMap,
-  hierarchyPlaces: RockdevPlaceV3[],
+  hierarchyPlaces: RockdevPlaceV4[],
   selectedPlaceId: string | undefined,
   detectorCandidates: DiscoveryMapMarker[],
   selectedDetectorCandidateId: string | undefined,
@@ -536,7 +536,7 @@ function addInteractiveLayers(
     id: "rockdev-places", type: "symbol", source: "rockdev-places",
     filter: ["!", ["has", "point_count"]],
     layout: {
-      "icon-image": ["get", "iconId"], "icon-size": ["case", ["get", "selected"], 1.35, 1],
+      "icon-image": ["get", "iconId"], "icon-size": ["case", ["get", "selected"], 1.1, 0.9],
       "icon-allow-overlap": ["step", ["zoom"], false, 18, true],
       "icon-ignore-placement": ["step", ["zoom"], false, 18, true],
       "icon-rotation-alignment": "viewport",
@@ -645,7 +645,7 @@ export function PlaceMap({
   active?: boolean;
   cameraRequest?: MapCameraRequest;
   onCameraChange?: (camera: MapCamera) => void;
-  hierarchyPlaces: RockdevPlaceV3[];
+  hierarchyPlaces: RockdevPlaceV4[];
   selectedPlaceId?: string;
   imageryRefresh?:number;
   detectorCandidates?: DiscoveryMapMarker[];

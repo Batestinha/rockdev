@@ -14,6 +14,7 @@ describe("place geometry preview confirmation locking", () => {
     const client = {
       query: vi.fn(async (statement: string) => {
         statements.push(statement);
+        if (statement.includes("pg_advisory_xact_lock")) return {rows:[]};
         if (statement === "BEGIN" || statement === "ROLLBACK") return { rows: [] };
         if (statement.includes("FROM rockdev.place_actions")) return { rows: [] };
         if (statement.includes("FROM rockdev.place_geometry_previews")) {

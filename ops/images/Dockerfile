@@ -251,6 +251,7 @@ COPY --chmod=0555 ops/images/mergin-bootstrap-operator.py /opt/rockdev/mergin-bo
 COPY ops/mergin-project /opt/rockdev/rockdev-field-v1
 COPY ops/mergin-project-v2 /opt/rockdev/rockdev-field-v2
 COPY ops/mergin-project-v3 /opt/rockdev/rockdev-field-v3
+COPY ops/mergin-project-v4 /opt/rockdev/rockdev-field-v4
 ENTRYPOINT ["/opt/rockdev/mergin-entrypoint.sh"]
 
 FROM ${ROCKDEV_MERGIN_FRONTEND_IMAGE} AS mergin-web
@@ -266,6 +267,7 @@ FROM build AS operator
 WORKDIR /src
 ENV NODE_ENV=production
 COPY ops/mergin-project-v3 ops/mergin-project-v3
+COPY ops/mergin-project-v4 ops/mergin-project-v4
 ENTRYPOINT ["node", "--import", "tsx"]
 CMD ["scripts/verify-migrations.ts"]
 

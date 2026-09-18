@@ -1,7 +1,7 @@
 import {
   RockdevPlaceFieldAssignmentCreateRequestSchema, UuidSchema,
   type RockdevPlaceAssignmentAdminView, type RockdevPlaceAssignmentQuery,
-  type RockdevPlaceFieldAssignmentCreateRequest, type RockdevPlaceV3,
+  type RockdevPlaceFieldAssignmentCreateRequest, type RockdevPlaceV4,
 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Card, Collapse, Descriptions, Input, List, Select, Space, Tag, Typography } from "antd";
 import { RefreshCw, UserPlus, UserMinus } from "lucide-react";
@@ -24,7 +24,7 @@ export function AssignmentsPanel() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
-  const [place, setPlace] = useState<RockdevPlaceV3>();
+  const [place, setPlace] = useState<RockdevPlaceV4>();
   const [placeQuery, setPlaceQuery] = useState("");
   const [placeLoading, setPlaceLoading] = useState(false);
   const placeRequest = useRef<AbortController|undefined>(undefined);

@@ -64,7 +64,7 @@ export function RockdevFieldProjectionPanel({
               {projection.projectId} · revision {projection.placeAggregateRevision}
             </Typography.Text>
           </Space>
-          {projection.status === "BLOCKED" && projection.fieldSchemaVersion==='rockdev-field-v3' ? (
+          {projection.status === "BLOCKED" && projection.fieldSchemaVersion==='rockdev-field-v4' ? (
             <Alert
               type="warning"
               showIcon

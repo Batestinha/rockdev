@@ -16,7 +16,7 @@ import {
   type NativeMerginChangeset,
 } from "./mergin-ce-2025-7-3-http-transport.js";
 
-export const ROCKDEV_FIELD_SCHEMA = "rockdev-field-v3" as const;
+export const ROCKDEV_FIELD_SCHEMA = "rockdev-field-v4" as const;
 
 const EXPECTED_APPLICATION_ID = 1_196_444_487;
 const EXPECTED_USER_VERSION = 20_300;
@@ -158,7 +158,7 @@ async function extract(
   maxFeatureRows: number,
   temporaryDirectory: string,
 ): Promise<{ fieldSchemaVersion: string; changes: MerginFeatureChange[] }> {
-  if (input.expectedFieldSchemaVersion !== ROCKDEV_FIELD_SCHEMA) {
+  if (!["rockdev-field-v3",ROCKDEV_FIELD_SCHEMA].includes(input.expectedFieldSchemaVersion)) {
     fail("unsupported_field_schema");
   }
   verifyInputEvidence(input);
@@ -230,7 +230,9 @@ function validateGeoPackage(database: DatabaseSync, fieldSchemaVersion: string):
   }
   for (const table of tableNames) if (!isPermittedTable(table)) fail("geopackage_schema_drift");
   for (const [table, columns] of Object.entries(EXPECTED_COLUMNS)) {
-    assertExactColumns(database, table, columns);
+    const expected=table==='development_places'&&fieldSchemaVersion==='rockdev-field-v4'
+      ? [...columns.slice(0,4),{name:'feature_kind',type:'TEXT',notNull:false,primaryKey:0},...columns.slice(4)] : columns;
+    assertExactColumns(database, table, expected);
   }
   for (const table of DOMAIN_TABLES) assertUniqueStableIds(database, table);
   const schema = database.prepare(
@@ -273,7 +275,7 @@ function validateHierarchy(database: DatabaseSync, fieldSchemaVersion: string): 
   for (const row of rows) {
     const kind = requiredString(row, "kind");
     const parentKind = optionalString(row, "parent_kind");
-    const valid = row.parent_id === null ? true : kind === "REGION" ? parentKind === null
+    const valid = row.parent_id === null ? true : ["REGION","SEARCH_AREA"].includes(kind) ? parentKind === null
       : kind === "AREA" ? parentKind === "REGION" || parentKind === "AREA"
         : kind === "SECTOR" ? parentKind === "AREA" || parentKind === "SECTOR"
           : kind === "BOULDER" && parentKind === "SECTOR";
@@ -328,6 +330,7 @@ function rowToChange(table: DomainTableName, row: SqliteRow): MerginFeatureChang
       featureId,
       payload: {
         kind: requiredString(row, "kind"),
+        ...(Object.hasOwn(row,"feature_kind") && row.kind === "BOULDER" ? {featureKind: row.feature_kind ? requiredString(row,"feature_kind") : "BOULDER"} : {}),
         parentFeatureId: parent === null ? null : parseUuid(parent),
         name: requiredString(row, "name"),
         lifecycle: requiredString(row, "lifecycle"),

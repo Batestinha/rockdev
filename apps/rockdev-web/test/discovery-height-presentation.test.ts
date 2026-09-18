@@ -64,7 +64,7 @@ describe("discovery height review presentation",()=>{
     const html=render({...candidate(3,[],kind),status:"UNREVIEWED"});
     expect(html).toContain("Direct boulder detection");
     expect(html).toContain("a possible boulder or short cliff");
-    expect(html).toContain("Unreviewed");
+    expect(html).toContain("Potential · Machine");
     expect(html).not.toContain("Rockfall setting is present");
   });
   it("reviews even a confirmed rockfall setting without asserting an individual boulder is present",()=>{
@@ -75,8 +75,9 @@ describe("discovery height review presentation",()=>{
     expect(html).toContain("Source cliff height</th><td>22.8 m");
     expect(html).toContain("source cliff height strictly above 5 m");
     expect(html).toContain("Apron slope");
-    expect(html).toContain("Rockfall setting is present");
-    expect(html).toContain("Rockfall setting is absent");
+    expect(html).not.toContain("Rockfall setting is present");
+    expect(html).not.toContain("Rockfall setting is absent");
+    expect(html).not.toContain("Teach discovery from source evidence");
     expect(html).toContain("Record individual boulders separately when found");
     expect(html).not.toContain("Object is present");
     expect(html).not.toContain("Object is absent");

@@ -502,7 +502,7 @@ export class RockdevPromotionService {
     if (!selectedContainer) {
       selectedBoulder = (await client.query<PromotionV2BoulderRow>(`
         SELECT boulder.id, boulder.parent_place_id, coalesce(parent.depth,-1) + 1 AS depth,
-               boulder.name, coalesce(parent.lifecycle,boulder.standalone_lifecycle)::text AS lifecycle,
+               boulder.name, boulder.standalone_lifecycle::text AS lifecycle,
                CASE WHEN boulder.location IS NULL THEN NULL
                  ELSE ST_AsGeoJSON(boulder.location)::jsonb END AS location,
                boulder.position_source, boulder.aggregate_revision,
@@ -580,7 +580,7 @@ export class RockdevPromotionService {
           WHERE child.tombstoned_at IS NULL
         )
         SELECT boulder.id, boulder.parent_place_id, coalesce(parent.depth,-1) + 1 AS depth,
-               boulder.name, coalesce(parent.lifecycle,boulder.standalone_lifecycle)::text AS lifecycle,
+               boulder.name, boulder.standalone_lifecycle::text AS lifecycle,
                CASE WHEN boulder.location IS NULL THEN NULL
                  ELSE ST_AsGeoJSON(boulder.location)::jsonb END AS location,
                boulder.position_source, boulder.aggregate_revision,

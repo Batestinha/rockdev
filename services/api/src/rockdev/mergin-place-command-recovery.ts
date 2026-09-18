@@ -29,7 +29,7 @@ export class MerginPlaceCommandRecoveryService {
     const selection={text:`SELECT c.id FROM rockdev.place_mergin_commands c
       JOIN rockdev.current_place_mergin_command_status s ON s.command_id=c.id
       JOIN rockdev.mergin_projects p ON p.id=c.source_project_id
-      WHERE p.provider_namespace=$1 AND p.field_schema_version = 'rockdev-field-v3' AND s.status='publishing' AND s.revision<10000
+      WHERE p.provider_namespace=$1 AND p.field_schema_version IN ('rockdev-field-v3','rockdev-field-v4') AND s.status='publishing' AND s.revision<10000
       ORDER BY CASE WHEN $2::uuid IS NULL OR c.id>$2 THEN 0 ELSE 1 END,c.id LIMIT 1`,
       values:[NonEmptyIdentifierSchema.parse(providerNamespace),this.afterCommandId],query_timeout:15000};
     const selected=await this.pool.query<{id:string}>(selection);

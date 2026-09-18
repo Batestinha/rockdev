@@ -614,3 +614,16 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 }
 
 .raster-layer-row > label { display: block; margin-top: 8px; }
+
+.discovery-teaching-modal .discovery-annotation-workspace { display:grid; grid-template-columns:minmax(0, 1fr) minmax(280px, 360px); gap:24px; align-items:start; }
+.discovery-annotation-preview { min-width:0; position:sticky; top:0; }
+.discovery-annotation-preview svg { display:block; max-height:72dvh; }
+.discovery-annotation-controls { display:flex; flex-direction:column; gap:16px; }
+.discovery-annotation-controls .ant-input-number { width:100%; }
+@media(max-width:800px) {
+  .discovery-teaching-modal .discovery-annotation-workspace { grid-template-columns:minmax(0,1fr); gap:16px; }
+  .discovery-annotation-preview { position:static; }
+  .discovery-annotation-preview svg { max-height:50dvh; }
+}
+
+.discovery-annotation-bounds{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.discovery-annotation-bounds .ant-input-number{width:100%}

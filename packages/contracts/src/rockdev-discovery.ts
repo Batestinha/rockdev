@@ -142,7 +142,7 @@ export const DiscoveryMapPageSchema = z.object({ schemaVersion: z.literal(6), co
 export const DiscoveryPlaceReviewRequestSchema = z.object({
   requestId:UuidSchema, expectedObservationRevision:z.number().int().nonnegative(),
   lifecycle:RockdevPlaceLifecycleSchema, name:z.string().trim().min(1).max(240),
-  reason:z.string().trim().min(1).max(10000),
+  reason:z.string().trim().max(10000).optional(),
 }).strict();
 export type DiscoveryPlaceReviewRequest = z.infer<typeof DiscoveryPlaceReviewRequestSchema>;
 export const DiscoveryObservationRequestSchema = z.object({
@@ -163,6 +163,16 @@ export const DiscoveryObservationRequestSchema = z.object({
   if(v.method==="REVIEW"&&(v.presence!=="UNCERTAIN"||v.geologicalAssessment))ctx.addIssue({code:"custom",message:"a desk note cannot establish presence, absence or material observations"});
 });
 export type DiscoveryObservationRequest = z.infer<typeof DiscoveryObservationRequestSchema>;
+// Stage decisions are provenance of their own, never fabricated field/source evidence.
+// This codec is for retained records only; public observation requests stay strict.
+export const DiscoveryStoredObservationSchema = z.union([
+  DiscoveryObservationRequestSchema,
+  DiscoveryObservationRequestSchema.innerType().extend({
+    method: z.literal("PLACE_STAGE"), presence: z.enum(["PRESENT", "ABSENT"]),
+    kind: z.enum(["BOULDER", "LOW_CLIFF"]), placeId: UuidSchema,
+    lifecycle: RockdevPlaceLifecycleSchema,
+  }).strict(),
+]);
 export const DiscoveryObjectCreateSchema=z.object({requestId:UuidSchema,kind:DiscoveryKindSchema,
   location:GeoJsonPointSchema,footprint:RockdevGeoJsonPolygonSchema.optional(),boulderId:UuidSchema.optional()}).strict();
 export const DiscoverySceneRegistrationSchema = z.object({

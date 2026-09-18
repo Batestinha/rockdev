@@ -47,7 +47,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     catch(error){if(controller.signal.aborted)return reply;throw error;}
     finally {reply.raw.off('close',disconnected);}
   };
-  const search=new GeographicSearchService(pool,input.places),evidence=new DiscoveryEvidenceService(pool,input.mediaGateway),observations=new DiscoveryObservationService(pool,service.learning);
+  const search=new GeographicSearchService(pool,input.places),evidence=new DiscoveryEvidenceService(pool,input.mediaGateway),observations=new DiscoveryObservationService(pool,service.learning,input.places.correctFromObservation.bind(input.places));
   const route=(method:"get"|"post",path:string,permission:RockdevPermissionKey,handler:(request:FastifyRequest,reply:FastifyReply,actor:RockdevActor)=>Promise<unknown>,bodyLimit=8*1024**2)=>{
     server[method](path,{bodyLimit},async(request,reply)=>authorize(request,reply,permission,async actor=>{
       try{return await handler(request,reply,actor);}catch(error){return domainError(error,reply);}
@@ -75,7 +75,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route("get","/v6/rockdev/detector/candidates/map","rockdev.view",async(request,reply)=>cameraRead(reply,signal=>service.map(request.query,signal)));
   route("get","/v6/rockdev/detector/candidates/:id","rockdev.view",async(request,reply)=>
     await service.candidate(Id.parse(request.params).id)??reply.code(404).send({error:"candidate_missing"}));
-  route("post","/v6/rockdev/detector/candidates/:id/review","rockdev.location.create",async(request,_reply,actor)=>
+  route("post","/v7/rockdev/detector/candidates/:id/review","rockdev.location.create",async(request,_reply,actor)=>
     input.places.reviewDiscoveryCandidate(actor.topomareUserId,Id.parse(request.params).id,request.body));
   route("get","/v6/rockdev/detector/places/:id/source","rockdev.view",async request=>
     (await pool.query('SELECT candidate_id "candidateId",object_id "objectId" FROM rockdev.discovery_place_reviews WHERE place_id=$1',[Id.parse(request.params).id])).rows[0]??null);
@@ -108,6 +108,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       kind:DiscoveryLearnedKindSchema,presence:z.boolean(),objectId:UuidSchema.optional(),boulderId:UuidSchema.optional(),
       expectedObjectRevision:z.number().int().nonnegative().optional(),notes:z.string().max(4000).default("")}).strict().parse(request.body);
     return discoveryTransaction(pool,async client=>{
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       const sha=discoveryDigest({actor:actor.topomareUserId,id,request:b});
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-mark:${b.requestId}`]);
       const replay=(await client.query<{request_sha256:string;response:unknown}>("SELECT request_sha256,response FROM rockdev.discovery_annotation_commands WHERE id=$1",[b.requestId])).rows[0];
@@ -124,21 +125,24 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       const object=b.objectId?{objectId:b.objectId}:await observations.createObject(actor.topomareUserId,{requestId:b.requestId,kind:b.kind,
         location:geometry.location,footprint:geometry.footprint,...(b.boulderId?{boulderId:b.boulderId}:{})},client);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-observation:${object.objectId}`]);
-      const current=(await client.query<{id:string;revision:number;presence:string;kind:string}>(`SELECT id,revision,presence,observation->>'kind' kind
+      const physical=(await client.query<{initial_kind:string}>("SELECT initial_kind FROM rockdev.discovery_objects WHERE id=$1",[object.objectId])).rows[0];
+      if(physical?.initial_kind==='CLIFF_TO_APRON')discoveryFail("search_area_annotation","Rockfall predictions identify search areas, not objects to teach");
+      const current=(await client.query<{id:string;revision:number;presence:string;kind:string;method:string}>(`SELECT id,revision,presence,method,observation->>'kind' kind
         FROM rockdev.discovery_effective_observations WHERE object_id=$1`,[object.objectId])).rows[0];
       const revision=(await client.query<{revision:number}>("SELECT coalesce(max(revision),0)::int revision FROM rockdev.discovery_observations WHERE object_id=$1",[object.objectId])).rows[0]!.revision;
       if(b.expectedObjectRevision!==undefined&&revision!==b.expectedObjectRevision)discoveryFail("observation_revision","object was reviewed; reload its current observation");
       // A second modality can independently annotate the same current fact without invalidating the first modality.
       // Changing presence or kind creates a new immutable object revision and invalidates dependent training snapshots.
-      const observed=current&&current.kind===b.kind&&current.presence===(b.presence?"PRESENT":"ABSENT")
+      const observed=current&&current.method!=="PLACE_STAGE"&&current.kind===b.kind&&current.presence===(b.presence?"PRESENT":"ABSENT")
         ? {observationId:current.id,revision:current.revision}
         : await observations.observe(actor.topomareUserId,{requestId:b.requestId,objectId:object.objectId,expectedRevision:revision,
           method:scene.scene.modality==="VISUAL"?"IMAGERY":"TERRAIN",presence:b.presence?"PRESENT":"ABSENT",kind:b.kind,
           location:geometry.location,footprint:geometry.footprint,sceneId:id,notes:b.notes,observedAt:new Date().toISOString()},client);
       const annotation={observationId:observed.observationId,objectId:object.objectId,revision:observed.revision,kind:b.kind,presence:b.presence,box:b.box};
       const annotations=scene.scene.annotations.filter(a=>a.objectId!==object.objectId).concat(annotation);
-      const response=await service.learning.annotate(actor.topomareUserId,id,{requestId:b.requestId,expectedRevision:scene.revision,
+      const saved=await service.learning.annotate(actor.topomareUserId,id,{requestId:b.requestId,expectedRevision:scene.revision,
         fullyReviewed:false,reviewedRegions:scene.scene.reviewedRegions,annotations},client);
+      const response={...saved,objectId:object.objectId,objectRevision:observed.revision};
       await client.query(`INSERT INTO rockdev.discovery_annotation_commands(id,actor_user_id,request_sha256,response) VALUES($1,$2,$3,$4)`,
         [b.requestId,actor.topomareUserId,sha,JSON.stringify(response)]);
       return response;

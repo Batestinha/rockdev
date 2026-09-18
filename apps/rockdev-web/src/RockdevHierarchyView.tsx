@@ -1,4 +1,5 @@
-import type { RockdevPlaceBrowseEntry, RockdevPlacePageResponse, RockdevPlaceV3 } from "@topomare/rockdev-contracts";
+import {PlaceSymbol} from "./PlaceSymbol.js";
+import type { RockdevPlaceBrowseEntry, RockdevPlacePageResponse, RockdevPlaceV4 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Empty, Space, Spin, Tag, Tree, Typography, type TreeDataNode } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadPlaceChildren } from "./place-api.js";
@@ -8,7 +9,7 @@ import { lifecyclePresentation, placeKindPresentation } from "./presentation-reg
 type Branch={places:RockdevPlaceBrowseEntry[];nextCursor:string|null;loading:boolean;error?:string};
 const root="ROOT";
 export function RockdevHierarchyView({ online,offlinePlaces,includeArchived,refreshVersion,active,selectedPlaceId,onSelectPlace }: {
-  online:boolean;offlinePlaces:RockdevPlaceV3[]|undefined;includeArchived:boolean;refreshVersion:number;active:boolean;
+  online:boolean;offlinePlaces:RockdevPlaceV4[]|undefined;includeArchived:boolean;refreshVersion:number;active:boolean;
   selectedPlaceId?:string;onSelectPlace:(placeId:string)=>void;
 }) {
   const [branches,setBranches]=useState(new Map<string,Branch>()),[expanded,setExpanded]=useState<string[]>([]);
@@ -45,7 +46,7 @@ export function RockdevHierarchyView({ online,offlinePlaces,includeArchived,refr
       const result:TreeDataNode[]=(branch?.places??[]).flatMap(place=>{
         if(seen.has(place.placeId))return[];seen.add(place.placeId);
         return [{key:place.placeId,isLeaf:!place.hasChildren,title:<Space wrap>
-          <Tag>{placeKindPresentation[place.kind].label}</Tag><Typography.Text strong>{place.name}</Typography.Text>
+          <PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{place.featureKind==="LOW_CLIFF"?"Short cliff":placeKindPresentation[place.kind].label}</Tag><Typography.Text strong>{place.name}</Typography.Text>
           <Tag color={lifecyclePresentation[place.lifecycle].color}>{lifecyclePresentation[place.lifecycle].label}</Tag>
         </Space>,...(place.hasChildren?{children:nodes(place.placeId,depth+1)}:{})}];
       });

@@ -15,7 +15,7 @@ function markerClient(statements: string[]) {
       if (statement.includes("INSERT INTO rockdev.development_place_containers")) {
         expect(statement).toContain("ST_Buffer");
         expect(statement).toContain("'PROVISIONAL'");
-        expect(statement).toContain("'REGION'");
+        expect(parameters?.[7]).toBe("REGION");
         return {
           rows: [{
             id: parameters?.[0],
@@ -23,7 +23,7 @@ function markerClient(statements: string[]) {
             parent_id: null,
             depth: 0,
             name: parameters?.[1],
-            lifecycle: "POTENTIAL_UNVISITED",
+            lifecycle: "DEVELOPMENT_STARTED",
             label_point: JSON.stringify({
               type: "Point",
               coordinates: [parameters?.[2], parameters?.[3]],
@@ -110,7 +110,7 @@ describe("current point Region proposals", () => {
       place: {
         kind: "REGION",
         name: "Praia da Califórnia",
-        lifecycle: "POTENTIAL_UNVISITED",
+        lifecycle: "DEVELOPMENT_STARTED",
         footprintMode: "PROVISIONAL",
         labelPoint: { type: "Point", coordinates: [-9.101, 38.44] },
       },
@@ -144,7 +144,7 @@ describe("current point Region proposals", () => {
       };
       const response = await server.inject({
         method: "POST",
-        url: "/v3/rockdev/places/point-proposals",
+        url: "/v4/rockdev/places/point-proposals",
         headers: { authorization: "Bearer opaque-platform-access-token" },
         payload,
       });

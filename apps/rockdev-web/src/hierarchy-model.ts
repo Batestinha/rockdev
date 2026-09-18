@@ -1,25 +1,25 @@
 import { rockdevPlacePageScope, RockdevPlacePageResponseSchema, normalizeSearchText, geographicTextScore,
-  type RockdevPlaceV3, type RockdevPlaceBrowseEntry } from "@topomare/rockdev-contracts";
+  type RockdevPlaceV4, type RockdevPlaceBrowseEntry } from "@topomare/rockdev-contracts";
 export const placeSearchText=normalizeSearchText;
 
-export function visibleOfflinePlaces(places:RockdevPlaceV3[],includeArchived:boolean) {
+export function visibleOfflinePlaces(places:RockdevPlaceV4[],includeArchived:boolean) {
   const byId=new Map(places.map(place=>[place.placeId,place]));
   return places.filter(place=>{
-    const seen=new Set<string>();let item:RockdevPlaceV3|undefined=place;
+    const seen=new Set<string>();let item:RockdevPlaceV4|undefined=place;
     while(item){if(seen.has(item.placeId))return false;
       seen.add(item.placeId);item=item.parentPlaceId?byId.get(item.parentPlaceId):undefined;}
     return true;
   });
 }
 
-export function offlinePlacePage(places:RockdevPlaceV3[],mode:"CHILDREN"|"SEARCH",raw:unknown) {
+export function offlinePlacePage(places:RockdevPlaceV4[],mode:"CHILDREN"|"SEARCH",raw:unknown) {
   const scope=rockdevPlacePageScope(mode,raw),byId=new Map(places.map(place=>[place.placeId,place]));
   const eligible=visibleOfflinePlaces(places,scope.includeArchived);
   if(scope.parentPlaceId){const parent=eligible.find(place=>place.placeId===scope.parentPlaceId);if(!parent||parent.kind==="BOULDER")throw new Error("This parent is unavailable in the offline workspace");}
   if(scope.ancestorPlaceId&&!eligible.some(place=>place.placeId===scope.ancestorPlaceId&&place.kind!=="BOULDER"))throw new Error("This ancestor is unavailable in the offline workspace");
-  const inScope=(place:RockdevPlaceV3)=>{
+  const inScope=(place:RockdevPlaceV4)=>{
     if(!scope.ancestorPlaceId)return true;
-    let item:RockdevPlaceV3|undefined=place;
+    let item:RockdevPlaceV4|undefined=place;
     for(let depth=0;item&&depth<=32;depth+=1){if(item.placeId===scope.ancestorPlaceId)return true;item=item.parentPlaceId?byId.get(item.parentPlaceId):undefined;}
     return false;
   };
@@ -31,10 +31,10 @@ export function offlinePlacePage(places:RockdevPlaceV3[],mode:"CHILDREN"|"SEARCH
   const selected=matched.slice(start,start+scope.limit);
   const entries:RockdevPlaceBrowseEntry[]=selected.map(place=>{
     const breadcrumbs:RockdevPlaceBrowseEntry["breadcrumbs"]=[];const seen=new Set<string>();let parent=place.parentPlaceId?byId.get(place.parentPlaceId):undefined;
-    while(parent&&parent.kind!=="BOULDER"&&!seen.has(parent.placeId)&&breadcrumbs.length<32){seen.add(parent.placeId);
+    while(parent&&parent.kind!=="BOULDER"&&parent.kind!=="SEARCH_AREA"&&!seen.has(parent.placeId)&&breadcrumbs.length<32){seen.add(parent.placeId);
       breadcrumbs.unshift({placeId:parent.placeId,name:parent.name,kind:parent.kind});parent=parent.parentPlaceId?byId.get(parent.parentPlaceId):undefined;}
     return {placeId:place.placeId,name:place.name,kind:place.kind,source:place.source,parentPlaceId:place.parentPlaceId,depth:place.depth,
-      lifecycle:place.lifecycle,location:place.kind==="BOULDER"?place.location??null:place.labelPoint,breadcrumbs,
+      ...(place.kind==="BOULDER"?{featureKind:place.featureKind}:{}),lifecycle:place.lifecycle,location:place.kind==="BOULDER"?place.location??null:place.labelPoint,breadcrumbs,
       hasChildren:place.kind!=="BOULDER"&&eligible.some(child=>child.parentPlaceId===place.placeId)};
   });
   return RockdevPlacePageResponseSchema.parse({schemaVersion:2,contract:"topomare.rockdev.place-page.v2",scope,places:entries,

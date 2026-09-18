@@ -9,9 +9,9 @@ const placeApi = await readFile(new URL("../src/place-api.ts", import.meta.url),
 
 describe("persistent marker proposals", () => {
   it("uses current point proposals and reloads the place hierarchy", () => {
-    expect(placeApi).not.toContain("/v3/rockdev/places/marker-proposals");
-    expect(placeApi).toContain("/v3/rockdev/places/point-proposals");
-    expect(workspace).toContain('await createPointProposal({ ...common, kind: "REGION" })');
+    expect(placeApi).not.toContain("/v4/rockdev/places/marker-proposals");
+    expect(placeApi).toContain("/v4/rockdev/places/point-proposals");
+    expect(workspace).toContain('await createPointProposal({ ...common, kind: values.kind })');
     expect(workspace).not.toContain("await createSite(mutation)");
     expect(workspace).toContain("setReloadVersion((current) => current + 1)");
     expect(workspace).toContain("setSelectedPlaceId(createdPlace?.placeId)");

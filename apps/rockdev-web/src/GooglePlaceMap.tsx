@@ -212,7 +212,7 @@ export function GooglePlaceMap(props: Props) {
       if (!point || !visiblePlaces.has(place.placeId)) return [];
       return [{ id: `place:${place.placeId}`, coordinate: point.coordinates, selected: place.placeId === props.selectedPlaceId,
         title: `${place.name} · ${lifecyclePresentation[place.lifecycle].label}`, color: lifecyclePresentation[place.lifecycle].color,
-        icon: `place:${place.kind}:${place.lifecycle}`, image: () => markerImage(place.kind, place.lifecycle),
+        icon: `place:${place.kind==="BOULDER"?place.featureKind:place.kind}:${place.lifecycle}`, image: () => markerImage(place.kind==="BOULDER"?place.featureKind:place.kind, place.lifecycle),
         select: () => latest.current.onSelect(place.placeId) }];
     });
     if (props.showDetectorCandidates) for (const candidate of (props.detectorCandidates ?? []).filter(isCurrentDetectorCandidate)) {

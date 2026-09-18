@@ -5,7 +5,7 @@ import {
   RockdevPlaceGeometryUpdateRequestSchema,
   RockdevPlaceKindSchema,
   RockdevPlaceLifecycleSchema,
-  RockdevPlaceV2Schema, RockdevPlaceV3Schema,
+  RockdevPlaceV2Schema, RockdevPlaceV3Schema, RockdevPlaceV4Schema,
 } from "./rockdev-places.js";
 
 export const ROCKDEV_PLACE_MERGIN_COMMAND_V1_CONTRACT = "topomare.rockdev.place-mergin-command.v1" as const;
@@ -22,7 +22,7 @@ const CommandBase = {
 
 export const RockdevPlaceMerginCommandRequestSchema = z.discriminatedUnion("operation", [
   z.object({ ...CommandBase, operation: z.literal("RENAME"), name: z.string().trim().min(1).max(240) }).strict(),
-  z.object({ ...CommandBase, operation: z.literal("LIFECYCLE"), lifecycle: RockdevPlaceLifecycleSchema }).strict(),
+  z.object({ ...CommandBase, operation: z.literal("LIFECYCLE"), reason: Reason.optional(), lifecycle: RockdevPlaceLifecycleSchema }).strict(),
   z.object({ ...CommandBase, operation: z.literal("BOULDER_POSITION"), location: GeoJsonPointSchema,
     positionSource: z.enum(["MANUAL", "GPS"]), accuracyMetres: z.number().min(0).max(100).optional(),
     observedAt: IsoDateTimeSchema.optional() }).strict(),
@@ -45,7 +45,7 @@ export const RockdevPlaceMerginCommandSchema = z.object({
   source: z.object({
     projectId: z.string().min(1).max(255),
     featureId: UuidSchema,
-    fieldSchemaVersion: z.enum(["rockdev-field-v2","rockdev-field-v3"]),
+    fieldSchemaVersion: z.enum(["rockdev-field-v2","rockdev-field-v3","rockdev-field-v4"]),
   }).strict(),
   actor: RockdevPlatformUserActorSchema,
   request: RockdevPlaceMerginCommandRequestSchema,
@@ -58,7 +58,7 @@ export const RockdevPlaceMerginCommandSchema = z.object({
   failureCode: z.string().regex(/^[a-z0-9][a-z0-9._-]{0,127}$/u).optional(),
 }).strict().superRefine((command, context) => {
   if ((command.request.operation === "BOULDER_POSITION" && command.placeKind !== "BOULDER") ||
-      (["LIFECYCLE", "CONTAINER_GEOMETRY"].includes(command.request.operation) && command.placeKind === "BOULDER")) {
+      (command.request.operation === "CONTAINER_GEOMETRY" && command.placeKind === "BOULDER")) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["request", "operation"], message: "command does not apply to this place kind" });
   }
   if ((["quarantined", "failed"].includes(command.status)) !== (command.failureCode !== undefined)) {
@@ -108,6 +108,9 @@ export const RockdevPlaceDetailV2Schema = z.object({
 export const RockdevPlaceDetailV3Schema = RockdevPlaceDetailV2Schema.extend({
   schemaVersion:z.literal(3),contract:z.literal("topomare.rockdev.place-detail.v3"),place:RockdevPlaceV3Schema,
 });
+export const RockdevPlaceDetailV4Schema = RockdevPlaceDetailV2Schema.extend({
+  schemaVersion:z.literal(4),contract:z.literal("topomare.rockdev.place-detail.v4"),place:RockdevPlaceV4Schema,
+});
 export const RockdevPlaceMerginCommandListQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50), cursor: z.string().min(1).max(512).optional(),
 }).strict();
@@ -142,6 +145,35 @@ export const RockdevPlaceActionDetailSchema = z.object({
     context.addIssue({ code: z.ZodIssueCode.custom, message: "action evidence must match its retained human action or pending command" });
   }
 });
+
+// A physical edit may also move the object between derived groups. Retain all revisions.
+export const RockdevPlaceActionDetailV2Schema = z.object({
+  schemaVersion: z.literal(2),
+  contract: z.literal("topomare.rockdev.place-action-detail.v2"),
+  detailId: UuidSchema,
+  actionId: UuidSchema,
+  actionSource: z.enum(["PLACE", "BOULDER", "CORRECTION", "MERGIN_COMMAND"]),
+  placeId: UuidSchema,
+  actor: RockdevActorSchema,
+  reason: Reason,
+  beforeAggregateRevision: Revision.nullable(),
+  afterAggregateRevision: Revision.nullable(),
+  requestSha256: Sha256Schema,
+  sourceEvidenceSha256: Sha256Schema.nullable(),
+  occurredAt: IsoDateTimeSchema,
+}).strict().superRefine((detail, context) => {
+  if ((detail.beforeAggregateRevision === null && detail.afterAggregateRevision !== 1) ||
+      (detail.beforeAggregateRevision !== null && detail.afterAggregateRevision !== null &&
+        detail.afterAggregateRevision <= detail.beforeAggregateRevision)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["afterAggregateRevision"], message: "an applied action must advance the retained revision" });
+  }
+  if ((detail.actionSource === "MERGIN_COMMAND") !== (detail.afterAggregateRevision === null) ||
+      detail.actor.kind !== "PLATFORM_USER") {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "action evidence must match its retained human action or pending command" });
+  }
+});
+
+export const RockdevRetainedPlaceActionDetailSchema = z.union([RockdevPlaceActionDetailSchema,RockdevPlaceActionDetailV2Schema]);
 
 /** The state graph is shared by status import and UI retry explanations. */
 export function placeMerginCommandTransitionAllowed(

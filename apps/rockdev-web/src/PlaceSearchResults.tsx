@@ -1,6 +1,7 @@
+import {PlaceSymbol} from "./PlaceSymbol.js";
 import type {
   GeographicSearchEntry, RockdevPlaceBrowseEntry, RockdevPlaceKind, RockdevPlaceLifecycle,
-  RockdevPlaceV3, RockdevSearchQuery, RockdevSearchResponse,
+  RockdevPlaceV4, RockdevSearchQuery, RockdevSearchResponse,
 } from "@topomare/rockdev-contracts";
 import { Alert, Button, List, Segmented, Space, Tag, Typography } from "antd";
 import { MapPin, Mountain } from "lucide-react";
@@ -18,7 +19,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
   onSelectPlace, onSelectGeographic, ancestorPlaceId, description, limit = 25, initialScope, proximity,
 }: {
   q: string; kind: RockdevPlaceKind | undefined; lifecycle: RockdevPlaceLifecycle | undefined; includeArchived: boolean;
-  online: boolean; offlinePlaces: RockdevPlaceV3[] | undefined; refreshVersion: number;
+  online: boolean; offlinePlaces: RockdevPlaceV4[] | undefined; refreshVersion: number;
   onSelectPlace: (id: string, entry: RockdevPlaceBrowseEntry) => void;
   onSelectGeographic?: (entry: GeographicSearchEntry) => void;
   ancestorPlaceId?: string; description?: string; limit?: number;
@@ -82,7 +83,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
         renderItem={({ place }) => <List.Item key={place.placeId}>
           <List.Item.Meta title={<Button type="link" onClick={() => onSelectPlace(place.placeId, place)}>{place.name}</Button>}
             description={<Space direction="vertical" size={2}><Typography.Text type="secondary">{place.breadcrumbs.map(parent => parent.name).join(" / ") || "Region"}</Typography.Text>
-              <Space wrap><Tag icon={<Mountain size={12}/>}>Rockdev</Tag><Tag>{placeKindPresentation[place.kind].label}</Tag>
+              <Space wrap><Tag icon={<Mountain size={12}/>}>Rockdev</Tag><PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{place.featureKind==="LOW_CLIFF"?"Short cliff":placeKindPresentation[place.kind].label}</Tag>
                 <Tag color={lifecyclePresentation[place.lifecycle].color}>{lifecyclePresentation[place.lifecycle].label}</Tag>
                 {!place.location ? <Tag>Unlocated</Tag> : null}</Space></Space>}/>
         </List.Item>}/>

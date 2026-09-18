@@ -1,6 +1,6 @@
 import type {
   RockdevMapCatalog,
-  RockdevPlaceV2,
+  RockdevPlaceV4,
 } from "@topomare/rockdev-contracts";
 import { describe, expect, it } from "vitest";
 import { catalogStyle, mapPointsGeoJson } from "../src/PlaceMap.js";
@@ -135,7 +135,7 @@ describe("development location map points", () => {
       footprintMode: "PROVISIONAL",
       revealChildrenAtZoom: 10,
       labelPoint: { type: "Point", coordinates: [-9.006649244, 38.48231067] },
-    } as RockdevPlaceV2;
+    } as RockdevPlaceV4;
 
     const points = mapPointsGeoJson([region], undefined, 14);
 
@@ -155,7 +155,7 @@ describe("development location map points", () => {
       footprintMode: "CURATED",
       revealChildrenAtZoom: 10,
       labelPoint: { type: "Point", coordinates: [-9, 38.48] },
-    } as RockdevPlaceV2;
+    } as RockdevPlaceV4;
     const area = {
       placeId: "area",
       parentPlaceId: "region",
@@ -166,7 +166,7 @@ describe("development location map points", () => {
       footprintMode: "PROVISIONAL",
       revealChildrenAtZoom: 16,
       labelPoint: { type: "Point", coordinates: [-9.01, 38.47] },
-    } as RockdevPlaceV2;
+    } as RockdevPlaceV4;
 
     expect(mapPointsGeoJson([region, area], undefined, 14).features
       .map((feature) => feature.id)).toEqual(["area"]);
@@ -183,7 +183,7 @@ describe("development location map points", () => {
       footprintMode: "PROVISIONAL",
       revealChildrenAtZoom: 10,
       labelPoint: { type: "Point", coordinates: [-9.006649244, 38.48231067] },
-    } as RockdevPlaceV2;
+    } as RockdevPlaceV4;
 
     expect(mapPointsGeoJson([area], undefined, 14).features).toEqual([]);
   });

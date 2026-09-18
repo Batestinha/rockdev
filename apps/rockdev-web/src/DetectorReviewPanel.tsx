@@ -1,5 +1,5 @@
 import {CandidatePlaceReview} from "./CandidatePlaceReview.js";
-import type {RockdevPlaceV3} from "@topomare/rockdev-contracts";
+import type {RockdevPlaceV4} from "@topomare/rockdev-contracts";
 import { RockdevDetectorEvidenceIntentRequestSchema, RockBehaviorAttributeSchema, type DiscoveryCandidate, type DiscoveryStatus, type GeologicalAssessment } from "@topomare/rockdev-contracts";
 import { Alert, Button, Checkbox, Collapse, Input, Select, Space, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
@@ -20,9 +20,9 @@ export function DiscoveryStatusSummary({status}:{status:DiscoveryStatus}) {
     <Typography.Text type="secondary">Geology rejects only a strongly evidenced unsuitable context. Missing or inconclusive geology adds no confidence.</Typography.Text>
   </Space>;
 }
-export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,onNavigate,onPlaceSaved,onOpenPlace,canReview=false,canTransition=false,onReviewed,embedded=false}:{
+export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,onNavigate,onPlaceSaved,onOpenPlace,canReview=false,canTransition=false,onReviewed,onEvidenceChanged,embedded=false}:{
   online:boolean;status?:DiscoveryStatus;candidate?:DiscoveryCandidate;onInspect?:(coordinate:[number,number],sourceSha256?:string)=>void;
-  onNavigate?:(coordinate:[number,number])=>void;onPlaceSaved?:(place:RockdevPlaceV3)=>void;onOpenPlace?:(id:string)=>void;canReview?:boolean;canTransition?:boolean;onReviewed?:()=>void|Promise<void>;embedded?:boolean;
+  onNavigate?:(coordinate:[number,number])=>void;onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canReview?:boolean;canTransition?:boolean;onReviewed?:()=>void|Promise<void>;onEvidenceChanged?:()=>void|Promise<void>;embedded?:boolean;
 }) {
   const [loaded,setLoaded]=useState<DiscoveryStatus>(),[photo,setPhoto]=useState<File>(),[gps,setGps]=useState<Gps>();
   const [notes,setNotes]=useState(""),[error,setError]=useState<string>(),[busy,setBusy]=useState(false),[gpsBusy,setGpsBusy]=useState(false);
@@ -87,7 +87,7 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
       </tbody></table>
       {candidate.candidateKind==="BOULDER"||candidate.candidateKind==="LOW_CLIFF"?<Typography.Text type="secondary">
         {candidate.candidateKind==="BOULDER"?"Boulder":"Short-cliff"} predictions require an exposed height of 2–5 m. The measured value and its uncertainty are shown above.
-      </Typography.Text>:<Typography.Text type="secondary">Source cliff over 5 m: rockfall search locations require a measured source cliff height strictly above 5 m. The source cliff height is not the height of a detected boulder.</Typography.Text>}
+      </Typography.Text>:<Typography.Text type="secondary">Source cliff over 5 m: rockfall search locations require a measured source cliff height strictly above 5 m. The source cliff height is not the height of a detected boulder. Record individual boulders separately when found.</Typography.Text>}
       {candidate.reviewFlags.length?<Alert type="info" message={candidate.reviewFlags.map(human).join(" · ")}/>:null}
       {candidate.excluded?<Alert type="warning" message={candidate.exclusionReasons.includes("BOOTSTRAP_VISUAL_REVIEW_REQUIRED")?"Unverified imagery lead":"Prediction requires review or is excluded"}
         description={[...candidate.exclusionReasons,...(candidate.geologicalDecision==="REJECT"?candidate.geologicalGate.reasonCodes:[])].map(discoveryReviewReason).join(" · ")}/>:null}
@@ -101,13 +101,13 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
         <Button size="small" onClick={()=>onInspect?.(candidate.location.coordinates,e.modality==='VISUAL'?e.sourceSha256:undefined)}>{e.modality==='LIDAR'?'Locate this LiDAR detection':'Inspect source image'}</Button></Typography.Paragraph>)}]}/>
       <CandidatePlaceReview candidate={candidate} online={online} canReview={canReview} canTransition={canTransition}
         {...(onPlaceSaved?{onSaved:onPlaceSaved}:{})} {...(onOpenPlace?{onOpen:onOpenPlace}:{})}/>
-      <details><summary>Field observations & training evidence</summary>
+      {candidate.candidateKind!=="CLIFF_TO_APRON"?<details><summary>Field observations & training evidence</summary>
       <Typography.Title level={5}>Field observation</Typography.Title>
       {observedKind==="CLIFF_TO_APRON"?<Typography.Text type="secondary">Review the source cliff over 5 m high and ground below it. Record individual boulders separately when found.</Typography.Text>:null}
       <label>Current field photo <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={!online||busy} onChange={e=>setPhoto(e.target.files?.[0])}/></label>
       <Button loading={gpsBusy} disabled={!online||busy} onClick={captureGps}>{gps?`GPS · ±${Math.round(gps.accuracyMetres)} m`:"Capture GPS"}</Button>
       <label>Observed feature <Select aria-label="Observed feature" style={{width:"100%"}} value={observedKind} onChange={setObservedKind}
-        options={Object.values(candidateGroupPresentation).map(group=>({label:group.label,
+        options={Object.values(candidateGroupPresentation).filter(group=>group===candidateGroupPresentation.DIRECT).map(group=>({label:group.label,
           options:group.kinds.map(kind=>({value:kind,label:candidatePresentation[kind].observedLabel}))}))}/></label>
       <label>Bouldering suitability <Select style={{width:"100%"}} value={suitability} onChange={setSuitability} options={[{value:"UNKNOWN",label:"Not assessed"},{value:"POTENTIAL",label:"Potentially suitable"},{value:"UNSUITABLE",label:"Unsuitable"}]}/></label>
       <label>Base <Select style={{width:"100%"}} value={base} onChange={setBase} options={[{value:"UNKNOWN",label:"Not assessed"},{value:"GENTLE",label:"Gentle"},{value:"OBSTRUCTED",label:"Obstructed"}]}/></label>
@@ -118,8 +118,8 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
       <Input.TextArea rows={3} aria-label="Field observation notes" value={notes} onChange={e=>setNotes(e.target.value)} placeholder="Presence, material condition, landing or reason for correction"/>
       <Space wrap><Button type="primary" disabled={!online||busy} onClick={()=>void review("PRESENT")}>{observedKind==="CLIFF_TO_APRON"?"Rockfall setting is present":"Object is present"}</Button><Button disabled={!online||busy} onClick={()=>void review("ABSENT")}>{observedKind==="CLIFF_TO_APRON"?"Rockfall setting is absent":"Object is absent"}</Button><Button disabled={!online||busy} onClick={()=>void review("UNCERTAIN")}>Save uncertain observation</Button></Space>
       <Typography.Text type="secondary">A correction creates a new observation revision. Rejecting this {observedKind==="CLIFF_TO_APRON"?"setting":"object"} does not suppress neighbouring boulders.</Typography.Text>
-      </details>
-      <DiscoveryAnnotations key={candidate.objectId} online={online} coordinate={candidate.location.coordinates} objectId={candidate.objectId} objectRevision={candidate.observationRevision} {...(onReviewed?{onChanged:onReviewed}:{})}/>
+      </details>:null}
+      {candidate.candidateKind!=="CLIFF_TO_APRON"?<DiscoveryAnnotations key={candidate.objectId} online={online} coordinate={candidate.location.coordinates} objectId={candidate.objectId} objectRevision={candidate.observationRevision} initialKind={candidate.candidateKind} {...(onEvidenceChanged?{onChanged:onEvidenceChanged}:{})}/>:null}
     </>:null}
   </Space>;
 }

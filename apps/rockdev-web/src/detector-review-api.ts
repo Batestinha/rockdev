@@ -57,5 +57,5 @@ export async function submitDetectorReview(input:DiscoveryObservationRequest) {
 }
 
 export async function reviewCandidateAsPlace(id:string,input:DiscoveryPlaceReviewRequest) {
-  return RockdevPlaceMutationResponseSchema.parse(await discoveryPost(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}/review`,DiscoveryPlaceReviewRequestSchema.parse(input)));
+  return RockdevPlaceMutationResponseSchema.parse(await discoveryPost(`/v7/rockdev/detector/candidates/${encodeURIComponent(id)}/review`,DiscoveryPlaceReviewRequestSchema.parse(input)));
 }

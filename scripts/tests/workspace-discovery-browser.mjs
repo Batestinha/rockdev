@@ -160,7 +160,7 @@ async function intercept({ requestId, request }) {
     if (!path.startsWith("/api/")) return await cdp("Fetch.continueRequest", { requestId });
     if(request.method==='POST') {
       const body=JSON.parse(request.postData);
-      if(path===`/api/v6/rockdev/detector/candidates/${reviewCandidate.candidateId}/review`){
+      if(path===`/api/v7/rockdev/detector/candidates/${reviewCandidate.candidateId}/review`){
         requests.push({path,body});reviewAttempts++;
         if(reviewAttempts===1)return await fulfill(requestId,{message:'Fixture retry: connection interrupted'},503);
         linkedPlace=reviewedPlace(body);return await fulfill(requestId,{place:linkedPlace,replayed:false});
@@ -208,16 +208,16 @@ async function intercept({ requestId, request }) {
     if(path===`/api/v6/rockdev/detector/candidates/${reviewCandidate.candidateId}`)return await fulfill(requestId,
       {...reviewCandidate,...(linkedPlace?{status:linkedPlace.lifecycle,reviewedPlaceId:linkedPlace.placeId}:{})});
     if(path==='/api/v5/rockdev/detector/scenes')return await fulfill(requestId,{scenes:[]});
-    if(linkedPlace&&path===`/api/v3/rockdev/places/${linkedPlace.placeId}`)return await fulfill(requestId,{schemaVersion:3,
-      contract:'topomare.rockdev.place-detail.v3',place:linkedPlace,capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(k=>[k,{transport:'DIRECT'}]))});
+    if(linkedPlace&&path===`/api/v4/rockdev/places/${linkedPlace.placeId}`)return await fulfill(requestId,{schemaVersion:4,
+      contract:'topomare.rockdev.place-detail.v4',place:linkedPlace,capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(k=>[k,{transport:'DIRECT'}]))});
     if(linkedPlace&&path===`/api/v6/rockdev/detector/places/${linkedPlace.placeId}/source`)return await fulfill(requestId,{candidateId:reviewCandidate.candidateId,objectId:reviewCandidate.objectId});
     if (path === "/api/v4/rockdev/map-catalog") return await fulfill(requestId,
       mismatch === "catalog" ? { ...catalog, schemaVersion: 3, contract: "topomare.rockdev.map-catalog.v3" } : catalog);
     if (path === "/api/v4/rockdev/workspace-bootstrap") return await fulfill(requestId,
       mismatch === "bootstrap" ? { ...bootstrap, schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3" } : bootstrap);
-    if(path==='/api/v3/rockdev/places/parent-candidates')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.parent-candidates.v2',childKind:url.searchParams.get('kind')??'BOULDER',location:{type:'Point',coordinates:[Number(url.searchParams.get('longitude')),Number(url.searchParams.get('latitude'))]},candidates:[]});
-    if (path === "/api/v3/rockdev/places/viewport") return await fulfill(requestId, {...places,places:linkedPlace?[linkedPlace]:[]});
-    if(path==='/api/v3/rockdev/places/children')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.place-page.v2',
+    if(path==='/api/v4/rockdev/places/parent-candidates')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.parent-candidates.v2',childKind:url.searchParams.get('kind')??'BOULDER',location:{type:'Point',coordinates:[Number(url.searchParams.get('longitude')),Number(url.searchParams.get('latitude'))]},candidates:[]});
+    if (path === "/api/v4/rockdev/places/viewport") return await fulfill(requestId, {...places,places:linkedPlace?[linkedPlace]:[]});
+    if(path==='/api/v4/rockdev/places/children')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.place-page.v2',
       scope:rockdevPlacePageScope('CHILDREN',Object.fromEntries(url.searchParams)),places:[],nextCursor:null});
     if (path === "/api/v4/rockdev/coverage") return await fulfill(requestId, coverage);
     if (path === "/api/v4/rockdev/coverage/status") return await fulfill(requestId, coverageStatus);
@@ -596,9 +596,9 @@ try {
   await click('[aria-label="Reviewed place stage"]');
   await eventually(()=>evaluate("document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').length===4"));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option')].map(e=>e.textContent)"),
-    ['Potential · unvisited','Busted','In development · early','In development · advanced']);
+    ['Potential · Human','Busted','In development · early','In development · advanced']);
   await evaluate("[...document.querySelectorAll('.ant-select-item-option')].find(e=>e.textContent==='In development · early').click()");
-  await click('[aria-label="Place review reason"]');await cdp('Input.insertText',{text:'Synthetic review for early development'});
+  assert(await evaluate("!document.querySelector('[aria-label=\"Place review reason\"]')"));
   await button('Save as development place');
   await eventually(()=>evaluate("document.body.innerText.includes('Fixture retry: connection interrupted')"));
   await button('Save as development place');
@@ -606,6 +606,7 @@ try {
   const reviews=requests.filter(r=>r.path.endsWith('/review'));
   assert.equal(reviews.length,2);assert.deepEqual(reviews[0].body,reviews[1].body,'A retry changed its review identity');
   assert.equal(reviews[1].body.lifecycle,'DEVELOPMENT_STARTED');
+  assert(!('reason' in reviews[1].body));
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getStyle().sources['rockdev-detector-candidates'].data.features.length===2"));
   assert(await evaluate("document.querySelector('.workspace-detail-panel:not([hidden])').innerText.includes('In development · early')"));
   assert(await evaluate("[...document.querySelectorAll('button')].find(e=>e.textContent==='Delete mistaken place')?.disabled"));
