@@ -121,8 +121,10 @@ try {
     "Short cliff · gentle base · Direct boulder detection · Potential · Machine",
     "Rockfall from adjacent cliff · Plausible location to find boulders · Potential · Machine",
   ]);
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.firstElementChild.background)"), ["#00000000","#00000000","#00000000"]);
-  assert.equal(await evaluate("new Set([...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.firstElementChild.glyph.href)).size"), 3);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>[marker.firstElementChild.tagName,marker.firstElementChild.content.firstElementChild.tagName,marker.firstElementChild.content.firstElementChild.width])"), [
+    ["TEMPLATE","IMG",40],["TEMPLATE","IMG",40],["TEMPLATE","IMG",40],
+  ]);
+  assert.equal(await evaluate("new Set([...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.firstElementChild.content.firstElementChild.src)).size"), 3);
   await evaluate("viewFixture.setTrails(true);viewFixture.setPois(true)");
   await eventually(()=>evaluate("document.querySelectorAll('test-google-polyline').length>0&&!!document.querySelector('[aria-label=\"OSM point of interest: Fixture viewpoint\"]')"));
   await evaluate("window.retainedTrail=document.querySelector('test-google-polyline');viewFixture.maps[0].center={lng:-9.0904,lat:38.4404};viewFixture.maps[0].changed()");
@@ -189,10 +191,19 @@ try {
   await evaluate("viewFixture.resolveSdk()");
   await eventually(() => evaluate("viewFixture.mode === 'DGT_2D' && viewFixture.failure?.includes('daily')"));
   assert.equal(await evaluate("viewFixture.creations"), 0);
-  assert.equal(allowances, 2);
+  denyAllowance = false;
+  await cdp("Page.navigate", { url: `${base}/test/browser-map-views.html?overlay-failure` });
+  await eventually(() => evaluate("!!window.viewFixture?.flat?.isStyleLoaded()"));
+  await evaluate("viewFixture.setMode('GOOGLE_3D')");
+  await eventually(() => evaluate("viewFixture.sdkLoads === 1"));
+  await evaluate("viewFixture.resolveSdk()");
+  await eventually(() => evaluate("viewFixture.mode === 'DGT_2D' && viewFixture.failure?.includes('could not render')"));
+  assert.equal(await evaluate("document.querySelector('#root').childElementCount > 0 && !!document.querySelector('.site-map')"), true,
+    "A Google overlay exception must retain the RockDev workspace and its 2D map");
+  assert.equal(allowances, 3);
   assert.deepEqual(googleRequests, []); assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: true, googleNetworkRequests: 0, retainedGoogleMapLoads: 1,
-    checks: ["independent retained OSM trails and POIs in Google 3D", "shared marker artwork", "shared zoom and north controls", "secondary-click ground coordinate", "whole mainland default", "mainland overview on mobile and desktop", "scan coverage in 2D and 3D", "scan selection and stale state", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure", "logout"] }));
+    checks: ["independent retained OSM trails and POIs in Google 3D", "shared marker artwork", "shared zoom and north controls", "secondary-click ground coordinate", "whole mainland default", "mainland overview on mobile and desktop", "scan coverage in 2D and 3D", "scan selection and stale state", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure containment", "logout"] }));
 } catch (error) {
   console.error(JSON.stringify({ failure: String(error.stack), errors, diagnostics, page: socket ? await evaluate("({url:location.href,html:document.body.innerHTML.slice(0,2000),text:document.body.innerText, fixture:!!window.viewFixture, flat:!!window.viewFixture?.flat, sdkLoads:window.viewFixture?.sdkLoads, creations:window.viewFixture?.creations, mode:window.viewFixture?.mode, failure:window.viewFixture?.failure, loading:window.viewFixture?.loading})").catch(() => null) : null }));
   throw error;

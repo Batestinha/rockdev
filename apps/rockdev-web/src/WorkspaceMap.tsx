@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ComponentProps } from "react";
 import { PlaceMap } from "./PlaceMap.js";
 import { GooglePlaceMap } from "./GooglePlaceMap.js";
+import { GoogleMapErrorBoundary } from "./GoogleMapErrorBoundary.js";
 import { DEFAULT_MAP_CAMERA, type MapCamera, type MapViewMode } from "./map-view-policy.js";
 
 export function WorkspaceMap({ viewMode, active, apiKey, googleLabelsEnabled, onGoogleLoading, onGoogleFailure, ...props }:
@@ -27,9 +28,11 @@ export function WorkspaceMap({ viewMode, active, apiKey, googleLabelsEnabled, on
         {...(request.revision > 0 ? { cameraRequest: request } : {})} onCameraChange={onCameraChange}/>
     </div>
     <div hidden={viewMode !== "GOOGLE_3D"}>
-      <GooglePlaceMap {...props} {...(apiKey ? { apiKey } : {})} active={active && viewMode === "GOOGLE_3D"}
-        labelsEnabled={googleLabelsEnabled} cameraRequest={request} onCameraChange={onCameraChange}
-        onLoading={onGoogleLoading} onFailure={onGoogleFailure}/>
+      <GoogleMapErrorBoundary onFailure={onGoogleFailure}>
+        <GooglePlaceMap {...props} {...(apiKey ? { apiKey } : {})} active={active && viewMode === "GOOGLE_3D"}
+          labelsEnabled={googleLabelsEnabled} cameraRequest={request} onCameraChange={onCameraChange}
+          onLoading={onGoogleLoading} onFailure={onGoogleFailure}/>
+      </GoogleMapErrorBoundary>
     </div>
   </>;
 }

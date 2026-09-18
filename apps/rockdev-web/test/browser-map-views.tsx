@@ -9,6 +9,7 @@ import "../src/styles.css";
 import type {DiscoveryScanCoverage} from '@topomare/rockdev-contracts';
 
 const fixture: any = (window as any).viewFixture = { sdkLoads: 0, creations: 0, maps: [], reports: [] };
+const failOverlay = new URLSearchParams(location.search).has("overlay-failure");
 const addControl = maplibregl.Map.prototype.addControl;
 maplibregl.Map.prototype.addControl = function (...args) { fixture.flat = this; return addControl.apply(this, args); };
 class FakeMap extends HTMLElement {
@@ -21,7 +22,13 @@ class FakeMap extends HTMLElement {
   changed() { this.dispatchEvent(new Event("gmp-centerchange"));
     setTimeout(() => this.dispatchEvent(Object.assign(new Event("gmp-steadychange"), { isSteady: true })), 5); }
 }
-class FakeMarker extends HTMLElement { constructor(options: any) { super(); Object.assign(this, options); } }
+class FakeMarker extends HTMLElement {
+  constructor(options: any) { super(); Object.assign(this, options); }
+  override replaceChildren(...nodes: (Node | string)[]) {
+    if (failOverlay && nodes.some(node => node instanceof HTMLTemplateElement)) throw new Error("synthetic marker failure");
+    super.replaceChildren(...nodes);
+  }
+}
 class FakePin extends HTMLElement { constructor(options: any) { super(); Object.assign(this, options); } }
 class FakePolygon extends HTMLElement { constructor(options:any) { super(); Object.assign(this,options); } }
 class FakePolyline extends HTMLElement {constructor(options:any){super();Object.assign(this,options);}}

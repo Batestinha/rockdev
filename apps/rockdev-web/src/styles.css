@@ -146,6 +146,7 @@ body {
 
 .google-map-error { margin-top: 8px; }
 .google-place-map { contain: layout; }
+.google-map-host { position: absolute; inset: 0; }
 .google-map-navigation { position: absolute; z-index: 5; top: 10px; left: 10px; }
 .google-map-navigation button { display: block; width: 29px; height: 29px; border: 0; border-bottom: 1px solid #ddd;
   padding: 0; background: #fff; color: #263238; font: 700 20px/29px sans-serif; cursor: pointer; }
