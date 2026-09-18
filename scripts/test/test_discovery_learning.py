@@ -67,6 +67,47 @@ class DiscoveryLearningTests(unittest.TestCase):
         scene=self.scene();scene["annotations"]=[]
         self.assertEqual(tuple(ml.visual_target(scene)["boxes"].shape),(0,4))
 
+    def test_point_feedback_has_no_invented_extent_or_background(self):
+        scene=self.scene(fully_reviewed=False)
+        scene['annotations'][0].update(geometry='POINT',origin='PLACE_FEEDBACK',box=[39.5,39.5,40.5,40.5])
+        target,known,_extents,mask=ml.terrain_targets(scene,np.ones((64,64),dtype=bool),32,32)
+        self.assertEqual(float(known.sum()),1)
+        self.assertEqual(float(target[0,20,20]),1)
+        self.assertFalse(bool(mask.any()))
+        scene['annotations'][0]['presence']=False
+        target,known,_extents,mask=ml.terrain_targets(scene,np.ones((64,64),dtype=bool),32,32)
+        self.assertEqual(float(known.sum()),1)
+        self.assertEqual(float(target.sum()),0)
+        self.assertFalse(bool(mask.any()))
+
+    def test_partial_visual_absence_rejects_only_the_named_class(self):
+        logits=torch.tensor([[0.,1.,2.]],requires_grad=True)
+        loss=ml.partial_visual_classification(logits,torch.tensor([1]),torch.tensor([False]))
+        expected=-torch.log(1-logits.softmax(-1)[0,1])
+        self.assertAlmostEqual(float(loss.detach()),float(expected.detach()),places=6)
+        loss.backward()
+        self.assertGreater(float(logits.grad[0,1]),0)
+        self.assertLess(float(logits.grad[0,2]),0)  # does not declare another class absent
+
+    def test_partial_visual_points_update_classifier_and_proposals_without_box_regression(self):
+        torch.manual_seed(3)
+        model=ml.make_mobile(self.root,False,['BOULDER']);model.train()
+        scene=self.scene(fully_reviewed=False);scene['modality']='VISUAL'
+        scene['annotations'][0].update(geometry='POINT',origin='PLACE_FEEDBACK',box=[39.5,39.5,40.5,40.5])
+        self.assertTrue(ml.is_training_scene(scene,['BOULDER']))
+        held_out={**scene,'partition':'TEST'}
+        self.assertFalse(ml.is_training_scene(held_out,['BOULDER']))
+        values=torch.rand(3,64,64)
+        loss=ml.partial_visual_loss(model,values,np.ones((64,64),dtype=bool),scene)
+        self.assertTrue(bool(torch.isfinite(loss)))
+        loss.backward()
+        self.assertGreater(float(model.roi_heads.box_predictor.cls_score.weight.grad.abs().sum()),0)
+        self.assertGreater(float(model.rpn.head.cls_logits.weight.grad.abs().sum()),0)
+        self.assertIsNone(model.rpn.head.bbox_pred.weight.grad)
+        self.assertIsNone(model.roi_heads.box_predictor.bbox_pred.weight.grad)
+        self.assertTrue(all(p.grad is None for p in model.backbone.parameters()))
+        self.assertIsNone(ml.partial_visual_loss(model,values,np.zeros((64,64),dtype=bool),scene))
+
     def test_corrected_annotation_checksum_cannot_be_reused(self):
         snapshot=self.snapshot([self.scene()]);snapshot["scenes"][0]["annotations"][0]["presence"]=False
         with self.assertRaisesRegex(ValueError,"annotation checksum"):

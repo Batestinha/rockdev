@@ -62,6 +62,10 @@ export type DiscoveryScanPayload = z.infer<typeof DiscoveryScanPayloadSchema>;
 export const DiscoveryLearningAnnotationSchema = z.object({
   observationId: UuidSchema, objectId: UuidSchema, revision: z.number().int().nonnegative(),
   kind: DiscoveryLearnedKindSchema, presence: z.boolean(), box: DiscoveryPixelBoxSchema,
+  // A located place proves presence, not an object extent. Optional fields keep
+  // historical annotation hashes unchanged.
+  geometry:z.enum(['BOX','POINT']).optional(),
+  origin:z.enum(['SOURCE_REVIEW','PLACE_FEEDBACK']).optional(),
 }).strict();
 export const DiscoveryLearningSceneSchema = z.object({
   sceneId: z.string().min(1).max(200), areaId: z.string().min(1).max(200),
@@ -75,6 +79,8 @@ export const DiscoveryLearningSceneSchema = z.object({
   for (const [index,box] of [...scene.annotations.map(item=>item.box),...scene.reviewedRegions].entries()) {
     if(box[2]>scene.window.width||box[3]>scene.window.height)ctx.addIssue({code:"custom",path:["annotations",index],message:"annotation exceeds its window"});
   }
+  if(scene.fullyReviewed&&scene.annotations.some(a=>a.geometry==='POINT'||a.origin==='PLACE_FEEDBACK'))
+    ctx.addIssue({code:'custom',path:['fullyReviewed'],message:'Review automatic feedback against the source before declaring the whole window reviewed'});
 });
 export type DiscoveryLearningScene = z.infer<typeof DiscoveryLearningSceneSchema>;
 
@@ -84,7 +90,6 @@ export function isDiscoveryTrainingScene(
   candidateKinds: ReadonlyArray<z.infer<typeof DiscoveryLearnedKindSchema>>,
 ): boolean {
   if (scene.partition !== "TRAIN") return false;
-  if (scene.modality === "VISUAL") return scene.fullyReviewed;
   return scene.fullyReviewed || scene.reviewedRegions.length > 0 ||
     scene.annotations.some(annotation => candidateKinds.includes(annotation.kind));
 }

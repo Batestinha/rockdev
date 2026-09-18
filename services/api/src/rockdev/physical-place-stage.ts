@@ -4,6 +4,7 @@ import { DiscoveryStoredObservationSchema, type RockdevPlaceLifecycle } from '@t
 import { discoveryDigest, discoveryUuid } from './discovery-support.js';
 import { DiscoveryLearningService } from './discovery-learning-service.js';
 import { refreshDiscoveryContexts } from './discovery-context-service.js';
+import {discoveryFeedbackPolicy,nearbyDirectCandidates} from './discovery-use-feedback.js';
 
 /** Persist an explicit stage decision even for an unlocated physical record.
  * Located records also expose that decision through the discovery observation history. */
@@ -18,13 +19,24 @@ export async function recordPhysicalStage(client:PoolClient,pool:DatabasePool,ac
     UNION ALL SELECT object_id FROM rockdev.discovery_boulder_links WHERE boulder_id=$1
     UNION ALL SELECT id FROM rockdev.discovery_objects WHERE boulder_id=$1 LIMIT 1`,[placeId])).rows[0]?.object_id;
   if(!objectId){
+    const policy=await discoveryFeedbackPolicy(client);
+    const nearby=await nearbyDirectCandidates(client,place.location,policy.manualMatchDistanceMetres,place.feature_kind);
+    // Only one unclaimed footprint containing the point can establish identity.
+    // A nearby distinct block remains its own physical record.
+    const match=nearby.length===1&&nearby[0]!.contains&&!nearby[0]!.linked?nearby[0]:undefined;
+    if(match){
+      objectId=match.object_id;
+      await client.query(`INSERT INTO rockdev.discovery_boulder_links(boulder_id,object_id,actor_user_id) VALUES($1,$2,$3)`,[placeId,objectId,actor]);
+    }
+  }
+  if(!objectId){
     objectId=discoveryUuid(`physical-place:${placeId}`);
     await client.query(`INSERT INTO rockdev.discovery_objects(id,boulder_id,initial_kind,location,footprint)
       SELECT $1,$2,feature_kind,location,ST_Buffer(location::geography,2)::geometry FROM rockdev.boulders WHERE id=$2`,[objectId,placeId]);
   }
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-observation:${objectId}`]);
-  const current=(await client.query<{presence:string}>("SELECT presence FROM rockdev.discovery_effective_observations WHERE object_id=$1",[objectId])).rows[0];
-  if(current?.presence===presence)return;
+  const current=(await client.query<{presence:string;observation:{kind:string;location:unknown}}>("SELECT presence,observation FROM rockdev.discovery_effective_observations WHERE object_id=$1",[objectId])).rows[0];
+  if(current?.presence===presence&&current.observation.kind===place.feature_kind&&discoveryDigest(current.observation.location)===discoveryDigest(place.location))return;
   const revision=Number((await client.query<{revision:number}>("SELECT coalesce(max(revision),0)::int revision FROM rockdev.discovery_observations WHERE object_id=$1",[objectId])).rows[0]!.revision);
   const observation=DiscoveryStoredObservationSchema.parse({requestId:id,objectId,placeId,expectedRevision:revision,method:'PLACE_STAGE',
     presence,kind:place.feature_kind,location:place.location,lifecycle:place.lifecycle,observedAt:new Date().toISOString()});

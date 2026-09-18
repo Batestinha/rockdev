@@ -37,12 +37,21 @@ Unreviewed background is unknown. A prediction becomes a false positive only in 
 scene, inside an explicitly reviewed region, or when it matches an explicit negative for that
 same candidate class. A negative low-cliff label alone does not establish that a boulder is absent.
 
+POINT feedback is matched by whether an independently inferred object box contains the observed
+location; a marker's pixel extent is not ground truth. BOX evidence retains IoU matching. A
+detection overlapping both an accepted point and a busted point still incurs a false positive.
+Precision describes reviewed locations, not the unobserved national background. Geographic
+separation prevents training leakage but does not remove the selection bias of ordinary-use data.
+
 ## Promotion conditions
 
-Promotion requires fully reviewed TEST scenes and, for every modeled candidate class:
+Promotion uses TEST feedback from ordinary use. Every modeled candidate class requires:
 
 - At least 100 distinct positive objects across five spatial groups.
-- Recall at least 85% and precision at least 60%.
+- At least 50 explicit negative objects when using partial feedback windows.
+- Recall at least 85% and precision at reviewed locations at least 60%.
+- Correct rejection of at least 80% of explicitly busted objects for partial feedback.
+  This prevents an always-positive detector passing because accepts outnumber busts.
 - No recall or F2 regression against the incumbent baseline.
 
 Overall F2 must improve strictly, and overall recall must not fall. Precision is
@@ -51,7 +60,7 @@ Overall F2 must improve strictly, and overall recall must not fall. Precision is
 hide degraded short-cliff performance. An unchanged model does not pass by replaying equal scores.
 
 Human corrections invalidate affected snapshots and model activations. The isolated PostGIS
-tests exercise source-mark transactions, current observation revisions, geographic separation,
+tests exercise ordinary place feedback, current observation revisions, geographic separation,
 and recorded-boulder relocation while retaining the original evidence. The dedicated evaluation
 tests cover physical-object deduplication, shared-raster false detections, baseline binding,
 unknown background, independent coverage and per-class promotion checks.

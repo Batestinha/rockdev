@@ -66,6 +66,12 @@ describe("discovery height review presentation",()=>{
     expect(html).toContain("a possible boulder or short cliff");
     expect(html).toContain("Potential · Machine");
     expect(html).not.toContain("Rockfall setting is present");
+    expect(html).not.toContain("Teach discovery from source evidence");
+  });
+  it('shows separate positive find counts for a rockfall search area',()=>{
+    const html=render({...candidate(22.8,[],'CLIFF_TO_APRON'),rockfallFeedback:{radiusMetres:50,boulderCount:2,scoreContribution:.08}}).replace(/<!--.*?-->/gu,'');
+    expect(html).toContain('2 boulders created within 50 m');
+    expect(html).toContain('Positive search feedback adds 0.08');
   });
   it("reviews even a confirmed rockfall setting without asserting an individual boulder is present",()=>{
     const html=render(candidate(22.8,[],"CLIFF_TO_APRON"));

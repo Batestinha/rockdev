@@ -25,13 +25,13 @@ export function DiscoveryLearningHistoryPanel({revision}:{revision:number}) {
         <Table pagination={false} size="small" rowKey="kind" dataSource={Object.entries(e.current.byKind).map(([kind,metrics])=>({kind,metrics,baseline:e.baseline.byKind[kind as "BOULDER"|"LOW_CLIFF"]}))}
           columns={[{title:"Candidate",dataIndex:"kind",render:label},{title:"Objects / areas",render:(_,row)=>`${row.metrics.positiveObjects} / ${row.metrics.areas}`},
             {title:"Recall · previous",render:(_,row)=>`${percent(row.metrics.recall)} · ${percent(row.baseline?.recall??0)}`},
-            {title:"Precision · previous",render:(_,row)=>`${percent(row.metrics.precision)} · ${percent(row.baseline?.precision??0)}`},
+            {title:"Reviewed-location precision · previous",render:(_,row)=>`${percent(row.metrics.precision)} · ${percent(row.baseline?.precision??0)}`},
             {title:"F2 · previous",render:(_,row)=>`${row.metrics.f2.toFixed(3)} · ${(row.baseline?.f2??0).toFixed(3)}`}]} scroll={{x:640}}/>
         {e.reasonCodes.length?<Typography.Text>{e.reasonCodes.map(label).join("; ")}</Typography.Text>:null}
         <Table pagination={false} size="small" rowKey="context" dataSource={Object.entries(e.current.byContext).map(([context,metrics])=>({context,...metrics}))}
           columns={[{title:"Recorded geological context",dataIndex:"context",render:label},{title:"Visible objects",dataIndex:"positiveObjects"},
             {title:"Detected",dataIndex:"truePositives"},{title:"Recall",dataIndex:"recall",render:percent}]}/>
-        <Typography.Text type="secondary">Context groups use the frozen observations and may overlap. Unknown geology remains visible as unknown. Precision is measured by candidate kind across reviewed background.</Typography.Text>
+        <Typography.Text type="secondary">Context groups use the frozen observations and may overlap. Precision uses reviewed locations; unreviewed surroundings remain unknown. Each test area is excluded from training.</Typography.Text>
       </Space>}))}/>
     {history?.activations.length?<Collapse items={[{key:"activations",label:"Model activation and rollback history",children:<Space direction="vertical">
       {history.activations.map(a=><Typography.Paragraph key={a.id}>{new Date(a.createdAt).toLocaleString()} · {a.modality} · {label(a.reason)}

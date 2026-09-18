@@ -41,7 +41,7 @@ export async function loadDetectorCandidates(input:{west:number;south:number;eas
   return {candidates:[...candidates.values()],truncated};
 }
 export async function loadDetectorCandidate(id:string,signal:AbortSignal) {
-  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}`,{signal}));
+  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}?includeFeedback=true`,{signal}));
   if(candidate.candidateId!==id)throw new Error("Candidate details do not match this selection");return candidate;
 }
 export async function uploadDetectorEvidence(objectId:string,file:File,input:RockdevDetectorEvidenceIntentRequest) {

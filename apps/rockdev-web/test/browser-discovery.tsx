@@ -6,6 +6,7 @@ import { ConfigProvider } from "antd";
 import { DiscoveryCandidateSchema, DiscoveryStatusSchema } from "@topomare/rockdev-contracts";
 import { DetectorReviewPanel } from "../src/DetectorReviewPanel.js";
 import { DiscoveryLearningHistoryPanel } from "../src/DiscoveryLearningHistory.js";
+import {DiscoveryFeedbackSettings} from '../src/DiscoveryFeedbackSettings.js';
 import "../src/styles.css";
 
 const payload = await fetch("/__discovery_test__/fixture").then(response => response.json());
@@ -31,6 +32,7 @@ function Harness() {
         onReviewed={() => { setRevision(value => value + 1); }}/>
       <h2>Learning history</h2>
       <DiscoveryLearningHistoryPanel revision={revision}/>
+      <DiscoveryFeedbackSettings/>
     </article>
   </main></ConfigProvider>;
 }

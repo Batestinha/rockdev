@@ -11,16 +11,12 @@ Clicking a scanning candidate opens its evidence and review panel.
 | Geology | Shows source-backed geological context and any exclusion. “No veto” contributes no extra confidence. |
 | Detection evidence | Lists the contributing scans and opens their imagery or terrain location. |
 | Place name, place stage, Save as development place | Saves the reviewed candidate in Places and keeps its detection provenance. There is no stage-reason input. |
-| Field observations & training evidence | For direct boulders and short cliffs: record presence or absence using a current field photo and GPS; optionally describe suitability, landing, access and observed material. “Save uncertain observation” makes no presence assertion. |
-| Teach discovery from source evidence | For direct boulders and short cliffs: opens a centered window with the original orthophoto or terrain preview and annotation controls. |
-
-In the teaching window, choose a modality and source window, draw an object box
-or enter its pixel bounds, then choose its kind and whether it is visible. The
-selected-object checkbox determines whether the box corrects the selected object
-or records a separate object. Saving retains the window and selected source and
-refreshes the object and scene revisions for another save. The whole-window
-checkbox is a separate, explicit statement that every target has been reviewed;
-only that supplies background negatives. Saving requires a connection.
+| Field observations | For direct boulders and short cliffs: record presence or absence using a current field photo and GPS; optionally describe suitability, landing, access and observed material. “Save uncertain observation” makes no presence assertion. |
+Acceptance, busting and qualifying manual creation supply learning feedback automatically.
+The former source-teaching editor, source-marking endpoints and manual training action have
+been removed. Source windows are prepared automatically where registered coverage exists.
+Locations teach presence or absence without pretending that a guessed outline is measured.
+Nearby candidate matching and rockfall distances are configurable in discovery administration.
 
 Boulders and short cliffs keep their physical silhouette through every stage.
 The smaller badge shows Potential · Human, early development, advanced development
@@ -37,7 +33,11 @@ an existing early or advanced stage. Uncertain evidence does not change its stag
 Rockfall from an adjacent cliff is a **search area**, not an individual object.
 It supports Potential · Human and Busted, evidence inspection and navigation.
 It has neither the individual-object field form nor source-teaching action.
-Individual boulders found there are recorded separately. Search areas can also be
+Individual boulders found there are recorded separately. Later non-Busted boulder creations
+within 50 m (configurable) count as positive feedback for the prediction. Short cliffs, older
+records and unvisited areas supply no positive count; zero finds is not a negative label.
+Rockfall search suggestions are spaced 50 m apart and excluded within 25 m of direct boulder
+candidates by default. These policies also apply to previously published candidates. Search areas can also be
 created manually and cannot contain other places.
 
 Regions, Areas and Sectors use the stage icon with an R/A/S identifier. Their

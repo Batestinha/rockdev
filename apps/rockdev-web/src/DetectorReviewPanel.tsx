@@ -6,7 +6,6 @@ import { useEffect, useState } from "react";
 import { loadDetectorStatus, submitDetectorReview, uploadDetectorEvidence } from "./detector-review-api.js";
 import { photoDeclaration } from "./media-api.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
-import { DiscoveryAnnotations } from "./DiscoveryAnnotations.js";
 import { discoveryReviewReason } from "./discovery-review-presentation.js";
 const human=(s:string)=>s.toLowerCase().replaceAll("_"," ");
 type Gps={location:{type:"Point";coordinates:[number,number]};accuracyMetres:number;observedAt:string};
@@ -76,6 +75,8 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
         <Tag color={candidateStatusPresentation[candidate.status].color}>{candidateStatusPresentation[candidate.status].label}</Tag>
         {candidate.modalities.map(m=><Tag key={m}>{m==="LIDAR"?"LiDAR":"Imagery"}</Tag>)}<Tag>Ranking score {candidate.score.toFixed(2)}</Tag></Space>
       <Typography.Text type="secondary">Scores rank proposals; they are not calibrated probabilities or a judgement of climbing suitability.</Typography.Text>
+      {candidate.rockfallFeedback?<Typography.Paragraph>{candidate.rockfallFeedback.boulderCount} boulders created within {candidate.rockfallFeedback.radiusMetres} m since this area was predicted.
+        {candidate.rockfallFeedback.boulderCount>0?` Positive search feedback adds ${candidate.rockfallFeedback.scoreContribution.toFixed(2)} to its ranking.`:' No finds yet; the area remains untested.'}</Typography.Paragraph>:null}
       <Space wrap><Button onClick={()=>onInspect?.(candidate.location.coordinates)}>Locate on map</Button>
         {onNavigate?<Button onClick={()=>onNavigate(candidate.location.coordinates)}>Navigate</Button>:null}
 </Space>
@@ -101,7 +102,7 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
         <Button size="small" onClick={()=>onInspect?.(candidate.location.coordinates,e.modality==='VISUAL'?e.sourceSha256:undefined)}>{e.modality==='LIDAR'?'Locate this LiDAR detection':'Inspect source image'}</Button></Typography.Paragraph>)}]}/>
       <CandidatePlaceReview candidate={candidate} online={online} canReview={canReview} canTransition={canTransition}
         {...(onPlaceSaved?{onSaved:onPlaceSaved}:{})} {...(onOpenPlace?{onOpen:onOpenPlace}:{})}/>
-      {candidate.candidateKind!=="CLIFF_TO_APRON"?<details><summary>Field observations & training evidence</summary>
+      {candidate.candidateKind!=="CLIFF_TO_APRON"?<details><summary>Field observations</summary>
       <Typography.Title level={5}>Field observation</Typography.Title>
       {observedKind==="CLIFF_TO_APRON"?<Typography.Text type="secondary">Review the source cliff over 5 m high and ground below it. Record individual boulders separately when found.</Typography.Text>:null}
       <label>Current field photo <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" disabled={!online||busy} onChange={e=>setPhoto(e.target.files?.[0])}/></label>
@@ -119,7 +120,6 @@ export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,
       <Space wrap><Button type="primary" disabled={!online||busy} onClick={()=>void review("PRESENT")}>{observedKind==="CLIFF_TO_APRON"?"Rockfall setting is present":"Object is present"}</Button><Button disabled={!online||busy} onClick={()=>void review("ABSENT")}>{observedKind==="CLIFF_TO_APRON"?"Rockfall setting is absent":"Object is absent"}</Button><Button disabled={!online||busy} onClick={()=>void review("UNCERTAIN")}>Save uncertain observation</Button></Space>
       <Typography.Text type="secondary">A correction creates a new observation revision. Rejecting this {observedKind==="CLIFF_TO_APRON"?"setting":"object"} does not suppress neighbouring boulders.</Typography.Text>
       </details>:null}
-      {candidate.candidateKind!=="CLIFF_TO_APRON"?<DiscoveryAnnotations key={candidate.objectId} online={online} coordinate={candidate.location.coordinates} objectId={candidate.objectId} objectRevision={candidate.observationRevision} initialKind={candidate.candidateKind} {...(onEvidenceChanged?{onChanged:onEvidenceChanged}:{})}/>:null}
     </>:null}
   </Space>;
 }

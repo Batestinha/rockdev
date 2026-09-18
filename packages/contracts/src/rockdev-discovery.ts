@@ -1,4 +1,5 @@
 import {RockdevPlaceLifecycleSchema} from "./rockdev-places.js";
+import {DiscoveryRockfallFeedbackSchema} from './rockdev-discovery-feedback.js';
 import { MapPublicationPayloadSchema, MapPublicationReceiptSchema } from "./rockdev-map-layers.js";
 import { z } from "zod";
 import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
@@ -117,6 +118,7 @@ export const DiscoveryMapMarkerSchema = z.object({
 }).strict();
 export type DiscoveryMapMarker = z.infer<typeof DiscoveryMapMarkerSchema>;
 export const DiscoveryCandidateSchema = DiscoveryMapMarkerSchema.extend({
+  rockfallFeedback:DiscoveryRockfallFeedbackSchema.optional(),
   reviewedPlaceId: UuidSchema.nullable(),
   footprint: RockdevGeoJsonPolygonSchema, base: RockdevGeoJsonPolygonSchema.nullable(), sourceFace: RockdevGeoJsonPolygonSchema.nullable(),
   metrics: DiscoveryMetricsSchema, reasonCodes: z.array(z.string()).max(128), reviewFlags: z.array(z.string()).max(128),
@@ -210,7 +212,7 @@ export const DiscoveryQualityMetricsSchema=z.object({
 }).strict();
 export const DiscoveryEvaluationMetricsSchema=z.object({
   overall:DiscoveryQualityMetricsSchema,
-  byKind:z.record(z.enum(["BOULDER","LOW_CLIFF"]),DiscoveryQualityMetricsSchema.extend({positiveObjects:z.number().int().nonnegative(),areas:z.number().int().nonnegative()}).strict()),
+  byKind:z.record(z.enum(["BOULDER","LOW_CLIFF"]),DiscoveryQualityMetricsSchema.extend({positiveObjects:z.number().int().nonnegative(),negativeObjects:z.number().int().nonnegative().optional(),negativeSpecificity:z.number().min(0).max(1).optional(),areas:z.number().int().nonnegative()}).strict()),
   byContext:z.record(z.string().min(1).max(100),z.object({positiveObjects:z.number().int().nonnegative(),truePositives:z.number().int().nonnegative(),
     falseNegatives:z.number().int().nonnegative(),recall:z.number().min(0).max(1)}).strict()),
 }).strict();

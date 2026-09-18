@@ -5,6 +5,7 @@ import {z} from "zod";
 import {discoveryJson,discoveryPost,loadDetectorStatus} from "./detector-review-api.js";
 import {DiscoveryStatusSummary} from "./DetectorReviewPanel.js";
 import {DiscoveryLearningHistoryPanel} from "./DiscoveryLearningHistory.js";
+import {DiscoveryFeedbackSettings} from './DiscoveryFeedbackSettings.js';
 const Acquisitions=z.object({plans:z.array(z.object({planId:z.string().uuid(),createdAt:z.string(),cells:z.number().int(),completed:z.number().int(),
   unavailable:z.number().int(),active:z.number().int(),failed:z.number().int()}).strict()).max(10)}).strict();
 const human=(value:string)=>value.toLowerCase().replaceAll("_"," ");
@@ -27,13 +28,14 @@ export function NationalDetectorAdminPanel() {
         <Space direction="vertical" style={{width:"100%"}}>
           {item.classes.map(c=><Typography.Text key={c.kind}>{human(c.kind)}: {c.positives} positives · {c.negatives} negatives · {c.trainingAreas} training areas · {c.ready?"ready for training":"collecting evidence"}</Typography.Text>)}
           <Typography.Text type="secondary">{item.changedExamples} changed examples since {item.lastTrainingAt?new Date(item.lastTrainingAt).toLocaleString():"the first snapshot"}. {item.pendingJobs} training/evaluation jobs pending.</Typography.Text>
-          <Space wrap><Button disabled={busy||!item.ready||item.pendingJobs>0} onClick={()=>void action("learning/train",{modality:item.modality})}>Train reviewed examples</Button>
+          <Space wrap>
             <Button disabled={busy} onClick={()=>void action("learning/pause",{modality:item.modality,paused:!item.paused})}>{item.paused?"Resume automatic learning":"Pause automatic learning"}</Button>
             <Button disabled={busy||!item.activeModel} onClick={()=>void action("learning/rollback",{modality:item.modality})}>Roll back and pause</Button></Space>
-          <Typography.Text type="secondary">Activation requires at least 100 held-out objects from 5 areas per class, 85% recall, 60% precision, improved F2 and no recall regression. Human corrections invalidate affected models.</Typography.Text>
+          <Typography.Text type="secondary">Activation requires at least 100 positive and 50 negative held-out objects from 5 areas per class, 85% recall, 60% precision at reviewed locations, correct rejection of 80% of busted objects, improved F2 and no recall regression. Human corrections invalidate affected models.</Typography.Text>
           {item.activeModel?<Typography.Text code copyable>{item.activeModel}</Typography.Text>:null}
         </Space>
       </Card>)}
+      <DiscoveryFeedbackSettings/>
       <DiscoveryLearningHistoryPanel revision={revision}/>
       {acquisitions?.plans.map(p=><Card key={p.planId} size="small" title="Native source acquisition">
         <Typography.Paragraph>{p.completed} of {p.cells} areas acquired · {p.active} active · {p.unavailable} without source coverage · {p.failed} awaiting retry</Typography.Paragraph>

@@ -1,6 +1,6 @@
 # Discovery learning and CPU execution
 
-The current worker uses the `/internal/v5/rockdev/discovery` lease protocol for source
+The current worker uses the `/internal/v6/rockdev/discovery` lease protocol for source
 registration, scans, training and evaluation. Its only native entrypoints are the image-owned
 discovery scripts. It does not invoke the former point-patch candidate reranker.
 
@@ -9,9 +9,9 @@ discovery scripts. It does not invoke the former point-patch candidate reranker.
 | Detector | Input and output | Learning |
 | --- | --- | --- |
 | Native geometry | Native DTM windows; individual object footprints, low faces with measured crest/base geometry, and cliff-to-apron opportunities | Provides the initial terrain baseline and measured evidence |
-| Terrain FCN | Five full-window terrain channels: local elevation residual, slope, relief, roughness and curvature; object centers and four box extents | A small three-level convolutional network, trained from reviewed source windows without geometric candidate seeds |
+| Terrain FCN | Five full-window terrain channels: local elevation residual, slope, relief, roughness and curvature; object centers and four box extents | A small three-level convolutional network, trained from ordinary-use source labels without geometric candidate seeds |
 | OWL-ViT bootstrap | Overlapping orthophoto windows; independent rock/object boxes | Pinned open-vocabulary initialization until sufficient visual observations exist |
-| MobileNet Faster R-CNN | Overlapping orthophoto windows; independent object boxes | Frozen pretrained MobileNet features, trainable proposal and detection heads, supervised from complete human image reviews |
+| MobileNet Faster R-CNN | Overlapping orthophoto windows; independent object boxes | Frozen pretrained MobileNet features, trainable proposal and detection heads, supervised by ordinary-use feedback with unknown pixels masked |
 
 Visual windows default to 256 pixels with 128 pixels of overlap. Learned terrain windows default
 to 256 pixels with 32 pixels of overlap. Only windows intersecting the owned scan core are processed;
@@ -45,10 +45,41 @@ annotation digest and per-object observation revisions. The worker checks the ha
 duplicate scene IDs, overlapping raster windows across partitions, or repeated physical objects
 across partitions. The API independently assigns the geographic partition and checks staleness.
 
-Visual training requires both complete human review and complete image coverage. Unlabelled image
-windows are never background training examples. Terrain losses use a separate known mask for each
-candidate class; rejecting a boulder does not invent a negative short-cliff observation. Ineligible
-classes retain their annotations but do not receive classification/localization loss or output labels.
+Accepting or busting a direct candidate and creating or correcting a located physical place
+append an observation and queue source-bound feedback. No separate teaching editor or manual
+training endpoint remains. The collector checks current observation revisions, source geometry,
+spatial partitions and usable pixels. Missing sources wait without keeping the heavy scheduler
+busy; source registration wakes waiting feedback. Human-find scans prepare both modalities.
+
+A manual creation matches an existing physical candidate only when exactly one unclaimed
+candidate footprint contains its location. A nearby ambiguous candidate (within **5 m**, configurable)
+prevents another missed-positive example, while a farther manual creation supplies a new positive.
+Distinct nearby physical records remain distinct. Stable object IDs deduplicate observations and
+source windows. A correction supersedes feedback and invalidates snapshots that used the old fact.
+
+A location supplies a POINT label. It has no extent-regression target. A retained human footprint
+can supply a BOX label. Terrain uses class-specific known masks; partial visual training updates
+only annotated-region classification and positive proposal anchors. Explicit absence rejects only
+the named class. Neither modality turns unmarked neighboring pixels into negative examples.
+
+Once a class has 50 positive and 50 negative objects across three training areas, one changed
+example is enough to schedule training after a configurable cooldown (default **60 minutes**).
+Training/evaluation is prioritized ahead of the automatic scan backlog. Independent geographic
+TEST feedback supplies the promotion checks described in [evaluation](discovery-evaluation.md);
+its locations never update model weights. Evaluation scans full windows without seeded proposals.
+
+Rockfall search areas use a separate positive-outcome ranking path. Defaults are **50 m** minimum
+spacing, **25 m** exclusion around direct boulder candidates, and **50 m** for feedback. Distinct
+non-Busted boulders created after the area's first prediction count as positives; older places,
+short cliffs and tombstones do not. Each find adds 0.04 to that area's ranking, capped at 0.2.
+Zero finds is unknown. This is area-outcome reinforcement, not a physical-object training label
+or a claim that the source cliff is itself a boulder. Raw receipts remain immutable when search
+area publication is suppressed. Read-time policy also hides old duplicates and areas beside later
+direct detections. An area can be saved only as a Search Area, never as a boulder or short cliff.
+
+Administrators can change distances and cooldown under “Learning from ordinary use”; writes
+use a revision check and an audit event. Pausing and rollback remain available. Historic source
+annotations and receipts are retained as evidence, but their former interactive workflow is gone.
 
 Ordinary scans retain at most 16 object-centered scenes per modality. Priority/human-find scans
 retain a regular grid, at most 64 scenes per modality, including places with no predicted object.

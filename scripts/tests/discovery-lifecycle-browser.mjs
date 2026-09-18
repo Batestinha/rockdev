@@ -1,4 +1,4 @@
-// Explicit development proof of the actual review/annotation React components.
+// Explicit development proof of the actual ordinary review React components.
 // Retained native/API responses supply read data. Writes are intercepted in this
 // process only; backend persistence is covered by separate PostGIS tests.
 import assert from "node:assert/strict";
@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { DiscoveryCandidateSchema, DiscoverySceneRegistrationSchema, DiscoveryStatusSchema } from "@topomare/rockdev-contracts";
+import { DiscoveryCandidateSchema, DiscoveryStatusSchema } from "@topomare/rockdev-contracts";
 
 const base=process.env.ROCKDEV_DISCOVERY_BROWSER_URL??"http://127.0.0.1:5179";
 if(!/^http:\/\/127\.0\.0\.1:\d+$/u.test(base))throw new Error("A loopback development URL is required");
@@ -15,18 +15,8 @@ const output=process.env.ROCKDEV_DISCOVERY_BROWSER_OUTPUT;
 if(!output||!isAbsolute(output))throw new Error("Set an explicit absolute output artifact directory");
 await mkdir(output,{recursive:true});
 const {reviewCandidate,zeroStatus}=await import('./workspace-discovery-fixtures.mjs');
-const previewBytes=await readFile(new URL('../../docs/reference/evidence/praia-california-native.png',import.meta.url));
-const sha=createHash('sha256').update(previewBytes).digest('hex');
-const scenes=new Map(['VISUAL','LIDAR'].map(modality=>{
-  const registration=DiscoverySceneRegistrationSchema.parse({scene:{sceneId:`fixture-${modality}`,areaId:'fixture',spatialGroup:'fixture',partition:'TRAIN',modality,
-    sourceId:`fixture-${modality}`,sourceSha256:sha,annotationSha256:sha,raster:{key:'fixture.tif',sha256:sha,byteSize:1,mediaType:'image/tiff'},
-    window:{column:0,row:0,width:768,height:512},fullyReviewed:false,reviewedRegions:[],annotations:[]},
-    nativeCrs:'EPSG:3763',transform:[0,.5,0,0,0,-.5],bounds:reviewCandidate.footprint,
-    preview:{key:'preview.png',sha256:sha,byteSize:previewBytes.length,mediaType:'image/png'}});
-  return [registration.scene.sceneId,{registration:{...registration,revision:0}}];
-}));
 const lidar={detail:reviewCandidate,status:zeroStatus};
-let currentObjectRevision=reviewCandidate.observationRevision;
+const feedback={revision:1,policy:{manualMatchDistanceMetres:5,rockfallSpacingMetres:50,rockfallDirectExclusionMetres:25,rockfallFeedbackRadiusMetres:50,trainingCooldownMinutes:60},feedback:{APPLIED:2,WAITING_SOURCE:1}};
 const failures=[],writes=[],checks=[];
 const profile=await mkdtemp(join(output,"chromium-"));
 const browser=spawn("/home/sidecar/.local/bin/chromium",["--headless=new","--no-sandbox","--disable-dev-shm-usage",
@@ -51,29 +41,9 @@ async function intercept({requestId,request}) {
     if(path==="/__discovery_test__/fixture")return await fulfill(requestId,{detail:lidar.detail,status:lidar.status});
     if(!path.startsWith("/api/"))return await cdp("Fetch.continueRequest",{requestId});
     if(path==="/api/v5/rockdev/detector/learning/history")return await fulfill(requestId,{evaluations:[],activations:[]});
-    if(path==="/api/v5/rockdev/detector/scenes")return await fulfill(requestId,{scenes:[...scenes.values()]
-      .filter(({registration:r})=>r.scene.modality===url.searchParams.get("modality"))
-      .map(({registration:r})=>({sceneId:r.scene.sceneId,modality:r.scene.modality,sourceId:r.scene.sourceId,bounds:r.bounds,
-        preview:r.preview??null,partition:r.scene.partition,revision:r.revision,fullyReviewed:r.scene.fullyReviewed}))});
-    const match=/^\/api\/v5\/rockdev\/detector\/scenes\/([^/]+)(?:\/(preview|mark|annotations))?$/u.exec(path);
-    if(match) {
-      const entry=scenes.get(decodeURIComponent(match[1]));assert(entry,"Unknown source scene");const r=entry.registration;
-      if(match[2]==="preview") {
-        const bytes=previewBytes;
-        assert.equal(bytes.length,r.preview.byteSize);assert.equal(createHash("sha256").update(bytes).digest("hex"),r.preview.sha256);
-        return await fulfill(requestId,bytes,200,"image/png");
-      }
-      if(!match[2])return await fulfill(requestId,r);
-      assert.equal(request.method,"POST");const body=JSON.parse(request.postData);writes.push({path,body});
-      if(match[2]==="mark") {
-        assert.equal(body.expectedSceneRevision,r.revision);assert.equal(typeof body.presence,"boolean");
-        assert(body.box[2]>body.box[0]&&body.box[3]>body.box[1]);
-        r.scene.annotations.push({objectId:body.objectId??randomUUID(),observationId:randomUUID(),revision:1,box:body.box,kind:body.kind,presence:body.presence});
-        r.revision++;if(body.objectId){assert.equal(body.expectedObjectRevision,currentObjectRevision);currentObjectRevision++;}
-        return await fulfill(requestId,{revision:r.revision,objectId:body.objectId??randomUUID(),objectRevision:currentObjectRevision});
-      }
-      assert.equal(body.expectedRevision,r.revision);r.scene.fullyReviewed=body.fullyReviewed;r.revision++;
-      return await fulfill(requestId,{revision:r.revision});
+    if(path==='/api/v5/rockdev/detector/feedback'){
+      if(request.method==='POST'){const body=JSON.parse(request.postData);assert.equal(body.expectedRevision,feedback.revision);writes.push({path,body});feedback.policy=body.policy;feedback.revision++;}
+      return await fulfill(requestId,feedback);
     }
     if(path==="/api/v5/rockdev/detector/observations") {
       const body=JSON.parse(request.postData);assert.equal(body.method,"REVIEW");assert.equal(body.presence,"UNCERTAIN");
@@ -114,40 +84,15 @@ try {
   await snapshot("review-desktop");
   await clickButton("Save uncertain observation");await eventually(()=>Promise.resolve(writes.some(w=>w.body.method==="REVIEW")));
   checks.push("Uncertain review emits no presence truth or geological assertion");
-  await clickButton("Teach discovery from source evidence");
-  await eventually(()=>evaluate("!!document.querySelector('.discovery-teaching-modal svg image')"));
-  await evaluate("Promise.all(document.getAnimations().map(animation=>animation.finished.catch(()=>undefined)))");
-  const desktop=await evaluate("(()=>{const r=document.querySelector('.discovery-teaching-modal .ant-modal-content').getBoundingClientRect();return{x:r.x,y:r.y,w:r.width,h:r.height,width:innerWidth,height:innerHeight}})()");
-  assert(desktop.w>1000&&Math.abs(desktop.x+(desktop.w/2)-desktop.width/2)<2,JSON.stringify(desktop));
-  assert(desktop.h<=desktop.height*.92+1&&Math.abs(desktop.y+desktop.h/2-desktop.height/2)<2,JSON.stringify(desktop));
-  checks.push('Teaching opens in a large centered dialog bounded by the viewport');
-  for(const [modality,label] of [["VISUAL","Orthophoto"],["LIDAR","LiDAR terrain"]]) {
-    if(modality==="LIDAR")await select("Annotation modality",label);
-    await eventually(()=>evaluate(`!!document.querySelector('svg[data-modality="${modality}"] image')`));
-    const bound=await evaluate("(()=>{const s=document.querySelector('svg[aria-label=\"Source image with human object annotations\"]');s.scrollIntoView({block:'center'});const m=s.getScreenCTM(),a=new DOMPoint(192,128).matrixTransform(m),b=new DOMPoint(346,231).matrixTransform(m);return{x:a.x,y:a.y,right:b.x,bottom:b.y}})()");
-    await cdp("Input.dispatchMouseEvent",{type:"mousePressed",x:bound.x,y:bound.y,button:"left",clickCount:1});
-    await cdp("Input.dispatchMouseEvent",{type:"mouseMoved",x:bound.right,y:bound.bottom,button:"left",buttons:1});
-    await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",x:bound.right,y:bound.bottom,button:"left",clickCount:1});
-    await eventually(()=>evaluate(`!${button("Save object annotation")}.disabled`));
-    await snapshot(`annotation-${modality.toLowerCase()}`,"svg[aria-label='Source image with human object annotations']");
-
-    const prior=writes.length;await clickButton("Save object annotation");await eventually(()=>Promise.resolve(writes.length>prior));
-    const savedScene=scenes.get(decodeURIComponent(writes.at(-1).path.split("/").at(-2))).registration.scene;
-    assert.equal(savedScene.modality,modality,"Annotation must use the source modality currently displayed");
-    assert.equal(writes.at(-1).body.objectId,reviewCandidate.objectId);
-    assert.equal(writes.at(-1).body.expectedObjectRevision,currentObjectRevision-1);
-    writes.at(-1).body.box.forEach((n,i)=>assert(Math.abs(n-[192,128,346,231][i])<2,'Scaled pointer coordinates must remain source pixels'));
-    assert(await evaluate("!!document.querySelector('.discovery-teaching-modal svg')"));
-    await eventually(()=>evaluate("document.body.textContent.includes('1 marked objects')"));
-    const completed=await evaluate("[...document.querySelectorAll('label')].find(e=>e.textContent.includes('Every visible target')).querySelector('input').checked");
-    assert.equal(completed,false,"An object annotation must not imply the whole window was reviewed");
-    checks.push(`${modality}: scaled preview pointer coordinates and repeated bound-object saves; unmarked background stays unknown`);
-  }
-  await action("[...document.querySelectorAll('label')].find(e=>e.textContent.includes('Every visible target')).click()");
-  await clickButton("Save window review");await eventually(()=>Promise.resolve(writes.some(w=>w.path.endsWith("/annotations")&&w.body.fullyReviewed===true)));
-  checks.push("Background review requires an explicit whole-window action");
+  assert(await evaluate("!document.body.textContent.includes('Teach discovery from source evidence')&&!document.body.textContent.includes('Save object annotation')"));
+  checks.push("The manual source-teaching workflow is absent");
+  await eventually(()=>evaluate("Number(document.querySelector('input[aria-label=\"Manual boulder matching distance (m)\"]')?.value)===5"));
+  await action("const input=document.querySelector('input[aria-label=\"Manual boulder matching distance (m)\"]');input.scrollIntoView({block:'center'});input.focus();input.select()");
+  await cdp('Input.insertText',{text:'8'});await clickButton('Save feedback settings');
+  await eventually(()=>Promise.resolve(writes.some(w=>w.path.endsWith('/feedback')&&w.body.policy.manualMatchDistanceMetres===8)));
+  checks.push('Matching distance defaults to 5 m and can be changed through the administration form');
   await cdp("Emulation.setDeviceMetricsOverride",{width:390,height:844,deviceScaleFactor:1,mobile:true});
-  await snapshot("review-mobile", ".discovery-teaching-modal");
+  await snapshot("review-mobile");
   const layout=await evaluate("({width:innerWidth,scrollWidth:document.documentElement.scrollWidth})");
   assert(layout.scrollWidth<=layout.width+1,`Review overflows its mobile viewport: ${JSON.stringify(layout)}`);checks.push("390px mobile review has no horizontal document overflow");
   await action("window.discoveryFixture.setOnline(false)");
@@ -159,6 +104,6 @@ try {
 } catch(error) {
   terminalError=String(error);throw error;
 } finally {
-  await writeFile(join(output,"report.json"),JSON.stringify({completed,terminalError,checks,writes,failures,scope:"UI behavior only; synthetic source metadata with a retained preview, intercepted browser-only writes"},null,2)+"\n");
+  await writeFile(join(output,"report.json"),JSON.stringify({completed,terminalError,checks,writes,failures,scope:"UI behavior only; retained candidate fixture and intercepted browser-only review writes"},null,2)+"\n");
   await writeFile(join(output,"chromium.log"),browserLog);socket?.close();browser.kill("SIGTERM");
 }

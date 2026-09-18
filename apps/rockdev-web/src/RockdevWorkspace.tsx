@@ -103,7 +103,6 @@ import {
 } from "./trail-navigation.js";
 import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
 import { loadDetectorCandidate, loadDetectorCandidates, loadDetectorStatus } from "./detector-review-api.js";
-import { DiscoveryAnnotations } from "./DiscoveryAnnotations.js";
 import {
   createPointProposal,
   createBoulder,
@@ -1839,8 +1838,7 @@ export function RockdevWorkspace({
               assigned, promoted, and media-bearing records remain immutable evidence.
             </Typography.Text>
             {bootstrap?.capabilities.canCurate?<PlaceGroupingEditor key={`groups:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online} onChanged={()=>setReloadVersion(n=>n+1)}/>:null}
-            {selectedPlace.kind === "BOULDER" && selectedPlace.location ? <DiscoveryAnnotations key={`learning:${selectedPlace.placeId}`} online={offline.online}
-              coordinate={selectedPlace.location.coordinates} boulderId={selectedPlace.placeId} initialKind={selectedPlace.featureKind} onChanged={()=>{setDetectorReloadVersion(n=>n+1);setReloadVersion(n=>n+1);}}/> : null}
+
             </>:null}
             {placeTab==='sync'?<>
             <RockdevFieldProjectionPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion}/>

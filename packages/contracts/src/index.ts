@@ -46,3 +46,4 @@ export * from "./rockdev-storage-retention.js";
 
 export * from "./rockdev-map-layers.js";
 export * from "./rockdev-promotion-review.js";
+export * from './rockdev-discovery-feedback.js';

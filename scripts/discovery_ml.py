@@ -376,6 +376,8 @@ def terrain_targets(scene: dict, valid: np.ndarray, target_height: int, target_w
         left, top, right, bottom = box
         known[:,math.floor(top):math.ceil(bottom), math.floor(left):math.ceil(right)] = 1
     for annotation in scene["annotations"]:
+        if annotation.get("geometry") == "POINT":
+            continue
         left,top,right,bottom=annotation["box"]
         known[KINDS.index(annotation["kind"]),math.floor(top):math.ceil(bottom),math.floor(left):math.ceil(right)]=1
     known[:,~valid] = 0
@@ -385,19 +387,24 @@ def terrain_targets(scene: dict, valid: np.ndarray, target_height: int, target_w
     center_mask = torch.zeros((len(KINDS), target_height, target_width), dtype=torch.bool)
     yy, xx = torch.meshgrid(torch.arange(target_height), torch.arange(target_width), indexing="ij")
     for annotation in scene["annotations"]:
-        if not annotation["presence"]:
-            continue
         k = KINDS.index(annotation["kind"])
         l, t, r, b = annotation["box"]
+        point = annotation.get("geometry") == "POINT"
+        source_x, source_y = min(width-1, int((l+r)/2)), min(height-1, int((t+b)/2))
         l, r, t, b = l*sx, r*sx, t*sy, b*sy
         cx, cy = min(target_width-1, int((l+r)/2)), min(target_height-1, int((t+b)/2))
+        if point and valid[source_y, source_x]:
+            known_tensor[k,cy,cx] = 1
+        if not annotation["presence"]:
+            continue
         if not bool(known_tensor[k,cy,cx]):
             continue
         sigma = max(1, min(r-l, b-t)/6)
         gaussian = torch.exp(-((xx-cx)**2+(yy-cy)**2)/(2*sigma*sigma))
         target[k] = torch.maximum(target[k], gaussian)
-        center_mask[k,cy,cx] = True
-        extents[k*4:(k+1)*4,cy,cx] = torch.log(torch.tensor([max(.5,cx-l),max(.5,cy-t),max(.5,r-cx),max(.5,b-cy)]))
+        if not point:
+            center_mask[k,cy,cx] = True
+            extents[k*4:(k+1)*4,cy,cx] = torch.log(torch.tensor([max(.5,cx-l),max(.5,cy-t),max(.5,r-cx),max(.5,b-cy)]))
     return target, known_tensor, extents, center_mask
 
 
@@ -427,12 +434,63 @@ def visual_target(scene: dict):
             "labels":torch.tensor([KINDS.index(a["kind"])+1 for a in positives],dtype=torch.int64)}
 
 
+def partial_visual_classification(logits, labels, presence):
+    """Explicit absence rejects only the named class. All other pixels and
+    classes remain unknown; they must not become background labels."""
+    log_probability = logits.log_softmax(-1)
+    selected = log_probability[torch.arange(len(labels)), labels]
+    negative = -torch.log1p(-selected.exp().clamp(max=1-1e-6))
+    return torch.where(presence, -selected, negative).mean()
+
+
+def partial_visual_loss(model, values, valid, scene):
+    from torchvision.models.detection.rpn import concat_box_prediction_layers
+    from torchvision.ops import box_iou
+    eligible = model.roi_heads.box_predictor.candidate_kinds
+    height, width = valid.shape
+    annotations, boxes = [], []
+    for a in scene["annotations"]:
+        if a["kind"] not in eligible:
+            continue
+        l,t,r,b = a["box"]
+        if a.get("geometry") == "POINT":
+            # This is a context crop for classification, never a box target.
+            x,y = (l+r)/2,(t+b)/2
+            l,t,r,b = max(0,x-8),max(0,y-8),min(width,x+8),min(height,y+8)
+        if not valid[math.floor(t):math.ceil(b),math.floor(l):math.ceil(r)].all():
+            continue
+        annotations.append(a);boxes.append([l,t,r,b])
+    if not annotations:
+        return None
+    labels = torch.tensor([KINDS.index(a["kind"])+1 for a in annotations],dtype=torch.int64)
+    presence = torch.tensor([a["presence"] for a in annotations],dtype=torch.bool)
+    images, targets = model.transform([values],[{"boxes":torch.tensor(boxes,dtype=torch.float32)}])
+    boxes = targets[0]["boxes"]
+    features = model.backbone(images.tensors)
+    pooled = model.roi_heads.box_roi_pool(features,[boxes],images.image_sizes)
+    logits, _regression = model.roi_heads.box_predictor(model.roi_heads.box_head(pooled))
+    loss = partial_visual_classification(logits,labels,presence)
+    if bool(presence.any()):
+        # Train proposal objectness at positive locations only. There is no
+        # implicit negative-anchor sampling over unreviewed surroundings.
+        feature_list = list(features.values())
+        objectness, regression = model.rpn.head(feature_list)
+        objectness, regression = concat_box_prediction_layers(objectness,regression)
+        anchors = model.rpn.anchor_generator(images,feature_list)[0]
+        positive_boxes = boxes[presence]
+        selected = box_iou(positive_boxes,anchors).argmax(dim=1)
+        loss = loss + F.binary_cross_entropy_with_logits(objectness.flatten()[selected],torch.ones(len(selected)))
+        measured = torch.tensor([a.get("geometry","BOX") == "BOX" for a in annotations],dtype=torch.bool)[presence]
+        if bool(measured.any()):
+            encoded = model.rpn.box_coder.encode_single(positive_boxes[measured],anchors[selected[measured]])
+            loss = loss + F.smooth_l1_loss(regression[selected[measured]],encoded)
+    return loss
+
+
 def is_training_scene(scene: dict, candidate_kinds):
     """Match the API predicate without discarding any immutable snapshot evidence."""
     if scene["partition"]!="TRAIN":
         return False
-    if scene["modality"]=="VISUAL":
-        return scene["fullyReviewed"]
     return scene["fullyReviewed"] or bool(scene.get("reviewedRegions")) or any(
         annotation["kind"] in candidate_kinds for annotation in scene["annotations"])
 
@@ -490,9 +548,13 @@ def train(payload: dict, root: Path, models_root: Path, output_dir: Path, image_
                     del values
                     continue
             else:
-                if not bool(valid.all()):
+                if scene["fullyReviewed"] and not bool(valid.all()):
                     raise ValueError("visual training requires a fully covered image window; void pixels are unknown")
-                loss=sum(model([values],[visual_target(scene)]).values())
+                loss = sum(model([values],[visual_target(scene)]).values()) if scene["fullyReviewed"] else partial_visual_loss(model,values,valid,scene)
+                if loss is None:
+                    position+=1
+                    del values
+                    continue
             if not bool(torch.isfinite(loss)):
                 raise ValueError("training produced a non-finite loss")
             loss.backward()
@@ -733,7 +795,7 @@ def evaluate(payload:dict,root:Path,models_root:Path,output_dir:Path,image_diges
     if payload["model"]["architecture"]!=architecture or payload.get("baselineModel") and payload["baselineModel"]["architecture"]!=architecture:
         raise ValueError("evaluation model architecture differs from held-out modality")
     partition=payload.get("partition","TEST")
-    scenes=sorted((scene for scene in snapshot["scenes"] if scene["partition"]==partition and scene["fullyReviewed"]),key=lambda scene:scene["sceneId"])
+    scenes=sorted((scene for scene in snapshot["scenes"] if scene["partition"]==partition),key=lambda scene:scene["sceneId"])
     if not scenes:
         raise ValueError("evaluation needs fully reviewed held-out scenes")
     configuration_sha=digest(payload)

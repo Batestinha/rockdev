@@ -106,6 +106,11 @@ describe.skipIf(!file)('priority lifecycle, selection and rule scheduling',()=>{
       const actor=await survey(c,pool,[0,0,320000,320000]),plan=randomUUID();
       await c.query("INSERT INTO rockdev.discovery_geographic_plans(id,sha256,metadata,actor_user_id) VALUES($1,$2,'{}',$3)",[plan,discoveryDigest(plan),actor]);
       await c.query("INSERT INTO rockdev.discovery_geographic_cells VALUES($1,14,7,0,0,'{ARRABIDA}')",[plan]);
+      // Reproduce the production failure: a national grid and an unanalyzed
+      // singleton control row, not just a national acquisition table.
+      await c.query(`INSERT INTO rockdev.discovery_geographic_cells
+        SELECT $1::uuid,x,y,2,100,'{}' FROM generate_series(0,599) x CROSS JOIN generate_series(0,599) y
+        WHERE (x,y)<>(14,7)`,[plan]);
       await c.query(`INSERT INTO rockdev.discovery_geographic_acquisitions
         SELECT $1::uuid,cell_x,cell_y,jsonb_build_object('planId',$1::text,'phase',CASE WHEN cell_x=0 AND cell_y=0 THEN 0 ELSE 1 END,'band',0,'regions','[]'::jsonb)
         FROM rockdev.national_acquisition_cells`,[plan]);

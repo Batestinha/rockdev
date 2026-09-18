@@ -13,6 +13,7 @@ import { createServer } from "../src/server.js";
 import { DiscoveryService } from "../src/rockdev/discovery-service.js";
 import { RockdevPlaceService } from "../src/rockdev/place-service.js";
 import type { RockdevMediaGateway } from "../src/rockdev/photo-service.js";
+import {applyUseFeedback} from "../src/rockdev/discovery-use-feedback.js";
 import { pendingHumanFindSources, queueHumanFindSources } from "../src/rockdev/discovery-human-finds.js";
 import { pendingDiscoveryReconciliation, reconcileDiscoveryScans } from "../src/rockdev/discovery-scan-reconciliation.js";
 import { discoveryDigest, discoveryUuid } from "../src/rockdev/discovery-support.js";
@@ -68,70 +69,17 @@ async function scene(c:PoolClient,service:DiscoveryService,root:string,modality:
 }
 
 describe.skipIf(!file)("discovery observations and human learning sources (isolated PostGIS)",()=>{
-  it("atomically records source marks, replays their immutable response and shares current truth between modalities",async()=>{
-    const root=await mkdtemp(join(tmpdir(),"rockdev-discovery-mark-test-"));
-    vi.stubEnv("ROCKDEV_DISCOVERY_DATA_ROOT",root);
-    try {
-      await discoveryDatabaseFixture(file!,async(c,pool)=>{
-        const actor=randomUUID(),service=new DiscoveryService(pool),server=http(pool,actor);
-        try {
-          const lidar=await scene(c,service,root,"LIDAR"),visual=await scene(c,service,root,"VISUAL");
-          expect(lidar.scene.partition).toBe(visual.scene.partition);
-          const mark={requestId:randomUUID(),expectedSceneRevision:0,box:[30,30,46,46],kind:"BOULDER",presence:true,notes:"Visible object"};
-          const post=(id:string,body:unknown)=>server.inject({method:"POST",url:`/v5/rockdev/detector/scenes/${id}/mark`,headers,payload:body as object});
-          const first=await post(lidar.scene.sceneId,mark);
-          expect(first.statusCode,first.body).toBe(200);
-          expect(first.json()).toMatchObject({recorded:true,revision:1});
-          const currentLidar=(await service.learning.scene(lidar.scene.sceneId))!;
-          const annotation=currentLidar.scene.annotations[0]!;
-          expect(annotation).toMatchObject({kind:"BOULDER",presence:true,revision:1,box:mark.box});
-          const snapshot=DiscoveryTrainingSnapshotSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-training-snapshot.v1",
-            snapshotId:randomUUID(),cutoffAt:new Date().toISOString(),modality:"LIDAR",candidateKinds:["BOULDER"],scenes:[currentLidar.scene]});
-          expect(await service.learning.isStale(snapshot)).toBe(false);
-          expect((await post(lidar.scene.sceneId,mark)).json()).toEqual(first.json());
-          expect((await c.query("SELECT response FROM rockdev.discovery_annotation_commands WHERE id=$1",[mark.requestId])).rows[0].response).toEqual(first.json());
-          const conflict=await post(lidar.scene.sceneId,{...mark,presence:false});
-          expect(conflict.statusCode).toBe(409);expect(conflict.json().error).toBe("mark_conflict");
-          const otherMark={...mark,box:mark.box.map(value=>value*2),requestId:randomUUID(),objectId:annotation.objectId,expectedObjectRevision:1};
-          const second=await post(visual.scene.sceneId,otherMark);
-          expect(second.statusCode,second.body).toBe(200);
-          expect((await service.learning.scene(visual.scene.sceneId))!.scene.annotations[0]).toMatchObject({
-            objectId:annotation.objectId,observationId:annotation.observationId,revision:1});
-          expect((await c.query("SELECT count(*)::int n FROM rockdev.discovery_observations WHERE object_id=$1",[annotation.objectId])).rows[0].n).toBe(1);
-          expect(await service.learning.isStale(snapshot)).toBe(false);
-
-          const wrongBox=await post(visual.scene.sceneId,{...otherMark,requestId:randomUUID(),expectedSceneRevision:1,box:[180,180,196,196]});
-          expect(wrongBox.statusCode,wrongBox.body).toBe(409);expect(wrongBox.json().error).toBe("annotation_object_geometry");
-          expect((await service.learning.scene(visual.scene.sceneId))!.revision).toBe(1);
-
-          // Changing the fact deliberately makes the earlier LiDAR annotation
-          // stale; a later failing mark must roll back its newly created object,
-          // observation, assessment, audit and command as a single transaction.
-          const correction=await post(visual.scene.sceneId,{...otherMark,requestId:randomUUID(),expectedSceneRevision:1,presence:false});
-          expect(correction.statusCode,correction.body).toBe(200);
-          expect(await service.learning.isStale(snapshot)).toBe(true);
-          const failing={...mark,requestId:randomUUID(),expectedSceneRevision:1,box:[70,70,86,86]};
-          const failure=await post(lidar.scene.sceneId,failing);
-          expect(failure.statusCode,failure.body).toBe(409);expect(failure.json().error).toBe("annotation_truth_binding");
-          const failedObject=discoveryUuid(`discovery-object:${actor}:${failing.requestId}`);
-          expect((await c.query("SELECT id FROM rockdev.discovery_objects WHERE id=$1",[failedObject])).rowCount).toBe(0);
-          expect((await c.query("SELECT id FROM rockdev.discovery_observations WHERE id=$1",[failing.requestId])).rowCount).toBe(0);
-          expect((await c.query("SELECT id FROM rockdev.discovery_annotation_commands WHERE id=$1",[failing.requestId])).rowCount).toBe(0);
-          expect((await service.learning.scene(lidar.scene.sceneId))!.revision).toBe(1);
-          const repaired=await post(lidar.scene.sceneId,{...otherMark,box:mark.box,requestId:randomUUID(),expectedSceneRevision:1,expectedObjectRevision:2,presence:false});
-          expect(repaired.statusCode,repaired.body).toBe(200);
-          expect((await service.learning.scene(lidar.scene.sceneId))!.scene.annotations[0]!.revision).toBe(2);
-
-          for(const operation of ["UPDATE rockdev.discovery_annotation_commands SET response='{}' WHERE id=$1",
-            "DELETE FROM rockdev.discovery_annotation_commands WHERE id=$1"]) {
-            await c.query("SAVEPOINT immutable_mark_command");
-            await expect(c.query(operation,[mark.requestId])).rejects.toThrow("immutable");
-            await c.query("ROLLBACK TO SAVEPOINT immutable_mark_command");
-          }
-        } finally {await server.close();}
-      });
-    } finally {vi.unstubAllEnvs();await rm(root,{recursive:true,force:true});}
-  },30_000);
+  it("removes source-marking, scene-review and manual-training HTTP workflows",async()=>{
+    await discoveryDatabaseFixture(file!,async(_c,pool)=>{
+      const server=http(pool,randomUUID());
+      try {
+        for(const path of ["objects","scenes/fixture/mark","scenes/fixture/annotations","scan-area","learning/train"]){
+          const response=await server.inject({method:"POST",url:`/v5/rockdev/detector/${path}`,headers,payload:{}});
+          expect(response.statusCode,path).toBe(404);
+        }
+      }finally{await server.close();}
+    });
+  });
 
   it("binds scene geometry to native pixels and source identity under the runtime API role",async()=>{
     const root=await mkdtemp(join(tmpdir(),"rockdev-discovery-scene-binding-test-"));
@@ -173,8 +121,8 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       const post=(path:string,body:unknown)=>server.inject({method:"POST",url:`/v5/rockdev/detector/${path}`,headers,payload:body as object});
       try {
         const location=await point(c,31000,-25000),footprint=await polygon(c,[30998,-25002,31002,-24998]);
-        const made=await post("objects",{requestId:randomUUID(),kind:"BOULDER",location,footprint});
-        expect(made.statusCode,made.body).toBe(200);const objectId=made.json().objectId as string;
+        const objectId=randomUUID();
+        await c.query("INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint) VALUES($1,'BOULDER',ST_GeomFromGeoJSON($2),ST_GeomFromGeoJSON($3))",[objectId,JSON.stringify(location),JSON.stringify(footprint)]);
         const upload=await post(`objects/${objectId}/evidence`,{mutationId:randomUUID(),fileName:"field.jpg",sha256:photoSha,
           byteSize:100,mimeType:"image/jpeg",width:64,height:64,capturedAt:observedAt});
         expect(upload.statusCode,upload.body).toBe(200);
@@ -198,8 +146,9 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
           expect(result.statusCode,result.body).toBe(409);expect(result.json().error).toBe("geological_evidence_binding");
         }
         expect((await c.query("SELECT id FROM rockdev.discovery_observations WHERE object_id=$1",[objectId])).rowCount).toBe(0);
-        const foreignObject=await post("objects",{requestId:randomUUID(),kind:"BOULDER",location,footprint});
-        const foreign=await post("observations",{...observation,requestId:randomUUID(),objectId:foreignObject.json().objectId});
+        const foreignObject=randomUUID();
+        await c.query("INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint) VALUES($1,'BOULDER',ST_GeomFromGeoJSON($2),ST_GeomFromGeoJSON($3))",[foreignObject,JSON.stringify(location),JSON.stringify(footprint)]);
+        const foreign=await post("observations",{...observation,requestId:randomUUID(),objectId:foreignObject});
         expect(foreign.json().error).toBe("field_evidence_binding");
         const distant=await post("observations",{...observation,requestId:randomUUID(),gps:{...observation.gps,location:await point(c,31200,-25000)}});
         expect(distant.json().error).toBe("gps_distance");
@@ -222,7 +171,7 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
     });
   },30_000);
 
-  it("queues both source modalities for manually recorded boulders without inventing training labels",async()=>{
+  it("queues both source modalities for manual boulders and refreshes feedback after relocation",async()=>{
     const root=await mkdtemp(join(tmpdir(),"rockdev-discovery-human-find-test-"));
     vi.stubEnv("ROCKDEV_DISCOVERY_DATA_ROOT",root);
     try {await discoveryDatabaseFixture(file!,async(c,pool)=>{
@@ -243,7 +192,7 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       expect(rows).toHaveLength(2);expect(new Set(rows.map(row=>row.object_id)).size).toBe(1);
       expect(rows.map(row=>row.source_sha256).sort()).toEqual([lidar.sourceManifestSha256,visual.sourceManifestSha256].sort());
       expect((await c.query("SELECT id FROM rockdev.discovery_objects WHERE boulder_id=$1",[unlocated.place.placeId])).rowCount).toBe(0);
-      expect((await c.query("SELECT id FROM rockdev.discovery_observations WHERE object_id=$1",[rows[0].object_id])).rowCount).toBe(0);
+      expect((await c.query("SELECT id FROM rockdev.discovery_observations WHERE object_id=$1",[rows[0].object_id])).rowCount).toBe(1);
       const jobs=(await c.query("SELECT payload FROM rockdev.discovery_jobs WHERE priority=90 AND payload->'configuration'->>'preserveScenes'='true'")).rows;
       expect(jobs).toHaveLength(2);expect(jobs.some(row=>row.payload.terrain)).toBe(true);expect(jobs.some(row=>row.payload.imagery)).toBe(true);
       expect(jobs.every(row=>row.payload.configuration.humanFindBoulderId===found.place.placeId&&row.payload.configuration.humanFindGeometryRevision===1)).toBe(true);
@@ -253,10 +202,7 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       expect(await pendingHumanFindSources(c)).toBe(false);expect(await queue()).toBe(0);
       const reviewed=await scene(c,service,root,"LIDAR",lidar),server=http(pool,actor);
       try {
-      const mark={requestId:randomUUID(),expectedSceneRevision:0,expectedObjectRevision:0,objectId:rows[0].object_id,
-        box:[30,30,46,46],kind:"BOULDER",presence:true};
-      const postMark=(body:unknown)=>server.inject({method:"POST",url:`/v5/rockdev/detector/scenes/${reviewed.scene.sceneId}/mark`,headers,payload:body as object});
-      const before=await postMark(mark);expect(before.statusCode,before.body).toBe(200);
+      await applyUseFeedback(c,service.learning);
       const marked=(await service.learning.scene(reviewed.scene.sceneId))!;
       const snapshot=DiscoveryTrainingSnapshotSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-training-snapshot.v1",
         snapshotId:randomUUID(),cutoffAt:new Date().toISOString(),modality:"LIDAR",candidateKinds:["BOULDER"],scenes:[marked.scene]});
@@ -273,17 +219,14 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       expect((await c.query("SELECT id FROM rockdev.discovery_boulder_changes WHERE object_id=$1",[rows[0].object_id])).rowCount).toBe(0);
       await places.positionBoulder(actor,found.place.placeId,{mutationId:randomUUID(),expectedAggregateRevision:2,expectedGeometryRevision:1,
         location:await point(c,30883,-24787),positionSource:"MANUAL",reason:"Corrected the recorded block position from field GPS."});
-      expect((await c.query("SELECT id FROM rockdev.discovery_effective_observations WHERE object_id=$1",[rows[0].object_id])).rowCount).toBe(0);
-      expect((await c.query("SELECT id,presence,revision FROM rockdev.discovery_observations WHERE object_id=$1",[rows[0].object_id])).rows)
-        .toEqual([{id:mark.requestId,presence:"PRESENT",revision:1}]);
+      expect((await c.query("SELECT revision FROM rockdev.discovery_effective_observations WHERE object_id=$1",[rows[0].object_id])).rows).toEqual([{revision:2}]);
       expect(await service.learning.isStale(snapshot)).toBe(true);
       expect((await c.query("SELECT state,failure_code FROM rockdev.discovery_jobs WHERE id=$1",[trainingJob])).rows[0])
         .toEqual({state:"CANCELLED",failure_code:"recorded_boulder_corrected"});
-      expect((await c.query("SELECT id FROM rockdev.discovery_scene_annotations WHERE id=$1",[mark.requestId])).rowCount).toBe(1);
+      expect((await c.query("SELECT id FROM rockdev.discovery_scene_annotations WHERE scene_id=$1",[reviewed.scene.sceneId])).rowCount).toBe(1);
       expect((await c.query("SELECT id FROM rockdev.discovery_training_snapshots WHERE id=$1",[snapshot.snapshotId])).rowCount).toBe(1);
-      const corrected={...mark,requestId:randomUUID(),expectedSceneRevision:1,expectedObjectRevision:1,box:[190,30,206,46]};
-      const after=await postMark(corrected);expect(after.statusCode,after.body).toBe(200);
-      expect((await service.learning.scene(reviewed.scene.sceneId))!.scene.annotations[0]).toMatchObject({objectId:rows[0].object_id,revision:2,observationId:corrected.requestId});
+      await applyUseFeedback(c,service.learning);
+      expect((await service.learning.scene(reviewed.scene.sceneId))!.scene.annotations[0]).toMatchObject({objectId:rows[0].object_id,revision:2});
       expect((await c.query("SELECT revision FROM rockdev.discovery_observations WHERE object_id=$1 ORDER BY revision",[rows[0].object_id])).rows)
         .toEqual([{revision:1},{revision:2}]);
       expect((await c.query("SELECT revision,presence FROM rockdev.discovery_effective_observations WHERE object_id=$1",[rows[0].object_id])).rows)

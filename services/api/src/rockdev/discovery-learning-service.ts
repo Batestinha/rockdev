@@ -12,6 +12,7 @@ import { DiscoveryArtifactStore } from "./discovery-artifact-store.js";
 import { evaluateDiscoveryReceipt, learningSceneCounts } from "./discovery-evaluation.js";
 import { discoveryDigest, discoveryFail, discoveryTransaction, discoveryUuid, type DiscoveryDatabase } from "./discovery-support.js";
 import { freezeDiscoveryObjectContexts } from "./discovery-training-contexts.js";
+import {discoveryFeedbackPolicy} from "./discovery-use-feedback.js";
 import { discoverySceneMetricBounds } from "./discovery-scene-geometry.js";
 
 type Modality="LIDAR"|"VISUAL";
@@ -165,8 +166,7 @@ export class DiscoveryLearningService {
         row_number() OVER(PARTITION BY s.partition,s.spatial_group ORDER BY a.created_at DESC,s.id) area_position
       FROM rockdev.discovery_scenes s
       JOIN LATERAL(SELECT annotations,revision,created_at FROM rockdev.discovery_scene_annotations WHERE scene_id=s.id ORDER BY revision DESC LIMIT 1) a ON true
-      WHERE modality=$1 AND ((a.annotations->>'fullyReviewed')::boolean OR
-        (s.partition='TRAIN' AND $1='LIDAR' AND (jsonb_array_length(a.annotations->'annotations')>0 OR jsonb_array_length(a.annotations->'reviewedRegions')>0)))
+      WHERE modality=$1 AND ((a.annotations->>'fullyReviewed')::boolean OR jsonb_array_length(a.annotations->'annotations')>0)
       AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(a.annotations->'annotations') item
         WHERE NOT EXISTS(SELECT 1 FROM rockdev.discovery_effective_observations current
           WHERE current.object_id=(item->>'objectId')::uuid AND current.id=(item->>'observationId')::uuid AND current.revision=(item->>'revision')::int))
@@ -235,8 +235,8 @@ export class DiscoveryLearningService {
       const changes=changedExamples(scenes,previous?DiscoveryTrainingSnapshotSchema.parse(previous.snapshot).scenes:[]);
       result.push({modality,paused:row.paused,...counts,changedExamples:changes,ready,classes,activeModel:row.active_model,
         lastTrainingAt:row.last_training_at?.toISOString()??null,pendingJobs:row.pending_jobs,
-        message:row.paused?"Automatic learning is paused.":!ready?"Review source-visible positives and negatives across at least 3 training areas (50 of each per candidate kind).":
-          row.pending_jobs?"Training or independent evaluation is queued.":"Ready; weekly training follows 25 changed examples. Promotion requires independent held-out quality checks."});
+        message:row.paused?"Automatic learning is paused.":!ready?"Collecting accepted and busted objects across at least 3 training areas (50 positives and 50 negatives per kind).":
+          row.pending_jobs?"Training or independent evaluation is queued.":"Ready; new usable feedback schedules training after the configured cooldown. Promotion requires independent held-out quality checks."});
     }
     return result;
   }
@@ -245,7 +245,7 @@ export class DiscoveryLearningService {
     const result=await this.pool.query<{pending:boolean}>(`WITH latest AS (
       SELECT s.modality,s.spatial_group,s.id,a.annotations,a.created_at FROM rockdev.discovery_scenes s
       JOIN LATERAL(SELECT annotations,created_at FROM rockdev.discovery_scene_annotations WHERE scene_id=s.id ORDER BY revision DESC LIMIT 1) a ON true
-      WHERE s.partition='TRAIN' AND (s.modality='LIDAR' OR (a.annotations->>'fullyReviewed')::boolean)
+      WHERE s.partition='TRAIN'
     ), readiness AS (
       SELECT modality,target.kind,count(DISTINCT spatial_group) areas,
         sum((SELECT count(*) FROM jsonb_array_elements(annotations->'annotations') item WHERE item->>'kind'=target.kind AND (item->>'presence')::boolean)) positives,
@@ -256,17 +256,17 @@ export class DiscoveryLearningService {
       WHERE NOT control.paused AND control.scheduler_retry_after<=clock_timestamp() AND r.areas>=3 AND r.positives>=50 AND r.negatives>=50
       AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.kind IN ('TRAIN','EVALUATE') AND j.state IN ('QUEUED','RUNNING') AND j.payload->'snapshot'->>'modality'=r.modality)
       AND (NOT EXISTS(SELECT 1 FROM rockdev.discovery_training_snapshots snap WHERE snap.modality=r.modality)
-        OR ((SELECT max(created_at) FROM rockdev.discovery_training_snapshots snap WHERE snap.modality=r.modality)<clock_timestamp()-interval '7 days'
+        OR ((SELECT max(created_at) FROM rockdev.discovery_training_snapshots snap WHERE snap.modality=r.modality)<clock_timestamp()-make_interval(mins=>(SELECT (policy->>'trainingCooldownMinutes')::int FROM rockdev.discovery_feedback_policy WHERE singleton))
           AND EXISTS(SELECT 1 FROM latest changed WHERE changed.modality=r.modality AND changed.created_at>
             (SELECT max(created_at) FROM rockdev.discovery_training_snapshots snap WHERE snap.modality=r.modality))))) pending`);
     return result.rows[0]!.pending;
   }
   async schedule() {
     if(Date.now()<this.nextScheduleAt)return;this.nextScheduleAt=Date.now()+60_000;
-    const status=await this.status();
-    await this.pool.query("UPDATE rockdev.discovery_learning_control SET scheduler_retry_after=clock_timestamp()+interval '1 hour'");
+    const status=await this.status(),policy=await discoveryFeedbackPolicy(this.pool);
+    await this.pool.query("UPDATE rockdev.discovery_learning_control SET scheduler_retry_after=clock_timestamp()+interval '1 minute'");
     for(const row of status)if(!row.paused&&row.ready&&!row.pendingJobs&&(!row.lastTrainingAt||
-      (Date.now()-Date.parse(row.lastTrainingAt)>=7*86400000&&row.changedExamples>=25)))await this.freeze(row.modality,null);
+      (Date.now()-Date.parse(row.lastTrainingAt)>=policy.trainingCooldownMinutes*60_000&&row.changedExamples>=1)))await this.freeze(row.modality,null);
   }
   async freeze(modality:Modality,actor:string|null) {
     return discoveryTransaction(this.pool,async c=>{
@@ -313,7 +313,7 @@ export class DiscoveryLearningService {
       await this.artifacts.verify(model);
       await c.query(`INSERT INTO rockdev.discovery_models(model_sha256,snapshot_id,modality,artifact,receipt_id) VALUES($1,$2,$3,$4,$5)`,
         [model.sha256,payload.snapshot.snapshotId,payload.snapshot.modality,JSON.stringify(model),receiptId]);
-      if(payload.snapshot.scenes.some(s=>s.partition==="TEST"&&s.fullyReviewed)) {
+      if(payload.snapshot.scenes.some(s=>s.partition==="TEST"&&s.annotations.length>0)) {
         const active=await this.activeArtifacts(c),baseline=payload.snapshot.modality==="LIDAR"?active.lidar:active.visual;
         const evaluation=DiscoveryEvaluationPayloadSchema.parse({snapshot:payload.snapshot,snapshotSha256:payload.snapshotSha256,model,
           ...(baseline?{baselineModel:baseline}:{baselineEngine:payload.snapshot.modality==="LIDAR"?"GEOMETRY":"OWL_VIT"}),

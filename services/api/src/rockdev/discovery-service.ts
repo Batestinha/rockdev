@@ -28,6 +28,7 @@ import { publishDiscoverySurfaceHypotheses } from "./discovery-visual-surface-co
 
 import {pendingManualDiscoveryScans,queueManualDiscoveryScans,refreshManualDiscoveryCells} from "./discovery-scan-controls.js";
 import {budgetMapRead} from './map-read-budget.js';
+import {applyUseFeedback,pendingUseFeedback,discoveryFeedbackPolicy,admitRockfallArea} from './discovery-use-feedback.js';
 
 const CELL=512,HALO=256;
 type JobRow={id:string;job_key:string;kind:DiscoveryWork["kind"];payload:DiscoveryWork["payload"];
@@ -86,9 +87,10 @@ export class DiscoveryService {
     // Existing runnable work must not wait for national maintenance scans.
     // The worker still performs every admission and maintenance check in claim().
     if((await this.pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
-      JOIN rockdev.national_processing_control p USING(territory) WHERE (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING')
-      AND j.retry_after<=clock_timestamp() AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())) pending`)).rows[0]!.pending)return true;
-    if(await pendingPriorityInputRefresh(this.pool)||await pendingMapPublications(this.pool))return true;
+      JOIN rockdev.national_processing_control p USING(territory) WHERE (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES','TRAIN','EVALUATE')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES','TRAIN','EVALUATE') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING')
+      AND j.retry_after<=clock_timestamp() AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
+      AND (j.kind NOT IN ('TRAIN','EVALUATE') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused))) pending`)).rows[0]!.pending)return true;
+    if(await pendingUseFeedback(this.pool)||await pendingPriorityInputRefresh(this.pool)||await pendingMapPublications(this.pool))return true;
     if(await pendingDiscoveryContextRefresh(this.pool))return true;
     if((await this.pool.query(`SELECT 1 FROM rockdev.discovery_jobs j WHERE j.kind='SCAN' AND j.state IN ('QUEUED','RUNNING','SKIPPED')
       AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp()) AND j.scan_gate_key IS DISTINCT FROM rockdev.discovery_scan_gate_key() LIMIT 1`)).rowCount)return true;
@@ -102,6 +104,7 @@ export class DiscoveryService {
     await discoveryTransaction(this.pool,c=>refreshDiscoveryContexts(c,{limit:200}));
     await new NationalAcquisitionService(this.pool).queueRegistration();
     await discoveryTransaction(this.pool,c=>queueHumanFindSources(c,(input,client,cause)=>this.register(input,null,client,cause)));
+    await discoveryTransaction(this.pool,c=>applyUseFeedback(c,this.learning));
     await this.learning.schedule();
     await discoveryTransaction(this.pool,c=>reconcileDiscoveryScans(c));
     await discoveryTransaction(this.pool,c=>queueManualDiscoveryScans(c));
@@ -116,11 +119,12 @@ export class DiscoveryService {
       if((await c.query("SELECT 1 FROM rockdev.discovery_jobs WHERE lease_until>clock_timestamp() AND state='RUNNING' LIMIT 1")).rowCount)return;
       const row=(await c.query<JobRow>(`SELECT j.* FROM rockdev.discovery_jobs j
         JOIN rockdev.national_processing_control p USING(territory)
-        WHERE (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
+        WHERE (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES','TRAIN','EVALUATE')) AND (j.territory<>'MAINLAND' OR j.kind IN ('REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES','TRAIN','EVALUATE') OR rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_job(j)) AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
           AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
           AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
             WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused))
         ORDER BY rockdev.discovery_manual_job(j) DESC,
+          (j.kind IN ('TRAIN','EVALUATE')) DESC,
           (j.kind='REFRESH_PRIORITIES') DESC,
           (rockdev.discovery_manual_job(j) AND j.kind='PUBLISH_MAP_LAYERS') DESC,
           rockdev.discovery_job_request_at(j) ASC NULLS LAST,
@@ -161,7 +165,7 @@ export class DiscoveryService {
     const result=await this.pool.query(`UPDATE rockdev.discovery_jobs j SET lease_until=clock_timestamp()+interval '5 minutes',
       runtime_progress=coalesce($3::jsonb,j.runtime_progress),progress_at=CASE WHEN $3::jsonb IS NULL THEN j.progress_at ELSE clock_timestamp() END
       FROM rockdev.national_processing_control p WHERE j.id=$1 AND j.lease_id=$2 AND j.state='RUNNING'
-      AND j.lease_until>clock_timestamp() AND j.territory=p.territory AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES'))
+      AND j.lease_until>clock_timestamp() AND j.territory=p.territory AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES','TRAIN','EVALUATE'))
       AND (j.kind IN ('SCAN','REGISTER_SOURCE','PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l
         WHERE l.modality=j.payload->'snapshot'->>'modality' AND l.paused)) RETURNING j.id`,[jobId,leaseId,checked?JSON.stringify(checked):null]);
     return result.rowCount===1;
@@ -189,7 +193,7 @@ export class DiscoveryService {
       }
       const completed=request.receipt.status==="COMPLETED";
       if(!["PUBLISH_MAP_LAYERS","REFRESH_PRIORITIES"].includes(job.kind)&&(completed||request.receipt.status==="NO_DATA")) {
-        const paused=await c.query(`SELECT 1 FROM rockdev.national_processing_control p WHERE p.territory=(SELECT territory FROM rockdev.discovery_jobs WHERE id=$1) AND p.paused
+        const paused=await c.query(`SELECT 1 FROM rockdev.national_processing_control p WHERE p.territory=(SELECT territory FROM rockdev.discovery_jobs WHERE id=$1) AND p.paused AND $2 NOT IN ('TRAIN','EVALUATE')
           UNION ALL SELECT 1 FROM rockdev.discovery_learning_control l WHERE $2 IN ('TRAIN','EVALUATE') AND l.modality=$3 AND l.paused LIMIT 1`,
           [job.id,job.kind,"snapshot" in job.payload?job.payload.snapshot.modality:null]);
         if(paused.rowCount)discoveryFail("lease_lost","processing was paused before publication; retained work can resume later");
@@ -284,7 +288,9 @@ export class DiscoveryService {
   }
 
   private async publishRun(c:PoolClient,jobId:string,run:DiscoveryNativeRun,bounds:[number,number,number,number]) {
-    for(const candidate of run.candidates) {
+    const policy=await discoveryFeedbackPolicy(c);
+    // Raw receipts retain every proposal; physical detections precede sparse search areas.
+    for(const candidate of [...run.candidates].sort((a,b)=>Number(a.kind==='CLIFF_TO_APRON')-Number(b.kind==='CLIFF_TO_APRON')||b.score-a.score||a.stableKey.localeCompare(b.stableKey))) {
       const geo=JSON.stringify(candidate.footprint),point=JSON.stringify(candidate.location);
       const geometries=JSON.stringify([candidate.footprint,candidate.base,candidate.sourceFace].filter(Boolean));
       // The point owns a half-open cell. Every supplied face/base/footprint must
@@ -303,6 +309,7 @@ export class DiscoveryService {
             ELSE false END) valid FROM position`,
         [geo,point,...bounds,Number(run.sourceEvidence.crs.slice(5)),geometries,HALO])).rows[0];
       if(!valid?.valid)discoveryFail("candidate_geometry","candidate geometry is invalid or outside its owned native cell");
+      if(candidate.kind==='CLIFF_TO_APRON'&&!await admitRockfallArea(c,candidate.location,jobId,policy))continue;
       // Intersection and shape agreement retain adjacent separate boulders. No radius-wide suppression.
       const match=(await c.query<{id:string}>(`SELECT o.id FROM rockdev.discovery_objects o
         LEFT JOIN rockdev.discovery_effective_observations h ON h.object_id=o.id
@@ -340,6 +347,8 @@ export class DiscoveryService {
     const batch=(await client.query<{id:string;object_id:string}>(`SELECT id,object_id FROM rockdev.discovery_candidates
       WHERE location && ST_MakeEnvelope($1,$2,$3,$4,4326) AND ($5::uuid IS NULL OR id>$5)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.object_id=discovery_candidates.object_id)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=discovery_candidates.object_id)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects o WHERE o.id=discovery_candidates.object_id AND o.boulder_id IS NOT NULL)
       ORDER BY id LIMIT $6`,[q.west,q.south,q.east,q.north,q.cursor??null,q.limit+1])).rows;
     const examined=batch.slice(0,q.limit),ids=examined.map(r=>r.id);
     const rows=ids.length?await client.query<{id:string;object_id:string;kind:string;location:unknown;score:number;presence:string|null;modalities:string[];geological_decision:string}>(`
@@ -356,16 +365,19 @@ export class DiscoveryService {
     }),signal);
   }
   async candidate(id:string):Promise<DiscoveryCandidate|undefined> {
-    const row=(await this.pool.query<CandidateRow>(`SELECT c.*,review.place_id reviewed_place_id,coalesce(container.lifecycle,boulder.standalone_lifecycle)::text place_lifecycle,ST_AsGeoJSON(c.location)::jsonb location,ST_AsGeoJSON(c.footprint)::jsonb footprint
+    const row=(await this.pool.query<CandidateRow>(`SELECT c.*,coalesce(review.place_id,link.boulder_id,object.boulder_id) reviewed_place_id,coalesce(container.lifecycle,boulder.standalone_lifecycle)::text place_lifecycle,ST_AsGeoJSON(c.location)::jsonb location,ST_AsGeoJSON(c.footprint)::jsonb footprint
       FROM rockdev.discovery_candidates requested CROSS JOIN LATERAL rockdev.discovery_effective_candidate_read(ARRAY[requested.object_id]) c
       LEFT JOIN rockdev.discovery_place_reviews review ON review.object_id=c.object_id
+      LEFT JOIN rockdev.discovery_objects object ON object.id=c.object_id
+      LEFT JOIN rockdev.discovery_boulder_links link ON link.object_id=c.object_id
       LEFT JOIN rockdev.development_place_containers container ON container.id=review.place_id
-      LEFT JOIN rockdev.boulders boulder ON boulder.id=review.place_id
+      LEFT JOIN rockdev.boulders boulder ON boulder.id=coalesce(review.place_id,link.boulder_id,object.boulder_id)
       LEFT JOIN rockdev.development_place_containers parent ON parent.id=boulder.parent_place_id
       WHERE requested.id=$1`,[id])).rows[0];
     if(!row)return;
     const evidence=(await this.pool.query<CandidateRow>(`SELECT * FROM rockdev.discovery_candidates WHERE object_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100`,[row.object_id])).rows;
-    return DiscoveryCandidateSchema.parse({candidateId:id,objectId:row.object_id,location:row.location,candidateKind:row.kind,
+    const rockfallFeedback=row.kind==='CLIFF_TO_APRON'?(await this.pool.query('SELECT rockdev.discovery_rockfall_feedback($1) feedback',[row.object_id])).rows[0]?.feedback:undefined;
+    return DiscoveryCandidateSchema.parse({candidateId:id,objectId:row.object_id,location:row.location,candidateKind:row.kind,...(rockfallFeedback?{rockfallFeedback}:{}),
       status:row.place_lifecycle??"UNREVIEWED",reviewedPlaceId:row.reviewed_place_id??null,
       score:row.score,modalities:row.modalities,
       geologicalDecision:(row.geological_gate as {decision:string}).decision,

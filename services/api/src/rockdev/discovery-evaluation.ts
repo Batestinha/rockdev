@@ -2,6 +2,11 @@ import type { DiscoveryLearningScene } from "@topomare/rockdev-contracts";
 import { DiscoveryEvaluationPayloadSchema, DiscoveryEvaluationReceiptSchema } from "@topomare/rockdev-contracts";
 import { discoveryDigest, discoveryFail } from "./discovery-support.js";
 type Box=[number,number,number,number];
+function matchesAnnotation(a:DiscoveryLearningScene['annotations'][number],box:Box,iou:number) {
+  if(a.geometry!=='POINT')return discoveryBoxIou(a.box,box)>=iou;
+  const x=(a.box[0]+a.box[2])/2,y=(a.box[1]+a.box[3])/2;
+  return box[0]<=x&&box[1]<=y&&box[2]>=x&&box[3]>=y;
+}
 function intersection(a:Box,b:Box) {return Math.max(0,Math.min(a[2],b[2])-Math.max(a[0],b[0]))*Math.max(0,Math.min(a[3],b[3])-Math.max(a[1],b[1]));}
 export function discoveryBoxIou(a:Box,b:Box) {const i=intersection(a,b);return i/Math.max(.0001,(a[2]-a[0])*(a[3]-a[1])+(b[2]-b[0])*(b[3]-b[1])-i);}
 const measured=(tp:number,fp:number,fn:number)=>({truePositives:tp,falsePositives:fp,falseNegatives:fn,
@@ -74,7 +79,7 @@ export function evaluateDiscoveryReceipt(payloadInput:unknown,receiptInput:unkno
   if(byId.size!==receipt.scenes.length||byId.size!==scenes.length)discoveryFail("evaluation_coverage","every held-out scene must be evaluated exactly once");
   const kinds=payload.snapshot.candidateKinds;
   const score=(baseline:boolean)=>{
-    const perKind=Object.fromEntries(kinds.map(k=>[k,{tp:new Set<string>(),positive:new Set<string>(),fp:new FalsePositiveCounter(payload.iouThreshold),areas:new Set<string>()}]));
+    const perKind=Object.fromEntries(kinds.map(k=>[k,{tp:new Set<string>(),positive:new Set<string>(),negative:new Set<string>(),falsePositiveLocations:new Set<string>(),fp:new FalsePositiveCounter(payload.iouThreshold),areas:new Set<string>()}]));
     for(const scene of scenes) {
       const result=byId.get(scene.sceneId);
       if(!result||result.sourceSha256!==scene.sourceSha256||result.annotationSha256!==scene.annotationSha256)
@@ -83,21 +88,24 @@ export function evaluateDiscoveryReceipt(payloadInput:unknown,receiptInput:unkno
       const predictions=(baseline?result.baselinePredictions??[]:result.predictions).filter(p=>p.score>=(baseline?payload.baselineScoreThreshold:payload.scoreThreshold)).sort((a,b)=>b.score-a.score);
       const matched=new Set<string>();
       for(const a of scene.annotations)if(a.presence&&perKind[a.kind]) {perKind[a.kind]!.positive.add(a.objectId);perKind[a.kind]!.areas.add(scene.spatialGroup);}
+      for(const a of scene.annotations)if(!a.presence&&perKind[a.kind])perKind[a.kind]!.negative.add(a.objectId);
       for(const p of predictions) {
         if(p.box[2]>scene.window.width||p.box[3]>scene.window.height)discoveryFail("evaluation_box","prediction is outside its scene");
         const group=perKind[p.kind];if(!group)continue;
-        const match=scene.annotations.filter(a=>a.presence&&a.kind===p.kind&&!matched.has(a.objectId)&&discoveryBoxIou(a.box,p.box)>=payload.iouThreshold)
+        const match=scene.annotations.filter(a=>a.presence&&a.kind===p.kind&&!matched.has(a.objectId)&&matchesAnnotation(a,p.box,payload.iouThreshold))
           .sort((a,b)=>discoveryBoxIou(b.box,p.box)-discoveryBoxIou(a.box,p.box))[0];
         if(match) {matched.add(match.objectId);group.tp.add(match.objectId);}
-        else {
-          const rejected=scene.annotations.filter(a=>!a.presence&&a.kind===p.kind&&discoveryBoxIou(a.box,p.box)>=payload.iouThreshold)
+        {
+          for(const a of scene.annotations)if(!a.presence&&a.kind===p.kind&&matchesAnnotation(a,p.box,payload.iouThreshold))group.falsePositiveLocations.add(a.objectId);
+          const rejected=scene.annotations.filter(a=>!a.presence&&a.kind===p.kind&&matchesAnnotation(a,p.box,payload.iouThreshold))
             .sort((a,b)=>discoveryBoxIou(b.box,p.box)-discoveryBoxIou(a.box,p.box))[0];
-          if(scene.fullyReviewed||scene.reviewedRegions.some(r=>contains(r,p.box))||rejected)group.fp.record(scene,p.box,rejected?.objectId);
+          if(rejected||!match&&(scene.fullyReviewed||scene.reviewedRegions.some(r=>contains(r,p.box))))group.fp.record(scene,p.box,rejected?.objectId);
         }
         // Unknown background is neither a negative label nor evidence of precision.
       }
     }
-    const byKind=Object.fromEntries(Object.entries(perKind).map(([kind,v])=>[kind,{...measured(v.tp.size,v.fp.count,v.positive.size-v.tp.size),positiveObjects:v.positive.size,areas:v.areas.size}]));
+    const byKind=Object.fromEntries(Object.entries(perKind).map(([kind,v])=>[kind,{...measured(v.tp.size,v.fp.count,v.positive.size-v.tp.size),positiveObjects:v.positive.size,negativeObjects:v.negative.size,
+      negativeSpecificity:v.negative.size?1-v.falsePositiveLocations.size/v.negative.size:1,areas:v.areas.size}]));
     // Context recall uses frozen object labels. Background precision remains reported by kind,
     // because unlabeled background cannot be assigned an object-specific geological context.
     const contexts=new Map<string,{positive:Set<string>;tp:Set<string>}>();
@@ -114,10 +122,11 @@ export function evaluateDiscoveryReceipt(payloadInput:unknown,receiptInput:unkno
   };
   const current=score(false),baseline=score(true),reasons:string[]=[];
   if(payload.partition!=="TEST")reasons.push("TEST_PARTITION_REQUIRED");
-  if(scenes.some(s=>!s.fullyReviewed))reasons.push("TEST_SCENES_MUST_BE_FULLY_REVIEWED");
   for(const kind of kinds) {
     const m=current.byKind[kind]!;
     if(m.positiveObjects<100||m.areas<5)reasons.push(`${kind}_INSUFFICIENT_HELD_OUT_COVERAGE`);
+    if(scenes.some(s=>!s.fullyReviewed)&&m.negativeObjects<50)reasons.push(`${kind}_INSUFFICIENT_HELD_OUT_NEGATIVES`);
+    if(scenes.some(s=>!s.fullyReviewed)&&m.negativeSpecificity<.8)reasons.push(`${kind}_NEGATIVE_SPECIFICITY_BELOW_80_PERCENT`);
     if(m.recall<.85)reasons.push(`${kind}_RECALL_BELOW_85_PERCENT`);
     if(m.precision<.6)reasons.push(`${kind}_PRECISION_BELOW_60_PERCENT`);
     if(m.recall<(baseline.byKind[kind]?.recall??0))reasons.push(`${kind}_RECALL_REGRESSION`);

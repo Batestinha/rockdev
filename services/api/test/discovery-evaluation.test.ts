@@ -140,7 +140,7 @@ describe("discovery independent evaluation and promotion",()=>{
     expect(noisy.reasonCodes).toContain("BOULDER_PRECISION_BELOW_60_PERCENT");expect(noisy.gatePassed).toBe(false);
   });
 
-  it("leaves unreviewed background unknown and prevents partial or validation scenes from promoting",()=>{
+  it("leaves unreviewed background unknown and requires explicit negatives for partial held-out scenes",()=>{
     const partial=scene(0);partial.fullyReviewed=false;partial.reviewedRegions=[[200,200,220,220]];
     partial.annotations.push({...partial.annotations[0]!,objectId:discoveryUuid("explicit negative"),
       observationId:discoveryUuid("negative observation"),presence:false,box:[180,180,192,192]});
@@ -149,9 +149,34 @@ describe("discovery independent evaluation and promotion",()=>{
       {kind:"BOULDER",box:[180,180,192,192],score:.9},{kind:"BOULDER",box:[220,220,232,232],score:.9});
     const result=evaluateDiscoveryReceipt(payload,receipt);
     expect(result.metrics.current.overall).toMatchObject({truePositives:20,falsePositives:2});
-    expect(result.reasonCodes).toContain("TEST_SCENES_MUST_BE_FULLY_REVIEWED");expect(result.gatePassed).toBe(false);
+    expect(result.reasonCodes).toContain("BOULDER_INSUFFICIENT_HELD_OUT_NEGATIVES");expect(result.gatePassed).toBe(false);
     const validation=fixture(Array.from({length:5},(_,area)=>scene(area,{partition:"VALIDATION"})),{partition:"VALIDATION"});
     expect(evaluateDiscoveryReceipt(validation.payload,validation.receipt).reasonCodes).toContain("TEST_PARTITION_REQUIRED");
+  });
+
+  it('evaluates held-out ordinary point feedback without a manually reviewed source workflow',()=>{
+    const scenes=Array.from({length:5},(_,area)=>{
+      const s=scene(area);s.fullyReviewed=false;
+      s.annotations=s.annotations.map(a=>({...a,geometry:'POINT',origin:'PLACE_FEEDBACK',box:[a.box[0]+7.5,a.box[1]+7.5,a.box[0]+8.5,a.box[1]+8.5]}));
+      for(let n=0;n<10;n++)s.annotations.push({objectId:discoveryUuid(`negative:${area}:${n}`),observationId:discoveryUuid(`negative-observation:${area}:${n}`),
+        revision:1,kind:'BOULDER',presence:false,geometry:'POINT',origin:'PLACE_FEEDBACK',box:[4+n*20,200,5+n*20,201]});
+      return annotated(s);
+    });
+    const {payload,receipt}=fixture(scenes);
+    // Real detections have larger extents than a GPS/source point. Matching uses
+    // point containment; the point's 1-pixel marker is not a guessed true box.
+    for(const s of receipt.scenes)for(const p of [...s.predictions,...s.baselinePredictions!])p.box=[p.box[0]-4,p.box[1]-4,p.box[2]+4,p.box[3]+4];
+    const good=evaluateDiscoveryReceipt(payload,receipt);
+    expect(good.gatePassed).toBe(true);
+    expect(good.metrics.current.byKind.BOULDER).toMatchObject({positiveObjects:100,negativeObjects:50,truePositives:90});
+    for(const s of receipt.scenes)s.predictions.push({kind:'BOULDER',box:[2,198,7,203],score:.9});
+    expect(evaluateDiscoveryReceipt(payload,receipt).metrics.current.overall.falsePositives).toBe(5);
+    for(const s of receipt.scenes)s.predictions.push({kind:'BOULDER',box:[220,220,240,240],score:.9});
+    expect(evaluateDiscoveryReceipt(payload,receipt).metrics.current.overall.falsePositives).toBe(5); // unreviewed remains unknown
+    // An always-positive detector can exceed 60% precision in a sample with
+    // twice as many accepts as busts. It must still fail the negative check.
+    for(const s of receipt.scenes)for(let n=1;n<10;n++)s.predictions.push({kind:'BOULDER',box:[2+n*20,198,7+n*20,203],score:.9});
+    expect(evaluateDiscoveryReceipt(payload,receipt).reasonCodes).toContain('BOULDER_NEGATIVE_SPECIFICITY_BELOW_80_PERCENT');
   });
 
   it("counts an explicitly rejected physical object once across rasters while retaining duplicate detections within a scene",()=>{
