@@ -19,7 +19,7 @@ export async function freezeDiscoveryObjectContexts(client:PoolClient,ids:readon
         ST_AsGeoJSON(CASE WHEN o.id IS NULL OR ST_Covers(p.footprint,ST_GeomFromGeoJSON(o.observation->'location'))
           THEN p.footprint ELSE ST_Buffer(ST_GeomFromGeoJSON(o.observation->'location')::geography,2)::geometry END)::jsonb footprint
       FROM rockdev.discovery_objects p
-      LEFT JOIN rockdev.discovery_effective_candidates c ON c.object_id=p.id
+      LEFT JOIN rockdev.discovery_candidate_base_read($1::uuid[]) c ON c.object_id=p.id
       LEFT JOIN rockdev.discovery_effective_observations o ON o.object_id=p.id
       WHERE p.id=ANY($1::uuid[])`,[batch]);
     for(const row of rows.rows) {

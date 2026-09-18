@@ -101,6 +101,22 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
     expect((await f.discovery.learning.scene(source.sceneId))!.scene).toMatchObject({partition:'TEST',fullyReviewed:false,annotations:[{geometry:'POINT',origin:'PLACE_FEEDBACK',presence:true}]});
     expect((await f.discovery.learning.status()).find(r=>r.modality==='LIDAR')!.positives).toBe(0);
   }));
+  it('bounds national rockfall spacing reads with indexed spatial neighbors',async()=>fixture(async f=>{
+    const source=await f.source(),seed=await f.candidate(source,30803,-24787,'CLIFF_TO_APRON');
+    await f.c.query(`WITH locations AS (
+      SELECT md5('rockfall-scale-'||i)::uuid id,ST_Transform(ST_SetSRID(ST_Point(50000+(i%100)*20,50000+floor(i/100)*20),3763),4326) location
+      FROM generate_series(1,4000) i
+    ), objects AS (
+      INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint)
+      SELECT id,'CLIFF_TO_APRON',location,ST_Buffer(location::geography,1.5)::geometry FROM locations RETURNING *
+    ) INSERT INTO rockdev.discovery_candidates(id,object_id,job_id,stable_key,kind,modality,engine,source_id,source_sha256,location,footprint,score,payload,excluded)
+      SELECT o.id,o.id,c.job_id,o.id::text,c.kind,c.modality,c.engine,c.source_id,c.source_sha256,o.location,o.footprint,c.score,c.payload,false
+      FROM objects o CROSS JOIN rockdev.discovery_candidates c WHERE c.id=$1`,[seed.id]);
+    await f.c.query('RESET ROLE');await f.c.query('ANALYZE rockdev.discovery_objects');await f.c.query('ANALYZE rockdev.discovery_candidates');await f.c.query('SET LOCAL ROLE rockdev_api');
+    await f.c.query("SET LOCAL statement_timeout='5s'");
+    const result=(await f.c.query('SELECT count(*)::int total,count(*) FILTER(WHERE NOT excluded)::int visible FROM rockdev.discovery_effective_candidates')).rows[0];
+    expect(result.total).toBe(4001);expect(result.visible).toBeGreaterThan(1);expect(result.visible).toBeLessThan(1000);
+  }),15000);
   it('spaces rockfall search areas, suppresses them near direct candidates, and counts later physical boulder finds only',async()=>fixture(async f=>{
     await f.create(30802);const s=await f.source(),a=await f.candidate(s,30803,-24787,'CLIFF_TO_APRON',.8),near=await f.candidate(s,30823,-24787,'CLIFF_TO_APRON',.7);
     const far=await f.candidate(s,30903,-24787,'CLIFF_TO_APRON');await f.candidate(s,30913);
