@@ -52,7 +52,16 @@ export async function admitRockfallArea(db:DiscoveryDatabase,location:unknown,jo
   const result=await db.query<{admit:boolean}>(`WITH point AS (SELECT ST_GeomFromGeoJSON($1) g),ids AS (
     SELECT DISTINCT c.object_id FROM rockdev.discovery_candidates c,point p
     WHERE c.kind IN ('BOULDER','CLIFF_TO_APRON') AND ST_DWithin(c.location::geography,p.g::geography,$2)),
-  nearby AS (SELECT kind,location,excluded FROM rockdev.discovery_candidate_base_read(ARRAY(SELECT object_id FROM ids))
+  nearby AS (SELECT c.kind,c.location,c.excluded FROM rockdev.discovery_candidate_base_read(ARRAY(SELECT object_id FROM ids)) c
+    -- Unreviewed evidence from this same terrain cell will cease to be current
+    -- when the new scan completes. It cannot suppress its own replacement.
+    WHERE c.kind<>'CLIFF_TO_APRON' OR EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects WHERE object_id=c.object_id)
+      OR EXISTS(SELECT 1 FROM rockdev.discovery_observations WHERE object_id=c.object_id)
+      OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs previous,rockdev.discovery_jobs replacement
+        WHERE previous.id=c.job_id AND replacement.id=$3 AND previous.id<>replacement.id
+          AND previous.payload->'terrain'->'source'->>'sourceId'=replacement.payload->'terrain'->'source'->>'sourceId'
+          AND previous.payload->'terrain'->'source'->>'nativeCrs'=replacement.payload->'terrain'->'source'->>'nativeCrs'
+          AND previous.payload->'terrain'->'cell'->'bounds'=replacement.payload->'terrain'->'cell'->'bounds')
     UNION ALL SELECT kind,location,excluded FROM rockdev.discovery_candidates WHERE job_id=$3)
   SELECT NOT EXISTS(SELECT 1 FROM nearby c,point p WHERE NOT c.excluded AND
     ((c.kind='BOULDER' AND ST_DWithin(c.location::geography,p.g::geography,$4)) OR

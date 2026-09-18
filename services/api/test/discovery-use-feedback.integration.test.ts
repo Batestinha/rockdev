@@ -117,6 +117,17 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
     const result=(await f.c.query('SELECT count(*)::int total,count(*) FILTER(WHERE NOT excluded)::int visible FROM rockdev.discovery_effective_candidates')).rows[0];
     expect(result.total).toBe(4001);expect(result.visible).toBeGreaterThan(1);expect(result.visible).toBeLessThan(1000);
   }),15000);
+  it('allows a rescan to replace old search evidence while retaining spacing within the new scan',async()=>fixture(async f=>{
+    const source=await f.source(),old=await f.candidate(source,30803,-24787,'CLIFF_TO_APRON');
+    const job=randomUUID(),key=discoveryDigest(job);
+    await f.c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority,state)
+      SELECT $1,$2,kind,payload,$2,territory,priority,'RUNNING' FROM rockdev.discovery_jobs WHERE id=$3`,[job,key,source.job]);
+    const policy=await discoveryFeedbackPolicy(f.c);
+    expect(await admitRockfallArea(f.c,old.location,job,policy)).toBe(true);
+    await f.candidate({...source,job},30803,-24787,'CLIFF_TO_APRON');
+    expect(await admitRockfallArea(f.c,await point(f.c,30823,-24787),job,policy)).toBe(false);
+    expect(await admitRockfallArea(f.c,old.location,randomUUID(),policy)).toBe(false);
+  }));
   it('spaces rockfall search areas, suppresses them near direct candidates, and counts later physical boulder finds only',async()=>fixture(async f=>{
     await f.create(30802);const s=await f.source(),a=await f.candidate(s,30803,-24787,'CLIFF_TO_APRON',.8),near=await f.candidate(s,30823,-24787,'CLIFF_TO_APRON',.7);
     const far=await f.candidate(s,30903,-24787,'CLIFF_TO_APRON');await f.candidate(s,30913);
