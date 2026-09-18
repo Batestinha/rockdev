@@ -44,7 +44,7 @@ import { candidatesFromMapHits, detectorCandidatesGeoJson } from "./detector-map
 import { discoveryMarkerImage, discoveryMarkerImageId } from "./discovery-marker.js";
 import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
 import {setMapSourceData} from './map-source-data.js';
-import { DiscoveryCandidateSymbol } from "./DiscoveryCandidateSymbol.js";
+import { DiscoveryCandidateChoices, type DiscoveryCandidateChoice } from "./DiscoveryCandidateChoices.js";
 import { geometryDraftGeoJson, type PlaceGeometryDraft, type BoundaryCoordinate } from "./place-geometry-map.js";
 import { mapLibreRasterSource, residentMapStyleSources } from "./map-catalog-api.js";
 import { portableMapSourceAvailable } from "./portable-map-registry.js";
@@ -57,7 +57,7 @@ import {
 import { type TerrainSampleStatus,type TerrainProfileSample } from "./terrain-sampler.js";
 import {PublishedTerrainSampler} from './published-terrain-sampler.js';
 import {
-  candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage,
+  candidatePresentation, candidateStatusPresentation, lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage,
   RESTRICTED_TRAIL_CASING, trailPresentation,
 } from "./presentation-registry.js";
 import {
@@ -698,7 +698,7 @@ export function PlaceMap({
   const selectingScanCellsRef=useRef(selectingScanCells);selectingScanCellsRef.current=selectingScanCells;
   const scanCoverageSelect=useRef(onScanCoverageSelect);scanCoverageSelect.current=onScanCoverageSelect;
   const [mapRevision, setMapRevision] = useState(0);
-  const [candidateChoices, setCandidateChoices] = useState<{ ids: string[]; coordinate: [number, number]; zoom?: number }>();
+  const [candidateChoices, setCandidateChoices] = useState<DiscoveryCandidateChoice>();
   const loaded = useRef(false);
   const viewState = useRef({
     ...DEFAULT_MAP_CAMERA, pitch: 0,
@@ -1249,8 +1249,6 @@ export function PlaceMap({
     instance.easeTo({ center: selected.location.coordinates, zoom: Math.max(instance.getZoom(), 16), duration: 300 });
   }, [detectorCandidates, mapRevision, selectedDetectorCandidateId, active]);
 
-  const nearbyCandidates = candidateChoices ? candidatesFromMapHits(detectorCandidates,
-    candidateChoices.ids.map(id => ({ properties: { id } }))) : [];
   return (
     <div className="site-map-surface"><div ref={container}
       className={siteMapContainerClassName(
@@ -1265,25 +1263,11 @@ export function PlaceMap({
     />
       <button type="button" className="map-mainland-overview" onClick={() => map.current?.fitBounds(MAINLAND_MAP_BOUNDS,
         { padding: 36, bearing: 0, pitch: 0, duration: 500 })}>Portugal mainland</button>
-      {candidateChoices && nearbyCandidates.length > 0 ? <section className="discovery-map-choices" aria-label="Nearby discovery candidates">
-        <div className="discovery-choice-heading"><strong>{nearbyCandidates.length} nearby candidates</strong>
-          <button type="button" aria-label="Close nearby candidates" onClick={() => setCandidateChoices(undefined)}>×</button></div>
-        <p>Separate predictions can share a location. Choose one to inspect its evidence.</p>
-        {candidateChoices.zoom !== undefined ? <button type="button" onClick={() => {
-          if (candidateChoices.zoom !== undefined) map.current?.easeTo({ center: candidateChoices.coordinate, zoom: candidateChoices.zoom });
-          setCandidateChoices(undefined);
-        }}>Zoom into this group</button> : null}
-        <ul>{nearbyCandidates.map((candidate, index) => <li key={candidate.candidateId}>
-          <button type="button" aria-label={`Inspect ${candidatePresentation[candidate.candidateKind].label} ${index + 1}`}
-            onClick={() => { lastCenteredDetectorCandidateRef.current = candidate.candidateId;
-              setCandidateChoices(undefined); onDetectorCandidateSelectRef.current?.(candidate.candidateId); }}>
-            <DiscoveryCandidateSymbol kind={candidate.candidateKind} status={candidate.status}/>
-            <span><strong>{candidatePresentation[candidate.candidateKind].label}</strong>
-              <small>{candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label}</small>
-              <small>{candidateStatusPresentation[candidate.status].label} · Rank {candidate.score.toFixed(2)}</small>
-              <small>{candidate.location.coordinates[1].toFixed(6)}, {candidate.location.coordinates[0].toFixed(6)}</small></span>
-          </button></li>)}</ul>
-      </section> : null}
+      {candidateChoices ? <DiscoveryCandidateChoices choice={candidateChoices} candidates={detectorCandidates}
+        onClose={() => setCandidateChoices(undefined)}
+        onZoom={(coordinate, nextZoom) => { map.current?.easeTo({ center: coordinate, zoom: nextZoom }); setCandidateChoices(undefined); }}
+        onSelect={candidateId => { lastCenteredDetectorCandidateRef.current = candidateId; setCandidateChoices(undefined);
+          onDetectorCandidateSelectRef.current?.(candidateId); }}/>:null}
     </div>
   );
 }

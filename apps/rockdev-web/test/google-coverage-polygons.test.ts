@@ -1,0 +1,38 @@
+import { describe, expect, it } from "vitest";
+import { createGoogleCoveragePolygon, googleCoveragePath } from "../src/google-coverage-polygons.js";
+import type { GoogleMaps3DLibrary, GooglePolygonConstructor } from "../src/google-maps-loader.js";
+
+const ring:GeoJSON.Position[]=[[-9.1,38.4],[-9.09,38.4],[-9.09,38.41],[-9.1,38.4]];
+function sdk(interactive:GooglePolygonConstructor|undefined,plain:GooglePolygonConstructor|undefined):GoogleMaps3DLibrary{
+  return {AltitudeMode:{CLAMP_TO_GROUND:'CLAMP_TO_GROUND',RELATIVE_TO_GROUND:'RELATIVE_TO_GROUND'},
+    Map3DElement:class{} as never,Marker3DInteractiveElement:class{} as never,PinElement:class{} as never,
+    ...(interactive?{Polygon3DInteractiveElement:interactive}:{}),...(plain?{Polygon3DElement:plain}:{})};
+}
+
+describe('Google 3D scan coverage polygons',()=>{
+  it('assigns the path after construction and omits empty inner paths',()=>{
+    let options:Record<string,unknown>|undefined;
+    class Interactive {path:unknown;innerPaths:unknown;constructor(value?:Record<string,unknown>){options=value;}}
+    const polygon=createGoogleCoveragePolygon(sdk(Interactive as unknown as GooglePolygonConstructor,undefined),[ring],
+      {fillColor:'#12345640',strokeColor:'#123456',strokeWidth:1.5});
+    expect(options).not.toHaveProperty('path');expect(options).not.toHaveProperty('innerPaths');
+    expect(polygon.interactive).toBe(true);expect(polygon.element.path).toEqual(googleCoveragePath(ring));
+    expect(polygon.element.innerPaths).toBeUndefined();
+  });
+
+  it('falls back to a noninteractive polygon without failing the map',()=>{
+    class Broken {constructor(){throw new Error('interactive unavailable');}}
+    class Plain {path:unknown;innerPaths:unknown;}
+    const polygon=createGoogleCoveragePolygon(sdk(Broken as unknown as GooglePolygonConstructor,Plain as unknown as GooglePolygonConstructor),
+      [ring,[[-9.098,38.401],[-9.097,38.401],[-9.097,38.402],[-9.098,38.401]]],
+      {fillColor:'#12345640',strokeColor:'#123456',strokeWidth:2});
+    expect(polygon.interactive).toBe(false);expect([...polygon.element.innerPaths!]).toHaveLength(1);
+  });
+
+  it('rejects malformed rings before creating an SDK element',()=>{
+    class Plain {path:unknown;}
+    expect(()=>createGoogleCoveragePolygon(sdk(undefined,Plain as unknown as GooglePolygonConstructor),
+      [[[-9.1,38.4],[-9.09,38.4],[-9.09,38.41],[-9.1,38.405]]],
+      {fillColor:'#12345640',strokeColor:'#123456',strokeWidth:2})).toThrow(/not closed/u);
+  });
+});

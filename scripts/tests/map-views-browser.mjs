@@ -102,7 +102,16 @@ try {
   await evaluate("document.querySelector('.google-place-map').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:500,clientY:400,button:2}));undefined");
   await eventually(()=>evaluate("Array.isArray(viewFixture.contextPoints?.at(-1)?.coordinate)"));
   assert.equal(await evaluate("viewFixture.contextPoints.at(-1).coordinate.every(Number.isFinite)"),true,"Google secondary click must resolve a ground coordinate");
-  await eventually(() => evaluate("document.querySelectorAll('test-google-marker').length === 4"));
+  for(let index=0;index<3;index++)await evaluate("document.querySelector('.google-map-navigation [aria-label=\"Zoom out\"]').click()");
+  await eventually(() => evaluate("document.querySelectorAll('test-google-marker').length === 2 && !![...document.querySelectorAll('test-google-marker')].find(marker=>marker.title==='3 discovery candidates')"));
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-marker')].map(marker=>[marker.title,marker.sizePreserved,marker.collisionBehavior])"),[
+    ["Test boulder · Potential · Human",false,"OPTIONAL_AND_HIDES_LOWER_PRIORITY"],
+    ["3 discovery candidates",true,"REQUIRED_AND_HIDES_OPTIONAL"],
+  ]);
+  await evaluate("[...document.querySelectorAll('test-google-marker')].find(marker=>marker.title==='3 discovery candidates').dispatchEvent(new Event('gmp-click'))");
+  await eventually(()=>evaluate("document.querySelector('.discovery-map-choices')?.innerText.includes('3 nearby candidates')"));
+  await evaluate("document.querySelector('.discovery-map-choices li button').click()");
+  await eventually(()=>evaluate("viewFixture.selectedCandidate==='candidate-one'"));
   await eventually(()=>evaluate("document.querySelectorAll('test-google-polygon').length===1"));
   await evaluate("window.retainedScanPolygon=document.querySelector('test-google-polygon'); retainedScanPolygon.dispatchEvent(new Event('gmp-click'))");
   await eventually(()=>evaluate("viewFixture.selectedScan==='scan-one'"));
@@ -116,13 +125,15 @@ try {
   await evaluate("viewFixture.setCoverageVisible(true)");
   await eventually(()=>evaluate("document.querySelectorAll('test-google-polygon').length===1"));
   assert.equal(await evaluate("viewFixture.creations"),1);
+  for(let index=0;index<6;index++)await evaluate("document.querySelector('.google-map-navigation [aria-label=\"Zoom in\"]').click()");
+  await eventually(()=>evaluate("document.querySelectorAll('test-google-marker').length===4"));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.title)"), [
     "Boulder candidate · Direct boulder detection · Potential · Machine",
     "Short cliff · gentle base · Direct boulder detection · Potential · Machine",
     "Rockfall from adjacent cliff · Plausible location to find boulders · Potential · Machine",
   ]);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>[marker.firstElementChild.tagName,marker.firstElementChild.content.firstElementChild.tagName,marker.firstElementChild.content.firstElementChild.width])"), [
-    ["TEMPLATE","IMG",40],["TEMPLATE","IMG",40],["TEMPLATE","IMG",40],
+    ["TEMPLATE","IMG",44],["TEMPLATE","IMG",36],["TEMPLATE","IMG",36],
   ]);
   assert.equal(await evaluate("new Set([...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.firstElementChild.content.firstElementChild.src)).size"), 3);
   await evaluate("viewFixture.setTrails(true);viewFixture.setPois(true)");
@@ -150,7 +161,7 @@ try {
   await evaluate("viewFixture.setCandidateKind('CLIFF_TO_APRON')");
   await eventually(() => evaluate("document.querySelectorAll('test-google-marker').length === 2"));
   assert.equal(await evaluate("document.querySelectorAll('test-google-marker')[1].title"), "Rockfall from adjacent cliff · Plausible location to find boulders · Potential · Machine");
-  await evaluate("viewFixture.setCandidateKind(undefined)");
+  await evaluate("viewFixture.setCandidateKind(undefined);viewFixture.maps[0].center={lng:-9.0905,lat:38.4405};viewFixture.maps[0].changed()");
   await eventually(() => evaluate("document.querySelectorAll('test-google-marker').length === 4"));
   await evaluate("viewFixture.setCandidates(false); viewFixture.setLabels(false)");
   await eventually(() => evaluate("document.querySelectorAll('test-google-marker').length === 1 && viewFixture.maps[0].mode === 'SATELLITE'"));
@@ -202,12 +213,24 @@ try {
     "A Google overlay exception must retain the RockDev workspace and its 2D map");
   await evaluate("viewFixture.setMode('GOOGLE_3D')");
   await eventually(()=>evaluate("viewFixture.mode==='GOOGLE_3D'&&viewFixture.creations===2&&!viewFixture.failure"));
-  assert.equal(await evaluate("document.querySelectorAll('test-google-marker').length"),4,
+  assert.equal(await evaluate("document.querySelectorAll('test-google-marker').length"),2,
     "A retry must replace the failed 3D session and restore its overlays");
-  assert.equal(allowances, 5);
+  await cdp("Page.navigate", { url: `${base}/test/browser-map-views.html?coverage-interactive-failure` });
+  await eventually(() => evaluate("!!window.viewFixture?.flat?.isStyleLoaded()"));
+  await evaluate("viewFixture.setMode('GOOGLE_3D')");await eventually(()=>evaluate("viewFixture.sdkLoads===1"));await evaluate("viewFixture.resolveSdk()");
+  await eventually(()=>evaluate("viewFixture.mode==='GOOGLE_3D'&&!viewFixture.failure&&document.querySelectorAll('test-google-polygon-fallback').length===1"));
+  assert.equal(await evaluate("document.querySelector('.google-map-error')?.innerText.includes('cell selection is unavailable')"),true,
+    'A noninteractive polygon must preserve visible coverage and the 3D map');
+  await cdp("Page.navigate", { url: `${base}/test/browser-map-views.html?coverage-failure` });
+  await eventually(() => evaluate("!!window.viewFixture?.flat?.isStyleLoaded()"));
+  await evaluate("viewFixture.setMode('GOOGLE_3D')");await eventually(()=>evaluate("viewFixture.sdkLoads===1"));await evaluate("viewFixture.resolveSdk()");
+  await eventually(()=>evaluate("viewFixture.mode==='GOOGLE_3D'&&!viewFixture.failure&&document.querySelector('.google-map-error')?.innerText.includes('could not render in 3D')"));
+  assert.equal(await evaluate("document.querySelectorAll('test-google-polygon,test-google-polygon-fallback').length"),0,
+    'A coverage-only failure must remove partial coverage without abandoning 3D');
+  assert.equal(allowances, 7);
   assert.deepEqual(googleRequests, []); assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: true, googleNetworkRequests: 0, retainedGoogleMapLoads: 1,
-    checks: ["independent retained OSM trails and POIs in Google 3D", "shared marker artwork", "shared zoom and north controls", "secondary-click ground coordinate", "whole mainland default", "mainland overview on mobile and desktop", "scan coverage in 2D and 3D", "scan selection and stale state", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure containment", "logout"] }));
+    checks: ["independent retained OSM trails and POIs in Google 3D", "shared marker artwork", "3D candidate and place clustering", "perspective marker sizing and collision priority", "shared candidate chooser", "shared zoom and north controls", "secondary-click ground coordinate", "whole mainland default", "mainland overview on mobile and desktop", "scan coverage in 2D and 3D", "scan selection and stale state", "coverage fallback containment", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure containment", "logout"] }));
 } catch (error) {
   console.error(JSON.stringify({ failure: String(error.stack), errors, diagnostics, page: socket ? await evaluate("({url:location.href,html:document.body.innerHTML.slice(0,2000),text:document.body.innerText, fixture:!!window.viewFixture, flat:!!window.viewFixture?.flat, sdkLoads:window.viewFixture?.sdkLoads, creations:window.viewFixture?.creations, mode:window.viewFixture?.mode, failure:window.viewFixture?.failure, loading:window.viewFixture?.loading})").catch(() => null) : null }));
   throw error;

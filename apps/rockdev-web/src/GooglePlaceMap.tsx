@@ -1,17 +1,25 @@
 import {loadOsmFeatures,type OsmViewport} from './osm-overlay-features.js';
 import {trailPresentation,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
-import { useEffect, useRef, useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
 import { PlaceMap, mapPointsGeoJson } from "./PlaceMap.js";
 import { GoogleMapSession } from "./google-map-session.js";
 import { reserveGoogle3DLoad } from "./google-3d-load-api.js";
 import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type GoogleMarkerElement,
-  type GoogleMaps3DLibrary } from "./google-maps-loader.js";
+  type GoogleMaps3DLibrary, type GooglePolygonElement } from "./google-maps-loader.js";
 import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleGroundCoordinate, googleRange, googleViewport, googleZoom,
   type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation, markerImage } from "./presentation-registry.js";
 import { discoveryMarkerImage } from "./discovery-marker.js";
 import { isCurrentDetectorCandidate } from "./detector-map-policy.js";
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
+import { DiscoveryCandidateChoices, type DiscoveryCandidateChoice } from "./DiscoveryCandidateChoices.js";
+import { createGoogleCoveragePolygon } from "./google-coverage-polygons.js";
+import {
+  GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM, GOOGLE_CANDIDATE_CLUSTER_RADIUS,
+  GOOGLE_PLACE_CLUSTER_MAX_ZOOM, GOOGLE_PLACE_CLUSTER_RADIUS,
+  googleClusterLeafIds, googleMarkerClusterIndex, googleMarkerClusters,
+  type GoogleClusterPointProperties,
+} from "./google-map-clusters.js";
 
 type Props = ComponentProps<typeof PlaceMap> & {
   apiKey?: string;
@@ -23,6 +31,11 @@ type Props = ComponentProps<typeof PlaceMap> & {
   onFailure: (message: string) => void;
 };
 const cameraEvents = ["gmp-centerchange", "gmp-rangechange", "gmp-headingchange", "gmp-tiltchange", "gmp-steadychange"];
+type GoogleMarkerItem = {
+  id:string;coordinate:[number,number];selected:boolean;title:string;icon:string;image:()=>ImageData;size:number;
+  collisionBehavior:"REQUIRED_AND_HIDES_OPTIONAL"|"OPTIONAL_AND_HIDES_LOWER_PRIORITY";
+  sizePreserved:boolean;zIndex:number;activate:()=>void;
+};
 
 export function GooglePlaceMap(props: Props) {
   const container = useRef<HTMLDivElement>(null);
@@ -36,13 +49,34 @@ export function GooglePlaceMap(props: Props) {
   const [zoom, setZoom] = useState(11);
   const [osmViewport,setOsmViewport]=useState<OsmViewport>();
   const [osmMessage,setOsmMessage]=useState<string>();
+  const [coverageMessage,setCoverageMessage]=useState<string>();
+  const [candidateChoices,setCandidateChoices]=useState<DiscoveryCandidateChoice>();
   const osmElements=useRef(new Map<string,{element:HTMLElement;signature:string}>());
-  const markers = useRef(new Map<string, { element: GoogleMarkerElement; signature: string }>());
-  const polygons=useRef(new Map<string,{element:HTMLElement;signature:string}>());
+  const markers = useRef(new Map<string, { element: GoogleMarkerElement; signature: string; activate: () => void }>());
+  const polygons=useRef(new Map<string,{element:GooglePolygonElement;signature:string;interactive:boolean}>());
   const icons = useRef(new Map<string, URL>());
   const centered = useRef<string | undefined>(undefined);
   const handedOff = useRef<number | undefined>(undefined);
   const lastLocate = useRef<number | undefined>(undefined);
+
+  const currentCandidates=useMemo(()=>props.showDetectorCandidates
+    ?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[],[props.detectorCandidates,props.showDetectorCandidates]);
+  const candidatesById=useMemo(()=>new Map(currentCandidates.map(candidate=>[candidate.candidateId,candidate])),[currentCandidates]);
+  const candidateClusterIndex=useMemo(()=>googleMarkerClusterIndex(currentCandidates.map(candidate=>({
+    type:'Feature' as const,geometry:candidate.location,properties:{id:candidate.candidateId,
+      selected:candidate.candidateId===props.selectedDetectorCandidateId} satisfies GoogleClusterPointProperties,
+  })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM),[currentCandidates,props.selectedDetectorCandidateId]);
+  const visiblePlaces=useMemo(()=>{
+    const ids=new Set(mapPointsGeoJson(props.hierarchyPlaces,props.selectedPlaceId,zoom).features.flatMap(feature=>
+      typeof feature.id==='string'?[feature.id]:[]));
+    return props.hierarchyPlaces.filter(place=>ids.has(place.placeId));
+  },[props.hierarchyPlaces,props.selectedPlaceId,zoom]);
+  const placesById=useMemo(()=>new Map(visiblePlaces.map(place=>[place.placeId,place])),[visiblePlaces]);
+  const placeClusterIndex=useMemo(()=>googleMarkerClusterIndex(visiblePlaces.flatMap(place=>{
+    const point=place.kind==='BOULDER'?place.location:place.labelPoint;if(!point)return [];
+    return [{type:'Feature' as const,geometry:point,properties:{id:place.placeId,
+      selected:place.placeId===props.selectedPlaceId} satisfies GoogleClusterPointProperties}];
+  }),GOOGLE_PLACE_CLUSTER_RADIUS,GOOGLE_PLACE_CLUSTER_MAX_ZOOM),[visiblePlaces,props.selectedPlaceId]);
 
   function moveCamera(next: MapCamera) {
     const instance = map.current;
@@ -135,6 +169,7 @@ export function GooglePlaceMap(props: Props) {
   }, [props.apiKey]);
 
   useEffect(() => { session.current?.setActive(props.active); }, [props.active]);
+  useEffect(()=>{setCandidateChoices(undefined);},[props.detectorCandidates,props.showDetectorCandidates,props.active]);
   const osmIds=(props.overlaySourceIds??[]).join(',');
   useEffect(()=>{
     const c=new AbortController(),sdk=library.current,instance=map.current;
@@ -174,28 +209,50 @@ export function GooglePlaceMap(props: Props) {
   },[props.active,props.mapCatalog,osmIds,props.poisEnabled,osmViewport,revision]);
 
   useEffect(()=>{
-    const instance=map.current,sdk=library.current;if(!instance||!sdk?.Polygon3DInteractiveElement||!props.active)return;
-    const keep=new Set<string>();
-    const coverage=discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true,props.selectedScanCellIds,props.coverageMode,props.coverageOpacity);
-    for(const cell of props.prioritySelection??[])if(!coverage.features.some(f=>f.id===cell.id))coverage.features.push({type:'Feature',id:cell.id,geometry:cell.geometry,properties:{selected:true,color:'#facc15',opacity:0,stage:'',borderColor:'#facc15'}});
-    for(const f of coverage.features){
-      if(f.geometry.type!=='Polygon'&&f.geometry.type!=='MultiPolygon')continue;
-      const parts=f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.coordinates;
-      parts.forEach((rings,i)=>{
-        const key=`${f.id}:${i}`,signature=JSON.stringify([rings,f.properties]);keep.add(key);
-        if(polygons.current.get(key)?.signature===signature)return;
-        polygons.current.get(key)?.element.remove();
-        const path=(ring:GeoJSON.Position[])=>ring.map(p=>({lng:p[0],lat:p[1]}));
-        const color=String(f.properties!.color),opacity=Number(f.properties!.opacity);
-        const element=new sdk.Polygon3DInteractiveElement!({path:path(rings[0]!),innerPaths:rings.slice(1).map(path),
-          altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,strokeColor:f.properties!.selected?'#facc15':String(f.properties!.borderColor),strokeWidth:f.properties!.selected?5:f.properties!.stage==='SCANNING'?4:1.5,
-          fillColor:`${color}${Math.round(opacity*255).toString(16).padStart(2,'0')}`,zIndex:0});
-        element.setAttribute('aria-label',`Scan coverage: ${f.properties!.stage}`);
-        element.addEventListener('gmp-click',()=>latest.current.onScanCoverageSelect?.(String(f.id)));
-        instance.append(element);polygons.current.set(key,{element,signature});
-      });
+    const instance=map.current,sdk=library.current;
+    const clear=()=>{for(const value of polygons.current.values())value.element.remove();polygons.current.clear();};
+    if(!instance||!sdk||!props.active){clear();setCoverageMessage(undefined);return;}
+    const coverage=discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true,
+      props.selectedScanCellIds,props.coverageMode,props.coverageOpacity);
+    for(const cell of props.prioritySelection??[])if(!coverage.features.some(f=>f.id===cell.id))coverage.features.push({type:'Feature',id:cell.id,
+      geometry:cell.geometry,properties:{selected:true,color:'#facc15',opacity:0,stage:'',borderColor:'#facc15'}});
+    if(!coverage.features.length){clear();setCoverageMessage(undefined);return;}
+    if(!sdk.Polygon3DInteractiveElement&&!sdk.Polygon3DElement){
+      clear();setCoverageMessage('Scan coverage is unavailable in this Google 3D version. Use 2D to view it.');return;
     }
-    for(const [key,value] of polygons.current)if(!keep.has(key)){value.element.remove();polygons.current.delete(key);}
+    const keep=new Set<string>(),created:Array<{key:string;signature:string;element:GooglePolygonElement;interactive:boolean}>=[];
+    let usedFallback=false;
+    try {
+      for(const feature of coverage.features){
+        if(feature.geometry.type!=='Polygon'&&feature.geometry.type!=='MultiPolygon')continue;
+        const parts=feature.geometry.type==='Polygon'?[feature.geometry.coordinates]:feature.geometry.coordinates;
+        parts.forEach((rings,index)=>{
+          const key=`${feature.id}:${index}`,signature=JSON.stringify([rings,feature.properties]);keep.add(key);
+          const retained=polygons.current.get(key);
+          if(retained?.signature===signature){if(!retained.interactive)usedFallback=true;return;}
+          const color=String(feature.properties!.color),opacity=Math.max(0,Math.min(1,Number(feature.properties!.opacity)));
+          const polygon=createGoogleCoveragePolygon(sdk,rings,{
+            strokeColor:feature.properties!.selected?'#facc15':String(feature.properties!.borderColor),
+            strokeWidth:feature.properties!.selected?5:feature.properties!.stage==='SCANNING'?4:1.5,
+            fillColor:`${color}${Math.round(opacity*255).toString(16).padStart(2,'0')}`,
+          });
+          polygon.element.setAttribute('aria-label',`Scan coverage: ${feature.properties!.stage}`);
+          if(polygon.interactive)polygon.element.addEventListener('gmp-click',()=>latest.current.onScanCoverageSelect?.(String(feature.id)));
+          else usedFallback=true;
+          created.push({key,signature,...polygon});
+        });
+      }
+      for(const replacement of created){
+        const previous=polygons.current.get(replacement.key)?.element;
+        instance.append(replacement.element);polygons.current.set(replacement.key,replacement);previous?.remove();
+      }
+      for(const [key,value] of polygons.current)if(!keep.has(key)){value.element.remove();polygons.current.delete(key);}
+      setCoverageMessage(usedFallback?'Scan coverage is visible, but cell selection is unavailable in this Google 3D version.':undefined);
+    } catch(caught) {
+      for(const replacement of created)replacement.element.remove();clear();
+      console.warn('Google 3D scan coverage failure',caught);
+      setCoverageMessage('Scan coverage could not render in 3D. The 3D map remains available; toggle coverage to retry or use 2D.');
+    }
   },[props.active,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,props.selectedScanCellIds,props.prioritySelection,props.coverageMode,props.coverageOpacity,revision]);
   useEffect(() => { if (map.current) map.current.mode = props.labelsEnabled ? "HYBRID" : "SATELLITE"; }, [props.labelsEnabled, revision]);
   useEffect(() => {
@@ -236,43 +293,73 @@ export function GooglePlaceMap(props: Props) {
   useEffect(() => {
     const instance = map.current, sdk = library.current;
     if (!instance || !sdk || !props.active) return;
-    const visiblePlaces = new Set(mapPointsGeoJson(props.hierarchyPlaces, props.selectedPlaceId, zoom).features.map(feature => feature.id));
-    const items = props.hierarchyPlaces.flatMap(place => {
-      const point = place.kind === "BOULDER" ? place.location : place.labelPoint;
-      if (!point || !visiblePlaces.has(place.placeId)) return [];
-      return [{ id: `place:${place.placeId}`, coordinate: point.coordinates, selected: place.placeId === props.selectedPlaceId,
-        title: `${place.name} · ${lifecyclePresentation[place.lifecycle].label}`, color: lifecyclePresentation[place.lifecycle].color,
-        icon: `place:${place.kind==="BOULDER"?place.featureKind:place.kind}:${place.lifecycle}`, image: () => markerImage(place.kind==="BOULDER"?place.featureKind:place.kind, place.lifecycle),
-        select: () => latest.current.onSelect(place.placeId) }];
-    });
-    if (props.showDetectorCandidates) for (const candidate of (props.detectorCandidates ?? []).filter(isCurrentDetectorCandidate)) {
-      items.push({ id: `candidate:${candidate.candidateId}`, coordinate: candidate.location.coordinates,
-        selected: candidate.candidateId === props.selectedDetectorCandidateId,
-        title: `${candidatePresentation[candidate.candidateKind].label} · ${candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label} · ${candidateStatusPresentation[candidate.status].label}`,
-        color: candidatePresentation[candidate.candidateKind].color, icon: `candidate:${candidate.candidateKind}:${candidate.status}`,
-        image: () => discoveryMarkerImage(candidate.candidateKind, candidate.status),
-        select: () => latest.current.onDetectorCandidateSelect?.(candidate.candidateId) });
+    const bounds:GeoJSON.BBox=osmViewport?[osmViewport.west,osmViewport.south,osmViewport.east,osmViewport.north]:[-180,-85,180,85];
+    const items:GoogleMarkerItem[]=[];
+    for(const result of googleMarkerClusters(placeClusterIndex,bounds,zoom)){
+      if(result.kind==='cluster'){
+        const nextZoom=placeClusterIndex.getClusterExpansionZoom(result.clusterId),size=clusterMarkerSize(result.count);
+        items.push({id:`place-cluster:${result.clusterId}`,coordinate:result.coordinate,selected:false,
+          title:`${result.count.toLocaleString()} development places`,icon:`cluster:place:${result.abbreviatedCount}:${size}`,
+          image:()=>clusterMarkerImage('place',result.count,result.abbreviatedCount,false),size,sizePreserved:true,
+          collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:20,
+          activate:()=>moveCamera({...camera.current,center:result.coordinate,zoom:nextZoom})});
+        continue;
+      }
+      const place=placesById.get(result.id);if(!place)continue;
+      const point=place.kind==='BOULDER'?place.location:place.labelPoint;if(!point)continue;
+      const selected=place.placeId===props.selectedPlaceId;
+      items.push({id:`place:${place.placeId}`,coordinate:point.coordinates,selected,
+        title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
+        icon:`place:${place.kind==='BOULDER'?place.featureKind:place.kind}:${place.lifecycle}`,
+        image:()=>markerImage(place.kind==='BOULDER'?place.featureKind:place.kind,place.lifecycle),size:selected?44:36,sizePreserved:false,
+        collisionBehavior:selected?'REQUIRED_AND_HIDES_OPTIONAL':'OPTIONAL_AND_HIDES_LOWER_PRIORITY',zIndex:selected?100:2,
+        activate:()=>latest.current.onSelect(place.placeId)});
+    }
+    for(const result of googleMarkerClusters(candidateClusterIndex,bounds,zoom)){
+      if(result.kind==='cluster'){
+        const nextZoom=candidateClusterIndex.getClusterExpansionZoom(result.clusterId),size=clusterMarkerSize(result.count);
+        items.push({id:`candidate-cluster:${result.clusterId}`,coordinate:result.coordinate,selected:result.selected,
+          title:`${result.count.toLocaleString()} discovery candidates`,
+          icon:`cluster:candidate:${result.abbreviatedCount}:${size}:${result.selected}`,
+          image:()=>clusterMarkerImage('candidate',result.count,result.abbreviatedCount,result.selected),size,sizePreserved:true,
+          collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:result.selected?110:30,
+          activate:()=>setCandidateChoices({ids:googleClusterLeafIds(candidateClusterIndex,result.clusterId),
+            coordinate:result.coordinate,zoom:nextZoom})});
+        continue;
+      }
+      const candidate=candidatesById.get(result.id);if(!candidate)continue;
+      const selected=candidate.candidateId===props.selectedDetectorCandidateId;
+      items.push({id:`candidate:${candidate.candidateId}`,coordinate:candidate.location.coordinates,selected,
+        title:`${candidatePresentation[candidate.candidateKind].label} · ${candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label} · ${candidateStatusPresentation[candidate.status].label}`,
+        icon:`candidate:${candidate.candidateKind}:${candidate.status}`,image:()=>discoveryMarkerImage(candidate.candidateKind,candidate.status),
+        size:selected?44:36,sizePreserved:false,
+        collisionBehavior:selected?'REQUIRED_AND_HIDES_OPTIONAL':'OPTIONAL_AND_HIDES_LOWER_PRIORITY',zIndex:selected?100:1,
+        activate:()=>{setCandidateChoices(undefined);latest.current.onDetectorCandidateSelect?.(candidate.candidateId);}});
     }
     if (props.geographicSelection) items.push({ id: "geographic-selection",
       coordinate: props.geographicSelection.location.coordinates, selected: true,
-      title: props.geographicSelection.name, color: "#315c85", icon: "geographic-selection",
-      image: geographicMarkerImage, select: () => undefined });
+      title: props.geographicSelection.name, icon: "geographic-selection",image: geographicMarkerImage,size:44,sizePreserved:true,
+      collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:120,activate:()=>undefined });
     const desired = new Set(items.map(item => item.id));
     for (const [id, marker] of markers.current) if (!desired.has(id)) { marker.element.remove(); markers.current.delete(id); }
     for (const item of items) {
       let marker = markers.current.get(item.id);
       if (!marker) {
         const element = new sdk.Marker3DInteractiveElement({ altitudeMode: sdk.AltitudeMode.CLAMP_TO_GROUND,
-          collisionBehavior: "REQUIRED", drawsWhenOccluded: false, sizePreserved: true });
-        element.addEventListener("gmp-click", event => { event.stopPropagation(); item.select(); });
-        marker = { element, signature: "" }; markers.current.set(item.id, marker); instance.append(element);
+          collisionBehavior:item.collisionBehavior,drawsWhenOccluded:false,sizePreserved:item.sizePreserved });
+        const record={element,signature:"",activate:item.activate};
+        element.addEventListener("gmp-click",event=>{event.stopPropagation();record.activate();});
+        marker=record;markers.current.set(item.id,marker);instance.append(element);
       }
-      const signature = JSON.stringify([item.coordinate, item.title, item.icon, item.selected]);
+      marker.activate=item.activate;
+      const signature = JSON.stringify([item.coordinate,item.title,item.icon,item.selected,item.size,item.sizePreserved,item.collisionBehavior,item.zIndex]);
       if (marker.signature === signature) continue;
       marker.signature = signature;
       marker.element.position = { lng: item.coordinate[0], lat: item.coordinate[1] };
       marker.element.title = item.title;
-      marker.element.zIndex = item.selected ? 10 : 0;
+      marker.element.zIndex=item.zIndex;
+      marker.element.collisionBehavior=item.collisionBehavior;
+      marker.element.sizePreserved=item.sizePreserved;
       let icon = icons.current.get(item.icon);
       if (!icon) {
         const pixels = item.image(), canvas = document.createElement("canvas");
@@ -284,11 +371,11 @@ export function GooglePlaceMap(props: Props) {
       // exact shared RockDev artwork without relying on transparent PinElement
       // colors or its deprecated glyph option.
       const template=document.createElement('template'),image=document.createElement('img');
-      image.src=icon.href;image.alt='';image.width=item.selected?48:40;image.height=item.selected?48:40;
+      image.src=icon.href;image.alt='';image.width=item.size;image.height=item.size;
       template.content.append(image);marker.element.replaceChildren(template);
     }
-  }, [props.active, props.hierarchyPlaces, props.detectorCandidates, props.showDetectorCandidates,
-    props.selectedPlaceId, props.selectedDetectorCandidateId, props.geographicSelection, revision, zoom]);
+  },[props.active,props.selectedPlaceId,props.selectedDetectorCandidateId,props.geographicSelection,
+    candidateClusterIndex,candidatesById,placeClusterIndex,placesById,osmViewport,revision,zoom]);
 
   return <div ref={container} className="site-map google-place-map" role="region" aria-label="Google 3D locations map"
     onContextMenu={openContextMenu}>
@@ -299,7 +386,11 @@ export function GooglePlaceMap(props: Props) {
       <button type="button" aria-label="Reset bearing to north" title="Reset bearing to north"
         onClick={()=>moveCamera({...camera.current,bearing:0})}><span aria-hidden="true">▲</span></button>
     </div>
-    {osmMessage?<div className="google-map-error" role="status">{osmMessage}</div>:null}
+    {osmMessage||coverageMessage?<div className="google-map-error" role="status">{[osmMessage,coverageMessage].filter(Boolean).join(' ')}</div>:null}
+    {candidateChoices?<DiscoveryCandidateChoices choice={candidateChoices} candidates={currentCandidates}
+      onClose={()=>setCandidateChoices(undefined)}
+      onZoom={(coordinate,nextZoom)=>{moveCamera({...camera.current,center:coordinate,zoom:nextZoom});setCandidateChoices(undefined);}}
+      onSelect={candidateId=>{setCandidateChoices(undefined);latest.current.onDetectorCandidateSelect?.(candidateId);}}/>:null}
   </div>;
 }
 
@@ -316,4 +407,17 @@ function geographicMarkerImage(): ImageData {
   context.fillStyle = "#ffffff"; context.font = "24px sans-serif";
   context.textAlign = "center"; context.textBaseline = "middle"; context.fillText("⌖", 16, 16);
   return context.getImageData(0, 0, 32, 32);
+}
+
+function clusterMarkerSize(count:number):number{return count<25?32:count<100?42:54;}
+
+function clusterMarkerImage(kind:'candidate'|'place',count:number,label:string,selected:boolean):ImageData{
+  const size=clusterMarkerSize(count),scale=2,canvas=document.createElement('canvas');canvas.width=size*scale;canvas.height=size*scale;
+  const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw new Error('Browser cannot draw map clusters');
+  context.scale(scale,scale);context.beginPath();context.arc(size/2,size/2,size/2-(selected?2:1),0,Math.PI*2);
+  context.fillStyle=kind==='place'?'#315c3a':count<25?'#4f6f52':count<100?'#315c3a':'#173f29';context.fill();
+  context.strokeStyle=selected?'#102a43':'#ffffff';context.lineWidth=selected?4:2;context.stroke();
+  context.fillStyle='#ffffff';context.font=`bold ${kind==='candidate'?14:11}px sans-serif`;context.textAlign='center';context.textBaseline='middle';
+  context.fillText(label,size/2,size/2+.5);
+  return context.getImageData(0,0,canvas.width,canvas.height);
 }

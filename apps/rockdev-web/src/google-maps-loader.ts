@@ -13,13 +13,21 @@ export interface GoogleMapElement extends HTMLElement {
 export interface GoogleMarkerElement extends HTMLElement {
   position: { lat: number; lng: number };
   zIndex: number;
+  collisionBehavior: string;
+  sizePreserved: boolean;
 }
+export interface GooglePolygonElement extends HTMLElement {
+  path: Iterable<{ lat: number; lng: number }>;
+  innerPaths?: Iterable<Iterable<{ lat: number; lng: number }>>;
+}
+export type GooglePolygonConstructor = new (options?: Record<string, unknown>) => GooglePolygonElement;
 export interface GoogleMaps3DLibrary {
   AltitudeMode: { CLAMP_TO_GROUND: string; RELATIVE_TO_GROUND: string };
   Map3DElement: new (options: Record<string, unknown>) => GoogleMapElement;
   Marker3DInteractiveElement: new (options: Record<string, unknown>) => GoogleMarkerElement;
   Polyline3DElement?: new (options: Record<string, unknown>) => HTMLElement;
-  Polygon3DInteractiveElement?: new (options: Record<string, unknown>) => HTMLElement;
+  Polygon3DElement?: GooglePolygonConstructor;
+  Polygon3DInteractiveElement?: GooglePolygonConstructor;
   PinElement: new (options: Record<string, unknown>) => HTMLElement;
 }
 interface MapsWindow extends Window {
@@ -51,7 +59,8 @@ export function loadGoogleMaps3D(apiKey: string): Promise<GoogleMaps3DLibrary> {
           throw new Error("Google 3D altitude modes are unavailable.");
         }
         resolve({ AltitudeMode: threeD.AltitudeMode, Map3DElement: threeD.Map3DElement, Marker3DInteractiveElement: threeD.Marker3DInteractiveElement,
-          Polygon3DInteractiveElement:threeD.Polygon3DInteractiveElement, Polyline3DElement:threeD.Polyline3DElement,
+          Polygon3DElement:threeD.Polygon3DElement, Polygon3DInteractiveElement:threeD.Polygon3DInteractiveElement,
+          Polyline3DElement:threeD.Polyline3DElement,
           PinElement: marker.PinElement } as GoogleMaps3DLibrary);
       }).catch(reject);
     };

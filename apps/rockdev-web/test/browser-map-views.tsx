@@ -9,7 +9,10 @@ import "../src/styles.css";
 import type {DiscoveryScanCoverage} from '@topomare/rockdev-contracts';
 
 const fixture: any = (window as any).viewFixture = { sdkLoads: 0, creations: 0, maps: [], reports: [] };
-let overlayFailures = new URLSearchParams(location.search).has("overlay-failure") ? 1 : 0;
+const fixtureOptions=new URLSearchParams(location.search);
+let overlayFailures = fixtureOptions.has("overlay-failure") ? 1 : 0;
+const coverageInteractiveFailure=fixtureOptions.has('coverage-interactive-failure');
+const coverageFailure=fixtureOptions.has('coverage-failure');
 const addControl = maplibregl.Map.prototype.addControl;
 maplibregl.Map.prototype.addControl = function (...args) { fixture.flat = this; return addControl.apply(this, args); };
 class FakeMap extends HTMLElement {
@@ -30,13 +33,24 @@ class FakeMarker extends HTMLElement {
   }
 }
 class FakePin extends HTMLElement { constructor(options: any) { super(); Object.assign(this, options); } }
-class FakePolygon extends HTMLElement { constructor(options:any) { super(); Object.assign(this,options); } }
+class FakePolygon extends HTMLElement {
+  path:any;innerPaths:any;
+  constructor(options:any) {super();if(coverageInteractiveFailure||coverageFailure)throw new Error('synthetic interactive polygon failure');
+    if('path' in options||'innerPaths' in options)throw new Error('geometry must be assigned after construction');Object.assign(this,options);}
+}
+class FakePlainPolygon extends HTMLElement {
+  path:any;innerPaths:any;
+  constructor(options:any) {super();if(coverageFailure)throw new Error('synthetic polygon failure');
+    if('path' in options||'innerPaths' in options)throw new Error('geometry must be assigned after construction');Object.assign(this,options);}
+}
 class FakePolyline extends HTMLElement {constructor(options:any){super();Object.assign(this,options);}}
 customElements.define('test-google-polyline',FakePolyline);
 customElements.define('test-google-polygon',FakePolygon);
+customElements.define('test-google-polygon-fallback',FakePlainPolygon);
 customElements.define("test-google-map", FakeMap); customElements.define("test-google-marker", FakeMarker); customElements.define("test-google-pin", FakePin);
 (window as any).google = { maps: { importLibrary: async () => ({ Map3DElement: FakeMap, Marker3DInteractiveElement: FakeMarker,
-  Polyline3DElement:FakePolyline, PinElement: FakePin, Polygon3DInteractiveElement:FakePolygon, AltitudeMode: { CLAMP_TO_GROUND: "CLAMP_TO_GROUND", RELATIVE_TO_GROUND: "RELATIVE_TO_GROUND" } }) } };
+  Polyline3DElement:FakePolyline, PinElement: FakePin, Polygon3DInteractiveElement:FakePolygon,Polygon3DElement:FakePlainPolygon,
+  AltitudeMode: { CLAMP_TO_GROUND: "CLAMP_TO_GROUND", RELATIVE_TO_GROUND: "RELATIVE_TO_GROUND" } }) } };
 const append = document.head.append.bind(document.head);
 document.head.append = (...nodes) => { for (const node of nodes) {
   if (node instanceof HTMLScriptElement && node.src.startsWith("https://maps.googleapis.com/")) {
@@ -50,8 +64,8 @@ const place = { placeId: "place-one", name: "Test boulder", kind: "BOULDER", fea
 const candidate = { candidateId: "candidate-one", candidateKind: "BOULDER", status: "UNREVIEWED", score: 0.9,
   modalities: [], location: { type: "Point", coordinates: [-9.091, 38.441] } };
 const candidateItems = [candidate,
-  { ...candidate, candidateId: "candidate-two", candidateKind: "LOW_CLIFF", location: { type: "Point", coordinates: [-9.092, 38.441] } },
-  { ...candidate, candidateId: "candidate-three", candidateKind: "CLIFF_TO_APRON", location: { type: "Point", coordinates: [-9.093, 38.441] } }];
+  { ...candidate, candidateId: "candidate-two", candidateKind: "LOW_CLIFF", location: { type: "Point", coordinates: [-9.09105, 38.44104] } },
+  { ...candidate, candidateId: "candidate-three", candidateKind: "CLIFF_TO_APRON", location: { type: "Point", coordinates: [-9.0911, 38.44108] } }];
 const counts={total:1,queued:0,running:0,completed:1,retrying:0,skipped:0,unavailable:0};
 const facts={measuredAreaSquareMetres:512**2,validAreaSquareMetres:512**2,processedAreaSquareMetres:512**2,sourceRevisions:[],sourcesTruncated:false};
 const scanCoverage:DiscoveryScanCoverage={schemaVersion:7,contract:'topomare.rockdev.discovery-coverage.v7',generatedAt:new Date().toISOString(),summaryScope:'VISIBLE_CELLS',
