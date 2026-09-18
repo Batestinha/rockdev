@@ -75,6 +75,9 @@ reconciled cursor before closing its writer membership; a server check cannot
 inspect drafts on disconnected devices. Back up the Rockdev database and the
 changed project/configuration state. Apply migrations, provision the separate
 field-v4 project, reconcile its empty native template, then activate its route.
+Include migration 146: it updates the existing retirement fence to field-v4 and
+offline-v5. Older client writes remain rejected; existing audit and provisioning
+checks allow only closing old projects, memberships and routes.
 Old projects, immutable records and backups remain retained. Restore the old
 route and application images only after closing new field work if rollback is
 needed; migrations and new native history are not deleted.
