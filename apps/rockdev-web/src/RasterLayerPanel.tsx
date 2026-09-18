@@ -2,8 +2,8 @@ import type {ReactNode} from 'react';
 import {Alert,Button,Collapse,Slider,Space,Switch,Typography} from 'antd';
 import type {MapLayerDescriptor,MapLayerState,MapLayerInspection} from '@topomare/rockdev-contracts';
 
-export function RasterLayerPanel({layers,states,onChange,onInspect,inspectLayer,error,inspection,inspecting,online,children,threeD=false}: {
-  children?:ReactNode;threeD?:boolean;
+export function RasterLayerPanel({layers,states,onChange,onInspect,inspectLayer,error,inspection,inspecting,online,children,threeD=false,compact=false}: {
+  children?:ReactNode;threeD?:boolean;compact?:boolean;
   layers:readonly MapLayerDescriptor[];states:MapLayerState[];onChange:(s:MapLayerState[])=>void;
   onInspect:(id:string)=>void;inspectLayer:string|undefined;error:string|undefined;
   inspection:MapLayerInspection|undefined;inspecting:boolean;online:boolean;
@@ -13,12 +13,12 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,inspectLayer,
   const move=(index:number,offset:number)=>{const other=shownStates[index+offset];if(!other)return;
     const next=[...states],from=next.findIndex(s=>s.id===shownStates[index]!.id),to=next.findIndex(s=>s.id===other.id);
     next[to]=next[from]!;next[from]=other;onChange(next);};
-  return <section aria-label="Map layers" className="raster-layer-panel">
-    <Typography.Title level={5}>Layers</Typography.Title>
+  return <section aria-label="Map layers" className={`raster-layer-panel${compact?' raster-layer-panel--compact':''}`}>
+    {!compact?<Typography.Title level={5}>Layers</Typography.Title>:null}
     {children}
-    <Typography.Paragraph type="secondary">Raster layers · top layer first. Places, discovery, scan coverage and OSM overlays stay above them.</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">{compact?'Top raster first; vectors stay above.':'Raster layers · top layer first. Places, discovery, scan coverage and OSM overlays stay above them.'}</Typography.Paragraph>
     {error?<Alert type="warning" message={error}/>:null}
-    {threeD?<Typography.Paragraph type="secondary">Raster layers are shown in 2D. Their settings are retained in 3D.</Typography.Paragraph>:null}
+    {threeD?<Typography.Paragraph type="secondary">Raster settings are retained for 2D.</Typography.Paragraph>:null}
     {shownStates.map((state,index)=>{const layer=layers.find(l=>l.id===state.id);if(!layer)return null;
       const unavailable=threeD||layer.availability!=='READY'||(!online&&!layer.offlineAllowed);
       return <div key={state.id} className="raster-layer-row">

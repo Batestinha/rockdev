@@ -5,7 +5,7 @@ import { PlaceMap, mapPointsGeoJson } from "./PlaceMap.js";
 import { GoogleMapSession } from "./google-map-session.js";
 import { reserveGoogle3DLoad } from "./google-3d-load-api.js";
 import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type GoogleMarkerElement,
-  type GoogleMaps3DLibrary, type GooglePolygonElement } from "./google-maps-loader.js";
+  type GoogleMaps3DLibrary } from "./google-maps-loader.js";
 import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleGroundCoordinate, googleRange, googleViewport, googleZoom,
   type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation, markerImage } from "./presentation-registry.js";
@@ -13,7 +13,7 @@ import { discoveryMarkerImage } from "./discovery-marker.js";
 import { isCurrentDetectorCandidate } from "./detector-map-policy.js";
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
 import { DiscoveryCandidateChoices, type DiscoveryCandidateChoice } from "./DiscoveryCandidateChoices.js";
-import { createGoogleCoveragePolygon } from "./google-coverage-polygons.js";
+import { createGoogleCoveragePolygon, googleCoverageFillColor } from "./google-coverage-polygons.js";
 import {
   GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM, GOOGLE_CANDIDATE_CLUSTER_RADIUS,
   GOOGLE_PLACE_CLUSTER_MAX_ZOOM, GOOGLE_PLACE_CLUSTER_RADIUS,
@@ -53,7 +53,7 @@ export function GooglePlaceMap(props: Props) {
   const [candidateChoices,setCandidateChoices]=useState<DiscoveryCandidateChoice>();
   const osmElements=useRef(new Map<string,{element:HTMLElement;signature:string}>());
   const markers = useRef(new Map<string, { element: GoogleMarkerElement; signature: string; activate: () => void }>());
-  const polygons=useRef(new Map<string,{element:GooglePolygonElement;signature:string;interactive:boolean}>());
+  const polygons=useRef(new Map<string,{element:HTMLElement;signature:string;interactive:boolean}>());
   const icons = useRef(new Map<string, URL>());
   const centered = useRef<string | undefined>(undefined);
   const handedOff = useRef<number | undefined>(undefined);
@@ -215,12 +215,12 @@ export function GooglePlaceMap(props: Props) {
     const coverage=discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true,
       props.selectedScanCellIds,props.coverageMode,props.coverageOpacity);
     for(const cell of props.prioritySelection??[])if(!coverage.features.some(f=>f.id===cell.id))coverage.features.push({type:'Feature',id:cell.id,
-      geometry:cell.geometry,properties:{selected:true,color:'#facc15',opacity:0,stage:'',borderColor:'#facc15'}});
+      geometry:cell.geometry,properties:{selected:true,color:'#facc15',opacity:0,stage:'',borderColor:'#facc15',borderWidth:5}});
     if(!coverage.features.length){clear();setCoverageMessage(undefined);return;}
     if(!sdk.Polygon3DInteractiveElement&&!sdk.Polygon3DElement){
       clear();setCoverageMessage('Scan coverage is unavailable in this Google 3D version. Use 2D to view it.');return;
     }
-    const keep=new Set<string>(),created:Array<{key:string;signature:string;element:GooglePolygonElement;interactive:boolean}>=[];
+    const keep=new Set<string>(),created:Array<{key:string;signature:string;element:HTMLElement;interactive:boolean}>=[];
     let usedFallback=false;
     try {
       for(const feature of coverage.features){
@@ -233,8 +233,8 @@ export function GooglePlaceMap(props: Props) {
           const color=String(feature.properties!.color),opacity=Math.max(0,Math.min(1,Number(feature.properties!.opacity)));
           const polygon=createGoogleCoveragePolygon(sdk,rings,{
             strokeColor:feature.properties!.selected?'#facc15':String(feature.properties!.borderColor),
-            strokeWidth:feature.properties!.selected?5:feature.properties!.stage==='SCANNING'?4:1.5,
-            fillColor:`${color}${Math.round(opacity*255).toString(16).padStart(2,'0')}`,
+            strokeWidth:feature.properties!.selected?5:Number(feature.properties!.borderWidth??1.5),
+            fillColor:googleCoverageFillColor(color,opacity),
           });
           polygon.element.setAttribute('aria-label',`Scan coverage: ${feature.properties!.stage}`);
           if(polygon.interactive)polygon.element.addEventListener('gmp-click',()=>latest.current.onScanCoverageSelect?.(String(feature.id)));
@@ -311,8 +311,8 @@ export function GooglePlaceMap(props: Props) {
       items.push({id:`place:${place.placeId}`,coordinate:point.coordinates,selected,
         title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
         icon:`place:${place.kind==='BOULDER'?place.featureKind:place.kind}:${place.lifecycle}`,
-        image:()=>markerImage(place.kind==='BOULDER'?place.featureKind:place.kind,place.lifecycle),size:selected?44:36,sizePreserved:false,
-        collisionBehavior:selected?'REQUIRED_AND_HIDES_OPTIONAL':'OPTIONAL_AND_HIDES_LOWER_PRIORITY',zIndex:selected?100:2,
+        image:()=>markerImage(place.kind==='BOULDER'?place.featureKind:place.kind,place.lifecycle),size:selected?44:36,sizePreserved:true,
+        collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?100:2,
         activate:()=>latest.current.onSelect(place.placeId)});
     }
     for(const result of googleMarkerClusters(candidateClusterIndex,bounds,zoom)){
@@ -332,8 +332,8 @@ export function GooglePlaceMap(props: Props) {
       items.push({id:`candidate:${candidate.candidateId}`,coordinate:candidate.location.coordinates,selected,
         title:`${candidatePresentation[candidate.candidateKind].label} · ${candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label} · ${candidateStatusPresentation[candidate.status].label}`,
         icon:`candidate:${candidate.candidateKind}:${candidate.status}`,image:()=>discoveryMarkerImage(candidate.candidateKind,candidate.status),
-        size:selected?44:36,sizePreserved:false,
-        collisionBehavior:selected?'REQUIRED_AND_HIDES_OPTIONAL':'OPTIONAL_AND_HIDES_LOWER_PRIORITY',zIndex:selected?100:1,
+        size:selected?44:36,sizePreserved:true,
+        collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?100:1,
         activate:()=>{setCandidateChoices(undefined);latest.current.onDetectorCandidateSelect?.(candidate.candidateId);}});
     }
     if (props.geographicSelection) items.push({ id: "geographic-selection",
@@ -346,7 +346,7 @@ export function GooglePlaceMap(props: Props) {
       let marker = markers.current.get(item.id);
       if (!marker) {
         const element = new sdk.Marker3DInteractiveElement({ altitudeMode: sdk.AltitudeMode.CLAMP_TO_GROUND,
-          collisionBehavior:item.collisionBehavior,drawsWhenOccluded:false,sizePreserved:item.sizePreserved });
+          collisionBehavior:item.collisionBehavior,drawsWhenOccluded:true,sizePreserved:item.sizePreserved });
         const record={element,signature:"",activate:item.activate};
         element.addEventListener("gmp-click",event=>{event.stopPropagation();record.activate();});
         marker=record;markers.current.set(item.id,marker);instance.append(element);
@@ -360,12 +360,14 @@ export function GooglePlaceMap(props: Props) {
       marker.element.zIndex=item.zIndex;
       marker.element.collisionBehavior=item.collisionBehavior;
       marker.element.sizePreserved=item.sizePreserved;
-      let icon = icons.current.get(item.icon);
+      marker.element.drawsWhenOccluded=true;
+      const iconKey=`${item.icon}:${item.size}`;
+      let icon = icons.current.get(iconKey);
       if (!icon) {
-        const pixels = item.image(), canvas = document.createElement("canvas");
+        const pixels = normalizeGoogleMarkerImage(item.image(),item.size), canvas = document.createElement("canvas");
         canvas.width = pixels.width; canvas.height = pixels.height;
         canvas.getContext("2d")!.putImageData(pixels, 0, 0);
-        icon = new URL(canvas.toDataURL()); icons.current.set(item.icon, icon);
+        icon = new URL(canvas.toDataURL()); icons.current.set(iconKey, icon);
       }
       // Google rasterizes image marker children from a template. This keeps the
       // exact shared RockDev artwork without relying on transparent PinElement
@@ -420,4 +422,14 @@ function clusterMarkerImage(kind:'candidate'|'place',count:number,label:string,s
   context.fillStyle='#ffffff';context.font=`bold ${kind==='candidate'?14:11}px sans-serif`;context.textAlign='center';context.textBaseline='middle';
   context.fillText(label,size/2,size/2+.5);
   return context.getImageData(0,0,canvas.width,canvas.height);
+}
+
+function normalizeGoogleMarkerImage(pixels:ImageData,size:number):ImageData{
+  if(pixels.width===size&&pixels.height===size)return pixels;
+  const source=document.createElement('canvas'),target=document.createElement('canvas');
+  source.width=pixels.width;source.height=pixels.height;source.getContext('2d')!.putImageData(pixels,0,0);
+  target.width=size;target.height=size;
+  const context=target.getContext('2d',{willReadFrequently:true});if(!context)throw new Error('Browser cannot size Google map markers');
+  context.imageSmoothingEnabled=true;context.imageSmoothingQuality='high';context.drawImage(source,0,0,size,size);
+  return context.getImageData(0,0,size,size);
 }

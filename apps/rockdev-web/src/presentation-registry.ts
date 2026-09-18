@@ -88,7 +88,7 @@ export function markerImage(
   context.clearRect(0, 0, size, size);
   context.beginPath();
   context.arc(19, 19, 15, 0, Math.PI * 2);
-  context.fillStyle = presentation.color;
+  context.fillStyle = "#315c3a";
   context.fill();
   context.strokeStyle = "#ffffff";
   context.lineWidth = 2;
@@ -97,13 +97,13 @@ export function markerImage(
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.font = "bold 13px sans-serif";
-  context.fillText(presentation.glyph, 19, 19);
+  context.fillText(placeKindPresentation[kind].badge, 19, 19);
   {
     context.beginPath(); context.arc(33, 32, 6, 0, Math.PI * 2);
-    context.fillStyle = "#102a43"; context.fill();
+    context.fillStyle = presentation.color; context.fill();
     context.strokeStyle = "#ffffff"; context.lineWidth = 1; context.stroke();
-    context.fillStyle = "#ffffff"; context.font = "bold 8px sans-serif";
-    context.fillText(placeKindPresentation[kind].badge, 33, 32);
+    context.fillStyle = "#ffffff"; context.font = "bold 9px sans-serif";
+    context.fillText(presentation.glyph, 33, 32);
   }
   const image = context.getImageData(0, 0, size, size);
   // Always return a distinct buffer; MapLibre may retain and mutate its view.

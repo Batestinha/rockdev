@@ -15,6 +15,7 @@ export interface GoogleMarkerElement extends HTMLElement {
   zIndex: number;
   collisionBehavior: string;
   sizePreserved: boolean;
+  drawsWhenOccluded: boolean;
 }
 export interface GooglePolygonElement extends HTMLElement {
   path: Iterable<{ lat: number; lng: number }>;

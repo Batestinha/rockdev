@@ -80,6 +80,8 @@ try {
   }
   await evaluate("viewFixture.flat.jumpTo({center:[-9.0905,38.4405],zoom:17,bearing:30}); undefined");
   await eventually(()=>evaluate("viewFixture.flat.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length>0"));
+  assert.deepEqual(await evaluate("[!!viewFixture.flat.getLayer('rockdev-scan-coverage-status'),!!viewFixture.flat.getLayer('rockdev-scan-coverage-pattern'),!!viewFixture.flat.getLayer('rockdev-scan-coverage-dash')]"),[true,false,false],
+    '2D coverage must use the shared solid fill and outline language');
   await evaluate("viewFixture.setCoverageVisible(false)");
   await eventually(()=>evaluate("viewFixture.flat.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length===0"));
   await evaluate("viewFixture.setCoverageVisible(true)");
@@ -105,14 +107,18 @@ try {
   for(let index=0;index<3;index++)await evaluate("document.querySelector('.google-map-navigation [aria-label=\"Zoom out\"]').click()");
   await eventually(() => evaluate("document.querySelectorAll('test-google-marker').length === 2 && !![...document.querySelectorAll('test-google-marker')].find(marker=>marker.title==='3 discovery candidates')"));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-marker')].map(marker=>[marker.title,marker.sizePreserved,marker.collisionBehavior])"),[
-    ["Test boulder · Potential · Human",false,"OPTIONAL_AND_HIDES_LOWER_PRIORITY"],
+    ["Test boulder · Potential · Human",true,"REQUIRED_AND_HIDES_OPTIONAL"],
     ["3 discovery candidates",true,"REQUIRED_AND_HIDES_OPTIONAL"],
   ]);
+  assert.deepEqual(await evaluate("Promise.all([...document.querySelectorAll('test-google-marker')].map(marker=>new Promise(resolve=>{const image=new Image();image.onload=()=>resolve([image.naturalWidth,image.naturalHeight]);image.src=marker.firstElementChild.content.firstElementChild.src;})))"),[[36,36],[32,32]],
+    'Google must rasterize markers at their intended screen size');
   await evaluate("[...document.querySelectorAll('test-google-marker')].find(marker=>marker.title==='3 discovery candidates').dispatchEvent(new Event('gmp-click'))");
   await eventually(()=>evaluate("document.querySelector('.discovery-map-choices')?.innerText.includes('3 nearby candidates')"));
   await evaluate("document.querySelector('.discovery-map-choices li button').click()");
   await eventually(()=>evaluate("viewFixture.selectedCandidate==='candidate-one'"));
   await eventually(()=>evaluate("document.querySelectorAll('test-google-polygon').length===1"));
+  assert.deepEqual(await evaluate("[document.querySelector('test-google-polygon').fillColor,document.querySelector('test-google-polygon').strokeColor,document.querySelector('test-google-polygon').strokeWidth,document.querySelector('test-google-polygon').drawsOccludedSegments]"),
+    ['#15803d61','#334155',1.5,true],'3D coverage must use the shared solid stage style');
   await evaluate("window.retainedScanPolygon=document.querySelector('test-google-polygon'); retainedScanPolygon.dispatchEvent(new Event('gmp-click'))");
   await eventually(()=>evaluate("viewFixture.selectedScan==='scan-one'"));
   const completedColor=await evaluate("document.querySelector('test-google-polygon').strokeColor");
@@ -125,7 +131,7 @@ try {
   await evaluate("viewFixture.setCoverageVisible(true)");
   await eventually(()=>evaluate("document.querySelectorAll('test-google-polygon').length===1"));
   assert.equal(await evaluate("viewFixture.creations"),1);
-  for(let index=0;index<6;index++)await evaluate("document.querySelector('.google-map-navigation [aria-label=\"Zoom in\"]').click()");
+  for(let index=0;index<5;index++)await evaluate("document.querySelector('.google-map-navigation [aria-label=\"Zoom in\"]').click()");
   await eventually(()=>evaluate("document.querySelectorAll('test-google-marker').length===4"));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.title)"), [
     "Boulder candidate · Direct boulder detection · Potential · Machine",
@@ -135,6 +141,9 @@ try {
   assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>[marker.firstElementChild.tagName,marker.firstElementChild.content.firstElementChild.tagName,marker.firstElementChild.content.firstElementChild.width])"), [
     ["TEMPLATE","IMG",44],["TEMPLATE","IMG",36],["TEMPLATE","IMG",36],
   ]);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>[marker.sizePreserved,marker.drawsWhenOccluded,marker.collisionBehavior])"),[
+    [true,true,'REQUIRED_AND_HIDES_OPTIONAL'],[true,true,'REQUIRED_AND_HIDES_OPTIONAL'],[true,true,'REQUIRED_AND_HIDES_OPTIONAL'],
+  ],'Individual 3D candidates must remain visible at close range');
   assert.equal(await evaluate("new Set([...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.firstElementChild.content.firstElementChild.src)).size"), 3);
   await evaluate("viewFixture.setTrails(true);viewFixture.setPois(true)");
   await eventually(()=>evaluate("document.querySelectorAll('test-google-polyline').length>0&&!!document.querySelector('[aria-label=\"OSM point of interest: Fixture viewpoint\"]')"));
@@ -230,7 +239,7 @@ try {
   assert.equal(allowances, 7);
   assert.deepEqual(googleRequests, []); assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: true, googleNetworkRequests: 0, retainedGoogleMapLoads: 1,
-    checks: ["independent retained OSM trails and POIs in Google 3D", "shared marker artwork", "3D candidate and place clustering", "perspective marker sizing and collision priority", "shared candidate chooser", "shared zoom and north controls", "secondary-click ground coordinate", "whole mainland default", "mainland overview on mobile and desktop", "scan coverage in 2D and 3D", "scan selection and stale state", "coverage fallback containment", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure containment", "logout"] }));
+    checks: ["independent retained OSM trails and POIs in Google 3D", "shared marker artwork at intended dimensions", "3D candidate and place clustering", "close-range candidate expansion", "stable visible marker sizing", "shared candidate chooser", "shared zoom and north controls", "secondary-click ground coordinate", "whole mainland default", "mainland overview on mobile and desktop", "shared solid scan coverage in 2D and 3D", "scan selection and stale state", "coverage fallback containment", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure containment", "logout"] }));
 } catch (error) {
   console.error(JSON.stringify({ failure: String(error.stack), errors, diagnostics, page: socket ? await evaluate("({url:location.href,html:document.body.innerHTML.slice(0,2000),text:document.body.innerText, fixture:!!window.viewFixture, flat:!!window.viewFixture?.flat, sdkLoads:window.viewFixture?.sdkLoads, creations:window.viewFixture?.creations, mode:window.viewFixture?.mode, failure:window.viewFixture?.failure, loading:window.viewFixture?.loading})").catch(() => null) : null }));
   throw error;

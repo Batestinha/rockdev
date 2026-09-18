@@ -1,12 +1,14 @@
 import type {DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,DiscoveryProgress} from '@topomare/rockdev-contracts';
 
-export const scanStages={AWAITING_DATA:{label:'Waiting for source data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Downloading data now',color:'#e07000',symbol:'↓'},
-  VALIDATING:{label:'Verifying downloaded data',color:'#b45309',symbol:'◇'},
-  PREPARING:{label:'Downloaded · awaiting scan setup',color:'#a16207',symbol:'◇'},QUEUED:{label:'Queued for scanning',color:'#1266d3',symbol:'◷'},
-  SCANNING:{label:'Scanning now',color:'#9333ea',symbol:'▶'},
-  WAITING_PUBLICATION:{label:'Scanned · awaiting publication',color:'#0369a1',symbol:'◷'},PUBLISHING:{label:'Publishing layers',color:'#db2777',symbol:'↑'},PARTIAL:{label:'Partly processed',color:'#0e8a68',symbol:'◐'},
-  READY:{label:'Ready · layers available',color:'#0e8a68',symbol:'✓'},
-  SKIPPED:{label:'Skipped before scanning',color:'#855b3a',symbol:'×'},SCANNED:{label:'Scanned',color:'#0e8a68',symbol:'✓'},NO_COVERAGE:{label:'No usable data',color:'#475569',symbol:'×'}} as const;
+// Scan coverage uses one solid-fill palette in both map engines. Each lifecycle
+// has its own color because Google 3D does not support MapLibre fill patterns.
+export const scanStages={AWAITING_DATA:{label:'Waiting for source data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Downloading data now',color:'#ea580c',symbol:'↓'},
+  VALIDATING:{label:'Verifying downloaded data',color:'#ca8a04',symbol:'◇'},
+  PREPARING:{label:'Downloaded · awaiting scan setup',color:'#a16207',symbol:'◇'},QUEUED:{label:'Queued for scanning',color:'#2563eb',symbol:'◷'},
+  SCANNING:{label:'Scanning now',color:'#7c3aed',symbol:'▶'},
+  WAITING_PUBLICATION:{label:'Scanned · awaiting publication',color:'#0891b2',symbol:'◷'},PUBLISHING:{label:'Publishing layers',color:'#db2777',symbol:'↑'},PARTIAL:{label:'Partly processed',color:'#0d9488',symbol:'◐'},
+  READY:{label:'Ready · layers available',color:'#15803d',symbol:'✓'},
+  SKIPPED:{label:'Skipped before scanning',color:'#92400e',symbol:'×'},SCANNED:{label:'Scanned',color:'#15803d',symbol:'✓'},NO_COVERAGE:{label:'No usable data',color:'#334155',symbol:'×'}} as const;
 export function scanAreaMessage(area:DiscoveryCoverageProperties|null|undefined,visibleCandidates?:number,filtered=false):string {
   if(!area)return 'No discovery survey is registered in this view.';
   if(area.stage==='AWAITING_DATA')return 'Not scanned yet. Usable source files have not arrived for this area.';

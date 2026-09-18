@@ -21,7 +21,8 @@ describe('Google 3D marker clustering',()=>{
     if(grouped[0]?.kind!=='cluster')throw new Error('expected candidate cluster');
     expect(new Set(googleClusterLeafIds(index,grouped[0].clusterId))).toEqual(new Set(['one','two','three']));
     expect(index.getClusterExpansionZoom(grouped[0].clusterId)).toBeGreaterThan(15);
-    expect(googleMarkerClusters(index,bounds,21).map(result=>result.kind)).toEqual(['point','point','point']);
+    expect(GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM).toBe(19);
+    expect(googleMarkerClusters(index,bounds,20).map(result=>result.kind)).toEqual(['point','point','point']);
   });
 
   it('uses the earlier place expansion cutoff independently of candidates',()=>{

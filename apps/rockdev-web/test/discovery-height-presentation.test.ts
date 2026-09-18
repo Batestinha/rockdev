@@ -61,6 +61,16 @@ describe("discovery height review presentation",()=>{
     expect(location).not.toContain("Boulder candidate");
     expect(location).not.toContain("Short cliff · gentle base");
   });
+  it('explains feature icons and lifecycle badges once when both map layers are visible',()=>{
+    const html=renderToStaticMarkup(createElement(MapLegend,{candidates:true,places:true}));
+    expect(html).toContain('Rock features');
+    expect(html).toContain('Shape and main colour identify the object');
+    expect(html).toContain('Container marker behavior');
+    expect(html).toContain('S, A and R identify sectors, areas and regions');
+    for(const label of ['Potential · Human','Busted','In development · early','In development · advanced']) {
+      expect(html.split(label)).toHaveLength(2);
+    }
+  });
   it.each(["BOULDER","LOW_CLIFF"] as const)("keeps unreviewed %s detections clearly provisional",kind=>{
     const html=render({...candidate(3,[],kind),status:"UNREVIEWED"});
     expect(html).toContain("Direct boulder detection");

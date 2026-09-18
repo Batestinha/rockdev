@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createGoogleCoveragePolygon, googleCoveragePath } from "../src/google-coverage-polygons.js";
+import { createGoogleCoveragePolygon, googleCoverageFillColor, googleCoveragePath } from "../src/google-coverage-polygons.js";
 import type { GoogleMaps3DLibrary, GooglePolygonConstructor } from "../src/google-maps-loader.js";
 
 const ring:GeoJSON.Position[]=[[-9.1,38.4],[-9.09,38.4],[-9.09,38.41],[-9.1,38.4]];
@@ -18,6 +18,7 @@ describe('Google 3D scan coverage polygons',()=>{
     expect(options).not.toHaveProperty('path');expect(options).not.toHaveProperty('innerPaths');
     expect(polygon.interactive).toBe(true);expect(polygon.element.path).toEqual(googleCoveragePath(ring));
     expect(polygon.element.innerPaths).toBeUndefined();
+    expect(options).toMatchObject({drawsOccludedSegments:true});
   });
 
   it('falls back to a noninteractive polygon without failing the map',()=>{
@@ -34,5 +35,10 @@ describe('Google 3D scan coverage polygons',()=>{
     expect(()=>createGoogleCoveragePolygon(sdk(undefined,Plain as unknown as GooglePolygonConstructor),
       [[[-9.1,38.4],[-9.09,38.4],[-9.09,38.41],[-9.1,38.405]]],
       {fillColor:'#12345640',strokeColor:'#123456',strokeWidth:2})).toThrow(/not closed/u);
+  });
+
+  it('keeps the shared solid coverage opacity in CSS color form',()=>{
+    expect(googleCoverageFillColor('#15803d',.38)).toBe('#15803d61');
+    expect(googleCoverageFillColor('#15803d',0)).toBe('#15803d00');
   });
 });

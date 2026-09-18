@@ -577,7 +577,8 @@ body {
 
 .map-mainland-overview { position: absolute; top: 10px; left: 50px; z-index: 2; padding: 6px 10px; border: 1px solid #d9d9d9; border-radius: 4px; background: white; color: #173d30; box-shadow: 0 1px 4px #0002; cursor: pointer; }
 .map-mainland-overview:hover { background: #f0f5f1; }
-.legend-scan-stages { display: grid; grid-template-columns: 1fr; gap: 5px; font-size: 12px; }
+.legend-scan-stages { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 2px 5px; font-size: 10px; }
+.legend-scan-stages .legend-row { min-height: 18px; gap: 4px; line-height: 1.15; }
 .legend-scan-coverage { display: flex; flex-direction: column; gap: 7px; }
 .legend-scan-coverage details { font-size: 11px; }
 .scan-status-swatch { flex-shrink: 0; }
@@ -607,11 +608,47 @@ body {
 .rockdev-command-bar .ant-card-body { padding: 6px 8px; }
 nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .rockdev-map-legend { display: block; width: auto; min-width: 100px; height: auto; max-height: calc(100% - 48px); top: 10px; right: 10px; padding: 0; }
-.rockdev-map-legend[open] { width: 236px; }
+.rockdev-map-legend[open] { width: 236px; max-width: calc(100% - 20px); }
 .rockdev-map-legend > summary { cursor: pointer; padding: 8px 10px; font-weight: 600; }
 .map-legend-content { display: grid; gap: 10px; padding: 0 10px 10px; }
+.map-legend-content[hidden] { display: none; }
 .map-legend-content p { margin: 4px 0; }
-.map-legend-content section + section { border-top: 1px solid #dce4de; padding-top: 8px; }
+.map-legend-content > section + section,
+.map-legend-content > section + details,
+.map-legend-content > details + section,
+.map-legend-content > details + details { border-top: 1px solid #dce4de; padding-top: 8px; }
+.map-legend-content .map-tool-toggle { min-height: 25px; }
+.legend-master-switches { display: grid; gap: 2px; margin-top: 4px; }
+.legend-filter-heading { display: flex; align-items: center; justify-content: space-between; min-height: 25px; }
+.legend-filter-heading .legend-heading { margin: 0; }
+.legend-filter-heading .ant-btn { height: 22px; padding-inline: 4px; font-size: 10px; }
+.legend-vector-filters,
+.legend-stage-filters { display: grid; gap: 2px; }
+.legend-filter-row { display: grid; grid-template-columns: 16px 28px minmax(0,1fr); align-items: center; gap: 4px; min-height: 27px; cursor: pointer; line-height: 1.2; }
+.legend-filter-row > svg { width: 27px; height: 27px; }
+.legend-filter-row .legend-symbol { justify-self: center; }
+.legend-filter-row .ant-checkbox-wrapper { margin: 0; }
+.legend-layer-message { margin-top: 5px; color: #52645b; }
+.legend-layer-message .ant-btn { height: auto; padding: 0 3px; font-size: inherit; }
+.legend-coverage-controls { display: grid; gap: 2px; }
+.legend-coverage-controls .ant-segmented { width: 100%; }
+.legend-coverage-controls .ant-segmented-item-label { min-height: 24px; padding-inline: 5px; font-size: 10px; line-height: 24px; }
+.legend-coverage-controls > label { display: grid; grid-template-columns: auto minmax(0,1fr); align-items: center; gap: 7px; }
+.legend-coverage-controls .ant-slider { margin: 7px 4px; }
+.legend-control-group > summary,
+.map-legend-content section > details > summary { cursor: pointer; padding-block: 3px; font-weight: 600; }
+.legend-map-tools { display: grid; gap: 7px; padding-top: 5px; }
+.rockdev-map-legend .draft-marker-sheet { gap: 6px; }
+.rockdev-map-legend .ant-alert { padding: 6px 7px; font-size: 10px; }
+.rockdev-map-legend .ant-alert-message,
+.rockdev-map-legend .ant-alert-description { font-size: 10px; }
+.rockdev-map-legend .raster-layer-panel--compact > .ant-typography { margin: 3px 0; font-size: 10px; }
+.rockdev-map-legend .raster-layer-panel--compact .raster-layer-row { padding: 6px 0; }
+.rockdev-map-legend .raster-layer-panel--compact .ant-slider { margin: 6px 4px; }
+.rockdev-map-legend .raster-layer-panel--compact .ant-space { gap: 3px !important; }
+.rockdev-map-legend .raster-layer-panel--compact .ant-btn { height: 23px; padding-inline: 5px; font-size: 10px; }
+.rockdev-map-legend .raster-layer-panel--compact .ant-collapse-header { padding: 4px 0 !important; font-size: 10px; }
+.rockdev-map-legend .raster-layer-panel--compact .ant-collapse-content-box { padding: 4px 0 !important; }
 .legend-outline { width: 16px; height: 16px; border: 2px solid; flex-shrink: 0; }
 .map-context-menu { position: fixed; z-index: 1050; min-width: 218px; max-width: calc(100vw - 16px); padding: 5px; border: 1px solid #c8d5cd; border-radius: 9px; background: #fff; box-shadow: 0 6px 24px #17382d33; }
 .map-context-coordinate { padding: 7px 9px; color: #52645b; font-size: 12px; border-bottom: 1px solid #e4ebe6; }

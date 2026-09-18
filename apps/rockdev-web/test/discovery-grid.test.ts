@@ -16,3 +16,11 @@ it('preserves completed, active and queued distinctions while paused or stale',(
     expect(styles.every(s=>s.opacity>=0.15)).toBe(true);
   }
 });
+it('uses unique solid stage colors and outlines without engine-specific patterns',()=>{
+  const stages=['AWAITING_DATA','DOWNLOADING','VALIDATING','PREPARING','QUEUED','SCANNING','WAITING_PUBLICATION','PUBLISHING','PARTIAL','READY','SKIPPED','NO_COVERAGE'] as const;
+  const styles=stages.map(stage=>scanCoverageStyle(stage));
+  expect(new Set(styles.map(style=>style.color)).size).toBe(stages.length);
+  expect(styles.every(style=>!('pattern' in style)&&!('dashed' in style)&&style.borderWidth>=1.5)).toBe(true);
+  expect(scanCoverageStyle('READY',{needsAttention:1}).borderColor).toBe('#dc2626');
+  expect(scanCoverageStyle('READY',{retrying:1}).borderColor).toBe('#c66a0a');
+});

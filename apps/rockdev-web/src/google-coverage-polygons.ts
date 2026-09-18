@@ -17,6 +17,11 @@ export function googleCoveragePath(ring: GeoJSON.Position[]): Array<{ lat: numbe
   return path;
 }
 
+export function googleCoverageFillColor(color: string, opacity: number): string {
+  const alpha = Math.max(0, Math.min(1, opacity));
+  return `${color}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
+}
+
 export function createGoogleCoveragePolygon(
   sdk: GoogleMaps3DLibrary,
   rings: GeoJSON.Position[][],
@@ -38,6 +43,7 @@ export function createGoogleCoveragePolygon(
       // API. In particular, do not pass an empty innerPaths collection.
       const element = new candidate.constructor({
         altitudeMode: sdk.AltitudeMode.CLAMP_TO_GROUND,
+        drawsOccludedSegments: true,
         fillColor: style.fillColor,
         strokeColor: style.strokeColor,
         strokeWidth: style.strokeWidth,

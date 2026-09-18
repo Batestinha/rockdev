@@ -1,7 +1,10 @@
 import Supercluster from "supercluster";
 
 export const GOOGLE_CANDIDATE_CLUSTER_RADIUS = 30;
-export const GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM = 20;
+// Google reaches its practical close-range camera limit earlier than MapLibre.
+// Expanding one zoom sooner keeps its final useful zoom levels available for
+// inspecting individual candidates, matching what the 2D view permits.
+export const GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM = 19;
 export const GOOGLE_PLACE_CLUSTER_RADIUS = 44;
 export const GOOGLE_PLACE_CLUSTER_MAX_ZOOM = 17;
 
