@@ -747,8 +747,9 @@ export function validateMerginProvisioningManifest(manifest, environment, creden
       (account.state === "active" ? account.disableReason === null :
         typeof account.disableReason === "string" && account.disableReason.length > 0)) &&
     Array.isArray(manifest.projects) &&
-    manifest.projects.length === 3 &&
+    [3,4].includes(manifest.projects.length) &&
     ["rockdev-field-v2","rockdev-field-v3","rockdev-field-v4"].every(id=>manifest.projects.filter(p=>p.localProjectId===id&&p.projectName===id&&p.fieldSchemaVersion===id).length===1) &&
+    (manifest.projects.length===3||manifest.projects.filter(p=>p.localProjectId==='rockdev-field'&&p.projectName==='rockdev'&&p.fieldSchemaVersion==='rockdev-field-v1').length===1) &&
     manifest.projects.every(project=>(project.localProjectId==="rockdev-field-v4"?project.state==="active"&&project.disableReason===null:project.state==="disabled"&&typeof project.disableReason==="string"&&project.disableReason.length>0)&&Array.isArray(project.memberships)&&
       project.memberships.length===manifest.accounts.length&&new Set(project.memberships.map(m=>m.topomareUserId)).size===manifest.accounts.length&&
       project.memberships.every(m=>{const a=manifest.accounts.find(a=>a.topomareUserId===m.topomareUserId);

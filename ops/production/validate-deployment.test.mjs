@@ -29,6 +29,11 @@ test("production provisioning accepts the real active cohort without a disabled 
   const manifest = JSON.parse(await readFile(new URL("../mergin-production/provisioning-manifest.example.json", import.meta.url), "utf8"));
   const credentials = ["/run/secrets/account-credential", "/run/secrets/owner-account-credential"];
   assert.equal(validateMerginProvisioningManifest(manifest, environment, credentials), manifest.accounts[0]);
+  const retainedLegacy=structuredClone(manifest);
+  retainedLegacy.projects.push({...structuredClone(manifest.projects[0]),localProjectId:'rockdev-field',projectName:'rockdev',fieldSchemaVersion:'rockdev-field-v1'});
+  assert.equal(validateMerginProvisioningManifest(retainedLegacy,environment,credentials),retainedLegacy.accounts[0]);
+  retainedLegacy.projects.at(-1).state='active';
+  assert.throws(()=>validateMerginProvisioningManifest(retainedLegacy,environment,credentials),/mergin_manifest_subject_reconciliation_invalid/u);
   for (const mutate of [
     m => { m.accounts[0].credentialFile = "/run/secrets/unrelated"; },
     m => { m.projects[0].fieldSchemaVersion = "rockdev-field-v1"; },
