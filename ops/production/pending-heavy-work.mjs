@@ -27,6 +27,14 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
     Boolean(discovery && await discovery.pending()) ||
     Boolean(nationalAcquisition && await nationalAcquisition.pending(true))
   );
+  const detectorClass = async (manual) => discoveryEnabled && await exists(`SELECT 1
+    FROM rockdev.discovery_jobs j JOIN rockdev.national_processing_control p USING(territory)
+    WHERE (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES'))
+      AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
+      AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
+      AND rockdev.discovery_manual_job(j) IS ${manual ? "TRUE" : "FALSE"}`);
+  const foregroundDetector = detector && await detectorClass(true);
+  const backgroundDetector = detector && (await detectorClass(false) || !foregroundDetector);
   const exportWork = await exists(`SELECT 1 FROM rockdev.drawing_export_jobs job
     JOIN rockdev.drawing_documents document ON document.id = job.drawing_document_id
     WHERE (
@@ -65,7 +73,15 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
   // Claim rows are intentionally unreadable by the API. The owning worker's
   // security-definer functions enforce leases; public app events let this hint
   // exclude completed publication without granting access to private claims.
-  return { "rockdev-acquisition": acquisition, "rockdev-detector": detector, "rockdev-export": exportWork, "rockdev-map-pack": mapPack };
+  const workClass = (queued) => ({ queued: queued ? 1 : 0, active: 0, oldestQueuedAt: null });
+  const job = (foreground, background) => ({ foreground: workClass(foreground),
+    background: workClass(background), lastCompletedAt: null });
+  return {
+    "rockdev-acquisition": job(false, acquisition),
+    "rockdev-detector": job(foregroundDetector, backgroundDetector),
+    "rockdev-export": job(exportWork, false),
+    "rockdev-map-pack": job(mapPack, false),
+  };
 }
 
 async function main() {
@@ -99,7 +115,7 @@ async function main() {
       nationalRawAssets: new NationalRawAssetsService(database),
       dgtEnabled: process.env.ROCKDEV_DGT_ACQUISITION_ENABLED === "true", discoveryEnabled,
     });
-    console.log(JSON.stringify({ schemaVersion: "topomare.pending-heavy-work.v1", app: "rockdev", jobs }));
+    console.log(JSON.stringify({ schemaVersion: "topomare.pending-work.v2", app: "rockdev", jobs }));
   } finally {
     await database.query("ROLLBACK").catch(() => {});
     await database.end();
