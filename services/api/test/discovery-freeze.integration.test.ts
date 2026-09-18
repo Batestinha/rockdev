@@ -73,7 +73,9 @@ async function predictedObject(c:PoolClient,service:DiscoveryService,scene:Scene
   // it is never presented as native inference or detector accuracy evidence.
   const run=DiscoveryNativeRunSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-native-run.v1",modality:"LIDAR",engine:"GEOMETRY",
     sourceEvidence:{sourceId:scene.source.sourceId,sourceSha256:scene.registered.sourceManifestSha256,crs:"EPSG:3763",
-      resolutionMetres:.5,metricBounds:scene.bounds,coreBounds:scene.bounds},statistics:{minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5,apronPolicy:'connected-gentle-base-v1'},
+      resolutionMetres:.5,metricBounds:scene.bounds,coreBounds:scene.bounds},statistics:{minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:10,
+        minimumLowCliffHeightMetres:2,maximumLowCliffHeightMetres:10,
+        apronMinimumSourceHeightExclusiveMetres:20,apronPolicy:'connected-gentle-base-v1'},
     candidates:[{stableKey:"synthetic-freeze-object",kind:"BOULDER",location:shape.location,footprint:shape.footprint,base:null,sourceFace:null,
       metrics:{heightMetres:3,heightUncertaintyMetres:null,faceSlopeDegrees:null,baseMeanSlopeDegrees:null,baseP90SlopeDegrees:null,
         baseMaxStepMetres:null,prominenceMetres:3,areaSquareMetres:16},score:.7,reasonCodes:["EXPLICIT_ISOLATED_TEST_FIXTURE"],reviewFlags:[]}]});

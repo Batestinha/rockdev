@@ -26,6 +26,7 @@ const cameraEvents = ["gmp-centerchange", "gmp-rangechange", "gmp-headingchange"
 
 export function GooglePlaceMap(props: Props) {
   const container = useRef<HTMLDivElement>(null);
+  const mapHost = useRef<HTMLDivElement>(null);
   const latest = useRef(props); latest.current = props;
   const map = useRef<GoogleMapElement | undefined>(undefined);
   const library = useRef<GoogleMaps3DLibrary | undefined>(undefined);
@@ -109,7 +110,7 @@ export function GooglePlaceMap(props: Props) {
         instance.addEventListener("gmp-click", event => {
           event.preventDefault(); latest.current.onMapContextMenu?.(undefined);
         });
-        container.current!.append(instance);
+        mapHost.current!.append(instance);
         observer = new ResizeObserver(scheduleReport); observer.observe(container.current!);
         setRevision(value => value + 1);
       },
@@ -160,7 +161,7 @@ export function GooglePlaceMap(props: Props) {
           if(++poiCount>250){setOsmMessage('Zoom in to see more OSM points of interest.');continue;}
           element=new sdk.Marker3DInteractiveElement({position:{lng:feature.geometry.coordinates[0],lat:feature.geometry.coordinates[1]},
             altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,label:String(p.name??p.kind??'OSM point of interest'),zIndex:-1});
-          element.append(new sdk.PinElement({background:'#fffdf7',borderColor:'#4a6674',glyphColor:'#27434d',glyph:'·',scale:0.5}));
+          element.append(new sdk.PinElement({background:'#fffdf7',borderColor:'#4a6674',glyphColor:'#27434d',glyphText:'·',scale:0.5}));
           element.setAttribute('aria-label',`OSM point of interest: ${p.name??p.kind??''}`);
         }
         const previous=osmElements.current.get(key)?.element;
@@ -279,16 +280,19 @@ export function GooglePlaceMap(props: Props) {
         canvas.getContext("2d")!.putImageData(pixels, 0, 0);
         icon = new URL(canvas.toDataURL()); icons.current.set(item.icon, icon);
       }
-      // RockDev owns marker semantics. Keep the exact shared artwork visible in
-      // 3D instead of putting it inside a second, differently shaped Google pin.
-      marker.element.replaceChildren(new sdk.PinElement({ glyph: icon, background: "#00000000",
-        borderColor: "#00000000", glyphColor: "#00000000", scale: item.selected ? 1.5 : 1.25 }));
+      // Google rasterizes image marker children from a template. This keeps the
+      // exact shared RockDev artwork without relying on transparent PinElement
+      // colors or its deprecated glyph option.
+      const template=document.createElement('template'),image=document.createElement('img');
+      image.src=icon.href;image.alt='';image.width=item.selected?48:40;image.height=item.selected?48:40;
+      template.content.append(image);marker.element.replaceChildren(template);
     }
   }, [props.active, props.hierarchyPlaces, props.detectorCandidates, props.showDetectorCandidates,
     props.selectedPlaceId, props.selectedDetectorCandidateId, props.geographicSelection, revision, zoom]);
 
   return <div ref={container} className="site-map google-place-map" role="region" aria-label="Google 3D locations map"
     onContextMenu={openContextMenu}>
+    <div ref={mapHost} className="google-map-host"/>
     <div className="google-map-navigation maplibregl-ctrl maplibregl-ctrl-group" aria-label="Map navigation">
       <button type="button" aria-label="Zoom in" title="Zoom in" onClick={()=>changeZoom(1)}>+</button>
       <button type="button" aria-label="Zoom out" title="Zoom out" onClick={()=>changeZoom(-1)}>−</button>

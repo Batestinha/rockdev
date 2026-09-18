@@ -9,6 +9,7 @@ import "../src/styles.css";
 import type {DiscoveryScanCoverage} from '@topomare/rockdev-contracts';
 
 const fixture: any = (window as any).viewFixture = { sdkLoads: 0, creations: 0, maps: [], reports: [] };
+let overlayFailures = new URLSearchParams(location.search).has("overlay-failure") ? 1 : 0;
 const addControl = maplibregl.Map.prototype.addControl;
 maplibregl.Map.prototype.addControl = function (...args) { fixture.flat = this; return addControl.apply(this, args); };
 class FakeMap extends HTMLElement {
@@ -21,7 +22,13 @@ class FakeMap extends HTMLElement {
   changed() { this.dispatchEvent(new Event("gmp-centerchange"));
     setTimeout(() => this.dispatchEvent(Object.assign(new Event("gmp-steadychange"), { isSteady: true })), 5); }
 }
-class FakeMarker extends HTMLElement { constructor(options: any) { super(); Object.assign(this, options); } }
+class FakeMarker extends HTMLElement {
+  constructor(options: any) { super(); Object.assign(this, options); }
+  override replaceChildren(...nodes: (Node | string)[]) {
+    if (overlayFailures&&nodes.some(node => node instanceof HTMLTemplateElement)) {overlayFailures--;throw new Error("synthetic marker failure");}
+    super.replaceChildren(...nodes);
+  }
+}
 class FakePin extends HTMLElement { constructor(options: any) { super(); Object.assign(this, options); } }
 class FakePolygon extends HTMLElement { constructor(options:any) { super(); Object.assign(this,options); } }
 class FakePolyline extends HTMLElement {constructor(options:any){super();Object.assign(this,options);}}
@@ -58,15 +65,17 @@ function Harness() {
   const [places, setPlaces] = useState<any[]>([place]), [candidates, setCandidates] = useState(true);
   const [candidateKind, setCandidateKind] = useState<string>();
   const [labels, setLabels] = useState(true), [editing, setEditing] = useState(false), [failure, setFailure] = useState<string>();
+  const [googleAttempt,setGoogleAttempt]=useState(0);
   const [trails,setTrails]=useState(false),[pois,setPois]=useState(false);
   const [coverageVisible,setCoverageVisible]=useState(true),[coverageStale,setCoverageStale]=useState(false),[selectedScan,setSelectedScan]=useState<string>();
   const configured = !new URLSearchParams(location.search).has("unconfigured");
   const configuration = google3DConfiguration(configured ? { VITE_ROCKDEV_GOOGLE_MAPS_API_KEY: "fake-browser-key",
     VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL: "ROCKDEV_LIMIT" } : {});
-  const effectiveMode = editing || failure || !configuration.apiKey ? "DGT_2D" : mode;
-  Object.assign(fixture, { setMode, setActive, setMounted, setLabels, setCandidates, setCandidateKind, setEditing, setPlaces,
+  const effectiveMode = editing || !configuration.apiKey ? "DGT_2D" : mode;
+  const changeMode=(next:MapViewMode)=>{if(next==='GOOGLE_3D'&&failure){setFailure(undefined);setGoogleAttempt(value=>value+1);}setMode(next);};
+  Object.assign(fixture, { setMode:changeMode, setActive, setMounted, setLabels, setCandidates, setCandidateKind, setEditing, setPlaces,
     setTrails,setPois,setCoverageVisible,setCoverageStale,selectedScan,mode: effectiveMode, active, selected, selectedCandidate, failure, place });
-  return <><div hidden={!active}>{mounted ? <WorkspaceMap viewMode={effectiveMode} active={active} apiKey={configuration.apiKey}
+  return <><div hidden={!active}>{mounted ? <WorkspaceMap viewMode={effectiveMode} active={active} apiKey={configuration.apiKey} googleAttempt={googleAttempt}
     googleLabelsEnabled={labels} onGoogleLoading={loading => { fixture.loading = loading; }}
     onGoogleFailure={message => { setFailure(message); setMode("DGT_2D"); }}
     hierarchyPlaces={places} selectedPlaceId={selected}
