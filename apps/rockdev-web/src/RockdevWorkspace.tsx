@@ -320,6 +320,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [googleLabelsEnabled, setGoogleLabelsEnabled] = useState(true);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleError, setGoogleError] = useState<string>();
+  const [googleAttempt, setGoogleAttempt] = useState(0);
   const googleConfiguration = useMemo(() => google3DConfiguration(import.meta.env), []);
   const [geographicSelection, setGeographicSelection] = useState<GeographicSearchEntry>();
   const [geographicLocateRevision, setGeographicLocateRevision] = useState(0);
@@ -551,7 +552,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
   const editorMap=geometryOpen?geometryMap:positionOpen?positionMap:undefined;
   const mapEditing = createOpen || geometryOpen || positionOpen || canvasTool !== "BROWSE";
-  const googleUnavailableReason = googleConfiguration.unavailableReason ?? googleError ??
+  const googleUnavailableReason = googleConfiguration.unavailableReason ??
     (!offline.online ? "Google 3D needs an online connection." : mapEditing ? "Finish the current map tool to use 3D." : undefined);
   const effectiveViewMode = googleUnavailableReason ? "DGT_2D" : viewMode;
   useEffect(() => { if (googleUnavailableReason) setViewMode("DGT_2D"); }, [googleUnavailableReason]);
@@ -1347,6 +1348,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <div className="rockdev-map-frame">
                 <WorkspaceMap
                   viewMode={effectiveViewMode} active={active}
+                  googleAttempt={googleAttempt}
                   {...(googleConfiguration.apiKey ? { apiKey: googleConfiguration.apiKey } : {})}
                   googleLabelsEnabled={googleLabelsEnabled} onGoogleLoading={setGoogleLoading}
                   onGoogleFailure={message => { setGoogleError(message); setViewMode("DGT_2D"); }}
@@ -1500,7 +1502,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {...(detectorStatus?{discoveryStatus:detectorStatus}:{})} {...(viewport?{viewport}:{})}/> : null}
           {mapCatalog ? (
             <WorkspacePanel open={layersOpen&&!geometryOpen&&!positionOpen&&!createOpen} title="Map layers & tools" onClose={()=>setLayersOpen(false)}><section className="rockdev-tool-section" aria-label="Map tools">
-              <MapLayerControl viewMode={effectiveViewMode} onViewModeChange={mode=>{setMapContext(undefined);setViewMode(mode);}}
+              <MapLayerControl viewMode={effectiveViewMode} onViewModeChange={mode=>{
+                setMapContext(undefined);
+                if(mode==='GOOGLE_3D'&&googleError){setGoogleError(undefined);setGoogleAttempt(value=>value+1);}
+                setViewMode(mode);
+              }}
                 {...(googleUnavailableReason?{threeDUnavailableReason:googleUnavailableReason}:{})}
                 threeDLoading={googleLoading} googleLabelsEnabled={googleLabelsEnabled} onGoogleLabelsChange={setGoogleLabelsEnabled}/>
               {rasterSource?<Alert type="info" message="Candidate source is pinned" action={<Button onClick={()=>setRasterSource(undefined)}>Use current sources</Button>}/>:null}

@@ -69,13 +69,14 @@ TEST feedback supplies the promotion checks described in [evaluation](discovery-
 its locations never update model weights. Evaluation scans full windows without seeded proposals.
 
 Rockfall search areas use a separate positive-outcome ranking path. Defaults are **50 m** minimum
-spacing, **25 m** exclusion around direct boulder candidates, and **50 m** for feedback. Distinct
+spacing, **50 m** exclusion around direct boulder candidates, and **50 m** for feedback. Distinct
 non-Busted boulders created after the area's first prediction count as positives; older places,
 short cliffs and tombstones do not. Each find adds 0.04 to that area's ranking, capped at 0.2.
 Zero finds is unknown. This is area-outcome reinforcement, not a physical-object training label
-or a claim that the source cliff is itself a boulder. Raw receipts remain immutable when search
-area publication is suppressed. Read-time policy also hides old duplicates and areas beside later
-direct detections. An area can be saved only as a Search Area, never as a boulder or short cliff.
+or a claim that the source cliff is itself a boulder. Raw receipts remain immutable when search-area
+publication is rejected. Admission is decided once when a scan is published, and the release migration
+removes unreviewed stored proposals that no longer meet current admission rules. An area can be saved
+only as a Search Area, never as a boulder or short cliff.
 
 Administrators can change distances and cooldown under “Learning from ordinary use”; writes
 use a revision check and an audit event. Pausing and rollback remain available. Historic source

@@ -4,9 +4,9 @@ import { GooglePlaceMap } from "./GooglePlaceMap.js";
 import { GoogleMapErrorBoundary } from "./GoogleMapErrorBoundary.js";
 import { DEFAULT_MAP_CAMERA, type MapCamera, type MapViewMode } from "./map-view-policy.js";
 
-export function WorkspaceMap({ viewMode, active, apiKey, googleLabelsEnabled, onGoogleLoading, onGoogleFailure, ...props }:
+export function WorkspaceMap({ viewMode, active, apiKey, googleAttempt, googleLabelsEnabled, onGoogleLoading, onGoogleFailure, ...props }:
   ComponentProps<typeof PlaceMap> & {
-    viewMode: MapViewMode; active: boolean; apiKey?: string; googleLabelsEnabled: boolean;
+    viewMode: MapViewMode; active: boolean; apiKey?: string; googleAttempt?: number; googleLabelsEnabled: boolean;
     onGoogleLoading: (loading: boolean) => void; onGoogleFailure: (message: string) => void;
   }) {
   const readCamera=():MapCamera|undefined=>{const raw=new URLSearchParams(window.location.search).get('map');if(!raw)return;
@@ -28,7 +28,7 @@ export function WorkspaceMap({ viewMode, active, apiKey, googleLabelsEnabled, on
         {...(request.revision > 0 ? { cameraRequest: request } : {})} onCameraChange={onCameraChange}/>
     </div>
     <div hidden={viewMode !== "GOOGLE_3D"}>
-      <GoogleMapErrorBoundary onFailure={onGoogleFailure}>
+      <GoogleMapErrorBoundary key={googleAttempt ?? 0} onFailure={onGoogleFailure}>
         <GooglePlaceMap {...props} {...(apiKey ? { apiKey } : {})} active={active && viewMode === "GOOGLE_3D"}
           labelsEnabled={googleLabelsEnabled} cameraRequest={request} onCameraChange={onCameraChange}
           onLoading={onGoogleLoading} onFailure={onGoogleFailure}/>

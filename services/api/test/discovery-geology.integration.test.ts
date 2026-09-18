@@ -95,7 +95,9 @@ describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS
           metrics:{heightMetres:22.8,heightUncertaintyMetres:.5,faceSlopeDegrees:60,baseMeanSlopeDegrees:6.2,baseP90SlopeDegrees:12,
             baseMaxStepMetres:.4,prominenceMetres:null,areaSquareMetres:112},score:.4,
           reasonCodes:["CONNECTED_GENTLE_APRON","ROUGHNESS_RANKING_ONLY"],reviewFlags:["ROCK_MATERIAL_UNVERIFIED"]}],
-        statistics:{minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5,apronPolicy:"connected-gentle-base-v1"}});
+        statistics:{minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:10,
+          minimumLowCliffHeightMetres:2,maximumLowCliffHeightMetres:10,
+          apronMinimumSourceHeightExclusiveMetres:20,apronPolicy:"connected-gentle-base-v1"}});
       const id=randomUUID(),lease=randomUUID(),workSha=discoveryDigest({id,payload});
       await client.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,lease_id,lease_until)
         VALUES($1,$2,'SCAN',$3,$2,'MAINLAND','RUNNING',$4,clock_timestamp()+interval '5 minutes')`,[id,workSha,JSON.stringify(payload),lease]);

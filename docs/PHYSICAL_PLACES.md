@@ -36,9 +36,10 @@ It has neither the individual-object field form nor source-teaching action.
 Individual boulders found there are recorded separately. Later non-Busted boulder creations
 within 50 m (configurable) count as positive feedback for the prediction. Short cliffs, older
 records and unvisited areas supply no positive count; zero finds is not a negative label.
-Rockfall search suggestions are spaced 50 m apart and excluded within 50 m of direct boulder
-candidates by default. These policies also apply to previously published candidates. Search areas can also be
-created manually and cannot contain other places.
+Rockfall search suggestions are admitted once when a scan is published: they are spaced 50 m apart
+and excluded within 50 m of direct boulder candidates by default. The release migration removes
+unreviewed stored suggestions that fail these rules or the current source-height rule. Search areas
+can also be created manually and cannot contain other places.
 
 Regions, Areas and Sectors use the stage icon with an R/A/S identifier. Their
 stage is calculated from unique, non-Busted physical descendants: advanced only

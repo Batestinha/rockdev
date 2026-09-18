@@ -391,7 +391,9 @@ export class DiscoveryService {
   }
   private async readStatus() {
     const [counts,sources,geology,learning]=await Promise.all([
-      this.pool.query(`WITH candidates AS MATERIALIZED (SELECT excluded FROM rockdev.discovery_effective_candidates candidate WHERE NOT EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.object_id=candidate.object_id)) SELECT count(*) FILTER(WHERE state IN ('QUEUED','RUNNING'))::int queued,count(*) FILTER(WHERE state='COMPLETED')::int completed,
+      // Admission now removes invalid rockfall proposals before storage. Status
+      // needs base eligibility counts, not per-search-area feedback scoring.
+      this.pool.query(`WITH candidates AS MATERIALIZED (SELECT excluded FROM rockdev.discovery_candidate_base_read(NULL) candidate WHERE NOT EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.object_id=candidate.object_id)) SELECT count(*) FILTER(WHERE state IN ('QUEUED','RUNNING'))::int queued,count(*) FILTER(WHERE state='COMPLETED')::int completed,
         count(*) FILTER(WHERE failure_code IS NOT NULL AND state IN ('QUEUED','RUNNING'))::int failed,
         (SELECT count(*)::int FROM candidates WHERE NOT excluded) "candidateCount",
         (SELECT count(*)::int FROM candidates WHERE excluded) "excludedCount" FROM rockdev.discovery_jobs`),

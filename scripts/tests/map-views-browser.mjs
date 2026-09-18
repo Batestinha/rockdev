@@ -175,14 +175,14 @@ try {
   await evaluate("viewFixture.maps[0].dispatchEvent(new Event('gmp-error'))");
   await eventually(() => evaluate("viewFixture.mode === 'DGT_2D' && !!viewFixture.failure"));
   await evaluate("viewFixture.setMode('GOOGLE_3D')"); await delay(100);
-  assert.equal(await evaluate("viewFixture.creations"), 1);
+  await eventually(()=>evaluate("viewFixture.creations===2&&viewFixture.mode==='GOOGLE_3D'&&!viewFixture.failure"));
   await evaluate("viewFixture.setMounted(false)"); await delay(200);
-  assert.equal(await evaluate("viewFixture.maps[0].isConnected"), false);
+  assert.equal(await evaluate("viewFixture.maps.at(-1).isConnected"), false);
   await cdp("Page.navigate", { url: `${base}/test/browser-map-views.html?unconfigured` });
   await eventually(() => evaluate("!!window.viewFixture?.flat?.isStyleLoaded()"));
   await evaluate("viewFixture.setMode('GOOGLE_3D')"); await delay(200);
   assert.deepEqual(await evaluate("[viewFixture.mode,viewFixture.sdkLoads,viewFixture.creations]"), ["DGT_2D", 0, 0]);
-  assert.equal(allowances, 1);
+  assert.equal(allowances, 2);
   denyAllowance = true;
   await cdp("Page.navigate", { url: `${base}/test/browser-map-views.html?denied` });
   await eventually(() => evaluate("!!window.viewFixture?.flat?.isStyleLoaded()"));
@@ -200,7 +200,11 @@ try {
   await eventually(() => evaluate("viewFixture.mode === 'DGT_2D' && viewFixture.failure?.includes('could not render')"));
   assert.equal(await evaluate("document.querySelector('#root').childElementCount > 0 && !!document.querySelector('.site-map')"), true,
     "A Google overlay exception must retain the RockDev workspace and its 2D map");
-  assert.equal(allowances, 3);
+  await evaluate("viewFixture.setMode('GOOGLE_3D')");
+  await eventually(()=>evaluate("viewFixture.mode==='GOOGLE_3D'&&viewFixture.creations===2&&!viewFixture.failure"));
+  assert.equal(await evaluate("document.querySelectorAll('test-google-marker').length"),4,
+    "A retry must replace the failed 3D session and restore its overlays");
+  assert.equal(allowances, 5);
   assert.deepEqual(googleRequests, []); assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: true, googleNetworkRequests: 0, retainedGoogleMapLoads: 1,
     checks: ["independent retained OSM trails and POIs in Google 3D", "shared marker artwork", "shared zoom and north controls", "secondary-click ground coordinate", "whole mainland default", "mainland overview on mobile and desktop", "scan coverage in 2D and 3D", "scan selection and stale state", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure containment", "logout"] }));

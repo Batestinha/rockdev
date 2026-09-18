@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
@@ -40,12 +40,13 @@ async function setup(c:PoolClient,pool:ConstructorParameters<typeof DiscoverySer
     await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE id=$1",[job]);
     return {sceneId,sourceId,sourceSha:result.sourceManifestSha256,job};
   };
-  const candidate=async(s:Awaited<ReturnType<typeof source>>,x:number,y=-24787,kind='BOULDER',score=.8)=>{
+  const candidate=async(s:Awaited<ReturnType<typeof source>>,x:number,y=-24787,kind='BOULDER',score=.8,
+    heightMetres=kind==='CLIFF_TO_APRON'?21:3)=>{
     const id=randomUUID(),object=randomUUID(),location=await point(c,x,y),footprint=await polygon(c,[x-1.5,y-1.5,x+1.5,y+1.5]);
     await c.query('INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint) VALUES($1,$2,ST_GeomFromGeoJSON($3),ST_GeomFromGeoJSON($4))',[object,kind,JSON.stringify(location),JSON.stringify(footprint)]);
     await c.query(`INSERT INTO rockdev.discovery_candidates(id,object_id,job_id,stable_key,kind,modality,engine,source_id,source_sha256,location,footprint,score,payload,excluded)
       VALUES($1::uuid,$2,$3,$1::text,$4,'LIDAR','GEOMETRY',$5,$6,ST_GeomFromGeoJSON($7),ST_GeomFromGeoJSON($8),$9,$10,false)`,
-      [id,object,s.job,kind,s.sourceId,s.sourceSha,JSON.stringify(location),JSON.stringify(footprint),score,JSON.stringify({score,metrics:{heightMetres:kind==='CLIFF_TO_APRON'?21:3},base:null,geology:{},geologicalGate:{decision:'NO_VETO'},exclusionReasons:[]})]);
+      [id,object,s.job,kind,s.sourceId,s.sourceSha,JSON.stringify(location),JSON.stringify(footprint),score,JSON.stringify({score,metrics:{heightMetres},base:null,geology:{},geologicalGate:{decision:'NO_VETO'},exclusionReasons:[]})]);
     return {id,object,location};
   };
   const apply=()=>applyUseFeedback(c,discovery.learning);
@@ -101,7 +102,7 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
     expect((await f.discovery.learning.scene(source.sceneId))!.scene).toMatchObject({partition:'TEST',fullyReviewed:false,annotations:[{geometry:'POINT',origin:'PLACE_FEEDBACK',presence:true}]});
     expect((await f.discovery.learning.status()).find(r=>r.modality==='LIDAR')!.positives).toBe(0);
   }));
-  it('bounds national rockfall spacing reads with indexed spatial neighbors',async()=>fixture(async f=>{
+  it('bounds national candidate reads without recomputing rockfall spacing',async()=>fixture(async f=>{
     const source=await f.source(),seed=await f.candidate(source,30803,-24787,'CLIFF_TO_APRON');
     await f.c.query(`WITH locations AS (
       SELECT md5('rockfall-scale-'||i)::uuid id,ST_Transform(ST_SetSRID(ST_Point(50000+(i%100)*20,50000+floor(i/100)*20),3763),4326) location
@@ -115,7 +116,7 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
     await f.c.query('RESET ROLE');await f.c.query('ANALYZE rockdev.discovery_objects');await f.c.query('ANALYZE rockdev.discovery_candidates');await f.c.query('SET LOCAL ROLE rockdev_api');
     await f.c.query("SET LOCAL statement_timeout='5s'");
     const result=(await f.c.query('SELECT count(*)::int total,count(*) FILTER(WHERE NOT excluded)::int visible FROM rockdev.discovery_effective_candidates')).rows[0];
-    expect(result.total).toBe(4001);expect(result.visible).toBeGreaterThan(1);expect(result.visible).toBeLessThan(1000);
+    expect(result).toEqual({total:4001,visible:4001});
   }),15000);
   it('allows a rescan to replace old search evidence while retaining spacing within the new scan',async()=>fixture(async f=>{
     const source=await f.source(),old=await f.candidate(source,30803,-24787,'CLIFF_TO_APRON');
@@ -135,16 +136,19 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
     expect(await admitRockfallArea(f.c,await point(f.c,30843,-24787),randomUUID(),policy)).toBe(false);
     expect(await admitRockfallArea(f.c,await point(f.c,30854,-24787),randomUUID(),policy)).toBe(true);
   }));
-  it('spaces rockfall search areas, suppresses them near direct candidates, and counts later physical boulder finds only',async()=>fixture(async f=>{
+  it('prunes stored rockfall proposals by the generation rules and counts later physical boulder finds only',async()=>fixture(async f=>{
     await f.create(30802);const s=await f.source(),a=await f.candidate(s,30803,-24787,'CLIFF_TO_APRON',.8),near=await f.candidate(s,30823,-24787,'CLIFF_TO_APRON',.7);
     const far=await f.candidate(s,30903,-24787,'CLIFF_TO_APRON');await f.candidate(s,30913);
-    const rows=(await f.c.query('SELECT object_id,excluded,exclusion_reasons FROM rockdev.discovery_effective_candidate_read($1)',[[a.object,near.object,far.object]])).rows;
-    expect(rows.find(r=>r.object_id===a.object).excluded).toBe(false);
-    expect(rows.find(r=>r.object_id===near.object).exclusion_reasons).toContain('ROCKFALL_AREA_NEARBY');
-    expect(rows.find(r=>r.object_id===far.object).exclusion_reasons).toContain('DIRECT_BOULDERS_NEARBY');
+    const tooShort=await f.candidate(s,31103,-24787,'CLIFF_TO_APRON',.9,20);
     const policy=await discoveryFeedbackPolicy(f.c);
     expect(await admitRockfallArea(f.c,await point(f.c,30813,-24787),randomUUID(),policy)).toBe(false);
     expect(await admitRockfallArea(f.c,await point(f.c,31103,-24787),randomUUID(),policy)).toBe(true);
+    await f.c.query('RESET ROLE');
+    await f.c.query(await readFile(new URL('../../../db/migrations/152_generate_rockfall_candidates_once.sql',import.meta.url),'utf8'));
+    await f.c.query('SET LOCAL ROLE rockdev_api');
+    const rows=(await f.c.query('SELECT object_id,excluded,exclusion_reasons FROM rockdev.discovery_effective_candidate_read($1)',[[a.object,near.object,far.object,tooShort.object]])).rows;
+    expect(rows).toHaveLength(1);expect(rows[0]).toMatchObject({object_id:a.object,excluded:false,exclusion_reasons:[]});
+    expect((await f.c.query('SELECT id FROM rockdev.discovery_candidates WHERE id=ANY($1::uuid[])',[[near.id,far.id,tooShort.id]])).rowCount).toBe(0);
     const boulder=await f.create(30810);await f.create(30815,-24787,'LOW_CLIFF');await f.create(31100);
     const read=async()=>(await f.c.query('SELECT rockdev.discovery_rockfall_feedback($1) feedback',[a.object])).rows[0].feedback;
     expect(await read()).toEqual({radiusMetres:50,boulderCount:1,scoreContribution:.04});
