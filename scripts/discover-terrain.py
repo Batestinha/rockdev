@@ -28,9 +28,10 @@ from rasterio.windows import Window, from_bounds
 from rasterio.warp import transform_geom
 
 DEFAULTS = {
-    "windowMetres": 128., "haloMetres": 200., "minimumBoulderHeightMetres": 2., "maximumBoulderHeightMetres": 5.,
+    "windowMetres": 128., "haloMetres": 200., "minimumBoulderHeightMetres": 2., "maximumBoulderHeightMetres": 10.,
     "maximumBoulderAreaSquareMetres": 625., "minimumFaceSlopeDegrees": 45.,
-    "minimumLowCliffHeightMetres": 2., "maximumLowCliffHeightMetres": 5.,
+    "minimumLowCliffHeightMetres": 2., "maximumLowCliffHeightMetres": 10.,
+    "minimumRockfallSourceHeightExclusiveMetres": 20.,
     "baseAlongMetres": 3., "baseOutwardMetres": 3., "baseMaximumMeanSlopeDegrees": 10.,
     "baseMaximumP90SlopeDegrees": 15., "baseMaximumStepMetres": .5,
     "maximumCandidates": 10_000,
@@ -55,9 +56,10 @@ def configuration(value):
     if any(isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or v <= 0 for v in c.values()):
         raise ValueError("discovery thresholds must be finite and positive")
     if not (64 <= c["windowMetres"] <= 256 and 192 <= c["haloMetres"] <= 256 and
-            1 <= c["minimumBoulderHeightMetres"] <= c["maximumBoulderHeightMetres"] <= 5 and c["maximumBoulderAreaSquareMetres"] <= 2500 and
+            1 <= c["minimumBoulderHeightMetres"] <= c["maximumBoulderHeightMetres"] <= 10 and c["maximumBoulderAreaSquareMetres"] <= 2500 and
             30 <= c["minimumFaceSlopeDegrees"] <= 75 and
             1 <= c["minimumLowCliffHeightMetres"] < c["maximumLowCliffHeightMetres"] <= 10 and
+            c["maximumLowCliffHeightMetres"] <= c["minimumRockfallSourceHeightExclusiveMetres"] <= 100 and
             3 <= c["baseAlongMetres"] <= 10 and 3 <= c["baseOutwardMetres"] <= 10 and
             c["baseMaximumMeanSlopeDegrees"] <= c["baseMaximumP90SlopeDegrees"] <= 30 and
             c["baseMaximumStepMetres"] <= 1 and int(c["maximumCandidates"]) == c["maximumCandidates"] <= 10_000):
@@ -295,7 +297,7 @@ def boulders(elevation, valid, slope, affine, crs, c, height_rejections=None):
         output.append(make_candidate("BOULDER", x, y, footprint, crs,
             {"heightMetres": height, "heightUncertaintyMetres": None,
              "prominenceMetres": float(prominence[row, col]), "areaSquareMetres": area},
-            .45 + .25*min(height/5, 1) + .1*min(area/12, 1), ["NATIVE_MULTISCALE_PROMINENCE", "TOPOGRAPHIC_OBJECT_SUMMIT", "INDIVIDUAL_OBJECT_WATERSHED", "SADDLE_BASED_OBJECT_GROUPING", "RESOLVED_STEEP_OBJECT_FLANK", "RESOLVED_EDGE_CONNECTED_SUMMIT"], flags))
+            .45 + .25*min(height/10, 1) + .1*min(area/12, 1), ["NATIVE_MULTISCALE_PROMINENCE", "TOPOGRAPHIC_OBJECT_SUMMIT", "INDIVIDUAL_OBJECT_WATERSHED", "SADDLE_BASED_OBJECT_GROUPING", "RESOLVED_STEEP_OBJECT_FLANK", "RESOLVED_EDGE_CONNECTED_SUMMIT"], flags))
     return output, resolved_object_mask
 
 
@@ -416,7 +418,7 @@ def short_cliffs(elevation, valid, slope, gx, gy, affine, crs, c, object_mask, k
              "baseMeanSlopeDegrees": mean, "baseP90SlopeDegrees": p90, "baseMaxStepMetres": step,
              "areaSquareMetres": c["baseAlongMetres"]*distance},
             .6 + .15*(1-mean/c["baseMaximumMeanSlopeDegrees"]),
-            ["ACTUAL_CREST_TO_TOE_2_TO_5M", "CONTIGUOUS_GENTLE_BASE"],
+            ["ACTUAL_CREST_TO_TOE_2_TO_10M", "CONTIGUOUS_GENTLE_BASE"],
             ["HEIGHT_FROM_DTM_PROFILE", "HEIGHT_UNCERTAINTY_NOT_CALIBRATED", "ROCK_MATERIAL_UNVERIFIED", "BASE_OBSTACLES_BELOW_SOURCE_RESOLUTION_UNRESOLVED"], base, footprint))
     return output
 
@@ -486,12 +488,13 @@ def aprons(elevation, valid, slope, affine, crs, c, keep_bounds):
             continue
         start = (row, col)
         # Source height is the actual crest-to-toe face height, not cumulative
-        # descent down a hillside. Exactly 5 m remains a direct-detection face.
+        # descent down a hillside. Rockfall uses its own conservative source
+        # threshold rather than inheriting the direct short-cliff maximum.
         profile = face_profile(elevation, valid, slope, gx, gy, row, col, resolution, maximum=64.)
         if profile is None:
             continue
         crest, toe, source_height, uphill = profile
-        if source_height <= c["maximumLowCliffHeightMetres"]:
+        if source_height <= c["minimumRockfallSourceHeightExclusiveMetres"]:
             continue
         tx, ty = pixel_xy(affine, *toe)
         distance = float(np.linalg.norm(crest-toe)*resolution)
@@ -522,7 +525,7 @@ def aprons(elevation, valid, slope, affine, crs, c, keep_bounds):
                      "faceSlopeDegrees": float(slope[start]), "baseMeanSlopeDegrees": mean,
                      "baseP90SlopeDegrees": p90, "areaSquareMetres": area},
                     .5 + .15*min(source_height/20, 1) + .15*min(roughness, 1),
-                    ["SOURCE_CLIFF_ABOVE_SHORT_CLIFF_MAXIMUM", "SOURCE_FACE_D8_DESCENT", "CONNECTED_GENTLE_BASE", "GROUND_ROUGHNESS_RANKING_ONLY"],
+                    ["SOURCE_CLIFF_ABOVE_ROCKFALL_MINIMUM", "SOURCE_FACE_D8_DESCENT", "CONNECTED_GENTLE_BASE", "GROUND_ROUGHNESS_RANKING_ONLY"],
                     ["OPPORTUNITY_NOT_INDIVIDUAL_BOULDER", "HEIGHT_UNCERTAINTY_NOT_CALIBRATED", "ROCK_MATERIAL_UNVERIFIED"], footprint, source_face)
                 bucket = (math.floor(x/8), math.floor(y/8))
                 old = output.get(bucket)
@@ -629,7 +632,8 @@ def run(request):
                 "resolutionMetres": resolution, "metricBounds": list(dataset.bounds), "coreBounds": list(core)},
             "candidates": candidates, "statistics": {"windows": windows, "candidates": len(candidates),
                 "minimumBoulderHeightMetres": c["minimumBoulderHeightMetres"], "maximumBoulderHeightMetres": c["maximumBoulderHeightMetres"],
-                "apronPolicy": "connected-gentle-base-v1", "apronMinimumSourceHeightExclusiveMetres": c["maximumLowCliffHeightMetres"],
+                "minimumLowCliffHeightMetres": c["minimumLowCliffHeightMetres"], "maximumLowCliffHeightMetres": c["maximumLowCliffHeightMetres"],
+                "apronPolicy": "connected-gentle-base-v1", "apronMinimumSourceHeightExclusiveMetres": c["minimumRockfallSourceHeightExclusiveMetres"],
                 "apronMaximumBaseSlopeDegrees": 18., "apronMinimumBaseAreaSquareMetres": 9., "apronMinimumBaseCoreWidthMetres": 2.,
                 "apronBaseSearchRadiusMetres": 12., "apronRoughnessRanksOnly": True,
                 "bouldersRejectedByExposedHeight": len(height_rejections),

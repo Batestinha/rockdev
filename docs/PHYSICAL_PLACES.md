@@ -11,7 +11,7 @@ Clicking a scanning candidate opens its evidence and review panel.
 | Geology | Shows source-backed geological context and any exclusion. “No veto” contributes no extra confidence. |
 | Detection evidence | Lists the contributing scans and opens their imagery or terrain location. |
 | Place name, place stage, Save as development place | Saves the reviewed candidate in Places and keeps its detection provenance. There is no stage-reason input. |
-| Field observations | For direct boulders and short cliffs: record presence or absence using a current field photo and GPS; optionally describe suitability, landing, access and observed material. “Save uncertain observation” makes no presence assertion. |
+| Photos & topos — optional | Save a boulder with any number of photos or without one, then add photos later from the saved place. A saved photo can become the immutable background for named Drawpile route layers and a verified topo export. |
 Acceptance, busting and qualifying manual creation supply learning feedback automatically.
 The former source-teaching editor, source-marking endpoints and manual training action have
 been removed. Source windows are prepared automatically where registered coverage exists.
@@ -36,7 +36,7 @@ It has neither the individual-object field form nor source-teaching action.
 Individual boulders found there are recorded separately. Later non-Busted boulder creations
 within 50 m (configurable) count as positive feedback for the prediction. Short cliffs, older
 records and unvisited areas supply no positive count; zero finds is not a negative label.
-Rockfall search suggestions are spaced 50 m apart and excluded within 25 m of direct boulder
+Rockfall search suggestions are spaced 50 m apart and excluded within 50 m of direct boulder
 candidates by default. These policies also apply to previously published candidates. Search areas can also be
 created manually and cannot contain other places.
 

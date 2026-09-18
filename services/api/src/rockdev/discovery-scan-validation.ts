@@ -58,8 +58,14 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
        run.statistics.maximumBoulderHeightMetres!==(payload.configuration.maximumBoulderHeightMetres??discoveryScanConfiguration.maximumBoulderHeightMetres)))
       discoveryFail("scan_height_policy_binding","detector run differs from its issued boulder height range");
     if(run.engine==="GEOMETRY") {
-      if(payload.configuration.policyVersion===discoveryScanConfiguration.policyVersion&&run.statistics.apronPolicy!==discoveryApronPolicy)
-        discoveryFail("scan_apron_policy_binding","geometric run does not attest connected gentle ground below the source cliff");
+      if(payload.configuration.policyVersion===discoveryScanConfiguration.policyVersion) {
+        if(run.statistics.apronPolicy!==discoveryApronPolicy||
+          run.statistics.apronMinimumSourceHeightExclusiveMetres!==discoveryScanConfiguration.minimumRockfallSourceHeightExclusiveMetres)
+          discoveryFail("scan_apron_policy_binding","geometric run does not attest the issued rockfall source and connected-base policy");
+        if(run.statistics.minimumLowCliffHeightMetres!==discoveryScanConfiguration.minimumLowCliffHeightMetres||
+          run.statistics.maximumLowCliffHeightMetres!==discoveryScanConfiguration.maximumLowCliffHeightMetres)
+          discoveryFail("scan_short_cliff_policy_binding","geometric run differs from its issued short-cliff height range");
+      }
       continue;
     }
     const config=payload.configuration,stats=run.statistics,window=Number(config[terrain?"terrainWindowPixels":"visualWindowPixels"]??256);

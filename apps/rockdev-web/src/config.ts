@@ -34,7 +34,7 @@ export function drawpileSessionUrl(clientOrigin: string, sessionUlid: string): s
   }
   const validatedOrigin = configuredDrawpileClientUrl(clientOrigin);
   if (!validatedOrigin) throw new Error("Drawpile client origin is required.");
-  const url = new URL("/", validatedOrigin);
+  const url = new URL("/drawpile/", validatedOrigin);
   url.searchParams.set("session", sessionUlid);
   return url.href;
 }

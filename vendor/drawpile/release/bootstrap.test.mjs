@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { bootstrapDrawpile } from "./bootstrap.mjs";
+
+test("Drawpile web entry preserves the selected session through its root redirect", async () => {
+  const nginx = await readFile(new URL("./nginx.conf", import.meta.url), "utf8");
+  assert.match(nginx, /return 302 https:\/\/rockdevdraw\.topomare\.de\/drawpile\/\$is_args\$args;/u);
+});
 
 test("production bootstrap applies exact policy and sole service account", async () => {
   let policy;

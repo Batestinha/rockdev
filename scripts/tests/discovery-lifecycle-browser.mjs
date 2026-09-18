@@ -2,7 +2,7 @@
 // Retained native/API responses supply read data. Writes are intercepted in this
 // process only; backend persistence is covered by separate PostGIS tests.
 import assert from "node:assert/strict";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
@@ -14,9 +14,9 @@ if(!/^http:\/\/127\.0\.0\.1:\d+$/u.test(base))throw new Error("A loopback develo
 const output=process.env.ROCKDEV_DISCOVERY_BROWSER_OUTPUT;
 if(!output||!isAbsolute(output))throw new Error("Set an explicit absolute output artifact directory");
 await mkdir(output,{recursive:true});
-const {reviewCandidate,zeroStatus}=await import('./workspace-discovery-fixtures.mjs');
+const {reviewCandidate,reviewedPlace,zeroStatus}=await import('./workspace-discovery-fixtures.mjs');
 const lidar={detail:reviewCandidate,status:zeroStatus};
-const feedback={revision:1,policy:{manualMatchDistanceMetres:5,rockfallSpacingMetres:50,rockfallDirectExclusionMetres:25,rockfallFeedbackRadiusMetres:50,trainingCooldownMinutes:60},feedback:{APPLIED:2,WAITING_SOURCE:1}};
+const feedback={revision:1,policy:{manualMatchDistanceMetres:5,rockfallSpacingMetres:50,rockfallDirectExclusionMetres:50,rockfallFeedbackRadiusMetres:50,trainingCooldownMinutes:60},feedback:{APPLIED:2,WAITING_SOURCE:1}};
 const failures=[],writes=[],checks=[];
 const profile=await mkdtemp(join(output,"chromium-"));
 const browser=spawn("/home/sidecar/.local/bin/chromium",["--headless=new","--no-sandbox","--disable-dev-shm-usage",
@@ -45,9 +45,15 @@ async function intercept({requestId,request}) {
       if(request.method==='POST'){const body=JSON.parse(request.postData);assert.equal(body.expectedRevision,feedback.revision);writes.push({path,body});feedback.policy=body.policy;feedback.revision++;}
       return await fulfill(requestId,feedback);
     }
-    if(path==="/api/v5/rockdev/detector/observations") {
-      const body=JSON.parse(request.postData);assert.equal(body.method,"REVIEW");assert.equal(body.presence,"UNCERTAIN");
-      writes.push({path,body});return await fulfill(requestId,{objectId:body.objectId,observationId:randomUUID(),revision:1,replayed:false});
+    if(path===`/api/v7/rockdev/detector/candidates/${reviewCandidate.candidateId}/review`&&request.method==='POST') {
+      const body=JSON.parse(request.postData),place=reviewedPlace(body);writes.push({path,body});
+      return await fulfill(requestId,{place,replayed:false});
+    }
+    if(path==="/api/v4/rockdev/places/30000000-0000-4000-8000-000000000001/media") {
+      return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.place-media.v2',
+        placeId:'30000000-0000-4000-8000-000000000001',scopeKind:'BOULDER',acceptsNewBoulderMedia:true,
+        capabilities:{canAddBoulder:false,canAddPhoto:true,canDrawTopo:false,isAdmin:false},
+        boulders:[{id:'30000000-0000-4000-8000-000000000001',parentPlaceId:null,name:'Fixture boulder',source:'DIRECT',createdAt:'2026-09-18T12:00:00.000Z',photos:[]}]});
     }
     throw new Error(`Unrecognized API boundary: ${path}`);
   }catch(error){failures.push({url:request.url,error:String(error)});await fulfill(requestId,{message:"Development proof boundary rejected"},502).catch(()=>{});}
@@ -78,12 +84,21 @@ try {
   await eventually(()=>evaluate("!!window.discoveryFixture&&document.body.textContent.includes('No held-out evaluations yet')"));
   assert(await evaluate("document.body.textContent.includes('Ranking score 0.80')&&document.body.textContent.includes('uncertainty unverified')"));
   await clickButton("Locate on map");assert.deepEqual(await evaluate("window.discoveryFixture.located"),lidar.detail.location.coordinates);checks.push("Locate retains the selected physical coordinate");
-  await action("document.querySelector('details').open=true");
-  await clickButton("Object is present");await eventually(()=>evaluate("document.body.textContent.includes('Add a current field photo and capture GPS')"));
-  assert.equal(writes.length,0);checks.push("Presence cannot be confirmed without a current photo and GPS");
+  assert(await evaluate("document.body.textContent.includes('Review into a development place')&&!document.body.textContent.includes('Field observation')"));
+  assert(await evaluate("!!document.querySelector('input[aria-label=\"Choose boulder photos\"]:not(:disabled)')"));
+  checks.push("Candidate review offers optional place photos without the retired field-observation form");
   await snapshot("review-desktop");
-  await clickButton("Save uncertain observation");await eventually(()=>Promise.resolve(writes.some(w=>w.body.method==="REVIEW")));
-  checks.push("Uncertain review emits no presence truth or geological assertion");
+  await action("window.discoveryFixture.setOnline(false)");
+  await eventually(()=>evaluate(`${button("Save as development place")}.disabled`));
+  checks.push("Offline state prevents an immediate candidate review write");
+  await action("window.discoveryFixture.setOnline(true)");
+  await eventually(()=>evaluate(`!${button("Save as development place")}.disabled`));
+  await select('Reviewed place stage','In development · early');
+  await clickButton("Save as development place");
+  await eventually(()=>Promise.resolve(writes.some(w=>w.path.endsWith('/review'))));
+  await eventually(()=>evaluate("document.body.textContent.includes('No photos yet. Add them now or return later.')"));
+  const review=writes.find(w=>w.path.endsWith('/review'));assert.equal(review.body.lifecycle,'DEVELOPMENT_STARTED');
+  checks.push("Candidate saves as an early development place without requiring a photo");
   assert(await evaluate("!document.body.textContent.includes('Teach discovery from source evidence')&&!document.body.textContent.includes('Save object annotation')"));
   checks.push("The manual source-teaching workflow is absent");
   await eventually(()=>evaluate("Number(document.querySelector('input[aria-label=\"Manual boulder matching distance (m)\"]')?.value)===5"));
@@ -95,9 +110,6 @@ try {
   await snapshot("review-mobile");
   const layout=await evaluate("({width:innerWidth,scrollWidth:document.documentElement.scrollWidth})");
   assert(layout.scrollWidth<=layout.width+1,`Review overflows its mobile viewport: ${JSON.stringify(layout)}`);checks.push("390px mobile review has no horizontal document overflow");
-  await action("window.discoveryFixture.setOnline(false)");
-  await eventually(()=>evaluate(`${button("Object is present")}.disabled&&[...document.querySelectorAll('button')].filter(b=>['Save object annotation','Save window review'].includes(b.textContent.trim())).every(b=>b.disabled)`));
-  checks.push("Offline state disables observations and removes or disables source annotation writes");
   assert.equal(failures.length,0,JSON.stringify(failures));
   completed=true;
   console.log(JSON.stringify({completed:true,checks,output}));

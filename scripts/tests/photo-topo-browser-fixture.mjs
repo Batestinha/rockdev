@@ -1,0 +1,80 @@
+// Local-only protected-media and Drawpile boundary. The browser runs the real UI.
+import { randomUUID } from 'node:crypto';
+import { RockdevPlaceMediaResponseSchema, RockdevTopoStartResponseSchema } from '@topomare/rockdev-contracts';
+export const fixtureSession = '01arz3ndektsv4rrffq69g5fav';
+const time = '2026-09-18T12:00:00.000Z';
+export function photoTopoFixture(fulfill, base, raster) {
+  const places = new Map(), uploads = new Map(), photos = new Map(), documents = new Map();
+  const writes = [];
+  let lostCompletion = false;
+  return { places, writes, async handle(requestId, request) {
+    const path = new URL(request.url).pathname;
+    if (path === '/__photo_fixture__/image') { await fulfill(requestId, raster, 200, 'image/png'); return true; }
+    if (path === '/drawpile/') { await fulfill(requestId, Buffer.from('<p>Local Drawpile boundary</p>'), 200, 'text/html'); return true; }
+    let match = path.match(/^\/api\/v4\/rockdev\/places\/([^/]+)\/media$/u);
+    if (match && places.has(match[1])) {
+      const place = places.get(match[1]);
+      for (const doc of documents.values()) {
+        doc.reads++;
+        if (doc.reads > 1) { doc.record.state = 'ACTIVE'; doc.record.drawpileSessionUlid = fixtureSession; }
+        if (doc.reads > 3) for (const line of doc.record.lines) line.drawpileLayerId = 42;
+        if (doc.record.latestExport && doc.reads > 5) Object.assign(doc.record.latestExport, {state:'SUCCEEDED',publicationState:'RECEIPTED'});
+      }
+      await fulfill(requestId, RockdevPlaceMediaResponseSchema.parse({schemaVersion:2,contract:'topomare.rockdev.place-media.v2',
+        placeId:place.placeId,scopeKind:'BOULDER',acceptsNewBoulderMedia:place.lifecycle !== 'BUSTED',
+        capabilities:{canAddBoulder:false,canAddPhoto:true,canDrawTopo:true,isAdmin:false},
+        boulders:[{id:place.placeId,parentPlaceId:null,name:place.name,source:'DIRECT',createdAt:time,
+          photos:[...photos.values()].filter(photo=>photo.placeId===place.placeId).map(photo=>photo.record)}]})); return true;
+    }
+    match = path.match(/^\/api\/v1\/rockdev\/boulders\/([^/]+)\/photo-uploads$/u);
+    if (match && request.method === 'POST') {
+      const body = JSON.parse(request.postData); writes.push({path,body});
+      let upload = [...uploads.values()].find(item => item.body.mutationId === body.mutationId);
+      if (!upload) { upload = {id:randomUUID(),photoId:randomUUID(),body,placeId:match[1]}; uploads.set(upload.id,upload); }
+      await fulfill(requestId,{uploadId:upload.id,stagedObjectKey:`staged/${upload.id}`,uploadMethod:'PUT',requiredHeaders:{},
+        uploadUrl:`${base}/__photo_fixture__/upload/${upload.id}`,expiresAt:'2099-09-18T12:00:00.000Z'}); return true;
+    }
+    match = path.match(/^\/__photo_fixture__\/upload\/([^/]+)$/u);
+    if (match && request.method === 'PUT') { writes.push({path}); uploads.get(match[1]).uploaded=true; await fulfill(requestId,{}); return true; }
+    match = path.match(/^\/api\/v1\/rockdev\/photo-uploads\/([^/]+)\/complete$/u);
+    if (match && request.method === 'POST') {
+      writes.push({path}); const upload=uploads.get(match[1]);
+      if (!upload.uploaded) throw Error('Completion before bytes');
+      if (!photos.has(upload.photoId)) photos.set(upload.photoId,{placeId:upload.placeId,record:{id:upload.photoId,source:'DIRECT',
+        blobSha256:upload.body.sha256,canonicalPixelSha256:'c'.repeat(64),mimeType:upload.body.mimeType,width:upload.body.width,height:upload.body.height,
+        capturedAt:time,frozen:false,uploadedByCurrentUser:true,canDelete:true,canStartTopo:true}});
+      if (!lostCompletion) { lostCompletion=true; await fulfill(requestId,{message:'Fixture completion response lost'},503); return true; }
+      await fulfill(requestId,{uploadId:upload.id,photoId:upload.photoId,blobSha256:upload.body.sha256,completedAt:time}); return true;
+    }
+    match = path.match(/^\/api\/v1\/rockdev\/photos\/([^/]+)\/read-authorization$/u);
+    if (match) { await fulfill(requestId,{sha256:photos.get(match[1]).record.blobSha256,url:`${base}/__photo_fixture__/image`,expiresAt:'2099-09-18T12:00:00.000Z'}); return true; }
+    match = path.match(/^\/api\/v1\/rockdev\/photos\/([^/]+)\/topo$/u);
+    if (match && request.method === 'POST') {
+      writes.push({path,body:JSON.parse(request.postData)});
+      const photo=photos.get(match[1]).record,id=randomUUID();
+      photo.frozen=true;photo.canDelete=false;photo.canStartTopo=false;
+      photo.drawing={id,state:'PENDING_PROVISION',canRequestExport:true,lines:[]};documents.set(id,{record:photo.drawing,reads:0});
+      await fulfill(requestId,RockdevTopoStartResponseSchema.parse({drawingDocumentId:id,created:true,photoBlobSha256:photo.blobSha256,
+        backgroundPixelSha256:photo.canonicalPixelSha256,provisioningIdempotencyKey:id,bootstrapContractSha256:'b'.repeat(64),state:'PENDING_PROVISION',
+        bootstrapContract:{schemaVersion:2,drawingDocumentId:id,photoId:photo.id,backgroundBlobId:randomUUID(),backgroundBlobSha256:photo.blobSha256,
+          backgroundPixelSha256:photo.canonicalPixelSha256,sessionAlias:'topo-'+id.replaceAll('-','').slice(0,19),adminDescription:'fixture',
+          adminDescriptionSha256:'a'.repeat(64),resetThreshold:0,photoLayer:{role:'PHOTO',position:'BOTTOM',writePolicy:'OPERATOR_ONLY',locked:true},
+          routeLayerPolicy:'AUTHENTICATED_ROUTE_BRUSH_ONLY',annotationPolicy:'REJECT_AT_EXPORT',putImagePolicy:'OPERATOR_ONLY'}})); return true;
+    }
+    match = path.match(/^\/api\/v1\/rockdev\/drawing-documents\/([^/]+)\/lines$/u);
+    if (match && request.method === 'POST') {
+      const body=JSON.parse(request.postData);writes.push({path,body}); const doc=documents.get(match[1]);
+      const line={id:body.mutationId,semanticLayerId:randomUUID(),stableCode:'R001',label:body.label,problemName:body.problemName,state:'ACTIVE'};
+      doc.record.lines.push(line);
+      await fulfill(requestId,{lineId:line.id,stableCode:line.stableCode,semanticLayerId:line.semanticLayerId,replayed:false});return true;
+    }
+    match = path.match(/^\/api\/v1\/rockdev\/drawing-documents\/([^/]+)\/exports$/u);
+    if (match && request.method === 'POST') {
+      writes.push({path});const doc=documents.get(match[1]),exportJobId=randomUUID();
+      doc.record.canRequestExport=false;doc.reads=4;
+      doc.record.latestExport={exportJobId,state:'QUEUED',publicationState:'NOT_READY',requestedAt:time};
+      await fulfill(requestId,{...doc.record.latestExport,drawingDocumentId:match[1],replayed:false});return true;
+    }
+    return false;
+  }};
+}

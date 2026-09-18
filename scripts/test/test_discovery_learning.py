@@ -217,7 +217,7 @@ class DiscoveryLearningTests(unittest.TestCase):
         self.assertIn("HEIGHT_UNVERIFIED",result["run"]["candidates"][0]["reviewFlags"])
         self.assertIn("HEIGHT_RANGE_REVIEW_REQUIRED",result["run"]["candidates"][0]["reviewFlags"])
         self.assertEqual(result["run"]["statistics"]["minimumBoulderHeightMetres"],2.)
-        self.assertEqual(result["run"]["statistics"]["maximumBoulderHeightMetres"],5.)
+        self.assertEqual(result["run"]["statistics"]["maximumBoulderHeightMetres"],10.)
         self.assertTrue(result["run"]["statistics"]["heightRangeReviewRequired"])
         self.assertEqual(result["run"]["statistics"]["modelSha256"],reference["sha256"])
         self.assertEqual(result["run"]["statistics"]["snapshotSha256"],snapshot_sha)
@@ -270,9 +270,9 @@ class DiscoveryLearningTests(unittest.TestCase):
         self.assertNotIn("reviewFlags",prediction)
 
     def test_learned_scan_validates_the_same_boulder_height_range(self):
-        self.assertEqual(ml.boulder_height_range({}),(2.,5.))
+        self.assertEqual(ml.boulder_height_range({}),(2.,10.))
         self.assertEqual(ml.boulder_height_range({"maximumBoulderHeightMetres":4.}),(2.,4.))
-        for maximum in (1.5,5.01,float("nan"),True):
+        for maximum in (1.5,10.01,float("nan"),True):
             with self.subTest(maximum=maximum),self.assertRaisesRegex(ValueError,"height range"):
                 ml.boulder_height_range({"maximumBoulderHeightMetres":maximum})
 

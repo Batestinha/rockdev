@@ -1,9 +1,7 @@
-import { z } from "zod";
 import {
   DiscoveryPlaceReviewRequestSchema,RockdevPlaceMutationResponseSchema,type DiscoveryPlaceReviewRequest,
-  DiscoveryCandidateSchema, DiscoveryMapPageSchema, DiscoveryStatusSchema, DiscoveryObservationRequestSchema,
-  RockdevDetectorEvidenceIntentRequestSchema, RockdevDetectorEvidenceIntentResponseSchema, RockdevDetectorEvidenceCompletionResponseSchema,
-  type DiscoveryMapMarker, type DiscoveryKind, type DiscoveryObservationRequest, type RockdevDetectorEvidenceIntentRequest,
+  DiscoveryCandidateSchema, DiscoveryMapPageSchema, DiscoveryStatusSchema,
+  type DiscoveryMapMarker, type DiscoveryKind,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 
@@ -44,18 +42,6 @@ export async function loadDetectorCandidate(id:string,signal:AbortSignal) {
   const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}?includeFeedback=true`,{signal}));
   if(candidate.candidateId!==id)throw new Error("Candidate details do not match this selection");return candidate;
 }
-export async function uploadDetectorEvidence(objectId:string,file:File,input:RockdevDetectorEvidenceIntentRequest) {
-  const request=RockdevDetectorEvidenceIntentRequestSchema.parse(input);
-  const intent=RockdevDetectorEvidenceIntentResponseSchema.parse(await discoveryPost(`/v5/rockdev/detector/objects/${encodeURIComponent(objectId)}/evidence`,request));
-  const response=await fetch(intent.uploadUrl,{method:intent.uploadMethod,headers:new Headers(intent.requiredHeaders),body:file,redirect:"error"});
-  if(!response.ok)throw new Error(`Protected field photo upload failed (${response.status})`);
-  return RockdevDetectorEvidenceCompletionResponseSchema.parse(await discoveryPost(`/v5/rockdev/detector/evidence/${intent.evidenceUploadId}/complete`,{}));
-}
-export async function submitDetectorReview(input:DiscoveryObservationRequest) {
-  return z.object({objectId:z.string().uuid(),observationId:z.string().uuid(),revision:z.number().int(),replayed:z.boolean()}).strict()
-    .parse(await discoveryPost("/v5/rockdev/detector/observations",DiscoveryObservationRequestSchema.parse(input)));
-}
-
 export async function reviewCandidateAsPlace(id:string,input:DiscoveryPlaceReviewRequest) {
   return RockdevPlaceMutationResponseSchema.parse(await discoveryPost(`/v7/rockdev/detector/candidates/${encodeURIComponent(id)}/review`,DiscoveryPlaceReviewRequestSchema.parse(input)));
 }

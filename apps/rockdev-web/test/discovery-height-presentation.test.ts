@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { DetectorReviewPanel } from "../src/DetectorReviewPanel.js";
+import { PhotoUploadsProvider } from "../src/PhotoUploads.js";
 import { MapLegend } from "../src/MapLegend.js";
 
 function candidate(heightMetres:number|null,exclusionReasons:string[]=[],candidateKind:DiscoveryCandidate["candidateKind"]="BOULDER") {
@@ -20,16 +21,16 @@ function candidate(heightMetres:number|null,exclusionReasons:string[]=[],candida
 }
 
 function render(value:DiscoveryCandidate) {
-  return renderToStaticMarkup(createElement(DetectorReviewPanel,{online:false,candidate:value}));
+  return renderToStaticMarkup(createElement(PhotoUploadsProvider, {children: createElement(DetectorReviewPanel,{online:false,candidate:value})}));
 }
 
 describe("discovery height review presentation",()=>{
   it("retains an above-limit measured height and uncertainty beside the authoritative exclusion",()=>{
-    const html=render(candidate(7.4,["BOULDER_HEIGHT_ABOVE_MAXIMUM"]));
-    expect(html).toContain("7.4 m");
+    const html=render(candidate(12.4,["BOULDER_HEIGHT_ABOVE_MAXIMUM"]));
+    expect(html).toContain("12.4 m");
     expect(html).toContain("±0.3 m");
-    expect(html).toContain("Boulder predictions require an exposed height of 2–5 m");
-    expect(html).toContain("exceeds the 5 m maximum");
+    expect(html).toContain("Boulder predictions require an exposed height of 2–10 m");
+    expect(html).toContain("exceeds the 10 m maximum");
     expect(html).not.toContain("BOULDER_HEIGHT_ABOVE_MAXIMUM");
   });
   it("keeps unmeasured confirmed objects unverified instead of presenting a qualifying height",()=>{
@@ -38,14 +39,14 @@ describe("discovery height review presentation",()=>{
     expect(html).toContain("uncertainty unverified");
     expect(html).toContain("even when the object is confirmed present");
   });
-  it.each([2,5])("shows the accepted %s m endpoint without adding a local exclusion",height=>{
+  it.each([2,10])("shows the accepted %s m endpoint without adding a local exclusion",height=>{
     const html=render(candidate(height));
     expect(html).toContain(`${height.toFixed(1)} m`);
     expect(html).not.toContain("Prediction requires review or is excluded");
   });
   it("keeps the range notice specific to boulders and short cliffs",()=>{
-    expect(render(candidate(3,[],"LOW_CLIFF"))).toContain("Short-cliff predictions require an exposed height of 2–5 m");
-    expect(render(candidate(12,[],"CLIFF_TO_APRON"))).not.toContain("predictions require an exposed height of 2–5 m");
+    expect(render(candidate(3,[],"LOW_CLIFF"))).toContain("Short-cliff predictions require an exposed height of 2–10 m");
+    expect(render(candidate(21,[],"CLIFF_TO_APRON"))).not.toContain("predictions require an exposed height of 2–10 m");
   });
   it("groups possible objects separately from plausible search locations in the rendered legend",()=>{
     const html=renderToStaticMarkup(createElement(MapLegend,{candidates:true}));
@@ -53,10 +54,10 @@ describe("discovery height review presentation",()=>{
     const location=html.match(/role="group" aria-label="Plausible location to find boulders">([\s\S]*?)<\/div>/)?.[1];
     expect(direct).toContain("Boulder candidate");
     expect(direct).toContain("Short cliff · gentle base");
-    expect(direct).toContain("2–5 m exposed height");
+    expect(direct).toContain("2–10 m exposed height");
     expect(direct).not.toContain("Rockfall from adjacent cliff");
     expect(location).toContain("Rockfall from adjacent cliff");
-    expect(location).toContain("Source cliff over 5 m");
+    expect(location).toContain("Source cliff over 20 m");
     expect(location).not.toContain("Boulder candidate");
     expect(location).not.toContain("Short cliff · gentle base");
   });
@@ -79,7 +80,7 @@ describe("discovery height review presentation",()=>{
     expect(html).toContain("Rockfall from adjacent cliff");
     expect(html).toContain("does not establish that an individual boulder is present");
     expect(html).toContain("Source cliff height</th><td>22.8 m");
-    expect(html).toContain("source cliff height strictly above 5 m");
+    expect(html).toContain("source cliff height strictly above 20 m");
     expect(html).toContain("Apron slope");
     expect(html).not.toContain("Rockfall setting is present");
     expect(html).not.toContain("Rockfall setting is absent");
@@ -90,11 +91,11 @@ describe("discovery height review presentation",()=>{
   });
   it.each([
     [null,"APRON_SOURCE_HEIGHT_UNVERIFIED","Source cliff height is unverified"],
-    [5,"APRON_SOURCE_HEIGHT_NOT_ABOVE_SHORT_CLIFF_MAXIMUM","Source cliff height is 5 m or less"],
+    [20,"APRON_SOURCE_HEIGHT_NOT_ABOVE_ROCKFALL_MINIMUM","Source cliff height is 20 m or less"],
   ] as const)("explains a withheld rockfall location with %s m source height",(height,reason,explanation)=>{
     const html=render(candidate(height,[reason],"CLIFF_TO_APRON"));
     expect(html).toContain(explanation);
     expect(html).not.toContain(reason);
-    expect(html).toContain("strictly above 5 m");
+    expect(html).toContain("strictly above 20 m");
   });
 });

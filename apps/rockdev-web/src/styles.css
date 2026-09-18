@@ -146,6 +146,11 @@ body {
 
 .google-map-error { margin-top: 8px; }
 .google-place-map { contain: layout; }
+.google-map-navigation { position: absolute; z-index: 5; top: 10px; left: 10px; }
+.google-map-navigation button { display: block; width: 29px; height: 29px; border: 0; border-bottom: 1px solid #ddd;
+  padding: 0; background: #fff; color: #263238; font: 700 20px/29px sans-serif; cursor: pointer; }
+.google-map-navigation button:last-child { border-bottom: 0; font-size: 14px; }
+.google-map-navigation button:hover, .google-map-navigation button:focus-visible { background: #f2f2f2; outline: 2px solid #1677ff; outline-offset: -2px; }
 
 .rockdev-boundary-map .site-map {
   height: clamp(320px, 48dvh, 520px);
@@ -487,6 +492,14 @@ body {
 .offline-unlock-card {
   width: min(100%, 440px);
 }
+
+.photo-picker { margin-block: 12px; min-width: 0; }
+.photo-file-input { display: none; }
+.photo-upload-list { display: grid; gap: 10px; margin-top: 10px; }
+.photo-upload-item { display: flex; align-items: flex-start; gap: 10px; min-width: 0; }
+.photo-upload-detail { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.photo-upload-item .ant-image { flex: 0 0 72px; }
+.candidate-place-review > .ant-alert { margin-bottom: 12px; }
 
 .drawpile-embed {
   width: 100%;

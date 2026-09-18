@@ -9,7 +9,8 @@ import {
   RockdevPlaceMediaResponseSchema,
   RockdevTopoStartResponseSchema,
   type RockdevLineCreateRequest,
-  type RockdevPhotoUploadIntentRequest,
+    type RockdevPhotoUploadIntentRequest,
+    type RockdevPhotoUploadIntentResponse,
   type RockdevTopoStartRequest,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
@@ -43,6 +44,12 @@ export async function uploadPhoto(
   file: File,
   declaration: RockdevPhotoUploadIntentRequest,
 ) {
+  const intent = await createPhotoUpload(boulderId, declaration);
+  await putPhotoUpload(intent, file);
+  return completePhotoUpload(intent.uploadId);
+}
+
+export async function createPhotoUpload(boulderId: string, declaration: RockdevPhotoUploadIntentRequest) {
   const intentResponse = await apiRequest(
     `/v1/rockdev/boulders/${encodeURIComponent(boulderId)}/photo-uploads`,
     {
@@ -53,6 +60,10 @@ export async function uploadPhoto(
   );
   if (!intentResponse.ok) throw await responseError(intentResponse);
   const intent = RockdevPhotoUploadIntentResponseSchema.parse(await intentResponse.json());
+  return intent;
+}
+
+export async function putPhotoUpload(intent: RockdevPhotoUploadIntentResponse, file: File) {
   const uploadHeaders = new Headers(intent.requiredHeaders);
   const uploaded = await fetch(intent.uploadUrl, {
     method: intent.uploadMethod,
@@ -61,8 +72,11 @@ export async function uploadPhoto(
     redirect: "error",
   });
   if (!uploaded.ok) throw new Error(`protected-media upload failed (${uploaded.status})`);
+}
+
+export async function completePhotoUpload(uploadId: string) {
   const completionResponse = await apiRequest(
-    `/v1/rockdev/photo-uploads/${encodeURIComponent(intent.uploadId)}/complete`,
+    `/v1/rockdev/photo-uploads/${encodeURIComponent(uploadId)}/complete`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },

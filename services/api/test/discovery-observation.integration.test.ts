@@ -10,6 +10,8 @@ import {
 } from "@topomare/rockdev-contracts";
 import type { DatabasePool } from "../src/database.js";
 import { createServer } from "../src/server.js";
+import { DiscoveryEvidenceService } from "../src/rockdev/discovery-evidence-service.js";
+import { DiscoveryObservationService } from "../src/rockdev/discovery-observation-service.js";
 import { DiscoveryService } from "../src/rockdev/discovery-service.js";
 import { RockdevPlaceService } from "../src/rockdev/place-service.js";
 import type { RockdevMediaGateway } from "../src/rockdev/photo-service.js";
@@ -73,7 +75,7 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
     await discoveryDatabaseFixture(file!,async(_c,pool)=>{
       const server=http(pool,randomUUID());
       try {
-        for(const path of ["objects","scenes/fixture/mark","scenes/fixture/annotations","scan-area","learning/train"]){
+        for(const path of ["objects","scenes/fixture/mark","scenes/fixture/annotations","scan-area","learning/train","observations",`objects/${randomUUID()}/evidence`,`evidence/${randomUUID()}/complete`]){
           const response=await server.inject({method:"POST",url:`/v5/rockdev/detector/${path}`,headers,payload:{}});
           expect(response.statusCode,path).toBe(404);
         }
@@ -107,7 +109,7 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
     });} finally {vi.unstubAllEnvs();await rm(root,{recursive:true,force:true});}
   },30_000);
 
-  it("binds verified field geology to this observer, object and visit without a post-scan veto",async()=>{
+  it("preserves historical field evidence binding and observation reads after retiring writes",async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const actor=randomUUID(),photoSha=discoveryDigest(randomUUID()),observedAt=new Date(Date.now()-1000).toISOString();
       const gateway:RockdevMediaGateway={
@@ -118,18 +120,18 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
         authorizeRead:async()=>{throw new Error("not exercised");},
       };
       const server=http(pool,actor,gateway);
-      const post=(path:string,body:unknown)=>server.inject({method:"POST",url:`/v5/rockdev/detector/${path}`,headers,payload:body as object});
+      const evidenceService = new DiscoveryEvidenceService(pool,gateway);
+      const observations = new DiscoveryObservationService(pool,new DiscoveryService(pool).learning);
       try {
         const location=await point(c,31000,-25000),footprint=await polygon(c,[30998,-25002,31002,-24998]);
         const objectId=randomUUID();
         await c.query("INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint) VALUES($1,'BOULDER',ST_GeomFromGeoJSON($2),ST_GeomFromGeoJSON($3))",[objectId,JSON.stringify(location),JSON.stringify(footprint)]);
-        const upload=await post(`objects/${objectId}/evidence`,{mutationId:randomUUID(),fileName:"field.jpg",sha256:photoSha,
+        const upload=await evidenceService.createEvidenceIntent(actor,objectId,{mutationId:randomUUID(),fileName:"field.jpg",sha256:photoSha,
           byteSize:100,mimeType:"image/jpeg",width:64,height:64,capturedAt:observedAt});
-        expect(upload.statusCode,upload.body).toBe(200);
-        const completed=await post(`evidence/${upload.json().evidenceUploadId}/complete`,{});
-        expect(completed.statusCode,completed.body).toBe(200);const evidenceId=completed.json().evidenceId as string;
-        expect(completed.json().blobSha256).toBe(photoSha);
-        expect((await post(`evidence/${upload.json().evidenceUploadId}/complete`,{})).json()).toMatchObject({evidenceId,replayed:true});
+        const completed=await evidenceService.completeEvidence(actor,upload.evidenceUploadId,{});
+        const evidenceId=completed.evidenceId;
+        expect(completed.blobSha256).toBe(photoSha);
+        expect(await evidenceService.completeEvidence(actor,upload.evidenceUploadId,{})).toMatchObject({evidenceId,replayed:true});
         const evidence:GeologicalEvidence={evidenceId,sourceId:`field:${evidenceId}`,sourceSha256:photoSha,method:"FIELD_OBSERVATION",
           scope:"OBJECT",strength:"STRONG",description:"Complete footprint examined: fine sediment only, no coherent rock blocks.",
           observedAt,scaleDenominator:null,uncertainty:"Directly inspected exposed footprint."};
@@ -141,32 +143,28 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
           {...evidence,evidenceId:randomUUID()},{...evidence,observedAt:new Date(Date.parse(observedAt)-1).toISOString()},
           {...evidence,scope:"UNIT"},{...evidence,method:"OBJECT_ANALYSIS"}];
         for(const invalid of invalidEvidence) {
-          const result=await post("observations",{...observation,requestId:randomUUID(),geologicalAssessment:{...assessment,
-            contexts:[{...assessment.contexts[0],evidence:[invalid]}]}});
-          expect(result.statusCode,result.body).toBe(409);expect(result.json().error).toBe("geological_evidence_binding");
+          await expect(observations.observe(actor,{...observation,requestId:randomUUID(),geologicalAssessment:{...assessment,
+            contexts:[{...assessment.contexts[0],evidence:[invalid]}]}})).rejects.toMatchObject({code:"geological_evidence_binding"});
         }
         expect((await c.query("SELECT id FROM rockdev.discovery_observations WHERE object_id=$1",[objectId])).rowCount).toBe(0);
         const foreignObject=randomUUID();
         await c.query("INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint) VALUES($1,'BOULDER',ST_GeomFromGeoJSON($2),ST_GeomFromGeoJSON($3))",[foreignObject,JSON.stringify(location),JSON.stringify(footprint)]);
-        const foreign=await post("observations",{...observation,requestId:randomUUID(),objectId:foreignObject});
-        expect(foreign.json().error).toBe("field_evidence_binding");
-        const distant=await post("observations",{...observation,requestId:randomUUID(),gps:{...observation.gps,location:await point(c,31200,-25000)}});
-        expect(distant.json().error).toBe("gps_distance");
-        const anotherObserver=http(pool,randomUUID(),gateway);
-        try {const foreignActor=await anotherObserver.inject({method:"POST",url:"/v5/rockdev/detector/observations",headers,payload:observation});
-          expect(foreignActor.json().error).toBe("field_evidence_binding");
-        } finally {await anotherObserver.close();}
-        const accepted=await post("observations",observation);
-        expect(accepted.statusCode,accepted.body).toBe(200);expect(accepted.json()).toMatchObject({objectId,revision:1,replayed:false});
+        await expect(observations.observe(actor,{...observation,requestId:randomUUID(),objectId:foreignObject})).rejects.toMatchObject({code:"field_evidence_binding"});
+        await expect(observations.observe(actor,{...observation,requestId:randomUUID(),gps:{...observation.gps,location:await point(c,31200,-25000)}})).rejects.toMatchObject({code:"gps_distance"});
+        await expect(observations.observe(randomUUID(),observation)).rejects.toMatchObject({code:"field_evidence_binding"});
+        const accepted=await observations.observe(actor,observation);
+        expect(accepted).toMatchObject({objectId,revision:1,replayed:false});
         const assessed=(await c.query("SELECT geological_gate,excluded FROM rockdev.discovery_object_assessments WHERE observation_id=$1",[observation.requestId])).rows[0];
         expect(assessed.geological_gate).toMatchObject({decision:"NO_VETO",scoreContribution:0});expect(assessed.excluded).toBe(false);
         expect((await c.query("SELECT presence FROM rockdev.discovery_observations WHERE id=$1",[observation.requestId])).rows[0].presence).toBe("ABSENT");
-        expect((await post("observations",observation)).json()).toMatchObject({revision:1,replayed:true});
-        const mixed=await post("observations",{...observation,requestId:randomUUID(),expectedRevision:1,presence:"UNCERTAIN",
+        expect(await observations.observe(actor,observation)).toMatchObject({revision:1,replayed:true});
+        const mixed=await observations.observe(actor,{...observation,requestId:randomUUID(),expectedRevision:1,presence:"UNCERTAIN",
           geologicalAssessment:{...assessment,composition:"MIXED",conflictingObjectEvidence:true}});
-        expect(mixed.statusCode,mixed.body).toBe(200);
-        expect((await c.query("SELECT geological_gate FROM rockdev.discovery_object_assessments WHERE observation_id=$1",[mixed.json().observationId])).rows[0].geological_gate)
+        expect((await c.query("SELECT geological_gate FROM rockdev.discovery_object_assessments WHERE observation_id=$1",[mixed.observationId])).rows[0].geological_gate)
           .toMatchObject({decision:"NO_VETO",scoreContribution:0});
+        const history = await server.inject({method:"GET",url:`/v5/rockdev/detector/objects/${objectId}/observations`,headers});
+        expect(history.statusCode,history.body).toBe(200);
+        expect(history.body).toContain(evidenceId);
       } finally {await server.close();}
     });
   },30_000);
@@ -309,7 +307,8 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       expect(jobs.find(row=>row.id===oldId)).toMatchObject({state:"COMPLETED",payload:oldPayload});
       const replacement=jobs.find(row=>row.id!==prior.id&&row.id!==oldId)!;
       expect(replacement).toMatchObject({state:"QUEUED",payload:{configuration:{...discoveryScanConfiguration,preserveScenes:true}}});
-      expect(replacement.payload.configuration).toMatchObject({policyVersion:"discovery-v5.7",minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5});
+      expect(replacement.payload.configuration).toMatchObject({policyVersion:"discovery-v5.8",minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:10,
+        maximumLowCliffHeightMetres:10,minimumRockfallSourceHeightExclusiveMetres:20});
       expect(replacement.payload.imagery).toEqual(oldPayload.imagery);
       expect(replacement.payload.terrain).toEqual(oldPayload.terrain);
       expect(await pendingDiscoveryReconciliation(c)).toBe(false);

@@ -2,9 +2,8 @@ import {priorityRulesStatus,previewPriorityRules,applyPriorityRules,advancePrior
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import {
-  UuidSchema, RockdevDetectorEvidenceIntentRequestSchema,
+  UuidSchema,
   DiscoverySourceRegistrationSchema,
-  DiscoveryObservationRequestSchema,
   RockdevGeoJsonPolygonSchema, Sha256Schema,
   DiscoveryWorkerProgressSchema,
   type RockdevPermissionKey,
@@ -15,7 +14,6 @@ import type { RockdevMediaGateway } from "./photo-service.js";
 import type { RockdevPlaceService } from "./place-service.js";
 import { GeographicSearchService } from "./geographic-search-service.js";
 import { DiscoveryService } from "./discovery-service.js";
-import { DiscoveryEvidenceService } from "./discovery-evidence-service.js";
 import { DiscoveryObservationService } from "./discovery-observation-service.js";
 import { discoveryGeologyReference, importDiscoveryGeologySnapshot } from "./discovery-geology-import.js";
 import { NationalRawAssetsService } from "./national-raw-assets-service.js";
@@ -45,7 +43,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     catch(error){if(controller.signal.aborted)return reply;throw error;}
     finally {reply.raw.off('close',disconnected);}
   };
-  const search=new GeographicSearchService(pool,input.places),evidence=new DiscoveryEvidenceService(pool,input.mediaGateway),observations=new DiscoveryObservationService(pool,service.learning,input.places.correctFromObservation.bind(input.places));
+  const search=new GeographicSearchService(pool,input.places),observations=new DiscoveryObservationService(pool,service.learning,input.places.correctFromObservation.bind(input.places));
   const route=(method:"get"|"post",path:string,permission:RockdevPermissionKey,handler:(request:FastifyRequest,reply:FastifyReply,actor:RockdevActor)=>Promise<unknown>,bodyLimit=8*1024**2)=>{
     server[method](path,{bodyLimit},async(request,reply)=>authorize(request,reply,permission,async actor=>{
       try{return await handler(request,reply,actor);}catch(error){return domainError(error,reply);}
@@ -91,13 +89,8 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       SELECT c.id "candidateId",c.object_id "objectId" FROM objects o JOIN rockdev.discovery_candidates c ON c.object_id=o.object_id
       ORDER BY c.created_at DESC,c.id DESC LIMIT 1`,[Id.parse(request.params).id])).rows[0]??null);
   route("post","/v5/rockdev/detector/sources","rockdev.admin",async(request,_reply,actor)=>service.register(DiscoverySourceRegistrationSchema.parse(request.body),actor.topomareUserId));
-  route("post","/v5/rockdev/detector/observations","rockdev.view",async(request,_reply,actor)=>observations.observe(actor.topomareUserId,
-    DiscoveryObservationRequestSchema.refine(value=>value.method==='FIELD'||value.method==='REVIEW','Use ordinary place review or a field observation').parse(request.body)));
+  // Field-photo review writes are retired; immutable observation history remains readable.
   route("get","/v5/rockdev/detector/objects/:id/observations","rockdev.view",async request=>observations.observations(Id.parse(request.params).id));
-  route("post","/v5/rockdev/detector/objects/:id/evidence","rockdev.view",async(request,_reply,actor)=>
-    evidence.createEvidenceIntent(actor.topomareUserId,Id.parse(request.params).id,RockdevDetectorEvidenceIntentRequestSchema.parse(request.body)));
-  route("post","/v5/rockdev/detector/evidence/:id/complete","rockdev.view",async(request,_reply,actor)=>
-    evidence.completeEvidence(actor.topomareUserId,Id.parse(request.params).id,z.object({}).strict().parse(request.body)));
   route("get","/v5/rockdev/detector/geology/reference","rockdev.view",async()=>discoveryGeologyReference());
   route("post","/v5/rockdev/detector/geology/snapshots","rockdev.admin",async(request,_reply,actor)=>
     importDiscoveryGeologySnapshot(pool,request.body,actor.topomareUserId),32*1024**2);

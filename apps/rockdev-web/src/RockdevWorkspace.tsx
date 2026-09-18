@@ -1,3 +1,6 @@
+import { loadOfflineWorkspace } from "./offline-api.js";
+import {PhotoUploadsProvider,PhotoPicker,usePhotoUploads} from './PhotoUploads.js';
+import {manualPhotoKey,pendingPhotos} from './photo-upload-queue.js';
 import {PlaceGroupingEditor} from "./PlaceGroupingEditor.js";
 import {OsmLayerControls,useOsmLayers} from './OsmLayerControls.js';
 import {PlaceDiscoverySource} from './PlaceDiscoverySource.js';
@@ -202,21 +205,18 @@ function contextualChildKinds(kind: RockdevPlaceKind): RockdevPlaceKind[] {
   return [];
 }
 
-export function RockdevWorkspace({
-  active = true,
-  drawpileClientOrigin,
-  drawpileConfigurationError,
-  catalogReviewUrlTemplate,
-  catalogReviewConfigurationError,
-  onBootstrap,
-}: {
+interface RockdevWorkspaceProps {
   active?: boolean;
   drawpileClientOrigin?: string;
   drawpileConfigurationError?: string;
   catalogReviewUrlTemplate?: string;
   catalogReviewConfigurationError?: string;
   onBootstrap?: (bootstrap: RockdevBootstrapV4 | undefined) => void;
-}) {
+}
+export function RockdevWorkspace(props: RockdevWorkspaceProps) {
+  return <PhotoUploadsProvider><RockdevWorkspaceBody {...props}/></PhotoUploadsProvider>;
+}
+function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigurationError,catalogReviewUrlTemplate,catalogReviewConfigurationError,onBootstrap}:RockdevWorkspaceProps) {
   const [workspace,setWorkspace]=useState<TaskWorkspace>(()=>initialLocation().workspace);
   const [placeTab,setPlaceTab]=useState(()=>initialLocation().tab);
   const [layersOpen,setLayersOpen]=useState(false);
@@ -258,6 +258,10 @@ export function RockdevWorkspace({
   const refreshPlaces = useCallback(() => setReloadVersion(current => current + 1), []);
   const [createOpen, setCreateOpen] = useState(false);
   const [createMutationId, setCreateMutationId] = useState<string>();
+  const manualPhotosKey=manualPhotoKey(createMutationId??'new');
+  const {queue:photoUploads,draft:manualPhotos}=usePhotoUploads(manualPhotosKey);
+  const [createdInline,setCreatedInline]=useState<RockdevPlaceV4>();
+  const [queuedInline,setQueuedInline]=useState<{batchId:string;name:string;featureId:string}>();
   const [createParentContextId, setCreateParentContextId] = useState<string>();
   const [parentCandidates, setParentCandidates] = useState<RockdevParentCandidatesResponse>();
   const [parentCandidatesLoading, setParentCandidatesLoading] = useState(false);
@@ -265,6 +269,7 @@ export function RockdevWorkspace({
   const [transitionPlaceRecord, setTransitionPlaceRecord] = useState<RockdevPlaceV4>();
   const [transitionMutationId, setTransitionMutationId] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
+  const creating = useRef(false);
   const [createForm] = Form.useForm<CreateFields>();
   const [transitionForm] = Form.useForm<TransitionFields>();
   const [viewport, setViewport] = useState<RockdevMapViewport>();
@@ -674,7 +679,7 @@ export function RockdevWorkspace({
   }, [detectorReloadVersion, offline.online, reloadVersion]);
 
   useEffect(()=>{
-    setSelectedDetectorCandidate(undefined);setDetectorDetailsError(undefined);
+    setSelectedDetectorCandidate(current=>current?.candidateId===selectedDetectorCandidateId?current:undefined);setDetectorDetailsError(undefined);
     if(!selectedDetectorCandidateId||!offline.online)return;
     const controller=new AbortController();
     void loadDetectorCandidate(selectedDetectorCandidateId,controller.signal).then(candidate=>{
@@ -911,12 +916,32 @@ export function RockdevWorkspace({
     } : undefined,
   [navigationAccuracy, navigationDestination, navigationPosition, navigationRoute]);
 
+  const queuedReceiptStage = offline.queue.find(entry => entry.batch.batchId === queuedInline?.batchId)?.receipt?.stage;
+  const [syncedPlaceError, setSyncedPlaceError] = useState<string>();
+  const [syncedPlaceRetry, setSyncedPlaceRetry] = useState(0);
+  useEffect(() => {
+    if (!queuedInline || queuedReceiptStage !== "APPLIED" || !offline.online) return;
+    let cancelled = false;
+    setSyncedPlaceError(undefined);
+    void loadOfflineWorkspace().then(async workspace => {
+      const assignment = workspace.placeAssignments.find(item => item.sourceFeatureId === queuedInline.featureId);
+      if (!assignment) throw new Error("The sync has finished, but the boulder is not available yet. Try again shortly.");
+      const { place } = await loadPlaceDetail(assignment.placeId);
+      if (cancelled) return;
+      photoUploads.bind(manualPhotosKey, place.placeId);
+      setCreatedInline(place); setQueuedInline(undefined); refreshPlaces();
+    }).catch(caught => { if (!cancelled) setSyncedPlaceError(caught instanceof Error ? caught.message : "Could not open the synced boulder."); });
+    return () => { cancelled = true; };
+  }, [queuedInline, queuedReceiptStage, offline.online, syncedPlaceRetry, photoUploads, manualPhotosKey, refreshPlaces]);
+
   const submitCreate = async () => {
-    if (!createMutationId) return;
-    const values = await createForm.validateFields();
+    if (!createMutationId || creating.current || createdInline || queuedInline) return;
+    creating.current = true;
     setSubmitting(true);
     setError(undefined);
     try {
+      const values = await createForm.validateFields();
+      if (values.kind!=='BOULDER'&&pendingPhotos(manualPhotos).length) throw new Error("Remove the selected photos before creating a different kind of place.");
       if (!creatableKinds.includes(values.kind)) throw new Error("This place kind is not available with your current access");
       const location = {
         type: "Point" as const,
@@ -971,7 +996,8 @@ export function RockdevWorkspace({
         if (selectedParent && (!parentPlace || !parentAssignment)) {
           throw new Error("The selected parent is not assigned in the current field project");
         }
-        await offline.queueOperations([{
+        const selectedPhotos=await photoUploads.offlinePhotos(manualPhotosKey,{referenceKind:'EARLIER_IN_BATCH',creationOperationId:createMutationId});
+        const queued=await offline.queueOperations([{
           kind: "PLACE_CREATE",
           operationId: createMutationId,
           featureId: createMutationId,
@@ -990,12 +1016,22 @@ export function RockdevWorkspace({
             ? { notes: values.notes.trim() } : {}),
           location,
           observedAt: new Date().toISOString(),
-        }]);
+        },...selectedPhotos.operations],selectedPhotos.objects);
+        if(values.kind==='BOULDER'){
+          photoUploads.queued(manualPhotosKey,queued.batchId);
+          setQueuedInline({batchId:queued.batchId,name:values.name,featureId:createMutationId});
+        }
         setActionStatus("Place creation queued. It will appear after Mergin reconciliation.");
       }
       const createdPlace = result?.place;
-      setCreateOpen(false);
-      setCreateMutationId(undefined);
+      const keepPhotoWorkspace=values.kind==='BOULDER';
+      if(createdPlace?.kind==='BOULDER'){
+        photoUploads.bind(manualPhotosKey,createdPlace.placeId);
+        setCreatedInline(createdPlace);
+        if(bootstrap?.capabilities.canAddPhoto)void photoUploads.upload(manualPhotosKey);
+      }
+      setCreateOpen(keepPhotoWorkspace);
+      if(!keepPhotoWorkspace)setCreateMutationId(undefined);
       setCreateParentContextId(undefined);
       setParentCandidates(undefined);
       setDraftMarker(undefined);
@@ -1005,7 +1041,7 @@ export function RockdevWorkspace({
       setState(undefined);
       setSelectedPlaceId(createdPlace?.placeId);
       setSelectedPlaceRecord(createdPlace);
-      setDetailsOpen(createdPlace !== undefined);
+      setDetailsOpen(createdPlace !== undefined && !keepPhotoWorkspace);
       if (createdPlace) {
         setPlaceFeed((current) => current ? {
           ...current,
@@ -1020,6 +1056,7 @@ export function RockdevWorkspace({
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not create location");
     } finally {
+      creating.current = false;
       setSubmitting(false);
     }
   };
@@ -1079,7 +1116,8 @@ export function RockdevWorkspace({
   const openCreate = (kind: RockdevPlaceKind = "REGION", parent?: RockdevPlaceV4, pickedCoordinate?:[number,number]) => {
     setGeometryOpen(false);setPositionOpen(false);setLayersOpen(false);setPanelOpen(true);
     if(pickedCoordinate)setDraftMarker(pickedCoordinate);
-    if(createMutationId){if(pickedCoordinate)createForm.setFieldsValue({longitude:Number(pickedCoordinate[0].toFixed(6)),latitude:Number(pickedCoordinate[1].toFixed(6)),unlocated:false});setCreateOpen(true);return;}
+    if(createdInline||queuedInline){setCreatedInline(undefined);setQueuedInline(undefined);setCreateMutationId(undefined);}
+    if(createMutationId&&!createdInline&&!queuedInline){if(pickedCoordinate)createForm.setFieldsValue({longitude:Number(pickedCoordinate[0].toFixed(6)),latitude:Number(pickedCoordinate[1].toFixed(6)),unlocated:false});setCreateOpen(true);return;}
     const allowedKind = creatableKinds.includes(kind) ? kind : creatableKinds[0];
     if (!allowedKind) return;
     setCreateMutationId(crypto.randomUUID());
@@ -1266,7 +1304,7 @@ export function RockdevWorkspace({
       </Card>
 
       {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={actionStatus} /> : null}
-      {createMutationId&&!createOpen?<Alert className="rockdev-alert" type="info" message="A proposed place draft is retained" action={<Button onClick={()=>openCreate()}>Resume place draft</Button>}/>:null}
+      {createMutationId&&!createOpen?<Alert className="rockdev-alert" type="info" message={createdInline?"A saved boulder photo workspace is available":queuedInline?"Boulder creation is queued for sync":"A proposed place draft is retained"} action={<Button onClick={()=>setCreateOpen(true)}>{createdInline?"Resume photos and topos":queuedInline?"View queued boulder":"Resume place draft"}</Button>}/>:null}
       {positionTarget&&!positionOpen?<Alert className="rockdev-alert" type="info" message={`Position draft for ${positionTarget.name}`}
         action={<Button onClick={showPositionDraft}>Resume position</Button>}/>:null}
       {geometryIntent&&!geometryOpen?<Alert className="rockdev-alert" type="info" message="A boundary draft is retained"
@@ -1612,7 +1650,20 @@ export function RockdevWorkspace({
             </section>
           ) : null}
 
-          <WorkspacePanel open={createOpen} title="Propose a place" onClose={()=>setCreateOpen(false)}>
+          <WorkspacePanel open={createOpen} title={createdInline?createdInline.name:queuedInline?queuedInline.name:"Propose a place"} onClose={()=>setCreateOpen(false)}>
+            {createdInline?<>
+              <Alert type="success" message="Boulder saved" description="Add photos and topos now or return later." action={<Button onClick={()=>{
+                setCreateOpen(false);setPlaceTab('media');selectMapPlace(createdInline.placeId);
+              }}>Open place</Button>}/>
+              <RockdevMediaPanel placeId={createdInline.placeId} compact
+                {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}/>
+            </>:queuedInline?<>
+              <Alert type="success" message="Boulder and photos queued for sync" description="Your work is saved in the encrypted queue. This photo workspace will become available after synchronization finishes."/>
+              {queuedReceiptStage === "FAILED" || queuedReceiptStage === "QUARANTINED" ? <Alert type="warning" message="This sync needs attention. Open Offline & Sync to inspect its receipt."/> : null}
+              {syncedPlaceError ? <Alert type="warning" message={syncedPlaceError} action={<Button onClick={() => setSyncedPlaceRetry(value => value + 1)}>Try again</Button>}/> : null}
+              <PhotoPicker draftKey={manualPhotosKey} disabled online={offline.online}/>
+              <Button onClick={()=>{setCreateOpen(false);setWorkspace('offline');setPanelOpen(true);}}>Open Offline &amp; Sync</Button>
+            </>:<>
             <section className="rockdev-tool-section create-location-card" aria-labelledby="create-location-title">
               <Typography.Title id="create-location-title" level={5}>
                 Add {createKind?.toLocaleLowerCase() ?? "place"}
@@ -1679,12 +1730,17 @@ export function RockdevWorkspace({
                   <Alert type="warning" showIcon message="Group suggestions unavailable"
                     description={parentCandidatesError} />
                 ) : null}
+                {createKind==='BOULDER'&&createMutationId?<PhotoPicker draftKey={manualPhotosKey}
+                  canAdd={offline.online?bootstrap?.capabilities.canAddPhoto===true:offline.unlocked} disabled={submitting} online={offline.online}/>:null}
+                {createKind!=='BOULDER'&&pendingPhotos(manualPhotos).length?<Alert type="warning" message="Remove selected boulder photos before saving another place kind."
+                  action={<Button onClick={()=>photoUploads.discard(manualPhotosKey)}>Remove photos</Button>}/>:null}
                 <Space wrap size="small">
                   <Button size="small" type="primary" htmlType="submit" loading={submitting}
-                    disabled={!creatableKinds.includes(createKind) || Boolean(createParentPlaceId && selectedCreateParent === undefined)}>
+                    disabled={!creatableKinds.includes(createKind) || Boolean(createParentPlaceId && selectedCreateParent === undefined) || (createKind!=='BOULDER'&&pendingPhotos(manualPhotos).length>0)}>
                     Create
                   </Button>
                   <Button size="small" onClick={() => {
+                    photoUploads.discard(manualPhotosKey);
                     setCreateOpen(false);
                     setCreateMutationId(undefined);
                     setDraftMarker(undefined);
@@ -1696,6 +1752,7 @@ export function RockdevWorkspace({
                 </Space>
               </Form>
             </section>
+            </>}
           </WorkspacePanel>
 
           {workspace==='offline'?<><RockdevOfflinePanel
@@ -1714,9 +1771,6 @@ export function RockdevWorkspace({
                         embedded
                         online={offline.online}
                         {...(detectorStatus ? { status: detectorStatus } : {})}
-                        onReviewed={() => {
-                          setDetectorReloadVersion((current) => current + 1);
-                        }}
                       />
                       <Typography.Text strong>Candidate map filters</Typography.Text>
                       <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>Show candidates needing review / exclusions</Checkbox>
@@ -1898,19 +1952,14 @@ export function RockdevWorkspace({
             onNavigate={(coordinate) => beginNavigation(coordinate)}
             canReview={bootstrap?.capabilities.canCreate===true&&(selectedDetectorCandidate.candidateKind==='CLIFF_TO_APRON'||bootstrap?.capabilities.canAddBoulder===true)}
             canTransition={bootstrap?.capabilities.canTransition===true}
-            onOpenPlace={selectMapPlace}
-            onPlaceSaved={place=>{setDetectorDetailsOpen(false);setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
-              setDetectorCandidates(current=>current.filter(c=>c.objectId!==selectedDetectorCandidate.objectId));
-              setDetectorReloadVersion(n=>n+1);setReloadVersion(n=>n+1);setSelectedPlaceRecord(place);setPlacesVisible(true);setPlaceTab('overview');selectMapPlace(place.placeId);}}
-            onEvidenceChanged={async()=>{
-              const candidate=await loadDetectorCandidate(selectedDetectorCandidate.candidateId,new AbortController().signal);
-              setSelectedDetectorCandidate(candidate);setDetectorReloadVersion(n=>n+1);setReloadVersion(n=>n+1);
-            }}
-            onReviewed={() => {
-              setDetectorDetailsOpen(false);
-              setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
-              setDetectorReloadVersion((current) => current + 1);
-              setReloadVersion((current) => current + 1);
+            canAddPhoto={bootstrap?.capabilities.canAddPhoto===true}
+            {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}
+            onOpenPlace={id=>{setPlaceTab('media');selectMapPlace(id);}}
+            onPlaceSaved={place=>{
+              const objectId=selectedDetectorCandidate.objectId;
+              setSelectedDetectorCandidate(current=>current?.objectId===objectId?{...current,reviewedPlaceId:place.placeId,status:place.lifecycle}:current);
+              setDetectorCandidates(current=>current.filter(c=>c.objectId!==objectId));
+              setDetectorReloadVersion(n=>n+1);setReloadVersion(n=>n+1);setPlacesVisible(true);
             }}
           />
         ) : null}

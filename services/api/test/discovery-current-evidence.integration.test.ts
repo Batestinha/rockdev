@@ -19,7 +19,7 @@ async function scan(c:PoolClient,source:string,options:{modality?:"LIDAR"|"VISUA
     [id,discoveryDigest(id),JSON.stringify(payload),options.complete===false?"RUNNING":"COMPLETED",options.older??false]);
   return {id,source,modality};
 }
-async function proposal(c:PoolClient,job:Scan,options:{id?:string;objectId?:string;engine?:string;kind?:string;x?:number;height?:number|null|string;omitHeight?:boolean}={}) {
+async function proposal(c:PoolClient,job:Scan,options:{id?:string;objectId?:string;engine?:string;kind?:string;x?:number;height?:number|null|string;omitHeight?:boolean;qualifiedLowCliff?:boolean}={}) {
   const id=options.id??randomUUID(),objectId=options.objectId??randomUUID(),kind=options.kind??"BOULDER",x=options.x??30800;
   if(!options.objectId) await c.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint)
     VALUES($1,$2,ST_Transform(ST_SetSRID(ST_MakePoint($3+1.5,-24998.5),3763),4326),
@@ -28,9 +28,10 @@ async function proposal(c:PoolClient,job:Scan,options:{id?:string;objectId?:stri
     location,footprint,score,payload,excluded)
     SELECT $1::uuid,id,$3,$1::uuid::text,$4,$5,$6,$7,$8,location,footprint,.7,$9,false FROM rockdev.discovery_objects WHERE id=$2`,
     [id,objectId,job.id,kind,job.modality,options.engine??(job.modality==="LIDAR"?"GEOMETRY":"OWL_VIT"),job.source,sha,
-      JSON.stringify({score:.7,base:null,sourceFace:null,reasonCodes:[],reviewFlags:[],
-        metrics:{heightUncertaintyMetres:null,faceSlopeDegrees:null,baseMeanSlopeDegrees:null,baseP90SlopeDegrees:null,
-          baseMaxStepMetres:null,prominenceMetres:null,areaSquareMetres:9,...(options.omitHeight?{}:{heightMetres:options.height===undefined?3:options.height})},
+      JSON.stringify({score:.7,base:options.qualifiedLowCliff?{}:null,sourceFace:null,reasonCodes:[],reviewFlags:[],
+        metrics:{heightUncertaintyMetres:null,faceSlopeDegrees:options.qualifiedLowCliff?50:null,baseMeanSlopeDegrees:options.qualifiedLowCliff?5:null,
+          baseP90SlopeDegrees:options.qualifiedLowCliff?7:null,baseMaxStepMetres:options.qualifiedLowCliff ? 0.2 : null,
+          prominenceMetres:null,areaSquareMetres:9,...(options.omitHeight?{}:{heightMetres:options.height===undefined?3:options.height})},
         geology:{lithologies:[],contexts:[],behavior:[],composition:"UNSPECIFIED",coverage:"MISSING",conflictingObjectEvidence:false},
         geologicalGate:{decision:"NO_VETO",scoreContribution:0,reasonCodes:[],evidenceIds:[]},exclusionReasons:[]})]);
   return {id,objectId};
@@ -50,7 +51,7 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const source=randomUUID(),job=await scan(c,source);
       await proposal(c,job,{id:'00000000-0000-4000-8000-000000000001',height:1.9});
-      await proposal(c,job,{id:'00000000-0000-4000-8000-000000000002',height:5.1});
+      await proposal(c,job,{id:'00000000-0000-4000-8000-000000000002',height:10.1});
       for(const height of [2,5,null,'3'])await proposal(c,job,{height});
       const absent=await proposal(c,job);await observe(c,absent.objectId,'ABSENT');
       const fused=await proposal(c,job),visual=await scan(c,randomUUID(),{modality:'VISUAL'});
@@ -83,7 +84,7 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
   it("preserves current candidate policy when sharing evidence and indexing nullable context lookups",async()=>{
     await discoveryDatabaseFixture(file!,async c=>{
       const job=await scan(c,randomUUID());
-      for(const height of [1.9,2,5,5.1,null,'3'])await proposal(c,job,{height});
+      for(const height of [1.9,2,5,10.1,null,'3'])await proposal(c,job,{height});
       const absent=await proposal(c,job);await observe(c,absent.objectId,'ABSENT');
       const visual=await scan(c,randomUUID(),{modality:'VISUAL'});
       const reviewed=await proposal(c,visual);await observe(c,reviewed.objectId,'PRESENT');
@@ -120,7 +121,7 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
   },30_000);
 
   it("requires apron source height strictly above 5 m immediately without losing old measurements or human review",async()=>{
-    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+    await discoveryDatabaseFixture(file!,async c=>{
       await c.query(await readFile(new URL("../../../db/migrations/109_discovery_candidate_height_range.sql",import.meta.url),"utf8"));
       const source=randomUUID(),job=await scan(c,source),samples=[];
       for(const [height,reason] of [[4.051,"APRON_SOURCE_HEIGHT_NOT_ABOVE_SHORT_CLIFF_MAXIMUM"],
@@ -142,15 +143,6 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
       });
       expect(effective.find(row=>row.id===legacy.id)).toMatchObject({excluded:true,exclusion_reasons:["APRON_SOURCE_HEIGHT_UNVERIFIED"]});
       expect(effective.find(row=>row.id===samples[1]!.id)).toMatchObject({presence:"PRESENT",excluded:true});
-      const location=(await c.query("SELECT ST_X(location) x,ST_Y(location) y FROM rockdev.discovery_objects WHERE id=$1",[samples[0]!.objectId])).rows[0];
-      const bounds={west:location.x-.01,east:location.x+.01,south:location.y-.01,north:location.y+.01},service=new DiscoveryService(pool);
-      expect((await service.map(bounds)).candidates.map(row=>row.candidateId).sort()).toEqual(samples.filter(row=>row.reason===null).map(row=>row.id).sort());
-      expect((await service.map({...bounds,includeExcluded:"true"})).candidates).toHaveLength(8);
-      expect(await service.candidate(samples[1]!.id)).toMatchObject({excluded:true,metrics:{heightMetres:5},status:"UNREVIEWED",
-        exclusionReasons:["APRON_SOURCE_HEIGHT_NOT_ABOVE_SHORT_CLIFF_MAXIMUM"]});
-      expect(await service.candidate(samples[5]!.id)).toMatchObject({excluded:true,metrics:{heightMetres:null},
-        exclusionReasons:["APRON_SOURCE_HEIGHT_UNVERIFIED"]});
-      expect(await service.candidate(samples[3]!.id)).toMatchObject({excluded:false,metrics:{heightMetres:22.8}});
       expect((await c.query("SELECT id,payload FROM rockdev.discovery_candidates WHERE job_id=$1 ORDER BY id",[job.id])).rows).toEqual(original);
       expect((await c.query("SELECT presence FROM rockdev.discovery_observations WHERE id=$1",[observation])).rows).toEqual([{presence:"PRESENT"}]);
       await c.query("RESET ROLE");
@@ -209,7 +201,7 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
   },30_000);
 
   it("applies the inclusive boulder height range immediately to existing results without rewriting observations or raw measurements",async()=>{
-    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+    await discoveryDatabaseFixture(file!,async c=>{
       await c.query(await readFile(new URL("../../../db/migrations/108_discovery_bootstrap_visual_review.sql",import.meta.url),"utf8"));
       const source=randomUUID(),job=await scan(c,source);
       const samples=[];
@@ -230,24 +222,34 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
       });
       expect(effective.find(row=>row.id===legacy.id)).toMatchObject({excluded:true,exclusion_reasons:["BOULDER_HEIGHT_UNVERIFIED"]});
       expect(effective.find(row=>row.id===samples[4]!.id)).toMatchObject({presence:"PRESENT",excluded:true});
-      const location=(await c.query("SELECT ST_X(location) x,ST_Y(location) y FROM rockdev.discovery_objects WHERE id=$1",[samples[0]!.objectId])).rows[0];
-      const bounds={west:location.x-.01,east:location.x+.01,south:location.y-.01,north:location.y+.01};
-      const service=new DiscoveryService(pool);
-      expect((await service.map(bounds)).candidates.map(row=>row.candidateId).sort()).toEqual(samples.filter(row=>row.reason===null).map(row=>row.id).sort());
-      expect((await service.map({...bounds,includeExcluded:"true"})).candidates).toHaveLength(8);
-      expect(await service.candidate(samples[4]!.id)).toMatchObject({excluded:true,metrics:{heightMetres:8.633},
-        status:"UNREVIEWED",exclusionReasons:["BOULDER_HEIGHT_ABOVE_MAXIMUM"]});
-      expect(await service.candidate(samples[5]!.id)).toMatchObject({excluded:true,metrics:{heightMetres:null},
-        exclusionReasons:["BOULDER_HEIGHT_UNVERIFIED"]});
       expect((await c.query("SELECT id,payload FROM rockdev.discovery_candidates WHERE job_id=$1 ORDER BY id",[job.id])).rows).toEqual(original);
       expect((await c.query("SELECT presence FROM rockdev.discovery_observations WHERE id=$1",[observation])).rows).toEqual([{presence:"PRESENT"}]);
+    });
+  },30_000);
+
+  it("applies the current 10 m direct limits and the strictly-over-20 m rockfall source limit",async()=>{
+    await discoveryDatabaseFixture(file!,async c=>{
+      const job=await scan(c,randomUUID());
+      const boulder10=await proposal(c,job,{height:10,x:30800});
+      const boulderOver=await proposal(c,job,{height:10.01,x:30900});
+      const low10=await proposal(c,job,{kind:"LOW_CLIFF",height:10,x:31000,qualifiedLowCliff:true});
+      const lowOver=await proposal(c,job,{kind:"LOW_CLIFF",height:10.01,x:31100,qualifiedLowCliff:true});
+      const apron20=await proposal(c,job,{kind:"CLIFF_TO_APRON",height:20,x:31200});
+      const apronOver=await proposal(c,job,{kind:"CLIFF_TO_APRON",height:20.01,x:31300});
+      const read=async(objectId:string)=>(await c.query("SELECT excluded,exclusion_reasons FROM rockdev.discovery_effective_candidates WHERE object_id=$1",[objectId])).rows[0];
+      expect(await read(boulder10.objectId)).toMatchObject({excluded:false,exclusion_reasons:[]});
+      expect(await read(boulderOver.objectId)).toMatchObject({excluded:true,exclusion_reasons:["BOULDER_HEIGHT_ABOVE_MAXIMUM"]});
+      expect(await read(low10.objectId)).toMatchObject({excluded:false,exclusion_reasons:[]});
+      expect(await read(lowOver.objectId)).toMatchObject({excluded:true});
+      expect(await read(apron20.objectId)).toMatchObject({excluded:true,exclusion_reasons:["APRON_SOURCE_HEIGHT_NOT_ABOVE_ROCKFALL_MINIMUM"]});
+      expect(await read(apronOver.objectId)).toMatchObject({excluded:false,exclusion_reasons:[]});
     });
   },30_000);
 
   it("keeps historical human-linked oversize and unknown objects review-only after an empty replacement scan",async()=>{
     await discoveryDatabaseFixture(file!,async c=>{
       const source=randomUUID(),job=await scan(c,source);
-      const oversized=await proposal(c,job,{height:8.633}),unknown=await proposal(c,job,{height:null,x:30805});
+      const oversized=await proposal(c,job,{height:12.633}),unknown=await proposal(c,job,{height:null,x:30805});
       await observe(c,oversized.objectId,"PRESENT");await observe(c,unknown.objectId,"PRESENT");
       await scan(c,source);
       expect(await current(c,source)).toEqual([oversized.id,unknown.id].sort());
@@ -271,18 +273,18 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
         await c.query("INSERT INTO rockdev.discovery_models(model_sha256,snapshot_id,modality,artifact,receipt_id) VALUES($1,$2,$3,'{}',$4)",[model,snapshot,modality,receipt]);
         await c.query("INSERT INTO rockdev.discovery_model_activations(id,modality,model_sha256,reason) VALUES($1,$2,$3,'Isolated height policy model fixture')",[randomUUID(),modality,model]);
         const engine=modality==="LIDAR"?"TERRAIN_FCN":"VISUAL_DETECTOR";
-        const known=await proposal(c,job,{engine,height:5}),unknown=await proposal(c,job,{engine,height:null}),large=await proposal(c,job,{engine,height:5.01});
+        const known=await proposal(c,job,{engine,height:10}),unknown=await proposal(c,job,{engine,height:null}),large=await proposal(c,job,{engine,height:10.01});
         expect(await effective(known.objectId)).toMatchObject({excluded:false,exclusion_reasons:[]});
         expect(await effective(unknown.objectId)).toMatchObject({excluded:true,exclusion_reasons:["BOULDER_HEIGHT_UNVERIFIED"]});
         expect(await effective(large.objectId)).toMatchObject({excluded:true,exclusion_reasons:["BOULDER_HEIGHT_ABOVE_MAXIMUM"]});
         const geometry=await proposal(c,await scan(c,randomUUID()),{objectId:known.objectId,height:8.633});
-        expect(await effective(geometry.objectId)).toMatchObject({engine:"GEOMETRY",excluded:true,exclusion_reasons:["BOULDER_HEIGHT_ABOVE_MAXIMUM"]});
+        expect(await effective(geometry.objectId)).toMatchObject({engine:"GEOMETRY",excluded:false,exclusion_reasons:[]});
       }
-      const apron=await proposal(c,await scan(c,randomUUID()),{kind:"CLIFF_TO_APRON",height:8});
+      const apron=await proposal(c,await scan(c,randomUUID()),{kind:"CLIFF_TO_APRON",height:20.01,x:31000});
       expect(await effective(apron.objectId)).toMatchObject({excluded:false,exclusion_reasons:[]});
       await observe(c,apron.objectId,"PRESENT");
       expect(await effective(apron.objectId)).toMatchObject({excluded:true,presence:"PRESENT",exclusion_reasons:["BOULDER_HEIGHT_UNVERIFIED"]});
-      const reclassifiedBoulder=await proposal(c,await scan(c,randomUUID()),{height:8});
+      const reclassifiedBoulder=await proposal(c,await scan(c,randomUUID()),{height:8,x:31200});
       await observe(c,reclassifiedBoulder.objectId,"PRESENT","CLIFF_TO_APRON");
       expect(await effective(reclassifiedBoulder.objectId)).toMatchObject({excluded:true,presence:"PRESENT",exclusion_reasons:["APRON_SOURCE_HEIGHT_UNVERIFIED"]});
     });

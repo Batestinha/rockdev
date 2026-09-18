@@ -2,23 +2,42 @@ import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Input,Select,Space,Typography} from 'antd';
 import type {DiscoveryCandidate,DiscoveryPlaceReviewRequest,RockdevPlaceV4,RockdevPlaceLifecycle} from '@topomare/rockdev-contracts';
 import {candidatePresentation,lifecyclePresentation} from './presentation-registry.js';
+import {PhotoPicker,usePhotoUploads} from './PhotoUploads.js';
+import {candidatePhotoKey,pendingPhotos} from './photo-upload-queue.js';
+import {RockdevMediaPanel} from './RockdevMediaPanel.js';
 import {reviewCandidateAsPlace} from './detector-review-api.js';
-export function CandidatePlaceReview({candidate,online,canReview,canTransition,onSaved,onOpen}:{candidate:DiscoveryCandidate;online:boolean;canReview:boolean;canTransition:boolean;
+export function CandidatePlaceReview({candidate,online,canReview,canTransition,canAddPhoto=false,drawpileClientOrigin,drawpileConfigurationError,onSaved,onOpen}:{candidate:DiscoveryCandidate;online:boolean;canReview:boolean;canTransition:boolean;canAddPhoto?:boolean;drawpileClientOrigin?:string;drawpileConfigurationError?:string;
   onSaved?:(place:RockdevPlaceV4)=>void;onOpen?:(id:string)=>void}) {
+  const draftKey=candidatePhotoKey(candidate.objectId),{queue,draft}=usePhotoUploads(draftKey);
+  const saving=useRef(false);
+  const [savedPlace,setSavedPlace]=useState<RockdevPlaceV4>();
   const [stage,setStage]=useState<RockdevPlaceLifecycle>('POTENTIAL_UNVISITED'),[name,setName]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>();
   const retry=useRef<{signature:string;request:DiscoveryPlaceReviewRequest}|undefined>(undefined);
-  useEffect(()=>{setStage('POTENTIAL_UNVISITED');setError(undefined);retry.current=undefined;
+  useEffect(()=>{setStage('POTENTIAL_UNVISITED');setError(undefined);setSavedPlace(undefined);retry.current=undefined;
     setName(`${candidatePresentation[candidate.candidateKind].observedLabel} · ${candidate.location.coordinates[1].toFixed(5)}, ${candidate.location.coordinates[0].toFixed(5)}`);
   },[candidate.objectId]);
-  if(candidate.reviewedPlaceId)return <Alert type="info" message={`Place stage: ${lifecyclePresentation[candidate.status as RockdevPlaceLifecycle].label}`}
-    description="This candidate is now a development place. Change its stage in Places."
-    action={<Button onClick={()=>onOpen?.(candidate.reviewedPlaceId!)}>Open place</Button>}/>;
-  const save=async()=>{setBusy(true);setError(undefined);try{
-    const data={expectedObservationRevision:candidate.observationRevision,lifecycle:stage,name};
-    const signature=JSON.stringify(data);if(retry.current?.signature!==signature)retry.current={signature,request:{...data,requestId:crypto.randomUUID()}};
-    const result=await reviewCandidateAsPlace(candidate.candidateId,retry.current.request);onSaved?.(result.place);
-  }catch(e){setError(e instanceof Error?e.message:'Could not review this candidate');}finally{setBusy(false);}};
+  const savedId=candidate.reviewedPlaceId??draft.placeId;
+  if(savedId)return <section aria-label="Saved development place" className="candidate-place-review">
+    <Alert type="success" message={`Place stage: ${lifecyclePresentation[(savedPlace?.lifecycle??candidate.status) as RockdevPlaceLifecycle]?.label??'Saved'}`}
+      description="This candidate is now a development place. Add photos and topos here or return later."
+      action={<Button onClick={()=>onOpen?.(savedId)}>Open place</Button>}/>
+    {candidate.candidateKind!=='CLIFF_TO_APRON'?<RockdevMediaPanel placeId={savedId} compact
+      {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}/>:null}
+  </section>;
+  const blockedPhotos=pendingPhotos(draft).length>0&&(stage==='BUSTED'||candidate.candidateKind==='CLIFF_TO_APRON');
+  const save=async()=>{
+    if(saving.current||blockedPhotos)return;
+    saving.current=true;setBusy(true);setError(undefined);
+    try{
+      const data={expectedObservationRevision:candidate.observationRevision,lifecycle:stage,name};
+      const signature=JSON.stringify(data);if(retry.current?.signature!==signature)retry.current={signature,request:{...data,requestId:crypto.randomUUID()}};
+      const result=await reviewCandidateAsPlace(candidate.candidateId,retry.current.request);
+      queue.bind(draftKey,result.place.placeId);setSavedPlace(result.place);onSaved?.(result.place);
+      if(canAddPhoto&&result.place.kind==='BOULDER'&&result.place.lifecycle!=='BUSTED')void queue.upload(draftKey);
+    }catch(e){setError(e instanceof Error?e.message:'Could not review this candidate');}
+    finally{saving.current=false;setBusy(false);}
+  };
   return <section aria-label="Review candidate into place" className="candidate-place-review">
     <Typography.Title level={5}>Review into a development place</Typography.Title>
     <Typography.Paragraph>Choose its place stage. It will leave the machine candidate layer and appear in Places with its scan evidence attached.
@@ -27,8 +46,10 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,o
       <label>Place name<Input aria-label="Reviewed place name" value={name} maxLength={240} disabled={busy} onChange={e=>setName(e.target.value)}/></label>
       <label>Place stage<Select aria-label="Reviewed place stage" className="site-detail-stack" value={stage} disabled={busy} onChange={setStage}
         options={Object.entries(lifecyclePresentation).filter(([value])=>candidate.candidateKind!=="CLIFF_TO_APRON"||["POTENTIAL_UNVISITED","BUSTED"].includes(value)).map(([value,item])=>({value,label:item.label,disabled:value!=='POTENTIAL_UNVISITED'&&!canTransition}))}/></label>
+      {candidate.candidateKind!=='CLIFF_TO_APRON'?<PhotoPicker draftKey={draftKey} canAdd={canAddPhoto} disabled={busy} selectDisabled={stage==='BUSTED'} online={online}/>:null}
+      {blockedPhotos?<Alert type="warning" message="Remove the selected photos before saving this place as Busted."/>:null}
       {error?<Alert type="error" message={error}/>:null}
-      <Button type="primary" loading={busy} disabled={!online||!canReview||!name.trim()} onClick={()=>void save()}>Save as development place</Button>
+      <Button type="primary" loading={busy} disabled={!online||!canReview||!name.trim()||blockedPhotos} onClick={()=>void save()}>Save as development place</Button>
       {!canReview?<Typography.Text type="secondary">Place creation permission is required to review candidates.</Typography.Text>:null}
       <Typography.Text type="secondary">{candidate.candidateKind==="CLIFF_TO_APRON"?"A search area does not assert that an individual boulder exists.":"Potential, Early and Advanced record that this object exists. Busted records that it is absent."}</Typography.Text>
     </Space>

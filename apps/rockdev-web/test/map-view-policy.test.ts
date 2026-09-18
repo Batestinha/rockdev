@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { google3DConfiguration, googleRange, googleViewport, googleZoom, type MapCamera } from "../src/map-view-policy.js";
+import { google3DConfiguration, googleGroundCoordinate, googleRange, googleViewport, googleZoom, type MapCamera } from "../src/map-view-policy.js";
 
 describe("Google camera handoff", () => {
   it.each([[-9.09, 38.44], [-16.9, 32.7], [-25.7, 37.7]])("round trips scale at %s, %s", (longitude, latitude) => {
@@ -19,6 +19,17 @@ describe("Google camera handoff", () => {
     expect(tilted.north - tilted.south).toBeLessThan(0.1);
     expect(tilted.west).toBeLessThan(camera.center[0]); expect(tilted.east).toBeGreaterThan(camera.center[0]);
     expect(googleViewport(camera, range, 55, 2000, 700).east).toBeGreaterThan(tilted.east);
+  });
+  it("resolves secondary-click coordinates through the 3D camera frustum", () => {
+    const camera: MapCamera = { center: [-9.09, 38.44], zoom: 17, bearing: 0 };
+    const range = googleRange(camera, 700);
+    expect(googleGroundCoordinate(camera,range,55,1000,700,500,350)).toEqual(camera.center);
+    const top = googleGroundCoordinate(camera,range,55,1000,700,500,0);
+    const right = googleGroundCoordinate(camera,range,55,1000,700,1000,350);
+    expect(top[1]).toBeGreaterThan(camera.center[1]);
+    expect(right[0]).toBeGreaterThan(camera.center[0]);
+    const rotated = googleGroundCoordinate({...camera,bearing:90},range,55,1000,700,500,0);
+    expect(rotated[0]).toBeGreaterThan(camera.center[0]);
   });
   it("preserves broad bounds for the existing query limit instead of pretending a world view is local", () => {
     const camera: MapCamera = { center: [-9, 38], zoom: 4, bearing: 270 };

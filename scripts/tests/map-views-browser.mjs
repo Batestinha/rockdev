@@ -93,6 +93,15 @@ try {
   await eventually(() => evaluate("viewFixture.creations === 1 && !viewFixture.loading"));
   assert.deepEqual(await evaluate("[viewFixture.maps[0].center.lng,viewFixture.maps[0].center.lat,viewFixture.maps[0].tilt]"), [-9.0905, 38.4405, 55]);
   assert.deepEqual(await evaluate("[viewFixture.maps[0].center.altitude,viewFixture.maps[0].altitudeMode]"), [0, "RELATIVE_TO_GROUND"]);
+  assert.deepEqual(await evaluate("[viewFixture.maps[0].defaultUIHidden,viewFixture.maps[0].gestureHandling]"), [true, "GREEDY"]);
+  const rangeBeforeZoom=await evaluate("viewFixture.maps[0].range");
+  await evaluate("document.querySelector('.google-map-navigation [aria-label=\"Zoom in\"]').click()");
+  assert.equal(await evaluate("viewFixture.maps[0].range < "+rangeBeforeZoom),true,"Shared zoom-in control must move the Google camera closer");
+  await evaluate("viewFixture.maps[0].heading=30;document.querySelector('.google-map-navigation [aria-label=\"Reset bearing to north\"]').click()");
+  assert.equal(await evaluate("viewFixture.maps[0].heading"),0);
+  await evaluate("document.querySelector('.google-place-map').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:500,clientY:400,button:2}));undefined");
+  await eventually(()=>evaluate("Array.isArray(viewFixture.contextPoints?.at(-1)?.coordinate)"));
+  assert.equal(await evaluate("viewFixture.contextPoints.at(-1).coordinate.every(Number.isFinite)"),true,"Google secondary click must resolve a ground coordinate");
   await eventually(() => evaluate("document.querySelectorAll('test-google-marker').length === 4"));
   await eventually(()=>evaluate("document.querySelectorAll('test-google-polygon').length===1"));
   await evaluate("window.retainedScanPolygon=document.querySelector('test-google-polygon'); retainedScanPolygon.dispatchEvent(new Event('gmp-click'))");
@@ -108,14 +117,17 @@ try {
   await eventually(()=>evaluate("document.querySelectorAll('test-google-polygon').length===1"));
   assert.equal(await evaluate("viewFixture.creations"),1);
   assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.title)"), [
-    "Boulder candidate · Direct boulder detection · Unreviewed",
-    "Short cliff · gentle base · Direct boulder detection · Unreviewed",
-    "Rockfall from adjacent cliff · Plausible location to find boulders · Unreviewed",
+    "Boulder candidate · Direct boulder detection · Potential · Machine",
+    "Short cliff · gentle base · Direct boulder detection · Potential · Machine",
+    "Rockfall from adjacent cliff · Plausible location to find boulders · Potential · Machine",
   ]);
-  assert.equal(await evaluate("new Set([...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.firstElementChild.background)).size"), 3);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.firstElementChild.background)"), ["#00000000","#00000000","#00000000"]);
   assert.equal(await evaluate("new Set([...document.querySelectorAll('test-google-marker')].slice(1).map(marker=>marker.firstElementChild.glyph.href)).size"), 3);
   await evaluate("viewFixture.setTrails(true);viewFixture.setPois(true)");
   await eventually(()=>evaluate("document.querySelectorAll('test-google-polyline').length>0&&!!document.querySelector('[aria-label=\"OSM point of interest: Fixture viewpoint\"]')"));
+  await evaluate("window.retainedTrail=document.querySelector('test-google-polyline');viewFixture.maps[0].center={lng:-9.0904,lat:38.4404};viewFixture.maps[0].changed()");
+  await delay(500);
+  assert.equal(await evaluate("retainedTrail===document.querySelector('test-google-polyline')&&retainedTrail.isConnected"),true,"OSM paths must remain mounted across viewport refreshes");
   await evaluate("viewFixture.setTrails(false)");
   await eventually(()=>evaluate("document.querySelectorAll('test-google-polyline').length===0"));
   assert(await evaluate("!!document.querySelector('[aria-label=\"OSM point of interest: Fixture viewpoint\"]')"));
@@ -135,7 +147,7 @@ try {
   await eventually(() => evaluate("viewFixture.selectedCandidate === 'candidate-three'"));
   await evaluate("viewFixture.setCandidateKind('CLIFF_TO_APRON')");
   await eventually(() => evaluate("document.querySelectorAll('test-google-marker').length === 2"));
-  assert.equal(await evaluate("document.querySelectorAll('test-google-marker')[1].title"), "Rockfall from adjacent cliff · Plausible location to find boulders · Unreviewed");
+  assert.equal(await evaluate("document.querySelectorAll('test-google-marker')[1].title"), "Rockfall from adjacent cliff · Plausible location to find boulders · Potential · Machine");
   await evaluate("viewFixture.setCandidateKind(undefined)");
   await eventually(() => evaluate("document.querySelectorAll('test-google-marker').length === 4"));
   await evaluate("viewFixture.setCandidates(false); viewFixture.setLabels(false)");
@@ -180,7 +192,7 @@ try {
   assert.equal(allowances, 2);
   assert.deepEqual(googleRequests, []); assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: true, googleNetworkRequests: 0, retainedGoogleMapLoads: 1,
-    checks: ["independent OSM trails and POIs in Google 3D", "whole mainland default", "mainland overview on mobile and desktop", "scan coverage in 2D and 3D", "scan selection and stale state", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure", "logout"] }));
+    checks: ["independent retained OSM trails and POIs in Google 3D", "shared marker artwork", "shared zoom and north controls", "secondary-click ground coordinate", "whole mainland default", "mainland overview on mobile and desktop", "scan coverage in 2D and 3D", "scan selection and stale state", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure", "logout"] }));
 } catch (error) {
   console.error(JSON.stringify({ failure: String(error.stack), errors, diagnostics, page: socket ? await evaluate("({url:location.href,html:document.body.innerHTML.slice(0,2000),text:document.body.innerText, fixture:!!window.viewFixture, flat:!!window.viewFixture?.flat, sdkLoads:window.viewFixture?.sdkLoads, creations:window.viewFixture?.creations, mode:window.viewFixture?.mode, failure:window.viewFixture?.failure, loading:window.viewFixture?.loading})").catch(() => null) : null }));
   throw error;

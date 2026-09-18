@@ -4,7 +4,6 @@ import type {
 } from "@topomare/rockdev-contracts";
 import {
   RockdevPlaceMediaResponseSchema,
-  RockdevProtectedPhotoMimeTypeSchema,
 } from "@topomare/rockdev-contracts";
 import {
   Alert,
@@ -24,7 +23,6 @@ import {
 import {
   ExternalLink,
   FileCheck2,
-  ImagePlus,
   Layers3,
   Mountain,
   PenLine,
@@ -32,18 +30,18 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { drawpileSessionUrl } from "./config.js";
+import { BoulderPhotoUploads } from "./BoulderPhotoUploads.js";
+import { useUploadedPhotoRevision } from "./PhotoUploads.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import {
   authorizePhotoRead,
   createTopoLine,
   deletePhoto,
   loadPlaceMedia,
-  photoDeclaration,
   requestDrawingExport,
   startTopo,
-  uploadPhoto,
 } from "./media-api.js";
 
 interface LineFields {
@@ -59,15 +57,16 @@ interface DeleteFields {
 }
 
 type MediaResponse = RockdevPlaceMediaResponse;
-type MediaBoulder = MediaResponse["boulders"][number];
 
 export function RockdevMediaPanel({
   placeId,
   refreshVersion=0,
   drawpileClientOrigin,
   drawpileConfigurationError,
+  compact = false,
 }: {
   placeId: string;
+  compact?: boolean;
   refreshVersion?:number;
   drawpileClientOrigin?: string;
   drawpileConfigurationError?: string;
@@ -78,20 +77,18 @@ export function RockdevMediaPanel({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [queuedNotice, setQueuedNotice] = useState<string>();
   const [mediaQuery, setMediaQuery] = useState("");
   const [reloadVersion, setReloadVersion] = useState(0);
-  const [uploadTarget, setUploadTarget] = useState<MediaBoulder>();
-  const [uploadFile, setUploadFile] = useState<File>();
   const [deleteTarget, setDeleteTarget] = useState<RockdevPhotoRecord>();
   const [lineDocumentId, setLineDocumentId] = useState<string>();
   const [embeddedDrawpileUrl, setEmbeddedDrawpileUrl] = useState<string>();
   const [lineForm] = Form.useForm<LineFields>();
   const [deleteForm] = Form.useForm<DeleteFields>();
   const offline = useRockdevOffline();
+  const uploadedRevision = useUploadedPhotoRevision();
   const reload = useCallback(() => setReloadVersion((value) => value + 1), []);
 
-  useEffect(() => { setMediaQuery(""); setQueuedNotice(undefined); }, [scopeId]);
+  useEffect(() => { setMediaQuery(""); }, [scopeId]);
 
   const cacheSelectedMedia = useCallback(async (next: MediaResponse) => {
     await offline.cachePlaceMedia(placeId, RockdevPlaceMediaResponseSchema.parse(next));
@@ -157,7 +154,7 @@ export function RockdevMediaPanel({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [offline.online, placeId, reloadVersion, scopeId,refreshVersion]);
+  }, [offline.online, placeId, reloadVersion, scopeId,refreshVersion,uploadedRevision]);
 
   useEffect(() => () => {
     for (const url of Object.values(photoUrls)) {
@@ -166,9 +163,12 @@ export function RockdevMediaPanel({
   }, [photoUrls]);
 
   useEffect(() => {
+    if (!offline.online || error) return;
     const hasPendingExport = media?.boulders.some((boulder) =>
       boulder.photos.some((photo) => {
         const latest = photo.drawing?.latestExport;
+        if (photo.drawing?.state === "PENDING_PROVISION" ||
+            (photo.drawing?.state === "ACTIVE" && !latest && photo.drawing.lines.some(line => line.state === "ACTIVE" && !line.drawpileLayerId))) return true;
         return latest !== undefined && (
           ["QUEUED", "RUNNING", "VERIFYING"].includes(latest.state) ||
           (latest.state === "SUCCEEDED" && latest.publicationState !== "RECEIPTED")
@@ -178,83 +178,7 @@ export function RockdevMediaPanel({
     if (!hasPendingExport) return;
     const timer = window.setTimeout(reload, 2_000);
     return () => window.clearTimeout(timer);
-  }, [media, reload]);
-
-  const submitUpload = async () => {
-    if (!uploadTarget || !uploadFile) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      if (!offline.online && uploadFile.size > 33_554_432) {
-        throw new Error("Offline photo uploads are limited to 32 MiB per file");
-      }
-      const declared = await photoDeclaration(uploadFile);
-      const mutationId = crypto.randomUUID();
-      if (offline.online) await uploadPhoto(uploadTarget.id, uploadFile, {
-        mutationId,
-        fileName: uploadFile.name,
-        byteSize: uploadFile.size,
-        mimeType: RockdevProtectedPhotoMimeTypeSchema.parse(uploadFile.type),
-        sha256: declared.sha256,
-        width: declared.width,
-        height: declared.height,
-        capturedAt: new Date(uploadFile.lastModified).toISOString(),
-      });
-      else {
-        const extension = uploadFile.type === "image/png" ? "png"
-          : uploadFile.type === "image/webp" ? "webp" : "jpg";
-        const object = {
-          manifest: {
-            objectId: mutationId,
-            kind: "PHOTO",
-            relativePath: `photos/${mutationId}.${extension}`,
-            sha256: declared.sha256,
-            byteSize: uploadFile.size,
-            mimeType: RockdevProtectedPhotoMimeTypeSchema.parse(uploadFile.type),
-          },
-          bytes: new Uint8Array(await uploadFile.arrayBuffer()),
-        } as const;
-        const workspace = offline.snapshot?.workspace;
-        if (workspace) {
-          const boulderPlace = workspace.placeHierarchy.places.find(
-            (candidate) => candidate.placeId === uploadTarget.id && candidate.kind === "BOULDER",
-          );
-          const assignment = workspace.placeAssignments.find(
-            (candidate) => candidate.placeId === uploadTarget.id,
-          );
-          if (!boulderPlace || boulderPlace.kind !== "BOULDER" || !assignment) {
-            throw new Error("This Boulder is not assigned in the current field-v2 project");
-          }
-          await offline.queueOperations([{
-            kind: "BOULDER_PHOTO_SUBMISSION",
-            operationId: mutationId,
-            featureId: mutationId,
-            boulder: {
-              referenceKind: "ASSIGNED_PLACE",
-              placeId: boulderPlace.placeId,
-              sourceFeatureId: assignment.sourceFeatureId,
-              expectedAggregateRevision: boulderPlace.aggregateRevision,
-              expectedGeometryRevision: boulderPlace.geometryRevision,
-            },
-            objectId: mutationId,
-            capturedAt: new Date(uploadFile.lastModified).toISOString(),
-            width: declared.width,
-            height: declared.height,
-          }], [object]);
-        } else {
-          throw new Error("Offline Boulder photos require a field-v2 workspace assignment");
-        }
-        setQueuedNotice("Photo saved in the encrypted queue. It will appear here after verification and Mergin reconciliation.");
-      }
-      setUploadTarget(undefined);
-      setUploadFile(undefined);
-      if (offline.online) reload();
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not add protected photo");
-    } finally {
-      setBusy(false);
-    }
-  };
+  }, [media, reload, offline.online, error]);
 
   const submitDelete = async () => {
     if (!deleteTarget) return;
@@ -288,14 +212,20 @@ export function RockdevMediaPanel({
     }
   };
 
+  const lineRetry = useRef<{ signature: string; mutationId: string } | undefined>(undefined);
+  const lineSaving = useRef(false);
   const submitLine = async () => {
-    if (!lineDocumentId) return;
-    const values = await lineForm.validateFields();
+    if (!lineDocumentId || lineSaving.current) return;
+    lineSaving.current = true;
+    let values: LineFields;
+    try { values = await lineForm.validateFields(); } catch { lineSaving.current = false; return; }
+    const signature = JSON.stringify([lineDocumentId, values]);
+    if (lineRetry.current?.signature !== signature) lineRetry.current = { signature, mutationId: crypto.randomUUID() };
     setBusy(true);
     setError(undefined);
     try {
       await createTopoLine(lineDocumentId, {
-        mutationId: crypto.randomUUID(),
+        mutationId: lineRetry.current.mutationId,
         label: values.label,
         problemName: values.problemName,
         ...(values.gradeSystem ? { gradeSystem: values.gradeSystem } : {}),
@@ -303,11 +233,13 @@ export function RockdevMediaPanel({
         ...(values.description ? { description: values.description } : {}),
       });
       setLineDocumentId(undefined);
+      lineRetry.current = undefined;
       lineForm.resetFields();
       reload();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not create topo line layer");
     } finally {
+      lineSaving.current = false;
       setBusy(false);
     }
   };
@@ -353,23 +285,13 @@ export function RockdevMediaPanel({
 
   return (
     <Space direction="vertical" size="middle" className="site-detail-stack">
-      {queuedNotice ? <Alert type="info" showIcon message={queuedNotice} /> : null}
       <Typography.Paragraph>1. Add a field photo. 2. Start a topo and name its climbing lines. 3. Draw each line in Drawpile. 4. Verify the export. The Catalog tab shows when the photo and topo are ready for review.</Typography.Paragraph>
       {error ? <Alert type="error" showIcon message="Boulder media request failed" description={error} /> : null}
       {media && !media.acceptsNewBoulderMedia ? (
         <Alert type="warning" showIcon message="This busted location cannot accept new boulders, photos, or topo work." />
       ) : null}
-      <Space wrap>
-        <Typography.Title level={4} className="media-panel-title">Boulders and topo drafts</Typography.Title>
-        {media && "scopeKind" in media && media.scopeKind === "BOULDER" &&
-            media.capabilities.canAddPhoto && media.boulders[0] ? (
-          <Button type="primary" icon={<ImagePlus size={16} />}
-            onClick={() => setUploadTarget(media.boulders[0])}>
-            Add photo
-          </Button>
-        ) : null}
-      </Space>
-      {media && media.boulders.length > 0 ? (
+      {!compact ? <Typography.Title level={4} className="media-panel-title">Boulders and topo drafts</Typography.Title> : null}
+      {!compact && media && media.boulders.length > 1 ? (
         <Input
           allowClear
           prefix={<Search size={16} />}
@@ -385,6 +307,7 @@ export function RockdevMediaPanel({
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No boulders match this search." />
       ) : (
         <Collapse
+          {...(compact || media.scopeKind === "BOULDER" ? { activeKey: visibleBoulders.map(boulder => boulder.id) } : {})}
           items={visibleBoulders.map((boulder) => ({
             key: boulder.id,
             label: (
@@ -398,14 +321,10 @@ export function RockdevMediaPanel({
             children: (
               <Space direction="vertical" size="middle" className="site-detail-stack">
                 {boulder.notes ? <Typography.Paragraph>{boulder.notes}</Typography.Paragraph> : null}
-                {media.capabilities.canAddPhoto &&
-                    !("scopeKind" in media && media.scopeKind === "BOULDER") ? (
-                  <Button icon={<ImagePlus size={16} />} onClick={() => setUploadTarget(boulder)}>
-                    Add boulder photo
-                  </Button>
-                ) : null}
+                <BoulderPhotoUploads boulderId={boulder.id} canAdd={media.capabilities.canAddPhoto}
+                  available={media.acceptsNewBoulderMedia} photos={boulder.photos} />
                 {boulder.photos.length === 0 ? (
-                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No protected photos." />
+                  <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No photos yet. Add them now or return later." />
                 ) : (
                   boulder.photos.map((photo) => (
                     <Card key={photo.id} size="small" className="photo-card">
@@ -444,12 +363,12 @@ export function RockdevMediaPanel({
                                 description="The photo is the locked bottom layer. Every draft line is provisioned as its own Drawpile layer."
                               />
                               <Space wrap>
-                                {offline.online && media.capabilities.canDrawTopo && ["PENDING_PROVISION", "ACTIVE"].includes(photo.drawing.state) ? (
+                                {offline.online && media.capabilities.canDrawTopo && !photo.drawing.latestExport && ["PENDING_PROVISION", "ACTIVE"].includes(photo.drawing.state) ? (
                                   <Button icon={<PenLine size={16} />} onClick={() => setLineDocumentId(photo.drawing!.id)}>
                                     Add line layer
                                   </Button>
                                 ) : null}
-                                {offline.online && photo.drawing.drawpileSessionUlid && drawpileClientOrigin ? (
+                                {offline.online && media.capabilities.canDrawTopo && photo.drawing.state === "ACTIVE" && !photo.drawing.latestExport && photo.drawing.drawpileSessionUlid && drawpileClientOrigin ? (
                                   <Button
                                     type="primary"
                                     icon={<PenLine size={16} />}
@@ -481,6 +400,7 @@ export function RockdevMediaPanel({
                                     : `Source publication: ${photo.drawing.latestExport.publicationState.toLowerCase().replace("_", " ")}`}
                                 />
                               ) : null}
+                              {photo.drawing.state === "FAILED" ? <Alert type="error" message="Topo setup failed" description="The photo is saved. Contact an administrator to recover this drawing." /> : null}
                               {photo.drawing.drawpileSessionUlid === undefined ? (
                                 <Typography.Text type="secondary">
                                   Drawpile provisioning is {photo.drawing.state.toLowerCase().replace("_", " ")}.
@@ -558,37 +478,6 @@ export function RockdevMediaPanel({
             allow="clipboard-read; clipboard-write"
           />
         ) : null}
-      </Modal>
-
-      <Modal
-        title={uploadTarget ? `Add photo · ${uploadTarget.name}` : "Add boulder photo"}
-        open={uploadTarget !== undefined}
-        okText="Verify and upload"
-        okButtonProps={{ disabled: uploadFile === undefined }}
-        confirmLoading={busy}
-        onOk={() => void submitUpload()}
-        onCancel={() => {
-          setUploadTarget(undefined);
-          setUploadFile(undefined);
-        }}
-        destroyOnHidden
-      >
-        <Space direction="vertical" className="site-detail-stack">
-          <Alert
-            type="info"
-            showIcon
-            message="Protected original"
-            description="Topomare declares the file digest and dimensions before upload, then independently verifies the stored bytes and decoded pixels."
-          />
-          <label htmlFor="rockdev-photo-file">Boulder photo</label>
-          <input
-            id="rockdev-photo-file"
-            type="file"
-            accept="image/jpeg,image/png,image/webp"
-            aria-label="Choose boulder photo"
-            onChange={(event) => setUploadFile(event.target.files?.[0])}
-          />
-        </Space>
       </Modal>
 
       <Modal

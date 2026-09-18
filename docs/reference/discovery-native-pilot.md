@@ -23,10 +23,10 @@ the original manifest digest. It has no dependency on the previous proposal-only
   marker watershed. Touching basins merge when a subsidiary peak rises less than 1 m above their
   connecting ridge. This joins the uneven top of one block without a blanket distance exclusion
   around nearby objects. Exposed-height estimates use the surrounding base ring.
-* Short attached faces require an actual toe and crest, height 2–5 m, face slope at least 45° and
+* Short attached faces require an actual toe and crest, height 2–10 m, face slope at least 45° and
   a contiguous 3×3 m base. Base mean slope must be at most 10°, p90 at most 15°, and observed step
   at most 0.5 m. Unresolved crests are not assigned a fabricated short height.
-* Rockfall search locations require a measured source cliff strictly above 5 m, then inspect
+* Rockfall search locations require a measured source cliff strictly above 20 m, then inspect
   connected gentle receiving ground at its toe or along D8 descent below it. The base must
   provide at least 9 m² of observed ground at no more than 18° slope, including a resolved
   2×2 m core; the bounded search extends 12 m around its anchor. Roughness ranks opportunities
@@ -57,7 +57,7 @@ are heuristic ranking values. They are not calibrated probabilities.
 The main block's height is an estimate from a 2.5D ground model and its surrounding base. Vegetated
 or sloping ground can affect it. The uncertainty field remains null with an explicit uncalibrated
 flag; pixel spacing is not misrepresented as vertical accuracy. This block is an object proposal,
-not a 2–5 m short-cliff proposal or a statement of climbing suitability.
+not a 2–10 m short-cliff proposal or a statement of climbing suitability.
 
 The raw counts include town structures and unresolved material hypotheses. They are not a recall
 or precision estimate. Publication independently applies verified artificial-surface checks and
@@ -79,7 +79,7 @@ CPU. Native geometry took 38.72 seconds. Publication retained 176 raw proposals:
 complete source windows were retained for human review. The obvious beach block contains the
 reference point at native coordinates `[-83600, -135880]`; its footprint is 336.5 m² and its
 estimated height is 8.759 m. Height uncertainty remains uncalibrated and its material remains
-unverified. This is a boulder proposal, with the separate 2–5 m rule still applied to short cliffs.
+unverified. This is a boulder proposal, with the separate 2–10 m rule still applied to short cliffs.
 
 The available raw raster covers 62.5% of that coastal cell. The remaining part is unresolved in
 this bounded proof; no terrain or training labels are invented there. Successful processing and
@@ -119,7 +119,7 @@ import packets. The [geology reference](bouldering-geology.md) separates litholo
 behavior and detector controls.
 
 Eleven native tests cover adjacent distinct objects, a block with multiple summits, deep saddles,
-native nodata, winding tall cliffs, 2–5 m face boundaries, missing crests, obstructed bases, aprons,
+native nodata, winding tall cliffs, 2–10 m face boundaries, missing crests, obstructed bases, aprons,
 half-open window ownership and source-digest binding. Three preparation tests check native pixel
 preservation, bounds, corrupt/path-traversal inputs and refusal of the old profile protocol.
 Contract and importer tests cover geological evidence and bounded acquisition. Real PostGIS tests

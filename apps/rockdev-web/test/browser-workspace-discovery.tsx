@@ -44,6 +44,6 @@ const session = { authenticated: true as const,
   user: { id: "10000000-0000-4000-8000-000000000099", displayName: "Local browser regression actor" } };
 createRoot(document.getElementById("root")!).render(<ConfigProvider>
   <AppShell title="RockDev" subtitle="Discover · Develop · Sync · Publish" userName="Synthetic test actor" showSignOut={false}>
-    <RockdevOfflineProvider session={session}><RockdevWorkspace /></RockdevOfflineProvider>
+    <RockdevOfflineProvider session={session}><RockdevWorkspace drawpileClientOrigin="https://drawpile.browser-fixture.invalid" /></RockdevOfflineProvider>
   </AppShell>
 </ConfigProvider>);

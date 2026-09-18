@@ -1,32 +1,20 @@
 # Discovery interface verification
 
-The current review and annotation components passed the Chromium development proof on
-2026-09-14. Read responses and preview images come from the separately verified, actually issued
-Praia da Califórnia LiDAR and visual jobs. The harness intercepts writes in memory; it creates no
-human observations, training truth or production session. Persistence and authorization are
-covered by the separate API/PostGIS checks.
+The current Chromium proofs exercise candidate review through the physical-place workflow. They
+use retained read fixtures and intercept writes in memory; they create no production session or
+field data. Persistence and authorization remain covered by the API/PostGIS checks.
 
-The [retained receipt](evidence/discovery-ui-proof.json) binds the component source, checks and
-screenshots. The checks cover:
+`scripts/tests/discovery-lifecycle-browser.mjs` verifies that the detector panel offers optional
+place photos without the retired field-observation form, permits an early development place to be
+saved without a photo, preserves Locate, fits a 390-pixel viewport, and keeps discovery feedback
+administration available. `scripts/tests/workspace-discovery-browser.mjs` verifies the complete
+workflow: save without photos, add multiple photos later, retry an interrupted upload completion,
+provision named Drawpile layers, open the exact native session, verify the export receipt, and use
+the same multi-photo flow for manual boulder creation.
 
-- The selected physical object's coordinate is preserved by Locate.
-- Presence cannot be confirmed without a current photo and GPS.
-- An uncertain review creates no presence truth or geological assertion.
-- Both orthophoto and LiDAR previews support pointer boxes and independently marked objects.
-- Switching modalities hides the preceding scene's annotation controls until the new scene loads.
-- Marking one object leaves unmarked background unknown; a whole-window review is explicit.
-- The review fits a 390-pixel mobile viewport without horizontal overflow.
-- Offline mode disables observation writes and removes or disables annotation writes.
-
-The field form also exposes the observed feature kind, separate from climbing suitability, base
-and access. Its confirmed field observation retains the selected kind; an uncertain desktop review
-does not silently reclassify the prediction. Source annotations reset when the physical object
-changes, so a box or selected source cannot carry over to a newly selected boulder.
-
-Captures: [desktop review](evidence/discovery-review-desktop.png),
-[mobile review](evidence/discovery-review-mobile.png),
-[orthophoto annotation](evidence/discovery-annotation-visual.png),
-[LiDAR annotation](evidence/discovery-annotation-lidar.png).
+The [2026-09-14 retained receipt](evidence/discovery-ui-proof.json) and its linked screenshots bind
+the former field-observation and manual source-annotation interface. They remain historical release
+evidence; those write controls and their browser harness have been retired.
 
 These checks establish interface behavior, not detection accuracy. The separate map proof covers
 terrain rendering, names/POIs, geographic search and a current offline map bundle.

@@ -852,10 +852,10 @@ def evaluate(payload:dict,root:Path,models_root:Path,output_dir:Path,image_diges
 
 def boulder_height_range(configuration):
     minimum = configuration.get("minimumBoulderHeightMetres", 2.)
-    maximum = configuration.get("maximumBoulderHeightMetres", 5.)
+    maximum = configuration.get("maximumBoulderHeightMetres", 10.)
     if any(isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
-           for value in (minimum, maximum)) or not 1 <= minimum <= maximum <= 5:
-        raise ValueError("boulder exposed-height range exceeds the reviewed 5 m maximum")
+           for value in (minimum, maximum)) or not 1 <= minimum <= maximum <= 10:
+        raise ValueError("boulder exposed-height range exceeds the reviewed 10 m maximum")
     return float(minimum), float(maximum)
 
 

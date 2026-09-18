@@ -45,7 +45,7 @@ async function setup(c:PoolClient,pool:ConstructorParameters<typeof DiscoverySer
     await c.query('INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint) VALUES($1,$2,ST_GeomFromGeoJSON($3),ST_GeomFromGeoJSON($4))',[object,kind,JSON.stringify(location),JSON.stringify(footprint)]);
     await c.query(`INSERT INTO rockdev.discovery_candidates(id,object_id,job_id,stable_key,kind,modality,engine,source_id,source_sha256,location,footprint,score,payload,excluded)
       VALUES($1::uuid,$2,$3,$1::text,$4,'LIDAR','GEOMETRY',$5,$6,ST_GeomFromGeoJSON($7),ST_GeomFromGeoJSON($8),$9,$10,false)`,
-      [id,object,s.job,kind,s.sourceId,s.sourceSha,JSON.stringify(location),JSON.stringify(footprint),score,JSON.stringify({score,metrics:{heightMetres:kind==='CLIFF_TO_APRON'?9:3},base:null,geology:{},geologicalGate:{decision:'NO_VETO'},exclusionReasons:[]})]);
+      [id,object,s.job,kind,s.sourceId,s.sourceSha,JSON.stringify(location),JSON.stringify(footprint),score,JSON.stringify({score,metrics:{heightMetres:kind==='CLIFF_TO_APRON'?21:3},base:null,geology:{},geologicalGate:{decision:'NO_VETO'},exclusionReasons:[]})]);
     return {id,object,location};
   };
   const apply=()=>applyUseFeedback(c,discovery.learning);
@@ -127,6 +127,13 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
     await f.candidate({...source,job},30803,-24787,'CLIFF_TO_APRON');
     expect(await admitRockfallArea(f.c,await point(f.c,30823,-24787),job,policy)).toBe(false);
     expect(await admitRockfallArea(f.c,old.location,randomUUID(),policy)).toBe(false);
+  }));
+  it('keeps rockfall searches 50 m away from direct detector candidates',async()=>fixture(async f=>{
+    const source=await f.source();await f.candidate(source,30803);
+    const policy=await discoveryFeedbackPolicy(f.c);
+    expect(policy.rockfallDirectExclusionMetres).toBe(50);
+    expect(await admitRockfallArea(f.c,await point(f.c,30843,-24787),randomUUID(),policy)).toBe(false);
+    expect(await admitRockfallArea(f.c,await point(f.c,30854,-24787),randomUUID(),policy)).toBe(true);
   }));
   it('spaces rockfall search areas, suppresses them near direct candidates, and counts later physical boulder finds only',async()=>fixture(async f=>{
     await f.create(30802);const s=await f.source(),a=await f.candidate(s,30803,-24787,'CLIFF_TO_APRON',.8),near=await f.candidate(s,30823,-24787,'CLIFF_TO_APRON',.7);

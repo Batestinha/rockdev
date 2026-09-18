@@ -33,28 +33,28 @@ The native detector requires a connected summit cap and a supported steep flank;
 isolated high pixels and smooth mounds do not establish a boulder. Measurements
 use the actual connected published footprint. A short-cliff profile cannot cross
 a resolved boulder footprint, preventing the same block from supplying both
-objects. Both boulders and short cliffs require exposed height within **2–5 m
+objects. Both boulders and short cliffs require exposed height within **2–10 m
 inclusive**. Oversized blocks retain their suppression footprint so their flanks
 are not reclassified as short cliffs. Distinct neighboring objects are retained.
 
 The effective-candidate view also enforces the boulder height range on retained,
-learned and visual evidence. Unknown height, height below 2 m, or height above 5 m
+learned and visual evidence. Unknown height, height below 2 m, or height above 10 m
 keeps an object out of ordinary candidates, with an explicit reason available in
 review. A human presence observation does not supply a missing height or bypass
 the cap. Historical source evidence and human observations remain immutable.
 
 Discovery is presented in two groups. **Direct boulder detection** contains
-boulder candidates and short cliffs with gentle bases, both 2–5 m high.
+boulder candidates and short cliffs with gentle bases, both 2–10 m high.
 **Plausible location to find boulders** contains **Rockfall from adjacent cliff**
 opportunities (`CLIFF_TO_APRON` in stored evidence). These describe a source
 cliff above receiving ground; they do not assert that a boulder was detected.
 
 Rockfall sources require an actual crest-to-toe height **strictly greater than
-5 m**, a supported steep face, and a connection to gentle ground below. Long
+20 m**, a supported steep face, and a connection to gentle ground below. Long
 downhill runout cannot inflate a short source face's measured height. Recognized
 individual blocks, including blocks excluded by the boulder height cap, cannot
 supply an adjacent-cliff source. The current-candidate view independently rejects
-unknown source heights and sources at or below 5 m; a human kind/presence change
+unknown source heights and sources at or below 20 m; a human kind/presence change
 does not substitute an unrelated object's height for a cliff measurement.
 
 The apron is the edge-connected observed ground with slope at most 18°, bounded

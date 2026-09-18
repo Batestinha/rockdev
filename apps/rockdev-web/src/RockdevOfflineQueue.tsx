@@ -25,12 +25,12 @@ export function RockdevOfflineQueue() {
             <Tag>{entry.receipt?.stage ?? (canDiscard ? "LOCAL" : "AWAITING RECEIPT")}</Tag>
             <span>{entry.batch.operations.length} operations</span></Space>,
           children: <Space direction="vertical" style={{ width: "100%" }}>
-            {entry.batch.schemaVersion!==4?<Alert type="warning" message="Retained work from a retired field project" description="The original batch and media are preserved. A field administrator must resolve this work before it can be replaced."/>:null}
+            {entry.batch.schemaVersion!==5?<Alert type="warning" message="Retained work from a retired field project" description="The original batch and media are preserved. A field administrator must resolve this work before it can be replaced."/>:null}
             <Descriptions size="small" column={1} items={[
               { key: "id", label: "Batch", children: entry.batch.batchId },
               { key: "attempts", label: "Submission attempts", children: `${entry.attempts}${entry.earlierAttemptsUnknown ? " recorded; earlier attempts unknown" : ""}` },
               { key: "last", label: "Last attempt", children: entry.lastAttemptAt ? new Date(entry.lastAttemptAt).toLocaleString() : "None recorded" },
-              { key: "retry", label: "Retry", children: terminal ? "Closed by terminal receipt" : entry.batch.schemaVersion!==4?'Administrator reconciliation required':offline.online ? "Eligible" : "Waiting for a connection" },
+              { key: "retry", label: "Retry", children: terminal ? "Closed by terminal receipt" : entry.batch.schemaVersion!==5?'Administrator reconciliation required':offline.online ? "Eligible" : "Waiting for a connection" },
             ]} />
             {entry.error ? <Alert type="error" showIcon message={entry.error} /> : null}
             {entry.receipt?.failureCode ? <Alert type="warning" showIcon message={entry.receipt.failureCode} /> : null}

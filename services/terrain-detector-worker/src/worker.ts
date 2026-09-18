@@ -194,7 +194,7 @@ export class DiscoveryWorker {
     const terrain=state.prepared.terrain;
     if(terrain&&!terrain.noData&&!state.runs.geometry&&(performance.now()-started)/1000<900) {
       await stage('GEOMETRY');
-      const allowed=new Set(["windowMetres","haloMetres","minimumBoulderHeightMetres","maximumBoulderHeightMetres","maximumBoulderAreaSquareMetres","minimumFaceSlopeDegrees","minimumLowCliffHeightMetres","maximumLowCliffHeightMetres","baseAlongMetres","baseOutwardMetres","baseMaximumMeanSlopeDegrees","baseMaximumP90SlopeDegrees","baseMaximumStepMetres","maximumCandidates"]);
+      const allowed=new Set(["windowMetres","haloMetres","minimumBoulderHeightMetres","maximumBoulderHeightMetres","maximumBoulderAreaSquareMetres","minimumFaceSlopeDegrees","minimumLowCliffHeightMetres","maximumLowCliffHeightMetres","minimumRockfallSourceHeightExclusiveMetres","baseAlongMetres","baseOutwardMetres","baseMaximumMeanSlopeDegrees","baseMaximumP90SlopeDegrees","baseMaximumStepMetres","maximumCandidates"]);
       const input=join(directory,"geometric-request.json"),output=join(directory,"geometry.json");
       await atomicJson(input,{schemaVersion:1,contract:"topomare.rockdev.discovery-native-request.v1",analysisPath:await this.artifactPath(terrain.artifact),sourceId:terrain.metadata.sourceId,sourceSha256:terrain.metadata.sourceSha256,coreBounds:terrain.metadata.coreBounds,
         configuration:Object.fromEntries(Object.entries(work.payload.configuration).filter(([key])=>allowed.has(key)))});

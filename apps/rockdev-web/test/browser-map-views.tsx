@@ -38,7 +38,7 @@ document.head.append = (...nodes) => { for (const node of nodes) {
   } else append(node);
 } };
 
-const place = { placeId: "place-one", name: "Test boulder", kind: "BOULDER", lifecycle: "POTENTIAL_UNVISITED",
+const place = { placeId: "place-one", name: "Test boulder", kind: "BOULDER", featureKind: "BOULDER", lifecycle: "POTENTIAL_UNVISITED",
   parentPlaceId: null, location: { type: "Point", coordinates: [-9.09, 38.44] }, revealChildrenAtZoom: 15 };
 const candidate = { candidateId: "candidate-one", candidateKind: "BOULDER", status: "UNREVIEWED", score: 0.9,
   modalities: [], location: { type: "Point", coordinates: [-9.091, 38.441] } };
@@ -74,6 +74,8 @@ function Harness() {
     mapCatalog={{schemaVersion:4,catalogVersion:'osm-fixture',sources:osmSources} as any} namesEnabled={false} poisEnabled={pois} selectedDetectorCandidateId={selectedCandidate} overlaySourceIds={trails?['portugal-trails']:[]} terrainEnabled={false} terrainTool="NONE"
     scanCoverage={scanCoverage} showScanCoverage={coverageVisible} scanCoverageStale={coverageStale} onScanCoverageSelect={setSelectedScan}
     coordinatePicking={editing} onCoordinatePick={() => { fixture.picks = (fixture.picks ?? 0) + 1; }}
+    onMapContextMenu={value => { fixture.contextPoint = value;
+      if(value)fixture.contextPoints=[...(fixture.contextPoints??[]),value]; }}
     onSelect={id => { setSelected(id); setSelectedCandidate(undefined); }}
     onDetectorCandidateSelect={id => { setSelectedCandidate(id); setSelected(undefined); }}
     onViewportChange={viewport => { fixture.reports.push({ mode: effectiveMode, viewport }); }}/>:null}</div></>;

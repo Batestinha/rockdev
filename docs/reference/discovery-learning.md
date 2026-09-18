@@ -34,7 +34,7 @@ observation takes overlap-suppression precedence over an unresolved observation 
 
 ML detections do not invent exposed height, face attachment or landing measurements. Visual-only
 boulders retain `HEIGHT_UNVERIFIED`; image/FCN low-face proposals additionally retain
-`BASE_GEOMETRY_UNVERIFIED` and `FACE_ATTACHMENT_UNVERIFIED`. A qualified 2–5 m short cliff needs
+`BASE_GEOMETRY_UNVERIFIED` and `FACE_ATTACHMENT_UNVERIFIED`. A qualified 2–10 m short cliff needs
 measured or human-verified geometry. Presence, bouldering suitability and access remain distinct.
 Geological context and sourced rock behaviour are assessed separately by the API.
 

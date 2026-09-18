@@ -54,6 +54,33 @@ export function googleViewport(camera: MapCamera, range: number, tilt: number,
   };
 }
 
+// The 3D API exposes the ground position for primary clicks but has no
+// secondary-click event. Project a context-menu pixel through the same camera
+// frustum used for viewport queries so both map engines can offer coordinate
+// actions at the pointer. Relief can move the result slightly; the menu shows
+// the resolved coordinate before the user chooses an action.
+export function googleGroundCoordinate(camera: MapCamera, range: number, tilt: number,
+  width: number, height: number, pixelX: number, pixelY: number,
+  fov = GOOGLE_FOV): [number, number] {
+  const angle = radians(clamp(tilt, 0, 65));
+  const halfY = Math.tan(radians(clamp(fov, 10, 35) / 2));
+  const halfX = halfY * Math.max(1, width) / Math.max(1, height);
+  const x = clamp(pixelX / Math.max(1, width), 0, 1) * 2 * halfX - halfX;
+  const y = (1 - clamp(pixelY / Math.max(1, height), 0, 1) * 2) * halfY;
+  const altitude = range * Math.cos(angle);
+  const distance = altitude / Math.max(0.01, Math.cos(angle) - y * Math.sin(angle));
+  const right = x * distance;
+  const forward = -range * Math.sin(angle) + distance * (Math.sin(angle) + y * Math.cos(angle));
+  const heading = radians(camera.bearing);
+  const east = right * Math.cos(heading) + forward * Math.sin(heading);
+  const north = forward * Math.cos(heading) - right * Math.sin(heading);
+  const longitudeScale = 111_320 * Math.cos(radians(clamp(camera.center[1], -80, 80)));
+  return [
+    clamp(camera.center[0] + east / longitudeScale, -180, 180),
+    clamp(camera.center[1] + north / 111_320, -85, 85),
+  ];
+}
+
 export function google3DConfiguration(env: Record<string, unknown>): { apiKey?: string; unavailableReason?: string } {
   const key = typeof env.VITE_ROCKDEV_GOOGLE_MAPS_API_KEY === "string" ? env.VITE_ROCKDEV_GOOGLE_MAPS_API_KEY.trim() : "";
   const enabled = env.VITE_ROCKDEV_GOOGLE_MAPS_USAGE_CONTROL === "ROCKDEV_LIMIT"

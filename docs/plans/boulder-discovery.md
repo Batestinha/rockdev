@@ -107,7 +107,7 @@ https://www.thebmc.co.uk/en/sandston-bouldering-font-best-practice
 
 * BOULDER: individual exposed objects, approximately 2 m minimum height where measurable.
 * CLIFF_TO_APRON: competent source cliffs and possible downslope boulder accumulations.
-* LOW_CLIFF: attached face with actual toe-to-crest height 2–5 m and gentle base. Defaults: face
+* LOW_CLIFF: attached face with actual toe-to-crest height 2–10 m and gentle base. Defaults: face
   slope >=45 degrees, base >=3 m along and 3 m outward, mean slope <=10 degrees, p90 <=15 degrees,
   no detected base step >0.5 m. A low section of a tall cliff is not a short cliff. Missing crest/base
   is uncertain, not a fabricated measurement. Base material is distinct from face geology.

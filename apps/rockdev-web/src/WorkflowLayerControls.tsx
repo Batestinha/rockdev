@@ -18,7 +18,7 @@ export function WorkflowLayerControls({placesVisible,onPlacesVisible,detectorVis
       {detectorVisible?<details><summary>Candidate types</summary><Select allowClear aria-label="Candidate kind" placeholder="All candidate kinds" value={detectorKind??null}
         onChange={onDetectorKind} className="site-detail-stack" options={Object.values(candidateGroupPresentation).map(group=>({label:group.label,
           options:group.kinds.map(kind=>({value:kind,label:<span className="discovery-kind-option"><DiscoveryCandidateSymbol kind={kind} size={28}/>{candidatePresentation[kind].label}</span>}))}))}/>
-        <Typography.Text type="secondary">Boulders and short cliffs: 2–5 m. Rockfall source cliffs: over 5 m.</Typography.Text></details>:null}
+        <Typography.Text type="secondary">Boulders and short cliffs: 2–10 m. Rockfall source cliffs: over 20 m.</Typography.Text></details>:null}
       {detectorMessage?<div id="detector-layer-message" role="status">{detectorMessage}<Button type="link" size="small" disabled={!detectorAvailable} aria-label="Refresh discovery candidates" onClick={onDetectorRefresh}>Refresh</Button></div>:null}
     </div>
     <div className="raster-layer-row"><div className="map-tool-toggle"><Typography.Text strong>Scan coverage</Typography.Text>

@@ -17,7 +17,7 @@ describe("Rockdev Drawpile client configuration", () => {
         "01j5a7b8c9d0e1f2g3h4jkmnpq",
       ),
     ).toBe(
-      "https://rockdevdraw.topomare.de/?session=01j5a7b8c9d0e1f2g3h4jkmnpq",
+      "https://rockdevdraw.topomare.de/drawpile/?session=01j5a7b8c9d0e1f2g3h4jkmnpq",
     );
     expect(() => configuredDrawpileClientUrl("https://drawpile.topomare.test/client"))
       .toThrow(/without credentials, path/u);
