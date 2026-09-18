@@ -248,7 +248,9 @@ export class DiscoveryWorker {
   }
   async runOnce():Promise<boolean> {
     if(this.stopping)return false;
-    const claimed=await this.api("claim",{});if(!claimed)return (await this.cleanupScratch()).jobs>0;const work=DiscoveryWorkSchema.parse(claimed);
+    const claimed=await this.api("claim",{serviceClass:this.config.workClass});
+    if(!claimed)return this.config.workClass==="foreground"?false:(await this.cleanupScratch()).jobs>0;
+    const work=DiscoveryWorkSchema.parse(claimed);
     if(digest({kind:work.kind,payload:work.payload})!==work.workSha256)throw new Error("claimed work checksum mismatch");
     const started=performance.now(),directory=await managedPath(this.config.dataRoot,`discovery/jobs/${work.jobKey}/${this.config.imageDigest.slice(7)}`);await mkdir(directory,{recursive:true,mode:0o700});
     const controller=new AbortController();this.activeController=controller;if(this.stopping)controller.abort();let renewing=false;this.peakNodeRssMiB=process.memoryUsage().rss/MiB;this.peakNativeRssMiB=0;

@@ -649,6 +649,9 @@ test("Mergin provisioning can reach only the dedicated audit database network", 
 });
 
 test("pending heavy work preserves app feature gates and uses only read-only native eligibility methods", async () => {
+  const workClass = (queued) => ({ queued: queued ? 1 : 0, active: 0, oldestQueuedAt: null });
+  const job = (foreground, background) => ({ foreground: workClass(foreground),
+    background: workClass(background), lastCompletedAt: null });
   let dgtCalls = 0, detectorCalls = 0;
   const options = {
     dgtEnabled: false, discoveryEnabled: false,
@@ -669,14 +672,18 @@ test("pending heavy work preserves app feature gates and uses only read-only nat
     return { rows: [{ pending: false }] };
   } };
   assert.deepEqual(await pendingHeavyWork(database, options), {
-    "rockdev-acquisition": false, "rockdev-detector": false, "rockdev-export": false, "rockdev-map-pack": false });
+    "rockdev-acquisition": job(false, false), "rockdev-detector": job(false, false),
+    "rockdev-export": job(false, false), "rockdev-map-pack": job(false, false) });
   assert.equal(dgtCalls + detectorCalls, 0);
   assert.deepEqual(await pendingHeavyWork(database, { ...options, dgtEnabled: true, discoveryEnabled: true }), {
-    "rockdev-acquisition": true, "rockdev-detector": true, "rockdev-export": false, "rockdev-map-pack": false });
+    "rockdev-acquisition": job(false, true), "rockdev-detector": job(false, true),
+    "rockdev-export": job(false, false), "rockdev-map-pack": job(false, false) });
   assert.equal(dgtCalls, 1); assert.equal(detectorCalls, 1);
   const due = await pendingHeavyWork({ query: async () => ({ rows: [{ pending: true }] }) },
     { ...options, dgtEnabled: true });
-  assert.equal(due["rockdev-acquisition"], true); assert.equal(due["rockdev-export"], true);
+  assert.equal(due["rockdev-acquisition"].background.queued, 1);
+  assert.equal(due["rockdev-detector"].foreground.queued, 0);
+  assert.equal(due["rockdev-export"].foreground.queued, 1);
 });
 
 test("missing geological map coverage remains explicit and does not require a legacy archive", async () => {

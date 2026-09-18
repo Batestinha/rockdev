@@ -119,7 +119,8 @@ try {
       };
       const worker=new DiscoveryWorker({dataRoot:root,pythonExecutable:environment.ROCKDEV_DISCOVERY_PYTHON_EXECUTABLE,
         nativeDirectory:"/home/sidecar/rockdev-discovery/scripts",modelsRoot:"/home/sidecar/rockdev-discovery-models",acquisitionRoot:join(root,"acquisition"),
-        imageDigest:environment.ROCKDEV_DISCOVERY_IMAGE_DIGEST,apiOrigin:"http://api:3300",importToken:token,pollMilliseconds:60_000},{fetch:fetcher,
+        imageDigest:environment.ROCKDEV_DISCOVERY_IMAGE_DIGEST,apiOrigin:"http://api:3300",importToken:token,pollMilliseconds:60_000,
+        workClass:"background"},{fetch:fetcher,
           ...(environment.ROCKDEV_DISCOVERY_PROOF_EXECUTOR==="STRONGSIDECAR"?{runNative:await remoteNativeProof({root,
             nativeDirectory:"/home/sidecar/rockdev-discovery/scripts",evidenceRoot,imageDigest:environment.ROCKDEV_DISCOVERY_IMAGE_DIGEST})}:{})});
       for(let pass=0;pass<3;pass++) {

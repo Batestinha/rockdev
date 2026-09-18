@@ -15,7 +15,8 @@ const contentHash=(value:string)=>createHash("sha256").update(value).digest("hex
 async function setup() {
   const root=await mkdtemp(join(tmpdir(),"rockdev-discovery-worker-"));roots.push(root);
   const config:DiscoveryWorkerConfig={dataRoot:root,pythonExecutable:"/image/python",nativeDirectory:"/image/scripts",modelsRoot:"/image/models",acquisitionRoot:join(root,"acquisition"),
-    imageDigest:`sha256:${"f".repeat(64)}`,apiOrigin:"http://api:3300",importToken:"x".repeat(32),pollMilliseconds:60000};
+    imageDigest:`sha256:${"f".repeat(64)}`,apiOrigin:"http://api:3300",importToken:"x".repeat(32),pollMilliseconds:60000,
+    workClass:"background"};
   return {root,config};
 }
 function work(kind:string,payload:unknown) {
@@ -89,6 +90,13 @@ describe("current discovery worker",()=>{
     const {config}=await setup();const fetcher=api([],[],[]);const worker=new DiscoveryWorker(config,{fetch:fetcher});
     await expect(worker.runOnce()).resolves.toBe(false);
     expect(fetcher.mock.calls.map(([url])=>String(url))).toEqual(["http://api:3300/internal/v6/rockdev/discovery/claim","http://api:3300/internal/v6/rockdev/discovery/retention-work"]);
+  });
+  it("keeps a foreground quantum on member work and skips automatic retention",async()=>{
+    const {config}=await setup();const fetcher=api([],[],[]);
+    const worker=new DiscoveryWorker({...config,workClass:"foreground"},{fetch:fetcher});
+    await expect(worker.runOnce()).resolves.toBe(false);
+    expect(JSON.parse(String(fetcher.mock.calls[0]![1]?.body))).toEqual({serviceClass:"foreground"});
+    expect(fetcher).toHaveBeenCalledTimes(1);
   });
   it('evaluates rules in bounded batches and reports actual completed cells',async()=>{
     const {config}=await setup(),claim=work('REFRESH_PRIORITIES',{revision:3});

@@ -114,7 +114,10 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       if(action==='retention-work')return scratchRetentionWork(pool,request.body);
       if(action==='retention-authorize')return authorizeScratchRetention(pool,request.body);
       if(action==='retention-removed')return recordScratchRemoval(pool,request.body);
-      if(action==="claim"){z.object({}).strict().parse(request.body);return await service.claim()??reply.code(204).send();}
+      if(action==="claim"){
+        const body=z.object({serviceClass:z.enum(["foreground","background"])}).strict().parse(request.body);
+        return await service.claim(body.serviceClass)??reply.code(204).send();
+      }
       if(action==="publish")return await service.publish(request.body);
       if(action==="register-source")return await service.register(request.body,null);
       if(action==="register-scene")return await service.learning.registerScene(request.body);
