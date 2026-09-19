@@ -34,7 +34,8 @@ export class HttpPlatformActorLabels {
   async lookup(ids:string[]) {
     const request=RockdevActorLabelsRequestSchema.parse({ids:[...new Set(ids)]});
     if(request.ids.length===0)return [];
-    const response=await this.fetcher(`${this.origin}/internal/v1/rockdev/actor-labels`,{
+    // The configured RockDev origin exposes Platform through this gateway path.
+    const response=await this.fetcher(`${this.origin}/platform-api/internal/v1/rockdev/actor-labels`,{
       method:'POST',redirect:'error',signal:AbortSignal.timeout(this.timeoutMs),
       headers:{authorization:`Bearer ${await this.token()}`,'content-type':'application/json',accept:'application/json'},
       body:JSON.stringify(request),

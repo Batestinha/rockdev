@@ -8,7 +8,7 @@ describe('Platform actor labels client',()=>{
       {status:200,headers:{'content-type':'application/json'}}));
     const client=new HttpPlatformActorLabels('https://platform.test.invalid',async()=>('a'.repeat(40)),5000,fetcher as typeof fetch);
     expect(await client.lookup([id])).toEqual([{id,displayName:'Ana'}]);
-    expect(fetcher).toHaveBeenCalledWith('https://platform.test.invalid/internal/v1/rockdev/actor-labels',
+    expect(fetcher).toHaveBeenCalledWith('https://platform.test.invalid/platform-api/internal/v1/rockdev/actor-labels',
       expect.objectContaining({method:'POST',body:JSON.stringify({ids:[id]})}));
   });
   it('rejects an unrequested identity in the response',async()=>{
