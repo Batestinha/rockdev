@@ -1,5 +1,6 @@
 import {
   canonicalJson, UuidSchema, rockdevPlacePageScope, RockdevPlacePageResponseSchema,
+  RockdevPlaceInventoryQuerySchema, RockdevPlaceInventoryResponseSchema,
   RockdevBootstrapV4Schema,
   RockdevPlaceDetailV4Schema,
   RockdevPlaceMerginCommandResponseSchema,
@@ -65,6 +66,14 @@ export async function loadPlaceChildren(input:unknown,signal?:AbortSignal) {
   const result=RockdevPlacePageResponseSchema.parse(await placeResponseJson(response));
   if(canonicalJson(result.scope)!==canonicalJson(scope))throw new Error("The place page belongs to a different view");
   return result;
+}
+
+export async function loadPlaceInventory(input:unknown,signal?:AbortSignal) {
+  const query=RockdevPlaceInventoryQuerySchema.parse(input);
+  const parameters=new URLSearchParams();
+  for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,String(value));
+  const response=await request(`/v4/rockdev/places/inventory?${parameters}`,signal?{signal}:{});
+  return RockdevPlaceInventoryResponseSchema.parse(await placeResponseJson(response,16*1_048_576));
 }
 
 export async function loadPlaceViewport(

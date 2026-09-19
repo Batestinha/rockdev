@@ -52,7 +52,7 @@ const roads = new Set(["motorway", "trunk", "primary", "secondary", "tertiary", 
 export interface GeographicPreparedFeature {
   entry?: GeographicSearchEntry;
   geometry: Geometry;
-  exclusion?: { kind: "BUILDING" | "PAVED_AREA" | "ROAD_SURFACE" | "ARTIFICIAL_STRUCTURE";
+  exclusion?: { kind: "BUILDING" | "PAVED_AREA" | "ROAD_SURFACE" | "ARTIFICIAL_STRUCTURE" | "SETTLEMENT";
     bufferMetres: number | null; properties: Record<string, unknown> };
   properties: Record<string, unknown>;
   geometryPriority: number;
@@ -90,6 +90,9 @@ export function prepareGeographicFeature(raw: unknown, snapshotId: string): Geog
   if (polygon && ((tags.building && tags.building !== "no") || (tags["building:part"] && tags["building:part"] !== "no"))) {
     const present = !["construction", "proposed", "planned", "razed", "demolished"].includes(tags.building ?? tags["building:part"] ?? "");
     result.exclusion = { kind: "BUILDING", bufferMetres: null, properties: { ...properties, verifiedFootprint: present, sourceEvidence: "OSM_BUILDING_POLYGON" } };
+  } else if (polygon && ["residential","commercial","industrial","retail"].includes(tags.landuse ?? "")) {
+    result.exclusion = { kind: "SETTLEMENT", bufferMetres: null, properties: { ...properties,
+      verifiedFootprint: true, sourceEvidence: "OSM_SETTLEMENT_LANDUSE" } };
   } else if (polygon && (surfaces.has(tags.surface ?? "") || tags.landuse === "construction") &&
       (tags.highway || tags.amenity === "parking" || tags.area === "yes" || tags.landuse === "construction")) {
     result.exclusion = { kind: "PAVED_AREA", bufferMetres: null, properties: { ...properties,

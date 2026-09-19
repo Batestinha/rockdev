@@ -1,6 +1,7 @@
-import type {ReactNode} from 'react';
+import {useEffect,useState,type ReactNode} from 'react';
 import {Alert,Button,Collapse,Slider,Space,Switch,Typography} from 'antd';
 import type {MapLayerDescriptor,MapLayerState,MapLayerInspection} from '@topomare/rockdev-contracts';
+import {loadLnegLegend,type LnegLegend} from './lneg-legend-api.js';
 
 export function RasterLayerPanel({layers,states,onChange,onInspect,inspectLayer,error,inspection,inspecting,online,children,threeD=false,compact=false}: {
   children?:ReactNode;threeD?:boolean;compact?:boolean;
@@ -8,6 +9,12 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,inspectLayer,
   onInspect:(id:string)=>void;inspectLayer:string|undefined;error:string|undefined;
   inspection:MapLayerInspection|undefined;inspecting:boolean;online:boolean;
 }) {
+  const [lnegLegend,setLnegLegend]=useState<LnegLegend>(),[lnegError,setLnegError]=useState<string>();
+  const hasGeology=layers.some(layer=>layer.kind==='GEOLOGY');
+  useEffect(()=>{if(!hasGeology||!online)return;const controller=new AbortController();
+    void loadLnegLegend(controller.signal).then(value=>{setLnegLegend(value);setLnegError(undefined);})
+      .catch(error=>{if(!controller.signal.aborted)setLnegError(error instanceof Error?error.message:'Geological legend unavailable');});
+    return()=>controller.abort();},[hasGeology,online]);
   const update=(id:string,patch:Partial<MapLayerState>)=>onChange(states.map(s=>s.id===id?{...s,...patch}:s));
   const shownStates=states.filter(s=>layers.some(l=>l.id===s.id));
   const move=(index:number,offset:number)=>{const other=shownStates[index+offset];if(!other)return;
@@ -33,6 +40,10 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,inspectLayer,
               onClick={()=>onInspect(state.id)}>Inspect {layer.kind==='GEOLOGY'?'sheet':'layer'}</Button>:null}</Space></>:null}
         <Collapse size="small" ghost items={[{key:'legend',label:'Legend & source',children:<>
           {layer.legend.length?<div className="raster-legend">{layer.legend.map(stop=><span key={stop.value}><i style={{background:stop.color}}/>{stop.value}{layer.units}</span>)}</div>:null}
+          {layer.kind==='GEOLOGY'?<><p>Sheet mosaic key · 1:{lnegLegend?.scale.toLocaleString()??'50,000'}</p>
+            {lnegError?<Typography.Text type="secondary">{lnegError}</Typography.Text>:null}
+            <div className="lneg-legend-items">{lnegLegend?.items.map((item,index)=><span key={`${item.label}-${index}`}><img alt="" src={item.image}/>{item.label}</span>)}</div>
+            <p>{lnegLegend?.note??'Inspect a point to open the complete legend of its published geological sheet.'}</p></>:null}
           {layer.provider?<><a href={layer.provider.url} target="_blank" rel="noreferrer">{layer.provider.title} · {layer.kind==='GEOLOGY'?'sheet legends & notes':'source & attribution'}</a><p>{layer.provider.note}</p><small>{layer.provider.attribution}</small></>:null}
           {layer.sources.map(s=><p key={s.sourceSha256}><strong>{s.sourceId}</strong> · {s.nativeResolutionMetres} m native<br/>
             {s.acquiredAt?new Date(s.acquiredAt).toLocaleDateString():'Acquisition date unavailable'} · {s.verticalDatum??'Vertical datum unavailable'}<br/>

@@ -2,13 +2,13 @@ import type {DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,Disc
 
 // Scan coverage uses one solid-fill palette in both map engines. Each lifecycle
 // has its own color because Google 3D does not support MapLibre fill patterns.
-export const scanStages={AWAITING_DATA:{label:'Waiting for source data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Downloading data now',color:'#ea580c',symbol:'↓'},
-  VALIDATING:{label:'Verifying downloaded data',color:'#ca8a04',symbol:'◇'},
+export const scanStages={AWAITING_DATA:{label:'Waiting for source data',color:'#64748b',symbol:'○'},DOWNLOADING:{label:'Downloading data now',color:'#0284c7',symbol:'↓'},
+  VALIDATING:{label:'Verifying downloaded data',color:'#7c3aed',symbol:'◇'},
   PREPARING:{label:'Downloaded · awaiting scan setup',color:'#a16207',symbol:'◇'},QUEUED:{label:'Queued for scanning',color:'#2563eb',symbol:'◷'},
-  SCANNING:{label:'Scanning now',color:'#7c3aed',symbol:'▶'},
-  WAITING_PUBLICATION:{label:'Scanned · awaiting publication',color:'#0891b2',symbol:'◷'},PUBLISHING:{label:'Publishing layers',color:'#db2777',symbol:'↑'},PARTIAL:{label:'Partly processed',color:'#0d9488',symbol:'◐'},
+  SCANNING:{label:'Scanning now',color:'#c026d3',symbol:'▶'},
+  WAITING_PUBLICATION:{label:'Scanned · awaiting publication',color:'#eab308',symbol:'◷'},PUBLISHING:{label:'Publishing layers',color:'#db2777',symbol:'↑'},PARTIAL:{label:'Partly processed',color:'#ea580c',symbol:'◐'},
   READY:{label:'Ready · layers available',color:'#15803d',symbol:'✓'},
-  SKIPPED:{label:'Skipped before scanning',color:'#92400e',symbol:'×'},SCANNED:{label:'Scanned',color:'#15803d',symbol:'✓'},NO_COVERAGE:{label:'No usable data',color:'#334155',symbol:'×'}} as const;
+  SKIPPED:{label:'Skipped before scanning',color:'#7f1d1d',symbol:'×'},SCANNED:{label:'Scanned',color:'#15803d',symbol:'✓'},NO_COVERAGE:{label:'No usable data',color:'#334155',symbol:'×'}} as const;
 export function scanAreaMessage(area:DiscoveryCoverageProperties|null|undefined,visibleCandidates?:number,filtered=false):string {
   if(!area)return 'No discovery survey is registered in this view.';
   if(area.stage==='AWAITING_DATA')return 'Not scanned yet. Usable source files have not arrived for this area.';

@@ -24,7 +24,7 @@ export function WorkspaceMap({ viewMode, active, apiKey, googleAttempt, googleLa
       [...next.center,next.zoom,next.bearing].map(n=>n.toFixed(5)).join(','));window.history.replaceState(null,'',url);},250); };
   return <>
     <div hidden={viewMode !== "DGT_2D"}>
-      <PlaceMap {...props} terrainEnabled={false} buildingsEnabled={false} active={active && viewMode === "DGT_2D"}
+      <PlaceMap {...props} buildingsEnabled={false} active={active && viewMode === "DGT_2D"}
         {...(request.revision > 0 ? { cameraRequest: request } : {})} onCameraChange={onCameraChange}/>
     </div>
     <div hidden={viewMode !== "GOOGLE_3D"}>

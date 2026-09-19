@@ -8,6 +8,7 @@ import unittest
 import numpy as np
 import rasterio
 from rasterio.enums import ColorInterp
+from rasterio.warp import transform_geom
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 
@@ -17,6 +18,15 @@ SPEC.loader.exec_module(PREPARE)
 
 
 class ImageryPreparationTests(unittest.TestCase):
+    def test_masks_settlement_alpha_before_visual_scanning(self):
+        work=self.fixture(3)
+        work['settlementMask']=transform_geom('EPSG:3763','EPSG:4326',
+            {'type':'Polygon','coordinates':[[[-90000,-140016],[-89992,-140016],[-89992,-140000],[-90000,-140000],[-90000,-140016]]]})
+        result=PREPARE.prepare(work,self.root,self.root/'prepared',self.root)
+        with rasterio.open(result['analysisPath']) as source:
+            self.assertEqual(int(source.read(4)[20,20]),0)
+            self.assertEqual(int(source.read(4)[20,48]),255)
+
     def setUp(self):
         self.temporary=tempfile.TemporaryDirectory(prefix="rockdev-discovery-imagery-")
         self.root=Path(self.temporary.name)

@@ -6,6 +6,7 @@ import sys
 import unittest
 import numpy as np
 import rasterio
+from rasterio.warp import transform_geom
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0,str(ROOT/'scripts'))
@@ -13,6 +14,16 @@ spec = importlib.util.spec_from_file_location('prepare_discovery', ROOT/'scripts
 P = importlib.util.module_from_spec(spec); spec.loader.exec_module(P)
 
 class PrepareDiscoveryTest(unittest.TestCase):
+    def test_masks_mapped_settlement_pixels_before_native_scanning(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);work=self.fixture(root)
+            work['settlementMask']=transform_geom('EPSG:3763','EPSG:4326',
+                {'type':'Polygon','coordinates':[[[0,0],[8,0],[8,16],[0,16],[0,0]]]})
+            result=P.prepare(work,root,root/'prepared')
+            with rasterio.open(result['analysisPath']) as source:
+                self.assertEqual(float(next(source.sample([(5.25,10.75)]))[0]),-9999)
+                self.assertEqual(float(next(source.sample([(12.25,10.75)]))[0]),0)
+
     def fixture(self, root, crs='EPSG:3763'):
         path=root/'native.tif'
         z=np.zeros((32,32),dtype='float32');z[10:14,10:14]=3

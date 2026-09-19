@@ -13,6 +13,7 @@ export function registerMapLayerRoutes(input:{server:FastifyInstance;pool:Databa
     try{return await work();}catch(error){return input.domainError(error,reply);}
   });
   input.server.get('/v4/rockdev/map-layers',async(request,reply)=>safe(request,reply,()=>service.catalog(request.query)));
+  input.server.get('/v4/rockdev/map-layers/lneg/legend',async(request,reply)=>safe(request,reply,()=>service.geologyLegend()));
   for(const values of [false,true])input.server.get(`/v4/rockdev/map-layer-tiles/:layerId/:revision/:z/:x/:y${values?'.values':''}.png`,
     async(request,reply)=>safe(request,reply,async()=>{
       const p=identity.extend({z:z.coerce.number().int(),x:z.coerce.number().int(),y:z.coerce.number().int()}).parse(request.params);

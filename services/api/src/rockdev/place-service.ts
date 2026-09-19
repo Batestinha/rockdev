@@ -6,6 +6,7 @@ import {
   DiscoveryPlaceReviewRequestSchema,
   type RockdevPlaceLifecycle,
   canonicalJson, normalizeSearchText, rockdevPlacePageScope, RockdevPlacePageResponseSchema, RockdevPlaceViewportQuerySchema,
+  RockdevPlaceInventoryQuerySchema, RockdevPlaceInventoryResponseSchema,
   RockdevBoulderCreateV3RequestSchema,
   RockdevBoulderPositionRequestSchema,
   RockdevContainerGeometryPreviewRequestSchema,
@@ -264,6 +265,109 @@ export class RockdevPlaceService {
       await client.query("COMMIT"); return response;
     } catch(error) { await client.query("ROLLBACK").catch(()=>undefined); throw error; }
     finally { client.release(); }
+  }
+
+  async inventory(actorUserId:string,raw:unknown) {
+    const input=RockdevPlaceInventoryQuerySchema.parse(raw);
+    await this.requirePermission(actorUserId,"rockdev.view");
+    const cursor=input.cursor??'S:';
+    if(!/^(S:|S:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|C:|C:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/u.test(cursor))
+      throw new RockdevPlaceError('invalid_cursor','Invalid inventory cursor');
+    const qPattern=`%${input.q.replace(/[%_\\]/gu,'\\$&')}%`;
+    const client=await this.pool.connect();
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      await client.query("SET LOCAL statement_timeout='10s'");
+      const entries:unknown[]=[];
+      let nextCursor:string|null=null;
+      // Keyset pages on stable IDs; source-table predicates can use the normalized-name trigram indexes.
+      if(cursor.startsWith('S:')&&input.lifecycle!=='UNREVIEWED') {
+        const namePredicate=input.q?"AND rockdev.normalize_search_text(container.name) LIKE $6 ESCAPE '\\'":'';
+        const boulderNamePredicate=input.q?"AND rockdev.normalize_search_text(boulder.name) LIKE $6 ESCAPE '\\'":'';
+        const saved=await client.query<{id:string;entry:unknown}>(`
+          WITH available AS (
+            SELECT container.id,container.name,container.kind::text kind,container.source_kind::text source,
+              NULL::text feature_kind,container.lifecycle::text lifecycle,container.parent_id,container.label_point location
+            FROM rockdev.development_place_containers container
+            WHERE container.tombstoned_at IS NULL AND ($3::boolean OR container.lifecycle<>'ARCHIVED')
+              AND ($1::uuid IS NULL OR container.id>$1) AND ($2::text IS NULL OR container.kind::text=$2)
+              AND ($4::text IS NULL OR container.lifecycle::text=$4) ${namePredicate}
+            UNION ALL
+            SELECT boulder.id,boulder.name,'BOULDER',CASE WHEN boulder.creation_origin='DETECTOR' THEN 'DETECTOR' ELSE boulder.source_kind::text END,
+              boulder.feature_kind,CASE WHEN boulder.archived_at IS NULL THEN boulder.standalone_lifecycle::text ELSE 'ARCHIVED' END,
+              boulder.parent_place_id,boulder.location
+            FROM rockdev.boulders boulder
+            WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND ($3::boolean OR boulder.archived_at IS NULL)
+              AND ($1::uuid IS NULL OR boulder.id>$1) AND ($2::text IS NULL OR $2='BOULDER' OR boulder.feature_kind=$2)
+              AND ($4::text IS NULL OR CASE WHEN boulder.archived_at IS NULL THEN boulder.standalone_lifecycle::text ELSE 'ARCHIVED' END=$4)
+              ${boulderNamePredicate}
+          ), picked AS MATERIALIZED (SELECT * FROM available ORDER BY id LIMIT $5)
+          SELECT picked.id,jsonb_build_object('recordType','PLACE','placeId',picked.id,'name',picked.name,'kind',picked.kind,
+            'source',picked.source,'featureKind',picked.feature_kind,'lifecycle',picked.lifecycle,'parentPlaceId',picked.parent_id,
+            'location',CASE WHEN picked.location IS NULL THEN NULL ELSE ST_AsGeoJSON(picked.location)::jsonb END,
+            'breadcrumbs',coalesce((WITH RECURSIVE ancestors AS (
+              SELECT id,parent_id,name,kind,depth FROM rockdev.development_place_containers WHERE id=picked.parent_id
+              UNION ALL SELECT parent.id,parent.parent_id,parent.name,parent.kind,parent.depth FROM rockdev.development_place_containers parent JOIN ancestors child ON child.parent_id=parent.id)
+              SELECT jsonb_agg(jsonb_build_object('placeId',id,'name',name,'kind',kind) ORDER BY depth) FROM ancestors),'[]'::jsonb)) entry
+          FROM picked ORDER BY picked.id`,[cursor.slice(2)||null,input.kind??null,input.includeArchived||input.lifecycle==='ARCHIVED',input.lifecycle??null,input.limit+1,
+          ...(input.q?[qPattern]:[])]);
+        entries.push(...saved.rows.slice(0,input.limit).map(row=>row.entry));
+        if(saved.rows.length>input.limit)nextCursor=`S:${saved.rows[input.limit-1]!.id}`;
+      }
+      const candidateNames={BOULDER:'Potential boulder',LOW_CLIFF:'Potential short cliff',CLIFF_TO_APRON:'Potential rockfall area'} as const;
+      const candidateNameMatches=Object.entries(candidateNames).some(([kind,name])=>(!input.kind||input.kind===kind)
+        &&normalizeSearchText(name).includes(input.q));
+      if(!nextCursor&&input.includeCandidates&&candidateNameMatches&&(!input.lifecycle||input.lifecycle==='UNREVIEWED')) {
+        if(entries.length===input.limit)nextCursor='C:';
+        else {
+        const batchSize=Math.max(1000,Math.min(5000,input.limit*5));
+        const candidate=await client.query<{entries:{object_id:string;entry:unknown}[];scanned_count:number;last_scanned:string|null}>(`
+          WITH candidate_identities AS MATERIALIZED (
+            SELECT DISTINCT raw.object_id FROM rockdev.discovery_candidates raw
+            WHERE ($1::uuid IS NULL OR raw.object_id>$1)
+              AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.object_id=raw.object_id)
+              AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=raw.object_id)
+              AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects object WHERE object.id=raw.object_id AND object.boulder_id IS NOT NULL)
+            ORDER BY raw.object_id LIMIT $2
+          ), effective AS MATERIALIZED (
+            SELECT candidate.id,candidate.object_id,candidate.kind,candidate.location,candidate.score,candidate.modalities,
+              CASE candidate.kind WHEN 'BOULDER' THEN 'Potential boulder' WHEN 'LOW_CLIFF' THEN 'Potential short cliff'
+                ELSE 'Potential rockfall area' END name
+            FROM rockdev.discovery_effective_candidate_read(ARRAY(SELECT object_id FROM candidate_identities)) candidate
+            WHERE NOT candidate.excluded AND ($3::text IS NULL OR candidate.kind=$3)
+          ), picked AS MATERIALIZED (
+            SELECT * FROM effective WHERE ($4::text='' OR strpos(rockdev.normalize_search_text(name),$4)>0)
+            ORDER BY object_id LIMIT $5
+          ), expanded AS (SELECT picked.object_id,jsonb_build_object('recordType','CANDIDATE','candidateId',picked.id,
+            'objectId',picked.object_id,'name',picked.name,'kind',picked.kind,'lifecycle','UNREVIEWED',
+            'parentPlaceId',parent.id,'location',ST_AsGeoJSON(picked.location)::jsonb,
+            'score',picked.score,'modalities',picked.modalities,
+            'breadcrumbs',coalesce((WITH RECURSIVE ancestors AS (
+              SELECT id,parent_id,name,kind,depth FROM rockdev.development_place_containers WHERE id=parent.id
+              UNION ALL SELECT ancestor.id,ancestor.parent_id,ancestor.name,ancestor.kind,ancestor.depth
+                FROM rockdev.development_place_containers ancestor JOIN ancestors child ON child.parent_id=ancestor.id)
+              SELECT jsonb_agg(jsonb_build_object('placeId',id,'name',name,'kind',kind) ORDER BY depth) FROM ancestors),'[]'::jsonb)) entry
+          FROM picked LEFT JOIN LATERAL (
+            SELECT container.id FROM rockdev.development_place_containers container
+            WHERE container.tombstoned_at IS NULL AND container.lifecycle<>'ARCHIVED'
+              AND ST_Covers(container.footprint,picked.location)
+            ORDER BY container.depth DESC,ST_Area(container.footprint::geography),container.id LIMIT 1
+          ) parent ON true)
+          SELECT coalesce((SELECT jsonb_agg(jsonb_build_object('object_id',object_id,'entry',entry) ORDER BY object_id) FROM expanded),'[]'::jsonb) entries,
+            (SELECT count(*)::int FROM candidate_identities) scanned_count,
+            (SELECT object_id::text FROM candidate_identities ORDER BY object_id DESC LIMIT 1) last_scanned`,
+        [cursor.startsWith('C:')?cursor.slice(2)||null:null,batchSize,input.kind??null,input.q,input.limit-entries.length]);
+        const page=candidate.rows[0]!;
+        const remaining=input.limit-entries.length;
+        entries.push(...page.entries.map(row=>row.entry));
+        if(page.scanned_count===batchSize)nextCursor=`C:${page.entries.length===remaining?page.entries.at(-1)!.object_id:page.last_scanned}`;
+        }
+      }
+      const response=RockdevPlaceInventoryResponseSchema.parse({schemaVersion:1,contract:'topomare.rockdev.place-inventory.v1',
+        entries,truncated:nextCursor!==null,nextCursor});
+      await client.query('COMMIT');return response;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}
+    finally{client.release();}
   }
 
   async tree(

@@ -70,4 +70,13 @@ describe("geographic OSM import", () => {
     const rock = prepareGeographicFeature(feature({ name: "Diamante", natural: "bare_rock" }, polygon), "snapshot");
     expect(rock?.entry?.origin).toBe("GEOGRAPHIC"); expect(rock?.exclusion).toBeUndefined();
   });
+  it('retains actual mapped settlement landuse footprints but never buffers village place points',()=>{
+    const residential=prepareGeographicFeature(feature({landuse:'residential',name:'Vila'},polygon),'snapshot');
+    expect(residential?.exclusion?.kind).toBe('SETTLEMENT');
+    expect(residential?.exclusion?.properties).toMatchObject({verifiedFootprint:true,sourceEvidence:'OSM_SETTLEMENT_LANDUSE'});
+    const village=prepareGeographicFeature(feature({place:'village',name:'Vila'},
+      {type:'Point',coordinates:[-9.1,38.44]}),'snapshot');
+    expect(village?.exclusion).toBeUndefined();
+    expect(prepareGeographicFeature(feature({landuse:'forest'},polygon),'snapshot')?.exclusion).toBeUndefined();
+  });
 });

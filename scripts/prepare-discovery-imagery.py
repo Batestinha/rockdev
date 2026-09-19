@@ -12,6 +12,8 @@ import rasterio
 from discovery_crs import matches_horizontal_crs
 from rasterio.enums import ColorInterp, Resampling
 from rasterio.vrt import WarpedVRT
+from rasterio.features import rasterize
+from rasterio.warp import transform_geom
 from rasterio.windows import Window
 from discovery_rgb import rgb_profile
 
@@ -29,6 +31,8 @@ def prepare(work:dict,source_root:Path,output_root:Path,acquisition_root:Path):
     if not .05<=resolution<=30 or not 0<width<=32768 or not 0<height<=32768 or width*height>268435456:
         raise ValueError("imagery mosaic exceeds its admitted extent")
     affine=rasterio.transform.from_origin(bounds[0],bounds[3],resolution,resolution)
+    settlement=work.get('settlementMask')
+    settlement_native=transform_geom('EPSG:4326',crs,settlement,precision=-1) if settlement else None
     output_root.mkdir(parents=True,exist_ok=True)
     partial=output_root/"imagery.partial.tif"
     assets=[]
@@ -82,6 +86,10 @@ def prepare(work:dict,source_root:Path,output_root:Path,acquisition_root:Path):
                         candidate[3]=valid.astype(np.uint8)*255
                         take=(array[3]==0)&(candidate[3]>0)
                         array[:,take]=candidate[:,take]
+                    if settlement_native:
+                        hidden=rasterize([(settlement_native,1)],out_shape=array.shape[1:],
+                            transform=rasterio.windows.transform(window,affine),fill=0,dtype='uint8')
+                        array[:,hidden!=0]=0
                     covered+=int(np.count_nonzero(array[3]))
                     r0,r1=max(0,core_start-row),min(array.shape[1],core_start+core_height-row)
                     c0,c1=max(0,core_start-col),min(array.shape[2],core_start+core_width-col)

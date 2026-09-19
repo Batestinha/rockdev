@@ -10,6 +10,7 @@ import {discoveryDigest} from '../src/rockdev/discovery-support.js';
 import {controlDiscoveryScans,requestManualDiscoveryScans,refreshManualDiscoveryCells} from '../src/rockdev/discovery-scan-controls.js';
 import {discoveryProgress} from '../src/rockdev/discovery-progress-service.js';
 import {NationalAcquisitionService} from '../src/rockdev/national-acquisition-service.js';
+import {queueSettlementRescan} from '../src/rockdev/settlement-rescan.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 async function shape(c:PoolClient,b:number[]) {return (await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,3763),4326))::jsonb g',b)).rows[0]!.g;}
@@ -37,6 +38,44 @@ async function survey(c:PoolClient) {
   return actor;
 }
 describe.skipIf(!file)('scan admission and scheduling controls',()=>{
+  it('skips cells fully covered by mapped settlement footprints, but keeps partial cells eligible',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const snapshot=randomUUID();
+      await c.query('UPDATE rockdev.geographic_search_snapshots SET active=false WHERE active');
+      await c.query(`INSERT INTO rockdev.geographic_search_snapshots(snapshot_id,source_sha256,source_url,snapshot_at,license,attribution,coverage,entry_count,active)
+        VALUES($1,$2,'https://example.test/osm','2026-09-18','ODbL-1.0','Fixture','{}',0,true)`,[snapshot,discoveryDigest(snapshot)]);
+      await c.query(`INSERT INTO rockdev.discovery_exclusion_features(snapshot_id,feature_id,kind,geometry,properties)
+        VALUES($1,'osm:way:100','SETTLEMENT',ST_Multi(ST_GeomFromGeoJSON($2)),'{"verifiedFootprint":true}')`,
+        [snapshot,JSON.stringify(await shape(c,[-1,-1,513,513]))]);
+      const service=new DiscoveryService(pool);await source(c,service);
+      expect((await c.query("SELECT state,failure_code FROM rockdev.discovery_jobs WHERE kind='SCAN'")).rows[0])
+        .toMatchObject({state:'SKIPPED',failure_code:'MAPPED_SETTLEMENT_CELL'});
+      expect((await c.query('SELECT snapshot_id FROM rockdev.discovery_settlement_rescans')).rows)
+        .toEqual([{snapshot_id:snapshot}]);
+    });
+  });
+  it('replaces queued scans when settlements appear and regenerates masked cells when they disappear',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const service=new DiscoveryService(pool);await source(c,service);
+      const old=(await c.query("SELECT id FROM rockdev.discovery_jobs WHERE kind='SCAN'")).rows[0]!.id;
+      const snapshot=randomUUID();
+      await c.query(`INSERT INTO rockdev.geographic_search_snapshots(snapshot_id,source_sha256,source_url,snapshot_at,license,attribution,coverage,entry_count,active)
+        VALUES($1,$2,'https://example.test/osm','2026-09-18','ODbL-1.0','Fixture','{}',0,true)`,[snapshot,discoveryDigest(snapshot)]);
+      await c.query(`INSERT INTO rockdev.discovery_exclusion_features(snapshot_id,feature_id,kind,geometry,properties)
+        VALUES($1,'osm:way:100','SETTLEMENT',ST_Multi(ST_GeomFromGeoJSON($2)),'{"verifiedFootprint":true}')`,
+        [snapshot,JSON.stringify(await shape(c,[-1,-1,513,513]))]);
+      expect(await queueSettlementRescan(c,input=>service.register(input,null,c))).toBe(true);
+      expect((await c.query('SELECT state,failure_code FROM rockdev.discovery_jobs WHERE id=$1',[old])).rows[0])
+        .toMatchObject({state:'CANCELLED',failure_code:'SUPERSEDED_SETTLEMENT_MASK'});
+      expect((await c.query("SELECT count(*)::int n FROM rockdev.discovery_jobs WHERE kind='SCAN' AND state='SKIPPED'")).rows[0]!.n).toBe(1);
+      await c.query('UPDATE rockdev.geographic_search_snapshots SET active=false WHERE snapshot_id=$1',[snapshot]);
+      const cleared=randomUUID();await c.query(`INSERT INTO rockdev.geographic_search_snapshots(snapshot_id,source_sha256,source_url,snapshot_at,license,attribution,coverage,entry_count,active)
+        VALUES($1,$2,'https://example.test/osm','2026-09-19','ODbL-1.0','Fixture','{}',0,true)`,[cleared,discoveryDigest(cleared)]);
+      expect(await queueSettlementRescan(c,input=>service.register(input,null,c))).toBe(true);
+      expect((await c.query("SELECT count(*)::int n FROM rockdev.discovery_jobs WHERE kind='SCAN' AND state='QUEUED'")).rows[0]!.n).toBe(1);
+      expect((await c.query("SELECT count(*)::int n FROM rockdev.discovery_jobs WHERE kind='SCAN' AND state='SKIPPED'")).rows[0]!.n).toBe(0);
+    });
+  });
   it('publishes an empty-input outcome once and never queues a retry for it',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const service=new DiscoveryService(pool);await source(c,service);
@@ -111,7 +150,7 @@ describe.skipIf(!file)('scan admission and scheduling controls',()=>{
       expect((await c.query("SELECT count(*)::int n FROM rockdev.discovery_jobs WHERE kind='SCAN'")).rows[0]!.n).toBe(3);
       expect(await service.claim()).toBeUndefined();
       await controlDiscoveryScans(pool,actor,{paused:false});
-      const next=await service.claim();expect(next?.kind).toBe('SCAN');
+      const next=await service.claim('foreground');expect(next?.kind).toBe('SCAN');
       if(next?.kind!=='SCAN')throw Error('expected selected scan');
       expect(next.payload.terrain?.cell.bounds).toEqual([1024,0,1536,512]);
       await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp(),lease_id=NULL,lease_until=NULL WHERE id=$1",[next.jobId]);

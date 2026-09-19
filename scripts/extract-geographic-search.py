@@ -29,7 +29,8 @@ def sha256(path: Path, limit: int) -> tuple[str, int]:
     return digest.hexdigest(), size
 
 def relevant(tags: dict[str, str]) -> bool:
-    return (any(key in tags for key in ("name", "name:pt", "alt_name", "place", "building", "building:part", "amenity", "tourism", "historic"))
+    return (tags.get('landuse') in {'residential', 'commercial', 'industrial', 'retail'}
+            or any(key in tags for key in ("name", "name:pt", "alt_name", "place", "building", "building:part", "amenity", "tourism", "historic"))
             or tags.get("highway") in {"motorway", "trunk", "primary", "secondary", "tertiary", "residential", "living_street", "service", "unclassified", "pedestrian"}
             or tags.get("man_made") in {"pier", "breakwater", "embankment"}
             or tags.get("barrier") in {"wall", "retaining_wall"}
@@ -116,9 +117,10 @@ def main() -> None:
             def node(self, node):
                 self.emit(node, "points", factory.create_point)
             def way(self, way):
-                # Unnamed building outlines contribute only area exclusions. Their
-                # line copy cannot produce a search entry or a verified footprint.
-                if ("building" in way.tags or "building:part" in way.tags) and not any(
+                # Unnamed building and settled-landuse outlines contribute area
+                # exclusions; their line copies have no verified footprint.
+                if ("building" in way.tags or "building:part" in way.tags
+                        or way.tags.get("landuse") in {"residential", "commercial", "industrial", "retail"}) and not any(
                         key in way.tags for key in ("name", "name:pt", "alt_name", "place", "amenity", "tourism", "historic", "highway")):
                     return
                 # Keep closed roads too. The importer uses original OSM identity and
@@ -129,7 +131,7 @@ def main() -> None:
         # The native filter runs after node-location storage, before Python callbacks.
         # Thus ordinary untagged shape nodes never cross the Python boundary while
         # every referenced coordinate still reaches the way/area assembler.
-        key_filter = osmium.filter.KeyFilter("name", "name:pt", "alt_name", "place", "building", "building:part",
+        key_filter = osmium.filter.KeyFilter("name", "name:pt", "alt_name", "place", "landuse", "building", "building:part",
                                             "amenity", "tourism", "historic", "highway", "man_made", "barrier", "natural", "leisure")
         Handler().apply_file(str(args.source), locations=True, idx=f"sparse_file_array,{args.node_index}", filters=[key_filter])
     receipt = {"schemaVersion": 5, "contract": "topomare.rockdev.osm-geographic-extraction.v5",

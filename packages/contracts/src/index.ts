@@ -31,6 +31,7 @@ export * from "./rockdev-assignment-administration.js";
 export * from "./rockdev-drawpile-administration.js";
 
 export * from "./rockdev-place-browse.js";
+export * from "./rockdev-place-inventory.js";
 export * from "./rockdev-national-detector.js";
 
 export * from "./rockdev-national-map-pack.js";

@@ -16,6 +16,8 @@ import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 import { discoveryDigest, discoveryFail, discoveryTransaction, discoveryUuid } from "./discovery-support.js";
 import { discoveryArtificialExclusions, discoveryGeology } from "./discovery-geology-service.js";
+import {settlementMaskForCell} from './settlement-mask.js';
+import {pendingSettlementRescan,queueSettlementRescan} from './settlement-rescan.js';
 import { DiscoveryLearningService } from "./discovery-learning-service.js";
 import { NationalAcquisitionService } from "./national-acquisition-service.js";
 import { discoveryModelRevision, pendingDiscoveryReconciliation, reconcileDiscoveryScans } from "./discovery-scan-reconciliation.js";
@@ -55,6 +57,8 @@ export class DiscoveryService {
       const retained=(await c.query<{manifest_sha256:string}>("SELECT manifest_sha256 FROM rockdev.discovery_sources WHERE source_id=$1 AND source_version=$2 AND modality=$3",[source.sourceId,source.sourceVersion,registration.modality])).rows[0];
       if(retained?.manifest_sha256!==sha)discoveryFail("source_conflict","this source version already identifies different immutable bytes");
       const models=await this.learning.activeArtifacts(c),modelRevision=await discoveryModelRevision(c,registration.modality),cells=new Set<string>();
+      const settlementSnapshotId=(await c.query<{snapshot_id:string}>(
+        'SELECT snapshot_id FROM rockdev.geographic_search_snapshots WHERE active LIMIT 1')).rows[0]?.snapshot_id;
       for(const a of source.assets) {
         const [w,s,e,n]=a.metricBounds;
         if((e-w)*(n-s)>100_000_000)discoveryFail("source_asset_extent","individual assets must be bounded to100km²");
@@ -66,7 +70,10 @@ export class DiscoveryService {
       for(const cell of [...cells].sort()) {
         const [x,y]=cell.split(":").map(Number) as [number,number],bounds:[number,number,number,number]=[x*CELL,y*CELL,(x+1)*CELL,(y+1)*CELL];
         const assets=source.assets.filter(a=>a.metricBounds[0]<bounds[2]+HALO&&a.metricBounds[2]>bounds[0]-HALO&&a.metricBounds[1]<bounds[3]+HALO&&a.metricBounds[3]>bounds[1]-HALO);
-        const preparation={source:{...source,assets},cell:{bounds,haloMetres:HALO},sourceManifestSha256:sha};
+        const settlementMask=await settlementMaskForCell(c,bounds,source.nativeCrs,HALO,settlementSnapshotId);
+        const preparation={source:{...source,assets},cell:{bounds,haloMetres:HALO},sourceManifestSha256:sha,
+          ...(settlementSnapshotId?{settlementSnapshotId}:{}),
+          ...(settlementMask?{settlementMask}:{})};
         const payload={...(registration.modality==="LIDAR"?{terrain:preparation}:{imagery:preparation}),
           configuration:{...scanConfiguration,preserveScenes:registration.priority>=50,modelRevision,
             ...(humanFind?{humanFindBoulderId:humanFind.boulderId,humanFindGeometryRevision:humanFind.geometryRevision}:{})},
@@ -78,12 +85,21 @@ export class DiscoveryService {
         queued+=inserted.rows.filter(row=>row.state==="QUEUED").length;
         if(refreshPriority&&inserted.rowCount)await refreshCellPriority(c,x,y);
       }
+      const currentSnapshotId=(await c.query<{snapshot_id:string}>(
+        'SELECT snapshot_id FROM rockdev.geographic_search_snapshots WHERE active LIMIT 1')).rows[0]?.snapshot_id;
+      if(currentSnapshotId!==settlementSnapshotId)throw new Error('Mapped settlement snapshot changed during source registration; retry');
+      if(settlementSnapshotId)await c.query(`INSERT INTO rockdev.discovery_settlement_rescans(snapshot_id,source_sha256)
+        SELECT $1,$2 WHERE EXISTS(SELECT 1 FROM rockdev.discovery_exclusion_features f
+          WHERE f.snapshot_id=$1 AND f.kind='SETTLEMENT' AND f.properties->>'verifiedFootprint'='true'
+            AND ST_Intersects(f.geometry,ST_GeomFromGeoJSON($3))) ON CONFLICT DO NOTHING`,
+        [settlementSnapshotId,sha,JSON.stringify(registration.geography)]);
       return {sourceManifestSha256:sha,queued};
     };
     return client?run(client):discoveryTransaction(this.pool,run);
   }
 
   async pending() {
+    if(await pendingSettlementRescan(this.pool))return true;
     // Existing runnable work must not wait for national maintenance scans.
     // The worker still performs every admission and maintenance check in claim().
     if((await this.pool.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
@@ -99,6 +115,7 @@ export class DiscoveryService {
     return pendingScratchRetention(this.pool);
   }
   async claim(serviceClass:"foreground"|"background"="background"):Promise<DiscoveryWork|undefined> {
+    if(serviceClass==='background')await discoveryTransaction(this.pool,c=>queueSettlementRescan(c,input=>this.register(input,null,c)));
     await queuePriorityInputRefresh(this.pool);
     await discoveryTransaction(this.pool,c=>queueMapPublications(c));
     await discoveryTransaction(this.pool,c=>refreshDiscoveryContexts(c,{limit:200}));

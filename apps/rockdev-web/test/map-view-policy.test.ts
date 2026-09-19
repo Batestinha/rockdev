@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { google3DConfiguration, googleGroundCoordinate, googleRange, googleViewport, googleZoom, type MapCamera } from "../src/map-view-policy.js";
+import { google3DConfiguration, googleGroundCoordinate, googleRange, googleViewport, googleZoom, preserveCameraHandoffSelection, type MapCamera } from "../src/map-view-policy.js";
 
 describe("Google camera handoff", () => {
+  it('reveals inventory selections despite a saved URL camera, then preserves later 2D/3D camera changes',()=>{
+    expect(preserveCameraHandoffSelection(0,1)).toBe(false);
+    expect(preserveCameraHandoffSelection(1,1)).toBe(true);
+    expect(preserveCameraHandoffSelection(1,2)).toBe(false);
+  });
   it.each([[-9.09, 38.44], [-16.9, 32.7], [-25.7, 37.7]])("round trips scale at %s, %s", (longitude, latitude) => {
     for (const height of [480, 860]) for (const zoom of [9, 14, 18]) {
       const camera: MapCamera = { center: [longitude, latitude], zoom, bearing: 35 };

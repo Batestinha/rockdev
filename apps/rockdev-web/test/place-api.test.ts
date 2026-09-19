@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalJson, rockdevPlacePageScope } from "@topomare/rockdev-contracts";
 import { createHash } from "node:crypto";
-import { confirmContainer, createBoulder, loadPlaceCommands, loadPlaceDetail, loadPlaceChildren, positionBoulder, previewContainer, updatePlaceGeometry } from "../src/place-api.js";
+import { confirmContainer, createBoulder, loadPlaceCommands, loadPlaceDetail, loadPlaceChildren, loadPlaceInventory, positionBoulder, previewContainer, updatePlaceGeometry } from "../src/place-api.js";
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("@topomare/rockdev-web-ui", () => ({ apiRequest: api }));
@@ -12,6 +12,15 @@ const response = (body: unknown) => new Response(JSON.stringify(body));
 
 describe("current place browsing transport", () => {
   beforeEach(() => api.mockReset());
+
+  it('loads the written inventory with candidates and bounded filters',async()=>{
+    const page={schemaVersion:1,contract:'topomare.rockdev.place-inventory.v1',entries:[],truncated:false,nextCursor:null};
+    api.mockResolvedValueOnce(response(page));
+    expect(await loadPlaceInventory({q:'cliff',includeCandidates:true,limit:250})).toEqual(page);
+    const url=new URL(api.mock.calls[0]![0],'https://example.invalid');
+    expect(url.pathname).toBe('/v4/rockdev/places/inventory');
+    expect(url.searchParams.get('includeCandidates')).toBe('true');
+  });
 
   it("binds paginated hierarchy children to parent filters with strict bounded responses", async () => {
     const query = { parentPlaceId: other, includeArchived: false, limit: 2 };

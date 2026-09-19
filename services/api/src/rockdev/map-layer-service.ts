@@ -47,6 +47,7 @@ export class MapLayerService {
     try{return await work();}finally{const next=this.waiting.shift();if(next)next();else this.active--;}
   }
   async revision() {return String((await this.pool.query("SELECT coalesce(max(revision),0)::text revision FROM rockdev.discovery_map_publications")).rows[0]!.revision);}
+  async geologyLegend(){return this.admit(()=>this.lneg.legend());}
   private async rows(bounds:readonly number[],revision:string,modality:string,sourceSha?:string,limit=128):Promise<Row[]> {
     revisionSchema.parse(revision);
     const result=await this.pool.query(publishedMapRowsSql,

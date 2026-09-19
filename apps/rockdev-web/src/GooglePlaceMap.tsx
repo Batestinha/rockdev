@@ -6,7 +6,7 @@ import { GoogleMapSession } from "./google-map-session.js";
 import { reserveGoogle3DLoad } from "./google-3d-load-api.js";
 import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type GoogleMarkerElement,
   type GoogleMaps3DLibrary } from "./google-maps-loader.js";
-import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleGroundCoordinate, googleRange, googleViewport, googleZoom,
+import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleGroundCoordinate, googleRange, googleViewport, googleZoom, preserveCameraHandoffSelection,
   type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation, markerImage } from "./presentation-registry.js";
 import { discoveryMarkerImage } from "./discovery-marker.js";
@@ -57,6 +57,7 @@ export function GooglePlaceMap(props: Props) {
   const icons = useRef(new Map<string, URL>());
   const centered = useRef<string | undefined>(undefined);
   const handedOff = useRef<number | undefined>(undefined);
+  const lastMapReveal = useRef(0);
   const lastLocate = useRef<number | undefined>(undefined);
 
   const currentCandidates=useMemo(()=>props.showDetectorCandidates
@@ -261,9 +262,9 @@ export function GooglePlaceMap(props: Props) {
     moveCamera(props.cameraRequest);
     // A view change keeps the viewed area, even when a previously selected item
     // has since been panned out of view. New selections still recenter below.
-    centered.current = selectionKey(props);
-    lastLocate.current = props.discoveryLocate?.revision;
-  }, [props.active, props.cameraRequest, revision]);
+    if(!preserveCameraHandoffSelection(lastMapReveal.current,props.mapRevealRevision??0)){lastMapReveal.current=props.mapRevealRevision??0;}
+    else {centered.current = selectionKey(props);lastLocate.current = props.discoveryLocate?.revision;}
+  }, [props.active, props.cameraRequest, props.mapRevealRevision, revision]);
 
   useEffect(() => {
     if (!props.active || !map.current) return;

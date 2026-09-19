@@ -67,6 +67,13 @@ body {
   align-items: start;
   margin-top: 14px;
 }
+.rockdev-map-workspace.place-inventory-mode { grid-template-columns: minmax(0, 1fr); }
+.rockdev-map-workspace.place-inventory-mode > .rockdev-tool-rail:not([hidden]) { position: fixed; right: 16px; top: var(--workspace-map-top, 180px); width: min(420px, calc(100vw - 32px)); z-index: 30; box-shadow: 0 8px 30px #17382d33; }
+.place-inventory { min-width: 0; padding: 18px; background: #fff; border-radius: 12px; }
+.place-inventory-heading { display: flex; align-items: start; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+.place-inventory-heading h3 { margin-top: 0; }
+.place-inventory-groups { margin-top: 12px; }
+.place-inventory .ant-table-cell { vertical-align: top; }
 
 .rockdev-results { position: sticky; top: 12px; min-width: 0; }
 .rockdev-tool-rail { max-height: calc(100dvh - 190px); overflow-y: auto; min-width: 0; padding: 12px; background: #fff; border-radius: 12px; }
@@ -78,6 +85,12 @@ body {
 .raster-legend { display: flex; gap: 10px; flex-wrap: wrap; }
 .raster-legend span { display: inline-flex; align-items: center; gap: 4px; }
 .raster-legend i { width: 14px; height: 14px; display: inline-block; }
+.lneg-legend-items { max-height: 180px; overflow-y: auto; display: grid; gap: 3px; }
+.lneg-legend-items span { display: flex; align-items: center; gap: 7px; }
+.lneg-legend-items img { width: 20px; height: 20px; object-fit: contain; }
+.map-context-geology { display: grid; gap: 4px; padding: 8px; border-bottom: 1px solid #dce4de; max-width: 290px; }
+.map-context-geology a { white-space: normal; }
+.map-context-geology small { color: #5d6b65; }
 .raster-inspection { padding: 12px; background: #eef6f1; border-radius: 8px; margin-top: 12px; }
 .scan-area-facts { display: grid; gap: 12px; margin: 12px 0; }
 .raster-layer-panel small { overflow-wrap: anywhere; }

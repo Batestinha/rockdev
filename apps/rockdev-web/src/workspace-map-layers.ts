@@ -1,9 +1,16 @@
-import type {MapLayerDescriptor, RockdevMapCatalog} from '@topomare/rockdev-contracts';
+import type {MapLayerDescriptor, RockdevCurrentMapCatalog, RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {mapLibreRasterSource} from './map-catalog-api.js';
 
 // These are the display layers. Analysis products remain available to the
 // detector and evidence inspection, but are not map overlays.
-export const WORKSPACE_RASTER_IDS = new Set(['discovery-imagery', 'lneg-geological-sheets', 'ortofotos']);
+export const WORKSPACE_RASTER_IDS = new Set([
+  'discovery-imagery', 'discovery-elevation', 'discovery-slope', 'discovery-hillshade',
+  'lidar-source-coverage', 'lneg-geological-sheets', 'ortofotos',
+]);
+export function workspaceDisplayCatalog<T extends RockdevCurrentMapCatalog>(catalog:T):T {
+  const roles=new Set(['IMAGERY_BASEMAP','TRAIL_OVERLAY','VECTOR_BASEMAP','LIDAR_DEM','LIDAR_SLOPE','LIDAR_CONTOURS']);
+  return {...catalog,sources:catalog.sources.filter(source=>roles.has(source.role))} as T;
+}
 export function workspaceRasterLayers(published:readonly MapLayerDescriptor[],catalog?:RockdevMapCatalog,evidenceSource?:string):MapLayerDescriptor[] {
   const source=catalog?.sources.find(s=>s.sourceId==='ortofotos');
   const layers=[...published.filter(l=>WORKSPACE_RASTER_IDS.has(l.id)&&(l.id!=='discovery-imagery'||evidenceSource)).map(l=>l.id==='discovery-imagery'?{...l,title:'Candidate source image'}:l)];

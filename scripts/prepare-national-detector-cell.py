@@ -22,6 +22,7 @@ from rasterio.enums import Resampling
 from rasterio.vrt import WarpedVRT
 from rasterio.windows import Window, bounds as window_bounds
 from rasterio.warp import transform_geom
+from rasterio.features import rasterize
 
 MAXIMUM_SOURCE_BYTES = 2 * 1024**3
 CRS = {"EPSG:3763", "EPSG:5014", "EPSG:5015", "EPSG:5016"}
@@ -87,6 +88,8 @@ def prepare(work, source_root, output_root, dgt_root=Path("/var/lib/rockdev-dgt-
         raise ValueError("native grid exceeds its admitted dimension or alignment")
     bounds = (w-halo, s-halo, e+halo, n+halo)
     affine = rasterio.transform.from_origin(bounds[0], bounds[3], resolution, resolution)
+    settlement = work.get('settlementMask')
+    settlement_native = transform_geom('EPSG:4326', crs, settlement, precision=-1) if settlement else None
     assets = source["assets"]
     if not 1 <= len(assets) <= 10_000:
         raise ValueError("source asset count exceeds its bound")
@@ -141,6 +144,10 @@ def prepare(work, source_root, output_root, dgt_root=Path("/var/lib/rockdev-dgt-
                         data = vrt.read(1, window=window, masked=True)
                         valid = ~np.ma.getmaskarray(data) & np.isfinite(data.data) & (tile == -9999)
                         tile[valid] = data.data[valid]
+                    if settlement_native:
+                        hidden = rasterize([(settlement_native, 1)], out_shape=tile.shape,
+                            transform=rasterio.windows.transform(window, affine), fill=0, dtype='uint8')
+                        tile[hidden != 0] = -9999
                     covered += int(np.count_nonzero(tile != -9999))
                     r0, r1 = max(0, core_start-row), min(tile.shape[0], core_start+core_height-row)
                     c0, c1 = max(0, core_start-col), min(tile.shape[1], core_start+core_width-col)

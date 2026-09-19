@@ -24,3 +24,10 @@ it('uses unique solid stage colors and outlines without engine-specific patterns
   expect(scanCoverageStyle('READY',{needsAttention:1}).borderColor).toBe('#dc2626');
   expect(scanCoverageStyle('READY',{retrying:1}).borderColor).toBe('#c66a0a');
 });
+it('keeps commonly confused queue and processing states in separate colour families',()=>{
+  expect(scanCoverageStyle('READY').color).toBe('#15803d');
+  expect(scanCoverageStyle('PARTIAL').color).toBe('#ea580c');
+  expect(scanCoverageStyle('QUEUED').color).toBe('#2563eb');
+  expect(scanCoverageStyle('WAITING_PUBLICATION').color).toBe('#eab308');
+  expect(scanCoverageStyle('SCANNING').color).toBe('#c026d3');
+});

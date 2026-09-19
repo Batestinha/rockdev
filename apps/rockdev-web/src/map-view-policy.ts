@@ -4,6 +4,9 @@ export interface MapCameraRequest extends MapCamera { revision: number }
 export interface MapViewport { west: number; south: number; east: number; north: number; zoom: number }
 export const MAINLAND_MAP_BOUNDS: [[number, number], [number, number]] = [[-9.56, 36.95], [-6.18, 42.16]];
 export const DEFAULT_MAP_CAMERA: MapCamera = { center: [-7.87, 39.60], zoom: 6, bearing: 0 };
+// A deliberate reveal from the written inventory takes precedence over a saved URL camera.
+// Switching 2D/3D later preserves the camera rather than re-centering a stale selection.
+export const preserveCameraHandoffSelection=(previousReveal:number,currentReveal:number)=>previousReveal===currentReveal;
 export const GOOGLE_FOV = 35;
 export const GOOGLE_INITIAL_TILT = 55;
 const radians = (degrees: number) => degrees * Math.PI / 180;

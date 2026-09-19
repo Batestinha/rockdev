@@ -19,7 +19,7 @@ import maplibregl, {
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
-import { DEFAULT_MAP_CAMERA, MAINLAND_MAP_BOUNDS, type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
+import { DEFAULT_MAP_CAMERA, MAINLAND_MAP_BOUNDS, preserveCameraHandoffSelection, type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
 import type { TerrainTool } from "./MapLayerControl.js";
 import { installPersistentPmtilesProtocol } from "./offline-pmtiles.js";
 import {
@@ -627,7 +627,7 @@ export function PlaceMap({
   onTrailSegment, onTerrainMeasurement, onViewportChange,
   namesEnabled = true, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
-  onBuildingSelect, active = true, cameraRequest, onCameraChange,
+  onBuildingSelect, active = true, cameraRequest, onCameraChange, mapRevealRevision=0,
   rasterLayers=[],rasterStates=[],inspectCoordinate,onInspectCoordinate,onRasterError,
   coverageMode="COMBINED",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],prioritySelection=[],priorityRulePreview=[],priorityRuleArea,selectionMode="REPLACE",onSelectionGesture,
 }: {
@@ -644,6 +644,7 @@ export function PlaceMap({
   onScanCoverageSelect?:(id:string)=>void;
   active?: boolean;
   cameraRequest?: MapCameraRequest;
+  mapRevealRevision?:number;
   onCameraChange?: (camera: MapCamera) => void;
   hierarchyPlaces: RockdevPlaceV4[];
   selectedPlaceId?: string;
@@ -692,6 +693,7 @@ export function PlaceMap({
   const activeRef = useRef(active); activeRef.current = active;
   const cameraChangeRef = useRef(onCameraChange); cameraChangeRef.current = onCameraChange;
   const handoffRevision = useRef<number | undefined>(undefined);
+  const lastMapReveal = useRef(0);
   const lastDiscoveryLocate = useRef<number | undefined>(undefined);
   const container = useRef<HTMLDivElement>(null);
   const map = useRef<MapLibreMap | null>(null);
@@ -1102,14 +1104,17 @@ export function PlaceMap({
     instance.resize();
     if (!cameraRequest || handoffRevision.current === cameraRequest.revision) return;
     handoffRevision.current = cameraRequest.revision;
-    lastCenteredMapItemRef.current = selectedPlaceId;
-    lastCenteredDetectorCandidateRef.current = selectedDetectorCandidateId;
-    lastDiscoveryLocate.current = discoveryLocate?.revision;
-    geographicCentered.current = geographicSelection
-      ? `${geographicSelection.sourceSnapshotId}:${geographicSelection.featureId}:${geographicLocateRevision}` : undefined;
+    if(!preserveCameraHandoffSelection(lastMapReveal.current,mapRevealRevision))lastMapReveal.current=mapRevealRevision;
+    else {
+      lastCenteredMapItemRef.current = selectedPlaceId;
+      lastCenteredDetectorCandidateRef.current = selectedDetectorCandidateId;
+      lastDiscoveryLocate.current = discoveryLocate?.revision;
+      geographicCentered.current = geographicSelection
+        ? `${geographicSelection.sourceSnapshotId}:${geographicSelection.featureId}:${geographicLocateRevision}` : undefined;
+    }
     instance.stop();
     instance.jumpTo({ center: cameraRequest.center, zoom: cameraRequest.zoom, bearing: cameraRequest.bearing, pitch: 0 });
-  }, [active, cameraRequest, mapRevision]);
+  }, [active, cameraRequest, mapRevision, mapRevealRevision]);
 
   useEffect(() => {
     const instance = map.current;
