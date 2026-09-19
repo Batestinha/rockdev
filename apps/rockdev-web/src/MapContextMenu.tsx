@@ -28,7 +28,7 @@ export function MapContextMenu({point,onClose,onOpenSheet,actions,geology,geolog
       items[e.key==='Home'?0:e.key==='End'?items.length-1:(at+(forward?1:-1)+items.length)%items.length]?.focus();
     }}>
     <div className="map-context-coordinate">{point.coordinate[1].toFixed(6)}, {point.coordinate[0].toFixed(6)}</div>
-    <div className="map-context-geology"><strong>Geological context</strong>
+    <div className="map-context-geology"><strong>Mapped geological unit</strong>
       {contextLoading?<span>Reading mapped unit…</span>:contextError?<span>{contextError}</span>:context?.status==='MISSING'?<span>No verified mapped unit at this point.</span>:
         context?.units.length?<div className="map-context-units">
           {context.status==='AMBIGUOUS'?<span>Multiple mapped units overlap this point:</span>:null}
@@ -36,9 +36,10 @@ export function MapContextMenu({point,onClose,onOpenSheet,actions,geology,geolog
             <strong>{unit.name}</strong><small>{[unit.lithology,unit.age].filter(Boolean).join(' · ')}</small>
             <small>{unit.unitId} · LNEG 1:{unit.scaleDenominator.toLocaleString()} · {unit.sourceId}</small>
           </div>)}
-          {context.degradedFallback?<span className="map-context-fallback">Degraded fallback: finer verified vector coverage is unavailable here.</span>:null}
+          {context.degradedFallback?<span className="map-context-fallback">No verified 1:50,000 vector unit covers this point. The mapped unit above uses its stated coarser scale.</span>:null}
           {context.boundaryUncertain?<small>At a mapped unit boundary; confirm against the sheet.</small>:null}
         </div>:null}
+      <strong>LNEG 1:50,000 sheet image</strong>
       {geologyLoading?<span>Reading LNEG sheets…</span>:geologyError?<span>{geologyError}</span>:
         publishedSheets.length?publishedSheets.map(sheet=>onOpenSheet
           ?<button type="button" key={sheet.code} role="menuitem" onClick={()=>{onOpenSheet(sheet.code);onClose();}}>

@@ -1,0 +1,109 @@
+{
+  "verifiedAt": "2026-09-19T22:24:33.470428+00:00",
+  "snapshotId": "lneg-cgp50k-ebd6daf8e3c07a5a-1c5e5e219c9ff472350a",
+  "sourceId": "lneg-cgp50k-ebd6daf8e3c07a5a",
+  "sourceVersion": "2025-10-01-ae0d844d1e10-makevalid-v1-1c5e5e219c9f",
+  "sourceSha256": "1c5e5e219c9ff472350af39db0e7e529857ce0ffb04eae8ca3c739b709bc50af",
+  "fileSha256": "5412faaaf1ceba8fd0afd84b7b6421b5efdcea2cc6a13de1f93eb1064bccce0f",
+  "byteSize": 4853451,
+  "units": 242,
+  "allPolygonsValid": true,
+  "productionInstallerImage": "169.254.74.1:5055/topomare/rockdev-discovery-data@sha256:79beab6cf16d5a55aaf59fd53b870f1a58726b28754b689f340bab7c3c026d49",
+  "installationSha256": "0a5de400e3916465f1add989c11266bce53bac7c75209c9aa1bc5a53fa125a9d",
+  "productionCheck": {
+    "lisbon": {
+      "coordinate": [
+        -9.14,
+        38.72
+      ],
+      "finestScale": 50000
+    },
+    "arrabida": {
+      "coordinate": [
+        -9.05,
+        38.48
+      ],
+      "finestScale": 1000000
+    }
+  },
+  "metadata": {
+    "productId": "lneg-cgp50k",
+    "referenceVersion": "2026-09-14.1",
+    "sourceUrl": "https://inspire.lneg.pt/arcgis/rest/services/CartografiaGeologica/CGP50k/MapServer/2",
+    "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=23ffa8e0-5e40-4479-bb19-671ac85dca7e",
+    "scaleDenominator": 50000,
+    "mappingFrame": "SOURCE_DECLARED_PER_UNIT",
+    "sourceRevision": "2025-10-01",
+    "license": "CC-BY-4.0",
+    "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+    "attribution": "Laboratório Nacional de Energia e Geologia, I.P. (LNEG)",
+    "acquiredAt": "2026-09-19T22:19:13.274Z",
+    "bounds": [
+      -9.2,
+      38.68,
+      -9.08,
+      38.78
+    ],
+    "pageReceipts": [
+      {
+        "url": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=23ffa8e0-5e40-4479-bb19-671ac85dca7e",
+        "sha256": "480f1d2938370b55ccbe5fa8ba977fc3c091e772d4ea3f442984b1349539d8db",
+        "byteSize": 32781
+      },
+      {
+        "url": "https://inspire.lneg.pt/arcgis/rest/services/CartografiaGeologica/CGP50k/MapServer/2/query?f=json&where=1%3D1&returnIdsOnly=true&geometry=-9.2%2C38.68%2C-9.08%2C38.78&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects",
+        "sha256": "a4529979d29fad7d334613ca5cd4bdd7fbf8537f4e2dd0bb6ce4089a41680ac9",
+        "byteSize": 1541
+      },
+      {
+        "url": "https://inspire.lneg.pt/arcgis/rest/services/CartografiaGeologica/CGP50k/MapServer/2/query?f=geojson&objectIds=46873%2C46878%2C46880%2C46999%2C47000%2C47001%2C47002%2C47068%2C47125%2C47154%2C47155%2C47156%2C47307%2C47642%2C47643%2C47687%2C47689%2C47690%2C47693%2C47694%2C47698%2C47705%2C47713%2C47714%2C47715%2C47767%2C47769%2C47770%2C47772%2C47773%2C47778%2C47779%2C47785%2C47788%2C47790%2C47793%2C47964%2C47968%2C47970%2C47971%2C47977%2C47982%2C47983%2C47984%2C47990%2C47993%2C47995%2C47996%2C47997%2C48047%2C48048%2C48049%2C48059%2C48064%2C48066%2C48073%2C48075%2C48078%2C48080%2C48083%2C48085%2C48086%2C48087%2C48089%2C48091%2C48092%2C48093%2C48095%2C48097%2C48100%2C48102%2C48103%2C48105%2C48106%2C48108%2C48109%2C48111%2C48114%2C48116%2C48129%2C48141%2C48145%2C48146%2C48149%2C48150%2C48151%2C48154%2C48157%2C48158%2C48161%2C48166%2C48168%2C48169%2C48170%2C48172%2C48173%2C48174%2C48175%2C48177%2C48178&outFields=*&outSR=4326&returnGeometry=true",
+        "sha256": "f2d7089bb9059c00f260284df742902951775ec043d8f58919b7011ce82446de",
+        "byteSize": 1953646
+      },
+      {
+        "url": "https://inspire.lneg.pt/arcgis/rest/services/CartografiaGeologica/CGP50k/MapServer/2/query?f=geojson&objectIds=48183%2C48184%2C48185%2C48186%2C48192%2C48193%2C48200%2C48203%2C48210%2C48213%2C48215%2C48216%2C48218%2C48227%2C48231%2C48232%2C48233%2C48290%2C48293%2C48294%2C48295%2C48296%2C48385%2C48387%2C48388%2C48389%2C48390%2C48392%2C48394%2C48396%2C48397%2C48406%2C48408%2C48414%2C48415%2C48416%2C48417%2C48418%2C48419%2C48420%2C48421%2C48422%2C48423%2C48429%2C48430%2C48431%2C48434%2C48435%2C48436%2C48437%2C48438%2C48439%2C48440%2C48443%2C48444%2C48446%2C48447%2C48448%2C48449%2C48452%2C48454%2C48456%2C48458%2C48460%2C48461%2C48465%2C48468%2C48470%2C48501%2C48502%2C48505%2C48507%2C48508%2C48509%2C48510%2C48511%2C48512%2C48513%2C48514%2C48515%2C48516%2C48520%2C48523%2C48525%2C48527%2C48528%2C48621%2C48623%2C48624%2C48648%2C48651%2C48658%2C48659%2C48662%2C48664%2C48666%2C48668%2C48672%2C48673%2C48676&outFields=*&outSR=4326&returnGeometry=true",
+        "sha256": "d3adcf3794d12c823ec6c09dc27b01818b0b79012321852ea5b94095b62de2aa",
+        "byteSize": 1860847
+      },
+      {
+        "url": "https://inspire.lneg.pt/arcgis/rest/services/CartografiaGeologica/CGP50k/MapServer/2/query?f=geojson&objectIds=48677%2C48679%2C48680%2C48681%2C48682%2C48686%2C48688%2C48691%2C48692%2C48693%2C48694%2C48695%2C48698%2C48699%2C48700%2C48705%2C48711%2C48713%2C48716%2C48717%2C48719%2C48721%2C48722%2C48731%2C48746%2C48761%2C48762%2C48769%2C48770%2C48771%2C48773%2C48774%2C48782%2C48783%2C48784%2C48788%2C48789%2C48809%2C48811%2C48812%2C48819%2C48830&outFields=*&outSR=4326&returnGeometry=true",
+        "sha256": "3e8d148e75350389e7e40cb10d7448b8a876e822d4d7d90c5292780677ceeebd",
+        "byteSize": 685395
+      }
+    ],
+    "featureCount": 242,
+    "limitations": [
+      "Map units do not establish individual object material.",
+      "A representative lithology is not exhaustive.",
+      "Two invalid source rings were repaired with PostGIS; original geometries and hashes are retained."
+    ],
+    "geometryNormalization": {
+      "policy": "postgis-makevalid-polygonal-v1",
+      "originalSourceSha256": "ae0d844d1e1049ac5102e967613aae54c2ba07ef0221b53689dadeffbd1d5df3",
+      "units": [
+        {
+          "unitId": "CGP50k:48293",
+          "method": "ST_CollectionExtract(ST_MakeValid(original),3)",
+          "originalGeometrySha256": "acc8e6abb88c1d1d176bd7234da7f0b08f392c68c321021f3a02caac0e206aef",
+          "normalizedGeometrySha256": "2edddc03a56fe35fdccbc88094df2fbf8924cb5d5d96cfda2fe9bbb792baaca7",
+          "beforeAreaSquareMetres": 47031332.28636356,
+          "afterAreaSquareMetres": 47031332.28636356,
+          "discardedLines": false,
+          "discardedPoints": false
+        },
+        {
+          "unitId": "CGP50k:48525",
+          "method": "ST_CollectionExtract(ST_MakeValid(original),3)",
+          "originalGeometrySha256": "70f59e6815c8bd07c1abb07d7bb9acc03cb47112b503d3627804ef9381017fcd",
+          "normalizedGeometrySha256": "c3937fb6c0bf0be8b7f6bd2fe88883211d62c94c145da02080c7acb232ac95be",
+          "beforeAreaSquareMetres": 9876.994058142358,
+          "afterAreaSquareMetres": 9876.994058142358,
+          "discardedLines": false,
+          "discardedPoints": false
+        }
+      ],
+      "originalSnapshotId": "lneg-cgp50k-ebd6daf8e3c07a5a-ae0d844d1e1049ac5102",
+      "originalSourceVersion": "2025-10-01-ae0d844d1e10"
+    }
+  }
+}
