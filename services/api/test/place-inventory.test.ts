@@ -10,6 +10,16 @@ describe('combined written place inventory',()=>{
     await expect(service.inventory('00000000-0000-4000-8000-000000000001',{cursor:'C:bad'}))
       .rejects.toMatchObject({code:'invalid_cursor'});
   });
+  it('publishes the provenance-bearing inventory contract',async()=>{
+    const actor='00000000-0000-4000-8000-000000000001',place='00000000-0000-4000-8000-000000000002';
+    const client={query:vi.fn(async(sql:string)=>sql.includes('WITH available')?{rows:[{id:place,entry:{recordType:'PLACE',placeId:place,
+      name:'Sector',kind:'SECTOR',source:'DIRECT',lifecycle:'POTENTIAL_UNVISITED',parentPlaceId:null,location:null,
+      breadcrumbs:[],createdAt:'2026-09-18T10:00:00Z',createdById:actor,lastHumanEditAt:null,lastHumanEditorId:null}}]}:{rows:[]}),release:vi.fn()};
+    const service=new RockdevPlaceService({connect:vi.fn(async()=>client)} as never,{check:vi.fn(async()=>({allowed:true}))} as never);
+    const response=await service.inventory(actor,{includeCandidates:false});
+    expect(response).toMatchObject({schemaVersion:2,contract:'topomare.rockdev.place-inventory.v2',
+      entries:[{createdById:actor,lastHumanEditorId:null}]});
+  });
 });
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
@@ -36,11 +46,12 @@ describe.skipIf(!file)('written place inventory against PostGIS',()=>{
       await client.query('SET LOCAL ROLE rockdev_api');
       const service=new RockdevPlaceService(pool,{check:vi.fn(async()=>({allowed:true}))} as never);
       expect((await service.inventory(actor,{includeCandidates:false})).entries).toMatchObject([
-        {recordType:'PLACE',placeId:region,name:'Inventory region',kind:'REGION',breadcrumbs:[]},
+        {recordType:'PLACE',placeId:region,name:'Inventory region',kind:'REGION',breadcrumbs:[],createdById:actor,
+          lastHumanEditorId:actor},
       ]);
       expect((await service.inventory(actor,{})).entries).toMatchObject([
         {recordType:'PLACE',placeId:region},
-        {recordType:'CANDIDATE',candidateId:candidate,kind:'LOW_CLIFF',parentPlaceId:region,
+        {recordType:'CANDIDATE',candidateId:candidate,kind:'LOW_CLIFF',parentPlaceId:region,jobId:job,
           breadcrumbs:[{placeId:region,name:'Inventory region'}]},
       ]);
       expect((await service.inventory(actor,{kind:'LOW_CLIFF',lifecycle:'UNREVIEWED'})).entries).toMatchObject([

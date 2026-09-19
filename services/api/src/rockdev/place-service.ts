@@ -128,6 +128,9 @@ type PlacePermission =
   | "rockdev.admin";
 
 const POINT_PROPOSAL_RADIUS_METRES = 5;
+async function markHumanActor(client:PoolClient,actorId:string) {
+  await client.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[actorId]);
+}
 
 export class RockdevPlaceError extends Error {
   constructor(
@@ -287,7 +290,8 @@ export class RockdevPlaceService {
         const saved=await client.query<{id:string;entry:unknown}>(`
           WITH available AS (
             SELECT container.id,container.name,container.kind::text kind,container.source_kind::text source,
-              NULL::text feature_kind,container.lifecycle::text lifecycle,container.parent_id,container.label_point location
+              NULL::text feature_kind,container.lifecycle::text lifecycle,container.parent_id,container.label_point location,
+              container.created_by,container.created_at,container.last_human_editor_id,container.last_human_edit_at
             FROM rockdev.development_place_containers container
             WHERE container.tombstoned_at IS NULL AND ($3::boolean OR container.lifecycle<>'ARCHIVED')
               AND ($1::uuid IS NULL OR container.id>$1) AND ($2::text IS NULL OR container.kind::text=$2)
@@ -295,7 +299,7 @@ export class RockdevPlaceService {
             UNION ALL
             SELECT boulder.id,boulder.name,'BOULDER',CASE WHEN boulder.creation_origin='DETECTOR' THEN 'DETECTOR' ELSE boulder.source_kind::text END,
               boulder.feature_kind,CASE WHEN boulder.archived_at IS NULL THEN boulder.standalone_lifecycle::text ELSE 'ARCHIVED' END,
-              boulder.parent_place_id,boulder.location
+              boulder.parent_place_id,boulder.location,boulder.created_by,boulder.created_at,boulder.last_human_editor_id,boulder.last_human_edit_at
             FROM rockdev.boulders boulder
             WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND ($3::boolean OR boulder.archived_at IS NULL)
               AND ($1::uuid IS NULL OR boulder.id>$1) AND ($2::text IS NULL OR $2='BOULDER' OR boulder.feature_kind=$2)
@@ -304,6 +308,8 @@ export class RockdevPlaceService {
           ), picked AS MATERIALIZED (SELECT * FROM available ORDER BY id LIMIT $5)
           SELECT picked.id,jsonb_build_object('recordType','PLACE','placeId',picked.id,'name',picked.name,'kind',picked.kind,
             'source',picked.source,'featureKind',picked.feature_kind,'lifecycle',picked.lifecycle,'parentPlaceId',picked.parent_id,
+            'createdAt',picked.created_at,'createdById',picked.created_by,
+            'lastHumanEditAt',picked.last_human_edit_at,'lastHumanEditorId',picked.last_human_editor_id,
             'location',CASE WHEN picked.location IS NULL THEN NULL ELSE ST_AsGeoJSON(picked.location)::jsonb END,
             'breadcrumbs',coalesce((WITH RECURSIVE ancestors AS (
               SELECT id,parent_id,name,kind,depth FROM rockdev.development_place_containers WHERE id=picked.parent_id
@@ -331,6 +337,7 @@ export class RockdevPlaceService {
             ORDER BY raw.object_id LIMIT $2
           ), effective AS MATERIALIZED (
             SELECT candidate.id,candidate.object_id,candidate.kind,candidate.location,candidate.score,candidate.modalities,
+              candidate.created_at,candidate.job_id,candidate.source_id,
               CASE candidate.kind WHEN 'BOULDER' THEN 'Potential boulder' WHEN 'LOW_CLIFF' THEN 'Potential short cliff'
                 ELSE 'Potential rockfall area' END name
             FROM rockdev.discovery_effective_candidate_read(ARRAY(SELECT object_id FROM candidate_identities)) candidate
@@ -341,7 +348,8 @@ export class RockdevPlaceService {
           ), expanded AS (SELECT picked.object_id,jsonb_build_object('recordType','CANDIDATE','candidateId',picked.id,
             'objectId',picked.object_id,'name',picked.name,'kind',picked.kind,'lifecycle','UNREVIEWED',
             'parentPlaceId',parent.id,'location',ST_AsGeoJSON(picked.location)::jsonb,
-            'score',picked.score,'modalities',picked.modalities,
+            'score',picked.score,'modalities',picked.modalities,'generatedAt',picked.created_at,
+            'jobId',picked.job_id,'detectorSourceId',picked.source_id,
             'breadcrumbs',coalesce((WITH RECURSIVE ancestors AS (
               SELECT id,parent_id,name,kind,depth FROM rockdev.development_place_containers WHERE id=parent.id
               UNION ALL SELECT ancestor.id,ancestor.parent_id,ancestor.name,ancestor.kind,ancestor.depth
@@ -363,7 +371,7 @@ export class RockdevPlaceService {
         if(page.scanned_count===batchSize)nextCursor=`C:${page.entries.length===remaining?page.entries.at(-1)!.object_id:page.last_scanned}`;
         }
       }
-      const response=RockdevPlaceInventoryResponseSchema.parse({schemaVersion:1,contract:'topomare.rockdev.place-inventory.v1',
+      const response=RockdevPlaceInventoryResponseSchema.parse({schemaVersion:2,contract:'topomare.rockdev.place-inventory.v2',
         entries,truncated:nextCursor!==null,nextCursor});
       await client.query('COMMIT');return response;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}
@@ -625,6 +633,7 @@ export class RockdevPlaceService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await markHumanActor(client,actorUserId);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
@@ -713,6 +722,7 @@ export class RockdevPlaceService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await markHumanActor(client,actorUserId);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))",[`rockdev:place-preview:${actorUserId}:${request.mutationId}`]);
       const replay = await client.query<PreviewRow>(`
@@ -823,6 +833,7 @@ export class RockdevPlaceService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await markHumanActor(client,actorUserId);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       const replay = await this.actionReplay(client, actorUserId, request.mutationId);
       if (replay) {
@@ -901,6 +912,7 @@ export class RockdevPlaceService {
     const client = transaction ?? await this.pool.connect();
     try {
       if(!transaction)await client.query("BEGIN");
+      await markHumanActor(client,actorUserId);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
@@ -987,6 +999,7 @@ export class RockdevPlaceService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await markHumanActor(client,actorUserId);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       const replay = await this.actionReplay(client, actorUserId, request.mutationId);
       if (replay) {
@@ -1097,6 +1110,7 @@ export class RockdevPlaceService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await markHumanActor(client,actorUserId);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       const actionReplay = await this.actionReplay(client, actorUserId, request.mutationId);
       if (actionReplay) {
@@ -1240,6 +1254,7 @@ export class RockdevPlaceService {
     const client = transaction ?? await this.pool.connect();
     try {
       if(!transaction)await client.query("BEGIN");
+      await markHumanActor(client,actorUserId);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))",
@@ -1332,6 +1347,7 @@ export class RockdevPlaceService {
     const sha=this.digest({actorUserId,candidateId,request}),client=await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await markHumanActor(client,actorUserId);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       const identity=(await client.query<{object_id:string}>("SELECT object_id FROM rockdev.discovery_candidates WHERE id=$1",[candidateId])).rows[0];
       if(!identity)throw new RockdevPlaceError("place_not_found","Discovery candidate is unavailable");
@@ -1371,6 +1387,7 @@ export class RockdevPlaceService {
     const sha=this.digest(request),client=await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await markHumanActor(client,actor);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       const prior=(await client.query<{detail:{requestSha256:string;response:unknown}}>("SELECT detail FROM rockdev.place_grouping_events WHERE actor_user_id=$1 AND mutation_id=$2 AND kind='MANUAL'",[actor,request.mutationId])).rows[0];
       if(prior){
@@ -1455,6 +1472,7 @@ export class RockdevPlaceService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await markHumanActor(client,actorUserId);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       const replay = await this.boulderActionReplay(client, actorUserId, request.mutationId);
       if (replay) {
@@ -1530,6 +1548,7 @@ export class RockdevPlaceService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await markHumanActor(client,actorUserId);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       const replay = await this.actionReplay(client, actorUserId, request.mutationId) ?? await this.boulderActionReplay(client,actorUserId,request.mutationId);
       if (replay) {
@@ -1607,6 +1626,7 @@ export class RockdevPlaceService {
     let transactionOpen = false;
     try {
       await client.query("BEGIN");
+      await markHumanActor(client,actorUserId);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       transactionOpen = true;
       const replay = await client.query<{ correction_kind: string; request_sha256: string; response_snapshot: unknown }>(`

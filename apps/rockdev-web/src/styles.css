@@ -67,8 +67,6 @@ body {
   align-items: start;
   margin-top: 14px;
 }
-.rockdev-map-workspace.place-inventory-mode { grid-template-columns: minmax(0, 1fr); }
-.rockdev-map-workspace.place-inventory-mode > .rockdev-tool-rail:not([hidden]) { position: fixed; right: 16px; top: var(--workspace-map-top, 180px); width: min(420px, calc(100vw - 32px)); z-index: 30; box-shadow: 0 8px 30px #17382d33; }
 .place-inventory { min-width: 0; padding: 18px; background: #fff; border-radius: 12px; }
 .place-inventory-heading { display: flex; align-items: start; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
 .place-inventory-heading h3 { margin-top: 0; }
@@ -77,6 +75,7 @@ body {
 
 .rockdev-results { position: sticky; top: 12px; min-width: 0; }
 .rockdev-tool-rail { max-height: calc(100dvh - 190px); overflow-y: auto; min-width: 0; padding: 12px; background: #fff; border-radius: 12px; }
+.workspace-panel-launcher { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .rockdev-tool-rail:has(> .workspace-detail-panel:not([hidden])) > :not(.workspace-detail-panel) { display: none; }
 .workspace-detail-panel[hidden] { display: none; }
 .workspace-panel-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; position: sticky; top: -12px; padding: 12px 0; background: #fff; z-index: 2; }
@@ -88,6 +87,16 @@ body {
 .lneg-legend-items { max-height: 180px; overflow-y: auto; display: grid; gap: 3px; }
 .lneg-legend-items span { display: flex; align-items: center; gap: 7px; }
 .lneg-legend-items img { width: 20px; height: 20px; object-fit: contain; }
+.lneg-sheet-view { display: grid; grid-template-columns: minmax(240px,1fr) minmax(0,1.5fr); gap: 16px; height: 100%; }
+.lneg-sheet-explanation { overflow: auto; padding-right: 4px; }
+.lneg-sheet-explanation ul { padding-left: 20px; }
+.lneg-sheet-explanation li { margin-bottom: 12px; }
+.lneg-sheet-explanation li small { display: block; color: #52645b; }
+.lneg-sheet-view iframe { width: 100%; height: min(78vh,1000px); border: 1px solid #dce4de; }
+@media(max-width:700px) { .lneg-sheet-view { display: block; } .lneg-sheet-view iframe { height: 65vh; } }
+.inventory-record { display: grid; gap: 4px; }
+.inventory-record .ant-tag { margin-inline-end: 0; }
+.inventory-record-context { display: grid; gap: 8px; overflow-wrap: anywhere; }
 .map-context-geology { display: grid; gap: 4px; padding: 8px; border-bottom: 1px solid #dce4de; max-width: 290px; }
 .map-context-geology a { white-space: normal; }
 .map-context-geology small { color: #5d6b65; }
@@ -665,6 +674,10 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .legend-outline { width: 16px; height: 16px; border: 2px solid; flex-shrink: 0; }
 .map-context-menu { position: fixed; z-index: 1050; min-width: 218px; max-width: calc(100vw - 16px); padding: 5px; border: 1px solid #c8d5cd; border-radius: 9px; background: #fff; box-shadow: 0 6px 24px #17382d33; }
 .map-context-coordinate { padding: 7px 9px; color: #52645b; font-size: 12px; border-bottom: 1px solid #e4ebe6; }
+.map-context-geology { display: grid; gap: 6px; padding: 8px; }
+.map-context-units { display: grid; gap: 5px; }
+.map-context-units > div { display: grid; gap: 2px; padding: 5px; background: #f1f6f2; border-radius: 4px; }
+.map-context-fallback { color: #8a5200; font-weight: 600; }
 .map-context-menu button { display: block; width: 100%; border: 0; padding: 9px; border-radius: 4px; text-align: left; color: #17382d; font: inherit; background: none; cursor: pointer; }
 .map-context-menu button:hover, .map-context-menu button:focus-visible { background: #e8f2ec; outline: 2px solid #1677ff; outline-offset: -2px; }
 .map-context-menu button:disabled { color: #88968e; cursor: default; }

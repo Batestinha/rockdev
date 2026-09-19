@@ -492,7 +492,7 @@ async function main() {
     "ROCKDEV_DGT_ACQUISITION_ENABLED=false",
     "ROCKDEV_SPATIAL_EPOCH_ENABLED=false",
     "ROCKDEV_DISCOVERY_ENABLED=false",
-    "ROCKDEV_MIGRATION_TARGET=131_map_cache_retention.sql",
+    "ROCKDEV_MIGRATION_TARGET=154_place_human_provenance.sql",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);

@@ -16,6 +16,7 @@ describe("place geometry preview confirmation locking", () => {
         statements.push(statement);
         if (statement.includes("pg_advisory_xact_lock")) return {rows:[]};
         if (statement === "BEGIN" || statement === "ROLLBACK") return { rows: [] };
+        if (statement.includes("set_config('rockdev.human_actor_id'")) return {rows:[]};
         if (statement.includes("FROM rockdev.place_actions")) return { rows: [] };
         if (statement.includes("FROM rockdev.place_geometry_previews")) {
           return {

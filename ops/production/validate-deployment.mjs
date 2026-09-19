@@ -35,7 +35,7 @@ const dgtAcquisitionSecretNames = new Set([
   "dgt_agent_platform_client_secret",
   "dgt_agent_machine_delegation",
 ]);
-const productionMigrationTargets = new Set(["131_map_cache_retention.sql"]);
+const productionMigrationTargets = new Set(["154_place_human_provenance.sql"]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",

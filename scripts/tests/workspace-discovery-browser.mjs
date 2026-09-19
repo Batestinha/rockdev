@@ -16,7 +16,7 @@ import {rockdevPlacePageScope} from '@topomare/rockdev-contracts';
 
 const bootstrap={...baseBootstrap,capabilities:{...baseBootstrap.capabilities,canAdmin:true,canCreate:true,canAddBoulder:true,canTransition:true,canAddPhoto:true,canDrawTopo:true}};
 const [mode, output] = process.argv.slice(2);
-assert(["build", "run"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
+assert(["build", "run", "smoke"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
 const repository = resolve(import.meta.dirname, "../..");
 const staticRoot = join(output, "static");
 const entry = "test/browser-workspace-discovery.html";
@@ -27,6 +27,7 @@ if (mode === "build") {
   assert(!(await stat(staticRoot).catch(() => undefined)), "Keep every earlier build attempt");
   const sourceFiles = ["scripts/tests/photo-topo-browser-fixture.mjs", "apps/rockdev-web/src/PhotoUploads.tsx", "apps/rockdev-web/src/photo-upload-queue.ts", "apps/rockdev-web/src/BoulderPhotoUploads.tsx", "apps/rockdev-web/src/RockdevMediaPanel.tsx", "apps/rockdev-web/src/media-api.ts", "apps/rockdev-web/src/config.ts","apps/rockdev-web/src/RockdevWorkspace.tsx", "apps/rockdev-web/src/CandidatePlaceReview.tsx", "apps/rockdev-web/src/PlaceDiscoverySource.tsx", "apps/rockdev-web/src/DetectorReviewPanel.tsx", "apps/rockdev-web/src/detector-review-api.ts", "apps/rockdev-web/src/presentation-registry.ts", "packages/contracts/src/rockdev-discovery.ts", "packages/contracts/src/rockdev-places.ts", "apps/rockdev-web/src/MapContextMenu.tsx",
     "apps/rockdev-web/src/workspace-map-layers.ts", "apps/rockdev-web/src/useMapLayers.ts", "apps/rockdev-web/src/map-raster-layers.ts", "apps/rockdev-web/src/PlaceMap.tsx", "apps/rockdev-web/src/RasterLayerPanel.tsx", "packages/web-ui/src/shell.tsx", "apps/rockdev-web/src/MapLayerControl.tsx",
+    "apps/rockdev-web/src/LnegSheetLegendDrawer.tsx", "apps/rockdev-web/src/lneg-sheet-legend-api.ts", "apps/rockdev-web/src/geology-context-api.ts", "apps/rockdev-web/src/actor-labels-api.ts", "apps/rockdev-web/src/PlaceInventory.tsx", "apps/rockdev-web/src/inventory-row-model.ts", "apps/rockdev-web/src/workspace-location.ts",
     "apps/rockdev-web/src/OsmLayerControls.tsx", "apps/rockdev-web/src/osm-overlay-features.ts", "apps/rockdev-web/test/osm-fixture.ts", "apps/rockdev-web/src/RockdevOfflineContext.tsx", "apps/rockdev-web/src/server-contract.ts",
     "apps/rockdev-web/test/browser-workspace-discovery.tsx", "scripts/tests/workspace-discovery-fixtures.mjs",
     "scripts/tests/workspace-discovery-browser.mjs", "scripts/tests/workspace-scan-grid-fixtures.json", "scripts/tests/workspace-grid-background.png",
@@ -159,11 +160,18 @@ async function intercept({ requestId, request }) {
       return await fulfill(requestId, raster, 200, "image/png");
     }
     if (url.origin === "https://drawpile.browser-fixture.invalid" && await photoFixture.handle(requestId,request)) return;
+    if(url.origin==='https://geoportal.lneg.pt'&&/^\/download\/maps\/50k\/sheets\/[0-9A-D_-]+\.pdf$/u.test(path))
+      return await fulfill(requestId,Buffer.from('%PDF-1.4\n%%EOF\n'),200,'application/pdf');
     assert.equal(url.origin, base, "The browser attempted a non-fixture destination");
     if (await photoFixture.handle(requestId,request)) return;
     if (!path.startsWith("/api/")) return await cdp("Fetch.continueRequest", { requestId });
     if(request.method==='POST') {
       const body=JSON.parse(request.postData);
+      if(path==='/api/v4/rockdev/actors/labels')return await fulfill(requestId,{labels:body.ids.map(id=>({id,displayName:'Fixture editor'}))});
+      if(path==='/api/v4/rockdev/geology/context')return await fulfill(requestId,{schemaVersion:1,contract:'topomare.rockdev.geology-context.v1',
+        samples:body.coordinates.map(coordinate=>({coordinate,status:'MAPPED',degradedFallback:true,boundaryUncertain:false,
+          units:[{unitId:'CGP1M:42',name:'Granito de teste',lithology:'Granite',age:'Paleozoic',scaleDenominator:1000000,
+            sourceId:'lneg-cgp1m-fixture',sourceSha256:'a'.repeat(64),boundary:false}]}))});
       if(path===`/api/v7/rockdev/detector/candidates/${reviewCandidate.candidateId}/review`){
         requests.push({path,body});reviewAttempts++;
         if(reviewAttempts===1)return await fulfill(requestId,{message:'Fixture retry: connection interrupted'},503);
@@ -201,6 +209,21 @@ async function intercept({ requestId, request }) {
     if(path==='/api/v5/rockdev/detector/priorities')return await fulfill(requestId,ruleStatus());
     if(path==='/api/v5/rockdev/detector/priorities/regions')return await fulfill(requestId,[]);
     if(path==='/api/v4/rockdev/map-layers')return await fulfill(requestId,rasterMapLayers);
+    if(path==='/api/v4/rockdev/map-layers/lneg/legend')return await fulfill(requestId,{source:'LNEG CGP50k sheet mosaic',scale:50000,items:[],
+      note:'Inspect a point for its published geological sheet.'});
+    if(path==='/api/v4/rockdev/geology/sheets/38-B/legend')return await fulfill(requestId,{code:'38-B',title:'Folha 38-B - Setúbal',year:1994,
+      sourcePage:'https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/38-B',
+      sourcePdf:'https://geoportal.lneg.pt/download/maps/50k/sheets/38-B.pdf',status:'PENDING_REVIEW',legend:null});
+    if(path==='/api/v4/rockdev/places/inventory')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.place-inventory.v2',
+      entries:[{recordType:'PLACE',placeId:'30000000-0000-4000-8000-000000000099',name:'Fixture boulder',kind:'BOULDER',
+        source:'DIRECT',featureKind:'BOULDER',lifecycle:'POTENTIAL_UNVISITED',parentPlaceId:null,
+        location:{type:'Point',coordinates:[-9.09066,38.44043]},breadcrumbs:[],createdAt:'2026-09-17T12:00:00.000Z',
+        createdById:'30000000-0000-4000-8000-000000000098',lastHumanEditAt:'2026-09-18T12:00:00.000Z',
+        lastHumanEditorId:'30000000-0000-4000-8000-000000000098'},
+      {recordType:'CANDIDATE',candidateId:reviewCandidate.candidateId,objectId:reviewCandidate.objectId,name:'Potential boulder',
+        kind:'BOULDER',lifecycle:'UNREVIEWED',score:.8,parentPlaceId:null,location:reviewCandidate.location,breadcrumbs:[],
+        generatedAt:'2026-09-17T12:00:00.000Z',jobId:'30000000-0000-4000-8000-000000000097',detectorSourceId:'fixture-detector'}],
+      truncated:false,nextCursor:null});
     if(path.startsWith('/api/v4/rockdev/map-layer-tiles/')){
       assert.match(path,/\/\d{1,2}\/\d+\/\d+\.png$/u,'MapLibre must expand every tile coordinate');
       return await fulfill(requestId,raster,200,'image/png');
@@ -290,8 +313,41 @@ try {
   await cdp("Runtime.enable"); await cdp("Page.enable"); await cdp("Network.enable");
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
-  await cdp("Page.navigate", { url: `${base}/${entry}?workspace=discovery` });
+  await cdp("Page.navigate", { url: `${base}/${entry}${mode==='smoke'?'':'?workspace=discovery'}` });
   await eventually(()=>evaluate("!!document.querySelector('.rockdev-map-legend > summary')"));
+  if(mode==='smoke'){
+    assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'Map');
+    await evaluate("[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent==='Browse').click()");
+    await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
+    await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture editor')"));
+    assert(await evaluate("document.querySelector('.place-inventory')?.innerText.includes('Granito de teste')"));
+    await writeFile(join(runtime,'browse.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})).data,'base64'));
+    for(const section of ['Discovery','Offline & Sync','Administration']){
+      await evaluate(`[...document.querySelectorAll('.workspace-panel-launcher button')].find(b=>b.textContent===${JSON.stringify(section)}).click()`);
+      assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'Browse');
+    }
+    await evaluate("[...document.querySelectorAll('.place-inventory tr')].find(r=>r.textContent.includes('Potential boulder')).querySelector('button').click()");
+    await eventually(()=>evaluate("!!document.querySelector('.workspace-detail-panel:not([hidden])')"));
+    assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'Browse');
+    await evaluate("document.querySelector('.workspace-detail-panel:not([hidden]) .workspace-panel-heading button').click()");
+    await eventually(()=>evaluate("!document.querySelector('.workspace-detail-panel:not([hidden])')"));
+    assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'Browse');
+    await evaluate("[...document.querySelectorAll('.place-inventory tr')].find(r=>r.textContent.includes('Potential boulder')).querySelectorAll('button')[1].click()");
+    await eventually(()=>evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent==='Map'"));
+    await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
+    const position=await evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,p=m.project([-9.09066,38.44043]),r=m.getCanvas().getBoundingClientRect();return{x:r.left+p.x,y:r.top+p.y};})()");
+    await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...position,button:'right',clickCount:1});
+    await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...position,button:'right',clickCount:1});
+    await eventually(()=>evaluate("document.querySelector('.map-context-geology')?.innerText.includes('Granito de teste')"));
+    await eventually(()=>evaluate("[...document.querySelectorAll('.map-context-menu button')].some(b=>b.textContent.includes('Open 38-B'))"));
+    await evaluate("[...document.querySelectorAll('.map-context-menu button')].find(b=>b.textContent.includes('Open 38-B')).click()");
+    await eventually(()=>evaluate("document.querySelector('.lneg-sheet-drawer')?.innerText.includes('Structured legend awaiting source review')"));
+    assert(await evaluate("document.querySelector('.lneg-sheet-drawer iframe')?.src.includes('38-B.pdf')"));
+    await writeFile(join(runtime,'geology-sheet.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})).data,'base64'));
+    checks.push({name:'map-browse-panel-and-in-app-geology',passed:true});
+    assert.equal(errors.length,0,JSON.stringify(errors));
+    succeeded=true;
+  }else{
   await setLegend(true);
   await settle(true, 3);
   assert.match((await facts()).message, /summary is unavailable/);
@@ -697,6 +753,7 @@ try {
   assert.equal(errors.length, 0, JSON.stringify(errors));
   assert.equal((await facts()).mapErrors.length, 0, JSON.stringify((await facts()).mapErrors));
   succeeded = true;
+  }
 } catch (error) {
   try {const shot=await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});await writeFile(join(runtime,'failure.png'),Buffer.from(shot.data,'base64'));} catch {}
   terminalError = error instanceof Error?error.stack:String(error);

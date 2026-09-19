@@ -3,6 +3,7 @@ import { loadConfig, readPlatformClientSecret } from "./config.js";
 import { createDatabasePool } from "./database.js";
 import { DrawpileExternalAuthService, DrawpileTokenSigner } from "./drawpile-auth-service.js";
 import { HttpPlatformRockdevAuthorizationProvider } from "./platform-rockdev-authorization-provider.js";
+import {HttpPlatformActorLabels} from './platform-actor-labels.js';
 import { PlatformClientCredentialsTokenProvider } from "./platform-service-token-provider.js";
 import { HttpRockdbCatalogProposalBoundary } from "./rockdev/catalog-proposal-boundary.js";
 import {
@@ -30,6 +31,8 @@ const platformAuthorization = new HttpPlatformRockdevAuthorizationProvider(
   () => platformServiceToken.token(),
   config.platformAuthorization.timeoutMs,
 );
+const actorLabels=new HttpPlatformActorLabels(config.platformAuthorization.origin,
+  ()=>platformServiceToken.token(),config.platformAuthorization.timeoutMs);
 const access = new AccessService(platformAuthorization);
 const catalogProposals = new HttpRockdbCatalogProposalBoundary(
   config.rockdb.origin,
@@ -83,6 +86,7 @@ const mapCatalog = config.mapCatalogFile
 const server = createServer({
   pool,
   access,
+  actorLabels,
   catalogProposals,
   catalogEvidenceToken: config.catalogEvidence.token,
   catalogEvidenceTtlMs: config.catalogEvidence.ttlMs,

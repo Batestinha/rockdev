@@ -10,6 +10,10 @@ function markerClient(statements: string[]) {
     query: vi.fn(async (statement: string, parameters?: unknown[]) => {
       statements.push(statement);
       if (["BEGIN", "COMMIT", "ROLLBACK"].includes(statement)) return { rows: [] };
+      if (statement.includes("set_config('rockdev.human_actor_id'")) {
+        expect(parameters).toEqual([actorId]);
+        return { rows: [] };
+      }
       if (statement.includes("pg_advisory_xact_lock")) return { rows: [] };
       if (statement.includes("FROM rockdev.place_actions")) return { rows: [] };
       if (statement.includes("INSERT INTO rockdev.development_place_containers")) {

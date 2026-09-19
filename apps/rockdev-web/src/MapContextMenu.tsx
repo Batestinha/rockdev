@@ -1,8 +1,10 @@
 import {useLayoutEffect,useRef,useState} from 'react';
-import type {MapLayerInspection} from '@topomare/rockdev-contracts';
+import type {GeologyContextResponse,MapLayerInspection} from '@topomare/rockdev-contracts';
 export interface MapContextPoint {coordinate:[number,number];x:number;y:number}
-export function MapContextMenu({point,onClose,actions,geology,geologyLoading,geologyError}:{point:MapContextPoint;onClose:()=>void;
+export function MapContextMenu({point,onClose,onOpenSheet,actions,geology,geologyLoading,geologyError,context,contextLoading,contextError}:{point:MapContextPoint;onClose:()=>void;
+  onOpenSheet?:(code:string)=>void;
   geology?:MapLayerInspection;geologyLoading?:boolean;geologyError?:string;
+  context?:GeologyContextResponse['samples'][number];contextLoading?:boolean;contextError?:string;
   actions:{label:string;run:()=>void;disabled?:boolean}[]}) {
   const ref=useRef<HTMLDivElement>(null),[position,setPosition]=useState({left:point.x,top:point.y});
   useLayoutEffect(()=>{
@@ -27,10 +29,23 @@ export function MapContextMenu({point,onClose,actions,geology,geologyLoading,geo
     }}>
     <div className="map-context-coordinate">{point.coordinate[1].toFixed(6)}, {point.coordinate[0].toFixed(6)}</div>
     <div className="map-context-geology"><strong>Geological context</strong>
+      {contextLoading?<span>Reading mapped unit…</span>:contextError?<span>{contextError}</span>:context?.status==='MISSING'?<span>No verified mapped unit at this point.</span>:
+        context?.units.length?<div className="map-context-units">
+          {context.status==='AMBIGUOUS'?<span>Multiple mapped units overlap this point:</span>:null}
+          {context.units.map(unit=><div key={`${unit.sourceId}:${unit.unitId}`}>
+            <strong>{unit.name}</strong><small>{[unit.lithology,unit.age].filter(Boolean).join(' · ')}</small>
+            <small>{unit.unitId} · LNEG 1:{unit.scaleDenominator.toLocaleString()} · {unit.sourceId}</small>
+          </div>)}
+          {context.degradedFallback?<span className="map-context-fallback">Degraded fallback: finer verified vector coverage is unavailable here.</span>:null}
+          {context.boundaryUncertain?<small>At a mapped unit boundary; confirm against the sheet.</small>:null}
+        </div>:null}
       {geologyLoading?<span>Reading LNEG sheets…</span>:geologyError?<span>{geologyError}</span>:
-        publishedSheets.length?publishedSheets.map(sheet=><a key={sheet.code} role="menuitem" href={sheet.url} target="_blank" rel="noreferrer">
-          {sheet.code} · {sheet.title} · complete sheet legend</a>):<span>No published LNEG sheet at this point.</span>}
-      <small>LNEG 1:50,000 sheet context; check the printed legend for rock units.</small></div>
+        publishedSheets.length?publishedSheets.map(sheet=>onOpenSheet
+          ?<button type="button" key={sheet.code} role="menuitem" onClick={()=>{onOpenSheet(sheet.code);onClose();}}>
+            Open {sheet.code} · {sheet.title} legend</button>
+          :<a key={sheet.code} role="menuitem" href={sheet.url} target="_blank" rel="noreferrer">{sheet.code} · {sheet.title} legend</a>)
+          :<span>No published LNEG sheet at this point.</span>}
+      <small>Mapped units describe regional context, not confirmed material at a particular rock.</small></div>
     {actions.map(action=><button type="button" role="menuitem" key={action.label} disabled={action.disabled} onClick={()=>{onClose();action.run();}}>{action.label}</button>)}
   </div>;
 }

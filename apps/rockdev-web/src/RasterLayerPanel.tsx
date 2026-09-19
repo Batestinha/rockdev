@@ -3,10 +3,10 @@ import {Alert,Button,Collapse,Slider,Space,Switch,Typography} from 'antd';
 import type {MapLayerDescriptor,MapLayerState,MapLayerInspection} from '@topomare/rockdev-contracts';
 import {loadLnegLegend,type LnegLegend} from './lneg-legend-api.js';
 
-export function RasterLayerPanel({layers,states,onChange,onInspect,inspectLayer,error,inspection,inspecting,online,children,threeD=false,compact=false}: {
+export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenSheet,inspectLayer,error,inspection,inspecting,online,children,threeD=false,compact=false}: {
   children?:ReactNode;threeD?:boolean;compact?:boolean;
   layers:readonly MapLayerDescriptor[];states:MapLayerState[];onChange:(s:MapLayerState[])=>void;
-  onInspect:(id:string)=>void;inspectLayer:string|undefined;error:string|undefined;
+  onInspect:(id:string)=>void;onOpenSheet?:(code:string)=>void;inspectLayer:string|undefined;error:string|undefined;
   inspection:MapLayerInspection|undefined;inspecting:boolean;online:boolean;
 }) {
   const [lnegLegend,setLnegLegend]=useState<LnegLegend>(),[lnegError,setLnegError]=useState<string>();
@@ -61,7 +61,9 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,inspectLayer,
       {sample.source?<p>{sample.source.sourceId} · {sample.source.sourceVersion}<br/>
         {sample.source.nativeResolutionMetres} m native · {sample.samplingResolutionMetres?.toFixed(2)} m sampled<br/>
         {sample.source.verticalDatum??'Vertical datum unavailable'} · {sample.source.acquiredAt?new Date(sample.source.acquiredAt).toLocaleDateString():'Acquisition date unavailable'}</p>:null}
-      {sample.sheets?.map(sheet=><p key={sheet.code}><a href={sheet.url} target="_blank" rel="noreferrer">{sheet.title}</a><br/>
+      {sample.sheets?.map(sheet=><p key={sheet.code}>{onOpenSheet&&sheet.published
+        ?<Button type="link" size="small" onClick={()=>onOpenSheet(sheet.code)}>{sheet.title} · view legend</Button>
+        :<a href={sheet.url} target="_blank" rel="noreferrer">{sheet.title}</a>}<br/>
         {sheet.year??'Year unavailable'} · {sheet.edition??'Edition unavailable'} · {sheet.published?'Published':'Not published'}<br/>
         {sheet.hasExplanatoryNotes?'Legend and explanatory notes on the sheet page':'Legend on the published sheet'}</p>)}
       {sample.note?<p>{sample.note}</p>:null}

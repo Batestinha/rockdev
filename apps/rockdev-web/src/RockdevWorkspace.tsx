@@ -5,8 +5,10 @@ import {PlaceGroupingEditor} from "./PlaceGroupingEditor.js";
 import {useOsmLayers} from './OsmLayerControls.js';
 import {PlaceDiscoverySource} from './PlaceDiscoverySource.js';
 import {MapContextMenu,type MapContextPoint} from './MapContextMenu.js';
+import {LnegSheetLegendDrawer} from './LnegSheetLegendDrawer.js';
 import {PriorityRulesPanel} from './PriorityRulesPanel.js';
-import type {MapLayerInspection,PrioritySelectedCell,PriorityRulesStatus} from '@topomare/rockdev-contracts';
+import type {GeologyContextResponse,MapLayerInspection,PrioritySelectedCell,PriorityRulesStatus} from '@topomare/rockdev-contracts';
+import {loadGeologyContext} from './geology-context-api.js';
 import {usePrioritySelection} from './use-priority-selection.js';
 import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
 import {WorkspacePanel} from './WorkspacePanel.js';
@@ -97,6 +99,7 @@ import { PlaceSearchResults, geographicResultContext } from "./PlaceSearchResult
 import { visibleOfflinePlaces } from "./hierarchy-model.js";
 import {PlaceInventory} from "./PlaceInventory.js";
 import {workspaceDisplayCatalog} from './workspace-map-layers.js';
+import {readWorkspaceLocation,writeWorkspaceLocation,type MainView} from './workspace-location.js';
 import {inspectMapLayer} from './useMapLayers.js';
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import { RockdevOfflinePanel, type RockdevMapViewport } from "./RockdevOfflinePanel.js";
@@ -150,10 +153,8 @@ function savedScanCoverageVisibility():boolean|undefined {
   try{const value=localStorage.getItem(scanCoverageStorageKey);return value==='true'?true:value==='false'?false:undefined;}
   catch{return undefined;}
 }
-function initialLocation(){const q=new URLSearchParams(window.location.search);return {
-  workspace:(["places","discovery","offline","administration"].includes(q.get('workspace')??'')?q.get('workspace'):'places') as TaskWorkspace,
-  place:q.get('place')??undefined,candidate:q.get('candidate')??undefined,
-  tab:(["overview","media","sync","catalog"].includes(q.get('tab')??'')?q.get('tab'):'overview')!};}
+function initialLocation(){const location=readWorkspaceLocation(new URL(window.location.href));return {
+  ...location,workspace:(location.panel??'places') as TaskWorkspace};}
 type CanvasMapTool = "BROWSE" | "PLACE_MARKER" | "ELEVATION" | "PROFILE" | "NAVIGATING" | "INSPECT" | "SCAN_CELLS";
 
 interface CreateFields {
@@ -223,6 +224,7 @@ export function RockdevWorkspace(props: RockdevWorkspaceProps) {
 }
 function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigurationError,catalogReviewUrlTemplate,catalogReviewConfigurationError,onBootstrap}:RockdevWorkspaceProps) {
   const [workspace,setWorkspace]=useState<TaskWorkspace>(()=>initialLocation().workspace);
+  const [mainView,setMainView]=useState<MainView>(()=>initialLocation().view);
   const [placeTab,setPlaceTab]=useState(()=>initialLocation().tab);
   const [legendOpen,setLegendOpen]=useState(false);
   const [query, setQuery] = useState("");
@@ -239,8 +241,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [geometryMap,setGeometryMap]=useState<WorkspaceMapEditing>();
   const [geometryIntent,setGeometryIntent]=useState<ContainerGeometryIntent>();
   const [geometryOpen,setGeometryOpen]=useState(false);
-  function showGeometryDraft(){setPositionOpen(false);setCreateOpen(false);setGeometryOpen(true);}
-  function showPositionDraft(){setGeometryOpen(false);setCreateOpen(false);setPositionOpen(true);}
+  function showGeometryDraft(){setMainView('map');setPositionOpen(false);setCreateOpen(false);setGeometryOpen(true);}
+  function showPositionDraft(){setMainView('map');setGeometryOpen(false);setCreateOpen(false);setPositionOpen(true);}
   const [state, setState] = useState<RockdevPlaceLifecycle>();
   const [view, setView] = useState<WorkspaceView>("MAP");
   const [detailsOpen, setDetailsOpen] = useState(!!initialLocation().place);
@@ -312,8 +314,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   });
   const [placesVisible,setPlacesVisible]=useState(true);
   const [mapContext,setMapContext]=useState<MapContextPoint>();
+  const [legendSheetCode,setLegendSheetCode]=useState<string>();
   const [contextGeology,setContextGeology]=useState<MapLayerInspection>(),[contextGeologyError,setContextGeologyError]=useState<string>();
   const [contextGeologyLoading,setContextGeologyLoading]=useState(false);
+  const [pointGeology,setPointGeology]=useState<GeologyContextResponse['samples'][number]>(),[pointGeologyError,setPointGeologyError]=useState<string>();
+  const [pointGeologyLoading,setPointGeologyLoading]=useState(false);
   const closeMapContext=useCallback(()=>setMapContext(undefined),[]);
   const osm=useOsmLayers();
   // Keep transparent OSM overlays independent from imagery.
@@ -399,20 +404,29 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       .catch(error=>{if(!controller.signal.aborted)setContextGeologyError(error instanceof Error?error.message:'Geological context unavailable');})
       .finally(()=>{if(!controller.signal.aborted)setContextGeologyLoading(false);});return()=>controller.abort();
   },[mapContext,offline.online,raster.catalog?.revision]);
+  useEffect(()=>{if(!mapContext)return;
+    setPointGeology(undefined);setPointGeologyError(undefined);setPointGeologyLoading(false);
+    if(!offline.online){setPointGeologyError('Connect to read mapped geological units.');return;}
+    const controller=new AbortController();setPointGeologyLoading(true);
+    void loadGeologyContext([mapContext.coordinate],controller.signal)
+      .then(result=>{if(!controller.signal.aborted)setPointGeology(result.samples[0]);})
+      .catch(error=>{if(!controller.signal.aborted)setPointGeologyError(error instanceof Error?error.message:'Mapped unit unavailable');})
+      .finally(()=>{if(!controller.signal.aborted)setPointGeologyLoading(false);});return()=>controller.abort();
+  },[mapContext,offline.online]);
   const selectingScanCells=canvasTool==='SCAN_CELLS';
-  const setSelectingScanCells=(enabled:boolean)=>{setCanvasTool(enabled?'SCAN_CELLS':'BROWSE');setTerrainTool('NONE');setViewMode('DGT_2D');};
+  const setSelectingScanCells=(enabled:boolean)=>{if(enabled)setMainView('map');setCanvasTool(enabled?'SCAN_CELLS':'BROWSE');setTerrainTool('NONE');setViewMode('DGT_2D');};
   useEffect(()=>{setTerrainTool(canvasTool==='ELEVATION'||canvasTool==='PROFILE'?canvasTool:'NONE');
     if(canvasTool!=='INSPECT')raster.setInspectLayer(undefined);},[canvasTool]);
   useEffect(()=>{if(createOpen||positionOpen||geometryOpen){setCanvasTool('BROWSE');setTerrainTool('NONE');setLegendOpen(false);}},[createOpen,positionOpen,geometryOpen]);
-  useEffect(()=>{const pop=()=>{const next=initialLocation();setWorkspace(next.workspace);setPlaceTab(next.tab);
+  useEffect(()=>{const pop=()=>{const next=initialLocation();setWorkspace(next.workspace);setMainView(next.view);setPlaceTab(next.tab);
     setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);setCanvasTool('BROWSE');
     setSelectedPlaceId(next.place);setDetailsOpen(!!next.place);setSelectedDetectorCandidateId(next.candidate);setDetectorDetailsOpen(!!next.candidate);setLegendOpen(false);};
     window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop);},[]);
-  useEffect(()=>{const url=new URL(window.location.href);const before=url.search;
-    const next={workspace,tab:placeTab,place:selectedPlaceId,candidate:selectedDetectorCandidateId};
-    for(const [key,value] of Object.entries(next))if(value)url.searchParams.set(key,value);else url.searchParams.delete(key);
-    if(url.search!==before)window.history.pushState(null,'',url);
-  },[workspace,placeTab,selectedPlaceId,selectedDetectorCandidateId]);
+  useEffect(()=>{const url=new URL(window.location.href),before=url.search;
+    const next=writeWorkspaceLocation(url,{view:mainView,panel:workspace==='places'?null:workspace,tab:placeTab,
+      place:selectedPlaceId,candidate:selectedDetectorCandidateId});
+    if(next.search!==before)window.history.pushState(null,'',next);
+  },[mainView,workspace,placeTab,selectedPlaceId,selectedDetectorCandidateId]);
   const prioritySelection=usePrioritySelection(offline.online);
   const [priorityMapIntent,setPriorityMapIntent]=useState<'AREA'|'POINT'>();
   const [priorityDrawnArea,setPriorityDrawnArea]=useState<PrioritySelectedCell['geometry']>();
@@ -428,7 +442,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(next&&resultsRevision.current&&resultsRevision.current!==next)setDetectorReloadVersion(n=>n+1);
     if(next)resultsRevision.current=next;
   },[discoveryProgress.progress?.resultsRevision]);
-  const locateScanArea=(coordinate:[number,number])=>setDiscoveryLocate(current=>({coordinate,revision:(current?.revision??0)+1}));
+  const locateScanArea=(coordinate:[number,number])=>{setMainView('map');setDiscoveryLocate(current=>({coordinate,revision:(current?.revision??0)+1}));};
   useEffect(()=>{if(createOpen||geometryOpen||positionOpen||detailsOpen||detectorDetailsOpen||scanDetailsOpen)setPanelOpen(true);},
     [createOpen,geometryOpen,positionOpen,detailsOpen,detectorDetailsOpen,scanDetailsOpen]);
   const [bootstrap, setBootstrap] = useState<RockdevBootstrapV4>();
@@ -779,7 +793,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const selectedMapItemId = selectedPlaceId;
   const selectMapPlace = useCallback((placeId: string) => {
     setPanelOpen(true);
-    setWorkspace("places");setLegendOpen(false);
+    setLegendOpen(false);
     setGeographicSelection(undefined);
     setSelectedPlaceId(placeId);
     setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
@@ -875,6 +889,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   }, []);
 
   const beginNavigation = useCallback((destination: [number, number]) => {
+    setMainView('map');
     if (!routingReady) {
       setNavigationStatus("The offline trail graph is not ready.");
       return;
@@ -1145,6 +1160,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   };
 
   const openCreate = (kind: RockdevPlaceKind = "REGION", parent?: RockdevPlaceV4, pickedCoordinate?:[number,number]) => {
+    setMainView('map');
     setGeometryOpen(false);setPositionOpen(false);setLegendOpen(false);setPanelOpen(true);
     if(pickedCoordinate)setDraftMarker(pickedCoordinate);
     if(createdInline||queuedInline){setCreatedInline(undefined);setQueuedInline(undefined);setCreateMutationId(undefined);}
@@ -1306,6 +1322,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     </section>:null}
     {rasterSource?<Alert type="info" message="Candidate source is pinned" action={<Button size="small" onClick={()=>setRasterSource(undefined)}>Use current</Button>}/>:null}
     <RasterLayerPanel compact layers={raster.layers} states={raster.states} onChange={raster.setStates}
+      onOpenSheet={setLegendSheetCode}
       threeD={effectiveViewMode==='GOOGLE_3D'} online={offline.online} error={raster.error??rasterTileError}
       inspection={raster.inspection} inspecting={raster.inspecting} inspectLayer={raster.inspectLayer}
       onInspect={id=>{setViewMode('DGT_2D');setCanvasTool('INSPECT');setTerrainTool('NONE');raster.setInspectLayer(id);}}/>
@@ -1341,9 +1358,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
   return (
     <>
-      <nav aria-label="Workspaces"><Tabs activeKey={workspace} onChange={key=>{setWorkspace(key as TaskWorkspace);setPanelOpen(true);setLegendOpen(false);setGeometryOpen(false);setPositionOpen(false);setCreateOpen(false);setCanvasTool("BROWSE");}}
-        items={[{key:'places',label:'Places'},{key:'discovery',label:'Discovery'},{key:'offline',label:'Offline & Sync'},
-          ...(bootstrap?.capabilities.canAdmin?[{key:'administration',label:'Administration'}]:[])]}/></nav>
+      <nav aria-label="Views"><Tabs activeKey={mainView} onChange={key=>{setMainView(key as MainView);setLegendOpen(false);setCanvasTool("BROWSE");}}
+        items={[{key:'map',label:'Map'},{key:'browse',label:'Browse'}]}/></nav>
       <Card size="small" className="rockdev-command-bar">
         <Input
           allowClear
@@ -1354,7 +1370,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);
-            setPanelOpen(true);setWorkspace('places');setLegendOpen(false);setDetailsOpen(false);setDetectorDetailsOpen(false);
+            setPanelOpen(true);setLegendOpen(false);setDetailsOpen(false);setDetectorDetailsOpen(false);
             setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);setCanvasTool('BROWSE');
           }}
         />
@@ -1366,16 +1382,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           loading={loading}
           onClick={() => setReloadVersion((current) => current + 1)}
         />
-        <Space wrap size="small" className="rockdev-command-actions" style={{display:workspace==='places'?undefined:'none'}}>
+        <Space wrap size="small" className="rockdev-command-actions">
           {offline.online&&bootstrap?.capabilities.canAdmin?<Button size="small" icon={<Pencil size={16}/>} onClick={()=>{
-            if(!geometryIntent)setGeometryIntent({mode:"REGION",...(draftMarker?{initialPoint:draftMarker}:{})});showGeometryDraft();
+            setMainView('map');if(!geometryIntent)setGeometryIntent({mode:"REGION",...(draftMarker?{initialPoint:draftMarker}:{})});showGeometryDraft();
           }}>{geometryIntent?"Resume boundary draft":"Draw a Region"}</Button>:null}
           {canCreate ? (
             <Button
               size="small"
               type="primary"
               icon={<MapPinPlus size={17} />}
-              onClick={() => openCreate()}
+              onClick={() => {setMainView('map');openCreate();}}
             >
               Propose
             </Button>
@@ -1409,8 +1425,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         <Alert className="rockdev-alert" type="warning" showIcon
           message="Place hierarchy feed is unavailable" description={placeFeedError} />
       ) : null}
-      {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} {...(contextGeology?{geology:contextGeology}:{})}
-        geologyLoading={contextGeologyLoading} {...(contextGeologyError?{geologyError:contextGeologyError}:{})} actions={[
+      {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} onOpenSheet={setLegendSheetCode} {...(contextGeology?{geology:contextGeology}:{})}
+        geologyLoading={contextGeologyLoading} {...(contextGeologyError?{geologyError:contextGeologyError}:{})}
+        {...(pointGeology?{context:pointGeology}:{})} contextLoading={pointGeologyLoading}
+        {...(pointGeologyError?{contextError:pointGeologyError}:{})} actions={[
         ...(canCreate?[{label:createMutationId?'Use coordinates in place draft':'Propose a place here',run:()=>openCreate('BOULDER',undefined,mapContext.coordinate)}]:[]),
         {label:'Place a marker here',run:()=>updateDraftMarker(mapContext.coordinate)},
         {label:'Navigate here',disabled:!routingReady,run:()=>{setLegendOpen(true);void beginNavigation(mapContext.coordinate);}},
@@ -1418,25 +1436,26 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         {label:'Copy coordinates',run:()=>{void navigator.clipboard.writeText(`${mapContext.coordinate[1].toFixed(6)}, ${mapContext.coordinate[0].toFixed(6)}`)
           .then(()=>setActionStatus('Coordinates copied.')).catch(()=>setActionStatus(`Coordinates: ${mapContext.coordinate[1].toFixed(6)}, ${mapContext.coordinate[0].toFixed(6)}`));}},
       ]}/>:null}
-      <div ref={mapWorkspace} className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${workspace==='places'?' place-inventory-mode':''}`}>
-        {workspace==='places'?<PlaceInventory online={offline.online} offlinePlaces={offlinePlaces} query={query} {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{lifecycle:inventoryLifecycle}:{})}
+      <LnegSheetLegendDrawer code={legendSheetCode} onClose={()=>setLegendSheetCode(undefined)}/>
+      <div ref={mapWorkspace} className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}>
+        {mainView==='browse'?<PlaceInventory online={offline.online} offlinePlaces={offlinePlaces} query={query} {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{lifecycle:inventoryLifecycle}:{})}
           {...(hasSearch?{geographicResults:<PlaceSearchResults q={query} kind={undefined} lifecycle={undefined} includeArchived={includeArchived}
             online={offline.online} offlinePlaces={offlinePlaces} refreshVersion={reloadVersion} initialScope="GEOGRAPHIC"
             onSelectPlace={selectMapPlace} onSelectGeographic={entry=>{
               setMapRevealRevision(value=>value+1);
-              setWorkspace('discovery');setGeographicSelection(entry);setGeographicLocateRevision(value=>value+1);
+              setMainView('map');setGeographicSelection(entry);setGeographicLocateRevision(value=>value+1);
               setSelectedPlaceId(undefined);setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
               setDetectorDetailsOpen(false);setDetailsOpen(false);setPanelOpen(true);setView('MAP');
             }}/>}:{})}
           includeArchived={includeArchived} refreshVersion={reloadVersion} onKind={setInventoryKind} onLifecycle={setInventoryLifecycle}
           onArchived={setIncludeArchived} onSelectPlace={selectMapPlace}
           onSelectCandidate={candidateId=>{setSelectedPlaceId(undefined);setSelectedDetectorCandidateId(candidateId);setDetectorDetailsOpen(true);setDetailsOpen(false);setPanelOpen(true);}}
-          onViewPlace={place=>{selectMapPlace(place.placeId);setWorkspace('discovery');setDetailsOpen(false);setPanelOpen(false);
+          onViewPlace={place=>{selectMapPlace(place.placeId);setMainView('map');setDetailsOpen(false);setPanelOpen(false);
             if(place.location)setDiscoveryLocate(current=>({coordinate:place.location!.coordinates,revision:(current?.revision??0)+1}));
             setMapRevealRevision(value=>value+1);}}
-          onViewCandidate={candidate=>{setMapRevealRevision(value=>value+1);setWorkspace('discovery');setSelectedPlaceId(undefined);setSelectedDetectorCandidateId(candidate.candidateId);
+          onViewCandidate={candidate=>{setMapRevealRevision(value=>value+1);setMainView('map');setSelectedPlaceId(undefined);setSelectedDetectorCandidateId(candidate.candidateId);
             setDiscoveryLocate(current=>({coordinate:candidate.location.coordinates,revision:(current?.revision??0)+1}));setDetectorDetailsOpen(false);setPanelOpen(false);}}/>:null}
-        {workspace!=='places'?<section className="rockdev-results" aria-label="Development locations">
+        {mainView==='map'?<section className="rockdev-results" aria-label="Development locations">
           {loading && !placeFeed ? <Skeleton active /> : null}
           {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message="More places are in this view than can be displayed. Zoom in, or use search to find a place."/>:null}
           {view==="MAP"&&offline.online&&viewport&&(viewport.east-viewport.west>10||viewport.north-viewport.south>10)?
@@ -1471,7 +1490,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onScanCoverageSelect={id=>{
                     setPanelOpen(true);
                     const area=discoveryProgress.coverage?.features.find(f=>f.id===id)?.properties;
-                    setSelectedScanArea(area);setWorkspace("discovery");setScanDetailsOpen(true);setLegendOpen(false);
+                    setSelectedScanArea(area);setScanDetailsOpen(true);setLegendOpen(false);
                   }}
                   {...(discoveryLocate ? {discoveryLocate} : {})}
                   showDetectorCandidates={detectorEnabled}
@@ -1498,7 +1517,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onSelect={selectMapPlace}
                   onDetectorCandidateSelect={(candidateId) => {
                     setPanelOpen(true);
-                    setWorkspace("discovery");setLegendOpen(false);
+                    setLegendOpen(false);
                     setGeographicSelection(undefined);
                     const candidate = visibleDetectorCandidates.find((item) => item.candidateId === candidateId);
                     if (!candidate) return;
@@ -1553,8 +1572,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
         </section>:null}
 
-        <aside id="workspace-context" className="rockdev-tool-rail" aria-label="Workspace context" hidden={!panelOpen||(workspace==='places'&&!detailsOpen&&!detectorDetailsOpen&&!createOpen&&!geometryOpen&&!positionOpen)}>
-          {workspace!=='places'&&hasSearch?<PlaceSearchResults q={query} kind={placeKind} lifecycle={state} includeArchived={includeArchived} online={offline.online}
+        <aside id="workspace-context" className="rockdev-tool-rail" aria-label="Workspace context" hidden={!panelOpen}>
+          <nav className="workspace-panel-launcher" aria-label="Side panel sections">
+            <Button type={workspace==='discovery'?'primary':'default'} onClick={()=>setWorkspace('discovery')}>Discovery</Button>
+            <Button type={workspace==='offline'?'primary':'default'} onClick={()=>setWorkspace('offline')}>Offline &amp; Sync</Button>
+            {bootstrap?.capabilities.canAdmin?<Button type={workspace==='administration'?'primary':'default'} onClick={()=>setWorkspace('administration')}>Administration</Button>:null}
+          </nav>
+          {workspace==='places'?<Typography.Text type="secondary">Choose a section, or select a place or candidate.</Typography.Text>:null}
+          {mainView==='map'&&hasSearch?<PlaceSearchResults q={query} kind={placeKind} lifecycle={state} includeArchived={includeArchived} online={offline.online}
             offlinePlaces={offlinePlaces} refreshVersion={reloadVersion} onSelectPlace={selectMapPlace}
             {...(viewport ? { proximity: { longitude: (viewport.west + viewport.east) / 2, latitude: (viewport.south + viewport.north) / 2 } } : {})}
             onSelectGeographic={entry => {
@@ -1795,18 +1820,18 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
       <WorkspacePanel
         title={selectedPlace?.name ?? "Location details"}
-        open={workspace==="places" && detailsOpen && selectedPlaceId !== undefined&&!createOpen&&!geometryOpen&&!positionOpen}
+        open={detailsOpen && selectedPlaceId !== undefined&&!createOpen&&!geometryOpen&&!positionOpen}
         onClose={() => {setDetailsOpen(false);setSelectedPlaceId(undefined);}}
       >
         {selectedPlaceLoading&&!selectedPlace?<Skeleton active/>:null}
         {selectedPlaceError?<Alert type="warning" message="Could not refresh the selected place" description={selectedPlaceError}/>:null}
         {selectedPlace ? (
           <Space direction="vertical" size="middle" className="site-detail-stack">
-            <Tabs activeKey={placeTab} onChange={setPlaceTab} items={[
+            <Tabs activeKey={placeTab} onChange={key=>setPlaceTab(key as typeof placeTab)} items={[
               {key:'overview',label:'Overview'},{key:'media',label:'Photos & Topos'},
               {key:'sync',label:'Sync'},{key:'catalog',label:'Catalog'}]}/>
             {placeTab==='overview'?<>
-            <PlaceDiscoverySource placeId={selectedPlace.placeId} online={offline.online} onOpen={id=>{setWorkspace('discovery');setSelectedDetectorCandidateId(id);setDetectorDetailsOpen(true);setDetailsOpen(false);setLegendOpen(false);setPanelOpen(true);}}/>
+            <PlaceDiscoverySource placeId={selectedPlace.placeId} online={offline.online} onOpen={id=>{setSelectedDetectorCandidateId(id);setDetectorDetailsOpen(true);setDetailsOpen(false);setLegendOpen(false);setPanelOpen(true);}}/>
             <Space wrap>
               <Tag color={lifecyclePresentation[selectedPlace.lifecycle].color}>
                 {lifecyclePresentation[selectedPlace.lifecycle].label}
@@ -1926,7 +1951,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
       <WorkspacePanel
         title={selectedDetectorCandidate ? candidateGroupPresentation[candidatePresentation[selectedDetectorCandidate.candidateKind].group].label : "Discovery candidate"}
-        open={(workspace==="discovery"||workspace==="places") && detectorDetailsOpen && selectedDetectorCandidateId !== undefined&&!createOpen&&!geometryOpen&&!positionOpen&&!scanDetailsOpen}
+        open={detectorDetailsOpen && selectedDetectorCandidateId !== undefined&&!createOpen&&!geometryOpen&&!positionOpen&&!scanDetailsOpen}
         onClose={() => {setDetectorDetailsOpen(false);setSelectedDetectorCandidateId(undefined);}}
       >
         {detectorDetailsError?<Alert type="warning" message={detectorDetailsError}/>:null}
@@ -1937,7 +1962,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             candidate={selectedDetectorCandidate}
             {...(detectorStatus ? { status: detectorStatus } : {})}
             onInspect={(_coordinate,sourceSha256) => {
-              setView("MAP");
+              setMainView('map');setView("MAP");
               if(sourceSha256){setViewMode('DGT_2D');setDetectorDetailsOpen(false);setLegendOpen(true);setRasterSource(sourceSha256);
                 raster.setStates(current=>[{id:'discovery-imagery',visible:true,opacity:1},...current.filter(s=>s.id!=='discovery-imagery')]);}
 

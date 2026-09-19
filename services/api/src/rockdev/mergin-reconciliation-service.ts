@@ -541,6 +541,7 @@ export class MerginReconciliationService {
 
   private async applyVerifiedPlaceCommand(client:PoolClient,batchId:string,project:ProjectRow,command:AdmittedPlaceCommand):Promise<void> {
     const {input,change,version}=command,{request,placeId,actor,source}=input.command;
+    await client.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[actor.subject]);
     const boulder=input.basis.kind==="BOULDER",table=boulder?"boulders":"development_place_containers";
     const where="WHERE id=$1 AND aggregate_revision=$2 AND geometry_revision=$3 AND source_project_id=$4 AND source_feature_id=$5 AND source_kind='MERGIN'";
     const params:unknown[]=[placeId,input.basis.aggregateRevision,input.basis.geometryRevision,source.projectId,source.featureId];
@@ -1574,6 +1575,7 @@ export class MerginReconciliationService {
     directPlaceId?: string,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
   ): Promise<void> {
+    await client.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[actorUserId]);
     this.requirePermission(permissions, "rockdev.location.create");
     if (change.payload.kind === "BOULDER" || change.payload.location === null) {
       throw new ChangeQuarantineError("invalid_feature_payload", "Container label point is required");
@@ -1722,6 +1724,7 @@ export class MerginReconciliationService {
     directPlaceId?: string,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
   ): Promise<void> {
+    await client.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[actorUserId]);
     this.requirePermission(permissions, "rockdev.boulder.add");
     if (change.payload.kind !== "BOULDER") throw new Error("unreachable container change");
     const existing = await client.query<V2BoulderSourceRow>(`
@@ -2341,6 +2344,7 @@ export class MerginReconciliationService {
     childSourceFeatureId: string,
   ): Promise<void> {
     if (placeId === null) return;
+    await client.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[actorUserId]);
     const before = await this.lockV2ProjectionContainer(client, placeId);
     await client.query(`
       UPDATE rockdev.development_place_containers

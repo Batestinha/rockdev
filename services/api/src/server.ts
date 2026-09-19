@@ -60,6 +60,8 @@ import {
   RockdevPhotoUploadIntentRequestSchema,
   NationalMapPackRequestSchema,
   RockdevTopoStartRequestSchema,
+  RockdevActorLabelsRequestSchema,
+  RockdevActorLabelsResponseSchema,
   UuidSchema,
   type RockdevPermissionKey,
   type RockdevMapCatalogV4,
@@ -68,6 +70,8 @@ import {
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { z, ZodError } from "zod";
 import { AccessService } from "./access-service.js";
+import type {HttpPlatformActorLabels} from './platform-actor-labels.js';
+import {RockdevActorLabelsService} from './rockdev/actor-labels-service.js';
 import type { DatabasePool } from "./database.js";
 import {
   DrawpileExternalAuthError,
@@ -204,6 +208,7 @@ function tokenMatches(header: string | undefined, token: string): boolean {
 export function createServer(input: {
   pool: DatabasePool;
   access: AccessService;
+  actorLabels?: HttpPlatformActorLabels;
   catalogProposals: RockdevCatalogProposalSubmitter;
   catalogEvidenceToken: string;
   catalogEvidenceTtlMs?: number;
@@ -241,6 +246,7 @@ export function createServer(input: {
     enabled: input.featureFlags?.merginPlaceCommands === true,
   });
   const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
+  const actorLabels=input.actorLabels?new RockdevActorLabelsService(input.pool,input.actorLabels):undefined;
   const fieldProjections = new RockdevFieldProjectionService(input.pool, input.access);
   const dgtAcquisition = new RockdevDgtAcquisitionService(input.pool);
   const discovery = new DiscoveryService(input.pool,input.discoveryWorker?{imageDigest:input.discoveryWorker.imageDigest}:{});
@@ -931,6 +937,14 @@ export function createServer(input: {
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
       try{return await places.inventory(actor.topomareUserId,request.query);}
       catch(error){return domainError(error,reply);}
+    }));
+  server.post('/v4/rockdev/actors/labels',{bodyLimit:8192},async(request,reply)=>
+    authorized(request,reply,'rockdev.view',async()=>{
+      try{
+        if(!actorLabels)return reply.code(503).send({error:'actor_labels_unavailable'});
+        const {ids}=RockdevActorLabelsRequestSchema.parse(request.body);
+        return RockdevActorLabelsResponseSchema.parse({labels:await actorLabels.lookup(ids)});
+      }catch(error){return domainError(error,reply);}
     }));
 
   for (const [name,mode] of [["children","CHILDREN"],["search","SEARCH"]] as const) {

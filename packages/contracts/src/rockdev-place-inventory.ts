@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {GeoJsonPointSchema,UuidSchema} from './common.js';
+import {GeoJsonPointSchema,IsoDateTimeSchema,UuidSchema} from './common.js';
 import {DiscoveryKindSchema} from './rockdev-discovery.js';
 import {RockdevPhysicalKindSchema,RockdevPlaceKindSchema,RockdevPlaceLifecycleSchema,RockdevPlaceSourceSchema} from './rockdev-places.js';
 import {normalizeSearchQuery} from './search-text.js';
@@ -19,16 +19,28 @@ const BreadcrumbSchema=z.object({placeId:UuidSchema,name:z.string().min(1).max(2
 export const RockdevPlaceInventoryCandidateSchema=z.object({recordType:z.literal('CANDIDATE'),candidateId:UuidSchema,objectId:UuidSchema,
   name:z.string().min(1).max(240),kind:DiscoveryKindSchema,lifecycle:z.literal('UNREVIEWED'),score:z.number().min(0).max(1),
   modalities:z.array(z.enum(['LIDAR','VISUAL'])).min(1).optional(),parentPlaceId:UuidSchema.nullable(),location:GeoJsonPointSchema,
-  breadcrumbs:z.array(BreadcrumbSchema).max(32)}).strict();
+  breadcrumbs:z.array(BreadcrumbSchema).max(32),generatedAt:IsoDateTimeSchema.optional(),jobId:UuidSchema.optional(),
+  detectorSourceId:z.string().min(1).max(200).optional()}).strict();
 export const RockdevPlaceInventorySavedSchema=z.object({recordType:z.literal('PLACE'),placeId:UuidSchema,name:z.string().min(1).max(240),
   kind:RockdevPlaceKindSchema,source:RockdevPlaceSourceSchema,featureKind:RockdevPhysicalKindSchema.nullable().optional(),
   lifecycle:z.union([RockdevPlaceLifecycleSchema,z.literal('ARCHIVED')]),parentPlaceId:UuidSchema.nullable(),location:GeoJsonPointSchema.nullable(),
-  breadcrumbs:z.array(BreadcrumbSchema).max(32)}).strict();
+  breadcrumbs:z.array(BreadcrumbSchema).max(32),createdAt:IsoDateTimeSchema.optional(),createdById:UuidSchema.nullable().optional(),
+  lastHumanEditAt:IsoDateTimeSchema.nullable().optional(),lastHumanEditorId:UuidSchema.nullable().optional()}).strict();
 export const RockdevPlaceInventoryItemSchema=z.discriminatedUnion('recordType',[RockdevPlaceInventorySavedSchema,RockdevPlaceInventoryCandidateSchema]);
 export type RockdevPlaceInventoryItem=z.infer<typeof RockdevPlaceInventoryItemSchema>;
 
-export const RockdevPlaceInventoryResponseSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.rockdev.place-inventory.v1'),
-  entries:z.array(RockdevPlaceInventoryItemSchema).max(1000),truncated:z.boolean(),nextCursor:z.string().max(200).nullable()}).strict().superRefine((value,context)=>{
+const v2Candidate=RockdevPlaceInventoryCandidateSchema.extend({generatedAt:IsoDateTimeSchema,jobId:UuidSchema,
+  detectorSourceId:z.string().min(1).max(200)});
+const v2Saved=RockdevPlaceInventorySavedSchema.extend({createdAt:IsoDateTimeSchema,createdById:UuidSchema.nullable(),
+  lastHumanEditAt:IsoDateTimeSchema.nullable(),lastHumanEditorId:UuidSchema.nullable()});
+const v2Item=z.discriminatedUnion('recordType',[v2Saved,v2Candidate]);
+const responseBase={truncated:z.boolean(),nextCursor:z.string().max(200).nullable()};
+export const RockdevPlaceInventoryResponseSchema=z.discriminatedUnion('schemaVersion',[
+  z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.rockdev.place-inventory.v1'),
+    entries:z.array(RockdevPlaceInventoryItemSchema).max(1000),...responseBase}).strict(),
+  z.object({schemaVersion:z.literal(2),contract:z.literal('topomare.rockdev.place-inventory.v2'),
+    entries:z.array(v2Item).max(1000),...responseBase}).strict(),
+]).superRefine((value,context)=>{
     const keys=value.entries.map(entry=>entry.recordType==='PLACE'?`place:${entry.placeId}`:`candidate:${entry.objectId}`);
     if(new Set(keys).size!==keys.length)context.addIssue({code:z.ZodIssueCode.custom,message:'Inventory contains duplicate records'});
   });

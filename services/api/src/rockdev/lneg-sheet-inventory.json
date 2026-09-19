@@ -1,0 +1,1443 @@
+{
+  "schemaVersion": 1,
+  "retrievedAt": "2026-09-19",
+  "sourceIndex": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/",
+  "sheets": [
+    {
+      "code": "01-A",
+      "title": "Folha 01-A - Valença",
+      "year": 1955,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/01-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/01-A.pdf",
+      "published": true
+    },
+    {
+      "code": "01-B",
+      "title": "Folha 01-B - Monção",
+      "year": 1985,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/01-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/01-B.pdf",
+      "published": true
+    },
+    {
+      "code": "01-C",
+      "title": "Folha 01-C - Caminha",
+      "year": 1962,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/01-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/01-C.pdf",
+      "published": true
+    },
+    {
+      "code": "01-D",
+      "title": "Folha 01-D - Arcos de Valdevez",
+      "year": 1985,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/01-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/01-D.pdf",
+      "published": true
+    },
+    {
+      "code": "02-A",
+      "title": "Folha 02-A - Portos",
+      "year": 1968,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/02-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/02-A.pdf",
+      "published": true
+    },
+    {
+      "code": "02-C",
+      "title": "Folha 02-C - Tourém",
+      "year": 1977,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/02-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/02-C.pdf",
+      "published": true
+    },
+    {
+      "code": "02-D",
+      "title": "Folha 02-D - Vilar de Perdizes",
+      "year": 1969,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/02-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/02-D.pdf",
+      "published": true
+    },
+    {
+      "code": "03-C",
+      "title": "Folha 03-C - Vinhais",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/03-C",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "03-D",
+      "title": "Folha 03-D - Espinhosela",
+      "year": 1999,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/03-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/03-D.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=53d0f8f027a4493a92b4db2b8118b03e",
+      "published": true
+    },
+    {
+      "code": "04-C",
+      "title": "Folha 04-C - Deilão",
+      "year": 1999,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/04-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/04-C.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=c763626a1f8c4c0dac1f74a3fc32452b",
+      "published": true
+    },
+    {
+      "code": "05-A",
+      "title": "Folha 05-A - Viana do Castelo",
+      "year": 1970,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/05-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/05-A.pdf",
+      "published": true
+    },
+    {
+      "code": "05-B",
+      "title": "Folha 05-B - Ponte da Barca",
+      "year": 1974,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/05-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/05-B.pdf",
+      "published": true
+    },
+    {
+      "code": "05-C",
+      "title": "Folha 05-C - Barcelos",
+      "year": 1969,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/05-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/05-C.pdf",
+      "published": true
+    },
+    {
+      "code": "05-D",
+      "title": "Folha 05-D - Braga",
+      "year": 2000,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/05-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/05-D.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=e565cff176d943bcb066f93a818f3f28",
+      "published": true
+    },
+    {
+      "code": "06-A",
+      "title": "Folha 06-A - Montalegre",
+      "year": 1982,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/06-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/06-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=6b9ee6ea822a44c1ba0ab74bc87f9181",
+      "published": true
+    },
+    {
+      "code": "06-B",
+      "title": "Folha 06-B - Chaves",
+      "year": 1969,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/06-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/06-B.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=2f8a340769f047a599ba20ab28cafbef",
+      "published": true
+    },
+    {
+      "code": "06-C",
+      "title": "Folha 06-C - Cabeceiras de Basto",
+      "year": 1992,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/06-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/06-C.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=aadc361aff0144ff89e5c9385d291de0",
+      "published": true
+    },
+    {
+      "code": "06-D",
+      "title": "Folha 06-D - Vila Pouca de Aguiar",
+      "year": 1998,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/06-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/06-D.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=60e01f3360b348e1937fa53fc4476ad7",
+      "published": true
+    },
+    {
+      "code": "07-A",
+      "title": "Folha 07-A - Rebordelo",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/07-A",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "07-B",
+      "title": "Folha 07-B - Bragança",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/07-B",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "07-C",
+      "title": "Folha 07-C - Mirandela",
+      "year": 2010,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/07-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/07-C.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=08b22133-457a-4afc-b0fe-1ee8e3ebf9c5",
+      "published": true
+    },
+    {
+      "code": "07-D",
+      "title": "Folha 07-D - Macedo de Cavaleiros",
+      "year": 1998,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/07-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/07-D.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=a9db825558f6416e96b9aa3b06908c90",
+      "published": true
+    },
+    {
+      "code": "08-A",
+      "title": "Folha 08-A - São Martinho de Angueira",
+      "year": 2012,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/08-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/08-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=14dc603e-92c1-4147-a3a3-ce38e31adf44",
+      "published": true
+    },
+    {
+      "code": "08-C",
+      "title": "Folha 08-C - Miranda do Douro",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/08-C",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "09-A",
+      "title": "Folha 09-A - Póvoa de Varzim",
+      "year": 1965,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/09-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/09-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=230f4f9c60084292ad1e479ac4e7dce6",
+      "published": true
+    },
+    {
+      "code": "09-B",
+      "title": "Folha 09-B - Guimarães",
+      "year": 1986,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/09-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/09-B.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=ed39890cce56462d9de469bac28999ce",
+      "published": true
+    },
+    {
+      "code": "09-C",
+      "title": "Folha 09-C - Porto",
+      "year": 1957,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/09-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/09-C.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=b6004a7c4d834d588be0abf0e70f972a",
+      "published": true
+    },
+    {
+      "code": "09-D",
+      "title": "Folha 09-D - Penafiel",
+      "year": 1981,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/09-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/09-D.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=251a7a08b793493ea1af43ac2f73df39",
+      "published": true
+    },
+    {
+      "code": "10-A",
+      "title": "Folha 10-A - Celorico de Basto",
+      "year": 1987,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/10-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/10-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=f789b4a8802f4b52aeb2c96caa30bf99",
+      "published": true
+    },
+    {
+      "code": "10-B",
+      "title": "Folha 10-B - Vila Real",
+      "year": 2015,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/10-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/10-B.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=bab985e1-3788-4184-9b13-fafe6dfa1bdb",
+      "published": true
+    },
+    {
+      "code": "10-C",
+      "title": "Folha 10-C - Peso da Régua",
+      "year": 1967,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/10-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/10-C.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=%7B4BD3C707-4040-428E-BF5D-334E6DF016F7%7D",
+      "published": true
+    },
+    {
+      "code": "10-D",
+      "title": "Folha 10-D - Alijó",
+      "year": 1987,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/10-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/10-D.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=%7B81F63F0B-CFEE-4C0C-9C72-BE5EC7CE27AD%7D",
+      "published": true
+    },
+    {
+      "code": "11-A",
+      "title": "Folha 11-A - Vila Flor",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/11-A",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "11-B",
+      "title": "Folha 11-B - Mogadouro",
+      "year": 2003,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/11-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/11-B.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=d2ad07bebcab4a0b805ecc51ab30ef5f",
+      "published": true
+    },
+    {
+      "code": "11-C",
+      "title": "Folha 11-C - Torre de Moncorvo",
+      "year": 1988,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/11-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/11-C.pdf",
+      "published": true
+    },
+    {
+      "code": "11-D",
+      "title": "Folha 11-D - Carviçais",
+      "year": 2009,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/11-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/11-D.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=aa804ee125aa4bd7917f629926c6e63e",
+      "published": true
+    },
+    {
+      "code": "12-A",
+      "title": "Folha 12-A - Bemposta",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/12-A",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "12-C",
+      "title": "Folha 12-C - Peredo da Bemposta",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/12-C",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "13-A",
+      "title": "Folha 13-A - Espinho",
+      "year": 1962,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/13-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/13-A.pdf",
+      "published": true
+    },
+    {
+      "code": "13-B",
+      "title": "Folha 13-B - Castelo de Paiva",
+      "year": 1963,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/13-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/13-B.pdf",
+      "published": true
+    },
+    {
+      "code": "13-C",
+      "title": "Folha 13-C - Ovar",
+      "year": 1963,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/13-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/13-C.pdf",
+      "published": true
+    },
+    {
+      "code": "13-D",
+      "title": "Folha 13-D - Oliveira de Azeméis",
+      "year": 2006,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/13-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/13-D.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=b2d2ac2b20b341188f6bb91122b3c055",
+      "published": true
+    },
+    {
+      "code": "14-A",
+      "title": "Folha 14-A - Lamego",
+      "year": 1968,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/14-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/14-A.pdf",
+      "published": true
+    },
+    {
+      "code": "14-B",
+      "title": "Folha 14-B - Moimenta da Beira",
+      "year": 1987,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/14-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/14-B.pdf",
+      "published": true
+    },
+    {
+      "code": "14-C",
+      "title": "Folha 14-C - Castro Daire",
+      "year": 1977,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/14-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/14-C.pdf",
+      "published": true
+    },
+    {
+      "code": "14-D",
+      "title": "Folha 14-D - Aguiar da Beira",
+      "year": 1972,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/14-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/14-D.pdf",
+      "published": true
+    },
+    {
+      "code": "15-A",
+      "title": "Folha 15-A - Vila Nova de Foz Côa",
+      "year": 1990,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/15-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/15-A.pdf",
+      "published": true
+    },
+    {
+      "code": "15-B",
+      "title": "Folha 15-B - Freixo de Espada à Cinta",
+      "year": 1990,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/15-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/15-B.pdf",
+      "published": true
+    },
+    {
+      "code": "15-C",
+      "title": "Folha 15-C - Pinhel",
+      "year": 2023,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/15-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/15-C.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=484ee7d6-a92f-4945-87fb-f7ef756e176f ",
+      "published": true
+    },
+    {
+      "code": "15-D",
+      "title": "Folha 15-D - Figueira de Castelo Rodrigo",
+      "year": 1990,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/15-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/15-D.pdf",
+      "published": true
+    },
+    {
+      "code": "16-A",
+      "title": "Folha 16-A - Aveiro",
+      "year": 1975,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/16-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/16-A.pdf",
+      "published": true
+    },
+    {
+      "code": "16-B",
+      "title": "Folha 16-B - Águeda",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/16-B",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "16-C",
+      "title": "Folha 16-C - Vagos",
+      "year": 1981,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/16-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/16-C.pdf",
+      "published": true
+    },
+    {
+      "code": "16-D",
+      "title": "Folha 16-D - Anadia",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/16-D",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "17-A",
+      "title": "Folha 17-A - Viseu",
+      "year": 2009,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/17-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/17-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=4ee28b38cdd8458bbf4ac5b24ddfb65c",
+      "published": true
+    },
+    {
+      "code": "17-B",
+      "title": "Folha 17-B - Fornos de Algodres",
+      "year": 1990,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/17-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/17-B.pdf",
+      "published": true
+    },
+    {
+      "code": "17-C",
+      "title": "Folha 17-C - Santa Comba Dão",
+      "year": 1962,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/17-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/17-C.pdf",
+      "published": true
+    },
+    {
+      "code": "17-D",
+      "title": "Folha 17-D - Gouveia",
+      "year": 1966,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/17-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/17-D.pdf",
+      "published": true
+    },
+    {
+      "code": "18-A",
+      "title": "Folha 18-A - Vila Franca das Naves",
+      "year": 1962,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/18-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/18-A.pdf",
+      "published": true
+    },
+    {
+      "code": "18-B",
+      "title": "Folha 18-B - Almeida",
+      "year": 1959,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/18-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/18-B.pdf",
+      "published": true
+    },
+    {
+      "code": "18-C",
+      "title": "Folha 18-C - Guarda",
+      "year": 1963,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/18-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/18-C.pdf",
+      "published": true
+    },
+    {
+      "code": "18-D",
+      "title": "Folha 18-D - Nave de Haver",
+      "year": 1966,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/18-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/18-D.pdf",
+      "published": true
+    },
+    {
+      "code": "19-A",
+      "title": "Folha 19-A - Cantanhede",
+      "year": 2008,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/19-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/19-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=745759c27baf45f883622a96a583739a",
+      "published": true
+    },
+    {
+      "code": "19-B",
+      "title": "Folha 19-B - Coimbra-Penacova",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/19-B",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "19-C",
+      "title": "Folha 19-C - Figueira da Foz",
+      "year": 1976,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/19-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/19-C.pdf",
+      "published": true
+    },
+    {
+      "code": "19-D",
+      "title": "Folha 19-D - Coimbra-Lousã",
+      "year": 2005,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/19-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/19-D.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=2789231f099c47c594fd68e7b4ec7ec3",
+      "published": true
+    },
+    {
+      "code": "20-A",
+      "title": "Folha 20-A - Tábua",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/20-A",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "20-B",
+      "title": "Folha 20-B - Covilhã",
+      "year": 1975,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/20-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/20-B.pdf",
+      "published": true
+    },
+    {
+      "code": "20-C",
+      "title": "Folha 20-C - Góis",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/20-C",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "20-D",
+      "title": "Folha 20-D - Fundão",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/20-D",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "21-A",
+      "title": "Folha 21-A - Sabugal",
+      "year": 1964,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/21-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/21-A.pdf",
+      "published": true
+    },
+    {
+      "code": "21-B",
+      "title": "Folha 21-B - Quadrasais",
+      "year": 1960,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/21-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/21-B.pdf",
+      "published": true
+    },
+    {
+      "code": "21-C",
+      "title": "Folha 21-C - Penamacor",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/21-C",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "21-D",
+      "title": "Folha 21-D - Vale Feitoso",
+      "year": 1975,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/21-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/21-D.pdf",
+      "published": true
+    },
+    {
+      "code": "22-B",
+      "title": "Folha 22-B - Vieira de Leiria",
+      "year": 1965,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/22-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/22-B.pdf",
+      "published": true
+    },
+    {
+      "code": "22-D",
+      "title": "Folha 22-D - Marinha Grande",
+      "year": 1964,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/22-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/22-D.pdf",
+      "published": true
+    },
+    {
+      "code": "23-A",
+      "title": "Folha 23-A - Pombal",
+      "year": 1974,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/23-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/23-A.pdf",
+      "published": true
+    },
+    {
+      "code": "23-B",
+      "title": "Folha 23-B - Figueiró dos Vinhos",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/23-B",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "23-C",
+      "title": "Folha 23-C - Leiria",
+      "year": 1966,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/23-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/23-C.pdf",
+      "published": true
+    },
+    {
+      "code": "23-D",
+      "title": "Folha 23-D - Ferreira do Zêzere",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/23-D",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "24-A",
+      "title": "Folha 24-A - Oleiros",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/24-A",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "24-B",
+      "title": "Folha 24-B - Alcains",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/24-B",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "24-C",
+      "title": "Folha 24-C - Sertã",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/24-C",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "24-D",
+      "title": "Folha 24-D - Castelo Branco",
+      "year": 1966,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/24-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/24-D.pdf",
+      "published": true
+    },
+    {
+      "code": "25-A",
+      "title": "Folha 25-A - Idanha a Nova",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/25-A",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "25-B",
+      "title": "Folha 25-B - Salvaterra do Extremo",
+      "year": 1996,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/25-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/25-B.pdf",
+      "published": true
+    },
+    {
+      "code": "25-CD_29-A",
+      "title": "Folha 25-CD - Rosmaninhal/Segura e 29-A - Retorta",
+      "year": 2010,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/25-CD_29-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/25-CD_29-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=e0e28e48-eaa4-4a57-a07b-78d30123321f",
+      "published": true
+    },
+    {
+      "code": "26-B",
+      "title": "Folha 26-B - Alcobaça",
+      "year": 1961,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/26-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/26-B.pdf",
+      "published": true
+    },
+    {
+      "code": "26-C",
+      "title": "Folha 26-C - Peniche",
+      "year": 1960,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/26-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/26-C.pdf",
+      "published": true
+    },
+    {
+      "code": "26-D",
+      "title": "Folha 26-D - Caldas da Rainha",
+      "year": 1959,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/26-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/26-D.pdf",
+      "published": true
+    },
+    {
+      "code": "27-A",
+      "title": "Folha 27-A - Vila Nova de Ourém",
+      "year": 1998,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/27-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/27-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=de1de62edd7f496ebcc17bf7ede9c701",
+      "published": true
+    },
+    {
+      "code": "27-B",
+      "title": "Folha 27-B - Tomar",
+      "year": 2017,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/27-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/27-B.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=be727e25-108c-4a32-9a30-2a9c9d309d01",
+      "published": true
+    },
+    {
+      "code": "27-C",
+      "title": "Folha 27-C - Torres Novas",
+      "year": 1999,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/27-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/27-C.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=5d4ee9d9de2a476597d514db6b8513e0",
+      "published": true
+    },
+    {
+      "code": "27-D",
+      "title": "Folha 27-D - Abrantes",
+      "year": 1977,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/27-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/27-D.pdf",
+      "published": true
+    },
+    {
+      "code": "28-A",
+      "title": "Folha 28-A - Mação",
+      "year": 2000,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/28-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/28-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=653b0b5d68c443269c7e70e78872a43a",
+      "published": true
+    },
+    {
+      "code": "28-B",
+      "title": "Folha 28-B - Nisa",
+      "year": 1964,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/28-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/28-B.pdf",
+      "published": true
+    },
+    {
+      "code": "28-C",
+      "title": "Folha 28-C - Gavião",
+      "year": 1983,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/28-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/28-C.pdf",
+      "published": true
+    },
+    {
+      "code": "28-D",
+      "title": "Folha 28-D - Castelo de Vide",
+      "year": 1972,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/28-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/28-D.pdf",
+      "published": true
+    },
+    {
+      "code": "29-A",
+      "title": "Folha 29-A - Retorta",
+      "year": 1973,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/29-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/29-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=97f59e73-26be-4bd7-8b68-2d791d130e9c",
+      "published": true
+    },
+    {
+      "code": "29-C",
+      "title": "Folha 29-C - Marvão",
+      "year": 1973,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/29-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/29-C.pdf",
+      "published": true
+    },
+    {
+      "code": "30-A",
+      "title": "Folha 30-A - Lourinhã",
+      "year": 1996,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/30-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/30-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=65fc2a3c509c468a85b4008e3bcfa55e",
+      "published": true
+    },
+    {
+      "code": "30-B",
+      "title": "Folha 30-B - Bombarral",
+      "year": 1965,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/30-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/30-B.pdf",
+      "published": true
+    },
+    {
+      "code": "30-C",
+      "title": "Folha 30-C - Torres Vedras",
+      "year": 1954,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/30-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/30-C.pdf",
+      "published": true
+    },
+    {
+      "code": "30-D",
+      "title": "Folha 30-D - Alenquer",
+      "year": 1962,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/30-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/30-D.pdf",
+      "published": true
+    },
+    {
+      "code": "31-A",
+      "title": "Folha 31-A - Santarém",
+      "year": 1952,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/31-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/31-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=831fb1df-e743-4e23-97d0-91af58d46f02",
+      "published": true
+    },
+    {
+      "code": "31-B",
+      "title": "Folha 31-B - Chouto",
+      "year": 1976,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/31-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/31-B.pdf",
+      "published": true
+    },
+    {
+      "code": "31-C",
+      "title": "Folha 31-C - Coruche",
+      "year": 1967,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/31-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/31-C.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=20486b7f-20be-4506-aa88-5caacc5d6946",
+      "published": true
+    },
+    {
+      "code": "31-D",
+      "title": "Folha 31-D - Montargil",
+      "year": 1983,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/31-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/31-D.pdf",
+      "published": true
+    },
+    {
+      "code": "32-A",
+      "title": "Folha 32-A - Ponte de Sôr",
+      "year": 1981,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/32-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/32-A.pdf",
+      "published": true
+    },
+    {
+      "code": "32-B",
+      "title": "Folha 32-B - Portalegre",
+      "year": 1972,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/32-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/32-B.pdf",
+      "published": true
+    },
+    {
+      "code": "32-C",
+      "title": "Folha 32-C - Avis",
+      "year": 2007,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/32-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/32-C.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=9bf11c2b056d44af879a6ec3f508c73d",
+      "published": true
+    },
+    {
+      "code": "32-D",
+      "title": "Folha 32-D - Sousel",
+      "year": 1973,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/32-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/32-D.pdf",
+      "published": true
+    },
+    {
+      "code": "33-A",
+      "title": "Folha 33-A - Assumar",
+      "year": 1977,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/33-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/33-A.pdf",
+      "published": true
+    },
+    {
+      "code": "33-C",
+      "title": "Folha 33-C - Campo Maior",
+      "year": 1971,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/33-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/33-C.pdf",
+      "published": true
+    },
+    {
+      "code": "33-D",
+      "title": "Folha 33-D - Rio Xévora",
+      "year": 1972,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/33-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/33-D.pdf",
+      "published": true
+    },
+    {
+      "code": "34-A",
+      "title": "Folha 34-A - Sintra",
+      "year": 1991,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/34-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/34-A.pdf",
+      "published": true
+    },
+    {
+      "code": "34-B",
+      "title": "Folha 34-B - Loures",
+      "year": 2008,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/34-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/34-B.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=5645783d9a5c47f68ba702232b616f32",
+      "published": true
+    },
+    {
+      "code": "34-C",
+      "title": "Folha 34-C - Cascais",
+      "year": 1999,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/34-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/34-C.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=5137ab53cafc438ca8f6600d2721088e",
+      "published": true
+    },
+    {
+      "code": "34-D",
+      "title": "Folha 34-D - Lisboa",
+      "year": 2005,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/34-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/34-D.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=c8304afebddf4c4090ed8b8368434d0c",
+      "published": true
+    },
+    {
+      "code": "35-A",
+      "title": "Folha 35-A - Santo Estevão",
+      "year": 1968,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/35-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/35-A.pdf",
+      "published": true
+    },
+    {
+      "code": "35-B",
+      "title": "Folha 35-B - Mora",
+      "year": 1976,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/35-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/35-B.pdf",
+      "published": true
+    },
+    {
+      "code": "35-C",
+      "title": "Folha 35-C - Santo Isidro de Pegões",
+      "year": 1966,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/35-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/35-C.pdf",
+      "published": true
+    },
+    {
+      "code": "35-D",
+      "title": "Folha 35-D - Montemor-o-Novo",
+      "year": 1994,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/35-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/35-D.pdf",
+      "published": true
+    },
+    {
+      "code": "36-A",
+      "title": "Folha 36-A - Pavia",
+      "year": 1981,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/36-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/36-A.pdf",
+      "published": true
+    },
+    {
+      "code": "36-B",
+      "title": "Folha 36-B - Estremoz",
+      "year": 1972,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/36-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/36-B.pdf",
+      "published": true
+    },
+    {
+      "code": "36-C",
+      "title": "Folha 36-C - Arraiolos",
+      "year": 1998,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/36-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/36-C.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=d008c06da0294aac9c2667a785849f36",
+      "published": true
+    },
+    {
+      "code": "36-D",
+      "title": "Folha 36-D - Redondo",
+      "year": 1986,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/36-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/36-D.pdf",
+      "published": true
+    },
+    {
+      "code": "37-A",
+      "title": "Folha 37-A - Elvas",
+      "year": 1969,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/37-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/37-A.pdf",
+      "published": true
+    },
+    {
+      "code": "37-C",
+      "title": "Folha 37-C - Juromenha",
+      "year": 1974,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/37-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/37-C.pdf",
+      "published": true
+    },
+    {
+      "code": "38-B",
+      "title": "Folha 38-B - Setúbal",
+      "year": 1994,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/38-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/38-B.pdf",
+      "published": true
+    },
+    {
+      "code": "39-A",
+      "title": "Folha 39-A - Águas de Moura",
+      "year": 1972,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/39-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/39-A.pdf",
+      "published": true
+    },
+    {
+      "code": "39-B",
+      "title": "Folha 39-B - Santa Susana",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/39-B",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "39-C",
+      "title": "Folha 39-C - Alcácer do Sal",
+      "year": 1983,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/39-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/39-C.pdf",
+      "published": true
+    },
+    {
+      "code": "39-D",
+      "title": "Folha 39-D - Torrão",
+      "year": 1991,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/39-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/39-D.pdf",
+      "published": true
+    },
+    {
+      "code": "40-A",
+      "title": "Folha 40-A - Évora",
+      "year": 1969,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/40-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/40-A.pdf",
+      "published": true
+    },
+    {
+      "code": "40-B",
+      "title": "Folha 40-B - Reguengos de Monsaraz",
+      "year": 1990,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/40-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/40-B.pdf",
+      "published": true
+    },
+    {
+      "code": "40-C",
+      "title": "Folha 40-C - Viana do Alentejo",
+      "year": 1971,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/40-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/40-C.pdf",
+      "published": true
+    },
+    {
+      "code": "40-D",
+      "title": "Folha 40-D - Portel",
+      "year": 1967,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/40-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/40-D.pdf",
+      "published": true
+    },
+    {
+      "code": "41-A",
+      "title": "Folha 41-A - Monsaraz",
+      "year": 1971,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/41-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/41-A.pdf",
+      "published": true
+    },
+    {
+      "code": "41-C",
+      "title": "Folha 41-C - Mourão",
+      "year": 1976,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/41-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/41-C.pdf",
+      "published": true
+    },
+    {
+      "code": "42-A",
+      "title": "Folha 42-A - Grândola",
+      "year": 2011,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/42-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/42-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=c679a7b8-bd9c-45d5-b8f9-a40bc84e5f82",
+      "published": true
+    },
+    {
+      "code": "42-B",
+      "title": "Folha 42-B - Azinheira dos Barros",
+      "year": 2006,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/42-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/42-B.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=d8cfee0f090a4bacb1cde520cde21dce",
+      "published": true
+    },
+    {
+      "code": "42-C",
+      "title": "Folha 42-C - Santiago do Cacém",
+      "year": 1986,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/42-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/42-C.pdf",
+      "published": true
+    },
+    {
+      "code": "42-D",
+      "title": "Folha 42-D - Aljustrel",
+      "year": 1984,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/42-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/42-D.pdf",
+      "published": true
+    },
+    {
+      "code": "43-A",
+      "title": "Folha 43-A - Cuba",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/43-A",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "43-B",
+      "title": "Folha 43-B - Moura",
+      "year": 1970,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/43-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/43-B.pdf",
+      "published": true
+    },
+    {
+      "code": "43-C",
+      "title": "Folha 43-C - Beja",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/43-C",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "43-D",
+      "title": "Folha 43-D - Serpa",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/43-D",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "44-A",
+      "title": "Folha 44-A - Amareleja",
+      "year": 2006,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/44-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/44-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=7022c9f692e748598c0b2630cedbdf33",
+      "published": true
+    },
+    {
+      "code": "44-B",
+      "title": "Folha 44-B - Barrancos",
+      "year": 1977,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/44-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/44-B.pdf",
+      "published": true
+    },
+    {
+      "code": "44-CD",
+      "title": "Folha 44-C/D - Vila Verde de Ficalho",
+      "year": 1968,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/44-CD",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/44-CD.pdf",
+      "published": true
+    },
+    {
+      "code": "45-A",
+      "title": "Folha 45-A - Cercal",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/45-A",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "45-B",
+      "title": "Folha 45-B - Messejana",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/45-B",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "45-C",
+      "title": "Folha 45-C - Odemira",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/45-C",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "45-D",
+      "title": "Folha 45-D - Ourique",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/45-D",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "46-A",
+      "title": "Folha 46-A - Castro Verde",
+      "year": 1961,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/46-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/46-A.pdf",
+      "published": true
+    },
+    {
+      "code": "46-B",
+      "title": "Folha 46-B - Corte do Pinto",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/46-B",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "46-C",
+      "title": "Folha 46-C - Almodôvar",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/46-C",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/46-C.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=fc188710-d8c4-43a3-88bd-518fb89990e7",
+      "published": true
+    },
+    {
+      "code": "46-D",
+      "title": "Folha 46-D - Mértola",
+      "year": 1990,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/46-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/46-D.pdf",
+      "published": true
+    },
+    {
+      "code": "47-A",
+      "title": "Folha 47-A - Rio Chança",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/47-A",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "48-D",
+      "title": "Folha 48-D - Bordeira",
+      "year": 1985,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/48-D",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/48-D.pdf",
+      "published": true
+    },
+    {
+      "code": "49-A",
+      "title": "Folha 49-A - Odeceixe",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/49-A",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "49-B",
+      "title": "Folha 49-B - São Marcos da Serra",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/49-B",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "49-C",
+      "title": "Folha 49-C - Monchique",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/49-C",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "49-D",
+      "title": "Folha 49-D - Silves",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/49-D",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "50-A",
+      "title": "Folha 50-A - Ameixial",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/50-A",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "50-B",
+      "title": "Folha 50-B - Alcoutim",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/50-B",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "50-C",
+      "title": "Folha 50-C - Alportel",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/50-C",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "50-D",
+      "title": "Folha 50-D - Castro Marim",
+      "year": null,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/50-D",
+      "sourcePdf": null,
+      "published": false
+    },
+    {
+      "code": "51-B",
+      "title": "Folha 51-B - Vila do Bispo",
+      "year": 1972,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/51-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/51-B.pdf",
+      "published": true
+    },
+    {
+      "code": "52-A",
+      "title": "Folha 52-A - Portimão",
+      "year": 1975,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/52-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/52-A.pdf",
+      "published": true
+    },
+    {
+      "code": "52-B",
+      "title": "Folha 52-B - Albufeira",
+      "year": 1981,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/52-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/52-B.pdf",
+      "published": true
+    },
+    {
+      "code": "53-A",
+      "title": "Folha 53-A - Faro",
+      "year": 2006,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/53-A",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/53-A.pdf",
+      "metadataUrl": "https://sig.lneg.pt/metadados/catalog/search/resource/details.page?uuid=4495cc10e5bb438b9addd3017f6967c6",
+      "published": true
+    },
+    {
+      "code": "53-B",
+      "title": "Folha 53-B - Tavira",
+      "year": 1984,
+      "sourcePage": "https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/53-B",
+      "sourcePdf": "https://geoportal.lneg.pt/download/maps/50k/sheets/53-B.pdf",
+      "published": true
+    }
+  ]
+}

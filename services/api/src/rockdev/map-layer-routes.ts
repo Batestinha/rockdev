@@ -2,18 +2,27 @@ import { z } from "zod";
 import { Sha256Schema } from "@topomare/rockdev-contracts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MapLayerService } from "./map-layer-service.js";
+import {GeologyContextService} from './geology-context-service.js';
+import {LnegSheetCatalog} from './lneg-sheet-catalog.js';
 import type { DatabasePool } from "../database.js";
 
 export function registerMapLayerRoutes(input:{server:FastifyInstance;pool:DatabasePool;
   authorize:(request:FastifyRequest,reply:FastifyReply,work:()=>Promise<unknown>)=>Promise<unknown>;
   domainError:(error:unknown,reply:FastifyReply)=>unknown}) {
-  const service=new MapLayerService(input.pool),query=z.object({sourceSha256:Sha256Schema.optional()}).strict();
+  const service=new MapLayerService(input.pool),geology=new GeologyContextService(input.pool),sheets=new LnegSheetCatalog(),query=z.object({sourceSha256:Sha256Schema.optional()}).strict();
   const identity=z.object({layerId:z.string().regex(/^[a-z][a-z0-9-]{0,79}$/u),revision:z.string().regex(/^[0-9]{1,18}$/u)}).strict();
   const safe=(request:FastifyRequest,reply:FastifyReply,work:()=>Promise<unknown>)=>input.authorize(request,reply,async()=>{
     try{return await work();}catch(error){return input.domainError(error,reply);}
   });
   input.server.get('/v4/rockdev/map-layers',async(request,reply)=>safe(request,reply,()=>service.catalog(request.query)));
   input.server.get('/v4/rockdev/map-layers/lneg/legend',async(request,reply)=>safe(request,reply,()=>service.geologyLegend()));
+  input.server.post('/v4/rockdev/geology/context',{bodyLimit:8192},async(request,reply)=>
+    safe(request,reply,()=>geology.atPoints(request.body)));
+  input.server.get('/v4/rockdev/geology/sheets',async(request,reply)=>safe(request,reply,async()=>({sheets:sheets.list()})));
+  input.server.get('/v4/rockdev/geology/sheets/:code/legend',async(request,reply)=>safe(request,reply,async()=>{
+    const {code}=z.object({code:z.string().max(30)}).strict().parse(request.params);
+    return sheets.get(code)??reply.code(404).send({error:'lneg_sheet_not_found'});
+  }));
   for(const values of [false,true])input.server.get(`/v4/rockdev/map-layer-tiles/:layerId/:revision/:z/:x/:y${values?'.values':''}.png`,
     async(request,reply)=>safe(request,reply,async()=>{
       const p=identity.extend({z:z.coerce.number().int(),x:z.coerce.number().int(),y:z.coerce.number().int()}).parse(request.params);
