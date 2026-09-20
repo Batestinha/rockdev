@@ -492,7 +492,7 @@ async function main() {
     "ROCKDEV_DGT_ACQUISITION_ENABLED=false",
     "ROCKDEV_SPATIAL_EPOCH_ENABLED=false",
     "ROCKDEV_DISCOVERY_ENABLED=false",
-    "ROCKDEV_MIGRATION_TARGET=183_scanning_selection_boolean.sql",
+    "ROCKDEV_MIGRATION_TARGET=184_discovery_maintenance_admission_indexes.sql",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);

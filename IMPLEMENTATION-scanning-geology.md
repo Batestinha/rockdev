@@ -4,7 +4,7 @@ The implementation is based on deployed RockDev commit `65ef5d6`, including the
 concurrent boulder saving fixes. The named “Fix boulder saving issue” session
 recorded successful commit and deployment at 2026-09-20 16:02 UTC, clearing the
 user's commit/deploy hold. Migrations 155–156 are preserved; this change adds
-157–183. Runtime rollout follows [the operator procedure](ops/discovery/LOCAL-GEOLOGY-SCANNING.md).
+157–184. Runtime rollout follows [the operator procedure](ops/discovery/LOCAL-GEOLOGY-SCANNING.md).
 
 The change provides immutable local carta originals, sheet-specific legends,
 spatial derivation and qualification, local coordinate context, portable geology
@@ -90,3 +90,7 @@ reuses the frozen preview counts instead of rereading every large policy mask.
 Pilot geometry is normalized on a shared precision grid across GEOS versions;
 coverage residuals are densified and measured in the native projected CRS, with
 the one-square-metre completeness limit preserved.
+
+Migration 184 adds narrow indexes for maintenance admission over immutable
+candidate, receipt and assessment records. This keeps host hints from reading
+large evidence bodies just to check status and identity under storage load.
