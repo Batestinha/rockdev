@@ -47,7 +47,6 @@ import {
 interface LineFields {
   label: string;
   problemName: string;
-  gradeSystem?: string;
   gradeValue?: string;
   description?: string;
 }
@@ -250,6 +249,7 @@ export function RockdevMediaPanel({
     lineSaving.current = true;
     let values: LineFields;
     try { values = await lineForm.validateFields(); } catch { lineSaving.current = false; return; }
+    const gradeValue = values.gradeValue?.trim();
     const signature = JSON.stringify([lineDocumentId, values]);
     if (lineRetry.current?.signature !== signature) lineRetry.current = { signature, mutationId: crypto.randomUUID() };
     setBusy(true);
@@ -259,8 +259,7 @@ export function RockdevMediaPanel({
         mutationId: lineRetry.current.mutationId,
         label: values.label,
         problemName: values.problemName,
-        ...(values.gradeSystem ? { gradeSystem: values.gradeSystem } : {}),
-        ...(values.gradeValue ? { gradeValue: values.gradeValue } : {}),
+        ...(gradeValue ? { gradeSystem: "Font", gradeValue } : {}),
         ...(values.description ? { description: values.description } : {}),
       });
       setLineDocumentId(undefined);
@@ -535,14 +534,9 @@ export function RockdevMediaPanel({
           <Form.Item name="label" label="Layer label" rules={[{ required: true, max: 120, whitespace: true }]}>
             <Input placeholder="Short label visible in Drawpile" />
           </Form.Item>
-          <Space align="start" wrap>
-            <Form.Item name="gradeSystem" label="Grade system" rules={[{ max: 50 }]}>
-              <Input placeholder="Font" />
-            </Form.Item>
-            <Form.Item name="gradeValue" label="Draft grade" rules={[{ max: 50 }]}>
-              <Input placeholder="6B" />
-            </Form.Item>
-          </Space>
+          <Form.Item name="gradeValue" label="Grade (Font)" rules={[{ max: 50 }]}>
+            <Input placeholder="6B" />
+          </Form.Item>
           <Form.Item name="description" label="Draft notes" rules={[{ max: 10000 }]}>
             <Input.TextArea rows={3} />
           </Form.Item>
