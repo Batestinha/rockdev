@@ -374,6 +374,13 @@ export class DrawpileOutboxWorker {
     ) {
       throw new ProtectedMediaReadAuthorizerUnavailableError();
     }
+    const backgroundReadAuthorization = {
+      photoId: readAuthorization.photoId,
+      objectKey: readAuthorization.objectKey,
+      sha256: readAuthorization.sha256,
+      url: readAuthorization.url,
+      expiresAt: readAuthorization.expiresAt,
+    };
     const request = DrawpileDocumentProvisionAgentRequestSchema.parse({
       schemaVersion: 1,
       commandTopic: claimed.command_topic,
@@ -382,7 +389,7 @@ export class DrawpileOutboxWorker {
       drawingDocumentId: payload.drawingDocumentId,
       bootstrapContract: payload.bootstrapContract,
       bootstrapContractSha256: payload.bootstrapContractSha256,
-      backgroundReadAuthorization: readAuthorization,
+      backgroundReadAuthorization,
     });
     const response = await this.agent.provisionDocument(request);
     const completion = await this.pool.query(
