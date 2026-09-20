@@ -187,7 +187,7 @@ def digest_sheet(directory, store, output, profile=None, ocr=True):
 def complete_geographic_regions(regions,footprint,unknown):
     """Normalize in the published CRS, then retain every remaining frame gap."""
     from shapely import make_valid,set_precision
-    from shapely.geometry import shape,mapping,Polygon
+    from shapely.geometry import shape,mapping,Polygon,MultiPolygon,box
     from shapely.ops import unary_union
     # A shared, sub-millimetre grid avoids unstable near-collinear overlays
     # between the ingestion and database GEOS versions.
@@ -200,16 +200,52 @@ def complete_geographic_regions(regions,footprint,unknown):
         if geometry.geom_type in ('Polygon','MultiPolygon'):return set_precision(geometry,grid)
         parts=[polygons(part) for part in getattr(geometry,'geoms',[])]
         return unary_union([part for part in parts if not part.is_empty]) if parts else Polygon()
+    def fits(geometry):
+        members=[geometry] if geometry.geom_type=='Polygon' else list(geometry.geoms)
+        return len(members)<=1000 and all(len(p.interiors)<1000 and
+            all(len(r.coords)<=20000 for r in [p.exterior,*p.interiors]) for p in members)
+    def bounded(geometry,depth=0):
+        if fits(geometry):return [geometry]
+        if depth>=32:raise ValueError('Carta region cannot be subdivided within its geometry budget')
+        if geometry.geom_type=='MultiPolygon':
+            simple=[];parts=[]
+            for member in geometry.geoms:
+                if fits(member):simple.append(member)
+                else:parts.extend(bounded(member,depth+1))
+            for start in range(0,len(simple),1000):
+                group=simple[start:start+1000]
+                parts.append(group[0] if len(group)==1 else MultiPolygon(group))
+            return parts
+        left,bottom,right,top=geometry.bounds
+        if right-left>=top-bottom:
+            middle=round((left+right)/(2*grid))*grid
+            if not left<middle<right:raise ValueError('Carta subdivision exhausted its precision grid')
+            cutters=[box(left,bottom,middle,top),box(middle,bottom,right,top)]
+        else:
+            middle=round((bottom+top)/(2*grid))*grid
+            if not bottom<middle<top:raise ValueError('Carta subdivision exhausted its precision grid')
+            cutters=[box(left,bottom,right,middle),box(left,middle,right,top)]
+        parts=[]
+        for cutter in cutters:
+            piece=polygons(geometry.intersection(set_precision(cutter,grid)))
+            if not piece.is_empty:parts.extend(bounded(piece,depth+1))
+        return parts
     result=[];retained=[]
+    def append(region,geometry):
+        parts=bounded(geometry)
+        for index,part in enumerate(parts):
+            result.append({**region,'id':region['id'] if len(parts)==1 else region['id']+'-part-'+str(index+1),
+                'geometry':mapping(part)})
+            if len(result)>100000:raise ValueError('Sheet subdivision exceeds the retained region budget')
     for region in regions:
         geometry=polygons(polygons(shape(region['geometry'])).intersection(frame))
         if geometry.is_empty:continue
         if not geometry.is_valid:raise ValueError('Published carta region is invalid')
-        result.append({**region,'geometry':mapping(geometry)});retained.append(geometry)
+        append(region,geometry);retained.append(geometry)
     # Projection and coordinate rounding can open slivers or make a native
     # remainder self-intersect. Compute the remainder in the final CRS instead.
     missing=polygons(frame.difference(unary_union(retained)))
-    if not missing.is_empty:result.append({**unknown,'geometry':mapping(missing)})
+    if not missing.is_empty:append(unknown,missing)
     return result
 
 

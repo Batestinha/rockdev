@@ -9,6 +9,28 @@ module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
 
 
 class SpatialCartaDigest(unittest.TestCase):
+    def test_large_unknown_region_is_subdivided_without_dropping_its_holes(self):
+        from shapely.geometry import shape,mapping,box,Polygon
+        from shapely.ops import unary_union
+        frame=box(-9,38,-8.9,38.1)
+        holes=[box(-8.999+(i%50)*.0015,38.001+(i//50)*.003,
+                   -8.9985+(i%50)*.0015,38.0015+(i//50)*.003).exterior.coords for i in range(1050)]
+        background=Polygon(frame.exterior.coords,holes)
+        regions=module.complete_geographic_regions(
+            [{'id':'background','confidence':'UNKNOWN','symbolId':None,'geometry':mapping(background)}],
+            mapping(frame),{'id':'unmapped','confidence':'UNKNOWN','symbolId':None})
+        self.assertGreater(len(regions),2)
+        retained=[]
+        for region in regions:
+            geometry=shape(region['geometry']);self.assertTrue(geometry.is_valid)
+            members=[geometry] if geometry.geom_type=='Polygon' else list(geometry.geoms)
+            self.assertLessEqual(len(members),1000)
+            self.assertTrue(all(len(p.interiors)<1000 and all(len(r.coords)<=20000 for r in [p.exterior,*p.interiors]) for p in members))
+            self.assertEqual((region['confidence'],region['symbolId']),('UNKNOWN',None))
+            if region['id'].startswith('background'):retained.append(geometry)
+        self.assertLess(background.symmetric_difference(unary_union(retained)).area,1e-12)
+        self.assertLess(frame.symmetric_difference(unary_union([shape(r['geometry']) for r in regions])).area,1e-12)
+
     def test_published_frame_repairs_projection_slivers_without_classifying_the_gaps(self):
         from shapely.geometry import shape,mapping,box,Polygon
         from shapely.ops import unary_union
