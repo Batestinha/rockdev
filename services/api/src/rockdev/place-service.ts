@@ -2092,9 +2092,9 @@ export class RockdevPlaceService {
     if (!canManage) ordered.push("UNAUTHORIZED");
     if (source !== "DIRECT") ordered.push("SOURCE_OWNED");
     if (!boulder && (row as ContainerRow).has_children) ordered.push("HAS_CHILD_PLACES");
+    if (row.has_discovery_evidence) ordered.push("HAS_DISCOVERY_EVIDENCE");
     if (boulder && (row as BoulderRow).has_media) ordered.push("HAS_BOULDER_MEDIA");
     if (boulder && (row as BoulderRow).has_topos) ordered.push("HAS_BOULDER_TOPOS");
-    if (row.has_discovery_evidence) ordered.push("HAS_DISCOVERY_EVIDENCE");
     if (row.has_assignments) ordered.push("HAS_ASSIGNMENTS");
     if (row.has_promotion_work) ordered.push("HAS_PROMOTION_WORK");
     if (row.has_catalog_submission) ordered.push("HAS_CATALOG_SUBMISSION");

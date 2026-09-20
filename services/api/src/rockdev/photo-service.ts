@@ -242,7 +242,8 @@ export class RockdevPhotoService {
       SELECT 'BOULDER' AS scope_kind,
              boulder.archived_at IS NULL
                AND boulder.tombstoned_at IS NULL
-               AND NOT rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id) AS available
+               AND (boulder.parent_place_id IS NULL
+                 OR NOT rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id)) AS available
       FROM rockdev.boulders AS boulder
       WHERE boulder.id = $1 AND boulder.place_epoch = 2
         AND boulder.archived_at IS NULL AND boulder.tombstoned_at IS NULL
@@ -817,7 +818,8 @@ export class RockdevPhotoService {
                 AND site.current_state <> 'BUSTED')
               OR
               (boulder.place_epoch = 2
-                AND NOT rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id))
+                AND (boulder.parent_place_id IS NULL
+                  OR NOT rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id)))
             )
           FOR SHARE OF photo, submission, boulder, blob
         `,

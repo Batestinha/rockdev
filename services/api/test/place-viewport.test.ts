@@ -2,6 +2,58 @@ import { describe, expect, it, vi } from "vitest";
 import { RockdevPlaceService } from "../src/rockdev/place-service.js";
 
 describe("place hierarchy viewport", () => {
+  it("includes a reviewed root Boulder with media in a valid feed", async () => {
+    const actor = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d01";
+    const boulderId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d02";
+    const query = vi.fn(async (statement: string) => {
+      if (statement.includes("WITH RECURSIVE included")) return { rows: [] };
+      if (statement.includes("FROM rockdev.boulders boulder")) return { rows: [{
+        id: boulderId,
+        parent_place_id: null,
+        parent_depth: -1,
+        name: "Reviewed root Boulder",
+        notes: null,
+        feature_kind: "BOULDER",
+        parent_lifecycle: "DEVELOPMENT_ADVANCED",
+        location: '{"type":"Point","coordinates":[-9.09,38.44]}',
+        position_source: "MANUAL",
+        aggregate_revision: "1",
+        geometry_revision: "1",
+        creation_origin: "DIRECT",
+        source_kind: "DIRECT",
+        originating_candidate_id: null,
+        created_by: actor,
+        created_at: new Date("2026-09-19T12:00:00Z"),
+        updated_at: new Date("2026-09-19T12:00:00Z"),
+        tombstoned_at: null,
+        has_discovery_evidence: true,
+        has_media: true,
+        has_topos: false,
+        has_assignments: false,
+        assigned_actor_ids: [],
+        has_promotion_work: false,
+        has_catalog_submission: false,
+      }] };
+      throw new Error(`unexpected query: ${statement}`);
+    });
+    const client = { query, release: vi.fn() };
+    const service = new RockdevPlaceService(
+      { connect: vi.fn(async () => client) } as never,
+      { check: vi.fn(async () => ({ allowed: true })) } as never,
+    );
+
+    const feed = await service.viewport(actor, {
+      west: -9.1, south: 38.43, east: -9.08, north: 38.45, zoom: 19,
+    });
+    expect(feed.places).toMatchObject([{
+      placeId: boulderId,
+      management: { deletion: {
+        status: "BLOCKED",
+        blockers: ["HAS_DISCOVERY_EVIDENCE", "HAS_BOULDER_MEDIA"],
+      } },
+    }]);
+  });
+
   it("binds fractional MapLibre zoom values as double precision", async () => {
     const zoom = 19.790310153201077;
     const query = vi.fn(async (statement: string, parameters?: unknown[]) => {
