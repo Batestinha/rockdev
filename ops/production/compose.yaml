@@ -882,6 +882,7 @@ services:
     environment:
       ROCKDEV_DRAWPILE_BOOTSTRAP_ADMIN_PASSWORD_FILE: /run/secrets/bootstrap-admin-password
       ROCKDEV_DRAWPILE_BOOTSTRAP_ACCOUNT_PASSWORD_FILE: /run/secrets/account-password
+      ROCKDEV_DRAWPILE_EXTAUTH_PUBLIC_KEY: ${ROCKDEV_DRAWPILE_EXTAUTH_PUBLIC_KEY:?set the Rockdev signer public key for Drawpile}
     secrets:
       - <<: *node-secret
         source: drawpile_bootstrap_admin_password

@@ -11,6 +11,19 @@ const MAX_RESPONSE_BYTES = 64 * 1024;
 const ADMIN_USERNAME = "topomare-bootstrap";
 const ACCOUNT_USERNAME = "topomare-agent";
 const ACCOUNT_FLAGS = ["HOST", "PERSIST", "WEBSESSION"];
+const EXTERNAL_AUTH_POLICY = Object.freeze({
+  extauth: true,
+  extauthgroup: "rockdev-drawers",
+  extauthfallback: false,
+  extauthmod: false,
+  extauthhost: false,
+  extauthbanexempt: false,
+  extauthghosts: false,
+  extauthweb: true,
+  extauthwebsession: false,
+  extauthpersist: false,
+  extauthwebhost: false,
+});
 const SERVER_POLICY = Object.freeze({
   allowGuests: false,
   allowGuestHosts: false,
@@ -85,14 +98,16 @@ async function readBoundedJson(response, code) {
   }
 }
 
-function policyIsExact(value) {
+function policyIsExact(value, externalAuthPublicKey) {
   return value !== null && typeof value === "object" &&
     value.allowGuests === false && value.allowGuestHosts === false &&
     value.allowGuestWeb === false && value.allowGuestWebSession === false &&
     value.allowGuestWebHosts === false && value.invites === false &&
     value.forceNsfm === false && value.idleTimeLimit === 0 &&
     value.allowIdleOverride === false && value.unlistedHostPolicy === "" &&
-    value.emptySessionLingerTime === 30;
+    value.emptySessionLingerTime === 30 &&
+    value.extauthkey === externalAuthPublicKey &&
+    Object.entries(EXTERNAL_AUTH_POLICY).every(([key, expected]) => value[key] === expected);
 }
 
 function accountIsExact(value) {
@@ -119,6 +134,7 @@ async function waitForServer(request) {
 export async function bootstrapDrawpile({
   adminPassword,
   accountPassword,
+  externalAuthPublicKey,
   executable = "/usr/local/bin/drawpile-srv",
   stateRoot = "/var/lib/drawpile",
 } = {}) {
@@ -126,6 +142,10 @@ export async function bootstrapDrawpile({
     "drawpile_bootstrap_admin_password_invalid");
   invariant(/^[A-Za-z0-9._~-]{32,255}$/u.test(accountPassword ?? ""),
     "drawpile_bootstrap_account_password_invalid");
+  invariant(typeof externalAuthPublicKey === "string" &&
+    /^[A-Za-z0-9+/]{43}=$/u.test(externalAuthPublicKey) &&
+    Buffer.from(externalAuthPublicKey, "base64").toString("base64") === externalAuthPublicKey,
+    "drawpile_bootstrap_external_auth_public_key_invalid");
   const databasePath = resolve(stateRoot, "config.db");
   const sessionsPath = resolve(stateRoot, "sessions");
   invariant(databasePath.startsWith(`${resolve(stateRoot)}/`) &&
@@ -169,10 +189,10 @@ export async function bootstrapDrawpile({
     await waitForServer(request);
     const policy = await request("server", {
       method: "PUT",
-      body: SERVER_POLICY,
+      body: { ...SERVER_POLICY, ...EXTERNAL_AUTH_POLICY, extauthkey: externalAuthPublicKey },
       code: "drawpile_bootstrap_policy",
     });
-    invariant(policyIsExact(policy), "drawpile_bootstrap_policy_not_exact");
+    invariant(policyIsExact(policy, externalAuthPublicKey), "drawpile_bootstrap_policy_not_exact");
 
     const inventory = await request("accounts?v=2", {
       code: "drawpile_bootstrap_accounts",
@@ -231,6 +251,7 @@ async function main() {
   const result = await bootstrapDrawpile({
     adminPassword: await readPrivateSecret(adminPath),
     accountPassword: await readPrivateSecret(accountPath),
+    externalAuthPublicKey: process.env.ROCKDEV_DRAWPILE_EXTAUTH_PUBLIC_KEY,
   });
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }

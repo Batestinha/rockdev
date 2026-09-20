@@ -9,6 +9,14 @@ test("Drawpile web entry preserves the selected session through its root redirec
   assert.match(nginx, /return 302 https:\/\/rockdevdraw\.topomare\.de\/drawpile\/\$is_args\$args;/u);
 });
 
+test("production bootstrap rejects a missing or noncanonical external-auth public key", async () => {
+  for (const externalAuthPublicKey of [undefined, "invalid", Buffer.alloc(31).toString("base64")]) {
+    await assert.rejects(bootstrapDrawpile({
+      adminPassword: "A".repeat(48), accountPassword: "B".repeat(48), externalAuthPublicKey,
+    }), /drawpile_bootstrap_external_auth_public_key_invalid/u);
+  }
+});
+
 test("production bootstrap applies exact policy and sole service account", async () => {
   let policy;
   let accounts = [];
@@ -47,6 +55,7 @@ test("production bootstrap applies exact policy and sole service account", async
     const result = await bootstrapDrawpile({
       adminPassword: "A".repeat(48),
       accountPassword: "B".repeat(48),
+      externalAuthPublicKey: Buffer.alloc(32, 3).toString("base64"),
       executable: "/bin/true",
       stateRoot: "/var/lib/drawpile",
     });
@@ -66,6 +75,18 @@ test("production bootstrap applies exact policy and sole service account", async
       allowIdleOverride: false,
       unlistedHostPolicy: "",
       emptySessionLingerTime: "30s",
+      extauth: true,
+      extauthkey: Buffer.alloc(32, 3).toString("base64"),
+      extauthgroup: "rockdev-drawers",
+      extauthfallback: false,
+      extauthmod: false,
+      extauthhost: false,
+      extauthbanexempt: false,
+      extauthghosts: false,
+      extauthweb: true,
+      extauthwebsession: false,
+      extauthpersist: false,
+      extauthwebhost: false,
     });
   } finally {
     await new Promise((resolvePromise) => server.close(resolvePromise));

@@ -82,7 +82,6 @@ export function RockdevMediaPanel({
   const [reloadVersion, setReloadVersion] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<RockdevPhotoRecord>();
   const [lineDocumentId, setLineDocumentId] = useState<string>();
-  const [embeddedDrawpileUrl, setEmbeddedDrawpileUrl] = useState<string>();
   const photoAuthorizations = useRef<Record<string, PhotoAuthorization>>({});
   const [lineForm] = Form.useForm<LineFields>();
   const [deleteForm] = Form.useForm<DeleteFields>();
@@ -404,10 +403,11 @@ export function RockdevMediaPanel({
                                 {offline.online && media.capabilities.canDrawTopo && photo.drawing.state === "ACTIVE" && !photo.drawing.latestExport && photo.drawing.drawpileSessionUlid && drawpileClientOrigin ? (
                                   <Button
                                     type="primary"
-                                    icon={<PenLine size={16} />}
-                                    onClick={() => setEmbeddedDrawpileUrl(
-                                      drawpileSessionUrl(drawpileClientOrigin, photo.drawing!.drawpileSessionUlid!),
-                                    )}
+                                    icon={<ExternalLink size={16} />}
+                                    href={drawpileSessionUrl(drawpileClientOrigin, photo.drawing.drawpileSessionUlid)}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    title="Opens the topo editor in a new tab"
                                   >
                                     Open topo editor
                                   </Button>
@@ -436,7 +436,7 @@ export function RockdevMediaPanel({
                               {photo.drawing.state === "FAILED" ? <Alert type="error" message="Topo setup failed" description="The photo is saved. Contact an administrator to recover this drawing." /> : null}
                               {photo.drawing.state === "PENDING_PROVISION" ? (
                                 <Typography.Text type="secondary">
-                                  Preparing the Drawpile session. Add route layers now; the editor opens in a large window when ready.
+                                  Preparing the Drawpile session. Add route layers now; the editor opens in a new tab when ready.
                                 </Typography.Text>
                               ) : null}
                               {photo.drawing.lines.length === 0 ? (
@@ -489,29 +489,6 @@ export function RockdevMediaPanel({
       {drawpileConfigurationError ? (
         <Alert type="warning" showIcon message="Drawpile client unavailable" description={drawpileConfigurationError} />
       ) : null}
-
-      <Modal
-        title="RockDev collaborative topo editor"
-        open={embeddedDrawpileUrl !== undefined}
-        footer={embeddedDrawpileUrl ? [
-          <Button key="window" icon={<ExternalLink size={16} />} href={embeddedDrawpileUrl}
-            target="_blank" rel="noopener noreferrer">Open full screen</Button>,
-          <Button key="close" type="primary" onClick={() => setEmbeddedDrawpileUrl(undefined)}>Done</Button>,
-        ] : null}
-        onCancel={() => setEmbeddedDrawpileUrl(undefined)}
-        width="min(96vw, 1440px)"
-        destroyOnHidden
-      >
-        {embeddedDrawpileUrl ? (
-          <iframe
-            className="drawpile-embed"
-            title="Drawpile collaborative topo editor"
-            src={embeddedDrawpileUrl}
-            sandbox="allow-forms allow-modals allow-popups allow-same-origin allow-scripts allow-downloads"
-            allow="clipboard-read; clipboard-write"
-          />
-        ) : null}
-      </Modal>
 
       <Modal
         title="Delete protected photo"

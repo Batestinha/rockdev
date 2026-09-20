@@ -552,13 +552,6 @@ body {
 .photo-upload-item .ant-image { flex: 0 0 72px; }
 .candidate-place-review > .ant-alert { margin-bottom: 12px; }
 
-.drawpile-embed {
-  width: 100%;
-  height: min(76vh, 900px);
-  border: 1px solid #d9d9d9;
-  border-radius: 8px;
-}
-
 @media (max-width: 1100px) {
   .photo-card-grid {
     grid-template-columns: 1fr;
