@@ -289,16 +289,14 @@ export async function applyScanningPlan(pool:DatabasePool,actor:string|null,raw:
     if(!preview||preview.state!=='READY'||preview.sha256!==request.previewSha256)discoveryFail('plan_preview_incomplete','Apply a completed, matching preview');
     const executionId=randomUUID(),revision=request.previewRevision;
     await db.query('INSERT INTO rockdev.scanning_executions(id,revision,applied_by) VALUES($1,$2,$3)',[executionId,revision,actor]);
-    await db.query(`INSERT INTO rockdev.scanning_stage_progress(execution_id,stage_id,total,partial,excluded_square_metres)
-      SELECT $1,s.id,count(p.cell_x)::int,count(p.cell_x) FILTER(WHERE (p.mask->>'excludedCoreSquareMetres')::float>0 AND NOT (p.mask->>'fullyExcluded')::boolean)::int,
-        coalesce(sum((p.mask->>'excludedCoreSquareMetres')::float),0)
-      FROM rockdev.scanning_plan_stages s LEFT JOIN rockdev.scanning_plan_stages leaf ON leaf.revision=s.revision AND (leaf.id=s.id OR s.id=ANY(leaf.ancestors))
-      LEFT JOIN rockdev.scanning_plan_cells p ON p.revision=leaf.revision AND p.stage_id=leaf.id
-      WHERE s.revision=$2 AND s.enabled GROUP BY s.id`,[executionId,revision]);
+    // The completed preview already counted these immutable assignments. Reuse
+    // its totals without reading every cell's potentially large policy mask.
+    await db.query(`INSERT INTO rockdev.scanning_stage_progress(execution_id,stage_id,total,partial,excluded_square_metres,unresolved)
+      SELECT $1,s.id,b.total,b.partial,b.excluded_square_metres,b.unresolved
+      FROM rockdev.scanning_plan_stages s JOIN rockdev.scanning_build_stage_counts b ON b.revision=s.revision AND b.stage_id=s.id
+      WHERE s.revision=$2 AND s.enabled`,[executionId,revision]);
     await db.query(`INSERT INTO rockdev.scanning_cell_progress(execution_id,cell_x,cell_y,stage_id)
       SELECT $1,cell_x,cell_y,stage_id FROM rockdev.scanning_plan_cells WHERE revision=$2 AND stage_id IS NOT NULL`,[executionId,revision]);
-    await db.query(`UPDATE rockdev.scanning_stage_progress p SET unresolved=b.unresolved FROM rockdev.scanning_build_stage_counts b
-      WHERE p.execution_id=$1 AND b.revision=$2 AND p.stage_id=b.stage_id`,[executionId,revision]);
     // Carry compatible satisfied work forward; completion events are never replayed.
     if(control.execution_id){
       await db.query(`UPDATE rockdev.scanning_cell_progress fresh SET state=old.state,reason=old.reason,detail=old.detail

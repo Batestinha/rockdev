@@ -4,7 +4,7 @@ The implementation is based on deployed RockDev commit `65ef5d6`, including the
 concurrent boulder saving fixes. The named “Fix boulder saving issue” session
 recorded successful commit and deployment at 2026-09-20 16:02 UTC, clearing the
 user's commit/deploy hold. Migrations 155–156 are preserved; this change adds
-157–181. Runtime rollout follows [the operator procedure](ops/discovery/LOCAL-GEOLOGY-SCANNING.md).
+157–182. Runtime rollout follows [the operator procedure](ops/discovery/LOCAL-GEOLOGY-SCANNING.md).
 
 The change provides immutable local carta originals, sheet-specific legends,
 spatial derivation and qualification, local coordinate context, portable geology
@@ -25,11 +25,17 @@ Acquisition directory on strongsidecar:
   Portuguese/English text, original swatches and retained full legend images.
   Shared printed symbol groups remain grouped. Conventional signs and remaining
   sheets still need structured extraction and independent review.
-- Current document manifest: `6604e53484078f4e3dbe7211cadd168c17fe4cadb39b1470855d3e681d8c2aee.json`.
+- Initial imported document manifest: `6604e53484078f4e3dbe7211cadd168c17fe4cadb39b1470855d3e681d8c2aee.json`.
   Its exact file SHA-256 is `65c7b4472cf9b2666e00efa6f7172a6cbfaeee4804f17ce75e211c75474dc67b`.
   It is DOCUMENTS, with neither ranking nor exclusion qualification.
-- Georeferenced ZIP/JPG/JGW acquisition awaits actual details for LNEG's ordinary
-  public download form. No identity or terms acceptance has been invented.
+- The user supplied the statistics-form details. All 136 published ZIP/JPG
+  originals and 130 explanatory booklets are now retained, including 133 JGW
+  files. Three approximate JGWX files are separately retained as metadata and
+  require alignment review. The ordinary two-step LNEG download flow is supported.
+- The two pilots provide full-resolution local raster tiles and 14,106
+  provisional, unknown or conflicting regions. Classification resolution is
+  bounded independently of the raster tiles, and its uncertainty is recorded.
+  Neither pilot is qualified to rank or exclude scanning work.
 - Complete official imports: SNAC 236, REFLOA-RF 211, REFLOA-AICNF 196.
   Arrábida is derived from the official park geometry. REN remains FAILED and
   required after bounded official endpoint timeouts. Partial and failed sources
@@ -65,9 +71,22 @@ operation receipts. The document release must remain unqualified until spatial
 originals and independent controls are available. Keep REN required while its
 source issue is unresolved, and preserve the existing global stop and pause state.
 
+The production preview evaluated all 342,742 selected cells: 141,761 assigned,
+200,981 unresolved, 5,160 partially excluded and 5,198 fully excluded. Its retained
+SHA-256 is `18ab199e78eedbd9d1dc8bc301e23291e1a40a8f8aaf273ff3ab3b64289b43d5`.
+Revision 1 was applied as execution `fa31a228-62ae-4c30-98da-fa520f663789`, with
+Arrábida active and the existing global processing stop preserved.
+
 The production preview exposed a settlement lookup sharing its spatial index
 with approximately 2.26 million exclusion features. Migration 181 adds indexes
 restricted to verified settlement footprints without changing masks or selection
 inputs. An isolated 100,000-building regression retained the identical partial
 mask while reducing the lookup from approximately 649 ms to 2.3 ms; 25 subsequent
 lookups stayed below 2.7 ms. The API database role was also verified.
+
+Migration 182 resolves indexed cell membership before source and payload
+compatibility, retaining query plans across publication backlogs. Plan application
+reuses the frozen preview counts instead of rereading every large policy mask.
+Pilot geometry is normalized on a shared precision grid across GEOS versions;
+coverage residuals are densified and measured in the native projected CRS, with
+the one-square-metre completeness limit preserved.

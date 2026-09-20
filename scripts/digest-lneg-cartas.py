@@ -186,15 +186,18 @@ def digest_sheet(directory, store, output, profile=None, ocr=True):
 
 def complete_geographic_regions(regions,footprint,unknown):
     """Normalize in the published CRS, then retain every remaining frame gap."""
-    from shapely import make_valid
+    from shapely import make_valid,set_precision
     from shapely.geometry import shape,mapping,Polygon
     from shapely.ops import unary_union
-    frame=shape(footprint)
+    # A shared, sub-millimetre grid avoids unstable near-collinear overlays
+    # between the ingestion and database GEOS versions.
+    grid=1e-11
+    frame=set_precision(shape(footprint),grid)
     if frame.is_empty or not frame.is_valid or frame.geom_type not in ('Polygon','MultiPolygon'):
         raise ValueError('Published map frame must be a valid polygon')
     def polygons(geometry):
         geometry=make_valid(geometry)
-        if geometry.geom_type in ('Polygon','MultiPolygon'):return geometry
+        if geometry.geom_type in ('Polygon','MultiPolygon'):return set_precision(geometry,grid)
         parts=[polygons(part) for part in getattr(geometry,'geoms',[])]
         return unary_union([part for part in parts if not part.is_empty]) if parts else Polygon()
     result=[];retained=[]

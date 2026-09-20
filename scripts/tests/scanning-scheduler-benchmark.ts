@@ -44,6 +44,20 @@ await discoveryDatabaseFixture(file,async(c,pool)=>{
   await c.query(`INSERT INTO rockdev.scanning_cell_progress(execution_id,cell_x,cell_y,stage_id)
     SELECT $1,cell_x,cell_y,stage_id FROM rockdev.scanning_plan_cells WHERE revision=$2`,[execution,revision]);
   await c.query(`UPDATE rockdev.scanning_plan_builds SET state='READY',evaluated=360000,assigned=360000,sha256=$2 WHERE revision=$1`,[revision,'b'.repeat(64)]);
+  // Retain an older publication backlog before activation. These completed
+  // scans belong to the later stage, so every publication candidate must fail
+  // the indexed membership check within the same host deadline.
+  await c.query(`WITH parents AS (
+    INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority,state,completed_at)
+    SELECT gen_random_uuid(),md5('publication-parent:'||n)||md5('publication-parent:'||n),'SCAN',
+      jsonb_build_object('configuration',$1::jsonb,'models','{}'::jsonb,'terrain',jsonb_build_object(
+        'sourceManifestSha256',$2::text,'source',jsonb_build_object('nativeCrs','EPSG:3763'),
+        'cell',jsonb_build_object('bounds',jsonb_build_array(200*512,n*512,201*512,(n+1)*512)))),
+      md5('publication-parent:'||n)||md5('publication-parent:'||n),'MAINLAND',0,'COMPLETED',clock_timestamp()
+    FROM generate_series(0,247) n RETURNING id
+  ) INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority)
+    SELECT gen_random_uuid(),md5(id::text)||md5(id::text),'PUBLISH_MAP_LAYERS',jsonb_build_object('scanJobId',id),
+      md5(id::text)||md5(id::text),'MAINLAND',0 FROM parents`,[inputs.configuration,'a'.repeat(64)]);
   await c.query('UPDATE rockdev.scanning_control SET execution_id=$1,revision=$2',[execution,revision]);
   await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
   await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,priority)
@@ -62,11 +76,14 @@ await discoveryDatabaseFixture(file,async(c,pool)=>{
   await timed('acquisition with runnable backlog',()=>acquisitionService.pending(),false);
   await timed('detector with runnable backlog',()=>discovery.pending(),true);
   await timed('indexed progress',()=>scanningPlanStatus(c));
-  await c.query("UPDATE rockdev.discovery_jobs SET retry_after=clock_timestamp()+interval '1 hour' WHERE kind='SCAN'");
+  await c.query("UPDATE rockdev.discovery_jobs SET retry_after=clock_timestamp()+interval '1 hour' WHERE kind='SCAN' AND state='QUEUED'");
   await timed('acquisition during scan retries',()=>acquisitionService.pending(),true);
   await timed('registration without receipts',()=>acquisitionService.pending(true),false);
   await c.query('UPDATE rockdev.scanning_control SET paused=true');
   await timed('automatic pause acquisition',()=>acquisitionService.pending(),false);
   await timed('automatic pause detector',()=>discovery.pending(),false);
+  await c.query('UPDATE rockdev.scanning_control SET paused=false');
+  await c.query("UPDATE rockdev.national_processing_control SET paused=true WHERE territory='MAINLAND'");
+  await timed('global stop with 248 later-stage publications',()=>discovery.pending(),false);
   console.log('Mainland scheduling benchmark passed; rolling back fixture');
 });

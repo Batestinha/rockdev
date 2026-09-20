@@ -34,12 +34,15 @@ export async function importCartaRelease(pool:DatabasePool,raw:unknown,actor:str
         JSON.stringify(sheet.originals),sheet.tiles?JSON.stringify(sheet.tiles):null,sheet.footprint?JSON.stringify(sheet.footprint):null,sheet.alignmentErrorMetres,sheet.indexFootprint?JSON.stringify(sheet.indexFootprint):null]);
     for(const region of packet.regions)await db.query(`INSERT INTO rockdev.lneg_carta_regions(release_id,code,id,symbol_id,confidence,uncertainty_metres,geometry,properties)
       VALUES($1,$2,$3,$4,$5,$6,ST_Multi(ST_GeomFromGeoJSON($7)),$8)`,[id,region.code,region.id,region.symbolId,region.confidence,region.uncertaintyMetres,JSON.stringify(region.geometry),JSON.stringify(region.properties)]);
+    // GeoJSON edges are linear in their stored CRS. Densify before measuring in
+    // the native CRS so long, almost-collinear edges do not become false gaps
+    // through their reinterpretation as geography's great-circle segments.
     const incomplete=(await db.query(`SELECT s.code FROM rockdev.lneg_carta_sheets s LEFT JOIN LATERAL (
       SELECT ST_UnaryUnion(ST_Collect(g.geometry)) geometry FROM rockdev.lneg_carta_regions g
       WHERE g.release_id=s.release_id AND g.code=s.code) coverage ON true
       WHERE s.release_id=$1 AND s.geometry IS NOT NULL AND (coverage.geometry IS NULL
-        OR ST_Area(ST_Difference(s.geometry,coverage.geometry)::geography)>1
-        OR ST_Area(ST_Difference(coverage.geometry,s.geometry)::geography)>1) LIMIT 1`,[id])).rows[0];
+        OR ST_Area(ST_Transform(ST_Segmentize(ST_Difference(s.geometry,coverage.geometry),0.0001),3763))>1
+        OR ST_Area(ST_Transform(ST_Segmentize(ST_Difference(coverage.geometry,s.geometry),0.0001),3763))>1) LIMIT 1`,[id])).rows[0];
     if(incomplete)discoveryFail('carta_incomplete_coverage','Retain explicit unknown regions over every unclassified part of the map frame: '+incomplete.code);
     if(packet.status==='VERIFIED'&&(packet.rankingAllowed||packet.exclusionAllowed)){
       const snapshot=`local-carta:${id}`;
