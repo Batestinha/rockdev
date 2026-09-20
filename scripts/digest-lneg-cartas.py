@@ -204,9 +204,13 @@ def spatial_digest(sheet,source,directory,store,work,profile):
     affine=builder.parse_world_file((directory/world["file"]).read_bytes())
     transform=Affine(affine["a"],affine["b"],affine["c"]-(affine["a"]+affine["b"])/2,
                      affine["d"],affine["e"],affine["f"]-(affine["d"]+affine["e"])/2)
+    maximum_dimension=profile.get("classification",{}).get("maximumAnalysisDimension",4096)
+    if type(maximum_dimension) is not int or not 512<=maximum_dimension<=4096:
+        raise ValueError("classification analysis dimension must be an integer from 512 to 4096")
     with rasterio.open(directory/image["file"]) as src:
         # Bound memory; the coarser analysis pixel size is included in uncertainty.
-        step=max(1,int(np.ceil(max(src.width,src.height)/4096)))
+        # Raster tiles below continue to use the original JPG/JGW at full size.
+        step=max(1,int(np.ceil(max(src.width,src.height)/maximum_dimension)))
         rgb=src.read([1,2,3],out_shape=(3,src.height//step,src.width//step))
         transform=transform*Affine.scale(src.width/rgb.shape[2],src.height/rgb.shape[1])
     native_footprint=shape(geo["mapBoundary3763"])

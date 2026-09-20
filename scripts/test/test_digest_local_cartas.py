@@ -50,6 +50,29 @@ class SpatialCartaDigest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'does not cover'):
                 module.spatial_digest(sheet,source,directory,directory/'store',directory,profile)
 
+    def test_bounded_classification_resolution_preserves_raster_tiles_and_increases_uncertainty(self):
+        from PIL import Image
+        with tempfile.TemporaryDirectory() as temporary:
+            directory=Path(temporary);store=directory/'store';work=directory/'work';work.mkdir()
+            sheet,source,profile=self.fixture(directory)
+            with Image.open(directory/'map.jpg') as image:larger=image.resize((1024,1024),Image.Resampling.NEAREST)
+            larger.save(directory/'map.jpg',quality=100,subsampling=0)
+            (directory/'map.jgw').write_text('0.125\n0\n0\n-0.125\n0.0625\n127.9375\n')
+            for item in source['originals']:item['sha256']=module.file_sha(directory/item['file'])
+            profile['classification']['sourceJpgSha256']=source['originals'][0]['sha256']
+            profile['georeference']['sourceJgwSha256']=source['originals'][1]['sha256']
+            full,full_regions=module.spatial_digest(sheet,source,directory,store,work,profile)
+            full_tiles_sha256=full['tiles']['artifact']['sha256']
+            profile['classification']['maximumAnalysisDimension']=512
+            coarse,coarse_regions=module.spatial_digest(sheet,source,directory,store,work,profile)
+            self.assertEqual(full_tiles_sha256,coarse['tiles']['artifact']['sha256'])
+            self.assertEqual({r['confidence'] for r in coarse_regions},{'PROVISIONAL','UNKNOWN','CONFLICT'})
+            self.assertGreater(min(r['uncertaintyMetres'] for r in coarse_regions),min(r['uncertaintyMetres'] for r in full_regions))
+            for invalid in [0,4097,True,512.5]:
+                profile['classification']['maximumAnalysisDimension']=invalid
+                with self.assertRaisesRegex(ValueError,'analysis dimension'):
+                    module.spatial_digest(sheet,source,directory,store,work,profile)
+
 
 class PrintedLegendDigest(unittest.TestCase):
     def fixture(self, directory):
