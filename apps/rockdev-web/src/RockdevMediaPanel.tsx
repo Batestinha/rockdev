@@ -1,6 +1,7 @@
 import type {
   RockdevPlaceMediaResponse,
   RockdevPhotoRecord,
+  RockdevTopoLineRecord,
 } from "@topomare/rockdev-contracts";
 import {
   RockdevPlaceMediaResponseSchema,
@@ -36,18 +37,32 @@ import { BoulderPhotoUploads } from "./BoulderPhotoUploads.js";
 import { useUploadedPhotoRevision } from "./PhotoUploads.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import {
+  RockdevMediaRequestError,
   authorizePhotoRead,
   createTopoLine,
+  updateTopoLine,
   deletePhoto,
   loadPlaceMedia,
   requestDrawingExport,
   startTopo,
 } from "./media-api.js";
 
-interface LineFields {
-  problemName: string;
-  gradeValue?: string;
-  description: string;
+import {TopoProblemFields,TopoProblemDetails,type LineFields} from "./TopoProblemDetails.js";
+
+function reserveTopoTab(): Window | null {
+  const tab=window.open("about:blank","_blank");
+  if(tab){
+    tab.opener=null;
+    tab.document.title="Preparing topo…";
+    tab.document.body.textContent="Preparing your photo and problem layer. Drawpile will open here when ready.";
+    tab.document.body.style.cssText="font:18px system-ui;padding:40px;line-height:1.6";
+  }
+  return tab;
+}
+
+function updatePreparingTab(tab: Window | null, message: string) {
+  // A user may have navigated or closed the reserved tab while preparation ran.
+  try { if (tab && !tab.closed) tab.document.body.textContent = message; } catch { /* Keep the status visible in RockDev. */ }
 }
 
 interface DeleteFields {
@@ -80,6 +95,10 @@ export function RockdevMediaPanel({
   const [reloadVersion, setReloadVersion] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<RockdevPhotoRecord>();
   const [lineDocumentId, setLineDocumentId] = useState<string>();
+  const [editingLine,setEditingLine]=useState<RockdevTopoLineRecord>();
+  const [metadataConflict, setMetadataConflict] = useState(false);
+  const [launch,setLaunch]=useState<{documentId:string;lineId:string;state:"PREPARING"|"BLOCKED"|"FAILED";message?:string}>();
+  const launchTab=useRef<Window|null>(null);
   const photoAuthorizations = useRef<Record<string, PhotoAuthorization>>({});
   const [lineForm] = Form.useForm<LineFields>();
   const [deleteForm] = Form.useForm<DeleteFields>();
@@ -197,7 +216,7 @@ export function RockdevMediaPanel({
       boulder.photos.some((photo) => {
         const latest = photo.drawing?.latestExport;
         if (photo.drawing?.state === "PENDING_PROVISION" ||
-            (photo.drawing?.state === "ACTIVE" && !latest && photo.drawing.lines.some(line => line.state === "ACTIVE" && !line.drawpileLayerId))) return true;
+            (photo.drawing?.state === "ACTIVE" && !latest && photo.drawing.lines.some(line => line.state === "ACTIVE" && (!line.drawpileLayerId || line.renamePending)))) return true;
         return latest !== undefined && (
           ["QUEUED", "RUNNING", "VERIFYING"].includes(latest.state) ||
           (latest.state === "SUCCEEDED" && latest.publicationState !== "RECEIPTED")
@@ -208,6 +227,43 @@ export function RockdevMediaPanel({
     const timer = window.setTimeout(reload, 2_000);
     return () => window.clearTimeout(timer);
   }, [media, reload, offline.online, error]);
+
+  useEffect(()=>{
+    if(!launch || launch.state!=="PREPARING")return;
+    const timer=window.setTimeout(()=>{
+      updatePreparingTab(launchTab.current,"Your problem is saved. Preparation is taking longer than expected. Return to RockDev and use Retry editor.");
+      setLaunch(current=>current?{...current,state:"FAILED",message:"Your problem is saved. The drawing is taking longer than expected to prepare."}:undefined);
+    },120_000);
+    return ()=>window.clearTimeout(timer);
+  },[launch?.documentId,launch?.lineId,launch?.state]);
+
+  useEffect(()=>{
+    if(!launch || launch.state!=="PREPARING")return;
+    const drawing=media?.boulders.flatMap(b=>b.photos).find(photo=>photo.drawing?.id===launch.documentId)?.drawing;
+    if(drawing?.state==="FAILED" || error){
+      updatePreparingTab(launchTab.current,"Your problem is saved, but the editor could not be prepared. Return to RockDev and retry opening the editor.");
+      setLaunch({...launch,state:"FAILED",message:error??"The drawing could not be prepared. Your problem is saved."});
+      return;
+    }
+    const line=drawing?.lines.find(item=>item.id===launch.lineId);
+    if(drawing?.state!=="ACTIVE" || !drawing.drawpileSessionUlid || !line?.drawpileLayerId || !drawpileClientOrigin)return;
+    if(!launchTab.current || launchTab.current.closed){setLaunch({...launch,state:"BLOCKED"});return;}
+    try {
+      launchTab.current.location.replace(drawpileSessionUrl(drawpileClientOrigin,drawing.drawpileSessionUlid));
+      launchTab.current=null;setLaunch(undefined);
+    } catch {
+      setLaunch({...launch,state:"FAILED",message:"Your problem is saved. Use Open topo editor to continue drawing."});
+    }
+  },[media,launch,error,drawpileClientOrigin]);
+
+  useEffect(()=>()=>{if(launchTab.current&&!launchTab.current.closed)launchTab.current.close();},[placeId]);
+
+  const retryEditor=()=>{
+    if(!launch)return;
+    if(launchTab.current&&!launchTab.current.closed)launchTab.current.close();
+    launchTab.current=reserveTopoTab();
+    setLaunch({documentId:launch.documentId,lineId:launch.lineId,state:"PREPARING"});setError(undefined);reload();
+  };
 
   const submitDelete = async () => {
     if (!deleteTarget) return;
@@ -249,27 +305,54 @@ export function RockdevMediaPanel({
     let values: LineFields;
     try { values = await lineForm.validateFields(); } catch { lineSaving.current = false; return; }
     const gradeValue = values.gradeValue?.trim();
-    const signature = JSON.stringify([lineDocumentId, values]);
+    const safety={fallZone:values.fallZone!,crashpadCount:values.crashpadCount??null,
+      sitpadCount:values.sitpadRequired?values.sitpadCount!:null};
+    const signature = JSON.stringify([lineDocumentId,editingLine?.id,editingLine?.metadataRevision,values]);
     if (lineRetry.current?.signature !== signature) lineRetry.current = { signature, mutationId: crypto.randomUUID() };
-    setBusy(true);
-    setError(undefined);
+    // Reserve under the click's user activation; do not wait for network/provisioning to open a tab.
+    if(!editingLine){if(launchTab.current&&!launchTab.current.closed)launchTab.current.close();launchTab.current=reserveTopoTab();}
+    setBusy(true);setError(undefined);
     try {
-      await createTopoLine(lineDocumentId, {
-        mutationId: lineRetry.current.mutationId,
-        problemName: values.problemName,
-        ...(gradeValue ? { gradeSystem: "Font", gradeValue } : {}),
-        description: values.description,
-      });
-      setLineDocumentId(undefined);
-      lineRetry.current = undefined;
-      lineForm.resetFields();
-      reload();
+      if(editingLine){
+        await updateTopoLine(editingLine.id,{mutationId:lineRetry.current.mutationId,expectedRevision:editingLine.metadataRevision,
+          problemName:values.problemName,gradeValue:gradeValue||null,description:values.description,safety});
+      } else {
+        const saved=await createTopoLine(lineDocumentId, {
+          mutationId: lineRetry.current.mutationId,problemName: values.problemName,
+          ...(gradeValue ? { gradeSystem: "Font", gradeValue } : {}),description: values.description,safety,
+        });
+        setLaunch({documentId:lineDocumentId,lineId:saved.lineId,state:"PREPARING"});
+      }
+      setLineDocumentId(undefined);setEditingLine(undefined);lineRetry.current=undefined;lineForm.resetFields();reload();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Could not create topo line layer");
-    } finally {
-      lineSaving.current = false;
-      setBusy(false);
-    }
+      if(!editingLine&&launchTab.current&&!launchTab.current.closed){launchTab.current.close();launchTab.current=null;}
+      setMetadataConflict(caught instanceof RockdevMediaRequestError && caught.code === "metadata_revision_conflict");
+      setError(caught instanceof Error ? caught.message : "Could not save the problem");
+    } finally {lineSaving.current=false;setBusy(false);}
+  };
+
+  const editProblem=(documentId:string,line:RockdevTopoLineRecord)=>{
+    setMetadataConflict(false);setError(undefined);
+    setEditingLine(line);setLineDocumentId(documentId);lineRetry.current=undefined;
+    lineForm.setFieldsValue({problemName:line.problemName,gradeValue:line.gradeValue,description:line.description??"",
+      fallZone:line.safety?.fallZone,crashpadCount:line.safety?.crashpadCount,
+      sitpadRequired:line.safety?.sitpadCount!=null,sitpadCount:line.safety?.sitpadCount});
+  };
+
+  const loadLatestProblem = async () => {
+    if (!editingLine || !lineDocumentId) return;
+    setBusy(true);
+    try {
+      const latest = await loadPlaceMedia(placeId);
+      const line = latest.boulders.flatMap(boulder => boulder.photos)
+        .find(photo => photo.drawing?.id === lineDocumentId)?.drawing?.lines
+        .find(item => item.id === editingLine.id);
+      if (!line) throw new Error("This problem is no longer available. Close the form and reload the place.");
+      setMedia(latest);
+      editProblem(lineDocumentId, line);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Could not load the latest saved details");
+    } finally { setBusy(false); }
   };
 
   const requestExport = async (drawingDocumentId: string) => {
@@ -314,7 +397,11 @@ export function RockdevMediaPanel({
   return (
     <Space direction="vertical" size="middle" className="site-detail-stack">
       <Typography.Paragraph>1. Add a field photo. 2. Start a topo and name its climbing lines. 3. Draw each line in Drawpile. 4. Verify the export. The Catalog tab shows when the photo and topo are ready for review.</Typography.Paragraph>
-      {error ? <Alert type="error" showIcon message="Boulder media request failed" description={error} /> : null}
+      {error && !lineDocumentId ? <Alert type="error" showIcon message="Boulder media request failed" description={error} /> : null}
+      {launch?<Alert showIcon type={launch.state==="FAILED"?"warning":"info"}
+        message={launch.state==="PREPARING"?"Preparing your drawing…":launch.state==="BLOCKED"?"Your problem is saved. Open the topo editor to draw it.":"Editor preparation needs attention"}
+        description={launch.message??(launch.state==="PREPARING"?"Drawpile will open in the new tab when your photo and layer are ready.":undefined)}
+        action={launch.state!=="PREPARING"?<Button onClick={retryEditor}>Open topo editor</Button>:undefined}/>:null}
       {media && !media.acceptsNewBoulderMedia ? (
         <Alert type="warning" showIcon message="This busted location cannot accept new boulders, photos, or topo work." />
       ) : null}
@@ -371,6 +458,8 @@ export function RockdevMediaPanel({
                           )}
                         </div>
                         <Space direction="vertical" className="site-detail-stack">
+                          {photo.drawing?.lines.filter(line=>line.state==="ACTIVE").map(line=><TopoProblemDetails key={line.id} line={line}
+                            onEdit={offline.online&&media.capabilities.canDrawTopo&&!busy?()=>editProblem(photo.drawing!.id,line):undefined}/>)}
                           <Space wrap>
                             <Tag>{photo.source === "DIRECT" ? "Web upload" : "Mergin intake"}</Tag>
                             <Tag color={photo.frozen ? "purple" : "green"}>
@@ -393,7 +482,7 @@ export function RockdevMediaPanel({
                               />
                               <Space wrap>
                                 {offline.online && media.capabilities.canDrawTopo && !photo.drawing.latestExport && ["PENDING_PROVISION", "ACTIVE"].includes(photo.drawing.state) ? (
-                                  <Button icon={<PenLine size={16} />} onClick={() => setLineDocumentId(photo.drawing!.id)}>
+                                  <Button icon={<PenLine size={16} />} disabled={busy || !drawpileClientOrigin || launch?.state==="PREPARING"} onClick={() => {setEditingLine(undefined);lineForm.resetFields();setLineDocumentId(photo.drawing!.id);}}>
                                     Add line layer
                                   </Button>
                                 ) : null}
@@ -436,21 +525,7 @@ export function RockdevMediaPanel({
                                   Preparing the Drawpile session. Add route layers now; the editor opens in a new tab when ready.
                                 </Typography.Text>
                               ) : null}
-                              {photo.drawing.lines.length === 0 ? (
-                                <Typography.Text type="secondary">No route layers yet.</Typography.Text>
-                              ) : (
-                                <Space direction="vertical" className="site-detail-stack">
-                                  {photo.drawing.lines.map((line) => (
-                                    <Space key={line.id} wrap>
-                                      <Layers3 size={15} />
-                                      <Typography.Text strong>{line.stableCode} · {line.problemName}</Typography.Text>
-                                      <Tag>{line.label}</Tag>
-                                      {line.gradeValue ? <Tag color="blue">{line.gradeSystem} {line.gradeValue}</Tag> : null}
-                                      <Tag>{line.drawpileLayerId ? `Layer ${line.drawpileLayerId}` : "Layer provisioning"}</Tag>
-                                    </Space>
-                                  ))}
-                                </Space>
-                              )}
+                              {photo.drawing.lines.length===0?<Typography.Text type="secondary">No problems yet. Add a line to start drawing.</Typography.Text>:null}
                             </>
                           ) : offline.online && photo.canStartTopo ? (
                             <Button
@@ -508,13 +583,14 @@ export function RockdevMediaPanel({
       </Modal>
 
       <Modal
-        title="Add separate topo line layer"
+        title={editingLine?"Edit problem":"Add separate topo line layer"}
         open={lineDocumentId !== undefined}
-        okText="Create line layer"
+        okText={editingLine?"Save changes":"Create line layer"}
         confirmLoading={busy}
         onOk={() => void submitLine()}
         onCancel={() => {
-          setLineDocumentId(undefined);
+          if(busy)return;
+          setLineDocumentId(undefined);setEditingLine(undefined);setMetadataConflict(false);setError(undefined);
           lineForm.resetFields();
         }}
         destroyOnHidden
@@ -525,16 +601,12 @@ export function RockdevMediaPanel({
           message="One route, one layer"
           description="Each problem gets its own Drawpile layer, named from the problem name."
         />
+        {error?<Alert type="error" showIcon message="Could not save the problem" description={error}/>:null}
+        {metadataConflict ? <Alert type="warning" showIcon message="Your unsaved edits are still in this form."
+          description="Loading the latest saved details will replace them. Review the current details, then make your changes again."
+          action={<Button loading={busy} onClick={() => void loadLatestProblem()}>Load latest saved details</Button>} /> : null}
         <Form<LineFields> form={lineForm} layout="vertical" className="line-form">
-          <Form.Item name="problemName" label="Problem name" rules={[{ required: true, max: 240, whitespace: true }]}>
-            <Input autoFocus />
-          </Form.Item>
-          <Form.Item name="gradeValue" label="Grade (Font)" rules={[{ max: 50 }]}>
-            <Input placeholder="6B" />
-          </Form.Item>
-          <Form.Item name="description" label="Description and remarks" rules={[{ required: true, max: 10000, whitespace: true }]}>
-            <Input.TextArea rows={3} />
-          </Form.Item>
+          <TopoProblemFields/>
         </Form>
       </Modal>
     </Space>

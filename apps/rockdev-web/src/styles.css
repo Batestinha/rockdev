@@ -712,3 +712,16 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 }
 
 .raster-layer-row > label { display: block; margin-top: 8px; }
+
+.topo-problem-details { display: grid; gap: 8px; min-width: 0; max-width: 100%; padding-top: 14px; border-top: 1px solid #e3e7e4; overflow-wrap: anywhere; }
+.topo-problem-details .problem-constraints { white-space: pre-wrap; margin-bottom: 2px; }
+.problem-safety { margin: 0; display: grid; gap: 4px; }
+.problem-safety dt { color: #52625b; }
+.problem-safety dd { margin: 0 0 6px; overflow-wrap: anywhere; }
+.topo-problem-details .ant-btn { justify-self: start; max-width: 100%; }
+.problem-pad-fields { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; }
+.problem-pad-fields .ant-form-item { min-width: 0; }
+.problem-sitpad-toggle { padding-top: 16px; }
+.rockdev-tool-rail .ant-alert-content { min-width: 0; }
+.rockdev-tool-rail .ant-alert { flex-wrap: wrap; gap: 8px; }
+.rockdev-tool-rail .ant-alert-action { margin-inline-start: 0; }

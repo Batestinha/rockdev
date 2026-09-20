@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CatalogProblemSafetyV2Schema } from "./catalog-v2.js";
 import {
   GeoJsonPointSchema,
   IsoDateTimeSchema,
@@ -350,14 +351,18 @@ export const RockdevLineCreateRequestSchema = z
     mutationId: UuidSchema,
     label: z.string().trim().min(1).max(120).optional(),
     problemName: z.string().trim().min(1).max(240),
-    gradeSystem: z.string().trim().min(1).max(50).optional(),
+    gradeSystem: z.literal("Font").optional(),
     gradeValue: z.string().trim().min(1).max(50).optional(),
     description: z.string().trim().min(1).max(10_000),
+    safety: CatalogProblemSafetyV2Schema,
     targetCatalogEntityId: UuidSchema.optional(),
     baseCatalogVersion: z.number().int().positive().optional(),
   })
   .strict()
   .superRefine((line, context) => {
+    if ((line.gradeSystem === undefined) !== (line.gradeValue === undefined)) {
+      context.addIssue({ code: z.ZodIssueCode.custom, message: "Font grade system and value must be supplied together" });
+    }
     if ((line.targetCatalogEntityId === undefined) !== (line.baseCatalogVersion === undefined)) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
@@ -366,6 +371,23 @@ export const RockdevLineCreateRequestSchema = z
     }
   });
 export type RockdevLineCreateRequest = z.infer<typeof RockdevLineCreateRequestSchema>;
+
+export const RockdevLineUpdateRequestSchema = z.object({
+  mutationId: UuidSchema,
+  expectedRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  problemName: z.string().trim().min(1).max(240),
+  gradeValue: z.string().trim().min(1).max(50).nullable(),
+  description: z.string().trim().min(1).max(10_000),
+  safety: CatalogProblemSafetyV2Schema,
+}).strict();
+export type RockdevLineUpdateRequest = z.infer<typeof RockdevLineUpdateRequestSchema>;
+export const RockdevLineUpdateResponseSchema = z.object({
+  lineId: UuidSchema,
+  metadataRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  renamePending: z.boolean(),
+  replayed: z.boolean(),
+}).strict();
+export type RockdevLineUpdateResponse = z.infer<typeof RockdevLineUpdateResponseSchema>;
 
 export const RockdevLineCreateResponseSchema = z
   .object({
@@ -875,6 +897,9 @@ export const RockdevTopoLineRecordSchema = z
     gradeValue: z.string().trim().min(1).max(50).optional(),
     description: z.string().trim().max(10_000).optional(),
     state: z.enum(["ACTIVE", "WITHDRAWN"]),
+    safety: CatalogProblemSafetyV2Schema.nullable().default(null),
+    metadataRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(1),
+    renamePending: z.boolean().default(false),
   })
   .strict();
 export type RockdevTopoLineRecord = z.infer<typeof RockdevTopoLineRecordSchema>;

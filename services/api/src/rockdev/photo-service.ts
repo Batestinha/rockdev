@@ -5,6 +5,9 @@ import {
   drawpileRouteLayerName,
   RockdevLineCreateRequestSchema,
   RockdevLineCreateResponseSchema,
+  RockdevLineUpdateRequestSchema,
+  RockdevLineUpdateResponseSchema,
+  type RockdevLineUpdateResponse,
   RockdevPhotoDeleteRequestSchema,
   RockdevPhotoDeleteResponseSchema,
   RockdevPhotoReadAuthorizationResponseSchema,
@@ -105,6 +108,9 @@ type MediaErrorCode =
   | "background_digest_mismatch"
   | "not_photo_uploader"
   | "photo_frozen"
+  | "line_not_found"
+  | "metadata_revision_conflict"
+  | "layer_rename_pending"
   | "drawing_not_found"
   | "drawing_unavailable"
   | "idempotency_conflict"
@@ -179,6 +185,11 @@ interface LineRow {
   grade_system: string | null;
   grade_value: string | null;
   description: string | null;
+  fall_zone: 1 | 2 | 3 | null;
+  crashpad_count: string | null;
+  sitpad_count: string | null;
+  metadata_revision: string;
+  pending_rename_id: string | null;
   state: "ACTIVE" | "WITHDRAWN";
 }
 
@@ -315,7 +326,8 @@ export class RockdevPhotoService {
       : await this.pool.query<LineRow>(`
           SELECT id, drawing_document_id, stable_code, semantic_layer_id,
                  drawpile_layer_id, label, problem_name, grade_system,
-                 grade_value, description, state
+                 grade_value, description, state, fall_zone, crashpad_count, sitpad_count,
+                 metadata_revision, pending_rename_id
           FROM rockdev.topo_lines
           WHERE drawing_document_id = ANY($1::uuid[])
           ORDER BY stable_code, id
@@ -383,7 +395,7 @@ export class RockdevPhotoService {
                     drawing.export_freeze_state === "EDITABLE" &&
                     drawingLines.some((line) => line.state === "ACTIVE") &&
                     drawingLines.filter((line) => line.state === "ACTIVE")
-                      .every((line) => line.drawpile_layer_id !== null) &&
+                      .every((line) => line.drawpile_layer_id !== null && line.fall_zone != null && line.pending_rename_id == null) &&
                     latestExport === undefined,
                   ...(latestExport ? {
                     latestExport: {
@@ -415,6 +427,13 @@ export class RockdevPhotoService {
                     ...(line.grade_value ? { gradeValue: line.grade_value } : {}),
                     ...(line.description ? { description: line.description } : {}),
                     state: line.state,
+                    safety: line.fall_zone == null ? null : {
+                      fallZone: line.fall_zone,
+                      crashpadCount: line.crashpad_count == null ? null : this.safeInteger(line.crashpad_count, "Crashpad count"),
+                      sitpadCount: line.sitpad_count == null ? null : this.safeInteger(line.sitpad_count, "Sitpad count"),
+                    },
+                    metadataRevision: this.safeInteger(line.metadata_revision, "Metadata revision"),
+                    renamePending: line.pending_rename_id != null,
                   })),
                 },
               } : {}),
@@ -1093,8 +1112,9 @@ export class RockdevPhotoService {
           INSERT INTO rockdev.topo_lines (
             drawing_document_id, mutation_id, request_sha256, label,
             problem_name, grade_system, grade_value, description,
-            target_catalog_entity_id, base_catalog_version, created_by
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            target_catalog_entity_id, base_catalog_version, created_by,
+            fall_zone, crashpad_count, sitpad_count
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
           RETURNING id, stable_code, semantic_layer_id
         `,
         [
@@ -1109,6 +1129,9 @@ export class RockdevPhotoService {
           request.targetCatalogEntityId ?? null,
           request.baseCatalogVersion ?? null,
           actorUserId,
+          request.safety.fallZone,
+          request.safety.crashpadCount,
+          request.safety.sitpadCount,
         ],
       );
       const line = inserted.rows[0];
@@ -1143,6 +1166,99 @@ export class RockdevPhotoService {
     } finally {
       client.release();
     }
+  }
+
+  async updateLine(actorUserIdInput: string, lineIdInput: string, requestInput: unknown): Promise<RockdevLineUpdateResponse> {
+    const actorUserId = UuidSchema.parse(actorUserIdInput);
+    const lineId = UuidSchema.parse(lineIdInput);
+    const request = RockdevLineUpdateRequestSchema.parse(requestInput);
+    await this.requirePermission(actorUserId, "rockdev.topo.draw");
+    const requestSha256 = this.requestDigest("TOPO_LINE_UPDATED", { lineId, ...request });
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await this.lockMutation(client, actorUserId, request.mutationId);
+      const replay = (await client.query<{request_sha256:string;response_snapshot:unknown}>(`
+        SELECT request_sha256, response_snapshot FROM rockdev.topo_line_metadata_mutations
+        WHERE actor_user_id=$1 AND mutation_id=$2`, [actorUserId,request.mutationId])).rows[0];
+      if (replay) {
+        if (replay.request_sha256 !== requestSha256) throw new RockdevPhotoPolicyError("idempotency_conflict", "This edit ID was already used for different values");
+        const response = RockdevLineUpdateResponseSchema.parse(replay.response_snapshot);
+        await client.query("COMMIT");
+        return {...response,replayed:true};
+      }
+      // Same document-first lock order as export; freezing and renaming cannot race.
+      const document = (await client.query<DrawingRow & {
+        photo_deleted_at:Date|null; submission_archived_at:Date|null; blob_purged_at:Date|null;
+        boulder_archived_at:Date|null; boulder_tombstoned_at:Date|null; place_epoch:number; v2_ancestor_blocked:boolean;
+      }>(`
+        SELECT document.id, document.state, document.export_freeze_state,
+          photo.deleted_at AS photo_deleted_at, submission.archived_at AS submission_archived_at,
+          blob.purged_at AS blob_purged_at, boulder.archived_at AS boulder_archived_at,
+          boulder.tombstoned_at AS boulder_tombstoned_at, boulder.place_epoch,
+          NOT rockdev.lock_current_media_boulder(boulder.id) AS v2_ancestor_blocked
+        FROM rockdev.drawing_documents AS document
+        JOIN rockdev.protected_photos AS photo ON photo.id=document.photo_id
+        JOIN rockdev.media_blobs AS blob ON blob.id=photo.blob_id
+        JOIN rockdev.photo_submissions AS submission ON submission.id=photo.submission_id
+        JOIN rockdev.boulders AS boulder ON boulder.id=submission.boulder_id
+        WHERE document.id=(SELECT drawing_document_id FROM rockdev.topo_lines WHERE id=$1)
+        FOR UPDATE OF document, photo, boulder`, [lineId])).rows[0];
+      if (!document) throw new RockdevPhotoPolicyError("line_not_found", "Problem was not found");
+      if (!["PENDING_PROVISION","ACTIVE"].includes(document.state) || document.photo_deleted_at !== null ||
+          document.submission_archived_at !== null || document.blob_purged_at !== null ||
+          document.boulder_archived_at !== null || document.boulder_tombstoned_at !== null ||
+          document.place_epoch !== 2 || document.v2_ancestor_blocked) {
+        throw new RockdevPhotoPolicyError("drawing_unavailable", "This problem's photo or place is unavailable");
+      }
+      const line = (await client.query<LineRow>("SELECT * FROM rockdev.topo_lines WHERE id=$1 FOR UPDATE", [lineId])).rows[0];
+      if (!line || line.state !== "ACTIVE") throw new RockdevPhotoPolicyError("line_not_found", "Active problem was not found");
+      const revision = this.safeInteger(line.metadata_revision, "Metadata revision");
+      if (revision !== request.expectedRevision) throw new RockdevPhotoPolicyError("metadata_revision_conflict", "This problem changed. Reload its details before saving again.");
+      if (line.pending_rename_id && request.problemName !== line.problem_name) {
+        throw new RockdevPhotoPolicyError("layer_rename_pending", "The previous name change is still being applied to Drawpile. Try again when it finishes.");
+      }
+      const desiredLabel = deriveTopoLayerLabel(request.problemName);
+      const renameId = document.export_freeze_state === "EDITABLE" && desiredLabel !== line.label && !line.pending_rename_id
+        ? randomUUID() : line.pending_rename_id;
+      if (renameId && !line.pending_rename_id) {
+        await client.query(`INSERT INTO rockdev.topo_line_rename_jobs
+          (id,line_id,drawing_document_id,previous_label,requested_label,metadata_revision,requested_by)
+          VALUES($1,$2,$3,$4,$5,$6,$7)`, [renameId,lineId,document.id,line.label,desiredLabel,revision+1,actorUserId]);
+
+      }
+      await client.query(`UPDATE rockdev.topo_lines SET problem_name=$2,grade_system=$3,grade_value=$4,
+        description=$5,fall_zone=$6,crashpad_count=$7,sitpad_count=$8,metadata_revision=metadata_revision+1,
+        pending_rename_id=$9 WHERE id=$1`, [lineId,request.problemName,request.gradeValue === null ? null : "Font",
+        request.gradeValue,request.description,request.safety.fallZone,request.safety.crashpadCount,request.safety.sitpadCount,renameId]);
+      if (renameId && !line.pending_rename_id) {
+        await this.enqueue(client,"drawpile.route_layer.rename",document.id,{
+          drawingDocumentId:document.id,lineId,renameId,stableCode:line.stable_code,
+          semanticLayerId:line.semantic_layer_id,label:line.label,newLabel:desiredLabel,
+          layerName:drawpileRouteLayerName(line.stable_code,line.label),
+          newLayerName:drawpileRouteLayerName(line.stable_code,desiredLabel),
+          idempotencyKey:`drawpile-rename:${renameId}`,
+        });
+      }
+      await client.query(`UPDATE rockdev.boulders AS boulder SET aggregate_revision=boulder.aggregate_revision+1
+        FROM rockdev.photo_submissions AS submission
+        JOIN rockdev.protected_photos AS photo ON photo.submission_id=submission.id
+        JOIN rockdev.drawing_documents AS document ON document.photo_id=photo.id
+        WHERE document.id=$1 AND boulder.id=submission.boulder_id`, [document.id]);
+      const response = RockdevLineUpdateResponseSchema.parse({lineId,metadataRevision:revision+1,renamePending:renameId !== null,replayed:false});
+      await client.query(`INSERT INTO rockdev.topo_line_metadata_mutations
+        (actor_user_id,mutation_id,line_id,request_sha256,response_snapshot) VALUES($1,$2,$3,$4,$5::jsonb)`,
+        [actorUserId,request.mutationId,lineId,requestSha256,JSON.stringify(response)]);
+      await this.audit(client,actorUserId,"rockdev.topo.line.updated",lineId,{drawingDocumentId:document.id,
+        mutationId:request.mutationId,previousRevision:revision,metadataRevision:revision+1,
+        problemName:request.problemName,gradeValue:request.gradeValue,description:request.description,safety:request.safety,
+        renameId, frozenLayerPreserved:document.export_freeze_state !== "EDITABLE"});
+      await client.query("COMMIT");
+      return response;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally { client.release(); }
   }
 
   async deletePhoto(inputValue: {

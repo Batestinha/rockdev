@@ -47,6 +47,7 @@ function aggregate() {
       grade_system: "Font",
       grade_value: "6B",
       description: "Start low and follow the arete.",
+      fall_zone: 2, crashpad_count: "3", sitpad_count: "1", metadata_revision: "4",
       target_catalog_entity_id: null,
       base_catalog_version: null,
       state: "ACTIVE" as const,
@@ -79,6 +80,7 @@ describe("Rockdev promotion snapshot derivation", () => {
     expect(snapshot.changes).toEqual(expect.arrayContaining([
       expect.objectContaining({
         entityKind: "PROBLEM",
+        safety: { fallZone: 2, crashpadCount: 3, sitpadCount: 1 },
         localRef: `line:${ids.line}:problem`,
         boulder: { kind: "SOURCE", localRef: `place:${ids.boulder}` },
       }),

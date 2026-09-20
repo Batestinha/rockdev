@@ -19,6 +19,7 @@ import {
   RockdevPlaceFieldAssignmentCreateRequestSchema,
   RockdevPlaceAssignmentQuerySchema,
   RockdevLineCreateRequestSchema,
+  RockdevLineUpdateRequestSchema,
   RockdevOfflineSyncBatchV3Schema,
   RockdevOfflineSyncBatchV5Schema,
   RockdevBoulderCreateV3RequestSchema,
@@ -1433,6 +1434,13 @@ export function createServer(input: {
         );
         return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v1/rockdev/topo-lines/:lineId/metadata", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
+      const {lineId} = z.object({lineId:UuidSchema}).parse(request.params);
+      try { return await photos.updateLine(actor.topomareUserId,lineId,RockdevLineUpdateRequestSchema.parse(request.body)); }
+      catch (error) { return domainError(error,reply); }
     }));
 
   server.post("/v1/rockdev/drawing-documents/:drawingDocumentId/exports", async (request, reply) =>

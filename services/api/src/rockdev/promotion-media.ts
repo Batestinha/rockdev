@@ -1,4 +1,4 @@
-import { RockdevPlacePromotionMediaSchema, type CatalogProposalEnvelopeV2 } from "@topomare/rockdev-contracts";
+import { CatalogProblemSafetyV2Schema, RockdevPlacePromotionMediaSchema, type CatalogProposalEnvelopeV2 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { RockdevPromotionError } from "./promotion-service.js";
 
@@ -34,6 +34,10 @@ interface LineRow {
   grade_system: string | null;
   grade_value: string | null;
   description: string | null;
+  fall_zone: number | null;
+  crashpad_count: string | null;
+  sitpad_count: string | null;
+  metadata_revision: string;
   target_catalog_entity_id: string | null;
   base_catalog_version: number | null;
   state: "ACTIVE" | "WITHDRAWN";
@@ -186,6 +190,11 @@ export function derivePlacePromotionMedia(aggregate: PromotionMediaAggregate, vi
       ...(line.grade_system ? { gradeSystem: line.grade_system } : {}),
       ...(line.grade_value ? { gradeValue: line.grade_value } : {}),
       ...(line.description ? { description: line.description } : {}),
+      ...(line.fall_zone == null ? {} : { safety: CatalogProblemSafetyV2Schema.parse({
+        fallZone: line.fall_zone,
+        crashpadCount: line.crashpad_count == null ? null : Number(line.crashpad_count),
+        sitpadCount: line.sitpad_count == null ? null : Number(line.sitpad_count),
+      }) }),
       visibility,
     });
   }
@@ -306,7 +315,7 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
           `
             SELECT id, drawing_document_id, semantic_layer_id,
                    drawpile_layer_id, label, problem_name, grade_system,
-                   grade_value, description, target_catalog_entity_id,
+                   grade_value, description, fall_zone, crashpad_count, sitpad_count, metadata_revision, target_catalog_entity_id,
                    base_catalog_version, state
             FROM rockdev.topo_lines
             WHERE drawing_document_id = ANY($1::uuid[])

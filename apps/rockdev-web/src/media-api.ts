@@ -2,6 +2,8 @@ import {
   RockdevDrawingExportJobStatusSchema,
   RockdevDrawingExportRequestResponseSchema,
   RockdevLineCreateResponseSchema,
+  RockdevLineUpdateResponseSchema,
+  type RockdevLineUpdateRequest,
   RockdevPhotoDeleteResponseSchema,
   RockdevPhotoReadAuthorizationResponseSchema,
   RockdevPhotoUploadCompletionResponseSchema,
@@ -15,10 +17,16 @@ import {
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 
+export class RockdevMediaRequestError extends Error {
+  constructor(message: string, readonly code?: string) { super(message); }
+}
+
 async function responseError(response: Response): Promise<Error> {
+  let code: string | undefined;
   let message = `request failed (${response.status})`;
   try {
     const body = (await response.json()) as { message?: unknown; error?: unknown };
+    if (typeof body.error === "string") code = body.error;
     if (typeof body.message === "string" && body.message.trim() !== "") {
       message = body.message;
     } else if (typeof body.error === "string" && body.error.trim() !== "") {
@@ -27,7 +35,7 @@ async function responseError(response: Response): Promise<Error> {
   } catch {
     // Preserve the status-derived message for non-JSON failures.
   }
-  return new Error(message);
+  return new RockdevMediaRequestError(message, code);
 }
 
 export async function loadPlaceMedia(placeId: string, signal?: AbortSignal) {
@@ -144,6 +152,14 @@ export async function createTopoLine(
   );
   if (!response.ok) throw await responseError(response);
   return RockdevLineCreateResponseSchema.parse(await response.json());
+}
+
+export async function updateTopoLine(lineId: string, request: RockdevLineUpdateRequest) {
+  const response = await apiRequest(`/v1/rockdev/topo-lines/${encodeURIComponent(lineId)}/metadata`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
+  });
+  if (!response.ok) throw await responseError(response);
+  return RockdevLineUpdateResponseSchema.parse(await response.json());
 }
 
 export async function requestDrawingExport(drawingDocumentId: string) {
