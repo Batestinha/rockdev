@@ -1,6 +1,6 @@
 // Local-only protected-media and Drawpile boundary. The browser runs the real UI.
 import { randomUUID } from 'node:crypto';
-import { RockdevPlaceMediaResponseSchema, RockdevTopoStartResponseSchema } from '@topomare/rockdev-contracts';
+import { deriveTopoLayerLabel, RockdevLineCreateRequestSchema, RockdevPlaceMediaResponseSchema, RockdevTopoStartResponseSchema } from '@topomare/rockdev-contracts';
 export const fixtureSession = '01arz3ndektsv4rrffq69g5fav';
 const time = '2026-09-18T12:00:00.000Z';
 export function photoTopoFixture(fulfill, base, raster) {
@@ -63,8 +63,8 @@ export function photoTopoFixture(fulfill, base, raster) {
     }
     match = path.match(/^\/api\/v1\/rockdev\/drawing-documents\/([^/]+)\/lines$/u);
     if (match && request.method === 'POST') {
-      const body=JSON.parse(request.postData);writes.push({path,body}); const doc=documents.get(match[1]);
-      const line={id:body.mutationId,semanticLayerId:randomUUID(),stableCode:'R001',label:body.label,problemName:body.problemName,state:'ACTIVE'};
+      const body=RockdevLineCreateRequestSchema.parse(JSON.parse(request.postData));writes.push({path,body}); const doc=documents.get(match[1]);
+      const line={id:body.mutationId,semanticLayerId:randomUUID(),stableCode:'R001',label:deriveTopoLayerLabel(body.problemName),problemName:body.problemName,description:body.description,state:'ACTIVE'};
       doc.record.lines.push(line);
       await fulfill(requestId,{lineId:line.id,stableCode:line.stableCode,semanticLayerId:line.semanticLayerId,replayed:false});return true;
     }

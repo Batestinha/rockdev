@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
+  deriveTopoLayerLabel,
   drawpileRouteLayerName,
   RockdevLineCreateRequestSchema,
   RockdevLineCreateResponseSchema,
@@ -994,6 +995,7 @@ export class RockdevPhotoService {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const drawingDocumentId = UuidSchema.parse(drawingDocumentIdInput);
     const request = RockdevLineCreateRequestSchema.parse(requestInput);
+    const label = deriveTopoLayerLabel(request.problemName);
     await this.requirePermission(actorUserId, "rockdev.topo.draw");
     const requestSha256 = this.requestDigest("TOPO_LINE_CREATED", {
       drawingDocumentId,
@@ -1099,7 +1101,7 @@ export class RockdevPhotoService {
           drawingDocumentId,
           request.mutationId,
           requestSha256,
-          request.label,
+          label,
           request.problemName,
           request.gradeSystem ?? null,
           request.gradeValue ?? null,
@@ -1128,8 +1130,8 @@ export class RockdevPhotoService {
         lineId: line.id,
         stableCode: line.stable_code,
         semanticLayerId: line.semantic_layer_id,
-        label: request.label,
-        layerName: drawpileRouteLayerName(line.stable_code, request.label),
+        label,
+        layerName: drawpileRouteLayerName(line.stable_code, label),
         brushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY",
         idempotencyKey: `drawpile-layer:${line.id}`,
       });

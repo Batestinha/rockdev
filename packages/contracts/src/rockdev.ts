@@ -336,14 +336,23 @@ export const RockdevTopoStartResponseSchema = z
   .strict();
 export type RockdevTopoStartResponse = z.infer<typeof RockdevTopoStartResponseSchema>;
 
+export function deriveTopoLayerLabel(problemName: string): string {
+  let label = "";
+  for (const character of problemName.trim()) {
+    if (label.length + character.length > 120) break;
+    label += character;
+  }
+  return label.trimEnd();
+}
+
 export const RockdevLineCreateRequestSchema = z
   .object({
     mutationId: UuidSchema,
-    label: z.string().trim().min(1).max(120),
+    label: z.string().trim().min(1).max(120).optional(),
     problemName: z.string().trim().min(1).max(240),
     gradeSystem: z.string().trim().min(1).max(50).optional(),
     gradeValue: z.string().trim().min(1).max(50).optional(),
-    description: z.string().trim().max(10_000).optional(),
+    description: z.string().trim().min(1).max(10_000),
     targetCatalogEntityId: UuidSchema.optional(),
     baseCatalogVersion: z.number().int().positive().optional(),
   })

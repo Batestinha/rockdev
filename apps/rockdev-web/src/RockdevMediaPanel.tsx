@@ -45,10 +45,9 @@ import {
 } from "./media-api.js";
 
 interface LineFields {
-  label: string;
   problemName: string;
   gradeValue?: string;
-  description?: string;
+  description: string;
 }
 
 interface DeleteFields {
@@ -257,10 +256,9 @@ export function RockdevMediaPanel({
     try {
       await createTopoLine(lineDocumentId, {
         mutationId: lineRetry.current.mutationId,
-        label: values.label,
         problemName: values.problemName,
         ...(gradeValue ? { gradeSystem: "Font", gradeValue } : {}),
-        ...(values.description ? { description: values.description } : {}),
+        description: values.description,
       });
       setLineDocumentId(undefined);
       lineRetry.current = undefined;
@@ -525,19 +523,16 @@ export function RockdevMediaPanel({
           type="info"
           showIcon
           message="One route, one layer"
-          description="This creates a stable semantic line and queues exactly one dedicated Drawpile route layer."
+          description="Each problem gets its own Drawpile layer, named from the problem name."
         />
         <Form<LineFields> form={lineForm} layout="vertical" className="line-form">
           <Form.Item name="problemName" label="Problem name" rules={[{ required: true, max: 240, whitespace: true }]}>
             <Input autoFocus />
           </Form.Item>
-          <Form.Item name="label" label="Layer label" rules={[{ required: true, max: 120, whitespace: true }]}>
-            <Input placeholder="Short label visible in Drawpile" />
-          </Form.Item>
           <Form.Item name="gradeValue" label="Grade (Font)" rules={[{ max: 50 }]}>
             <Input placeholder="6B" />
           </Form.Item>
-          <Form.Item name="description" label="Draft notes" rules={[{ max: 10000 }]}>
+          <Form.Item name="description" label="Description and remarks" rules={[{ required: true, max: 10000, whitespace: true }]}>
             <Input.TextArea rows={3} />
           </Form.Item>
         </Form>
