@@ -84,7 +84,9 @@ async function main(){
   if(process.getuid?.()===0){process.setgroups!([]);process.setgid!(62004);process.setuid!(62004);}
   const raw=await bytes(path,65536);if(hash(raw)!==expected)throw Error('Release operation changed');
   const operation=LocalGeospatialOperationSchema.parse(JSON.parse(raw.toString('utf8'))),command=operation.command,bundle=dirname(path);
-  const pool=new pg.Pool({connectionString,max:1,connectionTimeoutMillis:5000,statement_timeout:600000});
+  // Artifact verification can take longer than pg's default 10-second idle
+  // timeout. Retain this operation's single audited session until the job ends.
+  const pool=new pg.Pool({connectionString,max:1,idleTimeoutMillis:0,connectionTimeoutMillis:5000,statement_timeout:600000});
   try{
     await pool.query(`INSERT INTO rockdev.local_geospatial_release_operations(id,release_id,source_commit,source_tree,command_sha256,command)
       VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`,[operation.id,operation.releaseId,operation.sourceCommit,operation.sourceTree,expected,JSON.stringify(operation)]);
