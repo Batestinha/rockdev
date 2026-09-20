@@ -5,7 +5,7 @@ import { MapLayerCatalogSchema, MapLayerQuerySchema, MapLayerInspectionSchema,
 import type { DatabasePool } from "../database.js";
 import { DiscoveryArtifactStore } from "./discovery-artifact-store.js";
 import { discoveryFail } from "./discovery-support.js";
-import {LnegMapService,LNEG_LAYER_ID,lnegLayer} from './lneg-map-service.js';
+import {LnegMapService,LNEG_LAYER_ID} from './lneg-map-service.js';
 
 const definitions = [
   {id:"discovery-imagery",title:"Discovery source imagery",kind:"IMAGERY",modality:"VISUAL"},
@@ -32,10 +32,10 @@ export class MapLayerService {
   private readonly reader=new PublishedRasterReader(artifact=>this.store.path(artifact));
   private readonly tiles=new Map<string,Buffer>();
   private readonly pending=new Map<string,Promise<Buffer>>();
-  private readonly lneg=new LnegMapService();
+  readonly lneg:LnegMapService;
   private active=0;
   private readonly waiting:(()=>void)[]=[];
-  constructor(private readonly pool:Pick<DatabasePool,"query">) {}
+  constructor(private readonly pool:Pick<DatabasePool,"query">) {this.lneg=new LnegMapService(pool);}
 
   private definition(id:string) {
     const value=definitions.find(d=>d.id===id);
@@ -81,16 +81,17 @@ export class MapLayerService {
         cells:rows.slice(0,500).map(row=>({sourceSha256:row.source_sha256,footprint:row.receipt.footprint})),
         footprint:polygons.length?{type:"MultiPolygon",coordinates:polygons}:null,offlineAllowed:true,delivery:'IMMUTABLE'};
     });
-    return MapLayerCatalogSchema.parse({schemaVersion:1,contract:"topomare.rockdev.map-layers.v1",revision,generatedAt:new Date().toISOString(),layers:[...layers,lnegLayer(revision)]});
+    return MapLayerCatalogSchema.parse({schemaVersion:1,contract:"topomare.rockdev.map-layers.v1",revision,generatedAt:new Date().toISOString(),layers:[...layers,await this.lneg.layer()]});
   }
   private async checkRevision(revision:string) {
     revisionSchema.parse(revision);
     if(BigInt(revision)>BigInt(await this.revision()))discoveryFail('map_revision_missing','Map revision has not been published');
   }
   async tile(id:string,revision:string,z:number,x:number,y:number,values=false,sourceSha?:string) {
-    await this.checkRevision(revision);
+    revisionSchema.parse(revision);
     if(id===LNEG_LAYER_ID){if(values||sourceSha)discoveryFail('map_values_unavailable','Geological sheets are display images');
-      return this.admit(()=>this.lneg.tile(z,x,y));}
+      return this.admit(()=>this.lneg.tile(revision,z,x,y));}
+    await this.checkRevision(revision);
     const definition=this.definition(id);revisionSchema.parse(revision);
     if(!Number.isInteger(z)||z<13||z>19||!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=2**z||y>=2**z)
       discoveryFail("map_tile_coordinates","Map tiles require zoom 13–19 and valid coordinates");
@@ -105,8 +106,9 @@ export class MapLayerService {
     });this.pending.set(key,task);try{return await task;}finally{this.pending.delete(key);}
   }
   async inspect(id:string,revision:string,coordinates:[number,number][],sourceSha?:string) {
-    await this.checkRevision(revision);
+    revisionSchema.parse(revision);
     if(id===LNEG_LAYER_ID)return this.admit(()=>this.lneg.inspect(revision,coordinates));
+    await this.checkRevision(revision);
     const definition=this.definition(id);revisionSchema.parse(revision);
     if(coordinates.length<1||coordinates.length>64)discoveryFail("map_sample_budget","Choose at most 64 sample points");
     return this.admit(async()=>{

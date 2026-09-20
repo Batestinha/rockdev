@@ -5,6 +5,7 @@ geometric proposal generator. Visual background is supervised only in scenes who
 annotation explicitly states that the entire window was reviewed.
 """
 from __future__ import annotations
+from discovery_policy_mask import terrain_features as policy_terrain_features, supported_box, statistics as policy_statistics
 
 import gc
 import hashlib
@@ -268,7 +269,7 @@ def read_scene(root: Path, scene: dict):
                 raise ValueError("terrain learning needs one georeferenced elevation band")
             data = source.read(1, window=window, masked=True)
             valid = ~np.ma.getmaskarray(data) & np.isfinite(data.filled(np.nan))
-            features = terrain_features(data.filled(np.nan), valid, abs(source.res[0]))
+            features = (policy_terrain_features if source.tags().get('policy_mask_sha256') else terrain_features)(data.filled(np.nan), valid, abs(source.res[0]))
             return torch.from_numpy(features), valid
         if source.count < 3:
             raise ValueError("visual learning needs RGB imagery")
@@ -940,6 +941,7 @@ def scan(request:dict,root:Path,models_root:Path,output_dir:Path,image_digest:st
             raise ValueError("discovery raster must use its native metric CRS")
         if modality=="LIDAR" and source.count!=1 or modality=="VISUAL" and source.count<3:
             raise ValueError("raster bands differ from selected modality")
+        mask_statistics=policy_statistics(source.tags())
         pixel_core=(0,0,source.width,source.height)
         if request.get("coreBounds"):
             west,south,east,north=request["coreBounds"]
@@ -958,15 +960,23 @@ def scan(request:dict,root:Path,models_root:Path,output_dir:Path,image_digest:st
             if modality=="LIDAR":
                 data=source.read(1,window=window,masked=True)
                 valid=~np.ma.getmaskarray(data)&np.isfinite(data.filled(np.nan))
-                if valid.mean()<.5:
+                core_left=max(0,int(math.ceil(pixel_core[0]-col)))
+                core_top=max(0,int(math.ceil(pixel_core[1]-row)))
+                core_right=min(valid.shape[1],int(math.ceil(pixel_core[2]-col)))
+                core_bottom=min(valid.shape[0],int(math.ceil(pixel_core[3]-row)))
+                if core_right<=core_left or core_bottom<=core_top or not valid[core_top:core_bottom,core_left:core_right].any():
                     checkpoint["cursor"]=index+1
                     continue
-                values=torch.from_numpy(terrain_features(data.filled(np.nan),valid,abs(source.res[0])))
+                values=torch.from_numpy((policy_terrain_features if mask_statistics else terrain_features)(data.filled(np.nan),valid,abs(source.res[0])))
                 predictions=predict_terrain(model,values,threshold)
             else:
                 data=source.read([1,2,3],window=window,masked=True)
                 valid=~np.any(np.ma.getmaskarray(data),axis=0)
-                if valid.mean()<.5:
+                core_left=max(0,int(math.ceil(pixel_core[0]-col)))
+                core_top=max(0,int(math.ceil(pixel_core[1]-row)))
+                core_right=min(valid.shape[1],int(math.ceil(pixel_core[2]-col)))
+                core_bottom=min(valid.shape[0],int(math.ceil(pixel_core[3]-row)))
+                if core_right<=core_left or core_bottom<=core_top or not valid[core_top:core_bottom,core_left:core_right].any():
                     checkpoint["cursor"]=index+1
                     continue
                 divisor=float(np.iinfo(data.dtype).max) if np.issubdtype(data.dtype,np.integer) else 1.0
@@ -976,14 +986,14 @@ def scan(request:dict,root:Path,models_root:Path,output_dir:Path,image_digest:st
             for prediction in predictions:
                 l,t,r,b=prediction["box"]
                 cy,cx=min(valid.shape[0]-1,int((t+b)/2)),min(valid.shape[1]-1,int((l+r)/2))
-                if not bool(valid[cy,cx]):
+                if not bool(valid[cy,cx]) or (mask_statistics and not supported_box(valid,prediction['box'])):
                     continue
                 prediction={**prediction,"box":[l+col,t+row,r+col,b+row]}
                 checkpoint["predictions"].append(prediction)
             for hypothesis in surface_predictions:
                 l,t,r,b=hypothesis["box"]
                 cy,cx=min(valid.shape[0]-1,int((t+b)/2)),min(valid.shape[1]-1,int((l+r)/2))
-                if valid[cy,cx]:checkpoint["surfaceHypotheses"].append({**hypothesis,"box":[l+col,t+row,r+col,b+row]})
+                if valid[cy,cx] and (not mask_statistics or supported_box(valid,hypothesis['box'])):checkpoint["surfaceHypotheses"].append({**hypothesis,"box":[l+col,t+row,r+col,b+row]})
             if len(checkpoint["predictions"])>25000:
                 checkpoint["predictions"]=suppress(checkpoint["predictions"],maximum=20000)
             if len(checkpoint["surfaceHypotheses"])>10000:
@@ -1002,7 +1012,7 @@ def scan(request:dict,root:Path,models_root:Path,output_dir:Path,image_digest:st
         run={"schemaVersion":1,"contract":"topomare.rockdev.discovery-native-run.v1","modality":modality,"engine":engine,
             "sourceEvidence":{"sourceId":request["sourceId"],"sourceSha256":request["sourceSha256"],"crs":str(source.crs),
                               "resolutionMetres":abs(source.res[0]),"metricBounds":list(source.bounds),**({"coreBounds":request["coreBounds"]} if request.get("coreBounds") else {})},
-            "candidates":candidates,"statistics":{"windowsCompleted":checkpoint["cursor"],"windowsTotal":total,"complete":completed,
+            "candidates":candidates,"statistics":{**mask_statistics,"windowsCompleted":checkpoint["cursor"],"windowsTotal":total,"complete":completed,
                 "modelVersion":model_reference["modelVersion"] if model_reference else "owlvit-"+MODEL_REVISION+"-"+OWL_BOOTSTRAP_VERSION,
                 **({"modelSha256":model_reference["sha256"],"snapshotSha256":model_reference["snapshotSha256"]} if model_reference else {}),
                 "windowPixels":window_size,"overlapPixels":overlap,

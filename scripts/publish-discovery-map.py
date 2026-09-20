@@ -204,6 +204,13 @@ def publish(work, root, directory, image_digest, maximum_seconds=840):
             if any(v<0 for v in (core[0]-source.bounds.left,core[1]-source.bounds.bottom,source.bounds.right-core[2],source.bounds.top-core[3])):
                 raise ValueError("Raster does not contain its owned core")
             statistics=None
+            policy_coverage=None
+            if preparation.get('scanPolicyMask'):
+                tags=source.tags()
+                if tags.get('policy_mask_sha256')!=preparation['scanPolicyMask']['sha256']:
+                    raise ValueError('Raster differs from its frozen policy mask')
+                policy_coverage={'maskSha256':tags['policy_mask_sha256'],'sourceValidCorePixels':int(tags['source_valid_core_pixels']),
+                    'policyExcludedCorePixels':int(tags['policy_excluded_core_pixels']),'eligibleValidCorePixels':int(tags['eligible_valid_core_pixels'])}
             valid_count,total_count=core_statistics(source,core,payload["modality"])
             footprint=transform_geom(crs,"EPSG:4326",{"type":"Polygon","coordinates":[[[core[0],core[1]],[core[2],core[1]],[core[2],core[3]],[core[0],core[3]],[core[0],core[1]]]]})
             bounds=transform_bounds(crs,"EPSG:4326",*core,densify_pts=21)
@@ -271,7 +278,7 @@ def publish(work, root, directory, image_digest, maximum_seconds=840):
         return {"schemaVersion":1,"contract":"topomare.rockdev.map-publication.v1","status":status,
             **({"checkpoint":checkpoint} if checkpoint else {}),"scanJobId":payload["scanJobId"],"sourceSha256":preparation["sourceManifestSha256"],
             "rasterSha256":payload["raster"]["sha256"],"derivation":DERIVATION,"modality":payload["modality"],"coreBounds":core,"footprint":footprint,
-            "validCorePixels":valid_count,"totalCorePixels":total_count,"products":products,**({"terrainStatistics":statistics} if statistics else {}),"imageDigest":image_digest,
+            "validCorePixels":valid_count,"totalCorePixels":total_count,**({"policyCoverage":policy_coverage} if policy_coverage else {}),"products":products,**({"terrainStatistics":statistics} if statistics else {}),"imageDigest":image_digest,
             "resources":{"wallSeconds":time.monotonic()-start,"peakRssMiB":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss/1024,"cpuThreads":1}}
     finally:state.close()
 

@@ -1,0 +1,634 @@
+{
+  "schemaVersion": 1,
+  "code": "38-B",
+  "sourcePdfSha256": "d97498ecefde76efce180b6734e3da9436626c8757c4698ba11ea74dc1003009",
+  "legendCrop": [
+    180,
+    540,
+    1340,
+    6170
+  ],
+  "notes": "Assisted transcription and separate English translations from the exact retained native PDF image. Printed grouped swatches remain grouped; no human review, georeferencing, classification or scanning qualification is implied. Conventional signs remain in the retained complete legend image and PDF.",
+  "printedEntries": [
+    {
+      "symbolId": "Qa",
+      "category": "UNIT",
+      "originalPt": "Aluviões",
+      "english": "Alluvium",
+      "swatchBox": [
+        1388,
+        698,
+        150,
+        80
+      ],
+      "sourceBox": [
+        180,
+        681,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "Qd",
+      "category": "UNIT",
+      "originalPt": "Dunas",
+      "english": "Dunes",
+      "swatchBox": [
+        1388,
+        818,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        801,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "Qad",
+      "category": "UNIT",
+      "originalPt": "Areias de duna",
+      "english": "Dune sands",
+      "swatchBox": [
+        1388,
+        936,
+        150,
+        80
+      ],
+      "sourceBox": [
+        180,
+        919,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "QT_QDv",
+      "category": "UNIT",
+      "originalPt": "Terraços (QT) e depósitos de vertente (QDv)",
+      "english": "Terraces (QT) and slope deposits (QDv)",
+      "swatchBox": [
+        1388,
+        1055,
+        150,
+        80
+      ],
+      "sourceBox": [
+        180,
+        1038,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "PMF_PBe",
+      "category": "UNIT",
+      "originalPt": "Conglomerado de Marco Furado (PMF)\nConglomerado de Belverde (PBe)",
+      "english": "Marco Furado conglomerate (PMF); Belverde conglomerate (PBe)",
+      "swatchBox": [
+        1388,
+        1172,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        1155,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "PTC",
+      "category": "UNIT",
+      "originalPt": "Areias feldspáticas de Fonte da Telha e de Coina",
+      "english": "Feldspathic sands of Fonte da Telha and Coina",
+      "swatchBox": [
+        1388,
+        1337,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        1320,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "ML_MAn_MGM",
+      "category": "UNIT",
+      "originalPt": "Depósitos de Ribeira da Lage (ML)\nAreias e margas de Qta. do Anjo (MAn)\nConglomerados de Guarda-Mor (MGM)",
+      "english": "Ribeira da Lage deposits; sands and marls of Qta. do Anjo; Guarda-Mor conglomerates",
+      "swatchBox": [
+        1388,
+        1504,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        1487,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "MPe_MPi",
+      "category": "UNIT",
+      "originalPt": "Depósitos glauconíticos de Penedo (MPe)\nArenitos e calcarenitos de Pinhal e Castelo de Palmela (MPi)",
+      "english": "Glauconitic deposits of Penedo; sandstones and calcarenites of Pinhal and Castelo de Palmela",
+      "swatchBox": [
+        1388,
+        1622,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        1605,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "MT",
+      "category": "UNIT",
+      "originalPt": "Areias de Qta. da Torre",
+      "english": "Sands of Qta. da Torre",
+      "swatchBox": [
+        1388,
+        1741,
+        150,
+        80
+      ],
+      "sourceBox": [
+        180,
+        1724,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "MFF_MAz",
+      "category": "UNIT",
+      "originalPt": "Calcarenitos e margas de Foz da Fonte e de Penedo Sul (MFF)\nArgilitos e margas de Azeitão (MAz)",
+      "english": "Calcarenites and marls of Foz da Fonte and Penedo Sul; mudstones and marls of Azeitão",
+      "swatchBox": [
+        1388,
+        1860,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        1843,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "MPa",
+      "category": "UNIT",
+      "originalPt": "Calcários margosos de Palhavã",
+      "english": "Marly limestones of Palhavã",
+      "swatchBox": [
+        1388,
+        1977,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        1960,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "ΦN",
+      "category": "UNIT",
+      "originalPt": "Calcários de Sra. das Necessidades",
+      "english": "Limestones of Sra. das Necessidades",
+      "swatchBox": [
+        1388,
+        2145,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        2128,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "ΦP",
+      "category": "UNIT",
+      "originalPt": "Conglomerados, arenitos e margas de Picheleiros",
+      "english": "Conglomerates, sandstones and marls of Picheleiros",
+      "swatchBox": [
+        1388,
+        2263,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        2246,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "C2Ga",
+      "category": "UNIT",
+      "originalPt": "Calcários e margas de Galé",
+      "english": "Limestones and marls of Galé",
+      "swatchBox": [
+        1388,
+        2429,
+        150,
+        82
+      ],
+      "sourceBox": [
+        180,
+        2412,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "C1Ro_C1Cr_C1Re_C1Al",
+      "category": "UNIT",
+      "originalPt": "Grés e argilas de Rodísio (C1Ro)\nCalcários e margas de Cresmina (C1Cr)\nArgilas, grés e dolomitos de Regatão (C1Re)\nGrés e argilas de Almargem (C1Al)",
+      "english": "Sandstones and clays of Rodísio; limestones and marls of Cresmina; clays, sandstones and dolostones of Regatão; sandstones and clays of Almargem",
+      "swatchBox": [
+        1388,
+        2555,
+        150,
+        222
+      ],
+      "sourceBox": [
+        180,
+        2538,
+        1340,
+        256
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "C1HB_C1FG",
+      "category": "UNIT",
+      "originalPt": "Calcários argilosos e grés de Boca do Chapim\nGrés e argilas de Papo Seco\nCalcários e calcários argilosos de Areia do Mastro\nDolomitos e grés calcários de Rochadouro\nCalcários argilo-gresosos e dolomitos de Ladeiras (C1HB)\nGrés e argilas de Fonte Grada (C1FG)",
+      "english": "Clayey limestones and sandstones of Boca do Chapim; sandstones and clays of Papo Seco; limestones and clayey limestones of Areia do Mastro; dolostones and calcareous sandstones of Rochadouro; clayey-sandy limestones and dolostones of Ladeiras (C1HB); sandstones and clays of Fonte Grada (C1FG)",
+      "swatchBox": [
+        1388,
+        2866,
+        150,
+        80
+      ],
+      "sourceBox": [
+        180,
+        2849,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "C1Ma",
+      "category": "UNIT",
+      "originalPt": "Margas e calcários recifais de Maceira",
+      "english": "Marls and reef limestones of Maceira",
+      "swatchBox": [
+        1388,
+        3036,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        3019,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "C1GL",
+      "category": "UNIT",
+      "originalPt": "Grés, argilas e calcários gresosos de Guia e Vale de Lobos",
+      "english": "Sandstones, clays and sandy limestones of Guia and Vale de Lobos",
+      "swatchBox": [
+        1388,
+        3154,
+        150,
+        82
+      ],
+      "sourceBox": [
+        180,
+        3137,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "C1Ca_C1S",
+      "category": "UNIT",
+      "originalPt": "Argilas, grés e grés calcários de Porto da Calada (C1Ca)\nGrés e argilas de Serreira (C1S)",
+      "english": "Clays, sandstones and calcareous sandstones of Porto da Calada; sandstones and clays of Serreira",
+      "swatchBox": [
+        1388,
+        3273,
+        150,
+        80
+      ],
+      "sourceBox": [
+        180,
+        3256,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "J3Es_J3Co_J3Ra",
+      "category": "UNIT",
+      "originalPt": "Calcários, grés e margas de Espichel (J3Es)\nConglomerados de Comenda (J3Co)\nArgilas, grés, conglomerados e calcários de Vale de Rasca (J3Ra)",
+      "english": "Limestones, sandstones and marls of Espichel; Comenda conglomerates; clays, sandstones, conglomerates and limestones of Vale de Rasca",
+      "swatchBox": [
+        1388,
+        3435,
+        150,
+        151
+      ],
+      "sourceBox": [
+        180,
+        3418,
+        1340,
+        185
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "J3A_J3R_J3Ba",
+      "category": "UNIT",
+      "originalPt": "Calcários de Azóia (J3A). Calcários e grés intercalado de Risco (J3R). Dolomitos de Forte da Baralha (J3Ba)",
+      "english": "Limestones of Azóia; limestones with interbedded sandstone of Risco; dolostones of Forte da Baralha",
+      "swatchBox": [
+        1388,
+        3627,
+        150,
+        82
+      ],
+      "sourceBox": [
+        180,
+        3610,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "J3Ar",
+      "category": "UNIT",
+      "originalPt": "Margas, argilas, calhaus negros e conglomerados de Arrábida",
+      "english": "Marls, clays, black pebbles and conglomerates of Arrábida",
+      "swatchBox": [
+        1388,
+        3745,
+        150,
+        82
+      ],
+      "sourceBox": [
+        180,
+        3728,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "J2P",
+      "category": "UNIT",
+      "originalPt": "Calcários de Pedreiras",
+      "english": "Limestones of Pedreiras",
+      "swatchBox": [
+        1388,
+        3864,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        3847,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "J1-2A_J1-2G_J1-2CL",
+      "category": "UNIT",
+      "originalPt": "Dolomitos de Cabo de Ares (J1-2A)\nMargas, calcários oolíticos e dolomitos com Gervilia (J1-2G)\nDolomitos do Convento e S. Luís (J1-2CL)",
+      "english": "Dolostones of Cabo de Ares; marls, oolitic limestones and dolostones with Gervilia; dolostones of Convento and S. Luís",
+      "swatchBox": [
+        1388,
+        3987,
+        150,
+        156
+      ],
+      "sourceBox": [
+        180,
+        3970,
+        1340,
+        190
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "J1-2Ca",
+      "category": "UNIT",
+      "originalPt": "Dolomitos de Califórnia",
+      "english": "Dolostones of Califórnia",
+      "swatchBox": [
+        1388,
+        4186,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        4169,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "J1MV",
+      "category": "UNIT",
+      "originalPt": "Margas dolomíticas e calcários dolomíticos com Braquiópodes de Meia Velha",
+      "english": "Dolomitic marls and dolomitic limestones with brachiopods of Meia Velha",
+      "swatchBox": [
+        1388,
+        4304,
+        150,
+        82
+      ],
+      "sourceBox": [
+        180,
+        4287,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "J1Se",
+      "category": "UNIT",
+      "originalPt": "Dolomitos de Sesimbra",
+      "english": "Dolostones of Sesimbra",
+      "swatchBox": [
+        1388,
+        4423,
+        150,
+        82
+      ],
+      "sourceBox": [
+        180,
+        4406,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "J1VS",
+      "category": "UNIT",
+      "originalPt": "Complexo Vulcano-Sedimentar",
+      "english": "Volcano-sedimentary complex",
+      "swatchBox": [
+        1388,
+        4542,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        4525,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "J1Pl_J1Da",
+      "category": "UNIT",
+      "originalPt": "Dolomitos em plaquetas (J1Pl)\nComplexo pelítico carbonatado evaporítico. (Margas de Dagorda) (J1Da)",
+      "english": "Platy dolostones; pelitic, carbonate and evaporitic complex (Dagorda marls)",
+      "swatchBox": [
+        1388,
+        4661,
+        150,
+        81
+      ],
+      "sourceBox": [
+        180,
+        4644,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "δ_Θ_l",
+      "category": "UNIT",
+      "originalPt": "Doleritos (δ), teschenitos (Θ), Lamprófiros (l)",
+      "english": "Dolerites (δ), teschenites (Θ), lamprophyres (l)",
+      "swatchBox": [
+        1388,
+        4835,
+        150,
+        80
+      ],
+      "sourceBox": [
+        180,
+        4818,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "β",
+      "category": "UNIT",
+      "originalPt": "Basaltos",
+      "english": "Basalts",
+      "swatchBox": [
+        1388,
+        4952,
+        150,
+        83
+      ],
+      "sourceBox": [
+        180,
+        4935,
+        1340,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    }
+  ]
+}

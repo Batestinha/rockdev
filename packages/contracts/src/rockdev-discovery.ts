@@ -1,3 +1,4 @@
+import {ScanPolicyCoverageSchema} from './rockdev-scanning-plan.js';
 import {RockdevPlaceLifecycleSchema} from "./rockdev-places.js";
 import {DiscoveryRockfallFeedbackSchema} from './rockdev-discovery-feedback.js';
 import { MapPublicationPayloadSchema, MapPublicationReceiptSchema } from "./rockdev-map-layers.js";
@@ -55,7 +56,7 @@ export const DiscoveryEmptyCellSchema = z.object({
   modality:DiscoveryModalitySchema,sourceId:z.string().min(1).max(200),sourceSha256:Sha256Schema,
   crs:z.enum(["EPSG:3763","EPSG:5014","EPSG:5015","EPSG:5016"]),resolutionMetres:z.number().positive(),
   coreBounds:z.tuple([z.number().finite(),z.number().finite(),z.number().finite(),z.number().finite()]),
-  sourceSha256s:z.array(Sha256Schema).min(1).max(256),validCorePixels:z.literal(0),
+  sourceSha256s:z.array(Sha256Schema).min(1).max(256),validCorePixels:z.literal(0),policyCoverage:ScanPolicyCoverageSchema.optional(),
 }).strict();
 export const DiscoveryScanReceiptSchema = z.object({
   schemaVersion: z.literal(1), contract: z.literal("topomare.rockdev.discovery-scan-receipt.v1"),

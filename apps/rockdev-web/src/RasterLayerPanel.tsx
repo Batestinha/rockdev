@@ -40,7 +40,7 @@ export function RasterLayerPanel({layers,states,onChange,onInspect,onOpenSheet,i
               onClick={()=>onInspect(state.id)}>Inspect {layer.kind==='GEOLOGY'?'sheet':'layer'}</Button>:null}</Space></>:null}
         <Collapse size="small" ghost items={[{key:'legend',label:'Legend & source',children:<>
           {layer.legend.length?<div className="raster-legend">{layer.legend.map(stop=><span key={stop.value}><i style={{background:stop.color}}/>{stop.value}{layer.units}</span>)}</div>:null}
-          {layer.kind==='GEOLOGY'?<><p>Sheet mosaic key · 1:{lnegLegend?.scale.toLocaleString()??'50,000'}</p>
+          {layer.kind==='GEOLOGY'?<><p>Local sheet legends · 1:{lnegLegend?.scale.toLocaleString()??'50,000'}</p>
             {lnegError?<Typography.Text type="secondary">{lnegError}</Typography.Text>:null}
             <div className="lneg-legend-items">{lnegLegend?.items.map((item,index)=><span key={`${item.label}-${index}`}><img alt="" src={item.image}/>{item.label}</span>)}</div>
             <p>{lnegLegend?.note??'Inspect a point to open the complete legend of its published geological sheet.'}</p></>:null}

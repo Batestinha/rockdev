@@ -4,11 +4,13 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { canonicalJson, GeographicSearchSnapshotSchema, RockdevMapCatalogV3Schema, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
+import { canonicalJson, OfflineGeologyRegionSchema, GeographicSearchSnapshotSchema, RockdevMapCatalogV3Schema, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
 import { planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
 import { buildPortableV5 } from "../../../services/map-pack-worker/src/portable-v5.js";
 import { verifyAndMountNationalMapPack, openPersistentPmtiles } from "../src/offline-pmtiles.js";
+import {readOfflineGeology} from '../src/offline-geology.js';
+import {verifyPortableV5} from '../../../services/map-pack-worker/src/portable-v5.js';
 import { portableImagery, clearPortableImagery } from "../src/portable-map-registry.js";
 
 const geography=GeographicSearchSnapshotSchema.parse({snapshotId:"isolated-osm",sourceUrl:"https://example.test/portugal.osm.pbf",sourceSha256:"c".repeat(64),
@@ -41,9 +43,12 @@ describe("verified national map bundle import",()=>{
     const root=await mkdtemp(join(tmpdir(),"national-import-"));
     const plan=(sourceIds:string[])=>planNationalMapPack(catalog,{schemaVersion:5,requestId:randomUUID(),catalogVersion:catalog.catalogVersion,
       bounds:{west:-8.63,south:41.14,east:-8.61,north:41.16},maximumZoom:14,sourceIds,includeRouting:false,layerIds:[]},randomUUID(),new Date().toISOString(), geography,emptyMapLayers,emptyScanCoverage);
+    const packet=OfflineGeologyRegionSchema.parse({schemaVersion:1,contract:'topomare.rockdev.offline-geology.v1',revision:'13',releaseId:null,manifestSha256:null,
+      bounds:plan(['ortofotos']).request.bounds,units:[],sheets:[],sourceSnapshots:[]});
     const bundle=async(frozen:NationalMapPackPlan)=>{
       const paths=[];
       for(const [i,binding] of frozen.files.entries()) {
+        if(binding.kind==='GEOLOGY_CONTEXT'){const path=join(root,randomUUID()+'.json');await writeFile(path,canonicalJson(packet));paths.push(path);continue;}
         if(binding.kind==="GEOGRAPHIC_SEARCH") {
           const path=join(root,`${randomUUID()}-${i}.json`);
           await writeFile(path,canonicalJson({schemaVersion:5,contract:"topomare.rockdev.geographic-search-pack.v5",snapshot:geography,bounds:frozen.request.bounds,entries:[]}));paths.push(path);continue;
@@ -53,10 +58,16 @@ describe("verified national map bundle import",()=>{
         const path=join(root,`${randomUUID()}-${i}.pmtiles`);await writeFile(path,bytes);paths.push(path);
       }
       const output=join(root,randomUUID());await buildPortableV5(frozen,paths,output,16*1024**2);
-      const bytes=await readFile(output);return new File([bytes],`rockdev-portugal-${digest(bytes)}.rockdev-map-pack`);
+      await verifyPortableV5(output);const bytes=await readFile(output);return new File([bytes],`rockdev-portugal-${digest(bytes)}.rockdev-map-pack`);
     };
     try {
+      const base=plan(['ortofotos']),context=new TextEncoder().encode(canonicalJson(packet));
+      const v6=planNationalMapPack(catalog,{...base.request,schemaVersion:6},randomUUID(),base.createdAt,geography,emptyMapLayers,emptyScanCoverage,{
+        revision:'13',releaseId:null,manifestSha256:null,contextSha256:digest(context),contextBytes:context.length,assets:[]});
+      expect((await verifyAndMountNationalMapPack(await bundle(v6),catalog)).schemaVersion).toBe(6);
+      expect(readOfflineGeology([[-8.62,41.15]])).toMatchObject({geologyRevision:'13',samples:[{status:'MISSING'}]});
       const first=await bundle(plan(["ortofotos"]));await verifyAndMountNationalMapPack(first,catalog);
+      expect(()=>readOfflineGeology([[-8.62,41.15]])).toThrow(/no frozen geology/);
       const source=catalog.sources.find(s=>s.sourceId==="ortofotos")!,mounted=portableImagery(source.sourceId,source.sourceVersion);
       expect(mounted?.url).toContain("/portable/");const before=writes;
       const forged=plan(["ortofotos"]);forged.files[0]!.sourceSha256="a".repeat(64);

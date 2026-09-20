@@ -15,7 +15,7 @@ const desiredSql=`WITH active AS (
     coalesce((SELECT jsonb_build_object('lidar',artifact) FROM active WHERE modality='LIDAR' AND artifact IS NOT NULL),'{}'::jsonb)
     ELSE coalesce((SELECT jsonb_build_object('visual',artifact) FROM active WHERE modality='VISUAL' AND artifact IS NOT NULL),'{}'::jsonb) END desired_models,
     coalesce((SELECT id::text FROM active WHERE modality=CASE WHEN j.payload ? 'terrain' THEN 'LIDAR' ELSE 'VISUAL' END),'bootstrap') model_revision
-  FROM rockdev.discovery_jobs j WHERE j.kind='SCAN' AND j.state<>'NO_DATA' AND ${currentHumanFind}
+  FROM rockdev.discovery_jobs j WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) AND j.kind='SCAN' AND j.state<>'NO_DATA' AND ${currentHumanFind}
 ), scans AS (
   SELECT j.*,j.payload||jsonb_build_object('models',j.desired_models,'configuration',
     coalesce(j.payload->'configuration','{}'::jsonb)||$1::jsonb||jsonb_build_object('modelRevision',model_revision)) desired_payload FROM desired j
@@ -30,9 +30,9 @@ export async function pendingDiscoveryReconciliation(db:DiscoveryDatabase) {
 }
 export async function reconcileDiscoveryScans(db:DiscoveryDatabase) {
   await db.query(`UPDATE rockdev.discovery_jobs j SET state='CANCELLED',failure_code='human_find_changed',lease_id=NULL,lease_until=NULL
-    WHERE j.kind='SCAN' AND j.state IN ('QUEUED','RUNNING') AND NOT ${currentHumanFind}`);
+    WHERE j.kind='SCAN' AND j.state IN ('QUEUED','RUNNING') AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp()) AND NOT ${currentHumanFind}`);
   await db.query(`${desiredSql} UPDATE rockdev.discovery_jobs j SET state='CANCELLED',failure_code='model_evidence_changed',lease_id=NULL,lease_until=NULL
-    FROM scans s WHERE j.id=s.id AND j.state IN ('QUEUED','RUNNING') AND s.payload<>s.desired_payload`,[JSON.stringify(discoveryScanConfiguration)]);
+    FROM scans s WHERE j.id=s.id AND j.state IN ('QUEUED','RUNNING') AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp()) AND s.payload<>s.desired_payload`,[JSON.stringify(discoveryScanConfiguration)]);
   const rows=await db.query<{desired_payload:unknown;territory:string;priority:number}>(`${desiredSql}
     SELECT DISTINCT ON(j.desired_payload) j.desired_payload,j.territory,j.priority FROM scans j
     WHERE j.payload<>j.desired_payload

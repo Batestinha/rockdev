@@ -1,0 +1,634 @@
+{
+  "schemaVersion": 1,
+  "code": "34-B",
+  "sourcePdfSha256": "d4ea882a3adf5ed2981ba54968bfbac5fb59750aadf990e6ba8dbbde39a6bffb",
+  "legendCrop": [
+    200,
+    550,
+    1180,
+    6880
+  ],
+  "notes": "Assisted transcription and separate English translations from the exact retained native PDF image. Printed grouped swatches remain grouped; no human review, georeferencing, classification or scanning qualification is implied. Conventional signs remain in the retained complete legend image and PDF.",
+  "printedEntries": [
+    {
+      "symbolId": "a",
+      "category": "UNIT",
+      "originalPt": "Aluviões e/ou aterros",
+      "english": "Alluvium and/or fill",
+      "swatchBox": [
+        480,
+        701,
+        150,
+        80
+      ],
+      "sourceBox": [
+        200,
+        684,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "af_d",
+      "category": "UNIT",
+      "originalPt": "af - Areias de praia fluvial\nd - Dunas",
+      "english": "af - River-beach sands; d - Dunes",
+      "swatchBox": [
+        480,
+        833,
+        150,
+        80
+      ],
+      "sourceBox": [
+        200,
+        816,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "Qf",
+      "category": "UNIT",
+      "originalPt": "Depósitos de terraços fluviais",
+      "english": "River-terrace deposits",
+      "swatchBox": [
+        480,
+        1005,
+        150,
+        80
+      ],
+      "sourceBox": [
+        200,
+        988,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "Qi_Qi-prime",
+      "category": "UNIT",
+      "originalPt": "Qi - Areias e cascalheiras de génese indiferenciada\nQi' - Cascalheiras de génese indiferenciada",
+      "english": "Qi - Sands and gravels of undifferentiated origin; Qi' - Gravels of undifferentiated origin",
+      "swatchBox": [
+        480,
+        1135,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        1118,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "Qae",
+      "category": "UNIT",
+      "originalPt": "Dunas antigas e areias eólicas indiferenciadas",
+      "english": "Old dunes and undifferentiated aeolian sands",
+      "swatchBox": [
+        1140,
+        1049,
+        138,
+        80
+      ],
+      "sourceBox": [
+        1090,
+        1000,
+        240,
+        290
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "PSA",
+      "category": "UNIT",
+      "originalPt": "Formação da Serra de Almeirim: arenitos e conglomerados",
+      "english": "Serra de Almeirim Formation: sandstones and conglomerates",
+      "swatchBox": [
+        480,
+        1277,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        1260,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "PSM",
+      "category": "UNIT",
+      "originalPt": "Formação de Santa Marta: areias",
+      "english": "Santa Marta Formation: sands",
+      "swatchBox": [
+        480,
+        1384,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        1367,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "MT",
+      "category": "UNIT",
+      "originalPt": "MCR - Areolas de Cabo Ruivo (MVIIb)\nMBP - Areolas de Braço de Prata (MVIIa)\nMMv - Calcários de Marvila (MVIc)\nSequência deposicional T",
+      "english": "Cabo Ruivo and Braço de Prata areolas; Marvila limestones. Depositional sequence T",
+      "swatchBox": [
+        480,
+        1540,
+        150,
+        206
+      ],
+      "sourceBox": [
+        200,
+        1523,
+        1180,
+        240
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "MS2",
+      "category": "UNIT",
+      "originalPt": "MGr - Grés de Grilos (MVIb)\nSequência deposicional S2",
+      "english": "Grilos sandstones. Depositional sequence S2",
+      "swatchBox": [
+        480,
+        1769,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        1752,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "MS1",
+      "category": "UNIT",
+      "originalPt": "MXa - Argilas de Xabregas (MVIa)\nMQC - Calcários de Quinta das Conchas (MVc)\nSequência deposicional S1",
+      "english": "Xabregas clays; Quinta das Conchas limestones. Depositional sequence S1",
+      "swatchBox": [
+        480,
+        1872,
+        150,
+        136
+      ],
+      "sourceBox": [
+        200,
+        1855,
+        1180,
+        170
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "ML1",
+      "category": "UNIT",
+      "originalPt": "MVC - Areias de Vale de Chelas (MVb)\nMMu - Calcários de Musgueira (MVa3)\nSequência deposicional L1",
+      "english": "Vale de Chelas sands; Musgueira limestones. Depositional sequence L1",
+      "swatchBox": [
+        480,
+        2034,
+        150,
+        137
+      ],
+      "sourceBox": [
+        200,
+        2017,
+        1180,
+        171
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "MB2",
+      "category": "UNIT",
+      "originalPt": "Mpm - Areias com Placuna miocenica (MVa2)\nMCV - Calcários de Casal Vistoso (MVa1)\nSequência deposicional B2",
+      "english": "Sands with Placuna miocenica; Casal Vistoso limestones. Depositional sequence B2",
+      "swatchBox": [
+        480,
+        2201,
+        150,
+        135
+      ],
+      "sourceBox": [
+        200,
+        2184,
+        1180,
+        169
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "MB1",
+      "category": "UNIT",
+      "originalPt": "MQB - Areias de Quinta do Bacalhau (MIVb)\nMFT - Argilas de Forno do Tijolo (MIVa)\nMEC - Calcários de Entrecampos (\"Banco Real\") (MIII)\nSequência deposicional B1",
+      "english": "Quinta do Bacalhau sands; Forno do Tijolo clays; Entrecampos limestones (\"Banco Real\"). Depositional sequence B1",
+      "swatchBox": [
+        480,
+        2360,
+        150,
+        206
+      ],
+      "sourceBox": [
+        200,
+        2343,
+        1180,
+        240
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "MB0",
+      "category": "UNIT",
+      "originalPt": "MEs - Areolas de Estefânia (MII)\nSequência deposicional B0",
+      "english": "Estefânia areolas. Depositional sequence B0",
+      "swatchBox": [
+        480,
+        2587,
+        150,
+        80
+      ],
+      "sourceBox": [
+        200,
+        2570,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "MA2",
+      "category": "UNIT",
+      "originalPt": "MPr - Argilas de Prazeres (MI)\nSequência deposicional A2",
+      "english": "Prazeres clays. Depositional sequence A2",
+      "swatchBox": [
+        480,
+        2689,
+        150,
+        80
+      ],
+      "sourceBox": [
+        200,
+        2672,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "ΦBf",
+      "category": "UNIT",
+      "originalPt": "Formação de Benfica: conglomerados, arenitos e argilitos\n(*) intercalações carbonatadas: (Calcários de Alfornelos - ΦBfa)",
+      "english": "Benfica Formation: conglomerates, sandstones and mudstones; (*) carbonate interbeds (Alfornelos limestones)",
+      "swatchBox": [
+        480,
+        2920,
+        150,
+        80
+      ],
+      "sourceBox": [
+        200,
+        2903,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "β1",
+      "category": "UNIT",
+      "originalPt": "Complexo Vulcânico de Lisboa: escoadas basálticas, piroclastos e intercalações sedimentares",
+      "english": "Lisbon Volcanic Complex: basalt flows, pyroclasts and sedimentary interbeds",
+      "swatchBox": [
+        480,
+        3068,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        3051,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "C2Fa",
+      "category": "UNIT",
+      "originalPt": "Conglomerado de Fanhões",
+      "english": "Fanhões conglomerate",
+      "swatchBox": [
+        480,
+        3192,
+        150,
+        80
+      ],
+      "sourceBox": [
+        200,
+        3175,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "C2Bi",
+      "category": "UNIT",
+      "originalPt": "Formação de Bica: calcários com rudistas (inclui o nível com Neolobites vibrayeanus)",
+      "english": "Bica Formation: limestones with rudists (including the Neolobites vibrayeanus bed)",
+      "swatchBox": [
+        480,
+        3337,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        3320,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "C2GC_C1Ro",
+      "category": "UNIT",
+      "originalPt": "C2GC - Formações de Galé e Caneças indiferenciadas: calcários, margas, arenitos e dolomitos\nC1Ro - Formação de Rodízio: arenitos, pelitos e conglomerados",
+      "english": "Undifferentiated Galé and Caneças formations: limestones, marls, sandstones and dolostones; Rodízio Formation: sandstones, pelites and conglomerates",
+      "swatchBox": [
+        480,
+        3501,
+        150,
+        317
+      ],
+      "sourceBox": [
+        200,
+        3484,
+        1180,
+        351
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "C1Cr_C1Re",
+      "category": "UNIT",
+      "originalPt": "1 - C1Cr - Formação de Cresmina: arenitos, pelitos e margas\n2 - C1Re - Formação de Regatão: arenitos, conglomerados, pelitos e dolomitos",
+      "english": "1 - Cresmina Formation: sandstones, pelites and marls; 2 - Regatão Formation: sandstones, conglomerates, pelites and dolostones",
+      "swatchBox": [
+        480,
+        3892,
+        150,
+        143
+      ],
+      "sourceBox": [
+        200,
+        3875,
+        1180,
+        177
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "C1CG_C1RR_C1FG_C1Ma_C1SC_C1VL-G_C1VL",
+      "category": "UNIT",
+      "originalPt": "1 - C1CG - Formações de Cabo Raso e de Guincho indiferenciadas: calcários recifais, calcários, dolomitos e margas\n2 - C1RR - Formações de Ribamar e de Ribeira de Ilhas indiferenciadas: calcários, arenitos, pelitos e dolomitos\n3 - C1FG - Formação de Fonte Grada: arenitos, pelitos, conglomerados e dolomitos\n4 - C1Ma - Formação de Maceira: calcários e margas\n5 - C1SC - Formações de Santa Susana e de Praia de Coxos indiferenciadas: arenitos, calcários, pelitos e margas\n6 - C1VL-G - Formações de Vale de Lobos e Guia indiferenciadas: arenitos, calcários e margas\n7 - C1VL - Formação de Vale de Lobos: arenitos e pelitos",
+      "english": "1 - Undifferentiated Cabo Raso and Guincho formations: reef limestones, limestones, dolostones and marls; 2 - Undifferentiated Ribamar and Ribeira de Ilhas formations: limestones, sandstones, pelites and dolostones; 3 - Fonte Grada Formation: sandstones, pelites, conglomerates and dolostones; 4 - Maceira Formation: limestones and marls; 5 - Undifferentiated Santa Susana and Praia de Coxos formations: sandstones, limestones, pelites and marls; 6 - Undifferentiated Vale de Lobos and Guia formations: sandstones, limestones and marls; 7 - Vale de Lobos Formation: sandstones and pelites",
+      "swatchBox": [
+        480,
+        4393,
+        150,
+        230
+      ],
+      "sourceBox": [
+        200,
+        4376,
+        1180,
+        264
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "C1PC_C1Se",
+      "category": "UNIT",
+      "originalPt": "1 - C1PC - Formação de Porto da Calada: arenitos, pelitos, calcários e margas\n2 - C1Se - Formação de Serreira: arenitos e pelitos",
+      "english": "1 - Porto da Calada Formation: sandstones, pelites, limestones and marls; 2 - Serreira Formation: sandstones and pelites",
+      "swatchBox": [
+        480,
+        4997,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        4980,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "J3Fr",
+      "category": "UNIT",
+      "originalPt": "Formação de Freixial: arenitos, margas e calcários",
+      "english": "Freixial Formation: sandstones, marls and limestones",
+      "swatchBox": [
+        480,
+        5188,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        5171,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "J3Ar",
+      "category": "UNIT",
+      "originalPt": "Formação de Arranhó: calcários e margas",
+      "english": "Arranhó Formation: limestones and marls",
+      "swatchBox": [
+        480,
+        5291,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        5274,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "J3So",
+      "category": "UNIT",
+      "originalPt": "Formação de Sobral: siltitos e arenitos",
+      "english": "Sobral Formation: siltstones and sandstones",
+      "swatchBox": [
+        480,
+        5471,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        5454,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "J3Am",
+      "category": "UNIT",
+      "originalPt": "Formação de Amaral: calcários",
+      "english": "Amaral Formation: limestones",
+      "swatchBox": [
+        480,
+        5636,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        5619,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "J3Ab",
+      "category": "UNIT",
+      "originalPt": "Formação de Abadia: margas, pelitos, arenitos com intercalações de arcoses e calcários",
+      "english": "Abadia Formation: marls, pelites and sandstones with arkose and limestone interbeds",
+      "swatchBox": [
+        480,
+        5756,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        5739,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "τ_bt",
+      "category": "UNIT",
+      "originalPt": "Traquito\n(*) Brechóide - bt",
+      "english": "Trachyte; (*) breccioid - bt",
+      "swatchBox": [
+        480,
+        6016,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        5999,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": "Shared printed swatch; individual symbols must be resolved before spatial classification"
+    },
+    {
+      "symbolId": "β",
+      "category": "UNIT",
+      "originalPt": "Basalto, microgabro-dolerito",
+      "english": "Basalt, microgabbro-dolerite",
+      "swatchBox": [
+        480,
+        6108,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        6091,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    },
+    {
+      "symbolId": "υ",
+      "category": "UNIT",
+      "originalPt": "Rocha sub-vulcânica alterada",
+      "english": "Altered subvolcanic rock",
+      "swatchBox": [
+        480,
+        6202,
+        150,
+        81
+      ],
+      "sourceBox": [
+        200,
+        6185,
+        1180,
+        140
+      ],
+      "confidence": 0.9,
+      "pattern": null
+    }
+  ]
+}

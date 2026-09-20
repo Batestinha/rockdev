@@ -1,3 +1,5 @@
+import {scanningPlanStatus,scanningPreviewCells,seedScanningPlan,previewScanningPlan,applyScanningPlan} from './scanning-plan-service.js';
+import {resumeScanningPlan,skipScanningCells,requestScanningManualBatch,scanningNotifications,readScanningNotifications} from './scanning-progress-service.js';
 import {priorityRulesStatus,previewPriorityRules,applyPriorityRules,advancePriorityEvaluation,priorityRegions,importPriorityRegion} from './discovery-priority-service.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -49,6 +51,21 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       try{return await handler(request,reply,actor);}catch(error){return domainError(error,reply);}
     }));
   };
+  route('get','/v1/rockdev/scanning-plan','rockdev.view',async request=>{
+    const query=z.object({previewRevision:z.coerce.number().int().positive().optional()}).strict().parse(request.query);
+    return scanningPlanStatus(pool,query.previewRevision);
+  });
+  route('get','/v1/rockdev/scanning-plan/cells','rockdev.view',async request=>scanningPreviewCells(pool,request.query));
+  route('get','/v1/rockdev/scanning-plan/seed','rockdev.admin',async()=>seedScanningPlan(pool));
+  route('post','/v1/rockdev/scanning-plan/preview','rockdev.admin',async(request,_reply,actor)=>previewScanningPlan(pool,actor.topomareUserId,request.body));
+  route('post','/v1/rockdev/scanning-plan/apply','rockdev.admin',async(request,_reply,actor)=>applyScanningPlan(pool,actor.topomareUserId,request.body));
+  route('post','/v1/rockdev/scanning-plan/resume','rockdev.admin',async(request,_reply,actor)=>resumeScanningPlan(pool,actor.topomareUserId,request.body));
+  route('post','/v1/rockdev/scanning-plan/skips','rockdev.admin',async(request,_reply,actor)=>skipScanningCells(pool,actor.topomareUserId,request.body));
+  route('post','/v1/rockdev/scanning-plan/manual','rockdev.admin',async(request,_reply,actor)=>requestScanningManualBatch(pool,actor.topomareUserId,request.body));
+  route('get','/v1/rockdev/notifications','rockdev.view',async(request,reply,actor)=>{
+    reply.header('cache-control','private, no-store');return scanningNotifications(pool,actor.topomareUserId,request.query);
+  });
+  route('post','/v1/rockdev/notifications/read','rockdev.view',async(request,_reply,actor)=>readScanningNotifications(pool,actor.topomareUserId,request.body));
   route("get","/v5/rockdev/search","rockdev.view",async(request,_reply,actor)=>search.search(actor.topomareUserId,request.query));
   route("get","/v5/rockdev/search/offline","rockdev.view",async(request,_reply,actor)=>search.offlineRegion(actor.topomareUserId,request.query));
   route('post','/v5/rockdev/detector/scanning/control','rockdev.admin',async(request,_reply,actor)=>controlDiscoveryScans(pool,actor.topomareUserId,request.body));

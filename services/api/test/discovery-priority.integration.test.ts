@@ -60,7 +60,7 @@ describe.skipIf(!file)('priority lifecycle, selection and rule scheduling',()=>{
       const byX=(x:number)=>jobs.find(j=>j.payload.terrain.cell.bounds[0]===x*512)!;
       await c.query("UPDATE rockdev.national_acquisition_cells SET state='EMPTY'");
       await requestManualDiscoveryScans(pool,actor,{requestId:randomUUID(),cells:[{x:4,y:0}]});
-      const manual=await s.claim();expect(manual?.jobId).toBe(byX(4).id);
+      const manual=await s.claim('foreground');expect(manual?.jobId).toBe(byX(4).id);
       await c.query("UPDATE rockdev.discovery_jobs SET state='SKIPPED',lease_id=NULL,lease_until=NULL WHERE id=$1",[manual!.jobId]);
       const park=await s.claim();expect(park?.jobId).toBe(byX(2).id);
       expect((await c.query('SELECT decision FROM rockdev.discovery_priority_job_decisions WHERE job_id=$1',[park!.jobId])).rows[0].decision.geographic).toMatchObject({phase:0,band:0});
@@ -193,7 +193,7 @@ describe.skipIf(!file)('priority lifecycle, selection and rule scheduling',()=>{
       if(mode==='manual')await requestManualDiscoveryScans(pool,actor,{requestId:randomUUID(),cells:[{x:0,y:0}]});
       expect((await previewPrioritySelection(pool,[{x:0,y:0}])).cells[0]?.status.state).toBe('WAITING_PUBLICATION');
       expect(Number((await c.query("SELECT count(*) n FROM rockdev.discovery_jobs WHERE kind='SCAN'")).rows[0]!.n)).toBe(before);
-      const publication=await s.claim();expect(publication?.kind).toBe('PUBLISH_MAP_LAYERS');if(publication?.kind!=='PUBLISH_MAP_LAYERS')throw Error('Expected selected publication');
+      const publication=await s.claim(mode==='manual'?'foreground':'background');expect(publication?.kind).toBe('PUBLISH_MAP_LAYERS');if(publication?.kind!=='PUBLISH_MAP_LAYERS')throw Error('Expected selected publication');
       expect(publication.payload.scanJobId).toBe(scan.id);
       expect((await previewPrioritySelection(pool,[{x:0,y:0}])).cells[0]?.status.state).toBe('PUBLISHING');
       await s.failed(publication.jobId,publication.leaseId,'FIXTURE_PUBLICATION_RETRY');
@@ -201,7 +201,7 @@ describe.skipIf(!file)('priority lifecycle, selection and rule scheduling',()=>{
       expect((await previewPrioritySelection(pool,[{x:0,y:0}])).cells[0]?.status).toMatchObject({state:'WAITING_PUBLICATION',reason:'FIXTURE_PUBLICATION_RETRY'});
       await c.query("UPDATE rockdev.discovery_jobs SET state='QUEUED',lease_id=NULL,lease_until=NULL WHERE id=$1",[next!.jobId]);
       await c.query("UPDATE rockdev.discovery_jobs SET retry_after='epoch' WHERE id=$1",[publication.jobId]);
-      expect((await s.claim())?.jobId).toBe(publication.jobId);
+      expect((await s.claim(mode==='manual'?'foreground':'background'))?.jobId).toBe(publication.jobId);
     });
   });
   it.each(['same','higher','retry','incompatible','older-request'])('uses an efficient continuation only when eligible and priority permits (%s)',async(mode)=>{
@@ -215,7 +215,7 @@ describe.skipIf(!file)('priority lifecycle, selection and rule scheduling',()=>{
         await requestManualDiscoveryScans(pool,actor,{requestId:randomUUID(),cells:[{x:1,y:0}]});
         await requestManualDiscoveryScans(pool,actor,{requestId:randomUUID(),cells:[{x:0,y:0}]});
       }
-      expect((await s.claim())?.jobId).toBe(mode==='same'?partial.id:fresh.id);
+      expect((await s.claim(mode==='older-request'?'foreground':'background'))?.jobId).toBe(mode==='same'?partial.id:fresh.id);
     });
   });
   it('previews rules without changing priority, propagates the winning area score without promoting neighbours, and freezes started work',async()=>{

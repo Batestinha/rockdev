@@ -1,3 +1,4 @@
+import {readOfflineGeology,inspectOfflineCartas,offlineGeologyOutline} from './offline-geology.js';
 import { loadOfflineWorkspace } from "./offline-api.js";
 import {PhotoUploadsProvider,PhotoPicker,usePhotoUploads} from './PhotoUploads.js';
 import {manualPhotoKey,pendingPhotos} from './photo-upload-queue.js';
@@ -6,9 +7,11 @@ import {useOsmLayers} from './OsmLayerControls.js';
 import {PlaceDiscoverySource} from './PlaceDiscoverySource.js';
 import {MapContextMenu,type MapContextPoint} from './MapContextMenu.js';
 import {LnegSheetLegendDrawer} from './LnegSheetLegendDrawer.js';
-import {PriorityRulesPanel} from './PriorityRulesPanel.js';
+import {ScanningPlanPanel} from './ScanningPlanPanel.js';
+import type {ScanningCellPreviewSchema,ScanningPlanStatus} from '@topomare/rockdev-contracts';
+import type {z as ScanningZod} from 'zod';
 import type {GeologyContextResponse,MapLayerInspection,PrioritySelectedCell,PriorityRulesStatus} from '@topomare/rockdev-contracts';
-import {loadGeologyContext} from './geology-context-api.js';
+import {loadGeologyContext,loadGeologyOutline} from './geology-context-api.js';
 import {usePrioritySelection} from './use-priority-selection.js';
 import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
 import {WorkspacePanel} from './WorkspacePanel.js';
@@ -319,6 +322,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [contextGeologyLoading,setContextGeologyLoading]=useState(false);
   const [pointGeology,setPointGeology]=useState<GeologyContextResponse['samples'][number]>(),[pointGeologyError,setPointGeologyError]=useState<string>();
   const [pointGeologyLoading,setPointGeologyLoading]=useState(false);
+  const [geologyOutline,setGeologyOutline]=useState<Awaited<ReturnType<typeof loadGeologyOutline>>>();
+  const outlineRequest=useRef(0);
   const closeMapContext=useCallback(()=>setMapContext(undefined),[]);
   const osm=useOsmLayers();
   // Keep transparent OSM overlays independent from imagery.
@@ -396,19 +401,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);
   useEffect(()=>{if(!mapContext)return;
     setContextGeology(undefined);setContextGeologyError(undefined);setContextGeologyLoading(false);
-    if(!offline.online){setContextGeologyError('Connect to read geological sheets.');return;}
-    if(!raster.catalog){setContextGeologyError('Geological map catalog is unavailable.');return;}
+    if(offline.online&&!raster.catalog){setContextGeologyError('Geological map catalog is unavailable.');return;}
     const controller=new AbortController();setContextGeologyLoading(true);
-    void inspectMapLayer('lneg-geological-sheets',raster.catalog.revision,[mapContext.coordinate],undefined,controller.signal)
+    void (async()=>offline.online?inspectMapLayer('lneg-geological-sheets',raster.catalog!.layers.find(l=>l.id==='lneg-geological-sheets')?.revision??'0',[mapContext.coordinate],undefined,controller.signal):inspectOfflineCartas([mapContext.coordinate]))()
       .then(result=>{if(!controller.signal.aborted)setContextGeology(result);})
       .catch(error=>{if(!controller.signal.aborted)setContextGeologyError(error instanceof Error?error.message:'Geological context unavailable');})
       .finally(()=>{if(!controller.signal.aborted)setContextGeologyLoading(false);});return()=>controller.abort();
-  },[mapContext,offline.online,raster.catalog?.revision]);
+  },[mapContext,offline.online,raster.catalog?.layers.find(l=>l.id==='lneg-geological-sheets')?.revision]);
   useEffect(()=>{if(!mapContext)return;
     setPointGeology(undefined);setPointGeologyError(undefined);setPointGeologyLoading(false);
-    if(!offline.online){setPointGeologyError('Connect to read mapped geological units.');return;}
     const controller=new AbortController();setPointGeologyLoading(true);
-    void loadGeologyContext([mapContext.coordinate],controller.signal)
+    void (async()=>offline.online?loadGeologyContext([mapContext.coordinate],controller.signal):readOfflineGeology([mapContext.coordinate]))()
       .then(result=>{if(!controller.signal.aborted)setPointGeology(result.samples[0]);})
       .catch(error=>{if(!controller.signal.aborted)setPointGeologyError(error instanceof Error?error.message:'Mapped unit unavailable');})
       .finally(()=>{if(!controller.signal.aborted)setPointGeologyLoading(false);});return()=>controller.abort();
@@ -433,6 +436,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [priorityAreaDraft,setPriorityAreaDraft]=useState<PrioritySelectedCell['geometry']>();
   const [priorityReference,setPriorityReference]=useState<[number,number]>();
   const [priorityRulePreview,setPriorityRulePreview]=useState<PriorityRulesStatus['examples']>([]);
+  const [scanningCells,setScanningCells]=useState<ScanningZod.infer<typeof ScanningCellPreviewSchema>['cells']>([]);
+  const [scanningOrigin,setScanningOrigin]=useState<[number,number]>();
+  const [scanningStatus,setScanningStatus]=useState<ScanningPlanStatus>();
   const selectedScanCells=prioritySelection.cells;
   const [selectedScanArea,setSelectedScanArea]=useState<DiscoveryCoverageProperties>();
   const [scanDetailsOpen,setScanDetailsOpen]=useState(false);
@@ -1426,9 +1432,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           message="Place hierarchy feed is unavailable" description={placeFeedError} />
       ) : null}
       {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} onOpenSheet={setLegendSheetCode} {...(contextGeology?{geology:contextGeology}:{})}
+        onHighlightUnit={unit=>{const request=++outlineRequest.current;setPointGeologyError(undefined);
+          void (async()=>offline.online?loadGeologyOutline(unit):offlineGeologyOutline(unit))().then(value=>{
+            if(request===outlineRequest.current){setGeologyOutline(value);closeMapContext();}
+          }).catch(error=>{if(request===outlineRequest.current)setPointGeologyError(error instanceof Error?error.message:'Unit outline unavailable');});}}
         geologyLoading={contextGeologyLoading} {...(contextGeologyError?{geologyError:contextGeologyError}:{})}
         {...(pointGeology?{context:pointGeology}:{})} contextLoading={pointGeologyLoading}
         {...(pointGeologyError?{contextError:pointGeologyError}:{})} actions={[
+          ...(geologyOutline?[{label:'Clear geological unit outline',run:()=>{outlineRequest.current++;setGeologyOutline(undefined);}}]:[]),
         ...(canCreate?[{label:createMutationId?'Use coordinates in place draft':'Propose a place here',run:()=>openCreate('BOULDER',undefined,mapContext.coordinate)}]:[]),
         {label:'Place a marker here',run:()=>updateDraftMarker(mapContext.coordinate)},
         {label:'Navigate here',disabled:!routingReady,run:()=>{setLegendOpen(true);void beginNavigation(mapContext.coordinate);}},
@@ -1479,7 +1490,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onRasterError={setRasterTileError}
                   inspectCoordinate={canvasTool==="INSPECT"} onInspectCoordinate={coordinate=>void raster.inspect(coordinate)}
                   selectingScanCells={selectingScanCells} selectedScanCellIds={selectedScanCells.map(c=>c.id)} prioritySelection={prioritySelection.displayCells}
-                  priorityRulePreview={priorityRulePreview} {...((priorityAreaDraft??priorityDrawnArea)?{priorityRuleArea:priorityAreaDraft??priorityDrawnArea!}:{})}
+                  scanningCells={scanningCells} {...(scanningOrigin?{scanningOrigin}:{})} priorityRulePreview={priorityRulePreview} {...((priorityAreaDraft??priorityDrawnArea)?{priorityRuleArea:priorityAreaDraft??priorityDrawnArea!}:{})}
                   selectionMode={priorityMapIntent?'REPLACE':prioritySelection.mode} onSelectionGesture={g=>{
                     if(!priorityMapIntent){void prioritySelection.gesture(g);return;}
                     if('cancel' in g){setPriorityAreaDraft(undefined);return;}
@@ -1537,6 +1548,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     });
                   }}
                   onDraftMarkerChange={updateDraftMarker}
+                  {...(geologyOutline?{geologyOutline:geologyOutline.geometry}:{})}
                   onMapContextMenu={point=>{setContextGeology(undefined);setContextGeologyError(undefined);setMapContext(point);}}
                   onTrailSegment={setTrailFacts}
                   onTerrainMeasurement={setTerrainMeasurement}
@@ -1595,14 +1607,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {key:'drawpile',label:'Drawpile identities',children:<DrawpileIdentitiesPanel/>},
           ]}/>:null}
           {workspace==='discovery'&&bootstrap?.capabilities.canAdmin&&discoveryProgress.progress?<DiscoveryScanControls progress={discoveryProgress.progress}
-            online={offline.online} selecting={selectingScanCells&&!priorityMapIntent} cells={selectedScanCells} selection={prioritySelection} onClear={prioritySelection.clear} onRefresh={discoveryProgress.refresh}
+            online={offline.online} manualBatches={scanningStatus?.manualBatches??[]} {...(scanningStatus?.executionId?{executionId:scanningStatus.executionId}:{})} scanningPlanActive={!!scanningStatus?.executionId} manualPauseDefault={scanningStatus?.manualPauseAfterCompletion??true} selecting={selectingScanCells&&!priorityMapIntent} cells={selectedScanCells} selection={prioritySelection} onClear={prioritySelection.clear} onRefresh={discoveryProgress.refresh}
             onLocate={locateScanArea} onSelecting={value=>{setPriorityMapIntent(undefined);setSelectingScanCells(value);if(value)setScanDetailsOpen(false);}}/>:null}
-          {workspace==='discovery'&&bootstrap?.capabilities.canAdmin?<>
+          {workspace==='discovery'?<>
             {priorityMapIntent?<Alert type="info" message={priorityMapIntent==='AREA'?'Drag a rectangle for the rule area, then use the drawn area in its condition.':'Click the reference point, then use the picked point in its condition.'}
               action={<Button onClick={()=>{setPriorityMapIntent(undefined);setPriorityAreaDraft(undefined);setSelectingScanCells(false);}}>Cancel</Button>}/>:null}
-            <PriorityRulesPanel online={offline.online} drawnArea={priorityDrawnArea} referencePoint={priorityReference}
+            <ScanningPlanPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true} viewport={viewport} drawnArea={priorityDrawnArea} referencePoint={priorityReference}
               onDrawArea={()=>{setPriorityMapIntent('AREA');setSelectingScanCells(true);}} onPickPoint={()=>{setPriorityMapIntent('POINT');setSelectingScanCells(true);}}
-              onPreviewMap={setPriorityRulePreview} onLocate={locateScanArea} onApplied={discoveryProgress.refresh}/>
+              onPreviewMap={setScanningCells} onOrigin={setScanningOrigin} onStatus={setScanningStatus} onLocate={locateScanArea} onApplied={discoveryProgress.refresh}/>
           </>:null}
           {workspace==='discovery'?<DiscoveryProgressPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
             progress={discoveryProgress.progress} coverage={discoveryProgress.coverage} error={discoveryProgress.error} stale={discoveryProgress.progressStale} coverageStale={discoveryProgress.coverageStale}

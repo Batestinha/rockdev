@@ -49,7 +49,7 @@ COPY --from=quality-api-build /src/packages/contracts/src/ /app/packages/contrac
 COPY --from=quality-api-build /src/packages/contracts/dist/ /app/packages/contracts/dist/
 COPY --from=quality-api-build /src/services/terrain-detector-worker/src/ /app/services/terrain-detector-worker/src/
 COPY --from=quality-api-build /src/services/terrain-detector-worker/dist/ /app/services/terrain-detector-worker/dist/
-COPY --chmod=0555 scripts/discover-terrain.py scripts/discovery_ml.py /workspace/scripts/
+COPY --chmod=0555 scripts/discover-terrain.py scripts/discovery_ml.py scripts/discovery_policy_mask.py /workspace/scripts/
 USER 62004:62004
 # Numerical libraries, retained models and runtime defaults remain.
 
@@ -62,7 +62,7 @@ COPY db/migrations/105_discovery_completed_scan_context.sql db/migrations/106_di
 COPY scripts/import-discovery-road-corridors.ts /src/scripts/
 COPY scripts/lib/road-corridors.ts /src/scripts/lib/
 COPY scripts/prepare-road-corridors.py /src/scripts/
-COPY scripts/discover-terrain.py scripts/discovery_ml.py /src/scripts/
+COPY scripts/discover-terrain.py scripts/discovery_ml.py scripts/discovery_policy_mask.py /src/scripts/
 # Inherit /src, root operator identity and node --import tsx with the existing
 # migration verification command. A corridor packet is separately bound data;
 # it is not an application source mount or baked into this source-only recipe.

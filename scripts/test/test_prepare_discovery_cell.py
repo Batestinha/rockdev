@@ -24,6 +24,32 @@ class PrepareDiscoveryTest(unittest.TestCase):
                 self.assertEqual(float(next(source.sample([(5.25,10.75)]))[0]),-9999)
                 self.assertEqual(float(next(source.sample([(12.25,10.75)]))[0]),0)
 
+    def test_partial_geology_mask_attests_source_and_policy_pixels(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);work=self.fixture(root)
+            work['scanPolicyMask']={'sha256':'b'*64,'geometry':transform_geom('EPSG:3763','EPSG:4326',
+                {'type':'Polygon','coordinates':[[[0,0],[12,0],[12,16],[0,16],[0,0]]]})}
+            result=P.prepare(work,root,root/'prepared')
+            with rasterio.open(result['analysisPath']) as source:
+                tags=source.tags()
+                self.assertEqual(tags['policy_mask_sha256'],'b'*64)
+                self.assertEqual(int(tags['source_valid_core_pixels']),1024)
+                self.assertEqual(int(tags['policy_excluded_core_pixels']),768)
+                self.assertEqual(int(tags['eligible_valid_core_pixels']),256)
+                self.assertEqual(float(next(source.sample([(5.25,10.75)]))[0]),-9999)
+                self.assertEqual(float(next(source.sample([(14.25,10.75)]))[0]),0)
+
+    def test_full_mask_reports_policy_absence_even_when_source_was_valid(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);work=self.fixture(root)
+            work['scanPolicyMask']={'sha256':'c'*64,'geometry':transform_geom('EPSG:3763','EPSG:4326',
+                {'type':'Polygon','coordinates':[[[0,0],[16,0],[16,16],[0,16],[0,0]]]})}
+            result=P.prepare(work,root,root/'prepared')
+            self.assertEqual(result['validCorePixels'],0)
+            self.assertEqual(result['policyCoverage']['sourceValidCorePixels'],1024)
+            self.assertEqual(result['policyCoverage']['eligibleValidCorePixels'],0)
+            self.assertEqual(result['policyCoverage']['maskSha256'],'c'*64)
+
     def fixture(self, root, crs='EPSG:3763'):
         path=root/'native.tif'
         z=np.zeros((32,32),dtype='float32');z[10:14,10:14]=3

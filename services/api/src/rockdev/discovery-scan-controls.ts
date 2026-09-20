@@ -1,3 +1,5 @@
+import {requestScanningManualBatch} from './scanning-progress-service.js';
+import {scanningLock} from './scanning-plan-service.js';
 import {z} from 'zod';
 import {PriorityCellsRequestSchema} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
@@ -8,7 +10,7 @@ export const pendingPriorityCells="m.state IN ('WAITING_DATA','QUEUED','RUNNING'
 const outstanding=`SELECT m.cell_x,m.cell_y,m.request_id,j.id
   FROM rockdev.discovery_manual_scan_cells m
   CROSS JOIN LATERAL rockdev.discovery_cell_work(m.cell_x,m.cell_y) j
-  WHERE ${pendingPriorityCells} AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_manual_scan_work w
+  WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) AND ${pendingPriorityCells} AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_manual_scan_work w
     WHERE w.request_id=m.request_id AND w.job_id=j.id) LIMIT 200`;
 
 export async function pendingManualDiscoveryScans(db:DiscoveryDatabase) {
@@ -25,15 +27,18 @@ export async function queueManualDiscoveryScans(db:DiscoveryDatabase) {
 export async function refreshManualDiscoveryCells(db:DiscoveryDatabase) {
   await db.query(`WITH desired AS MATERIALIZED (SELECT m.cell_x,m.cell_y,
     rockdev.discovery_cell_status(m.cell_x,m.cell_y,m.request_id) s FROM rockdev.discovery_manual_scan_cells m
-    WHERE ${pendingPriorityCells}) UPDATE rockdev.discovery_manual_scan_cells m
+    WHERE NOT EXISTS(SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL) AND ${pendingPriorityCells}) UPDATE rockdev.discovery_manual_scan_cells m
     SET state=d.s->>'state',reason=d.s->>'reason',updated_at=clock_timestamp() FROM desired d
     WHERE m.cell_x=d.cell_x AND m.cell_y=d.cell_y AND (m.state,m.reason) IS DISTINCT FROM (d.s->>'state',d.s->>'reason')`);
 }
 
 export async function requestManualDiscoveryScans(pool:DatabasePool,actor:string,raw:unknown) {
+  if((await pool.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return requestScanningManualBatch(pool,actor,raw);
   const request=PriorityCellsRequestSchema.parse(raw),sha=discoveryDigest({actor,request});
   if(new Set(request.cells.map(c=>`${c.x}:${c.y}`)).size!==request.cells.length)discoveryFail('scan_cells_duplicate','Select each scan cell once');
   return discoveryTransaction(pool,async c=>{
+    await scanningLock(c);
+    if((await c.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return requestScanningManualBatch(pool,actor,raw,c);
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended('discovery-manual-scan-commands',0))");
     const old=(await c.query<{request_sha256:string;response:unknown}>('SELECT request_sha256,response FROM rockdev.discovery_manual_scan_commands WHERE id=$1',[request.requestId])).rows[0];
     if(old){if(old.request_sha256!==sha)discoveryFail('scan_request_conflict','This request ID already identifies another selection');return old.response;}

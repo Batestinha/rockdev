@@ -1,23 +1,29 @@
+import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {useEffect,useState} from 'react';
 import {Alert,Drawer,Typography} from 'antd';
 import type {LnegSheetLegendResponse} from '@topomare/rockdev-contracts';
+import {LocalCartaLegend} from './LocalCartaLegend.js';
+import {loadLocalCarta} from './local-carta-api.js';
 import {loadLnegSheetLegend} from './lneg-sheet-legend-api.js';
 
 const categoryLabels={UNIT:'Geological units',STRUCTURE:'Structures',CARTOGRAPHIC:'Map symbols'} as const;
 export function LnegSheetLegendDrawer({code,onClose}:{code:string|undefined;onClose:()=>void}){
+  const {online}=useRockdevOffline();
+  const [local,setLocal]=useState<Awaited<ReturnType<typeof loadLocalCarta>>>();
   const [sheet,setSheet]=useState<LnegSheetLegendResponse>(),[error,setError]=useState<string>();
   useEffect(()=>{
-    setSheet(undefined);setError(undefined);
+    setSheet(undefined);setLocal(undefined);setError(undefined);
     if(!code)return;
     const controller=new AbortController();
-    void loadLnegSheetLegend(code,controller.signal).then(value=>{if(!controller.signal.aborted)setSheet(value);})
+    void loadLocalCarta(code,controller.signal,!online).then(async value=>{if(controller.signal.aborted)return;
+      if(value)setLocal(value);else setSheet(await loadLnegSheetLegend(code,controller.signal));})
       .catch(caught=>{if(!controller.signal.aborted)setError(caught instanceof Error?caught.message:'Sheet legend unavailable');});
     return()=>controller.abort();
-  },[code]);
-  return <Drawer title={sheet?.title??(code?`LNEG sheet ${code}`:'LNEG sheet')} open={!!code} onClose={onClose}
+  },[code,online]);
+  return <Drawer title={local?.sheet.title??sheet?.title??(code?`LNEG sheet ${code}`:'LNEG sheet')} open={!!code} onClose={onClose}
     width="min(1020px, 94vw)" destroyOnHidden className="lneg-sheet-drawer">
     {error?<Alert type="error" showIcon message={error}/>:null}
-    {sheet?<div className="lneg-sheet-view">
+    {local?<LocalCartaLegend value={local}/>:sheet?<div className="lneg-sheet-view">
       <div className="lneg-sheet-explanation">
         <Typography.Text type="secondary">LNEG · Carta Geológica de Portugal · 1:50,000 · {sheet.year??'year unavailable'}</Typography.Text>
         {sheet.status==='REVIEWED'&&sheet.legend?<>

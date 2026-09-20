@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import { canonicalJson, GeographicOfflineRegionSchema, NationalMapPackManifestSchema, type NationalMapPackPlan, type NationalMapPackManifest } from "@topomare/rockdev-contracts";
+import { canonicalJson, assertOfflineGeologyAssets, OfflineGeologyRegionSchema, GeographicOfflineRegionSchema, NationalMapPackManifestSchema, type NationalMapPackPlan, type NationalMapPackManifest } from "@topomare/rockdev-contracts";
 import { mapDigest } from "@topomare/rockdev-map-delivery";
 import { allZero, copyRegularFile, hashRange, padded, parsePmtilesHeader, parseUstarHeader, readFully, ustarHeader, writeFully } from "./portable-archive.js";
 
@@ -18,7 +18,7 @@ export async function buildPortableV5(plan:NationalMapPackPlan,paths:string[],ou
   if(paths.length!==plan.files.length)throw new Error("Map input count differs from plan");
   const files:NationalMapPackManifest["files"]=[];
   for(const [index,path] of paths.entries())files.push({...plan.files[index]!,...await digestNationalPackFile(path)});
-  const unsigned={schemaVersion:5 as const,contract:"topomare.rockdev.map-pack.v5" as const,plan,planSha256:mapDigest(plan),files};
+  const unsigned={schemaVersion:plan.schemaVersion,contract:`topomare.rockdev.map-pack.v${plan.schemaVersion}`,plan,planSha256:mapDigest(plan),files};
   const manifest=NationalMapPackManifestSchema.parse({...unsigned,manifestSha256:mapDigest(unsigned)});
   const bytes=Buffer.from(canonicalJson(manifest));
   const total=512+padded(bytes.length)+files.reduce((n,f)=>n+512+padded(f.byteSize),0)+1024;
@@ -57,7 +57,18 @@ export async function verifyPortableV5(path:string):Promise<{manifest:NationalMa
         if(entry.size!==file.byteSize)throw new Error("Map file size differs from manifest");
         await hashRange(h,offset,entry.size,digest,outer);
         if(digest.digest("hex")!==file.sha256)throw new Error("Map file digest differs from manifest");
-        if(file.kind==="GEOGRAPHIC_SEARCH") {
+        if(file.kind==='GEOLOGY_CONTEXT'){
+          if(entry.size>32*1024**2)throw Error('Offline geology exceeds its size bound');
+          const bytes=Buffer.alloc(entry.size);await readFully(h,bytes,offset);
+          const packet=OfflineGeologyRegionSchema.parse(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
+          assertOfflineGeologyAssets(packet,manifest!.plan.geology!);
+          if(canonicalJson(packet)!==bytes.toString('utf8')||mapDigest(packet)!==manifest!.plan.geology?.contextSha256||
+            canonicalJson(packet.bounds)!==canonicalJson(manifest!.plan.request.bounds)||packet.revision!==manifest!.plan.geology?.revision||
+            packet.releaseId!==manifest!.plan.geology?.releaseId||packet.manifestSha256!==manifest!.plan.geology?.manifestSha256)
+            throw Error('Offline geology differs from its frozen release or extent');
+        } else if(file.kind==='GEOLOGY_ASSET'){
+          if(file.sha256!==file.sourceSha256||file.byteSize!==file.sourceByteSize)throw Error('Carta asset differs from its exact retained original');
+        } else if(file.kind==="GEOGRAPHIC_SEARCH") {
           if(entry.size>32*1024**2)throw new Error("Offline geographic search exceeds its byte bound");
           const bytes=Buffer.alloc(entry.size);await readFully(h,bytes,offset);
           const text=new TextDecoder("utf-8",{fatal:true}).decode(bytes);

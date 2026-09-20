@@ -88,7 +88,7 @@ def prepare(work, source_root, output_root, dgt_root=Path("/var/lib/rockdev-dgt-
         raise ValueError("native grid exceeds its admitted dimension or alignment")
     bounds = (w-halo, s-halo, e+halo, n+halo)
     affine = rasterio.transform.from_origin(bounds[0], bounds[3], resolution, resolution)
-    settlement = work.get('settlementMask')
+    settlement = (work.get('scanPolicyMask') or {}).get('geometry', work.get('settlementMask'))
     settlement_native = transform_geom('EPSG:4326', crs, settlement, precision=-1) if settlement else None
     assets = source["assets"]
     if not 1 <= len(assets) <= 10_000:
@@ -105,6 +105,8 @@ def prepare(work, source_root, output_root, dgt_root=Path("/var/lib/rockdev-dgt-
     used = []
     covered = 0
     core_covered = 0
+    source_core_valid = 0
+    policy_core_excluded = 0
     core_start = round(halo/resolution)
     core_width, core_height = round((e-w)/resolution), round((n-s)/resolution)
     with rasterio.Env(GDAL_CACHEMAX=64*1024*1024, GDAL_NUM_THREADS="1", VSI_CACHE=False), ExitStack() as stack:
@@ -144,16 +146,23 @@ def prepare(work, source_root, output_root, dgt_root=Path("/var/lib/rockdev-dgt-
                         data = vrt.read(1, window=window, masked=True)
                         valid = ~np.ma.getmaskarray(data) & np.isfinite(data.data) & (tile == -9999)
                         tile[valid] = data.data[valid]
+                    r0, r1 = max(0, core_start-row), min(tile.shape[0], core_start+core_height-row)
+                    c0, c1 = max(0, core_start-col), min(tile.shape[1], core_start+core_width-col)
+                    if r1 > r0 and c1 > c0: source_core_valid += int(np.count_nonzero(tile[r0:r1,c0:c1] != -9999))
                     if settlement_native:
                         hidden = rasterize([(settlement_native, 1)], out_shape=tile.shape,
                             transform=rasterio.windows.transform(window, affine), fill=0, dtype='uint8')
                         tile[hidden != 0] = -9999
+                        if r1 > r0 and c1 > c0: policy_core_excluded += int(np.count_nonzero(hidden[r0:r1,c0:c1]))
                     covered += int(np.count_nonzero(tile != -9999))
                     r0, r1 = max(0, core_start-row), min(tile.shape[0], core_start+core_height-row)
                     c0, c1 = max(0, core_start-col), min(tile.shape[1], core_start+core_width-col)
                     if r1 > r0 and c1 > c0:
                         core_covered += int(np.count_nonzero(tile[r0:r1, c0:c1] != -9999))
                     output.write(tile, 1, window=window)
+            if work.get('scanPolicyMask'):
+                output.update_tags(policy_mask_sha256=work['scanPolicyMask']['sha256'],source_valid_core_pixels=source_core_valid,
+                    policy_excluded_core_pixels=policy_core_excluded,eligible_valid_core_pixels=core_covered)
             output.update_tags(vertical_datum=source["verticalDatum"], source_manifest_sha256=declared_digest,
                 discovery_contract="topomare.rockdev.discovery-prepared.v1")
     if not core_covered:
@@ -164,6 +173,9 @@ def prepare(work, source_root, output_root, dgt_root=Path("/var/lib/rockdev-dgt-
             "modality": "LIDAR", "sourceId": source["sourceId"], "sourceSha256": declared_digest,
             "crs": crs, "coreBounds": [w, s, e, n], "resolutionMetres": resolution,
             "sourceSha256s": used, "validCorePixels": 0}
+        if work.get('scanPolicyMask'):
+            result['policyCoverage']={'maskSha256':work['scanPolicyMask']['sha256'],'sourceValidCorePixels':source_core_valid,
+                'policyExcludedCorePixels':policy_core_excluded,'eligibleValidCorePixels':core_covered}
         atomic_json(output_root / "preparation.json", result)
         return result
     os.replace(partial, output_root / "analysis.tif")

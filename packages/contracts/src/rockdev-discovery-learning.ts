@@ -2,6 +2,7 @@ import { z } from "zod";
 import { IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { GeomorphicContextKindSchema } from "./rockdev-geology.js";
 import {RockdevGeoJsonPolygonSchema,RockdevGeoJsonMultiPolygonSchema} from './rockdev-map.js';
+import {ScanPolicyMaskSchema} from './rockdev-scanning-plan.js';
 
 /** Artifacts are resolved underneath the worker's managed data root, never as caller paths. */
 export const DiscoveryArtifactKeySchema = z.string().min(1).max(400)
@@ -48,6 +49,7 @@ export const DiscoveryRasterPreparationSchema = z.object({
   sourceManifestSha256: Sha256Schema,
   settlementSnapshotId:z.string().min(1).max(200).optional(),
   settlementMask:z.union([RockdevGeoJsonPolygonSchema,RockdevGeoJsonMultiPolygonSchema]).optional(),
+  scanPolicyMask:ScanPolicyMaskSchema.optional(),
 }).strict();
 export const DiscoveryModelArtifactSchema = DiscoveryArtifactSchema.extend({
   architecture: z.enum(["TERRAIN_FCN_V1", "MOBILENET_FRCNN_V1"]),

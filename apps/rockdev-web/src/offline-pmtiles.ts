@@ -1,6 +1,7 @@
+import {mountOfflineGeology} from './offline-geology.js';
 import {mountFrozenMapLayers} from "./offline-map-layers.js";
 import {
-  canonicalJson, boundsIntersect, polygonBounds, createNationalMapPackPlan,
+  canonicalJson, assertOfflineGeologyAssets, OfflineGeologyRegionSchema, type OfflineGeologyRegion, boundsIntersect, polygonBounds, createNationalMapPackPlan,
   NationalMapPackManifestSchema, GeographicOfflineRegionSchema, type GeographicOfflineRegion,
   type NationalMapPackManifest,
   type RockdevMapCatalogV4,
@@ -263,7 +264,7 @@ export function openPersistentPmtiles(url: string, sourceVersion: string): PMTil
 }
 
 export interface MountedNationalMapPack {
-  schemaVersion: 5; catalogVersion: string; outerSha256: string; byteSize: number;
+  schemaVersion: 5|6; catalogVersion: string; outerSha256: string; byteSize: number;
   manifest: NationalMapPackManifest;
 }
 export async function verifyAndMountNationalMapPack(
@@ -274,7 +275,7 @@ export async function verifyAndMountNationalMapPack(
   if(!match||file.size<1536||file.size>17_179_869_184)throw new Error("This is not a bounded national map bundle");
   const outerSha256=await hashPortableBlob(file,17_179_869_184,onProgress);
   if(outerSha256!==match[1])throw new Error("Map bundle bytes differ from the filename digest");
-  let offset=0,manifest:NationalMapPackManifest|undefined,geographic:GeographicOfflineRegion|undefined;
+  let offset=0,manifest:NationalMapPackManifest|undefined,geographic:GeographicOfflineRegion|undefined,geology:OfflineGeologyRegion|undefined;
   const entries:{offset:number;size:number}[]=[];
   for(let index=-1;index<(manifest?.files.length??0);index++) {
     const entry=parseNormalizedUstarHeader(new Uint8Array(await file.slice(offset,offset+512).arrayBuffer()));offset+=512;
@@ -298,7 +299,7 @@ export async function verifyAndMountNationalMapPack(
         polygonBounds(s.coverage).some(p=>boundsIntersect(p,[b.west,b.south,b.east,b.north])));
       const hashes=new Map<string,string>();
       for(const value of [coverage,...manifest.plan.mapLayers.layers])hashes.set(canonicalJson(value),await digest(value));
-      const expected=createNationalMapPackPlan(catalog,manifest.plan.request,manifest.plan.packId,manifest.plan.createdAt,value=>{const hash=hashes.get(canonicalJson(value));if(!hash)throw Error("Unbound raster source");return hash;},manifest.plan.geographicSearch,manifest.plan.mapLayers,manifest.plan.scanCoverage);
+      const expected=createNationalMapPackPlan(catalog,manifest.plan.request,manifest.plan.packId,manifest.plan.createdAt,value=>{const hash=hashes.get(canonicalJson(value));if(!hash)throw Error("Unbound raster source");return hash;},manifest.plan.geographicSearch,manifest.plan.mapLayers,manifest.plan.scanCoverage,manifest.plan.geology);
       if(canonicalJson(expected)!==canonicalJson(manifest.plan))throw new Error("Offline plan differs from the approved map catalog and selection");
     } else {
       const binding=manifest!.files[index]!;
@@ -307,6 +308,17 @@ export async function verifyAndMountNationalMapPack(
         throw new Error("Map file digest differs from its manifest");
       if(binding.kind==="ROUTING") {
         if(binding.sha256!==binding.sourceSha256||binding.byteSize!==binding.sourceByteSize)throw new Error("Offline routing differs from its frozen graph");
+      } else if(binding.kind==='GEOLOGY_CONTEXT'){
+        if(entry.byteSize>32*1024**2)throw Error('Offline geology exceeds its size bound');
+        const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.slice(offset,offset+entry.byteSize).arrayBuffer());
+        geology=OfflineGeologyRegionSchema.parse(JSON.parse(text));
+        assertOfflineGeologyAssets(geology,manifest!.plan.geology!);
+        if(text!==canonicalJson(geology)||binding.sha256!==manifest!.plan.geology?.contextSha256||
+          canonicalJson(geology.bounds)!==canonicalJson(manifest!.plan.request.bounds)||geology.revision!==manifest!.plan.geology?.revision||
+          geology.releaseId!==manifest!.plan.geology?.releaseId||geology.manifestSha256!==manifest!.plan.geology?.manifestSha256)
+          throw Error('Offline geology differs from its frozen release or extent');
+      } else if(binding.kind==='GEOLOGY_ASSET'){
+        if(binding.sha256!==binding.sourceSha256||binding.byteSize!==binding.sourceByteSize)throw Error('Carta document differs from its retained original');
       } else if(binding.kind==="GEOGRAPHIC_SEARCH") {
         if(entry.byteSize>32*1024**2)throw new Error("Offline place search exceeds its byte bound");
         const text=new TextDecoder("utf-8",{fatal:true}).decode(await file.slice(offset,offset+entry.byteSize).arrayBuffer());
@@ -336,7 +348,7 @@ export async function verifyAndMountNationalMapPack(
     return [{source,entry:entries[index]!}];
   });
   const mapBindings=manifest.files.flatMap((binding,index)=>{
-    if(binding.kind==="ROUTING"||binding.kind==="GEOGRAPHIC_SEARCH"||binding.kind==="DERIVED_RASTER"||binding.kind==="DERIVED_VALUES")return [];
+    if(binding.kind==="GEOLOGY_CONTEXT"||binding.kind==="GEOLOGY_ASSET"||binding.kind==="ROUTING"||binding.kind==="GEOGRAPHIC_SEARCH"||binding.kind==="DERIVED_RASTER"||binding.kind==="DERIVED_VALUES")return [];
     const source=catalog.sources.find(s=>s.sourceId===binding.sourceId),entry=entries[index]!;
     if(!source||source.sourceVersion!==binding.sourceVersion)throw new Error("Offline map source differs from the catalog");
     const url=binding.kind==="ORTHOPHOTO_MOSAIC"?`https://rockdev.invalid/portable/${outerSha256}/${index}.pmtiles`
@@ -349,6 +361,7 @@ export async function verifyAndMountNationalMapPack(
     const entry=entries[index]!,url=`https://rockdev.invalid/portable/${outerSha256}/${index}.pmtiles`;
     return [{binding,url,archive:new PMTiles(new PortableBundleSource(url,file,entry.offset,entry.size))}];
   });
+  if(manifest.schemaVersion===6&&!geology)throw Error('Version 6 bundle lacks frozen geology');
   if(!geographic)throw new Error("This map bundle lacks its frozen place search data");
   await storeGeographicSearchRegion(geographic);
   await replacePortableRouting(outerSha256,routing.map(({source,entry})=>({
@@ -377,6 +390,13 @@ export async function verifyAndMountNationalMapPack(
     return [{...layer,tiles:'pmtiles://'+display.url,minimumZoom:display.binding.minimumZoom!,maximumZoom:display.binding.maximumZoom!,
       ...(values?{valueTiles:'pmtiles://'+values.url}:{})}];
   });
+  const cartaAssets=new Map<string,string>();
+  for(const [index,binding] of manifest.files.entries())if(binding.kind==='GEOLOGY_ASSET'){
+    const entry=entries[index]!,artifact=manifest.plan.geology?.assets.find(a=>a.sha256===binding.sha256);
+    if(!artifact)throw Error('Unbound carta artifact');
+    cartaAssets.set(binding.sha256,URL.createObjectURL(file.slice(entry.offset,entry.offset+entry.size,artifact.mediaType)));
+  }
+  mountOfflineGeology(geology,cartaAssets);
   mountFrozenMapLayers({...manifest.plan.mapLayers,layers},manifest.plan.scanCoverage,valueArchives);
-  return {schemaVersion:5,catalogVersion:catalog.catalogVersion,outerSha256,byteSize:file.size,manifest};
+  return {schemaVersion:manifest.schemaVersion,catalogVersion:catalog.catalogVersion,outerSha256,byteSize:file.size,manifest};
 }

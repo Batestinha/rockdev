@@ -28,7 +28,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,mapRevision,sou
     if(!viewport)return;setBusy(true);setError(undefined);
     try {
       const {west,south,east,north}=viewport;
-      const selection={schemaVersion:5 as const,layerIds,mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
+      const selection={schemaVersion:6 as const,layerIds,mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
         sourceIds:sourceIds.length>1?sourceIds.filter(id=>!catalog.sources.some(source=>source.sourceId===id&&source.kind==="VECTOR_PMTILES"&&source.role==="VECTOR_BASEMAP"&&source.vectorSchema==="PROTOMAPS")):sourceIds,
         includeRouting:sourceIds.some(id=>catalog.sources.some(s=>s.sourceId===id&&s.kind==="VECTOR_TRAILS_PMTILES"))};
       const previous=retainedRequest.current;
@@ -52,7 +52,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,mapRevision,sou
         <Button type="primary" loading={busy} disabled={!online||!viewport||!sourceIds.length||status?.state==="QUEUED"||status?.state==="BUILDING"} onClick={()=>void request()}>Prepare download</Button></Space>
       {status?<Space wrap><Tag color={status.state==="READY"?"green":status.state==="FAILED"?"red":"blue"}>{status.state}</Tag>
         {status.state==="BUILDING"?<Typography.Text>{status.completedFiles} / {status.totalFiles} map files ready</Typography.Text>:null}
-        {status.state==="READY"?<Button icon={<Download size={15}/>} href={`/api/v5/rockdev/map-packs/${status.packId}/file`}>Download map bundle</Button>:null}
+        {status.state==="READY"?<Button icon={<Download size={15}/>} href={`/api/v${status.schemaVersion}/rockdev/map-packs/${status.packId}/file`}>Download map bundle</Button>:null}
         {status.failureCode?<Typography.Text type="secondary">{status.state==="FAILED"?"The download could not be completed. Request it again after checking source availability.":"Processing was interrupted. Progress is retained for retry."}</Typography.Text>:null}
       </Space>:null}
       <input ref={input} type="file" hidden accept=".rockdev-map-pack" onChange={event=>{const file=event.currentTarget.files?.[0];if(file)void mount(file);}}/>

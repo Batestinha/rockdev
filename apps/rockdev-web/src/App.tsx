@@ -9,6 +9,9 @@ import { RockdevOfflineProvider } from "./RockdevOfflineContext.js";
 import { RockdevOfflineUnlock, type OfflineBootstrap } from "./RockdevOfflineUnlock.js";
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
 import { useState } from "react";
+import {NotificationCenter} from './NotificationCenter.js';
+import type {RockdevBootstrapV4} from '@topomare/rockdev-contracts';
+import {useCallback} from 'react';
 
 function RockdevHome({
   session,
@@ -17,6 +20,8 @@ function RockdevHome({
   session: BrowserSession;
   offlineBootstrap?: OfflineBootstrap;
 }) {
+  const [canAdmin,setCanAdmin]=useState(false);
+  const onBootstrap=useCallback((value:RockdevBootstrapV4|undefined)=>setCanAdmin(value?.capabilities.canAdmin===true),[]);
   let drawpileClientOrigin: string | undefined;
   let drawpileConfigurationError: string | undefined;
   let catalogReviewUrlTemplate: string | undefined;
@@ -58,8 +63,10 @@ function RockdevHome({
         subtitle="Discover · Develop · Sync · Publish"
         userName={session.user.displayName}
         showSignOut={!offlineBootstrap}
+        actions={<NotificationCenter canAdmin={canAdmin}/>}
       >
         <RockdevWorkspace
+        onBootstrap={onBootstrap}
         {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
         {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
         {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}

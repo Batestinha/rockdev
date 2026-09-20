@@ -1,3 +1,5 @@
+import type {ScanningCellPreviewSchema} from '@topomare/rockdev-contracts';
+import type {z as ScanningZod} from 'zod';
 import type {MapContextPoint} from './MapContextMenu.js';
 import {attachPrioritySelection,type SelectionOperation,type SelectionGesture} from './priority-selection.js';
 import {updateRasterLayers} from "./map-raster-layers.js";
@@ -629,13 +631,15 @@ export function PlaceMap({
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
   onBuildingSelect, active = true, cameraRequest, onCameraChange, mapRevealRevision=0,
   rasterLayers=[],rasterStates=[],inspectCoordinate,onInspectCoordinate,onRasterError,
-  coverageMode="COMBINED",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],prioritySelection=[],priorityRulePreview=[],priorityRuleArea,selectionMode="REPLACE",onSelectionGesture,
+  coverageMode="COMBINED",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],prioritySelection=[],priorityRulePreview=[],priorityRuleArea,scanningOrigin,scanningCells=[],geologyOutline,selectionMode="REPLACE",onSelectionGesture,
 }: {
   rasterLayers?:readonly MapLayerDescriptor[];rasterStates?:readonly MapLayerState[];
   onRasterError?:(message:string|undefined)=>void;
   inspectCoordinate?:boolean;onInspectCoordinate?:(coordinate:[number,number])=>void;
   coverageMode?:DiscoveryCoverageMode;coverageOpacity?:number;
   scanCoverage?:DiscoveryCoverage;
+  geologyOutline?:PrioritySelectedCell['geometry'];
+  scanningOrigin?:[number,number];scanningCells?:ScanningZod.infer<typeof ScanningCellPreviewSchema>['cells'];
   priorityRulePreview?:PriorityRulesStatus['examples'];priorityRuleArea?:PrioritySelectedCell['geometry'];
   prioritySelection?:readonly PrioritySelectedCell[];selectionMode?:SelectionOperation;onSelectionGesture?:(gesture:SelectionGesture)=>void;
   selectingScanCells?:boolean;selectedScanCellIds?:readonly string[];
@@ -1027,6 +1031,24 @@ export function PlaceMap({
     if(!m.getSource(id))m.addSource(id,{type:'geojson',data});else (m.getSource(id) as GeoJSONSource).setData(data);
     if(!m.getLayer(id))m.addLayer({id,type:'line',source:id,paint:{'line-color':'#06b6d4','line-width':3,'line-dasharray':[1,2]}});
   },[priorityRulePreview,priorityRuleArea,mapRevision]);
+  useEffect(()=>{
+    const m=map.current;if(!m||!loaded.current)return;
+    const id='rockdev-scanning-plan',features:GeoJSON.Feature[]=scanningCells.flatMap(c=>[
+      {type:'Feature' as const,geometry:c.geometry,properties:{kind:'CELL',status:c.unknown.length?'UNKNOWN':c.stageId?'ASSIGNED':'UNASSIGNED'}},
+      ...c.mask.components.filter(part=>part.geometry).map(part=>({type:'Feature' as const,geometry:part.geometry!,properties:{kind:part.kind,sourceIds:part.sourceIds.join(',')}})),
+    ]);
+    if(geologyOutline)features.push({type:'Feature',geometry:geologyOutline,properties:{kind:'UNIT'}});
+    if(scanningOrigin)features.push({type:'Feature',geometry:{type:'Point',coordinates:scanningOrigin},properties:{kind:'ORIGIN'}});
+    const data:GeoJSON.FeatureCollection={type:'FeatureCollection',features};
+    if(!m.getSource(id))m.addSource(id,{type:'geojson',data});else (m.getSource(id) as GeoJSONSource).setData(data);
+    if(!m.getLayer(id+'-mask'))m.addLayer({id:id+'-mask',type:'fill',source:id,filter:['in',['get','kind'],['literal',['URBAN','GEOLOGY']]],
+      paint:{'fill-color':['match',['get','kind'],'URBAN','#b45309','#7e22ce'],'fill-opacity':.25}});
+    if(!m.getLayer(id+'-cells'))m.addLayer({id:id+'-cells',type:'line',source:id,filter:['==',['get','kind'],'CELL'],
+      paint:{'line-color':['match',['get','status'],'UNKNOWN','#d97706','UNASSIGNED','#64748b','#0891b2'],'line-width':2}});
+    if(!m.getLayer(id+'-unit'))m.addLayer({id:id+'-unit',type:'line',source:id,filter:['==',['get','kind'],'UNIT'],paint:{'line-color':'#e11d48','line-width':3}});
+    if(!m.getLayer(id+'-origin'))m.addLayer({id:id+'-origin',type:'circle',source:id,filter:['==',['get','kind'],'ORIGIN'],
+      paint:{'circle-radius':8,'circle-color':'#0e7490','circle-stroke-color':'#fff','circle-stroke-width':3}});
+  },[scanningCells,scanningOrigin,geologyOutline,mapRevision]);
   useEffect(()=>{
     if(map.current&&loaded.current)updateDiscoveryCoverageLayer(map.current,scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds,coverageMode,coverageOpacity);
   },[scanCoverage,showScanCoverage,scanCoverageStale,selectedScanCellIds,coverageMode,coverageOpacity,mapRevision]);

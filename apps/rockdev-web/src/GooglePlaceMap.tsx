@@ -215,6 +215,14 @@ export function GooglePlaceMap(props: Props) {
     if(!instance||!sdk||!props.active){clear();setCoverageMessage(undefined);return;}
     const coverage=discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true,
       props.selectedScanCellIds,props.coverageMode,props.coverageOpacity);
+    if(props.geologyOutline)coverage.features.push({type:'Feature',id:'geology-outline',geometry:props.geologyOutline,properties:{selected:false,color:'#e11d48',opacity:0,stage:'Selected geological unit',borderColor:'#e11d48',borderWidth:3}});
+    for(const cell of props.scanningCells??[]){
+      coverage.features.push({type:'Feature',id:`plan:${cell.x}:${cell.y}`,geometry:cell.geometry,
+        properties:{selected:false,color:'#0891b2',opacity:0,stage:'Scanning plan',borderColor:cell.unknown.length?'#d97706':cell.stageId?'#0891b2':'#64748b',borderWidth:2}});
+      for(const part of cell.mask.components)if(part.geometry)coverage.features.push({type:'Feature',id:`mask:${cell.x}:${cell.y}:${part.kind}`,
+        geometry:part.geometry,properties:{selected:false,color:part.kind==='URBAN'?'#b45309':'#7e22ce',opacity:.25,
+          stage:part.kind==='URBAN'?'Urban exclusion':'Geology exclusion',borderColor:'#64748b',borderWidth:0}});
+    }
     for(const cell of props.prioritySelection??[])if(!coverage.features.some(f=>f.id===cell.id))coverage.features.push({type:'Feature',id:cell.id,
       geometry:cell.geometry,properties:{selected:true,color:'#facc15',opacity:0,stage:'',borderColor:'#facc15',borderWidth:5}});
     if(!coverage.features.length){clear();setCoverageMessage(undefined);return;}
@@ -254,7 +262,7 @@ export function GooglePlaceMap(props: Props) {
       console.warn('Google 3D scan coverage failure',caught);
       setCoverageMessage('Scan coverage could not render in 3D. The 3D map remains available; toggle coverage to retry or use 2D.');
     }
-  },[props.active,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,props.selectedScanCellIds,props.prioritySelection,props.coverageMode,props.coverageOpacity,revision]);
+  },[props.active,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,props.selectedScanCellIds,props.prioritySelection,props.scanningCells,props.geologyOutline,props.coverageMode,props.coverageOpacity,revision]);
   useEffect(() => { if (map.current) map.current.mode = props.labelsEnabled ? "HYBRID" : "SATELLITE"; }, [props.labelsEnabled, revision]);
   useEffect(() => {
     if (!props.active || !map.current || handedOff.current === props.cameraRequest.revision) return;
@@ -296,6 +304,8 @@ export function GooglePlaceMap(props: Props) {
     if (!instance || !sdk || !props.active) return;
     const bounds:GeoJSON.BBox=osmViewport?[osmViewport.west,osmViewport.south,osmViewport.east,osmViewport.north]:[-180,-85,180,85];
     const items:GoogleMarkerItem[]=[];
+    if(props.scanningOrigin)items.push({id:'scanning-origin',coordinate:props.scanningOrigin,selected:true,title:'Scanning plan expansion center',
+      icon:'scanning-origin',image:geographicMarkerImage,size:32,sizePreserved:true,collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:130,activate:()=>undefined});
     for(const result of googleMarkerClusters(placeClusterIndex,bounds,zoom)){
       if(result.kind==='cluster'){
         const nextZoom=placeClusterIndex.getClusterExpansionZoom(result.clusterId),size=clusterMarkerSize(result.count);
@@ -377,7 +387,7 @@ export function GooglePlaceMap(props: Props) {
       image.src=icon.href;image.alt='';image.width=item.size;image.height=item.size;
       template.content.append(image);marker.element.replaceChildren(template);
     }
-  },[props.active,props.selectedPlaceId,props.selectedDetectorCandidateId,props.geographicSelection,
+  },[props.active,props.selectedPlaceId,props.selectedDetectorCandidateId,props.geographicSelection,props.scanningOrigin,
     candidateClusterIndex,candidatesById,placeClusterIndex,placesById,osmViewport,revision,zoom]);
 
   return <div ref={container} className="site-map google-place-map" role="region" aria-label="Google 3D locations map"

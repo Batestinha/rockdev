@@ -1,36 +1,40 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import Fastify from 'fastify';
 import sharp from 'sharp';
+import {PublishedRasterReader} from '@topomare/rockdev-map-delivery';
 import {LnegMapService,lnegLayer} from '../src/rockdev/lneg-map-service.js';
 import {MapLayerService} from '../src/rockdev/map-layer-service.js';
 import {registerMapLayerRoutes} from '../src/rockdev/map-layer-routes.js';
 
 afterEach(()=>{vi.restoreAllMocks();vi.unstubAllGlobals();});
 describe('LNEG geological sheets',()=>{
-  it('uses the official row/column tile order, bounds and deduplicates image reads',async()=>{
-    const png=await sharp({create:{width:256,height:256,channels:4,background:'#234567'}}).png().toBuffer();
-    const fetcher=vi.fn(async()=>new Response(Uint8Array.from(png)));vi.stubGlobal('fetch',fetcher);
-    const service=new LnegMapService();
-    const [a,b]=await Promise.all([service.tile(8,120,99),service.tile(8,120,99)]);
-    expect(a).toEqual(b);expect(fetcher).toHaveBeenCalledTimes(1);
-    expect(String(fetcher.mock.calls[0]?.[0])).toBe('https://sig.lneg.pt/server/rest/services/CGP50k/MapServer/tile/8/99/120');
-    await expect(service.tile(8,256,99)).rejects.toThrow(/coordinates/);
-    expect(lnegLayer('0')).toMatchObject({delivery:'LIVE',offlineAllowed:false,kind:'GEOLOGY',provider:{scale:50000}});
+  it('renders retained local tiles, pins the independent revision and never fetches the public API',async()=>{
+    const fetcher=vi.fn();vi.stubGlobal('fetch',fetcher);
+    const pixels=Buffer.alloc(256*256*4);for(let i=0;i<pixels.length;i+=4){pixels[i]=35;pixels[i+1]=69;pixels[i+2]=103;pixels[i+3]=255;}
+    const reader=vi.spyOn(PublishedRasterReader.prototype,'artifactPixels').mockResolvedValue(pixels);
+    const artifact={key:`discovery/artifacts/sha256/aa/${'a'.repeat(64)}`,sha256:'a'.repeat(64),byteSize:100,mediaType:'application/vnd.pmtiles'};
+    const query=vi.fn(async()=>({rows:[{tiles:{artifact,minimumZoom:8,maximumZoom:15}}]}));
+    const service=new LnegMapService({query} as never);
+    const a=await service.tile('41',8,120,99),b=await service.tile('41',8,120,99);
+    expect(a).toEqual(b);expect(query).toHaveBeenCalledTimes(1);expect(reader).toHaveBeenCalledWith(artifact,8,120,99);
+    expect((await sharp(a).raw().toBuffer()).subarray(0,4)).toEqual(Buffer.from([35,69,103,255]));
+    expect(query.mock.calls[0]?.[1]?.[0]).toBe('41');expect(fetcher).not.toHaveBeenCalled();
+    await expect(service.tile('41',8,256,99)).rejects.toThrow(/coordinates/);
+    expect(lnegLayer('41',true)).toMatchObject({delivery:'IMMUTABLE',offlineAllowed:true,revision:'41',kind:'GEOLOGY',provider:{scale:50000}});
   });
-  it('returns sheet metadata and unpublished gaps without inventing geological measurements',async()=>{
-    const fetcher=vi.fn(async()=>Response.json({features:[{attributes:{Codigo:'38-B',Nome:'Setúbal',Ano:1994,Edicao:'2ª edição',Digital:'Sim',FileCarta:1,FileNoticia:1}}]}));
-    vi.stubGlobal('fetch',fetcher);
-    const result=await new LnegMapService().inspect('0',[[-8.9,38.5]]);
-    expect(result.samples[0]).toMatchObject({status:'COMPLETE',value:null,sheets:[{code:'38-B',year:1994,published:true,
-      url:'https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/38-B'}]});
-    fetcher.mockImplementation(async()=>Response.json({features:[]}));
-    expect((await new LnegMapService().inspect('0',[[-8,40]])).samples[0]?.status).toBe('UNAVAILABLE');
+  it('uses the retained sheet index for document-only coverage without inventing measurements',async()=>{
+    const query=vi.fn(async()=>({rows:[{code:'38-B',metadata:{title:'Setúbal',year:1994,edition:'2ª edição',status:'DOCUMENTS',
+      sourcePage:'https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/38-B'},originals:[{kind:'NOTES'}]}]}));
+    const service=new LnegMapService({query} as never),result=await service.inspect('12',[[-8.9,38.5]]);
+    expect(result.samples[0]).toMatchObject({status:'COMPLETE',value:null,sheets:[{code:'38-B',year:1994,published:true,hasExplanatoryNotes:true}]});
+    query.mockResolvedValue({rows:[]});expect((await service.inspect('12',[[-8,40]])).samples[0]?.status).toBe('UNAVAILABLE');
+    await expect(service.inspect('12',[[-8,40],[-9,39]])).rejects.toThrow(/one geological location/);
   });
-  it('rejects oversized responses and non-map upstream content',async()=>{
-    vi.stubGlobal('fetch',vi.fn(async()=>new Response('too large',{headers:{'content-length':'3000000'}})));
-    await expect(new LnegMapService().tile(8,120,99)).rejects.toThrow(/byte budget/);
-    vi.stubGlobal('fetch',vi.fn(async()=>new Response('<html>provider error</html>')));
-    await expect(new LnegMapService().tile(8,120,99)).rejects.toThrow();
+  it('bounds overlapping sheet reads and returns transparent pixels outside retained coverage',async()=>{
+    const query=vi.fn(async()=>({rows:Array(17).fill({tiles:{}})})),service=new LnegMapService({query} as never);
+    await expect(service.tile('4',8,120,99)).rejects.toThrow(/source budget/);
+    query.mockResolvedValue({rows:[]});
+    const bytes=await sharp(await service.tile('4',8,120,99)).raw().toBuffer();expect(bytes.every(b=>b===0)).toBe(true);
   });
 });
 describe('map delivery boundary',()=>{

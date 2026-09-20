@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 import uuid
+from unittest.mock import patch,Mock
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 try:
@@ -228,6 +229,26 @@ class DiscoveryLearningTests(unittest.TestCase):
         predictions=[{"kind":"BOULDER","box":[0,0,4,4],"score":.8},{"kind":"BOULDER","box":[.2,.2,4.2,4.2],"score":.7},
                      {"kind":"BOULDER","box":[5,0,9,4],"score":.9},{"kind":"LOW_CLIFF","box":[0,0,4,4],"score":.6}]
         self.assertEqual(len(ml.suppress(predictions)),3)
+
+    def test_no_inference_when_only_halo_pixels_remain_valid(self):
+        for modality in ['LIDAR','VISUAL']:
+            with self.subTest(modality=modality):
+                path=self.root/(modality+'-masked.tif')
+                values=np.ones((1 if modality=='LIDAR' else 3,128,128),dtype=np.float32)
+                values[:,32:96,32:96]=-9999
+                with rasterio.open(path,'w',driver='GTiff',height=128,width=128,count=len(values),dtype='float32',crs='EPSG:3763',transform=self.transform,nodata=-9999) as raster:
+                    raster.write(values);raster.update_tags(policy_mask_sha256='b'*64,source_valid_core_pixels='4096',policy_excluded_core_pixels='4096',eligible_valid_core_pixels='0')
+                model={'architecture':'TERRAIN_FCN_V1','sha256':'c'*64,'snapshotSha256':'d'*64,'modelVersion':'fixture'} if modality=='LIDAR' else None
+                request={'modality':modality,'analysisPath':str(path),'sourceId':'fixture','sourceSha256':self.source_sha,
+                    'coreBounds':[-89984,-140048,-89952,-140016],'configuration':{'terrainWindowPixels':128,'visualWindowPixels':128},'maxSeconds':60}
+                if model:request['model']=model
+                fake=Mock();fake.eval.return_value=fake
+                with patch.object(ml,'load_model',return_value=fake),patch.object(ml,'OwlBootstrap',return_value=fake),patch.object(ml,'predict_terrain',side_effect=AssertionError('No owned valid core pixels')) as predict:
+                    fake.predict_with_surfaces.side_effect=AssertionError('No owned valid core pixels')
+                    result=ml.scan(request,self.root,self.root,self.root/('scan-empty-'+modality),'sha256:'+'f'*64)
+                    predict.assert_not_called();fake.predict_with_surfaces.assert_not_called()
+                self.assertEqual(result['status'],'COMPLETED');self.assertEqual(result['run']['candidates'],[])
+                self.assertEqual(result['run']['statistics']['eligibleValidCorePixels'],0)
 
     def test_visual_rock_must_beat_furniture_for_the_same_object(self):
         logits=torch.full((4,len(ml.OWL_ROCK_PROMPTS)+len(ml.OWL_DISTRACTOR_PROMPTS)),-8.)

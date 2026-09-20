@@ -777,7 +777,8 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v5/rockdev/map-packs", async (request, reply) =>
+  for(const version of [5,6]){
+  server.post(`/v${version}/rockdev/map-packs`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try {
@@ -785,12 +786,12 @@ export function createServer(input: {
         return reply.code(result.replayed?200:202).send(result.pack);
       } catch(error) {return domainError(error,reply);}
     }));
-  server.get("/v5/rockdev/map-packs/:packId", async (request,reply) =>
+  server.get(`/v${version}/rockdev/map-packs/:packId`, async (request,reply) =>
     authorized(request,reply,"rockdev.view",async(actor)=>{
       const {packId}=z.object({packId:UuidSchema}).strict().parse(request.params);
       try{return await nationalMapPacks.read(actor.topomareUserId,packId);}catch(error){return domainError(error,reply);}
     }));
-  server.get("/v5/rockdev/map-packs/:packId/file", async (request,reply) =>
+  server.get(`/v${version}/rockdev/map-packs/:packId/file`, async (request,reply) =>
     authorized(request,reply,"rockdev.view",async(actor)=>{
       const {packId}=z.object({packId:UuidSchema}).strict().parse(request.params);
       try {
@@ -801,6 +802,8 @@ export function createServer(input: {
           .type("application/vnd.topomare.rockdev-map-pack").send();
       } catch(error){return domainError(error,reply);}
     }));
+
+  }
 
   registerDiscoveryRoutes({server,pool:input.pool,places,authorize:authorized,domainError,
     service:discovery,mediaGateway:input.rockdevMediaGateway,

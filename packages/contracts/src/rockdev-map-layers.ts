@@ -1,3 +1,4 @@
+import {ScanPolicyCoverageSchema} from './rockdev-scanning-plan.js';
 import { z } from "zod";
 import { IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { RockdevGeoJsonAreaSchema } from "./rockdev-map.js";
@@ -31,7 +32,7 @@ export const MapPublicationReceiptSchema = z.object({
   derivation: z.literal(MAP_PRODUCT_DERIVATION), modality: DiscoveryModalitySchema,
   coreBounds: z.tuple([z.number().finite(), z.number().finite(), z.number().finite(), z.number().finite()]),
   footprint: RockdevGeoJsonAreaSchema,
-  validCorePixels: z.number().int().nonnegative(), totalCorePixels: z.number().int().positive(),
+  validCorePixels: z.number().int().nonnegative(),policyCoverage:ScanPolicyCoverageSchema.optional(), totalCorePixels: z.number().int().positive(),
   products: z.array(MapProductSchema).max(5),
   terrainStatistics:z.object({meanSlopeDegrees:z.number().min(0).max(90),roughnessMetres:z.number().finite().nonnegative(),validPixels:z.number().int().positive()}).strict().optional(),
   imageDigest: z.string().regex(/^sha256:[a-f0-9]{64}$/u), resources: DiscoveryResourceUsageSchema,

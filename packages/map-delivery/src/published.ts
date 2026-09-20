@@ -48,6 +48,22 @@ export class PublishedRasterReader {
     }
     return value;
   }
+  async verifyRasterArchive(artifact:DiscoveryArtifact,min:number,max:number){
+    const archive=await this.archive(artifact),h=await archive.getHeader();
+    if(h.tileType!==TileType.Png||h.minZoom!==min||h.maxZoom!==max||h.numAddressedTiles<1||h.numAddressedTiles>100000||h.jsonMetadataLength>65536)
+      throw Error('Local raster archive differs from its declared product');
+    for(const [offset,length] of [[h.rootDirectoryOffset,h.rootDirectoryLength],[h.jsonMetadataOffset,h.jsonMetadataLength],
+      [h.leafDirectoryOffset,h.leafDirectoryLength],[h.tileDataOffset,h.tileDataLength]])
+      if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset!<0||length!<0||offset!+length!>artifact.byteSize)
+        throw Error('Local raster archive section exceeds its bound');
+  }
+  async artifactPixels(artifact:DiscoveryArtifact,z:number,x:number,y:number){
+    const tile=await(await this.archive(artifact)).getZxy(z,x,y);if(!tile)return;
+    if(tile.data.byteLength>2*1024**2)throw Error('Local raster PNG exceeds its bound');
+    const image=sharp(Buffer.from(tile.data),{limitInputPixels:256*256,failOn:'warning'}),metadata=await image.metadata();
+    if(metadata.width!==256||metadata.height!==256)throw Error('Local raster must contain 256-pixel PNGs');
+    return image.ensureAlpha().raw().toBuffer();
+  }
   async verifyProduct(receipt:MapPublicationReceipt,product:MapProduct,values=false) {
     const artifact=values?product.values:product.display;
     if(!artifact)throw Error('Numeric map product is missing its archive');

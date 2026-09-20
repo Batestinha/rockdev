@@ -31,6 +31,7 @@ export async function priorityRulesStatus(db:DiscoveryDatabase,previewRevision?:
 export async function previewPriorityRules(pool:DatabasePool,actor:string,raw:unknown) {
   const request=PriorityRulesSaveSchema.parse(raw),sha=discoveryDigest({actor,request});
   return discoveryTransaction(pool,async c=>{
+    await rejectLegacyPriorityChange(c);
     await c.query("SELECT pg_advisory_xact_lock(hashtextextended('discovery-priority-rules',0))");
     const previous=(await c.query('SELECT revision::int,request_sha256 FROM rockdev.discovery_priority_rule_sets WHERE request_id=$1',[request.requestId])).rows[0];
     if(previous){if(previous.request_sha256!==sha)discoveryFail('priority_request_conflict','This request identifies another rule preview');return {revision:previous.revision};}
@@ -54,6 +55,7 @@ export async function previewPriorityRules(pool:DatabasePool,actor:string,raw:un
 export async function applyPriorityRules(pool:DatabasePool,actor:string,raw:unknown) {
   const input=z.object({revision:z.number().int().positive(),expectedRevision:z.number().int().nonnegative()}).strict().parse(raw);
   return discoveryTransaction(pool,async c=>{
+    await rejectLegacyPriorityChange(c);
     const current=(await c.query('SELECT current_revision::int FROM rockdev.discovery_priority_control FOR UPDATE')).rows[0]!.current_revision;
     if(current===input.revision)return {recorded:true,revision:current};
     if(current!==input.expectedRevision)discoveryFail('priority_revision_conflict','The rules changed. Reload before applying this preview.');
@@ -86,7 +88,8 @@ export async function advancePriorityEvaluation(pool:DatabasePool,raw:unknown) {
     const boundary=(await c.query('SELECT id FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1')).rows[0];
     const control=(await c.query('SELECT seed_boundary_id FROM rockdev.discovery_priority_control FOR UPDATE')).rows[0]!;
     let seeded=true;
-    if(boundary&&control.seed_boundary_id!==boundary.id){
+    const planActive=(await c.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount;
+    if(!planActive&&boundary&&control.seed_boundary_id!==boundary.id){
       const areas=(await c.query(`SELECT id FROM rockdev.national_acquisition_cells a
         WHERE NOT EXISTS(SELECT 1 FROM rockdev.discovery_priority_seed_areas s WHERE s.boundary_id=$1 AND s.cell_id=a.id)
         ORDER BY a.cell_y DESC,a.cell_x LIMIT 16`,[boundary.id])).rows.map(r=>r.id as string);
@@ -131,6 +134,18 @@ export async function advancePriorityEvaluation(pool:DatabasePool,raw:unknown) {
 }
 
 export async function freezeAcquisitionPriority(db:DiscoveryDatabase,cellId:string) {
+  const active=(await db.query<{execution_id:string}>("SELECT execution_id FROM rockdev.scanning_control WHERE execution_id IS NOT NULL")).rows[0];
+  if(active){
+    const decision=(await db.query(`SELECT jsonb_build_object('ordering',rockdev.discovery_geographic_acquisition_order(a),
+      'manualRequestIds',coalesce((SELECT jsonb_agg(m.request_id ORDER BY m.request_id) FROM rockdev.scanning_manual_cells m
+        JOIN rockdev.scanning_manual_batches b ON b.id=m.request_id WHERE b.inputs->>'acquisitionPlanId'=a.plan_id::text
+        AND m.state IN ('PENDING','BLOCKED') AND m.cell_x*512<(a.cell_x+1)*8000 AND (m.cell_x+1)*512>a.cell_x*8000
+        AND m.cell_y*512<(a.cell_y+1)*8000 AND (m.cell_y+1)*512>a.cell_y*8000),'[]')) decision
+      FROM rockdev.national_acquisition_cells a WHERE a.id=$1`,[cellId])).rows[0]?.decision;
+    if(decision)await db.query(`INSERT INTO rockdev.scanning_acquisition_decisions(acquisition_cell_id,execution_id,decision_sha256,decision)
+      VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,[cellId,active.execution_id,discoveryDigest(decision),JSON.stringify(decision)]);
+    return;
+  }
   await db.query(`INSERT INTO rockdev.discovery_priority_acquisition_cells(acquisition_cell_id,cell_x,cell_y,decision)
     SELECT a.id,x,y,jsonb_build_object('score',coalesce(s.score,0),'reasons',coalesce(s.reasons,'[]'),'revision',p.effective_revision,'frozen',true,'geographic',rockdev.discovery_geographic_cell_order(x,y))
     FROM rockdev.national_acquisition_cells a CROSS JOIN rockdev.discovery_priority_control p
@@ -140,11 +155,13 @@ export async function freezeAcquisitionPriority(db:DiscoveryDatabase,cellId:stri
     WHERE a.id=$1 ON CONFLICT DO NOTHING`,[cellId]);
 }
 export async function freezeJobPriority(db:DiscoveryDatabase,jobId:string) {
+  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return;
   await db.query(`INSERT INTO rockdev.discovery_priority_job_decisions(job_id,decision)
     SELECT id,rockdev.discovery_job_priority(j)||jsonb_build_object('frozen',true,'geographic',rockdev.discovery_geographic_job_order(j)) FROM rockdev.discovery_jobs j
     WHERE id=$1 AND kind<>'REFRESH_PRIORITIES' ON CONFLICT DO NOTHING`,[jobId]);
 }
 export async function refreshCellPriority(db:DiscoveryDatabase,x:number,y:number) {
+  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return;
   await db.query(`WITH v AS MATERIALIZED (SELECT p.effective_revision revision,
     rockdev.discovery_priority_evaluate($1,$2,r.rules) d FROM rockdev.discovery_priority_control p
     JOIN rockdev.discovery_priority_rule_sets r ON r.revision=p.effective_revision)
@@ -154,6 +171,7 @@ export async function refreshCellPriority(db:DiscoveryDatabase,x:number,y:number
       unknown_rules=excluded.unknown_rules,matched_rules=excluded.matched_rules,evaluated_at=clock_timestamp()`,[x,y]);
 }
 export async function hasDynamicPriorityRules(db:DiscoveryDatabase) {
+  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return false;
   return Boolean((await db.query(`SELECT 1 FROM rockdev.discovery_priority_control p
     JOIN rockdev.discovery_priority_rule_sets r ON r.revision=p.effective_revision,
     jsonb_array_elements(r.rules) rule,jsonb_array_elements(rule->'conditions') condition
@@ -186,6 +204,7 @@ async function cacheAcquisitionScores(db:DiscoveryDatabase,revision:number) {
     ORDER BY a.id,s.score DESC,s.cell_x,s.cell_y ON CONFLICT(revision,cell_id) DO UPDATE SET decision=excluded.decision`,[revision]);
 }
 export async function pendingPriorityInputRefresh(db:DiscoveryDatabase) {
+  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return false;
   return Boolean((await db.query(`SELECT 1 FROM rockdev.discovery_priority_control p
     JOIN rockdev.discovery_priority_rule_sets r ON r.revision=p.current_revision
     WHERE EXISTS(SELECT 1 FROM jsonb_array_elements(r.rules) q WHERE (q->>'enabled')::boolean)
@@ -209,8 +228,14 @@ export async function queuePriorityInputRefresh(pool:DatabasePool) {
   });
 }
 export async function finishPriorityEvaluation(db:DiscoveryDatabase,revision:number) {
+  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)return;
   await db.query(`UPDATE rockdev.discovery_priority_control p SET effective_revision=$1 FROM rockdev.discovery_priority_rule_sets r
     WHERE r.revision=$1 AND r.automatic AND p.current_revision=$1`,[revision]);
+}
+async function rejectLegacyPriorityChange(db:DiscoveryDatabase){
+  await db.query('SELECT singleton FROM rockdev.scanning_control FOR UPDATE');
+  if((await db.query('SELECT 1 FROM rockdev.scanning_control WHERE execution_id IS NOT NULL')).rowCount)
+    discoveryFail('scanning_plan_active','Edit the Scanning plan to change stage selection and priorities');
 }
 async function cancelObsoleteAutomaticEvaluations(db:DiscoveryDatabase) {
   await db.query(`UPDATE rockdev.discovery_jobs j SET state='CANCELLED',failure_code='PRIORITY_INPUTS_SUPERSEDED',lease_id=NULL,lease_until=NULL

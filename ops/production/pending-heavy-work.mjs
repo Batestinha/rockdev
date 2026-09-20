@@ -18,7 +18,8 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
     || await exists(`SELECT 1 FROM rockdev.dgt_acquisition_jobs job
       JOIN LATERAL (SELECT state FROM rockdev.dgt_acquisition_job_events
         WHERE job_id = job.id ORDER BY occurred_at DESC, recorded_at DESC, id DESC LIMIT 1) latest ON true
-      WHERE latest.state IN ('QUEUED','DOWNLOADING','VALIDATING','PUBLISHING','CANCEL_REQUESTED')
+      WHERE (latest.state<>'QUEUED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell WHERE cell.acquisition_job_id=job.id AND NOT rockdev.scanning_acquisition_allowed(cell.cell_x,cell.cell_y,cell.plan_id)))
+      AND latest.state IN ('QUEUED','DOWNLOADING','VALIDATING','PUBLISHING','CANCEL_REQUESTED')
         AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
           JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=job.id AND control.paused))`)
     || Boolean(await dgt.nextRetentionWork())
@@ -29,7 +30,7 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
   );
   const detectorClass = async (manual) => discoveryEnabled && await exists(`SELECT 1
     FROM rockdev.discovery_jobs j JOIN rockdev.national_processing_control p USING(territory)
-    WHERE (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES'))
+    WHERE rockdev.scanning_job_allowed(j) AND (NOT p.paused OR j.kind IN ('PUBLISH_MAP_LAYERS','REFRESH_PRIORITIES'))
       AND j.state IN ('QUEUED','RUNNING') AND j.retry_after<=clock_timestamp()
       AND (j.lease_until IS NULL OR j.lease_until<clock_timestamp())
       AND rockdev.discovery_manual_job(j) IS ${manual ? "TRUE" : "FALSE"}`);
@@ -53,10 +54,10 @@ export async function pendingHeavyWork(database, { dgt, discovery, nationalAcqui
   const mapPack = await exists(`SELECT 1 FROM rockdev.national_map_pack_work w
     JOIN rockdev.national_map_pack_requests r ON r.id=w.pack_id
     LEFT JOIN rockdev.national_map_pack_publications p ON p.pack_id=w.pack_id
-    WHERE (r.plan->>'schemaVersion'='5' AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp())
+    WHERE (r.plan->>'schemaVersion' IN ('5','6') AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp())
       OR (w.state IN ('READY','FAILED','EXPIRED') AND p.expires_at<=clock_timestamp() AND NOT EXISTS (
         SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=w.pack_id AND e.event='EXPIRED'))
-      OR (r.plan->>'schemaVersion'<>'5' AND w.state IN ('FAILED','EXPIRED') AND NOT EXISTS (
+      OR (r.plan->>'schemaVersion' NOT IN ('5','6') AND w.state IN ('FAILED','EXPIRED') AND NOT EXISTS (
         SELECT 1 FROM rockdev.national_map_pack_events e WHERE e.pack_id=w.pack_id AND e.detail->>'retirementStageComplete'='true'))`)
     || await exists(`SELECT 1 FROM rockdev.map_pack_requests_v2 r
       JOIN LATERAL (SELECT state FROM rockdev.map_pack_status_events_v2 WHERE pack_id=r.id ORDER BY id DESC LIMIT 1) latest ON true

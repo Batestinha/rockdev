@@ -3,6 +3,7 @@ import {PriorityCellSchema,PrioritySelectionGeometrySchema,PrioritySelectionResu
 import {z} from 'zod';
 import type {DiscoveryDatabase} from './discovery-support.js';
 import {discoveryFail} from './discovery-support.js';
+import {scanningInputs,policyMaskForCell} from './scanning-plan-service.js';
 
 const pending="state IN ('WAITING_DATA','QUEUED','RUNNING','WAITING_PUBLICATION','PUBLISHING','NEEDS_ATTENTION')";
 export async function resolvePrioritySelection(db:DiscoveryDatabase,raw:unknown) {
@@ -29,6 +30,23 @@ export async function resolvePrioritySelection(db:DiscoveryDatabase,raw:unknown)
 export async function previewPrioritySelection(db:DiscoveryDatabase,raw:unknown) {
   const cells=z.array(PriorityCellSchema).max(100).parse(raw);
   if(new Set(cells.map(c=>`${c.x}:${c.y}`)).size!==cells.length)discoveryFail('scan_cells_duplicate','Select each cell once');
+  const inputs=await scanningInputs(db);
+  if(inputs){
+    const pendingCount=Number((await db.query("SELECT count(*) n FROM rockdev.scanning_manual_cells WHERE state IN ('PENDING','BLOCKED')")).rows[0]!.n);
+    const rows=[];
+    for(const cell of cells){
+      const mask=await policyMaskForCell(db,[cell.x*512,cell.y*512,(cell.x+1)*512,(cell.y+1)*512],'EPSG:3763',256,inputs);
+      const detail=(await db.query('SELECT rockdev.scanning_cell_resolution($1,$2,$3,$4) d',
+        [cell.x,cell.y,JSON.stringify(inputs),JSON.stringify(mask)])).rows[0]!.d;
+      const state=detail.state==='SCANNED'?'READY':detail.state==='SKIPPED'?'SKIPPED':detail.state==='UNAVAILABLE'?'NO_DATA':
+        detail.state==='BLOCKED'?'NEEDS_ATTENTION':detail.reason==='SOURCE_REGISTRATION_PENDING'?'WAITING_DATA':
+          detail.reason==='MAP_PUBLICATION_PENDING'?'WAITING_PUBLICATION':'QUEUED';
+      const needs=state==='WAITING_DATA'?'DOWNLOAD':state==='QUEUED'?'SCAN':state==='WAITING_PUBLICATION'?'PUBLICATION':
+        state==='READY'?'READY':state==='NEEDS_ATTENTION'?'ATTENTION':'EXCLUDED';
+      rows.push({...cell,status:{state,reason:detail.reason??null,retryAt:null,published:detail.published??0,publicationTotal:detail.requiredScans??0},needs});
+    }
+    return PrioritySelectionPreviewSchema.parse({pending:pendingCount,additional:cells.length,limit:100,canSubmit:pendingCount+cells.length<=100,cells:rows});
+  }
   const pendingCount=Number((await db.query(`SELECT count(*) n FROM rockdev.discovery_manual_scan_cells WHERE ${pending}`)).rows[0]!.n);
   const rows=[];let additional=0;
   const statuses=(await db.query(`SELECT selected.x,selected.y,rockdev.discovery_cell_status(selected.x,selected.y) status,

@@ -22,6 +22,8 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
       evidence.resolutionMetres!==preparation.source.resolutionMetres||
       evidence.coreBounds.some((v,i)=>v!==preparation.cell.bounds[i]))
       discoveryFail("scan_empty_source_binding","empty-cell evidence differs from its requested source or cell");
+    if(preparation.scanPolicyMask && (evidence.policyCoverage?.maskSha256!==preparation.scanPolicyMask.sha256 || evidence.policyCoverage.eligibleValidCorePixels!==0))
+      discoveryFail('scan_empty_policy_binding','Empty evidence does not attest the issued policy mask');
     const [w,s,e,n]=preparation.cell.bounds,h=preparation.cell.haloMetres;
     const assets=preparation.source.assets.filter(a=>a.metricBounds[0]<e+h&&a.metricBounds[2]>w-h&&a.metricBounds[1]<n+h&&a.metricBounds[3]>s-h).map(a=>a.sha256).sort();
     if(JSON.stringify(assets)!==JSON.stringify([...evidence.sourceSha256s].sort())||artifact.mediaType!=="application/json"||
@@ -44,6 +46,8 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
       Math.abs(evidence.resolutionMetres-preparation.source.resolutionMetres)>1e-8||!evidence.coreBounds||
       evidence.coreBounds.some((value,index)=>Math.abs(value-preparation.cell.bounds[index]!)>1e-6))
       discoveryFail("scan_source_binding","scan evidence differs from its issued source, resolution or owned cell");
+    if(preparation.scanPolicyMask && run.statistics.policyMaskSha256!==preparation.scanPolicyMask.sha256)
+      discoveryFail('scan_mask_binding','Detector run does not attest the issued policy mask');
     const [w,s,e,n]=evidence.metricBounds,[cw,cs,ce,cn]=preparation.cell.bounds,pad=preparation.cell.haloMetres+evidence.resolutionMetres;
     if(!(w<e&&s<n&&e>cw&&w<ce&&n>cs&&s<cn&&w>=cw-pad&&s>=cs-pad&&e<=ce+pad&&n<=cn+pad))
       discoveryFail("scan_source_extent","prepared analysis raster is outside its issued cell and acquired halo");

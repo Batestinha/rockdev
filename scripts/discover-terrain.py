@@ -20,6 +20,7 @@ import time
 
 import numpy as np
 from scipy import ndimage as ndi
+from discovery_policy_mask import statistics as policy_statistics
 from shapely import make_valid
 from shapely.geometry import Point, mapping, shape
 import rasterio
@@ -108,12 +109,14 @@ def make_candidate(kind, x, y, footprint, crs, metrics, score, reasons, flags=()
         "score": round(float(np.clip(score, 0, 1)), 6), "reasonCodes": list(reasons), "reviewFlags": list(flags)}
 
 
-def terrain_arrays(elevation, valid, resolution):
+def terrain_arrays(elevation, valid, resolution, policy_masked=False):
     # Nodata cannot become an artificial cliff. Fill only for numerical kernels
     # and keep an eroded validity mask for all retained features.
     if not valid.any():
         return None
-    if valid.all():
+    if policy_masked:
+        filled = np.where(valid, elevation, np.nan).astype(np.float32)
+    elif valid.all():
         filled = elevation.astype(np.float32)
     else:
         indices = ndi.distance_transform_edt(~valid, return_distances=False, return_indices=True)
@@ -204,10 +207,10 @@ def boulders(elevation, valid, slope, affine, crs, c, height_rejections=None):
     prominence = np.zeros(elevation.shape, dtype=np.float32)
     for radius_metres in (2., 4., 8.):
         width = 2 * math.ceil(radius_metres/resolution) + 1
-        floor = ndi.minimum_filter(elevation, size=width, mode="nearest")
+        floor = ndi.minimum_filter(np.where(valid, elevation, np.inf), size=width, mode="nearest")
         background = ndi.maximum_filter(floor, size=width, mode="nearest")
         np.maximum(prominence, elevation-background, out=prominence)
-    usable = ndi.binary_erosion(valid, iterations=max(1, math.ceil(8/resolution)), border_value=0)
+    usable = ndi.binary_erosion(valid, iterations=max(1, math.ceil((16 if np.isnan(elevation).any() else 8)/resolution)), border_value=0)
     mask = usable & (prominence >= .5)
     # A residual maximum on a monotone cliff face is not an object summit.
     # Require an actual local topographic high, independently of background
@@ -540,8 +543,8 @@ def aprons(elevation, valid, slope, affine, crs, c, keep_bounds):
     return list(output.values())
 
 
-def scan_window(elevation, valid, affine, crs, c, keep_bounds, height_rejections=None):
-    values = terrain_arrays(elevation, valid, abs(affine.a))
+def scan_window(elevation, valid, affine, crs, c, keep_bounds, height_rejections=None, policy_masked=False):
+    values = terrain_arrays(elevation, valid, abs(affine.a), policy_masked)
     if values is None:
         return []
     filled, slope, gx, gy = values
@@ -585,6 +588,7 @@ def run(request):
         resolution = dataset.res[0]
         if crs not in CRS or dataset.count != 1 or dataset.nodata is None or not .1 <= resolution <= 2 or abs(dataset.res[1]-resolution) > 1e-6:
             raise ValueError("discovery requires native square metric DTM pixels")
+        mask_statistics = policy_statistics(dataset.tags())
         digest_tag = dataset.tags().get("source_manifest_sha256")
         if digest_tag and digest_tag != request["sourceSha256"]:
             raise ValueError("prepared raster differs from source evidence")
@@ -610,12 +614,14 @@ def run(request):
                 local_affine = dataset.window_transform(window)
                 try:
                     core_window = from_bounds(*keep, local_affine).round_offsets().round_lengths().intersection(Window(0, 0, data.shape[1], data.shape[0]))
-                    covered_core_cells += int(np.count_nonzero(valid[core_window.toslices()]))
+                    owned_valid = int(np.count_nonzero(valid[core_window.toslices()]))
+                    covered_core_cells += owned_valid
+                    if owned_valid == 0: continue
                 except rasterio.errors.WindowError:
                     pass
                 if min(data.shape) < 8 or not valid.any():
                     continue
-                candidates = scan_window(data.data, valid, local_affine, crs, c, keep, height_rejections)
+                candidates = scan_window(data.data, valid, local_affine, crs, c, keep, height_rejections, bool(mask_statistics))
                 windows += 1
                 for candidate in candidates:
                     if resolution > .5:
@@ -630,7 +636,7 @@ def run(request):
         return {"schemaVersion": 1, "contract": "topomare.rockdev.discovery-native-run.v1", "modality": "LIDAR", "engine": "GEOMETRY",
             "sourceEvidence": {"sourceId": request["sourceId"], "sourceSha256": request["sourceSha256"], "crs": crs,
                 "resolutionMetres": resolution, "metricBounds": list(dataset.bounds), "coreBounds": list(core)},
-            "candidates": candidates, "statistics": {"windows": windows, "candidates": len(candidates),
+            "candidates": candidates, "statistics": {**mask_statistics, "windows": windows, "candidates": len(candidates),
                 "minimumBoulderHeightMetres": c["minimumBoulderHeightMetres"], "maximumBoulderHeightMetres": c["maximumBoulderHeightMetres"],
                 "minimumLowCliffHeightMetres": c["minimumLowCliffHeightMetres"], "maximumLowCliffHeightMetres": c["maximumLowCliffHeightMetres"],
                 "apronPolicy": "connected-gentle-base-v1", "apronMinimumSourceHeightExclusiveMetres": c["minimumRockfallSourceHeightExclusiveMetres"],

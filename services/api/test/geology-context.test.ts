@@ -16,10 +16,10 @@ describe('mapped geological context',()=>{
     expect(selectFinestGeology([])).toMatchObject({status:'MISSING',units:[],degradedFallback:false});
   });
   it('returns mapped unit names and ages for each requested coordinate',async()=>{
-    const db={query:vi.fn(async()=>({rows:[{index:0,unit_id:'CGP1M:1',source_id:'lneg-cgp1m',
+    const db={query:vi.fn().mockResolvedValue({rows:[]}).mockResolvedValueOnce({rows:[{index:0,unit_id:'CGP1M:1',source_id:'lneg-cgp1m',
       source_sha256:'a'.repeat(64),scale_denominator:1_000_000,boundary:false,
       properties:{normalized:{unitName:'Granite',representativeLithology:'granite'},
-        original:{'geUnit.representativeAge_label':'Carboniferous'}}}]}))};
+        original:{'geUnit.representativeAge_label':'Carboniferous'}}}]})};
     const response=await new GeologyContextService(db as never).atPoints({coordinates:[[-9.1,38.4],[-9.2,38.5]]});
     expect(response.samples).toMatchObject([
       {status:'MAPPED',degradedFallback:true,units:[{name:'Granite',lithology:'granite',age:'Carboniferous'}]},

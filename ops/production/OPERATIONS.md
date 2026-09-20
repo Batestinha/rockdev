@@ -1,6 +1,7 @@
 # Production release, recovery, and cutover
 
-For an existing place-epoch-2 installation, use the [current discovery upgrade](../discovery/README.md).
+For local cartas and configurable scanning stages, use the [current scanning upgrade](../discovery/LOCAL-GEOLOGY-SCANNING.md).
+For an existing place-epoch-2 installation, also see the [discovery upgrade](../discovery/README.md).
 This runbook also documents greenfield Linux/amd64, single-host Compose deployment. Platform remains the
 only public gateway and RockDB remains the only canonical Catalog. Keep all four Platform routes
 closed, or restricted to the deployment runner, until the staged cutover section. No production
@@ -34,8 +35,8 @@ Register verified native sources through the v5 source workflow; automatic DGT a
 both terrain and orthophotos. Human boulder records queue source windows for both modalities, and
 reviewed annotations supply immutable training truth. Learning needs 50 positives and 50 negatives
 in three independent training areas for each class/modality. Promotion needs the separate test-set
-quality gate. Inspect learning history, pause, or roll back through Admin. Geology only vetoes strong
-unsuitable-only contexts; missing or mixed coverage never vetoes. Historical detector receipts and
+quality gate. Inspect learning history, pause, or roll back through Admin. Geology excludes qualified unsuitable portions using the same partial-mask path as urban areas;
+unknown, mixed and uncertain contact areas remain eligible. Historical detector receipts and
 expired portable-pack deletion ledgers remain retained, with no retired build or detector worker.
 
 ```sh

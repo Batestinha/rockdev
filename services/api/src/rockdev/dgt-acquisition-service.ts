@@ -693,7 +693,7 @@ export class RockdevDgtAcquisitionService {
             AND event.target_id = request.id::text
         )
       AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell JOIN rockdev.national_processing_control control ON control.territory='MAINLAND'
-        WHERE cell.preview_id=request.id AND control.paused)
+        WHERE cell.preview_id=request.id AND (control.paused OR NOT rockdev.scanning_acquisition_allowed(cell.cell_x,cell.cell_y,cell.plan_id)))
       ORDER BY request.requested_at, request.id LIMIT 1
     `);
     const row = result.rows[0];
@@ -737,6 +737,7 @@ export class RockdevDgtAcquisitionService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query('SELECT singleton FROM rockdev.scanning_control FOR UPDATE');
       await client.query(
         "SELECT pg_advisory_xact_lock(hashtextextended('rockdev:dgt:global-network-job', 0))",
       );
@@ -756,6 +757,7 @@ export class RockdevDgtAcquisitionService {
     `);
       const result = await client.query<JobDbRow>(`${this.jobQuery()}
       WHERE job.id = coalesce($1::uuid, job.id)
+        AND (latest.state<>'QUEUED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell WHERE cell.acquisition_job_id=job.id AND NOT rockdev.scanning_acquisition_allowed(cell.cell_x,cell.cell_y,cell.plan_id)))
         AND latest.state IN ('QUEUED', 'DOWNLOADING', 'VALIDATING', 'PUBLISHING', 'CANCEL_REQUESTED')
       AND (latest.state='CANCEL_REQUESTED' OR NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
         JOIN rockdev.national_processing_control control ON control.territory='MAINLAND' WHERE cell.acquisition_job_id=job.id AND control.paused))

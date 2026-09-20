@@ -7,12 +7,14 @@ export function AppShell({
   subtitle,
   userName,
   showSignOut = true,
+  actions,
   children,
 }: {
   title: string;
   subtitle: string;
   userName: string;
   showSignOut?: boolean;
+  actions?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -37,6 +39,7 @@ export function AppShell({
           <Typography.Text style={{ color: "#c5d9d0", fontSize: 12 }}>{subtitle}</Typography.Text>
         </div>
         <Space wrap>
+          {actions}
           <Typography.Text style={{ color: "white" }}>{userName}</Typography.Text>
           {showSignOut ? <SignOutButton /> : null}
         </Space>

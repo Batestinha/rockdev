@@ -1,0 +1,8 @@
+# Build from retained, hash-bound data. Application code is supplied only by the
+# tested operator image; no repository or data source is mounted in production.
+ARG ROCKDEV_OPERATOR_IMAGE
+FROM ${ROCKDEV_OPERATOR_IMAGE}
+COPY --chown=62004:62004 seed /seed
+USER 0:0
+ENV ROCKDEV_DEPLOYMENT_MODE=production
+ENTRYPOINT ["node", "--import", "tsx", "scripts/local-geospatial-release-operator.ts"]

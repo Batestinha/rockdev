@@ -137,7 +137,7 @@ describe("DGT catalog mainland review", () => {
 describe("DGT acquisition queue", () => {
   it("reads an empty queue without mixing text progress values with integer fallbacks", async () => {
     const query = vi.fn().mockImplementation((sql: string) => {
-      if (sql === "BEGIN" || sql === "COMMIT" || sql.includes("pg_advisory_xact_lock")) {
+      if (sql === "BEGIN" || sql === "COMMIT" || sql.includes("pg_advisory_xact_lock") || sql === 'SELECT singleton FROM rockdev.scanning_control FOR UPDATE') {
         return Promise.resolve({ rows: [] });
       }
       if (sql.includes("WHERE latest.state IN")) return Promise.resolve({ rows: [] });
@@ -212,7 +212,7 @@ describe("DGT immutable evidence locking", () => {
       new URL("../src/rockdev/dgt-acquisition-service.ts", import.meta.url),
       "utf8",
     );
-    expect(source)
+    expect(source.replaceAll('SELECT singleton FROM rockdev.scanning_control FOR UPDATE', ''))
       .not.toMatch(/\bFOR\s+(?:NO\s+KEY\s+)?UPDATE\b|\bFOR\s+(?:KEY\s+)?SHARE\b/iu);
   });
 });

@@ -14,13 +14,13 @@ const eligible = `SELECT DISTINCT ON (j.id) j.id,j.payload,j.territory,j.priorit
   CROSS JOIN LATERAL (SELECT min(value::text)::jsonb raster,count(*) n
     FROM jsonb_array_elements(coalesce(r.receipt->'artifacts','[]')) a(value)
     WHERE value->>'mediaType'='image/tiff') a
-  WHERE j.kind='SCAN' AND (j.payload ? 'terrain')<>(j.payload ? 'imagery') AND a.n=1
+  WHERE rockdev.scanning_publication_allowed(j) AND j.kind='SCAN' AND (j.payload ? 'terrain')<>(j.payload ? 'imagery') AND a.n=1
     AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs m WHERE m.kind='PUBLISH_MAP_LAYERS'
       AND m.payload->>'scanJobId'=j.id::text AND m.payload->'raster'->>'sha256'=a.raster->>'sha256')
   ORDER BY j.id,r.created_at DESC`;
 const emptyCells=`SELECT j.id,j.payload,r.receipt FROM rockdev.discovery_jobs j
   JOIN rockdev.discovery_receipts r ON r.job_id=j.id AND r.receipt->>'status'='NO_DATA'
-  WHERE j.kind='SCAN' AND j.state='NO_DATA' AND (j.payload ? 'terrain')<>(j.payload ? 'imagery')
+  WHERE rockdev.scanning_publication_allowed(j) AND j.kind='SCAN' AND j.state='NO_DATA' AND (j.payload ? 'terrain')<>(j.payload ? 'imagery')
     AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_map_publications p WHERE p.scan_job_id=j.id)
   ORDER BY j.id,r.created_at DESC`;
 
@@ -41,7 +41,7 @@ export async function queueMapPublications(client: PoolClient) {
     const receipt=MapPublicationReceiptSchema.parse({schemaVersion:1,contract:'topomare.rockdev.map-publication.v1',status:'COMPLETED',
       scanJobId:row.id,sourceSha256:preparation.sourceManifestSha256,rasterSha256:empty.artifact.sha256,derivation:MAP_PRODUCT_DERIVATION,
       modality,coreBounds:preparation.cell.bounds,footprint,validCorePixels:0,totalCorePixels:Math.round(512/resolution)**2,
-      products:[],imageDigest:row.receipt.imageDigest,resources:row.receipt.resources});
+      products:[],...(empty.evidence.policyCoverage?{policyCoverage:empty.evidence.policyCoverage}:{}),imageDigest:row.receipt.imageDigest,resources:row.receipt.resources});
     await client.query(`INSERT INTO rockdev.discovery_map_publications
       (job_id,scan_job_id,source_sha256,modality,native_crs,cell_x,cell_y,native_resolution,valid_core_pixels,total_core_pixels,geography,receipt)
       VALUES($1,$1,$2,$3,$4,$5,$6,$7,0,$8,ST_Multi(ST_SetSRID(ST_GeomFromGeoJSON($9),4326)),$10) ON CONFLICT DO NOTHING`,
@@ -65,6 +65,8 @@ export async function publishMapProducts(client:PoolClient,jobId:string,payload:
       receipt.rasterSha256!==payload.raster.sha256 || receipt.modality!==payload.modality ||
       discoveryDigest(receipt.coreBounds)!==discoveryDigest(preparation.cell.bounds) || receipt.derivation!==payload.derivation)
     discoveryFail("map_publication_binding","Map products differ from the issued source and owned core");
+  if(preparation.scanPolicyMask && (receipt.policyCoverage?.maskSha256!==preparation.scanPolicyMask.sha256 || receipt.policyCoverage.eligibleValidCorePixels!==receipt.validCorePixels))
+    discoveryFail('map_policy_binding','Map publication does not bind the issued policy mask and remaining valid pixels');
   const [w,s,e,n]=preparation.cell.bounds,resolution=preparation.source.resolutionMetres;
   if (e-w!==512 || n-s!==512 || receipt.totalCorePixels!==Math.round(512/resolution)**2)
     discoveryFail("map_publication_area","Map product pixel statistics differ from the owned scan area");

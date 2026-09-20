@@ -1,0 +1,12 @@
+# Source acquisition and local carta derivation are operator jobs, never API fetches.
+ARG ROCKDEV_GEOSPATIAL_IMAGE
+FROM ${ROCKDEV_GEOSPATIAL_IMAGE}
+USER 0
+RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-por tesseract-ocr-eng \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /workspace
+COPY scripts/acquire-lneg-cartas.py scripts/acquire-lneg-index.py scripts/complete-lneg-downloads.py scripts/acquire-scanning-boundaries.py scripts/digest-lneg-cartas.py scripts/attach-carta-index.py scripts/build-lneg-geology-raster.py /workspace/scripts/
+COPY data/lneg/profiles /workspace/data/lneg/profiles
+ENV PYTHONDONTWRITEBYTECODE=1 OMP_THREAD_LIMIT=2
+USER 62004:62004
+ENTRYPOINT ["/opt/geospatial/bin/python"]

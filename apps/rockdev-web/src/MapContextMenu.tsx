@@ -1,7 +1,8 @@
 import {useLayoutEffect,useRef,useState} from 'react';
-import type {GeologyContextResponse,MapLayerInspection} from '@topomare/rockdev-contracts';
+import type {GeologyContextResponse,GeologyContextUnit,MapLayerInspection} from '@topomare/rockdev-contracts';
 export interface MapContextPoint {coordinate:[number,number];x:number;y:number}
-export function MapContextMenu({point,onClose,onOpenSheet,actions,geology,geologyLoading,geologyError,context,contextLoading,contextError}:{point:MapContextPoint;onClose:()=>void;
+export function MapContextMenu({point,onClose,onOpenSheet,onHighlightUnit,actions,geology,geologyLoading,geologyError,context,contextLoading,contextError}:{point:MapContextPoint;onClose:()=>void;
+  onHighlightUnit?:(unit:GeologyContextUnit)=>void;
   onOpenSheet?:(code:string)=>void;
   geology?:MapLayerInspection;geologyLoading?:boolean;geologyError?:string;
   context?:GeologyContextResponse['samples'][number];contextLoading?:boolean;contextError?:string;
@@ -29,15 +30,19 @@ export function MapContextMenu({point,onClose,onOpenSheet,actions,geology,geolog
     }}>
     <div className="map-context-coordinate">{point.coordinate[1].toFixed(6)}, {point.coordinate[0].toFixed(6)}</div>
     <div className="map-context-geology"><strong>Mapped geological unit</strong>
-      {contextLoading?<span>Reading mapped unit…</span>:contextError?<span>{contextError}</span>:context?.status==='MISSING'?<span>No verified mapped unit at this point.</span>:
+      {contextLoading?<span>Reading mapped unit…</span>:contextError?<span>{contextError}</span>:context?.status==='MISSING'&&!context.units.length?<span>No mapped unit at this point.</span>:
         context?.units.length?<div className="map-context-units">
+          {context.interpretation&&context.interpretation!=='VERIFIED'?<span>{context.interpretation==='UNKNOWN'?'Unknown printed region':context.interpretation==='CONFLICT'?'Conflicting printed interpretations':'Provisional 1:50,000 interpretation'} · does not prevent scanning</span>:null}
           {context.status==='AMBIGUOUS'?<span>Multiple mapped units overlap this point:</span>:null}
           {context.units.map(unit=><div key={`${unit.sourceId}:${unit.unitId}`}>
             <strong>{unit.name}</strong><small>{[unit.lithology,unit.age].filter(Boolean).join(' · ')}</small>
+            {onHighlightUnit?<button type="button" onClick={()=>onHighlightUnit(unit)}>Highlight mapped unit</button>:null}
+            {unit.sheetCode&&onOpenSheet?<button type="button" onClick={()=>{onOpenSheet(unit.sheetCode!);onClose();}}>Open {unit.sheetCode} · {unit.legendSymbol??'unresolved symbol'}</button>:null}
             <small>{unit.unitId} · LNEG 1:{unit.scaleDenominator.toLocaleString()} · {unit.sourceId}</small>
           </div>)}
           {context.degradedFallback?<span className="map-context-fallback">No verified 1:50,000 vector unit covers this point. The mapped unit above uses its stated coarser scale.</span>:null}
-          {context.boundaryUncertain?<small>At a mapped unit boundary; confirm against the sheet.</small>:null}
+          {context.referenceUnits?.length?<div><strong>Coarser verified reference</strong>{context.referenceUnits.map(unit=><small key={unit.unitId}>{unit.name} · 1:{unit.scaleDenominator.toLocaleString()}</small>)}</div>:null}
+          {context.boundaryUncertain?<small>Within the mapped contact uncertainty band; confirm against the original sheet.</small>:null}
         </div>:null}
       <strong>LNEG 1:50,000 sheet image</strong>
       {geologyLoading?<span>Reading LNEG sheets…</span>:geologyError?<span>{geologyError}</span>:

@@ -1,3 +1,4 @@
+import {startScanningMaintenance} from './rockdev/scanning-maintenance.js';
 import { AccessService } from "./access-service.js";
 import { loadConfig, readPlatformClientSecret } from "./config.js";
 import { createDatabasePool } from "./database.js";
@@ -107,7 +108,9 @@ const server = createServer({
   ...(config.dgtAgentImageDigest ? { dgtAgentImageDigest: config.dgtAgentImageDigest } : {}),
 });
 
+const stopScanningMaintenance=startScanningMaintenance(pool,error=>server.log.error({err:error},'Scanning maintenance failed; pending work retained'));
 const shutdown = async (): Promise<void> => {
+  await stopScanningMaintenance();
   await server.close();
   await pool.end();
 };
