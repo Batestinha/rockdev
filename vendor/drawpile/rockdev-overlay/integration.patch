@@ -3494,7 +3494,21 @@ index 5e4a8870be1e9b31a5118a71756c54ec20981f4c..e0793d5586661b1a70e059ab17528db6
  	case EXPECT_CLIENT_INFO_OK:
  		expectClientInfoOk(msg);
  		break;
-@@ -243,6 +251,9 @@ void LoginHandler::expectHello(const ServerReply &msg)
+@@ -176,5 +184,11 @@
+ bool LoginHandler::isDrawpileExtAuth(const QUrl &extAuthUrl)
+ {
+-	return extAuthUrl.host().compare(
+-			   QStringLiteral("drawpile.net"), Qt::CaseInsensitive) == 0;
++#ifdef __EMSCRIPTEN__
++	// The fixed RockDev browser uses its same-origin session handoff.
++	return extAuthUrl == QUrl(QStringLiteral(
++		"https://rockdevdraw.topomare.de/drawpile-auth/"));
++#else
++	return extAuthUrl.host().compare(
++			   QStringLiteral("drawpile.net"), Qt::CaseInsensitive) == 0;
++#endif
+ }
+@@ -243,6 +257,9 @@ void LoginHandler::expectHello(const ServerReply &msg)
  			m_supportsLookup = true;
  		} else if(flag == QStringLiteral("CINFO")) {
  			m_supportsClientInfo = true;
@@ -3504,7 +3518,7 @@ index 5e4a8870be1e9b31a5118a71756c54ec20981f4c..e0793d5586661b1a70e059ab17528db6
  		} else if(flag == QStringLiteral("ROUT")) {
  			m_mayRedirect = true;
  		} else if(flag == QStringLiteral("RIN")) {
-@@ -349,6 +360,43 @@ void LoginHandler::expectStartTls(const ServerReply &msg)
+@@ -349,6 +366,43 @@ void LoginHandler::expectStartTls(const ServerReply &msg)
  	}
  }
  
@@ -3548,7 +3562,7 @@ index 5e4a8870be1e9b31a5118a71756c54ec20981f4c..e0793d5586661b1a70e059ab17528db6
  void LoginHandler::sendSessionPassword(const QString &password)
  {
  	if(m_state == WAIT_FOR_JOIN_PASSWORD) {
-@@ -461,6 +509,12 @@ void LoginHandler::expectLookupOk(const ServerReply &msg)
+@@ -461,6 +515,12 @@ void LoginHandler::expectLookupOk(const ServerReply &msg)
  
  void LoginHandler::handleRedirect(const QJsonObject &reply, bool late)
  {
@@ -3561,7 +3575,7 @@ index 5e4a8870be1e9b31a5118a71756c54ec20981f4c..e0793d5586661b1a70e059ab17528db6
  	if(!m_mayRedirect) {
  		qCWarning(lcDpLogin, "Got redirected without receiving ROUT flag");
  		failLogin(tr("Incompatible server"));
-@@ -649,6 +703,9 @@ void LoginHandler::sendIdentity()
+@@ -649,6 +709,9 @@ void LoginHandler::sendIdentity()
  
  	setState(EXPECT_IDENTIFIED);
  	send("ident", args, kwargs, haveAvatar);
@@ -3571,7 +3585,7 @@ index 5e4a8870be1e9b31a5118a71756c54ec20981f4c..e0793d5586661b1a70e059ab17528db6
  }
  
  void LoginHandler::requestExtAuth(
-@@ -1105,6 +1162,8 @@ bool LoginHandler::expectLoginOk(const ServerReply &msg)
+@@ -1105,6 +1168,8 @@ bool LoginHandler::expectLoginOk(const ServerReply &msg)
  		m_mode == Mode::Join ? QStringLiteral("join") : QStringLiteral("host");
  	if(state == expectedState) {
  		QJsonObject join = msg.reply[QStringLiteral("join")].toObject();
@@ -3580,7 +3594,7 @@ index 5e4a8870be1e9b31a5118a71756c54ec20981f4c..e0793d5586661b1a70e059ab17528db6
  		updateAddressSessionCredentials(
  			join.value(QStringLiteral("id")).toString(), m_joinPassword);
  		updateAddressLoginMethod(m_loginIntent);
-@@ -1416,6 +1475,16 @@ void LoginHandler::acceptServerCertificate()
+@@ -1416,6 +1481,16 @@ void LoginHandler::acceptServerCertificate()
  
  void LoginHandler::continueTls()
  {
@@ -3597,7 +3611,7 @@ index 5e4a8870be1e9b31a5118a71756c54ec20981f4c..e0793d5586661b1a70e059ab17528db6
  	// STARTTLS is the very first command that must be sent, if sent at all
  	sendClientInfo();
  }
-@@ -1546,6 +1615,11 @@ void LoginHandler::send(
+@@ -1546,6 +1621,11 @@ void LoginHandler::send(
  					safeKwargs[QStringLiteral("password")] =
  						QStringLiteral("***session password redacted***");
  				}
