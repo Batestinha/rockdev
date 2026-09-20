@@ -9,6 +9,26 @@ module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
 
 
 class SpatialCartaDigest(unittest.TestCase):
+    def test_published_frame_repairs_projection_slivers_without_classifying_the_gaps(self):
+        from shapely.geometry import shape,mapping,box,Polygon
+        from shapely.ops import unary_union
+        frame=box(-9.235,38.404,-8.865,38.586)
+        # A thin native remainder can cross itself when projected and rounded.
+        broken=Polygon([(-9.234824012,38.582172257),(-8.867616396,38.58505477),
+            (-8.865787921,38.404901142),(-8.867615154,38.584932917),
+            (-9.134815331,38.58295097),(-9.234822178,38.582052263),(-9.234824012,38.582172257)])
+        self.assertFalse(broken.is_valid)
+        original=[{'id':'broken','confidence':'UNKNOWN','symbolId':None,'geometry':mapping(broken)},
+            {'id':'unit','confidence':'PROVISIONAL','symbolId':'a','geometry':mapping(box(-9.24,38.40,-9.20,38.50))}]
+        regions=module.complete_geographic_regions(original,mapping(frame),
+            {'id':'unmapped','confidence':'UNKNOWN','symbolId':None})
+        self.assertTrue(all(shape(r['geometry']).is_valid for r in regions))
+        coverage=unary_union([shape(r['geometry']) for r in regions])
+        self.assertLess(frame.symmetric_difference(coverage).area,1e-15)
+        self.assertEqual([(r['id'],r['confidence'],r['symbolId']) for r in regions if r['id']=='unmapped'],
+            [('unmapped','UNKNOWN',None)])
+        self.assertEqual(next(r for r in regions if r['id']=='unit')['confidence'],'PROVISIONAL')
+
     def fixture(self,directory):
         import numpy as np
         from PIL import Image

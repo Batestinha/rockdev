@@ -184,6 +184,32 @@ def digest_sheet(directory, store, output, profile=None, ocr=True):
     return sheet, regions
 
 
+def complete_geographic_regions(regions,footprint,unknown):
+    """Normalize in the published CRS, then retain every remaining frame gap."""
+    from shapely import make_valid
+    from shapely.geometry import shape,mapping,Polygon
+    from shapely.ops import unary_union
+    frame=shape(footprint)
+    if frame.is_empty or not frame.is_valid or frame.geom_type not in ('Polygon','MultiPolygon'):
+        raise ValueError('Published map frame must be a valid polygon')
+    def polygons(geometry):
+        geometry=make_valid(geometry)
+        if geometry.geom_type in ('Polygon','MultiPolygon'):return geometry
+        parts=[polygons(part) for part in getattr(geometry,'geoms',[])]
+        return unary_union([part for part in parts if not part.is_empty]) if parts else Polygon()
+    result=[];retained=[]
+    for region in regions:
+        geometry=polygons(polygons(shape(region['geometry'])).intersection(frame))
+        if geometry.is_empty:continue
+        if not geometry.is_valid:raise ValueError('Published carta region is invalid')
+        result.append({**region,'geometry':mapping(geometry)});retained.append(geometry)
+    # Projection and coordinate rounding can open slivers or make a native
+    # remainder self-intersect. Compute the remainder in the final CRS instead.
+    missing=polygons(frame.difference(unary_union(retained)))
+    if not missing.is_empty:result.append({**unknown,'geometry':mapping(missing)})
+    return result
+
+
 def spatial_digest(sheet,source,directory,store,work,profile):
     import numpy as np
     import rasterio
@@ -255,7 +281,7 @@ def spatial_digest(sheet,source,directory,store,work,profile):
         symbols.append(template["symbolId"])
     labels[conflict]=65535
     # Unmatched pixels, lettering, contacts and overlapping classes remain explicit.
-    regions=[];retained_polygons=[]
+    regions=[]
     uncertainty=max(25,25+geo["alignmentErrorMetres"]+max(float(templates.get("extractionErrorMetres",0)),affine["nativePixelMetres"]*step*2**.5))
     for geometry,value in shapes(labels,mask=frame,transform=transform,connectivity=4):
         polygon=make_valid(shape(geometry)).intersection(native_footprint)
@@ -266,7 +292,6 @@ def spatial_digest(sheet,source,directory,store,work,profile):
         entry=entries.get(symbol,{})
         polygon=polygon.simplify(max(1,affine["nativePixelMetres"]),preserve_topology=True)
         if polygon.geom_type not in ("Polygon","MultiPolygon"):continue
-        retained_polygons.append(polygon)
         geometry=transform_geom("EPSG:3763","EPSG:4326",mapping(polygon),precision=9)
         regions.append({"code":sheet["code"],"id":str(len(regions)+1),"symbolId":symbol,
             "confidence":"CONFLICT" if int(value)==65535 else "PROVISIONAL" if symbol else "UNKNOWN",
@@ -274,16 +299,11 @@ def spatial_digest(sheet,source,directory,store,work,profile):
             "properties":{"name":entry.get("originalPt","Unknown printed map region"),"lithology":None,"age":None,
                 "method":"sheet-specific colour/pattern segmentation; unverified","sourceSha256":image["sha256"]}})
         if len(regions)>100000:raise ValueError("sheet segmentation exceeds the retained region budget")
-    # Small discarded pieces and simplification gaps remain explicit unknowns.
-    # They cannot silently inherit a coarser verified lithology at that point.
-    from shapely.ops import unary_union
-    missing=native_footprint.difference(unary_union(retained_polygons))
-    if not missing.is_empty and missing.area>.01:
-        if missing.geom_type not in ('Polygon','MultiPolygon'):raise ValueError('Unmapped frame members must be polygons')
-        regions.append({"code":sheet["code"],"id":"unmapped","symbolId":None,"confidence":"UNKNOWN",
-            "uncertaintyMetres":uncertainty,"geometry":transform_geom('EPSG:3763','EPSG:4326',mapping(missing),precision=9),
-            "properties":{"name":"Unclassified printed map area","lithology":None,"age":None,
-                "method":"remaining map frame after bounded sheet-specific segmentation","sourceSha256":image["sha256"]}})
+    regions=complete_geographic_regions(regions,footprint,
+        {"code":sheet["code"],"id":"unmapped","symbolId":None,"confidence":"UNKNOWN",
+         "uncertaintyMetres":uncertainty,
+         "properties":{"name":"Unclassified printed map area","lithology":None,"age":None,
+             "method":"remaining published map frame after bounded sheet-specific segmentation","sourceSha256":image["sha256"]}})
     cutline=work/"map-frame.json";cutline.write_bytes(canonical({"type":"Feature","properties":{},"geometry":footprint}))
     tile_identity=hashlib.sha256(canonical({"jpg":image["sha256"],"jgw":world["sha256"],"georeference":geo,"engine":"gdal-local-carta-v1"})).hexdigest()
     pmtiles=work/("map-"+tile_identity+".pmtiles")
