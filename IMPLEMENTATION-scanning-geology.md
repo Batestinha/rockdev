@@ -4,7 +4,7 @@ The implementation is based on deployed RockDev commit `65ef5d6`, including the
 concurrent boulder saving fixes. The named “Fix boulder saving issue” session
 recorded successful commit and deployment at 2026-09-20 16:02 UTC, clearing the
 user's commit/deploy hold. Migrations 155–156 are preserved; this change adds
-157–180. Runtime rollout follows [the operator procedure](ops/discovery/LOCAL-GEOLOGY-SCANNING.md).
+157–181. Runtime rollout follows [the operator procedure](ops/discovery/LOCAL-GEOLOGY-SCANNING.md).
 
 The change provides immutable local carta originals, sheet-specific legends,
 spatial derivation and qualification, local coordinate context, portable geology
@@ -64,3 +64,10 @@ Production import and plan activation must record their actual image/source and
 operation receipts. The document release must remain unqualified until spatial
 originals and independent controls are available. Keep REN required while its
 source issue is unresolved, and preserve the existing global stop and pause state.
+
+The production preview exposed a settlement lookup sharing its spatial index
+with approximately 2.26 million exclusion features. Migration 181 adds indexes
+restricted to verified settlement footprints without changing masks or selection
+inputs. An isolated 100,000-building regression retained the identical partial
+mask while reducing the lookup from approximately 649 ms to 2.3 ms; 25 subsequent
+lookups stayed below 2.7 ms. The API database role was also verified.

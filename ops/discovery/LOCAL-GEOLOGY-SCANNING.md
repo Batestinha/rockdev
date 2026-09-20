@@ -1,6 +1,6 @@
 # Local geology and scanning plan release
 
-Use migrations through `180_local_geospatial_release_operations.sql` and one
+Use migrations through `181_verified_settlement_lookup_indexes.sql` and one
 reviewed source commit on main. Retain the existing signed release, database
 backup, global processing stop, pause state, source inventories and current
 leases. Production execution is container-only and image-only.
@@ -100,6 +100,11 @@ The initial plan's counts are snapshot results, never constants. If REN remains
 FAILED, affected later-stage memberships remain unresolved and later progression
 stays blocked. Correct imports and apply a new reviewed revision when ready.
 Already applied memberships cannot change as coverage improves.
+
+Verified settlement lookups use dedicated partial indexes. A national source can
+contain millions of ordinary building rows; those rows must not be fetched and
+discarded while calculating settlement masks. Migration 181 changes indexes only,
+so an interrupted preview can resume with its existing frozen inputs and cells.
 
 Partial policy masks combine urban and qualified geology over the cell core and
 halo, preserving unknown, mixed, conflicting and uncertain contact areas. A small
