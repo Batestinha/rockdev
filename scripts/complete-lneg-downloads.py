@@ -60,6 +60,13 @@ def profile_fields(profile,form):
     return [(k,v) for k,v in form.hidden if k not in keys]+[(k,str(v)) for k,v in profile.items() if k!='AcceptConditions']+[('AcceptConditions','true')]
 
 
+def requested_kind(url,code):
+    parameters=urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)
+    filename=next((values[0].lower() for key,values in parameters.items() if key.lower()=='filename'),'')
+    stem=code.lower()
+    return {stem+'map.pdf':'PDF',stem+'.zip':'ZIP',stem+'news.pdf':'NOTES'}.get(filename)
+
+
 def unpack_originals(path,directory,receipt):
     originals=[]
     with zipfile.ZipFile(path) as archive:
@@ -137,15 +144,15 @@ def complete(root,profile,codes):
         source=json.loads(manifest_path.read_bytes());directory=manifest_path.parent
         if source['status']=='UNPUBLISHED' or codes and source['code'] not in codes:continue
         if not authenticated:
-            page,_=read(source['sourcePage']);portal=Form();portal.feed(page.decode('utf8-sig'))
+            page,_=read(source['sourcePage']);portal=Form();portal.feed(page.decode('utf-8-sig'))
             if not portal.modal:raise ValueError('Official registration form link is missing')
             form_url=official(urllib.parse.urljoin(source['sourcePage'],portal.modal))
-            body,_=read(form_url);form=Form();form.feed(body.decode('utf8-sig'))
+            body,_=read(form_url);form=Form();form.feed(body.decode('utf-8-sig'))
             if not form.action:raise ValueError('Official registration action is missing')
             terms='\n'.join(form.text).encode();terms_path=directory/('download-terms-'+hashlib.sha256(terms).hexdigest()+'.txt');terms_path.write_bytes(terms)
             fields=profile_fields(profile,form)
             result,_=read(urllib.parse.urljoin(form_url,form.action),data=urllib.parse.urlencode(fields).encode())
-            answer=Form();answer.feed(result.decode('utf8-sig'))
+            answer=Form();answer.feed(result.decode('utf-8-sig'))
             if not any(k=='IsValid' and v.lower()=='true' for k,v in answer.hidden):raise ValueError('LNEG did not accept the supplied form')
             authenticated=True
             terms_receipt={'kind':'TERMS','file':terms_path.name,'url':source['sourcePage'],'sha256':hashlib.sha256(terms).hexdigest(),
@@ -156,14 +163,12 @@ def complete(root,profile,codes):
             (directory/terms_receipt['file']).write_bytes(terms)
         if not any(o['kind']=='TERMS' for o in source['originals']):source['originals'].append(terms_receipt)
         for request_url in source.get('downloadRequests',[]):
-            params=urllib.parse.parse_qs(urllib.parse.urlsplit(request_url).query)
-            filename=next((v[0] for k,v in params.items() if k.lower()=='filename'),'')
-            kind='ZIP' if filename.lower().endswith('.zip') else 'NOTES' if filename.lower().endswith('.pdf') else None
+            kind=requested_kind(request_url,source['code'])
             if not kind or any(o['kind']==kind for o in source['originals']):continue
             authorization,_=read(request_url);binding=json.loads(authorization)
             if not isinstance(binding.get('url'),str):raise ValueError('Official download did not supply its file URL')
             url=official(urllib.parse.urljoin(request_url,binding['url']))
-            name='georeferenced.zip' if kind=='ZIP' else 'explanatory-notes.pdf';path=directory/name
+            name={'ZIP':'georeferenced.zip','PDF':'map.pdf','NOTES':'explanatory-notes.pdf'}[kind];path=directory/name
             receipt=download(url,path,2*1024**3 if kind=='ZIP' else 96*1024**2,kind)
             source['originals'].append(receipt)
             if kind=='ZIP':source['originals'].extend(unpack_originals(path,directory,receipt))

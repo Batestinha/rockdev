@@ -1,10 +1,13 @@
 import hashlib
 import importlib.util
+import io
+import json
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
+import urllib.parse
 
 spec=importlib.util.spec_from_file_location('complete_lneg',Path(__file__).parents[1]/'complete-lneg-downloads.py')
 module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
@@ -23,6 +26,45 @@ class CompleteCartas(unittest.TestCase):
         self.assertEqual(module.official('https://geoportal.lneg.pt/file.zip'),'https://geoportal.lneg.pt/file.zip')
         for url in ['http://geoportal.lneg.pt/file','https://geoportal.lneg.pt.evil.test/file','https://someone@geoportal.lneg.pt/file']:
             with self.assertRaises(ValueError):module.official(url)
+
+    def test_full_form_flow_keeps_the_map_and_explanatory_notes_distinct(self):
+        origin='https://geoportal.lneg.pt'
+        requests={kind:origin+'/RequestDownload?filename=38-B'+suffix for kind,suffix in
+            [('PDF','map.pdf'),('ZIP','.zip'),('NOTES','news.pdf')]}
+        packed=io.BytesIO()
+        with zipfile.ZipFile(packed,'w') as archive:
+            archive.writestr('38-B.jpg',b'\xff\xd8fixture image')
+            archive.writestr('38-B.jgw','1\n0\n0\n-1\n0\n100\n')
+        form='<form action="/register"><input type="hidden" name="token" value="retained"><select name="Place"><option value="Portugal"></option></select><select name="County"><option value="SETÚBAL"></option></select><select name="Objective"><option value="Outro uso"></option></select></form>'
+        bodies={origin+'/sheet':b'\xef\xbb\xbf<div id="modal-registerUser" data-url="/form"></div>',
+            origin+'/form':form.encode('utf-8-sig'),origin+'/register':b'<input type="hidden" name="IsValid" value="True">',
+            requests['ZIP']:json.dumps({'url':'/original.zip'}).encode(),requests['NOTES']:json.dumps({'url':'/notes.pdf'}).encode(),
+            origin+'/original.zip':packed.getvalue(),origin+'/notes.pdf':b'%PDF-explanatory notes'}
+        posted=[]
+        class Response(io.BytesIO):
+            def __init__(self,url,body):
+                super().__init__(body);self.url=url;self.headers={'Content-Length':str(len(body)),'Content-Type':'application/octet-stream'}
+        class Opener:
+            def open(self,request,timeout):
+                if request.data:posted.append(urllib.parse.parse_qs(request.data.decode()))
+                return Response(request.full_url,bodies[request.full_url])
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);directory=root/'38-B';directory.mkdir()
+            original=b'%PDF-existing map';(directory/'map.pdf').write_bytes(original)
+            source={'code':'38-B','status':'DOCUMENTS','sourcePage':origin+'/sheet',
+                'originals':[{'kind':'PDF','file':'map.pdf','sha256':hashlib.sha256(original).hexdigest()}],
+                'downloadRequests':list(requests.values())}
+            path=directory/'acquisition.json';path.write_text(json.dumps(source))
+            profile={'Name':'Fixture operator','Place':'Portugal','County':'SETÚBAL','Objective':'Outro uso','AcceptConditions':True}
+            with patch.object(module.urllib.request,'build_opener',return_value=Opener()):module.complete(root,profile,{'38-B'})
+            result=json.loads(path.read_bytes())
+            self.assertEqual(result['spatialStatus'],'RETAINED_AWAITING_ALIGNMENT_REVIEW')
+            self.assertEqual(sorted(o['kind'] for o in result['originals']),['JGW','JPG','NOTES','PDF','TERMS','ZIP'])
+            self.assertEqual((directory/'map.pdf').read_bytes(),original)
+            self.assertEqual((directory/'explanatory-notes.pdf').read_bytes(),b'%PDF-explanatory notes')
+            self.assertEqual(posted[0]['County'],['SETÚBAL']);self.assertEqual(posted[0]['token'],['retained'])
+            self.assertEqual(posted[0]['AcceptConditions'],['true'])
+        self.assertIsNone(module.requested_kind(origin+'/RequestDownload?filename=38-Bunknown.pdf','38-B'))
 
     def test_streams_and_resumes_zip_extraction_without_reading_whole_members(self):
         with tempfile.TemporaryDirectory() as temporary:
