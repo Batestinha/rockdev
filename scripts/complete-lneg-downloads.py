@@ -76,7 +76,10 @@ def unpack_originals(path,directory,receipt):
             relative=Path(item.filename)
             if relative.is_absolute() or '..' in relative.parts or (item.external_attr>>16)&0o170000==0o120000:
                 raise ValueError('Carta archive contains unsafe paths')
-            kind={'.jpg':'JPG','.jpeg':'JPG','.jgw':'JGW','.pdf':'NOTES'}.get(relative.suffix.lower())
+            suffix=relative.suffix.lower()
+            # ArcGIS JGWX is an approximate world file. Preserve it and its XML
+            # separately; it must not masquerade as a checked affine JGW input.
+            kind={'.jpg':'JPG','.jpeg':'JPG','.jgw':'JGW','.jgwx':'METADATA','.xml':'METADATA','.pdf':'NOTES'}.get(suffix)
             if not kind or item.is_dir():continue
             if item.file_size<=0 or item.file_size>1024**3:raise ValueError('Carta member exceeds its byte bound')
             temporary=None
@@ -101,9 +104,10 @@ def unpack_originals(path,directory,receipt):
                 if temporary:temporary.unlink(missing_ok=True)
             originals.append({**receipt,'kind':kind,'file':name,'sha256':sha,'byteSize':size,
                 'url':receipt['url']+'#'+urllib.parse.quote(item.filename),'archiveSha256':receipt['sha256'],
-                'mediaType':{'JPG':'image/jpeg','JGW':'text/plain','NOTES':'application/pdf'}[kind]})
-    if not any(o['kind']=='JPG' for o in originals) or not any(o['kind']=='JGW' for o in originals):
-        raise ValueError('Official ZIP does not contain the expected JPG/JGW pair; retain and diagnose it before spatial use')
+                'mediaType':('application/xml' if suffix=='.xml' else 'text/plain') if kind=='METADATA' else
+                    {'JPG':'image/jpeg','JGW':'text/plain','NOTES':'application/pdf'}[kind]})
+    if not any(o['kind']=='JPG' for o in originals) or not any(o['kind']=='JGW' or o['file'].endswith('.jgwx') for o in originals):
+        raise ValueError('Official ZIP does not contain the expected JPG and world file; retain and diagnose it before spatial use')
     return originals
 
 
@@ -180,7 +184,14 @@ def complete(root,profile,codes):
             source['originals'].append(receipt)
             if kind=='ZIP':source['originals'].extend(unpack_originals(path,directory,receipt))
             acquire.atomic(manifest_path,source)
-        source['spatialStatus']='RETAINED_AWAITING_ALIGNMENT_REVIEW' if any(o['kind']=='JGW' for o in source['originals']) else 'AWAITING_GEOREFERENCED_ORIGINAL'
+        affine=any(o['kind']=='JGW' for o in source['originals'])
+        approximate=any(o['file'].endswith('.jgwx') for o in source['originals'])
+        source['spatialStatus']='RETAINED_AWAITING_ALIGNMENT_REVIEW' if affine else 'RETAINED_REQUIRES_WORLD_FILE_REVIEW' if approximate else 'AWAITING_GEOREFERENCED_ORIGINAL'
+        if affine or approximate:
+            source['diagnostics']=[d for d in source.get('diagnostics',[]) if d!='Georeferenced ZIP and explanatory notes require the ordinary LNEG download form']
+            diagnostic=('Official JPG/JGW originals retained; alignment, classification and contacts await independent review' if affine else
+                'Original JPG/JGWX and auxiliary metadata retained; JGWX is approximate and requires georeferencing review before spatial use')
+            if diagnostic not in source['diagnostics']:source['diagnostics'].append(diagnostic)
         acquire.atomic(manifest_path,source);print(json.dumps({'code':source['code'],'spatialStatus':source['spatialStatus']}),flush=True)
 
 
