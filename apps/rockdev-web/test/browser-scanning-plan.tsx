@@ -13,7 +13,7 @@ function Fixture(){
   return <ConfigProvider><RockdevOfflineProvider session={{authenticated:true,user:{id:'10000000-0000-4000-8000-000000000099',displayName:'Isolated browser fixture'}}}>
     <main style={{maxWidth:1000,margin:'auto',padding:20}}><NotificationCenter canAdmin={admin}/>
       <ScanningPlanPanel online canAdmin={admin} viewport={{west:-9.2,south:38.2,east:-8.9,north:38.6}}
-        drawnArea={undefined} referencePoint={undefined} onDrawArea={noop} onPickPoint={noop} onPreviewMap={noop}
+        drawnArea={undefined} referencePoint={undefined} onDrawArea={noop} onPickPoint={noop} onPickOrigin={noop} onPreviewMap={noop}
         onOrigin={noop} onLocate={noop} onApplied={noop} onStatus={noop}/>
     </main></RockdevOfflineProvider></ConfigProvider>;
 }
