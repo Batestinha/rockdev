@@ -1,6 +1,7 @@
 const status = document.querySelector("#status");
 const parentWindow = window.parent;
 const origin = window.location.origin;
+const parentOrigin = "https://rockdevdraw.topomare.de";
 const group = "rockdev-drawers";
 let busy = false;
 let complete = false;
@@ -22,7 +23,7 @@ function csrfToken() {
 
 function exactAuthenticateMessage(event) {
   const value = event.data;
-  return event.origin === origin && event.source === parentWindow &&
+  return event.origin === parentOrigin && event.source === parentWindow &&
     value !== null && typeof value === "object" && !Array.isArray(value) &&
     Object.keys(value).sort().join("\0") === "args\0type" &&
     value.type === "auth-authenticate" && value.args !== null &&
@@ -45,6 +46,7 @@ async function request(path, init = {}) {
 }
 
 async function start() {
+  if (origin !== "https://rockdev.topomare.de") throw new Error("Open the topo editor from RockDev.");
   if (parentWindow === window) throw new Error("This page must be opened by Drawpile.");
   const params = new URLSearchParams(window.location.search);
   if ([...params.keys()].some((key) => key !== "name") || params.getAll("name").length > 1) {
@@ -85,7 +87,7 @@ async function start() {
         result.status !== "auth" || typeof result.token !== "string"
       ) throw new Error("Rockdev returned an invalid authorization response.");
       complete = true;
-      parentWindow.postMessage({ type: "auth-identified", token: result.token }, origin);
+      parentWindow.postMessage({ type: "auth-identified", token: result.token }, parentOrigin);
       status.textContent = "Authorized. Returning to Drawpile…";
     } catch (error) {
       fail(error instanceof Error ? error.message : "Drawpile authorization failed.");
@@ -93,7 +95,7 @@ async function start() {
       busy = false;
     }
   });
-  parentWindow.postMessage({ type: "auth-username-selected", username: identity.username }, origin);
+  parentWindow.postMessage({ type: "auth-username-selected", username: identity.username }, parentOrigin);
   status.textContent = "Waiting for Drawpile…";
 }
 

@@ -1,4 +1,5 @@
 export const ROCKDEV_NAVIGATION_FALLBACK_DENYLIST = [
+  /^\/drawpile-auth(?:[/?]|$)/u,
   /^\/api(?:[/?]|$)/u,
   /^\/platform-api(?:[/?]|$)/u,
   /^\/internal(?:[/?]|$)/u,

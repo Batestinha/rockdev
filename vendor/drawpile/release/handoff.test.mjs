@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { runInNewContext } from "node:vm";
+import test from "node:test";
+
+const script = await readFile(new URL("./drawpile-auth/handoff.js", import.meta.url), "utf8");
+const username = "tm_0000000000000000001";
+const origin = "https://rockdev.topomare.de";
+const parentOrigin = "https://rockdevdraw.topomare.de";
+
+async function harness(pageOrigin = origin, identityStatus = 200) {
+  const messages = [], requests = [], listeners = {};
+  const status = { textContent: "", setAttribute() {} };
+  const parent = { postMessage(message, target) { messages.push({ message, target }); } };
+  runInNewContext(script, {
+    Headers, URLSearchParams,
+    document: { cookie: "__Host-topomare-csrf=test-csrf", querySelector: () => status },
+    window: { parent, location: { origin: pageOrigin, search: "" }, addEventListener(type, handler) { listeners[type] = handler; } },
+    fetch: async (path, init) => {
+      requests.push({ path, init });
+      return path.endsWith("/identity")
+        ? { ok: identityStatus === 200, status: identityStatus, json: async () => ({ username }) }
+        : { ok: true, json: async () => ({ status: "auth", token: "test-signed-token" }) };
+    },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  return { parent, messages, requests, listeners, status };
+}
+
+test("handoff uses the RockDev host session and accepts only its exact editor parent", async () => {
+  const h = await harness();
+  assert.equal(h.requests[0].init.credentials, "same-origin");
+  assert.equal(h.messages[0].target, parentOrigin);
+  assert.equal(h.messages[0].message.username, username);
+  const data = { type: "auth-authenticate", args: { group: "rockdev-drawers", nonce: "1234", s: "server" } };
+  for (const event of [
+    { origin, source: h.parent, data },
+    { origin: "https://hostile.invalid", source: h.parent, data },
+    { origin: parentOrigin, source: {}, data },
+  ]) await h.listeners.message(event);
+  assert.equal(h.requests.length, 1);
+  await h.listeners.message({ origin: parentOrigin, source: h.parent, data });
+  assert.equal(h.requests.length, 2);
+  assert.equal(h.requests[1].init.headers.get("x-topomare-csrf"), "test-csrf");
+  assert.equal(h.messages[1].target, parentOrigin);
+  assert.equal(h.messages[1].message.token, "test-signed-token");
+});
+
+test("handoff refuses to request credentials from the drawing host", async () => {
+  const h = await harness(parentOrigin);
+  assert.equal(h.requests.length, 0);
+  assert.match(h.status.textContent, /Open the topo editor from RockDev/);
+});
+
+test("a missing RockDev session cannot initiate Drawpile authentication", async () => {
+  const h = await harness(origin, 401);
+  assert.equal(h.requests.length, 1);
+  assert.equal(h.messages.length, 0);
+  assert.equal(h.listeners.message, undefined);
+  assert.match(h.status.textContent, /401/);
+});

@@ -248,8 +248,8 @@ index 0000000000000000000000000000000000000000..96c95dd9a66e773f594af9da39b011f9
 +`session` query value matching the native lower-case ULID format, rejects every
 +fragment, duplicate and endpoint override, and derives only
 +`wss://rockdevdraw.topomare.de/drawpile-web/ws`. Its external-auth iframe is
-+fixed to the same origin at `/drawpile-auth/`; both message directions bind the
-+exact origin and iframe/parent source, validate exact object shapes, and never
++fixed to `https://rockdev.topomare.de/drawpile-auth/` for the host session; both
++directions bind exact origins and window sources, validate exact shapes, and never
 +send an avatar, password or wildcard `postMessage` target.
 +
 +Run the source boundary without an Emscripten toolchain:
@@ -2108,7 +2108,7 @@ index 91c0321cc0b71cb5234c85b854c8fcf8ee3ef22e..66e7504f7f868a62d1b22d3d28162aa8
  		COMMENT "Bundling init.js"
  		VERBATIM
 diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
-index 6b5d449176aab0c216704dd8b4516cbf56581609..af07cf8819ebb2f9bc0fba72cabc8ab29e7e241f 100644
+index 6b5d449176aab0c216704dd8b4516cbf56581609..71591c6d2a1fe189edcb6ea291bfdf1bc7e1c78d 100644
 --- a/src/desktop/wasm/init.js
 +++ b/src/desktop/wasm/init.js
 @@ -1,6 +1,13 @@
@@ -2116,7 +2116,7 @@ index 6b5d449176aab0c216704dd8b4516cbf56581609..af07cf8819ebb2f9bc0fba72cabc8ab2
  import InAppSpy from "inapp-spy";
  import { UAParser } from "ua-parser-js";
 +import {
-+  TOPOMARE_DRAWPILE_ORIGIN,
++  TOPOMARE_AUTH_ORIGIN,
 +  parseTopomareAuthenticatePayload,
 +  parseTopomareLaunch,
 +  topomareAuthPageUrl,
@@ -2281,7 +2281,7 @@ index 6b5d449176aab0c216704dd8b4516cbf56581609..af07cf8819ebb2f9bc0fba72cabc8ab2
 -        );
 +      if (iframe?.contentWindow) {
 +        const message = parseTopomareAuthenticatePayload(UTF8ToString(data, len));
-+        iframe.contentWindow.postMessage(message, TOPOMARE_DRAWPILE_ORIGIN);
++        iframe.contentWindow.postMessage(message, TOPOMARE_AUTH_ORIGIN);
        }
      };
    }
@@ -2572,14 +2572,16 @@ index 996d5e1c252d48881413c0b59be1085a6a11a156..4e8584e8097b972b7edd7c5933c118ec
    },
 diff --git a/src/desktop/wasm/topomare-policy.mjs b/src/desktop/wasm/topomare-policy.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..2aecc182bb9651b4dd26842bb13387b3c87c217c
+index 0000000000000000000000000000000000000000..a4a3f2e700122fa405d7b92cebee9056869c6a3d
 --- /dev/null
 +++ b/src/desktop/wasm/topomare-policy.mjs
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,132 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
 +export const TOPOMARE_DRAWPILE_ORIGIN =
 +  "https://rockdevdraw.topomare.de";
++
++export const TOPOMARE_AUTH_ORIGIN = "https://rockdev.topomare.de";
 +
 +const SESSION_PATTERN = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/u;
 +const USERNAME_PATTERN = /^[a-z0-9_-]{22}$/u;
@@ -2642,7 +2644,7 @@ index 0000000000000000000000000000000000000000..2aecc182bb9651b4dd26842bb13387b3
 +  ) {
 +    throw new Error("suggested Topomare Drawpile username is invalid");
 +  }
-+  const url = new URL("/drawpile-auth/", TOPOMARE_DRAWPILE_ORIGIN);
++  const url = new URL("/drawpile-auth/", TOPOMARE_AUTH_ORIGIN);
 +  if (suggestedUsername !== "") {
 +    url.searchParams.set("name", suggestedUsername);
 +  }
@@ -2655,7 +2657,7 @@ index 0000000000000000000000000000000000000000..2aecc182bb9651b4dd26842bb13387b3
 +    typeof event !== "object" ||
 +    iframeWindow === null ||
 +    iframeWindow === undefined ||
-+    event.origin !== TOPOMARE_DRAWPILE_ORIGIN ||
++    event.origin !== TOPOMARE_AUTH_ORIGIN ||
 +    event.source !== iframeWindow
 +  ) {
 +    return undefined;
@@ -2708,10 +2710,10 @@ index 0000000000000000000000000000000000000000..2aecc182bb9651b4dd26842bb13387b3
 +}
 diff --git a/src/desktop/wasm/topomare-policy.test.mjs b/src/desktop/wasm/topomare-policy.test.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..da466a2850e10795b90cb03f13d202bb1b190a61
+index 0000000000000000000000000000000000000000..61c957729cc67a2cb679de757a14300194b986d9
 --- /dev/null
 +++ b/src/desktop/wasm/topomare-policy.test.mjs
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,129 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +import assert from "node:assert/strict";
 +import { readFile } from "node:fs/promises";
@@ -2757,11 +2759,11 @@ index 0000000000000000000000000000000000000000..da466a2850e10795b90cb03f13d202bb
 +  }
 +});
 +
-+test("auth iframe URL is exact same-origin and has at most one matching name", () => {
-+  assert.equal(topomareAuthPageUrl(), `${TOPOMARE_DRAWPILE_ORIGIN}/drawpile-auth/`);
++test("auth iframe URL uses the fixed RockDev session origin and has at most one matching name", () => {
++  assert.equal(topomareAuthPageUrl(), `https://rockdev.topomare.de/drawpile-auth/`);
 +  assert.equal(
 +    topomareAuthPageUrl(USERNAME),
-+    `${TOPOMARE_DRAWPILE_ORIGIN}/drawpile-auth/?name=${USERNAME}`,
++    `https://rockdev.topomare.de/drawpile-auth/?name=${USERNAME}`,
 +  );
 +  for (const value of ["upper_CASE_test_000001", "short", `${USERNAME}x`, "\ud800"]) {
 +    assert.throws(() => topomareAuthPageUrl(value), /username/u);
@@ -2777,25 +2779,26 @@ index 0000000000000000000000000000000000000000..da466a2850e10795b90cb03f13d202bb
 +  const identifiedMessage = { type: "auth-identified", token: "signed-token" };
 +  assert.deepEqual(
 +    trustedTopomareAuthResult(
-+      { origin: TOPOMARE_DRAWPILE_ORIGIN, source, data: usernameMessage },
++      { origin: "https://rockdev.topomare.de", source, data: usernameMessage },
 +      source,
 +    ),
 +    usernameMessage,
 +  );
 +  assert.deepEqual(
 +    trustedTopomareAuthResult(
-+      { origin: TOPOMARE_DRAWPILE_ORIGIN, source, data: identifiedMessage },
++      { origin: "https://rockdev.topomare.de", source, data: identifiedMessage },
 +      source,
 +    ),
 +    identifiedMessage,
 +  );
 +  for (const event of [
 +    { origin: "https://hostile.invalid", source, data: usernameMessage },
-+    { origin: TOPOMARE_DRAWPILE_ORIGIN, source: {}, data: usernameMessage },
-+    { origin: TOPOMARE_DRAWPILE_ORIGIN, source, data: { ...usernameMessage, extra: true } },
-+    { origin: TOPOMARE_DRAWPILE_ORIGIN, source, data: { ...usernameMessage, username: "invalid" } },
-+    { origin: TOPOMARE_DRAWPILE_ORIGIN, source, data: { ...identifiedMessage, avatar: true } },
-+    { origin: TOPOMARE_DRAWPILE_ORIGIN, source, data: { ...identifiedMessage, token: "" } },
++    { origin: TOPOMARE_DRAWPILE_ORIGIN, source, data: usernameMessage },
++    { origin: "https://rockdev.topomare.de", source: {}, data: usernameMessage },
++    { origin: "https://rockdev.topomare.de", source, data: { ...usernameMessage, extra: true } },
++    { origin: "https://rockdev.topomare.de", source, data: { ...usernameMessage, username: "invalid" } },
++    { origin: "https://rockdev.topomare.de", source, data: { ...identifiedMessage, avatar: true } },
++    { origin: "https://rockdev.topomare.de", source, data: { ...identifiedMessage, token: "" } },
 +  ]) {
 +    assert.equal(trustedTopomareAuthResult(event, source), undefined);
 +  }
@@ -2838,7 +2841,7 @@ index 0000000000000000000000000000000000000000..da466a2850e10795b90cb03f13d202bb
 +  }
 +  assert.match(source, /parseTopomareLaunch\(window\.location\)/u);
 +  assert.match(source, /trustedTopomareAuthResult\(event, iframe\.contentWindow\)/u);
-+  assert.match(source, /postMessage\(message, TOPOMARE_DRAWPILE_ORIGIN\)/u);
++  assert.match(source, /postMessage\(message, TOPOMARE_AUTH_ORIGIN\)/u);
 +});
 diff --git a/src/drawdance/libengine/CMakeLists.txt b/src/drawdance/libengine/CMakeLists.txt
 index 16f1a56cb1fdfe692f3e5584e2af630152ecdaf3..b9c7cb94f86b0ae0fa93e4ea1cc1dc1606f5ce49 100644
