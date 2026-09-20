@@ -158,6 +158,7 @@ export async function bootstrapDrawpile({
     "--port", "27750",
     "--websocket-listen", "127.0.0.1",
     "--websocket-port", "27751",
+    "--extauth", "https://rockdevdraw.topomare.de/drawpile-auth/",
     "--web-admin-port", "27780",
     "--web-admin-access", "all",
   ], {
