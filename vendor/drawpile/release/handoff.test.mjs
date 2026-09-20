@@ -30,6 +30,9 @@ async function harness(pageOrigin = origin, identityStatus = 200) {
 test("handoff uses the RockDev host session and accepts only its exact editor parent", async () => {
   const h = await harness();
   assert.equal(h.requests[0].init.credentials, "same-origin");
+  assert.equal(h.requests[0].init.method, "POST");
+  assert.equal(h.requests[0].init.headers.get("x-topomare-csrf"), "test-csrf");
+  assert.equal(h.requests[0].init.body, "{}");
   assert.equal(h.messages[0].target, parentOrigin);
   assert.equal(h.messages[0].message.username, username);
   const data = { type: "auth-authenticate", args: { group: "rockdev-drawers", nonce: "1234", s: "server" } };

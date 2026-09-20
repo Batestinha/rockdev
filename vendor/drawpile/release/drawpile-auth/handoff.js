@@ -39,7 +39,7 @@ async function request(path, init = {}) {
   const headers = new Headers(init.headers);
   if (init.method === "POST") {
     const csrf = csrfToken();
-    if (!csrf) throw new Error("CSRF evidence is unavailable.");
+    if (!csrf) throw new Error("Sign in to RockDev, then reopen the topo editor.");
     headers.set("x-topomare-csrf", csrf);
   }
   return fetch(path, { ...init, headers, credentials: "same-origin" });
@@ -52,7 +52,11 @@ async function start() {
   if ([...params.keys()].some((key) => key !== "name") || params.getAll("name").length > 1) {
     throw new Error("The Drawpile handoff URL contains unsupported parameters.");
   }
-  const identityResponse = await request("/api/v1/drawpile/identity");
+  const identityResponse = await request("/api/v1/drawpile/identity", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: "{}",
+  });
   if (!identityResponse.ok) throw new Error(`Rockdev denied drawing access (${identityResponse.status}).`);
   const identity = await identityResponse.json();
   if (

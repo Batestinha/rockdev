@@ -1470,6 +1470,18 @@ export function createServer(input: {
           throw error;
         }
       }));
+    server.post("/v1/drawpile/identity", async (request, reply) =>
+      authorized(request, reply, "rockdev.topo.draw", async (actor, credential) => {
+        if (credential.kind !== "BROWSER_SESSION") {
+          return reply.code(403).send({ error: "browser_session_required" });
+        }
+        z.object({}).strict().parse(request.body ?? {});
+        const result = await input.drawpileExternalAuth!.provisionIdentity(
+          actor.topomareUserId,
+          actor.topomareUserId,
+        );
+        return reply.code(result.replayed ? 200 : 201).send({ username: result.alias });
+      }));
     server.post("/v1/drawpile/auth", async (request, reply) =>
       authorized(request, reply, "rockdev.topo.draw", async (actor, credential) => {
         if (credential.kind !== "BROWSER_SESSION") {

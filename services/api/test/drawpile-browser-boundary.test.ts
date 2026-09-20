@@ -6,6 +6,58 @@ const actorId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d01";
 const targetId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d02";
 
 describe("Drawpile browser-session boundary", () => {
+  it("automatically provisions the signed-in drawer's own alias and reuses it", async () => {
+    const access = { runAuthorized: vi.fn(async (_request, operation) => operation({
+      topomareUserId: actorId, permissionKey: "rockdev.topo.draw",
+    })) };
+    const alias = "tm_0000000000000000001";
+    const drawpileExternalAuth = {
+      publicContract: vi.fn().mockReturnValue({}),
+      provisionIdentity: vi.fn().mockResolvedValue({ userId: actorId, alias, replayed: false }),
+    };
+    const server = createServer({
+      pool: { query: vi.fn() } as never, access: access as never,
+      catalogProposals: { submit: vi.fn() } as never,
+      catalogEvidenceToken: "catalog-evidence-service-token-000001",
+      drawpileExternalAuth: drawpileExternalAuth as never,
+    });
+    const request = {
+      method: "POST" as const, url: "/v1/drawpile/identity",
+      headers: { cookie: "platform_session=opaque", host: "rockdev.localhost",
+        origin: "https://rockdev.topomare.de", "x-topomare-csrf": "opaque-csrf-evidence" },
+      payload: {},
+    };
+    try {
+      const created = await server.inject(request);
+      expect(created.statusCode).toBe(201);
+      expect(created.json()).toEqual({ username: alias });
+      expect(created.headers["cache-control"]).toBe("no-store");
+      expect(access.runAuthorized.mock.calls.at(-1)?.[0]).toMatchObject({ permissionKey: "rockdev.topo.draw" });
+      expect(drawpileExternalAuth.provisionIdentity).toHaveBeenCalledWith(actorId, actorId);
+      drawpileExternalAuth.provisionIdentity.mockResolvedValue({ userId: actorId, alias, replayed: true });
+      const reopened = await server.inject(request);
+      expect(reopened.statusCode).toBe(200);
+      expect(reopened.json()).toEqual({ username: alias });
+
+      drawpileExternalAuth.provisionIdentity.mockClear();
+      const otherUser = await server.inject({ ...request, payload: { userId: targetId } });
+      expect(otherUser.statusCode).toBe(400);
+      expect(drawpileExternalAuth.provisionIdentity).not.toHaveBeenCalled();
+      const noCsrf = await server.inject({ ...request, headers: { cookie: "platform_session=opaque" } });
+      expect(noCsrf.statusCode).toBe(403);
+      const bearer = await server.inject({ ...request, headers: { authorization: "Bearer opaque-token" } });
+      expect(bearer.statusCode).toBe(403);
+      expect(drawpileExternalAuth.provisionIdentity).not.toHaveBeenCalled();
+
+      access.runAuthorized.mockImplementationOnce(async () => {
+        throw new PlatformRockdevAuthorizationError("denied", "drawing denied", "PERMISSION_REQUIRED");
+      });
+      const denied = await server.inject(request);
+      expect(denied.statusCode).toBe(403);
+      expect(drawpileExternalAuth.provisionIdentity).not.toHaveBeenCalled();
+    } finally { await server.close(); }
+  });
+
   it("rejects bearer credentials and requires browser CSRF evidence for provisioning", async () => {
     const access = {
       runAuthorized: vi.fn(async (_request, operation) => operation({

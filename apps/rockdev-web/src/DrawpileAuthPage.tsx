@@ -52,6 +52,9 @@ export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
     void (async () => {
       try {
         const identityResponse = await apiRequest("/v1/drawpile/identity", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: "{}",
           signal: lifetime.signal,
         });
         if (!identityResponse.ok) {
