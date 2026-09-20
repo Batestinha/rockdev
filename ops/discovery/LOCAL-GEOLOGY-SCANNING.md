@@ -1,6 +1,6 @@
 # Local geology and scanning plan release
 
-Use migrations through `182_bounded_scanning_selection.sql` and one
+Use migrations through `183_scanning_selection_boolean.sql` and one
 reviewed source commit on main. Retain the existing signed release, database
 backup, global processing stop, pause state, source inventories and current
 leases. Production execution is container-only and image-only.

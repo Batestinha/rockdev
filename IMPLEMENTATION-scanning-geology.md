@@ -4,7 +4,7 @@ The implementation is based on deployed RockDev commit `65ef5d6`, including the
 concurrent boulder saving fixes. The named “Fix boulder saving issue” session
 recorded successful commit and deployment at 2026-09-20 16:02 UTC, clearing the
 user's commit/deploy hold. Migrations 155–156 are preserved; this change adds
-157–182. Runtime rollout follows [the operator procedure](ops/discovery/LOCAL-GEOLOGY-SCANNING.md).
+157–183. Runtime rollout follows [the operator procedure](ops/discovery/LOCAL-GEOLOGY-SCANNING.md).
 
 The change provides immutable local carta originals, sheet-specific legends,
 spatial derivation and qualification, local coordinate context, portable geology
@@ -84,7 +84,7 @@ inputs. An isolated 100,000-building regression retained the identical partial
 mask while reducing the lookup from approximately 649 ms to 2.3 ms; 25 subsequent
 lookups stayed below 2.7 ms. The API database role was also verified.
 
-Migration 182 resolves indexed cell membership before source and payload
+Migrations 182–183 resolve indexed cell membership before source and payload
 compatibility, retaining query plans across publication backlogs. Plan application
 reuses the frozen preview counts instead of rereading every large policy mask.
 Pilot geometry is normalized on a shared precision grid across GEOS versions;

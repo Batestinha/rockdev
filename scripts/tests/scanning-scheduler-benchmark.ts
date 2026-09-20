@@ -76,6 +76,10 @@ await discoveryDatabaseFixture(file,async(c,pool)=>{
   await timed('acquisition with runnable backlog',()=>acquisitionService.pending(),false);
   await timed('detector with runnable backlog',()=>discovery.pending(),true);
   await timed('indexed progress',()=>scanningPlanStatus(c));
+  await timed('incomplete legacy preparation is rejected',async()=>
+    (await c.query('SELECT rockdev.scanning_scan_selected($1::jsonb) allowed',[
+      {configuration:inputs.configuration,models:{},terrain:{cell:{bounds:[0,0,512,512]}}},
+    ])).rows[0]!.allowed,false);
   await c.query("UPDATE rockdev.discovery_jobs SET retry_after=clock_timestamp()+interval '1 hour' WHERE kind='SCAN' AND state='QUEUED'");
   await timed('acquisition during scan retries',()=>acquisitionService.pending(),true);
   await timed('registration without receipts',()=>acquisitionService.pending(true),false);
