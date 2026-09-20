@@ -1,3 +1,5 @@
+import { DrawpileRouteLayerRenameAgentRequestSchema } from "@topomare/rockdev-contracts";
+import { postgresJsonbText, sha256Hex } from "../src/identity.js";
 import { readFile, readdir } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -135,3 +137,19 @@ async function nativeDescendantExists(): Promise<boolean> {
   }
   return false;
 }
+
+it("sends native rename with both exact titles and rejects a different native layer ID",async()=>{
+ const route=routeFixture(),provision=await provisionFixture();
+ const {brushPolicy:_,...base}=route.outboxPayload;
+ const renameId="018fd3dd-7f55-7c33-b2c7-66c6f7f14d28";
+ const payload={...base,renameId,idempotencyKey:`drawpile-rename:${renameId}`,newLabel:"New",newLayerName:"R000001 New"};
+ const request=DrawpileRouteLayerRenameAgentRequestSchema.parse({...payload,schemaVersion:1,commandTopic:"drawpile.route_layer.rename",
+   payloadSha256:sha256Hex(postgresJsonbText(payload)),drawpileLayerId:2,drawpileSessionUlid:route.request.drawpileSessionUlid});
+ const evidence={sessionAlias:provision.response.sessionAlias,photoLayerId:1,
+   backgroundBlobSha256:provision.response.backgroundBlobSha256,backgroundPixelSha256:provision.response.backgroundPixelSha256,
+   adminDescriptionSha256:provision.response.adminDescriptionSha256,bootstrapContractSha256:provision.response.bootstrapContractSha256};
+ const response=await createRunner().renameRouteLayer(request,evidence);
+ expect(response).toMatchObject({status:"succeeded",commandTopic:"drawpile.route_layer.rename",renameId,layerName:request.layerName,
+   newLayerName:request.newLayerName,drawpileLayerId:2,verification:{durableSynchronized:true,artworkUnchanged:true,accessPolicyUnchanged:true}});
+ await expect(createRunner().renameRouteLayer({...request,drawpileLayerId:3},evidence)).rejects.toBeInstanceOf(NativeRunnerUnavailableError);
+});

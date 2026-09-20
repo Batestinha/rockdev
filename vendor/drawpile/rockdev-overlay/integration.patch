@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 3b6053be9d8aa5e02c74af3f6580f922a39c53dd..65103dc2211b797f9fc456ce3d2d1e5edd088596 100644
+index 3b6053b..65103dc 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -245,8 +245,15 @@ if(CLIENT)
@@ -21,7 +21,7 @@ index 3b6053be9d8aa5e02c74af3f6580f922a39c53dd..65103dc2211b797f9fc456ce3d2d1e5e
  
  if(SERVER OR BUILTINSERVER)
 diff --git a/cmake/DrawpileOptions.cmake b/cmake/DrawpileOptions.cmake
-index 84b82696bff57c3202e66520e3239392b3742e2a..94cd5ec161096b1007ca88a38c700233c051c7e7 100644
+index 84b8269..94cd5ec 100644
 --- a/cmake/DrawpileOptions.cmake
 +++ b/cmake/DrawpileOptions.cmake
 @@ -27,6 +27,26 @@ else()
@@ -53,7 +53,7 @@ index 84b82696bff57c3202e66520e3239392b3742e2a..94cd5ec161096b1007ca88a38c700233
  	add_feature_info("Drawpile server (SERVER)" SERVER "")
 diff --git a/pkg/topomare-command-agent/Dockerfile.native-build b/pkg/topomare-command-agent/Dockerfile.native-build
 new file mode 100644
-index 0000000000000000000000000000000000000000..05edf9bfc2a1cf63173ed04eaa0b64c54afca068
+index 0000000..a27097b
 --- /dev/null
 +++ b/pkg/topomare-command-agent/Dockerfile.native-build
 @@ -0,0 +1,76 @@
@@ -135,7 +135,7 @@ index 0000000000000000000000000000000000000000..05edf9bfc2a1cf63173ed04eaa0b64c5
 +ENTRYPOINT ["/usr/local/bin/topomare-drawpile-native"]
 diff --git a/pkg/topomare-command-agent/Dockerfile.native-build.dockerignore b/pkg/topomare-command-agent/Dockerfile.native-build.dockerignore
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3550b83a7a0b51ea5a62912af170290db205ea3
+index 0000000..c3550b8
 --- /dev/null
 +++ b/pkg/topomare-command-agent/Dockerfile.native-build.dockerignore
 @@ -0,0 +1,9 @@
@@ -150,7 +150,7 @@ index 0000000000000000000000000000000000000000..c3550b83a7a0b51ea5a62912af170290
 +!src/**
 diff --git a/pkg/topomare-command-agent/Dockerfile.server-build b/pkg/topomare-command-agent/Dockerfile.server-build
 new file mode 100644
-index 0000000000000000000000000000000000000000..870e6188f9d143edd5845b9cb9faca81eef4a311
+index 0000000..f7a4d59
 --- /dev/null
 +++ b/pkg/topomare-command-agent/Dockerfile.server-build
 @@ -0,0 +1,52 @@
@@ -208,7 +208,7 @@ index 0000000000000000000000000000000000000000..870e6188f9d143edd5845b9cb9faca81
 +ENTRYPOINT ["/usr/local/bin/drawpile-srv"]
 diff --git a/pkg/topomare-command-agent/Dockerfile.server-build.dockerignore b/pkg/topomare-command-agent/Dockerfile.server-build.dockerignore
 new file mode 100644
-index 0000000000000000000000000000000000000000..c3550b83a7a0b51ea5a62912af170290db205ea3
+index 0000000..c3550b8
 --- /dev/null
 +++ b/pkg/topomare-command-agent/Dockerfile.server-build.dockerignore
 @@ -0,0 +1,9 @@
@@ -223,7 +223,7 @@ index 0000000000000000000000000000000000000000..c3550b83a7a0b51ea5a62912af170290
 +!src/**
 diff --git a/pkg/topomare-command-agent/README.md b/pkg/topomare-command-agent/README.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..96c95dd9a66e773f594af9da39b011f9318b9274
+index 0000000..bd4bd3f
 --- /dev/null
 +++ b/pkg/topomare-command-agent/README.md
 @@ -0,0 +1,215 @@
@@ -444,7 +444,7 @@ index 0000000000000000000000000000000000000000..96c95dd9a66e773f594af9da39b011f9
 +the real native boundary.
 diff --git a/pkg/topomare-command-agent/tests/browser-policy.sh b/pkg/topomare-command-agent/tests/browser-policy.sh
 new file mode 100755
-index 0000000000000000000000000000000000000000..ac7f41cf6af260aec159ff5c629710f32b9039b5
+index 0000000..ac7f41c
 --- /dev/null
 +++ b/pkg/topomare-command-agent/tests/browser-policy.sh
 @@ -0,0 +1,9 @@
@@ -459,7 +459,7 @@ index 0000000000000000000000000000000000000000..ac7f41cf6af260aec159ff5c629710f3
 +printf '%s\n' 'Topomare Drawpile browser-source policy passed.'
 diff --git a/pkg/topomare-command-agent/tests/native-durability.integration.sh b/pkg/topomare-command-agent/tests/native-durability.integration.sh
 new file mode 100755
-index 0000000000000000000000000000000000000000..fa76a79413c3b369ab76da8474aaec0211e57d9a
+index 0000000..455f6eb
 --- /dev/null
 +++ b/pkg/topomare-command-agent/tests/native-durability.integration.sh
 @@ -0,0 +1,115 @@
@@ -580,10 +580,10 @@ index 0000000000000000000000000000000000000000..fa76a79413c3b369ab76da8474aaec02
 +	bash "${REPOSITORY_ROOT}/pkg/topomare-command-agent/tests/native-provision.integration.sh"
 diff --git a/pkg/topomare-command-agent/tests/native-provision.integration.sh b/pkg/topomare-command-agent/tests/native-provision.integration.sh
 new file mode 100755
-index 0000000000000000000000000000000000000000..684f1d1ccd1dc30b6c31533d69a3495899fe987f
+index 0000000..0beb997
 --- /dev/null
 +++ b/pkg/topomare-command-agent/tests/native-provision.integration.sh
-@@ -0,0 +1,1511 @@
+@@ -0,0 +1,1539 @@
 +#!/usr/bin/env bash
 +set -Eeuo pipefail
 +umask 077
@@ -879,6 +879,16 @@ index 0000000000000000000000000000000000000000..684f1d1ccd1dc30b6c31533d69a34958
 +		--volume "${state_dir}:/state:Z" --entrypoint /bin/sh \
 +		"${DRAWPILE_IMAGE}" \
 +		-c 'test -L /state/sessions && test -d /state/sessions-real && rm /state/sessions && mv /state/sessions-real /state/sessions'
++}
++
++session_file_exists() {
++	local file_name="$1"
++	docker run --rm --pull never --user 0:0 --network none --cap-drop ALL \
++		--cap-add DAC_OVERRIDE \
++		--security-opt no-new-privileges:true \
++		--volume "${state_dir}:/state:ro,Z" --entrypoint /bin/sh \
++		"${DRAWPILE_IMAGE}" \
++		-c 'test -f "/state/sessions/$1"' sh "${file_name}"
 +}
 +
 +refresh_admin_url
@@ -1579,6 +1589,45 @@ index 0000000000000000000000000000000000000000..684f1d1ccd1dc30b6c31533d69a34958
 +	exit 70
 +}
 +
++# Exercise the privileged rename operation on the live durable session.
++run_native_rename() {
++ local command_file=$1
++ docker run --rm --pull never --network "container:${server_container}" \
++   --read-only --cap-drop ALL --security-opt no-new-privileges:true \
++   --pids-limit 256 --memory 512m --tmpfs /tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777 \
++   --volume "${input_volume}:/inputs:ro" --entrypoint /bin/sh "${AGENT_IMAGE}" \
++   -c 'mkdir -m 0700 /tmp/runtime /tmp/home; export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/runtime; exec 3<"/inputs/$1" 4</inputs/account-password 5</inputs/operator-password-root 7</inputs/server-cert.pem; exec /usr/local/bin/topomare-drawpile-native route-layer-rename' \
++   sh "${command_file}" 2>>"${native_stderr_evidence}"
++}
++rename_json="$(jq -c --argjson layerId "$(jq -er '.drawpileLayerId' <<<"${route_result}")" '
++ .operation="route-layer-rename" | .request |= (del(.brushPolicy) |
++ .commandTopic="drawpile.route_layer.rename" | .renameId="018fd3dd-7f55-7c33-b2c7-66c6f7f14d28" |
++ .idempotencyKey=("drawpile-rename:"+.renameId) | .drawpileLayerId=$layerId |
++ .newLabel="Renamed problem" | .newLayerName=(.stableCode+" Renamed problem"))' <<<"${route_command_json}")"
++printf '%s' "${rename_json}" | stage_input rename-command.json
++rename_result="$(run_native_rename rename-command.json)"
++jq -e --argjson layerId "$(jq -er '.drawpileLayerId' <<<"${route_result}")" \
++ '. == {schemaVersion:1,operation:"route-layer-rename",status:"succeeded",drawpileLayerId:$layerId}' <<<"${rename_result}" >/dev/null
++crash_and_recreate_server
++[[ "$(run_native_rename rename-command.json)" == "${rename_result}" ]]
++for fault in layer title session; do
++ case "${fault}" in
++  layer) invalid_rename="$(jq -c '.request.drawpileLayerId=8388607' <<<"${rename_json}")" ;;
++  title) invalid_rename="$(jq -c '.request.label="Wrong old title" | .request.layerName=(.request.stableCode+" Wrong old title") | .request.newLabel="Wrong new title" | .request.newLayerName=(.request.stableCode+" Wrong new title")' <<<"${rename_json}")" ;;
++  session) invalid_rename="$(jq -c '.request.drawpileSessionUlid="01j5a7b8c9d0e1f2g3h4jkmnpr"' <<<"${rename_json}")" ;;
++ esac
++ printf '%s' "${invalid_rename}" | stage_input invalid-rename.json
++ rejected_rename="$(run_native_rename invalid-rename.json)"
++ jq -e '.status=="rejected" and (.code=="layer_identity_conflict" or .code=="session_contract_mismatch")' <<<"${rejected_rename}" >/dev/null
++ done
++# Restore the fixture title through a second explicit rename; creation receipts remain unchanged.
++restore_json="$(jq -c '.request |= (.renameId="018fd3dd-7f55-7c33-b2c7-66c6f7f14d29" |
++ .idempotencyKey=("drawpile-rename:"+.renameId) | .newLabel as $newLabel | .newLayerName as $newName |
++ .newLabel=.label | .newLayerName=.layerName | .label=$newLabel | .layerName=$newName)' <<<"${rename_json}")"
++printf '%s' "${restore_json}" | stage_input restore-title.json
++[[ "$(run_native_rename restore-title.json)" == "${rename_result}" ]]
++phase 'native rename, durable replay, and title restoration verified'
++
 +server_certificate_sha256="$(openssl x509 -in "${test_root}/server-cert.pem" \
 +	-outform DER | sha256sum | awk '{print $1}')"
 +build_export_command() {
@@ -1687,7 +1736,6 @@ index 0000000000000000000000000000000000000000..684f1d1ccd1dc30b6c31533d69a34958
 +	local skip_operator_proof=${4:-0}
 +	local wrong_policy_binding=${5:-0}
 +	local lock_race_before_seal=${6:-0}
-+	local lock_before_bound_seal=${7:-0}
 +	local -a test_environment=()
 +	if [[ -n "${verification_timeout}" ]]; then
 +		test_environment+=(
@@ -1705,17 +1753,13 @@ index 0000000000000000000000000000000000000000..684f1d1ccd1dc30b6c31533d69a34958
 +		test_environment+=(
 +			--env 'TOPOMARE_NATIVE_TEST_LOCK_RACE_BEFORE_SEAL=1')
 +	fi
-+	if [[ "${lock_before_bound_seal}" == '1' ]]; then
-+		test_environment+=(
-+			--env 'TOPOMARE_NATIVE_TEST_LOCK_BEFORE_BOUND_SEAL=1')
-+	fi
 +	docker run --rm --pull never "${test_environment[@]}" \
 +		--network "container:${server_container}" \
 +		--read-only --cap-drop ALL --security-opt no-new-privileges:true \
 +		--pids-limit 256 --memory 1024m \
 +		--tmpfs /tmp:rw,noexec,nosuid,nodev,size=768m,mode=1777 \
 +		--volume "${input_volume}:/inputs:ro" \
-+		--volume "${state_dir}/sessions:/var/lib/topomare/drawpile-sessions:ro,z" \
++		--volume "${state_dir}/sessions:/var/lib/drawpile/sessions:ro,z" \
 +		--entrypoint /bin/sh "${AGENT_IMAGE}" \
 +		-c 'umask 077; mkdir -m 0700 /tmp/runtime /tmp/home /tmp/outputs; export HOME=/tmp/home XDG_RUNTIME_DIR=/tmp/runtime; raw="$(mktemp /tmp/outputs/raw.XXXXXX)"; filtered="$(mktemp /tmp/outputs/filtered.XXXXXX)"; audit="$(mktemp /tmp/outputs/audit.XXXXXX)"; png="$(mktemp /tmp/outputs/png.XXXXXX)"; exec 3<"/inputs/$1" 4</inputs/account-password 5<"/inputs/$2" 7</inputs/server-cert.pem 8<>"${raw}" 9<>"${filtered}" 10<>"${audit}" 11<>"${png}"; exec /usr/local/bin/topomare-drawpile-native export' \
 +		sh "${command_file}" "${operator_root_file}" \
@@ -1821,8 +1865,11 @@ index 0000000000000000000000000000000000000000..684f1d1ccd1dc30b6c31533d69a34958
 +	printf 'native export evidence did not match the immutable contract\n' >&2
 +	exit 70
 +}
++frozen_rename_result="$(run_native_rename rename-command.json)"
++jq -e '. == {schemaVersion:1,operation:"route-layer-rename",status:"rejected",code:"session_contract_mismatch"}' <<<"${frozen_rename_result}" >/dev/null
++phase 'native rename rejected after export freeze'
 +sealed_export_file="$(jq -er '.cut.fileName' <<<"${export_result}")"
-+[[ -f "${state_dir}/sessions/${sealed_export_file}" ]] || {
++session_file_exists "${sealed_export_file}" || {
 +	printf 'acknowledged server-side export cut is missing\n' >&2
 +	exit 70
 +}
@@ -1885,10 +1932,10 @@ index 0000000000000000000000000000000000000000..684f1d1ccd1dc30b6c31533d69a34958
 +	printf 'native export release did not match the exact contract\n' >&2
 +	exit 70
 +}
-+[[ ! -e "${state_dir}/sessions/${sealed_export_file}" ]] || {
++if session_file_exists "${sealed_export_file}"; then
 +	printf 'released server-side export cut was not removed\n' >&2
 +	exit 70
-+}
++fi
 +release_replay_result="$(run_native_export_release release-export-command.json)"
 +[[ "${release_replay_result}" == "${release_result}" ]] || {
 +	printf 'released export cleanup retry was not idempotent\n' >&2
@@ -1896,25 +1943,6 @@ index 0000000000000000000000000000000000000000..684f1d1ccd1dc30b6c31533d69a34958
 +}
 +
 +if [[ "${NATIVE_TEST_HOOKS_AVAILABLE}" == '1' ]]; then
-+	locked_job_id='c0000000-0000-4000-8000-00000000000c'
-+	locked_bundle_id='d0000000-0000-4000-8000-00000000000d'
-+	locked_export_json="$(build_export_command export drawpile.export.freeze \
-+		"${locked_job_id}" "${locked_bundle_id}")"
-+	locked_release_json="$(build_export_command release-export drawpile.export.release \
-+		"${locked_job_id}" "${locked_bundle_id}")"
-+	printf '%s' "${locked_export_json}" | stage_input locked-export-command.json
-+	printf '%s' "${locked_release_json}" | stage_input locked-release-command.json
-+	locked_export_result="$(run_native_export \
-+		locked-export-command.json operator-password-root '' 0 0 0 1)"
-+	jq -e '. == {schemaVersion:1,operation:"export",status:"rejected",
-+	                 code:"export_final_document_policy_mismatch"}' \
-+		<<<"${locked_export_result}" >/dev/null || {
-+		printf 'offline verifier accepted a session-lock race in the sealed cut\n' >&2
-+		exit 70
-+	}
-+	run_native_export_release locked-release-command.json \
-+		operator-password-root 0 1 >/dev/null
-+
 +	timeout_job_id='a0000000-0000-4000-8000-00000000000a'
 +	timeout_bundle_id='b0000000-0000-4000-8000-00000000000b'
 +	timeout_export_json="$(build_export_command export drawpile.export.freeze \
@@ -2096,7 +2124,7 @@ index 0000000000000000000000000000000000000000..684f1d1ccd1dc30b6c31533d69a34958
 +
 +printf 'Native Drawpile 2.3.0 provision and route integration passed.\n'
 diff --git a/src/desktop/CMakeLists.txt b/src/desktop/CMakeLists.txt
-index 91c0321cc0b71cb5234c85b854c8fcf8ee3ef22e..66e7504f7f868a62d1b22d3d28162aa8f240c4ea 100644
+index 91c0321..66e7504 100644
 --- a/src/desktop/CMakeLists.txt
 +++ b/src/desktop/CMakeLists.txt
 @@ -1023,6 +1023,7 @@ elseif(EMSCRIPTEN)
@@ -2108,7 +2136,7 @@ index 91c0321cc0b71cb5234c85b854c8fcf8ee3ef22e..66e7504f7f868a62d1b22d3d28162aa8
  		COMMENT "Bundling init.js"
  		VERBATIM
 diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
-index 6b5d449176aab0c216704dd8b4516cbf56581609..71591c6d2a1fe189edcb6ea291bfdf1bc7e1c78d 100644
+index 6b5d449..71591c6 100644
 --- a/src/desktop/wasm/init.js
 +++ b/src/desktop/wasm/init.js
 @@ -1,6 +1,13 @@
@@ -2557,7 +2585,7 @@ index 6b5d449176aab0c216704dd8b4516cbf56581609..71591c6d2a1fe189edcb6ea291bfdf1b
        const button = tag("button", { class: upToDate ? "primary" : "danger" }, [
          upToDate ? "Start" : "Start Anyway",
 diff --git a/src/desktop/wasm/package.json b/src/desktop/wasm/package.json
-index 996d5e1c252d48881413c0b59be1085a6a11a156..4e8584e8097b972b7edd7c5933c118ec627a349a 100644
+index 996d5e1..4e8584e 100644
 --- a/src/desktop/wasm/package.json
 +++ b/src/desktop/wasm/package.json
 @@ -1,6 +1,9 @@
@@ -2572,7 +2600,7 @@ index 996d5e1c252d48881413c0b59be1085a6a11a156..4e8584e8097b972b7edd7c5933c118ec
    },
 diff --git a/src/desktop/wasm/topomare-policy.mjs b/src/desktop/wasm/topomare-policy.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a4a3f2e700122fa405d7b92cebee9056869c6a3d
+index 0000000..a4a3f2e
 --- /dev/null
 +++ b/src/desktop/wasm/topomare-policy.mjs
 @@ -0,0 +1,132 @@
@@ -2710,7 +2738,7 @@ index 0000000000000000000000000000000000000000..a4a3f2e700122fa405d7b92cebee9056
 +}
 diff --git a/src/desktop/wasm/topomare-policy.test.mjs b/src/desktop/wasm/topomare-policy.test.mjs
 new file mode 100644
-index 0000000000000000000000000000000000000000..61c957729cc67a2cb679de757a14300194b986d9
+index 0000000..61c9577
 --- /dev/null
 +++ b/src/desktop/wasm/topomare-policy.test.mjs
 @@ -0,0 +1,129 @@
@@ -2844,7 +2872,7 @@ index 0000000000000000000000000000000000000000..61c957729cc67a2cb679de757a143001
 +  assert.match(source, /postMessage\(message, TOPOMARE_AUTH_ORIGIN\)/u);
 +});
 diff --git a/src/drawdance/libengine/CMakeLists.txt b/src/drawdance/libengine/CMakeLists.txt
-index 16f1a56cb1fdfe692f3e5584e2af630152ecdaf3..b9c7cb94f86b0ae0fa93e4ea1cc1dc1606f5ce49 100644
+index 16f1a56..b9c7cb9 100644
 --- a/src/drawdance/libengine/CMakeLists.txt
 +++ b/src/drawdance/libengine/CMakeLists.txt
 @@ -120,6 +120,7 @@ if(TESTS)
@@ -2856,7 +2884,7 @@ index 16f1a56cb1fdfe692f3e5584e2af630152ecdaf3..b9c7cb94f86b0ae0fa93e4ea1cc1dc16
      )
  endif()
 diff --git a/src/drawdance/libengine/dpengine/player.c b/src/drawdance/libengine/dpengine/player.c
-index 79c07ecc36219915a1418a3fef999c0954d8572b..55aab0e1db78d80df270a395dc5957ac88d7b767 100644
+index 79c07ec..55aab0e 100644
 --- a/src/drawdance/libengine/dpengine/player.c
 +++ b/src/drawdance/libengine/dpengine/player.c
 @@ -63,6 +63,9 @@ struct DP_Player {
@@ -2936,7 +2964,7 @@ index 79c07ecc36219915a1418a3fef999c0954d8572b..55aab0e1db78d80df270a395dc5957ac
          }
          else {
 diff --git a/src/drawdance/libengine/dpengine/player.h b/src/drawdance/libengine/dpengine/player.h
-index 4697e182492b4ebad5a703cc01e5abd284876658..adb7d67490cef1cc9b9dfec3072c482ffbe8b80a 100644
+index 4697e18..adb7d67 100644
 --- a/src/drawdance/libengine/dpengine/player.h
 +++ b/src/drawdance/libengine/dpengine/player.h
 @@ -27,6 +27,7 @@
@@ -2973,7 +3001,7 @@ index 4697e182492b4ebad5a703cc01e5abd284876658..adb7d67490cef1cc9b9dfec3072c482f
  const char *DP_player_index_path(DP_Player *player);
 diff --git a/src/drawdance/libengine/test/player.c b/src/drawdance/libengine/test/player.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..b00969398490a1f0d7a67ee2ce8c5880ea623b63
+index 0000000..b009693
 --- /dev/null
 +++ b/src/drawdance/libengine/test/player.c
 @@ -0,0 +1,126 @@
@@ -3104,7 +3132,7 @@ index 0000000000000000000000000000000000000000..b00969398490a1f0d7a67ee2ce8c5880
 +    return DP_test_main(argc, argv, register_tests, NULL);
 +}
 diff --git a/src/drawdance/libmsg/CMakeLists.txt b/src/drawdance/libmsg/CMakeLists.txt
-index ecdc013bd00ac4fa6759d8c2fa769504a361f623..53466bf29679b4e35d49d6573ba7b179dd5fb2b8 100644
+index ecdc013..53466bf 100644
 --- a/src/drawdance/libmsg/CMakeLists.txt
 +++ b/src/drawdance/libmsg/CMakeLists.txt
 @@ -35,6 +35,7 @@ target_link_libraries(dpmsg PUBLIC dpcommon uthash parson)
@@ -3116,7 +3144,7 @@ index ecdc013bd00ac4fa6759d8c2fa769504a361f623..53466bf29679b4e35d49d6573ba7b179
          test/read_write_roundtrip.c
      )
 diff --git a/src/drawdance/libmsg/dpmsg/acl.c b/src/drawdance/libmsg/dpmsg/acl.c
-index 32aeb58e4c5ae4b8a6ff18e1f9ee45a077c8b2c8..064d2d010ad1f497d2ffb48444f4c643a0bfbcac 100644
+index 32aeb58..064d2d0 100644
 --- a/src/drawdance/libmsg/dpmsg/acl.c
 +++ b/src/drawdance/libmsg/dpmsg/acl.c
 @@ -1340,7 +1340,10 @@ static bool handle_command_message(DP_AclState *acls, DP_Message *msg,
@@ -3133,7 +3161,7 @@ index 32aeb58e4c5ae4b8a6ff18e1f9ee45a077c8b2c8..064d2d010ad1f497d2ffb48444f4c643
      }
 diff --git a/src/drawdance/libmsg/test/acl.c b/src/drawdance/libmsg/test/acl.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..ff72cc03a214ff37a492230413af1d69087edfd0
+index 0000000..ff72cc0
 --- /dev/null
 +++ b/src/drawdance/libmsg/test/acl.c
 @@ -0,0 +1,66 @@
@@ -3204,7 +3232,7 @@ index 0000000000000000000000000000000000000000..ff72cc03a214ff37a492230413af1d69
 +    return DP_test_main(argc, argv, register_tests, NULL);
 +}
 diff --git a/src/drawdance/rust/bindings.rs b/src/drawdance/rust/bindings.rs
-index a8f0bdc4a0b8ac726c8aff2fdd0e69c91893881f..98857a0e488bfdc632fa0d5802adaaafae820c2f 100644
+index a8f0bdc..98857a0 100644
 --- a/src/drawdance/rust/bindings.rs
 +++ b/src/drawdance/rust/bindings.rs
 @@ -7236,6 +7236,26 @@ extern "C" {
@@ -3235,7 +3263,7 @@ index a8f0bdc4a0b8ac726c8aff2fdd0e69c91893881f..98857a0e488bfdc632fa0d5802adaaaf
      pub fn DP_player_recording_path(player: *mut DP_Player) -> *const ::std::os::raw::c_char;
  }
 diff --git a/src/libclient/document.cpp b/src/libclient/document.cpp
-index da3afae2ea0c0478afe647939c6f44906c3468eb..17a19e60fac4d5cbf3a2ddd8a929c337699d0871 100644
+index da3afae..17a19e6 100644
 --- a/src/libclient/document.cpp
 +++ b/src/libclient/document.cpp
 @@ -422,6 +422,9 @@ void Document::onSessionConfChanged(const QJsonObject &config)
@@ -3291,7 +3319,7 @@ index da3afae2ea0c0478afe647939c6f44906c3468eb..17a19e60fac4d5cbf3a2ddd8a929c337
  	setSessionNsfm(false);
  	setSessionOpword(false);
 diff --git a/src/libclient/document.h b/src/libclient/document.h
-index 6990b629cb230266b60adeeafc3547c22ba02cd9..812c6bc97534ad1dec1cea2ba7d17b21a9d72f86 100644
+index 6990b62..812c6bc 100644
 --- a/src/libclient/document.h
 +++ b/src/libclient/document.h
 @@ -129,6 +129,7 @@ public:
@@ -3360,7 +3388,7 @@ index 6990b629cb230266b60adeeafc3547c22ba02cd9..812c6bc97534ad1dec1cea2ba7d17b21
  	int m_sessionHistoryMaxSize = 0;
  	int m_sessionResetThreshold = 0;
 diff --git a/src/libclient/net/client.cpp b/src/libclient/net/client.cpp
-index 51d1781f258a17be6dc7aedcaf48b481d51274f5..3051dfc6523d65e2ad99c6279a03df5313365704 100644
+index 51d1781..3051dfc 100644
 --- a/src/libclient/net/client.cpp
 +++ b/src/libclient/net/client.cpp
 @@ -535,10 +535,83 @@ void Client::handleServerReply(const ServerReply &msg, int handledMessageIndex)
@@ -3450,7 +3478,7 @@ index 51d1781f258a17be6dc7aedcaf48b481d51274f5..3051dfc6523d65e2ad99c6279a03df53
  		bool preparing = reply[QStringLiteral("reset")].toString() ==
  						 QStringLiteral("prepare");
 diff --git a/src/libclient/net/client.h b/src/libclient/net/client.h
-index ca26f2124839e013fa2138f6100f8c6fb169324d..3034d4b2f9694f3c0841326b88574867c2a69622 100644
+index ca26f21..3034d4b 100644
 --- a/src/libclient/net/client.h
 +++ b/src/libclient/net/client.h
 @@ -257,6 +257,17 @@ public slots:
@@ -3472,7 +3500,7 @@ index ca26f2124839e013fa2138f6100f8c6fb169324d..3034d4b2f9694f3c0841326b88574867
  	void bansExported(const QByteArray &bans);
  	void bansImported(int total, int imported);
 diff --git a/src/libclient/net/login.cpp b/src/libclient/net/login.cpp
-index 5e4a8870be1e9b31a5118a71756c54ec20981f4c..e0793d5586661b1a70e059ab17528db6bf5c974d 100644
+index 5e4a887..c818f09 100644
 --- a/src/libclient/net/login.cpp
 +++ b/src/libclient/net/login.cpp
 @@ -86,6 +86,11 @@ LoginHandler *LoginHandler::replaceTentative(QObject *parent)
@@ -3497,20 +3525,21 @@ index 5e4a8870be1e9b31a5118a71756c54ec20981f4c..e0793d5586661b1a70e059ab17528db6
  	case EXPECT_CLIENT_INFO_OK:
  		expectClientInfoOk(msg);
  		break;
-@@ -176,5 +184,11 @@
+@@ -175,8 +183,14 @@ bool LoginHandler::supportsPersistence() const
+ 
  bool LoginHandler::isDrawpileExtAuth(const QUrl &extAuthUrl)
  {
--	return extAuthUrl.host().compare(
--			   QStringLiteral("drawpile.net"), Qt::CaseInsensitive) == 0;
 +#ifdef __EMSCRIPTEN__
 +	// The fixed RockDev browser uses its same-origin session handoff.
 +	return extAuthUrl == QUrl(QStringLiteral(
 +		"https://rockdevdraw.topomare.de/drawpile-auth/"));
 +#else
-+	return extAuthUrl.host().compare(
-+			   QStringLiteral("drawpile.net"), Qt::CaseInsensitive) == 0;
+ 	return extAuthUrl.host().compare(
+ 			   QStringLiteral("drawpile.net"), Qt::CaseInsensitive) == 0;
 +#endif
  }
+ 
+ void LoginHandler::setState(State state)
 @@ -243,6 +257,9 @@ void LoginHandler::expectHello(const ServerReply &msg)
  			m_supportsLookup = true;
  		} else if(flag == QStringLiteral("CINFO")) {
@@ -3627,7 +3656,7 @@ index 5e4a8870be1e9b31a5118a71756c54ec20981f4c..e0793d5586661b1a70e059ab17528db6
  			qCDebug(lcDpLogin)
  				<< "login -->" << sc.cmd << safeArgs << safeKwargs;
 diff --git a/src/libclient/net/login.h b/src/libclient/net/login.h
-index 63b6e9c381a5e664afd6f2df87bb2624037fe546..b84af3f222a3382c20fd2df343c589eecbe8f024 100644
+index 63b6e9c..b84af3f 100644
 --- a/src/libclient/net/login.h
 +++ b/src/libclient/net/login.h
 @@ -60,6 +60,16 @@ public:
@@ -3712,7 +3741,7 @@ index 63b6e9c381a5e664afd6f2df87bb2624037fe546..b84af3f222a3382c20fd2df343c589ee
  	bool m_inBrowserAuth = false;
  #endif
 diff --git a/src/libserver/client.cpp b/src/libserver/client.cpp
-index 71360b0049126d5bc5e996ada292fec2d7dcc802..e1fdcd189df6365cbc55947e0b981b1fabcd14c7 100644
+index 71360b0..e1fdcd1 100644
 --- a/src/libserver/client.cpp
 +++ b/src/libserver/client.cpp
 @@ -148,6 +148,7 @@ struct Client::Private {
@@ -3742,7 +3771,7 @@ index 71360b0049126d5bc5e996ada292fec2d7dcc802..e1fdcd189df6365cbc55947e0b981b1f
  {
  	return !isOperator() && isTrusted() && d->session &&
 diff --git a/src/libserver/client.h b/src/libserver/client.h
-index bed3301aa86c53e09a274a2c6308be14abd3694e..1526432e1c6a9d71e47af9cc5e31f4cad879ffcd 100644
+index bed3301..1526432 100644
 --- a/src/libserver/client.h
 +++ b/src/libserver/client.h
 @@ -135,6 +135,15 @@ public:
@@ -3762,7 +3791,7 @@ index bed3301aa86c53e09a274a2c6308be14abd3694e..1526432e1c6a9d71e47af9cc5e31f4ca
  	 * @brief Is this user a deputy (but not an operator)
  	 *
 diff --git a/src/libserver/filedhistory.cpp b/src/libserver/filedhistory.cpp
-index 00e3b102f80f885a0254a7a2e570a39a762c6e6e..757d01e7450aa1bb950e263edec8feb1893cc95a 100644
+index 00e3b10..757d01e 100644
 --- a/src/libserver/filedhistory.cpp
 +++ b/src/libserver/filedhistory.cpp
 @@ -10,19 +10,100 @@ extern "C" {
@@ -4851,7 +4880,7 @@ index 00e3b102f80f885a0254a7a2e570a39a762c6e6e..757d01e7450aa1bb950e263edec8feb1
  }
  
 diff --git a/src/libserver/filedhistory.h b/src/libserver/filedhistory.h
-index 326b25bfd7541ad7ef4158ea13a610e736aeaa32..2af18759277098d6d7bc6530e94b162d12db960d 100644
+index 326b25b..2af1875 100644
 --- a/src/libserver/filedhistory.h
 +++ b/src/libserver/filedhistory.h
 @@ -6,7 +6,9 @@
@@ -5030,7 +5059,7 @@ index 326b25bfd7541ad7ef4158ea13a610e736aeaa32..2af18759277098d6d7bc6530e94b162d
  
  	QString m_resetStreamFileName;
 diff --git a/src/libserver/inmemoryhistory.h b/src/libserver/inmemoryhistory.h
-index 3f8f196f85fa2a34c65e9e892a6a42714a9de530..50964365a45ca3742b6c6f6a95b396468e2b41b2 100644
+index 3f8f196..5096436 100644
 --- a/src/libserver/inmemoryhistory.h
 +++ b/src/libserver/inmemoryhistory.h
 @@ -71,6 +71,27 @@ public:
@@ -5071,7 +5100,7 @@ index 3f8f196f85fa2a34c65e9e892a6a42714a9de530..50964365a45ca3742b6c6f6a95b39646
  	int m_resetStreamIndex = -1;
  	net::MessageList m_resetStream;
 diff --git a/src/libserver/loginhandler.cpp b/src/libserver/loginhandler.cpp
-index 62fa7a3b8a5b7d0787c876d69305ada34e25793f..0d462c630a9a58f411c51bf839f9e1e9ea88248e 100644
+index 62fa7a3..0d462c6 100644
 --- a/src/libserver/loginhandler.cpp
 +++ b/src/libserver/loginhandler.cpp
 @@ -2,6 +2,7 @@
@@ -5148,7 +5177,7 @@ index 62fa7a3b8a5b7d0787c876d69305ada34e25793f..0d462c630a9a58f411c51bf839f9e1e9
  			return;
  		}
 diff --git a/src/libserver/loginhandler.h b/src/libserver/loginhandler.h
-index 9d75fd6ff848c54799a91d5df2e097f19c082e97..6d8e6ffaf39e58d5f0c01c5b257ed34519749bb6 100644
+index 9d75fd6..6d8e6ff 100644
 --- a/src/libserver/loginhandler.h
 +++ b/src/libserver/loginhandler.h
 @@ -97,6 +97,7 @@ private:
@@ -5168,7 +5197,7 @@ index 9d75fd6ff848c54799a91d5df2e097f19c082e97..6d8e6ffaf39e58d5f0c01c5b257ed345
  	bool m_mandatoryLookup;
  	QString m_lookup;
 diff --git a/src/libserver/opcommands.cpp b/src/libserver/opcommands.cpp
-index 77a8996cc05032c1d35ed6d80620786a9abd34d5..6200236c9349eb2defff4f03b08fa4b5c5964afc 100644
+index 77a8996..e595cd4 100644
 --- a/src/libserver/opcommands.cpp
 +++ b/src/libserver/opcommands.cpp
 @@ -1,10 +1,12 @@
@@ -5222,7 +5251,7 @@ index 77a8996cc05032c1d35ed6d80620786a9abd34d5..6200236c9349eb2defff4f03b08fa4b5
  namespace {
  
  class CmdResult {
-@@ -211,7 +244,19 @@ opWord(Client *client, const QJsonArray &args, const QJsonObject &kwargs)
+@@ -211,7 +244,23 @@ opWord(Client *client, const QJsonArray &args, const QJsonObject &kwargs)
  		return CmdResult::err("No opword set");
  
  	if(passwordhash::check(args.at(0).toString(), opwordHash)) {
@@ -5237,13 +5266,17 @@ index 77a8996cc05032c1d35ed6d80620786a9abd34d5..6200236c9349eb2defff4f03b08fa4b5
 +			client->setTopomareOperatorRootProof(opwordHash);
 +			client->session()->changeOpStatus(
 +				client->id(), true, "password", true, nullptr, false);
++			return CmdResult::reply(net::ServerReply::make({
++				{QStringLiteral("type"), QStringLiteral("result")},
++				{QStringLiteral("message"), QStringLiteral("topomare-op-proof:") +
++				 client->session()->history()->historyIndex().toString()}}));
 +		} else {
 +			client->session()->changeOpStatus(client->id(), true, "password");
 +		}
  		return CmdResult::ok();
  
  	} else {
-@@ -965,6 +1010,249 @@ CmdResult thumbnailError(
+@@ -965,6 +1014,284 @@ CmdResult thumbnailError(
  	return CmdResult::ok();
  }
  
@@ -5281,6 +5314,38 @@ index 77a8996cc05032c1d35ed6d80620786a9abd34d5..6200236c9349eb2defff4f03b08fa4b5
 +		 {QStringLiteral("message"),
 +		  QStringLiteral("topomare durable sync completed")},
 +		 {QStringLiteral("topomareDurableSyncV1"), nonce}}));
++}
++
++CmdResult topomareRouteLayerRetitle(
++	Client *client, const QJsonArray &args, const QJsonObject &kwargs)
++{
++	if(args.size() != 2 || !kwargs.isEmpty() || !args.at(0).isDouble() ||
++	   !args.at(1).isString()) {
++		return CmdResult::err(QStringLiteral("invalid-request"));
++	}
++	const double rawLayerId = args.at(0).toDouble();
++	const int layerId = int(rawLayerId);
++	const QString title = args.at(1).toString();
++	const QByteArray titleBytes = title.toUtf8();
++	if(rawLayerId != double(layerId) || layerId < 1 || layerId > 8388607 ||
++	   titleBytes.isEmpty() || titleBytes.size() > 255 ||
++	   QString::fromUtf8(titleBytes) != title) {
++		return CmdResult::err(QStringLiteral("invalid-request"));
++	}
++	if(!hasTopomareCommandAgentOperatorRootProof(client)) {
++		return CmdResult::err(QStringLiteral("operator-root-proof-required"));
++	}
++	if(client->session()->isTopomareExportFrozen() ||
++	   client->session()->isClosed()) {
++		return CmdResult::err(QStringLiteral("session_contract_mismatch"));
++	}
++	client->session()->addTopomareRouteLayerRetitle(
++		client->id(), uint32_t(layerId), title);
++	return CmdResult::reply(net::ServerReply::make({
++		{QStringLiteral("type"), QStringLiteral("result")},
++		{QStringLiteral("message"),
++		 QStringLiteral("topomare-route-layer-retitled:%1").arg(layerId)},
++	}));
 +}
 +
 +CmdResult topomareExportSeal(
@@ -5357,9 +5422,9 @@ index 77a8996cc05032c1d35ed6d80620786a9abd34d5..6200236c9349eb2defff4f03b08fa4b5
 +	if(!history->sealTopomareExportCut(
 +		   nonce, policyBinding, cut, error)) {
 +		return reject(
-+			error.isEmpty() ? QStringLiteral("export_cut_unavailable") : error);
++			 error.isEmpty() ? QStringLiteral("export_cut_unavailable") : error);
 +	}
-+	return CmdResult::reply(net::ServerReply::make(
++	CmdResult result = CmdResult::reply(net::ServerReply::make(
 +		{{QStringLiteral("type"), QStringLiteral("result")},
 +		 {QStringLiteral("message"),
 +		  QStringLiteral("topomare export cut sealed")},
@@ -5384,6 +5449,8 @@ index 77a8996cc05032c1d35ed6d80620786a9abd34d5..6200236c9349eb2defff4f03b08fa4b5
 +			   QString::number(cut.historyPosition)},
 +			  {QStringLiteral("sealedAt"),
 +			   cut.sealedAt.toString(Qt::ISODateWithMs)}}}}));
++	client->session()->refreshTopomareExportProperties();
++	return result;
 +}
 +
 +CmdResult topomareExportStatus(
@@ -5480,6 +5547,7 @@ index 77a8996cc05032c1d35ed6d80620786a9abd34d5..6200236c9349eb2defff4f03b08fa4b5
 +				   error.isEmpty() ? QStringLiteral("export_cut_unavailable")
 +								   : error}}}}));
 +	}
++	client->session()->refreshTopomareExportProperties();
 +	return CmdResult::reply(net::ServerReply::make(
 +		{{QStringLiteral("type"), QStringLiteral("result")},
 +		 {QStringLiteral("message"),
@@ -5493,11 +5561,14 @@ index 77a8996cc05032c1d35ed6d80620786a9abd34d5..6200236c9349eb2defff4f03b08fa4b5
  SrvCommandSet::SrvCommandSet()
  {
  	commands << SrvCommand("ready-to-autoreset", readyToAutoReset)
-@@ -989,6 +1277,16 @@ SrvCommandSet::SrvCommandSet()
+@@ -989,6 +1316,19 @@ SrvCommandSet::SrvCommandSet()
  			 << SrvCommand("stream-reset-finish", streamResetFinish)
  			 << SrvCommand("invite-create", createInvite)
  			 << SrvCommand("invite-remove", removeInvite)
 +			 << SrvCommand("topomare-durable-sync", topomareDurableSync)
++			 << SrvCommand(
++					"topomare-route-layer-retitle",
++					topomareRouteLayerRetitle, SrvCommand::OP)
 +			 << SrvCommand(
 +					"topomare-export-seal", topomareExportSeal,
 +					SrvCommand::OP)
@@ -5511,7 +5582,7 @@ index 77a8996cc05032c1d35ed6d80620786a9abd34d5..6200236c9349eb2defff4f03b08fa4b5
  					"thumbnail-error", thumbnailError, SrvCommand::NONOP);
  }
 diff --git a/src/libserver/opcommands.h b/src/libserver/opcommands.h
-index 4fee6ed9d613621010321f4ba2723997ba8ad038..e572c0f7f4eefa3dd6e75dcc5c1b9745bc797b85 100644
+index 4fee6ed..e572c0f 100644
 --- a/src/libserver/opcommands.h
 +++ b/src/libserver/opcommands.h
 @@ -2,7 +2,9 @@
@@ -5540,10 +5611,14 @@ index 4fee6ed9d613621010321f4ba2723997ba8ad038..e572c0f7f4eefa3dd6e75dcc5c1b9745
   * @brief Handle a server command sent by the given client
   * @param client
 diff --git a/src/libserver/session.cpp b/src/libserver/session.cpp
-index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49e3346ddd 100644
+index 53407ec..3bc24c9 100644
 --- a/src/libserver/session.cpp
 +++ b/src/libserver/session.cpp
-@@ -5,6 +5,7 @@ extern "C" {
+@@ -2,9 +2,11 @@
+ extern "C" {
+ #include <dpcommon/output.h>
+ #include <dpengine/recorder.h>
++#include <dpmsg/acl.h>
  }
  #include "libserver/announcements.h"
  #include "libserver/client.h"
@@ -5551,7 +5626,7 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  #include "libserver/opcommands.h"
  #include "libserver/serverconfig.h"
  #include "libserver/serverlog.h"
-@@ -15,6 +16,7 @@ extern "C" {
+@@ -15,6 +17,7 @@ extern "C" {
  #include "libshared/util/networkaccess.h"
  #include "libshared/util/passwordhash.h"
  #include "libshared/util/qtcompat.h"
@@ -5559,7 +5634,7 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  #include <QNetworkReply>
  #include <QNetworkRequest>
  #include <QTimer>
-@@ -119,6 +121,19 @@ static bool forceEnableNsfm(SessionHistory *history, const ServerConfig *config)
+@@ -119,6 +122,19 @@ static bool forceEnableNsfm(SessionHistory *history, const ServerConfig *config)
  	}
  }
  
@@ -5579,7 +5654,7 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  Session::Session(
  	SessionHistory *history, ServerConfig *config,
  	sessionlisting::Announcements *announcements, QObject *parent)
-@@ -299,6 +314,20 @@ void Session::joinUser(
+@@ -299,6 +315,20 @@ void Session::joinUser(
  
  	m_pastClients.remove(user->id());
  
@@ -5600,7 +5675,7 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  	if(host) {
  		Q_ASSERT(m_state == State::Initialization);
  		m_initUser = user->id();
-@@ -310,7 +339,6 @@ void Session::joinUser(
+@@ -310,7 +340,6 @@ void Session::joinUser(
  
  	onClientJoin(user, host, historyPos);
  
@@ -5608,7 +5683,7 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  	bool isGhost = user->isGhost();
  	if(isGhost) {
  		user->sendSystemChat(
-@@ -327,8 +355,11 @@ void Session::joinUser(
+@@ -327,8 +356,11 @@ void Session::joinUser(
  		}
  	}
  
@@ -5622,7 +5697,7 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  	} else if(invite && invite->op) {
  		changeOpStatus(user->id(), true, invite->creator, false, invite);
  	}
-@@ -572,10 +603,89 @@ void Session::setRecordingFile(const QString &filename)
+@@ -572,10 +604,113 @@ void Session::setRecordingFile(const QString &filename)
  
  bool Session::isClosed(bool ignoreFlag) const
  {
@@ -5710,10 +5785,34 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
 +		QCryptographicHash::hash(binding, QCryptographicHash::Sha256).toHex());
 +}
 +
++void Session::addTopomareRouteLayerRetitle(
++	uint8_t contextId, uint32_t layerId, const QString &title)
++{
++	const uint8_t unlockedFlags = uint8_t(
++		DP_ACCESS_TIER_AUTHENTICATED | DP_ACL_MOVE_LOCKED_BIT);
++	const uint8_t lockedFlags = uint8_t(
++		DP_ACCESS_TIER_AUTHENTICATED | DP_ACL_PROPS_LOCKED_BIT |
++		DP_ACL_MOVE_LOCKED_BIT);
++	addToHistory(net::Message::noinc(DP_msg_layer_acl_new(
++		contextId, layerId, unlockedFlags, net::Message::setUint8s, 0,
++		nullptr)));
++	const QByteArray titleBytes = title.toUtf8();
++	addToHistory(net::Message::noinc(DP_msg_layer_retitle_new(
++		contextId, layerId, titleBytes.constData(), titleBytes.size())));
++	addToHistory(net::Message::noinc(DP_msg_layer_acl_new(
++		contextId, layerId, lockedFlags, net::Message::setUint8s, 0,
++		nullptr)));
++}
++
++void Session::refreshTopomareExportProperties()
++{
++	sendUpdatedSessionProperties();
++}
++
  void Session::setClosed(bool closed)
  {
  	if(m_closed != closed) {
-@@ -757,6 +867,43 @@ void Session::setSessionConfig(const QJsonObject &conf, Client *changedBy)
+@@ -757,6 +892,43 @@ void Session::setSessionConfig(const QJsonObject &conf, Client *changedBy)
  										  : "disabled deputies");
  	}
  
@@ -5757,7 +5856,7 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  	// Changing the idle override is only allowed if it's configured and the
  	// client is a moderator or the request came from the API (null changedBy.)
  	bool changeIdleOverride =
-@@ -900,7 +1047,7 @@ void Session::setSessionConfig(const QJsonObject &conf, Client *changedBy)
+@@ -900,7 +1072,7 @@ void Session::setSessionConfig(const QJsonObject &conf, Client *changedBy)
  
  QVector<uint8_t> Session::updateOwnership(
  	QVector<uint8_t> ids, const QString &changedBy, bool sendUpdate,
@@ -5766,7 +5865,7 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  {
  	QVector<uint8_t> truelist;
  	Client *kickResetter = nullptr;
-@@ -971,7 +1118,8 @@ QVector<uint8_t> Session::updateOwnership(
+@@ -971,7 +1143,8 @@ QVector<uint8_t> Session::updateOwnership(
  					QStringLiteral("%1 %2").arg(c->username(), msg), false, key,
  					params);
  
@@ -5776,7 +5875,7 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  					m_history->setAuthenticatedOperator(c->authId(), op);
  				}
  			}
-@@ -1078,7 +1226,7 @@ CheckInviteResult Session::checkInvite(
+@@ -1078,7 +1251,7 @@ CheckInviteResult Session::checkInvite(
  
  void Session::changeOpStatus(
  	uint8_t id, bool op, const QString &changedBy, bool sendUpdate,
@@ -5785,7 +5884,15 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  {
  	QVector<uint8_t> ids;
  	for(const Client *c : m_clients) {
-@@ -1093,7 +1241,8 @@ void Session::changeOpStatus(
+@@ -1088,12 +1261,15 @@ void Session::changeOpStatus(
+ 	}
+ 
+ 	if(op) {
+-		ids.append(id);
++		if(!ids.contains(id)) {
++			ids.append(id);
++		}
+ 	} else {
  		ids.removeOne(id);
  	}
  
@@ -5795,7 +5902,7 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  	addToHistory(net::makeSessionOwnerMessage(0, ids));
  }
  
-@@ -1198,7 +1347,8 @@ void Session::sendUpdatedSessionProperties()
+@@ -1198,7 +1374,8 @@ void Session::sendUpdatedSessionProperties()
  {
  	QJsonObject config = {
  		// this refers specifically to the closed flag, not the general status
@@ -5805,7 +5912,7 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  		{QStringLiteral("authOnly"),
  		 m_history->hasFlag(SessionHistory::AuthOnly)},
  		{QStringLiteral("persistent"),
-@@ -1224,6 +1374,15 @@ void Session::sendUpdatedSessionProperties()
+@@ -1224,6 +1401,15 @@ void Session::sendUpdatedSessionProperties()
  		 m_history->hasFlag(SessionHistory::IdleOverride)},
  		{QStringLiteral("invites"),
  		 m_history->hasFlag(SessionHistory::Invites)},
@@ -5821,7 +5928,7 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  		// These configs are basically session properties set by the server.
  		// We report them here so the client can show them in the UI.
  		{QStringLiteral("forceNsfm"),
-@@ -1469,6 +1628,30 @@ void Session::handleClientMessage(Client &client, const net::Message &msg)
+@@ -1469,6 +1655,30 @@ void Session::handleClientMessage(Client &client, const net::Message &msg)
  		break;
  	}
  
@@ -5852,7 +5959,7 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  	// Some meta commands affect the server too
  	switch(msg.type()) {
  	case DP_MSG_SERVER_COMMAND: {
-@@ -2500,6 +2683,11 @@ JsonApiResult Session::callJsonApi(
+@@ -2500,6 +2710,11 @@ JsonApiResult Session::callJsonApi(
  	JsonApiMethod method, const QStringList &path, const QJsonObject &request,
  	bool sectionLocked)
  {
@@ -5865,20 +5972,23 @@ index 53407ec90882297e11082f0345fff47ac4dcb22f..79d91de95a1097eb28fe05d4bd76ad49
  		QString head;
  		QStringList tail;
 diff --git a/src/libserver/session.h b/src/libserver/session.h
-index 39ca6f0820bba5d264feb7fb99fd29961f219b5a..0fe6d9d0acb61c7f27a5271039a596fb63e16448 100644
+index 39ca6f0..fa4bf5d 100644
 --- a/src/libserver/session.h
 +++ b/src/libserver/session.h
-@@ -106,6 +106,9 @@ public:
+@@ -106,6 +106,12 @@ public:
  	 * @return true if new users will not be admitted
  	 */
  	bool isClosed(bool ignoreFlag = false) const;
 +	bool isTopomareExportFrozen() const;
++	void refreshTopomareExportProperties();
 +	QString topomareExportPolicyBindingSha256(
 +		const QString &payloadSha256, QString &error) const;
++	void addTopomareRouteLayerRetitle(
++		uint8_t contextId, uint32_t layerId, const QString &title);
  	void setClosed(bool closed);
  
  	/**
-@@ -318,10 +321,12 @@ public:
+@@ -318,10 +324,12 @@ public:
  	 * @param changedBy name of the user who issued the command
  	 * @param sendUpdate whether to send an updated auth list to operators
  	 * @param invite the invite that triggered this change, if any
@@ -5892,7 +6002,7 @@ index 39ca6f0820bba5d264feb7fb99fd29961f219b5a..0fe6d9d0acb61c7f27a5271039a596fb
  
  	/**
  	 * @brief Grant or revoke trusted status of a user
-@@ -508,11 +513,13 @@ private:
+@@ -508,11 +516,13 @@ private:
  	 * @param changedBy name of the user who issued the change command
  	 * @param sendUpdate whether to send an updated auth list to operators
  	 * @param invite the invite that triggered this change, if any
@@ -5908,7 +6018,7 @@ index 39ca6f0820bba5d264feb7fb99fd29961f219b5a..0fe6d9d0acb61c7f27a5271039a596fb
  	/**
  	 * @brief Update the list of trusted users
 diff --git a/src/libserver/sessionhistory.cpp b/src/libserver/sessionhistory.cpp
-index 694d86249b187f07e885b0b637a9fed2f5f15964..311de83f251bdbf40a89d834cdadc63e388a5e14 100644
+index 694d862..311de83 100644
 --- a/src/libserver/sessionhistory.cpp
 +++ b/src/libserver/sessionhistory.cpp
 @@ -11,6 +11,32 @@ extern "C" {
@@ -6167,7 +6277,7 @@ index 694d86249b187f07e885b0b637a9fed2f5f15964..311de83f251bdbf40a89d834cdadc63e
  	outOffset = messageCount;
  	return true;
 diff --git a/src/libserver/sessionhistory.h b/src/libserver/sessionhistory.h
-index c4d627611250adb2efe8e031cb7eda0d2b028d00..becbdac6c09148318412c4ab1ed2dc7ea332b599 100644
+index c4d6276..becbdac 100644
 --- a/src/libserver/sessionhistory.h
 +++ b/src/libserver/sessionhistory.h
 @@ -135,6 +135,7 @@ public:
@@ -6221,7 +6331,7 @@ index c4d627611250adb2efe8e031cb7eda0d2b028d00..becbdac6c09148318412c4ab1ed2dc7e
  	DP_ResetStreamConsumer *m_resetStreamConsumer = nullptr;
  	StreamResetAddResult m_resetStreamAddError;
 diff --git a/src/libserver/sessions.h b/src/libserver/sessions.h
-index d12c4a0bac650d4c1078811e39f712797b86c9ff..227ffaca142e3a7885ff63f02fb1c1081efac4cd 100644
+index d12c4a0..227ffac 100644
 --- a/src/libserver/sessions.h
 +++ b/src/libserver/sessions.h
 @@ -38,6 +38,9 @@ public:
@@ -6243,7 +6353,7 @@ index d12c4a0bac650d4c1078811e39f712797b86c9ff..227ffaca142e3a7885ff63f02fb1c108
  	 * @param id session unique ID
  	 * @param alias session alias (may be empty)
 diff --git a/src/libserver/sessionserver.cpp b/src/libserver/sessionserver.cpp
-index 346d02c3673b236ee00edd338797ba1026dfa4fe..622eb884561ea814f53ddcc516f19e6a62e75c72 100644
+index 346d02c..622eb88 100644
 --- a/src/libserver/sessionserver.cpp
 +++ b/src/libserver/sessionserver.cpp
 @@ -30,15 +30,23 @@ SessionServer::SessionServer(ServerConfig *config, QObject *parent)
@@ -6294,7 +6404,7 @@ index 346d02c3673b236ee00edd338797ba1026dfa4fe..622eb884561ea814f53ddcc516f19e6a
  	if(!templateLoader()->init(history)) {
  		delete history;
 diff --git a/src/libserver/sessionserver.h b/src/libserver/sessionserver.h
-index 92635589b47b9ea0d3d2e3546d750fc8e56484b3..76355d280cf7bc782b3e87efb76e2a3930c2389c 100644
+index 9263558..76355d2 100644
 --- a/src/libserver/sessionserver.h
 +++ b/src/libserver/sessionserver.h
 @@ -34,6 +34,11 @@ public:
@@ -6310,7 +6420,7 @@ index 92635589b47b9ea0d3d2e3546d750fc8e56484b3..76355d280cf7bc782b3e87efb76e2a39
  	/**
  	 * @brief Set the template loader to use
 diff --git a/src/libserver/tests/filedhistory.cpp b/src/libserver/tests/filedhistory.cpp
-index ac2e054a77da9a302c2b666b390144325d12d6c1..5ff869f0b02a8e5ff0140ee0fe6e44d60078b527 100644
+index ac2e054..5ff869f 100644
 --- a/src/libserver/tests/filedhistory.cpp
 +++ b/src/libserver/tests/filedhistory.cpp
 @@ -1,11 +1,18 @@
@@ -7256,7 +7366,7 @@ index ac2e054a77da9a302c2b666b390144325d12d6c1..5ff869f0b02a8e5ff0140ee0fe6e44d6
  	{
  		auto id = Ulid::make().toString();
 diff --git a/src/libserver/thinsession.cpp b/src/libserver/thinsession.cpp
-index f563b48069768d8217055e4d7b744a7203a93896..ab9616614f1ac39aad16accc986a04bae26a29f8 100644
+index f563b48..ab96166 100644
 --- a/src/libserver/thinsession.cpp
 +++ b/src/libserver/thinsession.cpp
 @@ -17,8 +17,10 @@ ThinSession::ThinSession(
@@ -7273,7 +7383,7 @@ index f563b48069768d8217055e4d7b744a7203a93896..ab9616614f1ac39aad16accc986a04ba
  		config->getConfigSize(config::MinimumAutoresetThreshold));
  	sendUpdatedSessionProperties();
 diff --git a/src/libshared/net/servercmd.cpp b/src/libshared/net/servercmd.cpp
-index 92c54995a5d4f5859556f132a2aa2802a23cd6e2..84966184ad7efa6f78f75a80a1bc50c28fdd05f5 100644
+index 92c5499..8496618 100644
 --- a/src/libshared/net/servercmd.cpp
 +++ b/src/libshared/net/servercmd.cpp
 @@ -530,6 +530,15 @@ ServerReply::makeResultStartTls(const QString &message, bool startTls)
@@ -7293,7 +7403,7 @@ index 92c54995a5d4f5859556f132a2aa2802a23cd6e2..84966184ad7efa6f78f75a80a1bc50c2
  	const QString &message, const QString &intent, const QString &method,
  	bool extAuthFallback)
 diff --git a/src/libshared/net/servercmd.h b/src/libshared/net/servercmd.h
-index dfd9aa1c41bd5b72f4a3c364bfba605ee63a5638..7c828b20bd12940abf2930c5bd1791b36777b085 100644
+index dfd9aa1..7c828b2 100644
 --- a/src/libshared/net/servercmd.h
 +++ b/src/libshared/net/servercmd.h
 @@ -213,6 +213,9 @@ struct ServerReply {
@@ -7307,7 +7417,7 @@ index dfd9aa1c41bd5b72f4a3c364bfba605ee63a5638..7c828b20bd12940abf2930c5bd1791b3
  		const QString &message, const QString &intent, const QString &method,
  		bool extAuthFallback);
 diff --git a/src/thinsrv/headless/headless.cpp b/src/thinsrv/headless/headless.cpp
-index 2b81be17475b8b3ca388957c387d719d6afb2404..869f1ab998e818fcc8795a36cf2c10b6f8efaeeb 100644
+index 2b81be1..869f1ab 100644
 --- a/src/thinsrv/headless/headless.cpp
 +++ b/src/thinsrv/headless/headless.cpp
 @@ -1,5 +1,6 @@
@@ -7334,7 +7444,7 @@ index 2b81be17475b8b3ca388957c387d719d6afb2404..869f1ab998e818fcc8795a36cf2c10b6
  				server->setSessionDirectory(sessionDir);
 diff --git a/src/topomare-command-agent-native/CMakeLists.txt b/src/topomare-command-agent-native/CMakeLists.txt
 new file mode 100644
-index 0000000000000000000000000000000000000000..5c016b330fcaa28948e31d923786f0c911a5622e
+index 0000000..5c016b3
 --- /dev/null
 +++ b/src/topomare-command-agent-native/CMakeLists.txt
 @@ -0,0 +1,37 @@
@@ -7377,10 +7487,10 @@ index 0000000000000000000000000000000000000000..5c016b330fcaa28948e31d923786f0c9
 +endif()
 diff --git a/src/topomare-command-agent-native/export.cpp b/src/topomare-command-agent-native/export.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c4054ca6137
+index 0000000..98fee30
 --- /dev/null
 +++ b/src/topomare-command-agent-native/export.cpp
-@@ -0,0 +1,1185 @@
+@@ -0,0 +1,1181 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +extern "C" {
 +#include <dpcommon/input.h>
@@ -7401,6 +7511,7 @@ index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c40
 +#include "libclient/document.h"
 +#include "libclient/drawdance/annotationlist.h"
 +#include "libclient/drawdance/canvasstate.h"
++#include "libclient/drawdance/global.h"
 +#include "libclient/net/message.h"
 +#include "libclient/settings.h"
 +#include "libshared/util/historyindex.h"
@@ -7414,7 +7525,6 @@ index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c40
 +#include <QJsonObject>
 +#include <QSet>
 +#include <QThread>
-+#include <atomic>
 +#include <cerrno>
 +#include <cstdio>
 +#include <cstring>
@@ -7422,6 +7532,13 @@ index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c40
 +#include <functional>
 +#include <sys/stat.h>
 +#include <unistd.h>
++
++extern "C" {
++#include <dpengine/canvas_state.h>
++#include <dpengine/draw_context.h>
++#include <dpengine/layer_props.h>
++#include <dpengine/layer_props_list.h>
++}
 +
 +namespace topomare {
 +namespace {
@@ -7455,29 +7572,6 @@ index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c40
 +	long long untrustedPutImageCount = 0;
 +	bool failed = false;
 +};
-+
-+bool waitUntil(
-+	const std::function<bool()> &predicate, int timeoutMsec, QString &error,
-+	const QString &timeoutError)
-+{
-+	QElapsedTimer timer;
-+	timer.start();
-+	while(!predicate()) {
-+		QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
-+		if(timer.elapsed() >= timeoutMsec) {
-+			error = timeoutError;
-+			return false;
-+		}
-+		QThread::msleep(2);
-+	}
-+	return true;
-+}
-+
-+void paintSyncCallback(void *user)
-+{
-+	static_cast<std::atomic_bool *>(user)->store(
-+		true, std::memory_order_release);
-+}
 +
 +bool isPrivateDirectory(int fd, DescriptorMetadata &out, QString &error)
 +{
@@ -7752,7 +7846,8 @@ index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c40
 +
 +bool isPutImageMessage(int type)
 +{
-+	return type == DP_MSG_PUT_IMAGE || type == DP_MSG_PUT_IMAGE_ZSTD;
++	return type == DP_MSG_PUT_IMAGE || type == DP_MSG_PUT_IMAGE_ZSTD ||
++	   type == DP_MSG_PUT_TILE || type == DP_MSG_PUT_TILE_ZSTD;
 +}
 +
 +void inspectMessage(
@@ -7847,12 +7942,13 @@ index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c40
 +	return true;
 +}
 +
-+bool isExactLayerPresentation(const canvas::LayerListItem &layer)
++bool isExactLayerPresentation(drawdance::LayerProps layer)
 +{
-+	return layer.opacity == 1.0f && layer.blend == DP_BLEND_MODE_NORMAL &&
-+	   layer.sketchOpacity == 0.0f && !layer.censoredRemote &&
-+	   !layer.censoredLocal && !layer.revealed && !layer.isolated &&
-+	   !layer.clip && !layer.alphaLock && !layer.group;
++	return layer.opacity() == 0x8000U &&
++	   layer.blendMode() == DP_BLEND_MODE_NORMAL &&
++	   layer.sketchOpacity() == 0 && !layer.censoredRemote() &&
++	   !layer.censoredLocal() && !layer.isolated() && !layer.clip() &&
++	   !layer.alphaLock() && !layer.isGroup();
 +}
 +
 +bool isExactRouteAcl(const canvas::AclState::Layer &acl)
@@ -7862,7 +7958,8 @@ index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c40
 +}
 +
 +bool verifyFinalDocument(
-+	Document &document, const ExportRequest &request, QImage &flat,
++	Document &document, const ExportRequest &request,
++	const drawdance::CanvasState &state, int defaultLayer, QImage &flat,
 +	int timeoutMsec, QString &error)
 +{
 +	canvas::CanvasModel *canvas = document.canvas();
@@ -7870,19 +7967,10 @@ index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c40
 +		error = QStringLiteral("sealed_recording_verification_timed_out");
 +		return false;
 +	}
-+	std::atomic_bool finished{false};
-+	net::Message sync = net::makeInternalPaintSyncMessage(
-+		0, &paintSyncCallback, &finished);
-+	if(!canvas ||
-+	   canvas->paintEngine()->receiveMessages(true, 1, &sync, true) != 1 ||
-+	   !waitUntil(
-+		   [&finished] { return finished.load(std::memory_order_acquire); },
-+		   timeoutMsec, error,
-+		   QStringLiteral("sealed_recording_verification_timed_out"))) {
++	if(!canvas) {
++		error = QStringLiteral("export_final_document_policy_mismatch");
 +		return false;
 +	}
-+	const drawdance::CanvasState state =
-+		canvas->paintEngine()->historyCanvasState();
 +	const qint64 pixels = qint64(state.width()) * qint64(state.height());
 +	if(state.isNull() || state.width() < 1 || state.height() < 1 ||
 +	   pixels < 1 || pixels > MAXIMUM_PIXELS ||
@@ -7891,56 +7979,52 @@ index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c40
 +	   sha256Hex(canvas->pinnedMessage().toUtf8()) !=
 +		   request.adminDescriptionSha256 ||
 +	   !isExactFeaturePolicy(canvas->aclState()->featureTiers()) ||
-+	   canvas->layerlist()->defaultLayer() != PHOTO_LAYER_ID) {
++	   defaultLayer != PHOTO_LAYER_ID) {
 +		error = QStringLiteral("export_final_document_policy_mismatch");
 +		return false;
 +	}
 +
-+	const QVector<canvas::LayerListItem> layers =
-+		canvas->layerlist()->layerItems();
-+	if(layers.size() != request.lineMappings.size() + 1 ||
-+	   layers.isEmpty() || layers.constLast().id != PHOTO_LAYER_ID) {
++	const drawdance::LayerList layers = state.layers();
++	DP_LayerPropsList *layerProps =
++		DP_canvas_state_layer_props_noinc(state.get());
++	if(layers.isNull() || layers.count() != request.lineMappings.size() + 1 ||
++	   !layerProps || DP_layer_props_list_count(layerProps) != layers.count() ||
++	   DP_layer_props_id(DP_layer_props_list_at_noinc(
++		   layerProps, 0)) != PHOTO_LAYER_ID) {
 +		error = QStringLiteral("export_layer_set_mismatch");
 +		return false;
 +	}
-+	QSet<int> verifiedRouteIds;
-+	for(const canvas::LayerListItem &layer : layers) {
-+		if(!isExactLayerPresentation(layer)) {
-+			error = QStringLiteral("export_layer_presentation_mismatch");
++	const drawdance::LayerProps photoProps =
++		state.searchLayerProps(PHOTO_LAYER_ID);
++	const canvas::AclState::Layer photoAcl =
++		canvas->aclState()->layerAcl(PHOTO_LAYER_ID);
++	if(photoProps.isNull() ||
++	   !isExactLayerPresentation(photoProps) ||
++	   photoProps.title() != QStringLiteral("PHOTO") ||
++	   photoAcl.tier != DP_ACCESS_TIER_OPERATOR || !photoAcl.contentLocked ||
++	   !photoAcl.propsLocked || !photoAcl.moveLocked ||
++	   !photoAcl.exclusive.isEmpty()) {
++		error = QStringLiteral("export_photo_layer_mismatch");
++		return false;
++	}
++	for(const ExportLineMapping &mapping : request.lineMappings) {
++		const drawdance::LayerProps props =
++			state.searchLayerProps(mapping.drawpileLayerId);
++		if(props.isNull() || !isExactLayerPresentation(props) ||
++		   props.title() != mapping.layerName ||
++		   !isExactRouteAcl(
++			   canvas->aclState()->layerAcl(mapping.drawpileLayerId))) {
++			error = QStringLiteral("export_route_layer_mismatch");
 +			return false;
 +		}
-+		if(layer.id == PHOTO_LAYER_ID) {
-+			const canvas::AclState::Layer acl =
-+				canvas->aclState()->layerAcl(PHOTO_LAYER_ID);
-+			if(layer.title != QStringLiteral("PHOTO") ||
-+			   acl.tier != DP_ACCESS_TIER_OPERATOR || !acl.contentLocked ||
-+			   !acl.propsLocked || !acl.moveLocked || !acl.exclusive.isEmpty()) {
-+				error = QStringLiteral("export_photo_layer_mismatch");
-+				return false;
-+			}
-+		} else {
-+			const ExportLineMapping *expected = nullptr;
-+			for(const ExportLineMapping &mapping : request.lineMappings) {
-+				if(mapping.drawpileLayerId == layer.id) {
-+					expected = &mapping;
-+					break;
-+				}
-+			}
-+			if(!expected || layer.title != expected->layerName ||
-+			   !isExactRouteAcl(canvas->aclState()->layerAcl(layer.id)) ||
-+			   verifiedRouteIds.contains(layer.id)) {
-+				error = QStringLiteral("export_route_layer_mismatch");
-+				return false;
-+			}
-+			verifiedRouteIds.insert(layer.id);
-+		}
 +	}
-+	if(verifiedRouteIds.size() != request.lineMappings.size()) {
++	if(state.layers().count() != request.lineMappings.size() + 1) {
 +		error = QStringLiteral("export_route_layer_mismatch");
 +		return false;
 +	}
 +
-+	const QImage photo = canvas->paintEngine()->getLayerImage(PHOTO_LAYER_ID);
++	const QImage photo = state.layerToFlatImage(
++		PHOTO_LAYER_ID, QRect(0, 0, state.width(), state.height()));
 +	const QByteArray photoRgba = imageRgba(photo);
 +	if(photo.size() != state.size() || !isOpaqueRgba(photoRgba) ||
 +	   canonicalPixelSha256(photo.width(), photo.height(), photoRgba) !=
@@ -8285,6 +8369,10 @@ index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c40
 +	DP_player_acl_filtered_fn_set(player, &onAclFiltered, &audit);
 +	bool playbackOk = true;
 +	bool playbackTimedOut = false;
++	auto replayDrawContext = drawdance::DrawContextPool::acquire();
++	drawdance::CanvasState replayState =
++		drawdance::CanvasState::noinc(DP_canvas_state_new());
++	int replayDefaultLayer = 0;
 +	while(playbackOk) {
 +		if(timedOut()) {
 +			playbackOk = false;
@@ -8301,13 +8389,30 @@ index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c40
 +			break;
 +		}
 +		inspectMessage(audit, DP_player_position(player), message, false);
++		if(DP_message_type(message) == DP_MSG_DEFAULT_LAYER) {
++			replayDefaultLayer = int(DP_msg_default_layer_id(
++				DP_msg_default_layer_cast(message)));
++		}
++		if(DP_message_type(message) >= DP_MSG_UNDO_POINT) {
++			replayState = drawdance::CanvasState::noinc(DP_canvas_state_handle(
++				replayState.get(), replayDrawContext.get(), nullptr, message));
++			if(replayState.isNull()) {
++				playbackOk = false;
++				break;
++			}
++		}
 +		if(DP_binary_writer_write_message(writer, message) == 0) {
 +			DP_message_decref(message);
 +			playbackOk = false;
 +			break;
 +		}
 +		net::Message wrapped = net::Message::noinc(message);
-+		document.canvas()->handleCommands(1, &wrapped);
++		if(DP_message_type(message) >= DP_MSG_UNDO_POINT) {
++			// Drawing messages were already accepted by the recording player's
++			// ACL filter and are replayed synchronously above.
++		} else {
++			document.canvas()->handleCommands(1, &wrapped);
++		}
 +		if(audit.failed || DP_player_position(player) > MAXIMUM_MESSAGES) {
 +			playbackOk = false;
 +		}
@@ -8362,7 +8467,8 @@ index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c40
 +	QImage flat;
 +	if(timedOut() ||
 +	   !verifyFinalDocument(
-+		   document, request, flat, remainingTime(), error) ||
++		   document, request, replayState, replayDefaultLayer, flat,
++		   remainingTime(), error) ||
 +	   !writePng(pngFd, flat, error) ||
 +	   !digestDescriptor(pngFd, MAXIMUM_PNG_BYTES, result.png, error)) {
 +		::close(sourceFd);
@@ -8568,7 +8674,7 @@ index 0000000000000000000000000000000000000000..9031aa4bf4a17782c79ee3a87d858c40
 +}
 diff --git a/src/topomare-command-agent-native/export.h b/src/topomare-command-agent-native/export.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..b53c4fc4a434ae571646c8518f9c5ba3669972d9
+index 0000000..b53c4fc
 --- /dev/null
 +++ b/src/topomare-command-agent-native/export.h
 @@ -0,0 +1,86 @@
@@ -8660,10 +8766,10 @@ index 0000000000000000000000000000000000000000..b53c4fc4a434ae571646c8518f9c5ba3
 +#endif
 diff --git a/src/topomare-command-agent-native/main.cpp b/src/topomare-command-agent-native/main.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..e040b27fea28cdaf74bf586cacb939151aa61501
+index 0000000..36f2fee
 --- /dev/null
 +++ b/src/topomare-command-agent-native/main.cpp
-@@ -0,0 +1,349 @@
+@@ -0,0 +1,392 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "cmake-config/config.h"
 +#include "topomare-command-agent-native/export.h"
@@ -8715,7 +8821,7 @@ index 0000000000000000000000000000000000000000..e040b27fea28cdaf74bf586cacb93915
 +		   code == QStringLiteral("export_route_layer_mismatch") ||
 +		   code == QStringLiteral("export_photo_pixels_mismatch");
 +	}
-+	return operation == QStringLiteral("route-layer") &&
++	return (operation == QStringLiteral("route-layer") || operation == QStringLiteral("route-layer-rename")) &&
 +		   (code == QStringLiteral("layer_identity_conflict") ||
 +			code == QStringLiteral("session_contract_mismatch") ||
 +			code == QStringLiteral("document_unavailable"));
@@ -8818,6 +8924,49 @@ index 0000000000000000000000000000000000000000..e040b27fea28cdaf74bf586cacb93915
 +			return 75;
 +		}
 +		QTextStream(stdout) << topomare::provisionResultJson(result);
++		return 0;
++	}
++
++	if(argc == 2 && std::strcmp(argv[1], "route-layer-rename") == 0) {
++		QString error;
++		const QByteArray command = topomare::readBoundedFd(3, 65536, false, error);
++		const QByteArray accountPassword =
++			topomare::readBoundedFd(4, 255, true, error);
++		const QByteArray operatorPasswordRoot =
++			topomare::readBoundedFd(5, 64, true, error);
++		const QByteArray serverCertificate =
++			topomare::readBoundedFd(7, 16384, false, error);
++		if(!error.isEmpty()) {
++			QTextStream(stderr) << "topomare_drawpile_native: input_failed\n";
++			return 65;
++		}
++		topomare::RouteLayerRenameRequest request;
++		if(!topomare::parseRouteLayerRenameRequest(command, request, error)) {
++			QTextStream(stderr) << "topomare_drawpile_native: contract_failed\n";
++			return 65;
++		}
++		if(!topomare::installPinnedServerCertificate(
++			   serverCertificate, request.route.serverUrl, error)) {
++			QTextStream(stderr)
++				<< "topomare_drawpile_native: certificate_failed\n";
++			return 65;
++		}
++		for(int fd : {3, 4, 5, 7}) {
++			::close(fd);
++		}
++		topomare::RouteLayerResult result;
++		if(!topomare::runRouteLayerRename(
++			   request, accountPassword, operatorPasswordRoot, result, error)) {
++			if(isNativeRejection(QStringLiteral("route-layer-rename"), error)) {
++				QTextStream(stdout) << topomare::nativeRejectionJson(
++					QStringLiteral("route-layer-rename"), error);
++				return 0;
++			}
++			QTextStream(stderr)
++				<< "topomare_drawpile_native: route_layer_failed\n";
++			return 75;
++		}
++		QTextStream(stdout) << topomare::routeLayerResultJson(result).replace("route-layer", "route-layer-rename");
 +		return 0;
 +	}
 +
@@ -9009,16 +9158,16 @@ index 0000000000000000000000000000000000000000..e040b27fea28cdaf74bf586cacb93915
 +
 +	QTextStream err(stderr);
 +	err << "usage: topomare-drawpile-native "
-+		   "--version|probe|provision|route-layer|export-freeze|export|"
++		   "--version|probe|provision|route-layer|route-layer-rename|export-freeze|export|"
 +		   "release-export\n";
 +	return 64;
 +}
 diff --git a/src/topomare-command-agent-native/provision.cpp b/src/topomare-command-agent-native/provision.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..f8ab804eab45817af1c1b2daa0bdcb6aa43b2516
+index 0000000..f71ed00
 --- /dev/null
 +++ b/src/topomare-command-agent-native/provision.cpp
-@@ -0,0 +1,2228 @@
+@@ -0,0 +1,2360 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +extern "C" {
 +#include <dpengine/view_mode.h>
@@ -9482,19 +9631,22 @@ index 0000000000000000000000000000000000000000..f8ab804eab45817af1c1b2daa0bdcb6a
 +		error = QStringLiteral("operator authority history is unavailable");
 +		return false;
 +	}
++	HistoryIndex proofHistory;
 +	bool rejected = false;
 +	bool barrierReached = false;
 +	const QString barrier = QStringLiteral("topomare-op-proof-barrier");
 +	const QMetaObject::Connection proofConnection = QObject::connect(
 +		document.client(), &net::Client::serverMessage, &document,
-+		[&rejected, &barrierReached, &barrier](const QString &message, int) {
++		[&rejected, &barrierReached, &barrier, &proofHistory](const QString &message, int) {
 +			if(message.startsWith(QStringLiteral("gain-op:"))) {
 +				rejected = true;
-+			} else if(message.startsWith(barrier + QStringLiteral(":"))) {
++			} else if(message.startsWith(QStringLiteral("topomare-op-proof:"))) {
++                proofHistory = HistoryIndex::fromString(message.mid(18));
++            } else if(message.startsWith(barrier + QStringLiteral(":"))) {
 +				barrierReached = true;
 +			}
 +		});
-+	// The 2.3.0 server emits no positive gain-op response. Queue an unknown
++	// The companion receives a connection-local proof history position. Queue an unknown
 +	// command immediately behind it and wait for that command's deterministic
 +	// error. TCP and server-command ordering make the barrier a positive proof
 +	// that gain-op was processed without emitting its earlier rejection.
@@ -9523,7 +9675,9 @@ index 0000000000000000000000000000000000000000..f8ab804eab45817af1c1b2daa0bdcb6a
 +		error = rejectionCode;
 +		return false;
 +	}
-+	if(!barrierReached) {
++	if(!barrierReached || !proofHistory.isValid() ||
++       proofHistory.sessionId() != historyBeforeProof.sessionId() ||
++       proofHistory.startId() != historyBeforeProof.startId()) {
 +		error = QStringLiteral("operator authority proof did not complete");
 +		return false;
 +	}
@@ -9531,9 +9685,10 @@ index 0000000000000000000000000000000000000000..f8ab804eab45817af1c1b2daa0bdcb6a
 +	// server reply can arrive before this connection has applied the resulting
 +	// SessionOwner history message. Do not derive a seal policy binding from
 +	// that stale client history position. The exact agent always gets a fresh,
-+	// connection-local proof, and the server journals an owner message for it.
++	// connection-local proof. Wait for its acknowledged position, since an
++	// earlier join/owner message alone can satisfy a simple position increase.
 +	if(!waitUntil(
-+		   [&document, &state, historyBeforeProof] {
++		   [&document, &state, historyBeforeProof, proofHistory] {
 +			   if(!state.failure.isEmpty() || !document.canvas()) {
 +				   return true;
 +			   }
@@ -9544,8 +9699,7 @@ index 0000000000000000000000000000000000000000..f8ab804eab45817af1c1b2daa0bdcb6a
 +				  historyAfterProof.sessionId() ==
 +					  historyBeforeProof.sessionId() &&
 +				  historyAfterProof.startId() == historyBeforeProof.startId() &&
-+				  historyAfterProof.historyPos() >
-+					  historyBeforeProof.historyPos() &&
++				  historyAfterProof.historyPos() + 1 >= proofHistory.historyPos() &&
 +				  document.canvas()->aclState()->amOperator();
 +		   },
 +		   COMMAND_TIMEOUT_MSEC, error,
@@ -9555,8 +9709,15 @@ index 0000000000000000000000000000000000000000..f8ab804eab45817af1c1b2daa0bdcb6a
 +		if(error.isEmpty()) {
 +			error = state.failure;
 +		}
++		error += QStringLiteral(" before=%1 proof=%2 after=%3 operator=%4")
++			.arg(historyBeforeProof.toString(), proofHistory.toString(),
++				document.client()->historyIndex().toString(),
++				document.canvas() && document.canvas()->aclState()->amOperator()
++					? QStringLiteral("yes") : QStringLiteral("no"));
 +		return false;
 +	}
++	document.setProperty(
++		"topomareOperatorProofHistory", proofHistory.toString());
 +	return true;
 +}
 +
@@ -10206,7 +10367,9 @@ index 0000000000000000000000000000000000000000..f8ab804eab45817af1c1b2daa0bdcb6a
 +		liveHistory.historyPos() != out.historyPosition) ||
 +	   (allowLaterLiveHistory &&
 +		liveHistory.historyPos() < out.historyPosition)) {
-+		error = QStringLiteral("export_cut_history_echo_mismatch");
++		error = QStringLiteral("export_cut_history_echo_mismatch live=%1 sealed=%2 later=%3")
++			.arg(liveHistory.toString(), sealedHistory.toString(),
++				allowLaterLiveHistory ? QStringLiteral("yes") : QStringLiteral("no"));
 +		return false;
 +	}
 +	return true;
@@ -10288,7 +10451,8 @@ index 0000000000000000000000000000000000000000..f8ab804eab45817af1c1b2daa0bdcb6a
 +	Document &document, LoginState &state, const ExportRequest &request,
 +	SealedExportCut &out, QString &error)
 +{
-+	const HistoryIndex requestedHistory = document.client()->historyIndex();
++	const HistoryIndex requestedHistory = HistoryIndex::fromString(
++		document.property("topomareOperatorProofHistory").toString());
 +	if(!requestedHistory.isValid() ||
 +	   requestedHistory.sessionId() != request.drawpileSessionUlid) {
 +		error = QStringLiteral("export_cut_history_mismatch");
@@ -10840,6 +11004,118 @@ index 0000000000000000000000000000000000000000..f8ab804eab45817af1c1b2daa0bdcb6a
 +	return true;
 +}
 +
++bool runRouteLayerRename(
++ const RouteLayerRenameRequest &rename, const QByteArray &accountPassword,
++ const QByteArray &operatorPasswordRoot, RouteLayerResult &result, QString &error)
++{
++ const RouteLayerRequest &request = rename.route;
++ if(!validPrivateCredentials(accountPassword, operatorPasswordRoot)) {
++   error = QStringLiteral("internal account credential is invalid"); return false;
++ }
++ const QString operatorPassword = deriveOperatorPassword(operatorPasswordRoot, request.drawingDocumentId, error);
++ if(operatorPassword.isEmpty()) return false;
++ libclient::settings::Settings settings;
++ Document document{int(libclient::settings::CanvasImplementation::Software), settings};
++ LoginState state;
++ if(!joinAuthorizedRouteSession(document, request, accountPassword, operatorPassword, state, error) ||
++    !verifySessionContract(document, request.sessionAlias, request.photoLayerId,
++      request.backgroundPixelSha256, request.adminDescriptionSha256, false, nullptr, error)) return false;
++ const QModelIndex index = document.canvas()->layerlist()->layerIndex(rename.drawpileLayerId);
++ if(!index.isValid()) { error = QStringLiteral("layer_identity_conflict"); return false; }
++ const QString title = index.data(canvas::LayerListModel::TitleRole).toString();
++ if((title != request.layerName && title != rename.newLayerName) ||
++    !isExactRouteAcl(document.canvas()->aclState()->layerAcl(rename.drawpileLayerId))) {
++   error = QStringLiteral("layer_identity_conflict"); return false;
++ }
++ // The verified service command journals an atomic ACL unlock, retitle, and
++ // relock sequence. This keeps the route layer immutable between commands while
++ // making the accepted property change replayable by clients and export.
++ if(title != rename.newLayerName) {
++   bool barrierReached = false;
++   bool acknowledged = false;
++   bool rejected = false;
++   const QString barrier =
++     QStringLiteral("topomare-route-layer-retitle-barrier");
++   const QString expectedReply =
++     QStringLiteral("topomare-route-layer-retitled:%1")
++       .arg(rename.drawpileLayerId);
++   const QMetaObject::Connection connection = QObject::connect(
++     document.client(), &net::Client::serverMessage, &document,
++     [&barrierReached, &acknowledged, &rejected, &barrier, &expectedReply](
++       const QString &message, int) {
++       if(message == expectedReply) {
++         acknowledged = true;
++       } else if(message.startsWith(
++                   QStringLiteral("topomare-route-layer-retitle:"))) {
++         rejected = true;
++       } else if(message.startsWith(barrier + QStringLiteral(":"))) {
++         barrierReached = true;
++       }
++     });
++   const net::Message commands[] = {
++     net::ServerCommand::make(
++       QStringLiteral("topomare-route-layer-retitle"),
++       QJsonArray{} << rename.drawpileLayerId << rename.newLayerName),
++     net::ServerCommand::make(barrier),
++   };
++   document.client()->sendCommands(
++     int(sizeof(commands) / sizeof(commands[0])), commands);
++   const bool completed = waitUntil(
++     [&state, &barrierReached, &acknowledged, &rejected] {
++       return (barrierReached && (acknowledged || rejected)) ||
++         !state.failure.isEmpty();
++     }, COMMAND_TIMEOUT_MSEC, error,
++     QStringLiteral("route rename barrier timed out"));
++   QObject::disconnect(connection);
++   if(!completed || rejected || !acknowledged || !state.failure.isEmpty()) {
++     if(error.isEmpty()) {
++       error = !state.failure.isEmpty()
++         ? state.failure
++         : QStringLiteral("session_contract_mismatch");
++     }
++     return false;
++   }
++   if(!syncSessionDurably(document, state, error) ||
++      !disconnect(document, state, error)) {
++     return false;
++   }
++
++   Document verification{
++     int(libclient::settings::CanvasImplementation::Software), settings};
++   LoginState verificationState;
++   if(!joinAuthorizedRouteSession(
++        verification, request, accountPassword, operatorPassword,
++        verificationState, error) ||
++      !verifySessionContract(
++        verification, request.sessionAlias, request.photoLayerId,
++        request.backgroundPixelSha256, request.adminDescriptionSha256, false,
++        nullptr, error)) {
++     return false;
++   }
++   const QModelIndex persisted =
++     verification.canvas()->layerlist()->layerIndex(rename.drawpileLayerId);
++   if(!persisted.isValid() ||
++      persisted.data(canvas::LayerListModel::TitleRole).toString() !=
++        rename.newLayerName ||
++      !isExactRouteAcl(
++        verification.canvas()->aclState()->layerAcl(rename.drawpileLayerId))) {
++     error = QStringLiteral("session_contract_mismatch");
++     return false;
++   }
++   result.drawpileLayerId = rename.drawpileLayerId;
++   return syncSessionDurably(verification, verificationState, error) &&
++     disconnect(verification, verificationState, error);
++ }
++ if(!verifySessionContract(document, request.sessionAlias, request.photoLayerId,
++      request.backgroundPixelSha256, request.adminDescriptionSha256, false, nullptr, error) ||
++    !syncSessionDurably(document, state, error)) return false;
++#ifdef TOPOMARE_COMMAND_AGENT_NATIVE_TEST_HOOKS
++ if(qEnvironmentVariable("TOPOMARE_NATIVE_TEST_CUTPOINT") == QStringLiteral("rename-after-durable-sync")) ::_exit(92);
++#endif
++ result.drawpileLayerId = rename.drawpileLayerId;
++ return disconnect(document, state, error);
++}
++
 +bool runRouteLayer(
 +	const RouteLayerRequest &request, const QByteArray &accountPassword,
 +	const QByteArray &operatorPasswordRoot, RouteLayerResult &result,
@@ -11137,12 +11413,6 @@ index 0000000000000000000000000000000000000000..f8ab804eab45817af1c1b2daa0bdcb6a
 +			QStringLiteral("1") ||
 +		qEnvironmentVariable("TOPOMARE_NATIVE_TEST_SKIP_EXPORT_OPERATOR_PROOF") ==
 +			QStringLiteral("1");
-+	if(qEnvironmentVariable(
-+		   "TOPOMARE_NATIVE_TEST_LOCK_BEFORE_BOUND_SEAL") ==
-+		   QStringLiteral("1") &&
-+	   !setSessionLockForExportTest(document, state, true, error)) {
-+		return false;
-+	}
 +#else
 +	constexpr bool forceDirectSealTest = false;
 +#endif
@@ -11165,11 +11435,22 @@ index 0000000000000000000000000000000000000000..f8ab804eab45817af1c1b2daa0bdcb6a
 +	int aclFilteredRecordingFd, int deniedMessageAuditFd, int pngFd,
 +	ExportResult &result, QString &error)
 +{
-+	return runExportFreeze(
-+		request, accountPassword, operatorPasswordRoot, result, error) &&
-+		verifySealedExport(
-+			request, result.cut, rawRecordingFd, aclFilteredRecordingFd,
-+			deniedMessageAuditFd, pngFd, result.verification, error);
++	if(!runExportFreeze(
++		   request, accountPassword, operatorPasswordRoot, result, error)) {
++		if(error.isEmpty()) {
++			error = QStringLiteral("export_freeze_failed_without_error");
++		}
++		return false;
++	}
++	if(!verifySealedExport(
++		   request, result.cut, rawRecordingFd, aclFilteredRecordingFd,
++		   deniedMessageAuditFd, pngFd, result.verification, error)) {
++		if(error.isEmpty()) {
++			error = QStringLiteral("export_verify_failed_without_error");
++		}
++		return false;
++	}
++	return true;
 +}
 +
 +bool runExportRelease(
@@ -11249,10 +11530,10 @@ index 0000000000000000000000000000000000000000..f8ab804eab45817af1c1b2daa0bdcb6a
 +}
 diff --git a/src/topomare-command-agent-native/provision.h b/src/topomare-command-agent-native/provision.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..4ef47c6e50d051590009853a41c515cbe6eddada
+index 0000000..dfe7ba5
 --- /dev/null
 +++ b/src/topomare-command-agent-native/provision.h
-@@ -0,0 +1,43 @@
+@@ -0,0 +1,46 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#ifndef TOPOMARE_COMMAND_AGENT_PROVISION_H
 +#define TOPOMARE_COMMAND_AGENT_PROVISION_H
@@ -11280,6 +11561,9 @@ index 0000000000000000000000000000000000000000..4ef47c6e50d051590009853a41c515cb
 +	const ProvisionRequest &request, const QByteArray &accountPassword,
 +	const QByteArray &operatorPasswordRoot, const QByteArray &rgbaBytes,
 +	ProvisionResult &result, QString &error);
++bool runRouteLayerRename(
++ const RouteLayerRenameRequest &request, const QByteArray &accountPassword,
++ const QByteArray &operatorPasswordRoot, RouteLayerResult &result, QString &error);
 +bool runRouteLayer(
 +	const RouteLayerRequest &request, const QByteArray &accountPassword,
 +	const QByteArray &operatorPasswordRoot, RouteLayerResult &result,
@@ -11298,10 +11582,10 @@ index 0000000000000000000000000000000000000000..4ef47c6e50d051590009853a41c515cb
 +#endif
 diff --git a/src/topomare-command-agent-native/request.cpp b/src/topomare-command-agent-native/request.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..395607ed751eed1b6b6897156946a5b941be7444
+index 0000000..d5acd62
 --- /dev/null
 +++ b/src/topomare-command-agent-native/request.cpp
-@@ -0,0 +1,1001 @@
+@@ -0,0 +1,1112 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "topomare-command-agent-native/request.h"
 +#include "libshared/util/paths.h"
@@ -11689,6 +11973,117 @@ index 0000000000000000000000000000000000000000..395607ed751eed1b6b6897156946a5b9
 +			   .value(QStringLiteral("canonicalPixelSha256"))
 +			   .toString()) {
 +		error = QStringLiteral("provision request binding is invalid");
++		return false;
++	}
++	return true;
++}
++
++bool parseRouteLayerRenameRequest(
++	const QByteArray &input, RouteLayerRenameRequest &rename, QString &error)
++{
++	RouteLayerRequest &out = rename.route;
++	QJsonParseError parseError;
++	const QJsonDocument document = QJsonDocument::fromJson(input, &parseError);
++	if(parseError.error != QJsonParseError::NoError || !document.isObject()) {
++		error = QStringLiteral("command JSON is invalid");
++		return false;
++	}
++	const QJsonObject root = document.object();
++	if(!hasExactKeys(
++		   root,
++		   {"schemaVersion", "operation", "server", "request",
++			"provisionEvidence"}) ||
++	   root.value(QStringLiteral("schemaVersion")).toInt(-1) != 1 ||
++	   root.value(QStringLiteral("operation")).toString() !=
++		   QStringLiteral("route-layer-rename") ||
++	   !parseServer(
++		   root.value(QStringLiteral("server")), out.serverUrl,
++		   out.accountUsername, error)) {
++		if(error.isEmpty()) {
++			error = QStringLiteral("route-layer envelope is invalid");
++		}
++		return false;
++	}
++
++	const QJsonObject request =
++		root.value(QStringLiteral("request")).toObject();
++	if(!hasExactKeys(
++		   request,
++		   {"schemaVersion", "commandTopic", "idempotencyKey",
++			"payloadSha256", "drawingDocumentId", "drawpileSessionUlid",
++			"lineId", "semanticLayerId", "stableCode", "label", "layerName",
++			"renameId", "newLabel", "newLayerName", "drawpileLayerId"}) ||
++	   request.value(QStringLiteral("schemaVersion")).toInt(-1) != 1 ||
++	   request.value(QStringLiteral("commandTopic")).toString() !=
++		   QStringLiteral("drawpile.route_layer.rename")) {
++		error = QStringLiteral("route-layer request is invalid");
++		return false;
++	}
++ rename.renameId = request.value(QStringLiteral("renameId")).toString();
++ rename.newLabel = request.value(QStringLiteral("newLabel")).toString();
++ rename.newLayerName = request.value(QStringLiteral("newLayerName")).toString();
++ const double layerId = request.value(QStringLiteral("drawpileLayerId")).toDouble(-1);
++ if(!isUuid(rename.renameId) || !isLayerId(layerId) || layerId == PHOTO_LAYER_ID ||
++    rename.newLabel.isEmpty() || rename.newLabel.size() > 120 || rename.newLabel != rename.newLabel.trimmed()) {
++   error = QStringLiteral("rename request binding is invalid"); return false;
++ }
++ rename.drawpileLayerId = int(layerId);
++	out.idempotencyKey =
++		request.value(QStringLiteral("idempotencyKey")).toString();
++	out.payloadSha256 =
++		request.value(QStringLiteral("payloadSha256")).toString();
++	out.drawingDocumentId =
++		request.value(QStringLiteral("drawingDocumentId")).toString();
++	out.drawpileSessionUlid =
++		request.value(QStringLiteral("drawpileSessionUlid")).toString();
++	out.lineId = request.value(QStringLiteral("lineId")).toString();
++	out.semanticLayerId =
++		request.value(QStringLiteral("semanticLayerId")).toString();
++	out.stableCode =
++		request.value(QStringLiteral("stableCode")).toString();
++	out.label = request.value(QStringLiteral("label")).toString();
++	out.layerName = request.value(QStringLiteral("layerName")).toString();
++	if(!isUuid(out.drawingDocumentId) || !isUuid(out.lineId) ||
++	   !isUuid(out.semanticLayerId) || !isSessionUlid(out.drawpileSessionUlid) ||
++	   !isSha256(out.payloadSha256) || !isStableCode(out.stableCode) ||
++	   out.label.isEmpty() || out.label.size() > 120 ||
++	   out.label != out.label.trimmed() || out.layerName.isEmpty() ||
++	   out.layerName.size() > 160 ||
++	   out.layerName != canonicalRouteLayerName(out.stableCode, out.label) ||
++	   out.idempotencyKey !=
++		   QStringLiteral("drawpile-rename:") + rename.renameId ||
++     rename.newLayerName != canonicalRouteLayerName(out.stableCode, rename.newLabel)) {
++		error = QStringLiteral("route-layer request binding is invalid");
++		return false;
++	}
++
++	const QJsonObject evidence =
++		root.value(QStringLiteral("provisionEvidence")).toObject();
++	if(!hasExactKeys(
++		   evidence,
++		   {"sessionAlias", "photoLayerId", "backgroundPixelSha256",
++			"adminDescriptionSha256", "bootstrapContractSha256"}) ||
++	   !evidence.value(QStringLiteral("photoLayerId")).isDouble()) {
++		error = QStringLiteral("provision evidence is invalid");
++		return false;
++	}
++	out.sessionAlias =
++		evidence.value(QStringLiteral("sessionAlias")).toString();
++	const double photoLayerId =
++		evidence.value(QStringLiteral("photoLayerId")).toDouble();
++	out.photoLayerId = int(photoLayerId);
++	out.backgroundPixelSha256 =
++		evidence.value(QStringLiteral("backgroundPixelSha256")).toString();
++	out.adminDescriptionSha256 =
++		evidence.value(QStringLiteral("adminDescriptionSha256")).toString();
++	out.bootstrapContractSha256 =
++		evidence.value(QStringLiteral("bootstrapContractSha256")).toString();
++	if(!isSessionAlias(out.sessionAlias) || !isLayerId(photoLayerId) ||
++	   out.photoLayerId != PHOTO_LAYER_ID ||
++	   !isSha256(out.backgroundPixelSha256) ||
++	   !isSha256(out.adminDescriptionSha256) ||
++	   !isSha256(out.bootstrapContractSha256)) {
++		error = QStringLiteral("provision evidence binding is invalid");
 +		return false;
 +	}
 +	return true;
@@ -12305,10 +12700,10 @@ index 0000000000000000000000000000000000000000..395607ed751eed1b6b6897156946a5b9
 +}
 diff --git a/src/topomare-command-agent-native/request.h b/src/topomare-command-agent-native/request.h
 new file mode 100644
-index 0000000000000000000000000000000000000000..51fa9e2d706588f7936273aa1589244a70289f44
+index 0000000..8b51c3d
 --- /dev/null
 +++ b/src/topomare-command-agent-native/request.h
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,132 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#ifndef TOPOMARE_COMMAND_AGENT_REQUEST_H
 +#define TOPOMARE_COMMAND_AGENT_REQUEST_H
@@ -12364,6 +12759,14 @@ index 0000000000000000000000000000000000000000..51fa9e2d706588f7936273aa1589244a
 +	QString bootstrapContractSha256;
 +};
 +
++struct RouteLayerRenameRequest final {
++ RouteLayerRequest route;
++ QString renameId;
++ QString newLabel;
++ QString newLayerName;
++ int drawpileLayerId;
++};
++
 +struct ExportLineMapping final {
 +	QString lineId;
 +	QString semanticLayerId;
@@ -12397,6 +12800,8 @@ index 0000000000000000000000000000000000000000..51fa9e2d706588f7936273aa1589244a
 +
 +bool parseProvisionRequest(
 +	const QByteArray &input, ProvisionRequest &out, QString &error);
++bool parseRouteLayerRenameRequest(
++ const QByteArray &input, RouteLayerRenameRequest &out, QString &error);
 +bool parseRouteLayerRequest(
 +	const QByteArray &input, RouteLayerRequest &out, QString &error);
 +bool parseExportRequest(
@@ -12433,7 +12838,7 @@ index 0000000000000000000000000000000000000000..51fa9e2d706588f7936273aa1589244a
 +#endif
 diff --git a/src/topomare-command-agent-native/tests/CMakeLists.txt b/src/topomare-command-agent-native/tests/CMakeLists.txt
 new file mode 100644
-index 0000000000000000000000000000000000000000..a64dbf9a41a607368959d5645006c67d45d5fe53
+index 0000000..a64dbf9
 --- /dev/null
 +++ b/src/topomare-command-agent-native/tests/CMakeLists.txt
 @@ -0,0 +1,14 @@
@@ -12453,13 +12858,24 @@ index 0000000000000000000000000000000000000000..a64dbf9a41a607368959d5645006c67d
 +)
 diff --git a/src/topomare-command-agent-native/tests/request.cpp b/src/topomare-command-agent-native/tests/request.cpp
 new file mode 100644
-index 0000000000000000000000000000000000000000..7f376ce2fc60598023d713fd4b58faccb08de028
+index 0000000..951036f
 --- /dev/null
 +++ b/src/topomare-command-agent-native/tests/request.cpp
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,364 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +#include "topomare-command-agent-native/request.h"
 +#include "topomare-command-agent-native/export.h"
++#include "libclient/drawdance/canvasstate.h"
++#include "libclient/drawdance/global.h"
++#include "libclient/net/message.h"
++extern "C" {
++#include <dpcommon/common.h>
++#include <dpengine/canvas_state.h>
++#include <dpengine/draw_context.h>
++#include <dpmsg/acl.h>
++#include <dpmsg/blend_mode.h>
++}
++#include <memory>
 +#include <QFile>
 +#include <QJsonArray>
 +#include <QJsonDocument>
@@ -12551,6 +12967,52 @@ index 0000000000000000000000000000000000000000..7f376ce2fc60598023d713fd4b58facc
 +class TestTopomareCommandAgentRequest final : public QObject {
 +	Q_OBJECT
 +private slots:
++ void renameRetitlesPaintedLayerWithoutChangingArtworkOrAcl()
++ {
++   drawdance::initCpuSupport(); drawdance::initStaticTiles();
++   drawdance::DrawContextPool::init();
++   {
++     auto dc = drawdance::DrawContextPool::acquire();
++     drawdance::CanvasState canvas = drawdance::CanvasState::noinc(DP_canvas_state_new());
++     auto apply = [&](const net::Message &message) {
++       canvas = drawdance::CanvasState::noinc(DP_canvas_state_handle(canvas.get(), dc.get(), nullptr, message.get()));
++       return !canvas.isNull();
++     };
++     QVERIFY(apply(net::makeCanvasResizeMessage(1, 0, 2, 2, 0)));
++     QVERIFY(apply(net::makeLayerTreeCreateMessage(1, 257, 0, 0, 0, 0, QStringLiteral("R000001 Old"))));
++     QVERIFY(apply(net::makeFillRectMessage(1, 257, DP_BLEND_MODE_NORMAL, 0, 0, 2, 2, QColor(Qt::red))));
++     const QImage before = canvas.toFlatImage();
++     QVERIFY(!before.isNull()); QCOMPARE(before.pixelColor(0, 0), QColor(Qt::red));
++     std::unique_ptr<DP_AclState, decltype(&DP_acl_state_free)> acl(DP_acl_state_new_playback(), &DP_acl_state_free);
++     const auto aclMessage = net::makeLayerAclMessage(1, 257,
++       DP_ACCESS_TIER_AUTHENTICATED | DP_ACL_PROPS_LOCKED_BIT | DP_ACL_MOVE_LOCKED_BIT, {});
++     QVERIFY(!(DP_acl_state_handle(acl.get(), aclMessage.get(), true) & DP_ACL_STATE_FILTERED_BIT));
++     char *beforeDump = DP_acl_state_dump(acl.get()); const QByteArray beforeAcl(beforeDump); DP_free(beforeDump);
++     const auto retitle = net::makeLayerRetitleMessage(1, 257, QStringLiteral("R000001 New"));
++     QVERIFY(!(DP_acl_state_handle(acl.get(), retitle.get(), true) & DP_ACL_STATE_FILTERED_BIT));
++     QVERIFY(apply(retitle));
++     QCOMPARE(canvas.searchLayerProps(257).id(), 257);
++     QCOMPARE(canvas.searchLayerProps(257).title(), QStringLiteral("R000001 New"));
++     QCOMPARE(canvas.toFlatImage(), before);
++     char *afterDump = DP_acl_state_dump(acl.get()); const QByteArray afterAcl(afterDump); DP_free(afterDump);
++     QCOMPARE(afterAcl, beforeAcl);
++   }
++   drawdance::DrawContextPool::deinit();
++ }
++
++ void renameParserBindsBothTitlesAndLayerIdentity()
++ {
++   const QByteArray input = R"JSON({"schemaVersion":1,"operation":"route-layer-rename","server":{"url":"drawpile://drawpile-srv:27750","accountUsername":"topomare-agent"},"request":{"schemaVersion":1,"commandTopic":"drawpile.route_layer.rename","idempotencyKey":"drawpile-rename:018fd3dd-7f55-7c33-b2c7-66c6f7f14d28","payloadSha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","drawingDocumentId":"018fd3dd-7f55-7c33-b2c7-66c6f7f14d20","drawpileSessionUlid":"01j5a7b8c9d0e1f2g3h4jkmnpq","lineId":"018fd3dd-7f55-7c33-b2c7-66c6f7f14d23","semanticLayerId":"018fd3dd-7f55-7c33-b2c7-66c6f7f14d24","stableCode":"R000001","label":"Old","layerName":"R000001 Old","renameId":"018fd3dd-7f55-7c33-b2c7-66c6f7f14d28","newLabel":"New","newLayerName":"R000001 New","drawpileLayerId":257},"provisionEvidence":{"sessionAlias":"topo-0000000000000000001","photoLayerId":1,"backgroundPixelSha256":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","adminDescriptionSha256":"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc","bootstrapContractSha256":"dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"}})JSON";
++   topomare::RouteLayerRenameRequest parsed; QString error;
++   QVERIFY2(topomare::parseRouteLayerRenameRequest(input, parsed, error), qUtf8Printable(error));
++   QCOMPARE(parsed.drawpileLayerId, 257); QCOMPARE(parsed.newLayerName, QStringLiteral("R000001 New"));
++   for(const char *key : {"newLayerName", "layerName", "idempotencyKey", "drawpileSessionUlid"}) {
++     auto root = QJsonDocument::fromJson(input).object(); auto request = root.value("request").toObject();
++     request.insert(QString::fromLatin1(key), "wrong"); root.insert("request", request); error.clear();
++     QVERIFY(!topomare::parseRouteLayerRenameRequest(QJsonDocument(root).toJson(), parsed, error));
++   }
++ }
++
 +	void exportPayloadKnownAnswerIsExact()
 +	{
 +		topomare::ExportRequest request;

@@ -31,6 +31,7 @@ export const DRAWPILE_COMMAND_AGENT_CONTRACT = DrawpileCommandAgentContractSchem
   commands: [
     "drawpile.document.provision",
     "drawpile.route_layer.create",
+    "drawpile.route_layer.rename",
     "drawpile.topo_contribution.replay",
     "drawpile.export.freeze",
   ],

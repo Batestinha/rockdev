@@ -10,6 +10,7 @@ const EXPECTED_TABLE_PRIVILEGES = [
   "rockdev.photo_submissions:SELECT",
   "rockdev.protected_photos:SELECT",
   "rockdev.topo_lines:SELECT",
+  "rockdev.topo_line_rename_jobs:SELECT",
   "rockdev.topo_line_contributions:SELECT",
 ] as const;
 const EXPECTED_FUNCTIONS = [
@@ -17,6 +18,7 @@ const EXPECTED_FUNCTIONS = [
   "rockdev.claim_next_drawpile_command(text,integer,integer,integer,integer)",
   "rockdev.claim_next_drawpile_contribution_command(text,integer,integer,integer,integer)",
   "rockdev.complete_drawpile_document_provision(bigint,text,text,integer,text,uuid,text,bigint,jsonb)",
+  "rockdev.complete_drawpile_route_layer_rename(bigint,text,text,integer,text,uuid,uuid,text,bigint,jsonb)",
   "rockdev.complete_drawpile_route_layer(bigint,text,text,integer,text,uuid,uuid,text,bigint,jsonb)",
   "rockdev.complete_drawpile_topo_contribution(bigint,text,text,integer,text,uuid,uuid,bigint,jsonb)",
   "rockdev.drawpile_contribution_layer_name(text,uuid,uuid)",
@@ -180,7 +182,7 @@ export async function assertDrawpileWorkerDatabaseContract(pool: Pool): Promise<
             'rockdev.photo_submissions',
             'rockdev.protected_photos',
             'rockdev.topo_lines'
-            ,'rockdev.topo_line_contributions'
+            ,'rockdev.topo_line_contributions', 'rockdev.topo_line_rename_jobs'
           )
           OR privilege.name <> 'SELECT'
         )

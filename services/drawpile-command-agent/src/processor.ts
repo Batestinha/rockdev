@@ -3,6 +3,7 @@ import {
   DrawpileDocumentProvisionAgentResponseSchema,
   DrawpileExportFreezeAgentResponseSchema,
   DrawpileRouteLayerAgentResponseSchema,
+  DrawpileRouteLayerRenameAgentResponseSchema,
   DrawpileTopoContributionAgentResponseSchema,
   type DrawpileCommandAgentRejectionCode,
 } from "@topomare/rockdev-contracts";
@@ -31,6 +32,7 @@ const CommandResultSchema = z.union([
   DrawpileDocumentProvisionAgentResponseSchema,
   DrawpileExportFreezeAgentResponseSchema,
   DrawpileRouteLayerAgentResponseSchema,
+  DrawpileRouteLayerRenameAgentResponseSchema,
   DrawpileTopoContributionAgentResponseSchema,
   DrawpileCommandAgentRejectionSchema,
 ]);
@@ -203,6 +205,22 @@ export class DrawpileCommandProcessor implements CommandProcessor {
         } catch {
           throw new CommandExecutionUnavailableError();
         }
+      } else if (identity.request.commandTopic === "drawpile.route_layer.rename") {
+        const evidence = this.store.findProvisionEvidence(
+          identity.request.drawingDocumentId,
+          identity.request.drawpileSessionUlid,
+        );
+        if (!evidence || !this.store.hasRouteLayerEvidence(identity.request)) {
+          result = rejection(identity, "document_unavailable");
+          return await this.#complete(identity, 409, result);
+        }
+        try {
+          result = CommandResultSchema.parse(
+            await this.runner.renameRouteLayer(identity.request, evidence),
+          );
+        } catch {
+          throw new CommandExecutionUnavailableError();
+        }
       } else if (identity.request.commandTopic === "drawpile.topo_contribution.replay") {
         const evidence = this.store.findProvisionEvidence(
           identity.request.drawingDocumentId,
@@ -351,6 +369,20 @@ function assertResultIdentity(
     (result.commandTopic !== "drawpile.route_layer.create" ||
       result.drawpileSessionUlid !== request.drawpileSessionUlid ||
       result.lineId !== request.lineId ||
+      result.semanticLayerId !== request.semanticLayerId ||
+      result.stableCode !== request.stableCode ||
+      result.layerName !== request.layerName)
+  ) {
+    throw new CommandIdentityError();
+  }
+  if (
+    request.commandTopic === "drawpile.route_layer.rename" &&
+    (result.commandTopic !== "drawpile.route_layer.rename" ||
+      result.drawpileSessionUlid !== request.drawpileSessionUlid ||
+      result.lineId !== request.lineId ||
+      result.renameId !== request.renameId ||
+      result.drawpileLayerId !== request.drawpileLayerId ||
+      result.newLayerName !== request.newLayerName ||
       result.semanticLayerId !== request.semanticLayerId ||
       result.stableCode !== request.stableCode ||
       result.layerName !== request.layerName)

@@ -6,13 +6,16 @@ import {
   DrawpileDocumentProvisionAgentResponseSchema,
   DrawpileExportFreezeAgentResponseSchema,
   DrawpileRouteLayerAgentResponseSchema,
+  DrawpileRouteLayerRenameAgentResponseSchema,
   DrawpileTopoContributionAgentResponseSchema,
   type DrawpileDocumentProvisionAgentRequest,
   type DrawpileDocumentProvisionAgentResponse,
   type DrawpileExportFreezeAgentRequest,
   type DrawpileExportFreezeAgentResponse,
   type DrawpileRouteLayerAgentRequest,
+  type DrawpileRouteLayerRenameAgentRequest,
   type DrawpileRouteLayerAgentResponse,
+  type DrawpileRouteLayerRenameAgentResponse,
   type DrawpileTopoContributionAgentRequest,
   type DrawpileTopoContributionAgentResponse,
 } from "@topomare/rockdev-contracts";
@@ -23,12 +26,14 @@ import {
   NativeExportFreezeResultSchema,
   NativeProvisionResultSchema,
   NativeRouteLayerResultSchema,
+  NativeRouteLayerRenameResultSchema,
   NativeContributionResultSchema,
   REQUIRED_DRAWPILE_SERVER_CAPABILITY,
   buildNativeProbeEnvelope,
   buildNativeExportFreezeEnvelope,
   buildNativeProvisionEnvelope,
   buildNativeRouteLayerEnvelope,
+  buildNativeRouteLayerRenameEnvelope,
   buildNativeContributionEnvelope,
   type ProvisionEvidence,
 } from "./native-contract.js";
@@ -44,6 +49,10 @@ export interface DrawpileNativeRunner {
     request: DrawpileRouteLayerAgentRequest,
     provisionEvidence: ProvisionEvidence,
   ): Promise<DrawpileRouteLayerAgentResponse | z.infer<typeof DrawpileCommandAgentRejectionSchema>>;
+  renameRouteLayer(
+    request: DrawpileRouteLayerRenameAgentRequest,
+    provisionEvidence: ProvisionEvidence,
+  ): Promise<DrawpileRouteLayerRenameAgentResponse | z.infer<typeof DrawpileCommandAgentRejectionSchema>>;
   freezeExport(
     request: DrawpileExportFreezeAgentRequest,
     provisionEvidence: ProvisionEvidence,
@@ -172,6 +181,51 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
     });
   }
 
+  async renameRouteLayer(
+    request: DrawpileRouteLayerRenameAgentRequest,
+    provisionEvidence: ProvisionEvidence,
+  ): Promise<DrawpileRouteLayerRenameAgentResponse | z.infer<typeof DrawpileCommandAgentRejectionSchema>> {
+    const envelope = buildNativeRouteLayerRenameEnvelope(request, provisionEvidence);
+    const evidence = NativeRouteLayerRenameResultSchema.parse(
+      await this.#execute("route-layer-rename", envelope),
+    );
+    if (evidence.status === "rejected") {
+      return DrawpileCommandAgentRejectionSchema.parse({
+        schemaVersion: 1,
+        status: "rejected",
+        commandTopic: request.commandTopic,
+        idempotencyKey: request.idempotencyKey,
+        payloadSha256: request.payloadSha256,
+        code: evidence.code,
+      });
+    }
+    if (evidence.drawpileLayerId !== request.drawpileLayerId) throw new NativeRunnerUnavailableError();
+    return DrawpileRouteLayerRenameAgentResponseSchema.parse({
+      schemaVersion: 1,
+      status: "succeeded",
+      commandTopic: request.commandTopic,
+      idempotencyKey: request.idempotencyKey,
+      payloadSha256: request.payloadSha256,
+      drawingDocumentId: request.drawingDocumentId,
+      drawpileSessionUlid: request.drawpileSessionUlid,
+      lineId: request.lineId,
+      renameId: request.renameId,
+      newLayerName: request.newLayerName,
+      semanticLayerId: request.semanticLayerId,
+      stableCode: request.stableCode,
+      layerName: request.layerName,
+      drawpileLayerId: evidence.drawpileLayerId,
+      verification: {
+        serverRelease: "2.3.0",
+        protocolVersion: "25.1",
+        layerIdentityUnchanged: true,
+        artworkUnchanged: true,
+        accessPolicyUnchanged: true,
+        durableSynchronized: true,
+      },
+    });
+  }
+
   async freezeExport(
     request: DrawpileExportFreezeAgentRequest,
     provisionEvidence: ProvisionEvidence,
@@ -284,7 +338,7 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
   }
 
   async #execute(
-    operation: "probe" | "provision" | "route-layer" | "contribution-replay" | "export-freeze",
+    operation: "probe" | "provision" | "route-layer" | "route-layer-rename" | "contribution-replay" | "export-freeze",
     envelope: unknown,
     pixels?: Buffer,
   ): Promise<unknown> {

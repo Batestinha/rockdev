@@ -13,7 +13,7 @@ const operatorRoot = operation === "probe" ? "" : readFileSync(5, "utf8");
 const certificate = readFileSync(7, "utf8");
 if (
   process.argv.length !== 3 ||
-  !["probe", "provision", "route-layer", "export-freeze"].includes(operation) ||
+  !["probe", "provision", "route-layer", "route-layer-rename", "export-freeze"].includes(operation) ||
   (operation === "probe"
     ? accountPassword !== "" || operatorRoot !== ""
     : accountPassword !== "fake-account-password-12345" ||
@@ -68,9 +68,9 @@ if (operation === "probe") {
     drawpileSessionUlid: "01j5a7b8c9d0e1f2g3h4jkmnpq",
     photoLayerId: 1,
   };
-} else if (operation === "route-layer") {
+} else if (operation === "route-layer" || operation === "route-layer-rename") {
   if (
-    envelope.operation !== "route-layer" ||
+    envelope.operation !== operation ||
     envelope.provisionEvidence.sessionAlias !== "topo-0000000000000000001" ||
     envelope.provisionEvidence.photoLayerId !== 1 ||
     envelope.server.url !== "drawpile://drawpile-srv:27750" ||
@@ -80,7 +80,7 @@ if (operation === "probe") {
   }
   response = {
     schemaVersion: 1,
-    operation: "route-layer",
+    operation,
     status: "succeeded",
     drawpileLayerId: 2,
   };

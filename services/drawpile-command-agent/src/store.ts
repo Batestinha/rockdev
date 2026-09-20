@@ -2,6 +2,9 @@ import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import {
   DrawpileDocumentProvisionAgentResponseSchema,
+  DrawpileRouteLayerAgentResponseSchema,
+  DrawpileRouteLayerAgentRequestSchema,
+  type DrawpileRouteLayerRenameAgentRequest,
   canonicalJson,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
@@ -15,6 +18,7 @@ const StoredRowSchema = z
     command_topic: z.enum([
       "drawpile.document.provision",
       "drawpile.route_layer.create",
+      "drawpile.route_layer.rename",
       "drawpile.topo_contribution.replay",
       "drawpile.export.freeze",
     ]),
@@ -33,6 +37,7 @@ export interface StoredCommand {
   commandTopic:
     | "drawpile.document.provision"
     | "drawpile.route_layer.create"
+    | "drawpile.route_layer.rename"
     | "drawpile.topo_contribution.replay"
     | "drawpile.export.freeze";
   payloadSha256: string;
@@ -107,6 +112,7 @@ export class DurableCommandStore {
             command_topic IN (
               'drawpile.document.provision',
               'drawpile.route_layer.create',
+              'drawpile.route_layer.rename',
               'drawpile.topo_contribution.replay',
               'drawpile.export.freeze'
             )
@@ -138,17 +144,18 @@ export class DurableCommandStore {
         "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'commands'",
       ).get() as { sql?: unknown } | undefined;
       if (typeof schema?.sql !== "string" ||
-          !schema.sql.includes("drawpile.topo_contribution.replay")) {
+          !schema.sql.includes("drawpile.route_layer.rename")) {
         database.exec(`
           BEGIN IMMEDIATE;
           DROP INDEX IF EXISTS commands_provision_evidence;
-          ALTER TABLE commands RENAME TO commands_before_contribution_replay;
+          ALTER TABLE commands RENAME TO commands_before_route_rename;
           CREATE TABLE commands (
             idempotency_key TEXT PRIMARY KEY,
             command_topic TEXT NOT NULL CHECK (
               command_topic IN (
                 'drawpile.document.provision',
                 'drawpile.route_layer.create',
+              'drawpile.route_layer.rename',
                 'drawpile.topo_contribution.replay',
                 'drawpile.export.freeze'
               )
@@ -172,8 +179,8 @@ export class DurableCommandStore {
                 AND result_sha256 IS NOT NULL AND completed_at IS NOT NULL)
             )
           ) STRICT, WITHOUT ROWID;
-          INSERT INTO commands SELECT * FROM commands_before_contribution_replay;
-          DROP TABLE commands_before_contribution_replay;
+          INSERT INTO commands SELECT * FROM commands_before_route_rename;
+          DROP TABLE commands_before_route_rename;
           CREATE INDEX commands_provision_evidence
             ON commands (drawing_document_id, drawpile_session_ulid)
             WHERE command_topic = 'drawpile.document.provision' AND state = 'COMPLETED';
@@ -277,6 +284,20 @@ export class DurableCommandStore {
       throw new Error("durable command completion is unavailable");
     }
     return completed;
+  }
+
+  hasRouteLayerEvidence(request: DrawpileRouteLayerRenameAgentRequest): boolean {
+    const stored = this.#select(`drawpile-layer:${request.lineId}`);
+    if (!stored || stored.state !== "COMPLETED" || stored.httpStatus !== 200) return false;
+    const creation = DrawpileRouteLayerAgentRequestSchema.parse(JSON.parse(stored.identityJson));
+    const receipt = DrawpileRouteLayerAgentResponseSchema.parse(stored.result);
+    return sha256Hex(stored.identityJson) === stored.identitySha256 &&
+      receipt.payloadSha256 === stored.payloadSha256 && creation.payloadSha256 === stored.payloadSha256 &&
+      receipt.drawingDocumentId === request.drawingDocumentId && creation.drawingDocumentId === request.drawingDocumentId &&
+      receipt.lineId === request.lineId && receipt.semanticLayerId === request.semanticLayerId && creation.semanticLayerId === request.semanticLayerId &&
+      receipt.stableCode === request.stableCode && creation.stableCode === request.stableCode &&
+      receipt.drawpileSessionUlid === request.drawpileSessionUlid && creation.drawpileSessionUlid === request.drawpileSessionUlid &&
+      receipt.drawpileLayerId === request.drawpileLayerId;
   }
 
   findProvisionEvidence(

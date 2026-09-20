@@ -3,16 +3,19 @@ import {
   DrawpileDocumentProvisionAgentRequestSchema,
   DrawpileExportFreezeAgentRequestSchema,
   DrawpileRouteLayerAgentRequestSchema,
+  DrawpileRouteLayerRenameAgentRequestSchema,
   DrawpileTopoContributionAgentRequestSchema,
   canonicalJson,
   type DrawpileDocumentProvisionAgentRequest,
   type DrawpileExportFreezeAgentRequest,
   type DrawpileRouteLayerAgentRequest,
+  type DrawpileRouteLayerRenameAgentRequest,
   type DrawpileTopoContributionAgentRequest,
 } from "@topomare/rockdev-contracts";
 
 export type DrawpileAgentRequest =
   | DrawpileDocumentProvisionAgentRequest
+  | DrawpileRouteLayerRenameAgentRequest
   | DrawpileRouteLayerAgentRequest
   | DrawpileTopoContributionAgentRequest
   | DrawpileExportFreezeAgentRequest;
@@ -28,6 +31,7 @@ export type ContributionIdentityRequest = Omit<
 
 export type CommandIdentityRequest =
   | ProvisionIdentityRequest
+  | DrawpileRouteLayerRenameAgentRequest
   | DrawpileRouteLayerAgentRequest
   | ContributionIdentityRequest
   | DrawpileExportFreezeAgentRequest;
@@ -86,6 +90,7 @@ export function postgresJsonbText(value: unknown): string {
 
 export function verifyCommandIdentity(input: unknown): VerifiedCommandIdentity {
   const parsedProvision = DrawpileDocumentProvisionAgentRequestSchema.safeParse(input);
+  const parsedRename = DrawpileRouteLayerRenameAgentRequestSchema.safeParse(input);
   const parsedRoute = DrawpileRouteLayerAgentRequestSchema.safeParse(input);
   const parsedContribution = DrawpileTopoContributionAgentRequestSchema.safeParse(input);
   const request: DrawpileAgentRequest = parsedProvision.success
@@ -94,7 +99,7 @@ export function verifyCommandIdentity(input: unknown): VerifiedCommandIdentity {
       ? parsedRoute.data
       : parsedContribution.success
         ? parsedContribution.data
-        : DrawpileExportFreezeAgentRequestSchema.parse(input);
+        : parsedRename.success ? parsedRename.data : DrawpileExportFreezeAgentRequestSchema.parse(input);
 
   let identityRequest: CommandIdentityRequest;
   let outboxPayload: Record<string, unknown>;
@@ -140,6 +145,11 @@ export function verifyCommandIdentity(input: unknown): VerifiedCommandIdentity {
       brushPolicy: request.brushPolicy,
       idempotencyKey: request.idempotencyKey,
     };
+  } else if (request.commandTopic === "drawpile.route_layer.rename") {
+    identityRequest = request;
+    const { schemaVersion: _version, commandTopic: _topic, payloadSha256: _digest,
+      drawpileSessionUlid: _session, drawpileLayerId: _layer, ...payload } = request;
+    outboxPayload = payload;
   } else if (request.commandTopic === "drawpile.topo_contribution.replay") {
     const { recordingReadAuthorization: authorization, ...durableRequest } = request;
     if (

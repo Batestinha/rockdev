@@ -16,7 +16,7 @@ export const DrawpileCommandIdempotencyKeySchema = z
   .min(1)
   .max(255)
   .regex(
-    /^drawpile-(?:provision|layer|contribution|export):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+    /^drawpile-(?:provision|layer|rename|contribution|export):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
   );
 
 export const DrawpileStableCodeSchema = z.string().min(4).max(24).regex(/^R[0-9]{3,}$/u);
@@ -150,6 +150,25 @@ export const DrawpileRouteLayerOutboxPayloadSchema = z
     }
   });
 
+export const DrawpileRouteLayerRenameOutboxPayloadSchema = z.object({
+  drawingDocumentId: UuidSchema,
+  lineId: UuidSchema,
+  renameId: UuidSchema,
+  semanticLayerId: UuidSchema,
+  stableCode: DrawpileStableCodeSchema,
+  label: DrawpileRouteLabelSchema,
+  newLabel: DrawpileRouteLabelSchema,
+  layerName: DrawpileLayerNameSchema,
+  newLayerName: DrawpileLayerNameSchema,
+  idempotencyKey: DrawpileCommandIdempotencyKeySchema,
+}).strict().superRefine((value, context) => {
+  if (value.idempotencyKey !== `drawpile-rename:${value.renameId}` ||
+      value.layerName !== drawpileRouteLayerName(value.stableCode, value.label) ||
+      value.newLayerName !== drawpileRouteLayerName(value.stableCode, value.newLabel)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "rename identity or canonical titles differ" });
+  }
+});
+
 export const DrawpileTopoContributionOutboxPayloadSchema = z
   .object({
     drawingDocumentId: UuidSchema,
@@ -234,6 +253,29 @@ export const DrawpileRouteLayerAgentRequestSchema = CommandEnvelopeSchema.extend
 export type DrawpileRouteLayerAgentRequest = z.infer<
   typeof DrawpileRouteLayerAgentRequestSchema
 >;
+
+export const DrawpileRouteLayerRenameAgentRequestSchema = CommandEnvelopeSchema.extend({
+  commandTopic: z.literal("drawpile.route_layer.rename"),
+  drawpileSessionUlid: DrawpileSessionUlidSchema,
+  drawpileLayerId: DrawpileLayerIdSchema,
+  drawingDocumentId: UuidSchema,
+  lineId: UuidSchema,
+  renameId: UuidSchema,
+  semanticLayerId: UuidSchema,
+  stableCode: DrawpileStableCodeSchema,
+  label: DrawpileRouteLabelSchema,
+  newLabel: DrawpileRouteLabelSchema,
+  layerName: DrawpileLayerNameSchema,
+  newLayerName: DrawpileLayerNameSchema,
+  idempotencyKey: DrawpileCommandIdempotencyKeySchema,
+}).strict().superRefine((value, context) => {
+  if (value.idempotencyKey !== `drawpile-rename:${value.renameId}` ||
+      value.layerName !== drawpileRouteLayerName(value.stableCode, value.label) ||
+      value.newLayerName !== drawpileRouteLayerName(value.stableCode, value.newLabel)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "rename identity or canonical titles differ" });
+  }
+});
+export type DrawpileRouteLayerRenameAgentRequest = z.infer<typeof DrawpileRouteLayerRenameAgentRequestSchema>;
 
 export const DrawpileTopoContributionAgentRequestSchema = CommandEnvelopeSchema.extend({
   commandTopic: z.literal("drawpile.topo_contribution.replay"),
@@ -476,6 +518,28 @@ export type DrawpileRouteLayerAgentResponse = z.infer<
   typeof DrawpileRouteLayerAgentResponseSchema
 >;
 
+export const DrawpileRouteLayerRenameAgentResponseSchema = CommandSuccessEnvelopeSchema.extend({
+  commandTopic: z.literal("drawpile.route_layer.rename"),
+  drawingDocumentId: UuidSchema,
+  drawpileSessionUlid: DrawpileSessionUlidSchema,
+  lineId: UuidSchema,
+  renameId: UuidSchema,
+  semanticLayerId: UuidSchema,
+  stableCode: DrawpileStableCodeSchema,
+  layerName: DrawpileLayerNameSchema,
+  newLayerName: DrawpileLayerNameSchema,
+  drawpileLayerId: DrawpileLayerIdSchema,
+  verification: z.object({
+    serverRelease: z.literal("2.3.0"),
+    protocolVersion: z.literal("25.1"),
+    layerIdentityUnchanged: z.literal(true),
+    artworkUnchanged: z.literal(true),
+    accessPolicyUnchanged: z.literal(true),
+    durableSynchronized: z.literal(true),
+  }).strict(),
+}).strict();
+export type DrawpileRouteLayerRenameAgentResponse = z.infer<typeof DrawpileRouteLayerRenameAgentResponseSchema>;
+
 export const DrawpileTopoContributionAgentResponseSchema =
   CommandSuccessEnvelopeSchema.extend({
     commandTopic: z.literal("drawpile.topo_contribution.replay"),
@@ -568,6 +632,11 @@ export type DrawpileCommandAgentRejectionCode = z.infer<
 export const DrawpileCommandAgentRejectionSchema = z.discriminatedUnion("commandTopic", [
   CommandEnvelopeSchema.extend({
     status: z.literal("rejected"),
+    commandTopic: z.literal("drawpile.route_layer.rename"),
+    code: z.enum(["layer_identity_conflict", "session_contract_mismatch", "document_unavailable", "durable_sync_unavailable"]),
+  }).strict(),
+  CommandEnvelopeSchema.extend({
+    status: z.literal("rejected"),
     commandTopic: z.literal("drawpile.document.provision"),
     code: z.enum([
       "background_unavailable",
@@ -620,6 +689,7 @@ export const DrawpileCommandAgentContractSchema = z
     commands: z.tuple([
       z.literal("drawpile.document.provision"),
       z.literal("drawpile.route_layer.create"),
+      z.literal("drawpile.route_layer.rename"),
       z.literal("drawpile.topo_contribution.replay"),
       z.literal("drawpile.export.freeze"),
     ]),

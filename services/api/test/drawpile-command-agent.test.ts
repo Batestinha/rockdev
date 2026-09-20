@@ -107,6 +107,7 @@ describe("Drawpile command-agent HTTP boundary", () => {
           commands: [
             "drawpile.document.provision",
             "drawpile.route_layer.create",
+            "drawpile.route_layer.rename",
             "drawpile.topo_contribution.replay",
             "drawpile.export.freeze",
           ],
@@ -318,4 +319,22 @@ describe("Drawpile command-agent HTTP boundary", () => {
       }),
     ).rejects.toBeInstanceOf(DrawpileCommandAgentContractError);
   });
+});
+
+it("checks rename receipt identity, both titles, and durable layer ID", async()=>{
+  const renameId="018fd3dd-7f55-7c33-b2c7-66c6f7f14d28";
+  const request={schemaVersion:1 as const,commandTopic:"drawpile.route_layer.rename" as const,
+    idempotencyKey:`drawpile-rename:${renameId}`,payloadSha256,drawingDocumentId,
+    drawpileSessionUlid:"01j5a7b8c9d0e1f2g3h4jkmnpq",lineId:photoId,renameId,semanticLayerId:blobId,
+    stableCode:"R000001",label:"Old",layerName:"R000001 Old",newLabel:"New",newLayerName:"R000001 New",drawpileLayerId:257};
+  const {label:_,newLabel:__,...identity}=request;
+  const receipt={...identity,status:"succeeded",verification:{serverRelease:"2.3.0",protocolVersion:"25.1",
+    layerIdentityUnchanged:true,artworkUnchanged:true,accessPolicyUnchanged:true,durableSynchronized:true}};
+  const fetchMock=vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse(receipt));
+  const agent=new HttpDrawpileCommandAgent("https://drawpile-agent.topomare.test",token,1000,fetchMock);
+  expect(await agent.renameRouteLayer(request)).toEqual(receipt);
+  for(const changed of [{drawpileLayerId:258},{layerName:"R000001 drift"},{newLayerName:"R000001 drift"},{renameId:photoId},{drawpileSessionUlid:"01j5a7b8c9d0e1f2g3h4jkmnpr"},{extra:true}]){
+    fetchMock.mockResolvedValueOnce(jsonResponse({...receipt,...changed}));
+    await expect(agent.renameRouteLayer(request)).rejects.toBeInstanceOf(DrawpileCommandAgentContractError);
+  }
 });

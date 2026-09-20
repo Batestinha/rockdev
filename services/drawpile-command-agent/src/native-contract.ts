@@ -4,6 +4,7 @@ import {
   DrawpileExportFrozenContributionSchema,
   DrawpileLayerIdSchema,
   DrawpileRouteLayerAgentRequestSchema,
+  DrawpileRouteLayerRenameAgentRequestSchema,
   DrawpileTopoContributionAgentRequestSchema,
   DrawpileSessionUlidSchema,
   Sha256Schema,
@@ -11,6 +12,7 @@ import {
   type DrawpileDocumentProvisionAgentRequest,
   type DrawpileExportFreezeAgentRequest,
   type DrawpileRouteLayerAgentRequest,
+  type DrawpileRouteLayerRenameAgentRequest,
   type DrawpileTopoContributionAgentRequest,
 } from "@topomare/rockdev-contracts";
 import type { DecodedCanonicalImage } from "@topomare/rockdev-pixel-decoder";
@@ -93,6 +95,16 @@ export const NativeRouteLayerEnvelopeSchema = z
     operation: z.literal("route-layer"),
     server: NativeServerSchema,
     request: DrawpileRouteLayerAgentRequestSchema,
+    provisionEvidence: ProvisionEvidenceSchema,
+  })
+  .strict();
+
+export const NativeRouteLayerRenameEnvelopeSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    operation: z.literal("route-layer-rename"),
+    server: NativeServerSchema,
+    request: DrawpileRouteLayerRenameAgentRequestSchema,
     provisionEvidence: ProvisionEvidenceSchema,
   })
   .strict();
@@ -223,6 +235,30 @@ export const NativeRouteLayerResultSchema = z.discriminatedUnion("status", [
     .strict(),
 ]);
 
+export const NativeRouteLayerRenameResultSchema = z.discriminatedUnion("status", [
+  z
+    .object({
+      schemaVersion: z.literal(1),
+      operation: z.literal("route-layer-rename"),
+      status: z.literal("succeeded"),
+      drawpileLayerId: DrawpileLayerIdSchema,
+    })
+    .strict(),
+  z
+    .object({
+      schemaVersion: z.literal(1),
+      operation: z.literal("route-layer-rename"),
+      status: z.literal("rejected"),
+      code: z.enum([
+        "layer_identity_conflict",
+        "session_contract_mismatch",
+        "document_unavailable",
+        "durable_sync_unavailable",
+      ]),
+    })
+    .strict(),
+]);
+
 export const NativeContributionResultSchema = z.discriminatedUnion("status", [
   z.object({
     schemaVersion: z.literal(1),
@@ -287,6 +323,7 @@ export const NativeExportFreezeResultSchema = z.discriminatedUnion("status", [
 ]);
 
 export type NativeProvisionEnvelope = z.infer<typeof NativeProvisionEnvelopeSchema>;
+export type NativeRouteLayerRenameEnvelope = z.infer<typeof NativeRouteLayerRenameEnvelopeSchema>;
 export type NativeRouteLayerEnvelope = z.infer<typeof NativeRouteLayerEnvelopeSchema>;
 export type NativeContributionEnvelope = z.infer<typeof NativeContributionEnvelopeSchema>;
 export type NativeExportFreezeEnvelope = z.infer<typeof NativeExportFreezeEnvelopeSchema>;
@@ -296,6 +333,7 @@ export interface ProvisionEvidence extends NativeProvisionEvidence {
   backgroundBlobSha256: string;
 }
 export type NativeProvisionResult = z.infer<typeof NativeProvisionResultSchema>;
+export type NativeRouteLayerRenameResult = z.infer<typeof NativeRouteLayerRenameResultSchema>;
 export type NativeRouteLayerResult = z.infer<typeof NativeRouteLayerResultSchema>;
 export type NativeContributionResult = z.infer<typeof NativeContributionResultSchema>;
 export type NativeExportFreezeResult = z.infer<typeof NativeExportFreezeResultSchema>;
@@ -357,6 +395,32 @@ export function buildNativeRouteLayerEnvelope(
   return NativeRouteLayerEnvelopeSchema.parse({
     schemaVersion: 1,
     operation: "route-layer",
+    server: {
+      url: DRAWPILE_SERVER_URL,
+      accountUsername: DRAWPILE_AGENT_ACCOUNT,
+    },
+    request: verified.request,
+    provisionEvidence: {
+      sessionAlias: provisionEvidence.sessionAlias,
+      photoLayerId: provisionEvidence.photoLayerId,
+      backgroundPixelSha256: provisionEvidence.backgroundPixelSha256,
+      adminDescriptionSha256: provisionEvidence.adminDescriptionSha256,
+      bootstrapContractSha256: provisionEvidence.bootstrapContractSha256,
+    },
+  });
+}
+
+export function buildNativeRouteLayerRenameEnvelope(
+  request: DrawpileRouteLayerRenameAgentRequest,
+  provisionEvidence: ProvisionEvidence,
+): NativeRouteLayerRenameEnvelope {
+  const verified = verifyCommandIdentity(request);
+  if (verified.request.commandTopic !== "drawpile.route_layer.rename") {
+    throw new Error("native route input differs from the verified command");
+  }
+  return NativeRouteLayerRenameEnvelopeSchema.parse({
+    schemaVersion: 1,
+    operation: "route-layer-rename",
     server: {
       url: DRAWPILE_SERVER_URL,
       accountUsername: DRAWPILE_AGENT_ACCOUNT,

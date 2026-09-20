@@ -6,7 +6,9 @@ import {
   DrawpileExportFreezeAgentRequestSchema,
   DrawpileExportFreezeAgentResponseSchema,
   DrawpileRouteLayerAgentRequestSchema,
+  DrawpileRouteLayerRenameAgentRequestSchema,
   DrawpileRouteLayerAgentResponseSchema,
+  DrawpileRouteLayerRenameAgentResponseSchema,
   DrawpileTopoContributionAgentRequestSchema,
   DrawpileTopoContributionAgentResponseSchema,
   IsoDateTimeSchema,
@@ -18,7 +20,9 @@ import {
   type DrawpileExportFreezeAgentRequest,
   type DrawpileExportFreezeAgentResponse,
   type DrawpileRouteLayerAgentRequest,
+  type DrawpileRouteLayerRenameAgentRequest,
   type DrawpileRouteLayerAgentResponse,
+  type DrawpileRouteLayerRenameAgentResponse,
   type DrawpileTopoContributionAgentRequest,
   type DrawpileTopoContributionAgentResponse,
 } from "@topomare/rockdev-contracts";
@@ -118,6 +122,9 @@ export interface DrawpileCommandAgent {
   createRouteLayer(
     request: DrawpileRouteLayerAgentRequest,
   ): Promise<DrawpileRouteLayerAgentResponse>;
+  renameRouteLayer(
+    request: DrawpileRouteLayerRenameAgentRequest,
+  ): Promise<DrawpileRouteLayerRenameAgentResponse>;
   replayTopoContribution(
     request: DrawpileTopoContributionAgentRequest,
   ): Promise<DrawpileTopoContributionAgentResponse>;
@@ -267,6 +274,35 @@ export class HttpDrawpileCommandAgent implements DrawpileCommandAgent {
     }
   }
 
+  async renameRouteLayer(
+    input: DrawpileRouteLayerRenameAgentRequest,
+  ): Promise<DrawpileRouteLayerRenameAgentResponse> {
+    const request = DrawpileRouteLayerRenameAgentRequestSchema.parse(input);
+    const result = await this.execute(request);
+    try {
+      const response = DrawpileRouteLayerRenameAgentResponseSchema.parse(result);
+      if (
+        response.idempotencyKey !== request.idempotencyKey ||
+        response.payloadSha256 !== request.payloadSha256 ||
+        response.drawingDocumentId !== request.drawingDocumentId ||
+        response.drawpileSessionUlid !== request.drawpileSessionUlid ||
+        response.lineId !== request.lineId ||
+        response.renameId !== request.renameId ||
+        response.drawpileLayerId !== request.drawpileLayerId ||
+        response.newLayerName !== request.newLayerName ||
+        response.semanticLayerId !== request.semanticLayerId ||
+        response.stableCode !== request.stableCode ||
+        response.layerName !== request.layerName
+      ) {
+        throw new Error("immutable response echo mismatch");
+      }
+      return response;
+    } catch (error) {
+      if (error instanceof DrawpileCommandAgentRejectedError) throw error;
+      throw new DrawpileCommandAgentContractError();
+    }
+  }
+
   async replayTopoContribution(
     input: DrawpileTopoContributionAgentRequest,
   ): Promise<DrawpileTopoContributionAgentResponse> {
@@ -320,6 +356,7 @@ export class HttpDrawpileCommandAgent implements DrawpileCommandAgent {
   private async execute(
     request:
       | DrawpileDocumentProvisionAgentRequest
+      | DrawpileRouteLayerRenameAgentRequest
       | DrawpileRouteLayerAgentRequest
       | DrawpileTopoContributionAgentRequest
       | DrawpileExportFreezeAgentRequest,

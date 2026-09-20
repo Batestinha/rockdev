@@ -3,7 +3,7 @@
   "baseUpstreamCommit": "ff243e30e25f5ee08b6d5e750a00b33e114ef8b9",
   "baseUpstreamTree": "25669092bb5794e5226ab13fabdb6a0c48396a28",
   "patchPath": "integration.patch",
-  "patchSha256": "96a58f4524e076aa51d04075cedbc08bac87849e964107c6d0b58cfbe3b2802a",
+  "patchSha256": "2441a653f912128a3458af02f44f64e901221fb54b6dbbdb1c488dfb19423538",
   "ownership": "ROCKDEV",
   "components": [
     "browser-auth-policy",

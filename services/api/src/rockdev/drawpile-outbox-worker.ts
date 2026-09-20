@@ -3,6 +3,8 @@ import {
   DrawpileDocumentProvisionAgentRequestSchema,
   DrawpileDocumentProvisionOutboxPayloadSchema,
   DrawpileRouteLayerAgentRequestSchema,
+  DrawpileRouteLayerRenameAgentRequestSchema,
+  DrawpileRouteLayerRenameOutboxPayloadSchema,
   DrawpileRouteLayerOutboxPayloadSchema,
   DrawpileTopoContributionAgentRequestSchema,
   DrawpileTopoContributionOutboxPayloadSchema,
@@ -71,6 +73,7 @@ const ClaimedCommandSchema = z
     command_topic: z.enum([
       "drawpile.document.provision",
       "drawpile.route_layer.create",
+      "drawpile.route_layer.rename",
       "drawpile.topo_contribution.replay",
     ]),
     aggregate_id: UuidSchema,
@@ -125,6 +128,14 @@ const RouteLayerContextSchema = z
     blob_purged: z.boolean(),
   })
   .strict();
+
+const RenameContextSchema = RouteLayerContextSchema.extend({
+  rename_id: UuidSchema,
+  rename_state: z.literal("PENDING"),
+  previous_label: z.string().min(1).max(120),
+  requested_label: z.string().min(1).max(120),
+  pending_rename_id: UuidSchema,
+}).strict();
 
 const ContributionContextSchema = z.object({
   contribution_id: UuidSchema,
@@ -220,7 +231,9 @@ export class DrawpileOutboxWorker {
         ? await this.provisionDocument(claimed)
         : claimed.command_topic === "drawpile.route_layer.create"
           ? await this.createRouteLayer(claimed)
-          : await this.replayTopoContribution(claimed);
+          : claimed.command_topic === "drawpile.route_layer.rename"
+            ? await this.renameRouteLayer(claimed)
+            : await this.replayTopoContribution(claimed);
       if (completion.completion_outcome === "ORPHANED") {
         return {
           status: "FAILED",
@@ -509,6 +522,109 @@ export class DrawpileOutboxWorker {
         this.#options.workerInstanceId,
         claimed.claim_token,
         payload.lineId,
+        response.drawpileSessionUlid,
+        response.drawpileLayerId,
+        response,
+      ],
+    );
+    return CompletionResultSchema.parse(completion.rows[0]);
+  }
+
+  private async renameRouteLayer(claimed: ClaimedCommand): Promise<CompletionResult> {
+    const payload = DrawpileRouteLayerRenameOutboxPayloadSchema.parse(claimed.payload);
+    if (
+      payload.drawingDocumentId !== claimed.aggregate_id ||
+      payload.idempotencyKey !== claimed.idempotency_key ||
+      payload.idempotencyKey !== `drawpile-rename:${payload.renameId}` ||
+      payload.layerName !== drawpileRouteLayerName(payload.stableCode, payload.label)
+    ) {
+      throw new DrawpileWorkerPreconditionError("command_identity_mismatch");
+    }
+    const contextResult = await this.pool.query(
+      `
+        SELECT document.id AS drawing_document_id,
+               document.state::text AS document_state,
+               document.export_freeze_state::text AS export_freeze_state,
+               document.drawpile_session_ulid,
+               line.id AS line_id,
+               line.state::text AS line_state,
+               line.semantic_layer_id,
+               line.stable_code,
+               line.label,
+               line.brush_policy,
+               job.id AS rename_id, job.state AS rename_state,
+               job.previous_label, job.requested_label, line.pending_rename_id,
+               line.drawpile_layer_id::text,
+               submission.archived_at IS NOT NULL AS submission_archived,
+               NOT rockdev.lock_current_media_boulder(boulder.id) AS boulder_unavailable,
+               photo.deleted_at IS NOT NULL AS photo_deleted,
+               blob.purged_at IS NOT NULL AS blob_purged
+        FROM rockdev.topo_lines AS line
+        JOIN rockdev.topo_line_rename_jobs AS job ON job.id = line.pending_rename_id
+        JOIN rockdev.drawing_documents AS document ON document.id = line.drawing_document_id
+        JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
+        JOIN rockdev.media_blobs AS blob ON blob.id = document.background_blob_id
+        JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
+        JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+        WHERE document.id = $1 AND line.id = $2 AND job.id = $3
+      `,
+      [claimed.aggregate_id, payload.lineId, payload.renameId],
+    );
+    if (contextResult.rowCount !== 1) {
+      throw new DrawpileWorkerPreconditionError("drawing_unavailable");
+    }
+    const context = RenameContextSchema.parse(contextResult.rows[0]);
+    if (
+      context.document_state !== "ACTIVE" ||
+      context.export_freeze_state !== "EDITABLE" ||
+      context.drawpile_session_ulid === null ||
+      context.line_state !== "ACTIVE" ||
+      context.drawpile_layer_id === null ||
+      context.submission_archived ||
+      context.boulder_unavailable ||
+      context.photo_deleted ||
+      context.blob_purged
+    ) {
+      throw new DrawpileWorkerPreconditionError("drawing_unavailable");
+    }
+    if (
+      context.drawing_document_id !== payload.drawingDocumentId ||
+      context.line_id !== payload.lineId ||
+      context.semantic_layer_id !== payload.semanticLayerId ||
+      context.stable_code !== payload.stableCode ||
+      context.label !== payload.label ||
+      context.rename_id !== payload.renameId ||
+      context.pending_rename_id !== payload.renameId ||
+      context.previous_label !== payload.label ||
+      context.requested_label !== payload.newLabel
+    ) {
+      throw new DrawpileWorkerPreconditionError("command_identity_mismatch");
+    }
+
+    const request = DrawpileRouteLayerRenameAgentRequestSchema.parse({
+      ...payload,
+      schemaVersion: 1,
+      commandTopic: claimed.command_topic,
+      payloadSha256: claimed.payload_sha256,
+      drawpileSessionUlid: context.drawpile_session_ulid,
+      drawpileLayerId: Number(context.drawpile_layer_id),
+    });
+    const response = await this.agent.renameRouteLayer(request);
+    const completion = await this.pool.query(
+      `
+        SELECT completion_outcome::text, failure_code::text
+        FROM rockdev.complete_drawpile_route_layer_rename(
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb
+        )
+      `,
+      [
+        claimed.outbox_id,
+        claimed.idempotency_key,
+        claimed.payload_sha256,
+        claimed.attempt,
+        this.#options.workerInstanceId,
+        claimed.claim_token,
+        payload.renameId,
         response.drawpileSessionUlid,
         response.drawpileLayerId,
         response,
