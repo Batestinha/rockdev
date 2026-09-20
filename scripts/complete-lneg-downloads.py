@@ -168,6 +168,13 @@ def complete(root,profile,codes):
             authorization,_=read(request_url);binding=json.loads(authorization)
             if not isinstance(binding.get('url'),str):raise ValueError('Official download did not supply its file URL')
             url=official(urllib.parse.urljoin(request_url,binding['url']))
+            # Sheet links call downloads.download(this, true): Files resolves a
+            # second JSON response before the browser opens the original bytes.
+            if urllib.parse.urlsplit(url).path.lower().endswith('/downloadsurface/files'):
+                resolution=url+('&' if urllib.parse.urlsplit(url).query else '?')+'isDownloadList=true'
+                resolved,_=read(resolution);binding=json.loads(resolved)
+                if not isinstance(binding.get('url'),str):raise ValueError('Official file resolution did not supply its original URL')
+                url=official(urllib.parse.urljoin(resolution,binding['url']))
             name={'ZIP':'georeferenced.zip','PDF':'map.pdf','NOTES':'explanatory-notes.pdf'}[kind];path=directory/name
             receipt=download(url,path,2*1024**3 if kind=='ZIP' else 96*1024**2,kind)
             source['originals'].append(receipt)

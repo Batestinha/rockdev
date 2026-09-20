@@ -38,7 +38,10 @@ class CompleteCartas(unittest.TestCase):
         form='<form action="/register"><input type="hidden" name="token" value="retained"><select name="Place"><option value="Portugal"></option></select><select name="County"><option value="SETÚBAL"></option></select><select name="Objective"><option value="Outro uso"></option></select></form>'
         bodies={origin+'/sheet':b'\xef\xbb\xbf<div id="modal-registerUser" data-url="/form"></div>',
             origin+'/form':form.encode('utf-8-sig'),origin+'/register':b'<input type="hidden" name="IsValid" value="True">',
-            requests['ZIP']:json.dumps({'url':'/original.zip'}).encode(),requests['NOTES']:json.dumps({'url':'/notes.pdf'}).encode(),
+            requests['ZIP']:json.dumps({'url':'/umbraco/surface/downloadsurface/Files?file=fixture+zip/='}).encode(),
+            requests['NOTES']:json.dumps({'url':'/umbraco/surface/downloadsurface/Files?file=fixture+notes/='}).encode(),
+            origin+'/umbraco/surface/downloadsurface/Files?file=fixture+zip/=&isDownloadList=true':json.dumps({'url':'/original.zip'}).encode(),
+            origin+'/umbraco/surface/downloadsurface/Files?file=fixture+notes/=&isDownloadList=true':json.dumps({'url':'/notes.pdf'}).encode(),
             origin+'/original.zip':packed.getvalue(),origin+'/notes.pdf':b'%PDF-explanatory notes'}
         posted=[]
         class Response(io.BytesIO):
@@ -62,6 +65,7 @@ class CompleteCartas(unittest.TestCase):
             self.assertEqual(sorted(o['kind'] for o in result['originals']),['JGW','JPG','NOTES','PDF','TERMS','ZIP'])
             self.assertEqual((directory/'map.pdf').read_bytes(),original)
             self.assertEqual((directory/'explanatory-notes.pdf').read_bytes(),b'%PDF-explanatory notes')
+            self.assertEqual(next(o['url'] for o in result['originals'] if o['kind']=='ZIP'),origin+'/original.zip')
             self.assertEqual(posted[0]['County'],['SETÚBAL']);self.assertEqual(posted[0]['token'],['retained'])
             self.assertEqual(posted[0]['AcceptConditions'],['true'])
         self.assertIsNone(module.requested_kind(origin+'/RequestDownload?filename=38-Bunknown.pdf','38-B'))
