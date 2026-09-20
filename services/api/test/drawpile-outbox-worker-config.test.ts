@@ -32,7 +32,7 @@ async function fixtureEnvironment(): Promise<NodeJS.ProcessEnv> {
     ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN: "https://drawpile-agent.topomare.de",
     ROCKDEV_DRAWPILE_COMMAND_AGENT_TOKEN_FILE: agentToken,
     ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN: "https://media.topomare.de",
-    ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN: "https://objects.topomare.de",
+    ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN: "https://media.topomare.de",
     ROCKDEV_DRAWPILE_MEDIA_GATEWAY_TOKEN_FILE: mediaToken,
     ROCKDEV_DRAWPILE_RECORDING_PROVIDER_ORIGIN: "https://recordings.topomare.de",
     ROCKDEV_DRAWPILE_RECORDING_READ_ORIGIN: "https://recordings.topomare.de",
@@ -52,7 +52,7 @@ describe("Drawpile outbox worker configuration", () => {
       databaseUrl: expect.stringContaining("rockdev_drawpile_worker"),
       commandAgentOrigin: "https://drawpile-agent.topomare.de",
       mediaGatewayOrigin: "https://media.topomare.de",
-      mediaReadOrigin: "https://objects.topomare.de",
+      mediaReadOrigin: "https://media.topomare.de",
       recordingProviderOrigin: "https://recordings.topomare.de",
       recordingReadOrigin: "https://recordings.topomare.de",
       workerInstanceId: "drawpile.production-1",
@@ -102,15 +102,16 @@ describe("Drawpile outbox worker configuration", () => {
     await expect(loadDrawpileOutboxWorkerConfig(sharedPaths)).rejects.toThrow(/distinct/u);
 
     const sharedOrigins = await fixtureEnvironment();
+    sharedOrigins.ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN =
+      sharedOrigins.ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN;
     sharedOrigins.ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN =
       sharedOrigins.ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN;
     await expect(loadDrawpileOutboxWorkerConfig(sharedOrigins)).rejects.toThrow(/distinct/u);
 
-    const sharedMediaOrigins = await fixtureEnvironment();
-    sharedMediaOrigins.ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN =
-      sharedMediaOrigins.ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN;
-    await expect(loadDrawpileOutboxWorkerConfig(sharedMediaOrigins)).rejects.toThrow(
-      /distinct/u,
+    const mismatchedMediaOrigins = await fixtureEnvironment();
+    mismatchedMediaOrigins.ROCKDEV_DRAWPILE_MEDIA_READ_ORIGIN = "https://objects.topomare.de";
+    await expect(loadDrawpileOutboxWorkerConfig(mismatchedMediaOrigins)).rejects.toThrow(
+      /media control\/read origins must match/u,
     );
 
     const weakLease = await fixtureEnvironment();

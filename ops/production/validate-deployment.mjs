@@ -192,7 +192,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
   invariant(requireEnvironment(environment, "ROCKDEV_DRAWPILE_EXTAUTH_GROUP") === "rockdev-drawers",
     "drawpile_group_invalid");
   invariant(requireEnvironment(environment, "ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN") ===
-    "https://rockdev.topomare.de", "drawpile_media_control_origin_invalid");
+    "https://rockdevphotos.topomare.de", "drawpile_media_control_origin_invalid");
   invariant(requireEnvironment(environment, "ROCKDEV_MERGIN_WORKSPACE_NAME") === "topomare",
     "mergin_workspace_invalid");
   for (const key of ["ROCKDEV_DGT_ACQUISITION_ENABLED", "ROCKDEV_SPATIAL_EPOCH_ENABLED", "ROCKDEV_DISCOVERY_ENABLED", "ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED"]) {

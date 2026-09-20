@@ -87,12 +87,27 @@ export async function completePhotoUpload(uploadId: string) {
   return RockdevPhotoUploadCompletionResponseSchema.parse(await completionResponse.json());
 }
 
-export async function authorizePhotoRead(photoId: string) {
-  const response = await apiRequest(
-    `/v1/rockdev/photos/${encodeURIComponent(photoId)}/read-authorization`,
-  );
-  if (!response.ok) throw await responseError(response);
-  return RockdevPhotoReadAuthorizationResponseSchema.parse(await response.json());
+// The protected-media gateway verifies one object at a time on this host.
+// Keep browser preview requests in order, including requests from separate panels.
+let photoReadQueue: Promise<void> = Promise.resolve();
+
+export function authorizePhotoRead(photoId: string) {
+  const operation = photoReadQueue.then(async () => {
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const response = await apiRequest(
+        `/v1/rockdev/photos/${encodeURIComponent(photoId)}/read-authorization`,
+      );
+      if (response.status === 503 && attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 250 * (attempt + 1)));
+        continue;
+      }
+      if (!response.ok) throw await responseError(response);
+      return RockdevPhotoReadAuthorizationResponseSchema.parse(await response.json());
+    }
+    throw new Error("Photo preview authorization could not be completed");
+  });
+  photoReadQueue = operation.then(() => undefined, () => undefined);
+  return operation;
 }
 
 export async function deletePhoto(photoId: string, reason: string) {

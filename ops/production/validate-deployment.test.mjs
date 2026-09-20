@@ -496,9 +496,9 @@ test("shared-host worker concurrency starts at one", () => {
     /worker_concurrency_invalid:ROCKDEV_MEDIA_GATEWAY_MAX_CONCURRENT_UPLOADS/u);
 });
 
-test("Drawpile media control uses the Rockdev origin, distinct from protected reads", () => {
+test("Drawpile media control uses the protected media gateway origin", () => {
   const candidate = new Map(environment);
-  candidate.set("ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN", "https://rockdevphotos.topomare.de");
+  candidate.set("ROCKDEV_DRAWPILE_MEDIA_GATEWAY_ORIGIN", "https://rockdev.topomare.de");
   assert.throws(() => validateReleaseEnvironment(candidate, { allowExample: true }),
     /drawpile_media_control_origin_invalid/u);
 });

@@ -200,9 +200,12 @@ export async function loadDrawpileOutboxWorkerConfig(
     parsed.ROCKDEV_DRAWPILE_RECORDING_READ_ORIGIN,
     "Drawpile recording-read origin",
   );
+  if (mediaGatewayOrigin !== mediaReadOrigin) {
+    throw new Error("Drawpile media control/read origins must match");
+  }
   if (recordingProviderOrigin !== recordingReadOrigin || new Set([
-    commandAgentOrigin, mediaGatewayOrigin, mediaReadOrigin, recordingProviderOrigin,
-  ]).size !== 4) {
+    commandAgentOrigin, mediaGatewayOrigin, recordingProviderOrigin,
+  ]).size !== 3) {
     throw new Error(
       "Drawpile recording control/read origins must match and remain distinct from command/media origins",
     );

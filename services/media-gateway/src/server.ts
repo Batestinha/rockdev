@@ -112,12 +112,14 @@ function terminalRejectionError(receipt: RejectedUploadRecord): GatewayHttpError
   });
 }
 
-class CapacityGate {
+export class CapacityGate {
   #active = 0;
+  #waiting: Array<(release: () => void) => void> = [];
 
   constructor(
     private readonly capacity: number,
     private readonly rejectionCode: string,
+    private readonly maximumWaiting = 0,
   ) {}
 
   acquire(): () => void {
@@ -125,16 +127,30 @@ class CapacityGate {
       throw new GatewayHttpError(503, this.rejectionCode);
     }
     this.#active += 1;
+    return this.permit();
+  }
+
+  private permit(): () => void {
     let released = false;
     return () => {
       if (released) return;
       released = true;
-      this.#active -= 1;
+      const next = this.#waiting.shift();
+      if (next) next(this.permit());
+      else this.#active -= 1;
     };
   }
 
   async run<T>(operation: () => Promise<T>): Promise<T> {
-    const release = this.acquire();
+    const release = this.#active >= this.capacity && this.maximumWaiting > 0
+      ? await new Promise<() => void>((resolve, reject) => {
+        if (this.#waiting.length >= this.maximumWaiting) {
+          reject(new GatewayHttpError(503, this.rejectionCode));
+        } else {
+          this.#waiting.push(resolve);
+        }
+      })
+      : this.acquire();
     try {
       return await operation();
     } finally {
@@ -178,7 +194,7 @@ export async function createMediaGatewayServer(
     config.maxConcurrentFinalizations,
     "finalize_capacity_exhausted",
   );
-  const readCapacity = new CapacityGate(config.maxConcurrentReads, "read_capacity_exhausted");
+  const readCapacity = new CapacityGate(config.maxConcurrentReads, "read_capacity_exhausted", 16);
   const cleanupCapacity = new CapacityGate(1, "cleanup_capacity_exhausted");
   const uploadRecords = new WeakMap<FastifyRequest, UploadAuthorizationRecord>();
   const uploadPermitReleases = new WeakMap<FastifyRequest, () => void>();

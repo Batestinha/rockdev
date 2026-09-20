@@ -57,6 +57,7 @@ interface DeleteFields {
 }
 
 type MediaResponse = RockdevPlaceMediaResponse;
+type PhotoAuthorization = Awaited<ReturnType<typeof authorizePhotoRead>>;
 
 export function RockdevMediaPanel({
   placeId,
@@ -82,6 +83,7 @@ export function RockdevMediaPanel({
   const [deleteTarget, setDeleteTarget] = useState<RockdevPhotoRecord>();
   const [lineDocumentId, setLineDocumentId] = useState<string>();
   const [embeddedDrawpileUrl, setEmbeddedDrawpileUrl] = useState<string>();
+  const photoAuthorizations = useRef<Record<string, PhotoAuthorization>>({});
   const [lineForm] = Form.useForm<LineFields>();
   const [deleteForm] = Form.useForm<DeleteFields>();
   const offline = useRockdevOffline();
@@ -89,6 +91,10 @@ export function RockdevMediaPanel({
   const reload = useCallback(() => setReloadVersion((value) => value + 1), []);
 
   useEffect(() => { setMediaQuery(""); }, [scopeId]);
+  useEffect(() => {
+    photoAuthorizations.current = {};
+    setPhotoUrls({});
+  }, [placeId]);
 
   const cacheSelectedMedia = useCallback(async (next: MediaResponse) => {
     await offline.cachePlaceMedia(placeId, RockdevPlaceMediaResponseSchema.parse(next));
@@ -115,9 +121,9 @@ export function RockdevMediaPanel({
       return;
     }
     const controller = new AbortController();
+    let authorizationRefreshTimer: number | undefined;
     setLoading(true);
     setError(undefined);
-    setPhotoUrls({});
     const load = loadPlaceMedia(placeId, controller.signal);
     void load
       .then(async (result) => {
@@ -125,24 +131,47 @@ export function RockdevMediaPanel({
         setMedia(result);
         void cacheSelectedMedia(result).catch(() => undefined);
         const photos = result.boulders.flatMap((boulder) => boulder.photos);
-        const authorizations = await Promise.allSettled(
-          photos.map(async (photo) => [photo.id, (await authorizePhotoRead(photo.id)).url] as const),
-        );
+        const photoIds = new Set(photos.map((photo) => photo.id));
+        for (const id of Object.keys(photoAuthorizations.current)) {
+          if (!photoIds.has(id)) delete photoAuthorizations.current[id];
+        }
+        const authorizedUrls: Array<readonly [string, string]> = [];
+        for (const photo of photos) {
+          if (controller.signal.aborted) return;
+          let authorization = photoAuthorizations.current[photo.id];
+          if (!authorization || Date.parse(authorization.expiresAt) <= Date.now() + 30_000) {
+            try {
+              authorization = await authorizePhotoRead(photo.id);
+              photoAuthorizations.current[photo.id] = authorization;
+            } catch {
+              if (!authorization || Date.parse(authorization.expiresAt) <= Date.now()) continue;
+            }
+          }
+          if (controller.signal.aborted) return;
+          authorizedUrls.push([photo.id, authorization.url]);
+          setPhotoUrls((current) => ({ ...current, [photo.id]: authorization.url }));
+        }
         if (controller.signal.aborted) return;
-        setPhotoUrls(
-          Object.fromEntries(
-            authorizations.flatMap((entry) => entry.status === "fulfilled" ? [entry.value] : []),
-          ),
-        );
+        setPhotoUrls(Object.fromEntries(authorizedUrls));
+        const nextExpiry = Math.min(...Object.values(photoAuthorizations.current)
+          .map((authorization) => Date.parse(authorization.expiresAt)));
+        if (Number.isFinite(nextExpiry)) {
+          authorizationRefreshTimer = window.setTimeout(reload, Math.max(1_000, nextExpiry - Date.now() - 30_000));
+        }
         if (offline.unlocked) {
-          void Promise.all(authorizations.flatMap((entry) => entry.status === "fulfilled" ? [entry.value] : [])
-            .map(async ([photoId, url]) => {
-              const response = await fetch(url, { redirect: "error" });
-              const declared = Number(response.headers.get("content-length") ?? "0");
-              if (!response.ok || (declared > 0 && declared > 134_217_728)) return;
-              const bytes = new Uint8Array(await response.arrayBuffer());
-              if (bytes.byteLength <= 134_217_728) await offline.cacheProtectedObject(photoId, bytes);
-            }));
+          void (async () => {
+            for (const [photoId, url] of authorizedUrls) {
+              if (controller.signal.aborted) return;
+              try {
+                if (await offline.protectedObject(photoId)) continue;
+                const response = await fetch(url, { redirect: "error", signal: controller.signal });
+                const declared = Number(response.headers.get("content-length") ?? "0");
+                if (!response.ok || (declared > 0 && declared > 134_217_728)) continue;
+                const bytes = new Uint8Array(await response.arrayBuffer());
+                if (bytes.byteLength <= 134_217_728) await offline.cacheProtectedObject(photoId, bytes);
+              } catch { /* The protected preview can be retried on the next visit. */ }
+            }
+          })();
         }
       })
       .catch((caught) => {
@@ -153,7 +182,10 @@ export function RockdevMediaPanel({
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (authorizationRefreshTimer !== undefined) window.clearTimeout(authorizationRefreshTimer);
+    };
   }, [offline.online, placeId, reloadVersion, scopeId,refreshVersion,uploadedRevision]);
 
   useEffect(() => () => {
@@ -338,7 +370,8 @@ export function RockdevMediaPanel({
                               referrerPolicy="no-referrer"
                             />
                           ) : (
-                            <Alert type="warning" message="Preview authorization unavailable" />
+                            <Alert type="warning" message="Preview authorization unavailable"
+                              action={<Button size="small" onClick={reload}>Retry</Button>} />
                           )}
                         </div>
                         <Space direction="vertical" className="site-detail-stack">
@@ -376,7 +409,7 @@ export function RockdevMediaPanel({
                                       drawpileSessionUrl(drawpileClientOrigin, photo.drawing!.drawpileSessionUlid!),
                                     )}
                                   >
-                                    Edit topo
+                                    Open topo editor
                                   </Button>
                                 ) : null}
                                 {offline.online && photo.drawing.canRequestExport ? (
@@ -401,9 +434,9 @@ export function RockdevMediaPanel({
                                 />
                               ) : null}
                               {photo.drawing.state === "FAILED" ? <Alert type="error" message="Topo setup failed" description="The photo is saved. Contact an administrator to recover this drawing." /> : null}
-                              {photo.drawing.drawpileSessionUlid === undefined ? (
+                              {photo.drawing.state === "PENDING_PROVISION" ? (
                                 <Typography.Text type="secondary">
-                                  Drawpile provisioning is {photo.drawing.state.toLowerCase().replace("_", " ")}.
+                                  Preparing the Drawpile session. Add route layers now; the editor opens in a large window when ready.
                                 </Typography.Text>
                               ) : null}
                               {photo.drawing.lines.length === 0 ? (

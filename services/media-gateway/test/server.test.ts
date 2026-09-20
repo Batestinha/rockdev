@@ -7,7 +7,23 @@ import { afterEach, describe, expect, it } from "vitest";
 import sharp from "sharp";
 import type { MediaGatewayConfig } from "../src/config.js";
 import { pixelDecoderSha256 } from "../src/decoder.js";
-import { createMediaGatewayServer } from "../src/server.js";
+import { CapacityGate, createMediaGatewayServer } from "../src/server.js";
+
+it("queues protected reads while preserving a one-read capacity", async () => {
+  const gate = new CapacityGate(1, "read_capacity_exhausted", 3);
+  let active = 0;
+  let maximumActive = 0;
+  const results = await Promise.all(Array.from({ length: 4 }, (_, index) => gate.run(async () => {
+    active += 1;
+    maximumActive = Math.max(maximumActive, active);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    active -= 1;
+    return index;
+  })));
+
+  expect(results).toEqual([0, 1, 2, 3]);
+  expect(maximumActive).toBe(1);
+});
 
 const temporaryDirectories: string[] = [];
 const serviceToken = "service-token-that-is-at-least-thirty-two-bytes";

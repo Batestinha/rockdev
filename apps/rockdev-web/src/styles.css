@@ -74,7 +74,7 @@ body {
 .place-inventory .ant-table-cell { vertical-align: top; }
 
 .rockdev-results { position: sticky; top: 12px; min-width: 0; }
-.rockdev-tool-rail { max-height: calc(100dvh - 190px); overflow-y: auto; min-width: 0; padding: 12px; background: #fff; border-radius: 12px; }
+.rockdev-tool-rail { max-height: calc(100dvh - 190px); overflow-x: hidden; overflow-y: auto; min-width: 0; padding: 12px; background: #fff; border-radius: 12px; }
 .workspace-panel-launcher { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .rockdev-tool-rail:has(> .workspace-detail-panel:not([hidden])) > :not(.workspace-detail-panel) { display: none; }
 .workspace-detail-panel[hidden] { display: none; }
@@ -115,9 +115,37 @@ body {
   align-items: start;
 }
 
+.rockdev-tool-rail .workspace-detail-panel,
+.rockdev-tool-rail .site-detail-stack,
+.rockdev-tool-rail .site-detail-stack > .ant-space-item,
+.rockdev-tool-rail .photo-card-grid > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.rockdev-tool-rail .photo-card-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.rockdev-tool-rail .photo-card-grid .ant-image {
+  display: block;
+  width: 100%;
+}
+
+.rockdev-tool-rail .photo-card .ant-typography,
+.rockdev-tool-rail .photo-card .ant-alert {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.rockdev-tool-rail .photo-card .ant-typography code {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .boulder-photo {
   width: 100%;
-  max-height: 260px;
+  max-height: min(52dvh, 440px);
   object-fit: contain;
   border-radius: 6px;
 }
