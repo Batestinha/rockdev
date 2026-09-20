@@ -8,6 +8,24 @@ spec=importlib.util.spec_from_file_location('digest_cartas',Path(__file__).paren
 module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
 
 
+class CanonicalCartaDigest(unittest.TestCase):
+    def test_shared_contract_numbers_and_unicode_have_one_representation(self):
+        # Expected bytes follow packages/contracts/src/canonical-json.ts.
+        value={'z':140.0,'a':[True,None,-0.0,1e-7,1e21,1.25e-5,9007199254740991],
+               '\U0001f600':'Aluviões','\ue000':'line\n"quoted"'}
+        expected='{"a":[true,null,0,0.0000001,1000000000000000000000,0.0000125,9007199254740991],"z":140,"\ue000":"line\\n\\"quoted\\"","\U0001f600":"Aluviões"}'
+        self.assertEqual(module.canonical(value),expected.encode())
+        spatial={'geometry':{'coordinates':[[[-9.04,38.47],[-9.04,38.4700001]]]},'uncertaintyMetres':140.0}
+        self.assertEqual(module.canonical(json.loads(module.canonical(spatial))),module.canonical(spatial))
+        self.assertEqual(module.canonical({'uncertaintyMetres':140}),module.canonical({'uncertaintyMetres':140.0}))
+
+    def test_unrepresentable_numbers_and_keys_are_rejected(self):
+        for value in [float('nan'),float('inf'),float('-inf'),2**53+1]:
+            with self.assertRaises(ValueError):module.canonical({'value':value})
+        with self.assertRaises(TypeError):module.canonical({1:'invalid'})
+        with self.assertRaises(UnicodeEncodeError):module.canonical('\ud800')
+
+
 class SpatialCartaDigest(unittest.TestCase):
     def test_large_unknown_region_is_subdivided_without_dropping_its_holes(self):
         from shapely.geometry import shape,mapping,box,Polygon

@@ -8,9 +8,11 @@ from __future__ import annotations
 import argparse
 import csv
 import datetime
+from decimal import Decimal
 import hashlib
 import io
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -20,7 +22,37 @@ import uuid
 
 
 def canonical(value):
-    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+    """Match contracts/canonical-json.ts, including expanded finite numbers.
+
+    Python's JSON encoder retains integral .0 suffixes and exponent notation;
+    both change the digest after the application parses the same JSON.
+    """
+    def serialize(item):
+        if item is None:
+            return "null"
+        if isinstance(item, bool):
+            return "true" if item else "false"
+        if isinstance(item, str):
+            return json.dumps(item, ensure_ascii=False)
+        if isinstance(item, int):
+            if abs(item) > 2**53 - 1:
+                raise ValueError("integer exceeds the shared JSON exact range")
+            return str(item)
+        if isinstance(item, float):
+            if not math.isfinite(item):
+                raise ValueError("non-finite number is not valid JSON")
+            if item == 0:
+                return "0"
+            text = format(Decimal(repr(item)), "f")
+            return text.rstrip("0").rstrip(".") if "." in text else text
+        if isinstance(item, (list, tuple)):
+            return "[" + ",".join(serialize(child) for child in item) + "]"
+        if isinstance(item, dict):
+            if not all(isinstance(key, str) for key in item):
+                raise TypeError("canonical JSON requires string object keys")
+            return "{" + ",".join(serialize(key) + ":" + serialize(item[key]) for key in sorted(item)) + "}"
+        raise TypeError("value is not representable as JSON")
+    return serialize(value).encode("utf-8")
 
 
 def file_sha(path):

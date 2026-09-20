@@ -32,7 +32,7 @@ Acquisition directory on strongsidecar:
   originals and 130 explanatory booklets are now retained, including 133 JGW
   files. Three approximate JGWX files are separately retained as metadata and
   require alignment review. The ordinary two-step LNEG download flow is supported.
-- The two pilots provide full-resolution local raster tiles and 14,106
+- The two pilots provide full-resolution local raster tiles and more than 14,000
   provisional, unknown or conflicting regions. Classification resolution is
   bounded independently of the raster tiles, and its uncertainty is recorded.
   Neither pilot is qualified to rank or exclude scanning work.
