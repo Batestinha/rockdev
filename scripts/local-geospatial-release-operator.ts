@@ -86,7 +86,7 @@ export async function installLocalCartaArtifacts(bundle:string,destination:strin
         const output=await open(temporary,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL,0o400),digest=createHash('sha256');
         try{
           const before=await input.stat();
-          for await(const chunk of input.createReadStream({autoClose:false})){
+          for await(const chunk of input.createReadStream({autoClose:false,highWaterMark:8*1024**2})){
             digest.update(chunk);let offset=0;
             while(offset<chunk.length)offset+=(await output.write(chunk,offset)).bytesWritten;
           }
