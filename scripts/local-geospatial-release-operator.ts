@@ -147,7 +147,7 @@ async function main(){
         const packet=JSON.parse(raw.toString('utf8')),root=process.env.ROCKDEV_DISCOVERY_DATA_ROOT;
         if(!root||!isAbsolute(root))throw Error('Managed discovery store required');
         const files=await installLocalCartaArtifacts(bundle,root,packet);
-        const release=await importCartaRelease(pool,packet,null);
+        const release=await importCartaRelease(pool,packet,null,undefined,true);
         if(command.activateCarta)await activateCartaRelease(pool,release.id,null);
         carta={...release,...files,activated:command.activateCarta};
       }

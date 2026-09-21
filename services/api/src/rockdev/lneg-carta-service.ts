@@ -8,7 +8,7 @@ import {discoveryDigest,discoveryFail,discoveryTransaction} from './discovery-su
 
 /** Immutable release import. Activation changes map context only; the scanning
  * compiler continues using the input snapshots frozen in its applied revision. */
-export async function importCartaRelease(pool:DatabasePool,raw:unknown,actor:string|null,store=new DiscoveryArtifactStore()){
+export async function importCartaRelease(pool:DatabasePool,raw:unknown,actor:string|null,store=new DiscoveryArtifactStore(),artifactsVerified=false){
   const packet=CartaReleaseSchema.parse(raw),{id,manifestSha256,...content}=packet;
   if(discoveryDigest(content)!==manifestSha256)discoveryFail('carta_digest','Carta manifest changed');
   if(Buffer.byteLength(JSON.stringify(packet))>128*1024**2)discoveryFail('carta_budget','Carta release exceeds its manifest budget');
@@ -19,7 +19,7 @@ export async function importCartaRelease(pool:DatabasePool,raw:unknown,actor:str
     for(const symbol of sheet.legend)if(symbol.swatch)artifacts.set(symbol.swatch.sha256,symbol.swatch);
     if(sheet.tiles)artifacts.set(sheet.tiles.artifact.sha256,sheet.tiles.artifact);
   }
-  for(const artifact of artifacts.values())await store.verify(artifact);
+  if(!artifactsVerified)for(const artifact of artifacts.values())await store.verify(artifact);
   const reader=new PublishedRasterReader(a=>store.path(a));
   for(const sheet of packet.sheets)if(sheet.tiles)await reader.verifyRasterArchive(sheet.tiles.artifact,sheet.tiles.minimumZoom,sheet.tiles.maximumZoom);
   return discoveryTransaction(pool,async db=>{
