@@ -10,6 +10,7 @@ services:
       ROCKDEV_DEPLOYMENT_MODE: production
       ROCKDEV_DATABASE_URL_FILE: /run/secrets/database-url
       ROCKDEV_DISCOVERY_DATA_ROOT: /var/lib/rockdev-detector
+      NODE_OPTIONS: --max-old-space-size=1536
     secrets:
       - source: owner_database_url
         target: database-url
