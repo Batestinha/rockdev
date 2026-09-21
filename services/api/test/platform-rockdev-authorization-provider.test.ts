@@ -5,7 +5,17 @@ import {
   PlatformRockdevAuthorizationResponseV1Schema,
 } from "@topomare/rockdev-contracts";
 import { describe, expect, it, vi } from "vitest";
-import { HttpPlatformRockdevAuthorizationProvider } from "../src/platform-rockdev-authorization-provider.js";
+import {
+  HttpPlatformRockdevAuthorizationProvider,
+  PlatformRockdevAuthorizationError,
+} from "../src/platform-rockdev-authorization-provider.js";
+
+const authorizationInput = {
+  credential: { kind: "BEARER", authorization: "Bearer user-token" } as const,
+  method: "POST" as const,
+  path: "/v1/rockdev/sites",
+  permissionKey: "rockdev.location.create" as const,
+};
 
 describe("Platform Rockdev authorization provider", () => {
   it("uses the dedicated route and accepts only request-bound decision evidence", async () => {
@@ -83,5 +93,58 @@ describe("Platform Rockdev authorization provider", () => {
       credentialKind: "MACHINE_DELEGATION",
     });
     expect(fetchImplementation).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    {
+      name: "service token provider",
+      token: async () => new Promise<string>(() => undefined),
+      fetch: vi.fn(async () => new Response()),
+    },
+    {
+      name: "authorization fetch",
+      token: async () => "service-token-".padEnd(32, "x"),
+      fetch: vi.fn(async () => new Promise<Response>(() => undefined)),
+    },
+    {
+      name: "authorization response body",
+      token: async () => "service-token-".padEnd(32, "x"),
+      fetch: vi.fn(async () => ({
+        ok: true,
+        status: 200,
+        headers: new Headers({ "content-type": "application/json" }),
+        body: null,
+        arrayBuffer: async () => new Promise<ArrayBuffer>(() => undefined),
+      } as Response)),
+    },
+  ])("bounds a stalled $name with one whole-operation deadline", async ({ token, fetch }) => {
+    const provider = new HttpPlatformRockdevAuthorizationProvider(
+      "https://platform.topomare.test",
+      token,
+      250,
+      300_000,
+      fetch as unknown as typeof globalThis.fetch,
+    );
+
+    const error = await provider.authorize(authorizationInput).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(PlatformRockdevAuthorizationError);
+    expect(error).toMatchObject({ code: "provider_unavailable" });
+  });
+
+  it("keeps malformed bounded response bodies distinct from provider outages", async () => {
+    const provider = new HttpPlatformRockdevAuthorizationProvider(
+      "https://platform.topomare.test",
+      async () => "service-token-".padEnd(32, "x"),
+      250,
+      300_000,
+      (async () => new Response("not-json", {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      })) as typeof fetch,
+    );
+
+    const error = await provider.authorize(authorizationInput).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(PlatformRockdevAuthorizationError);
+    expect(error).toMatchObject({ code: "provider_invalid" });
   });
 });

@@ -13,6 +13,7 @@ import {
   type RockdevPermissionKey,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
+import { withOperationDeadline } from "./operation-deadline.js";
 
 const ProviderTokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,8192}$/u);
 export type PlatformServiceTokenProvider = () => Promise<string>;
@@ -60,7 +61,7 @@ function decisionDigest(
     .digest("hex");
 }
 
-async function boundedJson(response: Response): Promise<unknown> {
+async function boundedJson(response: Response, signal: AbortSignal): Promise<unknown> {
   const length = response.headers.get("content-length");
   if (length && (
     !/^[1-9][0-9]*$/u.test(length) ||
@@ -68,7 +69,17 @@ async function boundedJson(response: Response): Promise<unknown> {
   )) {
     throw new Error("response length is invalid");
   }
-  const bytes = Buffer.from(await response.arrayBuffer());
+  const cancelBody = () => {
+    void response.body?.cancel(signal.reason).catch(() => undefined);
+  };
+  signal.addEventListener("abort", cancelBody, { once: true });
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(await response.arrayBuffer());
+    signal.throwIfAborted();
+  } finally {
+    signal.removeEventListener("abort", cancelBody);
+  }
   if (
     bytes.length === 0 ||
     bytes.length > PLATFORM_ROCKDEV_AUTHORIZATION_MAXIMUM_RESPONSE_BYTES
@@ -112,41 +123,56 @@ implements PlatformRockdevAuthorizationProvider {
       requestId: randomUUID(),
       ...input,
     });
-    let response: Response;
+    let providerResult:
+      | { kind: "available"; response: Response; body: unknown }
+      | { kind: "invalid"; response: Response };
     try {
-      const token = ProviderTokenSchema.parse(await this.#tokenProvider());
-      response = await this.fetchImplementation(
-        `${this.#origin}${PLATFORM_ROCKDEV_AUTHORIZATION_ENDPOINT}`,
-        {
-          method: "POST",
-          redirect: "error",
-          headers: {
-            authorization: `Bearer ${token}`,
-            "content-type": "application/json",
-            accept: "application/json",
+      providerResult = await withOperationDeadline(this.timeoutMs, async (signal) => {
+        const token = ProviderTokenSchema.parse(await this.#tokenProvider());
+        signal.throwIfAborted();
+        const response = await this.fetchImplementation(
+          `${this.#origin}${PLATFORM_ROCKDEV_AUTHORIZATION_ENDPOINT}`,
+          {
+            method: "POST",
+            redirect: "error",
+            headers: {
+              authorization: `Bearer ${token}`,
+              "content-type": "application/json",
+              accept: "application/json",
+            },
+            body: JSON.stringify(request),
+            signal,
           },
-          body: JSON.stringify(request),
-          signal: AbortSignal.timeout(this.timeoutMs),
-        },
-      );
+        );
+        signal.throwIfAborted();
+        if (
+          !response.ok ||
+          response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json"
+        ) {
+          throw new Error(`platform authorization provider returned ${response.status}`);
+        }
+        try {
+          return { kind: "available", response, body: await boundedJson(response, signal) };
+        } catch (error) {
+          if (signal.aborted) throw error;
+          return { kind: "invalid", response };
+        }
+      });
     } catch {
       throw new PlatformRockdevAuthorizationError(
         "provider_unavailable",
         "platform authorization provider could not be reached",
       );
     }
-    if (
-      !response.ok ||
-      response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json"
-    ) {
+    if (providerResult.kind === "invalid") {
       throw new PlatformRockdevAuthorizationError(
-        "provider_unavailable",
-        `platform authorization provider returned ${response.status}`,
+        "provider_invalid",
+        "platform authorization response does not match Rockdev v1",
       );
     }
     let parsed: PlatformRockdevAuthorizationResponseV1;
     try {
-      parsed = PlatformRockdevAuthorizationResponseV1Schema.parse(await boundedJson(response));
+      parsed = PlatformRockdevAuthorizationResponseV1Schema.parse(providerResult.body);
     } catch {
       throw new PlatformRockdevAuthorizationError(
         "provider_invalid",
