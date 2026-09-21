@@ -1,0 +1,136 @@
+# syntax=docker/dockerfile:1.7
+
+# Rebuild the Rockdev application roles without rebuilding unchanged native,
+# geospatial, database, or media foundations. Every input image is supplied as
+# an immutable digest by the release coordinator.
+ARG ROCKDEV_BUILD_IMAGE
+ARG ROCKDEV_API_BASE_IMAGE
+ARG ROCKDEV_WEB_BASE_IMAGE
+ARG ROCKDEV_OPERATOR_BASE_IMAGE
+ARG ROCKDEV_MERGIN_SERVER_BASE_IMAGE
+ARG ROCKDEV_MERGIN_INTAKE_BASE_IMAGE
+ARG ROCKDEV_MERGIN_OFFLINE_PUBLISHER_BASE_IMAGE
+ARG ROCKDEV_MERGIN_ATTACHMENT_BASE_IMAGE
+
+FROM ${ROCKDEV_BUILD_IMAGE} AS build
+USER 0:0
+WORKDIR /src
+ARG VITE_DRAWPILE_EXTAUTH_GROUP
+ARG VITE_ROCKDEV_MERGIN_URL
+ARG VITE_ROCKDEV_DRAWPILE_CLIENT_URL
+ARG VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE
+ARG VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE
+ARG VITE_ROCKDEV_MAP_TILE_ATTRIBUTION
+ARG VITE_ROCKDEV_MAP_PMTILES_URL
+ARG VITE_ROCKDEV_MAP_SOURCE_VERSION
+ENV VITE_DRAWPILE_EXTAUTH_GROUP=${VITE_DRAWPILE_EXTAUTH_GROUP} \
+    VITE_ROCKDEV_MERGIN_URL=${VITE_ROCKDEV_MERGIN_URL} \
+    VITE_ROCKDEV_DRAWPILE_CLIENT_URL=${VITE_ROCKDEV_DRAWPILE_CLIENT_URL} \
+    VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE=${VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE} \
+    VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE=${VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE} \
+    VITE_ROCKDEV_MAP_TILE_ATTRIBUTION=${VITE_ROCKDEV_MAP_TILE_ATTRIBUTION} \
+    VITE_ROCKDEV_MAP_PMTILES_URL=${VITE_ROCKDEV_MAP_PMTILES_URL} \
+    VITE_ROCKDEV_MAP_SOURCE_VERSION=${VITE_ROCKDEV_MAP_SOURCE_VERSION}
+COPY package.json package-lock.json tsconfig.base.json ./
+COPY packages/contracts/package.json packages/contracts/package.json
+COPY packages/map-delivery/package.json packages/map-delivery/package.json
+COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
+COPY packages/web-ui/package.json packages/web-ui/package.json
+COPY services/api/package.json services/api/package.json
+COPY services/drawpile-command-agent/package.json services/drawpile-command-agent/package.json
+COPY services/drawpile-export-worker/package.json services/drawpile-export-worker/package.json
+COPY services/dgt-acquisition-agent/package.json services/dgt-acquisition-agent/package.json
+COPY services/media-gateway/package.json services/media-gateway/package.json
+COPY services/media-retention-worker/package.json services/media-retention-worker/package.json
+COPY services/map-pack-worker/package.json services/map-pack-worker/package.json
+COPY services/terrain-detector-worker/package.json services/terrain-detector-worker/package.json
+COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
+COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
+RUN npm ci
+COPY packages packages
+COPY services services
+COPY apps apps
+COPY scripts scripts
+COPY db db
+COPY ops ops
+RUN npm run build
+
+FROM ${ROCKDEV_API_BASE_IMAGE} AS api
+USER 0:0
+RUN rm -rf /app/packages/contracts /app/services/api/dist
+COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+USER 62004:62004
+
+FROM ${ROCKDEV_MERGIN_INTAKE_BASE_IMAGE} AS mergin-intake-worker
+USER 0:0
+RUN rm -rf /app/packages/contracts /app/services/api/dist
+COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+USER 62004:62004
+
+FROM ${ROCKDEV_MERGIN_OFFLINE_PUBLISHER_BASE_IMAGE} AS mergin-offline-publisher
+USER 0:0
+RUN rm -rf /app/packages/contracts /app/services/api/dist
+COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+USER 62004:62004
+
+FROM ${ROCKDEV_MERGIN_ATTACHMENT_BASE_IMAGE} AS mergin-attachment-worker
+USER 0:0
+RUN rm -rf /app/packages/contracts /app/services/api/dist
+COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+USER 62004:62004
+
+FROM ${ROCKDEV_WEB_BASE_IMAGE} AS web
+USER 0:0
+RUN rm -rf /usr/share/nginx/html/*
+COPY --from=build --chown=0:0 /src/apps/rockdev-web/dist /usr/share/nginx/html
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+ARG VITE_ROCKDEV_MERGIN_URL
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE} \
+      de.topomare.rockdev.frontend.mergin-url=${VITE_ROCKDEV_MERGIN_URL}
+USER 101:101
+
+FROM ${ROCKDEV_MERGIN_SERVER_BASE_IMAGE} AS mergin-server
+USER 0:0
+COPY --chmod=0555 ops/images/mergin-entrypoint.sh /opt/rockdev/mergin-entrypoint.sh
+COPY --chmod=0555 ops/images/mergin-bootstrap-operator.py /opt/rockdev/mergin-bootstrap-operator.py
+COPY ops/mergin-project /opt/rockdev/rockdev-field-v1
+COPY ops/mergin-project-v2 /opt/rockdev/rockdev-field-v2
+COPY ops/mergin-project-v3 /opt/rockdev/rockdev-field-v3
+COPY ops/mergin-project-v4 /opt/rockdev/rockdev-field-v4
+COPY ops/mergin-project-v5 /opt/rockdev/rockdev-field-v5
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+ENTRYPOINT ["/opt/rockdev/mergin-entrypoint.sh"]
+
+FROM build AS operator
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
+ENV NODE_ENV=production
+ENTRYPOINT ["node", "--import", "tsx"]
+CMD ["scripts/verify-migrations.ts"]
