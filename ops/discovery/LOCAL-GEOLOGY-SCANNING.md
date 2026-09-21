@@ -1,6 +1,6 @@
 # Local geology and scanning plan release
 
-Use migrations through `184_discovery_maintenance_admission_indexes.sql` and one
+Use migrations through `185_scanning_projected_geology_repair.sql` and one
 reviewed source commit on main. Retain the existing signed release, database
 backup, global processing stop, pause state, source inventories and current
 leases. Production execution is container-only and image-only.
@@ -10,14 +10,42 @@ leases. Production execution is container-only and image-only.
 Build `ops/images/Dockerfile.geology-ingestion` with a digest-pinned qualified
 geospatial base. Run acquisition and digest commands as bounded operator jobs.
 Keep raw originals, download receipts, OCR, per-sheet profiles and all derivations
-outside Git. The image contains the current commands and two pilot profiles.
+outside Git. The image contains the current commands and the two hand-transcribed pilot legends;
+`prepare-lneg-carta-profiles.py` generates source-bound raster-first profiles for the complete
+retained collection.
+
+The protected acquisition and the runtime release keep every ZIP and auxiliary explanatory PDF,
+along with the map PDF, extracted JPG/world file, OCR/profile evidence, PMTiles and the exact
+acquisition manifest. The local release operator enforces a 32 GiB aggregate artifact ceiling.
 
 `acquire-lneg-cartas.py` retains public metadata/PDFs. `complete-lneg-downloads.py`
 uses the ordinary public download form with actual operator details and the
 retained terms. `acquire-lneg-index.py` validates the complete sheet inventory.
+`acquire-lneg-cgp50k-snapshot.py` uses that retained index to inventory and page through the
+official INSPIRE CGP50k polygons. It validates every requested identifier and polygon, then emits
+bounded import packets with a complete immutable inventory. This is an operator acquisition only;
+map, context and scheduling requests use the local snapshot and never call LNEG.
 `digest-lneg-cartas.py` binds each profile to its exact source PDF and JPG/JGW;
 `attach-carta-index.py` adds discovery footprints without spatial qualification.
 Assisted legend text remains unreviewed and separate from its English translation.
+
+Generate profiles before the immutable digest:
+
+```
+/opt/geospatial/bin/python /workspace/scripts/prepare-lneg-carta-profiles.py \
+  --originals /protected/cartas --index /protected/index.geojson \
+  --receipt /protected/index.receipt.json --base-profiles /workspace/data/lneg/profiles \
+  --output /protected/generated-profiles
+/opt/geospatial/bin/python /workspace/scripts/digest-lneg-cartas.py \
+  --originals /protected/cartas --profiles /protected/generated-profiles \
+  --store /protected/store --output /protected/releases
+```
+
+The generated path supports ordinary PT-TM06 JGW and explicitly profiled Lisboa Hayford JGWX
+sources. It retains raster-only sheets with complete unknown coverage. Raster-derived unit
+polygons remain ineligible for ranking and exclusion until their symbols, contacts and material
+descriptions pass the existing independent review gate. The separately retained complete official
+CGP50k vector snapshot is qualified for point context, ranking and partial-cell exclusion.
 
 A spatial release must retain explicit unknown/conflict regions, source-derived
 PMTiles and alignment uncertainty. VERIFIED requires an independent retained
@@ -40,6 +68,7 @@ After qualifying the application/operator images, create a private build context
 ```
 seed/operation.json
 seed/releases/<carta-manifest>.json
+seed/geology/lneg-cgp50k-mainland-<part>.json
 seed/boundaries/<dataset>/manifest.json
 seed/boundaries/<dataset>/normalized-<page>.json
 seed/boundaries/REN/diagnostic.json
@@ -49,7 +78,7 @@ seed/store/discovery/artifacts/sha256/<prefix>/<sha256>
 `operation.json` uses `topomare.rockdev.local-geospatial-release-operation.v1`,
 schemaVersion 1, a unique operation `id`, `releaseId`, exact `sourceCommit` and
 `sourceTree`, and a strict `command`. Retain the exact file SHA-256 independently.
-The IMPORT command contains `boundaries: [{file, sha256}]`, optional
+The IMPORT command contains `boundaries: [{file, sha256}]`, `geology: [{file, sha256}]`, optional
 `carta: {file, sha256}`, and `activateCarta: true` after verification. These hashes
 identify file bytes, which can differ from a manifest's canonical content digest.
 Copy only artifacts referenced by the qualified carta manifest into the bundle.

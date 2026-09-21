@@ -11,7 +11,7 @@ export const CartaLegendEntrySchema=z.object({symbolId:z.string().min(1).max(80)
   pattern:z.string().max(500).nullable(),sourceBox:z.tuple([z.number().nonnegative(),z.number().nonnegative(),z.number().positive(),z.number().positive()]),
   confidence:z.number().min(0).max(1),
 }).strict();
-export const CartaOriginalSchema=z.object({kind:z.enum(['PDF','JPG','JGW','ZIP','NOTES','METADATA','OCR','LEGEND_IMAGE','TERMS','INDEX']),
+export const CartaOriginalSchema=z.object({kind:z.enum(['PDF','JPG','JGW','JGWX','ZIP','NOTES','METADATA','OCR','LEGEND_IMAGE','TERMS','INDEX']),
   artifact:DiscoveryArtifactSchema,url:z.string().url().max(4000),acquiredAt:IsoDateTimeSchema,attribution:z.string().max(2000)}).strict();
 export const CartaSheetSchema=z.object({code:LnegSheetCodeSchema,title:z.string().max(200),edition:z.string().max(200),year:z.number().int().nullable(),
   sourcePage:z.string().url().max(1000),status:z.enum(['UNPUBLISHED','DOCUMENTS','PROVISIONAL','VERIFIED']),
@@ -20,8 +20,8 @@ export const CartaSheetSchema=z.object({code:LnegSheetCodeSchema,title:z.string(
   tiles:z.object({artifact:DiscoveryArtifactSchema,minimumZoom:z.number().int().min(0).max(19),maximumZoom:z.number().int().min(0).max(19)}).strict().nullable(),
   diagnostics:z.array(z.string().max(2000)).max(50),
 }).strict().superRefine((v,c)=>{
-  if(v.tiles&&(!v.footprint||v.alignmentErrorMetres===null||!v.originals.some(o=>o.kind==='JGW')||!v.originals.some(o=>o.kind==='JPG')))
-    c.addIssue({code:'custom',message:'Spatial cartas require retained JPG/JGW, footprint and alignment uncertainty'});
+  if(v.tiles&&(!v.footprint||v.alignmentErrorMetres===null||!v.originals.some(o=>o.kind==='JGW'||o.kind==='JGWX')||!v.originals.some(o=>o.kind==='JPG')))
+    c.addIssue({code:'custom',message:'Spatial cartas require retained JPG/world file, footprint and alignment uncertainty'});
   if(new Set(v.legend.map(e=>e.symbolId)).size!==v.legend.length)c.addIssue({code:'custom',message:'Legend symbol IDs must be unique within their sheet'});
 });
 export const CartaRegionSchema=z.object({code:LnegSheetCodeSchema,id:z.string().min(1).max(180),symbolId:z.string().max(80).nullable(),

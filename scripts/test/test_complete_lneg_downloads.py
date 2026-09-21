@@ -93,7 +93,7 @@ class CompleteCartas(unittest.TestCase):
                 with zipfile.ZipFile(path,'w') as archive:archive.writestr(name,b'fixture')
                 with self.assertRaises(ValueError):module.unpack_originals(path,directory,receipt)
 
-    def test_retains_arcgis_approximate_world_files_without_treating_them_as_affine(self):
+    def test_retains_arcgis_approximate_world_files_as_a_distinct_kind(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory=Path(temporary);path=directory/'original.zip'
             with zipfile.ZipFile(path,'w') as archive:
@@ -101,7 +101,7 @@ class CompleteCartas(unittest.TestCase):
                 archive.writestr('09-B.jgwx','1\n0\n0\n-1\n0\n100\n')
                 archive.writestr('09-B.jpg.aux.xml','<PAMDataset><Metadata>Retained transformation</Metadata></PAMDataset>')
             originals=module.unpack_originals(path,directory,{'url':'https://geoportal.lneg.pt/09-B.zip','sha256':hashlib.sha256(path.read_bytes()).hexdigest()})
-            self.assertEqual(sorted(o['kind'] for o in originals),['JPG','METADATA','METADATA'])
+            self.assertEqual(sorted(o['kind'] for o in originals),['JGWX','JPG','METADATA'])
             self.assertTrue(any(o['file'].endswith('.jgwx') and o['mediaType']=='text/plain' for o in originals))
             self.assertTrue(any(o['file'].endswith('.xml') and o['mediaType']=='application/xml' for o in originals))
 

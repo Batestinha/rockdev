@@ -33,7 +33,11 @@ def main():
     for sheet in packet['sheets']:
         codes=[sheet['code']]
         combined=re.fullmatch(r'([0-9]{2})-([A-D]{2})_([0-9]{2})-([A-D])',sheet['code'])
-        if combined:codes=[combined[1]+'-'+c for c in combined[2]]+[combined[3]+'-'+combined[4]]
+        # Prefer the exact current publication code. Older index snapshots used
+        # separate component codes, so expand the compound name only as a
+        # compatibility fallback when the exact footprint is absent.
+        if combined and sheet['code'] not in by_code:
+            codes=[combined[1]+'-'+c for c in combined[2]]+[combined[3]+'-'+combined[4]]
         pieces=[p for code in codes for p in by_code.get(code,[])]
         if not pieces:
             sheet['diagnostics'].append('No matching retained official sheet-index footprint; document remains available by code')
