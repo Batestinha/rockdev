@@ -1,14 +1,17 @@
 import {
+  CharacteristicPatchResponseSchema,
   RockdevDrawingExportJobStatusSchema,
   RockdevDrawingExportRequestResponseSchema,
   RockdevLineCreateResponseSchema,
   RockdevLineUpdateResponseSchema,
   type RockdevLineUpdateRequest,
+  type CharacteristicPatch,
   RockdevPhotoDeleteResponseSchema,
   RockdevPhotoReadAuthorizationResponseSchema,
   RockdevPhotoUploadCompletionResponseSchema,
   RockdevPhotoUploadIntentResponseSchema,
   RockdevPlaceMediaResponseSchema,
+  RockdevPlaceMediaQueryV3Schema,
   RockdevTopoStartResponseSchema,
   type RockdevLineCreateRequest,
     type RockdevPhotoUploadIntentRequest,
@@ -38,9 +41,15 @@ async function responseError(response: Response): Promise<Error> {
   return new RockdevMediaRequestError(message, code);
 }
 
-export async function loadPlaceMedia(placeId: string, signal?: AbortSignal) {
+export async function loadPlaceMedia(placeId: string, signal?: AbortSignal,
+  input:unknown={}) {
+  const query=RockdevPlaceMediaQueryV3Schema.parse(input);
+  const parameters=new URLSearchParams({
+    boulderCharacteristicFilters:JSON.stringify(query.boulderCharacteristicFilters),
+    problemCharacteristicFilters:JSON.stringify(query.problemCharacteristicFilters),
+  });
   const response = await apiRequest(
-    `/v4/rockdev/places/${encodeURIComponent(placeId)}/media`,
+    `/v5/rockdev/places/${encodeURIComponent(placeId)}/media?${parameters}`,
     signal ? { signal } : {},
   );
   if (!response.ok) throw await responseError(response);
@@ -160,6 +169,19 @@ export async function updateTopoLine(lineId: string, request: RockdevLineUpdateR
   });
   if (!response.ok) throw await responseError(response);
   return RockdevLineUpdateResponseSchema.parse(await response.json());
+}
+
+export async function patchTopoCharacteristics(lineId: string, request: CharacteristicPatch) {
+  const response = await apiRequest(
+    `/v2/rockdev/topo-lines/${encodeURIComponent(lineId)}/characteristics`,
+    {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(request),
+    },
+  );
+  if (!response.ok) throw await responseError(response);
+  return CharacteristicPatchResponseSchema.parse(await response.json());
 }
 
 export async function requestDrawingExport(drawingDocumentId: string) {

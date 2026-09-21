@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { loadOfflineWorkspace, submitOfflineBatch } from "../src/offline-api.js";
 import { IDBFactory } from "fake-indexeddb";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { RockdevOfflineSyncBatchV3Schema, RockdevOfflineSyncBatchV4Schema, RockdevOfflineSyncBatchV5Schema, RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema, RockdevOfflineWorkspaceManifestV8Schema } from "@topomare/rockdev-contracts";
+import { RockdevOfflineSyncBatchV3Schema, RockdevOfflineSyncBatchV4Schema, RockdevOfflineSyncBatchV5Schema, RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema, RockdevOfflineWorkspaceManifestV9Schema } from "@topomare/rockdev-contracts";
 import { catalog } from "../../../packages/contracts/test/fixtures/map-catalog-v1.js";
 import { RockdevEncryptedOfflineStore, upgradeRockdevOfflineSnapshot } from "../src/offline-storage.js";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
@@ -218,13 +218,16 @@ describe("current offline HTTP transport", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it("accepts workspace v8 and refuses an older server response without a downgrade request", async () => {
+  it("accepts workspace v9 and refuses an older server response without a downgrade request", async () => {
     const request = vi.mocked(apiRequest); request.mockReset();
     request.mockResolvedValueOnce(new Response(JSON.stringify(workspaceV5().workspace), { status: 200 }));
     await expect(loadOfflineWorkspace()).rejects.toThrow();
     expect(request).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledWith("/v5/rockdev/offline/workspace");
-    const workspace = RockdevOfflineWorkspaceManifestV8Schema.parse({...nationalWorkspace(),schemaVersion:8,contract:"topomare.rockdev.offline.v8",fieldSchemaVersion:"rockdev-field-v4"});
+    expect(request).toHaveBeenCalledWith("/v6/rockdev/offline/workspace");
+    const workspace = RockdevOfflineWorkspaceManifestV9Schema.parse({
+      ...nationalWorkspace(), schemaVersion: 9, contract: "topomare.rockdev.offline.v9",
+      fieldSchemaVersion: "rockdev-field-v5", problems: [],
+    });
     request.mockResolvedValueOnce(new Response(JSON.stringify(workspace), { status: 200 }));
     expect(await loadOfflineWorkspace()).toEqual(workspace);
   });

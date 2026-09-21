@@ -232,8 +232,8 @@ export class MerginCe2025_7_3Adapter {
   constructor(private readonly transport: MerginCeNetworkTransport) {}
 
   async readFinalVersion(project: RegisteredMerginProject): Promise<MerginCeFinalVersion | null> {
-    if (!["rockdev-field-v3","rockdev-field-v4"].includes(project.fieldSchemaVersion)) {
-      throw new MerginCeAdapterError("unsupported_field_schema", "Native intake requires rockdev-field-v3");
+    if (!["rockdev-field-v3","rockdev-field-v4","rockdev-field-v5"].includes(project.fieldSchemaVersion)) {
+      throw new MerginCeAdapterError("unsupported_field_schema", "Native intake requires a supported current field schema");
     }
     try {
       CompatibilityDocumentSchema.parse(await this.transport.readCompatibilityDocument());

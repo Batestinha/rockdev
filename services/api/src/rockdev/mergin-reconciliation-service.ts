@@ -5,10 +5,15 @@ import {
   canonicalJson,
   MerginChangesetEnvelopeSchema,
   MerginDevelopmentPlaceUpsertSchema,
+  MerginDevelopmentPlaceUpsertV5Schema,
+  MerginDevelopmentProblemUpsertV1Schema,
   MerginPhotoUpsertSchema,
   NonEmptyIdentifierSchema,
   RockdevRetainedOfflineSyncBatchSchema,
   type MerginDevelopmentPlaceUpsert,
+  type MerginDevelopmentPlaceUpsertV5,
+  type MerginDevelopmentProblemUpsertV1,
+  type CharacteristicMutationValue,
   type MerginPhotoUpsert,
   type MerginUpsertChange,
 } from "@topomare/rockdev-contracts";
@@ -23,6 +28,7 @@ import {
 } from "./mergin-ce-2025-7-3-adapter.js";
 import {
   FieldProjectionSnapshotSchema,
+  FieldProjectionSnapshotV4Schema,
   merginProjectPublishLock,
   offlineBatchMarkerBytes,
   offlineBatchMarkerPath,
@@ -38,6 +44,7 @@ const MUTATION_PERMISSION_KEYS = [
   "rockdev.location.transition",
   "rockdev.boulder.add",
   "rockdev.photo.add",
+  "rockdev.topo.draw",
 ] as const;
 type MutationPermissionKey = (typeof MUTATION_PERMISSION_KEYS)[number];
 type EffectiveMutationPermissions = ReadonlySet<MutationPermissionKey>;
@@ -76,9 +83,12 @@ interface QuarantineCandidate {
 }
 
 interface ClassifiedChanges {
-  applicable: MerginUpsertChange[];
+  applicable: ApplicableMerginUpsert[];
   quarantine: QuarantineCandidate[];
 }
+
+type MerginPlaceUpsert=MerginDevelopmentPlaceUpsert|MerginDevelopmentPlaceUpsertV5;
+type ApplicableMerginUpsert=MerginUpsertChange|MerginDevelopmentPlaceUpsertV5|MerginDevelopmentProblemUpsertV1;
 
 interface ProjectionEchoEvidence {
   intentId: string;
@@ -322,7 +332,7 @@ export class MerginReconciliationService {
             finalVersion.projectVersion,
             actorUserId,
             classified.applicable.filter(
-              (change): change is MerginDevelopmentPlaceUpsert =>
+              (change): change is MerginPlaceUpsert =>
                 change.entityKind === "DEVELOPMENT_PLACE",
             ),
           );
@@ -391,12 +401,15 @@ export class MerginReconciliationService {
         appliedCount=1;
       }
       const developmentPlaces = classified.applicable.filter(
-        (change): change is MerginDevelopmentPlaceUpsert =>
+        (change): change is MerginPlaceUpsert =>
           change.entityKind === "DEVELOPMENT_PLACE",
       );
       const photos = classified.applicable
         .filter((change): change is MerginPhotoUpsert => change.entityKind === "PHOTO_SUBMISSION")
         .sort((left, right) => left.featureId.localeCompare(right.featureId));
+      const problems=classified.applicable
+        .filter((change):change is MerginDevelopmentProblemUpsertV1=>change.entityKind==="DEVELOPMENT_PROBLEM")
+        .sort((left,right)=>left.featureId.localeCompare(right.featureId));
 
       const developmentPlaceResult = await this.applyDevelopmentPlaces(
         client,
@@ -410,6 +423,12 @@ export class MerginReconciliationService {
       );
       appliedCount += developmentPlaceResult.applied;
       quarantinedCount += developmentPlaceResult.quarantined;
+
+      for(const change of problems) {
+        const applied=await this.applyOrQuarantine(client,batchId,lockedProject,finalVersion,
+          actorUserId,permissions,change);
+        if(applied)appliedCount+=1;else quarantinedCount+=1;
+      }
 
       for (const change of photos) {
         const applied = await this.applyOrQuarantine(
@@ -450,7 +469,7 @@ export class MerginReconciliationService {
               finalized_at = clock_timestamp()
           WHERE project_id = $1
             AND mergin_project_version = $2
-            AND sync_schema_version IN (4,5)
+            AND sync_schema_version IN (4,5,6)
             AND stage IN ('MERGIN_COMMITTED', 'INTAKING')
         `,
         [
@@ -621,7 +640,7 @@ export class MerginReconciliationService {
         "Mergin project is disabled for Rockdev intake",
       );
     }
-    if (!["rockdev-field-v3","rockdev-field-v4"].includes(project.field_schema_version)) {
+    if (!["rockdev-field-v3","rockdev-field-v4","rockdev-field-v5"].includes(project.field_schema_version)) {
       throw new MerginReconciliationError(
         "unsupported_field_schema",
         "Rockdev reconciliation requires rockdev-field-v3",
@@ -657,6 +676,7 @@ export class MerginReconciliationService {
         "rockdev.location.create",
         "rockdev.boulder.add",
         "rockdev.photo.add",
+        "rockdev.topo.draw",
       ]);
     }
     return new Set(MUTATION_PERMISSION_KEYS);
@@ -814,7 +834,7 @@ export class MerginReconciliationService {
       byIdentity.set(key, changes);
     }
 
-    const applicable: MerginUpsertChange[] = [];
+    const applicable: ApplicableMerginUpsert[] = [];
     const quarantine: QuarantineCandidate[] = [];
     for (const changes of byIdentity.values()) {
       const first = changes[0];
@@ -846,19 +866,26 @@ export class MerginReconciliationService {
         continue;
       }
 
-      if (first.entityKind !== "DEVELOPMENT_PLACE" && first.entityKind !== "PHOTO_SUBMISSION") {
+      if (first.entityKind !== "DEVELOPMENT_PLACE" && first.entityKind !== "DEVELOPMENT_PROBLEM" &&
+          first.entityKind !== "PHOTO_SUBMISSION") {
         quarantine.push({
           change: first,
           payload: first,
           reasonCode: "field_schema_entity_mismatch",
-          reasonDetail: "Entity kind is not declared by rockdev-field-v3",
+          reasonDetail: "Entity kind is not declared by this field schema",
           sourceChangeCount: 1,
         });
         continue;
       }
       const parsed = first.entityKind === "DEVELOPMENT_PLACE"
-        ? MerginDevelopmentPlaceUpsertSchema.safeParse(first)
-        : MerginPhotoUpsertSchema.safeParse(first);
+        ? (finalVersion.fieldSchemaVersion==="rockdev-field-v5"
+          ? MerginDevelopmentPlaceUpsertV5Schema.safeParse(first)
+          : MerginDevelopmentPlaceUpsertSchema.safeParse(first))
+        : first.entityKind === "DEVELOPMENT_PROBLEM"
+          ? finalVersion.fieldSchemaVersion==="rockdev-field-v5"
+            ? MerginDevelopmentProblemUpsertV1Schema.safeParse(first)
+            : MerginDevelopmentProblemUpsertV1Schema.safeParse(undefined)
+          : MerginPhotoUpsertSchema.safeParse(first);
       if (!parsed.success) {
         quarantine.push({
           change: first,
@@ -879,10 +906,10 @@ export class MerginReconciliationService {
   private validateAcceptedContractSubset(
     projectId: string,
     finalVersion: MerginCeFinalVersion,
-    changes: MerginUpsertChange[],
+    changes: ApplicableMerginUpsert[],
   ): void {
     MerginChangesetEnvelopeSchema.parse({
-      schemaVersion: finalVersion.fieldSchemaVersion === "rockdev-field-v4" ? 3 : finalVersion.fieldSchemaVersion === "rockdev-field-v3" ? 2 : 1,
+      schemaVersion: finalVersion.fieldSchemaVersion === "rockdev-field-v5" ? 4 : finalVersion.fieldSchemaVersion === "rockdev-field-v4" ? 3 : finalVersion.fieldSchemaVersion === "rockdev-field-v3" ? 2 : 1,
       projectId,
       projectVersion: finalVersion.projectVersion,
       fieldSchemaVersion: finalVersion.fieldSchemaVersion,
@@ -1081,7 +1108,7 @@ export class MerginReconciliationService {
     projectId: string,
     projectVersion: number,
     actorUserId: string,
-    changes: MerginDevelopmentPlaceUpsert[],
+    changes: MerginPlaceUpsert[],
   ): Promise<ReadonlyMap<string, OfflineV3PlaceDelta> | undefined> {
     const result = await client.query<{
       id: string;
@@ -1091,7 +1118,7 @@ export class MerginReconciliationService {
       SELECT id, actor_user_id, payload
       FROM rockdev.offline_sync_batches
       WHERE project_id = $1 AND mergin_project_version = $2
-        AND sync_schema_version IN (4,5)
+        AND sync_schema_version IN (4,5,6)
       ORDER BY id
       LIMIT 2
       FOR SHARE
@@ -1137,7 +1164,7 @@ export class MerginReconciliationService {
     finalVersion: MerginCeFinalVersion,
     actorUserId: string,
     permissions: EffectiveMutationPermissions,
-    changes: MerginDevelopmentPlaceUpsert[],
+    changes: MerginPlaceUpsert[],
     offlineV3PlaceDeltas?: ReadonlyMap<string, OfflineV3PlaceDelta>,
   ): Promise<{ applied: number; quarantined: number }> {
     const pending = new Map(changes.map((change) => [change.featureId, change]));
@@ -1187,7 +1214,7 @@ export class MerginReconciliationService {
     finalVersion: MerginCeFinalVersion,
     actorUserId: string,
     permissions: EffectiveMutationPermissions,
-    change: MerginUpsertChange,
+    change: ApplicableMerginUpsert,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
   ): Promise<boolean> {
     await client.query("SAVEPOINT rockdev_mergin_change");
@@ -1235,7 +1262,7 @@ export class MerginReconciliationService {
     finalVersion: MerginCeFinalVersion,
     actorUserId: string,
     permissions: EffectiveMutationPermissions,
-    change: MerginUpsertChange,
+    change: ApplicableMerginUpsert,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
   ): Promise<void> {
     switch (change.entityKind) {
@@ -1262,7 +1289,163 @@ export class MerginReconciliationService {
           change,
         );
         return;
+      case "DEVELOPMENT_PROBLEM":
+        await this.applyDevelopmentProblem(client,batchId,project,finalVersion,actorUserId,permissions,change);
+        return;
     }
+  }
+
+  private async applyDevelopmentProblem(
+    client:PoolClient,
+    batchId:string,
+    project:ProjectRow,
+    finalVersion:MerginCeFinalVersion,
+    actorUserId:string,
+    permissions:EffectiveMutationPermissions,
+    change:MerginDevelopmentProblemUpsertV1,
+  ):Promise<void> {
+    if(project.field_schema_version!=="rockdev-field-v5")throw new ChangeQuarantineError(
+      "field_schema_entity_mismatch","Development problems are accepted only from rockdev-field-v5");
+    const observedSnapshot={schemaVersion:5,fieldSchemaVersion:"rockdev-field-v5",
+      projectionIntentId:change.payload.projectionIntentId,subjectKind:"PROBLEM",sourceFeatureId:change.featureId,
+      boulderFeatureId:change.payload.boulderFeatureId,problemName:change.payload.problemName,
+      stableCode:change.payload.stableCode,metadataRevision:change.payload.metadataRevision,
+      characteristics:change.payload.characteristics,observedAt:change.payload.observedAt};
+    const observedSnapshotSha256=this.digest(observedSnapshot);
+    const selected=await client.query<{
+      id:string;intent_sha256:string;source_feature_id:string;subject_revision:string;assigned_actor_user_id:string;
+      topo_line_id:string;expected_boulder_feature_id:string;status:"PENDING"|"PUBLISHING"|"MERGIN_COMMITTED"|"APPLIED"|"BLOCKED";
+      attempt_count:number;latest_attempt_id:string|null;
+    }>(`SELECT intent.id,intent.intent_sha256,intent.source_feature_id,intent.subject_revision,
+      intent.assigned_actor_user_id,intent.topo_line_id,intent.subject_snapshot->>'boulderFeatureId' expected_boulder_feature_id,
+      work.status,work.attempt_count,(SELECT attempt.id FROM rockdev.subject_projection_attempts_v5 attempt
+        WHERE attempt.intent_id=intent.id ORDER BY attempt.attempt_number DESC LIMIT 1) latest_attempt_id
+      FROM rockdev.subject_projection_intents_v5 intent JOIN rockdev.subject_projection_work_v5 work ON work.intent_id=intent.id
+      WHERE intent.id=$1 AND intent.target_project_id=$2 AND intent.subject_kind='TOPO_LINE'`,
+    [change.payload.projectionIntentId,project.id]);
+    const expected=selected.rows[0];
+    if(!expected)throw new ChangeQuarantineError("projection_intent_unknown",
+      "Field-v5 problem declares an intent outside the generic subject ledger");
+    const mismatch=expected.source_feature_id!==change.featureId?"projection_identity_mismatch":
+      Number(expected.subject_revision)!==change.payload.metadataRevision?"projection_revision_stale":
+        expected.intent_sha256!==observedSnapshotSha256?"projection_snapshot_mismatch":undefined;
+    const recoveryStatus=expected.status==="PUBLISHING"||(expected.status==="PENDING"&&expected.attempt_count>0);
+    if(!mismatch&&expected.assigned_actor_user_id!==actorUserId)throw new ChangeQuarantineError(
+      "projection_echo_actor_mismatch","Mergin author does not match the retained problem projection actor");
+    if(!mismatch&&recoveryStatus&&!this.hasExactProjectionMarker(finalVersion,expected.id,expected.intent_sha256,
+      expected.source_feature_id))throw new ChangeQuarantineError("projection_echo_marker_missing",
+        "Uncertain problem projection commit has no exact marker");
+    if(!mismatch&&!recoveryStatus&&!(["MERGIN_COMMITTED","APPLIED"] as string[]).includes(expected.status))
+      throw new ChangeQuarantineError("projection_echo_uncommitted","Problem projection is not locally committed");
+    if(mismatch&&(expected.status!=="APPLIED"||expected.source_feature_id!==change.featureId))
+      throw new ChangeQuarantineError(mismatch,"Edited problem differs from an unapplied projection intent");
+    if(!mismatch) {
+      if(!expected.latest_attempt_id)throw new ChangeQuarantineError("projection_attempt_missing",
+        "Problem projection echo has no immutable publication attempt");
+      if(recoveryStatus) {
+        const receipt={schemaVersion:5,contract:"topomare.rockdev.subject-projection-receipt.v5",
+          projectionIntentId:expected.id,outcome:"MERGIN_COMMITTED",merginProjectVersion:finalVersion.projectVersion,
+          publicationAuthor:finalVersion.merginAuthor,publicationMarker:finalVersion.publicationMarkers[0],recoveredByIntake:true};
+        await client.query(`INSERT INTO rockdev.subject_projection_receipts_v5(id,attempt_id,intent_id,outcome,
+          mergin_project_version,receipt,receipt_sha256) VALUES($1,$2,$3,'MERGIN_COMMITTED',$4,$5::jsonb,$6)
+          ON CONFLICT(attempt_id,outcome) DO NOTHING`,[randomUUID(),expected.latest_attempt_id,expected.id,
+          finalVersion.projectVersion,JSON.stringify(receipt),this.digest(receipt)]);
+      }
+      await client.query(`UPDATE rockdev.subject_projection_work_v5 SET status='APPLIED',mergin_project_version=$2,
+        committed_at=coalesce(committed_at,clock_timestamp()),applied_at=clock_timestamp(),blocked_reason=NULL,
+        lease_owner=NULL,lease_expires_at=NULL,updated_at=clock_timestamp() WHERE intent_id=$1 AND status<>'BLOCKED'`,
+      [expected.id,finalVersion.projectVersion]);
+      const receipt={schemaVersion:5,contract:"topomare.rockdev.subject-projection-receipt.v5",
+        projectionIntentId:expected.id,intakeBatchId:batchId,sourceFeatureId:change.featureId,
+        observedSnapshotSha256,outcome:"APPLIED",merginProjectVersion:finalVersion.projectVersion};
+      await client.query(`INSERT INTO rockdev.subject_projection_receipts_v5(id,attempt_id,intent_id,outcome,
+        mergin_project_version,receipt,receipt_sha256) VALUES($1,$2,$3,'APPLIED',$4,$5::jsonb,$6)
+        ON CONFLICT(attempt_id,outcome) DO NOTHING`,[randomUUID(),expected.latest_attempt_id,expected.id,
+        finalVersion.projectVersion,JSON.stringify(receipt),this.digest(receipt)]);
+      await client.query(`INSERT INTO rockdev.audit_events(actor_user_id,actor_service,action,target_type,target_id,detail)
+        VALUES($1,$2,'rockdev.subject_projection.echo_applied','rockdev.subject_projection_intent_v5',$3,$4::jsonb)`,
+      [actorUserId,RECONCILER_SERVICE_ID,expected.id,JSON.stringify({intakeBatchId:batchId,
+        projectVersion:finalVersion.projectVersion,sourceFeatureId:change.featureId})]);
+      return;
+    }
+    this.requirePermission(permissions,"rockdev.topo.draw");
+    const lineResult=await client.query<{line_id:string;problem_name:string;stable_code:string;metadata_revision:string;
+      boulder_id:string;boulder_aggregate_revision:string}>(`
+      SELECT line.id line_id,line.problem_name,line.stable_code,line.metadata_revision,submission.boulder_id,
+        boulder.aggregate_revision boulder_aggregate_revision
+      FROM rockdev.topo_lines line JOIN rockdev.drawing_documents document ON document.id=line.drawing_document_id
+      JOIN rockdev.protected_photos photo ON photo.id=document.photo_id
+      JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
+      JOIN rockdev.boulders boulder ON boulder.id=submission.boulder_id
+      WHERE line.id=$1 AND line.state='ACTIVE' AND document.state='ACTIVE' AND photo.deleted_at IS NULL
+        AND boulder.archived_at IS NULL AND boulder.tombstoned_at IS NULL
+      FOR UPDATE OF line,boulder`,[expected.topo_line_id]);
+    const line=lineResult.rows[0];
+    if(!line)throw new ChangeQuarantineError("problem_unavailable","Problem or its drawing source is not active");
+    if(line.line_id!==change.featureId||line.problem_name!==change.payload.problemName||
+      line.stable_code!==change.payload.stableCode||expected.expected_boulder_feature_id!==change.payload.boulderFeatureId)
+      throw new ChangeQuarantineError("immutable_problem_identity","Offline problem identity fields are immutable");
+    const assignment=await client.query<{allowed:boolean}>(`SELECT EXISTS(SELECT 1
+      FROM rockdev.place_field_assignments_v2 assignment WHERE assignment.boulder_id=$1 AND assignment.project_id=$2
+        AND assignment.source_feature_id=$3 AND assignment.actor_user_id=$4 AND assignment.revoked_at IS NULL
+        AND (assignment.expires_at IS NULL OR assignment.expires_at>clock_timestamp())) allowed`,[
+      line.boulder_id,project.id,change.payload.boulderFeatureId,actorUserId]);
+    if(assignment.rows[0]?.allowed!==true)throw new ChangeQuarantineError("assignment_required",
+      "Problem characteristics require an active assignment for their Boulder");
+    const retained=await client.query<{payload:unknown}>(`SELECT payload FROM rockdev.offline_sync_batches
+      WHERE project_id=$1 AND mergin_project_version=$2 AND actor_user_id=$3 AND sync_schema_version=6
+      ORDER BY id LIMIT 2 FOR SHARE`,[project.id,finalVersion.projectVersion,actorUserId]);
+    if(retained.rows.length!==1)throw new ChangeQuarantineError("offline_characteristic_evidence_missing",
+      "Changed problem characteristics require one retained sync-v6 batch");
+    const batch=RockdevRetainedOfflineSyncBatchSchema.parse(retained.rows[0]!.payload);
+    if(batch.schemaVersion!==6)throw new ChangeQuarantineError("offline_characteristic_evidence_missing",
+      "Changed problem characteristics require sync-v6 evidence");
+    const rows=await client.query<{key:CharacteristicMutationValue["key"];value_schema_version:number;payload:unknown;
+      observer_user_id:string;observed_at:Date}>(`SELECT key::text,value_schema_version,payload,observer_user_id,observed_at
+      FROM rockdev.subject_characteristics WHERE topo_line_id=$1 AND status='ACTIVE' ORDER BY key`,[line.line_id]);
+    type Stored={value:CharacteristicMutationValue;observer:string;observedAt:string};
+    const values=new Map<CharacteristicMutationValue["key"],Stored>(rows.rows.map(row=>[row.key,{
+      value:{key:row.key,valueSchemaVersion:row.value_schema_version,value:row.payload} as CharacteristicMutationValue,
+      observer:row.observer_user_id,observedAt:row.observed_at.toISOString(),
+    }]));
+    const sorted=()=>[...values.values()].map(item=>item.value).sort((a,b)=>a.key.localeCompare(b.key));
+    let revision=Number(line.metadata_revision),matched=0;
+    for(const operation of batch.operations) {
+      if(operation.kind!=="PROBLEM_CHARACTERISTICS_PATCH"||operation.problemId!==line.line_id)continue;
+      if(operation.expectedRevision!==revision)throw new ChangeQuarantineError("problem_revision_conflict",
+        "Retained problem characteristic operations are stale or out of order");
+      const before=sorted();
+      for(const key of operation.remove)values.delete(key);
+      for(const value of operation.upsert)values.set(value.key,{value,observer:actorUserId,observedAt:operation.observedAt});
+      const after=sorted();
+      if(canonicalJson(before)===canonicalJson(after))throw new ChangeQuarantineError("characteristics_no_change",
+        "Retained problem characteristic patch is a no-op against canonical state");
+      revision+=1;matched+=1;
+      const response={schemaVersion:1,revision,characteristics:after};
+      await client.query(`INSERT INTO rockdev.characteristic_mutations(mutation_id,actor_user_id,subject_kind,subject_id,
+        request_sha256,expected_revision,resulting_revision,observed_at,before_values,after_values,response_snapshot,
+        invalidation_reason) VALUES($1,$2,'TOPO_LINE',$3,$4,$5,$6,$7,$8::jsonb,$9::jsonb,$10::jsonb,$11)`,[
+        operation.operationId,actorUserId,line.line_id,this.digest(operation),operation.expectedRevision,revision,
+        operation.observedAt,JSON.stringify(before),JSON.stringify(after),JSON.stringify(response),
+        "OFFLINE_FIELD_V5_RECONCILIATION",
+      ]);
+    }
+    if(matched===0||revision!==change.payload.metadataRevision||
+      canonicalJson(sorted())!==canonicalJson(change.payload.characteristics))throw new ChangeQuarantineError(
+        "offline_characteristic_projection_mismatch","Problem projection does not equal retained ordered patches");
+    await this.setFieldProjectionSuppressed(client,true);
+    await client.query("DELETE FROM rockdev.subject_characteristics WHERE topo_line_id=$1",[line.line_id]);
+    for(const item of values.values())await client.query(`INSERT INTO rockdev.subject_characteristics(topo_line_id,key,
+      value_schema_version,payload,observer_user_id,observed_at,source) VALUES($1,$2::rockdev.characteristic_key,$3,$4::jsonb,$5,$6,'FIELD')`,
+    [line.line_id,item.value.key,item.value.valueSchemaVersion,JSON.stringify(item.value.value),item.observer,item.observedAt]);
+    await client.query("UPDATE rockdev.topo_lines SET metadata_revision=$2 WHERE id=$1",[line.line_id,revision]);
+    await client.query(`UPDATE rockdev.boulders SET aggregate_revision=aggregate_revision+$2,updated_at=clock_timestamp()
+      WHERE id=$1`,[line.boulder_id,matched]);
+    await this.setFieldProjectionSuppressed(client,false);
+    await client.query("SELECT rockdev.enqueue_subject_projection_v5('TOPO_LINE',$1,$2)",[line.line_id,actorUserId]);
+    await client.query("SELECT rockdev.enqueue_subject_projection_v5('BOULDER',$1,$2)",[line.boulder_id,actorUserId]);
+    await this.recordAcceptedChange(client,batchId,project.id,finalVersion,actorUserId,change,"topo_line",
+      line.line_id,change.payload.observedAt,"mergin.development_problem.characteristics_updated");
   }
 
   private async applyDevelopmentPlace(
@@ -1272,20 +1455,29 @@ export class MerginReconciliationService {
     finalVersion: MerginCeFinalVersion,
     actorUserId: string,
     permissions: EffectiveMutationPermissions,
-    change: MerginDevelopmentPlaceUpsert,
+    change: MerginPlaceUpsert,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
   ): Promise<void> {
-    if (!["rockdev-field-v3","rockdev-field-v4"].includes(project.field_schema_version)) {
+    if (!["rockdev-field-v3","rockdev-field-v4","rockdev-field-v5"].includes(project.field_schema_version)) {
       throw new ChangeQuarantineError(
         "field_schema_entity_mismatch",
         "Unified development places are accepted only from rockdev-field-v3",
       );
     }
+    const fieldV5Change=project.field_schema_version==="rockdev-field-v5"
+      ?MerginDevelopmentPlaceUpsertV5Schema.parse(change):undefined;
     const observedSnapshot = this.fieldProjectionSnapshot(change,project.field_schema_version);
     const observedSnapshotSha256 = this.digest(observedSnapshot);
     let ledgerContinuation = false;
     let directPlaceId: string | undefined;
-    if (change.payload.projectionIntentId) {
+    if(project.field_schema_version==="rockdev-field-v5"&&change.payload.projectionIntentId) {
+      const subject=await this.reconcileSubjectPlaceProjectionV5(client,batchId,project,finalVersion,
+        actorUserId,fieldV5Change!,observedSnapshotSha256);
+      if(subject.appliedEcho)return;
+      ledgerContinuation=true;
+      directPlaceId=subject.canonicalPlaceId;
+    }
+    if (project.field_schema_version!=="rockdev-field-v5"&&change.payload.projectionIntentId) {
       const intent = await client.query<{
         id: string;
         intent_sha256: string;
@@ -1532,9 +1724,11 @@ export class MerginReconciliationService {
     }
     const parent = change.payload.parentFeatureId === null
       ? null
-      : await this.resolveV2Parent(client, project.id, change.payload.parentFeatureId);
+      : await this.resolveV2Parent(client, project.id, change.payload.parentFeatureId,
+        project.field_schema_version);
     this.assertV2ParentKind(change.payload.kind, parent);
     if (change.payload.kind === "BOULDER") {
+      if(project.field_schema_version==="rockdev-field-v5")await this.setFieldProjectionSuppressed(client,true);
       await this.applyDevelopmentBoulder(
         client,
         batchId,
@@ -1547,8 +1741,16 @@ export class MerginReconciliationService {
         directPlaceId,
         offlineV3PlaceDelta,
       );
+      if(project.field_schema_version==="rockdev-field-v5") {
+        const subject=await this.applyFieldV5PlaceCharacteristics(client,batchId,project,finalVersion,
+          actorUserId,fieldV5Change!,directPlaceId);
+        await this.setFieldProjectionSuppressed(client,false);
+        await client.query("SELECT rockdev.enqueue_subject_projection_v5($1,$2,$3)",[
+          subject.subjectKind,subject.id,actorUserId]);
+      }
       return;
     }
+    if(project.field_schema_version==="rockdev-field-v5")await this.setFieldProjectionSuppressed(client,true);
     await this.applyDevelopmentContainer(
       client,
       batchId,
@@ -1561,6 +1763,190 @@ export class MerginReconciliationService {
       directPlaceId,
       offlineV3PlaceDelta,
     );
+    if(project.field_schema_version==="rockdev-field-v5") {
+      const subject=await this.applyFieldV5PlaceCharacteristics(client,batchId,project,finalVersion,
+        actorUserId,fieldV5Change!,directPlaceId);
+      await this.setFieldProjectionSuppressed(client,false);
+      await client.query("SELECT rockdev.enqueue_subject_projection_v5($1,$2,$3)",[
+        subject.subjectKind,subject.id,actorUserId]);
+    }
+  }
+
+  private async reconcileSubjectPlaceProjectionV5(
+    client:PoolClient,
+    batchId:string,
+    project:ProjectRow,
+    finalVersion:MerginCeFinalVersion,
+    actorUserId:string,
+    change:MerginDevelopmentPlaceUpsertV5,
+    observedSnapshotSha256:string,
+  ):Promise<{appliedEcho:boolean;canonicalPlaceId:string}> {
+    const intent=await client.query<{
+      id:string;intent_sha256:string;source_feature_id:string;subject_revision:string;
+      assigned_actor_user_id:string;container_place_id:string|null;boulder_id:string|null;
+      place_kind:string;status:"PENDING"|"PUBLISHING"|"MERGIN_COMMITTED"|"APPLIED"|"BLOCKED";
+      attempt_count:number;latest_attempt_id:string|null;
+    }>(`
+      SELECT intent.id,intent.intent_sha256,intent.source_feature_id,intent.subject_revision,
+        intent.assigned_actor_user_id,intent.container_place_id,intent.boulder_id,
+        intent.subject_snapshot->>'kind' place_kind,work.status,work.attempt_count,
+        (SELECT attempt.id FROM rockdev.subject_projection_attempts_v5 attempt
+          WHERE attempt.intent_id=intent.id ORDER BY attempt.attempt_number DESC LIMIT 1) latest_attempt_id
+      FROM rockdev.subject_projection_intents_v5 intent
+      JOIN rockdev.subject_projection_work_v5 work ON work.intent_id=intent.id
+      WHERE intent.id=$1 AND intent.target_project_id=$2 AND intent.field_schema_version='rockdev-field-v5'
+        AND intent.subject_kind IN ('CONTAINER_PLACE','BOULDER')
+    `,[change.payload.projectionIntentId,project.id]);
+    const expected=intent.rows[0];
+    if(!expected)throw new ChangeQuarantineError("projection_intent_unknown",
+      "Field-v5 place row declares an intent outside the generic subject ledger");
+    const canonicalPlaceId=expected.container_place_id??expected.boulder_id;
+    if(!canonicalPlaceId)throw new Error("field-v5 place intent has no canonical subject");
+    if(expected.place_kind!==change.payload.kind)throw new ChangeQuarantineError("immutable_place_kind",
+      "Projected field-v5 row cannot change its retained place kind");
+    const mismatch=expected.source_feature_id!==change.featureId?"projection_identity_mismatch":
+      Number(expected.subject_revision)!==change.payload.aggregateRevision?"projection_revision_stale":
+        expected.intent_sha256!==observedSnapshotSha256?"projection_snapshot_mismatch":undefined;
+    const recoveryStatus=expected.status==="PUBLISHING"||(expected.status==="PENDING"&&expected.attempt_count>0);
+    if(!mismatch&&expected.assigned_actor_user_id!==actorUserId)throw new ChangeQuarantineError(
+      "projection_echo_actor_mismatch","Mergin author does not match the retained field-v5 projection actor");
+    if(!mismatch&&recoveryStatus&&!this.hasExactProjectionMarker(finalVersion,expected.id,
+      expected.intent_sha256,expected.source_feature_id))throw new ChangeQuarantineError(
+        "projection_echo_marker_missing","Uncertain field-v5 projection commit has no exact marker");
+    if(!mismatch&&!recoveryStatus&&!(["MERGIN_COMMITTED","APPLIED"] as string[]).includes(expected.status))
+      throw new ChangeQuarantineError("projection_echo_uncommitted","Field-v5 projection is not locally committed");
+    if(mismatch&&(expected.status!=="APPLIED"||expected.source_feature_id!==change.featureId))
+      throw new ChangeQuarantineError(mismatch,"Edited field-v5 place differs from an unapplied projection intent");
+    if(mismatch) {
+      await this.requireActiveV2Assignment(client,canonicalPlaceId,project.id,change.featureId,actorUserId);
+      return {appliedEcho:false,canonicalPlaceId};
+    }
+    if(!expected.latest_attempt_id)throw new ChangeQuarantineError("projection_attempt_missing",
+      "Field-v5 projection echo has no immutable publication attempt");
+    if(recoveryStatus) {
+      const receipt={schemaVersion:5,contract:"topomare.rockdev.subject-projection-receipt.v5",
+        projectionIntentId:expected.id,outcome:"MERGIN_COMMITTED",merginProjectVersion:finalVersion.projectVersion,
+        publicationAuthor:finalVersion.merginAuthor,publicationMarker:finalVersion.publicationMarkers[0],recoveredByIntake:true};
+      await client.query(`INSERT INTO rockdev.subject_projection_receipts_v5(id,attempt_id,intent_id,outcome,
+        mergin_project_version,receipt,receipt_sha256) VALUES($1,$2,$3,'MERGIN_COMMITTED',$4,$5::jsonb,$6)
+        ON CONFLICT(attempt_id,outcome) DO NOTHING`,[randomUUID(),expected.latest_attempt_id,expected.id,
+        finalVersion.projectVersion,JSON.stringify(receipt),this.digest(receipt)]);
+    }
+    await client.query(`UPDATE rockdev.subject_projection_work_v5 SET status='APPLIED',mergin_project_version=$2,
+      committed_at=coalesce(committed_at,clock_timestamp()),applied_at=clock_timestamp(),blocked_reason=NULL,
+      lease_owner=NULL,lease_expires_at=NULL,updated_at=clock_timestamp() WHERE intent_id=$1 AND status<>'BLOCKED'`,
+    [expected.id,finalVersion.projectVersion]);
+    const appliedReceipt={schemaVersion:5,contract:"topomare.rockdev.subject-projection-receipt.v5",
+      projectionIntentId:expected.id,intakeBatchId:batchId,sourceFeatureId:change.featureId,
+      observedSnapshotSha256,outcome:"APPLIED",merginProjectVersion:finalVersion.projectVersion};
+    await client.query(`INSERT INTO rockdev.subject_projection_receipts_v5(id,attempt_id,intent_id,outcome,
+      mergin_project_version,receipt,receipt_sha256) VALUES($1,$2,$3,'APPLIED',$4,$5::jsonb,$6)
+      ON CONFLICT(attempt_id,outcome) DO NOTHING`,[randomUUID(),expected.latest_attempt_id,expected.id,
+      finalVersion.projectVersion,JSON.stringify(appliedReceipt),this.digest(appliedReceipt)]);
+    await client.query(`INSERT INTO rockdev.place_field_assignments_v2(id,container_place_id,boulder_id,project_id,
+      source_feature_id,actor_user_id,assigned_by,subject_projection_intent_id_v5)
+      VALUES($1,$2,$3,$4,$5,$6,$6,$7) ON CONFLICT DO NOTHING`,[randomUUID(),expected.container_place_id,
+      expected.boulder_id,project.id,change.featureId,expected.assigned_actor_user_id,expected.id]);
+    await client.query(`UPDATE rockdev.place_field_assignments_v2 SET subject_projection_intent_id_v5=$5
+      WHERE project_id=$1 AND source_feature_id=$2 AND actor_user_id=$3 AND revoked_at IS NULL
+        AND coalesce(container_place_id,boulder_id)=$4 AND projection_intent_id IS NULL
+        AND subject_projection_intent_id_v5 IS NULL`,[project.id,change.featureId,expected.assigned_actor_user_id,
+      canonicalPlaceId,expected.id]);
+    await client.query(`INSERT INTO rockdev.audit_events(actor_user_id,actor_service,action,target_type,target_id,detail)
+      VALUES($1,$2,'rockdev.subject_projection.echo_applied','rockdev.subject_projection_intent_v5',$3,$4::jsonb)`,
+    [actorUserId,RECONCILER_SERVICE_ID,expected.id,JSON.stringify({intakeBatchId:batchId,
+      projectVersion:finalVersion.projectVersion,sourceFeatureId:change.featureId})]);
+    return {appliedEcho:true,canonicalPlaceId};
+  }
+
+  private async applyFieldV5PlaceCharacteristics(
+    client:PoolClient,
+    batchId:string,
+    project:ProjectRow,
+    finalVersion:MerginCeFinalVersion,
+    actorUserId:string,
+    change:MerginDevelopmentPlaceUpsertV5,
+    directPlaceId?:string,
+  ):Promise<{id:string;subjectKind:"CONTAINER_PLACE"|"BOULDER"}> {
+    const subject=await client.query<{id:string;subject_kind:"CONTAINER_PLACE"|"BOULDER"}>(`
+      SELECT id,'CONTAINER_PLACE'::text subject_kind FROM rockdev.development_place_containers
+      WHERE ($3::uuid IS NOT NULL AND id=$3) OR (source_project_id=$1 AND source_feature_id=$2)
+      UNION ALL
+      SELECT id,'BOULDER'::text subject_kind FROM rockdev.boulders
+      WHERE place_epoch=2 AND (($3::uuid IS NOT NULL AND id=$3) OR (source_project_id=$1 AND source_feature_id=$2))
+    `,[project.id,change.featureId,directPlaceId??null]);
+    if(subject.rows.length!==1)throw new ChangeQuarantineError("projection_identity_mismatch",
+      "Field-v5 place characteristic subject is not one canonical place");
+    const canonical=subject.rows[0]!;
+    const existing=await client.query<{key:CharacteristicMutationValue["key"];value_schema_version:number;payload:unknown;
+      observer_user_id:string;observed_at:Date}>(`SELECT key::text,value_schema_version,payload,observer_user_id,observed_at
+      FROM rockdev.subject_characteristics WHERE subject_kind=$1 AND subject_id=$2 AND status='ACTIVE' ORDER BY key`,
+    [canonical.subject_kind,canonical.id]);
+    type Stored={value:CharacteristicMutationValue;observer:string;observedAt:string};
+    const values=new Map<CharacteristicMutationValue["key"],Stored>(existing.rows.map(row=>[row.key,{
+      value:{key:row.key,valueSchemaVersion:row.value_schema_version,value:row.payload} as CharacteristicMutationValue,
+      observer:row.observer_user_id,observedAt:row.observed_at.toISOString(),
+    }]));
+    const sorted=()=>[...values.values()].map(item=>item.value).sort((a,b)=>a.key.localeCompare(b.key));
+    const original=sorted();
+    if(canonicalJson(original)===canonicalJson(change.payload.characteristics))return {
+      id:canonical.id,subjectKind:canonical.subject_kind,
+    };
+    const retained=await client.query<{payload:unknown}>(`SELECT payload FROM rockdev.offline_sync_batches
+      WHERE project_id=$1 AND mergin_project_version=$2 AND actor_user_id=$3 AND sync_schema_version=6
+      ORDER BY id LIMIT 2 FOR SHARE`,[project.id,finalVersion.projectVersion,actorUserId]);
+    if(retained.rows.length!==1)throw new ChangeQuarantineError("offline_characteristic_evidence_missing",
+      "Changed field-v5 place characteristics require one retained sync-v6 batch");
+    const parsed=RockdevRetainedOfflineSyncBatchSchema.parse(retained.rows[0]!.payload);
+    if(parsed.schemaVersion!==6)throw new ChangeQuarantineError("offline_characteristic_evidence_missing",
+      "Changed field-v5 place characteristics require sync-v6 evidence");
+    const creationFeatures=new Map<string,string>();
+    let matched=0;
+    for(const operation of parsed.operations) {
+      if(operation.kind==="PLACE_CREATE") {
+        creationFeatures.set(operation.operationId,operation.featureId);
+        continue;
+      }
+      if(operation.kind!=="PLACE_CHARACTERISTICS_PATCH")continue;
+      const featureId=operation.target.referenceKind==="ASSIGNED_PLACE"?operation.target.sourceFeatureId:
+        creationFeatures.get(operation.target.creationOperationId);
+      if(featureId!==change.featureId)continue;
+      if(operation.target.referenceKind==="ASSIGNED_PLACE"&&operation.target.placeId!==canonical.id)
+        throw new ChangeQuarantineError("offline_characteristic_subject_mismatch",
+          "Retained place characteristic patch names another canonical place");
+      const before=sorted();
+      for(const key of operation.remove)values.delete(key);
+      for(const value of operation.upsert)values.set(value.key,{value,observer:actorUserId,observedAt:operation.observedAt});
+      const after=sorted();
+      if(canonicalJson(before)===canonicalJson(after))throw new ChangeQuarantineError("characteristics_no_change",
+        "Retained place characteristic patch is a no-op against canonical state");
+      const response={schemaVersion:1,revision:operation.expectedRevision+1,characteristics:after};
+      await client.query(`INSERT INTO rockdev.characteristic_mutations(mutation_id,actor_user_id,subject_kind,subject_id,
+        request_sha256,expected_revision,resulting_revision,observed_at,before_values,after_values,response_snapshot,
+        invalidation_reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10::jsonb,$11::jsonb,$12)`,[
+        operation.operationId,actorUserId,canonical.subject_kind,canonical.id,this.digest(operation),operation.expectedRevision,
+        operation.expectedRevision+1,operation.observedAt,JSON.stringify(before),JSON.stringify(after),JSON.stringify(response),
+        "OFFLINE_FIELD_V5_RECONCILIATION",
+      ]);
+      matched+=1;
+    }
+    if(matched===0||canonicalJson(sorted())!==canonicalJson(change.payload.characteristics))
+      throw new ChangeQuarantineError("offline_characteristic_projection_mismatch",
+        "Field-v5 place characteristics do not equal the retained ordered patches");
+    await client.query(`DELETE FROM rockdev.subject_characteristics WHERE subject_kind=$1 AND subject_id=$2`,
+      [canonical.subject_kind,canonical.id]);
+    for(const item of values.values())await client.query(`INSERT INTO rockdev.subject_characteristics(
+      container_place_id,boulder_id,key,value_schema_version,payload,observer_user_id,observed_at,source)
+      VALUES($1,$2,$3::rockdev.characteristic_key,$4,$5::jsonb,$6,$7,'FIELD')`,[
+      canonical.subject_kind==="CONTAINER_PLACE"?canonical.id:null,canonical.subject_kind==="BOULDER"?canonical.id:null,
+      item.value.key,item.value.valueSchemaVersion,JSON.stringify(item.value.value),item.observer,item.observedAt,
+    ]);
+    await client.query(`INSERT INTO rockdev.audit_events(actor_user_id,actor_service,action,target_type,target_id,detail)
+      VALUES($1,$2,'rockdev.characteristics.offline_reconciled','rockdev.characteristic_subject',$3,$4::jsonb)`,[
+      actorUserId,RECONCILER_SERVICE_ID,canonical.id,JSON.stringify({intakeBatchId:batchId,mutationCount:matched,
+        subjectKind:canonical.subject_kind,sourceFeatureId:change.featureId}),
+    ]);
+    return {id:canonical.id,subjectKind:canonical.subject_kind};
   }
 
   private async applyDevelopmentContainer(
@@ -1570,7 +1956,7 @@ export class MerginReconciliationService {
     finalVersion: MerginCeFinalVersion,
     actorUserId: string,
     permissions: EffectiveMutationPermissions,
-    change: MerginDevelopmentPlaceUpsert,
+    change: MerginPlaceUpsert,
     parent: ResolvedV2Parent | null,
     directPlaceId?: string,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
@@ -1587,9 +1973,11 @@ export class MerginReconciliationService {
              footprint_mode, aggregate_revision, geometry_revision, tombstoned_at
       FROM rockdev.development_place_containers
       WHERE (source_project_id = $1 AND source_feature_id = $2)
-         OR ($3::uuid IS NOT NULL AND id = $3 AND source_kind = 'DIRECT')
+         OR ($3::uuid IS NOT NULL AND id = $3
+           AND (source_kind = 'DIRECT' OR $4::boolean))
       FOR UPDATE
-    `, [project.id, change.featureId, directPlaceId ?? null]);
+    `, [project.id, change.featureId, directPlaceId ?? null,
+      project.field_schema_version==="rockdev-field-v5"]);
     const place = existing.rows[0];
     if (place?.tombstoned_at) {
       throw new ChangeQuarantineError("archived_source_record", "Source cannot mutate a deleted place");
@@ -1684,7 +2072,7 @@ export class MerginReconciliationService {
         );
       }
     }
-    if (directPlaceId) await this.setFieldProjectionSuppressed(client, true);
+    if (directPlaceId&&project.field_schema_version!=="rockdev-field-v5") await this.setFieldProjectionSuppressed(client, true);
     await client.query(`
       UPDATE rockdev.development_place_containers
       SET parent_id = $2, depth = $3, name = $4,
@@ -1698,7 +2086,7 @@ export class MerginReconciliationService {
     `, [place.id, nextParentId, parent ? parent.depth + 1 : 0, change.payload.name,
       change.payload.lifecycle, newPoint, change.payload.aggregateRevision,
       change.payload.geometryRevision]);
-    if (directPlaceId) await this.setFieldProjectionSuppressed(client, false);
+    if (directPlaceId&&project.field_schema_version!=="rockdev-field-v5") await this.setFieldProjectionSuppressed(client, false);
     if (geometryChanged) {
       await this.recordCurrentV2Geometry(client, place.id, actorUserId, {
         sourceProjectId: project.id,
@@ -1719,7 +2107,7 @@ export class MerginReconciliationService {
     finalVersion: MerginCeFinalVersion,
     actorUserId: string,
     permissions: EffectiveMutationPermissions,
-    change: MerginDevelopmentPlaceUpsert,
+    change: MerginPlaceUpsert,
     parent: ResolvedV2Parent | null,
     directPlaceId?: string,
     offlineV3PlaceDelta?: OfflineV3PlaceDelta,
@@ -1735,10 +2123,12 @@ export class MerginReconciliationService {
       FROM rockdev.boulders
       WHERE place_epoch = 2 AND (
         (source_project_id = $1 AND source_feature_id = $2)
-        OR ($3::uuid IS NOT NULL AND id = $3 AND creation_origin = 'DIRECT')
+        OR ($3::uuid IS NOT NULL AND id = $3
+          AND (creation_origin = 'DIRECT' OR $4::boolean))
       )
       FOR UPDATE
-    `, [project.id, change.featureId, directPlaceId ?? null]);
+    `, [project.id, change.featureId, directPlaceId ?? null,
+      project.field_schema_version==="rockdev-field-v5"]);
     const boulder = existing.rows[0];
     if (change.payload.lifecycle !== (boulder?.standalone_lifecycle ?? "POTENTIAL_UNVISITED")) {
       this.requirePermission(permissions, "rockdev.location.transition");
@@ -1815,7 +2205,7 @@ export class MerginReconciliationService {
         "Field Boulder geometry revision does not match its point or parent change",
       );
     }
-    if (directPlaceId) await this.setFieldProjectionSuppressed(client, true);
+    if (directPlaceId&&project.field_schema_version!=="rockdev-field-v5") await this.setFieldProjectionSuppressed(client, true);
     await client.query(`
       UPDATE rockdev.boulders
       SET parent_place_id = $2, name = $3, notes = $4,
@@ -1832,7 +2222,7 @@ export class MerginReconciliationService {
     `, [boulder.id, (parent?.id ?? null), change.payload.name, change.payload.notes ?? null,
       point, change.payload.aggregateRevision, change.payload.geometryRevision,
       finalVersion.projectVersion, directPlaceId !== undefined, change.payload.lifecycle,change.payload.featureKind??"BOULDER"]);
-    if (directPlaceId) await this.setFieldProjectionSuppressed(client, false);
+    if (directPlaceId&&project.field_schema_version!=="rockdev-field-v5") await this.setFieldProjectionSuppressed(client, false);
     if(geometryChanged||boulder.standalone_lifecycle!==change.payload.lifecycle)await recordPhysicalStage(client,this.pool,actorUserId,boulder.id,batchId);
     await reconcilePlaceGroups(client,actorUserId,batchId);
     await this.recordAcceptedChange(client, batchId, project.id, finalVersion, actorUserId,
@@ -1990,7 +2380,7 @@ export class MerginReconciliationService {
     projectId: string,
     finalVersion: MerginCeFinalVersion,
     actorUserId: string,
-    change: MerginUpsertChange,
+    change: ApplicableMerginUpsert,
     entityType: string,
     entityId: string,
     occurredAt: string,
@@ -2201,6 +2591,7 @@ export class MerginReconciliationService {
     client: PoolClient,
     projectId: string,
     featureId: string,
+    fieldSchemaVersion="rockdev-field-v3",
   ): Promise<ResolvedV2Parent> {
     const result = await client.query<ResolvedV2Parent>(`
       SELECT DISTINCT candidate.id, candidate.kind, candidate.depth
@@ -2210,11 +2601,17 @@ export class MerginReconciliationService {
         AND (
           (candidate.source_project_id = $1 AND candidate.source_feature_id = $2)
           OR (candidate.source_kind = 'DIRECT' AND candidate.id = $2)
+          OR ($3::boolean AND EXISTS(
+            SELECT 1 FROM rockdev.subject_projection_intents_v5 intent
+            JOIN rockdev.subject_projection_work_v5 work ON work.intent_id=intent.id
+            WHERE intent.target_project_id=$1 AND intent.container_place_id=candidate.id
+              AND intent.source_feature_id=$2 AND intent.subject_revision=candidate.aggregate_revision
+              AND intent.geometry_revision=candidate.geometry_revision AND work.status='APPLIED'))
         )
         AND NOT rockdev.v2_place_has_blocked_ancestor(candidate.id)
       ORDER BY candidate.id
       LIMIT 2
-    `, [projectId, featureId]);
+    `, [projectId, featureId,fieldSchemaVersion==="rockdev-field-v5"]);
     if (result.rows.length !== 1 || !result.rows[0]) {
       throw new ChangeQuarantineError(
         result.rows.length > 1 ? "ambiguous_place_reference" : "unknown_place_reference",
@@ -2282,11 +2679,13 @@ export class MerginReconciliationService {
     }
   }
 
-  private fieldProjectionSnapshot(change: MerginDevelopmentPlaceUpsert,fieldSchemaVersion="rockdev-field-v3"): unknown {
+  private fieldProjectionSnapshot(change: MerginPlaceUpsert,fieldSchemaVersion="rockdev-field-v3"): unknown {
     return {
-      schemaVersion: fieldSchemaVersion==="rockdev-field-v4"?4:3,
+      schemaVersion: fieldSchemaVersion==="rockdev-field-v5"?5:fieldSchemaVersion==="rockdev-field-v4"?4:3,
       fieldSchemaVersion,
-      ...(fieldSchemaVersion==="rockdev-field-v4"&&change.payload.kind==="BOULDER"?{featureKind:change.payload.featureKind??"BOULDER"}:{}),
+      ...(fieldSchemaVersion==="rockdev-field-v5"?{subjectKind:"PLACE"}:{}),
+      ...(["rockdev-field-v4","rockdev-field-v5"].includes(fieldSchemaVersion)&&change.payload.kind==="BOULDER"
+        ?{featureKind:change.payload.featureKind??"BOULDER"}:{}),
       projectionIntentId: change.payload.projectionIntentId ?? null,
       sourceFeatureId: change.featureId,
       kind: change.payload.kind,
@@ -2296,6 +2695,8 @@ export class MerginReconciliationService {
       aggregateRevision: change.payload.aggregateRevision,
       geometryRevision: change.payload.geometryRevision,
       notes: change.payload.notes ?? null,
+      ...(fieldSchemaVersion==="rockdev-field-v5"&&"characteristics" in change.payload
+        ?{characteristics:change.payload.characteristics}:{}),
       location: change.payload.location,
       observedAt: change.payload.observedAt,
     };
@@ -2405,7 +2806,7 @@ export class MerginReconciliationService {
       throw new Error("Mergin place projection parent could not be resolved");
     }
     const intentId = randomUUID();
-    const snapshot = FieldProjectionSnapshotSchema.parse({
+    const snapshot = FieldProjectionSnapshotV4Schema.parse({
       schemaVersion: 4,
       fieldSchemaVersion: "rockdev-field-v4",
       projectionIntentId: intentId,
@@ -2565,10 +2966,8 @@ export class MerginReconciliationService {
     client: PoolClient,
     suppressed: boolean,
   ): Promise<void> {
-    await client.query(
-      "SELECT set_config('rockdev.suppress_field_projection', $1, true)",
-      [suppressed ? "on" : "off"],
-    );
+    await client.query(`SELECT set_config('rockdev.suppress_field_projection',$1,true),
+      set_config('rockdev.suppress_subject_projection',$1,true)`,[suppressed ? "on" : "off"]);
   }
 
   private assertOfflineV3PlaceExistence(
@@ -2644,6 +3043,7 @@ export function deriveOfflineV3PlaceDeltas(
       continue;
     }
     if (operation.kind === "BOULDER_PHOTO_SUBMISSION" ||
+        operation.kind === "PROBLEM_CHARACTERISTICS_PATCH" ||
         operation.kind === "TOPO_CONTRIBUTION") continue;
     const featureId = resolveFeatureId(operation.target);
     const current = deltas.get(featureId) ?? {

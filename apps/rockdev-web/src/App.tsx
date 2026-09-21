@@ -10,7 +10,7 @@ import { RockdevOfflineUnlock, type OfflineBootstrap } from "./RockdevOfflineUnl
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
 import { useState } from "react";
 import {NotificationCenter} from './NotificationCenter.js';
-import type {RockdevBootstrapV4} from '@topomare/rockdev-contracts';
+import type {RockdevBootstrapV5} from '@topomare/rockdev-contracts';
 import {useCallback} from 'react';
 
 function RockdevHome({
@@ -21,7 +21,7 @@ function RockdevHome({
   offlineBootstrap?: OfflineBootstrap;
 }) {
   const [canAdmin,setCanAdmin]=useState(false);
-  const onBootstrap=useCallback((value:RockdevBootstrapV4|undefined)=>setCanAdmin(value?.capabilities.canAdmin===true),[]);
+  const onBootstrap=useCallback((value:RockdevBootstrapV5|undefined)=>setCanAdmin(value?.capabilities.canAdmin===true),[]);
   let drawpileClientOrigin: string | undefined;
   let drawpileConfigurationError: string | undefined;
   let catalogReviewUrlTemplate: string | undefined;

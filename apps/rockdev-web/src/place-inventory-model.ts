@@ -1,13 +1,17 @@
-import {geographicTextScore,type RockdevPlaceInventoryItem,type RockdevPlaceV4} from '@topomare/rockdev-contracts';
+import {geographicTextScore,matchesCharacteristicFilters,type CharacteristicFilter,type RockdevPlaceInventoryItem,type RockdevPlaceV4,type RockdevPlaceV5} from '@topomare/rockdev-contracts';
 
 export const inventoryTrail=(entry:RockdevPlaceInventoryItem)=>[...entry.breadcrumbs.map(part=>part.name),entry.name].join(' › ');
 
-export function offlineInventory(places:readonly RockdevPlaceV4[],query:string,kind:string|undefined,lifecycle:string|undefined):RockdevPlaceInventoryItem[] {
+export function offlineInventory(places:readonly (RockdevPlaceV4|RockdevPlaceV5)[],query:string,kind:string|undefined,lifecycle:string|undefined,
+  characteristicFilters:readonly CharacteristicFilter[]=[]):RockdevPlaceInventoryItem[] {
   const byId=new Map(places.map(place=>[place.placeId,place]));
   return places.filter(place=>{
     if(kind&&place.kind!==kind&&(place.kind!=='BOULDER'||place.featureKind!==kind))return false;
     if(lifecycle&&place.lifecycle!==lifecycle)return false;
     if(query&&geographicTextScore(query,place.name)<=0)return false;
+    const characteristics="characteristics" in place
+      ?place.characteristics as RockdevPlaceV5["characteristics"]:[];
+    if(!matchesCharacteristicFilters(characteristics,characteristicFilters))return false;
     const visited=new Set<string>();let parent=place.parentPlaceId?byId.get(place.parentPlaceId):undefined;
     while(parent){if(visited.has(parent.placeId))return false;
       visited.add(parent.placeId);parent=parent.parentPlaceId?byId.get(parent.parentPlaceId):undefined;}
@@ -19,7 +23,8 @@ export function offlineInventory(places:readonly RockdevPlaceV4[],query:string,k
       breadcrumbs.unshift({placeId:parent.placeId,name:parent.name,kind:parent.kind});parent=parent.parentPlaceId?byId.get(parent.parentPlaceId):undefined;}
     return {recordType:'PLACE' as const,placeId:place.placeId,name:place.name,kind:place.kind,source:place.source,
       ...(place.kind==='BOULDER'?{featureKind:place.featureKind}:{}),lifecycle:place.lifecycle,parentPlaceId:place.parentPlaceId,
-      location:place.kind==='BOULDER'?place.location:place.labelPoint,breadcrumbs};
+      location:place.kind==='BOULDER'?place.location:place.labelPoint,breadcrumbs,
+      characteristics:"characteristics" in place?place.characteristics as RockdevPlaceV5["characteristics"]:[]};
   });
 }
 

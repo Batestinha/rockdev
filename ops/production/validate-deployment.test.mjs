@@ -505,8 +505,8 @@ test("Drawpile media control uses the protected media gateway origin", () => {
 
 test("Mergin browser session handoff stays on the bounded API-to-Mergin network", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID, "rockdev-field-v4");
-  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH, "topomare/rockdev-field-v4");
+  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID, "rockdev-field-v5");
+  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH, "topomare/rockdev-field-v5");
   const disconnected = structuredClone(model);
   delete disconnected.services.api.networks["mergin-http"];
   assert.throws(() => validateRenderedCompose(disconnected, environment, { allowExample: true }),

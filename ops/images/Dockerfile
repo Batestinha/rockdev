@@ -252,6 +252,7 @@ COPY ops/mergin-project /opt/rockdev/rockdev-field-v1
 COPY ops/mergin-project-v2 /opt/rockdev/rockdev-field-v2
 COPY ops/mergin-project-v3 /opt/rockdev/rockdev-field-v3
 COPY ops/mergin-project-v4 /opt/rockdev/rockdev-field-v4
+COPY ops/mergin-project-v5 /opt/rockdev/rockdev-field-v5
 ENTRYPOINT ["/opt/rockdev/mergin-entrypoint.sh"]
 
 FROM ${ROCKDEV_MERGIN_FRONTEND_IMAGE} AS mergin-web
@@ -268,6 +269,7 @@ WORKDIR /src
 ENV NODE_ENV=production
 COPY ops/mergin-project-v3 ops/mergin-project-v3
 COPY ops/mergin-project-v4 ops/mergin-project-v4
+COPY ops/mergin-project-v5 ops/mergin-project-v5
 ENTRYPOINT ["node", "--import", "tsx"]
 CMD ["scripts/verify-migrations.ts"]
 

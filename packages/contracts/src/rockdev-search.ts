@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
-import { RockdevPlaceBrowseEntrySchema } from "./rockdev-place-browse.js";
+import { RockdevPlaceBrowseEntrySchema,RockdevPlaceBrowseEntryV3Schema } from "./rockdev-place-browse.js";
 import { RockdevPlaceArchiveQuerySchema, RockdevPlaceKindSchema, RockdevPlaceLifecycleSchema } from "./rockdev-places.js";
+import {PlaceCharacteristicFilterQuerySchema} from "./characteristics.js";
 export { normalizeSearchText, normalizeSearchQuery, geographicTextScore } from "./search-text.js";
 
 export const GeographicTerritorySchema = z.enum(["MAINLAND", "MADEIRA", "AZORES"]);
@@ -59,6 +60,23 @@ export const RockdevSearchResponseSchema = z.object({
   }
 });
 export type RockdevSearchResponse = z.infer<typeof RockdevSearchResponseSchema>;
+export const RockdevSearchQueryV6Schema=RockdevSearchQuerySchema.innerType().extend({
+  characteristicFilters:PlaceCharacteristicFilterQuerySchema,
+}).strict().refine(query=>(query.longitude===undefined)===(query.latitude===undefined),
+  "Search proximity requires both coordinates");
+export type RockdevSearchQueryV6=z.infer<typeof RockdevSearchQueryV6Schema>;
+export const RockdevSearchResponseV6Schema=RockdevSearchResponseSchema.innerType().extend({
+  schemaVersion:z.literal(6),contract:z.literal("topomare.rockdev.search.v6"),query:RockdevSearchQueryV6Schema,
+  rockdev:z.object({state:GroupState,entries:z.array(z.object({origin:z.literal("ROCKDEV"),
+    place:RockdevPlaceBrowseEntryV3Schema}).strict()).max(100),nextCursor:UuidSchema.nullable(),message:z.string().max(500).nullable()}).strict(),
+}).strict().superRefine((result,context)=>{
+  for(const key of ["rockdev","geographic"] as const){const group=result[key];
+    if(group.entries.length>result.query.limit||(group.state!=="READY"&&(group.entries.length||group.nextCursor)))
+      context.addIssue({code:"custom",path:[key],message:"Search group does not match its state or limit"});}
+  if(result.geographic.coverage!=="DOWNLOADED"&&result.geographic.entries.some(entry=>entry.sourceSnapshotId!==result.geographic.snapshot?.snapshotId))
+    context.addIssue({code:"custom",path:["geographic"],message:"Search entries belong to a different source snapshot"});
+});
+export type RockdevSearchResponseV6=z.infer<typeof RockdevSearchResponseV6Schema>;
 export const GeographicOfflineRequestSchema = GeographicBoundsSchema.refine(b =>
   (b.east - b.west) * (b.north - b.south) * 12392 * Math.cos((b.north + b.south) * Math.PI / 360) <= 500,
 "Choose a geographic search extent no larger than 500 square kilometres");

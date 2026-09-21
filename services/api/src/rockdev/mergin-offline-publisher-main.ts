@@ -9,6 +9,7 @@ import {
   MerginOfflinePublisherService,
 } from "./mergin-offline-publisher.js";
 import { MerginFieldProjectionPublisherService } from "./mergin-field-projection-publisher.js";
+import { MerginSubjectProjectionPublisherService } from "./mergin-subject-projection-publisher.js";
 import { loadMerginCommandWorkerAuthority } from "./mergin-command-worker-config.js";
 import { assertMerginCommandDatabase } from "./mergin-place-command-record.js";
 import { MerginPlaceCommandPublisherService } from "./mergin-place-command-publisher.js";
@@ -43,6 +44,9 @@ const projectionPublisher = new MerginFieldProjectionPublisherService(
     recoverySeconds: config.recoverySeconds,
   },
 );
+const subjectProjectionPublisher = new MerginSubjectProjectionPublisherService(pool,leases,transport,{
+  workerInstanceId:config.workerInstanceId,recoverySeconds:config.recoverySeconds,
+});
 const publisher = new MerginOfflinePublisherService(
   pool,
   leases,
@@ -56,7 +60,10 @@ const commandPublisher = commandAuthority === null ? null : new MerginPlaceComma
   { workerInstanceId: config.workerInstanceId, recoverySeconds: Math.min(config.recoverySeconds, 300) },
 );
 const publications = new MerginPublicationCycle([
-  { source: "FIELD_PROJECTION", runOnce: () => projectionPublisher.runOnce() },
+  { source: "FIELD_PROJECTION", runOnce: async () => {
+    const current=await subjectProjectionPublisher.runOnce();
+    return current.status==="IDLE"?projectionPublisher.runOnce():current;
+  } },
   { source: "OFFLINE_BATCH", runOnce: () => publisher.runOnce() },
   ...(commandPublisher === null ? [] : [{ source: "PLACE_COMMAND" as const, runOnce: () => commandPublisher.runOnce() }]),
 ]);

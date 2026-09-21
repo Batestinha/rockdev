@@ -22,8 +22,13 @@ import {
   RockdevPlaceKindSchema,
   RockdevPlaceLifecycleSchema,
   RockdevPlaceV2Schema,
-  RockdevPlaceV3Schema, RockdevPlaceV4Schema, RockdevPhysicalKindSchema,
+  RockdevPlaceV3Schema, RockdevPlaceV4Schema, RockdevPlaceV5Schema, RockdevPhysicalKindSchema,
 } from "./rockdev-places.js";
+import {
+  CharacteristicMutationValueSchema,
+  CharacteristicReadValueSchema,
+  CharacteristicKeySchema,
+} from "./characteristics.js";
 
 export const ROCKDEV_OFFLINE_CONTRACT = "topomare.rockdev.offline.v1" as const;
 export const ROCKDEV_OFFLINE_V2_CONTRACT = "topomare.rockdev.offline.v2" as const;
@@ -32,10 +37,14 @@ export const ROCKDEV_OFFLINE_V4_CONTRACT = "topomare.rockdev.offline.v4" as cons
 export const ROCKDEV_OFFLINE_V5_CONTRACT = "topomare.rockdev.offline.v5" as const;
 export const ROCKDEV_OFFLINE_V6_CONTRACT = "topomare.rockdev.offline.v6" as const;
 export const ROCKDEV_OFFLINE_V8_CONTRACT = "topomare.rockdev.offline.v8" as const;
+export const ROCKDEV_OFFLINE_V9_CONTRACT = "topomare.rockdev.offline.v9" as const;
 export const ROCKDEV_OFFLINE_SYNC_V5_CONTRACT = "topomare.rockdev.offline-sync.v5" as const;
+export const ROCKDEV_OFFLINE_SYNC_V6_CONTRACT = "topomare.rockdev.offline-sync.v6" as const;
 export const ROCKDEV_OFFLINE_V7_CONTRACT = "topomare.rockdev.offline.v7" as const;
 export const ROCKDEV_OFFLINE_SYNC_V4_CONTRACT = "topomare.rockdev.offline-sync.v4" as const;
 export const ROCKDEV_FIELD_PROJECT_CONFIG_V2_CONTRACT = "topomare.rockdev.field-project-config.v2" as const;
+export const ROCKDEV_FIELD_PROJECT_CONFIG_V3_CONTRACT = "topomare.rockdev.field-project-config.v3" as const;
+export const ROCKDEV_FIELD_PROJECT_CONFIG_V4_CONTRACT = "topomare.rockdev.field-project-config.v4" as const;
 export const ROCKDEV_OFFLINE_SYNC_V2_CONTRACT = "topomare.rockdev.offline-sync.v2" as const;
 export const ROCKDEV_OFFLINE_SYNC_V3_CONTRACT = "topomare.rockdev.offline-sync.v3" as const;
 export const ROCKDEV_FIELD_PROJECT_CONFIG_V1_CONTRACT =
@@ -470,8 +479,82 @@ export const RockdevOfflineSyncBatchV5Schema = RockdevOfflineSyncBatchV4Schema.i
   operations:z.array(RockdevOfflineOperationV5Schema).min(1).max(1000),
 }).strict().superRefine(validateOrderedOfflineBatch);
 export type RockdevOfflineSyncBatchV5=z.infer<typeof RockdevOfflineSyncBatchV5Schema>;
+
+const OfflineCharacteristicPatchFields = {
+  expectedRevision: z.number().int().positive().safe(),
+  observedAt: IsoDateTimeSchema,
+  upsert: z.array(CharacteristicMutationValueSchema).max(32),
+  remove: z.array(CharacteristicKeySchema.exclude(["APPROACH_DISTANCE"])).max(32),
+} as const;
+
+function validateOfflineCharacteristicPatch(
+  patch: { upsert: Array<{key:string}>; remove: string[] },
+  context: z.RefinementCtx,
+  applicable: readonly string[],
+): void {
+  const upserts=patch.upsert.map(value=>value.key);
+  if (upserts.length+patch.remove.length===0) context.addIssue({code:"custom",message:"Characteristic patch cannot be empty"});
+  if (new Set(upserts).size!==upserts.length || new Set(patch.remove).size!==patch.remove.length)
+    context.addIssue({code:"custom",message:"Characteristic patch keys must be unique"});
+  if (upserts.some(key=>patch.remove.includes(key))) context.addIssue({code:"custom",message:"A characteristic cannot be upserted and removed together"});
+  if ([...upserts,...patch.remove].some(key=>!applicable.includes(key)))
+    context.addIssue({code:"custom",message:"Characteristic does not apply to this offline subject"});
+}
+
+export const OfflinePlaceCharacteristicsPatchV6Schema = z.object({
+  kind: z.literal("PLACE_CHARACTERISTICS_PATCH"),
+  operationId: UuidSchema,
+  target: OfflinePlaceReferenceV3Schema,
+  ...OfflineCharacteristicPatchFields,
+}).strict().superRefine((operation,context)=>validateOfflineCharacteristicPatch(
+  operation,context,["TIDE_DEPENDENT"],
+)).superRefine((operation,context)=>{
+  if(operation.target.referenceKind==="ASSIGNED_PLACE"&&
+      operation.expectedRevision!==operation.target.expectedAggregateRevision)
+    context.addIssue({code:"custom",path:["expectedRevision"],
+      message:"Assigned place characteristic revision must match its retained target revision"});
+});
+
+export const OfflineProblemCharacteristicsPatchV6Schema = z.object({
+  kind: z.literal("PROBLEM_CHARACTERISTICS_PATCH"),
+  operationId: UuidSchema,
+  problemId: UuidSchema,
+  expectedRevision: z.number().int().positive().safe(),
+  observedAt: IsoDateTimeSchema,
+  upsert: z.array(CharacteristicMutationValueSchema).max(32),
+  remove: z.array(CharacteristicKeySchema.exclude(["APPROACH_DISTANCE"])).max(32),
+}).strict().superRefine((operation,context)=>validateOfflineCharacteristicPatch(
+  operation,context,["LANDING","HIGHBALL","TIDE_DEPENDENT"],
+));
+
+export const RockdevOfflineOperationV6Schema = z.union([
+  RockdevOfflineOperationV5Schema,
+  OfflinePlaceCharacteristicsPatchV6Schema,
+  OfflineProblemCharacteristicsPatchV6Schema,
+]);
+export type RockdevOfflineOperationV6 = z.infer<typeof RockdevOfflineOperationV6Schema>;
+
+export const RockdevOfflineSyncBatchV6Schema = RockdevOfflineSyncBatchV5Schema.innerType().extend({
+  schemaVersion:z.literal(6), contract:z.literal(ROCKDEV_OFFLINE_SYNC_V6_CONTRACT),
+  fieldSchemaVersion:z.literal("rockdev-field-v5"),
+  operations:z.array(RockdevOfflineOperationV6Schema).min(1).max(1000),
+}).strict().superRefine((batch,context)=>{
+  const operationIds=new Set<string>();
+  const creationIds=new Set<string>();
+  for(const [index,operation] of batch.operations.entries()) {
+    if(operationIds.has(operation.operationId))context.addIssue({code:"custom",path:["operations",index,"operationId"],message:"Offline operation IDs must be unique"});
+    operationIds.add(operation.operationId);
+    if(operation.kind==="PLACE_CREATE")creationIds.add(operation.operationId);
+    if(operation.kind==="PLACE_CHARACTERISTICS_PATCH"&&operation.target.referenceKind==="EARLIER_IN_BATCH"&&!creationIds.has(operation.target.creationOperationId))
+      context.addIssue({code:"custom",path:["operations",index,"target"],message:"Earlier-in-batch characteristic targets must follow their place creation"});
+  }
+  validateOrderedOfflineBatch({operations:batch.operations.filter((operation): operation is RockdevOfflineOperationV5 =>
+    operation.kind!=="PLACE_CHARACTERISTICS_PATCH"&&operation.kind!=="PROBLEM_CHARACTERISTICS_PATCH"),objects:batch.objects},context);
+});
+export type RockdevOfflineSyncBatchV6=z.infer<typeof RockdevOfflineSyncBatchV6Schema>;
 export const RockdevRetainedOfflineSyncBatchSchema = z.union([
   RockdevOfflineSyncBatchV3Schema, RockdevOfflineSyncBatchV4Schema, RockdevOfflineSyncBatchV5Schema,
+  RockdevOfflineSyncBatchV6Schema,
 ]);
 export type RockdevRetainedOfflineSyncBatch = z.infer<typeof RockdevRetainedOfflineSyncBatchSchema>;
 
@@ -654,6 +737,16 @@ export const RockdevFieldProjectConfigV2Schema = RockdevFieldProjectConfigV1Sche
   fieldSchemaVersion: z.literal("rockdev-field-v3"),
 }).strict();
 export type RockdevFieldProjectConfigV2 = z.infer<typeof RockdevFieldProjectConfigV2Schema>;
+export const RockdevFieldProjectConfigV3Schema = RockdevFieldProjectConfigV1Schema.extend({
+  schemaVersion: z.literal(3), contract: z.literal(ROCKDEV_FIELD_PROJECT_CONFIG_V3_CONTRACT),
+  fieldSchemaVersion: z.literal("rockdev-field-v4"),
+}).strict();
+export type RockdevFieldProjectConfigV3 = z.infer<typeof RockdevFieldProjectConfigV3Schema>;
+export const RockdevFieldProjectConfigV4Schema = RockdevFieldProjectConfigV1Schema.extend({
+  schemaVersion: z.literal(4), contract: z.literal(ROCKDEV_FIELD_PROJECT_CONFIG_V4_CONTRACT),
+  fieldSchemaVersion: z.literal("rockdev-field-v5"),
+}).strict();
+export type RockdevFieldProjectConfigV4 = z.infer<typeof RockdevFieldProjectConfigV4Schema>;
 
 export const RockdevPlaceFieldAssignmentCreateRequestSchema = z.object({
   assignmentId: UuidSchema,
@@ -1307,6 +1400,65 @@ export const RockdevOfflineWorkspaceManifestV8Schema = RockdevOfflineWorkspaceMa
   }
 });
 export type RockdevOfflineWorkspaceManifestV8 = z.infer<typeof RockdevOfflineWorkspaceManifestV8Schema>;
+
+export const RockdevOfflineProblemV1Schema = z.object({
+  problemId: UuidSchema,
+  sourceFeatureId: UuidSchema,
+  boulderId: UuidSchema,
+  sourceBoulderFeatureId: UuidSchema,
+  projectId: NonEmptyIdentifierSchema,
+  projectionId: UuidSchema,
+  stableCode: z.string().regex(/^R[0-9]{3,}$/u),
+  name: z.string().trim().min(1).max(240),
+  metadataRevision: z.number().int().positive().safe(),
+  characteristics: z.array(CharacteristicReadValueSchema).max(3),
+}).strict().superRefine((problem,context)=>{
+  const keys=problem.characteristics.map(value=>value.key);
+  if(new Set(keys).size!==keys.length||keys.some(key=>!["LANDING","HIGHBALL","TIDE_DEPENDENT"].includes(key)))
+    context.addIssue({code:"custom",path:["characteristics"],message:"Offline problems expose unique applicable characteristics only"});
+});
+export type RockdevOfflineProblemV1=z.infer<typeof RockdevOfflineProblemV1Schema>;
+
+export const RockdevOfflineWorkspaceManifestV9Schema = RockdevOfflineWorkspaceManifestV8Schema.innerType().extend({
+  schemaVersion:z.literal(9), contract:z.literal(ROCKDEV_OFFLINE_V9_CONTRACT),
+  fieldSchemaVersion:z.literal("rockdev-field-v5"),
+  placeHierarchy:RockdevOfflineWorkspaceManifestV8Schema.innerType().shape.placeHierarchy.extend({
+    places:z.array(RockdevPlaceV5Schema).max(50_000),
+  }).strict(),
+  problems:z.array(RockdevOfflineProblemV1Schema).max(50_000),
+}).strict().superRefine((workspace,context)=>{
+  const places=new Map(workspace.placeHierarchy.places.map(place=>[place.placeId,place] as const));
+  if(places.size!==workspace.placeHierarchy.places.length)context.addIssue({code:"custom",path:["placeHierarchy","places"],message:"Offline place IDs must be unique"});
+  for(const [index,rootId] of workspace.placeHierarchy.rootPlaceIds.entries())if(places.get(rootId)?.parentPlaceId!==null)
+    context.addIssue({code:"custom",path:["placeHierarchy","rootPlaceIds",index],message:"Offline hierarchy roots must identify root places"});
+  const assignments=new Map<string,(typeof workspace.placeAssignments)[number]>();
+  for(const [index,assignment] of workspace.placeAssignments.entries()) {
+    const place=places.get(assignment.placeId);
+    if(assignment.projectId!==workspace.projectId||place?.kind!==assignment.placeKind||assignment.projectionId===undefined)
+      context.addIssue({code:"custom",path:["placeAssignments",index],
+        message:"Field-v5 assignments require a matching projected place in this workspace project"});
+    assignments.set(assignment.placeId,assignment);
+  }
+  const problemIds=new Set<string>();
+  const problemFeatureIds=new Set<string>();
+  const problemProjectionIds=new Set<string>();
+  for(const [index,problem] of workspace.problems.entries()) {
+    if(problemIds.has(problem.problemId))context.addIssue({code:"custom",path:["problems",index,"problemId"],message:"Offline problem IDs must be unique"});
+    problemIds.add(problem.problemId);
+    const boulder=places.get(problem.boulderId);
+    const assignment=assignments.get(problem.boulderId);
+    if(problemFeatureIds.has(problem.sourceFeatureId)||problemProjectionIds.has(problem.projectionId))
+      context.addIssue({code:"custom",path:["problems",index],message:"Offline problem projection identities must be unique"});
+    problemFeatureIds.add(problem.sourceFeatureId);problemProjectionIds.add(problem.projectionId);
+    if(problem.projectId!==workspace.projectId||boulder?.kind!=="BOULDER"||assignment?.placeKind!=="BOULDER"||
+      assignment?.sourceFeatureId!==problem.sourceBoulderFeatureId)
+      context.addIssue({code:"custom",path:["problems",index],
+        message:"Offline problems require the projected identity of an assigned Boulder in this workspace project"});
+  }
+  if((workspace.projectId===null)!==(workspace.projectVersion===null)||(workspace.projectId===null&&(workspace.placeAssignments.length>0||workspace.problems.length>0)))
+    context.addIssue({code:"custom",path:["projectId"],message:"Field assignments, problems and project version require a project"});
+});
+export type RockdevOfflineWorkspaceManifestV9=z.infer<typeof RockdevOfflineWorkspaceManifestV9Schema>;
 
 export const RockdevOfflineObjectUploadResponseSchema = z
   .object({

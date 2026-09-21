@@ -17,6 +17,7 @@ describe("root Boulder media", () => {
         source_kind: "DIRECT", created_at: new Date("2026-09-19T12:00:00Z"),
       }] };
       if (statement.includes("FROM rockdev.photo_submissions AS submission")) return { rows: [] };
+      if (statement.includes("FROM rockdev.subject_characteristics")) return { rows: [] };
       throw new Error(`unexpected query: ${statement}`);
     });
     const service = new RockdevPhotoService(

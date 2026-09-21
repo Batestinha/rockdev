@@ -6,8 +6,11 @@ import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import {
   canonicalJson,
   MerginFeatureChangeSchema,
+  MerginFeatureChangeV4Schema,
+  CharacteristicMutationValueSchema,
   UuidSchema,
   type MerginFeatureChange,
+  type MerginFeatureChangeV4,
 } from "@topomare/rockdev-contracts";
 import {
   MerginGeoPackageExtractionError,
@@ -17,6 +20,7 @@ import {
 } from "./mergin-ce-2025-7-3-http-transport.js";
 
 export const ROCKDEV_FIELD_SCHEMA = "rockdev-field-v4" as const;
+export const ROCKDEV_FIELD_SCHEMA_V5 = "rockdev-field-v5" as const;
 
 const EXPECTED_APPLICATION_ID = 1_196_444_487;
 const EXPECTED_USER_VERSION = 20_300;
@@ -24,7 +28,7 @@ const DEFAULT_MAX_FEATURE_ROWS = 10_000;
 const MAX_FEATURE_ROWS = 10_000;
 
 type SqliteRow = Record<string, SQLOutputValue>;
-type DomainTableName = "development_places" | "photo_submissions";
+type DomainTableName = "development_places" | "development_problems" | "photo_submissions";
 type RequiredTableName = DomainTableName | "gpkg_contents" | "gpkg_geometry_columns" |
   "gpkg_spatial_ref_sys" | "topomare_field_schema";
 
@@ -36,17 +40,20 @@ interface ExpectedColumn {
 }
 
 interface ExtractedSnapshot {
-  byTable: Record<DomainTableName, Map<string, MerginFeatureChange>>;
-  changes: MerginFeatureChange[];
+  byTable: Record<DomainTableName, Map<string, ExtractedChange>>;
+  changes: ExtractedChange[];
 }
+type ExtractedChange=MerginFeatureChange|MerginFeatureChangeV4;
 
 const DOMAIN_TABLES: readonly DomainTableName[] = [
   "development_places",
+  "development_problems",
   "photo_submissions",
 ];
 
 const ENTITY_KIND_BY_TABLE = {
   development_places: "DEVELOPMENT_PLACE",
+  development_problems: "DEVELOPMENT_PROBLEM",
   photo_submissions: "PHOTO_SUBMISSION",
 } as const;
 
@@ -120,6 +127,17 @@ const EXPECTED_COLUMNS: Record<RequiredTableName, ExpectedColumn[]> = {
     { name: "projection_intent_id", type: "TEXT", notNull: false, primaryKey: 0 },
     { name: "geom", type: "POINT", notNull: false, primaryKey: 0 },
   ],
+  development_problems: [
+    { name: "fid", type: "INTEGER", notNull: false, primaryKey: 1 },
+    { name: "id", type: "TEXT", notNull: true, primaryKey: 0 },
+    { name: "boulder_id", type: "TEXT", notNull: true, primaryKey: 0 },
+    { name: "problem_name", type: "TEXT", notNull: true, primaryKey: 0 },
+    { name: "stable_code", type: "TEXT", notNull: true, primaryKey: 0 },
+    { name: "metadata_revision", type: "INTEGER", notNull: true, primaryKey: 0 },
+    { name: "characteristics_json", type: "TEXT", notNull: true, primaryKey: 0 },
+    { name: "observed_at", type: "TEXT", notNull: true, primaryKey: 0 },
+    { name: "projection_intent_id", type: "TEXT", notNull: true, primaryKey: 0 },
+  ],
   photo_submissions: [
     { name: "fid", type: "INTEGER", notNull: false, primaryKey: 1 },
     { name: "id", type: "TEXT", notNull: true, primaryKey: 0 },
@@ -157,8 +175,8 @@ async function extract(
   input: MerginGeoPackageExtractionInput,
   maxFeatureRows: number,
   temporaryDirectory: string,
-): Promise<{ fieldSchemaVersion: string; changes: MerginFeatureChange[] }> {
-  if (!["rockdev-field-v3",ROCKDEV_FIELD_SCHEMA].includes(input.expectedFieldSchemaVersion)) {
+): Promise<{ fieldSchemaVersion: string; changes: ExtractedChange[] }> {
+  if (!["rockdev-field-v3",ROCKDEV_FIELD_SCHEMA,ROCKDEV_FIELD_SCHEMA_V5].includes(input.expectedFieldSchemaVersion)) {
     fail("unsupported_field_schema");
   }
   verifyInputEvidence(input);
@@ -175,10 +193,10 @@ async function extract(
     });
     database.exec("PRAGMA query_only = ON; PRAGMA trusted_schema = OFF;");
     validateGeoPackage(database,input.expectedFieldSchemaVersion);
-    const snapshot = readSnapshot(database, maxFeatureRows);
+    const snapshot = readSnapshot(database, maxFeatureRows, input.expectedFieldSchemaVersion);
     const changes = input.sourceGeoPackage.changeKind === "ADDED"
       ? snapshot.changes
-      : changesFromNativeGeoDiff(database, snapshot, input.nativeChangeset);
+      : changesFromNativeGeoDiff(database, snapshot, input.nativeChangeset,input.expectedFieldSchemaVersion);
     return { fieldSchemaVersion: input.expectedFieldSchemaVersion, changes };
   } catch (error) {
     if (error instanceof MerginGeoPackageExtractionError) throw error;
@@ -213,8 +231,9 @@ function validateGeoPackage(database: DatabaseSync, fieldSchemaVersion: string):
   const databases = database.prepare("PRAGMA database_list").all() as SqliteRow[];
   if (databases.length !== 1 || databases[0]?.name !== "main" ||
       typeof databases[0].file !== "string") fail("geopackage_attached_database_rejected");
+  const expectedUserVersion=fieldSchemaVersion===ROCKDEV_FIELD_SCHEMA_V5?20_400:EXPECTED_USER_VERSION;
   if (scalarNumber(database, "PRAGMA application_id", "application_id") !== EXPECTED_APPLICATION_ID ||
-      scalarNumber(database, "PRAGMA user_version", "user_version") !== EXPECTED_USER_VERSION) {
+      scalarNumber(database, "PRAGMA user_version", "user_version") !== expectedUserVersion) {
     fail("geopackage_header_mismatch");
   }
   const integrity = database.prepare("PRAGMA integrity_check(1)").get() as SqliteRow | undefined;
@@ -225,16 +244,17 @@ function validateGeoPackage(database: DatabaseSync, fieldSchemaVersion: string):
   const tableNames = (database.prepare(
     "SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name COLLATE BINARY",
   ).all() as SqliteRow[]).map((row) => requiredString(row, "name"));
-  for (const required of ["topomare_field_schema", ...DOMAIN_TABLES]) {
+  const domainTables=fieldSchemaVersion===ROCKDEV_FIELD_SCHEMA_V5?DOMAIN_TABLES:
+    DOMAIN_TABLES.filter(table=>table!=="development_problems");
+  for (const required of ["topomare_field_schema", ...domainTables]) {
     if (!tableNames.includes(required)) fail("geopackage_schema_drift");
   }
-  for (const table of tableNames) if (!isPermittedTable(table)) fail("geopackage_schema_drift");
+  for (const table of tableNames) if (!isPermittedTable(table,fieldSchemaVersion)) fail("geopackage_schema_drift");
   for (const [table, columns] of Object.entries(EXPECTED_COLUMNS)) {
-    const expected=table==='development_places'&&fieldSchemaVersion==='rockdev-field-v4'
-      ? [...columns.slice(0,4),{name:'feature_kind',type:'TEXT',notNull:false,primaryKey:0},...columns.slice(4)] : columns;
-    assertExactColumns(database, table, expected);
+    if(table==="development_problems"&&fieldSchemaVersion!==ROCKDEV_FIELD_SCHEMA_V5)continue;
+    assertExactColumns(database, table, expectedColumnsFor(table as RequiredTableName,fieldSchemaVersion,columns));
   }
-  for (const table of DOMAIN_TABLES) assertUniqueStableIds(database, table);
+  for (const table of domainTables) assertUniqueStableIds(database, table);
   const schema = database.prepare(
     "SELECT singleton, schema_version FROM topomare_field_schema ORDER BY singleton",
   ).all() as SqliteRow[];
@@ -242,13 +262,14 @@ function validateGeoPackage(database: DatabaseSync, fieldSchemaVersion: string):
       schema[0]?.schema_version !== fieldSchemaVersion) fail("geopackage_schema_drift");
   const contents = database.prepare(`
     SELECT table_name, data_type, srs_id FROM gpkg_contents
-    WHERE table_name IN ('development_places', 'photo_submissions')
+    WHERE table_name IN ('development_places', 'development_problems', 'photo_submissions')
     ORDER BY table_name COLLATE BINARY
   `).all() as SqliteRow[];
-  const expected: ReadonlyArray<readonly [string, string, number | null]> = [
+  const expected: ReadonlyArray<readonly [string, string, number | null]> = fieldSchemaVersion===ROCKDEV_FIELD_SCHEMA_V5 ? [
     ["development_places", "features", 4326],
+    ["development_problems", "attributes", null],
     ["photo_submissions", "attributes", null],
-  ];
+  ] : [["development_places", "features", 4326],["photo_submissions", "attributes", null]];
   if (contents.length !== expected.length || contents.some((row, index) => {
     const value = expected[index];
     return !value || row.table_name !== value[0] || row.data_type !== value[1] ||
@@ -294,20 +315,22 @@ function validateHierarchy(database: DatabaseSync, fieldSchemaVersion: string): 
   if (cycle) fail("invalid_place_hierarchy");
 }
 
-function readSnapshot(database: DatabaseSync, maxFeatureRows: number): ExtractedSnapshot {
+function readSnapshot(database: DatabaseSync, maxFeatureRows: number, fieldSchemaVersion:string): ExtractedSnapshot {
   const byTable = {
-    development_places: new Map<string, MerginFeatureChange>(),
-    photo_submissions: new Map<string, MerginFeatureChange>(),
-  } satisfies Record<DomainTableName, Map<string, MerginFeatureChange>>;
-  const changes: MerginFeatureChange[] = [];
-  for (const table of DOMAIN_TABLES) {
+    development_places: new Map<string, ExtractedChange>(),
+    development_problems: new Map<string, ExtractedChange>(),
+    photo_submissions: new Map<string, ExtractedChange>(),
+  } satisfies Record<DomainTableName, Map<string, ExtractedChange>>;
+  const changes: ExtractedChange[] = [];
+  const tables=fieldSchemaVersion===ROCKDEV_FIELD_SCHEMA_V5?DOMAIN_TABLES:DOMAIN_TABLES.filter(table=>table!=="development_problems");
+  for (const table of tables) {
     const remaining = maxFeatureRows - changes.length;
     if (remaining <= 0) fail("geopackage_feature_limit_exceeded");
     const rows = database.prepare(`SELECT * FROM ${table} ORDER BY id COLLATE BINARY LIMIT ?`)
       .all(remaining + 1) as SqliteRow[];
     if (rows.length > remaining) fail("geopackage_feature_limit_exceeded");
     for (const row of rows) {
-      const change = rowToChange(table, row);
+      const change = rowToChange(table, row,fieldSchemaVersion);
       if (byTable[table].has(change.featureId)) fail("duplicate_feature_identity");
       byTable[table].set(change.featureId, change);
       changes.push(change);
@@ -316,7 +339,7 @@ function readSnapshot(database: DatabaseSync, maxFeatureRows: number): Extracted
   return { byTable, changes: changes.sort(compareChanges) };
 }
 
-function rowToChange(table: DomainTableName, row: SqliteRow): MerginFeatureChange {
+function rowToChange(table: DomainTableName, row: SqliteRow,fieldSchemaVersion:string): ExtractedChange {
   const featureId = parseUuid(requiredString(row, "id"));
   let candidate: unknown;
   if (table === "development_places") {
@@ -341,10 +364,18 @@ function rowToChange(table: DomainTableName, row: SqliteRow): MerginFeatureChang
           type: "Point",
           coordinates: decodeGeoPackagePoint(geometry),
         },
+        ...(fieldSchemaVersion===ROCKDEV_FIELD_SCHEMA_V5?{characteristics:canonicalCharacteristics(row)}:{}),
         observedAt: requiredString(row, "observed_at"),
         ...(intent === null ? {} : { projectionIntentId: parseUuid(intent) }),
       },
     };
+  } else if(table==="development_problems") {
+    candidate={operation:"UPSERT",entityKind:"DEVELOPMENT_PROBLEM",featureId,payload:{
+      boulderFeatureId:parseUuid(requiredString(row,"boulder_id")),
+      problemName:requiredString(row,"problem_name"),stableCode:requiredString(row,"stable_code"),
+      metadataRevision:requiredNumber(row,"metadata_revision"),characteristics:canonicalCharacteristics(row),
+      observedAt:requiredString(row,"observed_at"),projectionIntentId:parseUuid(requiredString(row,"projection_intent_id")),
+    }};
   } else {
     const sha256 = optionalString(row, "sha256");
     const byteSize = optionalNumber(row, "byte_size");
@@ -367,7 +398,7 @@ function rowToChange(table: DomainTableName, row: SqliteRow): MerginFeatureChang
       },
     };
   }
-  const parsed = MerginFeatureChangeSchema.safeParse(candidate);
+  const parsed = (fieldSchemaVersion===ROCKDEV_FIELD_SCHEMA_V5?MerginFeatureChangeV4Schema:MerginFeatureChangeSchema).safeParse(candidate);
   if (!parsed.success) fail("invalid_feature_payload");
   return parsed.data;
 }
@@ -376,16 +407,17 @@ function changesFromNativeGeoDiff(
   database: DatabaseSync,
   snapshot: ExtractedSnapshot,
   nativeChangeset: NativeMerginChangeset | null,
-): MerginFeatureChange[] {
+  fieldSchemaVersion:string,
+): ExtractedChange[] {
   if (!nativeChangeset || nativeChangeset.length === 0) fail("empty_native_changeset");
-  const changes: MerginFeatureChange[] = [];
+  const changes: ExtractedChange[] = [];
   const seen = new Set<string>();
   for (const nativeChange of nativeChangeset) {
     if (!isDomainTable(nativeChange.table)) {
       if (!isPermittedMetadataTable(nativeChange.table)) fail("unexpected_changeset_table");
       continue;
     }
-    const expectedNames = new Set(EXPECTED_COLUMNS[nativeChange.table].map(({ name }) => name));
+    const expectedNames = new Set(expectedColumnsFor(nativeChange.table,fieldSchemaVersion).map(({ name }) => name));
     const columns = new Set<string>();
     for (const column of nativeChange.changes) {
       if (!expectedNames.has(column.name) || columns.has(column.name)) {
@@ -494,8 +526,9 @@ function isDomainTable(value: string): value is DomainTableName {
   return (DOMAIN_TABLES as readonly string[]).includes(value);
 }
 
-function isPermittedTable(value: string): boolean {
-  return value === "topomare_field_schema" || isDomainTable(value) ||
+function isPermittedTable(value: string,fieldSchemaVersion:string): boolean {
+  return value === "topomare_field_schema" || (isDomainTable(value)&&
+    (value!=="development_problems"||fieldSchemaVersion===ROCKDEV_FIELD_SCHEMA_V5)) ||
     isPermittedMetadataTable(value);
 }
 
@@ -504,13 +537,44 @@ function isPermittedMetadataTable(value: string): boolean {
     /^rtree_development_places_geom(?:_(?:node|parent|rowid))?$/u.test(value);
 }
 
-function compareChanges(left: MerginFeatureChange, right: MerginFeatureChange): number {
-  const priority = { DEVELOPMENT_PLACE: 0, PHOTO_SUBMISSION: 1 } as const;
+function compareChanges(left: ExtractedChange, right: ExtractedChange): number {
+  const priority = { DEVELOPMENT_PLACE: 0, DEVELOPMENT_PROBLEM:1, PHOTO_SUBMISSION: 2 } as const;
   const leftPriority = left.entityKind === "DEVELOPMENT_PLACE" ? priority.DEVELOPMENT_PLACE
-    : left.entityKind === "PHOTO_SUBMISSION" ? priority.PHOTO_SUBMISSION : 2;
+    : left.entityKind === "DEVELOPMENT_PROBLEM" ? priority.DEVELOPMENT_PROBLEM
+      : left.entityKind === "PHOTO_SUBMISSION" ? priority.PHOTO_SUBMISSION : 3;
   const rightPriority = right.entityKind === "DEVELOPMENT_PLACE" ? priority.DEVELOPMENT_PLACE
-    : right.entityKind === "PHOTO_SUBMISSION" ? priority.PHOTO_SUBMISSION : 2;
+    : right.entityKind === "DEVELOPMENT_PROBLEM" ? priority.DEVELOPMENT_PROBLEM
+      : right.entityKind === "PHOTO_SUBMISSION" ? priority.PHOTO_SUBMISSION : 3;
   return leftPriority - rightPriority || left.featureId.localeCompare(right.featureId);
+}
+
+function expectedColumnsFor(table:RequiredTableName,fieldSchemaVersion:string,
+  columns:ExpectedColumn[]=EXPECTED_COLUMNS[table]):ExpectedColumn[] {
+  if(table!=="development_places")return columns;
+  if(fieldSchemaVersion==="rockdev-field-v4")return [
+    ...columns.slice(0,4),{name:"feature_kind",type:"TEXT",notNull:false,primaryKey:0},...columns.slice(4),
+  ];
+  if(fieldSchemaVersion===ROCKDEV_FIELD_SCHEMA_V5)return [
+    ...columns.slice(0,4),{name:"feature_kind",type:"TEXT",notNull:false,primaryKey:0},
+    ...columns.slice(4,9),{name:"characteristics_json",type:"TEXT",notNull:true,primaryKey:0},...columns.slice(9),
+  ];
+  return columns;
+}
+
+function canonicalCharacteristics(row:SqliteRow) {
+  const raw=requiredString(row,"characteristics_json");
+  let decoded:unknown;
+  try{decoded=JSON.parse(raw);}catch{fail("invalid_characteristics_json");}
+  const parsed=zArrayCharacteristics(decoded);
+  if(canonicalJson(parsed)!==raw)fail("noncanonical_characteristics_json");
+  return parsed;
+}
+
+function zArrayCharacteristics(value:unknown) {
+  const parsed=CharacteristicMutationValueSchema.array().max(32).safeParse(value);
+  if(!parsed.success||new Set(parsed.data.map(item=>item.key)).size!==parsed.data.length)
+    fail("invalid_characteristics_json");
+  return parsed.data;
 }
 
 function scalarNumber(database: DatabaseSync, sql: string, field: string): number {

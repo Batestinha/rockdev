@@ -10,7 +10,11 @@ import {
   RockdevRetainedOfflineSyncBatchSchema,
   RockdevOfflineOperationV4Schema,
   RockdevOfflineOperationV5Schema,
+  RockdevOfflineOperationV6Schema,
+  CharacteristicMutationValueSchema,
+  CharacteristicKeySchema,
   type RockdevOfflineOperationV5,
+  type RockdevOfflineOperationV6,
   type RockdevRetainedOfflineSyncBatch,
 } from "@topomare/rockdev-contracts";
 import type { Pool, PoolClient } from "pg";
@@ -109,7 +113,28 @@ export const FieldProjectionSnapshotV4Schema = FieldProjectionSnapshotV3Schema.i
   schemaVersion:z.literal(4),fieldSchemaVersion:z.literal("rockdev-field-v4"),
   kind:z.enum(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA"]),featureKind:z.enum(["BOULDER","LOW_CLIFF"]).optional(),
 });
-export const FieldProjectionSnapshotSchema=z.union([FieldProjectionSnapshotV3Schema,FieldProjectionSnapshotV4Schema]);
+export const FieldPlaceProjectionSnapshotV5Schema=FieldProjectionSnapshotV4Schema.extend({
+  schemaVersion:z.literal(5),fieldSchemaVersion:z.literal("rockdev-field-v5"),subjectKind:z.literal("PLACE"),
+  characteristics:z.array(CharacteristicMutationValueSchema).max(32),
+}).superRefine((place,context)=>{
+  if(new Set(place.characteristics.map(value=>value.key)).size!==place.characteristics.length||
+    place.characteristics.some(value=>value.key!=="TIDE_DEPENDENT"))context.addIssue({code:"custom",path:["characteristics"],message:"Invalid projected place characteristics"});
+});
+export const FieldProblemProjectionSnapshotV5Schema=z.object({
+  schemaVersion:z.literal(5),fieldSchemaVersion:z.literal("rockdev-field-v5"),projectionIntentId:z.string().uuid(),
+  subjectKind:z.literal("PROBLEM"),sourceFeatureId:z.string().uuid(),boulderFeatureId:z.string().uuid(),
+  problemName:z.string().trim().min(1).max(240),stableCode:z.string().regex(/^R[0-9]{3,}$/u),
+  metadataRevision:z.number().int().positive().safe(),characteristics:z.array(CharacteristicMutationValueSchema).max(3),
+  observedAt:z.string().datetime({offset:true}),
+}).strict().superRefine((problem,context)=>{
+  if(new Set(problem.characteristics.map(value=>value.key)).size!==problem.characteristics.length||
+    problem.characteristics.some(value=>!["LANDING","HIGHBALL","TIDE_DEPENDENT"].includes(value.key)))
+    context.addIssue({code:"custom",path:["characteristics"],message:"Invalid projected problem characteristics"});
+});
+export const FieldSubjectProjectionSnapshotV5Schema=z.union([FieldPlaceProjectionSnapshotV5Schema,FieldProblemProjectionSnapshotV5Schema]);
+export const FieldProjectionSnapshotSchema=z.union([
+  FieldProjectionSnapshotV3Schema,FieldProjectionSnapshotV4Schema,FieldPlaceProjectionSnapshotV5Schema,FieldProblemProjectionSnapshotV5Schema,
+]);
 export type FieldProjectionSnapshot = z.infer<typeof FieldProjectionSnapshotSchema>;
 
 export interface MerginFieldProjectionTransport {
@@ -252,7 +277,7 @@ export class MerginOfflinePublisherService {
                project.project_path, project.upstream_project_id
         FROM rockdev.offline_sync_batches AS batch
         JOIN rockdev.mergin_projects AS project ON project.id = batch.project_id
-        WHERE batch.sync_schema_version IN (4,5) AND project.field_schema_version IN ('rockdev-field-v3','rockdev-field-v4')
+        WHERE batch.sync_schema_version IN (4,5,6) AND project.field_schema_version IN ('rockdev-field-v3','rockdev-field-v4','rockdev-field-v5')
           AND ((batch.stage = 'QUEUED' AND batch.submission_state = 'NEVER_ATTEMPTED')
             OR (batch.stage = 'PUBLISHING' AND batch.submission_state = 'SUBMISSION_ATTEMPTED'
               AND batch.publishing_started_at < clock_timestamp() - ($1::text || ' seconds')::interval))
@@ -299,7 +324,7 @@ export class MerginOfflinePublisherService {
         SET stage = 'PUBLISHING', publishing_started_at = clock_timestamp(),
             submission_state = 'SUBMISSION_ATTEMPTED',
             submission_attempted_at = COALESCE(submission_attempted_at, clock_timestamp())
-        WHERE id = $1 AND sync_schema_version IN (4,5) RETURNING submission_attempted_at
+        WHERE id = $1 AND sync_schema_version IN (4,5,6) RETURNING submission_attempted_at
       `, [candidate.id]);
       const attemptedAt = marked.rows[0]?.submission_attempted_at;
       if (!attemptedAt) throw new Error("offline v4 attempt timestamp was not recorded");
@@ -495,7 +520,7 @@ export class MerginCeOfflinePublisherTransport implements
     objects: OfflineObjectRow[];
   }): Promise<MerginOfflinePublication> {
     try { RockdevRetainedOfflineSyncBatchSchema.parse(input.batch); }
-    catch { throw new TerminalPublicationError("contract_invalid", "only offline sync-v4 may be published"); }
+    catch { throw new TerminalPublicationError("contract_invalid", "only retained offline sync v3-v6 evidence may be published"); }
     if (Date.parse(input.credential.expiresAt) <= Date.now() + 5_000) {
       throw new Error("Mergin credential lease is too close to expiry");
     }
@@ -903,6 +928,11 @@ export function applyFieldProjection(
         "Projection target is not a rockdev-field GeoPackage",
       );
     }
+    if (projection.schemaVersion===5&&projection.subjectKind==="PROBLEM") {
+      applyProblemProjectionV5(database,projection);
+      database.exec("COMMIT");
+      return;
+    }
     const expectedParentKinds = projection.kind === "AREA" ? ["REGION", "AREA"]
       : projection.kind === "SECTOR" ? ["AREA", "SECTOR"]
         : projection.kind === "BOULDER" ? ["SECTOR"] : [];
@@ -995,7 +1025,9 @@ export function applyFieldProjection(
         ),
       );
     }
-    if(projection.schemaVersion===4)database.prepare("UPDATE development_places SET feature_kind=? WHERE id=?").run(projection.kind==='BOULDER'?projection.featureKind??'BOULDER':null,projection.sourceFeatureId);
+    if("featureKind" in projection)database.prepare("UPDATE development_places SET feature_kind=? WHERE id=?").run(projection.kind==='BOULDER'?projection.featureKind??'BOULDER':null,projection.sourceFeatureId);
+    if(projection.schemaVersion===5&&projection.subjectKind==="PLACE")database.prepare("UPDATE development_places SET characteristics_json=? WHERE id=?")
+      .run(canonicalJson(projection.characteristics),projection.sourceFeatureId);
     database.exec("COMMIT");
   } catch (error) {
     database.exec("ROLLBACK");
@@ -1003,20 +1035,46 @@ export function applyFieldProjection(
   }
 }
 
+function applyProblemProjectionV5(
+  database:DatabaseSync,
+  projection:z.infer<typeof FieldProblemProjectionSnapshotV5Schema>,
+):void {
+  if(!database.prepare("SELECT 1 FROM development_places WHERE id=? AND kind='BOULDER'").get(projection.boulderFeatureId))
+    throw new TerminalPublicationError("projection_ancestor_missing","Projected problem Boulder is absent");
+  const current=database.prepare(`SELECT boulder_id,problem_name,stable_code,metadata_revision,projection_intent_id
+    FROM development_problems WHERE id=?`).get(projection.sourceFeatureId) as Record<string,unknown>|undefined;
+  if(current?.projection_intent_id===projection.projectionIntentId)return;
+  const characteristics=canonicalJson(projection.characteristics);
+  if(current) {
+    if(typeof current.metadata_revision!=="number"||projection.metadataRevision!==current.metadata_revision+1)
+      throw new TerminalPublicationError("projection_revision_conflict","Projected problem revision is not consecutive");
+    const updated=database.prepare(`UPDATE development_problems SET boulder_id=?,problem_name=?,stable_code=?,metadata_revision=?,
+      characteristics_json=?,observed_at=?,projection_intent_id=? WHERE id=? AND metadata_revision=?`).run(
+      projection.boulderFeatureId,projection.problemName,projection.stableCode,projection.metadataRevision,characteristics,
+      projection.observedAt,projection.projectionIntentId,projection.sourceFeatureId,current.metadata_revision);
+    if(updated.changes!==1)throw new TerminalPublicationError("projection_revision_conflict","Projected problem update lost its revision check");
+  } else database.prepare(`INSERT INTO development_problems(id,boulder_id,problem_name,stable_code,metadata_revision,
+    characteristics_json,observed_at,projection_intent_id) VALUES(?,?,?,?,?,?,?,?)`).run(
+      projection.sourceFeatureId,projection.boulderFeatureId,projection.problemName,projection.stableCode,
+      projection.metadataRevision,characteristics,projection.observedAt,projection.projectionIntentId);
+}
+
 export function applyOfflineOperations(
   database: DatabaseSync,
-  operations: RockdevOfflineOperationV5[],
+  operations: RockdevOfflineOperationV6[],
   objects: RockdevRetainedOfflineSyncBatch["objects"] = [],
 ): void {
   database.exec("PRAGMA foreign_keys = ON; BEGIN IMMEDIATE");
   const pendingCreationFeatures = new Map<string, string>();
   try {
     const schema = database.prepare("SELECT schema_version FROM topomare_field_schema WHERE singleton = 1").get();
-    if (!(["rockdev-field-v3","rockdev-field-v4"] as unknown[]).includes(schema?.schema_version)) {
+    if (!(["rockdev-field-v3","rockdev-field-v4","rockdev-field-v5"] as unknown[]).includes(schema?.schema_version)) {
       throw new TerminalPublicationError("field_schema_mismatch", "Offline batch and GeoPackage field versions differ");
     }
     for (const operation of operations) {
-      applyCurrentOperation(database, (schema?.schema_version === "rockdev-field-v4" ? RockdevOfflineOperationV5Schema : RockdevOfflineOperationV4Schema).parse(operation), objects, pendingCreationFeatures);
+      const parsed=schema?.schema_version==="rockdev-field-v5"?RockdevOfflineOperationV6Schema.parse(operation):
+        schema?.schema_version==="rockdev-field-v4"?RockdevOfflineOperationV5Schema.parse(operation):RockdevOfflineOperationV4Schema.parse(operation);
+      applyCurrentOperation(database, parsed, objects, pendingCreationFeatures);
     }
     database.exec("COMMIT");
   } catch (error) {
@@ -1027,7 +1085,7 @@ export function applyOfflineOperations(
 
 function applyCurrentOperation(
   database: DatabaseSync,
-  operation: RockdevOfflineOperationV5,
+  operation: RockdevOfflineOperationV6,
   objects: RockdevRetainedOfflineSyncBatch["objects"],
   created: Map<string, string>,
 ): void {
@@ -1130,6 +1188,29 @@ function applyCurrentOperation(
       }
       return;
     }
+    case "PLACE_CHARACTERISTICS_PATCH": {
+      const featureId=resolveReference(operation.target);
+      const current=database.prepare(`SELECT kind,aggregate_revision,characteristics_json FROM development_places WHERE id=?`)
+        .get(featureId) as {kind?:unknown;aggregate_revision?:unknown;characteristics_json?:unknown}|undefined;
+      if(!current||!["AREA","SECTOR","BOULDER"].includes(String(current.kind))||current.aggregate_revision!==operation.expectedRevision)
+        throw new TerminalPublicationError("place_characteristics_conflict","Field place characteristics lost their subject or revision check");
+      const characteristics=patchCanonicalCharacteristics(current.characteristics_json,operation.upsert,operation.remove);
+      const updated=database.prepare(`UPDATE development_places SET characteristics_json=?,aggregate_revision=aggregate_revision+1,
+        observed_at=? WHERE id=? AND aggregate_revision=?`).run(characteristics,operation.observedAt,featureId,operation.expectedRevision);
+      if(updated.changes!==1)throw new TerminalPublicationError("place_characteristics_conflict","Field place characteristic update became stale");
+      return;
+    }
+    case "PROBLEM_CHARACTERISTICS_PATCH": {
+      const current=database.prepare(`SELECT metadata_revision,characteristics_json FROM development_problems WHERE id=?`)
+        .get(operation.problemId) as {metadata_revision?:unknown;characteristics_json?:unknown}|undefined;
+      if(!current||current.metadata_revision!==operation.expectedRevision)
+        throw new TerminalPublicationError("problem_characteristics_conflict","Field problem characteristics lost their subject or revision check");
+      const characteristics=patchCanonicalCharacteristics(current.characteristics_json,operation.upsert,operation.remove);
+      const updated=database.prepare(`UPDATE development_problems SET characteristics_json=?,metadata_revision=metadata_revision+1,
+        observed_at=? WHERE id=? AND metadata_revision=?`).run(characteristics,operation.observedAt,operation.problemId,operation.expectedRevision);
+      if(updated.changes!==1)throw new TerminalPublicationError("problem_characteristics_conflict","Field problem characteristic update became stale");
+      return;
+    }
     case "BOULDER_PHOTO_SUBMISSION": {
       const boulderId = resolveReference(operation.boulder);
       const boulder = database.prepare(
@@ -1158,6 +1239,25 @@ function applyCurrentOperation(
     case "TOPO_CONTRIBUTION":
       return;
   }
+}
+
+function patchCanonicalCharacteristics(raw:unknown,upsert:unknown,remove:unknown):string {
+  if(typeof raw!=="string"||!Array.isArray(upsert)||!Array.isArray(remove))
+    throw new TerminalPublicationError("characteristics_json_invalid","Canonical characteristic projection is invalid");
+  let decoded:unknown;
+  try{decoded=JSON.parse(raw);}catch{throw new TerminalPublicationError("characteristics_json_invalid","Canonical characteristic projection is invalid");}
+  const current=CharacteristicMutationValueSchema.array().max(32).safeParse(decoded);
+  const additions=CharacteristicMutationValueSchema.array().max(32).safeParse(upsert);
+  const removals=z.array(CharacteristicKeySchema.exclude(["APPROACH_DISTANCE"])).max(32).safeParse(remove);
+  if(!current.success||!additions.success||!removals.success||canonicalJson(current.data)!==raw)
+    throw new TerminalPublicationError("characteristics_json_invalid","Canonical characteristic projection is invalid");
+  const byKey=new Map(current.data.map(value=>[value.key,value]));
+  for(const key of removals.data)byKey.delete(key);
+  for(const value of additions.data)byKey.set(value.key,value);
+  const result=[...byKey.values()].sort((left,right)=>left.key.localeCompare(right.key));
+  const encoded=canonicalJson(result);
+  if(encoded===raw)throw new TerminalPublicationError("characteristics_no_change","Characteristic patch would not change the projection");
+  return encoded;
 }
 
 function safeDatabaseInteger(value: string, label: string): number {

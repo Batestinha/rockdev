@@ -1,13 +1,14 @@
 import {PlaceSymbol} from "./PlaceSymbol.js";
 import type {
-  GeographicSearchEntry, RockdevPlaceBrowseEntry, RockdevPlaceKind, RockdevPlaceLifecycle,
-  RockdevPlaceV4, RockdevSearchQuery, RockdevSearchResponse,
+  GeographicSearchEntry,PlaceCharacteristicFilter,RockdevPlaceBrowseEntry,RockdevPlaceKind,RockdevPlaceLifecycle,
+  RockdevPlaceV5,RockdevSearchQueryV6,RockdevSearchResponseV6,
 } from "@topomare/rockdev-contracts";
 import { Alert, Button, List, Segmented, Space, Tag, Typography } from "antd";
 import { MapPin, Mountain } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { loadOfflineSearch, loadSearch } from "./search-api.js";
 import { lifecyclePresentation, placeKindPresentation } from "./presentation-registry.js";
+import {CharacteristicTags} from "./TopoProblemDetails.js";
 
 const territoryLabel = { MAINLAND: "Mainland Portugal", MADEIRA: "Madeira", AZORES: "Azores" };
 export function geographicResultContext(entry: GeographicSearchEntry): string {
@@ -17,18 +18,19 @@ export function geographicResultContext(entry: GeographicSearchEntry): string {
 
 export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online, offlinePlaces, refreshVersion,
   onSelectPlace, onSelectGeographic, ancestorPlaceId, description, limit = 25, initialScope, proximity,
+  characteristicFilters=[],
 }: {
   q: string; kind: RockdevPlaceKind | undefined; lifecycle: RockdevPlaceLifecycle | undefined; includeArchived: boolean;
-  online: boolean; offlinePlaces: RockdevPlaceV4[] | undefined; refreshVersion: number;
+  online:boolean;offlinePlaces:RockdevPlaceV5[]|undefined;refreshVersion:number;characteristicFilters?:PlaceCharacteristicFilter[];
   onSelectPlace: (id: string, entry: RockdevPlaceBrowseEntry) => void;
   onSelectGeographic?: (entry: GeographicSearchEntry) => void;
   ancestorPlaceId?: string; description?: string; limit?: number;
-  initialScope?: RockdevSearchQuery["scope"]; proximity?: { longitude: number; latitude: number };
+  initialScope?:RockdevSearchQueryV6["scope"];proximity?:{longitude:number;latitude:number};
 }) {
   const canSearchGeography = !!onSelectGeographic && !ancestorPlaceId;
   const searchId = useId();
-  const [scope, setScope] = useState<RockdevSearchQuery["scope"]>(initialScope ?? (canSearchGeography ? "ALL" : "ROCKDEV"));
-  const [result, setResult] = useState<RockdevSearchResponse>(), [loading, setLoading] = useState(false), [error, setError] = useState<string>();
+  const [scope,setScope]=useState<RockdevSearchQueryV6["scope"]>(initialScope??(canSearchGeography?"ALL":"ROCKDEV"));
+  const [result,setResult]=useState<RockdevSearchResponseV6>(),[loading,setLoading]=useState(false),[error,setError]=useState<string>();
   const [rockdevCursors, setRockdevCursors] = useState<(string | undefined)[]>([undefined]);
   const [geographicCursors, setGeographicCursors] = useState<(string | undefined)[]>([undefined]);
   const [revision, setRevision] = useState(0);
@@ -36,16 +38,16 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
   const actualScope = canSearchGeography ? scope : "ROCKDEV";
   // Keep one ranking origin while paging or locating a result. Moving the map
   // should not reorder the open results or invalidate their cursor.
-  const rankingKey = JSON.stringify([q,kind,lifecycle,includeArchived,actualScope,online,refreshVersion,ancestorPlaceId,limit,revision]);
+  const rankingKey=JSON.stringify([q,kind,lifecycle,includeArchived,characteristicFilters,actualScope,online,refreshVersion,ancestorPlaceId,limit,revision]);
   const ranking = useRef<{key:string;proximity?:{longitude:number;latitude:number}} | undefined>(undefined);
   if (ranking.current?.key !== rankingKey) ranking.current = { key: rankingKey, ...(proximity ? {proximity} : {}) };
   const searchProximity = ranking.current?.proximity;
   useEffect(() => { setRockdevCursors([undefined]); setGeographicCursors([undefined]); },
-    [q, kind, lifecycle, includeArchived, actualScope, online, refreshVersion, ancestorPlaceId, limit]);
+    [q,kind,lifecycle,includeArchived,characteristicFilters,actualScope,online,refreshVersion,ancestorPlaceId,limit]);
   useEffect(() => {
     const controller = new AbortController(); setLoading(true); setError(undefined); setResult(undefined);
     const timer = setTimeout(() => {
-      const query = { q, scope: actualScope, kind, lifecycle, includeArchived, ancestorPlaceId, limit,
+      const query={q,scope:actualScope,kind,lifecycle,includeArchived,ancestorPlaceId,limit,characteristicFilters,
         rockdevCursor, geographicCursor, ...searchProximity };
       const pending = online ? loadSearch(query, controller.signal) : loadOfflineSearch(query, offlinePlaces);
       void pending.then(value => { if (!controller.signal.aborted) setResult(value); })
@@ -53,7 +55,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
         .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 180);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [q, kind, lifecycle, includeArchived, actualScope, online, offlinePlaces, refreshVersion, ancestorPlaceId, limit,
+  },[q,kind,lifecycle,includeArchived,characteristicFilters,actualScope,online,offlinePlaces,refreshVersion,ancestorPlaceId,limit,
     rockdevCursor, geographicCursor, revision, searchProximity?.longitude, searchProximity?.latitude]);
   const refresh = () => { setRockdevCursors([undefined]); setGeographicCursors([undefined]); setRevision(value => value + 1); };
   const pagination = (group: "rockdev" | "geographic") => {
@@ -66,7 +68,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
         aria-label={"Next " + group + " results"}>Next</Button></Space>;
   };
   return <section aria-label="Place search results" style={{ marginBottom: 16 }} aria-busy={loading}>
-    {canSearchGeography ? <Segmented aria-label="Search scope" value={scope} onChange={value => setScope(value as RockdevSearchQuery["scope"])}
+    {canSearchGeography?<Segmented aria-label="Search scope" value={scope} onChange={value=>setScope(value as RockdevSearchQueryV6["scope"])}
       options={[{ label: "All", value: "ALL" }, { label: "Rockdev", value: "ROCKDEV" }, { label: "Places & POIs", value: "GEOGRAPHIC" }]}/> : null}
     <Typography.Paragraph>{description ?? (online
       ? "Search Rockdev records and places across Portugal. Select a result to locate it."
@@ -85,7 +87,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
             description={<Space direction="vertical" size={2}><Typography.Text type="secondary">{place.breadcrumbs.map(parent => parent.name).join(" / ") || "Region"}</Typography.Text>
               <Space wrap><Tag icon={<Mountain size={12}/>}>Rockdev</Tag><PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{place.featureKind==="LOW_CLIFF"?"Short cliff":placeKindPresentation[place.kind].label}</Tag>
                 <Tag color={lifecyclePresentation[place.lifecycle].color}>{lifecyclePresentation[place.lifecycle].label}</Tag>
-                {!place.location ? <Tag>Unlocated</Tag> : null}</Space></Space>}/>
+                {!place.location ? <Tag>Unlocated</Tag> : null}</Space><CharacteristicTags values={place.characteristics}/></Space>}/>
         </List.Item>}/>
       {pagination("rockdev")}
     </section> : null}

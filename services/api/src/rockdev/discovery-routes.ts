@@ -67,6 +67,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   });
   route('post','/v1/rockdev/notifications/read','rockdev.view',async(request,_reply,actor)=>readScanningNotifications(pool,actor.topomareUserId,request.body));
   route("get","/v5/rockdev/search","rockdev.view",async(request,_reply,actor)=>search.search(actor.topomareUserId,request.query));
+  route("get","/v6/rockdev/search","rockdev.view",async(request,_reply,actor)=>search.searchV6(actor.topomareUserId,request.query));
   route("get","/v5/rockdev/search/offline","rockdev.view",async(request,_reply,actor)=>search.offlineRegion(actor.topomareUserId,request.query));
   route('post','/v5/rockdev/detector/scanning/control','rockdev.admin',async(request,_reply,actor)=>controlDiscoveryScans(pool,actor.topomareUserId,request.body));
   route('post','/v5/rockdev/detector/scanning/cells','rockdev.admin',async(request,_reply,actor)=>requestManualDiscoveryScans(pool,actor.topomareUserId,request.body));

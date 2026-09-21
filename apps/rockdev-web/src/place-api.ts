@@ -1,8 +1,8 @@
 import {
   canonicalJson, UuidSchema, rockdevPlacePageScope, RockdevPlacePageResponseSchema,
   RockdevPlaceInventoryQuerySchema, RockdevPlaceInventoryResponseSchema,
-  RockdevBootstrapV4Schema,
-  RockdevPlaceDetailV4Schema,
+  RockdevBootstrapV5Schema,
+  RockdevPlaceDetailV5Schema,
   RockdevPlaceMerginCommandResponseSchema,
   RockdevPlaceMerginCommandListQuerySchema,
   RockdevPlaceMerginCommandListResponseSchema,
@@ -71,8 +71,9 @@ export async function loadPlaceChildren(input:unknown,signal?:AbortSignal) {
 export async function loadPlaceInventory(input:unknown,signal?:AbortSignal) {
   const query=RockdevPlaceInventoryQuerySchema.parse(input);
   const parameters=new URLSearchParams();
-  for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,String(value));
-  const response=await request(`/v4/rockdev/places/inventory?${parameters}`,signal?{signal}:{});
+  for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,
+    key==="characteristicFilters"?JSON.stringify(value):String(value));
+  const response=await request(`/v5/rockdev/places/inventory?${parameters}`,signal?{signal}:{});
   return RockdevPlaceInventoryResponseSchema.parse(await placeResponseJson(response,16*1_048_576));
 }
 
@@ -80,8 +81,8 @@ export async function loadPlaceViewport(
   input: z.input<typeof RockdevPlaceViewportQuerySchema>, signal?: AbortSignal,
 ) {
   const query = RockdevPlaceViewportQuerySchema.parse(input);
-  const response = await request(`/v4/rockdev/places/viewport?${new URLSearchParams(
-    Object.fromEntries(Object.entries(query).map(([key, value]) => [key, String(value)])),
+  const response = await request(`/v5/rockdev/places/viewport?${new URLSearchParams(
+    Object.fromEntries(Object.entries(query).map(([key,value])=>[key,key==="characteristicFilters"?JSON.stringify(value):String(value)])),
   )}`, signal ? { signal } : {});
   return RockdevPlaceFeedResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
@@ -234,14 +235,14 @@ export async function retryFieldProjection(
 }
 
 export async function loadRockdevBootstrap(signal?: AbortSignal) {
-  const response = await request("/v4/rockdev/workspace-bootstrap", { cache: "no-store", ...(signal ? { signal } : {}) });
-  return parseServerContract(RockdevBootstrapV4Schema, await placeResponseJson(response,64*1_048_576), "workspace data");
+  const response = await request("/v5/rockdev/workspace-bootstrap", { cache: "no-store", ...(signal ? { signal } : {}) });
+  return parseServerContract(RockdevBootstrapV5Schema, await placeResponseJson(response,64*1_048_576), "workspace data");
 }
 
 export async function loadPlaceDetail(placeId: string, signal?: AbortSignal) {
   UuidSchema.parse(placeId);
-  const response = await request(`/v4/rockdev/places/${encodeURIComponent(placeId)}`, signal ? { signal } : undefined);
-  const result=RockdevPlaceDetailV4Schema.parse(await placeResponseJson(response));
+  const response = await request(`/v5/rockdev/places/${encodeURIComponent(placeId)}`, signal ? { signal } : undefined);
+  const result=RockdevPlaceDetailV5Schema.parse(await placeResponseJson(response));
   if(result.place.placeId!==placeId)throw new Error("Selected detail belongs to a different place");
   return result;
 }
@@ -266,7 +267,7 @@ export async function loadPlaceCommands(
 }
 
 export async function loadGroupingPlaces(signal?:AbortSignal) {
-  const response=await request('/v4/rockdev/places?maximumDepth=32&limit=5000',signal?{signal}:{});
+  const response=await request('/v5/rockdev/places?maximumDepth=32&limit=5000',signal?{signal}:{});
   const result=RockdevPlaceFeedResponseSchema.parse(await placeResponseJson(response));
   if(result.truncated)throw new Error('Narrow the hierarchy before configuring more than 5,000 places.');
   return result.places;

@@ -362,8 +362,8 @@ export function validateRenderedCompose(
       "http://mergin-server:5000" &&
     api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN ===
       "https://rockdevmap.topomare.de" &&
-    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID === "rockdev-field-v4" &&
-    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH === "topomare/rockdev-field-v4" &&
+    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID === "rockdev-field-v5" &&
+    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH === "topomare/rockdev-field-v5" &&
     String(api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_HANDOFF_TTL_MS) === "60000",
     "mergin_browser_session_configuration_invalid",
   );
@@ -725,7 +725,7 @@ export function validateMerginProvisioningManifest(manifest, environment, creden
   const disabledAccounts = Array.isArray(manifest?.accounts)
     ? manifest.accounts.filter((account) => account?.state === "disabled")
     : [];
-  const memberships = manifest?.projects?.find(p=>p.localProjectId==="rockdev-field-v4")?.memberships;
+  const memberships = manifest?.projects?.find(p=>p.localProjectId==="rockdev-field-v5")?.memberships;
   const activeAccount = activeAccounts[0];
   const activeMembership = Array.isArray(memberships)
     ? memberships.filter((membership) => membership?.state === "active")
@@ -747,13 +747,15 @@ export function validateMerginProvisioningManifest(manifest, environment, creden
       (account.state === "active" ? account.disableReason === null :
         typeof account.disableReason === "string" && account.disableReason.length > 0)) &&
     Array.isArray(manifest.projects) &&
-    [3,4].includes(manifest.projects.length) &&
-    ["rockdev-field-v2","rockdev-field-v3","rockdev-field-v4"].every(id=>manifest.projects.filter(p=>p.localProjectId===id&&p.projectName===id&&p.fieldSchemaVersion===id).length===1) &&
-    (manifest.projects.length===3||manifest.projects.filter(p=>p.localProjectId==='rockdev-field'&&p.projectName==='rockdev'&&p.fieldSchemaVersion==='rockdev-field-v1').length===1) &&
-    manifest.projects.every(project=>(project.localProjectId==="rockdev-field-v4"?project.state==="active"&&project.disableReason===null:project.state==="disabled"&&typeof project.disableReason==="string"&&project.disableReason.length>0)&&Array.isArray(project.memberships)&&
+    [4,5].includes(manifest.projects.length) &&
+    ["rockdev-field-v2","rockdev-field-v3","rockdev-field-v4","rockdev-field-v5"].every(id=>manifest.projects.filter(p=>p.localProjectId===id&&p.projectName===id&&p.fieldSchemaVersion===id).length===1) &&
+    (manifest.projects.length===4||manifest.projects.filter(p=>p.localProjectId==='rockdev-field'&&p.projectName==='rockdev'&&p.fieldSchemaVersion==='rockdev-field-v1').length===1) &&
+    manifest.projects.every(project=>((project.localProjectId==="rockdev-field-v5"?project.state==="active":
+      project.localProjectId==="rockdev-field-v4"?["active","disabled"].includes(project.state):project.state==="disabled")&&
+      (project.state==="active"?project.disableReason===null:typeof project.disableReason==="string"&&project.disableReason.length>0))&&Array.isArray(project.memberships)&&
       project.memberships.length===manifest.accounts.length&&new Set(project.memberships.map(m=>m.topomareUserId)).size===manifest.accounts.length&&
       project.memberships.every(m=>{const a=manifest.accounts.find(a=>a.topomareUserId===m.topomareUserId);
-        return a&&m.role==="writer"&&(a.state==="active"&&project.localProjectId==="rockdev-field-v4"?m.state==="active"&&m.revokeReason===null:m.state==="revoked"&&typeof m.revokeReason==="string"&&m.revokeReason.length>0);})) &&
+        return a&&m.role==="writer"&&(a.state==="active"&&project.state==="active"?m.state==="active"&&m.revokeReason===null:m.state==="revoked"&&typeof m.revokeReason==="string"&&m.revokeReason.length>0);})) &&
     Array.isArray(memberships) &&
     memberships.length === manifest.accounts.length && activeMembership.length === 1 &&
     activeMembership[0]?.topomareUserId === activeAccount?.topomareUserId &&

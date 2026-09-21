@@ -7,12 +7,14 @@ import {
   RockdevOfflineWorkspaceManifestV5Schema,
   RockdevOfflineWorkspaceManifestV6Schema,
   RockdevOfflineWorkspaceManifestV7Schema, RockdevOfflineWorkspaceManifestV8Schema,
+  RockdevOfflineWorkspaceManifestV9Schema,
   RockdevPlaceMediaResponseSchema,
   type RockdevPlaceMediaResponse,
   type RockdevRetainedOfflineSyncBatch,
   type RockdevOfflineSyncReceiptV1,
   type RockdevOfflineWorkspaceManifestV6,
   type RockdevOfflineWorkspaceManifestV7, type RockdevOfflineWorkspaceManifestV8,
+  type RockdevOfflineWorkspaceManifestV9,
 } from "@topomare/rockdev-contracts";
 import { IncrementalSha256 } from "./sha256-incremental.js";
 
@@ -46,12 +48,14 @@ interface QueueIndex {
 export type RockdevOfflineSnapshot = {identity:{id:string;displayName:string}; workspace:RockdevOfflineWorkspace; mediaByPlace:Record<string,RockdevPlaceMediaResponse>; cachedAt:string};
 const SnapshotSchema: z.ZodType<RockdevOfflineSnapshot, z.ZodTypeDef, unknown> = z.object({
   identity: z.object({ id: UuidSchema, displayName: z.string().min(1).max(1_000) }).strict(),
-  workspace: z.union([RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema, RockdevOfflineWorkspaceManifestV8Schema]),
+  workspace: z.union([RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema,
+    RockdevOfflineWorkspaceManifestV8Schema,RockdevOfflineWorkspaceManifestV9Schema]),
   mediaByPlace: z.record(UuidSchema, RockdevPlaceMediaResponseSchema),
   cachedAt: IsoDateTimeSchema,
 }).strict();
 
-export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6 | RockdevOfflineWorkspaceManifestV7 | RockdevOfflineWorkspaceManifestV8;
+export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6 | RockdevOfflineWorkspaceManifestV7 |
+  RockdevOfflineWorkspaceManifestV8|RockdevOfflineWorkspaceManifestV9;
 export type RockdevQueuedOfflineBatch = RockdevRetainedOfflineSyncBatch;
 
 function currentOfflineMapMetadata(workspace: Record<string, unknown>): { workspace: Record<string, unknown>; changed: boolean } {
@@ -88,7 +92,7 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
 } {
   const candidate = z.object({ workspace: z.object({ schemaVersion: z.number() }).passthrough() })
     .passthrough().parse(value);
-  if ([6,7,8].includes(candidate.workspace.schemaVersion)) {
+  if ([6,7,8,9].includes(candidate.workspace.schemaVersion)) {
     const metadata = currentOfflineMapMetadata(candidate.workspace);
     return { snapshot: SnapshotSchema.parse({ ...candidate, workspace: metadata.workspace }), migrated: metadata.changed,
       ...(metadata.changed ? { archiveKey: "snapshot:before-discovery" as const } : {}) };

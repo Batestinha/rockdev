@@ -3,8 +3,12 @@ import {
   ROCKDEV_OFFLINE_CONTRACT,
   ROCKDEV_OFFLINE_SYNC_V2_CONTRACT,
   ROCKDEV_OFFLINE_SYNC_V3_CONTRACT,
+  ROCKDEV_OFFLINE_SYNC_V6_CONTRACT,
+  ROCKDEV_OFFLINE_V9_CONTRACT,
   RockdevOfflineSyncBatchV2Schema,
   RockdevOfflineSyncBatchV3Schema,
+  RockdevOfflineSyncBatchV6Schema,
+  RockdevOfflineWorkspaceManifestV9Schema,
   RockdevPlaceFieldAssignmentV2Schema,
   RockdevOfflineSyncBatchV1Schema,
 } from "../src/index.js";
@@ -214,5 +218,57 @@ describe("RockDev offline contract", () => {
           creationOperationId: areaOperationId,
         } } : operation),
     })).toThrow(/parent kind/u);
+  });
+
+  it("accepts atomic field-v5 place and problem characteristic patches",()=>{
+    const placeId="00000000-0000-4000-8000-000000000061";
+    const batch={schemaVersion:6 as const,contract:ROCKDEV_OFFLINE_SYNC_V6_CONTRACT,
+      batchId:"00000000-0000-4000-8000-000000000062",deviceId:"00000000-0000-4000-8000-000000000063",
+      sequence:1,projectId:"rockdev-field-v5",fieldSchemaVersion:"rockdev-field-v5" as const,baseProjectVersion:4,
+      createdAt:"2026-09-21T10:00:00.000Z",submissionState:"NEVER_ATTEMPTED" as const,objects:[],operations:[
+        {kind:"PLACE_CHARACTERISTICS_PATCH" as const,operationId:"00000000-0000-4000-8000-000000000064",
+          target:{referenceKind:"ASSIGNED_PLACE" as const,placeId,
+            sourceFeatureId:"00000000-0000-4000-8000-000000000065",expectedAggregateRevision:7,expectedGeometryRevision:4},
+          expectedRevision:7,observedAt:"2026-09-21T09:58:00.000Z",
+          upsert:[{key:"TIDE_DEPENDENT" as const,valueSchemaVersion:1 as const,value:{}}],remove:[]},
+        {kind:"PROBLEM_CHARACTERISTICS_PATCH" as const,operationId:"00000000-0000-4000-8000-000000000066",
+          problemId:"00000000-0000-4000-8000-000000000067",expectedRevision:3,
+          observedAt:"2026-09-21T09:59:00.000Z",
+          upsert:[{key:"LANDING" as const,valueSchemaVersion:1 as const,value:{stars:2 as const}}],remove:[]},
+      ]};
+    expect(RockdevOfflineSyncBatchV6Schema.parse(batch).operations).toHaveLength(2);
+    expect(()=>RockdevOfflineSyncBatchV6Schema.parse({...batch,operations:[{
+      ...batch.operations[0]!,expectedRevision:6,
+    }]})).toThrow(/target revision/u);
+  });
+
+  it("binds workspace-v9 problems to the exact projected assigned Boulder",()=>{
+    const boulderId="00000000-0000-4000-8000-000000000071";
+    const sourceBoulderFeatureId="00000000-0000-4000-8000-000000000072";
+    const problemId="00000000-0000-4000-8000-000000000073";
+    const observedAt="2026-09-21T10:00:00.000Z";
+    const workspace={schemaVersion:9 as const,contract:ROCKDEV_OFFLINE_V9_CONTRACT,
+      fieldSchemaVersion:"rockdev-field-v5" as const,generatedAt:observedAt,projectId:"rockdev-field-v5",projectVersion:8,
+      placeAssignments:[{assignmentId:"00000000-0000-4000-8000-000000000074",placeId:boulderId,placeKind:"BOULDER" as const,
+        projectId:"rockdev-field-v5",sourceFeatureId:sourceBoulderFeatureId,
+        projectionId:"00000000-0000-4000-8000-000000000075",assignedAt:observedAt}],
+      mapCatalog:null,placeHierarchy:{rootPlaceIds:[boulderId],truncated:false,generatedAt:observedAt,places:[{
+        placeId:boulderId,kind:"BOULDER" as const,featureKind:"BOULDER" as const,name:"Offline boulder",
+        parentPlaceId:null,depth:0,lifecycle:"DEVELOPMENT_ADVANCED" as const,source:"DIRECT" as const,
+        aggregateRevision:4,geometryRevision:2,management:{renameMode:"DIRECT" as const,
+          deletion:{status:"ALLOWED" as const,blockers:[] as []}},
+        createdAt:observedAt,updatedAt:observedAt,location:{type:"Point" as const,coordinates:[-8.5,40]},
+        positionSource:"GPS" as const,originatingCandidateId:null,characteristics:[]}]},
+      limits:{maximumPortablePackBytes:17_179_869_184 as const,maximumPortablePackEntries:58 as const,
+        maximumRegionalCacheTiles:20_000 as const,maximumPackZoom:19 as const,portablePackRetentionDays:7 as const,
+        routingGraphMaximumBytes:67_108_864 as const,mobileDataAllowedByDefault:false as const},
+      problems:[{problemId,sourceFeatureId:problemId,boulderId,sourceBoulderFeatureId,projectId:"rockdev-field-v5",
+        projectionId:"00000000-0000-4000-8000-000000000076",stableCode:"R001",name:"Offline problem",
+        metadataRevision:2,characteristics:[{key:"LANDING" as const,valueSchemaVersion:1 as const,resolution:"DIRECT" as const,
+          sourceSubject:{kind:"PROBLEM" as const,subjectId:problemId},observedAt,value:{stars:3 as const}}]}]};
+    expect(RockdevOfflineWorkspaceManifestV9Schema.parse(workspace).problems[0]?.problemId).toBe(problemId);
+    expect(()=>RockdevOfflineWorkspaceManifestV9Schema.parse({...workspace,problems:[{
+      ...workspace.problems[0]!,sourceBoulderFeatureId:"00000000-0000-4000-8000-000000000077",
+    }]})).toThrow(/projected identity/u);
   });
 });

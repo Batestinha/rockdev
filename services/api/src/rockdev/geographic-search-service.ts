@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import {
   canonicalJson, normalizeSearchText, normalizeSearchQuery, GeographicOfflineRequestSchema,
   RockdevSearchQuerySchema, RockdevSearchResponseSchema,
+  RockdevSearchQueryV6Schema,RockdevSearchResponseV6Schema,
   type RockdevSearchQuery,
   type RockdevSearchResponse,
+  type RockdevSearchResponseV6,
 } from "@topomare/rockdev-contracts";
 import { geographicSearchEntry, geographicEntryFields as entryFields, loadGeographicSnapshot as activeSnapshot, loadGeographicRegion,
   type GeographicEntryRow as EntryRow } from "@topomare/rockdev-map-delivery";
@@ -33,7 +35,7 @@ function readCursor(cursor: string | undefined, snapshotId: string, scope: strin
 
 /** Called within the API's rockdev.view authorization boundary; the Rockdev branch retains domain authorization. */
 export class GeographicSearchService {
-  constructor(private readonly pool: DatabasePool, private readonly places: Pick<RockdevPlaceService, "browse">) {}
+  constructor(private readonly pool:DatabasePool,private readonly places:Pick<RockdevPlaceService,"browse"|"browseV3">) {}
 
   async search(actorUserId: string, raw: unknown): Promise<RockdevSearchResponse> {
     const query = RockdevSearchQuerySchema.parse(raw);
@@ -62,6 +64,35 @@ export class GeographicSearchService {
       snapshot: null, coverage: "UNAVAILABLE", message: geographic.reason instanceof GeographicSearchError
         ? geographic.reason.message : "Geographic search is temporarily unavailable." };
     return RockdevSearchResponseSchema.parse(result);
+  }
+
+  async searchV6(actorUserId:string,raw:unknown):Promise<RockdevSearchResponseV6>{
+    const query=RockdevSearchQueryV6Schema.parse(raw);
+    const result:RockdevSearchResponseV6={schemaVersion:6,contract:"topomare.rockdev.search.v6",query,
+      rockdev:{state:"NOT_REQUESTED",entries:[],nextCursor:null,message:null},
+      geographic:{state:"NOT_REQUESTED",entries:[],nextCursor:null,message:null,snapshot:null,coverage:"UNAVAILABLE"}};
+    const branches=await Promise.allSettled([
+      query.scope==="GEOGRAPHIC"?Promise.resolve(undefined):this.places.browseV3(actorUserId,"SEARCH",{
+        q:query.q,includeArchived:query.includeArchived,limit:query.limit,characteristicFilters:query.characteristicFilters,
+        ...(query.kind?{kind:query.kind}:{}),...(query.lifecycle?{lifecycle:query.lifecycle}:{}),
+        ...(query.ancestorPlaceId?{ancestorPlaceId:query.ancestorPlaceId}:{}),
+        ...(query.rockdevCursor?{cursor:query.rockdevCursor}:{}),
+      }),
+      query.scope==="ROCKDEV"?Promise.resolve(undefined):this.geographic(query),
+    ]);
+    const places=branches[0]!,geographic=branches[1]!;
+    if(places.status==="fulfilled"&&places.value)result.rockdev={state:"READY",
+      entries:places.value.places.map(place=>({origin:"ROCKDEV",place})),nextCursor:places.value.nextCursor,message:null};
+    else if(places.status==="rejected"){
+      if(places.reason?.code==="permission_denied")throw places.reason;
+      result.rockdev={state:"UNAVAILABLE",entries:[],nextCursor:null,
+        message:places.reason?.code==="invalid_cursor"?"The Rockdev results changed. Refresh the search.":"Rockdev place search is temporarily unavailable."};
+    }
+    if(geographic.status==="fulfilled"&&geographic.value)result.geographic=geographic.value;
+    else if(geographic.status==="rejected")result.geographic={state:"UNAVAILABLE",entries:[],nextCursor:null,
+      snapshot:null,coverage:"UNAVAILABLE",message:geographic.reason instanceof GeographicSearchError
+        ?geographic.reason.message:"Geographic search is temporarily unavailable."};
+    return RockdevSearchResponseV6Schema.parse(result);
   }
 
   private async geographic(query: RockdevSearchQuery): Promise<RockdevSearchResponse["geographic"]> {

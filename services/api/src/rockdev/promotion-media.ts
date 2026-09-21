@@ -1,4 +1,8 @@
-import { CatalogProblemSafetyV2Schema, RockdevPlacePromotionMediaSchema, type CatalogProposalEnvelopeV2 } from "@topomare/rockdev-contracts";
+import {
+  CatalogCharacteristicV3Schema,
+  RockdevPlacePromotionMediaSchema,
+  type CatalogProposalEnvelopeV3,
+} from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { RockdevPromotionError } from "./promotion-service.js";
 
@@ -34,13 +38,17 @@ interface LineRow {
   grade_system: string | null;
   grade_value: string | null;
   description: string | null;
-  fall_zone: number | null;
-  crashpad_count: string | null;
-  sitpad_count: string | null;
   metadata_revision: string;
   target_catalog_entity_id: string | null;
   base_catalog_version: number | null;
   state: "ACTIVE" | "WITHDRAWN";
+}
+
+interface CharacteristicRow {
+  topo_line_id: string;
+  key: string;
+  value_schema_version: number;
+  payload: unknown;
 }
 
 interface ExportRow {
@@ -66,6 +74,7 @@ export interface PromotionMediaAggregate {
   lines: LineRow[];
   exports: ExportRow[];
   mappings: ExportMappingRow[];
+  characteristics: CharacteristicRow[];
 }
 
 function selectedExports(aggregate: PromotionMediaAggregate): Map<string, ExportRow> {
@@ -172,7 +181,7 @@ export function derivePlacePromotionMedia(aggregate: PromotionMediaAggregate, vi
   if (blockers.length > 0) throw new RockdevPromotionError("snapshot_not_ready",blockers[0]!.detail);
   const { photos, drawings, lines } = aggregate;
   const exportByDrawing = selectedExports(aggregate);
-  const changes: CatalogProposalEnvelopeV2["changes"] = [];
+  const changes: CatalogProposalEnvelopeV3["changes"] = [];
   for (const line of lines.filter((candidate) => candidate.state === "ACTIVE")) {
     const drawing = drawings.find((candidate) => candidate.id === line.drawing_document_id)!;
     const photo = photos.find((candidate) => candidate.protected_photo_id === drawing.photo_id)!;
@@ -190,11 +199,10 @@ export function derivePlacePromotionMedia(aggregate: PromotionMediaAggregate, vi
       ...(line.grade_system ? { gradeSystem: line.grade_system } : {}),
       ...(line.grade_value ? { gradeValue: line.grade_value } : {}),
       ...(line.description ? { description: line.description } : {}),
-      ...(line.fall_zone == null ? {} : { safety: CatalogProblemSafetyV2Schema.parse({
-        fallZone: line.fall_zone,
-        crashpadCount: line.crashpad_count == null ? null : Number(line.crashpad_count),
-        sitpadCount: line.sitpad_count == null ? null : Number(line.sitpad_count),
-      }) }),
+      characteristics:aggregate.characteristics.filter(value=>value.topo_line_id===line.id)
+        .map(value=>CatalogCharacteristicV3Schema.parse({key:value.key,
+          valueSchemaVersion:value.value_schema_version,resolution:"DIRECT",value:value.payload}))
+        .sort((left,right)=>left.key.localeCompare(right.key)),
       visibility,
     });
   }
@@ -227,7 +235,7 @@ export function derivePlacePromotionMedia(aggregate: PromotionMediaAggregate, vi
   const acceptedPhotos = photos.filter((photo) => photo.protected_photo_id !== null && photo.blob_id !== null
     && photo.blob_sha256 !== null && photo.canonical_pixel_sha256 !== null
     && photo.deleted_at === null && photo.purged_at === null);
-  const provenance: CatalogProposalEnvelopeV2["provenance"] = [
+  const provenance: CatalogProposalEnvelopeV3["provenance"] = [
     ...acceptedPhotos.map((photo) => ({
       kind: "FIELD_OBSERVATION" as const,
       reference: `rockdev:photo:${photo.submission_id}`,
@@ -315,7 +323,7 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
           `
             SELECT id, drawing_document_id, semantic_layer_id,
                    drawpile_layer_id, label, problem_name, grade_system,
-                   grade_value, description, fall_zone, crashpad_count, sitpad_count, metadata_revision, target_catalog_entity_id,
+                   grade_value, description, metadata_revision, target_catalog_entity_id,
                    base_catalog_version, state
             FROM rockdev.topo_lines
             WHERE drawing_document_id = ANY($1::uuid[])
@@ -353,8 +361,18 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
           `,
           [exportIds],
         );
-  if ([photos.rows,drawings.rows,lines.rows,exports.rows,mappings.rows].some((rows) => rows.length > 1000)) {
+    const lineIds=lines.rows.map(line=>line.id);
+    const characteristics=lineIds.length===0
+      ? {rows:[] as CharacteristicRow[]}
+      : await client.query<CharacteristicRow>(`
+          SELECT topo_line_id,key::text,value_schema_version,payload
+          FROM rockdev.subject_characteristics
+          WHERE topo_line_id=ANY($1::uuid[]) AND status='ACTIVE'
+          ORDER BY topo_line_id,key LIMIT 1001
+        `,[lineIds]);
+  if ([photos.rows,drawings.rows,lines.rows,exports.rows,mappings.rows,characteristics.rows].some((rows) => rows.length > 1000)) {
     throw new RockdevPromotionError("snapshot_not_ready","selected media exceeds the bounded Catalog proposal");
   }
-  return { photos: photos.rows, drawings: drawings.rows, lines: lines.rows, exports: exports.rows, mappings: mappings.rows };
+  return { photos: photos.rows, drawings: drawings.rows, lines: lines.rows, exports: exports.rows,
+    mappings: mappings.rows, characteristics:characteristics.rows };
 }

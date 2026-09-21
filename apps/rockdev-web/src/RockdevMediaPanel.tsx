@@ -1,10 +1,15 @@
 import type {
+  CharacteristicFilter,
+  CharacteristicMutationValue,
+  CharacteristicReadValue,
+  CharacteristicStars,
   RockdevPlaceMediaResponse,
   RockdevPhotoRecord,
   RockdevTopoLineRecord,
 } from "@topomare/rockdev-contracts";
 import {
   RockdevPlaceMediaResponseSchema,
+  matchesCharacteristicFilters,
 } from "@topomare/rockdev-contracts";
 import {
   Alert,
@@ -15,7 +20,9 @@ import {
   Form,
   Image,
   Input,
+  InputNumber,
   Modal,
+  Select,
   Skeleton,
   Space,
   Tag,
@@ -40,6 +47,7 @@ import {
   RockdevMediaRequestError,
   authorizePhotoRead,
   createTopoLine,
+  patchTopoCharacteristics,
   updateTopoLine,
   deletePhoto,
   loadPlaceMedia,
@@ -47,7 +55,16 @@ import {
   startTopo,
 } from "./media-api.js";
 
-import {TopoProblemFields,TopoProblemDetails,type LineFields} from "./TopoProblemDetails.js";
+import {
+  TopoProblemFields,
+  TopoProblemDetails,
+  CharacteristicTags,
+  starOptions,
+  problemCharacteristicFields,
+  problemCharacteristicMutations,
+  problemMetadataChanged,
+  type LineFields,
+} from "./TopoProblemDetails.js";
 
 function reserveTopoTab(): Window | null {
   const tab=window.open("about:blank","_blank");
@@ -70,7 +87,13 @@ interface DeleteFields {
 }
 
 type MediaResponse = RockdevPlaceMediaResponse;
+type MediaBoulder = MediaResponse["boulders"][number];
 type PhotoAuthorization = Awaited<ReturnType<typeof authorizePhotoRead>>;
+
+function mediaBoulderCharacteristics(boulder: MediaBoulder): readonly CharacteristicReadValue[] {
+  const characteristics=(boulder as MediaBoulder&{characteristics?:unknown}).characteristics;
+  return Array.isArray(characteristics)?characteristics as CharacteristicReadValue[]:[];
+}
 
 export function RockdevMediaPanel({
   placeId,
@@ -91,7 +114,18 @@ export function RockdevMediaPanel({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [notice,setNotice]=useState<string>();
+  const [queuedProblemIds,setQueuedProblemIds]=useState<Set<string>>(()=>new Set());
   const [mediaQuery, setMediaQuery] = useState("");
+  const [problemFilterKeys,setProblemFilterKeys]=useState<Array<"LANDING"|"HIGHBALL"|"TIDE_DEPENDENT">>([]);
+  const [landingStars,setLandingStars]=useState<CharacteristicStars[]>([]);
+  const [minimumHighballHeight,setMinimumHighballHeight]=useState<number>();
+  const [usableTideHeight,setUsableTideHeight]=useState<number>();
+  const problemCharacteristicFilters=useMemo<CharacteristicFilter[]>(()=>problemFilterKeys.map(key=>key==="LANDING"
+    ?{key,...(landingStars.length?{acceptedStars:landingStars}:{})}:key==="HIGHBALL"
+      ?{key,...(minimumHighballHeight!==undefined?{minimumKnownHeightMetres:minimumHighballHeight}:{})}
+      :{key,...(usableTideHeight!==undefined?{usableAtHeightMetres:usableTideHeight}:{})}),
+  [problemFilterKeys,landingStars,minimumHighballHeight,usableTideHeight]);
   const [reloadVersion, setReloadVersion] = useState(0);
   const [deleteTarget, setDeleteTarget] = useState<RockdevPhotoRecord>();
   const [lineDocumentId, setLineDocumentId] = useState<string>();
@@ -103,6 +137,15 @@ export function RockdevMediaPanel({
   const [lineForm] = Form.useForm<LineFields>();
   const [deleteForm] = Form.useForm<DeleteFields>();
   const offline = useRockdevOffline();
+  const offlineProblems=useMemo(()=>offline.snapshot?.workspace.schemaVersion===9
+    ?new Map(offline.snapshot.workspace.problems.map(problem=>[problem.problemId,problem] as const))
+    :new Map(),[offline.snapshot]);
+  const projectedLine=useCallback((line:RockdevTopoLineRecord):RockdevTopoLineRecord=>{
+    if(offline.online)return line;
+    const problem=offlineProblems.get(line.id);
+    return problem?{...line,problemName:problem.name,label:problem.name,metadataRevision:problem.metadataRevision,
+      characteristics:problem.characteristics}:line;
+  },[offline.online,offlineProblems]);
   const uploadedRevision = useUploadedPhotoRevision();
   const reload = useCallback(() => setReloadVersion((value) => value + 1), []);
 
@@ -140,7 +183,7 @@ export function RockdevMediaPanel({
     let authorizationRefreshTimer: number | undefined;
     setLoading(true);
     setError(undefined);
-    const load = loadPlaceMedia(placeId, controller.signal);
+    const load=loadPlaceMedia(placeId,controller.signal,{boulderCharacteristicFilters:[],problemCharacteristicFilters});
     void load
       .then(async (result) => {
         if (controller.signal.aborted) return;
@@ -202,7 +245,7 @@ export function RockdevMediaPanel({
       controller.abort();
       if (authorizationRefreshTimer !== undefined) window.clearTimeout(authorizationRefreshTimer);
     };
-  }, [offline.online, placeId, reloadVersion, scopeId,refreshVersion,uploadedRevision]);
+  },[offline.online,placeId,reloadVersion,scopeId,refreshVersion,uploadedRevision,problemCharacteristicFilters]);
 
   useEffect(() => () => {
     for (const url of Object.values(photoUrls)) {
@@ -297,7 +340,12 @@ export function RockdevMediaPanel({
     }
   };
 
-  const lineRetry = useRef<{ signature: string; mutationId: string } | undefined>(undefined);
+  const lineRetry = useRef<{
+    signature: string;
+    metadataMutationId: string;
+    characteristicMutationId: string;
+    observedAt: string;
+  } | undefined>(undefined);
   const lineSaving = useRef(false);
   const submitLine = async () => {
     if (!lineDocumentId || lineSaving.current) return;
@@ -305,28 +353,82 @@ export function RockdevMediaPanel({
     let values: LineFields;
     try { values = await lineForm.validateFields(); } catch { lineSaving.current = false; return; }
     const gradeValue = values.gradeValue?.trim();
-    const safety={fallZone:values.fallZone!,crashpadCount:values.crashpadCount??null,
-      sitpadCount:values.sitpadRequired?values.sitpadCount!:null};
+    const desiredCharacteristics=problemCharacteristicMutations(values);
     const signature = JSON.stringify([lineDocumentId,editingLine?.id,editingLine?.metadataRevision,values]);
-    if (lineRetry.current?.signature !== signature) lineRetry.current = { signature, mutationId: crypto.randomUUID() };
+    if (lineRetry.current?.signature !== signature) lineRetry.current = {
+      signature,
+      metadataMutationId: crypto.randomUUID(),
+      characteristicMutationId: crypto.randomUUID(),
+      observedAt: new Date().toISOString(),
+    };
     // Reserve under the click's user activation; do not wait for network/provisioning to open a tab.
     if(!editingLine){if(launchTab.current&&!launchTab.current.closed)launchTab.current.close();launchTab.current=reserveTopoTab();}
-    setBusy(true);setError(undefined);
+    setBusy(true);setError(undefined);setNotice(undefined);
     try {
       if(editingLine){
-        await updateTopoLine(editingLine.id,{mutationId:lineRetry.current.mutationId,expectedRevision:editingLine.metadataRevision,
-          problemName:values.problemName,gradeValue:gradeValue||null,description:values.description,safety});
+        const current=new Map(editingLine.characteristics
+          .filter(value=>value.resolution==="DIRECT")
+          .map(value=>{
+            const mutation={key:value.key,valueSchemaVersion:value.valueSchemaVersion,
+              value:value.value} as CharacteristicMutationValue;
+            return [mutation.key,mutation] as const;
+          }));
+        const desired=new Map<CharacteristicMutationValue["key"],CharacteristicMutationValue>(
+          desiredCharacteristics.map(value=>[value.key,value]),
+        );
+        const upsert=desiredCharacteristics.filter(value=>JSON.stringify(current.get(value.key))!==JSON.stringify(value));
+        const remove=[...current.keys()].filter(key=>!desired.has(key));
+        if(!offline.online){
+          const workspace=offline.snapshot?.workspace,problem=offlineProblems.get(editingLine.id);
+          if(workspace?.schemaVersion!==9||!problem||!offline.unlocked)
+            throw new Error("Refresh and unlock a field-v5 workspace before editing problem characteristics offline");
+          if(upsert.length===0&&remove.length===0)throw new Error("The offline characteristic edit does not change any recorded value");
+          await offline.queueOperations([{kind:"PROBLEM_CHARACTERISTICS_PATCH",operationId:lineRetry.current.characteristicMutationId,
+            problemId:editingLine.id,expectedRevision:problem.metadataRevision,observedAt:lineRetry.current.observedAt,upsert,remove}]);
+          const reads=desiredCharacteristics.map(value=>({...value,resolution:"DIRECT" as const,
+            sourceSubject:{kind:"PROBLEM" as const,subjectId:editingLine.id},observedAt:lineRetry.current!.observedAt})) as CharacteristicReadValue[];
+          setMedia(existing=>existing?RockdevPlaceMediaResponseSchema.parse({...existing,boulders:existing.boulders.map(boulder=>({...boulder,
+            photos:boulder.photos.map(photo=>photo.drawing?{...photo,drawing:{...photo.drawing,
+              lines:photo.drawing.lines.map(line=>line.id===editingLine.id?{...line,characteristics:reads}:line)}}:photo)}))}):existing);
+          setQueuedProblemIds(existing=>new Set(existing).add(editingLine.id));
+          setNotice("Problem characteristics queued in the encrypted field-v5 workspace");
+        }else{
+          const metadataChanged=problemMetadataChanged(editingLine,values);
+          let expectedCharacteristicRevision=editingLine.metadataRevision;
+          if(metadataChanged){
+            const saved=await updateTopoLine(editingLine.id,{
+              mutationId:lineRetry.current.metadataMutationId,
+              expectedRevision:editingLine.metadataRevision,
+              problemName:values.problemName,
+              gradeValue:gradeValue||null,
+              description:values.description,
+            });
+            expectedCharacteristicRevision=saved.metadataRevision;
+          }
+          if(upsert.length>0||remove.length>0){
+            await patchTopoCharacteristics(editingLine.id,{
+              mutationId:lineRetry.current.characteristicMutationId,
+              expectedRevision:expectedCharacteristicRevision,
+              observedAt:lineRetry.current.observedAt,
+              upsert,
+              remove,
+            });
+          }
+        }
       } else {
         const saved=await createTopoLine(lineDocumentId, {
-          mutationId: lineRetry.current.mutationId,problemName: values.problemName,
-          ...(gradeValue ? { gradeSystem: "Font", gradeValue } : {}),description: values.description,safety,
+          mutationId: lineRetry.current.metadataMutationId,problemName: values.problemName,
+          ...(gradeValue ? { gradeSystem: "Font", gradeValue } : {}),description: values.description,
+          observedAt:lineRetry.current.observedAt,characteristics:desiredCharacteristics,
         });
         setLaunch({documentId:lineDocumentId,lineId:saved.lineId,state:"PREPARING"});
       }
-      setLineDocumentId(undefined);setEditingLine(undefined);lineRetry.current=undefined;lineForm.resetFields();reload();
+      setLineDocumentId(undefined);setEditingLine(undefined);lineRetry.current=undefined;lineForm.resetFields();
+      if(offline.online)reload();
     } catch (caught) {
       if(!editingLine&&launchTab.current&&!launchTab.current.closed){launchTab.current.close();launchTab.current=null;}
-      setMetadataConflict(caught instanceof RockdevMediaRequestError && caught.code === "metadata_revision_conflict");
+      setMetadataConflict(caught instanceof RockdevMediaRequestError &&
+        ["metadata_revision_conflict","revision_conflict"].includes(caught.code??""));
       setError(caught instanceof Error ? caught.message : "Could not save the problem");
     } finally {lineSaving.current=false;setBusy(false);}
   };
@@ -335,8 +437,9 @@ export function RockdevMediaPanel({
     setMetadataConflict(false);setError(undefined);
     setEditingLine(line);setLineDocumentId(documentId);lineRetry.current=undefined;
     lineForm.setFieldsValue({problemName:line.problemName,gradeValue:line.gradeValue,description:line.description??"",
-      fallZone:line.safety?.fallZone,crashpadCount:line.safety?.crashpadCount,
-      sitpadRequired:line.safety?.sitpadCount!=null,sitpadCount:line.safety?.sitpadCount});
+      landing:undefined,highball:false,highballHeightMetres:undefined,tideDependent:false,
+      tideMaximumHeightMetres:undefined,tideReferenceStation:undefined,
+      ...problemCharacteristicFields(line.characteristics)});
   };
 
   const loadLatestProblem = async () => {
@@ -397,6 +500,7 @@ export function RockdevMediaPanel({
   return (
     <Space direction="vertical" size="middle" className="site-detail-stack">
       <Typography.Paragraph>1. Add a field photo. 2. Start a topo and name its climbing lines. 3. Draw each line in Drawpile. 4. Verify the export. The Catalog tab shows when the photo and topo are ready for review.</Typography.Paragraph>
+      {notice?<Alert type="success" showIcon message={notice}/>:null}
       {error && !lineDocumentId ? <Alert type="error" showIcon message="Boulder media request failed" description={error} /> : null}
       {launch?<Alert showIcon type={launch.state==="FAILED"?"warning":"info"}
         message={launch.state==="PREPARING"?"Preparing your drawing…":launch.state==="BLOCKED"?"Your problem is saved. Open the topo editor to draw it.":"Editor preparation needs attention"}
@@ -416,6 +520,17 @@ export function RockdevMediaPanel({
           onChange={(event) => setMediaQuery(event.target.value)}
         />
       ) : null}
+      <Space wrap align="start">
+        <Select mode="multiple" aria-label="Filter problems by characteristics" placeholder="All problem characteristics"
+          style={{minWidth:260}} value={problemFilterKeys} onChange={values=>setProblemFilterKeys(values)}
+          options={[{value:"LANDING",label:"Landing recorded"},{value:"HIGHBALL",label:"Highball"},{value:"TIDE_DEPENDENT",label:"Tide dependent"}]}/>
+        {problemFilterKeys.includes("LANDING")?<Select mode="multiple" aria-label="Accepted landing stars" placeholder="Any landing stars"
+          style={{minWidth:220}} value={landingStars} onChange={values=>setLandingStars(values)} options={starOptions.map(option=>({...option}))}/>:null}
+        {problemFilterKeys.includes("HIGHBALL")?<InputNumber<number> min={0.01} max={100} step={0.1} value={minimumHighballHeight??null}
+          onChange={value=>setMinimumHighballHeight(value??undefined)} placeholder="Minimum known height" addonAfter="m"/>:null}
+        {problemFilterKeys.includes("TIDE_DEPENDENT")?<InputNumber<number> min={0} max={20} step={0.1} value={usableTideHeight??null}
+          onChange={value=>setUsableTideHeight(value??undefined)} placeholder="Usable at tide" addonAfter="m"/>:null}
+      </Space>
       {!media || media.boulders.length === 0 ? (
         <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No boulders have been accepted for this location." />
       ) : visibleBoulders.length === 0 ? (
@@ -436,6 +551,8 @@ export function RockdevMediaPanel({
             children: (
               <Space direction="vertical" size="middle" className="site-detail-stack">
                 {boulder.notes ? <Typography.Paragraph>{boulder.notes}</Typography.Paragraph> : null}
+                {mediaBoulderCharacteristics(boulder).length
+                  ?<CharacteristicTags values={mediaBoulderCharacteristics(boulder)}/>:null}
                 <BoulderPhotoUploads boulderId={boulder.id} canAdd={media.capabilities.canAddPhoto}
                   available={media.acceptsNewBoulderMedia} photos={boulder.photos} />
                 {boulder.photos.length === 0 ? (
@@ -458,8 +575,15 @@ export function RockdevMediaPanel({
                           )}
                         </div>
                         <Space direction="vertical" className="site-detail-stack">
-                          {photo.drawing?.lines.filter(line=>line.state==="ACTIVE").map(line=><TopoProblemDetails key={line.id} line={line}
-                            onEdit={offline.online&&media.capabilities.canDrawTopo&&!busy?()=>editProblem(photo.drawing!.id,line):undefined}/>)}
+                          {photo.drawing?.lines.filter(line=>line.state==="ACTIVE"&&
+                            matchesCharacteristicFilters(projectedLine(line).characteristics,problemCharacteristicFilters)).map(line=>{
+                            const displayed=projectedLine(line);
+                            const canEditOnline=offline.online&&media.capabilities.canDrawTopo&&!busy;
+                            const canEditOffline=!offline.online&&offline.unlocked&&offlineProblems.has(line.id)&&
+                              !queuedProblemIds.has(line.id)&&!busy;
+                            return <TopoProblemDetails key={line.id} line={displayed}
+                              onEdit={canEditOnline||canEditOffline?()=>editProblem(photo.drawing!.id,displayed):undefined}/>;
+                          })}
                           <Space wrap>
                             <Tag>{photo.source === "DIRECT" ? "Web upload" : "Mergin intake"}</Tag>
                             <Tag color={photo.frozen ? "purple" : "green"}>
@@ -606,7 +730,9 @@ export function RockdevMediaPanel({
           description="Loading the latest saved details will replace them. Review the current details, then make your changes again."
           action={<Button loading={busy} onClick={() => void loadLatestProblem()}>Load latest saved details</Button>} /> : null}
         <Form<LineFields> form={lineForm} layout="vertical" className="line-form">
-          <TopoProblemFields/>
+        <TopoProblemFields metadataDisabled={!offline.online&&editingLine!==undefined}/>
+        {!offline.online&&editingLine?<Alert type="info" showIcon message="Offline field edit"
+          description="Problem identity, name, grade, and description stay immutable in the field file. This queues characteristics only."/>:null}
         </Form>
       </Modal>
     </Space>

@@ -1,9 +1,9 @@
 import {
-  ROCKDEV_OFFLINE_SYNC_V5_CONTRACT,
-  RockdevOfflineOperationV5Schema,
+  ROCKDEV_OFFLINE_SYNC_V6_CONTRACT,
+  RockdevOfflineOperationV6Schema,
   type RockdevOfflineObjectManifestV1,
-  type RockdevOfflineOperationV5,
-  type RockdevOfflineSyncBatchV5,
+  type RockdevOfflineOperationV6,
+  type RockdevOfflineSyncBatchV6,
   type RockdevPlaceMediaResponse,
 } from "@topomare/rockdev-contracts";
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
@@ -62,7 +62,7 @@ interface RockdevOfflineController {
   cacheProtectedObject(objectId: string, bytes: Uint8Array): Promise<void>;
   protectedObject(objectId: string): Promise<Uint8Array | undefined>;
   queueOperations(
-    operations: RockdevOfflineOperationV5[],
+    operations: RockdevOfflineOperationV6[],
     objects?: QueuedObject[],
   ): Promise<RockdevQueuedOfflineBatch>;
   sync(): Promise<void>;
@@ -209,13 +209,13 @@ export function RockdevOfflineProvider({
   }, [saveSnapshot, snapshot]);
 
   const queueOperations = useCallback(async (
-    operations: RockdevOfflineOperationV5[],
+    operations: RockdevOfflineOperationV6[],
     objects: QueuedObject[] = [],
   ) => {
     const store = storeRef.current;
     const current = snapshot;
     if (!store || !current) throw new Error("Unlock RockDev offline access before editing without a connection");
-    if (current.workspace.schemaVersion !== 8) {
+    if (current.workspace.schemaVersion !== 9) {
       throw new Error("Connect and refresh this saved workspace before creating new field work. Existing queued changes remain available.");
     }
     if (current.workspace.projectId === null || current.workspace.projectVersion === null) {
@@ -227,13 +227,13 @@ export function RockdevOfflineProvider({
       baseProjectVersion: current.workspace.projectVersion, createdAt: new Date().toISOString(),
       objects: objects.map((object) => object.manifest),
     };
-    const batch: RockdevOfflineSyncBatchV5 = {
-      schemaVersion: 5,
-      contract: ROCKDEV_OFFLINE_SYNC_V5_CONTRACT,
-      fieldSchemaVersion: "rockdev-field-v4",
+    const batch: RockdevOfflineSyncBatchV6 = {
+      schemaVersion: 6,
+      contract: ROCKDEV_OFFLINE_SYNC_V6_CONTRACT,
+      fieldSchemaVersion: "rockdev-field-v5",
       ...shared,
       submissionState: "NEVER_ATTEMPTED",
-      operations: operations.map((operation) => RockdevOfflineOperationV5Schema.parse(operation)),
+      operations: operations.map((operation) => RockdevOfflineOperationV6Schema.parse(operation)),
     };
     for (const object of objects) await store.putProtectedObject(object.manifest.objectId, object.bytes);
     await store.enqueue(batch);
@@ -263,7 +263,7 @@ export function RockdevOfflineProvider({
       const connection = (navigator as Navigator & { connection?: { type?: string } }).connection;
       for (const batch of await store.pendingBatches()) {
         if (storeRef.current !== store) break;
-        if(batch.schemaVersion!==5){failed=true;setStatus('Retained work from a retired field project needs administrator reconciliation. The original batch and media remain saved.');continue;}
+        if(batch.schemaVersion!==5&&batch.schemaVersion!==6){failed=true;setStatus('Retained work from a retired field project needs administrator reconciliation. The original batch and media remain saved.');continue;}
         if (!mobileAllowed && connection?.type === "cellular" &&
             batch.objects.some((object) => object.byteSize >= 5 * 1024 * 1024)) {
           waitingForWifi = true;
@@ -280,10 +280,10 @@ export function RockdevOfflineProvider({
             for (const object of batch.objects) {
               const bytes = await store.getProtectedObject(object.objectId);
               if (!bytes) throw new Error(`Protected offline object ${object.objectId} is missing`);
-              await uploadOfflineObject(batch.batchId, object.objectId, bytes);
+              await uploadOfflineObject(batch.batchId, object.objectId, bytes,batch.schemaVersion);
             }
           }
-          await store.recordBatchReceipt(batch.batchId, await loadOfflineBatchStatus(batch.batchId));
+          await store.recordBatchReceipt(batch.batchId, await loadOfflineBatchStatus(batch.batchId,batch.schemaVersion));
         } catch (error) {
           failed = true;
           const message = error instanceof Error ? error.message : "Offline synchronization failed";

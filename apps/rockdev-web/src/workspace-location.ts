@@ -1,8 +1,8 @@
 export type MainView='map'|'browse';
 export type WorkspacePanelSection='discovery'|'offline'|'administration'|null;
-export interface WorkspaceLocation {view:MainView;panel:WorkspacePanelSection;place:string|undefined;candidate:string|undefined;tab:'overview'|'media'|'sync'|'catalog'}
+export interface WorkspaceLocation {view:MainView;panel:WorkspacePanelSection;place:string|undefined;candidate:string|undefined;tab:'overview'|'access'|'media'|'sync'|'catalog'}
 const panels=['discovery','offline','administration'] as const;
-const tabs=['overview','media','sync','catalog'] as const;
+const tabs=['overview','access','media','sync','catalog'] as const;
 export function readWorkspaceLocation(url:URL):WorkspaceLocation {
   const q=url.searchParams,legacy=q.get('workspace');
   const requestedView=q.get('view');

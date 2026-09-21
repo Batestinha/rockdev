@@ -22,13 +22,13 @@
       "projectName": "rockdev-field-v2",
       "fieldSchemaVersion": "rockdev-field-v2",
       "state": "disabled",
-      "disableReason": "Replaced by physical-object field-v4; history retained",
+      "disableReason": "Replaced by characteristic-capable field-v5; history retained",
       "memberships": [
         {
           "topomareUserId": "00000000-0000-4000-8000-000000000002",
           "role": "writer",
           "state": "revoked",
-          "revokeReason": "Use physical-object field-v4"
+          "revokeReason": "Use characteristic-capable field-v5"
         }
       ]
     },
@@ -37,13 +37,13 @@
       "projectName": "rockdev-field-v3",
       "fieldSchemaVersion": "rockdev-field-v3",
       "state": "disabled",
-      "disableReason": "Replaced by physical-object field-v4; history retained",
+      "disableReason": "Replaced by characteristic-capable field-v5; history retained",
       "memberships": [
         {
           "topomareUserId": "00000000-0000-4000-8000-000000000002",
           "role": "writer",
           "state": "revoked",
-          "revokeReason": "Use physical-object field-v4"
+          "revokeReason": "Use characteristic-capable field-v5"
         }
       ]
     },
@@ -51,6 +51,21 @@
       "localProjectId": "rockdev-field-v4",
       "projectName": "rockdev-field-v4",
       "fieldSchemaVersion": "rockdev-field-v4",
+      "state": "active",
+      "disableReason": null,
+      "memberships": [
+        {
+          "topomareUserId": "00000000-0000-4000-8000-000000000002",
+          "role": "writer",
+          "state": "active",
+          "revokeReason": null
+        }
+      ]
+    },
+    {
+      "localProjectId": "rockdev-field-v5",
+      "projectName": "rockdev-field-v5",
+      "fieldSchemaVersion": "rockdev-field-v5",
       "state": "active",
       "disableReason": null,
       "memberships": [

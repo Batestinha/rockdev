@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { canonicalJson } from "@topomare/rockdev-contracts";
+import { canonicalJson, type RockdevPlaceLifecycle } from "@topomare/rockdev-contracts";
 import type { Pool, PoolClient } from "pg";
 import type { MerginCredentialLeaseProvider } from "../platform-mergin-credential-lease-provider.js";
 import { hasUnresolvedPlaceCommand } from "./mergin-publication-guards.js";
 import {
   FieldProjectionSnapshotSchema,
+  FieldProjectionSnapshotV4Schema,
   PublicationCommitUncertainError,
   TerminalPublicationError,
   merginProjectPublishLock,
@@ -38,7 +39,7 @@ interface MissingAncestorRow {
   kind: "REGION" | "AREA" | "SECTOR";
   parent_id: string | null;
   name: string;
-  lifecycle: FieldProjectionSnapshot["lifecycle"];
+  lifecycle: RockdevPlaceLifecycle;
   aggregate_revision: string;
   geometry_revision: string;
   created_by: string;
@@ -444,7 +445,7 @@ export class MerginFieldProjectionPublisherService {
     `);
     for (const parent of missing.rows) {
       const intentId = randomUUID();
-      const snapshot = FieldProjectionSnapshotSchema.parse({
+      const snapshot = FieldProjectionSnapshotV4Schema.parse({
         schemaVersion: 4,
         fieldSchemaVersion: parent.field_schema_version,
         projectionIntentId: intentId,

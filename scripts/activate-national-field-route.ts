@@ -11,18 +11,16 @@ const pool=createDatabasePool(credential.databaseUrl),c=await pool.connect();try
   await c.query('BEGIN');await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:field-project-route',0))");
   const template=(await c.query<{manifest_sha256:string;native_version:number}>(`SELECT p.manifest_sha256,p.native_version FROM rockdev.field_template_publications p
     JOIN rockdev.mergin_projects project ON project.id=p.project_id
-    WHERE p.project_id='rockdev-field-v4' AND project.enabled AND EXISTS(SELECT 1 FROM rockdev.intake_batches b
-      WHERE b.project_id=p.project_id AND b.project_version=p.native_version AND b.field_schema_version='rockdev-field-v4'
+    WHERE p.project_id='rockdev-field-v5' AND project.enabled AND EXISTS(SELECT 1 FROM rockdev.intake_batches b
+      WHERE b.project_id=p.project_id AND b.project_version=p.native_version AND b.field_schema_version='rockdev-field-v5'
         AND b.finalized_at IS NOT NULL AND b.quarantined_count=0)`)).rows[0];
-  if(!template)throw new Error('field-v4 template needs finalized native intake before route activation');
+  if(!template)throw new Error('field-v5 template needs finalized native intake before route activation');
   const id=discoveryUuid('national-field-route:'+template.manifest_sha256);
   if(!(await c.query('SELECT id FROM rockdev.field_project_route_events WHERE id=$1',[id])).rowCount){
-    await c.query("SELECT rockdev.record_field_project_route($1,'rockdev-field-v3','rockdev-field-v3',false,$2,$3)",[
-      discoveryUuid(id+':retain-old-reader'),actor,'Physical places field-v4 cutover; retained v3 field history remains readable']);
-    // The existing database function independently requires every active-place
-    // projection to be applied. A failure rolls back both route changes.
-    await c.query("SELECT rockdev.record_field_project_route($1,'rockdev-field-v4','rockdev-field-v4',true,$2,$3)",[
-      id,actor,'National field-v4 template and active-place projection backfill verified']);
+    // Field-v4 remains admitted while its encrypted queues drain. Current
+    // clients and new assignments prefer the separately activated v5 route.
+    await c.query("SELECT rockdev.record_field_project_route($1,'rockdev-field-v5','rockdev-field-v5',true,$2,$3)",[
+      id,actor,'National field-v5 template and complete subject projection backfill verified']);
   }
-  await c.query('COMMIT');console.log(JSON.stringify({projectId:'rockdev-field-v4',routeEventId:id,nativeVersion:template.native_version}));
+  await c.query('COMMIT');console.log(JSON.stringify({projectId:'rockdev-field-v5',routeEventId:id,nativeVersion:template.native_version}));
 }catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();await pool.end();}

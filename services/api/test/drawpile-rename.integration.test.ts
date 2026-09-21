@@ -26,10 +26,10 @@ describe.skipIf(!file)("native rename command lifecycle against PostgreSQL",()=>
       const photo=await service.completeUpload(actor,upload.uploadId,{});
       const drawing=await service.startTopo(actor,photo.photoId,{expectedBackgroundPixelSha256:pixel});
       const created=await service.createLine(actor,drawing.drawingDocumentId,{mutationId:randomUUID(),problemName:"Fixture problem",
-        description:"Sit start; top out.",safety:{fallZone:2,crashpadCount:null,sitpadCount:null}});
+        description:"Sit start; top out.",observedAt:new Date().toISOString(),characteristics:[]});
 
       await service.updateLine(actor,created.lineId,{mutationId:randomUUID(),expectedRevision:1,problemName:"New title",
-       gradeValue:null,description:"Updated description",safety:{fallZone:2,crashpadCount:null,sitpadCount:null}});
+       gradeValue:null,description:"Updated description"});
       await owner.query("RESET ROLE");
       const session="01j5a7b8c9d0e1f2g3h4jkmnpq";
       const agent={
@@ -56,7 +56,7 @@ describe.skipIf(!file)("native rename command lifecycle against PostgreSQL",()=>
       expect(first.command_topic).toBe("drawpile.route_layer.rename");
       expect((await owner.query("SELECT label,pending_rename_id FROM rockdev.topo_lines WHERE id=$1",[created.lineId])).rows[0]).toMatchObject({label:"Fixture problem",pending_rename_id:first.payload.renameId});
       const edit={mutationId:randomUUID(),expectedRevision:2,problemName:"New title",gradeValue:null,description:"Concurrent descriptive edit",
-        safety:{fallZone:3 as const,crashpadCount:4,sitpadCount:null}};
+       };
       await owner.query("SET LOCAL ROLE rockdev_api");await service.updateLine(actor,created.lineId,edit);await owner.query("RESET ROLE");
       const receipt={schemaVersion:1,status:"succeeded",commandTopic:first.command_topic,idempotencyKey:first.idempotency_key,
        payloadSha256:first.payload_sha256,drawingDocumentId:drawing.drawingDocumentId,drawpileSessionUlid:session,

@@ -7,6 +7,8 @@ import {
 } from "./common.js";
 import { RockdevGeoJsonPolygonSchema } from "./rockdev-map.js";
 import { CatalogStoredProposalEnvelopeSchema, CatalogVisibilitySchema } from "./catalog.js";
+import { CatalogCharacteristicV3Schema, CatalogProposalEnvelopeV3Schema } from "./catalog-v3.js";
+import { CharacteristicFilterListSchema, CharacteristicFilterQuerySchema, CharacteristicReadValueSchema, PlaceCharacteristicFilterQuerySchema } from "./characteristics.js";
 import { RockdevPhotoRecordSchema } from "./rockdev.js";
 
 export const ROCKDEV_PLACES_V2_CONTRACT = "topomare.rockdev.places.v2" as const;
@@ -18,6 +20,8 @@ export const ROCKDEV_PARENT_CANDIDATES_V2_CONTRACT =
   "topomare.rockdev.parent-candidates.v2" as const;
 export const ROCKDEV_PLACE_MEDIA_V2_CONTRACT =
   "topomare.rockdev.place-media.v2" as const;
+export const ROCKDEV_PLACE_MEDIA_V3_CONTRACT =
+  "topomare.rockdev.place-media.v3" as const;
 export const ROCKDEV_FIELD_PROJECTION_V1_CONTRACT =
   "topomare.rockdev.field-projection.v1" as const;
 
@@ -221,6 +225,34 @@ export const RockdevPlaceV4Schema = z.union([
 ]);
 export type RockdevPlaceV4 = z.infer<typeof RockdevPlaceV4Schema>;
 
+// v4 remains the immutable pre-characteristics place codec. Active reads use
+// v5 so adding registry entries never changes the meaning of retained v4 data.
+export const ROCKDEV_PLACES_V5_CONTRACT = "topomare.rockdev.places.v5" as const;
+export const RockdevPlaceV5Schema = z.union([
+  RockdevPlaceV4Schema.options[0].innerType().extend({
+    characteristics: z.array(CharacteristicReadValueSchema).max(32),
+  }).superRefine((place, context) => {
+    if ((place.parentPlaceId === null) !== (place.depth === 0)) context.addIssue({code:"custom", message:"root places have depth zero"});
+    if ((place.kind === "REGION" || place.kind === "SEARCH_AREA") && place.parentPlaceId !== null) context.addIssue({code:"custom", message:"Regions and search areas have no parent"});
+    if ((place.footprintMode === "PROVISIONAL") !== (place.provisionalReason !== undefined)) context.addIssue({code:"custom", message:"provisional footprints require their reason"});
+    if (place.kind === "SEARCH_AREA" && !["POTENTIAL_UNVISITED", "BUSTED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"search areas can only be Potential or Busted"});
+    if (place.kind !== "SEARCH_AREA" && !["DEVELOPMENT_STARTED", "DEVELOPMENT_ADVANCED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"group stage is derived from its physical descendants"});
+  }),
+  RockdevPlaceV4Schema.options[1].innerType().extend({
+    characteristics: z.array(CharacteristicReadValueSchema).max(32),
+  }).superRefine((place, context) => {
+    if ((place.parentPlaceId === null) !== (place.depth === 0)) context.addIssue({code:"custom", message:"root places have depth zero"});
+    if ((place.location === null) !== (place.positionSource === null)) context.addIssue({code:"custom", message:"location and position source must be supplied together"});
+  }),
+]).superRefine((place, context) => {
+  const keys = place.characteristics.map((value) => value.key);
+  if (new Set(keys).size !== keys.length || keys.some((key) => key !== "TIDE_DEPENDENT")) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["characteristics"],
+      message: "places expose unique applicable characteristics only" });
+  }
+});
+export type RockdevPlaceV5 = z.infer<typeof RockdevPlaceV5Schema>;
+
 export const RockdevPlaceArchiveQuerySchema = z.union([
   z.boolean(), z.enum(["true","false"]).transform(value => value === "true"),
 ]).default(false);
@@ -230,6 +262,7 @@ export const RockdevPlaceTreeQuerySchema = z.object({
   maximumDepth: z.coerce.number().int().min(0).max(32).default(4),
   includeArchived: RockdevPlaceArchiveQuerySchema,
   limit: z.coerce.number().int().min(1).max(5_000).default(1_000),
+  characteristicFilters:PlaceCharacteristicFilterQuerySchema,
 }).strict();
 
 export const RockdevPlaceViewportQuerySchema = z.object({
@@ -240,6 +273,7 @@ export const RockdevPlaceViewportQuerySchema = z.object({
   north: z.coerce.number().min(-90).max(90),
   zoom: z.coerce.number().min(0).max(24),
   limit: z.coerce.number().int().min(1).max(5_000).default(2_000),
+  characteristicFilters:PlaceCharacteristicFilterQuerySchema,
 }).strict().superRefine((query, context) => {
   if (query.west >= query.east || query.south >= query.north) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: "place viewport is inverted" });
@@ -252,10 +286,17 @@ export const RockdevPlaceViewportQuerySchema = z.object({
 export const RockdevPlaceFeedResponseV2Schema = z.object({
   schemaVersion:z.literal(2),contract:z.literal(ROCKDEV_PLACES_V2_CONTRACT),places:z.array(RockdevPlaceV2Schema).max(5000),truncated:z.boolean(),
 }).strict();
-export const RockdevPlaceFeedResponseSchema = z.object({
+export const RockdevPlaceFeedResponseV4Schema = z.object({
   schemaVersion: z.literal(4),
   contract: z.literal(ROCKDEV_PLACES_V4_CONTRACT),
   places: z.array(RockdevPlaceV4Schema).max(5_000),
+  truncated: z.boolean(),
+}).strict();
+export type RockdevPlaceFeedResponseV4 = z.infer<typeof RockdevPlaceFeedResponseV4Schema>;
+export const RockdevPlaceFeedResponseSchema = z.object({
+  schemaVersion: z.literal(5),
+  contract: z.literal(ROCKDEV_PLACES_V5_CONTRACT),
+  places: z.array(RockdevPlaceV5Schema).max(5_000),
   truncated: z.boolean(),
 }).strict();
 export type RockdevPlaceFeedResponse = z.infer<typeof RockdevPlaceFeedResponseSchema>;
@@ -464,7 +505,7 @@ export const RockdevPlaceMediaBoulderSchema = z.object({
   photos: z.array(RockdevPhotoRecordSchema).max(1_000),
 }).strict();
 
-export const RockdevPlaceMediaResponseSchema = z.object({
+export const RockdevPlaceMediaResponseV2Schema = z.object({
   schemaVersion: z.literal(2),
   contract: z.literal(ROCKDEV_PLACE_MEDIA_V2_CONTRACT),
   placeId: UuidSchema,
@@ -487,6 +528,29 @@ export const RockdevPlaceMediaResponseSchema = z.object({
     });
   }
 });
+export const RockdevPlaceMediaQueryV3Schema=z.object({
+  boulderCharacteristicFilters:PlaceCharacteristicFilterQuerySchema,
+  problemCharacteristicFilters:CharacteristicFilterQuerySchema,
+}).strict().superRefine((query,context)=>{
+  if(query.problemCharacteristicFilters.some(filter=>!["LANDING","HIGHBALL","TIDE_DEPENDENT"].includes(filter.key)))
+    context.addIssue({code:z.ZodIssueCode.custom,path:["problemCharacteristicFilters"],message:"Problem media filters accept problem characteristics only"});
+});
+export type RockdevPlaceMediaQueryV3=z.infer<typeof RockdevPlaceMediaQueryV3Schema>;
+export const RockdevPlaceMediaBoulderV3Schema=RockdevPlaceMediaBoulderSchema.extend({
+  characteristics:z.array(CharacteristicReadValueSchema).max(32),
+}).strict();
+export const RockdevPlaceMediaResponseV3Schema=RockdevPlaceMediaResponseV2Schema.innerType().extend({
+  schemaVersion:z.literal(3),contract:z.literal(ROCKDEV_PLACE_MEDIA_V3_CONTRACT),
+  boulders:z.array(RockdevPlaceMediaBoulderV3Schema).max(2_000),
+  filters:z.object({boulderCharacteristics:CharacteristicFilterListSchema,
+    problemCharacteristics:CharacteristicFilterListSchema}).strict(),
+}).strict().superRefine((response,context)=>{
+  if(response.scopeKind==="BOULDER"&&(response.boulders.length!==1||response.boulders[0]?.id!==response.placeId))
+    context.addIssue({code:z.ZodIssueCode.custom,path:["boulders"],message:"a Boulder media response contains only its selected Boulder"});
+});
+export const RockdevPlaceMediaResponseSchema=z.union([
+  RockdevPlaceMediaResponseV2Schema,RockdevPlaceMediaResponseV3Schema,
+]);
 export type RockdevPlaceMediaResponse = z.infer<typeof RockdevPlaceMediaResponseSchema>;
 
 export const RockdevFieldProjectionStatusSchema = z.enum([
@@ -583,7 +647,7 @@ export const RockdevPlaceDeleteRequestSchema = z.object({
 export type RockdevPlaceDeleteRequest = z.infer<typeof RockdevPlaceDeleteRequestSchema>;
 
 export const RockdevPlaceMutationResponseSchema = z.object({
-  place: RockdevPlaceV4Schema,
+  place: RockdevPlaceV5Schema,
   replayed: z.boolean(),
 }).strict();
 export type RockdevPlaceMutationResponse = z.infer<typeof RockdevPlaceMutationResponseSchema>;
@@ -696,7 +760,57 @@ export const RockdevPlacePromotionSnapshotV3Schema = RockdevPlacePromotionSnapsh
   media: RockdevPlacePromotionMediaSchema,
 }).strict();
 export type RockdevPlacePromotionSnapshotV3 = z.infer<typeof RockdevPlacePromotionSnapshotV3Schema>;
-export const RockdevRetainedPlacePromotionSnapshotSchema = z.union([RockdevPlacePromotionSnapshotV2Schema, RockdevPlacePromotionSnapshotV3Schema]);
+
+const PromotionCharacteristicsSchema = z.array(CatalogCharacteristicV3Schema).max(32).superRefine((values, context) => {
+  const keys=values.map(value=>value.key);
+  if(new Set(keys).size!==keys.length||keys.some((key,index)=>index>0&&keys[index-1]!>=key)){
+    context.addIssue({code:z.ZodIssueCode.custom,message:"promotion characteristics must be unique and sorted"});
+  }
+});
+export const RockdevPromotionPlaceV4Schema = z.discriminatedUnion("kind", [
+  RockdevPromotionPlaceV3Schema.options[0].extend({characteristics:PromotionCharacteristicsSchema}).strict(),
+  RockdevPromotionPlaceV3Schema.options[1].extend({characteristics:PromotionCharacteristicsSchema}).strict(),
+]);
+export type RockdevPromotionPlaceV4 = z.infer<typeof RockdevPromotionPlaceV4Schema>;
+
+export const RockdevPlacePromotionAccessV1Schema = z.object({
+  parkings:z.array(z.object({parkingId:UuidSchema,aggregateRevision:RevisionSchema,
+    geometryRevision:RevisionSchema}).strict()).max(1_000),
+  accessPoints:z.array(z.object({accessPointId:UuidSchema,aggregateRevision:RevisionSchema,
+    geometryRevision:RevisionSchema}).strict()).max(1_000),
+  routes:z.array(z.object({routeId:UuidSchema,aggregateRevision:RevisionSchema,
+    geometryRevision:RevisionSchema}).strict()).max(1_000),
+}).strict().superRefine((value,context)=>{
+  for(const [path,ids] of [
+    ["parkings",value.parkings.map(item=>item.parkingId)],
+    ["accessPoints",value.accessPoints.map(item=>item.accessPointId)],
+    ["routes",value.routes.map(item=>item.routeId)],
+  ] as const){
+    if(new Set(ids).size!==ids.length)context.addIssue({code:z.ZodIssueCode.custom,path:[path],message:"promotion access identities must be unique"});
+  }
+});
+export type RockdevPlacePromotionAccessV1 = z.infer<typeof RockdevPlacePromotionAccessV1Schema>;
+
+export const RockdevPlacePromotionSnapshotV4Schema = z.object({
+  schemaVersion:z.literal(4),
+  contract:z.literal("topomare.rockdev.place-promotion.v4"),
+  snapshotId:UuidSchema,
+  selectedPlaceId:UuidSchema,
+  visibility:CatalogVisibilitySchema,
+  ancestorChain:z.array(RockdevPromotionPlaceV4Schema).max(32),
+  subtree:z.array(RockdevPromotionPlaceV4Schema).min(1).max(50_000),
+  media:RockdevPlacePromotionMediaSchema,
+  access:RockdevPlacePromotionAccessV1Schema,
+  envelope:CatalogProposalEnvelopeV3Schema,
+  snapshotSha256:Sha256Schema,
+  sealedAt:IsoDateTimeSchema,
+}).strict();
+export type RockdevPlacePromotionSnapshotV4 = z.infer<typeof RockdevPlacePromotionSnapshotV4Schema>;
+export const RockdevRetainedPlacePromotionSnapshotSchema = z.union([
+  RockdevPlacePromotionSnapshotV2Schema,
+  RockdevPlacePromotionSnapshotV3Schema,
+  RockdevPlacePromotionSnapshotV4Schema,
+]);
 export type RockdevRetainedPlacePromotionSnapshot = z.infer<typeof RockdevRetainedPlacePromotionSnapshotSchema>;
 
 export const RockdevPlacePromotionSubmissionResponseSchema = z.object({
@@ -732,6 +846,15 @@ export const RockdevBootstrapV4Schema = RockdevBootstrapV3Schema.extend({
 }).strict();
 export type RockdevBootstrapV4 = z.infer<typeof RockdevBootstrapV4Schema>;
 
+// v4 is retained for clients tied to field-v3. Current clients explicitly
+// advertise the characteristic-capable field-v5 workspace and access editor.
+export const RockdevBootstrapV5Schema = RockdevBootstrapV4Schema.extend({
+  schemaVersion:z.literal(5),contract:z.literal("topomare.rockdev.bootstrap.v5"),
+  capabilities:RockdevBootstrapV4Schema.shape.capabilities.extend({canEditAccess:z.boolean()}).strict(),
+  formats:z.object({workspace:z.literal(9),sync:z.literal(6),mapCatalog:z.literal(4),mapPack:z.literal(5)}).strict(),
+}).strict();
+export type RockdevBootstrapV5=z.infer<typeof RockdevBootstrapV5Schema>;
+
 export const RockdevPlaceGroupingRequestSchema = z.object({
   mutationId:UuidSchema,
   members:z.array(z.object({placeId:UuidSchema,expectedAggregateRevision:RevisionSchema}).strict()).min(1).max(5000),
@@ -741,4 +864,4 @@ export const RockdevPlaceGroupingRequestSchema = z.object({
   if((request.parentPlaceId===null)!==(request.expectedParentAggregateRevision===null))context.addIssue({code:'custom',message:'Parent and expected revision must be supplied together'});
   if(new Set(request.members.map(m=>m.placeId)).size!==request.members.length)context.addIssue({code:'custom',message:'Group members must be unique'});
 });
-export const RockdevPlaceGroupingResponseSchema=z.object({places:z.array(RockdevPlaceV4Schema).max(5001),replayed:z.boolean()}).strict();
+export const RockdevPlaceGroupingResponseSchema=z.object({places:z.array(RockdevPlaceV5Schema).max(5001),replayed:z.boolean()}).strict();

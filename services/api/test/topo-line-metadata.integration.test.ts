@@ -1,6 +1,7 @@
 import {randomUUID} from "node:crypto";
 import {describe,expect,it} from "vitest";
 import {RockdevPhotoService, type RockdevMediaGateway} from "../src/rockdev/photo-service.js";
+import {RockdevCharacteristicService} from "../src/rockdev/characteristic-service.js";
 import {discoveryDatabaseFixture} from "./discovery-database-fixture.js";
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)("problem metadata against PostgreSQL",()=>{
@@ -24,28 +25,31 @@ describe.skipIf(!file)("problem metadata against PostgreSQL",()=>{
       const photo=await service.completeUpload(actor,upload.uploadId,{});
       const drawing=await service.startTopo(actor,photo.photoId,{expectedBackgroundPixelSha256:pixel});
       const created=await service.createLine(actor,drawing.drawingDocumentId,{mutationId:randomUUID(),problemName:"Fixture problem",
-        description:"Sit start; top out.",safety:{fallZone:2,crashpadCount:null,sitpadCount:null}});
+        description:"Sit start; top out.",observedAt:new Date().toISOString(),characteristics:[
+          {key:"LANDING",valueSchemaVersion:1,value:{stars:2}}]});
       const before=(await pool.query<{aggregate_revision:string}>("SELECT aggregate_revision FROM rockdev.boulders WHERE id=$1",[boulder])).rows[0]!;
       const edit={mutationId:randomUUID(),expectedRevision:1,problemName:"Fixture problem",gradeValue:"6A",
-        description:"Start sitting on the left edge; top out above.",safety:{fallZone:3 as const,crashpadCount:4,sitpadCount:1}};
+        description:"Start sitting on the left edge; top out above."};
       expect(await service.updateLine(actor,created.lineId,edit)).toMatchObject({metadataRevision:2,renamePending:false,replayed:false});
       expect(await service.updateLine(actor,created.lineId,edit)).toMatchObject({metadataRevision:2,replayed:true});
       await expect(service.updateLine(actor,created.lineId,{...edit,description:"different"})).rejects.toMatchObject({code:"idempotency_conflict"});
       await expect(service.updateLine(actor,created.lineId,{...edit,mutationId:randomUUID()})).rejects.toMatchObject({code:"metadata_revision_conflict"});
       const media=await service.listPlaceMedia(actor,boulder);
       expect(media.boulders[0]!.photos[0]!.drawing!.lines[0]).toMatchObject({problemName:"Fixture problem",description:edit.description,
-        safety:edit.safety,gradeSystem:"Font",gradeValue:"6A",metadataRevision:2});
+        characteristics:[expect.objectContaining({key:"LANDING",value:{stars:2}})],
+        gradeSystem:"Font",gradeValue:"6A",metadataRevision:2});
       expect(Number((await pool.query<{aggregate_revision:string}>("SELECT aggregate_revision FROM rockdev.boulders WHERE id=$1",[boulder])).rows[0]!.aggregate_revision)).toBeGreaterThan(Number(before.aggregate_revision));
       await owner.query("RESET ROLE");
       await owner.query(`UPDATE rockdev.drawing_documents SET state='ACTIVE',provisioned_at=clock_timestamp(),
         drawpile_session_ulid='01j5a7b8c9d0e1f2g3h4jkmnpq',drawpile_photo_layer_id=1 WHERE id=$1`,[drawing.drawingDocumentId]);
-      await owner.query("UPDATE rockdev.topo_lines SET drawpile_layer_id=257,fall_zone=NULL,crashpad_count=NULL,sitpad_count=NULL WHERE id=$1",[created.lineId]);
+      await owner.query("UPDATE rockdev.topo_lines SET drawpile_layer_id=NULL WHERE id=$1",[created.lineId]);
       await owner.query("SET LOCAL ROLE rockdev_api");
       // Call inside a service transaction savepoint so the expected SQL failure does not abort the fixture.
       const tx=await pool.connect();await tx.query("BEGIN");
       await expect(tx.query("SELECT * FROM rockdev.request_drawpile_export($1,$2)",[drawing.drawingDocumentId,actor])).rejects.toMatchObject({code:"23514"});
       await tx.query("ROLLBACK");tx.release();
       expect((await service.listPlaceMedia(actor,boulder)).boulders[0]!.photos[0]!.drawing!.canRequestExport).toBe(false);
+      await owner.query("UPDATE rockdev.topo_lines SET drawpile_layer_id=257 WHERE id=$1",[created.lineId]);
       await service.updateLine(actor,created.lineId,{...edit,mutationId:randomUUID(),expectedRevision:2,problemName:"Renamed problem"});
       const pending=(await service.listPlaceMedia(actor,boulder)).boulders[0]!.photos[0]!.drawing!;
       expect(pending.lines[0]).toMatchObject({problemName:"Renamed problem",label:"Fixture problem",renamePending:true,metadataRevision:3});
@@ -73,7 +77,7 @@ describe.skipIf(!file)("problem metadata against PostgreSQL",()=>{
       const photo=await service.completeUpload(actor,upload.uploadId,{});
       const drawing=await service.startTopo(actor,photo.photoId,{expectedBackgroundPixelSha256:pixel});
       const created=await service.createLine(actor,drawing.drawingDocumentId,{mutationId:randomUUID(),problemName:"Fixture problem",
-        description:"Sit start; top out.",safety:{fallZone:2,crashpadCount:null,sitpadCount:null}});
+        description:"Sit start; top out.",observedAt:new Date().toISOString(),characteristics:[]});
 
       await owner.query("RESET ROLE");
       await owner.query(`UPDATE rockdev.drawing_documents SET state='ACTIVE',provisioned_at=clock_timestamp(),
@@ -84,13 +88,24 @@ describe.skipIf(!file)("problem metadata against PostgreSQL",()=>{
       const job=(await pool.query("SELECT * FROM rockdev.request_drawpile_export($1,$2)",[drawing.drawingDocumentId,actor])).rows[0]!;
       const frozen=(await pool.query("SELECT layer_name FROM rockdev.drawing_export_job_lines WHERE export_job_id=$1",[job.export_job_id])).rows[0];
       expect(await service.updateLine(actor,created.lineId,{mutationId:randomUUID(),expectedRevision:1,problemName:"Current published name",
-        gradeValue:"6B",description:"Updated constraints after export.",safety:{fallZone:1,crashpadCount:5,sitpadCount:2}})).toMatchObject({metadataRevision:2,renamePending:false});
+        gradeValue:"6B",description:"Updated constraints after export."})).toMatchObject({metadataRevision:2,renamePending:false});
       const current=(await service.listPlaceMedia(actor,boulder)).boulders[0]!.photos[0]!.drawing!.lines[0]!;
-      expect(current).toMatchObject({problemName:"Current published name",label:"Fixture problem",gradeValue:"6B",description:"Updated constraints after export.",
-        safety:{fallZone:1,crashpadCount:5,sitpadCount:2}});
+      expect(current).toMatchObject({problemName:"Current published name",label:"Fixture problem",gradeValue:"6B",
+        description:"Updated constraints after export.",characteristics:[]});
       expect((await pool.query("SELECT layer_name FROM rockdev.drawing_export_job_lines WHERE export_job_id=$1",[job.export_job_id])).rows[0]).toEqual(frozen);
       expect((await pool.query("SELECT mutation_id,request_sha256,semantic_layer_id,drawpile_layer_id FROM rockdev.topo_lines WHERE id=$1",[created.lineId])).rows[0]).toEqual(identity);
       expect((await pool.query("SELECT count(*)::int n FROM rockdev.topo_line_rename_jobs WHERE line_id=$1",[created.lineId])).rows[0]!.n).toBe(0);
+      const boulderRevision=Number((await pool.query<{aggregate_revision:string}>(
+        "SELECT aggregate_revision FROM rockdev.boulders WHERE id=$1",[boulder])).rows[0]!.aggregate_revision);
+      const characteristicService=new RockdevCharacteristicService(pool,{check:async()=>({allowed:false})} as never);
+      expect(await characteristicService.patchProblem(actor,created.lineId,{mutationId:randomUUID(),expectedRevision:2,
+        observedAt:new Date().toISOString(),upsert:[{key:"LANDING",valueSchemaVersion:1,value:{stars:3}}],remove:[]}))
+        .toMatchObject({resultingRevision:3,replayed:false,characteristics:[expect.objectContaining({key:"LANDING",value:{stars:3}})]});
+      expect((await pool.query("SELECT count(*)::int n FROM rockdev.drawing_export_jobs WHERE drawing_document_id=$1",
+        [drawing.drawingDocumentId])).rows[0]!.n).toBe(1);
+      expect(Number((await pool.query<{aggregate_revision:string}>(
+        "SELECT aggregate_revision FROM rockdev.boulders WHERE id=$1",[boulder])).rows[0]!.aggregate_revision))
+        .toBe(boulderRevision+1);
     });
   },30_000);
 });

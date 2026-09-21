@@ -249,7 +249,8 @@ export const CatalogProposalEnvelopeV1Schema = z
   });
 export type CatalogProposalEnvelopeV1 = z.infer<typeof CatalogProposalEnvelopeV1Schema>;
 
-// Retained history only; all new seals and HTTP submissions use V2.
+// Retained history only; current Rockdev snapshot versions own their exact
+// proposal schema instead of widening this historical decoder.
 export const CatalogStoredProposalEnvelopeSchema = z.union([CatalogProposalEnvelopeV2Schema, CatalogProposalEnvelopeV1Schema]);
 export type CatalogStoredProposalEnvelope = z.infer<typeof CatalogStoredProposalEnvelopeSchema>;
 

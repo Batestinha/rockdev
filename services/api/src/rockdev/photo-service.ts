@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
+  CharacteristicReadValueSchema,
   deriveTopoLayerLabel,
   drawpileRouteLayerName,
   RockdevLineCreateRequestSchema,
@@ -16,6 +17,7 @@ import {
   RockdevPhotoUploadIntentRequestSchema,
   RockdevPhotoUploadIntentResponseSchema,
   RockdevPlaceMediaResponseSchema,
+  RockdevPlaceMediaQueryV3Schema,
   RockdevTopoStartRequestSchema,
   RockdevTopoStartResponseSchema,
   type UploadGatewayRejectionReceipt,
@@ -141,6 +143,7 @@ interface PlaceMediaBoulderRow {
   created_at: Date;
   archived_at: Date | null;
 }
+interface PlaceCharacteristicRow {boulder_id:string;key:"TIDE_DEPENDENT";value_schema_version:number;payload:unknown;observed_at:Date;}
 
 interface PhotoListRow {
   id: string;
@@ -185,12 +188,17 @@ interface LineRow {
   grade_system: string | null;
   grade_value: string | null;
   description: string | null;
-  fall_zone: 1 | 2 | 3 | null;
-  crashpad_count: string | null;
-  sitpad_count: string | null;
   metadata_revision: string;
   pending_rename_id: string | null;
   state: "ACTIVE" | "WITHDRAWN";
+}
+
+interface ProblemCharacteristicRow {
+  topo_line_id: string;
+  key: "LANDING" | "HIGHBALL" | "TIDE_DEPENDENT";
+  value_schema_version: 1;
+  payload: unknown;
+  observed_at: Date;
 }
 
 interface UploadIntentRow {
@@ -237,9 +245,11 @@ export class RockdevPhotoService {
   async listPlaceMedia(
     actorUserIdInput: string,
     placeIdInput: string,
+    rawQuery:unknown={},
   ): Promise<RockdevPlaceMediaResponse> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const placeId = UuidSchema.parse(placeIdInput);
+    const query=RockdevPlaceMediaQueryV3Schema.parse(rawQuery);
     await this.requirePermission(actorUserId, "rockdev.view");
     const scope = await this.pool.query<{
       scope_kind: "SECTOR" | "BOULDER";
@@ -279,9 +289,17 @@ export class RockdevPhotoService {
             ($2::text = 'SECTOR' AND boulder.parent_place_id = $1)
             OR ($2::text = 'BOULDER' AND boulder.id = $1)
           )
-        ORDER BY boulder.name, boulder.id
-        LIMIT 2001
-      `, [placeId, target.scope_kind]),
+          AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements($3::jsonb) filter
+            WHERE NOT EXISTS (SELECT 1 FROM rockdev.subject_characteristics characteristic
+              WHERE characteristic.boulder_id=boulder.id AND characteristic.status='ACTIVE'
+                AND characteristic.key::text=filter->>'key'
+                AND (NOT (filter ? 'usableAtHeightMetres') OR
+                  characteristic.payload ? 'maximumUsableHeightMetres' AND
+                  (characteristic.payload->>'maximumUsableHeightMetres')::double precision >=
+                    (filter->>'usableAtHeightMetres')::double precision)))
+          ORDER BY boulder.name, boulder.id
+          LIMIT 2001
+      `, [placeId, target.scope_kind,JSON.stringify(query.boulderCharacteristicFilters)]),
       Promise.all([
         this.decision(actorUserId, "rockdev.boulder.add"),
         this.decision(actorUserId, "rockdev.photo.add"),
@@ -297,6 +315,9 @@ export class RockdevPhotoService {
       );
     }
     const boulderIds = boulders.rows.map((row) => row.id);
+    const boulderCharacteristics=boulderIds.length===0?{rows:[] as PlaceCharacteristicRow[]}:await this.pool.query<PlaceCharacteristicRow>(`
+      SELECT boulder_id,key::text,value_schema_version,payload,observed_at FROM rockdev.subject_characteristics
+      WHERE boulder_id=ANY($1::uuid[]) AND status='ACTIVE' ORDER BY boulder_id,key`,[boulderIds]);
     const photos = boulderIds.length === 0
       ? { rows: [] as PhotoListRow[] }
       : await this.pool.query<PhotoListRow>(`
@@ -326,12 +347,29 @@ export class RockdevPhotoService {
       : await this.pool.query<LineRow>(`
           SELECT id, drawing_document_id, stable_code, semantic_layer_id,
                  drawpile_layer_id, label, problem_name, grade_system,
-                 grade_value, description, state, fall_zone, crashpad_count, sitpad_count,
+                 grade_value, description, state,
                  metadata_revision, pending_rename_id
-          FROM rockdev.topo_lines
+          FROM rockdev.topo_lines line
           WHERE drawing_document_id = ANY($1::uuid[])
+            AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements($2::jsonb) filter
+              WHERE NOT EXISTS (SELECT 1 FROM rockdev.subject_characteristics characteristic
+                WHERE characteristic.topo_line_id=line.id AND characteristic.status='ACTIVE'
+                  AND characteristic.key::text=filter->>'key'
+                  AND (NOT (filter ? 'acceptedStars') OR (characteristic.payload->>'stars')::integer IN
+                    (SELECT value::integer FROM jsonb_array_elements_text(filter->'acceptedStars') value))
+                  AND (NOT (filter ? 'minimumKnownHeightMetres') OR characteristic.payload ? 'heightMetres' AND
+                    (characteristic.payload->>'heightMetres')::double precision >= (filter->>'minimumKnownHeightMetres')::double precision)
+                  AND (NOT (filter ? 'usableAtHeightMetres') OR characteristic.payload ? 'maximumUsableHeightMetres' AND
+                    (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= (filter->>'usableAtHeightMetres')::double precision)))
           ORDER BY stable_code, id
-        `, [drawingIds]);
+        `, [drawingIds,JSON.stringify(query.problemCharacteristicFilters)]);
+    const lineIds = lines.rows.map(line => line.id);
+    const characteristics = lineIds.length === 0 ? { rows: [] as ProblemCharacteristicRow[] }
+      : await this.pool.query<ProblemCharacteristicRow>(`
+          SELECT topo_line_id,key::text,value_schema_version,payload,observed_at
+          FROM rockdev.subject_characteristics
+          WHERE topo_line_id=ANY($1::uuid[]) AND status='ACTIVE'
+          ORDER BY topo_line_id,key`,[lineIds]);
     const exports = drawingIds.length === 0
       ? { rows: [] as DrawingExportRow[] }
       : await this.pool.query<DrawingExportRow>(`
@@ -351,8 +389,8 @@ export class RockdevPhotoService {
         `, [drawingIds]);
     const [canAddBoulder, canAddPhoto, canDeleteOwn, canDrawTopo, isAdmin] = decisions;
     return RockdevPlaceMediaResponseSchema.parse({
-      schemaVersion: 2,
-      contract: "topomare.rockdev.place-media.v2",
+      schemaVersion:3,
+      contract:"topomare.rockdev.place-media.v3",
       placeId,
       scopeKind: target.scope_kind,
       acceptsNewBoulderMedia: target.available,
@@ -363,6 +401,9 @@ export class RockdevPhotoService {
         ...(boulder.notes ? { notes: boulder.notes } : {}),
         source: boulder.source_kind,
         createdAt: boulder.created_at.toISOString(),
+        characteristics:boulderCharacteristics.rows.filter(value=>value.boulder_id===boulder.id).map(value=>
+          CharacteristicReadValueSchema.parse({key:value.key,valueSchemaVersion:value.value_schema_version,value:value.payload,
+            resolution:"DIRECT",sourceSubject:{kind:"PLACE",subjectId:boulder.id},observedAt:value.observed_at.toISOString()})),
         photos: photos.rows.filter((photo) => photo.boulder_id === boulder.id)
           .map((photo) => {
             const drawing = drawings.rows.find((row) => row.photo_id === photo.id);
@@ -395,7 +436,7 @@ export class RockdevPhotoService {
                     drawing.export_freeze_state === "EDITABLE" &&
                     drawingLines.some((line) => line.state === "ACTIVE") &&
                     drawingLines.filter((line) => line.state === "ACTIVE")
-                      .every((line) => line.drawpile_layer_id !== null && line.fall_zone != null && line.pending_rename_id == null) &&
+                      .every((line) => line.drawpile_layer_id !== null && line.pending_rename_id == null) &&
                     latestExport === undefined,
                   ...(latestExport ? {
                     latestExport: {
@@ -427,11 +468,10 @@ export class RockdevPhotoService {
                     ...(line.grade_value ? { gradeValue: line.grade_value } : {}),
                     ...(line.description ? { description: line.description } : {}),
                     state: line.state,
-                    safety: line.fall_zone == null ? null : {
-                      fallZone: line.fall_zone,
-                      crashpadCount: line.crashpad_count == null ? null : this.safeInteger(line.crashpad_count, "Crashpad count"),
-                      sitpadCount: line.sitpad_count == null ? null : this.safeInteger(line.sitpad_count, "Sitpad count"),
-                    },
+                    characteristics: characteristics.rows.filter(value=>value.topo_line_id===line.id).map(value=>
+                      CharacteristicReadValueSchema.parse({key:value.key,valueSchemaVersion:value.value_schema_version,
+                        value:value.payload,resolution:"DIRECT",sourceSubject:{kind:"PROBLEM",subjectId:line.id},
+                        observedAt:value.observed_at.toISOString()})),
                     metadataRevision: this.safeInteger(line.metadata_revision, "Metadata revision"),
                     renamePending: line.pending_rename_id != null,
                   })),
@@ -440,6 +480,8 @@ export class RockdevPhotoService {
             };
           }),
       })),
+      filters:{boulderCharacteristics:query.boulderCharacteristicFilters,
+        problemCharacteristics:query.problemCharacteristicFilters},
       capabilities: {
         canAddBoulder: canAddBoulder && target.available && target.scope_kind === "SECTOR",
         canAddPhoto: canAddPhoto && target.available,
@@ -1112,9 +1154,8 @@ export class RockdevPhotoService {
           INSERT INTO rockdev.topo_lines (
             drawing_document_id, mutation_id, request_sha256, label,
             problem_name, grade_system, grade_value, description,
-            target_catalog_entity_id, base_catalog_version, created_by,
-            fall_zone, crashpad_count, sitpad_count
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+            target_catalog_entity_id, base_catalog_version, created_by
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
           RETURNING id, stable_code, semantic_layer_id
         `,
         [
@@ -1129,13 +1170,20 @@ export class RockdevPhotoService {
           request.targetCatalogEntityId ?? null,
           request.baseCatalogVersion ?? null,
           actorUserId,
-          request.safety.fallZone,
-          request.safety.crashpadCount,
-          request.safety.sitpadCount,
         ],
       );
       const line = inserted.rows[0];
       if (!line) throw new Error("topo line insert returned no row");
+      for (const characteristic of request.characteristics) {
+        await client.query(`INSERT INTO rockdev.subject_characteristics
+          (topo_line_id,key,value_schema_version,payload,observer_user_id,observed_at,source)
+          VALUES($1,$2,$3,$4::jsonb,$5,$6,'WEB')`,[line.id,characteristic.key,
+          characteristic.valueSchemaVersion,JSON.stringify(characteristic.value),actorUserId,request.observedAt]);
+      }
+      await client.query(
+        "SELECT rockdev.enqueue_subject_projection_v5('TOPO_LINE',$1,$2)",
+        [line.id,actorUserId],
+      );
       const response = RockdevLineCreateResponseSchema.parse({
         lineId: line.id,
         stableCode: line.stable_code,
@@ -1228,9 +1276,9 @@ export class RockdevPhotoService {
 
       }
       await client.query(`UPDATE rockdev.topo_lines SET problem_name=$2,grade_system=$3,grade_value=$4,
-        description=$5,fall_zone=$6,crashpad_count=$7,sitpad_count=$8,metadata_revision=metadata_revision+1,
-        pending_rename_id=$9 WHERE id=$1`, [lineId,request.problemName,request.gradeValue === null ? null : "Font",
-        request.gradeValue,request.description,request.safety.fallZone,request.safety.crashpadCount,request.safety.sitpadCount,renameId]);
+        description=$5,metadata_revision=metadata_revision+1,pending_rename_id=$6 WHERE id=$1`,
+        [lineId,request.problemName,request.gradeValue === null ? null : "Font",
+        request.gradeValue,request.description,renameId]);
       if (renameId && !line.pending_rename_id) {
         await this.enqueue(client,"drawpile.route_layer.rename",document.id,{
           drawingDocumentId:document.id,lineId,renameId,stableCode:line.stable_code,
@@ -1251,7 +1299,7 @@ export class RockdevPhotoService {
         [actorUserId,request.mutationId,lineId,requestSha256,JSON.stringify(response)]);
       await this.audit(client,actorUserId,"rockdev.topo.line.updated",lineId,{drawingDocumentId:document.id,
         mutationId:request.mutationId,previousRevision:revision,metadataRevision:revision+1,
-        problemName:request.problemName,gradeValue:request.gradeValue,description:request.description,safety:request.safety,
+        problemName:request.problemName,gradeValue:request.gradeValue,description:request.description,
         renameId, frozenLayerPreserved:document.export_freeze_state !== "EDITABLE"});
       await client.query("COMMIT");
       return response;

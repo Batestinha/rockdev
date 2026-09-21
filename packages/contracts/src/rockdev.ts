@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CatalogProblemSafetyV2Schema } from "./catalog-v2.js";
+import { CharacteristicMutationValueSchema, CharacteristicReadValueSchema } from "./characteristics.js";
 import {
   GeoJsonPointSchema,
   IsoDateTimeSchema,
@@ -36,6 +36,7 @@ export const MerginEvidenceEntityKindSchema = z.enum([
   "AREA",
   "SITE",
   "DEVELOPMENT_PLACE",
+  "DEVELOPMENT_PROBLEM",
   "BOULDER",
   "PHOTO_SUBMISSION",
 ]);
@@ -97,6 +98,32 @@ export const MerginDevelopmentPlacePayloadSchema = MerginDevelopmentPlacePayload
 export type MerginDevelopmentPlacePayload = z.infer<
   typeof MerginDevelopmentPlacePayloadSchema
 >;
+
+const CanonicalDirectCharacteristicsSchema = z.array(CharacteristicMutationValueSchema).max(32)
+  .superRefine((values,context)=>{
+    if(new Set(values.map(value=>value.key)).size!==values.length)
+      context.addIssue({code:"custom",message:"Canonical direct characteristics must have unique keys"});
+  });
+export const MerginDevelopmentPlacePayloadV5Schema = MerginDevelopmentPlacePayloadV4Schema.innerType().extend({
+  characteristics: CanonicalDirectCharacteristicsSchema,
+}).superRefine((place,context)=>{
+  const allowed=["AREA","SECTOR","BOULDER"].includes(place.kind)?["TIDE_DEPENDENT"]:[];
+  if(place.characteristics.some(value=>!allowed.includes(value.key)))
+    context.addIssue({code:"custom",path:["characteristics"],message:"Field-v5 place characteristics are inapplicable"});
+});
+export const MerginDevelopmentProblemPayloadV1Schema = z.object({
+  boulderFeatureId: UuidSchema,
+  problemName: z.string().trim().min(1).max(240),
+  stableCode: z.string().regex(/^R[0-9]{3,}$/u),
+  metadataRevision: z.number().int().positive().safe(),
+  characteristics: CanonicalDirectCharacteristicsSchema,
+  observedAt: IsoDateTimeSchema,
+  projectionIntentId: UuidSchema,
+}).strict().superRefine((problem,context)=>{
+  if(problem.characteristics.some(value=>!["LANDING","HIGHBALL","TIDE_DEPENDENT"].includes(value.key)))
+    context.addIssue({code:"custom",path:["characteristics"],message:"Field-v5 problem characteristics are inapplicable"});
+});
+export type MerginDevelopmentProblemPayloadV1=z.infer<typeof MerginDevelopmentProblemPayloadV1Schema>;
 
 const PROJECT_RELATIVE_ATTACHMENT_PATH_MESSAGE =
   "expected a normalized project-relative attachment path";
@@ -225,7 +252,27 @@ export const MerginChangesetEnvelopeV3Schema = MerginChangesetEnvelopeV2Schema.i
 }).superRefine((envelope,context)=>{
   if(new Set(envelope.changes.map(c=>`${c.entityKind}:${c.featureId}`)).size!==envelope.changes.length)context.addIssue({code:"custom",message:"Duplicate feature operation"});
 });
-export const MerginChangesetEnvelopeSchema = z.union([MerginChangesetEnvelopeV1Schema,MerginChangesetEnvelopeV2Schema,MerginChangesetEnvelopeV3Schema]);
+export const MerginDevelopmentPlaceUpsertV5Schema=z.object({operation:z.literal("UPSERT"),entityKind:z.literal("DEVELOPMENT_PLACE"),
+  featureId:UuidSchema,payload:MerginDevelopmentPlacePayloadV5Schema}).strict();
+export type MerginDevelopmentPlaceUpsertV5=z.infer<typeof MerginDevelopmentPlaceUpsertV5Schema>;
+export const MerginDevelopmentProblemUpsertV1Schema=z.object({operation:z.literal("UPSERT"),entityKind:z.literal("DEVELOPMENT_PROBLEM"),
+  featureId:UuidSchema,payload:MerginDevelopmentProblemPayloadV1Schema}).strict();
+export type MerginDevelopmentProblemUpsertV1=z.infer<typeof MerginDevelopmentProblemUpsertV1Schema>;
+export const MerginFeatureChangeV4Schema=z.union([
+  MerginDevelopmentPlaceUpsertV5Schema,MerginDevelopmentProblemUpsertV1Schema,MerginPhotoUpsertSchema,
+  z.object({operation:z.literal("DELETE"),entityKind:z.enum(["DEVELOPMENT_PLACE","DEVELOPMENT_PROBLEM","PHOTO_SUBMISSION"]),featureId:UuidSchema}).strict(),
+]);
+export type MerginFeatureChangeV4=z.infer<typeof MerginFeatureChangeV4Schema>;
+export const MerginChangesetEnvelopeV4Schema=MerginChangesetEnvelopeV3Schema.innerType().extend({
+  schemaVersion:z.literal(4),fieldSchemaVersion:z.literal("rockdev-field-v5"),
+  changes:z.array(MerginFeatureChangeV4Schema).max(10_000),
+}).superRefine((envelope,context)=>{
+  if(new Set(envelope.changes.map(change=>`${change.entityKind}:${change.featureId}`)).size!==envelope.changes.length)
+    context.addIssue({code:"custom",message:"Duplicate feature operation"});
+});
+export const MerginChangesetEnvelopeSchema = z.union([
+  MerginChangesetEnvelopeV1Schema,MerginChangesetEnvelopeV2Schema,MerginChangesetEnvelopeV3Schema,MerginChangesetEnvelopeV4Schema,
+]);
 
 export const RockdevPhotoUploadIntentRequestSchema = z
   .object({
@@ -354,7 +401,8 @@ export const RockdevLineCreateRequestSchema = z
     gradeSystem: z.literal("Font").optional(),
     gradeValue: z.string().trim().min(1).max(50).optional(),
     description: z.string().trim().min(1).max(10_000),
-    safety: CatalogProblemSafetyV2Schema,
+    observedAt: IsoDateTimeSchema,
+    characteristics: z.array(CharacteristicMutationValueSchema).max(3).default([]),
     targetCatalogEntityId: UuidSchema.optional(),
     baseCatalogVersion: z.number().int().positive().optional(),
   })
@@ -369,6 +417,11 @@ export const RockdevLineCreateRequestSchema = z
         message: "targetCatalogEntityId and baseCatalogVersion must be supplied together",
       });
     }
+    if (new Set(line.characteristics.map(value => value.key)).size !== line.characteristics.length ||
+        line.characteristics.some(value => !["LANDING", "HIGHBALL", "TIDE_DEPENDENT"].includes(value.key))) {
+      context.addIssue({ code: z.ZodIssueCode.custom, path: ["characteristics"],
+        message: "problem creation accepts unique problem characteristics only" });
+    }
   });
 export type RockdevLineCreateRequest = z.infer<typeof RockdevLineCreateRequestSchema>;
 
@@ -378,7 +431,6 @@ export const RockdevLineUpdateRequestSchema = z.object({
   problemName: z.string().trim().min(1).max(240),
   gradeValue: z.string().trim().min(1).max(50).nullable(),
   description: z.string().trim().min(1).max(10_000),
-  safety: CatalogProblemSafetyV2Schema,
 }).strict();
 export type RockdevLineUpdateRequest = z.infer<typeof RockdevLineUpdateRequestSchema>;
 export const RockdevLineUpdateResponseSchema = z.object({
@@ -897,7 +949,7 @@ export const RockdevTopoLineRecordSchema = z
     gradeValue: z.string().trim().min(1).max(50).optional(),
     description: z.string().trim().max(10_000).optional(),
     state: z.enum(["ACTIVE", "WITHDRAWN"]),
-    safety: CatalogProblemSafetyV2Schema.nullable().default(null),
+    characteristics: z.array(CharacteristicReadValueSchema).max(3).default([]),
     metadataRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(1),
     renamePending: z.boolean().default(false),
   })

@@ -3,10 +3,15 @@ import {
   canonicalJson,
   ROCKDEV_FIELD_PROJECT_CONFIG_V2_CONTRACT, RockdevFieldProjectConfigV2Schema,
   type RockdevFieldProjectConfigV2,
+  ROCKDEV_FIELD_PROJECT_CONFIG_V3_CONTRACT, RockdevFieldProjectConfigV3Schema,
+  type RockdevFieldProjectConfigV3,
   ROCKDEV_OFFLINE_V8_CONTRACT, RockdevOfflineWorkspaceManifestV8Schema,
   type RockdevOfflineWorkspaceManifestV8,
+  ROCKDEV_OFFLINE_V9_CONTRACT, RockdevOfflineWorkspaceManifestV9Schema,
+  type RockdevOfflineWorkspaceManifestV9, type RockdevOfflineProblemV1,
   RockdevOfflineSyncBatchV5Schema, RockdevRetainedOfflineSyncBatchSchema,
   type RockdevOfflineSyncBatchV5, type RockdevRetainedOfflineSyncBatch,
+  RockdevOfflineSyncBatchV6Schema,type RockdevOfflineSyncBatchV6,type RockdevOfflineOperationV6,
   ROCKDEV_FIELD_PROJECT_CONFIG_V1_CONTRACT,
   RockdevFieldProjectConfigV1Schema,
   RockdevFieldAssignmentRevokeRequestSchema,
@@ -35,6 +40,8 @@ import {
   ROCKDEV_OFFLINE_V6_CONTRACT,
   RockdevOfflineWorkspaceManifestV6Schema,
   type RockdevOfflineWorkspaceManifestV6,
+  ROCKDEV_FIELD_PROJECT_CONFIG_V4_CONTRACT,RockdevFieldProjectConfigV4Schema,type RockdevFieldProjectConfigV4,
+  CharacteristicReadValueSchema,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import type { AccessService } from "../access-service.js";
@@ -67,6 +74,16 @@ interface PlaceAssignmentRow {
   expires_at: Date | null;
   revoked_at: Date | null;
   projection_intent_id: string | null;
+  subject_projection_intent_id_v5?: string | null;
+}
+
+interface AssignablePlace {
+  placeId: string;
+  placeKind: "REGION" | "AREA" | "SECTOR" | "BOULDER" | "SEARCH_AREA";
+  projectId: string;
+  fieldSchemaVersion: "rockdev-field-v4" | "rockdev-field-v5";
+  sourceFeatureId: string;
+  projectionId: string | null;
 }
 
 interface ObjectRow {
@@ -143,11 +160,12 @@ export class RockdevOfflineFieldService {
     }
     const [hierarchy, assignments] = await Promise.all([
       new RockdevPlaceService(this.pool, this.access).tree(actorUserId, {
-        maximumDepth: 32, includeArchived: false, limit: 5_000,
+        maximumDepth: 32, includeArchived: false, limit: 5_000, characteristicFilters: [],
       }),
       project ? this.activePlaceAssignments(actorUserId, project.id) : Promise.resolve([]),
     ]);
     const ids = new Set(hierarchy.places.map((place) => place.placeId));
+    const legacyPlaces=hierarchy.places.map(({characteristics:_characteristics,...place})=>place);
     const generatedAt = new Date().toISOString();
     return RockdevOfflineWorkspaceManifestV8Schema.parse({
       schemaVersion: 8, contract: ROCKDEV_OFFLINE_V8_CONTRACT,
@@ -158,7 +176,7 @@ export class RockdevOfflineFieldService {
       mapCatalog: this.mapCatalog,
       placeHierarchy: {
         rootPlaceIds: hierarchy.places.filter((place) => place.parentPlaceId === null).map((place) => place.placeId),
-        places: hierarchy.places, generatedAt, truncated: hierarchy.truncated,
+        places: legacyPlaces, generatedAt, truncated: hierarchy.truncated,
       },
       limits: {
         maximumPortablePackBytes: 17_179_869_184, maximumPortablePackEntries: 58,
@@ -168,7 +186,40 @@ export class RockdevOfflineFieldService {
     });
   }
 
-  async currentNationalFieldProject(actorUserId: string): Promise<RockdevFieldProjectConfigV2> {
+  async nationalWorkspaceManifestV9(actorUserId:string,projectIdInput?:string):Promise<RockdevOfflineWorkspaceManifestV9> {
+    await this.requirePermission(actorUserId,"rockdev.view");
+    if(!this.mapCatalog||this.mapCatalog.schemaVersion!==4)throw new RockdevOfflineFieldError("project_unavailable","The national map catalog is unavailable");
+    const available=await this.pool.query<{id:string;last_reconciled_version:string}>(`
+      SELECT project.id,project.last_reconciled_version FROM rockdev.current_field_project_route route
+      JOIN rockdev.mergin_projects project ON project.id=route.project_id
+      JOIN rockdev.mergin_project_memberships membership ON membership.project_id=project.id
+      JOIN rockdev.mergin_account_projections account ON account.user_id=membership.user_id AND account.mergin_username=membership.mergin_username
+      WHERE route.accepts_new_work AND route.field_schema_version='rockdev-field-v5' AND project.enabled
+        AND project.field_schema_version=route.field_schema_version AND membership.user_id=$1 AND membership.active AND account.active
+        AND project.last_reconciled_version>=0 AND ($2::text IS NULL OR project.id=$2)
+      ORDER BY route.occurred_at DESC,route.id DESC LIMIT 1`,[actorUserId,projectIdInput??null]);
+    const project=available.rows[0];
+    if(projectIdInput&&!project)throw new RockdevOfflineFieldError("account_unavailable","This field-v5 project is not available to your account");
+    const [hierarchy,assignments]=await Promise.all([
+      new RockdevPlaceService(this.pool,this.access).tree(actorUserId,{maximumDepth:32,includeArchived:false,limit:5000,
+        characteristicFilters:[]}),
+      project?this.activePlaceAssignmentsV5(actorUserId,project.id):Promise.resolve([]),
+    ]);
+    const ids=new Set(hierarchy.places.map(place=>place.placeId)),filteredAssignments=assignments.filter(item=>ids.has(item.placeId));
+    const problems=project?await this.activeProblemsV5(actorUserId,project.id,filteredAssignments):[];
+    const generatedAt=new Date().toISOString();
+    return RockdevOfflineWorkspaceManifestV9Schema.parse({schemaVersion:9,contract:ROCKDEV_OFFLINE_V9_CONTRACT,
+      fieldSchemaVersion:"rockdev-field-v5",generatedAt,projectId:project?.id??null,
+      projectVersion:project?this.safeInteger(project.last_reconciled_version,"Mergin project version"):null,
+      placeAssignments:filteredAssignments,mapCatalog:this.mapCatalog,problems,
+      placeHierarchy:{rootPlaceIds:hierarchy.places.filter(place=>place.parentPlaceId===null).map(place=>place.placeId),
+        places:hierarchy.places,generatedAt,truncated:hierarchy.truncated},
+      limits:{maximumPortablePackBytes:17_179_869_184,maximumPortablePackEntries:58,maximumRegionalCacheTiles:20_000,
+        maximumPackZoom:19,portablePackRetentionDays:7,routingGraphMaximumBytes:67_108_864,mobileDataAllowedByDefault:false},
+    });
+  }
+
+  async currentNationalFieldProject(actorUserId: string): Promise<RockdevFieldProjectConfigV3> {
     await this.requirePermission(actorUserId, "rockdev.view");
     const result = await this.pool.query<{ id: string; project_path: string; field_schema_version: string }>(`
       SELECT project.id, project.project_path, project.field_schema_version
@@ -180,24 +231,44 @@ export class RockdevOfflineFieldService {
     `);
     const project = result.rows[0];
     if (!project) throw new RockdevOfflineFieldError("project_unavailable", "No field project currently accepts new work");
-    return RockdevFieldProjectConfigV2Schema.parse({
-      schemaVersion: 2, contract: ROCKDEV_FIELD_PROJECT_CONFIG_V2_CONTRACT,
+    return RockdevFieldProjectConfigV3Schema.parse({
+      schemaVersion: 3, contract: ROCKDEV_FIELD_PROJECT_CONFIG_V3_CONTRACT,
       projectId: project.id, projectPath: project.project_path,
       fieldSchemaVersion: project.field_schema_version, acceptsNewWork: true,
     });
+  }
+
+  async currentNationalFieldProjectV5(actorUserId:string):Promise<RockdevFieldProjectConfigV4> {
+    await this.requirePermission(actorUserId,"rockdev.view");
+    const result=await this.pool.query<{id:string;project_path:string;field_schema_version:string}>(`
+      SELECT project.id,project.project_path,project.field_schema_version FROM rockdev.current_field_project_route route
+      JOIN rockdev.mergin_projects project ON project.id=route.project_id WHERE route.accepts_new_work
+        AND route.field_schema_version='rockdev-field-v5' AND project.enabled AND project.field_schema_version=route.field_schema_version
+      ORDER BY route.occurred_at DESC,route.id DESC LIMIT 1`);
+    const project=result.rows[0];if(!project)throw new RockdevOfflineFieldError("project_unavailable","No field-v5 project currently accepts new work");
+    return RockdevFieldProjectConfigV4Schema.parse({schemaVersion:4,contract:ROCKDEV_FIELD_PROJECT_CONFIG_V4_CONTRACT,
+      projectId:project.id,projectPath:project.project_path,fieldSchemaVersion:"rockdev-field-v5",acceptsNewWork:true});
   }
 
   async submitBatchV4(actorUserId: string, input: RockdevOfflineSyncBatchV5): Promise<RockdevOfflineSyncReceiptV1> {
     return this.submitOrderedBatch(actorUserId, RockdevOfflineSyncBatchV5Schema.parse(input));
   }
 
-  private async submitOrderedBatch(actorUserId: string, input: RockdevOfflineSyncBatchV5): Promise<RockdevOfflineSyncReceiptV1> {
-    const batch = RockdevOfflineSyncBatchV5Schema.parse(input);
+  async submitBatchV6(actorUserId:string,input:RockdevOfflineSyncBatchV6):Promise<RockdevOfflineSyncReceiptV1> {
+    return this.submitOrderedBatchV6(actorUserId,RockdevOfflineSyncBatchV6Schema.parse(input));
+  }
+
+  private async submitOrderedBatchV6(actorUserId:string,input:RockdevOfflineSyncBatchV6):Promise<RockdevOfflineSyncReceiptV1> {
+    return this.submitOrderedBatch(actorUserId,input);
+  }
+
+  private async submitOrderedBatch(actorUserId: string, input: RockdevOfflineSyncBatchV5|RockdevOfflineSyncBatchV6): Promise<RockdevOfflineSyncReceiptV1> {
+    const batch = input.schemaVersion===6?RockdevOfflineSyncBatchV6Schema.parse(input):RockdevOfflineSyncBatchV5Schema.parse(input);
     await this.requireBatchPermissions(actorUserId, batch);
-    if (!await this.fieldProjectionLedgerAvailable(this.pool)) {
+    if (!await this.fieldProjectionLedgerAvailable(this.pool,batch.schemaVersion===6)) {
       throw new RockdevOfflineFieldError(
         "project_unavailable",
-        "offline sync v4 is unavailable until the field-v2 ledger is deployed",
+        "offline sync is unavailable until its immutable projection ledger is deployed",
       );
     }
     const digest = createHash("sha256").update(canonicalJson(batch)).digest("hex");
@@ -234,11 +305,10 @@ export class RockdevOfflineFieldService {
       if (project.rows[0]?.accepted !== true) {
         throw new RockdevOfflineFieldError(
           "account_unavailable",
-          "offline sync v5 requires a current field-v4 project, open route and active writer account",
+          `offline sync v${batch.schemaVersion} requires its current field project, open route and active writer account`,
         );
       }
-      await this.requireProjectAcceptsNewWork(client, batch.projectId,
-        "rockdev-field-v4");
+      await this.requireProjectAcceptsNewWork(client,batch.projectId,batch.fieldSchemaVersion);
       await this.requireCurrentReferences(client, actorUserId, batch);
       const inserted = await client.query<BatchRow>(`
         INSERT INTO rockdev.offline_sync_batches (
@@ -314,7 +384,7 @@ export class RockdevOfflineFieldService {
           FROM rockdev.offline_sync_objects AS object
           JOIN rockdev.offline_sync_batches AS batch ON batch.id = object.batch_id
           WHERE object.batch_id = $1 AND object.object_id = $2
-            AND batch.actor_user_id = $3 AND batch.sync_schema_version IN (4,5)
+            AND batch.actor_user_id = $3 AND batch.sync_schema_version IN (4,5,6)
           FOR UPDATE OF object, batch
         `,
         [batchId, objectId, actorUserId],
@@ -377,7 +447,7 @@ export class RockdevOfflineFieldService {
         SELECT id, actor_user_id, request_sha256, stage, accepted_at,
                mergin_project_version, failure_code
         FROM rockdev.offline_sync_batches
-        WHERE id = $1 AND actor_user_id = $2 AND sync_schema_version IN (4,5)
+        WHERE id = $1 AND actor_user_id = $2 AND sync_schema_version IN (4,5,6)
       `,
       [batchId, actorUserId],
     );
@@ -472,7 +542,7 @@ export class RockdevOfflineFieldService {
         client,
         request.placeId,
       );
-      await this.requireProjectAcceptsNewWork(client, source.projectId, "rockdev-field-v4");
+      await this.requireProjectAcceptsNewWork(client, source.projectId, source.fieldSchemaVersion);
       const member = await client.query(`
         SELECT membership.user_id FROM rockdev.mergin_project_memberships membership
         JOIN rockdev.mergin_account_projections account ON account.user_id = membership.user_id
@@ -480,8 +550,8 @@ export class RockdevOfflineFieldService {
         JOIN rockdev.mergin_projects project ON project.id = membership.project_id
         WHERE membership.project_id = $1 AND membership.user_id = $2
           AND membership.active AND account.active AND membership.role IN ('writer','editor')
-          AND project.enabled AND project.field_schema_version = 'rockdev-field-v4'
-      `, [source.projectId, request.actorUserId]);
+          AND project.enabled AND project.field_schema_version = $3
+      `, [source.projectId, request.actorUserId, source.fieldSchemaVersion]);
       if (member.rows.length !== 1) {
         throw new RockdevOfflineFieldError("account_unavailable", "the assignee needs an active writer or editor membership in this field project");
       }
@@ -501,8 +571,9 @@ export class RockdevOfflineFieldService {
       const inserted = await client.query<{ id: string }>(`
         INSERT INTO rockdev.place_field_assignments_v2 (
           id, container_place_id, boulder_id, project_id, source_feature_id,
-          actor_user_id, assigned_by, expires_at, projection_intent_id
-        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+          actor_user_id, assigned_by, expires_at, projection_intent_id,
+          subject_projection_intent_id_v5
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         ON CONFLICT (id) DO NOTHING
         RETURNING id
       `, [
@@ -514,7 +585,8 @@ export class RockdevOfflineFieldService {
         request.actorUserId,
         administratorId,
         request.expiresAt ?? null,
-        source.projectionId,
+        source.fieldSchemaVersion === "rockdev-field-v4" ? source.projectionId : null,
+        source.fieldSchemaVersion === "rockdev-field-v5" ? source.projectionId : null,
       ]);
       const replayed = inserted.rows.length === 0;
       const existing = await this.readPlaceAssignment(
@@ -590,17 +662,18 @@ export class RockdevOfflineFieldService {
 
   private async requireBatchPermissions(
     actorUserId: string,
-    batch: RockdevOfflineSyncBatchV5,
+    batch: RockdevOfflineSyncBatchV5|RockdevOfflineSyncBatchV6,
   ): Promise<void> {
     const permissions = new Set<OfflinePermission>(["rockdev.view"]);
     for (const operation of batch.operations) {
-      if (operation.kind === "PLACE_RENAME") continue;
+      if (operation.kind === "PLACE_RENAME"||operation.kind==="PLACE_CHARACTERISTICS_PATCH") continue;
       const permission: OfflinePermission = operation.kind === "PLACE_CREATE"
         ? operation.placeKind === "BOULDER" ? "rockdev.boulder.add" : "rockdev.location.create"
         : operation.kind === "PLACE_TRANSITION" ? "rockdev.location.transition"
           : operation.kind === "BOULDER_POSITION" ? "rockdev.boulder.add"
             : operation.kind === "BOULDER_PHOTO_SUBMISSION" ? "rockdev.photo.add"
               : operation.kind === "TOPO_CONTRIBUTION" ? "rockdev.topo.draw"
+                : operation.kind === "PROBLEM_CHARACTERISTICS_PATCH" ? "rockdev.topo.draw"
                 : "rockdev.view";
       permissions.add(permission);
       if(operation.kind === "PLACE_CREATE" && operation.lifecycle!=="POTENTIAL_UNVISITED")permissions.add("rockdev.location.transition");
@@ -612,7 +685,7 @@ export class RockdevOfflineFieldService {
   private async requireCurrentReferences(
     client: PoolClient,
     actorUserId: string,
-    batch: RockdevOfflineSyncBatchV5,
+    batch: RockdevOfflineSyncBatchV5|RockdevOfflineSyncBatchV6,
   ): Promise<void> {
     type PlaceFacts = {
       placeId: string;
@@ -624,7 +697,8 @@ export class RockdevOfflineFieldService {
       name: string;
     };
     const references = batch.operations.flatMap((operation) => {
-      const reference = operation.kind === "PLACE_CREATE" ? operation.parent
+      const reference = operation.kind === "PROBLEM_CHARACTERISTICS_PATCH" ? null
+        : operation.kind === "PLACE_CREATE" ? operation.parent
         : operation.kind === "BOULDER_PHOTO_SUBMISSION" ? operation.boulder
           : operation.kind === "TOPO_CONTRIBUTION" ? operation.place
             : operation.target;
@@ -755,6 +829,7 @@ export class RockdevOfflineFieldService {
         });
         continue;
       }
+      if(operation.kind==="PROBLEM_CHARACTERISTICS_PATCH")continue;
       const reference = operation.kind === "BOULDER_PHOTO_SUBMISSION" ? operation.boulder
         : operation.kind === "TOPO_CONTRIBUTION" ? operation.place : operation.target;
       const target = factsFor(reference);
@@ -782,6 +857,12 @@ export class RockdevOfflineFieldService {
       } else if (operation.kind === "BOULDER_POSITION") {
         target.aggregateRevision += 1;
         target.geometryRevision += 1;
+      } else if(operation.kind==="PLACE_CHARACTERISTICS_PATCH") {
+        if(operation.expectedRevision!==target.aggregateRevision)throw new RockdevOfflineFieldError(
+          "batch_not_uploadable","offline place characteristic revision is stale");
+        if(!["AREA","SECTOR","BOULDER"].includes(target.kind))throw new RockdevOfflineFieldError(
+          "batch_not_uploadable","tide characteristics do not apply to this place kind");
+        target.aggregateRevision+=1;
       }
       if (operation.kind === "BOULDER_PHOTO_SUBMISSION") {
         if (target.kind !== "BOULDER" || objectById.get(operation.objectId)?.kind !== "PHOTO") {
@@ -819,9 +900,39 @@ export class RockdevOfflineFieldService {
         }
       }
     }
+    if(batch.schemaVersion===6)await this.requireCurrentProblemReferences(client,actorUserId,batch);
   }
 
-  private normalizeOperation(operation: RockdevOfflineOperationV5): {
+  private async requireCurrentProblemReferences(client:PoolClient,actorUserId:string,batch:RockdevOfflineSyncBatchV6):Promise<void> {
+    const operations=batch.operations.filter((operation):operation is Extract<RockdevOfflineOperationV6,{kind:"PROBLEM_CHARACTERISTICS_PATCH"}> =>
+      operation.kind==="PROBLEM_CHARACTERISTICS_PATCH");
+    if(!operations.length)return;
+    const ids=[...new Set(operations.map(operation=>operation.problemId))];
+    const rows=await client.query<{problem_id:string;metadata_revision:string}>(`
+      SELECT line.id problem_id,line.metadata_revision FROM rockdev.topo_lines line
+      JOIN rockdev.drawing_documents document ON document.id=line.drawing_document_id
+      JOIN rockdev.protected_photos photo ON photo.id=document.photo_id
+      JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
+      JOIN rockdev.boulders boulder ON boulder.id=submission.boulder_id
+      JOIN rockdev.place_field_assignments_v2 assignment ON assignment.boulder_id=boulder.id
+      WHERE line.id=ANY($3::uuid[]) AND line.state='ACTIVE' AND boulder.archived_at IS NULL AND boulder.tombstoned_at IS NULL
+        AND photo.deleted_at IS NULL AND assignment.actor_user_id=$1 AND assignment.project_id=$2 AND assignment.revoked_at IS NULL
+        AND (assignment.expires_at IS NULL OR assignment.expires_at>clock_timestamp())
+        AND EXISTS(SELECT 1 FROM rockdev.subject_projection_intents_v5 intent
+          JOIN rockdev.subject_projection_work_v5 work ON work.intent_id=intent.id
+          WHERE intent.topo_line_id=line.id AND intent.target_project_id=assignment.project_id
+            AND intent.subject_revision=line.metadata_revision AND work.status IN ('MERGIN_COMMITTED','APPLIED'))
+      FOR SHARE OF line,boulder`,[actorUserId,batch.projectId,ids]);
+    const revisions=new Map(rows.rows.map(row=>[row.problem_id,this.safeInteger(row.metadata_revision,"problem metadata revision")]));
+    for(const operation of operations) {
+      const revision=revisions.get(operation.problemId);
+      if(revision===undefined)throw new RockdevOfflineFieldError("assignment_required","offline problem is not projected from an assigned Boulder");
+      if(revision!==operation.expectedRevision)throw new RockdevOfflineFieldError("batch_not_uploadable","offline problem characteristic revision is stale");
+      revisions.set(operation.problemId,revision+1);
+    }
+  }
+
+  private normalizeOperation(operation: RockdevOfflineOperationV5|RockdevOfflineOperationV6): {
     placeKind: string | null;
     sourceFeatureId: string | null;
     targetPlaceId: string | null;
@@ -832,7 +943,8 @@ export class RockdevOfflineFieldService {
     parentCreationOperationId: string | null;
     objectId: string | null;
   } {
-    const target = operation.kind === "BOULDER_PHOTO_SUBMISSION" ? operation.boulder
+    const target = operation.kind === "PROBLEM_CHARACTERISTICS_PATCH" ? null
+      : operation.kind === "BOULDER_PHOTO_SUBMISSION" ? operation.boulder
       : operation.kind === "TOPO_CONTRIBUTION" ? operation.place
         : operation.kind === "PLACE_CREATE" ? null : operation.target;
     const parent = operation.kind === "PLACE_CREATE" ? operation.parent : null;
@@ -856,7 +968,7 @@ export class RockdevOfflineFieldService {
   private async requireProjectAcceptsNewWork(
     client: PoolClient,
     projectId: string,
-    expectedFieldSchemaVersion: "rockdev-field-v4",
+    expectedFieldSchemaVersion: "rockdev-field-v4"|"rockdev-field-v5",
   ): Promise<void> {
     const result = await client.query<{ accepted: boolean }>(`
       SELECT EXISTS (
@@ -969,16 +1081,139 @@ export class RockdevOfflineFieldService {
     return result.rows.map((row) => this.placeAssignmentRecord(row));
   }
 
+  private async activePlaceAssignmentsV5(actorUserId:string,projectId:string):Promise<RockdevPlaceFieldAssignmentV2[]> {
+    const result=await this.pool.query<PlaceAssignmentRow>(`
+      SELECT assignment.id,assignment.container_place_id,assignment.boulder_id,
+        coalesce(assignment.container_place_id,assignment.boulder_id) place_id,
+        CASE WHEN assignment.boulder_id IS NOT NULL THEN 'BOULDER'::text ELSE container.kind::text END place_kind,
+        assignment.project_id,assignment.source_feature_id,assignment.actor_user_id,assignment.assigned_by,
+        assignment.revoked_by,assignment.revocation_reason,assignment.assigned_at,assignment.expires_at,assignment.revoked_at,
+        coalesce(assignment.subject_projection_intent_id_v5,projection.id) projection_intent_id,
+        assignment.subject_projection_intent_id_v5
+      FROM rockdev.place_field_assignments_v2 assignment
+      LEFT JOIN rockdev.development_place_containers container ON container.id=assignment.container_place_id
+      LEFT JOIN rockdev.boulders boulder ON boulder.id=assignment.boulder_id
+      JOIN LATERAL(SELECT intent.id FROM rockdev.subject_projection_intents_v5 intent
+        JOIN rockdev.subject_projection_work_v5 work ON work.intent_id=intent.id
+        WHERE intent.target_project_id=assignment.project_id AND intent.source_feature_id=assignment.source_feature_id
+          AND intent.subject_revision=coalesce(container.aggregate_revision,boulder.aggregate_revision)
+          AND intent.geometry_revision=coalesce(container.geometry_revision,boulder.geometry_revision)
+          AND work.status IN ('MERGIN_COMMITTED','APPLIED') ORDER BY intent.enqueue_order DESC LIMIT 1) projection ON true
+      WHERE assignment.actor_user_id=$1 AND assignment.project_id=$2 AND assignment.revoked_at IS NULL
+        AND (assignment.expires_at IS NULL OR assignment.expires_at>clock_timestamp())
+      ORDER BY assignment.assigned_at,assignment.id LIMIT 10001`,[actorUserId,projectId]);
+    if(result.rows.length>10_000)throw new RockdevOfflineFieldError("project_unavailable","active place assignments exceed the bounded offline workspace export");
+    return result.rows.map(row=>this.placeAssignmentRecord(row));
+  }
+
+  private async activeProblemsV5(actorUserId:string,projectId:string,assignments:RockdevPlaceFieldAssignmentV2[]):Promise<RockdevOfflineProblemV1[]> {
+    const boulders=assignments.filter(assignment=>assignment.placeKind==="BOULDER");
+    if(!boulders.length)return [];
+    const sourceById=new Map(boulders.map(assignment=>[assignment.placeId,assignment.sourceFeatureId]));
+    const result=await this.pool.query<{problem_id:string;boulder_id:string;stable_code:string;problem_name:string;
+      metadata_revision:string;projection_id:string;characteristics:unknown}>(`
+      SELECT line.id problem_id,submission.boulder_id,line.stable_code,line.problem_name,line.metadata_revision,
+        projection.id projection_id,coalesce((SELECT jsonb_agg(jsonb_build_object(
+          'key',characteristic.key,'valueSchemaVersion',characteristic.value_schema_version,'resolution','DIRECT',
+          'sourceSubject',jsonb_build_object('kind','PROBLEM','subjectId',line.id),'observedAt',characteristic.observed_at,
+          'value',characteristic.payload) ORDER BY characteristic.key) FROM rockdev.subject_characteristics characteristic
+          WHERE characteristic.topo_line_id=line.id AND characteristic.status='ACTIVE'),'[]'::jsonb) characteristics
+      FROM rockdev.topo_lines line JOIN rockdev.drawing_documents document ON document.id=line.drawing_document_id
+      JOIN rockdev.protected_photos photo ON photo.id=document.photo_id JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
+      JOIN LATERAL(SELECT intent.id FROM rockdev.subject_projection_intents_v5 intent
+        JOIN rockdev.subject_projection_work_v5 work ON work.intent_id=intent.id WHERE intent.topo_line_id=line.id
+          AND intent.target_project_id=$2 AND intent.subject_revision=line.metadata_revision AND work.status IN ('MERGIN_COMMITTED','APPLIED')
+        ORDER BY intent.enqueue_order DESC LIMIT 1) projection ON true
+      WHERE submission.boulder_id=ANY($1::uuid[]) AND line.state='ACTIVE' AND photo.deleted_at IS NULL
+      ORDER BY submission.boulder_id,line.stable_code,line.id LIMIT 50001`,[[...sourceById.keys()],projectId]);
+    if(result.rows.length>50_000)throw new RockdevOfflineFieldError("project_unavailable","assigned problem projection exceeds the bounded offline workspace export");
+    return result.rows.map(row=>({problemId:row.problem_id,sourceFeatureId:row.problem_id,boulderId:row.boulder_id,
+      sourceBoulderFeatureId:sourceById.get(row.boulder_id)!,projectId,projectionId:row.projection_id,stableCode:row.stable_code,
+      name:row.problem_name,metadataRevision:this.safeInteger(row.metadata_revision,"problem metadata revision"),
+      characteristics:CharacteristicReadValueSchema.array().max(3).parse(row.characteristics)}));
+  }
+
   private async resolveAssignablePlace(
     client: PoolClient,
     placeId: string,
-  ): Promise<{
-    placeId: string;
-    placeKind: "REGION" | "AREA" | "SECTOR" | "BOULDER" | "SEARCH_AREA";
-    projectId: string;
-    sourceFeatureId: string;
-    projectionId: string | null;
-  }> {
+  ): Promise<AssignablePlace> {
+    const route = await client.query<{
+      project_id: string;
+      field_schema_version: "rockdev-field-v4" | "rockdev-field-v5";
+    }>(`
+      SELECT route.project_id, route.field_schema_version
+      FROM rockdev.current_field_project_route route
+      JOIN rockdev.mergin_projects project ON project.id=route.project_id
+        AND project.field_schema_version=route.field_schema_version
+      WHERE route.accepts_new_work AND project.enabled
+        AND route.field_schema_version IN ('rockdev-field-v4','rockdev-field-v5')
+      ORDER BY CASE route.field_schema_version WHEN 'rockdev-field-v5' THEN 0 ELSE 1 END,
+        route.occurred_at DESC, route.id DESC
+      LIMIT 1
+      FOR SHARE OF project
+    `);
+    const current=route.rows[0];
+    if(!current)throw new RockdevOfflineFieldError("project_unavailable","No field project currently accepts new assignments");
+    if(current.field_schema_version==="rockdev-field-v5") {
+      return this.resolveAssignablePlaceV5(client,placeId,current.project_id);
+    }
+    const legacy=await this.resolveAssignablePlaceV4(client,placeId);
+    if(legacy.projectId!==current.project_id)throw new RockdevOfflineFieldError(
+      "assignment_required","the place is not current in the field-v4 project accepting new assignments");
+    return legacy;
+  }
+
+  private async resolveAssignablePlaceV5(
+    client:PoolClient,
+    placeId:string,
+    projectId:string,
+  ):Promise<AssignablePlace> {
+    type Row={place_id:string;place_kind:AssignablePlace["placeKind"];source_feature_id:string;projection_id:string};
+    const containers=await client.query<Row>(`
+      SELECT place.id place_id,place.kind::text place_kind,intent.source_feature_id,intent.id projection_id
+      FROM rockdev.development_place_containers place
+      JOIN LATERAL(
+        SELECT projection.id,projection.source_feature_id
+        FROM rockdev.subject_projection_intents_v5 projection
+        JOIN rockdev.subject_projection_work_v5 work ON work.intent_id=projection.id
+        WHERE projection.target_project_id=$2 AND projection.container_place_id=place.id
+          AND projection.subject_revision=place.aggregate_revision
+          AND projection.geometry_revision=place.geometry_revision
+          AND work.status IN ('MERGIN_COMMITTED','APPLIED')
+        ORDER BY projection.enqueue_order DESC LIMIT 1
+      ) intent ON true
+      WHERE place.id=$1 AND place.tombstoned_at IS NULL AND place.lifecycle<>'ARCHIVED'
+      FOR SHARE OF place
+    `,[placeId,projectId]);
+    const boulders=await client.query<Row>(`
+      SELECT boulder.id place_id,'BOULDER'::text place_kind,intent.source_feature_id,intent.id projection_id
+      FROM rockdev.boulders boulder
+      JOIN LATERAL(
+        SELECT projection.id,projection.source_feature_id
+        FROM rockdev.subject_projection_intents_v5 projection
+        JOIN rockdev.subject_projection_work_v5 work ON work.intent_id=projection.id
+        WHERE projection.target_project_id=$2 AND projection.boulder_id=boulder.id
+          AND projection.subject_revision=boulder.aggregate_revision
+          AND projection.geometry_revision=boulder.geometry_revision
+          AND work.status IN ('MERGIN_COMMITTED','APPLIED')
+        ORDER BY projection.enqueue_order DESC LIMIT 1
+      ) intent ON true
+      WHERE boulder.id=$1 AND boulder.place_epoch=2 AND boulder.archived_at IS NULL
+        AND boulder.tombstoned_at IS NULL
+      FOR SHARE OF boulder
+    `,[placeId,projectId]);
+    const matches=[...containers.rows,...boulders.rows];
+    if(matches.length!==1)throw new RockdevOfflineFieldError("assignment_required",
+      "field-v5 assignments require exactly one active place with a current subject projection");
+    const match=matches[0]!;
+    return {placeId:match.place_id,placeKind:match.place_kind,projectId,
+      fieldSchemaVersion:"rockdev-field-v5",sourceFeatureId:match.source_feature_id,projectionId:match.projection_id};
+  }
+
+  private async resolveAssignablePlaceV4(
+    client: PoolClient,
+    placeId: string,
+  ): Promise<AssignablePlace> {
     const containers = await client.query<{
       place_id: string;
       place_kind: "REGION" | "AREA" | "SECTOR";
@@ -1053,6 +1288,7 @@ export class RockdevOfflineFieldService {
       placeId: match.place_id,
       placeKind: match.place_kind,
       projectId: match.project_id,
+      fieldSchemaVersion: "rockdev-field-v4",
       sourceFeatureId: match.source_feature_id,
       projectionId: match.projection_id ?? null,
     };
@@ -1081,7 +1317,17 @@ export class RockdevOfflineFieldService {
       assignment.project_id, assignment.source_feature_id, assignment.actor_user_id,
       assignment.assigned_by, assignment.revoked_by, assignment.revocation_reason,
       assignment.assigned_at, assignment.expires_at, assignment.revoked_at,
-      COALESCE(assignment.projection_intent_id, (
+      COALESCE(assignment.subject_projection_intent_id_v5, assignment.projection_intent_id, (
+        SELECT intent.id
+        FROM rockdev.subject_projection_intents_v5 AS intent
+        JOIN rockdev.subject_projection_work_v5 AS work ON work.intent_id=intent.id
+        WHERE intent.target_project_id=assignment.project_id
+          AND intent.source_feature_id=assignment.source_feature_id
+          AND intent.subject_revision=COALESCE(container.aggregate_revision,boulder.aggregate_revision)
+          AND intent.geometry_revision=COALESCE(container.geometry_revision,boulder.geometry_revision)
+          AND work.status IN ('MERGIN_COMMITTED','APPLIED')
+        ORDER BY intent.enqueue_order DESC LIMIT 1
+      ), (
         SELECT intent.id
         FROM rockdev.field_projection_intents AS intent
         JOIN rockdev.field_projection_work AS work ON work.intent_id = intent.id
@@ -1097,22 +1343,27 @@ export class RockdevOfflineFieldService {
           AND work.status IN ('MERGIN_COMMITTED','APPLIED')
         ORDER BY intent.place_aggregate_revision DESC, intent.enqueue_order DESC
         LIMIT 1
-      )) AS projection_intent_id`;
+      )) AS projection_intent_id,
+      assignment.subject_projection_intent_id_v5`;
   }
 
   private async fieldProjectionLedgerAvailable(
     executor: DatabasePool | PoolClient,
+    subjectV5=false,
   ): Promise<boolean> {
     const capability = await executor.query<{ available: boolean }>(`
       SELECT to_regprocedure('rockdev.lock_place_command_source(text,uuid,bigint)') IS NOT NULL
-        AND to_regclass('rockdev.field_projection_intents') IS NOT NULL
-        AND to_regclass('rockdev.field_projection_work') IS NOT NULL
+        AND CASE WHEN $1::boolean THEN to_regclass('rockdev.subject_projection_intents_v5') IS NOT NULL
+          AND to_regclass('rockdev.subject_projection_work_v5') IS NOT NULL
+          ELSE to_regclass('rockdev.field_projection_intents') IS NOT NULL
+            AND to_regclass('rockdev.field_projection_work') IS NOT NULL END
         AND EXISTS (
           SELECT 1 FROM pg_catalog.pg_attribute
           WHERE attrelid = to_regclass('rockdev.place_field_assignments_v2')
-            AND attname = 'projection_intent_id' AND NOT attisdropped
+            AND attname = CASE WHEN $1::boolean THEN 'subject_projection_intent_id_v5'
+              ELSE 'projection_intent_id' END AND NOT attisdropped
         ) AS available
-    `);
+    `,[subjectV5]);
     return capability.rows[0]?.available === true;
   }
 

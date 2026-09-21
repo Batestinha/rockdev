@@ -1,12 +1,13 @@
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import {Alert,Button,Checkbox,Collapse,Empty,Select,Skeleton,Space,Table,Tag,Typography} from 'antd';
-import type {GeologyContextResponse,RockdevPlaceInventoryItem,RockdevPlaceInventoryQuery,RockdevPlaceKind,RockdevPlaceLifecycle,RockdevPlaceV4} from '@topomare/rockdev-contracts';
+import {Alert,Button,Checkbox,Collapse,Empty,InputNumber,Select,Skeleton,Space,Table,Tag,Typography} from 'antd';
+import type {GeologyContextResponse,PlaceCharacteristicFilter,RockdevPlaceInventoryItem,RockdevPlaceInventoryQuery,RockdevPlaceKind,RockdevPlaceLifecycle,RockdevPlaceV5} from '@topomare/rockdev-contracts';
 import {loadPlaceInventory} from './place-api.js';
 import {loadGeologyContext} from './geology-context-api.js';
 import {loadActorLabels} from './actor-labels-api.js';
 import {inventoryCoordinate,inventoryGeology,inventoryProvenance} from './inventory-row-model.js';
 import {inventorySections,inventoryTrail,offlineInventory} from './place-inventory-model.js';
 import {candidatePresentation,candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
+import {CharacteristicTags} from './TopoProblemDetails.js';
 
 type InventoryKind=RockdevPlaceKind|'LOW_CLIFF'|'CLIFF_TO_APRON';
 async function inventoryPage(input:RockdevPlaceInventoryQuery,signal?:AbortSignal){
@@ -19,7 +20,7 @@ async function inventoryPage(input:RockdevPlaceInventoryQuery,signal?:AbortSigna
 }
 export function PlaceInventory({online,offlinePlaces,query,kind,lifecycle,includeArchived,refreshVersion,onKind,onLifecycle,onArchived,onSelectPlace,onSelectCandidate,onViewPlace,onViewCandidate,geographicResults}:{
   online:boolean;query:string;kind?:InventoryKind;lifecycle?:RockdevPlaceLifecycle|'UNREVIEWED'|'ARCHIVED';includeArchived:boolean;refreshVersion:number;
-  offlinePlaces:RockdevPlaceV4[];
+  offlinePlaces:RockdevPlaceV5[];
   geographicResults?:ReactNode;
   onKind:(kind:InventoryKind|undefined)=>void;onLifecycle:(stage:RockdevPlaceLifecycle|'UNREVIEWED'|'ARCHIVED'|undefined)=>void;onArchived:(value:boolean)=>void;
   onSelectPlace:(id:string)=>void;onSelectCandidate:(id:string)=>void;
@@ -32,13 +33,16 @@ export function PlaceInventory({online,offlinePlaces,query,kind,lifecycle,includ
   const [geologyByEntry,setGeologyByEntry]=useState<Map<string,GeologyContextResponse['samples'][number]>>(new Map());
   const [geologyLoading,setGeologyLoading]=useState(false),[geologyError,setGeologyError]=useState<string>();
   const [actorNames,setActorNames]=useState<Map<string,string>>(new Map());
+  const [tideOnly,setTideOnly]=useState(false),[usableTideHeight,setUsableTideHeight]=useState<number>();
+  const characteristicFilters=useMemo<PlaceCharacteristicFilter[]>(()=>tideOnly?[{key:'TIDE_DEPENDENT',
+    ...(usableTideHeight!==undefined?{usableAtHeightMetres:usableTideHeight}:{})}]:[],[tideOnly,usableTideHeight]);
   const currentQuery=useRef(0);
-  useEffect(()=>{currentQuery.current++;if(!online){setEntries(offlineInventory(offlinePlaces,query,kind,lifecycle));setNextCursor(null);setError(undefined);return;}
+  useEffect(()=>{currentQuery.current++;if(!online){setEntries(offlineInventory(offlinePlaces,query,kind,lifecycle,characteristicFilters));setNextCursor(null);setError(undefined);return;}
     const controller=new AbortController();setEntries(undefined);setNextCursor(null);setError(undefined);
-    void inventoryPage({q:query,kind,lifecycle,includeArchived,includeCandidates:true,limit:500},controller.signal)
+    void inventoryPage({q:query,kind,lifecycle,includeArchived,includeCandidates:true,limit:500,characteristicFilters},controller.signal)
       .then(page=>{if(!controller.signal.aborted){setEntries(page.entries);setNextCursor(page.nextCursor);}})
       .catch(caught=>{if(!controller.signal.aborted)setError(caught instanceof Error?caught.message:'Could not load places');});
-    return()=>controller.abort();},[online,offlinePlaces,query,kind,lifecycle,includeArchived,refreshVersion,retry]);
+    return()=>controller.abort();},[online,offlinePlaces,query,kind,lifecycle,includeArchived,characteristicFilters,refreshVersion,retry]);
   useEffect(()=>{setGeologyByEntry(new Map());setGeologyError(undefined);setGeologyLoading(false);
     if(!online||!entries?.length)return;
     const located=entries.flatMap(entry=>entry.location?[{key:entry.recordType==='PLACE'?`place:${entry.placeId}`:`candidate:${entry.objectId}`,
@@ -71,7 +75,7 @@ export function PlaceInventory({online,offlinePlaces,query,kind,lifecycle,includ
     if(!nextCursor||loadingMore)return;
     const cursor=nextCursor,revision=currentQuery.current;setLoadingMore(true);setError(undefined);
     try{
-      const page=await inventoryPage({q:query,kind,lifecycle,includeArchived,includeCandidates:true,limit:500,cursor});
+      const page=await inventoryPage({q:query,kind,lifecycle,includeArchived,includeCandidates:true,limit:500,cursor,characteristicFilters});
       if(revision===currentQuery.current){setEntries(current=>[...(current??[]),...page.entries]);setNextCursor(page.nextCursor);}
     }catch(caught){if(revision===currentQuery.current)setError(caught instanceof Error?caught.message:'Could not load more places');}
     finally{setLoadingMore(false);}
@@ -86,6 +90,7 @@ export function PlaceInventory({online,offlinePlaces,query,kind,lifecycle,includ
         <Typography.Text type="secondary">{inventoryCoordinate(row)}</Typography.Text>
         <Space wrap size={[4,4]}><Tag>{row.recordType==='CANDIDATE'?candidatePresentation[row.kind].label:row.featureKind??row.kind}</Tag>
           <Tag color={stage.color}>{stage.label}</Tag>{row.recordType==='CANDIDATE'?<Tag>Score {row.score.toFixed(2)}</Tag>:null}</Space>
+        {row.recordType==='PLACE'&&'characteristics' in row?<CharacteristicTags values={row.characteristics}/>:null}
       </div>;}},
     {title:'Geology and provenance',key:'context',render:(_:unknown,row:RockdevPlaceInventoryItem)=><div className="inventory-record-context">
       <div><strong>Geology at point</strong><br/>{row.location
@@ -100,6 +105,9 @@ export function PlaceInventory({online,offlinePlaces,query,kind,lifecycle,includ
         options={['REGION','AREA','SECTOR','BOULDER','LOW_CLIFF','CLIFF_TO_APRON','SEARCH_AREA'].map(value=>({value,label:value.toLowerCase().replaceAll('_',' ')}))}/>
         <Select allowClear aria-label="Filter inventory by stage" placeholder="All stages" value={lifecycle??null} style={{width:210}} onChange={onLifecycle}
           options={[...Object.keys(lifecyclePresentation),'UNREVIEWED','ARCHIVED'].map(value=>({value,label:value.toLowerCase().replaceAll('_',' ')}))}/>
+        <Checkbox checked={tideOnly} onChange={event=>{setTideOnly(event.target.checked);if(!event.target.checked)setUsableTideHeight(undefined);}}>Tide dependent</Checkbox>
+        {tideOnly?<InputNumber<number> aria-label="Usable at tide height in metres" min={0} max={20} step={0.1}
+          placeholder="Any tide height" value={usableTideHeight??null} onChange={value=>setUsableTideHeight(value??undefined)} addonAfter="m"/>:null}
         <Checkbox checked={includeArchived} onChange={event=>onArchived(event.target.checked)}>Archived</Checkbox></Space></div>
     {geographicResults}
     {!online?<Alert type="info" showIcon message="Showing downloaded saved places. Connect for scan candidates and the complete inventory."/>:null}

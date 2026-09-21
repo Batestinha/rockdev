@@ -1,6 +1,8 @@
 export * from "./canonical-json.js";
+export * from "./characteristics.js";
 export * from "./catalog.js";
 export * from "./catalog-v2.js";
+export * from "./catalog-v3.js";
 export * from "./common.js";
 export * from "./google-3d.js";
 export * from "./drawpile.js";
@@ -10,6 +12,7 @@ export * from "./media-origin.js";
 export * from "./media-source.js";
 export * from "./providers.js";
 export * from "./rockdev.js";
+export * from "./rockdev-access.js";
 export * from "./rockdev-authorization.js";
 export * from "./rockdev-detector.js";
 export * from "./rockdev-detector-generation.js";

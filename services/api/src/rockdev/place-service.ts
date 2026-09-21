@@ -5,7 +5,8 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   DiscoveryPlaceReviewRequestSchema,
   type RockdevPlaceLifecycle,
-  canonicalJson, normalizeSearchText, rockdevPlacePageScope, RockdevPlacePageResponseSchema, RockdevPlaceViewportQuerySchema,
+  canonicalJson, normalizeSearchText, rockdevPlacePageScope,rockdevPlacePageScopeV3,
+  RockdevPlacePageResponseSchema,RockdevPlacePageResponseV3Schema,RockdevPlaceViewportQuerySchema,
   RockdevPlaceInventoryQuerySchema, RockdevPlaceInventoryResponseSchema,
   RockdevBoulderCreateV3RequestSchema,
   RockdevBoulderPositionRequestSchema,
@@ -16,6 +17,10 @@ import {
   RockdevPlaceDeleteResponseSchema,
   RockdevPlaceActionDetailV2Schema,
   RockdevPlaceDetailV4Schema,
+  RockdevPlaceDetailV5Schema,
+  CharacteristicReadValueSchema,
+  matchesCharacteristicFilters,
+  RockdevPlaceFeedResponseV4Schema,
   RockdevPlaceFeedResponseSchema,
   RockdevPlaceMutationResponseSchema,
   RockdevParentCandidatesResponseSchema,
@@ -33,12 +38,16 @@ import {
   type RockdevPlaceGeometryUpdateRequest,
   type RockdevPlaceMutationResponse,
   type RockdevPlaceMerginCommandResponse,
+  type RockdevPlacePageResponse,
+  type RockdevPlacePageResponseV3,
+  type PlaceCharacteristicFilter,
   type RockdevParentCandidateQuery,
   type RockdevParentCandidatesResponse,
   type RockdevPointPlaceProposalRequest,
   type RockdevPlaceRenameRequest,
   type RockdevRegionCreateV2Request,
   type RockdevPlaceV4,
+  type RockdevPlaceV5,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { AccessService } from "../access-service.js";
@@ -54,7 +63,7 @@ interface ContainerRow {
   parent_id: string | null;
   depth: number;
   name: string;
-  lifecycle: RockdevPlaceV4["lifecycle"];
+  lifecycle: RockdevPlaceV5["lifecycle"];
   label_point: string;
   footprint: string;
   footprint_mode: "AUTOMATIC" | "CURATED" | "PROVISIONAL";
@@ -71,6 +80,7 @@ interface ContainerRow {
   assigned_actor_ids: string[];
   has_promotion_work: boolean;
   has_catalog_submission: boolean;
+  characteristics: unknown;
 }
 
 interface BoulderRow {
@@ -80,7 +90,7 @@ interface BoulderRow {
   parent_depth: number;
   name: string;
   notes: string | null;
-  parent_lifecycle: RockdevPlaceV4["lifecycle"];
+  parent_lifecycle: RockdevPlaceV5["lifecycle"];
   location: string | null;
   position_source: "MANUAL" | "GPS" | "MERGIN" | "DETECTOR" | null;
   aggregate_revision: string;
@@ -100,6 +110,7 @@ interface BoulderRow {
   assigned_actor_ids: string[];
   has_promotion_work: boolean;
   has_catalog_submission: boolean;
+  characteristics: unknown;
 }
 
 interface PreviewRow {
@@ -190,15 +201,37 @@ export class RockdevPlaceService {
       const place = containers.rows[0] ? this.containerRecord(containers.rows[0],actorUserId,canCurate)
         : this.boulderRecord(await this.loadBoulder(client,placeId),actorUserId,canCurate);
       const capabilities = await this.commands.capabilities(actorUserId,placeId,client);
-      const response = RockdevPlaceDetailV4Schema.parse({schemaVersion:4,contract:"topomare.rockdev.place-detail.v4",place,capabilities});
+      const response = RockdevPlaceDetailV5Schema.parse({schemaVersion:5,contract:"topomare.rockdev.place-detail.v5",place,capabilities});
       await client.query("COMMIT");
       return response;
     } catch(error) { await client.query("ROLLBACK").catch(()=>undefined); throw error; }
     finally { client.release(); }
   }
 
-  async browse(actorUserId: string, mode: "CHILDREN" | "SEARCH", raw: unknown) {
-    const scope = rockdevPlacePageScope(mode,raw);
+  async detailV4(actorUserId: string, placeId: string) {
+    const current = await this.detail(actorUserId, placeId);
+    return RockdevPlaceDetailV4Schema.parse({
+      schemaVersion: 4,
+      contract: "topomare.rockdev.place-detail.v4",
+      place: this.withoutCharacteristics(current.place),
+      capabilities: current.capabilities,
+    });
+  }
+
+  async browse(actorUserId: string, mode: "CHILDREN" | "SEARCH", raw: unknown): Promise<RockdevPlacePageResponse> {
+    return await this.browseVersion(actorUserId,mode,raw,false) as RockdevPlacePageResponse;
+  }
+
+  async browseV3(actorUserId:string,mode:"CHILDREN"|"SEARCH",raw:unknown):Promise<RockdevPlacePageResponseV3>{
+    return await this.browseVersion(actorUserId,mode,raw,true) as RockdevPlacePageResponseV3;
+  }
+
+  private async browseVersion(actorUserId:string,mode:"CHILDREN"|"SEARCH",raw:unknown,current:boolean){
+    const currentScope=current?rockdevPlacePageScopeV3(mode,raw):undefined;
+    const legacyScope=currentScope?((({characteristicFilters:_filters,...value})=>value)(currentScope)):
+      rockdevPlacePageScope(mode,raw);
+    const scope=currentScope??{...legacyScope,characteristicFilters:[]};
+    const tideFilter=scope.characteristicFilters[0];
     await this.requirePermission(actorUserId,"rockdev.view");
     const client = await this.pool.connect();
     try {
@@ -221,12 +254,20 @@ export class RockdevPlaceService {
         ), available AS (
           SELECT place.id,place.name,place.kind::text,place.source_kind::text AS source,place.parent_id,place.depth,
             place.lifecycle::text,place.label_point AS location,NULL::text feature_kind FROM rockdev.development_place_containers place JOIN visible ON visible.id=place.id
+          WHERE (NOT $11::boolean OR EXISTS(SELECT 1 FROM rockdev.subject_characteristics characteristic
+            WHERE characteristic.container_place_id=place.id AND characteristic.status='ACTIVE' AND characteristic.key='TIDE_DEPENDENT'
+              AND ($12::double precision IS NULL OR characteristic.payload ? 'maximumUsableHeightMetres' AND
+                (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= $12)))
           UNION ALL SELECT boulder.id,boulder.name,'BOULDER',CASE WHEN boulder.creation_origin='DETECTOR' THEN 'DETECTOR' ELSE boulder.source_kind::text END,
             boulder.parent_place_id,(coalesce(parent.depth,-1)+1)::smallint,CASE WHEN boulder.archived_at IS NOT NULL THEN 'ARCHIVED' ELSE boulder.standalone_lifecycle::text END,boulder.location,boulder.feature_kind
           FROM rockdev.boulders boulder LEFT JOIN visible ON visible.id=boulder.parent_place_id
           LEFT JOIN rockdev.development_place_containers parent ON parent.id=boulder.parent_place_id
           WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND ($1 OR boulder.archived_at IS NULL)
             AND (visible.id IS NOT NULL OR (boulder.parent_place_id IS NULL AND $9::uuid IS NULL AND $3::uuid IS NULL))
+            AND (NOT $11::boolean OR EXISTS(SELECT 1 FROM rockdev.subject_characteristics characteristic
+              WHERE characteristic.boulder_id=boulder.id AND characteristic.status='ACTIVE' AND characteristic.key='TIDE_DEPENDENT'
+                AND ($12::double precision IS NULL OR characteristic.payload ? 'maximumUsableHeightMetres' AND
+                  (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= $12)))
         ), scored AS (
           SELECT *, rockdev.normalize_search_text(name) AS normalized_name,
             CASE WHEN $2='CHILDREN' OR $4='' THEN 0 WHEN $10::boolean THEN 85 WHEN rockdev.normalize_search_text(name)=$4 THEN 120
@@ -248,6 +289,13 @@ export class RockdevPlaceService {
           coalesce((SELECT jsonb_agg(jsonb_build_object('placeId',place.id,'name',place.name,'kind',place.kind,'source',place.source,
             'parentPlaceId',place.parent_id,'depth',place.depth,'lifecycle',place.lifecycle,'featureKind',place.feature_kind,
             'location',CASE WHEN place.location IS NULL THEN NULL ELSE ST_AsGeoJSON(place.location)::jsonb END,
+            'characteristics',coalesce((SELECT jsonb_agg(jsonb_build_object('key',characteristic.key,
+              'valueSchemaVersion',characteristic.value_schema_version,'resolution','DIRECT',
+              'sourceSubject',jsonb_build_object('kind','PLACE','subjectId',place.id),'observedAt',characteristic.observed_at,
+              'value',characteristic.payload) ORDER BY characteristic.key)
+              FROM rockdev.subject_characteristics characteristic WHERE characteristic.status='ACTIVE' AND
+                ((place.kind='BOULDER' AND characteristic.boulder_id=place.id) OR
+                 (place.kind<>'BOULDER' AND characteristic.container_place_id=place.id))),'[]'::jsonb),
             'hasChildren',place.kind<>'BOULDER' AND (EXISTS(SELECT 1 FROM rockdev.development_place_containers child
               WHERE child.parent_id=place.id AND child.tombstoned_at IS NULL AND ($1 OR child.lifecycle<>'ARCHIVED'))
               OR EXISTS(SELECT 1 FROM rockdev.boulders child WHERE child.parent_place_id=place.id AND child.place_epoch=2
@@ -259,19 +307,22 @@ export class RockdevPlaceService {
               SELECT jsonb_agg(jsonb_build_object('placeId',id,'name',name,'kind',kind) ORDER BY depth) FROM ancestors),'[]'::jsonb)
             ) ORDER BY place.search_rank DESC,place.name COLLATE "C",place.id) FROM picked place),'[]'::jsonb) AS places`,
         [scope.includeArchived,scope.mode,scope.parentPlaceId,scope.q,scope.kind,scope.lifecycle,scope.cursor,scope.limit+1,scope.ancestorPlaceId,
-          Boolean(scope.q && !normalizeSearchText(scope.q))])).rows[0]!;
+          Boolean(scope.q && !normalizeSearchText(scope.q)),tideFilter!==undefined,tideFilter?.usableAtHeightMetres??null])).rows[0]!;
       if (!row.parent_valid) throw new RockdevPlaceError("place_not_found","Parent place is unavailable in this hierarchy view");
       if (!row.cursor_valid) throw new RockdevPlaceError("invalid_cursor","The place cursor no longer belongs to this view; refresh the results");
-      const places = row.places.slice(0,scope.limit);
-      const response = RockdevPlacePageResponseSchema.parse({schemaVersion:2,contract:"topomare.rockdev.place-page.v2",scope,places,
-        nextCursor:row.places.length>scope.limit ? (places.at(-1) as {placeId:string}).placeId : null});
+      const places=row.places.slice(0,scope.limit) as Array<Record<string,unknown>&{placeId:string}>;
+      const nextCursor=row.places.length>scope.limit?places.at(-1)!.placeId:null;
+      const response=current?RockdevPlacePageResponseV3Schema.parse({schemaVersion:3,contract:"topomare.rockdev.place-page.v3",
+        scope,places,nextCursor}):RockdevPlacePageResponseSchema.parse({schemaVersion:2,contract:"topomare.rockdev.place-page.v2",
+          scope:legacyScope,places:places.map(({characteristics:_characteristics,...place})=>place),nextCursor});
       await client.query("COMMIT"); return response;
     } catch(error) { await client.query("ROLLBACK").catch(()=>undefined); throw error; }
     finally { client.release(); }
   }
 
-  async inventory(actorUserId:string,raw:unknown) {
+  async inventory(actorUserId:string,raw:unknown,current=false) {
     const input=RockdevPlaceInventoryQuerySchema.parse(raw);
+    const tideFilter=input.characteristicFilters[0];
     await this.requirePermission(actorUserId,"rockdev.view");
     const cursor=input.cursor??'S:';
     if(!/^(S:|S:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|C:|C:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/u.test(cursor))
@@ -296,6 +347,10 @@ export class RockdevPlaceService {
             WHERE container.tombstoned_at IS NULL AND ($3::boolean OR container.lifecycle<>'ARCHIVED')
               AND ($1::uuid IS NULL OR container.id>$1) AND ($2::text IS NULL OR container.kind::text=$2)
               AND ($4::text IS NULL OR container.lifecycle::text=$4) ${namePredicate}
+              AND (NOT $7::boolean OR EXISTS(SELECT 1 FROM rockdev.subject_characteristics characteristic
+                WHERE characteristic.container_place_id=container.id AND characteristic.status='ACTIVE' AND characteristic.key='TIDE_DEPENDENT'
+                  AND ($8::double precision IS NULL OR characteristic.payload ? 'maximumUsableHeightMetres' AND
+                    (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= $8)))
             UNION ALL
             SELECT boulder.id,boulder.name,'BOULDER',CASE WHEN boulder.creation_origin='DETECTOR' THEN 'DETECTOR' ELSE boulder.source_kind::text END,
               boulder.feature_kind,CASE WHEN boulder.archived_at IS NULL THEN boulder.standalone_lifecycle::text ELSE 'ARCHIVED' END,
@@ -305,24 +360,34 @@ export class RockdevPlaceService {
               AND ($1::uuid IS NULL OR boulder.id>$1) AND ($2::text IS NULL OR $2='BOULDER' OR boulder.feature_kind=$2)
               AND ($4::text IS NULL OR CASE WHEN boulder.archived_at IS NULL THEN boulder.standalone_lifecycle::text ELSE 'ARCHIVED' END=$4)
               ${boulderNamePredicate}
+              AND (NOT $7::boolean OR EXISTS(SELECT 1 FROM rockdev.subject_characteristics characteristic
+                WHERE characteristic.boulder_id=boulder.id AND characteristic.status='ACTIVE' AND characteristic.key='TIDE_DEPENDENT'
+                  AND ($8::double precision IS NULL OR characteristic.payload ? 'maximumUsableHeightMetres' AND
+                    (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= $8)))
           ), picked AS MATERIALIZED (SELECT * FROM available ORDER BY id LIMIT $5)
           SELECT picked.id,jsonb_build_object('recordType','PLACE','placeId',picked.id,'name',picked.name,'kind',picked.kind,
             'source',picked.source,'featureKind',picked.feature_kind,'lifecycle',picked.lifecycle,'parentPlaceId',picked.parent_id,
             'createdAt',picked.created_at,'createdById',picked.created_by,
             'lastHumanEditAt',picked.last_human_edit_at,'lastHumanEditorId',picked.last_human_editor_id,
             'location',CASE WHEN picked.location IS NULL THEN NULL ELSE ST_AsGeoJSON(picked.location)::jsonb END,
+            'characteristics',coalesce((SELECT jsonb_agg(jsonb_build_object('key',characteristic.key,
+              'valueSchemaVersion',characteristic.value_schema_version,'resolution','DIRECT',
+              'sourceSubject',jsonb_build_object('kind','PLACE','subjectId',picked.id),'observedAt',characteristic.observed_at,
+              'value',characteristic.payload) ORDER BY characteristic.key) FROM rockdev.subject_characteristics characteristic
+              WHERE characteristic.status='ACTIVE' AND ((picked.kind='BOULDER' AND characteristic.boulder_id=picked.id) OR
+                (picked.kind<>'BOULDER' AND characteristic.container_place_id=picked.id))),'[]'::jsonb),
             'breadcrumbs',coalesce((WITH RECURSIVE ancestors AS (
               SELECT id,parent_id,name,kind,depth FROM rockdev.development_place_containers WHERE id=picked.parent_id
               UNION ALL SELECT parent.id,parent.parent_id,parent.name,parent.kind,parent.depth FROM rockdev.development_place_containers parent JOIN ancestors child ON child.parent_id=parent.id)
               SELECT jsonb_agg(jsonb_build_object('placeId',id,'name',name,'kind',kind) ORDER BY depth) FROM ancestors),'[]'::jsonb)) entry
           FROM picked ORDER BY picked.id`,[cursor.slice(2)||null,input.kind??null,input.includeArchived||input.lifecycle==='ARCHIVED',input.lifecycle??null,input.limit+1,
-          ...(input.q?[qPattern]:[])]);
+          input.q?qPattern:null,tideFilter!==undefined,tideFilter?.usableAtHeightMetres??null]);
         entries.push(...saved.rows.slice(0,input.limit).map(row=>row.entry));
         if(saved.rows.length>input.limit)nextCursor=`S:${saved.rows[input.limit-1]!.id}`;
       }
       const candidateNames={BOULDER:'Potential boulder',LOW_CLIFF:'Potential short cliff',CLIFF_TO_APRON:'Potential rockfall area'} as const;
       const candidateNameMatches=Object.entries(candidateNames).some(([kind,name])=>(!input.kind||input.kind===kind)
-        &&normalizeSearchText(name).includes(input.q));
+        &&normalizeSearchText(name).includes(input.q))&&tideFilter===undefined;
       if(!nextCursor&&input.includeCandidates&&candidateNameMatches&&(!input.lifecycle||input.lifecycle==='UNREVIEWED')) {
         if(entries.length===input.limit)nextCursor='C:';
         else {
@@ -371,8 +436,10 @@ export class RockdevPlaceService {
         if(page.scanned_count===batchSize)nextCursor=`C:${page.entries.length===remaining?page.entries.at(-1)!.object_id:page.last_scanned}`;
         }
       }
-      const response=RockdevPlaceInventoryResponseSchema.parse({schemaVersion:2,contract:'topomare.rockdev.place-inventory.v2',
-        entries,truncated:nextCursor!==null,nextCursor});
+      const response=RockdevPlaceInventoryResponseSchema.parse(current?{schemaVersion:3,contract:'topomare.rockdev.place-inventory.v3',
+        entries,truncated:nextCursor!==null,nextCursor}:{schemaVersion:2,contract:'topomare.rockdev.place-inventory.v2',
+        entries:entries.map(entry=>{if(typeof entry!=="object"||entry===null||!("characteristics" in entry))return entry;
+          const {characteristics:_characteristics,...retained}=entry as Record<string,unknown>;return retained;}),truncated:nextCursor!==null,nextCursor});
       await client.query('COMMIT');return response;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}
     finally{client.release();}
@@ -380,16 +447,16 @@ export class RockdevPlaceService {
 
   async tree(
     actorUserId: string,
-    input: { rootPlaceId?: string; maximumDepth: number; includeArchived: boolean; limit: number },
+    input: { rootPlaceId?: string; maximumDepth: number; includeArchived: boolean; limit: number;
+      characteristicFilters: PlaceCharacteristicFilter[] },
   ): Promise<RockdevPlaceFeedResponse> {
     await this.requirePermission(actorUserId, "rockdev.view");
     const client = await this.pool.connect();
     try {
       const containers = await this.containerFeedRows(client, input);
-      const containerIds = containers.rows.map((row) => row.id);
       const boulders = input.maximumDepth === 0 && input.rootPlaceId !== undefined
         ? { rows: [] as BoulderRow[] }
-        : await this.boulderFeedRows(client, containerIds, input.includeArchived, input.limit, input.rootPlaceId === undefined);
+        : await this.boulderFeedRows(client,input,input.characteristicFilters[0]);
       const canCurate = (await this.access.check({
         userId: actorUserId,
         applicationKey: "rockdev",
@@ -400,14 +467,27 @@ export class RockdevPlaceService {
         ...boulders.rows.map((row) => this.boulderRecord(row, actorUserId, canCurate)),
       ].slice(0, input.limit);
       return RockdevPlaceFeedResponseSchema.parse({
-        schemaVersion: 4,
-        contract: "topomare.rockdev.places.v4",
+        schemaVersion: 5,
+        contract: "topomare.rockdev.places.v5",
         places,
         truncated: containers.rows.length + boulders.rows.length > input.limit,
       });
     } finally {
       client.release();
     }
+  }
+
+  async treeV4(
+    actorUserId: string,
+    input: { rootPlaceId?: string; maximumDepth: number; includeArchived: boolean; limit: number },
+  ) {
+    const current = await this.tree(actorUserId, { ...input, characteristicFilters: [] });
+    return RockdevPlaceFeedResponseV4Schema.parse({
+      schemaVersion: 4,
+      contract: "topomare.rockdev.places.v4",
+      places: current.places.map((place) => this.withoutCharacteristics(place)),
+      truncated: current.truncated,
+    });
   }
 
   async viewport(actorUserId: string, raw: unknown): Promise<RockdevPlaceFeedResponse> {
@@ -444,7 +524,7 @@ export class RockdevPlaceService {
             SELECT 1 FROM ancestors WHERE tombstoned_at IS NOT NULL OR (NOT $6 AND lifecycle='ARCHIVED'))
         ORDER BY place.depth, place.name, place.id
         LIMIT $5
-      `, [input.west, input.south, input.east, input.north, input.limit + 1, input.includeArchived]);
+      `, [input.west,input.south,input.east,input.north,input.limit+1,input.includeArchived]);
       const byId = new Map(containers.rows.map((row) => [row.id, row]));
       const revealed = new Set<string>();
       const visibleContainers = containers.rows.filter((row) => {
@@ -464,20 +544,34 @@ export class RockdevPlaceService {
       const boulders = visibleSectors.length === 0 && input.zoom < 10
         ? { rows: [] as BoulderRow[] }
         : await this.viewportBoulderRows(client, input, visibleSectors);
+      const matchingContainers = visibleContainers
+        .map((row) => this.containerRecord(row, actorUserId, canCurate))
+        .filter((place) => matchesCharacteristicFilters(place.characteristics, input.characteristicFilters));
       const places = [
-        ...visibleContainers.map((row) => this.containerRecord(row, actorUserId, canCurate)),
+        ...matchingContainers,
         ...boulders.rows.map((row) => this.boulderRecord(row, actorUserId, canCurate)),
       ].slice(0, input.limit);
       return RockdevPlaceFeedResponseSchema.parse({
-        schemaVersion: 4,
-        contract: "topomare.rockdev.places.v4",
+        schemaVersion: 5,
+        contract: "topomare.rockdev.places.v5",
         places,
         truncated: containers.rows.length > input.limit ||
-          visibleContainers.length + boulders.rows.length > input.limit,
+          matchingContainers.length + boulders.rows.length > input.limit,
       });
     } finally {
       client.release();
     }
+  }
+
+  async viewportV4(actorUserId: string, raw: unknown) {
+    const parsed = RockdevPlaceViewportQuerySchema.parse(raw);
+    const current = await this.viewport(actorUserId, { ...parsed, characteristicFilters: [] });
+    return RockdevPlaceFeedResponseV4Schema.parse({
+      schemaVersion: 4,
+      contract: "topomare.rockdev.places.v4",
+      places: current.places.map((place) => this.withoutCharacteristics(place)),
+      truncated: current.truncated,
+    });
   }
 
   async parentCandidates(
@@ -1352,7 +1446,7 @@ export class RockdevPlaceService {
       const identity=(await client.query<{object_id:string}>("SELECT object_id FROM rockdev.discovery_candidates WHERE id=$1",[candidateId])).rows[0];
       if(!identity)throw new RockdevPlaceError("place_not_found","Discovery candidate is unavailable");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-observation:${identity.object_id}`]);
-      const prior=(await client.query<{request_sha256:string;response_snapshot:RockdevPlaceV4}>(
+      const prior=(await client.query<{request_sha256:string;response_snapshot:RockdevPlaceV5}>(
         "SELECT request_sha256,response_snapshot FROM rockdev.discovery_place_reviews WHERE object_id=$1 OR request_id=$2",[identity.object_id,request.requestId])).rows[0];
       if(prior){
         if(prior.request_sha256!==sha)throw new RockdevPlaceError("revision_conflict","This candidate is already reviewed. Open its development place.");
@@ -1447,7 +1541,7 @@ export class RockdevPlaceService {
       if(parent)await client.query("UPDATE rockdev.development_place_containers SET grouping_mode='MANUAL',aggregate_revision=aggregate_revision+1 WHERE id=$1",[parent.id]);
       await reconcilePlaceGroups(client,actor,request.mutationId);
       await refreshGroupFootprints(client,actor,request.mutationId);
-      const places:RockdevPlaceV4[]=[];
+      const places:RockdevPlaceV5[]=[];
       for(const id of [...new Set([...request.members.map(m=>m.placeId),...(parent?[parent.id]:[])])]){
         const container=(await client.query('SELECT 1 FROM rockdev.development_place_containers WHERE id=$1',[id])).rowCount;
         places.push(container?this.containerRecord(await this.loadContainer(client,id),actor,true):this.boulderRecord(await this.loadBoulder(client,id),actor,true));
@@ -1886,7 +1980,13 @@ export class RockdevPlaceService {
         WHERE member.container_place_id = place.id) AS has_promotion_work,
       EXISTS (SELECT 1 FROM rockdev.place_promotion_snapshot_members_v2 member
         JOIN rockdev.place_catalog_submissions_v2 submission ON submission.snapshot_id = member.snapshot_id
-        WHERE member.container_place_id = place.id) AS has_catalog_submission
+        WHERE member.container_place_id = place.id) AS has_catalog_submission,
+      coalesce((SELECT jsonb_agg(jsonb_build_object(
+        'key',characteristic.key,'valueSchemaVersion',characteristic.value_schema_version,
+        'resolution','DIRECT','sourceSubject',jsonb_build_object('kind','PLACE','subjectId',place.id),
+        'observedAt',characteristic.observed_at,'value',characteristic.payload) ORDER BY characteristic.key)
+        FROM rockdev.subject_characteristics characteristic
+        WHERE characteristic.container_place_id=place.id AND characteristic.status='ACTIVE'),'[]'::jsonb) AS characteristics
       FROM rockdev.development_place_containers place`;
   }
 
@@ -1895,7 +1995,13 @@ export class RockdevPlaceService {
       ST_AsGeoJSON(label_point)::text AS label_point,
       ST_AsGeoJSON(footprint)::text AS footprint, footprint_mode,
       aggregate_revision, geometry_revision, source_kind, created_by,
-      created_at, updated_at, tombstoned_at`;
+      created_at, updated_at, tombstoned_at,
+      coalesce((SELECT jsonb_agg(jsonb_build_object(
+        'key',characteristic.key,'valueSchemaVersion',characteristic.value_schema_version,
+        'resolution','DIRECT','sourceSubject',jsonb_build_object('kind','PLACE','subjectId',development_place_containers.id),
+        'observedAt',characteristic.observed_at,'value',characteristic.payload) ORDER BY characteristic.key)
+        FROM rockdev.subject_characteristics characteristic
+        WHERE characteristic.container_place_id=development_place_containers.id AND characteristic.status='ACTIVE'),'[]'::jsonb) AS characteristics`;
   }
 
   private boulderSelect(): string {
@@ -1922,23 +2028,36 @@ export class RockdevPlaceService {
         WHERE member.boulder_id = boulder.id) AS has_promotion_work,
       EXISTS (SELECT 1 FROM rockdev.place_promotion_snapshot_members_v2 member
         JOIN rockdev.place_catalog_submissions_v2 submission ON submission.snapshot_id = member.snapshot_id
-        WHERE member.boulder_id = boulder.id) AS has_catalog_submission
+        WHERE member.boulder_id = boulder.id) AS has_catalog_submission,
+      coalesce((SELECT jsonb_agg(jsonb_build_object(
+        'key',characteristic.key,'valueSchemaVersion',characteristic.value_schema_version,
+        'resolution','DIRECT','sourceSubject',jsonb_build_object('kind','PLACE','subjectId',boulder.id),
+        'observedAt',characteristic.observed_at,'value',characteristic.payload) ORDER BY characteristic.key)
+        FROM rockdev.subject_characteristics characteristic
+        WHERE characteristic.boulder_id=boulder.id AND characteristic.status='ACTIVE'),'[]'::jsonb) AS characteristics
       FROM rockdev.boulders boulder
       LEFT JOIN rockdev.development_place_containers parent ON parent.id = boulder.parent_place_id`;
   }
 
-  private boulderReturningWithoutFacts(parentDepth: number, lifecycle: RockdevPlaceV4["lifecycle"]): string {
+  private boulderReturningWithoutFacts(parentDepth: number, lifecycle: RockdevPlaceV5["lifecycle"]): string {
     return `id, parent_place_id, ${parentDepth}::smallint AS parent_depth, name, notes, feature_kind,
       '${lifecycle}'::rockdev.place_lifecycle AS parent_lifecycle,
       CASE WHEN location IS NULL THEN NULL ELSE ST_AsGeoJSON(location)::text END AS location,
       position_source, aggregate_revision, geometry_revision, creation_origin, source_kind,
       originating_candidate_id, created_by, created_at, updated_at, archived_at,
-      tombstoned_at`;
+      tombstoned_at,
+      coalesce((SELECT jsonb_agg(jsonb_build_object(
+        'key',characteristic.key,'valueSchemaVersion',characteristic.value_schema_version,
+        'resolution','DIRECT','sourceSubject',jsonb_build_object('kind','PLACE','subjectId',boulders.id),
+        'observedAt',characteristic.observed_at,'value',characteristic.payload) ORDER BY characteristic.key)
+        FROM rockdev.subject_characteristics characteristic
+        WHERE characteristic.boulder_id=boulders.id AND characteristic.status='ACTIVE'),'[]'::jsonb) AS characteristics`;
   }
 
   private async containerFeedRows(
     client: PoolClient,
-    input: { rootPlaceId?: string; maximumDepth: number; includeArchived: boolean; limit: number },
+    input: { rootPlaceId?: string; maximumDepth: number; includeArchived: boolean; limit: number;
+      characteristicFilters: PlaceCharacteristicFilter[] },
   ) {
     return client.query<ContainerRow>(`
       WITH RECURSIVE hierarchy AS (
@@ -1960,24 +2079,54 @@ export class RockdevPlaceService {
       ${this.containerSelect()}
       JOIN hierarchy ON hierarchy.id = place.id
       WHERE place.tombstoned_at IS NULL AND ($3 OR place.lifecycle <> 'ARCHIVED')
+        AND (NOT $5::boolean OR EXISTS(SELECT 1 FROM rockdev.subject_characteristics characteristic
+          WHERE characteristic.container_place_id=place.id AND characteristic.status='ACTIVE' AND characteristic.key='TIDE_DEPENDENT'
+            AND ($6::double precision IS NULL OR characteristic.payload ? 'maximumUsableHeightMetres' AND
+              (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= $6)))
       ORDER BY place.depth, place.name, place.id
       LIMIT $4
-    `, [input.rootPlaceId ?? null, input.maximumDepth, input.includeArchived, input.limit + 1]);
+    `,[input.rootPlaceId??null,input.maximumDepth,input.includeArchived,input.limit+1,
+      input.characteristicFilters.length>0,input.characteristicFilters[0]?.usableAtHeightMetres??null]);
   }
 
-  private async boulderFeedRows(client: PoolClient, parents: string[], includeArchived: boolean, limit: number, includeRoots=false) {
+  private async boulderFeedRows(
+    client: PoolClient,
+    input: { rootPlaceId?: string; maximumDepth: number; includeArchived: boolean; limit: number },
+    tideFilter?: PlaceCharacteristicFilter,
+  ) {
     return client.query<BoulderRow>(`
+      WITH RECURSIVE hierarchy AS (
+        SELECT root.id, 0 AS relative_depth
+        FROM rockdev.development_place_containers root
+        WHERE ($1::uuid IS NULL AND root.parent_id IS NULL OR root.id = $1)
+          AND root.tombstoned_at IS NULL AND ($3::boolean OR root.lifecycle<>'ARCHIVED')
+          AND NOT EXISTS (WITH RECURSIVE ancestors AS (
+            SELECT id,parent_id,lifecycle,tombstoned_at FROM rockdev.development_place_containers WHERE id=root.parent_id
+            UNION ALL SELECT parent.id,parent.parent_id,parent.lifecycle,parent.tombstoned_at
+              FROM rockdev.development_place_containers parent JOIN ancestors child ON child.parent_id=parent.id)
+            SELECT 1 FROM ancestors WHERE tombstoned_at IS NOT NULL OR (NOT $3 AND lifecycle='ARCHIVED'))
+        UNION ALL
+        SELECT child.id, hierarchy.relative_depth + 1
+        FROM rockdev.development_place_containers child JOIN hierarchy ON child.parent_id=hierarchy.id
+        WHERE hierarchy.relative_depth < $2 AND child.tombstoned_at IS NULL AND ($3 OR child.lifecycle<>'ARCHIVED')
+      )
       ${this.boulderSelect()}
-      WHERE boulder.place_epoch = 2 AND (boulder.parent_place_id = ANY($1::uuid[]) OR ($4 AND boulder.parent_place_id IS NULL))
-        AND boulder.tombstoned_at IS NULL AND ($2 OR boulder.archived_at IS NULL)
-      ORDER BY parent.depth, boulder.name, boulder.id
-      LIMIT $3
-    `, [parents, includeArchived, limit + 1, includeRoots]);
+      WHERE boulder.place_epoch = 2 AND (boulder.parent_place_id IN (SELECT id FROM hierarchy)
+          OR ($5::boolean AND boulder.parent_place_id IS NULL))
+        AND boulder.tombstoned_at IS NULL AND ($3 OR boulder.archived_at IS NULL)
+        AND (NOT $6::boolean OR EXISTS(SELECT 1 FROM rockdev.subject_characteristics characteristic
+          WHERE characteristic.boulder_id=boulder.id AND characteristic.status='ACTIVE' AND characteristic.key='TIDE_DEPENDENT'
+            AND ($7::double precision IS NULL OR characteristic.payload ? 'maximumUsableHeightMetres' AND
+              (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= $7)))
+      ORDER BY parent.depth, boulder.name, boulder.id LIMIT $4
+    `,[input.rootPlaceId??null,input.maximumDepth,input.includeArchived,input.limit+1,
+      input.rootPlaceId===undefined,tideFilter!==undefined,tideFilter?.usableAtHeightMetres??null]);
   }
 
   private async viewportBoulderRows(
     client: PoolClient,
-    input: { west: number; south: number; east: number; north: number; zoom: number; limit: number; includeArchived: boolean },
+    input:{west:number;south:number;east:number;north:number;zoom:number;limit:number;includeArchived:boolean;
+      characteristicFilters: PlaceCharacteristicFilter[]},
     visibleSectors: string[],
   ) {
     return client.query<BoulderRow>(`
@@ -1991,8 +2140,13 @@ export class RockdevPlaceService {
         AND boulder.tombstoned_at IS NULL AND boulder.location IS NOT NULL
         AND ST_Intersects(boulder.location, ST_MakeEnvelope($1,$2,$3,$4,4326))
         AND ($5::double precision >= 18 OR boulder.parent_place_id = ANY($6::uuid[]) OR (boulder.parent_place_id IS NULL AND $5>=10))
+        AND (NOT $9::boolean OR EXISTS(SELECT 1 FROM rockdev.subject_characteristics characteristic
+          WHERE characteristic.boulder_id=boulder.id AND characteristic.status='ACTIVE' AND characteristic.key='TIDE_DEPENDENT'
+            AND ($10::double precision IS NULL OR characteristic.payload ? 'maximumUsableHeightMetres' AND
+              (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= $10)))
       ORDER BY boulder.name, boulder.id LIMIT $7
-    `, [input.west, input.south, input.east, input.north, input.zoom, visibleSectors, input.limit + 1, input.includeArchived]);
+    `,[input.west,input.south,input.east,input.north,input.zoom,visibleSectors,input.limit+1,input.includeArchived,
+      input.characteristicFilters.length>0,input.characteristicFilters[0]?.usableAtHeightMetres??null]);
   }
 
   private assertDirectSource(source: "DIRECT" | "MERGIN") {
@@ -2029,7 +2183,7 @@ export class RockdevPlaceService {
     return row;
   }
 
-  private containerRecord(row: ContainerRow, actorUserId: string, canCurate: boolean): RockdevPlaceV4 {
+  private containerRecord(row: ContainerRow, actorUserId: string, canCurate: boolean): RockdevPlaceV5 {
     const footprint = JSON.parse(row.footprint) as { type: "Polygon"; coordinates: [[number, number][]] };
     return {
       placeId: row.id,
@@ -2048,6 +2202,7 @@ export class RockdevPlaceService {
       footprint,
       footprintMode: row.footprint_mode,
       geometryRevision: Number(row.geometry_revision),
+      characteristics: CharacteristicReadValueSchema.array().max(32).parse(row.characteristics??[]),
       revealChildrenAtZoom: this.revealZoom(row.footprint),
       ...(row.footprint_mode === "PROVISIONAL"
         ? { provisionalReason: "NO_LOCATED_DESCENDANT_BOULDERS" as const }
@@ -2055,7 +2210,7 @@ export class RockdevPlaceService {
     };
   }
 
-  private boulderRecord(row: BoulderRow, actorUserId: string, canCurate: boolean): RockdevPlaceV4 {
+  private boulderRecord(row: BoulderRow, actorUserId: string, canCurate: boolean): RockdevPlaceV5 {
     return {
       placeId: row.id,
       kind: "BOULDER",
@@ -2073,8 +2228,14 @@ export class RockdevPlaceService {
       location: row.location ? JSON.parse(row.location) : null,
       geometryRevision: Number(row.geometry_revision),
       positionSource: row.position_source,
+      characteristics: CharacteristicReadValueSchema.array().max(32).parse(row.characteristics??[]),
       originatingCandidateId: row.originating_candidate_id,
     };
+  }
+
+  private withoutCharacteristics(place: RockdevPlaceV5): RockdevPlaceV4 {
+    const { characteristics: _characteristics, ...legacy } = place;
+    return legacy as RockdevPlaceV4;
   }
 
   private management(
