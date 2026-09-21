@@ -48,4 +48,21 @@ class BoundaryAcquisitionTests(unittest.TestCase):
             progress=json.loads((root/'REFLOA-RF/progress.json').read_bytes())
             self.assertEqual(progress['status'],'FAILED');self.assertTrue(progress['required']);self.assertEqual(progress['features'],50)
 
+    def test_ren_regions_form_one_complete_snapshot_with_namespaced_ids(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary)
+            source={'url':'https://dados.gov.pt/datasets/ren','kind':'WFS_GROUP','identifier':'ID','members':[
+                {'key':'north','url':'https://official.example/north','typeName':'gmgml:REN_North'},
+                {'key':'south','url':'https://official.example/south','typeName':'gmgml:REN_South'}]}
+            def fetch(url,path,maximum=B.MAX_PAGE):
+                if path.suffix=='.xml':data=b'<wfs:FeatureCollection xmlns:wfs="http://www.opengis.net/wfs/2.0" numberMatched="1"/>'
+                else:data=json.dumps({'features':[{'properties':{'ID':7},'geometry':POLYGON}]}).encode()
+                path.write_bytes(data);return {'url':url,'sha256':'a'*64,'byteSize':len(data),'acquiredAt':'2026-09-20T00:00:00Z'}
+            with patch.dict(B.SOURCES,{'REN':source}),patch.object(B,'fetch',side_effect=fetch):
+                result=B.acquire('REN',root)
+            manifest=json.loads((root/'REN/manifest.json').read_bytes())
+            pages=[json.loads((root/'REN'/page['file']).read_bytes()) for page in manifest['pages']]
+            self.assertEqual(result['status'],'COMPLETE');self.assertEqual(manifest['expectedFeatures'],2)
+            self.assertEqual([page[0]['id'] for page in pages],['north:7','south:7'])
+
 if __name__=='__main__':unittest.main()

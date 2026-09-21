@@ -57,6 +57,10 @@ Acquire SNAC, REN and both REFLOA layers using `acquire-scanning-boundaries.py`.
 Only complete count/identifier/page inventories can become selectable snapshots.
 Imports resume committed pages, normalize polygon members of collections, and
 retain provenance. Use FeatureServer alternatives when MapServer omits geometry.
+For REN, follow DGT's guidance for the oversized national service: combine the
+Norte, Centro, Lisboa e Vale do Tejo, Alentejo and Algarve WFS layers into one
+qualified snapshot, namespace their stable `ID` values by region, and require
+every regional feature count and page before completion.
 Timeouts remain required FAILED sources. UNAVAILABLE requires definitive retained
 results from official alternatives and a visible reason; never use it for a
 transient provider failure.
