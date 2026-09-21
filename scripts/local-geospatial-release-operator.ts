@@ -23,7 +23,8 @@ export const LocalGeospatialOperationSchema=z.object({schemaVersion:z.literal(1)
     z.object({action:z.literal('IMPORT'),boundaries:z.array(Retained).max(8),geology:z.array(Retained).max(100).default([]),
       carta:Retained.optional(),activateCarta:z.boolean().default(false)}).strict(),
     z.object({action:z.literal('SEED_PREVIEW'),requestId:UuidSchema,expectedRevision:z.number().int().nonnegative()}).strict(),
-    z.object({action:z.literal('ADVANCE_PREVIEW'),batches:z.number().int().min(1).max(100)}).strict(),
+    z.object({action:z.literal('ADVANCE_PREVIEW'),batches:z.number().int().min(1).max(100),
+      cellsPerBatch:z.number().int().min(1).max(256).default(64)}).strict(),
     z.object({action:z.literal('STATUS'),previewRevision:z.number().int().positive().optional()}).strict(),
     ScanningPlanApplyRequestSchema.extend({action:z.literal('APPLY')}).strict(),
   ]),
@@ -187,7 +188,7 @@ async function main(){
         plan:old?.plan??active?.plan??await seedScanningPlan(pool)});
     }else if(command.action==='ADVANCE_PREVIEW'){
       for(let i=0;i<command.batches;i++)if(!await discoveryTransaction(pool,async db=>{
-        await db.query("SET LOCAL statement_timeout='20s'");return advanceScanningPreview(db,64);
+        await db.query("SET LOCAL statement_timeout='20s'");return advanceScanningPreview(db,command.cellsPerBatch);
       }))break;
       result=await scanningPlanStatus(pool);
     }else if(command.action==='APPLY'){

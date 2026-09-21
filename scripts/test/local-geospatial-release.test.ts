@@ -33,6 +33,15 @@ describe('image-contained local carta installation',()=>{
     expect(LocalGeospatialOperationSchema.safeParse({...packet,actorUserId:packet.id}).success).toBe(false);
     expect(LocalGeospatialOperationSchema.safeParse({...packet,command:{...packet.command,carta:{...packet.command.carta,file:'releases/../carta.json'}}}).success).toBe(false);
   });
+  it('bounds dense preview batches independently of their repetition count',()=>{
+    const base={schemaVersion:1,contract:'topomare.rockdev.local-geospatial-release-operation.v1' as const,
+      id:'4c1d8ce0-23dd-4dd4-a0ec-a624493e8d12',releaseId:'dense-preview',sourceCommit:'a'.repeat(40),sourceTree:'b'.repeat(40)};
+    expect(LocalGeospatialOperationSchema.parse({...base,command:{action:'ADVANCE_PREVIEW',batches:100}}).command)
+      .toMatchObject({cellsPerBatch:64});
+    expect(LocalGeospatialOperationSchema.parse({...base,command:{action:'ADVANCE_PREVIEW',batches:100,cellsPerBatch:16}}).command)
+      .toMatchObject({cellsPerBatch:16});
+    expect(()=>LocalGeospatialOperationSchema.parse({...base,command:{action:'ADVANCE_PREVIEW',batches:100,cellsPerBatch:257}})).toThrow();
+  });
   it('requires every packet before replacing an active geology product',()=>{
     const packet=(part:number)=>({snapshotId:`part-${part}`,sourceId:`source-${part}`,sourceVersion:'v1',sourceSha256:'a'.repeat(64),
       metadata:{sourceUrl:'https://example.test/layer',metadataUrl:'https://example.test/metadata',scaleDenominator:50000,
