@@ -41,6 +41,8 @@ describe('image-contained local carta installation',()=>{
     expect(LocalGeospatialOperationSchema.parse({...base,command:{action:'ADVANCE_PREVIEW',batches:100,cellsPerBatch:16}}).command)
       .toMatchObject({cellsPerBatch:16});
     expect(()=>LocalGeospatialOperationSchema.parse({...base,command:{action:'ADVANCE_PREVIEW',batches:100,cellsPerBatch:257}})).toThrow();
+    expect(LocalGeospatialOperationSchema.parse({...base,command:{action:'ABANDON_PREVIEW',revision:2,reason:'Superseded by a faster compiler'}}).command)
+      .toMatchObject({action:'ABANDON_PREVIEW',revision:2});
   });
   it('requires every packet before replacing an active geology product',()=>{
     const packet=(part:number)=>({snapshotId:`part-${part}`,sourceId:`source-${part}`,sourceVersion:'v1',sourceSha256:'a'.repeat(64),

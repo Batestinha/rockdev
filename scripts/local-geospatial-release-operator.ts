@@ -25,6 +25,7 @@ export const LocalGeospatialOperationSchema=z.object({schemaVersion:z.literal(1)
     z.object({action:z.literal('SEED_PREVIEW'),requestId:UuidSchema,expectedRevision:z.number().int().nonnegative()}).strict(),
     z.object({action:z.literal('ADVANCE_PREVIEW'),batches:z.number().int().min(1).max(100),
       cellsPerBatch:z.number().int().min(1).max(256).default(64)}).strict(),
+    z.object({action:z.literal('ABANDON_PREVIEW'),revision:z.number().int().positive(),reason:z.string().min(1).max(500)}).strict(),
     z.object({action:z.literal('STATUS'),previewRevision:z.number().int().positive().optional()}).strict(),
     ScanningPlanApplyRequestSchema.extend({action:z.literal('APPLY')}).strict(),
   ]),
@@ -191,6 +192,14 @@ async function main(){
         await db.query("SET LOCAL statement_timeout='20s'");return advanceScanningPreview(db,command.cellsPerBatch);
       }))break;
       result=await scanningPlanStatus(pool);
+    }else if(command.action==='ABANDON_PREVIEW'){
+      result=await discoveryTransaction(pool,async db=>{
+        const changed=await db.query(`UPDATE rockdev.scanning_plan_builds SET state='FAILED',failure=$2,updated_at=clock_timestamp()
+          WHERE revision=$1 AND state='BUILDING' AND revision<>(SELECT revision FROM rockdev.scanning_control) RETURNING revision`,
+        [command.revision,command.reason]);
+        if(changed.rowCount!==1)throw Error('Only an unapplied building preview can be abandoned');
+        return {revision:command.revision,state:'FAILED',reason:command.reason};
+      });
     }else if(command.action==='APPLY'){
       const {action,...request}=command;result={applied:await applyScanningPlan(pool,null,request),status:await scanningPlanStatus(pool)};
     }else result=await scanningPlanStatus(pool,command.previewRevision);

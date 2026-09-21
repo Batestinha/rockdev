@@ -71,6 +71,14 @@ export async function policyMaskForCell(db:DiscoveryDatabase,bounds:readonly num
   if(JSON.stringify(value).length>2_000_000)discoveryFail('mask_size','Exclusion mask exceeds the bounded preparation size; simplify the source in a new release');
   return ScanPolicyMaskSchema.parse({...value as object,sha256:discoveryDigest(value)});
 }
+function unassignedPolicyMask(inputs:ScanningInputs):ScanPolicyMask{
+  const value={version:'partial-exclusion-v1' as const,geologySnapshotIds:inputs.geologySnapshotIds,
+    settlementSnapshotId:inputs.settlementSnapshotId,components:[
+      {kind:'URBAN' as const,coreSquareMetres:0,sourceIds:inputs.settlementSnapshotId?[inputs.settlementSnapshotId]:[]},
+      {kind:'GEOLOGY' as const,coreSquareMetres:0,sourceIds:inputs.geologySnapshotIds},
+    ],coreSquareMetres:0,excludedCoreSquareMetres:0,fullyExcluded:false,diagnostics:['UNASSIGNED_AUTOMATIC_PLAN']};
+  return ScanPolicyMaskSchema.parse({...value,sha256:discoveryDigest(value)});
+}
 export async function scanningCellPreparations(db:DiscoveryDatabase,x:number,y:number,modality:'LIDAR'|'VISUAL',sourceSha256:string):Promise<{mask:ScanPolicyMask;inputs:ScanningInputs}[]>{
   const rows=(await db.query<{mask:unknown;inputs:unknown}>(`SELECT mask,inputs FROM (
     SELECT m.mask,b.inputs,0 precedence,b.created_at FROM rockdev.scanning_manual_cells m JOIN rockdev.scanning_manual_batches b ON b.id=m.request_id
@@ -211,7 +219,12 @@ export async function advanceScanningPreview(db:DiscoveryDatabase,limit=64){
     if(unresolvedStages.length)await db.query(`UPDATE rockdev.scanning_build_stage_counts SET unresolved=unresolved+1
       WHERE revision=$1 AND stage_id IN(SELECT unnest(array_append(s.ancestors,s.id)) FROM rockdev.scanning_plan_stages s
         WHERE s.revision=$1 AND s.id=ANY($2::uuid[]))`,[revision,unresolvedStages]);
-    const mask=await policyMaskForCell(db,[cell.cell_x*512,cell.cell_y*512,(cell.cell_x+1)*512,(cell.cell_y+1)*512],'EPSG:3763',256,inputs);
+    // An unassigned cell cannot authorize work. Keep a deterministic receipt
+    // for preview/history without paying to construct a scan mask that no
+    // worker can consume. If later edits assign it, that revision calculates
+    // and freezes the full partial-exclusion mask before it can become active.
+    const mask=owner?await policyMaskForCell(db,[cell.cell_x*512,cell.cell_y*512,(cell.cell_x+1)*512,(cell.cell_y+1)*512],'EPSG:3763',256,inputs)
+      :unassignedPolicyMask(inputs);
     await db.query(`INSERT INTO rockdev.scanning_plan_cells(revision,cell_x,cell_y,stage_id,band,distance_metres,score,matches,unknown_conditions,decision,mask)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,[revision,cell.cell_x,cell.cell_y,owner?.id??null,
       owner?.outward?Math.floor(cell.distance/plan.bandMetres):0,cell.distance,decision.score,matches.matchedRules,
