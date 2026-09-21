@@ -47,7 +47,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,mapRevision,sou
   };
   return <Card size="small" title="Download selected map">
     <Space direction="vertical" className="site-detail-stack">
-      <Typography.Text type="secondary">Includes the visible extent, active layers, place names, POIs and geographic search. Trail downloads include nearby routing data. Published terrain rasters include numeric samples and a dated coverage snapshot. LNEG’s live geological sheets require an online connection.</Typography.Text>
+      <Typography.Text type="secondary">Includes the visible extent, active layers, place names, POIs and geographic search. Trail downloads include nearby routing data. Published terrain rasters include numeric samples and a dated coverage snapshot. Locally retained LNEG sheets, printed legends and mapped geological context are included for the downloaded extent.</Typography.Text>
       <Space wrap><Typography.Text>Maximum zoom</Typography.Text><InputNumber min={8} max={19} value={maximumZoom} onChange={v=>{if(v!==null)setZoom(v);}}/>
         <Button type="primary" loading={busy} disabled={!online||!viewport||!sourceIds.length||status?.state==="QUEUED"||status?.state==="BUILDING"} onClick={()=>void request()}>Prepare download</Button></Space>
       {status?<Space wrap><Tag color={status.state==="READY"?"green":status.state==="FAILED"?"red":"blue"}>{status.state}</Tag>

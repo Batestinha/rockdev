@@ -443,7 +443,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(next.search!==before)window.history.pushState(null,'',next);
   },[mainView,workspace,placeTab,selectedPlaceId,selectedDetectorCandidateId]);
   const prioritySelection=usePrioritySelection(offline.online);
-  const [priorityMapIntent,setPriorityMapIntent]=useState<'AREA'|'POINT'>();
+  const [priorityMapIntent,setPriorityMapIntent]=useState<'AREA'|'POINT'|'SCANNING_ORIGIN'>();
   const [priorityDrawnArea,setPriorityDrawnArea]=useState<PrioritySelectedCell['geometry']>();
   const [priorityAreaDraft,setPriorityAreaDraft]=useState<PrioritySelectedCell['geometry']>();
   const [priorityReference,setPriorityReference]=useState<[number,number]>();
@@ -1514,13 +1514,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onRasterError={setRasterTileError}
                   inspectCoordinate={canvasTool==="INSPECT"} onInspectCoordinate={coordinate=>void raster.inspect(coordinate)}
                   selectingScanCells={selectingScanCells} selectedScanCellIds={selectedScanCells.map(c=>c.id)} prioritySelection={prioritySelection.displayCells}
-                  scanningCells={scanningCells} {...(scanningOrigin?{scanningOrigin}:{})} priorityRulePreview={priorityRulePreview} {...((priorityAreaDraft??priorityDrawnArea)?{priorityRuleArea:priorityAreaDraft??priorityDrawnArea!}:{})}
+                  scanningCells={scanningCells} {...(priorityMapIntent==='SCANNING_ORIGIN'&&scanningOrigin?{scanningOrigin}:{})} priorityRulePreview={priorityRulePreview} {...((priorityAreaDraft??priorityDrawnArea)?{priorityRuleArea:priorityAreaDraft??priorityDrawnArea!}:{})}
                   selectionMode={priorityMapIntent?'REPLACE':prioritySelection.mode} onSelectionGesture={g=>{
                     if(!priorityMapIntent){void prioritySelection.gesture(g);return;}
                     if('cancel' in g){setPriorityAreaDraft(undefined);return;}
                     if(priorityMapIntent==='AREA'&&'geometry' in g.geometry){
                       if(g.preview)setPriorityAreaDraft(g.geometry.geometry);else{setPriorityDrawnArea(g.geometry.geometry);setPriorityAreaDraft(undefined);setPriorityMapIntent(undefined);setSelectingScanCells(false);}
-                    }else if(priorityMapIntent==='POINT'&&!g.preview&&'point' in g.geometry){setPriorityReference(g.geometry.point);setPriorityMapIntent(undefined);setSelectingScanCells(false);}
+                    }else if(priorityMapIntent!=='AREA'&&!g.preview&&'point' in g.geometry){setPriorityReference(g.geometry.point);setPriorityMapIntent(undefined);setSelectingScanCells(false);}
                   }}
                   onScanCoverageSelect={id=>{
                     setPanelOpen(true);
@@ -1634,11 +1634,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             online={offline.online} manualBatches={scanningStatus?.manualBatches??[]} {...(scanningStatus?.executionId?{executionId:scanningStatus.executionId}:{})} scanningPlanActive={!!scanningStatus?.executionId} manualPauseDefault={scanningStatus?.manualPauseAfterCompletion??true} selecting={selectingScanCells&&!priorityMapIntent} cells={selectedScanCells} selection={prioritySelection} onClear={prioritySelection.clear} onRefresh={discoveryProgress.refresh}
             onLocate={locateScanArea} onSelecting={value=>{setPriorityMapIntent(undefined);setSelectingScanCells(value);if(value)setScanDetailsOpen(false);}}/>:null}
           {workspace==='discovery'?<>
-            {priorityMapIntent?<Alert type="info" message={priorityMapIntent==='AREA'?'Drag a rectangle for the rule area, then use the drawn area in its condition.':'Click the reference point, then use the picked point in its condition.'}
+            {priorityMapIntent?<Alert type="info" message={priorityMapIntent==='AREA'?'Drag a rectangle for the rule area, then use the drawn area in its condition.':priorityMapIntent==='SCANNING_ORIGIN'?'Click the new scanning center, then use the picked center.':'Click the reference point, then use the picked point in its condition.'}
               action={<Button onClick={()=>{setPriorityMapIntent(undefined);setPriorityAreaDraft(undefined);setSelectingScanCells(false);}}>Cancel</Button>}/>:null}
             <ScanningPlanPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true} viewport={viewport} drawnArea={priorityDrawnArea} referencePoint={priorityReference}
-              onDrawArea={()=>{setPriorityMapIntent('AREA');setSelectingScanCells(true);}} onPickPoint={()=>{setPriorityMapIntent('POINT');setSelectingScanCells(true);}}
-              onPreviewMap={setScanningCells} onOrigin={setScanningOrigin} onStatus={setScanningStatus} onLocate={locateScanArea} onApplied={discoveryProgress.refresh}/>
+              onDrawArea={()=>{setPriorityMapIntent('AREA');setSelectingScanCells(true);}} onPickPoint={()=>{setPriorityReference(undefined);setPriorityMapIntent('POINT');setSelectingScanCells(true);}}
+              onPickOrigin={()=>{setPriorityReference(undefined);setPriorityMapIntent('SCANNING_ORIGIN');setSelectingScanCells(true);}} onPreviewMap={setScanningCells} onOrigin={setScanningOrigin} onStatus={setScanningStatus} onLocate={locateScanArea} onApplied={discoveryProgress.refresh}/>
           </>:null}
           {workspace==='discovery'?<DiscoveryProgressPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
             progress={discoveryProgress.progress} coverage={discoveryProgress.coverage} error={discoveryProgress.error} stale={discoveryProgress.progressStale} coverageStale={discoveryProgress.coverageStale}

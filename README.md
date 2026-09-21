@@ -54,8 +54,10 @@ Portugal PMTiles map as mutually exclusive basemap choices. The selected basemap
 to zoom, coverage, or connectivity; unavailable Ortofotos leave the neutral background visible.
 Physical OSM trail segments (not hiking itineraries), offline trail navigation, direct canvas
 markers, Arrábida LiDAR slope and 2 m contours, and regional 10 m/detail 0.5 m Terrarium terrain
-remain independent overlays and tools. The non-commercial LNEG 38-B geology overlay and globally
-smoothed 2 m visualization terrain are display-only choices; analytical tools continue to use raw
+remain independent overlays and tools. Locally retained LNEG 1:50,000 sheets and globally smoothed
+2 m visualization terrain are display choices. A complete locally retained official CGP50k vector
+snapshot supplies point context and qualified partial-cell scanning masks; the raster-only sheet
+interpretation remains ineligible for scanning decisions. Analytical terrain tools continue to use raw
 detail terrain where covered. Users can also save bounded multi-source PMTiles ranges; encrypted v4
 offline workspaces retain the v2 place hierarchy and exact catalog/source versions while continuing
 to unlock workspace versions 1–3. See the

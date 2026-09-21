@@ -1,0 +1,5 @@
+# Binary geospatial wheels absent from the minimal reviewed base image.
+--only-binary=:all:
+--require-hashes
+pyproj==3.7.2 --hash=sha256:85def3a6388e9ba51f964619aa002a9d2098e77c6454ff47773bb68871024281
+shapely==2.1.2 --hash=sha256:21952dc00df38a2c28375659b07a3979d22641aeb104751e769c3ee825aadecf

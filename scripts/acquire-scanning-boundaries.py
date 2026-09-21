@@ -18,7 +18,17 @@ SOURCES = {
     "SNAC": {"url": "https://sigservices.icnf.pt/server/rest/services/Areas_classificadas/MapServer/2", "kind": "ARCGIS"},
     "REFLOA-RF": {"url": "https://sigservices.icnf.pt/server/rest/services/BDG/refloa_p/FeatureServer/0", "kind": "ARCGIS"},
     "REFLOA-AICNF": {"url": "https://sigservices.icnf.pt/server/rest/services/BDG/refloa_p/FeatureServer/1", "kind": "ARCGIS"},
-    "REN": {"url": "https://servicos.dgterritorio.pt/SDISNITWFSSRUP_REN_PT1/WFService.aspx", "kind": "WFS", "typeName": "gmgml:REN_Nacional", "identifier": "FieldID"},
+    # DGT warns that the national REN WFS can fail because of its volume and
+    # directs consumers to these regional services.  Treat the five services
+    # as one qualified snapshot; every retained page still records its exact
+    # regional URL.
+    "REN": {"url": "https://dados.gov.pt/datasets/srup-reserva-ecologica-nacional/", "kind": "WFS_GROUP", "identifier": "ID", "members": [
+        {"key": "norte", "url": "https://servicos.dgterritorio.pt/SDISNITWFSSRUP_REN_NORTE/WFService.aspx", "typeName": "gmgml:REN_Norte"},
+        {"key": "centro", "url": "https://servicos.dgterritorio.pt/SDISNITWFSSRUP_REN_CENTRO/WFService.aspx", "typeName": "gmgml:REN_Centro"},
+        {"key": "lvt", "url": "https://servicos.dgterritorio.pt/SDISNITWFSSRUP_REN_LVT/WFService.aspx", "typeName": "gmgml:REN_LVT"},
+        {"key": "alentejo", "url": "https://servicos.dgterritorio.pt/SDISNITWFSSRUP_REN_ALENTEJO/WFService.aspx", "typeName": "gmgml:REN_Alentejo"},
+        {"key": "algarve", "url": "https://servicos.dgterritorio.pt/SDISNITWFSSRUP_REN_ALGARVE/WFService.aspx", "typeName": "gmgml:REN_Algarve"},
+    ]},
 }
 
 
@@ -149,18 +159,25 @@ def acquire(dataset, root, max_pages=None):
                     outFields="*", returnGeometry="true", returnM="false", returnZ="false", outSR=4326),
                     set(map(str, identifiers[i:i+50]))) for i in range(0, expected, 50)]
         else:
-            url = request_url(source["url"], service="WFS", version="2.0.0", request="GetFeature",
-                              typeNames=source["typeName"], resultType="hits")
-            fetch(url, directory / "hits.xml", 1024**2)
-            hits = ET.fromstring((directory / "hits.xml").read_bytes())
-            count = hits.attrib.get("numberMatched", hits.attrib.get("numberOfFeatures"))
-            if count is None or not count.isdigit():
-                raise ValueError("WFS did not report a complete feature count")
-            expected = int(count)
-            object_field=source["identifier"]
-            pages = [(str(i), request_url(source["url"], service="WFS", version="2.0.0", request="GetFeature",
-                typeNames=source["typeName"], outputFormat="application/vnd.geo+json", srsName="EPSG:4326",
-                count=1, startIndex=i, sortBy=object_field), None) for i in range(expected)]
+            members = source.get("members") or [{"key": "national", "url": source["url"], "typeName": source["typeName"]}]
+            expected, pages, object_field = 0, [], source["identifier"]
+            for member in members:
+                key = member["key"]
+                url = request_url(member["url"], service="WFS", version="2.0.0", request="GetFeature",
+                                  typeNames=member["typeName"], resultType="hits")
+                hits_path = directory / ("hits-" + key + ".xml")
+                fetch(url, hits_path, 1024**2)
+                hits = ET.fromstring(hits_path.read_bytes())
+                count = hits.attrib.get("numberMatched", hits.attrib.get("numberOfFeatures"))
+                if count is None or not count.isdigit():
+                    raise ValueError("WFS did not report a complete feature count")
+                member_count = int(count)
+                if member_count < 0 or expected + member_count > 100000:
+                    raise ValueError("official feature inventory exceeds the admitted bound")
+                pages.extend([(key + "-" + str(i), request_url(member["url"], service="WFS", version="2.0.0", request="GetFeature",
+                    typeNames=member["typeName"], outputFormat="application/vnd.geo+json", srsName="EPSG:4326",
+                    count=1, startIndex=i, sortBy=object_field), None) for i in range(member_count)])
+                expected += member_count
         if expected <= 0 or expected > 100000:
             raise ValueError("official feature inventory exceeds the admitted bound")
         progress["expectedFeatures"] = expected
@@ -179,6 +196,10 @@ def acquire(dataset, root, max_pages=None):
             if not isinstance(raw_features, list) or not raw_features:
                 raise ValueError("interrupted or empty page before complete pagination")
             normalized = [normalize_feature(f, object_field) for f in raw_features]
+            if source["kind"] == "WFS_GROUP":
+                region = key.split("-", 1)[0]
+                for feature in normalized:
+                    feature["id"] = region + ":" + feature["id"]
             page_ids = {f["id"] for f in normalized}
             if len(page_ids) != len(normalized) or seen.intersection(page_ids):
                 raise ValueError("pagination repeated feature identifiers")

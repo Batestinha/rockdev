@@ -10,6 +10,7 @@ services:
       ROCKDEV_DEPLOYMENT_MODE: production
       ROCKDEV_DATABASE_URL_FILE: /run/secrets/database-url
       ROCKDEV_DISCOVERY_DATA_ROOT: /var/lib/rockdev-detector
+      NODE_OPTIONS: --max-old-space-size=1536
     secrets:
       - source: owner_database_url
         target: database-url
@@ -23,8 +24,11 @@ services:
         volume: { nocopy: true }
     networks: [backend]
     cpus: 1.0
-    mem_limit: 512m
-    memswap_limit: 512m
+    # Large, schema-validated geology packets briefly expand well beyond their
+    # compressed size while Zod and PostGIS payloads coexist. This service is
+    # one-shot and remains CPU/pid bounded.
+    mem_limit: 2g
+    memswap_limit: 3g
     pids_limit: 64
     read_only: true
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]

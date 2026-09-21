@@ -38,7 +38,7 @@ export function discoveryGeologyReference() {
 
 /** Shared by the authenticated admin route and the container operator importer.
  * A supplied normalized assessment is never authoritative material evidence. */
-export async function importDiscoveryGeologySnapshot(pool:DatabasePool,raw:unknown,actor:string|null=null,client?:PoolClient) {
+export async function importDiscoveryGeologySnapshot(pool:DatabasePool,raw:unknown,actor:string|null=null,client?:PoolClient,activate=true) {
   const packet=DiscoveryGeologyPacketSchema.parse(raw),packetSha=discoveryDigest(packet);
   if(Buffer.byteLength(JSON.stringify(packet))>32*1024**2)discoveryFail("geology_packet_size","choose a smaller geological source extent");
   if(new Set(packet.units.map(unit=>unit.unitId)).size!==packet.units.length)discoveryFail("geology_unit_duplicate","source packet repeats a geological unit ID");
@@ -65,9 +65,11 @@ export async function importDiscoveryGeologySnapshot(pool:DatabasePool,raw:unkno
       await c.query(`INSERT INTO rockdev.geology_units(snapshot_id,unit_id,geometry,properties)
         VALUES($1,$2,ST_Multi(ST_GeomFromGeoJSON($3)),$4)`,[packet.snapshotId,unit.unitId,JSON.stringify(unit.geometry),JSON.stringify({...unit.properties,assessment})]);
     }
-    await c.query("UPDATE rockdev.geology_snapshots SET active=false WHERE source_id=$1 AND active",[packet.sourceId]);
-    await c.query("UPDATE rockdev.geology_snapshots SET active=true WHERE snapshot_id=$1",[packet.snapshotId]);
-    return {snapshotId:packet.snapshotId,units:packet.units.length,active:true,replayed:false,
+    if(activate){
+      await c.query("UPDATE rockdev.geology_snapshots SET active=false WHERE source_id=$1 AND active",[packet.sourceId]);
+      await c.query("UPDATE rockdev.geology_snapshots SET active=true WHERE snapshot_id=$1",[packet.snapshotId]);
+    }
+    return {snapshotId:packet.snapshotId,units:packet.units.length,active:activate,replayed:false,
       contextEpoch:(await c.query<{epoch:string}>("SELECT epoch FROM rockdev.discovery_context_epochs ORDER BY epoch DESC LIMIT 1")).rows[0]!.epoch};
   },client);
 }

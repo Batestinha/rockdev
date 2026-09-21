@@ -82,7 +82,27 @@ def retain(path, store, media_type):
 
 
 def run(command, timeout=600):
-    return subprocess.run(command, check=True, capture_output=True, timeout=timeout, text=True).stdout
+    result = subprocess.run(command, capture_output=True, timeout=timeout, text=True)
+    if result.returncode:
+        stderr = result.stderr.strip()
+        stdout = result.stdout.strip()
+        detail = stderr or stdout or "no diagnostic output"
+        raise RuntimeError(f"{command[0]} failed with exit code {result.returncode}: {detail[-4000:]}")
+    return result.stdout
+
+
+def profile_crop(profile, width, height):
+    """Resolve an absolute reviewed crop or a generated normalized crop."""
+    crop = profile.get("legendCrop")
+    if crop is None and profile.get("legendCropFraction"):
+        values = profile["legendCropFraction"]
+        if len(values) != 4 or any(type(value) not in (int,float) or not math.isfinite(value) for value in values):
+            raise ValueError("legend crop fraction must contain four finite numbers")
+        x,y,w,h = values
+        if min(x,y)<0 or min(w,h)<=0 or x+w>1 or y+h>1:
+            raise ValueError("legend crop fraction is outside its original")
+        crop = [round(x*width),round(y*height),max(1,round(w*width)),max(1,round(h*height))]
+    return crop
 
 
 def ocr_lines(tsv):
@@ -122,7 +142,14 @@ def digest_sheet(directory, store, output, profile=None, ocr=True):
         if path.resolve().parent != directory.resolve() or file_sha(path) != original["sha256"] or path.stat().st_size != original["byteSize"]:
             raise ValueError("retained carta original differs from its receipt")
         artifact = retain(path, store, original["mediaType"] or "application/octet-stream")
-        sheet["originals"].append({k: original[k] for k in ("kind", "url", "acquiredAt", "attribution")} | {"artifact": artifact})
+        kind="JGWX" if original["file"].lower().endswith(".jgwx") else original["kind"]
+        sheet["originals"].append({k: original[k] for k in ("url", "acquiredAt", "attribution")} | {"kind":kind,"artifact": artifact})
+    acquisition_artifact=retain(directory/"acquisition.json",store,"application/json")
+    sheet["originals"].append({"kind":"METADATA","artifact":acquisition_artifact,"url":source["sourcePage"],
+        "acquiredAt":max(original["acquiredAt"] for original in source["originals"]),
+        "attribution":"RockDev — complete retained LNEG acquisition inventory and source receipts"})
+    if any(original["kind"] in ("ZIP","NOTES") for original in source["originals"]):
+        sheet["diagnostics"].append("Complete ZIP and auxiliary notes retained with their hash-bound acquisition inventory")
     pdf = next((o for o in source["originals"] if o["kind"] == "PDF"), None)
     if pdf is None:
         raise ValueError("published sheet is missing its retained original PDF")
@@ -130,6 +157,14 @@ def digest_sheet(directory, store, output, profile=None, ocr=True):
         raise ValueError("sheet profile belongs to another original")
     work = output / code
     work.mkdir(parents=True, exist_ok=True)
+    if profile:
+        profile_bytes=canonical(profile);profile_path=work/("profile-"+hashlib.sha256(profile_bytes).hexdigest()+".json")
+        if not profile_path.exists():profile_path.write_bytes(profile_bytes)
+        artifact=retain(profile_path,store,"application/json")
+        if not any(item["artifact"]["sha256"]==artifact["sha256"] for item in sheet["originals"]):
+            sheet["originals"].append({"kind":"METADATA","artifact":artifact,"url":source["sourcePage"],
+                "acquiredAt":max(item["acquiredAt"] for item in sheet["originals"]),
+                "attribution":"RockDev — retained sheet-specific digestion profile derived from the bound LNEG originals"})
     # Profiles and OCR caches are tied to the exact PDF and profile digest.
     profile_sha = hashlib.sha256(canonical(profile)).hexdigest()
     identity = {"pdfSha256": pdf["sha256"], "profileSha256": profile_sha, "engine": "tesseract-por-eng-v1"}
@@ -152,7 +187,7 @@ def digest_sheet(directory, store, output, profile=None, ocr=True):
             if profile:
                 if profile.get("sourcePdfSha256") != pdf["sha256"]:
                     raise ValueError("sheet profile belongs to another original")
-                crop = profile.get("legendCrop")
+                crop = profile_crop(profile,image.width,image.height)
                 if crop:
                     x,y,w,h = crop
                     if min(x,y)<0 or min(w,h)<=0 or x+w>image.width or y+h>image.height:
@@ -171,11 +206,23 @@ def digest_sheet(directory, store, output, profile=None, ocr=True):
         lines = ocr_lines(ocr_path.read_text())
         # Only a bound per-sheet legend crop is described as legend text.
         # Whole-sheet OCR contains coordinate labels and settlement names too.
-        if profile and profile.get("legendCrop"):
+        crop = profile_crop(profile,1,1) if profile and profile.get("legendCrop") else None
+        # A normalized crop is resolved against the native PDF below; OCR line
+        # coordinates are already relative to the cropped image here.
+        if profile and (profile.get("legendCrop") or profile.get("legendCropFraction")):
+            if profile.get("legendCropFraction"):
+                with tempfile.TemporaryDirectory(prefix="carta-crop-size-") as temporary:
+                    root=Path(temporary)
+                    run(["pdfimages","-f","1","-l","1","-j",str(directory/pdf["file"]),str(root/"image")])
+                    images=list(root.glob("image-*.jpg"))+list(root.glob("image-*.ppm"))
+                    if not images:raise ValueError("Legend crop requires the bound native PDF image")
+                    with Image.open(max(images,key=lambda p:p.stat().st_size)) as native:
+                        crop=profile_crop(profile,native.width,native.height)
+            else:crop=profile["legendCrop"]
             for index,line in enumerate(lines[:500]):
                 sheet["legend"].append({"symbolId":"ocr-"+str(index+1),"category":"UNCLASSIFIED","originalPt":line["text"],
                     "english":None,"status":"OCR","swatch":None,"colour":None,"pattern":None,
-                    "sourceBox":[line["box"][0]+profile["legendCrop"][0],line["box"][1]+profile["legendCrop"][1],*line["box"][2:]],"confidence":line["confidence"]})
+                    "sourceBox":[line["box"][0]+crop[0],line["box"][1]+crop[1],*line["box"][2:]],"confidence":line["confidence"]})
         else:
             sheet["diagnostics"].append("Whole-sheet OCR retained; legend crop and printed symbol association await sheet-specific review")
     if profile and profile.get("entries"):
@@ -198,7 +245,8 @@ def digest_sheet(directory, store, output, profile=None, ocr=True):
                     raise ValueError("Printed legend crop is outside its original")
                 original.crop((x,y,x+w,y+h)).save(target)
                 return retain(target,store,"image/png")
-            legend_image = extract(profile["legendCrop"], root/"legend.png")
+            legend_crop=profile_crop(profile,original.width,original.height)
+            legend_image = extract(legend_crop, root/"legend.png")
             sheet["originals"].append({"kind":"LEGEND_IMAGE","artifact":legend_image,
                 **{k:pdf[k] for k in ("url","acquiredAt","attribution")}})
             if len(profile["printedEntries"])>500:
@@ -287,18 +335,20 @@ def spatial_digest(sheet,source,directory,store,work,profile):
     from rasterio.features import shapes
     from rasterio.transform import Affine
     from rasterio.warp import transform_geom
-    from scipy.ndimage import binary_erosion
     from shapely.geometry import shape,mapping,Polygon
     from shapely import make_valid
     import importlib.util
     spec=importlib.util.spec_from_file_location("raster_build",Path(__file__).with_name("build-lneg-geology-raster.py"))
     builder=importlib.util.module_from_spec(spec);spec.loader.exec_module(builder)
     geo=profile["georeference"]
-    if geo.get("crs") != "EPSG:3763" or not geo.get("evidence") or not 0<=geo.get("alignmentErrorMetres",-1)<=1000:
+    if geo.get("crs") not in ("EPSG:3763","ESRI:102164") or not geo.get("evidence") or not 0<=geo.get("alignmentErrorMetres",-1)<=1000:
         raise ValueError("carta requires explicit CRS and checked alignment evidence")
     image=next(o for o in source["originals"] if o["kind"]=="JPG" and o["sha256"]==profile.get("classification",{}).get("sourceJpgSha256"))
-    world=next(o for o in source["originals"] if o["kind"]=="JGW" and o["sha256"]==geo.get("sourceJgwSha256"))
-    affine=builder.parse_world_file((directory/world["file"]).read_bytes())
+    world_sha=geo.get("sourceWorldFileSha256",geo.get("sourceJgwSha256"))
+    world=next(o for o in source["originals"] if (o["kind"] in ("JGW","JGWX") or o["file"].lower().endswith(".jgwx")) and o["sha256"]==world_sha)
+    world_bytes=(directory/world["file"]).read_bytes()
+    if world["kind"]=="JGWX" or world["file"].lower().endswith(".jgwx"):world_bytes=world_bytes.replace(b',',b'.')
+    affine=builder.parse_world_file(world_bytes)
     transform=Affine(affine["a"],affine["b"],affine["c"]-(affine["a"]+affine["b"])/2,
                      affine["d"],affine["e"],affine["f"]-(affine["d"]+affine["e"])/2)
     maximum_dimension=profile.get("classification",{}).get("maximumAnalysisDimension",4096)
@@ -310,7 +360,7 @@ def spatial_digest(sheet,source,directory,store,work,profile):
         step=max(1,int(np.ceil(max(src.width,src.height)/maximum_dimension)))
         rgb=src.read([1,2,3],out_shape=(3,src.height//step,src.width//step))
         transform=transform*Affine.scale(src.width/rgb.shape[2],src.height/rgb.shape[1])
-    native_footprint=shape(geo["mapBoundary3763"])
+    native_footprint=shape(geo.get("mapBoundary",geo.get("mapBoundary3763")))
     if not native_footprint.is_valid or native_footprint.is_empty:
         raise ValueError("reviewed map frame must be a valid native polygon")
     raster_frame=Polygon([transform*(0,0),transform*(rgb.shape[2],0),transform*(rgb.shape[2],rgb.shape[1]),transform*(0,rgb.shape[1])])
@@ -318,7 +368,7 @@ def spatial_digest(sheet,source,directory,store,work,profile):
         raise ValueError('The retained JPG/JGW does not cover its declared map frame')
     from rasterio.features import geometry_mask
     frame=geometry_mask([mapping(native_footprint)],out_shape=rgb.shape[1:],transform=transform,invert=True)
-    footprint=transform_geom("EPSG:3763","EPSG:4326",mapping(native_footprint),precision=9)
+    footprint=transform_geom(geo["crs"],"EPSG:4326",mapping(native_footprint),precision=9)
     labels=np.zeros(rgb.shape[1:],dtype=np.uint16)
     conflict=np.zeros_like(frame)
     pixels=np.moveaxis(rgb,0,2).astype(np.float32)
@@ -326,8 +376,8 @@ def spatial_digest(sheet,source,directory,store,work,profile):
     templates=profile.get("classification",{})
     if templates.get("sourceJpgSha256") != image["sha256"]:
         raise ValueError("segmentation templates do not bind this sheet's JPG")
-    if not 0 < len(templates.get("symbols", [])) <= 500:
-        raise ValueError("sheet classification requires 1–500 bound symbol templates")
+    if len(templates.get("symbols", [])) > 500:
+        raise ValueError("sheet classification supports at most 500 bound symbol templates")
     entries={e["symbolId"]:e for e in sheet["legend"]}
     symbols=[]
     for index,template in enumerate(templates.get("symbols",[]),1):
@@ -354,7 +404,11 @@ def spatial_digest(sheet,source,directory,store,work,profile):
     # Unmatched pixels, lettering, contacts and overlapping classes remain explicit.
     regions=[]
     uncertainty=max(25,25+geo["alignmentErrorMetres"]+max(float(templates.get("extractionErrorMetres",0)),affine["nativePixelMetres"]*step*2**.5))
-    for geometry,value in shapes(labels,mask=frame,transform=transform,connectivity=4):
+    # Vectorize only classified/conflicting pixels. One normalized UNKNOWN
+    # remainder below represents all unmatched paper, labels and contacts; this
+    # avoids thousands of one-pixel unknown fragments and keeps raster-only
+    # sheets to one honest coverage region.
+    for geometry,value in shapes(labels,mask=frame & (labels!=0),transform=transform,connectivity=4):
         polygon=make_valid(shape(geometry)).intersection(native_footprint)
         if polygon.is_empty or polygon.area<25:continue
         # Keep contact uncertainty as metadata; this provisional release is never
@@ -363,7 +417,7 @@ def spatial_digest(sheet,source,directory,store,work,profile):
         entry=entries.get(symbol,{})
         polygon=polygon.simplify(max(1,affine["nativePixelMetres"]),preserve_topology=True)
         if polygon.geom_type not in ("Polygon","MultiPolygon"):continue
-        geometry=transform_geom("EPSG:3763","EPSG:4326",mapping(polygon),precision=9)
+        geometry=transform_geom(geo["crs"],"EPSG:4326",mapping(polygon),precision=9)
         regions.append({"code":sheet["code"],"id":str(len(regions)+1),"symbolId":symbol,
             "confidence":"CONFLICT" if int(value)==65535 else "PROVISIONAL" if symbol else "UNKNOWN",
             "uncertaintyMetres":uncertainty,"geometry":geometry,
@@ -383,9 +437,10 @@ def spatial_digest(sheet,source,directory,store,work,profile):
             warped=Path(temporary)/"map.tif";mbtiles=Path(temporary)/"map.mbtiles"
             # Give GDAL the exact retained world file, including rotated grids.
             bound_image=Path(temporary)/"map.jpg";bound_world=Path(temporary)/"map.jgw"
-            shutil.copyfile(directory/image["file"],bound_image);shutil.copyfile(directory/world["file"],bound_world)
+            shutil.copyfile(directory/image["file"],bound_image)
+            bound_world.write_bytes(world_bytes)
             resolution=156543.03392804097/(2**15)
-            run(["gdalwarp","-q","-s_srs","EPSG:3763","-t_srs","EPSG:3857","-dstalpha","-cutline",str(cutline),"-crop_to_cutline",
+            run(["gdalwarp","-q","-s_srs",geo["crs"],"-t_srs","EPSG:3857","-dstalpha","-cutline",str(cutline),"-crop_to_cutline",
                  "-tr",str(resolution),str(resolution),"-tap","-co","COMPRESS=DEFLATE",str(bound_image),str(warped)])
             run(["gdal_translate","-q","-of","MBTILES","-co","TILE_FORMAT=PNG",str(warped),str(mbtiles)])
             run(["gdaladdo","-q","-r","average",str(mbtiles),"2","4","8","16","32","64","128"])
@@ -396,7 +451,8 @@ def spatial_digest(sheet,source,directory,store,work,profile):
     builder.inspect_pmtiles(pmtiles,header[100],header[101])
     sheet.update(status="PROVISIONAL",footprint=footprint,alignmentErrorMetres=geo["alignmentErrorMetres"],
         tiles={"artifact":retain(pmtiles,store,"application/vnd.pmtiles"),"minimumZoom":header[100],"maximumZoom":header[101]})
-    sheet["diagnostics"].append("Provisional sheet-specific extraction; contacts, unknowns and conflicts remain eligible for scanning")
+    sheet["diagnostics"].append(("Raster-only local sheet; printed unit boundaries remain unknown and eligible for scanning" if not symbols else
+        "Provisional sheet-specific extraction; contacts, unknowns and conflicts remain eligible for scanning"))
     return sheet,regions
 
 

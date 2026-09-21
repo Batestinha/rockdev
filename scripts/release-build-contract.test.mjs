@@ -96,7 +96,7 @@ test("release construction binds the complete current geospatial inventory", asy
   assert.match(releaseBuilder, /geospatial-runtime\.env/u);
   assert.match(releaseBuilder, /new geospatial releases require deployment schema 4/u);
   assert.match(releaseBuilder, /ROCKDEV_DISCOVERY_ENABLED=false/u);
-  assert.match(releaseBuilder, /ROCKDEV_MIGRATION_TARGET=184_discovery_maintenance_admission_indexes\.sql/u);
+  assert.match(releaseBuilder, /ROCKDEV_MIGRATION_TARGET=190_characteristic_numeric_filter_indexes\.sql/u);
   assert.doesNotMatch(releaseBuilder, /ROCKDEV_MAP_PACK_(?:V2|EXPECTED_IMAGERY|MINIMUM_ZOOM)|ROCKDEV_DETECTOR_(?:GENERATION|TUNING)_ENABLED/u);
   assert.match(releaseBuilder,
     /:\(exclude\)vendor\/drawpile\/upstream\/test\/tmp\/\.gitkeep/u);

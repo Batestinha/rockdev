@@ -5,7 +5,20 @@ USER 0
 RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils tesseract-ocr tesseract-ocr-por tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /workspace
-COPY scripts/acquire-lneg-cartas.py scripts/acquire-lneg-index.py scripts/complete-lneg-downloads.py scripts/acquire-scanning-boundaries.py scripts/digest-lneg-cartas.py scripts/attach-carta-index.py scripts/build-lneg-geology-raster.py /workspace/scripts/
+COPY ops/images/geology-ingestion.requirements.txt /tmp/geology-ingestion.requirements.txt
+RUN /opt/geospatial/bin/python -m pip install --no-deps --no-cache-dir --disable-pip-version-check -r /tmp/geology-ingestion.requirements.txt \
+    && /opt/geospatial/bin/python -c 'import pyproj,shapely; assert pyproj.__version__ == "3.7.2"; assert shapely.__version__ == "2.1.2"' \
+    && rm /tmp/geology-ingestion.requirements.txt
+# Lisboa Hayford/JGWX sheets require Portugal's official Lisbon-to-ETRS89
+# datum grid. Pin it in the ingestion image so even the transformation itself
+# remains offline and reproducible after acquisition.
+RUN grid=/opt/conda/envs/pdal/share/proj/pt_dgt_DLx_ETRS89_geo.tif \
+    && pyproj_grid=/opt/conda/envs/pdal/lib/python3.14/site-packages/pyproj/proj_dir/share/proj/pt_dgt_DLx_ETRS89_geo.tif \
+    && curl --fail --location --proto '=https' --tlsv1.2 --output "$grid" https://cdn.proj.org/pt_dgt_DLx_ETRS89_geo.tif \
+    && echo 'a2581158f257b86712d884d003a3d55f013f5fed07a2afc9865a35b08e462d9a  '"$grid" | sha256sum --check --strict \
+    && chmod 0444 "$grid" \
+    && ln "$grid" "$pyproj_grid"
+COPY scripts/acquire-lneg-cartas.py scripts/acquire-lneg-index.py scripts/acquire-lneg-cgp50k-snapshot.py scripts/complete-lneg-downloads.py scripts/acquire-scanning-boundaries.py scripts/digest-lneg-cartas.py scripts/prepare-lneg-carta-profiles.py scripts/attach-carta-index.py scripts/build-lneg-geology-raster.py /workspace/scripts/
 COPY data/lneg/profiles /workspace/data/lneg/profiles
 ENV PYTHONDONTWRITEBYTECODE=1 OMP_THREAD_LIMIT=2
 USER 62004:62004

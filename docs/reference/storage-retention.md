@@ -21,7 +21,9 @@ National map imagery uses the same online mosaic everywhere, including Arrábida
 The 2025 DGT detail service falls back to the 2018 DGT service. No regional imagery,
 terrain, slope or contour archives are required by the application or deployment.
 The national vector map, trails, routing shards and visualization DSM remain local.
-LNEG geological cartas continue through their official online service.
+LNEG 1:50,000 originals, display derivatives, printed legends and the complete
+official CGP50k vector snapshot are retained locally in content-addressed releases.
+Application and offline-pack reads do not depend on the LNEG public service.
 
 Rendered delivery tiles form a separate 128 GiB cache. Cache admission removes
 unpinned tiles unused for seven days, oldest first, and respects the 20% disk reserve.

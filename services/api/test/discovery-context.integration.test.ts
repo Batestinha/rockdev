@@ -219,6 +219,20 @@ describe.skipIf(!file)("discovery context reassessment (isolated PostGIS)",()=>{
     });
   },30_000);
 
+  it("stages multipart geology without exposing incomplete source coverage",async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const sourceId=`staged-geology-${randomUUID()}`,raw=await packet(c,sourceId,"v1");
+      const before=(await c.query<{epoch:string}>("SELECT max(epoch)::text epoch FROM rockdev.discovery_context_epochs")).rows[0]!.epoch;
+      const result=await importDiscoveryGeologySnapshot(pool,raw,null,undefined,false);
+      expect(result).toMatchObject({active:false,replayed:false,units:1,contextEpoch:before});
+      const retained=(await c.query<{active:boolean;fragments:string;epoch:string}>(`
+        SELECT s.active,(SELECT count(*)::text FROM rockdev.scanning_geology_fragments WHERE snapshot_id=s.snapshot_id) fragments,
+          (SELECT max(epoch)::text FROM rockdev.discovery_context_epochs) epoch
+        FROM rockdev.geology_snapshots s WHERE s.snapshot_id=$1`,[raw.snapshotId])).rows[0]!;
+      expect(retained).toEqual({active:false,fragments:"1",epoch:before});
+    });
+  },30_000);
+
   it("retains mapped talus when a verified observer records rock behaviour without a context",async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       await c.query("UPDATE rockdev.geology_snapshots SET active=false WHERE active");

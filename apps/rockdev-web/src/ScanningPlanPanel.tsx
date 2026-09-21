@@ -8,9 +8,9 @@ import {ScanningConditionEditor,newScanningCondition} from './ScanningConditionE
 
 type Cells=z.infer<typeof ScanningCellPreviewSchema>['cells'];
 type Bounds={west:number;south:number;east:number;north:number};
-export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,viewport,onDrawArea,onPickPoint,onPreviewMap,onOrigin,onLocate,onApplied,onStatus}:
+export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,viewport,onDrawArea,onPickPoint,onPickOrigin,onPreviewMap,onOrigin,onLocate,onApplied,onStatus}:
   {online:boolean;canAdmin:boolean;drawnArea:RockdevGeoJsonArea|undefined;referencePoint:[number,number]|undefined;viewport:Bounds|undefined;
-    onDrawArea:()=>void;onPickPoint:()=>void;onPreviewMap:(cells:Cells)=>void;onOrigin:(point:[number,number])=>void;
+    onDrawArea:()=>void;onPickPoint:()=>void;onPickOrigin:()=>void;onPreviewMap:(cells:Cells)=>void;onOrigin:(point:[number,number])=>void;
     onLocate:(point:[number,number])=>void;onApplied:()=>void;onStatus:(status:ScanningPlanStatus)=>void}){
   const [status,setStatus]=useState<ScanningPlanStatus>(),[draft,setDraft]=useState<ScanningPlan>(),[preview,setPreview]=useState<number>();
   const [previewKey,setPreviewKey]=useState<string>(),[busy,setBusy]=useState(false),[error,setError]=useState<string>(),[notice,setNotice]=useState<string>();
@@ -144,7 +144,7 @@ export function ScanningPlanPanel({online,canAdmin,drawnArea,referencePoint,view
       {canAdmin?<Space wrap><label>Band width (m) <InputNumber min={512} max={100000} value={draft.bandMetres} onChange={n=>change({...draft,bandMetres:n??8000})}/></label>
         <label>Center longitude <InputNumber min={-180} max={180} value={draft.origin[0]} onChange={n=>n!==null&&change({...draft,origin:[n,draft.origin[1]]})}/></label>
         <label>Center latitude <InputNumber min={-85} max={85} value={draft.origin[1]} onChange={n=>n!==null&&change({...draft,origin:[draft.origin[0],n]})}/></label>
-        <Button onClick={onPickPoint}>Pick center on map</Button><Button disabled={!referencePoint} onClick={()=>referencePoint&&change({...draft,origin:referencePoint})}>Use picked center</Button>
+        <Button onClick={onPickOrigin}>Pick center on map</Button><Button disabled={!referencePoint} onClick={()=>referencePoint&&change({...draft,origin:referencePoint})}>Use picked center</Button>
         <Button onClick={()=>onLocate(draft.origin)}>Locate center</Button>
       </Space>:null}
       <small>The initial center is calculated from the official park geometry in Portugal’s projected coordinate system.</small>

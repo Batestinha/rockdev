@@ -3,7 +3,7 @@ import {mkdtemp,mkdir,writeFile,readFile,rm} from 'node:fs/promises';
 import {join,dirname} from 'node:path';
 import {tmpdir} from 'node:os';
 import {describe,it,expect} from 'vitest';
-import {installLocalCartaArtifacts,LocalGeospatialOperationSchema} from '../local-geospatial-release-operator.js';
+import {completeGeologyActivationSets,installLocalCartaArtifacts,LocalGeospatialOperationSchema} from '../local-geospatial-release-operator.js';
 describe('image-contained local carta installation',()=>{
   it('replays immutable bytes and rejects altered installed evidence',async()=>{
     const root=await mkdtemp(join(tmpdir(),'local-carta-install-'));
@@ -27,9 +27,21 @@ describe('image-contained local carta installation',()=>{
   it('rejects traversal and human UUID attribution in the owner release command',()=>{
     const packet={schemaVersion:1,contract:'topomare.rockdev.local-geospatial-release-operation.v1',
       id:'4c1d8ce0-23dd-4dd4-a0ec-a624493e8d12',releaseId:'fixture',sourceCommit:'a'.repeat(40),sourceTree:'b'.repeat(40),
-      command:{action:'IMPORT',boundaries:[],carta:{file:'releases/carta.json',sha256:'c'.repeat(64)}}};
-    expect(LocalGeospatialOperationSchema.safeParse(packet).success).toBe(true);
+      command:{action:'IMPORT',boundaries:[],geology:[{file:'geology/cgp50k-001.json',sha256:'d'.repeat(64)}],carta:{file:'releases/carta.json',sha256:'c'.repeat(64)}}};
+    const parsed=LocalGeospatialOperationSchema.safeParse(packet);expect(parsed.success).toBe(true);
+    expect(LocalGeospatialOperationSchema.parse({...packet,command:{...packet.command,geology:undefined}}).command).toMatchObject({geology:[]});
     expect(LocalGeospatialOperationSchema.safeParse({...packet,actorUserId:packet.id}).success).toBe(false);
     expect(LocalGeospatialOperationSchema.safeParse({...packet,command:{...packet.command,carta:{...packet.command.carta,file:'releases/../carta.json'}}}).success).toBe(false);
+  });
+  it('requires every packet before replacing an active geology product',()=>{
+    const packet=(part:number)=>({snapshotId:`part-${part}`,sourceId:`source-${part}`,sourceVersion:'v1',sourceSha256:'a'.repeat(64),
+      metadata:{sourceUrl:'https://example.test/layer',metadataUrl:'https://example.test/metadata',scaleDenominator:50000,
+        license:'CC-BY-4.0',attribution:'Fixture',acquiredAt:'2026-09-21T00:00:00Z',bounds:[-9,38,-8,39] as [number,number,number,number],
+        pageReceipts:[{url:'https://example.test/page',sha256:'b'.repeat(64),byteSize:1}],productId:'lneg-cgp50k',
+        activationScope:'PRODUCT_COMPLETE',activationSetId:'c'.repeat(64),activationSetSize:2},units:[]});
+    expect(()=>completeGeologyActivationSets([packet(1)])).toThrow(/missing packets/);
+    expect(completeGeologyActivationSets([packet(1),packet(2)]).get('lneg-cgp50k')?.snapshotIds).toEqual(['part-1','part-2']);
+    expect(()=>completeGeologyActivationSets([packet(1),{...packet(2),metadata:{...packet(2).metadata,activationSetId:'d'.repeat(64)}}])).toThrow(/mixes activation sets/);
+    expect(()=>completeGeologyActivationSets([packet(1),{...packet(2),sourceId:'source-1'}])).toThrow(/repeats a source/);
   });
 });

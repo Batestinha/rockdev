@@ -103,6 +103,21 @@ class SpatialCartaDigest(unittest.TestCase):
             again,other=module.spatial_digest(sheet,source,directory,store,work,profile)
             self.assertEqual(result['tiles'],again['tiles']);self.assertEqual(regions,other)
 
+    def test_raster_only_profile_retains_one_explicit_unknown_frame(self):
+        from rasterio.warp import transform_geom
+        from shapely.geometry import shape
+        from shapely.ops import unary_union
+        with tempfile.TemporaryDirectory() as temporary:
+            directory=Path(temporary);store=directory/'store';work=directory/'work';work.mkdir()
+            sheet,source,profile=self.fixture(directory)
+            profile['classification']['symbols']=[]
+            result,regions=module.spatial_digest(sheet,source,directory,store,work,profile)
+            self.assertEqual(result['status'],'PROVISIONAL')
+            self.assertEqual({(r['confidence'],r['symbolId']) for r in regions},{('UNKNOWN',None)})
+            geometry=unary_union([shape(transform_geom('EPSG:4326','EPSG:3763',r['geometry'])) for r in regions])
+            self.assertLess(shape(profile['georeference']['mapBoundary3763']).symmetric_difference(geometry).area,1)
+            self.assertIn('Raster-only local sheet',result['diagnostics'][-1])
+
     def test_declared_frame_cannot_escape_the_retained_world_file(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory=Path(temporary);sheet,source,profile=self.fixture(directory)
@@ -168,6 +183,23 @@ class PrintedLegendDigest(unittest.TestCase):
                 self.assertTrue(all(abs(a-b) <= 3 for a,b in zip(swatch.getpixel((8,8)), (210,25,40))))
             repeated, _ = module.digest_sheet(root, root/'store', root/'derived', profile, ocr=False)
             self.assertEqual(repeated['legend'], sheet['legend'])
+
+    def test_runtime_release_retains_protected_archive_containers_and_their_inventory(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root=Path(temporary);profile=self.fixture(root);manifest=root/'acquisition.json'
+            source=json.loads(manifest.read_text())
+            for kind,name,media in [('ZIP','georeferenced.zip','application/zip'),('NOTES','notes.pdf','application/pdf')]:
+                path=root/name;path.write_bytes((kind+' retained evidence').encode())
+                source['originals'].append({'kind':kind,'file':name,'sha256':module.file_sha(path),
+                    'byteSize':path.stat().st_size,'mediaType':media,'url':'https://example.invalid/'+name,
+                    'acquiredAt':'2026-09-20T00:00:00Z','attribution':'Synthetic protected original'})
+            manifest.write_text(json.dumps(source))
+            sheet,_=module.digest_sheet(root,root/'store',root/'derived',profile,ocr=False)
+            kinds=[item['kind'] for item in sheet['originals']]
+            self.assertIn('ZIP',kinds);self.assertIn('NOTES',kinds)
+            inventory=next(item for item in sheet['originals'] if item['artifact']['sha256']==module.file_sha(manifest))
+            self.assertEqual(inventory['kind'],'METADATA')
+            self.assertTrue(any('hash-bound acquisition inventory' in item for item in sheet['diagnostics']))
 
     def test_wrong_original_and_out_of_frame_crop_are_rejected_without_ocr(self):
         with tempfile.TemporaryDirectory() as temporary:
