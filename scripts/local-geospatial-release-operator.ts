@@ -1,6 +1,6 @@
 /** Image-contained, owner-authorized import and plan cutover with immutable release attribution. */
-import {constants,createReadStream} from 'node:fs';
-import {open,realpath,mkdir,copyFile,link,unlink} from 'node:fs/promises';
+import {constants} from 'node:fs';
+import {open,realpath,mkdir,link,unlink} from 'node:fs/promises';
 import {createHash,randomUUID} from 'node:crypto';
 import {dirname,isAbsolute,join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -73,19 +73,33 @@ export async function installLocalCartaArtifacts(bundle:string,destination:strin
   const sourceStore=new DiscoveryArtifactStore(join(bundle,'store')),targetStore=new DiscoveryArtifactStore(destination);
   const root=await realpath(destination);let installed=0;
   for(const artifact of artifacts.values()){
-    const source=await sourceStore.verify(artifact),target=join(root,artifact.key);
+    const target=join(root,artifact.key);
     try{await targetStore.verify(artifact);continue;}catch(error){if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;}
+    const source=await sourceStore.path(artifact);
     await mkdir(dirname(target),{recursive:true,mode:0o700});
     if(await realpath(dirname(target))!==dirname(target))throw Error('Artifact destination contains a symlink');
     const temporary=join(dirname(target),'.release-'+randomUUID());
+    let linked=false;
     try{
-      await copyFile(source,temporary,constants.COPYFILE_EXCL);
-      const digest=createHash('sha256');for await(const chunk of createReadStream(temporary))digest.update(chunk);
-      if(digest.digest('hex')!==artifact.sha256)throw Error('Copied artifact differs from retained source');
-      const file=await open(temporary,constants.O_RDONLY|constants.O_NOFOLLOW);
-      try{await file.chmod(0o400);await file.sync();}finally{await file.close();}
-      try{await link(temporary,target);installed++;}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
-      await targetStore.verify(artifact);
+      const input=await open(source,constants.O_RDONLY|constants.O_NOFOLLOW);
+      try{
+        const output=await open(temporary,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL,0o400),digest=createHash('sha256');
+        try{
+          const before=await input.stat();
+          for await(const chunk of input.createReadStream({autoClose:false})){
+            digest.update(chunk);let offset=0;
+            while(offset<chunk.length)offset+=(await output.write(chunk,offset)).bytesWritten;
+          }
+          const after=await input.stat();
+          if(before.dev!==after.dev||before.ino!==after.ino||before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs||
+            digest.digest('hex')!==artifact.sha256)throw Error('Copied artifact differs from retained source');
+          await output.sync();
+        }finally{await output.close();}
+      }finally{await input.close();}
+      try{await link(temporary,target);installed++;linked=true;}catch(error){if((error as NodeJS.ErrnoException).code!=='EEXIST')throw error;}
+      // The new target is the already-hashed immutable inode. A concurrent
+      // winner must still pass the normal target-store verification.
+      if(!linked)await targetStore.verify(artifact);
       const directory=await open(dirname(target),constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
       try{await directory.sync();}finally{await directory.close();}
     }finally{await unlink(temporary).catch(error=>{if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error;});}
