@@ -16,6 +16,7 @@ COPY vendor/drawpile/rockdev-overlay/integration.patch /tmp/rockdev-integration.
 COPY vendor/drawpile/rockdev-overlay/contribution-replay.patch /tmp/rockdev-contribution-replay.patch
 COPY vendor/drawpile/rockdev-overlay/revision-checkpoint.patch /tmp/rockdev-revision-checkpoint.patch
 COPY vendor/drawpile/rockdev-overlay/scoped-editor.patch /tmp/rockdev-scoped-editor.patch
+COPY vendor/drawpile/rockdev-overlay/native-cli-argv.patch /tmp/rockdev-native-cli-argv.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
@@ -24,8 +25,11 @@ RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-revision-checkpoint.patch \
     && git apply --check /tmp/rockdev-scoped-editor.patch \
     && git apply /tmp/rockdev-scoped-editor.patch \
+    && git apply --check /tmp/rockdev-native-cli-argv.patch \
+    && git apply /tmp/rockdev-native-cli-argv.patch \
     && rm /tmp/rockdev-integration.patch /tmp/rockdev-contribution-replay.patch \
-      /tmp/rockdev-revision-checkpoint.patch /tmp/rockdev-scoped-editor.patch
+      /tmp/rockdev-revision-checkpoint.patch /tmp/rockdev-scoped-editor.patch \
+      /tmp/rockdev-native-cli-argv.patch
 
 FROM drawpile-integration-source AS drawpile-native-build
 RUN --network=none cmake --preset linux-release-qt5-client-make \
@@ -47,7 +51,9 @@ RUN --network=none cmake --preset linux-release-qt5-client-make \
     && install -D -m 0755 build/bin/topomare-drawpile-native \
       /out/topomare-drawpile-native \
     && install -D -m 0755 build/bin/dprectool /out/dprectool \
-    && install -D -m 0755 build/bin/drawpile-cmd /out/drawpile-cmd
+    && install -D -m 0755 build/bin/drawpile-cmd /out/drawpile-cmd \
+    && /out/dprectool --version \
+    && /out/drawpile-cmd --version
 
 FROM ${ROCKDEV_NODE_IMAGE} AS build-source
 ARG ROCKDEV_SOURCE_COMMIT
