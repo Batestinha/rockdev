@@ -247,7 +247,7 @@ export class DrawpileExternalAuthService {
   private async record(client: PoolClient, userId: string, status: string, reason: string) {
     await client.query(
       `INSERT INTO rockdev.audit_events (actor_user_id, action, target_type, target_id, detail)
-       VALUES ($1, $2, 'drawpile.identity', $1::text, $3::jsonb)`,
+       VALUES ($1::uuid, $2, 'drawpile.identity', $1::uuid::text, $3::jsonb)`,
       [
         userId,
         status === "auth" ? "drawpile.external_auth.issued" : "drawpile.external_auth.denied",
