@@ -1,6 +1,8 @@
 import { expect, it } from "vitest";
+import { DatabaseSync } from "node:sqlite";
 import { verifyCommandIdentity, postgresJsonbText, sha256Hex } from "../src/identity.js";
 import { routeFixture } from "./fixtures.js";
+import { canonicalJson } from "@topomare/rockdev-contracts";
 
 export function renameFixture() {
   const route = routeFixture();
@@ -65,11 +67,27 @@ it("retains historical layer creation evidence after the native title is retitle
     });
     expect(store.hasRevisionLayerEvidence(revision)).toBe(true);
     expect(store.revisionLayerNames(revision)?.get(line.problemId)).toBe(route.request.layerName);
-    const rename = renameFixture().request;
+    const { request: rename, payload: renamePayload } = renameFixture();
     const renameIdentity = verifyCommandIdentity(rename);
     store.recordOrLoad(renameIdentity);
     store.complete(renameIdentity, 200, renameResponse(rename));
     expect(store.revisionLayerNames(revision)?.get(line.problemId)).toBe(rename.newLayerName);
+    const legacyTitle = `${line.stableCode} ${line.stableCode}`;
+    const legacyPayload = { ...renamePayload, newLabel: line.stableCode, newLayerName: legacyTitle };
+    const legacyRequest = { ...rename, newLabel: line.stableCode, newLayerName: legacyTitle,
+      payloadSha256: sha256Hex(postgresJsonbText(legacyPayload)) };
+    const legacyReceipt = { ...renameResponse(rename), newLayerName: legacyTitle,
+      payloadSha256: legacyRequest.payloadSha256 };
+    const database = new DatabaseSync(join(root, "commands.sqlite"));
+    try {
+      const requestJson = canonicalJson(legacyRequest);
+      const receiptJson = canonicalJson(legacyReceipt);
+      database.prepare(`UPDATE commands SET identity_json=?,identity_sha256=?,payload_sha256=?,
+        result_json=?,result_sha256=? WHERE idempotency_key=?`).run(requestJson,
+        sha256Hex(requestJson), legacyRequest.payloadSha256, receiptJson,
+        sha256Hex(receiptJson), rename.idempotencyKey);
+    } finally { database.close(); }
+    expect(store.revisionLayerNames(revision)?.get(line.problemId)).toBe(legacyTitle);
     expect(store.hasRevisionLayerEvidence({
       ...revision,
       retainedLines: [{ ...revision.retainedLines[0]!, drawpileLayerId: "99" }],

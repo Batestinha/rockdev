@@ -6,6 +6,7 @@ import {
   DrawpileRouteLayerAgentRequestSchema,
   DrawpileRouteLayerRenameAgentResponseSchema,
   DrawpileRouteLayerRenameAgentRequestSchema,
+  drawpileRouteLayerName,
   DrawingRevisionCheckpointSchema,
   DrawingRevisionRequestSchema,
   type DrawingRevisionCheckpoint,
@@ -436,11 +437,23 @@ export class DurableCommandStore {
         result_json: string; result_sha256: string;
       }>;
     for (const row of renames) {
-      const identity = DrawpileRouteLayerRenameAgentRequestSchema.parse(JSON.parse(row.identity_json));
+      const rawIdentity: unknown = JSON.parse(row.identity_json);
+      const parsed = DrawpileRouteLayerRenameAgentRequestSchema.safeParse(rawIdentity);
+      const identity = parsed.success ? parsed.data :
+        DrawpileRouteLayerRenameAgentRequestSchema.innerType().parse(rawIdentity);
       const line = lines.get(identity.lineId);
       if (!line) continue;
       const receipt = DrawpileRouteLayerRenameAgentResponseSchema.parse(JSON.parse(row.result_json));
-      if (canonicalJson(identity) !== row.identity_json ||
+      // Earlier native renames retained a duplicated stable code when the
+      // submitted label equaled that code. Accept only that exact historical
+      // form as evidence; new commands still use the strict current schema.
+      const legacyDuplicateTitle = !parsed.success &&
+        identity.newLabel === identity.stableCode &&
+        identity.newLayerName === `${identity.stableCode} ${identity.stableCode}` &&
+        identity.layerName === drawpileRouteLayerName(identity.stableCode, identity.label) &&
+        identity.idempotencyKey === `drawpile-rename:${identity.renameId}`;
+      if ((!parsed.success && !legacyDuplicateTitle) ||
+          canonicalJson(identity) !== row.identity_json ||
           canonicalJson(receipt) !== row.result_json ||
           sha256Hex(row.identity_json) !== row.identity_sha256 ||
           sha256Hex(row.result_json) !== row.result_sha256 ||
