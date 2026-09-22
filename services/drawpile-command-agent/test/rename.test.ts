@@ -27,7 +27,39 @@ import { join } from "node:path";
 import { DurableCommandStore } from "../src/store.js";
 import { DrawpileCommandProcessor } from "../src/processor.js";
 import { provisionFixture } from "./fixtures.js";
-import { DrawpileRouteLayerRenameAgentRequestSchema } from "@topomare/rockdev-contracts";
+import { DrawpileRouteLayerRenameAgentRequestSchema, DrawingRevisionRequestSchema } from "@topomare/rockdev-contracts";
+
+it("retains historical layer creation evidence after the native title is retitled", async () => {
+  const root = await mkdtemp(join(tmpdir(), "revision-layer-evidence-"));
+  const store = await DurableCommandStore.open(root);
+  try {
+    const route = routeFixture();
+    expect(route.request.layerName).not.toBe(route.request.stableCode);
+    const identity = verifyCommandIdentity(route.request);
+    store.recordOrLoad(identity);
+    store.complete(identity, 200, route.response);
+    const line = {
+      problemId: route.request.lineId,
+      stableCode: route.request.stableCode,
+      semanticLayerId: route.request.semanticLayerId,
+      drawpileLayerId: String(route.response.drawpileLayerId),
+      metadataRevision: 1,
+    };
+    const revision = DrawingRevisionRequestSchema.parse({
+      schemaVersion: 1,
+      idempotencyKey: `drawing-revision:${route.request.drawingDocumentId}:1`,
+      drawingDocumentId: route.request.drawingDocumentId,
+      drawpileSessionUlid: route.request.drawpileSessionUlid,
+      requestedAt: "2026-09-22T12:00:00.000Z",
+      activeLines: [line], retainedLines: [{ ...line, active: true }],
+    });
+    expect(store.hasRevisionLayerEvidence(revision)).toBe(true);
+    expect(store.hasRevisionLayerEvidence({
+      ...revision,
+      retainedLines: [{ ...revision.retainedLines[0]!, drawpileLayerId: "99" }],
+    })).toBe(false);
+  } finally { store.close(); await rm(root, { recursive: true, force: true }); }
+});
 
 it("retains creation receipts and replays renamed receipts after durable restart", async () => {
   const root = await mkdtemp(join(tmpdir(), "rename-agent-"));

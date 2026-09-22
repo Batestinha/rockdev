@@ -398,7 +398,10 @@ export class DurableCommandStore {
       if (!stored || stored.state !== "COMPLETED" || stored.httpStatus !== 200) return false;
       const creation = DrawpileRouteLayerAgentRequestSchema.parse(JSON.parse(stored.identityJson));
       const receipt = DrawpileRouteLayerAgentResponseSchema.parse(stored.result);
-      return creation.drawingDocumentId === request.drawingDocumentId &&
+      return sha256Hex(stored.identityJson) === stored.identitySha256 &&
+        creation.payloadSha256 === stored.payloadSha256 &&
+        receipt.payloadSha256 === stored.payloadSha256 &&
+        creation.drawingDocumentId === request.drawingDocumentId &&
         receipt.drawingDocumentId === request.drawingDocumentId &&
         creation.drawpileSessionUlid === request.drawpileSessionUlid &&
         receipt.drawpileSessionUlid === request.drawpileSessionUlid &&
@@ -406,7 +409,10 @@ export class DurableCommandStore {
         creation.semanticLayerId === line.semanticLayerId &&
         receipt.semanticLayerId === line.semanticLayerId &&
         creation.stableCode === line.stableCode && receipt.stableCode === line.stableCode &&
-        creation.layerName === line.stableCode && receipt.layerName === line.stableCode &&
+        // The creation receipt retains the original title. Existing layers were
+        // retitled to stable codes in place; the native checkpoint verifies the
+        // current title against this same layer ID before rendering.
+        creation.layerName === receipt.layerName &&
         String(receipt.drawpileLayerId) === line.drawpileLayerId;
     });
   }
