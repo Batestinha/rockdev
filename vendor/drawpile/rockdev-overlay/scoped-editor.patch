@@ -480,7 +480,7 @@ diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
 index bac7503c23cd542b91e8b1abff9e2648abfe3f57..5347b595e6cdf92ef3138a638ccac7769200519e 100644
 --- a/src/desktop/wasm/init.js
 +++ b/src/desktop/wasm/init.js
-@@ -198,6 +198,89 @@ import {
+@@ -198,6 +198,95 @@ import {
      document.body.classList.add("fullscreen");
    }
  
@@ -559,9 +559,15 @@ index bac7503c23cd542b91e8b1abff9e2648abfe3f57..5347b595e6cdf92ef3138a638ccac776
 +    document.addEventListener("contextmenu", (event) => event.preventDefault());
 +    config._drawpileTopomareInitialize();
 +    chooseMode(0);
++    const openingTimeout = window.setTimeout(() => {
++      window.clearInterval(readyPoll);
++      opening.replaceChildren("Could not open this problem. Return to RockDev and try opening it again.");
++      opening.removeAttribute("aria-busy");
++    }, 45_000);
 +    const readyPoll = window.setInterval(() => {
 +      if (config._drawpileTopomareReady()) {
 +        window.clearInterval(readyPoll);
++        window.clearTimeout(openingTimeout);
 +        opening.remove();
 +      }
 +    }, 100);
@@ -570,7 +576,7 @@ index bac7503c23cd542b91e8b1abff9e2648abfe3f57..5347b595e6cdf92ef3138a638ccac776
    function registerMessageHandler(
      drawpileHandleBrowserAuth,
      stringToNewUTF8,
-@@ -402,6 +485,7 @@ import {
+@@ -402,6 +491,7 @@ import {
  
      config.qt.onLoaded = () => {
        showScreen();

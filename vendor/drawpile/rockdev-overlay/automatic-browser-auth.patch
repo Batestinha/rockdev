@@ -1,0 +1,23 @@
+diff --git a/src/desktop/dialogs/logindialog.cpp b/src/desktop/dialogs/logindialog.cpp
+--- a/src/desktop/dialogs/logindialog.cpp
++++ b/src/desktop/dialogs/logindialog.cpp
+@@ -948,6 +948,19 @@
+ 	}
+ 	d->ui->methodExplanationLabel->setText(methodExplanation);
+ 
++#ifdef __EMSCRIPTEN__
++	// The RockDev editor is launched with an exact session and scoped problem.
++	// Its loading cover obscures this native choice, so start the approved
++	// browser handoff as soon as the server offers it. Other Drawpile hosts
++	// retain the ordinary login method picker.
++	if(extAuth && d->hasDrawpileExtAuth &&
++	   d->originalUrl.host() == QStringLiteral("rockdevdraw.topomare.de") &&
++	   d->originalUrl.path() == QStringLiteral("/drawpile-web/ws")) {
++		onLoginMethodExtAuthClicked();
++		return;
++	}
++#endif
++
+ 	// If only guests are an option, we can skip forward, since there's no
+ 	// accounts that could be remembered and no password to be entered.
+ 	d->guestsOnly = !extAuth && !auth;

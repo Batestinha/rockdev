@@ -103,18 +103,23 @@ export function RockdevMediaPanel({
   const [deleteForm] = Form.useForm<DeleteFields>();
   const [archiveForm] = Form.useForm<ArchiveFields>();
   const editorTab = useRef<Window | null>(null);
+  const mediaScope = useRef({ placeId, includeArchived });
   const offline = useRockdevOffline();
   const uploadedRevision = useUploadedPhotoRevision();
   const reload = useCallback(() => setReloadVersion((value) => value + 1), []);
 
   useEffect(() => {
+    if (mediaScope.current.placeId !== placeId || mediaScope.current.includeArchived !== includeArchived) {
+      mediaScope.current = { placeId, includeArchived };
+      setMedia(undefined);
+    }
     if (!offline.online) {
       setMedia(undefined); setLoading(false);
       setError("Reconnect to load the upgraded field workspace. Saved offline work remains in its encrypted queue.");
       return;
     }
     const controller = new AbortController();
-    setLoading(true); setError(undefined); setMedia(undefined);
+    setLoading(true); setError(undefined);
     void loadPlaceMediaV4(placeId, controller.signal, {
       boulderCharacteristicFilters: [], problemCharacteristicFilters: [], includeArchived,
     }).then((result) => { if (!controller.signal.aborted) setMedia(result); })
