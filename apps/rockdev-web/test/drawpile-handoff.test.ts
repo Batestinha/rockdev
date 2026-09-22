@@ -9,6 +9,7 @@ import {
 const source = {};
 const origin = "https://rockdev.topomare.test";
 const username = "tm_alias_test_00000001";
+const launchId = "7de93e8d-c553-441d-97ea-e2dc5a8fcff5";
 const data = {
   type: "auth-authenticate",
   args: { nonce: "123456789abcdef", s: "99", group: "topomare-rockdev" },
@@ -21,10 +22,12 @@ describe("Drawpile browser message boundary", () => {
       { expectedOrigin: origin, expectedSource: source, expectedGroup: "topomare-rockdev" },
     );
     expect(accepted).toEqual(data);
-    expect(drawpileSignerRequest(accepted!, username)).toEqual({
+    expect(drawpileSignerRequest(accepted!, username, launchId)).toEqual({
       username,
       nonce: "123456789abcdef",
       group: "topomare-rockdev",
+      launchId,
+      session: "99",
     });
 
     for (const event of [
@@ -45,10 +48,10 @@ describe("Drawpile browser message boundary", () => {
   });
 
   it("allows only the optional exact suggested username query", () => {
-    expect(suggestedUsername("", username)).toBe(username);
-    expect(suggestedUsername(`?name=${username}`, username)).toBe(username);
-    expect(() => suggestedUsername("?name=someone-else", username)).toThrow(/does not match/u);
-    expect(() => suggestedUsername(`?name=${username}&extra=1`, username)).toThrow(
+    expect(suggestedUsername(`?launch=${launchId}`, username)).toBe(username);
+    expect(suggestedUsername(`?name=${username}&launch=${launchId}`, username)).toBe(username);
+    expect(() => suggestedUsername(`?name=someone-else&launch=${launchId}`, username)).toThrow(/does not match/u);
+    expect(() => suggestedUsername(`?name=${username}&launch=${launchId}&extra=1`, username)).toThrow(
       /unsupported/u,
     );
   });

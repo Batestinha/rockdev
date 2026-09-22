@@ -469,7 +469,7 @@ export class MerginReconciliationService {
               finalized_at = clock_timestamp()
           WHERE project_id = $1
             AND mergin_project_version = $2
-            AND sync_schema_version IN (4,5,6)
+            AND sync_schema_version IN (4,5,6,7)
             AND stage IN ('MERGIN_COMMITTED', 'INTAKING')
         `,
         [
@@ -1118,7 +1118,7 @@ export class MerginReconciliationService {
       SELECT id, actor_user_id, payload
       FROM rockdev.offline_sync_batches
       WHERE project_id = $1 AND mergin_project_version = $2
-        AND sync_schema_version IN (4,5,6)
+        AND sync_schema_version IN (4,5,6,7)
       ORDER BY id
       LIMIT 2
       FOR SHARE
@@ -1369,7 +1369,7 @@ export class MerginReconciliationService {
       return;
     }
     this.requirePermission(permissions,"rockdev.topo.draw");
-    const lineResult=await client.query<{line_id:string;problem_name:string;stable_code:string;metadata_revision:string;
+    const lineResult=await client.query<{line_id:string;problem_name:string|null;stable_code:string;metadata_revision:string;
       boulder_id:string;boulder_aggregate_revision:string}>(`
       SELECT line.id line_id,line.problem_name,line.stable_code,line.metadata_revision,submission.boulder_id,
         boulder.aggregate_revision boulder_aggregate_revision
@@ -1386,20 +1386,19 @@ export class MerginReconciliationService {
       line.stable_code!==change.payload.stableCode||expected.expected_boulder_feature_id!==change.payload.boulderFeatureId)
       throw new ChangeQuarantineError("immutable_problem_identity","Offline problem identity fields are immutable");
     const assignment=await client.query<{allowed:boolean}>(`SELECT EXISTS(SELECT 1
-      FROM rockdev.place_field_assignments_v2 assignment WHERE assignment.boulder_id=$1 AND assignment.project_id=$2
-        AND assignment.source_feature_id=$3 AND assignment.actor_user_id=$4 AND assignment.revoked_at IS NULL
-        AND (assignment.expires_at IS NULL OR assignment.expires_at>clock_timestamp())) allowed`,[
+      FROM rockdev.mergin_project_memberships membership WHERE membership.project_id=$2
+        AND membership.user_id=$4 AND membership.active AND membership.role IN ('writer','editor')) allowed`,[
       line.boulder_id,project.id,change.payload.boulderFeatureId,actorUserId]);
     if(assignment.rows[0]?.allowed!==true)throw new ChangeQuarantineError("assignment_required",
-      "Problem characteristics require an active assignment for their Boulder");
+      "Problem characteristics require an active field-project writer membership");
     const retained=await client.query<{payload:unknown}>(`SELECT payload FROM rockdev.offline_sync_batches
-      WHERE project_id=$1 AND mergin_project_version=$2 AND actor_user_id=$3 AND sync_schema_version=6
+      WHERE project_id=$1 AND mergin_project_version=$2 AND actor_user_id=$3 AND sync_schema_version IN (6,7)
       ORDER BY id LIMIT 2 FOR SHARE`,[project.id,finalVersion.projectVersion,actorUserId]);
     if(retained.rows.length!==1)throw new ChangeQuarantineError("offline_characteristic_evidence_missing",
-      "Changed problem characteristics require one retained sync-v6 batch");
+      "Changed problem characteristics require one retained current sync batch");
     const batch=RockdevRetainedOfflineSyncBatchSchema.parse(retained.rows[0]!.payload);
-    if(batch.schemaVersion!==6)throw new ChangeQuarantineError("offline_characteristic_evidence_missing",
-      "Changed problem characteristics require sync-v6 evidence");
+    if(![6,7].includes(batch.schemaVersion))throw new ChangeQuarantineError("offline_characteristic_evidence_missing",
+      "Changed problem characteristics require current sync evidence");
     const rows=await client.query<{key:CharacteristicMutationValue["key"];value_schema_version:number;payload:unknown;
       observer_user_id:string;observed_at:Date}>(`SELECT key::text,value_schema_version,payload,observer_user_id,observed_at
       FROM rockdev.subject_characteristics WHERE topo_line_id=$1 AND status='ACTIVE' ORDER BY key`,[line.line_id]);
@@ -1893,13 +1892,13 @@ export class MerginReconciliationService {
       id:canonical.id,subjectKind:canonical.subject_kind,
     };
     const retained=await client.query<{payload:unknown}>(`SELECT payload FROM rockdev.offline_sync_batches
-      WHERE project_id=$1 AND mergin_project_version=$2 AND actor_user_id=$3 AND sync_schema_version=6
+      WHERE project_id=$1 AND mergin_project_version=$2 AND actor_user_id=$3 AND sync_schema_version IN (6,7)
       ORDER BY id LIMIT 2 FOR SHARE`,[project.id,finalVersion.projectVersion,actorUserId]);
     if(retained.rows.length!==1)throw new ChangeQuarantineError("offline_characteristic_evidence_missing",
-      "Changed field-v5 place characteristics require one retained sync-v6 batch");
+      "Changed field-v5 place characteristics require one retained current sync batch");
     const parsed=RockdevRetainedOfflineSyncBatchSchema.parse(retained.rows[0]!.payload);
-    if(parsed.schemaVersion!==6)throw new ChangeQuarantineError("offline_characteristic_evidence_missing",
-      "Changed field-v5 place characteristics require sync-v6 evidence");
+    if(![6,7].includes(parsed.schemaVersion))throw new ChangeQuarantineError("offline_characteristic_evidence_missing",
+      "Changed field-v5 place characteristics require current sync evidence");
     const creationFeatures=new Map<string,string>();
     let matched=0;
     for(const operation of parsed.operations) {

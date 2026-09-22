@@ -2272,7 +2272,7 @@ index 6b5d449..71591c6 100644
            loginModal.remove();
          }
        }
-@@ -290,10 +219,8 @@ import { UAParser } from "ua-parser-js";
+@@ -290,10 +219,9 @@ import { UAParser } from "ua-parser-js";
  
      window.drawpileShowLoginModal = function (data = null, len = 0) {
        if (!document.querySelector("#login-modal")) {
@@ -2281,7 +2281,8 @@ index 6b5d449..71591c6 100644
 -          iframeSrc += `?name=${encodeURIComponent(UTF8ToString(data, len))}`;
 -        }
 +        const suggestedUsername = data && len !== 0 ? UTF8ToString(data, len) : "";
-+        const iframeSrc = topomareAuthPageUrl(suggestedUsername);
++        const iframeSrc = topomareAuthPageUrl(
++          new URLSearchParams(window.location.search).get("launch"), suggestedUsername);
  
          const modal = tag("div", { id: "login-modal", className: "modal" }, [
            tag("div", { className: "modal-container" }, [
@@ -2603,7 +2604,7 @@ new file mode 100644
 index 0000000..a4a3f2e
 --- /dev/null
 +++ b/src/desktop/wasm/topomare-policy.mjs
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,137 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +
 +export const TOPOMARE_DRAWPILE_ORIGIN =
@@ -2612,6 +2613,7 @@ index 0000000..a4a3f2e
 +export const TOPOMARE_AUTH_ORIGIN = "https://rockdev.topomare.de";
 +
 +const SESSION_PATTERN = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/u;
++const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
 +const USERNAME_PATTERN = /^[a-z0-9_-]{22}$/u;
 +const NONCE_PATTERN = /^[1-9a-f][0-9a-f]{0,15}$/u;
 +const GROUP_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u;
@@ -2648,9 +2650,9 @@ index 0000000..a4a3f2e
 +  const parameters = new URLSearchParams(location.search);
 +  const entries = [...parameters.entries()];
 +  if (
-+    entries.length !== 1 ||
-+    entries[0][0] !== "session" ||
-+    !SESSION_PATTERN.test(entries[0][1])
++    entries.length !== 3 ||
++    entries[0][0] !== "session" || entries[1][0] !== "launch" || entries[2][0] !== "problem" ||
++    !SESSION_PATTERN.test(entries[0][1]) || !UUID_PATTERN.test(entries[1][1]) || !UUID_PATTERN.test(entries[2][1])
 +  ) {
 +    throw new Error("Topomare Drawpile requires exactly one native session ULID");
 +  }
@@ -2661,18 +2663,22 @@ index 0000000..a4a3f2e
 +  websocket.searchParams.set("session", session);
 +  return Object.freeze({
 +    session,
++    launchId: entries[1][1],
++    problemId: entries[2][1],
 +    websocketUrl: websocket.toString(),
 +  });
 +}
 +
-+export function topomareAuthPageUrl(suggestedUsername = "") {
++export function topomareAuthPageUrl(launchId, suggestedUsername = "") {
 +  if (
++    !UUID_PATTERN.test(launchId) ||
 +    typeof suggestedUsername !== "string" ||
 +    (suggestedUsername !== "" && !USERNAME_PATTERN.test(suggestedUsername))
 +  ) {
 +    throw new Error("suggested Topomare Drawpile username is invalid");
 +  }
 +  const url = new URL("/drawpile-auth/", TOPOMARE_AUTH_ORIGIN);
++  url.searchParams.set("launch", launchId);
 +  if (suggestedUsername !== "") {
 +    url.searchParams.set("name", suggestedUsername);
 +  }
@@ -2741,7 +2747,7 @@ new file mode 100644
 index 0000000..61c9577
 --- /dev/null
 +++ b/src/desktop/wasm/topomare-policy.test.mjs
-@@ -0,0 +1,129 @@
+@@ -0,0 +1,132 @@
 +// SPDX-License-Identifier: GPL-3.0-or-later
 +import assert from "node:assert/strict";
 +import { readFile } from "node:fs/promises";
@@ -2756,16 +2762,20 @@ index 0000000..61c9577
 +
 +const SESSION = "01j5a7b8c9d0e1f2g3h4jkmnpq";
 +const USERNAME = "tm_alias_test_00000001";
++const LAUNCH = "11111111-1111-4111-8111-111111111111";
++const PROBLEM = "22222222-2222-4222-8222-222222222222";
 +
 +test("launch accepts one native ULID and derives only the same-origin WebSocket", () => {
 +  assert.deepEqual(
 +    parseTopomareLaunch({
 +      origin: TOPOMARE_DRAWPILE_ORIGIN,
-+      search: `?session=${SESSION}`,
++      search: `?session=${SESSION}&launch=${LAUNCH}&problem=${PROBLEM}`,
 +      hash: "",
 +    }),
 +    {
 +      session: SESSION,
++      launchId: LAUNCH,
++      problemId: PROBLEM,
 +      websocketUrl: `${TOPOMARE_DRAWPILE_ORIGIN.replace("https:", "wss:")}/drawpile-web/ws?session=${SESSION}`,
 +    },
 +  );
@@ -2788,13 +2798,12 @@ index 0000000..61c9577
 +});
 +
 +test("auth iframe URL uses the fixed RockDev session origin and has at most one matching name", () => {
-+  assert.equal(topomareAuthPageUrl(), `https://rockdev.topomare.de/drawpile-auth/`);
 +  assert.equal(
-+    topomareAuthPageUrl(USERNAME),
-+    `https://rockdev.topomare.de/drawpile-auth/?name=${USERNAME}`,
++    topomareAuthPageUrl(LAUNCH, USERNAME),
++    `https://rockdev.topomare.de/drawpile-auth/?launch=${LAUNCH}&name=${USERNAME}`,
 +  );
 +  for (const value of ["upper_CASE_test_000001", "short", `${USERNAME}x`, "\ud800"]) {
-+    assert.throws(() => topomareAuthPageUrl(value), /username/u);
++    assert.throws(() => topomareAuthPageUrl(LAUNCH, value), /username/u);
 +  }
 +});
 +
@@ -11701,7 +11710,7 @@ index 0000000..d5acd62
 +	whitespace.setPatternOptions(QRegularExpression::UseUnicodePropertiesOption);
 +	normalized.replace(whitespace, QStringLiteral(" "));
 +	normalized = normalized.trimmed();
-+	if(normalized.isEmpty()) {
++	if(normalized.isEmpty() || normalized == stableCode) {
 +		return stableCode;
 +	}
 +	QString result = stableCode + QStringLiteral(" ");

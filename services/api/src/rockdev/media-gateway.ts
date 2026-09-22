@@ -83,6 +83,16 @@ const ReadAuthorizationResponseSchema = z
   })
   .strict();
 
+const CompositeReadAuthorizationResponseSchema = z.object({
+  schemaVersion: z.literal(1),
+  photoId: UuidSchema,
+  revisionId: UuidSchema,
+  objectKey: z.string().min(1).max(1_000),
+  sha256: Sha256Schema,
+  url: PublicCapabilityUrlSchema,
+  expiresAt: z.string().datetime({ offset: true }),
+}).strict();
+
 const TerminalGatewayRejectionSchema = z
   .object({
     error: z.enum([
@@ -213,6 +223,21 @@ export class HttpRockdevMediaGateway implements RockdevMediaGateway {
       response.sha256 !== input.sha256
     ) {
       throw new RockdevMediaGatewayError("media gateway read authorization echo mismatch");
+    }
+    this.assertPublicCapabilityOrigin(response.url, "read");
+    return { url: response.url, expiresAt: response.expiresAt };
+  }
+
+  async authorizeComposite(input: Parameters<NonNullable<RockdevMediaGateway["authorizeComposite"]>>[0]) {
+    const response = CompositeReadAuthorizationResponseSchema.parse(
+      await this.request(`/v1/composites/${encodeURIComponent(input.revisionId)}/read-authorizations`, {
+        schemaVersion: 1,
+        ...input,
+      }),
+    );
+    if (response.photoId !== input.photoId || response.revisionId !== input.revisionId ||
+        response.objectKey !== input.objectKey || response.sha256 !== input.sha256) {
+      throw new RockdevMediaGatewayError("media gateway composite authorization echo mismatch");
     }
     this.assertPublicCapabilityOrigin(response.url, "read");
     return { url: response.url, expiresAt: response.expiresAt };

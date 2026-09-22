@@ -3,8 +3,13 @@ import {
   DrawpileCommandAgentRejectionSchema,
   DrawpileExportFreezeAgentRequestSchema,
   DrawpileExportFreezeAgentResponseSchema,
+  DrawingRevisionCheckpointSchema,
+  DrawingRevisionReleaseResponseSchema,
+  DrawingRevisionRequestSchema,
   type DrawpileCommandAgentRejectionCode,
   type DrawpileExportFreezeAgentResponse,
+  type DrawingRevisionCheckpoint,
+  type DrawingRevisionRequest,
 } from "@topomare/rockdev-contracts";
 import type { DrawpileExportFreezeClaim } from "./database.js";
 
@@ -98,6 +103,53 @@ export class DrawpileExportCommandClient {
       throw new DrawpileExportCommandUnavailableError();
     }
     return result;
+  }
+
+  async checkpointRevision(inputValue: DrawingRevisionRequest): Promise<DrawingRevisionCheckpoint> {
+    const input = DrawingRevisionRequestSchema.parse(inputValue);
+    const response = await this.request("/v1/revisions/checkpoint", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "idempotency-key": input.idempotencyKey,
+      },
+      body: JSON.stringify(input),
+    });
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new DrawpileExportCommandUnavailableError();
+    }
+    const checkpoint = DrawingRevisionCheckpointSchema.parse(await boundedJson(response));
+    if (checkpoint.idempotencyKey !== input.idempotencyKey ||
+        checkpoint.drawingDocumentId !== input.drawingDocumentId ||
+        checkpoint.drawpileSessionUlid !== input.drawpileSessionUlid) {
+      throw new DrawpileExportCommandUnavailableError();
+    }
+    return checkpoint;
+  }
+
+  async releaseRevision(
+    inputValue: DrawingRevisionRequest,
+    checkpointNonce: string,
+  ): Promise<void> {
+    const input = DrawingRevisionRequestSchema.parse(inputValue);
+    const response = await this.request("/v1/revisions/release", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "idempotency-key": input.idempotencyKey,
+      },
+      body: JSON.stringify({ schemaVersion: 1, request: input, checkpointNonce }),
+    });
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => undefined);
+      throw new DrawpileExportCommandUnavailableError();
+    }
+    const released = DrawingRevisionReleaseResponseSchema.parse(await boundedJson(response));
+    if (released.idempotencyKey !== input.idempotencyKey ||
+        released.checkpointNonce !== checkpointNonce) {
+      throw new DrawpileExportCommandUnavailableError();
+    }
   }
 
   private async request(path: string, init: RequestInit): Promise<Response> {

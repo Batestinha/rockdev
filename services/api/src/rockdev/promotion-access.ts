@@ -5,7 +5,7 @@ import {
   RockdevPlacePromotionAccessV1Schema,
   RockdevSectorAccessPointRecordSchema,
   approachDistanceCharacteristic,
-  type CatalogProposalEnvelopeV3,
+  type CatalogProposalEnvelopeV4,
   type RockdevPlacePromotionAccessV1,
 } from "@topomare/rockdev-contracts";
 import type {PoolClient} from "pg";
@@ -26,11 +26,12 @@ interface CharacteristicRow {approach_route_id:string;key:string;value_schema_ve
 function target(binding:BindingRow|undefined){
   return binding?{targetCatalogEntityId:binding.catalog_entity_id,baseCatalogVersion:Number(binding.catalog_version)}:{};
 }
+type AccessChange=Extract<CatalogProposalEnvelopeV4["changes"][number],{entityKind:"ACCESS_FEATURE"}>;
 
 export async function loadPlacePromotionAccess(client:PoolClient,includedPlaceIds:string[]):Promise<{
   access:RockdevPlacePromotionAccessV1;
-  changes:CatalogProposalEnvelopeV3["changes"];
-  provenance:CatalogProposalEnvelopeV3["provenance"];
+  changes:AccessChange[];
+  provenance:CatalogProposalEnvelopeV4["provenance"];
 }>{
   if(includedPlaceIds.length===0)return {access:{parkings:[],accessPoints:[],routes:[]},changes:[],provenance:[]};
   const parkingRows=(await client.query<ParkingRow>(`
@@ -121,7 +122,7 @@ export async function loadPlacePromotionAccess(client:PoolClient,includedPlaceId
     routes:routeRecords.map(record=>({routeId:record.routeId,aggregateRevision:record.aggregateRevision,
       geometryRevision:record.geometryRevision})),
   });
-  const changes:CatalogProposalEnvelopeV3["changes"]=[
+  const changes:AccessChange[]=[
     ...parkingRecords.map(record=>({entityKind:"ACCESS_FEATURE" as const,featureKind:"PARKING" as const,
       localRef:`access:parking:${record.parkingId}`,...target(binding("PARKING",record.parkingId)),visibility:"MEMBERS" as const,
       name:record.name,servedPlaces:record.placeIds.map(placeId=>({kind:"SOURCE" as const,localRef:`place:${placeId}`})),
@@ -149,7 +150,7 @@ export async function loadPlacePromotionAccess(client:PoolClient,includedPlaceId
         })).sort((left,right)=>left.key.localeCompare(right.key))};
     }),
   ];
-  const provenance:CatalogProposalEnvelopeV3["provenance"]=[
+  const provenance:CatalogProposalEnvelopeV4["provenance"]=[
     ...parkingRows.map(row=>({kind:"FIELD_OBSERVATION" as const,reference:`rockdev:parking:${row.id}:${row.aggregate_revision}`,
       observedAt:row.updated_at.toISOString()})),
     ...points.map(row=>({kind:"FIELD_OBSERVATION" as const,reference:`rockdev:sector-marker:${row.id}:${row.aggregate_revision}`,

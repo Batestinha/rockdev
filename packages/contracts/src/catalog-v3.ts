@@ -78,10 +78,11 @@ export const CatalogProblemChangeV3Schema = z.object({
   ...CommonChange,
   entityKind: z.literal("PROBLEM"),
   boulder: CatalogEntityReferenceV2Schema,
-  name: Name,
+  name: Name.nullable(),
+  stableCode: z.string().regex(/^R[0-9]{3,}$/u),
   gradeSystem: z.string().trim().min(1).max(50).optional(),
   gradeValue: z.string().trim().min(1).max(50).optional(),
-  description: z.string().trim().max(10_000).optional(),
+  description: z.string().trim().min(1).max(10_000),
   characteristics: CompleteCharacteristicsSchema,
 }).strict().superRefine((value, context) => {
   if ((value.gradeSystem === undefined) !== (value.gradeValue === undefined)) {

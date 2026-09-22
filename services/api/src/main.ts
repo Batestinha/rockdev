@@ -7,6 +7,13 @@ import { HttpPlatformRockdevAuthorizationProvider } from "./platform-rockdev-aut
 import {HttpPlatformActorLabels} from './platform-actor-labels.js';
 import { PlatformClientCredentialsTokenProvider } from "./platform-service-token-provider.js";
 import { HttpRockdbCatalogProposalBoundary } from "./rockdev/catalog-proposal-boundary.js";
+import { HttpManagedCatalogBoundary } from "./rockdev/managed-catalog-boundary.js";
+import { RockdevManagedCatalogService, startManagedCatalogWorker } from "./rockdev/managed-catalog-service.js";
+import {
+  DrawingRevisionWorker,
+  HttpDrawingRevisionProducer,
+  startDrawingRevisionWorker,
+} from "./rockdev/drawing-revision-worker.js";
 import {
   DrawpileExportSourceProducer,
   HttpDrawpileExportSourceGateway,
@@ -39,6 +46,18 @@ const catalogProposals = new HttpRockdbCatalogProposalBoundary(
   config.rockdb.origin,
   config.rockdb.timeoutMs,
 );
+const managedCatalog = new HttpManagedCatalogBoundary(
+  config.rockdb.origin,
+  () => platformServiceToken.token(),
+  config.rockdb.timeoutMs,
+);
+const drawingRevisionProducer = config.drawingRevisionProducer
+  ? new HttpDrawingRevisionProducer(
+      config.drawingRevisionProducer.origin,
+      config.drawingRevisionProducer.token,
+      config.drawingRevisionProducer.timeoutMs,
+    )
+  : undefined;
 const mediaGateway = config.mediaGateway
   ? new HttpRockdevMediaGateway(
       config.mediaGateway.controlOrigin,
@@ -89,11 +108,14 @@ const server = createServer({
   access,
   actorLabels,
   catalogProposals,
+  managedCatalog,
   catalogEvidenceToken: config.catalogEvidence.token,
   catalogEvidenceTtlMs: config.catalogEvidence.ttlMs,
   featureFlags: config.featureFlags,
   ...(mediaGateway ? { rockdevMediaGateway: mediaGateway } : {}),
   ...(drawpileExternalAuth ? { drawpileExternalAuth } : {}),
+  ...(config.drawpileExternalAuth ? { drawpileEditorOrigin: config.drawpileExternalAuth.origin } : {}),
+  ...(config.drawpileActivityToken ? { drawpileActivityToken: config.drawpileActivityToken } : {}),
   ...(merginBrowserSession ? { merginBrowserSession } : {}),
   ...(drawpileExportSource && config.drawpileExportSource ? {
     drawpileExportSource: {
@@ -109,8 +131,21 @@ const server = createServer({
 });
 
 const stopScanningMaintenance=startScanningMaintenance(pool,error=>server.log.error({err:error},'Scanning maintenance failed; pending work retained'));
+const stopManagedCatalogWorker=startManagedCatalogWorker(
+  new RockdevManagedCatalogService(pool,managedCatalog),
+  error=>server.log.error({err:error},'Managed Catalog publication failed; pending work retained'),
+);
+const stopDrawingRevisionWorker = drawingRevisionProducer && config.drawingRevisionProducer
+  ? startDrawingRevisionWorker(
+      new DrawingRevisionWorker(pool, drawingRevisionProducer),
+      error => server.log.error({ err: error }, "Drawing revision reconciliation failed; pending work retained"),
+      config.drawingRevisionProducer.pollMs,
+    )
+  : async () => undefined;
 const shutdown = async (): Promise<void> => {
   await stopScanningMaintenance();
+  await stopManagedCatalogWorker();
+  await stopDrawingRevisionWorker();
   await server.close();
   await pool.end();
 };

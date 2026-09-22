@@ -1,0 +1,61 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { DrawingRevisionRequestSchema } from "@topomare/rockdev-contracts";
+import Fastify, { LogController, type FastifyInstance, type FastifyRequest } from "fastify";
+import { ZodError } from "zod";
+import type { DrawingRevisionProducerService } from "./revision-producer.js";
+
+export function createDrawingRevisionProducerServer(input: {
+  serviceToken: string;
+  producer: Pick<DrawingRevisionProducerService, "reconcile">;
+  requestTimeoutMs: number;
+}): FastifyInstance {
+  const server = Fastify({
+    logger: false,
+    bodyLimit: 262_144,
+    logController: new LogController({ disableRequestLogging: true }),
+    requestTimeout: input.requestTimeoutMs,
+  });
+  server.addHook("onSend", async (_request, reply, payload) => {
+    reply.header("cache-control", "no-store");
+    reply.header("content-security-policy", "default-src 'none'");
+    reply.header("referrer-policy", "no-referrer");
+    reply.header("x-content-type-options", "nosniff");
+    return payload;
+  });
+  server.get("/healthz", async () => ({ status: "ready" }));
+  server.post("/v1/drawing-revisions/reconcile", {
+    onRequest: authorize(input.serviceToken),
+  }, async (request, reply) => {
+    if (request.headers["content-type"] !== "application/json") {
+      return reply.code(415).send({ error: "unsupported_media_type" });
+    }
+    const revision = DrawingRevisionRequestSchema.parse(request.body);
+    if (request.headers["idempotency-key"] !== revision.idempotencyKey) {
+      return reply.code(409).send({ error: "idempotency_conflict" });
+    }
+    return reply.send(await input.producer.reconcile(revision));
+  });
+  server.setErrorHandler(async (error, _request, reply) => {
+    if ((error as { statusCode?: unknown }).statusCode === 401) {
+      reply.header("www-authenticate", "Bearer");
+      return reply.code(401).send({ error: "unauthorized" });
+    }
+    if (error instanceof ZodError) return reply.code(400).send({ error: "invalid_request" });
+    return reply.code(503).send({ error: "revision_producer_unavailable" });
+  });
+  return server;
+}
+
+function authorize(token: string): (request: FastifyRequest) => Promise<void> {
+  const expected = createHash("sha256").update(`Bearer ${token}`).digest();
+  return async (request) => {
+    const actual = createHash("sha256")
+      .update(typeof request.headers.authorization === "string" ? request.headers.authorization : "")
+      .digest();
+    if (!timingSafeEqual(actual, expected)) {
+      const error = new Error("unauthorized") as Error & { statusCode: number };
+      error.statusCode = 401;
+      throw error;
+    }
+  };
+}

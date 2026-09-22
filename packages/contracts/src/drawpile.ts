@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { Sha256Schema } from "./common.js";
+import { Sha256Schema, UuidSchema } from "./common.js";
 
 export const ROCKDEV_DRAWPILE_CANONICAL_ORIGIN =
   "https://rockdevdraw.topomare.de" as const;
@@ -43,6 +43,8 @@ export const DrawpileExternalAuthRequestSchema = z
     username: DrawpileUsernameSchema,
     nonce: DrawpileNonceSchema,
     group: DrawpileGroupSchema,
+    launchId: UuidSchema,
+    session: z.string().min(1).max(255),
   })
   .strict();
 export type DrawpileExternalAuthRequest = z.infer<typeof DrawpileExternalAuthRequestSchema>;
@@ -61,7 +63,7 @@ export type DrawpileIdentityResponse = z.infer<typeof DrawpileIdentityResponseSc
 
 export const DrawpileExternalAuthContractSchema = z
   .object({
-    schemaVersion: z.literal(1),
+    schemaVersion: z.literal(2),
     service: z.literal("topomare-drawpile-extauth"),
     route: z.literal("/v1/drawpile/auth"),
     origin: DrawpileOriginSchema,
@@ -70,12 +72,14 @@ export const DrawpileExternalAuthContractSchema = z
     publicKeySha256: Sha256Schema,
     credentialMode: z.literal("same-origin-session"),
     csrfProtected: z.literal(true),
-    tokenVersion: z.literal(1),
+    tokenVersion: z.literal(2),
     tokenFlags: z.tuple([z.literal("WEB")]),
     requestFields: z.tuple([
       z.literal("username"),
       z.literal("nonce"),
       z.literal("group"),
+      z.literal("launchId"),
+      z.literal("session"),
     ]),
   })
   .strict();

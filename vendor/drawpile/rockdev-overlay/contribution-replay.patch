@@ -1,7 +1,7 @@
-diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/export.cpp /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/export.cpp
---- a/src/topomare-command-agent-native/export.cpp	2026-08-27 11:05:49.123549013 +0100
-+++ b/src/topomare-command-agent-native/export.cpp	2026-08-27 12:04:09.375264190 +0100
-@@ -478,6 +478,12 @@
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' topomare-replay-clean.bulWPr/src/topomare-command-agent-native/export.cpp topomare-replay-work.sznA6s/src/topomare-command-agent-native/export.cpp
+--- a/src/topomare-command-agent-native/export.cpp	2026-09-21 22:50:40.778837685 +0100
++++ b/src/topomare-command-agent-native/export.cpp	2026-09-21 22:49:30.731321702 +0100
+@@ -464,6 +464,12 @@
  	   acl.propsLocked && acl.moveLocked && acl.exclusive.isEmpty();
  }
  
@@ -12,61 +12,60 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
 +}
 +
  bool verifyFinalDocument(
- 	Document &document, const ExportRequest &request, QImage &flat,
- 	int timeoutMsec, QString &error)
-@@ -515,12 +521,13 @@
- 
- 	const QVector<canvas::LayerListItem> layers =
- 		canvas->layerlist()->layerItems();
--	if(layers.size() != request.lineMappings.size() + 1 ||
-+	if(layers.size() !=
-+		   request.lineMappings.size() + request.contributionMappings.size() + 1 ||
- 	   layers.isEmpty() || layers.constLast().id != PHOTO_LAYER_ID) {
- 		error = QStringLiteral("export_layer_set_mismatch");
+ 	Document &document, const ExportRequest &request,
+ 	const drawdance::CanvasState &state, int defaultLayer, QImage &flat,
+@@ -494,7 +500,9 @@
+ 	const drawdance::LayerList layers = state.layers();
+ 	DP_LayerPropsList *layerProps =
+ 		DP_canvas_state_layer_props_noinc(state.get());
+-	if(layers.isNull() || layers.count() != request.lineMappings.size() + 1 ||
++	if(layers.isNull() ||
++	   layers.count() != request.lineMappings.size() +
++		   request.contributionMappings.size() + 1 ||
+ 	   !layerProps || DP_layer_props_list_count(layerProps) != layers.count() ||
+ 	   DP_layer_props_id(DP_layer_props_list_at_noinc(
+ 		   layerProps, 0)) != PHOTO_LAYER_ID) {
+@@ -514,18 +522,35 @@
+ 		error = QStringLiteral("export_photo_layer_mismatch");
  		return false;
  	}
--	QSet<int> verifiedRouteIds;
 +	QSet<int> verifiedLayerIds;
- 	for(const canvas::LayerListItem &layer : layers) {
- 		if(!isExactLayerPresentation(layer)) {
- 			error = QStringLiteral("export_layer_presentation_mismatch");
-@@ -543,16 +550,28 @@
- 					break;
- 				}
- 			}
--			if(!expected || layer.title != expected->layerName ||
--			   !isExactRouteAcl(canvas->aclState()->layerAcl(layer.id)) ||
--			   verifiedRouteIds.contains(layer.id)) {
-+			const ExportContributionMapping *contribution = nullptr;
-+			for(const ExportContributionMapping &mapping : request.contributionMappings) {
-+				if(mapping.drawpileLayerId == layer.id) {
-+					contribution = &mapping;
-+					break;
-+				}
-+			}
-+			const canvas::AclState::Layer acl =
-+				canvas->aclState()->layerAcl(layer.id);
-+			const bool routeExact = expected && layer.title == expected->layerName &&
-+				isExactRouteAcl(acl);
-+			const bool contributionExact = contribution &&
-+				layer.title == contribution->layerName && isExactContributionAcl(acl);
-+			if(routeExact == contributionExact || verifiedLayerIds.contains(layer.id)) {
- 				error = QStringLiteral("export_route_layer_mismatch");
- 				return false;
- 			}
--			verifiedRouteIds.insert(layer.id);
-+			verifiedLayerIds.insert(layer.id);
+ 	for(const ExportLineMapping &mapping : request.lineMappings) {
+ 		const drawdance::LayerProps props =
+ 			state.searchLayerProps(mapping.drawpileLayerId);
+ 		if(props.isNull() || !isExactLayerPresentation(props) ||
+ 		   props.title() != mapping.layerName ||
+ 		   !isExactRouteAcl(
+-			   canvas->aclState()->layerAcl(mapping.drawpileLayerId))) {
++			   canvas->aclState()->layerAcl(mapping.drawpileLayerId)) ||
++		   verifiedLayerIds.contains(mapping.drawpileLayerId)) {
++			error = QStringLiteral("export_route_layer_mismatch");
++			return false;
++		}
++		verifiedLayerIds.insert(mapping.drawpileLayerId);
++	}
++	for(const ExportContributionMapping &mapping : request.contributionMappings) {
++		const drawdance::LayerProps props =
++			state.searchLayerProps(mapping.drawpileLayerId);
++		if(props.isNull() || !isExactLayerPresentation(props) ||
++		   props.title() != mapping.layerName ||
++		   !isExactContributionAcl(
++			   canvas->aclState()->layerAcl(mapping.drawpileLayerId)) ||
++		   verifiedLayerIds.contains(mapping.drawpileLayerId)) {
+ 			error = QStringLiteral("export_route_layer_mismatch");
+ 			return false;
  		}
++		verifiedLayerIds.insert(mapping.drawpileLayerId);
  	}
--	if(verifiedRouteIds.size() != request.lineMappings.size()) {
-+	if(verifiedLayerIds.size() !=
-+	   request.lineMappings.size() + request.contributionMappings.size()) {
+-	if(state.layers().count() != request.lineMappings.size() + 1) {
++	if(verifiedLayerIds.size() != request.lineMappings.size() +
++		   request.contributionMappings.size()) {
  		error = QStringLiteral("export_route_layer_mismatch");
  		return false;
  	}
-diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/main.cpp /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/main.cpp
---- a/src/topomare-command-agent-native/main.cpp	2026-08-27 11:05:49.123635746 +0100
-+++ b/src/topomare-command-agent-native/main.cpp	2026-08-27 11:38:48.287187245 +0100
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' topomare-replay-clean.bulWPr/src/topomare-command-agent-native/main.cpp topomare-replay-work.sznA6s/src/topomare-command-agent-native/main.cpp
+--- a/src/topomare-command-agent-native/main.cpp	2026-09-21 22:50:40.778867873 +0100
++++ b/src/topomare-command-agent-native/main.cpp	2026-09-21 22:49:30.731321702 +0100
 @@ -49,6 +49,15 @@
  		   code == QStringLiteral("export_route_layer_mismatch") ||
  		   code == QStringLiteral("export_photo_pixels_mismatch");
@@ -80,10 +79,10 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
 +			code == QStringLiteral("document_unavailable") ||
 +			code == QStringLiteral("durable_sync_unavailable");
 +	}
- 	return operation == QStringLiteral("route-layer") &&
+ 	return (operation == QStringLiteral("route-layer") || operation == QStringLiteral("route-layer-rename")) &&
  		   (code == QStringLiteral("layer_identity_conflict") ||
  			code == QStringLiteral("session_contract_mismatch") ||
-@@ -198,6 +207,58 @@
+@@ -241,6 +250,58 @@
  		return 0;
  	}
  
@@ -142,9 +141,9 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  	if(argc == 2 && std::strcmp(argv[1], "export") == 0) {
  		QString error;
  		const QByteArray command =
-diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/provision.cpp /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/provision.cpp
---- a/src/topomare-command-agent-native/provision.cpp	2026-08-27 11:05:49.123671143 +0100
-+++ b/src/topomare-command-agent-native/provision.cpp	2026-08-27 12:03:41.410539456 +0100
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' topomare-replay-clean.bulWPr/src/topomare-command-agent-native/provision.cpp topomare-replay-work.sznA6s/src/topomare-command-agent-native/provision.cpp
+--- a/src/topomare-command-agent-native/provision.cpp	2026-09-21 22:50:40.778881178 +0100
++++ b/src/topomare-command-agent-native/provision.cpp	2026-09-21 22:47:26.340744295 +0100
 @@ -1,9 +1,13 @@
  // SPDX-License-Identifier: GPL-3.0-or-later
  extern "C" {
@@ -169,7 +168,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  #include <unistd.h>
  
  namespace topomare {
-@@ -706,6 +712,15 @@
+@@ -718,6 +724,15 @@
  		   pattern.match(value).hasMatch();
  }
  
@@ -185,7 +184,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  bool isExactRouteAcl(const canvas::AclState::Layer &acl)
  {
  	return acl.tier == DP_ACCESS_TIER_AUTHENTICATED && !acl.contentLocked &&
-@@ -724,6 +739,17 @@
+@@ -736,6 +751,17 @@
  		   acl.propsLocked && acl.moveLocked && acl.exclusive.isEmpty();
  }
  
@@ -203,7 +202,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  bool isRepairableRouteLayer(
  	Document &document, int layerId, const canvas::AclState::Layer &acl)
  {
-@@ -748,7 +774,8 @@
+@@ -760,7 +786,8 @@
  	bool requireCompletionMarker = true,
  	const QString *backgroundBlobSha256 = nullptr,
  	const QString *bootstrapContractSha256 = nullptr,
@@ -213,7 +212,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  {
  	if(!document.canvas() || !document.client()->isFullyCaughtUp() ||
  	   !document.client()->isAuthenticated()) {
-@@ -862,6 +889,20 @@
+@@ -874,6 +901,20 @@
  			const QString stableCode = layer.title.section(QChar{' '}, 0, 0);
  			const canvas::AclState::Layer acl =
  				document.canvas()->aclState()->layerAcl(layer.id);
@@ -234,7 +233,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  			const bool narrowlyRepairable =
  				repairableRoute && layer.title == repairableRoute->layerName &&
  				isRepairableRouteLayer(document, layer.id, acl);
-@@ -962,6 +1003,9 @@
+@@ -974,6 +1015,9 @@
  		if(layer.id == request.photoLayerId) {
  			continue;
  		}
@@ -244,7 +243,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  		const QString layerStableCode =
  			layer.title.section(QChar{' '}, 0, 0);
  		if(layerStableCode == request.stableCode &&
-@@ -1061,7 +1105,9 @@
+@@ -1073,7 +1117,9 @@
  {
  	const QVector<canvas::LayerListItem> layers =
  		document.canvas()->layerlist()->layerItems();
@@ -255,7 +254,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  	   layers.constLast().id != request.photoLayerId) {
  		error = QStringLiteral("session_contract_mismatch");
  		return false;
-@@ -1078,16 +1124,27 @@
+@@ -1090,16 +1136,27 @@
  				break;
  			}
  		}
@@ -288,7 +287,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  		error = QStringLiteral("session_contract_mismatch");
  		return false;
  	}
-@@ -1422,6 +1479,306 @@
+@@ -1437,6 +1494,306 @@
  	return true;
  }
  
@@ -595,7 +594,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  }
  
  bool runProbe(
-@@ -2075,6 +2432,246 @@
+@@ -2202,6 +2559,246 @@
  	return true;
  }
  
@@ -842,7 +841,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  bool runExportFreeze(
  	const ExportRequest &request, const QByteArray &accountPassword,
  	const QByteArray &operatorPasswordRoot, ExportResult &result,
-@@ -2216,6 +2813,17 @@
+@@ -2348,6 +2945,17 @@
  		   QByteArray::number(result.drawpileLayerId) + QByteArrayLiteral("}\n");
  }
  
@@ -860,9 +859,9 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  QByteArray nativeRejectionJson(
  	const QString &operation, const QString &code)
  {
-diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/provision.h /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/provision.h
---- a/src/topomare-command-agent-native/provision.h	2026-08-27 11:05:49.123748028 +0100
-+++ b/src/topomare-command-agent-native/provision.h	2026-08-27 11:33:59.400940196 +0100
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' topomare-replay-clean.bulWPr/src/topomare-command-agent-native/provision.h topomare-replay-work.sznA6s/src/topomare-command-agent-native/provision.h
+--- a/src/topomare-command-agent-native/provision.h	2026-09-21 22:50:40.778913387 +0100
++++ b/src/topomare-command-agent-native/provision.h	2026-09-21 22:47:26.341830873 +0100
 @@ -21,6 +21,11 @@
  	int drawpileLayerId;
  };
@@ -875,7 +874,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  bool runProvision(
  	const ProvisionRequest &request, const QByteArray &accountPassword,
  	const QByteArray &operatorPasswordRoot, const QByteArray &rgbaBytes,
-@@ -29,12 +34,17 @@
+@@ -32,12 +37,17 @@
  	const RouteLayerRequest &request, const QByteArray &accountPassword,
  	const QByteArray &operatorPasswordRoot, RouteLayerResult &result,
  	QString &error);
@@ -893,9 +892,9 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  QByteArray nativeRejectionJson(
  	const QString &operation, const QString &code);
  
-diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/request.cpp /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/request.cpp
---- a/src/topomare-command-agent-native/request.cpp	2026-08-27 11:05:49.123776376 +0100
-+++ b/src/topomare-command-agent-native/request.cpp	2026-08-27 12:03:11.925829683 +0100
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' topomare-replay-clean.bulWPr/src/topomare-command-agent-native/request.cpp topomare-replay-work.sznA6s/src/topomare-command-agent-native/request.cpp
+--- a/src/topomare-command-agent-native/request.cpp	2026-09-21 22:50:40.778923993 +0100
++++ b/src/topomare-command-agent-native/request.cpp	2026-09-21 22:47:26.342024012 +0100
 @@ -24,6 +24,7 @@
  	"topomare.drawpile.document-operator-password.v1";
  constexpr int MAXIMUM_PIXELS = 20000000;
@@ -904,7 +903,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  constexpr int MAXIMUM_EXPORT_RECORDING_BYTES = 536870912;
  constexpr int PHOTO_LAYER_ID = 1;
  constexpr auto SERVER_URL = "drawpile://drawpile-srv:27750";
-@@ -492,6 +493,117 @@
+@@ -603,6 +604,117 @@
  	return true;
  }
  
@@ -1022,7 +1021,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  QByteArray canonicalExportLineMappings(
  	const QVector<ExportLineMapping> &lineMappings)
  {
-@@ -516,6 +628,33 @@
+@@ -627,6 +739,33 @@
  	return result;
  }
  
@@ -1056,7 +1055,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  QByteArray canonicalExportPayload(const ExportRequest &request)
  {
  	QByteArray result =
-@@ -535,6 +674,7 @@
+@@ -646,6 +785,7 @@
  			QString::number(MAXIMUM_EXPORT_RECORDING_BYTES),
  			QString::number(MAXIMUM_PIXELS),
  			QString::number(MAXIMUM_EXPORT_LINE_MAPPINGS),
@@ -1064,7 +1063,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  			request.exportJobId,
  			request.drawingExportBundleId,
  			request.idempotencyKey,
-@@ -543,6 +683,7 @@
+@@ -654,6 +794,7 @@
  			request.sessionAlias,
  			request.exportNonce,
  			request.lineMappingSha256,
@@ -1072,7 +1071,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  			QString::number(request.photoLayerId),
  			request.backgroundBlobSha256,
  			request.backgroundPixelSha256,
-@@ -555,6 +696,7 @@
+@@ -666,6 +807,7 @@
  		append(value.toUtf8());
  	}
  	append(canonicalExportLineMappings(request.lineMappings));
@@ -1080,7 +1079,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  	return result;
  }
  
-@@ -650,13 +792,15 @@
+@@ -761,13 +903,15 @@
  	if(!hasExactKeys(
  		   limits,
  		   {"maximumRecordingBytes", "maximumCanvasPixels",
@@ -1098,7 +1097,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  		error = QStringLiteral("export limits are invalid");
  		return false;
  	}
-@@ -669,11 +813,13 @@
+@@ -780,11 +924,13 @@
  			"drawingExportBundleId", "idempotencyKey", "payloadSha256",
  			"drawingDocumentId", "drawpileSessionUlid", "sessionAlias",
  			"exportNonce", "lineMappings", "lineMappingSha256",
@@ -1113,7 +1112,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  		error = QStringLiteral("export request is invalid");
  		return false;
  	}
-@@ -695,6 +841,8 @@
+@@ -806,6 +952,8 @@
  		request.value(QStringLiteral("exportNonce")).toString();
  	out.lineMappingSha256 =
  		request.value(QStringLiteral("lineMappingSha256")).toString();
@@ -1122,7 +1121,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  	const QString expectedNonce = sha256Hex(
  		QByteArrayLiteral("TOPOMARE_DRAWPILE_EXPORT_CUT_V1\n") +
  		out.exportJobId.toUtf8() + '\n' + out.drawingDocumentId.toUtf8() + '\n' +
-@@ -705,6 +853,7 @@
+@@ -816,6 +964,7 @@
  	   !isSessionAlias(out.sessionAlias) || !isSha256(out.payloadSha256) ||
  	   !isSha256(out.exportNonce) || out.exportNonce != expectedNonce ||
  	   !isSha256(out.lineMappingSha256) ||
@@ -1130,7 +1129,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  	   out.idempotencyKey !=
  		   QStringLiteral("drawpile-export:") + out.exportJobId) {
  		error = QStringLiteral("export identity binding is invalid");
-@@ -807,6 +956,68 @@
+@@ -918,6 +1067,68 @@
  		error = QStringLiteral("export line mapping digest is invalid");
  		return false;
  	}
@@ -1199,11 +1198,11 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  	if(sha256Hex(canonicalExportPayload(out)) != out.payloadSha256) {
  		error = QStringLiteral("export payload digest is invalid");
  		return false;
-diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/request.h /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/request.h
---- a/src/topomare-command-agent-native/request.h	2026-08-27 11:05:49.123823867 +0100
-+++ b/src/topomare-command-agent-native/request.h	2026-08-27 12:03:11.923829702 +0100
-@@ -53,6 +53,30 @@
- 	QString bootstrapContractSha256;
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' topomare-replay-clean.bulWPr/src/topomare-command-agent-native/request.h topomare-replay-work.sznA6s/src/topomare-command-agent-native/request.h
+--- a/src/topomare-command-agent-native/request.h	2026-09-21 22:50:40.778943590 +0100
++++ b/src/topomare-command-agent-native/request.h	2026-09-21 22:49:30.731321702 +0100
+@@ -61,6 +61,30 @@
+  int drawpileLayerId;
  };
  
 +struct ContributionRequest final {
@@ -1233,7 +1232,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  struct ExportLineMapping final {
  	QString lineId;
  	QString semanticLayerId;
-@@ -61,6 +85,15 @@
+@@ -69,6 +93,15 @@
  	int drawpileLayerId;
  };
  
@@ -1249,7 +1248,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  struct ExportRequest final {
  	QUrl serverUrl;
  	QString accountUsername;
-@@ -76,18 +109,22 @@
+@@ -84,12 +117,14 @@
  	QString sessionAlias;
  	QString exportNonce;
  	QString lineMappingSha256;
@@ -1264,7 +1263,8 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  };
  
  bool parseProvisionRequest(
- 	const QByteArray &input, ProvisionRequest &out, QString &error);
+@@ -98,6 +133,8 @@
+  const QByteArray &input, RouteLayerRenameRequest &out, QString &error);
  bool parseRouteLayerRequest(
  	const QByteArray &input, RouteLayerRequest &out, QString &error);
 +bool parseContributionRequest(
@@ -1272,7 +1272,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  bool parseExportRequest(
  	const QByteArray &input, ExportRequest &out, QString &error);
  bool parseExportFreezeRequest(
-@@ -106,6 +143,8 @@
+@@ -116,6 +153,8 @@
  	int width, int height, const QByteArray &rgbaBytes);
  QByteArray canonicalExportLineMappings(
  	const QVector<ExportLineMapping> &lineMappings);
@@ -1281,10 +1281,10 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  QByteArray canonicalExportPayload(const ExportRequest &request);
  QString exportServerPolicyBindingSha256(
  	const ExportRequest &request, const QString &historyIndex);
-diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-command-agent-native/tests/request.cpp /tmp/rockdev-drawpile-replay-source/src/topomare-command-agent-native/tests/request.cpp
---- a/src/topomare-command-agent-native/tests/request.cpp	2026-08-27 11:05:49.123911909 +0100
-+++ b/src/topomare-command-agent-native/tests/request.cpp	2026-08-27 12:11:43.617792943 +0100
-@@ -21,8 +21,10 @@
+diff -ruN '--exclude=*.rej' '--exclude=*.orig' topomare-replay-clean.bulWPr/src/topomare-command-agent-native/tests/request.cpp topomare-replay-work.sznA6s/src/topomare-command-agent-native/tests/request.cpp
+--- a/src/topomare-command-agent-native/tests/request.cpp	2026-09-21 22:50:40.778975527 +0100
++++ b/src/topomare-command-agent-native/tests/request.cpp	2026-09-21 22:49:30.732321675 +0100
+@@ -32,8 +32,10 @@
  	"0dd96c1b40c82a23ce6afbf0a180460c257839e84efd068de6015552bba6b004";
  constexpr auto LINE_MAPPING_SHA256 =
  	"473eae26be6224676de872d25fa90b1b15c057261d8c00254c6ef52f495038dd";
@@ -1296,7 +1296,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  
  QByteArray exportEnvelope()
  {
-@@ -77,12 +79,63 @@
+@@ -88,12 +90,63 @@
  			{QStringLiteral("lineMappings"), lineMappings},
  			{QStringLiteral("lineMappingSha256"),
  			 QString::fromLatin1(LINE_MAPPING_SHA256)},
@@ -1360,7 +1360,7 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
  		}},
  	}}.toJson(QJsonDocument::Compact);
  }
-@@ -92,6 +145,29 @@
+@@ -103,6 +156,29 @@
  class TestTopomareCommandAgentRequest final : public QObject {
  	Q_OBJECT
  private slots:
@@ -1387,10 +1387,10 @@ diff -ruN '--exclude=build' /tmp/rockdev-drawpile-replay-base/src/topomare-comma
 +			error, QStringLiteral("contribution recording binding is invalid"));
 +	}
 +
- 	void exportPayloadKnownAnswerIsExact()
- 	{
- 		topomare::ExportRequest request;
-@@ -171,7 +247,7 @@
+  void renameRetitlesPaintedLayerWithoutChangingArtworkOrAcl()
+  {
+    drawdance::initCpuSupport(); drawdance::initStaticTiles();
+@@ -228,7 +304,7 @@
  				request,
  				QStringLiteral("7:123:01j5a7b8c9d0e1f2g3h4jkmnpq")),
  			QStringLiteral(

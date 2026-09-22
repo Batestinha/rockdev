@@ -49,14 +49,12 @@ async function start() {
   if (origin !== "https://rockdev.topomare.de") throw new Error("Open the topo editor from RockDev.");
   if (parentWindow === window) throw new Error("This page must be opened by Drawpile.");
   const params = new URLSearchParams(window.location.search);
-  if ([...params.keys()].some((key) => key !== "name") || params.getAll("name").length > 1) {
+  if ([...params.keys()].some((key) => key !== "name" && key !== "launch") ||
+      params.getAll("name").length > 1 || params.getAll("launch").length !== 1 ||
+      !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(params.get("launch"))) {
     throw new Error("The Drawpile handoff URL contains unsupported parameters.");
   }
-  const identityResponse = await request("/api/v1/drawpile/identity", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: "{}",
-  });
+  const identityResponse = await request("/api/v1/drawpile/identity");
   if (!identityResponse.ok) throw new Error(`Rockdev denied drawing access (${identityResponse.status}).`);
   const identity = await identityResponse.json();
   if (
@@ -81,6 +79,8 @@ async function start() {
           username: identity.username,
           nonce: message.args.nonce,
           group,
+          launchId: params.get("launch"),
+          session: message.args.s,
         }),
       });
       if (!response.ok) throw new Error(`Rockdev denied the login (${response.status}).`);

@@ -1,0 +1,1845 @@
+diff --git a/pkg/topomare-command-agent/Dockerfile.native-build b/pkg/topomare-command-agent/Dockerfile.native-build
+index a27097b6760acb9c558069a28c7dd45e49476994..1e61d48c0d362cc2cdb6265e7a2ac9ace6118a98 100644
+--- a/pkg/topomare-command-agent/Dockerfile.native-build
++++ b/pkg/topomare-command-agent/Dockerfile.native-build
+@@ -12,6 +12,7 @@ RUN apk add --no-cache \
+     libzip-dev \
+     make \
+     qt5-qtbase-dev \
++    qt5-qtsvg-dev \
+     qt5-qtwebsockets-dev \
+     zstd-dev
+ 
+@@ -67,6 +68,7 @@ RUN apk add --no-cache \
+     libzip \
+     qt5-qtbase \
+     qt5-qtbase-sqlite \
++    qt5-qtsvg \
+     qt5-qtwebsockets \
+     zstd \
+     && addgroup -g 62004 topomare \
+diff --git a/pkg/topomare-command-agent/Dockerfile.server-build b/pkg/topomare-command-agent/Dockerfile.server-build
+index f7a4d59e65a897cabc4aa0b4bb8f3535e031e616..8b80854aa6c446c62171ff73502273072f84f451 100644
+--- a/pkg/topomare-command-agent/Dockerfile.server-build
++++ b/pkg/topomare-command-agent/Dockerfile.server-build
+@@ -32,8 +32,10 @@ RUN --mount=type=cache,id=topomare-drawpile-2.3.0-alpine324-server-tests,target=
+       -DSOURCE_ASSETS=OFF \
+       -DTESTS=ON \
+     && cmake --build build --target dpmsg_acl_test test_server_filedhistory \
++      test_shared_authtoken test_server_topomareeditorpolicy \
+       --parallel "${TOPOMARE_BUILD_PARALLEL_LEVEL}" \
+-    && ctest --test-dir build --output-on-failure -R '^(dpmsg_acl_test|server_filedhistory)$'
++    && ctest --test-dir build --output-on-failure \
++      -R '^(dpmsg_acl_test|server_filedhistory|shared_authtoken|server_topomareeditorpolicy)$'
+ 
+ FROM docker.io/library/alpine@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b
+ LABEL org.opencontainers.image.version="2.3.0-topomare-durable-v1"
+diff --git a/pkg/topomare-command-agent/README.md b/pkg/topomare-command-agent/README.md
+index bd4bd3f6857c7986da77b0b0f3392ca57e97ac85..8b7b44fd1d30f2c4cb285818957481dc11452b28 100644
+--- a/pkg/topomare-command-agent/README.md
++++ b/pkg/topomare-command-agent/README.md
+@@ -1,5 +1,16 @@
+ # Topomare Drawpile command boundary
+ 
++Rockdev problem-editor external-auth tokens are validated as complete scoped
++grants by the native server. The session, problem layer, lease, token ID,
++operation, document dimensions and fixed route preset are connection-local.
++The ingress filter rejects raw brush and transform messages. It accepts only
++bounded `topomare-route-gesture-v1` coordinates and intent, then builds classic
++brush messages with the server-held color, width, hardness, opacity and dash
++rhythm; builds moves as clipped whole-layer translations; confines
++undo/redo to commands admitted from the current connection; and rejects every
++other document mutation. Different scoped layers may be edited concurrently,
++while a second socket for the same layer, lease or token is rejected at join.
++
+ This package is the Drawpile-native half of Rockdev's drawing workflow. It is
+ not a public API and it is not an identity or idempotency authority. The
+ central `drawpile-command-agent` owns the durable command ledger, canonical
+diff --git a/src/desktop/CMakeLists.txt b/src/desktop/CMakeLists.txt
+index 66e7504f7f868a62d1b22d3d28162aa8f240c4ea..a6db331535d988ed342dbe653bd96cd157759400 100644
+--- a/src/desktop/CMakeLists.txt
++++ b/src/desktop/CMakeLists.txt
+@@ -1095,7 +1095,7 @@ elseif(EMSCRIPTEN)
+ 
+ 	target_link_options(drawpile PUBLIC
+ 		-sMAXIMUM_MEMORY=4294967296
+-		-sEXPORTED_FUNCTIONS=_main,_drawpileMain,_drawpileInitScheduleSyncPersistentFileSystem,_drawpileFinishPersistentFileSystemSync,_drawpileHandleBrowserAuth,_drawpileHandleMouseLeave,_drawpileShouldPreventUnload,stringToNewUTF8,UTF8ToString
++		-sEXPORTED_FUNCTIONS=_main,_drawpileMain,_drawpileInitScheduleSyncPersistentFileSystem,_drawpileFinishPersistentFileSystemSync,_drawpileHandleBrowserAuth,_drawpileHandleMouseLeave,_drawpileShouldPreventUnload,_drawpileTopomareInitialize,_drawpileTopomareCommand,_drawpileTopomareTranslate,_drawpileTopomareReady,stringToNewUTF8,UTF8ToString
+ 		--js-library "${CMAKE_CURRENT_SOURCE_DIR}/wasm/lib.js"
+ 		-lidbfs.js
+ 	)
+diff --git a/src/desktop/docks/layerlistdock.cpp b/src/desktop/docks/layerlistdock.cpp
+index 21fc795b5222c82df88a551e020418130cb585db..0b398b5a9618dca179c38eb4f05d849cfba9d9c2 100644
+--- a/src/desktop/docks/layerlistdock.cpp
++++ b/src/desktop/docks/layerlistdock.cpp
+@@ -310,6 +310,26 @@ LayerList::LayerList(QWidget *parent)
+ 		this, &LayerList::setAutomaticAlphaPreserve);
+ }
+ 
++void LayerList::setTopomareVisibilityOnly()
++{
++	m_topomareVisibilityOnly = true;
++	if(titleBarWidget()) {
++		titleBarWidget()->hide();
++	}
++	m_lockButton->hide();
++	m_sketchButton->hide();
++	m_sketchTintButton->hide();
++	m_opacitySlider->hide();
++	m_alphaLockButton->hide();
++	m_clipButton->hide();
++	m_alphaPreserveButton->hide();
++	m_blendModeCombo->hide();
++	m_view->setContextMenuPolicy(Qt::NoContextMenu);
++	m_view->setDragEnabled(false);
++	m_view->viewport()->setAcceptDrops(false);
++	m_view->setSelectionMode(QAbstractItemView::SingleSelection);
++}
++
+ 
+ void LayerList::setCanvas(canvas::CanvasModel *canvas)
+ {
+@@ -1729,6 +1749,9 @@ void LayerList::showPropertiesOfCurrent()
+ 
+ void LayerList::showPropertiesOfIndex(const QModelIndex &index)
+ {
++	if(m_topomareVisibilityOnly) {
++		return;
++	}
+ 	if(index.isValid()) {
+ 		int layerId = index.data(canvas::LayerListModel::IdRole).toInt();
+ 		QString dialogObjectName =
+@@ -1861,6 +1884,9 @@ void LayerList::setLayerClip()
+ 
+ void LayerList::showContextMenu(const QPoint &pos)
+ {
++	if(m_topomareVisibilityOnly) {
++		return;
++	}
+ 	QModelIndex index = m_view->indexAt(pos);
+ 	if(index.isValid()) {
+ 		m_contextMenu->popup(m_view->mapToGlobal(pos));
+diff --git a/src/desktop/docks/layerlistdock.h b/src/desktop/docks/layerlistdock.h
+index ecc7253e963e7549341d14dee9f2976e31aaaa6b..00c8f6ec29d07dd6aa143d6a3ce31e793701371e 100644
+--- a/src/desktop/docks/layerlistdock.h
++++ b/src/desktop/docks/layerlistdock.h
+@@ -110,6 +110,7 @@ public:
+ 	void setTrackId(int trackId);
+ 	void setFrame(int frame);
+ 	void updateFillSourceLayerId();
++	void setTopomareVisibilityOnly();
+ 
+ signals:
+ 	//! A layer was selected by the user
+@@ -256,6 +257,7 @@ private:
+ 	int m_frame = -1;
+ 
+ 	bool m_noupdate = false;
++	bool m_topomareVisibilityOnly = false;
+ 	bool m_sketchMode = false;
+ 	bool m_automaticAlphaPreserve = true;
+ 
+diff --git a/src/desktop/main.cpp b/src/desktop/main.cpp
+index 6f4282546423e41c3568b041c04146ebfa60f434..6c55afcf2e51294e9b44fffd0f683bdc43a8b706 100644
+--- a/src/desktop/main.cpp
++++ b/src/desktop/main.cpp
+@@ -1041,6 +1041,55 @@ extern "C" void drawpileHandleMouseLeave()
+ 		}
+ 	}
+ }
++
++extern "C" void drawpileTopomareInitialize()
++{
++	QApplication *app = qApp;
++	if(app) {
++		for(QWidget *widget : app->topLevelWidgets()) {
++			if(MainWindow *mw = qobject_cast<MainWindow *>(widget)) {
++				mw->enableTopomareScopedMode();
++			}
++		}
++	}
++}
++
++extern "C" void drawpileTopomareCommand(int command)
++{
++	QApplication *app = qApp;
++	if(app) {
++		for(QWidget *widget : app->topLevelWidgets()) {
++			if(MainWindow *mw = qobject_cast<MainWindow *>(widget)) {
++				mw->handleTopomareCommand(command);
++			}
++		}
++	}
++}
++
++extern "C" void drawpileTopomareTranslate(int dx, int dy)
++{
++	QApplication *app = qApp;
++	if(app) {
++		for(QWidget *widget : app->topLevelWidgets()) {
++			if(MainWindow *mw = qobject_cast<MainWindow *>(widget)) {
++				mw->handleTopomareTranslation(dx, dy);
++			}
++		}
++	}
++}
++
++extern "C" int drawpileTopomareReady()
++{
++	QApplication *app = qApp;
++	if(app) {
++		for(QWidget *widget : app->topLevelWidgets()) {
++			if(MainWindow *mw = qobject_cast<MainWindow *>(widget)) {
++				return mw->isTopomareReady() ? 1 : 0;
++			}
++		}
++	}
++	return 0;
++}
+ #endif
+ 
+ static int applyRenderSettingsFrom(const QString &path)
+diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
+index 4912ed72f5fc0971b2bbbd4fba62657531d86a01..8bd152630775a9a8c3bc394157577dd4c4e18bac 100644
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -96,6 +96,7 @@
+ #include <QApplication>
+ #include <QCloseEvent>
+ #include <QDesktopServices>
++#include <QDockWidget>
+ #include <QFile>
+ #include <QIcon>
+ #include <QImageReader>
+@@ -863,6 +864,74 @@ void MainWindow::handleMouseLeave()
+ 	m_canvasView->clearKeys();
+ 	dpApp().settings().trySubmit();
+ }
++
++void MainWindow::enableTopomareScopedMode()
++{
++	if(m_topomareScopedMode) {
++		return;
++	}
++	m_topomareScopedMode = true;
++	menuBar()->hide();
++	m_viewStatusBar->hide();
++	m_chatbox->hide();
++	for(QToolBar *toolbar : findChildren<QToolBar *>(QString(), Qt::FindDirectChildrenOnly)) {
++		toolbar->hide();
++		toolbar->setMovable(false);
++	}
++	for(QDockWidget *dock : findChildren<QDockWidget *>(QString(), Qt::FindDirectChildrenOnly)) {
++		if(dock == m_dockLayers) {
++			dock->setFeatures(QDockWidget::NoDockWidgetFeatures);
++			dock->show();
++		} else {
++			dock->hide();
++		}
++	}
++	m_dockLayers->setTopomareVisibilityOnly();
++	for(QAction *action : findChildren<QAction *>()) {
++		action->setShortcuts({});
++	}
++	setContextMenuPolicy(Qt::NoContextMenu);
++	m_canvasView->viewWidget()->setContextMenuPolicy(Qt::NoContextMenu);
++	handleTopomareCommand(0);
++}
++
++void MainWindow::handleTopomareCommand(int command)
++{
++	if(!m_topomareScopedMode) {
++		return;
++	}
++	if(command == 0 || command == 1) {
++		tools::BrushSettings *settings = m_dockToolSettings->brushSettings();
++		brushes::ActiveBrush brush = settings->currentBrush();
++		brush.setActiveType(brushes::ActiveBrush::CLASSIC);
++		brush.setEraser(command == 1);
++		settings->changeCurrentBrush(brush);
++		m_dockToolSettings->setTool(tools::Tool::FREEHAND);
++	} else if(command == 3) {
++		m_doc->client()->sendTopomareRouteGesture(QStringLiteral("UNDO"));
++	} else if(command == 4) {
++		m_doc->client()->sendTopomareRouteGesture(QStringLiteral("REDO"));
++	} else if(command == 5) {
++		m_doc->client()->disconnectFromServer();
++	}
++}
++
++void MainWindow::handleTopomareTranslation(int viewDx, int viewDy)
++{
++	if(!m_topomareScopedMode || (viewDx == 0 && viewDy == 0)) {
++		return;
++	}
++	const QPointF from = m_canvasView->mapViewPointToCanvas(QPointF(0.0, 0.0));
++	const QPointF to = m_canvasView->mapViewPointToCanvas(QPointF(viewDx, viewDy));
++	const QPoint delta = (to - from).toPoint();
++	m_doc->client()->sendTopomareRouteGesture(
++		QStringLiteral("TRANSLATE"), delta.x(), delta.y());
++}
++
++bool MainWindow::isTopomareReady() const
++{
++	return m_topomareScopedMode && m_doc->client()->isLoggedIn() && !m_initialCatchup;
++}
+ #endif
+ 
+ MainWindow::ReplacementCriteria MainWindow::getReplacementCriteria() const
+diff --git a/src/desktop/mainwindow.h b/src/desktop/mainwindow.h
+index 0e39b8a5d6bce6a635c94b2c15874bf695cecfb5..1a4c027b2fe653b941f4a143a4248a7555a44ed7 100644
+--- a/src/desktop/mainwindow.h
++++ b/src/desktop/mainwindow.h
+@@ -118,6 +118,10 @@ public:
+ #ifdef __EMSCRIPTEN__
+ 	bool shouldPreventUnload() const;
+ 	void handleMouseLeave();
++	void enableTopomareScopedMode();
++	void handleTopomareCommand(int command);
++	void handleTopomareTranslation(int viewDx, int viewDy);
++	bool isTopomareReady() const;
+ #endif
+ 
+ #ifndef __EMSCRIPTEN__
+@@ -562,6 +566,7 @@ private:
+ 	ShortcutDetector *m_tempToolSwitchShortcut;
+ 	bool m_wasSessionLocked;
+ 	bool m_notificationsMuted;
++	bool m_topomareScopedMode = false;
+ 	bool m_initialCatchup;
+ 	bool m_toolStateNormal;
+ 	bool m_dockTabUpdatePending = false;
+diff --git a/src/desktop/scene/scenewrapper.cpp b/src/desktop/scene/scenewrapper.cpp
+index 9487a1e2f1119513c6f59fe6968ea02de024b2fb..857b21b2f21d6b529f84eea6d655f2f151bf9945 100644
+--- a/src/desktop/scene/scenewrapper.cpp
++++ b/src/desktop/scene/scenewrapper.cpp
+@@ -81,6 +81,11 @@ QPointF SceneWrapper::viewTransformOffset() const
+ 	return QPointF(0, 0);
+ }
+ 
++QPointF SceneWrapper::mapViewPointToCanvas(const QPointF &point) const
++{
++	return m_view->mapToCanvas(point);
++}
++
+ bool SceneWrapper::isPointVisible(const QPointF &point) const
+ {
+ 	return m_view->isPointVisible(point);
+diff --git a/src/desktop/scene/scenewrapper.h b/src/desktop/scene/scenewrapper.h
+index f6599203955ba3cf8761a170c8b92ffeefbb72b4..ce6b1f066c55dd5474f6cab1fa8256f764d20445 100644
+--- a/src/desktop/scene/scenewrapper.h
++++ b/src/desktop/scene/scenewrapper.h
+@@ -30,6 +30,7 @@ public:
+ 
+ 	QPoint viewCenterPoint() const override;
+ 	QPointF viewTransformOffset() const override;
++	QPointF mapViewPointToCanvas(const QPointF &point) const override;
+ 	bool isPointVisible(const QPointF &point) const override;
+ 	QRectF screenRect() const override;
+ 
+diff --git a/src/desktop/view/canvaswrapper.h b/src/desktop/view/canvaswrapper.h
+index b4f997eb01b28d5caf0898e2704aad0c5ba9a269..3ec1a3d64d659698474c4250784f9371863d3afe 100644
+--- a/src/desktop/view/canvaswrapper.h
++++ b/src/desktop/view/canvaswrapper.h
+@@ -91,6 +91,7 @@ public:
+ 
+ 	virtual QPoint viewCenterPoint() const = 0;
+ 	virtual QPointF viewTransformOffset() const = 0;
++	virtual QPointF mapViewPointToCanvas(const QPointF &point) const = 0;
+ 	virtual bool isPointVisible(const QPointF &point) const = 0;
+ 	virtual QRectF screenRect() const = 0;
+ 
+diff --git a/src/desktop/view/canvascontroller.h b/src/desktop/view/canvascontroller.h
+index 17a057686df72a1f5f2f74ed6c66510cc482d13e..4f982ec7a395ceea9f346cf1d2dd99f1a846f36e 100644
+--- a/src/desktop/view/canvascontroller.h
++++ b/src/desktop/view/canvascontroller.h
+@@ -100,6 +100,10 @@ public:
+ 	QPoint viewCenterPoint() const;
+ 	bool isPointVisible(const QPointF &point) const;
+ 	QRectF screenRect() const;
++	QPointF mapViewPointToCanvas(const QPointF &point) const
++	{
++		return mapPointToCanvasF(point);
++	}
+ 
+ 	void updateViewSize();
+ 	void updateCanvasSize(int width, int height, int offsetX, int offsetY);
+diff --git a/src/desktop/view/viewwrapper.cpp b/src/desktop/view/viewwrapper.cpp
+index caeae243b253a6f0e588a5d29ca65bbf1f1d8f88..1de62bbacd179ba268e42d6b793491ce48f0a270 100644
+--- a/src/desktop/view/viewwrapper.cpp
++++ b/src/desktop/view/viewwrapper.cpp
+@@ -83,6 +83,11 @@ QPointF ViewWrapper::viewTransformOffset() const
+ 	return m_canvasWidget->viewTransformOffset();
+ }
+ 
++QPointF ViewWrapper::mapViewPointToCanvas(const QPointF &point) const
++{
++	return m_controller->mapViewPointToCanvas(point);
++}
++
+ bool ViewWrapper::isPointVisible(const QPointF &point) const
+ {
+ 	return m_controller->isPointVisible(point);
+diff --git a/src/desktop/view/viewwrapper.h b/src/desktop/view/viewwrapper.h
+index f0bc2de44edb772b1560ac6e5e23458063817bff..14c5dc82e731dbaffeb19f2f6432a253b28504e4 100644
+--- a/src/desktop/view/viewwrapper.h
++++ b/src/desktop/view/viewwrapper.h
+@@ -27,6 +27,7 @@ public:
+ 
+ 	QPoint viewCenterPoint() const override;
+ 	QPointF viewTransformOffset() const override;
++	QPointF mapViewPointToCanvas(const QPointF &point) const override;
+ 	bool isPointVisible(const QPointF &point) const override;
+ 	QRectF screenRect() const override;
+ 
+diff --git a/src/desktop/wasm/drawpile.css b/src/desktop/wasm/drawpile.css
+index 837cbae1d02cef6c3d04a2f055a0bccfa47de6f4..a2ce36424af33c76b59088431efd11ecfec62389 100644
+--- a/src/desktop/wasm/drawpile.css
++++ b/src/desktop/wasm/drawpile.css
+@@ -81,10 +81,78 @@ h1 {
+ 
+ #screen {
+   display: block;
+-  height: 100%;
++  flex: 1 1 auto;
++  min-height: 0;
++  position: relative;
+   width: 100%;
+ }
+ 
++body.fullscreen {
++  display: flex;
++  flex-direction: column;
++}
++
++#topomare-editor-header {
++  align-items: center;
++  background: #17202a;
++  color: #fff;
++  display: flex;
++  flex: 0 0 auto;
++  gap: 1rem;
++  justify-content: space-between;
++  min-height: 3rem;
++  padding: .4rem .75rem;
++  z-index: 20;
++}
++
++#topomare-editor-header nav {
++  display: flex;
++  gap: .35rem;
++}
++
++#topomare-editor-header button {
++  background: #34495e;
++  border: 1px solid #566573;
++  border-radius: .25rem;
++  font-size: .95rem;
++  padding: .45rem .7rem;
++  width: auto;
++}
++
++#topomare-editor-header button[aria-pressed="true"] {
++  background: #1f78c1;
++  border-color: #85c1e9;
++}
++
++#topomare-editor-header button.done {
++  background: #287a45;
++}
++
++#topomare-opening {
++  align-items: center;
++  background: rgba(255, 255, 255, .94);
++  color: #17202a;
++  display: flex;
++  font-size: 1.25rem;
++  inset: 0;
++  justify-content: center;
++  position: absolute;
++  z-index: 15;
++}
++
++#topomare-move-capture {
++  cursor: move;
++  display: none;
++  inset: 0;
++  position: absolute;
++  touch-action: none;
++  z-index: 10;
++}
++
++#topomare-move-capture.active {
++  display: block;
++}
++
+ #console {
+   background-color: #eee;
+   font-family: monospace;
+diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
+index bac7503c23cd542b91e8b1abff9e2648abfe3f57..5347b595e6cdf92ef3138a638ccac7769200519e 100644
+--- a/src/desktop/wasm/init.js
++++ b/src/desktop/wasm/init.js
+@@ -198,6 +198,89 @@ import {
+     document.body.classList.add("fullscreen");
+   }
+ 
++  function installTopomareEditor(config, launch) {
++    const screen = document.querySelector("#screen");
++    const problemLabel = `Problem ${launch.stableCode}`;
++    document.title = problemLabel;
++    const header = tag("header", { id: "topomare-editor-header" }, [
++      tag("strong", { id: "topomare-problem-title", title: launch.problemId }, problemLabel),
++      tag("nav", { "aria-label": "Problem drawing tools" }, [
++        tag("button", { type: "button", "data-command": "0", "aria-pressed": "true" }, "Draw"),
++        tag("button", { type: "button", "data-command": "1", "aria-pressed": "false" }, "Erase"),
++        tag("button", { type: "button", "data-command": "2", "aria-pressed": "false" }, "Move"),
++        tag("button", { type: "button", "data-command": "3" }, "Undo"),
++        tag("button", { type: "button", "data-command": "4" }, "Redo"),
++        tag("button", { type: "button", "data-command": "5", className: "done" }, "Done"),
++      ]),
++    ]);
++    const opening = tag("div", {
++      id: "topomare-opening",
++      role: "status",
++      "aria-live": "polite",
++      "aria-busy": "true",
++    }, "Opening problem…");
++    const moveCapture = tag("div", {
++      id: "topomare-move-capture",
++      "aria-hidden": "true",
++    });
++    document.body.insertBefore(header, screen);
++    screen.append(opening, moveCapture);
++
++    let mode = 0;
++    let drag;
++    const chooseMode = (next) => {
++      mode = next;
++      moveCapture.classList.toggle("active", mode === 2);
++      for (const button of header.querySelectorAll("button[data-command='0'], button[data-command='1'], button[data-command='2']")) {
++        button.setAttribute("aria-pressed", Number(button.dataset.command) === mode ? "true" : "false");
++      }
++      if (mode !== 2) config._drawpileTopomareCommand(mode);
++    };
++    header.addEventListener("click", (event) => {
++      const button = event.target.closest("button[data-command]");
++      if (!button) return;
++      const command = Number(button.dataset.command);
++      if (command <= 2) {
++        chooseMode(command);
++      } else {
++        config._drawpileTopomareCommand(command);
++        if (command === 5) {
++          opening.textContent = "Finishing problem…";
++          opening.setAttribute("aria-busy", "true");
++          opening.hidden = false;
++          window.setTimeout(() => {
++            opening.textContent = "Done. You can close this tab.";
++            opening.removeAttribute("aria-busy");
++            window.close();
++          }, 500);
++        }
++      }
++    });
++    moveCapture.addEventListener("pointerdown", (event) => {
++      drag = { id: event.pointerId, x: event.clientX, y: event.clientY };
++      moveCapture.setPointerCapture(event.pointerId);
++    });
++    moveCapture.addEventListener("pointerup", (event) => {
++      if (!drag || drag.id !== event.pointerId) return;
++      const dx = Math.round(event.clientX - drag.x);
++      const dy = Math.round(event.clientY - drag.y);
++      drag = undefined;
++      if (Math.abs(dx) + Math.abs(dy) >= 2) {
++        config._drawpileTopomareTranslate(dx, dy);
++      }
++    });
++    moveCapture.addEventListener("pointercancel", () => { drag = undefined; });
++    document.addEventListener("contextmenu", (event) => event.preventDefault());
++    config._drawpileTopomareInitialize();
++    chooseMode(0);
++    const readyPoll = window.setInterval(() => {
++      if (config._drawpileTopomareReady()) {
++        window.clearInterval(readyPoll);
++        opening.remove();
++      }
++    }, 100);
++  }
++
+   function registerMessageHandler(
+     drawpileHandleBrowserAuth,
+     stringToNewUTF8,
+@@ -402,6 +485,7 @@ import {
+ 
+     config.qt.onLoaded = () => {
+       showScreen();
++	  installTopomareEditor(config, launch);
+       registerEventHandlers(
+         config._drawpileShouldPreventUnload,
+         config._drawpileHandleMouseLeave,
+diff --git a/src/desktop/wasm/topomare-policy.mjs b/src/desktop/wasm/topomare-policy.mjs
+index 815db000a0d2b34b9d7240b8d748649b7052d1e5..d61b421fc308a8efaf5c288e5fad62ca2cd462d3 100644
+--- a/src/desktop/wasm/topomare-policy.mjs
++++ b/src/desktop/wasm/topomare-policy.mjs
+@@ -7,6 +7,7 @@ export const TOPOMARE_AUTH_ORIGIN = "https://rockdev.topomare.de";
+ 
+ const SESSION_PATTERN = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/u;
+ const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
++const STABLE_CODE_PATTERN = /^R[0-9]{3,}$/u;
+ const USERNAME_PATTERN = /^[a-z0-9_-]{22}$/u;
+ const NONCE_PATTERN = /^[1-9a-f][0-9a-f]{0,15}$/u;
+ const GROUP_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/u;
+@@ -43,9 +44,11 @@ export function parseTopomareLaunch(location) {
+   const parameters = new URLSearchParams(location.search);
+   const entries = [...parameters.entries()];
+   if (
+-    entries.length !== 3 ||
++    entries.length !== 4 ||
+     entries[0][0] !== "session" || entries[1][0] !== "launch" || entries[2][0] !== "problem" ||
+-    !SESSION_PATTERN.test(entries[0][1]) || !UUID_PATTERN.test(entries[1][1]) || !UUID_PATTERN.test(entries[2][1])
++    entries[3][0] !== "code" || !SESSION_PATTERN.test(entries[0][1]) ||
++    !UUID_PATTERN.test(entries[1][1]) || !UUID_PATTERN.test(entries[2][1]) ||
++    !STABLE_CODE_PATTERN.test(entries[3][1])
+   ) {
+     throw new Error("Topomare Drawpile requires exactly one native session ULID");
+   }
+@@ -58,6 +61,7 @@ export function parseTopomareLaunch(location) {
+     session,
+     launchId: entries[1][1],
+     problemId: entries[2][1],
++    stableCode: entries[3][1],
+     websocketUrl: websocket.toString(),
+   });
+ }
+diff --git a/src/desktop/wasm/topomare-policy.test.mjs b/src/desktop/wasm/topomare-policy.test.mjs
+index 5f36b8f5ca7f1b501cce2bd4838f7385de99f5f8..9a1d8d975acbf5145cbf86b41f10ba5d70793723 100644
+--- a/src/desktop/wasm/topomare-policy.test.mjs
++++ b/src/desktop/wasm/topomare-policy.test.mjs
+@@ -14,18 +14,20 @@ const SESSION = "01j5a7b8c9d0e1f2g3h4jkmnpq";
+ const USERNAME = "tm_alias_test_00000001";
+ const LAUNCH = "11111111-1111-4111-8111-111111111111";
+ const PROBLEM = "22222222-2222-4222-8222-222222222222";
++const CODE = "R014";
+ 
+ test("launch accepts one native ULID and derives only the same-origin WebSocket", () => {
+   assert.deepEqual(
+     parseTopomareLaunch({
+       origin: TOPOMARE_DRAWPILE_ORIGIN,
+-      search: `?session=${SESSION}&launch=${LAUNCH}&problem=${PROBLEM}`,
++      search: `?session=${SESSION}&launch=${LAUNCH}&problem=${PROBLEM}&code=${CODE}`,
+       hash: "",
+     }),
+     {
+       session: SESSION,
+       launchId: LAUNCH,
+       problemId: PROBLEM,
++      stableCode: CODE,
+       websocketUrl: `${TOPOMARE_DRAWPILE_ORIGIN.replace("https:", "wss:")}/drawpile-web/ws?session=${SESSION}`,
+     },
+   );
+diff --git a/src/libclient/net/client.cpp b/src/libclient/net/client.cpp
+index 3051dfc6523d65e2ad99c6279a03df5313365704..f4b024fa52dd06ed602360ce76188cc8fa3b51df 100644
+--- a/src/libclient/net/client.cpp
++++ b/src/libclient/net/client.cpp
+@@ -6,7 +6,13 @@
+ #include "libshared/net/netutils.h"
+ #include "libshared/net/servercmd.h"
+ #include "libshared/util/qtcompat.h"
++extern "C" {
++#include <dpmsg/blend_mode.h>
++#include <dpmsg/messages.h>
++}
+ #include <QDebug>
++#include <QJsonArray>
++#include <QJsonObject>
+ #include <QLoggingCategory>
+ #include <QTimer>
+ #ifdef Q_OS_ANDROID
+@@ -48,6 +54,9 @@ void Client::connectToServerInternal(
+ 	bool isFirstAttempt)
+ {
+ 	QUrl originalUrl = loginhandler->url();
++	m_topomareScopedEditor =
++		originalUrl.host() == QStringLiteral("rockdevdraw.topomare.de") &&
++		originalUrl.path() == QStringLiteral("/drawpile-web/ws");
+ 	QUrl effectiveUrl = net::convertUrl(
+ 		originalUrl, loginhandler->mode() == LoginHandler::Mode::Join,
+ 		m_connectStrategy, isFirstAttempt, &m_tentativeConnection);
+@@ -384,9 +393,86 @@ void Client::sendMessage(const net::Message &msg)
+ 	sendMessages(1, &msg);
+ }
+ 
++void Client::sendTopomareRouteGesture(const QString &intent, int dx, int dy)
++{
++	if(!m_topomareScopedEditor || !isLoggedIn()) {
++		return;
++	}
++	QJsonObject input{{QStringLiteral("version"), 1}, {QStringLiteral("intent"), intent}};
++	if(intent == QStringLiteral("TRANSLATE")) {
++		if(dx == 0 && dy == 0) {
++			return;
++		}
++		input.insert(QStringLiteral("dx"), dx);
++		input.insert(QStringLiteral("dy"), dy);
++	}
++	net::Message gesture = net::ServerCommand::make(
++		QStringLiteral("topomare-route-gesture-v1"), {}, input);
++	sendRemoteMessages(1, &gesture);
++}
++
+ void Client::sendMessages(int count, const net::Message *msgs)
+ {
+ 	if(count > 0) {
++		if(m_topomareScopedEditor) {
++			QVector<net::Message> gestures;
++			gestures.reserve(count);
++			for(int i = 0; i < count; ++i) {
++				const net::Message &message = msgs[i];
++				QJsonObject input{{QStringLiteral("version"), 1}};
++				switch(message.type()) {
++				case DP_MSG_UNDO_POINT:
++					continue;
++				case DP_MSG_DRAW_DABS_CLASSIC: {
++					DP_MsgDrawDabsClassic *draw = message.toDrawDabsClassic();
++					const uint8_t mode = DP_msg_draw_dabs_classic_mode(draw);
++					if(mode != DP_BLEND_MODE_NORMAL && mode != DP_BLEND_MODE_ERASE) {
++						continue;
++					}
++					input.insert(QStringLiteral("intent"), mode == DP_BLEND_MODE_ERASE
++						? QStringLiteral("ERASE") : QStringLiteral("DRAW"));
++					input.insert(QStringLiteral("x"), DP_msg_draw_dabs_classic_x(draw));
++					input.insert(QStringLiteral("y"), DP_msg_draw_dabs_classic_y(draw));
++					int dabCount = 0;
++					const DP_ClassicDab *dabs = DP_msg_draw_dabs_classic_dabs(draw, &dabCount);
++					QJsonArray deltas;
++					for(int j = 0; dabs && j < dabCount; ++j) {
++						const DP_ClassicDab *dab = DP_classic_dab_at(dabs, j);
++						deltas.append(QJsonArray{DP_classic_dab_x(dab), DP_classic_dab_y(dab)});
++					}
++					input.insert(QStringLiteral("deltas"), deltas);
++					break;
++				}
++				case DP_MSG_PEN_UP:
++					input.insert(QStringLiteral("intent"), QStringLiteral("END"));
++					break;
++				case DP_MSG_MOVE_RECT: {
++					DP_MsgMoveRect *move = DP_msg_move_rect_cast(message.get());
++					input.insert(QStringLiteral("intent"), QStringLiteral("TRANSLATE"));
++					input.insert(QStringLiteral("dx"), DP_msg_move_rect_tx(move) - DP_msg_move_rect_sx(move));
++					input.insert(QStringLiteral("dy"), DP_msg_move_rect_ty(move) - DP_msg_move_rect_sy(move));
++					break;
++				}
++				case DP_MSG_UNDO: {
++					DP_MsgUndo *undo = DP_msg_undo_cast(message.get());
++					if(DP_msg_undo_override_user(undo) != 0) {
++						continue;
++					}
++					input.insert(QStringLiteral("intent"), DP_msg_undo_redo(undo)
++						? QStringLiteral("REDO") : QStringLiteral("UNDO"));
++					break;
++				}
++				default:
++					continue;
++				}
++				gestures.append(net::ServerCommand::make(
++					QStringLiteral("topomare-route-gesture-v1"), {}, input));
++			}
++			if(!gestures.isEmpty()) {
++				sendRemoteMessages(gestures.size(), gestures.constData());
++			}
++			return;
++		}
+ 		m_commandHandler->handleLocalCommands(count, msgs);
+ 		// Note: we could only send only local commands here when offline, but
+ 		// do the remote part anyway to not have to deal with two code paths.
+diff --git a/src/libclient/net/client.h b/src/libclient/net/client.h
+index 3034d4b2f9694f3c0841326b88574867c2a69622..94fab5de5fa840c446f30592c76a9a1c1cb100e8 100644
+--- a/src/libclient/net/client.h
++++ b/src/libclient/net/client.h
+@@ -64,6 +64,9 @@ public:
+ 	 */
+ 	void disconnectFromServer();
+ 
++	//! Send one server-generated mutation from the Topomare scoped UI.
++	void sendTopomareRouteGesture(const QString &intent, int dx = 0, int dy = 0);
++
+ 	/**
+ 	 * @brief Get the local user's user/context ID
+ 	 * @return user ID
+@@ -385,6 +388,7 @@ private:
+ 
+ 	QUrl m_connectionUrl;
+ 	QUrl m_lastUrl;
++	bool m_topomareScopedEditor = false;
+ 	QPixmap m_usedAvatar;
+ 	uint8_t m_myId = 1;
+ 	bool m_builtin = false;
+diff --git a/src/libserver/CMakeLists.txt b/src/libserver/CMakeLists.txt
+index d0d0bb7d807d983868ccf0ab2ba1fafe5c5f9ffe..972a09a1e5a835b51a780f3dd2534487d51e9157 100644
+--- a/src/libserver/CMakeLists.txt
++++ b/src/libserver/CMakeLists.txt
+@@ -46,6 +46,8 @@ target_sources(dpserver PRIVATE
+ 	thinserverclient.h
+ 	thinsession.cpp
+ 	thinsession.h
++	topomareeditorpolicy.cpp
++	topomareeditorpolicy.h
+ )
+ 
+ target_link_libraries(dpserver
+diff --git a/src/libserver/client.cpp b/src/libserver/client.cpp
+index e1fdcd189df6365cbc55947e0b981b1fabcd14c7..02f593da731450712e179043795ac79e61bc445e 100644
+--- a/src/libserver/client.cpp
++++ b/src/libserver/client.cpp
+@@ -4,11 +4,13 @@
+ #include "libserver/serverlog.h"
+ #include "libserver/session.h"
+ #include "libserver/sessionhistory.h"
++#include "libserver/topomareeditorpolicy.h"
+ #include "libshared/net/messagequeue.h"
+ #include "libshared/net/servercmd.h"
+ #include "libshared/net/tcpmessagequeue.h"
+ #include "libshared/net/websocketmessagequeue.h"
+ #include "libshared/util/qtcompat.h"
++#include "libshared/util/authtoken.h"
+ #include <QPointer>
+ #include <QRandomGenerator>
+ #include <QSslSocket>
+@@ -149,6 +151,8 @@ struct Client::Private {
+ 	uint8_t id = 0;
+ 	bool isOperator = false;
+ 	QByteArray topomareOperatorRootProofHash;
++	TopomareEditorPolicyState topomareEditorPolicyState;
++	bool hasTopomareEditorScope = false;
+ 	bool isModerator = false;
+ 	bool isTrusted = false;
+ 	bool isAuthenticated = false;
+@@ -225,6 +229,31 @@ Client::~Client()
+ 	delete d;
+ }
+ 
++bool Client::hasTopomareEditorScope() const
++{
++	return d->hasTopomareEditorScope;
++}
++
++const TopomareEditorScope &Client::topomareEditorScope() const
++{
++	Q_ASSERT(d->hasTopomareEditorScope);
++	return d->topomareEditorPolicyState.scope;
++}
++
++void Client::setTopomareEditorScope(const TopomareEditorScope &scope)
++{
++	d->topomareEditorPolicyState = TopomareEditorPolicyState{};
++	d->topomareEditorPolicyState.scope = scope;
++	d->hasTopomareEditorScope = true;
++}
++
++TopomareEditorPolicyState &Client::topomareEditorPolicyState()
++{
++	Q_ASSERT(d->hasTopomareEditorScope);
++	d->topomareEditorPolicyState.clientId = id();
++	return d->topomareEditorPolicyState;
++}
++
+ net::MessageQueue *Client::messageQueue()
+ {
+ 	return d->msgqueue;
+@@ -263,6 +292,16 @@ QJsonObject Client::description(bool includeSession) const
+ 	u["mod"] = isModerator();
+ 	u["tls"] = isSecure();
+ 	u[QStringLiteral("browser")] = isBrowser();
++	if(hasTopomareEditorScope()) {
++		const TopomareEditorScope &scope = topomareEditorScope();
++		u.insert(QStringLiteral("topomareEditor"), QJsonObject{
++			{QStringLiteral("connectionId"), scope.tokenId},
++			{QStringLiteral("launchId"), scope.launchId},
++			{QStringLiteral("leaseId"), scope.leaseId},
++			{QStringLiteral("drawingDocumentId"), scope.drawingDocumentId},
++			{QStringLiteral("problemId"), scope.problemId},
++		});
++	}
+ 	if(includeSession && d->session) {
+ 		u["session"] = d->session->id();
+ 	}
+diff --git a/src/libserver/client.h b/src/libserver/client.h
+index 1526432e1c6a9d71e47af9cc5e31f4cad879ffcd..073dda6fdcd0d88979e9b7680d753fbff5983382 100644
+--- a/src/libserver/client.h
++++ b/src/libserver/client.h
+@@ -21,6 +21,8 @@ class Session;
+ class Log;
+ class ServerLog;
+ struct BanResult;
++struct TopomareEditorScope;
++struct TopomareEditorPolicyState;
+ 
+ /**
+  * @brief Server client
+@@ -144,6 +146,12 @@ public:
+ 	bool hasTopomareOperatorRootProof(const QByteArray &opwordHash) const;
+ 	void setTopomareOperatorRootProof(const QByteArray &opwordHash);
+ 
++	//! Authenticated, connection-local Rockdev problem-editor grant.
++	bool hasTopomareEditorScope() const;
++	const TopomareEditorScope &topomareEditorScope() const;
++	void setTopomareEditorScope(const TopomareEditorScope &scope);
++	TopomareEditorPolicyState &topomareEditorPolicyState();
++
+ 	/**
+ 	 * @brief Is this user a deputy (but not an operator)
+ 	 *
+diff --git a/src/libserver/loginhandler.cpp b/src/libserver/loginhandler.cpp
+index 0d462c630a9a58f411c51bf839f9e1e9ea88248e..e56837a1abac265f898da4d2f5b90ca2daf0d9f3 100644
+--- a/src/libserver/loginhandler.cpp
++++ b/src/libserver/loginhandler.cpp
+@@ -654,12 +654,23 @@ void LoginHandler::handleIdentMessage(const net::ServerCommand &cmd)
+ 						"extAuthError", "Ext auth token signature mismatch!");
+ 					return;
+ 				}
+-				if(!extAuthToken.validatePayload(
+-					   m_config->getConfigString(config::ExtAuthGroup),
+-					   m_extauth_nonce)) {
++				const QString extAuthGroup =
++					m_config->getConfigString(config::ExtAuthGroup);
++				TopomareEditorScope topomareEditorScope;
++				const bool topomareEditor =
++					extAuthGroup == QStringLiteral("rockdev-drawers");
++				const bool validPayload = topomareEditor
++					? extAuthToken.validateTopomareEditorPayload(
++						  extAuthGroup, m_extauth_nonce, topomareEditorScope)
++					: extAuthToken.validatePayload(
++						  extAuthGroup, m_extauth_nonce);
++				if(!validPayload) {
+ 					sendError("extAuthError", "Ext auth token is invalid!");
+ 					return;
+ 				}
++				if(topomareEditor) {
++					m_client->setTopomareEditorScope(topomareEditorScope);
++				}
+ 
+ 				// Token is valid: log in as an authenticated user
+ 				const QJsonObject ea = extAuthToken.payload();
+@@ -1241,6 +1252,30 @@ void LoginHandler::handleJoinMessage(const net::ServerCommand &cmd)
+ 		sendError("notFound", "Session not found!");
+ 		return;
+ 	}
++	if(m_client->hasTopomareEditorScope()) {
++		const TopomareEditorScope &scope = m_client->topomareEditorScope();
++		if(!m_client->isBrowser() ||
++		   scope.sessionId != session->id().toLower()) {
++			sendError(
++				QStringLiteral("editorScopeMismatch"),
++				QStringLiteral("Problem editor scope does not match this session"));
++			return;
++		}
++		for(const Client *connected : session->clients()) {
++			if(connected != m_client && connected->hasTopomareEditorScope()) {
++				const TopomareEditorScope &active =
++					connected->topomareEditorScope();
++				if(active.layerId == scope.layerId ||
++				   active.leaseId == scope.leaseId ||
++				   active.tokenId == scope.tokenId) {
++					sendError(
++						QStringLiteral("editorLeaseConflict"),
++						QStringLiteral("This problem already has an active editor"));
++					return;
++				}
++			}
++		}
++	}
+ 
+ 	if(!m_lookup.isEmpty() && session->id() != m_lookup) {
+ 		sendError(
+diff --git a/src/libserver/session.cpp b/src/libserver/session.cpp
+index 57c89e60013ffec5244778e7c1129490aef22998..6808e78e943f0a1afd13c8eda181dd150c02d45f 100644
+--- a/src/libserver/session.cpp
++++ b/src/libserver/session.cpp
+@@ -11,6 +11,7 @@ extern "C" {
+ #include "libserver/serverconfig.h"
+ #include "libserver/serverlog.h"
+ #include "libserver/session.h"
++#include "libserver/topomareeditorpolicy.h"
+ #include "libshared/net/servercmd.h"
+ #include "libshared/util/filename.h"
+ #include "libshared/util/historyindex.h"
+@@ -1679,6 +1680,32 @@ void Session::handleClientMessage(Client &client, const net::Message &msg)
+ 		}
+ 	}
+ 
++	// A Rockdev editor token is an exact operation grant, not a regular
++	// Drawpile account. Every message is filtered at ingress and the accepted
++	// brush/move messages are rebuilt from server-held preset and layer claims.
++	if(client.hasTopomareEditorScope()) {
++		TopomareEditorMessageResult filtered =
++			sanitizeTopomareEditorMessage(
++				client.topomareEditorPolicyState(), msg);
++		if(!filtered.accepted) {
++			client.log(
++				Log()
++					.about(Log::Level::Warn, Log::Topic::RuleBreak)
++					.message(QStringLiteral("Scoped editor message rejected: %1 (%2)")
++							 .arg(msg.typeName(), filtered.reason)));
++			if(msg.type() == DP_MSG_SERVER_COMMAND) {
++				net::ServerCommand cmd = net::ServerCommand::fromMessage(msg);
++				client.sendDirectMessage(net::ServerReply::makeCommandError(
++					cmd.cmd, filtered.reason));
++			}
++			return;
++		}
++		for(net::Message &canonical : filtered.messages) {
++			addClientMessage(client, canonical);
++		}
++		return;
++	}
++
+ 	// Some meta commands affect the server too
+ 	switch(msg.type()) {
+ 	case DP_MSG_SERVER_COMMAND: {
+diff --git a/src/libserver/tests/CMakeLists.txt b/src/libserver/tests/CMakeLists.txt
+index e693b88d2ebe4df32636542fe17fd2b97486f94e..377c224d7f9ba194663be2d03ce89480772db20d 100644
+--- a/src/libserver/tests/CMakeLists.txt
++++ b/src/libserver/tests/CMakeLists.txt
+@@ -2,5 +2,5 @@ find_package(${QT_PACKAGE_NAME} ${DP_MIN_QT_VERSION_SERVER} REQUIRED COMPONENTS
+ 
+ add_unit_tests(server
+ 	LIBS dpserver ${QT_PACKAGE_NAME}::Test
+-	TESTS filedhistory sessionban idqueue serverlog
++	TESTS filedhistory sessionban idqueue serverlog topomareeditorpolicy
+ )
+diff --git a/src/libserver/tests/topomareeditorpolicy.cpp b/src/libserver/tests/topomareeditorpolicy.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..1fe265f2035b16a6cc1d5c9feed6b6307fe7fb13
+--- /dev/null
++++ b/src/libserver/tests/topomareeditorpolicy.cpp
+@@ -0,0 +1,169 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#include "libserver/topomareeditorpolicy.h"
++#include "libshared/net/servercmd.h"
++extern "C" {
++#include <dpmsg/blend_mode.h>
++#include <dpmsg/messages.h>
++}
++#include <QtTest/QtTest>
++
++namespace {
++
++server::TopomareEditorPolicyState state()
++{
++	server::TopomareEditorPolicyState value;
++	value.clientId = 7;
++	value.scope.layerId = 257;
++	value.scope.widthPixels = 10;
++	value.scope.dashPaintWidths = 4;
++	value.scope.dashGapWidths = 1;
++	value.scope.eraserWidthMultiplier = 2;
++	value.scope.canvasWidth = 1200;
++	value.scope.canvasHeight = 800;
++	return value;
++}
++
++net::Message gesture(const QString &intent, const QJsonObject &extra = {})
++{
++	QJsonObject input{{QStringLiteral("version"), 1},
++		{QStringLiteral("intent"), intent}};
++	for(auto it = extra.constBegin(); it != extra.constEnd(); ++it) {
++		input.insert(it.key(), it.value());
++	}
++	return net::ServerCommand::make(
++		QStringLiteral("topomare-route-gesture-v1"), {}, input);
++}
++
++QJsonArray sixDeltas()
++{
++	return QJsonArray{QJsonArray{40, 0}, QJsonArray{40, 0},
++		QJsonArray{40, 0}, QJsonArray{40, 0}, QJsonArray{40, 0},
++		QJsonArray{40, 0}};
++}
++
++void hostileDabs(int count, DP_ClassicDab *out, void *)
++{
++	for(int i = 0; i < count; ++i) {
++		DP_classic_dab_init(out, i, 40, 0, 1, 1, 1);
++	}
++}
++
++}
++
++class TestTopomareEditorPolicy final : public QObject {
++	Q_OBJECT
++private slots:
++	void acceptsOnlyVersionedGesturesAndCanonicalizesDraw()
++	{
++		auto subject = state();
++		auto result = server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("DRAW"), {{QStringLiteral("x"), 400},
++				{QStringLiteral("y"), 800}, {QStringLiteral("deltas"), sixDeltas()}}));
++		QVERIFY(result.accepted);
++		QCOMPARE(result.messages.size(), 2);
++		QCOMPARE(result.messages.at(0).type(), DP_MSG_UNDO_POINT);
++		DP_MsgDrawDabsClassic *draw = result.messages.at(1).toDrawDabsClassic();
++		QCOMPARE(DP_msg_draw_dabs_classic_layer(draw), 257u);
++		QCOMPARE(DP_msg_draw_dabs_classic_color(draw), 0x00ff334eu);
++		QCOMPARE(DP_msg_draw_dabs_classic_mode(draw), uint8_t(DP_BLEND_MODE_NORMAL));
++		int count = 0;
++		const DP_ClassicDab *dabs = DP_msg_draw_dabs_classic_dabs(draw, &count);
++		QCOMPARE(count, 6);
++		for(int i = 0; i < count; ++i) {
++			const DP_ClassicDab *dab = DP_classic_dab_at(dabs, i);
++			QCOMPARE(DP_classic_dab_size(dab), 2560u);
++			QCOMPARE(DP_classic_dab_hardness(dab), uint8_t(255));
++			QCOMPARE(DP_classic_dab_opacity(dab), uint8_t(i == 4 ? 0 : 255));
++		}
++		// Dash phase is connection-local and continues into a later packet.
++		auto later = server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("DRAW"), {{QStringLiteral("x"), 460},
++				{QStringLiteral("y"), 800}, {QStringLiteral("deltas"), QJsonArray{QJsonArray{40, 0}}}}));
++		QVERIFY(later.accepted);
++		int laterCount = 0;
++		const DP_ClassicDab *laterDabs = DP_msg_draw_dabs_classic_dabs(
++			later.messages.at(1).toDrawDabsClassic(), &laterCount);
++		QCOMPARE(DP_classic_dab_opacity(DP_classic_dab_at(laterDabs, 0)), uint8_t(255));
++	}
++
++	void rejectsRawBrushPresetStructuralAndMalformedMessages()
++	{
++		auto subject = state();
++		net::Message raw = net::Message::noinc(DP_msg_draw_dabs_classic_new(
++			99, 255, 257, 400, 800, 0xffffffffu, DP_BLEND_MODE_NORMAL,
++			hostileDabs, 2, nullptr));
++		QVERIFY(!server::sanitizeTopomareEditorMessage(subject, raw).accepted);
++		QVERIFY(!server::sanitizeTopomareEditorMessage(subject,
++			net::Message::noinc(DP_msg_canvas_resize_new(7, 1, 1, 1, 1))).accepted);
++		QVERIFY(!server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("DRAW"), {{QStringLiteral("x"), 0},
++				{QStringLiteral("y"), 0}, {QStringLiteral("deltas"), QJsonArray{QJsonArray{128, 0}}},
++				{QStringLiteral("preset"), QJsonObject{{QStringLiteral("width"), 1}}}})).accepted);
++	}
++
++	void rejectsCoordinatesOutsideTheBoundDocument()
++	{
++		auto subject = state();
++		QVERIFY(!server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("DRAW"), {{QStringLiteral("x"), 4800},
++				{QStringLiteral("y"), 0}, {QStringLiteral("deltas"), QJsonArray{QJsonArray{1, 0}}}})).accepted);
++		QVERIFY(!server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("DRAW"), {{QStringLiteral("x"), 4799},
++				{QStringLiteral("y"), 0}, {QStringLiteral("deltas"), QJsonArray{QJsonArray{1, 0}}}})).accepted);
++	}
++
++	void makesEraserContinuousAndTwiceAsWide()
++	{
++		auto subject = state();
++		auto result = server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("ERASE"), {{QStringLiteral("x"), 0},
++				{QStringLiteral("y"), 0}, {QStringLiteral("deltas"), sixDeltas()}}));
++		QVERIFY(result.accepted);
++		int count = 0;
++		const DP_ClassicDab *dabs = DP_msg_draw_dabs_classic_dabs(
++			result.messages.at(1).toDrawDabsClassic(), &count);
++		for(int i = 0; i < count; ++i) {
++			const DP_ClassicDab *dab = DP_classic_dab_at(dabs, i);
++			QCOMPARE(DP_classic_dab_size(dab), 5120u);
++			QCOMPARE(DP_classic_dab_opacity(dab), uint8_t(255));
++		}
++	}
++
++	void translatesTheWholeActualCanvasAndClipsBounds()
++	{
++		auto subject = state();
++		auto result = server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("TRANSLATE"), {{QStringLiteral("dx"), 5},
++				{QStringLiteral("dy"), 7}}));
++		QVERIFY(result.accepted);
++		DP_MsgMoveRect *move = DP_msg_move_rect_cast(result.messages.at(1).get());
++		QCOMPARE(DP_msg_move_rect_sx(move), 0);
++		QCOMPARE(DP_msg_move_rect_sy(move), 0);
++		QCOMPARE(DP_msg_move_rect_tx(move), 5);
++		QCOMPARE(DP_msg_move_rect_ty(move), 7);
++		QCOMPARE(DP_msg_move_rect_w(move), 1200);
++		QCOMPARE(DP_msg_move_rect_h(move), 800);
++		QVERIFY(!server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("TRANSLATE"), {{QStringLiteral("dx"), 1201},
++				{QStringLiteral("dy"), 0}})).accepted);
++	}
++
++	void confinesUndoToCurrentConnectionCommands()
++	{
++		auto subject = state();
++		QVERIFY(!server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("UNDO"))).accepted);
++		QVERIFY(server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("DRAW"), {{QStringLiteral("x"), 0},
++				{QStringLiteral("y"), 0}, {QStringLiteral("deltas"), QJsonArray{QJsonArray{1, 0}}}})).accepted);
++		QVERIFY(server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("UNDO"))).accepted);
++		QVERIFY(!server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("UNDO"))).accepted);
++		QVERIFY(server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("REDO"))).accepted);
++	}
++};
++
++QTEST_MAIN(TestTopomareEditorPolicy)
++#include "topomareeditorpolicy.moc"
+diff --git a/src/libserver/topomareeditorpolicy.cpp b/src/libserver/topomareeditorpolicy.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..41a51d5a99ebf9e61c79fb8b63d10af97a05744e
+--- /dev/null
++++ b/src/libserver/topomareeditorpolicy.cpp
+@@ -0,0 +1,223 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#include "libserver/topomareeditorpolicy.h"
++#include "libshared/net/servercmd.h"
++extern "C" {
++#include <dpmsg/blend_mode.h>
++#include <dpmsg/messages.h>
++}
++#include <QJsonArray>
++#include <QJsonObject>
++#include <QSet>
++#include <QVector>
++#include <cmath>
++#include <utility>
++
++namespace server {
++namespace {
++
++struct CanonicalDabs {
++	TopomareEditorPolicyState *state;
++	QVector<QPair<int, int>> deltas;
++	int width;
++	bool erase;
++};
++
++void setCanonicalDabs(int count, DP_ClassicDab *out, void *user)
++{
++	CanonicalDabs *canonical = static_cast<CanonicalDabs *>(user);
++	double phase = canonical->state->dashPhase;
++	const double paintLength =
++		canonical->state->scope.widthPixels *
++		canonical->state->scope.dashPaintWidths;
++	const double period = paintLength +
++		canonical->state->scope.widthPixels *
++		canonical->state->scope.dashGapWidths;
++	for(int i = 0; i < count; ++i) {
++		const int dx = canonical->deltas.at(i).first;
++		const int dy = canonical->deltas.at(i).second;
++		const bool painted = canonical->erase || phase < paintLength;
++		DP_classic_dab_init(
++			out, i, int8_t(dx), int8_t(dy), quint32(canonical->width * 256),
++			255, painted ? 255 : 0);
++		if(!canonical->erase) {
++			phase = std::fmod(
++				phase + std::sqrt(double(dx) * double(dx) +
++							  double(dy) * double(dy)) /
++					4.0,
++				period);
++		}
++	}
++	if(!canonical->erase) {
++		canonical->state->dashPhase = phase;
++	}
++}
++
++TopomareEditorMessageResult reject(const QString &reason)
++{
++	return {false, {}, reason};
++}
++
++TopomareEditorMessageResult accept(QVector<net::Message> &&messages)
++{
++	return {true, std::move(messages), QString()};
++}
++
++bool exactKeys(const QJsonObject &object, const QSet<QString> &expected)
++{
++	QSet<QString> actual;
++	for(auto it = object.constBegin(); it != object.constEnd(); ++it) {
++		actual.insert(it.key());
++	}
++	return actual == expected;
++}
++
++bool exactInt(const QJsonValue &value, int minimum, int maximum, int &out)
++{
++	if(!value.isDouble()) {
++		return false;
++	}
++	const double number = value.toDouble();
++	const int integer = value.toInt(minimum - 1);
++	if(number != double(integer) || integer < minimum || integer > maximum) {
++		return false;
++	}
++	out = integer;
++	return true;
++}
++
++QVector<net::Message> mutationMessages(
++	TopomareEditorPolicyState &state, net::Message &&mutation)
++{
++	QVector<net::Message> messages;
++	messages.reserve(2);
++	messages.append(net::Message::noinc(DP_msg_undo_point_new(state.clientId)));
++	messages.append(std::move(mutation));
++	++state.undoAvailable;
++	state.redoAvailable = 0;
++	return messages;
++}
++
++}
++
++TopomareEditorMessageResult sanitizeTopomareEditorMessage(
++	TopomareEditorPolicyState &state, const net::Message &message)
++{
++	const TopomareEditorScope &scope = state.scope;
++	if(state.clientId == 0 || scope.layerId == 0 || scope.widthPixels < 8 ||
++	   scope.widthPixels > 20 || scope.canvasWidth < 1 || scope.canvasHeight < 1 ||
++	   qint64(scope.canvasWidth) * qint64(scope.canvasHeight) > 20000000) {
++		return reject(QStringLiteral("editor-scope-required"));
++	}
++	// Raw Drawpile drawing, preset, structural, layer, selection and transform
++	// packets are never interpreted as editor intent. Only this versioned,
++	// bounded server command can request canonical commands.
++	if(message.type() != DP_MSG_SERVER_COMMAND) {
++		return reject(QStringLiteral("route-gesture-protocol-required"));
++	}
++	const net::ServerCommand command = net::ServerCommand::fromMessage(message);
++	if(command.cmd != QStringLiteral("topomare-route-gesture-v1") ||
++	   !command.args.isEmpty()) {
++		return reject(QStringLiteral("operation-not-granted"));
++	}
++	const QJsonObject &input = command.kwargs;
++	if(input.value(QStringLiteral("version")).toInt(-1) != 1) {
++		return reject(QStringLiteral("unsupported-gesture-version"));
++	}
++	const QString intent = input.value(QStringLiteral("intent")).toString();
++	if(intent == QStringLiteral("DRAW") || intent == QStringLiteral("ERASE")) {
++		if(!exactKeys(input, {QStringLiteral("version"), QStringLiteral("intent"),
++			   QStringLiteral("x"), QStringLiteral("y"), QStringLiteral("deltas")})) {
++			return reject(QStringLiteral("invalid-route-gesture"));
++		}
++		int x = 0;
++		int y = 0;
++		const int maximumX = scope.canvasWidth * 4 - 1;
++		const int maximumY = scope.canvasHeight * 4 - 1;
++		if(!exactInt(input.value(QStringLiteral("x")), 0, maximumX, x) ||
++		   !exactInt(input.value(QStringLiteral("y")), 0, maximumY, y)) {
++			return reject(QStringLiteral("invalid-route-gesture"));
++		}
++		const QJsonArray coordinates = input.value(QStringLiteral("deltas")).toArray();
++		if(coordinates.isEmpty() ||
++		   coordinates.size() > DP_MSG_DRAW_DABS_CLASSIC_DABS_MAX) {
++			return reject(QStringLiteral("invalid-route-gesture"));
++		}
++		QVector<QPair<int, int>> deltas;
++		deltas.reserve(coordinates.size());
++		int cursorX = x;
++		int cursorY = y;
++		for(const QJsonValue &coordinate : coordinates) {
++			const QJsonArray pair = coordinate.toArray();
++			int dx = 0;
++			int dy = 0;
++			if(pair.size() != 2 || !exactInt(pair.at(0), -127, 127, dx) ||
++			   !exactInt(pair.at(1), -127, 127, dy)) {
++				return reject(QStringLiteral("invalid-route-gesture"));
++			}
++			cursorX += dx;
++			cursorY += dy;
++			if(cursorX < 0 || cursorX > maximumX || cursorY < 0 ||
++			   cursorY > maximumY) {
++				return reject(QStringLiteral("route-gesture-out-of-bounds"));
++			}
++			deltas.append({dx, dy});
++		}
++		const bool erase = intent == QStringLiteral("ERASE");
++		CanonicalDabs canonical{&state, std::move(deltas),
++			scope.widthPixels * (erase ? scope.eraserWidthMultiplier : 1), erase};
++		net::Message draw = net::Message::noinc(DP_msg_draw_dabs_classic_new(
++			state.clientId, 0, scope.layerId, x, y,
++			erase ? 0u : 0x00ff334eu,
++			erase ? DP_BLEND_MODE_ERASE : DP_BLEND_MODE_NORMAL,
++			setCanonicalDabs, canonical.deltas.size(), &canonical));
++		return accept(mutationMessages(state, std::move(draw)));
++	}
++	if(intent == QStringLiteral("END")) {
++		if(!exactKeys(input, {QStringLiteral("version"), QStringLiteral("intent")})) {
++			return reject(QStringLiteral("invalid-route-gesture"));
++		}
++		state.dashPhase = 0.0;
++		return accept({net::Message::noinc(
++			DP_msg_pen_up_new(state.clientId, scope.layerId))});
++	}
++	if(intent == QStringLiteral("TRANSLATE")) {
++		if(!exactKeys(input, {QStringLiteral("version"), QStringLiteral("intent"),
++			   QStringLiteral("dx"), QStringLiteral("dy")})) {
++			return reject(QStringLiteral("invalid-layer-translation"));
++		}
++		int dx = 0;
++		int dy = 0;
++		if(!exactInt(input.value(QStringLiteral("dx")), -scope.canvasWidth,
++			   scope.canvasWidth, dx) ||
++		   !exactInt(input.value(QStringLiteral("dy")), -scope.canvasHeight,
++			   scope.canvasHeight, dy)) {
++			return reject(QStringLiteral("move-out-of-range"));
++		}
++		net::Message move = net::Message::noinc(DP_msg_move_rect_new(
++			state.clientId, scope.layerId, scope.layerId, 0, 0, dx, dy,
++			scope.canvasWidth, scope.canvasHeight, DP_BLEND_MODE_NORMAL, 255,
++			net::Message::setUchars, 0, nullptr));
++		return accept(mutationMessages(state, std::move(move)));
++	}
++	if(intent == QStringLiteral("UNDO") || intent == QStringLiteral("REDO")) {
++		if(!exactKeys(input, {QStringLiteral("version"), QStringLiteral("intent")})) {
++			return reject(QStringLiteral("invalid-undo"));
++		}
++		const bool redo = intent == QStringLiteral("REDO");
++		if(redo ? state.redoAvailable <= 0 : state.undoAvailable <= 0) {
++			return reject(QStringLiteral("cross-visit-or-cross-user-undo"));
++		}
++		if(redo) {
++			--state.redoAvailable;
++			++state.undoAvailable;
++		} else {
++			--state.undoAvailable;
++			++state.redoAvailable;
++		}
++		return accept({net::Message::noinc(
++			DP_msg_undo_new(state.clientId, 0, redo))});
++	}
++	return reject(QStringLiteral("operation-not-granted"));
++}
++
++}
+diff --git a/src/libserver/topomareeditorpolicy.h b/src/libserver/topomareeditorpolicy.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..97a2725e3d80023cd0318aaa6784829b03179433
+--- /dev/null
++++ b/src/libserver/topomareeditorpolicy.h
+@@ -0,0 +1,31 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#ifndef TOPOMAREEDITORPOLICY_H
++#define TOPOMAREEDITORPOLICY_H
++
++#include "libshared/net/message.h"
++#include "libshared/util/authtoken.h"
++#include <QString>
++#include <QVector>
++
++namespace server {
++
++struct TopomareEditorPolicyState {
++	TopomareEditorScope scope;
++	uint8_t clientId = 0;
++	double dashPhase = 0.0;
++	int undoAvailable = 0;
++	int redoAvailable = 0;
++};
++
++struct TopomareEditorMessageResult {
++	bool accepted = false;
++	QVector<net::Message> messages;
++	QString reason;
++};
++
++TopomareEditorMessageResult sanitizeTopomareEditorMessage(
++	TopomareEditorPolicyState &state, const net::Message &message);
++
++}
++
++#endif
+diff --git a/src/libshared/tests/authtoken.cpp b/src/libshared/tests/authtoken.cpp
+index b454bb5794c325f6b83d3fc8c452a6fcd9a5de2e..651b2c797034e9ae9ed617ad8940d6a05218d0b4 100644
+--- a/src/libshared/tests/authtoken.cpp
++++ b/src/libshared/tests/authtoken.cpp
+@@ -2,6 +2,9 @@
+ 
+ #include "libshared/util/authtoken.h"
+ 
++#include <QJsonArray>
++#include <QJsonDocument>
++#include <QJsonObject>
+ #include <QtTest/QtTest>
+ 
+ static const char *SAT_SAMPLE =
+@@ -50,9 +53,84 @@ private slots:
+ 			QCOMPARE(sat.payload()["username"].toString(), username);
+ 		}
+ 	}
++
++	void testTopomareEditorScope()
++	{
++		const quint64 nonce = 0x102030405060708;
++		QJsonObject payload{
++			{QStringLiteral("drawing"),
++			 QStringLiteral("018fd3dd-7f55-7c33-b2c7-66c6f7f14d20")},
++			{QStringLiteral("exp"), 1120},
++			{QStringLiteral("flags"), QJsonArray{QStringLiteral("WEB")}},
++			{QStringLiteral("group"), QStringLiteral("rockdev-drawers")},
++			{QStringLiteral("iat"), 1000},
++			{QStringLiteral("jti"),
++			 QStringLiteral("118fd3dd-7f55-7c33-b2c7-66c6f7f14d20")},
++			{QStringLiteral("layer"), QStringLiteral("257")},
++			{QStringLiteral("launch"),
++			 QStringLiteral("518fd3dd-7f55-7c33-b2c7-66c6f7f14d20")},
++			{QStringLiteral("lease"),
++			 QStringLiteral("218fd3dd-7f55-7c33-b2c7-66c6f7f14d20")},
++			{QStringLiteral("nonce"), QString::number(nonce, 16)},
++			{QStringLiteral("operation"), QStringLiteral("ROUTE_GESTURE_V1")},
++			{QStringLiteral("preset"),
++			 QJsonObject{{QStringLiteral("color"), QStringLiteral("#ff334e")},
++				 {QStringLiteral("opacity"), 1},
++				 {QStringLiteral("widthPixels"), 12},
++				 {QStringLiteral("dashPaintWidths"), 4},
++				 {QStringLiteral("dashGapWidths"), 1},
++				 {QStringLiteral("eraserWidthMultiplier"), 2},
++				 {QStringLiteral("canvasWidth"), 1200},
++				 {QStringLiteral("canvasHeight"), 800}}},
++			{QStringLiteral("problem"),
++			 QStringLiteral("318fd3dd-7f55-7c33-b2c7-66c6f7f14d20")},
++			{QStringLiteral("session"),
++			 QStringLiteral("01j5a7b8c9d0e1f2g3h4jkmnpq")},
++			{QStringLiteral("uid"),
++			 QStringLiteral("418fd3dd-7f55-7c33-b2c7-66c6f7f14d20")},
++			{QStringLiteral("username"),
++			 QStringLiteral("rockdev_editor_0000001")},
++		};
++		auto tokenFor = [](const QJsonObject &object) {
++			return QByteArray("1.") +
++				QJsonDocument(object).toJson(QJsonDocument::Compact).toBase64() +
++				"." + QByteArray(64, '\0').toBase64();
++		};
++
++		server::TopomareEditorScope scope;
++		server::AuthToken valid(tokenFor(payload));
++		QVERIFY(valid.validateTopomareEditorPayload(
++			QStringLiteral("rockdev-drawers"), nonce, scope, 1000));
++		QCOMPARE(scope.layerId, quint32(257));
++		QCOMPARE(scope.widthPixels, 12);
++
++		for(const QString &key : {QStringLiteral("drawing"), QStringLiteral("launch"),
++				 QStringLiteral("lease"), QStringLiteral("operation"),
++				 QStringLiteral("preset"), QStringLiteral("problem"),
++				 QStringLiteral("session")}) {
++			QJsonObject changed = payload;
++			changed.remove(key);
++			server::AuthToken token(tokenFor(changed));
++			QVERIFY(!token.validateTopomareEditorPayload(
++				QStringLiteral("rockdev-drawers"), nonce, scope, 1000));
++		}
++
++		QJsonObject extra = payload;
++		extra.insert(QStringLiteral("admin"), true);
++		server::AuthToken extraToken(tokenFor(extra));
++		QVERIFY(!extraToken.validateTopomareEditorPayload(
++			QStringLiteral("rockdev-drawers"), nonce, scope, 1000));
++
++		QJsonObject alteredPreset = payload;
++		QJsonObject preset = alteredPreset.value(QStringLiteral("preset")).toObject();
++		preset.insert(QStringLiteral("widthPixels"), 21);
++		alteredPreset.insert(QStringLiteral("preset"), preset);
++		server::AuthToken alteredToken(tokenFor(alteredPreset));
++		QVERIFY(!alteredToken.validateTopomareEditorPayload(
++			QStringLiteral("rockdev-drawers"), nonce, scope, 1000));
++	}
+ };
+ 
+ 
+ QTEST_MAIN(TestAuthToken)
+ #include "authtoken.moc"
+-
+diff --git a/src/libshared/util/authtoken.cpp b/src/libshared/util/authtoken.cpp
+index c966c1fe1fec6dc78d4b0044fb8a0627e8d52026..e888972ae7f2cd96ac86bc327a96f9f079d4bd94 100644
+--- a/src/libshared/util/authtoken.cpp
++++ b/src/libshared/util/authtoken.cpp
+@@ -3,8 +3,12 @@
+ #include "libshared/util/authtoken.h"
+ 
+ #include <QList>
++#include <QDateTime>
++#include <QJsonArray>
+ #include <QJsonDocument>
+ #include <QJsonObject>
++#include <QRegularExpression>
++#include <QSet>
+ 
+ #include <sodium.h>
+ 
+@@ -116,6 +120,148 @@ bool AuthToken::validatePayload(const QString &groupId, quint64 nonce) const
+ 	return true;
+ }
+ 
++bool AuthToken::validateTopomareEditorPayload(
++	const QString &groupId, quint64 nonce, TopomareEditorScope &out,
++	qint64 now) const
++{
++	out = TopomareEditorScope{};
++	if(groupId != QStringLiteral("rockdev-drawers") ||
++	   !validatePayload(groupId, nonce)) {
++		return false;
++	}
++
++	const QJsonObject object = payload();
++	static const QSet<QString> exactKeys = {
++		QStringLiteral("drawing"), QStringLiteral("exp"),
++		QStringLiteral("flags"), QStringLiteral("group"),
++		QStringLiteral("iat"), QStringLiteral("jti"),
++		QStringLiteral("launch"), QStringLiteral("layer"), QStringLiteral("lease"),
++		QStringLiteral("nonce"), QStringLiteral("operation"),
++		QStringLiteral("preset"), QStringLiteral("problem"),
++		QStringLiteral("session"), QStringLiteral("uid"),
++		QStringLiteral("username")};
++	auto objectKeys = [](const QJsonObject &value) {
++		QSet<QString> keys;
++		for(auto it = value.constBegin(); it != value.constEnd(); ++it) {
++			keys.insert(it.key());
++		}
++		return keys;
++	};
++	if(objectKeys(object) != exactKeys ||
++	   object.value(QStringLiteral("flags")).toArray() !=
++		   QJsonArray{QStringLiteral("WEB")} ||
++	   object.value(QStringLiteral("operation")).toString() !=
++		   QStringLiteral("ROUTE_GESTURE_V1")) {
++		return false;
++	}
++
++	static const QRegularExpression uuidPattern{QStringLiteral(
++		"^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")};
++	static const QRegularExpression ulidPattern{
++		QStringLiteral("^[0-7][0-9a-hjkmnp-tv-z]{25}$")};
++	static const QRegularExpression layerPattern{
++		QStringLiteral("^[1-9][0-9]{0,6}$")};
++	static const QRegularExpression usernamePattern{
++		QStringLiteral("^[a-z0-9_-]{22}$")};
++	static const QRegularExpression noncePattern{
++		QStringLiteral("^[1-9a-f][0-9a-f]{0,15}$")};
++	const QString drawing = object.value(QStringLiteral("drawing")).toString();
++	const QString session = object.value(QStringLiteral("session")).toString();
++	const QString problem = object.value(QStringLiteral("problem")).toString();
++	const QString launch = object.value(QStringLiteral("launch")).toString();
++	const QString lease = object.value(QStringLiteral("lease")).toString();
++	const QString tokenId = object.value(QStringLiteral("jti")).toString();
++	const QString uid = object.value(QStringLiteral("uid")).toString();
++	const QString layerText = object.value(QStringLiteral("layer")).toString();
++	const QString nonceText = object.value(QStringLiteral("nonce")).toString();
++	bool layerOk = false;
++	const uint layer = layerText.toUInt(&layerOk, 10);
++	if(!uuidPattern.match(drawing).hasMatch() ||
++	   !ulidPattern.match(session).hasMatch() ||
++	   !uuidPattern.match(problem).hasMatch() ||
++	   !uuidPattern.match(launch).hasMatch() ||
++	   !uuidPattern.match(lease).hasMatch() ||
++	   !uuidPattern.match(tokenId).hasMatch() ||
++	   !uuidPattern.match(uid).hasMatch() ||
++	   !usernamePattern
++			.match(object.value(QStringLiteral("username")).toString())
++			.hasMatch() ||
++	   !noncePattern.match(nonceText).hasMatch() ||
++	   nonceText != QString::number(nonce, 16) ||
++	   !layerPattern.match(layerText).hasMatch() || !layerOk || layer > 8388607u) {
++		return false;
++	}
++
++	const QJsonValue issuedValue = object.value(QStringLiteral("iat"));
++	const QJsonValue expiresValue = object.value(QStringLiteral("exp"));
++	if(!issuedValue.isDouble() || !expiresValue.isDouble()) {
++		return false;
++	}
++	const double issuedDouble = issuedValue.toDouble();
++	const double expiresDouble = expiresValue.toDouble();
++	const qint64 issued = qint64(issuedDouble);
++	const qint64 expires = qint64(expiresDouble);
++	if(double(issued) != issuedDouble || double(expires) != expiresDouble) {
++		return false;
++	}
++	if(now < 0) {
++		now = QDateTime::currentSecsSinceEpoch();
++	}
++	if(issued > now + 30 || issued < now - 150 || expires <= now ||
++	   expires <= issued || expires - issued > 120) {
++		return false;
++	}
++
++	const QJsonObject preset = object.value(QStringLiteral("preset")).toObject();
++	static const QSet<QString> presetKeys = {
++		QStringLiteral("color"), QStringLiteral("opacity"),
++		QStringLiteral("widthPixels"), QStringLiteral("dashPaintWidths"),
++		QStringLiteral("dashGapWidths"),
++		QStringLiteral("eraserWidthMultiplier"),
++		QStringLiteral("canvasWidth"), QStringLiteral("canvasHeight")};
++	const int width = preset.value(QStringLiteral("widthPixels")).toInt();
++	const int canvasWidth = preset.value(QStringLiteral("canvasWidth")).toInt();
++	const int canvasHeight = preset.value(QStringLiteral("canvasHeight")).toInt();
++	const auto isExactInt = [&preset](const QString &key, int expected) {
++		const QJsonValue value = preset.value(key);
++		return value.isDouble() && value.toInt(-1) == expected &&
++			value.toDouble() == expected;
++	};
++	if(objectKeys(preset) != presetKeys ||
++	   preset.value(QStringLiteral("color")).toString() !=
++		   QStringLiteral("#ff334e") ||
++	   !isExactInt(QStringLiteral("opacity"), 1) || width < 8 ||
++	   width > 20 ||
++	   preset.value(QStringLiteral("widthPixels")).toDouble() != width ||
++	   !isExactInt(QStringLiteral("dashPaintWidths"), 4) ||
++	   !isExactInt(QStringLiteral("dashGapWidths"), 1) ||
++	   !isExactInt(QStringLiteral("eraserWidthMultiplier"), 2) ||
++	   canvasWidth < 1 || canvasHeight < 1 ||
++	   canvasWidth > 1000000 || canvasHeight > 1000000 ||
++	   preset.value(QStringLiteral("canvasWidth")).toDouble() != canvasWidth ||
++	   preset.value(QStringLiteral("canvasHeight")).toDouble() != canvasHeight ||
++	   qint64(canvasWidth) * qint64(canvasHeight) > 20000000 ||
++	   !isExactInt(QStringLiteral("eraserWidthMultiplier"), 2)) {
++		return false;
++	}
++
++	out.drawingDocumentId = drawing;
++	out.sessionId = session;
++	out.problemId = problem;
++	out.launchId = launch;
++	out.leaseId = lease;
++	out.tokenId = tokenId;
++	out.layerId = layer;
++	out.expiresAt = expires;
++	out.widthPixels = width;
++	out.dashPaintWidths = 4;
++	out.dashGapWidths = 1;
++	out.eraserWidthMultiplier = 2;
++	out.canvasWidth = canvasWidth;
++	out.canvasHeight = canvasHeight;
++	return true;
++}
++
+ quint64 AuthToken::generateNonce()
+ {
+ 	if(sodium_init() < 0) {
+@@ -132,4 +278,3 @@ quint64 AuthToken::generateNonce()
+ }
+ 
+ }
+-
+diff --git a/src/libshared/util/authtoken.h b/src/libshared/util/authtoken.h
+index b24592c7d136d337f6eb3cd6504044a3c934c8c0..0f7e75dfe2d6e357995935d6dd6582961464286c 100644
+--- a/src/libshared/util/authtoken.h
++++ b/src/libshared/util/authtoken.h
+@@ -4,11 +4,30 @@
+ #define AUTHTOKEN_H
+ 
+ #include <QByteArray>
++#include <QString>
++#include <QtGlobal>
+ 
+ class QJsonObject;
+ 
+ namespace server {
+ 
++struct TopomareEditorScope {
++	QString drawingDocumentId;
++	QString sessionId;
++	QString problemId;
++	QString launchId;
++	QString leaseId;
++	QString tokenId;
++	quint32 layerId = 0;
++	qint64 expiresAt = 0;
++	int widthPixels = 0;
++	int dashPaintWidths = 0;
++	int dashGapWidths = 0;
++	int eraserWidthMultiplier = 0;
++	int canvasWidth = 0;
++	int canvasHeight = 0;
++};
++
+ /**
+  * @brief External signed authentication token verifier
+  *
+@@ -58,6 +77,15 @@ public:
+ 	 */
+ 	bool validatePayload(const QString &groupId, quint64 nonce) const;
+ 
++	/**
++	 * Validate the complete Rockdev problem-editor scope. The dedicated
++	 * Rockdev external-auth group must never degrade to Drawpile's historical
++	 * username/group-only validation.
++	 */
++	bool validateTopomareEditorPayload(
++		const QString &groupId, quint64 nonce, TopomareEditorScope &out,
++		qint64 now = -1) const;
++
+ 	/**
+ 	 * @brief Get the payload
+ 	 *
+@@ -88,4 +116,3 @@ private:
+ }
+ 
+ #endif
+-
+diff --git a/src/thinsrv/headless/headless.cpp b/src/thinsrv/headless/headless.cpp
+index 869f1ab998e818fcc8795a36cf2c10b6f8efaeeb..77e92197e702617d062a4b11489d6dac667cdc7d 100644
+--- a/src/thinsrv/headless/headless.cpp
++++ b/src/thinsrv/headless/headless.cpp
+@@ -11,6 +11,8 @@
+ #include <QCommandLineParser>
+ #include <QCoreApplication>
+ #include <QDir>
++#include <QFile>
++#include <QFileInfo>
+ #include <QSslSocket>
+ #include <QStringList>
+ #include <memory>
+@@ -232,6 +234,12 @@ bool start()
+ 			webadminOptionSuffix,
+ 		"user:password");
+ 	parser.addOption(webadminAuthOption);
++	QCommandLineOption webadminAuthFileOption(
++		"web-admin-auth-file",
++		"Read the web admin username and password from a private file" +
++			webadminOptionSuffix,
++		"path");
++	parser.addOption(webadminAuthFileOption);
+ 
+ 	// --web-admin-access <address/subnet>
+ 	QCommandLineOption webadminAccessOption(
+@@ -311,7 +319,7 @@ bool start()
+ 		   {
+ #ifndef HAVE_WEBADMIN
+ 			   {QStringLiteral("Libmicrohttpd"),
+-				{&webadminPortOption, &webadminAuthOption,
++				{&webadminPortOption, &webadminAuthOption, &webadminAuthFileOption,
+ 				 &webadminAccessOption, &webadminAllowedOriginOption}},
+ #endif
+ #ifndef HAVE_LIBSODIUM
+@@ -530,7 +538,30 @@ bool start()
+ 	int webadminPort = parser.value(webadminPortOption).toInt();
+ 	{
+ 		QString auth = parser.value(webadminAuthOption);
+-		if(auth.isEmpty()) {
++		const QString authFile = parser.value(webadminAuthFileOption);
++		if(!authFile.isEmpty()) {
++			if(!auth.isEmpty() || !qEnvironmentVariable("DRAWPILESRV_WEB_ADMIN_AUTH").isEmpty()) {
++				qCritical("Specify only one web admin credential source");
++				return false;
++			}
++			QFileInfo info(authFile);
++			QFile file(authFile);
++			if(info.isSymLink() || !info.isFile() || info.size() < 18 || info.size() > 1024 ||
++			   (info.permissions() & (QFileDevice::ReadGroup | QFileDevice::WriteGroup |
++				QFileDevice::ExeGroup | QFileDevice::ReadOther | QFileDevice::WriteOther |
++				QFileDevice::ExeOther)) || !file.open(QIODevice::ReadOnly)) {
++				qCritical("Invalid web admin credential file");
++				return false;
++			}
++			QByteArray value = file.readAll();
++			if(value.endsWith('\n')) value.chop(1);
++			if(value.endsWith('\r')) value.chop(1);
++			if(value.contains('\n') || value.contains('\r') || value.contains('\0')) {
++				qCritical("Invalid web admin credential file contents");
++				return false;
++			}
++			auth = QString::fromUtf8(value);
++		} else if(auth.isEmpty()) {
+ 			auth = qEnvironmentVariable("DRAWPILESRV_WEB_ADMIN_AUTH");
+ 		}
+ 		if(!auth.isEmpty()) {

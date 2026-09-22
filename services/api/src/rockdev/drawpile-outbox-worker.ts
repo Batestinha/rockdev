@@ -352,7 +352,6 @@ export class DrawpileOutboxWorker {
     if (
       context.document_state !== "PENDING_PROVISION" ||
       context.export_freeze_state !== "EDITABLE" ||
-      context.photo_freeze_state !== "FROZEN" ||
       context.photo_deleted ||
       context.blob_purged ||
       context.submission_archived ||

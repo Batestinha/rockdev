@@ -31,7 +31,7 @@ export function drawpileRouteLayerName(stableCodeValue: string, labelValue: stri
     .replace(/[\p{Cc}\p{Cf}\p{Cs}]+/gu, " ")
     .replace(/\s+/gu, " ")
     .trim();
-  if (!normalized) return stableCode;
+  if (!normalized || normalized === stableCode) return stableCode;
 
   let result = `${stableCode} `;
   for (const codePoint of normalized) {

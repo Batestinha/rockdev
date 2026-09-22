@@ -1,0 +1,117 @@
+import { z } from "zod";
+import { IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
+import { DrawpileLayerIdSchema, DrawpileSessionUlidSchema, DrawpileStableCodeSchema } from "./drawpile-command-agent.js";
+
+export const DrawingRevisionActiveLineSchema = z.object({
+  problemId: UuidSchema,
+  stableCode: DrawpileStableCodeSchema,
+  semanticLayerId: UuidSchema,
+  drawpileLayerId: z.string().regex(/^[1-9][0-9]{0,7}$/u),
+  metadataRevision: z.number().int().positive().safe(),
+}).strict();
+
+export const DrawingRevisionRetainedLineSchema = DrawingRevisionActiveLineSchema.extend({
+  active: z.boolean(),
+}).strict();
+
+function retainedLineIdentity(value: z.infer<typeof DrawingRevisionActiveLineSchema>): string {
+  return `${value.problemId}\0${value.stableCode}\0${value.semanticLayerId}\0${value.drawpileLayerId}\0${value.metadataRevision}`;
+}
+
+function validateLineSelection(
+  value: { activeLines: Array<z.infer<typeof DrawingRevisionActiveLineSchema>>;
+    retainedLines: Array<z.infer<typeof DrawingRevisionRetainedLineSchema>> },
+  context: z.RefinementCtx,
+): void {
+  const selected = value.retainedLines.filter((line) => line.active)
+    .map(retainedLineIdentity).sort();
+  const active = value.activeLines.map(retainedLineIdentity).sort();
+  if (new Set(value.retainedLines.map((line) => line.problemId)).size !== value.retainedLines.length ||
+      selected.length !== active.length || selected.some((identity, index) => identity !== active[index])) {
+    context.addIssue({ code: z.ZodIssueCode.custom,
+      message: "active drawing lines must be the exact active subset of retained lines" });
+  }
+}
+
+export const DrawingRevisionRequestSchema = z.object({
+  schemaVersion: z.literal(1),
+  idempotencyKey: z.string().min(1).max(255),
+  drawingDocumentId: UuidSchema,
+  drawpileSessionUlid: DrawpileSessionUlidSchema,
+  requestedAt: IsoDateTimeSchema,
+  activeLines: z.array(DrawingRevisionActiveLineSchema).max(256),
+  retainedLines: z.array(DrawingRevisionRetainedLineSchema).max(256),
+}).strict().superRefine(validateLineSelection);
+export type DrawingRevisionRequest = z.infer<typeof DrawingRevisionRequestSchema>;
+
+export const DrawingRevisionResultSchema = z.object({
+  schemaVersion: z.literal(1),
+  idempotencyKey: z.string().min(1).max(255),
+  drawingDocumentId: UuidSchema,
+  drawpileSessionUlid: DrawpileSessionUlidSchema,
+  requestedAt: IsoDateTimeSchema,
+  cutResetStartId: z.number().int().nonnegative().max(4_294_967_295),
+  cutHistoryPosition: z.number().int().nonnegative().max(4_294_967_295),
+  recordingPrefixSha256: Sha256Schema,
+  activeLines: z.array(DrawingRevisionActiveLineSchema).max(256),
+  retainedLines: z.array(DrawingRevisionRetainedLineSchema).max(256),
+  renderedObjectKey: z.string().regex(/^sha256\/[a-f0-9]{2}\/[a-f0-9]{64}$/u),
+  renderedPngSha256: Sha256Schema,
+  renderedPngByteSize: z.number().int().positive().safe(),
+  verificationResult: z.record(z.string(), z.unknown()),
+  verifiedAt: IsoDateTimeSchema,
+}).strict().superRefine(validateLineSelection);
+export type DrawingRevisionResult = z.infer<typeof DrawingRevisionResultSchema>;
+
+export const DrawingRevisionCheckpointSchema = z.object({
+  schemaVersion: z.literal(1),
+  idempotencyKey: z.string().min(1).max(255),
+  drawingDocumentId: UuidSchema,
+  drawpileSessionUlid: DrawpileSessionUlidSchema,
+  checkpointNonce: Sha256Schema,
+  recordingFileName: z.string().regex(/^\.topomare-export-[0-7][0-9a-hjkmnp-tv-z]{25}-[a-f0-9]{64}\.dprec$/u),
+  recordingByteSize: z.number().int().positive().max(536_870_912),
+  recordingSha256: Sha256Schema,
+  policyBindingSha256: Sha256Schema,
+  resetStartId: z.number().int().positive().max(4_294_967_295),
+  firstHistoryPosition: z.number().int().nonnegative().max(4_294_967_295),
+  historyPosition: z.number().int().nonnegative().max(4_294_967_295),
+  sealedAt: IsoDateTimeSchema,
+  activeLines: z.array(DrawingRevisionActiveLineSchema).max(256),
+  retainedLines: z.array(DrawingRevisionRetainedLineSchema).max(256),
+  provisionEvidence: z.object({
+    sessionAlias: z.string().regex(/^topo-[0-9a-f]{19}$/u),
+    photoLayerId: DrawpileLayerIdSchema,
+    backgroundBlobSha256: Sha256Schema,
+    backgroundPixelSha256: Sha256Schema,
+    adminDescriptionSha256: Sha256Schema,
+    bootstrapContractSha256: Sha256Schema,
+  }).strict(),
+  verification: z.object({
+    durableSynchronized: z.literal(true),
+    editingFrozen: z.literal(false),
+    exactActiveLineMapping: z.literal(true),
+  }).strict(),
+}).strict().superRefine((value, context) => {
+  validateLineSelection(value, context);
+  if (value.recordingFileName !==
+      `.topomare-export-${value.drawpileSessionUlid}-${value.checkpointNonce}.dprec` ||
+      value.historyPosition < value.firstHistoryPosition) {
+    context.addIssue({ code: z.ZodIssueCode.custom, message: "revision checkpoint identity differs" });
+  }
+});
+export type DrawingRevisionCheckpoint = z.infer<typeof DrawingRevisionCheckpointSchema>;
+
+export const DrawingRevisionReleaseRequestSchema = z.object({
+  schemaVersion: z.literal(1),
+  idempotencyKey: z.string().min(1).max(255),
+  drawingDocumentId: UuidSchema,
+  drawpileSessionUlid: DrawpileSessionUlidSchema,
+  checkpointNonce: Sha256Schema,
+}).strict();
+export type DrawingRevisionReleaseRequest = z.infer<typeof DrawingRevisionReleaseRequestSchema>;
+
+export const DrawingRevisionReleaseResponseSchema = DrawingRevisionReleaseRequestSchema.extend({
+  released: z.literal(true),
+}).strict();
+export type DrawingRevisionReleaseResponse = z.infer<typeof DrawingRevisionReleaseResponseSchema>;

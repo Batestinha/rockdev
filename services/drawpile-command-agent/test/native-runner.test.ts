@@ -10,6 +10,7 @@ import {
 } from "../src/native-runner.js";
 import {
   buildNativeProvisionEnvelope,
+  buildNativeRevisionCheckpointEnvelope,
   buildNativeRouteLayerEnvelope,
 } from "../src/native-contract.js";
 import { exportFreezeFixture, provisionFixture, routeFixture } from "./fixtures.js";
@@ -99,6 +100,40 @@ describe("native Drawpile subprocess boundary", () => {
       adminDescriptionSha256: provision.response.adminDescriptionSha256,
       bootstrapContractSha256: provision.response.bootstrapContractSha256,
     })).toThrow();
+  });
+
+  it("constructs a non-freezing checkpoint for a topo with no active problem layers", async () => {
+    const provision = await provisionFixture();
+    const envelope = buildNativeRevisionCheckpointEnvelope({
+      schemaVersion: 1,
+      idempotencyKey: "drawing-revision:018fd3dd-7f55-7c33-b2c7-66c6f7f14d20:8",
+      drawingDocumentId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
+      drawpileSessionUlid: "01j5a7b8c9d0e1f2g3h4jkmnpq",
+      requestedAt: "2026-09-21T12:00:00.000Z",
+      activeLines: [],
+      retainedLines: [{
+        problemId: "118fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
+        stableCode: "R004",
+        semanticLayerId: "218fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
+        drawpileLayerId: "257",
+        metadataRevision: 3,
+        active: false,
+      }],
+    }, {
+      sessionAlias: provision.response.sessionAlias,
+      photoLayerId: provision.response.photoLayerId,
+      backgroundBlobSha256: provision.response.backgroundBlobSha256,
+      backgroundPixelSha256: provision.response.backgroundPixelSha256,
+      adminDescriptionSha256: provision.response.adminDescriptionSha256,
+      bootstrapContractSha256: provision.response.bootstrapContractSha256,
+    }, readFileSync(new URL("./fixtures/test-tls-certificate.pem", import.meta.url)));
+
+    expect(envelope.operation).toBe("revision-checkpoint");
+    expect(envelope.request.lineMappings).toEqual([expect.objectContaining({
+      lineId: "118fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
+      stableCode: "R004",
+      drawpileLayerId: 257,
+    })]);
   });
 });
 

@@ -191,7 +191,19 @@ export async function assertDrawpileExportRuntimeIntegrity(input: {
 export class NativeDrawpileExportVerifier {
   readonly #publicKey;
 
-  constructor(private readonly config: DrawpileExportWorkerConfig) {
+  constructor(private readonly config: Pick<DrawpileExportWorkerConfig,
+    | "artifactRoot"
+    | "recordingRoot"
+    | "nativeExecutable"
+    | "nativeSha256"
+    | "protocolSha256"
+    | "signingKey"
+    | "signingKeyId"
+    | "workerInstanceId"
+    | "maximumRecordingBytes"
+    | "maximumArtifactBytes"
+    | "requestTimeoutMs"
+  >) {
     try {
       const privateKey = createPrivateKey(config.signingKey);
       if (privateKey.asymmetricKeyType !== "ed25519") throw new Error("key type");
@@ -360,7 +372,9 @@ export class NativeDrawpileExportVerifier {
         photoLayerId: claim.photo_drawpile_layer_id,
       },
       expectedAdminDescriptionSha256: claim.expected_admin_description_sha256,
-      activeLines: claim.line_set,
+      retainedLines: claim.line_set.map(({ active: _active, ...line }) => line),
+      activeLineIds: claim.line_set.filter((line) => line.active !== false)
+        .map((line) => line.lineId),
       attributedContributions: claim.contribution_set,
       annotationPolicy: "REJECT_AT_EXPORT",
       putImagePolicy: "OPERATOR_ONLY",

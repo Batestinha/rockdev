@@ -7,6 +7,7 @@ import {
   DrawpileRouteLayerRenameAgentRequestSchema,
   DrawpileTopoContributionAgentRequestSchema,
   DrawpileSessionUlidSchema,
+  DrawingRevisionRequestSchema,
   Sha256Schema,
   UuidSchema,
   type DrawpileDocumentProvisionAgentRequest,
@@ -14,6 +15,7 @@ import {
   type DrawpileRouteLayerAgentRequest,
   type DrawpileRouteLayerRenameAgentRequest,
   type DrawpileTopoContributionAgentRequest,
+  type DrawingRevisionRequest,
 } from "@topomare/rockdev-contracts";
 import type { DecodedCanonicalImage } from "@topomare/rockdev-pixel-decoder";
 import { createHash, X509Certificate } from "node:crypto";
@@ -186,6 +188,15 @@ export const NativeExportFreezeEnvelopeSchema = z
   })
   .strict();
 
+export const NativeRevisionCheckpointEnvelopeSchema = NativeExportFreezeEnvelopeSchema.extend({
+  operation: z.literal("revision-checkpoint"),
+  request: NativeExportFreezeEnvelopeSchema.shape.request.extend({
+    lineMappings: z.array(
+      NativeExportFreezeEnvelopeSchema.shape.request.shape.lineMappings.element,
+    ).max(256),
+  }).strict(),
+}).strict();
+
 export const NativeProvisionResultSchema = z.discriminatedUnion("status", [
   z
     .object({
@@ -322,11 +333,38 @@ export const NativeExportFreezeResultSchema = z.discriminatedUnion("status", [
     .strict(),
 ]);
 
+export const NativeRevisionCheckpointResultSchema = z.discriminatedUnion("status", [
+  z.object({
+    schemaVersion: z.literal(1),
+    operation: z.literal("revision-checkpoint"),
+    status: z.literal("succeeded"),
+    drawpileSessionUlid: DrawpileSessionUlidSchema,
+    exportNonce: Sha256Schema,
+    recordingFileName: z.string().min(1).max(255),
+    recordingByteSize: z.number().int().min(1).max(536_870_912),
+    recordingSha256: Sha256Schema,
+    policyBindingSha256: Sha256Schema,
+    resetStartId: z.number().int().min(1).max(4_294_967_295),
+    firstHistoryPosition: z.number().int().min(0).max(4_294_967_295),
+    historyPosition: z.number().int().min(0).max(4_294_967_295),
+    sealedAt: z.string().datetime({ offset: true }),
+    durableSynchronized: z.literal(true),
+    editingFrozen: z.literal(false),
+  }).strict(),
+  z.object({
+    schemaVersion: z.literal(1),
+    operation: z.literal("revision-checkpoint"),
+    status: z.literal("rejected"),
+    code: z.string().min(1).max(100),
+  }).strict(),
+]);
+
 export type NativeProvisionEnvelope = z.infer<typeof NativeProvisionEnvelopeSchema>;
 export type NativeRouteLayerRenameEnvelope = z.infer<typeof NativeRouteLayerRenameEnvelopeSchema>;
 export type NativeRouteLayerEnvelope = z.infer<typeof NativeRouteLayerEnvelopeSchema>;
 export type NativeContributionEnvelope = z.infer<typeof NativeContributionEnvelopeSchema>;
 export type NativeExportFreezeEnvelope = z.infer<typeof NativeExportFreezeEnvelopeSchema>;
+export type NativeRevisionCheckpointEnvelope = z.infer<typeof NativeRevisionCheckpointEnvelopeSchema>;
 export type NativeProbeEnvelope = z.infer<typeof NativeProbeEnvelopeSchema>;
 type NativeProvisionEvidence = z.infer<typeof ProvisionEvidenceSchema>;
 export interface ProvisionEvidence extends NativeProvisionEvidence {
@@ -337,6 +375,7 @@ export type NativeRouteLayerRenameResult = z.infer<typeof NativeRouteLayerRename
 export type NativeRouteLayerResult = z.infer<typeof NativeRouteLayerResultSchema>;
 export type NativeContributionResult = z.infer<typeof NativeContributionResultSchema>;
 export type NativeExportFreezeResult = z.infer<typeof NativeExportFreezeResultSchema>;
+export type NativeRevisionCheckpointResult = z.infer<typeof NativeRevisionCheckpointResultSchema>;
 
 export function buildNativeProbeEnvelope(): NativeProbeEnvelope {
   return NativeProbeEnvelopeSchema.parse({
@@ -562,6 +601,127 @@ export function buildNativeExportFreezeEnvelope(
   });
 }
 
+export function buildNativeRevisionCheckpointEnvelope(
+  requestValue: DrawingRevisionRequest,
+  provisionEvidence: ProvisionEvidence,
+  serverCertificate: Buffer,
+): NativeRevisionCheckpointEnvelope {
+  const request = DrawingRevisionRequestSchema.parse(requestValue);
+  const identityDigest = sha256(Buffer.from(
+    `TOPOMARE_DRAWPILE_REVISION_ID_V1\n${request.idempotencyKey}\n` +
+      `${request.drawingDocumentId}\n${request.drawpileSessionUlid}\n`,
+    "utf8",
+  ));
+  const deterministicUuid = `${identityDigest.slice(0, 8)}-${identityDigest.slice(8, 12)}-` +
+    `5${identityDigest.slice(13, 16)}-a${identityDigest.slice(17, 20)}-${identityDigest.slice(20, 32)}`;
+  const idempotencyKey = `drawpile-export:${deterministicUuid}`;
+  const { backgroundBlobSha256, ...nativeProvisionEvidence } = provisionEvidence;
+  const evidence = ProvisionEvidenceSchema.parse(nativeProvisionEvidence);
+  const verifiedBackgroundBlobSha256 = Sha256Schema.parse(backgroundBlobSha256);
+  let certificateSha256: string;
+  try {
+    certificateSha256 = createHash("sha256")
+      .update(new X509Certificate(serverCertificate).raw)
+      .digest("hex");
+  } catch {
+    throw new Error("native revision-checkpoint certificate is invalid");
+  }
+  const lineMappings = request.retainedLines.map((line) => ({
+    lineId: line.problemId,
+    semanticLayerId: line.semanticLayerId,
+    stableCode: line.stableCode,
+    layerName: line.stableCode,
+    drawpileLayerId: DrawpileLayerIdSchema.parse(Number(line.drawpileLayerId)),
+  }));
+  const lineMappingSha256 = sha256(canonicalExportLineMappings(lineMappings));
+  const contributionMappings: NativeContributionMapping[] = [];
+  const contributionMappingSha256 = sha256(
+    canonicalExportContributionMappings(contributionMappings),
+  );
+  const exportNonce = sha256(Buffer.from(
+    `TOPOMARE_DRAWPILE_EXPORT_CUT_V1\n${deterministicUuid}\n` +
+      `${request.drawingDocumentId}\n${request.drawpileSessionUlid}\n`,
+    "utf8",
+  ));
+  const nativeRequest = {
+    schemaVersion: 1 as const,
+    commandTopic: "drawpile.export.freeze" as const,
+    exportJobId: deterministicUuid,
+    drawingExportBundleId: deterministicUuid,
+    idempotencyKey,
+    payloadSha256: "0".repeat(64),
+    drawingDocumentId: request.drawingDocumentId,
+    drawpileSessionUlid: request.drawpileSessionUlid,
+    sessionAlias: evidence.sessionAlias,
+    exportNonce,
+    lineMappings,
+    lineMappingSha256,
+    contributionMappings,
+    contributionMappingSha256,
+    expectedPolicy: {
+      photoLayerId: 1 as const,
+      backgroundBlobSha256: verifiedBackgroundBlobSha256,
+      backgroundPixelSha256: evidence.backgroundPixelSha256,
+      adminDescriptionSha256: evidence.adminDescriptionSha256,
+      bootstrapContractSha256: evidence.bootstrapContractSha256,
+      routeBrushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY" as const,
+      annotationPolicy: "REJECT_AT_EXPORT" as const,
+      putImagePolicy: "OPERATOR_ONLY" as const,
+    },
+  };
+  nativeRequest.payloadSha256 = sha256(canonicalExportPayload({
+    operation: "revision-checkpoint",
+    serverCertificateSha256: certificateSha256,
+    ...nativeRequest,
+  }));
+  return NativeRevisionCheckpointEnvelopeSchema.parse({
+    schemaVersion: 1,
+    operation: "revision-checkpoint",
+    server: {
+      url: DRAWPILE_SERVER_URL,
+      accountUsername: DRAWPILE_AGENT_ACCOUNT,
+      certificateSha256,
+    },
+    request: nativeRequest,
+    limits: {
+      maximumRecordingBytes: 536_870_912,
+      maximumCanvasPixels: 20_000_000,
+      maximumLineMappings: 256,
+      maximumContributionMappings: 4_096,
+    },
+  });
+}
+
+export function buildNativeRevisionReleaseEnvelope(
+  request: DrawingRevisionRequest,
+  provisionEvidence: ProvisionEvidence,
+  checkpointNonce: string,
+  serverCertificate: Buffer,
+): unknown {
+  const checkpoint = buildNativeRevisionCheckpointEnvelope(
+    request,
+    provisionEvidence,
+    serverCertificate,
+  );
+  if (checkpoint.request.exportNonce !== Sha256Schema.parse(checkpointNonce)) {
+    throw new Error("revision release nonce differs from its deterministic checkpoint");
+  }
+  const release = {
+    ...checkpoint,
+    operation: "release-export",
+    request: {
+      ...checkpoint.request,
+      commandTopic: "drawpile.export.release",
+    },
+  };
+  release.request.payloadSha256 = sha256(canonicalExportPayload({
+    operation: release.operation,
+    serverCertificateSha256: release.server.certificateSha256,
+    ...release.request,
+  }));
+  return release;
+}
+
 interface NativeLineMapping {
   lineId: string;
   semanticLayerId: string;
@@ -622,7 +782,7 @@ function canonicalExportContributionMappings(
   return Buffer.concat(chunks);
 }
 
-function canonicalExportPayload(input: {
+export function canonicalExportPayload(input: {
   operation: string;
   commandTopic: string;
   serverCertificateSha256: string;

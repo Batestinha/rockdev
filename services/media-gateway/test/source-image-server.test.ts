@@ -438,6 +438,35 @@ describe("private source image routes", () => {
     });
     const { receiptSha256, ...receiptBody } = sourceReceipt;
     expect(receiptSha256).toBe(canonicalSha256(receiptBody));
+    const revisionCopyRequest: CatalogMediaCopyRequestV1 = {
+      schemaVersion: 1,
+      requestId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2f",
+      proposalId: copyRequest.proposalId,
+      topoLocalRef: "west-wall-revision",
+      source: {
+        kind: "DRAWPILE_REVISION_PNG",
+        drawingDocumentId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d30",
+        drawingRevisionId: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d31",
+        revisionNumber: 2,
+        objectKey: receipt.object.objectKey,
+        sha256: receipt.object.sha256,
+        byteSize: receipt.object.byteSize,
+        mimeType: "image/png",
+        recordingPrefixSha256: "b".repeat(64),
+        snapshotSha256: "c".repeat(64),
+        lineMappingSha256: "d".repeat(64),
+      },
+    };
+    const revisionRead = await server.inject({
+      method: "POST",
+      url: `/internal/v1/catalog-source/${revisionCopyRequest.requestId}`,
+      headers: { authorization: `Bearer ${tokens.rockdb}` },
+      payload: { schemaVersion: 1, contract: "topomare.rockdev.catalog-source.v1", copyRequest: revisionCopyRequest },
+    });
+    expect(revisionRead.statusCode).toBe(200);
+    expect(revisionRead.rawPayload).toEqual(bytes);
+    expect(decodeCatalogSourceReceipt(revisionRead.headers["x-topomare-rockdev-source-receipt"]))
+      .toMatchObject({ requestId: revisionCopyRequest.requestId, copyRequestSha256: canonicalSha256(revisionCopyRequest), sha256 });
     await server.close();
   });
 

@@ -2,8 +2,6 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
   CharacteristicReadValueSchema,
-  deriveTopoLayerLabel,
-  drawpileRouteLayerName,
   RockdevLineCreateRequestSchema,
   RockdevLineCreateResponseSchema,
   RockdevLineUpdateRequestSchema,
@@ -71,6 +69,12 @@ export interface RockdevMediaGateway {
     objectKey: string;
     sha256: string;
   }): Promise<{ url: string; expiresAt: string }>;
+  authorizeComposite?(input: {
+    photoId: string;
+    revisionId: string;
+    objectKey: string;
+    sha256: string;
+  }): Promise<{ url: string; expiresAt: string }>;
 }
 
 export type RockdevMediaGatewayRejectionCode =
@@ -121,7 +125,10 @@ type MediaErrorCode =
   | "upload_expired"
   | "upload_terminal"
   | "upload_verification_failed"
-  | "media_gateway_unavailable";
+  | "media_gateway_unavailable"
+  | "editor_conflict"
+  | "editor_launch_expired"
+  | "archive_conflict";
 
 export class RockdevPhotoPolicyError extends Error {
   constructor(
@@ -184,7 +191,7 @@ interface LineRow {
   semantic_layer_id: string;
   drawpile_layer_id: string | null;
   label: string;
-  problem_name: string;
+  problem_name: string | null;
   grade_system: string | null;
   grade_value: string | null;
   description: string | null;
@@ -424,8 +431,8 @@ export class RockdevPhotoService {
               capturedAt: photo.captured_at.toISOString(),
               frozen: photo.freeze_state === "FROZEN",
               uploadedByCurrentUser: photo.uploader_user_id === actorUserId,
-              canDelete: isAdmin || (canDeleteOwn &&
-                photo.uploader_user_id === actorUserId && photo.freeze_state === "AVAILABLE"),
+              canDelete: drawing === undefined && (isAdmin || (canDeleteOwn &&
+                photo.uploader_user_id === actorUserId && photo.freeze_state === "AVAILABLE")),
               canStartTopo: canDrawTopo && target.available && drawing === undefined,
               ...(drawing ? {
                 drawing: {
@@ -1056,7 +1063,6 @@ export class RockdevPhotoService {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const drawingDocumentId = UuidSchema.parse(drawingDocumentIdInput);
     const request = RockdevLineCreateRequestSchema.parse(requestInput);
-    const label = deriveTopoLayerLabel(request.problemName);
     await this.requirePermission(actorUserId, "rockdev.topo.draw");
     const requestSha256 = this.requestDigest("TOPO_LINE_CREATED", {
       drawingDocumentId,
@@ -1097,7 +1103,6 @@ export class RockdevPhotoService {
       }
       const document = await client.query<{
         state: "PENDING_PROVISION" | "ACTIVE" | "ARCHIVED" | "FAILED";
-        export_freeze_state: "EDITABLE" | "FREEZING" | "FROZEN";
         photo_deleted_at: Date | null;
         submission_archived_at: Date | null;
         blob_purged_at: Date | null;
@@ -1107,7 +1112,7 @@ export class RockdevPhotoService {
         v2_ancestor_blocked: boolean;
       }>(
         `
-          SELECT document.state, document.export_freeze_state,
+          SELECT document.state,
                  photo.deleted_at AS photo_deleted_at,
                  submission.archived_at AS submission_archived_at,
                  blob.purged_at AS blob_purged_at,
@@ -1131,7 +1136,6 @@ export class RockdevPhotoService {
       }
       if (
         (target.state !== "PENDING_PROVISION" && target.state !== "ACTIVE") ||
-        target.export_freeze_state !== "EDITABLE" ||
         target.photo_deleted_at !== null ||
         target.submission_archived_at !== null ||
         target.blob_purged_at !== null ||
@@ -1142,9 +1146,13 @@ export class RockdevPhotoService {
       ) {
         throw new RockdevPhotoPolicyError(
           "drawing_unavailable",
-          "Unavailable, deleted, busted, failed, or export-frozen drawings cannot accept lines",
+          "Unavailable, deleted, busted, or failed drawings cannot accept problems",
         );
       }
+      const stableCode = (await client.query<{ stable_code: string }>(
+        "SELECT 'R' || lpad(nextval('rockdev.topo_line_code_sequence')::text, 6, '0') AS stable_code",
+      )).rows[0]?.stable_code;
+      if (!stableCode) throw new Error("topo problem stable code allocation failed");
       const inserted = await client.query<{
         id: string;
         stable_code: string;
@@ -1152,17 +1160,17 @@ export class RockdevPhotoService {
       }>(
         `
           INSERT INTO rockdev.topo_lines (
-            drawing_document_id, mutation_id, request_sha256, label,
+            drawing_document_id, mutation_id, request_sha256, stable_code, label,
             problem_name, grade_system, grade_value, description,
             target_catalog_entity_id, base_catalog_version, created_by
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+          ) VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11)
           RETURNING id, stable_code, semantic_layer_id
         `,
         [
           drawingDocumentId,
           request.mutationId,
           requestSha256,
-          label,
+          stableCode,
           request.problemName,
           request.gradeSystem ?? null,
           request.gradeValue ?? null,
@@ -1201,8 +1209,8 @@ export class RockdevPhotoService {
         lineId: line.id,
         stableCode: line.stable_code,
         semanticLayerId: line.semantic_layer_id,
-        label,
-        layerName: drawpileRouteLayerName(line.stable_code, label),
+        label: line.stable_code,
+        layerName: line.stable_code,
         brushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY",
         idempotencyKey: `drawpile-layer:${line.id}`,
       });
@@ -1263,44 +1271,34 @@ export class RockdevPhotoService {
       if (!line || line.state !== "ACTIVE") throw new RockdevPhotoPolicyError("line_not_found", "Active problem was not found");
       const revision = this.safeInteger(line.metadata_revision, "Metadata revision");
       if (revision !== request.expectedRevision) throw new RockdevPhotoPolicyError("metadata_revision_conflict", "This problem changed. Reload its details before saving again.");
-      if (line.pending_rename_id && request.problemName !== line.problem_name) {
-        throw new RockdevPhotoPolicyError("layer_rename_pending", "The previous name change is still being applied to Drawpile. Try again when it finishes.");
-      }
-      const desiredLabel = deriveTopoLayerLabel(request.problemName);
-      const renameId = document.export_freeze_state === "EDITABLE" && desiredLabel !== line.label && !line.pending_rename_id
-        ? randomUUID() : line.pending_rename_id;
-      if (renameId && !line.pending_rename_id) {
-        await client.query(`INSERT INTO rockdev.topo_line_rename_jobs
-          (id,line_id,drawing_document_id,previous_label,requested_label,metadata_revision,requested_by)
-          VALUES($1,$2,$3,$4,$5,$6,$7)`, [renameId,lineId,document.id,line.label,desiredLabel,revision+1,actorUserId]);
-
-      }
       await client.query(`UPDATE rockdev.topo_lines SET problem_name=$2,grade_system=$3,grade_value=$4,
-        description=$5,metadata_revision=metadata_revision+1,pending_rename_id=$6 WHERE id=$1`,
+        description=$5,metadata_revision=metadata_revision+1 WHERE id=$1`,
         [lineId,request.problemName,request.gradeValue === null ? null : "Font",
-        request.gradeValue,request.description,renameId]);
-      if (renameId && !line.pending_rename_id) {
-        await this.enqueue(client,"drawpile.route_layer.rename",document.id,{
-          drawingDocumentId:document.id,lineId,renameId,stableCode:line.stable_code,
-          semanticLayerId:line.semantic_layer_id,label:line.label,newLabel:desiredLabel,
-          layerName:drawpileRouteLayerName(line.stable_code,line.label),
-          newLayerName:drawpileRouteLayerName(line.stable_code,desiredLabel),
-          idempotencyKey:`drawpile-rename:${renameId}`,
-        });
-      }
+        request.gradeValue,request.description]);
       await client.query(`UPDATE rockdev.boulders AS boulder SET aggregate_revision=boulder.aggregate_revision+1
         FROM rockdev.photo_submissions AS submission
         JOIN rockdev.protected_photos AS photo ON photo.submission_id=submission.id
         JOIN rockdev.drawing_documents AS document ON document.photo_id=photo.id
         WHERE document.id=$1 AND boulder.id=submission.boulder_id`, [document.id]);
-      const response = RockdevLineUpdateResponseSchema.parse({lineId,metadataRevision:revision+1,renamePending:renameId !== null,replayed:false});
+      const response = RockdevLineUpdateResponseSchema.parse({lineId,metadataRevision:revision+1,renamePending:false,replayed:false});
       await client.query(`INSERT INTO rockdev.topo_line_metadata_mutations
         (actor_user_id,mutation_id,line_id,request_sha256,response_snapshot) VALUES($1,$2,$3,$4,$5::jsonb)`,
         [actorUserId,request.mutationId,lineId,requestSha256,JSON.stringify(response)]);
       await this.audit(client,actorUserId,"rockdev.topo.line.updated",lineId,{drawingDocumentId:document.id,
         mutationId:request.mutationId,previousRevision:revision,metadataRevision:revision+1,
         problemName:request.problemName,gradeValue:request.gradeValue,description:request.description,
-        renameId, frozenLayerPreserved:document.export_freeze_state !== "EDITABLE"});
+        stableLayerTitle:line.stable_code});
+      // Metadata changes are part of the same immutable drawing revision as pixels. If an
+      // editor is present, its final disconnect queues the coalesced revision instead.
+      await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
+        SELECT 'drawing.revision.reconcile',$1::uuid,jsonb_build_object(
+          'drawingDocumentId',$1::uuid,'requestedBy',$2::uuid,'reason','METADATA_CHANGED',
+          'idempotencyKey','drawing-revision:'||$1::text||':metadata:'||$3::text)
+        WHERE NOT EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease
+          WHERE lease.drawing_document_id=$1::uuid AND lease.released_at IS NULL)
+          AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending
+            WHERE pending.topic='drawing.revision.reconcile' AND pending.aggregate_id=$1::uuid
+              AND pending.delivered_at IS NULL)`,[document.id,actorUserId,revision+1]);
       await client.query("COMMIT");
       return response;
     } catch (error) {
@@ -1332,12 +1330,11 @@ export class RockdevPhotoService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
-      const photoResult = await client.query<ProtectedPhotoRow>(
+      const photoResult = await client.query<ProtectedPhotoRow & { topo_evidence_exists: boolean }>(
         `
-          SELECT id, blob_id, uploader_user_id, freeze_state, deleted_at
-          FROM rockdev.protected_photos
-          WHERE id = $1
-          FOR UPDATE
+          SELECT photo.id, photo.blob_id, photo.uploader_user_id, photo.freeze_state, photo.deleted_at,
+            EXISTS(SELECT 1 FROM rockdev.drawing_documents document WHERE document.photo_id=photo.id) topo_evidence_exists
+          FROM rockdev.protected_photos photo WHERE photo.id = $1 FOR UPDATE
         `,
         [photoId],
       );
@@ -1346,6 +1343,12 @@ export class RockdevPhotoService {
         throw new RockdevPhotoPolicyError("photo_not_found", "Protected photo was not found");
       }
       const isAdmin = adminDecision.allowed;
+      if (photo.topo_evidence_exists) {
+        throw new RockdevPhotoPolicyError(
+          "photo_frozen",
+          "A photo referenced by retained topo evidence cannot be deleted",
+        );
+      }
       if (!isAdmin) {
         if (!ownDecision.allowed) {
           throw new RockdevPhotoPolicyError(
@@ -1359,12 +1362,6 @@ export class RockdevPhotoService {
           throw new RockdevPhotoPolicyError(
             "not_photo_uploader",
             "Only the uploader or a Rockdev administrator may delete this photo",
-          );
-        }
-        if (photo.freeze_state === "FROZEN") {
-          throw new RockdevPhotoPolicyError(
-            "photo_frozen",
-            "Only a Rockdev administrator may delete a photo after topo work begins",
           );
         }
       }
@@ -1390,7 +1387,7 @@ export class RockdevPhotoService {
         blobId: photo.blob_id,
         reason,
         adminOverride: isAdmin,
-        frozen: photo.freeze_state === "FROZEN",
+        topoEvidenceExists: false,
       });
       await this.enqueue(client, "rockdev.photo.deleted", photo.id, {
         photoId: photo.id,

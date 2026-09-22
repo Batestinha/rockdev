@@ -2,6 +2,8 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import {
   DrawpileCommandAgentContractSchema,
   DrawpileCommandIdempotencyKeySchema,
+  DrawingRevisionRequestSchema,
+  Sha256Schema,
 } from "@topomare/rockdev-contracts";
 import Fastify, {
   LogController,
@@ -18,6 +20,10 @@ import {
   type CommandProcessor,
   IdempotencyConflictError,
 } from "./processor.js";
+import {
+  RevisionCheckpointRejectedError,
+  type DrawpileRevisionCoordinator,
+} from "./revision-coordinator.js";
 
 const IdempotencyParametersSchema = z
   .object({ idempotencyKey: DrawpileCommandIdempotencyKeySchema })
@@ -60,6 +66,7 @@ export interface DrawpileCommandAgentServerOptions {
   >;
   processor: CommandProcessor;
   readinessProbe: () => Promise<typeof REQUIRED_DRAWPILE_SERVER_CAPABILITY>;
+  revisionCoordinator: Pick<DrawpileRevisionCoordinator, "checkpoint" | "release">;
 }
 
 export function createDrawpileCommandAgentServer(
@@ -143,6 +150,44 @@ export function createDrawpileCommandAgentServer(
     },
   );
 
+  server.post(
+    "/v1/revisions/checkpoint",
+    { bodyLimit: 262_144, onRequest: authorize(options.config.serviceToken) },
+    async (request, reply) => {
+      requireJson(request);
+      const input = DrawingRevisionRequestSchema.parse(request.body);
+      if (request.headers["idempotency-key"] !== input.idempotencyKey) {
+        throw new CommandRequestError();
+      }
+      const result = await withDeadline(
+        options.revisionCoordinator.checkpoint(input),
+        options.config.requestTimeoutMs,
+      );
+      return reply.code(200).send(result);
+    },
+  );
+
+  server.post(
+    "/v1/revisions/release",
+    { bodyLimit: 262_144, onRequest: authorize(options.config.serviceToken) },
+    async (request, reply) => {
+      requireJson(request);
+      const input = z.object({
+        schemaVersion: z.literal(1),
+        request: DrawingRevisionRequestSchema,
+        checkpointNonce: Sha256Schema,
+      }).strict().parse(request.body);
+      if (request.headers["idempotency-key"] !== input.request.idempotencyKey) {
+        throw new CommandRequestError();
+      }
+      const result = await withDeadline(
+        options.revisionCoordinator.release(input),
+        options.config.requestTimeoutMs,
+      );
+      return reply.code(200).send(result);
+    },
+  );
+
   server.setNotFoundHandler(async (_request, reply) =>
     reply.code(404).send({ error: "not_found" }),
   );
@@ -155,6 +200,9 @@ export function createDrawpileCommandAgentServer(
     }
     if (error instanceof IdempotencyConflictError) {
       return reply.code(409).send({ error: "idempotency_conflict" });
+    }
+    if (error instanceof RevisionCheckpointRejectedError) {
+      return reply.code(409).send({ error: error.code });
     }
     if (error instanceof CommandServiceBusyError) {
       reply.header("retry-after", "1");
@@ -200,6 +248,14 @@ export function createDrawpileCommandAgentServer(
       },
     );
     return operation;
+  }
+}
+
+function requireJson(request: FastifyRequest): void {
+  if (request.headers["content-type"] !== "application/json") {
+    const error = new Error("unsupported media type") as Error & { code: string };
+    error.code = "FST_ERR_CTP_INVALID_MEDIA_TYPE";
+    throw error;
   }
 }
 

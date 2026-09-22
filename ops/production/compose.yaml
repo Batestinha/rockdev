@@ -135,10 +135,13 @@ services:
       ROCKDEV_MEDIA_GATEWAY_TOKEN_FILE: /run/secrets/media-control-token
       ROCKDEV_DRAWPILE_EXPORT_PRODUCER_TOKEN_FILE: /run/secrets/drawpile-export-producer-token
       ROCKDEV_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: /run/secrets/drawpile-export-write-token
+      ROCKDEV_DRAWING_REVISION_PRODUCER_ORIGIN: http://drawing-revision-producer:3412
+      ROCKDEV_DRAWING_REVISION_PRODUCER_TOKEN_FILE: /run/secrets/drawing-revision-producer-token
       ROCKDEV_DRAWPILE_ORIGIN: ${ROCKDEV_DRAWPILE_ORIGIN:?set Drawpile public origin}
       ROCKDEV_DRAWPILE_EXTAUTH_GROUP: ${ROCKDEV_DRAWPILE_EXTAUTH_GROUP:-rockdev-drawers}
       ROCKDEV_DRAWPILE_SIGNING_KEY_ID: ${ROCKDEV_DRAWPILE_SIGNING_KEY_ID:?set signing key id}
       ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: /run/secrets/drawpile-signing-key
+      ROCKDEV_DRAWPILE_ACTIVITY_TOKEN_FILE: /run/secrets/drawpile-activity-token
       ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE: /run/secrets/mergin-browser-session-credential
       ROCKDEV_MERGIN_BROWSER_SESSION_INTERNAL_ORIGIN: http://mergin-server:5000
       ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN: https://rockdevmap.topomare.de
@@ -176,8 +179,14 @@ services:
         source: media_drawpile_export_token
         target: drawpile-export-write-token
       - <<: *node-secret
+        source: drawpile_revision_producer_token
+        target: drawing-revision-producer-token
+      - <<: *node-secret
         source: drawpile_signing_key
         target: drawpile-signing-key
+      - <<: *node-secret
+        source: drawpile_activity_token
+        target: drawpile-activity-token
       - <<: *node-secret
         source: mergin_reader_credential
         target: mergin-browser-session-credential
@@ -192,6 +201,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
       media-gateway: { condition: service_healthy }
+      drawing-revision-producer: { condition: service_healthy }
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:3300/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
 
@@ -836,7 +846,7 @@ services:
     <<: *runtime
     image: ${ROCKDEV_DRAWPILE_SERVER_IMAGE:?set a digest-pinned Drawpile server image}
     mem_limit: 768m
-    command: ["--sessions", "/var/lib/drawpile/sessions", "--database", "/var/lib/drawpile/config.db", "--ssl-cert", "/run/secrets/server-certificate", "--ssl-key", "/run/secrets/server-key", "--listen", "0.0.0.0", "--port", "27750", "--websocket-listen", "0.0.0.0", "--websocket-port", "27751", "--extauth", "${ROCKDEV_DRAWPILE_EXTAUTH_HANDOFF_URL:?set reviewed Drawpile external-auth handoff URL}"]
+    command: ["--sessions", "/var/lib/drawpile/sessions", "--database", "/var/lib/drawpile/config.db", "--ssl-cert", "/run/secrets/server-certificate", "--ssl-key", "/run/secrets/server-key", "--listen", "0.0.0.0", "--port", "27750", "--websocket-listen", "0.0.0.0", "--websocket-port", "27751", "--web-admin-port", "27780", "--web-admin-access", "all", "--web-admin-auth-file", "/run/secrets/admin-credential", "--extauth", "${ROCKDEV_DRAWPILE_EXTAUTH_HANDOFF_URL:?set reviewed Drawpile external-auth handoff URL}"]
     secrets:
       - <<: *node-secret
         source: drawpile_server_certificate
@@ -844,6 +854,9 @@ services:
       - <<: *node-secret
         source: drawpile_server_tls_key
         target: server-key
+      - <<: *node-secret
+        source: drawpile_admin_credential
+        target: admin-credential
     volumes:
       - { type: volume, source: drawpile-data, target: /var/lib/drawpile, volume: { nocopy: true } }
     networks:
@@ -916,6 +929,10 @@ services:
       ROCKDEV_DRAWPILE_AGENT_RECORDING_ORIGIN: https://recording-provider:59643
       ROCKDEV_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256: ${ROCKDEV_PIXEL_DECODER_SHA256:?set reviewed decoder digest}
       ROCKDEV_DRAWPILE_AGENT_MAXIMUM_CONCURRENT_COMMANDS: "${ROCKDEV_DRAWPILE_AGENT_MAXIMUM_CONCURRENT_COMMANDS:-1}"
+      ROCKDEV_DRAWPILE_AGENT_ADMIN_ORIGIN: http://drawpile-server:27780
+      ROCKDEV_DRAWPILE_AGENT_ACTIVITY_API_ORIGIN: http://api:3300
+      ROCKDEV_DRAWPILE_AGENT_ADMIN_CREDENTIAL_FILE: /run/secrets/admin-credential
+      ROCKDEV_DRAWPILE_AGENT_ACTIVITY_TOKEN_FILE: /run/secrets/activity-token
     secrets:
       - <<: *node-secret
         source: drawpile_command_token
@@ -938,9 +955,15 @@ services:
       - <<: *node-secret
         source: recording_provider_tls_certificate
         target: recording-provider-certificate
+      - <<: *node-secret
+        source: drawpile_admin_credential
+        target: admin-credential
+      - <<: *node-secret
+        source: drawpile_activity_token
+        target: activity-token
     volumes:
       - { type: volume, source: drawpile-agent-data, target: /var/lib/rockdev-drawpile-agent, volume: { nocopy: true } }
-    networks: [drawpile-native-control, drawpile-command-control, drawpile-recording-control, egress]
+    networks: [backend, drawpile-native-control, drawpile-command-control, drawpile-recording-control, egress]
     depends_on:
       drawpile-server: { condition: service_started }
     healthcheck:
@@ -1078,6 +1101,58 @@ services:
       drawpile-command-agent: { condition: service_healthy }
     healthcheck:
       test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-drawpile-export-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
+      interval: 30s
+      timeout: 3s
+      retries: 4
+
+  drawing-revision-producer:
+    <<: *runtime
+    image: ${ROCKDEV_DRAWPILE_EXPORT_WORKER_IMAGE:?set a digest-pinned export verifier image}
+    entrypoint: ["node", "services/drawpile-export-worker/dist/revision-main.js"]
+    mem_limit: 1536m
+    environment:
+      NODE_EXTRA_CA_CERTS: /run/secrets/command-agent-certificate
+      ROCKDEV_DRAWPILE_REVISION_HTTP_HOST: 0.0.0.0
+      ROCKDEV_DRAWPILE_REVISION_HTTP_PORT: "3412"
+      ROCKDEV_DRAWPILE_REVISION_PRODUCER_TOKEN_FILE: /run/secrets/producer-token
+      ROCKDEV_DRAWPILE_REVISION_COMMAND_AGENT_ORIGIN: ${ROCKDEV_DRAWPILE_COMMAND_AGENT_ORIGIN:?set command-agent HTTPS origin}
+      ROCKDEV_DRAWPILE_REVISION_COMMAND_AGENT_TOKEN_FILE: /run/secrets/command-token
+      ROCKDEV_DRAWPILE_REVISION_MEDIA_CONTROL_ORIGIN: http://media-gateway:59090
+      ROCKDEV_DRAWPILE_REVISION_MEDIA_PUBLIC_ORIGIN: https://rockdevphotos.topomare.de
+      ROCKDEV_DRAWPILE_REVISION_MEDIA_TOKEN_FILE: /run/secrets/media-token
+      ROCKDEV_DRAWPILE_REVISION_ROCKDEV_ORIGIN: https://rockdev.topomare.de
+      ROCKDEV_DRAWPILE_REVISION_ARTIFACT_ROOT: /var/lib/rockdev-drawpile-exports
+      ROCKDEV_DRAWPILE_RECORDING_ROOT: /var/lib/drawpile/sessions
+      ROCKDEV_DRAWPILE_REVISION_NATIVE_SHA256: ${ROCKDEV_DRAWPILE_EXPORT_NATIVE_SHA256:?set generated replay-runtime manifest digest}
+      ROCKDEV_DRAWPILE_REVISION_PROTOCOL_SHA256: ${ROCKDEV_DRAWPILE_EXPORT_PROTOCOL_SHA256:?set generated replay protocol digest}
+      ROCKDEV_DRAWPILE_REVISION_SIGNING_KEY_FILE: /run/secrets/signing-key
+      ROCKDEV_DRAWPILE_REVISION_SIGNING_KEY_ID: ${ROCKDEV_DRAWPILE_EXPORT_SIGNING_KEY_ID:?set revision signing key id}
+      ROCKDEV_DRAWPILE_REVISION_INSTANCE_ID: rockdev-drawing-revision-producer-1
+    secrets:
+      - <<: *node-secret
+        source: drawpile_revision_producer_token
+        target: producer-token
+      - <<: *node-secret
+        source: drawpile_command_token
+        target: command-token
+      - <<: *node-secret
+        source: media_service_token
+        target: media-token
+      - <<: *node-secret
+        source: drawpile_export_signing_key
+        target: signing-key
+      - <<: *node-secret
+        source: drawpile_agent_tls_certificate
+        target: command-agent-certificate
+    volumes:
+      - { type: volume, source: drawpile-data, target: /var/lib/drawpile, read_only: true, volume: { nocopy: true } }
+      - { type: volume, source: drawpile-export-artifacts, target: /var/lib/rockdev-drawpile-exports, volume: { nocopy: true } }
+    networks: [backend, drawpile-command-control]
+    depends_on:
+      media-gateway: { condition: service_healthy }
+      drawpile-command-agent: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3412/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 3s
       retries: 4
@@ -1326,8 +1401,14 @@ secrets:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/rockdb-evidence-token"
   drawpile_export_producer_token:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/drawpile-export-producer-token"
+  drawpile_revision_producer_token:
+    file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/drawpile-revision-producer-token"
   drawpile_signing_key:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/drawpile-auth-signing-key"
+  drawpile_activity_token:
+    file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/drawpile-activity-token"
+  drawpile_admin_credential:
+    file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/drawpile-admin-credential"
   media_service_token:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/media-service-token"
   media_retention_token:

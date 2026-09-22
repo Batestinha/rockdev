@@ -13,6 +13,18 @@ import {
   RockdevPlaceMediaResponseSchema,
   RockdevPlaceMediaQueryV3Schema,
   RockdevTopoStartResponseSchema,
+  RockdevArchiveResponseSchema,
+  RockdevEditorDoneResponseSchema,
+  RockdevEditorLaunchResponseSchema,
+  RockdevPlaceMediaQueryV4Schema,
+  RockdevPlaceMediaResponseV4Schema,
+  RockdevPreviewAuthorizationResponseSchema,
+  RockdevProblemCreateRequestV2Schema,
+  RockdevProblemMutationResponseV2Schema,
+  RockdevProblemUpdateRequestV2Schema,
+  type RockdevArchiveRequest,
+  type RockdevProblemCreateRequestV2,
+  type RockdevProblemUpdateRequestV2,
   type RockdevLineCreateRequest,
     type RockdevPhotoUploadIntentRequest,
     type RockdevPhotoUploadIntentResponse,
@@ -55,6 +67,81 @@ export async function loadPlaceMedia(placeId: string, signal?: AbortSignal,
   if (!response.ok) throw await responseError(response);
   return RockdevPlaceMediaResponseSchema.parse(await response.json());
 }
+
+export async function loadPlaceMediaV4(placeId: string, signal?: AbortSignal, input: unknown = {}) {
+  const query = RockdevPlaceMediaQueryV4Schema.parse(input);
+  const parameters = new URLSearchParams({
+    boulderCharacteristicFilters: JSON.stringify(query.boulderCharacteristicFilters),
+    problemCharacteristicFilters: JSON.stringify(query.problemCharacteristicFilters),
+    includeArchived: String(query.includeArchived),
+  });
+  const response = await apiRequest(`/v6/rockdev/places/${encodeURIComponent(placeId)}/media?${parameters}`,
+    signal ? { signal } : {});
+  if (!response.ok) throw await responseError(response);
+  return RockdevPlaceMediaResponseV4Schema.parse(await response.json());
+}
+
+export async function authorizeTopoPreview(photoId: string) {
+  const response = await apiRequest(`/v6/rockdev/photos/${encodeURIComponent(photoId)}/preview-authorization`);
+  if (!response.ok) throw await responseError(response);
+  return RockdevPreviewAuthorizationResponseSchema.parse(await response.json());
+}
+
+export async function startTopoV2(photoId: string) {
+  const response = await apiRequest(`/v6/rockdev/photos/${encodeURIComponent(photoId)}/topo`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: "{}",
+  });
+  if (!response.ok) throw await responseError(response);
+  return RockdevTopoStartResponseSchema.parse(await response.json());
+}
+
+export async function createProblem(drawingDocumentId: string, input: RockdevProblemCreateRequestV2) {
+  const request = RockdevProblemCreateRequestV2Schema.parse(input);
+  const response = await apiRequest(`/v6/rockdev/drawing-documents/${encodeURIComponent(drawingDocumentId)}/problems`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
+  });
+  if (!response.ok) throw await responseError(response);
+  return RockdevProblemMutationResponseV2Schema.parse(await response.json());
+}
+
+export async function updateProblem(problemId: string, input: RockdevProblemUpdateRequestV2) {
+  const request = RockdevProblemUpdateRequestV2Schema.parse(input);
+  const response = await apiRequest(`/v6/rockdev/topo-problems/${encodeURIComponent(problemId)}`, {
+    method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
+  });
+  if (!response.ok) throw await responseError(response);
+  return RockdevProblemMutationResponseV2Schema.parse(await response.json());
+}
+
+export async function launchProblemEditor(problemId: string) {
+  const response = await apiRequest(`/v6/rockdev/topo-problems/${encodeURIComponent(problemId)}/editor-launches`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ mutationId: crypto.randomUUID() }),
+  });
+  if (!response.ok) throw await responseError(response);
+  return RockdevEditorLaunchResponseSchema.parse(await response.json());
+}
+
+export async function finishProblemEditor(problemId: string, launchId: string) {
+  const response = await apiRequest(`/v6/rockdev/topo-problems/${encodeURIComponent(problemId)}/editor-done`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ launchId }),
+  });
+  if (!response.ok) throw await responseError(response);
+  return RockdevEditorDoneResponseSchema.parse(await response.json());
+}
+
+async function mutateArchive(kind: "topo-problems" | "drawing-documents", id: string,
+  operation: "archive" | "restore", request: RockdevArchiveRequest) {
+  const response = await apiRequest(`/v6/rockdev/${kind}/${encodeURIComponent(id)}/${operation}`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
+  });
+  if (!response.ok) throw await responseError(response);
+  return RockdevArchiveResponseSchema.parse(await response.json());
+}
+
+export const archiveProblem = (id: string, reason: string) => mutateArchive("topo-problems", id, "archive", { mutationId: crypto.randomUUID(), reason });
+export const restoreProblem = (id: string, reason: string) => mutateArchive("topo-problems", id, "restore", { mutationId: crypto.randomUUID(), reason });
+export const archiveTopo = (id: string, reason: string) => mutateArchive("drawing-documents", id, "archive", { mutationId: crypto.randomUUID(), reason });
+export const restoreTopo = (id: string, reason: string) => mutateArchive("drawing-documents", id, "restore", { mutationId: crypto.randomUUID(), reason });
 
 export async function uploadPhoto(
   boulderId: string,

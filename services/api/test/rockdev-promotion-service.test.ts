@@ -13,6 +13,7 @@ const ids = {
   photo: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d06",
   blob: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d07",
   drawing: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d08",
+  drawingRevision: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d0c",
   line: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d09",
   semanticLayer: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d0a",
   bundle: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d0b",
@@ -36,14 +37,25 @@ function aggregate() {
       deleted_at: null,
       purged_at: null,
     }],
-    drawings: [{ id: ids.drawing, photo_id: ids.photo, state: "ACTIVE" as const }],
+    drawings: [{
+      id: ids.drawing,
+      photo_id: ids.photo,
+      state: "ACTIVE" as const,
+      drawing_revision_id: ids.drawingRevision,
+      revision_number: "7",
+      recording_prefix_sha256: "5".repeat(64),
+      snapshot_sha256: "6".repeat(64),
+      rendered_png_sha256: "7".repeat(64),
+      revision_verified_at: observed,
+    }],
     lines: [{
       id: ids.line,
       drawing_document_id: ids.drawing,
       semantic_layer_id: ids.semanticLayer,
       drawpile_layer_id: "2",
       label: "Orange arete",
-      problem_name: "Evening Light",
+      stable_code: "LINE-0001",
+      problem_name: null,
       grade_system: "Font",
       grade_value: "6B",
       description: "Start low and follow the arete.",
@@ -82,6 +94,8 @@ describe("Rockdev promotion snapshot derivation", () => {
     expect(snapshot.changes).toEqual(expect.arrayContaining([
       expect.objectContaining({
         entityKind: "PROBLEM",
+        name: null,
+        description: "Start low and follow the arete.",
         characteristics:[{key:"LANDING",valueSchemaVersion:1,resolution:"DIRECT",value:{stars:2}}],
         localRef: `line:${ids.line}:problem`,
         boulder: { kind: "SOURCE", localRef: `place:${ids.boulder}` },
@@ -94,7 +108,7 @@ describe("Rockdev promotion snapshot derivation", () => {
         lines: [{
           problem: { kind: "SOURCE", localRef: `line:${ids.line}:problem` },
           layerId: ids.semanticLayer,
-          label: "Orange arete",
+          label: "LINE-0001",
         }],
       }),
     ]));

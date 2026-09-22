@@ -287,7 +287,6 @@ export class RockdevCatalogEvidenceService {
           AND snapshot.canonical_payload->'envelope' = $7::jsonb
           AND photo.deleted_at IS NULL
           AND blob.purged_at IS NULL
-          AND photo.freeze_state = 'FROZEN'
           AND rockdev.export_bundle_is_promotion_usable(bundle.id)
       `,
       [

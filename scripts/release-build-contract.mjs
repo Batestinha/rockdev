@@ -212,5 +212,23 @@ export async function validateDrawpileUpstreamSource(repositoryRoot) {
   invariant(await sha256File(resolve(repositoryRoot,
     "vendor/drawpile/rockdev-overlay/integration.patch"), 16 * 1024 * 1024) === overlay.patchSha256,
   "Drawpile overlay digest differs");
+  const expectedOverlayPatches = [
+    "integration.patch",
+    "contribution-replay.patch",
+    "revision-checkpoint.patch",
+    "scoped-editor.patch",
+  ];
+  invariant(Array.isArray(overlay.patches) &&
+    overlay.patches.length === expectedOverlayPatches.length,
+  "Drawpile overlay patch set is invalid");
+  for (let index = 0; index < expectedOverlayPatches.length; index += 1) {
+    const patch = overlay.patches[index];
+    invariant(patch?.path === expectedOverlayPatches[index] &&
+      /^[a-f0-9]{64}$/u.test(patch?.sha256 ?? ""),
+    "Drawpile overlay patch identity is invalid");
+    invariant(await sha256File(resolve(repositoryRoot,
+      "vendor/drawpile/rockdev-overlay", patch.path), 16 * 1024 * 1024) === patch.sha256,
+    `Drawpile overlay digest differs: ${patch.path}`);
+  }
   return { ...identity, overlay };
 }

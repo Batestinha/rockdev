@@ -5,11 +5,14 @@ import { DrawpileCommandProcessor } from "./processor.js";
 import { ProtectedRecordingReader } from "./recording.js";
 import { createDrawpileCommandAgentServer } from "./server.js";
 import { DurableCommandStore } from "./store.js";
+import { DrawpileRevisionCoordinator } from "./revision-coordinator.js";
+import { EditorActivityReporter, loadEditorActivityConfig } from "./editor-activity.js";
 
 process.umask(0o077);
 
 async function main(): Promise<void> {
   const config = await loadDrawpileCommandAgentConfig();
+  const activityConfig = await loadEditorActivityConfig();
   const store = await DurableCommandStore.open(config.stateRoot);
   const backgroundReader = new ProtectedBackgroundReader({
     protectedMediaOrigin: config.protectedMediaOrigin,
@@ -43,12 +46,24 @@ async function main(): Promise<void> {
   const server = createDrawpileCommandAgentServer({
     config,
     processor,
+    revisionCoordinator: new DrawpileRevisionCoordinator(store, runner),
     readinessProbe: () => runner.probeServerCapability(),
   });
+  const activityReporter = activityConfig ? new EditorActivityReporter(activityConfig) : undefined;
+  let activityTimer: NodeJS.Timeout | undefined;
+  let activityRunning = false;
+  const reportActivity = (): void => {
+    if (!activityReporter || activityRunning) return;
+    activityRunning = true;
+    void activityReporter.tick().catch(() => {
+      process.stderr.write("topomare-drawpile-command-agent editor activity reconciliation failed\n");
+    }).finally(() => { activityRunning = false; });
+  };
   let closePromise: Promise<void> | undefined;
   const close = async (): Promise<void> => {
     closePromise ??= (async () => {
       try {
+        if (activityTimer) clearInterval(activityTimer);
         await server.close().catch(() => undefined);
         await processor.drain();
         store.close();
@@ -72,6 +87,11 @@ async function main(): Promise<void> {
   process.once("SIGINT", closeForSignal);
   try {
     await server.listen({ host: config.httpsHost, port: config.httpsPort });
+    if (activityReporter) {
+      reportActivity();
+      activityTimer = setInterval(reportActivity, 1_000);
+      activityTimer.unref();
+    }
     process.stdout.write("topomare-drawpile-command-agent listening\n");
   } catch (error) {
     await close();

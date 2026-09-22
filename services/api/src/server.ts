@@ -20,21 +20,18 @@ import {
   RockdevSectorAccessPointUpdateRequestSchema,
   RockdevApproachRouteCreateRequestSchema,
   RockdevApproachRouteUpdateRequestSchema,
-  RockdevDrawpileIdentityQuerySchema,
   RockdevBootstrapV4Schema,
   RockdevBootstrapV5Schema,
   RockdevPlaceMediaQueryV3Schema,
+  RockdevPlaceMediaQueryV4Schema,
+  RockdevBrowseQuerySchema,
+  RockdevBrowseTreeChildrenQuerySchema,
   RockdevPlaceMediaResponseV2Schema,
   RockdevCatalogEvidenceRequestV1Schema,
   RockdevDrawingExportRequestSchema,
-  RockdevFieldAssignmentRevokeRequestSchema,
-  RockdevPlaceFieldAssignmentCreateRequestSchema,
-  RockdevPlaceAssignmentQuerySchema,
   RockdevLineCreateRequestSchema,
   RockdevLineUpdateRequestSchema,
   RockdevOfflineSyncBatchV3Schema,
-  RockdevOfflineSyncBatchV5Schema,
-  RockdevOfflineSyncBatchV6Schema,
   RockdevBoulderCreateV3RequestSchema,
   RockdevContainerGeometryPreviewRequestSchema,
   RockdevGeometryPreviewConfirmationRequestSchema,
@@ -74,6 +71,12 @@ import {
   RockdevPhotoUploadIntentRequestSchema,
   NationalMapPackRequestSchema,
   RockdevTopoStartRequestSchema,
+  RockdevArchiveRequestSchema,
+  RockdevEditorDoneRequestSchema,
+  RockdevEditorLaunchRequestSchema,
+  RockdevProblemCreateRequestV2Schema,
+  RockdevProblemUpdateRequestV2Schema,
+  CatalogManagedLinkCreateRequestSchema,
   RockdevActorLabelsRequestSchema,
   RockdevActorLabelsResponseSchema,
   UuidSchema,
@@ -87,6 +90,7 @@ import { AccessService } from "./access-service.js";
 import type {HttpPlatformActorLabels} from './platform-actor-labels.js';
 import {RockdevActorLabelsService} from './rockdev/actor-labels-service.js';
 import { RockdevCharacteristicError, RockdevCharacteristicService } from "./rockdev/characteristic-service.js";
+import { RockdevBrowseService } from "./rockdev/browse-service.js";
 import { RockdevAccessRouteError, RockdevAccessRouteService } from "./rockdev/access-route-service.js";
 import type { DatabasePool } from "./database.js";
 import {
@@ -127,6 +131,9 @@ import {
   RockdevPhotoService,
   type RockdevMediaGateway,
 } from "./rockdev/photo-service.js";
+import { RockdevTopoWorkflowService } from "./rockdev/topo-workflow-service.js";
+import type { ManagedCatalogBoundary } from "./rockdev/managed-catalog-boundary.js";
+import { RockdevManagedCatalogService } from "./rockdev/managed-catalog-service.js";
 import {
   RockdevPromotionError,
   RockdevPromotionService,
@@ -148,13 +155,12 @@ const BoulderParamsSchema = IdParamsSchema("boulderId");
 const PhotoParamsSchema = IdParamsSchema("photoId");
 const UploadParamsSchema = IdParamsSchema("uploadId");
 const DrawingParamsSchema = IdParamsSchema("drawingDocumentId");
+const ProblemParamsSchema = IdParamsSchema("problemId");
 const SnapshotParamsSchema = IdParamsSchema("snapshotId");
 const ProposalParamsSchema = IdParamsSchema("proposalId");
 const ExportJobParamsSchema = IdParamsSchema("exportJobId");
-const DrawpileIdentityParamsSchema = IdParamsSchema("userId");
 const OfflineBatchParamsSchema = IdParamsSchema("batchId");
 const OfflineObjectParamsSchema = z.object({ batchId: UuidSchema, objectId: UuidSchema }).strict();
-const FieldAssignmentParamsSchema = IdParamsSchema("assignmentId");
 const PlaceParamsSchema = IdParamsSchema("placeId");
 const PlaceCommandParamsSchema = z.object({ placeId: UuidSchema, commandId: UuidSchema }).strict();
 const ParentPlaceParamsSchema = IdParamsSchema("parentPlaceId");
@@ -226,10 +232,13 @@ export function createServer(input: {
   access: AccessService;
   actorLabels?: HttpPlatformActorLabels;
   catalogProposals: RockdevCatalogProposalSubmitter;
+  managedCatalog?: ManagedCatalogBoundary;
   catalogEvidenceToken: string;
   catalogEvidenceTtlMs?: number;
   rockdevMediaGateway?: RockdevMediaGateway;
   drawpileExternalAuth?: DrawpileExternalAuthService;
+  drawpileEditorOrigin?: string;
+  drawpileActivityToken?: string;
   merginBrowserSession?: MerginBrowserSessionService;
   drawpileExportSource?: {
     producer: DrawpileExportSourceProducer;
@@ -263,6 +272,7 @@ export function createServer(input: {
   });
   const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
   const characteristics = new RockdevCharacteristicService(input.pool,input.access);
+  const browse = new RockdevBrowseService(input.pool);
   const accessRoutes = new RockdevAccessRouteService(input.pool);
   const actorLabels=input.actorLabels?new RockdevActorLabelsService(input.pool,input.actorLabels):undefined;
   const fieldProjections = new RockdevFieldProjectionService(input.pool, input.access);
@@ -283,6 +293,27 @@ export function createServer(input: {
           consecutive_failures=CASE WHEN $3::text IS NULL THEN 0 ELSE rockdev.national_provider_health.consecutive_failures+1 END`,
         [source.sourceId,source.sourceVersion,failure]);}}):undefined;
   const photos = new RockdevPhotoService(input.pool, input.access, input.rockdevMediaGateway);
+  const topoWorkflows = new RockdevTopoWorkflowService(
+    input.pool,
+    photos,
+    input.rockdevMediaGateway,
+    input.drawpileEditorOrigin,
+  );
+  if (input.drawpileActivityToken) {
+    server.put("/internal/v1/drawpile/editor-activity", { bodyLimit: 262_144 }, async (request, reply) => {
+      if (!tokenMatches(request.headers.authorization, input.drawpileActivityToken!)) {
+        reply.header("www-authenticate", "Bearer");
+        return reply.code(401).send({ error: "unauthorized" });
+      }
+      if (request.headers["content-type"] !== "application/json") {
+        return reply.code(415).send({ error: "unsupported_media_type" });
+      }
+      return topoWorkflows.reconcileEditorActivity(request.body);
+    });
+  }
+  const managedCatalog = input.managedCatalog
+    ? new RockdevManagedCatalogService(input.pool, input.managedCatalog)
+    : undefined;
   const promotions = new RockdevPromotionService(input.pool, input.access, input.catalogProposals);
   const drawingExports = new RockdevDrawingExportService(input.pool);
   const evidence = new RockdevCatalogEvidenceService(
@@ -295,6 +326,17 @@ export function createServer(input: {
     input.mapCatalog,
   );
   const nationalMapPacks = new NationalMapPackService(input.pool, input.mapCatalog);
+
+  server.get("/v6/rockdev/browse/paths",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async()=>{
+      try{return await browse.flat(RockdevBrowseQuerySchema.parse(request.query));}
+      catch(error){return domainError(error,reply);}
+    }));
+  server.get("/v6/rockdev/browse/tree-children",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async()=>{
+      try{return await browse.tree(RockdevBrowseTreeChildrenQuerySchema.parse(request.query));}
+      catch(error){return domainError(error,reply);}
+    }));
 
   server.addHook("onSend", async (_request, reply, payload) => {
     reply.header("x-content-type-options", "nosniff");
@@ -360,7 +402,7 @@ export function createServer(input: {
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
     if(error instanceof ZodError)return reply.code(400).send({error:"invalid_request",issues:error.issues});
     if(error instanceof DiscoveryError||error instanceof DiscoveryEvidenceError||error instanceof GeographicSearchError)
-      return reply.code(error.code.endsWith("_missing")||error.code.endsWith("_not_found")?404:error.code.endsWith("_unavailable")?503:409)
+      return reply.code(error.code.endsWith("_withdrawn")?410:error.code.endsWith("_missing")||error.code.endsWith("_not_found")?404:error.code.endsWith("_unavailable")?503:409)
         .send({error:error.code,message:error.message});
     if (error instanceof RockdevPhotoPolicyError) {
       const status = error.code === "permission_denied" || error.code === "not_photo_uploader" ||
@@ -1282,6 +1324,15 @@ export function createServer(input: {
       catch(error){return domainError(error,reply);}
     }));
 
+  server.get(`/v6/rockdev/places/:placeId/media`, async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      const params=PlaceParamsSchema.parse(request.params) as {placeId:string};
+      try{return await topoWorkflows.listPlaceMedia(actor.topomareUserId,params.placeId,
+        RockdevPlaceMediaQueryV4Schema.parse(request.query));}
+      catch(error){return domainError(error,reply);}
+    }));
+
   server.get(`/v4/rockdev/places/:placeId/field-projections`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) {
@@ -1377,9 +1428,9 @@ export function createServer(input: {
   server.get("/v5/rockdev/offline/workspace", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      const query = OfflineWorkspaceQuerySchema.parse(request.query);
-      try { return await offline.nationalWorkspaceManifest(actor.topomareUserId, query.projectId); }
-      catch (error) { return domainError(error, reply); }
+      void actor;
+      return reply.code(426).send({error:"upgrade_required",minimumWorkspaceVersion:10,
+        minimumSyncVersion:7,localQueuePreserved:true});
     }));
 
   server.get("/v5/rockdev/offline/field-project", async (request, reply) =>
@@ -1392,10 +1443,9 @@ export function createServer(input: {
   server.post("/v5/rockdev/offline/batches", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      try {
-        const result = await offline.submitBatchV4(actor.topomareUserId, RockdevOfflineSyncBatchV5Schema.parse(request.body));
-        return reply.code(result.replayed ? 200 : 202).send(result);
-      } catch (error) { return domainError(error, reply); }
+      void actor;
+      return reply.code(426).send({error:"upgrade_required",minimumWorkspaceVersion:10,
+        minimumSyncVersion:7,localQueuePreserved:true});
     }));
 
   server.put("/v5/rockdev/offline/batches/:batchId/objects/:objectId", {
@@ -1437,9 +1487,9 @@ export function createServer(input: {
   server.get("/v6/rockdev/offline/workspace", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      const query = OfflineWorkspaceQuerySchema.parse(request.query);
-      try { return await offline.nationalWorkspaceManifestV9(actor.topomareUserId, query.projectId); }
-      catch (error) { return domainError(error, reply); }
+      void actor;
+      return reply.code(426).send({error:"upgrade_required",minimumWorkspaceVersion:10,
+        minimumSyncVersion:7,localQueuePreserved:true});
     }));
 
   server.get("/v6/rockdev/offline/field-project", async (request, reply) =>
@@ -1452,10 +1502,9 @@ export function createServer(input: {
   server.post("/v6/rockdev/offline/batches", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      try {
-        const result=await offline.submitBatchV6(actor.topomareUserId,RockdevOfflineSyncBatchV6Schema.parse(request.body));
-        return reply.code(result.replayed ? 200 : 202).send(result);
-      } catch (error) { return domainError(error, reply); }
+      void actor;
+      return reply.code(426).send({error:"upgrade_required",minimumWorkspaceVersion:10,
+        minimumSyncVersion:7,localQueuePreserved:true});
     }));
 
   server.put("/v6/rockdev/offline/batches/:batchId/objects/:objectId",{bodyLimit:33_554_432},async(request,reply)=>
@@ -1475,45 +1524,54 @@ export function createServer(input: {
       catch(error){return domainError(error,reply);}
     }));
 
-
-
-  server.get("/v2/rockdev/place-field-assignments", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      try {
-        return await offline.listPlaceAssignments(actor.topomareUserId,
-          RockdevPlaceAssignmentQuerySchema.parse(request.query));
-      } catch (error) { return domainError(error, reply); }
+  server.get("/v7/rockdev/offline/workspace",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async(actor)=>{
+      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
+      const query=OfflineWorkspaceQuerySchema.parse(request.query);
+      try{return await offline.nationalWorkspaceManifestV10(actor.topomareUserId,query.projectId);}
+      catch(error){return domainError(error,reply);}
     }));
 
-  server.post("/v2/rockdev/place-field-assignments", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) {
-        return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      }
-      try {
-        const result = await offline.createPlaceAssignment(
-          actor.topomareUserId,
-          RockdevPlaceFieldAssignmentCreateRequestSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
+  server.get("/v7/rockdev/offline/field-project",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async(actor)=>{
+      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
+      try{return await offline.currentNationalFieldProjectV5(actor.topomareUserId);}
+      catch(error){return domainError(error,reply);}
     }));
 
-  server.post("/v2/rockdev/place-field-assignments/:assignmentId/revoke", async (request, reply) =>
-    authorized(request, reply, "rockdev.admin", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) {
-        return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      }
-      const params = FieldAssignmentParamsSchema.parse(request.params) as { assignmentId: string };
-      try {
-        return await offline.revokePlaceAssignment(
-          actor.topomareUserId,
-          params.assignmentId,
-          RockdevFieldAssignmentRevokeRequestSchema.parse(request.body),
-        );
-      } catch (error) { return domainError(error, reply); }
+  server.post("/v7/rockdev/offline/batches",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async(actor)=>{
+      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
+      try{const result=await offline.submitBatchV7(actor.topomareUserId,request.body);
+        return reply.code(result.replayed?200:202).send(result);}
+      catch(error){return domainError(error,reply);}
     }));
+
+  server.put("/v7/rockdev/offline/batches/:batchId/objects/:objectId",{bodyLimit:33_554_432},async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async(actor)=>{
+      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
+      const params=OfflineObjectParamsSchema.parse(request.params) as {batchId:string;objectId:string};
+      if(!Buffer.isBuffer(request.body))return reply.code(415).send({error:"binary_body_required"});
+      try{return await offline.uploadObject(actor.topomareUserId,params.batchId,params.objectId,request.body);}
+      catch(error){return domainError(error,reply);}
+    }));
+
+  server.get("/v7/rockdev/offline/batches/:batchId",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async(actor)=>{
+      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
+      const params=OfflineBatchParamsSchema.parse(request.params) as {batchId:string};
+      try{return await offline.status(actor.topomareUserId,params.batchId);}
+      catch(error){return domainError(error,reply);}
+    }));
+
+
+
+  const retiredAssignmentProtocol = async (_request: unknown, reply: FastifyReply) => reply.code(410).send({
+    error:"assignment_protocol_retired",minimumWorkspaceVersion:10,minimumSyncVersion:7,
+    historicalAssignmentsRetained:true,
+  });
+  server.all("/v2/rockdev/place-field-assignments", retiredAssignmentProtocol);
+  server.all("/v2/rockdev/place-field-assignments/*", retiredAssignmentProtocol);
 
   server.post("/v1/rockdev/boulders/:boulderId/photo-uploads", async (request, reply) =>
     authorized(request, reply, "rockdev.photo.add", async (actor) => {
@@ -1573,6 +1631,16 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
+  server.post("/v6/rockdev/photos/:photoId/topo", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
+      const params = PhotoParamsSchema.parse(request.params) as { photoId: string };
+      try {
+        z.object({}).strict().parse(request.body ?? {});
+        const result = await topoWorkflows.startTopo(actor.topomareUserId, params.photoId);
+        return reply.code(result.created ? 201 : 200).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
   server.post("/v1/rockdev/drawing-documents/:drawingDocumentId/lines", async (request, reply) =>
     authorized(request, reply, "rockdev.topo.draw", async (actor) => {
       const params = DrawingParamsSchema.parse(request.params) as { drawingDocumentId: string };
@@ -1591,6 +1659,90 @@ export function createServer(input: {
       const {lineId} = z.object({lineId:UuidSchema}).parse(request.params);
       try { return await photos.updateLine(actor.topomareUserId,lineId,RockdevLineUpdateRequestSchema.parse(request.body)); }
       catch (error) { return domainError(error,reply); }
+    }));
+
+  server.post("/v6/rockdev/drawing-documents/:drawingDocumentId/problems", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
+      const params=DrawingParamsSchema.parse(request.params) as {drawingDocumentId:string};
+      try {
+        const result=await topoWorkflows.createProblem(actor.topomareUserId,params.drawingDocumentId,
+          RockdevProblemCreateRequestV2Schema.parse(request.body));
+        return reply.code(result.replayed?200:201).send(result);
+      } catch(error){return domainError(error,reply);}
+    }));
+
+  server.patch("/v6/rockdev/topo-problems/:problemId", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
+      const {problemId}=ProblemParamsSchema.parse(request.params) as {problemId:string};
+      try{return await topoWorkflows.updateProblem(actor.topomareUserId,problemId,
+        RockdevProblemUpdateRequestV2Schema.parse(request.body));}
+      catch(error){return domainError(error,reply);}
+    }));
+
+  server.post("/v6/rockdev/topo-problems/:problemId/editor-launches", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor,credential) => {
+      if(credential.kind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
+      const {problemId}=ProblemParamsSchema.parse(request.params) as {problemId:string};
+      try{return reply.code(201).send(await topoWorkflows.launchEditor({userId:actor.topomareUserId,
+        displayName:actor.displayName},problemId,RockdevEditorLaunchRequestSchema.parse(request.body)));}
+      catch(error){return domainError(error,reply);}
+    }));
+
+  server.get("/v6/rockdev/topo-problems/:problemId/editor-lease", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async () => {
+      const {problemId}=ProblemParamsSchema.parse(request.params) as {problemId:string};
+      try{return await topoWorkflows.editorStatus(problemId);}catch(error){return domainError(error,reply);}
+    }));
+
+  server.post("/v6/rockdev/topo-problems/:problemId/editor-done", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
+      const {problemId}=ProblemParamsSchema.parse(request.params) as {problemId:string};
+      try{return await topoWorkflows.done(actor.topomareUserId,problemId,
+        RockdevEditorDoneRequestSchema.parse(request.body));}catch(error){return domainError(error,reply);}
+    }));
+
+  server.post("/v6/rockdev/topo-problems/:problemId/archive", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
+      const {problemId}=ProblemParamsSchema.parse(request.params) as {problemId:string};
+      try{return await topoWorkflows.archiveProblem(actor.topomareUserId,problemId,
+        RockdevArchiveRequestSchema.parse(request.body));}catch(error){return domainError(error,reply);}
+    }));
+  server.post("/v6/rockdev/topo-problems/:problemId/restore", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
+      const {problemId}=ProblemParamsSchema.parse(request.params) as {problemId:string};
+      try{return await topoWorkflows.restoreProblem(actor.topomareUserId,problemId,
+        RockdevArchiveRequestSchema.parse(request.body));}catch(error){return domainError(error,reply);}
+    }));
+  server.post("/v6/rockdev/drawing-documents/:drawingDocumentId/archive", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
+      const {drawingDocumentId}=DrawingParamsSchema.parse(request.params) as {drawingDocumentId:string};
+      try{return await topoWorkflows.archiveTopo(actor.topomareUserId,drawingDocumentId,
+        RockdevArchiveRequestSchema.parse(request.body));}catch(error){return domainError(error,reply);}
+    }));
+  server.post("/v6/rockdev/drawing-documents/:drawingDocumentId/restore", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
+      const {drawingDocumentId}=DrawingParamsSchema.parse(request.params) as {drawingDocumentId:string};
+      try{return await topoWorkflows.restoreTopo(actor.topomareUserId,drawingDocumentId,
+        RockdevArchiveRequestSchema.parse(request.body));}catch(error){return domainError(error,reply);}
+    }));
+
+  server.post("/v6/rockdev/drawing-documents/:drawingDocumentId/catalog-link", async (request, reply) =>
+    authorized(request, reply, "rockdev.admin", async (actor, credential) => {
+      if (!managedCatalog) return reply.code(503).send({ error: "managed_catalog_unavailable" });
+      const { drawingDocumentId } = DrawingParamsSchema.parse(request.params) as { drawingDocumentId: string };
+      const body = CatalogManagedLinkCreateRequestSchema.parse(request.body);
+      if (body.drawingDocumentId !== drawingDocumentId) return reply.code(409).send({ error: "drawing_document_mismatch" });
+      try {
+        const result = await managedCatalog.admit(actor.topomareUserId, body, rockdbCredential(credential));
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.get("/v6/rockdev/photos/:photoId/preview-authorization", async (request, reply) =>
+    authorized(request, reply, "rockdev.view", async (actor) => {
+      const {photoId}=PhotoParamsSchema.parse(request.params) as {photoId:string};
+      try{return await topoWorkflows.authorizePreview(actor.topomareUserId,photoId);}
+      catch(error){return domainError(error,reply);}
     }));
 
   server.patch("/v5/rockdev/places/:placeId/characteristics", async (request, reply) =>
@@ -1672,16 +1824,8 @@ export function createServer(input: {
     }));
 
   server.post("/v1/rockdev/drawing-documents/:drawingDocumentId/exports", async (request, reply) =>
-    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
-      const params = DrawingParamsSchema.parse(request.params) as { drawingDocumentId: string };
-      try {
-        const result = await drawingExports.request(
-          actor.topomareUserId,
-          params.drawingDocumentId,
-          RockdevDrawingExportRequestSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
+    authorized(request, reply, "rockdev.topo.draw", async () => {
+      return reply.code(426).send({ error: "client_upgrade_required", message: "Topos now publish verified drawing revisions automatically" });
     }));
 
   server.get("/v1/rockdev/drawing-export-jobs/:exportJobId", async (request, reply) =>
@@ -1706,18 +1850,6 @@ export function createServer(input: {
           throw error;
         }
       }));
-    server.post("/v1/drawpile/identity", async (request, reply) =>
-      authorized(request, reply, "rockdev.topo.draw", async (actor, credential) => {
-        if (credential.kind !== "BROWSER_SESSION") {
-          return reply.code(403).send({ error: "browser_session_required" });
-        }
-        z.object({}).strict().parse(request.body ?? {});
-        const result = await input.drawpileExternalAuth!.provisionIdentity(
-          actor.topomareUserId,
-          actor.topomareUserId,
-        );
-        return reply.code(result.replayed ? 200 : 201).send({ username: result.alias });
-      }));
     server.post("/v1/drawpile/auth", async (request, reply) =>
       authorized(request, reply, "rockdev.topo.draw", async (actor, credential) => {
         if (credential.kind !== "BROWSER_SESSION") {
@@ -1731,30 +1863,6 @@ export function createServer(input: {
           }
           throw error;
         }
-      }));
-    server.get("/v1/rockdev/drawpile-identities", async (request, reply) =>
-      authorized(request, reply, "rockdev.admin", async (_actor, credential) => {
-        if (credential.kind !== "BROWSER_SESSION") {
-          return reply.code(403).send({ error: "browser_session_required" });
-        }
-        try { return await input.drawpileExternalAuth!.listIdentities(RockdevDrawpileIdentityQuerySchema.parse(request.query)); }
-        catch (error) {
-          if (error instanceof DrawpileExternalAuthError) return reply.code(400).send({ error: error.code });
-          throw error;
-        }
-      }));
-    server.post("/v1/rockdev/drawpile-identities/:userId", async (request, reply) =>
-      authorized(request, reply, "rockdev.admin", async (actor, credential) => {
-        if (credential.kind !== "BROWSER_SESSION") {
-          return reply.code(403).send({ error: "browser_session_required" });
-        }
-        const params = DrawpileIdentityParamsSchema.parse(request.params) as { userId: string };
-        z.object({}).strict().parse(request.body ?? {});
-        const result = await input.drawpileExternalAuth!.provisionIdentity(
-          params.userId,
-          actor.topomareUserId,
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
       }));
   }
 

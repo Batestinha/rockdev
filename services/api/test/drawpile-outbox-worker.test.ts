@@ -7,6 +7,7 @@ describe("Drawpile route-layer naming", () => {
       "R000123 North Arete",
     );
     expect(drawpileRouteLayerName("R000123", "\u200b\u2060")).toBe("R000123");
+    expect(drawpileRouteLayerName("R000123", "R000123")).toBe("R000123");
     expect(drawpileRouteLayerName("R000123", "😀".repeat(60)).length).toBeLessThanOrEqual(
       160,
     );

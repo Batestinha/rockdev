@@ -131,7 +131,7 @@ const EXPECTED_COLUMNS: Record<RequiredTableName, ExpectedColumn[]> = {
     { name: "fid", type: "INTEGER", notNull: false, primaryKey: 1 },
     { name: "id", type: "TEXT", notNull: true, primaryKey: 0 },
     { name: "boulder_id", type: "TEXT", notNull: true, primaryKey: 0 },
-    { name: "problem_name", type: "TEXT", notNull: true, primaryKey: 0 },
+    { name: "problem_name", type: "TEXT", notNull: false, primaryKey: 0 },
     { name: "stable_code", type: "TEXT", notNull: true, primaryKey: 0 },
     { name: "metadata_revision", type: "INTEGER", notNull: true, primaryKey: 0 },
     { name: "characteristics_json", type: "TEXT", notNull: true, primaryKey: 0 },
@@ -372,7 +372,7 @@ function rowToChange(table: DomainTableName, row: SqliteRow,fieldSchemaVersion:s
   } else if(table==="development_problems") {
     candidate={operation:"UPSERT",entityKind:"DEVELOPMENT_PROBLEM",featureId,payload:{
       boulderFeatureId:parseUuid(requiredString(row,"boulder_id")),
-      problemName:requiredString(row,"problem_name"),stableCode:requiredString(row,"stable_code"),
+      problemName:optionalString(row,"problem_name"),stableCode:requiredString(row,"stable_code"),
       metadataRevision:requiredNumber(row,"metadata_revision"),characteristics:canonicalCharacteristics(row),
       observedAt:requiredString(row,"observed_at"),projectionIntentId:parseUuid(requiredString(row,"projection_intent_id")),
     }};

@@ -2,6 +2,7 @@ import {
   DrawpileAuthenticateMessageSchema,
   DrawpileExternalAuthRequestSchema,
   DrawpileGroupSchema,
+  UuidSchema,
   type DrawpileAuthenticateMessage,
   type DrawpileExternalAuthRequest,
 } from "@topomare/rockdev-contracts";
@@ -35,11 +36,14 @@ export function createDrawpileHandoffLifetime(): DrawpileHandoffLifetime {
 export function drawpileSignerRequest(
   message: DrawpileAuthenticateMessage,
   username: string,
+  launchId: string,
 ): DrawpileExternalAuthRequest {
   return DrawpileExternalAuthRequestSchema.parse({
     username,
     nonce: message.args.nonce,
     group: message.args.group,
+    launchId,
+    session: message.args.s,
   });
 }
 
@@ -63,7 +67,8 @@ export function trustedDrawpileAuthenticateMessage(
 
 export function suggestedUsername(search: string, expectedUsername: string): string {
   const params = new URLSearchParams(search);
-  if ([...params.keys()].some((key) => key !== "name") || params.getAll("name").length > 1) {
+  if ([...params.keys()].some((key) => key !== "name" && key !== "launch") ||
+      params.getAll("name").length > 1 || params.getAll("launch").length !== 1) {
     throw new Error("The Drawpile handoff URL contains unsupported parameters.");
   }
   const suggested = params.get("name");
@@ -71,4 +76,9 @@ export function suggestedUsername(search: string, expectedUsername: string): str
     throw new Error("The Drawpile username does not match this Topomare account.");
   }
   return expectedUsername;
+}
+
+export function scopedLaunchId(search: string): string {
+  const params = new URLSearchParams(search);
+  return UuidSchema.parse(params.get("launch"));
 }

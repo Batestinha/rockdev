@@ -25,6 +25,7 @@ RUN apk add --no-cache \
       libzip-dev \
       make \
       qt5-qtbase-dev \
+      qt5-qtsvg-dev \
       qt5-qtwebsockets-dev \
       zstd-dev \
     && cmake --version \
@@ -53,6 +54,7 @@ RUN apk add --no-cache \
       libzip \
       qt5-qtbase \
       qt5-qtbase-sqlite \
+      qt5-qtsvg \
       qt5-qtwebsockets \
       zstd-libs \
     && node --version \

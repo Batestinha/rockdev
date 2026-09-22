@@ -113,7 +113,7 @@ export const MerginDevelopmentPlacePayloadV5Schema = MerginDevelopmentPlacePaylo
 });
 export const MerginDevelopmentProblemPayloadV1Schema = z.object({
   boulderFeatureId: UuidSchema,
-  problemName: z.string().trim().min(1).max(240),
+  problemName: z.string().trim().min(1).max(240).nullable(),
   stableCode: z.string().regex(/^R[0-9]{3,}$/u),
   metadataRevision: z.number().int().positive().safe(),
   characteristics: CanonicalDirectCharacteristicsSchema,
@@ -384,6 +384,7 @@ export const RockdevTopoStartResponseSchema = z
   .strict();
 export type RockdevTopoStartResponse = z.infer<typeof RockdevTopoStartResponseSchema>;
 
+/** @deprecated Drawpile layer titles are now the immutable stable code. */
 export function deriveTopoLayerLabel(problemName: string): string {
   let label = "";
   for (const character of problemName.trim()) {
@@ -396,8 +397,7 @@ export function deriveTopoLayerLabel(problemName: string): string {
 export const RockdevLineCreateRequestSchema = z
   .object({
     mutationId: UuidSchema,
-    label: z.string().trim().min(1).max(120).optional(),
-    problemName: z.string().trim().min(1).max(240),
+    problemName: z.string().trim().min(1).max(240).nullable().default(null),
     gradeSystem: z.literal("Font").optional(),
     gradeValue: z.string().trim().min(1).max(50).optional(),
     description: z.string().trim().min(1).max(10_000),
@@ -428,7 +428,7 @@ export type RockdevLineCreateRequest = z.infer<typeof RockdevLineCreateRequestSc
 export const RockdevLineUpdateRequestSchema = z.object({
   mutationId: UuidSchema,
   expectedRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  problemName: z.string().trim().min(1).max(240),
+  problemName: z.string().trim().min(1).max(240).nullable(),
   gradeValue: z.string().trim().min(1).max(50).nullable(),
   description: z.string().trim().min(1).max(10_000),
 }).strict();
@@ -944,7 +944,7 @@ export const RockdevTopoLineRecordSchema = z
     semanticLayerId: UuidSchema,
     drawpileLayerId: z.number().int().min(1).max(8_388_607).optional(),
     label: z.string().trim().min(1).max(120),
-    problemName: z.string().trim().min(1).max(240),
+    problemName: z.string().trim().min(1).max(240).nullable(),
     gradeSystem: z.string().trim().min(1).max(50).optional(),
     gradeValue: z.string().trim().min(1).max(50).optional(),
     description: z.string().trim().max(10_000).optional(),
@@ -1008,13 +1008,6 @@ export const RockdevPhotoRecordSchema = z
   })
   .strict()
   .superRefine((photo, context) => {
-    if (photo.drawing !== undefined && !photo.frozen) {
-      context.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["frozen"],
-        message: "a photo with a drawing document must be frozen",
-      });
-    }
     if (photo.canStartTopo && photo.drawing !== undefined) {
       context.addIssue({
         code: z.ZodIssueCode.custom,

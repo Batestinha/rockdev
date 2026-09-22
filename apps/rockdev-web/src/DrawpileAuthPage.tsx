@@ -11,6 +11,7 @@ import {
   configuredDrawpileGroup,
   createDrawpileHandoffLifetime,
   drawpileSignerRequest,
+  scopedLaunchId,
   suggestedUsername,
   trustedDrawpileAuthenticateMessage,
 } from "./drawpile-handoff.js";
@@ -51,17 +52,13 @@ export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
     let onMessage: ((event: MessageEvent<unknown>) => void) | undefined;
     void (async () => {
       try {
-        const identityResponse = await apiRequest("/v1/drawpile/identity", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: "{}",
-          signal: lifetime.signal,
-        });
+        const identityResponse = await apiRequest("/v1/drawpile/identity", { signal: lifetime.signal });
         if (!identityResponse.ok) {
           throw new Error(`Topomare rejected Drawpile access (${identityResponse.status}).`);
         }
         const identity = DrawpileIdentityResponseSchema.parse(await identityResponse.json());
         const username = suggestedUsername(window.location.search, identity.username);
+        const launchId = scopedLaunchId(window.location.search);
         if (!lifetime.isActive()) return;
         onMessage = (event: MessageEvent<unknown>) => {
           if (!lifetime.isActive()) return;
@@ -78,7 +75,7 @@ export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
               const response = await apiRequest("/v1/drawpile/auth", {
                 method: "POST",
                 headers: { "content-type": "application/json" },
-                body: JSON.stringify(drawpileSignerRequest(message, username)),
+                body: JSON.stringify(drawpileSignerRequest(message, username, launchId)),
                 signal: lifetime.signal,
               });
               if (!response.ok) {

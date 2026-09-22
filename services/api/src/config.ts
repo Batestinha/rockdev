@@ -82,10 +82,17 @@ const EnvironmentSchema = z
     ROCKDEV_MEDIA_GATEWAY_TIMEOUT_MS: z.coerce.number().int().min(250).max(30_000).default(10_000),
     ROCKDEV_DRAWPILE_EXPORT_PRODUCER_TOKEN_FILE: z.string().min(1).optional(),
     ROCKDEV_DRAWPILE_EXPORT_WRITE_TOKEN_FILE: z.string().min(1).optional(),
+    ROCKDEV_DRAWPILE_ACTIVITY_TOKEN_FILE: z.string().min(1).optional(),
     ROCKDEV_DRAWPILE_EXPORT_SOURCE_MAX_BYTES: z.coerce.number().int()
       .min(1_024).max(1_073_741_824).default(67_108_864),
     ROCKDEV_DRAWPILE_EXPORT_SOURCE_TIMEOUT_MS: z.coerce.number().int()
       .min(250).max(120_000).default(30_000),
+    ROCKDEV_DRAWING_REVISION_PRODUCER_ORIGIN: z.string().url().optional(),
+    ROCKDEV_DRAWING_REVISION_PRODUCER_TOKEN_FILE: z.string().min(1).optional(),
+    ROCKDEV_DRAWING_REVISION_PRODUCER_TIMEOUT_MS: z.coerce.number().int()
+      .min(1_000).max(300_000).default(120_000),
+    ROCKDEV_DRAWING_REVISION_WORKER_POLL_MS: z.coerce.number().int()
+      .min(250).max(60_000).default(1_000),
     ROCKDEV_DRAWPILE_ORIGIN: z.string().url().optional(),
     ROCKDEV_DRAWPILE_EXTAUTH_GROUP: DrawpileGroupSchema.optional(),
     ROCKDEV_DRAWPILE_SIGNING_KEY_ID: DrawpileKeyIdSchema.optional(),
@@ -137,6 +144,13 @@ export interface ApiConfig {
     maximumPngBytes: number;
     timeoutMs: number;
   };
+  drawingRevisionProducer?: {
+    origin: string;
+    token: string;
+    timeoutMs: number;
+    pollMs: number;
+  };
+  drawpileActivityToken?: string;
   drawpileExternalAuth?: { origin: string; group: string; keyId: string; privateKey: string };
   merginBrowserSession?: {
     credential: { login: string; password: string };
@@ -261,10 +275,20 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       environment.ROCKDEV_DRAWPILE_EXPORT_PRODUCER_TOKEN_FILE,
     ROCKDEV_DRAWPILE_EXPORT_WRITE_TOKEN_FILE:
       environment.ROCKDEV_DRAWPILE_EXPORT_WRITE_TOKEN_FILE,
+    ROCKDEV_DRAWPILE_ACTIVITY_TOKEN_FILE:
+      environment.ROCKDEV_DRAWPILE_ACTIVITY_TOKEN_FILE,
     ROCKDEV_DRAWPILE_EXPORT_SOURCE_MAX_BYTES:
       environment.ROCKDEV_DRAWPILE_EXPORT_SOURCE_MAX_BYTES,
     ROCKDEV_DRAWPILE_EXPORT_SOURCE_TIMEOUT_MS:
       environment.ROCKDEV_DRAWPILE_EXPORT_SOURCE_TIMEOUT_MS,
+    ROCKDEV_DRAWING_REVISION_PRODUCER_ORIGIN:
+      environment.ROCKDEV_DRAWING_REVISION_PRODUCER_ORIGIN,
+    ROCKDEV_DRAWING_REVISION_PRODUCER_TOKEN_FILE:
+      environment.ROCKDEV_DRAWING_REVISION_PRODUCER_TOKEN_FILE,
+    ROCKDEV_DRAWING_REVISION_PRODUCER_TIMEOUT_MS:
+      environment.ROCKDEV_DRAWING_REVISION_PRODUCER_TIMEOUT_MS,
+    ROCKDEV_DRAWING_REVISION_WORKER_POLL_MS:
+      environment.ROCKDEV_DRAWING_REVISION_WORKER_POLL_MS,
     ROCKDEV_DRAWPILE_ORIGIN: environment.ROCKDEV_DRAWPILE_ORIGIN,
     ROCKDEV_DRAWPILE_EXTAUTH_GROUP: environment.ROCKDEV_DRAWPILE_EXTAUTH_GROUP,
     ROCKDEV_DRAWPILE_SIGNING_KEY_ID: environment.ROCKDEV_DRAWPILE_SIGNING_KEY_ID,
@@ -322,6 +346,16 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   if (drawpileExportSourceConfigured !== 0 && mediaConfigured !== 3) {
     throw new Error("Drawpile export source publication requires the media gateway origin");
   }
+  const drawingRevisionProducerConfigured = [
+    parsed.ROCKDEV_DRAWING_REVISION_PRODUCER_ORIGIN,
+    parsed.ROCKDEV_DRAWING_REVISION_PRODUCER_TOKEN_FILE,
+  ].filter(Boolean).length;
+  if (drawingRevisionProducerConfigured !== 0 && drawingRevisionProducerConfigured !== 2) {
+    throw new Error("all drawing revision producer settings must be configured together");
+  }
+  if (drawingRevisionProducerConfigured !== 0 && mediaConfigured !== 3) {
+    throw new Error("drawing revision production requires the protected media gateway");
+  }
   const drawpileConfigured = [
     parsed.ROCKDEV_DRAWPILE_ORIGIN,
     parsed.ROCKDEV_DRAWPILE_EXTAUTH_GROUP,
@@ -375,8 +409,20 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         "Drawpile export source writer",
       ))
     : undefined;
+  const drawpileActivityToken = parsed.ROCKDEV_DRAWPILE_ACTIVITY_TOKEN_FILE
+    ? OpaqueServiceTokenSchema.parse(await readSecret(
+        parsed.ROCKDEV_DRAWPILE_ACTIVITY_TOKEN_FILE,
+        "Drawpile editor activity",
+      ))
+    : undefined;
   const signingKey = parsed.ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE
     ? await readDrawpileSigningPrivateKey(parsed.ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE)
+    : undefined;
+  const drawingRevisionProducerToken = parsed.ROCKDEV_DRAWING_REVISION_PRODUCER_TOKEN_FILE
+    ? OpaqueServiceTokenSchema.parse(await readSecret(
+        parsed.ROCKDEV_DRAWING_REVISION_PRODUCER_TOKEN_FILE,
+        "drawing revision producer",
+      ))
     : undefined;
   const merginBrowserCredential = parsed.ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE
     ? await readPrivateText(
@@ -402,6 +448,8 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ...(mediaToken ? [mediaToken] : []),
     ...(drawpileExportProducerToken ? [drawpileExportProducerToken] : []),
     ...(drawpileExportWriteToken ? [drawpileExportWriteToken] : []),
+    ...(drawpileActivityToken ? [drawpileActivityToken] : []),
+    ...(drawingRevisionProducerToken ? [drawingRevisionProducerToken] : []),
     ...(merginBrowserCredential ? [merginBrowserCredential.password] : []),
     ...(discoveryToken ? [discoveryToken] : []),
   ];
@@ -442,6 +490,15 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         writeToken: drawpileExportWriteToken,
         maximumPngBytes: parsed.ROCKDEV_DRAWPILE_EXPORT_SOURCE_MAX_BYTES,
         timeoutMs: parsed.ROCKDEV_DRAWPILE_EXPORT_SOURCE_TIMEOUT_MS,
+      },
+    } : {}),
+    ...(drawpileActivityToken ? { drawpileActivityToken } : {}),
+    ...(drawingRevisionProducerToken ? {
+      drawingRevisionProducer: {
+        origin: parsed.ROCKDEV_DRAWING_REVISION_PRODUCER_ORIGIN!,
+        token: drawingRevisionProducerToken,
+        timeoutMs: parsed.ROCKDEV_DRAWING_REVISION_PRODUCER_TIMEOUT_MS,
+        pollMs: parsed.ROCKDEV_DRAWING_REVISION_WORKER_POLL_MS,
       },
     } : {}),
     ...(signingKey ? {

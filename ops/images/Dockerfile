@@ -14,11 +14,18 @@ ENV CARGO_NET_OFFLINE=true
 COPY vendor/drawpile/upstream/ /src/
 COPY vendor/drawpile/rockdev-overlay/integration.patch /tmp/rockdev-integration.patch
 COPY vendor/drawpile/rockdev-overlay/contribution-replay.patch /tmp/rockdev-contribution-replay.patch
+COPY vendor/drawpile/rockdev-overlay/revision-checkpoint.patch /tmp/rockdev-revision-checkpoint.patch
+COPY vendor/drawpile/rockdev-overlay/scoped-editor.patch /tmp/rockdev-scoped-editor.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
     && git apply /tmp/rockdev-contribution-replay.patch \
-    && rm /tmp/rockdev-integration.patch /tmp/rockdev-contribution-replay.patch
+    && git apply --check /tmp/rockdev-revision-checkpoint.patch \
+    && git apply /tmp/rockdev-revision-checkpoint.patch \
+    && git apply --check /tmp/rockdev-scoped-editor.patch \
+    && git apply /tmp/rockdev-scoped-editor.patch \
+    && rm /tmp/rockdev-integration.patch /tmp/rockdev-contribution-replay.patch \
+      /tmp/rockdev-revision-checkpoint.patch /tmp/rockdev-scoped-editor.patch
 
 FROM drawpile-integration-source AS drawpile-native-build
 RUN --network=none cmake --preset linux-release-qt5-client-make \

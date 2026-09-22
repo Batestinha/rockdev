@@ -84,7 +84,7 @@ CREATE TABLE development_problems (
   fid INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE,
   boulder_id TEXT NOT NULL,
-  problem_name TEXT NOT NULL CHECK (length(trim(problem_name)) BETWEEN 1 AND 240),
+  problem_name TEXT CHECK (problem_name IS NULL OR length(trim(problem_name)) BETWEEN 1 AND 240),
   stable_code TEXT NOT NULL CHECK (stable_code GLOB 'R[0-9][0-9][0-9]*'),
   metadata_revision INTEGER NOT NULL CHECK (metadata_revision > 0),
   characteristics_json TEXT NOT NULL DEFAULT '[]' CHECK (

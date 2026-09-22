@@ -1,0 +1,99 @@
+import {
+  DrawingRevisionReleaseResponseSchema,
+  DrawingRevisionRequestSchema,
+  type DrawingRevisionCheckpoint,
+  type DrawingRevisionReleaseResponse,
+  type DrawingRevisionRequest,
+} from "@topomare/rockdev-contracts";
+import {
+  NativeRevisionRejectedError,
+  type DrawpileNativeRunner,
+} from "./native-runner.js";
+import { DurableCommandStore, IdempotencyConflictError } from "./store.js";
+
+export class RevisionCheckpointRejectedError extends Error {
+  constructor(readonly code: string) {
+    super("drawing revision checkpoint was rejected");
+  }
+}
+
+export class DrawpileRevisionCoordinator {
+  readonly #documentTails = new Map<string, Promise<void>>();
+
+  constructor(
+    private readonly store: DurableCommandStore,
+    private readonly runner: DrawpileNativeRunner,
+  ) {}
+
+  checkpoint(input: unknown): Promise<DrawingRevisionCheckpoint> {
+    const request = DrawingRevisionRequestSchema.parse(input);
+    return this.#withDocumentLock(request.drawingDocumentId, async () => {
+      const stored = this.store.recordOrLoadRevision(request);
+      if (stored.state === "RELEASED") {
+        throw new RevisionCheckpointRejectedError("checkpoint_already_released");
+      }
+      if (stored.checkpoint) return stored.checkpoint;
+      const evidence = this.store.findProvisionEvidence(
+        request.drawingDocumentId,
+        request.drawpileSessionUlid,
+      );
+      if (!evidence || !this.store.hasRevisionLayerEvidence(request)) {
+        throw new RevisionCheckpointRejectedError("document_evidence_unavailable");
+      }
+      try {
+        const checkpoint = await this.runner.checkpointRevision(request, evidence);
+        return this.store.completeRevision(request, checkpoint);
+      } catch (error) {
+        if (error instanceof NativeRevisionRejectedError) {
+          throw new RevisionCheckpointRejectedError(error.code);
+        }
+        throw error;
+      }
+    });
+  }
+
+  release(input: {
+    request: DrawingRevisionRequest;
+    checkpointNonce: string;
+  }): Promise<DrawingRevisionReleaseResponse> {
+    const request = DrawingRevisionRequestSchema.parse(input.request);
+    return this.#withDocumentLock(request.drawingDocumentId, async () => {
+      const stored = this.store.recordOrLoadRevision(request);
+      if (!stored.checkpoint || stored.checkpoint.checkpointNonce !== input.checkpointNonce) {
+        throw new IdempotencyConflictError();
+      }
+      if (stored.state !== "RELEASED") {
+        const evidence = this.store.findProvisionEvidence(
+          request.drawingDocumentId,
+          request.drawpileSessionUlid,
+        );
+        if (!evidence) throw new RevisionCheckpointRejectedError("document_evidence_unavailable");
+        await this.runner.releaseRevision(request, evidence, input.checkpointNonce);
+        this.store.releaseRevision(request, input.checkpointNonce);
+      }
+      return DrawingRevisionReleaseResponseSchema.parse({
+        schemaVersion: 1,
+        idempotencyKey: request.idempotencyKey,
+        drawingDocumentId: request.drawingDocumentId,
+        drawpileSessionUlid: request.drawpileSessionUlid,
+        checkpointNonce: input.checkpointNonce,
+        released: true,
+      });
+    });
+  }
+
+  async #withDocumentLock<T>(documentId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = this.#documentTails.get(documentId) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => { release = resolve; });
+    const tail = previous.catch(() => undefined).then(() => current);
+    this.#documentTails.set(documentId, tail);
+    await previous.catch(() => undefined);
+    try {
+      return await operation();
+    } finally {
+      release();
+      if (this.#documentTails.get(documentId) === tail) this.#documentTails.delete(documentId);
+    }
+  }
+}

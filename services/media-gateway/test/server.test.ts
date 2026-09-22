@@ -31,6 +31,7 @@ const drawpileReadAuthorizationToken =
   "drawpile-read-token-that-is-at-least-thirty-two-bytes";
 const uploadId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a";
 const photoId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2b";
+const revisionId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2c";
 const now = new Date("2026-08-17T18:00:00.000Z");
 
 afterEach(async () => {
@@ -200,6 +201,31 @@ describe("protected media gateway", () => {
     readUrl.searchParams.set("cap", "A".repeat(43));
     expect((await server.inject({ url: `${readUrl.pathname}${readUrl.search}` })).statusCode)
       .toBe(403);
+
+    const compositeAuthorization = await server.inject({
+      method: "POST",
+      url: `/v1/composites/${revisionId}/read-authorizations`,
+      headers: bearerHeaders(),
+      payload: {
+        schemaVersion: 1,
+        photoId,
+        revisionId,
+        objectKey: `sha256/${sha256.slice(0, 2)}/${sha256}`,
+        sha256,
+      },
+    });
+    expect(compositeAuthorization.statusCode).toBe(200);
+    const compositeUrl = new URL(compositeAuthorization.json<{ url: string }>().url);
+    expect(compositeUrl.pathname).toBe(`/v1/composite-objects/${sha256}`);
+    const compositeRead = await server.inject({
+      url: `${compositeUrl.pathname}${compositeUrl.search}`,
+    });
+    expect(compositeRead.statusCode).toBe(200);
+    expect(compositeRead.rawPayload).toEqual(bytes);
+    compositeUrl.searchParams.set("revisionId", uploadId);
+    expect((await server.inject({
+      url: `${compositeUrl.pathname}${compositeUrl.search}`,
+    })).statusCode).toBe(403);
     await server.close();
   });
 

@@ -26,6 +26,10 @@ import {
   RockdevPlaceTransitionV2RequestSchema,
   RockdevPlaceViewportQuerySchema,
   RockdevRegionCreateV2RequestSchema,
+  RockdevBrowseQuerySchema,
+  RockdevBrowsePathPageSchema,
+  RockdevBrowseTreeChildrenQuerySchema,
+  RockdevBrowseTreePageSchema,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { z } from "zod";
@@ -75,6 +79,20 @@ export async function loadPlaceInventory(input:unknown,signal?:AbortSignal) {
     key==="characteristicFilters"?JSON.stringify(value):String(value));
   const response=await request(`/v5/rockdev/places/inventory?${parameters}`,signal?{signal}:{});
   return RockdevPlaceInventoryResponseSchema.parse(await placeResponseJson(response,16*1_048_576));
+}
+
+export async function loadBrowsePaths(input:unknown,signal?:AbortSignal) {
+  const query=RockdevBrowseQuerySchema.parse(input),parameters=new URLSearchParams();
+  for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,String(value));
+  const response=await request(`/v6/rockdev/browse/paths?${parameters}`,signal?{signal}:{});
+  return RockdevBrowsePathPageSchema.parse(await placeResponseJson(response,16*1_048_576));
+}
+
+export async function loadBrowseTreeChildren(input:unknown,signal?:AbortSignal) {
+  const query=RockdevBrowseTreeChildrenQuerySchema.parse(input),parameters=new URLSearchParams();
+  for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,String(value));
+  const response=await request(`/v6/rockdev/browse/tree-children?${parameters}`,signal?{signal}:{});
+  return RockdevBrowseTreePageSchema.parse(await placeResponseJson(response,8*1_048_576));
 }
 
 export async function loadPlaceViewport(

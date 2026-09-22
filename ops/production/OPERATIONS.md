@@ -99,9 +99,9 @@ docker compose --env-file /run/rockdev/release.env \
   jq -r '.secrets | to_entries[] | [.key, .value.file] | @tsv'
 ```
 
-With DGT acquisition disabled, the rendered reader release contains 68 files representing 63
+With DGT acquisition disabled, the rendered reader release contains 70 files representing 65
 logical inputs; its profile omits both DGT authorities and the agent container. Enabling the
-`dgt-acquisition` profile renders 70 files representing 65 logical inputs. Five files in either
+`dgt-acquisition` profile renders 72 files representing 67 logical inputs. Five files in either
 count are cross-UID copies, not new authorities. Run release/live validation as root so it can
 inspect every UID-owned file.
 
@@ -368,7 +368,7 @@ rockdev_compose stop map-acquisition-bootstrap
 rockdev_compose rm --force map-acquisition-bootstrap
 rockdev_compose up --detach database mergin-database mergin-redis
 rockdev_compose run --rm --no-deps bootstrap-roles
-# Current images require ROCKDEV_MIGRATION_TARGET=190_characteristic_numeric_filter_indexes.sql.
+# Current images require ROCKDEV_MIGRATION_TARGET=194_geology_frozen_membership_guard.sql.
 rockdev_compose run --rm --no-deps migrate
 rockdev_compose run --rm --no-deps mergin-data-init
 rockdev_compose run --rm --no-deps mergin-init

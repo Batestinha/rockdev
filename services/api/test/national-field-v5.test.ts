@@ -40,7 +40,7 @@ describe("national field-v5",()=>{
       }));
       applyFieldProjection(database,FieldSubjectProjectionSnapshotV5Schema.parse({
         schemaVersion:5,fieldSchemaVersion:"rockdev-field-v5",subjectKind:"PROBLEM",projectionIntentId:randomUUID(),
-        sourceFeatureId:problemId,boulderFeatureId:boulderId,problemName:"Field problem",stableCode:"R001",
+        sourceFeatureId:problemId,boulderFeatureId:boulderId,problemName:null,stableCode:"R001",
         metadataRevision:1,characteristics:[{key:"LANDING",valueSchemaVersion:1,value:{stars:2}}],observedAt,
       }));
 
@@ -59,7 +59,7 @@ describe("national field-v5",()=>{
         .get(boulderId)).toEqual({aggregate_revision:2,characteristics_json:canonicalJson(operations[0].upsert)});
       const projectedProblem=database.prepare(`SELECT boulder_id,problem_name,stable_code,metadata_revision,characteristics_json
         FROM development_problems WHERE id=?`).get(problemId);
-      expect(projectedProblem).toMatchObject({boulder_id:boulderId,problem_name:"Field problem",stable_code:"R001",metadata_revision:2});
+      expect(projectedProblem).toMatchObject({boulder_id:boulderId,problem_name:null,stable_code:"R001",metadata_revision:2});
       expect(JSON.parse(String((projectedProblem as {characteristics_json:string}).characteristics_json))).toEqual([
         operations[1].upsert[0],{key:"LANDING",valueSchemaVersion:1,value:{stars:2}},
       ]);
@@ -75,7 +75,7 @@ describe("national field-v5",()=>{
       expect(result.changes).toContainEqual(expect.objectContaining({entityKind:"DEVELOPMENT_PLACE",featureId:boulderId,
         payload:expect.objectContaining({aggregateRevision:2,characteristics:operations[0].upsert})}));
       expect(result.changes).toContainEqual(expect.objectContaining({entityKind:"DEVELOPMENT_PROBLEM",featureId:problemId,
-        payload:expect.objectContaining({boulderFeatureId:boulderId,metadataRevision:2})}));
+        payload:expect.objectContaining({boulderFeatureId:boulderId,problemName:null,metadataRevision:2})}));
     } finally {
       try{database.close();}catch{}
       await rm(directory,{recursive:true,force:true});

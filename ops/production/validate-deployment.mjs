@@ -35,7 +35,7 @@ const dgtAcquisitionSecretNames = new Set([
   "dgt_agent_platform_client_secret",
   "dgt_agent_machine_delegation",
 ]);
-const productionMigrationTargets = new Set(["190_characteristic_numeric_filter_indexes.sql"]);
+const productionMigrationTargets = new Set(["194_geology_frozen_membership_guard.sql"]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
@@ -80,6 +80,7 @@ const distinctSecretGroups = [
     "media_service_token", "media_retention_token", "media_mergin_import_token",
     "media_mergin_promotion_token", "media_drawpile_export_token", "media_drawpile_read_token",
     "rockdb_source_token", "media_capability_hmac", "drawpile_command_token",
+    "drawpile_activity_token",
     "recording_provider_token", "recording_capability_hmac", "detector_import_token",
     "dgt_agent_platform_client_secret", "dgt_agent_machine_delegation"],
   ["api_database_password", "operator_database_password", "retention_database_password",
@@ -583,6 +584,26 @@ export function validateRenderedCompose(
   invariant(drawpileCommand.includes("--ssl-cert") && drawpileCommand.includes("--ssl-key") &&
     drawpileCommand.includes("/run/secrets/server-certificate") &&
     drawpileCommand.includes("/run/secrets/server-key"), "drawpile_server_tls_missing");
+  invariant(drawpileCommand.includes("--web-admin-port") && drawpileCommand.includes("27780") &&
+    drawpileCommand.includes("--web-admin-access") && drawpileCommand.includes("all") &&
+    drawpileCommand.includes("--web-admin-auth-file") &&
+    drawpileCommand.includes("/run/secrets/admin-credential"),
+  "drawpile_activity_admin_missing");
+  const activityAgent = model.services["drawpile-command-agent"];
+  invariant(
+    activityAgent.environment?.ROCKDEV_DRAWPILE_AGENT_ADMIN_ORIGIN ===
+      "http://drawpile-server:27780" &&
+    activityAgent.environment?.ROCKDEV_DRAWPILE_AGENT_ACTIVITY_API_ORIGIN === "http://api:3300" &&
+    activityAgent.environment?.ROCKDEV_DRAWPILE_AGENT_ADMIN_CREDENTIAL_FILE ===
+      "/run/secrets/admin-credential" &&
+    activityAgent.environment?.ROCKDEV_DRAWPILE_AGENT_ACTIVITY_TOKEN_FILE ===
+      "/run/secrets/activity-token" &&
+    model.services.api.environment?.ROCKDEV_DRAWPILE_ACTIVITY_TOKEN_FILE ===
+      "/run/secrets/drawpile-activity-token" &&
+    serviceNetworks(activityAgent).includes("backend") &&
+    serviceNetworks(activityAgent).includes("drawpile-native-control"),
+    "drawpile_activity_reconciliation_invalid",
+  );
   invariant(serviceNetworks(model.services["provision-mergin"]).includes("mergin-backend"),
     "mergin_provisioning_audit_network_missing");
   for (const name of ["backend", "map-acquisition", "mergin-backend", "mergin-http", "drawpile-auth",
@@ -629,7 +650,7 @@ export function validateRenderedCompose(
     secretNames.push(secret.name);
     secretFiles.push(secret.file);
   }
-  const expectedSecretCount = (dgtEnabled ? 69 : 67);
+  const expectedSecretCount = (dgtEnabled ? 72 : 70);
   invariant(secretNames.length === expectedSecretCount &&
     new Set(secretNames).size === secretNames.length &&
     new Set(secretFiles).size === secretFiles.length, "secret_files_not_distinct");
@@ -900,6 +921,14 @@ export async function validateHostSecretFiles(model, environment) {
   );
   invariant(equalBytes(secretFiles.get("drawpile_internal_ca_bundle"), expectedBundle),
     "drawpile_internal_ca_bundle_invalid");
+  const activityToken = new TextDecoder("utf-8", { fatal: true })
+    .decode(secretFiles.get("drawpile_activity_token")).replace(/\n$/u, "");
+  invariant(/^[A-Za-z0-9._~-]{32,512}$/u.test(activityToken),
+    "drawpile_activity_token_invalid");
+  const adminCredential = new TextDecoder("utf-8", { fatal: true })
+    .decode(secretFiles.get("drawpile_admin_credential")).replace(/\n$/u, "");
+  invariant(/^[^:\s]{1,128}:[\x21-\x7e]{16,512}$/u.test(adminCredential),
+    "drawpile_admin_credential_invalid");
 }
 
 function validateLocalImages(environment) {

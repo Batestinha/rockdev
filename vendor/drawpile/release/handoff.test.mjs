@@ -7,6 +7,7 @@ const script = await readFile(new URL("./drawpile-auth/handoff.js", import.meta.
 const username = "tm_0000000000000000001";
 const origin = "https://rockdev.topomare.de";
 const parentOrigin = "https://rockdevdraw.topomare.de";
+const launchId = "11111111-1111-4111-8111-111111111111";
 
 async function harness(pageOrigin = origin, identityStatus = 200) {
   const messages = [], requests = [], listeners = {};
@@ -15,7 +16,7 @@ async function harness(pageOrigin = origin, identityStatus = 200) {
   runInNewContext(script, {
     Headers, URLSearchParams,
     document: { cookie: "__Host-topomare-csrf=test-csrf", querySelector: () => status },
-    window: { parent, location: { origin: pageOrigin, search: "" }, addEventListener(type, handler) { listeners[type] = handler; } },
+    window: { parent, location: { origin: pageOrigin, search: `?launch=${launchId}` }, addEventListener(type, handler) { listeners[type] = handler; } },
     fetch: async (path, init) => {
       requests.push({ path, init });
       return path.endsWith("/identity")
@@ -30,9 +31,8 @@ async function harness(pageOrigin = origin, identityStatus = 200) {
 test("handoff uses the RockDev host session and accepts only its exact editor parent", async () => {
   const h = await harness();
   assert.equal(h.requests[0].init.credentials, "same-origin");
-  assert.equal(h.requests[0].init.method, "POST");
-  assert.equal(h.requests[0].init.headers.get("x-topomare-csrf"), "test-csrf");
-  assert.equal(h.requests[0].init.body, "{}");
+  assert.equal(h.requests[0].init.method, undefined);
+  assert.equal(h.requests[0].init.headers.get("x-topomare-csrf"), null);
   assert.equal(h.messages[0].target, parentOrigin);
   assert.equal(h.messages[0].message.username, username);
   const data = { type: "auth-authenticate", args: { group: "rockdev-drawers", nonce: "1234", s: "server" } };
@@ -45,6 +45,9 @@ test("handoff uses the RockDev host session and accepts only its exact editor pa
   await h.listeners.message({ origin: parentOrigin, source: h.parent, data });
   assert.equal(h.requests.length, 2);
   assert.equal(h.requests[1].init.headers.get("x-topomare-csrf"), "test-csrf");
+  assert.deepEqual(JSON.parse(h.requests[1].init.body), {
+    username, nonce: "1234", group: "rockdev-drawers", launchId, session: "server",
+  });
   assert.equal(h.messages[1].target, parentOrigin);
   assert.equal(h.messages[1].message.token, "test-signed-token");
 });

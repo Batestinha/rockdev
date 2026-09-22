@@ -52,9 +52,10 @@ describe.skipIf(!file)("problem metadata against PostgreSQL",()=>{
       await owner.query("UPDATE rockdev.topo_lines SET drawpile_layer_id=257 WHERE id=$1",[created.lineId]);
       await service.updateLine(actor,created.lineId,{...edit,mutationId:randomUUID(),expectedRevision:2,problemName:"Renamed problem"});
       const pending=(await service.listPlaceMedia(actor,boulder)).boulders[0]!.photos[0]!.drawing!;
-      expect(pending.lines[0]).toMatchObject({problemName:"Renamed problem",label:"Fixture problem",renamePending:true,metadataRevision:3});
-      expect(pending.canRequestExport).toBe(false);
-      await expect(service.updateLine(actor,created.lineId,{...edit,mutationId:randomUUID(),expectedRevision:3,problemName:"Second rename"})).rejects.toMatchObject({code:"layer_rename_pending"});
+      expect(pending.lines[0]).toMatchObject({problemName:"Renamed problem",label:created.stableCode,renamePending:false,metadataRevision:3});
+      expect(pending.canRequestExport).toBe(true);
+      await expect(service.updateLine(actor,created.lineId,{...edit,mutationId:randomUUID(),expectedRevision:3,problemName:"Second name"}))
+        .resolves.toMatchObject({metadataRevision:4,renamePending:false});
     });
   },30_000);
   it("keeps export labels and creation identity when current metadata changes after freezing starts",async()=>{
@@ -90,7 +91,7 @@ describe.skipIf(!file)("problem metadata against PostgreSQL",()=>{
       expect(await service.updateLine(actor,created.lineId,{mutationId:randomUUID(),expectedRevision:1,problemName:"Current published name",
         gradeValue:"6B",description:"Updated constraints after export."})).toMatchObject({metadataRevision:2,renamePending:false});
       const current=(await service.listPlaceMedia(actor,boulder)).boulders[0]!.photos[0]!.drawing!.lines[0]!;
-      expect(current).toMatchObject({problemName:"Current published name",label:"Fixture problem",gradeValue:"6B",
+      expect(current).toMatchObject({problemName:"Current published name",label:created.stableCode,gradeValue:"6B",
         description:"Updated constraints after export.",characteristics:[]});
       expect((await pool.query("SELECT layer_name FROM rockdev.drawing_export_job_lines WHERE export_job_id=$1",[job.export_job_id])).rows[0]).toEqual(frozen);
       expect((await pool.query("SELECT mutation_id,request_sha256,semantic_layer_id,drawpile_layer_id FROM rockdev.topo_lines WHERE id=$1",[created.lineId])).rows[0]).toEqual(identity);

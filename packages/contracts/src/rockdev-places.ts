@@ -8,6 +8,7 @@ import {
 import { RockdevGeoJsonPolygonSchema } from "./rockdev-map.js";
 import { CatalogStoredProposalEnvelopeSchema, CatalogVisibilitySchema } from "./catalog.js";
 import { CatalogCharacteristicV3Schema, CatalogProposalEnvelopeV3Schema } from "./catalog-v3.js";
+import { CatalogProposalEnvelopeV4Schema } from "./catalog-v4.js";
 import { CharacteristicFilterListSchema, CharacteristicFilterQuerySchema, CharacteristicReadValueSchema, PlaceCharacteristicFilterQuerySchema } from "./characteristics.js";
 import { RockdevPhotoRecordSchema } from "./rockdev.js";
 
@@ -801,7 +802,7 @@ export const RockdevPlacePromotionSnapshotV4Schema = z.object({
   subtree:z.array(RockdevPromotionPlaceV4Schema).min(1).max(50_000),
   media:RockdevPlacePromotionMediaSchema,
   access:RockdevPlacePromotionAccessV1Schema,
-  envelope:CatalogProposalEnvelopeV3Schema,
+  envelope:z.union([CatalogProposalEnvelopeV4Schema,CatalogProposalEnvelopeV3Schema]),
   snapshotSha256:Sha256Schema,
   sealedAt:IsoDateTimeSchema,
 }).strict();

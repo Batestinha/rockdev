@@ -26,20 +26,23 @@ function fixture(frozen = false, overrides: Record<string, unknown> = {}) {
   return {service,writes};
 }
 describe("editable problem metadata", () => {
-  it("persists current constraints and queues a native rename before export", async () => {
+  it("persists current constraints while retaining the stable-code layer title", async () => {
     const {service,writes} = fixture();
-    expect(await service.updateLine(actor,lineId,request)).toMatchObject({lineId,metadataRevision:2,renamePending:true,replayed:false});
+    expect(await service.updateLine(actor,lineId,request)).toMatchObject({lineId,metadataRevision:2,renamePending:false,replayed:false});
     const update = writes.find(write => write.sql.includes("UPDATE rockdev.topo_lines"))!;
     expect(update.params).toEqual(expect.arrayContaining([lineId,"New name","6A",request.description]));
-    expect(writes.find(write => write.sql.includes("INSERT INTO rockdev.outbox"))?.params).toEqual(
-      expect.arrayContaining(["drawpile.route_layer.rename",drawingId]));
+    expect(update.sql).not.toMatch(/\blabel\s*=/u);
+    const reconcile = writes.find(write => write.sql.includes("INSERT INTO rockdev.outbox"))!;
+    expect(reconcile.sql).toContain("drawing.revision.reconcile");
+    expect(reconcile.params).toEqual([drawingId,actor,2]);
     expect(writes.some(write => write.sql.includes("INSERT INTO rockdev.topo_line_metadata_mutations"))).toBe(true);
   });
-  it("allows metadata changes after export without changing the frozen native label", async () => {
+  it("allows metadata changes despite historical freeze evidence", async () => {
     const {service,writes} = fixture(true);
     expect(await service.updateLine(actor,lineId,{...request,gradeValue:null})).toMatchObject({metadataRevision:2,renamePending:false});
     expect(writes.some(write => write.sql.includes("INSERT INTO rockdev.topo_line_rename_jobs"))).toBe(false);
-    expect(writes.some(write => write.sql.includes("INSERT INTO rockdev.outbox"))).toBe(false);
+    expect(writes.some(write => write.sql.includes("drawpile.route_layer.rename"))).toBe(false);
+    expect(writes.some(write => write.sql.includes("drawing.revision.reconcile"))).toBe(true);
     const update = writes.find(write => write.sql.includes("UPDATE rockdev.topo_lines"))!;
     expect(update.sql).not.toMatch(/\blabel\s*=/u);
     expect(update.params).toEqual(expect.arrayContaining([null,request.description]));
@@ -49,9 +52,9 @@ describe("editable problem metadata", () => {
     await expect(service.updateLine(actor,lineId,request)).rejects.toMatchObject({code:"metadata_revision_conflict"});
     expect(writes).toHaveLength(0);
   });
-  it("rejects overlapping name changes while a rename is pending", async () => {
+  it("treats pending rename rows as historical evidence only", async () => {
     const {service,writes} = fixture(false,{pending_rename_id:mutationId});
-    await expect(service.updateLine(actor,lineId,request)).rejects.toMatchObject({code:"layer_rename_pending"});
-    expect(writes).toHaveLength(0);
+    await expect(service.updateLine(actor,lineId,request)).resolves.toMatchObject({metadataRevision:2,renamePending:false});
+    expect(writes.some(write => write.sql.includes("drawpile.route_layer.rename"))).toBe(false);
   });
 });

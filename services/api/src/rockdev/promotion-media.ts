@@ -1,7 +1,7 @@
 import {
   CatalogCharacteristicV3Schema,
   RockdevPlacePromotionMediaSchema,
-  type CatalogProposalEnvelopeV3,
+  type CatalogProposalEnvelopeV4,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
 import { RockdevPromotionError } from "./promotion-service.js";
@@ -26,6 +26,12 @@ interface DrawingRow {
   id: string;
   photo_id: string;
   state: "PENDING_PROVISION" | "ACTIVE" | "ARCHIVED" | "FAILED";
+  drawing_revision_id: string | null;
+  revision_number: string | null;
+  recording_prefix_sha256: string | null;
+  snapshot_sha256: string | null;
+  rendered_png_sha256: string | null;
+  revision_verified_at: Date | null;
 }
 
 interface LineRow {
@@ -34,10 +40,11 @@ interface LineRow {
   semantic_layer_id: string;
   drawpile_layer_id: string | null;
   label: string;
-  problem_name: string;
+  stable_code: string;
+  problem_name: string | null;
   grade_system: string | null;
   grade_value: string | null;
-  description: string | null;
+  description: string;
   metadata_revision: string;
   target_catalog_entity_id: string | null;
   base_catalog_version: number | null;
@@ -126,6 +133,11 @@ function analyzeMedia(aggregate: PromotionMediaAggregate) {
     if (drawing.state !== "ACTIVE" || !photo || photo.deleted_at !== null || photo.purged_at !== null) {
       add("TOPO_EXPORT_UNVERIFIED","Every proposed topo must have an active drawing and available protected background",drawing.id);
     }
+    if (!drawing.drawing_revision_id || !drawing.revision_number || !drawing.recording_prefix_sha256 ||
+        !drawing.snapshot_sha256 || !drawing.rendered_png_sha256 || !drawing.revision_verified_at ||
+        !Number.isSafeInteger(Number(drawing.revision_number)) || Number(drawing.revision_number) < 1) {
+      add("TOPO_REVISION_UNVERIFIED","Every proposed topo must bind its latest verified native drawing revision",drawing.id);
+    }
     const lines = aggregate.lines.filter(
       (line) => line.drawing_document_id === drawing.id && line.state === "ACTIVE",
     );
@@ -181,7 +193,7 @@ export function derivePlacePromotionMedia(aggregate: PromotionMediaAggregate, vi
   if (blockers.length > 0) throw new RockdevPromotionError("snapshot_not_ready",blockers[0]!.detail);
   const { photos, drawings, lines } = aggregate;
   const exportByDrawing = selectedExports(aggregate);
-  const changes: CatalogProposalEnvelopeV3["changes"] = [];
+  const changes: CatalogProposalEnvelopeV4["changes"] = [];
   for (const line of lines.filter((candidate) => candidate.state === "ACTIVE")) {
     const drawing = drawings.find((candidate) => candidate.id === line.drawing_document_id)!;
     const photo = photos.find((candidate) => candidate.protected_photo_id === drawing.photo_id)!;
@@ -196,9 +208,10 @@ export function derivePlacePromotionMedia(aggregate: PromotionMediaAggregate, vi
         : {}),
       boulder: { kind: "SOURCE", localRef: `place:${photo.boulder_id}` },
       name: line.problem_name,
+      stableCode: line.stable_code,
       ...(line.grade_system ? { gradeSystem: line.grade_system } : {}),
       ...(line.grade_value ? { gradeValue: line.grade_value } : {}),
-      ...(line.description ? { description: line.description } : {}),
+      description: line.description,
       characteristics:aggregate.characteristics.filter(value=>value.topo_line_id===line.id)
         .map(value=>CatalogCharacteristicV3Schema.parse({key:value.key,
           valueSchemaVersion:value.value_schema_version,resolution:"DIRECT",value:value.payload}))
@@ -223,11 +236,19 @@ export function derivePlacePromotionMedia(aggregate: PromotionMediaAggregate, vi
       exportBundleSha256: selected.bundle_sha256,
       drawingDocumentId: drawing.id,
       drawingExportBundleId: selected.id,
+      drawingRevision: {
+        drawingRevisionId: drawing.drawing_revision_id!,
+        revisionNumber: Number(drawing.revision_number),
+        recordingPrefixSha256: drawing.recording_prefix_sha256!,
+        snapshotSha256: drawing.snapshot_sha256!,
+        renderedPngSha256: drawing.rendered_png_sha256!,
+        verifiedAt: drawing.revision_verified_at!.toISOString(),
+      },
       visibility,
       lines: drawingLines.map((line) => ({
         problem: { kind: "SOURCE", localRef: `line:${line.id}:problem` },
         layerId: line.semantic_layer_id,
-        label: line.label,
+        label: line.stable_code,
       })),
     });
   }
@@ -235,7 +256,7 @@ export function derivePlacePromotionMedia(aggregate: PromotionMediaAggregate, vi
   const acceptedPhotos = photos.filter((photo) => photo.protected_photo_id !== null && photo.blob_id !== null
     && photo.blob_sha256 !== null && photo.canonical_pixel_sha256 !== null
     && photo.deleted_at === null && photo.purged_at === null);
-  const provenance: CatalogProposalEnvelopeV3["provenance"] = [
+  const provenance: CatalogProposalEnvelopeV4["provenance"] = [
     ...acceptedPhotos.map((photo) => ({
       kind: "FIELD_OBSERVATION" as const,
       reference: `rockdev:photo:${photo.submission_id}`,
@@ -309,10 +330,14 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
       ? { rows: [] as DrawingRow[] }
       : await client.query<DrawingRow>(
           `
-            SELECT id, photo_id, state
-            FROM rockdev.drawing_documents
-            WHERE photo_id = ANY($1::uuid[])
-            ORDER BY id LIMIT 1001 FOR SHARE
+            SELECT document.id,document.photo_id,document.state,
+              revision.id drawing_revision_id,revision.revision_number::text,
+              revision.recording_prefix_sha256,revision.snapshot_sha256,
+              revision.rendered_png_sha256,revision.verified_at revision_verified_at
+            FROM rockdev.drawing_documents document
+            LEFT JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id
+            WHERE document.photo_id = ANY($1::uuid[])
+            ORDER BY document.id LIMIT 1001 FOR SHARE OF document,revision
           `,
           [photoIds],
         );
@@ -322,7 +347,7 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
       : await client.query<LineRow>(
           `
             SELECT id, drawing_document_id, semantic_layer_id,
-                   drawpile_layer_id, label, problem_name, grade_system,
+                   drawpile_layer_id, label, stable_code, problem_name, grade_system,
                    grade_value, description, metadata_revision, target_catalog_entity_id,
                    base_catalog_version, state
             FROM rockdev.topo_lines

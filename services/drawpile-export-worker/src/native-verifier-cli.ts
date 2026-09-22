@@ -13,6 +13,7 @@ import { isAbsolute, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { canonicalJson } from "@topomare/rockdev-contracts";
 import { decodeCanonicalImage } from "@topomare/rockdev-pixel-decoder";
+import sharp from "sharp";
 
 const MAXIMUM_ENVELOPE_BYTES = 1_048_576;
 const MAXIMUM_RECORDING_BYTES = 536_870_912;
@@ -80,7 +81,8 @@ interface VerificationEnvelope {
     photoLayerId: number;
   };
   expectedAdminDescriptionSha256: string;
-  activeLines: ActiveLine[];
+  retainedLines: ActiveLine[];
+  activeLineIds: string[];
   attributedContributions: AttributedContribution[];
   annotationPolicy: "REJECT_AT_EXPORT";
   putImagePolicy: "OPERATOR_ONLY";
@@ -230,14 +232,10 @@ async function main(): Promise<void> {
       ["--acl", "--format", "ora", "--out", paths.ora, paths.filtered],
       envelope.outputRoot,
     ),
-    runTool(
-      "/usr/local/bin/drawpile-cmd",
-      ["--acl", "--format", "png", "--out", paths.png, paths.filtered],
-      envelope.outputRoot,
-    ),
   ]);
 
   const oraVerification = await verifyOra(envelope, state.layerTitles, paths.ora);
+  await renderActiveComposite(envelope, paths.ora, paths.png);
   const descriptors = await Promise.all([
     describeArtifact("RAW_DPREC", "raw-history.dprec", paths.raw,
       "application/x-drawpile-recording"),
@@ -269,7 +267,10 @@ async function main(): Promise<void> {
       canonicalPixelSha256: envelope.background.canonicalPixelSha256,
       photoLayerId: envelope.background.photoLayerId,
     },
-    activeLines: envelope.activeLines,
+    retainedLines: envelope.retainedLines,
+    activeLineIds: envelope.activeLineIds,
+    activeLines: envelope.retainedLines.filter((line) =>
+      envelope.activeLineIds.includes(line.lineId)),
     attributedContributions: envelope.attributedContributions,
     policies: {
       annotation: envelope.annotationPolicy,
@@ -350,7 +351,7 @@ function parseEnvelope(input: unknown): VerificationEnvelope {
   exactKeys(value, [
     "schemaVersion", "operation", "exportJobId", "drawingExportBundleId",
     "drawingDocumentId", "historyIndex", "sealedRecording", "background",
-    "expectedAdminDescriptionSha256", "activeLines", "attributedContributions",
+    "expectedAdminDescriptionSha256", "retainedLines", "activeLineIds", "attributedContributions",
     "annotationPolicy", "putImagePolicy", "replayToolDigestSha256",
     "protocolDigestSha256", "verifierServiceId", "verifierKeyId", "outputRoot",
   ]);
@@ -364,11 +365,11 @@ function parseEnvelope(input: unknown): VerificationEnvelope {
   ]);
   const background = expectRecord(value.background, "background");
   exactKeys(background, ["blobSha256", "canonicalPixelSha256", "photoLayerId"]);
-  if (!Array.isArray(value.activeLines) || value.activeLines.length < 1 || value.activeLines.length > 256) {
-    throw new Error("active line set is invalid");
+  if (!Array.isArray(value.retainedLines) || value.retainedLines.length < 1 || value.retainedLines.length > 256) {
+    throw new Error("retained line set is invalid");
   }
-  const activeLines = value.activeLines.map((entry, index) => {
-    const line = expectRecord(entry, `active line ${index}`);
+  const retainedLines = value.retainedLines.map((entry, index) => {
+    const line = expectRecord(entry, `retained line ${index}`);
     exactKeys(line, [
       "lineId", "semanticLayerId", "drawpileLayerId", "stableCode", "layerName",
       "brushPolicy",
@@ -384,15 +385,20 @@ function parseEnvelope(input: unknown): VerificationEnvelope {
         !line.layerName.startsWith(`${String(line.stableCode)} `)) ||
       line.brushPolicy !== "AUTHENTICATED_ROUTE_BRUSH_ONLY"
     ) {
-      throw new Error("active line binding is invalid");
+      throw new Error("retained line binding is invalid");
     }
     return line as unknown as ActiveLine;
   });
-  const lineIds = new Set(activeLines.map((line) => line.lineId));
-  const semanticIds = new Set(activeLines.map((line) => line.semanticLayerId));
-  const layerIds = new Set(activeLines.map((line) => line.drawpileLayerId));
-  const stableCodes = new Set(activeLines.map((line) => line.stableCode));
-  const activeLineById = new Map(activeLines.map((line) => [line.lineId, line]));
+  const lineIds = new Set(retainedLines.map((line) => line.lineId));
+  const semanticIds = new Set(retainedLines.map((line) => line.semanticLayerId));
+  const layerIds = new Set(retainedLines.map((line) => line.drawpileLayerId));
+  const stableCodes = new Set(retainedLines.map((line) => line.stableCode));
+  const retainedLineById = new Map(retainedLines.map((line) => [line.lineId, line]));
+  if (!Array.isArray(value.activeLineIds) || value.activeLineIds.length > retainedLines.length ||
+      value.activeLineIds.some((lineId) => !isStringMatching(lineId, UUID) || !lineIds.has(lineId)) ||
+      new Set(value.activeLineIds).size !== value.activeLineIds.length) {
+    throw new Error("active line selection is invalid");
+  }
   const contributionValues = value.attributedContributions;
   if (!Array.isArray(contributionValues) || contributionValues.length > 4_096) {
     throw new Error("attributed contribution set is invalid");
@@ -403,7 +409,7 @@ function parseEnvelope(input: unknown): VerificationEnvelope {
       "contributionId", "lineId", "actorUserId", "recordingSha256", "layerName",
       "drawpileLayerId", "replayPolicy",
     ]);
-    const expectedTitle = `${activeLineById.get(String(contribution.lineId))?.stableCode ?? ""} ` +
+    const expectedTitle = `${retainedLineById.get(String(contribution.lineId))?.stableCode ?? ""} ` +
       `contribution ${String(contribution.actorUserId)} ` +
       String(contribution.contributionId).slice(0, 8);
     if (
@@ -429,7 +435,7 @@ function parseEnvelope(input: unknown): VerificationEnvelope {
     attributedContributions.map((contribution) => contribution.drawpileLayerId),
   );
   if (
-    [lineIds, semanticIds, layerIds, stableCodes].some((set) => set.size !== activeLines.length) ||
+    [lineIds, semanticIds, layerIds, stableCodes].some((set) => set.size !== retainedLines.length) ||
     layerIds.has(background.photoLayerId as number) ||
     contributionIds.size !== attributedContributions.length ||
     contributionLayerIds.size !== attributedContributions.length ||
@@ -476,7 +482,8 @@ function parseEnvelope(input: unknown): VerificationEnvelope {
     historyIndex: history,
     sealedRecording,
     background,
-    activeLines,
+    retainedLines,
+    activeLineIds: value.activeLineIds as string[],
     attributedContributions,
   } as VerificationEnvelope;
 }
@@ -582,24 +589,24 @@ function verifyFinalPolicy(envelope: VerificationEnvelope, messages: TextMessage
 
   const expectedLayerIds = new Set([
     envelope.background.photoLayerId,
-    ...envelope.activeLines.map((line) => line.drawpileLayerId),
+    ...envelope.retainedLines.map((line) => line.drawpileLayerId),
     ...envelope.attributedContributions.map((item) => item.drawpileLayerId),
   ]);
   if (
     layerTitles.size !== expectedLayerIds.size ||
     [...layerTitles.keys()].some((id) => !expectedLayerIds.has(id))
   ) {
-    throw new Error("active line layer set differs");
+    throw new Error("retained line layer set differs");
   }
   if (layerTitles.get(envelope.background.photoLayerId) !== "PHOTO") {
     throw new Error("photo layer title differs");
   }
   assertLayerAcl(layerAcls.get(envelope.background.photoLayerId), 224);
   assertLayerPresentation(layerAttributes.get(envelope.background.photoLayerId));
-  for (const line of envelope.activeLines) {
+  for (const line of envelope.retainedLines) {
     const title = layerTitles.get(line.drawpileLayerId);
     if (title !== line.layerName) {
-      throw new Error("active line mapping differs");
+      throw new Error("retained line mapping differs");
     }
     assertLayerAcl(layerAcls.get(line.drawpileLayerId), 98);
     assertLayerPresentation(layerAttributes.get(line.drawpileLayerId));
@@ -687,10 +694,86 @@ async function verifyOra(
     if (decoded.canonicalPixelSha256 !== envelope.background.canonicalPixelSha256) {
       throw new Error("replayed PHOTO pixels differ");
     }
+    for (const [layerId] of layerTitles) {
+      if (layerId === envelope.background.photoLayerId) continue;
+      const source = `data/layer-${layerId.toString(16).padStart(4, "0")}.png`;
+      const layerPng = extractZipEntry(archive, entries, source, MAXIMUM_ARCHIVE_ENTRY_BYTES);
+      try {
+        const layer = await sharp(layerPng, {
+          failOn: "warning",
+          limitInputPixels: MAXIMUM_CANVAS_PIXELS,
+          sequentialRead: true,
+        }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
+        try {
+          if (layer.info.width !== decoded.width || layer.info.height !== decoded.height ||
+              layer.info.channels !== 4 || layer.data.length !== decoded.width * decoded.height * 4) {
+            throw new Error("retained layer pixels differ from the document canvas");
+          }
+        } finally {
+          layer.data.fill(0);
+        }
+      } finally {
+        layerPng.fill(0);
+      }
+    }
     return { backgroundPixelSha256: decoded.canonicalPixelSha256 };
   } finally {
     decoded.pixels.fill(0);
     photoPng.fill(0);
+    archive.fill(0);
+  }
+}
+
+async function renderActiveComposite(
+  envelope: VerificationEnvelope,
+  oraPath: string,
+  outputPath: string,
+): Promise<void> {
+  const archive = await readFile(oraPath);
+  const buffers: Buffer[] = [];
+  try {
+    if (archive.length < 1 || archive.length > MAXIMUM_ARCHIVE_ENTRY_BYTES) {
+      throw new Error("ORA size is invalid");
+    }
+    const entries = parseZipEntries(archive);
+    const activeLineIds = new Set(envelope.activeLineIds);
+    const activeLayerIds = new Set<number>([
+      envelope.background.photoLayerId,
+      ...envelope.retainedLines.filter((line) => activeLineIds.has(line.lineId))
+        .map((line) => line.drawpileLayerId),
+      ...envelope.attributedContributions.filter((item) => activeLineIds.has(item.lineId))
+        .map((item) => item.drawpileLayerId),
+    ]);
+    const stackXml = decodeUtf8(extractZipEntry(archive, entries, "stack.xml", 4_194_304));
+    const observedTopToBottom = [...stackXml.matchAll(/<layer\b[^>]*\/>/gu)]
+      .map((match) => parseXmlAttributes(match[0]));
+    const selectedBottomToTop = observedTopToBottom.reverse().filter((attributes) => {
+      const match = /^data\/layer-([a-f0-9]{4,8})\.png$/u.exec(attributes.src ?? "");
+      return match !== null && activeLayerIds.has(Number.parseInt(match[1]!, 16));
+    });
+    if (selectedBottomToTop.length < 1 ||
+        selectedBottomToTop[0]?.name !== "PHOTO" ||
+        selectedBottomToTop.length !== activeLayerIds.size) {
+      throw new Error("active rendering selection differs from retained layers");
+    }
+    for (const attributes of selectedBottomToTop) {
+      buffers.push(extractZipEntry(
+        archive,
+        entries,
+        attributes.src!,
+        MAXIMUM_ARCHIVE_ENTRY_BYTES,
+      ));
+    }
+    const background = buffers[0]!;
+    await sharp(background, {
+      failOn: "warning",
+      limitInputPixels: MAXIMUM_CANVAS_PIXELS,
+      sequentialRead: true,
+    }).composite(buffers.slice(1).map((input) => ({ input, blend: "over" as const })))
+      .png({ compressionLevel: 9, adaptiveFiltering: false, palette: false })
+      .toFile(outputPath);
+  } finally {
+    for (const buffer of buffers) buffer.fill(0);
     archive.fill(0);
   }
 }

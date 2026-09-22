@@ -84,6 +84,25 @@ const AuthorizeReadRequestSchema = z
     }
   });
 
+const AuthorizeCompositeReadRequestSchema = z
+  .object({
+    schemaVersion: z.literal(1),
+    photoId: UuidSchema,
+    revisionId: UuidSchema,
+    objectKey: ObjectKeySchema,
+    sha256: Sha256Schema,
+  })
+  .strict()
+  .superRefine((request, context) => {
+    if (request.objectKey !== `sha256/${request.sha256.slice(0, 2)}/${request.sha256}`) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["objectKey"],
+        message: "object key must match byte digest",
+      });
+    }
+  });
+
 const UploadParametersSchema = z.object({ uploadId: UuidSchema }).strict();
 const ObjectParametersSchema = z.object({ sha256: Sha256Schema }).strict();
 const UploadCapabilityQuerySchema = z.object({ cap: z.string().regex(/^[A-Za-z0-9_-]{43}$/u) }).strict();
@@ -94,9 +113,18 @@ const ReadCapabilityQuerySchema = z
     cap: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
   })
   .strict();
+const CompositeReadCapabilityQuerySchema = z
+  .object({
+    photoId: UuidSchema,
+    revisionId: UuidSchema,
+    expiresAt: IsoDateTimeSchema,
+    cap: z.string().regex(/^[A-Za-z0-9_-]{43}$/u),
+  })
+  .strict();
 
 const UPLOAD_CAPABILITY_DOMAIN = "topomare.media-gateway.upload.v1";
 const READ_CAPABILITY_DOMAIN = "topomare.media-gateway.read.v1";
+const COMPOSITE_READ_CAPABILITY_DOMAIN = "topomare.media-gateway.composite-read.v1";
 const acceptedUploadTypes = ["image/jpeg", "image/png", "image/webp"];
 const uploadHeaderNames = [
   "content-type",
@@ -557,6 +585,54 @@ export async function createMediaGatewayServer(
     },
   );
 
+  server.post(
+    "/v1/composites/:revisionId/read-authorizations",
+    readAuthorizationRouteOptions,
+    async (request, reply) => {
+      const path = z.object({ revisionId: UuidSchema }).strict().parse(request.params);
+      const input = AuthorizeCompositeReadRequestSchema.parse(request.body);
+      if (path.revisionId !== input.revisionId) {
+        throw new GatewayHttpError(409, "revision_echo_mismatch");
+      }
+      const { metadata } = await readCapacity.run(() => store.readVerifiedObject(input.sha256));
+      if (metadata.objectKey !== input.objectKey) {
+        throw new GatewayHttpError(409, "object_echo_mismatch");
+      }
+      const expiresAt = new Date(
+        now().getTime() + config.readAuthorizationSeconds * 1_000,
+      ).toISOString();
+      const capabilityPayload = {
+        schemaVersion: 1 as const,
+        photoId: input.photoId,
+        revisionId: input.revisionId,
+        objectKey: input.objectKey,
+        sha256: input.sha256,
+        expiresAt,
+      };
+      const url = new URL(`/v1/composite-objects/${input.sha256}`, config.publicOrigin);
+      url.searchParams.set("photoId", input.photoId);
+      url.searchParams.set("revisionId", input.revisionId);
+      url.searchParams.set("expiresAt", expiresAt);
+      url.searchParams.set(
+        "cap",
+        capabilityMac(
+          config.capabilityHmacKey,
+          COMPOSITE_READ_CAPABILITY_DOMAIN,
+          capabilityPayload,
+        ),
+      );
+      return reply.send({
+        schemaVersion: 1,
+        photoId: input.photoId,
+        revisionId: input.revisionId,
+        objectKey: input.objectKey,
+        sha256: input.sha256,
+        url: url.toString(),
+        expiresAt,
+      });
+    },
+  );
+
   server.post("/v1/media-cleanup/:cleanupRequestId/purge", {
     bodyLimit: JSON_BODY_LIMIT,
     onRequest: async (request) => {
@@ -595,6 +671,45 @@ export async function createMediaGatewayServer(
       !constantTimeTextEqual(
         query.cap,
         capabilityMac(config.capabilityHmacKey, READ_CAPABILITY_DOMAIN, capabilityPayload),
+      )
+    ) {
+      throw new GatewayHttpError(403, "read_capability_rejected");
+    }
+    const { metadata, bytes } = await readCapacity.run(() => store.readVerifiedObject(sha256));
+    reply.header("content-type", metadata.mimeType);
+    reply.header("content-length", String(bytes.length));
+    reply.header("etag", `\"sha256-${sha256}\"`);
+    reply.header("content-disposition", `inline; filename=\"${sha256}\"`);
+    reply.header("cross-origin-resource-policy", "cross-origin");
+    return reply.send(bytes);
+  });
+
+  server.get("/v1/composite-objects/:sha256", async (request, reply) => {
+    const { sha256 } = ObjectParametersSchema.parse(request.params);
+    const query = CompositeReadCapabilityQuerySchema.parse(request.query);
+    const expires = new Date(query.expiresAt).getTime();
+    if (
+      expires <= now().getTime() ||
+      expires > now().getTime() + config.readAuthorizationSeconds * 1_000 + 5_000
+    ) {
+      throw new GatewayHttpError(410, "read_capability_expired");
+    }
+    const capabilityPayload = {
+      schemaVersion: 1 as const,
+      photoId: query.photoId,
+      revisionId: query.revisionId,
+      objectKey: `sha256/${sha256.slice(0, 2)}/${sha256}`,
+      sha256,
+      expiresAt: query.expiresAt,
+    };
+    if (
+      !constantTimeTextEqual(
+        query.cap,
+        capabilityMac(
+          config.capabilityHmacKey,
+          COMPOSITE_READ_CAPABILITY_DOMAIN,
+          capabilityPayload,
+        ),
       )
     ) {
       throw new GatewayHttpError(403, "read_capability_rejected");

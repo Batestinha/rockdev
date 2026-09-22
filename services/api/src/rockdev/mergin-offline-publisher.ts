@@ -123,7 +123,7 @@ export const FieldPlaceProjectionSnapshotV5Schema=FieldProjectionSnapshotV4Schem
 export const FieldProblemProjectionSnapshotV5Schema=z.object({
   schemaVersion:z.literal(5),fieldSchemaVersion:z.literal("rockdev-field-v5"),projectionIntentId:z.string().uuid(),
   subjectKind:z.literal("PROBLEM"),sourceFeatureId:z.string().uuid(),boulderFeatureId:z.string().uuid(),
-  problemName:z.string().trim().min(1).max(240),stableCode:z.string().regex(/^R[0-9]{3,}$/u),
+  problemName:z.string().trim().min(1).max(240).nullable(),stableCode:z.string().regex(/^R[0-9]{3,}$/u),
   metadataRevision:z.number().int().positive().safe(),characteristics:z.array(CharacteristicMutationValueSchema).max(3),
   observedAt:z.string().datetime({offset:true}),
 }).strict().superRefine((problem,context)=>{
@@ -277,7 +277,7 @@ export class MerginOfflinePublisherService {
                project.project_path, project.upstream_project_id
         FROM rockdev.offline_sync_batches AS batch
         JOIN rockdev.mergin_projects AS project ON project.id = batch.project_id
-        WHERE batch.sync_schema_version IN (4,5,6) AND project.field_schema_version IN ('rockdev-field-v3','rockdev-field-v4','rockdev-field-v5')
+        WHERE batch.sync_schema_version IN (4,5,6,7) AND project.field_schema_version IN ('rockdev-field-v3','rockdev-field-v4','rockdev-field-v5')
           AND ((batch.stage = 'QUEUED' AND batch.submission_state = 'NEVER_ATTEMPTED')
             OR (batch.stage = 'PUBLISHING' AND batch.submission_state = 'SUBMISSION_ATTEMPTED'
               AND batch.publishing_started_at < clock_timestamp() - ($1::text || ' seconds')::interval))
@@ -324,7 +324,7 @@ export class MerginOfflinePublisherService {
         SET stage = 'PUBLISHING', publishing_started_at = clock_timestamp(),
             submission_state = 'SUBMISSION_ATTEMPTED',
             submission_attempted_at = COALESCE(submission_attempted_at, clock_timestamp())
-        WHERE id = $1 AND sync_schema_version IN (4,5,6) RETURNING submission_attempted_at
+        WHERE id = $1 AND sync_schema_version IN (4,5,6,7) RETURNING submission_attempted_at
       `, [candidate.id]);
       const attemptedAt = marked.rows[0]?.submission_attempted_at;
       if (!attemptedAt) throw new Error("offline v4 attempt timestamp was not recorded");

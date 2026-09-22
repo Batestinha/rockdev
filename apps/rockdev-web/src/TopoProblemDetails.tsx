@@ -4,7 +4,7 @@ import {Button,Checkbox,Form,Input,InputNumber,Select,Space,Tag,Typography} from
 import {PenLine} from "lucide-react";
 
 export interface LineFields {
-  problemName:string;
+  problemName?:string|undefined;
   gradeValue?:string|undefined;
   description:string;
   landing?:CharacteristicStars|undefined;
@@ -19,7 +19,7 @@ export function problemMetadataChanged(
   line:Pick<RockdevTopoLineRecord,"problemName"|"gradeValue"|"description">,
   values:LineFields,
 ):boolean{
-  return line.problemName!==values.problemName||
+  return (line.problemName??"")!==(values.problemName?.trim()??"")||
     (line.gradeValue??"")!==(values.gradeValue?.trim()??"")||
     (line.description??"")!==values.description;
 }
@@ -62,7 +62,7 @@ export function TopoProblemFields({metadataDisabled=false}:{metadataDisabled?:bo
   const tide=Form.useWatch("tideDependent",form);
   const tideHeight=Form.useWatch("tideMaximumHeightMetres",form);
   return <>
-    <Form.Item name="problemName" label="Problem name" rules={[{required:true,max:240,whitespace:true}]}><Input autoFocus disabled={metadataDisabled}/></Form.Item>
+    <Form.Item name="problemName" label="Problem name (optional)" rules={[{max:240,whitespace:true}]}><Input autoFocus disabled={metadataDisabled}/></Form.Item>
     <Form.Item name="gradeValue" label="Grade (Font)" rules={[{max:50}]}><Input placeholder="6B" disabled={metadataDisabled}/></Form.Item>
     <Form.Item name="description" label="Start, top, and other constraints" rules={[{required:true,max:10000,whitespace:true}]}><Input.TextArea rows={3} disabled={metadataDisabled}/></Form.Item>
     <Typography.Title level={5}>Characteristics</Typography.Title>
@@ -99,8 +99,9 @@ export function CharacteristicTags({values}:{values:readonly CharacteristicReadV
 }
 
 export function TopoProblemDetails({line,onEdit}:{line:RockdevTopoLineRecord;onEdit?:(()=>void)|undefined}){
-  return <section className="topo-problem-details" aria-label={`Problem ${line.problemName}`}>
-    <Space wrap><Typography.Text strong>{line.problemName}</Typography.Text>{line.gradeValue?<Tag color="blue">Font {line.gradeValue}</Tag>:null}</Space>
+  const presentationName=line.problemName?.trim()||`Problem ${line.stableCode}`;
+  return <section className="topo-problem-details" aria-label={presentationName}>
+    <Space wrap><Typography.Text strong>{presentationName}</Typography.Text>{line.gradeValue?<Tag color="blue">Font {line.gradeValue}</Tag>:null}</Space>
     <Typography.Text strong>Start, top, and other constraints</Typography.Text>
     <Typography.Paragraph className="problem-constraints">{line.description||"Not recorded"}</Typography.Paragraph>
     <Typography.Text strong>Characteristics</Typography.Text>

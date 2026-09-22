@@ -278,6 +278,7 @@ const SafeByteSizeSchema = z.number().int().positive().max(Number.MAX_SAFE_INTEG
 export const CatalogMediaAssetKindSchema = z.enum([
   "ROCKDEV_PHOTO",
   "DRAWPILE_TOPO_PNG",
+  "DRAWPILE_REVISION_PNG",
 ]);
 export type CatalogMediaAssetKind = z.infer<typeof CatalogMediaAssetKindSchema>;
 
@@ -343,9 +344,25 @@ export type CatalogDrawpileTopoCopySource = z.infer<
   typeof CatalogDrawpileTopoCopySourceSchema
 >;
 
+export const CatalogDrawpileRevisionCopySourceSchema = z.object({
+  kind: z.literal("DRAWPILE_REVISION_PNG"),
+  drawingDocumentId: UuidSchema,
+  drawingRevisionId: UuidSchema,
+  revisionNumber: z.number().int().positive().safe(),
+  objectKey: SourceCasObjectKeySchema,
+  sha256: Sha256Schema,
+  byteSize: SafeByteSizeSchema,
+  mimeType: z.literal("image/png"),
+  recordingPrefixSha256: Sha256Schema,
+  snapshotSha256: Sha256Schema,
+  lineMappingSha256: Sha256Schema,
+}).strict();
+export type CatalogDrawpileRevisionCopySource = z.infer<typeof CatalogDrawpileRevisionCopySourceSchema>;
+
 export const CatalogMediaCopySourceSchema = z.discriminatedUnion("kind", [
       CatalogRockdevPhotoCopySourceSchema,
       CatalogDrawpileTopoCopySourceSchema,
+      CatalogDrawpileRevisionCopySourceSchema,
     ]);
 export type CatalogMediaCopySource = z.infer<typeof CatalogMediaCopySourceSchema>;
 
@@ -360,7 +377,7 @@ export const CatalogMediaCopyRequestV1Schema = z
   .strict()
   .superRefine((request, context) => {
     if (
-      request.source.kind === "DRAWPILE_TOPO_PNG" &&
+      ["DRAWPILE_TOPO_PNG", "DRAWPILE_REVISION_PNG"].includes(request.source.kind) &&
       request.source.objectKey !==
         `sha256/${request.source.sha256.slice(0, 2)}/${request.source.sha256}`
     ) {

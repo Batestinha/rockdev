@@ -2,8 +2,8 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   CatalogCharacteristicV3Schema,
   CatalogProposalStateSchema,
-  CatalogProposalEnvelopeV3Schema,
-  CATALOG_PROPOSAL_V3_CONTRACT,
+  CatalogProposalEnvelopeV4Schema,
+  CATALOG_PROPOSAL_V4_CONTRACT,
   CHARACTERISTIC_REGISTRY_CONTRACT,
   CHARACTERISTIC_REGISTRY_SHA256,
   CHARACTERISTIC_REGISTRY_VERSION,
@@ -16,7 +16,7 @@ import {
   UuidSchema,
   canonicalJson,
   PlacePromotionReadinessSchema,PlacePromotionHistorySchema,
-  type CatalogProposalEnvelopeV3,
+  type CatalogProposalEnvelopeV4,
   type RockdevRetainedPlacePromotionSnapshot,
   type RockdevPlacePromotionV2Request,
   type RockdevPlacePromotionSubmitRequest,
@@ -214,7 +214,7 @@ export class RockdevPromotionService {
         );
       }
       const included = new Set(ordered.map((entry) => entry.place.placeId));
-      const changes: CatalogProposalEnvelopeV3["changes"] = ordered.map(({ place }) => ({
+      const changes: CatalogProposalEnvelopeV4["changes"] = ordered.map(({ place }) => ({
         entityKind: "PLACE" as const,
         localRef: `place:${place.placeId}`,
         placeKind: place.kind,
@@ -236,9 +236,9 @@ export class RockdevPromotionService {
         throw new RockdevPromotionError("snapshot_not_ready","selected hierarchy and media exceed the Catalog proposal limit");
       }
       const snapshotId = randomUUID();
-      const envelope = CatalogProposalEnvelopeV3Schema.parse({
-        schemaVersion: 3,
-        contract: CATALOG_PROPOSAL_V3_CONTRACT,
+      const envelope = CatalogProposalEnvelopeV4Schema.parse({
+        schemaVersion: 4,
+        contract: CATALOG_PROPOSAL_V4_CONTRACT,
         characteristicRegistry:{contract:CHARACTERISTIC_REGISTRY_CONTRACT,
           version:CHARACTERISTIC_REGISTRY_VERSION,sha256:CHARACTERISTIC_REGISTRY_SHA256},
         sourceSystem: "ROCKDEV",

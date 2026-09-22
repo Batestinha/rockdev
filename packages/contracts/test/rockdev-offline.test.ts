@@ -4,10 +4,13 @@ import {
   ROCKDEV_OFFLINE_SYNC_V2_CONTRACT,
   ROCKDEV_OFFLINE_SYNC_V3_CONTRACT,
   ROCKDEV_OFFLINE_SYNC_V6_CONTRACT,
+  ROCKDEV_OFFLINE_SYNC_V7_CONTRACT,
   ROCKDEV_OFFLINE_V9_CONTRACT,
   RockdevOfflineSyncBatchV2Schema,
   RockdevOfflineSyncBatchV3Schema,
   RockdevOfflineSyncBatchV6Schema,
+  RockdevOfflineSyncBatchV7Schema,
+  retainRockdevOfflineSyncBatchV7,
   RockdevOfflineWorkspaceManifestV9Schema,
   RockdevPlaceFieldAssignmentV2Schema,
   RockdevOfflineSyncBatchV1Schema,
@@ -240,6 +243,25 @@ describe("RockDev offline contract", () => {
     expect(()=>RockdevOfflineSyncBatchV6Schema.parse({...batch,operations:[{
       ...batch.operations[0]!,expectedRevision:6,
     }]})).toThrow(/target revision/u);
+  });
+
+  it("uses PROJECTED_PLACE on the sync-v7 wire and only normalizes after validation",()=>{
+    const batch={schemaVersion:7 as const,contract:ROCKDEV_OFFLINE_SYNC_V7_CONTRACT,
+      batchId:"00000000-0000-4000-8000-000000000081",deviceId:"00000000-0000-4000-8000-000000000082",
+      sequence:1,projectId:"rockdev-field-v5",fieldSchemaVersion:"rockdev-field-v6" as const,baseProjectVersion:4,
+      createdAt:"2026-09-21T10:00:00.000Z",submissionState:"NEVER_ATTEMPTED" as const,objects:[],operations:[{
+        kind:"PLACE_CHARACTERISTICS_PATCH" as const,operationId:"00000000-0000-4000-8000-000000000083",
+        target:{referenceKind:"PROJECTED_PLACE" as const,placeId:"00000000-0000-4000-8000-000000000084",
+          sourceFeatureId:"00000000-0000-4000-8000-000000000085",expectedAggregateRevision:7,expectedGeometryRevision:4},
+        expectedRevision:7,observedAt:"2026-09-21T09:58:00.000Z",
+        upsert:[{key:"TIDE_DEPENDENT" as const,valueSchemaVersion:1 as const,value:{}}],remove:[],
+      }]};
+    const wire=RockdevOfflineSyncBatchV7Schema.parse(batch);
+    expect(wire.operations[0]!.target.referenceKind).toBe("PROJECTED_PLACE");
+    expect(retainRockdevOfflineSyncBatchV7(wire).operations[0]!.target.referenceKind).toBe("ASSIGNED_PLACE");
+    expect(RockdevOfflineSyncBatchV7Schema.safeParse({...batch,operations:[{
+      ...batch.operations[0]!,target:{...batch.operations[0]!.target,referenceKind:"ASSIGNED_PLACE"},
+    }]}).success).toBe(false);
   });
 
   it("binds workspace-v9 problems to the exact projected assigned Boulder",()=>{

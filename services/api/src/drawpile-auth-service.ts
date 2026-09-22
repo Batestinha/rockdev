@@ -50,12 +50,24 @@ export class DrawpileTokenSigner {
     this.publicKeySha256 = createHash("sha256").update(bytes).digest("hex");
   }
 
-  sign(input: { userId: string; username: string; nonce: string; group: string; issuedAt: number }): string {
+  sign(input: { userId: string; username: string; nonce: string; group: string; issuedAt: number;
+    expiresAt: number; tokenId: string; launchId: string; drawingDocumentId: string; sessionId: string; problemId: string;
+    layerId: string; leaseId: string; allowedOperation: string; preset: unknown }): string {
     const payload = canonicalJson({
+      drawing: input.drawingDocumentId,
+      exp: input.expiresAt,
       flags: ["WEB"],
       group: input.group,
       iat: input.issuedAt,
+      jti: input.tokenId,
+      layer: input.layerId,
+      launch: input.launchId,
+      lease: input.leaseId,
       nonce: input.nonce,
+      operation: input.allowedOperation,
+      preset: input.preset,
+      problem: input.problemId,
+      session: input.sessionId,
       uid: input.userId,
       username: input.username,
     });
@@ -81,7 +93,7 @@ export class DrawpileExternalAuthService {
 
   publicContract(): DrawpileExternalAuthContract {
     return DrawpileExternalAuthContractSchema.parse({
-      schemaVersion: 1,
+      schemaVersion: 2,
       service: "topomare-drawpile-extauth",
       route: "/v1/drawpile/auth",
       origin: this.configuration.origin,
@@ -90,21 +102,22 @@ export class DrawpileExternalAuthService {
       publicKeySha256: this.signer.publicKeySha256,
       credentialMode: "same-origin-session",
       csrfProtected: true,
-      tokenVersion: 1,
+      tokenVersion: 2,
       tokenFlags: ["WEB"],
-      requestFields: ["username", "nonce", "group"],
+      requestFields: ["username", "nonce", "group", "launchId", "session"],
     });
   }
 
   async identity(userIdInput: string): Promise<DrawpileIdentityResponse> {
     const userId = UuidSchema.parse(userIdInput);
-    const alias = await this.readAlias(this.pool, userId);
-    if (!alias) {
-      throw new DrawpileExternalAuthError(
-        "access_denied",
-        "Drawpile identity has not been explicitly provisioned",
-      );
-    }
+    const existing = await this.readAlias(this.pool, userId);
+    if (existing) return DrawpileIdentityResponseSchema.parse({ username: existing });
+    const provisioned = await this.pool.query<{ alias: string }>(
+      `SELECT alias FROM rockdev.provision_drawpile_identity_alias_v2($1::uuid, $1::uuid)`,
+      [userId],
+    );
+    const alias = provisioned.rows[0]?.alias;
+    if (!alias) throw new DrawpileExternalAuthError("access_denied", "Drawpile identity could not be provisioned");
     return DrawpileIdentityResponseSchema.parse({ username: alias });
   }
 
@@ -159,7 +172,26 @@ export class DrawpileExternalAuthService {
     try {
       await client.query("BEGIN");
       const alias = await this.readAlias(client, userId);
-      if (!request.success || !alias || request.data.group !== this.#group || request.data.username !== alias) {
+      const scoped = request.success ? (await client.query<{
+        token_id: string; drawing_document_id: string; topo_line_id: string; allowed_operation: string;
+        preset: unknown; expires_at: Date; lease_id: string; drawpile_session_ulid: string; drawpile_layer_id: string;
+      }>(`
+        SELECT launch.token_id,launch.drawing_document_id,launch.topo_line_id,launch.allowed_operation,
+          launch.preset,launch.expires_at,lease.id lease_id,document.drawpile_session_ulid,
+          line.drawpile_layer_id::text
+        FROM rockdev.topo_editor_launches launch
+        JOIN rockdev.topo_editor_leases lease ON lease.launch_id=launch.id AND lease.released_at IS NULL
+        JOIN rockdev.drawing_documents document ON document.id=launch.drawing_document_id
+        JOIN rockdev.topo_lines line ON line.id=launch.topo_line_id
+        WHERE launch.id=$1 AND launch.actor_user_id=$2 AND launch.cancelled_at IS NULL
+          AND launch.consumed_at IS NULL
+          AND launch.expires_at>clock_timestamp() AND document.state='ACTIVE'
+          AND (lease.watchdog_expires_at IS NULL OR lease.watchdog_expires_at>clock_timestamp())
+          AND line.state='ACTIVE' AND line.archived_at IS NULL
+        FOR UPDATE OF launch,lease
+      `, [request.data.launchId, userId])).rows[0] : undefined;
+      if (!request.success || !alias || !scoped || request.data.group !== this.#group ||
+          request.data.username !== alias || request.data.session.toLocaleLowerCase() !== scoped.drawpile_session_ulid.toLocaleLowerCase()) {
         await this.record(client, userId, "invalid", "IDENTITY_OR_REQUEST_MISMATCH");
         await client.query("COMMIT");
         throw new DrawpileExternalAuthError("invalid_request", "Drawpile request is invalid");
@@ -172,12 +204,24 @@ export class DrawpileExternalAuthService {
           nonce: request.data.nonce,
           group: request.data.group,
           issuedAt: Math.floor(this.now() / 1_000),
+          expiresAt: Math.floor(scoped.expires_at.getTime() / 1_000),
+          tokenId: scoped.token_id,
+          launchId: request.data.launchId,
+          drawingDocumentId: scoped.drawing_document_id,
+          sessionId: scoped.drawpile_session_ulid,
+          problemId: scoped.topo_line_id,
+          layerId: scoped.drawpile_layer_id,
+          leaseId: scoped.lease_id,
+          allowedOperation: scoped.allowed_operation,
+          preset: scoped.preset,
         });
       } catch {
         await this.record(client, userId, "signing_failed", "SIGNING_FAILED");
         await client.query("COMMIT");
         throw new DrawpileExternalAuthError("signing_failed", "Drawpile token signing failed");
       }
+      await client.query("UPDATE rockdev.topo_editor_launches SET consumed_at=coalesce(consumed_at,clock_timestamp()) WHERE id=$1",
+        [request.data.launchId]);
       await this.record(client, userId, "auth", "PLATFORM_AUTHORIZED");
       await client.query("COMMIT");
       return { status: "auth", token };

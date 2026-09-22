@@ -1,0 +1,522 @@
+diff -ruN topomare-revision-base.Npsync/src/libserver/filedhistory.cpp topomare-revision-work.cOlC2c/src/libserver/filedhistory.cpp
+--- a/src/libserver/filedhistory.cpp	2026-09-21 22:51:41.644820442 +0100
++++ b/src/libserver/filedhistory.cpp	2026-09-21 22:53:12.289225014 +0100
+@@ -738,7 +738,8 @@
+ 			bool firstHistoryPositionOk = false;
+ 			bool historyPositionOk = false;
+ 			bool sealedAtOk = false;
+-			if(args.size() != 9) {
++			bool editingFrozenOk = true;
++			if(args.size() != 9 && args.size() != 10) {
+ 				qWarning() << id() << "invalid Topomare export seal";
+ 				return false;
+ 			}
+@@ -754,6 +755,8 @@
+ 			cut.historyPosition = args.at(7).toLongLong(&historyPositionOk);
+ 			const qint64 sealedAt = args.at(8).toLongLong(&sealedAtOk);
+ 			cut.sealedAt = QDateTime::fromMSecsSinceEpoch(sealedAt, Qt::UTC);
++			cut.editingFrozen = args.size() == 9 ||
++				args.at(9).toInt(&editingFrozenOk) == 1;
+ 			cut.active = true;
+ 			if(m_topomareExportCut.active ||
+ 			   m_topomareExportNonces.size() >=
+@@ -769,7 +772,9 @@
+ 			   cut.resetStartId <= 0 || !firstHistoryPositionOk ||
+ 			   cut.firstHistoryPosition < 0 || !historyPositionOk ||
+ 			   cut.historyPosition < cut.firstHistoryPosition || !sealedAtOk ||
+-			   sealedAt <= 0 ||
++			   sealedAt <= 0 || !editingFrozenOk ||
++			   (args.size() == 10 && args.at(9) != QByteArrayLiteral("0") &&
++				args.at(9) != QByteArrayLiteral("1")) ||
+ 			   !cut.sealedAt.isValid()) {
+ 				qWarning() << id() << "invalid Topomare export seal data";
+ 				return false;
+@@ -1270,7 +1275,7 @@
+ 
+ bool FiledHistory::sealTopomareExportCut(
+ 	const QString &nonce, const QString &policyBindingSha256,
+-	TopomareExportCut &out, QString &error)
++	TopomareExportCut &out, QString &error, bool editingFrozen)
+ {
+ #ifdef Q_OS_UNIX
+ 	if(!isTopomareExportNonce(nonce) ||
+@@ -1280,7 +1285,8 @@
+ 	}
+ 	if(m_topomareExportCut.active) {
+ 		if(m_topomareExportCut.nonce != nonce ||
+-		   m_topomareExportCut.policyBindingSha256 != policyBindingSha256) {
++		   m_topomareExportCut.policyBindingSha256 != policyBindingSha256 ||
++		   m_topomareExportCut.editingFrozen != editingFrozen) {
+ 			error = QStringLiteral("export_cut_conflict");
+ 			return false;
+ 		}
+@@ -1461,18 +1467,20 @@
+ 	cut.firstHistoryPosition = firstIndex();
+ 	cut.historyPosition = before.historyPos();
+ 	cut.sealedAt = QDateTime::currentDateTimeUtc();
++	cut.editingFrozen = editingFrozen;
+ 	cut.active = true;
+ 	m_topomareExportCut = cut;
+ 	m_topomareExportNonces.insert(nonce);
+ 	writeStringToJournal(
+-		QStringLiteral("TOPOEXPORT %1 %2 %3 %4 %5 %6 %7 %8 %9\n")
++		QStringLiteral("TOPOEXPORT %1 %2 %3 %4 %5 %6 %7 %8 %9 %10\n")
+ 			.arg(
+ 				cut.nonce, cut.fileName, QString::number(cut.byteLength),
+ 				cut.sha256, cut.policyBindingSha256,
+ 				QString::number(cut.resetStartId),
+ 				QString::number(cut.firstHistoryPosition),
+ 				QString::number(cut.historyPosition),
+-				QString::number(cut.sealedAt.toMSecsSinceEpoch())));
++				QString::number(cut.sealedAt.toMSecsSinceEpoch()),
++				cut.editingFrozen ? QStringLiteral("1") : QStringLiteral("0")));
+ 	if(m_ioFailed || !syncDurably()) {
+ 		error = QStringLiteral("export_cut_journal_sync_failed");
+ 		return false;
+@@ -1483,6 +1491,7 @@
+ 	Q_UNUSED(nonce);
+ 	Q_UNUSED(policyBindingSha256);
+ 	Q_UNUSED(out);
++	Q_UNUSED(editingFrozen);
+ 	error = QStringLiteral("export_cut_unsupported");
+ 	return false;
+ #endif
+diff -ruN topomare-revision-base.Npsync/src/libserver/filedhistory.h topomare-revision-work.cOlC2c/src/libserver/filedhistory.h
+--- a/src/libserver/filedhistory.h	2026-09-21 22:51:41.644848773 +0100
++++ b/src/libserver/filedhistory.h	2026-09-21 22:53:12.288225041 +0100
+@@ -35,6 +35,7 @@
+ 		long long firstHistoryPosition = 0;
+ 		long long historyPosition = 0;
+ 		QDateTime sealedAt;
++		bool editingFrozen = true;
+ 		bool active = false;
+ 	};
+ 
+@@ -101,7 +102,7 @@
+ 	 */
+ 	bool sealTopomareExportCut(
+ 		const QString &nonce, const QString &policyBindingSha256,
+-		TopomareExportCut &out, QString &error);
++		TopomareExportCut &out, QString &error, bool editingFrozen = true);
+ 
+ 	/**
+ 	 * Return and revalidate the active immutable cut without changing it. This
+@@ -124,6 +125,12 @@
+ 		return m_topomareExportCut.active;
+ 	}
+ 
++	bool isTopomareExportEditingFrozen() const
++	{
++		return m_topomareExportCut.active &&
++		   m_topomareExportCut.editingFrozen;
++	}
++
+ 	const TopomareExportCut &topomareExportCut() const
+ 	{
+ 		return m_topomareExportCut;
+diff -ruN topomare-revision-base.Npsync/src/libserver/opcommands.cpp topomare-revision-work.cOlC2c/src/libserver/opcommands.cpp
+--- a/src/libserver/opcommands.cpp	2026-09-21 22:51:41.644919220 +0100
++++ b/src/libserver/opcommands.cpp	2026-09-21 22:53:40.955436117 +0100
+@@ -1087,11 +1087,16 @@
+ {
+ 	static const QRegularExpression noncePattern{
+ 		QStringLiteral("^[0-9a-f]{64}$")};
+-	if(args.size() != 1 || kwargs.size() != 2 ||
++	const bool hasEditingFrozen =
++		kwargs.contains(QStringLiteral("editingFrozen"));
++	if(args.size() != 1 ||
++	   kwargs.size() != (hasEditingFrozen ? 3 : 2) ||
+ 	   !kwargs.contains(QStringLiteral("policyBindingSha256")) ||
+ 	   !kwargs.contains(QStringLiteral("payloadSha256")) ||
+ 	   !kwargs.value(QStringLiteral("policyBindingSha256")).isString() ||
+ 	   !kwargs.value(QStringLiteral("payloadSha256")).isString() ||
++	   (hasEditingFrozen &&
++		!kwargs.value(QStringLiteral("editingFrozen")).isBool()) ||
+ 	   !args.at(0).isString() ||
+ 	   !noncePattern.match(args.at(0).toString()).hasMatch() ||
+ 	   !noncePattern
+@@ -1108,6 +1113,8 @@
+ 		kwargs.value(QStringLiteral("policyBindingSha256")).toString();
+ 	const QString payloadSha256 =
+ 		kwargs.value(QStringLiteral("payloadSha256")).toString();
++	const bool editingFrozen = !hasEditingFrozen ||
++		kwargs.value(QStringLiteral("editingFrozen")).toBool();
+ 	if(!isTopomareCommandAgent(client)) {
+ 		return CmdResult::err(QStringLiteral("service-identity-required"));
+ 	}
+@@ -1136,7 +1143,8 @@
+ 		// operator proof messages after the cut may legitimately advance the live
+ 		// history, but can never change this sealed request.
+ 		policyBinding = history->topomareExportCut().policyBindingSha256;
+-		if(requestedPolicyBinding != policyBinding) {
++		if(requestedPolicyBinding != policyBinding ||
++		   history->topomareExportCut().editingFrozen != editingFrozen) {
+ 			return reject(QStringLiteral("export_cut_conflict"));
+ 		}
+ 	} else {
+@@ -1154,7 +1162,7 @@
+ 	FiledHistory::TopomareExportCut cut;
+ 	QString error;
+ 	if(!history->sealTopomareExportCut(
+-		   nonce, policyBinding, cut, error)) {
++		   nonce, policyBinding, cut, error, editingFrozen)) {
+ 		return reject(
+ 			 error.isEmpty() ? QStringLiteral("export_cut_unavailable") : error);
+ 	}
+@@ -1182,7 +1190,9 @@
+ 			  {QStringLiteral("historyPosition"),
+ 			   QString::number(cut.historyPosition)},
+ 			  {QStringLiteral("sealedAt"),
+-			   cut.sealedAt.toString(Qt::ISODateWithMs)}}}}));
++			   cut.sealedAt.toString(Qt::ISODateWithMs)},
++			  {QStringLiteral("editingFrozen"),
++			   cut.editingFrozen}}}}));
+ 	client->session()->refreshTopomareExportProperties();
+ 	return result;
+ }
+@@ -1247,7 +1257,9 @@
+ 			  {QStringLiteral("historyPosition"),
+ 			   QString::number(cut.historyPosition)},
+ 			  {QStringLiteral("sealedAt"),
+-			   cut.sealedAt.toString(Qt::ISODateWithMs)}}}}));
++			   cut.sealedAt.toString(Qt::ISODateWithMs)},
++			  {QStringLiteral("editingFrozen"),
++			   cut.editingFrozen}}}}));
+ }
+ 
+ CmdResult topomareExportRelease(
+diff -ruN topomare-revision-base.Npsync/src/libserver/session.cpp topomare-revision-work.cOlC2c/src/libserver/session.cpp
+--- a/src/libserver/session.cpp	2026-09-21 22:51:41.644950751 +0100
++++ b/src/libserver/session.cpp	2026-09-21 22:53:12.289225014 +0100
+@@ -612,7 +612,7 @@
+ bool Session::isTopomareExportFrozen() const
+ {
+ 	const auto *history = dynamic_cast<const FiledHistory *>(m_history);
+-	return history && history->hasActiveTopomareExportCut();
++	return history && history->isTopomareExportEditingFrozen();
+ }
+ 
+ QString Session::topomareExportPolicyBindingSha256(
+diff -ruN topomare-revision-base.Npsync/src/libserver/tests/filedhistory.cpp topomare-revision-work.cOlC2c/src/libserver/tests/filedhistory.cpp
+--- a/src/libserver/tests/filedhistory.cpp	2026-09-21 22:51:41.645134031 +0100
++++ b/src/libserver/tests/filedhistory.cpp	2026-09-21 23:08:02.881715779 +0100
+@@ -671,6 +671,51 @@
+ #endif
+ 	}
+ 
++	void testTopomareRevisionCutIsDurableWithoutFreezingEditing()
++	{
++#ifdef Q_OS_UNIX
++		const QString nonce(64, QLatin1Char('c'));
++		const QString testId = Ulid::make().toString();
++		const QString policy(64, QLatin1Char('d'));
++		QString error;
++		{
++			std::unique_ptr<FiledHistory> history{FiledHistory::startNew(
++				m_dir, testId, QStringLiteral("revision-cut"),
++				protocol::ProtocolVersion::current(), QStringLiteral("test"),
++				nullptr)};
++			QVERIFY(history.get());
++			QVERIFY(history->addMessage(net::makeChatMessage(
++				1, 0, 0, QStringLiteral("before revision"))));
++			FiledHistory::TopomareExportCut cut;
++			QVERIFY2(
++				history->sealTopomareExportCut(
++					nonce, policy, cut, error, false),
++				qUtf8Printable(error));
++			QVERIFY(history->hasActiveTopomareExportCut());
++			QVERIFY(!history->isTopomareExportEditingFrozen());
++			QVERIFY(!cut.editingFrozen);
++			FiledHistory::TopomareExportCut wrongMode;
++			QVERIFY(!history->sealTopomareExportCut(
++				nonce, policy, wrongMode, error, true));
++			QCOMPARE(error, QStringLiteral("export_cut_conflict"));
++		}
++
++		const QString journal =
++			m_dir.absoluteFilePath(FiledHistory::journalFilename(testId));
++		std::unique_ptr<FiledHistory> loaded{
++			FiledHistory::load(journal, nullptr)};
++		QVERIFY(loaded.get());
++		QVERIFY(loaded->hasActiveTopomareExportCut());
++		QVERIFY(!loaded->isTopomareExportEditingFrozen());
++		QVERIFY(!loaded->topomareExportCut().editingFrozen);
++		QVERIFY2(
++			loaded->clearTopomareExportCut(nonce, error),
++			qUtf8Printable(error));
++#else
++		QSKIP("durable revision cuts are only supported on Unix");
++#endif
++	}
++
+ 	void testTopomareExportCutRejectsMaximumHistoryPosition()
+ 	{
+ #ifdef Q_OS_UNIX
+@@ -704,7 +749,7 @@
+ 		for(QByteArray &line : lines) {
+ 			if(line.startsWith(QByteArrayLiteral("TOPOEXPORT "))) {
+ 				QList<QByteArray> fields = line.split(' ');
+-				QCOMPARE(fields.size(), 10);
++				QCOMPARE(fields.size(), 11);
+ 				fields[7] = QByteArray::number(
+ 					std::numeric_limits<long long>::max() - 1LL);
+ 				fields[8] = QByteArray::number(
+@@ -773,7 +818,7 @@
+ 		for(QByteArray &line : lines) {
+ 			if(line.startsWith(QByteArrayLiteral("TOPOEXPORT "))) {
+ 				QList<QByteArray> fields = line.split(' ');
+-				QCOMPARE(fields.size(), 10);
++				QCOMPARE(fields.size(), 11);
+ 				fields[7] = QByteArray::number(
+ 					std::numeric_limits<long long>::max() - 4LL);
+ 				fields[8] = QByteArray::number(
+@@ -857,7 +902,7 @@
+ 		for(QByteArray &line : lines) {
+ 			if(line.startsWith(QByteArrayLiteral("TOPOEXPORT "))) {
+ 				QList<QByteArray> fields = line.split(' ');
+-				QCOMPARE(fields.size(), 10);
++				QCOMPARE(fields.size(), 11);
+ 				fields[8] = QByteArray::number(sealed.historyPosition + 1);
+ 				line.clear();
+ 				for(const QByteArray &field : fields) {
+diff -ruN topomare-revision-base.Npsync/src/topomare-command-agent-native/export.cpp topomare-revision-work.cOlC2c/src/topomare-command-agent-native/export.cpp
+--- a/src/topomare-command-agent-native/export.cpp	2026-09-21 22:51:41.650367947 +0100
++++ b/src/topomare-command-agent-native/export.cpp	2026-09-21 22:55:24.214594410 +0100
+@@ -1189,10 +1189,19 @@
+ 		{QStringLiteral("sealedAt"),
+ 		 cut.sealedAt.toUTC().toString(Qt::ISODateWithMs)},
+ 		{QStringLiteral("durableSynchronized"), true},
+-		{QStringLiteral("editingFrozen"), true},
++		{QStringLiteral("editingFrozen"), cut.editingFrozen},
+ 	}}.toJson(QJsonDocument::Compact) + '\n';
+ }
+ 
++QByteArray revisionCheckpointResultJson(const ExportResult &result)
++{
++	QByteArray json = exportFreezeResultJson(result);
++	json.replace(
++		"\"operation\":\"export-freeze\"",
++		"\"operation\":\"revision-checkpoint\"");
++	return json;
++}
++
+ QByteArray exportReleaseResultJson(const QString &nonce)
+ {
+ 	return QJsonDocument{QJsonObject{
+diff -ruN topomare-revision-base.Npsync/src/topomare-command-agent-native/export.h topomare-revision-work.cOlC2c/src/topomare-command-agent-native/export.h
+--- a/src/topomare-command-agent-native/export.h	2026-09-21 22:51:41.645291089 +0100
++++ b/src/topomare-command-agent-native/export.h	2026-09-21 22:55:24.211594492 +0100
+@@ -19,6 +19,7 @@
+ 	long long firstHistoryPosition = 0;
+ 	long long historyPosition = 0;
+ 	QDateTime sealedAt;
++	bool editingFrozen = true;
+ };
+ 
+ struct ExportArtifact final {
+@@ -79,6 +80,7 @@
+ 
+ QByteArray exportResultJson(const ExportResult &result);
+ QByteArray exportFreezeResultJson(const ExportResult &result);
++QByteArray revisionCheckpointResultJson(const ExportResult &result);
+ QByteArray exportReleaseResultJson(const QString &nonce);
+ 
+ }
+diff -ruN topomare-revision-base.Npsync/src/topomare-command-agent-native/main.cpp topomare-revision-work.cOlC2c/src/topomare-command-agent-native/main.cpp
+--- a/src/topomare-command-agent-native/main.cpp	2026-09-21 22:51:41.650396030 +0100
++++ b/src/topomare-command-agent-native/main.cpp	2026-09-21 22:55:47.339957997 +0100
+@@ -35,7 +35,8 @@
+ 			   code == QStringLiteral("document_unavailable");
+ 	}
+ 	if(operation == QStringLiteral("export") ||
+-	   operation == QStringLiteral("export-freeze")) {
++	   operation == QStringLiteral("export-freeze") ||
++	   operation == QStringLiteral("revision-checkpoint")) {
+ 		return code == QStringLiteral("session_contract_mismatch") ||
+ 		   code == QStringLiteral("document_unavailable") ||
+ 		   code == QStringLiteral("export_cut_conflict") ||
+@@ -354,7 +355,9 @@
+ 		return 0;
+ 	}
+ 
+-	if(argc == 2 && std::strcmp(argv[1], "export-freeze") == 0) {
++	if(argc == 2 &&
++	   (std::strcmp(argv[1], "export-freeze") == 0 ||
++		std::strcmp(argv[1], "revision-checkpoint") == 0)) {
+ 		QString error;
+ 		const QByteArray command =
+ 			topomare::readBoundedFd(3, 262144, false, error);
+@@ -369,7 +372,11 @@
+ 			return 65;
+ 		}
+ 		topomare::ExportRequest request;
+-		if(!topomare::parseExportFreezeRequest(command, request, error)) {
++		const bool revisionCheckpoint =
++			std::strcmp(argv[1], "revision-checkpoint") == 0;
++		if(!(revisionCheckpoint
++				 ? topomare::parseRevisionCheckpointRequest(command, request, error)
++				 : topomare::parseExportFreezeRequest(command, request, error))) {
+ 			QTextStream(stderr) << "topomare_drawpile_native: contract_failed\n";
+ 			return 65;
+ 		}
+@@ -389,16 +396,21 @@
+ 		topomare::ExportResult result;
+ 		if(!topomare::runExportFreeze(
+ 			   request, accountPassword, operatorPasswordRoot, result, error)) {
+-			if(isNativeRejection(QStringLiteral("export-freeze"), error)) {
++			const QString operation = revisionCheckpoint
++				? QStringLiteral("revision-checkpoint")
++				: QStringLiteral("export-freeze");
++			if(isNativeRejection(operation, error)) {
+ 				QTextStream(stdout) << topomare::nativeRejectionJson(
+-					QStringLiteral("export-freeze"), error);
++					operation, error);
+ 				return 0;
+ 			}
+ 			QTextStream(stderr)
+ 				<< "topomare_drawpile_native: export_freeze_failed\n";
+ 			return 75;
+ 		}
+-		QTextStream(stdout) << topomare::exportFreezeResultJson(result);
++		QTextStream(stdout) << (revisionCheckpoint
++			? topomare::revisionCheckpointResultJson(result)
++			: topomare::exportFreezeResultJson(result));
+ 		return 0;
+ 	}
+ 
+@@ -447,7 +459,7 @@
+ 
+ 	QTextStream err(stderr);
+ 	err << "usage: topomare-drawpile-native "
+-		   "--version|probe|provision|route-layer|route-layer-rename|export-freeze|export|"
++		   "--version|probe|provision|route-layer|route-layer-rename|export-freeze|revision-checkpoint|export|"
+ 		   "release-export\n";
+ 	return 64;
+ }
+diff -ruN topomare-revision-base.Npsync/src/topomare-command-agent-native/provision.cpp topomare-revision-work.cOlC2c/src/topomare-command-agent-native/provision.cpp
+--- a/src/topomare-command-agent-native/provision.cpp	2026-09-21 22:51:41.650410588 +0100
++++ b/src/topomare-command-agent-native/provision.cpp	2026-09-21 22:55:24.214594410 +0100
+@@ -1190,7 +1190,8 @@
+ 		   response,
+ 		   {"schemaVersion", "nonce", "sessionId", "fileName",
+ 			"byteLength", "sha256", "policyBindingSha256", "resetStartId",
+-			"firstHistoryPosition", "historyPosition", "sealedAt"}) ||
++			"firstHistoryPosition", "historyPosition", "sealedAt",
++			"editingFrozen"}) ||
+ 	   response.value(QStringLiteral("schemaVersion")).toInt(-1) != 1 ||
+ 	   response.value(QStringLiteral("nonce")).toString() !=
+ 		   request.exportNonce ||
+@@ -1198,7 +1199,10 @@
+ 		   request.drawpileSessionUlid ||
+ 	   response.value(QStringLiteral("fileName")).toString() !=
+ 		   QStringLiteral(".topomare-export-%1-%2.dprec")
+-			   .arg(request.drawpileSessionUlid, request.exportNonce)) {
++			   .arg(request.drawpileSessionUlid, request.exportNonce) ||
++	   !response.value(QStringLiteral("editingFrozen")).isBool() ||
++	   response.value(QStringLiteral("editingFrozen")).toBool() !=
++		   (request.operation != QStringLiteral("revision-checkpoint"))) {
+ 		error = QStringLiteral("export_cut_contract_mismatch");
+ 		return false;
+ 	}
+@@ -1240,6 +1244,8 @@
+ 	out.sessionId = request.drawpileSessionUlid;
+ 	out.fileName = response.value(QStringLiteral("fileName")).toString();
+ 	out.byteLength = byteLength;
++	out.editingFrozen =
++		response.value(QStringLiteral("editingFrozen")).toBool();
+ 	const HistoryIndex liveHistory = document.client()->historyIndex();
+ 	const HistoryIndex sealedHistory{
+ 		out.sessionId, out.resetStartId, out.historyPosition};
+@@ -1396,7 +1402,9 @@
+ 		QJsonObject{{QStringLiteral("policyBindingSha256"),
+ 					 policyBindingForCommand},
+ 					{QStringLiteral("payloadSha256"),
+-					 request.payloadSha256}}));
++					 request.payloadSha256},
++					{QStringLiteral("editingFrozen"),
++					 request.operation != QStringLiteral("revision-checkpoint")}}));
+ 	const bool finished = waitUntil(
+ 		[&state, &acknowledged, &rejected] {
+ 			return acknowledged || rejected || !state.failure.isEmpty();
+diff -ruN topomare-revision-base.Npsync/src/topomare-command-agent-native/request.cpp topomare-revision-work.cOlC2c/src/topomare-command-agent-native/request.cpp
+--- a/src/topomare-command-agent-native/request.cpp	2026-09-21 22:51:41.650455411 +0100
++++ b/src/topomare-command-agent-native/request.cpp	2026-09-21 22:55:24.212594465 +0100
+@@ -1152,6 +1152,14 @@
+ 		QStringLiteral("drawpile.export.freeze"), out, error);
+ }
+ 
++bool parseRevisionCheckpointRequest(
++	const QByteArray &input, ExportRequest &out, QString &error)
++{
++	return parseExportRequestForOperation(
++		input, QStringLiteral("revision-checkpoint"),
++		QStringLiteral("drawpile.export.freeze"), out, error);
++}
++
+ bool parseExportReleaseRequest(
+ 	const QByteArray &input, ExportRequest &out, QString &error)
+ {
+diff -ruN topomare-revision-base.Npsync/src/topomare-command-agent-native/request.h topomare-revision-work.cOlC2c/src/topomare-command-agent-native/request.h
+--- a/src/topomare-command-agent-native/request.h	2026-09-21 22:51:41.650476534 +0100
++++ b/src/topomare-command-agent-native/request.h	2026-09-21 22:55:24.212594465 +0100
+@@ -139,6 +139,8 @@
+ 	const QByteArray &input, ExportRequest &out, QString &error);
+ bool parseExportFreezeRequest(
+ 	const QByteArray &input, ExportRequest &out, QString &error);
++bool parseRevisionCheckpointRequest(
++	const QByteArray &input, ExportRequest &out, QString &error);
+ bool parseExportReleaseRequest(
+ 	const QByteArray &input, ExportRequest &out, QString &error);
+ bool parseProbeRequest(
+diff -ruN topomare-revision-base.Npsync/src/topomare-command-agent-native/tests/request.cpp topomare-revision-work.cOlC2c/src/topomare-command-agent-native/tests/request.cpp
+--- a/src/topomare-command-agent-native/tests/request.cpp	2026-09-21 22:51:41.650476534 +0100
++++ b/src/topomare-command-agent-native/tests/request.cpp	2026-09-21 22:56:50.390222842 +0100
+@@ -292,6 +292,48 @@
+ 		QCOMPARE(freezeRequest.payloadSha256, freezePayloadSha256);
+ 	}
+ 
++	void revisionCheckpointUsesTheExactExportPolicyWithoutFreezing()
++	{
++		topomare::ExportRequest request;
++		QString error;
++		QVERIFY2(
++			topomare::parseExportRequest(exportEnvelope(), request, error),
++			qUtf8Printable(error));
++		request.operation = QStringLiteral("revision-checkpoint");
++		const QString payloadSha256 = topomare::sha256Hex(
++			topomare::canonicalExportPayload(request));
++		QJsonObject root = QJsonDocument::fromJson(exportEnvelope()).object();
++		root.insert(
++			QStringLiteral("operation"),
++			QStringLiteral("revision-checkpoint"));
++		QJsonObject requestObject =
++			root.value(QStringLiteral("request")).toObject();
++		requestObject.insert(QStringLiteral("payloadSha256"), payloadSha256);
++		root.insert(QStringLiteral("request"), requestObject);
++
++		topomare::ExportRequest parsed;
++		QVERIFY2(
++			topomare::parseRevisionCheckpointRequest(
++				QJsonDocument{root}.toJson(QJsonDocument::Compact),
++				parsed, error),
++			qUtf8Printable(error));
++		QCOMPARE(parsed.operation, QStringLiteral("revision-checkpoint"));
++		topomare::ExportResult result;
++		result.cut.nonce = QString::fromLatin1(NONCE);
++		result.cut.sessionId = QString::fromLatin1(SESSION_ID);
++		result.cut.fileName = QStringLiteral("cut.dprec");
++		result.cut.sha256 = QString(64, QLatin1Char('a'));
++		result.cut.policyBindingSha256 = QString(64, QLatin1Char('b'));
++		result.cut.sealedAt = QDateTime::currentDateTimeUtc();
++		result.cut.editingFrozen = false;
++		const QJsonObject response = QJsonDocument::fromJson(
++			topomare::revisionCheckpointResultJson(result)).object();
++		QCOMPARE(
++			response.value(QStringLiteral("operation")).toString(),
++			QStringLiteral("revision-checkpoint"));
++		QVERIFY(!response.value(QStringLiteral("editingFrozen")).toBool(true));
++	}
++
+ 	void exportServerPolicyBindingKnownAnswerIsExact()
+ 	{
+ 		topomare::ExportRequest request;

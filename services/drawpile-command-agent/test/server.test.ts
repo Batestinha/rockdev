@@ -202,6 +202,10 @@ async function createServer(
       requestTimeoutMs,
     },
     processor,
+    revisionCoordinator: {
+      checkpoint: vi.fn(async () => { throw new Error("not used"); }),
+      release: vi.fn(async () => { throw new Error("not used"); }),
+    },
     readinessProbe,
   });
   openServers.push(server);

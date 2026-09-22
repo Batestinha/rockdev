@@ -8,6 +8,8 @@ import {
   DrawpileRouteLayerAgentResponseSchema,
   DrawpileRouteLayerRenameAgentResponseSchema,
   DrawpileTopoContributionAgentResponseSchema,
+  DrawingRevisionCheckpointSchema,
+  DrawingRevisionReleaseResponseSchema,
   type DrawpileDocumentProvisionAgentRequest,
   type DrawpileDocumentProvisionAgentResponse,
   type DrawpileExportFreezeAgentRequest,
@@ -18,6 +20,9 @@ import {
   type DrawpileRouteLayerRenameAgentResponse,
   type DrawpileTopoContributionAgentRequest,
   type DrawpileTopoContributionAgentResponse,
+  type DrawingRevisionCheckpoint,
+  type DrawingRevisionRequest,
+  type DrawingRevisionReleaseResponse,
 } from "@topomare/rockdev-contracts";
 import type { DecodedCanonicalImage } from "@topomare/rockdev-pixel-decoder";
 import { z } from "zod";
@@ -28,6 +33,7 @@ import {
   NativeRouteLayerResultSchema,
   NativeRouteLayerRenameResultSchema,
   NativeContributionResultSchema,
+  NativeRevisionCheckpointResultSchema,
   REQUIRED_DRAWPILE_SERVER_CAPABILITY,
   buildNativeProbeEnvelope,
   buildNativeExportFreezeEnvelope,
@@ -35,6 +41,8 @@ import {
   buildNativeRouteLayerEnvelope,
   buildNativeRouteLayerRenameEnvelope,
   buildNativeContributionEnvelope,
+  buildNativeRevisionCheckpointEnvelope,
+  buildNativeRevisionReleaseEnvelope,
   type ProvisionEvidence,
 } from "./native-contract.js";
 
@@ -62,11 +70,26 @@ export interface DrawpileNativeRunner {
     provisionEvidence: ProvisionEvidence,
     recording: Buffer,
   ): Promise<DrawpileTopoContributionAgentResponse | z.infer<typeof DrawpileCommandAgentRejectionSchema>>;
+  checkpointRevision(
+    request: DrawingRevisionRequest,
+    provisionEvidence: ProvisionEvidence,
+  ): Promise<DrawingRevisionCheckpoint>;
+  releaseRevision(
+    request: DrawingRevisionRequest,
+    provisionEvidence: ProvisionEvidence,
+    checkpointNonce: string,
+  ): Promise<DrawingRevisionReleaseResponse>;
 }
 
 export class NativeRunnerUnavailableError extends Error {
   constructor() {
     super("native Drawpile companion is unavailable");
+  }
+}
+
+export class NativeRevisionRejectedError extends Error {
+  constructor(readonly code: string) {
+    super("native Drawpile revision checkpoint was rejected");
   }
 }
 
@@ -337,8 +360,86 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
     });
   }
 
+  async checkpointRevision(
+    request: DrawingRevisionRequest,
+    provisionEvidence: ProvisionEvidence,
+  ): Promise<DrawingRevisionCheckpoint> {
+    const envelope = buildNativeRevisionCheckpointEnvelope(
+      request,
+      provisionEvidence,
+      this.options.serverCertificate,
+    );
+    const evidence = NativeRevisionCheckpointResultSchema.parse(
+      await this.#execute("revision-checkpoint", envelope),
+    );
+    if (evidence.status === "rejected") {
+      throw new NativeRevisionRejectedError(evidence.code);
+    }
+    if (
+      evidence.drawpileSessionUlid !== request.drawpileSessionUlid ||
+      evidence.exportNonce !== envelope.request.exportNonce ||
+      evidence.recordingFileName !==
+        `.topomare-export-${request.drawpileSessionUlid}-${evidence.exportNonce}.dprec`
+    ) {
+      throw new NativeRunnerUnavailableError();
+    }
+    return DrawingRevisionCheckpointSchema.parse({
+      schemaVersion: 1,
+      idempotencyKey: request.idempotencyKey,
+      drawingDocumentId: request.drawingDocumentId,
+      drawpileSessionUlid: request.drawpileSessionUlid,
+      checkpointNonce: evidence.exportNonce,
+      recordingFileName: evidence.recordingFileName,
+      recordingByteSize: evidence.recordingByteSize,
+      recordingSha256: evidence.recordingSha256,
+      policyBindingSha256: evidence.policyBindingSha256,
+      resetStartId: evidence.resetStartId,
+      firstHistoryPosition: evidence.firstHistoryPosition,
+      historyPosition: evidence.historyPosition,
+      sealedAt: evidence.sealedAt,
+      activeLines: request.activeLines,
+      retainedLines: request.retainedLines,
+      provisionEvidence,
+      verification: {
+        durableSynchronized: true,
+        editingFrozen: false,
+        exactActiveLineMapping: true,
+      },
+    });
+  }
+
+  async releaseRevision(
+    request: DrawingRevisionRequest,
+    provisionEvidence: ProvisionEvidence,
+    checkpointNonce: string,
+  ): Promise<DrawingRevisionReleaseResponse> {
+    const result = z.object({
+      schemaVersion: z.literal(1),
+      operation: z.literal("release-export"),
+      status: z.literal("succeeded"),
+      nonce: z.string().regex(/^[a-f0-9]{64}$/u),
+    }).strict().parse(await this.#execute(
+      "release-export",
+      buildNativeRevisionReleaseEnvelope(
+        request,
+        provisionEvidence,
+        checkpointNonce,
+        this.options.serverCertificate,
+      ),
+    ));
+    if (result.nonce !== checkpointNonce) throw new NativeRunnerUnavailableError();
+    return DrawingRevisionReleaseResponseSchema.parse({
+      schemaVersion: 1,
+      idempotencyKey: request.idempotencyKey,
+      drawingDocumentId: request.drawingDocumentId,
+      drawpileSessionUlid: request.drawpileSessionUlid,
+      checkpointNonce,
+      released: true,
+    });
+  }
+
   async #execute(
-    operation: "probe" | "provision" | "route-layer" | "route-layer-rename" | "contribution-replay" | "export-freeze",
+    operation: "probe" | "provision" | "route-layer" | "route-layer-rename" | "contribution-replay" | "export-freeze" | "revision-checkpoint" | "release-export",
     envelope: unknown,
     pixels?: Buffer,
   ): Promise<unknown> {

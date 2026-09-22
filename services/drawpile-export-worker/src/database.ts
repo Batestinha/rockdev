@@ -34,6 +34,7 @@ const FrozenLineSchema = z
     stableCode: z.string().regex(/^R[0-9]{3,}$/u),
     layerName: z.string().min(1).max(160),
     brushPolicy: z.literal("AUTHENTICATED_ROUTE_BRUSH_ONLY"),
+    active: z.boolean().optional(),
   })
   .strict();
 

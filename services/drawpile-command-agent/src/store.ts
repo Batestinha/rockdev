@@ -4,6 +4,10 @@ import {
   DrawpileDocumentProvisionAgentResponseSchema,
   DrawpileRouteLayerAgentResponseSchema,
   DrawpileRouteLayerAgentRequestSchema,
+  DrawingRevisionCheckpointSchema,
+  DrawingRevisionRequestSchema,
+  type DrawingRevisionCheckpoint,
+  type DrawingRevisionRequest,
   type DrawpileRouteLayerRenameAgentRequest,
   canonicalJson,
 } from "@topomare/rockdev-contracts";
@@ -139,6 +143,27 @@ export class DurableCommandStore {
         CREATE INDEX IF NOT EXISTS commands_provision_evidence
           ON commands (drawing_document_id, drawpile_session_ulid)
           WHERE command_topic = 'drawpile.document.provision' AND state = 'COMPLETED';
+        CREATE TABLE IF NOT EXISTS revision_checkpoints (
+          idempotency_key TEXT PRIMARY KEY,
+          request_sha256 TEXT NOT NULL CHECK (length(request_sha256) = 64),
+          request_json TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('PENDING', 'CHECKPOINTED', 'RELEASED')),
+          result_json TEXT,
+          result_sha256 TEXT CHECK (result_sha256 IS NULL OR length(result_sha256) = 64),
+          created_at TEXT NOT NULL,
+          checkpointed_at TEXT,
+          released_at TEXT,
+          CHECK (
+            (state = 'PENDING' AND result_json IS NULL AND result_sha256 IS NULL
+              AND checkpointed_at IS NULL AND released_at IS NULL)
+            OR
+            (state = 'CHECKPOINTED' AND result_json IS NOT NULL AND result_sha256 IS NOT NULL
+              AND checkpointed_at IS NOT NULL AND released_at IS NULL)
+            OR
+            (state = 'RELEASED' AND result_json IS NOT NULL AND result_sha256 IS NOT NULL
+              AND checkpointed_at IS NOT NULL AND released_at IS NOT NULL)
+          )
+        ) STRICT, WITHOUT ROWID;
       `);
       const schema = database.prepare(
         "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'commands'",
@@ -367,6 +392,98 @@ export class DurableCommandStore {
     };
   }
 
+  hasRevisionLayerEvidence(request: DrawingRevisionRequest): boolean {
+    return request.retainedLines.every((line) => {
+      const stored = this.#select(`drawpile-layer:${line.problemId}`);
+      if (!stored || stored.state !== "COMPLETED" || stored.httpStatus !== 200) return false;
+      const creation = DrawpileRouteLayerAgentRequestSchema.parse(JSON.parse(stored.identityJson));
+      const receipt = DrawpileRouteLayerAgentResponseSchema.parse(stored.result);
+      return creation.drawingDocumentId === request.drawingDocumentId &&
+        receipt.drawingDocumentId === request.drawingDocumentId &&
+        creation.drawpileSessionUlid === request.drawpileSessionUlid &&
+        receipt.drawpileSessionUlid === request.drawpileSessionUlid &&
+        creation.lineId === line.problemId && receipt.lineId === line.problemId &&
+        creation.semanticLayerId === line.semanticLayerId &&
+        receipt.semanticLayerId === line.semanticLayerId &&
+        creation.stableCode === line.stableCode && receipt.stableCode === line.stableCode &&
+        creation.layerName === line.stableCode && receipt.layerName === line.stableCode &&
+        String(receipt.drawpileLayerId) === line.drawpileLayerId;
+    });
+  }
+
+  recordOrLoadRevision(requestValue: DrawingRevisionRequest): {
+    state: "PENDING" | "CHECKPOINTED" | "RELEASED";
+    checkpoint?: DrawingRevisionCheckpoint;
+  } {
+    const request = DrawingRevisionRequestSchema.parse(requestValue);
+    const requestJson = canonicalJson(request);
+    const requestSha256 = sha256Hex(requestJson);
+    this.#transaction(() => {
+      const existing = this.#database.prepare(
+        "SELECT request_sha256,request_json FROM revision_checkpoints WHERE idempotency_key=?",
+      ).get(request.idempotencyKey) as { request_sha256?: unknown; request_json?: unknown } | undefined;
+      if (existing) {
+        if (existing.request_sha256 !== requestSha256 || existing.request_json !== requestJson) {
+          throw new IdempotencyConflictError();
+        }
+        return;
+      }
+      this.#database.prepare(`INSERT INTO revision_checkpoints(
+        idempotency_key,request_sha256,request_json,state,created_at)
+        VALUES(?,?,?,'PENDING',?)`).run(
+        request.idempotencyKey,
+        requestSha256,
+        requestJson,
+        new Date().toISOString(),
+      );
+    });
+    return this.#loadRevision(request);
+  }
+
+  completeRevision(
+    request: DrawingRevisionRequest,
+    checkpointValue: DrawingRevisionCheckpoint,
+  ): DrawingRevisionCheckpoint {
+    const checkpoint = DrawingRevisionCheckpointSchema.parse(checkpointValue);
+    const resultJson = canonicalJson(checkpoint);
+    const resultSha256 = sha256Hex(resultJson);
+    this.#transaction(() => {
+      const current = this.#loadRevision(request);
+      if (current.state !== "PENDING") {
+        if (!current.checkpoint || canonicalJson(current.checkpoint) !== resultJson) {
+          throw new IdempotencyConflictError();
+        }
+        return;
+      }
+      const updated = this.#database.prepare(`UPDATE revision_checkpoints SET
+        state='CHECKPOINTED',result_json=?,result_sha256=?,checkpointed_at=?
+        WHERE idempotency_key=? AND state='PENDING'`).run(
+        resultJson,
+        resultSha256,
+        new Date().toISOString(),
+        request.idempotencyKey,
+      );
+      if (updated.changes !== 1) throw new Error("revision checkpoint receipt was not committed");
+    });
+    return this.#loadRevision(request).checkpoint!;
+  }
+
+  releaseRevision(request: DrawingRevisionRequest, checkpointNonce: string): void {
+    this.#transaction(() => {
+      const current = this.#loadRevision(request);
+      if (!current.checkpoint || current.checkpoint.checkpointNonce !== checkpointNonce) {
+        throw new IdempotencyConflictError();
+      }
+      if (current.state === "RELEASED") return;
+      const updated = this.#database.prepare(`UPDATE revision_checkpoints SET
+        state='RELEASED',released_at=? WHERE idempotency_key=? AND state='CHECKPOINTED'`).run(
+        new Date().toISOString(),
+        request.idempotencyKey,
+      );
+      if (updated.changes !== 1) throw new Error("revision release receipt was not committed");
+    });
+  }
+
   close(): void {
     this.#database.close();
     if (this.#instanceLock.isTransaction) this.#instanceLock.exec("ROLLBACK");
@@ -401,6 +518,39 @@ export class DurableCommandStore {
       ...(row.http_status === null ? {} : { httpStatus: row.http_status }),
       ...(result === undefined ? {} : { result }),
     };
+  }
+
+  #loadRevision(requestValue: DrawingRevisionRequest): {
+    state: "PENDING" | "CHECKPOINTED" | "RELEASED";
+    checkpoint?: DrawingRevisionCheckpoint;
+  } {
+    const request = DrawingRevisionRequestSchema.parse(requestValue);
+    const row = this.#database.prepare(`SELECT request_sha256,request_json,state,
+      result_json,result_sha256 FROM revision_checkpoints WHERE idempotency_key=?`).get(
+      request.idempotencyKey,
+    ) as {
+      request_sha256?: unknown;
+      request_json?: unknown;
+      state?: unknown;
+      result_json?: unknown;
+      result_sha256?: unknown;
+    } | undefined;
+    if (!row || row.request_json !== canonicalJson(request) ||
+        row.request_sha256 !== sha256Hex(canonicalJson(request)) ||
+        !["PENDING", "CHECKPOINTED", "RELEASED"].includes(String(row.state))) {
+      throw new IdempotencyConflictError();
+    }
+    if (row.state === "PENDING") {
+      if (row.result_json !== null || row.result_sha256 !== null) throw new Error("revision receipt is corrupt");
+      return { state: "PENDING" };
+    }
+    if (typeof row.result_json !== "string" || typeof row.result_sha256 !== "string" ||
+        sha256Hex(row.result_json) !== row.result_sha256) {
+      throw new Error("revision checkpoint result is corrupt");
+    }
+    const checkpoint = DrawingRevisionCheckpointSchema.parse(JSON.parse(row.result_json));
+    if (canonicalJson(checkpoint) !== row.result_json) throw new Error("revision checkpoint is noncanonical");
+    return { state: row.state as "CHECKPOINTED" | "RELEASED", checkpoint };
   }
 
   #assertIdentity(existing: StoredCommand, identity: VerifiedCommandIdentity): void {

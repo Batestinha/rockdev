@@ -71,13 +71,6 @@ describe("spatial-epoch migration-phase boundary", () => {
       { method: "POST", url: "/v5/rockdev/offline/batches", payload: {} },
       { method: "GET", url: `/v5/rockdev/offline/batches/${resourceId}` },
       { method: "GET", url: "/v5/rockdev/offline/field-project" },
-      { method: "GET", url: "/v2/rockdev/place-field-assignments" },
-      { method: "POST", url: "/v2/rockdev/place-field-assignments", payload: {} },
-      {
-        method: "POST",
-        url: `/v2/rockdev/place-field-assignments/${resourceId}/revoke`,
-        payload: {},
-      },
     ] as const;
 
     try {
@@ -85,6 +78,21 @@ describe("spatial-epoch migration-phase boundary", () => {
         const response = await server.inject({ ...request, headers: authorization });
         expect(response.statusCode, `${request.method} ${request.url}`).toBe(503);
         expect(response.json()).toEqual({ error: "spatial_epoch_disabled" });
+      }
+
+      for (const request of [
+        { method: "GET", url: "/v2/rockdev/place-field-assignments" },
+        { method: "POST", url: "/v2/rockdev/place-field-assignments", payload: {} },
+        { method: "POST", url: `/v2/rockdev/place-field-assignments/${resourceId}/revoke`, payload: {} },
+      ] as const) {
+        const response = await server.inject({ ...request, headers: authorization });
+        expect(response.statusCode, `${request.method} ${request.url}`).toBe(410);
+        expect(response.json()).toEqual({
+          error: "assignment_protocol_retired",
+          minimumWorkspaceVersion: 10,
+          minimumSyncVersion: 7,
+          historicalAssignmentsRetained: true,
+        });
       }
 
       const uploadResponse = await server.inject({

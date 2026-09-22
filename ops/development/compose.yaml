@@ -125,6 +125,7 @@ services:
       ROCKDEV_DRAWPILE_EXTAUTH_GROUP: ${VITE_DRAWPILE_EXTAUTH_GROUP:-rockdev-drawers}
       ROCKDEV_DRAWPILE_SIGNING_KEY_ID: rockdev-development
       ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: /run/secrets/drawpile-signing-key
+      ROCKDEV_DRAWPILE_ACTIVITY_TOKEN_FILE: /run/secrets/drawpile-activity-token
     secrets:
       - <<: *node-secret
         source: api_database_url
@@ -147,6 +148,9 @@ services:
       - <<: *node-secret
         source: drawpile_signing_key
         target: drawpile-signing-key
+      - <<: *node-secret
+        source: drawpile_activity_token
+        target: drawpile-activity-token
     ports: ["127.0.0.1:3300:3300"]
     networks: [default, drawpile-auth, drawpile-export-publication]
     depends_on:
@@ -507,7 +511,11 @@ services:
         ROCKDEV_SOURCE_COMMIT: development
         ROCKDEV_SOURCE_TREE: development-dirty
     profiles: [drawpile]
-    command: ["--sessions", "/var/lib/drawpile/sessions", "--database", "/var/lib/drawpile/config.db", "--listen", "0.0.0.0", "--port", "27750", "--websocket-listen", "0.0.0.0", "--websocket-port", "27751", "--extauth", "${ROCKDEV_DEV_DRAWPILE_EXTAUTH_HANDOFF_URL:-https://rockdevdraw.topomare.de/drawpile-auth/}"]
+    command: ["--sessions", "/var/lib/drawpile/sessions", "--database", "/var/lib/drawpile/config.db", "--listen", "0.0.0.0", "--port", "27750", "--websocket-listen", "0.0.0.0", "--websocket-port", "27751", "--web-admin-port", "27780", "--web-admin-access", "all", "--web-admin-auth-file", "/run/secrets/admin-credential", "--extauth", "${ROCKDEV_DEV_DRAWPILE_EXTAUTH_HANDOFF_URL:-https://rockdevdraw.topomare.de/drawpile-auth/}"]
+    secrets:
+      - <<: *node-secret
+        source: drawpile_admin_credential
+        target: admin-credential
     volumes: [drawpile-data:/var/lib/drawpile]
     networks:
       drawpile-browser: {}
@@ -536,6 +544,10 @@ services:
       ROCKDEV_DRAWPILE_AGENT_PROTECTED_MEDIA_ORIGIN: https://rockdevphotos.localhost
       ROCKDEV_DRAWPILE_AGENT_RECORDING_ORIGIN: https://recording-provider:59643
       ROCKDEV_DRAWPILE_AGENT_EXPECTED_PIXEL_DECODER_SHA256: ${ROCKDEV_PIXEL_DECODER_SHA256:?set decoder digest}
+      ROCKDEV_DRAWPILE_AGENT_ADMIN_ORIGIN: http://drawpile-server:27780
+      ROCKDEV_DRAWPILE_AGENT_ACTIVITY_API_ORIGIN: http://api:3300
+      ROCKDEV_DRAWPILE_AGENT_ADMIN_CREDENTIAL_FILE: /run/secrets/admin-credential
+      ROCKDEV_DRAWPILE_AGENT_ACTIVITY_TOKEN_FILE: /run/secrets/activity-token
     secrets:
       - <<: *node-secret
         source: drawpile_command_token
@@ -558,9 +570,15 @@ services:
       - <<: *node-secret
         source: recording_provider_tls_certificate
         target: recording-provider-certificate
+      - <<: *node-secret
+        source: drawpile_admin_credential
+        target: admin-credential
+      - <<: *node-secret
+        source: drawpile_activity_token
+        target: activity-token
     volumes:
       - drawpile-agent-data:/var/lib/rockdev-drawpile-agent
-    networks: [drawpile-native-control, drawpile-command-control, drawpile-recording-control, egress]
+    networks: [default, drawpile-native-control, drawpile-command-control, drawpile-recording-control, egress]
     depends_on: [drawpile-server]
     healthcheck:
       test: [CMD, node, services/drawpile-command-agent/dist/healthcheck.js]
@@ -733,6 +751,8 @@ secrets:
   drawpile_export_worker_database_url: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/drawpile-export-database-url" }
   drawpile_command_token: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/drawpile-command-token" }
   drawpile_signing_key: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/drawpile-auth-signing-key" }
+  drawpile_activity_token: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/drawpile-activity-token" }
+  drawpile_admin_credential: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/drawpile-admin-credential" }
   drawpile_export_signing_key: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/drawpile-export-signing-key" }
   drawpile_agent_tls_key: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/drawpile-agent-tls-key" }
   drawpile_agent_tls_certificate: { file: "${ROCKDEV_DEV_SECRET_ROOT:-./secrets}/drawpile-agent-tls-certificate" }

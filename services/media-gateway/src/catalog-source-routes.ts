@@ -147,6 +147,20 @@ async function loadVerifiedSource(
       pixelDecoderSha256: verified.metadata.pixelDecoderSha256,
     };
   }
+  if (source.kind === "DRAWPILE_REVISION_PNG") {
+    const verified = await protectedStore.readVerifiedObject(source.sha256);
+    if (verified.metadata.objectKey !== source.objectKey || verified.metadata.mimeType !== "image/png") {
+      throw new GatewayHttpError(409, "catalog_source_locator_conflict");
+    }
+    return {
+      bytes: verified.bytes,
+      mimeType: verified.metadata.mimeType,
+      width: verified.metadata.width,
+      height: verified.metadata.height,
+      canonicalPixelSha256: verified.metadata.canonicalPixelSha256,
+      pixelDecoderSha256: verified.metadata.pixelDecoderSha256,
+    };
+  }
   const verified = await sourceStore.readVerifiedObject(source.sha256);
   const request = await sourceStore.readRequest(
     "DRAWPILE_EXPORT_WRITE",
