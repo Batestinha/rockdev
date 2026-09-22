@@ -492,7 +492,7 @@ async function main() {
     "ROCKDEV_DGT_ACQUISITION_ENABLED=false",
     "ROCKDEV_SPATIAL_EPOCH_ENABLED=false",
     "ROCKDEV_DISCOVERY_ENABLED=false",
-    "ROCKDEV_MIGRATION_TARGET=195_topo_available_background_export.sql",
+    "ROCKDEV_MIGRATION_TARGET=196_topo_worker_legacy_function_privileges.sql",
     "",
   ].join("\n"), { mode: 0o600, flag: "wx" });
   process.stdout.write(`${outputPath}\n`);

@@ -96,10 +96,24 @@ test("release construction binds the complete current geospatial inventory", asy
   assert.match(releaseBuilder, /geospatial-runtime\.env/u);
   assert.match(releaseBuilder, /new geospatial releases require deployment schema 4/u);
   assert.match(releaseBuilder, /ROCKDEV_DISCOVERY_ENABLED=false/u);
-  assert.match(releaseBuilder, /ROCKDEV_MIGRATION_TARGET=195_topo_available_background_export\.sql/u);
+  assert.match(releaseBuilder, /ROCKDEV_MIGRATION_TARGET=196_topo_worker_legacy_function_privileges\.sql/u);
   assert.doesNotMatch(releaseBuilder, /ROCKDEV_MAP_PACK_(?:V2|EXPECTED_IMAGERY|MINIMUM_ZOOM)|ROCKDEV_DETECTOR_(?:GENERATION|TUNING)_ENABLED/u);
   assert.match(releaseBuilder,
     /:\(exclude\)vendor\/drawpile\/upstream\/test\/tmp\/\.gitkeep/u);
+});
+
+test("topo worker can execute only the public completion wrappers", async () => {
+  const migration = await readFile(resolve(repositoryRoot,
+    "db/migrations/196_topo_worker_legacy_function_privileges.sql"), "utf8");
+  for (const name of [
+    "complete_drawpile_document_provision_legacy_evidence",
+    "complete_drawpile_route_layer_legacy_evidence",
+    "complete_drawpile_topo_contribution_legacy_evidence",
+  ]) {
+    assert.match(migration, new RegExp(
+      `REVOKE ALL ON FUNCTION rockdev\\.${name}\\(`, "u"));
+  }
+  assert.match(migration, /FROM rockdev_drawpile_worker;/u);
 });
 
 test("geospatial Node targets retain and resolve workspace runtime packages", async () => {
