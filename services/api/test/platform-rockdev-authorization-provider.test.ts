@@ -18,6 +18,17 @@ const authorizationInput = {
 };
 
 describe("Platform Rockdev authorization provider", () => {
+  it.each([400, 401, 403, 404, 422, 500, 503, 408, 429])("classifies HTTP %s without retaining credentials or upstream bodies", async status => {
+    const provider = new HttpPlatformRockdevAuthorizationProvider("https://platform.test", "fixture".padEnd(32,"x"),
+      5000,300000,async () => new Response("upstream-secret", {status,headers:{"content-type":"application/json"}}));
+    let caught: unknown;
+    try { await provider.authorize(authorizationInput); } catch(error) { caught=error; }
+    expect(caught).toMatchObject({code:status>=500||[408,429].includes(status)?"provider_unavailable":"provider_invalid",
+      upstream:{status,operation:"rockdev.unregistered",method:"POST",permissionKey:"rockdev.location.create"}});
+    expect(JSON.stringify(caught)).not.toContain("upstream-secret");
+    expect(JSON.stringify(caught)).not.toContain("user-token");
+  });
+
   it("uses the dedicated route and accepts only request-bound decision evidence", async () => {
     const now = new Date("2026-08-20T12:00:00.000Z");
     const fetchImplementation = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {

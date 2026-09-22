@@ -228,6 +228,8 @@ function tokenMatches(header: string | undefined, token: string): boolean {
 }
 
 export function createServer(input: {
+  observeRoute?: (route: { method: string | string[]; url: string }) => void;
+  logger?: boolean;
   pool: DatabasePool;
   access: AccessService;
   actorLabels?: HttpPlatformActorLabels;
@@ -256,7 +258,8 @@ export function createServer(input: {
     merginPlaceCommands?: boolean;
   };
 }) {
-  const server = Fastify({ logger: true, trustProxy: false, bodyLimit: 2_097_152 });
+  const server = Fastify({ logger: input.logger ?? true, trustProxy: false, bodyLimit: 2_097_152 });
+  if (input.observeRoute) server.addHook("onRoute", input.observeRoute);
   server.addContentTypeParser(
     "application/x-www-form-urlencoded",
     { parseAs: "string", bodyLimit: 512 },
@@ -395,7 +398,8 @@ export function createServer(input: {
           ...(error.deniedReason ? { reason: error.deniedReason } : {}),
         });
       }
-      return reply.code(503).send({ error: error.code });
+      request.log.warn({ code: error.code, ...error.upstream }, "Platform authorization failed");
+      return reply.code(error.code === "provider_unavailable" ? 503 : 502).send({ error: error.code });
     }
   };
 

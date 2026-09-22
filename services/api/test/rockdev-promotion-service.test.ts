@@ -70,6 +70,7 @@ function aggregate() {
       manifest_sha256: "3".repeat(64),
       bundle_sha256: "4".repeat(64),
       background_pixel_sha256: "2".repeat(64),
+      rendered_png_sha256: "7".repeat(64),
       verified_at: observed,
       usable: true,
     }],
@@ -85,6 +86,11 @@ function aggregate() {
 }
 
 describe("Rockdev promotion snapshot derivation", () => {
+  it("refuses an export from a different verified drawing revision", () => {
+    const fixture=aggregate(); fixture.exports[0]!.rendered_png_sha256="8".repeat(64);
+    expect(()=>derivePlacePromotionMedia(fixture,"MEMBERS")).toThrowError(RockdevPromotionError);
+  });
+
   it("derives one Catalog problem and topo from one verified semantic layer", () => {
     const snapshot = derivePlacePromotionMedia(aggregate(),"MEMBERS");
     expect(snapshot.media).toMatchObject({

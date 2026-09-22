@@ -689,13 +689,13 @@ export class RockdevTopoWorkflowService {
         JSON.stringify({ reason: request.reason, lifecycleRevision: revision })]);
       if(changed)await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
         SELECT 'catalog.managed_revision',link.id,jsonb_build_object('managedLinkId',link.id,
-          'drawingDocumentId',link.drawing_document_id,'operation',$2,'targetKind',$3,'targetId',$4,
+          'drawingDocumentId',link.drawing_document_id,'operation',$2::text,'targetKind',$3::text,'targetId',$4::uuid,
           'idempotencyKey','managed-lifecycle:'||$5::text)
         FROM rockdev.managed_catalog_links link WHERE link.drawing_document_id=$1 AND link.state='ACTIVE'`,
       [drawingId, operation === "ARCHIVE" ? "RETIRE" : "REACTIVATE", targetKind, targetId, request.mutationId]);
       if(changed)await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
-        SELECT 'drawing.revision.reconcile',$1,jsonb_build_object('drawingDocumentId',$1,
-          'requestedBy',$2,'reason','LIFECYCLE_CHANGED',
+        SELECT 'drawing.revision.reconcile',$1::uuid,jsonb_build_object('drawingDocumentId',$1::uuid,
+          'requestedBy',$2::uuid,'reason','LIFECYCLE_CHANGED',
           'idempotencyKey','drawing-revision:'||$1::text||':lifecycle:'||$3::text)
         WHERE NOT EXISTS(SELECT 1 FROM rockdev.outbox pending
           WHERE pending.topic='drawing.revision.reconcile' AND pending.aggregate_id=$1

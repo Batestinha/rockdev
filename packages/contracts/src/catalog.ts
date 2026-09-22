@@ -1,3 +1,5 @@
+import {CatalogProposalEnvelopeV3Schema} from "./catalog-v3.js";
+import {CatalogProposalEnvelopeV4Schema} from "./catalog-v4.js";
 import { z } from "zod";
 import { CatalogProposalEnvelopeV2Schema } from "./catalog-v2.js";
 import {
@@ -251,7 +253,7 @@ export type CatalogProposalEnvelopeV1 = z.infer<typeof CatalogProposalEnvelopeV1
 
 // Retained history only; current Rockdev snapshot versions own their exact
 // proposal schema instead of widening this historical decoder.
-export const CatalogStoredProposalEnvelopeSchema = z.union([CatalogProposalEnvelopeV2Schema, CatalogProposalEnvelopeV1Schema]);
+export const CatalogStoredProposalEnvelopeSchema = z.union([CatalogProposalEnvelopeV4Schema,CatalogProposalEnvelopeV3Schema,CatalogProposalEnvelopeV2Schema,CatalogProposalEnvelopeV1Schema]);
 export type CatalogStoredProposalEnvelope = z.infer<typeof CatalogStoredProposalEnvelopeSchema>;
 
 const RightsStatementSchema = z.string().trim().min(1).max(2_000);

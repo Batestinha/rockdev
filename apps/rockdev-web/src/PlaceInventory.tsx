@@ -1,7 +1,8 @@
-import {useEffect,useMemo,useRef,useState,type Key,type ReactNode} from 'react';
+import {useCallback,useEffect,useMemo,useRef,useState,type Key,type ReactNode} from 'react';
 import {Alert,Button,Checkbox,Collapse,Empty,InputNumber,Segmented,Select,Skeleton,Space,Table,Tag,Typography} from 'antd';
 import type {GeologyContextResponse,PlaceCharacteristicFilter,RockdevBrowsePathRow,RockdevBrowseTreeNode,RockdevPlaceInventoryItem,RockdevPlaceInventoryQuery,RockdevPlaceKind,RockdevPlaceLifecycle,RockdevPlaceV5} from '@topomare/rockdev-contracts';
 import {loadBrowsePaths,loadBrowseTreeChildren,loadPlaceInventory} from './place-api.js';
+import {useBrowsePage} from './use-browse-page.js';
 import {loadGeologyContext} from './geology-context-api.js';
 import {loadActorLabels} from './actor-labels-api.js';
 import {inventoryCoordinate,inventoryGeology,inventoryProvenance} from './inventory-row-model.js';
@@ -19,17 +20,20 @@ function BrowseTreeChildren({parentKind,parentId,archive,refreshVersion,onBoulde
   parentKind:'ROOT'|'REGION'|'AREA'|'SECTOR'|'BOULDER';parentId?:string;archive:BrowseArchive;refreshVersion:number;
   onBoulder:(id:string|undefined)=>void;
 }) {
-  const [nodes,setNodes]=useState<RockdevBrowseTreeNode[]>(),[error,setError]=useState<string>();
-  useEffect(()=>{const controller=new AbortController();setNodes(undefined);setError(undefined);
-    void loadBrowseTreeChildren({parentKind,...(parentId?{parentId}:{}),archive,limit:100},controller.signal)
-      .then(page=>{if(!controller.signal.aborted)setNodes(page.children);})
-      .catch(caught=>{if(!controller.signal.aborted)setError(caught instanceof Error?caught.message:'Tree unavailable');});
-    return()=>controller.abort();},[parentKind,parentId,archive,refreshVersion]);
-  if(error)return <Alert type="error" message="Tree branch unavailable" description={error}/>;
-  if(!nodes)return <Skeleton active paragraph={{rows:2}}/>;
-  if(!nodes.length)return <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No children"/>;
-  return <Space direction="vertical" className="site-detail-stack" size="small">{nodes.map(node=><BrowseTreeNodeView key={node.id}
-    node={node} archive={archive} refreshVersion={refreshVersion} onBoulder={onBoulder}/>)}</Space>;
+  const load=useCallback(async(cursor:string|undefined,signal:AbortSignal)=>{
+    const page=await loadBrowseTreeChildren({parentKind,...(parentId?{parentId}:{}),archive,limit:100,...(cursor?{cursor}:{})},signal);
+    return {items:page.children,nextCursor:page.nextCursor};
+  },[parentKind,parentId,archive,refreshVersion]);
+  const {items:nodes,error,next,loading,loadMore,retry}=useBrowsePage(load);
+  return <Space direction="vertical" className="site-detail-stack" size="small">
+    {error?<Alert type="error" message="Tree branch unavailable" description={error}
+      action={<Button onClick={retry} loading={loading}>Retry</Button>}/>:null}
+    {!nodes&&!error?<Skeleton active paragraph={{rows:2}}/>:null}
+    {nodes?.length===0?<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No children"/>:null}
+    {nodes?.map(node=><BrowseTreeNodeView key={node.id} node={node} archive={archive}
+      refreshVersion={refreshVersion} onBoulder={onBoulder}/>)}
+    {next?<Button loading={loading} onClick={loadMore}>Load more children</Button>:null}
+  </Space>;
 }
 
 function BrowseTreeNodeView({node,archive,refreshVersion,onBoulder}:{node:RockdevBrowseTreeNode;archive:BrowseArchive;
@@ -47,21 +51,18 @@ function BrowseTreeNodeView({node,archive,refreshVersion,onBoulder}:{node:Rockde
   </div>;
 }
 
-function TopoBrowse({online,query,mode,sort,archive,boulderId,refreshVersion,onMode,onSort,onArchive,onBoulder}:{
+export function TopoBrowse({online,query,mode,sort,archive,boulderId,refreshVersion,onMode,onSort,onArchive,onBoulder}:{
   online:boolean;query:string;mode:BrowseMode;sort:BrowseSort;archive:BrowseArchive;boulderId?:string;refreshVersion:number;
   onMode:(mode:BrowseMode)=>void;onSort:(sort:BrowseSort)=>void;onArchive:(archive:BrowseArchive)=>void;
   onBoulder:(id:string|undefined)=>void;
 }) {
-  const [rows,setRows]=useState<RockdevBrowsePathRow[]>(),[error,setError]=useState<string>(),[next,setNext]=useState<string|null>(null);
+  const load=useCallback(async(cursor:string|undefined,signal:AbortSignal)=>{
+    const page=await loadBrowsePaths({q:query,sort:sort==='last-edit'?'LAST_EDIT_DESC':sort==='grade'?'GRADE_ASC':'PATH_ASC',archive,
+      ...(boulderId?{boulderId}:{}),limit:100,...(cursor?{cursor}:{})},signal);
+    return {items:page.rows,nextCursor:page.nextCursor};
+  },[query,sort,archive,boulderId,refreshVersion]);
+  const {items:rows,error,next,loading,loadMore,retry}=useBrowsePage(load,online&&mode==='flat');
   const [expanded,setExpanded]=useState<Key[]>([]);
-  useEffect(()=>{if(!online||mode!=='flat'){setRows(undefined);return;}const controller=new AbortController();setError(undefined);setRows(undefined);
-    void loadBrowsePaths({q:query,sort:sort==='last-edit'?'LAST_EDIT_DESC':sort==='grade'?'GRADE_ASC':'PATH_ASC',archive,
-      ...(boulderId?{boulderId}:{}),limit:100},controller.signal).then(page=>{if(!controller.signal.aborted){setRows(page.rows);setNext(page.nextCursor);}})
-      .catch(caught=>{if(!controller.signal.aborted)setError(caught instanceof Error?caught.message:'Browse unavailable');});
-    return()=>controller.abort();},[online,query,mode,sort,archive,boulderId,refreshVersion]);
-  const loadMore=async()=>{if(!next)return;try{const page=await loadBrowsePaths({q:query,
-    sort:sort==='last-edit'?'LAST_EDIT_DESC':sort==='grade'?'GRADE_ASC':'PATH_ASC',archive,...(boulderId?{boulderId}:{}),cursor:next,limit:100});
-    setRows(current=>[...(current??[]),...page.rows]);setNext(page.nextCursor);}catch(caught){setError(caught instanceof Error?caught.message:'Browse unavailable');}};
   const columns=[
     {title:'Region',render:(_:unknown,row:RockdevBrowsePathRow)=>row.region?.name??'—'},
     {title:'Area',render:(_:unknown,row:RockdevBrowsePathRow)=>row.area?.name??'—'},
@@ -87,13 +88,14 @@ function TopoBrowse({online,query,mode,sort,archive,boulderId,refreshVersion,onM
         {value:'ACTIVE',label:'Active'},{value:'ARCHIVED',label:'Archived'},{value:'ALL',label:'Active and archived'}]}/>
       {boulderId?<Button onClick={()=>onBoulder(undefined)}>Clear boulder filter</Button>:null}</Space>
     {!online?<Alert type="info" message="Offline Browse" description="Downloaded place paths remain available below. Reconnect to authorize protected topo previews and edits."/>:null}
-    {error?<Alert type="error" message="Browse unavailable" description={error}/>:null}
+    {error?<Alert type="error" message="Browse unavailable" description={error}
+      action={<Button onClick={retry} loading={loading}>Retry</Button>}/>:null}
     {online&&mode==='flat'?(rows?<><Table<RockdevBrowsePathRow> rowKey="rowId" size="small" scroll={{x:1800}} pagination={false}
       columns={columns} dataSource={rows} expandable={{expandedRowKeys:expanded,onExpand:(open,row)=>{
         setExpanded(current=>open?[...new Set([...current,row.rowId])]:current.filter(key=>key!==row.rowId));onBoulder(open?row.boulder?.id:undefined);},
         rowExpandable:row=>Boolean(row.boulder),expandedRowRender:row=><RockdevMediaPanel placeId={row.boulder!.id} compact
           includeArchived={archive!=='ACTIVE'} refreshVersion={refreshVersion}/>}}/>
-      {next?<Button onClick={()=>void loadMore()}>Load more paths</Button>:null}</>:<Skeleton active/>):null}
+      {next?<Button loading={loading} onClick={loadMore}>Load more paths</Button>:null}</>:!error?<Skeleton active/>:null):null}
     {online&&mode==='tree'?<BrowseTreeChildren parentKind="ROOT" archive={archive} refreshVersion={refreshVersion} onBoulder={onBoulder}/>:null}
   </Space>;
 }

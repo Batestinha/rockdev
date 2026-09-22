@@ -336,8 +336,10 @@ export class RockdevPlaceService {
       let nextCursor:string|null=null;
       // Keyset pages on stable IDs; source-table predicates can use the normalized-name trigram indexes.
       if(cursor.startsWith('S:')&&input.lifecycle!=='UNREVIEWED') {
-        const namePredicate=input.q?"AND rockdev.normalize_search_text(container.name) LIKE $6 ESCAPE '\\'":'';
-        const boulderNamePredicate=input.q?"AND rockdev.normalize_search_text(boulder.name) LIKE $6 ESCAPE '\\'":'';
+        // Keep the nullable search parameter typed even when the predicate is
+        // inactive: later filters still use $7 and $8 in the same prepared query.
+        const namePredicate=input.q?"AND rockdev.normalize_search_text(container.name) LIKE $6::text ESCAPE '\\'":'AND $6::text IS NULL';
+        const boulderNamePredicate=input.q?"AND rockdev.normalize_search_text(boulder.name) LIKE $6::text ESCAPE '\\'":'AND $6::text IS NULL';
         const saved=await client.query<{id:string;entry:unknown}>(`
           WITH available AS (
             SELECT container.id,container.name,container.kind::text kind,container.source_kind::text source,

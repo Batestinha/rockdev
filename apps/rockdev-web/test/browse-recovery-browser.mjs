@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile, mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { build } from 'esbuild';
+import { RockdevBrowsePathPageSchema, RockdevBrowseTreePageSchema, RockdevPlaceMediaResponseV4Schema, RockdevProblemUpdateRequestV2Schema, RockdevArchiveRequestSchema } from '@topomare/rockdev-contracts';
+
+const root = path.resolve(import.meta.dirname, '../../..');
+const output = path.resolve(process.argv[2] ?? '/tmp/rockdev-browse-recovery');
+await mkdir(output, { recursive: true });
+const run = await mkdtemp(path.join(output, 'run-'));
+await build({ absWorkingDir: root, entryPoints: ['apps/rockdev-web/test/browser-browse-recovery.tsx'],
+  bundle: true, format: 'esm', platform: 'browser', jsx: 'automatic', target: 'es2022', outdir: run,
+  define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
+  alias: { '@topomare/rockdev-contracts': path.join(root, 'packages/contracts/src/index.ts') } });
+const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-222222222222'];
+const time = '2026-09-22T00:00:00.000Z', counts = {}, requests = [], errors = [];
+const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
+const drawingId='33333333-3333-4333-8333-333333333333',problemId='44444444-4444-4444-8444-444444444444';
+const capabilities={canAddProblem:false,canEditProblem:true,canOpenEditor:true,canArchiveProblem:true,
+  canRestoreProblem:true,canArchiveTopo:true,canRestoreTopo:true,canSubmitToCatalog:false};
+let problemName='Fixture problem', description='Start on the low holds', metadataRevision=1;
+let problemArchived=false,topoArchived=false,failedEdit=false;
+const writes=[];
+let base;
+const server = createServer(async (request, response) => {
+  const send = (value, status = 200, type = 'application/json') => {
+    response.writeHead(status, { 'content-type': type, 'cache-control': 'no-store',
+      'set-cookie': 'topomare_csrf=fixture-csrf; Path=/; SameSite=Strict',
+      'content-security-policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; font-src 'self' data:; worker-src 'self' blob:" });
+    response.end(Buffer.isBuffer(value) || typeof value === 'string' ? value : JSON.stringify(value));
+  };
+  try {
+    const url = new URL(request.url, base);
+    if (url.pathname === '/') return send('<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/browser-browse-recovery.css"></head><body><div id="root"></div><script type="module" src="/browser-browse-recovery.js"></script></body></html>', 200, 'text/html');
+    if (/^\/browser-browse-recovery\.(js|css)$/.test(url.pathname)) return send(await readFile(path.join(run, url.pathname.slice(1))), 200,
+      url.pathname.endsWith('.js') ? 'text/javascript' : 'text/css');
+    if (url.pathname === '/fixture.png') return send(png, 200, 'image/png');
+    if (!url.pathname.startsWith('/api/')) return send('', 404);
+    if (request.method !== 'GET') {
+      assert.equal(request.headers['x-topomare-csrf'],'fixture-csrf');
+      assert.equal(request.headers.origin,base);
+      let text='';for await(const bytes of request){text+=bytes;assert(Buffer.byteLength(text)<65536);}
+      const input=JSON.parse(text);
+      writes.push({method:request.method,path:url.pathname,body:input});
+      if(request.method==='PATCH'&&url.pathname===`/api/v6/rockdev/topo-problems/${problemId}`){
+        const value=RockdevProblemUpdateRequestV2Schema.parse(input);
+        assert.equal(value.expectedRevision,metadataRevision);
+        if(!failedEdit){failedEdit=true;return send({error:'provider_invalid',message:'Synthetic edit rejection'},503);}
+        problemName=value.problemName;description=value.description;metadataRevision++;
+        return send({problemId,stableCode:'R001',presentationName:problemName??'Problem R001',metadataRevision,replayed:false});
+      }
+      const lifecycle=url.pathname.match(/^\/api\/v6\/rockdev\/(topo-problems|drawing-documents)\/([^/]+)\/(archive|restore)$/);
+      if(request.method==='POST'&&lifecycle){
+        RockdevArchiveRequestSchema.parse(input);
+        const isProblem=lifecycle[1]==='topo-problems';assert.equal(lifecycle[2],isProblem?problemId:drawingId);
+        if(isProblem)problemArchived=lifecycle[3]==='archive';else topoArchived=lifecycle[3]==='archive';
+        return send({targetId:lifecycle[2],targetKind:isProblem?'PROBLEM':'TOPO',archiveState:lifecycle[3]==='archive'?'ARCHIVED':'ACTIVE',lifecycleRevision:2,replayed:false});
+      }
+      throw Error('Unexpected fixture mutation');
+    }
+    const key = url.pathname + ':' + (url.searchParams.get('cursor') ?? 'first');
+    requests.push({ path: url.pathname, cursor: url.searchParams.get('cursor') });
+    counts[key] = (counts[key] ?? 0) + 1;
+    // Each page and media/preview boundary fails once, then really recovers.
+    if (counts[key] === 1) return send({ error: 'provider_invalid', message: 'Synthetic integration rejection' }, 503);
+    const second = url.searchParams.has('cursor'), index = second ? 1 : 0;
+    if (url.pathname.endsWith('/browse/paths')) return send(RockdevBrowsePathPageSchema.parse({
+      schemaVersion: 1, contract: 'topomare.rockdev.browse-path-page.v1', nextCursor: second ? null : 'page-two',
+      rows: [{ rowId: ids[index], region: null, area: null, sector: null, boulder: { id: ids[index], name: `Root ${index + 1}` },
+        photo: null, problem: null, lifecycleState: 'DEVELOPMENT_ADVANCED', geology: null, provenance: 'DIRECT', lastEditedAt: time }],
+    }));
+    if (url.pathname.endsWith('/browse/tree-children')) return send(RockdevBrowseTreePageSchema.parse({
+      schemaVersion: 1, contract: 'topomare.rockdev.browse-tree-page.v1', nextCursor: second ? null : 'page-two',
+      children: [{ id: ids[index], kind: 'BOULDER', name: `Root ${index + 1}`, archiveState: 'ACTIVE', hasChildren: true,
+        photoCount: 1, problemCount: 0, archivedProblemCount: 0 }],
+    }));
+    if (url.pathname.endsWith('/media')) return send(RockdevPlaceMediaResponseV4Schema.parse({
+      schemaVersion: 4, contract: 'topomare.rockdev.place-media.v4', placeId: ids[1], scopeKind: 'BOULDER', acceptsNewBoulderMedia: true,
+      capabilities: { canAddBoulder: false, canAddPhoto: false, canDrawTopo: true, canCurateCatalog: false },
+      boulders: [{ id: ids[1], parentPlaceId: null, name: 'Root 2', source: 'DIRECT', createdAt: time, characteristics: [], archivedTopoCount: topoArchived?1:0,
+        photos: [{ id: ids[0], source: 'DIRECT', capturedAt: time, uploadedByCurrentUser: false, canDelete: false, canStartTopo: false, previewKind: 'PHOTO',
+          drawing:{id:drawingId,state:topoArchived?'ARCHIVED':'ACTIVE',archiveState:topoArchived?'ARCHIVED':'ACTIVE',
+            ...(topoArchived?{archivedAt:time,archiveReason:'Fixture archive'}:{}),previewUpdating:false,
+            archivedProblemCount:problemArchived?1:0,catalogState:'NOT_LINKED',capabilities,
+            problems:[{id:problemId,stableCode:'R001',presentationName:problemName??'Problem R001',problemName,
+              description,metadataRevision,characteristics:[],archiveState:problemArchived?'ARCHIVED':'ACTIVE',
+              ...(problemArchived?{archivedAt:time,archiveReason:'Fixture archive'}:{}),layerReady:true,
+              editorLease:{state:'AVAILABLE'},catalogState:'NOT_LINKED',capabilities}]}}] }],
+    }));
+    if (url.pathname.endsWith('/preview-authorization')) return send({ photoId: ids[0], previewKind: 'PHOTO', sha256: 'a'.repeat(64),
+      url: `${base}/fixture.png`, expiresAt: new Date(Date.now() + 60_000).toISOString() });
+    throw new Error(`Unexpected browser integration request: ${url.pathname}`);
+  } catch (error) { errors.push(error.message); send({ message: error.message }, 500); }
+});
+server.listen(0, '127.0.0.1'); await once(server, 'listening');
+base = `http://127.0.0.1:${server.address().port}`;
+const browser = spawn(process.env.CHROMIUM_BINARY ?? '/usr/lib64/chromium-browser/chromium-browser', [
+  '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-component-update',
+  '--disable-sync', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${path.join(run, 'profile')}`, 'about:blank',
+], { stdio: ['ignore', 'ignore', 'pipe'] });
+let socket, sequence = 0, log = ''; const pending = new Map();
+browser.stderr.on('data', bytes => { if (log.length < 65536) log += bytes.toString(); });
+const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+async function eventually(fn) {
+  const deadline = Date.now() + 20_000;
+  while (Date.now() < deadline) { if (await fn()) return; await delay(100); }
+  throw new Error('Browser assertion timed out');
+}
+function cdp(method, params = {}) {
+  const id = ++sequence;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, 15_000);
+    pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: value => { clearTimeout(timer); reject(value); } });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+}
+async function evaluate(expression) {
+  const value = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
+  assert(!value.exceptionDetails, JSON.stringify(value.exceptionDetails)); return value.result.value;
+}
+const has = text => evaluate(`Boolean(document.body?.innerText.includes(${JSON.stringify(text)}))`);
+const click = text => evaluate(`(() => { const element = [...document.querySelectorAll('button,label')].find(e => e.textContent.trim() === ${JSON.stringify(text)}); if (!element) throw Error('Control missing'); element.click(); })()`);
+try {
+  await eventually(async () => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.test(log));
+  const port = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/)[1];
+  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  socket = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
+  await new Promise(resolve => socket.addEventListener('open', resolve, { once: true }));
+  socket.addEventListener('message', event => {
+    const message = JSON.parse(event.data), target = pending.get(message.id);
+    if (target) { pending.delete(message.id); message.error ? target.reject(new Error(JSON.stringify(message.error))) : target.resolve(message.result); }
+    if (message.method === 'Runtime.exceptionThrown') errors.push(JSON.stringify(message.params.exceptionDetails));
+  });
+  await cdp('Runtime.enable'); await cdp('Page.enable'); await cdp('Page.navigate', { url: base });
+  await eventually(() => has('Browse unavailable'));
+  assert.equal(await evaluate(`document.querySelectorAll('.ant-skeleton').length`), 0, 'Failure must end the loading placeholder');
+  await click('Retry'); await eventually(() => has('Root 1'));
+  await click('Load more paths'); await eventually(() => has('Browse unavailable'));
+  await click('Retry'); await eventually(() => has('Root 2'));
+  assert.equal(await evaluate(`document.querySelectorAll('.ant-table-row').length`), 2, 'Retry must preserve the cursor without duplicating rows');
+  await click('Tree'); await eventually(() => has('Tree branch unavailable'));
+  await click('Retry'); await eventually(() => has('Root 1'));
+  await click('Load more children'); await eventually(() => has('Tree branch unavailable'));
+  await click('Retry'); await eventually(() => has('Root 2'));
+  await click('▸ Root 2'); await eventually(() => has('Synthetic integration rejection'));
+  assert.equal(await has('No photos'), false, 'Failed media is not a successful empty collection');
+  await click('Retry'); await eventually(() => has('Preview unavailable'));
+  await click('Retry preview'); await eventually(() => evaluate(`Boolean(document.querySelector('img.boulder-photo')?.complete)`));
+  await click('Edit problem');
+  await eventually(()=>evaluate(`Boolean(document.querySelector('input#problemName'))`));
+  await evaluate(`(() => {const input=document.querySelector('input#problemName');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Edited fixture problem');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await click('Save changes');await eventually(()=>has('Synthetic edit rejection'));
+  await click('Save changes');await eventually(()=>has('Edited fixture problem'));
+  await eventually(()=>evaluate(`document.querySelectorAll('.ant-modal-content').length===0`));
+  for(const [control,confirm,next] of [['Archive problem','Archive','Restore problem'],['Restore problem','Restore','Archive problem'],
+    ['Archive topo','Archive','Restore topo'],['Restore topo','Restore','Archive topo']]) {
+    await click(control);await eventually(()=>evaluate(`Boolean(document.querySelector('textarea#reason'))`));
+    await evaluate(`(() => {const input=document.querySelector('textarea#reason');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Isolated fixture lifecycle');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await click(confirm);await eventually(()=>has(next));
+    await eventually(()=>evaluate(`document.querySelectorAll('.ant-modal-content').length===0`));
+  }
+  assert.equal(metadataRevision,2);assert.equal(problemArchived,false);assert.equal(topoArchived,false);
+  assert.equal(writes.length,6);
+  assert.deepEqual(errors, []);
+  await writeFile(path.join(run, 'report.json'), JSON.stringify({ passed: true, requests, writes, checks: [
+    'flat recovery', 'flat pagination recovery', 'tree recovery', 'tree pagination recovery', 'standalone boulder media recovery', 'preview recovery', 'problem edit recovery', 'problem archive and restore', 'topo archive and restore',
+  ] }, null, 2) + '\n');
+  process.stdout.write(JSON.stringify({ passed: true, report: path.join(run, 'report.json'), requests: requests.length }) + '\n');
+} catch (error) {
+  await writeFile(path.join(run, 'failure.json'), JSON.stringify({ error: error.message, errors, requests, writes,
+    body: socket ? await evaluate('document.body.innerText').catch(() => '') : log }, null, 2));
+  process.stderr.write(`Failure details: ${path.join(run, 'failure.json')}\n`);
+  throw error;
+} finally { socket?.close(); browser.kill('SIGTERM'); await new Promise(resolve => server.close(resolve)); }

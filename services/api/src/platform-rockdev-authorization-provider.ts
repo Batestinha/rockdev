@@ -14,6 +14,7 @@ import {
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
 import { withOperationDeadline } from "./operation-deadline.js";
+import { platformOperationId } from "./platform-operation.js";
 
 const ProviderTokenSchema = z.string().regex(/^[A-Za-z0-9._~-]{32,8192}$/u);
 export type PlatformServiceTokenProvider = () => Promise<string>;
@@ -40,6 +41,7 @@ export class PlatformRockdevAuthorizationError extends Error {
     readonly code: "denied" | "provider_unavailable" | "provider_invalid" | "provider_stale",
     message: string,
     readonly deniedReason?: string,
+    readonly upstream?: { status: number; operation: string; method: string; permissionKey: string },
   ) {
     super(message);
   }
@@ -69,16 +71,31 @@ async function boundedJson(response: Response, signal: AbortSignal): Promise<unk
   )) {
     throw new Error("response length is invalid");
   }
-  const cancelBody = () => {
-    void response.body?.cancel(signal.reason).catch(() => undefined);
-  };
+  const reader = response.body?.getReader();
+  const cancelBody = () => { void reader?.cancel().catch(() => undefined); };
   signal.addEventListener("abort", cancelBody, { once: true });
   let bytes: Buffer;
   try {
-    bytes = Buffer.from(await response.arrayBuffer());
+    if (reader) {
+      const chunks: Uint8Array[] = [];
+      let size = 0;
+      while (true) {
+        const chunk = await reader.read();
+        signal.throwIfAborted();
+        if (chunk.done) break;
+        size += chunk.value.byteLength;
+        if (size > PLATFORM_ROCKDEV_AUTHORIZATION_MAXIMUM_RESPONSE_BYTES) {
+          void reader.cancel().catch(() => undefined);
+          throw new Error("response size is invalid");
+        }
+        chunks.push(chunk.value);
+      }
+      bytes = Buffer.concat(chunks);
+    } else bytes = Buffer.from(await response.arrayBuffer());
     signal.throwIfAborted();
   } finally {
     signal.removeEventListener("abort", cancelBody);
+    reader?.releaseLock();
   }
   if (
     bytes.length === 0 ||
@@ -125,7 +142,7 @@ implements PlatformRockdevAuthorizationProvider {
     });
     let providerResult:
       | { kind: "available"; response: Response; body: unknown }
-      | { kind: "invalid"; response: Response };
+      | { kind: "invalid" | "unavailable"; response: Response };
     try {
       providerResult = await withOperationDeadline(this.timeoutMs, async (signal) => {
         const token = ProviderTokenSchema.parse(await this.#tokenProvider());
@@ -145,11 +162,14 @@ implements PlatformRockdevAuthorizationProvider {
           },
         );
         signal.throwIfAborted();
-        if (
-          !response.ok ||
-          response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json"
-        ) {
-          throw new Error(`platform authorization provider returned ${response.status}`);
+        if (!response.ok) {
+          void response.body?.cancel().catch(() => undefined);
+          return { kind: response.status >= 500 || [408, 429].includes(response.status)
+            ? "unavailable" : "invalid", response };
+        }
+        if (response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json") {
+          void response.body?.cancel().catch(() => undefined);
+          return { kind: "invalid", response };
         }
         try {
           return { kind: "available", response, body: await boundedJson(response, signal) };
@@ -164,10 +184,14 @@ implements PlatformRockdevAuthorizationProvider {
         "platform authorization provider could not be reached",
       );
     }
-    if (providerResult.kind === "invalid") {
+    if (providerResult.kind !== "available") {
       throw new PlatformRockdevAuthorizationError(
-        "provider_invalid",
-        "platform authorization response does not match Rockdev v1",
+        providerResult.kind === "invalid" ? "provider_invalid" : "provider_unavailable",
+        providerResult.kind === "invalid" ? "platform authorization response does not match Rockdev v1"
+          : "platform authorization provider is unavailable",
+        undefined,
+        { status: providerResult.response.status, operation: platformOperationId(request.method, request.path),
+          method: request.method, permissionKey: request.permissionKey },
       );
     }
     let parsed: PlatformRockdevAuthorizationResponseV1;

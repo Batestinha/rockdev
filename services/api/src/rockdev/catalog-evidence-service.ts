@@ -306,6 +306,19 @@ export class RockdevCatalogEvidenceService {
         `topo ${change.localRef} has no unique usable photo/export evidence`,
       );
     }
+    if ("drawingRevision" in change) {
+      const revision = change.drawingRevision;
+      const verified = await this.pool.query(`SELECT id FROM rockdev.drawing_revisions
+        WHERE id=$1 AND drawing_document_id=$2 AND revision_number=$3
+          AND recording_prefix_sha256=$4 AND snapshot_sha256=$5 AND rendered_png_sha256=$6
+          AND verified AND verified_at=$7::timestamptz`,
+        [revision.drawingRevisionId, change.drawingDocumentId, revision.revisionNumber,
+          revision.recordingPrefixSha256, revision.snapshotSha256, revision.renderedPngSha256, revision.verifiedAt]);
+      if (verified.rows.length !== 1 || source.export_artifact_sha256 !== revision.renderedPngSha256) {
+        throw new RockdevCatalogEvidenceError("invalid_evidence",
+          `topo ${change.localRef} export does not match its verified drawing revision`);
+      }
+    }
     const lineResult = await this.pool.query<LineRow>(
       `
         SELECT line.id AS line_id,

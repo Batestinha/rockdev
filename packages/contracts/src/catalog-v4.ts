@@ -10,13 +10,24 @@ import {NonEmptyIdentifierSchema,Sha256Schema,UuidSchema} from "./common.js";
 export const CATALOG_PROPOSAL_V4_CONTRACT="topomare.rockdb.catalog-proposal.v4" as const;
 export const CATALOG_CAPABILITIES_V4_CONTRACT="topomare.rockdb.catalog-capabilities.v4" as const;
 const Version=z.number().int().positive().safe();
+// V4 owns nullable display names and immutable Drawpile problem codes. V3 stays unchanged.
+export const CatalogProblemChangeV4Schema=CatalogProblemChangeV3Schema.innerType().extend({
+  name:z.string().trim().min(1).max(240).nullable(),
+  stableCode:z.string().regex(/^R[0-9]{3,}$/u),
+  description:z.string().trim().min(1).max(10_000),
+}).strict().superRefine((value,context)=>{
+  if((value.gradeSystem===undefined)!==(value.gradeValue===undefined))context.addIssue({
+    code:z.ZodIssueCode.custom,message:"grade system and value must be supplied together"});
+  if(value.characteristics.some(item=>!["LANDING","HIGHBALL","TIDE_DEPENDENT"].includes(item.key)))context.addIssue({
+    code:z.ZodIssueCode.custom,path:["characteristics"],message:"only problem characteristics apply to problems"});
+});
 export const CatalogDrawingRevisionEvidenceV4Schema=z.object({drawingRevisionId:UuidSchema,revisionNumber:Version,
   recordingPrefixSha256:Sha256Schema,snapshotSha256:Sha256Schema,renderedPngSha256:Sha256Schema,
   verifiedAt:z.string().datetime({offset:true})}).strict();
 export const CatalogDrawpileTopoChangeV4Schema=CatalogDrawpileTopoChangeV2Schema.extend({
   drawingRevision:CatalogDrawingRevisionEvidenceV4Schema,
 }).strict();
-export const CatalogProposalChangeV4Schema=z.union([CatalogPlaceChangeV3Schema,CatalogProblemChangeV3Schema,
+export const CatalogProposalChangeV4Schema=z.union([CatalogPlaceChangeV3Schema,CatalogProblemChangeV4Schema,
   CatalogRouteChangeV2Schema,CatalogPitchChangeV2Schema,CatalogDrawpileTopoChangeV4Schema,
   CatalogRockdevAccessFeatureChangeV3Schema]);
 export type CatalogProposalChangeV4=z.infer<typeof CatalogProposalChangeV4Schema>;

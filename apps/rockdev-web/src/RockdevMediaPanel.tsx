@@ -38,18 +38,21 @@ function Preview({ photoId, alt, revisionId, updating }: {
 }) {
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState<string>();
+  const [retry, setRetry] = useState(0);
   useEffect(() => {
     let active = true;
+    setUrl(undefined); setError(undefined);
     void authorizeTopoPreview(photoId).then((authorization) => {
       if (active) { setUrl(authorization.url); setError(undefined); }
     }).catch((caught) => {
       if (active) setError(caught instanceof Error ? caught.message : "Preview unavailable");
     });
     return () => { active = false; };
-  }, [photoId, revisionId]);
+  }, [photoId, revisionId, retry]);
   return <div className="topo-preview">
     {url ? <Image src={url} alt={alt} className="boulder-photo" referrerPolicy="no-referrer"
-      preview={{ mask: "Open large viewer" }} /> : error ? <Alert type="warning" message="Preview unavailable" description={error} /> : <Skeleton.Image active />}
+      preview={{ mask: "Open large viewer" }} /> : error ? <Alert type="warning" message="Preview unavailable" description={error}
+        action={<Button onClick={() => setRetry(value => value + 1)}>Retry preview</Button>} /> : <Skeleton.Image active />}
     {updating ? <Typography.Text type="secondary">Updating preview…</Typography.Text> : null}
   </div>;
 }
@@ -111,7 +114,7 @@ export function RockdevMediaPanel({
       return;
     }
     const controller = new AbortController();
-    setLoading(true); setError(undefined);
+    setLoading(true); setError(undefined); setMedia(undefined);
     void loadPlaceMediaV4(placeId, controller.signal, {
       boulderCharacteristicFilters: [], problemCharacteristicFilters: [], includeArchived,
     }).then((result) => { if (!controller.signal.aborted) setMedia(result); })
@@ -212,14 +215,15 @@ export function RockdevMediaPanel({
 
   return <Space direction="vertical" size="middle" className="site-detail-stack">
     {!compact ? <Typography.Title level={4}>Photos &amp; Topos</Typography.Title> : null}
-    {error ? <Alert type="error" showIcon message="Photo and topo request failed" description={error} /> : null}
+    {error ? <Alert type="error" showIcon message="Photo and topo request failed" description={error}
+      action={<Button onClick={reload} disabled={!offline.online} loading={loading}>Retry</Button>} /> : null}
     {!offline.online ? null : drawpileConfigurationError ? <Alert type="warning" showIcon message="Problem editor unavailable" description={drawpileConfigurationError} /> : null}
     {archivedCount > 0 && !includeArchived ? <Button icon={<Archive size={16} />} onClick={() => {
       const url = new URL(window.location.href); url.searchParams.set("view", "browse");
       url.searchParams.set("archive", "ARCHIVED"); url.searchParams.set("boulder", media!.boulders.find((boulder) => boulder.archivedTopoCount > 0)!.id);
       window.history.pushState({}, "", url); window.dispatchEvent(new PopStateEvent("popstate"));
     }}>Browse archived problems</Button> : null}
-    {!media || media.boulders.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No boulders have been accepted for this location." /> :
+    {!media ? null : media.boulders.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No boulders have been accepted for this location." /> :
       <Collapse {...(compact || media.scopeKind === "BOULDER" ? { defaultActiveKey: media.boulders.map((boulder) => boulder.id) } : {})}
         items={media.boulders.map((boulder) => ({ key: boulder.id,
           label: <Space wrap><Mountain size={17} /><span>{boulder.name}</span><Tag>{boulder.photos.length} photos</Tag></Space>,

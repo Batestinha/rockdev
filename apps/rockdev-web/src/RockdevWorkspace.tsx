@@ -1451,9 +1451,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             onClick={() => void applyApplicationUpdate()}>Update Rockdev</Button>} />
       ) : null}
       {error ? <Alert className="rockdev-alert" type="error" showIcon message="Rockdev request failed" description={error} /> : null}
-      {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message="Workspace unavailable" description={bootstrapError} /> : null}
+      {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message="Workspace unavailable" description={bootstrapError}
+        action={<Button onClick={() => setReloadVersion(current => current + 1)}>Retry</Button>} /> : null}
       {mapCatalogError && !catalogContractMismatch && view === "MAP" ? (
-        <Alert className="rockdev-alert" type="warning" showIcon message="Map catalog is unavailable" description={mapCatalogError} />
+        <Alert className="rockdev-alert" type="warning" showIcon message="Map catalog is unavailable" description={mapCatalogError}
+          action={<Button onClick={() => setReloadVersion(current => current + 1)}>Retry</Button>} />
       ) : null}
       {placeFeedError && view === "MAP" ? (
         <Alert className="rockdev-alert" type="warning" showIcon

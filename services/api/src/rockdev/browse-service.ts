@@ -144,24 +144,44 @@ export class RockdevBrowseService {
       kind:"REGION"|"AREA"|"SECTOR"|"BOULDER";id:string;name:string;archived:boolean;
       has_children:boolean;photo_count:string;problem_count:string;archived_problem_count:string;
     }>(`
-      WITH children AS (
+      WITH RECURSIVE archived_boulders AS (
+        SELECT DISTINCT boulder.id,boulder.parent_place_id
+        FROM rockdev.boulders boulder
+        JOIN rockdev.photo_submissions submission ON submission.boulder_id=boulder.id AND submission.archived_at IS NULL
+        JOIN rockdev.protected_photos photo ON photo.submission_id=submission.id AND photo.deleted_at IS NULL
+        JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
+        LEFT JOIN rockdev.topo_lines line ON line.drawing_document_id=document.id AND line.state='ACTIVE'
+        WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL
+          AND (document.archived_at IS NOT NULL OR line.archived_at IS NOT NULL)
+      ), archived_branches AS (
+        SELECT place.id,place.parent_id FROM rockdev.development_place_containers place
+        WHERE place.tombstoned_at IS NULL AND (place.lifecycle='ARCHIVED'
+          OR EXISTS(SELECT 1 FROM archived_boulders boulder WHERE boulder.parent_place_id=place.id))
+        UNION
+        SELECT parent.id,parent.parent_id FROM rockdev.development_place_containers parent
+        JOIN archived_branches child ON child.parent_id=parent.id WHERE parent.tombstoned_at IS NULL
+      ), children AS (
         SELECT place.kind::text kind,place.id,place.name,(place.lifecycle='ARCHIVED') archived,
           EXISTS(SELECT 1 FROM rockdev.development_place_containers child WHERE child.parent_id=place.id AND child.tombstoned_at IS NULL)
             OR EXISTS(SELECT 1 FROM rockdev.boulders boulder WHERE boulder.parent_place_id=place.id AND boulder.tombstoned_at IS NULL) has_children,
-          0::bigint photo_count,0::bigint problem_count,0::bigint archived_problem_count
+          0::bigint photo_count,0::bigint problem_count,0::bigint archived_problem_count,
+          EXISTS(SELECT 1 FROM archived_branches branch WHERE branch.id=place.id) archive_path
         FROM rockdev.development_place_containers place
         WHERE place.tombstoned_at IS NULL AND (($1::boolean AND place.parent_id IS NULL) OR (NOT $1 AND place.parent_id=$2))
         UNION ALL
         SELECT 'BOULDER',boulder.id,boulder.name,(boulder.archived_at IS NOT NULL),true,
           count(DISTINCT photo.id),count(DISTINCT line.id) FILTER(WHERE line.archived_at IS NULL),
-          count(DISTINCT line.id) FILTER(WHERE line.archived_at IS NOT NULL)
-        FROM rockdev.boulders boulder LEFT JOIN rockdev.photo_submissions submission ON submission.boulder_id=boulder.id
+          count(DISTINCT line.id) FILTER(WHERE line.archived_at IS NOT NULL),
+          boulder.archived_at IS NOT NULL OR EXISTS(SELECT 1 FROM archived_boulders archived WHERE archived.id=boulder.id)
+        FROM rockdev.boulders boulder LEFT JOIN rockdev.photo_submissions submission ON submission.boulder_id=boulder.id AND submission.archived_at IS NULL
         LEFT JOIN rockdev.protected_photos photo ON photo.submission_id=submission.id AND photo.deleted_at IS NULL
         LEFT JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
         LEFT JOIN rockdev.topo_lines line ON line.drawing_document_id=document.id AND line.state='ACTIVE'
-        WHERE NOT $1 AND $3='SECTOR' AND boulder.parent_place_id=$2 AND boulder.tombstoned_at IS NULL
+        WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL
+          AND (($1::boolean AND boulder.parent_place_id IS NULL)
+            OR (NOT $1 AND $3::text='SECTOR' AND boulder.parent_place_id=$2))
         GROUP BY boulder.id,boulder.name,boulder.archived_at
-      ) SELECT * FROM children WHERE $4='ALL' OR ($4='ARCHIVED')=archived
+      ) SELECT * FROM children WHERE $4='ALL' OR ($4='ARCHIVED' AND archive_path) OR ($4='ACTIVE' AND NOT archived)
         ORDER BY name,id OFFSET $5 LIMIT $6
     `,[isRoot,query.parentId??null,query.parentKind,query.archive,offset,query.limit+1]);
     return RockdevBrowseTreePageSchema.parse({schemaVersion:1,contract:ROCKDEV_BROWSE_TREE_PAGE_V1_CONTRACT,

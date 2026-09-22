@@ -64,6 +64,7 @@ interface ExportRow {
   manifest_sha256: string;
   bundle_sha256: string;
   background_pixel_sha256: string;
+  rendered_png_sha256: string | null;
   verified_at: Date;
   usable: boolean;
 }
@@ -156,7 +157,8 @@ function analyzeMedia(aggregate: PromotionMediaAggregate) {
       );
     }
     const selected = exportByDrawing.get(drawing.id);
-    if (!selected || selected.background_pixel_sha256 !== photo?.canonical_pixel_sha256) {
+    if (!selected || selected.background_pixel_sha256 !== photo?.canonical_pixel_sha256 ||
+        selected.rendered_png_sha256 !== drawing.rendered_png_sha256) {
       add(
         "TOPO_EXPORT_UNVERIFIED",
         "The drawing needs a receipted PNG export with verified replay, permissions, background and semantic layers",
@@ -337,7 +339,7 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
             FROM rockdev.drawing_documents document
             LEFT JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id
             WHERE document.photo_id = ANY($1::uuid[])
-            ORDER BY document.id LIMIT 1001 FOR SHARE OF document,revision
+            ORDER BY document.id LIMIT 1001 FOR SHARE OF document
           `,
           [photoIds],
         );
@@ -363,6 +365,8 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
             SELECT bundle.id, bundle.drawing_document_id,
                    bundle.manifest_sha256, bundle.bundle_sha256,
                    bundle.background_pixel_sha256, bundle.verified_at,
+                   (SELECT png.sha256 FROM rockdev.drawing_export_artifacts png
+                     WHERE png.bundle_id=bundle.id AND png.kind='PNG') AS rendered_png_sha256,
                    (rockdev.export_bundle_is_promotion_usable(bundle.id) AND EXISTS (
                      SELECT 1 FROM rockdev.drawing_export_artifacts png
                      JOIN rockdev.drawpile_export_source_publications publication ON publication.export_artifact_id=png.id
