@@ -72,7 +72,7 @@ index b56f51a..67d3af7 100644
 +    return dprectool_main(argc, (const char *const *)argv);
  }
 diff --git a/src/tools/drawpile-cmd/lib.rs b/src/tools/drawpile-cmd/lib.rs
-index 6d7a3e0..7c8960b 100644
+index 6d7a3e0..f08c288 100644
 --- a/src/tools/drawpile-cmd/lib.rs
 +++ b/src/tools/drawpile-cmd/lib.rs
 @@ -8,7 +8,7 @@ use drawdance::{
@@ -122,7 +122,7 @@ index 6d7a3e0..7c8960b 100644
          repeated input: String
 +      }
 +    }
-+    let flags = match DrawpileCmd::from_vec(args) {
++    let flags = match Drawpile_cmd::from_vec(args) {
 +        Ok(flags) => flags,
 +        Err(error) => { eprintln!("{error}"); return 2; }
      };
