@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
-import { DrawpileLayerIdSchema, DrawpileSessionUlidSchema, DrawpileStableCodeSchema } from "./drawpile-command-agent.js";
+import { DrawpileLayerIdSchema, DrawpileLayerNameSchema, DrawpileSessionUlidSchema, DrawpileStableCodeSchema } from "./drawpile-command-agent.js";
 
 export const DrawingRevisionActiveLineSchema = z.object({
   problemId: UuidSchema,
@@ -79,6 +79,12 @@ export const DrawingRevisionCheckpointSchema = z.object({
   sealedAt: IsoDateTimeSchema,
   activeLines: z.array(DrawingRevisionActiveLineSchema).max(256),
   retainedLines: z.array(DrawingRevisionRetainedLineSchema).max(256),
+  // Optional for durable checkpoints written before presentation evidence was
+  // returned. The command agent adds it to every new checkpoint response.
+  linePresentations: z.array(z.object({
+    problemId: UuidSchema,
+    layerName: DrawpileLayerNameSchema,
+  }).strict()).max(256).optional(),
   provisionEvidence: z.object({
     sessionAlias: z.string().regex(/^topo-[0-9a-f]{19}$/u),
     photoLayerId: DrawpileLayerIdSchema,
@@ -94,6 +100,13 @@ export const DrawingRevisionCheckpointSchema = z.object({
   }).strict(),
 }).strict().superRefine((value, context) => {
   validateLineSelection(value, context);
+  if (value.linePresentations && (
+      value.linePresentations.length !== value.retainedLines.length ||
+      value.linePresentations.some((item, index) =>
+        item.problemId !== value.retainedLines[index]?.problemId))) {
+    context.addIssue({ code: z.ZodIssueCode.custom,
+      message: "revision layer presentations must match retained line order" });
+  }
   if (value.recordingFileName !==
       `.topomare-export-${value.drawpileSessionUlid}-${value.checkpointNonce}.dprec` ||
       value.historyPosition < value.firstHistoryPosition) {

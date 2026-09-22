@@ -18,7 +18,7 @@ function fixture(frozen = false, overrides: Record<string, unknown> = {}) {
       id: lineId, drawing_document_id: drawingId, stable_code: "R000001", label: "Old name",
       problem_name: "Old name", semantic_layer_id: lineId, metadata_revision: "1", state: "ACTIVE",
       pending_rename_id: null, ...overrides }] };
-    if (/^\s*(UPDATE|INSERT)/u.test(sql)) writes.push({sql,params});
+    if (/^\s*(UPDATE|INSERT|DELETE)/u.test(sql) || sql.includes("enqueue_subject_projection_v5")) writes.push({sql,params});
     return { rows: [] };
   };
   const service = new RockdevPhotoService({ connect: async () => ({query,release(){}}) } as never,
@@ -36,6 +36,22 @@ describe("editable problem metadata", () => {
     expect(reconcile.sql).toContain("drawing.revision.reconcile");
     expect(reconcile.params).toEqual([drawingId,actor,2]);
     expect(writes.some(write => write.sql.includes("INSERT INTO rockdev.topo_line_metadata_mutations"))).toBe(true);
+  });
+  it("replaces edited problem characteristics in the metadata transaction", async () => {
+    const {service,writes} = fixture();
+    const characteristics = [
+      {key:"LANDING" as const,valueSchemaVersion:1 as const,value:{stars:3 as const}},
+      {key:"HIGHBALL" as const,valueSchemaVersion:1 as const,value:{heightMetres:5}},
+    ];
+    await service.updateLine(actor,lineId,{...request,characteristics});
+    const deletion = writes.find(write => write.sql.includes("DELETE FROM rockdev.subject_characteristics"))!;
+    expect(deletion.params).toEqual([lineId]);
+    const insertions = writes.filter(write => write.sql.includes("INSERT INTO rockdev.subject_characteristics"));
+    expect(insertions.map(write => write.params)).toEqual([
+      [lineId,"LANDING",1,JSON.stringify({stars:3}),actor],
+      [lineId,"HIGHBALL",1,JSON.stringify({heightMetres:5}),actor],
+    ]);
+    expect(writes.find(write => write.sql.includes("enqueue_subject_projection_v5"))?.params).toEqual([lineId,actor]);
   });
   it("allows metadata changes despite historical freeze evidence", async () => {
     const {service,writes} = fixture(true);

@@ -4,6 +4,7 @@ import {
   CatalogManagedRevisionRequestSchema,
   RockdevBrowseQuerySchema,
   RockdevProblemCreateRequestV2Schema,
+  RockdevProblemUpdateRequestV2Schema,
   rockdevProblemPresentationName,
 } from "../src/index.js";
 
@@ -21,6 +22,19 @@ describe("field topo contracts", () => {
     expect(RockdevProblemCreateRequestV2Schema.parse(input).problemName).toBeNull();
     expect(rockdevProblemPresentationName(null, "R000001")).toBe("Problem R000001");
     expect(RockdevProblemCreateRequestV2Schema.safeParse({ ...input, description: " " }).success).toBe(false);
+  });
+
+  it("accepts edited problem characteristics and rejects duplicate or place-only keys", () => {
+    const update = {
+      mutationId: ID, expectedRevision: 1, problemName: "Route", gradeValue: null,
+      description: "Start matched on the rail.",
+      characteristics: [{ key: "LANDING", valueSchemaVersion: 1, value: { stars: 3 } }],
+    };
+    expect(RockdevProblemUpdateRequestV2Schema.safeParse(update).success).toBe(true);
+    expect(RockdevProblemUpdateRequestV2Schema.safeParse({ ...update,
+      characteristics: [update.characteristics[0], update.characteristics[0]] }).success).toBe(false);
+    expect(RockdevProblemUpdateRequestV2Schema.safeParse({ ...update,
+      characteristics: [{ key: "APPROACH_SAFETY", valueSchemaVersion: 1, value: { stars: 3 } }] }).success).toBe(false);
   });
 
   it("defaults Browse to active flat-path ordering", () => {

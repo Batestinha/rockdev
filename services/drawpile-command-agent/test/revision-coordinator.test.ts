@@ -34,6 +34,7 @@ const checkpoint = {
   sealedAt: "2026-09-21T12:00:01.000Z",
   activeLines: [],
   retainedLines: [],
+  linePresentations: [],
   provisionEvidence: evidence,
   verification: {
     durableSynchronized: true as const,

@@ -211,6 +211,11 @@ export class DrawingRevisionProducerService {
         canonicalJson(checkpoint.retainedLines) !== canonicalJson(input.retainedLines)) {
       throw new Error("drawing revision checkpoint differs from its retained inventory");
     }
+    if (!checkpoint.linePresentations) {
+      throw new Error("drawing revision checkpoint omitted verified layer titles");
+    }
+    const layerNames = new Map(checkpoint.linePresentations.map((item) =>
+      [item.problemId, item.layerName] as const));
     const syntheticId = deterministicUuid(input.idempotencyKey);
     const claim: DrawpileExportVerificationClaim = {
       claim_token: syntheticId,
@@ -236,7 +241,7 @@ export class DrawingRevisionProducerService {
         semanticLayerId: line.semanticLayerId,
         drawpileLayerId: Number(line.drawpileLayerId),
         stableCode: line.stableCode,
-        layerName: line.stableCode,
+        layerName: layerNames.get(line.problemId)!,
         brushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY" as const,
         active: line.active,
       })),

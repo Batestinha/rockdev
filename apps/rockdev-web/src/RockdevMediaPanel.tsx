@@ -174,6 +174,7 @@ export function RockdevMediaPanel({
       const result = problemTarget.problem ? await updateProblem(problemTarget.problem.id, {
         mutationId: crypto.randomUUID(), expectedRevision: problemTarget.problem.metadataRevision,
         problemName, gradeValue: gradeValue ?? null, description: values.description.trim(),
+        characteristics: problemCharacteristicMutations(values),
       }) : await createProblem(problemTarget.drawing.id, {
         mutationId: crypto.randomUUID(), problemName,
         ...(gradeValue ? { gradeSystem: "Font" as const, gradeValue } : {}),

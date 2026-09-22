@@ -1,4 +1,5 @@
 import {
+  DrawingRevisionCheckpointSchema,
   DrawingRevisionReleaseResponseSchema,
   DrawingRevisionRequestSchema,
   type DrawingRevisionCheckpoint,
@@ -32,18 +33,27 @@ export class DrawpileRevisionCoordinator {
       if (stored.state === "RELEASED") {
         throw new RevisionCheckpointRejectedError("checkpoint_already_released");
       }
-      if (stored.checkpoint) return stored.checkpoint;
+      const layerNames = this.store.revisionLayerNames(request);
+      if (!layerNames) {
+        throw new RevisionCheckpointRejectedError("document_evidence_unavailable");
+      }
+      const withPresentations = (checkpoint: DrawingRevisionCheckpoint) =>
+        DrawingRevisionCheckpointSchema.parse({ ...checkpoint,
+          linePresentations: request.retainedLines.map((line) => ({
+            problemId: line.problemId,
+            layerName: layerNames.get(line.problemId),
+          })) });
+      if (stored.checkpoint) return withPresentations(stored.checkpoint);
       const evidence = this.store.findProvisionEvidence(
         request.drawingDocumentId,
         request.drawpileSessionUlid,
       );
-      const layerNames = this.store.revisionLayerNames(request);
-      if (!evidence || !layerNames) {
+      if (!evidence) {
         throw new RevisionCheckpointRejectedError("document_evidence_unavailable");
       }
       try {
         const checkpoint = await this.runner.checkpointRevision(request, evidence, layerNames);
-        return this.store.completeRevision(request, checkpoint);
+        return withPresentations(this.store.completeRevision(request, checkpoint));
       } catch (error) {
         if (error instanceof NativeRevisionRejectedError) {
           throw new RevisionCheckpointRejectedError(error.code);

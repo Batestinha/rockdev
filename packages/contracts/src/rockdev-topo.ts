@@ -171,7 +171,15 @@ export const RockdevProblemUpdateRequestV2Schema = z.object({
   problemName: RockdevProblemNameSchema,
   gradeValue: z.string().trim().min(1).max(50).nullable(),
   description: z.string().trim().min(1).max(10_000),
-}).strict();
+  characteristics: z.array(CharacteristicMutationValueSchema).max(3).optional(),
+}).strict().superRefine((problem, context) => {
+  if (problem.characteristics && (
+      new Set(problem.characteristics.map((value) => value.key)).size !== problem.characteristics.length ||
+      problem.characteristics.some((value) => !["LANDING", "HIGHBALL", "TIDE_DEPENDENT"].includes(value.key)))) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ["characteristics"],
+      message: "problem characteristics must be unique problem values" });
+  }
+});
 export type RockdevProblemUpdateRequestV2 = z.infer<typeof RockdevProblemUpdateRequestV2Schema>;
 
 export const RockdevProblemMutationResponseV2Schema = z.object({

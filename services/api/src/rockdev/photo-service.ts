@@ -1275,6 +1275,19 @@ export class RockdevPhotoService {
         description=$5,metadata_revision=metadata_revision+1 WHERE id=$1`,
         [lineId,request.problemName,request.gradeValue === null ? null : "Font",
         request.gradeValue,request.description]);
+      if (request.characteristics !== undefined) {
+        await client.query(`DELETE FROM rockdev.subject_characteristics
+          WHERE topo_line_id=$1 AND key IN ('LANDING','HIGHBALL','TIDE_DEPENDENT')`, [lineId]);
+        for (const characteristic of request.characteristics) {
+          await client.query(`INSERT INTO rockdev.subject_characteristics
+            (topo_line_id,key,value_schema_version,payload,observer_user_id,observed_at,source)
+            VALUES($1,$2,$3,$4::jsonb,$5,clock_timestamp(),'WEB')`,
+            [lineId,characteristic.key,characteristic.valueSchemaVersion,
+              JSON.stringify(characteristic.value),actorUserId]);
+        }
+        await client.query("SELECT rockdev.enqueue_subject_projection_v5('TOPO_LINE',$1,$2)",
+          [lineId,actorUserId]);
+      }
       await client.query(`UPDATE rockdev.boulders AS boulder SET aggregate_revision=boulder.aggregate_revision+1
         FROM rockdev.photo_submissions AS submission
         JOIN rockdev.protected_photos AS photo ON photo.submission_id=submission.id
@@ -1287,6 +1300,8 @@ export class RockdevPhotoService {
       await this.audit(client,actorUserId,"rockdev.topo.line.updated",lineId,{drawingDocumentId:document.id,
         mutationId:request.mutationId,previousRevision:revision,metadataRevision:revision+1,
         problemName:request.problemName,gradeValue:request.gradeValue,description:request.description,
+        ...(request.characteristics === undefined ? {} : {
+          characteristicKeys: request.characteristics.map((value) => value.key) }),
         stableLayerTitle:line.stable_code});
       // Metadata changes are part of the same immutable drawing revision as pixels. If an
       // editor is present, its final disconnect queues the coalesced revision instead.

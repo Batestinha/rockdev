@@ -2726,7 +2726,7 @@ index 0000000..a4a3f2e
 +    throw new Error("Drawpile authentication payload is not valid JSON");
 +  }
 +  if (
-+    !isExactObject(value, ["nonce", "s", "group"]) ||
++    !isExactObject(value, ["nonce", "s", "group", ...(value?.avatar === true ? ["avatar"] : [])]) ||
 +    !NONCE_PATTERN.test(value.nonce) ||
 +    !isBoundedString(value.s, 1, 255) ||
 +    !GROUP_PATTERN.test(value.group)
@@ -2841,11 +2841,11 @@ index 0000000..61c9577
 +  }
 +});
 +
-+test("authenticate message accepts only exact nonce/server/group strings", () => {
-+  const payload = { nonce: "123456789abcdef", s: "server-1", group: "topomare-rockdev" };
++test("authenticate message accepts Drawpile's optional avatar flag and forwards bound fields", () => {
++  const payload = { nonce: "123456789abcdef", s: "server-1", group: "topomare-rockdev", avatar: true };
 +  assert.deepEqual(parseTopomareAuthenticatePayload(JSON.stringify(payload)), {
 +    type: "auth-authenticate",
-+    args: payload,
++    args: { nonce: payload.nonce, s: payload.s, group: payload.group },
 +  });
 +  for (const value of [
 +    { ...payload, nonce: "0" },

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
+import { DrawingRevisionCheckpointSchema } from "@topomare/rockdev-contracts";
 import {
   DrawingRevisionProducerService,
   ProtectedRevisionMediaPublisher,
@@ -38,6 +39,40 @@ const result = {
 };
 
 describe("drawing revision crash and replay boundaries", () => {
+  it("verifies the layer title returned by the durable checkpoint", async () => {
+    const line = { problemId: "118fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
+      stableCode: "R000001", semanticLayerId: "218fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
+      drawpileLayerId: "257", metadataRevision: 4 };
+    const revision = { ...request, activeLines: [line], retainedLines: [{ ...line, active: true }] };
+    const nonce = "b".repeat(64);
+    const { requestedAt: _requestedAt, ...checkpointIdentity } = revision;
+    const checkpoint = DrawingRevisionCheckpointSchema.parse({ ...checkpointIdentity,
+      checkpointNonce: nonce,
+      recordingFileName: `.topomare-export-${revision.drawpileSessionUlid}-${nonce}.dprec`,
+      recordingByteSize: 1024, recordingSha256: "c".repeat(64),
+      policyBindingSha256: "d".repeat(64), resetStartId: 1,
+      firstHistoryPosition: 0, historyPosition: 10,
+      sealedAt: "2026-09-21T12:00:01.000Z",
+      linePresentations: [{ problemId: line.problemId, layerName: "R000001 R000001" }],
+      provisionEvidence: { sessionAlias: "topo-0000000000000000001", photoLayerId: 1,
+        backgroundBlobSha256: "e".repeat(64), backgroundPixelSha256: "f".repeat(64),
+        adminDescriptionSha256: "a".repeat(64), bootstrapContractSha256: "b".repeat(64) },
+      verification: { durableSynchronized: true, editingFrozen: false,
+        exactActiveLineMapping: true },
+    });
+    const verifier = { verify: vi.fn().mockRejectedValue(new Error("stop after claim")) };
+    const producer = new DrawingRevisionProducerService(
+      { checkpointRevision: vi.fn().mockResolvedValue(checkpoint), releaseRevision: vi.fn() },
+      verifier, { publish: vi.fn() } as never,
+      { load: vi.fn().mockResolvedValue(undefined), save: vi.fn(), markReleased: vi.fn() },
+      "/unused",
+    );
+    await expect(producer.reconcile(revision)).rejects.toThrow("stop after claim");
+    expect(verifier.verify.mock.calls[0]?.[0].line_set[0]).toMatchObject({
+      lineId: line.problemId, stableCode: line.stableCode, layerName: "R000001 R000001",
+    });
+  });
+
   it("accepts an idempotent media finalization after authorization reports a terminal upload", async () => {
     const requests: string[] = [];
     const fetchImplementation = vi.fn(async (input: string | URL | Request) => {
