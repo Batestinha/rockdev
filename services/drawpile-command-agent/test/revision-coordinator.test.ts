@@ -51,7 +51,7 @@ describe("drawing revision command coordination", () => {
         checkpoint: storedCheckpoint,
       })),
       findProvisionEvidence: vi.fn(() => evidence),
-      hasRevisionLayerEvidence: vi.fn(() => true),
+      revisionLayerNames: vi.fn(() => new Map()),
       completeRevision: vi.fn((_request, value) => {
         storedCheckpoint = value;
         return value;

@@ -10,6 +10,16 @@ export function renameFixture() {
   return { payload, request: { ...payload, schemaVersion: 1, commandTopic: "drawpile.route_layer.rename", payloadSha256: sha256Hex(postgresJsonbText(payload)), drawpileSessionUlid: route.request.drawpileSessionUlid, drawpileLayerId: 2 } };
 }
 
+function renameResponse(request: ReturnType<typeof renameFixture>["request"]) {
+  return { schemaVersion: 1, status: "succeeded", commandTopic: request.commandTopic,
+    idempotencyKey: request.idempotencyKey, payloadSha256: request.payloadSha256,
+    drawingDocumentId: request.drawingDocumentId, drawpileSessionUlid: request.drawpileSessionUlid,
+    lineId: request.lineId, renameId: request.renameId, semanticLayerId: request.semanticLayerId,
+    stableCode: request.stableCode, layerName: request.layerName, newLayerName: request.newLayerName,
+    drawpileLayerId: request.drawpileLayerId, verification: { serverRelease: "2.3.0", protocolVersion: "25.1",
+      layerIdentityUnchanged: true, artworkUnchanged: true, accessPolicyUnchanged: true, durableSynchronized: true } };
+}
+
 it("binds rename identity to old/new titles, durable layer and current session", () => {
   const { request, payload } = renameFixture();
   const identity = verifyCommandIdentity(request);
@@ -54,6 +64,12 @@ it("retains historical layer creation evidence after the native title is retitle
       activeLines: [line], retainedLines: [{ ...line, active: true }],
     });
     expect(store.hasRevisionLayerEvidence(revision)).toBe(true);
+    expect(store.revisionLayerNames(revision)?.get(line.problemId)).toBe(route.request.layerName);
+    const rename = renameFixture().request;
+    const renameIdentity = verifyCommandIdentity(rename);
+    store.recordOrLoad(renameIdentity);
+    store.complete(renameIdentity, 200, renameResponse(rename));
+    expect(store.revisionLayerNames(revision)?.get(line.problemId)).toBe(rename.newLayerName);
     expect(store.hasRevisionLayerEvidence({
       ...revision,
       retainedLines: [{ ...revision.retainedLines[0]!, drawpileLayerId: "99" }],
@@ -72,13 +88,7 @@ it("retains creation receipts and replays renamed receipts after durable restart
       store.recordOrLoad(identity); store.complete(identity, 200, fixture.response);
     }
     const request = DrawpileRouteLayerRenameAgentRequestSchema.parse(renameFixture().request);
-    const response = { schemaVersion: 1, status: "succeeded", commandTopic: request.commandTopic,
-      idempotencyKey: request.idempotencyKey, payloadSha256: request.payloadSha256,
-      drawingDocumentId: request.drawingDocumentId, drawpileSessionUlid: request.drawpileSessionUlid,
-      lineId: request.lineId, renameId: request.renameId, semanticLayerId: request.semanticLayerId,
-      stableCode: request.stableCode, layerName: request.layerName, newLayerName: request.newLayerName,
-      drawpileLayerId: request.drawpileLayerId, verification: { serverRelease: "2.3.0", protocolVersion: "25.1",
-        layerIdentityUnchanged: true, artworkUnchanged: true, accessPolicyUnchanged: true, durableSynchronized: true } };
+    const response = renameResponse(request);
     let calls=0;
     const runner = { renameRouteLayer: async()=>{ calls++; return response; } };
     let processor = new DrawpileCommandProcessor(store, {} as never, {} as never, runner as never, 2);

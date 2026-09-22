@@ -4,6 +4,8 @@ import {
   DrawpileDocumentProvisionAgentResponseSchema,
   DrawpileRouteLayerAgentResponseSchema,
   DrawpileRouteLayerAgentRequestSchema,
+  DrawpileRouteLayerRenameAgentResponseSchema,
+  DrawpileRouteLayerRenameAgentRequestSchema,
   DrawingRevisionCheckpointSchema,
   DrawingRevisionRequestSchema,
   type DrawingRevisionCheckpoint,
@@ -409,12 +411,58 @@ export class DurableCommandStore {
         creation.semanticLayerId === line.semanticLayerId &&
         receipt.semanticLayerId === line.semanticLayerId &&
         creation.stableCode === line.stableCode && receipt.stableCode === line.stableCode &&
-        // The creation receipt retains the original title. Existing layers were
-        // retitled to stable codes in place; the native checkpoint verifies the
-        // current title against this same layer ID before rendering.
+        // The creation receipt retains the original title. A later durable
+        // rename may change it; the native checkpoint verifies the current
+        // title against this same layer ID before rendering.
         creation.layerName === receipt.layerName &&
         String(receipt.drawpileLayerId) === line.drawpileLayerId;
     });
+  }
+
+  revisionLayerNames(request: DrawingRevisionRequest): Map<string, string> | undefined {
+    if (!this.hasRevisionLayerEvidence(request)) return undefined;
+    const names = new Map(request.retainedLines.map((line) => {
+      const stored = this.#select(`drawpile-layer:${line.problemId}`)!;
+      const creation = DrawpileRouteLayerAgentRequestSchema.parse(JSON.parse(stored.identityJson));
+      return [line.problemId, creation.layerName] as const;
+    }));
+    const lines = new Map(request.retainedLines.map((line) => [line.problemId, line] as const));
+    const renames = this.#database.prepare(`SELECT identity_json,identity_sha256,payload_sha256,
+      result_json,result_sha256 FROM commands WHERE command_topic='drawpile.route_layer.rename'
+      AND drawing_document_id=? AND drawpile_session_ulid=?
+      AND state='COMPLETED' AND http_status=200 ORDER BY created_at,completed_at,idempotency_key`)
+      .all(request.drawingDocumentId, request.drawpileSessionUlid) as Array<{
+        identity_json: string; identity_sha256: string; payload_sha256: string;
+        result_json: string; result_sha256: string;
+      }>;
+    for (const row of renames) {
+      const identity = DrawpileRouteLayerRenameAgentRequestSchema.parse(JSON.parse(row.identity_json));
+      const line = lines.get(identity.lineId);
+      if (!line) continue;
+      const receipt = DrawpileRouteLayerRenameAgentResponseSchema.parse(JSON.parse(row.result_json));
+      if (canonicalJson(identity) !== row.identity_json ||
+          canonicalJson(receipt) !== row.result_json ||
+          sha256Hex(row.identity_json) !== row.identity_sha256 ||
+          sha256Hex(row.result_json) !== row.result_sha256 ||
+          identity.payloadSha256 !== row.payload_sha256 ||
+          receipt.payloadSha256 !== row.payload_sha256 ||
+          identity.drawingDocumentId !== request.drawingDocumentId ||
+          receipt.drawingDocumentId !== request.drawingDocumentId ||
+          identity.drawpileSessionUlid !== request.drawpileSessionUlid ||
+          receipt.drawpileSessionUlid !== request.drawpileSessionUlid ||
+          identity.semanticLayerId !== line.semanticLayerId ||
+          receipt.semanticLayerId !== line.semanticLayerId ||
+          identity.stableCode !== line.stableCode ||
+          receipt.stableCode !== line.stableCode ||
+          String(identity.drawpileLayerId) !== line.drawpileLayerId ||
+          String(receipt.drawpileLayerId) !== line.drawpileLayerId ||
+          receipt.lineId !== identity.lineId || receipt.renameId !== identity.renameId ||
+          receipt.layerName !== identity.layerName ||
+          receipt.newLayerName !== identity.newLayerName ||
+          names.get(line.problemId) !== identity.layerName) return undefined;
+      names.set(line.problemId, identity.newLayerName);
+    }
+    return names;
   }
 
   recordOrLoadRevision(requestValue: DrawingRevisionRequest): {

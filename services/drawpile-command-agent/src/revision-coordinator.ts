@@ -37,11 +37,12 @@ export class DrawpileRevisionCoordinator {
         request.drawingDocumentId,
         request.drawpileSessionUlid,
       );
-      if (!evidence || !this.store.hasRevisionLayerEvidence(request)) {
+      const layerNames = this.store.revisionLayerNames(request);
+      if (!evidence || !layerNames) {
         throw new RevisionCheckpointRejectedError("document_evidence_unavailable");
       }
       try {
-        const checkpoint = await this.runner.checkpointRevision(request, evidence);
+        const checkpoint = await this.runner.checkpointRevision(request, evidence, layerNames);
         return this.store.completeRevision(request, checkpoint);
       } catch (error) {
         if (error instanceof NativeRevisionRejectedError) {
@@ -67,8 +68,9 @@ export class DrawpileRevisionCoordinator {
           request.drawingDocumentId,
           request.drawpileSessionUlid,
         );
-        if (!evidence) throw new RevisionCheckpointRejectedError("document_evidence_unavailable");
-        await this.runner.releaseRevision(request, evidence, input.checkpointNonce);
+        const layerNames = this.store.revisionLayerNames(request);
+        if (!evidence || !layerNames) throw new RevisionCheckpointRejectedError("document_evidence_unavailable");
+        await this.runner.releaseRevision(request, evidence, input.checkpointNonce, layerNames);
         this.store.releaseRevision(request, input.checkpointNonce);
       }
       return DrawingRevisionReleaseResponseSchema.parse({

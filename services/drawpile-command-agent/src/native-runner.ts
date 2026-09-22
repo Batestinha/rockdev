@@ -73,11 +73,13 @@ export interface DrawpileNativeRunner {
   checkpointRevision(
     request: DrawingRevisionRequest,
     provisionEvidence: ProvisionEvidence,
+    layerNames?: ReadonlyMap<string, string>,
   ): Promise<DrawingRevisionCheckpoint>;
   releaseRevision(
     request: DrawingRevisionRequest,
     provisionEvidence: ProvisionEvidence,
     checkpointNonce: string,
+    layerNames?: ReadonlyMap<string, string>,
   ): Promise<DrawingRevisionReleaseResponse>;
 }
 
@@ -363,11 +365,13 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
   async checkpointRevision(
     request: DrawingRevisionRequest,
     provisionEvidence: ProvisionEvidence,
+    layerNames?: ReadonlyMap<string, string>,
   ): Promise<DrawingRevisionCheckpoint> {
     const envelope = buildNativeRevisionCheckpointEnvelope(
       request,
       provisionEvidence,
       this.options.serverCertificate,
+      layerNames,
     );
     const evidence = NativeRevisionCheckpointResultSchema.parse(
       await this.#execute("revision-checkpoint", envelope),
@@ -412,6 +416,7 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
     request: DrawingRevisionRequest,
     provisionEvidence: ProvisionEvidence,
     checkpointNonce: string,
+    layerNames?: ReadonlyMap<string, string>,
   ): Promise<DrawingRevisionReleaseResponse> {
     const result = z.object({
       schemaVersion: z.literal(1),
@@ -425,6 +430,7 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
         provisionEvidence,
         checkpointNonce,
         this.options.serverCertificate,
+        layerNames,
       ),
     ));
     if (result.nonce !== checkpointNonce) throw new NativeRunnerUnavailableError();

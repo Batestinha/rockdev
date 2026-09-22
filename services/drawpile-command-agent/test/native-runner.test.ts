@@ -126,12 +126,14 @@ describe("native Drawpile subprocess boundary", () => {
       backgroundPixelSha256: provision.response.backgroundPixelSha256,
       adminDescriptionSha256: provision.response.adminDescriptionSha256,
       bootstrapContractSha256: provision.response.bootstrapContractSha256,
-    }, readFileSync(new URL("./fixtures/test-tls-certificate.pem", import.meta.url)));
+    }, readFileSync(new URL("./fixtures/test-tls-certificate.pem", import.meta.url)),
+    new Map([["118fd3dd-7f55-7c33-b2c7-66c6f7f14d20", "R004 South ridge"]]));
 
     expect(envelope.operation).toBe("revision-checkpoint");
     expect(envelope.request.lineMappings).toEqual([expect.objectContaining({
       lineId: "118fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
       stableCode: "R004",
+      layerName: "R004 South ridge",
       drawpileLayerId: 257,
     })]);
   });

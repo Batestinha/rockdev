@@ -605,6 +605,7 @@ export function buildNativeRevisionCheckpointEnvelope(
   requestValue: DrawingRevisionRequest,
   provisionEvidence: ProvisionEvidence,
   serverCertificate: Buffer,
+  layerNames?: ReadonlyMap<string, string>,
 ): NativeRevisionCheckpointEnvelope {
   const request = DrawingRevisionRequestSchema.parse(requestValue);
   const identityDigest = sha256(Buffer.from(
@@ -618,6 +619,9 @@ export function buildNativeRevisionCheckpointEnvelope(
   const { backgroundBlobSha256, ...nativeProvisionEvidence } = provisionEvidence;
   const evidence = ProvisionEvidenceSchema.parse(nativeProvisionEvidence);
   const verifiedBackgroundBlobSha256 = Sha256Schema.parse(backgroundBlobSha256);
+  if (layerNames && request.retainedLines.some((line) => !layerNames.has(line.problemId))) {
+    throw new Error("revision layer title evidence is incomplete");
+  }
   let certificateSha256: string;
   try {
     certificateSha256 = createHash("sha256")
@@ -630,7 +634,7 @@ export function buildNativeRevisionCheckpointEnvelope(
     lineId: line.problemId,
     semanticLayerId: line.semanticLayerId,
     stableCode: line.stableCode,
-    layerName: line.stableCode,
+    layerName: layerNames?.get(line.problemId) ?? line.stableCode,
     drawpileLayerId: DrawpileLayerIdSchema.parse(Number(line.drawpileLayerId)),
   }));
   const lineMappingSha256 = sha256(canonicalExportLineMappings(lineMappings));
@@ -697,11 +701,13 @@ export function buildNativeRevisionReleaseEnvelope(
   provisionEvidence: ProvisionEvidence,
   checkpointNonce: string,
   serverCertificate: Buffer,
+  layerNames?: ReadonlyMap<string, string>,
 ): unknown {
   const checkpoint = buildNativeRevisionCheckpointEnvelope(
     request,
     provisionEvidence,
     serverCertificate,
+    layerNames,
   );
   if (checkpoint.request.exportNonce !== Sha256Schema.parse(checkpointNonce)) {
     throw new Error("revision release nonce differs from its deterministic checkpoint");
