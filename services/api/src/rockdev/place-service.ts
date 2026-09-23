@@ -393,7 +393,10 @@ export class RockdevPlaceService {
       if(!nextCursor&&input.includeCandidates&&candidateNameMatches&&(!input.lifecycle||input.lifecycle==='UNREVIEWED')) {
         if(entries.length===input.limit)nextCursor='C:';
         else {
-        const batchSize=Math.max(1000,Math.min(5000,input.limit*5));
+        // Evaluate candidates in bounded chunks. A 500-item Browse page can
+        // otherwise send 2,500 identities through the spatial read function
+        // and time out before any saved places are returned.
+        const batchSize=Math.max(100,Math.min(250,input.limit*5));
         const candidate=await client.query<{entries:{object_id:string;entry:unknown}[];scanned_count:number;last_scanned:string|null}>(`
           WITH candidate_identities AS MATERIALIZED (
             SELECT DISTINCT raw.object_id FROM rockdev.discovery_candidates raw
