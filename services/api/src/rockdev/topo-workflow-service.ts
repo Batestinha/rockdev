@@ -504,13 +504,13 @@ export class RockdevTopoWorkflowService {
       let revisionsRequested = 0;
       for (const release of released.rows) {
         const queued = await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
-          SELECT 'drawing.revision.reconcile',$1,jsonb_build_object('drawingDocumentId',$1,
+          SELECT 'drawing.revision.reconcile',$1::uuid,jsonb_build_object('drawingDocumentId',$1::uuid,
             'requestedBy',$2,'reason',CASE WHEN $3='WATCHDOG' THEN 'WATCHDOG_RELEASE' ELSE 'LAST_HUMAN_EDITOR_LEFT' END,
             'idempotencyKey','drawing-revision:'||$1::text||':disconnect:'||extract(epoch from clock_timestamp())::bigint::text)
           WHERE NOT EXISTS(SELECT 1 FROM rockdev.topo_editor_leases active
-            WHERE active.drawing_document_id=$1 AND active.released_at IS NULL)
+            WHERE active.drawing_document_id=$1::uuid AND active.released_at IS NULL)
             AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending WHERE pending.topic='drawing.revision.reconcile'
-              AND pending.aggregate_id=$1 AND pending.delivered_at IS NULL)
+              AND pending.aggregate_id=$1::uuid AND pending.delivered_at IS NULL)
           RETURNING id`, [release.drawing_document_id,release.actor_user_id,release.release_reason]);
         revisionsRequested += queued.rows.length;
         await client.query(`INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail)
