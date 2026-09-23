@@ -499,7 +499,7 @@ diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
 index bac7503c23cd542b91e8b1abff9e2648abfe3f57..22fa11ae8a06f4f3eea461b5be33609a45bc4805 100644
 --- a/src/desktop/wasm/init.js
 +++ b/src/desktop/wasm/init.js
-@@ -198,6 +198,95 @@ import {
+@@ -198,6 +198,94 @@ import {
      document.body.classList.add("fullscreen");
    }
  
@@ -579,9 +579,8 @@ index bac7503c23cd542b91e8b1abff9e2648abfe3f57..22fa11ae8a06f4f3eea461b5be33609a
 +    config._drawpileTopomareInitialize();
 +    chooseMode(0);
 +    const openingTimeout = window.setTimeout(() => {
-+      opening.setAttribute("data-state", "delayed");
-+      opening.replaceChildren("This drawing is taking longer to open. Waiting for Drawpile to finish syncing…");
-+      opening.setAttribute("aria-busy", "true");
++      window.clearInterval(readyPoll);
++      opening.remove();
 +    }, 45_000);
 +    const readyPoll = window.setInterval(() => {
 +      if (config._drawpileTopomareReady()) {
