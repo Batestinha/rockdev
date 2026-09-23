@@ -344,10 +344,10 @@ export class DrawingRevisionWorker {
       renderedPngSha256: result.renderedPngSha256 })]);
     await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
       SELECT 'catalog.managed_revision',link.id,jsonb_build_object(
-        'managedLinkId',link.id,'drawingDocumentId',$1,'drawingRevisionId',$2,
+        'managedLinkId',link.id,'drawingDocumentId',$1::uuid,'drawingRevisionId',$2::uuid,
         'operation','UPSERT_REVISION','idempotencyKey','managed-drawing-revision:'||$2::text)
       FROM rockdev.managed_catalog_links link
-      WHERE link.drawing_document_id=$1 AND link.state='ACTIVE'`, [request.drawingDocumentId, inserted.id]);
+      WHERE link.drawing_document_id=$1::uuid AND link.state='ACTIVE'`, [request.drawingDocumentId, inserted.id]);
     const currentRows = (await client.query<LineRow>(`
       SELECT id,stable_code,semantic_layer_id,drawpile_layer_id,metadata_revision::text,
         lifecycle_revision::text,archived_at
@@ -361,13 +361,13 @@ export class DrawingRevisionWorker {
     if (canonicalJson(currentRetained) !== canonicalJson(request.retainedLines)) {
       const followupDigest = createHash("sha256").update(canonicalJson(currentRetained)).digest("hex");
       await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
-        SELECT 'drawing.revision.reconcile',$1,jsonb_build_object('drawingDocumentId',$1,
-          'requestedBy',$2,'reason','LIFECYCLE_CHANGED',
-          'idempotencyKey','drawing-revision:'||$1::text||':followup:'||$3)
+        SELECT 'drawing.revision.reconcile',$1::uuid,jsonb_build_object('drawingDocumentId',$1::uuid,
+          'requestedBy',$2::uuid,'reason','LIFECYCLE_CHANGED',
+          'idempotencyKey','drawing-revision:'||$1::text||':followup:'||$3::text)
         WHERE NOT EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease
-          WHERE lease.drawing_document_id=$1 AND lease.released_at IS NULL)
+          WHERE lease.drawing_document_id=$1::uuid AND lease.released_at IS NULL)
           AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending
-            WHERE pending.topic='drawing.revision.reconcile' AND pending.aggregate_id=$1
+            WHERE pending.topic='drawing.revision.reconcile' AND pending.aggregate_id=$1::uuid
               AND pending.delivered_at IS NULL)`, [request.drawingDocumentId,requestedBy,followupDigest]);
     }
     return inserted.id;
