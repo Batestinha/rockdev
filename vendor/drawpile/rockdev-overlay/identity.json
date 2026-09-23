@@ -31,7 +31,7 @@
     },
     {
       "path": "scoped-style-move.patch",
-      "sha256": "397a04a8797235babc2ddf1e6d2c8aa7c9dfaa4adc5a3c1c364cfa2ae78f692a"
+      "sha256": "338dbc8f455ef95530d6f5273f1b6c04f82c4f2e58ba0615e0363c7fc4828fc9"
     }
   ],
   "ownership": "ROCKDEV",

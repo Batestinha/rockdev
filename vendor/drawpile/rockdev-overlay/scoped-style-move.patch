@@ -1,5 +1,5 @@
 diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
-index 183c91a..205a059 100644
+index 183c91a..e2444a4 100644
 --- a/src/desktop/mainwindow.cpp
 +++ b/src/desktop/mainwindow.cpp
 @@ -72,6 +72,7 @@
@@ -10,7 +10,15 @@ index 183c91a..205a059 100644
  #include "libclient/document.h"
  #include "libclient/drawdance/eventlog.h"
  #include "libclient/drawdance/perf.h"
-@@ -911,7 +912,11 @@ bool MainWindow::selectTopomareProblemLayer(int layerId)
+@@ -89,6 +90,7 @@
+ #include "libclient/utils/selectionalteration.h"
+ #include "libclient/utils/shortcutdetector.h"
+ #include "libshared/net/netutils.h"
++#include "libshared/util/topomaremove.h"
+ #include "libshared/util/networkaccess.h"
+ #include "libshared/util/paths.h"
+ #include "libshared/util/whatismyip.h"
+@@ -911,7 +913,11 @@ bool MainWindow::selectTopomareProblemLayer(int layerId)
  			if(m_doc->toolCtrl()->activeLayer() != item.id) {
  				m_dockLayers->selectLayer(item.id);
  			}
@@ -23,10 +31,11 @@ index 183c91a..205a059 100644
  		}
  	}
  	return false;
-@@ -923,6 +928,11 @@ void MainWindow::handleTopomareCommand(int command)
+@@ -923,6 +929,12 @@ void MainWindow::handleTopomareCommand(int command)
  		return;
  	}
  	if(command == 0 || command == 1) {
++		m_topomareMoveBounds = QRect();
 +		if(m_topomareProblemLayerId != 0 &&
 +		   !selectTopomareProblemLayer(m_topomareProblemLayerId)) {
 +			m_canvasView->showPopupNotice(tr("Problem layer is unavailable. Return to RockDev and try again."));
@@ -35,7 +44,21 @@ index 183c91a..205a059 100644
  		m_dockToolSettings->setTool(tools::Tool::FREEHAND);
  		tools::BrushSettings *settings = m_dockToolSettings->brushSettings();
  		brushes::ActiveBrush brush = settings->currentBrush();
-@@ -942,12 +952,35 @@ void MainWindow::handleTopomareCommand(int command)
+@@ -931,9 +943,13 @@ void MainWindow::handleTopomareCommand(int command)
+ 		brush.setEraser(command == 1);
+ 		settings->changeCurrentBrush(brush);
+ 		m_doc->client()->setTopomareBrushIntent(command == 1);
++	} else if(command == 2) {
++		m_topomareMoveBounds = QRect();
+ 	} else if(command == 3) {
++		m_topomareMoveBounds = QRect();
+ 		m_doc->client()->sendTopomareRouteGesture(QStringLiteral("UNDO"));
+ 	} else if(command == 4) {
++		m_topomareMoveBounds = QRect();
+ 		m_doc->client()->sendTopomareRouteGesture(QStringLiteral("REDO"));
+ 	} else if(command == 5) {
+ 		m_doc->client()->disconnectFromServer();
+@@ -942,14 +958,39 @@ void MainWindow::handleTopomareCommand(int command)
  
  void MainWindow::handleTopomareTranslation(int viewDx, int viewDy)
  {
@@ -52,17 +75,21 @@ index 183c91a..205a059 100644
  	const QPointF from = m_canvasView->mapViewPointToCanvas(QPointF(0.0, 0.0));
  	const QPointF to = m_canvasView->mapViewPointToCanvas(QPointF(viewDx, viewDy));
 -	const QPoint delta = (to - from).toPoint();
+-	m_doc->client()->sendTopomareRouteGesture(
+-		QStringLiteral("TRANSLATE"), delta.x(), delta.y());
 +	const drawdance::CanvasState canvasState =
-+		m_doc->canvas()->paintEngine()->viewCanvasState();
-+	const QRect bounds = canvasState.layerBounds(m_topomareProblemLayerId);
-+	if(bounds.isEmpty()) {
++		m_doc->canvas()->paintEngine()->sampleCanvasState();
++	if(m_topomareMoveBounds.isEmpty()) {
++		m_topomareMoveBounds =
++			canvasState.layerBounds(m_topomareProblemLayerId, true);
++	}
++	if(m_topomareMoveBounds.isEmpty()) {
 +		m_canvasView->showPopupNotice(tr("No visible route line to move. Draw a line or use Undo."));
 +		return;
 +	}
 +	const QPoint requested = (to - from).toPoint();
-+	const QPoint delta(
-+		qBound(-bounds.left(), requested.x(), canvasState.width() - 1 - bounds.right()),
-+		qBound(-bounds.top(), requested.y(), canvasState.height() - 1 - bounds.bottom()));
++	const QPoint delta = topomare::boundedRouteTranslation(
++		m_topomareMoveBounds, canvasState.size(), requested);
 +	if(delta.isNull()) {
 +		m_canvasView->showPopupNotice(tr("The route line cannot move beyond the photo."));
 +		return;
@@ -70,26 +97,132 @@ index 183c91a..205a059 100644
 +	if(delta != requested) {
 +		m_canvasView->showPopupNotice(tr("Move limited to keep the route line on the photo."));
 +	}
- 	m_doc->client()->sendTopomareRouteGesture(
- 		QStringLiteral("TRANSLATE"), delta.x(), delta.y());
++	m_doc->client()->sendTopomareRouteMove(m_topomareMoveBounds, delta);
++	m_topomareMoveBounds.translate(delta);
  }
+ 
+ bool MainWindow::isTopomareReady() const
 diff --git a/src/desktop/mainwindow.h b/src/desktop/mainwindow.h
-index 1ce3fa7..00cfa8b 100644
+index 1ce3fa7..26413d3 100644
 --- a/src/desktop/mainwindow.h
 +++ b/src/desktop/mainwindow.h
-@@ -568,6 +568,7 @@ private:
+@@ -568,6 +568,8 @@ private:
  	bool m_wasSessionLocked;
  	bool m_notificationsMuted;
  	bool m_topomareScopedMode = false;
 +	int m_topomareProblemLayerId = 0;
++	QRect m_topomareMoveBounds;
  	QElapsedTimer m_topomareLoginElapsed;
  	bool m_initialCatchup;
  	bool m_toolStateNormal;
+diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
+index 45ccb88..87ebe33 100644
+--- a/src/desktop/wasm/init.js
++++ b/src/desktop/wasm/init.js
+@@ -229,12 +229,13 @@ import {
+     let mode = 0;
+     let drag;
+     const chooseMode = (next) => {
++      const wasMove = mode === 2;
+       mode = next;
+       moveCapture.classList.toggle("active", mode === 2);
+       for (const button of header.querySelectorAll("button[data-command='0'], button[data-command='1'], button[data-command='2']")) {
+         button.setAttribute("aria-pressed", Number(button.dataset.command) === mode ? "true" : "false");
+       }
+-      if (mode !== 2) config._drawpileTopomareCommand(mode);
++      if (mode !== 2 || !wasMove) config._drawpileTopomareCommand(mode);
+     };
+     header.addEventListener("click", (event) => {
+       const button = event.target.closest("button[data-command]");
+diff --git a/src/libclient/net/client.cpp b/src/libclient/net/client.cpp
+index 6fef834..45f2aa0 100644
+--- a/src/libclient/net/client.cpp
++++ b/src/libclient/net/client.cpp
+@@ -14,6 +14,8 @@ extern "C" {
+ #include <QJsonArray>
+ #include <QJsonObject>
+ #include <QLoggingCategory>
++#include <QPoint>
++#include <QRect>
+ #include <QTimer>
+ #ifdef Q_OS_ANDROID
+ #	include "libshared/util/androidutils.h"
+@@ -393,19 +395,32 @@ void Client::sendMessage(const net::Message &msg)
+ 	sendMessages(1, &msg);
+ }
+ 
+-void Client::sendTopomareRouteGesture(const QString &intent, int dx, int dy)
++void Client::sendTopomareRouteGesture(const QString &intent)
+ {
+ 	if(!m_topomareScopedEditor || !isLoggedIn()) {
+ 		return;
+ 	}
+ 	QJsonObject input{{QStringLiteral("version"), 1}, {QStringLiteral("intent"), intent}};
+-	if(intent == QStringLiteral("TRANSLATE")) {
+-		if(dx == 0 && dy == 0) {
+-			return;
+-		}
+-		input.insert(QStringLiteral("dx"), dx);
+-		input.insert(QStringLiteral("dy"), dy);
++	net::Message gesture = net::ServerCommand::make(
++		QStringLiteral("topomare-route-gesture-v1"), {}, input);
++	sendRemoteMessages(1, &gesture);
++}
++
++void Client::sendTopomareRouteMove(
++	const QRect &sourceBounds, const QPoint &delta)
++{
++	if(!m_topomareScopedEditor || !isLoggedIn() ||
++	   sourceBounds.isEmpty() || delta.isNull()) {
++		return;
+ 	}
++	QJsonObject input{{QStringLiteral("version"), 1},
++		{QStringLiteral("intent"), QStringLiteral("TRANSLATE")},
++		{QStringLiteral("x"), sourceBounds.x()},
++		{QStringLiteral("y"), sourceBounds.y()},
++		{QStringLiteral("w"), sourceBounds.width()},
++		{QStringLiteral("h"), sourceBounds.height()},
++		{QStringLiteral("dx"), delta.x()},
++		{QStringLiteral("dy"), delta.y()}};
+ 	net::Message gesture = net::ServerCommand::make(
+ 		QStringLiteral("topomare-route-gesture-v1"), {}, input);
+ 	sendRemoteMessages(1, &gesture);
+diff --git a/src/libclient/net/client.h b/src/libclient/net/client.h
+index 572d984..d5a2e5e 100644
+--- a/src/libclient/net/client.h
++++ b/src/libclient/net/client.h
+@@ -11,6 +11,8 @@
+ 
+ class QJsonObject;
+ class QJsonArray;
++class QRect;
++class QPoint;
+ class QTimer;
+ struct DP_MsgData;
+ 
+@@ -65,7 +67,8 @@ public:
+ 	void disconnectFromServer();
+ 
+ 	//! Send one server-generated mutation from the Topomare scoped UI.
+-	void sendTopomareRouteGesture(const QString &intent, int dx = 0, int dy = 0);
++	void sendTopomareRouteGesture(const QString &intent);
++	void sendTopomareRouteMove(const QRect &sourceBounds, const QPoint &delta);
+ 	void setTopomareBrushIntent(bool erase) { m_topomareBrushErase = erase; }
+ 
+ 	/**
 diff --git a/src/libserver/tests/topomareeditorpolicy.cpp b/src/libserver/tests/topomareeditorpolicy.cpp
-index f7ae631..dab3b0d 100644
+index f7ae631..74543b9 100644
 --- a/src/libserver/tests/topomareeditorpolicy.cpp
 +++ b/src/libserver/tests/topomareeditorpolicy.cpp
-@@ -14,9 +14,9 @@ server::TopomareEditorPolicyState state()
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ #include "libserver/topomareeditorpolicy.h"
+ #include "libshared/net/servercmd.h"
++#include "libshared/util/topomaremove.h"
+ extern "C" {
+ #include <dpmsg/blend_mode.h>
+ #include <dpmsg/messages.h>
+@@ -14,9 +15,9 @@ server::TopomareEditorPolicyState state()
  	server::TopomareEditorPolicyState value;
  	value.clientId = 7;
  	value.scope.layerId = 257;
@@ -101,7 +234,7 @@ index f7ae631..dab3b0d 100644
  	value.scope.eraserWidthMultiplier = 2;
  	value.scope.canvasWidth = 1200;
  	value.scope.canvasHeight = 800;
-@@ -71,21 +71,25 @@ private slots:
+@@ -71,21 +72,25 @@ private slots:
  		QCOMPARE(count, 6);
  		for(int i = 0; i < count; ++i) {
  			const DP_ClassicDab *dab = DP_classic_dab_at(dabs, i);
@@ -130,7 +263,7 @@ index f7ae631..dab3b0d 100644
  		QVERIFY(server::sanitizeTopomareEditorMessage(subject,
  			gesture(QStringLiteral("END"))).accepted);
  		QVERIFY(server::sanitizeTopomareEditorMessage(subject,
-@@ -130,7 +134,7 @@ private slots:
+@@ -130,28 +135,61 @@ private slots:
  			result.messages.at(1).toDrawDabsClassic(), &count);
  		for(int i = 0; i < count; ++i) {
  			const DP_ClassicDab *dab = DP_classic_dab_at(dabs, i);
@@ -139,8 +272,71 @@ index f7ae631..dab3b0d 100644
  			QCOMPARE(DP_classic_dab_opacity(dab), uint8_t(255));
  		}
  	}
+ 
+-	void translatesTheWholeActualCanvasAndClipsBounds()
++	void translatesOnlyTheRouteBoundsAndRejectsClipping()
+ 	{
+ 		auto subject = state();
+ 		auto result = server::sanitizeTopomareEditorMessage(subject,
+-			gesture(QStringLiteral("TRANSLATE"), {{QStringLiteral("dx"), 5},
++			gesture(QStringLiteral("TRANSLATE"), {{QStringLiteral("x"), 100},
++				{QStringLiteral("y"), 200}, {QStringLiteral("w"), 300},
++				{QStringLiteral("h"), 400}, {QStringLiteral("dx"), 5},
+ 				{QStringLiteral("dy"), 7}}));
+ 		QVERIFY(result.accepted);
+ 		DP_MsgMoveRect *move = DP_msg_move_rect_cast(result.messages.at(1).get());
+-		QCOMPARE(DP_msg_move_rect_sx(move), 0);
+-		QCOMPARE(DP_msg_move_rect_sy(move), 0);
+-		QCOMPARE(DP_msg_move_rect_tx(move), 5);
+-		QCOMPARE(DP_msg_move_rect_ty(move), 7);
+-		QCOMPARE(DP_msg_move_rect_w(move), 1200);
+-		QCOMPARE(DP_msg_move_rect_h(move), 800);
++		QCOMPARE(DP_msg_move_rect_sx(move), 100);
++		QCOMPARE(DP_msg_move_rect_sy(move), 200);
++		QCOMPARE(DP_msg_move_rect_tx(move), 105);
++		QCOMPARE(DP_msg_move_rect_ty(move), 207);
++		QCOMPARE(DP_msg_move_rect_w(move), 300);
++		QCOMPARE(DP_msg_move_rect_h(move), 400);
++		QVERIFY(!server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("TRANSLATE"), {{QStringLiteral("dx"), 5},
++				{QStringLiteral("dy"), 7}})).accepted);
++		QVERIFY(!server::sanitizeTopomareEditorMessage(subject,
++			gesture(QStringLiteral("TRANSLATE"), {{QStringLiteral("x"), 900},
++				{QStringLiteral("y"), 200}, {QStringLiteral("w"), 300},
++				{QStringLiteral("h"), 400}, {QStringLiteral("dx"), 5},
++				{QStringLiteral("dy"), 0}})).accepted);
+ 		QVERIFY(!server::sanitizeTopomareEditorMessage(subject,
+-			gesture(QStringLiteral("TRANSLATE"), {{QStringLiteral("dx"), 1201},
++			gesture(QStringLiteral("TRANSLATE"), {{QStringLiteral("x"), 100},
++				{QStringLiteral("y"), 200}, {QStringLiteral("w"), 300},
++				{QStringLiteral("h"), 400}, {QStringLiteral("dx"), 0},
+ 				{QStringLiteral("dy"), 0}})).accepted);
++		QCOMPARE(subject.undoAvailable, 1);
++	}
++
++	void repeatedDragsKeepTheRecordedRouteVisible()
++	{
++		// The production recording had a route spanning x=643..2038 on a
++		// 3024px photo. Repeated positive drags previously clipped it away.
++		QRect predicted(643, 1068, 1396, 2009);
++		const QSize photo(3024, 4032);
++		const QPoint first = topomare::boundedRouteTranslation(
++			predicted, photo, QPoint(485, 155));
++		QCOMPARE(first, QPoint(485, 155));
++		predicted.translate(first);
++		const QPoint second = topomare::boundedRouteTranslation(
++			predicted, photo, QPoint(748, 460));
++		QCOMPARE(second, QPoint(500, 460));
++		predicted.translate(second);
++		QCOMPARE(topomare::boundedRouteTranslation(
++			predicted, photo, QPoint(1649, 451)), QPoint(0, 340));
++		QCOMPARE(topomare::boundedRouteTranslation(
++			predicted, photo, QPoint(1649, 0)), QPoint(0, 0));
+ 	}
+ 
+ 	void confinesUndoToCurrentConnectionCommands()
 diff --git a/src/libserver/topomareeditorpolicy.cpp b/src/libserver/topomareeditorpolicy.cpp
-index d865b56..9a5f36f 100644
+index d865b56..c5336c0 100644
 --- a/src/libserver/topomareeditorpolicy.cpp
 +++ b/src/libserver/topomareeditorpolicy.cpp
 @@ -106,7 +106,9 @@ TopomareEditorMessageResult sanitizeTopomareEditorMessage(
@@ -154,6 +350,52 @@ index d865b56..9a5f36f 100644
  	   qint64(scope.canvasWidth) * qint64(scope.canvasHeight) > 20000000) {
  		return reject(QStringLiteral("editor-scope-required"));
  	}
+@@ -187,20 +189,42 @@ TopomareEditorMessageResult sanitizeTopomareEditorMessage(
+ 	}
+ 	if(intent == QStringLiteral("TRANSLATE")) {
+ 		if(!exactKeys(input, {QStringLiteral("version"), QStringLiteral("intent"),
++			   QStringLiteral("x"), QStringLiteral("y"),
++			   QStringLiteral("w"), QStringLiteral("h"),
+ 			   QStringLiteral("dx"), QStringLiteral("dy")})) {
+ 			return reject(QStringLiteral("invalid-layer-translation"));
+ 		}
++		int x = 0;
++		int y = 0;
++		int width = 0;
++		int height = 0;
+ 		int dx = 0;
+ 		int dy = 0;
+-		if(!exactInt(input.value(QStringLiteral("dx")), -scope.canvasWidth,
++		if(!exactInt(input.value(QStringLiteral("x")), 0,
++			   scope.canvasWidth - 1, x) ||
++		   !exactInt(input.value(QStringLiteral("y")), 0,
++			   scope.canvasHeight - 1, y) ||
++		   !exactInt(input.value(QStringLiteral("w")), 1,
++			   scope.canvasWidth - x, width) ||
++		   !exactInt(input.value(QStringLiteral("h")), 1,
++			   scope.canvasHeight - y, height) ||
++		   !exactInt(input.value(QStringLiteral("dx")), -scope.canvasWidth,
+ 			   scope.canvasWidth, dx) ||
+ 		   !exactInt(input.value(QStringLiteral("dy")), -scope.canvasHeight,
+ 			   scope.canvasHeight, dy)) {
+ 			return reject(QStringLiteral("move-out-of-range"));
+ 		}
++		if(dx == 0 && dy == 0) {
++			return reject(QStringLiteral("empty-move"));
++		}
++		if(x + dx < 0 || y + dy < 0 ||
++		   qint64(x) + dx + width > scope.canvasWidth ||
++		   qint64(y) + dy + height > scope.canvasHeight) {
++			return reject(QStringLiteral("move-out-of-range"));
++		}
+ 		net::Message move = net::Message::noinc(DP_msg_move_rect_new(
+-			state.clientId, scope.layerId, scope.layerId, 0, 0, dx, dy,
+-			scope.canvasWidth, scope.canvasHeight, DP_BLEND_MODE_NORMAL, 255,
++			state.clientId, scope.layerId, scope.layerId, x, y,
++			x + dx, y + dy, width, height, DP_BLEND_MODE_NORMAL, 255,
+ 			net::Message::setUchars, 0, nullptr));
+ 		state.strokeActive = false;
+ 		return accept(mutationMessages(state, std::move(move), true));
 diff --git a/src/libshared/tests/authtoken.cpp b/src/libshared/tests/authtoken.cpp
 index 37e6db8..2e0d357 100644
 --- a/src/libshared/tests/authtoken.cpp
@@ -244,3 +486,37 @@ index 0f7e75d..da570c5 100644
  	int eraserWidthMultiplier = 0;
  	int canvasWidth = 0;
  	int canvasHeight = 0;
+diff --git a/src/libshared/util/topomaremove.h b/src/libshared/util/topomaremove.h
+new file mode 100644
+index 0000000..d3e5552
+--- /dev/null
++++ b/src/libshared/util/topomaremove.h
+@@ -0,0 +1,28 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#ifndef TOPOMAREMOVE_H
++#define TOPOMAREMOVE_H
++
++#include <QPoint>
++#include <QRect>
++#include <QSize>
++#include <QtGlobal>
++
++namespace topomare {
++
++inline QPoint boundedRouteTranslation(
++	const QRect &visibleBounds, const QSize &canvasSize,
++	const QPoint &requested)
++{
++	if(visibleBounds.isEmpty() || canvasSize.isEmpty()) {
++		return {};
++	}
++	return {
++		qBound(-visibleBounds.left(), requested.x(),
++			canvasSize.width() - 1 - visibleBounds.right()),
++		qBound(-visibleBounds.top(), requested.y(),
++			canvasSize.height() - 1 - visibleBounds.bottom())};
++}
++
++}
++
++#endif
