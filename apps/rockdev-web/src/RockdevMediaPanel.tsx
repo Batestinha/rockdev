@@ -109,7 +109,8 @@ export function RockdevMediaPanel({
   const reload = useCallback(() => setReloadVersion((value) => value + 1), []);
 
   useEffect(() => {
-    if (mediaScope.current.placeId !== placeId || mediaScope.current.includeArchived !== includeArchived) {
+    const scopeChanged = mediaScope.current.placeId !== placeId || mediaScope.current.includeArchived !== includeArchived;
+    if (scopeChanged) {
       mediaScope.current = { placeId, includeArchived };
       setMedia(undefined);
     }
@@ -119,10 +120,16 @@ export function RockdevMediaPanel({
       return;
     }
     const controller = new AbortController();
-    setLoading(true); setError(undefined);
+    setLoading(scopeChanged || media === undefined);
+    if (scopeChanged || media === undefined) setError(undefined);
     void loadPlaceMediaV4(placeId, controller.signal, {
       boulderCharacteristicFilters: [], problemCharacteristicFilters: [], includeArchived,
-    }).then((result) => { if (!controller.signal.aborted) setMedia(result); })
+    }).then((result) => {
+      if (!controller.signal.aborted) {
+        setMedia((current) => JSON.stringify(current) === JSON.stringify(result) ? current : result);
+        setError(undefined);
+      }
+    })
       .catch((caught) => { if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : "Could not load photos and topos"); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
@@ -131,7 +138,9 @@ export function RockdevMediaPanel({
   useEffect(() => {
     if (!media?.boulders.some((boulder) => boulder.photos.some((photo) =>
       photo.drawing?.state === "PENDING_PROVISION" || photo.drawing?.previewUpdating))) return;
-    const timer = window.setTimeout(reload, 2_000);
+    const editorOpen = media.boulders.some((boulder) => boulder.photos.some((photo) =>
+      photo.drawing?.problems.some((problem) => problem.editorLease.state === "HELD")));
+    const timer = window.setTimeout(reload, editorOpen ? 10_000 : 2_000);
     return () => window.clearTimeout(timer);
   }, [media, reload]);
 

@@ -19,7 +19,7 @@
     },
     {
       "path": "scoped-editor.patch",
-      "sha256": "9991fa19e5d17fc1204d1388185ce545cb3f2abd79c098495385c5d8a1b7d6f2"
+      "sha256": "a431fe1354aa49bc496d8631dcee390f8a950477b43543d493fe4eed1b2f6c03"
     }
   ],
   "ownership": "ROCKDEV",

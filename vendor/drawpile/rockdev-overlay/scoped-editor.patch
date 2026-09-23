@@ -287,7 +287,7 @@ index 4912ed72f5fc0971b2bbbd4fba62657531d86a01..0d05c88e25e4753057dcb669de5f7855
 +	return !m_initialCatchup ||
 +		(m_topomareLoginElapsed.isValid() &&
 +		 m_topomareLoginElapsed.elapsed() >= 45000 &&
-+		 m_doc->client()->isFullyCaughtUp());
++		 m_doc->canvas());
 +}
  #endif
  
