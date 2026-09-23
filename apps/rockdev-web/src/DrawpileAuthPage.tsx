@@ -79,6 +79,9 @@ export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
                 signal: lifetime.signal,
               });
               if (!response.ok) {
+                if (response.status === 400) {
+                  throw new Error("This drawing link expired or was already used. Return to RockDev and open Edit topo again.");
+                }
                 throw new Error(`Topomare rejected the Drawpile login (${response.status}).`);
               }
               const result = DrawpileExternalAuthResponseSchema.parse(await response.json());
