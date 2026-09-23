@@ -24,6 +24,10 @@
     {
       "path": "scoped-layer-selection.patch",
       "sha256": "d7bf8149f08ad9b67f2f10f79dbb320bcddef81ec3ac30822351dd6cd2aac1e3"
+    },
+    {
+      "path": "scoped-gestures.patch",
+      "sha256": "bad2e2a58023903930f59128ae729cdaafd5bc6fe101ea7b879c871af425d0e1"
     }
   ],
   "ownership": "ROCKDEV",
@@ -35,6 +39,7 @@
     "native-export-policy-verification",
     "non-freezing-revision-checkpoint",
     "scoped-editor-server-enforcement",
-    "scoped-editor-layer-selection"
+    "scoped-editor-layer-selection",
+    "scoped-editor-gesture-repair"
   ]
 }

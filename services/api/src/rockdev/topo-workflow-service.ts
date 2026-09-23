@@ -332,7 +332,7 @@ export class RockdevTopoWorkflowService {
         drawpile_session_ulid: string; drawpile_layer_id: string; width: number; canvas_width: number; canvas_height: number }>(`
         SELECT launch.id,launch.expires_at,line.drawing_document_id,line.stable_code,
           document.drawpile_session_ulid,line.drawpile_layer_id,
-          greatest(8,least(20,round(least(blob.width,blob.height)*0.005)))::integer width,
+          round(1.25 * greatest(8,least(20,round(least(blob.width,blob.height)*0.005))))::integer width,
           blob.width::integer canvas_width,blob.height::integer canvas_height
         FROM rockdev.topo_editor_launches launch
         JOIN rockdev.topo_lines line ON line.id=launch.topo_line_id
@@ -349,7 +349,7 @@ export class RockdevTopoWorkflowService {
         archived_at: Date | null; document_state: string }>(`
         SELECT line.drawing_document_id,line.stable_code,line.drawpile_layer_id,line.archived_at,
           document.drawpile_session_ulid,document.state document_state,
-          greatest(8,least(20,round(least(blob.width,blob.height)*0.005)))::integer width,
+          round(1.25 * greatest(8,least(20,round(least(blob.width,blob.height)*0.005))))::integer width,
           blob.width::integer canvas_width,blob.height::integer canvas_height
         FROM rockdev.topo_lines line
         JOIN rockdev.drawing_documents document ON document.id=line.drawing_document_id
@@ -361,7 +361,7 @@ export class RockdevTopoWorkflowService {
         throw new RockdevPhotoPolicyError("drawing_unavailable", "Problem layer is not ready for editing");
       }
       const preset = { color: "#ff334e", opacity: 1, widthPixels: target.width,
-        dashPaintWidths: 4, dashGapWidths: 1, eraserWidthMultiplier: 2,
+        dashPaintWidths: 3, dashGapWidths: 1, eraserWidthMultiplier: 2,
         canvasWidth: target.canvas_width, canvasHeight: target.canvas_height } as const;
       const launch = (await client.query<{ id: string; expires_at: Date }>(`
         INSERT INTO rockdev.topo_editor_launches(actor_user_id,actor_display_name,drawing_document_id,
@@ -589,7 +589,7 @@ export class RockdevTopoWorkflowService {
       expiresAt: row.expires_at.toISOString(),
       editorUrl: url.href,
       preset: { color: "#ff334e", opacity: 1, widthPixels: row.width,
-        dashPaintWidths: 4, dashGapWidths: 1, eraserWidthMultiplier: 2 },
+        dashPaintWidths: 3, dashGapWidths: 1, eraserWidthMultiplier: 2 },
     });
   }
 

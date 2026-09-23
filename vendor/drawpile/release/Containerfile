@@ -16,6 +16,7 @@ COPY vendor/drawpile/rockdev-overlay/scoped-editor.patch /tmp/rockdev-scoped-edi
 COPY vendor/drawpile/rockdev-overlay/automatic-browser-auth.patch /tmp/rockdev-automatic-browser-auth.patch
 COPY vendor/drawpile/rockdev-overlay/native-cli-argv.patch /tmp/rockdev-native-cli-argv.patch
 COPY vendor/drawpile/rockdev-overlay/scoped-layer-selection.patch /tmp/rockdev-scoped-layer-selection.patch
+COPY vendor/drawpile/rockdev-overlay/scoped-gestures.patch /tmp/rockdev-scoped-gestures.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
@@ -30,10 +31,12 @@ RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-native-cli-argv.patch \
     && git apply --check /tmp/rockdev-scoped-layer-selection.patch \
     && git apply /tmp/rockdev-scoped-layer-selection.patch \
+    && git apply --check /tmp/rockdev-scoped-gestures.patch \
+    && git apply /tmp/rockdev-scoped-gestures.patch \
     && rm /tmp/rockdev-integration.patch /tmp/rockdev-contribution-replay.patch \
       /tmp/rockdev-revision-checkpoint.patch /tmp/rockdev-scoped-editor.patch \
       /tmp/rockdev-automatic-browser-auth.patch /tmp/rockdev-native-cli-argv.patch \
-      /tmp/rockdev-scoped-layer-selection.patch
+      /tmp/rockdev-scoped-layer-selection.patch /tmp/rockdev-scoped-gestures.patch
 
 FROM integrated-source AS server-build
 RUN --network=none cmake --preset linux-release-qt5-server-make \
