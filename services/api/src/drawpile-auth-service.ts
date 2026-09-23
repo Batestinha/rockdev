@@ -190,8 +190,11 @@ export class DrawpileExternalAuthService {
           AND line.state='ACTIVE' AND line.archived_at IS NULL
         FOR UPDATE OF launch,lease
       `, [request.data.launchId, userId])).rows[0] : undefined;
+      // Drawpile's challenge `s` is its client installation ID, not the native
+      // drawing session ULID. The scoped launch selects the drawing session;
+      // the browser session, launch, alias, group and nonce bind this login.
       if (!request.success || !alias || !scoped || request.data.group !== this.#group ||
-          request.data.username !== alias || request.data.session.toLocaleLowerCase() !== scoped.drawpile_session_ulid.toLocaleLowerCase()) {
+          request.data.username !== alias) {
         await this.record(client, userId, "invalid", "IDENTITY_OR_REQUEST_MISMATCH");
         await client.query("COMMIT");
         throw new DrawpileExternalAuthError("invalid_request", "Drawpile request is invalid");
