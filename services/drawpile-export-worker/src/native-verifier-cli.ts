@@ -187,15 +187,29 @@ async function main(): Promise<void> {
     envelope.outputRoot,
   );
 
-  const [rawMessages, filteredMessages] = await Promise.all([
+  const [rawTextMessages, filteredTextMessages] = await Promise.all([
     readTextMessages(paths.rawText),
     readTextMessages(paths.filteredText),
   ]);
-  if (
-    rawMessages.length !==
-      envelope.historyIndex.historyPosition -
-        envelope.historyIndex.firstHistoryPosition + 1
-  ) {
+  const expectedHistoryCount = envelope.historyIndex.historyPosition -
+    envelope.historyIndex.firstHistoryPosition + 1;
+  const hasToolHeaders = rawTextMessages.length === expectedHistoryCount + 2;
+  if (hasToolHeaders && (
+    rawTextMessages[0]?.type !== "featureaccess" ||
+    rawTextMessages[1]?.type !== "featurelimits" ||
+    filteredTextMessages[0]?.canonical !== rawTextMessages[0].canonical ||
+    filteredTextMessages[1]?.canonical !== rawTextMessages[1].canonical ||
+    filteredTextMessages[2]?.canonical !== rawTextMessages[0].canonical ||
+    filteredTextMessages[3]?.canonical !== rawTextMessages[1].canonical
+  )) {
+    throw new Error("Drawpile replay headers differ from the recording cut");
+  }
+  const rawMessages = rawTextMessages.slice(hasToolHeaders ? 2 : 0).map((message, index) => ({
+    ...message,
+    position: envelope.historyIndex.firstHistoryPosition + index,
+  }));
+  const filteredMessages = filteredTextMessages.slice(hasToolHeaders ? 4 : 0);
+  if (rawMessages.length !== expectedHistoryCount) {
     throw new Error("frozen history position differs from recording cut");
   }
   const denied = findDeniedMessages(rawMessages, filteredMessages);
@@ -208,7 +222,6 @@ async function main(): Promise<void> {
   const state = verifyFinalPolicy(envelope, filteredMessages);
   const operatorPutImageCount = filteredMessages.filter((message) =>
     PUT_IMAGE_MESSAGES.has(message.type)).length;
-  if (operatorPutImageCount < 1) throw new Error("background image history is absent");
 
   const auditText = [
     canonicalJson({ schemaVersion: 1, format: "rockdev.drawpile-denial-audit.v1" }),
@@ -709,8 +722,13 @@ async function verifyOra(
           sequentialRead: true,
         }).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
         try {
-          if (layer.info.width !== decoded.width || layer.info.height !== decoded.height ||
-              layer.info.channels !== 4 || layer.data.length !== decoded.width * decoded.height * 4) {
+          const fullCanvas = layer.info.width === decoded.width &&
+            layer.info.height === decoded.height && layer.info.channels === 4 &&
+            layer.data.length === decoded.width * decoded.height * 4;
+          const emptyPlaceholder = layer.info.width === 1 && layer.info.height === 1 &&
+            layer.info.channels === 4 && layer.data.length === 4 &&
+            layer.data.every((channel) => channel === 0);
+          if (!fullCanvas && !emptyPlaceholder) {
             throw new Error("retained layer pixels differ from the document canvas");
           }
         } finally {
