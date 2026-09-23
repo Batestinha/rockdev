@@ -8,7 +8,7 @@ import {
   sign,
 } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { lstat, open, readFile } from "node:fs/promises";
+import { lstat, open, readFile, rename } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
 import { canonicalJson } from "@topomare/rockdev-contracts";
@@ -232,6 +232,10 @@ async function main(): Promise<void> {
       ["--acl", "--format", "ora", "--out", paths.ora, paths.filtered],
       envelope.outputRoot,
     ),
+  ]);
+  await Promise.all([
+    rename(resolveOutput(envelope.outputRoot, "verified-export-1.dpcs"), paths.dpcs),
+    rename(resolveOutput(envelope.outputRoot, "verified-export-1.ora"), paths.ora),
   ]);
 
   const oraVerification = await verifyOra(envelope, state.layerTitles, paths.ora);
