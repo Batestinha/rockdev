@@ -366,7 +366,7 @@ export class RockdevTopoWorkflowService {
       const launch = (await client.query<{ id: string; expires_at: Date }>(`
         INSERT INTO rockdev.topo_editor_launches(actor_user_id,actor_display_name,drawing_document_id,
           topo_line_id,mutation_id,allowed_operation,preset,expires_at)
-        VALUES($1,$2,$3,$4,$5,'ROUTE_GESTURE_V1',$6::jsonb,clock_timestamp()+interval '2 minutes')
+        VALUES($1,$2,$3,$4,$5,'ROUTE_GESTURE_V1',$6::jsonb,clock_timestamp()+interval '5 minutes')
         RETURNING id,expires_at
       `, [actorUserId, actor.displayName, target.drawing_document_id, problemId, request.mutationId,
         JSON.stringify(preset)])).rows[0]!;
