@@ -6,11 +6,21 @@ function replaceExactlyOnce(file, before, after) {
   writeFileSync(file, original.replace(before, after));
 }
 
+function replaceOneOf(file, candidates, after) {
+  const original = readFileSync(file, "utf8");
+  const matches = candidates.filter((before) => original.split(before).length === 2);
+  if (matches.length !== 1) throw new Error(`${file}: unexpected source asset`);
+  writeFileSync(file, original.replace(matches[0], after));
+}
+
 // The base image already contains the native scoped-layer selection fix. Only
 // skip Drawpile's generic welcome screen for the Rockdev-only editor build.
-replaceExactlyOnce(
+replaceOneOf(
   "/tmp/init.js",
-  'e.appendChild(Y()),e.appendChild(pe());let g=a("button",{class:m?"primary":"danger"},[m?"Start":"Start Anyway"]);g.addEventListener("click",c),e.appendChild(g)',
+  [
+    'e.appendChild(Y()),e.appendChild(pe());let g=a("button",{class:m?"primary":"danger"},[m?"Start":"Start Anyway"]);g.addEventListener("click",c),e.appendChild(g)',
+    'e.appendChild(Y()),e.appendChild(pe());let g=a("button",{class:w?"primary":"danger"},[w?"Start":"Start Anyway"]);g.addEventListener("click",c),e.appendChild(g)',
+  ],
   'e.appendChild(Y()),c()',
 );
 replaceExactlyOnce(
