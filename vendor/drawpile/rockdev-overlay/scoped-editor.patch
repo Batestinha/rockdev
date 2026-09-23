@@ -499,7 +499,7 @@ diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
 index bac7503c23cd542b91e8b1abff9e2648abfe3f57..22fa11ae8a06f4f3eea461b5be33609a45bc4805 100644
 --- a/src/desktop/wasm/init.js
 +++ b/src/desktop/wasm/init.js
-@@ -198,6 +198,94 @@ import {
+@@ -198,6 +198,95 @@ import {
      document.body.classList.add("fullscreen");
    }
  
@@ -583,6 +583,7 @@ index bac7503c23cd542b91e8b1abff9e2648abfe3f57..22fa11ae8a06f4f3eea461b5be33609a
 +      opening.remove();
 +    }, 45_000);
 +    const readyPoll = window.setInterval(() => {
++      config._drawpileTopomareInitialize();
 +      if (config._drawpileTopomareReady()) {
 +        window.clearInterval(readyPoll);
 +        window.clearTimeout(openingTimeout);

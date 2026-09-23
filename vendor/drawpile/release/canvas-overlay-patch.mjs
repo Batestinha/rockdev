@@ -12,7 +12,12 @@ replaceExactlyOnce(
   'let I=window.setTimeout(()=>{window.clearInterval(U),w.remove()},45e3),U=window.setInterval',
 );
 replaceExactlyOnce(
+  "/tmp/init.js",
+  'U=window.setInterval(()=>{e._drawpileTopomareReady()&&',
+  'U=window.setInterval(()=>{e._drawpileTopomareInitialize(),e._drawpileTopomareReady()&&',
+);
+replaceExactlyOnce(
   "/tmp/index.html",
   "<title>Drawpile</title>",
-  '<title>Drawpile</title><meta name="rockdev-canvas-overlay" content="v2">',
+  '<title>Drawpile</title><meta name="rockdev-canvas-overlay" content="v3">',
 );
