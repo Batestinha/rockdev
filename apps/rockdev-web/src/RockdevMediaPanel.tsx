@@ -120,6 +120,7 @@ export function RockdevMediaPanel({
       return;
     }
     const controller = new AbortController();
+    let pollTimer: number | undefined;
     setLoading(scopeChanged || media === undefined);
     if (scopeChanged || media === undefined) setError(undefined);
     void loadPlaceMediaV4(placeId, controller.signal, {
@@ -128,21 +129,19 @@ export function RockdevMediaPanel({
       if (!controller.signal.aborted) {
         setMedia((current) => JSON.stringify(current) === JSON.stringify(result) ? current : result);
         setError(undefined);
+        const pending = result.boulders.some((boulder) => boulder.photos.some((photo) =>
+          photo.drawing?.state === "PENDING_PROVISION" || photo.drawing?.previewUpdating));
+        if (pending) {
+          const editorOpen = result.boulders.some((boulder) => boulder.photos.some((photo) =>
+            photo.drawing?.problems.some((problem) => problem.editorLease.state === "HELD")));
+          pollTimer = window.setTimeout(reload, editorOpen ? 10_000 : 2_000);
+        }
       }
     })
       .catch((caught) => { if (!controller.signal.aborted) setError(caught instanceof Error ? caught.message : "Could not load photos and topos"); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
-    return () => controller.abort();
-  }, [includeArchived, offline.online, placeId, refreshVersion, reloadVersion, uploadedRevision]);
-
-  useEffect(() => {
-    if (!media?.boulders.some((boulder) => boulder.photos.some((photo) =>
-      photo.drawing?.state === "PENDING_PROVISION" || photo.drawing?.previewUpdating))) return;
-    const editorOpen = media.boulders.some((boulder) => boulder.photos.some((photo) =>
-      photo.drawing?.problems.some((problem) => problem.editorLease.state === "HELD")));
-    const timer = window.setTimeout(reload, editorOpen ? 10_000 : 2_000);
-    return () => window.clearTimeout(timer);
-  }, [media, reload]);
+    return () => { controller.abort(); if (pollTimer !== undefined) window.clearTimeout(pollTimer); };
+  }, [includeArchived, offline.online, placeId, refreshVersion, reload, reloadVersion, uploadedRevision]);
 
   const openProblem = (drawing: Drawing, problem?: RockdevProblemRecordV2) => {
     setError(undefined); setProblemTarget({ drawing, ...(problem ? { problem } : {}) });
