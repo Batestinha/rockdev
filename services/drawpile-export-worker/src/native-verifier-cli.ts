@@ -167,7 +167,7 @@ async function main(): Promise<void> {
     envelope.outputRoot,
     true,
   );
-  if (!/^C 25\.1(?:\s|$)/u.test(version.trim())) {
+  if (!/^C dp:4\.25\.1(?:\s|$)/u.test(version.trim())) {
     throw new Error("recording protocol is incompatible");
   }
 
