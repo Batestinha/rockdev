@@ -17,14 +17,14 @@ diff --git a/src/desktop/main.cpp b/src/desktop/main.cpp
  	}
  }
  
-+extern "C" int drawpileTopomareSelectLayer(const char *stableCode)
++extern "C" int drawpileTopomareSelectLayer(const char *layerIdText)
 +{
 +	QApplication *app = qApp;
-+	if(app && stableCode) {
-+		const QString code = QString::fromLatin1(stableCode);
++	if(app && layerIdText) {
++		const QString layerId = QString::fromLatin1(layerIdText);
 +		for(QWidget *widget : app->topLevelWidgets()) {
 +			if(MainWindow *mw = qobject_cast<MainWindow *>(widget)) {
-+				return mw->selectTopomareProblemLayer(code) ? 1 : 0;
++				return mw->selectTopomareProblemLayer(layerId.toInt()) ? 1 : 0;
 +			}
 +		}
 +	}
@@ -41,14 +41,14 @@ diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
  	handleTopomareCommand(0);
  }
  
-+bool MainWindow::selectTopomareProblemLayer(const QString &stableCode)
++bool MainWindow::selectTopomareProblemLayer(int layerId)
 +{
 +	if(!m_topomareScopedMode || !m_doc->canvas()) {
 +		return false;
 +	}
 +	canvas::LayerListModel *layers = m_doc->canvas()->layerlist();
 +	for(const canvas::LayerListItem &item : layers->layerItems()) {
-+		if(item.title == stableCode || item.title.startsWith(stableCode + QLatin1Char(' '))) {
++		if(item.id == layerId) {
 +			const QModelIndex index = layers->layerIndex(item.id);
 +			if(!index.isValid() ||
 +			   layers->data(index, canvas::LayerListModel::IsLockedRole).toBool()) {
@@ -73,7 +73,7 @@ diff --git a/src/desktop/mainwindow.h b/src/desktop/mainwindow.h
  	bool shouldPreventUnload() const;
  	void handleMouseLeave();
  	void enableTopomareScopedMode();
-+	bool selectTopomareProblemLayer(const QString &stableCode);
++	bool selectTopomareProblemLayer(int layerId);
  	void handleTopomareCommand(int command);
  	void handleTopomareTranslation(int viewDx, int viewDy);
  	bool isTopomareReady() const;
@@ -85,7 +85,7 @@ diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
      config._drawpileTopomareInitialize();
      chooseMode(0);
 -    const openingTimeout = window.setTimeout(() => {
-+    const targetLayer = config.stringToNewUTF8(launch.stableCode);
++    const targetLayer = config.stringToNewUTF8(String(launch.layerId));
 +    let selected = false;
 +    let readyPoll;
 +    let openingTimeout;

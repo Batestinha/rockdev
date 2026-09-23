@@ -581,6 +581,7 @@ export class RockdevTopoWorkflowService {
     url.searchParams.set("launch", row.id);
     url.searchParams.set("problem", problemId);
     url.searchParams.set("code", row.stable_code);
+    url.searchParams.set("layer", String(row.drawpile_layer_id));
     return RockdevEditorLaunchResponseSchema.parse({
       launchId: row.id,
       problemId,

@@ -19,11 +19,11 @@
     },
     {
       "path": "scoped-editor.patch",
-      "sha256": "6e02ad9efe36f3166b8207827ced39df4e534bb18824f12e476d4db030cdfd85"
+      "sha256": "456b1dd626d77bea257fd5cf0382ce34dc9847c8bd6452f940ba26f44782f669"
     },
     {
       "path": "scoped-layer-selection.patch",
-      "sha256": "f74eda28fa5f4f21c51efadfd4b2ad7244080e10d41e9417b3d2c24170cf9f46"
+      "sha256": "d7bf8149f08ad9b67f2f10f79dbb320bcddef81ec3ac30822351dd6cd2aac1e3"
     }
   ],
   "ownership": "ROCKDEV",
