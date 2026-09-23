@@ -87,6 +87,21 @@ const DrawpileEditorConnectionSnapshotSchema = z.array(z.object({
   }
 });
 
+const StoredEditorPresetSchema = RockdevEditorLaunchResponseSchema.shape.preset.extend({
+  canvasWidth: z.number().int().positive(),
+  canvasHeight: z.number().int().positive(),
+}).strict();
+
+function nextEditorPreset(currentWidth: number, canvasWidth: number, canvasHeight: number) {
+  const widthPixels = Math.round(currentWidth * 1.25);
+  return StoredEditorPresetSchema.parse({
+    color: "#ff334e", opacity: 1, widthPixels,
+    dashPaintWidths: 3,
+    dashGapWidths: (currentWidth * 3) / widthPixels,
+    eraserWidthMultiplier: 2, canvasWidth, canvasHeight,
+  });
+}
+
 export class RockdevTopoWorkflowService {
   readonly #editorOrigin?: string;
 
@@ -329,15 +344,12 @@ export class RockdevTopoWorkflowService {
         WHERE released_at IS NULL AND websocket_connection_id IS NOT NULL
           AND watchdog_expires_at<=clock_timestamp()`);
       const existing = (await client.query<{ id: string; expires_at: Date; drawing_document_id: string; stable_code: string;
-        drawpile_session_ulid: string; drawpile_layer_id: string; width: number; canvas_width: number; canvas_height: number }>(`
+        drawpile_session_ulid: string; drawpile_layer_id: string; preset: unknown }>(`
         SELECT launch.id,launch.expires_at,line.drawing_document_id,line.stable_code,
-          document.drawpile_session_ulid,line.drawpile_layer_id,
-          round(1.25 * greatest(8,least(20,round(least(blob.width,blob.height)*0.005))))::integer width,
-          blob.width::integer canvas_width,blob.height::integer canvas_height
+          document.drawpile_session_ulid,line.drawpile_layer_id,launch.preset
         FROM rockdev.topo_editor_launches launch
         JOIN rockdev.topo_lines line ON line.id=launch.topo_line_id
         JOIN rockdev.drawing_documents document ON document.id=line.drawing_document_id
-        JOIN rockdev.media_blobs blob ON blob.id=document.background_blob_id
         WHERE launch.actor_user_id=$1 AND launch.mutation_id=$2
       `, [actorUserId, request.mutationId])).rows[0];
       if (existing) {
@@ -360,9 +372,7 @@ export class RockdevTopoWorkflowService {
       if (target.archived_at || target.document_state !== "ACTIVE" || !target.drawpile_session_ulid || !target.drawpile_layer_id) {
         throw new RockdevPhotoPolicyError("drawing_unavailable", "Problem layer is not ready for editing");
       }
-      const preset = { color: "#ff334e", opacity: 1, widthPixels: target.width,
-        dashPaintWidths: 3, dashGapWidths: 1, eraserWidthMultiplier: 2,
-        canvasWidth: target.canvas_width, canvasHeight: target.canvas_height } as const;
+      const preset = nextEditorPreset(target.width, target.canvas_width, target.canvas_height);
       const launch = (await client.query<{ id: string; expires_at: Date }>(`
         INSERT INTO rockdev.topo_editor_launches(actor_user_id,actor_display_name,drawing_document_id,
           topo_line_id,mutation_id,allowed_operation,preset,issued_at,expires_at)
@@ -382,7 +392,7 @@ export class RockdevTopoWorkflowService {
       return this.launchResponse({ id: launch.id, expires_at: launch.expires_at,
         drawing_document_id: target.drawing_document_id, stable_code: target.stable_code,
         drawpile_session_ulid: target.drawpile_session_ulid, drawpile_layer_id: target.drawpile_layer_id,
-        width: target.width,canvas_width:target.canvas_width,canvas_height:target.canvas_height }, problemId);
+        preset }, problemId);
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
       if (isUniqueViolation(error)) {
@@ -574,8 +584,9 @@ export class RockdevTopoWorkflowService {
   }
 
   private launchResponse(row: { id: string; expires_at: Date; drawing_document_id: string; stable_code: string;
-    drawpile_session_ulid: string; drawpile_layer_id: string; width: number;
-    canvas_width: number; canvas_height: number }, problemId: string) {
+    drawpile_session_ulid: string; drawpile_layer_id: string; preset: unknown }, problemId: string) {
+    const { canvasWidth: _canvasWidth, canvasHeight: _canvasHeight, ...preset } =
+      StoredEditorPresetSchema.parse(row.preset);
     const url = new URL("/drawpile/", this.#editorOrigin);
     url.searchParams.set("session", row.drawpile_session_ulid.toLocaleLowerCase());
     url.searchParams.set("launch", row.id);
@@ -588,8 +599,7 @@ export class RockdevTopoWorkflowService {
       drawingDocumentId: row.drawing_document_id,
       expiresAt: row.expires_at.toISOString(),
       editorUrl: url.href,
-      preset: { color: "#ff334e", opacity: 1, widthPixels: row.width,
-        dashPaintWidths: 3, dashGapWidths: 1, eraserWidthMultiplier: 2 },
+      preset,
     });
   }
 

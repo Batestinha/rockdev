@@ -28,6 +28,10 @@
     {
       "path": "scoped-gestures.patch",
       "sha256": "bad2e2a58023903930f59128ae729cdaafd5bc6fe101ea7b879c871af425d0e1"
+    },
+    {
+      "path": "scoped-style-move.patch",
+      "sha256": "397a04a8797235babc2ddf1e6d2c8aa7c9dfaa4adc5a3c1c364cfa2ae78f692a"
     }
   ],
   "ownership": "ROCKDEV",
@@ -40,6 +44,7 @@
     "non-freezing-revision-checkpoint",
     "scoped-editor-server-enforcement",
     "scoped-editor-layer-selection",
-    "scoped-editor-gesture-repair"
+    "scoped-editor-gesture-repair",
+    "scoped-route-style-and-visible-movement"
   ]
 }

@@ -217,9 +217,9 @@ export const RockdevEditorLaunchResponseSchema = z.object({
   preset: z.object({
     color: z.literal("#ff334e"),
     opacity: z.literal(1),
-    widthPixels: z.number().int().min(8).max(25),
+    widthPixels: z.number().int().min(8).max(32),
     dashPaintWidths: z.union([z.literal(3), z.literal(4)]),
-    dashGapWidths: z.literal(1),
+    dashGapWidths: z.number().min(1).max(3),
     eraserWidthMultiplier: z.literal(2),
   }).strict(),
 }).strict();

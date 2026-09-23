@@ -219,6 +219,7 @@ export async function validateDrawpileUpstreamSource(repositoryRoot) {
     "scoped-editor.patch",
     "scoped-layer-selection.patch",
     "scoped-gestures.patch",
+    "scoped-style-move.patch",
   ];
   invariant(Array.isArray(overlay.patches) &&
     overlay.patches.length === expectedOverlayPatches.length,

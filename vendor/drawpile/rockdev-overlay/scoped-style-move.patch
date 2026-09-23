@@ -1,0 +1,246 @@
+diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
+index 183c91a..205a059 100644
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -72,6 +72,7 @@
+ #include "libclient/canvas/selectionmodel.h"
+ #include "libclient/canvas/transformmodel.h"
+ #include "libclient/canvas/userlist.h"
++#include "libclient/drawdance/canvasstate.h"
+ #include "libclient/document.h"
+ #include "libclient/drawdance/eventlog.h"
+ #include "libclient/drawdance/perf.h"
+@@ -911,7 +912,11 @@ bool MainWindow::selectTopomareProblemLayer(int layerId)
+ 			if(m_doc->toolCtrl()->activeLayer() != item.id) {
+ 				m_dockLayers->selectLayer(item.id);
+ 			}
+-			return m_doc->toolCtrl()->activeLayer() == item.id;
++			const bool selected = m_doc->toolCtrl()->activeLayer() == item.id;
++			if(selected) {
++				m_topomareProblemLayerId = item.id;
++			}
++			return selected;
+ 		}
+ 	}
+ 	return false;
+@@ -923,6 +928,11 @@ void MainWindow::handleTopomareCommand(int command)
+ 		return;
+ 	}
+ 	if(command == 0 || command == 1) {
++		if(m_topomareProblemLayerId != 0 &&
++		   !selectTopomareProblemLayer(m_topomareProblemLayerId)) {
++			m_canvasView->showPopupNotice(tr("Problem layer is unavailable. Return to RockDev and try again."));
++			return;
++		}
+ 		m_dockToolSettings->setTool(tools::Tool::FREEHAND);
+ 		tools::BrushSettings *settings = m_dockToolSettings->brushSettings();
+ 		brushes::ActiveBrush brush = settings->currentBrush();
+@@ -942,12 +952,35 @@ void MainWindow::handleTopomareCommand(int command)
+ 
+ void MainWindow::handleTopomareTranslation(int viewDx, int viewDy)
+ {
+-	if(!m_topomareScopedMode || (viewDx == 0 && viewDy == 0)) {
++	if(!m_topomareScopedMode || !m_doc->canvas() ||
++	   (viewDx == 0 && viewDy == 0)) {
++		return;
++	}
++	if(m_topomareProblemLayerId == 0 ||
++	   !selectTopomareProblemLayer(m_topomareProblemLayerId)) {
++		m_canvasView->showPopupNotice(tr("Problem layer is unavailable. Return to RockDev and try again."));
+ 		return;
+ 	}
+ 	const QPointF from = m_canvasView->mapViewPointToCanvas(QPointF(0.0, 0.0));
+ 	const QPointF to = m_canvasView->mapViewPointToCanvas(QPointF(viewDx, viewDy));
+-	const QPoint delta = (to - from).toPoint();
++	const drawdance::CanvasState canvasState =
++		m_doc->canvas()->paintEngine()->viewCanvasState();
++	const QRect bounds = canvasState.layerBounds(m_topomareProblemLayerId);
++	if(bounds.isEmpty()) {
++		m_canvasView->showPopupNotice(tr("No visible route line to move. Draw a line or use Undo."));
++		return;
++	}
++	const QPoint requested = (to - from).toPoint();
++	const QPoint delta(
++		qBound(-bounds.left(), requested.x(), canvasState.width() - 1 - bounds.right()),
++		qBound(-bounds.top(), requested.y(), canvasState.height() - 1 - bounds.bottom()));
++	if(delta.isNull()) {
++		m_canvasView->showPopupNotice(tr("The route line cannot move beyond the photo."));
++		return;
++	}
++	if(delta != requested) {
++		m_canvasView->showPopupNotice(tr("Move limited to keep the route line on the photo."));
++	}
+ 	m_doc->client()->sendTopomareRouteGesture(
+ 		QStringLiteral("TRANSLATE"), delta.x(), delta.y());
+ }
+diff --git a/src/desktop/mainwindow.h b/src/desktop/mainwindow.h
+index 1ce3fa7..00cfa8b 100644
+--- a/src/desktop/mainwindow.h
++++ b/src/desktop/mainwindow.h
+@@ -568,6 +568,7 @@ private:
+ 	bool m_wasSessionLocked;
+ 	bool m_notificationsMuted;
+ 	bool m_topomareScopedMode = false;
++	int m_topomareProblemLayerId = 0;
+ 	QElapsedTimer m_topomareLoginElapsed;
+ 	bool m_initialCatchup;
+ 	bool m_toolStateNormal;
+diff --git a/src/libserver/tests/topomareeditorpolicy.cpp b/src/libserver/tests/topomareeditorpolicy.cpp
+index f7ae631..dab3b0d 100644
+--- a/src/libserver/tests/topomareeditorpolicy.cpp
++++ b/src/libserver/tests/topomareeditorpolicy.cpp
+@@ -14,9 +14,9 @@ server::TopomareEditorPolicyState state()
+ 	server::TopomareEditorPolicyState value;
+ 	value.clientId = 7;
+ 	value.scope.layerId = 257;
+-	value.scope.widthPixels = 19;
++	value.scope.widthPixels = 24;
+ 	value.scope.dashPaintWidths = 3;
+-	value.scope.dashGapWidths = 1;
++	value.scope.dashGapWidths = 2.375;
+ 	value.scope.eraserWidthMultiplier = 2;
+ 	value.scope.canvasWidth = 1200;
+ 	value.scope.canvasHeight = 800;
+@@ -71,21 +71,25 @@ private slots:
+ 		QCOMPARE(count, 6);
+ 		for(int i = 0; i < count; ++i) {
+ 			const DP_ClassicDab *dab = DP_classic_dab_at(dabs, i);
+-			QCOMPARE(DP_classic_dab_size(dab), 4864u);
++			QCOMPARE(DP_classic_dab_size(dab), 6144u);
+ 			QCOMPARE(DP_classic_dab_hardness(dab), uint8_t(255));
+ 			QCOMPARE(DP_classic_dab_opacity(dab), uint8_t(255));
+ 		}
++		QCOMPARE(subject.scope.widthPixels * subject.scope.dashGapWidths, 57.0);
+ 		// Dash phase is connection-local and continues into a later packet.
+ 		auto later = server::sanitizeTopomareEditorMessage(subject,
+ 			gesture(QStringLiteral("DRAW"), {{QStringLiteral("x"), 460},
+-				{QStringLiteral("y"), 800}, {QStringLiteral("deltas"), QJsonArray{QJsonArray{40, 0}}}}));
++				{QStringLiteral("y"), 800}, {QStringLiteral("deltas"), QJsonArray{QJsonArray{40, 0}, QJsonArray{40, 0}, QJsonArray{40, 0}}}}));
+ 		QVERIFY(later.accepted);
+ 		QCOMPARE(later.messages.size(), 1);
+ 		QCOMPARE(subject.undoAvailable, 1);
+ 		int laterCount = 0;
+ 		const DP_ClassicDab *laterDabs = DP_msg_draw_dabs_classic_dabs(
+ 			later.messages.at(0).toDrawDabsClassic(), &laterCount);
+-		QCOMPARE(DP_classic_dab_opacity(DP_classic_dab_at(laterDabs, 0)), uint8_t(0));
++		QCOMPARE(laterCount, 3);
++		QCOMPARE(DP_classic_dab_opacity(DP_classic_dab_at(laterDabs, 0)), uint8_t(255));
++		QCOMPARE(DP_classic_dab_opacity(DP_classic_dab_at(laterDabs, 1)), uint8_t(255));
++		QCOMPARE(DP_classic_dab_opacity(DP_classic_dab_at(laterDabs, 2)), uint8_t(0));
+ 		QVERIFY(server::sanitizeTopomareEditorMessage(subject,
+ 			gesture(QStringLiteral("END"))).accepted);
+ 		QVERIFY(server::sanitizeTopomareEditorMessage(subject,
+@@ -130,7 +134,7 @@ private slots:
+ 			result.messages.at(1).toDrawDabsClassic(), &count);
+ 		for(int i = 0; i < count; ++i) {
+ 			const DP_ClassicDab *dab = DP_classic_dab_at(dabs, i);
+-			QCOMPARE(DP_classic_dab_size(dab), 9728u);
++			QCOMPARE(DP_classic_dab_size(dab), 12288u);
+ 			QCOMPARE(DP_classic_dab_opacity(dab), uint8_t(255));
+ 		}
+ 	}
+diff --git a/src/libserver/topomareeditorpolicy.cpp b/src/libserver/topomareeditorpolicy.cpp
+index d865b56..9a5f36f 100644
+--- a/src/libserver/topomareeditorpolicy.cpp
++++ b/src/libserver/topomareeditorpolicy.cpp
+@@ -106,7 +106,9 @@ TopomareEditorMessageResult sanitizeTopomareEditorMessage(
+ {
+ 	const TopomareEditorScope &scope = state.scope;
+ 	if(state.clientId == 0 || scope.layerId == 0 || scope.widthPixels < 8 ||
+-	   scope.widthPixels > 25 || scope.canvasWidth < 1 || scope.canvasHeight < 1 ||
++	   scope.widthPixels > 32 || !std::isfinite(scope.dashGapWidths) ||
++	   scope.dashGapWidths < 1.0 || scope.dashGapWidths > 3.0 ||
++	   scope.canvasWidth < 1 || scope.canvasHeight < 1 ||
+ 	   qint64(scope.canvasWidth) * qint64(scope.canvasHeight) > 20000000) {
+ 		return reject(QStringLiteral("editor-scope-required"));
+ 	}
+diff --git a/src/libshared/tests/authtoken.cpp b/src/libshared/tests/authtoken.cpp
+index 37e6db8..2e0d357 100644
+--- a/src/libshared/tests/authtoken.cpp
++++ b/src/libshared/tests/authtoken.cpp
+@@ -105,14 +105,16 @@ private slots:
+ 		QCOMPARE(scope.widthPixels, 12);
+ 		QJsonObject newPayload = payload;
+ 		QJsonObject newPreset = payload.value(QStringLiteral("preset")).toObject();
+-		newPreset.insert(QStringLiteral("widthPixels"), 19);
++		newPreset.insert(QStringLiteral("widthPixels"), 24);
+ 		newPreset.insert(QStringLiteral("dashPaintWidths"), 3);
++		newPreset.insert(QStringLiteral("dashGapWidths"), 2.375);
+ 		newPayload.insert(QStringLiteral("preset"), newPreset);
+ 		server::AuthToken newToken(tokenFor(newPayload));
+ 		QVERIFY(newToken.validateTopomareEditorPayload(
+ 			QStringLiteral("rockdev-drawers"), nonce, scope, 1000));
+-		QCOMPARE(scope.widthPixels, 19);
++		QCOMPARE(scope.widthPixels, 24);
+ 		QCOMPARE(scope.dashPaintWidths, 3);
++		QCOMPARE(scope.dashGapWidths, 2.375);
+ 
+ 		for(const QString &key : {QStringLiteral("drawing"), QStringLiteral("launch"),
+ 				 QStringLiteral("lease"), QStringLiteral("operation"),
+@@ -133,7 +135,7 @@ private slots:
+ 
+ 		QJsonObject alteredPreset = payload;
+ 		QJsonObject preset = alteredPreset.value(QStringLiteral("preset")).toObject();
+-		preset.insert(QStringLiteral("widthPixels"), 26);
++		preset.insert(QStringLiteral("widthPixels"), 33);
+ 		alteredPreset.insert(QStringLiteral("preset"), preset);
+ 		server::AuthToken alteredToken(tokenFor(alteredPreset));
+ 		QVERIFY(!alteredToken.validateTopomareEditorPayload(
+diff --git a/src/libshared/util/authtoken.cpp b/src/libshared/util/authtoken.cpp
+index 37f0bd8..cf07915 100644
+--- a/src/libshared/util/authtoken.cpp
++++ b/src/libshared/util/authtoken.cpp
+@@ -9,6 +9,7 @@
+ #include <QJsonObject>
+ #include <QRegularExpression>
+ #include <QSet>
++#include <cmath>
+ 
+ #include <sodium.h>
+ 
+@@ -221,6 +222,8 @@ bool AuthToken::validateTopomareEditorPayload(
+ 		QStringLiteral("canvasWidth"), QStringLiteral("canvasHeight")};
+ 	const int width = preset.value(QStringLiteral("widthPixels")).toInt();
+ 	const int dashPaint = preset.value(QStringLiteral("dashPaintWidths")).toInt();
++	const QJsonValue gapValue = preset.value(QStringLiteral("dashGapWidths"));
++	const double dashGap = gapValue.toDouble();
+ 	const int canvasWidth = preset.value(QStringLiteral("canvasWidth")).toInt();
+ 	const int canvasHeight = preset.value(QStringLiteral("canvasHeight")).toInt();
+ 	const auto isExactInt = [&preset](const QString &key, int expected) {
+@@ -232,11 +235,12 @@ bool AuthToken::validateTopomareEditorPayload(
+ 	   preset.value(QStringLiteral("color")).toString() !=
+ 		   QStringLiteral("#ff334e") ||
+ 	   !isExactInt(QStringLiteral("opacity"), 1) || width < 8 ||
+-	   width > 25 ||
++	   width > 32 ||
+ 	   preset.value(QStringLiteral("widthPixels")).toDouble() != width ||
+ 	   (dashPaint != 3 && dashPaint != 4) ||
+ 	   !isExactInt(QStringLiteral("dashPaintWidths"), dashPaint) ||
+-	   !isExactInt(QStringLiteral("dashGapWidths"), 1) ||
++	   !gapValue.isDouble() || !std::isfinite(dashGap) ||
++	   dashGap < 1.0 || dashGap > 3.0 ||
+ 	   !isExactInt(QStringLiteral("eraserWidthMultiplier"), 2) ||
+ 	   canvasWidth < 1 || canvasHeight < 1 ||
+ 	   canvasWidth > 1000000 || canvasHeight > 1000000 ||
+@@ -257,7 +261,7 @@ bool AuthToken::validateTopomareEditorPayload(
+ 	out.expiresAt = expires;
+ 	out.widthPixels = width;
+ 	out.dashPaintWidths = dashPaint;
+-	out.dashGapWidths = 1;
++	out.dashGapWidths = dashGap;
+ 	out.eraserWidthMultiplier = 2;
+ 	out.canvasWidth = canvasWidth;
+ 	out.canvasHeight = canvasHeight;
+diff --git a/src/libshared/util/authtoken.h b/src/libshared/util/authtoken.h
+index 0f7e75d..da570c5 100644
+--- a/src/libshared/util/authtoken.h
++++ b/src/libshared/util/authtoken.h
+@@ -22,7 +22,7 @@ struct TopomareEditorScope {
+ 	qint64 expiresAt = 0;
+ 	int widthPixels = 0;
+ 	int dashPaintWidths = 0;
+-	int dashGapWidths = 0;
++	double dashGapWidths = 0.0;
+ 	int eraserWidthMultiplier = 0;
+ 	int canvasWidth = 0;
+ 	int canvasHeight = 0;
