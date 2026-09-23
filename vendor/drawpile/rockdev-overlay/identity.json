@@ -3,11 +3,11 @@
   "baseUpstreamCommit": "ff243e30e25f5ee08b6d5e750a00b33e114ef8b9",
   "baseUpstreamTree": "25669092bb5794e5226ab13fabdb6a0c48396a28",
   "patchPath": "integration.patch",
-  "patchSha256": "300860d6c378149c9a8814bba9b744e878d63d680f3c0789490d63b26bfb7341",
+  "patchSha256": "96a44e8b07ba183aa1a7dba1ac3aa5c0befe375d6fe2cc168e738fa807a5ddf8",
   "patches": [
     {
       "path": "integration.patch",
-      "sha256": "300860d6c378149c9a8814bba9b744e878d63d680f3c0789490d63b26bfb7341"
+      "sha256": "96a44e8b07ba183aa1a7dba1ac3aa5c0befe375d6fe2cc168e738fa807a5ddf8"
     },
     {
       "path": "contribution-replay.patch",
@@ -20,6 +20,10 @@
     {
       "path": "scoped-editor.patch",
       "sha256": "6e02ad9efe36f3166b8207827ced39df4e534bb18824f12e476d4db030cdfd85"
+    },
+    {
+      "path": "scoped-layer-selection.patch",
+      "sha256": "1e0c5bf84df3b314a1f77528c3256b90238211f5236b9bd9ad4b8b20bb8142bf"
     }
   ],
   "ownership": "ROCKDEV",
@@ -30,6 +34,7 @@
     "acl-replay-hooks",
     "native-export-policy-verification",
     "non-freezing-revision-checkpoint",
-    "scoped-editor-server-enforcement"
+    "scoped-editor-server-enforcement",
+    "scoped-editor-layer-selection"
   ]
 }

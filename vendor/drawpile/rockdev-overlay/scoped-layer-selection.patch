@@ -1,0 +1,118 @@
+diff --git a/src/desktop/CMakeLists.txt b/src/desktop/CMakeLists.txt
+--- a/src/desktop/CMakeLists.txt
++++ b/src/desktop/CMakeLists.txt
+@@ -1095,7 +1095,7 @@
+ 
+ 	target_link_options(drawpile PUBLIC
+ 		-sMAXIMUM_MEMORY=4294967296
+-		-sEXPORTED_FUNCTIONS=_main,_drawpileMain,_drawpileInitScheduleSyncPersistentFileSystem,_drawpileFinishPersistentFileSystemSync,_drawpileHandleBrowserAuth,_drawpileHandleMouseLeave,_drawpileShouldPreventUnload,_drawpileTopomareInitialize,_drawpileTopomareCommand,_drawpileTopomareTranslate,_drawpileTopomareReady,stringToNewUTF8,UTF8ToString
++		-sEXPORTED_FUNCTIONS=_main,_drawpileMain,_drawpileInitScheduleSyncPersistentFileSystem,_drawpileFinishPersistentFileSystemSync,_drawpileHandleBrowserAuth,_drawpileHandleMouseLeave,_drawpileShouldPreventUnload,_drawpileTopomareInitialize,_drawpileTopomareSelectLayer,_drawpileTopomareCommand,_drawpileTopomareTranslate,_drawpileTopomareReady,_free,stringToNewUTF8,UTF8ToString
+ 		--js-library "${CMAKE_CURRENT_SOURCE_DIR}/wasm/lib.js"
+ 		-lidbfs.js
+ 	)
+diff --git a/src/desktop/main.cpp b/src/desktop/main.cpp
+--- a/src/desktop/main.cpp
++++ b/src/desktop/main.cpp
+@@ -1054,6 +1054,20 @@
+ 	}
+ }
+ 
++extern "C" int drawpileTopomareSelectLayer(const char *stableCode)
++{
++	QApplication *app = qApp;
++	if(app && stableCode) {
++		const QString code = QString::fromLatin1(stableCode);
++		for(QWidget *widget : app->topLevelWidgets()) {
++			if(MainWindow *mw = qobject_cast<MainWindow *>(widget)) {
++				return mw->selectTopomareProblemLayer(code) ? 1 : 0;
++			}
++		}
++	}
++	return 0;
++}
++
+ extern "C" void drawpileTopomareCommand(int command)
+ {
+ 	QApplication *app = qApp;
+diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -895,6 +895,28 @@
+ 	handleTopomareCommand(0);
+ }
+ 
++bool MainWindow::selectTopomareProblemLayer(const QString &stableCode)
++{
++	if(!m_topomareScopedMode || !m_doc->canvas()) {
++		return false;
++	}
++	canvas::LayerListModel *layers = m_doc->canvas()->layerlist();
++	for(const canvas::LayerListItem &item : layers->layerItems()) {
++		if(item.title == stableCode) {
++			const QModelIndex index = layers->layerIndex(item.id);
++			if(!index.isValid() ||
++			   layers->data(index, canvas::LayerListModel::IsLockedRole).toBool()) {
++				return false;
++			}
++			if(m_doc->toolCtrl()->activeLayer() != item.id) {
++				m_dockLayers->selectLayer(item.id);
++			}
++			return m_doc->toolCtrl()->activeLayer() == item.id;
++		}
++	}
++	return false;
++}
++
+ void MainWindow::handleTopomareCommand(int command)
+ {
+ 	if(!m_topomareScopedMode) {
+diff --git a/src/desktop/mainwindow.h b/src/desktop/mainwindow.h
+--- a/src/desktop/mainwindow.h
++++ b/src/desktop/mainwindow.h
+@@ -119,6 +119,7 @@
+ 	bool shouldPreventUnload() const;
+ 	void handleMouseLeave();
+ 	void enableTopomareScopedMode();
++	bool selectTopomareProblemLayer(const QString &stableCode);
+ 	void handleTopomareCommand(int command);
+ 	void handleTopomareTranslation(int viewDx, int viewDy);
+ 	bool isTopomareReady() const;
+diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
+--- a/src/desktop/wasm/init.js
++++ b/src/desktop/wasm/init.js
+@@ -273,16 +273,27 @@
+     document.addEventListener("contextmenu", (event) => event.preventDefault());
+     config._drawpileTopomareInitialize();
+     chooseMode(0);
+-    const openingTimeout = window.setTimeout(() => {
++    const targetLayer = config.stringToNewUTF8(launch.stableCode);
++    let selected = false;
++    let readyPoll;
++    let openingTimeout;
++    const finishOpening = (failed) => {
+       window.clearInterval(readyPoll);
+-      opening.remove();
+-    }, 45_000);
+-    const readyPoll = window.setInterval(() => {
++      window.clearTimeout(openingTimeout);
++      config._free(targetLayer);
++      if (failed) {
++        opening.replaceChildren("Problem layer is unavailable. Return to RockDev and try again.");
++        opening.removeAttribute("aria-busy");
++      } else {
++        opening.remove();
++      }
++    };
++    openingTimeout = window.setTimeout(() => finishOpening(!selected), 45_000);
++    readyPoll = window.setInterval(() => {
+       config._drawpileTopomareInitialize();
+-      if (config._drawpileTopomareReady()) {
+-        window.clearInterval(readyPoll);
+-        window.clearTimeout(openingTimeout);
+-        opening.remove();
++      selected = !!config._drawpileTopomareSelectLayer(targetLayer);
++      if (selected && config._drawpileTopomareReady()) {
++        finishOpening(false);
+       }
+     }, 100);
+   }
