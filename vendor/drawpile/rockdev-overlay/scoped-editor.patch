@@ -200,7 +200,7 @@ index 6f4282546423e41c3568b041c04146ebfa60f434..6c55afcf2e51294e9b44fffd0f683bdc
  
  static int applyRenderSettingsFrom(const QString &path)
 diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
-index 4912ed72f5fc0971b2bbbd4fba62657531d86a01..8bd152630775a9a8c3bc394157577dd4c4e18bac 100644
+index 4912ed72f5fc0971b2bbbd4fba62657531d86a01..0d05c88e25e4753057dcb669de5f785595a0790a 100644
 --- a/src/desktop/mainwindow.cpp
 +++ b/src/desktop/mainwindow.cpp
 @@ -96,6 +96,7 @@
@@ -211,7 +211,7 @@ index 4912ed72f5fc0971b2bbbd4fba62657531d86a01..8bd152630775a9a8c3bc394157577dd4
  #include <QFile>
  #include <QIcon>
  #include <QImageReader>
-@@ -863,6 +864,74 @@ void MainWindow::handleMouseLeave()
+@@ -863,6 +864,80 @@ void MainWindow::handleMouseLeave()
  	m_canvasView->clearKeys();
  	dpApp().settings().trySubmit();
  }
@@ -281,13 +281,31 @@ index 4912ed72f5fc0971b2bbbd4fba62657531d86a01..8bd152630775a9a8c3bc394157577dd4
 +
 +bool MainWindow::isTopomareReady() const
 +{
-+	return m_topomareScopedMode && m_doc->client()->isLoggedIn() && !m_initialCatchup;
++	if(!m_topomareScopedMode || !m_doc->client()->isLoggedIn()) {
++		return false;
++	}
++	return !m_initialCatchup ||
++		(m_topomareLoginElapsed.isValid() &&
++		 m_topomareLoginElapsed.elapsed() >= 45000 &&
++		 m_doc->client()->isFullyCaughtUp());
 +}
  #endif
  
  MainWindow::ReplacementCriteria MainWindow::getReplacementCriteria() const
+@@ -3906,6 +3981,11 @@ void MainWindow::onCompatibilityModeChanged(bool compatibilityMode)
+ void MainWindow::onServerLogin(bool join, const QString &joinPassword)
+ {
+ 	m_initialCatchup = join;
++#ifdef __EMSCRIPTEN__
++	if(m_topomareScopedMode) {
++		m_topomareLoginElapsed.start();
++	}
++#endif
+ 	net::Client *client = m_doc->client();
+ 	m_netstatus->loggedIn(client->sessionUrl(), joinPassword);
+ 	m_netstatus->setSecurityLevel(
 diff --git a/src/desktop/mainwindow.h b/src/desktop/mainwindow.h
-index 0e39b8a5d6bce6a635c94b2c15874bf695cecfb5..1a4c027b2fe653b941f4a143a4248a7555a44ed7 100644
+index 0e39b8a5d6bce6a635c94b2c15874bf695cecfb5..85f03c359e2e9180d1aa0bc624f7e339146ea6fb 100644
 --- a/src/desktop/mainwindow.h
 +++ b/src/desktop/mainwindow.h
 @@ -118,6 +118,10 @@ public:
@@ -301,11 +319,12 @@ index 0e39b8a5d6bce6a635c94b2c15874bf695cecfb5..1a4c027b2fe653b941f4a143a4248a75
  #endif
  
  #ifndef __EMSCRIPTEN__
-@@ -562,6 +566,7 @@ private:
+@@ -562,6 +566,8 @@ private:
  	ShortcutDetector *m_tempToolSwitchShortcut;
  	bool m_wasSessionLocked;
  	bool m_notificationsMuted;
 +	bool m_topomareScopedMode = false;
++	QElapsedTimer m_topomareLoginElapsed;
  	bool m_initialCatchup;
  	bool m_toolStateNormal;
  	bool m_dockTabUpdatePending = false;
@@ -477,7 +496,7 @@ index 837cbae1d02cef6c3d04a2f055a0bccfa47de6f4..a2ce36424af33c76b59088431efd11ec
    background-color: #eee;
    font-family: monospace;
 diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
-index bac7503c23cd542b91e8b1abff9e2648abfe3f57..5347b595e6cdf92ef3138a638ccac7769200519e 100644
+index bac7503c23cd542b91e8b1abff9e2648abfe3f57..22fa11ae8a06f4f3eea461b5be33609a45bc4805 100644
 --- a/src/desktop/wasm/init.js
 +++ b/src/desktop/wasm/init.js
 @@ -198,6 +198,95 @@ import {
@@ -560,9 +579,9 @@ index bac7503c23cd542b91e8b1abff9e2648abfe3f57..5347b595e6cdf92ef3138a638ccac776
 +    config._drawpileTopomareInitialize();
 +    chooseMode(0);
 +    const openingTimeout = window.setTimeout(() => {
-+      window.clearInterval(readyPoll);
-+      opening.replaceChildren("Could not open this problem. Return to RockDev and try opening it again.");
-+      opening.removeAttribute("aria-busy");
++      opening.setAttribute("data-state", "delayed");
++      opening.replaceChildren("This drawing is taking longer to open. Waiting for Drawpile to finish syncing…");
++      opening.setAttribute("aria-busy", "true");
 +    }, 45_000);
 +    const readyPoll = window.setInterval(() => {
 +      if (config._drawpileTopomareReady()) {
