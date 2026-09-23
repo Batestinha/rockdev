@@ -23,7 +23,7 @@
     },
     {
       "path": "scoped-layer-selection.patch",
-      "sha256": "1e0c5bf84df3b314a1f77528c3256b90238211f5236b9bd9ad4b8b20bb8142bf"
+      "sha256": "f74eda28fa5f4f21c51efadfd4b2ad7244080e10d41e9417b3d2c24170cf9f46"
     }
   ],
   "ownership": "ROCKDEV",

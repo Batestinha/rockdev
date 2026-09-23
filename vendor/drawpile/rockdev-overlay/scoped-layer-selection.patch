@@ -48,7 +48,7 @@ diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
 +	}
 +	canvas::LayerListModel *layers = m_doc->canvas()->layerlist();
 +	for(const canvas::LayerListItem &item : layers->layerItems()) {
-+		if(item.title == stableCode) {
++		if(item.title == stableCode || item.title.startsWith(stableCode + QLatin1Char(' '))) {
 +			const QModelIndex index = layers->layerIndex(item.id);
 +			if(!index.isValid() ||
 +			   layers->data(index, canvas::LayerListModel::IsLockedRole).toBool()) {
