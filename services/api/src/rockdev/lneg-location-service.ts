@@ -41,8 +41,11 @@ export async function importLnegRasterRelease(pool:DatabasePool,raw:unknown,stor
     audit.maps.some(item=>item.matched!==(item.featureCount>0)))
     discoveryFail('lneg_coverage_audit','LNEG coverage audit is incomplete or has required deferred maps');
   const audited=new Map(audit.maps.map(item=>[item.id,item]));
-  if(packet.maps.some(map=>audited.get(map.id)?.scale!==map.scale||!audited.get(map.id)?.matched))
-    discoveryFail('lneg_coverage_audit','Published map lacks matching OGC coverage evidence');
+  const published=new Set(packet.maps.map(map=>map.id));
+  if(audited.size!==audit.maps.length||published.size!==packet.maps.length||
+    audit.maps.some(item=>item.matched!==published.has(item.id))||
+    packet.maps.some(map=>audited.get(map.id)?.scale!==map.scale))
+    discoveryFail('lneg_coverage_audit','Published maps differ from matching OGC coverage evidence');
   if(new Set(packet.maps.map(map=>map.scale)).size!==3)
     discoveryFail('lneg_release_scales','A raster release requires all three LNEG scales');
   const reader=new PublishedRasterReader(a=>store.path(a));
