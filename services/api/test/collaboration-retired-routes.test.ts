@@ -23,6 +23,9 @@ describe("retired field mutation routes",()=>{
         ["GET","/v5/rockdev/offline/field-project"],
         ["GET","/v6/rockdev/offline/field-project"],
         ["GET","/v7/rockdev/offline/workspace"],
+        ["GET",`/v5/rockdev/offline/batches/${id}`],
+        ["GET",`/v6/rockdev/offline/batches/${id}`],
+        ["GET",`/v7/rockdev/offline/batches/${id}`],
       ] as const){
         const response=await server.inject({method,url,payload:{}});
         expect(response.statusCode,`${method} ${url}`).toBe(410);

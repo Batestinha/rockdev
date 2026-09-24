@@ -164,7 +164,6 @@ const ProblemParamsSchema = IdParamsSchema("problemId");
 const SnapshotParamsSchema = IdParamsSchema("snapshotId");
 const ProposalParamsSchema = IdParamsSchema("proposalId");
 const ExportJobParamsSchema = IdParamsSchema("exportJobId");
-const OfflineBatchParamsSchema = IdParamsSchema("batchId");
 const OfflineObjectParamsSchema = z.object({ batchId: UuidSchema, objectId: UuidSchema }).strict();
 const PlaceParamsSchema = IdParamsSchema("placeId");
 const PlaceCommandParamsSchema = z.object({ placeId: UuidSchema, commandId: UuidSchema }).strict();
@@ -1449,15 +1448,7 @@ export function createServer(input: {
 
 
 
-  server.get("/v5/rockdev/offline/batches/:batchId", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) {
-        return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      }
-      const params = OfflineBatchParamsSchema.parse(request.params) as { batchId: string };
-      try { return await offline.status(actor.topomareUserId, params.batchId); }
-      catch (error) { return domainError(error, reply); }
-    }));
+  server.get("/v5/rockdev/offline/batches/:batchId", retiredFieldMutation);
 
   server.get("/v6/rockdev/offline/workspace", retiredWorkspaceRead);
   server.get("/v6/rockdev/offline/field-project", retiredWorkspaceRead);
@@ -1465,13 +1456,7 @@ export function createServer(input: {
   server.post("/v6/rockdev/offline/batches", retiredFieldMutation);
   server.put("/v6/rockdev/offline/batches/:batchId/objects/:objectId", retiredFieldMutation);
 
-  server.get("/v6/rockdev/offline/batches/:batchId",async(request,reply)=>
-    authorized(request,reply,"rockdev.view",async(actor)=>{
-      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-      const params=OfflineBatchParamsSchema.parse(request.params) as {batchId:string};
-      try{return await offline.status(actor.topomareUserId,params.batchId);}
-      catch(error){return domainError(error,reply);}
-    }));
+  server.get("/v6/rockdev/offline/batches/:batchId",retiredFieldMutation);
 
   server.get("/v7/rockdev/offline/workspace",retiredWorkspaceRead);
   server.get("/v7/rockdev/offline/field-project",retiredWorkspaceRead);
@@ -1479,13 +1464,7 @@ export function createServer(input: {
   server.post("/v7/rockdev/offline/batches", retiredFieldMutation);
   server.put("/v7/rockdev/offline/batches/:batchId/objects/:objectId", retiredFieldMutation);
 
-  server.get("/v7/rockdev/offline/batches/:batchId",async(request,reply)=>
-    authorized(request,reply,"rockdev.view",async(actor)=>{
-      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-      const params=OfflineBatchParamsSchema.parse(request.params) as {batchId:string};
-      try{return await offline.status(actor.topomareUserId,params.batchId);}
-      catch(error){return domainError(error,reply);}
-    }));
+  server.get("/v7/rockdev/offline/batches/:batchId",retiredFieldMutation);
 
 
 
