@@ -1,8 +1,10 @@
-import {useCallback,useMemo,useState} from "react";
+import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {Alert,Button,Empty,Segmented,Select,Skeleton,Space,Table,Tag,Typography} from "antd";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,type CharacteristicFilterQueryV2,
   type RockdevBrowseNodeV2,type RockdevPlaceV5} from "@topomare/rockdev-contracts";
-import {loadUnifiedBrowse} from "./place-api.js";
+import {loadPlaceDetail,loadUnifiedBrowse} from "./place-api.js";
+import {loadGeologyContext} from "./geology-context-api.js";
+import {inventoryGeology} from "./inventory-row-model.js";
 import {useBrowsePage} from "./use-browse-page.js";
 import type {BrowseArchive,BrowseMode,BrowseSort} from "./workspace-location.js";
 
@@ -11,6 +13,28 @@ type Props={online:boolean;offlinePlaces:RockdevPlaceV5[];query:string;kind?:Kin
   mode:BrowseMode;sort:BrowseSort;characteristicFilters:CharacteristicFilterQueryV2;refreshVersion:number;
   onMode:(mode:BrowseMode)=>void;onSort:(sort:BrowseSort)=>void;onArchive:(archive:BrowseArchive)=>void;
   onOpenPlace:(id:string)=>void;onOpenCandidate:(id:string)=>void;onShowMedia:(boulderId:string)=>void;};
+
+function GeologyCell({placeId}:{placeId:string}){
+  const [value,setValue]=useState<string>();
+  const [loading,setLoading]=useState(false);
+  const controller=useRef<AbortController|undefined>(undefined);
+  useEffect(()=>()=>controller.current?.abort(),[]);
+  const load=async()=>{
+    controller.current?.abort();
+    const current=new AbortController();controller.current=current;setLoading(true);
+    try{
+      const {place}=await loadPlaceDetail(placeId,current.signal);
+      const point="labelPoint" in place?place.labelPoint:place.location;
+      if(!point){setValue("Not located");return;}
+      const context=await loadGeologyContext([point.coordinates],current.signal);
+      if(!current.signal.aborted)setValue(inventoryGeology(context.samples[0]));
+    }catch(error){
+      if(!current.signal.aborted)setValue(error instanceof Error?error.message:"Geology unavailable");
+    }finally{if(!current.signal.aborted)setLoading(false);}
+  };
+  return <Space size="small"><Button size="small" loading={loading} onClick={()=>void load()}>Show mapped unit</Button>
+    {value?<Typography.Text>{value}</Typography.Text>:null}</Space>;
+}
 
 export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kind"|"stage"|"archive"|"sort"|"characteristicFilters">):RockdevBrowseNodeV2[]{
   const byId=new Map(props.offlinePlaces.map(place=>[place.placeId,place]));
@@ -108,6 +132,8 @@ export function PlaceInventory(props:Props){
         {title:"Record",render:(_:unknown,node:RockdevBrowseNodeV2)=><Space><Button type="link" onClick={()=>open(node)}>{node.name}</Button><Tag>{node.kind}</Tag></Space>},
         {title:"Path",render:(_:unknown,node:RockdevBrowseNodeV2)=>node.path.slice(0,-1).map(part=>part.name).join(" › ")||"Root"},
         {title:"Grade",dataIndex:"grade",render:(grade:string|null)=>grade??"—"},
+        {title:"Geology",render:(_:unknown,node:RockdevBrowseNodeV2)=>online&&node.mapPlaceId
+          ?<GeologyCell placeId={node.mapPlaceId}/>:"—"},
         {title:"Last edit",dataIndex:"lastEditedAt",render:(date:string)=>new Date(date).toLocaleString()},
         {title:"Actions",render:(_:unknown,node:RockdevBrowseNodeV2)=>node.mapPlaceId?<Button size="small" onClick={()=>{
           props.onOpenPlace(node.mapPlaceId!);if(node.kind==="BOULDER"||node.kind==="PHOTO"||node.kind==="PROBLEM")props.onShowMedia(node.mapPlaceId!);

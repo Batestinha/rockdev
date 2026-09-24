@@ -39,6 +39,7 @@ const productionMigrationTargets = new Set([
   "194_geology_frozen_membership_guard.sql",
   "205_projection_supersession_receipts.sql",
   "212_mergin_worker_problem_stage_reads.sql",
+  "213_numbered_topo_presentation_refresh.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",

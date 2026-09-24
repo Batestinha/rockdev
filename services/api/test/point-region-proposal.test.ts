@@ -67,7 +67,7 @@ function markerAccess() {
   };
 }
 
-describe("current point Region proposals", () => {
+describe("retired manual Region proposals", () => {
   it("keeps curated polygon Region creation behind the administrator permission", async () => {
     const connect = vi.fn(() => {
       throw new Error("permission check must happen before database access");
@@ -95,7 +95,7 @@ describe("current point Region proposals", () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it("persists a point as a provisional hierarchy root instead of a retired legacy site", async () => {
+  it("rejects a point Region without creating a hierarchy root", async () => {
     const statements: string[] = [];
     const client = markerClient(statements);
     const access = markerAccess();
@@ -109,22 +109,14 @@ describe("current point Region proposals", () => {
       mutationId,
       name: "Praia da Califórnia",
       location: { type: "Point", coordinates: [-9.101, 38.44] },
-    })).resolves.toMatchObject({
-      replayed: false,
-      place: {
-        kind: "REGION",
-        name: "Praia da Califórnia",
-        lifecycle: "DEVELOPMENT_STARTED",
-        footprintMode: "PROVISIONAL",
-        labelPoint: { type: "Point", coordinates: [-9.101, 38.44] },
-      },
-    });
+    })).rejects.toMatchObject({code:"invalid_place_kind"});
+    expect(statements.some(statement=>statement.includes("INSERT INTO rockdev.development_place_containers"))).toBe(false);
     expect(statements.some((statement) =>
       statement.includes("INSERT INTO rockdev.development_sites"))).toBe(false);
     expect(client.release).toHaveBeenCalledOnce();
   });
 
-  it("serves current point proposals and rejects retired marker and Site saves without database access", async () => {
+  it("rejects point proposals and retired marker and Site saves without writing", async () => {
     const statements: string[] = [];
     const client = markerClient(statements);
     const access = markerAccess();
@@ -152,11 +144,8 @@ describe("current point Region proposals", () => {
         headers: { authorization: "Bearer opaque-platform-access-token" },
         payload,
       });
-      expect(response.statusCode).toBe(201);
-      expect(response.json()).toMatchObject({
-        replayed: false,
-        place: { name: payload.name, kind: "REGION", labelPoint: payload.location },
-      });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toMatchObject({error:"invalid_place_kind"});
 
       const count = statements.length;
       for (const url of ["/v2/rockdev/places/point-proposals", "/v1/rockdev/sites", "/v2/rockdev/places/marker-proposals"]) {
@@ -166,7 +155,7 @@ describe("current point Region proposals", () => {
       }
       expect(statements).toHaveLength(count);
       expect(statements.some((statement) =>
-        statement.includes("INSERT INTO rockdev.development_sites"))).toBe(false);
+        /^\s*INSERT INTO rockdev\.(?:development_sites|development_place_containers)/u.test(statement))).toBe(false);
     } finally {
       await server.close();
     }

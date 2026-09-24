@@ -2,7 +2,7 @@ import pg from "pg";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { readMigrationFiles } from "./migration-files.js";
+import { migrationsThroughTarget,readMigrationFiles } from "./migration-files.js";
 
 const { Client } = pg;
 const databaseUrlFile = process.env.ROCKDEV_DATABASE_URL_FILE;
@@ -22,7 +22,7 @@ const client = new Client({ connectionString: databaseUrl });
 
 try {
   await client.connect();
-  const expected = await readMigrationFiles();
+  const expected = migrationsThroughTarget(await readMigrationFiles(),process.env.ROCKDEV_MIGRATION_TARGET);
   const result = await client.query<{ version: string; sha256: string }>(
     "SELECT version, sha256 FROM rockdev.schema_migrations ORDER BY version",
   );

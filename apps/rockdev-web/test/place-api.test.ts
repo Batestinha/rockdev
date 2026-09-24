@@ -73,7 +73,7 @@ describe("current place browsing transport", () => {
       basis:{mode:"PROVISIONAL" as const,labelPoint,footprint}};
     const preview={schemaVersion:2,contract:"topomare.rockdev.place-geometry-preview.v2",previewId:id,actorUserId:other,
       requestSha256:createHash("sha256").update(canonicalJson(request)).digest("hex"),expiresAt:date,
-      parentPlaceId:other,parentAggregateRevision:2,childRevisionBindings:[],assignmentIds:[],computedFootprint:footprint,computedLabelPoint:labelPoint,directSiblingSubtreeIds:[]};
+      parentPlaceId:other,parentAggregateRevision:2,childRevisionBindings:[],computedFootprint:footprint,computedLabelPoint:labelPoint,directSiblingSubtreeIds:[]};
     api.mockResolvedValueOnce(response(preview));expect(await previewContainer(request)).toEqual(preview);
     api.mockResolvedValueOnce(response({...preview,requestSha256:"a".repeat(64)}));
     await expect(previewContainer(request)).rejects.toThrow(/reviewed parent and request/u);

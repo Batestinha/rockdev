@@ -34,6 +34,7 @@ describe("place command reconciliation admission",()=>{
     const client={release:vi.fn(),query:vi.fn(async(sqlInput:string)=>{
       const sql=sqlInput.replaceAll(/\s+/gu," ").trim();queries.push(sql);
       if(sql.includes("FROM rockdev.mergin_projects")&&sql.endsWith("FOR UPDATE"))return {rows:[project]};
+      if(sql.includes("to_regclass('rockdev.place_field_assignments_v2')"))return {rows:[{retired:true}]};
       if(["BEGIN","ROLLBACK"].includes(sql)||sql.startsWith("SELECT pg_advisory_xact_lock")||sql.startsWith("SET LOCAL"))return {rows:[]};
       throw new Error(`Unhandled command reached a mutation or actor lookup: ${sql}`);
     })};
@@ -45,7 +46,7 @@ describe("place command reconciliation admission",()=>{
         sha1:"a".repeat(40),sha256:"b".repeat(64)}],
       changes:[{operation:"UPSERT",entityKind:"DEVELOPMENT_PLACE",featureId:"00000000-0000-4000-8000-000000000004",payload:{name:"Command name"}}]}))};
     const service=new MerginReconciliationService(pool as never,adapter as never);
-    await expect(service.reconcileNext(project.id)).rejects.toMatchObject({code:"place_command_reconciliation_unavailable"});
+    await expect(service.reconcileNext(project.id)).rejects.toMatchObject({code:"legacy_field_author_retired"});
     expect(adapter.readFinalVersion).toHaveBeenCalledWith(expect.objectContaining({nextVersion:4}));
     expect(queries.at(-1)).toBe("ROLLBACK");expect(queries).not.toContain("COMMIT");
     expect(queries.some(sql=>/^(INSERT|UPDATE|DELETE)/u.test(sql))).toBe(false);

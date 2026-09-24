@@ -7,7 +7,6 @@ import {
   RockdevEditorDoneResponseSchema,
   RockdevEditorLaunchRequestSchema,
   RockdevEditorLaunchResponseSchema,
-  RockdevEditorPresentationSchema,
   RockdevEditorLeaseStatusSchema,
   RockdevEditorPresentationSchema,
   RockdevPlaceMediaResponseV4Schema,

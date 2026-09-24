@@ -8,7 +8,7 @@ const parentId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d04";
 const requestSha256 = "a".repeat(64);
 
 describe("place geometry preview confirmation locking", () => {
-  it("reads immutable preview evidence without requiring UPDATE privilege", async () => {
+  it("rejects retired manual confirmations before reading preview evidence", async () => {
     const statements: string[] = [];
     const stopAfterPreview = new Error("stop after immutable preview read");
     const client = {
@@ -54,12 +54,12 @@ describe("place geometry preview confirmation locking", () => {
       mutationId,
       previewId,
       requestSha256,
-    })).rejects.toBe(stopAfterPreview);
+    })).rejects.toMatchObject({code:"invalid_place_kind"});
 
     const previewRead = statements.find((statement) =>
       statement.includes("FROM rockdev.place_geometry_previews"));
-    expect(previewRead).toBeDefined();
-    expect(previewRead).not.toMatch(/FOR\s+(?:NO\s+KEY\s+)?(?:UPDATE|SHARE)/iu);
+    expect(previewRead).toBeUndefined();
+    expect(statements.some(statement=>/^\s*(INSERT|UPDATE|DELETE)\b/iu.test(statement))).toBe(false);
     expect(client.release).toHaveBeenCalledOnce();
   });
 });

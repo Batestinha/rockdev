@@ -30,7 +30,7 @@ describe("spatial-epoch migration-phase boundary", () => {
     });
 
     const requests = [
-      { method: "POST", url: "/v5/rockdev/map-packs", payload: {} },
+      { method: "POST", url: "/v7/rockdev/map-packs", payload: {} },
       { method: "GET", url: "/v4/rockdev/places" },
       { method: "GET", url: "/v4/rockdev/places/viewport" },
       { method: "GET", url: "/v4/rockdev/places/search" },
@@ -77,6 +77,9 @@ describe("spatial-epoch migration-phase boundary", () => {
       for (const request of requests) {
         const response = await server.inject({ ...request, headers: authorization });
         const retired=(request.method==="PATCH"&&request.url.endsWith("/name"))||
+          (request.method==="POST"&&request.url.endsWith("/field-projections/retries"))||
+          (request.method==="GET"&&request.url.startsWith("/v5/rockdev/offline/workspace"))||
+          (request.method==="GET"&&request.url==="/v5/rockdev/offline/field-project")||
           (request.method==="POST"&&request.url==="/v5/rockdev/offline/batches");
         expect(response.statusCode, `${request.method} ${request.url}`).toBe(retired?410:503);
         expect(response.json()).toMatchObject({ error: retired?"protocol_retired":"spatial_epoch_disabled" });
@@ -93,7 +96,7 @@ describe("spatial-epoch migration-phase boundary", () => {
           error: "assignment_protocol_retired",
           minimumWorkspaceVersion: 11,
           minimumSyncVersion: 8,
-          historicalAssignmentsRetained: true,
+          assignmentDataPurged: true,
         });
       }
 
