@@ -60,6 +60,7 @@
     "@types/pg": "^8.15.5",
     "@types/pg-copy-streams": "1.2.5",
     "esbuild": "0.28.2",
+    "playwright-core": "1.63.0",
     "pmtiles": "^4.4.0",
     "tsx": "^4.20.6",
     "typescript": "^5.9.2",

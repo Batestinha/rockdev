@@ -6,14 +6,14 @@ import type {
 import {
   Alert, Button, Card, Collapse, Empty, Form, Image, Input, Modal, Skeleton, Space, Tag, Typography,
 } from "antd";
-import { Archive, ExternalLink, Layers3, Mountain, PenLine, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Archive, ExternalLink, Mountain, PenLine, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BoulderPhotoUploads } from "./BoulderPhotoUploads.js";
 import { useUploadedPhotoRevision } from "./PhotoUploads.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import {
-  RockdevMediaRequestError, archiveProblem, archiveTopo, authorizeTopoPreview, createProblem, deletePhoto,
-  launchProblemEditor, loadPlaceMediaV4, restoreProblem, restoreTopo, startTopoV2, updateProblem,
+  RockdevMediaRequestError, archiveProblem, authorizeTopoPreview, createProblem, createProblemOnPhoto, deletePhoto,
+  launchProblemEditor, loadPlaceMediaV4, restoreProblem, updateProblem,
 } from "./media-api.js";
 import {
   CharacteristicTags, TopoProblemFields, problemCharacteristicFields, problemCharacteristicMutations, type LineFields,
@@ -96,13 +96,15 @@ export function RockdevMediaPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [reloadVersion, setReloadVersion] = useState(0);
-  const [problemTarget, setProblemTarget] = useState<{ drawing: Drawing; problem?: RockdevProblemRecordV2 }>();
+  const [problemTarget, setProblemTarget] = useState<{ drawing?: Drawing; photoId: string; problem?: RockdevProblemRecordV2 }>();
+  const [editorChoices, setEditorChoices] = useState<RockdevProblemRecordV2[]>();
   const [deleteTarget, setDeleteTarget] = useState<string>();
-  const [archiveTarget, setArchiveTarget] = useState<{ kind: "PROBLEM" | "TOPO"; id: string; restore: boolean }>();
+  const [archiveTarget, setArchiveTarget] = useState<{ id: string; restore: boolean }>();
   const [lineForm] = Form.useForm<LineFields>();
   const [deleteForm] = Form.useForm<DeleteFields>();
   const [archiveForm] = Form.useForm<ArchiveFields>();
   const editorTab = useRef<Window | null>(null);
+  const pendingProblemSave = useRef<{ key: string; mutationId: string; observedAt: string } | undefined>(undefined);
   const mediaScope = useRef({ placeId, includeArchived });
   const offline = useRockdevOffline();
   const uploadedRevision = useUploadedPhotoRevision();
@@ -143,8 +145,9 @@ export function RockdevMediaPanel({
     return () => { controller.abort(); if (pollTimer !== undefined) window.clearTimeout(pollTimer); };
   }, [includeArchived, offline.online, placeId, refreshVersion, reload, reloadVersion, uploadedRevision]);
 
-  const openProblem = (drawing: Drawing, problem?: RockdevProblemRecordV2) => {
-    setError(undefined); setProblemTarget({ drawing, ...(problem ? { problem } : {}) });
+  const openProblem = (photoId: string, drawing?: Drawing, problem?: RockdevProblemRecordV2) => {
+    setError(undefined); setProblemTarget({ photoId, ...(drawing ? { drawing } : {}), ...(problem ? { problem } : {}) });
+    pendingProblemSave.current = undefined;
     lineForm.setFieldsValue(problem ? {
       problemName: problem.problemName ?? "", gradeValue: problem.gradeValue,
       description: problem.description, landing: undefined, highball: false,
@@ -160,7 +163,7 @@ export function RockdevMediaPanel({
     for (let attempt = 0; attempt < 60; attempt += 1) {
       try {
         const launch = await launchProblemEditor(problemId);
-        if (!tab || tab.closed) throw new Error("The editor tab was blocked. Allow pop-ups and choose Save and edit line again.");
+        if (!tab || tab.closed) throw new Error("The editor tab was blocked. Allow pop-ups and choose Save and open topo editor again.");
         tab.location.replace(launch.editorUrl); editorTab.current = null; return;
       } catch (caught) {
         if (!(caught instanceof RockdevMediaRequestError) || caught.code !== "drawing_unavailable" || attempt === 59) throw caught;
@@ -179,16 +182,29 @@ export function RockdevMediaPanel({
     try {
       const problemName = values.problemName?.trim() || null;
       const gradeValue = values.gradeValue?.trim() || undefined;
+      const saveKey = JSON.stringify({ photoId: problemTarget.photoId,
+        problemId: problemTarget.problem?.id, values });
+      if (pendingProblemSave.current?.key !== saveKey) {
+        pendingProblemSave.current = { key: saveKey, mutationId: crypto.randomUUID(),
+          observedAt: new Date().toISOString() };
+      }
+      const { mutationId, observedAt } = pendingProblemSave.current;
       const result = problemTarget.problem ? await updateProblem(problemTarget.problem.id, {
-        mutationId: crypto.randomUUID(), expectedRevision: problemTarget.problem.metadataRevision,
+        mutationId, expectedRevision: problemTarget.problem.metadataRevision,
         problemName, gradeValue: gradeValue ?? null, description: values.description.trim(),
         characteristics: problemCharacteristicMutations(values),
-      }) : await createProblem(problemTarget.drawing.id, {
-        mutationId: crypto.randomUUID(), problemName,
+      }) : await (problemTarget.drawing ? createProblem(problemTarget.drawing.id, {
+        mutationId, problemName,
         ...(gradeValue ? { gradeSystem: "Font" as const, gradeValue } : {}),
-        description: values.description.trim(), observedAt: new Date().toISOString(),
+        description: values.description.trim(), observedAt,
         characteristics: problemCharacteristicMutations(values),
-      });
+      }) : createProblemOnPhoto(problemTarget.photoId, {
+        mutationId, problemName,
+        ...(gradeValue ? { gradeSystem: "Font" as const, gradeValue } : {}),
+        description: values.description.trim(), observedAt,
+        characteristics: problemCharacteristicMutations(values),
+      }));
+      pendingProblemSave.current = undefined;
       setProblemTarget(undefined); lineForm.resetFields(); reload();
       if (editLine) await launchEditor(result.problemId, tab);
     } catch (caught) {
@@ -202,8 +218,7 @@ export function RockdevMediaPanel({
     const values = await archiveForm.validateFields();
     setBusy(true); setError(undefined);
     try {
-      if (archiveTarget.kind === "PROBLEM") await (archiveTarget.restore ? restoreProblem : archiveProblem)(archiveTarget.id, values.reason);
-      else await (archiveTarget.restore ? restoreTopo : archiveTopo)(archiveTarget.id, values.reason);
+      await (archiveTarget.restore ? restoreProblem : archiveProblem)(archiveTarget.id, values.reason);
       setArchiveTarget(undefined); archiveForm.resetFields(); reload();
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not change archive state"); }
     finally { setBusy(false); }
@@ -214,13 +229,6 @@ export function RockdevMediaPanel({
     const values = await deleteForm.validateFields(); setBusy(true); setError(undefined);
     try { await deletePhoto(deleteTarget, values.reason); setDeleteTarget(undefined); deleteForm.resetFields(); reload(); }
     catch (caught) { setError(caught instanceof Error ? caught.message : "Could not delete photo"); }
-    finally { setBusy(false); }
-  };
-
-  const beginTopo = async (photoId: string) => {
-    setBusy(true); setError(undefined);
-    try { await startTopoV2(photoId); reload(); }
-    catch (caught) { setError(caught instanceof Error ? caught.message : "Could not start topo"); }
     finally { setBusy(false); }
   };
 
@@ -254,25 +262,30 @@ export function RockdevMediaPanel({
                     updating={photo.drawing?.previewUpdating ?? false} />
                   <Space direction="vertical" className="site-detail-stack">
                     {photo.drawing?.problems.map((problem) => <ProblemCard key={problem.id} problem={problem} busy={busy}
-                      onEdit={() => openProblem(photo.drawing!, problem)}
-                      onArchive={() => setArchiveTarget({ kind: "PROBLEM", id: problem.id, restore: false })}
-                      onRestore={() => setArchiveTarget({ kind: "PROBLEM", id: problem.id, restore: true })} />)}
+                      onEdit={() => openProblem(photo.id, photo.drawing!, problem)}
+                      onArchive={() => setArchiveTarget({ id: problem.id, restore: false })}
+                      onRestore={() => setArchiveTarget({ id: problem.id, restore: true })} />)}
                     {photo.drawing ? <>
-                      {photo.drawing.problems.length === 0 ? <Typography.Text type="secondary">No problems yet.</Typography.Text> : null}
+                      {!photo.hasTopo ? <Typography.Text type="secondary">No active problems yet.</Typography.Text> : null}
                       <Space wrap>
-                        {photo.drawing.archiveState === "ACTIVE" && photo.drawing.capabilities.canAddProblem ?
+                        {photo.canAddProblem ?
                           <Button type="primary" icon={<Plus size={16} />} disabled={busy || photo.drawing.state !== "ACTIVE"}
-                            onClick={() => openProblem(photo.drawing!)}>Add problem</Button> : null}
-                        {photo.drawing.archiveState === "ACTIVE" && photo.drawing.capabilities.canArchiveTopo ?
-                          <Button danger icon={<Archive size={16} />} disabled={busy}
-                            onClick={() => setArchiveTarget({ kind: "TOPO", id: photo.drawing!.id, restore: false })}>Archive topo</Button> : null}
-                        {photo.drawing.archiveState === "ARCHIVED" && photo.drawing.capabilities.canRestoreTopo ?
-                          <Button icon={<RotateCcw size={16} />} disabled={busy}
-                            onClick={() => setArchiveTarget({ kind: "TOPO", id: photo.drawing!.id, restore: true })}>Restore topo</Button> : null}
+                            onClick={() => openProblem(photo.id, photo.drawing!)}>Add problem</Button> : null}
+                        {photo.hasTopo && photo.drawing.capabilities.canOpenEditor ?
+                          <Button icon={<ExternalLink size={16} />} disabled={busy} onClick={() => {
+                            const active = photo.drawing!.problems.filter((problem) => problem.archiveState === "ACTIVE");
+                            if (active.length === 1) {
+                              const tab = reserveEditorTab();
+                              void launchEditor(active[0]!.id, tab).catch((caught) => {
+                                if (tab && !tab.closed) tab.close();
+                                setError(caught instanceof Error ? caught.message : "Could not open topo editor");
+                              });
+                            } else setEditorChoices(active);
+                          }}>Open topo editor</Button> : null}
                       </Space>
                       {photo.drawing.state === "PENDING_PROVISION" ? <Typography.Text type="secondary">Preparing topo…</Typography.Text> : null}
-                    </> : photo.canStartTopo ? <Button type="primary" ghost icon={<Layers3 size={16} />} loading={busy}
-                      onClick={() => void beginTopo(photo.id)}>Start topo</Button> : null}
+                    </> : photo.canAddProblem ? <Button type="primary" icon={<Plus size={16} />} disabled={busy}
+                      onClick={() => openProblem(photo.id)}>Add problem</Button> : null}
                     {photo.canDelete ? <Button danger icon={<Trash2 size={16} />} disabled={busy}
                       onClick={() => setDeleteTarget(photo.id)}>Delete photo</Button> : null}
                   </Space>
@@ -284,12 +297,12 @@ export function RockdevMediaPanel({
     <Modal title={problemTarget?.problem ? "Edit problem" : "Add problem"} open={problemTarget !== undefined}
       footer={<Space><Button onClick={() => setProblemTarget(undefined)} disabled={busy}>Cancel</Button>
         <Button type="primary" loading={busy} onClick={() => void saveProblem(false)}>Save changes</Button>
-        <Button type="primary" icon={<ExternalLink size={15} />} loading={busy} onClick={() => void saveProblem(true)}>Save and edit line</Button></Space>}
+        <Button type="primary" icon={<ExternalLink size={15} />} loading={busy} onClick={() => void saveProblem(true)}>Save and open topo editor</Button></Space>}
       onCancel={() => { if (!busy) setProblemTarget(undefined); }} destroyOnHidden>
       <Form<LineFields> form={lineForm} layout="vertical"><TopoProblemFields /></Form>
     </Modal>
 
-    <Modal title={`${archiveTarget?.restore ? "Restore" : "Archive"} ${archiveTarget?.kind === "TOPO" ? "topo" : "problem"}`}
+    <Modal title={`${archiveTarget?.restore ? "Restore" : "Archive"} problem`}
       open={archiveTarget !== undefined} okText={archiveTarget?.restore ? "Restore" : "Archive"}
       okButtonProps={{ danger: !archiveTarget?.restore }} confirmLoading={busy} onOk={() => void mutateLifecycle()}
       onCancel={() => { if (!busy) { setArchiveTarget(undefined); archiveForm.resetFields(); } }} destroyOnHidden>
@@ -298,6 +311,21 @@ export function RockdevMediaPanel({
           <Input.TextArea autoFocus rows={4} />
         </Form.Item>
       </Form>
+    </Modal>
+
+    <Modal title="Choose a problem to edit" open={editorChoices !== undefined} footer={null}
+      onCancel={() => setEditorChoices(undefined)} destroyOnHidden>
+      <Space direction="vertical" className="site-detail-stack">
+        {editorChoices?.map((problem) => <Button key={problem.id} icon={<ExternalLink size={15} />}
+          onClick={() => {
+            const tab = reserveEditorTab();
+            setEditorChoices(undefined);
+            void launchEditor(problem.id, tab).catch((caught) => {
+              if (tab && !tab.closed) tab.close();
+              setError(caught instanceof Error ? caught.message : "Could not open topo editor");
+            });
+          }}>{problem.presentationName}</Button>)}
+      </Space>
     </Modal>
 
     <Modal title="Delete photo" open={deleteTarget !== undefined} okText="Delete photo" okButtonProps={{ danger: true }}

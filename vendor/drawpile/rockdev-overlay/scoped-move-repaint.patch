@@ -1,0 +1,83 @@
+diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
+index 5e60692..82dab73 100644
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -225,6 +225,13 @@ MainWindow::MainWindow(bool restoreWindowPosition, bool singleSession)
+ 	// The document (initially empty)
+ 	desktop::settings::Settings &settings = dpApp().settings();
+ 	m_doc = new Document(dpApp().canvasImplementation(), settings, this);
++#ifdef __EMSCRIPTEN__
++	// The first catch-up can arrive before the browser installs scoped controls.
++	// This web build only launches single-session editors through Rockdev.
++	if(m_singleSession) {
++		m_doc->canvas()->setTopomareServerMoveRendering(true);
++	}
++#endif
+ 
+ 	// Set up the main window widgets
+ 	// The central widget consists of a custom status bar and a splitter
+@@ -869,6 +876,9 @@ void MainWindow::handleMouseLeave()
+ 
+ void MainWindow::enableTopomareScopedMode()
+ {
++	if(m_doc && m_doc->canvas()) {
++		m_doc->canvas()->setTopomareServerMoveRendering(true);
++	}
+ 	if(m_topomareScopedMode) {
+ 		return;
+ 	}
+diff --git a/src/libclient/canvas/canvasmodel.cpp b/src/libclient/canvas/canvasmodel.cpp
+index 2f50e79..1322443 100644
+--- a/src/libclient/canvas/canvasmodel.cpp
++++ b/src/libclient/canvas/canvasmodel.cpp
+@@ -2,6 +2,7 @@
+ extern "C" {
+ #include <dpmsg/acl.h>
+ #include <dpmsg/message.h>
++#include <dpmsg/messages.h>
+ }
+ #include "libclient/canvas/acl.h"
+ #include "libclient/canvas/canvasmodel.h"
+@@ -241,7 +242,18 @@ void CanvasModel::disconnectedFromServer()
+ void CanvasModel::handleCommands(int count, const net::Message *msgs)
+ {
+ 	handleMetaMessages(count, msgs);
+-	if(m_paintengine->receiveMessages(false, count, msgs) != 0 && !m_dirty &&
++	int pushed = 0;
++	if(m_topomareServerMoveRendering) {
++		// The scoped server authorizes MoveRect, then sends the canonical command.
++		// The browser's brush-only ACL must still render that accepted command.
++		for(int i = 0; i < count; ++i) {
++			const bool serverMove = msgs[i].type() == DP_MSG_MOVE_RECT;
++			pushed += m_paintengine->receiveMessages(false, 1, msgs + i, serverMove);
++		}
++	} else {
++		pushed = m_paintengine->receiveMessages(false, count, msgs);
++	}
++	if(pushed != 0 && !m_dirty &&
+ 	   net::anyMessageDirtiesCanvas(count, msgs)) {
+ 		emit canvasModified();
+ 	}
+diff --git a/src/libclient/canvas/canvasmodel.h b/src/libclient/canvas/canvasmodel.h
+index ac960c3..9c73c92 100644
+--- a/src/libclient/canvas/canvasmodel.h
++++ b/src/libclient/canvas/canvasmodel.h
+@@ -159,6 +159,10 @@ public:
+ 
+ 	//! Handle a meta/command message received from the server
+ 	void handleCommands(int count, const net::Message *msgs);
++	void setTopomareServerMoveRendering(bool enabled)
++	{
++		m_topomareServerMoveRendering = enabled;
++	}
+ 
+ 	//! Handle a local drawing command (will be put in the local fork)
+ 	void handleLocalCommands(int count, const net::Message *msgs);
+@@ -256,6 +260,7 @@ private:
+ 	uint8_t m_localUserId = 1;
+ 	bool m_dirty = false;
+ 	bool m_compatibilityMode = false;
++	bool m_topomareServerMoveRendering = false;
+ };
+ 
+ }

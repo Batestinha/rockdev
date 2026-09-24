@@ -68,6 +68,12 @@ npm run test:integration:isolated
 MERGIN_ACCEPTANCE_BACKUP_RESTORE_REHEARSAL=1 ops/mergin-acceptance/run.sh
 ```
 
+For the scoped editor Move release, run the [automated browser gate](../../scripts/tests/SCOPED_EDITOR_MOVE.md)
+against the candidate images and again against the staged images. Retain its pixel measurements,
+screenshots, Linux Chromium/Firefox reports, and exact Drawpile image
+digests. Do not activate this release until `scoped-editor-move-gate.mjs` passes. A manual editor
+test does not satisfy the gate.
+
 ## 2. Install production secret files
 
 Set `ROCKDEV_PRODUCTION_SECRET_ROOT` to an absolute directory outside the checkout. The default

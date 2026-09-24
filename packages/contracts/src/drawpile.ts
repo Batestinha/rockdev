@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { Sha256Schema, UuidSchema } from "./common.js";
+import { RockdevEditorPresentationSchema } from "./rockdev-topo.js";
 
 export const ROCKDEV_DRAWPILE_CANONICAL_ORIGIN =
   "https://rockdevdraw.topomare.de" as const;
@@ -112,5 +113,6 @@ export const DrawpileIdentifiedMessageSchema = z
   .object({
     type: z.literal("auth-identified"),
     token: z.string().min(1).max(16_384),
+    presentation: RockdevEditorPresentationSchema.optional(),
   })
   .strict();

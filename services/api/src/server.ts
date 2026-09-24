@@ -1645,6 +1645,16 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
+  server.post("/v6/rockdev/photos/:photoId/problems", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
+      const { photoId } = PhotoParamsSchema.parse(request.params) as { photoId: string };
+      try {
+        const result = await topoWorkflows.createProblemOnPhoto(actor.topomareUserId, photoId,
+          RockdevProblemCreateRequestV2Schema.parse(request.body));
+        return reply.code(result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
   server.post("/v1/rockdev/drawing-documents/:drawingDocumentId/lines", async (request, reply) =>
     authorized(request, reply, "rockdev.topo.draw", async (actor) => {
       const params = DrawingParamsSchema.parse(request.params) as { drawingDocumentId: string };
@@ -1690,6 +1700,14 @@ export function createServer(input: {
       try{return reply.code(201).send(await topoWorkflows.launchEditor({userId:actor.topomareUserId,
         displayName:actor.displayName},problemId,RockdevEditorLaunchRequestSchema.parse(request.body)));}
       catch(error){return domainError(error,reply);}
+    }));
+
+  server.get("/v6/rockdev/editor-launches/:launchId/presentation", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor, credential) => {
+      if (credential.kind !== "BROWSER_SESSION") return reply.code(403).send({ error: "browser_session_required" });
+      const { launchId } = z.object({ launchId: UuidSchema }).strict().parse(request.params);
+      try { return await topoWorkflows.editorPresentation(actor.topomareUserId, launchId); }
+      catch (error) { return domainError(error, reply); }
     }));
 
   server.get("/v6/rockdev/topo-problems/:problemId/editor-lease", async (request, reply) =>

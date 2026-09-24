@@ -7,6 +7,7 @@ import {
   RockdevEditorDoneResponseSchema,
   RockdevEditorLaunchRequestSchema,
   RockdevEditorLaunchResponseSchema,
+  RockdevEditorPresentationSchema,
   RockdevEditorLeaseStatusSchema,
   RockdevPlaceMediaResponseV4Schema,
   RockdevTopoStartResponseV2Schema,
@@ -187,7 +188,8 @@ export class RockdevTopoWorkflowService {
       scopeKind: legacy.scopeKind,
       acceptsNewBoulderMedia: legacy.acceptsNewBoulderMedia,
       boulders: legacy.boulders.map((boulder) => {
-        const archivedTopoCount = boulder.photos.filter((photo) => photo.drawing?.state === "ARCHIVED").length;
+        const archivedTopoCount = boulder.photos.filter((photo) => photo.drawing?.lines.some((line) =>
+          line.state === "ACTIVE" && lineById.get(line.id)?.archived_at)).length;
         return {
           id: boulder.id,
           parentPlaceId: boulder.parentPlaceId,
@@ -197,7 +199,7 @@ export class RockdevTopoWorkflowService {
           createdAt: boulder.createdAt,
           characteristics: "characteristics" in boulder ? boulder.characteristics : [],
           archivedTopoCount,
-          photos: boulder.photos.filter((photo) => query.includeArchived || photo.drawing?.state !== "ARCHIVED").map((photo) => {
+          photos: boulder.photos.map((photo) => {
             const drawing = photo.drawing;
             const presentation = drawing ? drawingById.get(drawing.id) : undefined;
             const revision = drawing ? revisionByDrawing.get(drawing.id) : undefined;
@@ -205,7 +207,8 @@ export class RockdevTopoWorkflowService {
             const commonCapabilities = {
               canAddProblem: legacy.capabilities.canDrawTopo && drawing?.state === "ACTIVE" && !anyHumanEditor,
               canEditProblem: legacy.capabilities.canDrawTopo,
-              canOpenEditor: legacy.capabilities.canDrawTopo && drawing?.state === "ACTIVE",
+              canOpenEditor: legacy.capabilities.canDrawTopo && drawing?.state === "ACTIVE" &&
+                drawing.lines.some((line) => line.state === "ACTIVE" && !lineById.get(line.id)?.archived_at),
               canArchiveProblem: legacy.capabilities.canDrawTopo && !anyHumanEditor,
               canRestoreProblem: legacy.capabilities.canDrawTopo && !anyHumanEditor,
               canArchiveTopo: legacy.capabilities.canDrawTopo && !anyHumanEditor,
@@ -219,6 +222,11 @@ export class RockdevTopoWorkflowService {
               uploadedByCurrentUser: photo.uploadedByCurrentUser,
               canDelete: photo.canDelete && drawing === undefined,
               canStartTopo: photo.canStartTopo,
+              canAddProblem: legacy.capabilities.canDrawTopo && (drawing
+                ? drawing.state === "ACTIVE" && !anyHumanEditor
+                : photo.canStartTopo),
+              hasTopo: drawing?.lines.some((line) => line.state === "ACTIVE" &&
+                !lineById.get(line.id)?.archived_at) ?? false,
               previewKind: revision ? "COMPOSITE" as const : "PHOTO" as const,
               ...(revision ? { currentPreviewRevisionId: revision.id } : {}),
               ...(drawing ? {
@@ -309,6 +317,12 @@ export class RockdevTopoWorkflowService {
       metadataRevision: safeInteger(metadata.metadata_revision, "metadata revision"),
       replayed: result.replayed,
     });
+  }
+
+  async createProblemOnPhoto(actorUserId: string, photoId: string, input: RockdevProblemCreateRequestV2) {
+    const request = RockdevProblemCreateRequestV2Schema.parse(input);
+    const drawing = await this.startTopo(actorUserId, photoId);
+    return this.createProblem(actorUserId, drawing.drawingDocumentId, request);
   }
 
   async updateProblem(actorUserId: string, problemId: string, input: RockdevProblemUpdateRequestV2) {
@@ -407,6 +421,34 @@ export class RockdevTopoWorkflowService {
       }
       throw error;
     } finally { client.release(); }
+  }
+
+  async editorPresentation(actorUserIdInput: string, launchIdInput: string) {
+    const actorUserId = UuidSchema.parse(actorUserIdInput);
+    const launchId = UuidSchema.parse(launchIdInput);
+    const rows = await this.pool.query<{ target_problem_id: string; problem_id: string;
+      drawpile_layer_id: string; stable_code: string; problem_name: string | null }>(`
+      SELECT launch.topo_line_id target_problem_id,line.id problem_id,
+        line.drawpile_layer_id,line.stable_code,line.problem_name
+      FROM rockdev.topo_editor_launches launch
+      JOIN rockdev.topo_lines line ON line.drawing_document_id=launch.drawing_document_id
+      WHERE launch.id=$1 AND launch.actor_user_id=$2 AND launch.cancelled_at IS NULL
+        AND launch.expires_at>clock_timestamp() AND line.state='ACTIVE'
+        AND line.drawpile_layer_id IS NOT NULL
+      ORDER BY line.drawpile_layer_id
+    `, [launchId, actorUserId]);
+    if (rows.rows.length === 0 || !rows.rows.some((row) => row.problem_id === row.target_problem_id)) {
+      throw new RockdevPhotoPolicyError("editor_launch_expired", "Editor launch is no longer active");
+    }
+    return RockdevEditorPresentationSchema.parse({
+      schemaVersion: 1, contract: "topomare.rockdev.editor-presentation.v1",
+      launchId, targetProblemId: rows.rows[0]!.target_problem_id,
+      layers: rows.rows.map((row) => ({
+        problemId: row.problem_id, layerId: Number(row.drawpile_layer_id),
+        stableCode: row.stable_code,
+        presentationName: rockdevProblemPresentationName(row.problem_name, row.stable_code),
+      })),
+    });
   }
 
   async editorStatus(problemIdInput: string) {
@@ -658,8 +700,12 @@ export class RockdevTopoWorkflowService {
           [targetId, actorUserId, request.reason]);
           changed=true;
         } else if (operation === "RESTORE" && row.archived_at) {
-          const drawing=(await client.query<{state:string}>("SELECT state::text FROM rockdev.drawing_documents WHERE id=$1",[drawingId])).rows[0];
-          if(drawing?.state==="ARCHIVED")throw new RockdevPhotoPolicyError("archive_conflict","Restore the topo before restoring an individual problem");
+          const drawing=(await client.query<{state:string}>("SELECT state::text FROM rockdev.drawing_documents WHERE id=$1 FOR UPDATE",[drawingId])).rows[0];
+          if(drawing?.state==="ARCHIVED") {
+            await client.query(`UPDATE rockdev.drawing_documents SET state=pre_archive_state,pre_archive_state=NULL,
+              archived_at=NULL,archived_by=NULL,archive_reason=NULL,restored_at=clock_timestamp(),
+              lifecycle_revision=lifecycle_revision+1 WHERE id=$1`, [drawingId]);
+          }
           await client.query(`UPDATE rockdev.topo_lines SET archived_at=NULL,archived_by=NULL,archive_reason=NULL,
             archived_by_topo=false,lifecycle_revision=lifecycle_revision+1 WHERE id=$1`, [targetId]);
           changed=true;

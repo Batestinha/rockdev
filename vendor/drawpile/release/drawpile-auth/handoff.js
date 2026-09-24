@@ -90,8 +90,21 @@ async function start() {
         Object.keys(result).sort().join("\0") !== "status\0token" ||
         result.status !== "auth" || typeof result.token !== "string"
       ) throw new Error("Rockdev returned an invalid authorization response.");
+      const presentationResponse = await request(
+        `/api/v6/rockdev/editor-launches/${encodeURIComponent(params.get("launch"))}/presentation`,
+      );
+      if (!presentationResponse.ok) {
+        throw new Error("Problem layers could not be loaded. Reopen the editor from Rockdev.");
+      }
+      const presentation = await presentationResponse.json();
+      if (presentation?.schemaVersion !== 1 ||
+          presentation.contract !== "topomare.rockdev.editor-presentation.v1" ||
+          presentation.launchId !== params.get("launch") ||
+          !Array.isArray(presentation.layers) || presentation.layers.length < 1) {
+        throw new Error("Problem layers changed. Reopen the editor from Rockdev.");
+      }
       complete = true;
-      parentWindow.postMessage({ type: "auth-identified", token: result.token }, parentOrigin);
+      parentWindow.postMessage({ type: "auth-identified", token: result.token, presentation }, parentOrigin);
       status.textContent = "Authorized. Returning to Drawpile…";
     } catch (error) {
       fail(error instanceof Error ? error.message : "Drawpile authorization failed.");

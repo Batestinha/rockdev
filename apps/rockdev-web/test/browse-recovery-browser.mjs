@@ -19,6 +19,7 @@ const ids = ['11111111-1111-4111-8111-111111111111', '22222222-2222-4222-8222-22
 const time = '2026-09-22T00:00:00.000Z', counts = {}, requests = [], errors = [];
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const drawingId='33333333-3333-4333-8333-333333333333',problemId='44444444-4444-4444-8444-444444444444';
+const secondProblemId='55555555-5555-4555-8555-555555555555';
 const capabilities={canAddProblem:false,canEditProblem:true,canOpenEditor:true,canArchiveProblem:true,
   canRestoreProblem:true,canArchiveTopo:true,canRestoreTopo:true,canSubmitToCatalog:false};
 let problemName='Fixture problem', description='Start on the low holds', metadataRevision=1;
@@ -81,14 +82,18 @@ const server = createServer(async (request, response) => {
       schemaVersion: 4, contract: 'topomare.rockdev.place-media.v4', placeId: ids[1], scopeKind: 'BOULDER', acceptsNewBoulderMedia: true,
       capabilities: { canAddBoulder: false, canAddPhoto: false, canDrawTopo: true, canCurateCatalog: false },
       boulders: [{ id: ids[1], parentPlaceId: null, name: 'Root 2', source: 'DIRECT', createdAt: time, characteristics: [], archivedTopoCount: topoArchived?1:0,
-        photos: [{ id: ids[0], source: 'DIRECT', capturedAt: time, uploadedByCurrentUser: false, canDelete: false, canStartTopo: false, previewKind: 'PHOTO',
+        photos: [{ id: ids[0], source: 'DIRECT', capturedAt: time, uploadedByCurrentUser: false, canDelete: false, canStartTopo: false,
+          canAddProblem:false,hasTopo:true,previewKind: 'PHOTO',
           drawing:{id:drawingId,state:topoArchived?'ARCHIVED':'ACTIVE',archiveState:topoArchived?'ARCHIVED':'ACTIVE',
             ...(topoArchived?{archivedAt:time,archiveReason:'Fixture archive'}:{}),previewUpdating:false,
             archivedProblemCount:problemArchived?1:0,catalogState:'NOT_LINKED',capabilities,
             problems:[{id:problemId,stableCode:'R001',presentationName:problemName??'Problem R001',problemName,
               description,metadataRevision,characteristics:[],archiveState:problemArchived?'ARCHIVED':'ACTIVE',
               ...(problemArchived?{archivedAt:time,archiveReason:'Fixture archive'}:{}),layerReady:true,
-              editorLease:{state:'AVAILABLE'},catalogState:'NOT_LINKED',capabilities}]}}] }],
+              editorLease:{state:'AVAILABLE'},catalogState:'NOT_LINKED',capabilities},
+              {id:secondProblemId,stableCode:'R002',presentationName:'Second line',problemName:'Second line',
+                description:'Start at the right edge',metadataRevision:1,characteristics:[],archiveState:'ACTIVE',
+                layerReady:true,editorLease:{state:'AVAILABLE'},catalogState:'NOT_LINKED',capabilities}]}}] }],
     }));
     if (url.pathname.endsWith('/preview-authorization')) return send({ photoId: ids[0], previewKind: 'PHOTO', sha256: 'a'.repeat(64),
       url: `${base}/fixture.png`, expiresAt: new Date(Date.now() + 60_000).toISOString() });
@@ -155,18 +160,21 @@ try {
   await click('Save changes');await eventually(()=>has('Synthetic edit rejection'));
   await click('Save changes');await eventually(()=>has('Edited fixture problem'));
   await eventually(()=>evaluate(`document.querySelectorAll('.ant-modal-content').length===0`));
-  for(const [control,confirm,next] of [['Archive problem','Archive','Restore problem'],['Restore problem','Restore','Archive problem'],
-    ['Archive topo','Archive','Restore topo'],['Restore topo','Restore','Archive topo']]) {
+  for(const [control,confirm,next] of [['Archive problem','Archive','Restore problem'],['Restore problem','Restore','Archive problem']]) {
     await click(control);await eventually(()=>evaluate(`Boolean(document.querySelector('textarea#reason'))`));
     await evaluate(`(() => {const input=document.querySelector('textarea#reason');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Isolated fixture lifecycle');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await click(confirm);await eventually(()=>has(next));
     await eventually(()=>evaluate(`document.querySelectorAll('.ant-modal-content').length===0`));
   }
+  await click('Open topo editor');
+  await eventually(()=>has('Choose a problem to edit'));
+  assert.equal(await has('Second line'),true,'The multi-problem editor chooser must name the other problem');
+  assert.equal(await has('PHOTO'),false,'The editor chooser must not present the protected photo as a problem');
   assert.equal(metadataRevision,2);assert.equal(problemArchived,false);assert.equal(topoArchived,false);
-  assert.equal(writes.length,6);
+  assert.equal(writes.length,4);
   assert.deepEqual(errors, []);
   await writeFile(path.join(run, 'report.json'), JSON.stringify({ passed: true, requests, writes, checks: [
-    'flat recovery', 'flat pagination recovery', 'tree recovery', 'tree pagination recovery', 'standalone boulder media recovery', 'preview recovery', 'problem edit recovery', 'problem archive and restore', 'topo archive and restore',
+    'flat recovery', 'flat pagination recovery', 'tree recovery', 'tree pagination recovery', 'standalone boulder media recovery', 'preview recovery', 'problem edit recovery', 'problem archive and restore', 'multi-problem editor chooser',
   ] }, null, 2) + '\n');
   process.stdout.write(JSON.stringify({ passed: true, report: path.join(run, 'report.json'), requests: requests.length }) + '\n');
 } catch (error) {

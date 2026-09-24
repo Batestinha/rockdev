@@ -2021,7 +2021,9 @@ export class RockdevPlaceService {
       EXISTS (SELECT 1 FROM rockdev.photo_submissions submission
         JOIN rockdev.protected_photos photo ON photo.submission_id = submission.id
         JOIN rockdev.drawing_documents drawing ON drawing.photo_id = photo.id
-        WHERE submission.boulder_id = boulder.id AND drawing.archived_at IS NULL) AS has_topos,
+        JOIN rockdev.topo_lines line ON line.drawing_document_id = drawing.id
+        WHERE submission.boulder_id = boulder.id AND submission.archived_at IS NULL
+          AND photo.deleted_at IS NULL AND line.state = 'ACTIVE' AND line.archived_at IS NULL) AS has_topos,
       EXISTS (SELECT 1 FROM rockdev.place_field_assignments_v2 assignment
         WHERE assignment.boulder_id = boulder.id AND assignment.revoked_at IS NULL) AS has_assignments,
       ARRAY(SELECT assignment.actor_user_id::text

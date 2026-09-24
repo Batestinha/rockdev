@@ -3,6 +3,8 @@ import {
   DrawpileIdentifiedMessageSchema,
   DrawpileIdentityResponseSchema,
   DrawpileUsernameSelectedMessageSchema,
+  ROCKDEV_DRAWPILE_CANONICAL_ORIGIN,
+  RockdevEditorPresentationSchema,
 } from "@topomare/rockdev-contracts";
 import { apiRequest, type BrowserSession } from "@topomare/rockdev-web-ui";
 import { Alert, Spin, Typography } from "antd";
@@ -30,7 +32,7 @@ function errorMessage(error: unknown): string {
 
 export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
   const parent = window.parent;
-  const origin = window.location.origin;
+  const parentOrigin = ROCKDEV_DRAWPILE_CANONICAL_ORIGIN;
   const [state, setState] = useState<HandoffState>({ kind: "LOADING" });
   const busy = useRef(false);
   const complete = useRef(false);
@@ -63,7 +65,7 @@ export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
         onMessage = (event: MessageEvent<unknown>) => {
           if (!lifetime.isActive()) return;
           const message = trustedDrawpileAuthenticateMessage(event, {
-            expectedOrigin: origin,
+            expectedOrigin: parentOrigin,
             expectedSource: parent,
             expectedGroup: configuration.group,
           });
@@ -87,12 +89,19 @@ export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
               const result = DrawpileExternalAuthResponseSchema.parse(await response.json());
               if (!lifetime.isActive()) return;
               if (result.status === "auth") {
+                const presentationResponse = await apiRequest(
+                  `/v6/rockdev/editor-launches/${encodeURIComponent(launchId)}/presentation`,
+                  { signal: lifetime.signal },
+                );
+                if (!presentationResponse.ok) throw new Error("Problem layers could not be loaded. Reopen the editor from Rockdev.");
+                const presentation = RockdevEditorPresentationSchema.parse(await presentationResponse.json());
                 const identified = DrawpileIdentifiedMessageSchema.parse({
                   type: "auth-identified",
                   token: result.token,
+                  presentation,
                 });
                 complete.current = true;
-                parent.postMessage(identified, origin);
+                parent.postMessage(identified, parentOrigin);
                 setState({ kind: "COMPLETE" });
                 return;
               }
@@ -118,7 +127,7 @@ export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
           username,
         });
         if (!lifetime.isActive()) return;
-        parent.postMessage(selected, origin);
+        parent.postMessage(selected, parentOrigin);
         setState({ kind: "READY" });
       } catch (error) {
         if (lifetime.isActive()) setState({ kind: "ERROR", message: errorMessage(error) });
@@ -128,7 +137,7 @@ export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
       lifetime.dispose();
       if (onMessage) window.removeEventListener("message", onMessage);
     };
-  }, [configuration, origin, parent]);
+  }, [configuration, parentOrigin, parent]);
 
   if (!configuration.ok) {
     return (

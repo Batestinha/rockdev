@@ -23,6 +23,19 @@ export const RockdevTopoStartResponseV2Schema = RockdevTopoStartResponseSchema;
 export const RockdevProblemNameSchema = z.string().trim().min(1).max(240).nullable();
 export type RockdevProblemName = z.infer<typeof RockdevProblemNameSchema>;
 
+export const RockdevEditorPresentationSchema = z.object({
+  schemaVersion: z.literal(1),
+  contract: z.literal("topomare.rockdev.editor-presentation.v1"),
+  launchId: UuidSchema,
+  targetProblemId: UuidSchema,
+  layers: z.array(z.object({
+    problemId: UuidSchema,
+    layerId: z.number().int().min(2).max(8_388_607),
+    stableCode: z.string().regex(/^R[0-9]{3,}$/u),
+    presentationName: z.string().trim().min(1).max(260),
+  }).strict()).min(1).max(1_000),
+}).strict();
+
 export function rockdevProblemPresentationName(
   problemName: string | null,
   stableCode: string,
@@ -113,6 +126,8 @@ export const RockdevPhotoRecordV4Schema = z.object({
   uploadedByCurrentUser: z.boolean(),
   canDelete: z.boolean(),
   canStartTopo: z.boolean(),
+  canAddProblem: z.boolean().optional(),
+  hasTopo: z.boolean().optional(),
   previewKind: z.enum(["PHOTO", "COMPOSITE"]),
   currentPreviewRevisionId: UuidSchema.optional(),
   drawing: RockdevDrawingRecordV2Schema.optional(),

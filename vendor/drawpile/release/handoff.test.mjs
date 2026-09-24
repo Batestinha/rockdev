@@ -8,6 +8,10 @@ const username = "tm_0000000000000000001";
 const origin = "https://rockdev.topomare.de";
 const parentOrigin = "https://rockdevdraw.topomare.de";
 const launchId = "11111111-1111-4111-8111-111111111111";
+const problemId = "22222222-2222-4222-8222-222222222222";
+const presentation = { schemaVersion: 1, contract: "topomare.rockdev.editor-presentation.v1",
+  launchId, targetProblemId: problemId,
+  layers: [{ problemId, layerId: 257, stableCode: "R000001", presentationName: "North arête" }] };
 
 async function harness(pageOrigin = origin, identityStatus = 200) {
   const messages = [], requests = [], listeners = {};
@@ -21,7 +25,9 @@ async function harness(pageOrigin = origin, identityStatus = 200) {
       requests.push({ path, init });
       return path.endsWith("/identity")
         ? { ok: identityStatus === 200, status: identityStatus, json: async () => ({ username }) }
-        : { ok: true, json: async () => ({ status: "auth", token: "test-signed-token" }) };
+        : path.endsWith("/presentation")
+          ? { ok: true, json: async () => presentation }
+          : { ok: true, json: async () => ({ status: "auth", token: "test-signed-token" }) };
     },
   });
   await new Promise(resolve => setImmediate(resolve));
@@ -43,13 +49,16 @@ test("handoff uses the RockDev host session and accepts only its exact editor pa
   ]) await h.listeners.message(event);
   assert.equal(h.requests.length, 1);
   await h.listeners.message({ origin: parentOrigin, source: h.parent, data });
-  assert.equal(h.requests.length, 2);
+  assert.equal(h.requests.length, 3);
   assert.equal(h.requests[1].init.headers.get("x-topomare-csrf"), "test-csrf");
   assert.deepEqual(JSON.parse(h.requests[1].init.body), {
     username, nonce: "1234", group: "rockdev-drawers", launchId, session: "server",
   });
   assert.equal(h.messages[1].target, parentOrigin);
   assert.equal(h.messages[1].message.token, "test-signed-token");
+  assert.deepEqual(h.messages[1].message.presentation, presentation);
+  assert.equal(h.requests[2].path,
+    `/api/v6/rockdev/editor-launches/${launchId}/presentation`);
 });
 
 test("handoff refuses to request credentials from the drawing host", async () => {

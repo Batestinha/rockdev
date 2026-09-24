@@ -1,0 +1,91 @@
+diff --git a/src/libserver/tests/topomareeditorpolicy.cpp b/src/libserver/tests/topomareeditorpolicy.cpp
+index b776a89..731d428 100644
+--- a/src/libserver/tests/topomareeditorpolicy.cpp
++++ b/src/libserver/tests/topomareeditorpolicy.cpp
+@@ -3,6 +3,7 @@
+ #include "libshared/net/servercmd.h"
+ #include "libshared/util/topomaremove.h"
+ extern "C" {
++#include <dpmsg/acl.h>
+ #include <dpmsg/blend_mode.h>
+ #include <dpmsg/messages.h>
+ }
+@@ -149,7 +150,15 @@ private slots:
+ 				{QStringLiteral("h"), 400}, {QStringLiteral("dx"), 5},
+ 				{QStringLiteral("dy"), 7}}));
+ 		QVERIFY(result.accepted);
+-		DP_MsgMoveRect *move = DP_msg_move_rect_cast(result.messages.at(1).get());
++		QCOMPARE(result.messages.size(), 3);
++		QCOMPARE(result.messages.at(0).type(), DP_MSG_FEATURE_ACCESS_LEVELS);
++		QCOMPARE(DP_message_context_id(result.messages.at(0).get()), 0u);
++		int featureCount = 0;
++		const uint8_t *featureTiers = DP_msg_feature_access_levels_feature_tiers(
++			DP_msg_feature_access_levels_cast(result.messages.at(0).get()),
++			&featureCount);
++		QCOMPARE(featureTiers[DP_FEATURE_REGION_MOVE], uint8_t(DP_ACCESS_TIER_AUTHENTICATED));
++		DP_MsgMoveRect *move = DP_msg_move_rect_cast(result.messages.at(2).get());
+ 		QCOMPARE(DP_msg_move_rect_sx(move), 100);
+ 		QCOMPARE(DP_msg_move_rect_sy(move), 200);
+ 		QCOMPARE(DP_msg_move_rect_tx(move), 105);
+diff --git a/src/libserver/topomareeditorpolicy.cpp b/src/libserver/topomareeditorpolicy.cpp
+index be5f986..8a6822d 100644
+--- a/src/libserver/topomareeditorpolicy.cpp
++++ b/src/libserver/topomareeditorpolicy.cpp
+@@ -2,6 +2,7 @@
+ #include "libserver/topomareeditorpolicy.h"
+ #include "libshared/net/servercmd.h"
+ extern "C" {
++#include <dpmsg/acl.h>
+ #include <dpmsg/blend_mode.h>
+ #include <dpmsg/messages.h>
+ }
+@@ -22,6 +23,16 @@ struct CanonicalDabs {
+ 	bool erase;
+ };
+ 
++void setRouteMoveFeatureTier(int count, uint8_t *tiers, void *)
++{
++	for(int i = 0; i < count; ++i) {
++		tiers[i] = 255;
++	}
++	if(count > DP_FEATURE_REGION_MOVE) {
++		tiers[DP_FEATURE_REGION_MOVE] = DP_ACCESS_TIER_AUTHENTICATED;
++	}
++}
++
+ void setCanonicalDabs(int count, DP_ClassicDab *out, void *user)
+ {
+ 	CanonicalDabs *canonical = static_cast<CanonicalDabs *>(user);
+@@ -227,7 +238,14 @@ TopomareEditorMessageResult sanitizeTopomareEditorMessage(
+ 			x + dx, y + dy, width, height, DP_BLEND_MODE_NORMAL, 255,
+ 			net::Message::setUchars, 0, nullptr));
+ 		state.strokeActive = false;
+-		return accept(mutationMessages(state, std::move(move), true));
++		QVector<net::Message> messages =
++			mutationMessages(state, std::move(move), true);
++		// Replay and export apply Drawpile ACLs to recorded commands. Make
++		// this one feature available before the server-authorized MoveRect;
++		// ingress still rejects every raw scoped-editor mutation.
++		messages.prepend(net::Message::noinc(DP_msg_feature_access_levels_new(
++			0, setRouteMoveFeatureTier, DP_FEATURE_COUNT, nullptr)));
++		return accept(std::move(messages));
+ 	}
+ 	if(intent == QStringLiteral("UNDO") || intent == QStringLiteral("REDO")) {
+ 		if(!exactKeys(input, {QStringLiteral("version"), QStringLiteral("intent")})) {
+diff --git a/src/topomare-command-agent-native/export.cpp b/src/topomare-command-agent-native/export.cpp
+index fc8a288..b77c9cd 100644
+--- a/src/topomare-command-agent-native/export.cpp
++++ b/src/topomare-command-agent-native/export.cpp
+@@ -435,6 +435,12 @@ bool isExactFeaturePolicy(const DP_FeatureTiers &features)
+ {
+ 	const QVector<uint8_t> tiers = exactFeatureTiers();
+ 	for(int feature = 0; feature < DP_FEATURE_COUNT; ++feature) {
++		// The scoped server grants this single ACL feature immediately before
++		// its canonical MoveRect. Older documents retain the original tier.
++		if(feature == DP_FEATURE_REGION_MOVE &&
++		   features.tiers[feature] == DP_ACCESS_TIER_AUTHENTICATED) {
++			continue;
++		}
+ 		if(features.tiers[feature] != DP_AccessTier(tiers.at(feature))) {
+ 			return false;
+ 		}

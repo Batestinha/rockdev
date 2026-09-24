@@ -565,6 +565,14 @@
       }
     },
     {
+      "id": "rockdev.get.v6.editor-launches.by-launchId.presentation",
+      "method": "GET",
+      "routeTemplate": "/v6/rockdev/editor-launches/:launchId/presentation",
+      "parameterPatterns": {
+        "launchId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
       "id": "rockdev.get.v6.map-packs.by-packId",
       "method": "GET",
       "routeTemplate": "/v6/rockdev/map-packs/:packId",
@@ -1238,6 +1246,14 @@
       "method": "POST",
       "routeTemplate": "/v6/rockdev/offline/batches",
       "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v6.photos.by-photoId.problems",
+      "method": "POST",
+      "routeTemplate": "/v6/rockdev/photos/:photoId/problems",
+      "parameterPatterns": {
+        "photoId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
     },
     {
       "id": "rockdev.post.v6.photos.by-photoId.topo",

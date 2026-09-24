@@ -104,6 +104,15 @@ export async function createProblem(drawingDocumentId: string, input: RockdevPro
   return RockdevProblemMutationResponseV2Schema.parse(await response.json());
 }
 
+export async function createProblemOnPhoto(photoId: string, input: RockdevProblemCreateRequestV2) {
+  const request = RockdevProblemCreateRequestV2Schema.parse(input);
+  const response = await apiRequest(`/v6/rockdev/photos/${encodeURIComponent(photoId)}/problems`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
+  });
+  if (!response.ok) throw await responseError(response);
+  return RockdevProblemMutationResponseV2Schema.parse(await response.json());
+}
+
 export async function updateProblem(problemId: string, input: RockdevProblemUpdateRequestV2) {
   const request = RockdevProblemUpdateRequestV2Schema.parse(input);
   const response = await apiRequest(`/v6/rockdev/topo-problems/${encodeURIComponent(problemId)}`, {
