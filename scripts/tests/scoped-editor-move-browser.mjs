@@ -96,8 +96,11 @@ async function editorFromRockdev(page, context, problemName = manifest.problemNa
   await page.getByRole("button", { name: "Open topo editor" }).click();
   await page.getByRole("button", { name: problemName, exact: true }).click();
   const editor = await opened;
-  await editor.getByRole("button", { name: "Start", exact: true }).click({ timeout: 60_000 });
-  await editor.getByRole("button", { name: "Draw", exact: true }).waitFor();
+  const start = editor.getByRole("button", { name: "Start", exact: true });
+  const draw = editor.getByRole("button", { name: "Draw", exact: true });
+  await start.or(draw).first().waitFor({ state: "visible", timeout: 60_000 });
+  if (await start.isVisible()) await start.click();
+  await draw.waitFor();
   await editor.locator("#topomare-opening").waitFor({ state: "hidden", timeout: 60_000 });
   assert.deepEqual((await editor.locator("#topomare-problem-layers li").allTextContents()).sort(),
     [manifest.problemName, manifest.otherProblemName].sort());
