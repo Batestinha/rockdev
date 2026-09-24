@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { describe, it, expect } from "vitest";
-import { canonicalJson, offlineGeologyAssets, OfflineGeologyRegionSchema, GeographicSearchSnapshotSchema, RockdevMapCatalogV3Schema, nationalPackTiles } from "@topomare/rockdev-contracts";
+import { canonicalJson, offlineGeologyAssets, OfflineGeologyRegionSchema, OfflineLnegRegionSchema, MapLayerCatalogSchema, GeographicSearchSnapshotSchema, RockdevMapCatalogV3Schema, nationalPackTiles } from "@topomare/rockdev-contracts";
 import sharp from 'sharp';
 import { planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import { nationalMapCatalog } from "../../../scripts/tests/national-map-catalog-fixture.js";
@@ -83,6 +83,31 @@ describe("selected national portable maps",()=>{
       await writeFile(contextPath,canonicalJson({...packet,revision:'32'}));
       const changed=join(root,'changed');await buildPortableV5(plan,paths,changed,16*1024**2);
       await expect(verifyPortableV5(changed)).rejects.toThrow(/geology.*frozen/);
+    }finally{await rm(root,{recursive:true,force:true});}
+  });
+  it('binds a v7 usage mask and frozen OGC packet while keeping v6 validation',async()=>{
+    const root=await mkdtemp(join(tmpdir(),'lneg-v7-pack-'));
+    try{
+      const input={...request(),schemaVersion:7 as const,layerIds:['lneg-geological-sheets']},releaseId=randomUUID();
+      const layers=MapLayerCatalogSchema.parse({...rasterMapLayers,layers:rasterMapLayers.layers.map(layer=>layer.kind==='GEOLOGY'?{
+        ...layer,offlineAllowed:true,delivery:'LIVE',maximumZoom:15}:layer)});
+      const packet=OfflineLnegRegionSchema.parse({schemaVersion:2,contract:'topomare.rockdev.offline-geology.v2',
+        revision:'7',releaseId,manifestSha256:'d'.repeat(64),bounds:input.bounds,observedAt:'2026-09-24T12:00:00Z',features:[],maps:[]});
+      const context=Buffer.from(canonicalJson(packet)),sha=createHash('sha256').update(context).digest('hex');
+      const plan=planNationalMapPack(catalog,input,randomUUID(),new Date().toISOString(),geography,layers,emptyScanCoverage,
+        {revision:'7',releaseId,manifestSha256:packet.manifestSha256,contextSha256:sha,contextBytes:context.length,assets:[]});
+      expect(plan.files.filter(f=>f.kind==='GEOLOGY_USAGE')).toMatchObject([{path:'geology/usage.pmtiles',sourceSha256:sha}]);
+      const paths:string[]=[];
+      for(const [i,binding] of plan.files.entries()){
+        const path=join(root,String(i));let bytes:Buffer;
+        if(binding.kind==='GEOLOGY_CONTEXT')bytes=context;
+        else if(binding.kind==='GEOGRAPHIC_SEARCH')bytes=Buffer.from(canonicalJson({schemaVersion:5,contract:'topomare.rockdev.geographic-search-pack.v5',snapshot:geography,bounds:input.bounds,entries:[]}));
+        else{bytes=Buffer.alloc(256,i+1);bytes.write('PMTiles');bytes[7]=3;bytes.writeBigUInt64LE(127n,8);bytes.writeBigUInt64LE(1n,16);
+          bytes.writeBigUInt64LE(128n,56);bytes.writeBigUInt64LE(128n,64);bytes[100]=binding.minimumZoom!;bytes[101]=binding.maximumZoom!;}
+        await writeFile(path,bytes);paths.push(path);
+      }
+      const bundle=join(root,'v7');await buildPortableV5(plan,paths,bundle,16*1024**2);
+      expect((await verifyPortableV5(bundle)).manifest).toMatchObject({schemaVersion:7,plan:{geology:{revision:'7'}}});
     }finally{await rm(root,{recursive:true,force:true});}
   });
 

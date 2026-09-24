@@ -46,6 +46,7 @@ export * from "./rockdev-place-inventory.js";
 export * from "./rockdev-national-detector.js";
 
 export * from "./rockdev-national-map-pack.js";
+export * from "./lneg-coverage.js";
 export * from "./rockdev-national-training.js";
 export * from "./rockdev-national-acquisition.js";
 export * from "./rockdev-geology.js";

@@ -900,8 +900,8 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  for(const version of [5,6]){
-  server.post(`/v${version}/rockdev/map-packs`, async (request, reply) =>
+  for(const version of [5,6,7]){
+  if(version===7)server.post(`/v${version}/rockdev/map-packs`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try {

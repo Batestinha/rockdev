@@ -6,13 +6,13 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { PoolClient } from "pg";
-import { canonicalJson, OfflineGeologyRegionSchema, NationalMapPackPlanSchema, nationalPackTiles, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
-import { PublishedRasterReader,publishedMapRowsSql,publishedTileBounds,retainedMapArtifactPath,type PublishedMapRow,loadGeographicRegion, MAX_GEOGRAPHIC_PACK_BYTES, mapDigest, NationalTileError, NationalTileService, planNationalMapPack } from "@topomare/rockdev-map-delivery";
+import { canonicalJson, OfflineGeologyPacketSchema, NationalMapPackPlanSchema, nationalPackTiles, type NationalMapPackPlan } from "@topomare/rockdev-contracts";
+import { PublishedRasterReader,publishedMapRowsSql,publishedTileBounds,retainedMapArtifactPath,compositeLnegPixels,type PublishedMapRow,loadGeographicRegion, MAX_GEOGRAPHIC_PACK_BYTES, mapDigest, NationalTileError, NationalTileService, planNationalMapPack } from "@topomare/rockdev-map-delivery";
 import type { MapPackWorkerConfig } from "./config.js";
 import { buildPortableV5, digestNationalPackFile, verifyPortableV5 } from "./portable-v5.js";
 
 const GIB=1024**3;
-export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v[56]-[a-f0-9-]{36}-(?:\d{1,3}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
+export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v[567]-[a-f0-9-]{36}-(?:\d{1,3}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
 async function exists(path:string):Promise<boolean> {
   try{const s=await lstat(path);if(!s.isFile()||s.isSymbolicLink())throw new Error("Map staging must be a regular file");return true;}
   catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return false;throw e;}
@@ -47,7 +47,7 @@ async function run(command:string,args:string[],root:string,output?:string):Prom
 /** Called under the existing map-store advisory lock. One bounded step allows
  * the host heavy-job dispatcher to admit another workload between invocations. */
 export class NationalMapPackWorker {
-  private version:5|6=6;
+  private version:5|6|7=7;
   constructor(private readonly config:MapPackWorkerConfig) {}
   private path(id:string,part:string|number):string{return join(this.config.dataRoot,`v${this.version}-${id}-${part}.part`);}
   private async event(client:PoolClient,id:string,event:string,detail:unknown={}):Promise<void> {
@@ -66,7 +66,7 @@ export class NationalMapPackWorker {
     await unlink(path);await this.event(client,id,"FILE_REMOVED",evidence);
   }
   private async cleanup(client:PoolClient,id:string):Promise<void> {
-    for(const name of await readdir(this.config.dataRoot))if(name.startsWith(`v5-${id}-`)||name.startsWith(`v6-${id}-`))await this.remove(client,id,join(this.config.dataRoot,name));
+    for(const name of await readdir(this.config.dataRoot))if(name.startsWith(`v5-${id}-`)||name.startsWith(`v6-${id}-`)||name.startsWith(`v7-${id}-`))await this.remove(client,id,join(this.config.dataRoot,name));
   }
   async step(client:PoolClient):Promise<boolean> {
     const expiry=await client.query<{pack_id:string;file_name:string;state:string}>(`SELECT p.pack_id,p.file_name,w.state FROM rockdev.national_map_pack_publications p
@@ -81,7 +81,7 @@ export class NationalMapPackWorker {
     }
     const query=await client.query<{id:string;plan:unknown;plan_sha256:string;attempt:number;completed_files:number}>(`SELECT r.id,r.plan,r.plan_sha256,w.attempt,w.completed_files
       FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id
-      WHERE r.plan->>'schemaVersion' IN ('5','6') AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp() ORDER BY w.updated_at,r.id LIMIT 1`);
+      WHERE r.plan->>'schemaVersion' IN ('5','6','7') AND w.state IN ('QUEUED','BUILDING') AND w.retry_after<=clock_timestamp() ORDER BY w.updated_at,r.id LIMIT 1`);
     const row=query.rows[0];if(!row)return false;
     let plan:NationalMapPackPlan;
     try {
@@ -143,7 +143,7 @@ export class NationalMapPackWorker {
     if(file.kind==='GEOLOGY_CONTEXT'){
       const row=(await client.query('SELECT packet,sha256 FROM rockdev.national_map_pack_geology WHERE pack_id=$1',[plan.packId])).rows[0];
       if(!row||row.sha256!==plan.geology?.contextSha256)throw Error('Frozen geology context is missing');
-      const packet=OfflineGeologyRegionSchema.parse(row.packet),bytes=Buffer.from(canonicalJson(packet));
+      const packet=OfflineGeologyPacketSchema.parse(row.packet),bytes=Buffer.from(canonicalJson(packet));
       if(mapDigest(packet)!==file.sourceSha256||bytes.length!==file.sourceByteSize)throw Error('Frozen geology context changed');
       await admit(root,bytes.length);await writeFile(output,bytes,{flag:'wx',mode:0o600});return true;
     }
@@ -163,7 +163,7 @@ export class NationalMapPackWorker {
       try { await handle.writeFile(bytes); await handle.sync(); } finally { await handle.close(); }
       return true;
     }
-    if(file.kind==="ORTHOPHOTO_MOSAIC"||file.kind==="DERIVED_RASTER"||file.kind==="DERIVED_VALUES") {
+    if(file.kind==="ORTHOPHOTO_MOSAIC"||file.kind==="DERIVED_RASTER"||file.kind==="DERIVED_VALUES"||file.kind==="GEOLOGY_USAGE") {
       const planPath=this.path(plan.packId,"plan"),tilesPath=this.path(plan.packId,"tiles");
       if(await exists(planPath)) {
         if((await lstat(planPath)).size>8*1024**2||await readFile(planPath,"utf8")!==canonicalJson(plan))throw new Error("Staged plan differs from request");
@@ -182,22 +182,30 @@ export class NationalMapPackWorker {
         const service=new NationalTileService(plan.catalog,{get:async()=>undefined,put:async()=>undefined},{archiveRoot:mapRoot});
         const layer=plan.mapLayers.layers.find(l=>l.id===file.layerId);
         const reader=new PublishedRasterReader(artifact=>{if(!this.config.discoveryRoot)throw Error('Discovery map storage is unavailable');return retainedMapArtifactPath(this.config.discoveryRoot,artifact);});
-        const cartaPacket=layer?.kind==='GEOLOGY'?OfflineGeologyRegionSchema.parse((await client.query('SELECT packet FROM rockdev.national_map_pack_geology WHERE pack_id=$1',[plan.packId])).rows[0]?.packet):undefined;
+        const cartaPacket=layer?.kind==='GEOLOGY'?OfflineGeologyPacketSchema.parse((await client.query('SELECT packet FROM rockdev.national_map_pack_geology WHERE pack_id=$1',[plan.packId])).rows[0]?.packet):undefined;
         if(cartaPacket&&mapDigest(cartaPacket)!==plan.geology?.contextSha256)throw Error('Frozen geology context changed');
         for(const [z,x,y] of remaining.slice(0,64)) {
           await admit(root,8*1024**2);
           let bytes:Buffer;
           if(file.kind==='ORTHOPHOTO_MOSAIC')bytes=await service.tile(file.sourceId,file.sourceVersion,z,x,y);
           else if(layer?.kind==='GEOLOGY'){
-            if(!cartaPacket||layer.revision!==cartaPacket.revision)throw Error('Local carta revision differs from the pack');
-            const pixels=Buffer.alloc(256*256*4);
-            for(const sheet of [...cartaPacket.sheets].sort((a,b)=>Number(b.status==='VERIFIED')-Number(a.status==='VERIFIED')||
-              (a.alignmentErrorMetres??Infinity)-(b.alignmentErrorMetres??Infinity)||a.code.localeCompare(b.code))){
-              if(!sheet.tiles||z<sheet.tiles.minimumZoom||z>sheet.tiles.maximumZoom)continue;
-              const tile=await reader.artifactPixels(sheet.tiles.artifact,z,x,y);if(!tile)continue;
-              for(let i=0;i<tile.length;i+=4)if(pixels[i+3]===0&&tile[i+3]!>0)tile.copy(pixels,i,i,i+4);
+            if(!cartaPacket||layer.revision!==cartaPacket.revision)throw Error('Frozen geology revision differs from the pack');
+            if(cartaPacket.schemaVersion===2){
+              const maps=await Promise.all(cartaPacket.maps.map(async map=>({id:map.id,scale:map.scale,footprint:map.footprint,
+                pixels:z>=map.tiles.minimumZoom&&z<=map.tiles.maximumZoom?await reader.artifactPixels(map.tiles.artifact,z,x,y)??null:null})));
+              const result=compositeLnegPixels(z,x,y,cartaPacket.features,maps);
+              bytes=await sharp(file.kind==='GEOLOGY_USAGE'?result.usagePixels:result.pixels,
+                {raw:{width:256,height:256,channels:4}}).png().toBuffer();
+            }else{
+              const pixels=Buffer.alloc(256*256*4);
+              for(const sheet of [...cartaPacket.sheets].sort((a,b)=>Number(b.status==='VERIFIED')-Number(a.status==='VERIFIED')||
+                (a.alignmentErrorMetres??Infinity)-(b.alignmentErrorMetres??Infinity)||a.code.localeCompare(b.code))){
+                if(!sheet.tiles||z<sheet.tiles.minimumZoom||z>sheet.tiles.maximumZoom)continue;
+                const tile=await reader.artifactPixels(sheet.tiles.artifact,z,x,y);if(!tile)continue;
+                for(let i=0;i<tile.length;i+=4)if(pixels[i+3]===0&&tile[i+3]!>0)tile.copy(pixels,i,i,i+4);
+              }
+              bytes=await sharp(pixels,{raw:{width:256,height:256,channels:4}}).png().toBuffer();
             }
-            bytes=await sharp(pixels,{raw:{width:256,height:256,channels:4}}).png().toBuffer();
           }
           else {
             if(!layer||!layer.modality||layer.delivery!=='IMMUTABLE')throw Error('Offline layer binding is invalid');

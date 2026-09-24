@@ -6,10 +6,11 @@ import {useOsmLayers} from './OsmLayerControls.js';
 import {PlaceDiscoverySource} from './PlaceDiscoverySource.js';
 import {MapContextMenu,type MapContextPoint} from './MapContextMenu.js';
 import {LnegSheetLegendDrawer} from './LnegSheetLegendDrawer.js';
+import {LnegMapLegendDrawer} from './LnegMapLegendDrawer.js';
 import {ScanningPlanPanel} from './ScanningPlanPanel.js';
 import type {ScanningCellPreviewSchema,ScanningPlanStatus} from '@topomare/rockdev-contracts';
 import type {z as ScanningZod} from 'zod';
-import type {GeologyContextResponse,MapLayerInspection,PrioritySelectedCell,PriorityRulesStatus} from '@topomare/rockdev-contracts';
+import type {GeologyContextResponse,LnegContextResponse,LnegMapSummary,MapLayerInspection,PrioritySelectedCell,PriorityRulesStatus} from '@topomare/rockdev-contracts';
 import {loadGeologyContext,loadGeologyOutline} from './geology-context-api.js';
 import {usePrioritySelection} from './use-priority-selection.js';
 import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
@@ -106,7 +107,6 @@ import {CharacteristicFilterControl} from "./CharacteristicFilterControl.js";
 import {UnifiedSearchResults} from "./UnifiedSearchResults.js";
 import {workspaceDisplayCatalog} from './workspace-map-layers.js';
 import {readWorkspaceLocation,writeWorkspaceLocation,type BrowseArchive,type BrowseMode,type BrowseSort,type MainView} from './workspace-location.js';
-import {inspectMapLayer} from './useMapLayers.js';
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import { RockdevOfflinePanel, type RockdevMapViewport } from "./RockdevOfflinePanel.js";
 import {TerrainProfileView} from './TerrainProfileView.js';
@@ -318,9 +318,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [placesVisible,setPlacesVisible]=useState(true);
   const [mapContext,setMapContext]=useState<MapContextPoint>();
   const [legendSheetCode,setLegendSheetCode]=useState<string>();
+  const [legendMap,setLegendMap]=useState<LnegMapSummary>();
   const [contextGeology,setContextGeology]=useState<MapLayerInspection>(),[contextGeologyError,setContextGeologyError]=useState<string>();
   const [contextGeologyLoading,setContextGeologyLoading]=useState(false);
-  const [pointGeology,setPointGeology]=useState<GeologyContextResponse['samples'][number]>(),[pointGeologyError,setPointGeologyError]=useState<string>();
+  const [pointGeology,setPointGeology]=useState<LnegContextResponse['samples'][number]|GeologyContextResponse['samples'][number]>(),[pointGeologyError,setPointGeologyError]=useState<string>();
   const [pointGeologyLoading,setPointGeologyLoading]=useState(false);
   const [geologyOutline,setGeologyOutline]=useState<Awaited<ReturnType<typeof loadGeologyOutline>>>();
   const outlineRequest=useRef(0);
@@ -405,13 +406,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);
   useEffect(()=>{if(!mapContext)return;
     setContextGeology(undefined);setContextGeologyError(undefined);setContextGeologyLoading(false);
-    if(offline.online&&!raster.catalog){setContextGeologyError('Geological map catalog is unavailable.');return;}
+    if(offline.online)return;
     const controller=new AbortController();setContextGeologyLoading(true);
-    void (async()=>offline.online?inspectMapLayer('lneg-geological-sheets',raster.catalog!.layers.find(l=>l.id==='lneg-geological-sheets')?.revision??'0',[mapContext.coordinate],undefined,controller.signal):inspectOfflineCartas([mapContext.coordinate]))()
+    void Promise.resolve(inspectOfflineCartas([mapContext.coordinate]))
       .then(result=>{if(!controller.signal.aborted)setContextGeology(result);})
       .catch(error=>{if(!controller.signal.aborted)setContextGeologyError(error instanceof Error?error.message:'Geological context unavailable');})
       .finally(()=>{if(!controller.signal.aborted)setContextGeologyLoading(false);});return()=>controller.abort();
-  },[mapContext,offline.online,raster.catalog?.layers.find(l=>l.id==='lneg-geological-sheets')?.revision]);
+  },[mapContext,offline.online]);
   useEffect(()=>{if(!mapContext)return;
     setPointGeology(undefined);setPointGeologyError(undefined);setPointGeologyLoading(false);
     const controller=new AbortController();setPointGeologyLoading(true);
@@ -1360,7 +1361,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     </section>:null}
     {rasterSource?<Alert type="info" message="Candidate source is pinned" action={<Button size="small" onClick={()=>setRasterSource(undefined)}>Use current</Button>}/>:null}
     <RasterLayerPanel compact layers={raster.layers} states={raster.states} onChange={raster.setStates}
-      onOpenSheet={setLegendSheetCode}
+      {...(viewport?{viewport}:{})} onOpenMap={setLegendMap}
       threeD={effectiveViewMode==='GOOGLE_3D'} online={offline.online} error={raster.error??rasterTileError}
       inspection={raster.inspection} inspecting={raster.inspecting} inspectLayer={raster.inspectLayer}
       onInspect={id=>{setViewMode('DGT_2D');setCanvasTool('INSPECT');setTerrainTool('NONE');raster.setInspectLayer(id);}}/>
@@ -1470,7 +1471,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         <Alert className="rockdev-alert" type="warning" showIcon
           message="Place hierarchy feed is unavailable" description={placeFeedError} />
       ) : null}
-      {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} onOpenSheet={setLegendSheetCode} {...(contextGeology?{geology:contextGeology}:{})}
+      {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} onOpenSheet={setLegendSheetCode} onOpenMap={setLegendMap} {...(contextGeology?{geology:contextGeology}:{})}
         onHighlightUnit={unit=>{const request=++outlineRequest.current;setPointGeologyError(undefined);
           void (async()=>offline.online?loadGeologyOutline(unit):offlineGeologyOutline(unit))().then(value=>{
             if(request===outlineRequest.current){setGeologyOutline(value);closeMapContext();}
@@ -1487,6 +1488,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           .then(()=>setActionStatus('Coordinates copied.')).catch(()=>setActionStatus(`Coordinates: ${mapContext.coordinate[1].toFixed(6)}, ${mapContext.coordinate[0].toFixed(6)}`));}},
       ]}/>:null}
       <LnegSheetLegendDrawer code={legendSheetCode} onClose={()=>setLegendSheetCode(undefined)}/>
+      <LnegMapLegendDrawer map={legendMap} onClose={()=>setLegendMap(undefined)}/>
       <div ref={mapWorkspace} className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}>
         {mainView==='browse'?<PlaceInventory online={offline.online} offlinePlaces={offlinePlaces} query={query}
           {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}

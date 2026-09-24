@@ -5,7 +5,7 @@ import { MapLayerCatalogSchema, MapLayerQuerySchema, MapLayerInspectionSchema,
 import type { DatabasePool } from "../database.js";
 import { DiscoveryArtifactStore } from "./discovery-artifact-store.js";
 import { discoveryFail } from "./discovery-support.js";
-import {LnegMapService,LNEG_LAYER_ID} from './lneg-map-service.js';
+import {LnegLocationService} from './lneg-location-service.js';
 
 const definitions = [
   {id:"discovery-imagery",title:"Discovery source imagery",kind:"IMAGERY",modality:"VISUAL"},
@@ -32,10 +32,10 @@ export class MapLayerService {
   private readonly reader=new PublishedRasterReader(artifact=>this.store.path(artifact));
   private readonly tiles=new Map<string,Buffer>();
   private readonly pending=new Map<string,Promise<Buffer>>();
-  readonly lneg:LnegMapService;
+  readonly lneg:LnegLocationService;
   private active=0;
   private readonly waiting:(()=>void)[]=[];
-  constructor(private readonly pool:Pick<DatabasePool,"query">) {this.lneg=new LnegMapService(pool);}
+  constructor(private readonly pool:Pick<DatabasePool,"query">) {this.lneg=new LnegLocationService(pool);}
 
   private definition(id:string) {
     const value=definitions.find(d=>d.id===id);
@@ -47,7 +47,6 @@ export class MapLayerService {
     try{return await work();}finally{const next=this.waiting.shift();if(next)next();else this.active--;}
   }
   async revision() {return String((await this.pool.query("SELECT coalesce(max(revision),0)::text revision FROM rockdev.discovery_map_publications")).rows[0]!.revision);}
-  async geologyLegend(){return this.admit(()=>this.lneg.legend());}
   private async rows(bounds:readonly number[],revision:string,modality:string,sourceSha?:string,limit=128):Promise<Row[]> {
     revisionSchema.parse(revision);
     const result=await this.pool.query(publishedMapRowsSql,
@@ -89,8 +88,6 @@ export class MapLayerService {
   }
   async tile(id:string,revision:string,z:number,x:number,y:number,values=false,sourceSha?:string) {
     revisionSchema.parse(revision);
-    if(id===LNEG_LAYER_ID){if(values||sourceSha)discoveryFail('map_values_unavailable','Geological sheets are display images');
-      return this.admit(()=>this.lneg.tile(revision,z,x,y));}
     await this.checkRevision(revision);
     const definition=this.definition(id);revisionSchema.parse(revision);
     if(!Number.isInteger(z)||z<13||z>19||!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=2**z||y>=2**z)
@@ -107,7 +104,6 @@ export class MapLayerService {
   }
   async inspect(id:string,revision:string,coordinates:[number,number][],sourceSha?:string) {
     revisionSchema.parse(revision);
-    if(id===LNEG_LAYER_ID)return this.admit(()=>this.lneg.inspect(revision,coordinates));
     await this.checkRevision(revision);
     const definition=this.definition(id);revisionSchema.parse(revision);
     if(coordinates.length<1||coordinates.length>64)discoveryFail("map_sample_budget","Choose at most 64 sample points");
