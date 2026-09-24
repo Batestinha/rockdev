@@ -1,0 +1,98 @@
+diff --git a/src/topomare-command-agent-native/provision.cpp b/src/topomare-command-agent-native/provision.cpp
+--- a/src/topomare-command-agent-native/provision.cpp
++++ b/src/topomare-command-agent-native/provision.cpp
+@@ -188,6 +188,27 @@
+ 	return true;
+ }
+ 
++bool isKnownClobberedMoveFeaturePolicy(const DP_FeatureTiers &features)
++{
++	// An earlier scoped Move message set every unrelated feature to 255.
++	// Accept only that exact historical signature for a one-time repair.
++	for(int feature = 0; feature < DP_FEATURE_COUNT; ++feature) {
++		const uint8_t expected = feature == DP_FEATURE_REGION_MOVE
++			? uint8_t(DP_ACCESS_TIER_AUTHENTICATED) : uint8_t(255);
++		if(uint8_t(features.tiers[feature]) != expected) {
++			return false;
++		}
++	}
++	for(int limit = 0; limit < DP_FEATURE_LIMIT_COUNT; ++limit) {
++		for(int tier = 0; tier < DP_ACCESS_TIER_COUNT; ++tier) {
++			if(features.limits[limit][tier] != -1) {
++				return false;
++			}
++		}
++	}
++	return true;
++}
++
+ bool isExactLayerPresentation(const canvas::LayerListItem &layer)
+ {
+ 	return layer.opacity == 1.0f && layer.blend == DP_BLEND_MODE_NORMAL &&
+@@ -787,7 +808,8 @@
+ 	const QString *backgroundBlobSha256 = nullptr,
+ 	const QString *bootstrapContractSha256 = nullptr,
+ 	bool allowActiveExportCut = false,
+-	const ContributionRequest *repairableContribution = nullptr)
++	const ContributionRequest *repairableContribution = nullptr,
++	bool allowKnownClobberedMoveFeaturePolicy = false)
+ {
+ 	if(!document.canvas() || !document.client()->isFullyCaughtUp() ||
+ 	   !document.client()->isAuthenticated()) {
+@@ -927,7 +949,10 @@
+ 			routeStableCodes.insert(stableCode);
+ 		}
+ 	}
+-	if(!isExactFeaturePolicy(document.canvas()->aclState()->featureTiers())) {
++	const DP_FeatureTiers features = document.canvas()->aclState()->featureTiers();
++	if(!isExactFeaturePolicy(features) &&
++	   !(allowKnownClobberedMoveFeaturePolicy &&
++		 isKnownClobberedMoveFeaturePolicy(features))) {
+ 		return sessionContractMismatch(error, "feature policy");
+ 	}
+ 	const QImage layerImage =
+@@ -2829,17 +2854,41 @@
+ 	LoginState state;
+ 	bool activeCut = false;
+ 	if(!joinExportSession(
+-		   document, request, accountPassword, state, error) ||
+-	   !verifySessionContract(
++		   document, request, accountPassword, state, error)) {
++		return false;
++	}
++	const bool repairMovePolicy = isKnownClobberedMoveFeaturePolicy(
++		document.canvas()->aclState()->featureTiers());
++	if(!verifySessionContract(
+ 		   document, request.sessionAlias, request.photoLayerId,
+ 		   request.backgroundPixelSha256, request.adminDescriptionSha256,
+ 		   false, nullptr, error, nullptr, true, true,
+ 		   &request.backgroundBlobSha256,
+-		   &request.bootstrapContractSha256, true) ||
++		   &request.bootstrapContractSha256, true, nullptr,
++		   repairMovePolicy) ||
+ 	   !verifyExactExportLayers(document, request, error) ||
+ 	   !gainExportOperatorAuthority(
+ 		   document, state, operatorPassword, error)) {
+ 		return false;
++	}
++	if(repairMovePolicy) {
++		document.sendFeatureAccessLevelChange(exactFeatureTiers());
++		if(!waitUntil(
++			   [&document] {
++				   return document.client()->uploadQueueBytes() == 0 &&
++					  isExactFeaturePolicy(
++						  document.canvas()->aclState()->featureTiers());
++			   }, COMMAND_TIMEOUT_MSEC, error,
++			   QStringLiteral("Move feature policy repair timed out")) ||
++		   !syncSessionDurably(document, state, error) ||
++		   !verifySessionContract(
++			   document, request.sessionAlias, request.photoLayerId,
++			   request.backgroundPixelSha256, request.adminDescriptionSha256,
++			   false, nullptr, error, nullptr, true, true,
++			   &request.backgroundBlobSha256,
++			   &request.bootstrapContractSha256, true)) {
++			return false;
++		}
+ 	}
+ #ifdef TOPOMARE_COMMAND_AGENT_NATIVE_TEST_HOOKS
+ 	const bool forceDirectSealTest =

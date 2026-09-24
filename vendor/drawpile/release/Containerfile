@@ -21,6 +21,7 @@ COPY vendor/drawpile/rockdev-overlay/scoped-style-move.patch /tmp/rockdev-scoped
 COPY vendor/drawpile/rockdev-overlay/scoped-presentation-move-v2.patch /tmp/rockdev-scoped-presentation-move-v2.patch
 COPY vendor/drawpile/rockdev-overlay/scoped-move-repaint.patch /tmp/rockdev-scoped-move-repaint.patch
 COPY vendor/drawpile/rockdev-overlay/scoped-move-acl-replay.patch /tmp/rockdev-scoped-move-acl-replay.patch
+COPY vendor/drawpile/rockdev-overlay/scoped-move-policy-recovery.patch /tmp/rockdev-scoped-move-policy-recovery.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
@@ -45,12 +46,15 @@ RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-scoped-move-repaint.patch \
     && git apply --check /tmp/rockdev-scoped-move-acl-replay.patch \
     && git apply /tmp/rockdev-scoped-move-acl-replay.patch \
+    && git apply --check /tmp/rockdev-scoped-move-policy-recovery.patch \
+    && git apply /tmp/rockdev-scoped-move-policy-recovery.patch \
     && rm /tmp/rockdev-integration.patch /tmp/rockdev-contribution-replay.patch \
       /tmp/rockdev-revision-checkpoint.patch /tmp/rockdev-scoped-editor.patch \
       /tmp/rockdev-automatic-browser-auth.patch /tmp/rockdev-native-cli-argv.patch \
       /tmp/rockdev-scoped-layer-selection.patch /tmp/rockdev-scoped-gestures.patch \
       /tmp/rockdev-scoped-style-move.patch /tmp/rockdev-scoped-presentation-move-v2.patch \
-      /tmp/rockdev-scoped-move-repaint.patch /tmp/rockdev-scoped-move-acl-replay.patch
+      /tmp/rockdev-scoped-move-repaint.patch /tmp/rockdev-scoped-move-acl-replay.patch \
+      /tmp/rockdev-scoped-move-policy-recovery.patch
 
 FROM integrated-source AS server-build
 RUN --network=none cmake --preset linux-release-qt5-server-make \

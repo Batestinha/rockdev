@@ -10,7 +10,7 @@ index b776a89..731d428 100644
  #include <dpmsg/blend_mode.h>
  #include <dpmsg/messages.h>
  }
-@@ -149,7 +150,15 @@ private slots:
+@@ -149,7 +150,20 @@ private slots:
  				{QStringLiteral("h"), 400}, {QStringLiteral("dx"), 5},
  				{QStringLiteral("dy"), 7}}));
  		QVERIFY(result.accepted);
@@ -23,6 +23,11 @@ index b776a89..731d428 100644
 +			DP_msg_feature_access_levels_cast(result.messages.at(0).get()),
 +			&featureCount);
 +		QCOMPARE(featureTiers[DP_FEATURE_REGION_MOVE], uint8_t(DP_ACCESS_TIER_AUTHENTICATED));
++		for(int feature = 0; feature < featureCount; ++feature) {
++			QVERIFY(featureTiers[feature] != 255);
++		}
++		QCOMPARE(featureTiers[DP_FEATURE_PUT_IMAGE], uint8_t(DP_ACCESS_TIER_OPERATOR));
++		QCOMPARE(featureTiers[DP_FEATURE_RESIZE], uint8_t(DP_ACCESS_TIER_OPERATOR));
 +		DP_MsgMoveRect *move = DP_msg_move_rect_cast(result.messages.at(2).get());
  		QCOMPARE(DP_msg_move_rect_sx(move), 100);
  		QCOMPARE(DP_msg_move_rect_sy(move), 200);
@@ -39,14 +44,22 @@ index be5f986..8a6822d 100644
  #include <dpmsg/blend_mode.h>
  #include <dpmsg/messages.h>
  }
-@@ -22,6 +23,16 @@ struct CanonicalDabs {
+@@ -22,6 +23,24 @@ struct CanonicalDabs {
  	bool erase;
  };
  
 +void setRouteMoveFeatureTier(int count, uint8_t *tiers, void *)
 +{
 +	for(int i = 0; i < count; ++i) {
-+		tiers[i] = 255;
++		tiers[i] = DP_ACCESS_TIER_AUTHENTICATED;
++	}
++	for(DP_Feature feature : {
++			DP_FEATURE_PUT_IMAGE, DP_FEATURE_RESIZE, DP_FEATURE_BACKGROUND,
++			DP_FEATURE_EDIT_LAYERS, DP_FEATURE_OWN_LAYERS,
++			DP_FEATURE_CREATE_ANNOTATION, DP_FEATURE_TIMELINE}) {
++		if(int(feature) < count) {
++			tiers[int(feature)] = DP_ACCESS_TIER_OPERATOR;
++		}
 +	}
 +	if(count > DP_FEATURE_REGION_MOVE) {
 +		tiers[DP_FEATURE_REGION_MOVE] = DP_ACCESS_TIER_AUTHENTICATED;
