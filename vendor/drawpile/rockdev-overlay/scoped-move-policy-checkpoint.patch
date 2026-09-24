@@ -1,0 +1,16 @@
+diff --git a/src/topomare-command-agent-native/provision.cpp b/src/topomare-command-agent-native/provision.cpp
+--- a/src/topomare-command-agent-native/provision.cpp
++++ b/src/topomare-command-agent-native/provision.cpp
+@@ -172,6 +172,12 @@
+ {
+ 	const QVector<uint8_t> tiers = exactFeatureTiers();
+ 	for(int feature = 0; feature < DP_FEATURE_COUNT; ++feature) {
++		// A scoped Move makes this one feature available to the authenticated
++		// route editor. All other features retain the provisioned policy.
++		if(feature == DP_FEATURE_REGION_MOVE &&
++		   features.tiers[feature] == DP_ACCESS_TIER_AUTHENTICATED) {
++			continue;
++		}
+ 		if(features.tiers[feature] != DP_AccessTier(tiers.at(feature))) {
+ 			return false;
+ 		}
