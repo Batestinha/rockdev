@@ -3,6 +3,36 @@ import {OfflineGeologyRegionSchema,OfflineGeologyBindingSchema,canonicalJson,off
 import type {DatabasePool} from '../database.js';
 import {LocalCartaService} from './lneg-carta-service.js';
 import {discoveryDigest} from './discovery-support.js';
+import {OfflineLnegRegionSchema,offlineLnegAssets,type OfflineLnegRegion} from '@topomare/rockdev-contracts';
+import {lnegCoverage} from './lneg-ogc-coverage.js';
+import {LnegLocationService} from './lneg-location-service.js';
+
+export async function freezeOfflineLneg(db:Pick<DatabasePool,'query'>,bounds:OfflineLnegRegion['bounds']){
+  const service=new LnegLocationService(db),current=await service.current();
+  if(!current)throw Error('No local LNEG raster release is active');
+  const release=(await db.query<{manifest_sha256:string}>(`SELECT manifest_sha256 FROM rockdev.lneg_raster_releases WHERE id=$1`,[current.id])).rows[0]!;
+  const coverage=await Promise.all(([50000,200000,1000000] as const).map(scale=>lnegCoverage.forBounds(bounds,scale)));
+  const features=coverage.flatMap(value=>value.features.map(f=>({unit:f.unit,geometry:f.geometry})));
+  const summaries=[];
+  for(let page=1;page<=4;page++){
+    const response=await service.legends({...bounds,page});summaries.push(...response.maps);
+    if(summaries.length>=response.total)break;
+  }
+  if(summaries.length>64)throw Error('Choose a smaller extent with at most 64 local geology maps');
+  const maps=[];
+  for(const summary of summaries){const response=await service.map(summary.id,summary.revision);
+    if(!response.map.rights.offlineAllowed)throw Error(`${summary.title} cannot be included in an offline bundle`);
+    maps.push(response.map);
+  }
+  const packet=OfflineLnegRegionSchema.parse({schemaVersion:2,contract:'topomare.rockdev.offline-geology.v2',
+    revision:current.revision,releaseId:current.id,manifestSha256:release.manifest_sha256,bounds,
+    observedAt:coverage[0]!.observedAt,features,maps});
+  const contextBytes=Buffer.byteLength(canonicalJson(packet));
+  if(contextBytes>32*1024**2)throw Error('Choose a smaller extent to retain complete OGC geology boundaries');
+  const binding=OfflineGeologyBindingSchema.parse({revision:packet.revision,releaseId:packet.releaseId,
+    manifestSha256:packet.manifestSha256,contextSha256:discoveryDigest(packet),contextBytes,assets:offlineLnegAssets(packet)});
+  return {packet,binding};
+}
 
 function text(properties:Record<string,unknown>|undefined,key:string):string|null{
   const value=Object.entries(properties??{}).find(([name])=>name===key||name.endsWith(`.${key}`))?.[1];

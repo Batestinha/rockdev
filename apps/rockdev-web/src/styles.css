@@ -87,6 +87,9 @@ body {
 .lneg-legend-items { max-height: 180px; overflow-y: auto; display: grid; gap: 3px; }
 .lneg-legend-items span { display: flex; align-items: center; gap: 7px; }
 .lneg-legend-items img { width: 20px; height: 20px; object-fit: contain; }
+.lneg-map-list { max-height: 250px; overflow-y: auto; display: grid; gap: 6px; }
+.lneg-map-list > div { display: grid; }
+.lneg-printed-legend { display: block; max-width: 100%; height: auto; margin: 12px 0 24px; border: 1px solid #dce4de; }
 .lneg-sheet-view { display: grid; grid-template-columns: minmax(240px,1fr) minmax(0,1.5fr); gap: 16px; height: 100%; }
 .lneg-sheet-explanation { overflow: auto; padding-right: 4px; }
 .lneg-sheet-explanation ul { padding-left: 20px; }
