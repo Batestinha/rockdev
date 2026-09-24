@@ -1,9 +1,11 @@
 import {createReadStream} from 'node:fs';
+import {readFile} from 'node:fs/promises';
 import sharp from 'sharp';
 import {z} from 'zod';
 import {PublishedRasterReader,publishedTileBounds,compositeLnegPixels} from '@topomare/rockdev-map-delivery';
 import {DiscoveryArtifactSchema,geologyContains,LnegBoundsSchema,LnegContextRequestSchema,LnegContextResponseSchema,
   LnegLegendsRequestSchema,LnegLegendsResponseSchema,LnegLocalMapSchema,LnegMapSummarySchema,LnegRasterReleaseSchema,
+  LnegScaleSchema,
   MapLayerDescriptorSchema,type LnegLocalMap,type LnegMapSummary} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {DiscoveryArtifactStore} from './discovery-artifact-store.js';
@@ -28,6 +30,20 @@ const asMap=(row:MapRow):LnegLocalMap=>LnegLocalMapSchema.parse({...row.metadata
 export async function importLnegRasterRelease(pool:DatabasePool,raw:unknown,store=new DiscoveryArtifactStore()){
   const packet=LnegRasterReleaseSchema.parse(raw),{id,manifestSha256,...content}=packet;
   if(discoveryDigest(content)!==manifestSha256)discoveryFail('lneg_release_digest','LNEG raster manifest changed');
+  await store.verify(packet.coverageAudit);
+  if(packet.coverageAudit.byteSize>16*1024**2)discoveryFail('lneg_coverage_audit_budget','LNEG coverage audit exceeds 16 MiB');
+  const audit=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.rockdev.lneg-coverage-audit.v1'),
+    observedAt:z.string().datetime({offset:true}),maps:z.array(z.object({id:z.string(),scale:LnegScaleSchema,
+      matched:z.boolean(),featureCount:z.number().int().nonnegative()}).passthrough()).max(500),
+    deferred:z.array(z.object({id:z.string(),matched:z.boolean()}).passthrough()).max(500)}).passthrough()
+    .parse(JSON.parse(await readFile(await store.path(packet.coverageAudit),'utf8')));
+  if(audit.observedAt!==packet.coverageObservedAt||audit.deferred.some(item=>item.matched))
+    discoveryFail('lneg_coverage_audit','LNEG coverage audit is incomplete or has required deferred maps');
+  const audited=new Map(audit.maps.map(item=>[item.id,item]));
+  if(packet.maps.some(map=>audited.get(map.id)?.scale!==map.scale||!audited.get(map.id)?.matched))
+    discoveryFail('lneg_coverage_audit','Published map lacks matching OGC coverage evidence');
+  if(new Set(packet.maps.map(map=>map.scale)).size!==3)
+    discoveryFail('lneg_release_scales','A raster release requires all three LNEG scales');
   const reader=new PublishedRasterReader(a=>store.path(a));
   for(const map of packet.maps){
     for(const original of map.originals)await store.verify(original.artifact);
