@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { reconcilePlaceGroups } from "./place-grouping.js";
 import {
   canonicalJson,
   CharacteristicReadValueSchema,
@@ -1098,6 +1099,7 @@ export class RockdevPhotoService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       await this.lockMutation(client, actorUserId, request.mutationId);
       const replay = await client.query<{
         id: string;
@@ -1241,6 +1243,7 @@ export class RockdevPhotoService {
         brushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY",
         idempotencyKey: `drawpile-layer:${line.id}`,
       });
+      await reconcilePlaceGroups(client,actorUserId,request.mutationId);
       await client.query("COMMIT");
       return response;
     } catch (error) {

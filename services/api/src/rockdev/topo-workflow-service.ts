@@ -26,6 +26,7 @@ import {
 import { z } from "zod";
 import type { DatabasePool } from "../database.js";
 import { RockdevPhotoPolicyError, RockdevPhotoService, type RockdevMediaGateway } from "./photo-service.js";
+import { reconcilePlaceGroups } from "./place-grouping.js";
 
 type ArchiveTarget = "PROBLEM" | "TOPO";
 type ArchiveOperation = "ARCHIVE" | "RESTORE";
@@ -659,6 +660,7 @@ export class RockdevTopoWorkflowService {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
       const replay = (await client.query<{ request_sha256: string; response_snapshot: unknown }>(`
         SELECT request_sha256,response_snapshot FROM rockdev.topo_lifecycle_mutations
         WHERE actor_user_id=$1 AND mutation_id=$2
@@ -758,6 +760,7 @@ export class RockdevTopoWorkflowService {
         WHERE NOT EXISTS(SELECT 1 FROM rockdev.outbox pending
           WHERE pending.topic='drawing.revision.reconcile' AND pending.aggregate_id=$1
             AND pending.delivered_at IS NULL)`, [drawingId,actorUserId,request.mutationId]);
+      if(changed)await reconcilePlaceGroups(client,actorUserId,request.mutationId);
       await client.query("COMMIT");
       return response;
     } catch (error) {

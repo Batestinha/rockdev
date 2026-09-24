@@ -53,6 +53,7 @@ export class RockdevPromotionError extends Error {
     readonly code: RockdevPromotionErrorCode,
     message: string,
     readonly accessReason?: string,
+    readonly counts?:{includedBoulders:number;excludedBoulders:number},
   ) {
     super(message);
   }
@@ -96,6 +97,9 @@ interface PromotionV2Graph {
   selectedAggregateRevision: number;
   ancestors: Array<{ place: RockdevPromotionPlace; updatedAt: Date }>;
   subtree: Array<{ place: RockdevPromotionPlace; updatedAt: Date }>;
+  includedBoulders: number;
+  excludedBoulders: number;
+  eligibilitySha256: string;
 }
 
 interface PlaceCharacteristicRow {
@@ -127,9 +131,10 @@ export class RockdevPromotionService {
   async readiness(actorUserId:string,placeId:string) {
     UuidSchema.parse(placeId);await this.requireCurate(UuidSchema.parse(actorUserId));
     const client=await this.pool.connect();
+    let graph:PromotionV2Graph|undefined;
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query('SET LOCAL statement_timeout=8000');
-      const graph=await this.loadPlacePromotionGraph(client,placeId,false);
+      graph=await this.loadPlacePromotionGraph(client,placeId,false);
       const media=derivePlacePromotionMedia(await loadPlacePromotionMedia(client,
         graph.subtree.filter(row=>row.place.kind==='BOULDER').map(row=>row.place.placeId)),'MEMBERS');
       const ordered=[...graph.ancestors,...graph.subtree];
@@ -139,10 +144,13 @@ export class RockdevPromotionService {
       const blockers=changes>80||provenance>100?[{code:'proposal_limit',message:'Choose a smaller subtree; this proposal exceeds the Catalog limit.'}]:[];
       await client.query('COMMIT');
       return PlacePromotionReadinessSchema.parse({placeId,ready:!blockers.length,blockers,places,photos:media.media.photos.length,
-        verifiedTopos:media.media.exports.length,changes,checkedAt:new Date().toISOString()});
+        verifiedTopos:media.media.exports.length,changes,includedBoulders:graph.includedBoulders,
+        excludedBoulders:graph.excludedBoulders,checkedAt:new Date().toISOString()});
     }catch(error){await client.query('ROLLBACK');
       if(error instanceof RockdevPromotionError&&error.code==='snapshot_not_ready')return PlacePromotionReadinessSchema.parse({
-        placeId,ready:false,blockers:[{code:error.code,message:error.message}],places:0,photos:0,verifiedTopos:0,changes:0,checkedAt:new Date().toISOString()});
+        placeId,ready:false,blockers:[{code:error.code,message:error.message}],places:0,photos:0,verifiedTopos:0,
+        changes:0,includedBoulders:error.counts?.includedBoulders??graph?.includedBoulders??0,
+        excludedBoulders:error.counts?.excludedBoulders??graph?.excludedBoulders??0,checkedAt:new Date().toISOString()});
       throw error;
     }finally{client.release();}
   }
@@ -262,6 +270,9 @@ export class RockdevPromotionService {
         visibility: request.visibility,
         ancestorChain: graph.ancestors.map((entry) => entry.place),
         subtree: graph.subtree.map((entry) => entry.place),
+        includedBoulders:graph.includedBoulders,
+        excludedBoulders:graph.excludedBoulders,
+        eligibilitySha256:graph.eligibilitySha256,
         media: media.media,
         access:promotionAccess.access,
         envelope,
@@ -432,6 +443,9 @@ export class RockdevPromotionService {
         throw new RockdevPromotionError("snapshot_not_ready","create a current snapshot that binds its media before submitting");
       }
       const graph = await this.loadPlacePromotionGraph(client,snapshot.selectedPlaceId,true);
+      if (snapshot.eligibilitySha256 && graph.eligibilitySha256!==snapshot.eligibilitySha256) {
+        throw new RockdevPromotionError("aggregate_revision_conflict","Boulder stages changed after this snapshot was sealed");
+      }
       if (digest(graph.ancestors.map(entry => entry.place)) !== digest(snapshot.ancestorChain) ||
           digest(graph.subtree.map(entry => entry.place)) !== digest(snapshot.subtree)) {
         throw new RockdevPromotionError("aggregate_revision_conflict","the reviewed place hierarchy changed before submission");
@@ -590,7 +604,7 @@ export class RockdevPromotionService {
                place.tombstoned_at
         FROM rockdev.development_place_containers place
         JOIN subtree ON subtree.id = place.id
-        ORDER BY place.depth, place.name, place.id LIMIT 81
+        ORDER BY place.depth, place.name, place.id LIMIT 10001
         ${lockSelected ? "FOR UPDATE OF place" : ""}
       `, [selectedPlaceId])).rows;
       subtreeBoulders = (await client.query<PromotionV2BoulderRow>(`
@@ -616,15 +630,32 @@ export class RockdevPromotionService {
         LEFT JOIN rockdev.development_place_containers parent ON parent.id = boulder.parent_place_id
         WHERE boulder.place_epoch = 2
           AND boulder.archived_at IS NULL AND boulder.tombstoned_at IS NULL
-        ORDER BY parent.depth, boulder.name, boulder.id LIMIT 81
+        ORDER BY parent.depth, boulder.name, boulder.id LIMIT 10001
         ${lockSelected ? "FOR UPDATE OF boulder" : ""}
       `, [selectedPlaceId])).rows;
     } else {
       subtreeBoulders = [selectedBoulder!];
     }
-    if (ancestors.rows.length > 32 || ancestors.rows.length + subtreeContainers.length + subtreeBoulders.length > 80) {
+    if (ancestors.rows.length > 32 || subtreeContainers.length > 10000 || subtreeBoulders.length > 10000) {
       throw new RockdevPromotionError("snapshot_not_ready","selected place hierarchy exceeds the bounded Catalog proposal");
     }
+    const eligibilitySha256=digest(subtreeBoulders.map(row=>({id:row.id,lifecycle:row.lifecycle,
+      aggregateRevision:row.aggregate_revision})).sort((a,b)=>a.id.localeCompare(b.id)));
+    const excludedBoulders=subtreeBoulders.filter(row=>row.lifecycle!=="DEVELOPMENT_ADVANCED").length;
+    if(selectedBoulder && selectedBoulder.lifecycle!=="DEVELOPMENT_ADVANCED")throw new RockdevPromotionError(
+      "snapshot_not_ready","The selected Boulder must be Advanced before Catalog review",undefined,
+      {includedBoulders:0,excludedBoulders:1});
+    subtreeBoulders=subtreeBoulders.filter(row=>row.lifecycle==="DEVELOPMENT_ADVANCED");
+    if(!subtreeBoulders.length)throw new RockdevPromotionError(
+      "snapshot_not_ready","This group has no Advanced Boulders for Catalog review",undefined,
+      {includedBoulders:0,excludedBoulders});
+    const containersById=new Map([...ancestors.rows,...subtreeContainers].map(row=>[row.id,row]));
+    const needed=new Set<string>();
+    for(const boulder of subtreeBoulders){let parent=boulder.parent_place_id;
+      while(parent&&!needed.has(parent)){needed.add(parent);parent=containersById.get(parent)?.parent_id??null;}}
+    subtreeContainers=subtreeContainers.filter(row=>needed.has(row.id));
+    if(ancestors.rows.length+subtreeContainers.length+subtreeBoulders.length>80)throw new RockdevPromotionError(
+      "snapshot_not_ready","selected Advanced hierarchy exceeds the Catalog proposal limit");
     const allContainers = [...ancestors.rows, ...subtreeContainers];
     if (allContainers.some((place) => place.tombstoned_at ||
         !["DEVELOPMENT_STARTED", "DEVELOPMENT_ADVANCED"].includes(place.lifecycle))) {
@@ -667,6 +698,9 @@ export class RockdevPromotionService {
       selectedAggregateRevision: Number(
         selectedContainer?.aggregate_revision ?? selectedBoulder!.aggregate_revision,
       ),
+      includedBoulders:subtreeBoulders.length,
+      excludedBoulders,
+      eligibilitySha256,
       ancestors: ancestorEntries,
       subtree: subtreeEntries,
     };

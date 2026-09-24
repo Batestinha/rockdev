@@ -1,7 +1,7 @@
 import {
   PlacePromotionReadinessSchema,PlacePromotionHistorySchema,
   RockdevPlacePromotionV2RequestSchema, RockdevPlacePromotionSubmitRequestSchema,
-  RockdevPlacePromotionSnapshotV3Schema, RockdevPlacePromotionSubmissionResponseSchema, UuidSchema,
+  RockdevPlacePromotionSnapshotV4Schema, RockdevPlacePromotionSubmissionResponseSchema, UuidSchema,
   type RockdevPlacePromotionV2Request, type RockdevPlacePromotionSubmitRequest,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
@@ -16,13 +16,13 @@ async function result(response: Response): Promise<unknown> {
 }
 export async function createPromotionSnapshot(input: RockdevPlacePromotionV2Request) {
   const request = RockdevPlacePromotionV2RequestSchema.parse(input);
-  return RockdevPlacePromotionSnapshotV3Schema.parse(await result(await apiRequest("/v3/rockdev/place-promotion-snapshots", {
+  return RockdevPlacePromotionSnapshotV4Schema.parse(await result(await apiRequest("/v3/rockdev/place-promotion-snapshots", {
     method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(request),
   })));
 }
 export async function loadPromotionSnapshot(snapshotId: string) {
   const id = UuidSchema.parse(snapshotId);
-  const snapshot = RockdevPlacePromotionSnapshotV3Schema.parse(await result(await apiRequest(
+  const snapshot = RockdevPlacePromotionSnapshotV4Schema.parse(await result(await apiRequest(
     `/v3/rockdev/place-promotion-snapshots/${encodeURIComponent(id)}`,
   )));
   if (snapshot.snapshotId !== id) throw new Error("Promotion snapshot identity mismatch");

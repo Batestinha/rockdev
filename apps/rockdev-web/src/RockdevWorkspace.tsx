@@ -2,7 +2,6 @@ import {readOfflineGeology,inspectOfflineCartas,offlineGeologyOutline} from './o
 import { loadOfflineWorkspace } from "./offline-api.js";
 import {PhotoUploadsProvider,PhotoPicker,usePhotoUploads} from './PhotoUploads.js';
 import {manualPhotoKey,pendingPhotos} from './photo-upload-queue.js';
-import {PlaceGroupingEditor} from "./PlaceGroupingEditor.js";
 import {useOsmLayers} from './OsmLayerControls.js';
 import {PlaceDiscoverySource} from './PlaceDiscoverySource.js';
 import {MapContextMenu,type MapContextPoint} from './MapContextMenu.js';
@@ -100,7 +99,6 @@ import { RockdevFieldProjectionPanel } from "./RockdevFieldProjectionPanel.js";
 import { RockdevPlaceCommandsPanel } from "./RockdevPlaceCommandsPanel.js";
 import { BoulderPositionEditor } from "./BoulderPositionEditor.js";
 import { ContainerGeometryEditor, type ContainerGeometryIntent } from "./ContainerGeometryEditor.js";
-import { RockdevOfflineHierarchyBatch } from "./RockdevOfflineHierarchyBatch.js";
 import { PlaceSearchResults, geographicResultContext } from "./PlaceSearchResults.js";
 import { visibleOfflinePlaces } from "./hierarchy-model.js";
 import {PlaceInventory} from "./PlaceInventory.js";
@@ -208,13 +206,6 @@ function coordinateDistanceMetres(left: [number, number], right: [number, number
     radians(right[0] - left[0]) * Math.cos(latitude),
     radians(right[1] - left[1]),
   ) * 6_371_008.8;
-}
-
-function contextualChildKinds(kind: RockdevPlaceKind): RockdevPlaceKind[] {
-  if (kind === "REGION") return ["AREA"];
-  if (kind === "AREA") return ["AREA", "SECTOR"];
-  if (kind === "SECTOR") return ["SECTOR", "BOULDER"];
-  return [];
 }
 
 interface RockdevWorkspaceProps {
@@ -839,7 +830,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const mapPlaces=selectedPlace?[...filteredPlaces.filter(place=>place.placeId!==selectedPlace.placeId),selectedPlace]:filteredPlaces;
   const visibleMapPlaces=filterMapPlaces(mapPlaces,visibleVectorKinds,visibleVectorStages);
   const visibleDetectorCandidates=filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages);
-  const creatableKinds = (["REGION", "AREA", "SECTOR", "BOULDER", "SEARCH_AREA"] as const).filter((kind) => offline.online
+  const creatableKinds:RockdevPlaceKind[] = (["BOULDER", "SEARCH_AREA"] as RockdevPlaceKind[]).filter((kind) => offline.online
     ? (kind === "BOULDER" ? bootstrap?.capabilities.canAddBoulder : bootstrap?.capabilities.canCreate) === true
     : (offline.snapshot?.workspace.placeAssignments.length ?? 0) > 0);
   const canCreate = creatableKinds.length > 0;
@@ -1416,21 +1407,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         }}>Tide dependent</Checkbox>
         {mapTideOnly?<InputNumber<number> aria-label="Map places usable at tide height in metres" min={0} max={20} step={0.1}
           placeholder="Any height" value={mapUsableTideHeight??null} onChange={value=>setMapUsableTideHeight(value??undefined)} addonAfter="m"/>:null}
-        <Space wrap size="small" className="rockdev-command-actions">
-          {offline.online&&bootstrap?.capabilities.canAdmin?<Button size="small" icon={<Pencil size={16}/>} onClick={()=>{
-            setMainView('map');if(!geometryIntent)setGeometryIntent({mode:"REGION",...(draftMarker?{initialPoint:draftMarker}:{})});showGeometryDraft();
-          }}>{geometryIntent?"Resume boundary draft":"Draw a Region"}</Button>:null}
-          {canCreate ? (
-            <Button
-              size="small"
-              type="primary"
-              icon={<MapPinPlus size={17} />}
-              onClick={() => {setMainView('map');openCreate();}}
-            >
-              Propose
-            </Button>
-          ) : null}
-        </Space>
+
       </Card>
 
       {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={actionStatus} /> : null}
@@ -1899,33 +1876,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 :!offline.unlocked||!assignedMerginPlace(selectedPlace.placeId))}
               onClick={()=>{if(!positionTarget)setPositionTarget(selectedPlace);showPositionDraft();}}>
               {positionTarget?"Resume position draft":selectedPlace.location?"Adjust Boulder position":"Position Boulder"}</Button>:null}
-            {contextualChildKinds(selectedPlace.kind).length > 0 ? (
-              <Space wrap>
-                {contextualChildKinds(selectedPlace.kind).filter((kind) => creatableKinds.includes(kind)).map((childKind) => (
-                  <Button key={childKind} type="primary" ghost icon={<MapPinPlus size={15} />}
-                    onClick={() => {
-                      setDetailsOpen(false);
-                      openCreate(childKind, selectedPlace);
-                    }}>
-                    Add {childKind[0] + childKind.slice(1).toLocaleLowerCase()}
-                  </Button>
-                ))}
-                {selectedPlace.kind === "REGION" ? (
-                  <RockdevOfflineHierarchyBatch
-                    region={selectedPlace}
-                    onQueued={() => setDetailsOpen(false)}
-                  />
-                ) : null}
-              </Space>
-            ) : null}
-            {selectedPlace.kind!=="BOULDER"&&offline.online?<Space wrap>
-              {bootstrap?.capabilities.canCreate?contextualChildKinds(selectedPlace.kind).filter((kind):kind is "AREA"|"SECTOR"=>kind==="AREA"||kind==="SECTOR").map(kind=><Button key={kind}
-                onClick={()=>{if(!geometryIntent)setGeometryIntent({mode:"CREATE",kind,parent:selectedPlace});showGeometryDraft();}}>
-                {geometryIntent?"Resume boundary draft":`Create ${kind.toLowerCase()} from a boundary`}</Button>):null}
-              {bootstrap?.capabilities.canCurate?<Button icon={<Pencil size={16}/>} onClick={()=>{
-                if(!geometryIntent)setGeometryIntent({mode:"EDIT",place:selectedPlace});showGeometryDraft();
-              }}>{geometryIntent?"Resume boundary draft":"Edit boundary"}</Button>:null}
-            </Space>:null}
+
             <Space wrap>
               {(selectedPlace.kind === "BOULDER" || selectedPlace.kind === "SEARCH_AREA") ? <Button icon={<Replace size={15} />} onClick={() => openTransition(selectedPlace)}
                 disabled={offline.online ? !bootstrap?.capabilities.canTransition : !assignedMerginPlace(selectedPlace.placeId)}>
@@ -1954,7 +1905,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               Deletion is permanent and available only for empty direct places. Mergin-owned,
               assigned, promoted, and media-bearing records remain immutable evidence.
             </Typography.Text>
-            {bootstrap?.capabilities.canCurate?<PlaceGroupingEditor key={`groups:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online} onChanged={()=>setReloadVersion(n=>n+1)}/>:null}
+
 
             </>:null}
             {placeTab==='access'?<RockdevAccessPanel key={`access:${selectedPlace.placeId}`} place={selectedPlace}

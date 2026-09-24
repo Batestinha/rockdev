@@ -1721,6 +1721,12 @@ export class MerginReconciliationService {
         "A field feature collides with a canonical place but has no projection intent",
       );
     }
+    if (["REGION", "AREA", "SECTOR"].includes(change.payload.kind)) {
+      throw new ChangeQuarantineError(
+        "manual_grouping_retired",
+        "Region, Area, and Sector edits are derived from Boulder locations",
+      );
+    }
     const parent = change.payload.parentFeatureId === null
       ? null
       : await this.resolveV2Parent(client, project.id, change.payload.parentFeatureId,
@@ -2129,6 +2135,21 @@ export class MerginReconciliationService {
     `, [project.id, change.featureId, directPlaceId ?? null,
       project.field_schema_version==="rockdev-field-v5"]);
     const boulder = existing.rows[0];
+    if (parent && (!boulder || boulder.parent_place_id !== parent.id)) {
+      throw new ChangeQuarantineError(
+        "manual_grouping_retired",
+        "Field Boulder parent changes are retired; its group follows its location",
+      );
+    }
+    const activeProblems=boulder?(await client.query<{count:number}>(
+      "SELECT rockdev.active_boulder_problem_count($1) count",[boulder.id])).rows[0]!.count:0;
+    if ((activeProblems===0&&["DEVELOPMENT_STARTED","DEVELOPMENT_ADVANCED"].includes(change.payload.lifecycle))||
+      (activeProblems>0&&["POTENTIAL_UNVISITED","BUSTED"].includes(change.payload.lifecycle))) {
+      throw new ChangeQuarantineError(
+        "problem_stage_conflict",
+        "Field Boulder stage conflicts with its active problems",
+      );
+    }
     if (change.payload.lifecycle !== (boulder?.standalone_lifecycle ?? "POTENTIAL_UNVISITED")) {
       this.requirePermission(permissions, "rockdev.location.transition");
     }
@@ -2155,11 +2176,11 @@ export class MerginReconciliationService {
           parent_place_id, location, position_source, aggregate_revision,
           geometry_revision, creation_origin, standalone_lifecycle, archived_at, feature_kind, membership_mode
         ) VALUES (
-          $1,NULL,$2,$3,'MERGIN',$4,$5,$6,$7,2,$8,
+          $1,NULL,$2,$3,'MERGIN',$4,$5,$6,$7,2,NULL,
           CASE WHEN $9::jsonb IS NULL THEN NULL ELSE
             ST_SetSRID(ST_GeomFromGeoJSON($9::text),4326)::geometry(Point,4326) END,
           CASE WHEN $9::jsonb IS NULL THEN NULL ELSE 'MERGIN' END,
-          $10,$11,'MERGIN',$12::rockdev.place_lifecycle,CASE WHEN $8::uuid IS NULL AND $12='ARCHIVED' THEN clock_timestamp() END,$13,CASE WHEN $8::uuid IS NULL THEN 'AUTOMATIC' ELSE 'MANUAL' END
+          $10,$11,'MERGIN',$12::rockdev.place_lifecycle,CASE WHEN $12='ARCHIVED' THEN clock_timestamp() END,$13,'AUTOMATIC'
         )
       `, [boulderId, change.payload.name, change.payload.notes ?? null, project.id,
         change.featureId, finalVersion.projectVersion, actorUserId, (parent?.id ?? null), point,
@@ -2169,14 +2190,6 @@ export class MerginReconciliationService {
       await this.assignV2PlaceCreator(
         client, boulderId, true, project.id, change.featureId, actorUserId,
       );
-      await this.bumpV2ContainerStructure(
-        client, (parent?.id ?? null), actorUserId, batchId, change.featureId,
-      );
-      if (point !== null) {
-        await this.refreshV2AncestorFootprints(
-          client, (parent?.id ?? null), actorUserId, batchId, change.featureId,
-        );
-      }
       await this.recordAcceptedChange(client, batchId, project.id, finalVersion, actorUserId,
         change, "boulder", boulderId, change.payload.observedAt,
         "mergin.development_boulder.created");
@@ -2187,15 +2200,8 @@ export class MerginReconciliationService {
     if (change.payload.aggregateRevision !== expectedAggregateRevision) {
       throw new ChangeQuarantineError("place_revision_conflict", "Field Boulder revision is stale or skipped");
     }
-    if (boulder.parent_place_id !== (parent?.id ?? null)) {
-      throw new ChangeQuarantineError(
-        "unsupported_place_reparent",
-        "Field-v2 Boulder parent changes require the retained Rockdev correction workflow",
-      );
-    }
-    const geometryChanged = boulder.parent_place_id !== (parent?.id ?? null) ||
-      (boulder.location === null ? point !== null : point === null ||
-        canonicalJson(JSON.parse(boulder.location)) !== canonicalJson(change.payload.location));
+    const geometryChanged = boulder.location === null ? point !== null : point === null ||
+      canonicalJson(JSON.parse(boulder.location)) !== canonicalJson(change.payload.location);
     const expectedGeometryRevision = Number(boulder.geometry_revision) +
       (offlineV3PlaceDelta?.geometryDelta ?? (geometryChanged ? 1 : 0));
     if (change.payload.geometryRevision !== expectedGeometryRevision) {
@@ -2207,13 +2213,13 @@ export class MerginReconciliationService {
     if (directPlaceId&&project.field_schema_version!=="rockdev-field-v5") await this.setFieldProjectionSuppressed(client, true);
     await client.query(`
       UPDATE rockdev.boulders
-      SET parent_place_id = $2, name = $3, notes = $4,
+      SET name = $3, notes = $4,
           location = CASE WHEN $5::jsonb IS NULL THEN NULL ELSE
             ST_SetSRID(ST_GeomFromGeoJSON($5::text),4326)::geometry(Point,4326) END,
           position_source = CASE WHEN $5::jsonb IS NULL THEN NULL ELSE 'MERGIN' END,
           aggregate_revision = $6, geometry_revision = $7,
           standalone_lifecycle = $10::rockdev.place_lifecycle,
-          archived_at = CASE WHEN $2::uuid IS NULL AND $10 = 'ARCHIVED' THEN coalesce(archived_at,clock_timestamp()) ELSE NULL END,
+          archived_at = CASE WHEN $10 = 'ARCHIVED' THEN coalesce(archived_at,clock_timestamp()) ELSE NULL END,
           current_source_version = CASE WHEN $9::boolean
             THEN current_source_version ELSE $8 END
       ,feature_kind=$11
@@ -2227,11 +2233,6 @@ export class MerginReconciliationService {
     await this.recordAcceptedChange(client, batchId, project.id, finalVersion, actorUserId,
       change, "boulder", boulder.id, change.payload.observedAt,
       "mergin.development_boulder.updated");
-    if (geometryChanged) {
-      await this.refreshV2AncestorFootprints(
-        client, (parent?.id ?? null), actorUserId, batchId, change.featureId,
-      );
-    }
   }
 
   private async applyPhoto(

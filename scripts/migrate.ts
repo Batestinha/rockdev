@@ -1,4 +1,7 @@
 import pg from "pg";
+import { randomUUID } from "node:crypto";
+import type { PoolClient } from "pg";
+import { reconcilePlaceGroups } from "../services/api/src/rockdev/place-grouping.js";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
@@ -71,6 +74,12 @@ try {
     await client.query("BEGIN");
     try {
       await client.query(migration.runnerSql);
+      if (migration.version === "200_problem_stage_and_automatic_hierarchy.sql") {
+        const actor=(await client.query<{activated_by:string}>(
+          "SELECT activated_by FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2"
+        )).rows[0]?.activated_by;
+        if (actor) await reconcilePlaceGroups(client as unknown as PoolClient,actor,randomUUID());
+      }
       await client.query(
         "INSERT INTO rockdev.schema_migrations (version, sha256) VALUES ($1, $2)",
         [migration.version, migration.sha256],

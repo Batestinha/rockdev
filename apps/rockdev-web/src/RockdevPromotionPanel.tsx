@@ -1,4 +1,4 @@
-import type { PlacePromotionHistory,PlacePromotionReadiness,RockdevPlaceV4, RockdevPlacePromotionSnapshotV3, RockdevPlacePromotionSubmissionResponse } from "@topomare/rockdev-contracts";
+import type { PlacePromotionHistory,PlacePromotionReadiness,RockdevPlaceV4, RockdevPlacePromotionSnapshotV4, RockdevPlacePromotionSubmissionResponse } from "@topomare/rockdev-contracts";
 import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Input, Select, Space, Typography } from "antd";
 import { ExternalLink, FileCheck2, Send } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -12,7 +12,7 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
   catalogReviewConfigurationError?: string;
 }) {
   const [visibility, setVisibility] = useState<"PRIVATE" | "MEMBERS" | "PUBLIC">("MEMBERS");
-  const [snapshot, setSnapshot] = useState<RockdevPlacePromotionSnapshotV3>();
+  const [snapshot, setSnapshot] = useState<RockdevPlacePromotionSnapshotV4>();
   const [receipt, setReceipt] = useState<RockdevPlacePromotionSubmissionResponse>();
   const [history,setHistory]=useState<PlacePromotionHistory>();
   const [readiness,setReadiness]=useState<PlacePromotionReadiness>();
@@ -61,7 +61,7 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
     finally { setBusy(false); }
   };
   const submit = async () => {
-    if (!snapshot?.media || snapshot.envelope.schemaVersion !== 2 || !reviewed || stale || selectedRevision === undefined) return;
+    if (!snapshot?.media || snapshot.envelope.schemaVersion !== 4 || !reviewed || stale || selectedRevision === undefined) return;
     setBusy(true); setError(undefined);
     try {
       setReceipt(await submitPromotionSnapshot(snapshot.snapshotId, { mutationId: submissionId,
@@ -80,7 +80,7 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
         <Button icon={<FileCheck2 size={16} />} loading={busy} disabled={!readiness?.ready} onClick={() => void freeze()}>Freeze review snapshot</Button>
       </Space>
       {readiness?<Alert type={readiness.ready?'success':'warning'} message={readiness.ready?'Ready to freeze for review':'Resolve before Catalog review'}
-        description={readiness.ready?`${readiness.places} places · ${readiness.photos} photos · ${readiness.verifiedTopos} verified topos`:readiness.blockers.map(b=>b.message).join(' ')}/>:null}
+        description={`${readiness.includedBoulders} Advanced Boulders included · ${readiness.excludedBoulders} excluded · ${readiness.places} places · ${readiness.photos} photos · ${readiness.verifiedTopos} verified topos${readiness.ready?'':` · ${readiness.blockers.map(b=>b.message).join(' ')}`}`}/>:null}
       {history?.snapshots.length?<Collapse items={[{key:'history',label:`Review history (${history.snapshots.length}${history.truncated?'+':''})`,children:
         history.snapshots.map(item=><div className="discovery-work-row" key={item.snapshotId}><strong>{new Date(item.sealedAt).toLocaleString()}</strong><br/>
           Revision {item.revision} · {item.visibility.toLowerCase()} · {item.catalogProposalId?'Submitted to Catalog':item.historical?'Historical evidence':'Awaiting review'}<br/>
@@ -93,6 +93,7 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
           { key: "snapshot", label: "Snapshot", children: <Typography.Text copyable>{snapshot.snapshotId}</Typography.Text> },
           { key: "revision", label: "Selected place revision", children: selectedRevision },
           { key: "changes", label: "Proposed changes", children: snapshot.envelope.changes.length },
+          { key: "boulders", label: "Boulders", children: `${snapshot.includedBoulders ?? snapshot.subtree.filter(item=>item.kind==='BOULDER').length} Advanced included · ${snapshot.excludedBoulders ?? 0} excluded` },
           ...(snapshot.media ? [{key:"media",label:"Protected media",children:`${snapshot.media.photos.length} photos · ${snapshot.media.exports.length} verified topos`}] : []),
           { key: "ancestors", label: "Hierarchy", children: snapshot.ancestorChain.map((item) => item.name).join(" / ") },
         ]} />
@@ -105,11 +106,11 @@ export function RockdevPromotionPanel({ place, catalogReviewUrlTemplate, catalog
         <PromotionMediaPreview key={snapshot.snapshotId} snapshot={snapshot}/>
         <Collapse items={[{key:'details',label:'Technical snapshot details',children:<pre style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{JSON.stringify(snapshot.envelope.changes,null,2)}</pre>}]}/>
         {stale ? <Alert type="warning" showIcon message="This place changed after the snapshot. Freeze and review its current revision." /> : null}
-        {snapshot.envelope.schemaVersion !== 2 ? <Alert type="info" showIcon message="Historical proposal: create and review a new snapshot to submit current changes." /> : null}
+        {snapshot.envelope.schemaVersion !== 4 ? <Alert type="info" showIcon message="Historical proposal: create and review a new snapshot to submit current changes." /> : null}
         {!snapshot.media ? <Alert type="info" showIcon message="Create a new snapshot to include and review its protected media." /> : null}
-        <Checkbox checked={reviewed} disabled={busy || stale || !snapshot.media || snapshot.envelope.schemaVersion !== 2 || receipt !== undefined}
+        <Checkbox checked={reviewed} disabled={busy || stale || !snapshot.media || snapshot.envelope.schemaVersion !== 4 || receipt !== undefined}
           onChange={(event) => setReviewed(event.target.checked)}>I have reviewed this snapshot for Catalog submission.</Checkbox>
-        <Button type="primary" icon={<Send size={16} />} loading={busy} disabled={!reviewed || stale || !snapshot.media || snapshot.envelope.schemaVersion !== 2 || receipt !== undefined}
+        <Button type="primary" icon={<Send size={16} />} loading={busy} disabled={!reviewed || stale || !snapshot.media || snapshot.envelope.schemaVersion !== 4 || receipt !== undefined}
           onClick={() => void submit()}>Submit reviewed snapshot</Button>
       </> : null}
       {receipt ? <Alert type="success" showIcon message="Snapshot submitted to Catalog review"

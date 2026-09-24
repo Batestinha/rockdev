@@ -185,6 +185,8 @@ export function adaptiveRevealZoom(input: {
 }
 
 export class RockdevPlaceService {
+  private manualGroupsRetired():boolean{return true;}
+
   constructor(
     private readonly pool: DatabasePool,
     private readonly access: AccessService,
@@ -749,6 +751,7 @@ export class RockdevPlaceService {
         await client.query("COMMIT");
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
+      if(this.manualGroupsRetired())throw new RockdevPlaceError("invalid_place_kind","Manual Area and Sector creation is retired");
       const parent = request.parentPlaceId ? await this.lockContainer(client, request.parentPlaceId) : undefined;
       if (parent) this.requireChildKind(parent.kind, request.kind);
       if (parent && parent.depth >= 32) {
@@ -840,6 +843,7 @@ export class RockdevPlaceService {
         await client.query("COMMIT");
         return this.previewRecord(replay.rows[0]);
       }
+      if(this.manualGroupsRetired())throw new RockdevPlaceError("invalid_place_kind","Manual Area and Sector creation is retired");
       const parent = await this.lockContainer(client, request.parentPlaceId);
       if (Number(parent.aggregate_revision) !== request.expectedParentAggregateRevision) {
         throw new RockdevPlaceError("revision_conflict", "parent aggregate changed before geometry preview");
@@ -942,6 +946,7 @@ export class RockdevPlaceService {
         await client.query("COMMIT");
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
+      if(this.manualGroupsRetired())throw new RockdevPlaceError("invalid_place_kind","Manual Region creation is retired");
       await this.assertContainerGeometry(client,request.footprint,request.labelPoint);
       const regionId = randomUUID();
       const inserted = await client.query<ContainerRow>(`
@@ -1028,6 +1033,8 @@ export class RockdevPlaceService {
         if(!transaction)await client.query("COMMIT");
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
+      if(this.manualGroupsRetired()&&request.kind==="REGION")throw new RockdevPlaceError(
+        "invalid_place_kind","Manual Region creation is retired");
       const placeId = randomUUID();
       const inserted = await client.query<ContainerRow>(`
         INSERT INTO rockdev.development_place_containers (
@@ -1108,6 +1115,7 @@ export class RockdevPlaceService {
         await client.query("COMMIT");
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
+      if(this.manualGroupsRetired())throw new RockdevPlaceError("invalid_place_kind","Manual group boundary edits are retired");
       const before = await this.lockContainer(client, placeId);
       this.assertDirectSource(before.source_kind);
       if (Number(before.aggregate_revision) !== request.expectedAggregateRevision ||
@@ -1219,6 +1227,7 @@ export class RockdevPlaceService {
         await client.query("COMMIT");
         return RockdevPlaceMutationResponseSchema.parse({ place: actionReplay.response, replayed: true });
       }
+      if(this.manualGroupsRetired())throw new RockdevPlaceError("invalid_place_kind","Manual Area and Sector creation is retired");
       const previewResult = await client.query<PreviewRow>(`
         SELECT id, actor_user_id, request_sha256, parent_place_id,
                parent_aggregate_revision, child_revision_bindings, assignment_ids,
@@ -1365,6 +1374,9 @@ export class RockdevPlaceService {
         if(!transaction)await client.query("COMMIT");
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
+      if(request.parentPlaceId)throw new RockdevPlaceError("invalid_parent","Boulder grouping is automatic; create it at its location");
+      if(["DEVELOPMENT_STARTED","DEVELOPMENT_ADVANCED"].includes(initialLifecycle))throw new RockdevPlaceError(
+        "invalid_place_kind","A Boulder becomes Early when its first active problem is saved");
       const parent = request.parentPlaceId ? await this.lockContainer(client, request.parentPlaceId) : undefined;
       if (parent && parent.kind !== "SECTOR") throw new RockdevPlaceError("invalid_parent", "Boulder parent must be a Sector");
       if (parent && parent.depth >= 32) {
@@ -1424,6 +1436,9 @@ export class RockdevPlaceService {
     if(!place||presence==="UNCERTAIN")return;
     const lifecycle=correctedPhysicalStage(place.lifecycle,presence);
     if(lifecycle!==place.lifecycle) {
+      if(lifecycle==="BUSTED"&&(await client.query<{count:number}>(
+        "SELECT rockdev.active_boulder_problem_count($1) count",[place.id])).rows[0]!.count>0)
+        throw new RockdevPlaceError("invalid_place_kind","Archive active problems before marking this Boulder Busted");
       await this.requirePermission(actor,"rockdev.location.transition");
       if(place.source_kind==="MERGIN") {
         const basis=(await client.query<{aggregate_revision:string;geometry_revision:string;version:string}>(`SELECT b.aggregate_revision,b.geometry_revision,p.last_reconciled_version version
@@ -1493,6 +1508,7 @@ export class RockdevPlaceService {
         if(prior.detail.requestSha256!==sha)throw new RockdevPlaceError('idempotency_conflict','This grouping mutation has different work');
         await client.query('COMMIT');return RockdevPlaceGroupingResponseSchema.parse({...prior.detail.response as object,replayed:true});
       }
+      if(this.manualGroupsRetired())throw new RockdevPlaceError('invalid_place_kind','Manual grouping is retired');
       let parent=request.parentPlaceId?await this.lockContainer(client,request.parentPlaceId):undefined;
       if(parent&&Number(parent.aggregate_revision)!==request.expectedParentAggregateRevision)throw new RockdevPlaceError('revision_conflict','The target group changed');
       if(parent)this.assertDirectSource(parent.source_kind);
@@ -1663,6 +1679,11 @@ export class RockdevPlaceService {
         this.assertDirectSource(current.source_kind);
         if(Number(current.aggregate_revision)!==request.expectedAggregateRevision)throw new RockdevPlaceError("revision_conflict","Boulder changed before lifecycle transition");
         if(current.parent_lifecycle===request.lifecycle)throw new RockdevPlaceError("no_change","Boulder already has this lifecycle");
+        const activeProblems=(await client.query<{count:number}>(
+          "SELECT rockdev.active_boulder_problem_count($1) count",[placeId])).rows[0]!.count;
+        if((activeProblems===0&&["DEVELOPMENT_STARTED","DEVELOPMENT_ADVANCED"].includes(request.lifecycle))||
+          (activeProblems>0&&["POTENTIAL_UNVISITED","BUSTED"].includes(request.lifecycle)))throw new RockdevPlaceError(
+          "invalid_place_kind","Boulder stage must follow its active problems");
         await client.query(`UPDATE rockdev.boulders SET standalone_lifecycle=$2::rockdev.place_lifecycle,
           archived_at=NULL,
           aggregate_revision=aggregate_revision+1 WHERE id=$1`,[placeId,request.lifecycle]);
