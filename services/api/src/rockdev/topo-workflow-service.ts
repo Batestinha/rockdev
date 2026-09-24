@@ -689,6 +689,12 @@ export class RockdevTopoWorkflowService {
       const drawingId = targetKind === "TOPO" ? targetId : (await client.query<{ drawing_document_id: string }>(
         "SELECT drawing_document_id FROM rockdev.topo_lines WHERE id=$1 FOR UPDATE", [targetId])).rows[0]?.drawing_document_id;
       if (!drawingId) throw new RockdevPhotoPolicyError(targetKind === "TOPO" ? "drawing_not_found" : "line_not_found", "Archive target was not found");
+      if (targetKind === "TOPO") {
+        // Problem creation locks this row before insertion. Keep that lock while
+        // enumerating children so a new focused problem cannot escape the check.
+        const drawing = await client.query("SELECT 1 FROM rockdev.drawing_documents WHERE id=$1 FOR UPDATE", [drawingId]);
+        if (!drawing.rowCount) throw new RockdevPhotoPolicyError("drawing_not_found", "Topo was not found");
+      }
       const affectedProblems = targetKind === "PROBLEM" ? [targetId] :
         (await client.query<{id:string}>("SELECT id FROM rockdev.topo_lines WHERE drawing_document_id=$1 ORDER BY id",
           [drawingId])).rows.map(row=>row.id);
