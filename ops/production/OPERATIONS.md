@@ -201,8 +201,9 @@ and `https://rockdevphotos.topomare.de` for capability-bound object reads. The g
 only `/v1/photos/*/read-authorizations` on the Rockdev host to the media loopback before the web
 fallback; the two origins must remain distinct.
 
-The Mergin provisioning manifest uses exactly one opaque field-subject UUID plus the distinct
-operator UUID. Start from `ops/mergin-production/provisioning-manifest.example.json`; its credential
+The Mergin provisioning manifest uses one opaque Rockdev service reader UUID plus the distinct
+operator UUID. Historical human accounts may remain in the manifest only as disabled accounts with
+revoked memberships. Start from `ops/mergin-production/provisioning-manifest.example.json`; its credential
 paths already match the container mounts. The CE audit credential has this non-secret identity and
 must not pin a container IP:
 
@@ -219,7 +220,7 @@ must not pin a container IP:
 The operator and reader credentials are strict `{ "login", "password" }` JSON documents; the
 field-account credential is `{ "password" }`; both Rockdev provisioning database credentials are
 `{ "databaseUrl" }`. The validator checks metadata, copy equality, authority separation, TLS pairs,
-the hostname-based audit identity, and the single-field-subject manifest without printing values.
+the hostname-based audit identity, and the service-reader manifest without printing values.
 
 Pull first so every digest is local, then run release validation:
 
@@ -483,10 +484,13 @@ and v6 publisher inactive while the old field route is writable.
    `enqueue-baseline`. This writes immutable
    per-intent receipts and closes unresolved v5 work. Repeat `audit`; require
    `unresolvedV5: 0` and no in-flight work.
-5. Migrate through `213_numbered_topo_presentation_refresh.sql`, deploy the new API and
-   browser together with `ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED=false`, keep
-   retired write routes closed, and remove human Mergin
-   writer grants. Two operators must save different fields on one place, see
+5. Provision the Rockdev-managed Mergin service reader with `reader` memberships on active
+   projects, replace the intake and attachment reader credential with that account, and use
+   ledger-backed provisioning to revoke and disable the legacy human Mergin account. Verify
+   both workers can read with the service credential. Migrate through
+   `213_numbered_topo_presentation_refresh.sql`, deploy the new API and browser together with
+   `ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED=false`, and keep retired write routes closed.
+   Two operators must save different fields on one place, see
    same-field contention, reconnect the event stream, and inspect a rejected
    offline draft before ending read-only mode.
 

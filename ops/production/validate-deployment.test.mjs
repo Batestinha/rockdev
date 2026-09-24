@@ -25,10 +25,19 @@ const environment = parseEnvironment(await readFile(environmentPath, "utf8"));
 
 
 
-test("production provisioning accepts the real active cohort without a disabled fixture account", async () => {
+test("production provisioning requires a service reader and accepts retired human accounts", async () => {
   const manifest = JSON.parse(await readFile(new URL("../mergin-production/provisioning-manifest.example.json", import.meta.url), "utf8"));
   const credentials = ["/run/secrets/account-credential", "/run/secrets/owner-account-credential"];
   assert.equal(validateMerginProvisioningManifest(manifest, environment, credentials), manifest.accounts[0]);
+  const retiredHuman=structuredClone(manifest);
+  const humanId="00000000-0000-4000-8000-000000000003";
+  retiredHuman.accounts.push({topomareUserId:humanId,
+    credentialFile:"/run/secrets/owner-account-credential",
+    credentialSecretRef:`secret://deployment/mergin/accounts/${humanId}`,
+    state:"disabled",disableReason:"Rockdev service accounts replaced human Mergin access"});
+  for(const project of retiredHuman.projects)project.memberships.push({topomareUserId:humanId,
+    role:"writer",state:"revoked",revokeReason:"Human Mergin authoring retired"});
+  assert.equal(validateMerginProvisioningManifest(retiredHuman,environment,credentials),retiredHuman.accounts[0]);
   const retainedLegacy=structuredClone(manifest);
   retainedLegacy.projects.push({...structuredClone(manifest.projects[0]),localProjectId:'rockdev-field',projectName:'rockdev',fieldSchemaVersion:'rockdev-field-v1'});
   assert.equal(validateMerginProvisioningManifest(retainedLegacy,environment,credentials),retainedLegacy.accounts[0]);
@@ -38,7 +47,8 @@ test("production provisioning accepts the real active cohort without a disabled 
     m => { m.accounts[0].credentialFile = "/run/secrets/unrelated"; },
     m => { m.projects[0].fieldSchemaVersion = "rockdev-field-v1"; },
     m => { m.projects[0].localProjectId = "rockdev-field"; },
-    m => { m.projects[0].memberships[0].state = "active"; },
+    m => { m.projects[2].memberships[0].role = "writer"; },
+    m => { m.projects[2].memberships[0].state = "revoked"; },
     m => { m.operatorTopomareUserId = m.accounts[0].topomareUserId; },
   ]) {
     const changed = structuredClone(manifest); mutate(changed);

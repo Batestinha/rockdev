@@ -23,14 +23,7 @@
       "fieldSchemaVersion": "rockdev-field-v2",
       "state": "disabled",
       "disableReason": "Replaced by characteristic-capable field-v5; history retained",
-      "memberships": [
-        {
-          "topomareUserId": "00000000-0000-4000-8000-000000000002",
-          "role": "writer",
-          "state": "revoked",
-          "revokeReason": "Use characteristic-capable field-v5"
-        }
-      ]
+      "memberships": []
     },
     {
       "localProjectId": "rockdev-field-v3",
@@ -38,14 +31,7 @@
       "fieldSchemaVersion": "rockdev-field-v3",
       "state": "disabled",
       "disableReason": "Replaced by characteristic-capable field-v5; history retained",
-      "memberships": [
-        {
-          "topomareUserId": "00000000-0000-4000-8000-000000000002",
-          "role": "writer",
-          "state": "revoked",
-          "revokeReason": "Use characteristic-capable field-v5"
-        }
-      ]
+      "memberships": []
     },
     {
       "localProjectId": "rockdev-field-v4",
@@ -56,7 +42,7 @@
       "memberships": [
         {
           "topomareUserId": "00000000-0000-4000-8000-000000000002",
-          "role": "writer",
+          "role": "reader",
           "state": "active",
           "revokeReason": null
         }
@@ -71,7 +57,7 @@
       "memberships": [
         {
           "topomareUserId": "00000000-0000-4000-8000-000000000002",
-          "role": "writer",
+          "role": "reader",
           "state": "active",
           "revokeReason": null
         }

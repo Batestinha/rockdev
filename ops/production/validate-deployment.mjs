@@ -782,9 +782,12 @@ export function validateMerginProvisioningManifest(manifest, environment, creden
     manifest.projects.every(project=>((project.localProjectId==="rockdev-field-v5"?project.state==="active":
       project.localProjectId==="rockdev-field-v4"?["active","disabled"].includes(project.state):project.state==="disabled")&&
       (project.state==="active"?project.disableReason===null:typeof project.disableReason==="string"&&project.disableReason.length>0))&&Array.isArray(project.memberships)&&
-      project.memberships.length===manifest.accounts.length&&new Set(project.memberships.map(m=>m.topomareUserId)).size===manifest.accounts.length&&
+      new Set(project.memberships.map(m=>m.topomareUserId)).size===project.memberships.length&&
+      project.memberships.filter(m=>m.state==="active").length===(project.state==="active"?1:0)&&
       project.memberships.every(m=>{const a=manifest.accounts.find(a=>a.topomareUserId===m.topomareUserId);
-        return a&&m.role==="writer"&&(a.state==="active"&&project.state==="active"?m.state==="active"&&m.revokeReason===null:m.state==="revoked"&&typeof m.revokeReason==="string"&&m.revokeReason.length>0);})) &&
+        return a&&(a.state==="active"?m.role==="reader":["writer","reader"].includes(m.role))&&
+          (a.state==="active"&&project.state==="active"?m.state==="active"&&m.revokeReason===null:
+            m.state==="revoked"&&typeof m.revokeReason==="string"&&m.revokeReason.length>0);})) &&
     Array.isArray(memberships) &&
     memberships.length === manifest.accounts.length && activeMembership.length === 1 &&
     activeMembership[0]?.topomareUserId === activeAccount?.topomareUserId &&
@@ -792,7 +795,8 @@ export function validateMerginProvisioningManifest(manifest, environment, creden
       const account = manifest.accounts.find(
         (candidate) => candidate.topomareUserId === membership?.topomareUserId,
       );
-      return account !== undefined && membership.role === "writer" &&
+      return account !== undefined &&
+        (account.state === "active" ? membership.role === "reader" : ["writer","reader"].includes(membership.role)) &&
         (account.state === "active"
           ? membership.state === "active" && membership.revokeReason === null
           : membership.state === "revoked" && typeof membership.revokeReason === "string" &&
