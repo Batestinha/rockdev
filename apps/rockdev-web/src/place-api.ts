@@ -17,6 +17,7 @@ import {
   RockdevPlaceDeleteRequestSchema,
   RockdevPlaceDeleteResponseSchema,
   RockdevPlaceFeedResponseSchema,
+  RockdevPlaceTreeQuerySchema,
   RockdevPlaceGeometryUpdateRequestSchema,
   RockdevPlaceMutationResponseSchema,
   RockdevParentCandidateQuerySchema,
@@ -132,6 +133,15 @@ export async function loadPlaceViewport(
     Object.fromEntries(Object.entries(query).map(([key,value])=>[key,key==="characteristicFilters"?JSON.stringify(value):String(value)])),
   )}`, signal ? { signal } : {});
   return RockdevPlaceFeedResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
+}
+
+export async function loadPlaceTreeChildren(placeId:string,includeArchived:boolean,signal?:AbortSignal){
+  const query=RockdevPlaceTreeQuerySchema.parse({rootPlaceId:placeId,maximumDepth:1,limit:5000,includeArchived});
+  const parameters=new URLSearchParams({rootPlaceId:query.rootPlaceId!,maximumDepth:String(query.maximumDepth),
+    includeArchived:String(query.includeArchived),limit:String(query.limit)});
+  const response=await request(`/v5/rockdev/places?${parameters}`,signal?{signal}:{});
+  const feed=RockdevPlaceFeedResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
+  return feed.places.filter(place=>place.parentPlaceId===placeId);
 }
 
 export async function loadParentCandidates(

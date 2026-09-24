@@ -9,6 +9,7 @@ import {
   RockdevEditorLaunchResponseSchema,
   RockdevEditorPresentationSchema,
   RockdevEditorLeaseStatusSchema,
+  RockdevEditorPresentationSchema,
   RockdevPlaceMediaResponseV4Schema,
   RockdevTopoStartResponseV2Schema,
   RockdevPreviewAuthorizationResponseSchema,
@@ -450,8 +451,9 @@ export class RockdevTopoWorkflowService {
       JOIN rockdev.topo_lines line ON line.drawing_document_id=launch.drawing_document_id
       WHERE launch.id=$1 AND launch.actor_user_id=$2 AND launch.cancelled_at IS NULL
         AND launch.expires_at>clock_timestamp() AND line.state='ACTIVE'
+        AND line.archived_at IS NULL
         AND line.drawpile_layer_id IS NOT NULL
-      ORDER BY line.drawpile_layer_id
+      ORDER BY line.stable_code
     `, [launchId, actorUserId]);
     if (rows.rows.length === 0 || !rows.rows.some((row) => row.problem_id === row.target_problem_id)) {
       throw new RockdevPhotoPolicyError("editor_launch_expired", "Editor launch is no longer active");

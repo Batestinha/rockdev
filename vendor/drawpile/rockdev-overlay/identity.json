@@ -32,6 +32,10 @@
     {
       "path": "scoped-style-move.patch",
       "sha256": "338dbc8f455ef95530d6f5273f1b6c04f82c4f2e58ba0615e0363c7fc4828fc9"
+    },
+    {
+      "path": "automatic-route-presentation.patch",
+      "sha256": "f44523a5dcbdb194c9ef4fd66e523064107a4d02fdf3a14fe4f36842ca05c98a"
     }
   ],
   "ownership": "ROCKDEV",
@@ -45,6 +49,7 @@
     "scoped-editor-server-enforcement",
     "scoped-editor-layer-selection",
     "scoped-editor-gesture-repair",
-    "scoped-route-style-and-visible-movement"
+    "scoped-route-style-and-visible-movement",
+    "automatic-route-presentation"
   ]
 }

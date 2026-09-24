@@ -29,6 +29,7 @@ describe("launch-bound editor presentation", () => {
     expect(queries[0]?.values).toEqual([launchId, actor]);
     expect(queries[0]?.sql).toContain("launch.actor_user_id=$2");
     expect(queries[0]?.sql).toContain("launch.expires_at>clock_timestamp()");
+    expect(queries[0]?.sql).toContain("line.archived_at IS NULL");
   });
 
   it("rejects a launch without its target problem", async () => {

@@ -14,6 +14,7 @@ import { isCurrentDetectorCandidate } from "./detector-map-policy.js";
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
 import { DiscoveryCandidateChoices, type DiscoveryCandidateChoice } from "./DiscoveryCandidateChoices.js";
 import { createGoogleCoveragePolygon, googleCoverageFillColor } from "./google-coverage-polygons.js";
+import { placeFootprintBounds } from "./place-map-hierarchy.js";
 import {
   GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM, GOOGLE_CANDIDATE_CLUSTER_RADIUS,
   GOOGLE_PLACE_CLUSTER_MAX_ZOOM, GOOGLE_PLACE_CLUSTER_RADIUS,
@@ -54,6 +55,8 @@ export function GooglePlaceMap(props: Props) {
   const osmElements=useRef(new Map<string,{element:HTMLElement;signature:string}>());
   const markers = useRef(new Map<string, { element: GoogleMarkerElement; signature: string; activate: () => void }>());
   const polygons=useRef(new Map<string,{element:HTMLElement;signature:string;interactive:boolean}>());
+  const selectedPolygons=useRef<HTMLElement[]>([]);
+  const lastFootprintFocus=useRef<string | undefined>(undefined);
   const icons = useRef(new Map<string, URL>());
   const centered = useRef<string | undefined>(undefined);
   const handedOff = useRef<number | undefined>(undefined);
@@ -68,10 +71,10 @@ export function GooglePlaceMap(props: Props) {
       selected:candidate.candidateId===props.selectedDetectorCandidateId} satisfies GoogleClusterPointProperties,
   })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM),[currentCandidates,props.selectedDetectorCandidateId]);
   const visiblePlaces=useMemo(()=>{
-    const ids=new Set(mapPointsGeoJson(props.hierarchyPlaces,props.selectedPlaceId,zoom).features.flatMap(feature=>
+    const ids=new Set(mapPointsGeoJson(props.hierarchyPlaces,props.selectedPlaceId,zoom,props.expandedPlaceId).features.flatMap(feature=>
       typeof feature.id==='string'?[feature.id]:[]));
     return props.hierarchyPlaces.filter(place=>ids.has(place.placeId));
-  },[props.hierarchyPlaces,props.selectedPlaceId,zoom]);
+  },[props.hierarchyPlaces,props.selectedPlaceId,props.expandedPlaceId,zoom]);
   const placesById=useMemo(()=>new Map(visiblePlaces.map(place=>[place.placeId,place])),[visiblePlaces]);
   const placeClusterIndex=useMemo(()=>googleMarkerClusterIndex(visiblePlaces.flatMap(place=>{
     const point=place.kind==='BOULDER'?place.location:place.labelPoint;if(!point)return [];
@@ -164,6 +167,7 @@ export function GooglePlaceMap(props: Props) {
       for (const value of osmElements.current.values()) value.element.remove();
       osmElements.current.clear();
       for(const polygon of polygons.current.values())polygon.element.remove();polygons.current.clear();
+      for(const polygon of selectedPolygons.current)polygon.remove();selectedPolygons.current=[];
       retained.dispose(); map.current = undefined; library.current = undefined;
       session.current = undefined;
     };
@@ -263,6 +267,32 @@ export function GooglePlaceMap(props: Props) {
       setCoverageMessage('Scan coverage could not render in 3D. The 3D map remains available; toggle coverage to retry or use 2D.');
     }
   },[props.active,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,props.selectedScanCellIds,props.prioritySelection,props.scanningCells,props.geologyOutline,props.coverageMode,props.coverageOpacity,revision]);
+
+  useEffect(()=>{
+    for(const polygon of selectedPolygons.current)polygon.remove();selectedPolygons.current=[];
+    const instance=map.current,sdk=library.current,place=props.selectedFootprint;
+    if(!instance||!sdk||!props.active||!place)return;
+    for(const rings of [place.footprint.coordinates]){
+      const polygon=createGoogleCoveragePolygon(sdk,rings,{fillColor:googleCoverageFillColor('#facc15',0.16),
+        strokeColor:'#facc15',strokeWidth:4});
+      polygon.element.setAttribute('aria-label',`${place.name} footprint`);
+      instance.append(polygon.element);selectedPolygons.current.push(polygon.element);
+    }
+    return()=>{for(const polygon of selectedPolygons.current)polygon.remove();selectedPolygons.current=[];};
+  },[props.active,props.selectedFootprint,revision]);
+
+  useEffect(()=>{
+    const place=props.selectedFootprint;
+    if(!props.active||!map.current||!place){lastFootprintFocus.current=undefined;return;}
+    const key=`${place.placeId}:${props.footprintFocusRevision??0}`;
+    if(lastFootprintFocus.current===key)return;
+    lastFootprintFocus.current=key;
+    const [[west,south],[east,north]]=placeFootprintBounds(place);
+    const span=Math.max((east-west)/Math.max(0.2,container.current?.clientWidth??800)*800,
+      (north-south)/Math.max(0.2,container.current?.clientHeight??700)*700,0.0001);
+    moveCamera({...camera.current,center:[(west+east)/2,(south+north)/2],
+      zoom:Math.min(17,Math.max(4,Math.log2(180/span)))});
+  },[props.active,props.selectedFootprint,props.footprintFocusRevision,revision]);
   useEffect(() => { if (map.current) map.current.mode = props.labelsEnabled ? "HYBRID" : "SATELLITE"; }, [props.labelsEnabled, revision]);
   useEffect(() => {
     if (!props.active || !map.current || handedOff.current === props.cameraRequest.revision) return;
@@ -282,7 +312,7 @@ export function GooglePlaceMap(props: Props) {
     let nextZoom = camera.current.zoom;
     if (props.geographicSelection) {
       coordinate = props.geographicSelection.location.coordinates; nextZoom = Math.max(15, nextZoom);
-    } else if (props.selectedPlaceId) {
+    } else if (props.selectedPlaceId && !props.selectedFootprint) {
       const place = props.hierarchyPlaces.find(item => item.placeId === props.selectedPlaceId);
       coordinate = place?.kind === "BOULDER" ? place.location?.coordinates : place?.labelPoint?.coordinates;
     } else if (props.selectedDetectorCandidateId) {
@@ -290,7 +320,7 @@ export function GooglePlaceMap(props: Props) {
     }
     if (coordinate) { centered.current = key; moveCamera({ ...camera.current, center: coordinate, zoom: nextZoom }); }
     else if (!key) centered.current = undefined;
-  }, [props.active, props.geographicSelection, props.geographicLocateRevision, props.selectedPlaceId,
+  }, [props.active, props.geographicSelection, props.geographicLocateRevision, props.selectedPlaceId,props.selectedFootprint,
     props.selectedDetectorCandidateId, props.discoveryLocate, props.hierarchyPlaces, props.detectorCandidates, revision]);
 
   useEffect(() => {

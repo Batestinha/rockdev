@@ -7,6 +7,7 @@ import { catalogStyle, mapPointsGeoJson } from "../src/PlaceMap.js";
 import { mapMarkerImageId, mapMarkerKinds } from "../src/presentation-registry.js";
 import { boundaryFootprint, geometryDraftGeoJson } from "../src/place-geometry-map.js";
 import {mapSelectionVisibilityOperations} from '../src/site-map-policy.js';
+import {placeFootprintBounds,type ContainerPlace} from '../src/place-map-hierarchy.js';
 
 describe("resident MapLibre basemap stacks", () => {
   it('keeps the vector map below national imagery on initial load and selection changes',()=>{
@@ -118,6 +119,12 @@ describe("resident MapLibre basemap stacks", () => {
 });
 
 describe("development location map points", () => {
+  it('frames the selected container from its current footprint vertices',()=>{
+    const place={kind:'SECTOR',footprint:{type:'Polygon',coordinates:[[
+      [-9.04,38.46],[-9.01,38.46],[-9.01,38.49],[-9.04,38.46],
+    ]]}} as ContainerPlace;
+    expect(placeFootprintBounds(place)).toEqual([[-9.04,38.46],[-9.01,38.49]]);
+  });
   it("registers boulders through the browser-generated marker path", () => {
     expect(mapMarkerKinds).toContain("BOULDER");
     expect(mapMarkerImageId("BOULDER", "POTENTIAL_UNVISITED"))
@@ -168,11 +175,15 @@ describe("development location map points", () => {
       labelPoint: { type: "Point", coordinates: [-9.01, 38.47] },
     } as RockdevPlaceV4;
 
+    expect(mapPointsGeoJson([region, area], undefined, 9).features
+      .map((feature) => feature.id)).toEqual(["region"]);
     expect(mapPointsGeoJson([region, area], undefined, 14).features
+      .map((feature) => feature.id)).toEqual(["area"]);
+    expect(mapPointsGeoJson([region, area], undefined, 9,"region").features
       .map((feature) => feature.id)).toEqual(["area"]);
   });
 
-  it("does not expose a hierarchy Area label point as a random high-zoom marker", () => {
+  it("keeps an Area visible until a child can replace it", () => {
     const area = {
       placeId: "park-area",
       parentPlaceId: "region",
@@ -185,7 +196,7 @@ describe("development location map points", () => {
       labelPoint: { type: "Point", coordinates: [-9.006649244, 38.48231067] },
     } as RockdevPlaceV4;
 
-    expect(mapPointsGeoJson([area], undefined, 14).features).toEqual([]);
+    expect(mapPointsGeoJson([area], undefined, 14).features.map(feature=>feature.id)).toEqual(["park-area"]);
   });
 
 });

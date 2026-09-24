@@ -15,6 +15,8 @@ import { canonicalJson } from "@topomare/rockdev-contracts";
 import { decodeCanonicalImage } from "@topomare/rockdev-pixel-decoder";
 import sharp from "sharp";
 import { applyFeatureTierUpdate, hasAllowedFeatureTiers } from "./feature-policy.js";
+import {activeRouteNumbers,chooseRouteColor,paintRoute,routeBottomAnchor,routeLabelsSvg,
+  type RouteLabel} from "./topo-presentation.js";
 
 const MAXIMUM_ENVELOPE_BYTES = 1_048_576;
 const MAXIMUM_RECORDING_BYTES = 536_870_912;
@@ -252,7 +254,7 @@ async function main(): Promise<void> {
   ]);
 
   const oraVerification = await verifyOra(envelope, state.layerTitles, paths.ora);
-  await renderActiveComposite(envelope, paths.ora, paths.png);
+  const presentation = await renderActiveComposite(envelope, paths.ora, paths.png);
   const descriptors = await Promise.all([
     describeArtifact("RAW_DPREC", "raw-history.dprec", paths.raw,
       "application/x-drawpile-recording"),
@@ -289,6 +291,7 @@ async function main(): Promise<void> {
     activeLines: envelope.retainedLines.filter((line) =>
       envelope.activeLineIds.includes(line.lineId)),
     activeLinePixelCounts: oraVerification.activeLinePixelCounts,
+    presentation,
     attributedContributions: envelope.attributedContributions,
     policies: {
       annotation: envelope.annotationPolicy,
@@ -765,7 +768,8 @@ async function renderActiveComposite(
   envelope: VerificationEnvelope,
   oraPath: string,
   outputPath: string,
-): Promise<void> {
+): Promise<{schemaVersion:1;policy:"AUTO_CONTRAST_NUMBERED_ROUTES_V1";routes:Array<{
+  lineId:string;number:number;color:string;labelDrawn:boolean}>}> {
   const archive = await readFile(oraPath);
   const buffers: Buffer[] = [];
   try {
@@ -802,13 +806,52 @@ async function renderActiveComposite(
       ));
     }
     const background = buffers[0]!;
-    await sharp(background, {
+    const photo=await sharp(background, {
       failOn: "warning",
       limitInputPixels: MAXIMUM_CANVAS_PIXELS,
       sequentialRead: true,
-    }).composite(buffers.slice(1).map((input) => ({ input, blend: "over" as const })))
-      .png({ compressionLevel: 9, adaptiveFiltering: false, palette: false })
-      .toFile(outputPath);
+    }).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+    const {width,height}=photo.info;
+    if(width*height>MAXIMUM_CANVAS_PIXELS)throw new Error("presentation canvas exceeds limit");
+    const output=Buffer.from(photo.data);
+    try {
+    const preferred=chooseRouteColor(photo.data,undefined,width,height);
+    const layerBuffers=new Map<number,Buffer>();
+    selectedBottomToTop.forEach((attributes,index)=>{
+      const match=/^data\/layer-([a-f0-9]{4,8})\.png$/u.exec(attributes.src??"");
+      if(match)layerBuffers.set(Number.parseInt(match[1]!,16),buffers[index]!);
+    });
+    const labels:RouteLabel[]=[];
+    const routes:Array<{lineId:string;number:number;color:string;labelDrawn:boolean}>=[];
+    for(const {line,number} of activeRouteNumbers(envelope.retainedLines,envelope.activeLineIds)){
+      const layerIds=[line.drawpileLayerId,...envelope.attributedContributions
+        .filter(item=>item.lineId===line.lineId).map(item=>item.drawpileLayerId)];
+      const mask=new Uint8Array(width*height);
+      try {
+      for(const layerId of layerIds){
+        const layerPng=layerBuffers.get(layerId);
+        if(!layerPng)throw new Error("active problem layer is missing from ORA");
+        const decoded=await sharp(layerPng,{failOn:"warning",limitInputPixels:MAXIMUM_CANVAS_PIXELS,
+          sequentialRead:true}).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+        try{
+          if(decoded.info.width!==width||decoded.info.height!==height||decoded.info.channels!==4)
+            throw new Error("active problem layer dimensions differ");
+          for(let pixel=0;pixel<mask.length;pixel++)mask[pixel]=Math.max(mask[pixel]!,decoded.data[pixel*4+3]!);
+        }finally{decoded.data.fill(0);}
+      }
+      const color=chooseRouteColor(photo.data,mask,width,height,preferred);
+      const anchor=routeBottomAnchor(mask,width,height);
+      if(anchor){paintRoute(output,mask,width,height,color);labels.push({number,anchor,color});}
+      routes.push({lineId:line.lineId,number,color:`#${color.map(value=>value.toString(16).padStart(2,'0')).join('')}`,
+        labelDrawn:anchor!==undefined});
+      } finally { mask.fill(0); }
+    }
+    const svg=routeLabelsSvg(labels,width,height);
+    await sharp(output,{raw:{width,height,channels:4},limitInputPixels:MAXIMUM_CANVAS_PIXELS})
+      .composite([{input:svg,blend:"over"}])
+      .png({compressionLevel:9,adaptiveFiltering:false,palette:false}).toFile(outputPath);
+    return {schemaVersion:1,policy:"AUTO_CONTRAST_NUMBERED_ROUTES_V1",routes};
+    } finally { output.fill(0); photo.data.fill(0); }
   } finally {
     for (const buffer of buffers) buffer.fill(0);
     archive.fill(0);

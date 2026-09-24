@@ -123,6 +123,7 @@ import {
   deletePlace,
   loadParentCandidates,
   loadFilteredPlaceViewport,
+  loadPlaceTreeChildren,
   renamePlace,
   transitionPlace,
   loadRockdevBootstrap,
@@ -288,6 +289,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [placeFeed, setPlaceFeed] = useState<RockdevPlaceFeedResponse>();
   const [placeFeedError, setPlaceFeedError] = useState<string>();
   const [selectedPlaceId, setSelectedPlaceId] = useState<string|undefined>(()=>initialLocation().place);
+  const [footprintFocusRevision,setFootprintFocusRevision]=useState(0);
+  const [selectedChildren,setSelectedChildren]=useState<{parentId:string;places:RockdevPlaceV4[]}>();
   const [renamePlaceRecord, setRenamePlaceRecord] = useState<RockdevPlaceV4>();
   const [renameMutationId, setRenameMutationId] = useState<string>();
   const [renameName, setRenameName] = useState("");
@@ -810,6 +813,20 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   ]);
 
   const selectedPlace=selectedPlaceRecord?.placeId===selectedPlaceId?selectedPlaceRecord:undefined;
+  const selectedFootprint=selectedPlace&&selectedPlace.kind!=="BOULDER"&&detailsOpen&&mainView==='map'
+    ?selectedPlace:undefined;
+  useEffect(()=>{
+    setSelectedChildren(undefined);
+    if(!selectedFootprint)return;
+    if(!offline.online){setSelectedChildren({parentId:selectedFootprint.placeId,
+      places:offlinePlaces.filter(place=>place.parentPlaceId===selectedFootprint.placeId)});return;}
+    const controller=new AbortController();
+    void loadPlaceTreeChildren(selectedFootprint.placeId,includeArchived,controller.signal).then(children=>{
+      if(!controller.signal.aborted)setSelectedChildren({parentId:selectedFootprint.placeId,places:children});
+    }).catch(()=>{if(!controller.signal.aborted)setSelectedChildren(undefined);});
+    return()=>controller.abort();
+  },[selectedFootprint?.placeId,selectedFootprint?.geometryRevision,mainView,detailsOpen,offline.online,
+    offlinePlaces,includeArchived,reloadVersion]);
   useEffect(()=>{
     if(!selectedPlaceId){setSelectedPlaceRecord(undefined);setSelectedPlaceError(undefined);setSelectedPlaceLoading(false);return;}
     setSelectedPlaceRecord(current=>current?.placeId===selectedPlaceId?current:undefined);setSelectedPlaceError(undefined);
@@ -823,6 +840,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[selectedPlaceId,offline.online,offline.snapshot,reloadVersion]);
   const selectedMapItemId = selectedPlaceId;
   const selectMapPlace = useCallback((placeId: string) => {
+    if(mainView==='map')setFootprintFocusRevision(revision=>revision+1);
     setPanelOpen(true);
     setLegendOpen(false);
     setGeographicSelection(undefined);
@@ -830,7 +848,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
     setDetectorDetailsOpen(false);
     setDetailsOpen(true);
-  }, []);
+  }, [mainView]);
   const nearbyDraftPlace = draftMarker ? placeFeed?.places.flatMap((place) => {
     const coordinate = place.kind === "BOULDER" ? place.location?.coordinates : place.labelPoint.coordinates;
     return coordinate ? [{ place, distance: coordinateDistanceMetres(coordinate, draftMarker) }] : [];
@@ -1512,7 +1530,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {...(googleConfiguration.apiKey ? { apiKey: googleConfiguration.apiKey } : {})}
                   googleLabelsEnabled={googleLabelsEnabled} onGoogleLoading={setGoogleLoading}
                   onGoogleFailure={message => { setGoogleError(message); setViewMode("DGT_2D"); }}
-                  hierarchyPlaces={placesVisible?visibleMapPlaces:[]}
+                  hierarchyPlaces={placesVisible?[...new Map([...visibleMapPlaces,
+                    ...(selectedFootprint?[selectedFootprint,...(selectedChildren?.parentId===selectedFootprint.placeId?
+                      selectedChildren.places:[])]:[])].map(place=>[place.placeId,place])).values()]:[]}
+                  {...(selectedFootprint?{selectedFootprint,expandedPlaceId:selectedFootprint.placeId}:{})}
+                  footprintFocusRevision={footprintFocusRevision}
                   detectorCandidates={visibleDetectorCandidates}
                   {...(discoveryProgress.coverage?{scanCoverage:discoveryProgress.coverage}:{})}
                   showScanCoverage={scanCoverageVisible}
