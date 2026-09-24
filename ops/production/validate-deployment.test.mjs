@@ -81,6 +81,26 @@ test("command workers require separate stage identities, secrets and matching en
   assert.doesNotThrow(()=>validateReleaseEnvironment(enabled,{allowExample:true}));
 });
 
+test("collaboration publisher has only its database and Platform service credentials",()=>{
+  const model=renderCompose(environmentPath.pathname,"rockdev",{collaborationEnabled:true});
+  const worker=model.services["mergin-service-projection-publisher"];
+  assert.ok(worker);
+  assert.equal(worker.profiles,undefined);
+  assert.equal(model.services["mergin-offline-publisher"],undefined);
+  const staged=renderCompose(environmentPath.pathname,"rockdev",{legacyFieldWritersEnabled:true});
+  assert.deepEqual(staged.services["mergin-offline-publisher"].profiles,["legacy-field-writers"]);
+  assert.doesNotThrow(()=>validateRenderedCompose(staged,environment,{allowExample:true}));
+  assert.deepEqual(new Set(worker.secrets.map(secret=>secret.source)),
+    new Set(["mergin_worker_database_url","platform_client_secret"]));
+  assert.deepEqual(new Set(Object.keys(worker.networks)),new Set(["backend","mergin-http","egress"]));
+  assert.equal(worker.environment.ROCKDEV_MERGIN_OFFLINE_PLATFORM_CLIENT_SECRET_FILE,
+    "/run/secrets/platform-client-secret");
+  assert.deepEqual(model.services["release-readiness"].secrets.map(secret=>secret.source),
+    ["api_database_url_operator"]);
+  assert.ok(model.services["release-readiness"].depends_on["mergin-service-projection-publisher"]);
+  assert.equal(model.services["release-readiness"].depends_on["mergin-offline-publisher"],undefined);
+});
+
 test("active client cutoff operator defaults to inspection and requires acknowledged bounded input", async () => {
   const source=stripTypeScriptTypes(await readFile(new URL("../../scripts/retire-active-clients.ts",import.meta.url),"utf8"),{mode:"strip"})
     .replace(/^import [^\n]+;\r?$/gmu,"");
@@ -402,7 +422,7 @@ test("disabled DGT acquisition omits its service and independently authenticated
   assert.equal(model.services["dgt-acquisition-agent"], undefined);
   assert.equal(model.secrets.dgt_agent_platform_client_secret, undefined);
   assert.equal(model.secrets.dgt_agent_machine_delegation, undefined);
-  assert.equal(Object.keys(model.secrets).length, 70);
+  assert.equal(Object.keys(model.secrets).length, 69);
   assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
 });
 
@@ -411,6 +431,10 @@ test("current images require the current schema in both operator gates", () => {
   assert.equal(environment.get("ROCKDEV_MIGRATION_TARGET"),"194_geology_frozen_membership_guard.sql");
   assert.equal(model.services.migrate.environment.ROCKDEV_MIGRATION_TARGET,"194_geology_frozen_membership_guard.sql");
   assert.equal(model.services["release-readiness"].environment.ROCKDEV_MIGRATION_TARGET,"194_geology_frozen_membership_guard.sql");
+  for(const target of ["205_projection_supersession_receipts.sql","212_mergin_worker_problem_stage_reads.sql"]){
+    const staged=new Map(environment);staged.set("ROCKDEV_MIGRATION_TARGET",target);
+    assert.doesNotThrow(()=>validateReleaseEnvironment(staged,{allowExample:true}));
+  }
   for (const target of ["037_dgt_acquisition.sql","043_detector_generation_profiles.sql","046_legacy_detector_retirement.sql","047_field_v2_projection_and_offline_sync_v3.sql","054_current_mergin_attachments.sql","056_current_lneg_training.sql","190_characteristic_numeric_filter_indexes.sql"]) {
     const retired=new Map(environment);retired.set("ROCKDEV_MIGRATION_TARGET",target);
     assert.throws(()=>validateReleaseEnvironment(retired,{allowExample:true}),/migration_target_invalid/u);
@@ -452,7 +476,7 @@ test("enabled DGT acquisition retains its isolated two-secret boundary", async (
     assert.equal(enabledEnvironment.get("ROCKDEV_DGT_ACQUISITION_ENABLED"), "true");
     assert.equal(enabledEnvironment.get("ROCKDEV_SPATIAL_EPOCH_ENABLED"), "false");
     assert.equal(enabledEnvironment.get("ROCKDEV_DISCOVERY_ENABLED"), "false");
-    assert.equal(Object.keys(model.secrets).length, 72);
+    assert.equal(Object.keys(model.secrets).length, 71);
     assert.doesNotThrow(() => validateRenderedCompose(model, enabledEnvironment, {
       allowExample: true,
     }));
@@ -503,25 +527,20 @@ test("Drawpile media control uses the protected media gateway origin", () => {
     /drawpile_media_control_origin_invalid/u);
 });
 
-test("Mergin browser session handoff stays on the bounded API-to-Mergin network", () => {
+test("retired Mergin browser handoff has no API credential or configuration", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID, "rockdev-field-v5");
-  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH, "topomare/rockdev-field-v5");
-  const disconnected = structuredClone(model);
-  delete disconnected.services.api.networks["mergin-http"];
-  assert.throws(() => validateRenderedCompose(disconnected, environment, { allowExample: true }),
-    /mergin_browser_session_api_network_missing/u);
-
-  const wrongProject = structuredClone(model);
-  wrongProject.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH =
-    "topomare/rockdev";
-  assert.throws(() => validateRenderedCompose(wrongProject, environment, { allowExample: true }),
-    /mergin_browser_session_configuration_invalid/u);
+  assert.equal(model.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID,undefined);
+  assert.equal(model.services.api.secrets.some(secret=>
+    secret.target==="mergin-browser-session-credential"),false);
+  const reenabled=structuredClone(model);
+  reenabled.services.api.environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID="rockdev-field-v5";
+  assert.throws(() => validateRenderedCompose(reenabled,environment,{allowExample:true}),
+    /retired_mergin_browser_handoff_present/u);
 });
 
 test("single-host Compose uses scoped host files instead of Swarm-only external secrets", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(Object.keys(model.secrets).length, 70);
+  assert.equal(Object.keys(model.secrets).length, 69);
   assert.equal(model.secrets.api_database_url.external, undefined);
   assert.equal(
     model.secrets.api_database_url.file,

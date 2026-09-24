@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { mkdir, open, rename, statfs, unlink } from "node:fs/promises";
 import { basename, join } from "node:path";
 import sharp from "sharp";
+export * from './lneg-composite.js';
 import { PMTiles } from "pmtiles";
 import { canonicalJson, coverageAtTile, boundsIntersect, polygonBounds, tileBounds,
   type RockdevCoverageV4, type RockdevGeoJsonArea, type RockdevMapCatalogV4 } from "@topomare/rockdev-contracts";

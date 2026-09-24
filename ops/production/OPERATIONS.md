@@ -455,3 +455,40 @@ without reducing its reserve. Qualify native LiDAR/imagery scans and learning in
 image at this limit before activation. Native jobs checkpoint after at most 840 seconds; leases and receipt checks
 remain authoritative. Retain prior immutable release evidence for diagnosis and repair forward after
 cutover. Run the provider smoke script in the operator image with the current v4 catalog.
+# Rockdev collaboration cutover
+
+The assignment removal in `206_remove_live_assignments.sql` is forward only.
+Stage Platform's Mergin service writer and Rockdev migrations through
+`205_projection_supersession_receipts.sql` first. Keep the new collaboration API
+and v6 publisher inactive while the old field route is writable.
+
+1. Run `rockdev_compose run --rm --no-deps migrate scripts/collaboration-cutover.ts audit`.
+   This uses the migration owner's private database URL in the isolated operator
+   image. Record the actual unresolved v5 count;
+   the planning count of 75 is not an assertion about current production state.
+2. Freeze old Rockdev writes, the v5 publisher, offline batch publisher, place
+   command publisher, and direct human Mergin writes. Stop
+   `mergin-offline-publisher`; its Compose service now requires the explicit
+   `legacy-field-writers` profile. Wait for zero in-flight commands and batches.
+   Keep Rockdev read only through the baseline and supersession steps.
+3. Set `ROCKDEV_COLLABORATION_CUTOVER_FREEZE_CONFIRMED=1` only after the freeze.
+   Run `rockdev_compose run --rm --no-deps -e ROCKDEV_COLLABORATION_CUTOVER_FREEZE_CONFIRMED=1 migrate scripts/collaboration-cutover.ts enqueue-baseline`.
+   Start the v6 publisher with `rockdev_compose up -d --no-deps mergin-service-projection-publisher`;
+   it uses the Platform service writer. Keep the old publisher stopped. Repeat `audit`
+   until `missingVerifiedV6` and `missingRetiredV6Tombstones` are zero and no
+   v6 publication is in flight.
+4. Run the same one-shot operator command with `supersede-v5` in place of
+   `enqueue-baseline`. This writes immutable
+   per-intent receipts and closes unresolved v5 work. Repeat `audit`; require
+   `unresolvedV5: 0` and no in-flight work.
+5. Migrate through `212_mergin_worker_problem_stage_reads.sql`, deploy the new API and
+   browser together with `ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED=false`, keep
+   retired write routes closed, and remove human Mergin
+   writer grants. Two operators must save different fields on one place, see
+   same-field contention, reconnect the event stream, and inspect a rejected
+   offline draft before ending read-only mode.
+
+If the final migration or smoke test fails, keep the new API read only and use
+a corrective forward release. An old app image cannot run after assignment
+tables are dropped. Monitor lease contention and expiry, stream reconnects,
+offline stale/revoked results, and v6 projection lag.

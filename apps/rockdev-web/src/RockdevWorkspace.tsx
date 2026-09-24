@@ -6,10 +6,11 @@ import {useOsmLayers} from './OsmLayerControls.js';
 import {PlaceDiscoverySource} from './PlaceDiscoverySource.js';
 import {MapContextMenu,type MapContextPoint} from './MapContextMenu.js';
 import {LnegSheetLegendDrawer} from './LnegSheetLegendDrawer.js';
+import {LnegMapLegendDrawer} from './LnegMapLegendDrawer.js';
 import {ScanningPlanPanel} from './ScanningPlanPanel.js';
 import type {ScanningCellPreviewSchema,ScanningPlanStatus} from '@topomare/rockdev-contracts';
 import type {z as ScanningZod} from 'zod';
-import type {GeologyContextResponse,MapLayerInspection,PrioritySelectedCell,PriorityRulesStatus} from '@topomare/rockdev-contracts';
+import type {GeologyContextResponse,LnegContextResponse,LnegMapSummary,MapLayerInspection,PrioritySelectedCell,PriorityRulesStatus} from '@topomare/rockdev-contracts';
 import {loadGeologyContext,loadGeologyOutline} from './geology-context-api.js';
 import {usePrioritySelection} from './use-priority-selection.js';
 import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
@@ -43,6 +44,7 @@ import {useDiscoveryProgress} from './useDiscoveryProgress.js';
 import {NationalCoveragePanel} from "./NationalCoveragePanel.js";
 import {
   Alert,
+  Avatar,
   Checkbox,
   Button,
   Card,
@@ -94,6 +96,7 @@ import {
 import { RockdevPromotionPanel } from "./RockdevPromotionPanel.js";
 import { RockdevMediaPanel } from "./RockdevMediaPanel.js";
 import { RockdevAccessPanel } from "./RockdevAccessPanel.js";
+import {CollaborativePlaceName} from "./CollaborativePlaceName.js";
 import {CharacteristicTags} from "./TopoProblemDetails.js";
 import { RockdevFieldProjectionPanel } from "./RockdevFieldProjectionPanel.js";
 import { RockdevPlaceCommandsPanel } from "./RockdevPlaceCommandsPanel.js";
@@ -106,7 +109,6 @@ import {CharacteristicFilterControl} from "./CharacteristicFilterControl.js";
 import {UnifiedSearchResults} from "./UnifiedSearchResults.js";
 import {workspaceDisplayCatalog} from './workspace-map-layers.js';
 import {readWorkspaceLocation,writeWorkspaceLocation,type BrowseArchive,type BrowseMode,type BrowseSort,type MainView} from './workspace-location.js';
-import {inspectMapLayer} from './useMapLayers.js';
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import { RockdevOfflinePanel, type RockdevMapViewport } from "./RockdevOfflinePanel.js";
 import {TerrainProfileView} from './TerrainProfileView.js';
@@ -130,6 +132,8 @@ import {
   loadPlaceDetail,
 } from "./place-api.js";
 import { WorkspaceMap } from "./WorkspaceMap.js";
+import {collaborationActivityLabel,currentCollaborators,subscribePlaceCollaboration} from "./place-collaboration-stream.js";
+import {loadActorLabels} from "./actor-labels-api.js";
 import { google3DConfiguration, type MapViewMode } from "./map-view-policy.js";
 import { MapLegend } from "./MapLegend.js";
 import {filterMapCandidates,filterMapPlaces,mapVectorKinds,mapVectorStages,type MapVectorKind,type MapVectorStage} from "./map-vector-filter.js";
@@ -238,6 +242,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [characteristicFilters,setCharacteristicFilters]=useState<CharacteristicFilterQueryV2>([]);
   const unavailableOfflineFilter=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||browseArchive!=='ACTIVE';
   const [selectedPlaceRecord,setSelectedPlaceRecord]=useState<RockdevPlaceV5>();
+  const [placeCollaborators,setPlaceCollaborators]=useState<{actor_user_id:string;field_key:string}[]>([]);
+  const [collaboratorLabels,setCollaboratorLabels]=useState<Map<string,string>>(new Map());
+  const [placeActivity,setPlaceActivity]=useState<string[]>([]);
+  const [collaborationUnavailable,setCollaborationUnavailable]=useState<string>();
   const [selectedPlaceLoading,setSelectedPlaceLoading]=useState(false);
   const [selectedPlaceError,setSelectedPlaceError]=useState<string>();
   const [positionTarget,setPositionTarget]=useState<Extract<RockdevPlaceV5,{kind:"BOULDER"}>>();
@@ -292,11 +300,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [footprintFocusRevision,setFootprintFocusRevision]=useState(0);
   const [selectedChildren,setSelectedChildren]=useState<{parentId:string;places:RockdevPlaceV4[]}>();
   const [renamePlaceRecord, setRenamePlaceRecord] = useState<RockdevPlaceV4>();
-  const [renameMutationId, setRenameMutationId] = useState<string>();
-  const [renameName, setRenameName] = useState("");
-  const [renameError, setRenameError] = useState<string>();
-  const [renameReason, setRenameReason] = useState("");
-  const [renameCapability, setRenameCapability] = useState<RockdevPlaceActionCapability>();
   const [transitionCapability, setTransitionCapability] = useState<RockdevPlaceActionCapability>();
   const [actionStatus, setActionStatus] = useState<string>();
   const [deletePlaceRecord, setDeletePlaceRecord] = useState<RockdevPlaceV4>();
@@ -321,9 +324,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [placesVisible,setPlacesVisible]=useState(true);
   const [mapContext,setMapContext]=useState<MapContextPoint>();
   const [legendSheetCode,setLegendSheetCode]=useState<string>();
+  const [legendMap,setLegendMap]=useState<LnegMapSummary>();
   const [contextGeology,setContextGeology]=useState<MapLayerInspection>(),[contextGeologyError,setContextGeologyError]=useState<string>();
   const [contextGeologyLoading,setContextGeologyLoading]=useState(false);
-  const [pointGeology,setPointGeology]=useState<GeologyContextResponse['samples'][number]>(),[pointGeologyError,setPointGeologyError]=useState<string>();
+  const [pointGeology,setPointGeology]=useState<LnegContextResponse['samples'][number]|GeologyContextResponse['samples'][number]>(),[pointGeologyError,setPointGeologyError]=useState<string>();
   const [pointGeologyLoading,setPointGeologyLoading]=useState(false);
   const [geologyOutline,setGeologyOutline]=useState<Awaited<ReturnType<typeof loadGeologyOutline>>>();
   const outlineRequest=useRef(0);
@@ -388,7 +392,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [detectorReloadVersion, setDetectorReloadVersion] = useState(0);
   const offline = useRockdevOffline();
   const storedOfflineWorkspace=offline.snapshot?.workspace;
-  const currentOfflineWorkspace=storedOfflineWorkspace?.schemaVersion===8||storedOfflineWorkspace?.schemaVersion===9
+  const currentOfflineWorkspace=storedOfflineWorkspace?.schemaVersion===8||storedOfflineWorkspace?.schemaVersion===9||
+    storedOfflineWorkspace?.schemaVersion===11
     ? storedOfflineWorkspace:undefined;
   const offlinePlaces=useMemo(()=>currentOfflineWorkspace?.placeHierarchy.places.map(place=>
     RockdevPlaceV5Schema.parse({...place,characteristics:"characteristics" in place?place.characteristics:[]}))
@@ -408,13 +413,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);
   useEffect(()=>{if(!mapContext)return;
     setContextGeology(undefined);setContextGeologyError(undefined);setContextGeologyLoading(false);
-    if(offline.online&&!raster.catalog){setContextGeologyError('Geological map catalog is unavailable.');return;}
+    if(offline.online)return;
     const controller=new AbortController();setContextGeologyLoading(true);
-    void (async()=>offline.online?inspectMapLayer('lneg-geological-sheets',raster.catalog!.layers.find(l=>l.id==='lneg-geological-sheets')?.revision??'0',[mapContext.coordinate],undefined,controller.signal):inspectOfflineCartas([mapContext.coordinate]))()
+    void Promise.resolve(inspectOfflineCartas([mapContext.coordinate]))
       .then(result=>{if(!controller.signal.aborted)setContextGeology(result);})
       .catch(error=>{if(!controller.signal.aborted)setContextGeologyError(error instanceof Error?error.message:'Geological context unavailable');})
       .finally(()=>{if(!controller.signal.aborted)setContextGeologyLoading(false);});return()=>controller.abort();
-  },[mapContext,offline.online,raster.catalog?.layers.find(l=>l.id==='lneg-geological-sheets')?.revision]);
+  },[mapContext,offline.online]);
   useEffect(()=>{if(!mapContext)return;
     setPointGeology(undefined);setPointGeologyError(undefined);setPointGeologyLoading(false);
     const controller=new AbortController();setPointGeologyLoading(true);
@@ -508,71 +513,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     };
 
     if (!offline.online) {
-      const workspace = currentOfflineWorkspace;
-      if (!workspace) {
-        setParentCandidates(undefined);
-        setParentCandidatesError("Point-place creation offline requires a saved workspace.");
-        setParentCandidatesLoading(false);
-        return;
-      }
-      const validKinds: RockdevPlaceKind[] = createKind === "AREA" ? ["REGION", "AREA"]
-        : createKind === "SECTOR" ? ["AREA", "SECTOR"] : ["SECTOR"];
-      const placeById = new Map(workspace.placeHierarchy.places.map(
-        (place) => [place.placeId, place] as const,
-      ));
-      const assignedPlaceIds = new Set(
-        workspace.placeAssignments.map((assignment) => assignment.placeId),
-      );
-      const candidates = workspace.placeHierarchy.places.flatMap((place) => {
-        if (place.kind === "BOULDER" || place.kind === "SEARCH_AREA" || !validKinds.includes(place.kind) ||
-            !assignedPlaceIds.has(place.placeId)) return [];
-        const breadcrumbs = [];
-        let cursor: RockdevPlaceV4 | undefined = place;
-        const visited = new Set<string>();
-        while (cursor && cursor.kind !== "BOULDER" && cursor.kind !== "SEARCH_AREA" && !visited.has(cursor.placeId) &&
-            breadcrumbs.length < 32) {
-          visited.add(cursor.placeId);
-          breadcrumbs.unshift({
-            placeId: cursor.placeId,
-            kind: cursor.kind,
-            name: cursor.name,
-            aggregateRevision: cursor.aggregateRevision,
-          });
-          cursor = cursor.parentPlaceId ? placeById.get(cursor.parentPlaceId) : undefined;
-        }
-        const covers = mapAreaCoversPoint(place.footprint, location);
-        return [{
-          placeId: place.placeId,
-          kind: place.kind,
-          name: place.name,
-          depth: place.depth,
-          aggregateRevision: place.aggregateRevision,
-          containmentStatus: covers ? "COVERS" as const : "OUTSIDE" as const,
-          distanceMetres: covers ? 0 : coordinateDistanceMetres(place.labelPoint.coordinates, location),
-          breadcrumbs,
-        }];
-      }).sort((left, right) =>
-        Number(right.placeId === createParentContextId) - Number(left.placeId === createParentContextId) ||
-        Number(right.containmentStatus === "COVERS") - Number(left.containmentStatus === "COVERS") ||
-        (left.containmentStatus === "COVERS" ? right.depth - left.depth
-          : left.distanceMetres - right.distanceMetres) ||
-        right.depth - left.depth || left.name.localeCompare(right.name) ||
-        left.placeId.localeCompare(right.placeId));
-      const recommended = candidates.find((candidate) => candidate.placeId === createParentContextId) ??
-        candidates.find((candidate) => candidate.containmentStatus === "COVERS") ?? candidates[0];
-      applyCandidates({
-        schemaVersion: 2,
-        contract: "topomare.rockdev.parent-candidates.v2",
-        childKind: createKind,
-        location: { type: "Point", coordinates: location },
-        candidates,
-        recommendation: recommended ? {
-          parentPlaceId: recommended.placeId,
-          basis: recommended.placeId === createParentContextId ? "SELECTED_CONTEXT"
-            : recommended.containmentStatus === "COVERS" ? "DEEPEST_COVERING" : "NEAREST",
-          outsideFootprint: recommended.containmentStatus === "OUTSIDE",
-        } : undefined,
-      });
+      setParentCandidates(undefined);
+      setParentCandidatesError("Reconnect before creating a place.");
+      setParentCandidatesLoading(false);
       return;
     }
 
@@ -838,6 +781,32 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       .finally(()=>{if(!controller.signal.aborted)setSelectedPlaceLoading(false);});
     return()=>controller.abort();
   },[selectedPlaceId,offline.online,offline.snapshot,reloadVersion]);
+  useEffect(()=>{
+    if(!selectedPlaceId||!offline.online)return;
+    setPlaceCollaborators([]);setPlaceActivity([]);setCollaborationUnavailable(undefined);
+    return subscribePlaceCollaboration(selectedPlaceId,{
+      onSnapshot:snapshot=>{setPlaceCollaborators(currentCollaborators(snapshot));
+        setPlaceActivity(snapshot.activity.map(collaborationActivityLabel));
+        setCollaborationUnavailable(undefined);},
+      onChange:change=>{
+        if(["COMMIT","STRUCTURAL","TOPO_STATUS"].includes(change.event_kind))
+          setPlaceActivity(current=>[collaborationActivityLabel(change),...current].slice(0,10));
+        if(change.event_kind==="COMMIT"||change.event_kind==="TOPO_STATUS"||
+          change.event_kind==="STRUCTURAL")refreshPlaces();
+      },
+      onRefresh:refreshPlaces,
+      onUnavailable:setCollaborationUnavailable,
+    });
+  },[selectedPlaceId,offline.online,refreshPlaces]);
+  useEffect(()=>{
+    const ids=[...new Set(placeCollaborators.map(item=>item.actor_user_id))];
+    if(!ids.length){setCollaboratorLabels(new Map());return;}
+    const controller=new AbortController();
+    void loadActorLabels(ids,controller.signal).then(labels=>{
+      if(!controller.signal.aborted)setCollaboratorLabels(labels);
+    }).catch(()=>undefined);
+    return()=>controller.abort();
+  },[placeCollaborators]);
   const selectedMapItemId = selectedPlaceId;
   const selectMapPlace = useCallback((placeId: string) => {
     if(mainView==='map')setFootprintFocusRevision(revision=>revision+1);
@@ -866,9 +835,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       (!inventoryLifecycle||candidate.status===inventoryLifecycle)&&
       (!query||({BOULDER:'Potential boulder',LOW_CLIFF:'Potential short cliff',CLIFF_TO_APRON:'Potential rockfall area'}
         [candidate.candidateKind]).toLowerCase().includes(query.normalize('NFKC').toLowerCase())));
-  const creatableKinds:RockdevPlaceKind[] = (["BOULDER", "SEARCH_AREA"] as RockdevPlaceKind[]).filter((kind) => offline.online
-    ? (kind === "BOULDER" ? bootstrap?.capabilities.canAddBoulder : bootstrap?.capabilities.canCreate) === true
-    : (offline.snapshot?.workspace.placeAssignments.length ?? 0) > 0);
+  const creatableKinds:RockdevPlaceKind[] = (["BOULDER", "SEARCH_AREA"] as RockdevPlaceKind[]).filter((kind) =>
+    offline.online && (kind === "BOULDER" ? bootstrap?.capabilities.canAddBoulder : bootstrap?.capabilities.canCreate) === true);
   const canCreate = creatableKinds.length > 0;
 
   useEffect(() => {
@@ -1018,7 +986,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     } : undefined,
   [navigationAccuracy, navigationDestination, navigationPosition, navigationRoute]);
 
-  const queuedReceiptStage = offline.queue.find(entry => entry.batch.batchId === queuedInline?.batchId)?.receipt?.stage;
+  const queuedReceipt=offline.queue.find(entry=>entry.batch.batchId===queuedInline?.batchId)?.receipt;
+  const queuedReceiptStage=queuedReceipt&&"stage" in queuedReceipt?queuedReceipt.stage:undefined;
   const [syncedPlaceError, setSyncedPlaceError] = useState<string>();
   const [syncedPlaceRetry, setSyncedPlaceRetry] = useState(0);
   useEffect(() => {
@@ -1026,9 +995,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     let cancelled = false;
     setSyncedPlaceError(undefined);
     void loadOfflineWorkspace().then(async workspace => {
-      const assignment = workspace.placeAssignments.find(item => item.sourceFeatureId === queuedInline.featureId);
-      if (!assignment) throw new Error("The sync has finished, but the boulder is not available yet. Try again shortly.");
-      const { place } = await loadPlaceDetail(assignment.placeId);
+      const projection = workspace.projectedPlaces
+        .find(item => item.sourceFeatureId === queuedInline.featureId);
+      if (!projection) throw new Error("The sync has finished, but the boulder is not available yet. Try again shortly.");
+      const { place } = await loadPlaceDetail(projection.placeId);
       if (cancelled) return;
       photoUploads.bind(manualPhotosKey, place.placeId);
       setCreatedInline(place); setQueuedInline(undefined); refreshPlaces();
@@ -1083,48 +1053,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               expectedParentAggregateRevision: selectedParent?.aggregateRevision ?? null,
             })
         : undefined;
-      if (!offline.online) {
-        const workspace = currentOfflineWorkspace;
-        if (!offline.unlocked || !workspace) {
-          throw new Error("Unlock a current offline workspace before creating places offline");
-        }
-        const parentPlace = selectedParent
-          ? workspace.placeHierarchy.places.find((place) => place.placeId === selectedParent.placeId)
-          : undefined;
-        const parentAssignment = selectedParent
-          ? workspace.placeAssignments.find((assignment) =>
-            assignment.placeId === selectedParent.placeId)
-          : undefined;
-        if (selectedParent && (!parentPlace || !parentAssignment)) {
-          throw new Error("The selected parent is not assigned in the current field project");
-        }
-        const selectedPhotos=await photoUploads.offlinePhotos(manualPhotosKey,{referenceKind:'EARLIER_IN_BATCH',creationOperationId:createMutationId});
-        const queued=await offline.queueOperations([{
-          kind: "PLACE_CREATE",
-          operationId: createMutationId,
-          featureId: createMutationId,
-          placeKind: values.kind,
-          parent: parentPlace && parentAssignment ? {
-            referenceKind: "ASSIGNED_PLACE",
-            placeId: parentPlace.placeId,
-            sourceFeatureId: parentAssignment.sourceFeatureId,
-            expectedAggregateRevision: parentPlace.aggregateRevision,
-            expectedGeometryRevision: parentPlace.geometryRevision,
-          } : null,
-          name: values.name,
-          lifecycle: ["BOULDER","SEARCH_AREA"].includes(values.kind)?"POTENTIAL_UNVISITED":"DEVELOPMENT_STARTED",
-          ...(values.kind==="BOULDER"?{featureKind:values.featureKind??"BOULDER"}:{}),
-          ...(values.kind === "BOULDER" && values.notes?.trim()
-            ? { notes: values.notes.trim() } : {}),
-          location,
-          observedAt: new Date().toISOString(),
-        },...selectedPhotos.operations],selectedPhotos.objects);
-        if(values.kind==='BOULDER'){
-          photoUploads.queued(manualPhotosKey,queued.batchId);
-          setQueuedInline({batchId:queued.batchId,name:values.name,featureId:createMutationId});
-        }
-        setActionStatus("Place creation queued. It will appear after Mergin reconciliation.");
-      }
+      if (!offline.online) throw new Error("Reconnect before creating a place");
       const createdPlace = result?.place;
       const keepPhotoWorkspace=values.kind==='BOULDER';
       if(createdPlace?.kind==='BOULDER'){
@@ -1186,15 +1115,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         setActionStatus("command" in result ? `Mergin command ${result.command.commandId}: ${result.command.status}` : "Place stage updated");
         setReloadVersion((current) => current + 1);
       } else {
-        const assignment = assignedMerginPlace(place.placeId);
-        if (!assignment) throw new Error("This place is not assigned for offline field work");
-        await offline.queueOperations([{
-          kind: "PLACE_TRANSITION", operationId: transitionMutationId,
-          target: { referenceKind: "ASSIGNED_PLACE", placeId: place.placeId,
-            sourceFeatureId: assignment.sourceFeatureId, expectedAggregateRevision: place.aggregateRevision,
-            expectedGeometryRevision: place.geometryRevision },
-          lifecycle: values.state, observedAt: new Date().toISOString(),
-        }]);
+        throw new Error("Reconnect before changing a place stage");
       }
       setTransitionPlaceRecord(undefined);
       setTransitionMutationId(undefined);
@@ -1250,86 +1171,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     try {
       const detail = offline.online ? await loadPlaceDetail(place.placeId) : undefined;
       setRenamePlaceRecord(detail?.place ?? place);
-      setRenameCapability(detail?.capabilities.rename);
-      setRenameMutationId(crypto.randomUUID());
-      setRenameName((detail?.place ?? place).name);
-      setRenameReason("");
-      setRenameError(undefined);
     } catch (error) { setError(error instanceof Error ? error.message : "Could not load this place"); }
   };
 
-  const assignedMerginPlace = (placeId: string) => {
-    const workspace = currentOfflineWorkspace;
-    return workspace !== undefined
-      ? workspace.placeAssignments.find((candidate) => candidate.placeId === placeId)
-      : undefined;
-  };
-
-  const canRenamePlace = (place: RockdevPlaceV4) => offline.online
-    ? place.management.renameMode !== "NONE"
-    : offline.unlocked && assignedMerginPlace(place.placeId) !== undefined;
-
-  const submitPlaceRename = async () => {
-    const place = renamePlaceRecord;
-    const mutationId = renameMutationId;
-    const name = renameName.trim();
-    if (!place || !mutationId || !name) return;
-    setPlaceCorrectionBusy(true);
-    setRenameError(undefined);
-    try {
-      let renamed: RockdevPlaceV5 | undefined;
-      if (!offline.online) {
-        const assignment = assignedMerginPlace(place.placeId);
-        if (!offline.unlocked || !assignment) {
-          throw new Error("Unlock an offline workspace containing this Mergin assignment before renaming");
-        }
-          await offline.queueOperations([{
-            kind: "PLACE_RENAME",
-            operationId: mutationId,
-            target: {
-              referenceKind: "ASSIGNED_PLACE",
-              placeId: place.placeId,
-              sourceFeatureId: assignment.sourceFeatureId,
-              expectedAggregateRevision: place.aggregateRevision,
-              expectedGeometryRevision: place.geometryRevision,
-            },
-            expectedName: place.name,
-            name,
-            observedAt: new Date().toISOString(),
-          }]);
-        setActionStatus("Rename queued. The place will update after Mergin reconciliation.");
-      } else if (offline.online) {
-        if (!renameCapability || renameCapability.transport === "BLOCKED") throw new Error("Renaming this place is unavailable");
-        const result = await renamePlace(place.placeId, {
-          mutationId, expectedAggregateRevision: place.aggregateRevision,
-          expectedGeometryRevision: place.geometryRevision, name,
-          ...(renameReason.trim() ? { reason: renameReason.trim() } : {}),
-          ...(renameCapability.transport === "MERGIN_COMMAND"
-            ? { expectedSourceProjectVersion: renameCapability.expectedSourceProjectVersion } : {}),
-        });
-        if ("command" in result) setActionStatus(`Mergin command ${result.command.commandId}: ${result.command.status}`);
-        else { renamed = result.place; setActionStatus("Place name updated"); }
-      } else {
-        throw new Error("Direct places can be renamed only while online");
-      }
-      if (renamed) {
-        const applied = renamed;
-        setPlaceFeed((current) => current ? { ...current,
-          places: current.places.map((candidate) => candidate.placeId === applied.placeId ? applied : candidate),
-        } : current);
-      }
-      setRenamePlaceRecord(undefined);
-      setRenameMutationId(undefined);
-      setRenameName("");
-      if (offline.online) {
-        setReloadVersion((current) => current + 1);
-      }
-    } catch (caught) {
-      // Deliberately retain the modal, name, and mutation ID so conflicts can be
-      // reviewed or the exact idempotent request retried.
-      setRenameError(caught instanceof Error ? caught.message : "Could not rename place");
-    } finally { setPlaceCorrectionBusy(false); }
-  };
+  const canRenamePlace = (_place: RockdevPlaceV4) => offline.online ||
+    offline.unlocked&&offline.snapshot?.workspace.schemaVersion===11;
 
   const submitPlaceDelete = async () => {
     const place = deletePlaceRecord;
@@ -1378,7 +1224,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     </section>:null}
     {rasterSource?<Alert type="info" message="Candidate source is pinned" action={<Button size="small" onClick={()=>setRasterSource(undefined)}>Use current</Button>}/>:null}
     <RasterLayerPanel compact layers={raster.layers} states={raster.states} onChange={raster.setStates}
-      onOpenSheet={setLegendSheetCode}
+      {...(viewport?{viewport}:{})} onOpenMap={setLegendMap}
       threeD={effectiveViewMode==='GOOGLE_3D'} online={offline.online} error={raster.error??rasterTileError}
       inspection={raster.inspection} inspecting={raster.inspecting} inspectLayer={raster.inspectLayer}
       onInspect={id=>{setViewMode('DGT_2D');setCanvasTool('INSPECT');setTerrainTool('NONE');raster.setInspectLayer(id);}}/>
@@ -1488,7 +1334,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         <Alert className="rockdev-alert" type="warning" showIcon
           message="Place hierarchy feed is unavailable" description={placeFeedError} />
       ) : null}
-      {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} onOpenSheet={setLegendSheetCode} {...(contextGeology?{geology:contextGeology}:{})}
+      {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} onOpenSheet={setLegendSheetCode} onOpenMap={setLegendMap} {...(contextGeology?{geology:contextGeology}:{})}
         onHighlightUnit={unit=>{const request=++outlineRequest.current;setPointGeologyError(undefined);
           void (async()=>offline.online?loadGeologyOutline(unit):offlineGeologyOutline(unit))().then(value=>{
             if(request===outlineRequest.current){setGeologyOutline(value);closeMapContext();}
@@ -1505,6 +1351,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           .then(()=>setActionStatus('Coordinates copied.')).catch(()=>setActionStatus(`Coordinates: ${mapContext.coordinate[1].toFixed(6)}, ${mapContext.coordinate[0].toFixed(6)}`));}},
       ]}/>:null}
       <LnegSheetLegendDrawer code={legendSheetCode} onClose={()=>setLegendSheetCode(undefined)}/>
+      <LnegMapLegendDrawer map={legendMap} onClose={()=>setLegendMap(undefined)}/>
       <div ref={mapWorkspace} className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}>
         {mainView==='browse'?<PlaceInventory online={offline.online} offlinePlaces={offlinePlaces} query={query}
           {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}
@@ -1912,6 +1759,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             <Typography.Text type="secondary">
               Aggregate revision {selectedPlace.aggregateRevision} · geometry revision {selectedPlace.geometryRevision}
             </Typography.Text>
+            {collaborationUnavailable?<Alert type="warning" showIcon message={collaborationUnavailable}/>:null}
+            {placeCollaborators.length?<Space wrap aria-label="Editors currently working here">
+              {placeCollaborators.map(item=>{
+                const label=collaboratorLabels.get(item.actor_user_id)??item.actor_user_id;
+                return <Tag key={`${item.actor_user_id}:${item.field_key}`} title={label}>
+                  <Avatar size="small">{label.slice(0,2).toUpperCase()}</Avatar> {label} · {item.field_key.replaceAll("_"," ").toLowerCase()}
+                </Tag>;
+              })}
+            </Space>:null}
+            {placeActivity.length?<Typography.Text type="secondary" aria-label="Recent collaboration activity">
+              {placeActivity.join(" · ")}</Typography.Text>:null}
             <CharacteristicTags values={selectedPlace.characteristics}/>
             {selectedPlace.kind === "BOULDER" && selectedPlace.notes ? (
               <Typography.Paragraph>{selectedPlace.notes}</Typography.Paragraph>
@@ -1920,14 +1778,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <Alert type="info" showIcon message="This Boulder has not been positioned yet. It can still receive protected photos." />
             ) : null}
             {selectedPlace.kind === "BOULDER" ? <Button icon={<Crosshair size={16}/>}
-              disabled={!positionTarget&&(offline.online?!bootstrap?.capabilities.canAddBoulder||Boolean(selectedPlace.location&&!bootstrap?.capabilities.canCurate)
-                :!offline.unlocked||!assignedMerginPlace(selectedPlace.placeId))}
+              disabled={!offline.online||(!positionTarget&&(!bootstrap?.capabilities.canAddBoulder||Boolean(selectedPlace.location&&!bootstrap?.capabilities.canCurate)))}
               onClick={()=>{if(!positionTarget)setPositionTarget(selectedPlace);showPositionDraft();}}>
               {positionTarget?"Resume position draft":selectedPlace.location?"Adjust Boulder position":"Position Boulder"}</Button>:null}
 
             <Space wrap>
               {(selectedPlace.kind === "BOULDER" || selectedPlace.kind === "SEARCH_AREA") ? <Button icon={<Replace size={15} />} onClick={() => openTransition(selectedPlace)}
-                disabled={offline.online ? !bootstrap?.capabilities.canTransition : !assignedMerginPlace(selectedPlace.placeId)}>
+                disabled={!offline.online||!bootstrap?.capabilities.canTransition}>
                 Change stage
               </Button> : <Typography.Text type="secondary">Lifecycle inherited from its Sector</Typography.Text>}
               <Button icon={<Pencil size={15} />}
@@ -2034,17 +1891,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <Modal
         title={renamePlaceRecord ? `Rename ${renamePlaceRecord.kind.toLowerCase()}` : "Rename place"}
         open={renamePlaceRecord !== undefined}
-        okText="Save name"
-        confirmLoading={placeCorrectionBusy}
-        okButtonProps={{ disabled: !renameName.trim() || (offline.online && (!renameCapability ||
-          renameCapability.transport === "BLOCKED" || (renameCapability.transport === "MERGIN_COMMAND" && !renameReason.trim()))) }}
-        onOk={() => void submitPlaceRename()}
-        onCancel={() => {
-          setRenamePlaceRecord(undefined);
-          setRenameMutationId(undefined);
-          setRenameName("");
-          setRenameError(undefined);
-        }}
+        okText="Close"
+        onOk={() => setRenamePlaceRecord(undefined)}
+        onCancel={() => setRenamePlaceRecord(undefined)}
         destroyOnHidden
       >
         <Space direction="vertical" className="site-detail-stack">
@@ -2053,20 +1902,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               ? "Use the name climbers use for this individual Boulder."
               : "Use a geographic container name; do not use an individual Boulder name."}
           </Typography.Text>
-          {renamePlaceRecord?.management.renameMode === "MERGIN_SYNC" ? (
-            <Alert type="info" showIcon message="This name is synchronized through Mergin"
-              description="The name updates after Mergin confirms and reconciles the change." />
-          ) : null}
-          <Input autoFocus maxLength={240} value={renameName}
-            {...(renameError ? { status: "error" as const } : {})}
-            onChange={(event) => { setRenameName(event.target.value); setRenameError(undefined); }}
-            onPressEnter={() => void submitPlaceRename()} />
-          {renameCapability?.transport === "MERGIN_COMMAND" ? <Input.TextArea maxLength={2000}
-            aria-label="Reason for renaming" placeholder="Reason for renaming" value={renameReason}
-            onChange={(event) => setRenameReason(event.target.value)} /> : null}
-          {renameCapability?.transport === "BLOCKED" ? <Alert type="warning" showIcon message={renameCapability.reason} /> : null}
-          {renameError ? <Alert type="error" showIcon message="Rename was not applied"
-            description={renameError} /> : null}
+          {renamePlaceRecord?<CollaborativePlaceName key={renamePlaceRecord.placeId}
+            placeId={renamePlaceRecord.placeId} initialName={renamePlaceRecord.name}
+            onSaved={()=>{setActionStatus("Place name saved; projection pending");setReloadVersion(value=>value+1);}}/>:null}
         </Space>
       </Modal>
 

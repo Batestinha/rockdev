@@ -8,6 +8,9 @@ import {
   RockdevOfflineWorkspaceManifestV6Schema,
   RockdevOfflineWorkspaceManifestV7Schema, RockdevOfflineWorkspaceManifestV8Schema,
   RockdevOfflineWorkspaceManifestV9Schema,
+  RockdevOfflineWorkspaceManifestV11Schema,
+  RockdevOfflineSyncBatchV8Schema,
+  RockdevOfflineSyncResponseV8Schema,
   RockdevPlaceMediaResponseSchema,
   type RockdevPlaceMediaResponse,
   type RockdevRetainedOfflineSyncBatch,
@@ -15,6 +18,8 @@ import {
   type RockdevOfflineWorkspaceManifestV6,
   type RockdevOfflineWorkspaceManifestV7, type RockdevOfflineWorkspaceManifestV8,
   type RockdevOfflineWorkspaceManifestV9,
+  type RockdevOfflineWorkspaceManifestV11,
+  type RockdevOfflineSyncResponseV8,
 } from "@topomare/rockdev-contracts";
 import { IncrementalSha256 } from "./sha256-incremental.js";
 
@@ -49,14 +54,19 @@ export type RockdevOfflineSnapshot = {identity:{id:string;displayName:string}; w
 const SnapshotSchema: z.ZodType<RockdevOfflineSnapshot, z.ZodTypeDef, unknown> = z.object({
   identity: z.object({ id: UuidSchema, displayName: z.string().min(1).max(1_000) }).strict(),
   workspace: z.union([RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema,
-    RockdevOfflineWorkspaceManifestV8Schema,RockdevOfflineWorkspaceManifestV9Schema]),
+    RockdevOfflineWorkspaceManifestV8Schema,RockdevOfflineWorkspaceManifestV9Schema,
+    RockdevOfflineWorkspaceManifestV11Schema]),
   mediaByPlace: z.record(UuidSchema, RockdevPlaceMediaResponseSchema),
   cachedAt: IsoDateTimeSchema,
 }).strict();
 
 export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6 | RockdevOfflineWorkspaceManifestV7 |
-  RockdevOfflineWorkspaceManifestV8|RockdevOfflineWorkspaceManifestV9;
-export type RockdevQueuedOfflineBatch = RockdevRetainedOfflineSyncBatch;
+  RockdevOfflineWorkspaceManifestV8|RockdevOfflineWorkspaceManifestV9|RockdevOfflineWorkspaceManifestV11;
+const StoredFieldBatchV8Schema=RockdevOfflineSyncBatchV8Schema.innerType().extend({
+  submissionState:z.literal("NEVER_ATTEMPTED"),objects:z.array(z.never()).length(0),
+  sequence:z.number().int().positive().safe(),
+}).strict();
+export type RockdevQueuedOfflineBatch = RockdevRetainedOfflineSyncBatch | z.infer<typeof StoredFieldBatchV8Schema>;
 
 function currentOfflineMapMetadata(workspace: Record<string, unknown>): { workspace: Record<string, unknown>; changed: boolean } {
   let next = workspace, changed = false;
@@ -92,7 +102,7 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
 } {
   const candidate = z.object({ workspace: z.object({ schemaVersion: z.number() }).passthrough() })
     .passthrough().parse(value);
-  if ([6,7,8,9].includes(candidate.workspace.schemaVersion)) {
+  if ([6,7,8,9,11].includes(candidate.workspace.schemaVersion)) {
     const metadata = currentOfflineMapMetadata(candidate.workspace);
     return { snapshot: SnapshotSchema.parse({ ...candidate, workspace: metadata.workspace }), migrated: metadata.changed,
       ...(metadata.changed ? { archiveKey: "snapshot:before-discovery" as const } : {}) };
@@ -118,7 +128,7 @@ const QueueStateSchema = z.object({
   attempts: z.number().int().nonnegative().safe(),
   earlierAttemptsUnknown: z.boolean(),
   lastAttemptAt: IsoDateTimeSchema.optional(),
-  receipt: RockdevOfflineSyncReceiptV1Schema.optional(),
+  receipt: z.union([RockdevOfflineSyncReceiptV1Schema,RockdevOfflineSyncResponseV8Schema]).optional(),
   error: z.string().max(2_000).optional(),
 }).strict();
 type QueueState = z.infer<typeof QueueStateSchema>;
@@ -126,8 +136,10 @@ export interface RockdevOfflineQueueEntry extends QueueState {
   batch: RockdevQueuedOfflineBatch;
   submissionState: "NEVER_ATTEMPTED" | "SUBMISSION_ATTEMPTED";
 }
-export function isTerminalOfflineReceipt(receipt?: RockdevOfflineSyncReceiptV1): boolean {
-  return receipt !== undefined && ["APPLIED", "QUARANTINED", "FAILED"].includes(receipt.stage);
+export function isTerminalOfflineReceipt(receipt?: RockdevOfflineSyncReceiptV1|RockdevOfflineSyncResponseV8): boolean {
+  if(!receipt)return false;
+  return "results" in receipt?receipt.results.every(result=>result.status!=="DEFERRED"):
+    ["APPLIED", "QUARANTINED", "FAILED"].includes(receipt.stage);
 }
 
 function sameRecord(left?: EncryptedRecord, right?: EncryptedRecord): boolean {
@@ -365,7 +377,8 @@ export class RockdevEncryptedOfflineStore {
   }
 
   async enqueue(batchInput: RockdevQueuedOfflineBatch): Promise<void> {
-    const batch = RockdevRetainedOfflineSyncBatchSchema.parse(batchInput);
+    const batch = batchInput.schemaVersion===8?StoredFieldBatchV8Schema.parse(batchInput):
+      RockdevRetainedOfflineSyncBatchSchema.parse(batchInput);
     if (batch.submissionState !== "NEVER_ATTEMPTED") throw new Error("New local work must be unsubmitted");
     const record = await this.encryptRecord(`queue:${batch.batchId}`, batch);
     const transaction = this.database.transaction(["queue", "records"], "readwrite");
@@ -387,7 +400,8 @@ export class RockdevEncryptedOfflineStore {
     await done;
     if (!index || !batchRecord) throw new Error("The encrypted offline queue is incomplete; its data has been preserved");
     const raw = await this.decryptRecord(batchRecord);
-    RockdevRetainedOfflineSyncBatchSchema.parse(raw);
+    if((raw as {schemaVersion?:unknown})?.schemaVersion===8)StoredFieldBatchV8Schema.parse(raw);
+    else RockdevRetainedOfflineSyncBatchSchema.parse(raw);
     // Validation must never rewrite the saved request used for idempotent retries.
     const batch = raw as RockdevQueuedOfflineBatch;
     if (batch.batchId !== batchId) throw new Error("Offline queue identity mismatch");
@@ -453,8 +467,8 @@ export class RockdevEncryptedOfflineStore {
     });
   }
 
-  async recordBatchReceipt(batchId: string, input: RockdevOfflineSyncReceiptV1): Promise<void> {
-    const receipt = RockdevOfflineSyncReceiptV1Schema.parse(input);
+  async recordBatchReceipt(batchId: string, input: RockdevOfflineSyncReceiptV1|RockdevOfflineSyncResponseV8): Promise<void> {
+    const receipt = "results" in input?RockdevOfflineSyncResponseV8Schema.parse(input):RockdevOfflineSyncReceiptV1Schema.parse(input);
     if (receipt.batchId !== batchId) throw new Error("Offline receipt identity mismatch");
     await this.updateQueueState(batchId, (state) => isTerminalOfflineReceipt(state.receipt)
       ? state : { ...state, receipt });
@@ -484,6 +498,25 @@ export class RockdevEncryptedOfflineStore {
     records.delete(`queue:${batchId}`);
     records.delete(`queue-state:${batchId}`);
     await done;
+  }
+
+  async retireLocalAssignmentDrafts():Promise<number>{
+    const settings=this.database.transaction("settings","readonly");
+    const done=transactionPromise(settings);
+    const prior=await requestPromise(settings.objectStore("settings").get("assignment-drafts-retired-v11")) as
+      {count?:number}|undefined;
+    await done;
+    if(prior)return 0;
+    let removed=0;
+    for(const entry of await this.queueEntries()){
+      if(entry.batch.schemaVersion===8||entry.submissionState!=="NEVER_ATTEMPTED")continue;
+      await this.discardBatch(entry.batch.batchId);removed+=1;
+    }
+    const transaction=this.database.transaction("settings","readwrite");
+    transaction.objectStore("settings").put({id:"assignment-drafts-retired-v11",count:removed,
+      retiredAt:new Date().toISOString()});
+    await transactionPromise(transaction);
+    return removed;
   }
 
   async setMobileDataAllowed(allowed: boolean): Promise<void> {

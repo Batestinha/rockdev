@@ -26,7 +26,7 @@ const Sha1Schema = z
 
 export const MerginPublicationMarkerSchema = z
   .object({
-    kind: z.enum(["OFFLINE_BATCH", "FIELD_PROJECTION", "PLACE_COMMAND"]),
+    kind: z.enum(["OFFLINE_BATCH", "FIELD_PROJECTION", "SERVICE_PROJECTION_V6", "PLACE_COMMAND"]),
     ledgerId: UuidSchema,
     path: z.string().min(1).max(1_000),
     size: z.number().int().positive().safe(),
@@ -37,10 +37,11 @@ export const MerginPublicationMarkerSchema = z
   .superRefine((marker, context) => {
     const prefix = marker.kind === "OFFLINE_BATCH"
       ? "offline-batches"
-      : marker.kind === "FIELD_PROJECTION" ? "projection-intents" : "place-commands";
-    if ((marker.kind === "PLACE_COMMAND") !== (marker.sha256 !== undefined)) {
+      : marker.kind === "FIELD_PROJECTION" ? "projection-intents"
+        :marker.kind==="SERVICE_PROJECTION_V6"?"service-projections-v6":"place-commands";
+    if ((marker.kind === "PLACE_COMMAND"||marker.kind==="SERVICE_PROJECTION_V6") !== (marker.sha256 !== undefined)) {
       context.addIssue({ code:z.ZodIssueCode.custom,path:["sha256"],
-        message:"place commands require the SHA-256 of downloaded marker bytes; historic marker shapes are unchanged" });
+        message:"service projections and place commands require SHA-256 of downloaded marker bytes" });
     }
     if (marker.path !== `${prefix}/${marker.ledgerId}.json`) {
       context.addIssue({
@@ -320,7 +321,7 @@ export class MerginCe2025_7_3Adapter {
       changes: finalVersion.changes,
       // Preserve historical native intake bytes/digests. PLACE_COMMAND did not
       // exist before this workflow and alone introduces the retained marker proof.
-      ...(finalVersion.publicationMarkers.some(marker=>marker.kind==="PLACE_COMMAND")
+      ...(finalVersion.publicationMarkers.some(marker=>marker.kind==="PLACE_COMMAND"||marker.kind==="SERVICE_PROJECTION_V6")
         ? {publicationMarkers:finalVersion.publicationMarkers} : {}),
     });
     const changesetSha256 = createHash("sha256").update(canonicalPayload).digest("hex");

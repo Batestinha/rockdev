@@ -21,7 +21,7 @@ interface Target {
   name: string; lifecycle: string; located: boolean; aggregate_revision: string; geometry_revision: string;
   created_by: string; deleted: boolean;
 }
-interface SourceState { available: boolean; source_version: string | null; assigned: boolean; pending_id: string | null; blocked_ancestor: boolean }
+interface SourceState { available: boolean; source_version: string | null; pending_id: string | null; blocked_ancestor: boolean }
 interface Permissions { curate: boolean; transition: boolean; position: boolean }
 interface CommandRow {
   field_schema_version: string;
@@ -56,15 +56,11 @@ export class RockdevPlaceCommandService {
 
   async tryQueue(actorId: string, placeIdInput: string, input: unknown): Promise<RockdevPlaceMerginCommandResponse | undefined> {
     await this.requireView(actorId);
-    const placeId = UuidSchema.parse(placeIdInput);
-    const target = await this.target(this.pool,placeId);
-    if (target.source_kind !== "MERGIN") return undefined;
-    const parsed = RockdevPlaceMerginCommandRequestSchema.safeParse(input);
-    if (!parsed.success) {
-      throw new RockdevPlaceCommandError("command_preconditions_required",
-        "Mergin changes require the current aggregate, geometry and source-project revisions, a reason, and an explicit operation");
-    }
-    return this.queue(actorId,placeId,parsed.data);
+    UuidSchema.parse(placeIdInput);
+    void input;
+    // Browser edits now commit to Rockdev. Retained command rows remain read-only
+    // evidence, and native Mergin receives the committed v6 projection.
+    return undefined;
   }
 
   async queue(actorIdInput: string, placeIdInput: string, input: unknown, transaction?:PoolClient): Promise<RockdevPlaceMerginCommandResponse> {
@@ -198,16 +194,16 @@ export class RockdevPlaceCommandService {
   async capabilities(actorId: string, placeId: string, db: Queryable = this.pool): Promise<RockdevPlaceActionCapabilities> {
     await this.requireView(actorId);
     const target = await this.target(db,UuidSchema.parse(placeId)), permissions = await this.permissions(actorId);
-    const available = await this.available(db);
-    const state = await this.sourceState(db,target,actorId,available);
-    const accepting = available && this.enabled;
-    return RockdevPlaceActionCapabilitiesSchema.parse({rename:this.capability(target,state,permissions,actorId,"RENAME",accepting),
-      lifecycle:this.capability(target,state,permissions,actorId,"LIFECYCLE",accepting),
-      position:this.capability(target,state,permissions,actorId,"BOULDER_POSITION",accepting),
-      geometry:this.capability(target,state,permissions,actorId,"CONTAINER_GEOMETRY",accepting)});
+    const blocked=(await db.query<{blocked_ancestor:boolean}>(`SELECT CASE WHEN $1::uuid IS NULL THEN false
+      ELSE rockdev.v2_place_has_blocked_ancestor($1) END AS blocked_ancestor`,[target.parent_id])).rows[0]?.blocked_ancestor??false;
+    const state:SourceState={available:false,source_version:null,pending_id:null,blocked_ancestor:blocked};
+    return RockdevPlaceActionCapabilitiesSchema.parse({rename:this.capability(target,state,permissions,actorId,"RENAME"),
+      lifecycle:this.capability(target,state,permissions,actorId,"LIFECYCLE"),
+      position:this.capability(target,state,permissions,actorId,"BOULDER_POSITION"),
+      geometry:this.capability(target,state,permissions,actorId,"CONTAINER_GEOMETRY")});
   }
 
-  private capability(target: Target, state: SourceState, permission: Permissions, actorId: string, operation: Operation, available=true): RockdevPlaceActionCapability {
+  private capability(target: Target, state: SourceState, permission: Permissions, actorId: string, operation: Operation): RockdevPlaceActionCapability {
     const blocked = (reason: RockdevPlaceCommandBlockReason): RockdevPlaceActionCapability => ({transport:"BLOCKED",reason});
     if (target.deleted) return blocked("place_deleted");
     if (this.manualGroupsRetired() && operation === "CONTAINER_GEOMETRY") return blocked("invalid_place_kind");
@@ -219,18 +215,11 @@ export class RockdevPlaceCommandService {
       if (!permission.position) return blocked("permission_denied");
       if (target.located && !permission.curate) return blocked("relocation_requires_curator");
     }
-    if (operation === "RENAME" && !permission.curate && !(target.source_kind === "DIRECT" && target.origin === "DIRECT" && target.created_by === actorId)) {
-      if (target.source_kind !== "MERGIN") return blocked("permission_denied");
-      if (!state.assigned) return blocked("mergin_assignment_required");
-    }
+    if (operation === "RENAME" && !permission.curate && target.created_by !== actorId)
+      return blocked("permission_denied");
     if ((operation === "BOULDER_POSITION" || operation === "CONTAINER_GEOMETRY") && state.blocked_ancestor) return blocked("blocked_ancestor");
     if (operation === "CONTAINER_GEOMETRY" && ["ARCHIVED", "BUSTED"].includes(target.lifecycle)) return blocked("blocked_ancestor");
-    if (target.source_kind !== "MERGIN") return {transport:"DIRECT"};
-    if (!available) return blocked("command_workflows_unavailable");
-    if (!state.available || state.source_version === null || !target.source_project_id || !target.source_feature_id) return blocked("mergin_source_unavailable");
-    if (state.pending_id) return {transport:"BLOCKED",reason:"command_pending",pendingCommandId:state.pending_id};
-    return {transport:"MERGIN_COMMAND",sourceProjectId:target.source_project_id,sourceFeatureId:target.source_feature_id,
-      expectedSourceProjectVersion:Number(state.source_version)};
+    return {transport:"DIRECT"};
   }
 
   private async target(db: Queryable, placeId: string): Promise<Target> {
@@ -255,9 +244,6 @@ export class RockdevPlaceCommandService {
         JOIN rockdev.mergin_account_projections a ON a.user_id=m.user_id AND a.mergin_username=m.mergin_username AND a.active
         WHERE p.id=$3 AND p.field_schema_version IN ('rockdev-field-v3','rockdev-field-v4') AND p.enabled AND p.last_reconciled_version>=0) AS available,
       (SELECT last_reconciled_version::text FROM rockdev.mergin_projects WHERE id=$3) AS source_version,
-      EXISTS(SELECT 1 FROM rockdev.place_field_assignments_v2 WHERE coalesce(container_place_id,boulder_id)=$1
-        AND actor_user_id=$2 AND project_id=$3 AND source_feature_id=$5
-        AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>clock_timestamp())) AS assigned,
       ${ledgerAvailable ? `(SELECT c.id FROM rockdev.place_mergin_commands c
         JOIN rockdev.current_place_mergin_command_status s ON s.command_id=c.id
         WHERE coalesce(c.container_place_id,c.boulder_id)=$1 AND s.status NOT IN ('applied','quarantined','failed') LIMIT 1)` : "NULL::uuid"} AS pending_id,

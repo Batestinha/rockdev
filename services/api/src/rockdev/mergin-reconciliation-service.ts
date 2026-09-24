@@ -37,6 +37,8 @@ import {
   type OfflineSyncBatch,
 } from "./mergin-offline-publisher.js";
 import { MerginPlaceCommandReconciliation,type AdmittedPlaceCommand,type PlaceCommandReconciliationOptions } from "./mergin-place-command-reconciliation.js";
+import {ServiceProjectionSnapshotV6Schema,serviceProjectionMarkerBytes,serviceProjectionMarkerPath}
+  from "./service-projection-v6.js";
 
 const RECONCILER_SERVICE_ID = "mergin-ce-2025.7.3-reconciler";
 const MUTATION_PERMISSION_KEYS = [
@@ -289,6 +291,20 @@ export class MerginReconciliationService {
           `expected Mergin project version ${currentVersion + 1}, received ${finalVersion.projectVersion}`,
         );
       }
+      if(finalVersion.publicationMarkers.some(marker=>marker.kind==="SERVICE_PROJECTION_V6")){
+        const echo=await this.reconcileServiceProjectionEcho(client,lockedProject,finalVersion);
+        await client.query("COMMIT");
+        return echo;
+      }
+      const assignmentsRetired=(await client.query<{retired:boolean}>(
+        "SELECT to_regclass('rockdev.place_field_assignments_v2') IS NULL AS retired",
+      )).rows[0]?.retired===true;
+      if(assignmentsRetired&&finalVersion.provenanceKind!==MERGIN_NATIVE_EMPTY_V0_PROVENANCE)
+        throw new MerginReconciliationError("legacy_field_author_retired",
+          "The field project accepts only verified Rockdev service projections");
+      if(finalVersion.fieldSchemaVersion==="rockdev-field-v5")
+        throw new MerginReconciliationError("legacy_field_author_retired",
+          "The current field project accepts only verified Rockdev service projections");
 
       const nativeBaseline =
         finalVersion.provenanceKind === MERGIN_NATIVE_EMPTY_V0_PROVENANCE;
@@ -556,6 +572,64 @@ export class MerginReconciliationService {
     } finally {
       client.release();
     }
+  }
+
+  private async reconcileServiceProjectionEcho(client:PoolClient,project:ProjectRow,
+    version:MerginCeFinalVersion):Promise<MerginReconciliationResult>{
+    const marker=version.publicationMarkers[0];
+    if(version.publicationMarkers.length!==1||marker?.kind!=="SERVICE_PROJECTION_V6"||
+      version.provenanceKind!==MERGIN_NATIVE_GPKG_V1_PROVENANCE||version.changes.length>1)
+      throw new MerginReconciliationError("service_projection_echo_ambiguous","Service projection has unexpected native changes");
+    const row=(await client.query<{mutation_id:string;target_project_id:string;actor_user_id:string;
+      record_kind:"PLACE"|"PROBLEM";record_id:string;aggregate_revision:string;snapshot:unknown;
+      snapshot_sha256:string;marker_sha256:string;native_service_author:string|null;
+      native_version:string|null;state:string}>(`SELECT mutation_id,target_project_id,actor_user_id,record_kind,record_id,
+        aggregate_revision,snapshot,snapshot_sha256,marker_sha256,native_service_author,native_version,state
+        FROM rockdev.service_projection_ledger_v6 WHERE mutation_id=$1 FOR UPDATE`,[marker.ledgerId])).rows[0];
+    if(!row||row.target_project_id!==project.id||!row.native_service_author||
+      row.native_service_author!==version.merginAuthor||!["PUBLISHING","VERIFIED"].includes(row.state)||
+      row.native_version!==null&&Number(row.native_version)!==version.projectVersion)
+      throw new MerginReconciliationError("service_projection_echo_unverified","Native author or ledger state differs");
+    const snapshot=ServiceProjectionSnapshotV6Schema.parse(row.snapshot);
+    const digest=this.digest(snapshot),bytes=serviceProjectionMarkerBytes(snapshot);
+    if(snapshot.mutationId!==row.mutation_id||snapshot.actorUserId!==row.actor_user_id||
+      digest!==row.snapshot_sha256||marker.path!==serviceProjectionMarkerPath(row.mutation_id)||
+      marker.size!==bytes.length||marker.sha1!==createHash("sha1").update(bytes).digest("hex")||
+      marker.sha256!==row.marker_sha256||marker.sha256!==createHash("sha256").update(bytes).digest("hex"))
+      throw new MerginReconciliationError("service_projection_echo_marker_mismatch","Native marker differs from committed Rockdev state");
+    const change=version.changes[0];
+    const sourceId=snapshot.recordKind==="PLACE"?snapshot.record.source_feature_id??snapshot.record.id:
+      snapshot.record.id;
+    if((!change&&!snapshot.record.deleted)||(change&&(change.featureId!==sourceId||
+      change.entityKind!==(snapshot.recordKind==="PLACE"?
+        "DEVELOPMENT_PLACE":"DEVELOPMENT_PROBLEM"))))
+      throw new MerginReconciliationError("service_projection_echo_subject_mismatch","Native change targets another subject");
+    const batchId=randomUUID();
+    await client.query(`INSERT INTO rockdev.intake_batches(id,project_id,project_version,field_schema_version,
+      changeset_sha256,version_manifest_sha256,source_geopackage_path,source_geopackage_size,
+      source_geopackage_sha1,source_geopackage_sha256,source_change_kind,native_changeset_sha256,
+      mergin_author,actor_user_id,payload,outcome,provenance_kind,change_count,applied_count,quarantined_count,
+      finalized_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,
+      'APPLIED',$16,$17,$17,0,clock_timestamp())`,[batchId,project.id,version.projectVersion,
+        version.fieldSchemaVersion,version.changesetSha256,version.versionManifestSha256,
+        version.sourceGeoPackagePath,version.sourceGeoPackageSize,version.sourceGeoPackageSha1,
+        version.sourceGeoPackageSha256,version.sourceChangeKind,version.nativeChangesetSha256,
+        version.merginAuthor,row.actor_user_id,version.canonicalPayload,version.provenanceKind,
+        version.changes.length]);
+    const receipt={schemaVersion:6,contract:"topomare.rockdev.service-projection-receipt.v6",
+      mutationId:row.mutation_id,projectId:project.id,projectVersion:version.projectVersion,
+      nativeServiceAuthor:version.merginAuthor,humanActorUserId:row.actor_user_id,
+      snapshotSha256:row.snapshot_sha256,markerSha256:row.marker_sha256,
+      intakeBatchId:batchId};
+    await client.query(`UPDATE rockdev.service_projection_ledger_v6 SET state='VERIFIED',
+      native_version=$2,native_receipt=$3::jsonb,verified_at=coalesce(verified_at,clock_timestamp()),
+      lease_owner=NULL,lease_expires_at=NULL,failure_code=NULL WHERE mutation_id=$1`,
+    [row.mutation_id,version.projectVersion,JSON.stringify(receipt)]);
+    await client.query(`INSERT INTO rockdev.audit_events(actor_user_id,actor_service,action,target_type,target_id,detail)
+      VALUES($1,$2,'rockdev.service_projection.echo_verified','rockdev.collaboration_mutation',$3,$4::jsonb)`,
+    [row.actor_user_id,RECONCILER_SERVICE_ID,row.mutation_id,JSON.stringify(receipt)]);
+    return {status:"APPLIED",projectId:project.id,projectVersion:version.projectVersion,batchId,
+      changeCount:version.changes.length,appliedCount:version.changes.length,quarantinedCount:0};
   }
 
   private async applyVerifiedPlaceCommand(client:PoolClient,batchId:string,project:ProjectRow,command:AdmittedPlaceCommand):Promise<void> {

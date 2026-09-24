@@ -15,35 +15,39 @@ export const NationalPackBoundsSchema = z.object({
 "Choose a map extent no larger than 500 square kilometres");
 
 export const NationalMapPackRequestSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6)]), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7)]), requestId: UuidSchema, catalogVersion: NonEmptyIdentifierSchema,
   bounds: NationalPackBoundsSchema, maximumZoom: z.number().int().min(8).max(19),
   sourceIds: z.array(NonEmptyIdentifierSchema).min(1).max(8), includeRouting: z.boolean(),
   layerIds:z.array(z.string().regex(/^[a-z][a-z0-9-]{0,79}$/u)).max(7),
   mapRevision:z.string().regex(/^[0-9]{1,18}$/u).optional(), sourceSha256:Sha256Schema.optional(),
-}).strict().refine(r => new Set(r.sourceIds).size === r.sourceIds.length && new Set(r.layerIds).size===r.layerIds.length, "Map sources must be unique");
+}).strict().refine(r => new Set(r.sourceIds).size === r.sourceIds.length && new Set(r.layerIds).size===r.layerIds.length &&
+  (r.schemaVersion!==7||r.layerIds.includes('lneg-geological-sheets')), "Map sources must be unique and v7 must include geology");
 export type NationalMapPackRequest = z.infer<typeof NationalMapPackRequestSchema>;
 
 export const NationalMapPackFilePlanSchema = z.object({
   layerId:z.string().max(80).optional(),
   sourceId: NonEmptyIdentifierSchema, sourceVersion: NonEmptyIdentifierSchema,
-  kind: z.enum(["PMTILES", "ORTHOPHOTO_MOSAIC", "ROUTING", "GEOGRAPHIC_SEARCH", "DERIVED_RASTER", "DERIVED_VALUES", "GEOLOGY_CONTEXT", "GEOLOGY_ASSET"]),
-  path: z.string().regex(/^(maps\/\d{1,2}\.pmtiles|layers\/\d{1,2}\.pmtiles|routing\/\d{1,2}\.pbf|search\/places\.json|geology\/context\.json|geology\/[a-f0-9]{64})$/u),
+  kind: z.enum(["PMTILES", "ORTHOPHOTO_MOSAIC", "ROUTING", "GEOGRAPHIC_SEARCH", "DERIVED_RASTER", "DERIVED_VALUES", "GEOLOGY_CONTEXT", "GEOLOGY_ASSET", "GEOLOGY_USAGE"]),
+  path: z.string().regex(/^(maps\/\d{1,2}\.pmtiles|layers\/\d{1,2}\.pmtiles|routing\/\d{1,2}\.pbf|search\/places\.json|geology\/context\.json|geology\/usage\.pmtiles|geology\/[a-f0-9]{64})$/u),
   sourceSha256: Sha256Schema, sourceByteSize: z.number().int().positive().safe().nullable(),
   minimumZoom: z.number().int().min(0).max(19).nullable(),
   maximumZoom: z.number().int().min(0).max(19).nullable(),
   plannedTiles: z.number().int().min(0).max(20_000),
 }).strict();
 export const NationalMapPackPlanSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6)]), contract: z.enum(["topomare.rockdev.map-pack-plan.v5","topomare.rockdev.map-pack-plan.v6"]),
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7)]), contract: z.enum(["topomare.rockdev.map-pack-plan.v5","topomare.rockdev.map-pack-plan.v6","topomare.rockdev.map-pack-plan.v7"]),
   packId: UuidSchema, request: NationalMapPackRequestSchema, catalog: RockdevMapCatalogV4Schema,
   geographicSearch: GeographicSearchSnapshotSchema,
   mapLayers:MapLayerCatalogSchema,scanCoverage:DiscoveryScanCoverageSchema,geology:OfflineGeologyBindingSchema.optional(),
   createdAt: IsoDateTimeSchema, files: z.array(NationalMapPackFilePlanSchema).min(2).max(384),
 }).strict().superRefine((p,ctx) => {
   if(p.schemaVersion!==p.request.schemaVersion||p.contract!==`topomare.rockdev.map-pack-plan.v${p.schemaVersion}`||
-    (p.schemaVersion===6)!==Boolean(p.geology))ctx.addIssue({code:'custom',message:'Map pack version must bind its frozen geology context'});
+    (p.schemaVersion>=6)!==Boolean(p.geology))ctx.addIssue({code:'custom',message:'Map pack version must bind its frozen geology context'});
   if(p.schemaVersion===5&&p.files.some(f=>f.kind==='GEOLOGY_CONTEXT'||f.kind==='GEOLOGY_ASSET'))ctx.addIssue({code:'custom',message:'Geology files require map pack v6'});
   if(p.schemaVersion===5&&p.files.length>128)ctx.addIssue({code:'custom',message:'Version 5 map packs allow at most 128 files'});
+  const usage=p.files.filter(f=>f.kind==='GEOLOGY_USAGE');
+  if(p.schemaVersion===7?(usage.length!==1||usage[0]?.path!=='geology/usage.pmtiles'||usage[0]?.sourceSha256!==p.geology?.contextSha256):usage.length!==0)
+    ctx.addIssue({code:'custom',message:'Version 7 requires one frozen geological map usage archive'});
   if(p.geology){
     const contexts=p.files.filter(f=>f.kind==='GEOLOGY_CONTEXT'),assets=p.files.filter(f=>f.kind==='GEOLOGY_ASSET');
     if(contexts.length!==1||contexts[0]?.sourceSha256!==p.geology.contextSha256||contexts[0]?.sourceByteSize!==p.geology.contextBytes||assets.length!==p.geology.assets.length||
@@ -71,7 +75,7 @@ export const NationalMapPackPlanSchema = z.object({
 export type NationalMapPackPlan = z.infer<typeof NationalMapPackPlanSchema>;
 
 export const NationalMapPackManifestSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6)]), contract: z.enum(["topomare.rockdev.map-pack.v5","topomare.rockdev.map-pack.v6"]),
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7)]), contract: z.enum(["topomare.rockdev.map-pack.v5","topomare.rockdev.map-pack.v6","topomare.rockdev.map-pack.v7"]),
   plan: NationalMapPackPlanSchema, planSha256: Sha256Schema,
   files: z.array(NationalMapPackFilePlanSchema.extend({
     sha256: Sha256Schema, byteSize: z.number().int().positive().max(8_589_934_592),
@@ -92,7 +96,7 @@ export const NationalMapPackManifestSchema = z.object({
 });
 export type NationalMapPackManifest = z.infer<typeof NationalMapPackManifestSchema>;
 export const NationalMapPackStatusSchema = z.object({
-  schemaVersion: z.union([z.literal(5),z.literal(6)]), packId: UuidSchema, requestId: UuidSchema,
+  schemaVersion: z.union([z.literal(5),z.literal(6),z.literal(7)]), packId: UuidSchema, requestId: UuidSchema,
   state: z.enum(["QUEUED","BUILDING","READY","FAILED","EXPIRED"]),
   catalogVersion: NonEmptyIdentifierSchema, bounds: NationalPackBoundsSchema,
   completedFiles: z.number().int().min(0).max(384), totalFiles: z.number().int().min(2).max(384),
@@ -166,7 +170,8 @@ export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: N
   }
   for(const id of request.layerIds){
     const layer=mapLayers.layers.find(l=>l.id===id);
-    if((layer?.kind==='GEOLOGY'&&(request.schemaVersion!==6||layer.revision!==geology?.revision))||!layer||layer.availability!=='READY'||layer.delivery!=='IMMUTABLE'||!layer.offlineAllowed)
+    if((layer?.kind==='GEOLOGY'&&(request.schemaVersion<6||layer.revision!==geology?.revision))||!layer||layer.availability!=='READY'||
+      (layer.delivery!=='IMMUTABLE'&&!(request.schemaVersion===7&&layer.kind==='GEOLOGY'))||!layer.offlineAllowed)
       throw Error('Selected raster is not available as a frozen offline layer');
     if(layer.sourcesTruncated)throw Error('Choose a smaller area to freeze complete raster provenance');
     const minimumZoom=layer.minimumZoom,maximumZoom=Math.min(request.maximumZoom,layer.maximumZoom);
@@ -174,6 +179,13 @@ export function createNationalMapPackPlan(catalog: RockdevMapCatalogV4, input: N
     for(const values of (layer.valueTiles?[false,true]:[false]))files.push({sourceId:`${id}-${values?'values':'display'}`,layerId:id,
       sourceVersion:layer.revision,kind:values?'DERIVED_VALUES':'DERIVED_RASTER',path:`layers/${files.filter(f=>f.layerId).length}.pmtiles`,
       sourceSha256:coverageDigest(layer),sourceByteSize:null,minimumZoom,maximumZoom,plannedTiles:nationalPackTiles(b,minimumZoom,maximumZoom).length});
+  }
+  if(request.schemaVersion===7&&geology){
+    const layer=mapLayers.layers.find(l=>l.id==='lneg-geological-sheets')!;
+    const minimumZoom=layer.minimumZoom,maximumZoom=Math.min(request.maximumZoom,layer.maximumZoom);
+    files.push({sourceId:'geology-usage',sourceVersion:geology.revision,layerId:layer.id,kind:'GEOLOGY_USAGE',path:'geology/usage.pmtiles',
+      sourceSha256:geology.contextSha256,sourceByteSize:null,minimumZoom,maximumZoom,
+      plannedTiles:nationalPackTiles(b,minimumZoom,maximumZoom).length});
   }
   files.push({ sourceId: "geographic-search", sourceVersion: geographicSearch.snapshotId, kind: "GEOGRAPHIC_SEARCH",
     path: "search/places.json", sourceSha256: geographicSearch.sourceSha256, sourceByteSize: null,

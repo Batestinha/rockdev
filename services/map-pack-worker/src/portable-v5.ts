@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import { canonicalJson, assertOfflineGeologyAssets, OfflineGeologyRegionSchema, GeographicOfflineRegionSchema, NationalMapPackManifestSchema, type NationalMapPackPlan, type NationalMapPackManifest } from "@topomare/rockdev-contracts";
+import { canonicalJson, assertOfflineGeologyAssets, OfflineGeologyPacketSchema, GeographicOfflineRegionSchema, NationalMapPackManifestSchema, type NationalMapPackPlan, type NationalMapPackManifest } from "@topomare/rockdev-contracts";
 import { mapDigest } from "@topomare/rockdev-map-delivery";
 import { allZero, copyRegularFile, hashRange, padded, parsePmtilesHeader, parseUstarHeader, readFully, ustarHeader, writeFully } from "./portable-archive.js";
 
@@ -60,7 +60,8 @@ export async function verifyPortableV5(path:string):Promise<{manifest:NationalMa
         if(file.kind==='GEOLOGY_CONTEXT'){
           if(entry.size>32*1024**2)throw Error('Offline geology exceeds its size bound');
           const bytes=Buffer.alloc(entry.size);await readFully(h,bytes,offset);
-          const packet=OfflineGeologyRegionSchema.parse(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
+          const packet=OfflineGeologyPacketSchema.parse(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes)));
+          if(packet.schemaVersion!==(manifest!.schemaVersion===7?2:1))throw Error('Offline geology packet version differs from the bundle');
           assertOfflineGeologyAssets(packet,manifest!.plan.geology!);
           if(canonicalJson(packet)!==bytes.toString('utf8')||mapDigest(packet)!==manifest!.plan.geology?.contextSha256||
             canonicalJson(packet.bounds)!==canonicalJson(manifest!.plan.request.bounds)||packet.revision!==manifest!.plan.geology?.revision||

@@ -25,7 +25,7 @@ const steadyServices = [
   "media-gateway", "media-retention-worker",
   "mergin-database", "mergin-redis", "mergin-server", "mergin-web", "mergin-celery-worker",
   "mergin-celery-beat", "mergin-intake-worker", "mergin-attachment-worker",
-  "mergin-offline-publisher",
+  "mergin-service-projection-publisher",
   "drawpile-web", "drawpile-server", "drawpile-command-agent", "drawpile-outbox-worker",
   "recording-provider",
 ];
@@ -35,7 +35,11 @@ const dgtAcquisitionSecretNames = new Set([
   "dgt_agent_platform_client_secret",
   "dgt_agent_machine_delegation",
 ]);
-const productionMigrationTargets = new Set(["194_geology_frozen_membership_guard.sql"]);
+const productionMigrationTargets = new Set([
+  "194_geology_frozen_membership_guard.sql",
+  "205_projection_supersession_receipts.sql",
+  "212_mergin_worker_problem_stage_reads.sql",
+]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
@@ -141,10 +145,12 @@ function activeSteadyServices(environment) {
 function activeImageKeys(environment) { return imageKeys; }
 function activeOperatorServices(environment) { return operatorServices; }
 
-function composeProfileArguments(dgtEnabled) {
+function composeProfileArguments(dgtEnabled, collaborationEnabled = false, legacyFieldWritersEnabled = false) {
   return [
     "--profile", "operator",
     "--profile", "heavy",
+    ...(collaborationEnabled ? ["--profile", "collaboration"] : []),
+    ...(legacyFieldWritersEnabled ? ["--profile", "legacy-field-writers"] : []),
     ...(dgtEnabled ? ["--profile", dgtAcquisitionProfile] : []),
   ];
 }
@@ -268,6 +274,10 @@ export function validateMerginCommandWorkers(model,environment) {
     ["mergin-offline-publisher","topomare-rockdev-command-publisher","mergin_command_publisher_client_secret"],
   ]) {
     const service=model.services?.[name],config=service?.environment;
+    if(name==="mergin-offline-publisher"&&!service){
+      invariant(enabled==="false","legacy_mergin_command_publisher_requires_disabled_flag");
+      continue;
+    }
     invariant(config?.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED===enabled&&config.ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_ID===id&&
       config.ROCKDEV_MERGIN_COMMAND_PLATFORM_ORIGIN===requireEnvironment(environment,"ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN")&&
       config.ROCKDEV_MERGIN_COMMAND_PLATFORM_OIDC_ISSUER===requireEnvironment(environment,"ROCKDEV_PLATFORM_OIDC_ISSUER")&&
@@ -356,36 +366,25 @@ export function validateRenderedCompose(
     serviceNetworks(model.services["drawpile-bootstrap"]).length === 0,
   "drawpile_bootstrap_network_invalid");
   const api = model.services.api;
-  invariant(serviceNetworks(api).includes("mergin-http"),
-    "mergin_browser_session_api_network_missing");
+  invariant(!serviceNetworks(api).includes("mergin-http"),
+    "retired_mergin_browser_handoff_api_network_present");
   invariant(
-    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_INTERNAL_ORIGIN ===
-      "http://mergin-server:5000" &&
-    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN ===
-      "https://rockdevmap.topomare.de" &&
-    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID === "rockdev-field-v5" &&
-    api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH === "topomare/rockdev-field-v5" &&
-    String(api.environment?.ROCKDEV_MERGIN_BROWSER_SESSION_HANDOFF_TTL_MS) === "60000",
-    "mergin_browser_session_configuration_invalid",
+    Object.keys(api.environment ?? {}).every((key) => !key.startsWith("ROCKDEV_MERGIN_BROWSER_SESSION_")) &&
+    (api.secrets ?? []).every((secret) => secret.target !== "mergin-browser-session-credential"),
+    "retired_mergin_browser_handoff_present",
   );
-  invariant(
-    (api.secrets ?? []).some((secret) =>
-      secret.source === "mergin_reader_credential" &&
-      secret.target === "mergin-browser-session-credential"),
-    "mergin_browser_session_credential_missing",
-  );
-  const offlinePublisher = model.services["mergin-offline-publisher"];
+  const offlinePublisher = model.services["mergin-service-projection-publisher"];
   invariant(
     JSON.stringify(serviceNetworks(offlinePublisher).sort()) ===
       JSON.stringify(["backend", "egress", "mergin-http"]),
-    "mergin_offline_publisher_networks_invalid",
+    "mergin_service_projection_publisher_networks_invalid",
   );
   invariant(
     offlinePublisher.environment?.ROCKDEV_MERGIN_OFFLINE_ORIGIN ===
       "http://mergin-server:5000" &&
     offlinePublisher.environment?.ROCKDEV_MERGIN_OFFLINE_PLATFORM_ORIGIN ===
       requireEnvironment(environment, "ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN"),
-    "mergin_offline_publisher_configuration_invalid",
+    "mergin_service_projection_publisher_configuration_invalid",
   );
   invariant(
     ["ROCKDEV_OFFLINE_MAP_PMTILES_URL", "ROCKDEV_OFFLINE_MAP_SOURCE_VERSION", "ROCKDEV_OFFLINE_MAP_ATTRIBUTION"]
@@ -578,8 +577,8 @@ export function validateRenderedCompose(
   invariant((model.services.web.volumes ?? []).some((mount) =>
     mount.source === "map-pack-data" && mount.target === "/var/lib/rockdev-map-packs" &&
     mount.read_only === true), "portable_map_web_mount_invalid");
-  invariant(model.services["mergin-web"].depends_on?.api?.condition === "service_healthy",
-    "mergin_browser_session_proxy_dependency_missing");
+  invariant(model.services["mergin-web"].depends_on?.api === undefined,
+    "retired_mergin_browser_handoff_proxy_dependency_present");
   const drawpileCommand = model.services["drawpile-server"].command ?? [];
   invariant(drawpileCommand.includes("--ssl-cert") && drawpileCommand.includes("--ssl-key") &&
     drawpileCommand.includes("/run/secrets/server-certificate") &&
@@ -650,7 +649,8 @@ export function validateRenderedCompose(
     secretNames.push(secret.name);
     secretFiles.push(secret.file);
   }
-  const expectedSecretCount = (dgtEnabled ? 72 : 70);
+  const expectedSecretCount = (dgtEnabled ? 71 : 69) +
+    (model.services?.["mergin-offline-publisher"] ? 1 : 0);
   invariant(secretNames.length === expectedSecretCount &&
     new Set(secretNames).size === secretNames.length &&
     new Set(secretFiles).size === secretFiles.length, "secret_files_not_distinct");
@@ -682,12 +682,12 @@ function command(commandName, arguments_, options = {}) {
 export function renderCompose(
   environmentPath,
   projectName = "rockdev",
-  { dgtEnabled = false } = {},
+  { dgtEnabled = false, collaborationEnabled = false, legacyFieldWritersEnabled = false } = {},
 ) {
   return JSON.parse(command("docker", ["compose", "--project-name", projectName,
     "--env-file", environmentPath,
     "--file", composePath, "--file", heavyComposePath,
-    ...composeProfileArguments(dgtEnabled),
+    ...composeProfileArguments(dgtEnabled, collaborationEnabled, legacyFieldWritersEnabled),
     "config", "--format", "json"]));
 }
 

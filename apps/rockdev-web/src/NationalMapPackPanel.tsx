@@ -28,7 +28,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,mapRevision,sou
     if(!viewport)return;setBusy(true);setError(undefined);
     try {
       const {west,south,east,north}=viewport;
-      const selection={schemaVersion:6 as const,layerIds,mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
+      const selection={schemaVersion:7 as const,layerIds:[...new Set([...layerIds,'lneg-geological-sheets'])],mapRevision,sourceSha256,catalogVersion:catalog.catalogVersion,bounds:{west,south,east,north},maximumZoom,
         sourceIds:sourceIds.length>1?sourceIds.filter(id=>!catalog.sources.some(source=>source.sourceId===id&&source.kind==="VECTOR_PMTILES"&&source.role==="VECTOR_BASEMAP"&&source.vectorSchema==="PROTOMAPS")):sourceIds,
         includeRouting:sourceIds.some(id=>catalog.sources.some(s=>s.sourceId===id&&s.kind==="VECTOR_TRAILS_PMTILES"))};
       const previous=retainedRequest.current;

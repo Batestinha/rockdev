@@ -91,7 +91,7 @@ export class RockdevCharacteristicService {
       if (target.kind === "PLACE" && !canCurate && subject.canActorEdit !== true) {
         throw new RockdevCharacteristicError(
           "permission_denied",
-          "Place characteristics require ownership, curation permission, or an active field assignment",
+          "Place characteristics require a current Rockdev grant",
         );
       }
       try { assertCharacteristicPatchApplies(request,subject.subject); }
@@ -160,12 +160,7 @@ export class RockdevCharacteristicService {
       const container = (await client.query<{kind:"REGION"|"AREA"|"SECTOR"|"SEARCH_AREA";
         aggregate_revision:string;tombstoned_at:Date|null;lifecycle:string;can_actor_edit:boolean}>(`
         SELECT kind::text,aggregate_revision,tombstoned_at,lifecycle::text,
-          (source_kind='DIRECT' AND created_by=$2::uuid) OR EXISTS(
-            SELECT 1 FROM rockdev.place_field_assignments_v2 assignment
-            WHERE assignment.container_place_id=development_place_containers.id
-              AND assignment.actor_user_id=$2 AND assignment.revoked_at IS NULL
-              AND (assignment.expires_at IS NULL OR assignment.expires_at>clock_timestamp())
-          ) AS can_actor_edit
+          (source_kind='DIRECT' AND created_by=$2::uuid) AS can_actor_edit
         FROM rockdev.development_place_containers WHERE id=$1 FOR UPDATE`,[target.id,actorUserId])).rows[0];
       if (container) {
         if (container.tombstoned_at || container.lifecycle==="ARCHIVED") throw new RockdevCharacteristicError(
@@ -176,12 +171,7 @@ export class RockdevCharacteristicService {
       const boulder = (await client.query<{aggregate_revision:string;geometry_revision:string;
         archived_at:Date|null;tombstoned_at:Date|null;can_actor_edit:boolean}>(`
         SELECT aggregate_revision,geometry_revision,archived_at,tombstoned_at,
-          (source_kind='DIRECT' AND creation_origin='DIRECT' AND created_by=$2::uuid) OR EXISTS(
-            SELECT 1 FROM rockdev.place_field_assignments_v2 assignment
-            WHERE assignment.boulder_id=boulders.id AND assignment.actor_user_id=$2
-              AND assignment.revoked_at IS NULL
-              AND (assignment.expires_at IS NULL OR assignment.expires_at>clock_timestamp())
-          ) AS can_actor_edit
+          (source_kind='DIRECT' AND creation_origin='DIRECT' AND created_by=$2::uuid) AS can_actor_edit
         FROM rockdev.boulders WHERE id=$1 AND place_epoch=2 FOR UPDATE`,[target.id,actorUserId])).rows[0];
       if (!boulder) throw new RockdevCharacteristicError("subject_not_found","Place was not found");
       if (boulder.archived_at || boulder.tombstoned_at) throw new RockdevCharacteristicError("subject_unavailable","Place is unavailable");
