@@ -14,6 +14,7 @@ import { inflateRawSync } from "node:zlib";
 import { canonicalJson } from "@topomare/rockdev-contracts";
 import { decodeCanonicalImage } from "@topomare/rockdev-pixel-decoder";
 import sharp from "sharp";
+import { applyFeatureTierUpdate, hasAllowedFeatureTiers } from "./feature-policy.js";
 
 const MAXIMUM_ENVELOPE_BYTES = 1_048_576;
 const MAXIMUM_RECORDING_BYTES = 536_870_912;
@@ -34,7 +35,6 @@ const ANNOTATION_MESSAGES = new Set([
   "deleteannotation",
 ]);
 const PUT_IMAGE_MESSAGES = new Set(["putimage", "putimagezstd"]);
-const EXACT_FEATURE_TIERS = [0, 0, 0, 0, 0, 0, 0, 2, 2, 2, 0, 2];
 
 interface ActiveLine {
   lineId: string;
@@ -562,7 +562,7 @@ function verifyFinalPolicy(envelope: VerificationEnvelope, messages: TextMessage
   const layerTitles = new Map<number, string>();
   const layerAcls = new Map<number, Record<string, unknown>>();
   const layerAttributes = new Map<number, Record<string, unknown>>();
-  let featureTiers: unknown;
+  let featureTiers: unknown[] | undefined;
   let featureLimits: unknown;
   let defaultLayer: unknown;
   let pinnedMessage = "";
@@ -582,7 +582,7 @@ function verifyFinalPolicy(envelope: VerificationEnvelope, messages: TextMessage
     } else if (message.type === "layerattr") {
       layerAttributes.set(integerField(payload, "id"), payload);
     } else if (message.type === "featureaccess") {
-      featureTiers = payload.feature_tiers;
+      featureTiers = applyFeatureTierUpdate(featureTiers, payload.feature_tiers);
     } else if (message.type === "featurelimits") {
       featureLimits = payload.limits;
     } else if (message.type === "defaultlayer") {
@@ -595,9 +595,7 @@ function verifyFinalPolicy(envelope: VerificationEnvelope, messages: TextMessage
     }
   }
   if (
-    !Array.isArray(featureTiers) ||
-    featureTiers.length !== EXACT_FEATURE_TIERS.length ||
-    featureTiers.some((tier, index) => tier !== EXACT_FEATURE_TIERS[index]) ||
+    !hasAllowedFeatureTiers(featureTiers) ||
     !Array.isArray(featureLimits) || featureLimits.length !== 8 ||
     featureLimits.some((limit) => limit !== -1) ||
     defaultLayer !== envelope.background.photoLayerId ||
