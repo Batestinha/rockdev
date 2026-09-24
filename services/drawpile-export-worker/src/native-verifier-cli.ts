@@ -693,12 +693,16 @@ async function verifyOra(
     ) {
       throw new Error("ORA layer presentation differs");
     }
+    layerCanvasOffset(attributes);
   }
   const bottom = observed.at(-1);
   const expectedPhotoSource =
     `data/layer-${envelope.background.photoLayerId.toString(16).padStart(4, "0")}.png`;
   if (bottom?.name !== "PHOTO" || bottom.src !== expectedPhotoSource) {
     throw new Error("PHOTO is not the bottom layer");
+  }
+  if (layerCanvasOffset(bottom).x !== 0 || layerCanvasOffset(bottom).y !== 0) {
+    throw new Error("PHOTO canvas offset differs");
   }
   const photoPng = extractZipEntry(
     archive,
@@ -732,14 +736,20 @@ async function verifyOra(
           const emptyPlaceholder = layer.info.width === 1 && layer.info.height === 1 &&
             layer.info.channels === 4 && layer.data.length === 4 &&
             layer.data.every((channel) => channel === 0);
-          if (!fullCanvas && !emptyPlaceholder) {
-            throw new Error("retained layer pixels differ from the document canvas");
+          if (layer.info.channels !== 4 || layer.data.length !== layer.info.width * layer.info.height * 4 ||
+              (!fullCanvas && !emptyPlaceholder && layer.info.width * layer.info.height > MAXIMUM_CANVAS_PIXELS)) {
+            throw new Error("retained layer pixels are invalid");
           }
           const lineId = activeLinesByLayer.get(layerId);
           if (lineId) {
             let painted = 0;
-            for (let offset = 3; offset < layer.data.length; offset += 4) {
-              if (layer.data[offset]! > 0) painted += 1;
+            const attributes = observed.find((item) => item.src === source)!;
+            const visible = visibleLayerBounds(attributes, layer.info.width, layer.info.height,
+              decoded.width, decoded.height);
+            if (visible) for (let y = visible.sourceTop; y < visible.sourceTop + visible.height; y += 1) {
+              for (let x = visible.sourceLeft; x < visible.sourceLeft + visible.width; x += 1) {
+                if (layer.data[(y * layer.info.width + x) * 4 + 3]! > 0) painted += 1;
+              }
             }
             activeLinePixelCounts[lineId] = painted;
           }
@@ -768,6 +778,7 @@ async function renderActiveComposite(
 ): Promise<void> {
   const archive = await readFile(oraPath);
   const buffers: Buffer[] = [];
+  const croppedBuffers: Buffer[] = [];
   try {
     if (archive.length < 1 || archive.length > MAXIMUM_ARCHIVE_ENTRY_BYTES) {
       throw new Error("ORA size is invalid");
@@ -802,17 +813,69 @@ async function renderActiveComposite(
       ));
     }
     const background = buffers[0]!;
+    const backgroundMetadata = await sharp(background, {
+      failOn: "warning", limitInputPixels: MAXIMUM_CANVAS_PIXELS,
+    }).metadata();
+    if (!backgroundMetadata.width || !backgroundMetadata.height ||
+        layerCanvasOffset(selectedBottomToTop[0]!).x !== 0 ||
+        layerCanvasOffset(selectedBottomToTop[0]!).y !== 0) {
+      throw new Error("PHOTO canvas geometry differs");
+    }
+    const overlays = [];
+    for (let index = 1; index < buffers.length; index += 1) {
+      const input = buffers[index]!;
+      const metadata = await sharp(input, {
+        failOn: "warning", limitInputPixels: MAXIMUM_CANVAS_PIXELS,
+      }).metadata();
+      if (!metadata.width || !metadata.height) throw new Error("ORA layer size is invalid");
+      const visible = visibleLayerBounds(selectedBottomToTop[index]!, metadata.width, metadata.height,
+        backgroundMetadata.width, backgroundMetadata.height);
+      if (!visible) continue;
+      const cropped = await sharp(input, {
+        failOn: "warning", limitInputPixels: MAXIMUM_CANVAS_PIXELS,
+      }).extract({left: visible.sourceLeft, top: visible.sourceTop,
+        width: visible.width, height: visible.height}).png().toBuffer();
+      croppedBuffers.push(cropped);
+      overlays.push({input: cropped, left: visible.left, top: visible.top, blend: "over" as const});
+    }
     await sharp(background, {
       failOn: "warning",
       limitInputPixels: MAXIMUM_CANVAS_PIXELS,
       sequentialRead: true,
-    }).composite(buffers.slice(1).map((input) => ({ input, blend: "over" as const })))
+    }).composite(overlays)
       .png({ compressionLevel: 9, adaptiveFiltering: false, palette: false })
       .toFile(outputPath);
   } finally {
+    for (const buffer of croppedBuffers) buffer.fill(0);
     for (const buffer of buffers) buffer.fill(0);
     archive.fill(0);
   }
+}
+
+function layerCanvasOffset(attributes: Record<string, string>): { x: number; y: number } {
+  const coordinate = (value: string | undefined): number => {
+    if (value === undefined) return 0;
+    if (!/^-?(?:0|[1-9][0-9]*)$/u.test(value)) throw new Error("ORA layer offset is invalid");
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed) || Math.abs(parsed) > 2_147_483_647) {
+      throw new Error("ORA layer offset is invalid");
+    }
+    return parsed;
+  };
+  return {x: coordinate(attributes.x), y: coordinate(attributes.y)};
+}
+
+function visibleLayerBounds(
+  attributes: Record<string, string>, width: number, height: number,
+  canvasWidth: number, canvasHeight: number,
+): {sourceLeft: number; sourceTop: number; left: number; top: number; width: number; height: number} | null {
+  const {x,y} = layerCanvasOffset(attributes);
+  const left = Math.max(0,x);
+  const top = Math.max(0,y);
+  const right = Math.min(canvasWidth,x+width);
+  const bottom = Math.min(canvasHeight,y+height);
+  if (right <= left || bottom <= top) return null;
+  return {sourceLeft:left-x,sourceTop:top-y,left,top,width:right-left,height:bottom-top};
 }
 
 interface ZipEntry {
