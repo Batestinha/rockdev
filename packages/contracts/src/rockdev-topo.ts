@@ -81,6 +81,7 @@ export const RockdevProblemRecordV2Schema = z.object({
   gradeSystem: z.string().trim().min(1).max(50).optional(),
   gradeValue: z.string().trim().min(1).max(50).optional(),
   description: z.string().trim().min(1).max(10_000),
+  lineDrawn: z.boolean().optional(),
   characteristics: z.array(CharacteristicReadValueSchema).max(3),
   metadataRevision: z.number().int().positive().safe(),
   archiveState: RockdevTopoArchiveStateSchema,

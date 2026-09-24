@@ -38,6 +38,7 @@ interface RevisionRow {
   rendered_object_key: string;
   rendered_png_sha256: string;
   rendered_png_byte_size: string;
+  verification_result: unknown;
   created_at: Date;
   verified_at: Date;
 }
@@ -69,6 +70,16 @@ function safeInteger(value: string | number, label: string): number {
   const parsed = typeof value === "number" ? value : Number(value);
   if (!Number.isSafeInteger(parsed)) throw new Error(`${label} exceeds the JavaScript integer bound`);
   return parsed;
+}
+
+function verifiedLinePixels(result: unknown): Record<string, number> | undefined {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return undefined;
+  const counts = (result as { activeLinePixelCounts?: unknown }).activeLinePixelCounts;
+  if (!counts || typeof counts !== "object" || Array.isArray(counts)) return undefined;
+  const entries = Object.entries(counts);
+  if (entries.some(([, count]) => typeof count !== "number" || !Number.isSafeInteger(count) || count < 0))
+    return undefined;
+  return Object.fromEntries(entries) as Record<string, number>;
 }
 
 function isUniqueViolation(error: unknown): boolean {
@@ -168,6 +179,7 @@ export class RockdevTopoWorkflowService {
       drawingIds.length === 0 ? { rows: [] as RevisionRow[] } : this.pool.query<RevisionRow>(`
         SELECT revision.id,revision.drawing_document_id,revision.revision_number,
           revision.rendered_object_key,revision.rendered_png_sha256,revision.rendered_png_byte_size,
+          revision.verification_result,
           revision.created_at,revision.verified_at
         FROM rockdev.drawing_documents document
         JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id
@@ -204,6 +216,7 @@ export class RockdevTopoWorkflowService {
             const drawing = photo.drawing;
             const presentation = drawing ? drawingById.get(drawing.id) : undefined;
             const revision = drawing ? revisionByDrawing.get(drawing.id) : undefined;
+            const linePixels = revision ? verifiedLinePixels(revision.verification_result) : undefined;
             const anyHumanEditor = drawing?.lines.some((line) => lineById.get(line.id)?.active_lease_name) ?? false;
             const commonCapabilities = {
               canAddProblem: legacy.capabilities.canDrawTopo && drawing?.state === "ACTIVE" && !anyHumanEditor,
@@ -260,6 +273,8 @@ export class RockdevTopoWorkflowService {
                         ...(line.gradeSystem ? { gradeSystem: line.gradeSystem } : {}),
                         ...(line.gradeValue ? { gradeValue: line.gradeValue } : {}),
                         description: line.description ?? "",
+                        ...(linePixels && Object.hasOwn(linePixels, line.id)
+                          ? { lineDrawn: linePixels[line.id]! > 0 } : {}),
                         characteristics: line.characteristics,
                         metadataRevision: line.metadataRevision,
                         archiveState: state?.archived_at ? "ARCHIVED" as const : "ACTIVE" as const,

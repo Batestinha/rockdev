@@ -37,8 +37,8 @@ function reserveEditorTab(): Window | null {
   return tab;
 }
 
-function Preview({ photoId, alt, revisionId, updating }: {
-  photoId: string; alt: string; revisionId?: string; updating: boolean;
+function Preview({ photoId, alt, revisionId, updating, lineMissing }: {
+  photoId: string; alt: string; revisionId?: string; updating: boolean; lineMissing: boolean;
 }) {
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState<string>();
@@ -58,6 +58,7 @@ function Preview({ photoId, alt, revisionId, updating }: {
       preview={{ mask: "Open large viewer" }} /> : error ? <Alert type="warning" message="Preview unavailable" description={error}
         action={<Button onClick={() => setRetry(value => value + 1)}>Retry preview</Button>} /> : <Skeleton.Image active />}
     {updating ? <Typography.Text type="secondary">Updating preview…</Typography.Text> : null}
+    {lineMissing ? <Typography.Text type="secondary">No route line is visible yet. Open topo editor to draw it.</Typography.Text> : null}
   </div>;
 }
 
@@ -69,6 +70,7 @@ function ProblemCard({ problem, busy, onEdit, onArchive, onRestore }: {
       <Space wrap><Typography.Text strong>{problem.presentationName}</Typography.Text>
         {problem.gradeValue ? <Tag color="blue">Font {problem.gradeValue}</Tag> : null}
         {problem.archiveState === "ARCHIVED" ? <Tag>Archived</Tag> : null}
+        {problem.archiveState === "ACTIVE" && problem.lineDrawn === false ? <Tag color="warning">No visible line</Tag> : null}
         {problem.catalogState === "ATTENTION_REQUIRED" ? <Tag color="warning">Sync needs curator attention</Tag> : null}
       </Space>
       <Typography.Text strong>Start, top, and other constraints</Typography.Text>
@@ -335,7 +337,9 @@ export function RockdevMediaPanel({
                 <div className="photo-card-grid">
                   <Preview photoId={photo.id} alt={`Topo preview for ${boulder.name}`}
                     {...(photo.currentPreviewRevisionId ? { revisionId: photo.currentPreviewRevisionId } : {})}
-                    updating={photo.drawing?.previewUpdating ?? false} />
+                    updating={photo.drawing?.previewUpdating ?? false}
+                    lineMissing={!!photo.hasTopo && !!photo.drawing?.problems.length &&
+                      photo.drawing.problems.every((problem) => problem.lineDrawn === false)} />
                   <Space direction="vertical" className="site-detail-stack">
                     {photo.drawing?.problems.map((problem) => <ProblemCard key={problem.id} problem={problem} busy={busy}
                       onEdit={() => openProblem(photo.id, photo.drawing!, problem)}
