@@ -17,6 +17,7 @@ COPY vendor/drawpile/rockdev-overlay/contribution-replay.patch /tmp/rockdev-cont
 COPY vendor/drawpile/rockdev-overlay/revision-checkpoint.patch /tmp/rockdev-revision-checkpoint.patch
 COPY vendor/drawpile/rockdev-overlay/scoped-editor.patch /tmp/rockdev-scoped-editor.patch
 COPY vendor/drawpile/rockdev-overlay/native-cli-argv.patch /tmp/rockdev-native-cli-argv.patch
+COPY vendor/drawpile/rockdev-overlay/scoped-move-policy-recovery.patch /tmp/rockdev-scoped-move-policy-recovery.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
@@ -27,9 +28,11 @@ RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-scoped-editor.patch \
     && git apply --check /tmp/rockdev-native-cli-argv.patch \
     && git apply /tmp/rockdev-native-cli-argv.patch \
+    && git apply --check /tmp/rockdev-scoped-move-policy-recovery.patch \
+    && git apply /tmp/rockdev-scoped-move-policy-recovery.patch \
     && rm /tmp/rockdev-integration.patch /tmp/rockdev-contribution-replay.patch \
       /tmp/rockdev-revision-checkpoint.patch /tmp/rockdev-scoped-editor.patch \
-      /tmp/rockdev-native-cli-argv.patch
+      /tmp/rockdev-native-cli-argv.patch /tmp/rockdev-scoped-move-policy-recovery.patch
 
 FROM drawpile-integration-source AS drawpile-native-build
 RUN --network=none cmake --preset linux-release-qt5-client-make \
