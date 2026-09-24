@@ -107,16 +107,34 @@ export class LnegOgcCoverage {
         windows.push({west,south,east:Math.min(west+2,bounds.east),north:Math.min(south+2,bounds.north)});
     if(windows.length>64)throw Error('LNEG OGC request exceeds its coverage window budget');
     const unique=new Map<string,CoverageFeature>();let observedAt='';
+    const budget={requests:0};
     for(const window of windows){
-      const page=await this.loadWindow(window,collectionId,scale);observedAt=page.observedAt;
+      const page=await this.loadWindowAdaptive(window,collectionId,scale,budget,0);observedAt=page.observedAt;
       for(const feature of page.features)unique.set(feature.unit.featureId,feature);
       if(unique.size>16000)throw Error('LNEG OGC feature budget exceeded');
     }
     return {observedAt,features:[...unique.values()]};
   }
+  private async loadWindowAdaptive(bounds:z.infer<typeof LnegBoundsSchema>,collectionId:string,scale:LnegScale,
+    budget:{requests:number},depth:number):Promise<Coverage>{
+    if(++budget.requests>128)throw Error('LNEG OGC coverage subdivision budget exceeded');
+    try{return await this.loadWindow(bounds,collectionId,scale);}
+    catch(error){
+      if(!(error instanceof Error)||!/(?:page exceeds 8 MiB|pagination exceeded 16 pages|feature budget exceeded)/u.test(error.message)||
+        depth>=7||Math.max(bounds.east-bounds.west,bounds.north-bounds.south)<0.05)throw error;
+      const splitLongitude=bounds.east-bounds.west>=bounds.north-bounds.south;
+      const middle=splitLongitude?(bounds.west+bounds.east)/2:(bounds.south+bounds.north)/2;
+      const halves=splitLongitude?
+        [{...bounds,east:middle},{...bounds,west:middle}]:
+        [{...bounds,north:middle},{...bounds,south:middle}];
+      const first=await this.loadWindowAdaptive(halves[0]!,collectionId,scale,budget,depth+1);
+      const second=await this.loadWindowAdaptive(halves[1]!,collectionId,scale,budget,depth+1);
+      return {observedAt:second.observedAt,features:[...first.features,...second.features]};
+    }
+  }
   private async loadWindow(bounds:z.infer<typeof LnegBoundsSchema>,collectionId:string,scale:LnegScale):Promise<Coverage>{
     let url=new URL(`https://ogcapi.lneg.pt/collections/${collectionId}/items`);
-    url.search=new URLSearchParams({f:'json',bbox:[bounds.west,bounds.south,bounds.east,bounds.north].join(','),limit:'1000'}).toString();
+    url.search=new URLSearchParams({f:'json',bbox:[bounds.west,bounds.south,bounds.east,bounds.north].join(','),limit:'250'}).toString();
     const seen=new Set<string>(),features:CoverageFeature[]=[];let observedAt='';
     for(let pageNumber=0;pageNumber<16;pageNumber++){
       if(!allowed(url,collectionId)||seen.has(url.href))throw Error('LNEG OGC pagination left its allowlist');

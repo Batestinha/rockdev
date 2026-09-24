@@ -17,7 +17,7 @@ export const LnegMapOriginalSchema=z.object({kind:z.enum(['RASTER','WORLD_FILE',
 const MapBase=z.object({id:z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/u),
   scale:LnegScaleSchema,title:z.string().min(1).max(250),sourcePage:OfficialUrl,
   footprint:RockdevGeoJsonAreaSchema,alignmentErrorMetres:z.number().finite().nonnegative().max(500),
-  georeference:z.object({sourceCrs:z.string().regex(/^EPSG:[0-9]{4,6}$/u),checkedControlPoints:z.number().int().min(3),
+  georeference:z.object({sourceCrs:z.string().regex(/^(?:EPSG|ESRI):[0-9]{4,6}$/u),checkedControlPoints:z.number().int().min(3),
     report:DiscoveryArtifactSchema}).strict(),
   rights:z.object({attribution:z.string().min(1).max(1000),expression:z.literal('CC BY 4.0'),
     offlineAllowed:z.boolean()}).strict(),
@@ -28,13 +28,15 @@ const MapBase=z.object({id:z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/u),
 }).strict();
 export const LnegLocalMapSchema=MapBase.superRefine((v,c)=>{
   if(!v.originals.some(o=>o.kind==='RASTER')||!v.originals.some(o=>o.kind==='PDF')||
-    !v.originals.some(o=>o.kind==='LEGEND_IMAGE'))
-    c.addIssue({code:'custom',message:'A map needs its raster, PDF and printed legend'});
+    !v.originals.some(o=>o.kind==='LEGEND_IMAGE')||!v.originals.some(o=>o.kind==='TERMS'))
+    c.addIssue({code:'custom',message:'A map needs its raster, PDF, printed legend and retained rights'});
   if(v.tiles.minimumZoom>v.tiles.maximumZoom)c.addIssue({code:'custom',message:'Map zooms must be ordered'});
 });
 export type LnegLocalMap=z.infer<typeof LnegLocalMapSchema>;
 export const LnegRasterReleaseSchema=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.rockdev.lneg-raster-release.v1'),
-  id:UuidSchema,manifestSha256:Sha256Schema,createdAt:IsoDateTimeSchema,maps:z.array(LnegLocalMapSchema).min(1).max(500)}).strict()
+  id:UuidSchema,manifestSha256:Sha256Schema,createdAt:IsoDateTimeSchema,
+  coverageAudit:DiscoveryArtifactSchema,coverageObservedAt:IsoDateTimeSchema,
+  maps:z.array(LnegLocalMapSchema).min(1).max(500)}).strict()
   .refine(v=>new Set(v.maps.map(m=>m.id)).size===v.maps.length,'Map IDs must be unique');
 export const LnegMapSummarySchema=MapBase.pick({id:true,scale:true,title:true,sourcePage:true})
   .extend({revision:z.string().regex(/^[0-9]{1,18}$/u),legendCount:z.number().int().nonnegative()}).strict();

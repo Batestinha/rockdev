@@ -1,4 +1,4 @@
-import type {GeologyContextResponse,RockdevPlaceInventoryItem} from '@topomare/rockdev-contracts';
+import type {GeologyContextResponse,LnegContextResponse,RockdevPlaceInventoryItem} from '@topomare/rockdev-contracts';
 export function inventoryCoordinate(entry:RockdevPlaceInventoryItem){
   if(!entry.location)return 'Not located';
   const [longitude,latitude]=entry.location.coordinates;
@@ -16,8 +16,13 @@ export function inventoryProvenance(entry:RockdevPlaceInventoryItem,names:Readon
     :' · Last human edit not recorded';
   return createdWithDate+modified;
 }
-export function inventoryGeology(context:GeologyContextResponse['samples'][number]|undefined){
+export function inventoryGeology(context:GeologyContextResponse['samples'][number]|LnegContextResponse['samples'][number]|undefined){
   if(!context)return 'Geological context unavailable';
+  if('selectedScale' in context){
+    if(context.status==='MISSING')return 'No LNEG lithology polygon';
+    const primary=context.units[0];
+    return primary?`${primary.name} · LNEG 1:${primary.scale.toLocaleString()}`:'No LNEG lithology polygon';
+  }
   if(context.status==='MISSING')return 'No verified mapped unit';
   const primary=context.units[0];if(!primary)return 'No verified mapped unit';
   const name=context.status==='AMBIGUOUS'?`${context.units.length} possible mapped units`:primary.name;

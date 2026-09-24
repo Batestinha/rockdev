@@ -3,7 +3,7 @@ import {OfflineLnegRegionSchema,offlineLnegContext} from '../src/geology-offline
 const polygon=(w:number,s:number,e:number,n:number)=>({type:'Polygon' as const,coordinates:[[[w,s],[e,s],[e,n],[w,n],[w,s]]]});
 const artifact=(digit:string)=>({key:`discovery/artifacts/sha256/${digit}${digit}/${digit.repeat(64)}`,
   sha256:digit.repeat(64),byteSize:100,mediaType:'image/png'});
-const originals=([['RASTER','a'],['WORLD_FILE','b'],['PDF','c'],['LEGEND_IMAGE','d']] as const)
+const originals=([['RASTER','a'],['WORLD_FILE','b'],['PDF','c'],['LEGEND_IMAGE','d'],['TERMS','1']] as const)
   .map(([kind,digit])=>({kind,artifact:artifact(digit),url:'https://geoportal.lneg.pt/map',acquiredAt:'2026-09-24T12:00:00Z'}));
 const map=(id:string,scale:50000|200000|1000000,footprint:ReturnType<typeof polygon>)=>({id,scale,title:id,
   sourcePage:'https://geoportal.lneg.pt/map',footprint,alignmentErrorMetres:1,

@@ -44,6 +44,17 @@ describe('LNEG OGC coverage',()=>{
     expect(request).toHaveBeenCalledTimes(3);
     expect(coverage.features).toHaveLength(1);
   });
+  it('subdivides a dense OGC window without interpreting a response bound as absent coverage',async()=>{
+    const request=vi.fn(async(input:URL)=>{
+      const [west,,east]=input.searchParams.get('bbox')!.split(',').map(Number);
+      if(east!-west!>.25)return new Response('',{headers:{'content-length':String(8*1024**2+1)}});
+      return new Response(page([feature(7,polygon(0,0,1,1))]));
+    });
+    const coverage=await new LnegOgcCoverage(request as typeof fetch)
+      .forBounds({west:0,south:0,east:1,north:.2},50000);
+    expect(request.mock.calls.length).toBeGreaterThan(1);
+    expect(coverage.features.map(f=>f.unit.featureId)).toEqual(['7']);
+  });
   it('bounds a requested feature outline and checks its identity',async()=>{
     const request=vi.fn(async()=>new Response(JSON.stringify(feature(7,polygon(0,0,1,1)))));
     const client=new LnegOgcCoverage(request as typeof fetch);

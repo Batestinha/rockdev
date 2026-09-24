@@ -1,0 +1,123 @@
+{
+  "alignment": {
+    "evidenceSha256": "560382c7eff084b9b8bcb0bf87b2beceb30708ef4a45469b661600e02602061b",
+    "sheets": [
+      {
+        "bestShiftPixels": [
+          0,
+          0
+        ],
+        "edgeCorrelation": 0.936662,
+        "id": "cgp200k-folha-1",
+        "responseSha256": "9a81c8471e22069a8f83dde8eb3eccfc0bb6ece1a412adecc48fa5db8b2faea4"
+      },
+      {
+        "bestShiftPixels": [
+          0,
+          0
+        ],
+        "edgeCorrelation": 0.933673,
+        "id": "cgp200k-folha-2",
+        "responseSha256": "f5fa192f1be57da37a91740e0eaf9181f4482ed882dac095c21fd36eb41c49d0"
+      },
+      {
+        "bestShiftPixels": [
+          0,
+          0
+        ],
+        "edgeCorrelation": 0.976391,
+        "id": "cgp200k-folha-4",
+        "responseSha256": "8bdb7b5b38c0c4a51d44a1dc3ed22e61ee68084e24b9889565ee8d6420114913"
+      },
+      {
+        "bestShiftPixels": [
+          0,
+          0
+        ],
+        "edgeCorrelation": 0.927697,
+        "id": "cgp200k-folha-6",
+        "responseSha256": "25ccba0675bdc64ecf7a6d92b50bee45d69d3ba612f5d661bfae487d6be8f7b2"
+      },
+      {
+        "bestShiftPixels": [
+          0,
+          0
+        ],
+        "edgeCorrelation": 0.976121,
+        "id": "cgp200k-folha-7",
+        "responseSha256": "94ba58548f579e9774a768aa836dd90be7ce3c19f84528faeb6e4a72d37fad0a"
+      },
+      {
+        "bestShiftPixels": [
+          0,
+          0
+        ],
+        "edgeCorrelation": 0.975371,
+        "id": "cgp200k-folha-8",
+        "responseSha256": "4dabaf5001d4f7a0e4dd142dfac0346a1aa92e08dcb2224661b72b7f2516b5b0"
+      }
+    ],
+    "source": "LNEG CGP200k MapServer export",
+    "zoom": 13
+  },
+  "artifactInventorySha256": "36c24910671b878ee15896ec7c0cdd4e7de2be4ca60e3db8c9826ad1e34494ad",
+  "contract": "topomare.rockdev.lneg-location-release-evidence.v1",
+  "coverage": {
+    "auditSha256": "deafc67cd88020bb0f3b6e5f80e300d15d26c638ae398e6fba26ef9057a7b7ba",
+    "candidates": 142,
+    "deferredUnmatched": 1,
+    "matched": 80,
+    "observedAt": "2026-09-24T16:51:37.455875+00:00"
+  },
+  "dataHost": "sidecar",
+  "date": "2026-09-24",
+  "pixels": {
+    "evidenceSha256": "1f25757ae9f5ed7ffb9ffb139c51ccd2fabd3189dd6b99c1e72fa88daa6fff12",
+    "samples": [
+      {
+        "alpha": 255,
+        "coordinate": [
+          -7.353080305612023,
+          39.662134616500055
+        ],
+        "mapId": "cgp50k-29-a",
+        "scale": 50000
+      },
+      {
+        "alpha": 255,
+        "coordinate": [
+          -8.12,
+          41.6
+        ],
+        "mapId": "cgp200k-folha-2",
+        "scale": 200000
+      },
+      {
+        "alpha": 255,
+        "coordinate": [
+          -25.7,
+          37.75
+        ],
+        "mapId": "cgp1m-national",
+        "scale": 1000000
+      }
+    ]
+  },
+  "release": {
+    "byScale": {
+      "1000000": 1,
+      "200000": 6,
+      "50000": 73
+    },
+    "fileSha256": "487cc323915322135336f6112146e97e09e81e58f9d8631547476c8190bb53b3",
+    "id": "45b7db8b-c359-493b-8584-f7e4bf7050de",
+    "manifestSha256": "f2abb7ba4d0836dcb9780f6e72fbab9bc7cdd8d1082e765be3819ea7065d2a0c",
+    "maps": 80,
+    "verifiedArtifactBytes": 14785896426,
+    "verifiedArtifacts": 963
+  },
+  "rights": {
+    "expression": "CC BY 4.0",
+    "mapsWithRetainedTerms": 80
+  }
+}

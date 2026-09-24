@@ -1,9 +1,11 @@
 import {createReadStream} from 'node:fs';
+import {readFile} from 'node:fs/promises';
 import sharp from 'sharp';
 import {z} from 'zod';
 import {PublishedRasterReader,publishedTileBounds,compositeLnegPixels} from '@topomare/rockdev-map-delivery';
 import {DiscoveryArtifactSchema,geologyContains,LnegBoundsSchema,LnegContextRequestSchema,LnegContextResponseSchema,
   LnegLegendsRequestSchema,LnegLegendsResponseSchema,LnegLocalMapSchema,LnegMapSummarySchema,LnegRasterReleaseSchema,
+  LnegScaleSchema,
   MapLayerDescriptorSchema,type LnegLocalMap,type LnegMapSummary} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {DiscoveryArtifactStore} from './discovery-artifact-store.js';
@@ -28,6 +30,24 @@ const asMap=(row:MapRow):LnegLocalMap=>LnegLocalMapSchema.parse({...row.metadata
 export async function importLnegRasterRelease(pool:DatabasePool,raw:unknown,store=new DiscoveryArtifactStore()){
   const packet=LnegRasterReleaseSchema.parse(raw),{id,manifestSha256,...content}=packet;
   if(discoveryDigest(content)!==manifestSha256)discoveryFail('lneg_release_digest','LNEG raster manifest changed');
+  await store.verify(packet.coverageAudit);
+  if(packet.coverageAudit.byteSize>16*1024**2)discoveryFail('lneg_coverage_audit_budget','LNEG coverage audit exceeds 16 MiB');
+  const audit=z.object({schemaVersion:z.literal(1),contract:z.literal('topomare.rockdev.lneg-coverage-audit.v1'),
+    observedAt:z.string().datetime({offset:true}),maps:z.array(z.object({id:z.string(),scale:LnegScaleSchema,
+      matched:z.boolean(),featureCount:z.number().int().nonnegative()}).passthrough()).max(500),
+    deferred:z.array(z.object({id:z.string(),matched:z.boolean()}).passthrough()).max(500)}).passthrough()
+    .parse(JSON.parse(await readFile(await store.path(packet.coverageAudit),'utf8')));
+  if(audit.observedAt!==packet.coverageObservedAt||audit.deferred.some(item=>item.matched)||
+    audit.maps.some(item=>item.matched!==(item.featureCount>0)))
+    discoveryFail('lneg_coverage_audit','LNEG coverage audit is incomplete or has required deferred maps');
+  const audited=new Map(audit.maps.map(item=>[item.id,item]));
+  const published=new Set(packet.maps.map(map=>map.id));
+  if(audited.size!==audit.maps.length||published.size!==packet.maps.length||
+    audit.maps.some(item=>item.matched!==published.has(item.id))||
+    packet.maps.some(map=>audited.get(map.id)?.scale!==map.scale))
+    discoveryFail('lneg_coverage_audit','Published maps differ from matching OGC coverage evidence');
+  if(new Set(packet.maps.map(map=>map.scale)).size!==3)
+    discoveryFail('lneg_release_scales','A raster release requires all three LNEG scales');
   const reader=new PublishedRasterReader(a=>store.path(a));
   for(const map of packet.maps){
     for(const original of map.originals)await store.verify(original.artifact);
@@ -134,14 +154,14 @@ export class LnegLocationService {
   }
   async legends(raw:unknown){
     const input=LnegLegendsRequestSchema.parse(raw),current=await this.current(),{page,zoom,...bounds}=input;
-    const coverage=await this.coverage(bounds);
     if(!current)return LnegLegendsResponseSchema.parse({schemaVersion:5,contract:'topomare.rockdev.geology-legends.v5',
-      observedAt:coverage.observedAt,page,pageSize:20,total:0,maps:[]});
+      observedAt:new Date().toISOString(),page,pageSize:20,total:0,maps:[]});
     const rows=await this.mapRows(current.revision,bounds);
     if(rows.length>500)discoveryFail('lneg_map_budget','Too many retained maps in this view');
-    let ids:Set<string>;
-    if(zoom!==undefined){ids=await this.usedMapIds(current.revision,bounds,zoom);}
+    let ids:Set<string>,observedAt:string;
+    if(zoom!==undefined){({ids,observedAt}=await this.usedMapIds(current.revision,bounds,zoom));}
     else{
+    const coverage=await this.coverage(bounds);observedAt=coverage.observedAt;
     const geometries=[50000,200000,1000000].map(scale=>coverage.byScale.get(scale as LnegScale)!.map(f=>f.geometry));
     const result=await this.db.query<{id:string}>(`WITH source AS (
       SELECT scale,ST_UnaryUnion(ST_Collect(ST_Multi(ST_GeomFromGeoJSON(value::text)))) geom
@@ -161,7 +181,7 @@ export class LnegLocationService {
     ids=new Set(result.rows.map(r=>r.id));}
     const matches=rows.filter(row=>ids.has(row.id)).map(summary);
     return LnegLegendsResponseSchema.parse({schemaVersion:5,contract:'topomare.rockdev.geology-legends.v5',
-      observedAt:coverage.observedAt,page,pageSize:20,total:matches.length,maps:matches.slice((page-1)*20,page*20)});
+      observedAt,page,pageSize:20,total:matches.length,maps:matches.slice((page-1)*20,page*20)});
   }
   async outline(collectionId:string,featureId:string){
     return lnegCoverage.outline(collectionId,featureId);
@@ -185,12 +205,13 @@ export class LnegLocationService {
     const toY=(lat:number)=>Math.max(0,Math.min(n-1,Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*n)));
     const west=toX(bounds.west),east=toX(bounds.east),north=toY(bounds.north),south=toY(bounds.south);
     if((east-west+1)*(south-north+1)>64)discoveryFail('lneg_view_budget','Zoom in to list all displayed geological maps');
-    const ids=new Set<string>();
+    const ids=new Set<string>();let observedAt=new Date().toISOString();
     for(let y=north;y<=south;y++)for(let x=west;x<=east;x++){
       const result=await this.composite(revision,zoom,x,y,bounds);
+      observedAt=result.observedAt;
       for(const id of result.usedMapIds)ids.add(id);
     }
-    return ids;
+    return {ids,observedAt};
   }
   private async composite(revision:string,z:number,x:number,y:number,usageBounds?:z.infer<typeof LnegBoundsSchema>){
     const [west,south,east,north]=publishedTileBounds(z,x,y),bounds={west,south,east,north};
@@ -198,6 +219,6 @@ export class LnegLocationService {
     const maps=await Promise.all(rows.map(async row=>({id:row.id,scale:row.scale_denominator,footprint:row.footprint,
       pixels:await this.reader.artifactPixels(row.tiles.artifact,z,x,y)??null})));
     const features=[...coverage.byScale.values()].flat();
-    return compositeLnegPixels(z,x,y,features,maps,usageBounds);
+    return {...compositeLnegPixels(z,x,y,features,maps,usageBounds),observedAt:coverage.observedAt};
   }
 }

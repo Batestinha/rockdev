@@ -58,11 +58,38 @@ export class PublishedRasterReader {
         throw Error('Local raster archive section exceeds its bound');
   }
   async artifactPixels(artifact:DiscoveryArtifact,z:number,x:number,y:number){
-    const tile=await(await this.archive(artifact)).getZxy(z,x,y);if(!tile)return;
-    if(tile.data.byteLength>2*1024**2)throw Error('Local raster PNG exceeds its bound');
-    const image=sharp(Buffer.from(tile.data),{limitInputPixels:256*256,failOn:'warning'}),metadata=await image.metadata();
-    if(metadata.width!==256||metadata.height!==256)throw Error('Local raster must contain 256-pixel PNGs');
-    return image.ensureAlpha().raw().toBuffer();
+    const archive=await this.archive(artifact),header=await archive.getHeader();
+    const tilePixels=async(level:number,column:number,row:number)=>{
+      const tile=await archive.getZxy(level,column,row);if(!tile)return;
+      if(tile.data.byteLength>2*1024**2)throw Error('Local raster PNG exceeds its bound');
+      const image=sharp(Buffer.from(tile.data),{limitInputPixels:256*256,failOn:'warning'}),metadata=await image.metadata();
+      if(metadata.width!==256||metadata.height!==256)throw Error('Local raster must contain 256-pixel PNGs');
+      return image.ensureAlpha().raw().toBuffer();
+    };
+    if(z>=header.minZoom&&z<=header.maxZoom)return tilePixels(z,x,y);
+    if(z>header.maxZoom){
+      const factor=2**(z-header.maxZoom);
+      if(factor>256)return;
+      const parent=await tilePixels(header.maxZoom,Math.floor(x/factor),Math.floor(y/factor));
+      if(!parent)return;
+      const size=256/factor;
+      return sharp(parent,{raw:{width:256,height:256,channels:4}})
+        .extract({left:(x%factor)*size,top:(y%factor)*size,width:size,height:size})
+        .resize(256,256,{kernel:'nearest'}).raw().toBuffer();
+    }
+    // A map's native minimum zoom may be one or two levels above the layer's
+    // minimum. Downsample its existing children so the chosen scale persists.
+    const factor=2**(header.minZoom-z);
+    if(factor>4)throw Error('Local raster minimum zoom exceeds the composite budget');
+    const target=Buffer.alloc(256*256*4),size=256/factor;
+    for(let row=0;row<factor;row++)for(let column=0;column<factor;column++){
+      const source=await tilePixels(header.minZoom,x*factor+column,y*factor+row);
+      if(!source)continue;
+      const reduced=await sharp(source,{raw:{width:256,height:256,channels:4}})
+        .resize(size,size).raw().toBuffer();
+      for(let py=0;py<size;py++)reduced.copy(target,((row*size+py)*256+column*size)*4,py*size*4,(py+1)*size*4);
+    }
+    return target;
   }
   async verifyProduct(receipt:MapPublicationReceipt,product:MapProduct,values=false) {
     const artifact=values?product.values:product.display;
