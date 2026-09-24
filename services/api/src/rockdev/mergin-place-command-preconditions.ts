@@ -8,6 +8,9 @@ const terminal=(code:string,message:string):never=>{throw new TerminalPublicatio
 
 /** Caller holds the shared spatial mutation lock and the project's publication lock. */
 export async function recheckPlaceCommandSource(client:PoolClient,input:PlaceCommandPublicationInput):Promise<string> {
+  const active=(await client.query<{active:boolean}>(
+    "SELECT to_regclass('rockdev.place_field_assignments_v2') IS NOT NULL AS active")).rows[0]?.active;
+  if(!active)terminal("place_commands_retired","Human-authored Mergin place commands are retired");
   const {command}=input,boulder=input.basis.kind==="BOULDER";
   const current=await client.query<{allowed:boolean}>("SELECT rockdev.lock_place_command_source($1,$2,$3) AS allowed",
     [command.source.projectId,command.actor.subject,command.request.expectedSourceProjectVersion]);
@@ -47,12 +50,8 @@ export async function recheckPlaceCommandSource(client:PoolClient,input:PlaceCom
 }
 
 export async function hasCurrentPlaceCommandAssignment(client:PoolClient,input:PlaceCommandPublicationInput):Promise<boolean> {
-  const {command}=input;
-  const assigned=await client.query(`SELECT id FROM rockdev.place_field_assignments_v2
-    WHERE coalesce(container_place_id,boulder_id)=$1 AND actor_user_id=$2 AND project_id=$3 AND source_feature_id=$4
-      AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>clock_timestamp()) LIMIT 1 FOR SHARE`,
-    [command.placeId,command.actor.subject,command.source.projectId,command.source.featureId]);
-  return assigned.rows.length===1;
+  void client;void input;
+  return false;
 }
 
 export function placeCommandPermissionAllowed(input:PlaceCommandPublicationInput,p:{view:boolean;curate:boolean;transition:boolean;position:boolean},assigned:boolean):boolean {

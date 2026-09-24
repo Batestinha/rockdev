@@ -1,10 +1,8 @@
 import {
-  ROCKDEV_OFFLINE_SYNC_V6_CONTRACT,
-  RockdevOfflineOperationV6Schema,
-  type RockdevOfflineObjectManifestV1,
-  type RockdevOfflineOperationV6,
-  type RockdevOfflineSyncBatchV6,
+  ROCKDEV_OFFLINE_SYNC_V8_CONTRACT,
+  RockdevOfflineFieldOperationV8Schema,
   type RockdevPlaceMediaResponse,
+  type RockdevOfflineFieldOperationV8,
 } from "@topomare/rockdev-contracts";
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
 import {
@@ -18,10 +16,8 @@ import {
   type ReactNode,
 } from "react";
 import {
-  loadOfflineBatchStatus,
   loadOfflineWorkspace,
-  submitOfflineBatch,
-  uploadOfflineObject,
+  submitOfflineFieldBatch,
 } from "./offline-api.js";
 import {
   RockdevEncryptedOfflineStore,
@@ -35,11 +31,6 @@ import {
   type RockdevOfflineSnapshot,
   type RockdevOfflineWorkspace,
 } from "./offline-storage.js";
-
-interface QueuedObject {
-  manifest: RockdevOfflineObjectManifestV1;
-  bytes: Uint8Array;
-}
 
 interface RockdevOfflineController {
   supported: boolean;
@@ -61,10 +52,7 @@ interface RockdevOfflineController {
   cachePlaceMedia(placeId: string, media: RockdevPlaceMediaResponse): Promise<void>;
   cacheProtectedObject(objectId: string, bytes: Uint8Array): Promise<void>;
   protectedObject(objectId: string): Promise<Uint8Array | undefined>;
-  queueOperations(
-    operations: RockdevOfflineOperationV6[],
-    objects?: QueuedObject[],
-  ): Promise<RockdevQueuedOfflineBatch>;
+  queueFieldOperation(operation:RockdevOfflineFieldOperationV8):Promise<RockdevQueuedOfflineBatch>;
   sync(): Promise<void>;
   setMobileDataAllowed(allowed: boolean): Promise<void>;
 }
@@ -153,15 +141,17 @@ export function RockdevOfflineProvider({
     if (!supported) throw new Error("Encrypted offline storage is unavailable in this browser");
     const storagePersistence = await requestRockdevOfflinePersistence();
     setPersistence(storagePersistence);
-    // Fetch the request-bound assignment before persisting a device key. A failed
+    // Fetch the current Platform-granted workspace before persisting a device key. A failed
     // Platform/API request must never leave behind a configured-but-empty vault.
     const workspace = await loadOfflineWorkspace();
     const store = await RockdevEncryptedOfflineStore.create(pin);
     storeRef.current = store;
     setConfigured(true);
     setUnlocked(true);
+    const retired=await store.retireLocalAssignmentDrafts();
     await saveSnapshot(workspace, {});
-    setStatus(storagePersistence === "PERSISTENT"
+    setStatus(retired>0?`${retired} old assignment-based local draft${retired===1?" was":"s were"} cleared for workspace v11.`:
+      storagePersistence === "PERSISTENT"
       ? "Offline workspace saved in persistent browser storage"
       : "Offline workspace saved; this browser may evict it under storage pressure");
   }, [saveSnapshot, supported]);
@@ -174,10 +164,12 @@ export function RockdevOfflineProvider({
         throw new Error("This offline workspace belongs to another Topomare account");
       }
       storeRef.current = store;
+      const retired=await store.retireLocalAssignmentDrafts();
       setSnapshot(cached);
       setConfigured(true);
       setUnlocked(true);
-      if (cached.workspace.mapCatalog === null) setStatus("Saved places and queued work are available. Connect to refresh the map.");
+      if(retired>0)setStatus(`${retired} old assignment-based local draft${retired===1?" was":"s were"} cleared for workspace v11.`);
+      else if (cached.workspace.mapCatalog === null) setStatus("Saved places and queued work are available. Connect to refresh the map.");
     } catch (error) {
       store.close();
       throw error;
@@ -208,40 +200,23 @@ export function RockdevOfflineProvider({
     });
   }, [saveSnapshot, snapshot]);
 
-  const queueOperations = useCallback(async (
-    operations: RockdevOfflineOperationV6[],
-    objects: QueuedObject[] = [],
-  ) => {
-    const store = storeRef.current;
-    const current = snapshot;
-    if (!store || !current) throw new Error("Unlock RockDev offline access before editing without a connection");
-    if (current.workspace.schemaVersion !== 9) {
-      throw new Error("Connect and refresh this saved workspace before creating new field work. Existing queued changes remain available.");
-    }
-    if (current.workspace.projectId === null || current.workspace.projectVersion === null) {
-      throw new Error("Connect a field project to queue place changes. Saved maps remain available offline.");
-    }
-    const identity = await store.nextBatchIdentity();
-    const shared = {
-      batchId: crypto.randomUUID(), ...identity, projectId: current.workspace.projectId,
-      baseProjectVersion: current.workspace.projectVersion, createdAt: new Date().toISOString(),
-      objects: objects.map((object) => object.manifest),
-    };
-    const batch: RockdevOfflineSyncBatchV6 = {
-      schemaVersion: 6,
-      contract: ROCKDEV_OFFLINE_SYNC_V6_CONTRACT,
-      fieldSchemaVersion: "rockdev-field-v5",
-      ...shared,
-      submissionState: "NEVER_ATTEMPTED",
-      operations: operations.map((operation) => RockdevOfflineOperationV6Schema.parse(operation)),
-    };
-    for (const object of objects) await store.putProtectedObject(object.manifest.objectId, object.bytes);
+  const queueFieldOperation=useCallback(async(operation:RockdevOfflineFieldOperationV8)=>{
+    const store=storeRef.current,current=snapshot;
+    if(!store||!current||current.workspace.schemaVersion!==11)
+      throw new Error("Unlock and refresh a workspace v11 before saving offline field drafts");
+    const parsed=RockdevOfflineFieldOperationV8Schema.parse(operation);
+    const revision=current.workspace.fieldRevisions.find(field=>field.recordKind===parsed.recordKind&&
+      field.recordId===parsed.recordId&&field.fieldKey===parsed.fieldKey);
+    if(!revision)throw new Error("This field is absent from the saved workspace");
+    const {deviceId,sequence}=await store.nextBatchIdentity();
+    const batch={schemaVersion:8 as const,contract:ROCKDEV_OFFLINE_SYNC_V8_CONTRACT,
+      batchId:crypto.randomUUID(),deviceId,sequence,createdAt:new Date().toISOString(),
+      submissionState:"NEVER_ATTEMPTED" as const,objects:[],operations:[parsed]};
     await store.enqueue(batch);
-    setStatus(`${operations.length} offline change${operations.length === 1 ? "" : "s"} queued`);
-    // The encrypted batch has committed. A failed display refresh must not invite a duplicate enqueue.
-    await refreshPending().catch(() => setStatus("Your change was saved in the encrypted queue. Its displayed status could not be refreshed."));
+    await refreshPending();
+    setStatus("Field draft saved on this device. It will be checked against current grants and revisions on reconnection.");
     return batch;
-  }, [refreshPending, snapshot]);
+  },[refreshPending,snapshot]);
 
   const cacheProtectedObject = useCallback(async (objectId: string, bytes: Uint8Array) => {
     await storeRef.current?.putProtectedObject(objectId, bytes);
@@ -255,48 +230,27 @@ export function RockdevOfflineProvider({
     if (!store || !navigator.onLine || syncInProgress.current) return;
     syncInProgress.current = true;
     setSyncing(true);
-    setStatus("Synchronizing through Mergin…");
+    setStatus("Checking saved drafts against current Rockdev grants and field revisions…");
     let failed = false;
-    let waitingForWifi = false;
     try {
-      const mobileAllowed = await store.mobileDataAllowed();
-      const connection = (navigator as Navigator & { connection?: { type?: string } }).connection;
       for (const batch of await store.pendingBatches()) {
         if (storeRef.current !== store) break;
-        if(batch.schemaVersion!==5&&batch.schemaVersion!==6){failed=true;setStatus('Retained work from a retired field project needs administrator reconciliation. The original batch and media remain saved.');continue;}
-        if (!mobileAllowed && connection?.type === "cellular" &&
-            batch.objects.some((object) => object.byteSize >= 5 * 1024 * 1024)) {
-          waitingForWifi = true;
+        if(batch.schemaVersion===8){
+          try{await store.markBatchSubmissionAttempted(batch.batchId);
+            const response=await submitOfflineFieldBatch(batch);
+            await store.recordBatchReceipt(batch.batchId,response);
+          }catch(error){failed=true;const message=error instanceof Error?error.message:"Field sync failed";
+            await store.recordBatchError(batch.batchId,message);setStatus(message);}
           continue;
         }
-        let attempted = false;
-        try {
-          await store.markBatchSubmissionAttempted(batch.batchId);
-          attempted = true;
-          const submitted = await submitOfflineBatch(batch);
-          await store.recordBatchReceipt(batch.batchId, submitted);
-          if (isTerminalOfflineReceipt(submitted)) continue;
-          if (submitted.stage === "QUEUED") {
-            for (const object of batch.objects) {
-              const bytes = await store.getProtectedObject(object.objectId);
-              if (!bytes) throw new Error(`Protected offline object ${object.objectId} is missing`);
-              await uploadOfflineObject(batch.batchId, object.objectId, bytes,batch.schemaVersion);
-            }
-          }
-          await store.recordBatchReceipt(batch.batchId, await loadOfflineBatchStatus(batch.batchId,batch.schemaVersion));
-        } catch (error) {
-          failed = true;
-          const message = error instanceof Error ? error.message : "Offline synchronization failed";
-          if (attempted) await store.recordBatchError(batch.batchId, message);
-          setStatus(message);
-        }
+        failed=true;
+        setStatus('An attempted batch from a retired field project needs administrator reconciliation. Its evidence remains saved.');
       }
       if (storeRef.current === store) {
         await refreshPending();
         if (!failed) {
           const remaining = (await store.pendingBatches()).length;
-          setStatus(waitingForWifi ? "Large media is waiting for Wi-Fi"
-            : remaining > 0 ? `${remaining} batches are awaiting Mergin reconciliation`
+          setStatus(remaining > 0 ? `${remaining} drafts are waiting for a field lease or connection`
             : "Synchronization finished. Receipts are retained in the queue.");
         }
       }
@@ -346,11 +300,11 @@ export function RockdevOfflineProvider({
     cachePlaceMedia,
     cacheProtectedObject,
     protectedObject,
-    queueOperations,
+    queueFieldOperation,
     sync,
     setMobileDataAllowed,
   }), [cachePlaceMedia, cacheProtectedObject, cacheWorkspace, checkingSupport, configured, discardBatch, lock, online, queue,
-    pendingCount, persistence, protectedObject, queueOperations,
+    pendingCount, persistence, protectedObject,queueFieldOperation,
     setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed]);
 
   return <OfflineContext.Provider value={value}>{children}</OfflineContext.Provider>;

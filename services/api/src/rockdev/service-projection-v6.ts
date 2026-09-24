@@ -1,0 +1,110 @@
+import {createHash} from "node:crypto";
+import {DatabaseSync} from "node:sqlite";
+import {canonicalJson} from "@topomare/rockdev-contracts";
+import {z} from "zod";
+import {geoPackagePoint,TerminalPublicationError} from "./mergin-offline-publisher.js";
+
+const Uuid=z.string().uuid();
+const Revision=z.union([z.number().int().positive().safe(),z.string().regex(/^[1-9][0-9]*$/u)
+  .transform(Number).pipe(z.number().int().positive().safe())]);
+const Characteristic=z.object({key:z.string(),valueSchemaVersion:z.number().int().positive(),value:z.unknown()}).strict();
+const Base=z.object({schemaVersion:z.literal(6),contract:z.literal("topomare.rockdev.service-projection.v6"),
+  mutationId:Uuid,recordId:Uuid,placeId:Uuid,fieldKey:z.string().min(1).max(80),fieldRevision:Revision,
+  actorUserId:Uuid,characteristics:z.array(Characteristic).max(32)});
+const PlaceRecord=z.object({id:Uuid,parent_feature_id:Uuid.nullable(),name:z.string().min(1).max(240),
+  kind:z.enum(["REGION","AREA","SECTOR","SEARCH_AREA"]).optional(),feature_kind:z.enum(["BOULDER","LOW_CLIFF"]).nullable().optional(),
+  notes:z.string().nullable().optional(),lifecycle:z.string(),aggregate_revision:Revision,geometry_revision:Revision,
+  deleted:z.boolean().optional(),
+  source_feature_id:Uuid.nullable(),location:z.object({type:z.literal("Point"),
+    coordinates:z.tuple([z.number(),z.number()])}).nullable(),updated_at:z.coerce.date()}).passthrough();
+const ProblemRecord=z.object({id:Uuid,stable_code:z.string(),problem_name:z.string().nullable(),
+  grade_system:z.string().nullable(),grade_value:z.string().nullable(),description:z.string().nullable(),
+  deleted:z.boolean().optional(),
+  metadata_revision:Revision,boulder_source_feature_id:Uuid,updated_at:z.coerce.date()}).passthrough();
+export const ServiceProjectionSnapshotV6Schema=z.discriminatedUnion("recordKind",[
+  Base.extend({recordKind:z.literal("PLACE"),subjectKind:z.enum(["CONTAINER_PLACE","BOULDER"]),
+    record:PlaceRecord}),
+  Base.extend({recordKind:z.literal("PROBLEM"),subjectKind:z.literal("TOPO_LINE"),record:ProblemRecord}),
+]);
+export type ServiceProjectionSnapshotV6=z.infer<typeof ServiceProjectionSnapshotV6Schema>;
+
+export const serviceProjectionMarkerPath=(mutationId:string)=>`service-projections-v6/${Uuid.parse(mutationId)}.json`;
+export const serviceProjectionMarkerBytes=(snapshot:ServiceProjectionSnapshotV6)=>Buffer.from(canonicalJson({
+  schemaVersion:6,contract:"topomare.rockdev.service-projection-marker.v6",
+  mutationId:snapshot.mutationId,recordKind:snapshot.recordKind,recordId:snapshot.recordId,
+  placeId:snapshot.placeId,actorUserId:snapshot.actorUserId,
+  snapshotSha256:createHash("sha256").update(canonicalJson(snapshot)).digest("hex"),
+}),"utf8");
+
+/** The native GeoPackage is a projection. The full committed state remains in
+ * Rockdev and in this service-authored sidecar, including metadata absent from
+ * older field schema columns. */
+export function applyServiceProjectionV6(database:DatabaseSync,input:unknown):void{
+  const snapshot=ServiceProjectionSnapshotV6Schema.parse(input);
+  database.exec("PRAGMA foreign_keys = ON; BEGIN IMMEDIATE");
+  try{
+    const schema=database.prepare("SELECT schema_version FROM topomare_field_schema WHERE singleton=1").get() as
+      {schema_version?:unknown}|undefined;
+    if(schema?.schema_version!=="rockdev-field-v5")throw new TerminalPublicationError("field_schema_mismatch",
+      "Service projections require the current field-v5 GeoPackage");
+    database.exec(`CREATE TABLE IF NOT EXISTS rockdev_service_projection_v6 (
+      record_kind TEXT NOT NULL,record_id TEXT NOT NULL,mutation_id TEXT NOT NULL UNIQUE,
+      aggregate_revision INTEGER NOT NULL,snapshot_sha256 TEXT NOT NULL,snapshot_json TEXT NOT NULL,
+      human_actor_user_id TEXT NOT NULL,PRIMARY KEY(record_kind,record_id))`);
+    const digest=createHash("sha256").update(canonicalJson(snapshot)).digest("hex");
+    const revision=snapshot.recordKind==="PLACE"?snapshot.record.aggregate_revision:snapshot.record.metadata_revision;
+    const existing=database.prepare(`SELECT aggregate_revision,snapshot_sha256 FROM rockdev_service_projection_v6
+      WHERE record_kind=? AND record_id=?`).get(snapshot.recordKind,snapshot.recordId) as
+      {aggregate_revision:number;snapshot_sha256:string}|undefined;
+    if(existing&&existing.aggregate_revision>revision)throw new TerminalPublicationError("projection_revision_conflict",
+      "Native service projection has a newer revision");
+    if(existing&&existing.aggregate_revision===revision&&existing.snapshot_sha256!==digest)
+      throw new TerminalPublicationError("projection_revision_conflict","Native revision has different content");
+    const characteristics=canonicalJson(snapshot.characteristics);
+    if(snapshot.recordKind==="PLACE"){
+      const place=snapshot.record,sourceId=place.source_feature_id??place.id;
+      const kind=snapshot.subjectKind==="BOULDER"?"BOULDER":String(place.kind);
+      const location=place.location?geoPackagePoint(...place.location.coordinates):null;
+      const native=database.prepare("SELECT aggregate_revision,kind FROM development_places WHERE id=?").get(sourceId) as
+        {aggregate_revision:number;kind:string}|undefined;
+      if(native&&native.aggregate_revision>place.aggregate_revision)throw new TerminalPublicationError(
+        "projection_revision_conflict","Native place has newer data");
+      if(native&&native.kind!==kind)throw new TerminalPublicationError("projection_identity_conflict",
+        "Native place kind differs from the committed Rockdev place");
+      if(place.deleted)database.prepare("DELETE FROM development_places WHERE id=?").run(sourceId);
+      else if(native)database.prepare(`UPDATE development_places SET parent_id=?,feature_kind=?,name=?,lifecycle=?,aggregate_revision=?,geometry_revision=?,
+        notes=?,characteristics_json=?,observed_at=?,projection_intent_id=?,geom=? WHERE id=?`).run(
+        place.parent_feature_id,snapshot.subjectKind==="BOULDER"?place.feature_kind??"BOULDER":null,
+        place.name,place.lifecycle,place.aggregate_revision,place.geometry_revision,
+        snapshot.subjectKind==="BOULDER"?place.notes??null:null,characteristics,
+        place.updated_at.toISOString(),snapshot.mutationId,location,sourceId);
+      else database.prepare(`INSERT INTO development_places(id,kind,parent_id,feature_kind,name,lifecycle,
+        aggregate_revision,geometry_revision,notes,characteristics_json,observed_at,projection_intent_id,geom)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(sourceId,kind,place.parent_feature_id,
+          snapshot.subjectKind==="BOULDER"?place.feature_kind??"BOULDER":null,place.name,place.lifecycle,
+          place.aggregate_revision,place.geometry_revision,snapshot.subjectKind==="BOULDER"?place.notes??null:null,
+          characteristics,place.updated_at.toISOString(),snapshot.mutationId,location);
+    }else{
+      const problem=snapshot.record;
+      const native=database.prepare("SELECT metadata_revision FROM development_problems WHERE id=?").get(problem.id) as
+        {metadata_revision:number}|undefined;
+      if(native&&native.metadata_revision>problem.metadata_revision)throw new TerminalPublicationError(
+        "projection_revision_conflict","Native problem has newer data");
+      if(problem.deleted)database.prepare("DELETE FROM development_problems WHERE id=?").run(problem.id);
+      else if(native)database.prepare(`UPDATE development_problems SET problem_name=?,metadata_revision=?,
+        characteristics_json=?,observed_at=?,projection_intent_id=? WHERE id=?`).run(problem.problem_name,
+          problem.metadata_revision,characteristics,problem.updated_at.toISOString(),snapshot.mutationId,problem.id);
+      else database.prepare(`INSERT INTO development_problems(id,boulder_id,problem_name,stable_code,
+        metadata_revision,characteristics_json,observed_at,projection_intent_id) VALUES(?,?,?,?,?,?,?,?)`).run(
+          problem.id,problem.boulder_source_feature_id,problem.problem_name,problem.stable_code,
+          problem.metadata_revision,characteristics,problem.updated_at.toISOString(),snapshot.mutationId);
+    }
+    database.prepare(`INSERT INTO rockdev_service_projection_v6(record_kind,record_id,mutation_id,
+      aggregate_revision,snapshot_sha256,snapshot_json,human_actor_user_id) VALUES(?,?,?,?,?,?,?)
+      ON CONFLICT(record_kind,record_id) DO UPDATE SET mutation_id=excluded.mutation_id,
+      aggregate_revision=excluded.aggregate_revision,snapshot_sha256=excluded.snapshot_sha256,
+      snapshot_json=excluded.snapshot_json,human_actor_user_id=excluded.human_actor_user_id`).run(
+      snapshot.recordKind,snapshot.recordId,snapshot.mutationId,revision,digest,canonicalJson(snapshot),snapshot.actorUserId);
+    database.exec("COMMIT");
+  }catch(error){database.exec("ROLLBACK");throw error;}
+}

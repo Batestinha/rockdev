@@ -5,7 +5,7 @@ import type {
   RockdevPhotoReplacementDraft,
 } from "@topomare/rockdev-contracts";
 import {
-  Alert, Button, Card, Collapse, Empty, Form, Image, Input, Modal, Skeleton, Space, Tag, Typography,
+  Alert, Avatar, Button, Card, Collapse, Empty, Form, Image, Input, Modal, Skeleton, Space, Tag, Typography,
 } from "antd";
 import { Archive, ExternalLink, ImagePlus, Mountain, PenLine, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -19,6 +19,9 @@ import {
   loadPlaceMediaV4, photoDeclaration, preparePhotoReplacement, putPhotoUpload,
   readPhotoReplacement, restoreProblem, updateProblem,
 } from "./media-api.js";
+import {CollaborativeProblemEditor} from "./CollaborativeProblemEditor.js";
+import {collaborationActivityLabel,currentCollaborators,subscribePlaceCollaboration} from "./place-collaboration-stream.js";
+import {loadActorLabels} from "./actor-labels-api.js";
 import {
   CharacteristicTags, TopoProblemFields, problemCharacteristicFields, problemCharacteristicMutations, type LineFields,
 } from "./TopoProblemDetails.js";
@@ -100,6 +103,9 @@ export function RockdevMediaPanel({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [reloadVersion, setReloadVersion] = useState(0);
+  const [collaborators,setCollaborators]=useState<{actor_user_id:string;field_key:string}[]>([]);
+  const [collaboratorLabels,setCollaboratorLabels]=useState<Map<string,string>>(new Map());
+  const [recentActivity,setRecentActivity]=useState<string[]>([]);
   const [problemTarget, setProblemTarget] = useState<{ drawing?: Drawing; photoId: string; problem?: RockdevProblemRecordV2 }>();
   const [editorChoices, setEditorChoices] = useState<RockdevProblemRecordV2[]>();
   const [deleteTarget, setDeleteTarget] = useState<string>();
@@ -115,6 +121,18 @@ export function RockdevMediaPanel({
   const offline = useRockdevOffline();
   const uploadedRevision = useUploadedPhotoRevision();
   const reload = useCallback(() => setReloadVersion((value) => value + 1), []);
+
+  useEffect(()=>{
+    if(!media)return;
+    setProblemTarget(current=>{
+      if(!current?.problem)return current;
+      const latest=media.boulders.flatMap(boulder=>boulder.photos)
+        .flatMap(photo=>photo.drawing?.problems??[])
+        .find(problem=>problem.id===current.problem?.id);
+      return latest&&JSON.stringify(latest)!==JSON.stringify(current.problem)
+        ?{...current,problem:latest}:current;
+    });
+  },[media]);
 
   useEffect(() => {
     const scopeChanged = mediaScope.current.placeId !== placeId || mediaScope.current.includeArchived !== includeArchived;
@@ -178,6 +196,31 @@ export function RockdevMediaPanel({
     }
   };
 
+  useEffect(()=>{
+    if(!offline.online)return;
+    return subscribePlaceCollaboration(placeId,{
+      onSnapshot:snapshot=>{setCollaborators(currentCollaborators(snapshot));
+        setRecentActivity(snapshot.activity.map(collaborationActivityLabel));},
+      onChange:change=>{
+      if(change.event_kind==="COMMIT"||change.event_kind==="STRUCTURAL"||
+        change.event_kind==="TOPO_STATUS"){
+        setRecentActivity(current=>[collaborationActivityLabel(change),...current].slice(0,10));
+        reload();
+      }
+      },
+      onRefresh:reload,
+    });
+  },[offline.online,placeId,reload]);
+  useEffect(()=>{
+    const ids=[...new Set(collaborators.map(item=>item.actor_user_id))];
+    if(!ids.length){setCollaboratorLabels(new Map());return;}
+    const controller=new AbortController();
+    void loadActorLabels(ids,controller.signal).then(labels=>{
+      if(!controller.signal.aborted)setCollaboratorLabels(labels);
+    }).catch(()=>undefined);
+    return()=>controller.abort();
+  },[collaborators]);
+
   const saveProblem = async (editLine: boolean) => {
     if (!problemTarget || busy) return;
     let values: LineFields;
@@ -195,11 +238,7 @@ export function RockdevMediaPanel({
           observedAt: new Date().toISOString() };
       }
       const { mutationId, observedAt } = pendingProblemSave.current;
-      const result = problemTarget.problem ? await updateProblem(problemTarget.problem.id, {
-        mutationId, expectedRevision: problemTarget.problem.metadataRevision,
-        problemName, gradeValue: gradeValue ?? null, description: values.description.trim(),
-        characteristics: problemCharacteristicMutations(values),
-      }) : await (problemTarget.drawing ? createProblem(problemTarget.drawing.id, {
+      const result = await (problemTarget.drawing ? createProblem(problemTarget.drawing.id, {
         mutationId, problemName,
         ...(gradeValue ? { gradeSystem: "Font" as const, gradeValue } : {}),
         description: values.description.trim(), observedAt,
@@ -352,12 +391,23 @@ export function RockdevMediaPanel({
           </Space>,
         }))} />}
 
+    {collaborators.length?<Space wrap aria-label="Editors currently working here">{collaborators.map(item=>{
+      const label=collaboratorLabels.get(item.actor_user_id)??item.actor_user_id;
+      return <Tag key={`${item.actor_user_id}:${item.field_key}`} title={label}>
+        <Avatar size="small">{label.slice(0,2).toUpperCase()}</Avatar> {label} · {item.field_key.replaceAll("_"," ").toLowerCase()}</Tag>;
+    })}</Space>:null}
+    {recentActivity.length?<Typography.Text type="secondary" aria-label="Recent collaboration activity">
+      {recentActivity.join(" · ")}</Typography.Text>:null}
     <Modal title={problemTarget?.problem ? "Edit problem" : "Add problem"} open={problemTarget !== undefined}
-      footer={<Space><Button onClick={() => setProblemTarget(undefined)} disabled={busy}>Cancel</Button>
+      footer={problemTarget?.problem?<Space><Button onClick={()=>setProblemTarget(undefined)}>Close</Button>
+        <Button icon={<ExternalLink size={15}/>} onClick={()=>{
+          const tab=reserveEditorTab();void launchEditor(problemTarget.problem!.id,tab);
+        }}>Open topo editor</Button></Space>:<Space><Button onClick={() => setProblemTarget(undefined)} disabled={busy}>Cancel</Button>
         <Button type="primary" loading={busy} onClick={() => void saveProblem(false)}>Save changes</Button>
         <Button type="primary" icon={<ExternalLink size={15} />} loading={busy} onClick={() => void saveProblem(true)}>Save and open topo editor</Button></Space>}
       onCancel={() => { if (!busy) setProblemTarget(undefined); }} destroyOnHidden>
-      <Form<LineFields> form={lineForm} layout="vertical"><TopoProblemFields /></Form>
+      {problemTarget?.problem?<CollaborativeProblemEditor problem={problemTarget.problem} onActivity={reload}/>:
+        <Form<LineFields> form={lineForm} layout="vertical"><TopoProblemFields /></Form>}
     </Modal>
 
     <Modal title={`${archiveTarget?.restore ? "Restore" : "Archive"} problem`}

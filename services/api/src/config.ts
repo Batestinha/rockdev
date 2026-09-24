@@ -36,31 +36,6 @@ const OidcUrlSchema = z.string().url().superRefine((value, context) => {
     });
   }
 });
-const MerginPublicOriginSchema = z.string().url().superRefine((value, context) => {
-  const url = new URL(value);
-  if (
-    url.protocol !== "https:" ||
-    url.username.length > 0 ||
-    url.password.length > 0 ||
-    url.pathname !== "/" ||
-    url.search.length > 0 ||
-    url.hash.length > 0 ||
-    value !== url.origin
-  ) {
-    context.addIssue({
-      code: z.ZodIssueCode.custom,
-      message: "Mergin public origin must be a credential-free HTTPS origin",
-    });
-  }
-});
-const MerginProjectPathSchema = z.string().regex(
-  /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\/[A-Za-z0-9][A-Za-z0-9._-]{0,254}$/u,
-);
-const MerginBrowserCredentialSchema = z.object({
-  login: z.string().min(1).max(255),
-  password: z.string().min(32).max(4096),
-}).strict();
-
 const EnvironmentSchema = z
   .object({
     ROCKDEV_DEPLOYMENT_MODE: z.enum(["development", "production"]).default("production"),
@@ -97,17 +72,6 @@ const EnvironmentSchema = z
     ROCKDEV_DRAWPILE_EXTAUTH_GROUP: DrawpileGroupSchema.optional(),
     ROCKDEV_DRAWPILE_SIGNING_KEY_ID: DrawpileKeyIdSchema.optional(),
     ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: z.string().min(1).optional(),
-    ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE: z.string().min(1).optional(),
-    ROCKDEV_MERGIN_BROWSER_SESSION_INTERNAL_ORIGIN:
-      z.literal("http://mergin-server:5000").optional(),
-    ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN: MerginPublicOriginSchema.optional(),
-    ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID: z.string()
-      .regex(/^[a-z0-9][a-z0-9._-]{0,254}$/u).optional(),
-    ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH: MerginProjectPathSchema.optional(),
-    ROCKDEV_MERGIN_BROWSER_SESSION_HANDOFF_TTL_MS: z.coerce.number()
-      .int().min(10_000).max(300_000).default(60_000),
-    ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS: z.coerce.number()
-      .int().min(250).max(30_000).default(5_000),
     ROCKDEV_MAP_CATALOG_FILE: z.string().min(1).optional(),
     ROCKDEV_MAP_CACHE_ROOT: z.string().refine(value=>isAbsolute(value)&&value!=="/", "map cache must use a scoped absolute path").optional(),
     ROCKDEV_DISCOVERY_TOKEN_FILE: z.string().min(1).optional(),
@@ -152,15 +116,6 @@ export interface ApiConfig {
   };
   drawpileActivityToken?: string;
   drawpileExternalAuth?: { origin: string; group: string; keyId: string; privateKey: string };
-  merginBrowserSession?: {
-    credential: { login: string; password: string };
-    internalOrigin: string;
-    publicOrigin: string;
-    projectId: string;
-    projectPath: string;
-    handoffTtlMs: number;
-    timeoutMs: number;
-  };
   mapCatalogFile?: string;
   mapCacheRoot?: string;
   discoveryWorker?: { token: string; imageDigest: string };
@@ -293,20 +248,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ROCKDEV_DRAWPILE_EXTAUTH_GROUP: environment.ROCKDEV_DRAWPILE_EXTAUTH_GROUP,
     ROCKDEV_DRAWPILE_SIGNING_KEY_ID: environment.ROCKDEV_DRAWPILE_SIGNING_KEY_ID,
     ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: environment.ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE,
-    ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE:
-      environment.ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE,
-    ROCKDEV_MERGIN_BROWSER_SESSION_INTERNAL_ORIGIN:
-      environment.ROCKDEV_MERGIN_BROWSER_SESSION_INTERNAL_ORIGIN,
-    ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN:
-      environment.ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN,
-    ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID:
-      environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID,
-    ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH:
-      environment.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH,
-    ROCKDEV_MERGIN_BROWSER_SESSION_HANDOFF_TTL_MS:
-      environment.ROCKDEV_MERGIN_BROWSER_SESSION_HANDOFF_TTL_MS,
-    ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS:
-      environment.ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS,
     ROCKDEV_MAP_CATALOG_FILE: environment.ROCKDEV_MAP_CATALOG_FILE,
     ROCKDEV_MAP_CACHE_ROOT: environment.ROCKDEV_MAP_CACHE_ROOT,
     ROCKDEV_DISCOVERY_TOKEN_FILE: environment.ROCKDEV_DISCOVERY_TOKEN_FILE,
@@ -365,16 +306,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   if (drawpileConfigured !== 0 && drawpileConfigured !== 4) {
     throw new Error("all Drawpile external-auth settings must be configured together");
   }
-  const merginBrowserSessionConfigured = [
-    parsed.ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE,
-    parsed.ROCKDEV_MERGIN_BROWSER_SESSION_INTERNAL_ORIGIN,
-    parsed.ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN,
-    parsed.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID,
-    parsed.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH,
-  ].filter(Boolean).length;
-  if (merginBrowserSessionConfigured !== 0 && merginBrowserSessionConfigured !== 5) {
-    throw new Error("all Mergin browser-session settings must be configured together");
-  }
   if(parsed.ROCKDEV_DISCOVERY_ENABLED&&(!parsed.ROCKDEV_DISCOVERY_TOKEN_FILE||!parsed.ROCKDEV_SPATIAL_EPOCH_ENABLED||!parsed.ROCKDEV_DISCOVERY_IMAGE_DIGEST))
     throw new Error("discovery requires its service token, reviewed worker image and current spatial data");
   if(parsed.ROCKDEV_DISCOVERY_TOKEN_FILE&&!parsed.ROCKDEV_DISCOVERY_IMAGE_DIGEST)
@@ -424,18 +355,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         "drawing revision producer",
       ))
     : undefined;
-  const merginBrowserCredential = parsed.ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE
-    ? await readPrivateText(
-        parsed.ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE,
-        "Mergin browser session",
-      ).then((document) => {
-        try {
-          return MerginBrowserCredentialSchema.parse(JSON.parse(document));
-        } catch {
-          throw new Error("Mergin browser session secret file could not be read");
-        }
-      })
-    : undefined;
   const discoveryToken = parsed.ROCKDEV_DISCOVERY_TOKEN_FILE
     ? OpaqueServiceTokenSchema.parse(await readSecret(
         parsed.ROCKDEV_DISCOVERY_TOKEN_FILE,
@@ -450,7 +369,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ...(drawpileExportWriteToken ? [drawpileExportWriteToken] : []),
     ...(drawpileActivityToken ? [drawpileActivityToken] : []),
     ...(drawingRevisionProducerToken ? [drawingRevisionProducerToken] : []),
-    ...(merginBrowserCredential ? [merginBrowserCredential.password] : []),
     ...(discoveryToken ? [discoveryToken] : []),
   ];
   if (new Set(boundedCredentials).size !== boundedCredentials.length) {
@@ -507,17 +425,6 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         group: parsed.ROCKDEV_DRAWPILE_EXTAUTH_GROUP!,
         keyId: parsed.ROCKDEV_DRAWPILE_SIGNING_KEY_ID!,
         privateKey: signingKey,
-      },
-    } : {}),
-    ...(merginBrowserCredential ? {
-      merginBrowserSession: {
-        credential: merginBrowserCredential,
-        internalOrigin: parsed.ROCKDEV_MERGIN_BROWSER_SESSION_INTERNAL_ORIGIN!,
-        publicOrigin: parsed.ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN!,
-        projectId: parsed.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID!,
-        projectPath: parsed.ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH!,
-        handoffTtlMs: parsed.ROCKDEV_MERGIN_BROWSER_SESSION_HANDOFF_TTL_MS,
-        timeoutMs: parsed.ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS,
       },
     } : {}),
     ...(parsed.ROCKDEV_MAP_CATALOG_FILE ? {

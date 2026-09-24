@@ -1,0 +1,119 @@
+import {createHash} from "node:crypto";
+import {readFileSync} from "node:fs";
+import {DatabaseSync} from "node:sqlite";
+import {describe,expect,it,vi} from "vitest";
+import {canonicalJson} from "@topomare/rockdev-contracts";
+import {applyServiceProjectionV6,serviceProjectionMarkerBytes,serviceProjectionMarkerPath}
+  from "../src/rockdev/service-projection-v6.js";
+import {geoPackagePoint} from "../src/rockdev/mergin-offline-publisher.js";
+import {MerginReconciliationService} from "../src/rockdev/mergin-reconciliation-service.js";
+
+const boulder="11111111-1111-4111-8111-111111111111";
+const problem="22222222-2222-4222-8222-222222222222";
+const actor="33333333-3333-4333-8333-333333333333";
+const mutation="44444444-4444-4444-8444-444444444444";
+
+describe("service-authored field-v6 projection",()=>{
+  it("verifies a native echo without applying a second Rockdev field edit",async()=>{
+    const projectId="rockdev-field-v5",author="rockdev-service-writer";
+    const snapshot={schemaVersion:6,contract:"topomare.rockdev.service-projection.v6",
+      mutationId:mutation,recordKind:"PLACE",recordId:boulder,placeId:boulder,fieldKey:"NAME",
+      fieldRevision:2,actorUserId:actor,subjectKind:"BOULDER",characteristics:[],
+      record:{id:boulder,parent_feature_id:null,name:"Committed name",feature_kind:"BOULDER",
+        lifecycle:"POTENTIAL_UNVISITED",aggregate_revision:2,geometry_revision:1,
+        source_feature_id:boulder,location:null,updated_at:"2026-09-24T12:00:00.000Z"}};
+    const bytes=serviceProjectionMarkerBytes(snapshot as never);
+    const sha256=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
+    const marker={kind:"SERVICE_PROJECTION_V6",ledgerId:mutation,path:serviceProjectionMarkerPath(mutation),
+      size:bytes.length,sha1:createHash("sha1").update(bytes).digest("hex"),sha256:sha256(bytes)};
+    const version={projectVersion:7,fieldSchemaVersion:"rockdev-field-v5",merginAuthor:author,
+      publicationMarkers:[marker],provenanceKind:"MERGIN_NATIVE_GPKG_V1",
+      changes:[{entityKind:"DEVELOPMENT_PLACE",featureId:boulder}],changesetSha256:"a".repeat(64),
+      versionManifestSha256:"b".repeat(64),sourceGeoPackagePath:"rockdev.gpkg",
+      sourceGeoPackageSize:1024,sourceGeoPackageSha1:"c".repeat(40),
+      sourceGeoPackageSha256:"d".repeat(64),sourceChangeKind:"UPDATED",
+      nativeChangesetSha256:"e".repeat(64),canonicalPayload:"{}"};
+    const ledger={mutation_id:mutation,target_project_id:projectId,actor_user_id:actor,
+      record_kind:"PLACE",record_id:boulder,aggregate_revision:"2",snapshot,
+      snapshot_sha256:sha256(canonicalJson(snapshot)),marker_sha256:marker.sha256,
+      native_service_author:author,native_version:null,state:"PUBLISHING"};
+    const statements:string[]=[];
+    const client={query:vi.fn(async(sql:string)=>{statements.push(sql);
+      return sql.includes("FROM rockdev.service_projection_ledger_v6")?{rows:[ledger],rowCount:1}:
+        {rows:[],rowCount:1};})};
+    const service=new MerginReconciliationService({} as never,{} as never);
+    const verify=(service as unknown as {reconcileServiceProjectionEcho:(
+      db:typeof client,project:unknown,version:unknown)=>Promise<unknown>}).reconcileServiceProjectionEcho
+      .bind(service);
+    await expect(verify(client,{id:projectId},version)).resolves.toMatchObject({status:"APPLIED",
+      appliedCount:1});
+    expect(statements.filter(sql=>/^\s*(INSERT|UPDATE)/u.test(sql))).toHaveLength(3);
+    expect(statements.some(sql=>/UPDATE rockdev\.(boulders|development_place_containers|topo_lines)/u.test(sql)))
+      .toBe(false);
+    statements.length=0;
+    await expect(verify(client,{id:projectId},{...version,merginAuthor:"human-writer"}))
+      .rejects.toMatchObject({code:"service_projection_echo_unverified"});
+    expect(statements.some(sql=>/^\s*(INSERT|UPDATE)/u.test(sql))).toBe(false);
+  });
+
+  it("updates an existing native place's parent and feature kind from Rockdev",()=>{
+    const database=new DatabaseSync(":memory:");
+    const firstParent="77777777-7777-4777-8777-777777777777";
+    const nextParent="88888888-8888-4888-8888-888888888888";
+    try{
+      database.exec(readFileSync(new URL("../../../ops/mergin-project-v5/rockdev-field-v5.sql",import.meta.url),"utf8"));
+      const observedAt="2026-09-24T12:00:00.000Z";
+      for(const id of [firstParent,nextParent])database.prepare(`INSERT INTO development_places
+        (id,kind,parent_id,name,lifecycle,aggregate_revision,geometry_revision,observed_at,geom)
+        VALUES(?,'REGION',NULL,'Region','DEVELOPMENT_STARTED',1,1,?,?)`)
+        .run(id,observedAt,geoPackagePoint(-8.5,40));
+      database.prepare(`INSERT INTO development_places
+        (id,kind,parent_id,feature_kind,name,lifecycle,aggregate_revision,geometry_revision,observed_at)
+        VALUES(?,'BOULDER',?,'BOULDER','Before','POTENTIAL_UNVISITED',1,1,?)`).run(boulder,firstParent,observedAt);
+      applyServiceProjectionV6(database,{schemaVersion:6,contract:"topomare.rockdev.service-projection.v6",
+        mutationId:mutation,recordKind:"PLACE",recordId:boulder,placeId:boulder,fieldKey:"STRUCTURAL",
+        fieldRevision:1,actorUserId:actor,subjectKind:"BOULDER",characteristics:[],
+        record:{id:boulder,parent_feature_id:nextParent,name:"After",feature_kind:"LOW_CLIFF",
+          lifecycle:"BUSTED",aggregate_revision:2,geometry_revision:1,source_feature_id:boulder,
+          location:null,updated_at:observedAt}});
+      expect(database.prepare("SELECT parent_id,feature_kind,name FROM development_places WHERE id=?").get(boulder))
+        .toMatchObject({parent_id:nextParent,feature_kind:"LOW_CLIFF",name:"After"});
+    }finally{database.close();}
+  });
+
+  it("stores full problem details and prevents an older snapshot from replacing a newer one",()=>{
+    const database=new DatabaseSync(":memory:");
+    try{
+      database.exec(readFileSync(new URL("../../../ops/mergin-project-v5/rockdev-field-v5.sql",import.meta.url),"utf8"));
+      database.prepare(`INSERT INTO development_places(id,kind,parent_id,name,lifecycle,aggregate_revision,
+        geometry_revision,notes,observed_at,projection_intent_id,geom) VALUES(?,'BOULDER',NULL,'Boulder',
+        'POTENTIAL_UNVISITED',1,1,NULL,?,NULL,NULL)`).run(boulder,new Date().toISOString());
+      const first={schemaVersion:6,contract:"topomare.rockdev.service-projection.v6",mutationId:mutation,
+        recordKind:"PROBLEM",recordId:problem,placeId:boulder,fieldKey:"DESCRIPTION",fieldRevision:2,
+        actorUserId:actor,subjectKind:"TOPO_LINE",characteristics:[],
+        record:{id:problem,stable_code:"R001",problem_name:"Problem",grade_system:"Font",grade_value:"6A",
+          description:"Careful landing",metadata_revision:2,boulder_source_feature_id:boulder,
+          updated_at:"2026-09-24T12:00:00.000Z"}};
+      applyServiceProjectionV6(database,first);
+      const row=database.prepare(`SELECT snapshot_json,aggregate_revision FROM rockdev_service_projection_v6
+        WHERE record_kind='PROBLEM' AND record_id=?`).get(problem) as
+        {snapshot_json:string;aggregate_revision:number};
+      expect(row.aggregate_revision).toBe(2);
+      expect(JSON.parse(row.snapshot_json)).toMatchObject({record:{grade_value:"6A",description:"Careful landing"}});
+      expect(database.prepare("SELECT problem_name FROM development_problems WHERE id=?").get(problem))
+        .toMatchObject({problem_name:"Problem"});
+      expect(serviceProjectionMarkerBytes({...first,record:{...first.record,updated_at:new Date(first.record.updated_at)}} as never)
+        .toString()).toContain(mutation);
+      const older={...first,mutationId:"55555555-5555-4555-8555-555555555555",record:{...first.record,
+        description:"Old",metadata_revision:1}};
+      expect(()=>applyServiceProjectionV6(database,older)).toThrow("newer revision");
+      const removed={...first,mutationId:"66666666-6666-4666-8666-666666666666",
+        fieldKey:"STRUCTURAL",record:{...first.record,metadata_revision:3,deleted:true}};
+      applyServiceProjectionV6(database,removed);
+      expect(database.prepare("SELECT id FROM development_problems WHERE id=?").get(problem)).toBeUndefined();
+      expect(JSON.parse((database.prepare(`SELECT snapshot_json FROM rockdev_service_projection_v6
+        WHERE record_kind='PROBLEM' AND record_id=?`).get(problem) as {snapshot_json:string}).snapshot_json))
+        .toMatchObject({record:{deleted:true,metadata_revision:3}});
+    }finally{database.close();}
+  });
+});

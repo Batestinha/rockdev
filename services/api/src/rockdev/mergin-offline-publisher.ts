@@ -21,6 +21,8 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import type { MerginCredentialLeaseProvider } from "../platform-mergin-credential-lease-provider.js";
 import { hasUnresolvedPlaceCommand } from "./mergin-publication-guards.js";
+import {applyServiceProjectionV6,ServiceProjectionSnapshotV6Schema,
+  serviceProjectionMarkerBytes,serviceProjectionMarkerPath} from "./service-projection-v6.js";
 
 const GEOPACKAGE_PATH = "rockdev.gpkg";
 const MAXIMUM_JSON_BYTES = 8 * 1024 * 1024;
@@ -829,6 +831,77 @@ export class MerginCeOfflinePublisherTransport implements
         );
       }
     }
+  }
+
+  async publishServiceProjection(input:{projectPath:string;upstreamProjectId:string;
+    credential:{login:string;password:string;expiresAt:string};snapshot:unknown}) {
+    const projection=ServiceProjectionSnapshotV6Schema.parse(input.snapshot);
+    if(Date.parse(input.credential.expiresAt)<=Date.now()+5_000)throw Error("Service writer lease expired");
+    const [namespace,projectName,extra]=input.projectPath.split("/");
+    if(!namespace||!projectName||extra)throw new TerminalPublicationError("project_contract_invalid","Mergin project path is invalid");
+    const login=LoginSchema.parse(await this.json("v1/auth/login",{method:"POST",
+      body:JSON.stringify({login:input.credential.login,password:input.credential.password}),
+      headers:{"content-type":"application/json"},maximumBytes:16_384}));
+    if(login.username!==input.credential.login)throw new TerminalPublicationError("service_identity_mismatch",
+      "Native author differs from the service account lease");
+    const token=login.session.token;
+    const projectUrl=`v1/project/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}`;
+    const current=ProjectSnapshotSchema.parse(await this.json(projectUrl,{token,maximumBytes:MAXIMUM_JSON_BYTES}));
+    if(current.id!==input.upstreamProjectId||current.namespace!==namespace||current.name!==projectName)
+      throw new TerminalPublicationError("project_identity_mismatch","Mergin project identity differs from Rockdev registration");
+    const markerPath=serviceProjectionMarkerPath(projection.mutationId);
+    const marker=serviceProjectionMarkerBytes(projection);
+    const retained=current.files.find(file=>file.path===markerPath);
+    if(retained){
+      if(retained.size!==marker.byteLength||retained.checksum!==sha1(marker))
+        throw new TerminalPublicationError("publication_marker_conflict","Service projection marker differs");
+      const query=new URLSearchParams({file:markerPath,version:current.version});
+      const bytes=await this.bytes(`v1/project/raw/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}?${query}`,
+        {token,maximumBytes:4096});
+      if(!bytes.equals(marker))throw new TerminalPublicationError("publication_marker_conflict","Service projection marker bytes differ");
+      return {projectVersion:versionNumber(current.version),author:login.username};
+    }
+    const source=current.files.find(file=>file.path===GEOPACKAGE_PATH);
+    if(!source)throw new TerminalPublicationError("geopackage_unavailable","Mergin field GeoPackage is unavailable");
+    const query=new URLSearchParams({file:GEOPACKAGE_PATH,version:current.version});
+    const gpkg=await this.bytes(`v1/project/raw/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}?${query}`,
+      {token,maximumBytes:MAXIMUM_GEOPACKAGE_BYTES});
+    if(gpkg.byteLength!==source.size||sha1(gpkg)!==source.checksum)throw Error("Mergin GeoPackage checksum differs");
+    const workspace=await mkdtemp(join(tmpdir(),"rockdev-service-projection-v6-"));
+    try{
+      const path=join(workspace,GEOPACKAGE_PATH);await writeFile(path,gpkg,{mode:0o600});
+      const database=new DatabaseSync(path,{allowExtension:false});
+      try{applyServiceProjectionV6(database,projection);}finally{database.close();}
+      const updated=await readFile(path);
+      const uploads=[{path:GEOPACKAGE_PATH,bytes:updated,change:"updated" as const,chunkId:randomUUID()},
+        {path:markerPath,bytes:marker,change:"added" as const,chunkId:randomUUID()}];
+      const changes={added:uploads.filter(item=>item.change==="added").map(descriptor),
+        updated:uploads.filter(item=>item.change==="updated").map(descriptor),removed:[]};
+      if(Date.parse(input.credential.expiresAt)<=Date.now()+10_000)
+        throw Error("Service writer lease expired before publication");
+      const started=z.object({transaction:z.string().uuid()}).passthrough().parse(await this.json(
+        `v1/project/push/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}`,{
+          method:"POST",token,headers:{"content-type":"application/json"},
+          body:JSON.stringify({version:current.version,changes}),maximumBytes:16_384}));
+      for(const upload of uploads)await this.json(
+        `v1/project/push/chunk/${encodeURIComponent(started.transaction)}/${encodeURIComponent(upload.chunkId)}`,{
+          method:"POST",token,headers:{"content-type":"application/octet-stream"},body:Buffer.from(upload.bytes),
+          maximumBytes:16_384});
+      if(Date.parse(input.credential.expiresAt)<=Date.now()+5_000)
+        throw Error("Service writer lease expired before native commit");
+      try{
+        await this.json(`v1/project/push/finish/${encodeURIComponent(started.transaction)}`,{
+          method:"POST",token,maximumBytes:16_384});
+        const committed=ProjectSnapshotSchema.parse(await this.json(projectUrl,{token,maximumBytes:MAXIMUM_JSON_BYTES}));
+        const committedMarker=committed.files.find(file=>file.path===markerPath);
+        const committedGpkg=committed.files.find(file=>file.path===GEOPACKAGE_PATH);
+        if(versionNumber(committed.version)!==versionNumber(current.version)+1||
+          committedMarker?.size!==marker.length||committedMarker.checksum!==sha1(marker)||
+          committedGpkg?.size!==updated.length||committedGpkg.checksum!==sha1(updated))
+          throw Error("Mergin did not expose the exact committed service projection");
+        return {projectVersion:versionNumber(committed.version),author:login.username};
+      }catch(error){throw new PublicationCommitUncertainError("Mergin service projection may have committed",error);}
+    }finally{await rm(workspace,{recursive:true,force:true}).catch(()=>undefined);}
   }
 
   protected async json(path: string, options: RequestOptions): Promise<unknown> {

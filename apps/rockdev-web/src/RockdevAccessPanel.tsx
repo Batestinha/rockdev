@@ -11,13 +11,14 @@ import {
 } from "antd";
 import type {FormInstance} from "antd";
 import {MapPinPlus,Navigation,ParkingCircle,Pencil,RefreshCw,Trash2} from "lucide-react";
-import {useCallback,useEffect,useMemo,useState} from "react";
+import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {
   createApproachRoute,createParking,createSectorAccessPoint,loadPlaceAccess,
-  patchPlaceCharacteristics,retireAccessResource,updateApproachRoute,updateParking,
+  retireAccessResource,updateApproachRoute,updateParking,
   updateSectorAccessPoint,
 } from "./access-api.js";
 import {useRockdevOffline} from "./RockdevOfflineContext.js";
+import {commitField,focusField,readField,releaseField} from "./collaboration-api.js";
 import {CharacteristicTags,characteristicStarOptions} from "./TopoProblemDetails.js";
 
 type AccessData=Awaited<ReturnType<typeof loadPlaceAccess>>;
@@ -79,6 +80,7 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged}:{
   const [characteristicQueued,setCharacteristicQueued]=useState(false);
   const [characteristics,setCharacteristics]=useState<CharacteristicReadValue[]>(place.characteristics);
   const [tideOpen,setTideOpen]=useState(false);
+  const tideBase=useRef<{revision:number;value:unknown}|undefined>(undefined);
   const [parkingOpen,setParkingOpen]=useState(false);
   const [pointOpen,setPointOpen]=useState(false);
   const [routeOpen,setRouteOpen]=useState(false);
@@ -98,10 +100,10 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged}:{
   const [pointForm]=Form.useForm<PointFields>();
   const [routeForm]=Form.useForm<RouteFields>();
   const workspace=offline.snapshot?.workspace;
-  const offlineAssignment=workspace?.schemaVersion===9
-    ?workspace.placeAssignments.find(assignment=>assignment.placeId===place.placeId):undefined;
+  const offlineRevision=workspace?.schemaVersion===11?workspace.fieldRevisions.find(field=>
+    field.recordKind==="PLACE"&&field.recordId===place.placeId&&field.fieldKey==="CHARACTERISTIC_TIDE_DEPENDENT")?.revision:undefined;
   const canEditCharacteristics=(["AREA","SECTOR","BOULDER"] as string[]).includes(place.kind)&&
-    (online?place.management.renameMode!=="NONE":Boolean(offline.unlocked&&workspace?.schemaVersion===9&&offlineAssignment));
+    (online?place.management.renameMode!=="NONE":Boolean(offline.unlocked&&offlineRevision));
   const supportsAccess=(["AREA","SECTOR","BOULDER"] as string[]).includes(place.kind);
 
   const reload=useCallback(async()=>{
@@ -115,41 +117,58 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged}:{
   useEffect(()=>{void reload();},[reload]);
 
   const tide=characteristics.find(value=>value.key==="TIDE_DEPENDENT");
-  const openTide=()=>{
-    tideForm.setFieldsValue({enabled:Boolean(tide),
-      ...(tide?.key==="TIDE_DEPENDENT"&&tide.value.maximumUsableHeightMetres!==undefined
-        ?{heightMetres:tide.value.maximumUsableHeightMetres}:{}),
-      ...(tide?.key==="TIDE_DEPENDENT"&&tide.value.referenceStation!==undefined
-        ?{referenceStation:tide.value.referenceStation}:{})});
-    setTideOpen(true);setError(undefined);setNotice(undefined);
+  const openTide=async()=>{
+    try{
+      const saved=online?await readField({recordKind:"PLACE",recordId:place.placeId,
+        fieldKey:"CHARACTERISTIC_TIDE_DEPENDENT"}):undefined;
+      tideBase.current=saved?{revision:saved.fieldRevision,value:saved.value}:undefined;
+      const source=saved
+        ?saved.value as {value?:{maximumUsableHeightMetres?:number;referenceStation?:string}}|null
+        :tide?.key==="TIDE_DEPENDENT"?tide:null;
+      tideForm.resetFields();
+      tideForm.setFieldsValue({enabled:Boolean(source),
+        ...(source?.value?.maximumUsableHeightMetres!==undefined
+          ?{heightMetres:source.value.maximumUsableHeightMetres}:{}),
+        ...(source?.value?.referenceStation!==undefined
+          ?{referenceStation:source.value.referenceStation}:{})});
+      setTideOpen(true);setError(undefined);setNotice(undefined);
+    }catch(caught){setError(caught instanceof Error?caught.message:"Could not load the current tide value");}
   };
   const saveTide=async()=>{
     const values=await tideForm.validateFields();
     const desired:CharacteristicMutationValue|undefined=values.enabled?{key:"TIDE_DEPENDENT",valueSchemaVersion:1,value:{
       ...(values.heightMetres?{maximumUsableHeightMetres:values.heightMetres,
         referenceStation:values.referenceStation?.trim(),datum:"CHART_DATUM" as const}:{})}}:undefined;
-    const current=tide?directMutation(tide):undefined;
+    const current=online?tideBase.current?.value??null:tide?directMutation(tide):undefined;
     const same=JSON.stringify(current)===JSON.stringify(desired);
     if(same){setTideOpen(false);return;}
-    const observedAt=new Date().toISOString(),upsert=desired?[desired]:[],remove=desired?[]:["TIDE_DEPENDENT" as const];
+    const observedAt=new Date().toISOString();
     setBusy(true);setError(undefined);
     try{
       if(online){
-        const result=await patchPlaceCharacteristics(place.placeId,{mutationId:crypto.randomUUID(),
-          expectedRevision:place.aggregateRevision,observedAt,upsert,remove});
-        setCharacteristics(result.characteristics);
+        const target={recordKind:"PLACE" as const,recordId:place.placeId,fieldKey:"CHARACTERISTIC_TIDE_DEPENDENT"};
+        if(!tideBase.current)throw new Error("Reload the current tide value before saving");
+        const lease=await focusField(target);
+        try{await commitField(target,{mutationId:crypto.randomUUID(),leaseId:lease.leaseId,
+          expectedFieldRevision:tideBase.current.revision,value:desired??null});}
+        finally{await releaseField(target,lease.leaseId);}
+        setCharacteristics(desired?[{...desired,resolution:"DIRECT",sourceSubject:{kind:"PLACE",subjectId:place.placeId},observedAt}]:[]);
       }else{
-        if(workspace?.schemaVersion!==9||!offlineAssignment)throw new Error("Refresh and unlock a field-v5 workspace before editing characteristics offline");
-        await offline.queueOperations([{kind:"PLACE_CHARACTERISTICS_PATCH",operationId:crypto.randomUUID(),
-          target:{referenceKind:"ASSIGNED_PLACE",placeId:place.placeId,sourceFeatureId:offlineAssignment.sourceFeatureId,
-            expectedAggregateRevision:place.aggregateRevision,expectedGeometryRevision:place.geometryRevision},
-          expectedRevision:place.aggregateRevision,observedAt,upsert,remove}]);
+        if(workspace?.schemaVersion!==11||!offlineRevision)throw new Error("Refresh and unlock a workspace v11");
+        await offline.queueFieldOperation({recordKind:"PLACE",recordId:place.placeId,
+          fieldKey:"CHARACTERISTIC_TIDE_DEPENDENT",mutationId:crypto.randomUUID(),
+          expectedFieldRevision:offlineRevision,value:desired??null,observedAt});
         setCharacteristics(desired?[{...desired,resolution:"DIRECT",sourceSubject:{kind:"PLACE",subjectId:place.placeId},observedAt}]:[]);
         setCharacteristicQueued(true);
-        setNotice("Characteristic change queued in the encrypted field-v5 workspace");
+        setNotice("Characteristic draft queued for grant and revision checks");
       }
       setTideOpen(false);onChanged();
-    }catch(caught){setError(caught instanceof Error?caught.message:"Could not save the characteristic");}
+    }catch(caught){
+      const conflict=caught as Error&{code?:string;current?:{value?:unknown;fieldRevision?:number}};
+      setError(conflict.code==="field_stale"
+        ?`Tide value changed. Current: ${JSON.stringify(conflict.current?.value)}. Your draft: ${JSON.stringify(desired??null)}.`
+        :caught instanceof Error?caught.message:"Could not save the characteristic");
+    }
     finally{setBusy(false);}
   };
 

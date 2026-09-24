@@ -76,8 +76,10 @@ describe("spatial-epoch migration-phase boundary", () => {
     try {
       for (const request of requests) {
         const response = await server.inject({ ...request, headers: authorization });
-        expect(response.statusCode, `${request.method} ${request.url}`).toBe(503);
-        expect(response.json()).toEqual({ error: "spatial_epoch_disabled" });
+        const retired=(request.method==="PATCH"&&request.url.endsWith("/name"))||
+          (request.method==="POST"&&request.url==="/v5/rockdev/offline/batches");
+        expect(response.statusCode, `${request.method} ${request.url}`).toBe(retired?410:503);
+        expect(response.json()).toMatchObject({ error: retired?"protocol_retired":"spatial_epoch_disabled" });
       }
 
       for (const request of [
@@ -89,8 +91,8 @@ describe("spatial-epoch migration-phase boundary", () => {
         expect(response.statusCode, `${request.method} ${request.url}`).toBe(410);
         expect(response.json()).toEqual({
           error: "assignment_protocol_retired",
-          minimumWorkspaceVersion: 10,
-          minimumSyncVersion: 7,
+          minimumWorkspaceVersion: 11,
+          minimumSyncVersion: 8,
           historicalAssignmentsRetained: true,
         });
       }
@@ -101,8 +103,8 @@ describe("spatial-epoch migration-phase boundary", () => {
         headers: { ...authorization, "content-type": "application/octet-stream" },
         payload: Buffer.from("disabled"),
       });
-      expect(uploadResponse.statusCode).toBe(503);
-      expect(uploadResponse.json()).toEqual({ error: "spatial_epoch_disabled" });
+      expect(uploadResponse.statusCode).toBe(410);
+      expect(uploadResponse.json()).toMatchObject({ error: "protocol_retired" });
       expect(query).not.toHaveBeenCalled();
       query.mockResolvedValue({ rows: [{ hierarchy_epoch: 1, client_epoch: 1 }] });
       const bootstrap = await server.inject({ method: "GET", url: "/v4/rockdev/workspace-bootstrap", headers: authorization });

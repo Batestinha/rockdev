@@ -40,6 +40,7 @@ export * from "./rockdev-detector-release.js";
 export * from "./rockdev-assignment-administration.js";
 export * from "./rockdev-drawpile-administration.js";
 export * from "./rockdev-topo.js";
+export * from "./rockdev-collaboration.js";
 
 export * from "./rockdev-place-browse.js";
 export * from "./rockdev-place-inventory.js";

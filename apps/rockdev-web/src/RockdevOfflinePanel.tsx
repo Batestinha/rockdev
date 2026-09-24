@@ -80,7 +80,7 @@ export function RockdevOfflinePanel({
             <Space wrap>
               <Button icon={<RefreshCw size={16} />} loading={offline.syncing}
                 disabled={!offline.online} onClick={() => void offline.sync()}>
-                Sync through Mergin
+                Sync Rockdev drafts
               </Button>
               <Button disabled={!offline.online} onClick={() => void offline.cacheWorkspace().catch((error: unknown) =>
                 setError(error instanceof Error ? error.message : "Could not refresh saved places"))}>Refresh saved places</Button>

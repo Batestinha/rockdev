@@ -1,8 +1,7 @@
 import {WorkspacePanel} from "./WorkspacePanel.js";
 import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
 import {
-  RockdevBoulderPositionRequestSchema, RockdevOfflineOperationV5Schema,
-  type RockdevOfflineOperationV5, type RockdevPlaceV4,
+  RockdevBoulderPositionRequestSchema, type RockdevPlaceV4,
 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Descriptions, Input, InputNumber, Space, Typography } from "antd";
 import { Crosshair, MapPin } from "lucide-react";
@@ -14,8 +13,7 @@ import { useRockdevOffline } from "./RockdevOfflineContext.js";
 type Boulder = Extract<RockdevPlaceV4, { kind: "BOULDER" }>;
 type PositionRequest = z.infer<typeof RockdevBoulderPositionRequestSchema>;
 type Observation = Pick<PositionRequest, "location" | "positionSource" | "accuracyMetres" | "observedAt">;
-type Reviewed = { request: PositionRequest; transport: "DIRECT" | "MERGIN_COMMAND" } |
-  { request: PositionRequest; transport: "OFFLINE"; operation: RockdevOfflineOperationV5; projectId: string; projectVersion: number };
+type Reviewed = { request: PositionRequest; transport: "DIRECT" | "MERGIN_COMMAND" };
 
 export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onClose, onDone }: {
   place: Boulder; open: boolean; mapMarker: [number, number] | undefined;
@@ -89,29 +87,14 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
           };
           throw new Error(explanations[capability.reason] ?? "Boulder positioning is unavailable. Refresh this place to see its current state.");
         }
-        if (capability.transport === "OFFLINE_SYNC_V3") throw new Error("This position must be recorded in its assigned offline workspace");
+        if (capability.transport === "OFFLINE_SYNC_V3") throw new Error("Reconnect before positioning this Boulder");
         if (capability.transport === "MERGIN_COMMAND" && !reason.trim()) throw new Error("Enter a reason for this Mergin change");
         const request = RockdevBoulderPositionRequestSchema.parse({ mutationId, ...observation,
           expectedAggregateRevision: detail.place.aggregateRevision, expectedGeometryRevision: detail.place.geometryRevision,
           ...(reason.trim() ? { reason: reason.trim() } : {}),
           ...(capability.transport === "MERGIN_COMMAND" ? { expectedSourceProjectVersion: capability.expectedSourceProjectVersion } : {}) });
         setReviewed({ request, transport: capability.transport });
-      } else {
-        const workspace = offline.snapshot?.workspace;
-        const assignment = workspace?.placeAssignments.find(row => row.placeId === place.placeId);
-        const saved = workspace?.placeHierarchy.places.find(row => row.placeId === place.placeId);
-        if (!offline.unlocked || !workspace || workspace.schemaVersion !== 8 || workspace.projectId === null ||
-            workspace.projectVersion === null || !assignment || !saved || saved.kind !== "BOULDER" ||
-            (saved.source !== "MERGIN" && assignment.projectionId === undefined)) {
-          throw new Error("Unlock an offline workspace containing this Boulder assignment before recording its position");
-        }
-        const request = RockdevBoulderPositionRequestSchema.parse({ mutationId, ...observation,
-          expectedAggregateRevision: saved.aggregateRevision, expectedGeometryRevision: saved.geometryRevision });
-        const operation = RockdevOfflineOperationV5Schema.parse({ kind: "BOULDER_POSITION", operationId: mutationId,
-          target: { referenceKind: "ASSIGNED_PLACE", placeId: place.placeId, sourceFeatureId: assignment.sourceFeatureId,
-            expectedAggregateRevision: saved.aggregateRevision, expectedGeometryRevision: saved.geometryRevision }, ...observation });
-        setReviewed({ request, transport: "OFFLINE", operation, projectId: workspace.projectId, projectVersion: workspace.projectVersion });
-      }
+      } else throw new Error("Reconnect before positioning this Boulder. Its coordinates remain in this draft.");
       setAttempted(false); setCanRevise(true);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not review this position"); }
     finally { setBusy(false); }
@@ -121,16 +104,7 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
     if (!reviewed || busy) return;
     setBusy(true); setAttempted(true); setCanRevise(false); setError(undefined);
     try {
-      if (reviewed.transport === "OFFLINE") {
-        if (!offline.unlocked || offline.snapshot?.workspace.projectId !== reviewed.projectId) {
-          throw new Error("Unlock the same field workspace before saving this reviewed position");
-        }
-        if (offline.snapshot.workspace.projectVersion !== reviewed.projectVersion) {
-          throw Object.assign(new Error("The downloaded field workspace changed. Review the position again."), { status: 409 });
-        }
-        await offline.queueOperations([reviewed.operation]);
-        onDone("Boulder position queued for field synchronization. It will appear after Mergin reconciliation.");
-      } else {
+      {
         if (!offline.online) throw new Error("Connect to retry this reviewed position. Its original request is retained.");
         const result = await positionBoulder(place.placeId, reviewed.request);
         onDone("command" in result ? `Boulder position sent to Mergin (${result.command.status}). Its progress is shown under Mergin changes.`
@@ -175,11 +149,10 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
           ...(reviewed.request.reason ? [{ key: "reason", label: "Reason", children: reviewed.request.reason }] : []),
         ]} />
         <Typography.Paragraph>{reviewed.transport === "DIRECT" ? "Saving updates this Boulder and its derived parent boundaries."
-          : reviewed.transport === "OFFLINE" ? "This change will be kept in the encrypted field queue for synchronization."
-            : "Mergin will publish and reconcile this position before it appears in Rockdev."}</Typography.Paragraph>
+          : "Mergin will publish and reconcile this position before it appears in Rockdev."}</Typography.Paragraph>
         {attempted && !canRevise ? <Alert type="info" message="Retry uses the same reviewed position. You can close this panel and resume from the draft notice." /> : null}
         <Space wrap>
-          <Button type="primary" loading={busy} onClick={() => void submit()}>{attempted ? "Retry reviewed position" : reviewed.transport === "OFFLINE" ? "Queue reviewed position" : "Save reviewed position"}</Button>
+          <Button type="primary" loading={busy} onClick={() => void submit()}>{attempted ? "Retry reviewed position" : "Save reviewed position"}</Button>
           <Button disabled={busy || !canRevise} onClick={() => { setReviewed(undefined); setAttempted(false); setError(undefined); }}>Edit and review again</Button>
         </Space>
       </>}

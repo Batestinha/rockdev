@@ -14,7 +14,7 @@ function bounds(geometry:Area){
 export function compositeLnegPixels(z:number,x:number,y:number,features:readonly LnegCompositeFeature[],maps:readonly LnegCompositeMap[],
   usageBounds?:{west:number;south:number;east:number;north:number}){
   const [west,south,east,north]=publishedTileBounds(z,x,y);
-  const overlaps=([w,s,e,n]:readonly number[])=>w<=east&&e>=west&&s<=north&&n>=south;
+  const overlaps=([w,s,e,n]:readonly [number,number,number,number])=>w<=east&&e>=west&&s<=north&&n>=south;
   const prepared=features.map(f=>({...f,bounds:bounds(f.geometry)})).filter(f=>overlaps(f.bounds));
   const byScale=new Map(([50000,200000,1000000] as const).map(scale=>
     [scale,prepared.filter(feature=>feature.unit.scale===scale)]));

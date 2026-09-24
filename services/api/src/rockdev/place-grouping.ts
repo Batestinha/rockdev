@@ -111,6 +111,9 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string,mutationI
 export async function reconcilePlaceGroups(client:PoolClient,actor:string,mutationId:string):Promise<void>{
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
   const previous=(await client.query<{actor:string|null}>("SELECT current_setting('rockdev.human_actor_id',true) actor")).rows[0]?.actor??"";
+  const previousProjection=(await client.query<{actor:string|null}>(
+    "SELECT current_setting('rockdev.structural_projection_actor_id',true) actor")).rows[0]?.actor??"";
+  await client.query("SELECT set_config('rockdev.structural_projection_actor_id',$1,true)",[actor]);
   await client.query("SELECT set_config('rockdev.human_actor_id','',true)");
   const nested=(await client.query<{id:string;parent_id:string}>(`UPDATE rockdev.development_place_containers child
     SET parent_id=NULL,depth=0,grouping_mode='AUTOMATIC',aggregate_revision=child.aggregate_revision+1,
@@ -137,6 +140,7 @@ export async function reconcilePlaceGroups(client:PoolClient,actor:string,mutati
   for(const row of revised)await recordGroupGeometry(client,row.id,actor,{kind:"AUTOMATIC_GROUP_DEPTH",mutationId});
   await refreshGroupFootprints(client,actor,mutationId,"REGION");
   await client.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[previous]);
+  await client.query("SELECT set_config('rockdev.structural_projection_actor_id',$1,true)",[previousProjection]);
 }
 
 export async function refreshGroupFootprints(client:PoolClient,actor:string,mutationId:string,only?:Kind):Promise<void>{

@@ -8,7 +8,7 @@ import { DiscoveryError } from "./rockdev/discovery-support.js";
 import { DiscoveryEvidenceError } from "./rockdev/discovery-evidence-service.js";
 import { GeographicSearchError } from "./rockdev/geographic-search-service.js";
 import { registerDiscoveryRoutes } from "./rockdev/discovery-routes.js";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   Google3DLoadRequestSchema,
   CharacteristicPatchSchema,
@@ -79,6 +79,8 @@ import {
   RockdevEditorLaunchRequestSchema,
   RockdevProblemCreateRequestV2Schema,
   RockdevProblemUpdateRequestV2Schema,
+  RockdevOfflineSyncBatchV8Schema,RockdevOfflineSyncResponseV8Schema,
+  ROCKDEV_OFFLINE_SYNC_V8_CONTRACT,
   CatalogManagedLinkCreateRequestSchema,
   RockdevActorLabelsRequestSchema,
   RockdevActorLabelsResponseSchema,
@@ -93,6 +95,7 @@ import { AccessService } from "./access-service.js";
 import type {HttpPlatformActorLabels} from './platform-actor-labels.js';
 import {RockdevActorLabelsService} from './rockdev/actor-labels-service.js';
 import { RockdevCharacteristicError, RockdevCharacteristicService } from "./rockdev/characteristic-service.js";
+import { CollaborationError, CollaborationService } from "./rockdev/collaboration-service.js";
 import { RockdevBrowseService } from "./rockdev/browse-service.js";
 import { RockdevBrowseV2Service } from "./rockdev/browse-v2-service.js";
 import { RockdevAccessRouteError, RockdevAccessRouteService } from "./rockdev/access-route-service.js";
@@ -120,10 +123,6 @@ import type {
   RockdbRequestCredential,
   RockdevCatalogProposalSubmitter,
 } from "./rockdev/catalog-proposal-boundary.js";
-import {
-  MerginBrowserSessionError,
-  type MerginBrowserSessionService,
-} from "./rockdev/mergin-browser-session-service.js";
 import {
   RockdevOfflineFieldError,
   RockdevOfflineFieldService,
@@ -247,7 +246,6 @@ export function createServer(input: {
   drawpileExternalAuth?: DrawpileExternalAuthService;
   drawpileEditorOrigin?: string;
   drawpileActivityToken?: string;
-  merginBrowserSession?: MerginBrowserSessionService;
   drawpileExportSource?: {
     producer: DrawpileExportSourceProducer;
     serviceToken: string;
@@ -281,6 +279,7 @@ export function createServer(input: {
   });
   const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
   const characteristics = new RockdevCharacteristicService(input.pool,input.access);
+  const collaboration = new CollaborationService(input.pool);
   const browse = new RockdevBrowseService(input.pool);
   const browseV2 = new RockdevBrowseV2Service(input.pool);
   const accessRoutes = new RockdevAccessRouteService(input.pool);
@@ -365,6 +364,25 @@ export function createServer(input: {
     reply.header("referrer-policy", "no-referrer");
     return payload;
   });
+  server.addHook("onRequest",async(request,reply)=>{
+    const path=request.url.split("?",1)[0]??"";
+    const legacyFieldWrite=request.method==="PATCH"&&(
+      /^\/v4\/rockdev\/places\/[^/]+\/name$/u.test(path)||
+      /^\/v5\/rockdev\/places\/[^/]+\/characteristics$/u.test(path)||
+      /^\/v6\/rockdev\/topo-problems\/[^/]+$/u.test(path)||
+      /^\/v2\/rockdev\/topo-lines\/[^/]+\/characteristics$/u.test(path));
+    const legacyMetadataWrite=request.method==="POST"&&
+      /^\/v1\/rockdev\/topo-lines\/[^/]+\/metadata$/u.test(path);
+    const legacyProjectionRetry=request.method==="POST"&&
+      /^\/v4\/rockdev\/places\/[^/]+\/field-projections\/retries$/u.test(path);
+    const legacyOfflineWrite=["POST","PUT"].includes(request.method)&&
+      /^\/v[567]\/rockdev\/offline\/batches(?:\/|$)/u.test(path);
+    const legacyOfflineEntry=request.method==="GET"&&
+      /^\/v[567]\/rockdev\/offline\/(?:workspace|field-project)$/u.test(path);
+    if(legacyFieldWrite||legacyMetadataWrite||legacyProjectionRetry||legacyOfflineWrite||
+      legacyOfflineEntry)
+      return reply.code(410).send({error:"protocol_retired",minimumWorkspaceVersion:11,minimumSyncVersion:8});
+  });
   server.setErrorHandler((error, _request, reply) => {
     if (error instanceof ZodError) {
       return reply.code(400).send({ error: "invalid_request", issues: error.issues });
@@ -424,6 +442,9 @@ export function createServer(input: {
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
     if(error instanceof ZodError)return reply.code(400).send({error:"invalid_request",issues:error.issues});
+    if (error instanceof CollaborationError) return reply.code(error.code==="field_locked"?423:
+      error.code==="record_not_found"?404:error.code==="field_invalid"?400:409).send({
+        error:error.code,message:error.message,...(error.current===undefined?{}:{current:error.current})});
     if(error instanceof ManagedCatalogUnavailableError)return reply.code(503).send({
       error:"catalog_unavailable",message:"Catalog is unavailable; retry confirmation to finish the replacement"});
     if(error instanceof ManagedCatalogConflictError||error instanceof ManagedCatalogDisconnectedError)
@@ -489,7 +510,8 @@ export function createServer(input: {
       return reply.code(status).send({ error: error.code, message: error.message });
     }
     if (error instanceof RockdevPlaceError) {
-      const status = error.code === "permission_denied" || error.code === "relocation_requires_curator" ? 403
+      const status = error.code === "field_locked" ? 423
+        : error.code === "permission_denied" || error.code === "relocation_requires_curator" ? 403
         : error.code.endsWith("_not_found") ? 404
           : ["invalid_parent","invalid_place_kind","invalid_geometry"].includes(error.code) ? 400 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
@@ -956,65 +978,10 @@ export function createServer(input: {
     try{return await nationalAcquisition.retry(actor.topomareUserId,z.object({planId:UuidSchema}).strict().parse(request.body).planId);}catch(e){return domainError(e,reply);}
   }));
 
-  server.get("/v1/rockdev/mergin-browser-session", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      const bridge = input.merginBrowserSession;
-      if (!bridge) return reply.code(503).send({ error: "mergin_browser_session_unavailable" });
-      try {
-        const code = await bridge.issue(actor);
-        const nonce = randomBytes(24).toString("base64");
-        reply
-          .header("cache-control", "no-store")
-          .header("content-security-policy", [
-            "default-src 'none'",
-            `script-src 'nonce-${nonce}'`,
-            `form-action ${bridge.consumeUrl}`,
-            "base-uri 'none'",
-            "frame-ancestors 'none'",
-          ].join("; "))
-          .header("permissions-policy", "camera=(), microphone=(), geolocation=()")
-          .type("text/html; charset=utf-8");
-        return reply.send([
-          "<!doctype html><html><head><meta charset=\"utf-8\"><title>Opening Mergin</title></head>",
-          "<body><p>Opening the Mergin field project…</p>",
-          `<form method=\"post\" action=\"${bridge.consumeUrl}\">`,
-          `<input type=\"hidden\" name=\"code\" value=\"${code}\">`,
-          "<noscript><button type=\"submit\">Continue to Mergin</button></noscript></form>",
-          `<script nonce=\"${nonce}\">document.forms[0].submit()</script></body></html>`,
-        ].join(""));
-      } catch (error) {
-        if (!(error instanceof MerginBrowserSessionError)) throw error;
-        return reply.code(error.code === "account_unavailable" ? 403 : 503).send({
-          error: error.code,
-          message: error.message,
-        });
-      }
-    }));
-
-  server.post("/internal/v1/rockdev/mergin-browser-session/consume", async (request, reply) => {
-    const bridge = input.merginBrowserSession;
-    if (!bridge) return reply.code(503).send({ error: "mergin_browser_session_unavailable" });
-    if (request.headers.host !== bridge.publicHost || typeof request.body !== "string") {
-      return reply.code(400).send({ error: "invalid_handoff_request" });
-    }
-    const form = new URLSearchParams(request.body);
-    if ([...form.keys()].length !== 1 || form.getAll("code").length !== 1) {
-      return reply.code(400).send({ error: "invalid_handoff_request" });
-    }
-    try {
-      const result = await bridge.consume(form.get("code") ?? "");
-      return reply
-        .code(303)
-        .header("cache-control", "no-store")
-        .header("set-cookie", `session=${result.sessionCookie}; Path=/; Secure; HttpOnly; SameSite=Lax`)
-        .header("location", result.projectUrl)
-        .send();
-    } catch (error) {
-      if (!(error instanceof MerginBrowserSessionError)) throw error;
-      const status = error.code === "handoff_invalid_or_expired" ? 410 : 503;
-      return reply.code(status).send({ error: error.code, message: error.message });
-    }
-  });
+  const retiredMerginBrowserHandoff=async (_request:unknown,reply:FastifyReply)=>
+    reply.code(410).send({error:"protocol_retired",minimumWorkspaceVersion:11,minimumSyncVersion:8});
+  server.all("/v1/rockdev/mergin-browser-session",retiredMerginBrowserHandoff);
+  server.all("/internal/v1/rockdev/mergin-browser-session/consume",retiredMerginBrowserHandoff);
 
   server.post("/internal/v1/catalog-evidence/:proposalId", {
     onRequest: async (request, reply) => {
@@ -1582,16 +1549,17 @@ export function createServer(input: {
   server.get("/v7/rockdev/offline/workspace",async(request,reply)=>
     authorized(request,reply,"rockdev.view",async(actor)=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-      const query=OfflineWorkspaceQuerySchema.parse(request.query);
-      try{return await offline.nationalWorkspaceManifestV10(actor.topomareUserId,query.projectId);}
-      catch(error){return domainError(error,reply);}
+      void actor;
+      return reply.code(426).send({error:"upgrade_required",minimumWorkspaceVersion:11,
+        minimumSyncVersion:8,assignmentDraftsCleared:true});
     }));
 
   server.get("/v7/rockdev/offline/field-project",async(request,reply)=>
     authorized(request,reply,"rockdev.view",async(actor)=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-      try{return await offline.currentNationalFieldProjectV5(actor.topomareUserId);}
-      catch(error){return domainError(error,reply);}
+      void actor;
+      return reply.code(426).send({error:"upgrade_required",minimumWorkspaceVersion:11,
+        minimumSyncVersion:8,assignmentDraftsCleared:true});
     }));
 
   server.post("/v7/rockdev/offline/batches",async(request,reply)=>
@@ -1622,11 +1590,139 @@ export function createServer(input: {
 
 
   const retiredAssignmentProtocol = async (_request: unknown, reply: FastifyReply) => reply.code(410).send({
-    error:"assignment_protocol_retired",minimumWorkspaceVersion:10,minimumSyncVersion:7,
-    historicalAssignmentsRetained:true,
+    error:"assignment_protocol_retired",minimumWorkspaceVersion:11,minimumSyncVersion:8,
+    assignmentDataPurged:true,
   });
   server.all("/v2/rockdev/place-field-assignments", retiredAssignmentProtocol);
   server.all("/v2/rockdev/place-field-assignments/*", retiredAssignmentProtocol);
+
+  const CollaborationTargetParams = z.object({recordKind:z.enum(["PLACE","PROBLEM"]),
+    recordId:UuidSchema,fieldKey:z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/u)}).strict();
+  const collaborationPermission = (kind:"PLACE"|"PROBLEM") =>
+    kind==="PROBLEM"?"rockdev.topo.draw" as const:"rockdev.location.transition" as const;
+  server.get("/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey",async(request,reply)=>{
+    const target=CollaborationTargetParams.parse(request.params);
+    return authorized(request,reply,"rockdev.view",async()=>{
+      try{return await collaboration.read(target);}catch(error){return domainError(error,reply);}
+    });
+  });
+  server.post("/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey/lease",async(request,reply)=>{
+    const target=CollaborationTargetParams.parse(request.params);
+    return authorized(request,reply,collaborationPermission(target.recordKind),async(actor,credential)=>{
+      if(credential.kind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
+      try{return await collaboration.acquire(actor.topomareUserId,target,request.body??{});}
+      catch(error){return domainError(error,reply);}
+    });
+  });
+  server.delete("/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey/lease/:leaseId",async(request,reply)=>{
+    const target=CollaborationTargetParams.extend({leaseId:UuidSchema}).parse(request.params);
+    return authorized(request,reply,collaborationPermission(target.recordKind),async(actor,credential)=>{
+      if(credential.kind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
+      try{return await collaboration.release(actor.topomareUserId,target,target.leaseId);}
+      catch(error){return domainError(error,reply);}
+    });
+  });
+  server.patch("/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey",async(request,reply)=>{
+    const target=CollaborationTargetParams.parse(request.params);
+    return authorized(request,reply,collaborationPermission(target.recordKind),async(actor,credential)=>{
+      if(credential.kind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
+      try{return await collaboration.mutate(actor.topomareUserId,target,request.body);}
+      catch(error){return domainError(error,reply);}
+    });
+  });
+  server.get("/v11/rockdev/places/:placeId/collaboration",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async(actor)=>{
+      const {placeId}=PlaceParamsSchema.parse(request.params) as {placeId:string};
+      try{await places.detail(actor.topomareUserId,placeId);return await collaboration.snapshot(placeId);}
+      catch(error){return domainError(error,reply);}
+    }));
+  server.get("/v11/rockdev/places/:placeId/events",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async(actor,credential)=>{
+      if(credential.kind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
+      const {placeId}=PlaceParamsSchema.parse(request.params) as {placeId:string};
+      const query=z.object({after:z.coerce.number().int().nonnegative().safe().optional()}).strict().parse(request.query);
+      const header=request.headers["last-event-id"];
+      const after=header&&typeof header==="string"?Number(header):query.after??0;
+      if(!Number.isSafeInteger(after)||after<0)return reply.code(400).send({error:"invalid_event_cursor"});
+      try{await places.detail(actor.topomareUserId,placeId);}
+      catch(error){return domainError(error,reply);}
+      const presenceId=randomUUID();
+      try{await collaboration.joinPresence(placeId,actor.topomareUserId,presenceId);}
+      catch(error){return domainError(error,reply);}
+      reply.hijack();
+      reply.raw.writeHead(200,{"content-type":"text/event-stream; charset=utf-8",
+        "cache-control":"no-store","connection":"keep-alive","x-accel-buffering":"no"});
+      let cursor=after,closed=false,busy=false,lastPresenceRenewal=Date.now();
+      const send=(kind:string,data:unknown,id?:number)=>{
+        if(!closed)reply.raw.write(`${id===undefined?"":`id: ${id}\n`}event: ${kind}\ndata: ${JSON.stringify(data)}\n\n`);
+      };
+      const poll=async()=>{
+        if(closed||busy)return;
+        busy=true;
+        try{
+          if(Date.now()-lastPresenceRenewal>=15_000){
+            if(!await collaboration.touchPresence(placeId,presenceId)){
+              send("refresh_required",{reason:"presence_expired"});close();return;
+            }
+            lastPresenceRenewal=Date.now();
+          }
+          const events=await collaboration.events(placeId,cursor);
+          if(events.length>500||(events.length&&Number(events[0]!.sequence)!==cursor+1)){
+            send("refresh_required",{reason:"replay_unavailable"});close();return;
+          }
+          for(const event of events){cursor=Number(event.sequence);send("change",event,cursor);}
+          if(events.length===0){
+            if(cursor!==await collaboration.latestSequence(placeId)){
+              send("refresh_required",{reason:"replay_unavailable"});close();return;
+            }
+            send("heartbeat",{cursor});
+          }
+        }catch{send("refresh_required",{reason:"stream_unavailable"});close();}
+        finally{busy=false;}
+      };
+      const interval=setInterval(()=>void poll(),2_000);
+      const reauthorize=setTimeout(()=>{send("reauthorize",{cursor});close();},55_000);
+      const close=()=>{if(closed)return;closed=true;clearInterval(interval);clearTimeout(reauthorize);
+        void collaboration.leavePresence(presenceId).catch(()=>undefined);reply.raw.end();};
+      request.raw.on("close",close);
+      void poll();
+      return reply;
+    }));
+
+  server.get("/v8/rockdev/offline/workspace",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async(actor)=>{
+      try{return await offline.nationalWorkspaceManifestV11(actor.topomareUserId);}
+      catch(error){return domainError(error,reply);}
+    }));
+  server.post("/v8/rockdev/offline/field-batches",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async(actor)=>{
+      const batch=RockdevOfflineSyncBatchV8Schema.parse(request.body);
+      const results=[];
+      for(const operation of batch.operations){
+        const permission=collaborationPermission(operation.recordKind);
+        const decision=await input.access.check({userId:actor.topomareUserId,
+          applicationKey:"rockdev",permissionKey:permission});
+        if(!decision.allowed){results.push({mutationId:operation.mutationId,status:"REVOKED" as const,
+          draftValue:operation.value,reason:"grant_revoked"});continue;}
+        try{
+          const result=await collaboration.mutateOffline(actor.topomareUserId,operation);
+          results.push({mutationId:operation.mutationId,status:"APPLIED" as const,
+            fieldRevision:result.fieldRevision});
+        }catch(error){
+          if(error instanceof CollaborationError){
+            const status=error.code==="field_locked"?"DEFERRED" as const:
+              error.code==="field_stale"?"STALE" as const:"REJECTED" as const;
+            const current=error.current as {fieldRevision?:number;value?:unknown}|undefined;
+            results.push({mutationId:operation.mutationId,status,
+              ...(current?.fieldRevision?{fieldRevision:current.fieldRevision}:{}),
+              ...(status==="STALE"?{currentValue:current?.value,draftValue:operation.value}:{}),
+              reason:error.code});
+          }else throw error;
+        }
+      }
+      return RockdevOfflineSyncResponseV8Schema.parse({schemaVersion:8,contract:ROCKDEV_OFFLINE_SYNC_V8_CONTRACT,
+        batchId:batch.batchId,results});
+    }));
 
   server.post("/v1/rockdev/boulders/:boulderId/photo-uploads", async (request, reply) =>
     authorized(request, reply, "rockdev.photo.add", async (actor) => {

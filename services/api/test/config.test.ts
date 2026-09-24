@@ -12,39 +12,20 @@ afterEach(async () => {
 });
 
 describe("Rockdev API startup configuration", () => {
-  it("loads the Mergin browser credential only with the complete bounded bridge configuration", async () => {
+  it("cannot re-enable the retired Mergin browser handoff through environment variables", async () => {
     const fixture = await createFixture();
-    const credentialPath = join(fixture.root, "mergin-browser-credential");
-    const credential = {
-      login: "tm-05dfbe71f76849fab77aacfa39d8e420",
-      password: "projected-password-with-at-least-32-characters",
-    };
-    await writeFile(credentialPath, JSON.stringify(credential), { mode: 0o600 });
     const environment = {
       ...fixture.environment,
-      ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE: credentialPath,
+      ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE: "/missing/retired-secret",
       ROCKDEV_MERGIN_BROWSER_SESSION_INTERNAL_ORIGIN: "http://mergin-server:5000",
       ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN: "https://rockdevmap.topomare.de",
       ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID: "rockdev-field",
       ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH: "topomare/rockdev",
       ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: "true",
     };
-    await expect(loadConfig(environment)).resolves.toMatchObject({
-      featureFlags: { merginPlaceCommands: true },
-      merginBrowserSession: {
-        credential,
-        internalOrigin: "http://mergin-server:5000",
-        publicOrigin: "https://rockdevmap.topomare.de",
-        projectId: "rockdev-field",
-        projectPath: "topomare/rockdev",
-        handoffTtlMs: 60_000,
-        timeoutMs: 5_000,
-      },
-    });
-    await expect(loadConfig({
-      ...fixture.environment,
-      ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE: credentialPath,
-    })).rejects.toThrow(/configured together/u);
+    const config=await loadConfig(environment);
+    expect(config.featureFlags.merginPlaceCommands).toBe(true);
+    expect(config).not.toHaveProperty("merginBrowserSession");
   });
 
   it("accepts one canonical multiline Ed25519 PKCS#8 signing key only", async () => {

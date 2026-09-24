@@ -142,12 +142,6 @@
       }
     },
     {
-      "id": "rockdev.get.v1.mergin-browser-session",
-      "method": "GET",
-      "routeTemplate": "/v1/rockdev/mergin-browser-session",
-      "parameterPatterns": {}
-    },
-    {
       "id": "rockdev.get.v1.notifications",
       "method": "GET",
       "routeTemplate": "/v1/rockdev/notifications",

@@ -142,13 +142,6 @@ services:
       ROCKDEV_DRAWPILE_SIGNING_KEY_ID: ${ROCKDEV_DRAWPILE_SIGNING_KEY_ID:?set signing key id}
       ROCKDEV_DRAWPILE_SIGNING_PRIVATE_KEY_FILE: /run/secrets/drawpile-signing-key
       ROCKDEV_DRAWPILE_ACTIVITY_TOKEN_FILE: /run/secrets/drawpile-activity-token
-      ROCKDEV_MERGIN_BROWSER_SESSION_CREDENTIAL_FILE: /run/secrets/mergin-browser-session-credential
-      ROCKDEV_MERGIN_BROWSER_SESSION_INTERNAL_ORIGIN: http://mergin-server:5000
-      ROCKDEV_MERGIN_BROWSER_SESSION_PUBLIC_ORIGIN: https://rockdevmap.topomare.de
-      ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_ID: rockdev-field-v5
-      ROCKDEV_MERGIN_BROWSER_SESSION_PROJECT_PATH: topomare/rockdev-field-v5
-      ROCKDEV_MERGIN_BROWSER_SESSION_HANDOFF_TTL_MS: "60000"
-      ROCKDEV_MERGIN_BROWSER_SESSION_TIMEOUT_MS: "5000"
       ROCKDEV_MAP_CATALOG_FILE: /map-data/catalog.json
       ROCKDEV_MAP_CACHE_ROOT: /map-cache
       ROCKDEV_DISCOVERY_TOKEN_FILE: /run/secrets/detector-import-token
@@ -188,16 +181,13 @@ services:
         source: drawpile_activity_token
         target: drawpile-activity-token
       - <<: *node-secret
-        source: mergin_reader_credential
-        target: mergin-browser-session-credential
-      - <<: *node-secret
         source: detector_import_token
         target: detector-import-token
     volumes:
       - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-data, target: /map-cache, volume: { nocopy: true, subpath: national-cache } }
-    networks: [backend, egress, mergin-http, drawpile-auth, drawpile-export-publication]
+    networks: [backend, egress, drawpile-auth, drawpile-export-publication]
     depends_on:
       database: { condition: service_healthy }
       media-gateway: { condition: service_healthy }
@@ -682,7 +672,6 @@ services:
     networks: [mergin-http, ingress]
     depends_on:
       mergin-server: { condition: service_healthy }
-      api: { condition: service_healthy }
     healthcheck:
       test: [CMD-SHELL, "test -s /usr/share/nginx/html/app/index.html"]
       interval: 5s
@@ -790,6 +779,7 @@ services:
 
   mergin-offline-publisher:
     <<: *runtime
+    profiles: [legacy-field-writers]
     image: ${ROCKDEV_MERGIN_OFFLINE_PUBLISHER_IMAGE:?set a digest-pinned offline publisher image}
     mem_limit: 512m
     environment:
@@ -822,6 +812,38 @@ services:
       mergin-server: { condition: service_healthy }
     healthcheck:
       test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-mergin-offline-publisher-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
+      interval: 30s
+      timeout: 3s
+      retries: 4
+
+  mergin-service-projection-publisher:
+    <<: *runtime
+    image: ${ROCKDEV_MERGIN_OFFLINE_PUBLISHER_IMAGE:?set a digest-pinned publisher image}
+    command: [node, services/api/dist/rockdev/mergin-service-projection-main.js]
+    mem_limit: 512m
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777"]
+    environment:
+      ROCKDEV_MERGIN_OFFLINE_DATABASE_URL_FILE: /run/secrets/database-url
+      ROCKDEV_MERGIN_OFFLINE_ORIGIN: http://mergin-server:5000
+      ROCKDEV_MERGIN_OFFLINE_PLATFORM_ORIGIN: ${ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN:?set Platform origin}
+      ROCKDEV_MERGIN_OFFLINE_PLATFORM_OIDC_ISSUER: ${ROCKDEV_PLATFORM_OIDC_ISSUER:?set canonical issuer}
+      ROCKDEV_MERGIN_OFFLINE_PLATFORM_CLIENT_ID: ${ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_ID:-topomare-rockdev-api-service}
+      ROCKDEV_MERGIN_OFFLINE_PLATFORM_CLIENT_SECRET_FILE: /run/secrets/platform-client-secret
+      ROCKDEV_MERGIN_OFFLINE_POLL_INTERVAL_MS: "5000"
+      ROCKDEV_MERGIN_OFFLINE_RECOVERY_SECONDS: "300"
+    secrets:
+      - <<: *node-secret
+        source: mergin_worker_database_url
+        target: database-url
+      - <<: *node-secret
+        source: platform_client_secret
+        target: platform-client-secret
+    networks: [backend, mergin-http, egress]
+    depends_on:
+      database: { condition: service_healthy }
+      mergin-server: { condition: service_healthy }
+    healthcheck:
+      test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-mergin-service-projection-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
       interval: 30s
       timeout: 3s
       retries: 4
@@ -1310,7 +1332,7 @@ services:
       api: { condition: service_healthy }
       media-retention-worker: { condition: service_healthy }
       mergin-intake-worker: { condition: service_healthy }
-      mergin-offline-publisher: { condition: service_healthy }
+      mergin-service-projection-publisher: { condition: service_healthy }
       mergin-attachment-worker: { condition: service_healthy }
       drawpile-command-agent: { condition: service_healthy }
       drawpile-outbox-worker: { condition: service_healthy }

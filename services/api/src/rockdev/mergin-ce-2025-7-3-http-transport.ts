@@ -1488,7 +1488,7 @@ async function extractPublicationMarkers(
   changes: z.infer<typeof VersionChangesResponseSchema>,
   readCommandMarker:(path:string)=>Promise<Uint8Array>,
 ): Promise<z.infer<typeof MerginPublicationMarkerSchema>[]> {
-  const markerPattern = /^(offline-batches|projection-intents|place-commands)\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/u;
+  const markerPattern = /^(offline-batches|projection-intents|place-commands|service-projections-v6)\/([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\.json$/u;
   if ([...changes.updated, ...changes.removed].some((file) => markerPattern.test(file.path))) {
     throw new MerginCeHttpTransportError(
       "publication_marker_mutated",
@@ -1512,7 +1512,7 @@ async function extractPublicationMarkers(
       );
     }
     let markerSha256:string|undefined;
-    if(match[1]==="place-commands") {
+    if(match[1]==="place-commands"||match[1]==="service-projections-v6") {
       if(file.size<1||file.size>4096) throw new MerginCeHttpTransportError("publication_marker_integrity_failure","command marker exceeds its byte bound");
       const bytes=await readCommandMarker(file.path);
       if(bytes.byteLength!==file.size||createHash("sha1").update(bytes).digest("hex")!==file.checksum) {
@@ -1521,7 +1521,8 @@ async function extractPublicationMarkers(
       markerSha256=createHash("sha256").update(bytes).digest("hex");
     }
     markers.push(MerginPublicationMarkerSchema.parse({
-      kind: match[1] === "offline-batches" ? "OFFLINE_BATCH" : match[1] === "projection-intents" ? "FIELD_PROJECTION" : "PLACE_COMMAND",
+      kind: match[1] === "offline-batches" ? "OFFLINE_BATCH" : match[1] === "projection-intents" ? "FIELD_PROJECTION"
+        :match[1]==="service-projections-v6"?"SERVICE_PROJECTION_V6":"PLACE_COMMAND",
       ledgerId: match[2],
       path: file.path,
       size: file.size,

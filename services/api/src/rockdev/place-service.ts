@@ -76,8 +76,6 @@ interface ContainerRow {
   tombstoned_at: Date | null;
   has_discovery_evidence?:boolean;
   has_children: boolean;
-  has_assignments: boolean;
-  assigned_actor_ids: string[];
   has_promotion_work: boolean;
   has_catalog_submission: boolean;
   characteristics: unknown;
@@ -106,8 +104,6 @@ interface BoulderRow {
   has_discovery_evidence?:boolean;
   has_media: boolean;
   has_topos: boolean;
-  has_assignments: boolean;
-  assigned_actor_ids: string[];
   has_promotion_work: boolean;
   has_catalog_submission: boolean;
   characteristics: unknown;
@@ -120,7 +116,6 @@ interface PreviewRow {
   parent_place_id: string;
   parent_aggregate_revision: string;
   child_revision_bindings: unknown;
-  assignment_ids: string[];
   computed_label_point: string;
   computed_footprint: string;
   direct_sibling_subtree_ids: string[];
@@ -160,6 +155,7 @@ export class RockdevPlaceError extends Error {
       | "preview_expired"
       | "preview_drift"
       | "deletion_blocked"
+      | "field_locked"
       | "mergin_sync_required"
       | "relocation_requires_curator"
       | "legacy_place_immutable",
@@ -829,7 +825,7 @@ export class RockdevPlaceService {
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1::text,0))",[`rockdev:place-preview:${actorUserId}:${request.mutationId}`]);
       const replay = await client.query<PreviewRow>(`
         SELECT id, actor_user_id, request_sha256, parent_place_id,
-               parent_aggregate_revision, child_revision_bindings, assignment_ids,
+               parent_aggregate_revision, child_revision_bindings,
                ST_AsGeoJSON(computed_label_point)::text AS computed_label_point,
                ST_AsGeoJSON(computed_footprint)::text AS computed_footprint,
                direct_sibling_subtree_ids, basis, basis_sha256, created_at, expires_at
@@ -868,36 +864,27 @@ export class RockdevPlaceService {
         );
       }
       const childBindings = await this.childBindings(client, geometry.siblingIds, geometry.boulderIds);
-      const assignments = await client.query<{ id: string }>(`
-        SELECT assignment.id
-        FROM rockdev.place_field_assignments_v2 AS assignment
-        WHERE assignment.revoked_at IS NULL
-          AND (assignment.container_place_id = ANY($1::uuid[])
-            OR assignment.boulder_id = ANY($2::uuid[]))
-        ORDER BY assignment.id
-      `, [geometry.siblingIds, geometry.boulderIds]);
       const previewId = randomUUID();
       const basis = {
         request,
         parentAggregateRevision: Number(parent.aggregate_revision),
         childRevisionBindings: childBindings,
-        assignmentIds: assignments.rows.map((row) => row.id),
       };
       const basisSha256 = this.digest(basis);
       const inserted = await client.query<PreviewRow>(`
         INSERT INTO rockdev.place_geometry_previews (
           id, mutation_id, actor_user_id, request_sha256, parent_place_id,
-          parent_aggregate_revision, child_revision_bindings, assignment_ids,
+          parent_aggregate_revision, child_revision_bindings,
           computed_label_point, computed_footprint, direct_sibling_subtree_ids,
           basis, basis_sha256, created_at, expires_at
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7::jsonb, $8::uuid[],
-          ST_SetSRID(ST_GeomFromGeoJSON($9), 4326)::geometry(Point,4326),
-          ST_SetSRID(ST_GeomFromGeoJSON($10), 4326)::geometry(Polygon,4326),
-          $11::uuid[], $12::jsonb, $13, statement_timestamp(), statement_timestamp() + interval '15 minutes'
+          $1, $2, $3, $4, $5, $6, $7::jsonb,
+          ST_SetSRID(ST_GeomFromGeoJSON($8), 4326)::geometry(Point,4326),
+          ST_SetSRID(ST_GeomFromGeoJSON($9), 4326)::geometry(Polygon,4326),
+          $10::uuid[], $11::jsonb, $12, statement_timestamp(), statement_timestamp() + interval '15 minutes'
         )
         RETURNING id, actor_user_id, request_sha256, parent_place_id,
-                  parent_aggregate_revision, child_revision_bindings, assignment_ids,
+                  parent_aggregate_revision, child_revision_bindings,
                   ST_AsGeoJSON(computed_label_point)::text AS computed_label_point,
                   ST_AsGeoJSON(computed_footprint)::text AS computed_footprint,
                   direct_sibling_subtree_ids, basis, basis_sha256, created_at, expires_at
@@ -909,7 +896,6 @@ export class RockdevPlaceService {
         parent.id,
         parent.aggregate_revision,
         JSON.stringify(childBindings),
-        assignments.rows.map((row) => row.id),
         JSON.stringify(geometry.labelPoint),
         JSON.stringify(geometry.footprint),
         geometry.siblingIds,
@@ -1099,8 +1085,6 @@ export class RockdevPlaceService {
     const request = RockdevPlaceGeometryUpdateRequestSchema.parse(input);
     await this.requirePermission(actorUserId, "rockdev.curate");
     await this.assertContainerGeometry(this.pool,request.footprint,request.labelPoint);
-    const command = await this.commands.tryQueue(actorUserId,placeId,{...request,operation:"CONTAINER_GEOMETRY"});
-    if (command) return command;
     const requestSha256 = this.digest({ placeId, request });
     const client = await this.pool.connect();
     try {
@@ -1115,9 +1099,9 @@ export class RockdevPlaceService {
         await client.query("COMMIT");
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
+      await this.waitForFieldEditors(client,placeId);
       if(this.manualGroupsRetired())throw new RockdevPlaceError("invalid_place_kind","Manual group boundary edits are retired");
       const before = await this.lockContainer(client, placeId);
-      this.assertDirectSource(before.source_kind);
       if (Number(before.aggregate_revision) !== request.expectedAggregateRevision ||
           Number(before.geometry_revision) !== request.expectedGeometryRevision) {
         throw new RockdevPlaceError("revision_conflict", "place geometry changed before confirmation");
@@ -1230,7 +1214,7 @@ export class RockdevPlaceService {
       if(this.manualGroupsRetired())throw new RockdevPlaceError("invalid_place_kind","Manual Area and Sector creation is retired");
       const previewResult = await client.query<PreviewRow>(`
         SELECT id, actor_user_id, request_sha256, parent_place_id,
-               parent_aggregate_revision, child_revision_bindings, assignment_ids,
+               parent_aggregate_revision, child_revision_bindings,
                ST_AsGeoJSON(computed_label_point)::text AS computed_label_point,
                ST_AsGeoJSON(computed_footprint)::text AS computed_footprint,
                direct_sibling_subtree_ids, basis, basis_sha256, created_at, expires_at
@@ -1256,24 +1240,14 @@ export class RockdevPlaceService {
         currentGeometry?.siblingIds ?? preview.direct_sibling_subtree_ids,
         currentGeometry?.boulderIds ?? [],
       );
-      const currentAssignments = await client.query<{ id: string }>(`
-        SELECT id FROM rockdev.place_field_assignments_v2
-        WHERE revoked_at IS NULL
-          AND (container_place_id = ANY($1::uuid[]) OR boulder_id = ANY($2::uuid[]))
-        ORDER BY id
-      `, [
-        currentGeometry?.siblingIds ?? preview.direct_sibling_subtree_ids,
-        currentGeometry?.boulderIds ?? [],
-      ]);
       const recomputedBasis = {
         request: original,
         parentAggregateRevision: Number(parent.aggregate_revision),
         childRevisionBindings: currentChildBindings,
-        assignmentIds: currentAssignments.rows.map((row) => row.id),
       };
       const recomputedSha256 = this.digest(recomputedBasis);
       if (recomputedSha256 !== preview.basis_sha256) {
-        throw new RockdevPlaceError("preview_drift", "parent, child, or assignment basis changed after preview");
+        throw new RockdevPlaceError("preview_drift", "parent or child basis changed after preview");
       }
       const placeId = randomUUID();
       const inserted = await client.query<ContainerRow>(`
@@ -1440,15 +1414,8 @@ export class RockdevPlaceService {
         "SELECT rockdev.active_boulder_problem_count($1) count",[place.id])).rows[0]!.count>0)
         throw new RockdevPlaceError("invalid_place_kind","Archive active problems before marking this Boulder Busted");
       await this.requirePermission(actor,"rockdev.location.transition");
-      if(place.source_kind==="MERGIN") {
-        const basis=(await client.query<{aggregate_revision:string;geometry_revision:string;version:string}>(`SELECT b.aggregate_revision,b.geometry_revision,p.last_reconciled_version version
-          FROM rockdev.boulders b JOIN rockdev.mergin_projects p ON p.id=b.source_project_id WHERE b.id=$1`,[place.id])).rows[0]!;
-        await this.commands.queue(actor,place.id,{mutationId,operation:"LIFECYCLE",lifecycle,
-          expectedAggregateRevision:Number(basis.aggregate_revision),expectedGeometryRevision:Number(basis.geometry_revision),expectedSourceProjectVersion:Number(basis.version)},client);
-      } else {
-        await client.query("UPDATE rockdev.boulders SET standalone_lifecycle=$2::rockdev.place_lifecycle,aggregate_revision=aggregate_revision+1 WHERE id=$1",[place.id,lifecycle]);
-        await reconcilePlaceGroups(client,actor,mutationId);
-      }
+      await client.query("UPDATE rockdev.boulders SET standalone_lifecycle=$2::rockdev.place_lifecycle,aggregate_revision=aggregate_revision+1 WHERE id=$1",[place.id,lifecycle]);
+      await reconcilePlaceGroups(client,actor,mutationId);
       await client.query(`INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail)
         VALUES($1,'rockdev.place.stage.corrected_by_evidence','rockdev.place',$2,$3)`,[actor,place.id,JSON.stringify({objectId,observationId:mutationId,previous:place.lifecycle,lifecycle,source:place.source_kind})]);
     }
@@ -1511,13 +1478,11 @@ export class RockdevPlaceService {
       if(this.manualGroupsRetired())throw new RockdevPlaceError('invalid_place_kind','Manual grouping is retired');
       let parent=request.parentPlaceId?await this.lockContainer(client,request.parentPlaceId):undefined;
       if(parent&&Number(parent.aggregate_revision)!==request.expectedParentAggregateRevision)throw new RockdevPlaceError('revision_conflict','The target group changed');
-      if(parent)this.assertDirectSource(parent.source_kind);
       const members:({boulder:BoulderRow}|{container:ContainerRow})[]=[];
       for(const member of request.members){
         const exists=(await client.query('SELECT 1 FROM rockdev.development_place_containers WHERE id=$1',[member.placeId])).rowCount;
         const record=exists?{container:await this.lockContainer(client,member.placeId)}:{boulder:await this.lockBoulder(client,member.placeId)};
         const row='boulder' in record?record.boulder:record.container;
-        this.assertDirectSource(row.source_kind);
         if(Number(row.aggregate_revision)!==member.expectedAggregateRevision)throw new RockdevPlaceError('revision_conflict','A selected member changed; reload the grouping');
         if(row.id===parent?.id)throw new RockdevPlaceError('invalid_parent','A place cannot contain itself');
         members.push(record);
@@ -1581,8 +1546,6 @@ export class RockdevPlaceService {
     const request = RockdevBoulderPositionRequestSchema.parse(input);
     const requestSha256 = this.digest({ boulderId, request });
     await this.requirePermission(actorUserId, "rockdev.boulder.add");
-    const command = await this.commands.tryQueue(actorUserId,boulderId,{...request,operation:"BOULDER_POSITION"});
-    if (command) return command;
     const canCurate = await this.mayCurate(actorUserId);
     const client = await this.pool.connect();
     try {
@@ -1595,8 +1558,8 @@ export class RockdevPlaceService {
         await client.query("COMMIT");
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
+      await this.waitForFieldEditors(client,boulderId);
       const current = await this.lockBoulder(client, boulderId);
-      this.assertDirectSource(current.source_kind);
       if (Number(current.aggregate_revision) !== request.expectedAggregateRevision ||
           Number(current.geometry_revision) !== request.expectedGeometryRevision) {
         throw new RockdevPlaceError("revision_conflict", "Boulder changed before positioning");
@@ -1642,8 +1605,6 @@ export class RockdevPlaceService {
   async rename(actorUserId: string, placeId: string, input: RockdevPlaceRenameRequest) {
     const request = RockdevPlaceRenameRequestSchema.parse(input);
     await this.requirePermission(actorUserId, "rockdev.view");
-    const command = await this.commands.tryQueue(actorUserId,placeId,{...request,operation:"RENAME"});
-    if (command) return command;
     return this.correct(actorUserId, placeId, "RENAME", request);
   }
 
@@ -1657,8 +1618,6 @@ export class RockdevPlaceService {
     const request = RockdevPlaceTransitionV2RequestSchema.parse(input);
     const requestSha256 = this.digest({ placeId, request });
     await this.requirePermission(actorUserId, "rockdev.location.transition");
-    const command = await this.commands.tryQueue(actorUserId,placeId,{...request,operation:"LIFECYCLE"});
-    if (command) return command;
     const canCurate = await this.mayCurate(actorUserId);
     const client = await this.pool.connect();
     try {
@@ -1673,10 +1632,10 @@ export class RockdevPlaceService {
         await client.query("COMMIT");
         return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
       }
+      await this.waitForFieldEditors(client,placeId);
       const boulderExists=await client.query("SELECT id FROM rockdev.boulders WHERE id=$1 AND place_epoch=2",[placeId]);
       if(boulderExists.rows.length) {
         const current=await this.lockBoulder(client,placeId);
-        this.assertDirectSource(current.source_kind);
         if(Number(current.aggregate_revision)!==request.expectedAggregateRevision)throw new RockdevPlaceError("revision_conflict","Boulder changed before lifecycle transition");
         if(current.parent_lifecycle===request.lifecycle)throw new RockdevPlaceError("no_change","Boulder already has this lifecycle");
         const activeProblems=(await client.query<{count:number}>(
@@ -1703,7 +1662,6 @@ export class RockdevPlaceService {
       const current = await this.lockContainer(client, placeId);
       if(current.kind!=="SEARCH_AREA")throw new RockdevPlaceError("invalid_place_kind","Group stages are derived from their physical descendants");
       if(!["POTENTIAL_UNVISITED","BUSTED"].includes(request.lifecycle))throw new RockdevPlaceError("invalid_place_kind","Search areas can only be Potential or Busted");
-      this.assertDirectSource(current.source_kind);
       if (Number(current.aggregate_revision) !== request.expectedAggregateRevision) {
         throw new RockdevPlaceError("revision_conflict", "place changed before lifecycle transition");
       }
@@ -1735,6 +1693,17 @@ export class RockdevPlaceService {
     } finally { client.release(); }
   }
 
+  private async waitForFieldEditors(client:PoolClient,placeId:string):Promise<void>{
+    // Share the structure lock with lease acquisition so a new focus cannot
+    // race past the check while this structural transaction is in progress.
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+      [`rockdev:collaboration-structure:${placeId}`]);
+    const held=await client.query(`SELECT 1 FROM rockdev.collaboration_field_leases
+      WHERE (record_id=$1 OR place_id=$1) AND expires_at>clock_timestamp() LIMIT 1`,[placeId]);
+    if(held.rowCount)throw new RockdevPlaceError("field_locked",
+      "Wait for active field editors to finish before changing this place");
+  }
+
   private async correct(
     actorUserId: string,
     placeId: string,
@@ -1763,6 +1732,9 @@ export class RockdevPlaceService {
         return kind === "RENAME"
           ? RockdevPlaceMutationResponseSchema.parse({ place: replay.rows[0].response_snapshot, replayed: true })
           : RockdevPlaceDeleteResponseSchema.parse({ ...(replay.rows[0].response_snapshot as object), replayed: true });
+      }
+      if(kind==="DELETE"){
+        await this.waitForFieldEditors(client,placeId);
       }
       const retainedDecision = await client.query<{
         rename_mode: RockdevPlaceManagement["renameMode"];
@@ -1810,7 +1782,6 @@ export class RockdevPlaceService {
         throw error;
       });
       if (!container && !boulder) throw new RockdevPlaceError("place_not_found", "active v2 place was not found");
-      if (kind === "RENAME") this.assertDirectSource((container ?? boulder)!.source_kind);
       const revision = Number((container ?? boulder)!.aggregate_revision);
       if (revision !== request.expectedAggregateRevision) {
         throw new RockdevPlaceError("revision_conflict", "place aggregate revision changed");
@@ -1969,12 +1940,6 @@ export class RockdevPlaceService {
     if (renameMode === "NONE") {
       return new RockdevPlaceError("permission_denied", "actor cannot manage this place");
     }
-    if (kind === "RENAME" && renameMode === "MERGIN_SYNC") {
-      return new RockdevPlaceError(
-        "mergin_sync_required",
-        "Mergin-owned places must be renamed through an assigned offline-sync v2 operation",
-      );
-    }
     if (kind === "DELETE" && deletionStatus === "BLOCKED") {
       return new RockdevPlaceError(
         "deletion_blocked",
@@ -1995,13 +1960,6 @@ export class RockdevPlaceService {
        OR EXISTS (SELECT 1 FROM rockdev.boulders child_boulder
         WHERE child_boulder.parent_place_id = place.id AND child_boulder.place_epoch = 2
           AND child_boulder.tombstoned_at IS NULL)) AS has_children,
-      EXISTS (SELECT 1 FROM rockdev.place_field_assignments_v2 assignment
-        WHERE assignment.container_place_id = place.id AND assignment.revoked_at IS NULL) AS has_assignments,
-      ARRAY(SELECT assignment.actor_user_id::text
-        FROM rockdev.place_field_assignments_v2 assignment
-        WHERE assignment.container_place_id = place.id AND assignment.revoked_at IS NULL
-          AND (assignment.expires_at IS NULL OR assignment.expires_at > clock_timestamp())
-        ORDER BY assignment.actor_user_id) AS assigned_actor_ids,
       EXISTS (SELECT 1 FROM rockdev.place_promotion_snapshot_members_v2 member
         WHERE member.container_place_id = place.id) AS has_promotion_work,
       EXISTS (SELECT 1 FROM rockdev.place_promotion_snapshot_members_v2 member
@@ -2048,13 +2006,6 @@ export class RockdevPlaceService {
         WHERE submission.boulder_id = boulder.id AND submission.archived_at IS NULL
           AND photo.deleted_at IS NULL AND photo.publication_state='ACTIVE'
           AND line.state = 'ACTIVE' AND line.archived_at IS NULL) AS has_topos,
-      EXISTS (SELECT 1 FROM rockdev.place_field_assignments_v2 assignment
-        WHERE assignment.boulder_id = boulder.id AND assignment.revoked_at IS NULL) AS has_assignments,
-      ARRAY(SELECT assignment.actor_user_id::text
-        FROM rockdev.place_field_assignments_v2 assignment
-        WHERE assignment.boulder_id = boulder.id AND assignment.revoked_at IS NULL
-          AND (assignment.expires_at IS NULL OR assignment.expires_at > clock_timestamp())
-        ORDER BY assignment.actor_user_id) AS assigned_actor_ids,
       EXISTS (SELECT 1 FROM rockdev.place_promotion_snapshot_members_v2 member
         WHERE member.boulder_id = boulder.id) AS has_promotion_work,
       EXISTS (SELECT 1 FROM rockdev.place_promotion_snapshot_members_v2 member
@@ -2180,10 +2131,6 @@ export class RockdevPlaceService {
       input.characteristicFilters.length>0,input.characteristicFilters[0]?.usableAtHeightMetres??null]);
   }
 
-  private assertDirectSource(source: "DIRECT" | "MERGIN") {
-    if (source === "MERGIN") throw new RockdevPlaceError("revision_conflict", "place became Mergin-owned; refresh its command preconditions");
-  }
-
   private async loadContainer(client: PoolClient, placeId: string): Promise<ContainerRow> {
     const result = await client.query<ContainerRow>(`${this.containerSelect()} WHERE place.id = $1`, [placeId]);
     const row = result.rows[0];
@@ -2277,24 +2224,20 @@ export class RockdevPlaceService {
   ): RockdevPlaceManagement {
     const source = row.source_kind === "MERGIN" ? "MERGIN" : "creation_origin" in row ? row.creation_origin : "DIRECT";
     const ownsDirect = source === "DIRECT" && row.created_by === actorUserId;
-    const canManage = ownsDirect || canCurate ||
-      (source === "MERGIN" && row.assigned_actor_ids.includes(actorUserId));
+    const canManage = ownsDirect || canCurate;
     const blockers: RockdevPlaceManagement["deletion"] extends { status: "BLOCKED"; blockers: infer T } ? T : never = [] as never;
     const ordered: string[] = [];
     if (!canManage) ordered.push("UNAUTHORIZED");
-    if (source !== "DIRECT") ordered.push("SOURCE_OWNED");
     if (!boulder && (row as ContainerRow).has_children) ordered.push("HAS_CHILD_PLACES");
     if (row.has_discovery_evidence) ordered.push("HAS_DISCOVERY_EVIDENCE");
     if (boulder && (row as BoulderRow).has_media) ordered.push("HAS_BOULDER_MEDIA");
     if (boulder && (row as BoulderRow).has_topos) ordered.push("HAS_BOULDER_TOPOS");
-    if (row.has_assignments) ordered.push("HAS_ASSIGNMENTS");
     if (row.has_promotion_work) ordered.push("HAS_PROMOTION_WORK");
     if (row.has_catalog_submission) ordered.push("HAS_CATALOG_SUBMISSION");
-    if (source === "MERGIN") ordered.push("MERGIN_DELETE_UNSUPPORTED");
     if (row.tombstoned_at) ordered.push("ALREADY_DELETED");
     (blockers as unknown as string[]).push(...ordered);
     return {
-      renameMode: canManage ? (source === "MERGIN" ? "MERGIN_SYNC" : "DIRECT") : "NONE",
+      renameMode: canManage ? "DIRECT" : "NONE",
       deletion: ordered.length === 0
         ? { status: "ALLOWED", blockers: [] }
         : { status: "BLOCKED", blockers: blockers as never },
@@ -2325,7 +2268,6 @@ export class RockdevPlaceService {
       parentPlaceId: row.parent_place_id,
       parentAggregateRevision: Number(row.parent_aggregate_revision),
       childRevisionBindings: row.child_revision_bindings,
-      assignmentIds: row.assignment_ids,
       computedFootprint: JSON.parse(row.computed_footprint),
       computedLabelPoint: JSON.parse(row.computed_label_point),
       directSiblingSubtreeIds: row.direct_sibling_subtree_ids,
@@ -2604,11 +2546,11 @@ export class RockdevPlaceService {
   }
 
   private withEmptyContainerBlockers(row: ContainerRow): ContainerRow {
-    return { ...row, has_children: false, has_assignments: false, assigned_actor_ids: [], has_promotion_work: false, has_catalog_submission: false };
+    return { ...row, has_children: false, has_promotion_work: false, has_catalog_submission: false };
   }
 
   private withEmptyBoulderBlockers(row: BoulderRow): BoulderRow {
-    return { ...row, has_media: false, has_topos: false, has_assignments: false, assigned_actor_ids: [], has_promotion_work: false, has_catalog_submission: false };
+    return { ...row, has_media: false, has_topos: false, has_promotion_work: false, has_catalog_submission: false };
   }
 
   private async requirePermission(actorUserId: string, permission: PlacePermission): Promise<void> {

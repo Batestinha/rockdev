@@ -12,7 +12,7 @@ export function RockdevOfflineQueue() {
   return <>
     <Button icon={<ListChecks size={16} />} onClick={() => setOpen(true)}>Queue and receipts</Button>
     <WorkspacePanel title="Offline queue and receipts" open={open} onClose={() => setOpen(false)}>
-      <Typography.Paragraph>Saved on this device → uploaded → committed to Mergin → reconciled → applied in Rockdev. Uploading alone does not apply a field change.</Typography.Paragraph>
+      <Typography.Paragraph>Offline field drafts become saved Rockdev values only after current grants and field revisions pass the reconnection checks.</Typography.Paragraph>
       {error ? <Alert type="error" showIcon message={error} /> : null}
       <Button icon={<RefreshCw size={16} />} disabled={!offline.online || !offline.unlocked}
         loading={offline.syncing} onClick={() => void offline.sync()}>Retry pending work</Button>
@@ -22,18 +22,27 @@ export function RockdevOfflineQueue() {
         return {
           key: entry.batch.batchId,
           label: <Space wrap><Typography.Text>{new Date(entry.batch.createdAt).toLocaleString()}</Typography.Text>
-            <Tag>{entry.receipt?.stage ?? (canDiscard ? "LOCAL" : "AWAITING RECEIPT")}</Tag>
+            <Tag>{entry.receipt?("results" in entry.receipt?
+              entry.receipt.results.map(result=>result.status).join(", "):entry.receipt.stage):
+              (canDiscard?"LOCAL":"AWAITING RECEIPT")}</Tag>
             <span>{entry.batch.operations.length} operations</span></Space>,
           children: <Space direction="vertical" style={{ width: "100%" }}>
-            {entry.batch.schemaVersion!==5?<Alert type="warning" message="Retained work from a retired field project" description="The original batch and media are preserved. A field administrator must resolve this work before it can be replaced."/>:null}
+            {entry.batch.schemaVersion!==8?<Alert type="warning" message="Retained work from a retired field project" description="This old batch will not be resubmitted. Its original evidence remains visible."/>:null}
+            {entry.receipt&&"results" in entry.receipt?entry.receipt.results.filter(result=>
+              ["STALE","REVOKED","REJECTED"].includes(result.status)).map(result=><Alert key={result.mutationId}
+              type="warning" showIcon message={`${result.status}: ${result.reason??"Review this draft"}`}
+              description={<><div>Current: {JSON.stringify(result.currentValue)}</div>
+                <div>Your draft: {JSON.stringify(result.draftValue)}</div></>}/>):null}
             <Descriptions size="small" column={1} items={[
               { key: "id", label: "Batch", children: entry.batch.batchId },
               { key: "attempts", label: "Submission attempts", children: `${entry.attempts}${entry.earlierAttemptsUnknown ? " recorded; earlier attempts unknown" : ""}` },
               { key: "last", label: "Last attempt", children: entry.lastAttemptAt ? new Date(entry.lastAttemptAt).toLocaleString() : "None recorded" },
-              { key: "retry", label: "Retry", children: terminal ? "Closed by terminal receipt" : entry.batch.schemaVersion!==5?'Administrator reconciliation required':offline.online ? "Eligible" : "Waiting for a connection" },
+              { key: "retry", label: "Retry", children: terminal ? "Review result above" :
+                entry.batch.schemaVersion!==8?"Retired batch":"Waiting for a connection or field lease" },
             ]} />
             {entry.error ? <Alert type="error" showIcon message={entry.error} /> : null}
-            {entry.receipt?.failureCode ? <Alert type="warning" showIcon message={entry.receipt.failureCode} /> : null}
+            {entry.receipt&&"failureCode" in entry.receipt&&entry.receipt.failureCode?
+              <Alert type="warning" showIcon message={entry.receipt.failureCode} /> : null}
             <Collapse style={{ width: "100%" }} items={[
               { key: "operations", label: "Operations", children: <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(entry.batch.operations, null, 2)}</pre> },
               { key: "objects", label: `Protected objects (${entry.batch.objects.length})`, children: <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{JSON.stringify(entry.batch.objects, null, 2)}</pre> },

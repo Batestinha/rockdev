@@ -164,7 +164,7 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
       {intent.mode==="CREATE"?<Segmented options={[{value:"KNOWN_BOULDERS",label:"From known Boulders"},{value:"PROVISIONAL",label:"Draw provisional boundary"}]}
         value={basis} disabled={!!prepared||busy} onChange={value=>setBasis(value as typeof basis)}/>:null}
       {!prepared&&intent.mode==="CREATE"&&basis==="KNOWN_BOULDERS"?<>
-        <Alert type="info" message="Review the complete group before creating the place" description="The preview includes nearby connected Boulders and may move their sibling subtrees into the new place. Field assignments are retained with their members."/>
+        <Alert type="info" message="Review the complete group before creating the place" description="The preview includes nearby connected Boulders and may move their sibling subtrees into the new place."/>
         <Select mode="multiple" aria-label="Selected Boulders" placeholder="Choose Boulders below" maxTagCount={6} style={{width:"100%"}}
           value={seeds.map(seed=>seed.placeId)} options={seeds.map(seed=>({value:seed.placeId,label:seed.name}))} onChange={ids=>setSeeds(rows=>rows.filter(row=>ids.includes(row.placeId)))}/>
         <Input allowClear aria-label="Search Boulders for boundary" placeholder="Search Boulders within this parent" maxLength={240} value={query} onChange={event=>setQuery(event.target.value)}/>
@@ -199,7 +199,6 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
         <Descriptions size="small" column={1} items={[
           {key:"members",label:"Included members",children:preview.childRevisionBindings.length},
           {key:"subtrees",label:"Sibling subtrees to move",children:preview.directSiblingSubtreeIds.length},
-          {key:"assignments",label:"Retained field assignments",children:preview.assignmentIds.length},
           {key:"expires",label:"Preview valid until",children:new Date(preview.expiresAt).toLocaleString()},
         ]}/>
         {preview.childRevisionBindings.length?<Collapse items={[{key:"members",label:"Inspect affected members",children:<PreviewMembers key={preview.previewId} preview={preview}/>}]}/>:null}
