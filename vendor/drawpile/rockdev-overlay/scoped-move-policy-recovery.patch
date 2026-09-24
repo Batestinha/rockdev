@@ -1,17 +1,18 @@
 diff --git a/src/topomare-command-agent-native/provision.cpp b/src/topomare-command-agent-native/provision.cpp
 --- a/src/topomare-command-agent-native/provision.cpp
 +++ b/src/topomare-command-agent-native/provision.cpp
-@@ -188,6 +188,27 @@
+@@ -188,6 +188,28 @@
  	return true;
  }
  
 +bool isKnownClobberedMoveFeaturePolicy(const DP_FeatureTiers &features)
 +{
 +	// An earlier scoped Move message set every unrelated feature to 255.
-+	// Accept only that exact historical signature for a one-time repair.
++	// The ACL state normalizes 255 to the guest tier during replay.
 +	for(int feature = 0; feature < DP_FEATURE_COUNT; ++feature) {
 +		const uint8_t expected = feature == DP_FEATURE_REGION_MOVE
-+			? uint8_t(DP_ACCESS_TIER_AUTHENTICATED) : uint8_t(255);
++			? uint8_t(DP_ACCESS_TIER_AUTHENTICATED)
++			: uint8_t(DP_ACCESS_TIER_GUEST);
 +		if(uint8_t(features.tiers[feature]) != expected) {
 +			return false;
 +		}
