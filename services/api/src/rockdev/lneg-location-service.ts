@@ -134,14 +134,14 @@ export class LnegLocationService {
   }
   async legends(raw:unknown){
     const input=LnegLegendsRequestSchema.parse(raw),current=await this.current(),{page,zoom,...bounds}=input;
-    const coverage=await this.coverage(bounds);
     if(!current)return LnegLegendsResponseSchema.parse({schemaVersion:5,contract:'topomare.rockdev.geology-legends.v5',
-      observedAt:coverage.observedAt,page,pageSize:20,total:0,maps:[]});
+      observedAt:new Date().toISOString(),page,pageSize:20,total:0,maps:[]});
     const rows=await this.mapRows(current.revision,bounds);
     if(rows.length>500)discoveryFail('lneg_map_budget','Too many retained maps in this view');
-    let ids:Set<string>;
-    if(zoom!==undefined){ids=await this.usedMapIds(current.revision,bounds,zoom);}
+    let ids:Set<string>,observedAt:string;
+    if(zoom!==undefined){({ids,observedAt}=await this.usedMapIds(current.revision,bounds,zoom));}
     else{
+    const coverage=await this.coverage(bounds);observedAt=coverage.observedAt;
     const geometries=[50000,200000,1000000].map(scale=>coverage.byScale.get(scale as LnegScale)!.map(f=>f.geometry));
     const result=await this.db.query<{id:string}>(`WITH source AS (
       SELECT scale,ST_UnaryUnion(ST_Collect(ST_Multi(ST_GeomFromGeoJSON(value::text)))) geom
@@ -161,7 +161,7 @@ export class LnegLocationService {
     ids=new Set(result.rows.map(r=>r.id));}
     const matches=rows.filter(row=>ids.has(row.id)).map(summary);
     return LnegLegendsResponseSchema.parse({schemaVersion:5,contract:'topomare.rockdev.geology-legends.v5',
-      observedAt:coverage.observedAt,page,pageSize:20,total:matches.length,maps:matches.slice((page-1)*20,page*20)});
+      observedAt,page,pageSize:20,total:matches.length,maps:matches.slice((page-1)*20,page*20)});
   }
   async outline(collectionId:string,featureId:string){
     return lnegCoverage.outline(collectionId,featureId);
@@ -185,12 +185,13 @@ export class LnegLocationService {
     const toY=(lat:number)=>Math.max(0,Math.min(n-1,Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*n)));
     const west=toX(bounds.west),east=toX(bounds.east),north=toY(bounds.north),south=toY(bounds.south);
     if((east-west+1)*(south-north+1)>64)discoveryFail('lneg_view_budget','Zoom in to list all displayed geological maps');
-    const ids=new Set<string>();
+    const ids=new Set<string>();let observedAt=new Date().toISOString();
     for(let y=north;y<=south;y++)for(let x=west;x<=east;x++){
       const result=await this.composite(revision,zoom,x,y,bounds);
+      observedAt=result.observedAt;
       for(const id of result.usedMapIds)ids.add(id);
     }
-    return ids;
+    return {ids,observedAt};
   }
   private async composite(revision:string,z:number,x:number,y:number,usageBounds?:z.infer<typeof LnegBoundsSchema>){
     const [west,south,east,north]=publishedTileBounds(z,x,y),bounds={west,south,east,north};
@@ -198,6 +199,6 @@ export class LnegLocationService {
     const maps=await Promise.all(rows.map(async row=>({id:row.id,scale:row.scale_denominator,footprint:row.footprint,
       pixels:await this.reader.artifactPixels(row.tiles.artifact,z,x,y)??null})));
     const features=[...coverage.byScale.values()].flat();
-    return compositeLnegPixels(z,x,y,features,maps,usageBounds);
+    return {...compositeLnegPixels(z,x,y,features,maps,usageBounds),observedAt:coverage.observedAt};
   }
 }
