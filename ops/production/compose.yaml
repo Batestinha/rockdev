@@ -816,6 +816,35 @@ services:
       timeout: 3s
       retries: 4
 
+  mergin-service-writer-provision:
+    image: ${ROCKDEV_OPERATOR_IMAGE:?set a digest-pinned operator image}
+    pull_policy: always
+    mem_limit: 512m
+    command: ["scripts/provision-mergin-service-writer.ts", "--provisioning-manifest", "/run/secrets/provisioning-manifest", "--apply"]
+    environment:
+      ROCKDEV_MERGIN_SERVICE_WRITER_PLATFORM_ORIGIN: ${ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN:?set Platform origin}
+      ROCKDEV_MERGIN_SERVICE_WRITER_PLATFORM_ISSUER: ${ROCKDEV_PLATFORM_OIDC_ISSUER:?set canonical issuer}
+      ROCKDEV_MERGIN_SERVICE_WRITER_PLATFORM_CLIENT_ID: ${ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_ID:-topomare-rockdev-api-service}
+      ROCKDEV_MERGIN_SERVICE_WRITER_PLATFORM_CLIENT_SECRET_FILE: /run/secrets/platform-client-secret
+    secrets:
+      - <<: *operator-secret
+        source: mergin_provisioning_manifest
+        target: provisioning-manifest
+      - <<: *operator-secret
+        source: mergin_operator_credential
+        target: operator-credential
+      - <<: *node-secret
+        source: platform_client_secret
+        target: platform-client-secret
+    networks: [egress, mergin-backend]
+    depends_on:
+      mergin-server: { condition: service_healthy }
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
+
   mergin-service-projection-publisher:
     <<: *runtime
     image: ${ROCKDEV_MERGIN_OFFLINE_PUBLISHER_IMAGE:?set a digest-pinned publisher image}
@@ -842,6 +871,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
       mergin-server: { condition: service_healthy }
+      mergin-service-writer-provision: { condition: service_completed_successfully }
     healthcheck:
       test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-mergin-service-projection-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
       interval: 30s

@@ -95,6 +95,12 @@ test("collaboration publisher has only its database and Platform service credent
   assert.deepEqual(new Set(Object.keys(worker.networks)),new Set(["backend","mergin-http","egress"]));
   assert.equal(worker.environment.ROCKDEV_MERGIN_OFFLINE_PLATFORM_CLIENT_SECRET_FILE,
     "/run/secrets/platform-client-secret");
+  const provisioning=model.services["mergin-service-writer-provision"];
+  assert.ok(provisioning);
+  assert.deepEqual(new Set(provisioning.secrets.map(secret=>secret.source)),
+    new Set(["mergin_provisioning_manifest","mergin_operator_credential","platform_client_secret"]));
+  assert.equal(worker.depends_on["mergin-service-writer-provision"].condition,
+    "service_completed_successfully");
   assert.deepEqual(model.services["release-readiness"].secrets.map(secret=>secret.source),
     ["api_database_url_operator"]);
   assert.ok(model.services["release-readiness"].depends_on["mergin-service-projection-publisher"]);

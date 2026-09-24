@@ -46,7 +46,7 @@ const operatorServices = [
   "mergin-bootstrap-audit-role", "mergin-compatibility-check", "drawpile-bootstrap",
   "media-data-init", "map-data-init", "map-pack-data-init", "detector-data-init", "drawpile-data-init",
   "dgt-acquisition-data-init",
-  "bootstrap-roles", "migrate", "provision-mergin",
+  "bootstrap-roles", "migrate", "provision-mergin", "mergin-service-writer-provision",
   "map-acquisition-bootstrap", "release-readiness",
 ];
 const writableRootServices = new Set(["database", "mergin-database", "mergin-redis"]);
@@ -375,6 +375,13 @@ export function validateRenderedCompose(
     "retired_mergin_browser_handoff_present",
   );
   const offlinePublisher = model.services["mergin-service-projection-publisher"];
+  const serviceWriterProvision = model.services["mergin-service-writer-provision"];
+  invariant(serviceWriterProvision?.command?.[0] === "scripts/provision-mergin-service-writer.ts" &&
+    hasExactValues(serviceNetworks(serviceWriterProvision),["egress","mergin-backend"]) &&
+    hasExactValues((serviceWriterProvision.secrets ?? []).map(secret=>secret.source),
+      ["mergin_provisioning_manifest","mergin_operator_credential","platform_client_secret"]) &&
+    offlinePublisher.depends_on?.["mergin-service-writer-provision"]?.condition ===
+      "service_completed_successfully", "mergin_service_writer_provisioning_invalid");
   invariant(
     JSON.stringify(serviceNetworks(offlinePublisher).sort()) ===
       JSON.stringify(["backend", "egress", "mergin-http"]),

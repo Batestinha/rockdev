@@ -473,15 +473,17 @@ and v6 publisher inactive while the old field route is writable.
    Keep Rockdev read only through the baseline and supersession steps.
 3. Set `ROCKDEV_COLLABORATION_CUTOVER_FREEZE_CONFIRMED=1` only after the freeze.
    Run `rockdev_compose run --rm --no-deps -e ROCKDEV_COLLABORATION_CUTOVER_FREEZE_CONFIRMED=1 migrate scripts/collaboration-cutover.ts enqueue-baseline`.
-   Start the v6 publisher with `rockdev_compose up -d --no-deps mergin-service-projection-publisher`;
-   it uses the Platform service writer. Keep the old publisher stopped. Repeat `audit`
+   Start the v6 publisher with `rockdev_compose up -d mergin-service-projection-publisher`;
+   its dependency automatically creates and verifies the native Rockdev projection service
+   account from a short Platform credential lease. No human Mergin account is needed for
+   Rockdev editing. Keep the old publisher stopped. Repeat `audit`
    until `missingVerifiedV6` and `missingRetiredV6Tombstones` are zero and no
    v6 publication is in flight.
 4. Run the same one-shot operator command with `supersede-v5` in place of
    `enqueue-baseline`. This writes immutable
    per-intent receipts and closes unresolved v5 work. Repeat `audit`; require
    `unresolvedV5: 0` and no in-flight work.
-5. Migrate through `212_mergin_worker_problem_stage_reads.sql`, deploy the new API and
+5. Migrate through `213_numbered_topo_presentation_refresh.sql`, deploy the new API and
    browser together with `ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED=false`, keep
    retired write routes closed, and remove human Mergin
    writer grants. Two operators must save different fields on one place, see
