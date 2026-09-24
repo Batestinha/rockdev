@@ -1420,11 +1420,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           loading={loading}
           onClick={() => setReloadVersion((current) => current + 1)}
         />
-        <Checkbox checked={mapTideOnly} onChange={event=>{
-          setMapTideOnly(event.target.checked);if(!event.target.checked)setMapUsableTideHeight(undefined);
-        }}>Tide dependent</Checkbox>
-        {mapTideOnly?<InputNumber<number> aria-label="Map places usable at tide height in metres" min={0} max={20} step={0.1}
-          placeholder="Any height" value={mapUsableTideHeight??null} onChange={value=>setMapUsableTideHeight(value??undefined)} addonAfter="m"/>:null}
         <Select allowClear aria-label="Filter record type" placeholder="All types" value={inventoryKind??null} style={{width:170}}
           onChange={setInventoryKind} options={['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','LOW_CLIFF','CLIFF_TO_APRON','PHOTO','PROBLEM','CANDIDATE']
             .map(value=>({value,label:value.toLowerCase().replaceAll('_',' ')}))}/>

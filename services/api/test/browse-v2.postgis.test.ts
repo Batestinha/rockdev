@@ -14,7 +14,7 @@ describe.skipIf(!file)("unified Browse against isolated PostGIS",()=>{
       await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-browse-v2',$2::uuid) WHERE NOT EXISTS (SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",[photoSha,actor]);
       for(const [id,name] of [[boulder,"Solo boulder"],[other,"Another standalone"]])await owner.query(`INSERT INTO rockdev.boulders
         (id,site_id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind)
-        VALUES($1,NULL,$2,'DIRECT',$3,2,ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','DEVELOPMENT_ADVANCED','BOULDER')`,[id,name,actor]);
+        VALUES($1,NULL,$2,'DIRECT',$3,2,ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[id,name,actor]);
       const job=randomUUID(),object=randomUUID(),candidate=randomUUID(),jobDigest=discoveryDigest(job);
       await owner.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,completed_at)
         VALUES($1,$2,'SCAN',$3,$2,'MAINLAND','COMPLETED',clock_timestamp())`,
@@ -51,7 +51,7 @@ describe.skipIf(!file)("unified Browse against isolated PostGIS",()=>{
         .toEqual(["Candidate review","Potential short cliff"]);
       expect((await browse.page({kind:"LOW_CLIFF",stage:"UNREVIEWED",mode:"FLAT",characteristicFilters:[]})).nodes)
         .toMatchObject([{candidateId:candidate}]);
-      expect(all.nodes.find(node=>node.problemId===landing.lineId)?.path.map(part=>part.kind)).toEqual(["BRANCH","BOULDER","PHOTO","PROBLEM"]);
+      expect(all.nodes.find(node=>node.problemId===landing.lineId)?.path.map(part=>part.kind)).toEqual(["REGION","AREA","SECTOR","BOULDER","PHOTO","PROBLEM"]);
       const first=await browse.page({mode:"TREE",archive:"ALL",limit:1,characteristicFilters:[]});
       const second=await browse.page({mode:"TREE",archive:"ALL",limit:1,characteristicFilters:[],cursor:first.nextCursor});
       expect(second.nodes[0]?.nodeId).not.toBe(first.nodes[0]?.nodeId);
@@ -86,6 +86,13 @@ describe.skipIf(!file)("unified Browse against isolated PostGIS",()=>{
         .toMatchObject([{nodeId:`problem:${landing.lineId}`,archiveState:"ARCHIVED"}]);
       expect(await browse.matchingMapBrowseIds({q:"sea-facing",archive:"ARCHIVED",characteristicFilters:[]},[boulder,other]))
         .toEqual({ids:new Set([boulder]),truncated:false});
+      await owner.query("RESET ROLE");
+      await owner.query("UPDATE rockdev.protected_photos SET publication_state='PENDING_REPLACEMENT' WHERE id=$1",[photo.photoId]);
+      await owner.query("SET LOCAL ROLE rockdev_api");
+      const pending=await browse.page({mode:"FLAT",archive:"ALL",characteristicFilters:[]});
+      expect(pending.nodes.some(node=>node.photoId===photo.photoId)).toBe(false);
+      expect(await browse.matchingMapBrowseIds({q:"sea-facing",archive:"ALL",characteristicFilters:[]},[boulder,other]))
+        .toEqual({ids:new Set(),truncated:false});
     });
   },60_000);
 });

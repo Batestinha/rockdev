@@ -74,7 +74,7 @@ try {
     await client.query("BEGIN");
     try {
       await client.query(migration.runnerSql);
-      if (migration.version === "200_problem_stage_and_automatic_hierarchy.sql") {
+      if (migration.version === "201_problem_stage_and_automatic_hierarchy.sql") {
         const actor=(await client.query<{activated_by:string}>(
           "SELECT activated_by FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2"
         )).rows[0]?.activated_by;

@@ -24,7 +24,7 @@ async function fixture(run: (context: {
       ["a".repeat(64), userId]);
     await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
       position_source,creation_origin,standalone_lifecycle,feature_kind) VALUES($1,NULL,'Replacement fixture','DIRECT',$2,2,
-      ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','DEVELOPMENT_ADVANCED','BOULDER')`,
+      ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,
     [boulderId, userId]);
     const expected = new Map<string,string>();
     const gateway: RockdevMediaGateway = {

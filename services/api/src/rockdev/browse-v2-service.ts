@@ -103,6 +103,7 @@ export class RockdevBrowseV2Service{
         UNION ALL SELECT roots.id,'PROBLEM',line.id,value.key::text,value.payload,'DIRECT',value.observed_at
         FROM roots JOIN rockdev.photo_submissions submission ON submission.boulder_id=roots.id AND submission.archived_at IS NULL
         JOIN rockdev.protected_photos photo ON photo.submission_id=submission.id AND photo.deleted_at IS NULL
+          AND photo.publication_state='ACTIVE'
         JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
         JOIN rockdev.topo_lines line ON line.drawing_document_id=document.id AND line.state='ACTIVE'
         JOIN rockdev.subject_characteristics value ON value.topo_line_id=line.id AND value.status='ACTIVE'
@@ -224,7 +225,7 @@ export class RockdevBrowseV2Service{
             'observedAt',value.observed_at,'value',value.payload) ORDER BY value.key)
             FROM rockdev.subject_characteristics value WHERE value.boulder_id=boulder.id AND value.status='ACTIVE'),'[]'::jsonb),
           EXISTS(SELECT 1 FROM rockdev.photo_submissions submission JOIN rockdev.protected_photos photo
-            ON photo.submission_id=submission.id AND photo.deleted_at IS NULL
+            ON photo.submission_id=submission.id AND photo.deleted_at IS NULL AND photo.publication_state='ACTIVE'
             WHERE submission.boulder_id=boulder.id AND submission.archived_at IS NULL)
         FROM boulders boulder
         UNION ALL
@@ -238,6 +239,7 @@ export class RockdevBrowseV2Service{
           EXISTS(SELECT 1 FROM rockdev.topo_lines line WHERE line.drawing_document_id=document.id AND line.state='ACTIVE')
         FROM boulders boulder JOIN rockdev.photo_submissions submission ON submission.boulder_id=boulder.id AND submission.archived_at IS NULL
         JOIN rockdev.protected_photos photo ON photo.submission_id=submission.id AND photo.deleted_at IS NULL
+          AND photo.publication_state='ACTIVE'
         LEFT JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
         UNION ALL
         SELECT 'problem:'||line.id,'photo:'||photo.id,'PROBLEM',coalesce(nullif(line.problem_name,''),line.stable_code),
@@ -255,6 +257,7 @@ export class RockdevBrowseV2Service{
             FROM rockdev.subject_characteristics value WHERE value.topo_line_id=line.id AND value.status='ACTIVE'),'[]'::jsonb),false
         FROM boulders boulder JOIN rockdev.photo_submissions submission ON submission.boulder_id=boulder.id AND submission.archived_at IS NULL
         JOIN rockdev.protected_photos photo ON photo.submission_id=submission.id AND photo.deleted_at IS NULL
+          AND photo.publication_state='ACTIVE'
         JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
         JOIN rockdev.topo_lines line ON line.drawing_document_id=document.id AND line.state='ACTIVE'
         UNION ALL
