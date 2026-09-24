@@ -21,6 +21,10 @@ async function harness(pageOrigin = origin, identityStatus = 200) {
       requests.push({ path, init });
       return path.endsWith("/identity")
         ? { ok: identityStatus === 200, status: identityStatus, json: async () => ({ username }) }
+        : path.endsWith("/presentation")
+        ? {ok:true,json:async()=>({schemaVersion:1,contract:'topomare.rockdev.editor-presentation.v1',
+          launchId,targetProblemId:'22222222-2222-4222-8222-222222222222',layers:[{problemId:'22222222-2222-4222-8222-222222222222',
+            layerId:2,stableCode:'R001',presentationName:'Problem R001'}]})}
         : { ok: true, json: async () => ({ status: "auth", token: "test-signed-token" }) };
     },
   });
@@ -43,13 +47,14 @@ test("handoff uses the RockDev host session and accepts only its exact editor pa
   ]) await h.listeners.message(event);
   assert.equal(h.requests.length, 1);
   await h.listeners.message({ origin: parentOrigin, source: h.parent, data });
-  assert.equal(h.requests.length, 2);
+  assert.equal(h.requests.length, 3);
   assert.equal(h.requests[1].init.headers.get("x-topomare-csrf"), "test-csrf");
   assert.deepEqual(JSON.parse(h.requests[1].init.body), {
     username, nonce: "1234", group: "rockdev-drawers", launchId, session: "server",
   });
   assert.equal(h.messages[1].target, parentOrigin);
   assert.equal(h.messages[1].message.token, "test-signed-token");
+  assert.equal(h.messages[1].message.presentation.layers[0].layerId,2);
 });
 
 test("handoff refuses to request credentials from the drawing host", async () => {

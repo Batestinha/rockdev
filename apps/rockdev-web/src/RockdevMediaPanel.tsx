@@ -54,12 +54,13 @@ function Preview({ photoId, alt, revisionId, updating }: {
   </div>;
 }
 
-function ProblemCard({ problem, busy, onEdit, onArchive, onRestore }: {
-  problem: RockdevProblemRecordV2; busy: boolean; onEdit: () => void; onArchive: () => void; onRestore: () => void;
+function ProblemCard({ problem, number, busy, onEdit, onArchive, onRestore }: {
+  problem: RockdevProblemRecordV2; number?:number; busy: boolean; onEdit: () => void; onArchive: () => void; onRestore: () => void;
 }) {
-  return <Card size="small" className="topo-problem-details" aria-label={problem.presentationName}>
+  const name=number&&!problem.problemName?.trim()?`Problem ${number}`:problem.presentationName;
+  return <Card size="small" className="topo-problem-details" aria-label={name}>
     <Space direction="vertical" className="site-detail-stack" size="small">
-      <Space wrap><Typography.Text strong>{problem.presentationName}</Typography.Text>
+      <Space wrap>{number&&problem.problemName?.trim()?<Tag color="gold">{number}</Tag>:null}<Typography.Text strong>{name}</Typography.Text>
         {problem.gradeValue ? <Tag color="blue">Font {problem.gradeValue}</Tag> : null}
         {problem.archiveState === "ARCHIVED" ? <Tag>Archived</Tag> : null}
         {problem.catalogState === "ATTENTION_REQUIRED" ? <Tag color="warning">Sync needs curator attention</Tag> : null}
@@ -235,7 +236,10 @@ export function RockdevMediaPanel({
                     {...(photo.currentPreviewRevisionId ? { revisionId: photo.currentPreviewRevisionId } : {})}
                     updating={photo.drawing?.previewUpdating ?? false} />
                   <Space direction="vertical" className="site-detail-stack">
-                    {photo.drawing?.problems.map((problem) => <ProblemCard key={problem.id} problem={problem} busy={busy}
+                    {photo.drawing?.problems.toSorted((a,b)=>a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true})).map((problem) =>
+                      <ProblemCard key={problem.id} problem={problem}
+                      {...(problem.archiveState==='ACTIVE'?{number:photo.drawing!.problems.filter(candidate=>candidate.archiveState==='ACTIVE'&&
+                        candidate.stableCode.localeCompare(problem.stableCode,undefined,{numeric:true})<=0).length}:{})} busy={busy}
                       onEdit={() => openProblem(photo.drawing!, problem)}
                       onArchive={() => setArchiveTarget({ kind: "PROBLEM", id: problem.id, restore: false })}
                       onRestore={() => setArchiveTarget({ kind: "PROBLEM", id: problem.id, restore: true })} />)}

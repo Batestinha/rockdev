@@ -1,0 +1,335 @@
+diff --git a/src/desktop/CMakeLists.txt b/src/desktop/CMakeLists.txt
+index a6db331..5ab568a 100644
+--- a/src/desktop/CMakeLists.txt
++++ b/src/desktop/CMakeLists.txt
+@@ -1095,7 +1095,7 @@ elseif(EMSCRIPTEN)
+ 
+ 	target_link_options(drawpile PUBLIC
+ 		-sMAXIMUM_MEMORY=4294967296
+-		-sEXPORTED_FUNCTIONS=_main,_drawpileMain,_drawpileInitScheduleSyncPersistentFileSystem,_drawpileFinishPersistentFileSystemSync,_drawpileHandleBrowserAuth,_drawpileHandleMouseLeave,_drawpileShouldPreventUnload,_drawpileTopomareInitialize,_drawpileTopomareCommand,_drawpileTopomareTranslate,_drawpileTopomareReady,stringToNewUTF8,UTF8ToString
++		-sEXPORTED_FUNCTIONS=_main,_drawpileMain,_drawpileInitScheduleSyncPersistentFileSystem,_drawpileFinishPersistentFileSystemSync,_drawpileHandleBrowserAuth,_drawpileHandleMouseLeave,_drawpileShouldPreventUnload,_drawpileTopomareInitialize,_drawpileTopomareCommand,_drawpileTopomareTranslate,_drawpileTopomarePresentation,_drawpileTopomareReady,stringToNewUTF8,UTF8ToString
+ 		--js-library "${CMAKE_CURRENT_SOURCE_DIR}/wasm/lib.js"
+ 		-lidbfs.js
+ 	)
+diff --git a/src/desktop/main.cpp b/src/desktop/main.cpp
+index 6c55afc..7a6267c 100644
+--- a/src/desktop/main.cpp
++++ b/src/desktop/main.cpp
+@@ -1078,6 +1078,16 @@ extern "C" void drawpileTopomareTranslate(int dx, int dy)
+ 	}
+ }
+ 
++extern "C" void drawpileTopomarePresentation(const char *json)
++{
++	if(!json) return;
++	QApplication *app = qApp;
++	if(app) for(QWidget *widget : app->topLevelWidgets()) {
++		if(MainWindow *mw = qobject_cast<MainWindow *>(widget))
++			mw->setTopomarePresentation(QByteArray(json));
++	}
++}
++
+ extern "C" int drawpileTopomareReady()
+ {
+ 	QApplication *app = qApp;
+diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
+index 8bd1526..6192711 100644
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -101,6 +101,11 @@
+ #include <QIcon>
+ #include <QImageReader>
+ #include <QImageWriter>
++#include <QPainterPath>
++#include <QJsonArray>
++#include <QJsonObject>
++#include <QFontMetricsF>
++#include <QtMath>
+ #include <QInputDialog>
+ #include <QJsonDocument>
+ #include <QKeySequence>
+@@ -123,6 +128,7 @@
+ #include <QTimer>
+ #include <QToolBar>
+ #include <QToolButton>
++#include <algorithm>
+ #include <QUrl>
+ #include <QVBoxLayout>
+ #include <QWindow>
+@@ -865,6 +871,154 @@ void MainWindow::handleMouseLeave()
+ 	dpApp().settings().trySubmit();
+ }
+ 
++#ifdef __EMSCRIPTEN__
++class TopomareRouteOverlay final : public QWidget {
++public:
++	TopomareRouteOverlay(view::CanvasWrapper *canvas, docks::ToolSettings *toolSettings, QWidget *parent)
++		: QWidget(parent), m_canvas(canvas), m_toolSettings(toolSettings)
++	{
++		setAttribute(Qt::WA_TransparentForMouseEvents);
++		setAttribute(Qt::WA_TranslucentBackground);
++		setAutoFillBackground(false);
++		setGeometry(parent->rect());
++		QTimer *timer = new QTimer(this);
++		timer->setInterval(350);
++		connect(timer, &QTimer::timeout, this, [this]() {
++			if(parentWidget()) setGeometry(parentWidget()->rect());
++			update();
++		});
++		timer->start();
++	}
++
++	void setLayers(const QVector<QPair<int, int>> &layers) {
++		m_layers = layers;
++		update();
++	}
++
++protected:
++	void paintEvent(QPaintEvent *) override {
++		canvas::CanvasModel *model = m_canvas->canvas();
++		if(!model || m_layers.isEmpty()) return;
++		canvas::PaintEngine *engine = model->paintEngine();
++		QImage photo = engine->getLayerImage(1).convertToFormat(QImage::Format_ARGB32);
++		if(photo.isNull() || qint64(photo.width()) * photo.height() > 20000000) return;
++		const QPointF origin = m_canvas->mapViewPointToCanvas(QPointF(0, 0));
++		const QPointF xAxis = m_canvas->mapViewPointToCanvas(QPointF(1, 0)) - origin;
++		const QPointF yAxis = m_canvas->mapViewPointToCanvas(QPointF(0, 1)) - origin;
++		bool invertible = false;
++		const QTransform canvasToView = QTransform(xAxis.x(), xAxis.y(), yAxis.x(), yAxis.y(),
++			origin.x(), origin.y()).inverted(&invertible);
++		if(!invertible) return;
++		const QVector<QColor> palette = {Qt::white, Qt::black, QColor(255,230,0), Qt::cyan, Qt::magenta};
++		QVector<QRgb> globalSamples;
++		const int stride = qMax(1, photo.width() * photo.height() / 3000);
++		for(int pixel = 0; pixel < photo.width() * photo.height(); pixel += stride)
++			globalSamples.append(photo.pixel(pixel % photo.width(), pixel / photo.width()));
++		const QColor preferred = strongest(palette, globalSamples);
++		if(m_toolSettings->foregroundColor() != preferred)
++			QTimer::singleShot(0, m_toolSettings, [settings = m_toolSettings, preferred]() {
++				settings->setForegroundColor(preferred);
++			});
++		QPainter painter(this);
++		painter.setRenderHint(QPainter::Antialiasing);
++		painter.setTransform(canvasToView);
++		for(const auto &entry : m_layers) {
++			const int layerId = entry.first, number = entry.second;
++			const QRect bounds = engine->viewCanvasState().layerBounds(layerId, false).intersected(photo.rect());
++			if(bounds.isEmpty()) continue;
++			QImage route = engine->getLayerImage(layerId, bounds).convertToFormat(QImage::Format_ARGB32);
++			if(route.size() != bounds.size()) continue;
++			QVector<QRgb> samples;
++			int lastY = -1, lastX = 0;
++			for(int y = 0; y < route.height(); ++y) {
++				int sumX = 0, countX = 0;
++				for(int x = 0; x < route.width(); ++x) {
++					if(qAlpha(route.pixel(x,y)) == 0) continue;
++					sumX += x; ++countX;
++					if(samples.size() < 3000) samples.append(photo.pixel(bounds.x()+x,bounds.y()+y));
++				}
++				if(countX) {lastY = y; lastX = sumX / countX;}
++			}
++			if(lastY < 0) continue;
++			const QColor color = score(preferred,samples) >= 3 ? preferred : strongest(palette,samples);
++			QImage overlay(route.size(), QImage::Format_ARGB32_Premultiplied);
++			overlay.fill(Qt::transparent);
++			for(int y = 0; y < route.height(); ++y) {
++				const QRgb *source = reinterpret_cast<const QRgb *>(route.constScanLine(y));
++				QRgb *target = reinterpret_cast<QRgb *>(overlay.scanLine(y));
++				for(int x = 0; x < route.width(); ++x) {
++					const int alpha = qAlpha(source[x]);
++					target[x] = qRgba(color.red()*alpha/255,color.green()*alpha/255,
++						color.blue()*alpha/255,alpha);
++				}
++			}
++			painter.drawImage(bounds.topLeft(),overlay);
++			const int size = qBound(16, qRound(qMin(photo.width(),photo.height())*0.045), 42);
++			QFont font = painter.font(); font.setBold(true); font.setPixelSize(size);
++			const QPointF anchor(bounds.x()+lastX,bounds.y()+lastY);
++			const QString value = QString::number(number);
++			const qreal textWidth = QFontMetricsF(font).horizontalAdvance(value);
++			const qreal labelX = qBound(qreal(2), anchor.x()+size*0.45,
++				qreal(photo.width())-textWidth-2);
++			const qreal labelY = qBound(qreal(size+2), anchor.y(), qreal(photo.height()-2));
++			QPainterPath path; path.addText(QPointF(labelX,labelY),font,value);
++			const QColor outline = luminance(color) > 0.45 ? Qt::black : Qt::white;
++			painter.setPen(QPen(outline,qMax(3.0,size*0.17),Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
++			painter.setBrush(color); painter.drawPath(path);
++		}
++	}
++
++private:
++	static double luminance(const QColor &color) {
++		auto channel=[](int value) {const double n=value/255.0; return n<=0.04045 ? n/12.92 : qPow((n+0.055)/1.055,2.4);};
++		return 0.2126*channel(color.red())+0.7152*channel(color.green())+0.0722*channel(color.blue());
++	}
++	static double score(const QColor &color,const QVector<QRgb> &samples) {
++		if(samples.isEmpty()) return 0;
++		QVector<double> ratios; ratios.reserve(samples.size());
++		const double foreground=luminance(color);
++		for(QRgb pixel:samples) {const double background=luminance(QColor::fromRgb(pixel));
++			ratios.append((qMax(foreground,background)+0.05)/(qMin(foreground,background)+0.05));}
++		std::sort(ratios.begin(),ratios.end());
++		return 0.8*ratios[(ratios.size()-1)/10]+0.2*ratios[(ratios.size()-1)/2];
++	}
++	static QColor strongest(const QVector<QColor> &palette,const QVector<QRgb> &samples) {
++		QColor best=palette.first(); double bestScore=-1;
++		for(const QColor &color:palette) {const double value=score(color,samples);
++			if(value>bestScore) {best=color;bestScore=value;}}
++		return best;
++	}
++	view::CanvasWrapper *m_canvas;
++	docks::ToolSettings *m_toolSettings;
++	QVector<QPair<int,int>> m_layers;
++};
++
++void MainWindow::setTopomarePresentation(const QByteArray &json)
++{
++	const QJsonDocument document = QJsonDocument::fromJson(json);
++	if(!m_topomareScopedMode || !document.isArray()) return;
++	const QJsonArray input=document.array();
++	if(input.isEmpty() || input.size()>1000) return;
++	QVector<QPair<int,int>> layers;
++	QSet<int> seen;
++	for(const QJsonValue &value:input) {
++		if(!value.isObject()) return;
++		const QJsonObject object=value.toObject();
++		if(object.size()!=2 || !object.value("layerId").isDouble() || !object.value("number").isDouble()) return;
++		const int layerId=object.value("layerId").toInt(),number=object.value("number").toInt();
++		if(layerId<2 || layerId>8388607 || number<1 || number>1000 || seen.contains(layerId) ||
++			object.value("layerId").toDouble()!=layerId || object.value("number").toDouble()!=number) return;
++		seen.insert(layerId); layers.append(qMakePair(layerId,number));
++	}
++	if(!m_topomareOverlay) {
++		auto *overlay=new TopomareRouteOverlay(m_canvasView,m_dockToolSettings,m_canvasView->viewWidget()->viewport());
++		m_topomareOverlay=overlay;
++		overlay->show(); overlay->raise();
++	}
++	static_cast<TopomareRouteOverlay *>(m_topomareOverlay)->setLayers(layers);
++}
++#endif
++
+ void MainWindow::enableTopomareScopedMode()
+ {
+ 	if(m_topomareScopedMode) {
+diff --git a/src/desktop/mainwindow.h b/src/desktop/mainwindow.h
+index 1a4c027..6197542 100644
+--- a/src/desktop/mainwindow.h
++++ b/src/desktop/mainwindow.h
+@@ -121,6 +121,7 @@ public:
+ 	void enableTopomareScopedMode();
+ 	void handleTopomareCommand(int command);
+ 	void handleTopomareTranslation(int viewDx, int viewDy);
++	void setTopomarePresentation(const QByteArray &json);
+ 	bool isTopomareReady() const;
+ #endif
+ 
+@@ -511,6 +512,9 @@ private:
+ 	view::Lock *m_viewLock;
+ 	widgets::CanvasFrame *m_canvasFrame;
+ 	view::CanvasWrapper *m_canvasView;
++#ifdef __EMSCRIPTEN__
++	QWidget *m_topomareOverlay = nullptr;
++#endif
+ 
+ 	widgets::ViewStatusBar *m_viewStatusBar;
+ 	QLabel *m_lockstatus;
+diff --git a/src/desktop/wasm/init.js b/src/desktop/wasm/init.js
+index 5347b59..a65d8d3 100644
+--- a/src/desktop/wasm/init.js
++++ b/src/desktop/wasm/init.js
+@@ -282,7 +282,8 @@ import {
+   }
+ 
+   function registerMessageHandler(
+-    drawpileHandleBrowserAuth,
++    config,
++    launch,
+     stringToNewUTF8,
+     UTF8ToString,
+   ) {
+@@ -292,9 +293,19 @@ import {
+       if (iframe?.contentWindow) {
+         const message = trustedTopomareAuthResult(event, iframe.contentWindow);
+         if (message?.type === "auth-username-selected") {
+-          drawpileHandleBrowserAuth(1, stringToNewUTF8(message.username));
++          config._drawpileHandleBrowserAuth(1, stringToNewUTF8(message.username));
+         } else if (message?.type === "auth-identified") {
+-          drawpileHandleBrowserAuth(2, stringToNewUTF8(message.token));
++          const presentation=message.presentation;
++          if(presentation.launchId!==launch.launchId || presentation.targetProblemId!==launch.problemId ||
++              !presentation.layers.some(layer=>layer.problemId===launch.problemId&&layer.stableCode===launch.stableCode) ||
++              new Set(presentation.layers.map(layer=>layer.layerId)).size!==presentation.layers.length) return;
++          const sorted=[...presentation.layers].sort((a,b)=>Number(a.stableCode.slice(1))-Number(b.stableCode.slice(1)));
++          const target=sorted.find(layer=>layer.problemId===launch.problemId);
++          document.querySelector('#topomare-problem-title').textContent=`${target.presentationName} · ${sorted.indexOf(target)+1}`;
++          document.title=target.presentationName;
++          config._drawpileTopomarePresentation(stringToNewUTF8(JSON.stringify(sorted.map((layer,index)=>({
++            layerId:layer.layerId,number:index+1})))));
++          config._drawpileHandleBrowserAuth(2, stringToNewUTF8(message.token));
+           loginModal.remove();
+         }
+       }
+@@ -491,7 +502,8 @@ import {
+         config._drawpileHandleMouseLeave,
+       );
+       registerMessageHandler(
+-        config._drawpileHandleBrowserAuth,
++        config,
++        launch,
+         config.stringToNewUTF8,
+         config.UTF8ToString,
+       );
+diff --git a/src/desktop/wasm/topomare-policy.mjs b/src/desktop/wasm/topomare-policy.mjs
+index d61b421..09d6888 100644
+--- a/src/desktop/wasm/topomare-policy.mjs
++++ b/src/desktop/wasm/topomare-policy.mjs
+@@ -106,11 +106,22 @@ export function trustedTopomareAuthResult(event, iframeWindow) {
+     });
+   }
+   if (
+-    isExactObject(value, ["type", "token"]) &&
++    isExactObject(value, ["type", "token", "presentation"]) &&
+     value.type === "auth-identified" &&
+-    isBoundedString(value.token, 1, 16_384)
++    isBoundedString(value.token, 1, 16_384) &&
++    isExactObject(value.presentation,["schemaVersion","contract","launchId","targetProblemId","layers"]) &&
++    value.presentation.schemaVersion === 1 &&
++    value.presentation.contract === "topomare.rockdev.editor-presentation.v1" &&
++    UUID_PATTERN.test(value.presentation.launchId) && UUID_PATTERN.test(value.presentation.targetProblemId) &&
++    Array.isArray(value.presentation.layers) && value.presentation.layers.length > 0 &&
++    value.presentation.layers.length <= 1000 &&
++    value.presentation.layers.every((layer) =>
++      isExactObject(layer,["problemId","layerId","stableCode","presentationName"]) &&
++      UUID_PATTERN.test(layer.problemId) && Number.isInteger(layer.layerId) && layer.layerId>=2 &&
++      layer.layerId<=8388607 && STABLE_CODE_PATTERN.test(layer.stableCode) &&
++      isBoundedString(layer.presentationName,1,260))
+   ) {
+-    return Object.freeze({ type: "auth-identified", token: value.token });
++    return Object.freeze({ type: "auth-identified", token: value.token, presentation:value.presentation });
+   }
+   return undefined;
+ }
+diff --git a/src/desktop/wasm/topomare-policy.test.mjs b/src/desktop/wasm/topomare-policy.test.mjs
+index 9a1d8d9..a11fef1 100644
+--- a/src/desktop/wasm/topomare-policy.test.mjs
++++ b/src/desktop/wasm/topomare-policy.test.mjs
+@@ -65,7 +65,10 @@ test("auth result accepts only exact source, origin, and message shapes", () =>
+     type: "auth-username-selected",
+     username: USERNAME,
+   };
+-  const identifiedMessage = { type: "auth-identified", token: "signed-token" };
++  const presentation={schemaVersion:1,contract:'topomare.rockdev.editor-presentation.v1',
++    launchId:LAUNCH,targetProblemId:PROBLEM,layers:[{problemId:PROBLEM,layerId:2,
++      stableCode:CODE,presentationName:'Problem R014'}]};
++  const identifiedMessage = { type: "auth-identified", token: "signed-token",presentation };
+   assert.deepEqual(
+     trustedTopomareAuthResult(
+       { origin: "https://rockdev.topomare.de", source, data: usernameMessage },
+@@ -88,6 +91,7 @@ test("auth result accepts only exact source, origin, and message shapes", () =>
+     { origin: "https://rockdev.topomare.de", source, data: { ...usernameMessage, username: "invalid" } },
+     { origin: "https://rockdev.topomare.de", source, data: { ...identifiedMessage, avatar: true } },
+     { origin: "https://rockdev.topomare.de", source, data: { ...identifiedMessage, token: "" } },
++    { origin: "https://rockdev.topomare.de", source, data: { ...identifiedMessage, presentation:{...presentation,layers:[]} } },
+   ]) {
+     assert.equal(trustedTopomareAuthResult(event, source), undefined);
+   }

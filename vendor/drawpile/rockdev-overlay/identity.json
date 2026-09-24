@@ -20,6 +20,10 @@
     {
       "path": "scoped-editor.patch",
       "sha256": "9991fa19e5d17fc1204d1388185ce545cb3f2abd79c098495385c5d8a1b7d6f2"
+    },
+    {
+      "path": "automatic-route-presentation.patch",
+      "sha256": "f16ae112826a3c17dc61bca424f6a27aa317f3446d6ca350da60045f6de99724"
     }
   ],
   "ownership": "ROCKDEV",
@@ -30,6 +34,7 @@
     "acl-replay-hooks",
     "native-export-policy-verification",
     "non-freezing-revision-checkpoint",
-    "scoped-editor-server-enforcement"
+    "scoped-editor-server-enforcement",
+    "automatic-route-presentation"
   ]
 }

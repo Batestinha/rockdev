@@ -123,7 +123,8 @@ interface RevisionAttemptRow {
 const OutboxPayloadSchema = z.object({
   drawingDocumentId: UuidSchema,
   requestedBy: UuidSchema,
-  reason: z.enum(["LAST_HUMAN_EDITOR_LEFT", "METADATA_CHANGED", "LIFECYCLE_CHANGED", "WATCHDOG_RELEASE"]),
+  reason: z.enum(["LAST_HUMAN_EDITOR_LEFT", "METADATA_CHANGED", "LIFECYCLE_CHANGED", "WATCHDOG_RELEASE",
+    "PRESENTATION_UPGRADED"]),
   idempotencyKey: z.string().min(1).max(255),
 }).strict();
 

@@ -8,6 +8,7 @@ import {
   RockdevEditorLaunchRequestSchema,
   RockdevEditorLaunchResponseSchema,
   RockdevEditorLeaseStatusSchema,
+  RockdevEditorPresentationSchema,
   RockdevPlaceMediaResponseV4Schema,
   RockdevTopoStartResponseV2Schema,
   RockdevPreviewAuthorizationResponseSchema,
@@ -396,6 +397,28 @@ export class RockdevTopoWorkflowService {
       }
       throw error;
     } finally { client.release(); }
+  }
+
+  async editorPresentation(actorUserIdInput:string,launchIdInput:string){
+    const actorUserId=UuidSchema.parse(actorUserIdInput),launchId=UuidSchema.parse(launchIdInput);
+    const rows=await this.pool.query<{target_problem_id:string;problem_id:string;drawpile_layer_id:string;
+      stable_code:string;problem_name:string|null}>(`
+      SELECT launch.topo_line_id target_problem_id,line.id problem_id,line.drawpile_layer_id,
+        line.stable_code,line.problem_name
+      FROM rockdev.topo_editor_launches launch
+      JOIN rockdev.topo_lines line ON line.drawing_document_id=launch.drawing_document_id
+      WHERE launch.id=$1 AND launch.actor_user_id=$2 AND launch.cancelled_at IS NULL
+        AND launch.expires_at>clock_timestamp() AND line.state='ACTIVE' AND line.archived_at IS NULL
+        AND line.drawpile_layer_id IS NOT NULL
+      ORDER BY line.stable_code
+    `,[launchId,actorUserId]);
+    if(!rows.rows.length||!rows.rows.some(row=>row.problem_id===row.target_problem_id))
+      throw new RockdevPhotoPolicyError('editor_launch_expired','Editor launch is no longer active');
+    return RockdevEditorPresentationSchema.parse({schemaVersion:1,contract:'topomare.rockdev.editor-presentation.v1',
+      launchId,targetProblemId:rows.rows[0]!.target_problem_id,layers:rows.rows.map(row=>({
+        problemId:row.problem_id,layerId:Number(row.drawpile_layer_id),stableCode:row.stable_code,
+        presentationName:rockdevProblemPresentationName(row.problem_name,row.stable_code),
+      }))});
   }
 
   async editorStatus(problemIdInput: string) {

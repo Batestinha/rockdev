@@ -1688,6 +1688,14 @@ export function createServer(input: {
       catch(error){return domainError(error,reply);}
     }));
 
+  server.get("/v6/rockdev/editor-launches/:launchId/presentation",async(request,reply)=>
+    authorized(request,reply,"rockdev.topo.draw",async(actor,credential)=>{
+      if(credential.kind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
+      const {launchId}=z.object({launchId:UuidSchema}).strict().parse(request.params);
+      try{return await topoWorkflows.editorPresentation(actor.topomareUserId,launchId);}
+      catch(error){return domainError(error,reply);}
+    }));
+
   server.get("/v6/rockdev/topo-problems/:problemId/editor-lease", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async () => {
       const {problemId}=ProblemParamsSchema.parse(request.params) as {problemId:string};

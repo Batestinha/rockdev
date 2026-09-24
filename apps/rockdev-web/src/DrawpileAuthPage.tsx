@@ -2,6 +2,7 @@ import {
   DrawpileExternalAuthResponseSchema,
   DrawpileIdentifiedMessageSchema,
   DrawpileIdentityResponseSchema,
+  RockdevEditorPresentationSchema,
   DrawpileUsernameSelectedMessageSchema,
 } from "@topomare/rockdev-contracts";
 import { apiRequest, type BrowserSession } from "@topomare/rockdev-web-ui";
@@ -84,9 +85,15 @@ export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
               const result = DrawpileExternalAuthResponseSchema.parse(await response.json());
               if (!lifetime.isActive()) return;
               if (result.status === "auth") {
+                const presentationResponse=await apiRequest(
+                  `/v6/rockdev/editor-launches/${encodeURIComponent(launchId)}/presentation`,
+                  {signal:lifetime.signal});
+                if(!presentationResponse.ok)throw new Error('Problem layers could not be loaded. Reopen the editor from Rockdev.');
+                const presentation=RockdevEditorPresentationSchema.parse(await presentationResponse.json());
                 const identified = DrawpileIdentifiedMessageSchema.parse({
                   type: "auth-identified",
                   token: result.token,
+                  presentation,
                 });
                 complete.current = true;
                 parent.postMessage(identified, origin);

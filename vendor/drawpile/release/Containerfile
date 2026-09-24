@@ -13,6 +13,7 @@ COPY vendor/drawpile/rockdev-overlay/integration.patch /tmp/rockdev-integration.
 COPY vendor/drawpile/rockdev-overlay/contribution-replay.patch /tmp/rockdev-contribution-replay.patch
 COPY vendor/drawpile/rockdev-overlay/revision-checkpoint.patch /tmp/rockdev-revision-checkpoint.patch
 COPY vendor/drawpile/rockdev-overlay/scoped-editor.patch /tmp/rockdev-scoped-editor.patch
+COPY vendor/drawpile/rockdev-overlay/automatic-route-presentation.patch /tmp/rockdev-automatic-route-presentation.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
@@ -21,8 +22,11 @@ RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-revision-checkpoint.patch \
     && git apply --check /tmp/rockdev-scoped-editor.patch \
     && git apply /tmp/rockdev-scoped-editor.patch \
+    && git apply --check /tmp/rockdev-automatic-route-presentation.patch \
+    && git apply /tmp/rockdev-automatic-route-presentation.patch \
     && rm /tmp/rockdev-integration.patch /tmp/rockdev-contribution-replay.patch \
-      /tmp/rockdev-revision-checkpoint.patch /tmp/rockdev-scoped-editor.patch
+      /tmp/rockdev-revision-checkpoint.patch /tmp/rockdev-scoped-editor.patch \
+      /tmp/rockdev-automatic-route-presentation.patch
 
 FROM integrated-source AS server-build
 RUN --network=none cmake --preset linux-release-qt5-server-make \
