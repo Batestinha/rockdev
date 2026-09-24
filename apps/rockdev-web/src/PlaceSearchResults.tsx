@@ -19,6 +19,7 @@ export function geographicResultContext(entry: GeographicSearchEntry): string {
 export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online, offlinePlaces, refreshVersion,
   onSelectPlace, onSelectGeographic, ancestorPlaceId, description, limit = 25, initialScope, proximity,
   characteristicFilters=[],
+  geographicOnly=false,
 }: {
   q: string; kind: RockdevPlaceKind | undefined; lifecycle: RockdevPlaceLifecycle | undefined; includeArchived: boolean;
   online:boolean;offlinePlaces:RockdevPlaceV5[]|undefined;refreshVersion:number;characteristicFilters?:PlaceCharacteristicFilter[];
@@ -26,6 +27,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
   onSelectGeographic?: (entry: GeographicSearchEntry) => void;
   ancestorPlaceId?: string; description?: string; limit?: number;
   initialScope?:RockdevSearchQueryV6["scope"];proximity?:{longitude:number;latitude:number};
+  geographicOnly?:boolean;
 }) {
   const canSearchGeography = !!onSelectGeographic && !ancestorPlaceId;
   const searchId = useId();
@@ -35,7 +37,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
   const [geographicCursors, setGeographicCursors] = useState<(string | undefined)[]>([undefined]);
   const [revision, setRevision] = useState(0);
   const rockdevCursor = rockdevCursors.at(-1), geographicCursor = geographicCursors.at(-1);
-  const actualScope = canSearchGeography ? scope : "ROCKDEV";
+  const actualScope = geographicOnly?"GEOGRAPHIC":canSearchGeography ? scope : "ROCKDEV";
   // Keep one ranking origin while paging or locating a result. Moving the map
   // should not reorder the open results or invalidate their cursor.
   const rankingKey=JSON.stringify([q,kind,lifecycle,includeArchived,characteristicFilters,actualScope,online,refreshVersion,ancestorPlaceId,limit,revision]);
@@ -68,7 +70,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, online
         aria-label={"Next " + group + " results"}>Next</Button></Space>;
   };
   return <section aria-label="Place search results" style={{ marginBottom: 16 }} aria-busy={loading}>
-    {canSearchGeography?<Segmented aria-label="Search scope" value={scope} onChange={value=>setScope(value as RockdevSearchQueryV6["scope"])}
+    {canSearchGeography&&!geographicOnly?<Segmented aria-label="Search scope" value={scope} onChange={value=>setScope(value as RockdevSearchQueryV6["scope"])}
       options={[{ label: "All", value: "ALL" }, { label: "Rockdev", value: "ROCKDEV" }, { label: "Places & POIs", value: "GEOGRAPHIC" }]}/> : null}
     <Typography.Paragraph>{description ?? (online
       ? "Search Rockdev records and places across Portugal. Select a result to locate it."

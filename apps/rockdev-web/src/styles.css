@@ -75,6 +75,20 @@ body {
 
 .rockdev-results { position: sticky; top: 12px; min-width: 0; }
 .rockdev-tool-rail { max-height: calc(100dvh - 190px); overflow-x: hidden; overflow-y: auto; min-width: 0; padding: 12px; background: #fff; border-radius: 12px; }
+@media (min-width: 801px) {
+  .rockdev-map-workspace.place-inventory-mode .rockdev-tool-rail {
+    position: sticky;
+    top: 12px;
+    height: calc(100dvh - 24px);
+    max-height: calc(100dvh - 24px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+.characteristic-filter-list { display: grid; gap: 8px; width: min(320px, 80vw); max-height: 65dvh; overflow-y: auto; }
+.characteristic-filter-entry { display: grid; gap: 4px; padding-bottom: 8px; border-bottom: 1px solid #e5ebe7; }
+.characteristic-filter-entry label { display: grid; gap: 3px; }
+.unified-browse-tree-row { padding-block: 2px; border-bottom: 1px solid #edf1ee; }
 .workspace-panel-launcher { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .rockdev-tool-rail:has(> .workspace-detail-panel:not([hidden])) > :not(.workspace-detail-panel) { display: none; }
 .workspace-detail-panel[hidden] { display: none; }

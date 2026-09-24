@@ -27,6 +27,9 @@ import {
   RockdevPlaceViewportQuerySchema,
   RockdevRegionCreateV2RequestSchema,
   RockdevBrowseQuerySchema,
+  RockdevBrowseQueryV2Schema,
+  RockdevBrowsePageV2Schema,
+  RockdevPlaceViewportQueryV7Schema,
   RockdevBrowsePathPageSchema,
   RockdevBrowseTreeChildrenQuerySchema,
   RockdevBrowseTreePageSchema,
@@ -86,6 +89,32 @@ export async function loadBrowsePaths(input:unknown,signal?:AbortSignal) {
   for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,String(value));
   const response=await request(`/v6/rockdev/browse/paths?${parameters}`,signal?{signal}:{});
   return RockdevBrowsePathPageSchema.parse(await placeResponseJson(response,16*1_048_576));
+}
+
+export async function loadUnifiedBrowse(input:unknown,signal?:AbortSignal){
+  const query=RockdevBrowseQueryV2Schema.parse(input),parameters=new URLSearchParams();
+  for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,
+    key==="characteristicFilters"?JSON.stringify(value):String(value));
+  const response=await request(`/v7/rockdev/browse?${parameters}`,signal?{signal}:{});
+  const page=RockdevBrowsePageV2Schema.parse(await placeResponseJson(response,16*1_048_576));
+  if(page.mode!==query.mode)throw new Error("Browse response belongs to a different mode");
+  return page;
+}
+
+export async function loadUnifiedSearch(input:unknown,signal?:AbortSignal){
+  const query=RockdevBrowseQueryV2Schema.parse(input),parameters=new URLSearchParams();
+  for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,
+    key==="characteristicFilters"?JSON.stringify(value):String(value));
+  const response=await request(`/v7/rockdev/search?${parameters}`,signal?{signal}:{});
+  return RockdevBrowsePageV2Schema.parse(await placeResponseJson(response,16*1_048_576));
+}
+
+export async function loadFilteredPlaceViewport(input:unknown,signal?:AbortSignal){
+  const query=RockdevPlaceViewportQueryV7Schema.parse(input),parameters=new URLSearchParams();
+  for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,
+    key==="characteristicFilters"?JSON.stringify(value):String(value));
+  const response=await request(`/v7/rockdev/places/viewport?${parameters}`,signal?{signal}:{});
+  return RockdevPlaceFeedResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function loadBrowseTreeChildren(input:unknown,signal?:AbortSignal) {

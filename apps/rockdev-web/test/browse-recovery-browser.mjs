@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { mkdtemp, readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { build } from 'esbuild';
-import { RockdevBrowsePathPageSchema, RockdevBrowseTreePageSchema, RockdevPlaceMediaResponseV4Schema, RockdevProblemUpdateRequestV2Schema, RockdevArchiveRequestSchema } from '@topomare/rockdev-contracts';
+import { RockdevBrowsePageV2Schema, RockdevPlaceMediaResponseV4Schema, RockdevProblemUpdateRequestV2Schema, RockdevArchiveRequestSchema } from '@topomare/rockdev-contracts';
 
 const root = path.resolve(import.meta.dirname, '../../..');
 const output = path.resolve(process.argv[2] ?? '/tmp/rockdev-browse-recovery');
@@ -67,16 +67,18 @@ const server = createServer(async (request, response) => {
     // Each page and media/preview boundary fails once, then really recovers.
     if (counts[key] === 1) return send({ error: 'provider_invalid', message: 'Synthetic integration rejection' }, 503);
     const second = url.searchParams.has('cursor'), index = second ? 1 : 0;
-    if (url.pathname.endsWith('/browse/paths')) return send(RockdevBrowsePathPageSchema.parse({
-      schemaVersion: 1, contract: 'topomare.rockdev.browse-path-page.v1', nextCursor: second ? null : 'page-two',
-      rows: [{ rowId: ids[index], region: null, area: null, sector: null, boulder: { id: ids[index], name: `Root ${index + 1}` },
-        photo: null, problem: null, lifecycleState: 'DEVELOPMENT_ADVANCED', geology: null, provenance: 'DIRECT', lastEditedAt: time }],
-    }));
-    if (url.pathname.endsWith('/browse/tree-children')) return send(RockdevBrowseTreePageSchema.parse({
-      schemaVersion: 1, contract: 'topomare.rockdev.browse-tree-page.v1', nextCursor: second ? null : 'page-two',
-      children: [{ id: ids[index], kind: 'BOULDER', name: `Root ${index + 1}`, archiveState: 'ACTIVE', hasChildren: true,
-        photoCount: 1, problemCount: 0, archivedProblemCount: 0 }],
-    }));
+    if (url.pathname.endsWith('/browse')) {
+      const mode=url.searchParams.get('mode')??'TREE';
+      const entries=second?[{id:ids[1],name:'Root 2'}]:Array.from({length:100},(_,number)=>({
+        id:`11111111-1111-4111-8111-${String(number+1).padStart(12,'0')}`,name:`Root ${String(number+1).padStart(3,'0')}`}));
+      return send(RockdevBrowsePageV2Schema.parse({schemaVersion:2,contract:'topomare.rockdev.browse-page.v2',mode,
+        nextCursor:second?null:'page-two',filterCatalogVersion:1,nodes:entries.map(({id,name})=>({
+          nodeId:`place:${id}`,parentNodeId:'branch:ungrouped',kind:'BOULDER',name,
+          path:[{nodeId:'branch:ungrouped',name:'Ungrouped',kind:'BRANCH'},
+            {nodeId:`place:${id}`,name,kind:'BOULDER'}],placeId:id,candidateId:null,photoId:null,problemId:null,
+          mapPlaceId:id,stage:'DEVELOPMENT_ADVANCED',archiveState:'ACTIVE',lastEditedAt:time,
+          grade:null,description:null,characteristics:[],matched:true,hasChildren:true}))}));
+    }
     if (url.pathname.endsWith('/media')) return send(RockdevPlaceMediaResponseV4Schema.parse({
       schemaVersion: 4, contract: 'topomare.rockdev.place-media.v4', placeId: ids[1], scopeKind: 'BOULDER', acceptsNewBoulderMedia: true,
       capabilities: { canAddBoulder: false, canAddPhoto: false, canDrawTopo: true, canCurateCatalog: false },
@@ -134,18 +136,21 @@ try {
     if (target) { pending.delete(message.id); message.error ? target.reject(new Error(JSON.stringify(message.error))) : target.resolve(message.result); }
     if (message.method === 'Runtime.exceptionThrown') errors.push(JSON.stringify(message.params.exceptionDetails));
   });
-  await cdp('Runtime.enable'); await cdp('Page.enable'); await cdp('Page.navigate', { url: base });
+  await cdp('Runtime.enable'); await cdp('Page.enable');
+  await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:800,deviceScaleFactor:1,mobile:false});
+  await cdp('Page.navigate', { url: base });
   await eventually(() => has('Browse unavailable'));
   assert.equal(await evaluate(`document.querySelectorAll('.ant-skeleton').length`), 0, 'Failure must end the loading placeholder');
-  await click('Retry'); await eventually(() => has('Root 1'));
-  await click('Load more paths'); await eventually(() => has('Browse unavailable'));
+  await click('Retry'); await eventually(() => has('Root 001'));
+  await click('Load more results'); await eventually(() => has('Browse unavailable'));
   await click('Retry'); await eventually(() => has('Root 2'));
-  assert.equal(await evaluate(`document.querySelectorAll('.ant-table-row').length`), 2, 'Retry must preserve the cursor without duplicating rows');
-  await click('Tree'); await eventually(() => has('Tree branch unavailable'));
-  await click('Retry'); await eventually(() => has('Root 1'));
-  await click('Load more children'); await eventually(() => has('Tree branch unavailable'));
-  await click('Retry'); await eventually(() => has('Root 2'));
-  await click('▸ Root 2'); await eventually(() => has('Synthetic integration rejection'));
+  assert.equal(await evaluate(`document.querySelectorAll('.ant-table-row').length`), 101, 'Retry must preserve the cursor without duplicating rows');
+  await click('Tree'); await eventually(() => has('Ungrouped'));
+  await click('Load more results'); await eventually(() => has('Root 2'));
+  await evaluate('window.scrollTo(0,document.body.scrollHeight)');
+  assert.equal(await evaluate(`(() => {const panel=document.querySelector('.place-inventory-mode .rockdev-tool-rail');return panel&&Math.abs(panel.getBoundingClientRect().top-12)<4&&panel.scrollHeight>=panel.clientHeight;})()`),true,
+    'The Browse side panel stays reachable after scrolling a long list');
+  await click('Root 2'); await eventually(() => has('Synthetic integration rejection'));
   assert.equal(await has('No photos'), false, 'Failed media is not a successful empty collection');
   await click('Retry'); await eventually(() => has('Preview unavailable'));
   await click('Retry preview'); await eventually(() => evaluate(`Boolean(document.querySelector('img.boulder-photo')?.complete)`));
@@ -166,7 +171,7 @@ try {
   assert.equal(writes.length,6);
   assert.deepEqual(errors, []);
   await writeFile(path.join(run, 'report.json'), JSON.stringify({ passed: true, requests, writes, checks: [
-    'flat recovery', 'flat pagination recovery', 'tree recovery', 'tree pagination recovery', 'standalone boulder media recovery', 'preview recovery', 'problem edit recovery', 'problem archive and restore', 'topo archive and restore',
+    'flat recovery', 'flat pagination recovery', 'tree and flat parity', 'sticky long-list side panel', 'standalone boulder media recovery', 'preview recovery', 'problem edit recovery', 'problem archive and restore', 'topo archive and restore',
   ] }, null, 2) + '\n');
   process.stdout.write(JSON.stringify({ passed: true, report: path.join(run, 'report.json'), requests: requests.length }) + '\n');
 } catch (error) {

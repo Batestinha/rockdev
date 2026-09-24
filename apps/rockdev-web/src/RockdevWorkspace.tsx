@@ -21,7 +21,7 @@ import {DgtAcquisitionPanel} from './DgtAcquisitionPanel.js';
 import {NationalDetectorAdminPanel} from './NationalDetectorAdminPanel.js';
 import type {DiscoveryCoverageMode} from '@topomare/rockdev-contracts';
 import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
-import {matchesCharacteristicFilters,RockdevPlaceV5Schema} from "@topomare/rockdev-contracts";
+import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,RockdevPlaceV5Schema} from "@topomare/rockdev-contracts";
 import type {
   DiscoveryCandidate,
   DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,
@@ -36,7 +36,7 @@ import type {
   RockdevPlaceV5,
   RockdevPlaceV4,
   GeographicSearchEntry,
-  PlaceCharacteristicFilter,
+  CharacteristicFilterQueryV2,
 } from "@topomare/rockdev-contracts";
 import {DiscoveryProgressPanel} from './DiscoveryProgressPanel.js';
 import {DiscoveryScanControls} from './DiscoveryScanControls.js';
@@ -104,6 +104,8 @@ import { RockdevOfflineHierarchyBatch } from "./RockdevOfflineHierarchyBatch.js"
 import { PlaceSearchResults, geographicResultContext } from "./PlaceSearchResults.js";
 import { visibleOfflinePlaces } from "./hierarchy-model.js";
 import {PlaceInventory} from "./PlaceInventory.js";
+import {CharacteristicFilterControl} from "./CharacteristicFilterControl.js";
+import {UnifiedSearchResults} from "./UnifiedSearchResults.js";
 import {workspaceDisplayCatalog} from './workspace-map-layers.js';
 import {readWorkspaceLocation,writeWorkspaceLocation,type BrowseArchive,type BrowseMode,type BrowseSort,type MainView} from './workspace-location.js';
 import {inspectMapLayer} from './useMapLayers.js';
@@ -122,7 +124,7 @@ import {
   createBoulder,
   deletePlace,
   loadParentCandidates,
-  loadPlaceViewport,
+  loadFilteredPlaceViewport,
   renamePlace,
   transitionPlace,
   loadRockdevBootstrap,
@@ -234,17 +236,15 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [placeTab,setPlaceTab]=useState(()=>initialLocation().tab);
   const [legendOpen,setLegendOpen]=useState(false);
   const [query, setQuery] = useState("");
-  const [placeKind,setPlaceKind]=useState<RockdevPlaceKind>();
-  const [inventoryKind,setInventoryKind]=useState<RockdevPlaceKind|'LOW_CLIFF'|'CLIFF_TO_APRON'>();
+  const [inventoryKind,setInventoryKind]=useState<RockdevPlaceKind|'LOW_CLIFF'|'CLIFF_TO_APRON'|'PHOTO'|'PROBLEM'|'CANDIDATE'>();
   const [inventoryLifecycle,setInventoryLifecycle]=useState<RockdevPlaceLifecycle|'UNREVIEWED'|'ARCHIVED'>();
   const [includeArchived,setIncludeArchived]=useState(()=>['ARCHIVED','ALL'].includes(initialLocation().browseArchive??''));
-  const [browseMode,setBrowseMode]=useState<BrowseMode>(()=>initialLocation().browseMode??'flat');
+  const [browseMode,setBrowseMode]=useState<BrowseMode>(()=>initialLocation().browseMode??'tree');
   const [browseSort,setBrowseSort]=useState<BrowseSort>(()=>initialLocation().browseSort??'path');
   const [browseArchive,setBrowseArchive]=useState<BrowseArchive>(()=>initialLocation().browseArchive??'ACTIVE');
   const [browseBoulder,setBrowseBoulder]=useState<string|undefined>(()=>initialLocation().boulder);
-  const [mapTideOnly,setMapTideOnly]=useState(false),[mapUsableTideHeight,setMapUsableTideHeight]=useState<number>();
-  const mapCharacteristicFilters=useMemo<PlaceCharacteristicFilter[]>(()=>mapTideOnly?[{key:"TIDE_DEPENDENT",
-    ...(mapUsableTideHeight!==undefined?{usableAtHeightMetres:mapUsableTideHeight}:{})}]:[],[mapTideOnly,mapUsableTideHeight]);
+  const [characteristicFilters,setCharacteristicFilters]=useState<CharacteristicFilterQueryV2>([]);
+  const unavailableOfflineFilter=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||browseArchive!=='ACTIVE';
   const [selectedPlaceRecord,setSelectedPlaceRecord]=useState<RockdevPlaceV5>();
   const [selectedPlaceLoading,setSelectedPlaceLoading]=useState(false);
   const [selectedPlaceError,setSelectedPlaceError]=useState<string>();
@@ -256,7 +256,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [geometryOpen,setGeometryOpen]=useState(false);
   function showGeometryDraft(){setMainView('map');setPositionOpen(false);setCreateOpen(false);setGeometryOpen(true);}
   function showPositionDraft(){setMainView('map');setGeometryOpen(false);setCreateOpen(false);setPositionOpen(true);}
-  const [state, setState] = useState<RockdevPlaceLifecycle>();
   const [view, setView] = useState<WorkspaceView>("MAP");
   const [detailsOpen, setDetailsOpen] = useState(!!initialLocation().place);
   const [loading, setLoading] = useState(true);
@@ -437,7 +436,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{if(createOpen||positionOpen||geometryOpen){setCanvasTool('BROWSE');setTerrainTool('NONE');setLegendOpen(false);}},[createOpen,positionOpen,geometryOpen]);
   useEffect(()=>{const pop=()=>{const next=initialLocation();setWorkspace(next.workspace);setMainView(next.view);setPlaceTab(next.tab);
     setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);setCanvasTool('BROWSE');
-    setBrowseMode(next.browseMode??'flat');setBrowseSort(next.browseSort??'path');setBrowseArchive(next.browseArchive??'ACTIVE');
+    setBrowseMode(next.browseMode??'tree');setBrowseSort(next.browseSort??'path');setBrowseArchive(next.browseArchive??'ACTIVE');
     setBrowseBoulder(next.boulder);setIncludeArchived(['ARCHIVED','ALL'].includes(next.browseArchive??''));
     setSelectedPlaceId(next.place);setDetailsOpen(!!next.place);setSelectedDetectorCandidateId(next.candidate);setDetectorDetailsOpen(!!next.candidate);setLegendOpen(false);};
     window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop);},[]);
@@ -621,12 +620,22 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(() => {
     if (!offline.online) {
       const workspace = currentOfflineWorkspace;
+      const available=offlinePlaces;
+      const byId=new Map(available.map(place=>[place.placeId,place]));
       setPlaceFeed(workspace !== undefined ? {
         schemaVersion: 5,
         contract: "topomare.rockdev.places.v5",
         places: visibleOfflinePlaces(workspace.placeHierarchy.places,includeArchived)
-          .filter(place=>matchesCharacteristicFilters("characteristics" in place
-            ?place.characteristics as RockdevPlaceV5["characteristics"]:[],mapCharacteristicFilters)).map(place=>
+          .filter(place=>{
+            if(unavailableOfflineFilter)return false;
+            if(inventoryKind&&place.kind!==inventoryKind&&
+              !(place.kind==="BOULDER"&&"featureKind" in place&&place.featureKind===inventoryKind))return false;
+            if(inventoryLifecycle&&place.lifecycle!==inventoryLifecycle)return false;
+            if(query.trim()&&!place.name.normalize("NFKC").toLowerCase().includes(query.trim().normalize("NFKC").toLowerCase()))return false;
+            const path:RockdevPlaceV5[]=[];let current:RockdevPlaceV5|undefined=byId.get(place.placeId);
+            while(current&&path.length<33){path.push(current);current=current.parentPlaceId?byId.get(current.parentPlaceId):undefined;}
+            return matchesCharacteristicPath({places:path.map(item=>item.characteristics),problems:[],approaches:[]},characteristicFilters);
+          }).map(place=>
           RockdevPlaceV5Schema.parse({...place,
             characteristics:"characteristics" in place?place.characteristics as RockdevPlaceV5["characteristics"]:[],
           })),
@@ -645,8 +654,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       setLoading(true);
-      const request=loadPlaceViewport({...viewport!,includeArchived,limit:5_000,
-        characteristicFilters:mapCharacteristicFilters},controller.signal);
+      const request=loadFilteredPlaceViewport({...viewport!,includeArchived,archive:browseArchive,q:query,
+        ...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),limit:5_000,
+        characteristicFilters},controller.signal);
       void request
         .then((feed) => { if(!controller.signal.aborted){setPlaceFeed(feed);setPlaceFeedError(undefined);} })
         .catch((caught: Error & { status?: number }) => {
@@ -656,7 +666,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  },[active,offline.online,offline.snapshot,reloadVersion,viewport,view,includeArchived,mapCharacteristicFilters]);
+  },[active,offline.online,offline.snapshot,offlinePlaces,reloadVersion,viewport,view,includeArchived,browseArchive,
+    query,inventoryKind,inventoryLifecycle,characteristicFilters,unavailableOfflineFilter]);
 
   useEffect(() => {
     if (!offline.online && offline.snapshot) {
@@ -833,12 +844,19 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const coordinate = place.kind === "BOULDER" ? place.location?.coordinates : place.labelPoint.coordinates;
     return coordinate ? [{ place, distance: coordinateDistanceMetres(coordinate, draftMarker) }] : [];
   }).filter(({ distance }) => distance <= 250).sort((a, b) => a.distance - b.distance)[0] : undefined;
-  const hasSearch=!!query.trim()||!!state||!!placeKind||mapTideOnly;
-  const filteredPlaces=placeFeed?.places.filter(place=>(!state||place.lifecycle===state)&&
-    (!placeKind||place.kind===placeKind)&&matchesCharacteristicFilters(place.characteristics,mapCharacteristicFilters))??[];
+  const hasSearch=!!query.trim()||!!inventoryLifecycle||!!inventoryKind||characteristicFilters.length>0;
+  const filteredPlaces=offline.online?placeFeed?.places??[]:placeFeed?.places.filter(place=>
+    (!inventoryLifecycle||place.lifecycle===inventoryLifecycle)&&
+    (!inventoryKind||place.kind===inventoryKind||(place.kind==='BOULDER'&&place.featureKind===inventoryKind))&&
+    (!query||place.name.normalize('NFKC').toLowerCase().includes(query.normalize('NFKC').toLowerCase())))??[];
   const mapPlaces=selectedPlace?[...filteredPlaces.filter(place=>place.placeId!==selectedPlace.placeId),selectedPlace]:filteredPlaces;
   const visibleMapPlaces=filterMapPlaces(mapPlaces,visibleVectorKinds,visibleVectorStages);
-  const visibleDetectorCandidates=filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages);
+  const visibleDetectorCandidates=characteristicFilters.length?[]:
+    filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages).filter(candidate=>
+      (!inventoryKind||inventoryKind==='CANDIDATE'||candidate.candidateKind===inventoryKind)&&
+      (!inventoryLifecycle||candidate.status===inventoryLifecycle)&&
+      (!query||({BOULDER:'Potential boulder',LOW_CLIFF:'Potential short cliff',CLIFF_TO_APRON:'Potential rockfall area'}
+        [candidate.candidateKind]).toLowerCase().includes(query.normalize('NFKC').toLowerCase())));
   const creatableKinds = (["REGION", "AREA", "SECTOR", "BOULDER", "SEARCH_AREA"] as const).filter((kind) => offline.online
     ? (kind === "BOULDER" ? bootstrap?.capabilities.canAddBoulder : bootstrap?.capabilities.canCreate) === true
     : (offline.snapshot?.workspace.placeAssignments.length ?? 0) > 0);
@@ -1113,7 +1131,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setCanvasTool("BROWSE");
       createForm.resetFields();
       setQuery("");
-      setState(undefined);
+      setInventoryLifecycle(undefined);
       setSelectedPlaceId(createdPlace?.placeId);
       setSelectedPlaceRecord(createdPlace);
       setDetailsOpen(createdPlace !== undefined && !keepPhotoWorkspace);
@@ -1411,11 +1429,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           loading={loading}
           onClick={() => setReloadVersion((current) => current + 1)}
         />
-        <Checkbox checked={mapTideOnly} onChange={event=>{
-          setMapTideOnly(event.target.checked);if(!event.target.checked)setMapUsableTideHeight(undefined);
-        }}>Tide dependent</Checkbox>
-        {mapTideOnly?<InputNumber<number> aria-label="Map places usable at tide height in metres" min={0} max={20} step={0.1}
-          placeholder="Any height" value={mapUsableTideHeight??null} onChange={value=>setMapUsableTideHeight(value??undefined)} addonAfter="m"/>:null}
+        <Select allowClear aria-label="Filter record type" placeholder="All types" value={inventoryKind??null} style={{width:170}}
+          onChange={setInventoryKind} options={['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','LOW_CLIFF','CLIFF_TO_APRON','PHOTO','PROBLEM','CANDIDATE']
+            .map(value=>({value,label:value.toLowerCase().replaceAll('_',' ')}))}/>
+        <Select allowClear aria-label="Filter stage" placeholder="All stages" value={inventoryLifecycle??null} style={{width:185}}
+          onChange={setInventoryLifecycle} options={[...Object.keys(lifecyclePresentation),'UNREVIEWED','ARCHIVED']
+            .map(value=>({value,label:value.toLowerCase().replaceAll('_',' ')}))}/>
+        <Checkbox checked={includeArchived} onChange={event=>{setIncludeArchived(event.target.checked);setBrowseArchive(event.target.checked?'ALL':'ACTIVE');}}>Archived</Checkbox>
+        <CharacteristicFilterControl value={characteristicFilters} onChange={setCharacteristicFilters}/>
         <Space wrap size="small" className="rockdev-command-actions">
           {offline.online&&bootstrap?.capabilities.canAdmin?<Button size="small" icon={<Pencil size={16}/>} onClick={()=>{
             setMainView('map');if(!geometryIntent)setGeometryIntent({mode:"REGION",...(draftMarker?{initialPoint:draftMarker}:{})});showGeometryDraft();
@@ -1479,28 +1500,18 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       ]}/>:null}
       <LnegSheetLegendDrawer code={legendSheetCode} onClose={()=>setLegendSheetCode(undefined)}/>
       <div ref={mapWorkspace} className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}>
-        {mainView==='browse'?<PlaceInventory online={offline.online} offlinePlaces={offlinePlaces} query={query} {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{lifecycle:inventoryLifecycle}:{})}
-          {...(hasSearch?{geographicResults:<PlaceSearchResults q={query} kind={undefined} lifecycle={undefined} includeArchived={includeArchived}
-            online={offline.online} offlinePlaces={offlinePlaces} refreshVersion={reloadVersion} initialScope="GEOGRAPHIC"
-            characteristicFilters={mapCharacteristicFilters}
-            onSelectPlace={selectMapPlace} onSelectGeographic={entry=>{
-              setMapRevealRevision(value=>value+1);
-              setMainView('map');setGeographicSelection(entry);setGeographicLocateRevision(value=>value+1);
-              setSelectedPlaceId(undefined);setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);
-              setDetectorDetailsOpen(false);setDetailsOpen(false);setPanelOpen(true);setView('MAP');
-            }}/>}:{})}
-          includeArchived={includeArchived} refreshVersion={reloadVersion} onKind={setInventoryKind} onLifecycle={setInventoryLifecycle}
-          browseMode={browseMode} browseSort={browseSort} browseArchive={browseArchive} {...(browseBoulder?{browseBoulder}:{})}
-          onBrowseMode={setBrowseMode} onBrowseSort={setBrowseSort} onBrowseArchive={setBrowseArchive} onBrowseBoulder={setBrowseBoulder}
-          onArchived={setIncludeArchived} onSelectPlace={selectMapPlace}
-          onSelectCandidate={candidateId=>{setSelectedPlaceId(undefined);setSelectedDetectorCandidateId(candidateId);setDetectorDetailsOpen(true);setDetailsOpen(false);setPanelOpen(true);}}
-          onViewPlace={place=>{selectMapPlace(place.placeId);setMainView('map');setDetailsOpen(false);setPanelOpen(false);
-            if(place.location)setDiscoveryLocate(current=>({coordinate:place.location!.coordinates,revision:(current?.revision??0)+1}));
-            setMapRevealRevision(value=>value+1);}}
-          onViewCandidate={candidate=>{setMapRevealRevision(value=>value+1);setMainView('map');setSelectedPlaceId(undefined);setSelectedDetectorCandidateId(candidate.candidateId);
-            setDiscoveryLocate(current=>({coordinate:candidate.location.coordinates,revision:(current?.revision??0)+1}));setDetectorDetailsOpen(false);setPanelOpen(false);}}/>:null}
+        {mainView==='browse'?<PlaceInventory online={offline.online} offlinePlaces={offlinePlaces} query={query}
+          {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}
+          archive={browseArchive} mode={browseMode} sort={browseSort} characteristicFilters={characteristicFilters}
+          refreshVersion={reloadVersion} onMode={setBrowseMode} onSort={setBrowseSort}
+          onArchive={value=>{setBrowseArchive(value);setIncludeArchived(value!=='ACTIVE');}}
+          onOpenPlace={selectMapPlace}
+          onOpenCandidate={candidateId=>{setSelectedPlaceId(undefined);setSelectedDetectorCandidateId(candidateId);
+            setDetectorDetailsOpen(true);setDetailsOpen(false);setPanelOpen(true);}}
+          onShowMedia={id=>{selectMapPlace(id);setPlaceTab('media');setPanelOpen(true);}}/>:null}
         {mainView==='map'?<section className="rockdev-results" aria-label="Development locations">
           {loading && !placeFeed ? <Skeleton active /> : null}
+          {!offline.online&&unavailableOfflineFilter?<Alert type="info" message="Reconnect for problem, approach or archive filters"/>:null}
           {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message="More places are in this view than can be displayed. Zoom in, or use search to find a place."/>:null}
           {view==="MAP"&&offline.online&&viewport&&(viewport.east-viewport.west>10||viewport.north-viewport.south>10)?
             <Alert type="info" message="Zoom into a smaller area to load places. Search is available across all locations."/>:null}
@@ -1624,13 +1635,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {bootstrap?.capabilities.canAdmin?<Button type={workspace==='administration'?'primary':'default'} onClick={()=>setWorkspace('administration')}>Administration</Button>:null}
           </nav>
           {workspace==='places'?<Typography.Text type="secondary">Choose a section, or select a place or candidate.</Typography.Text>:null}
-          {mainView==='map'&&hasSearch?<PlaceSearchResults q={query} kind={placeKind} lifecycle={state} includeArchived={includeArchived} online={offline.online}
-            offlinePlaces={offlinePlaces} refreshVersion={reloadVersion} characteristicFilters={mapCharacteristicFilters} onSelectPlace={selectMapPlace}
-            {...(viewport ? { proximity: { longitude: (viewport.west + viewport.east) / 2, latitude: (viewport.south + viewport.north) / 2 } } : {})}
-            onSelectGeographic={entry => {
-              setGeographicSelection(entry); setGeographicLocateRevision(value => value + 1); setSelectedPlaceId(undefined);
-              setSelectedDetectorCandidate(undefined); setSelectedDetectorCandidateId(undefined); setDetectorDetailsOpen(false); setDetailsOpen(false);
-              setView("MAP");
+          {mainView==='map'&&hasSearch?<UnifiedSearchResults q={query} {...(inventoryKind?{kind:inventoryKind}:{})}
+            {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})} archive={browseArchive} filters={characteristicFilters}
+            online={offline.online} offlinePlaces={offlinePlaces} refreshVersion={reloadVersion} onPlace={id=>selectMapPlace(id)}
+            onCandidate={id=>{setSelectedPlaceId(undefined);setSelectedDetectorCandidateId(id);setDetectorDetailsOpen(true);setDetailsOpen(false);}}/>:null}
+          {mainView==='map'&&query.trim()?<PlaceSearchResults q={query} kind={undefined} lifecycle={undefined}
+            includeArchived={includeArchived} online={offline.online} offlinePlaces={offlinePlaces}
+            refreshVersion={reloadVersion} initialScope="GEOGRAPHIC" geographicOnly characteristicFilters={[]}
+            onSelectPlace={selectMapPlace} onSelectGeographic={entry=>{
+              setGeographicSelection(entry);setGeographicLocateRevision(value=>value+1);setSelectedPlaceId(undefined);
+              setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(undefined);setDetectorDetailsOpen(false);setDetailsOpen(false);
+              setView('MAP');
             }}/>:null}
 
           {workspace==='administration'&&bootstrap?.capabilities.canAdmin?<Collapse items={[

@@ -25,6 +25,9 @@ import {
   RockdevPlaceMediaQueryV3Schema,
   RockdevPlaceMediaQueryV4Schema,
   RockdevBrowseQuerySchema,
+  RockdevBrowseQueryV2Schema,
+  RockdevPlaceViewportQueryV7Schema,
+  RockdevPlaceFeedResponseSchema,
   RockdevBrowseTreeChildrenQuerySchema,
   RockdevPlaceMediaResponseV2Schema,
   RockdevCatalogEvidenceRequestV1Schema,
@@ -91,6 +94,7 @@ import type {HttpPlatformActorLabels} from './platform-actor-labels.js';
 import {RockdevActorLabelsService} from './rockdev/actor-labels-service.js';
 import { RockdevCharacteristicError, RockdevCharacteristicService } from "./rockdev/characteristic-service.js";
 import { RockdevBrowseService } from "./rockdev/browse-service.js";
+import { RockdevBrowseV2Service } from "./rockdev/browse-v2-service.js";
 import { RockdevAccessRouteError, RockdevAccessRouteService } from "./rockdev/access-route-service.js";
 import type { DatabasePool } from "./database.js";
 import {
@@ -276,6 +280,7 @@ export function createServer(input: {
   const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
   const characteristics = new RockdevCharacteristicService(input.pool,input.access);
   const browse = new RockdevBrowseService(input.pool);
+  const browseV2 = new RockdevBrowseV2Service(input.pool);
   const accessRoutes = new RockdevAccessRouteService(input.pool);
   const actorLabels=input.actorLabels?new RockdevActorLabelsService(input.pool,input.actorLabels):undefined;
   const fieldProjections = new RockdevFieldProjectionService(input.pool, input.access);
@@ -338,6 +343,16 @@ export function createServer(input: {
   server.get("/v6/rockdev/browse/tree-children",async(request,reply)=>
     authorized(request,reply,"rockdev.view",async()=>{
       try{return await browse.tree(RockdevBrowseTreeChildrenQuerySchema.parse(request.query));}
+      catch(error){return domainError(error,reply);}
+    }));
+  server.get("/v7/rockdev/browse",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async()=>{
+      try{return await browseV2.page(RockdevBrowseQueryV2Schema.parse(request.query));}
+      catch(error){return domainError(error,reply);}
+    }));
+  server.get("/v7/rockdev/search",async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async()=>{
+      try{return await browseV2.page(RockdevBrowseQueryV2Schema.parse(request.query));}
       catch(error){return domainError(error,reply);}
     }));
 
@@ -1099,6 +1114,23 @@ export function createServer(input: {
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
       try{return await places.viewport(actor.topomareUserId,RockdevPlaceViewportQuerySchema.parse(request.query));}
       catch(error){return domainError(error,reply);}
+    }));
+  server.get(`/v7/rockdev/places/viewport`,async(request,reply)=>
+    authorized(request,reply,"rockdev.view",async actor=>{
+      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
+      try{
+        const query=RockdevPlaceViewportQueryV7Schema.parse(request.query);
+        const feed=await places.viewport(actor.topomareUserId,{...query,includeArchived:query.archive!=="ACTIVE",characteristicFilters:[]});
+        const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
+        const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,
+          ...(query.kind?{kind:query.kind}:{}),...(query.stage?{stage:query.stage}:{}),archive:query.archive,
+          characteristicFilters:query.characteristicFilters},feed.places.map(place=>place.placeId)):undefined;
+        const matching=await browseV2.matchingMapPlaceIds(feed.places.map(place=>({placeId:place.placeId,kind:place.kind})),
+          query.characteristicFilters,query.archive!=="ACTIVE");
+        return RockdevPlaceFeedResponseSchema.parse({...feed,truncated:feed.truncated||!!browseMatches?.truncated,
+          places:feed.places.filter(place=>matching.has(place.placeId)&&(!browseMatches||browseMatches.ids.has(place.placeId))&&
+          (query.archive==="ALL"||query.archive==="ARCHIVED"&&!!browseMatches||archived.has(place.placeId)===(query.archive==="ARCHIVED")))});
+      }catch(error){return domainError(error,reply);}
     }));
 
   server.get(`/v4/rockdev/places/parent-candidates`, async (request, reply) =>
