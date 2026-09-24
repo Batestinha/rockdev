@@ -15,6 +15,8 @@ describe("retired field mutation routes",()=>{
         ["POST",`/v4/rockdev/places/${id}/field-projections/retries`],
         ["PATCH",`/v6/rockdev/topo-problems/${id}`],
         ["POST",`/v1/rockdev/topo-lines/${id}/metadata`],
+        ["POST",`/v1/rockdev/photos/${id}/topo`],
+        ["POST",`/v1/rockdev/drawing-documents/${id}/lines`],
         ["PATCH",`/v2/rockdev/topo-lines/${id}/characteristics`],
         ["POST","/v7/rockdev/offline/batches"],
         ["PUT",`/v7/rockdev/offline/batches/${id}/objects/${id}`],

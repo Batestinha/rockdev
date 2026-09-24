@@ -129,6 +129,7 @@ type MediaErrorCode =
   | "media_gateway_unavailable"
   | "editor_conflict"
   | "editor_launch_expired"
+  | "field_locked"
   | "archive_conflict";
 
 export class RockdevPhotoPolicyError extends Error {

@@ -3,6 +3,7 @@ import {describe,expect,it} from "vitest";
 import {discoveryDatabaseFixture} from "./discovery-database-fixture.js";
 import {RockdevPlaceService} from "../src/rockdev/place-service.js";
 import {RockdevPhotoService,type RockdevMediaGateway} from "../src/rockdev/photo-service.js";
+import {RockdevTopoWorkflowService} from "../src/rockdev/topo-workflow-service.js";
 import {CollaborationError,CollaborationService} from "../src/rockdev/collaboration-service.js";
 import type {AccessService} from "../src/access-service.js";
 import {canonicalJson} from "@topomare/rockdev-contracts";
@@ -215,6 +216,11 @@ describe.skipIf(!file)("field collaboration against PostGIS",()=>{
       const service=new CollaborationService(pool);
       const target={recordKind:"PROBLEM" as const,recordId:problem.lineId,fieldKey:"DESCRIPTION"};
       const lease=await service.acquire(actor,target,{});
+      const workflows=new RockdevTopoWorkflowService(pool,photos);
+      await expect(workflows.archiveProblem(actor,problem.lineId,{mutationId:randomUUID(),
+        reason:"Wait for editor"})).rejects.toMatchObject({code:"field_locked"});
+      await expect(workflows.archiveTopo(actor,drawing.drawingDocumentId,{mutationId:randomUUID(),
+        reason:"Wait for editor"})).rejects.toMatchObject({code:"field_locked"});
       const mutationId=randomUUID();
       await service.mutate(actor,target,{mutationId,leaseId:lease.leaseId,
         expectedFieldRevision:lease.fieldRevision,value:"Updated description"});
@@ -226,6 +232,7 @@ describe.skipIf(!file)("field collaboration against PostGIS",()=>{
       expect(retained).toEqual([{record_kind:"PLACE",aggregate_revision:parentRevision,origin:"STRUCTURAL"}]);
       expect((await client.query(`SELECT 1 FROM rockdev.service_projection_ledger_v6
         WHERE mutation_id=$1 AND record_kind='PROBLEM'`,[mutationId])).rowCount).toBe(1);
+      await service.release(actor,target,lease.leaseId);
     });
   },30_000);
 });

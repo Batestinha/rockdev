@@ -280,6 +280,11 @@ export function createServer(input: {
   const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
   const characteristics = new RockdevCharacteristicService(input.pool,input.access);
   const collaboration = new CollaborationService(input.pool);
+  const retiredFieldMutation = async (_request: unknown, reply: FastifyReply) =>
+    reply.code(410).send({error:"protocol_retired",minimumWorkspaceVersion:11,minimumSyncVersion:8});
+  const retiredWorkspaceRead = async (_request: unknown, reply: FastifyReply) =>
+    reply.code(426).send({error:"upgrade_required",minimumWorkspaceVersion:11,
+      minimumSyncVersion:8,assignmentDraftsCleared:true});
   const browse = new RockdevBrowseService(input.pool);
   const browseV2 = new RockdevBrowseV2Service(input.pool);
   const accessRoutes = new RockdevAccessRouteService(input.pool);
@@ -453,7 +458,8 @@ export function createServer(input: {
       return reply.code(error.code.endsWith("_withdrawn")?410:error.code.endsWith("_missing")||error.code.endsWith("_not_found")?404:error.code.endsWith("_unavailable")?503:409)
         .send({error:error.code,message:error.message});
     if (error instanceof RockdevPhotoPolicyError) {
-      const status = error.code === "permission_denied" || error.code === "not_photo_uploader" ||
+      const status = error.code === "field_locked" ? 423
+        : error.code === "permission_denied" || error.code === "not_photo_uploader" ||
         error.code === "photo_frozen" || error.code === "upload_not_owned" ? 403
         : error.code.endsWith("_not_found") ? 404
           : error.code === "media_gateway_unavailable" ? 503 : 409;
@@ -1293,21 +1299,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.patch(`/v4/rockdev/places/:placeId/name`, async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) {
-        return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      }
-      const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
-      try {
-        const result = await places.rename(
-          actor.topomareUserId,
-          params.placeId,
-          RockdevPlaceRenameRequestSchema.parse(request.body),
-        );
-        return reply.code("command" in result ? 202 : result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
+  server.patch(`/v4/rockdev/places/:placeId/name`, retiredFieldMutation);
 
   server.delete(`/v4/rockdev/places/:placeId`, async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
@@ -1449,52 +1441,11 @@ export function createServer(input: {
 
   }
 
-  server.get("/v5/rockdev/offline/workspace", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      void actor;
-      return reply.code(426).send({error:"upgrade_required",minimumWorkspaceVersion:10,
-        minimumSyncVersion:7,localQueuePreserved:true});
-    }));
+  server.get("/v5/rockdev/offline/workspace", retiredWorkspaceRead);
+  server.get("/v5/rockdev/offline/field-project", retiredWorkspaceRead);
 
-  server.get("/v5/rockdev/offline/field-project", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      try { return await offline.currentNationalFieldProject(actor.topomareUserId); }
-      catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v5/rockdev/offline/batches", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      void actor;
-      return reply.code(426).send({error:"upgrade_required",minimumWorkspaceVersion:10,
-        minimumSyncVersion:7,localQueuePreserved:true});
-    }));
-
-  server.put("/v5/rockdev/offline/batches/:batchId/objects/:objectId", {
-    bodyLimit: 33_554_432,
-  }, async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) {
-        return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      }
-      const params = OfflineObjectParamsSchema.parse(request.params) as {
-        batchId: string;
-        objectId: string;
-      };
-      if (!Buffer.isBuffer(request.body)) {
-        return reply.code(415).send({ error: "binary_body_required" });
-      }
-      try {
-        return await offline.uploadObject(
-          actor.topomareUserId,
-          params.batchId,
-          params.objectId,
-          request.body,
-        );
-      } catch (error) { return domainError(error, reply); }
-    }));
+  server.post("/v5/rockdev/offline/batches", retiredFieldMutation);
+  server.put("/v5/rockdev/offline/batches/:batchId/objects/:objectId", retiredFieldMutation);
 
 
 
@@ -1508,37 +1459,11 @@ export function createServer(input: {
       catch (error) { return domainError(error, reply); }
     }));
 
-  server.get("/v6/rockdev/offline/workspace", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      void actor;
-      return reply.code(426).send({error:"upgrade_required",minimumWorkspaceVersion:10,
-        minimumSyncVersion:7,localQueuePreserved:true});
-    }));
+  server.get("/v6/rockdev/offline/workspace", retiredWorkspaceRead);
+  server.get("/v6/rockdev/offline/field-project", retiredWorkspaceRead);
 
-  server.get("/v6/rockdev/offline/field-project", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      try { return await offline.currentNationalFieldProjectV5(actor.topomareUserId); }
-      catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v6/rockdev/offline/batches", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async (actor) => {
-      if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
-      void actor;
-      return reply.code(426).send({error:"upgrade_required",minimumWorkspaceVersion:10,
-        minimumSyncVersion:7,localQueuePreserved:true});
-    }));
-
-  server.put("/v6/rockdev/offline/batches/:batchId/objects/:objectId",{bodyLimit:33_554_432},async(request,reply)=>
-    authorized(request,reply,"rockdev.view",async(actor)=>{
-      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-      const params=OfflineObjectParamsSchema.parse(request.params) as {batchId:string;objectId:string};
-      if(!Buffer.isBuffer(request.body))return reply.code(415).send({error:"binary_body_required"});
-      try{return await offline.uploadObject(actor.topomareUserId,params.batchId,params.objectId,request.body);}
-      catch(error){return domainError(error,reply);}
-    }));
+  server.post("/v6/rockdev/offline/batches", retiredFieldMutation);
+  server.put("/v6/rockdev/offline/batches/:batchId/objects/:objectId", retiredFieldMutation);
 
   server.get("/v6/rockdev/offline/batches/:batchId",async(request,reply)=>
     authorized(request,reply,"rockdev.view",async(actor)=>{
@@ -1548,38 +1473,11 @@ export function createServer(input: {
       catch(error){return domainError(error,reply);}
     }));
 
-  server.get("/v7/rockdev/offline/workspace",async(request,reply)=>
-    authorized(request,reply,"rockdev.view",async(actor)=>{
-      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-      void actor;
-      return reply.code(426).send({error:"upgrade_required",minimumWorkspaceVersion:11,
-        minimumSyncVersion:8,assignmentDraftsCleared:true});
-    }));
+  server.get("/v7/rockdev/offline/workspace",retiredWorkspaceRead);
+  server.get("/v7/rockdev/offline/field-project",retiredWorkspaceRead);
 
-  server.get("/v7/rockdev/offline/field-project",async(request,reply)=>
-    authorized(request,reply,"rockdev.view",async(actor)=>{
-      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-      void actor;
-      return reply.code(426).send({error:"upgrade_required",minimumWorkspaceVersion:11,
-        minimumSyncVersion:8,assignmentDraftsCleared:true});
-    }));
-
-  server.post("/v7/rockdev/offline/batches",async(request,reply)=>
-    authorized(request,reply,"rockdev.view",async(actor)=>{
-      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-      try{const result=await offline.submitBatchV7(actor.topomareUserId,request.body);
-        return reply.code(result.replayed?200:202).send(result);}
-      catch(error){return domainError(error,reply);}
-    }));
-
-  server.put("/v7/rockdev/offline/batches/:batchId/objects/:objectId",{bodyLimit:33_554_432},async(request,reply)=>
-    authorized(request,reply,"rockdev.view",async(actor)=>{
-      if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-      const params=OfflineObjectParamsSchema.parse(request.params) as {batchId:string;objectId:string};
-      if(!Buffer.isBuffer(request.body))return reply.code(415).send({error:"binary_body_required"});
-      try{return await offline.uploadObject(actor.topomareUserId,params.batchId,params.objectId,request.body);}
-      catch(error){return domainError(error,reply);}
-    }));
+  server.post("/v7/rockdev/offline/batches", retiredFieldMutation);
+  server.put("/v7/rockdev/offline/batches/:batchId/objects/:objectId", retiredFieldMutation);
 
   server.get("/v7/rockdev/offline/batches/:batchId",async(request,reply)=>
     authorized(request,reply,"rockdev.view",async(actor)=>{
@@ -1818,18 +1716,7 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v1/rockdev/photos/:photoId/topo", async (request, reply) =>
-    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
-      const params = PhotoParamsSchema.parse(request.params) as { photoId: string };
-      try {
-        const result = await photos.startTopo(
-          actor.topomareUserId,
-          params.photoId,
-          RockdevTopoStartRequestSchema.parse(request.body),
-        );
-        return reply.code(result.created ? 201 : 200).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
+  server.post("/v1/rockdev/photos/:photoId/topo", retiredFieldMutation);
 
   server.post("/v6/rockdev/photos/:photoId/topo", async (request, reply) =>
     authorized(request, reply, "rockdev.topo.draw", async (actor) => {
@@ -1851,25 +1738,8 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
-  server.post("/v1/rockdev/drawing-documents/:drawingDocumentId/lines", async (request, reply) =>
-    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
-      const params = DrawingParamsSchema.parse(request.params) as { drawingDocumentId: string };
-      try {
-        const result = await photos.createLine(
-          actor.topomareUserId,
-          params.drawingDocumentId,
-          RockdevLineCreateRequestSchema.parse(request.body),
-        );
-        return reply.code(result.replayed ? 200 : 201).send(result);
-      } catch (error) { return domainError(error, reply); }
-    }));
-
-  server.post("/v1/rockdev/topo-lines/:lineId/metadata", async (request, reply) =>
-    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
-      const {lineId} = z.object({lineId:UuidSchema}).parse(request.params);
-      try { return await photos.updateLine(actor.topomareUserId,lineId,RockdevLineUpdateRequestSchema.parse(request.body)); }
-      catch (error) { return domainError(error,reply); }
-    }));
+  server.post("/v1/rockdev/drawing-documents/:drawingDocumentId/lines", retiredFieldMutation);
+  server.post("/v1/rockdev/topo-lines/:lineId/metadata", retiredFieldMutation);
 
   server.post("/v6/rockdev/drawing-documents/:drawingDocumentId/problems", async (request, reply) =>
     authorized(request, reply, "rockdev.topo.draw", async (actor) => {
@@ -1881,13 +1751,7 @@ export function createServer(input: {
       } catch(error){return domainError(error,reply);}
     }));
 
-  server.patch("/v6/rockdev/topo-problems/:problemId", async (request, reply) =>
-    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
-      const {problemId}=ProblemParamsSchema.parse(request.params) as {problemId:string};
-      try{return await topoWorkflows.updateProblem(actor.topomareUserId,problemId,
-        RockdevProblemUpdateRequestV2Schema.parse(request.body));}
-      catch(error){return domainError(error,reply);}
-    }));
+  server.patch("/v6/rockdev/topo-problems/:problemId", retiredFieldMutation);
 
   server.post("/v6/rockdev/topo-problems/:problemId/editor-launches", async (request, reply) =>
     authorized(request, reply, "rockdev.topo.draw", async (actor,credential) => {
@@ -1963,19 +1827,8 @@ export function createServer(input: {
       catch(error){return domainError(error,reply);}
     }));
 
-  server.patch("/v5/rockdev/places/:placeId/characteristics", async (request, reply) =>
-    authorized(request,reply,"rockdev.view",async actor=>{
-      const {placeId}=z.object({placeId:UuidSchema}).strict().parse(request.params);
-      try { return await characteristics.patchPlace(actor.topomareUserId,placeId,CharacteristicPatchSchema.parse(request.body)); }
-      catch(error){ return domainError(error,reply); }
-    }));
-
-  server.patch("/v2/rockdev/topo-lines/:lineId/characteristics", async (request, reply) =>
-    authorized(request,reply,"rockdev.topo.draw",async actor=>{
-      const {lineId}=z.object({lineId:UuidSchema}).strict().parse(request.params);
-      try { return await characteristics.patchProblem(actor.topomareUserId,lineId,CharacteristicPatchSchema.parse(request.body)); }
-      catch(error){ return domainError(error,reply); }
-    }));
+  server.patch("/v5/rockdev/places/:placeId/characteristics", retiredFieldMutation);
+  server.patch("/v2/rockdev/topo-lines/:lineId/characteristics", retiredFieldMutation);
 
   server.patch("/v1/rockdev/approach-routes/:routeId/characteristics", async (request, reply) =>
     authorized(request,reply,"rockdev.curate",async actor=>{

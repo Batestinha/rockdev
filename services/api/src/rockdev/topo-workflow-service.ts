@@ -689,6 +689,20 @@ export class RockdevTopoWorkflowService {
       const drawingId = targetKind === "TOPO" ? targetId : (await client.query<{ drawing_document_id: string }>(
         "SELECT drawing_document_id FROM rockdev.topo_lines WHERE id=$1 FOR UPDATE", [targetId])).rows[0]?.drawing_document_id;
       if (!drawingId) throw new RockdevPhotoPolicyError(targetKind === "TOPO" ? "drawing_not_found" : "line_not_found", "Archive target was not found");
+      const affectedProblems = targetKind === "PROBLEM" ? [targetId] :
+        (await client.query<{id:string}>("SELECT id FROM rockdev.topo_lines WHERE drawing_document_id=$1 ORDER BY id",
+          [drawingId])).rows.map(row=>row.id);
+      for(const problemId of affectedProblems) {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",
+          [`rockdev:collaboration-structure:${problemId}`]);
+      }
+      if(affectedProblems.length) {
+        const focused=await client.query(`SELECT 1 FROM rockdev.collaboration_field_leases
+          WHERE record_kind='PROBLEM' AND record_id=ANY($1::uuid[])
+            AND expires_at>clock_timestamp() LIMIT 1`,[affectedProblems]);
+        if(focused.rowCount)throw new RockdevPhotoPolicyError("field_locked",
+          "Wait for focused problem fields before changing this topo");
+      }
       const connected = await client.query(`SELECT 1 FROM rockdev.topo_editor_leases lease
         JOIN rockdev.topo_editor_launches launch ON launch.id=lease.launch_id
         WHERE lease.drawing_document_id=$1 AND lease.released_at IS NULL
