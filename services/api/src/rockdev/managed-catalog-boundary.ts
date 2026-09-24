@@ -2,10 +2,14 @@ import {
   CatalogManagedLinkCreateRequestSchema,
   CatalogManagedPublicationResponseSchema,
   CatalogManagedRevisionRequestSchema,
+  CatalogPhotoReplacementRequestSchema,
+  CatalogPhotoReplacementReceiptSchema,
   RockdbServiceOriginSchema,
   type CatalogManagedLinkCreateRequest,
   type CatalogManagedPublicationResponse,
   type CatalogManagedRevisionRequest,
+  type CatalogPhotoReplacementRequest,
+  type CatalogPhotoReplacementReceipt,
 } from "@topomare/rockdev-contracts";
 import type { RockdbRequestCredential } from "./catalog-proposal-boundary.js";
 
@@ -20,6 +24,8 @@ export class ManagedCatalogConflictError extends Error {
 export interface ManagedCatalogBoundary {
   createLink(input: CatalogManagedLinkCreateRequest, credential: RockdbRequestCredential): Promise<CatalogManagedPublicationResponse>;
   publishRevision(input: CatalogManagedRevisionRequest): Promise<CatalogManagedPublicationResponse>;
+  replacePhoto?(input: CatalogPhotoReplacementRequest,
+    credential: RockdbRequestCredential): Promise<CatalogPhotoReplacementReceipt>;
 }
 
 function credentialHeaders(credential: RockdbRequestCredential): Record<string, string> {
@@ -88,6 +94,23 @@ export class HttpManagedCatalogBoundary implements ManagedCatalogBoundary {
     return this.request(`/v1/catalog/managed-links/${encodeURIComponent(input.linkId)}/revisions`, input, {
       accept: "application/json", "content-type": "application/json", "cache-control": "no-store", authorization: `Bearer ${token}`,
     });
+  }
+
+  async replacePhoto(inputValue: CatalogPhotoReplacementRequest,credential: RockdbRequestCredential) {
+    const input=CatalogPhotoReplacementRequestSchema.parse(inputValue);
+    let response:Response;
+    try{response=await this.fetchImplementation(
+      `${this.#origin}/v4/catalog/managed-links/${encodeURIComponent(input.linkId)}/photo-replacements`,{
+        method:"POST",redirect:"error",headers:credentialHeaders(credential),
+        body:JSON.stringify(input),signal:AbortSignal.timeout(this.timeoutMs),
+      });}catch{throw new ManagedCatalogUnavailableError("RockDB photo replacement request failed");}
+    if(response.status===409){await response.body?.cancel().catch(()=>undefined);
+      throw new ManagedCatalogConflictError();}
+    if(!response.ok){await response.body?.cancel().catch(()=>undefined);
+      throw new ManagedCatalogUnavailableError(`RockDB photo replacement returned ${response.status}`);}
+    try{return CatalogPhotoReplacementReceiptSchema.parse(await boundedJson(response));}
+    catch(error){if(error instanceof ManagedCatalogUnavailableError)throw error;
+      throw new ManagedCatalogUnavailableError("RockDB photo replacement receipt violated its contract");}
   }
 
   private async request(path: string, body: unknown, headers: Record<string, string>) {

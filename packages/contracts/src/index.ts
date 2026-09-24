@@ -5,6 +5,8 @@ export * from "./catalog-v2.js";
 export * from "./catalog-v3.js";
 export * from "./catalog-v4.js";
 export * from "./catalog-managed.js";
+export * from "./catalog-photo-replacement.js";
+export * from "./photo-replacement-draft.js";
 export * from "./common.js";
 export * from "./google-3d.js";
 export * from "./drawpile.js";

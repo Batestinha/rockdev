@@ -47,7 +47,7 @@ interface DrawingPresentationRow {
   archive_reason: string | null;
   latest_verified_revision_id: string | null;
   revision_pending: boolean;
-  catalog_state: "ACTIVE" | "PAUSED_CONFLICT" | "DISCONNECTED" | null;
+  catalog_state: "ACTIVE" | "REPLACING" | "PAUSED_CONFLICT" | "DISCONNECTED" | null;
   catalog_link_id: string | null;
 }
 

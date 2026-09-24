@@ -318,6 +318,7 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
             LEFT JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
             WHERE submission.boulder_id = ANY($1::uuid[])
               AND submission.archived_at IS NULL
+              AND (photo.id IS NULL OR photo.publication_state='ACTIVE')
             ORDER BY submission.id LIMIT 1001 FOR SHARE OF submission
           `,
           [boulderIds],

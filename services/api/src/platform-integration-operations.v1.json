@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "b54d0764bed0d698b5df0ce9431909011a2816012843677452bac7d217254a51",
+  "catalogueSha256": "529ffa792f6d8c74b1388b975f4d2a3ab43919cb8d2d4dbe77f787e2b38b047c",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -152,6 +152,14 @@
       "method": "GET",
       "routeTemplate": "/v1/rockdev/notifications",
       "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.photo-replacements.by-replacementId",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/photo-replacements/:replacementId",
+      "parameterPatterns": {
+        "replacementId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
     },
     {
       "id": "rockdev.get.v1.photos.by-photoId.read-authorization",
@@ -943,11 +951,51 @@
       "parameterPatterns": {}
     },
     {
+      "id": "rockdev.post.v1.photo-replacements.by-replacementId.cancel",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/photo-replacements/:replacementId/cancel",
+      "parameterPatterns": {
+        "replacementId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.photo-replacements.by-replacementId.confirm",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/photo-replacements/:replacementId/confirm",
+      "parameterPatterns": {
+        "replacementId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.photo-replacements.by-replacementId.photo-uploads",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/photo-replacements/:replacementId/photo-uploads",
+      "parameterPatterns": {
+        "replacementId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.photo-replacements.by-replacementId.prepare",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/photo-replacements/:replacementId/prepare",
+      "parameterPatterns": {
+        "replacementId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
       "id": "rockdev.post.v1.photo-uploads.by-uploadId.complete",
       "method": "POST",
       "routeTemplate": "/v1/rockdev/photo-uploads/:uploadId/complete",
       "parameterPatterns": {
         "uploadId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.photos.by-photoId.replacements",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/photos/:photoId/replacements",
+      "parameterPatterns": {
+        "photoId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
       }
     },
     {

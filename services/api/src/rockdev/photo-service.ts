@@ -225,6 +225,7 @@ interface UploadIntentRow {
   state: "PENDING" | "COMPLETED" | "CANCELLED" | "EXPIRED";
   expires_at: Date;
   completed_at: Date | null;
+  replacement_id?: string | null;
 }
 
 interface ProtectedPhotoRow {
@@ -338,6 +339,7 @@ export class RockdevPhotoService {
           WHERE submission.boulder_id = ANY($1::uuid[])
             AND submission.archived_at IS NULL
             AND photo.deleted_at IS NULL
+            AND photo.publication_state = 'ACTIVE'
             AND blob.purged_at IS NULL
           ORDER BY submission.captured_at DESC, photo.id
         `, [boulderIds]);
@@ -502,14 +504,17 @@ export class RockdevPhotoService {
     actorUserIdInput: string,
     boulderIdInput: string,
     requestInput: RockdevPhotoUploadIntentRequest,
+    replacementIdInput?: string,
   ): Promise<RockdevPhotoUploadIntentResponse> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const boulderId = UuidSchema.parse(boulderIdInput);
     const request = RockdevPhotoUploadIntentRequestSchema.parse(requestInput);
+    const replacementId = replacementIdInput ? UuidSchema.parse(replacementIdInput) : null;
     await this.requirePermission(actorUserId, "rockdev.photo.add");
     const gateway = this.requireGateway();
     const requestSha256 = this.requestDigest("PHOTO_UPLOAD_INTENT_CREATED", {
       boulderId,
+      ...(replacementId ? { replacementId } : {}),
       ...request,
     });
     const client = await this.pool.connect();
@@ -518,12 +523,23 @@ export class RockdevPhotoService {
     try {
       await client.query("BEGIN");
       await this.lockMutation(client, actorUserId, request.mutationId);
+      if (replacementId) {
+        const replacement = (await client.query<{ boulder_id: string }>(`
+          SELECT submission.boulder_id FROM rockdev.photo_replacements replacement
+          JOIN rockdev.protected_photos photo ON photo.id=replacement.source_photo_id
+          JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
+          WHERE replacement.id=$1 AND replacement.actor_user_id=$2
+            AND replacement.state='AWAITING_UPLOAD' FOR UPDATE OF replacement`,
+        [replacementId, actorUserId])).rows[0];
+        if (!replacement || replacement.boulder_id !== boulderId) throw new RockdevPhotoPolicyError(
+          "upload_terminal", "Photo replacement is unavailable for this boulder");
+      }
       const existing = await client.query<UploadIntentRow>(
         `
           SELECT id, boulder_id, uploader_user_id, mutation_id, request_sha256,
                  original_file_name, staged_object_key, expected_sha256,
                  expected_byte_size, expected_mime_type, expected_width,
-                 expected_height, captured_at, state, expires_at, completed_at
+                 expected_height, captured_at, state, expires_at, completed_at, replacement_id
           FROM rockdev.photo_upload_intents
           WHERE uploader_user_id = $1 AND mutation_id = $2
           FOR UPDATE
@@ -557,14 +573,14 @@ export class RockdevPhotoService {
               id, boulder_id, uploader_user_id, mutation_id, request_sha256,
               original_file_name, staged_object_key, expected_sha256,
               expected_byte_size, expected_mime_type, expected_width,
-              expected_height, captured_at, expires_at
+              expected_height, captured_at, expires_at,replacement_id
             ) VALUES (
-              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14
+              $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,$15
             )
             RETURNING id, boulder_id, uploader_user_id, mutation_id, request_sha256,
                       original_file_name, staged_object_key, expected_sha256,
                       expected_byte_size, expected_mime_type, expected_width,
-                      expected_height, captured_at, state, expires_at, completed_at
+                      expected_height, captured_at, state, expires_at, completed_at, replacement_id
           `,
           [
             uploadId,
@@ -581,6 +597,7 @@ export class RockdevPhotoService {
             request.height,
             request.capturedAt,
             expiresAt,
+            replacementId,
           ],
         );
         intent = inserted.rows[0]!;
@@ -706,7 +723,7 @@ export class RockdevPhotoService {
           SELECT id, boulder_id, uploader_user_id, mutation_id, request_sha256,
                  original_file_name, staged_object_key, expected_sha256,
                  expected_byte_size, expected_mime_type, expected_width,
-                 expected_height, captured_at, state, expires_at, completed_at
+                 expected_height, captured_at, state, expires_at, completed_at, replacement_id
           FROM rockdev.photo_upload_intents
           WHERE id = $1
           FOR UPDATE
@@ -793,8 +810,8 @@ export class RockdevPhotoService {
         `
           INSERT INTO rockdev.protected_photos (
             id, submission_id, blob_id, uploader_user_id,
-            canonical_pixel_sha256, pixel_decoder_sha256
-          ) VALUES ($1, $2, $3, $4, $5, $6)
+            canonical_pixel_sha256, pixel_decoder_sha256,replacement_id,publication_state
+          ) VALUES ($1, $2, $3, $4, $5, $6,$7,$8)
         `,
         [
           photoId,
@@ -803,8 +820,18 @@ export class RockdevPhotoService {
           actorUserId,
           verified.canonicalPixelSha256,
           verified.pixelDecoderSha256,
+          intent.replacement_id ?? null,
+          intent.replacement_id ? "PENDING_REPLACEMENT" : "ACTIVE",
         ],
       );
+      if (intent.replacement_id) {
+        const changed = await client.query(`UPDATE rockdev.photo_replacements
+          SET candidate_photo_id=$2,state='REDRAWING',updated_at=clock_timestamp()
+          WHERE id=$1 AND actor_user_id=$3 AND state='AWAITING_UPLOAD' AND candidate_photo_id IS NULL`,
+        [intent.replacement_id, photoId, actorUserId]);
+        if (changed.rowCount !== 1) throw new RockdevPhotoPolicyError(
+          "upload_terminal", "Photo replacement is no longer awaiting an upload");
+      }
       const completed = await client.query<{ completed_at: Date }>(
         `
           UPDATE rockdev.photo_upload_intents
@@ -1442,7 +1469,7 @@ export class RockdevPhotoService {
         SELECT id, boulder_id, uploader_user_id, mutation_id, request_sha256,
                original_file_name, staged_object_key, expected_sha256,
                expected_byte_size, expected_mime_type, expected_width,
-               expected_height, captured_at, state, expires_at, completed_at
+               expected_height, captured_at, state, expires_at, completed_at, replacement_id
         FROM rockdev.photo_upload_intents
         WHERE id = $1
       `,

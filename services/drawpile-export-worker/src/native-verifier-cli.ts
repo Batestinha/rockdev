@@ -288,6 +288,7 @@ async function main(): Promise<void> {
     activeLineIds: envelope.activeLineIds,
     activeLines: envelope.retainedLines.filter((line) =>
       envelope.activeLineIds.includes(line.lineId)),
+    activeLinePixelCounts: oraVerification.activeLinePixelCounts,
     attributedContributions: envelope.attributedContributions,
     policies: {
       annotation: envelope.annotationPolicy,
@@ -340,6 +341,7 @@ async function main(): Promise<void> {
     photoDrawpileLayerId: envelope.background.photoLayerId,
     photoLayerBottomVerified: true,
     activeLineMappingVerified: true,
+    activeLinePixelCounts: oraVerification.activeLinePixelCounts,
     routeBrushPolicyVerified: true,
     caughtUpIndexEchoVerified: true,
     observedAdminDescriptionSha256: state.adminDescriptionSha256,
@@ -664,7 +666,7 @@ async function verifyOra(
   envelope: VerificationEnvelope,
   layerTitles: Map<number, string>,
   oraPath: string,
-): Promise<{ backgroundPixelSha256: string }> {
+): Promise<{ backgroundPixelSha256: string; activeLinePixelCounts: Record<string, number> }> {
   const archive = await readFile(oraPath);
   if (archive.length < 1 || archive.length > MAXIMUM_ARCHIVE_ENTRY_BYTES) {
     throw new Error("ORA size is invalid");
@@ -711,6 +713,10 @@ async function verifyOra(
     if (decoded.canonicalPixelSha256 !== envelope.background.canonicalPixelSha256) {
       throw new Error("replayed PHOTO pixels differ");
     }
+    const activeLinePixelCounts: Record<string, number> = {};
+    const activeLinesByLayer = new Map(envelope.retainedLines
+      .filter((line) => envelope.activeLineIds.includes(line.lineId))
+      .map((line) => [line.drawpileLayerId, line.lineId]));
     for (const [layerId] of layerTitles) {
       if (layerId === envelope.background.photoLayerId) continue;
       const source = `data/layer-${layerId.toString(16).padStart(4, "0")}.png`;
@@ -731,6 +737,14 @@ async function verifyOra(
           if (!fullCanvas && !emptyPlaceholder) {
             throw new Error("retained layer pixels differ from the document canvas");
           }
+          const lineId = activeLinesByLayer.get(layerId);
+          if (lineId) {
+            let painted = 0;
+            for (let offset = 3; offset < layer.data.length; offset += 4) {
+              if (layer.data[offset]! > 0) painted += 1;
+            }
+            activeLinePixelCounts[lineId] = painted;
+          }
         } finally {
           layer.data.fill(0);
         }
@@ -738,7 +752,10 @@ async function verifyOra(
         layerPng.fill(0);
       }
     }
-    return { backgroundPixelSha256: decoded.canonicalPixelSha256 };
+    if (Object.keys(activeLinePixelCounts).length !== activeLinesByLayer.size) {
+      throw new Error("active route layer pixel evidence is incomplete");
+    }
+    return { backgroundPixelSha256: decoded.canonicalPixelSha256, activeLinePixelCounts };
   } finally {
     decoded.pixels.fill(0);
     photoPng.fill(0);

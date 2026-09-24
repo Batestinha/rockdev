@@ -87,8 +87,11 @@ export class RockdevBrowseService {
           greatest(path.updated_at,coalesce(submission.captured_at,path.updated_at),coalesce(line.created_at,path.updated_at),
             coalesce(line.archived_at,path.updated_at),coalesce(document.archived_at,path.updated_at)) last_edited_at
         FROM boulder_paths path
-        LEFT JOIN rockdev.photo_submissions submission ON submission.boulder_id=path.boulder_id AND submission.archived_at IS NULL
-        LEFT JOIN rockdev.protected_photos photo ON photo.submission_id=submission.id AND photo.deleted_at IS NULL
+        LEFT JOIN rockdev.photo_submissions submission ON submission.boulder_id=path.boulder_id
+          AND submission.archived_at IS NULL AND EXISTS(SELECT 1 FROM rockdev.protected_photos visible
+            WHERE visible.submission_id=submission.id AND visible.deleted_at IS NULL
+              AND visible.publication_state='ACTIVE')
+        LEFT JOIN rockdev.protected_photos photo ON photo.submission_id=submission.id AND photo.deleted_at IS NULL AND photo.publication_state='ACTIVE'
         LEFT JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
         LEFT JOIN rockdev.topo_lines line ON line.drawing_document_id=document.id AND line.state='ACTIVE'
         LEFT JOIN rockdev.managed_catalog_links link ON link.drawing_document_id=document.id
@@ -148,7 +151,7 @@ export class RockdevBrowseService {
         SELECT DISTINCT boulder.id,boulder.parent_place_id
         FROM rockdev.boulders boulder
         JOIN rockdev.photo_submissions submission ON submission.boulder_id=boulder.id AND submission.archived_at IS NULL
-        JOIN rockdev.protected_photos photo ON photo.submission_id=submission.id AND photo.deleted_at IS NULL
+        JOIN rockdev.protected_photos photo ON photo.submission_id=submission.id AND photo.deleted_at IS NULL AND photo.publication_state='ACTIVE'
         JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
         LEFT JOIN rockdev.topo_lines line ON line.drawing_document_id=document.id AND line.state='ACTIVE'
         WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL
@@ -174,7 +177,7 @@ export class RockdevBrowseService {
           count(DISTINCT line.id) FILTER(WHERE line.archived_at IS NOT NULL),
           boulder.archived_at IS NOT NULL OR EXISTS(SELECT 1 FROM archived_boulders archived WHERE archived.id=boulder.id)
         FROM rockdev.boulders boulder LEFT JOIN rockdev.photo_submissions submission ON submission.boulder_id=boulder.id AND submission.archived_at IS NULL
-        LEFT JOIN rockdev.protected_photos photo ON photo.submission_id=submission.id AND photo.deleted_at IS NULL
+        LEFT JOIN rockdev.protected_photos photo ON photo.submission_id=submission.id AND photo.deleted_at IS NULL AND photo.publication_state='ACTIVE'
         LEFT JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
         LEFT JOIN rockdev.topo_lines line ON line.drawing_document_id=document.id AND line.state='ACTIVE'
         WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL

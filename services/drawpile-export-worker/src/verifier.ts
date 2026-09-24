@@ -74,6 +74,7 @@ const BundleSchema = z
     photoDrawpileLayerId: z.number().int().positive().max(8_388_607),
     photoLayerBottomVerified: z.literal(true),
     activeLineMappingVerified: z.literal(true),
+    activeLinePixelCounts: z.record(UuidSchema, z.number().int().nonnegative().safe()),
     routeBrushPolicyVerified: z.literal(true),
     caughtUpIndexEchoVerified: z.literal(true),
     observedAdminDescriptionSha256: Sha256Schema,
@@ -316,6 +317,8 @@ export class NativeDrawpileExportVerifier {
       bundle.protocolDigestSha256 !== this.config.protocolSha256 ||
       bundle.verifierKeyId !== this.config.signingKeyId ||
       bundle.manifestSha256 !== digest(canonicalJson(bundle.manifest)) ||
+      canonicalJson(bundle.activeLinePixelCounts) !==
+        canonicalJson(bundle.manifest.activeLinePixelCounts) ||
       byKind.get("RAW_DPREC")?.sha256 !== bundle.rawHistorySha256 ||
       byKind.get("ACL_FILTERED_DPREC")?.sha256 !== bundle.filteredHistorySha256 ||
       byKind.get("DENIED_MESSAGE_AUDIT")?.sha256 !== bundle.deniedMessageAuditSha256 ||

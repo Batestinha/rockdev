@@ -2,18 +2,22 @@ import type {
   CharacteristicReadValue,
   RockdevPlaceMediaResponseV4,
   RockdevProblemRecordV2,
+  RockdevPhotoReplacementDraft,
 } from "@topomare/rockdev-contracts";
 import {
   Alert, Button, Card, Collapse, Empty, Form, Image, Input, Modal, Skeleton, Space, Tag, Typography,
 } from "antd";
-import { Archive, ExternalLink, Mountain, PenLine, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { Archive, ExternalLink, ImagePlus, Mountain, PenLine, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BoulderPhotoUploads } from "./BoulderPhotoUploads.js";
 import { useUploadedPhotoRevision } from "./PhotoUploads.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import {
-  RockdevMediaRequestError, archiveProblem, authorizeTopoPreview, createProblem, createProblemOnPhoto, deletePhoto,
-  launchProblemEditor, loadPlaceMediaV4, restoreProblem, updateProblem,
+  RockdevMediaRequestError, archiveProblem, authorizeTopoPreview, beginPhotoReplacement,
+  cancelPhotoReplacement, completePhotoUpload, confirmPhotoReplacement, createProblem,
+  createProblemOnPhoto, createReplacementPhotoUpload, deletePhoto, launchProblemEditor,
+  loadPlaceMediaV4, photoDeclaration, preparePhotoReplacement, putPhotoUpload,
+  readPhotoReplacement, restoreProblem, updateProblem,
 } from "./media-api.js";
 import {
   CharacteristicTags, TopoProblemFields, problemCharacteristicFields, problemCharacteristicMutations, type LineFields,
@@ -100,6 +104,8 @@ export function RockdevMediaPanel({
   const [editorChoices, setEditorChoices] = useState<RockdevProblemRecordV2[]>();
   const [deleteTarget, setDeleteTarget] = useState<string>();
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; restore: boolean }>();
+  const [replacementTarget, setReplacementTarget] = useState<{ photoId: string; draft?: RockdevPhotoReplacementDraft }>();
+  const [replacementUploading, setReplacementUploading] = useState(false);
   const [lineForm] = Form.useForm<LineFields>();
   const [deleteForm] = Form.useForm<DeleteFields>();
   const [archiveForm] = Form.useForm<ArchiveFields>();
@@ -232,6 +238,54 @@ export function RockdevMediaPanel({
     finally { setBusy(false); }
   };
 
+  const startReplacement = async () => {
+    if (!replacementTarget || busy) return;
+    setBusy(true); setError(undefined);
+    try {
+      const started = await beginPhotoReplacement(replacementTarget.photoId, crypto.randomUUID());
+      const draft = await readPhotoReplacement(started.replacementId);
+      setReplacementTarget({ photoId: replacementTarget.photoId, draft });
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not start photo replacement"); }
+    finally { setBusy(false); }
+  };
+
+  const uploadReplacement = async (file: File | undefined) => {
+    const draft = replacementTarget?.draft;
+    if (!draft || !file || replacementUploading) return;
+    setReplacementUploading(true); setError(undefined);
+    try {
+      if (!["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size < 1 || file.size > 67_108_864)
+        throw new Error("Choose a JPEG, PNG, or WebP photo up to 64 MiB.");
+      const details = await photoDeclaration(file);
+      const declaration = { mutationId: crypto.randomUUID(), fileName: file.name,
+        mimeType: file.type as "image/jpeg" | "image/png" | "image/webp", byteSize: file.size,
+        capturedAt: new Date(file.lastModified).toISOString(), ...details };
+      const intent = await createReplacementPhotoUpload(draft.replacementId, declaration);
+      await putPhotoUpload(intent, file);
+      const completed = await completePhotoUpload(intent.uploadId);
+      if (completed.blobSha256 !== declaration.sha256) throw new Error("Protected photo verification returned different bytes.");
+      setReplacementTarget({ photoId: replacementTarget!.photoId,
+        draft: await readPhotoReplacement(draft.replacementId) });
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not upload replacement photo"); }
+    finally { setReplacementUploading(false); }
+  };
+
+  const changeReplacement = async (action: "prepare" | "refresh" | "confirm" | "cancel") => {
+    const target = replacementTarget, draft = target?.draft;
+    if (!target || !draft || busy) return;
+    setBusy(true); setError(undefined);
+    try {
+      const next = action === "prepare" ? await preparePhotoReplacement(draft.replacementId)
+        : action === "confirm" ? await confirmPhotoReplacement(draft.replacementId)
+        : action === "cancel" ? await cancelPhotoReplacement(draft.replacementId)
+        : await readPhotoReplacement(draft.replacementId);
+      if (next.state === "COMPLETED" || next.state === "CANCELLED") {
+        setReplacementTarget(undefined); reload();
+      } else setReplacementTarget({ photoId: target.photoId, draft: next });
+    } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not update photo replacement"); }
+    finally { setBusy(false); }
+  };
+
   const archivedCount = useMemo(() => media?.boulders.reduce((sum, boulder) => sum + boulder.archivedTopoCount, 0) ?? 0, [media]);
   if (loading && !media) return <Skeleton active />;
 
@@ -288,6 +342,10 @@ export function RockdevMediaPanel({
                       onClick={() => openProblem(photo.id)}>Add problem</Button> : null}
                     {photo.canDelete ? <Button danger icon={<Trash2 size={16} />} disabled={busy}
                       onClick={() => setDeleteTarget(photo.id)}>Delete photo</Button> : null}
+                    {media.capabilities.canAddPhoto && media.capabilities.canDrawTopo && !includeArchived ?
+                      <Button icon={<ImagePlus size={16} />} disabled={busy}
+                        onClick={() => { setError(undefined); setReplacementTarget({ photoId: photo.id }); }}>
+                        Replace photo</Button> : null}
                   </Space>
                 </div>
               </Card>)}
@@ -336,6 +394,50 @@ export function RockdevMediaPanel({
           <Input.TextArea autoFocus rows={4} />
         </Form.Item>
       </Form>
+    </Modal>
+
+    <Modal title="Replace photo" open={replacementTarget !== undefined} footer={null}
+      onCancel={() => { if (!busy && !replacementUploading) setReplacementTarget(undefined); }} destroyOnHidden>
+      <Space direction="vertical" className="site-detail-stack">
+        <Alert type="warning" showIcon message="Every active problem on this photo must be redrawn"
+          description="The current photo and topo stay visible until all new lines are verified and you confirm. You can close this window and resume later." />
+        {!replacementTarget?.draft ? <Button type="primary" loading={busy} onClick={() => void startReplacement()}>
+          Start replacement</Button> : <>
+          <Typography.Text>Active problems to redraw: {replacementTarget.draft.activeProblemCount}</Typography.Text>
+          {replacementTarget.draft.state === "AWAITING_UPLOAD" ? <>
+            <label htmlFor="replacement-photo-file">Choose replacement photo</label>
+            <input id="replacement-photo-file" type="file" accept="image/jpeg,image/png,image/webp"
+              disabled={replacementUploading || busy} onChange={(event) => {
+                void uploadReplacement(event.target.files?.[0]); event.target.value = "";
+              }} />
+            {replacementUploading ? <Typography.Text>Uploading and verifying photo…</Typography.Text> : null}
+          </> : null}
+          {replacementTarget.draft.state === "REDRAWING" ? <>
+            {!replacementTarget.draft.candidateDrawingId ?
+              <Button loading={busy} onClick={() => void changeReplacement("prepare")}>Prepare blank topo</Button> : <>
+                <Typography.Text>Draw each route on the new photo, then close every editor.</Typography.Text>
+                {replacementTarget.draft.problems.map((problem) =>
+                  <Button key={problem.sourceProblemId} icon={<ExternalLink size={15} />}
+                    disabled={!problem.candidateProblemId || busy} onClick={() => {
+                      const tab = reserveEditorTab();
+                      void launchEditor(problem.candidateProblemId!, tab).catch((caught) => {
+                        if (tab && !tab.closed) tab.close();
+                        setError(caught instanceof Error ? caught.message : "Could not open topo editor");
+                      });
+                    }}>{problem.problemName}</Button>)}
+              </>}
+          </> : null}
+          {replacementTarget.draft.state === "PUBLISHING" || replacementTarget.draft.state === "CATALOG_PUBLISHED" ?
+            <Typography.Text>Publication is in progress. Retry confirmation to finish.</Typography.Text> : null}
+          <Space wrap>
+            {replacementTarget.draft.candidateDrawingId ?
+              <Button type="primary" loading={busy} onClick={() => void changeReplacement("confirm")}>Confirm replacement</Button> : null}
+            <Button disabled={busy} onClick={() => void changeReplacement("refresh")}>Refresh status</Button>
+            {["AWAITING_UPLOAD", "REDRAWING"].includes(replacementTarget.draft.state) ?
+              <Button danger disabled={busy || replacementUploading} onClick={() => void changeReplacement("cancel")}>Cancel replacement</Button> : null}
+          </Space>
+        </>}
+      </Space>
     </Modal>
   </Space>;
 }

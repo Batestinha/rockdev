@@ -280,6 +280,7 @@ export class DrawingRevisionProducerService {
           editingFrozen: false,
           checkpointNonce: checkpoint.checkpointNonce,
           activeLineMappingVerified: verified.bundle.activeLineMappingVerified,
+          activeLinePixelCounts: verified.bundle.activeLinePixelCounts,
           photoLayerBottomVerified: verified.bundle.photoLayerBottomVerified,
           routeBrushPolicyVerified: verified.bundle.routeBrushPolicyVerified,
           manifestSha256: verified.bundle.manifestSha256,

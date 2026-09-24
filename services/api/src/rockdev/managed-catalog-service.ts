@@ -35,7 +35,7 @@ interface LocalLink {
   catalog_link_id: string;
   drawing_document_id: string;
   accepted_proposal_id: string;
-  state: "ACTIVE" | "PAUSED_CONFLICT" | "DISCONNECTED";
+  state: "ACTIVE" | "REPLACING" | "PAUSED_CONFLICT" | "DISCONNECTED";
   boulder_catalog_entity_id: string;
   catalog_topo_entity_id: string;
   catalog_topo_version: string;

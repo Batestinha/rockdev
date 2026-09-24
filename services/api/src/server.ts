@@ -132,7 +132,9 @@ import {
   type RockdevMediaGateway,
 } from "./rockdev/photo-service.js";
 import { RockdevTopoWorkflowService } from "./rockdev/topo-workflow-service.js";
-import type { ManagedCatalogBoundary } from "./rockdev/managed-catalog-boundary.js";
+import { RockdevPhotoReplacementService } from "./rockdev/photo-replacement-service.js";
+import { ManagedCatalogConflictError, ManagedCatalogDisconnectedError,
+  ManagedCatalogUnavailableError, type ManagedCatalogBoundary } from "./rockdev/managed-catalog-boundary.js";
 import { RockdevManagedCatalogService } from "./rockdev/managed-catalog-service.js";
 import {
   RockdevPromotionError,
@@ -296,6 +298,8 @@ export function createServer(input: {
           consecutive_failures=CASE WHEN $3::text IS NULL THEN 0 ELSE rockdev.national_provider_health.consecutive_failures+1 END`,
         [source.sourceId,source.sourceVersion,failure]);}}):undefined;
   const photos = new RockdevPhotoService(input.pool, input.access, input.rockdevMediaGateway);
+  const photoReplacements = new RockdevPhotoReplacementService(input.pool, input.access, photos,
+    input.managedCatalog);
   const topoWorkflows = new RockdevTopoWorkflowService(
     input.pool,
     photos,
@@ -405,6 +409,10 @@ export function createServer(input: {
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
     if(error instanceof ZodError)return reply.code(400).send({error:"invalid_request",issues:error.issues});
+    if(error instanceof ManagedCatalogUnavailableError)return reply.code(503).send({
+      error:"catalog_unavailable",message:"Catalog is unavailable; retry confirmation to finish the replacement"});
+    if(error instanceof ManagedCatalogConflictError||error instanceof ManagedCatalogDisconnectedError)
+      return reply.code(409).send({error:"catalog_conflict",message:error.message});
     if(error instanceof DiscoveryError||error instanceof DiscoveryEvidenceError||error instanceof GeographicSearchError)
       return reply.code(error.code.endsWith("_withdrawn")?410:error.code.endsWith("_missing")||error.code.endsWith("_not_found")?404:error.code.endsWith("_unavailable")?503:409)
         .send({error:error.code,message:error.message});
@@ -1013,6 +1021,17 @@ export function createServer(input: {
     }
   });
 
+  server.post("/internal/v1/photo-replacements/:replacementId/evidence", {
+    onRequest: async (request, reply) => {
+      if (!tokenMatches(request.headers.authorization,input.catalogEvidenceToken))
+        return reply.code(401).send({error:"service_authentication_required"});
+    },
+  },async(request,reply)=>{
+    const {replacementId}=z.object({replacementId:UuidSchema}).strict().parse(request.params);
+    try{return await photoReplacements.evidence(replacementId,request.body);}
+    catch(error){return domainError(error,reply);}
+  });
+
   {
   server.post('/v4/rockdev/places/grouping',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
     try{return await places.reconfigureGroups(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}
@@ -1588,6 +1607,53 @@ export function createServer(input: {
         );
         return reply.code(201).send(result);
       } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.post("/v1/rockdev/photos/:photoId/replacements", async (request, reply) =>
+    authorized(request, reply, "rockdev.photo.add", async (actor) => {
+      const { photoId } = PhotoParamsSchema.parse(request.params) as { photoId: string };
+      try { return reply.code(201).send(await photoReplacements.begin(actor.topomareUserId,photoId,request.body)); }
+      catch (error) { return domainError(error,reply); }
+    }));
+
+  server.get("/v1/rockdev/photo-replacements/:replacementId", async (request, reply) =>
+    authorized(request, reply, "rockdev.photo.add", async (actor) => {
+      const { replacementId } = z.object({ replacementId: UuidSchema }).strict().parse(request.params);
+      try { return await photoReplacements.read(actor.topomareUserId,replacementId); }
+      catch (error) { return domainError(error,reply); }
+    }));
+
+  server.post("/v1/rockdev/photo-replacements/:replacementId/photo-uploads", async (request, reply) =>
+    authorized(request, reply, "rockdev.photo.add", async (actor) => {
+      const { replacementId } = z.object({ replacementId: UuidSchema }).strict().parse(request.params);
+      try { return reply.code(201).send(await photoReplacements.uploadIntent(actor.topomareUserId,
+        replacementId,RockdevPhotoUploadIntentRequestSchema.parse(request.body))); }
+      catch (error) { return domainError(error,reply); }
+    }));
+
+  server.post("/v1/rockdev/photo-replacements/:replacementId/prepare", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor) => {
+      const { replacementId } = z.object({ replacementId: UuidSchema }).strict().parse(request.params);
+      z.object({}).strict().parse(request.body ?? {});
+      try { return await photoReplacements.prepare(actor.topomareUserId,replacementId); }
+      catch (error) { return domainError(error,reply); }
+    }));
+
+  server.post("/v1/rockdev/photo-replacements/:replacementId/cancel", async (request, reply) =>
+    authorized(request, reply, "rockdev.photo.add", async (actor) => {
+      const { replacementId } = z.object({ replacementId: UuidSchema }).strict().parse(request.params);
+      z.object({}).strict().parse(request.body ?? {});
+      try { return await photoReplacements.cancel(actor.topomareUserId,replacementId); }
+      catch (error) { return domainError(error,reply); }
+    }));
+
+  server.post("/v1/rockdev/photo-replacements/:replacementId/confirm", async (request, reply) =>
+    authorized(request, reply, "rockdev.topo.draw", async (actor,credential) => {
+      const { replacementId } = z.object({ replacementId: UuidSchema }).strict().parse(request.params);
+      z.object({}).strict().parse(request.body ?? {});
+      try { return await photoReplacements.confirm(actor.topomareUserId,replacementId,
+        rockdbCredential(credential)); }
+      catch (error) { return domainError(error,reply); }
     }));
 
   server.post("/v1/rockdev/photo-uploads/:uploadId/complete", async (request, reply) =>

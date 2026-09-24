@@ -10,6 +10,7 @@ import {
   RockdevPhotoReadAuthorizationResponseSchema,
   RockdevPhotoUploadCompletionResponseSchema,
   RockdevPhotoUploadIntentResponseSchema,
+  RockdevPhotoReplacementDraftSchema,
   RockdevPlaceMediaResponseSchema,
   RockdevPlaceMediaQueryV3Schema,
   RockdevTopoStartResponseSchema,
@@ -198,6 +199,32 @@ export async function completePhotoUpload(uploadId: string) {
   );
   if (!completionResponse.ok) throw await responseError(completionResponse);
   return RockdevPhotoUploadCompletionResponseSchema.parse(await completionResponse.json());
+}
+
+async function replacementRequest(path: string, method: "GET" | "POST", body?: unknown) {
+  const response = await apiRequest(path, method === "GET" ? {} : {
+    method, headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}),
+  });
+  if (!response.ok) throw await responseError(response);
+  return RockdevPhotoReplacementDraftSchema.parse(await response.json());
+}
+
+export const beginPhotoReplacement = (photoId: string, mutationId: string) =>
+  replacementRequest(`/v1/rockdev/photos/${encodeURIComponent(photoId)}/replacements`, "POST", { mutationId });
+export const readPhotoReplacement = (replacementId: string) =>
+  replacementRequest(`/v1/rockdev/photo-replacements/${encodeURIComponent(replacementId)}`, "GET");
+export const preparePhotoReplacement = (replacementId: string) =>
+  replacementRequest(`/v1/rockdev/photo-replacements/${encodeURIComponent(replacementId)}/prepare`, "POST");
+export const cancelPhotoReplacement = (replacementId: string) =>
+  replacementRequest(`/v1/rockdev/photo-replacements/${encodeURIComponent(replacementId)}/cancel`, "POST");
+export const confirmPhotoReplacement = (replacementId: string) =>
+  replacementRequest(`/v1/rockdev/photo-replacements/${encodeURIComponent(replacementId)}/confirm`, "POST");
+export async function createReplacementPhotoUpload(replacementId: string, declaration: RockdevPhotoUploadIntentRequest) {
+  const response = await apiRequest(`/v1/rockdev/photo-replacements/${encodeURIComponent(replacementId)}/photo-uploads`, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(declaration),
+  });
+  if (!response.ok) throw await responseError(response);
+  return RockdevPhotoUploadIntentResponseSchema.parse(await response.json());
 }
 
 // The protected-media gateway verifies one object at a time on this host.
