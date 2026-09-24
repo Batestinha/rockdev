@@ -30,10 +30,12 @@ def main():
     args = parser.parse_args()
     expected = {}
     expected_deferred = set()
+    intakes = []
     for path in args.intake:
-        packet, _ = read_json(path)
+        packet, sha = read_json(path)
         if packet.get("contract") != "topomare.rockdev.lneg-map-intake.v1":
             raise ValueError(f"Not a LNEG map intake: {path}")
+        intakes.append({"sha256": sha, "mapCount": len(packet["maps"])})
         for item in packet["maps"]:
             if item["id"] in expected:
                 raise ValueError(f"Duplicate intake map: {item['id']}")
@@ -69,7 +71,7 @@ def main():
     if seen != set(expected) or seen_deferred != expected_deferred:
         raise ValueError("Audits do not cover the exact intake and deferred map inventories")
     merged = {"contract": "topomare.rockdev.lneg-coverage-audit.v1", "schemaVersion": 1,
-              "observedAt": max(observed).isoformat(), "componentAudits": components,
+              "observedAt": max(observed).isoformat(), "componentAudits": components, "intakes": intakes,
               "maps": maps, "deferred": deferred}
     with args.output.open("x", encoding="utf-8") as target:
         json.dump(merged, target, ensure_ascii=False, sort_keys=True)

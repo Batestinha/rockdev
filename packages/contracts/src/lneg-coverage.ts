@@ -28,8 +28,8 @@ const MapBase=z.object({id:z.string().regex(/^[a-z0-9][a-z0-9._-]{0,79}$/u),
 }).strict();
 export const LnegLocalMapSchema=MapBase.superRefine((v,c)=>{
   if(!v.originals.some(o=>o.kind==='RASTER')||!v.originals.some(o=>o.kind==='PDF')||
-    !v.originals.some(o=>o.kind==='LEGEND_IMAGE'))
-    c.addIssue({code:'custom',message:'A map needs its raster, PDF and printed legend'});
+    !v.originals.some(o=>o.kind==='LEGEND_IMAGE')||!v.originals.some(o=>o.kind==='TERMS'))
+    c.addIssue({code:'custom',message:'A map needs its raster, PDF, printed legend and retained rights'});
   if(v.tiles.minimumZoom>v.tiles.maximumZoom)c.addIssue({code:'custom',message:'Map zooms must be ordered'});
 });
 export type LnegLocalMap=z.infer<typeof LnegLocalMapSchema>;

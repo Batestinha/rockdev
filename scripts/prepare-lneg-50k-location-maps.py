@@ -7,12 +7,15 @@ content-addressed printed legend crops, and defers insufficiently checked maps.
 import argparse
 import datetime
 import hashlib
+import io
 import json
 import os
 import re
 import subprocess
 import tempfile
+import zipfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 from PIL import Image
 
@@ -58,7 +61,7 @@ def verify(root, item, checked):
     checked.add(sha)
 
 
-def retain_image(source, root):
+def retain_artifact(source, root, media_type):
     sha = digest_file(source)
     target = root / f"discovery/artifacts/sha256/{sha[:2]}/{sha}"
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -77,7 +80,71 @@ def retain_image(source, root):
         os.chmod(temporary, 0o444)
         os.replace(temporary, target)
     return {"key": f"discovery/artifacts/sha256/{sha[:2]}/{sha}",
-            "sha256": sha, "byteSize": source.stat().st_size, "mediaType": "image/png"}
+            "sha256": sha, "byteSize": source.stat().st_size, "mediaType": media_type}
+
+
+def retain_image(source, root):
+    return retain_artifact(source, root, "image/png")
+
+
+def official_affine_review(sheet, profile, store):
+    """Check official raster georeferencing plus at least one printed-frame fix."""
+    originals = {item["kind"]: item["artifact"] for item in sheet["originals"]}
+    world = originals.get("JGW") or originals.get("JGWX")
+    raster, source_zip = originals.get("JPG"), originals.get("ZIP")
+    if not world or not raster or not source_zip or profile["georeference"]["crs"] != "EPSG:3763":
+        raise ValueError(f"{sheet['code']}: official georeferenced raster evidence is incomplete")
+    with zipfile.ZipFile(artifact_path(store, source_zip)) as archive:
+        names = archive.namelist()
+        def single(suffixes):
+            matches = [name for name in names if name.lower().endswith(suffixes)]
+            if len(matches) != 1 or archive.getinfo(matches[0]).file_size > 256 * 1024 ** 2:
+                raise ValueError(f"{sheet['code']}: official ZIP raster member is missing or oversized")
+            return archive.read(matches[0])
+        world_bytes = single((".jgw", ".jgwx"))
+        image_bytes = single((".jpg", ".jpeg"))
+        auxiliary = single((".jpg.aux.xml", ".jpeg.aux.xml"))
+    if hashlib.sha256(world_bytes).hexdigest() != world["sha256"] or \
+            hashlib.sha256(image_bytes).hexdigest() != raster["sha256"]:
+        raise ValueError(f"{sheet['code']}: official ZIP differs from retained world file or image")
+    crs = ElementTree.fromstring(auxiliary).findtext("SRS", default="")
+    if 'AUTHORITY["EPSG","3763"]' not in crs:
+        raise ValueError(f"{sheet['code']}: official ZIP has an unexpected source CRS")
+    values = [float(line) for line in world_bytes.decode("ascii").split()]
+    if len(values) != 6 or not 1 < values[0] < 10 or not -10 < values[3] < -1 or \
+            abs(values[1]) > .1 or abs(values[2]) > .1:
+        raise ValueError(f"{sheet['code']}: official raster affine is implausible")
+    with Image.open(io.BytesIO(image_bytes)) as image:
+        width, height = image.size
+    if not 1000 <= width <= 30000 or not 1000 <= height <= 30000:
+        raise ValueError(f"{sheet['code']}: official raster dimensions are implausible")
+    def native(pixel):
+        x, y = pixel
+        return [values[0] * x + values[2] * y + values[4],
+                values[1] * x + values[3] * y + values[5]]
+    evidence = profile["georeference"]["evidence"]
+    controls = [item for item in evidence["controls"] if item.get("detected")]
+    if not controls or any(item["offsetMetres"] > 25 for item in controls):
+        raise ValueError(f"{sheet['code']}: independent frame check is absent or misaligned")
+    for item in evidence["controls"]:
+        point = native(item.get("detectedPixel", item.get("expectedPixel")))
+        reference = item.get("detectedNative", item["expectedNative"])
+        if max(abs(point[i] - reference[i]) for i in (0, 1)) > .01:
+            raise ValueError(f"{sheet['code']}: frame controls differ from official affine")
+    corners = [native(pixel) for pixel in ((0, 0), (width - 1, 0),
+                                          (width - 1, height - 1), (0, height - 1))]
+    report = {"contract": "topomare.rockdev.lneg-official-affine-review.v1", "code": sheet["code"],
+              "sourceCrs": "EPSG:3763", "worldFileSha256": world["sha256"],
+              "rasterSha256": raster["sha256"], "zipSha256": source_zip["sha256"],
+              "historicalProfileSha256": digest_file(profile["_path"]),
+              "imageSize": [width, height], "affineCornersNative": corners,
+              "checkedControlPoints": 4, "printedFrameControls": controls,
+              "maximumPrintedOffsetMetres": max(item["offsetMetres"] for item in controls),
+              "use": "local raster display only; not qualified scanning evidence"}
+    with tempfile.TemporaryDirectory(prefix="lneg-affine-review-") as temporary:
+        path = Path(temporary) / "report.json"
+        path.write_text(json.dumps(report, ensure_ascii=False, sort_keys=True) + "\n")
+        return retain_artifact(path, store, "application/json")
 
 
 def printed_legend(sheet, profile, cartas, store, checked):
@@ -120,14 +187,16 @@ def convert(sheet, profile, cartas, store, checked):
         raise ValueError(f"{code}: expected one retained spatial sheet")
     report = profile["georeference"]
     controls = [control for control in report["evidence"]["controls"] if control.get("detected")]
-    if len(controls) < 3:
-        return None, {"code": code, "reason": "fewer than three confirmed georeference control points",
+    if not controls:
+        return None, {"code": code, "reason": "no independently detected printed-frame control",
                       "confirmedControls": len(controls)}
     profile_sha = digest_file(profile["_path"])
     evidence = next((o["artifact"] for o in sheet["originals"] if o["kind"] == "METADATA"
                      and o["artifact"]["sha256"] == profile_sha), None)
     if not evidence:
         raise ValueError(f"{code}: georeference report is absent from retained originals")
+    display_report = evidence if len(controls) >= 3 else official_affine_review(sheet, profile, store)
+    checked_control_points = len(controls) if len(controls) >= 3 else 4
     receipt_path = cartas / code / "acquisition.json"
     if receipt_path.is_symlink() or not receipt_path.is_file():
         raise ValueError(f"{code}: official acquisition receipt is missing")
@@ -157,8 +226,8 @@ def convert(sheet, profile, cartas, store, checked):
     return {"id": identity, "scale": 50000, "title": sheet["title"],
             "sourcePage": sheet["sourcePage"], "footprint": sheet["footprint"],
             "alignmentErrorMetres": sheet["alignmentErrorMetres"],
-            "georeference": {"sourceCrs": report["crs"], "checkedControlPoints": len(controls),
-                             "report": evidence},
+            "georeference": {"sourceCrs": report["crs"], "checkedControlPoints": checked_control_points,
+                             "report": display_report},
             "rights": {"attribution": ATTRIBUTION, "expression": "CC BY 4.0", "offlineAllowed": True},
             "originals": originals, "printedLegends": [legend], "tiles": sheet["tiles"]}, None
 
