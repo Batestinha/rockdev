@@ -16,4 +16,12 @@ describe('workspace location',()=>{
     expect(readWorkspaceLocation(new URL('https://rockdev.example/?workspace=discovery'))).toMatchObject({view:'map',panel:'discovery'});
     expect(readWorkspaceLocation(new URL('https://rockdev.example/?workspace=administration'))).toMatchObject({view:'map',panel:'administration'});
   });
+  it('defaults Browse to Tree and keeps Flat linkable through back navigation',()=>{
+    const base=new URL('https://rockdev.example/?view=browse');
+    expect(readWorkspaceLocation(base).browseMode).toBe('tree');
+    const flat=writeWorkspaceLocation(base,{...readWorkspaceLocation(base),browseMode:'flat'});
+    expect(flat.searchParams.get('mode')).toBe('flat');
+    expect(readWorkspaceLocation(flat).browseMode).toBe('flat');
+    expect(readWorkspaceLocation(base).browseMode).toBe('tree');
+  });
 });

@@ -21,7 +21,7 @@ export function readWorkspaceLocation(url:URL):WorkspaceLocation {
   const mode=q.get('mode'),sort=q.get('sort'),archive=q.get('archive');
   const ids=(['boulder','photo','problem'] as const).map(key=>[key,q.get(key)] as const)
     .filter((entry):entry is readonly [typeof entry[0],string]=>entry[1]!==null&&uuid.test(entry[1]));
-  return {...base,browseMode:mode==='tree'?'tree':'flat',browseSort:sort==='last-edit'||sort==='grade'?sort:'path',
+  return {...base,browseMode:mode==='flat'?'flat':'tree',browseSort:sort==='last-edit'||sort==='grade'?sort:'path',
     browseArchive:archive==='ARCHIVED'||archive==='ALL'?archive:'ACTIVE',...Object.fromEntries(ids)};
 }
 export function writeWorkspaceLocation(url:URL,location:WorkspaceLocation):URL {
@@ -34,8 +34,8 @@ export function writeWorkspaceLocation(url:URL,location:WorkspaceLocation):URL {
     const value=location[key];if(value)next.searchParams.set(key,value);else next.searchParams.delete(key);
   }
   if(location.view==='browse'){
-    const mode=location.browseMode??'flat',sort=location.browseSort??'path',archive=location.browseArchive??'ACTIVE';
-    if(mode==='flat')next.searchParams.delete('mode');else next.searchParams.set('mode',mode);
+    const mode=location.browseMode??'tree',sort=location.browseSort??'path',archive=location.browseArchive??'ACTIVE';
+    if(mode==='tree')next.searchParams.delete('mode');else next.searchParams.set('mode',mode);
     if(sort==='path')next.searchParams.delete('sort');else next.searchParams.set('sort',sort);
     if(archive==='ACTIVE')next.searchParams.delete('archive');else next.searchParams.set('archive',archive);
     for(const key of ['boulder','photo','problem'] as const){const value=location[key];

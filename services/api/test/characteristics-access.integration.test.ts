@@ -3,6 +3,7 @@ import {describe,expect,it} from "vitest";
 import {RockdevAccessRouteService} from "../src/rockdev/access-route-service.js";
 import {RockdevCharacteristicService} from "../src/rockdev/characteristic-service.js";
 import {RockdevPlaceService} from "../src/rockdev/place-service.js";
+import {RockdevBrowseV2Service} from "../src/rockdev/browse-v2-service.js";
 import {discoveryDatabaseFixture} from "./discovery-database-fixture.js";
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
@@ -57,6 +58,13 @@ describe.skipIf(!file)("characteristics and saved approaches against PostGIS",()
         expect.objectContaining({key:"APPROACH_SAFETY",value:{stars:3}}),
         expect.objectContaining({key:"APPROACH_STEEPNESS",value:{stars:2}}),
       ]));
+      const unified=new RockdevBrowseV2Service(pool);
+      const approachFilters=[{key:"APPROACH_DISTANCE",facetId:"maximumDistance",value:1000},
+        {key:"APPROACH_SAFETY",facetId:"stars",value:[3]}];
+      expect((await unified.page({mode:"FLAT",kind:"SECTOR",characteristicFilters:approachFilters})).nodes)
+        .toMatchObject([{nodeId:`place:${sector}`}]);
+      expect(await unified.matchingMapPlaceIds([{placeId:sector,kind:"SECTOR"},{placeId:boulder,kind:"BOULDER"}],
+        approachFilters,false)).toEqual(new Set([sector]));
       expect((await access.forPlace(sector,{characteristicFilters:JSON.stringify([
         {key:"APPROACH_SAFETY",acceptedStars:[3]},
       ])})).routes).toHaveLength(1);
@@ -118,6 +126,27 @@ describe.skipIf(!file)("characteristics and saved approaches against PostGIS",()
         place:expect.not.objectContaining({characteristics:expect.anything()})});
       await expect(characteristics.patchPlace(otherActor,area,{...patch,mutationId:randomUUID(),expectedRevision:revision+1}))
         .rejects.toMatchObject({code:"permission_denied"});
+      await characteristics.patchApproachRoute(actor,created.resourceId,{mutationId:randomUUID(),
+        expectedRevision:routePatch.resultingRevision,observedAt:new Date().toISOString(),
+        upsert:[{key:"APPROACH_SAFETY",valueSchemaVersion:1,value:{stars:3}}],remove:[]});
+      await access.createRoute(actor,{mutationId:randomUUID(),observedAt:new Date().toISOString(),
+        name:"Boulder path",parkingId:parking.resourceId,destination:{kind:"BOULDER",boulderId:boulder},
+        provenance:{source:"MANUAL"},legs:[{legId:randomUUID(),from:{kind:"PARKING",parkingId:parking.resourceId},
+          to:{kind:"BOULDER",boulderId:boulder},direction:"BOTH",
+          geometry:{type:"LineString",coordinates:[[-8.505,40],[-8.5,40]]}}],
+        characteristics:[{key:"APPROACH_STEEPNESS",valueSchemaVersion:1,value:{stars:3}},
+          {key:"APPROACH_SAFETY",valueSchemaVersion:1,value:{stars:1}}]});
+      expect((await unified.page({mode:"FLAT",kind:"SECTOR",characteristicFilters:[
+        {key:"APPROACH_STEEPNESS",facetId:"stars",value:[3]}]})).nodes)
+        .toMatchObject([{nodeId:`place:${sector}`}]);
+      expect((await unified.page({mode:"FLAT",kind:"SECTOR",characteristicFilters:[
+        {key:"APPROACH_STEEPNESS",facetId:"stars",value:[3]},
+        {key:"APPROACH_SAFETY",facetId:"stars",value:[3]}]})).nodes).toEqual([]);
+      expect(await unified.matchingMapPlaceIds([{placeId:sector,kind:"SECTOR"},{placeId:boulder,kind:"BOULDER"}],
+        [{key:"APPROACH_STEEPNESS",facetId:"stars",value:[3]}],false)).toEqual(new Set([sector]));
+      expect(await unified.matchingMapPlaceIds([{placeId:sector,kind:"SECTOR"},{placeId:boulder,kind:"BOULDER"}],
+        [{key:"TIDE_DEPENDENT",facetId:"usableHeight",value:1.3},
+          {key:"APPROACH_STEEPNESS",facetId:"stars",value:[3]}],false)).toEqual(new Set([boulder]));
     });
   },60_000);
 });
