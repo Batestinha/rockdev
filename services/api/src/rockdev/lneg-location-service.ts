@@ -37,7 +37,8 @@ export async function importLnegRasterRelease(pool:DatabasePool,raw:unknown,stor
       matched:z.boolean(),featureCount:z.number().int().nonnegative()}).passthrough()).max(500),
     deferred:z.array(z.object({id:z.string(),matched:z.boolean()}).passthrough()).max(500)}).passthrough()
     .parse(JSON.parse(await readFile(await store.path(packet.coverageAudit),'utf8')));
-  if(audit.observedAt!==packet.coverageObservedAt||audit.deferred.some(item=>item.matched))
+  if(audit.observedAt!==packet.coverageObservedAt||audit.deferred.some(item=>item.matched)||
+    audit.maps.some(item=>item.matched!==(item.featureCount>0)))
     discoveryFail('lneg_coverage_audit','LNEG coverage audit is incomplete or has required deferred maps');
   const audited=new Map(audit.maps.map(item=>[item.id,item]));
   if(packet.maps.some(map=>audited.get(map.id)?.scale!==map.scale||!audited.get(map.id)?.matched))

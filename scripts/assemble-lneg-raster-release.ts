@@ -33,7 +33,7 @@ for(const path of intakePaths){const packet=packetSchema.parse(JSON.parse((await
 }
 const ids=new Set(maps.map(map=>map.id));
 if(ids.size!==maps.length||new Set(audit.maps.map(map=>map.id)).size!==audit.maps.length||
-  ids.size!==audit.maps.length||audit.maps.some(map=>!ids.has(map.id)))
+  ids.size!==audit.maps.length||audit.maps.some(map=>!ids.has(map.id)||map.matched!==(map.featureCount>0)))
   throw Error('Coverage audit and intake map inventories differ');
 if(audit.deferred.length!==deferred.size||audit.deferred.some(item=>!deferred.has(item.id)||item.matched))
   throw Error('A required local map is deferred or the deferred inventory differs');
