@@ -48,6 +48,7 @@ export class RockdevPlaceCommandError extends Error {
 
 /** Browser command admission and evidence reads; only native reconciliation applies a command. */
 export class RockdevPlaceCommandService {
+  private manualGroupsRetired():boolean{return true;}
   private readonly enabled: boolean;
   constructor(private readonly pool: DatabasePool, private readonly access: AccessService, options: { enabled?: boolean } = {}) {
     this.enabled = options.enabled === true;
@@ -92,6 +93,8 @@ export class RockdevPlaceCommandService {
         if(!transaction)await client.query("COMMIT");
         return response;
       }
+      if(this.manualGroupsRetired()&&request.operation==="CONTAINER_GEOMETRY")throw new RockdevPlaceCommandError(
+        "command_preconditions_required","Manual group boundary edits are retired");
       // Pausing admission preserves exact retries and history for already retained work.
       if (!this.enabled) throw new RockdevPlaceCommandError("command_workflows_unavailable", "place command processing is disabled");
       let target = await this.target(client,placeId);
@@ -116,6 +119,13 @@ export class RockdevPlaceCommandService {
       if (Number(target.aggregate_revision) !== request.expectedAggregateRevision ||
           Number(target.geometry_revision) !== request.expectedGeometryRevision) {
         throw new RockdevPlaceCommandError("revision_conflict","place revisions changed before command admission");
+      }
+      if(target.kind==="BOULDER"&&request.operation==="LIFECYCLE"){
+        const count=(await client.query<{count:number}>(
+          "SELECT rockdev.active_boulder_problem_count($1) count",[placeId])).rows[0]!.count;
+        if((count===0&&["DEVELOPMENT_STARTED","DEVELOPMENT_ADVANCED"].includes(request.lifecycle))||
+          (count>0&&["POTENTIAL_UNVISITED","BUSTED"].includes(request.lifecycle)))throw new RockdevPlaceCommandError(
+          "command_preconditions_required","Boulder stage must follow its active problems");
       }
       if ((request.operation === "RENAME" && request.name === target.name) ||
           (request.operation === "LIFECYCLE" && request.lifecycle === target.lifecycle)) {
@@ -200,6 +210,7 @@ export class RockdevPlaceCommandService {
   private capability(target: Target, state: SourceState, permission: Permissions, actorId: string, operation: Operation, available=true): RockdevPlaceActionCapability {
     const blocked = (reason: RockdevPlaceCommandBlockReason): RockdevPlaceActionCapability => ({transport:"BLOCKED",reason});
     if (target.deleted) return blocked("place_deleted");
+    if (this.manualGroupsRetired() && operation === "CONTAINER_GEOMETRY") return blocked("invalid_place_kind");
     if (operation === "BOULDER_POSITION" && target.kind !== "BOULDER" || operation === "CONTAINER_GEOMETRY" && target.kind === "BOULDER" ||
       operation === "LIFECYCLE" && !["BOULDER","SEARCH_AREA"].includes(target.kind)) return blocked("invalid_place_kind");
     if (operation === "CONTAINER_GEOMETRY" && !permission.curate) return blocked("permission_denied");
@@ -228,9 +239,9 @@ export class RockdevPlaceCommandService {
       tombstoned_at IS NOT NULL AS deleted FROM rockdev.development_place_containers WHERE id=$1
       UNION ALL
       SELECT b.id,'BOULDER',b.parent_place_id,b.source_kind::text,b.creation_origin,b.source_project_id,b.source_feature_id,
-      b.name,coalesce(p.lifecycle,b.standalone_lifecycle)::text,b.location IS NOT NULL,b.aggregate_revision::text,b.geometry_revision::text,b.created_by,
+      b.name,b.standalone_lifecycle::text,b.location IS NOT NULL,b.aggregate_revision::text,b.geometry_revision::text,b.created_by,
       b.tombstoned_at IS NOT NULL OR (b.archived_at IS NOT NULL AND b.parent_place_id IS NOT NULL)
-      FROM rockdev.boulders b LEFT JOIN rockdev.development_place_containers p ON p.id=b.parent_place_id
+      FROM rockdev.boulders b
       WHERE b.id=$1 AND b.place_epoch=2 LIMIT 2`,[placeId]);
     if (result.rows.length !== 1) throw new RockdevPlaceCommandError("place_not_found","one current place was not found");
     return result.rows[0]!;

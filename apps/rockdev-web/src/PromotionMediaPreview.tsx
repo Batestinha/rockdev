@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {Alert,Button,Image,Pagination,Typography} from 'antd';
-import type {RockdevPlacePromotionSnapshotV3} from '@topomare/rockdev-contracts';
+import type {RockdevPlacePromotionSnapshotV4} from '@topomare/rockdev-contracts';
 import {authorizePhotoRead} from './media-api.js';
 
 function PhotoPreview({id,index}:{id:string;index:number}){
@@ -11,7 +11,7 @@ function PhotoPreview({id,index}:{id:string;index:number}){
     <Button loading={loading} onClick={()=>void load()}>View photo {index}</Button>}
     {error?<Alert type="warning" message={error}/>:null}</div>;
 }
-export function PromotionMediaPreview({snapshot}:{snapshot:RockdevPlacePromotionSnapshotV3}){
+export function PromotionMediaPreview({snapshot}:{snapshot:RockdevPlacePromotionSnapshotV4}){
   const [page,setPage]=useState(1),photos=snapshot.media.photos;
   return <>
     {photos.slice((page-1)*12,page*12).map((photo,index)=>{

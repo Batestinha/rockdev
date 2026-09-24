@@ -879,6 +879,10 @@ export class RockdevOfflineFieldService {
     const objectById = new Map(batch.objects.map((object) => [object.objectId, object]));
     for (const operation of batch.operations) {
       if (operation.kind === "PLACE_CREATE") {
+        if(!["BOULDER","SEARCH_AREA"].includes(operation.placeKind))throw new RockdevOfflineFieldError(
+          "batch_not_uploadable","Offline manual group creation is retired");
+        if(operation.parent)throw new RockdevOfflineFieldError(
+          "batch_not_uploadable","Offline Boulder grouping is automatic; create it at its location");
         const parent = operation.parent ? factsFor(operation.parent) : null;
         if (!validParent(operation.placeKind, parent?.kind ?? null)) {
           throw new RockdevOfflineFieldError(
@@ -911,6 +915,13 @@ export class RockdevOfflineFieldService {
         );
       }
       if(operation.kind==='PLACE_TRANSITION'&&target.kind==='SEARCH_AREA'&&!['POTENTIAL_UNVISITED','BUSTED'].includes(operation.lifecycle))throw new RockdevOfflineFieldError('batch_not_uploadable','Search areas can only be Potential or Busted');
+      if(operation.kind==='PLACE_TRANSITION'&&target.kind==='BOULDER'){
+        const count=(await client.query<{count:number}>(
+          "SELECT rockdev.active_boulder_problem_count($1) count",[target.placeId])).rows[0]!.count;
+        if((count===0&&['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(operation.lifecycle))||
+          (count>0&&['POTENTIAL_UNVISITED','BUSTED'].includes(operation.lifecycle)))throw new RockdevOfflineFieldError(
+            'batch_not_uploadable','Boulder stage must follow its active problems');
+      }
       if (operation.kind === "PLACE_RENAME" && target.name !== operation.expectedName) {
         throw new RockdevOfflineFieldError(
           "batch_not_uploadable",
