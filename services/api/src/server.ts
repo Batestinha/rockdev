@@ -1139,7 +1139,9 @@ export function createServer(input: {
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
       try{
         const query=RockdevPlaceViewportQueryV7Schema.parse(request.query);
-        const feed=await places.viewport(actor.topomareUserId,{...query,includeArchived:query.archive!=="ACTIVE",characteristicFilters:[]});
+        const {west,south,east,north,zoom,limit}=query;
+        const feed=await places.viewport(actor.topomareUserId,{west,south,east,north,zoom,limit,
+          includeArchived:query.archive!=="ACTIVE",characteristicFilters:[]});
         const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
         const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,
           ...(query.kind?{kind:query.kind}:{}),...(query.stage?{stage:query.stage}:{}),archive:query.archive,

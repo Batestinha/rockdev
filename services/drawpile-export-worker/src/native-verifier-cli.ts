@@ -696,12 +696,16 @@ async function verifyOra(
     ) {
       throw new Error("ORA layer presentation differs");
     }
+    layerCanvasOffset(attributes);
   }
   const bottom = observed.at(-1);
   const expectedPhotoSource =
     `data/layer-${envelope.background.photoLayerId.toString(16).padStart(4, "0")}.png`;
   if (bottom?.name !== "PHOTO" || bottom.src !== expectedPhotoSource) {
     throw new Error("PHOTO is not the bottom layer");
+  }
+  if (layerCanvasOffset(bottom).x !== 0 || layerCanvasOffset(bottom).y !== 0) {
+    throw new Error("PHOTO canvas offset differs");
   }
   const photoPng = extractZipEntry(
     archive,
@@ -735,14 +739,20 @@ async function verifyOra(
           const emptyPlaceholder = layer.info.width === 1 && layer.info.height === 1 &&
             layer.info.channels === 4 && layer.data.length === 4 &&
             layer.data.every((channel) => channel === 0);
-          if (!fullCanvas && !emptyPlaceholder) {
-            throw new Error("retained layer pixels differ from the document canvas");
+          if (layer.info.channels !== 4 || layer.data.length !== layer.info.width * layer.info.height * 4 ||
+              (!fullCanvas && !emptyPlaceholder && layer.info.width * layer.info.height > MAXIMUM_CANVAS_PIXELS)) {
+            throw new Error("retained layer pixels are invalid");
           }
           const lineId = activeLinesByLayer.get(layerId);
           if (lineId) {
             let painted = 0;
-            for (let offset = 3; offset < layer.data.length; offset += 4) {
-              if (layer.data[offset]! > 0) painted += 1;
+            const attributes = observed.find((item) => item.src === source)!;
+            const visible = visibleLayerBounds(attributes, layer.info.width, layer.info.height,
+              decoded.width, decoded.height);
+            if (visible) for (let y = visible.sourceTop; y < visible.sourceTop + visible.height; y += 1) {
+              for (let x = visible.sourceLeft; x < visible.sourceLeft + visible.width; x += 1) {
+                if (layer.data[(y * layer.info.width + x) * 4 + 3]! > 0) painted += 1;
+              }
             }
             activeLinePixelCounts[lineId] = painted;
           }
@@ -812,14 +822,18 @@ async function renderActiveComposite(
       sequentialRead: true,
     }).ensureAlpha().raw().toBuffer({resolveWithObject:true});
     const {width,height}=photo.info;
-    if(width*height>MAXIMUM_CANVAS_PIXELS)throw new Error("presentation canvas exceeds limit");
+    if(width*height>MAXIMUM_CANVAS_PIXELS ||
+        layerCanvasOffset(selectedBottomToTop[0]!).x !== 0 ||
+        layerCanvasOffset(selectedBottomToTop[0]!).y !== 0) {
+      throw new Error("PHOTO canvas geometry differs");
+    }
     const output=Buffer.from(photo.data);
     try {
     const preferred=chooseRouteColor(photo.data,undefined,width,height);
-    const layerBuffers=new Map<number,Buffer>();
+    const layerBuffers=new Map<number,{png:Buffer;attributes:Record<string,string>}>();
     selectedBottomToTop.forEach((attributes,index)=>{
       const match=/^data\/layer-([a-f0-9]{4,8})\.png$/u.exec(attributes.src??"");
-      if(match)layerBuffers.set(Number.parseInt(match[1]!,16),buffers[index]!);
+      if(match)layerBuffers.set(Number.parseInt(match[1]!,16),{png:buffers[index]!,attributes});
     });
     const labels:RouteLabel[]=[];
     const routes:Array<{lineId:string;number:number;color:string;labelDrawn:boolean}>=[];
@@ -829,14 +843,18 @@ async function renderActiveComposite(
       const mask=new Uint8Array(width*height);
       try {
       for(const layerId of layerIds){
-        const layerPng=layerBuffers.get(layerId);
-        if(!layerPng)throw new Error("active problem layer is missing from ORA");
-        const decoded=await sharp(layerPng,{failOn:"warning",limitInputPixels:MAXIMUM_CANVAS_PIXELS,
+        const layer=layerBuffers.get(layerId);
+        if(!layer)throw new Error("active problem layer is missing from ORA");
+        const decoded=await sharp(layer.png,{failOn:"warning",limitInputPixels:MAXIMUM_CANVAS_PIXELS,
           sequentialRead:true}).ensureAlpha().raw().toBuffer({resolveWithObject:true});
         try{
-          if(decoded.info.width!==width||decoded.info.height!==height||decoded.info.channels!==4)
-            throw new Error("active problem layer dimensions differ");
-          for(let pixel=0;pixel<mask.length;pixel++)mask[pixel]=Math.max(mask[pixel]!,decoded.data[pixel*4+3]!);
+          if(decoded.info.channels!==4)throw new Error("active problem layer channels differ");
+          const visible=visibleLayerBounds(layer.attributes,decoded.info.width,decoded.info.height,width,height);
+          if(visible)for(let y=0;y<visible.height;y++)for(let x=0;x<visible.width;x++){
+            const source=((visible.sourceTop+y)*decoded.info.width+visible.sourceLeft+x)*4+3;
+            const target=(visible.top+y)*width+visible.left+x;
+            mask[target]=Math.max(mask[target]!,decoded.data[source]!);
+          }
         }finally{decoded.data.fill(0);}
       }
       const color=chooseRouteColor(photo.data,mask,width,height,preferred);
@@ -856,6 +874,32 @@ async function renderActiveComposite(
     for (const buffer of buffers) buffer.fill(0);
     archive.fill(0);
   }
+}
+
+function layerCanvasOffset(attributes: Record<string, string>): { x: number; y: number } {
+  const coordinate = (value: string | undefined): number => {
+    if (value === undefined) return 0;
+    if (!/^-?(?:0|[1-9][0-9]*)$/u.test(value)) throw new Error("ORA layer offset is invalid");
+    const parsed = Number(value);
+    if (!Number.isSafeInteger(parsed) || Math.abs(parsed) > 2_147_483_647) {
+      throw new Error("ORA layer offset is invalid");
+    }
+    return parsed;
+  };
+  return {x: coordinate(attributes.x), y: coordinate(attributes.y)};
+}
+
+function visibleLayerBounds(
+  attributes: Record<string, string>, width: number, height: number,
+  canvasWidth: number, canvasHeight: number,
+): {sourceLeft: number; sourceTop: number; left: number; top: number; width: number; height: number} | null {
+  const {x,y} = layerCanvasOffset(attributes);
+  const left = Math.max(0,x);
+  const top = Math.max(0,y);
+  const right = Math.min(canvasWidth,x+width);
+  const bottom = Math.min(canvasHeight,y+height);
+  if (right <= left || bottom <= top) return null;
+  return {sourceLeft:left-x,sourceTop:top-y,left,top,width:right-left,height:bottom-top};
 }
 
 interface ZipEntry {
