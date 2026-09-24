@@ -20,6 +20,7 @@ replaceOneOf(
   [
     'e.appendChild(Y()),e.appendChild(pe());let g=a("button",{class:m?"primary":"danger"},[m?"Start":"Start Anyway"]);g.addEventListener("click",c),e.appendChild(g)',
     'e.appendChild(Y()),e.appendChild(pe());let g=a("button",{class:w?"primary":"danger"},[w?"Start":"Start Anyway"]);g.addEventListener("click",c),e.appendChild(g)',
+    'e.appendChild(Y()),e.appendChild(fe());let f=o("button",{class:b?"primary":"danger"},[b?"Start":"Start Anyway"]);f.addEventListener("click",c),e.appendChild(f)',
   ],
   'e.appendChild(Y()),c()',
 );

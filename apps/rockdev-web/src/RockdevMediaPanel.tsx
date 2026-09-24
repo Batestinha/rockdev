@@ -310,6 +310,28 @@ export function RockdevMediaPanel({
               available={media.acceptsNewBoulderMedia} photos={[]} />
             {boulder.photos.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="No photos yet." /> :
               boulder.photos.map((photo) => <Card key={photo.id} size="small" className="photo-card">
+                <Space wrap className="photo-card-actions">
+                  {photo.canAddProblem ?
+                    <Button type="primary" icon={<Plus size={16} />} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
+                      onClick={() => openProblem(photo.id, photo.drawing)}>Add problem</Button> : null}
+                  {photo.hasTopo && photo.drawing?.capabilities.canOpenEditor ?
+                    <Button icon={<ExternalLink size={16} />} disabled={busy} onClick={() => {
+                      const active = photo.drawing!.problems.filter((problem) => problem.archiveState === "ACTIVE");
+                      if (active.length === 1) {
+                        const tab = reserveEditorTab();
+                        void launchEditor(active[0]!.id, tab).catch((caught) => {
+                          if (tab && !tab.closed) tab.close();
+                          setError(caught instanceof Error ? caught.message : "Could not open topo editor");
+                        });
+                      } else setEditorChoices(active);
+                    }}>Open topo editor</Button> : null}
+                  {photo.canDelete ? <Button danger icon={<Trash2 size={16} />} disabled={busy}
+                    onClick={() => setDeleteTarget(photo.id)}>Delete photo</Button> : null}
+                  {media.capabilities.canAddPhoto && media.capabilities.canDrawTopo && !includeArchived ?
+                    <Button icon={<ImagePlus size={16} />} disabled={busy}
+                      onClick={() => { setError(undefined); setReplacementTarget({ photoId: photo.id }); }}>
+                      Replace photo</Button> : null}
+                </Space>
                 <div className="photo-card-grid">
                   <Preview photoId={photo.id} alt={`Topo preview for ${boulder.name}`}
                     {...(photo.currentPreviewRevisionId ? { revisionId: photo.currentPreviewRevisionId } : {})}
@@ -319,33 +341,8 @@ export function RockdevMediaPanel({
                       onEdit={() => openProblem(photo.id, photo.drawing!, problem)}
                       onArchive={() => setArchiveTarget({ id: problem.id, restore: false })}
                       onRestore={() => setArchiveTarget({ id: problem.id, restore: true })} />)}
-                    {photo.drawing ? <>
-                      {!photo.hasTopo ? <Typography.Text type="secondary">No active problems yet.</Typography.Text> : null}
-                      <Space wrap>
-                        {photo.canAddProblem ?
-                          <Button type="primary" icon={<Plus size={16} />} disabled={busy || photo.drawing.state !== "ACTIVE"}
-                            onClick={() => openProblem(photo.id, photo.drawing!)}>Add problem</Button> : null}
-                        {photo.hasTopo && photo.drawing.capabilities.canOpenEditor ?
-                          <Button icon={<ExternalLink size={16} />} disabled={busy} onClick={() => {
-                            const active = photo.drawing!.problems.filter((problem) => problem.archiveState === "ACTIVE");
-                            if (active.length === 1) {
-                              const tab = reserveEditorTab();
-                              void launchEditor(active[0]!.id, tab).catch((caught) => {
-                                if (tab && !tab.closed) tab.close();
-                                setError(caught instanceof Error ? caught.message : "Could not open topo editor");
-                              });
-                            } else setEditorChoices(active);
-                          }}>Open topo editor</Button> : null}
-                      </Space>
-                      {photo.drawing.state === "PENDING_PROVISION" ? <Typography.Text type="secondary">Preparing topo…</Typography.Text> : null}
-                    </> : photo.canAddProblem ? <Button type="primary" icon={<Plus size={16} />} disabled={busy}
-                      onClick={() => openProblem(photo.id)}>Add problem</Button> : null}
-                    {photo.canDelete ? <Button danger icon={<Trash2 size={16} />} disabled={busy}
-                      onClick={() => setDeleteTarget(photo.id)}>Delete photo</Button> : null}
-                    {media.capabilities.canAddPhoto && media.capabilities.canDrawTopo && !includeArchived ?
-                      <Button icon={<ImagePlus size={16} />} disabled={busy}
-                        onClick={() => { setError(undefined); setReplacementTarget({ photoId: photo.id }); }}>
-                        Replace photo</Button> : null}
+                    {photo.drawing && !photo.hasTopo ? <Typography.Text type="secondary">No active problems yet.</Typography.Text> : null}
+                    {photo.drawing?.state === "PENDING_PROVISION" ? <Typography.Text type="secondary">Preparing topo…</Typography.Text> : null}
                   </Space>
                 </div>
               </Card>)}

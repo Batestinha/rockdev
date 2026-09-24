@@ -41,6 +41,8 @@ export function createDrawingRevisionProducerServer(input: {
       return reply.code(401).send({ error: "unauthorized" });
     }
     if (error instanceof ZodError) return reply.code(400).send({ error: "invalid_request" });
+    process.stderr.write(JSON.stringify({ event: "drawing_revision_producer_failure",
+      error: error instanceof Error ? error.message : "unknown_error" }) + "\n");
     return reply.code(503).send({ error: "revision_producer_unavailable" });
   });
   return server;

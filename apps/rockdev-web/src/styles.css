@@ -129,6 +129,11 @@ body {
   align-items: start;
 }
 
+.photo-card-actions {
+  display: flex;
+  margin-bottom: 12px;
+}
+
 .rockdev-tool-rail .workspace-detail-panel,
 .rockdev-tool-rail .site-detail-stack,
 .rockdev-tool-rail .site-detail-stack > .ant-space-item,
