@@ -16,3 +16,9 @@ it('keeps a degraded map result explicit in Browse',()=>{
     units:[{unitId:'CGP1M:1',name:'Granite',lithology:'granite',age:'Carboniferous',scaleDenominator:1_000_000,
       sourceId:'lneg-cgp1m',sourceSha256:'a'.repeat(64),boundary:false}]})).toBe('Granite · 1:1,000,000 · degraded fallback');
 });
+it('labels Browse geology from the selected LNEG OGC feature',()=>{
+  expect(inventoryGeology({coordinate:[-9.1,38.4],status:'MAPPED',selectedScale:200000,maps:[],
+    units:[{collectionId:'cgp200k-prt-lneg-en-200k-lithology',featureId:'7',scale:200000,
+      name:'Jurassic limestone',lithology:'limestone',age:'Jurassic'}]}))
+    .toBe('Jurassic limestone · LNEG 1:200,000');
+});

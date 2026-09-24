@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useMemo,useRef,useState,type Key,type ReactNode} from 'react';
 import {Alert,Button,Checkbox,Collapse,Empty,InputNumber,Segmented,Select,Skeleton,Space,Table,Tag,Typography} from 'antd';
-import type {GeologyContextResponse,PlaceCharacteristicFilter,RockdevBrowsePathRow,RockdevBrowseTreeNode,RockdevPlaceInventoryItem,RockdevPlaceInventoryQuery,RockdevPlaceKind,RockdevPlaceLifecycle,RockdevPlaceV5} from '@topomare/rockdev-contracts';
+import type {LnegContextResponse,PlaceCharacteristicFilter,RockdevBrowsePathRow,RockdevBrowseTreeNode,RockdevPlaceInventoryItem,RockdevPlaceInventoryQuery,RockdevPlaceKind,RockdevPlaceLifecycle,RockdevPlaceV5} from '@topomare/rockdev-contracts';
 import {loadBrowsePaths,loadBrowseTreeChildren,loadPlaceInventory} from './place-api.js';
 import {useBrowsePage} from './use-browse-page.js';
 import {loadGeologyContext} from './geology-context-api.js';
@@ -123,7 +123,7 @@ export function PlaceInventory({online,offlinePlaces,query,kind,lifecycle,includ
   const [entries,setEntries]=useState<RockdevPlaceInventoryItem[]>(),[error,setError]=useState<string>(),[nextCursor,setNextCursor]=useState<string|null>(null);
   const [loadingMore,setLoadingMore]=useState(false);
   const [retry,setRetry]=useState(0);
-  const [geologyByEntry,setGeologyByEntry]=useState<Map<string,GeologyContextResponse['samples'][number]>>(new Map());
+  const [geologyByEntry,setGeologyByEntry]=useState<Map<string,LnegContextResponse['samples'][number]>>(new Map());
   const [geologyLoading,setGeologyLoading]=useState(false),[geologyError,setGeologyError]=useState<string>();
   const [actorNames,setActorNames]=useState<Map<string,string>>(new Map());
   const [tideOnly,setTideOnly]=useState(false),[usableTideHeight,setUsableTideHeight]=useState<number>();
@@ -142,10 +142,16 @@ export function PlaceInventory({online,offlinePlaces,query,kind,lifecycle,includ
       coordinate:entry.location.coordinates}]:[]);
     if(!located.length)return;
     const controller=new AbortController();setGeologyLoading(true);
-    void Promise.all(Array.from({length:Math.ceil(located.length/100)},(_,index)=>located.slice(index*100,(index+1)*100))
-      .map(async batch=>({batch,response:await loadGeologyContext(batch.map(item=>item.coordinate),controller.signal)})))
-      .then(results=>{if(controller.signal.aborted)return;const mapped=new Map<string,GeologyContextResponse['samples'][number]>();
-        for(const {batch,response} of results)batch.forEach((item,index)=>{const context=response.samples[index];if(context)mapped.set(item.key,context);});
+    const batches=Array.from({length:Math.ceil(located.length/16)},(_,index)=>located.slice(index*16,(index+1)*16));
+    const results:({batch:typeof located;response:LnegContextResponse}|undefined)[]=new Array(batches.length);
+    let next=0;
+    void Promise.all(Array.from({length:Math.min(4,batches.length)},async()=>{
+      while(next<batches.length&&!controller.signal.aborted){const index=next++,batch=batches[index]!;
+        results[index]={batch,response:await loadGeologyContext(batch.map(item=>item.coordinate),controller.signal)};}
+    }))
+      .then(()=>{if(controller.signal.aborted)return;const mapped=new Map<string,LnegContextResponse['samples'][number]>();
+        for(const result of results){if(!result)continue;const {batch,response}=result;
+          batch.forEach((item,index)=>{const context=response.samples[index];if(context)mapped.set(item.key,context);});}
         setGeologyByEntry(mapped);})
       .catch(caught=>{if(!controller.signal.aborted)setGeologyError(caught instanceof Error?caught.message:'Geology unavailable');})
       .finally(()=>{if(!controller.signal.aborted)setGeologyLoading(false);});
