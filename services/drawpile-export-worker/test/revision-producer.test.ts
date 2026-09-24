@@ -120,6 +120,51 @@ describe("drawing revision crash and replay boundaries", () => {
     ]);
   });
 
+  it("recovers an expired upload authorization with a fresh upload ID", async () => {
+    const oldId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d30";
+    let newId = "";
+    const requests: string[] = [];
+    const fetchImplementation = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(input)).pathname;
+      requests.push(`${init?.method}:${path}`);
+      if (path === "/v1/upload-authorizations") {
+        const declaration = JSON.parse(String(init?.body)) as { uploadId: string };
+        if (declaration.uploadId === oldId) return new Response(JSON.stringify({ error: "storage_conflict" }), {
+          status: 409, headers: { "content-type": "application/json" },
+        });
+        newId = declaration.uploadId;
+        return new Response(JSON.stringify({ uploadUrl: `https://rockdevphotos.topomare.de/v1/uploads/${newId}/content`,
+          uploadMethod: "PUT", requiredHeaders: {} }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
+      }
+      if (path === `/v1/uploads/${oldId}/finalize`) return new Response(JSON.stringify({ error: "upload_not_finalizable" }), {
+        status: 409, headers: { "content-type": "application/json" },
+      });
+      if (path === `/v1/uploads/${newId}/content`) return new Response(null, { status: 204 });
+      if (path === `/v1/uploads/${newId}/finalize`) return new Response(JSON.stringify({
+        objectKey: `sha256/${pngSha256.slice(0, 2)}/${pngSha256}`,
+        sha256: pngSha256, byteSize: png.length, mimeType: "image/png", width: 2, height: 2,
+      }), { status: 200, headers: { "content-type": "application/json" } });
+      throw new Error(`unexpected media request: ${path}`);
+    });
+    const publisher = new ProtectedRevisionMediaPublisher(
+      "http://media-gateway:59090", "https://rockdevphotos.topomare.de",
+      "https://rockdev.topomare.de", "media-token-that-is-long-enough-for-tests",
+      2_000, fetchImplementation as typeof fetch,
+    );
+
+    await expect(publisher.publish({ uploadId: oldId, bytes: Buffer.from(png), sha256: pngSha256 }))
+      .resolves.toEqual({ objectKey: `sha256/${pngSha256.slice(0, 2)}/${pngSha256}`,
+        byteSize: png.length });
+    expect(newId).not.toBe(oldId);
+    expect(requests).toEqual([
+      "POST:/v1/upload-authorizations", `POST:/v1/uploads/${oldId}/finalize`,
+      "POST:/v1/upload-authorizations", `PUT:/v1/uploads/${newId}/content`,
+      `POST:/v1/uploads/${newId}/finalize`,
+    ]);
+  });
+
   it("releases a retained checkpoint after a crash without rendering or publishing again", async () => {
     const commands = {
       checkpointRevision: vi.fn(),

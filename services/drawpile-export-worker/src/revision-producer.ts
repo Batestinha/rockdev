@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { join } from "node:path";
@@ -61,6 +61,17 @@ export class ProtectedRevisionMediaPublisher {
   }): Promise<{ objectKey: string; byteSize: number }> {
     const evidence = await decodeImageEvidence(input.bytes, 20_000_000);
     if (evidence.mimeType !== "image/png") throw new Error("drawing revision renderer did not produce PNG");
+    try {
+      return await this.publishWithId(input, evidence.width, evidence.height);
+    } catch (error) {
+      if (!(error instanceof MediaGatewayResponseError) || error.status !== 409 ||
+        error.code !== "upload_not_finalizable") throw error;
+      return this.publishWithId({ ...input, uploadId: randomUUID() }, evidence.width, evidence.height);
+    }
+  }
+
+  private async publishWithId(input: { uploadId: string; bytes: Buffer; sha256: string },
+    width: number, height: number): Promise<{ objectKey: string; byteSize: number }> {
     const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
     const declaration = {
         schemaVersion: 1,
@@ -69,8 +80,8 @@ export class ProtectedRevisionMediaPublisher {
         expectedSha256: input.sha256,
         expectedByteSize: input.bytes.length,
         expectedMimeType: "image/png",
-        expectedWidth: evidence.width,
-        expectedHeight: evidence.height,
+        expectedWidth: width,
+        expectedHeight: height,
         expiresAt,
     } as const;
     let authorization;
@@ -82,7 +93,7 @@ export class ProtectedRevisionMediaPublisher {
     } catch (error) {
       if (!(error instanceof MediaGatewayResponseError) || error.status !== 409) throw error;
       return this.validateFinalized(
-        await this.finalize(input.uploadId), input, evidence.width, evidence.height,
+        await this.finalize(input.uploadId), input, width, height,
       );
     }
     const uploadUrl = new URL(authorization.uploadUrl);
@@ -111,7 +122,7 @@ export class ProtectedRevisionMediaPublisher {
       throw new Error(`protected revision media upload failed (${upload.status})`);
     }
     const finalized = await this.finalize(input.uploadId);
-    return this.validateFinalized(finalized, input, evidence.width, evidence.height);
+    return this.validateFinalized(finalized, input, width, height);
   }
 
   private async finalize(uploadId: string): Promise<z.infer<typeof FinalizedSchema>> {
@@ -156,8 +167,15 @@ export class ProtectedRevisionMediaPublisher {
       throw new Error("protected revision media gateway is unavailable");
     }
     if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json") {
-      await response.body?.cancel().catch(() => undefined);
-      throw new MediaGatewayResponseError(response.status);
+      const bytes = Buffer.from(await response.arrayBuffer());
+      let code: string | undefined;
+      if (bytes.length <= 4_096) {
+        try {
+          const parsed = JSON.parse(bytes.toString("utf8")) as { error?: unknown };
+          if (typeof parsed.error === "string") code = parsed.error;
+        } catch { /* The status remains authoritative. */ }
+      }
+      throw new MediaGatewayResponseError(response.status, code);
     }
     const bytes = Buffer.from(await response.arrayBuffer());
     if (bytes.length === 0 || bytes.length > 65_536) throw new Error("protected media receipt size is invalid");
@@ -166,7 +184,7 @@ export class ProtectedRevisionMediaPublisher {
 }
 
 class MediaGatewayResponseError extends Error {
-  constructor(readonly status: number) {
+  constructor(readonly status: number, readonly code?: string) {
     super(`protected revision media gateway rejected request (${status})`);
   }
 }
