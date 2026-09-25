@@ -59,11 +59,12 @@ const retiredSubjects=async(active:Subject[]):Promise<Subject[]>=>{
 };
 const route=async()=>{
   const rows=await pool.query<{id:string;registrar_user_id:string}>(`
-    SELECT project.id,project.registrar_user_id FROM rockdev.current_field_project_route route
-    JOIN rockdev.mergin_projects project ON project.id=route.project_id
-    WHERE route.accepts_new_work AND project.enabled AND project.field_schema_version='rockdev-field-v5'
-    ORDER BY route.occurred_at DESC,route.id DESC LIMIT 1`);
-  if(!rows.rows[0])throw Error("No active field-v5 project route");
+    SELECT project.id,project.registrar_user_id FROM rockdev.mergin_projects project
+    WHERE project.id='rockdev-field-v5' AND project.enabled
+      AND project.field_schema_version='rockdev-field-v5'
+      AND project.project_path='topomare/rockdev-field-v5'
+    LIMIT 1`);
+  if(!rows.rows[0])throw Error("No enabled field-v5 target project");
   return rows.rows[0];
 };
 const inFlight=async()=>{

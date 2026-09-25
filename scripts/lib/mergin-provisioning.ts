@@ -21,6 +21,9 @@ const MAX_RESPONSE_BYTES = 1024 * 1024;
 const MAX_CREDENTIAL_FILE_BYTES = 16 * 1024;
 const DEFAULT_TIMEOUT_MS = 10_000;
 const GLOBAL_PROVISIONING_LOCK_KEY = "rockdev.mergin-provisioning.v1";
+export const MERGIN_PROJECTION_SERVICE_LOGIN = "rockdev-projection-service";
+export const MERGIN_PROJECTION_SERVICE_EMAIL = "rockdev-projection-service@topomare.de";
+export const MERGIN_PROJECTION_SERVICE_PROJECT = "rockdev-field-v5";
 const CanonicalTopomareUuidSchema = UuidSchema.refine(
   (value) => value === value.toLowerCase(),
   "Topomare UUIDs must use canonical lowercase text",
@@ -2991,7 +2994,13 @@ export class MerginProvisioningService {
           }
         }
       }
-      const extras = directMembers.filter((member) => !declaredIds.has(member.id));
+      const extras = directMembers.filter((member) =>
+        !declaredIds.has(member.id) &&
+        !(project.localProjectId === MERGIN_PROJECTION_SERVICE_PROJECT &&
+          member.username === MERGIN_PROJECTION_SERVICE_LOGIN &&
+          member.email === MERGIN_PROJECTION_SERVICE_EMAIL &&
+          member.workspace_role === "guest" &&
+          member.project_role === "writer" && member.role === "writer"));
       if (extras.length > 0) {
         throw new MerginProvisioningError(
           `project ${project.localProjectId} has an undeclared direct collaborator`,
@@ -3142,6 +3151,19 @@ export class MerginProvisioningService {
         throw new MerginProvisioningError("active Mergin collaborator is not exact");
       }
       this.#assertMemberIdentity(matches[0]!, account, membership.role);
+    }
+    const serviceMembers = direct.filter((member) =>
+      member.username === MERGIN_PROJECTION_SERVICE_LOGIN);
+    if (serviceMembers.length > 0) {
+      const service = serviceMembers[0]!;
+      if (serviceMembers.length !== 1 ||
+        project.localProjectId !== MERGIN_PROJECTION_SERVICE_PROJECT ||
+        service.email !== MERGIN_PROJECTION_SERVICE_EMAIL ||
+        service.workspace_role !== "guest" || service.project_role !== "writer" ||
+        service.role !== "writer") {
+        throw new MerginProvisioningError("Mergin projection service membership is not exact");
+      }
+      expected.add(service.id);
     }
     if (direct.length !== expected.size || direct.some((member) => !expected.has(member.id))) {
       throw new MerginProvisioningError("Mergin project direct collaborator set is not exact");
@@ -3699,6 +3721,7 @@ export class MerginProvisioningService {
     }
 
     const expected = new Set<string>();
+    const projectionService = this.#projectionServiceAccount(snapshot);
     for (const project of manifest.projects) {
       const projectOperation = ledger.operations.get(
         `project:create:${project.localProjectId}`,
@@ -3741,6 +3764,9 @@ export class MerginProvisioningService {
           `${projectRows[0]!.upstream_project_id}:${String(accounts[0]!.upstream_user_id)}:${membership.role}`,
         );
       }
+      if (projectionService && project.localProjectId === MERGIN_PROJECTION_SERVICE_PROJECT) {
+        expected.add(`${projectRows[0]!.upstream_project_id}:${projectionService.upstream_user_id}:writer`);
+      }
     }
     const actual = new Set(snapshot.directAcls.map(
       (acl) =>
@@ -3778,6 +3804,7 @@ export class MerginProvisioningService {
         account,
       ]),
     );
+    const projectionService = this.#projectionServiceAccount(snapshot);
     const administratorAccounts = snapshot.allAccounts.filter((account) => account.is_admin);
     if (
       administratorAccounts.length !== 1 ||
@@ -3796,6 +3823,7 @@ export class MerginProvisioningService {
         }
         continue;
       }
+      if (account.upstream_user_id === projectionService?.upstream_user_id) continue;
       const declaration = accountsByUsername.get(account.username);
       if (
         declaration === undefined ||
@@ -3852,6 +3880,15 @@ export class MerginProvisioningService {
           "Mergin CE operator authority must remain workspace-inherited",
         );
       }
+      if (acl.upstream_user_id === projectionService?.upstream_user_id) {
+        if (acl.username !== MERGIN_PROJECTION_SERVICE_LOGIN ||
+          project.name !== MERGIN_PROJECTION_SERVICE_PROJECT ||
+          declaration.localProjectId !== MERGIN_PROJECTION_SERVICE_PROJECT ||
+          acl.direct_project_role !== "writer" || acl.user_is_admin || !acl.user_active) {
+          throw new MerginProvisioningError("Mergin projection service ACL is not exact");
+        }
+        continue;
+      }
       const membership = declaration.memberships.find(
         (candidate) => merginUsernameForUser(candidate.topomareUserId) === acl.username,
       );
@@ -3875,7 +3912,8 @@ export class MerginProvisioningService {
     snapshot: MerginCeAuditSnapshot,
   ): void {
     this.#assertAuditInventoryPreflight(manifest, operator, snapshot);
-    if (snapshot.allAccounts.length !== manifest.accounts.length + 1) {
+    const projectionService = this.#projectionServiceAccount(snapshot);
+    if (snapshot.allAccounts.length !== manifest.accounts.length + 1 + (projectionService ? 1 : 0)) {
       throw new MerginProvisioningError("complete Mergin CE account set is not exact");
     }
     if (snapshot.managedAccounts.length !== manifest.accounts.length) {
@@ -3921,6 +3959,9 @@ export class MerginProvisioningService {
           `${identity.upstreamProjectId}:${account.upstreamUserId}:${membership.role}`,
         );
       }
+      if (projectionService && project.localProjectId === MERGIN_PROJECTION_SERVICE_PROJECT) {
+        expectedAcls.add(`${identity.upstreamProjectId}:${projectionService.upstream_user_id}:writer`);
+      }
     }
     const actualAcls = new Set(
       snapshot.directAcls.map(
@@ -3936,6 +3977,17 @@ export class MerginProvisioningService {
         "Mergin CE direct ACL set, including inactive accounts, is not exact",
       );
     }
+  }
+
+  #projectionServiceAccount(snapshot: MerginCeAuditSnapshot): MerginCeAuditManagedAccount | undefined {
+    const matches = snapshot.allAccounts.filter((account) =>
+      account.username === MERGIN_PROJECTION_SERVICE_LOGIN);
+    if (matches.length > 1 || (matches[0] &&
+      (matches[0].email !== MERGIN_PROJECTION_SERVICE_EMAIL ||
+        !matches[0].active || matches[0].is_admin))) {
+      throw new MerginProvisioningError("Mergin projection service account is not exact");
+    }
+    return matches[0];
   }
 
   async #listProjectMembersIncludingInactive(

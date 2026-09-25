@@ -5,6 +5,9 @@ import {PlatformClientCredentialsTokenProvider} from "../services/api/src/platfo
 import {
   MerginCe2025_7_3ProvisioningTransport,
   MerginProvisioningManifestSchema,
+  MERGIN_PROJECTION_SERVICE_EMAIL,
+  MERGIN_PROJECTION_SERVICE_LOGIN,
+  MERGIN_PROJECTION_SERVICE_PROJECT,
   readMode0600Json,
 } from "./lib/mergin-provisioning.js";
 
@@ -20,8 +23,8 @@ const config=z.object({
 }).parse(process.env);
 const provisioning=await readMode0600Json(args[1]!,MerginProvisioningManifestSchema);
 if(provisioning.workspaceName!=="topomare" ||
-  !provisioning.projects.some(project=>project.localProjectId==="rockdev-field-v5"&&
-    project.projectName==="rockdev-field-v5"&&project.state==="active"))
+  !provisioning.projects.some(project=>project.localProjectId===MERGIN_PROJECTION_SERVICE_PROJECT&&
+    project.projectName===MERGIN_PROJECTION_SERVICE_PROJECT&&project.state==="active"))
   throw Error("The active field-v5 project is not declared by the native provisioning manifest");
 const operator=await readMode0600Json(provisioning.operatorCredentialFile,z.object({
   login:z.string().min(1).max(255),password:z.string().min(32).max(4096),
@@ -32,14 +35,14 @@ const token=new PlatformClientCredentialsTokenProvider({
   readClientSecret:()=>readPlatformClientSecret(config.ROCKDEV_MERGIN_SERVICE_WRITER_PLATFORM_CLIENT_SECRET_FILE),
 });
 const lease=await new HttpPlatformMerginServiceWriterProvider(
-  config.ROCKDEV_MERGIN_SERVICE_WRITER_PLATFORM_ORIGIN,()=>token.token()).lease("rockdev-field-v5");
-if(lease.login!=="rockdev-projection-service")throw Error("Platform issued the wrong native service identity");
+  config.ROCKDEV_MERGIN_SERVICE_WRITER_PLATFORM_ORIGIN,()=>token.token()).lease(MERGIN_PROJECTION_SERVICE_PROJECT);
+if(lease.login!==MERGIN_PROJECTION_SERVICE_LOGIN)throw Error("Platform issued the wrong native service identity");
 const transport=new MerginCe2025_7_3ProvisioningTransport({merginOrigin:provisioning.merginOrigin});
 const prepared=await transport.prepareOperator({credential:operator,workspaceName:provisioning.workspaceName});
-const project=await transport.readProject(provisioning.workspaceName,"rockdev-field-v5");
+const project=await transport.readProject(provisioning.workspaceName,MERGIN_PROJECTION_SERVICE_PROJECT);
 if(!project || project.namespace!==provisioning.workspaceName || project.access.public)
   throw Error("Native field-v5 project is absent or public");
-const email="rockdev-projection-service@topomare.de";
+const email=MERGIN_PROJECTION_SERVICE_EMAIL;
 let account=await transport.readAccount(lease.login);
 if(!account && args[2]==="--apply")
   account=await transport.createAccount({username:lease.login,email,
