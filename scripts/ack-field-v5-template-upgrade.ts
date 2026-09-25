@@ -1,4 +1,7 @@
 import {createHash} from "node:crypto";
+import {constants} from "node:fs";
+import {open} from "node:fs/promises";
+import {isAbsolute} from "node:path";
 import {resolve} from "node:path";
 import {canonicalJson} from "@topomare/rockdev-contracts";
 import {createDatabasePool} from "../services/api/src/database.js";
@@ -12,6 +15,19 @@ if(inputs.operatorCredential.login!=="topomare-operator"||
   inputs.manifest.operatorTopomareUserId!=="00000000-0000-4000-8000-000000000001")
   throw new Error("field-v5 upgrade receipt requires the registered Mergin operator");
 const pool=createDatabasePool(inputs.databaseUrl);
+const ownerDatabaseUrlFile=process.env.ROCKDEV_DATABASE_URL_FILE;
+if(!ownerDatabaseUrlFile||!isAbsolute(ownerDatabaseUrlFile))
+  throw new Error("ROCKDEV_DATABASE_URL_FILE must name the private database owner credential");
+const ownerCredentialHandle=await open(ownerDatabaseUrlFile,constants.O_RDONLY|constants.O_NOFOLLOW);
+const ownerCredentialStat=await ownerCredentialHandle.stat();
+if(!ownerCredentialStat.isFile()||ownerCredentialStat.size<32||ownerCredentialStat.size>4096||
+  (ownerCredentialStat.mode&0o077)!==0){
+  await ownerCredentialHandle.close();
+  throw new Error("database owner credential is not a private bounded file");
+}
+const ownerDatabaseUrl=(await ownerCredentialHandle.readFile("utf8")).trim();
+await ownerCredentialHandle.close();
+const ownerPool=createDatabasePool(ownerDatabaseUrl);
 const digest=(bytes:Uint8Array|string,algorithm:"sha1"|"sha256")=>
   createHash(algorithm).update(bytes).digest("hex");
 try{
@@ -23,7 +39,7 @@ try{
   if(verified.nativeVersion!==2)throw new Error("native field-v5 template is not version 2");
   const file=(await fieldV5TemplateFiles(templateRoot)).find(item=>item.path==="rockdev.gpkg");
   if(!file)throw new Error("field-v5 GeoPackage missing");
-  const client=await pool.connect();
+  const client=await ownerPool.connect();
   try{
     await client.query("BEGIN");
     const project=(await client.query<{upstream_project_id:string;provider_namespace:string;project_path:string;last_reconciled_version:string}>(
@@ -78,4 +94,4 @@ try{
       nativeManifestSha256:verified.nativeManifestSha256,changesetSha256,
       receipt:existing?"verified":"recorded"})+"\n");
   }catch(error){await client.query("ROLLBACK");throw error;}finally{client.release();}
-}finally{await pool.end();}
+}finally{await Promise.all([pool.end(),ownerPool.end()]);}
