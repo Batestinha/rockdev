@@ -163,10 +163,12 @@ SQL
   if (
     cd services/api
     ROCKDEV_TEST_DATABASE_URL="$database_url" \
-      ROCKDEV_DISCOVERY_TEST_DATABASE_FILE="$database_url_file" \
-      ROCKDEV_DISCOVERY_TEST_DATABASE_PORT="$database_port" \
-      ROCKDEV_NATIONAL_TEST_DATABASE_FILE="$database_url_file" \
-      node ../../node_modules/vitest/vitest.mjs run --no-file-parallelism "test/${fixture##*/}"
+    ROCKDEV_DISCOVERY_TEST_DATABASE_FILE="$database_url_file" \
+    ROCKDEV_DISCOVERY_TEST_DATABASE_PORT="$database_port" \
+    ROCKDEV_NATIONAL_TEST_DATABASE_FILE="$database_url_file" \
+    ROCKDEV_GOOGLE_3D_TEST_DATABASE_FILE="$database_url_file" \
+    ROCKDEV_GOOGLE_3D_TEST_DATABASE_PORT="$database_port" \
+    node ../../node_modules/vitest/vitest.mjs run --no-file-parallelism "test/${fixture##*/}"
   ); then :; else failed_fixtures+=("$fixture"); fi
 done
 ROCKDEV_TEST_DATABASE_URL="$database_url" npm run test:lneg-removal

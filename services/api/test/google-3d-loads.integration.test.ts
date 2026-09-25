@@ -9,7 +9,10 @@ describe.skipIf(!file)("shared Google 3D admission accounting in PostgreSQL", ()
   let owner: pg.Pool, api: pg.Pool;
   beforeAll(async () => {
     const url = new URL((await readFile(file!, "utf8")).trim());
-    if (url.hostname !== "127.0.0.1" || url.port !== "55488" || url.pathname !== "/rockdev_google_3d_test")
+    const runnerPort=process.env.ROCKDEV_GOOGLE_3D_TEST_DATABASE_PORT;
+    const dedicated=url.port==="55488"&&url.pathname==="/rockdev_google_3d_test";
+    const isolatedRunner=runnerPort&&url.port===runnerPort&&url.pathname==="/rockdev";
+    if (url.hostname !== "127.0.0.1" || !(dedicated||isolatedRunner))
       throw new Error("Dedicated Google 3D test database required");
     owner = new pg.Pool({ connectionString: url.toString(), max: 2 });
     api = new pg.Pool({ connectionString: url.toString(), options: "-c role=rockdev_api", max: 20 });

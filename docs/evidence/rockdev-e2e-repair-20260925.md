@@ -30,7 +30,7 @@ Earlier candidate images use source commit `3d58a76c259cc1e78942de78952b0dd1ce03
 | Native Mergin CE version acceptance | `/tmp/rockdev-mergin-acceptance-20260925.json`: isolated exact-version push, stale push rejection, native changesets and deletion evidence |
 | Local candidate container packaging | API `sha256:ac5fc574ccf420dbac32202e74a248c08a3da757f59361c6e8f19ae026019f7f`, web `sha256:da62f6e4b41839b0be4e26ffd9cdb1a6aefa73b1d21593327608f7e779e9c88b`, media gateway `sha256:f666f7a2d838aa11e6af8191f7fdc01f678a41ff5349fdba67ef89ff6e3790c4`; all label commit `3d58a76` and tree `88ebf6becd25f44f1e1a0b8edf81df0fa3b3e9aa`. Logs: `/tmp/rockdev-api-image-candidate-20260925.log`, `/tmp/rockdev-web-image-candidate-20260925.log`, `/tmp/rockdev-media-gateway-image-candidate-20260925.log` |
 
-The standard integration runner skips native map publication, which passed in its separate native run, and its Google 3D database fixture; the Google 3D browser fixture passed independently. The 20,000-boulder timing fixture is a local benchmark, not live production latency.
+The earlier integration sweep skipped native map publication and Google 3D database admission. Native map publication passed separately. The Google 3D fixture now runs in the isolated integration runner; see below. The 20,000-boulder timing fixture is a local benchmark, not live production latency.
 
 ## Follow-up gates
 
@@ -39,12 +39,15 @@ The standard integration runner skips native map publication, which passed in it
 - Those fixtures exposed and fixed a strict-target error on field lease DELETE, a PostgreSQL type conflict when Done queued a revision, and an unhandled malformed JSON body that had returned 500. The latter now returns 400.
 - `/tmp/rockdev-conciliate-followup-typecheck2-20260925.log` and `/tmp/rockdev-conciliate-followup-api-test-20260925.log`: API typecheck passes; 392 unit and contract tests pass, 5 remain skipped.
 - `/tmp/rockdev-map-firefox-final-20260925/report.json`: Firefox MapLibre viewport, zoom, layer visibility, and marker-refresh journey with a trace and screenshot. It uses local map data and makes no external map request.
+- `/tmp/rockdev-conciliate-google3d-20260925.log`: all four shared Google 3D admission tests pass in the isolated runner, including 160 simultaneous starts across two service instances. The disposable PostGIS project is removed afterward.
+- `/tmp/rockdev-conciliate-final5-full-integration-20260925.log`: the full isolated runner passes 45 fixture files, skips only native map publication (already passed separately), and passes both cleanup tests. This run preceded the new v6 echo fixture below.
+- `/tmp/rockdev-conciliate-v6-echo3-20260925.log`: v6 projection echo under the Mergin worker database role rejects a mismatched native marker, then retains a verified receipt, advances the project cursor, and creates no second Rockdev field edit. The native evidence is simulated; live Mergin publication remains open.
 
 ## Release gates still open
 
 - Build current source images and run candidate and staged Drawpile gates with a real synthetic Rockdev launch, protected photo verification, native editor lease, drawing save, revision, and preview refresh. The older local diagnostic Drawpile fixture uses simulated launch records and does not satisfy this gate.
-- Complete the combined Rockdev v6 projection receipt and native Mergin echo check; the native Mergin version acceptance and Rockdev service-projection contract tests are separate evidence.
-- Complete the remaining role-visible viewer/operator/admin, provider-failure, crashed-tab, and Google 3D database checks in the isolated environment. The v8 HTTP sync and encrypted draft tests pass; a full browser disconnection and crash journey remains open. The Firefox Map pass is narrow and uses local 2D map data.
+- Complete the combined Rockdev v6 projection receipt and echo against a live isolated Mergin version. The PostGIS echo path and native Mergin version acceptance pass separately; their combined boundary is still open.
+- Complete the remaining role-visible viewer/operator/admin, provider-failure, and crashed-tab checks in the isolated environment. The v8 HTTP sync and encrypted draft tests pass; a full browser disconnection and crash journey remains open. The Firefox Map pass is narrow and uses local 2D map data.
 - Release the API, web, and media gateway changes as immutable images from main only after the gates pass. Then perform the read-only production readiness, dependency latency, error-rate, projection-receipt, and host-pressure checks. The two-operator production smoke test is waived.
 
 Rockdev has not started image transfer, deployment, or other strongsidecar work while the concurrent assistant proposals and polls session's resource window is unknown. Local PostGIS work used a 1 GiB / 1 CPU cap and loopback access.
