@@ -2,6 +2,8 @@
 
 Status: local repair candidate. No production Rockdev release has been made from this worktree.
 
+Source commit: `3d58a76c259cc1e78942de78952b0dd1ce03bac9` on `release/conciliate-20260924`.
+
 ## Repairs
 
 - Migration `214` replaces the topo status trigger with an unambiguous place binding. Migration `215` indexes acquisition states used by interactive readiness checks.
@@ -26,6 +28,7 @@ Status: local repair candidate. No production Rockdev release has been made from
 | Map views and simulated Google 3D | `/tmp/rockdev-map-views-browser-20260925.log`: 27 checks, no external Google request |
 | Browse and map timing | `/tmp/rockdev-browse-map-performance-20260925.json`: 20,000 synthetic boulders, 20 samples per read; p95 flat 754 ms, tree 787 ms, search 1,261 ms, viewport 482 ms; maximum 1,326 ms |
 | Native Mergin CE version acceptance | `/tmp/rockdev-mergin-acceptance-20260925.json`: isolated exact-version push, stale push rejection, native changesets and deletion evidence |
+| Local candidate container packaging | API `sha256:ac5fc574ccf420dbac32202e74a248c08a3da757f59361c6e8f19ae026019f7f`, web `sha256:da62f6e4b41839b0be4e26ffd9cdb1a6aefa73b1d21593327608f7e779e9c88b`, media gateway `sha256:f666f7a2d838aa11e6af8191f7fdc01f678a41ff5349fdba67ef89ff6e3790c4`; all label commit `3d58a76` and tree `88ebf6becd25f44f1e1a0b8edf81df0fa3b3e9aa`. Logs: `/tmp/rockdev-api-image-candidate-20260925.log`, `/tmp/rockdev-web-image-candidate-20260925.log`, `/tmp/rockdev-media-gateway-image-candidate-20260925.log` |
 
 The standard integration runner skips native map publication, which passed in its separate native run, and its Google 3D database fixture; the Google 3D browser fixture passed independently. The 20,000-boulder timing fixture is a local benchmark, not live production latency.
 
