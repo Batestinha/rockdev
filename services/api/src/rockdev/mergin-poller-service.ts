@@ -148,7 +148,9 @@ export class MerginPollerService {
           LIMIT 1
         ) AS latest_attempt ON true
         WHERE project.enabled
-          AND project.field_schema_version IN ('rockdev-field-v3','rockdev-field-v4','rockdev-field-v5')
+          -- The service publisher verifies and advances field-v5 native echoes.
+          -- The legacy GeoDiff poller handles only retained older projects.
+          AND project.field_schema_version IN ('rockdev-field-v3','rockdev-field-v4')
           AND project.provider_namespace = $2
           AND (
             latest_attempt.outcome IS DISTINCT FROM 'FAILED'::rockdev.mergin_poll_outcome

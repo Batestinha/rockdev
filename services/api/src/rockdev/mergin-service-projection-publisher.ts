@@ -9,7 +9,7 @@ import {CollaborationService} from "./collaboration-service.js";
 
 type Claim={mutationId:string;projectId:string;projectPath:string;upstreamProjectId:string;
   actorUserId:string;snapshot:unknown;snapshotSha256:string;attemptCount:number};
-export type ServiceProjectionResult={status:"IDLE"}|{status:"VERIFIED"|"RETRY"|"FAILED";
+export type ServiceProjectionResult={status:"IDLE"}|{status:"VERIFIED"|"ECHO_VERIFIED"|"RETRY"|"FAILED";
   mutationId:string;projectVersion?:number;failureCode?:string};
 
 export class MerginServiceProjectionPublisher {
@@ -18,6 +18,8 @@ export class MerginServiceProjectionPublisher {
     private readonly workerId:string,private readonly recoverySeconds=300){}
 
   async runOnce():Promise<ServiceProjectionResult>{
+    const echo=await this.acknowledgeNextEcho();
+    if(echo)return echo;
     const dirtyAvailable=(await this.pool.query<{available:boolean}>(
       "SELECT to_regclass('rockdev.service_projection_dirty_v6') IS NOT NULL AS available")).rows[0]?.available;
     if(dirtyAvailable)await new CollaborationService(this.pool).enqueueNextStructuralProjection();
@@ -84,6 +86,92 @@ export class MerginServiceProjectionPublisher {
         [merginProjectPublishLock(claim.projectId)]).catch(()=>undefined);
       client.release();
     }
+  }
+
+  private async acknowledgeNextEcho():Promise<ServiceProjectionResult|undefined>{
+    const next=(await this.pool.query<{mutation_id:string;target_project_id:string;
+      project_path:string;upstream_project_id:string;provider_namespace:string;
+      native_version:string;actor_user_id:string;snapshot:unknown;snapshot_sha256:string;
+      marker_sha256:string;native_service_author:string;native_receipt:unknown}>(`
+      SELECT ledger.mutation_id,ledger.target_project_id,project.project_path,
+        project.upstream_project_id,project.provider_namespace,ledger.native_version,
+        ledger.actor_user_id,ledger.snapshot,ledger.snapshot_sha256,ledger.marker_sha256,
+        ledger.native_service_author,ledger.native_receipt
+      FROM rockdev.mergin_projects project
+      JOIN rockdev.service_projection_ledger_v6 ledger
+        ON ledger.target_project_id=project.id
+        AND ledger.native_version=project.last_reconciled_version+1
+      WHERE project.id='rockdev-field-v5' AND project.enabled AND ledger.state='VERIFIED'
+      ORDER BY ledger.native_version LIMIT 1`)).rows[0];
+    if(!next)return undefined;
+    const snapshot=ServiceProjectionSnapshotV6Schema.parse(next.snapshot);
+    const snapshotSha256=createHash("sha256").update(canonicalJson(snapshot)).digest("hex");
+    const markerSha256=createHash("sha256").update(serviceProjectionMarkerBytes(snapshot)).digest("hex");
+    const retained=next.native_receipt as Record<string,unknown>|null;
+    if(snapshot.mutationId!==next.mutation_id||snapshot.actorUserId!==next.actor_user_id||
+      snapshotSha256!==next.snapshot_sha256||markerSha256!==next.marker_sha256||
+      retained?.mutationId!==next.mutation_id||retained.projectVersion!==Number(next.native_version)||
+      retained.snapshotSha256!==snapshotSha256||retained.markerSha256!==markerSha256||
+      retained.nativeServiceAuthor!==next.native_service_author)
+      throw Error("Service projection ledger receipt differs from committed snapshot");
+    const lease=await this.leases.lease(next.target_project_id);
+    if(lease.login!==next.native_service_author)
+      throw Error("Service projection writer lease differs from native author");
+    const evidence=await this.transport.verifyNativeServiceProjection({projectPath:next.project_path,
+      upstreamProjectId:next.upstream_project_id,credential:lease,snapshot,
+      projectVersion:Number(next.native_version)});
+    if(evidence.marker.sha256!==next.marker_sha256||
+      evidence.merginAuthor!==next.native_service_author)
+      throw Error("Service projection native evidence differs from ledger");
+    const payload={schemaVersion:1,provenanceKind:"ROCKDEV_SERVICE_PROJECTION_NATIVE_V6",
+      providerNamespace:next.provider_namespace,projectId:next.target_project_id,
+      upstreamProjectId:next.upstream_project_id,projectPath:next.project_path,
+      projectVersion:evidence.projectVersion,previousProjectVersion:evidence.projectVersion-1,
+      fieldSchemaVersion:"rockdev-field-v5",versionManifestSha256:evidence.versionManifestSha256,
+      merginAuthor:evidence.merginAuthor,sourceGeoPackagePath:"rockdev.gpkg",
+      sourceGeoPackageSize:evidence.sourceGeoPackageSize,
+      sourceGeoPackageSha1:evidence.sourceGeoPackageSha1,
+      sourceGeoPackageSha256:evidence.sourceGeoPackageSha256,sourceChangeKind:"UPDATED",
+      ledgerId:next.mutation_id,snapshotSha256,markerSha256,
+      publicationMarkers:[evidence.marker],changes:[]};
+    const changesetSha256=createHash("sha256").update(canonicalJson(payload)).digest("hex");
+    const client=await this.pool.connect();
+    try{
+      await client.query("BEGIN");
+      const cursor=(await client.query<{last_reconciled_version:string}>(
+        "SELECT last_reconciled_version FROM rockdev.mergin_projects WHERE id=$1 FOR UPDATE",
+        [next.target_project_id])).rows[0];
+      if(Number(cursor?.last_reconciled_version)!==evidence.projectVersion-1){
+        await client.query("ROLLBACK");return undefined;
+      }
+      const ledger=(await client.query<{state:string;native_version:string;marker_sha256:string}>(
+        `SELECT state,native_version,marker_sha256 FROM rockdev.service_projection_ledger_v6
+         WHERE mutation_id=$1 FOR UPDATE`,[next.mutation_id])).rows[0];
+      if(ledger?.state!=="VERIFIED"||Number(ledger.native_version)!==evidence.projectVersion||
+        ledger.marker_sha256!==markerSha256)throw Error("Service projection ledger changed during echo verification");
+      const batch=(await client.query<{id:string}>(`INSERT INTO rockdev.intake_batches(
+        project_id,project_version,field_schema_version,changeset_sha256,
+        version_manifest_sha256,source_geopackage_path,source_geopackage_size,
+        source_geopackage_sha1,source_geopackage_sha256,source_change_kind,
+        native_changeset_sha256,mergin_author,actor_user_id,payload,outcome,
+        provenance_kind,change_count,applied_count,quarantined_count,finalized_at)
+        VALUES($1,$2,'rockdev-field-v5',$3,$4,'rockdev.gpkg',$5,$6,$7,'UPDATED',NULL,
+          $8,$9,$10::jsonb,'APPLIED','ROCKDEV_SERVICE_PROJECTION_NATIVE_V6',0,0,0,
+          clock_timestamp()) RETURNING id`,[next.target_project_id,evidence.projectVersion,
+          changesetSha256,evidence.versionManifestSha256,evidence.sourceGeoPackageSize,
+          evidence.sourceGeoPackageSha1,evidence.sourceGeoPackageSha256,
+          evidence.merginAuthor,next.actor_user_id,JSON.stringify(payload)])).rows[0];
+      await client.query(`INSERT INTO rockdev.audit_events(actor_user_id,actor_service,action,
+        target_type,target_id,detail) VALUES($1,'rockdev-service-projection-publisher',
+        'rockdev.service_projection.native_echo_verified','rockdev.collaboration_mutation',$2,$3::jsonb)`,
+      [next.actor_user_id,next.mutation_id,JSON.stringify({projectId:next.target_project_id,
+        projectVersion:evidence.projectVersion,intakeBatchId:batch?.id,
+        nativeManifestSha256:evidence.versionManifestSha256,
+        sourceGeoPackageSha256:evidence.sourceGeoPackageSha256,markerSha256})]);
+      await client.query("COMMIT");
+      return {status:"ECHO_VERIFIED",mutationId:next.mutation_id,projectVersion:evidence.projectVersion};
+    }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}
+    finally{client.release();}
   }
 
   private async claim(client:PoolClient):Promise<Claim|undefined>{

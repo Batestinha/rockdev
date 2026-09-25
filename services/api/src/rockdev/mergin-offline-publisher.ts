@@ -23,6 +23,7 @@ import type { MerginCredentialLeaseProvider } from "../platform-mergin-credentia
 import { hasUnresolvedPlaceCommand } from "./mergin-publication-guards.js";
 import {applyServiceProjectionV6,ServiceProjectionSnapshotV6Schema,
   serviceProjectionMarkerBytes,serviceProjectionMarkerPath} from "./service-projection-v6.js";
+import {compareMerginManifestPaths} from "./mergin-manifest.js";
 
 const GEOPACKAGE_PATH = "rockdev.gpkg";
 const MAXIMUM_JSON_BYTES = 8 * 1024 * 1024;
@@ -902,6 +903,81 @@ export class MerginCeOfflinePublisherTransport implements
         return {projectVersion:versionNumber(committed.version),author:login.username};
       }catch(error){throw new PublicationCommitUncertainError("Mergin service projection may have committed",error);}
     }finally{await rm(workspace,{recursive:true,force:true}).catch(()=>undefined);}
+  }
+
+  async verifyNativeServiceProjection(input:{projectPath:string;upstreamProjectId:string;
+    credential:{login:string;password:string;expiresAt:string};snapshot:unknown;projectVersion:number}) {
+    const projection=ServiceProjectionSnapshotV6Schema.parse(input.snapshot);
+    if(input.projectVersion<2||!Number.isSafeInteger(input.projectVersion)||
+      Date.parse(input.credential.expiresAt)<=Date.now()+5_000)
+      throw Error("Service projection verification input is invalid");
+    const [namespace,name,extra]=input.projectPath.split("/");
+    if(!namespace||!name||extra)throw Error("Service projection path is invalid");
+    const login=LoginSchema.parse(await this.json("v1/auth/login",{method:"POST",
+      body:JSON.stringify({login:input.credential.login,password:input.credential.password}),
+      headers:{"content-type":"application/json"},maximumBytes:16_384}));
+    if(login.username!==input.credential.login)throw Error("Service projection native identity differs");
+    const token=login.session.token,base=`v1/project/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}`;
+    const readSnapshot=async(version:number)=>{
+      const value=ProjectSnapshotSchema.parse(await this.json(`${base}?version=v${version}`,
+        {token,maximumBytes:MAXIMUM_JSON_BYTES}));
+      if(value.id!==input.upstreamProjectId||value.namespace!==namespace||value.name!==name||
+        value.version!==`v${version}`)throw Error("Service projection native project identity differs");
+      return value;
+    };
+    const [prior,current]=await Promise.all([readSnapshot(input.projectVersion-1),readSnapshot(input.projectVersion)]);
+    const file=z.object({path:z.string(),size:z.number().int().nonnegative(),checksum:z.string()}).passthrough();
+    const detail=z.object({name:z.string(),author:z.string(),created:z.string(),
+      namespace:z.string(),project_name:z.string(),changes:z.object({
+        added:z.array(file),updated:z.array(file),removed:z.array(file)}).strict()}).passthrough().parse(
+      await this.json(`v1/project/version/${encodeURIComponent(input.upstreamProjectId)}/v${input.projectVersion}`,
+        {token,maximumBytes:MAXIMUM_JSON_BYTES}));
+    const markerPath=serviceProjectionMarkerPath(projection.mutationId);
+    if(detail.name!==current.version||detail.author!==login.username||detail.namespace!==namespace||
+      detail.project_name!==name||detail.changes.added.length!==1||
+      detail.changes.added[0]?.path!==markerPath||detail.changes.updated.length!==1||
+      detail.changes.updated[0]?.path!==GEOPACKAGE_PATH||detail.changes.removed.length!==0)
+      throw Error("Service projection native version contains unrelated changes");
+    const marker=serviceProjectionMarkerBytes(projection);
+    const currentMarker=current.files.find(item=>item.path===markerPath);
+    if(currentMarker?.size!==marker.length||currentMarker.checksum!==sha1(marker)||
+      detail.changes.added[0]?.size!==marker.length||
+      detail.changes.added[0]?.checksum!==sha1(marker))
+      throw Error("Service projection native marker metadata differs");
+    const raw=async(path:string,version:number,maximumBytes:number)=>this.bytes(
+      `v1/project/raw/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}?${new URLSearchParams({
+        file:path,version:`v${version}`})}`,{token,maximumBytes});
+    if(!(await raw(markerPath,input.projectVersion,4096)).equals(marker))
+      throw Error("Service projection native marker bytes differ");
+    const priorFile=prior.files.find(item=>item.path===GEOPACKAGE_PATH);
+    const currentFile=current.files.find(item=>item.path===GEOPACKAGE_PATH);
+    if(!priorFile||!currentFile||currentFile.size!==detail.changes.updated[0]?.size||
+      currentFile.checksum!==detail.changes.updated[0]?.checksum)
+      throw Error("Service projection GeoPackage manifest differs");
+    const [priorBytes,currentBytes]=await Promise.all([
+      raw(GEOPACKAGE_PATH,input.projectVersion-1,MAXIMUM_GEOPACKAGE_BYTES),
+      raw(GEOPACKAGE_PATH,input.projectVersion,MAXIMUM_GEOPACKAGE_BYTES)]);
+    if(priorBytes.length!==priorFile.size||sha1(priorBytes)!==priorFile.checksum||
+      currentBytes.length!==currentFile.size||sha1(currentBytes)!==currentFile.checksum)
+      throw Error("Service projection native GeoPackage bytes differ from manifest");
+    const workspace=await mkdtemp(join(tmpdir(),"rockdev-service-echo-v6-"));
+    try{
+      const path=join(workspace,GEOPACKAGE_PATH);
+      await writeFile(path,priorBytes,{mode:0o600});
+      const database=new DatabaseSync(path,{allowExtension:false});
+      try{applyServiceProjectionV6(database,projection);}finally{database.close();}
+      if(!(await readFile(path)).equals(currentBytes))
+        throw Error("Service projection native GeoPackage has an unrelated byte change");
+    }finally{await rm(workspace,{recursive:true,force:true});}
+    const versionManifestSha256=createHash("sha256").update(canonicalJson({schemaVersion:1,
+      projectId:current.id,namespace,projectName:name,version:current.version,author:detail.author,
+      created:detail.created,files:current.files.map(item=>({path:item.path,size:item.size,
+        checksum:item.checksum})).sort((left,right)=>compareMerginManifestPaths(left.path,right.path))})).digest("hex");
+    return {projectVersion:input.projectVersion,versionManifestSha256,merginAuthor:detail.author,
+      sourceGeoPackageSize:currentBytes.length,sourceGeoPackageSha1:sha1(currentBytes),
+      sourceGeoPackageSha256:createHash("sha256").update(currentBytes).digest("hex"),
+      marker:{kind:"SERVICE_PROJECTION_V6" as const,ledgerId:projection.mutationId,path:markerPath,
+        size:marker.length,sha1:sha1(marker),sha256:createHash("sha256").update(marker).digest("hex")}};
   }
 
   protected async json(path: string, options: RequestOptions): Promise<unknown> {

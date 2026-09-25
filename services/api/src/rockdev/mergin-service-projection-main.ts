@@ -27,7 +27,7 @@ try{
       const result=await publisher.runOnce();
       await writeFile(readiness,`${Date.now()}\n`,{mode:0o600});
       if(result.status!=="IDLE")process.stdout.write(`${JSON.stringify({event:"rockdev.service_projection.v6",...result})}\n`);
-      if(result.status==="VERIFIED")continue;
+      if(result.status==="VERIFIED"||result.status==="ECHO_VERIFIED")continue;
     }catch(error){process.stderr.write(`${JSON.stringify({event:"rockdev.service_projection.cycle_failed",
       errorKind:error instanceof Error?error.constructor.name:"UnexpectedError"})}\n`);}
     if(stopping)break;
