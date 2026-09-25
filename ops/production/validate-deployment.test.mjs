@@ -108,7 +108,9 @@ test("collaboration publisher has only its database and Platform service credent
   const provisioning=model.services["mergin-service-writer-provision"];
   assert.ok(provisioning);
   assert.deepEqual(new Set(provisioning.secrets.map(secret=>secret.source)),
-    new Set(["mergin_provisioning_manifest","mergin_operator_credential","platform_client_secret"]));
+    new Set(["mergin_provisioning_manifest","mergin_operator_credential","platform_client_secret_operator"]));
+  assert.equal(model.secrets.platform_client_secret_operator.file,
+    "/etc/topomare/rockdev/secrets/operator/platform-client-secret");
   assert.equal(worker.depends_on["mergin-service-writer-provision"].condition,
     "service_completed_successfully");
   assert.deepEqual(model.services["release-readiness"].secrets.map(secret=>secret.source),
@@ -438,7 +440,7 @@ test("disabled DGT acquisition omits its service and independently authenticated
   assert.equal(model.services["dgt-acquisition-agent"], undefined);
   assert.equal(model.secrets.dgt_agent_platform_client_secret, undefined);
   assert.equal(model.secrets.dgt_agent_machine_delegation, undefined);
-  assert.equal(Object.keys(model.secrets).length, 69);
+  assert.equal(Object.keys(model.secrets).length, 70);
   assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
 });
 
@@ -492,7 +494,7 @@ test("enabled DGT acquisition retains its isolated two-secret boundary", async (
     assert.equal(enabledEnvironment.get("ROCKDEV_DGT_ACQUISITION_ENABLED"), "true");
     assert.equal(enabledEnvironment.get("ROCKDEV_SPATIAL_EPOCH_ENABLED"), "false");
     assert.equal(enabledEnvironment.get("ROCKDEV_DISCOVERY_ENABLED"), "false");
-    assert.equal(Object.keys(model.secrets).length, 71);
+    assert.equal(Object.keys(model.secrets).length, 72);
     assert.doesNotThrow(() => validateRenderedCompose(model, enabledEnvironment, {
       allowExample: true,
     }));
@@ -556,7 +558,7 @@ test("retired Mergin browser handoff has no API credential or configuration", ()
 
 test("single-host Compose uses scoped host files instead of Swarm-only external secrets", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(Object.keys(model.secrets).length, 69);
+  assert.equal(Object.keys(model.secrets).length, 70);
   assert.equal(model.secrets.api_database_url.external, undefined);
   assert.equal(
     model.secrets.api_database_url.file,

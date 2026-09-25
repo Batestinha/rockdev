@@ -833,8 +833,8 @@ services:
       - <<: *operator-secret
         source: mergin_operator_credential
         target: operator-credential
-      - <<: *node-secret
-        source: platform_client_secret
+      - <<: *operator-secret
+        source: platform_client_secret_operator
         target: platform-client-secret
     networks: [egress, mergin-backend]
     depends_on:
@@ -1573,3 +1573,5 @@ secrets:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/operator/mergin-account-credential"
   mergin_owner_account_credential:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/operator/mergin-owner-account-credential"
+  platform_client_secret_operator:
+    file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/operator/platform-client-secret"

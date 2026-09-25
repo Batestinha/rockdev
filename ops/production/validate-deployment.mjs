@@ -74,6 +74,7 @@ const secretCategories = new Map([
 ]);
 const equalSecretGroups = [
   ["api_database_url", "api_database_url_operator"],
+  ["platform_client_secret", "platform_client_secret_operator"],
   ["mergin_server_database_password", "mergin_server_database_password_database",
     "mergin_server_database_password_operator"],
   ["mergin_server_redis_password", "mergin_server_redis_password_redis"],
@@ -379,7 +380,7 @@ export function validateRenderedCompose(
   invariant(serviceWriterProvision?.command?.[0] === "scripts/provision-mergin-service-writer.ts" &&
     hasExactValues(serviceNetworks(serviceWriterProvision),["egress","mergin-backend"]) &&
     hasExactValues((serviceWriterProvision.secrets ?? []).map(secret=>secret.source),
-      ["mergin_provisioning_manifest","mergin_operator_credential","platform_client_secret"]) &&
+      ["mergin_provisioning_manifest","mergin_operator_credential","platform_client_secret_operator"]) &&
     offlinePublisher.depends_on?.["mergin-service-writer-provision"]?.condition ===
       "service_completed_successfully", "mergin_service_writer_provisioning_invalid");
   invariant(
@@ -657,7 +658,7 @@ export function validateRenderedCompose(
     secretNames.push(secret.name);
     secretFiles.push(secret.file);
   }
-  const expectedSecretCount = (dgtEnabled ? 71 : 69) +
+  const expectedSecretCount = (dgtEnabled ? 72 : 70) +
     (model.services?.["mergin-offline-publisher"] ? 1 : 0);
   invariant(secretNames.length === expectedSecretCount &&
     new Set(secretNames).size === secretNames.length &&
