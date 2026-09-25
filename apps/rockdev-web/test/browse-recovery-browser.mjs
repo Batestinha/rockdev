@@ -176,6 +176,12 @@ async function evaluate(expression) {
   const value = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
   assert(!value.exceptionDetails, JSON.stringify(value.exceptionDetails)); return value.result.value;
 }
+async function setOffline(offline) {
+  if (playwrightContext) return playwrightContext.setOffline(offline);
+  await cdp('Network.enable');
+  await cdp('Network.emulateNetworkConditions', {offline, latency:0,
+    downloadThroughput:-1, uploadThroughput:-1});
+}
 const has = text => evaluate(`Boolean(document.body?.innerText.includes(${JSON.stringify(text)}))`);
 const click = text => evaluate(`(() => { const element = [...document.querySelectorAll('button,label')].find(e => e.textContent.trim() === ${JSON.stringify(text)}); if (!element) throw Error('Control missing'); element.click(); })()`);
 try {
@@ -256,16 +262,23 @@ try {
   await eventually(()=>has('Editing'));
   await evaluate(`(() => {const input=document.querySelector('textarea[id$="-DESCRIPTION"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Unsaved after connection loss');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await eventually(()=>has('Synthetic connection loss'));
-  assert.equal(await evaluate(`sessionStorage.getItem('rockdev:field-draft:${problemId}:DESCRIPTION')?.includes('Unsaved after connection loss')`),true);
+  await setOffline(true);
+  await eventually(()=>evaluate('navigator.onLine===false'));
+  await evaluate(`(() => {const input=document.querySelector('textarea[id$="-DESCRIPTION"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Unsaved during network outage');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  assert.equal(await evaluate(`sessionStorage.getItem('rockdev:field-draft:${problemId}:DESCRIPTION')?.includes('Unsaved during network outage')`),true);
+  await setOffline(false);
+  await eventually(()=>evaluate('navigator.onLine===true'));
   if(playwrightPage)await playwrightPage.reload();else await cdp('Page.reload');
   await eventually(async()=>!(await has('Synthetic connection loss')));
   await eventually(()=>has('Root 001'));
   await click('Load more results');await eventually(()=>has('Root 2'));
   await click('Root 2');await eventually(()=>has('Edited fixture problem again'));
   await click('Edit problem');
-  await eventually(()=>evaluate(`document.querySelector('textarea[id$="-DESCRIPTION"]')?.value==='Unsaved after connection loss'`));
+  await eventually(()=>evaluate(`document.querySelector('textarea[id$="-DESCRIPTION"]')?.value==='Unsaved during network outage'`));
   assert.equal(metadataRevision,3);assert.equal(problemArchived,false);assert.equal(topoArchived,false);
-  assert.equal(writes.filter(write=>write.method==='PATCH').length,4);
+  assert.equal(writes.filter(write=>write.method==='PATCH'&&write.path.endsWith('/PROBLEM_NAME')).length,2);
+  assert.equal(writes.filter(write=>write.method==='PATCH'&&write.path.endsWith('/CHARACTERISTIC_HIGHBALL')).length,1);
+  assert.ok(writes.some(write=>write.method==='PATCH'&&write.path.endsWith('/DESCRIPTION')));
   assert.deepEqual(errors, []);
   await writeFile(path.join(run, 'report.json'), JSON.stringify({ passed: true, mobile, browserEngine, requests, writes, checks: [
     'flat recovery', 'flat pagination recovery', 'tree recovery', 'tree pagination recovery',
@@ -273,6 +286,7 @@ try {
     'preview recovery', 'problem edit recovery', 'problem characteristic field save',
     'problem archive and restore', 'multi-problem editor chooser',
     'editor launch failure closes reserved tab', 'failed field save survives reload',
+    'browser network outage retains unsaved field draft',
   ] }, null, 2) + '\n');
   process.stdout.write(JSON.stringify({ passed: true, report: path.join(run, 'report.json'), requests: requests.length }) + '\n');
 } catch (error) {

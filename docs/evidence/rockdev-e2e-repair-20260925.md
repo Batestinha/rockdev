@@ -2,7 +2,7 @@
 
 Status: local repair candidate. No production Rockdev release has been made from this worktree.
 
-Earlier candidate images use source commit `3d58a76c259cc1e78942de78952b0dd1ce03bac9` on `release/conciliate-20260924`. Follow-up API repairs below require new candidate images.
+The current local candidate images use source commit `04c4e21e5006bce7be43593f642efab2e17ae3c3` on `release/conciliate-20260924`. They have not been staged or released.
 
 ## Repairs
 
@@ -42,10 +42,12 @@ The earlier integration sweep skipped native map publication and Google 3D datab
 - `/tmp/rockdev-conciliate-google3d-20260925.log`: all four shared Google 3D admission tests pass in the isolated runner, including 160 simultaneous starts across two service instances. The disposable PostGIS project is removed afterward.
 - `/tmp/rockdev-conciliate-final5-full-integration-20260925.log`: the full isolated runner passes 45 fixture files, skips only native map publication (already passed separately), and passes both cleanup tests. This run preceded the new v6 echo fixture below.
 - `/tmp/rockdev-conciliate-v6-echo3-20260925.log`: v6 projection echo under the Mergin worker database role rejects a mismatched native marker, then retains a verified receipt, advances the project cursor, and creates no second Rockdev field edit. The native evidence is simulated; live Mergin publication remains open.
+- The Browse browser fixture now disconnects its actual browser network after a failed field save, edits the unsaved draft during the outage, reconnects, reloads, and verifies the retained value. Chromium `/tmp/rockdev-browse-real-disconnect-chromium-20260925/run-rWC41t/report.json`, Firefox `/tmp/rockdev-browse-real-disconnect-firefox-20260925/run-xzKsEX/report.json`, and Chromium mobile `/tmp/rockdev-browse-real-disconnect-mobile-20260925/run-ys9YFV/report.json` each pass 15 checks with no uncaught browser error. Renderer crash recovery remains unverified.
+- The current API, web, and media gateway images were rebuilt sequentially on Fedora from commit `04c4e21` and tree `79f147152f74b805cdca695552832e07bdfeadaa`. Their local image IDs are API `sha256:7313e0c17e72fa052527f2d3852fc8e0cb0b2d63b1d2fd57b74912d74c16ef5c`, web `sha256:28d209d88bc32ca85937d45677cafaec3a11ec1ae7232b9fd2740e39060c4380`, and media gateway `sha256:c08485458698f0ac898cd62e56f5fdf1b7b88f451f51ecf981ab6b62bf46838a`. All three image labels match the commit and tree. Logs: `/tmp/rockdev-api-image-followup-20260925.log`, `/tmp/rockdev-web-image-followup-20260925.log`, `/tmp/rockdev-media-gateway-image-followup-20260925.log`. The web image served `/` and its built JavaScript asset with HTTP 200 through a disposable loopback container; that container was removed.
 
 ## Release gates still open
 
-- Build current source images and run candidate and staged Drawpile gates with a real synthetic Rockdev launch, protected photo verification, native editor lease, drawing save, revision, and preview refresh. The older local diagnostic Drawpile fixture uses simulated launch records and does not satisfy this gate.
+- Run candidate and staged Drawpile gates with a real synthetic Rockdev launch, protected photo verification, native editor lease, drawing save, revision, and preview refresh. The older local diagnostic Drawpile fixture uses simulated launch records and does not satisfy this gate.
 - Complete the combined Rockdev v6 projection receipt and echo against a live isolated Mergin version. The PostGIS echo path and native Mergin version acceptance pass separately; their combined boundary is still open.
 - Complete the remaining role-visible viewer/operator/admin, provider-failure, and crashed-tab checks in the isolated environment. The v8 HTTP sync and encrypted draft tests pass; a full browser disconnection and crash journey remains open. The Firefox Map pass is narrow and uses local 2D map data.
 - Release the API, web, and media gateway changes as immutable images from main only after the gates pass. Then perform the read-only production readiness, dependency latency, error-rate, projection-receipt, and host-pressure checks. The two-operator production smoke test is waived.
