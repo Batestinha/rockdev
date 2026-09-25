@@ -167,7 +167,9 @@ async function readCoverage(pool:DatabasePool,raw:unknown,client?:PoolClient) {
   const q=DiscoveryCoverageQuerySchema.parse(raw),c=client??await pool.connect();
   const version=7,contract='topomare.rockdev.discovery-coverage.v7',summaryScope='VISIBLE_CELLS';
   try {
-    if(!client)await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query('SET LOCAL statement_timeout=8000');
+    if(!client)await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    await c.query('SET LOCAL statement_timeout=8000');
+    await c.query('SET LOCAL jit=off');
     // Clip before building the grid. Wide camera views must not produce work outside the survey.
     const clipped=(await c.query(`SELECT ST_XMin(g) w,ST_YMin(g) s,ST_XMax(g) e,ST_YMax(g) n FROM
       (SELECT ST_Intersection(ST_MakeEnvelope($1,$2,$3,$4,4326),ST_MakeEnvelope(-9.6,36.9,-6.1,42.2,4326)) g) b`,[q.west,q.south,q.east,q.north])).rows[0]!;

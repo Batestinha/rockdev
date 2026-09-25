@@ -16,8 +16,8 @@
     "typecheck": "npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-map-delivery run build && npm --workspace @topomare/rockdev-pixel-decoder run build && npm --workspace @topomare/rockdev-mergin-attachment-worker run build && npm --workspace @topomare/rockdev-web-ui run build && npm run typecheck --workspaces --if-present && npm run typecheck:scripts",
     "typecheck:scripts": "tsc -p scripts/tsconfig.json",
     "test": "npm run test:release-policies && npm run test:acquisition && npm run test:discovery-terrain && npm run test:discovery-map && npm run test:terrain-render && npm run test:discovery-learning && npm run test:local-geology && npm run test:scripts && npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-map-delivery run build && npm --workspace @topomare/rockdev-pixel-decoder run build && npm --workspace @topomare/rockdev-mergin-attachment-worker run build && npm --workspace @topomare/rockdev-web-ui run build && npm run test --workspaces --if-present",
-    "test:acquisition": "python3 -m unittest scripts/test/test_acquire_dgt_cdd.py",
-    "test:terrain-render": "python3 -m unittest scripts/test/test_build_visualization_terrain.py scripts/test/test_validate_lneg_38b_source.py scripts/test/test_build_lneg_geology_raster.py",
+    "test:acquisition": "PYTHONPATH=scripts python3 -m unittest scripts/test/test_acquire_dgt_cdd.py",
+    "test:terrain-render": "PYTHONPATH=scripts python3 -m unittest scripts/test/test_build_visualization_terrain.py scripts/test/test_validate_lneg_38b_source.py scripts/test/test_build_lneg_geology_raster.py",
     "test:release-policies": "node --test ops/production/validate-deployment.test.mjs scripts/publish-production-release.test.mjs scripts/release-build-contract.test.mjs scripts/validate-coordinated-epoch.test.mjs vendor/drawpile/release/bootstrap.test.mjs ops/mergin-acceptance/tests/diagnostic-redaction-test.mjs ops/mergin-acceptance/tests/source-evidence-policy-test.mjs && node ops/mergin-acceptance/tests/pinned-container-policy-test.mjs ops/mergin-acceptance/.env.example && node --no-warnings=ExperimentalWarning ops/mergin-project/scripts/validate-project.mjs && node --no-warnings=ExperimentalWarning ops/mergin-project/scripts/tests/project-policy-test.mjs && node --no-warnings=ExperimentalWarning ops/mergin-project-v2/scripts/validate-project.mjs",
     "test:scripts": "npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-pixel-decoder run build && node --test scripts/test/*.test.mjs && vitest run scripts/test --exclude '**/*.test.mjs'",
     "test:integration": "npm --workspace @topomare/rockdev-drawpile-command-agent run test:integration",
@@ -46,10 +46,10 @@
     "retire:active-clients": "tsx scripts/retire-active-clients.ts",
     "dev:api": "npm --workspace @topomare/rockdev-api run dev",
     "dev:web": "npm --workspace @topomare/rockdev-web run dev",
-    "test:discovery-terrain": "python3 -m unittest scripts/test/test_discover_terrain.py scripts/test/test_prepare_discovery_cell.py scripts/test/test_prepare_discovery_imagery.py scripts/test/test_inspect_discovery_source.py",
-    "test:discovery-map": "python3 -m unittest scripts/test/test_publish_discovery_map.py",
-    "test:discovery-learning": "python3 -m unittest scripts/test/test_discovery_learning.py",
-    "test:local-geology": "python3 -m unittest scripts/test/test_digest_local_cartas.py scripts/test/test_acquire_lneg_index.py scripts/test/test_acquire_lneg_cgp50k_snapshot.py scripts/test/test_scanning_boundaries.py scripts/test/test_complete_lneg_downloads.py scripts/test/test_scan_policy_mask.py"
+    "test:discovery-terrain": "PYTHONPATH=scripts python3 -m unittest scripts/test/test_discover_terrain.py scripts/test/test_prepare_discovery_cell.py scripts/test/test_prepare_discovery_imagery.py scripts/test/test_inspect_discovery_source.py",
+    "test:discovery-map": "PYTHONPATH=scripts python3 -m unittest scripts/test/test_publish_discovery_map.py",
+    "test:discovery-learning": "PYTHONPATH=scripts python3 -m unittest scripts/test/test_discovery_learning.py",
+    "test:local-geology": "PYTHONPATH=scripts python3 -m unittest scripts/test/test_digest_local_cartas.py scripts/test/test_acquire_lneg_index.py scripts/test/test_acquire_lneg_cgp50k_snapshot.py scripts/test/test_scanning_boundaries.py scripts/test/test_complete_lneg_downloads.py scripts/test/test_scan_policy_mask.py"
   },
   "dependencies": {
     "pg": "^8.22.0",

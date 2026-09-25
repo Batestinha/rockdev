@@ -21,7 +21,9 @@ export async function queueScanningRegistration(db:DiscoveryDatabase,register:(i
         OR EXISTS(SELECT 1 FROM rockdev.discovery_source_acquisitions a JOIN rockdev.national_acquisition_cells ac ON ac.id=a.cell_id
           WHERE a.manifest_sha256=s.manifest_sha256 AND ac.plan_id=(b.inputs->>'acquisitionPlanId')::uuid))
       AND EXISTS(SELECT 1 FROM rockdev.scanning_manual_cells cell WHERE cell.request_id=b.id AND cell.state IN ('PENDING','BLOCKED')
-        AND ST_Intersects(s.geography,ST_Transform(ST_MakeEnvelope(cell.cell_x*512,cell.cell_y*512,(cell.cell_x+1)*512,(cell.cell_y+1)*512,3763),4326)))
+        AND CASE WHEN ST_IsValid(s.geography) THEN
+          ST_Intersects(s.geography,ST_Transform(ST_MakeEnvelope(cell.cell_x*512,cell.cell_y*512,(cell.cell_x+1)*512,(cell.cell_y+1)*512,3763),4326))
+          ELSE false END)
     ORDER BY b.created_at,b.id,s.manifest_sha256 LIMIT 1`)).rows[0];
   if(manual){
   await register({source:manual.manifest,modality:manual.modality,territory:'MAINLAND',geography:manual.geography,priority:100});
@@ -43,7 +45,9 @@ export async function queueScanningRegistration(db:DiscoveryDatabase,register:(i
         WHERE cell.revision=c.revision AND cell.stage_id=p.stage_id
           AND cell.cell_x BETWEEN floor(ST_XMin(ST_Transform(s.geography,3763))/512)::int AND floor(ST_XMax(ST_Transform(s.geography,3763))/512)::int
           AND cell.cell_y BETWEEN floor(ST_YMin(ST_Transform(s.geography,3763))/512)::int AND floor(ST_YMax(ST_Transform(s.geography,3763))/512)::int AND NOT (cell.mask->>'fullyExcluded')::boolean
-          AND ST_Intersects(s.geography,ST_Transform(ST_MakeEnvelope(cell.cell_x*512,cell.cell_y*512,(cell.cell_x+1)*512,(cell.cell_y+1)*512,3763),4326)))
+          AND CASE WHEN ST_IsValid(s.geography) THEN
+            ST_Intersects(s.geography,ST_Transform(ST_MakeEnvelope(cell.cell_x*512,cell.cell_y*512,(cell.cell_x+1)*512,(cell.cell_y+1)*512,3763),4326))
+            ELSE false END)
     ORDER BY s.manifest_sha256 LIMIT 1`)).rows[0];
   if(row){
     await register({source:row.manifest,modality:row.modality,territory:'MAINLAND',geography:row.geography,priority:0});

@@ -52,9 +52,12 @@ export const LnegContextResponseSchema=z.object({schemaVersion:z.literal(5),cont
     status:z.enum(['MAPPED','MISSING']),selectedScale:LnegScaleSchema.nullable(),units:z.array(LnegUnitSchema).max(8),
     maps:z.array(LnegMapSummarySchema).max(16)}).strict()).min(1).max(16)}).strict();
 export type LnegContextResponse=z.infer<typeof LnegContextResponseSchema>;
-export const LnegLegendsRequestSchema=BoundsBase.extend({page:z.coerce.number().int().min(1).max(1000).default(1),
+export const LnegLegendsRequestSchema=BoundsBase.extend({west:z.coerce.number().min(-180).max(180),
+  south:z.coerce.number().min(-85).max(85),east:z.coerce.number().min(-180).max(180),
+  north:z.coerce.number().min(-85).max(85),page:z.coerce.number().int().min(1).max(1000).default(1),
   zoom:z.coerce.number().int().min(8).max(15).optional()}).strict()
-  .refine(v=>LnegBoundsSchema.safeParse(v).success,'Choose a bounded geology view');
+  .refine(v=>LnegBoundsSchema.safeParse({west:v.west,south:v.south,east:v.east,north:v.north}).success,
+    'Choose a bounded geology view');
 export const LnegLegendsResponseSchema=z.object({schemaVersion:z.literal(5),contract:z.literal('topomare.rockdev.geology-legends.v5'),
   observedAt:IsoDateTimeSchema,page:z.number().int().positive(),pageSize:z.literal(20),total:z.number().int().nonnegative(),
   maps:z.array(LnegMapSummarySchema).max(20)}).strict();

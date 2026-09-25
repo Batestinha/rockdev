@@ -62,7 +62,7 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       expect(await service.queueRegistration()).toBe(1);
       expect(await service.queueRegistration()).toBe(0);
       expect(await service.pending(true)).toBe(false);
-      const work=(await discovery.claim())!;expect(work.kind).toBe('REGISTER_SOURCE');
+      const work=(await discovery.claim('foreground'))!;expect(work.kind).toBe('REGISTER_SOURCE');
       if(work.kind!=='REGISTER_SOURCE')throw new Error('fixture registration work required');
       expect(work.payload.cellId).toBe(cell.id);
       const source={sourceId:`acquisition-fixture-${randomUUID()}`,sourceVersion:'v1',acquiredAt:now,nativeCrs:'EPSG:3763',
@@ -82,7 +82,7 @@ describe.skipIf(!file)('national acquisition and evictable raw bytes',()=>{
       expect((await nationalCoverageStatus(api,'fixture')).acquisition.completed).toBe(1);
       if(initialState==='COMPLETED')expect((await owner.query('SELECT * FROM rockdev.national_acquisition_cells WHERE id=$1',[cell.id])).rows[0]).toEqual(originalCell);
       expect(await service.queueRegistration()).toBe(0);
-      const selectedScan=await discovery.claim();expect(selectedScan?.kind).toBe('SCAN');
+      const selectedScan=await discovery.claim('foreground');expect(selectedScan?.kind).toBe('SCAN');
       if(selectedScan?.kind!=='SCAN'||!('terrain' in selectedScan.payload))throw Error('Selected LiDAR scan was not scheduled');
       expect(selectedScan.payload.terrain.cell.bounds.slice(0,2)).toEqual([-150*512,-258*512]);
       expect((await owner.query('SELECT rockdev.discovery_job_priority(j) p FROM rockdev.discovery_jobs j WHERE id=$1',[selectedScan.jobId])).rows[0].p.source).toBe('MANUAL');

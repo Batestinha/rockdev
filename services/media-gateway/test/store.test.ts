@@ -208,6 +208,21 @@ afterEach(async () => {
 });
 
 describe("protected media store", () => {
+  it("checks metadata for authorization and verifies bytes when served", async () => {
+    const root = await mkdtemp(join(tmpdir(), "topomare-media-root-"));
+    temporaryDirectories.push(root);
+    const store = new MediaStore(root, 1_000_000);
+    await store.initialize();
+    const bytes = Buffer.from("immutable protected image bytes", "utf8");
+    const fixture = await finalizedFixture(store, "018fd3dd-7f55-7c33-b2c7-66c6f7f14d2a", bytes);
+    await expect(store.readObjectMetadata(fixture.sha256)).resolves.toEqual(fixture.metadata);
+    const object = join(root, "objects", "sha256", fixture.sha256.slice(0, 2), fixture.sha256);
+    await writeFile(object, Buffer.alloc(bytes.length, 0x78));
+    await expect(store.readObjectMetadata(fixture.sha256)).resolves.toEqual(fixture.metadata);
+    await expect(store.readVerifiedObject(fixture.sha256)).rejects.toMatchObject({code:"corrupt"});
+    await writeFile(object, bytes.subarray(1));
+    await expect(store.readObjectMetadata(fixture.sha256)).rejects.toMatchObject({code:"corrupt"});
+  });
   it("requires a private canonical non-symlink root", async () => {
     const parent = await mkdtemp(join(tmpdir(), "topomare-media-root-"));
     const root = await mkdtemp(join(parent, "root-"));

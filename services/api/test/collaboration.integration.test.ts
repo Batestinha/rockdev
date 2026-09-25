@@ -213,6 +213,20 @@ describe.skipIf(!file)("field collaboration against PostGIS",()=>{
       const drawing=await photos.startTopo(actor,saved.photoId,{expectedBackgroundPixelSha256:'b'.repeat(64)});
       const problem=await photos.createLine(actor,drawing.drawingDocumentId,{mutationId:randomUUID(),
         problemName:"Fixture problem",description:"Original",observedAt:new Date().toISOString(),characteristics:[]});
+      const launchId=randomUUID();
+      await client.query(`INSERT INTO rockdev.topo_editor_launches(id,actor_user_id,actor_display_name,
+        drawing_document_id,topo_line_id,mutation_id,allowed_operation,preset,expires_at)
+        VALUES($1,$2,'Fixture editor',$3,$4,$5,'ROUTE_GESTURE_V1','{}',clock_timestamp()+interval '90 seconds')`,
+        [launchId,actor,drawing.drawingDocumentId,problem.lineId,randomUUID()]);
+      const topoLease=(await client.query<{id:string}>(`INSERT INTO rockdev.topo_editor_leases
+        (launch_id,drawing_document_id,topo_line_id,actor_user_id,actor_display_name)
+        VALUES($1,$2,$3,$4,'Fixture editor') RETURNING id`,
+        [launchId,drawing.drawingDocumentId,problem.lineId,actor])).rows[0]!.id;
+      await client.query(`UPDATE rockdev.topo_editor_leases SET released_at=clock_timestamp(),release_reason='DONE' WHERE id=$1`,
+        [topoLease]);
+      expect((await client.query(`SELECT event_kind FROM rockdev.collaboration_events
+        WHERE place_id=$1 AND record_id=$2 AND event_kind='TOPO_STATUS' ORDER BY sequence`,
+        [boulder.placeId,problem.lineId])).rows).toEqual([{event_kind:'TOPO_STATUS'},{event_kind:'TOPO_STATUS'}]);
       const service=new CollaborationService(pool);
       const target={recordKind:"PROBLEM" as const,recordId:problem.lineId,fieldKey:"DESCRIPTION"};
       const lease=await service.acquire(actor,target,{});

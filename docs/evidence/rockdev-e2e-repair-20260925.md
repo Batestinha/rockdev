@@ -1,0 +1,39 @@
+# Rockdev E2E repair candidate — 2026-09-25
+
+Status: local repair candidate. No production Rockdev release has been made from this worktree.
+
+## Repairs
+
+- Migration `214` replaces the topo status trigger with an unambiguous place binding. Migration `215` indexes acquisition states used by interactive readiness checks.
+- Browser editor launch failures close the reserved tab and show a visible error.
+- Protected media authorization reads object metadata and checks the on-disk object without hashing image bytes. Byte delivery still verifies the full digest. Gateway and API logs include the stage and latency; timeouts return a retryable 503.
+- Browse uses keyset cursors while accepting previously issued offset cursors, bounds map-place work, and disables query JIT for its large union. Discovery coverage and acquisition readiness also avoid expensive JIT compilation and unnecessary national scans. Geology accepts numeric URL query parameters.
+- Scanning registration skips invalid source geometry. Platform authorization logs stage latency while continuing to check grants on each write.
+- Browser and database fixtures use workspace v11, offline sync v8, and current Browse and media contracts. The retired write routes remain fenced.
+
+## Passing local gates
+
+| Gate | Evidence |
+| --- | --- |
+| Build | `/tmp/rockdev-conciliate-build-20260925.log` |
+| Full repository typecheck | `/tmp/rockdev-conciliate-final2-typecheck-20260925.log`: command exit 0 |
+| Pinned unit and contract suite | `/tmp/rockdev-conciliate-final-npm-test-20260925.log`: API 392 passed, 5 skipped; web 237 passed; ML 25 passed, 1 skipped |
+| Isolated PostGIS integration | `/tmp/rockdev-conciliate-final4-full-integration-20260925.log`: command exit 0; 44 test files passed, 2 skipped, plus 2 LNEG cleanup tests passed; disposable database removed |
+| Native map publication | `/tmp/rockdev-map-publication-foreground-20260925.log` |
+| Two-instance HTTP collaboration | Included in the full integration run: independent fields, same-field contention, stream replay, and revoked-grant rejection |
+| Browse recovery | Chromium `/tmp/rockdev-browse-recovery-chromium-20260925g/run-w1abSo/report.json`, Firefox `/tmp/rockdev-browse-recovery-firefox-20260925g/run-2bG2r5/report.json`, Chromium mobile `/tmp/rockdev-browse-recovery-mobile-20260925g/run-S4UXNv/report.json`; 14 checks each, including a failed save retained after reload, with no uncaught browser errors |
+| Workspace and discovery browser | `/tmp/rockdev-workspace-discovery-20260925s/browser-0BbQ7C/report.json` (49 checks); `/tmp/rockdev-discovery-visuals-20260925s/browser-UxyE0Z/report.json` (17 checks); `/tmp/rockdev-scanning-plan-browser-20260925/proof.json` (7 checks) |
+| Map views and simulated Google 3D | `/tmp/rockdev-map-views-browser-20260925.log`: 27 checks, no external Google request |
+| Browse and map timing | `/tmp/rockdev-browse-map-performance-20260925.json`: 20,000 synthetic boulders, 20 samples per read; p95 flat 754 ms, tree 787 ms, search 1,261 ms, viewport 482 ms; maximum 1,326 ms |
+| Native Mergin CE version acceptance | `/tmp/rockdev-mergin-acceptance-20260925.json`: isolated exact-version push, stale push rejection, native changesets and deletion evidence |
+
+The standard integration runner skips native map publication, which passed in its separate native run, and its Google 3D database fixture; the Google 3D browser fixture passed independently. The 20,000-boulder timing fixture is a local benchmark, not live production latency.
+
+## Release gates still open
+
+- Build current source images and run candidate and staged Drawpile gates with a real synthetic Rockdev launch, protected photo verification, native editor lease, drawing save, revision, and preview refresh. The older local diagnostic Drawpile fixture uses simulated launch records and does not satisfy this gate.
+- Complete the combined Rockdev v6 projection receipt and native Mergin echo check; the native Mergin version acceptance and Rockdev service-projection contract tests are separate evidence.
+- Complete the remaining role-visible viewer/operator/admin, provider-failure, Firefox Map, full offline sync, crashed-tab, and Google 3D database checks in the isolated environment.
+- Release the API, web, and media gateway changes as immutable images from main only after the gates pass. Then perform the read-only production readiness, dependency latency, error-rate, projection-receipt, and host-pressure checks. The two-operator production smoke test is waived.
+
+Rockdev has not started image transfer, deployment, or other strongsidecar work while the concurrent assistant proposals and polls session's resource window is unknown. Local PostGIS work used a 1 GiB / 1 CPU cap and loopback access.

@@ -5,9 +5,12 @@ import { createServer } from 'node:http';
 import { mkdtemp, readFile, mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { build } from 'esbuild';
-import { RockdevBrowsePageV2Schema, RockdevPlaceMediaResponseV4Schema, RockdevProblemUpdateRequestV2Schema, RockdevArchiveRequestSchema } from '@topomare/rockdev-contracts';
+import { firefox } from 'playwright-core';
+import { RockdevBrowsePageV2Schema, RockdevPlaceMediaResponseV4Schema, RockdevArchiveRequestSchema } from '@topomare/rockdev-contracts';
 
 const root = path.resolve(import.meta.dirname, '../../..');
+const mobile = process.env.ROCKDEV_MOBILE_LAYOUT === '1';
+const browserEngine = process.env.ROCKDEV_BROWSER_ENGINE ?? 'chromium';
 const output = path.resolve(process.argv[2] ?? '/tmp/rockdev-browse-recovery');
 await mkdir(output, { recursive: true });
 const run = await mkdtemp(path.join(output, 'run-'));
@@ -24,6 +27,8 @@ const capabilities={canAddProblem:false,canEditProblem:true,canOpenEditor:true,c
   canRestoreProblem:true,canArchiveTopo:true,canRestoreTopo:true,canSubmitToCatalog:false};
 let problemName='Fixture problem', description='Start on the low holds', metadataRevision=1;
 let problemArchived=false,topoArchived=false,failedEdit=false;
+let fieldRevision=1;
+let highball=null,highballRevision=1;
 const writes=[];
 let base;
 const server = createServer(async (request, response) => {
@@ -40,19 +45,52 @@ const server = createServer(async (request, response) => {
       url.pathname.endsWith('.js') ? 'text/javascript' : 'text/css');
     if (url.pathname === '/fixture.png') return send(png, 200, 'image/png');
     if (!url.pathname.startsWith('/api/')) return send('', 404);
+    if(url.pathname.match(/^\/api\/v11\/rockdev\/places\/[^/]+\/events$/))return send('',204);
+    if(url.pathname.match(/^\/api\/v11\/rockdev\/places\/[^/]+\/collaboration$/))return send({
+      sequence:0,leases:[],presence:[],activity:[]});
+    const fieldPath=`/api/v11/rockdev/collaboration/PROBLEM/${problemId}/PROBLEM_NAME`;
+    const highballPath=`/api/v11/rockdev/collaboration/PROBLEM/${problemId}/CHARACTERISTIC_HIGHBALL`;
+    const descriptionPath=`/api/v11/rockdev/collaboration/PROBLEM/${problemId}/DESCRIPTION`;
+    if(request.method==='GET'&&url.pathname===fieldPath)return send({placeId:ids[1],fieldRevision,
+      value:problemName,projection:'VERIFIED'});
+    if(request.method==='GET'&&url.pathname===highballPath)return send({placeId:ids[1],fieldRevision:highballRevision,
+      value:highball,projection:'VERIFIED'});
+    if(request.method==='GET'&&url.pathname===descriptionPath)return send({placeId:ids[1],fieldRevision:1,
+      value:description,projection:'VERIFIED'});
     if (request.method !== 'GET') {
       assert.equal(request.headers['x-topomare-csrf'],'fixture-csrf');
       assert.equal(request.headers.origin,base);
       let text='';for await(const bytes of request){text+=bytes;assert(Buffer.byteLength(text)<65536);}
-      const input=JSON.parse(text);
+      const input=text?JSON.parse(text):{};
       writes.push({method:request.method,path:url.pathname,body:input});
-      if(request.method==='PATCH'&&url.pathname===`/api/v6/rockdev/topo-problems/${problemId}`){
-        const value=RockdevProblemUpdateRequestV2Schema.parse(input);
-        assert.equal(value.expectedRevision,metadataRevision);
+      if(request.method==='POST'&&url.pathname===`${fieldPath}/lease`)return send({
+        leaseId:'66666666-6666-4666-8666-666666666666',fieldRevision,
+        expiresAt:new Date(Date.now()+45_000).toISOString()});
+      if(request.method==='DELETE'&&url.pathname.startsWith(`${fieldPath}/lease/`))return send({released:true});
+      if(request.method==='PATCH'&&url.pathname===fieldPath){
+        assert.equal(input.expectedFieldRevision,fieldRevision);
         if(!failedEdit){failedEdit=true;return send({error:'provider_invalid',message:'Synthetic edit rejection'},503);}
-        problemName=value.problemName;description=value.description;metadataRevision++;
-        return send({problemId,stableCode:'R001',presentationName:problemName??'Problem R001',metadataRevision,replayed:false});
+        problemName=input.value;fieldRevision++;metadataRevision++;
+        return send({fieldRevision,projection:'PENDING'});
       }
+      if(request.method==='POST'&&url.pathname===`${highballPath}/lease`)return send({
+        leaseId:'77777777-7777-4777-8777-777777777777',fieldRevision:highballRevision,
+        expiresAt:new Date(Date.now()+45_000).toISOString()});
+      if(request.method==='DELETE'&&url.pathname.startsWith(`${highballPath}/lease/`))return send({released:true});
+      if(request.method==='PATCH'&&url.pathname===highballPath){
+        assert.equal(input.expectedFieldRevision,highballRevision);
+        assert.deepEqual(input.value,{key:'HIGHBALL',valueSchemaVersion:1,value:{}});
+        highball=input.value;highballRevision++;metadataRevision++;
+        return send({fieldRevision:highballRevision,projection:'PENDING'});
+      }
+      if(request.method==='POST'&&url.pathname===`${descriptionPath}/lease`)return send({
+        leaseId:'88888888-8888-4888-8888-888888888888',fieldRevision:1,
+        expiresAt:new Date(Date.now()+45_000).toISOString()});
+      if(request.method==='DELETE'&&url.pathname.startsWith(`${descriptionPath}/lease/`))return send({released:true});
+      if(request.method==='PATCH'&&url.pathname===descriptionPath)return send({
+        error:'provider_unavailable',message:'Synthetic connection loss'},503);
+      if(request.method==='POST'&&url.pathname===`/api/v6/rockdev/topo-problems/${secondProblemId}/editor-launches`)
+        return send({error:'editor_unavailable',message:'Synthetic editor launch rejection'},503);
       const lifecycle=url.pathname.match(/^\/api\/v6\/rockdev\/(topo-problems|drawing-documents)\/([^/]+)\/(archive|restore)$/);
       if(request.method==='POST'&&lifecycle){
         RockdevArchiveRequestSchema.parse(input);
@@ -90,7 +128,8 @@ const server = createServer(async (request, response) => {
             ...(topoArchived?{archivedAt:time,archiveReason:'Fixture archive'}:{}),previewUpdating:false,
             archivedProblemCount:problemArchived?1:0,catalogState:'NOT_LINKED',capabilities,
             problems:[{id:problemId,stableCode:'R001',presentationName:problemName??'Problem R001',problemName,
-              description,metadataRevision,characteristics:[],archiveState:problemArchived?'ARCHIVED':'ACTIVE',
+              description,metadataRevision,characteristics:highball?[{...highball,resolution:'DIRECT',
+                sourceSubject:{kind:'PROBLEM',subjectId:problemId},observedAt:time}]:[],archiveState:problemArchived?'ARCHIVED':'ACTIVE',
               ...(problemArchived?{archivedAt:time,archiveReason:'Fixture archive'}:{}),layerReady:true,
               editorLease:{state:'AVAILABLE'},catalogState:'NOT_LINKED',capabilities},
               {id:secondProblemId,stableCode:'R002',presentationName:'Second line',problemName:'Second line',
@@ -104,12 +143,20 @@ const server = createServer(async (request, response) => {
 });
 server.listen(0, '127.0.0.1'); await once(server, 'listening');
 base = `http://127.0.0.1:${server.address().port}`;
-const browser = spawn(process.env.CHROMIUM_BINARY ?? '/usr/lib64/chromium-browser/chromium-browser', [
-  '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-component-update',
-  '--disable-sync', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${path.join(run, 'profile')}`, 'about:blank',
-], { stdio: ['ignore', 'ignore', 'pipe'] });
-let socket, sequence = 0, log = ''; const pending = new Map();
-browser.stderr.on('data', bytes => { if (log.length < 65536) log += bytes.toString(); });
+let browser, playwrightBrowser, playwrightContext, playwrightPage;
+if (browserEngine === 'chromium') {
+  browser = spawn(process.env.CHROMIUM_BINARY ?? '/usr/lib64/chromium-browser/chromium-browser', [
+    '--headless=new', '--no-sandbox', '--disable-dev-shm-usage', '--disable-background-networking', '--disable-component-update',
+    '--disable-sync', '--no-first-run', '--remote-debugging-port=0', `--user-data-dir=${path.join(run, 'profile')}`, 'about:blank',
+  ], { stdio: ['ignore', 'ignore', 'pipe'] });
+} else if (browserEngine === 'firefox') {
+  playwrightBrowser = await firefox.launch({headless:true});
+  playwrightContext = await playwrightBrowser.newContext({viewport:{width:mobile?390:1280,height:mobile?844:800},
+    deviceScaleFactor:mobile?2:1,isMobile:mobile});
+  playwrightPage = await playwrightContext.newPage();
+} else throw new Error(`Unsupported browser engine: ${browserEngine}`);
+let socket, sequence = 0, log = '', debuggerPort; const pending = new Map();
+browser?.stderr.on('data', bytes => { if (log.length < 65536) log += bytes.toString(); });
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 async function eventually(fn) {
   const deadline = Date.now() + 20_000;
@@ -125,25 +172,32 @@ function cdp(method, params = {}) {
   });
 }
 async function evaluate(expression) {
+  if (playwrightPage) return playwrightPage.evaluate(expression);
   const value = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true });
   assert(!value.exceptionDetails, JSON.stringify(value.exceptionDetails)); return value.result.value;
 }
 const has = text => evaluate(`Boolean(document.body?.innerText.includes(${JSON.stringify(text)}))`);
 const click = text => evaluate(`(() => { const element = [...document.querySelectorAll('button,label')].find(e => e.textContent.trim() === ${JSON.stringify(text)}); if (!element) throw Error('Control missing'); element.click(); })()`);
 try {
-  await eventually(async () => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.test(log));
-  const port = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/)[1];
-  const pages = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
-  socket = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
-  await new Promise(resolve => socket.addEventListener('open', resolve, { once: true }));
-  socket.addEventListener('message', event => {
-    const message = JSON.parse(event.data), target = pending.get(message.id);
-    if (target) { pending.delete(message.id); message.error ? target.reject(new Error(JSON.stringify(message.error))) : target.resolve(message.result); }
-    if (message.method === 'Runtime.exceptionThrown') errors.push(JSON.stringify(message.params.exceptionDetails));
-  });
-  await cdp('Runtime.enable'); await cdp('Page.enable');
-  await cdp('Emulation.setDeviceMetricsOverride',{width:1280,height:800,deviceScaleFactor:1,mobile:false});
-  await cdp('Page.navigate', { url: base });
+  if (playwrightPage) {
+    playwrightPage.on('pageerror',error=>errors.push(error.message));
+    await playwrightPage.goto(base);
+  } else {
+    await eventually(async () => /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.test(log));
+    debuggerPort = log.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/)[1];
+    const pages = await (await fetch(`http://127.0.0.1:${debuggerPort}/json/list`)).json();
+    socket = new WebSocket(pages.find(page => page.type === 'page').webSocketDebuggerUrl);
+    await new Promise(resolve => socket.addEventListener('open', resolve, { once: true }));
+    socket.addEventListener('message', event => {
+      const message = JSON.parse(event.data), target = pending.get(message.id);
+      if (target) { pending.delete(message.id); message.error ? target.reject(new Error(JSON.stringify(message.error))) : target.resolve(message.result); }
+      if (message.method === 'Runtime.exceptionThrown') errors.push(JSON.stringify(message.params.exceptionDetails));
+    });
+    await cdp('Runtime.enable'); await cdp('Page.enable');
+    await cdp('Emulation.setDeviceMetricsOverride',{width:mobile?390:1280,height:mobile?844:800,
+      deviceScaleFactor:mobile?2:1,mobile});
+    await cdp('Page.navigate', { url: base });
+  }
   await eventually(() => has('Browse unavailable'));
   assert.equal(await evaluate(`document.querySelectorAll('.ant-skeleton').length`), 0, 'Failure must end the loading placeholder');
   await click('Retry'); await eventually(() => has('Root 001'));
@@ -153,18 +207,31 @@ try {
   await click('Tree'); await eventually(() => has('Ungrouped'));
   await click('Load more results'); await eventually(() => has('Root 2'));
   await evaluate('window.scrollTo(0,document.body.scrollHeight)');
-  assert.equal(await evaluate(`(() => {const panel=document.querySelector('.place-inventory-mode .rockdev-tool-rail');return panel&&Math.abs(panel.getBoundingClientRect().top-12)<4&&panel.scrollHeight>=panel.clientHeight;})()`),true,
+  if(!mobile)assert.equal(await evaluate(`(() => {const panel=document.querySelector('.place-inventory-mode .rockdev-tool-rail');return panel&&Math.abs(panel.getBoundingClientRect().top-12)<4&&panel.scrollHeight>=panel.clientHeight;})()`),true,
     'The Browse side panel stays reachable after scrolling a long list');
+  else assert.equal(await evaluate(`(() => {const panel=document.querySelector('.place-inventory-mode .rockdev-tool-rail');return panel&&panel.getBoundingClientRect().width<=window.innerWidth;})()`),true,
+    'The Browse side panel remains reachable at mobile width');
   await click('Root 2'); await eventually(() => has('Synthetic integration rejection'));
   assert.equal(await has('No photos'), false, 'Failed media is not a successful empty collection');
   await click('Retry'); await eventually(() => has('Preview unavailable'));
   await click('Retry preview'); await eventually(() => evaluate(`Boolean(document.querySelector('img.boulder-photo')?.complete)`));
   await click('Edit problem');
-  await eventually(()=>evaluate(`Boolean(document.querySelector('input#problemName'))`));
-  await evaluate(`(() => {const input=document.querySelector('input#problemName');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Edited fixture problem');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-  await click('Save changes');await eventually(()=>has('Synthetic edit rejection'));
-  await click('Save changes');await eventually(()=>has('Edited fixture problem'));
-  await eventually(()=>evaluate(`document.querySelectorAll('.ant-modal-content').length===0`));
+  await eventually(()=>evaluate(`Boolean(document.querySelector('input[id$="-PROBLEM_NAME"]'))`));
+  await evaluate(`(() => {const input=document.querySelector('input[id$="-PROBLEM_NAME"]');input.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));})()`);
+  await eventually(()=>writes.some(write=>write.path.endsWith('/PROBLEM_NAME/lease')));
+  await eventually(()=>has('Editing'));
+  await evaluate(`(() => {const input=document.querySelector('input[id$="-PROBLEM_NAME"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Edited fixture problem');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await eventually(()=>has('Synthetic edit rejection'));
+  await evaluate(`(() => {const input=document.querySelector('input[id$="-PROBLEM_NAME"]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Edited fixture problem again');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await eventually(()=>has('Saved · Mergin projection pending'));
+  await evaluate(`(() => {const label=[...document.querySelectorAll('label')].find(element=>element.textContent.trim()==='Highball');const input=label?.querySelector('input[type="checkbox"]');if(!input)throw Error('Highball checkbox missing');input.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));})()`);
+  await eventually(()=>writes.some(write=>write.path===`/api/v11/rockdev/collaboration/PROBLEM/${problemId}/CHARACTERISTIC_HIGHBALL/lease`&&write.method==='POST'));
+  await eventually(()=>has('Editing'));
+  await click('Highball');
+  await eventually(()=>writes.some(write=>write.path===`/api/v11/rockdev/collaboration/PROBLEM/${problemId}/CHARACTERISTIC_HIGHBALL`&&write.method==='PATCH'));
+  await click('Close');
+  await eventually(()=>has('Edited fixture problem again'));
+  await eventually(()=>has('Highball'));
   for(const [control,confirm,next] of [['Archive problem','Archive','Restore problem'],['Restore problem','Restore','Archive problem']]) {
     await click(control);await eventually(()=>evaluate(`Boolean(document.querySelector('textarea#reason'))`));
     await evaluate(`(() => {const input=document.querySelector('textarea#reason');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Isolated fixture lifecycle');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -175,18 +242,43 @@ try {
   await eventually(()=>has('Choose a problem to edit'));
   assert.equal(await has('Second line'),true,'The multi-problem editor chooser must name the other problem');
   assert.equal(await has('PHOTO'),false,'The editor chooser must not present the protected photo as a problem');
-  assert.equal(metadataRevision,2);assert.equal(problemArchived,false);assert.equal(topoArchived,false);
-  assert.equal(writes.length,4);
+  await click('Second line');
+  await eventually(()=>has('Synthetic editor launch rejection'));
+  await eventually(async()=>{
+    if(playwrightContext)return playwrightContext.pages().length===1;
+    const tabs=await (await fetch(`http://127.0.0.1:${debuggerPort}/json/list`)).json();
+    return tabs.filter(tab=>tab.type==='page').length===1;
+  });
+  await click('Edit problem');
+  await eventually(()=>evaluate(`Boolean(document.querySelector('textarea[id$="-DESCRIPTION"]'))`));
+  await evaluate(`(() => {const input=document.querySelector('textarea[id$="-DESCRIPTION"]');input.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));})()`);
+  await eventually(()=>writes.some(write=>write.path===`/api/v11/rockdev/collaboration/PROBLEM/${problemId}/DESCRIPTION/lease`&&write.method==='POST'));
+  await eventually(()=>has('Editing'));
+  await evaluate(`(() => {const input=document.querySelector('textarea[id$="-DESCRIPTION"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Unsaved after connection loss');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await eventually(()=>has('Synthetic connection loss'));
+  assert.equal(await evaluate(`sessionStorage.getItem('rockdev:field-draft:${problemId}:DESCRIPTION')?.includes('Unsaved after connection loss')`),true);
+  if(playwrightPage)await playwrightPage.reload();else await cdp('Page.reload');
+  await eventually(async()=>!(await has('Synthetic connection loss')));
+  await eventually(()=>has('Root 001'));
+  await click('Load more results');await eventually(()=>has('Root 2'));
+  await click('Root 2');await eventually(()=>has('Edited fixture problem again'));
+  await click('Edit problem');
+  await eventually(()=>evaluate(`document.querySelector('textarea[id$="-DESCRIPTION"]')?.value==='Unsaved after connection loss'`));
+  assert.equal(metadataRevision,3);assert.equal(problemArchived,false);assert.equal(topoArchived,false);
+  assert.equal(writes.filter(write=>write.method==='PATCH').length,4);
   assert.deepEqual(errors, []);
-  await writeFile(path.join(run, 'report.json'), JSON.stringify({ passed: true, requests, writes, checks: [
+  await writeFile(path.join(run, 'report.json'), JSON.stringify({ passed: true, mobile, browserEngine, requests, writes, checks: [
     'flat recovery', 'flat pagination recovery', 'tree recovery', 'tree pagination recovery',
     'tree and flat parity', 'sticky long-list side panel', 'standalone boulder media recovery',
-    'preview recovery', 'problem edit recovery', 'problem archive and restore', 'multi-problem editor chooser',
+    'preview recovery', 'problem edit recovery', 'problem characteristic field save',
+    'problem archive and restore', 'multi-problem editor chooser',
+    'editor launch failure closes reserved tab', 'failed field save survives reload',
   ] }, null, 2) + '\n');
   process.stdout.write(JSON.stringify({ passed: true, report: path.join(run, 'report.json'), requests: requests.length }) + '\n');
 } catch (error) {
   await writeFile(path.join(run, 'failure.json'), JSON.stringify({ error: error.message, errors, requests, writes,
-    body: socket ? await evaluate('document.body.innerText').catch(() => '') : log }, null, 2));
+    body: socket||playwrightPage ? await evaluate('document.body.innerText').catch(() => '') : log,
+    navigatorOnline:socket||playwrightPage?await evaluate('navigator.onLine').catch(()=>null):null }, null, 2));
   process.stderr.write(`Failure details: ${path.join(run, 'failure.json')}\n`);
   throw error;
-} finally { socket?.close(); browser.kill('SIGTERM'); await new Promise(resolve => server.close(resolve)); }
+} finally { socket?.close(); browser?.kill('SIGTERM'); await playwrightBrowser?.close(); await new Promise(resolve => server.close(resolve)); }

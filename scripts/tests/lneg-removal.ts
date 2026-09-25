@@ -30,19 +30,25 @@ async function migrate(client: pg.Client, migrations: MigrationFile[]) {
 }
 
 async function remainingObjects(client: pg.Client) {
-  return (await client.query(`
+  const objects = (await client.query(`
     SELECT 'relation' AS kind, relname AS name FROM pg_class
       WHERE relnamespace='rockdev'::regnamespace AND relname LIKE '%lneg%'
     UNION ALL SELECT 'function', proname FROM pg_proc
       WHERE pronamespace='rockdev'::regnamespace AND proname LIKE '%lneg%'
     UNION ALL SELECT 'type', typname FROM pg_type
       WHERE typnamespace='rockdev'::regnamespace AND typname LIKE '%lneg%'`)).rows;
+  // Later migrations intentionally introduced local Carta and raster releases.
+  // This gate owns the detector experiment retired by migration 082.
+  const retired = /^(?:current_lneg_|validate_current_lneg_|reject_retired_lneg_write$|lneg_(?:experiment|exposure|experimental|shadow|training|candidate_context|context_|detector_context))/u;
+  return objects.filter(({ name }) => retired.test(name));
 }
 
 for (const mode of ["fresh", "upgrade"]) {
   test(`removes the experiment on ${mode} databases and keeps current discovery reads usable`, { skip: !databaseUrl, timeout: 60_000 }, async () => {
     const url = new URL(databaseUrl!);
-    if (url.hostname !== "127.0.0.1" || url.port !== "55487" || url.pathname !== "/rockdev") {
+    const expectedPort = process.env.ROCKDEV_TEST_DATABASE_PORT ?? "55487";
+    if (!/^55\d{3}$/u.test(expectedPort) || url.hostname !== "127.0.0.1" ||
+      url.port !== expectedPort || url.pathname !== "/rockdev") {
       throw new Error("an isolated loopback Rockdev fixture is required");
     }
     const name = `lneg_removal_${randomUUID().replaceAll("-", "")}`;

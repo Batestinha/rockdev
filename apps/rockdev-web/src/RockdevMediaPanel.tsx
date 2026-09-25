@@ -105,6 +105,7 @@ export function RockdevMediaPanel({
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [editorError, setEditorError] = useState<string>();
   const [reloadVersion, setReloadVersion] = useState(0);
   const [collaborators,setCollaborators]=useState<{actor_user_id:string;field_key:string}[]>([]);
   const [collaboratorLabels,setCollaboratorLabels]=useState<Map<string,string>>(new Map());
@@ -142,6 +143,7 @@ export function RockdevMediaPanel({
     if (scopeChanged) {
       mediaScope.current = { placeId, includeArchived };
       setMedia(undefined);
+      setEditorError(undefined);
     }
     if (!offline.online) {
       setMedia(undefined); setLoading(false);
@@ -187,15 +189,22 @@ export function RockdevMediaPanel({
   };
 
   const launchEditor = async (problemId: string, tab: Window | null) => {
-    for (let attempt = 0; attempt < 60; attempt += 1) {
-      try {
+    setEditorError(undefined);
+    try {
+      for (let attempt = 0; attempt < 60; attempt += 1) {
+        try {
         const launch = await launchProblemEditor(problemId);
         if (!tab || tab.closed) throw new Error("The editor tab was blocked. Allow pop-ups and choose Save and open topo editor again.");
         tab.location.replace(launch.editorUrl); editorTab.current = null; return;
-      } catch (caught) {
-        if (!(caught instanceof RockdevMediaRequestError) || caught.code !== "drawing_unavailable" || attempt === 59) throw caught;
-        await new Promise((resolve) => window.setTimeout(resolve, 2_000));
+        } catch (caught) {
+          if (!(caught instanceof RockdevMediaRequestError) || caught.code !== "drawing_unavailable" || attempt === 59) throw caught;
+          await new Promise((resolve) => window.setTimeout(resolve, 2_000));
+        }
       }
+    } catch (caught) {
+      if (tab && !tab.closed) tab.close();
+      editorTab.current = null;
+      setEditorError(caught instanceof Error ? caught.message : "Could not open topo editor");
     }
   };
 
@@ -335,6 +344,8 @@ export function RockdevMediaPanel({
     {!compact ? <Typography.Title level={4}>Photos &amp; Topos</Typography.Title> : null}
     {error ? <Alert type="error" showIcon message="Photo and topo request failed" description={error}
       action={<Button onClick={reload} disabled={!offline.online} loading={loading}>Retry</Button>} /> : null}
+    {editorError ? <Alert type="error" showIcon message="Problem editor could not open" description={editorError}
+      closable onClose={() => setEditorError(undefined)} /> : null}
     {!offline.online ? null : drawpileConfigurationError ? <Alert type="warning" showIcon message="Problem editor unavailable" description={drawpileConfigurationError} /> : null}
     {archivedCount > 0 && !includeArchived ? <Button icon={<Archive size={16} />} onClick={() => {
       const url = new URL(window.location.href); url.searchParams.set("view", "browse");

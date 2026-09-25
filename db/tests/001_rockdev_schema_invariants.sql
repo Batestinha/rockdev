@@ -17,7 +17,7 @@ BEGIN
      OR to_regclass('rockdev.drawpile_export_worker_claims') IS NULL
      OR to_regclass('rockdev.drawpile_export_events') IS NULL
      OR to_regclass('rockdev.mergin_browser_session_handoffs') IS NULL
-     OR to_regclass('rockdev.field_assignments') IS NULL
+     OR to_regclass('rockdev.field_assignments') IS NOT NULL
      OR to_regclass('rockdev.offline_sync_batches') IS NULL
      OR to_regclass('rockdev.offline_sync_objects') IS NULL
      OR to_regclass('rockdev.hierarchy_epoch_cutovers') IS NULL

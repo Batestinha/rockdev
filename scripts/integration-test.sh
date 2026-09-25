@@ -3,7 +3,7 @@ set -euo pipefail
 
 project_name="${ROCKDEV_TEST_COMPOSE_PROJECT:-rockdev-integration-$$}"
 database_port="${ROCKDEV_TEST_DATABASE_PORT:-55487}"
-postgres_image="${ROCKDEV_TEST_POSTGRES_IMAGE:-postgis/postgis:17-3.5-alpine}"
+postgres_image="${ROCKDEV_TEST_POSTGRES_IMAGE:-postgis/postgis@sha256:894f570c0cf0664ed5576a8fd5d5bfb8fb1b19d592885b686c3a88c8bd90c41f}"
 export ROCKDEV_TEST_POSTGRES_IMAGE="$postgres_image"
 export ROCKDEV_TEST_DATABASE_PORT="$database_port"
 database_url="postgresql://rockdev_owner:rockdev-integration-password-only-0001@127.0.0.1:${database_port}/rockdev"
@@ -28,7 +28,7 @@ finish() {
       docker compose --project-name "$project_name" -f compose.test.yaml \
         logs database-test || true
   fi
-  compose_down
+  if [[ "${ROCKDEV_TEST_KEEP_DATABASE:-0}" != "1" ]]; then compose_down; fi
   rm -rf -- "$secret_root"
   exit "$status"
 }
@@ -145,7 +145,11 @@ SQL
 docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
   psql --username rockdev_owner --dbname postgres --no-psqlrc --set ON_ERROR_STOP=1 \
   --command 'CREATE DATABASE rockdev_integration_template OWNER rockdev_owner TEMPLATE rockdev;'
-for fixture in services/api/test/*.integration.test.ts; do
+failed_fixtures=()
+for fixture in services/api/test/*.integration.test.ts services/api/test/*.postgis.test.ts; do
+  if [[ -n "${ROCKDEV_INTEGRATION_FIXTURE_FILTER:-}" && ",${ROCKDEV_INTEGRATION_FIXTURE_FILTER}," != *",${fixture##*/},"* ]]; then
+    continue
+  fi
   docker compose --project-name "$project_name" -f compose.test.yaml exec -T database-test \
     psql --username rockdev_owner --dbname postgres --no-psqlrc --set ON_ERROR_STOP=1 <<'SQL'
 DROP DATABASE rockdev;
@@ -156,12 +160,17 @@ GRANT CONNECT ON DATABASE rockdev TO
   rockdev_map_pack_worker, rockdev_mergin_worker, rockdev_mergin_attachment_worker,
   rockdev_drawpile_worker, rockdev_drawpile_export_worker, rockdev_recording_provider;
 SQL
-  (
+  if (
     cd services/api
     ROCKDEV_TEST_DATABASE_URL="$database_url" \
       ROCKDEV_DISCOVERY_TEST_DATABASE_FILE="$database_url_file" \
+      ROCKDEV_DISCOVERY_TEST_DATABASE_PORT="$database_port" \
       ROCKDEV_NATIONAL_TEST_DATABASE_FILE="$database_url_file" \
       node ../../node_modules/vitest/vitest.mjs run --no-file-parallelism "test/${fixture##*/}"
-  )
+  ); then :; else failed_fixtures+=("$fixture"); fi
 done
 ROCKDEV_TEST_DATABASE_URL="$database_url" npm run test:lneg-removal
+if (( ${#failed_fixtures[@]} > 0 )); then
+  printf 'failed isolated fixtures: %s\n' "${failed_fixtures[*]}" >&2
+  exit 1
+fi

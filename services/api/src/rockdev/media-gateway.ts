@@ -131,7 +131,7 @@ const DeterministicGatewayRejectionSchema = z.union([
 ]);
 
 export class RockdevMediaGatewayError extends Error {
-  constructor(message: string) {
+  constructor(message: string, readonly code: "media_gateway_timeout" | "media_gateway_unavailable" = "media_gateway_unavailable") {
     super(message);
   }
 }
@@ -263,8 +263,10 @@ export class HttpRockdevMediaGateway implements RockdevMediaGateway {
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(this.timeoutMs),
       });
-    } catch {
-      throw new RockdevMediaGatewayError("media gateway request failed");
+    } catch (error) {
+      if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError"))
+        throw new RockdevMediaGatewayError("Protected preview service timed out; retry the preview", "media_gateway_timeout");
+      throw new RockdevMediaGatewayError("Protected preview service is unavailable; retry the preview");
     }
     if (!response.ok) {
       const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim();

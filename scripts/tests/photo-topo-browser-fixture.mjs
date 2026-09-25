@@ -1,17 +1,21 @@
 // Local-only protected-media and Drawpile boundary. The browser runs the real UI.
 import { randomUUID } from 'node:crypto';
-import { deriveTopoLayerLabel, RockdevLineCreateRequestSchema, RockdevPlaceMediaResponseSchema, RockdevTopoStartResponseSchema } from '@topomare/rockdev-contracts';
+import { deriveTopoLayerLabel, RockdevLineCreateRequestSchema, RockdevPlaceMediaResponseV4Schema,
+  RockdevProblemCreateRequestV2Schema, RockdevProblemMutationResponseV2Schema, RockdevEditorLaunchResponseSchema,
+  RockdevTopoStartResponseSchema } from '@topomare/rockdev-contracts';
 export const fixtureSession = '01arz3ndektsv4rrffq69g5fav';
 const time = '2026-09-18T12:00:00.000Z';
 export function photoTopoFixture(fulfill, base, raster) {
   const places = new Map(), uploads = new Map(), photos = new Map(), documents = new Map();
   const writes = [];
+  const capabilities={canAddProblem:true,canEditProblem:true,canOpenEditor:true,canArchiveProblem:true,
+    canRestoreProblem:true,canArchiveTopo:true,canRestoreTopo:true,canSubmitToCatalog:false};
   let lostCompletion = false;
   return { places, writes, async handle(requestId, request) {
     const path = new URL(request.url).pathname;
     if (path === '/__photo_fixture__/image') { await fulfill(requestId, raster, 200, 'image/png'); return true; }
     if (path === '/drawpile/') { await fulfill(requestId, Buffer.from('<p>Local Drawpile boundary</p>'), 200, 'text/html'); return true; }
-    let match = path.match(/^\/api\/v4\/rockdev\/places\/([^/]+)\/media$/u);
+    let match = path.match(/^\/api\/v6\/rockdev\/places\/([^/]+)\/media$/u);
     if (match && places.has(match[1])) {
       const place = places.get(match[1]);
       for (const doc of documents.values()) {
@@ -20,11 +24,22 @@ export function photoTopoFixture(fulfill, base, raster) {
         if (doc.reads > 3) for (const line of doc.record.lines) line.drawpileLayerId = 42;
         if (doc.record.latestExport && doc.reads > 5) Object.assign(doc.record.latestExport, {state:'SUCCEEDED',publicationState:'RECEIPTED'});
       }
-      await fulfill(requestId, RockdevPlaceMediaResponseSchema.parse({schemaVersion:2,contract:'topomare.rockdev.place-media.v2',
+      await fulfill(requestId, RockdevPlaceMediaResponseV4Schema.parse({schemaVersion:4,contract:'topomare.rockdev.place-media.v4',
         placeId:place.placeId,scopeKind:'BOULDER',acceptsNewBoulderMedia:place.lifecycle !== 'BUSTED',
-        capabilities:{canAddBoulder:false,canAddPhoto:true,canDrawTopo:true,isAdmin:false},
+        capabilities:{canAddBoulder:false,canAddPhoto:true,canDrawTopo:true,canCurateCatalog:false},
         boulders:[{id:place.placeId,parentPlaceId:null,name:place.name,source:'DIRECT',createdAt:time,
-          photos:[...photos.values()].filter(photo=>photo.placeId===place.placeId).map(photo=>photo.record)}]})); return true;
+          characteristics:[],archivedTopoCount:0,
+          photos:[...photos.values()].filter(photo=>photo.placeId===place.placeId).map(photo=>({
+            id:photo.record.id,source:'DIRECT',capturedAt:photo.record.capturedAt,
+            uploadedByCurrentUser:true,canDelete:photo.record.canDelete,canStartTopo:photo.record.canStartTopo,
+            canAddProblem:true,hasTopo:!!photo.record.drawing?.lines.length,previewKind:'PHOTO',
+            ...(photo.record.drawing?{drawing:{id:photo.record.drawing.id,state:photo.record.drawing.state,
+              archiveState:'ACTIVE',previewUpdating:false,archivedProblemCount:0,catalogState:'NOT_LINKED',
+              capabilities,problems:photo.record.drawing.lines.map(line=>({id:line.id,stableCode:line.stableCode,
+                presentationName:line.problemName??`Problem ${line.stableCode}`,problemName:line.problemName,
+                description:line.description,lineDrawn:false,characteristics:[],metadataRevision:1,
+                archiveState:'ACTIVE',layerReady:true,editorLease:{state:'AVAILABLE'},catalogState:'NOT_LINKED',capabilities}))}}:{}),
+          }))}]})); return true;
     }
     match = path.match(/^\/api\/v1\/rockdev\/boulders\/([^/]+)\/photo-uploads$/u);
     if (match && request.method === 'POST') {
@@ -48,6 +63,31 @@ export function photoTopoFixture(fulfill, base, raster) {
     }
     match = path.match(/^\/api\/v1\/rockdev\/photos\/([^/]+)\/read-authorization$/u);
     if (match) { await fulfill(requestId,{sha256:photos.get(match[1]).record.blobSha256,url:`${base}/__photo_fixture__/image`,expiresAt:'2099-09-18T12:00:00.000Z'}); return true; }
+    match = path.match(/^\/api\/v6\/rockdev\/photos\/([^/]+)\/preview-authorization$/u);
+    if (match) { await fulfill(requestId,{photoId:match[1],previewKind:'PHOTO',sha256:photos.get(match[1]).record.blobSha256,
+      url:`${base}/__photo_fixture__/image`,expiresAt:'2099-09-18T12:00:00.000Z'}); return true; }
+    match = path.match(/^\/api\/v6\/rockdev\/photos\/([^/]+)\/problems$/u);
+    if (match && request.method === 'POST') {
+      const body=RockdevProblemCreateRequestV2Schema.parse(JSON.parse(request.postData));writes.push({path,body});
+      const photo=photos.get(match[1]).record,id=randomUUID(),drawingId=randomUUID();
+      if(!photo.drawing){photo.drawing={id:drawingId,state:'PENDING_PROVISION',lines:[]};
+        documents.set(drawingId,{record:photo.drawing,reads:0});}
+      const stableCode=`R${String(photo.drawing.lines.length+1).padStart(3,'0')}`;
+      photo.drawing.lines.push({id,stableCode,problemName:body.problemName,description:body.description});
+      photo.canDelete=false;photo.canStartTopo=false;
+      await fulfill(requestId,RockdevProblemMutationResponseV2Schema.parse({problemId:id,stableCode,
+        presentationName:body.problemName??`Problem ${stableCode}`,metadataRevision:1,replayed:false}));return true;
+    }
+    match = path.match(/^\/api\/v6\/rockdev\/topo-problems\/([^/]+)\/editor-launches$/u);
+    if (match && request.method === 'POST') {
+      const body=JSON.parse(request.postData);writes.push({path,body});
+      const doc=[...documents.values()].find(item=>item.record.lines.some(line=>line.id===match[1]));
+      if(!doc)throw Error('Editor launch did not name a saved problem');
+      await fulfill(requestId,RockdevEditorLaunchResponseSchema.parse({launchId:randomUUID(),problemId:match[1],
+        drawingDocumentId:doc.record.id,expiresAt:'2099-09-18T12:00:00.000Z',
+        editorUrl:`${base}/drawpile.html?session=${fixtureSession}`,preset:{color:'#ff334e',opacity:1,
+          widthPixels:12,dashPaintWidths:3,dashGapWidths:2,eraserWidthMultiplier:2}}));return true;
+    }
     match = path.match(/^\/api\/v1\/rockdev\/photos\/([^/]+)\/topo$/u);
     if (match && request.method === 'POST') {
       writes.push({path,body:JSON.parse(request.postData)});

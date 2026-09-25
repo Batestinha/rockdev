@@ -78,7 +78,7 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
     expect(ambiguous.placeId).not.toBe(missed.placeId);
     await expect(updateDiscoveryFeedbackSettings(f.pool,f.actor,{expectedRevision:settings.revision,policy:settings.policy})).rejects.toThrow(/changed/);
   }));
-  it('learns accepted and busted candidates through ordinary place review, and never counts a later stage as another object',async()=>fixture(async f=>{
+  it('learns accepted and busted candidates through ordinary place review, and keeps a later correction on the same object',async()=>fixture(async f=>{
     const s=await f.source(),a=await f.candidate(s,30803),b=await f.candidate(s,30823);
     for(const [candidate,lifecycle] of [[a,'POTENTIAL_UNVISITED'],[b,'BUSTED']] as const)
       await f.places.reviewDiscoveryCandidate(f.actor,candidate.id,{requestId:randomUUID(),expectedObservationRevision:0,name:'Reviewed candidate',lifecycle});
@@ -86,8 +86,12 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
     expect(scene.scene.annotations.map(a=>a.presence).sort()).toEqual([false,true]);
     const accepted=(await f.c.query('SELECT place_id FROM rockdev.discovery_place_reviews WHERE object_id=$1',[a.object])).rows[0].place_id;
     const place=(await f.places.detail(f.actor,accepted))!.place;
-    await f.places.transition(f.actor,accepted,{mutationId:randomUUID(),expectedAggregateRevision:place.aggregateRevision,lifecycle:'DEVELOPMENT_STARTED'});
-    await f.apply();expect((await f.discovery.learning.scene(s.sceneId))!.revision).toBe(scene.revision);
+    await f.places.transition(f.actor,accepted,{mutationId:randomUUID(),expectedAggregateRevision:place.aggregateRevision,lifecycle:'BUSTED'});
+    await f.apply();
+    const corrected=(await f.discovery.learning.scene(s.sceneId))!;
+    expect(corrected.revision).toBe(scene.revision+1);
+    expect(corrected.scene.annotations).toHaveLength(2);
+    expect(corrected.scene.annotations.map(annotation=>annotation.presence)).toEqual([false,false]);
   }));
   it('handles simultaneous corrections without leaving each other stale',async()=>fixture(async f=>{
     const a=await f.create(30803),b=await f.create(30823),s=await f.source();await f.apply();

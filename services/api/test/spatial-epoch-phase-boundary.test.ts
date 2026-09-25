@@ -79,6 +79,7 @@ describe("spatial-epoch migration-phase boundary", () => {
         const retired=(request.method==="PATCH"&&request.url.endsWith("/name"))||
           (request.method==="POST"&&request.url.endsWith("/field-projections/retries"))||
           (request.method==="GET"&&request.url.startsWith("/v5/rockdev/offline/workspace"))||
+          (request.method==="GET"&&request.url.startsWith("/v5/rockdev/offline/batches/"))||
           (request.method==="GET"&&request.url==="/v5/rockdev/offline/field-project")||
           (request.method==="POST"&&request.url==="/v5/rockdev/offline/batches");
         expect(response.statusCode, `${request.method} ${request.url}`).toBe(retired?410:503);

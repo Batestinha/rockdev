@@ -8,8 +8,8 @@ services:
     ports:
       - "127.0.0.1:${ROCKDEV_TEST_DATABASE_PORT:-55487}:5432"
     cpus: 1
-    mem_limit: 512m
-    memswap_limit: 512m
+    mem_limit: ${ROCKDEV_TEST_DATABASE_MEMORY_LIMIT:-512m}
+    memswap_limit: ${ROCKDEV_TEST_DATABASE_MEMORY_LIMIT:-512m}
     pids_limit: 128
     tmpfs:
       - /var/lib/postgresql/data

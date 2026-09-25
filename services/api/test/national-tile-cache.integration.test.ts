@@ -10,7 +10,7 @@ const file=process.env.ROCKDEV_NATIONAL_TEST_DATABASE_FILE;
 describe.skipIf(!file)("bounded national imagery cache",()=>{
   it("evicts LRU tiles, honors pins, resumes counted partial files, and never follows a symlink",async()=>{
     const url=new URL((await readFile(file!,"utf8")).trim());
-    if(url.hostname!=="127.0.0.1"||!["55437", "55487"].includes(url.port)||url.pathname!=="/rockdev")throw new Error("requires the owned isolated national fixture");
+    if(url.hostname!=="127.0.0.1"||url.port!==(process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_PORT??"55487")||url.pathname!=="/rockdev")throw new Error("requires the owned isolated national fixture");
     const pool=new pg.Pool({connectionString:url.toString(),options:"-c role=rockdev_api",max:2});
     const root=await mkdtemp(join(tmpdir(),"national-cache-")),keys=Array.from({length:4},()=>randomBytes(32).toString("hex"));
     const cache=new NationalTileCache(pool,root,10),bytes=Buffer.from("123456");

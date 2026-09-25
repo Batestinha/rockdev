@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {describe,it,expect} from 'vitest';
-import {DiscoveryPlaceReviewRequestSchema,RockdevPlaceLifecycleSchema} from '@topomare/rockdev-contracts';
+import {DiscoveryPlaceReviewRequestSchema} from '@topomare/rockdev-contracts';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {DiscoveryObservationService} from '../src/rockdev/discovery-observation-service.js';
 import {DiscoveryService} from '../src/rockdev/discovery-service.js';
@@ -23,27 +23,34 @@ async function seed(c:PoolClient,kind='BOULDER') {
 const access=(actor:string)=>({currentActor:()=>({topomareUserId:actor}),check:async()=>({allowed:true})}) as unknown as AccessService;
 const request=(lifecycle:'POTENTIAL_UNVISITED'|'BUSTED'|'DEVELOPMENT_STARTED'|'DEVELOPMENT_ADVANCED')=>({requestId:randomUUID(),expectedObservationRevision:0,lifecycle,name:'Reviewed scan lead'});
 describe.skipIf(!file)('shared discovery/place lifecycle (isolated PostGIS)',()=>{
-  it.each(RockdevPlaceLifecycleSchema.options)('folds a candidate into %s exactly once with explicit stage provenance',async stage=>{
+  it.each(['POTENTIAL_UNVISITED','BUSTED'] as const)('folds a candidate into %s exactly once with explicit stage provenance',async stage=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const actor=randomUUID(),places=new RockdevPlaceService(pool,access(actor)),discovery=new DiscoveryService(pool);
       const {candidate,object}=await seed(c),body=request(stage);
       await c.query('SET LOCAL ROLE rockdev_api');
       expect(await discovery.candidate(candidate)).toMatchObject({status:'UNREVIEWED',reviewedPlaceId:null});
       const first=await places.reviewDiscoveryCandidate(actor,candidate,body);
-      expect(first.place).toMatchObject({kind:'BOULDER',parentPlaceId:null,lifecycle:stage,management:{deletion:{status:'BLOCKED',blockers:['HAS_DISCOVERY_EVIDENCE']}}});
+      expect(first.place).toMatchObject({kind:'BOULDER',lifecycle:stage,management:{deletion:{status:'BLOCKED',blockers:['HAS_DISCOVERY_EVIDENCE']}}});
       expect((await places.reviewDiscoveryCandidate(actor,candidate,body))).toEqual({...first,replayed:true});
       expect(await discovery.candidate(candidate)).toMatchObject({status:stage,reviewedPlaceId:first.place.placeId});
       expect((await discovery.map({west:-10,south:36,east:-6,north:42,includeExcluded:'true'})).candidates.some(c=>c.objectId===object)).toBe(false);
       expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_observations WHERE object_id=$1',[object])).rows[0].n).toBe(1);
       expect((await c.query('SELECT method,presence FROM rockdev.discovery_observations WHERE object_id=$1',[object])).rows[0]).toMatchObject({method:'PLACE_STAGE',presence:stage==='BUSTED'?'ABSENT':'PRESENT'});
       await expect(places.reviewDiscoveryCandidate(actor,candidate,{...body,requestId:randomUUID()})).rejects.toThrow(/already reviewed/);
-      const next=stage==='DEVELOPMENT_ADVANCED'?'BUSTED':'DEVELOPMENT_ADVANCED';
-      const moved=await places.transition(actor,first.place.placeId,{mutationId:randomUUID(),expectedAggregateRevision:1,expectedGeometryRevision:1,lifecycle:next,reason:'Further development work'});
+      const next=stage==='BUSTED'?'POTENTIAL_UNVISITED':'BUSTED';
+      const moved=await places.transition(actor,first.place.placeId,{mutationId:randomUUID(),expectedAggregateRevision:first.place.aggregateRevision,
+        expectedGeometryRevision:first.place.geometryRevision,lifecycle:next,reason:'Further field evidence'});
       expect(moved).toHaveProperty('place.lifecycle',next);
       expect(await discovery.candidate(candidate)).toMatchObject({status:next,reviewedPlaceId:first.place.placeId});
       const detail=await places.detail(actor,first.place.placeId);
       expect(detail?.place.management.deletion).toMatchObject({status:'BLOCKED',blockers:expect.arrayContaining(['HAS_DISCOVERY_EVIDENCE'])});
-      await expect(places.delete(actor,first.place.placeId,{mutationId:randomUUID(),expectedAggregateRevision:2})).rejects.toThrow(/HAS_DISCOVERY_EVIDENCE/);
+      await expect(places.delete(actor,first.place.placeId,{mutationId:randomUUID(),expectedAggregateRevision:moved.place.aggregateRevision})).rejects.toThrow(/HAS_DISCOVERY_EVIDENCE/);
+    });
+  });
+  it.each(['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'] as const)('rejects %s before a problem exists',async stage=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const actor=randomUUID(),places=new RockdevPlaceService(pool,access(actor)),{candidate}=await seed(c);
+      await expect(places.reviewDiscoveryCandidate(actor,candidate,request(stage))).rejects.toMatchObject({code:'invalid_place_kind'});
     });
   });
   it.each(['LOW_CLIFF','CLIFF_TO_APRON'])('records %s as a search area, preserving candidate kind',async kind=>{
@@ -68,7 +75,8 @@ describe.skipIf(!file)('shared discovery/place lifecycle (isolated PostGIS)',()=
       if(result.place.kind==='BOULDER'){
         const observations=new DiscoveryObservationService(pool,discovery.learning);
         expect(await observations.createObject(actor,{requestId:randomUUID(),boulderId:result.place.placeId,kind:'BOULDER',location:result.place.location,footprint:before!.footprint})).toEqual({objectId:object,replayed:true});
-        await places.positionBoulder(actor,result.place.placeId,{mutationId:randomUUID(),expectedAggregateRevision:1,expectedGeometryRevision:1,
+        await places.positionBoulder(actor,result.place.placeId,{mutationId:randomUUID(),expectedAggregateRevision:result.place.aggregateRevision,
+          expectedGeometryRevision:result.place.geometryRevision,
           location:{type:'Point',coordinates:[before!.location.coordinates[0]+.0001,before!.location.coordinates[1]]},positionSource:'MANUAL',reason:'Corrected field coordinate'});
         expect((await c.query('SELECT object_id FROM rockdev.discovery_boulder_changes WHERE boulder_id=$1',[result.place.placeId])).rows).toEqual([{object_id:object}]);
         expect((await c.query('SELECT id FROM rockdev.discovery_objects WHERE boulder_id=$1',[result.place.placeId])).rowCount).toBe(0);

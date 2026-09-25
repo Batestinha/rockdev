@@ -193,7 +193,8 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       expect((await c.query("SELECT id FROM rockdev.discovery_observations WHERE object_id=$1",[rows[0].object_id])).rowCount).toBe(1);
       const jobs=(await c.query("SELECT payload FROM rockdev.discovery_jobs WHERE priority=90 AND payload->'configuration'->>'preserveScenes'='true'")).rows;
       expect(jobs).toHaveLength(2);expect(jobs.some(row=>row.payload.terrain)).toBe(true);expect(jobs.some(row=>row.payload.imagery)).toBe(true);
-      expect(jobs.every(row=>row.payload.configuration.humanFindBoulderId===found.place.placeId&&row.payload.configuration.humanFindGeometryRevision===1)).toBe(true);
+      expect(jobs.every(row=>row.payload.configuration.humanFindBoulderId===found.place.placeId&&
+        row.payload.configuration.humanFindGeometryRevision===found.place.geometryRevision)).toBe(true);
       // A later correction inside this same grid cell must issue fresh work,
       // even when both modalities have already completed their original scan.
       await c.query("UPDATE rockdev.discovery_jobs SET state='COMPLETED',completed_at=clock_timestamp() WHERE priority=90");
@@ -215,7 +216,8 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       expect(await service.learning.isStale(snapshot)).toBe(false);
       await c.query("UPDATE rockdev.boulders SET location=location,aggregate_revision=aggregate_revision+1 WHERE id=$1",[found.place.placeId]);
       expect((await c.query("SELECT id FROM rockdev.discovery_boulder_changes WHERE object_id=$1",[rows[0].object_id])).rowCount).toBe(0);
-      await places.positionBoulder(actor,found.place.placeId,{mutationId:randomUUID(),expectedAggregateRevision:2,expectedGeometryRevision:1,
+      const positioned=await places.positionBoulder(actor,found.place.placeId,{mutationId:randomUUID(),
+        expectedAggregateRevision:found.place.aggregateRevision+1,expectedGeometryRevision:found.place.geometryRevision,
         location:await point(c,30883,-24787),positionSource:"MANUAL",reason:"Corrected the recorded block position from field GPS."});
       expect((await c.query("SELECT revision FROM rockdev.discovery_effective_observations WHERE object_id=$1",[rows[0].object_id])).rows).toEqual([{revision:2}]);
       expect(await service.learning.isStale(snapshot)).toBe(true);
@@ -234,9 +236,10 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       const rescan=(await c.query(`SELECT state,payload FROM rockdev.discovery_jobs WHERE priority=90
         AND payload->'configuration'->>'humanFindBoulderId'=$1`,[found.place.placeId])).rows;
       expect(rescan.filter(job=>job.state==='COMPLETED')).toHaveLength(2);
-      expect(rescan.filter(job=>job.state==='QUEUED'&&job.payload.configuration.humanFindGeometryRevision===2)).toHaveLength(2);
+      expect(rescan.filter(job=>job.state==='QUEUED'&&job.payload.configuration.humanFindGeometryRevision===positioned.place.geometryRevision),
+        JSON.stringify(rescan.map(job=>({state:job.state,revision:job.payload.configuration.humanFindGeometryRevision})))).toHaveLength(2);
       const revised=(await c.query("SELECT geometry_revision,object_id FROM rockdev.discovery_human_find_sources WHERE boulder_id=$1",[found.place.placeId])).rows;
-      expect(revised).toHaveLength(4);expect(new Set(revised.map(row=>Number(row.geometry_revision)))).toEqual(new Set([1,2]));
+      expect(revised).toHaveLength(4);expect(new Set(revised.map(row=>Number(row.geometry_revision)))).toEqual(new Set([found.place.geometryRevision,positioned.place.geometryRevision]));
       expect(new Set(revised.map(row=>row.object_id)).size).toBe(1);
       await c.query("SAVEPOINT immutable_human_source");
       await expect(c.query("DELETE FROM rockdev.discovery_human_find_sources WHERE boulder_id=$1",[found.place.placeId])).rejects.toThrow("immutable");
@@ -276,6 +279,9 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       await c.query("INSERT INTO rockdev.discovery_model_activations(id,modality,reason) VALUES($1,'VISUAL','Isolated rollback fixture')",[activation]);
       expect(await pendingDiscoveryReconciliation(c)).toBe(true);
       expect(await reconcileDiscoveryScans(c)).toBe(1);
+      expect((await c.query("SELECT state FROM rockdev.discovery_jobs WHERE id=$1",[prior.id])).rows[0]?.state).toBe("RUNNING");
+      await c.query("UPDATE rockdev.discovery_jobs SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1",[prior.id]);
+      expect(await reconcileDiscoveryScans(c)).toBe(0);
       const visualJobs=(await c.query("SELECT id,state,lease_id,payload FROM rockdev.discovery_jobs WHERE payload->'imagery'->'source'->>'sourceId'=$1",[visual.manifest.sourceId])).rows;
       expect(visualJobs).toHaveLength(2);
       expect(visualJobs.find(row=>row.id===prior.id)).toMatchObject({state:"CANCELLED",lease_id:null});

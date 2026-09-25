@@ -134,6 +134,7 @@ import {
   RockdevPhotoService,
   type RockdevMediaGateway,
 } from "./rockdev/photo-service.js";
+import { RockdevMediaGatewayError } from "./rockdev/media-gateway.js";
 import { RockdevTopoWorkflowService } from "./rockdev/topo-workflow-service.js";
 import { RockdevPhotoReplacementService } from "./rockdev/photo-replacement-service.js";
 import { ManagedCatalogConflictError, ManagedCatalogDisconnectedError,
@@ -430,6 +431,8 @@ export function createServer(input: {
           ...(sourceApproval ? { sourceApproval } : {}),
         },
         (actor) => operation(actor, credential),
+        (permission,latencyMs)=>request.log.info({stage:"platform_authorization",permissionKey:permission,latencyMs},
+          "Platform authorization stage"),
       );
     } catch (error) {
       if (!(error instanceof PlatformRockdevAuthorizationError)) throw error;
@@ -446,6 +449,8 @@ export function createServer(input: {
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
     if(error instanceof ZodError)return reply.code(400).send({error:"invalid_request",issues:error.issues});
+    if(error instanceof RockdevMediaGatewayError)return reply.code(503).header("retry-after","2")
+      .send({error:error.code,message:error.message,retryable:true});
     if (error instanceof CollaborationError) return reply.code(error.code==="field_locked"?423:
       error.code==="record_not_found"?404:error.code==="field_invalid"?400:409).send({
         error:error.code,message:error.message,...(error.current===undefined?{}:{current:error.current})});
@@ -1802,8 +1807,16 @@ export function createServer(input: {
   server.get("/v6/rockdev/photos/:photoId/preview-authorization", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       const {photoId}=PhotoParamsSchema.parse(request.params) as {photoId:string};
-      try{return await topoWorkflows.authorizePreview(actor.topomareUserId,photoId);}
-      catch(error){return domainError(error,reply);}
+      const started=performance.now();
+      try{
+        const authorization=await topoWorkflows.authorizePreview(actor.topomareUserId,photoId);
+        request.log.info({stage:"preview_authorization",latencyMs:Math.round(performance.now()-started)},"preview authorization completed");
+        return authorization;
+      }catch(error){
+        request.log.warn({stage:"preview_authorization",latencyMs:Math.round(performance.now()-started),
+          code:error instanceof RockdevMediaGatewayError?error.code:"preview_error"},"preview authorization failed");
+        return domainError(error,reply);
+      }
     }));
 
   server.patch("/v5/rockdev/places/:placeId/characteristics", retiredFieldMutation);

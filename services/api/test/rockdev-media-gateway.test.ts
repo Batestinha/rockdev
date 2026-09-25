@@ -243,4 +243,13 @@ describe("Rockdev protected-media HTTP gateway", () => {
       unknownRejectionGateway.finalizeUpload({ uploadId, stagedObjectKey }),
     ).rejects.toBeInstanceOf(RockdevMediaGatewayError);
   });
+
+  it("marks preview authorization timeouts as retryable service failures", async () => {
+    const gateway = new HttpRockdevMediaGateway(controlOrigin, publicOrigin, "token", 1_000,
+      vi.fn<typeof fetch>().mockRejectedValue(new DOMException("Timed out", "TimeoutError")));
+    await expect(gateway.authorizeRead({photoId,sha256,
+      objectKey:`sha256/${sha256.slice(0,2)}/${sha256}`})).rejects.toMatchObject({
+        code:"media_gateway_timeout",message:"Protected preview service timed out; retry the preview",
+      });
+  });
 });

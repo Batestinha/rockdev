@@ -15,7 +15,7 @@ describe.skipIf(!file)("Browse on an isolated PostGIS database", () => {
       for (const [id, name] of [[first, "Alpha root"], [second, "Bravo 100%_root"], [archived, "Charlie archived"]]) {
         await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
           position_source,creation_origin,standalone_lifecycle,feature_kind) VALUES($1,NULL,$2,'DIRECT',$3,2,
-          ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','DEVELOPMENT_ADVANCED','BOULDER')`, [id, name, actor]);
+          ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`, [id, name, actor]);
       }
       // Removing a mistaken place is distinct from archiving its topo. A
       // tombstone must never reappear in either active or archived results.
@@ -51,7 +51,7 @@ describe.skipIf(!file)("Browse on an isolated PostGIS database", () => {
       await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'integration-contract-media',$2::uuid) WHERE NOT EXISTS (SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)", [sha, actor]);
       await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
         position_source,creation_origin,standalone_lifecycle,feature_kind) VALUES($1,NULL,'Media root','DIRECT',$2,2,
-        ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','DEVELOPMENT_ADVANCED','BOULDER')`, [boulder, actor]);
+        ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`, [boulder, actor]);
       const gateway: RockdevMediaGateway = {
         authorizeUpload: async () => ({ uploadUrl: "https://media.test.invalid/upload", uploadMethod: "PUT", requiredHeaders: {} }),
         finalizeUpload: async () => ({ objectKey: `sha256/aa/${sha}`, sha256: sha, byteSize: 2048, mimeType: "image/jpeg",
@@ -81,8 +81,10 @@ describe.skipIf(!file)("Browse on an isolated PostGIS database", () => {
       await workflow.archiveProblem(actor, problem.lineId, { mutationId: randomUUID(), reason: "Fixture archive" });
       expect((await browse.flat({ archive: "ACTIVE" })).rows).toEqual([]);
       expect((await browse.flat({ archive: "ARCHIVED" })).rows).toMatchObject([{ problem: { id: problem.lineId, archiveState: "ARCHIVED" } }]);
-      expect((await browse.tree({ parentKind: "ROOT", archive: "ARCHIVED" })).children).toMatchObject([
-        { id: boulder, archiveState: "ACTIVE", archivedProblemCount: 1 }]);
+      let branch=(await browse.tree({ parentKind: "ROOT", archive: "ARCHIVED" })).children[0]!;
+      for(let depth=0;branch.kind!=="BOULDER"&&depth<3;depth++)
+        branch=(await browse.tree({parentKind:branch.kind,parentId:branch.id,archive:"ARCHIVED"})).children[0]!;
+      expect(branch).toMatchObject({id:boulder,archiveState:"ACTIVE",archivedProblemCount:1});
       await workflow.restoreProblem(actor, problem.lineId, { mutationId: randomUUID(), reason: "Fixture restore" });
       expect((await browse.tree({ parentKind: "ROOT", archive: "ARCHIVED" })).children).toEqual([]);
       await workflow.archiveTopo(actor, drawing.drawingDocumentId, { mutationId: randomUUID(), reason: "Fixture topo archive" });

@@ -13,7 +13,7 @@ describe.skipIf(!file)('physical field after active client retirement',()=>{
       const historical=await readFile(new URL('../../../db/migrations/121_current_workflow_cutover.sql',import.meta.url),'utf8');
       const start=historical.indexOf('CREATE OR REPLACE FUNCTION rockdev.guard_active_client_write()');
       await c.query(historical.slice(start,historical.indexOf('DO $$ BEGIN\n IF EXISTS',start)));
-      await c.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-physical-field-fixture',$2::uuid)",['a'.repeat(64),actor]);
+      await c.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-physical-field-fixture',$2::uuid) WHERE NOT EXISTS (SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),actor]);
       await c.query("SELECT rockdev.retire_legacy_detector_epoch(0,0,$1,'Isolated physical field retirement fixture')",[actor]);
       const register=async(project:string,account:boolean)=>{
         const upstream=randomUUID();

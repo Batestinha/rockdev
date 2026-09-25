@@ -579,6 +579,36 @@ export class MediaStore {
     });
   }
 
+  /** Authorizations check the immutable receipt and the object on disk. A byte
+   * read still performs the full digest check in readVerifiedObject. */
+  async readObjectMetadata(sha256Input: string): Promise<ObjectMetadata> {
+    const sha256 = Sha256Schema.parse(sha256Input);
+    return this.withObjectLock(sha256, async () => {
+      if (await this.readObjectTombstone(sha256)) throw new MediaStoreError("not_found");
+      const metadata = ObjectMetadataSchema.parse(
+        await this.readJson(this.objectMetadataPath(sha256), 65_536),
+      );
+      if (metadata.sha256 !== sha256) throw new MediaStoreError("corrupt");
+      let handle;
+      try {
+        handle = await open(this.objectPath(sha256), constants.O_RDONLY | constants.O_NOFOLLOW);
+        const stat = await handle.stat();
+        const currentUid = process.getuid?.();
+        if (!stat.isFile() || stat.size !== metadata.byteSize ||
+          (stat.mode & 0o077) !== 0 ||
+          (currentUid !== undefined && stat.uid !== currentUid)) {
+          throw new MediaStoreError("corrupt");
+        }
+      } catch (error) {
+        if (this.errorCode(error) === "ENOENT") throw new MediaStoreError("not_found");
+        throw error;
+      } finally {
+        await handle?.close().catch(() => undefined);
+      }
+      return metadata;
+    });
+  }
+
   private async readVerifiedObjectLocked(sha256: string): Promise<{
     metadata: ObjectMetadata;
     bytes: Buffer;

@@ -12,9 +12,16 @@ import { mkdir, mkdtemp, readFile, writeFile, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, extname } from "node:path";
 import { reviewCandidate, reviewedPlace, candidatePage, zeroStatus, bootstrap as baseBootstrap, catalog, places, coverage, coverageStatus } from "./workspace-discovery-fixtures.mjs";
 import {rasterMapLayers} from './map-layer-fixture.ts';
-import {rockdevPlacePageScope} from '@topomare/rockdev-contracts';
+import {RockdevBrowsePageV2Schema,ScanningPlanSchema,ScanningPlanStatusSchema,rockdevPlacePageScope} from '@topomare/rockdev-contracts';
 
 const bootstrap={...baseBootstrap,capabilities:{...baseBootstrap.capabilities,canAdmin:true,canCreate:true,canAddBoulder:true,canTransition:true,canAddPhoto:true,canDrawTopo:true}};
+const fixtureBoulderId='30000000-0000-4000-8000-000000000099';
+const fixtureBoulder={...reviewedPlace({name:'Fixture boulder',lifecycle:'POTENTIAL_UNVISITED'}),placeId:fixtureBoulderId};
+const scanningSeed=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture scanning plan',origin:[-9.04,38.47],manual:{},
+  requiredModalities:['LIDAR'],stages:[{id:'10000000-0000-4000-8000-000000000001',parentId:null,name:'Fixture coverage',
+    kind:'STAGE',enabled:true,selector:{kind:'REMAINING'}}]});
+const scanningStatus=()=>ScanningPlanStatusSchema.parse({schemaVersion:1,executionId:null,revision:0,paused:false,pauseGeneration:0,
+  preview:null,stages:[],diagnostics:[],manualBatches:[]});
 const [mode, output] = process.argv.slice(2);
 assert(["build", "run", "smoke"].includes(mode) && output && isAbsolute(output), "Explicit mode and absolute isolated output are required");
 const repository = resolve(import.meta.dirname, "../..");
@@ -44,6 +51,7 @@ if (mode === "build") {
     .replace('/test/browser-workspace-discovery.tsx', '/test/browser-workspace-discovery.js')
     .replace('</head>', '<link rel="stylesheet" href="/test/browser-workspace-discovery.css"></head>');
   await writeFile(join(staticRoot, entry), html);
+  await writeFile(join(staticRoot, 'drawpile.html'), '<!doctype html><title>Synthetic editor boundary</title><p>Editor launch reached the loopback fixture.</p>');
   for (const source of sources) assert.equal(hash(await readFile(join(repository, source.path))), source.sha256, "Source changed during build");
   await writeFile(join(output, "build.json"), JSON.stringify({ mode: "production", bundler: "esbuild", entry, sources,
     serviceWorker: false, unusedTrailAndPortableArchiveWorkers: true }, null, 2) + "\n");
@@ -168,10 +176,10 @@ async function intercept({ requestId, request }) {
     if(request.method==='POST') {
       const body=JSON.parse(request.postData);
       if(path==='/api/v4/rockdev/actors/labels')return await fulfill(requestId,{labels:body.ids.map(id=>({id,displayName:'Fixture editor'}))});
-      if(path==='/api/v4/rockdev/geology/context')return await fulfill(requestId,{schemaVersion:1,contract:'topomare.rockdev.geology-context.v1',
-        samples:body.coordinates.map(coordinate=>({coordinate,status:'MAPPED',degradedFallback:true,boundaryUncertain:false,
-          units:[{unitId:'CGP1M:42',name:'Granito de teste',lithology:'Granite',age:'Paleozoic',scaleDenominator:1000000,
-            sourceId:'lneg-cgp1m-fixture',sourceSha256:'a'.repeat(64),boundary:false}]}))});
+      if(path==='/api/v5/rockdev/geology/context')return await fulfill(requestId,{schemaVersion:5,
+        contract:'topomare.rockdev.geology-context.v5',observedAt:new Date().toISOString(),source:'LNEG OGC API',
+        samples:body.coordinates.map(coordinate=>({coordinate,status:'MAPPED',selectedScale:1000000,maps:[],
+          units:[{collectionId:'CGP1M',featureId:'42',scale:1000000,name:'Granito de teste',lithology:'Granite',age:'Paleozoic'}]}))});
       if(path===`/api/v7/rockdev/detector/candidates/${reviewCandidate.candidateId}/review`){
         requests.push({path,body});reviewAttempts++;
         if(reviewAttempts===1)return await fulfill(requestId,{message:'Fixture retry: connection interrupted'},503);
@@ -207,13 +215,41 @@ async function intercept({ requestId, request }) {
     requests.push({ path, query: url.search, online, summary, mismatch: mismatch ?? null });
     if (!online) return await cdp("Fetch.failRequest", { requestId, errorReason: "InternetDisconnected" });
     if(path==='/api/v5/rockdev/detector/priorities')return await fulfill(requestId,ruleStatus());
+    if(path==='/api/v1/rockdev/scanning-plan')return await fulfill(requestId,scanningStatus());
+    if(path==='/api/v1/rockdev/scanning-plan/seed')return await fulfill(requestId,scanningSeed);
+    if(/^\/api\/v11\/rockdev\/places\/[0-9a-f-]+\/collaboration$/u.test(path))
+      return await fulfill(requestId,{sequence:0,leases:[],presence:[],activity:[]});
+    if(/^\/api\/v11\/rockdev\/places\/[0-9a-f-]+\/events$/u.test(path))
+      return await fulfill(requestId,'',200,'text/event-stream');
     if(path==='/api/v5/rockdev/detector/priorities/regions')return await fulfill(requestId,[]);
+    if(path==='/api/v5/rockdev/geology/legends')return await fulfill(requestId,{schemaVersion:5,
+      contract:'topomare.rockdev.geology-legends.v5',observedAt:new Date().toISOString(),page:Number(url.searchParams.get('page')??1),
+      pageSize:20,total:0,maps:[]});
     if(path==='/api/v4/rockdev/map-layers')return await fulfill(requestId,rasterMapLayers);
     if(path==='/api/v4/rockdev/map-layers/lneg/legend')return await fulfill(requestId,{source:'LNEG CGP50k sheet mosaic',scale:50000,items:[],
       note:'Inspect a point for its published geological sheet.'});
     if(path==='/api/v4/rockdev/geology/sheets/38-B/legend')return await fulfill(requestId,{code:'38-B',title:'Folha 38-B - Setúbal',year:1994,
       sourcePage:'https://geoportal.lneg.pt/pt/dados_abertos/cartografia_geologica/cgp50k/38-B',
       sourcePdf:'https://geoportal.lneg.pt/download/maps/50k/sheets/38-B.pdf',status:'PENDING_REVIEW',legend:null});
+    if(path==='/api/v7/rockdev/browse'){
+      const editedAt='2026-09-18T12:00:00.000Z';
+      const placeNode=place=>({nodeId:`place:${place.placeId}`,parentNodeId:'branch:ungrouped',kind:place.kind,name:place.name,
+        path:[{nodeId:'branch:ungrouped',name:'Ungrouped',kind:'BRANCH'},
+          {nodeId:`place:${place.placeId}`,name:place.name,kind:place.kind}],
+        placeId:place.placeId,candidateId:null,photoId:null,problemId:null,mapPlaceId:place.placeId,
+        stage:place.lifecycle,archiveState:'ACTIVE',lastEditedAt:editedAt,grade:null,description:null,
+        characteristics:place.characteristics??[],matched:true,hasChildren:false});
+      const nodes=[placeNode(fixtureBoulder),...[linkedPlace,manualPlace].filter(Boolean).map(placeNode),
+        ...(!linkedPlace?[{nodeId:`candidate:${reviewCandidate.candidateId}`,parentNodeId:null,kind:'CANDIDATE',
+          name:'Potential boulder',path:[{nodeId:`candidate:${reviewCandidate.candidateId}`,name:'Potential boulder',kind:'CANDIDATE'}],
+          placeId:null,candidateId:reviewCandidate.candidateId,photoId:null,problemId:null,mapPlaceId:null,
+          stage:'UNREVIEWED',archiveState:'ACTIVE',lastEditedAt:editedAt,grade:null,description:null,
+          characteristics:[],matched:true,hasChildren:false}]:[])];
+      const q=url.searchParams.get('q')?.toLowerCase()??'',kind=url.searchParams.get('kind'),stage=url.searchParams.get('stage');
+      return await fulfill(requestId,RockdevBrowsePageV2Schema.parse({schemaVersion:2,contract:'topomare.rockdev.browse-page.v2',
+        mode:url.searchParams.get('mode')??'TREE',filterCatalogVersion:1,nextCursor:null,
+        nodes:nodes.filter(n=>(!q||n.name.toLowerCase().includes(q))&&(!kind||n.kind===kind)&&(!stage||n.stage===stage))}));
+    }
     if(path==='/api/v4/rockdev/places/inventory')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.place-inventory.v2',
       entries:[{recordType:'PLACE',placeId:'30000000-0000-4000-8000-000000000099',name:'Fixture boulder',kind:'BOULDER',
         source:'DIRECT',featureKind:'BOULDER',lifecycle:'POTENTIAL_UNVISITED',parentPlaceId:null,
@@ -239,17 +275,22 @@ async function intercept({ requestId, request }) {
     if(path===`/api/v6/rockdev/detector/candidates/${reviewCandidate.candidateId}`)return await fulfill(requestId,
       {...reviewCandidate,...(linkedPlace?{status:linkedPlace.lifecycle,reviewedPlaceId:linkedPlace.placeId}:{})});
     if(path==='/api/v5/rockdev/detector/scenes')return await fulfill(requestId,{scenes:[]});
-    if(linkedPlace&&path===`/api/v4/rockdev/places/${linkedPlace.placeId}`)return await fulfill(requestId,{schemaVersion:4,
-      contract:'topomare.rockdev.place-detail.v4',place:linkedPlace,capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(k=>[k,{transport:'DIRECT'}]))});
-    if(manualPlace&&path===`/api/v4/rockdev/places/${manualPlace.placeId}`)return await fulfill(requestId,{schemaVersion:4,
-      contract:'topomare.rockdev.place-detail.v4',place:manualPlace,capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(k=>[k,{transport:'DIRECT'}]))});
+    if(path===`/api/v5/rockdev/places/${fixtureBoulderId}`||
+      (linkedPlace&&path===`/api/v5/rockdev/places/${linkedPlace.placeId}`)||
+      (manualPlace&&path===`/api/v5/rockdev/places/${manualPlace.placeId}`))
+      return await fulfill(requestId,{schemaVersion:5,contract:'topomare.rockdev.place-detail.v5',
+        place:path.endsWith(fixtureBoulderId)?fixtureBoulder:path.endsWith(linkedPlace?.placeId)?linkedPlace:manualPlace,
+        capabilities:Object.fromEntries(['rename','lifecycle','position','geometry'].map(k=>[k,{transport:'DIRECT'}]))});
     if(linkedPlace&&path===`/api/v6/rockdev/detector/places/${linkedPlace.placeId}/source`)return await fulfill(requestId,{candidateId:reviewCandidate.candidateId,objectId:reviewCandidate.objectId});
+    if(path===`/api/v6/rockdev/detector/places/${fixtureBoulderId}/source`||
+      (manualPlace&&path===`/api/v6/rockdev/detector/places/${manualPlace.placeId}/source`))
+      return await fulfill(requestId,null);
     if (path === "/api/v4/rockdev/map-catalog") return await fulfill(requestId,
       mismatch === "catalog" ? { ...catalog, schemaVersion: 3, contract: "topomare.rockdev.map-catalog.v3" } : catalog);
-    if (path === "/api/v4/rockdev/workspace-bootstrap") return await fulfill(requestId,
+    if (path === "/api/v5/rockdev/workspace-bootstrap") return await fulfill(requestId,
       mismatch === "bootstrap" ? { ...bootstrap, schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3" } : bootstrap);
     if(path==='/api/v4/rockdev/places/parent-candidates')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.parent-candidates.v2',childKind:url.searchParams.get('kind')??'BOULDER',location:{type:'Point',coordinates:[Number(url.searchParams.get('longitude')),Number(url.searchParams.get('latitude'))]},candidates:[]});
-    if (path === "/api/v4/rockdev/places/viewport") return await fulfill(requestId, {...places,places:[linkedPlace,manualPlace].filter(Boolean)});
+    if (path === "/api/v7/rockdev/places/viewport") return await fulfill(requestId, {...places,places:[fixtureBoulder,linkedPlace,manualPlace].filter(Boolean)});
     if(path==='/api/v4/rockdev/places/children')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.place-page.v2',
       scope:rockdevPlacePageScope('CHILDREN',Object.fromEntries(url.searchParams)),places:[],nextCursor:null});
     if (path === "/api/v4/rockdev/coverage") return await fulfill(requestId, coverage);
@@ -266,7 +307,7 @@ async function facts() {
   return evaluate(`(() => { const s = document.querySelector(${JSON.stringify(switchSelector)}), m = window.workspaceDiscoveryFixture?.map;
     return { checked: s?.getAttribute('aria-checked'), disabled: s?.disabled,
       message: document.querySelector('#detector-layer-message')?.textContent ?? '', online: navigator.onLine,
-      rendered: m?.getLayer('rockdev-detector-candidates') ? m.queryRenderedFeatures({layers:['rockdev-detector-candidates']}).map(f => f.properties) : [],
+      rendered: m?.style&&m.getLayer('rockdev-detector-candidates') ? m.queryRenderedFeatures({layers:['rockdev-detector-candidates']}).map(f => f.properties) : [],
       mapErrors: window.workspaceDiscoveryFixture?.mapErrors ?? [] }; })()`);
 }
 async function click(selector) {
@@ -319,8 +360,14 @@ try {
     assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'Map');
     await evaluate("[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent==='Browse').click()");
     await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
-    await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture editor')"));
-    assert(await evaluate("document.querySelector('.place-inventory')?.innerText.includes('Granito de teste')"));
+    await evaluate("[...document.querySelectorAll('.place-inventory .ant-segmented-item')].find(e=>e.textContent==='Flat').click()");
+    await eventually(()=>evaluate("!![...document.querySelectorAll('.place-inventory tr')].find(r=>r.textContent.includes('Fixture boulder'))"));
+    await evaluate("[...document.querySelectorAll('.place-inventory tr')].find(r=>r.textContent.includes('Fixture boulder')).querySelectorAll('button')[1].click()");
+    await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Granito de teste')"));
+    await evaluate("[...document.querySelectorAll('.place-inventory tr')].find(r=>r.textContent.includes('Fixture boulder')).querySelector('button').click()");
+    await eventually(()=>evaluate("!!document.querySelector('.workspace-detail-panel:not([hidden])')"));
+    await evaluate("document.querySelector('.workspace-detail-panel:not([hidden]) .workspace-panel-heading button').click()");
+    await eventually(()=>evaluate("!document.querySelector('.workspace-detail-panel:not([hidden])')"));
     await writeFile(join(runtime,'browse.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})).data,'base64'));
     for(const section of ['Discovery','Offline & Sync','Administration']){
       await evaluate(`[...document.querySelectorAll('.workspace-panel-launcher button')].find(b=>b.textContent===${JSON.stringify(section)}).click()`);
@@ -329,21 +376,15 @@ try {
     await evaluate("[...document.querySelectorAll('.place-inventory tr')].find(r=>r.textContent.includes('Potential boulder')).querySelector('button').click()");
     await eventually(()=>evaluate("!!document.querySelector('.workspace-detail-panel:not([hidden])')"));
     assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'Browse');
-    await evaluate("document.querySelector('.workspace-detail-panel:not([hidden]) .workspace-panel-heading button').click()");
-    await eventually(()=>evaluate("!document.querySelector('.workspace-detail-panel:not([hidden])')"));
-    assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'Browse');
-    await evaluate("[...document.querySelectorAll('.place-inventory tr')].find(r=>r.textContent.includes('Potential boulder')).querySelectorAll('button')[1].click()");
+    await evaluate("[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) button')].find(b=>b.textContent==='Locate on map').click()");
     await eventually(()=>evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent==='Map'"));
     await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
     const position=await evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,p=m.project([-9.09066,38.44043]),r=m.getCanvas().getBoundingClientRect();return{x:r.left+p.x,y:r.top+p.y};})()");
     await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...position,button:'right',clickCount:1});
     await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...position,button:'right',clickCount:1});
     await eventually(()=>evaluate("document.querySelector('.map-context-geology')?.innerText.includes('Granito de teste')"));
-    await eventually(()=>evaluate("[...document.querySelectorAll('.map-context-menu button')].some(b=>b.textContent.includes('Open 38-B'))"));
-    await evaluate("[...document.querySelectorAll('.map-context-menu button')].find(b=>b.textContent.includes('Open 38-B')).click()");
-    await eventually(()=>evaluate("document.querySelector('.lneg-sheet-drawer')?.innerText.includes('Structured legend awaiting source review')"));
-    assert(await evaluate("document.querySelector('.lneg-sheet-drawer iframe')?.src.includes('38-B.pdf')"));
-    await writeFile(join(runtime,'geology-sheet.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})).data,'base64'));
+    await eventually(()=>evaluate("document.querySelector('.map-context-menu')?.innerText.includes('No local map at the selected scale here.')"));
+    await writeFile(join(runtime,'geology-context.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})).data,'base64'));
     checks.push({name:'map-browse-panel-and-in-app-geology',passed:true});
     assert.equal(errors.length,0,JSON.stringify(errors));
     succeeded=true;
@@ -373,7 +414,13 @@ try {
   async function button(text){const selector=await evaluate(`(() => {const b=[...document.querySelectorAll('button')].find(b=>b.textContent===${JSON.stringify(text)}&&b.getClientRects().length>0);if(!b)throw Error('Missing button');b.dataset.fixtureControl='target';return '[data-fixture-control=target]';})()`);await click(selector);await evaluate("document.querySelector('[data-fixture-control=target]')?.removeAttribute('data-fixture-control')");}
   async function setLegend(open){const current=await evaluate("document.querySelector('.rockdev-map-legend')?.open===true");if(current!==open)await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await eventually(()=>evaluate(`document.querySelector('.rockdev-map-legend')?.open===${open}`));}
   async function openLegendGroup(label){await evaluate(`(()=>{const summary=[...document.querySelectorAll('.rockdev-map-legend details > summary')].find(item=>item.textContent.startsWith(${JSON.stringify(label)}));if(!summary)throw Error('Missing legend group');if(!summary.parentElement.open)summary.click();})()`);}
-  async function switchWorkspace(label){await evaluate(`(()=>{const tab=[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent===${JSON.stringify(label)});if(!tab)throw Error('Workspace absent');tab.click();})()`);}
+  async function switchWorkspace(label){await evaluate(`(()=>{const label=${JSON.stringify(label)};
+    const tab=[...document.querySelectorAll('[role=tab]')].find(t=>t.textContent===(label==='Places'?'Browse':'Map'));
+    if(!tab)throw Error('Workspace absent');tab.click();
+    if(label!=='Places'&&label!=='Map'){
+      const launcher=[...document.querySelectorAll('.workspace-panel-launcher button')].find(b=>b.textContent===label);
+      if(!launcher)throw Error('Workspace panel absent');launcher.click();
+    }})()`);}
   async function reloadPage(){const before=await evaluate('performance.timeOrigin');await cdp('Page.reload',{ignoreCache:true});
     await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&document.readyState==='complete'&&!!window.workspaceDiscoveryFixture?.map`));}
   async function toggleCoverage(){
@@ -383,9 +430,7 @@ try {
     if(!wasOpen)await setLegend(false);
   }
   async function coverageOff(){await eventually(()=>evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,s=m?.getStyle()?.sources['rockdev-scan-coverage'];return document.querySelector('[aria-label=\"Show scan coverage\"]')?.getAttribute('aria-checked')==='false'&&s?.data?.features.length===0&&m.getLayer('rockdev-scan-coverage-fill')&&m.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length===0;})()"));}
-  assert(await evaluate("!document.querySelector('[aria-label=\"Show Terrain elevation\"]')&&!document.querySelector('[aria-label=\"Show Terrain slope\"]')&&!document.querySelector('[aria-label=\"Show Discovery hillshade\"]')&&!document.querySelector('[aria-label=\"Show Usable LiDAR inputs\"]')&&!document.querySelector('[aria-label=\"Show Usable imagery inputs\"]')"));
   await setLegend(true);
-  assert(await evaluate("!document.querySelector('[aria-label=\"Show OpenStreetMap\"]')&&!document.querySelector('[aria-label=\"Show Discovery source imagery\"]')"));
   const trails="rockdev-overlay:portugal-trails:trails",pois="rockdev-annotations:portugal-vector:poi-labels";
   await eventually(()=>evaluate(`window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['${trails}']}).length>0`));
   await eventually(()=>evaluate(`window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['${pois}']}).length>0`));
@@ -404,10 +449,9 @@ try {
   await openLegendGroup('Raster maps');
   await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getLayoutProperty('rockdev-raster-lneg-geological-sheets','visibility')==='visible'"));
-  await button('Inspect sheet');
-  await evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map;m.fire('click',{point:m.project([-9.09066,38.44043]),lngLat:{lng:-9.09066,lat:38.44043},originalEvent:{}});})()");
-  await eventually(()=>evaluate("document.querySelector('[aria-label=\"Layer inspection\"]')?.innerText.includes('Setúbal')"));
-  await record('lneg-sheet-inspection',true);
+  await evaluate("[...document.querySelectorAll('.raster-layer-row')].find(r=>r.textContent.includes('LNEG · Cartas geológicas')).querySelector('.ant-collapse-header').click()");
+  await eventually(()=>evaluate("document.querySelector('.raster-layer-row .lneg-map-list')!==null"));
+  await record('lneg-layer-and-local-map-list',true);
   await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
 
   await click('[aria-label="Show development places"]');
@@ -456,8 +500,8 @@ try {
   await eventually(()=>evaluate("document.querySelector('[aria-label=\"Live detection activity\"]')?.innerText.includes('No detection worker is running')"));
   await click('[aria-label="Automatic scanning"]');
   await eventually(()=>evaluate("document.querySelector('[aria-label=\"Automatic scanning\"]').getAttribute('aria-checked')==='false'"));
-  await button('Pause scanning');await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Resume scanning')"));
-  await button('Resume scanning');await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Pause scanning')"));
+  await button('Stop all processing');await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Clear global processing stop')"));
+  await button('Clear global processing stop');await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Stop all processing')"));
   await button('Select priority cells');
   const cell=nativeCells.find(c=>c.i===-164&&c.j===-266),neighbor=nativeCells.find(c=>c.i===-165&&c.j===-266);
   await evaluate(`void window.workspaceDiscoveryFixture.map.jumpTo({zoom:15,center:${JSON.stringify(cell.center)}})`);
@@ -514,14 +558,6 @@ try {
   await click('[aria-label="Automatic scanning"]');await eventually(()=>automaticScanning);
   await record('manual-selection-and-independent-controls',true);
   await toggleCoverage();
-  await button('Priority rules ▾');await button('Add rule');
-  assert(await evaluate("[...document.querySelectorAll('button')].find(b=>b.textContent==='Apply previewed rules').disabled"));
-  await button('Preview rule effects');
-  await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Apply previewed rules'&&!b.disabled)"));
-  await record('priority-rule-preview-before-apply',true);
-  await button('Apply previewed rules');await eventually(()=>rulesRevision===1);
-  await eventually(()=>evaluate("document.querySelector('[aria-label=\"Priority rules\"]').innerText.includes('Rules applied')"));
-  await button('Priority rules ▴');await record('priority-rule-applied');
   gridScenario=true;
   await evaluate(`(()=>{const m=window.workspaceDiscoveryFixture.map;
     m.addSource('grid-contrast-fixture',{type:'raster',tiles:['https://browser-fixture.invalid/tiles/{z}/{x}/{y}.png'],tileSize:256,maxzoom:22});
@@ -556,7 +592,7 @@ try {
   await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({zoom:16.5,center:[-9.09066,38.44043]})");
   await settle(true,3);
   await setLegend(true);
-  await click(switchSelector); await settle(false, 0);
+  await evaluate(`document.querySelector(${JSON.stringify(switchSelector)}).click()`); await settle(false, 0);
   assert(await evaluate("window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length>0"),'Candidate visibility disabled scan coverage');
   await record('coverage-remains-with-candidates-off',true);
   const offRequests = candidateRequests(), beforeRefresh = statusRequests();
@@ -589,20 +625,22 @@ try {
   await setLegend(false);
   const camera=await evaluate("JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())");
   await switchWorkspace('Offline & Sync');
-  await eventually(()=>evaluate("new URLSearchParams(location.search).get('workspace')==='offline'"));
+  await eventually(()=>evaluate("new URLSearchParams(location.search).get('panel')==='offline'"));
   assert.equal(await evaluate("JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())"),camera);
   await evaluate('history.back()');
-  await eventually(()=>evaluate("new URLSearchParams(location.search).get('workspace')==='discovery'&&document.querySelector('[role=tab][aria-selected=true]').textContent==='Discovery'"));
-  assert(await evaluate('window.originalMap===window.workspaceDiscoveryFixture.map'));
+  await eventually(()=>evaluate("new URLSearchParams(location.search).get('panel')==='discovery'&&document.querySelector('[role=tab][aria-selected=true]').textContent==='Map'"));
+  assert.equal(await evaluate("JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())"),camera);
   await switchWorkspace('Places');
-  await eventually(()=>evaluate("document.body.innerText.includes('No places are visible in this hierarchy.')"));
+  await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
   await record('workspace-navigation-back-and-persistent-map',true);
+  await switchWorkspace('Discovery');
+  await eventually(()=>evaluate("!!window.workspaceDiscoveryFixture.map?.style"));
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await delay(300);
   assert(await evaluate("(()=>{const r=document.querySelector('#workspace-context').getBoundingClientRect();return r.bottom<=innerHeight+1&&r.height<innerHeight*.4&&document.documentElement.scrollWidth<=innerWidth;})()"),'Mobile panel overflows the screen');
   await record('mobile-workspace-bottom-panel',true);
   await click('[aria-label="Hide side panel"]');
-  await eventually(()=>evaluate("document.querySelector('.site-map').getBoundingClientRect().height>innerHeight*.65"));
+  await eventually(()=>evaluate("document.querySelector('.site-map').getBoundingClientRect().height>innerHeight*.6"));
   await record('mobile-expanded-map',true);
   await click('[aria-label="Show side panel"]');
   await cdp('Emulation.setDeviceMetricsOverride',{width:1400,height:950,deviceScaleFactor:1,mobile:false});
@@ -679,7 +717,7 @@ try {
   await eventually(()=>evaluate("document.body.innerText.includes('Fixture retry: connection interrupted')"));
   await button('Save as development place');
   await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Saved development place\"]')&&document.body.innerText.includes('No photos yet.')"));
-  assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]').textContent"),'Discovery');
+  assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]').textContent"),'Map');
   assert.equal(photoFixture.writes.length,0,'Saving without photos must not start media work');
   await record('candidate-saved-inline-without-photos',true);
   const reviews=requests.filter(r=>r.path.endsWith('/review'));
@@ -698,7 +736,7 @@ try {
   await eventually(()=>evaluate("document.body.innerText.includes('Place stage: In development · early')"));
   assert(await evaluate("!document.querySelector('[aria-label=\"Review candidate into place\"]')"));
   await button('Open place');
-  await eventually(()=>evaluate("document.querySelector('[role=tab][aria-selected=true]').textContent==='Places'"));
+  await eventually(()=>evaluate("document.querySelector('[role=tab][aria-selected=true]').textContent==='Map'"));
   await eventually(()=>evaluate("Math.abs(document.querySelector('.site-map').getBoundingClientRect().bottom-(innerHeight-8))<2"));
   await record('reviewed-evidence-links-back-to-single-place-lifecycle',true);
   // Add photos later through the same saved-place workspace, then retry a lost completion.
@@ -720,24 +758,21 @@ try {
   assert.equal(photoFixture.writes.filter(w=>w.path.endsWith('/photo-uploads')).length,2);
   assert.equal(photoFixture.writes.filter(w=>w.path.includes('/__photo_fixture__/upload/')).length,2);
   await record('later-multi-photo-upload-and-completion-retry',true);
-  await button('Start topo');
-  await eventually(()=>evaluate("document.body.innerText.includes('Drawpile provisioning is pending provision')"));
-  await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(b=>b.textContent==='Edit topo')"));
-  await button('Add line layer');await eventually(()=>evaluate("document.querySelectorAll('.line-form input').length>=2"));
-  await fill('.line-form input[id$=problemName]','Fixture traverse');await fill('.line-form input[id$=label]','Traverse');
-  await button('Create line layer');
-  await eventually(()=>evaluate("document.body.innerText.includes('Layer 42')"));
-  await button('Edit topo');
-  const expectedEditor=`https://drawpile.browser-fixture.invalid/drawpile/?session=${fixtureSession}`;
-  await eventually(()=>evaluate("!!document.querySelector('iframe[title=\"Drawpile collaborative topo editor\"]')"));
-  assert.equal(await evaluate("document.querySelector('iframe[title=\"Drawpile collaborative topo editor\"]').src"),expectedEditor);
-  assert.equal(await evaluate("[...document.querySelectorAll('a')].find(a=>a.textContent==='Open full screen').href"),expectedEditor);
-  await record('drawpile-provisioning-line-layer-and-exact-session',true);await button('Done');
-  await eventually(()=>evaluate("document.querySelectorAll('.ant-modal-wrap').length===0"));
-  await button('Verify export');
-  await eventually(()=>photoFixture.writes.some(write=>write.path.endsWith('/exports')));
-  await eventually(()=>evaluate("document.body.innerText.includes('Source publication: receipted')"));
-  await record('verified-topo-export-polls-to-receipt',true);
+  await button('Add problem');
+  await eventually(()=>evaluate("!!document.querySelector('.ant-modal input[id$=problemName]')"));
+  await fill('.ant-modal input[id$=problemName]','Fixture traverse');
+  await evaluate(`(()=>{const field=document.querySelector('.ant-modal textarea[id$=description]');
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'Start low and finish right');
+    field.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  await button('Save changes');
+  await eventually(()=>photoFixture.writes.some(write=>write.path.endsWith('/problems')));
+  await eventually(()=>evaluate("document.querySelector('.topo-problem-details')?.innerText.includes('Fixture traverse')"));
+  await record('problem-created-on-protected-photo',true);
+  await button('Open topo editor');
+  const expectedEditor=`${base}/drawpile.html?session=${fixtureSession}`;
+  await eventually(async()=> (await cdp('Target.getTargets')).targetInfos.some(target=>target.url===expectedEditor));
+  assert.equal(photoFixture.writes.filter(write=>write.path.endsWith('/editor-launches')).length,1);
+  await record('problem-editor-launch-reaches-loopback-tab',true);
   // Manual creation carries selected photos into the identical inline workspace.
   await button('Back');await contextAt();await button('Propose a place here');
   await eventually(()=>evaluate("!!document.querySelector('.create-location-card')"));

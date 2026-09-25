@@ -1,0 +1,100 @@
+import {randomUUID} from "node:crypto";
+import {describe,expect,it} from "vitest";
+import {createServer} from "../src/server.js";
+import {PlatformRockdevAuthorizationError} from "../src/platform-rockdev-authorization-provider.js";
+import {AccessService} from "../src/access-service.js";
+import {RockdevPlaceService} from "../src/rockdev/place-service.js";
+import {discoveryDatabaseFixture} from "./discovery-database-fixture.js";
+
+const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
+
+describe.skipIf(!file)("two API collaboration streams against PostGIS",()=>{
+  it("replays another instance's edits and stops writes after a grant is revoked",async()=>{
+    await discoveryDatabaseFixture(file!,async(client,pool)=>{
+      const first=randomUUID(),second=randomUUID();
+      await client.query(`SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,
+        'isolated-collaboration-http',$2::uuid) WHERE NOT EXISTS
+        (SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)`,['a'.repeat(64),first]);
+      const grants=new Map([[first,true],[second,true]]);
+      const access=new AccessService({authorize:async(input)=>{
+          const actor=input.credential.kind==='BROWSER_SESSION'
+            ?input.credential.cookie.slice('session='.length):undefined;
+          if(!actor||!grants.get(actor))
+            throw new PlatformRockdevAuthorizationError('denied','synthetic grant revoked','GRANT_REVOKED');
+          return {topomareUserId:actor,displayName:actor===first?'First operator':'Second operator',
+            credentialKind:'BROWSER_SESSION' as const,providerDecisionId:randomUUID(),
+            providerDecisionSha256:'a'.repeat(64)};
+        }});
+      const place=(await access.runAuthorized({credential:{kind:'BROWSER_SESSION',
+        cookie:`session=${first}`,host:'localhost',origin:'https://rockdev.topomare.de',csrf:'synthetic-csrf'},
+        method:'POST',path:'/fixture/create',permissionKey:'rockdev.location.create'},
+      ()=>new RockdevPlaceService(pool,access).createBoulder(first,{
+        mutationId:randomUUID(),name:'HTTP collaboration',parentPlaceId:null,
+        expectedParentAggregateRevision:null,featureKind:'BOULDER',
+        location:{type:'Point',coordinates:[-8.5,40]},positionSource:'MANUAL',
+      }))).place;
+      const servers=[0,1].map(()=>createServer({pool,access,catalogProposals:{} as never,logger:false,
+        catalogEvidenceToken:'catalog-evidence-service-token-000001'}));
+      const bases=await Promise.all(servers.map(server=>server.listen({host:'127.0.0.1',port:0})));
+      const headers=(actor:string)=>({cookie:`session=${actor}`,origin:'https://rockdev.topomare.de',
+        'x-topomare-csrf':'synthetic-csrf','content-type':'application/json'});
+      const target=(field:string)=>`/v11/rockdev/collaboration/PLACE/${place.placeId}/${field}`;
+      const request=(base:string,path:string,actor:string,method:string,body?:unknown)=>fetch(base+path,{
+        method,headers:headers(actor),...(body===undefined?{}:{body:JSON.stringify(body)})});
+      const readCommit=async(base:string,after:number,actor:string)=>{
+        const abort=new AbortController();
+        const timeout=setTimeout(()=>abort.abort(),7_000);
+        let stage='headers';
+        try{
+          const response=await fetch(`${base}/v11/rockdev/places/${place.placeId}/events?after=${after}`,{
+            headers:headers(actor),signal:abort.signal});
+          stage='events';
+          if(response.status!==200)throw new Error(`stream returned ${response.status}: ${await response.text()}`);
+          expect(response.headers.get('content-type')).toContain('text/event-stream');
+          const reader=response.body!.getReader(),decoder=new TextDecoder();
+          let buffered='';
+          while(true){
+            const chunk=await reader.read();
+            if(chunk.done)throw new Error('collaboration stream closed before replaying a commit');
+            buffered+=decoder.decode(chunk.value,{stream:true});
+            while(buffered.includes('\n\n')){
+              const boundary=buffered.indexOf('\n\n'),event=buffered.slice(0,boundary);
+              buffered=buffered.slice(boundary+2);
+              if(!event.includes('event: change')||!event.includes('"event_kind":"COMMIT"'))continue;
+              const id=Number(event.match(/^id: (\d+)$/mu)?.[1]);
+              expect(Number.isSafeInteger(id)&&id>after).toBe(true);
+              return id;
+            }
+          }
+        }catch(error){throw new Error(`collaboration stream ${stage} failed: ${String(error)}`,{cause:error});}
+        finally{clearTimeout(timeout);abort.abort();}
+      };
+      try{
+        const name=await request(bases[0]!,target('NAME')+'/lease',first,'POST',{});
+        expect(name.status).toBe(200);
+        const nameLease=await name.json() as {leaseId:string;fieldRevision:number};
+        expect((await request(bases[1]!,target('NAME')+'/lease',second,'POST',{})).status).toBe(423);
+        const tide=await request(bases[1]!,target('CHARACTERISTIC_TIDE_DEPENDENT')+'/lease',second,'POST',{});
+        expect(tide.status).toBe(200);
+        const tideLease=await tide.json() as {leaseId:string;fieldRevision:number};
+        const saved=await request(bases[0]!,target('NAME'),first,'PATCH',{
+          mutationId:randomUUID(),leaseId:nameLease.leaseId,
+          expectedFieldRevision:nameLease.fieldRevision,value:'Edited by first operator'});
+        expect(saved.status).toBe(200);
+        const firstCursor=await readCommit(bases[1]!,0,second);
+        const secondSave=await request(bases[1]!,target('CHARACTERISTIC_TIDE_DEPENDENT'),second,'PATCH',{
+          mutationId:randomUUID(),leaseId:tideLease.leaseId,
+          expectedFieldRevision:tideLease.fieldRevision,
+          value:{key:'TIDE_DEPENDENT',valueSchemaVersion:1,value:{}}});
+        expect(secondSave.status).toBe(200);
+        expect(await readCommit(bases[0]!,firstCursor,first)).toBeGreaterThan(firstCursor);
+        grants.set(first,false);
+        const denied=await request(bases[0]!,target('NAME'),first,'PATCH',{
+          mutationId:randomUUID(),leaseId:nameLease.leaseId,
+          expectedFieldRevision:nameLease.fieldRevision+1,value:'Revoked edit'});
+        expect(denied.status).toBe(403);
+        expect(await denied.json()).toEqual({error:'permission_denied',reason:'GRANT_REVOKED'});
+      }finally{await Promise.all(servers.map(server=>server.close()));}
+    });
+  },30_000);
+});

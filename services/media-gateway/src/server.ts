@@ -553,7 +553,10 @@ export async function createMediaGatewayServer(
       if (path.photoId !== input.photoId) {
         throw new GatewayHttpError(409, "photo_echo_mismatch");
       }
-      const { metadata } = await readCapacity.run(() => store.readVerifiedObject(input.sha256));
+      const started = performance.now();
+      const metadata = await readCapacity.run(() => store.readObjectMetadata(input.sha256));
+      request.log.info({ gatewayStage: "photo_read_authorization_metadata", latencyMs: Math.round(performance.now() - started) },
+        "protected media authorization stage");
       if (metadata.objectKey !== input.objectKey) {
         throw new GatewayHttpError(409, "object_echo_mismatch");
       }
@@ -594,7 +597,10 @@ export async function createMediaGatewayServer(
       if (path.revisionId !== input.revisionId) {
         throw new GatewayHttpError(409, "revision_echo_mismatch");
       }
-      const { metadata } = await readCapacity.run(() => store.readVerifiedObject(input.sha256));
+      const started = performance.now();
+      const metadata = await readCapacity.run(() => store.readObjectMetadata(input.sha256));
+      request.log.info({ gatewayStage: "composite_read_authorization_metadata", latencyMs: Math.round(performance.now() - started) },
+        "protected media authorization stage");
       if (metadata.objectKey !== input.objectKey) {
         throw new GatewayHttpError(409, "object_echo_mismatch");
       }

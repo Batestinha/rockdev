@@ -21,6 +21,7 @@ interface RequestAuthorizationContext {
   path: string;
   actor: RockdevActor;
   decisions: Map<RockdevPermissionKey, Promise<RockdevActor>>;
+  observeAuthorization?: ((permissionKey:RockdevPermissionKey,latencyMs:number)=>void) | undefined;
 }
 
 export class AccessService {
@@ -36,11 +37,14 @@ export class AccessService {
       permissionKey: RockdevPermissionKey;
     },
     operation: (actor: RockdevActor) => Promise<T>,
+    observeAuthorization?: (permissionKey:RockdevPermissionKey,latencyMs:number)=>void,
   ): Promise<T> {
-    const initial = this.provider.authorize(input);
+    const started=performance.now();
+    const initial = this.provider.authorize(input).finally(()=>
+      observeAuthorization?.(input.permissionKey,Math.round(performance.now()-started)));
     const actor = await initial;
     return this.#context.run(
-      { ...input, actor, decisions: new Map([[input.permissionKey, initial]]) },
+      { ...input, actor, decisions: new Map([[input.permissionKey, initial]]),observeAuthorization },
       () => operation(actor),
     );
   }
@@ -80,12 +84,13 @@ export class AccessService {
     }
     let decision = context.decisions.get(permission);
     if (!decision) {
+      const started=performance.now();
       decision = this.provider.authorize({
         credential: context.credential,
         method: context.method,
         path: context.path,
         permissionKey: permission,
-      });
+      }).finally(()=>context.observeAuthorization?.(permission,Math.round(performance.now()-started)));
       context.decisions.set(permission, decision);
     }
     try {

@@ -17,7 +17,7 @@ const databaseFile = process.env.ROCKDEV_NATIONAL_TEST_DATABASE_FILE;
 describe.skipIf(!databaseFile)("restricted national pack publication and expiry recovery", () => {
   it("recovers both sides of rename, rejects changed bytes and retains evidence after expiry and a lost unlink acknowledgement", async () => {
     const url = new URL((await readFile(databaseFile!, "utf8")).trim());
-    if (url.hostname !== "127.0.0.1" || !["55437", "55487"].includes(url.port) || url.pathname !== "/rockdev") throw new Error("owned isolated database required");
+    if (url.hostname !== "127.0.0.1" || url.port !== (process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_PORT ?? "55487") || url.pathname !== "/rockdev") throw new Error("owned isolated database required");
     const owner = new pg.Pool({ connectionString: url.toString(), max: 1 });
     const api = new pg.Pool({ connectionString: url.toString(), options: "-c role=rockdev_api", max: 1 });
     const workerPool = new pg.Pool({ connectionString: url.toString(), options: "-c role=rockdev_map_pack_worker", max: 1 });

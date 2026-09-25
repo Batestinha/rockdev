@@ -11,10 +11,19 @@ import { mkdir, mkdtemp, readFile, writeFile, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve, extname } from "node:path";
 import { DiscoveryCandidateSchema } from "@topomare/rockdev-contracts";
 import { candidatePage as initialCandidatePage, zeroStatus, bootstrap, catalog, places, coverage, coverageStatus as initialCoverageStatus } from "../../../scripts/tests/workspace-discovery-fixtures.mjs";
+import { emptyMapLayers, emptyScanCoverage } from "../../../scripts/tests/map-layer-fixture.ts";
 let candidatePage = structuredClone(initialCandidatePage);
-const coverageStatus = { ...initialCoverageStatus, viewport: { state: "PROCESSED", total: 2, completed: 2, acquisitionTotal: 0, acquisitionCompleted: 0 } };
-function bootstrapLead() {
-  return DiscoveryCandidateSchema.parse({ ...candidatePage.candidates[0],modalities:["VISUAL"],
+const coverageStatus = { ...initialCoverageStatus,
+  controls:[{territory:"MAINLAND",paused:false,priority:0}],
+  territories:[{territory:"MAINLAND",total:2,completed:2,active:0,failed:0,lastProgressAt:null}],
+  viewport: { state: "PROCESSED", total: 2, completed: 2, acquisitionTotal: 0, acquisitionCompleted: 0 } };
+const emptyCounts = {total:0,queued:0,running:0,completed:0,retrying:0,skipped:0,unavailable:0};
+const progress = () => ({schemaVersion:5,contract:"topomare.rockdev.discovery-progress.v5",generatedAt:new Date().toISOString(),
+  paused:false,automaticScanning:true,manualCells:[],priority:0,scans:emptyCounts,lidar:emptyCounts,imagery:emptyCounts,
+  acquisition:{total:0,awaiting:0,downloading:0,validating:0,preparing:0,registered:0,unavailable:0,retrying:0,needsAttention:0},
+  lastProgressAt:null,resultsRevision:"fixture-1",active:[],recent:[],problems:[],plans:[]});
+function bootstrapLead(candidate = candidatePage.candidates[0]) {
+  return DiscoveryCandidateSchema.parse({ ...candidate,reviewedPlaceId:null,modalities:["VISUAL"],
     footprint:{type:"Polygon",coordinates:[[[-9.09068,38.44041],[-9.09064,38.44041],[-9.09064,38.44045],[-9.09068,38.44045],[-9.09068,38.44041]]]},
     base:null,sourceFace:null,metrics:{heightMetres:null,heightUncertaintyMetres:null,faceSlopeDegrees:null,baseMeanSlopeDegrees:null,
       baseP90SlopeDegrees:null,baseMaxStepMetres:null,prominenceMetres:null,areaSquareMetres:16},reasonCodes:[],reviewFlags:[],
@@ -132,18 +141,26 @@ async function intercept({ requestId, request }) {
     if (!online) return await cdp("Fetch.failRequest", { requestId, errorReason: "InternetDisconnected" });
     if (path === "/api/v5/rockdev/detector/status") return await fulfill(requestId,
       summary === "503" ? { error: "Fixture summary unavailable" } : zeroStatus, summary === "503" ? 503 : 200);
-    if (path === "/api/v5/rockdev/detector/candidates/map") {
+    if (path === "/api/v6/rockdev/detector/candidates/map") {
       assert(Number(url.searchParams.get("east")) - Number(url.searchParams.get("west")) < 5);
       return await fulfill(requestId, { ...candidatePage, candidates: candidatePage.candidates.filter(c => !url.searchParams.get("kind") || c.candidateKind === url.searchParams.get("kind")) });
     }
-    if (path === `/api/v5/rockdev/detector/candidates/${initialCandidatePage.candidates[0].candidateId}`) return await fulfill(requestId, bootstrapLead());
-    if (/^\/api\/v5\/rockdev\/detector\/candidates\/[a-f0-9-]+$/.test(path)) return await fulfill(requestId, { error: "Fixture detail boundary reached" }, 503);
+    if (/^\/api\/v6\/rockdev\/detector\/candidates\/[a-f0-9-]+$/.test(path)) {
+      const candidate = candidatePage.candidates.find(c => path.endsWith(`/${c.candidateId}`));
+      return await fulfill(requestId, candidate ? bootstrapLead(candidate) : {error:"Unknown candidate"}, candidate ? 200 : 404);
+    }
     if (path === "/api/v5/rockdev/detector/scenes") return await fulfill(requestId, {scenes:[]});
+    if (path === "/api/v1/rockdev/scanning-plan") return await fulfill(requestId,
+      {schemaVersion:1,executionId:null,revision:0,paused:false,pauseGeneration:0,manualPauseAfterCompletion:true,
+        preview:null,stages:[],diagnostics:[],manualBatches:[]});
+    if (path === "/api/v5/rockdev/detector/progress") return await fulfill(requestId, progress());
+    if (path === "/api/v7/rockdev/detector/coverage") return await fulfill(requestId, emptyScanCoverage);
+    if (path === "/api/v4/rockdev/map-layers") return await fulfill(requestId, emptyMapLayers);
     if (path === "/api/v4/rockdev/map-catalog") return await fulfill(requestId,
       mismatch === "catalog" ? { ...catalog, schemaVersion: 3, contract: "topomare.rockdev.map-catalog.v3" } : catalog);
-    if (path === "/api/v4/rockdev/workspace-bootstrap") return await fulfill(requestId,
+    if (path === "/api/v5/rockdev/workspace-bootstrap") return await fulfill(requestId,
       mismatch === "bootstrap" ? { ...bootstrap, schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3" } : bootstrap);
-    if (path === "/api/v3/rockdev/places/viewport") return await fulfill(requestId, places);
+    if (path === "/api/v7/rockdev/places/viewport") return await fulfill(requestId, places);
     if (path === "/api/v4/rockdev/coverage") return await fulfill(requestId, coverage);
     if (path === "/api/v4/rockdev/coverage/status") return await fulfill(requestId, coverageStatus);
     throw new Error(`Unrecognized API fixture: ${path}`);
@@ -213,6 +230,8 @@ try {
   await settle(true, 3);
   assert.match((await facts()).message, /summary is unavailable/);
   await record("status-503-keeps-three-visible-candidates", true);
+  await click('.rockdev-map-legend > summary');
+  await eventually(() => evaluate("document.querySelector('.rockdev-map-legend')?.open"));
   await click(switchSelector); await settle(false, 0);
   const offRequests = candidateRequests(), beforeRefresh = statusRequests();
   await click('[aria-label="Refresh discovery candidates"]');
@@ -237,7 +256,8 @@ try {
   await click(switchSelector); await settle(true, 3); await record("user-can-enable-again-after-reconnect");
   for (const resource of ["bootstrap", "catalog"]) {
     mismatch = resource;
-    await click('[aria-label="Refresh locations"]');
+    if (resource === "catalog") await cdp("Page.reload", {ignoreCache:true});
+    else await click('[aria-label="Refresh locations"]');
     await eventually(() => evaluate(`!![...document.querySelectorAll('.ant-alert')].find(a => a.querySelector('.ant-alert-message')?.textContent === 'Update Rockdev')`));
     const banner = await evaluate(`(() => { const a=[...document.querySelectorAll('.ant-alert')].find(a=>a.querySelector('.ant-alert-message')?.textContent==='Update Rockdev');
       return {text:a.innerText,button:[...a.querySelectorAll('button')].some(b=>b.textContent==='Update Rockdev'&&!b.disabled),body:document.body.innerText}; })()`);
@@ -245,16 +265,20 @@ try {
     assert(!/ZodError|invalid_literal|invalid_type|expected.*received/iu.test(banner.body), "Schema internals leaked into UI");
     await record(`${resource}-contract-mismatch-offers-friendly-update`, true);
     mismatch = undefined;
-    await click('[aria-label="Refresh locations"]');
+    if (resource === "catalog") await cdp("Page.reload", {ignoreCache:true});
+    else await click('[aria-label="Refresh locations"]');
     await eventually(() => evaluate(`![...document.querySelectorAll('.ant-alert-message')].some(a=>a.textContent==='Update Rockdev')`));
     await settle(true, 3);
     assert(await evaluate("![...document.querySelectorAll('.ant-alert-message')].some(a=>['Workspace unavailable','Rockdev request failed'].includes(a.textContent))"), "A recovered bootstrap must not leave a stale error alert");
   }
+  if (!(await evaluate("document.querySelector('.rockdev-map-legend')?.open")))
+    await click('.rockdev-map-legend > summary');
   const symbols = await facts();
   assert.equal(new Set(symbols.rendered.map(f => f.iconId)).size, 3);
   assert.equal(new Set(symbols.rendered.map(f => f.color)).size, 3);
   assert.equal(new Set(symbols.rendered.map(f => f.reviewColor)).size, 1);
-  const legendGroups=await evaluate(`(() => {const root=document.querySelector('[aria-label="Complete map legend"]');
+  await click('.rockdev-map-legend details > summary');
+  const legendGroups=await evaluate(`(() => {const root=document.querySelector('.rockdev-map-legend');
     return [...root.querySelectorAll('[role="group"]')].map(e=>({label:e.getAttribute('aria-label'),text:e.textContent}));})()`);
   assert.equal(legendGroups.length,2);
   assert.equal(legendGroups[0].label,'Direct boulder detection');
@@ -262,31 +286,50 @@ try {
   assert(!legendGroups[0].text.includes('Rockfall from adjacent cliff'));
   assert.equal(legendGroups[1].label,'Plausible location to find boulders');
   assert(legendGroups[1].text.includes('Rockfall from adjacent cliff')&&!legendGroups[1].text.includes('Boulder candidate'));
-  assert(await evaluate("document.querySelector('[aria-label=\"Maps and discovery coverage\"]').textContent.includes('2 of 2 registered scan jobs')"));
+  await click('nav[aria-label="Side panel sections"] button:first-child');
+  await eventually(() => evaluate("[...document.querySelectorAll('.ant-collapse-header')].some(e=>e.textContent.includes('Map sources & provider health'))"));
+  await evaluate("[...document.querySelectorAll('.ant-collapse-header')].find(e=>e.textContent.includes('Map sources & provider health')).click()");
+  await eventually(() => evaluate("document.querySelector('[aria-label=\"Map sources\"]')?.textContent.includes('2 of 2 registered scan jobs completed')"));
   await record("distinct-kind-silhouettes-and-separate-review-badges", true);
   candidatePage.candidates.forEach(c => { c.location.coordinates = [-9.09066, 38.44043]; });
   await click('[aria-label="Refresh locations"]');
-  const group = await eventually(() => evaluate(`(() => { const m=window.workspaceDiscoveryFixture.map;
-    const f=m.queryRenderedFeatures({layers:['rockdev-detector-clusters']}).find(f=>f.properties.point_count===3);
-    if(!f)return false;const p=m.project(f.geometry.coordinates),r=m.getCanvas().getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y}; })()`));
-  await cdp("Input.dispatchMouseEvent", { type: "mousePressed", ...group, button: "left", clickCount: 1 });
-  await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", ...group, button: "left", clickCount: 1 });
+  await evaluate("window.clusterPointerClicks=0;window.workspaceDiscoveryFixture.map.on('click',()=>window.clusterPointerClicks++)");
+  let lastGroup;
+  for(let attempt=0;attempt<3;attempt++){
+    const group = await eventually(() => evaluate(`(() => { const m=window.workspaceDiscoveryFixture.map;
+      const f=m.queryRenderedFeatures({layers:['rockdev-detector-clusters']}).find(f=>f.properties.point_count===3);
+      if(!f)return false;const p=m.project(f.geometry.coordinates),r=m.getCanvas().getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y}; })()`));
+    lastGroup=group;
+    await cdp("Input.dispatchMouseEvent", { type: "mousePressed", ...group, button: "left", clickCount: 1 });
+    await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", ...group, button: "left", clickCount: 1 });
+    if(await evaluate("document.querySelectorAll('[aria-label=\"Nearby discovery candidates\"] li').length===3"))break;
+    await delay(250);
+  }
+  if(!(await evaluate("document.querySelectorAll('[aria-label=\"Nearby discovery candidates\"] li').length===3")))
+    throw new Error(`Cluster pointer missed: ${JSON.stringify({group:lastGroup,diagnostic:await evaluate(`(() => ({clicks:window.clusterPointerClicks,zoom:window.workspaceDiscoveryFixture.map.getZoom(),top:document.elementFromPoint(${lastGroup.x},${lastGroup.y})?.outerHTML.slice(0,200)}))()` )})}`);
   await eventually(() => evaluate("document.querySelectorAll('[aria-label=\"Nearby discovery candidates\"] li').length===3"));
   const chooser = await evaluate("document.querySelector('[aria-label=\"Nearby discovery candidates\"]').textContent");
   for(const label of ['Boulder candidate','Rockfall from adjacent cliff','Short cliff · gentle base','Direct boulder detection','Plausible location to find boulders'])assert(chooser.includes(label));
   await record("overlapping-three-kinds-remain-individually-selectable", true);
-  await click('button[aria-label="Inspect Short cliff · gentle base 3"]');
-  await eventually(() => requests.some(r=>r.path.endsWith('/candidates/'+initialCandidatePage.candidates[2].candidateId)));
-  await click('.ant-drawer-close');
-  await eventually(() => evaluate("!document.querySelector('.ant-drawer-open')"));
+  const shortCliffDetailPath='/candidates/'+initialCandidatePage.candidates[2].candidateId;
+  for(let attempt=0;attempt<3&&!requests.some(r=>r.path.endsWith(shortCliffDetailPath));attempt++){
+    if(!(await evaluate("!!document.querySelector('[aria-label=\"Nearby discovery candidates\"]')"))){
+      await cdp("Input.dispatchMouseEvent", { type: "mousePressed", ...lastGroup, button: "left", clickCount: 1 });
+      await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", ...lastGroup, button: "left", clickCount: 1 });
+      await eventually(() => evaluate("document.querySelectorAll('[aria-label=\"Nearby discovery candidates\"] li').length===3"));
+    }
+    await click('button[aria-label^="Inspect Short cliff · gentle base "]');
+    await delay(350);
+  }
+  await eventually(() => requests.some(r=>r.path.endsWith(shortCliffDetailPath)));
   await eventually(() => evaluate("window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-detector-clusters']}).some(f=>f.properties.selectedCount===1)"));
   await record("chooser-selects-exact-short-cliff-id-and-highlights-group");
-  await evaluate(`(() => { const e=document.querySelector('[aria-label="Candidate kind"]');
-    e.closest('.ant-select').querySelector('.ant-select-selector').dispatchEvent(new MouseEvent('mousedown',{bubbles:true})); })()`);
-  await eventually(() => evaluate("!![...document.querySelectorAll('.ant-select-item-option')].find(e=>e.textContent.includes('Boulder candidate'))"));
-  const filterGroups=await evaluate("[...document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-group')].map(e=>e.textContent)");
-  assert.deepEqual(filterGroups,['Direct boulder detection','Plausible location to find boulders']);
-  await evaluate("[...document.querySelectorAll('.ant-select-item-option')].find(e=>e.textContent.includes('Boulder candidate')).click()");
+  await click('.workspace-detail-panel:not([hidden]) .workspace-panel-heading button');
+  await eventually(() => evaluate("!document.querySelector('.workspace-detail-panel:not([hidden])')"));
+  if (!(await evaluate("document.querySelector('.rockdev-map-legend')?.open")))
+    await click('.rockdev-map-legend > summary');
+  await click('[aria-label="Show Short cliff objects"]');
+  await click('[aria-label="Show Rockfall area objects"]');
   await settle(true, 1);
   assert.equal((await facts()).rendered[0].candidateKind, 'BOULDER');
   await record("visible-kind-filter-isolates-boulder-without-deleting-neighbors", true);
@@ -295,21 +338,24 @@ try {
     if(!f)return false;const p=m.project(f.geometry.coordinates),r=m.getCanvas().getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};})()`));
   await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...lead,button:"left",clickCount:1});
   await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",...lead,button:"left",clickCount:1});
-  await eventually(()=>evaluate("[...document.querySelectorAll('.ant-drawer-open .ant-alert-message')].some(e=>e.textContent==='Unverified imagery lead')"));
-  assert(await evaluate("document.querySelector('.ant-drawer-open').textContent.includes('has not established that this object is rock')"));
+  await eventually(()=>evaluate("[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) .ant-alert-message')].some(e=>e.textContent==='Unverified imagery lead')"));
+  assert(await evaluate("document.querySelector('.workspace-detail-panel:not([hidden])').textContent.includes('has not established that this object is rock')"));
   await record("bootstrap-image-lead-is-explicitly-unverified",true);
-  await click('.ant-drawer-close');
-  await eventually(()=>evaluate("!document.querySelector('.ant-drawer-open')"));
-  await evaluate("document.querySelector('[aria-label=\"Candidate kind\"]').closest('.ant-select').querySelector('.ant-select-clear').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))");
+  await click('.workspace-detail-panel:not([hidden]) .workspace-panel-heading button');
+  await eventually(()=>evaluate("!document.querySelector('.workspace-detail-panel:not([hidden])')"));
+  if (!(await evaluate("document.querySelector('.rockdev-map-legend')?.open")))
+    await click('.rockdev-map-legend > summary');
+  await click('[aria-label="Show Short cliff objects"]');
+  await click('[aria-label="Show Rockfall area objects"]');
   await eventually(() => evaluate("window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-detector-clusters']}).some(f=>f.properties.point_count===3)"));
   await record("clearing-kind-filter-restores-all-three-overlapping-candidates");
   coverageStatus.viewport = { state: "PROCESSED", total: 0, completed: 0, acquisitionTotal: 1, acquisitionCompleted: 1 };
   await click('[aria-label="Show discovery candidates"]');
   await disconnect(); await reconnect();
-  await eventually(() => evaluate("document.querySelector('[aria-label=\"Maps and discovery coverage\"]').textContent.includes('No discovery scans registered in this view')"));
-  assert(await evaluate("document.querySelector('[aria-label=\"Maps and discovery coverage\"]').textContent.includes('not yet registered')"));
+  await eventually(() => evaluate("document.querySelector('.discovery-view-status')?.textContent.includes('No discovery survey is registered in this view.')"));
+  await eventually(() => evaluate("document.querySelector('[aria-label=\"Map sources\"]')?.textContent.includes('0 registered discovery sources · 0 discovery jobs queued.')"));
+  await eventually(() => evaluate("!document.body.innerText.includes('Map catalog is unavailable')"));
   await record("completed-acquisition-is-not-misreported-as-scanned-coverage", true);
-  await evaluate("[...document.querySelectorAll('.ant-collapse-header')].find(e=>e.textContent.includes('Boulder discovery · Review and learning')).click()");
   await eventually(()=>evaluate("[...document.querySelectorAll('.ant-checkbox-wrapper')].some(e=>e.textContent==='Show candidates needing review / exclusions')"));
   await evaluate("[...document.querySelectorAll('.ant-checkbox-wrapper')].find(e=>e.textContent==='Show candidates needing review / exclusions').querySelector('input').click()");
   const reviewStart=requests.length;

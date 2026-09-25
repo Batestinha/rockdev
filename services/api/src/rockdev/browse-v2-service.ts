@@ -21,12 +21,18 @@ function scopeHash(query:RockdevBrowseQueryV2):string{
   const {cursor:_cursor,...scope}=query;
   return createHash("sha256").update(JSON.stringify(scope)).digest("hex").slice(0,16);
 }
-function offsetFor(query:RockdevBrowseQueryV2):number{
-  if(!query.cursor)return 0;
+function positionFor(query:RockdevBrowseQueryV2):{offset:number;after:string|null}{
+  if(!query.cursor)return {offset:0,after:null};
   try{
-    const value=JSON.parse(Buffer.from(query.cursor,"base64url").toString("utf8")) as {offset:number;hash:string};
-    if(!Number.isSafeInteger(value.offset)||value.offset<0||value.offset>10_000_000||value.hash!==scopeHash(query))throw Error();
-    return value.offset;
+    const value=JSON.parse(Buffer.from(query.cursor,"base64url").toString("utf8")) as {offset?:number;after?:string;hash:string};
+    if(value.hash!==scopeHash(query))throw Error();
+    if(typeof value.after==="string"&&/^(place|photo|problem|candidate):[a-f0-9-]{36}$/u.test(value.after))
+      return {offset:0,after:value.after};
+    // Previously issued offset cursors remain readable during the release.
+    const offset=value.offset;
+    if(typeof offset==="number"&&Number.isSafeInteger(offset)&&offset>=0&&offset<=10_000_000)
+      return {offset,after:null};
+    throw Error();
   }catch{throw new RockdevBrowseError("invalid_cursor","Browse cursor does not belong to these filters");}
 }
 
@@ -168,10 +174,22 @@ export class RockdevBrowseV2Service{
   }
 
   async page(raw:unknown,mapPlaceIds?:readonly string[]){
-    const query=RockdevBrowseQueryV2Schema.parse(raw),offset=offsetFor(query);
+    const query=RockdevBrowseQueryV2Schema.parse(raw),position=positionFor(query);
     const order=query.sort==="LAST_EDIT_DESC"?"n.last_edited_at DESC,n.node_id"
       :query.sort==="GRADE_ASC"?"n.grade ASC NULLS LAST,n.sort_path,n.node_id":"n.sort_path,n.node_id";
-    const result=await this.pool.query<Row>(`
+    const after=query.sort==="LAST_EDIT_DESC"
+      ?"(n.last_edited_at<anchor.last_edited_at OR (n.last_edited_at=anchor.last_edited_at AND n.node_id>anchor.node_id))"
+      :query.sort==="GRADE_ASC"
+        ?"(CASE WHEN n.grade IS NULL THEN 1 ELSE 0 END,coalesce(n.grade,''),n.sort_path,n.node_id) > (CASE WHEN anchor.grade IS NULL THEN 1 ELSE 0 END,coalesce(anchor.grade,''),anchor.sort_path,anchor.node_id)"
+        :"(n.sort_path,n.node_id)>(anchor.sort_path,anchor.node_id)";
+    const client=await this.pool.connect();
+    let result:{rows:Row[]};
+    try {
+      await client.query('BEGIN READ ONLY');
+      // This large UNION compiles hundreds of JIT functions before returning
+      // a page. Production-scale interactive reads are faster without JIT.
+      await client.query('SET LOCAL jit=off');
+      result=await client.query<Row>(`
       WITH RECURSIVE containers AS (
         SELECT place.id,place.parent_id,place.kind::text kind,place.name,place.lifecycle::text stage,
           (place.lifecycle='ARCHIVED') archived_path,
@@ -200,6 +218,7 @@ export class RockdevBrowseV2Service{
         FROM rockdev.boulders boulder LEFT JOIN containers parent ON parent.id=boulder.parent_place_id
         WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND
           (boulder.parent_place_id IS NULL OR parent.id IS NOT NULL)
+          AND ($8::uuid[] IS NULL OR boulder.id=ANY($8::uuid[]))
       ), nodes AS (
         SELECT 'place:'||place.id node_id,CASE WHEN place.parent_id IS NULL THEN
             CASE WHEN place.kind='REGION' THEN NULL::text ELSE 'branch:ungrouped' END ELSE 'place:'||place.parent_id END parent_node_id,
@@ -280,6 +299,8 @@ export class RockdevBrowseV2Service{
               AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects object WHERE object.id=raw.object_id AND object.boulder_id IS NOT NULL)
           )) effective WHERE NOT effective.excluded
           ORDER BY effective.object_id,effective.created_at DESC,effective.id DESC) candidate
+      ), cursor_node AS MATERIALIZED (
+        SELECT node_id,sort_path,grade,last_edited_at FROM nodes WHERE node_id=$9::text
       ), filtered AS (
         SELECT n.* FROM nodes n WHERE
           ($1::text='' OR strpos(rockdev.normalize_search_text(CASE WHEN n.kind='PROBLEM' THEN
@@ -290,6 +311,7 @@ export class RockdevBrowseV2Service{
           AND ($3::text IS NULL OR n.stage=$3 OR ($3='ARCHIVED' AND n.archive_state='ARCHIVED'))
           AND ($4='ALL' OR ($4='ACTIVE' AND n.archive_state='ACTIVE') OR ($4='ARCHIVED' AND n.archive_state='ARCHIVED'))
           AND ($8::uuid[] IS NULL OR n.map_place_id=ANY($8::uuid[]))
+          AND ($9::text IS NULL OR EXISTS(SELECT 1 FROM cursor_node anchor WHERE ${after}))
           AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements($7::jsonb) f WHERE f->>'scope' IN ('PLACE','PROBLEM','BOTH')
             AND NOT (
               (f->>'scope' IN ('PLACE','BOTH') AND EXISTS(SELECT 1 FROM rockdev.subject_characteristics value
@@ -315,14 +337,19 @@ export class RockdevBrowseV2Service{
       ) SELECT n.node_id,n.parent_node_id,n.kind,n.name,n.path,n.place_id,n.candidate_id,n.photo_id,n.problem_id,n.map_place_id,
         n.stage,n.archive_state,n.last_edited_at,n.grade,n.description,n.characteristics,n.has_children
       FROM filtered n ORDER BY ${order} OFFSET $6 LIMIT $5
-    `,[query.q,query.kind??null,query.stage??null,query.archive,query.limit+1,offset,
-      JSON.stringify(descriptors(query.characteristicFilters)),mapPlaceIds??null]);
+    `,[query.q,query.kind??null,query.stage??null,query.archive,query.limit+1,position.offset,
+      JSON.stringify(descriptors(query.characteristicFilters)),mapPlaceIds??null,position.after]);
+      await client.query('COMMIT');
+    } catch(error) {
+      await client.query('ROLLBACK').catch(()=>undefined);
+      throw error;
+    } finally { client.release(); }
     const nodes=result.rows.slice(0,query.limit).map(row=>({nodeId:row.node_id,parentNodeId:row.parent_node_id,
       kind:row.kind,name:row.name,path:row.path,placeId:row.place_id,candidateId:row.candidate_id,photoId:row.photo_id,
       problemId:row.problem_id,mapPlaceId:row.map_place_id,stage:row.stage,archiveState:row.archive_state,
       lastEditedAt:row.last_edited_at.toISOString(),grade:row.grade,description:row.description,
       characteristics:row.characteristics,matched:true,hasChildren:row.has_children}));
-    const nextCursor=result.rows.length>query.limit?Buffer.from(JSON.stringify({offset:offset+query.limit,hash:scopeHash(query)}),"utf8").toString("base64url"):null;
+    const nextCursor=result.rows.length>query.limit?Buffer.from(JSON.stringify({after:nodes.at(-1)!.nodeId,hash:scopeHash(query)}),"utf8").toString("base64url"):null;
     return RockdevBrowsePageV2Schema.parse({schemaVersion:2,contract:"topomare.rockdev.browse-page.v2",mode:query.mode,
       nodes,nextCursor,filterCatalogVersion:1});
   }

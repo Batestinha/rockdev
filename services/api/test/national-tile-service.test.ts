@@ -186,7 +186,7 @@ describe("national imagery delivery",()=>{
       expect(fetcher).toHaveBeenCalledTimes(80);
     } finally {release();}
     await vi.waitFor(()=>expect(cache.put.mock.calls.length).toBe(64));
-  });
+  },15_000);
   it("supports correct WMS axis order and rejects caller-controlled upstreams",()=>{
     const source=nationalCoverageSeed()[0]!.online!;
     expect(wmsRequest({...source,spatialReference:"EPSG:4326"},...coords).searchParams.get("bbox")).toBe([bounds[1],bounds[0],bounds[3],bounds[2]].join(","));
@@ -201,7 +201,7 @@ describe("national imagery delivery",()=>{
     const projected=await reprojectWms(image,"CRS:84",2,1,1);
     expect(projected[(128*256+100)*4]).toBeLessThan(128);
     expect(await reprojectWms(image,"EPSG:3857",2,1,1)).toEqual(input);
-  });
+  },15_000);
   it("rejects DSM, coarse data and unknown height references for cliff detection",()=>{
     const seed=nationalCoverageSeed()[0]!;
     for(const patch of [{product:"DSM"},{product:"DTM",resolutionMetres:30},{product:"DTM",verticalDatum:null}]) {

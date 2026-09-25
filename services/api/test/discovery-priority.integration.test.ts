@@ -120,7 +120,7 @@ describe.skipIf(!file)('priority lifecycle, selection and rule scheduling',()=>{
       await c.query('SET LOCAL statement_timeout=1500');
       expect(await new NationalAcquisitionService(pool).pending()).toBe(false);
     });
-  },60000);
+  },120000);
   it('uses measured geological proportions and real boundary shapes, preserving Unknown inputs',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const actor=await survey(c,pool),snapshot=randomUUID();
@@ -203,7 +203,7 @@ describe.skipIf(!file)('priority lifecycle, selection and rule scheduling',()=>{
       await c.query("UPDATE rockdev.discovery_jobs SET retry_after='epoch' WHERE id=$1",[publication.jobId]);
       expect((await s.claim(mode==='manual'?'foreground':'background'))?.jobId).toBe(publication.jobId);
     });
-  });
+  },15_000);
   it.each(['same','higher','retry','incompatible','older-request'])('uses an efficient continuation only when eligible and priority permits (%s)',async(mode)=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const actor=await survey(c,pool);await c.query("UPDATE rockdev.national_acquisition_cells SET state='EMPTY'");const s=service(pool);

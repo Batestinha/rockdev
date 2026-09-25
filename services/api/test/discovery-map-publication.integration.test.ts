@@ -50,7 +50,7 @@ with rasterio.open(sys.argv[1],'w',driver='GTiff',width=130,height=130,count=1,d
       expect((await previewPrioritySelection(pool,[{x:0,y:0}])).cells[0]?.status.state).toBe('WAITING_PUBLICATION');
       await c.query("UPDATE rockdev.national_processing_control SET paused=true WHERE territory='MAINLAND'");
       await c.query('SET LOCAL ROLE rockdev_api');
-      const work=await service.claim();expect(work?.kind).toBe('PUBLISH_MAP_LAYERS');if(work?.kind!=='PUBLISH_MAP_LAYERS')throw Error('Map publication not claimed');
+      const work=await service.claim('foreground');expect(work?.kind).toBe('PUBLISH_MAP_LAYERS');if(work?.kind!=='PUBLISH_MAP_LAYERS')throw Error('Map publication not claimed');
       const input=join(root,'work.json'),output=join(root,'receipt.json');await writeFile(input,JSON.stringify(work.payload));
       await run(python!,[fileURLToPath(new URL('../../../scripts/publish-discovery-map.py',import.meta.url)),'--input',input,'--output',output,'--root',root,'--image-digest',imageDigest],{timeout:120000});
       const receipt=MapPublicationReceiptSchema.parse(JSON.parse(await readFile(output,'utf8')));

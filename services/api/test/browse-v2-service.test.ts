@@ -12,7 +12,11 @@ function row(placeId:string){return {node_id:`place:${placeId}`,parent_node_id:"
 describe("Browse v2 boundary",()=>{
   it("returns stable namespaced identities and cursor tied to the filter scope",async()=>{
     const calls:unknown[][]=[];
-    const pool={query:async(_sql:string,values:unknown[])=>{calls.push(values);return {rows:calls.length===1?[row(id),row(second)]:[row(second)]};}} as unknown as DatabasePool;
+    const client={query:async(sql:string,values?:unknown[])=>{
+      if(!sql.includes('WITH RECURSIVE'))return {rows:[]};
+      calls.push(values??[]);return {rows:calls.length===1?[row(id),row(second)]:[row(second)]};
+    },release:()=>undefined};
+    const pool={connect:async()=>client} as unknown as DatabasePool;
     const service=new RockdevBrowseV2Service(pool);
     const first=await service.page({mode:"FLAT",limit:1,characteristicFilters:[]});
     expect(first.nodes.map(node=>node.nodeId)).toEqual([`place:${id}`]);
