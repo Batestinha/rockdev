@@ -523,7 +523,7 @@ export class RockdevTopoWorkflowService {
       const revisionRequested = remaining.rows.length === 0;
       if (revisionRequested) {
         await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload) VALUES(
-          'drawing.revision.reconcile',$1,jsonb_build_object('drawingDocumentId',$1,'requestedBy',$2,
+          'drawing.revision.reconcile',$1::uuid,jsonb_build_object('drawingDocumentId',$1::uuid,'requestedBy',$2::uuid,
             'reason','LAST_HUMAN_EDITOR_LEFT','idempotencyKey','drawing-revision:'||$1::text||':'||extract(epoch from clock_timestamp())::bigint::text))`,
         [lease.drawing_document_id, actorUserId]);
       }

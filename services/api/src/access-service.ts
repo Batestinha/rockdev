@@ -67,7 +67,7 @@ export class AccessService {
     permissionKey: string;
     resourceType?: string;
     resourceId?: string;
-  }): Promise<AccessDecision> {
+  }, options?: { fresh?: boolean }): Promise<AccessDecision> {
     const context = this.#context.getStore();
     if (
       !context ||
@@ -82,7 +82,9 @@ export class AccessService {
     if (!permission) {
       return { allowed: false, reason: "DEFAULT_DENY", matchingGrantIds: [] };
     }
-    let decision = context.decisions.get(permission);
+    // A batch may contain several writes after one view authorization. Recheck
+    // each operation so a grant revoked during the batch stops the next write.
+    let decision = options?.fresh ? undefined : context.decisions.get(permission);
     if (!decision) {
       const started=performance.now();
       decision = this.provider.authorize({
@@ -91,7 +93,7 @@ export class AccessService {
         path: context.path,
         permissionKey: permission,
       }).finally(()=>context.observeAuthorization?.(permission,Math.round(performance.now()-started)));
-      context.decisions.set(permission, decision);
+      if (!options?.fresh) context.decisions.set(permission, decision);
     }
     try {
       const actor = await decision;

@@ -1,6 +1,7 @@
 import {randomUUID} from "node:crypto";
 import {describe,expect,it} from "vitest";
 import {RockdevPhotoService, type RockdevMediaGateway} from "../src/rockdev/photo-service.js";
+import {RockdevTopoWorkflowService} from "../src/rockdev/topo-workflow-service.js";
 import {RockdevCharacteristicService} from "../src/rockdev/characteristic-service.js";
 import {discoveryDatabaseFixture} from "./discovery-database-fixture.js";
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
@@ -56,6 +57,38 @@ describe.skipIf(!file)("problem metadata against PostgreSQL",()=>{
       expect(pending.canRequestExport).toBe(true);
       await expect(service.updateLine(actor,created.lineId,{...edit,mutationId:randomUUID(),expectedRevision:3,problemName:"Second name"}))
         .resolves.toMatchObject({metadataRevision:4,renamePending:false});
+      const workflows=new RockdevTopoWorkflowService(pool,service,gateway,"https://rockdevdraw.topomare.de");
+      const launchRequest={mutationId:randomUUID()};
+      const editor={userId:actor,displayName:"Fixture editor"};
+      const launch=await workflows.launchEditor(editor,created.lineId,launchRequest);
+      expect(launch).toMatchObject({problemId:created.lineId,drawingDocumentId:drawing.drawingDocumentId});
+      expect(launch.editorUrl).toContain("https://rockdevdraw.topomare.de/");
+      expect(await workflows.launchEditor(editor,created.lineId,launchRequest)).toEqual(launch);
+      expect(await workflows.editorStatus(created.lineId)).toMatchObject({state:"PENDING",
+        editorDisplayName:"Fixture editor"});
+      expect(await workflows.editorPresentation(actor,launch.launchId)).toMatchObject({
+        targetProblemId:created.lineId,layers:[{problemId:created.lineId,layerId:257}]});
+      await expect(workflows.launchEditor({userId:randomUUID(),displayName:"Second editor"},
+        created.lineId,{mutationId:randomUUID()})).rejects.toMatchObject({code:"editor_conflict"});
+      expect(await workflows.done(actor,created.lineId,{launchId:launch.launchId}))
+        .toMatchObject({released:true,revisionRequested:true});
+      expect(await workflows.editorStatus(created.lineId)).toMatchObject({state:"RECONCILING"});
+      const connected=await workflows.launchEditor(editor,created.lineId,{mutationId:randomUUID()});
+      const lease=(await pool.query<{id:string}>(`SELECT id FROM rockdev.topo_editor_leases
+        WHERE launch_id=$1`,[connected.launchId])).rows[0]!;
+      await owner.query("RESET ROLE");
+      await owner.query(`UPDATE rockdev.topo_editor_launches SET consumed_at=clock_timestamp()
+        WHERE id=$1`,[connected.launchId]);
+      await owner.query("SET LOCAL ROLE rockdev_api");
+      const active=[{connectionId:"fixture-native-socket",launchId:connected.launchId,
+        leaseId:lease.id,drawingDocumentId:drawing.drawingDocumentId,
+        problemId:created.lineId,sequence:1}];
+      expect(await workflows.reconcileEditorActivity(active)).toMatchObject({connected:1,released:0});
+      expect(await workflows.editorStatus(created.lineId)).toMatchObject({state:"ACTIVE"});
+      expect(await workflows.done(actor,created.lineId,{launchId:connected.launchId}))
+        .toMatchObject({released:false,revisionRequested:false});
+      expect(await workflows.reconcileEditorActivity([])).toMatchObject({connected:0,released:1});
+      expect(await workflows.editorStatus(created.lineId)).toMatchObject({state:"RECONCILING"});
     });
   },30_000);
   it("keeps export labels and creation identity when current metadata changes after freezing starts",async()=>{

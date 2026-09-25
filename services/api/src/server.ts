@@ -392,6 +392,10 @@ export function createServer(input: {
     if (error instanceof ZodError) {
       return reply.code(400).send({ error: "invalid_request", issues: error.issues });
     }
+    if (error && typeof error === "object" && "statusCode" in error &&
+      typeof error.statusCode === "number" && error.statusCode >= 400 && error.statusCode < 500) {
+      return reply.code(error.statusCode).send({ error: "invalid_request" });
+    }
     server.log.error(error);
     return reply.code(500).send({ error: "internal_error" });
   });
@@ -1499,10 +1503,10 @@ export function createServer(input: {
     });
   });
   server.delete("/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey/lease/:leaseId",async(request,reply)=>{
-    const target=CollaborationTargetParams.extend({leaseId:UuidSchema}).parse(request.params);
+    const {leaseId,...target}=CollaborationTargetParams.extend({leaseId:UuidSchema}).parse(request.params);
     return authorized(request,reply,collaborationPermission(target.recordKind),async(actor,credential)=>{
       if(credential.kind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
-      try{return await collaboration.release(actor.topomareUserId,target,target.leaseId);}
+      try{return await collaboration.release(actor.topomareUserId,target,leaseId);}
       catch(error){return domainError(error,reply);}
     });
   });
@@ -1585,7 +1589,7 @@ export function createServer(input: {
       for(const operation of batch.operations){
         const permission=collaborationPermission(operation.recordKind);
         const decision=await input.access.check({userId:actor.topomareUserId,
-          applicationKey:"rockdev",permissionKey:permission});
+          applicationKey:"rockdev",permissionKey:permission},{fresh:true});
         if(!decision.allowed){results.push({mutationId:operation.mutationId,status:"REVOKED" as const,
           draftValue:operation.value,reason:"grant_revoked"});continue;}
         try{

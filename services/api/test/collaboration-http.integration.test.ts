@@ -9,17 +9,21 @@ import {discoveryDatabaseFixture} from "./discovery-database-fixture.js";
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 
 describe.skipIf(!file)("two API collaboration streams against PostGIS",()=>{
-  it("replays another instance's edits and stops writes after a grant is revoked",async()=>{
+  it("replays live edits, syncs v8 fields, reports stale drafts and stops revoked writes",async()=>{
     await discoveryDatabaseFixture(file!,async(client,pool)=>{
       const first=randomUUID(),second=randomUUID();
       await client.query(`SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,
         'isolated-collaboration-http',$2::uuid) WHERE NOT EXISTS
         (SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)`,['a'.repeat(64),first]);
       const grants=new Map([[first,true],[second,true]]);
+      const deniedWrites=new Set<string>();
+      let secondWriteChecks=0;
       const access=new AccessService({authorize:async(input)=>{
           const actor=input.credential.kind==='BROWSER_SESSION'
             ?input.credential.cookie.slice('session='.length):undefined;
-          if(!actor||!grants.get(actor))
+          if(actor===second&&input.permissionKey==='rockdev.location.transition')secondWriteChecks++;
+          if(!actor||!grants.get(actor)||
+            (deniedWrites.has(actor)&&input.permissionKey==='rockdev.location.transition'))
             throw new PlatformRockdevAuthorizationError('denied','synthetic grant revoked','GRANT_REVOKED');
           return {topomareUserId:actor,displayName:actor===first?'First operator':'Second operator',
             credentialKind:'BROWSER_SESSION' as const,providerDecisionId:randomUUID(),
@@ -36,11 +40,11 @@ describe.skipIf(!file)("two API collaboration streams against PostGIS",()=>{
       const servers=[0,1].map(()=>createServer({pool,access,catalogProposals:{} as never,logger:false,
         catalogEvidenceToken:'catalog-evidence-service-token-000001'}));
       const bases=await Promise.all(servers.map(server=>server.listen({host:'127.0.0.1',port:0})));
-      const headers=(actor:string)=>({cookie:`session=${actor}`,origin:'https://rockdev.topomare.de',
-        'x-topomare-csrf':'synthetic-csrf','content-type':'application/json'});
+      const headers=(actor:string,json=false)=>({cookie:`session=${actor}`,origin:'https://rockdev.topomare.de',
+        'x-topomare-csrf':'synthetic-csrf',...(json?{'content-type':'application/json'}:{})});
       const target=(field:string)=>`/v11/rockdev/collaboration/PLACE/${place.placeId}/${field}`;
       const request=(base:string,path:string,actor:string,method:string,body?:unknown)=>fetch(base+path,{
-        method,headers:headers(actor),...(body===undefined?{}:{body:JSON.stringify(body)})});
+        method,headers:headers(actor,body!==undefined),...(body===undefined?{}:{body:JSON.stringify(body)})});
       const readCommit=async(base:string,after:number,actor:string)=>{
         const abort=new AbortController();
         const timeout=setTimeout(()=>abort.abort(),7_000);
@@ -88,6 +92,47 @@ describe.skipIf(!file)("two API collaboration streams against PostGIS",()=>{
           value:{key:'TIDE_DEPENDENT',valueSchemaVersion:1,value:{}}});
         expect(secondSave.status).toBe(200);
         expect(await readCommit(bases[0]!,firstCursor,first)).toBeGreaterThan(firstCursor);
+        const malformed=await fetch(bases[0]!+target('NAME')+'/lease/'+nameLease.leaseId,{
+          method:'DELETE',headers:headers(first,true)});
+        expect(malformed.status).toBe(400);
+        const releaseName=await request(bases[0]!,target('NAME')+'/lease/'+nameLease.leaseId,
+          first,'DELETE');
+        expect([releaseName.status,await releaseName.text()]).toEqual([200,'{"released":true}']);
+        const releaseTide=await request(bases[1]!,target('CHARACTERISTIC_TIDE_DEPENDENT')+'/lease/'+
+          tideLease.leaseId,second,'DELETE');
+        expect([releaseTide.status,await releaseTide.text()]).toEqual([200,'{"released":true}']);
+        const observedAt=new Date().toISOString();
+        const offlineName={recordKind:'PLACE',recordId:place.placeId,fieldKey:'NAME',
+          mutationId:randomUUID(),expectedFieldRevision:nameLease.fieldRevision+1,
+          value:'Saved after reconnect',observedAt};
+        const offlineTide={recordKind:'PLACE',recordId:place.placeId,
+          fieldKey:'CHARACTERISTIC_TIDE_DEPENDENT',mutationId:randomUUID(),
+          expectedFieldRevision:tideLease.fieldRevision+1,value:null,observedAt};
+        const batch=(operations:unknown[])=>({schemaVersion:8,
+          contract:'topomare.rockdev.offline-sync.v8',batchId:randomUUID(),
+          deviceId:randomUUID(),createdAt:observedAt,operations});
+        const checksBeforeSync=secondWriteChecks;
+        const synced=await request(bases[0]!,'/v8/rockdev/offline/field-batches',second,
+          'POST',batch([offlineName,offlineTide]));
+        expect(synced.status).toBe(200);
+        expect(secondWriteChecks-checksBeforeSync).toBe(2);
+        expect(await synced.json()).toMatchObject({schemaVersion:8,
+          results:[{mutationId:offlineName.mutationId,status:'APPLIED',fieldRevision:3},
+            {mutationId:offlineTide.mutationId,status:'APPLIED',fieldRevision:3}]});
+        const stale=await request(bases[1]!,'/v8/rockdev/offline/field-batches',second,
+          'POST',batch([{...offlineName,mutationId:randomUUID(),value:'Disconnected draft'}]));
+        expect(stale.status).toBe(200);
+        expect(await stale.json()).toMatchObject({results:[{status:'STALE',fieldRevision:3,
+          currentValue:'Saved after reconnect',draftValue:'Disconnected draft'}]});
+        deniedWrites.add(second);
+        const revoked=await request(bases[1]!,'/v8/rockdev/offline/field-batches',second,
+          'POST',batch([{...offlineName,mutationId:randomUUID(),
+            expectedFieldRevision:3,value:'Revoked offline draft'}]));
+        expect(revoked.status).toBe(200);
+        expect(await revoked.json()).toMatchObject({results:[{status:'REVOKED',
+          draftValue:'Revoked offline draft',reason:'grant_revoked'}]});
+        expect((await (await request(bases[0]!,target('NAME'),first,'GET')).json()))
+          .toMatchObject({value:'Saved after reconnect',fieldRevision:3});
         grants.set(first,false);
         const denied=await request(bases[0]!,target('NAME'),first,'PATCH',{
           mutationId:randomUUID(),leaseId:nameLease.leaseId,
