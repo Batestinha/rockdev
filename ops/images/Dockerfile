@@ -119,6 +119,10 @@ FROM build AS production-files
 RUN npm prune --omit=dev
 
 FROM ${ROCKDEV_NODE_IMAGE} AS node-runtime
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
+      de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 WORKDIR /app
 ENV NODE_ENV=production
 COPY --link --from=production-files /src/node_modules node_modules
