@@ -1362,8 +1362,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           onOpenCandidate={candidateId=>{setSelectedPlaceId(undefined);setSelectedDetectorCandidateId(candidateId);
             setDetectorDetailsOpen(true);setDetailsOpen(false);setPanelOpen(true);}}
           onShowMedia={id=>{selectMapPlace(id);setPlaceTab('media');setPanelOpen(true);}}/>:null}
-        {mainView==='map'?<section className="rockdev-results" aria-label="Development locations">
-          {loading && !placeFeed ? <Skeleton active /> : null}
+        {mainView==='map'?<section className="rockdev-results" aria-label="Development locations" aria-busy={loading}>
           {!offline.online&&unavailableOfflineFilter?<Alert type="info" message="Reconnect for problem, approach or archive filters"/>:null}
           {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message="More places are in this view than can be displayed. Zoom in, or use search to find a place."/>:null}
           {view==="MAP"&&offline.online&&viewport&&(viewport.east-viewport.west>10||viewport.north-viewport.south>10)?
