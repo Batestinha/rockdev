@@ -34,7 +34,7 @@ export default defineConfig(({ mode }) => {
           id: "/",
           name: "RockDev",
           short_name: "RockDev",
-          description: "Topo & Maré offline rock-development workspace",
+          description: "Topo & Maré rock-development workspace",
           start_url: "/",
           scope: "/",
           display: "standalone",

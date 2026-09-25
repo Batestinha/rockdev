@@ -6,19 +6,17 @@ import {
 } from "./config.js";
 import { RockdevWorkspace } from "./RockdevWorkspace.js";
 import { RockdevOfflineProvider } from "./RockdevOfflineContext.js";
-import { RockdevOfflineUnlock, type OfflineBootstrap } from "./RockdevOfflineUnlock.js";
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
 import { useState } from "react";
 import {NotificationCenter} from './NotificationCenter.js';
 import type {RockdevBootstrapV5} from '@topomare/rockdev-contracts';
 import {useCallback} from 'react';
+import {Button,Result} from 'antd';
 
 function RockdevHome({
   session,
-  offlineBootstrap,
 }: {
   session: BrowserSession;
-  offlineBootstrap?: OfflineBootstrap;
 }) {
   const [canAdmin,setCanAdmin]=useState(false);
   const onBootstrap=useCallback((value:RockdevBootstrapV5|undefined)=>setCanAdmin(value?.capabilities.canAdmin===true),[]);
@@ -51,18 +49,12 @@ function RockdevHome({
       : "Invalid Catalog review URL template.";
   }
   return (
-    <RockdevOfflineProvider
-      session={session}
-      {...(offlineBootstrap ? {
-        initialStore: offlineBootstrap.store,
-        initialSnapshot: offlineBootstrap.snapshot,
-      } : {})}
-    >
+    <RockdevOfflineProvider session={session}>
       <AppShell
         title="RockDev"
-        subtitle="Discover · Develop · Sync · Publish"
+        subtitle="Discover · Develop · Publish"
         userName={session.user.displayName}
-        showSignOut={!offlineBootstrap}
+        showSignOut
         actions={<NotificationCenter canAdmin={canAdmin}/>}
       >
         <RockdevWorkspace
@@ -78,13 +70,11 @@ function RockdevHome({
 }
 
 export function App() {
-  const [offlineBootstrap, setOfflineBootstrap] = useState<OfflineBootstrap>();
   const handoff = window.location.pathname === "/drawpile-auth/";
-  if (offlineBootstrap) {
-    return <RockdevHome session={offlineBootstrap.session} offlineBootstrap={offlineBootstrap} />;
-  }
   return (
-    <AuthGate offlineFallback={<RockdevOfflineUnlock onUnlocked={setOfflineBootstrap} />}>
+    <AuthGate offlineFallback={<Result status="warning" title="Connection required"
+      subTitle="Rockdev needs a connection to verify your access. Protected field drafts remain on this device."
+      extra={<Button type="primary" onClick={()=>window.location.reload()}>Retry connection</Button>}/> }>
       {(session) =>
         handoff ? (
           <DrawpileAuthPage session={session} />

@@ -3,28 +3,19 @@ import {Alert,Button,Checkbox,Input,InputNumber,Select,Space,Tag,Typography} fro
 import {useCallback,useEffect,useRef,useState} from "react";
 import {commitField,focusField,readField,releaseField,type LeaseState} from "./collaboration-api.js";
 import {useRockdevOffline} from "./RockdevOfflineContext.js";
+import {clearConnectedDraft,readConnectedDraft,saveConnectedDraft,type ConnectedFieldDraft} from "./connected-draft-store.js";
 
 type Key="PROBLEM_NAME"|"GRADE_VALUE"|"DESCRIPTION"|"CHARACTERISTIC_LANDING"|
   "CHARACTERISTIC_HIGHBALL"|"CHARACTERISTIC_TIDE_DEPENDENT";
 type State={value:unknown;status:"idle"|"focused"|"saving"|"saved"|"locked"|"stale"|"revoked"|"offline";
   message?:string|undefined;current?:unknown;currentRevision?:number|undefined};
 type Slot={lease?:LeaseState|undefined;focused:boolean;timer?:number|undefined;pendingId?:string|undefined;pendingValue?:unknown;
-  saving:boolean;inFlight?:Promise<void>|undefined;blocked:boolean;revision?:number|undefined;queuedId?:string|undefined};
+  saving:boolean;inFlight?:Promise<void>|undefined;saveDone?:Promise<void>|undefined;blocked:boolean;revision?:number|undefined;
+  durable?:Promise<boolean>|undefined};
 const keys:Key[]=["PROBLEM_NAME","GRADE_VALUE","DESCRIPTION","CHARACTERISTIC_LANDING",
   "CHARACTERISTIC_HIGHBALL","CHARACTERISTIC_TIDE_DEPENDENT"];
 const labels:Record<Key,string>={PROBLEM_NAME:"Problem name",GRADE_VALUE:"Font grade",DESCRIPTION:"Description",
   CHARACTERISTIC_LANDING:"Landing",CHARACTERISTIC_HIGHBALL:"Highball",CHARACTERISTIC_TIDE_DEPENDENT:"Tide dependent"};
-const storageKey=(id:string,key:Key)=>`rockdev:field-draft:${id}:${key}`;
-type StoredDraft={value:unknown;baseRevision?:number|undefined;mutationId:string};
-function stored(problem:RockdevProblemRecordV2,key:Key):StoredDraft|undefined{
-  try{const raw=sessionStorage.getItem(storageKey(problem.id,key));
-    if(raw===null)return undefined;
-    const value=JSON.parse(raw) as unknown;
-    if(value&&typeof value==="object"&&"mutationId" in value&&"value" in value)
-      return value as StoredDraft;
-  }catch{/* Saved draft is unavailable in this browser. */}
-  return undefined;
-}
 function initial(problem:RockdevProblemRecordV2,key:Key):unknown{
   if(key==="PROBLEM_NAME")return problem.problemName;
   if(key==="GRADE_VALUE")return problem.gradeValue;
@@ -33,27 +24,54 @@ function initial(problem:RockdevProblemRecordV2,key:Key):unknown{
   return characteristic?{key:characteristic.key,valueSchemaVersion:characteristic.valueSchemaVersion,
     value:characteristic.value}:null;
 }
-function draft(problem:RockdevProblemRecordV2,key:Key):unknown{
-  return stored(problem,key)?.value??initial(problem,key);
-}
 function characteristic(key:"LANDING"|"HIGHBALL"|"TIDE_DEPENDENT",value:unknown){
   return value===null?null:{key,valueSchemaVersion:1,value};
 }
 export function CollaborativeProblemEditor({problem,onActivity}:{problem:RockdevProblemRecordV2;onActivity:()=>void}){
   const offline=useRockdevOffline();
+  const [hydrated,setHydrated]=useState(false);
   const [fields,setFields]=useState<Record<Key,State>>(()=>Object.fromEntries(keys.map(key=>[key,
-    {value:draft(problem,key),status:"idle"}])) as Record<Key,State>);
-  const slots=useRef<Record<Key,Slot>>(Object.fromEntries(keys.map(key=>{
-    const previous=stored(problem,key);
-    return [key,{focused:false,saving:false,blocked:false,...(previous?{
-      revision:previous.baseRevision,pendingValue:previous.value,pendingId:previous.mutationId}: {}),
-      ...(!previous&&offline.snapshot?.workspace.schemaVersion===11?{
-        revision:offline.snapshot.workspace.fieldRevisions.find(field=>field.recordKind==="PROBLEM"&&
-          field.recordId===problem.id&&field.fieldKey===key)?.revision}: {})}];
-  })) as Record<Key,Slot>);
+    {value:initial(problem,key),status:"idle"}])) as Record<Key,State>);
+  const slots=useRef<Record<Key,Slot>>(Object.fromEntries(keys.map(key=>[key,
+    {focused:false,saving:false,blocked:false}])) as Record<Key,Slot>);
   const alive=useRef(true);
   const update=(key:Key,change:Partial<State>)=>setFields(current=>({...current,[key]:{...current[key],...change}}));
   const target=useCallback((key:Key)=>({recordKind:"PROBLEM" as const,recordId:problem.id,fieldKey:key}),[problem.id]);
+  const journalTarget=useCallback((key:Key)=>({...target(key),actorId:offline.actorId}),[offline.actorId,target]);
+
+  useEffect(()=>{
+    let active=true;
+    setHydrated(false);
+    void Promise.all(keys.map(async key=>({key,draft:await readConnectedDraft(journalTarget(key))})))
+      .then(entries=>{
+        if(!active)return;
+        for(const {key,draft} of entries){
+          if(!draft)continue;
+          const slot=slots.current[key];
+          slot.pendingId=draft.mutationId;slot.pendingValue=draft.value;slot.revision=draft.baseRevision;
+          update(key,{value:draft.value,status:"offline",message:"Draft saved on this device; focus to review and save"});
+        }
+        setHydrated(true);
+      }).catch(error=>{
+        if(active)for(const key of keys)update(key,{status:"offline",message:`Could not read protected drafts: ${error instanceof Error?error.message:String(error)}`});
+      });
+    return()=>{active=false;};
+  },[journalTarget]);
+
+  const persist=useCallback((key:Key,value:unknown,baseRevision:number|undefined,mutationId:string)=>{
+    const slot=slots.current[key];
+    const draft:ConnectedFieldDraft={value,baseRevision,mutationId};
+    const durable=saveConnectedDraft(journalTarget(key),draft).then(()=>{
+      if(alive.current&&slot.pendingId===mutationId)update(key,{message:"Draft saved on this device"});
+      return true;
+    }).catch(error=>{
+      if(alive.current&&slot.pendingId===mutationId)update(key,{status:"offline",
+        message:`Could not protect draft on this device: ${error instanceof Error?error.message:String(error)}`});
+      return false;
+    });
+    slot.durable=durable;
+    return durable;
+  },[journalTarget]);
 
   useEffect(()=>{
     for(const key of keys){
@@ -66,30 +84,36 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
   const save=useCallback(async(key:Key)=>{
     const slot=slots.current[key];
     if(slot.saving||slot.blocked||!slot.lease||slot.pendingValue===undefined)return;
+    const value=slot.pendingValue,mutationId=slot.pendingId;
+    if(!mutationId)return;
+    let finishSave:()=>void=()=>{};
+    slot.saveDone=new Promise<void>(resolve=>{finishSave=resolve;});
     slot.saving=true;update(key,{status:"saving",message:undefined});
-    const value=slot.pendingValue,mutationId=slot.pendingId??crypto.randomUUID();slot.pendingId=mutationId;
+    const durable=slot.durable;
     let accepted=false;
     try{
+      if(durable&&!(await durable)){
+        update(key,{status:"offline",message:"Could not protect draft on this device. Retry or copy the text before leaving."});
+        return;
+      }
+      if(slot.pendingId!==mutationId)return;
       const write=commitField(target(key),{mutationId,leaseId:slot.lease.leaseId,
         expectedFieldRevision:slot.revision??slot.lease.fieldRevision,value});
       slot.inFlight=write.then(()=>undefined,()=>undefined);
       const result=await write;
       slot.revision=result.fieldRevision;
       accepted=true;
-      if(JSON.stringify(slot.pendingValue)===JSON.stringify(value)){
-        slot.pendingValue=undefined;slot.pendingId=undefined;
-        try{sessionStorage.removeItem(storageKey(problem.id,key));}catch{/* Keep memory draft. */}
-      }
+      await clearConnectedDraft(journalTarget(key),mutationId);
+      if(slot.pendingId===mutationId){slot.pendingValue=undefined;slot.pendingId=undefined;}
       if(alive.current)update(key,{status:"saved",message:"Saved · Mergin projection pending"});
       onActivity();
     }catch(caught){
       const error=caught as Error&{code?:string;status?:number;current?:{fieldRevision?:number;value?:unknown}};
       if(error.code==="no_change"){
         accepted=true;
-        if(slot.pendingId===mutationId){
-          slot.pendingValue=undefined;slot.pendingId=undefined;
-          try{sessionStorage.removeItem(storageKey(problem.id,key));}catch{/* Keep memory draft. */}
-        }
+        try{await clearConnectedDraft(journalTarget(key),mutationId);
+          if(slot.pendingId===mutationId){slot.pendingValue=undefined;slot.pendingId=undefined;}}
+        catch{update(key,{status:"offline",message:"Already saved, but device draft cleanup failed; retry when storage is available"});return;}
         if(alive.current)update(key,{status:"saved",message:"Already saved"});
         return;
       }
@@ -100,17 +124,18 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
     }finally{
       slot.saving=false;
       slot.inFlight=undefined;
+      finishSave();slot.saveDone=undefined;
       if(accepted&&slot.pendingValue!==undefined&&!slot.blocked&&slot.lease&&slot.focused)
         slot.timer=window.setTimeout(()=>void save(key),750);
     }
-  },[onActivity,problem.id,target]);
+  },[journalTarget,onActivity,target]);
 
   const focus=useCallback(async(key:Key)=>{
     const slot=slots.current[key];slot.focused=true;
-    if(!offline.online){update(key,{status:"offline",message:"Offline draft; leave the field to save it on this device"});return;}
+    if(!offline.online){update(key,{status:"offline",message:"Connection required; your draft stays on this device"});return;}
     try{
       const lease=await focusField(target(key),slot.lease?.leaseId);
-      if(!slot.focused){void releaseField(target(key),lease.leaseId);return;}
+      if(!slot.focused){void releaseField(target(key),lease.leaseId).catch(()=>undefined);return;}
       slot.lease=lease;
       const current=await readField(target(key));
       if(!slot.focused)return;
@@ -130,33 +155,24 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
   },[offline.online,save,target]);
   const change=useCallback((key:Key,value:unknown)=>{
     const slot=slots.current[key];slot.pendingValue=value;slot.pendingId=crypto.randomUUID();
-    slot.queuedId=undefined;
     if(slot.timer)window.clearTimeout(slot.timer);
-    try{sessionStorage.setItem(storageKey(problem.id,key),JSON.stringify({value,
-      baseRevision:slot.revision??slot.lease?.fieldRevision,mutationId:slot.pendingId} satisfies StoredDraft));}
-    catch{/* Keep memory draft. */}
+    void persist(key,value,slot.revision??slot.lease?.fieldRevision,slot.pendingId);
     update(key,{value,status:slot.blocked?"stale":slot.lease?"focused":"offline",
-      ...(slot.blocked?{}:{message:undefined})});
+      ...(slot.blocked?{}:{message:"Protecting draft on this device…"})});
     if(slot.lease&&!slot.blocked)slot.timer=window.setTimeout(()=>void save(key),750);
-  },[problem.id,save]);
+  },[persist,save]);
   const blur=useCallback(async(key:Key)=>{
     const slot=slots.current[key];slot.focused=false;
     if(slot.timer)window.clearTimeout(slot.timer);
-    if(!offline.online&&slot.pendingValue!==undefined&&slot.pendingId&&slot.queuedId!==slot.pendingId){
-      try{await offline.queueFieldOperation({recordKind:"PROBLEM",recordId:problem.id,fieldKey:key,
-        mutationId:slot.pendingId,expectedFieldRevision:slot.revision??1,
-        value:slot.pendingValue,observedAt:new Date().toISOString()});
-        slot.queuedId=slot.pendingId;
-        update(key,{status:"offline",message:"Draft queued for grant and revision checks"});}
-      catch(caught){update(key,{status:"offline",message:caught instanceof Error?caught.message:
-        "Draft retained locally"});}
-      if(slot.lease){const lease=slot.lease;slot.lease=undefined;void releaseField(target(key),lease.leaseId);}
+    if(!offline.online){
+      if(slot.durable)await slot.durable;
+      if(slot.lease){const lease=slot.lease;slot.lease=undefined;void releaseField(target(key),lease.leaseId).catch(()=>undefined);}
       return;
     }
-    if(slot.saving&&slot.inFlight)await slot.inFlight;
+    if(slot.saveDone)await slot.saveDone;
     if(slot.pendingValue!==undefined&&slot.lease)await save(key);
-    if(slot.lease){const lease=slot.lease;slot.lease=undefined;void releaseField(target(key),lease.leaseId);}
-  },[offline,problem.id,save,target]);
+    if(slot.lease){const lease=slot.lease;slot.lease=undefined;void releaseField(target(key),lease.leaseId).catch(()=>undefined);}
+  },[offline.online,save,target]);
   useEffect(()=>{
     alive.current=true;
     const timer=window.setInterval(()=>{
@@ -168,7 +184,7 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
     },15_000);
     return()=>{alive.current=false;window.clearInterval(timer);for(const key of keys){const slot=slots.current[key];
       if(slot.timer)window.clearTimeout(slot.timer);
-      if(slot.lease)void releaseField(target(key),slot.lease.leaseId);
+      if(slot.lease)void releaseField(target(key),slot.lease.leaseId).catch(()=>undefined);
     }};
   },[target]);
   useEffect(()=>{
@@ -199,16 +215,15 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
     const state=fields[key],slot=slots.current[key];
     if(useDraft&&state.currentRevision){slot.revision=state.currentRevision;slot.blocked=false;
       slot.pendingId=crypto.randomUUID();slot.pendingValue=state.value;
-      try{sessionStorage.setItem(storageKey(problem.id,key),JSON.stringify({value:state.value,
-        baseRevision:state.currentRevision,mutationId:slot.pendingId} satisfies StoredDraft));}
-      catch{/* Keep memory draft. */}
+      void persist(key,state.value,state.currentRevision,slot.pendingId);
       update(key,{status:"focused",message:undefined});
       if(slot.lease)void save(key);else if(slot.focused)void focus(key);
       return;}
-    change(key,state.current);
+    const previousId=slot.pendingId;
     slot.pendingValue=undefined;slot.pendingId=undefined;slot.blocked=false;
     slot.revision=state.currentRevision;
-    try{sessionStorage.removeItem(storageKey(problem.id,key));}catch{/* Keep memory draft. */}
+    if(previousId)void clearConnectedDraft(journalTarget(key),previousId).catch(error=>
+      update(key,{status:"offline",message:`Could not discard device draft: ${error instanceof Error?error.message:String(error)}`}));
     update(key,{value:state.current,status:"idle",message:undefined});
   };
   const conflict=(key:Key)=>fields[key].status==="stale"?<Alert type="warning" showIcon
@@ -221,37 +236,37 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
   const scalar=(key:Key,textarea=false)=><div className="collaboration-field" key={key}>
     <label htmlFor={`${problem.id}-${key}`}>{labels[key]}</label>
     {textarea?<Input.TextArea id={`${problem.id}-${key}`} rows={3} value={String(fields[key].value??"")}
-      onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={event=>change(key,event.target.value)}/>:
-      <Input id={`${problem.id}-${key}`} value={String(fields[key].value??"")}
+      disabled={!hydrated} onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={event=>change(key,event.target.value)}/>:
+      <Input id={`${problem.id}-${key}`} value={String(fields[key].value??"")} disabled={!hydrated}
         onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={event=>change(key,event.target.value||null)}/>}
     {status(key)}{conflict(key)}</div>;
   const landing=fields.CHARACTERISTIC_LANDING.value as {value?:{stars?:number}}|null;
   const highball=fields.CHARACTERISTIC_HIGHBALL.value as {value?:{heightMetres?:number}}|null;
   const tide=fields.CHARACTERISTIC_TIDE_DEPENDENT.value as {value?:{maximumUsableHeightMetres?:number;referenceStation?:string}}|null;
   return <Space direction="vertical" style={{width:"100%"}}>
-    <Typography.Text type="secondary">Each field saves after you pause typing. Focus holds the field for 45 seconds.</Typography.Text>
+    <Typography.Text type="secondary">Each field is protected on this device before it is sent. Focus holds the field for 45 seconds.</Typography.Text>
     {scalar("PROBLEM_NAME")}{scalar("GRADE_VALUE")}{scalar("DESCRIPTION",true)}
-    <div className="collaboration-field"><label>Landing</label><Select allowClear value={landing?.value?.stars}
+    <div className="collaboration-field"><label>Landing</label><Select allowClear disabled={!hydrated} value={landing?.value?.stars}
       options={[1,2,3].map(value=>({value,label:`${"★".repeat(value)} · ${value} of 3 stars`}))}
       onFocus={()=>void focus("CHARACTERISTIC_LANDING")} onBlur={()=>void blur("CHARACTERISTIC_LANDING")}
       onChange={value=>change("CHARACTERISTIC_LANDING",value?characteristic("LANDING",{stars:value}):null)}/>
       {status("CHARACTERISTIC_LANDING")}{conflict("CHARACTERISTIC_LANDING")}</div>
-    <div className="collaboration-field"><Checkbox checked={highball!==null}
+    <div className="collaboration-field"><Checkbox checked={highball!==null} disabled={!hydrated}
       onFocus={()=>void focus("CHARACTERISTIC_HIGHBALL")} onBlur={()=>void blur("CHARACTERISTIC_HIGHBALL")}
       onChange={event=>change("CHARACTERISTIC_HIGHBALL",event.target.checked?characteristic("HIGHBALL",{}):null)}>Highball</Checkbox>
-      {highball?<InputNumber aria-label="Known height in metres" min={0.01} max={100} value={highball.value?.heightMetres??null}
+      {highball?<InputNumber aria-label="Known height in metres" disabled={!hydrated} min={0.01} max={100} value={highball.value?.heightMetres??null}
         onFocus={()=>void focus("CHARACTERISTIC_HIGHBALL")} onBlur={()=>void blur("CHARACTERISTIC_HIGHBALL")}
         onChange={value=>change("CHARACTERISTIC_HIGHBALL",characteristic("HIGHBALL",value?{heightMetres:value}:{}))}/>:null}
       {status("CHARACTERISTIC_HIGHBALL")}{conflict("CHARACTERISTIC_HIGHBALL")}</div>
-    <div className="collaboration-field"><Checkbox checked={tide!==null}
+    <div className="collaboration-field"><Checkbox checked={tide!==null} disabled={!hydrated}
       onFocus={()=>void focus("CHARACTERISTIC_TIDE_DEPENDENT")} onBlur={()=>void blur("CHARACTERISTIC_TIDE_DEPENDENT")}
       onChange={event=>change("CHARACTERISTIC_TIDE_DEPENDENT",event.target.checked?characteristic("TIDE_DEPENDENT",{}):null)}>Tide dependent</Checkbox>
-      {tide?<Space><InputNumber aria-label="Maximum tide height in metres" min={0.01} max={20}
+      {tide?<Space><InputNumber aria-label="Maximum tide height in metres" disabled={!hydrated} min={0.01} max={20}
         value={tide.value?.maximumUsableHeightMetres??null}
         onFocus={()=>void focus("CHARACTERISTIC_TIDE_DEPENDENT")} onBlur={()=>void blur("CHARACTERISTIC_TIDE_DEPENDENT")}
         onChange={value=>change("CHARACTERISTIC_TIDE_DEPENDENT",characteristic("TIDE_DEPENDENT",
           value?{maximumUsableHeightMetres:value,referenceStation:tide.value?.referenceStation??"Cascais",datum:"CHART_DATUM"}:{}))}/>
-        <Input aria-label="Tide reference station" value={tide.value?.referenceStation??""}
+        <Input aria-label="Tide reference station" disabled={!hydrated} value={tide.value?.referenceStation??""}
           onFocus={()=>void focus("CHARACTERISTIC_TIDE_DEPENDENT")} onBlur={()=>void blur("CHARACTERISTIC_TIDE_DEPENDENT")}
           onChange={event=>change("CHARACTERISTIC_TIDE_DEPENDENT",characteristic("TIDE_DEPENDENT",
             tide.value?.maximumUsableHeightMetres?{maximumUsableHeightMetres:tide.value.maximumUsableHeightMetres,

@@ -2,46 +2,70 @@ import {Alert,Button,Input,Space,Typography} from "antd";
 import {useEffect,useRef,useState} from "react";
 import {commitField,focusField,readField,releaseField,type LeaseState} from "./collaboration-api.js";
 import {useRockdevOffline} from "./RockdevOfflineContext.js";
+import {clearConnectedDraft,readConnectedDraft,saveConnectedDraft} from "./connected-draft-store.js";
 
 export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:string;initialName:string;onSaved:()=>void}){
   const offline=useRockdevOffline();
   const target={recordKind:"PLACE" as const,recordId:placeId,fieldKey:"NAME"};
-  const storageKey=`rockdev:field-draft:${placeId}:NAME`;
-  const [savedDraft]=useState<{value:string;baseRevision?:number;mutationId:string}|undefined>(()=>{
-    try{const raw=sessionStorage.getItem(storageKey);if(!raw)return undefined;
-      const parsed=JSON.parse(raw) as {value?:unknown;baseRevision?:unknown;mutationId?:unknown};
-      if(typeof parsed.value==="string"&&typeof parsed.mutationId==="string")return {
-        value:parsed.value,mutationId:parsed.mutationId,
-        ...(typeof parsed.baseRevision==="number"?{baseRevision:parsed.baseRevision}:{})};
-    }catch{/* No usable draft. */}
-    return undefined;
-  });
-  const [name,setName]=useState(savedDraft?.value??initialName);
-  const [status,setStatus]=useState("Focus the name to edit it");
+  const journalTarget={...target,actorId:offline.actorId};
+  const [hydrated,setHydrated]=useState(false);
+  const [name,setName]=useState(initialName);
+  const [status,setStatus]=useState("Checking protected drafts…");
   const [current,setCurrent]=useState<{value:string;revision:number}>();
   const lease=useRef<LeaseState|undefined>(undefined);
-  const revision=useRef<number|undefined>(savedDraft?.baseRevision??(
-    offline.snapshot?.workspace.schemaVersion===11?offline.snapshot.workspace.fieldRevisions.find(field=>
-      field.recordKind==="PLACE"&&field.recordId===placeId&&field.fieldKey==="NAME")?.revision:undefined));
+  const revision=useRef<number|undefined>(undefined);
   const timer=useRef<number|undefined>(undefined);
-  const pending=useRef<{id:string;value:string}|undefined>(savedDraft?{
-    id:savedDraft.mutationId,value:savedDraft.value}:undefined);
-  const queuedId=useRef<string|undefined>(undefined);
+  const pending=useRef<{id:string;value:string}|undefined>(undefined);
+  const persisting=useRef<Promise<boolean>|undefined>(undefined);
   const focused=useRef(false);
   const saving=useRef(false);
   const inFlight=useRef<Promise<void>|undefined>(undefined);
+  const saveDone=useRef<Promise<void>|undefined>(undefined);
   const blocked=useRef(false);
   const latest=useRef(name);latest.current=name;
   const savedValue=useRef(initialName);
+  useEffect(()=>{
+    let active=true;
+    void readConnectedDraft({actorId:offline.actorId,recordKind:"PLACE",recordId:placeId,fieldKey:"NAME"})
+      .then(draft=>{
+        if(!active)return;
+        if(draft){
+          if(typeof draft.value!=="string")throw new Error("The protected name draft has an invalid value");
+          setName(draft.value);latest.current=draft.value;
+          revision.current=draft.baseRevision;
+          pending.current={id:draft.mutationId,value:draft.value};
+          setStatus("Draft saved on this device; focus to review and save");
+        }else setStatus("Focus the name to edit it");
+        setHydrated(true);
+      }).catch(error=>{if(active)setStatus(`Could not read protected drafts: ${error instanceof Error?error.message:String(error)}`);});
+    return()=>{active=false;};
+  },[offline.actorId,placeId]);
+  const persist=(value:string,baseRevision:number|undefined,id:string)=>{
+    const result=saveConnectedDraft(journalTarget,{value,baseRevision,mutationId:id}).then(()=>{
+      if(pending.current?.id===id)setStatus("Draft saved on this device");
+      return true;
+    }).catch(error=>{
+      if(pending.current?.id===id)setStatus(`Could not protect draft on this device: ${error instanceof Error?error.message:String(error)}`);
+      return false;
+    });
+    persisting.current=result;
+  };
   const save=async()=>{
     if(saving.current||blocked.current||!lease.current)return;
     if(!latest.current.trim()){setStatus("Name is required; draft retained locally");return;}
     const value=latest.current.trim();
     if(value===savedValue.current&&!pending.current)return;
     if(!pending.current||pending.current.value!==value)pending.current={id:crypto.randomUUID(),value};
-    const attempt=pending.current;saving.current=true;setStatus("Saving…");
+    const attempt=pending.current;
+    let finishSave:()=>void=()=>{};
+    saveDone.current=new Promise<void>(resolve=>{finishSave=resolve;});
+    saving.current=true;setStatus("Saving…");
     let accepted=false;
     try{
+      if(persisting.current&&!(await persisting.current)){
+        setStatus("Could not protect draft on this device. Retry or copy the name before leaving.");return;
+      }
+      if(pending.current?.id!==attempt.id)return;
       const write=commitField(target,{mutationId:attempt.id,leaseId:lease.current.leaseId,
         expectedFieldRevision:revision.current??lease.current.fieldRevision,value});
       inFlight.current=write.then(()=>undefined,()=>undefined);
@@ -49,15 +73,16 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
       revision.current=result.fieldRevision;
       accepted=true;
       savedValue.current=value;
-      if(latest.current.trim()===attempt.value){pending.current=undefined;
-        try{sessionStorage.removeItem(storageKey);}catch{/* Draft remains in memory. */}}
+      await clearConnectedDraft(journalTarget,attempt.id);
+      if(pending.current?.id===attempt.id)pending.current=undefined;
       setStatus("Saved · Mergin projection pending");onSaved();
     }catch(caught){const error=caught as Error&{status?:number;code?:string;
       current?:{value?:string;fieldRevision?:number}};
       if(error.code==="no_change"){
         accepted=true;savedValue.current=value;
-        if(pending.current?.id===attempt.id){pending.current=undefined;
-          try{sessionStorage.removeItem(storageKey);}catch{/* Keep memory draft. */}}
+        try{await clearConnectedDraft(journalTarget,attempt.id);
+          if(pending.current?.id===attempt.id)pending.current=undefined;}
+        catch{setStatus("Already saved, but device draft cleanup failed; retry when storage is available");return;}
         setStatus("Already saved");return;
       }
       if(error.code==="field_stale"&&error.current?.fieldRevision){
@@ -69,15 +94,16 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
     }finally{
       saving.current=false;
       inFlight.current=undefined;
+      finishSave();saveDone.current=undefined;
       if(accepted&&pending.current&&lease.current&&focused.current)
         timer.current=window.setTimeout(()=>void save(),750);
     }
   };
   const onFocus=async()=>{
     focused.current=true;
-    if(!offline.online){setStatus("Offline draft; save on this device when you leave the field");return;}
+    if(!offline.online){setStatus("Connection required; your draft stays on this device");return;}
     try{const acquired=await focusField(target,lease.current?.leaseId);
-      if(!focused.current){void releaseField(target,acquired.leaseId);return;}
+      if(!focused.current){void releaseField(target,acquired.leaseId).catch(()=>undefined);return;}
       lease.current=acquired;
       const saved=await readField(target);
       if(!focused.current)return;
@@ -99,27 +125,22 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
   };
   const onBlur=async()=>{
     focused.current=false;if(timer.current)clearTimeout(timer.current);
-    if(!offline.online&&pending.current&&pending.current.id!==queuedId.current){
-      try{await offline.queueFieldOperation({recordKind:"PLACE",recordId:placeId,fieldKey:"NAME",
-        mutationId:pending.current.id,expectedFieldRevision:revision.current??1,
-        value:pending.current.value,observedAt:new Date().toISOString()});
-        queuedId.current=pending.current.id;
-        setStatus("Offline draft queued for grant and revision checks");}
-      catch(caught){setStatus(caught instanceof Error?caught.message:"Offline draft retained locally");}
+    if(!offline.online){
+      if(persisting.current)await persisting.current;
       if(lease.current){const id=lease.current.leaseId;lease.current=undefined;
-        void releaseField(target,id);}
+        void releaseField(target,id).catch(()=>undefined);}
       return;
     }
-    if(saving.current&&inFlight.current)await inFlight.current;
+    if(saveDone.current)await saveDone.current;
     await save();if(lease.current){const id=lease.current.leaseId;lease.current=undefined;
-      void releaseField(target,id);}
+      void releaseField(target,id).catch(()=>undefined);}
   };
   useEffect(()=>{
     const renew=window.setInterval(()=>{if(focused.current&&lease.current)void focusField(target,lease.current.leaseId)
       .then(acquired=>{lease.current=acquired;})
       .catch(()=>setStatus("Connection lost; draft retained locally"));},15_000);
     return()=>{clearInterval(renew);if(timer.current)clearTimeout(timer.current);
-      if(lease.current)void releaseField(target,lease.current.leaseId);};
+      if(lease.current)void releaseField(target,lease.current.leaseId).catch(()=>undefined);};
   },[placeId]);
   useEffect(()=>{
     if(!offline.online||status!=="Saved · Mergin projection pending")return;
@@ -132,13 +153,11 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
     return()=>window.clearInterval(poll);
   },[offline.online,placeId,status]);
   return <Space direction="vertical" style={{width:"100%"}}>
-    <Input aria-label="Place name" autoFocus maxLength={240} value={name}
+    <Input aria-label="Place name" autoFocus disabled={!hydrated} maxLength={240} value={name}
       onFocus={()=>void onFocus()} onBlur={()=>void onBlur()}
       onChange={event=>{const value=event.target.value;setName(value);latest.current=value;
-        const id=crypto.randomUUID();pending.current={id,value};queuedId.current=undefined;
-        try{sessionStorage.setItem(storageKey,JSON.stringify({value,
-          baseRevision:revision.current??lease.current?.fieldRevision,mutationId:id}));}
-        catch{/* Keep memory draft. */}
+        const id=crypto.randomUUID();pending.current={id,value};
+        persist(value,revision.current??lease.current?.fieldRevision,id);
         if(timer.current)clearTimeout(timer.current);
         timer.current=window.setTimeout(()=>void save(),750);}}/>
     <Typography.Text type={status.startsWith("Draft")||status.includes("revoked")||status.includes("Another")||
@@ -147,14 +166,14 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
     {current?<Alert type="warning" message="Resolve name conflict" description={<Space direction="vertical">
       <span>Current: {current.value}</span><span>Your draft: {name}</span><Space>
         <Button size="small" onClick={()=>{setName(current.value);latest.current=current.value;
+          const previousId=pending.current?.id;
           revision.current=current.revision;pending.current=undefined;blocked.current=false;
           savedValue.current=current.value;setCurrent(undefined);
-          try{sessionStorage.removeItem(storageKey);}catch{/* Keep memory draft. */}}}>Use current</Button>
+          if(previousId)void clearConnectedDraft(journalTarget,previousId).catch(error=>
+            setStatus(`Could not discard device draft: ${error instanceof Error?error.message:String(error)}`));}}>Use current</Button>
         <Button size="small" onClick={()=>{revision.current=current.revision;blocked.current=false;
           pending.current={id:crypto.randomUUID(),value:latest.current.trim()};
-          try{sessionStorage.setItem(storageKey,JSON.stringify({value:latest.current,
-            baseRevision:current.revision,mutationId:pending.current.id}));}
-          catch{/* Keep memory draft. */}
+          persist(latest.current,current.revision,pending.current.id);
           setCurrent(undefined);if(lease.current)void save();else if(focused.current)void onFocus();}}>Save my draft</Button>
       </Space></Space>}/>:null}
   </Space>;

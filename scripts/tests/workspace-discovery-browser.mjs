@@ -35,7 +35,7 @@ if (mode === "build") {
   const sourceFiles = ["scripts/tests/photo-topo-browser-fixture.mjs", "apps/rockdev-web/src/PhotoUploads.tsx", "apps/rockdev-web/src/photo-upload-queue.ts", "apps/rockdev-web/src/BoulderPhotoUploads.tsx", "apps/rockdev-web/src/RockdevMediaPanel.tsx", "apps/rockdev-web/src/media-api.ts", "apps/rockdev-web/src/config.ts","apps/rockdev-web/src/RockdevWorkspace.tsx", "apps/rockdev-web/src/CandidatePlaceReview.tsx", "apps/rockdev-web/src/PlaceDiscoverySource.tsx", "apps/rockdev-web/src/DetectorReviewPanel.tsx", "apps/rockdev-web/src/detector-review-api.ts", "apps/rockdev-web/src/presentation-registry.ts", "packages/contracts/src/rockdev-discovery.ts", "packages/contracts/src/rockdev-places.ts", "apps/rockdev-web/src/MapContextMenu.tsx",
     "apps/rockdev-web/src/workspace-map-layers.ts", "apps/rockdev-web/src/useMapLayers.ts", "apps/rockdev-web/src/map-raster-layers.ts", "apps/rockdev-web/src/PlaceMap.tsx", "apps/rockdev-web/src/RasterLayerPanel.tsx", "packages/web-ui/src/shell.tsx", "apps/rockdev-web/src/MapLayerControl.tsx",
     "apps/rockdev-web/src/LnegSheetLegendDrawer.tsx", "apps/rockdev-web/src/lneg-sheet-legend-api.ts", "apps/rockdev-web/src/geology-context-api.ts", "apps/rockdev-web/src/actor-labels-api.ts", "apps/rockdev-web/src/PlaceInventory.tsx", "apps/rockdev-web/src/inventory-row-model.ts", "apps/rockdev-web/src/workspace-location.ts",
-    "apps/rockdev-web/src/OsmLayerControls.tsx", "apps/rockdev-web/src/osm-overlay-features.ts", "apps/rockdev-web/test/osm-fixture.ts", "apps/rockdev-web/src/RockdevOfflineContext.tsx", "apps/rockdev-web/src/server-contract.ts",
+    "apps/rockdev-web/src/OsmLayerControls.tsx", "apps/rockdev-web/src/osm-overlay-features.ts", "apps/rockdev-web/test/osm-fixture.ts", "apps/rockdev-web/src/RockdevOfflineContext.tsx", "apps/rockdev-web/src/connected-draft-store.ts", "apps/rockdev-web/src/server-contract.ts",
     "apps/rockdev-web/test/browser-workspace-discovery.tsx", "scripts/tests/workspace-discovery-fixtures.mjs",
     "scripts/tests/workspace-discovery-browser.mjs", "scripts/tests/workspace-scan-grid-fixtures.json", "scripts/tests/workspace-grid-background.png",
     "apps/rockdev-web/src/discovery-coverage-layer.ts", "apps/rockdev-web/src/useDiscoveryProgress.ts",
@@ -369,7 +369,7 @@ try {
     await evaluate("document.querySelector('.workspace-detail-panel:not([hidden]) .workspace-panel-heading button').click()");
     await eventually(()=>evaluate("!document.querySelector('.workspace-detail-panel:not([hidden])')"));
     await writeFile(join(runtime,'browse.png'),Buffer.from((await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false})).data,'base64'));
-    for(const section of ['Discovery','Offline & Sync','Administration']){
+    for(const section of ['Discovery','Administration']){
       await evaluate(`[...document.querySelectorAll('.workspace-panel-launcher button')].find(b=>b.textContent===${JSON.stringify(section)}).click()`);
       assert.equal(await evaluate("document.querySelector('[role=tab][aria-selected=true]')?.textContent"),'Browse');
     }
@@ -624,8 +624,8 @@ try {
   await click(switchSelector); await settle(true, 3); await record("user-can-enable-again-after-reconnect");
   await setLegend(false);
   const camera=await evaluate("JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())");
-  await switchWorkspace('Offline & Sync');
-  await eventually(()=>evaluate("new URLSearchParams(location.search).get('panel')==='offline'"));
+  await switchWorkspace('Administration');
+  await eventually(()=>evaluate("new URLSearchParams(location.search).get('panel')==='administration'"));
   assert.equal(await evaluate("JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())"),camera);
   await evaluate('history.back()');
   await eventually(()=>evaluate("new URLSearchParams(location.search).get('panel')==='discovery'&&document.querySelector('[role=tab][aria-selected=true]').textContent==='Map'"));
@@ -678,9 +678,9 @@ try {
   await contextAt();await button('Place a marker here');
   await eventually(()=>evaluate("document.querySelector('.draft-marker-sheet')?.innerText.includes('Draft marker')&&document.querySelector('.rockdev-map-legend')?.open===true"));
   await button('Remove');await setLegend(false);
-  await switchWorkspace('Offline & Sync');
-  assert(await evaluate("!document.body.innerText.includes('Mergin unavailable')&&!document.body.innerText.includes('Open Mergin field project')"));
-  await record('rockdev-offline-interface-without-mergin-launcher');
+  assert(await evaluate("![...document.querySelectorAll('.workspace-panel-launcher button')].some(button=>button.textContent.includes('Offline'))"));
+  assert(await evaluate("!document.body.innerText.includes('Enable offline access')&&!document.body.innerText.includes('Open Mergin field project')"));
+  await record('connected-release-hides-offline-setup-and-mergin-launcher');
   await switchWorkspace('Discovery');await setLegend(true);
   for (const resource of ["bootstrap", "catalog"]) {
     mismatch = resource;
@@ -689,7 +689,7 @@ try {
     await eventually(() => evaluate(`!![...document.querySelectorAll('.ant-alert')].find(a => a.querySelector('.ant-alert-message')?.textContent === 'Update Rockdev')`));
     const banner = await evaluate(`(() => { const a=[...document.querySelectorAll('.ant-alert')].find(a=>a.querySelector('.ant-alert-message')?.textContent==='Update Rockdev');
       return {text:a.innerText,button:[...a.querySelectorAll('button')].some(b=>b.textContent==='Update Rockdev'&&!b.disabled),body:document.body.innerText}; })()`);
-    assert(banner.button); assert.match(banner.text, /Saved offline work will be kept/);
+    assert(banner.button); assert.match(banner.text, /Protected field drafts will be kept/);
     assert(!/ZodError|invalid_literal|invalid_type|expected.*received/iu.test(banner.body), "Schema internals leaked into UI");
     await record(`${resource}-contract-mismatch-offers-friendly-update`, true);
     mismatch = undefined;
@@ -801,7 +801,7 @@ try {
   await writeFile(join(runtime, "chromium.log"), browserLog);
   const report = { passed: succeeded, terminalError, checks, requests, errors, build, runtime,
     syntheticActorOnly: true, externalNetworkAllowed: false, fieldWrites: 0, browserCleanedUp: true,
-    scope: "Real Workspace, offline provider, controls and MapLibre candidate rendering; mocked API and synthetic raster. PWA lifecycle and backend persistence are separately verified." };
+    scope: "Real connected Workspace controls and MapLibre candidate rendering; mocked API and synthetic raster. Browser draft durability and backend persistence are separately verified." };
   await writeFile(join(runtime, "report.json"), JSON.stringify(report, null, 2) + "\n");
   console.log(JSON.stringify({ passed: succeeded, report: join(runtime, "report.json"), terminalError }));
 }

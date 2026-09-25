@@ -1,6 +1,4 @@
 import {
-  ROCKDEV_OFFLINE_SYNC_V8_CONTRACT,
-  RockdevOfflineFieldOperationV8Schema,
   type RockdevPlaceMediaResponse,
   type RockdevOfflineFieldOperationV8,
 } from "@topomare/rockdev-contracts";
@@ -33,6 +31,7 @@ import {
 } from "./offline-storage.js";
 
 interface RockdevOfflineController {
+  actorId: string;
   supported: boolean;
   checkingSupport: boolean;
   persistence?: RockdevOfflinePersistence;
@@ -200,23 +199,9 @@ export function RockdevOfflineProvider({
     });
   }, [saveSnapshot, snapshot]);
 
-  const queueFieldOperation=useCallback(async(operation:RockdevOfflineFieldOperationV8)=>{
-    const store=storeRef.current,current=snapshot;
-    if(!store||!current||current.workspace.schemaVersion!==11)
-      throw new Error("Unlock and refresh a workspace v11 before saving offline field drafts");
-    const parsed=RockdevOfflineFieldOperationV8Schema.parse(operation);
-    const revision=current.workspace.fieldRevisions.find(field=>field.recordKind===parsed.recordKind&&
-      field.recordId===parsed.recordId&&field.fieldKey===parsed.fieldKey);
-    if(!revision)throw new Error("This field is absent from the saved workspace");
-    const {deviceId,sequence}=await store.nextBatchIdentity();
-    const batch={schemaVersion:8 as const,contract:ROCKDEV_OFFLINE_SYNC_V8_CONTRACT,
-      batchId:crypto.randomUUID(),deviceId,sequence,createdAt:new Date().toISOString(),
-      submissionState:"NEVER_ATTEMPTED" as const,objects:[],operations:[parsed]};
-    await store.enqueue(batch);
-    await refreshPending();
-    setStatus("Field draft saved on this device. It will be checked against current grants and revisions on reconnection.");
-    return batch;
-  },[refreshPending,snapshot]);
+  const queueFieldOperation=useCallback(async(_operation:RockdevOfflineFieldOperationV8):Promise<RockdevQueuedOfflineBatch>=>{
+    throw new Error("Offline editing is unavailable in this release. Reconnect to save this draft.");
+  },[]);
 
   const cacheProtectedObject = useCallback(async (objectId: string, bytes: Uint8Array) => {
     await storeRef.current?.putProtectedObject(objectId, bytes);
@@ -281,6 +266,7 @@ export function RockdevOfflineProvider({
   }, []);
 
   const value = useMemo<RockdevOfflineController>(() => ({
+    actorId:session.user.id,
     supported,
     checkingSupport,
     ...(persistence ? { persistence } : {}),
@@ -305,7 +291,7 @@ export function RockdevOfflineProvider({
     setMobileDataAllowed,
   }), [cachePlaceMedia, cacheProtectedObject, cacheWorkspace, checkingSupport, configured, discardBatch, lock, online, queue,
     pendingCount, persistence, protectedObject,queueFieldOperation,
-    setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed]);
+    setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed,session.user.id]);
 
   return <OfflineContext.Provider value={value}>{children}</OfflineContext.Provider>;
 }

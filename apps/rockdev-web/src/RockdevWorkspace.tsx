@@ -110,7 +110,7 @@ import {UnifiedSearchResults} from "./UnifiedSearchResults.js";
 import {workspaceDisplayCatalog} from './workspace-map-layers.js';
 import {readWorkspaceLocation,writeWorkspaceLocation,type BrowseArchive,type BrowseMode,type BrowseSort,type MainView} from './workspace-location.js';
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
-import { RockdevOfflinePanel, type RockdevMapViewport } from "./RockdevOfflinePanel.js";
+import type { RockdevMapViewport } from "./RockdevOfflinePanel.js";
 import {TerrainProfileView} from './TerrainProfileView.js';
 import { TrailRoutingClient } from "./trail-routing-client.js";
 import {
@@ -156,7 +156,7 @@ const statePresentation: Record<RockdevPlaceLifecycle, { label: string; color: s
 ) as Record<RockdevPlaceLifecycle, { label: string; color: string }>;
 
 type WorkspaceView = "MAP" | "HIERARCHY";
-type TaskWorkspace="places"|"discovery"|"offline"|"administration";
+type TaskWorkspace="places"|"discovery"|"administration";
 const scanCoverageStorageKey='rockdev-scan-coverage-visible-v1';
 const EMPTY_OFFLINE_PLACES:RockdevPlaceV5[]=[];
 
@@ -165,7 +165,7 @@ function savedScanCoverageVisibility():boolean|undefined {
   catch{return undefined;}
 }
 function initialLocation(){const location=readWorkspaceLocation(new URL(window.location.href));return {
-  ...location,workspace:(location.panel??'places') as TaskWorkspace};}
+  ...location,workspace:location.panel==='offline'?'places':(location.panel??'places') as TaskWorkspace};}
 type CanvasMapTool = "BROWSE" | "PLACE_MARKER" | "ELEVATION" | "PROFILE" | "NAVIGATING" | "INSPECT" | "SCAN_CELLS";
 
 interface CreateFields {
@@ -856,7 +856,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return () => controller.abort();
   }, [offline.online, onBootstrap,reloadVersion]);
 
-  const activeMapSources=mapCatalog?.sources.filter(source=>source.sourceId==='ortofotos'&&raster.states.some(s=>s.id==='ortofotos'&&s.visible))??[];
   const visibleRasters=effectiveViewMode==='DGT_2D'?raster.layers.filter(layer=>raster.states.some(s=>s.id===layer.id&&s.visible&&s.opacity>0)&&
     layer.availability==='READY'&&(offline.online||layer.delivery==='IMMUTABLE')&&(!viewport||viewport.zoom>=layer.minimumZoom)):[];
   const osmAttribution=(osm.layers.trails&&osmTrails.length||osm.layers.pois&&osmPoisAvailable)?[{text:"© OpenStreetMap contributors",url:"https://www.openstreetmap.org/copyright"}]:[];
@@ -1174,8 +1173,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     } catch (error) { setError(error instanceof Error ? error.message : "Could not load this place"); }
   };
 
-  const canRenamePlace = (_place: RockdevPlaceV4) => offline.online ||
-    offline.unlocked&&offline.snapshot?.workspace.schemaVersion===11;
+  const canRenamePlace = (_place: RockdevPlaceV4) => offline.online;
 
   const submitPlaceDelete = async () => {
     const place = deletePlaceRecord;
@@ -1307,6 +1305,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </Card>
 
       {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={actionStatus} /> : null}
+      {!offline.online?<Alert className="rockdev-alert" type="warning" showIcon
+        message="Connection required for Rockdev actions"
+        description="Reconnect to refresh records and save changes. Any protected field draft stays on this device."
+        action={<Button onClick={()=>setReloadVersion(value=>value+1)}>Retry</Button>}/>:null}
       {createMutationId&&!createOpen?<Alert className="rockdev-alert" type="info" message={createdInline?"A saved boulder photo workspace is available":queuedInline?"Boulder creation is queued for sync":"A proposed place draft is retained"} action={<Button onClick={()=>setCreateOpen(true)}>{createdInline?"Resume photos and topos":queuedInline?"View queued boulder":"Resume place draft"}</Button>}/>:null}
       {positionTarget&&!positionOpen?<Alert className="rockdev-alert" type="info" message={`Position draft for ${positionTarget.name}`}
         action={<Button onClick={showPositionDraft}>Resume position</Button>}/>:null}
@@ -1318,8 +1320,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       {applicationUpdateAvailable || bootstrapContractMismatch || catalogContractMismatch ? (
         <Alert className="rockdev-alert" type="warning" showIcon message="Update Rockdev"
           description={applicationUpdateError ?? (offline.online
-            ? `${applicationUpdateAvailable ? "An update is ready for this page." : "This page cannot read the current Rockdev data."} Save any unfinished edits, then update. Saved offline work will be kept.`
-            : "Go online to update this page. Saved offline work will be kept.")}
+            ? `${applicationUpdateAvailable ? "An update is ready for this page." : "This page cannot read the current Rockdev data."} Save any unfinished edits, then update. Protected field drafts will be kept.`
+            : "Go online to update this page. Protected field drafts will be kept.")}
           action={<Button disabled={!offline.online} loading={applicationUpdating}
             onClick={() => void applyApplicationUpdate()}>Update Rockdev</Button>} />
       ) : null}
@@ -1487,7 +1489,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         <aside id="workspace-context" className="rockdev-tool-rail" aria-label="Workspace context" hidden={!panelOpen}>
           <nav className="workspace-panel-launcher" aria-label="Side panel sections">
             <Button type={workspace==='discovery'?'primary':'default'} onClick={()=>setWorkspace('discovery')}>Discovery</Button>
-            <Button type={workspace==='offline'?'primary':'default'} onClick={()=>setWorkspace('offline')}>Offline &amp; Sync</Button>
             {bootstrap?.capabilities.canAdmin?<Button type={workspace==='administration'?'primary':'default'} onClick={()=>setWorkspace('administration')}>Administration</Button>:null}
           </nav>
           {workspace==='places'?<Typography.Text type="secondary">Choose a section, or select a place or candidate.</Typography.Text>:null}
@@ -1595,7 +1596,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               {queuedReceiptStage === "FAILED" || queuedReceiptStage === "QUARANTINED" ? <Alert type="warning" message="This sync needs attention. Open Offline & Sync to inspect its receipt."/> : null}
               {syncedPlaceError ? <Alert type="warning" message={syncedPlaceError} action={<Button onClick={() => setSyncedPlaceRetry(value => value + 1)}>Try again</Button>}/> : null}
               <PhotoPicker draftKey={manualPhotosKey} disabled online={offline.online}/>
-              <Button onClick={()=>{setCreateOpen(false);setWorkspace('offline');setPanelOpen(true);}}>Open Offline &amp; Sync</Button>
+              <Button onClick={()=>setCreateOpen(false)}>Close</Button>
             </>:<>
             <section className="rockdev-tool-section create-location-card" aria-labelledby="create-location-title">
               <Typography.Title id="create-location-title" level={5}>
@@ -1664,7 +1665,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     description={parentCandidatesError} />
                 ) : null}
                 {createKind==='BOULDER'&&createMutationId?<PhotoPicker draftKey={manualPhotosKey}
-                  canAdd={offline.online?bootstrap?.capabilities.canAddPhoto===true:offline.unlocked} disabled={submitting} online={offline.online}/>:null}
+                  canAdd={offline.online&&bootstrap?.capabilities.canAddPhoto===true} disabled={submitting} online={offline.online}/>:null}
                 {createKind!=='BOULDER'&&pendingPhotos(manualPhotos).length?<Alert type="warning" message="Remove selected boulder photos before saving another place kind."
                   action={<Button onClick={()=>photoUploads.discard(manualPhotosKey)}>Remove photos</Button>}/>:null}
                 <Space wrap size="small">
@@ -1688,17 +1689,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             </>}
           </WorkspacePanel>
 
-          {workspace==='offline'?<><RockdevOfflinePanel
-                      {...(mapCatalog ? { mapCatalog } : {})}
-                      activeSourceIds={activeMapSources.map((source) => source.sourceId)}
-                      layerIds={raster.states.filter(s=>s.visible&&raster.catalog?.layers.some(l=>l.id===s.id&&l.offlineAllowed&&l.availability==="READY")).map(s=>s.id)}
-                      mapRevision={raster.catalog?.revision} sourceSha256={rasterSource}
-                      {...(viewport ? { viewport } : {})}
-                      onPortablePackMounted={(pack) => {
-                        setPortablePackRevision(pack.outerSha256);
-                        setMapCatalog(pack.manifest.plan.catalog);
-                      }}
-                    /></>:null}
           {workspace==='discovery'&&offline.online?<>                    <Space direction="vertical" className="site-detail-stack" size="small">
                       <DetectorReviewPanel
                         embedded

@@ -265,7 +265,14 @@ try {
   await setOffline(true);
   await eventually(()=>evaluate('navigator.onLine===false'));
   await evaluate(`(() => {const input=document.querySelector('textarea[id$="-DESCRIPTION"]');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Unsaved during network outage');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-  assert.equal(await evaluate(`sessionStorage.getItem('rockdev:field-draft:${problemId}:DESCRIPTION')?.includes('Unsaved during network outage')`),true);
+  await eventually(()=>evaluate(`new Promise(resolve=>{
+    const open=indexedDB.open('topomare-rockdev-connected-drafts-v1');
+    open.onerror=()=>resolve(false);
+    open.onsuccess=()=>{const db=open.result;
+      const get=db.transaction('drafts').objectStore('drafts').get('11111111-1111-4111-8111-111111111111:PROBLEM:${problemId}:DESCRIPTION');
+      get.onsuccess=()=>{resolve(Boolean(get.result?.ciphertext));db.close();};
+      get.onerror=()=>{resolve(false);db.close();};};
+  })`));
   await setOffline(false);
   await eventually(()=>evaluate('navigator.onLine===true'));
   if(playwrightPage)await playwrightPage.reload();else await cdp('Page.reload');

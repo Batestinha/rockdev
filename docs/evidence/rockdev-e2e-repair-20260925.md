@@ -53,3 +53,20 @@ The earlier integration sweep skipped native map publication and Google 3D datab
 - Release the API, web, and media gateway changes as immutable images from main only after the gates pass. Then perform the read-only production readiness, dependency latency, error-rate, projection-receipt, and host-pressure checks. The two-operator production smoke test is waived.
 
 Rockdev has not started image transfer, deployment, or other strongsidecar work while the concurrent assistant proposals and polls session's resource window is unknown. Local PostGIS work used a 1 GiB / 1 CPU cap and loopback access.
+
+## Connected release follow-up, 2026-09-25
+
+The operator confirmed there is no saved offline work. The browser now hides offline setup, the offline unlock fallback, map pack controls, and offline queue entry points. New v8 queue creation is rejected in the browser; the server v8 sync contract and old browser storage format remain in source. A failed Platform session check shows a connection-required screen with Retry.
+
+Collaborative place names and problem fields now write each draft to a separate AES-GCM encrypted IndexedDB journal bound to the signed-in actor, record, and field. The nonextractable browser key is stored by IndexedDB. A field write waits for the draft transaction to commit; an acknowledgement only clears the matching mutation. Restored drafts require a fresh lease and revision check. Storage failures and stale values remain visible. Lease-release failures after a network outage no longer cause an unhandled browser rejection.
+
+| Gate | Evidence |
+| --- | --- |
+| Connected draft store | `apps/rockdev-web/test/connected-draft-store.test.ts`: encrypted bytes, nonextractable key, module-restart recovery, account isolation, and old-ack safety passed. |
+| Actual editor process crash | Chromium `/tmp/rockdev-connected-draft-crash-20260925/chromium-EIABjj/report.json` and Firefox `/tmp/rockdev-connected-draft-crash-20260925/firefox-foXggS/report.json`: browser process killed with SIGKILL after the editor confirmed durable storage; same-profile restart restored the field, a fresh lease saved it once, and the acknowledged draft cleared. No browser exception. |
+| Browse failure and reconnect | Chromium `/tmp/rockdev-connected-browser-20260925/run-ntoTbg/report.json`, Firefox `/tmp/rockdev-connected-browser-20260925/run-nGyGb0/report.json`, mobile Chromium `/tmp/rockdev-connected-browser-20260925/run-snIcfl/report.json`: 15 checks per run; protected draft retained through a real network outage and reload, no uncaught browser error. |
+| Connected workspace and discovery | `/tmp/rockdev-connected-workspace-20260925/browser-CWrXz1/report.json` smoke and `/tmp/rockdev-connected-workspace-20260925/browser-NJpXb3/report.json` full run passed, including retired offline UI assertion. |
+| Web test, typecheck, production bundle | 238 tests in 57 files, web typecheck, and Vite production build passed. |
+| Pinned Mergin native version | `/tmp/rockdev-mergin-connected-20260925.json` passed against the exact CE image with disposable services, native GeoPackage changesets, stale push rejection, and source deletion evidence. |
+
+The combined native v6 service projection receipt/echo and exact-image Drawpile candidate/staged gate remain open. No Rockdev production release or strongsidecar write has occurred.
