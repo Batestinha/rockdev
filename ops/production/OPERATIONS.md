@@ -468,16 +468,15 @@ and v6 publisher inactive while the old field route is writable.
    image. Record the actual unresolved v5 count;
    the planning count of 75 is not an assertion about current production state.
 2. Freeze old Rockdev writes, the v5 publisher, offline batch publisher, place
-   command publisher, and direct human Mergin writes. Stop
-   `mergin-offline-publisher`; its Compose service now requires the explicit
-   `legacy-field-writers` profile. Wait for zero in-flight commands and batches.
+   command publisher, and direct human Mergin writes. Stop the old
+   `mergin-offline-publisher` process. Wait for zero in-flight commands and batches.
    Keep Rockdev read only through the baseline and supersession steps.
 3. Set `ROCKDEV_COLLABORATION_CUTOVER_FREEZE_CONFIRMED=1` only after the freeze.
    Run `rockdev_compose run --rm --no-deps -e ROCKDEV_COLLABORATION_CUTOVER_FREEZE_CONFIRMED=1 migrate scripts/collaboration-cutover.ts enqueue-baseline`.
-   Start the v6 publisher with `rockdev_compose up -d mergin-service-projection-publisher`;
-   its dependency automatically creates and verifies the native Rockdev projection service
-   account from a short Platform credential lease. No human Mergin account is needed for
-   Rockdev editing. Keep the old publisher stopped. Repeat `audit`
+   Run `rockdev_compose --profile service-writer-provision run --rm mergin-service-writer-provision`
+   to verify the native Rockdev projection service account from a short Platform credential lease.
+   Start the v6 publisher with `rockdev_compose up -d mergin-offline-publisher`.
+   No human Mergin account is needed for Rockdev editing. Repeat `audit`
    until `missingVerifiedV6` and `missingRetiredV6Tombstones` are zero and no
    v6 publication is in flight.
 4. Run the same one-shot operator command with `supersede-v5` in place of

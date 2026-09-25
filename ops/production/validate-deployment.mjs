@@ -25,7 +25,7 @@ const steadyServices = [
   "media-gateway", "media-retention-worker",
   "mergin-database", "mergin-redis", "mergin-server", "mergin-web", "mergin-celery-worker",
   "mergin-celery-beat", "mergin-intake-worker", "mergin-attachment-worker",
-  "mergin-service-projection-publisher",
+  "mergin-offline-publisher",
   "drawpile-web", "drawpile-server", "drawpile-command-agent", "drawpile-outbox-worker",
   "recording-provider",
 ];
@@ -81,7 +81,7 @@ const equalSecretGroups = [
   ["mergin_operator_credential", "mergin_operator_credential_backend"],
 ];
 const distinctSecretGroups = [
-  ["platform_client_secret", "mergin_command_intake_client_secret", "mergin_command_publisher_client_secret",
+  ["platform_client_secret", "mergin_command_intake_client_secret",
     "rockdb_evidence_token", "drawpile_export_producer_token",
     "media_service_token", "media_retention_token", "media_mergin_import_token",
     "media_mergin_promotion_token", "media_drawpile_export_token", "media_drawpile_read_token",
@@ -151,6 +151,7 @@ function composeProfileArguments(dgtEnabled, collaborationEnabled = false, legac
   return [
     "--profile", "operator",
     "--profile", "heavy",
+    "--profile", "service-writer-provision",
     ...(collaborationEnabled ? ["--profile", "collaboration"] : []),
     ...(legacyFieldWritersEnabled ? ["--profile", "legacy-field-writers"] : []),
     ...(dgtEnabled ? ["--profile", dgtAcquisitionProfile] : []),
@@ -273,13 +274,8 @@ export function validateMerginCommandWorkers(model,environment) {
     "mergin_command_authority_api_flag_mismatch");
   for(const [name,id,secret] of [
     ["mergin-intake-worker","topomare-rockdev-command-intake","mergin_command_intake_client_secret"],
-    ["mergin-offline-publisher","topomare-rockdev-command-publisher","mergin_command_publisher_client_secret"],
   ]) {
     const service=model.services?.[name],config=service?.environment;
-    if(name==="mergin-offline-publisher"&&!service){
-      invariant(enabled==="false","legacy_mergin_command_publisher_requires_disabled_flag");
-      continue;
-    }
     invariant(config?.ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED===enabled&&config.ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_ID===id&&
       config.ROCKDEV_MERGIN_COMMAND_PLATFORM_ORIGIN===requireEnvironment(environment,"ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN")&&
       config.ROCKDEV_MERGIN_COMMAND_PLATFORM_OIDC_ISSUER===requireEnvironment(environment,"ROCKDEV_PLATFORM_OIDC_ISSUER")&&
@@ -375,14 +371,18 @@ export function validateRenderedCompose(
     (api.secrets ?? []).every((secret) => secret.target !== "mergin-browser-session-credential"),
     "retired_mergin_browser_handoff_present",
   );
-  const offlinePublisher = model.services["mergin-service-projection-publisher"];
+  const offlinePublisher = model.services["mergin-offline-publisher"];
   const serviceWriterProvision = model.services["mergin-service-writer-provision"];
   invariant(serviceWriterProvision?.command?.[0] === "scripts/provision-mergin-service-writer.ts" &&
     hasExactValues(serviceNetworks(serviceWriterProvision),["egress","mergin-backend"]) &&
     hasExactValues((serviceWriterProvision.secrets ?? []).map(secret=>secret.source),
       ["mergin_provisioning_manifest","mergin_operator_credential","platform_client_secret_operator"]) &&
-    offlinePublisher.depends_on?.["mergin-service-writer-provision"]?.condition ===
-      "service_completed_successfully", "mergin_service_writer_provisioning_invalid");
+    hasExactValues(serviceWriterProvision.profiles,["service-writer-provision"]),
+    "mergin_service_writer_provisioning_invalid");
+  invariant(offlinePublisher.command?.[1] ===
+    "services/api/dist/rockdev/mergin-service-projection-main.js" &&
+    offlinePublisher.profiles === undefined,
+    "mergin_service_projection_publisher_entrypoint_invalid");
   invariant(
     JSON.stringify(serviceNetworks(offlinePublisher).sort()) ===
       JSON.stringify(["backend", "egress", "mergin-http"]),
@@ -658,8 +658,7 @@ export function validateRenderedCompose(
     secretNames.push(secret.name);
     secretFiles.push(secret.file);
   }
-  const expectedSecretCount = (dgtEnabled ? 72 : 70) +
-    (model.services?.["mergin-offline-publisher"] ? 1 : 0);
+  const expectedSecretCount = dgtEnabled ? 72 : 70;
   invariant(secretNames.length === expectedSecretCount &&
     new Set(secretNames).size === secretNames.length &&
     new Set(secretFiles).size === secretFiles.length, "secret_files_not_distinct");

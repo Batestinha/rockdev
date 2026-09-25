@@ -779,9 +779,10 @@ services:
 
   mergin-offline-publisher:
     <<: *runtime
-    profiles: [legacy-field-writers]
-    image: ${ROCKDEV_MERGIN_OFFLINE_PUBLISHER_IMAGE:?set a digest-pinned offline publisher image}
+    image: ${ROCKDEV_MERGIN_OFFLINE_PUBLISHER_IMAGE:?set a digest-pinned publisher image}
+    command: [node, services/api/dist/rockdev/mergin-service-projection-main.js]
     mem_limit: 512m
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777"]
     environment:
       ROCKDEV_MERGIN_OFFLINE_DATABASE_URL_FILE: /run/secrets/database-url
       ROCKDEV_MERGIN_OFFLINE_ORIGIN: http://mergin-server:5000
@@ -791,11 +792,6 @@ services:
       ROCKDEV_MERGIN_OFFLINE_PLATFORM_CLIENT_SECRET_FILE: /run/secrets/platform-client-secret
       ROCKDEV_MERGIN_OFFLINE_POLL_INTERVAL_MS: "5000"
       ROCKDEV_MERGIN_OFFLINE_RECOVERY_SECONDS: "300"
-      ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED: ${ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED:-false}
-      ROCKDEV_MERGIN_COMMAND_PLATFORM_ORIGIN: ${ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN:?set Platform origin}
-      ROCKDEV_MERGIN_COMMAND_PLATFORM_OIDC_ISSUER: ${ROCKDEV_PLATFORM_OIDC_ISSUER:?set canonical issuer}
-      ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_ID: topomare-rockdev-command-publisher
-      ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_SECRET_FILE: /run/secrets/command-client-secret
     secrets:
       - <<: *node-secret
         source: mergin_worker_database_url
@@ -803,20 +799,18 @@ services:
       - <<: *node-secret
         source: platform_client_secret
         target: platform-client-secret
-      - <<: *node-secret
-        source: mergin_command_publisher_client_secret
-        target: command-client-secret
     networks: [backend, mergin-http, egress]
     depends_on:
       database: { condition: service_healthy }
       mergin-server: { condition: service_healthy }
     healthcheck:
-      test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-mergin-offline-publisher-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
+      test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-mergin-service-projection-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
       interval: 30s
       timeout: 3s
       retries: 4
 
   mergin-service-writer-provision:
+    profiles: [service-writer-provision]
     image: ${ROCKDEV_OPERATOR_IMAGE:?set a digest-pinned operator image}
     pull_policy: always
     mem_limit: 512m
@@ -844,39 +838,6 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     restart: "no"
-
-  mergin-service-projection-publisher:
-    <<: *runtime
-    image: ${ROCKDEV_MERGIN_OFFLINE_PUBLISHER_IMAGE:?set a digest-pinned publisher image}
-    command: [node, services/api/dist/rockdev/mergin-service-projection-main.js]
-    mem_limit: 512m
-    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777"]
-    environment:
-      ROCKDEV_MERGIN_OFFLINE_DATABASE_URL_FILE: /run/secrets/database-url
-      ROCKDEV_MERGIN_OFFLINE_ORIGIN: http://mergin-server:5000
-      ROCKDEV_MERGIN_OFFLINE_PLATFORM_ORIGIN: ${ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN:?set Platform origin}
-      ROCKDEV_MERGIN_OFFLINE_PLATFORM_OIDC_ISSUER: ${ROCKDEV_PLATFORM_OIDC_ISSUER:?set canonical issuer}
-      ROCKDEV_MERGIN_OFFLINE_PLATFORM_CLIENT_ID: ${ROCKDEV_PLATFORM_SERVICE_OIDC_CLIENT_ID:-topomare-rockdev-api-service}
-      ROCKDEV_MERGIN_OFFLINE_PLATFORM_CLIENT_SECRET_FILE: /run/secrets/platform-client-secret
-      ROCKDEV_MERGIN_OFFLINE_POLL_INTERVAL_MS: "5000"
-      ROCKDEV_MERGIN_OFFLINE_RECOVERY_SECONDS: "300"
-    secrets:
-      - <<: *node-secret
-        source: mergin_worker_database_url
-        target: database-url
-      - <<: *node-secret
-        source: platform_client_secret
-        target: platform-client-secret
-    networks: [backend, mergin-http, egress]
-    depends_on:
-      database: { condition: service_healthy }
-      mergin-server: { condition: service_healthy }
-      mergin-service-writer-provision: { condition: service_completed_successfully }
-    healthcheck:
-      test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-mergin-service-projection-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
-      interval: 30s
-      timeout: 3s
-      retries: 4
 
   drawpile-web:
     <<: *runtime
@@ -1362,7 +1323,7 @@ services:
       api: { condition: service_healthy }
       media-retention-worker: { condition: service_healthy }
       mergin-intake-worker: { condition: service_healthy }
-      mergin-service-projection-publisher: { condition: service_healthy }
+      mergin-offline-publisher: { condition: service_healthy }
       mergin-attachment-worker: { condition: service_healthy }
       drawpile-command-agent: { condition: service_healthy }
       drawpile-outbox-worker: { condition: service_healthy }
@@ -1439,8 +1400,6 @@ secrets:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/platform-client-secret"
   mergin_command_intake_client_secret:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/mergin-command-intake-client-secret"
-  mergin_command_publisher_client_secret:
-    file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/mergin-command-publisher-client-secret"
   dgt_agent_platform_client_secret:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/dgt-agent-platform-client-secret"
   dgt_agent_machine_delegation:

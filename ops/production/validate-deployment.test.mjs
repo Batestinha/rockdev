@@ -67,8 +67,7 @@ test("production provisioning requires a service reader and accepts retired huma
 
 test("command workers require separate stage identities, secrets and matching enablement",()=>{
   const model={services:{api:{environment:{ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED:environment.get("ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")}}}};
-  for(const [name,id,secret] of [["mergin-intake-worker","topomare-rockdev-command-intake","mergin_command_intake_client_secret"],
-    ["mergin-offline-publisher","topomare-rockdev-command-publisher","mergin_command_publisher_client_secret"]]) {
+  for(const [name,id,secret] of [["mergin-intake-worker","topomare-rockdev-command-intake","mergin_command_intake_client_secret"]]) {
     model.services[name]={environment:{ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED:environment.get("ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED"),
       ROCKDEV_MERGIN_COMMAND_PLATFORM_ORIGIN:environment.get("ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN"),
       ROCKDEV_MERGIN_COMMAND_PLATFORM_OIDC_ISSUER:environment.get("ROCKDEV_PLATFORM_OIDC_ISSUER"),ROCKDEV_MERGIN_COMMAND_PLATFORM_CLIENT_ID:id,
@@ -93,13 +92,11 @@ test("command workers require separate stage identities, secrets and matching en
 
 test("collaboration publisher has only its database and Platform service credentials",()=>{
   const model=renderCompose(environmentPath.pathname,"rockdev",{collaborationEnabled:true});
-  const worker=model.services["mergin-service-projection-publisher"];
+  const worker=model.services["mergin-offline-publisher"];
   assert.ok(worker);
   assert.equal(worker.profiles,undefined);
-  assert.equal(model.services["mergin-offline-publisher"],undefined);
-  const staged=renderCompose(environmentPath.pathname,"rockdev",{legacyFieldWritersEnabled:true});
-  assert.deepEqual(staged.services["mergin-offline-publisher"].profiles,["legacy-field-writers"]);
-  assert.doesNotThrow(()=>validateRenderedCompose(staged,environment,{allowExample:true}));
+  assert.equal(model.services["mergin-service-projection-publisher"],undefined);
+  assert.equal(worker.command[1],"services/api/dist/rockdev/mergin-service-projection-main.js");
   assert.deepEqual(new Set(worker.secrets.map(secret=>secret.source)),
     new Set(["mergin_worker_database_url","platform_client_secret"]));
   assert.deepEqual(new Set(Object.keys(worker.networks)),new Set(["backend","mergin-http","egress"]));
@@ -111,12 +108,10 @@ test("collaboration publisher has only its database and Platform service credent
     new Set(["mergin_provisioning_manifest","mergin_operator_credential","platform_client_secret_operator"]));
   assert.equal(model.secrets.platform_client_secret_operator.file,
     "/etc/topomare/rockdev/secrets/operator/platform-client-secret");
-  assert.equal(worker.depends_on["mergin-service-writer-provision"].condition,
-    "service_completed_successfully");
+  assert.deepEqual(provisioning.profiles,["service-writer-provision"]);
   assert.deepEqual(model.services["release-readiness"].secrets.map(secret=>secret.source),
     ["api_database_url_operator"]);
-  assert.ok(model.services["release-readiness"].depends_on["mergin-service-projection-publisher"]);
-  assert.equal(model.services["release-readiness"].depends_on["mergin-offline-publisher"],undefined);
+  assert.ok(model.services["release-readiness"].depends_on["mergin-offline-publisher"]);
 });
 
 test("active client cutoff operator defaults to inspection and requires acknowledged bounded input", async () => {
