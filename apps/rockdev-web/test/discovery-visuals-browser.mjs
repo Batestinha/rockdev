@@ -227,7 +227,13 @@ try {
   await cdp("Emulation.setDeviceMetricsOverride", { width: 1400, height: 950, deviceScaleFactor: 1, mobile: false });
   await cdp("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
   await cdp("Page.navigate", { url: `${base}/${entry}` });
+  await settle(false, 0);
+  assert.equal(candidateRequests(), 0, "An unopened discovery layer must not load candidates");
+  await click('.rockdev-map-legend > summary');
+  await eventually(() => evaluate("document.querySelector('.rockdev-map-legend')?.open"));
+  await click(switchSelector);
   await settle(true, 3);
+  await click('.rockdev-map-legend > summary');
   assert.match((await facts()).message, /summary is unavailable/);
   await record("status-503-keeps-three-visible-candidates", true);
   await click('.rockdev-map-legend > summary');
@@ -261,13 +267,19 @@ try {
     await eventually(() => evaluate(`!![...document.querySelectorAll('.ant-alert')].find(a => a.querySelector('.ant-alert-message')?.textContent === 'Update Rockdev')`));
     const banner = await evaluate(`(() => { const a=[...document.querySelectorAll('.ant-alert')].find(a=>a.querySelector('.ant-alert-message')?.textContent==='Update Rockdev');
       return {text:a.innerText,button:[...a.querySelectorAll('button')].some(b=>b.textContent==='Update Rockdev'&&!b.disabled),body:document.body.innerText}; })()`);
-    assert(banner.button); assert.match(banner.text, /Saved offline work will be kept/);
+    assert(banner.button); assert.match(banner.text, /Protected field drafts will be kept/);
     assert(!/ZodError|invalid_literal|invalid_type|expected.*received/iu.test(banner.body), "Schema internals leaked into UI");
     await record(`${resource}-contract-mismatch-offers-friendly-update`, true);
     mismatch = undefined;
     if (resource === "catalog") await cdp("Page.reload", {ignoreCache:true});
     else await click('[aria-label="Refresh locations"]');
     await eventually(() => evaluate(`![...document.querySelectorAll('.ant-alert-message')].some(a=>a.textContent==='Update Rockdev')`));
+    if(resource==='catalog'){
+      await settle(false,0);
+      if(!(await evaluate("document.querySelector('.rockdev-map-legend')?.open")))
+        await click('.rockdev-map-legend > summary');
+      await click(switchSelector);
+    }
     await settle(true, 3);
     assert(await evaluate("![...document.querySelectorAll('.ant-alert-message')].some(a=>['Workspace unavailable','Rockdev request failed'].includes(a.textContent))"), "A recovered bootstrap must not leave a stale error alert");
   }

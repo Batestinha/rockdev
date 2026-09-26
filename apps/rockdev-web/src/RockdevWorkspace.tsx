@@ -372,7 +372,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [detectorStatus, setDetectorStatus] = useState<DiscoveryStatus>();
   const [detectorCandidates, setDetectorCandidates] = useState<DiscoveryMapMarker[]>([]);
   // Layer visibility is a user choice, independent of the optional global summary.
-  const [detectorEnabled, setDetectorEnabled] = useState(true);
+  const [detectorEnabled, setDetectorEnabled] = useState(false);
   const [detectorMinimumScore, setDetectorMinimumScore] = useState(0);
   const [visibleVectorKinds,setVisibleVectorKinds]=useState<MapVectorKind[]>(()=>[...mapVectorKinds]);
   const [visibleVectorStages,setVisibleVectorStages]=useState<MapVectorStage[]>(()=>[...mapVectorStages]);
@@ -407,7 +407,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[scanCoveragePreference]);
   const [coverageMode,setCoverageMode]=useState<DiscoveryCoverageMode>('COMBINED');
   const [coverageOpacity,setCoverageOpacity]=useState(1);
-  const discoveryProgress=useDiscoveryProgress(offline.online,active,viewport,scanCoverageVisible);
+  const discoveryProgress=useDiscoveryProgress(offline.online,active&&workspace==='discovery',viewport,scanCoverageVisible);
   const [rasterSource,setRasterSource]=useState<string>();
   const [rasterTileError,setRasterTileError]=useState<string>();
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);
@@ -670,9 +670,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   }, [mapCatalog]);
 
   useEffect(() => {
-    if (!offline.online) {
+    if (!offline.online || (workspace!=='discovery'&&!detectorEnabled&&!legendOpen)) {
       setDetectorStatus(undefined);
-      setDetectorCandidates([]);
+      if(!offline.online)setDetectorCandidates([]);
       setDetectorStatusError(undefined);
       return;
     }
@@ -688,7 +688,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       }
     });
     return () => controller.abort();
-  }, [detectorReloadVersion, offline.online, reloadVersion]);
+  }, [detectorReloadVersion, offline.online, reloadVersion, workspace, detectorEnabled, legendOpen]);
 
   useEffect(()=>{
     setSelectedDetectorCandidate(current=>current?.candidateId===selectedDetectorCandidateId?current:undefined);setDetectorDetailsError(undefined);
