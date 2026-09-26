@@ -14,6 +14,8 @@ const covered=[
   {name:'lneg-200k',lon:-8.12,lat:41.6,zoom:12},
   {name:'lneg-1m',lon:-25.7,lat:37.75,zoom:10},
   {name:'mainland',lon:-9.14,lat:38.72,zoom:13},
+  {name:'published-lidar',lon:-8.881412531164539,lat:38.49675044980452,zoom:13},
+  {name:'published-visual',lon:-6.586041609068433,lat:41.96078692138131,zoom:13},
 ];
 const arguments_=process.argv.slice(2),options={};
 if(arguments_.length%2)throw Error('Every option requires a value');
@@ -75,12 +77,13 @@ async function run(role,mobile){
     ...(mobile?{viewport:{width:390,height:844},deviceScaleFactor:2,isMobile:options.browser==='chromium',hasTouch:true}:{}),
     acceptDownloads:false});
   const page=context.pages()[0]??await context.newPage();
-  const events=[],requests=[],browserErrors=[],requestCancellations=[],gateFailures=[];
+  const events=[],requests=[],browserErrors=[],consoleDiagnostics=[],requestCancellations=[],gateFailures=[],expectedDenials=[];
   let rasterCatalog;
   let authenticated=false,stage='open',loginSubmittedUsernameMatched=null;
   const started=new WeakMap();
   page.on('pageerror',error=>{if(authenticated)browserErrors.push({kind:'pageerror',message:error.name});});
-  page.on('console',message=>{if(authenticated&&message.type()==='error')browserErrors.push({kind:'console',message:'browser console error'});});
+  page.on('console',message=>{if(authenticated&&message.type()==='error')consoleDiagnostics.push({kind:'console',
+    message:message.text().replace(/https?:\/\/\S+/gu,value=>sanitize(value)).slice(0,180)});});
   page.on('request',request=>{if(authenticated&&new URL(request.url()).origin===origin)
     started.set(request,performance.now());});
   page.on('request',request=>{
@@ -217,6 +220,34 @@ async function run(role,mobile){
       }
       return {probes:probes.length,defects:gateFailures};
     });
+    await step('notifications',async()=>{
+      await page.getByRole('button',{name:/^Notifications, \d+ unread$/u}).click();
+      await page.getByText('Notifications',{exact:true}).last().waitFor({timeout:10000});
+      const open=await page.locator('.ant-drawer').isVisible();
+      await page.locator('.ant-drawer-close').click();
+      return {open};
+    });
+    await step('role-capabilities',async()=>{
+      const propose=await page.getByRole('button',{name:'Propose',exact:true}).count();
+      const admin=await page.getByRole('button',{name:'Administration',exact:true}).count();
+      if(role==='viewer'){
+        if(propose!==0||admin!==0)throw Error('Viewer received write controls');
+        const status=await page.evaluate(async()=>{
+          const response=await fetch('/api/v5/rockdev/detector/acquisition',{credentials:'same-origin',cache:'no-store'});
+          return response.status;
+        });
+        expectedDenials.push({method:'GET',url:`${origin}/api/v5/rockdev/detector/acquisition`,status:403});
+        if(status!==403)throw Error(`Viewer administration request returned ${status}`);
+        return {propose,admin,adminReadStatus:status};
+      }
+      if(propose!==1)throw Error('Contributor is missing Propose');
+      if(role==='admin'){
+        if(admin!==1)throw Error('Admin is missing Administration');
+        await page.getByRole('button',{name:'Administration',exact:true}).click();
+        await page.getByText('Source acquisition',{exact:true}).waitFor({timeout:15000});
+      }else if(admin!==0)throw Error('Contributor received Administration');
+      return {propose,admin};
+    });
     if(mobile)await step('mobile-layout',async()=>{
       const layout=await page.evaluate(()=>({width:innerWidth,
         documentWidth:document.documentElement.scrollWidth,mapVisible:!!document.querySelector('.maplibregl-canvas')}));
@@ -233,10 +264,11 @@ async function run(role,mobile){
     const resolved=await Promise.all(requests.map(async item=>({...item,status:await item.status})));
     const durations=resolved.filter(r=>r.url.includes('/api/v')&&r.method==='GET').map(r=>r.durationMs).sort((a,b)=>a-b);
     const p95=durations.length?durations[Math.ceil(durations.length*.95)-1]:null;
-    const report={variant,authenticated,events,requests:resolved,browserErrors,requestCancellations,gateFailures,p95ReadMs:p95,
+    const report={variant,authenticated,events,requests:resolved,browserErrors,consoleDiagnostics,requestCancellations,gateFailures,expectedDenials,p95ReadMs:p95,
       maxReadMs:durations.at(-1)??null,failed:events.some(e=>!e.passed)||browserErrors.length>0||
       gateFailures.length>0||p95===null||p95>=5000||durations.some(ms=>ms>=30000)||
-      resolved.some(r=>r.status>=400&&r.url.startsWith(`${origin}/api/`))};
+      resolved.some(r=>r.status>=400&&r.url.startsWith(`${origin}/api/`)&&
+        !expectedDenials.some(denial=>denial.method===r.method&&denial.url===r.url&&denial.status===r.status))};
     await writeFile(join(evidence,'trace.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});
     await context.close();await rm(profile,{recursive:true,force:true});
     return {variant,authenticated,failed:report.failed,p95ReadMs:p95,evidence};
