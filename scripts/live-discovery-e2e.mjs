@@ -105,13 +105,13 @@ try{
     await page.getByText('Detection evidence',{exact:true}).click();
     const button=page.getByRole('button',{name:'Inspect source image'}).first();
     await button.waitFor({state:'visible',timeout:15000});await button.click();
-    await page.getByText('Candidate source is pinned',{exact:true}).waitFor({timeout:15000});
     const mapSummary=page.locator('summary').filter({hasText:'Map & layers'}).first();
     await mapSummary.waitFor({state:'visible',timeout:15000});
     if(!await mapSummary.evaluate(element=>element.parentElement?.open===true))await mapSummary.click();
     const rasterSummary=page.locator('summary').filter({hasText:'Raster maps'}).first();
     await rasterSummary.waitFor({state:'visible',timeout:15000});
     if(!await rasterSummary.evaluate(element=>element.parentElement?.open===true))await rasterSummary.click();
+    await page.getByText('Candidate source is pinned',{exact:true}).waitFor({timeout:15000});
     const row=page.locator('.raster-layer-row').filter({hasText:'Candidate source image'}).first();
     await row.waitFor({state:'visible',timeout:15000}).catch(async error=>{
       const diagnostic=await page.evaluate(()=>({details:[...document.querySelectorAll('details')].map(item=>({

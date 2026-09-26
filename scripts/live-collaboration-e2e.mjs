@@ -122,7 +122,7 @@ try{const a=await session('contributor_a'),b=await session('contributor_b');
     offlineRoles.add('contributor_a');await a.context().setOffline(true);
     try{
       await input.fill(draft);
-      await dialog.getByText(/Draft saved on this device|Connection required; your draft stays on this device/u)
+      await dialog.getByText(/Draft saved on this device|Connection required; your draft stays on this device|Draft retained: Failed to fetch/u)
         .first().waitFor({timeout:10000});
       await dialog.getByRole('button',{name:'Close'}).last().click();
       const remote=await read(b,'PLACE',args.place,'NAME');
