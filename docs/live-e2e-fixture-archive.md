@@ -1,0 +1,33 @@
+# Archive a completed live Rockdev E2E place
+
+The live browser suite creates a labeled direct Boulder with protected photos,
+Drawpile drawings, and audit receipts. The ordinary "delete mistaken place"
+action correctly refuses it because the media must be retained. After the
+Chromium, Firefox, and mobile gates finish, archive the test problem through
+the public app, then transition the Boulder to `BUSTED` through the authenticated
+contributor session. Refresh and confirm its active problem count is zero and
+its current revision is known.
+
+Migration `219_live_e2e_fixture_archive_receipts.sql` adds an immutable Rockdev
+archive receipt. Deploy it only through the signed source-bound operator image.
+The image-only command `scripts/archive-live-e2e-fixture.ts` accepts `plan` and
+`apply`. Both require the exact cohort UUID, Boulder UUID, creating Platform
+subject UUID, labeled name, and aggregate revision. `apply` also requires the
+SHA-256 printed by `plan`. Use the production `migrate` one-shot service with
+its signed operator image and owner database secret, overriding only its
+command. Keep the arguments and plan output in the private operator record.
+
+The command rejects any place that is not the exact direct `Rockdev E2E` record
+created by that subject, a BUSTED v2 Boulder, or already revision-matched. It
+also requires at least one retained protected photo and archived problem, no
+active problem or field/Drawpile editor lease, and no promotion or Catalog
+submission. It archives the Boulder without deleting the photo, drawing,
+Mergin, or audit records and commits the immutable receipt in the same
+transaction. It does not read the Platform database. A replay returns only the
+receipt for the same exact cohort and actor.
+
+After `apply`, check the archived place in Browse using an authenticated live
+session, refresh, and confirm its media and drawing receipts remain available
+through the archived view. Only then retire the machine test cohort through
+Platform's unattended E2E host runner. If any precondition fails, keep the
+fixture active for diagnosis; do not use direct SQL to bypass the procedure.

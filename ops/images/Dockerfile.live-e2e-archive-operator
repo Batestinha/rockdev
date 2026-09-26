@@ -1,0 +1,11 @@
+# syntax=docker/dockerfile:1.7
+ARG ROCKDEV_OPERATOR_BASE_IMAGE
+FROM ${ROCKDEV_OPERATOR_BASE_IMAGE}
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+COPY --chown=0:0 --chmod=0444 db/migrations/219_live_e2e_fixture_archive_receipts.sql \
+  /src/db/migrations/219_live_e2e_fixture_archive_receipts.sql
+COPY --chown=0:0 --chmod=0444 scripts/archive-live-e2e-fixture.ts \
+  /src/scripts/archive-live-e2e-fixture.ts
+LABEL org.opencontainers.image.revision="${ROCKDEV_SOURCE_COMMIT}" \
+  de.topomare.rockdev.source-tree="${ROCKDEV_SOURCE_TREE}"

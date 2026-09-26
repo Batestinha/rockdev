@@ -1,0 +1,15 @@
+# syntax=docker/dockerfile:1.7
+# Bind unchanged runtime bytes to a reviewed source and operator migration.
+ARG ROCKDEV_API_BASE_IMAGE
+ARG ROCKDEV_WEB_BASE_IMAGE
+FROM ${ROCKDEV_API_BASE_IMAGE} AS api
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision="${ROCKDEV_SOURCE_COMMIT}" \
+  de.topomare.rockdev.source-tree="${ROCKDEV_SOURCE_TREE}"
+
+FROM ${ROCKDEV_WEB_BASE_IMAGE} AS web
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+LABEL org.opencontainers.image.revision="${ROCKDEV_SOURCE_COMMIT}" \
+  de.topomare.rockdev.source-tree="${ROCKDEV_SOURCE_TREE}"

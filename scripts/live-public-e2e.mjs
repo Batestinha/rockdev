@@ -232,10 +232,11 @@ async function run(role,mobile){
       await writeFile(join(evidence,'raster-pixels.json'),JSON.stringify(probes,null,2)+'\n',{mode:0o600});
       for(const probe of probes){
         if(probe.layer==='lneg-geological-sheets'&&probe.point.startsWith('lneg-')&&
-          (!probe.opaquePixels&&!probe.partialPixels))
-          gateFailures.push(`LNEG has no decoded pixels at ${probe.point}`);
+          (probe.status!==200||probe.contentType!=='image/png'||
+            (!probe.opaquePixels&&!probe.partialPixels)))
+          gateFailures.push(`LNEG has no decoded PNG pixels at ${probe.point}`);
         if(probe.layer==='lneg-geological-sheets'&&probe.point==='transparent-gap'&&
-          (probe.status!==200||!probe.contentType?.startsWith('image/')||
+          (probe.status!==200||probe.contentType!=='image/png'||
             probe.opaquePixels>0||probe.partialPixels>0))
           gateFailures.push('LNEG gap returned an error or painted pixels');
         if(probe.layer==='ortofotos'&&probe.point==='mainland'&&
