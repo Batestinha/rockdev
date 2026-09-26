@@ -153,8 +153,11 @@ gdaladdo -q -r average /work/unit-geology.mbtiles 2 4 8 16 32
 pmtiles convert /work/unit-geology.mbtiles /work/unit-geology.pmtiles >/work/pmtiles-convert.log 2>&1
 pmtiles verify /work/unit-geology.pmtiles
 """
+    runtime = os.environ.get("ROCKDEV_CONTAINER_RUNTIME", "podman")
+    if runtime not in ("podman", "docker"):
+        raise ValueError("ROCKDEV_CONTAINER_RUNTIME must be podman or docker")
     with (work / "build.log").open("wb") as log:
-        subprocess.run(["podman", "run", "--rm", "--entrypoint", "sh", "-v", f"{work}:/work:z",
+        subprocess.run([runtime, "run", "--rm", "--entrypoint", "sh", "-v", f"{work}:/work:z",
                         image_name, "-c", script, "sh", image], check=True, timeout=3600,
                        stdout=log, stderr=subprocess.STDOUT)
     return archive

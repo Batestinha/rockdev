@@ -29,8 +29,21 @@ def prepare(code, sources, work_root, image):
     layer = LAYERS[code]
     directory = sources / code
     work = work_root / code
+    directory.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
     work.chmod(0o777)
+    layer_url = BASE + f"/{layer}?f=pjson"
+    layer_bytes = fetch(layer_url)
+    layer_data = json.loads(layer_bytes)
+    if layer_data.get("id") != layer or layer_data.get("name") != "Folha " + code:
+        raise ValueError("Official 1:200k geology layer identifies another sheet")
+    layer_path = directory / "official-geology-layer.json"
+    if layer_path.exists():
+        if layer_path.is_symlink() or layer_path.read_bytes() != layer_bytes:
+            raise ValueError("Retained official 1:200k geology layer changed")
+    else:
+        layer_path.write_bytes(layer_bytes)
+        layer_path.chmod(0o444)
     count_url = BASE + f"/{layer}/query?" + urllib.parse.urlencode({"where": "1=1", "returnCountOnly": "true", "f": "json"})
     expected = json.loads(fetch(count_url))["count"]
     if not 1 <= expected <= 16000:
@@ -79,7 +92,10 @@ json.dump({'polygonCount':len(polygons),'holeCount':sum(len(p.interiors) for p i
            'areaSquareDegrees':geometry.area,'sourceFeatureCount':len(value['features'])},
           open('/work/unit-footprint-report.json','w'))
 """
-    subprocess.run(["podman", "run", "--rm", "--entrypoint", "python3", "-v", f"{work}:/work:z",
+    runtime = os.environ.get("ROCKDEV_CONTAINER_RUNTIME", "podman")
+    if runtime not in ("podman", "docker"):
+        raise ValueError("ROCKDEV_CONTAINER_RUNTIME must be podman or docker")
+    subprocess.run([runtime, "run", "--rm", "--entrypoint", "/opt/geospatial/bin/python", "-v", f"{work}:/work:z",
                     image, "-c", script], check=True, timeout=1200)
     shutil.copyfile(work / "official-unit-footprint.geojson", directory / "official-unit-footprint.geojson")
     shutil.copyfile(work / "unit-footprint-report.json", directory / "unit-footprint-report.json")
