@@ -1,0 +1,39 @@
+# Use with compose.yaml for a one-shot, image-only LNEG raster import.
+# The manifest and immutable artifacts are staged in detector-data first.
+services:
+  lneg-raster-import:
+    image: ${ROCKDEV_OPERATOR_IMAGE:?set the signed operator image digest}
+    pull_policy: never
+    profiles: [operator]
+    user: "0:0"
+    command:
+      - scripts/import-lneg-raster-release.ts
+      - ${ROCKDEV_LNEG_RELEASE_MANIFEST:?set an absolute path inside detector-data}
+      - ${ROCKDEV_LNEG_RELEASE_SHA256:?set the reviewed manifest file SHA-256}
+    environment:
+      ROCKDEV_DATABASE_URL_FILE: /run/secrets/database-url
+      ROCKDEV_DISCOVERY_DATA_ROOT: /var/lib/rockdev-detector
+      NODE_OPTIONS: --max-old-space-size=768
+    secrets:
+      - source: owner_database_url
+        target: database-url
+        uid: "0"
+        gid: "0"
+        mode: 0600
+    volumes:
+      - type: volume
+        source: detector-data
+        target: /var/lib/rockdev-detector
+        read_only: true
+        volume: { nocopy: true }
+    networks: [backend, egress]
+    cpus: 1.0
+    mem_limit: 1g
+    memswap_limit: 2g
+    pids_limit: 64
+    read_only: true
+    tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"]
+    cap_drop: [ALL]
+    cap_add: [DAC_READ_SEARCH]
+    security_opt: ["no-new-privileges:true"]
+    restart: "no"
