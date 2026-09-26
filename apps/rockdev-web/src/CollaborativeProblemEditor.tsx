@@ -9,7 +9,7 @@ type Key="PROBLEM_NAME"|"GRADE_VALUE"|"DESCRIPTION"|"CHARACTERISTIC_LANDING"|
   "CHARACTERISTIC_HIGHBALL"|"CHARACTERISTIC_TIDE_DEPENDENT";
 type State={value:unknown;status:"idle"|"focused"|"saving"|"saved"|"locked"|"stale"|"revoked"|"offline";
   message?:string|undefined;current?:unknown;currentRevision?:number|undefined};
-type Slot={lease?:LeaseState|undefined;focused:boolean;timer?:number|undefined;pendingId?:string|undefined;pendingValue?:unknown;
+type Slot={lease?:LeaseState|undefined;recoveryLeaseId?:string|undefined;focused:boolean;timer?:number|undefined;pendingId?:string|undefined;pendingValue?:unknown;
   saving:boolean;inFlight?:Promise<void>|undefined;saveDone?:Promise<void>|undefined;blocked:boolean;revision?:number|undefined;
   durable?:Promise<boolean>|undefined};
 const keys:Key[]=["PROBLEM_NAME","GRADE_VALUE","DESCRIPTION","CHARACTERISTIC_LANDING",
@@ -49,6 +49,7 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
           if(!draft)continue;
           const slot=slots.current[key];
           slot.pendingId=draft.mutationId;slot.pendingValue=draft.value;slot.revision=draft.baseRevision;
+          slot.recoveryLeaseId=draft.leaseId;
           update(key,{value:draft.value,status:"offline",message:"Draft saved on this device; focus to review and save"});
         }
         setHydrated(true);
@@ -60,7 +61,8 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
 
   const persist=useCallback((key:Key,value:unknown,baseRevision:number|undefined,mutationId:string)=>{
     const slot=slots.current[key];
-    const draft:ConnectedFieldDraft={value,baseRevision,mutationId};
+    const draft:ConnectedFieldDraft={value,baseRevision,mutationId,
+      leaseId:slot.lease?.leaseId??slot.recoveryLeaseId};
     const durable=saveConnectedDraft(journalTarget(key),draft).then(()=>{
       if(alive.current&&slot.pendingId===mutationId)update(key,{message:"Draft saved on this device"});
       return true;
@@ -134,9 +136,10 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
     const slot=slots.current[key];slot.focused=true;
     if(!offline.online){update(key,{status:"offline",message:"Connection required; your draft stays on this device"});return;}
     try{
-      const lease=await focusField(target(key),slot.lease?.leaseId);
+      const lease=await focusField(target(key),slot.lease?.leaseId??slot.recoveryLeaseId);
       if(!slot.focused){void releaseField(target(key),lease.leaseId).catch(()=>undefined);return;}
       slot.lease=lease;
+      slot.recoveryLeaseId=lease.leaseId;
       const current=await readField(target(key));
       if(!slot.focused)return;
       if(slot.pendingValue!==undefined && slot.revision!==current.fieldRevision){

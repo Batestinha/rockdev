@@ -13,6 +13,7 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
   const [status,setStatus]=useState("Checking protected drafts…");
   const [current,setCurrent]=useState<{value:string;revision:number}>();
   const lease=useRef<LeaseState|undefined>(undefined);
+  const recoveryLeaseId=useRef<string|undefined>(undefined);
   const revision=useRef<number|undefined>(undefined);
   const timer=useRef<number|undefined>(undefined);
   const pending=useRef<{id:string;value:string}|undefined>(undefined);
@@ -33,6 +34,7 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
           if(typeof draft.value!=="string")throw new Error("The protected name draft has an invalid value");
           setName(draft.value);latest.current=draft.value;
           revision.current=draft.baseRevision;
+          recoveryLeaseId.current=draft.leaseId;
           pending.current={id:draft.mutationId,value:draft.value};
           setStatus("Draft saved on this device; focus to review and save");
         }else setStatus("Focus the name to edit it");
@@ -41,7 +43,8 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
     return()=>{active=false;};
   },[offline.actorId,placeId]);
   const persist=(value:string,baseRevision:number|undefined,id:string)=>{
-    const result=saveConnectedDraft(journalTarget,{value,baseRevision,mutationId:id}).then(()=>{
+    const result=saveConnectedDraft(journalTarget,{value,baseRevision,mutationId:id,
+      leaseId:lease.current?.leaseId??recoveryLeaseId.current}).then(()=>{
       if(pending.current?.id===id)setStatus("Draft saved on this device");
       return true;
     }).catch(error=>{
@@ -102,9 +105,10 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
   const onFocus=async()=>{
     focused.current=true;
     if(!offline.online){setStatus("Connection required; your draft stays on this device");return;}
-    try{const acquired=await focusField(target,lease.current?.leaseId);
+    try{const acquired=await focusField(target,lease.current?.leaseId??recoveryLeaseId.current);
       if(!focused.current){void releaseField(target,acquired.leaseId).catch(()=>undefined);return;}
       lease.current=acquired;
+      recoveryLeaseId.current=acquired.leaseId;
       const saved=await readField(target);
       if(!focused.current)return;
       if(pending.current&&revision.current!==saved.fieldRevision){

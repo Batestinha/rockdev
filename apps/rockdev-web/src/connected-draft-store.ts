@@ -6,6 +6,7 @@ export interface ConnectedFieldDraft {
   value: unknown;
   baseRevision?: number | undefined;
   mutationId: string;
+  leaseId?: string | undefined;
 }
 
 export interface ConnectedFieldTarget {
@@ -112,7 +113,9 @@ export async function readConnectedDraft(target: ConnectedFieldTarget): Promise<
   const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: new Uint8Array(record.iv),
     additionalData: new TextEncoder().encode(id) }, await deviceKey(db), record.ciphertext);
   const draft = JSON.parse(new TextDecoder().decode(plaintext)) as ConnectedFieldDraft;
-  if (!draft || typeof draft.mutationId !== "string" || draft.mutationId !== record.mutationId || !("value" in draft)) {
+  if (!draft || typeof draft.mutationId !== "string" || draft.mutationId !== record.mutationId || !("value" in draft)
+    || (draft.leaseId !== undefined && (typeof draft.leaseId !== "string"
+      || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(draft.leaseId)))) {
     throw new Error("The saved Rockdev draft is damaged; it has been retained for recovery");
   }
   return draft;

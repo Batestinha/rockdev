@@ -34,18 +34,20 @@ function clean(url){try{const value=new URL(url,origin);return value.origin+valu
 const browserType=args.browser==='firefox'?firefox:chromium;
 const sharedName=`Rockdev E2E shared boulder ${args.place.slice(0,8)} ${crypto.randomUUID().slice(0,6)}`;
 const sharedDescription=`ROCKDEV E2E TEST ROUTE. Shared edit by contributor_b on ${args.place.slice(0,8)} ${crypto.randomUUID().slice(0,6)}.`;
-const sessions=[],events=[],requests=[],errors=[],expectedInterruptions=[];
+const sessions=[],events=[],requests=[],errors=[],expectedInterruptions=[],offlineRoles=new Set(),offlineRequests=new WeakSet();
 async function session(role){const profile=join(args.output,`.profile-${role}`);
   const context=await browserType.launchPersistentContext(profile,{headless:true,
     ...(args.browser==='chromium'?{executablePath:'/usr/bin/chromium-browser',args:['--no-sandbox','--disable-dev-shm-usage']}:{}),
     viewport:{width:1440,height:900}}),page=context.pages()[0]??await context.newPage();
   sessions.push({context,profile});let authenticated=false;const starts=new WeakMap();
   page.on('pageerror',error=>{if(authenticated)errors.push({role,kind:'pageerror',name:error.name});});
-  page.on('request',request=>{if(authenticated&&request.url().startsWith(origin))starts.set(request,performance.now());});
+  page.on('request',request=>{if(authenticated&&request.url().startsWith(origin))starts.set(request,performance.now());
+    if(offlineRoles.has(role))offlineRequests.add(request);});
   page.on('requestfinished',async request=>{const start=starts.get(request);if(start!==undefined)
     requests.push({role,url:clean(request.url()),method:request.method(),status:await request.response().then(r=>r?.status()??null,()=>null),durationMs:Math.round(performance.now()-start)});});
   page.on('requestfailed',request=>{if(authenticated){const url=clean(request.url());
-    if(expectedInterruptions.some(item=>item.role===role&&item.url===url))return;
+    if(offlineRoles.has(role)||offlineRequests.has(request)){
+      expectedInterruptions.push({role,url,kind:'requestfailed'});return;}
     if(!/(?:ERR_ABORTED|NS_BINDING_ABORTED)/u.test(request.failure()?.errorText??''))errors.push({role,kind:'requestfailed',url});}});
   const c=await credential(role);await page.goto(origin,{waitUntil:'domcontentloaded',timeout:30000});
   await page.locator('a[href*="/platform-api/v1/auth/login"]').first().click();
@@ -105,9 +107,44 @@ try{const a=await session('contributor_a'),b=await session('contributor_b');
     const field=await read(a,'PROBLEM',args.problem,'DESCRIPTION');
     if(field.body?.value!==description)throw Error('Other contributor did not see saved description');
     return {description,projection:field.body.projection};});
+  await step(a,'interrupted-name-draft-recovers',async()=>{
+    await openPlace(a);
+    await a.getByRole('button',{name:'Rename',exact:true}).click();
+    const dialog=a.getByRole('dialog',{name:'Rename boulder'}),input=dialog.getByRole('textbox',{name:'Place name'});
+    await input.click();await dialog.getByText('Editing',{exact:true}).waitFor({timeout:15000});
+    const draft=`Rockdev E2E recovered boulder ${args.place.slice(0,8)} ${crypto.randomUUID().slice(0,6)}`;
+    offlineRoles.add('contributor_a');await a.context().setOffline(true);
+    try{
+      await input.fill(draft);
+      await dialog.getByText(/Draft saved on this device|Connection required; your draft stays on this device/u)
+        .first().waitFor({timeout:10000});
+      await dialog.getByRole('button',{name:'Close'}).last().click();
+      const remote=await read(b,'PLACE',args.place,'NAME');
+      if(remote.status!==200||remote.body?.value!==sharedName)
+        throw Error('Interrupted draft changed server state before reconnection');
+    }finally{await a.context().setOffline(false);offlineRoles.delete('contributor_a');}
+    await openPlace(a);
+    await a.getByRole('button',{name:'Rename',exact:true}).click();
+    const resumed=a.getByRole('dialog',{name:'Rename boulder'}),nameInput=resumed.getByRole('textbox',{name:'Place name'});
+    await a.waitForFunction(value=>document.querySelector('input[aria-label="Place name"]')?.value===value,draft,{timeout:15000});
+    await nameInput.click();
+    await resumed.getByText('Saved · Mergin projection pending').waitFor({timeout:30000});
+    await resumed.getByRole('button',{name:'Close'}).last().click();
+    let verified=null;
+    for(let attempt=0;attempt<30;attempt++){
+      const field=await read(b,'PLACE',args.place,'NAME');
+      if(field.status===200&&field.body?.value===draft&&field.body.projection==='VERIFIED'){
+        verified=field.body;break;}
+      await b.waitForTimeout(1000);
+    }
+    if(!verified)throw Error('Recovered draft did not persist and reach Mergin VERIFIED');
+    await openPlace(b);
+    await b.getByText(draft,{exact:true}).first().waitFor({timeout:15000});
+    return {draftRestored:true,serverValue:draft,projection:verified.projection,fieldRevision:verified.fieldRevision};
+  });
 }catch(error){events.push({name:'fatal',passed:false,error:String(error?.message??error).slice(0,250)});}
 finally{for(const {context,profile} of sessions){await context.close();await rm(profile,{recursive:true,force:true});}
-  const unexpected=requests.filter(r=>r.status>=400&&!expectedInterruptions.some(i=>i.role===r.role&&i.url===r.url));
+  const unexpected=requests.filter(r=>r.status>=400&&!expectedInterruptions.some(i=>i.kind==='response'&&i.role===r.role&&i.url===r.url));
   const report={browser:args.browser,events,requests,errors,expectedInterruptions,unexpected,
     failed:events.some(e=>!e.passed)||errors.length>0||unexpected.length>0};
   await writeFile(join(args.output,'trace.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});
