@@ -4,6 +4,6 @@ FROM ${ROCKDEV_OPERATOR_BASE_IMAGE}
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 COPY --chown=0:0 --chmod=0444 db/migrations/218_photo_replacement_line_lock_privilege.sql \
-  /app/db/migrations/218_photo_replacement_line_lock_privilege.sql
+  /src/db/migrations/218_photo_replacement_line_lock_privilege.sql
 LABEL org.opencontainers.image.revision="${ROCKDEV_SOURCE_COMMIT}" \
   de.topomare.rockdev.source-tree="${ROCKDEV_SOURCE_TREE}"
