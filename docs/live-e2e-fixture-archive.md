@@ -4,9 +4,11 @@ The live browser suite creates a labeled direct Boulder with protected photos,
 Drawpile drawings, and audit receipts. The ordinary "delete mistaken place"
 action correctly refuses it because the media must be retained. After the
 Chromium, Firefox, and mobile gates finish, archive the test problem through
-the public app, then transition the Boulder to `BUSTED` through the authenticated
-contributor session. Refresh and confirm its active problem count is zero and
-its current revision is known.
+the public app. Then run `scripts/live-e2e-fixture-stage.mjs` with the private
+cohort directory, contributor role, Boulder ID, browser, and new evidence
+directory. It completes the public Platform login and stage transition to
+`BUSTED`, then refreshes and confirms the stage and standalone placement.
+Confirm its active problem count is zero and record its current revision.
 
 Migration `219_live_e2e_fixture_archive_receipts.sql` adds an immutable Rockdev
 archive receipt. Deploy it only through the signed source-bound operator image.

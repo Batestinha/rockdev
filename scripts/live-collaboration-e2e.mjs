@@ -65,7 +65,13 @@ async function step(page,name,fn){const started=performance.now();let detail,pas
     events.push({name,passed,durationMs:Math.round(performance.now()-started),url:clean(page.url()),screenshot:file,
       ...(screenshotError?{screenshotError}:{}),detail});}}
 async function openPlace(page,tab='overview'){await page.goto(`${origin}/?view=map&place=${args.place}&tab=${tab}`,{waitUntil:'domcontentloaded'});
-  await page.getByRole('tab',{name:tab==='media'?'Photos & Topos':'Overview'}).waitFor({timeout:30000});}
+  const selected=page.getByRole('tab',{name:tab==='media'?'Photos & Topos':'Overview'});
+  try{await selected.waitFor({timeout:12000});}
+  catch(error){
+    const retry=page.getByRole('button',{name:'Retry connection'});
+    if(!await retry.isVisible())throw error;
+    await retry.click();await selected.waitFor({timeout:30000});
+  }}
 async function read(page,kind,id,key){return page.evaluate(async({kind,id,key})=>{
   const response=await fetch(`/api/v11/rockdev/collaboration/${kind}/${id}/${key}`,{credentials:'same-origin',cache:'no-store'});
   return {status:response.status,body:await response.json().catch(()=>null)};},{kind,id,key});}

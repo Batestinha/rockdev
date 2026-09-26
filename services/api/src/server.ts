@@ -1,4 +1,5 @@
 import { registerMapLayerRoutes } from "./rockdev/map-layer-routes.js";
+import { LnegOgcUnavailableError } from "./rockdev/lneg-ogc-coverage.js";
 import { nationalCoverageStatus } from "./rockdev/national-coverage-status.js";
 import { Google3DLoadService } from "./rockdev/google-3d-load-service.js";
 import { NationalRawAssetsService } from "./rockdev/national-raw-assets-service.js";
@@ -453,6 +454,8 @@ export function createServer(input: {
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
     if(error instanceof ZodError)return reply.code(400).send({error:"invalid_request",issues:error.issues});
+    if(error instanceof LnegOgcUnavailableError)return reply.code(503).header('retry-after','60')
+      .send({error:error.code});
     if(error instanceof RockdevMediaGatewayError)return reply.code(503).header("retry-after","2")
       .send({error:error.code,message:error.message,retryable:true});
     if (error instanceof CollaborationError) return reply.code(error.code==="field_locked"?423:

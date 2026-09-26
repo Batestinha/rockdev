@@ -15,6 +15,9 @@ export function lnegCollectionId(scale:LnegScale){
 }
 export interface CoverageFeature {unit:LnegUnit;geometry:z.infer<typeof RockdevGeoJsonAreaSchema>;bounds:[number,number,number,number]}
 export interface Coverage {observedAt:string;features:CoverageFeature[]}
+export class LnegOgcUnavailableError extends Error {
+  readonly code='lneg_ogc_unavailable';
+}
 const Feature=z.object({type:z.literal('Feature'),id:z.union([z.string(),z.number()]),
   geometry:RockdevGeoJsonAreaSchema,properties:z.record(z.unknown())}).passthrough();
 const FeaturePage=z.object({type:z.literal('FeatureCollection'),features:z.array(Feature).max(1001),
@@ -69,6 +72,9 @@ async function boundedBytes(response:Response,maximum:number){
 type Fetch=typeof fetch;
 export class LnegOgcCoverage {
   private readonly cache=new Map<string,{until:number;value:Promise<Coverage>}>();
+  private unavailableUntil=0;
+  private activeCoverageRequests=0;
+  private readonly waitingCoverageRequests:Array<()=>void>=[];
   constructor(private readonly request:Fetch=fetch){}
   async forBounds(raw:unknown,scale:LnegScale):Promise<Coverage>{
     const bounds=LnegBoundsSchema.parse(raw),collection=COLLECTIONS.find(c=>c.scale===scale);
@@ -144,9 +150,7 @@ export class LnegOgcCoverage {
     for(let pageNumber=0;pageNumber<16;pageNumber++){
       if(!allowed(url,collectionId)||seen.has(url.href))throw Error('LNEG OGC pagination left its allowlist');
       seen.add(url.href);
-      const response=await this.request(url,{redirect:'error',headers:{accept:'application/geo+json, application/json'},
-        signal:AbortSignal.timeout(12000)});
-      const page=await boundedJson(response);observedAt=page.timeStamp??new Date().toISOString();
+      const page=await this.coveragePage(url);observedAt=page.timeStamp??new Date().toISOString();
       for(const raw of page.features)features.push(asFeature(raw,scale,collectionId));
       if(features.length>16000)throw Error('LNEG OGC feature budget exceeded');
       const next=page.links?.find(link=>link.rel==='next');
@@ -154,6 +158,39 @@ export class LnegOgcCoverage {
       url=new URL(next.href,url);
     }
     throw Error('LNEG OGC pagination exceeded 16 pages');
+  }
+  private async coveragePage(url:URL){
+    if(Date.now()<this.unavailableUntil)
+      throw new LnegOgcUnavailableError('LNEG OGC API is temporarily unavailable');
+    // Browser pan and zoom can open dozens of distinct tile requests. Keep a
+    // failing upstream from multiplying 12-second requests across the host.
+    if(this.activeCoverageRequests>=12){
+      if(this.waitingCoverageRequests.length>=256)
+        throw new LnegOgcUnavailableError('LNEG OGC API coverage request capacity reached');
+      await new Promise<void>(resolve=>this.waitingCoverageRequests.push(resolve));
+      if(Date.now()<this.unavailableUntil)
+        throw new LnegOgcUnavailableError('LNEG OGC API is temporarily unavailable');
+    }
+    this.activeCoverageRequests++;
+    try{
+      const response=await this.request(url,{redirect:'error',headers:{accept:'application/geo+json, application/json'},
+        signal:AbortSignal.timeout(12000)});
+      if(response.status===429||response.status>=500){
+        await response.body?.cancel().catch(()=>undefined);
+        this.unavailableUntil=Date.now()+60000;
+        while(this.waitingCoverageRequests.length)this.waitingCoverageRequests.shift()?.();
+        throw new LnegOgcUnavailableError(`LNEG OGC API returned ${response.status}`);
+      }
+      return await boundedJson(response);
+    }catch(error){
+      if(error instanceof LnegOgcUnavailableError)throw error;
+      if(error instanceof Error&&(error.name==='TimeoutError'||error.name==='TypeError')){
+        this.unavailableUntil=Date.now()+60000;
+        while(this.waitingCoverageRequests.length)this.waitingCoverageRequests.shift()?.();
+        throw new LnegOgcUnavailableError(`LNEG OGC API ${error.name==='TimeoutError'?'timed out':'could not be reached'}`);
+      }
+      throw error;
+    }finally{this.activeCoverageRequests--;this.waitingCoverageRequests.shift()?.();}
   }
 }
 /** Tiles, context and viewport legends share one five-minute coverage cache. */

@@ -244,7 +244,8 @@ async function run(role,mobile){
           gateFailures.push('Ortofotos has no decoded pixels at mainland sample');
         if(probe.point==='mainland'&&probe.availability==='PUBLISHING')
           gateFailures.push(`${probe.layer} is still publishing at mainland sample`);
-        if(probe.availability==='READY'&&(!probe.opaquePixels&&!probe.partialPixels))
+        if(probe.availability==='READY'&&probe.point!=='transparent-gap'&&
+          (!probe.opaquePixels&&!probe.partialPixels))
           gateFailures.push(`${probe.layer} advertises READY but has no pixels at ${probe.point}`);
       }
       return {probes:probes.length,defects:gateFailures};

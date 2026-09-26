@@ -25,6 +25,21 @@ describe('LNEG OGC coverage',()=>{
     await expect(new LnegOgcCoverage(request as typeof fetch).forPoint([0,0])).rejects.toThrow(/503/);
     expect(request).toHaveBeenCalledTimes(1);
   });
+  it('stops repeated coverage calls during an upstream outage, then probes again',async()=>{
+    const clock=vi.spyOn(Date,'now').mockReturnValue(1000);
+    const request=vi.fn().mockResolvedValueOnce(new Response('failure',{status:503}))
+      .mockResolvedValue(new Response(page([feature(7,polygon(0,0,3,3))])));
+    const client=new LnegOgcCoverage(request as typeof fetch);
+    await expect(client.forBounds({west:0,south:0,east:1,north:1},50000)).rejects.toThrow(/503/);
+    await expect(client.forBounds({west:1,south:1,east:2,north:2},50000))
+      .rejects.toThrow(/temporarily unavailable/);
+    expect(request).toHaveBeenCalledTimes(1);
+    clock.mockReturnValue(62000);
+    await expect(client.forBounds({west:1,south:1,east:2,north:2},50000))
+      .resolves.toMatchObject({features:[{unit:{featureId:'7'}}]});
+    expect(request).toHaveBeenCalledTimes(2);
+    clock.mockRestore();
+  });
   it('rejects pagination to another host and shares successful coverage for five minutes',async()=>{
     const bad=vi.fn(async()=>new Response(page([], [{rel:'next',href:'https://example.org/items'}])));
     await expect(new LnegOgcCoverage(bad as typeof fetch).forPoint([0,0])).rejects.toThrow(/allowlist/);
