@@ -1,0 +1,16 @@
+# syntax=docker/dockerfile:1.7@sha256:a57df69d0ea827fb7266491f2813635de6f17269be881f696fbfdf2d83dda33e
+ARG ROCKDEV_RETAINED_API_IMAGE
+FROM ${ROCKDEV_RETAINED_API_IMAGE}
+ARG ROCKDEV_RETAINED_FILE_SHA256
+ARG ROCKDEV_REPAIRED_FILE_SHA256
+ARG ROCKDEV_SOURCE_COMMIT
+ARG ROCKDEV_SOURCE_TREE
+USER 0:0
+RUN test "$(sha256sum /app/services/api/dist/rockdev/lneg-location-service.js | cut -d' ' -f1)" = "${ROCKDEV_RETAINED_FILE_SHA256}"
+COPY --from=compiled --chown=0:0 --chmod=0444 lneg-location-service.js \
+  /app/services/api/dist/rockdev/lneg-location-service.js
+RUN test "$(sha256sum /app/services/api/dist/rockdev/lneg-location-service.js | cut -d' ' -f1)" = "${ROCKDEV_REPAIRED_FILE_SHA256}"
+LABEL org.opencontainers.image.revision="${ROCKDEV_SOURCE_COMMIT}" \
+  de.topomare.rockdev.source-tree="${ROCKDEV_SOURCE_TREE}" \
+  de.topomare.rockdev.lneg-zero-tile="v1"
+USER 62004:62004
