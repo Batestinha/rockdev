@@ -128,6 +128,11 @@ async function run(role,mobile){
         ...(detail===undefined?{}:{detail})});
     }
   }
+  async function openDetail(label){
+    const summary=page.locator('summary').filter({hasText:label}).first();
+    await summary.waitFor({state:'visible',timeout:30000});
+    if(!await summary.evaluate(element=>element.parentElement?.open===true))await summary.click();
+  }
   try{
     await page.goto(origin,{waitUntil:'domcontentloaded',timeout:30000});
     stage='login-link';
@@ -157,8 +162,8 @@ async function run(role,mobile){
     });
     await step('map',async()=>{
       await page.getByRole('tab',{name:'Map'}).click();
-      await page.locator('summary').filter({hasText:'Map & layers'}).click();
-      await page.locator('summary').filter({hasText:'Raster maps'}).click();
+      await openDetail('Map & layers');
+      await openDetail('Raster maps');
       await page.locator('[aria-label="Map layers"]').waitFor({timeout:20000});
       return {layers:await page.locator('.raster-layer-row').count()};
     });
@@ -238,6 +243,12 @@ async function run(role,mobile){
       return {probes:probes.length,defects:gateFailures};
     });
     if(role==='viewer')for(const point of covered.filter(item=>item.name.startsWith('lneg-'))){
+      const layer=rasterCatalog.catalogs.find(item=>item.point===point.name)?.body?.layers
+        ?.find(item=>item.id==='lneg-geological-sheets');
+      if(layer?.availability!=='READY'){
+        gateFailures.push(`LNEG is not READY at ${point.name}`);
+        continue;
+      }
       await step(`render-${point.name}-pan-zoom`,async()=>{
         await page.evaluate(()=>{
           const key='rockdev-map-layers-v1',states=JSON.parse(localStorage.getItem(key)??'[]');
@@ -249,8 +260,8 @@ async function run(role,mobile){
         await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:30000});
         const canvas=page.locator('.site-map .maplibregl-canvas').first();
         await canvas.waitFor({state:'visible',timeout:30000});
-        await page.locator('summary').filter({hasText:'Map & layers'}).click();
-        await page.locator('summary').filter({hasText:'Raster maps'}).click();
+        await openDetail('Map & layers');
+        await openDetail('Raster maps');
         const row=page.locator('.raster-layer-row').filter({hasText:'LNEG · Cartas geológicas'}).first();
         await row.waitFor({state:'visible',timeout:30000});
         await page.waitForFunction(()=>{
@@ -288,6 +299,53 @@ async function run(role,mobile){
         },oldCamera[0],{timeout:12000});
         const camera=new URL(page.url()).searchParams.get('map');
         return {changedPixels,attribution,geologyTileStatuses:geologyTileStatuses.slice(tileStart),camera};
+      });
+    }
+    if(role==='viewer')for(const layerId of [
+      'discovery-elevation','discovery-slope','discovery-hillshade','lidar-source-coverage','ortofotos']){
+      const sampleName=layerId==='ortofotos'?'mainland':'published-lidar';
+      const point=covered.find(item=>item.name===sampleName);
+      const catalog=rasterCatalog.catalogs.find(item=>item.point===sampleName);
+      const layer=layerId==='ortofotos'?{title:'DGT orthophotos',availability:'READY'}:
+        catalog?.body?.layers?.find(item=>item.id===layerId);
+      if(!point||layer?.availability!=='READY'){
+        gateFailures.push(`${layerId} has no ready ${sampleName} sample`);
+        continue;
+      }
+      await step(`render-${layerId}`,async()=>{
+        await page.evaluate(()=>{
+          const key='rockdev-map-layers-v1',states=JSON.parse(localStorage.getItem(key)??'[]');
+          if(Array.isArray(states))localStorage.setItem(key,JSON.stringify(states.map(state=>({...state,visible:false}))));
+        });
+        await page.goto(`${origin}/?view=map&map=${point.lon},${point.lat},${point.zoom},0`,
+          {waitUntil:'domcontentloaded',timeout:30000});
+        await page.getByRole('navigation',{name:'Views'}).waitFor({timeout:30000});
+        const canvas=page.locator('.site-map .maplibregl-canvas').first();
+        await canvas.waitFor({state:'visible',timeout:30000});
+        await openDetail('Map & layers');
+        await openDetail('Raster maps');
+        const row=page.locator('.raster-layer-row').filter({hasText:layer.title}).first();
+        await row.waitFor({state:'visible',timeout:12000}).catch(async()=>{
+          const diagnostic=await page.evaluate(()=>({map:new URL(location.href).searchParams.get('map'),
+            details:[...document.querySelectorAll('details')].filter(item=>item.querySelector('summary')?.textContent?.includes('Map & layers')||
+              item.querySelector('summary')?.textContent?.includes('Raster maps')).map(item=>({summary:item.querySelector('summary')?.textContent,open:item.open})),
+            rows:[...document.querySelectorAll('.raster-layer-row')].map(item=>({text:item.textContent?.slice(0,100),
+              visible:item.getBoundingClientRect().width>0}))}));
+          await writeFile(join(evidence,`render-${layerId}-diagnostic.json`),JSON.stringify(diagnostic,null,2)+'\n',{mode:0o600});
+          throw Error(`${layerId} row did not become visible`);
+        });
+        if(await row.getByRole('status').count())throw Error(`${layerId} is unavailable in the live viewport`);
+        const toggle=row.getByRole('switch',{name:`Show ${layer.title}`});
+        if(await toggle.getAttribute('aria-checked')==='true')await toggle.click();
+        await page.waitForTimeout(900);
+        const before=await canvas.screenshot({path:join(evidence,`render-${layerId}-before.png`)});
+        await toggle.click();
+        await page.waitForTimeout(1000);
+        const after=await canvas.screenshot({path:join(evidence,`render-${layerId}-after.png`)});
+        const changedPixels=await changedCanvasPixels(before,after);
+        const attribution=await page.locator('.map-edge-attribution').innerText();
+        if(changedPixels<200||!attribution.trim())throw Error(`${layerId} did not visibly render with attribution`);
+        return {point:sampleName,changedPixels,attribution};
       });
     }
     await step('notifications',async()=>{
