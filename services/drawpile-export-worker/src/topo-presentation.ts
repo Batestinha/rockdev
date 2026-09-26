@@ -88,7 +88,9 @@ export function paintRoute(output:Uint8Array,mask:Uint8Array,width:number,height
 
 export type RouteLabel={number:number;anchor:[number,number];color:Rgb};
 export function routeLabelsSvg(labels:readonly RouteLabel[],width:number,height:number):Buffer{
-  const size=Math.max(16,Math.min(42,Math.round(Math.min(width,height)*0.045)));
+  // The verified composite is also shown as a narrow photo thumbnail. Keep
+  // numbers readable there while sizing them from the original photo pixels.
+  const size=Math.max(24,Math.min(64,Math.round(Math.min(width,height)*0.075)));
   const placed:Array<[number,number,number,number]>=[];
   const text=labels.map(label=>{
     const value=String(label.number),boxWidth=size*(value.length*0.67+0.45),boxHeight=size*1.2;
@@ -105,7 +107,7 @@ export function routeLabelsSvg(labels:readonly RouteLabel[],width:number,height:
     placed.push([x,y-boxHeight,x+boxWidth,y]);
     const fill=`rgb(${label.color.join(',')})`;
     const stroke=luminance(label.color)>0.45?'#000':'#fff';
-    return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-family="sans-serif" font-weight="bold" font-size="${size}" fill="${fill}" stroke="${stroke}" stroke-width="${Math.max(3,size*0.17)}" paint-order="stroke">${value}</text>`;
+    return `<text x="${x.toFixed(1)}" y="${y.toFixed(1)}" font-family="sans-serif" font-weight="bold" font-size="${size}" fill="${fill}" stroke="${stroke}" stroke-width="${Math.max(4,size*0.2)}" stroke-linejoin="round" paint-order="stroke">${value}</text>`;
   }).join('');
   return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${text}</svg>`);
 }

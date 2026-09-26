@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { RockdevPlaceService } from "../src/rockdev/place-service.js";
+import { adaptiveRevealZoom, RockdevPlaceService } from "../src/rockdev/place-service.js";
 
 describe("place hierarchy viewport", () => {
+  it("reveals a small Sector's children by the first unclustered place zoom", () => {
+    expect(adaptiveRevealZoom({west:-8.5004,south:39.9996,east:-8.4996,north:40.0004})).toBe(17);
+  });
   it("includes a reviewed root Boulder with media in a valid feed", async () => {
     const actor = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d01";
     const boulderId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d02";
@@ -59,7 +62,7 @@ describe("place hierarchy viewport", () => {
     const query = vi.fn(async (statement: string, parameters?: unknown[]) => {
       if (statement.includes("WITH RECURSIVE included")) return { rows: [] };
       if (statement.includes("FROM rockdev.boulders boulder")) {
-        expect(statement).toContain("$5::double precision >= 18");
+        expect(statement).toContain("$5::double precision >= 17");
         expect(parameters?.[4]).toBe(zoom);
         return { rows: [] };
       }

@@ -61,6 +61,13 @@ document.head.append = (...nodes) => { for (const node of nodes) {
 
 const place = { placeId: "place-one", name: "Test boulder", kind: "BOULDER", featureKind: "BOULDER", lifecycle: "POTENTIAL_UNVISITED",
   parentPlaceId: null, location: { type: "Point", coordinates: [-9.09, 38.44] }, revealChildrenAtZoom: 15 };
+const sector = {placeId:'test-sector',name:'Test sector',kind:'SECTOR',lifecycle:'DEVELOPMENT_STARTED',
+  parentPlaceId:null,revealChildrenAtZoom:17,labelPoint:{type:'Point',coordinates:[-9.09,38.44]},
+  footprint:{type:'Polygon',coordinates:[[[-9.0904,38.4396],[-9.0896,38.4396],[-9.0896,38.4404],
+    [-9.0904,38.4404],[-9.0904,38.4396]]]}};
+const sectorBoulders=[{...place,placeId:'sector-boulder-one',parentPlaceId:sector.placeId},
+  {...place,placeId:'sector-boulder-two',parentPlaceId:sector.placeId,
+    location:{type:'Point',coordinates:[-9.0898,38.4401]}}];
 const candidate = { candidateId: "candidate-one", candidateKind: "BOULDER", status: "UNREVIEWED", score: 0.9,
   modalities: [], location: { type: "Point", coordinates: [-9.091, 38.441] } };
 const candidateItems = [candidate,
@@ -77,6 +84,7 @@ function Harness() {
   const [mode, setMode] = useState<MapViewMode>("DGT_2D"), [active, setActive] = useState(true), [mounted, setMounted] = useState(true);
   const [selected, setSelected] = useState<string>(), [selectedCandidate, setSelectedCandidate] = useState<string>();
   const [places, setPlaces] = useState<any[]>([place]), [candidates, setCandidates] = useState(true);
+  const [selectedFootprint,setSelectedFootprint]=useState<any>();
   const [candidateKind, setCandidateKind] = useState<string>();
   const [labels, setLabels] = useState(true), [editing, setEditing] = useState(false), [failure, setFailure] = useState<string>();
   const [googleAttempt,setGoogleAttempt]=useState(0);
@@ -88,11 +96,12 @@ function Harness() {
   const effectiveMode = editing || !configuration.apiKey ? "DGT_2D" : mode;
   const changeMode=(next:MapViewMode)=>{if(next==='GOOGLE_3D'&&failure){setFailure(undefined);setGoogleAttempt(value=>value+1);}setMode(next);};
   Object.assign(fixture, { setMode:changeMode, setActive, setMounted, setLabels, setCandidates, setCandidateKind, setEditing, setPlaces,
+    setSelected,setSelectedFootprint,sector,sectorBoulders,
     setTrails,setPois,setCoverageVisible,setCoverageStale,selectedScan,mode: effectiveMode, active, selected, selectedCandidate, failure, place });
   return <><div hidden={!active}>{mounted ? <WorkspaceMap viewMode={effectiveMode} active={active} apiKey={configuration.apiKey} googleAttempt={googleAttempt}
     googleLabelsEnabled={labels} onGoogleLoading={loading => { fixture.loading = loading; }}
     onGoogleFailure={message => { setFailure(message); setMode("DGT_2D"); }}
-    hierarchyPlaces={places} selectedPlaceId={selected}
+    hierarchyPlaces={places} selectedPlaceId={selected} selectedFootprint={selectedFootprint}
     detectorCandidates={candidateItems.filter(item => !candidateKind || item.candidateKind === candidateKind) as any} showDetectorCandidates={candidates}
     mapCatalog={{schemaVersion:4,catalogVersion:'osm-fixture',sources:osmSources} as any} namesEnabled={false} poisEnabled={pois} selectedDetectorCandidateId={selectedCandidate} overlaySourceIds={trails?['portugal-trails']:[]} terrainEnabled={false} terrainTool="NONE"
     scanCoverage={scanCoverage} showScanCoverage={coverageVisible} scanCoverageStale={coverageStale} onScanCoverageSelect={setSelectedScan}

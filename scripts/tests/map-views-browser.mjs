@@ -236,10 +236,24 @@ try {
   await eventually(()=>evaluate("viewFixture.mode==='GOOGLE_3D'&&!viewFixture.failure&&document.querySelector('.google-map-error')?.innerText.includes('could not render in 3D')"));
   assert.equal(await evaluate("document.querySelectorAll('test-google-polygon,test-google-polygon-fallback').length"),0,
     'A coverage-only failure must remove partial coverage without abandoning 3D');
+  await cdp("Page.navigate",{url:`${base}/test/browser-map-views.html?coalescence`});
+  await eventually(()=>evaluate("!!window.viewFixture?.flat?.isStyleLoaded()"));
+  await evaluate("viewFixture.setPlaces([viewFixture.sector,...viewFixture.sectorBoulders]);viewFixture.flat.jumpTo({center:[-9.09,38.44],zoom:16});undefined");
+  await eventually(()=>evaluate("viewFixture.flat.queryRenderedFeatures({layers:['rockdev-places']}).some(feature=>feature.properties.id==='test-sector')"));
+  await evaluate("viewFixture.flat.jumpTo({zoom:17});undefined");
+  await eventually(()=>evaluate("viewFixture.flat.queryRenderedFeatures({layers:['rockdev-places']}).some(feature=>feature.properties.id==='sector-boulder-one')"));
+  await evaluate("viewFixture.flat.jumpTo({zoom:18});viewFixture.setSelected('test-sector');viewFixture.setSelectedFootprint(viewFixture.sector);undefined");
+  await delay(500);
+  assert(await evaluate("viewFixture.flat.getZoom()>=17.99"),
+    'Selecting a parent must not zoom out after manual de-coalescence');
+  await evaluate("viewFixture.flat.jumpTo({zoom:16});undefined");
+  await eventually(()=>evaluate("viewFixture.flat.queryRenderedFeatures({layers:['rockdev-places']}).some(feature=>feature.properties.id==='test-sector')"));
+  assert.equal(await evaluate("viewFixture.flat.queryRenderedFeatures({layers:['rockdev-places']}).some(feature=>feature.properties.id==='sector-boulder-one')"),false,
+    'Manual zoom out must re-coalesce children even while their parent remains selected');
   assert.equal(allowances, 7);
   assert.deepEqual(googleRequests, []); assert.deepEqual(errors, []);
   console.log(JSON.stringify({ passed: true, googleNetworkRequests: 0, retainedGoogleMapLoads: 1,
-    checks: ["independent retained OSM trails and POIs in Google 3D", "shared marker artwork at intended dimensions", "3D candidate and place clustering", "close-range candidate expansion", "stable visible marker sizing", "shared candidate chooser", "shared zoom and north controls", "secondary-click ground coordinate", "whole mainland default", "mainland overview on mobile and desktop", "shared solid scan coverage in 2D and 3D", "scan selection and stale state", "coverage fallback containment", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure containment", "logout"] }));
+    checks: ["independent retained OSM trails and POIs in Google 3D", "shared marker artwork at intended dimensions", "3D candidate and place clustering", "close-range candidate expansion", "stable visible marker sizing", "shared candidate chooser", "shared zoom and north controls", "secondary-click ground coordinate", "whole mainland default", "mainland overview on mobile and desktop", "manual place de-coalescence without click zoom-out", "shared solid scan coverage in 2D and 3D", "scan selection and stale state", "coverage fallback containment", "flat default", "unconfigured", "late script", "quarterly", "camera handoff", "marker reuse", "three discovery categories and glyphs", "selection of each candidate kind", "kind filtering", "filters", "hidden tabs", "editing", "failure containment", "logout"] }));
 } catch (error) {
   console.error(JSON.stringify({ failure: String(error.stack), errors, diagnostics, page: socket ? await evaluate("({url:location.href,html:document.body.innerHTML.slice(0,2000),text:document.body.innerText, fixture:!!window.viewFixture, flat:!!window.viewFixture?.flat, sdkLoads:window.viewFixture?.sdkLoads, creations:window.viewFixture?.creations, mode:window.viewFixture?.mode, failure:window.viewFixture?.failure, loading:window.viewFixture?.loading})").catch(() => null) : null }));
   throw error;

@@ -14,7 +14,6 @@ import { isCurrentDetectorCandidate } from "./detector-map-policy.js";
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
 import { DiscoveryCandidateChoices, type DiscoveryCandidateChoice } from "./DiscoveryCandidateChoices.js";
 import { createGoogleCoveragePolygon, googleCoverageFillColor } from "./google-coverage-polygons.js";
-import { placeFootprintBounds } from "./place-map-hierarchy.js";
 import {
   GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM, GOOGLE_CANDIDATE_CLUSTER_RADIUS,
   GOOGLE_PLACE_CLUSTER_MAX_ZOOM, GOOGLE_PLACE_CLUSTER_RADIUS,
@@ -71,10 +70,10 @@ export function GooglePlaceMap(props: Props) {
       selected:candidate.candidateId===props.selectedDetectorCandidateId} satisfies GoogleClusterPointProperties,
   })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM),[currentCandidates,props.selectedDetectorCandidateId]);
   const visiblePlaces=useMemo(()=>{
-    const ids=new Set(mapPointsGeoJson(props.hierarchyPlaces,props.selectedPlaceId,zoom,props.expandedPlaceId).features.flatMap(feature=>
+    const ids=new Set(mapPointsGeoJson(props.hierarchyPlaces,props.selectedPlaceId,zoom).features.flatMap(feature=>
       typeof feature.id==='string'?[feature.id]:[]));
     return props.hierarchyPlaces.filter(place=>ids.has(place.placeId));
-  },[props.hierarchyPlaces,props.selectedPlaceId,props.expandedPlaceId,zoom]);
+  },[props.hierarchyPlaces,props.selectedPlaceId,zoom]);
   const placesById=useMemo(()=>new Map(visiblePlaces.map(place=>[place.placeId,place])),[visiblePlaces]);
   const placeClusterIndex=useMemo(()=>googleMarkerClusterIndex(visiblePlaces.flatMap(place=>{
     const point=place.kind==='BOULDER'?place.location:place.labelPoint;if(!point)return [];
@@ -287,11 +286,8 @@ export function GooglePlaceMap(props: Props) {
     const key=`${place.placeId}:${props.footprintFocusRevision??0}`;
     if(lastFootprintFocus.current===key)return;
     lastFootprintFocus.current=key;
-    const [[west,south],[east,north]]=placeFootprintBounds(place);
-    const span=Math.max((east-west)/Math.max(0.2,container.current?.clientWidth??800)*800,
-      (north-south)/Math.max(0.2,container.current?.clientHeight??700)*700,0.0001);
-    moveCamera({...camera.current,center:[(west+east)/2,(south+north)/2],
-      zoom:Math.min(17,Math.max(4,Math.log2(180/span)))});
+    moveCamera({...camera.current,center:place.labelPoint.coordinates as [number,number],
+      zoom:Math.max(camera.current.zoom,place.revealChildrenAtZoom)});
   },[props.active,props.selectedFootprint,props.footprintFocusRevision,revision]);
   useEffect(() => { if (map.current) map.current.mode = props.labelsEnabled ? "HYBRID" : "SATELLITE"; }, [props.labelsEnabled, revision]);
   useEffect(() => {

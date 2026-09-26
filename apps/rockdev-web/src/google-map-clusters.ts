@@ -6,7 +6,7 @@ export const GOOGLE_CANDIDATE_CLUSTER_RADIUS = 30;
 // inspecting individual candidates, matching what the 2D view permits.
 export const GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM = 19;
 export const GOOGLE_PLACE_CLUSTER_RADIUS = 44;
-export const GOOGLE_PLACE_CLUSTER_MAX_ZOOM = 17;
+export const GOOGLE_PLACE_CLUSTER_MAX_ZOOM = 16;
 
 export interface GoogleClusterPointProperties {
   id: string;

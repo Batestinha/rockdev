@@ -8,7 +8,7 @@ export function placeMarkerPoint(place: RockdevPlaceV4): GeoJSON.Point | null {
 
 /** Pick one visible hierarchy tier per branch before spatial clustering. */
 export function visiblePlaceRepresentatives(
-  places: readonly RockdevPlaceV4[], zoom: number, expandedPlaceId?: string,
+  places: readonly RockdevPlaceV4[], zoom: number,
 ): RockdevPlaceV4[] {
   const byId = new Map(places.map(place => [place.placeId, place]));
   const children = new Map<string, RockdevPlaceV4[]>();
@@ -27,8 +27,7 @@ export function visiblePlaceRepresentatives(
     visited.add(place.placeId);
     const renderableChildren = (children.get(place.placeId) ?? []).filter(child => placeMarkerPoint(child));
     if (renderableChildren.length &&
-        (place.kind !== "BOULDER" && zoom >= place.revealChildrenAtZoom ||
-          expandedPlaceId === place.placeId || !placeMarkerPoint(place))) {
+        (place.kind !== "BOULDER" && zoom >= place.revealChildrenAtZoom || !placeMarkerPoint(place))) {
       for (const child of renderableChildren) visit(child);
     } else if (placeMarkerPoint(place)) visible.push(place);
   };

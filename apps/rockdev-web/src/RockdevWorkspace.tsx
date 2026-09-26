@@ -1381,7 +1381,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   hierarchyPlaces={placesVisible?[...new Map([...visibleMapPlaces,
                     ...(selectedFootprint?[selectedFootprint,...(selectedChildren?.parentId===selectedFootprint.placeId?
                       selectedChildren.places:[])]:[])].map(place=>[place.placeId,place])).values()]:[]}
-                  {...(selectedFootprint?{selectedFootprint,expandedPlaceId:selectedFootprint.placeId}:{})}
+                  {...(selectedFootprint?{selectedFootprint}:{})}
                   footprintFocusRevision={footprintFocusRevision}
                   detectorCandidates={visibleDetectorCandidates}
                   {...(discoveryProgress.coverage?{scanCoverage:discoveryProgress.coverage}:{})}

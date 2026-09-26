@@ -28,8 +28,8 @@ describe('Google 3D marker clustering',()=>{
   it('uses the earlier place expansion cutoff independently of candidates',()=>{
     const places=googleMarkerClusterIndex(points,GOOGLE_PLACE_CLUSTER_RADIUS,GOOGLE_PLACE_CLUSTER_MAX_ZOOM);
     const candidates=googleMarkerClusterIndex(points,GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM);
-    expect(googleMarkerClusters(places,bounds,17)).toHaveLength(1);
-    expect(googleMarkerClusters(places,bounds,18).every(result=>result.kind==='point')).toBe(true);
+    expect(googleMarkerClusters(places,bounds,16)).toHaveLength(1);
+    expect(googleMarkerClusters(places,bounds,17).every(result=>result.kind==='point')).toBe(true);
     expect(googleMarkerClusters(candidates,bounds,18).some(result=>result.kind==='cluster')).toBe(true);
     expect(googleMarkerClusters(candidates,bounds,18).length).toBeLessThan(points.length);
   });

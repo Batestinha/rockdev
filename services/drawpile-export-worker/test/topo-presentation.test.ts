@@ -22,5 +22,7 @@ describe('automatic topo presentation',()=>{
     expect([...output.slice(5*4,5*4+3)]).toEqual([0,0,0]);
     expect(routeBottomAnchor(new Uint8Array(9),3,3)).toBeUndefined();
     expect(routeLabelsSvg([{number:2,anchor:[2,1],color:[0,0,0]}],80,80).toString()).toContain('>2</text>');
+    expect(routeLabelsSvg([{number:16,anchor:[160,400],color:[255,230,0]}],640,480).toString())
+      .toContain('font-size="36"');
   });
 });

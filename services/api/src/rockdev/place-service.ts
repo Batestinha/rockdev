@@ -177,7 +177,9 @@ export function adaptiveRevealZoom(input: {
   const mercatorLatitudeScale = 1 / Math.max(0.01, Math.cos(latitude * Math.PI / 180));
   const worldSpan = Math.max(longitudeSpan, latitudeSpan * mercatorLatitudeScale);
   const zoom = Math.ceil(Math.log2((144 * 360) / (256 * worldSpan)));
-  return Math.max(6, Math.min(18, zoom));
+  // Place markers stop clustering at 17. Reveal even small groups by then so
+  // ordinary zooming exposes their children without selecting the parent.
+  return Math.max(6, Math.min(17, zoom));
 }
 
 export class RockdevPlaceService {
@@ -2121,7 +2123,7 @@ export class RockdevPlaceService {
           SELECT 1 FROM ancestors WHERE tombstoned_at IS NOT NULL OR (NOT $8 AND lifecycle='ARCHIVED'))
         AND boulder.tombstoned_at IS NULL AND boulder.location IS NOT NULL
         AND ST_Intersects(boulder.location, ST_MakeEnvelope($1,$2,$3,$4,4326))
-        AND ($5::double precision >= 18 OR boulder.parent_place_id = ANY($6::uuid[]) OR (boulder.parent_place_id IS NULL AND $5>=10))
+        AND ($5::double precision >= 17 OR boulder.parent_place_id = ANY($6::uuid[]) OR (boulder.parent_place_id IS NULL AND $5>=10))
         AND (NOT $9::boolean OR EXISTS(SELECT 1 FROM rockdev.subject_characteristics characteristic
           WHERE characteristic.boulder_id=boulder.id AND characteristic.status='ACTIVE' AND characteristic.key='TIDE_DEPENDENT'
             AND ($10::double precision IS NULL OR characteristic.payload ? 'maximumUsableHeightMetres' AND

@@ -21,7 +21,7 @@ import maplibregl, {
 } from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useEffect, useRef, useState } from "react";
-import { placeFootprintBounds, visiblePlaceRepresentatives, type ContainerPlace } from "./place-map-hierarchy.js";
+import { visiblePlaceRepresentatives, type ContainerPlace } from "./place-map-hierarchy.js";
 import { DEFAULT_MAP_CAMERA, MAINLAND_MAP_BOUNDS, preserveCameraHandoffSelection, type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
 import type { TerrainTool } from "./MapLayerControl.js";
 import { installPersistentPmtilesProtocol } from "./offline-pmtiles.js";
@@ -400,11 +400,10 @@ export function mapPointsGeoJson(
   places: RockdevPlaceV4[],
   selectedPlaceId: string | undefined,
   zoom: number,
-  expandedPlaceId?: string,
 ): GeoJSON.FeatureCollection {
   return {
     type: "FeatureCollection",
-    features: visiblePlaceRepresentatives(places, zoom, expandedPlaceId).flatMap((place) => {
+    features: visiblePlaceRepresentatives(places, zoom).flatMap((place) => {
       const geometry = place.kind === "BOULDER" ? place.location : place.labelPoint;
       if (!geometry) return [];
       return [{
@@ -432,7 +431,6 @@ function addInteractiveLayers(
   instance: MapLibreMap,
   hierarchyPlaces: RockdevPlaceV4[],
   selectedPlaceId: string | undefined,
-  expandedPlaceId: string | undefined,
   detectorCandidates: DiscoveryMapMarker[],
   selectedDetectorCandidateId: string | undefined,
   showDetectorCandidates: boolean,
@@ -502,9 +500,9 @@ function addInteractiveLayers(
   });
   instance.addSource("rockdev-places", {
     type: "geojson",
-    data: mapPointsGeoJson(hierarchyPlaces, selectedPlaceId, instance.getZoom(), expandedPlaceId),
+    data: mapPointsGeoJson(hierarchyPlaces, selectedPlaceId, instance.getZoom()),
     cluster: true,
-    clusterMaxZoom: 17,
+    clusterMaxZoom: 16,
     clusterRadius: 44,
   });
   instance.addSource("rockdev-selected-footprint", {type:"geojson",data:emptyProfile()});
@@ -539,8 +537,8 @@ function addInteractiveLayers(
     filter: ["!", ["has", "point_count"]],
     layout: {
       "icon-image": ["get", "iconId"], "icon-size": ["case", ["get", "selected"], 1.1, 0.9],
-      "icon-allow-overlap": ["step", ["zoom"], false, 18, true],
-      "icon-ignore-placement": ["step", ["zoom"], false, 18, true],
+      "icon-allow-overlap": ["step", ["zoom"], false, 17, true],
+      "icon-ignore-placement": ["step", ["zoom"], false, 17, true],
       "icon-rotation-alignment": "viewport",
     },
   });
@@ -618,7 +616,7 @@ function applyTerrainSource(
 }
 
 export function PlaceMap({
-  hierarchyPlaces, selectedPlaceId, expandedPlaceId, selectedFootprint, footprintFocusRevision=0,
+  hierarchyPlaces, selectedPlaceId, selectedFootprint, footprintFocusRevision=0,
   mapCatalog, baseSourceId, overlaySourceIds,
   terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision, geologyArchiveRevision, portablePackRevision,
   onSelect, onCoordinatePick,
@@ -653,7 +651,6 @@ export function PlaceMap({
   onCameraChange?: (camera: MapCamera) => void;
   hierarchyPlaces: RockdevPlaceV4[];
   selectedPlaceId?: string;
-  expandedPlaceId?: string;
   selectedFootprint?: ContainerPlace;
   footprintFocusRevision?: number;
   imageryRefresh?:number;
@@ -737,7 +734,6 @@ export function PlaceMap({
   const terrainActiveRef = useRef(terrainEnabled);
   const hierarchyPlacesRef = useRef(hierarchyPlaces);
   const selectedRef = useRef(selectedPlaceId);
-  const expandedRef = useRef(expandedPlaceId);
   const lastFootprintFocus = useRef<string | undefined>(undefined);
   const lastCenteredMapItemRef = useRef<string | undefined>(undefined);
   const overviewInitialized = useRef(false);
@@ -763,7 +759,6 @@ export function PlaceMap({
   terrainActiveRef.current = terrainEnabled;
   hierarchyPlacesRef.current = hierarchyPlaces;
   selectedRef.current = selectedPlaceId;
-  expandedRef.current = expandedPlaceId;
   detectorCandidatesRef.current = detectorCandidates;
   selectedDetectorCandidateRef.current = selectedDetectorCandidateId;
   showDetectorCandidatesRef.current = showDetectorCandidates;
@@ -816,7 +811,6 @@ export function PlaceMap({
         instance,
         hierarchyPlacesRef.current,
         selectedRef.current,
-        expandedRef.current,
         detectorCandidatesRef.current,
         selectedDetectorCandidateRef.current,
         showDetectorCandidatesRef.current,
@@ -996,7 +990,6 @@ export function PlaceMap({
         hierarchyPlacesRef.current,
         selectedRef.current,
         instance.getZoom(),
-        expandedRef.current,
       ));
       reportViewport();
     });
@@ -1241,7 +1234,6 @@ export function PlaceMap({
       hierarchyPlaces,
       selectedPlaceId,
       instance.getZoom(),
-      expandedPlaceId,
     ));
     if (!active) return;
     if (selectedFootprint) return;
@@ -1257,7 +1249,7 @@ export function PlaceMap({
     } else if (!selectedPlaceId) {
       lastCenteredMapItemRef.current = undefined;
     }
-  }, [hierarchyPlaces, mapRevision, selectedPlaceId, expandedPlaceId, selectedFootprint, active]);
+  }, [hierarchyPlaces, mapRevision, selectedPlaceId, selectedFootprint, active]);
 
   useEffect(() => {
     const instance = map.current;
@@ -1272,7 +1264,9 @@ export function PlaceMap({
     const frame=requestAnimationFrame(()=>{
       lastFootprintFocus.current=key;
       instance.resize();
-      instance.fitBounds(placeFootprintBounds(selectedFootprint),{padding:60,maxZoom:17,duration:350});
+      const target=selectedFootprint.labelPoint.coordinates as [number,number];
+      const zoom=Math.max(instance.getZoom(),selectedFootprint.revealChildrenAtZoom);
+      instance.easeTo({center:target,zoom,duration:350});
     });
     return()=>cancelAnimationFrame(frame);
   },[selectedFootprint,footprintFocusRevision,mapRevision,active]);
