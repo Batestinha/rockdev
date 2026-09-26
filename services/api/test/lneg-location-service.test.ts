@@ -79,6 +79,19 @@ it('keeps a gap transparent when no imported map covers its tile',async()=>{
   expect(coverage).not.toHaveBeenCalled();
 });
 
+it('lists retained maps in a broad viewport without a tile-budget error or OGC request',async()=>{
+  const coverage=vi.spyOn(lnegCoverage,'forBounds').mockRejectedValue(Error('Upstream unavailable'));
+  const query=vi.fn(async(sql:string)=>({rows:sql.includes('lneg_raster_control')?
+    [{id:'22f42ff8-2c13-4d29-ad19-142d86e33f10',revision:'12'}]:
+    [row('wide',50000,polygon(0,1))]}));
+  const result=await new LnegLocationService({query} as never).legends({
+    west:-18.76,south:36.5,east:-5.2,north:42.56,zoom:8,page:1,
+  });
+  expect(result.maps.map(map=>map.id)).toEqual(['wide']);
+  expect(query.mock.calls).toHaveLength(2);
+  expect(coverage).not.toHaveBeenCalled();
+});
+
 it('returns every matching fine map at a seam and never adds a coarser map',async()=>{
   vi.spyOn(lnegCoverage,'forPoint').mockResolvedValue({observedAt:'2026-09-24T12:00:00Z',scale:50000,
     features:[{unit:{collectionId:'cgp50k-prt-lneg-en-50k-lithology',featureId:'7',scale:50000,

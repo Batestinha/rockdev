@@ -170,7 +170,7 @@ export class LnegLocationService {
     if(rows.length>500)discoveryFail('lneg_map_budget','Too many retained maps in this view');
     const {ids,observedAt}=zoom===undefined?
       {ids:new Set(rows.map(row=>row.id)),observedAt:new Date().toISOString()}:
-      await this.usedMapIds(current.revision,bounds,zoom);
+      await this.usedMapIds(current.revision,bounds,zoom,rows);
     const matches=rows.filter(row=>ids.has(row.id)).map(summary);
     return LnegLegendsResponseSchema.parse({schemaVersion:5,contract:'topomare.rockdev.geology-legends.v5',
       observedAt,page,pageSize:20,total:matches.length,maps:matches.slice((page-1)*20,page*20)});
@@ -193,11 +193,15 @@ export class LnegLocationService {
     const {pixels}=await this.composite(revision,z,x,y);
     return sharp(pixels,{raw:{width:256,height:256,channels:4}}).png().toBuffer();
   }
-  private async usedMapIds(revision:string,bounds:z.infer<typeof LnegBoundsSchema>,zoom:number){
+  private async usedMapIds(revision:string,bounds:z.infer<typeof LnegBoundsSchema>,zoom:number,rows:MapRow[]){
     const n=2**zoom,toX=(lon:number)=>Math.max(0,Math.min(n-1,Math.floor((lon+180)/360*n)));
     const toY=(lat:number)=>Math.max(0,Math.min(n-1,Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*n)));
     const west=toX(bounds.west),east=toX(bounds.east),north=toY(bounds.north),south=toY(bounds.south);
-    if((east-west+1)*(south-north+1)>64)discoveryFail('lneg_view_budget','Zoom in to list all displayed geological maps');
+    // Broad zoomed-out views may span hundreds of tiles. List retained maps
+    // whose audited footprints intersect the viewport without rendering each
+    // tile just to populate a background legend request.
+    if((east-west+1)*(south-north+1)>64)
+      return {ids:new Set(rows.map(row=>row.id)),observedAt:new Date().toISOString()};
     const ids=new Set<string>(),observedAt=new Date().toISOString();
     for(let y=north;y<=south;y++)for(let x=west;x<=east;x++){
       const result=await this.composite(revision,zoom,x,y,bounds);
