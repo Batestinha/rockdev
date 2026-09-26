@@ -310,8 +310,10 @@ async function run(role,mobile){
       });
     }
     if(role==='viewer')for(const layerId of [
-      'discovery-elevation','discovery-slope','discovery-hillshade','lidar-source-coverage','ortofotos']){
-      const sampleName=layerId==='ortofotos'?'mainland':'published-lidar';
+      'discovery-elevation','discovery-slope','discovery-hillshade','lidar-source-coverage',
+      'discovery-imagery','imagery-source-coverage','ortofotos']){
+      const sampleName=layerId==='ortofotos'?'mainland':
+        ['discovery-imagery','imagery-source-coverage'].includes(layerId)?'published-visual':'published-lidar';
       const point=covered.find(item=>item.name===sampleName);
       const catalog=rasterCatalog.catalogs.find(item=>item.point===sampleName);
       const layer=layerId==='ortofotos'?{title:'DGT orthophotos',availability:'READY'}:
