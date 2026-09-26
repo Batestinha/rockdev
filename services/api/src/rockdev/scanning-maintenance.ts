@@ -58,7 +58,7 @@ export async function queueScanningRegistration(db:DiscoveryDatabase,register:(i
 }
 
 export function startScanningMaintenance(pool:DatabasePool,report:(error:unknown)=>void){
-  const service=new DiscoveryService(pool);let stopped=false;let timer:ReturnType<typeof setTimeout>|undefined;let pending:Promise<void>|undefined;
+  const service=new DiscoveryService(pool);let stopped=false;let failures=0;let timer:ReturnType<typeof setTimeout>|undefined;let pending:Promise<void>|undefined;
   const pass=async()=>{
     let busy=false;
     try{
@@ -85,8 +85,12 @@ export function startScanningMaintenance(pool:DatabasePool,report:(error:unknown
       }
       const registered=await discoveryTransaction(pool,c=>queueScanningRegistration(c,input=>service.register(input,null,c)));
       busy=busy||registered;
-    }catch(error){report(error);}
-    finally{if(!stopped){timer=setTimeout(()=>{pending=pass();},busy?250:5000);timer.unref();}}
+      failures=0;
+    }catch(error){failures=Math.min(6,failures+1);report(error);}
+    finally{if(!stopped){
+      const delay=failures?Math.min(300_000,5000*2**failures):busy?250:5000;
+      timer=setTimeout(()=>{pending=pass();},delay);timer.unref();
+    }}
   };
   timer=setTimeout(()=>{pending=pass();},1000);timer.unref();
   return async()=>{stopped=true;if(timer)clearTimeout(timer);await pending;};
