@@ -40,6 +40,9 @@ const productionMigrationTargets = new Set([
   "205_projection_supersession_receipts.sql",
   "212_mergin_worker_problem_stage_reads.sql",
   "213_numbered_topo_presentation_refresh.sql",
+  "214_collaboration_topo_status_place_binding.sql",
+  "215_acquisition_pending_state_lookup.sql",
+  "216_service_projection_writer_login.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
