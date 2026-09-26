@@ -98,6 +98,22 @@ describe.skipIf(!file)("Browse on an isolated PostGIS database", () => {
       await workflow.restoreTopo(actor, drawing.drawingDocumentId, { mutationId: randomUUID(), reason: "Fixture topo restore" });
       expect((await browse.flat({ archive: "ACTIVE" })).rows).toMatchObject([{ problem: { id: problem.lineId, archiveState: "ACTIVE" } }]);
       expect((await photos.listPlaceMedia(actor, boulder)).boulders[0]!.photos).toHaveLength(1);
+      await workflow.archiveProblem(actor, problem.lineId, { mutationId: randomUUID(), reason: "Retained history" });
+      await owner.query("RESET ROLE");
+      await owner.query(`UPDATE rockdev.boulders SET archived_at=clock_timestamp(),archived_by=$2,
+        archive_reason='Integration archive fixture' WHERE id=$1`, [boulder, actor]);
+      await owner.query("SET LOCAL ROLE rockdev_api");
+      await expect(photos.listPlaceMedia(actor, boulder)).rejects.toMatchObject({ code: "place_not_found" });
+      const history = await workflow.listPlaceMedia(actor, boulder, {
+        boulderCharacteristicFilters: [], problemCharacteristicFilters: [], includeArchived: true,
+      });
+      expect(history).toMatchObject({ placeId: boulder, acceptsNewBoulderMedia: false,
+        capabilities: { canAddPhoto: false, canDrawTopo: false },
+        boulders: [{ photos: [{ id: photo.photoId, canDelete: false,
+          drawing: { problems: [{ id: problem.lineId, archiveState: "ARCHIVED" }] } }] }] });
+      expect(await workflow.authorizePreview(actor, photo.photoId)).toMatchObject({
+        photoId: photo.photoId, previewKind: "PHOTO", sha256: sha,
+      });
     });
   }, 30_000);
 });

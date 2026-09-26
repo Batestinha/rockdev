@@ -6,6 +6,28 @@ const boulderId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d02";
 const photoId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d03";
 
 describe("root Boulder media", () => {
+  it("exposes an archived Boulder only for an explicit history read and disables writes", async () => {
+    const query = vi.fn(async (statement: string, values?: unknown[]) => {
+      if (statement.includes("AS scope_kind")) return { rows: values?.[1] === true
+        ? [{ scope_kind: "BOULDER", available: false }] : [] };
+      if (statement.includes("FROM rockdev.boulders AS boulder")) {
+        expect(values?.[3]).toBe(true);
+        return { rows: [{ id: boulderId, parent_place_id: null, name: "Archived root", notes: null,
+          source_kind: "DIRECT", created_at: new Date("2026-09-19T12:00:00Z"), archived_at: new Date() }] };
+      }
+      if (statement.includes("FROM rockdev.photo_submissions AS submission") ||
+          statement.includes("FROM rockdev.subject_characteristics")) return { rows: [] };
+      throw new Error(`unexpected query: ${statement}`);
+    });
+    const service = new RockdevPhotoService({ query } as never,
+      { check: vi.fn(async () => ({ allowed: true })) } as never);
+    await expect(service.listPlaceMedia(actor, boulderId)).rejects.toMatchObject({ code: "place_not_found" });
+    await expect(service.listPlaceMedia(actor, boulderId, {}, { includeArchived: true })).resolves.toMatchObject({
+      placeId: boulderId, acceptsNewBoulderMedia: false,
+      capabilities: { canAddPhoto: false, canDrawTopo: false }, boulders: [{ id: boulderId }],
+    });
+  });
+
   it("lists a parentless Boulder with a boolean availability", async () => {
     const query = vi.fn(async (statement: string) => {
       if (statement.includes("AS scope_kind")) {

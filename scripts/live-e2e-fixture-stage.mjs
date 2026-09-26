@@ -11,13 +11,14 @@ const args=process.argv.slice(2),options={};
 if(args.length%2)throw Error('Every option requires a value');
 for(let i=0;i<args.length;i+=2){
   const key=args[i].replace(/^--/u,'');
-  if(!['browser','credentials','output','place','role'].includes(key)||options[key])throw Error('Unknown or duplicate option');
+  if(!['browser','credentials','output','place','role','verify-only'].includes(key)||options[key])throw Error('Unknown or duplicate option');
   options[key]=args[i+1];
 }
 if(!['chromium','firefox'].includes(options.browser)||!['contributor_a','contributor_b'].includes(options.role)||
   !['credentials','output'].every(key=>options[key]?.startsWith('/')&&resolve(options[key])===options[key])||
   !/^[0-9a-f-]{36}$/u.test(options.place??''))
   throw Error('Usage: live-e2e-fixture-stage.mjs --browser chromium|firefox --credentials PRIVATE_DIR --output NEW_PRIVATE_DIR --place UUID --role contributor_a|contributor_b');
+if(options['verify-only']&&options['verify-only']!=='true')throw Error('verify-only must be true');
 process.umask(0o077);
 if(await stat(options.output).then(()=>true,()=>false))throw Error('Evidence directory must be new');
 await mkdir(options.output,{mode:0o700});
@@ -57,8 +58,10 @@ page.on('requestfailed',request=>{if(authenticated&&!/(?:ERR_ABORTED|NS_BINDING_
 async function step(name,action){stage=name;const started=performance.now();let detail,passed=false;
   try{detail=await action();passed=true;return detail;}finally{
     const screenshot=`${String(events.length+1).padStart(3,'0')}-${name}.png`;
-    await page.screenshot({path:join(options.output,screenshot),mask:page.locator('#username,#password,#topomare-mfa-code,input[type="password"]')}).catch(()=>undefined);
-    events.push({name,passed,durationMs:Math.round(performance.now()-started),screenshot,url:clean(page.url()),detail});
+    const screenshotError=await page.screenshot({path:join(options.output,screenshot),timeout:15000,animations:'disabled'})
+      .then(()=>null,error=>String(error?.message??error).slice(0,160));
+    events.push({name,passed:passed&&!screenshotError,durationMs:Math.round(performance.now()-started),screenshot,
+      url:clean(page.url()),detail,...(screenshotError?{screenshotError}:{})});
   }}
 try{
   await page.goto(origin,{waitUntil:'domcontentloaded',timeout:30000});
@@ -75,17 +78,18 @@ try{
     await page.getByRole('button',{name:'Change stage'}).waitFor({timeout:30000});
     return {placeId:options.place};
   });
-  await step('transition-to-busted',async()=>{
+  if(!options['verify-only'])await step('transition-to-busted',async()=>{
     await page.getByRole('button',{name:'Change stage'}).click();
     const dialog=page.getByRole('dialog',{name:/^Change stage/u});
     await dialog.getByText('New stage',{exact:true}).waitFor({timeout:15000});
     await dialog.locator('.ant-select-selector').click();
-    await page.getByRole('option',{name:'Busted'}).click();
+    await page.locator('.ant-select-dropdown:visible .ant-select-item-option')
+      .filter({hasText:'Busted'}).click();
     const pending=page.waitForResponse(response=>response.request().method()==='POST'&&
       new URL(response.url()).pathname.endsWith(`/v4/rockdev/places/${options.place}/transitions`),{timeout:30000});
     await dialog.getByRole('button',{name:'Apply transition'}).click();
     const response=await pending;
-    if(response.status()!==200&&response.status()!==202)throw Error(`Transition returned ${response.status()}`);
+    if(![200,201,202].includes(response.status()))throw Error(`Transition returned ${response.status()}`);
     return {status:response.status()};
   });
   await step('busted-stage-persists',async()=>{
@@ -99,13 +103,16 @@ try{
     if(detail?.status!==200||detail.body?.place?.lifecycle!=='BUSTED'||detail.body.place.parentPlaceId!==null)
       throw Error('Busted stage and standalone placement did not persist');
     await page.reload({waitUntil:'domcontentloaded'});
-    await page.getByText('Busted',{exact:true}).first().waitFor({timeout:30000});
+    await page.locator('.ant-tag:visible').filter({hasText:/^Busted$/u}).first().waitFor({timeout:30000});
     return {placeId:options.place,name:detail.body.place.name,aggregateRevision:detail.body.place.aggregateRevision,
       lifecycle:detail.body.place.lifecycle,parentPlaceId:detail.body.place.parentPlaceId};
   });
 }catch(error){events.push({name:'fatal',passed:false,stage,kind:error?.name??'Error',
-  message:String(error?.message??error).slice(0,250),url:clean(page.url())});
-  await page.screenshot({path:join(options.output,'fatal.png'),mask:page.locator('#username,#password,#topomare-mfa-code,input[type="password"]')}).catch(()=>undefined);
+  message:String(error?.message??error).slice(0,500),url:clean(page.url()),
+  options:await page.locator('[role="option"]').evaluateAll(items=>items.map(item=>({text:item.textContent?.trim().slice(0,60),
+    disabled:item.getAttribute('aria-disabled'),visible:!!(item.offsetWidth||item.offsetHeight||item.getClientRects().length)}))).catch(()=>[])});
+  await page.screenshot({path:join(options.output,'fatal.png'),timeout:15000,animations:'disabled',
+    ...(authenticated?{}:{mask:page.locator('#username,#password,#topomare-mfa-code,input[type="password"]')})}).catch(()=>undefined);
 }finally{const report={browser:options.browser,role:options.role,authenticated,placeId:options.place,events,requests,errors,
   failed:events.some(e=>!e.passed)||errors.length>0||requests.some(r=>r.url.startsWith(`${origin}/api/`)&&r.status>=400)};
   await writeFile(join(options.output,'trace.json'),JSON.stringify(report,null,2)+'\n',{mode:0o600});

@@ -2,14 +2,14 @@ import { z } from "zod";
 import { CharacteristicReadValueSchema, CharacteristicMutationValueSchema } from "./characteristics.js";
 import { IsoDateTimeSchema, NonEmptyIdentifierSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { RockdevPhotoSourceSchema, RockdevTopoStartResponseSchema } from "./rockdev.js";
-import { RockdevPlaceMediaQueryV3Schema, RockdevPlaceSourceSchema } from "./rockdev-places.js";
+import { RockdevPlaceArchiveQuerySchema, RockdevPlaceMediaQueryV3Schema, RockdevPlaceSourceSchema } from "./rockdev-places.js";
 
 export const ROCKDEV_PLACE_MEDIA_V4_CONTRACT = "topomare.rockdev.place-media.v4" as const;
 export const ROCKDEV_BROWSE_PATH_PAGE_V1_CONTRACT = "topomare.rockdev.browse-path-page.v1" as const;
 export const ROCKDEV_BROWSE_TREE_PAGE_V1_CONTRACT = "topomare.rockdev.browse-tree-page.v1" as const;
 
 export const RockdevPlaceMediaQueryV4Schema = RockdevPlaceMediaQueryV3Schema.innerType().extend({
-  includeArchived: z.coerce.boolean().default(false),
+  includeArchived: RockdevPlaceArchiveQuerySchema,
 }).strict().superRefine((query, context) => {
   if (query.problemCharacteristicFilters.some((filter) => !["LANDING", "HIGHBALL", "TIDE_DEPENDENT"].includes(filter.key))) {
     context.addIssue({ code: z.ZodIssueCode.custom, path: ["problemCharacteristicFilters"], message: "Problem media filters accept problem characteristics only" });

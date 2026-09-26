@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { RockdevTopoWorkflowService } from "../src/rockdev/topo-workflow-service.js";
 
 const actor = "10000000-0000-4000-8000-000000000001";
@@ -67,5 +67,26 @@ describe("active topo presence", () => {
     });
     expect(result.boulders[0]?.photos[0]).toMatchObject({ hasTopo: false, canAddProblem: true });
     expect(result.boulders[0]?.photos[0]?.drawing).toBeUndefined();
+  });
+
+  it("forwards the history flag to the photo scope", async () => {
+    const listPlaceMedia = vi.fn(async () => ({ placeId: boulder, scopeKind: "BOULDER",
+      acceptsNewBoulderMedia: false, capabilities: { canAddBoulder: false, canAddPhoto: false,
+        canDrawTopo: false, isAdmin: false }, boulders: [] }));
+    const service = new RockdevTopoWorkflowService({ query: vi.fn() } as never,
+      { listPlaceMedia } as never);
+    await service.listPlaceMedia(actor, boulder, {
+      boulderCharacteristicFilters: [], problemCharacteristicFilters: [], includeArchived: true,
+    });
+    expect(listPlaceMedia).toHaveBeenCalledWith(actor, boulder,
+      { boulderCharacteristicFilters: [], problemCharacteristicFilters: [] }, { includeArchived: true });
+  });
+
+  it("denies a composite preview when its protected photo is unreadable", async () => {
+    const query = vi.fn();
+    const service = new RockdevTopoWorkflowService({ query } as never,
+      { authorizePhotoRead: async () => { throw new Error("photo_not_found"); } } as never);
+    await expect(service.authorizePreview(actor, photo)).rejects.toThrow("photo_not_found");
+    expect(query).not.toHaveBeenCalled();
   });
 });

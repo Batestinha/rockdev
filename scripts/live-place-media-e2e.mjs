@@ -144,8 +144,10 @@ try{
       await dialog.locator('#replacement-photo-file').setInputFiles(options['replacement-photo']);
     else if(startBody.state!=='REDRAWING')
       throw Error(`Replacement cannot resume from ${startBody.state}`);
-    await dialog.getByRole('button',{name:'Prepare blank topo'}).waitFor({state:'visible',timeout:60000});
-    await dialog.getByRole('button',{name:'Prepare blank topo'}).click();
+    if(!startBody.candidateDrawingId){
+      await dialog.getByRole('button',{name:'Prepare blank topo'}).waitFor({state:'visible',timeout:60000});
+      await dialog.getByRole('button',{name:'Prepare blank topo'}).click();
+    }
     await dialog.getByRole('button',{name:/Rockdev E2E route/u}).first().waitFor({state:'visible',timeout:60000});
     const draft=await page.evaluate(async id=>{
       const response=await fetch(`/api/v1/rockdev/photo-replacements/${id}`,{credentials:'same-origin',cache:'no-store'});
@@ -162,6 +164,9 @@ try{
     await editor.waitForURL(url=>url.pathname.startsWith('/drawpile/'),{timeout:60000});
     await editor.getByText('Drawpile Web',{exact:true}).waitFor({state:'hidden',timeout:120000});
     await editor.getByText('Opening problem…',{exact:true}).waitFor({state:'hidden',timeout:90000});
+    const editorText=await editor.locator('body').innerText();
+    if(!editorText.includes('Problem layers')||editorText.includes('unavailable'))
+      throw Error('Replacement editor did not connect to the scoped problem layer');
     await editor.screenshot({path:join(options.output,'replacement-editor-connected.png')});
     await editor.getByRole('button',{name:'Draw',exact:true}).click();
     await editor.mouse.move(330,730);await editor.mouse.down();
@@ -170,7 +175,11 @@ try{
     const closed=editor.waitForEvent('close',{timeout:30000});
     await editor.getByRole('button',{name:'Done',exact:true}).click();await closed;
     await page.waitForTimeout(12000);
+    const refreshed=page.waitForResponse(response=>response.request().method()==='GET'&&
+      new URL(response.url()).pathname.endsWith(`/v1/rockdev/photo-replacements/${replacementId}`),{timeout:30000});
     await dialog.getByRole('button',{name:'Refresh status'}).click();
+    await refreshed;
+    await dialog.getByRole('button',{name:'Refresh status'}).click({trial:true});
     const confirmation=page.waitForResponse(response=>response.request().method()==='POST'&&
       new URL(response.url()).pathname.endsWith(`/v1/rockdev/photo-replacements/${replacementId}/confirm`),{timeout:30000});
     await dialog.getByRole('button',{name:'Confirm replacement'}).click();
@@ -195,10 +204,25 @@ try{
   });
   if(options['archive-only']||options['restore-only'])await step(options['archive-only']?'archive-problem':'restore-problem',async()=>{
     const archive=Boolean(options['archive-only']),operation=archive?'archive':'restore';
-    await page.goto(`${origin}/?view=map&place=${created.placeId}&tab=media${archive?'':'&archive=ARCHIVED'}`,
+    await page.goto(`${origin}/?view=${archive?'map':'browse'}&place=${created.placeId}&tab=media${archive?'':'&archive=ARCHIVED'}`,
       {waitUntil:'domcontentloaded'});
     await page.getByRole('tab',{name:'Photos & Topos'}).waitFor({timeout:30000});
-    const action=page.getByRole('button',{name:archive?'Archive problem':'Restore problem'}).first();
+    const target=await page.evaluate(async({placeId,problemId,includeArchived})=>{
+      const response=await fetch(`/api/v6/rockdev/places/${placeId}/media?boulderCharacteristicFilters=%5B%5D&problemCharacteristicFilters=%5B%5D&includeArchived=${includeArchived}`,
+        {credentials:'same-origin',cache:'no-store'});
+      if(!response.ok)return null;
+      const body=await response.json(),photos=body.boulders?.flatMap(boulder=>boulder.photos??[])??[];
+      for(const [photoIndex,photo] of photos.entries()){
+        const problems=(photo.drawing?.problems??[]).toSorted((a,b)=>a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}));
+        const problemIndex=problems.findIndex(problem=>problem.id===problemId);
+        if(problemIndex>=0)return {photoIndex,problemIndex,archiveState:problems[problemIndex].archiveState};
+      }
+      return null;
+    },{placeId:created.placeId,problemId:options['resume-problem'],includeArchived:!archive});
+    if(!target||target.archiveState!==(archive?'ACTIVE':'ARCHIVED'))
+      throw Error('Exact lifecycle problem is unavailable');
+    const action=page.locator('.photo-card').nth(target.photoIndex).locator('.topo-problem-details')
+      .nth(target.problemIndex).getByRole('button',{name:archive?'Archive problem':'Restore problem'});
     await action.waitFor({state:'visible',timeout:30000});await action.click();
     const dialog=page.getByRole('dialog',{name:archive?'Archive problem':'Restore problem'});
     await dialog.getByRole('textbox',{name:'Reason'}).fill('ROCKDEV E2E TEST RECORD lifecycle verification.');

@@ -256,6 +256,7 @@ export class RockdevPhotoService {
     actorUserIdInput: string,
     placeIdInput: string,
     rawQuery:unknown={},
+    options: { includeArchived?: boolean } = {},
   ): Promise<RockdevPlaceMediaResponse> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const placeId = UuidSchema.parse(placeIdInput);
@@ -278,13 +279,13 @@ export class RockdevPhotoService {
                  OR NOT rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id)) AS available
       FROM rockdev.boulders AS boulder
       WHERE boulder.id = $1 AND boulder.place_epoch = 2
-        AND boulder.archived_at IS NULL AND boulder.tombstoned_at IS NULL
-    `, [placeId]);
+        AND ($2::boolean OR boulder.archived_at IS NULL) AND boulder.tombstoned_at IS NULL
+    `, [placeId, options.includeArchived === true]);
     const target = scope.rows[0];
     if (!target) {
       throw new RockdevPhotoPolicyError(
         "place_not_found",
-        "place media is available only for an active Sector or Boulder",
+        "place media is unavailable for this Sector or Boulder",
       );
     }
     const [boulders, decisions] = await Promise.all([
@@ -294,7 +295,7 @@ export class RockdevPhotoService {
         FROM rockdev.boulders AS boulder
         WHERE boulder.place_epoch = 2
           AND boulder.tombstoned_at IS NULL
-          AND boulder.archived_at IS NULL
+          AND ($4::boolean OR boulder.archived_at IS NULL)
           AND (
             ($2::text = 'SECTOR' AND boulder.parent_place_id = $1)
             OR ($2::text = 'BOULDER' AND boulder.id = $1)
@@ -309,7 +310,8 @@ export class RockdevPhotoService {
                     (filter->>'usableAtHeightMetres')::double precision)))
           ORDER BY boulder.name, boulder.id
           LIMIT 2001
-      `, [placeId, target.scope_kind,JSON.stringify(query.boulderCharacteristicFilters)]),
+      `, [placeId, target.scope_kind,JSON.stringify(query.boulderCharacteristicFilters),
+        options.includeArchived === true]),
       Promise.all([
         this.decision(actorUserId, "rockdev.boulder.add"),
         this.decision(actorUserId, "rockdev.photo.add"),
@@ -435,7 +437,7 @@ export class RockdevPhotoService {
               capturedAt: photo.captured_at.toISOString(),
               frozen: photo.freeze_state === "FROZEN",
               uploadedByCurrentUser: photo.uploader_user_id === actorUserId,
-              canDelete: drawing === undefined && (isAdmin || (canDeleteOwn &&
+              canDelete: target.available && drawing === undefined && (isAdmin || (canDeleteOwn &&
                 photo.uploader_user_id === actorUserId && photo.freeze_state === "AVAILABLE")),
               canStartTopo: canDrawTopo && target.available && drawing === undefined,
               ...(drawing ? {
@@ -906,7 +908,6 @@ export class RockdevPhotoService {
           WHERE photo.id = $1
             AND photo.deleted_at IS NULL
             AND submission.archived_at IS NULL
-            AND boulder.archived_at IS NULL
             AND boulder.tombstoned_at IS NULL
             AND blob.purged_at IS NULL
             AND (

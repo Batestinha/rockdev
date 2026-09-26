@@ -144,7 +144,7 @@ export class RockdevTopoWorkflowService {
     const legacy = await this.photos.listPlaceMedia(actorUserId, placeId, {
       boulderCharacteristicFilters: query.boulderCharacteristicFilters,
       problemCharacteristicFilters: query.problemCharacteristicFilters,
-    });
+    }, { includeArchived: query.includeArchived });
     const drawings = legacy.boulders.flatMap((boulder) => boulder.photos)
       .flatMap((photo) => photo.drawing ? [photo.drawing] : []);
     const drawingIds = drawings.map((drawing) => drawing.id);
@@ -613,6 +613,9 @@ export class RockdevTopoWorkflowService {
   async authorizePreview(actorUserIdInput: string, photoIdInput: string) {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const photoId = UuidSchema.parse(photoIdInput);
+    // A composite preview is protected by the same photo and place read policy
+    // as the original. Archived places remain readable, but deleted media does not.
+    const photoAuthorization = await this.photos.authorizePhotoRead(actorUserId, photoId);
     const revision = (await this.pool.query<RevisionRow>(`
       SELECT revision.id,revision.drawing_document_id,revision.revision_number,
         revision.rendered_object_key,revision.rendered_png_sha256,revision.rendered_png_byte_size,
@@ -622,13 +625,12 @@ export class RockdevTopoWorkflowService {
       WHERE document.photo_id=$1 AND document.state<>'ARCHIVED' AND revision.verified
     `, [photoId])).rows[0];
     if (!revision) {
-      const authorization = await this.photos.authorizePhotoRead(actorUserId, photoId);
       return RockdevPreviewAuthorizationResponseSchema.parse({
         photoId,
         previewKind: "PHOTO",
-        sha256: authorization.sha256,
-        url: authorization.url,
-        expiresAt: authorization.expiresAt,
+        sha256: photoAuthorization.sha256,
+        url: photoAuthorization.url,
+        expiresAt: photoAuthorization.expiresAt,
       });
     }
     if (!this.gateway) throw new RockdevPhotoPolicyError("media_gateway_unavailable", "Protected preview service is unavailable");
