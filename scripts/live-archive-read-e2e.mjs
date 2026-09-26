@@ -96,8 +96,9 @@ try{
       return {width:element.naturalWidth,height:element.naturalHeight};});
     if(pixels.width<1||pixels.height<1)throw Error('Archived protected preview has no pixels');
     await page.reload({waitUntil:'domcontentloaded'});
-    await page.getByRole('dialog').getByText(fixture.name,{exact:true}).first().waitFor({timeout:30000});
+    await page.locator('section.workspace-detail-panel').getByText(fixture.name,{exact:true}).first().waitFor({timeout:30000});
     await page.getByRole('tab',{name:'Photos & Topos'}).waitFor({timeout:30000});
+    await page.locator('.photo-card img.boulder-photo').first().waitFor({state:'visible',timeout:30000});
     return {placeId:fixture.placeId,problemId:fixture.problemId,...result,previewPixels:pixels,visibleAfterRefresh:true};
   });
 }catch(error){events.push({name:'fatal',passed:false,kind:error?.name??'Error',message:String(error?.message??error).slice(0,180)});}
