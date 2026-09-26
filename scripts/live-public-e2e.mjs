@@ -14,6 +14,7 @@ const covered=[
   {name:'lneg-50k',lon:-7.353080305612023,lat:39.662134616500055,zoom:13},
   {name:'lneg-200k',lon:-8.12,lat:41.6,zoom:12},
   {name:'lneg-1m',lon:-25.7,lat:37.75,zoom:10},
+  {name:'transparent-gap',lon:-20,lat:45,zoom:10},
   {name:'mainland',lon:-9.14,lat:38.72,zoom:13},
   {name:'published-lidar',lon:-8.881412531164539,lat:38.49675044980452,zoom:13},
   {name:'published-visual',lon:-6.586041609068433,lat:41.96078692138131,zoom:13},
@@ -215,8 +216,9 @@ async function run(role,mobile){
         };
         const output=[];
         for(const [index,point] of points.entries()){
-          const layers=catalog.catalogs[index]?.body?.layers??[];
-          for(const layer of layers){
+        const layers=catalog.catalogs[index]?.body?.layers??[];
+        for(const layer of layers){
+            if(point.name==='transparent-gap'&&layer.id!=='lneg-geological-sheets')continue;
             if(layer.availability==='UNAVAILABLE'&&layer.id!=='lneg-geological-sheets')continue;
             output.push({point:point.name,layer:layer.id,availability:layer.availability,
               ...await read(layer.tiles,point)});
@@ -232,6 +234,10 @@ async function run(role,mobile){
         if(probe.layer==='lneg-geological-sheets'&&probe.point.startsWith('lneg-')&&
           (!probe.opaquePixels&&!probe.partialPixels))
           gateFailures.push(`LNEG has no decoded pixels at ${probe.point}`);
+        if(probe.layer==='lneg-geological-sheets'&&probe.point==='transparent-gap'&&
+          (probe.status!==200||!probe.contentType?.startsWith('image/')||
+            probe.opaquePixels>0||probe.partialPixels>0))
+          gateFailures.push('LNEG gap returned an error or painted pixels');
         if(probe.layer==='ortofotos'&&probe.point==='mainland'&&
           (!probe.opaquePixels&&!probe.partialPixels))
           gateFailures.push('Ortofotos has no decoded pixels at mainland sample');
