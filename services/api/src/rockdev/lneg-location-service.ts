@@ -15,6 +15,8 @@ import {lnegCoverage,type LnegScale} from './lneg-ogc-coverage.js';
 interface MapRow {id:string;scale_denominator:LnegScale;metadata:Omit<LnegLocalMap,'footprint'|'originals'|'printedLegends'|'tiles'>;
   footprint:LnegLocalMap['footprint'];originals:LnegLocalMap['originals'];printed_legends:LnegLocalMap['printedLegends'];tiles:LnegLocalMap['tiles'];revision:string}
 const LNEG_LAYER_ID='lneg-geological-sheets';
+const noReleaseTile=sharp({create:{width:256,height:256,channels:4,
+  background:{r:0,g:0,b:0,alpha:0}}}).png().toBuffer();
 const boundsOf=(geometry:LnegLocalMap['footprint'])=>{
   let west=Infinity,south=Infinity,east=-Infinity,north=-Infinity;
   for(const polygon of geometry.type==='Polygon'?[geometry.coordinates]:geometry.coordinates)
@@ -189,6 +191,7 @@ export class LnegLocationService {
   async tile(revision:string,z:number,x:number,y:number){
     if(!Number.isInteger(z)||z<8||z>15||!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=2**z||y>=2**z)
       discoveryFail('lneg_tile_coordinates','Geological tiles require zoom 8–15 and valid coordinates');
+    if(revision==='0')return noReleaseTile;
     const key=`${revision}/${z}/${x}/${y}`,prior=this.tileCache.get(key);
     if(prior&&prior.until>Date.now())return prior.value;
     const value=this.render(revision,z,x,y);this.tileCache.set(key,{until:Date.now()+300000,value});

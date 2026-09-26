@@ -1,4 +1,5 @@
 import {afterEach,expect,it,vi} from 'vitest';
+import sharp from 'sharp';
 import {LnegLocationService} from '../src/rockdev/lneg-location-service.js';
 import {lnegCoverage} from '../src/rockdev/lneg-ogc-coverage.js';
 
@@ -8,6 +9,17 @@ const row=(id:string,scale:50000|200000,footprint:ReturnType<typeof polygon>)=>(
   scale_denominator:scale,footprint,metadata:{title:id,sourcePage:'https://geoportal.lneg.pt/map'},
   printed_legends:[{}],revision:'12'});
 afterEach(()=>vi.restoreAllMocks());
+
+it('renders an unavailable release transparently without waiting on live LNEG',async()=>{
+  const coverage=vi.spyOn(lnegCoverage,'forBounds').mockRejectedValue(Error('LNEG is unavailable'));
+  const query=vi.fn(async()=>{throw Error('A missing release must not read map rows');});
+  const tile=await new LnegLocationService({query} as never).tile('0',13,3928,3111);
+  const {data,info}=await sharp(tile).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  expect([info.width,info.height,info.channels]).toEqual([256,256,4]);
+  expect(data.some((_,index)=>index%4===3&&data[index]!==0)).toBe(false);
+  expect(coverage).not.toHaveBeenCalled();
+  expect(query).not.toHaveBeenCalled();
+});
 
 it('returns every matching fine map at a seam and never adds a coarser map',async()=>{
   vi.spyOn(lnegCoverage,'forPoint').mockResolvedValue({observedAt:'2026-09-24T12:00:00Z',scale:50000,
